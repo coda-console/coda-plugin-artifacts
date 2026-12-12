@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -308,29 +308,29 @@ export class LiveWriteError extends Error {
 /* Messages                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** Status and notice texts (English defaults). */
+/** Status and notice texts. */
 export const LIVE_MESSAGES = {
-  loading: 'Loading the latest content…',
-  loadingSlow: 'Still loading the latest content…',
-  loadFailed: 'The latest content failed to load. Click to retry.',
-  cached: 'Showing your saved copy. Reconnecting…',
-  cachedEdits: 'Showing your saved copy. Your changes will sync when you’re back online.',
-  cachedReadOnly: 'Showing a saved copy. Reconnecting…',
-  readOnly: 'Read-only. You’re seeing live changes.',
-  accessEnded: 'Live sync ended for this view. Reload to continue.',
-  parkedSuffix: 'Other changes keep syncing.',
-  refusedHint: 'Shorten it to resume syncing this item.',
-  retryHint: 'Click to retry.',
-  unreachableNow: 'The store is unreachable. Retrying now. Your edits are kept on this screen.',
-  unreachableLater: 'The store is unreachable. Retrying shortly; click to retry now. Your edits are kept on this screen.',
-  busy: 'The store is busy. Your edits are kept on this screen and will sync when it recovers.',
-  saving: 'Syncing…',
-  syncedHint: 'Edits sync as you go; if two people change the same thing, the last change wins.',
-  itemGone: 'An item you were editing was deleted by someone else.',
-  cannotStore: (why: string): string => `This change can’t be stored (${why}).`,
-  waiting: (count: number): string => (count === 1 ? '1 change waiting to sync.' : `${count} changes waiting to sync.`),
-  syncedAt: (time: string): string => `All changes synced · ${time}.`,
-  synced: 'Synced.',
+  loading: '正在载入最新内容…',
+  loadingSlow: '仍在载入最新内容…',
+  loadFailed: '无法载入最新内容，点按重试。',
+  cached: '正在显示已保存的副本，正在重新连接…',
+  cachedEdits: '正在显示已保存的副本。重新联网后将同步你的改动。',
+  cachedReadOnly: '正在显示已保存的副本，正在重新连接…',
+  readOnly: '只读模式，改动会实时显示。',
+  accessEnded: '此视图的实时同步已结束。请重新载入以继续。',
+  parkedSuffix: '其他改动会继续同步。',
+  refusedHint: '请精简此项内容以恢复同步。',
+  retryHint: '点按重试。',
+  unreachableNow: '无法连接存储服务，正在重试。你的改动仍保留在当前页面。',
+  unreachableLater: '无法连接存储服务，稍后会重试。点按可立即重试。你的改动仍保留在当前页面。',
+  busy: '存储服务繁忙。你的改动仍保留在当前页面，服务恢复后会自动同步。',
+  saving: '正在同步…',
+  syncedHint: '编辑时会自动同步。多人修改同一处时，以最后一次改动为准。',
+  itemGone: '你正在编辑的元素已被他人删除。',
+  cannotStore: (why: string): string => `无法保存此项改动（${why}）。`,
+  waiting: (count: number): string => `有 ${count} 项改动等待同步。`,
+  syncedAt: (time: string): string => `所有改动已同步 · ${time}`,
+  synced: '已同步。',
 } as const;
 
 /* -------------------------------------------------------------------------- */
@@ -972,7 +972,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     }, LIVE_SNAPSHOT_TIMEOUT_MS);
     loadTimer = timers.setTimeout(() => {
       if (attempt !== loadAttempt || !awaitingStore()) return;
-      loadFailed(attempt, { code: 'unavailable', message: 'timed out' });
+      loadFailed(attempt, { code: 'unavailable', message: '请求超时' });
     }, LIVE_EXTENDED_LOAD_TIMEOUT_MS);
     emitStatus();
     listAll().then(
@@ -1223,7 +1223,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     if (writes.length === 0) return;
     const flight: Flight = { entries: sent, writes, settled: false, timer: undefined };
     flights.add(flight);
-    flight.timer = timers.setTimeout(() => settle(flight, { code: 'unavailable', error: new Error('the write timed out') }), STUCK_WRITE_TIMEOUT_MS);
+    flight.timer = timers.setTimeout(() => settle(flight, { code: 'unavailable', error: new Error('写入超时') }), STUCK_WRITE_TIMEOUT_MS);
     let request: Promise<SyncReceipt | void>;
     try {
       request = transport.write(writes);
@@ -1415,7 +1415,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
 
   /** `true` when stored, a {@link LiveWriteError} when it never will be, `undefined` while waiting. */
   function writeOutcome(paths: readonly string[]): true | LiveWriteError | undefined {
-    if (disposed) return new LiveWriteError('disposed', 'The live document was closed.');
+    if (disposed) return new LiveWriteError('disposed', '文档已关闭。');
     if (stopped) return new LiveWriteError(lastError?.code ?? 'not_writer', LIVE_MESSAGES.accessEnded);
     if (readOnly) return new LiveWriteError('readonly', LIVE_MESSAGES.readOnly);
     let waiting = false;
@@ -1472,7 +1472,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     let receipt: SyncReceipt | void;
     try {
       receipt = await new Promise<SyncReceipt | void>((resolve, reject) => {
-        timer = timers.setTimeout(() => reject(Object.assign(new Error('the write timed out'), { code: 'unavailable' })), STUCK_WRITE_TIMEOUT_MS);
+        timer = timers.setTimeout(() => reject(Object.assign(new Error('写入超时'), { code: 'unavailable' })), STUCK_WRITE_TIMEOUT_MS);
         let request: Promise<SyncReceipt | void>;
         try {
           request = transport.write([...writes]);

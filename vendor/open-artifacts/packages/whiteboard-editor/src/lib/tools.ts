@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's tools: what a press on empty board does. Tool picks, their
  * single-key shortcuts (active only when the viewer turns them on) and the
@@ -34,25 +35,25 @@ export const DRAW_TOOLS: readonly ToolName[] = ['pen', 'arrow'];
 
 /** Single-key shortcuts, first match wins (the first entry per tool is the one shown). */
 export const TOOL_SHORTCUTS: readonly ToolShortcut[] = [
-  { key: 'V', tool: 'select', label: 'Select' },
-  { key: 'H', tool: 'hand', label: 'Hand' },
-  { key: 'T', tool: 'text', label: 'Text' },
-  { key: 'S', tool: 'note', label: 'Note' },
-  { key: 'P', tool: 'pen', label: 'Pen' },
-  { key: 'E', tool: 'sticker', label: 'Sticker' },
-  { key: 'A', tool: 'container', label: 'Section' },
+  { key: 'V', tool: 'select', label: '选择' },
+  { key: 'H', tool: 'hand', label: '抓手' },
+  { key: 'T', tool: 'text', label: '文字' },
+  { key: 'S', tool: 'note', label: '便签' },
+  { key: 'P', tool: 'pen', label: '画笔' },
+  { key: 'E', tool: 'sticker', label: '贴纸' },
+  { key: 'A', tool: 'container', label: '分区' },
   { key: 'R', tool: 'shape', kind: 'rounded', label: SHAPE_KIND_LABELS.rounded },
   { key: 'O', tool: 'shape', kind: 'ellipse', label: SHAPE_KIND_LABELS.ellipse },
-  { key: 'D', tool: 'shape', kind: 'diamond', label: 'Diamond' },
-  { key: 'L', tool: 'arrow', label: 'Arrow' },
-  { key: 'shift+T', tool: 'table', label: 'Table' },
-  { key: 'N', tool: 'note', label: 'Note' },
-  { key: 'shift+L', tool: 'arrow', label: 'Arrow' },
-  { key: 'X', tool: 'arrow', label: 'Arrow' },
-  { key: 'F', tool: 'container', label: 'Section' },
-  { key: 'shift+S', tool: 'container', label: 'Section' },
-  { key: 'M', tool: 'pen', label: 'Pen' },
-  { key: 'shift+P', tool: 'pen', label: 'Pen' },
+  { key: 'D', tool: 'shape', kind: 'diamond', label: '菱形' },
+  { key: 'L', tool: 'arrow', label: '箭头' },
+  { key: 'shift+T', tool: 'table', label: '表格' },
+  { key: 'N', tool: 'note', label: '便签' },
+  { key: 'shift+L', tool: 'arrow', label: '箭头' },
+  { key: 'X', tool: 'arrow', label: '箭头' },
+  { key: 'F', tool: 'container', label: '分区' },
+  { key: 'shift+S', tool: 'container', label: '分区' },
+  { key: 'M', tool: 'pen', label: '画笔' },
+  { key: 'shift+P', tool: 'pen', label: '画笔' },
 ];
 
 /** The shortcut shown for a tool (when single keys are on). */

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board edits: pure functions from board content to the next content.
  *
@@ -64,7 +65,8 @@ export const DUPLICATE_OFFSET = 24;
 
 /** The message shown when an attached arrow is copied or cut without its ends. */
 export function arrowNeedsEndsMessage(verb: string): string {
-  return 'To ' + verb + ' an arrow, select what it is attached to as well.';
+  const action = verb === 'cut' ? '剪切' : verb === 'duplicate' ? '创建副本' : '复制';
+  return `要对箭头执行「${action}」，请同时选中它连接的元素。`;
 }
 
 /** The stored size of a table's cells, columns, fills and heat maps (what {@link TABLE_LIMITS}.bytes bounds). */

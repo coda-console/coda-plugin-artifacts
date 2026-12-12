@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：不再要 room 能力（多人协作已裁掉），会话里去掉 room 和 peerId；不再要 downloads 能力（整板导出已裁掉）；卸载时释放会话，忽略迟到的连接。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：不再要 room 能力（多人协作已裁掉），会话里去掉 room 和 peerId；不再要 downloads 能力（整板导出已裁掉）；卸载时释放会话，忽略迟到的连接。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves every capability the board uses.
@@ -54,6 +54,6 @@ export async function startSession(shell: ShellConnection | null, signal: AbortS
   if (signal.aborted) return;
   const { caps, viewer, abilities } = connected;
   const { db, comments, assets, agent, history } = caps;
-  if (!db) throw new Error('This page could not reach its board. Open it again from your agent.');
+  if (!db) throw new Error('无法连接白板，请重新打开。');
   slot.set({ db, comments, assets, agent, history, viewer, ...abilities, shell: connected.shell });
 }

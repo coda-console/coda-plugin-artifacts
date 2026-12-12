@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Table edits as undo steps.
  *
@@ -54,9 +55,9 @@ import { normalizeBoardContent } from './content.ts';
 
 /** What the table editor says when it refuses a change. */
 export const TABLE_STEP_MESSAGES = {
-  tooBig: 'That is more than one table can hold. Split it into two tables.',
-  tooBigPaste: 'That is more than one table can hold, so nothing was pasted. Paste it in parts, as several tables.',
-  most: `A table holds at most ${TABLE_LIMITS.cells.toLocaleString('en-US')} cells, so nothing was pasted. Paste it in parts, as several tables.`,
+  tooBig: '超出单个表格容量，请拆分为两个表格。',
+  tooBigPaste: '超出单个表格容量，未粘贴。请分成多个表格粘贴。',
+  most: `表格最多容纳 ${TABLE_LIMITS.cells.toLocaleString('zh-CN')} 个单元格，无法粘贴。请拆分为多张表逐次粘贴。`,
 } as const;
 
 /** A change to one table. */
@@ -263,7 +264,7 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       const after = tableOf(id);
       const now = after === undefined ? previous : tableCellValue(after, row, col);
       if (previous !== now && (now === text || now === alternate)) {
-        seedUndo(id, 'Edit cell', setCellsWhereUnchanged([[row, col, previous, now]]), setCellsWhereUnchanged([[row, col, now, previous]]));
+        seedUndo(id, '编辑单元格', setCellsWhereUnchanged([[row, col, previous, now]]), setCellsWhereUnchanged([[row, col, now, previous]]));
       }
       return previous !== now && now === text;
     },
@@ -272,14 +273,14 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       const at = insertAt(id, 'rows', index);
       const key = freshTableKey('r', tableOf(id)?.rows ?? {});
       if (at === undefined) return undefined;
-      return applyAndSeed(id, 'Add row', (table) => addTableRows(table, [[key, at]]), dropEmptyTableRows([key])) ? key : undefined;
+      return applyAndSeed(id, '添加行', (table) => addTableRows(table, [[key, at]]), dropEmptyTableRows([key])) ? key : undefined;
     },
 
     addCol(id, index) {
       const at = insertAt(id, 'cols', index);
       const key = freshTableKey('c', tableOf(id)?.cols ?? {});
       if (at === undefined) return undefined;
-      return applyAndSeed(id, 'Add column', (table) => addTableColumns(table, [[key, at, COLUMN_WIDTH_LIMITS.fresh]]), dropEmptyTableColumns([key])) ? key : undefined;
+      return applyAndSeed(id, '添加列', (table) => addTableColumns(table, [[key, at, COLUMN_WIDTH_LIMITS.fresh]]), dropEmptyTableColumns([key])) ? key : undefined;
     },
 
     removeRow(id, rowId) {
@@ -290,7 +291,7 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       const tints = bringBackTints(table, 'rows', rowId);
       return applyAndSeed(
         id,
-        'Delete row',
+        '删除行',
         (current) => removeTableRow(current, rowId),
         (current) => tints(fillEmptyCells(cells)(setTableAxisOrder(addTableRows(current, [[rowId, at]], true), 'rows', rowId, at))),
       );
@@ -305,7 +306,7 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       const tints = bringBackTints(table, 'cols', colId);
       return applyAndSeed(
         id,
-        'Delete column',
+        '删除列',
         (current) => removeTableColumn(current, colId),
         (current) => tints(fillEmptyCells(cells)(addTableColumns(current, [[colId, at, width]], true))),
       );
@@ -321,7 +322,7 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
         (from: number, to: number): TableChange =>
         (current) =>
           columnWidth(current, col) === from ? resizeColumn(current, col, to) : current;
-      seedUndo(id, 'Column width', resizeFrom(target, reached), resizeFrom(reached, target));
+      seedUndo(id, '列宽', resizeFrom(target, reached), resizeFrom(reached, target));
       return true;
     },
 
@@ -360,7 +361,7 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       );
       return applyAndSeed(
         id,
-        'Paste cells',
+        '粘贴单元格',
         (target) =>
           setTableCells(
             addTableColumns(
@@ -382,14 +383,14 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       const table = tableOf(id);
       if (table === undefined) return false;
       const next = setTableFillsWhereUnchanged(table, cells.map(([row, col, color]) => [row, col, tableCellFill(table, row, col), color] as const));
-      return next !== table && seedTints(id, 'Fill cells', table, next);
+      return next !== table && seedTints(id, '填充单元格', table, next);
     },
 
     setHeat(id, axis, line, color) {
       const table = tableOf(id);
       if (table === undefined) return false;
       const next = withTableHeat(table, axis, line, color);
-      return next !== table && !canonicalValuesEqual(next, table) && seedTints(id, 'Heat map', table, next);
+      return next !== table && !canonicalValuesEqual(next, table) && seedTints(id, '热力图', table, next);
     },
   };
 }

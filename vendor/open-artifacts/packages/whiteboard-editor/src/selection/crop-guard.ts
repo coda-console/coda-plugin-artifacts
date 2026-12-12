@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Cropping a picture someone else changes (
  * `media/image-crop.tsx`): when a change from elsewhere takes the picture
@@ -11,7 +12,7 @@
 import type { Board, BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 
 /** Said when cropping stops because someone else changed the picture. */
-export const CROP_IMAGE_CHANGED_ELSEWHERE = 'Someone else changed this picture, so cropping stopped.';
+export const CROP_IMAGE_CHANGED_ELSEWHERE = '图片被修改，裁剪已停止。';
 
 /** Whether a change from elsewhere, `previous` → `next`, changed the picture being cropped: removed it, or changed its source or size. */
 export function cropPictureChanged(previous: BoardElement | undefined, next: BoardElement | undefined): boolean {

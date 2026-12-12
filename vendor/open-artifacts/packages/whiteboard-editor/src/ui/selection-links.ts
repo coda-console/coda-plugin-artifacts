@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The links a selected item offers to follow, shared by the selection
  * bar's Open link (or Go to) button and the More actions menu: a link
@@ -34,7 +35,7 @@ export function selectionLinks(selected: readonly BoardElement[]): string[] {
 /** How the control that follows `link` reads: Go to (an element of this board, by its title) or Open link (its address). */
 export function linkAction(link: string): { label: string; description: string; inBoard: boolean } {
   const id = boardLinkElement(link);
-  if (id === undefined) return { label: 'Open link', description: linkDisplayUrl(boardLinkTarget(link) ?? link), inBoard: false };
+  if (id === undefined) return { label: '打开链接', description: linkDisplayUrl(boardLinkTarget(link) ?? link), inBoard: false };
   const target = useBoard.getState().byId.get(id);
-  return { label: 'Go to', description: target === undefined ? NOT_ON_THIS_BOARD : anchorTitle(target), inBoard: true };
+  return { label: '前往', description: target === undefined ? NOT_ON_THIS_BOARD : anchorTitle(target), inBoard: true };
 }

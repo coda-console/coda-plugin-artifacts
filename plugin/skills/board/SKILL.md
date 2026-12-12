@@ -11,6 +11,8 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 ## 工具
 
+`coda-artifacts_board_write` 修改已有白板，不能创建白板文件。要从空白开始，在会话侧栏打开「白板」，已有白板打开时先点「⋯」里的「换一个白板」。输入名称，点「新建白板」，再用 `<名称>.board.json` 作为 `file`。同名文件不会被覆盖。
+
 工具分两组：`coda-artifacts_board_*` 读写白板（按白板格式）；`coda-artifacts_artifact_*` 管批注和版本，与文件格式无关，以后别的格式也用它们。入参和结果两组一样写。
 
 工具都省略 `target`。`file` 是相对会话工作目录的路径（如 `docs/plan.board.json`），只认工作目录之内的 `.board.json`。
@@ -113,7 +115,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 ## 批注
 
-人在白板上写批注，可以勾「Send to Agent」发给会话。你会在下一轮收到一条知会，格式固定：
+人在白板上写批注，可以勾「发给助手」发给会话。你会在下一轮收到一条知会，格式固定：
 
 ```
 [Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。

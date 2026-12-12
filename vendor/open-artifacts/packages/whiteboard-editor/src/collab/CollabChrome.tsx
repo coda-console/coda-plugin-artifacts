@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：跟随别人、「Follow me」的横幅。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：跟随别人、「Follow me」的横幅。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Collaboration panels over the board: the Ask panel, the status of
  * requests sent from this page, the comment list and
@@ -47,7 +47,7 @@ function AskStatusList() {
   if (list.length === 0) return null;
   return (
     <Card className="wb-ask-status" data-wb-region="ask-status" tabIndex={-1}>
-      <ul aria-label="Requests to the agent" aria-live="polite" className="flex w-full flex-col gap-0.5">
+      <ul aria-label="给助手的请求" aria-live="polite" className="flex w-full flex-col gap-0.5">
         {list.map((ask) => (
           <AskRow key={ask.key} ask={ask} />
         ))}
@@ -59,7 +59,7 @@ function AskStatusList() {
 /** The "All comments" panel: the shared one (`@openartifactsai/editor-kit`), under the board's top bar. */
 function CommentsPanel() {
   const agent = useAgentBadge();
-  return <AllComments comments={boardComments} agent={agent} top={60} hint="Turn on Comments, then click the board or drag across an area." />;
+  return <AllComments comments={boardComments} agent={agent} top={60} hint="开启批注后，点按白板或拖动选择区域。" />;
 }
 
 /** Collaboration panels (place above the board, inside the editor root). */

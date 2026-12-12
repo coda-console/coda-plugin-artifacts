@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board text markup: how each kind of text field treats Markdown (text
  * profiles), how text splits into rows and nested lists, and the typed tree
@@ -71,8 +72,8 @@ export const TEXT_PROFILES = {
     ...BASE_TEXT_PROFILE,
     keys: { Return: 'host', 'Shift+Return': 'line', 'Alt+Return': 'line', 'Mod+Return': 'host', Tab: 'host', Escape: 'host', Menu: 'host' },
   },
-  title: { marks: 'kept', lists: false, lines: 'one', cap: MAX_TEXT_CHARS, keys: SINGLE_LINE_TEXT_KEYS, hint: 'Title' },
-  label: { marks: 'off', lists: false, lines: 'one', cap: MAX_LABEL_CHARS, keys: SINGLE_LINE_TEXT_KEYS, hint: 'Label' },
+  title: { marks: 'kept', lists: false, lines: 'one', cap: MAX_TEXT_CHARS, keys: SINGLE_LINE_TEXT_KEYS, hint: '标题' },
+  label: { marks: 'off', lists: false, lines: 'one', cap: MAX_LABEL_CHARS, keys: SINGLE_LINE_TEXT_KEYS, hint: '标签' },
 } as const satisfies Record<string, TextProfile>;
 
 /** The profile of each element type's main text. */
@@ -300,7 +301,7 @@ export function trailingNewlineOf(text: string): string {
 // Plain text
 // ---------------------------------------------------------------------------
 
-/** Removes `\` escapes from Markdown-significant characters. */
+/** Removes `\` escapes from Markdown-significant 个字符。 */
 export function unescapeMarkdownChars(text: string): string {
   return text.replace(/\\([*`[\]\\])/g, '$1');
 }
@@ -322,7 +323,7 @@ export function normalizeNewlines(text: string): string {
 
 /** Told when text was cut to fit a limit. */
 export function textCutNotice(limit: number): string {
-  return 'This text was cut at ' + limit.toLocaleString('en-US') + ' characters.';
+  return '文字已截断，保留前 ' + limit.toLocaleString('zh-CN') + ' 个字符。';
 }
 
 /** {@link textCutNotice} for the board's text limit. */
@@ -330,7 +331,7 @@ export const TEXT_CUT_NOTICE = textCutNotice(MAX_TEXT_CHARS);
 
 /** Told when typing would pass a limit. */
 export function textLimitNotice(limit: number): string {
-  return 'This text can hold at most ' + limit.toLocaleString('en-US') + ' characters.';
+  return '此处最多输入 ' + limit.toLocaleString('zh-CN') + ' 个字符。';
 }
 
 /** The marked (non-plain) spans of a text: emphasis, code and links. */

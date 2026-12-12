@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉保存状态（外壳栏显示保存状态，见 docs/design.md 第 10 节）；去掉白板计时器和它的铃声开关；去掉缩放菜单里的「Follow」「Follow me」（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉保存状态（外壳栏显示保存状态，见 docs/design.md 第 10 节）；去掉白板计时器和它的铃声开关；去掉缩放菜单里的「Follow」「Follow me」（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The pill at the top right of the board: the zoom menu and, for viewers, a “Read-only” badge (“Comment only” for commenters)
  * saying why. The save status is the host's (Coda Artifacts' shell bar).
@@ -38,19 +38,19 @@ export function BoardPill() {
   const lockLabel = readOnlyLabel(session?.viewer.role ?? 'viewer');
   return (
     <>
-      <Card role="toolbar" aria-label="Board view" data-wb-region={corner ? 'document' : 'zoom'} className="wb-pill h-9 px-1">
+      <Card role="toolbar" aria-label="白板视图" data-wb-region={corner ? 'document' : 'zoom'} className="wb-pill h-9 px-1">
         {corner ? null : <ZoomMenu readOnly={readOnly} />}
-        {lockLabel && !corner ? <ReadOnlyBadge commenter={lockLabel === 'Comment only'} /> : null}
+        {lockLabel && !corner ? <ReadOnlyBadge commenter={lockLabel === '仅可批注'} /> : null}
       </Card>
-      {corner && <CornerZoom readOnly={readOnly} badge={lockLabel ? <ReadOnlyBadge commenter={lockLabel === 'Comment only'} /> : null} />}
+      {corner && <CornerZoom readOnly={readOnly} badge={lockLabel ? <ReadOnlyBadge commenter={lockLabel === '仅可批注'} /> : null} />}
     </>
   );
 }
 
 /** What a viewer who cannot change the board sees in the bar: “Read-only” (or “Comment only”) and why. */
 function ReadOnlyBadge({ commenter }: { commenter: boolean }) {
-  const label = commenter ? 'Comment only' : 'Read-only';
-  const reason = commenter ? 'You can add and reply to comments, but not change the board.' : 'You can view this board, but not change it.';
+  const label = commenter ? '仅可批注' : '只读';
+  const reason = commenter ? '你可以添加和回复批注，无法修改白板。' : '你只能查看这块白板。';
   return (
     <Tip label={reason}>
       <span role="status" aria-label={`${label}: ${reason}`} data-wb-read-only="" className="flex h-7 items-center gap-1 px-1.5 text-[12px] text-chrome-muted">
@@ -80,7 +80,7 @@ function CornerZoom({ readOnly, badge }: { readOnly: boolean; badge: ReactNode }
     place();
     return () => observer.disconnect();
   }, []);
-  return <Card ref={ref} role="toolbar" aria-label="Board zoom" data-wb-region="zoom" className="wb-corner-zoom">
+  return <Card ref={ref} role="toolbar" aria-label="白板缩放" data-wb-region="zoom" className="wb-corner-zoom">
     <ZoomMenu readOnly={readOnly} corner />
     {badge}
   </Card>;
@@ -108,7 +108,7 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
       align="end"
       tip={{ label: <ZoomTip mod={mod} keysOn={keysOn} wheelZooms={wheelZooms} /> }}
       trigger={
-        <ChromeButton className="pl-2 pr-1.5 tabular-nums" aria-label={`Zoom ${percent}`}>
+        <ChromeButton className="pl-2 pr-1.5 tabular-nums" aria-label={`缩放 ${percent}`}>
           <span className="grid">
             <span className="invisible col-start-1 row-start-1" aria-hidden="true">
               100%
@@ -120,25 +120,25 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
       }
     >
       <ChromeMenuItem shortcut={`${mod}+`} disabled={zoom >= Math.min(MAX_ZOOM, range.max) - 1e-6} onSelect={() => zoomStep(1)} closeOnClick={false}>
-        Zoom in
+        放大
       </ChromeMenuItem>
       <ChromeMenuItem shortcut={`${mod}−`} disabled={zoom <= range.min + 1e-6} onSelect={() => zoomStep(-1)} closeOnClick={false}>
-        Zoom out
+        缩小
       </ChromeMenuItem>
       <ChromeMenuItem shortcut={`${mod}0`} disabled={empty} onSelect={fitBoard}>
-        Fit the board
+        适合窗口
       </ChromeMenuItem>
       <ChromeMenuItem
         shortcut={keysOn ? '⇧2' : undefined}
         disabled={!hasSelection}
-        description={hasSelection ? undefined : 'Select something to zoom to it.'}
+        description={hasSelection ? undefined : '请先选中元素。'}
         onSelect={fitSelection}
       >
-        Zoom to selection
+        缩放到选区
       </ChromeMenuItem>
       <SectionItems />
       <ChromeMenuSeparator />
-      {preset ? null : <ChromeMenuLabel>Now {percent}</ChromeMenuLabel>}
+      {preset ? null : <ChromeMenuLabel>现在 {percent}</ChromeMenuLabel>}
       {ZOOM_PRESETS.map((value) => (
         <ChromeMenuItem key={value} checked={Math.abs(value - zoom) < 1e-4} onSelect={() => zoomTo(value)}>
           {Math.round(value * 100)}%
@@ -148,28 +148,28 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
         <>
           <ChromeMenuSeparator />
           <ChromeMenuItem shortcut={`${mod}Z`} disabled={!canUndo} onSelect={undo} closeOnClick={false}>
-            Undo
+            撤销
           </ChromeMenuItem>
           <ChromeMenuItem shortcut={`⇧${mod}Z`} disabled={!canRedo} onSelect={redo} closeOnClick={false}>
-            Redo
+            重做
           </ChromeMenuItem>
         </>
       )}
       <ChromeMenuSeparator />
       <ChromeMenuItem checked={keysOn} onSelect={() => usePreferences.getState().setLetterKeys(!keysOn)}>
-        Single-key tool shortcuts
+        单键快捷键
       </ChromeMenuItem>
       <WheelZoomMenuItem />
       {flowing ? (
         <ChromeMenuItem checked={animateLines} onSelect={() => usePreferences.getState().setAnimateLines(!animateLines)}>
-          Animate lines
+          线条动画
         </ChromeMenuItem>
       ) : null}
       {history.shown ? (
         <>
           <ChromeMenuSeparator />
           <ChromeMenuItem checked={history.open} onSelect={() => toggleVersionHistory()}>
-            Version history
+            版本历史
           </ChromeMenuItem>
         </>
       ) : null}
@@ -180,15 +180,15 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
 /** The zoom readout's tooltip: what it opens, and the zoom keys. */
 function ZoomTip({ mod, keysOn, wheelZooms }: { mod: string; keysOn: boolean; wheelZooms: boolean }) {
   const rows: [string, string][] = [
-    ['Fit the board', keysOn ? `${mod}0 or ⇧1` : `${mod}0`],
-    ...(keysOn ? [['Zoom to selection', '⇧2'] as [string, string]] : []),
-    ['Zoom in / out', `${mod}+ / ${mod}−`],
-    ['Zoom at the pointer', wheelZooms ? 'Scroll or pinch' : `${mod}scroll or pinch`],
-    ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
+    ['适合窗口', keysOn ? `${mod}0 或 ⇧1` : `${mod}0`],
+    ...(keysOn ? [['缩放到选区', '⇧2'] as [string, string]] : []),
+    ['放大或缩小', `${mod}+ / ${mod}−`],
+    ['以指针为中心缩放', wheelZooms ? '滚动或双指捏合' : `${mod}滚动或双指捏合`],
+    ['平移', wheelZooms ? '按住右键或中键拖动' : '滚动或按住右键、中键拖动'],
   ];
   return (
     <span className="grid gap-0.5">
-      <span>Zoom and view</span>
+      <span>缩放与视图</span>
       {rows.map(([label, keys]) => (
         <span key={label} className="flex justify-between gap-3 text-tip-fg/70">
           <span>{label}</span>
@@ -205,7 +205,7 @@ function SectionItems() {
   const sections = useMemo(() => titledSections(elements), [elements]);
   if (sections.length === 0) return null;
   return (
-    <ChromeSubmenu label="Go to section">
+    <ChromeSubmenu label="跳转到分区">
       {sections.map((section) => (
         <ChromeMenuItem key={section.id} onSelect={() => goToSection(section.id)}>
           {section.text.trim()}

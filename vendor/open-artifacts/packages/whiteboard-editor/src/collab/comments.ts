@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -55,7 +55,7 @@ export const MAX_COMMENT_BYTES = COMMENT_TEXT_BYTES;
 export const MAX_THREADS = 500;
 
 /** What a comment on the whole board is on. */
-const WHOLE_BOARD = 'Whole board';
+const WHOLE_BOARD = '整块白板';
 
 /** Screen pixels a press must move in comment mode to comment on an area. */
 const AREA_DRAG_PX = 6;
@@ -75,7 +75,7 @@ const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
   parse: (anchor) => ({ anchor }),
   serialize: (anchor) => anchor.anchor,
-  label: (anchor) => anchor.label ?? 'Board',
+  label: (anchor) => anchor.label ?? '白板',
   detail: (anchor) => anchor.detail,
   location: (anchor) => anchor.location ?? {},
   canComment: () => maybeSession()?.canComment ?? false,

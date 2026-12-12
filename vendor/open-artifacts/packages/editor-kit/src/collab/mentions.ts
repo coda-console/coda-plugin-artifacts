@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@` in a comment box: the name being typed before the caret, who it can name, what a pick puts in the text, and whom
  * a message names when it is sent. Pure: no DOM.
@@ -159,7 +160,7 @@ export const peopleNamed = (to: readonly string[]): number => to.filter((key) =>
 
 /** What refuses a comment that names more than {@link MENTION_PEOPLE_LIMIT} people. */
 export function mentionLimitText(verb: 'post' | 'save'): string {
-  return `A comment can mention up to ${MENTION_PEOPLE_LIMIT} people. Remove some mentions to ${verb}.`;
+  return `每条批注最多提及 ${MENTION_PEOPLE_LIMIT} 人。请减少提及后再试。`;
 }
 
 /** The names a sent message's mentions are drawn for: the agent's when it went to the agent, and the people it named. */
@@ -219,5 +220,5 @@ export function stillClosed(closed: ClosedMention | null, typed: TypedMention | 
 
 /** What the status region says about the highlighted row. */
 export function optionPosition(label: string, index: number, total: number): string {
-  return `${label}, ${index + 1} of ${total}`;
+  return `${label}，第 ${index + 1} 项，共 ${total} 项`;
 }

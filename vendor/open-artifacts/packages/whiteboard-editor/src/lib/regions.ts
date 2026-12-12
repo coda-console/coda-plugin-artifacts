@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The page's regions for F6 / ⇧F6: which come in what order, which key
  * moves between them, and when the page may say how.
@@ -19,10 +20,10 @@ export const SELECTION_HINT_DELAY_MS = 2000;
 export const REGION_HINT_QUIET_MS = 1500;
 
 /** Said when the keyboard first reaches one of the page's toolbars. */
-export const REGION_HINT = 'Press F6 to move between the toolbars and the board.';
+export const REGION_HINT = '按 F6 在工具栏和白板之间切换。';
 
 /** Said a moment after something is selected from the keyboard. */
-export const SELECTION_REGION_HINT = 'Press F6 to reach the selection toolbar.';
+export const SELECTION_REGION_HINT = '按 F6 前往选区工具栏。';
 
 /** The parts of a key press {@link regionKeyStep} reads. */
 export interface RegionKeyPress {

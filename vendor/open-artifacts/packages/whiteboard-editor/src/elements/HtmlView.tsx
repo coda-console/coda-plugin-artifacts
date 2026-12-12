@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The view of an HTML embed: a small tab with the page's title above a
  * card that runs the HTML in a sandboxed frame (see `embed.ts`).
@@ -89,7 +90,7 @@ export const HtmlView = memo(function HtmlView({ element }: { element: HtmlEleme
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
   const live = useIsLive(element.id);
-  const title = htmlDocumentTitle(element.html) ?? 'Embed';
+  const title = htmlDocumentTitle(element.html) ?? '嵌入内容';
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element) };
   return (
     <div {...item} className="wb-el wb-html" style={style} {...(live ? { 'data-wb-live': '' } : {})}>
@@ -122,7 +123,7 @@ function StoppedEmbed({ id, reason, refusal }: { id: HtmlElement['id']; reason: 
   return (
     <div className="wb-html-stopped" role="note">
       <div>
-        <strong>This embed was stopped.</strong> {refusal ?? EMBED_STOP_MESSAGES[reason ?? 'navigated']}
+        <strong>嵌入内容已停止运行。</strong> {refusal ?? EMBED_STOP_MESSAGES[reason ?? 'navigated']}
         {hint !== undefined ? ` ${hint}` : null}
       </div>
       {again ? (
@@ -135,7 +136,7 @@ function StoppedEmbed({ id, reason, refusal }: { id: HtmlElement['id']; reason: 
           onClick={() => runEmbedAgain(id)}
         >
           <RotateCw size={14} aria-hidden="true" />
-          Run it again
+          重新运行
         </button>
       ) : null}
     </div>

@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { copyFile, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { boardsHandler } from '../plugin/lib/boards.mjs';
+import { boardsHandler, listBoards } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { registerFile, sha256 } from '../plugin/lib/files.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { boardName } from '../plugin/view/host/shell.mjs';
 import { pathOfInput, problemOfInput } from '../plugin/view/host/entry.mjs';
 import { mockCoda, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
@@ -260,4 +261,44 @@ test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .b
   assert.equal(await open('../x.board.json'), 'not_found');
   assert.equal(await open('disguised.board.json'), 'not_board');
   assert.equal(await open('nothing.board.json'), 'not_found');
+});
+
+test('新建空白白板可直接打开，支持附带后缀，重名或非法名称不会覆盖已有文件', async () => {
+  const { handler, workspace, state, mock } = await start();
+  const create = (title) => post(handler, '/create', { session: 's1', title });
+  for (const name of [null, '', '   ', '.board.json', '.hidden', '../other', 'a/b', 'a\\b', 'a:b', 'x\0', '长'.repeat(90)]) {
+    assert.equal((await create(name)).body.error.code, 'invalid', String(name));
+  }
+  const path = '空白画布.board.json';
+  const results = await Promise.all([create(' 空白画布 '), create(path)]);
+  assert.deepEqual(results.map((one) => one.status).sort(), [200, 409]);
+  assert.deepEqual(results.find((one) => one.status === 200).body, { path });
+  const board = JSON.parse(await readFile(join(workspace, path), 'utf8'));
+  assert.equal(board.title, '空白画布');
+  assert.deepEqual(board.items, []);
+  assert.equal((await registerFile(mock.coda, state, { session: 's1', path })).path, path);
+  await writeFile(join(workspace, path), '保留原文');
+  assert.equal((await create('空白画布')).status, 409);
+  assert.equal(await readFile(join(workspace, path), 'utf8'), '保留原文');
+});
+
+test('只在确有第 201 块白板时标注截断，读取失败不报空目录', async () => {
+  const { workspace, handler } = await start();
+  const list = async () => (await post(handler, '/list', { session: 's1' })).body;
+  await Promise.all(Array.from({ length: 200 }, (_, i) => writeFile(join(workspace, `${i}.board.json`), '{}')));
+  await writeFile(join(workspace, 'z.txt'), '');
+  const exact = await list();
+  assert.equal(exact.boards.length, 200);
+  assert.equal(exact.truncated, undefined);
+  await mkdir(join(workspace, 'z'));
+  await writeFile(join(workspace, 'z/last.board.json'), '{}');
+  assert.deepEqual(await list(), { ...exact, truncated: true });
+  await assert.rejects(listBoards(join(workspace, 'z.txt')), { code: 'unavailable', message: /无法读取工作目录/ });
+});
+
+test('标题优先取白板名，缺失时仅保留文件名主体', () => {
+  assert.equal(boardName('notes/test.board.json', '  项目讨论  '), '项目讨论');
+  assert.equal(boardName('notes/第 1.2 版.board.json', '  '), '第 1.2 版');
+  assert.equal(boardName('资料/空白.board.json'), '空白');
+  assert.equal(boardName(''), '白板');
 });

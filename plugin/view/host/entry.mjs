@@ -2,10 +2,11 @@
 // - 这个会话上次打开过白板（last）就直接打开它；打不开（文件不在了等）再显示入口，写明原因。
 // - 列出当前会话工作目录里的 .board.json（boards 服务的 /list），点一个就打开；
 //   一个都没有时显示一句提示和「新建示例白板」（boards 服务的 /sample，在工作目录下写 sample.board.json，随即打开它）。
+// - 有工作目录即可按名称新建空白白板（boards 服务的 /create），已有的文件不覆盖；
 // - 按路径打开：输入或粘贴相对工作目录的路径，或绝对路径。这里只去掉引号、file:// 前缀，挡掉明显不是白板的输入；
 //   在不在工作目录内、是不是 .board.json（解开链接后）由模块的 /open 核对，它的原因照样写出来。
 // open 失败就把原因写在入口下面，可以换一个再试。
-// 列出白板、新建示例白板经调用方的 step（startup.mjs）跑：过了上限外壳会提示、留证据，这里照常等。
+// 列出白板、新建白板经调用方的 step（startup.mjs）跑：过了上限外壳会提示、留证据，这里照常等。
 import { call } from './service.mjs';
 
 const BOARD_EXTENSION = '.board.json';
@@ -44,6 +45,9 @@ export function chooseBoard({ session, open, path, signal, last = null, forget =
   const reason = entry.querySelector('.ca-entry-reason');
   const list = entry.querySelector('.ca-entry-list');
   const sample = entry.querySelector('.ca-entry-sample');
+  const retry = entry.querySelector('.ca-entry-retry');
+  const title = entry.querySelector('.ca-entry-title');
+  const create = entry.querySelector('.ca-entry-new');
   const input = entry.querySelector('.ca-entry-path');
   const go = entry.querySelector('.ca-entry-go');
   const error = entry.querySelector('.ca-entry-error');
@@ -55,12 +59,13 @@ export function chooseBoard({ session, open, path, signal, last = null, forget =
 
   return new Promise((resolve) => {
     let busy = false;
-    const attempt = async (getPath) => {
+    const attempt = async (getPath, action = '打不开') => {
       if (busy || signal?.aborted) return;
       busy = true;
       error.textContent = '';
       try {
         const path = await getPath();
+        action = '打不开';
         if (signal?.aborted) return;
         hint.textContent = `正在打开 ${path}…`;
         const opened = await open(path);
@@ -68,7 +73,7 @@ export function chooseBoard({ session, open, path, signal, last = null, forget =
         resolve(opened);
       } catch (failure) {
         if (signal?.aborted) return;
-        error.textContent = `打不开：${failure?.message ?? failure}`;
+        error.textContent = `${action}：${failure?.message ?? failure}`;
         await refresh();
       } finally {
         busy = false;
@@ -77,25 +82,26 @@ export function chooseBoard({ session, open, path, signal, last = null, forget =
 
     async function refresh() {
       entry.hidden = false;
+      entry.querySelector('.ca-entry-create').hidden = false;
+      retry.hidden = true;
       hint.textContent = '正在找工作目录里的白板…';
       list.replaceChildren();
       sample.hidden = true;
-      let boards;
+      let boards, truncated, skipped;
       try {
-        ({ boards } = await step('list', () => call('boards/list', { session }, { signal })));
+        ({ boards, truncated, skipped } = await step('list', () => call('boards/list', { session }, { signal })));
       } catch (failure) {
         if (signal?.aborted) return;
-        hint.textContent = '';
-        error.textContent = `列不出白板：${failure?.message ?? failure}`;
+        retry.hidden = false;
+        hint.textContent = `列不出白板：${failure?.message ?? failure}`;
         return;
       }
       if (signal?.aborted) return;
-      if (boards.length === 0) {
-        hint.textContent = '工作目录里还没有 .board.json 白板。';
-        sample.hidden = false;
-        return;
-      }
-      hint.textContent = '工作目录里的白板：';
+      sample.hidden = boards.length > 0 || !!skipped;
+      retry.hidden = !skipped;
+      const summary = truncated ? `仅显示前 ${boards.length} 块白板，其余可按路径打开。`
+        : boards.length ? '工作目录里的白板' : skipped ? '暂未找到白板。' : '工作目录里还没有 .board.json 白板。';
+      hint.textContent = skipped ? `${summary} 有 ${skipped} 个子目录无法读取，列表可能不完整。` : summary;
       list.replaceChildren(...boards.map(({ path }) => {
         const item = document.createElement('li');
         const button = document.createElement('button');
@@ -118,6 +124,21 @@ export function chooseBoard({ session, open, path, signal, last = null, forget =
       }
       attempt(async () => path);
     };
+    retry.addEventListener('click', () => {
+      if (!busy) refresh();
+    });
+    const newBoard = () => {
+      if (!title.value.trim()) {
+        error.textContent = '请输入新白板名称';
+        title.focus();
+        return;
+      }
+      attempt(async () => (await step('create', () => call('boards/create', { session, title: title.value }, { signal }))).path, '无法新建白板');
+    };
+    create.addEventListener('click', newBoard);
+    title.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing) newBoard();
+    });
     go.addEventListener('click', byPath);
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing) byPath();

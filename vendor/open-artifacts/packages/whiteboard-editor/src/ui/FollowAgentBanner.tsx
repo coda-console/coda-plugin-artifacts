@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The banner while the agent works on the board (see
  * `services/follow-agent.ts`): "Following the agent" with Stop at the top
@@ -60,7 +61,7 @@ export function FollowAgentBanner(): ReactNode {
   const pill = unseen > 0 ? <NewWorkPill unseen={unseen} heading={heading} edge={edge} /> : null;
   return (
     <div className="pointer-events-none absolute inset-0 z-30" data-wb-follow-agent-banner="">
-      <div className="absolute inset-x-0 top-[calc(12px+env(safe-area-inset-top,0px))] flex flex-col items-center gap-2">
+      <div className="absolute inset-x-0 top-[12px] flex flex-col items-center gap-2">
         {following && (
           <Card {...mark} role="group" aria-label={WORDS.following} className="pointer-events-auto flex items-center gap-2 py-1 pl-3 pr-1 text-[13px]">
             <i aria-hidden="true" className="size-2 rounded-full bg-chrome-accent" />

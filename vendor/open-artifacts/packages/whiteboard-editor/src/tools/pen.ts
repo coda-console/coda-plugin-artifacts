@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Pen tool: freehand strokes. Samples are collected in board units and
  * previewed straight into the overlay's SVG path (no React render per
@@ -172,7 +173,7 @@ export function penPress(sample: PointerSample): Gesture | null {
       finish();
       if (pressure) notePenStroke();
       const stroke = strokeFromSamples(samples, color, width, pressure ? factors : undefined);
-      if (stroke) addElements([stroke], 'Draw', { select: false });
+      if (stroke) addElements([stroke], '绘制', { select: false });
     },
     cancel() {
       finish();

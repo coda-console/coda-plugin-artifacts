@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The sticker picker: search, the upload cell (a picture from this
  * device), the face sticker (a vote with your avatar), recent stickers and
@@ -48,7 +49,7 @@ function placeFaceSticker(): void {
 /** The picker's packs. */
 type StickerPack = 'icons' | 'emoji';
 
-const PACK_LABELS: Record<StickerPack, string> = { icons: 'Icons', emoji: 'Emoji' };
+const PACK_LABELS: Record<StickerPack, string> = { icons: '图标', emoji: '表情' };
 
 /** One cell of the grid. */
 interface Cell {
@@ -201,14 +202,14 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
               }
             }}
             role="searchbox"
-            placeholder="Search stickers"
-            aria-label="Search stickers"
+            placeholder="搜索贴纸"
+            aria-label="搜索贴纸"
             maxLength={40}
             className="min-w-0 flex-1 bg-transparent text-[14px] text-chrome-fg outline-none placeholder:text-chrome-muted"
           />
         </label>
         {searching ? null : (
-          <div role="tablist" aria-label="Sticker packs" className="flex shrink-0 rounded-[8px] bg-chrome-hover p-0.5">
+          <div role="tablist" aria-label="贴纸包" className="flex shrink-0 rounded-[8px] bg-chrome-hover p-0.5">
             {(Object.keys(PACK_LABELS) as StickerPack[]).map((name) => (
               <button
                 key={name}
@@ -225,15 +226,15 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
         )}
       </div>
       <div ref={gridRef} onKeyDown={onGridKeyDown} {...drag.handlers} className="max-h-[min(312px,calc(100vh-180px))] touch-pan-y overflow-y-auto overscroll-contain">
-        {nothing ? <p role="status" className="px-2 py-1 text-[13px] text-chrome-muted">No matching stickers</p> : null}
+        {nothing ? <p role="status" className="px-2 py-1 text-[13px] text-chrome-muted">没有匹配的贴纸</p> : null}
         {!searching ? (
           <div className="grid grid-cols-7 gap-0.5 pb-1">
             {onUpload ? (
-              <Tip label="Upload a picture" side="top">
+              <Tip label="上传图片" side="top">
                 <button
                   type="button"
                   data-sticker-cell=""
-                  aria-label="Upload a picture"
+                  aria-label="上传图片"
                   onClick={onUpload}
                   className="grid aspect-square place-items-center rounded-[8px] text-chrome-muted outline-none hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-accent"
                 >
@@ -241,14 +242,14 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
                 </button>
               </Tip>
             ) : null}
-            {me ? <StickerCell cell={{ key: FACE_STICKER_ART, choice: { art: FACE_STICKER_ART }, title: 'Vote with your face', find: [] }} me={me} onPick={pick} fixed /> : null}
+            {me ? <StickerCell cell={{ key: FACE_STICKER_ART, choice: { art: FACE_STICKER_ART }, title: '用头像投票', find: [] }} me={me} onPick={pick} fixed /> : null}
             {recent.map((cell) => (
               <StickerCell key={`recent:${cell.key}`} cell={cell} onPick={pick} />
             ))}
           </div>
         ) : null}
         {searching ? (
-          <div role="group" aria-label="Matching stickers" className="grid grid-cols-7 gap-0.5">
+          <div role="group" aria-label="匹配的贴纸" className="grid grid-cols-7 gap-0.5">
             {typedEmoji ? <StickerCell cell={typedEmoji} onPick={pick} /> : null}
             {shown.map((cell) => (typedEmoji?.key === cell.key ? null : <StickerCell key={cell.key} cell={cell} onPick={pick} />))}
           </div>
@@ -295,7 +296,7 @@ function StickerCell({ cell, me, onPick, fixed = false }: StickerCellProps) {
         type="button"
         data-sticker-cell=""
         {...dragData}
-        aria-label={`Pick sticker: ${cell.title}`}
+        aria-label={`选择贴纸 · ${cell.title}`}
         onClick={(event: MouseEvent<HTMLButtonElement>) => onPick(cell.choice, event.detail === 0)}
         className="grid aspect-square place-items-center rounded-[8px] outline-none transition-transform hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-accent active:scale-95"
       >

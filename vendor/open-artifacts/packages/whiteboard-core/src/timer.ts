@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The shared board timer: one countdown everyone sees, stored whole as the
  * `board/timer` document. Pure functions over {@link TimerFields}; `now` is
@@ -117,16 +118,16 @@ export function digitsToTimerMs([minutes, seconds]: readonly [string, string]): 
 export function formatTimerDuration(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.floor((ms % 60_000) / 1000);
-  const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-  return [minutes > 0 ? unit(minutes, 'minute') : '', seconds > 0 || minutes === 0 ? unit(seconds, 'second') : ''].filter(Boolean).join(' ');
+  const unit = (count: number, word: string) => `${count} ${word}`;
+  return [minutes > 0 ? unit(minutes, '分钟') : '', seconds > 0 || minutes === 0 ? unit(seconds, '秒') : ''].filter(Boolean).join(' ');
 }
 
 /** The timer for assistive tech: "Shared timer, 3 minutes, running". */
 export function describeTimer(remainingMs: number, running: boolean): string {
-  if (running && remainingMs <= 0) return 'Shared timer, time’s up';
+  if (running && remainingMs <= 0) return '共享倒计时，时间到';
   const minutes = Math.ceil(remainingMs / 60_000);
-  const left = remainingMs < 60_000 ? 'less than a minute' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-  return `Shared timer, ${left}, ${running ? 'running' : 'paused'}`;
+  const left = remainingMs < 60_000 ? '不足一分钟' : `${minutes} 分钟`;
+  return `共享倒计时，剩余${left}，${running ? '计时中' : '已暂停'}`;
 }
 
 /** The board content with a timer set (or removed with `undefined`). */

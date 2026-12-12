@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Paints a whole board onto a 2D canvas, element by element, the way the
  * board draws it (no DOM capture, so embeds never run and nothing outside
@@ -688,7 +689,7 @@ function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
       ctx.font = canvasFontFor(13, 500);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(htmlDocumentTitle(el.html) ?? 'Embed', el.x + el.w / 2, el.y + el.h / 2, Math.max(0, el.w - 24));
+      ctx.fillText(htmlDocumentTitle(el.html) ?? '嵌入内容', el.x + el.w / 2, el.y + el.h / 2, Math.max(0, el.w - 24));
       ctx.restore();
       return;
     }
@@ -767,7 +768,7 @@ export function drawBoardCanvas(options: PaintOptions): HTMLCanvasElement {
   canvas.width = frame.width;
   canvas.height = frame.height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This browser cannot draw the board picture.');
+  if (!ctx) throw new Error('当前浏览器无法绘制白板图片。');
   const palette = BOARD_THEME_COLORS[scheme];
   const scope: PaintScope = {
     ctx,
@@ -784,7 +785,7 @@ export function drawBoardCanvas(options: PaintOptions): HTMLCanvasElement {
   ctx.fillStyle = boardInkColor(scheme);
   ctx.font = canvasFontFor(24, 600);
   ctx.textBaseline = 'middle';
-  ctx.fillText(options.title || 'Whiteboard', 24, frame.titleBar / 2, frame.width - 48);
+  ctx.fillText(options.title || '白板', 24, frame.titleBar / 2, frame.width - 48);
   ctx.strokeStyle = palette.grid;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -834,6 +835,6 @@ export function drawBoardCanvas(options: PaintOptions): HTMLCanvasElement {
 /** Encodes a canvas as a PNG. Rejects when the browser cannot encode it. */
 export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The board picture could not be encoded.'))), 'image/png');
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('无法生成白板图片。'))), 'image/png');
   });
 }

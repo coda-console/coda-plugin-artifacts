@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：面板里加「本会话 / 全部」切换（history 能力有 scope 时）；「恢复选中元素」经宿主的局部恢复。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：面板里加「本会话 / 全部」切换（history 能力有 scope 时）；「恢复选中元素」经宿主的局部恢复。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Version history on the board: the panel (`HistoryPanel` from the UI
  * package) on the right, and a read-only preview of a past version over the
@@ -75,7 +75,7 @@ function VersionHistoryPanel(): ReactNode {
   const scope = useHistoryScope(history);
   if (!open || !history) return null;
   return (
-    <aside className="wb-history-panel" aria-label="Version history">
+    <aside className="wb-history-panel" aria-label="版本历史">
       <HistoryPanel
         className="min-h-0 flex-1"
         history={history}
@@ -202,44 +202,44 @@ function VersionPreview(): ReactNode {
   const editable = canRestore && (maybeSession()?.canEdit ?? false);
   const pickedSet = new Set(picked);
   return (
-    <div className="wb-history-preview" role="region" aria-label={`Version ${n}, read-only`}>
+    <div className="wb-history-preview" role="region" aria-label={`版本 ${n}，只读`}>
       <div className="wb-history-banner">
         <History className="size-4 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px]">
-          Previewing version {n}
-          {editable && !empty ? <span className="text-chrome-muted"> · click elements to pick them</span> : null}
+          正在预览版本 {n}
+          {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
         </span>
         {editable && picked.length > 0 ? (
           <Button size="sm" icon={<RotateCcw className="size-3.5" />} onClick={() => void restorePickedElements()}>
-            Restore {picked.length === 1 ? 'element' : `${picked.length} elements`}
+            恢复 {picked.length} 个元素
           </Button>
         ) : null}
         {editable ? (
           <Button size="sm" variant="primary" icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirm(true)}>
-            Restore this version
+            恢复此版本
           </Button>
         ) : null}
         <Button size="sm" icon={<X className="size-3.5" />} onClick={() => void previewVersion(null)}>
-          Back to current
+          返回当前版本
         </Button>
       </div>
       <div ref={stage} className="wb-history-stage">
         {loading || painting ? (
-          <Loader2 className="size-5 animate-spin text-chrome-muted" aria-label="Loading the version" />
+          <Loader2 className="size-5 animate-spin text-chrome-muted" aria-label="正在加载版本" />
         ) : error ? (
-          <p className="text-[13px] text-chrome-muted">This version could not be read: {error}</p>
+          <p className="text-[13px] text-chrome-muted">无法读取此版本 {error}</p>
         ) : empty ? (
-          <p className="text-[13px] text-chrome-muted">The board was empty in this version.</p>
+          <p className="text-[13px] text-chrome-muted">此版本的白板为空。</p>
         ) : painted && fit > 0 ? (
           <div className="relative shadow-chrome" style={{ width: painted.frame.width * fit, height: painted.frame.height * fit }}>
-            <img src={painted.url} alt={`The board as version ${n} left it`} className="block size-full select-none" draggable={false} />
+            <img src={painted.url} alt={`白板版本 ${n}`} className="block size-full select-none" draggable={false} />
             {editable
               ? boxes.map((box) => (
                   <button
                     key={box.id}
                     type="button"
                     aria-pressed={pickedSet.has(box.id)}
-                    aria-label={`Pick element ${box.id}`}
+                    aria-label={`选择元素 ${box.id}`}
                     className={cn('wb-history-pick', pickedSet.has(box.id) && 'wb-history-picked')}
                     style={{ left: `${box.left * 100}%`, top: `${box.top * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}
                     onClick={() => togglePicked(box.id)}
@@ -252,9 +252,9 @@ function VersionPreview(): ReactNode {
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title={`Restore version ${n}?`}
-        description="The whole board goes back to how this version left it. Everyone on the board sees the change, and the current board stays in the history."
-        confirmLabel="Restore"
+        title={`恢复版本 ${n}？`}
+        description="整块白板将恢复到此版本。所有人都能看到改动，当前版本保留在历史中。"
+        confirmLabel="恢复"
         onConfirm={() => {
           setConfirm(false);
           void restoreVersion(n);

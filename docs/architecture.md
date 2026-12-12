@@ -94,7 +94,7 @@ flowchart TB
 | 地方 | 现在只认白板的部分 |
 | --- | --- |
 | `lib/files.mjs` | 导出 `BOARD_EXTENSION`，只给 `boards.mjs` 用 |
-| `lib/boards.mjs` | 入口列表只列 `.board.json`，示例文件是 `sample.board.json` |
+| `lib/boards.mjs` | 入口列出 `.board.json`，按名称新建空白白板或创建 `sample.board.json` 示例 |
 | `view/host/entry.mjs` | 按路径打开前先挡下不以 `.board.json` 结尾的输入，提示文字写死白板 |
 | `lib/tools.mjs` | 线程摘要（`threadSummary`）里的 `ids` 取 `location.ids`，是白板元素的形状；批注锚点不随文本改动定位 |
 | 视图 | 编辑器、能力都是 OA 白板的；别的格式要各自的编辑器 |
@@ -110,7 +110,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时用 `coda.replace` 登记。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以两个协议各用各的。
 - **会话的身份**：处理函数取 `ctx.caller.parent`（`coda/thread@1`）作调用的会话，按它的工作目录核对文件；没有就报 `no_session`。
-- **体积预算**：会话工具按整个插件合计，超过 8192 B 是提醒，超过 12288 B 这个插件的工具一个都不列；拆协议不多出余量。现在 11 个工具合计 8064 B。所以 description 只写一句，细节写进技能 `plugin/skills/board/SKILL.md`；`coda plugin check plugin` 列出每个工具的字节数。
+- 两个协议共用整个插件的**会话工具预算**。11 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/board/SKILL.md`。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对 SKILL 和知会里提到的都存在。
 
 ## 4. 状态目录与持久化

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Whiteboard editor: connects to the host, starts live sync, and lays
  * out the board surface with its floating chrome.
@@ -74,7 +74,7 @@ export function App() {
 
   if (phase.kind === 'failed') {
     return (
-      <EmptyState icon={<TriangleAlert className="size-6" />} title="This board could not open">
+      <EmptyState icon={<TriangleAlert className="size-6" />} title="无法打开白板">
         {phase.message}
       </EmptyState>
     );
@@ -97,8 +97,8 @@ export function App() {
         {ready && (
           <>
             {paused && <div role="status" className="wb-recovery">
-              Pictures and embeds are paused because the last load was interrupted.
-              <button type="button" onClick={() => void showBoardMedia()}>Show pictures and embeds</button>
+              上次加载中断，已暂停显示图片和嵌入内容。
+              <button type="button" onClick={() => void showBoardMedia()}>显示图片和嵌入内容</button>
             </div>}
             <BoardPill />
             <BoardFoot />
@@ -115,7 +115,7 @@ export function App() {
       {!revealed && (
         <div className="wb-veil" data-wb-veil="" role="status">
           <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-          <span>Opening the board…</span>
+          <span>正在打开白板…</span>
         </div>
       )}
     </div>

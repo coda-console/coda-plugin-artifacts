@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉超限视频的压缩队列（editor-kit 的 video-shrink，用 mediabunny）；超过上限的视频直接不收；上传占位只给这一页自己画（多人协作已裁掉）；切换后丢弃在途图片和视频导入结果。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉超限视频的压缩队列（editor-kit 的 video-shrink，用 mediabunny）；超过上限的视频直接不收；上传占位只给这一页自己画（多人协作已裁掉）；切换后丢弃在途图片和视频导入结果。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Adding pictures and videos to the board, from the toolbar's file picker,
  * a drop or a paste.
@@ -159,7 +159,7 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
   if (media.length === 0) return;
   const room = !wouldExceedElementLimit(useBoard.getState().board.content, media.length);
   if (!room) {
-    toast.add({ title: 'The board is full.', description: 'Remove something to make room.' });
+    toast.add({ title: '白板已满。', description: '请先移除部分元素。' });
     return;
   }
   const center = at ?? viewCenter();
@@ -194,11 +194,11 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
   });
   if (refused.length > 0) {
     const [reason, file] = refused[0]!;
-    toast.add({ title: mediaRefusalMessage(reason, isVideoFile(file)), ...(refused.length > 1 ? { description: `${refused.length} files were not added.` } : {}) });
+    toast.add({ title: mediaRefusalMessage(reason, isVideoFile(file)), ...(refused.length > 1 ? { description: `未能添加 ${refused.length} 个文件。` } : {}) });
   }
   const added =
     elements.length > 0 &&
-    changeElements((current) => [...current, ...elements], { label: elements.length === 1 ? (elements[0]!.video ? 'Add video' : 'Add picture') : 'Add pictures' });
+    changeElements((current) => [...current, ...elements], { label: elements.length === 1 ? (elements[0]!.video ? '添加视频' : '添加图片') : '添加图片' });
   for (const item of placed) {
     endUpload(item.element.id);
     URL.revokeObjectURL(item.preview);

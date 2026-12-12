@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -25,11 +26,11 @@ import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type Boa
 export function agentStateLabel(thread: CommentThread): string | undefined {
   switch (thread.agent?.status) {
     case 'pending':
-      return 'Sent to the agent';
+      return '已发给助手';
     case 'delivered':
-      return 'The agent has it';
+      return '助手已收到';
     case 'replied':
-      return 'The agent replied';
+      return '助手已回复';
     default:
       return undefined;
   }
@@ -50,6 +51,7 @@ export function CommentPins() {
   const board = useCamera((state) => state.camera);
   const width = useCamera((state) => state.width);
   const height = useCamera((state) => state.height);
+  const insets = useCamera((state) => state.insets);
   const agent = useAgentBadge();
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
@@ -80,7 +82,7 @@ export function CommentPins() {
 
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} />
     </div>
   );
 }

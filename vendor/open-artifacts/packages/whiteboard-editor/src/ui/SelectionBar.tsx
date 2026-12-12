@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection bar ("Selection actions"): a floating bar of commands for
  * the selected items, placed above the selection (below it when there is
@@ -50,7 +51,7 @@ import {
   blockColorHex,
   normalizeBoardTextSize,
   textStyleForSize,
-  capitalizeFirstLetter,
+  COLOR_LABELS,
   elementBoundsWithTitle,
   isElementLocked,
   selectionChromeFor,
@@ -338,7 +339,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
         ? TEXT_SIZE_STYLES[size].label
         : sizes.every((value) => (value ?? 'small') === 'small')
           ? TEXT_SIZE_STYLES.small.label
-          : 'Mixed';
+          : '混合';
 
   const hollow = shapes.some((shape) => shape.type === 'shape' && shape.hollow === true);
   const allHollow = shapes.length > 0 && shapes.length === fillable.length && shapes.every((shape) => shape.type === 'shape' && shape.hollow === true);
@@ -368,7 +369,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
     textColor: styleableBy(texts, false) ? { current: sameValue(texts.map((text) => (text.type === 'text' ? text.color : undefined))) } : undefined,
     fill: styleableBy(fillable, true)
       ? {
-          label: onlyTables ? 'Header color' : 'Fill color',
+          label: onlyTables ? '表头颜色' : '填充颜色',
           current: fillShown ? sharedFill : undefined,
           none:
             shapes.length > 0 && shapes.length === fillable.length
@@ -422,9 +423,9 @@ function paintLines(color: InkColor, kind: StrokeKind, strokeless = false): bool
           return element;
       }
     },
-    { label: kind === 'border' ? 'Border' : 'Ink color' },
+    { label: kind === 'border' ? '边框' : '笔迹颜色' },
   );
-  if (changed) announce(strokeless ? 'Border solid' : colorUpdatedMessage(kind === 'border' ? 'outline' : kind));
+  if (changed) announce(strokeless ? '实线边框' : colorUpdatedMessage(kind === 'border' ? 'outline' : kind));
   return changed;
 }
 
@@ -433,7 +434,7 @@ function paintTextColor(color: InkColor): boolean {
   if (!ensureEditable()) return false;
   const ids = withoutLockedIds(boardElements(), selectedIds());
   if (ids.size === 0) return refuse(LOCKED_MESSAGE);
-  const changed = patchElements(ids, (element) => (element.type === 'text' && element.color !== color ? { ...element, color } : element), { label: 'Text color' });
+  const changed = patchElements(ids, (element) => (element.type === 'text' && element.color !== color ? { ...element, color } : element), { label: '文字颜色' });
   if (changed) announce(colorUpdatedMessage('text'));
   return changed;
 }
@@ -450,7 +451,7 @@ function shortcutLabel(key: string, options: { mod?: boolean; shift?: boolean; a
 
 /** A block kind's name. */
 function blockKindLabel(kind: BlockKind): string {
-  return kind === 'text' ? 'Text' : SHAPE_KIND_LABELS[kind];
+  return kind === 'text' ? '文字' : SHAPE_KIND_LABELS[kind];
 }
 
 /** Every kind a shape or text can turn into, in tray order. */
@@ -458,13 +459,13 @@ const BLOCK_KINDS: readonly BlockKind[] = [...BASIC_SHAPE_KINDS, ...MORE_SHAPE_K
 
 /** Arrow end styles as named in the menu. */
 const ARROW_HEAD_LABELS: Readonly<Record<ArrowHeadKind, string>> = {
-  none: 'None',
-  arrow: 'Arrowhead',
-  circle: 'Circle',
+  none: '无',
+  arrow: '箭头',
+  circle: '圆形',
 };
 
 /** Line styles as named in the line popovers. */
-const LINE_STYLE_LABELS: Readonly<Record<LineStyle, string>> = { none: 'None', solid: 'Solid', dashed: 'Dashed', flowing: 'Flowing' };
+const LINE_STYLE_LABELS: Readonly<Record<LineStyle, string>> = { none: '无', solid: '实线', dashed: '虚线', flowing: '流动' };
 
 /** Alignment edges, in the align popover's two rows. */
 const ALIGN_EDGE_ROWS: readonly (readonly { edge: AlignEdge; icon: ReactNode }[])[] = [
@@ -540,13 +541,13 @@ function useInkSwatches(): Swatch[] {
 /** Palette inks then board inks, drawn for the scheme. */
 function inkSwatches(added: readonly BoardInk[] | undefined, scheme: Parameters<typeof themedInkColor>[1]): Swatch[] {
   return [
-    ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: capitalizeFirstLetter(name) })),
+    ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: COLOR_LABELS[name] })),
     ...(added ?? []).map((entry) => ({ name: entry.color, value: themedInkColor(entry.color, scheme), label: entry.color.toUpperCase() })),
   ];
 }
 
 /** The fill swatches: the block palette. */
-const FILL_SWATCHES: readonly Swatch[] = NOTE_COLORS.map((name) => ({ name, value: blockColorHex(name), label: capitalizeFirstLetter(name) }));
+const FILL_SWATCHES: readonly Swatch[] = NOTE_COLORS.map((name) => ({ name, value: blockColorHex(name), label: COLOR_LABELS[name] }));
 
 /* ------------------------------------------------------------------------ */
 /* Controls                                                                 */
@@ -593,7 +594,7 @@ function ColorSwatchButton({
   onPick: (name: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const rows = useMemo<Swatch[]>(() => (none ? [{ name: NONE, value: NONE_SWATCH, label: 'None' }, ...swatches] : [...swatches]), [none, swatches]);
+  const rows = useMemo<Swatch[]>(() => (none ? [{ name: NONE, value: NONE_SWATCH, label: '无' }, ...swatches] : [...swatches]), [none, swatches]);
   return (
     <ChromePopover
       open={open}
@@ -621,15 +622,15 @@ function ColorSwatchButton({
 
 /** The kind picker: every shape outline and Text. */
 function KindPicker({ current, side }: SideProps & { current: BlockKind | undefined }) {
-  const label = current === undefined ? 'Mixed' : blockKindLabel(current);
+  const label = current === undefined ? '混合' : blockKindLabel(current);
   return (
     <ChromePopover
       side={side}
-      label="Kind"
+      label="类型"
       className="p-1.5"
-      trigger={<ToolButton label={`Kind: ${label}`} tipSide={side} icon={current === undefined ? <Shapes aria-hidden="true" /> : <BlockKindIcon kind={current} />} />}
+      trigger={<ToolButton label={`类型 · ${label}`} tipSide={side} icon={current === undefined ? <Shapes aria-hidden="true" /> : <BlockKindIcon kind={current} />} />}
     >
-      <div role="group" aria-label="Kind" className="grid grid-cols-7 gap-0.5 max-[420px]:grid-cols-5">
+      <div role="group" aria-label="类型" className="grid grid-cols-7 gap-0.5 max-[420px]:grid-cols-5">
         {BLOCK_KINDS.map((kind) => (
           <ToolButton
             key={kind}
@@ -679,7 +680,7 @@ function moveBetweenSizes(event: KeyboardEvent<HTMLDivElement>): void {
 /** The text size panel's button: the size as text, with the control's name as its tooltip. */
 const TextSizeButton = forwardRef<HTMLButtonElement, ChromeButtonProps & { tipSide: ChromeSide }>(function TextSizeButton({ tipSide, ...rest }, ref) {
   return (
-    <Tip label="Text size" side={tipSide}>
+    <Tip label="字号" side={tipSide}>
       <ChromeButton ref={ref} size="xl" className="px-2" {...rest} />
     </Tip>
   );
@@ -701,7 +702,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
       onOpenChange={setOpen}
       side={side}
       align="center"
-      label="Text size"
+      label="字号"
       className="min-w-40 p-1.5"
       initialFocus={(openedBy) =>
         openedBy !== 'keyboard' && openedBy !== ''
@@ -713,7 +714,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
       trigger={
         <TextSizeButton
           tipSide={side}
-          aria-label={`Text size: ${chip}`}
+          aria-label={`字号 · ${chip}`}
           aria-haspopup="dialog"
           onKeyDown={(event) => {
             if (!open && isPlainArrowUpOrDown(event)) {
@@ -727,7 +728,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
       }
     >
       <div ref={panelRef}>
-        <div role="group" aria-label="Text size" onKeyDown={moveBetweenSizes}>
+        <div role="group" aria-label="字号" onKeyDown={moveBetweenSizes}>
           {TEXT_SIZES.map((size) => {
             const { px: sizePx, weight, label } = TEXT_SIZE_STYLES[size];
             const on = current === size;
@@ -756,9 +757,9 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
             if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) setOpen(false);
           }}
         >
-          Custom
+          自定义
           <ScrubNumberField
-            aria-label="Custom text size"
+            aria-label="自定义字号"
             unit="px"
             value={px ?? null}
             mixed={px === undefined}
@@ -775,7 +776,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
 
 /** The text alignment menu. */
 function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | undefined }) {
-  const name = current === undefined ? 'Alignment: mixed' : `Alignment: ${TEXT_ALIGN_LABELS[current]}`;
+  const name = current === undefined ? '多种对齐方式' : `对齐方式 · ${TEXT_ALIGN_LABELS[current]}`;
   return (
     <ChromeMenu
       side={side}
@@ -803,7 +804,7 @@ function TextColorButton({ current, side }: SideProps & { current: string | unde
   const paint = current === undefined ? undefined : themedInkColor(current, scheme);
   return (
     <ColorSwatchButton
-      label="Text color"
+      label="文字颜色"
       side={side}
       swatches={swatches}
       current={current}
@@ -865,19 +866,19 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
   const rowHeat = takesRowHeat(table, row);
   const heatAxis: TableAxis | undefined = table.heat?.cols?.[col] !== undefined ? 'cols' : rowHeat && table.heat?.rows?.[row] !== undefined ? 'rows' : undefined;
   const heatLine = heatAxis === 'cols' ? col : row;
-  const fillSwatches = useMemo<Swatch[]>(() => [{ name: NONE, value: NONE_SWATCH, label: 'None' }, ...FILL_SWATCHES], []);
+  const fillSwatches = useMemo<Swatch[]>(() => [{ name: NONE, value: NONE_SWATCH, label: '无' }, ...FILL_SWATCHES], []);
   return (
     <ChromePopover
       open={open}
       onOpenChange={setOpen}
       side={side}
-      label="Cell color"
+      label="单元格颜色"
       className="flex flex-col gap-1 p-1.5"
-      trigger={<ToolButton label="Cell color" tipSide={side} icon={<ColorChip paint={fill === '' ? undefined : tableFillPaint(fill, scheme).fill} none={fill === ''} />} />}
+      trigger={<ToolButton label="单元格颜色" tipSide={side} icon={<ColorChip paint={fill === '' ? undefined : tableFillPaint(fill, scheme).fill} none={fill === ''} />} />}
     >
       {rowHeat ? (
         <SwatchRow
-          label="Cell color"
+          label="单元格颜色"
           swatches={fillSwatches}
           current={fill === '' ? NONE : fill}
           onPick={(name) => {
@@ -888,15 +889,15 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
           className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"
         />
       ) : null}
-      <div role="group" aria-label="Heat map" className="flex flex-col">
+      <div role="group" aria-label="热力图" className="flex flex-col">
         <HeatToggle table={table} axis="cols" line={col} />
         {rowHeat ? <HeatToggle table={table} axis="rows" line={row} /> : null}
       </div>
       {heatAxis !== undefined ? (
         <>
-          <div className="px-1 pt-1 text-[12px] leading-4 text-chrome-muted">Heat map color</div>
+          <div className="px-1 pt-1 text-[12px] leading-4 text-chrome-muted">热力图颜色</div>
           <SwatchRow
-            label="Heat map color"
+            label="热力图颜色"
             swatches={FILL_SWATCHES}
             current={table.heat?.[heatAxis]?.[heatLine]}
             onPick={(name) => pickTableHeatColor(table.id, heatAxis, heatLine, name as FillColor)}
@@ -915,7 +916,7 @@ function InkButton({ stroke, side }: SideProps & { stroke: StrokeModel }) {
   const swatches = useInkSwatches();
   return (
     <ColorSwatchButton
-      label="Ink color"
+      label="笔迹颜色"
       side={side}
       swatches={swatches}
       current={stroke.color}
@@ -929,7 +930,7 @@ function InkButton({ stroke, side }: SideProps & { stroke: StrokeModel }) {
 function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel }) {
   const swatches = useInkSwatches();
   const border = stroke.kind === 'border';
-  const name = border ? 'Border' : 'Line';
+  const name = border ? '边框' : '线条';
   const styles: readonly LineStyle[] = border ? ['none', 'solid'] : ARROW_LINE_STYLES;
   const pickStyle = (style: LineStyle): void => {
     if (!border) setArrowLineStyle(style === 'none' ? 'solid' : style);
@@ -938,7 +939,7 @@ function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel })
   };
   return (
     <ChromePopover side={side} label={name} className="flex flex-col gap-1.5 p-1.5" trigger={<ToolButton label={name} tipSide={side} icon={<LineWeightIcon />} />}>
-      <div role="radiogroup" aria-label={border ? 'Border style' : 'Line style'} className="flex items-center gap-0.5">
+      <div role="radiogroup" aria-label={border ? '边框样式' : '线条样式'} className="flex items-center gap-0.5">
         {styles.map((style) => (
           <ChromeButton
             key={style}
@@ -955,7 +956,7 @@ function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel })
         ))}
       </div>
       <SwatchRow
-        label={border ? 'Border color' : 'Line color'}
+        label={border ? '边框颜色' : '线条颜色'}
         swatches={swatches}
         current={stroke.color}
         onPick={(color) => paintLines(color as InkColor, stroke.kind)}
@@ -968,7 +969,7 @@ function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel })
 
 /** One arrow end's style. */
 function ArrowEndPicker({ end, current, side }: SideProps & { end: 'start' | 'end'; current: ArrowHeadKind | undefined }) {
-  const label = `${end === 'start' ? 'Arrow start' : 'Arrow end'}: ${current === undefined ? 'mixed' : current === 'arrow' ? 'arrowhead' : current}`;
+  const label = `${end === 'start' ? '箭头起点' : '箭头终点'}: ${current === undefined ? 'mixed' : current === 'arrow' ? 'arrowhead' : current}`;
   return (
     <ChromeMenu
       side={side}
@@ -1001,13 +1002,13 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
         if (next) setDraft(image.href ?? '');
       }}
       side={side}
-      label="Picture link"
+      label="图片链接"
       className="p-2"
       trigger={
         <ToolButton
-          label="Link"
+          label="链接"
           data-fold-keep=""
-          tip={image.href === undefined ? 'Link the picture' : `Edit the link to ${linkDisplayUrl(image.href)}`}
+          tip={image.href === undefined ? '为图片添加链接' : `编辑指向 ${linkDisplayUrl(image.href)} 的链接`}
           tipSide={side}
           icon={<Link2 aria-hidden="true" />}
           pressed={image.href !== undefined}
@@ -1029,12 +1030,12 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
           spellCheck={false}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          placeholder="Paste a link"
-          aria-label="Link address"
+          placeholder="粘贴链接"
+          aria-label="链接地址"
           className="h-8 w-60 max-w-[calc(100vw-200px)] rounded-[8px] bg-chrome-field px-2 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent"
         />
         <ChromeButton type="submit" size="lg">
-          Save
+          保存
         </ChromeButton>
         {image.href !== undefined ? (
           <ChromeButton
@@ -1044,7 +1045,7 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
               setOpen(false);
             }}
           >
-            Remove
+            移除
           </ChromeButton>
         ) : null}
       </form>
@@ -1064,12 +1065,12 @@ function AlignItemsPopover({ side, refused }: SideProps & { refused: string | un
       open={open}
       onOpenChange={(next) => setOpen(next && refused === undefined)}
       side={side}
-      label="Align items"
+      label="对齐元素"
       className="p-1.5"
       trigger={
         <ToolButton
-          label="Align items"
-          tip={refused === undefined ? 'Align items' : `Align items. ${refused}`}
+          label="对齐元素"
+          tip={refused === undefined ? '对齐元素' : `对齐元素。${refused}`}
           tipSide={side}
           icon={<AlignStartVertical aria-hidden="true" />}
           aria-disabled={refused !== undefined || undefined}
@@ -1077,7 +1078,7 @@ function AlignItemsPopover({ side, refused }: SideProps & { refused: string | un
         />
       }
     >
-      <div role="group" aria-label="Align items" className="flex items-center gap-3">
+      <div role="group" aria-label="对齐元素" className="flex items-center gap-3">
         {ALIGN_EDGE_ROWS.map((row) => (
           <span key={row[0]!.edge} className="flex items-center gap-1">
             {row.map(({ edge, icon }) => (
@@ -1225,8 +1226,8 @@ export function SelectionBar(): ReactNode {
   const lockControl = typing ? null : (
     <ToolButton
       key="lock"
-      label="Lock"
-      tip={model.allLocked ? 'Unlock' : 'Lock'}
+      label="锁定"
+      tip={model.allLocked ? '解锁' : '锁定'}
       tipSide={side}
       shortcut={shortcutLabel('L', { mod: true, shift: true })}
       pressed={model.allLocked}
@@ -1238,7 +1239,7 @@ export function SelectionBar(): ReactNode {
   const moreButton = (
     <ToolButton
       key="more"
-      label="More actions"
+      label="更多操作"
       tipSide={side}
       data-fold-more=""
       aria-haspopup="menu"
@@ -1268,7 +1269,7 @@ export function SelectionBar(): ReactNode {
     coarse && !model.allLocked ? (
       <ToolButton
         key="delete"
-        label="Delete"
+        label="删除"
         tipSide={side}
         icon={<Trash2 aria-hidden="true" />}
         onClick={() => {
@@ -1302,8 +1303,8 @@ export function SelectionBar(): ReactNode {
           model.image.video === undefined ? (
             <ToolButton
               key="crop"
-              label="Crop"
-              tip={model.allLocked ? LOCKED_MESSAGE : layered !== undefined ? 'Crop' : 'Crop (or double-click the picture)'}
+              label="裁剪"
+              tip={model.allLocked ? LOCKED_MESSAGE : layered !== undefined ? '裁剪' : '裁剪（也可双击图片）'}
               tipSide={side}
               icon={<Crop aria-hidden="true" />}
               disabled={model.allLocked}
@@ -1334,7 +1335,7 @@ export function SelectionBar(): ReactNode {
     <TipGroup>
       <FoldToolbar
         ref={barRef}
-        aria-label="Selection actions"
+        aria-label="选区操作"
         data-wb-chrome=""
         data-wb-bar="selection"
         data-wb-region="selection"

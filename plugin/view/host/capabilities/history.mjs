@@ -2,7 +2,7 @@
 // - 列出（POST /files/<编号>/history）：默认只列这一页的会话的版本，可以切到这个文件的全部版本（setScope），切换后通知面板重新列出。
 //   scope、setScope 也在 capability 上（OA 契约之外，我们加的可选成员），编辑器的版本面板据此显示「本会话 / 全部」切换。
 //   每条的 n 是模块列表上的 version（这一条最后一批的版本号），读它就是这一条之后的白板；最新的一条带 current。
-// - 作者：OA 只有 person、agent、system（system 显示成「Original」）。这一页的会话里的人是 owner（面板显示「You」），
+// - 作者：OA 只有 person、agent、system（system 显示成「初始版本」）。这一页的会话里的人是 owner（面板显示「你」），
 //   别的会话的人、agent 名字里注明；外部改动（直接改文件）照 OA 的说法算 agent（「磁盘上的改动」），名字是「外部改动」。
 // - 路径照 OA 的版本历史写成 db/<集合>/<文档>（db/elements/<id>、db/board/meta）。
 // - 读某一版（files、read）：一次取整版（GET /files/<编号>/history/<版本>），按版本缓存最近几版，预览逐个文档 read 时不再请求。
@@ -27,7 +27,7 @@ const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : p
 export function authorOf({ actor, session: by }, session) {
   if (actor === 'external') return { kind: 'agent', id: 'external', name: '外部改动' };
   const other = by !== session;
-  if (actor === 'agent') return { kind: 'agent', id: `agent:${by}`, name: other ? 'Agent（别的会话）' : 'Agent' };
+  if (actor === 'agent') return { kind: 'agent', id: `agent:${by}`, name: other ? '助手（别的会话）' : '助手' };
   return other ? { kind: 'person', id: `person:${by}`, name: '我（别的会话）' } : { kind: 'person', id: 'owner', name: '我' };
 }
 

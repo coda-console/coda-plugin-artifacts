@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Moving the view to things on the board: fit the whole board, zoom to the
  * selection, go to an element or a section (a link to an element follows
@@ -56,7 +57,7 @@ export function titledSections(elements: readonly BoardElement[], measures: Elem
 export const JUMP_FLASH_MS = 1400;
 
 /** Told when a link points at an element that is no longer on the board. */
-export const MISSING_LINK_TARGET_MESSAGE = "That item isn't on this board anymore";
+export const MISSING_LINK_TARGET_MESSAGE = "此元素已从白板移除";
 
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
 let flashSerial = 0;

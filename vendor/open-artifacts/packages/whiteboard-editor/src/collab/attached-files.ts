@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Text files attached to a request for the agent.
  *
@@ -38,7 +39,7 @@ export const ATTACHED_FILE_SNIFF_BYTES = 4096;
 export const ATTACHED_FILE_NAME_MAX = 120;
 
 /** Why files over the budget were refused. */
-export const ATTACHED_FILES_TOO_LARGE = `Files on one request are limited to ${ATTACHED_FILES_MAX_BYTES / 1000} KB in total. Remove a file, or attach a smaller one.`;
+export const ATTACHED_FILES_TOO_LARGE = `每次提问的附件总计不得超过 ${ATTACHED_FILES_MAX_BYTES / 1000} KB。请移除部分附件或换用小文件。`;
 
 /* ------------------------------------------------------------------------ */
 /* Text                                                                     */
@@ -146,12 +147,12 @@ export function quotedNameList(names: readonly string[]): string {
     .slice(0, 3)
     .map((name) => `“${name}”`)
     .join(', ');
-  return names.length > 3 ? `${listed} and ${names.length - 3} more` : listed;
+  return names.length > 3 ? `${listed} 等 ${names.length} 个文件` : listed;
 }
 
 /** Message for dropped files the board cannot take (`textToo`: text files could have been attached). */
 export function unsupportedDropMessage(textToo: boolean): string {
-  return textToo ? 'Whiteboards can only take pictures, videos, and text files.' : 'Whiteboards can only take picture and video files.';
+  return textToo ? '白板只支持图片、视频和文本文件。' : '白板只支持图片和视频文件。';
 }
 
 /**
@@ -225,7 +226,7 @@ export async function attachFiles(dropped: readonly AttachableFile[]): Promise<A
   const late: string[] = [];
   const takesAtStart = takeCount;
   for (const file of dropped) {
-    const name = clipAttachedFileName(file.name ?? '') || `Untitled ${fileCount + 1}`;
+    const name = clipAttachedFileName(file.name ?? '') || `未命名 ${fileCount + 1}`;
     const whole = file.size <= ATTACHED_FILE_READ_MAX;
     const buffer = await file
       .slice(0, whole ? file.size : ATTACHED_FILE_SNIFF_BYTES)
@@ -244,14 +245,14 @@ export async function attachFiles(dropped: readonly AttachableFile[]): Promise<A
       took.push(name);
     }
   }
-  const failed = (names: readonly string[], reason: string): string[] => (names.length > 0 ? [`Couldn’t attach ${quotedNameList(names)}. ${reason}`] : []);
+  const failed = (names: readonly string[], reason: string): string[] => (names.length > 0 ? [`无法添加附件 ${quotedNameList(names)}。${reason}`] : []);
   return {
     took,
     said: [
       ...(unreadable.length > 0 ? [unsupportedDropMessage(true)] : []),
-      ...failed(empty, empty.length === 1 ? 'It’s empty.' : 'They’re empty.'),
+      ...failed(empty, '文件内容为空。'),
       ...failed(tooLarge, ATTACHED_FILES_TOO_LARGE),
-      ...failed(late, 'The request had already gone. Attach again.'),
+      ...failed(late, '提问已经发出，请重新添加附件。'),
     ],
   };
 }
@@ -282,7 +283,7 @@ export function giveBackAttachedFiles(files: readonly AttachedFile[]): string[] 
     if (fitsBudget(file.name, file.bytes)) setFiles([...useAttachedFiles.getState().files, file]);
     else lost.push(file.name);
   }
-  return lost.length > 0 ? [`No longer attached: ${quotedNameList(lost)}. ${ATTACHED_FILES_TOO_LARGE}`] : [];
+  return lost.length > 0 ? [`已移除附件 ${quotedNameList(lost)}。${ATTACHED_FILES_TOO_LARGE}`] : [];
 }
 
 /** The files as a request's context carries them. */
@@ -331,6 +332,6 @@ export async function offerTextFiles(dropped: readonly (AttachableFile & Pick<Fi
   const { took, said } = await attachFiles(textFiles);
   if (said.length > 0) host.toast(said.join(' '));
   if (took.length === 0) return;
-  host.announce(`Attached ${quotedNameList(took)}.`);
+  host.announce(`已添加附件 ${quotedNameList(took)}。`);
   if (!host.isOpen()) host.open();
 }

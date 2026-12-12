@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：按插件的元素 JSON 字节数检查同步上限，见 CHANGES.md。
+// 已修改（Coda Artifacts）：按插件的元素 JSON 字节数检查同步上限。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's document layout: how a board splits into store documents and
  * how documents compose back into a board.
@@ -245,11 +245,11 @@ export function refuseDocument(path: string, value: unknown, boardBytes: number)
   const kb = Math.ceil(bytes / 1024);
   if (bytes > MAX_SYNC_RECORD_BYTES) {
     return path.startsWith(`${ELEMENTS_COLLECTION}/`)
-      ? `An element is too large to sync (${kb} KB) — shorten its text or use a smaller image.`
-      : `A change is too large to sync (${kb} KB).`;
+      ? `元素过大（${kb} KB），无法同步。请缩短文字或换用小图。`
+      : `此次改动过大（${kb} KB），无法同步。`;
   }
-  if (jsonValueDepth(value) > MAX_SYNC_RECORD_DEPTH) return 'An element is nested too deeply to sync — it may be corrupt.';
-  if (boardBytes > MAX_SYNC_BOARD_BYTES) return 'This board is over the 2 MB live-sync budget — remove some inline images or web embeds, or split the board.';
+  if (jsonValueDepth(value) > MAX_SYNC_RECORD_DEPTH) return '元素嵌套过深，无法同步，内容可能已损坏。';
+  if (boardBytes > MAX_SYNC_BOARD_BYTES) return '白板已超过实时同步的 2 MB 限额。请移除部分内嵌图片或网页，或拆分白板。';
   return undefined;
 }
 

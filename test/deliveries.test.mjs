@@ -139,12 +139,12 @@ test('agent 用 reply 直接回复一个从没投递过的线程：送达状态�
   const rows = deliveryRows(await comments.deliveries(id), { agents: await agentsOf(comments, id) });
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].thread, rows[0].hint, rows[0].ok, rows[0].retry], [thread.id, true, true, false]);
-  assert.match(rows[0].text, /agent 已回复/);
+  assert.match(rows[0].text, /助手已回复/);
   assert.doesNotMatch(rows[0].text, /已送进/);
   assert.equal(deliverySummary(rows), null);
 });
 
-test('旧线程的记录已滑出窗口、最近一次是「问 agent」失败，之后又有人给旧线程加了回复：汇总仍是那次失败，重发还在，提示排在后面', async (t) => {
+test('旧线程的记录已滑出窗口、最近一次是「向助手提问」失败，之后又有人给旧线程加了回复：汇总仍是那次失败，重发还在，提示排在后面', async (t) => {
   const { comments, id, state } = await start(t);
   const old = await comments.create(id, { anchor: '', label: 'Whole board', text: '旧线程' });
   await comments.send(id, old.id, { session: 's1' });
@@ -157,7 +157,7 @@ test('旧线程的记录已滑出窗口、最近一次是「问 agent」失败�
   const reply = (await comments.thread(id, old.id)).messages.at(-1);
   assert.ok(Date.parse(reply.at) > Date.parse(ago(60_000)), '回复比 Ask 失败晚');
   const rows = deliveryRows(await comments.deliveries(id), { agents: await agentsOf(comments, id) });
-  assert.deepEqual([rows[0].label, rows[0].ok, rows[0].retry, rows[0].delivery], ['问 agent', false, true, 'd-ask']);
+  assert.deepEqual([rows[0].label, rows[0].ok, rows[0].retry, rows[0].delivery], ['向助手提问', false, true, 'd-ask']);
   assert.deepEqual(deliverySummary(rows), { state: 'fail', text: '没送到 · 点开重发' });
   assert.equal(rows.at(-1).thread, old.id);
   assert.equal(rows.at(-1).hint, true);

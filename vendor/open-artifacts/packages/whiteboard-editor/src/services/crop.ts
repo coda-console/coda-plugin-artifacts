@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Cancelling a crop: the crop a picture had when cropping began is kept,
  * so ⌘Z while cropping puts it back (as one undo step) and leaves crop
@@ -12,7 +13,7 @@ import { gestureKey } from '../tools/gesture.ts';
 import { announce } from './announce.ts';
 
 /** Said when ⌘Z cancels a crop. */
-export const CROP_CANCELLED_MESSAGE = 'Cropping cancelled.';
+export const CROP_CANCELLED_MESSAGE = '已取消裁剪。';
 
 /** The picture being cropped and its crop when cropping began. */
 let started: { id: ElementId; crop: ImageCrop | undefined } | null = null;

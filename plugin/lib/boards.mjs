@@ -1,5 +1,6 @@
 // 视图入口和外壳用的服务（coda.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
-//   POST /list      { session } → { boards: [{ path }] }   会话工作目录里的 .board.json，路径相对工作目录
+//   POST /list      { session } → { boards: [{ path }], truncated?, skipped? }   会话工作目录里的 .board.json，路径相对工作目录
+//   POST /create    { session, title } → { path }          工作目录根下独占新建空白白板
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
 //   POST /last      { session } → { path }                这个会话上次打开的白板（相对工作目录），没有为 null；会话现在的工作目录和记下时不一样、记录里没有工作目录（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的白板：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
@@ -7,8 +8,9 @@
 //   这三个按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
 //   POST /sessions  { session, id } → { sessions, listed, reason? }   检出目录和文件 id 一样的会话（批注发给谁）
 // 打开、读写仍走 files 服务的 /open，由它按缓冲层的规则校验和登记。
-import { copyFile, constants, mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { boardText } from './board-format.mjs';
 import { BufferError } from './errors.mjs';
 import { BOARD_EXTENSION, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { failure, json, readBody } from './service.mjs';
@@ -21,19 +23,32 @@ const THREAD = 'coda/thread@1';
 
 /** 工作目录里的 .board.json（不跟随链接，不进 node_modules 和点开头的目录），逐层按名字排序，最多 MAX_BOARDS 个。 */
 export async function listBoards(checkout) {
-  const found = [];
+  const boards = [];
+  let truncated = false, skipped = 0;
   const walk = async (dir, rel, depth) => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      if (!rel) throw new BufferError('unavailable', `无法读取工作目录（${error.code ?? error.message}）`);
+      skipped++;
+      return;
+    }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      if (found.length >= MAX_BOARDS) return;
+      if (truncated) return;
       const path = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isFile() && entry.name.endsWith(BOARD_EXTENSION)) found.push({ path });
-      else if (entry.isDirectory() && depth < MAX_DEPTH && !entry.name.startsWith('.') && entry.name !== 'node_modules') await walk(join(dir, entry.name), path, depth + 1);
+      if (entry.isFile() && entry.name.endsWith(BOARD_EXTENSION)) {
+        if (boards.length === MAX_BOARDS) {
+          truncated = true;
+          return;
+        }
+        boards.push({ path });
+      } else if (entry.isDirectory() && depth < MAX_DEPTH && !entry.name.startsWith('.') && entry.name !== 'node_modules') await walk(join(dir, entry.name), path, depth + 1);
     }
   };
   await walk(checkout, '', 0);
-  return found;
+  return { boards, ...(truncated && { truncated }), ...(skipped && { skipped }) };
 }
 
 /**
@@ -82,7 +97,22 @@ export function boardsHandler(coda, sample, state) {
   };
   const routes = {
     async '/list'(_, checkout) {
-      return { boards: await listBoards(checkout) };
+      return listBoards(checkout);
+    },
+    async '/create'({ title }, checkout) {
+      const name = typeof title === 'string' ? title.trim().replace(/\.board\.json$/, '').trim() : '';
+      if (!name || name.startsWith('.') || /[\\/:\u0000-\u001f]/.test(name) || Buffer.byteLength(name + BOARD_EXTENSION) > 255) {
+        throw new BufferError('invalid', '请输入简短的白板名称，不能以点开头或包含路径分隔符、冒号和控制字符');
+      }
+      const path = name + BOARD_EXTENSION;
+      const text = boardText(new Map([['board/meta', { v: 1, title: name, order: [] }]]));
+      try {
+        await writeFile(join(checkout, path), text, { flag: 'wx' });
+      } catch (error) {
+        if (error.code === 'EEXIST') throw new BufferError('conflict', '已有同名白板，请换个名称');
+        throw new BufferError('unavailable', `无法新建白板（${error.code ?? error.message}）`);
+      }
+      return { path };
     },
     async '/sample'(_, checkout) {
       try {
@@ -118,7 +148,7 @@ export function boardsHandler(coda, sample, state) {
     },
   };
   // 这些要先查会话的工作目录。
-  const inWorkspace = new Set(['/list', '/sample']);
+  const inWorkspace = new Set(['/list', '/create', '/sample']);
   return async (request) => {
     const url = new URL(request.url);
     try {

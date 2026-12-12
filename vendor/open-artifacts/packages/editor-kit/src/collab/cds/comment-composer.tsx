@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * CommentComposer: the standalone composer (a raised panel) and the reply box
  * inside a card's ReplyField, with the "Send to Agent" checkbox and the @agent
@@ -58,12 +59,12 @@ export function CommentComposer({
   onChange,
   onSubmit: submitWith,
   onCancel,
-  placeholder = 'Add your comment',
+  placeholder = '输入批注',
   sendBox,
   busy = false,
   form,
   context,
-  label = 'Comment',
+  label = '批注',
   textareaRef,
   mentions,
 }: CommentComposerProps) {
@@ -155,7 +156,7 @@ export function CommentComposer({
       variant="ghost"
       iconOnly
       icon="ArrowUp"
-      aria-label="Send"
+      aria-label="发送"
       shortcut="enter"
       disabled={empty && !busy}
       busy={busy}

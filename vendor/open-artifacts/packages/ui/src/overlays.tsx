@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Popover and dialog wrappers.
  */
@@ -156,7 +157,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
               <BaseDialog.Title className="text-[15px] font-semibold">{title}</BaseDialog.Title>
               {description ? <BaseDialog.Description className="mt-1 text-fg-muted">{description}</BaseDialog.Description> : null}
             </div>
-            <BaseDialog.Close aria-label="Close" className="rounded-md p-1 text-fg-muted hover:bg-hover">
+            <BaseDialog.Close aria-label="关闭" className="rounded-md p-1 text-fg-muted hover:bg-hover">
               <X className="size-4" />
             </BaseDialog.Close>
           </div>
@@ -212,7 +213,7 @@ function confirmFocusTarget(button: HTMLElement | null): HTMLElement | true {
 }
 
 /** A yes/no dialog. */
-export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger, guardEarlyPress, initialFocus, finalFocus, onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel = '确认', cancelLabel = '取消', danger, guardEarlyPress, initialFocus, finalFocus, onConfirm }: ConfirmDialogProps) {
   const times = useRef<EarlyPressTimes | null>(null);
   const cancel = useRef<HTMLButtonElement | null>(null);
   const confirm = useRef<HTMLButtonElement | null>(null);

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The sandbox of HTML embeds and the `boardEmbed` bridge between an embed
  * and the board.
@@ -60,7 +61,7 @@ const REFUSED_MARKUP = /<\s*(?:iframe|frame|frameset|object|embed|portal|fencedf
 
 /** Why an embed's HTML is not run, or `undefined` when it may run. */
 export function embedRefusal(html: string): string | undefined {
-  return REFUSED_MARKUP.test(html) ? 'It contains frames, plugins or linked files, which embeds can’t use.' : undefined;
+  return REFUSED_MARKUP.test(html) ? '内容含有不支持的框架、插件或外部文件。' : undefined;
 }
 
 /** A message from an embed: save this state. */
@@ -333,10 +334,10 @@ export function createFloodGuard(limit = EMBED_FLOOD_LIMIT, windowMs = 1000): { 
 
 /** Why an embed was stopped. */
 export const EMBED_STOP_MESSAGES = {
-  navigated: 'It navigated away from its content.',
-  flooded: 'It sent the board more than it can handle.',
-  silent: 'It stopped responding.',
-  keyboard: 'It kept taking over the keyboard.',
+  navigated: '内容跳转到了其他页面。',
+  flooded: '发送给白板的数据过多。',
+  silent: '内容已停止响应。',
+  keyboard: '内容持续占用键盘。',
 } as const;
 
 /** A reason an embed was stopped. */
@@ -349,7 +350,7 @@ export function canRunEmbedAgain(reason: EmbedStopReason): boolean {
 
 /** What the view of a stopped embed says after the reason (`undefined`: it offers to run again instead). */
 export function embedStopHint(reason: EmbedStopReason): string | undefined {
-  return canRunEmbedAgain(reason) ? undefined : 'Reopen the board to run it again.';
+  return canRunEmbedAgain(reason) ? undefined : '重新打开白板即可再次运行。';
 }
 
 /** Longest embed title an announcement names before cutting it. */
@@ -358,11 +359,11 @@ const ANNOUNCED_TITLE_CHARS = 30;
 /** Said when an embed is stopped for taking the keyboard (`title`: its page title, if any). */
 export function embedKeyboardStopMessage(title: string | undefined): string {
   const name = title === undefined || title.trim() === '' ? undefined : title.length > ANNOUNCED_TITLE_CHARS ? title.slice(0, ANNOUNCED_TITLE_CHARS) + '…' : title;
-  return (name === undefined ? 'An embed' : name) + ' was stopped: it kept taking over the keyboard. Press Return on it to run it again.';
+  return (name === undefined ? '嵌入内容' : name) + '持续占用键盘，已停止运行。选中后按回车键即可重新运行。';
 }
 
 /** Said when a stopped embed runs again. */
-export const EMBED_RUNS_AGAIN_MESSAGE = 'The embed runs again.';
+export const EMBED_RUNS_AGAIN_MESSAGE = '已重新运行嵌入内容。';
 
 /* ------------------------------------------------------------------------ */
 /* Heartbeat                                                                */

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * What the empty board says: one tip about asking the agent, picked at
  * random, and the hints that rotate while the agent fills the board.
@@ -32,14 +32,14 @@ export const WORKING_HINT_IN_MS = 120;
 
 /** Hints about using the board with a mouse and keyboard. */
 export const WORKING_HINTS_BOARD_BASICS: readonly string[] = [
-  'Double-click the board to add text.',
-  'Double-click text to edit it.',
-  'Drag across the board to select several things.',
-  'Hold Space and drag to move around the board.',
-  'Drag in a picture from your computer.',
+  '双击白板添加文字。',
+  '双击文字即可编辑。',
+  '拖动框选多个元素。',
+  '按住空格键拖动画布。',
+  '从电脑拖入图片。',
 ];
 /** Hints about sharing (true on every device). */
-export const WORKING_HINTS_SHARING: readonly string[] = ['People you share with see your changes live.'];
+export const WORKING_HINTS_SHARING: readonly string[] = ['改动会实时显示在打开的白板中。'];
 
 /** Keys that leave the tip up: focus moves and modifiers. */
 export const NON_DISMISSING_KEY_PATTERN =
@@ -89,12 +89,12 @@ export interface EmptyTipOptions {
 /** How tips name the agent: its name, or "the agent" for the generic one. */
 export function agentWho(name: string): string {
   const trimmed = name.trim();
-  return trimmed === '' || /^agent$/i.test(trimmed) ? 'the agent' : trimmed;
+  return trimmed === '' || /^agent$/i.test(trimmed) ? '助手' : trimmed;
 }
 
 /** The name of the tool bar's Ask button. */
 export function askButtonName(name: string): string {
-  return `Ask ${name.trim() || 'Agent'}`;
+  return `Ask ${name.trim() || '助手'}`;
 }
 
 /** The ⌘K (Ctrl+K) key caps. */
@@ -107,18 +107,18 @@ export function emptyBoardTips(options: EmptyTipOptions): EmptyTip[] {
   const who = agentWho(options.name);
   return [
     ...(options.touch
-      ? [{ words: `Tap ${askButtonName(options.name)}` }]
+      ? [{ words: `点按「提问」` }]
       : [
-          { words: `Press {} to ask ${who}`, keys: askKeys(options.mac), scene: 'cmdk' as const },
-          { words: `Drag across an empty spot to ask ${who}`, scene: 'drag' as const },
+          { words: `按 {} 向${who}提问`, keys: askKeys(options.mac), scene: 'cmdk' as const },
+          { words: `在空白处拖动框选后向${who}提问`, scene: 'drag' as const },
         ]),
-    ...(options.embeds ? [{ words: `Ask ${who} for a clickable prototype`, scene: 'prototype' as const }] : []),
-    { words: `Ask ${who} for a sketch`, scene: 'sketch' },
-    { words: `Ask ${who} to map out a system`, scene: 'flowchart' },
-    { words: `Ask ${who} to brainstorm ideas`, scene: 'brainstorm' },
-    { words: `Ask ${who} to explain a topic`, scene: 'explain' },
-    { words: `Ask ${who} for a project timeline`, scene: 'timeline' },
-    { words: `Ask ${who} to set up a retro`, scene: 'retro' },
+    ...(options.embeds ? [{ words: `请${who}画一个可点击的原型`, scene: 'prototype' as const }] : []),
+    { words: `请${who}画张草图`, scene: 'sketch' },
+    { words: `请${who}梳理系统结构`, scene: 'flowchart' },
+    { words: `请${who}一起想点子`, scene: 'brainstorm' },
+    { words: `请${who}解释一个话题`, scene: 'explain' },
+    { words: `请${who}画一条项目时间线`, scene: 'timeline' },
+    { words: `请${who}准备一次复盘`, scene: 'retro' },
   ];
 }
 
@@ -135,7 +135,7 @@ export function tipShownMs(tip: EmptyTip | undefined, reducedMotion: boolean): n
 
 /** The line screen readers hear about getting started. */
 export function startedLine(options: Pick<EmptyTipOptions, 'touch' | 'name' | 'mac'>): string {
-  return options.touch ? `To get started: tap ${askButtonName(options.name)}.` : `To get started: press ${options.mac ? '⌘K' : 'Ctrl+K'} to ask ${agentWho(options.name)}.`;
+  return options.touch ? `点按「提问」开始。` : `按 ${options.mac ? '⌘K' : 'Ctrl+K'} 向${agentWho(options.name)}提问。`;
 }
 
 /** The hints that rotate while the agent works. */
@@ -146,5 +146,5 @@ export function workingHintLines(touch: boolean): readonly string[] {
 /** The working line: "The agent is working…" (or the agent's name). */
 export function workingLabel(name: string): string {
   const who = agentWho(name);
-  return `${who.charAt(0).toUpperCase()}${who.slice(1)} is working…`;
+  return `${who} 正在处理…`;
 }

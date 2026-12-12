@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of card-like elements: link cards (to an artifact or a web page),
  * tables and shared countdown timers.
@@ -209,7 +210,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
                             onEnd={() => flushTableCell({ id: element.id, row, col })}
                             onPasteText={(pasted) => pasteTableCells(element.id, row, col, pasted)}
                             profile={TEXT_PROFILES.cell}
-                            label={`Edit cell, row ${index + 1}, column ${colIndex + 1}`}
+                            label={`编辑单元格，第 ${index + 1} 行，第 ${colIndex + 1} 列`}
                             describedBy={`wb-${element.id}-keys`}
                           />
                         ) : (
@@ -256,7 +257,7 @@ function useNow(running: boolean): number {
 /** Applies a timer action ("start", "pause", "reset") to a timer element. */
 function runTimerAction(id: TimerElement['id'], action: 'start' | 'pause' | 'reset'): void {
   const now = Date.now();
-  const labels = { start: 'Start timer', pause: 'Pause timer', reset: 'Reset timer' } as const;
+  const labels = { start: '开始计时', pause: '暂停计时', reset: '重置计时' } as const;
   updateElements([id], (element) => (element.type === 'timer' ? { ...element, ...applyTimerAction(element, action, now) } : element), { label: labels[action] });
 }
 
@@ -272,11 +273,11 @@ export const TimerView = memo(function TimerView({ element }: { element: TimerEl
   const ended = isTimerEnded(element, now);
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && ended) announce('Time’s up');
+    if (wasRunning.current && ended) announce('时间到');
     wasRunning.current = running && !ended;
   }, [running, ended]);
   const canEdit = maybeSession()?.canEdit ?? false;
-  const status = ended ? 'Time’s up' : running ? 'Shared countdown' : isTimerUnstarted(element) ? `${formatTimerDuration(element.durationMs)} timer` : `Paused · ${formatTimerDuration(remaining)} left`;
+  const status = ended ? '时间到' : running ? '共享倒计时' : isTimerUnstarted(element) ? `${formatTimerDuration(element.durationMs)} 倒计时` : `已暂停 · 剩余 ${formatTimerDuration(remaining)}`;
   const style: ViewStyle = { left: element.x, top: element.y, width: TIMER_WIDTH, height: TIMER_HEIGHT, ...rotationStyle(element) };
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
   return (
@@ -289,11 +290,11 @@ export const TimerView = memo(function TimerView({ element }: { element: TimerEl
         <div className="wb-timer-actions" data-no-pan="" onPointerDown={stop}>
           <IconButton
             size="sm"
-            label={running && !ended ? 'Pause' : 'Start'}
+            label={running && !ended ? '暂停' : '开始'}
             icon={running && !ended ? <Pause size={14} /> : <Play size={14} />}
             onClick={() => runTimerAction(element.id, running && !ended ? 'pause' : 'start')}
           />
-          <IconButton size="sm" label="Reset" icon={<RotateCcw size={14} />} onClick={() => runTimerAction(element.id, 'reset')} />
+          <IconButton size="sm" label="重置" icon={<RotateCcw size={14} />} onClick={() => runTimerAction(element.id, 'reset')} />
         </div>
       ) : null}
     </div>

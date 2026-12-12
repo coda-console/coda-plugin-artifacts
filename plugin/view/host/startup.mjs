@@ -16,6 +16,7 @@ export const STEPS = {
   shell: '外壳',
   last: '上次打开',
   list: '列出白板',
+  create: '新建白板',
   sample: '新建示例白板',
   forget: '清掉上次打开',
   open: '打开文件',
@@ -35,12 +36,12 @@ export const STEPS = {
  * 编辑器的脚本约 3 MB，iPhone 上解析慢，留到 30 秒。sessions 是外壳取会话列表，probes 是自动存诊断时跑可选探针的时间。
  */
 export const LIMITS_MS = {
-  last: 10_000, list: 10_000, sample: 10_000, forget: 10_000, open: 10_000, snapshot: 10_000, remember: 10_000,
+  last: 10_000, list: 10_000, create: 10_000, sample: 10_000, forget: 10_000, open: 10_000, snapshot: 10_000, remember: 10_000,
   workers: 15_000, 'editor-load': 30_000, editor: 30_000, sessions: 10_000, probes: 20_000,
 };
 
 /** 入口阶段的步骤：选定白板后还没回答的就不再等。 */
-const ENTRY_STEPS = new Set(['list', 'sample', 'forget']);
+const ENTRY_STEPS = new Set(['list', 'create', 'sample', 'forget']);
 const DROPPED = '入口已选定白板，不再等';
 
 const describe = (error) => String(error?.message ?? error);

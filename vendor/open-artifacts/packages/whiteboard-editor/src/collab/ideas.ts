@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Ideas: suggestions the agent leaves for one person.
  *
@@ -64,12 +65,12 @@ function unapply(index: number): boolean {
       kept = result.kept;
       return result.elements;
     },
-    { label: 'Undo idea' },
+    { label: '撤销建议' },
   );
   const applied = new Map(useIdea.getState().applied);
   applied.delete(index);
   useIdea.setState({ applied });
-  if (kept > 0) toast.add({ title: 'Some changes were kept', description: 'They were edited after the idea was applied.' });
+  if (kept > 0) toast.add({ title: '已保留部分改动', description: '应用建议后，这些内容又有改动。' });
   return true;
 }
 
@@ -99,15 +100,15 @@ export function toggleIdeaOption(index: number): void {
       done = result.applied;
       return result.elements;
     },
-    { label: 'Apply idea' },
+    { label: '应用建议' },
   );
   if (restore && done > 0) {
     const next = new Map(useIdea.getState().applied);
     next.set(index, restore);
     useIdea.setState({ applied: next });
   }
-  if (done === 0) toast.add({ title: 'This idea no longer fits the board', description: 'What it was about changed since.' });
-  else if (skipped > 0) toast.add({ title: `${skipped} ${skipped === 1 ? 'change was' : 'changes were'} skipped`, description: 'Those parts of the board changed since the idea was made.' });
+  if (done === 0) toast.add({ title: '该建议已不适用', description: '相关内容已变更。' });
+  else if (skipped > 0) toast.add({ title: `已跳过 ${skipped} 项改动`, description: '提出建议后，这些内容又有改动。' });
 }
 
 /**
@@ -124,11 +125,11 @@ export async function makeIdeaOption(index: number): Promise<void> {
   const at = standIn && 'x' in standIn && 'y' in standIn ? { x: Math.round(Number(standIn.x)), y: Math.round(Number(standIn.y)) } : undefined;
   const result = await sendToAgent({
     text: later.request,
-    title: 'Make an idea',
+    title: '提出建议',
     context: { action: 'make', label: option.label, note: later.note, ...(standIn ? { box: standIn.id } : {}), ...(at ? { at } : {}) },
   });
-  if (result.status === 'failed') toast.add({ title: 'Could not reach the agent', description: result.reason ?? '' });
-  else toast.add(agentResultMessage(result, 'this board', useAgent.getState()));
+  if (result.status === 'failed') toast.add({ title: '无法连接助手', description: result.reason ?? '' });
+  else toast.add(agentResultMessage(result, '这块白板', useAgent.getState()));
   if (result.status !== 'failed') clearIdea();
 }
 

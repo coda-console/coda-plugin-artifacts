@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's side of following the agent (the follower itself is
  * `createFollower` in `@openartifactsai/editor-kit`): which elements can be
@@ -59,31 +60,31 @@ export function followScreen(width: number, height: number, insets: FollowInsets
   return { w: width, h: Math.max(1, height - insets.top - insets.bottom) };
 }
 
-const WHERE: Record<Heading, string> = { n: 'above', e: 'to the right', s: 'below', w: 'to the left' };
+const WHERE: Record<Heading, string> = { n: 'above', e: '在右侧', s: 'below', w: '在左侧' };
 
 /** The banner's words. */
 export const FOLLOW_AGENT_LABELS = {
-  following: 'Following the agent',
-  stop: 'Stop',
-  stopTip: 'Stop following the agent. Touching the board stops it too.',
-  chip: 'New while the agent works',
-  count: (count: number): string => `${count} new`,
+  following: '正在跟随助手',
+  stop: '停止',
+  stopTip: '停止跟随助手。触碰白板也会停止跟随。',
+  chip: '助手新增了内容',
+  count: (count: number): string => `新增 ${count} 项`,
   go: (count: number, heading: Heading): string =>
     count === 1
-      ? `Go to the new item ${WHERE[heading]}, and follow the agent for the rest of this ask.`
-      : `Go to the ${count} new items ${WHERE[heading]}, and follow the agent for the rest of this ask.`,
-  hide: 'Hide',
-  hideTip: 'Hide this. The view stays where it is.',
+      ? `查看新元素（${WHERE[heading]}），并继续跟随助手。`
+      : `查看 ${count} 个新元素（${WHERE[heading]}），并继续跟随助手。`,
+  hide: '隐藏',
+  hideTip: '隐藏提示，保持当前位置。',
 } as const;
 
 /** What a screen reader hears. */
 export const FOLLOW_AGENT_ANNOUNCEMENTS = {
-  began: 'Following the agent.',
-  beganHere: 'Following the agent. Press Escape to stop.',
-  ended: 'No longer following the agent.',
+  began: '正在跟随助手。',
+  beganHere: '正在跟随助手，按 Esc 停止。',
+  ended: '已停止跟随助手。',
   /** "3 new items to the right, out of view.", after `first` when given. */
   outOfView(count: number, heading: Heading, first = ''): string {
-    const line = `${count} new ${count === 1 ? 'item' : 'items'} ${WHERE[heading]}, out of view.`;
+    const line = `视野外有 ${count} 个新元素（${WHERE[heading]}）。`;
     return first === '' ? line : `${first} ${line}`;
   },
 } as const;

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A stylus's eraser end (or its eraser button) sweeps away pen strokes:
  * every unlocked stroke it passes within {@link ERASER_REACH_PX} of
@@ -67,7 +68,7 @@ export function eraserPress(sample: PointerSample): Gesture | null {
       setErasingElements(null);
       if (erasing.size === 0) return;
       const gone: BoardElement[] = useBoard.getState().board.content.elements.filter((element) => erasing.has(element.id));
-      if (!editContent((content) => removeElements(content, erasing), { label: 'Delete' })) return;
+      if (!editContent((content) => removeElements(content, erasing), { label: '删除' })) return;
       const selection = useSelection.getState().ids;
       if (selection.some((id) => erasing.has(id))) useSelection.getState().select(selection.filter((id) => !erasing.has(id)));
       announce(deletedMessage(gone));

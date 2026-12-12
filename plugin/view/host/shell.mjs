@@ -26,6 +26,12 @@ import { LIMITS_MS, deadline, slowText, stopText, waiting } from './startup.mjs'
 
 const MARKS = { pass: '✓', fail: '✗', info: 'ℹ', unverified: '?', skipped: '–' };
 
+// 标题从快照和后续变更取得，文件路径始终保留在详情里。
+export function boardName(path, title) {
+  const label = typeof title === 'string' ? title.trim() : '';
+  return label || path.split('/').pop().replace(/\.board\.json$/, '') || '白板';
+}
+
 /** 冲突事件 → 提示：外部改动覆盖了你对某元素的修改。 */
 const conflictNotice = (event) => `外部改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`;
 
@@ -90,7 +96,18 @@ export function mountShell({ trace, session, signal, generation }) {
   const stuckBar = document.getElementById('ca-reload');
   const leaveBar = document.getElementById('ca-leave');
   const entry = entryOf(location.href); // 编辑器加载前记下：重新载入就跳回这里
-  shell.querySelector('.ca-name').textContent = '白板';
+  const name = shell.querySelector('.ca-name');
+  let filename = '', boardTitle, titleEpoch, titleSeq = -1;
+  name.textContent = boardName(filename);
+  function updateTitle(event) {
+    if (event.type !== 'snapshot' && !(event.type === 'change' && Object.hasOwn(event.changes, 'board/meta'))) return;
+    if (event.epoch === titleEpoch && event.seq < titleSeq) return;
+    titleEpoch = event.epoch;
+    titleSeq = event.seq;
+    const meta = event.type === 'snapshot' ? event.documents.find((doc) => doc.path === 'board/meta')?.data : event.changes['board/meta'];
+    boardTitle = meta?.title;
+    name.textContent = boardName(filename, boardTitle);
+  }
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
   const save = saveState();
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
@@ -168,7 +185,10 @@ export function mountShell({ trace, session, signal, generation }) {
           if (signal.aborted) return;
           delivery.hidden = false;
           delivery.textContent = '送达状态取不到';
+          delivery.removeAttribute('aria-label');
+          delivery.dataset.state = 'fail';
           delivery.title = error?.message ?? String(error);
+          if (!deliveriesPanel.hidden) deliveryList.textContent = `无法刷新送达状态：${delivery.title}`;
         }
       } while (again);
       loading = null;
@@ -181,10 +201,18 @@ export function mountShell({ trace, session, signal, generation }) {
     delivery.hidden = summary === null;
     if (summary) {
       delivery.dataset.state = summary.state;
-      delivery.textContent = summary.text;
+      const full = document.createElement('span');
+      full.className = 'ca-delivery-full';
+      full.textContent = summary.text;
+      const brief = document.createElement('span');
+      brief.className = 'ca-delivery-brief';
+      brief.textContent = summary.state === 'ok' ? '已送达 · 查看' : rows[0].retry ? '没送到 · 可重发' : '没送到 · 查看';
+      delivery.replaceChildren(full, brief);
+      delivery.setAttribute('aria-label', summary.text);
       delivery.title = `${rows[0].label}：${rows[0].text}`;
     }
-    deliveryList.replaceChildren(...rows.map((row) => {
+    if (!rows.length) deliveryList.textContent = '暂无送达记录';
+    else deliveryList.replaceChildren(...rows.map((row) => {
       const item = document.createElement('li');
       item.dataset.state = row.ok ? 'ok' : 'fail';
       if (row.thread) item.dataset.thread = row.thread;
@@ -214,9 +242,10 @@ export function mountShell({ trace, session, signal, generation }) {
       return item;
     }));
   }
-  // 送达状态随 deliveries 事件刷新，打开面板不用再取。
+  // 事件流有延迟时，打开面板也能读到最新的投递记录。
   delivery.addEventListener('click', () => {
     deliveriesPanel.hidden = !deliveriesPanel.hidden;
+    if (!deliveriesPanel.hidden) refreshDeliveries();
   });
   deliveriesPanel.querySelector('[data-action="close"]').addEventListener('click', () => { deliveriesPanel.hidden = true; });
   window.addEventListener('openartifacts:sync', (event) => {
@@ -232,7 +261,10 @@ export function mountShell({ trace, session, signal, generation }) {
   // 发给哪个会话：按 load() 的回答重画选项，选中的还在就保持，不在了回到本会话（会话真的不在了）。列表没变就不动。
   // 列表变了而人正在点选（「发给」有焦点，菜单可能开着）：先不换，选完（change）、离开（blur）或下次点开（菜单打开之前）再换上。WebKit 的菜单是打开时的快照，
   // 按序号回报选了哪一项，选项中途换掉会选错。
-  const optionLabel = (one) => (one.current ? `${one.title}（本会话）` : one.title);
+  const optionLabel = (one) => {
+    if (!one.current) return one.title;
+    return one.title === '当前会话' ? '本会话' : `本会话 · ${one.title}`;
+  };
   let pending = null; // 点选时取到、还没换上的回答
   function renderSessions(answer, { now = false } = {}) {
     const options = [...targetSelect.options];
@@ -253,7 +285,7 @@ export function mountShell({ trace, session, signal, generation }) {
       }));
     }
     targetSelect.value = sessions.some((one) => one.id === chosen) ? chosen : session;
-    targetBox.title = answer.listed ? '批注和 Ask 发给这个会话。只列工作目录和这份白板相同的会话' : `只能发给本会话：${answer.reason}`;
+    targetBox.title = answer.listed ? '批注和提问发给这个会话。只列工作目录和这份白板相同的会话' : `只能发给本会话：${answer.reason}`;
     targetBox.hidden = false;
     if (deliveries && !same) refreshDeliveries(); // 送达状态里写会话的名字
   }
@@ -410,7 +442,9 @@ export function mountShell({ trace, session, signal, generation }) {
   return {
     setFile(path, settled = Promise.resolve()) {
       remembered = settled;
-      shell.querySelector('.ca-name').textContent = path.split('/').pop();
+      filename = path;
+      name.textContent = boardName(filename, boardTitle);
+      name.title = path;
       shell.querySelector('.ca-path').textContent = path;
       menu.querySelector('[data-action="switch"]').hidden = false;
     },
@@ -442,6 +476,7 @@ export function mountShell({ trace, session, signal, generation }) {
       refreshDeliveries();
     },
     report(event) {
+      updateTitle(event);
       save.take(event);
       if (event.type === 'gone') {
         stopped = event.error?.message ?? String(event.error);

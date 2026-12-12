@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：版本列表上方可选的范围切换（scope 属性），用来在「本会话 / 全部」之间切换。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：版本列表上方可选的范围切换（scope 属性），用来在「本会话 / 全部」之间切换。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The version history panel every editor can mount: versions grouped by day
  * and author, what each changed, a line diff per file, a preview hook, and
@@ -138,22 +138,22 @@ function defaultFormatPath(path: string): string {
 }
 
 function authorName(author: HistoryPanelAuthor, viewerId?: string): string {
-  if (author.kind === 'system') return 'Original';
-  if (author.kind === 'agent') return author.name || 'Agent';
-  if (viewerId && author.id === viewerId) return 'You';
-  return author.name || 'Someone';
+  if (author.kind === 'system') return '初始版本';
+  if (author.kind === 'agent') return author.name || '助手';
+  if (viewerId && author.id === viewerId) return '你';
+  return author.name || '其他人';
 }
 
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-const yearFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: 'numeric', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { weekday: 'short', month: 'short', day: 'numeric' });
+const yearFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' });
 
 function dayLabel(date: Date): string {
   const today = new Date();
   const start = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((start(today) - start(date)) / 86_400_000);
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
+  if (days === 0) return '今天';
+  if (days === 1) return '昨天';
   return date.getFullYear() === today.getFullYear() ? dateFormat.format(date) : yearFormat.format(date);
 }
 
@@ -167,10 +167,10 @@ const OP_ICON = { added: FilePlus, edited: FilePen, deleted: FileMinus } as cons
 const OP_TONE = { added: 'text-success', edited: 'text-fg-muted', deleted: 'text-danger' } as const;
 
 function summary(version: HistoryPanelVersion, formatPath: (path: string) => string): string {
-  if (version.restoredFrom !== undefined) return `Restored version ${version.restoredFrom}`;
+  if (version.restoredFrom !== undefined) return `已恢复版本 ${version.restoredFrom}`;
   const files = version.files;
-  if (files.length === 1) return `${files[0]!.op === 'edited' ? 'Edited' : files[0]!.op === 'added' ? 'Added' : 'Deleted'} ${formatPath(files[0]!.path)}`;
-  return `${files.length} changes`;
+  if (files.length === 1) return `${files[0]!.op === 'edited' ? '修改' : files[0]!.op === 'added' ? '新增' : '删除'} ${formatPath(files[0]!.path)}`;
+  return `${files.length} 项改动`;
 }
 
 /** What a pending restore asks for. */
@@ -205,9 +205,9 @@ function DiffRow({ line }: { line: DiffLine }) {
 export function HistoryDiffView({ diff }: { diff: HistoryPanelDiff }) {
   const lines = useMemo(() => (diff.binary || diff.tooLarge ? [] : diffLines(diff.before, diff.after)), [diff]);
   const hunks = useMemo(() => diffHunks(lines), [lines]);
-  if (diff.binary) return <p className="p-3 text-xs text-fg-muted">A binary file: no text to compare.</p>;
-  if (diff.tooLarge) return <p className="p-3 text-xs text-fg-muted">Too large to compare here.</p>;
-  if (!hunks.length) return <p className="p-3 text-xs text-fg-muted">No line changes (only whitespace at the end, or an empty file).</p>;
+  if (diff.binary) return <p className="p-3 text-xs text-fg-muted">二进制文件无法比较文本。</p>;
+  if (diff.tooLarge) return <p className="p-3 text-xs text-fg-muted">内容过大，无法在此比较。</p>;
+  if (!hunks.length) return <p className="p-3 text-xs text-fg-muted">没有行改动（仅末尾空白或空文件）。</p>;
   const stats = diffStats(lines);
   return (
     <div className="flex flex-col gap-2 p-2">
@@ -217,7 +217,7 @@ export function HistoryDiffView({ diff }: { diff: HistoryPanelDiff }) {
       {hunks.map((hunk, index) => (
         <div key={index} className="overflow-x-auto rounded-control border border-line font-mono text-[11px] leading-[18px]">
           {hunk.skippedBefore > 0 ? (
-            <div className="border-b border-line bg-surface-2 px-2 text-fg-subtle">⋯ {hunk.skippedBefore} unchanged line{hunk.skippedBefore === 1 ? '' : 's'}</div>
+            <div className="border-b border-line bg-surface-2 px-2 text-fg-subtle">⋯ {hunk.skippedBefore} 行未更改</div>
           ) : null}
           {hunk.lines.map((line, i) => (
             <DiffRow key={i} line={line} />
@@ -260,7 +260,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
     setDiff(null);
     history.diff(file.n, file.path).then(
       (d) => live && setDiff(d),
-      (e: unknown) => live && toast.add({ title: 'Could not load the change', description: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => live && toast.add({ title: '无法加载改动', description: e instanceof Error ? e.message : String(e) }),
     );
     return () => {
       live = false;
@@ -274,15 +274,15 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
     setBusy(true);
     try {
       const result = await history.restore(n, paths);
-      if (result.version === null) toast.add({ title: 'Nothing to restore', description: `Already the same as version ${n}.` });
+      if (result.version === null) toast.add({ title: '没有需要恢复的内容', description: `已与版本 ${n} 一致。` });
       else {
-        toast.add({ title: `Restored version ${n}`, description: `${result.changed.length} change${result.changed.length === 1 ? '' : 's'}.` });
+        toast.add({ title: `已恢复版本 ${n}`, description: `${result.changed.length} 项改动。` });
         onRestored?.(result, n);
         if (previewing !== null) onPreview?.(null);
       }
       await reload();
     } catch (e) {
-      toast.add({ title: 'Could not restore', description: e instanceof Error ? e.message : String(e) });
+      toast.add({ title: '无法恢复', description: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
@@ -290,9 +290,9 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
 
   const header = (title: ReactNode, back?: () => void) => (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
-      {back ? <IconButton label="Back" size="sm" icon={<ArrowLeft className="size-4" />} onClick={back} /> : null}
+      {back ? <IconButton label="返回" size="sm" icon={<ArrowLeft className="size-4" />} onClick={back} /> : null}
       <div className="min-w-0 flex-1 truncate px-1 text-[13px] font-semibold text-fg">{title}</div>
-      {onClose ? <IconButton label="Close" size="sm" icon={<X className="size-4" />} onClick={onClose} /> : null}
+      {onClose ? <IconButton label="关闭" size="sm" icon={<X className="size-4" />} onClick={onClose} /> : null}
     </div>
   );
 
@@ -300,13 +300,13 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
     <ConfirmDialog
       open
       onOpenChange={(next) => !next && setPending(null)}
-      title={pending.paths ? `Restore ${formatPath(pending.paths[0]!)}?` : `Restore version ${pending.n}?`}
+      title={pending.paths ? `恢复${formatPath(pending.paths[0]!)}？` : `恢复版本 ${pending.n}？`}
       description={
         pending.paths
-          ? `It goes back to how version ${pending.n} left it. The current content stays in the history.`
-          : `Every file goes back to how version ${pending.n} left it. The current files stay in the history, so this can be undone.`
+          ? `将恢复到版本 ${pending.n}，当前内容保留在历史中。`
+          : `所有文件将恢复到版本 ${pending.n}，当前内容保留在历史中。`
       }
-      confirmLabel="Restore"
+      confirmLabel="恢复"
       onConfirm={() => {
         const request = pending;
         setPending(null);
@@ -323,17 +323,17 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
         {header(formatPath(file.path), () => setFile(null))}
         <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 text-xs text-fg-muted">
           <span className="min-w-0 flex-1 truncate">
-            Version {file.n}
+            版本 {file.n}
             {version ? ` · ${authorName(version.author, viewerId)} · ${timeRange(version)}` : ''}
           </span>
           {listing?.canRestore && !version?.current ? (
             <Button size="sm" disabled={busy} icon={<RotateCcw className="size-3.5" />} onClick={() => setPending({ n: file.n, paths: [file.path] })}>
-              Restore file
+              恢复文件
             </Button>
           ) : null}
         </div>
-        <ScrollBody className="min-h-0 flex-1 overflow-auto" label="Changes">
-          {diff ? <HistoryDiffView diff={diff} /> : <p className="p-3 text-xs text-fg-subtle">Loading…</p>}
+        <ScrollBody className="min-h-0 flex-1 overflow-auto" label="改动">
+          {diff ? <HistoryDiffView diff={diff} /> : <p className="p-3 text-xs text-fg-subtle">加载中…</p>}
         </ScrollBody>
         {confirm}
       </div>
@@ -342,7 +342,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col bg-surface', className)}>
-      {header('Version history')}
+      {header('版本历史')}
       {scope ? <ScopeSwitch scope={scope} /> : null}
       {listing?.notices.length ? (
         <div className="flex shrink-0 flex-col gap-1 border-b border-line p-2">
@@ -351,20 +351,20 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <div>
-                  <span className="font-medium">{authorName(notice.author, viewerId)}</span> changed{' '}
-                  <span className="font-medium">{formatPath(notice.path)}</span> right after you, undoing part of your change.
+                  <span className="font-medium">{authorName(notice.author, viewerId)}</span>随后修改了
+                  <span className="font-medium">{formatPath(notice.path)}</span>，覆盖了你的部分改动。
                 </div>
                 <div className="flex gap-1">
                   {listing.canRestore ? (
                     <Button size="sm" variant="primary" disabled={busy} onClick={() => void restore({ n: notice.lost.n, paths: [notice.path] })}>
-                      Bring mine back
+                      恢复我的改动
                     </Button>
                   ) : null}
                   <Button size="sm" variant="ghost" onClick={() => setFile({ n: notice.n, path: notice.path })}>
-                    See change
+                    查看改动
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => void history.dismissNotice(notice.id).then(reload)}>
-                    Dismiss
+                    关闭
                   </Button>
                 </div>
               </div>
@@ -372,14 +372,14 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
           ))}
         </div>
       ) : null}
-      <ScrollBody className="min-h-0 flex-1 overflow-auto" label="Versions">
+      <ScrollBody className="min-h-0 flex-1 overflow-auto" label="版本">
         {error ? (
-          <EmptyState title="History unavailable">{error}</EmptyState>
+          <EmptyState title="无法查看历史">{error}</EmptyState>
         ) : !listing ? (
-          <p className="p-3 text-xs text-fg-subtle">Loading…</p>
+          <p className="p-3 text-xs text-fg-subtle">加载中…</p>
         ) : !listing.versions.length ? (
-          <EmptyState icon={<HistoryIcon className="size-6" />} title="No versions yet">
-            Changes show up here as they are saved.
+          <EmptyState icon={<HistoryIcon className="size-6" />} title="暂无版本">
+            改动保存后会显示在这里。
           </EmptyState>
         ) : (
           days.map((day) => (
@@ -404,14 +404,14 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                         >
                           <span className="w-12 shrink-0 text-fg-subtle">{timeFormat.format(new Date(version.at))}</span>
                           <span className="min-w-0 flex-1 truncate text-fg">{summary(version, formatPath)}</span>
-                          {version.overwrote?.length ? <TriangleAlert className="size-3 shrink-0 text-warning" aria-label="Undid a recent change" /> : null}
-                          {version.current ? <span className="shrink-0 rounded bg-accent-soft px-1.5 text-[10px] font-medium text-accent">Current</span> : null}
-                          {isPreview ? <span className="shrink-0 text-[10px] font-medium text-accent">Previewing</span> : null}
+                          {version.overwrote?.length ? <TriangleAlert className="size-3 shrink-0 text-warning" aria-label="撤销了最近的改动" /> : null}
+                          {version.current ? <span className="shrink-0 rounded bg-accent-soft px-1.5 text-[10px] font-medium text-accent">当前</span> : null}
+                          {isPreview ? <span className="shrink-0 text-[10px] font-medium text-accent">预览中</span> : null}
                         </button>
                         {expanded ? (
                           <div className="flex flex-col gap-1 px-2 pb-2">
                             <div className="text-[11px] text-fg-subtle">
-                              Version {version.n} · {timeRange(version)}
+                              版本 {version.n} · {timeRange(version)}
                             </div>
                             <ul className="flex flex-col">
                               {version.files.map((change) => {
@@ -422,7 +422,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                                       type="button"
                                       className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-1 py-1 text-left text-xs hover:bg-hover"
                                       onClick={() => setFile({ n: version.n, path: change.path })}
-                                      title="Show what changed"
+                                      title="查看改动"
                                     >
                                       <Icon className={cn('size-3.5 shrink-0', OP_TONE[change.op])} />
                                       <span className="min-w-0 flex-1 truncate text-fg">{formatPath(change.path)}</span>
@@ -430,7 +430,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                                     </button>
                                     {listing.canRestore && !version.current ? (
                                       <IconButton
-                                        label={`Restore ${formatPath(change.path)} from this version`}
+                                        label={`从此版本恢复${formatPath(change.path)}`}
                                         size="sm"
                                         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                                         icon={<RotateCcw className="size-3.5" />}
@@ -444,19 +444,19 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                             </ul>
                             {version.overwrote?.length ? (
                               <div className="text-[11px] text-warning">
-                                Undid part of{' '}
-                                {version.overwrote.map((o) => `${authorName(o.author, viewerId)}’s change to ${formatPath(o.path)}`).join(', ')}.
+                                部分撤销了
+                                {version.overwrote.map((o) => `${authorName(o.author, viewerId)}对${formatPath(o.path)}的修改`).join('、')}。
                               </div>
                             ) : null}
                             <div className="flex flex-wrap gap-1 pt-1">
                               {onPreview && !version.current ? (
                                 <Button size="sm" icon={<Eye className="size-3.5" />} onClick={() => onPreview(isPreview ? null : version.n)}>
-                                  {isPreview ? 'Stop preview' : 'Preview'}
+                                  {isPreview ? '结束预览' : '预览'}
                                 </Button>
                               ) : null}
                               {listing.canRestore && !version.current ? (
                                 <Button size="sm" disabled={busy} icon={<RotateCcw className="size-3.5" />} onClick={() => setPending({ n: version.n })}>
-                                  Restore this version
+                                  恢复此版本
                                 </Button>
                               ) : null}
                             </div>

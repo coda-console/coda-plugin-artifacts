@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉计时器结束时贴纸播放一次动画（sticker party，随白板计时器裁掉）；贴纸的头像名不再查在线成员（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉计时器结束时贴纸播放一次动画（sticker party，随白板计时器裁掉）；贴纸的头像名不再查在线成员（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of media elements: pictures (photos in a taped frame, drawings
  * without one), videos and stickers.
@@ -139,7 +139,7 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
         </>
       )}
       {target !== undefined ? (
-        <PassiveLink href={target} link={element.href} className="wb-image-link" aria-label={boardLinkElement(element.href!) !== undefined ? 'Go to the linked item' : `Open ${linkDisplayUrl(target)}`}>
+        <PassiveLink href={target} link={element.href} className="wb-image-link" aria-label={boardLinkElement(element.href!) !== undefined ? '前往链接元素' : `打开 ${linkDisplayUrl(target)}`}>
           <span className="wb-image-go" data-wb-opens="" aria-hidden="true">
             <ArrowUpRight size={14} />
           </span>
@@ -235,15 +235,15 @@ function BoardVideo({ id, src, poster, crop }: BoardVideoProps) {
   // Starting and stopping are announced (unless a stop showed its own notice).
   useEffect(() => {
     if (!asked) return undefined;
-    announce('Playing video.');
+    announce('正在播放。');
     return () => {
       const told = takeToldStop();
-      if (!told && !unmounted.current) announce('Stopped video.');
+      if (!told && !unmounted.current) announce('视频已停止。');
     };
   }, [asked]);
   const wasPaused = useRef(paused);
   useEffect(() => {
-    if (asked && paused !== wasPaused.current) announce(paused ? 'Paused video.' : 'Playing video.');
+    if (asked && paused !== wasPaused.current) announce(paused ? '视频已暂停。' : '正在播放。');
     wasPaused.current = paused;
   }, [asked, paused]);
 
@@ -296,7 +296,7 @@ function BoardVideo({ id, src, poster, crop }: BoardVideoProps) {
 
   const failToLoad = () => {
     stopVideo(id, true);
-    notify('This video couldn’t be loaded, so only its still is shown.');
+    notify('无法加载视频，仅显示静态画面。');
   };
   const mode: VideoPlayMode = asked && !paused ? 'playing' : viewer ? 'sign' : 'pressable';
   const size = videoPlayButtonSize(frame * zoom, coarse && !viewer);
@@ -314,7 +314,7 @@ function BoardVideo({ id, src, poster, crop }: BoardVideoProps) {
           preload="auto"
           disablePictureInPicture
           disableRemotePlayback
-          aria-label="Video"
+          aria-label="视频"
           onError={failToLoad}
           style={crop}
         />
@@ -336,9 +336,9 @@ function BoardVideo({ id, src, poster, crop }: BoardVideoProps) {
 
 /** The name of whoever placed a face sticker: the viewer, or "Someone". */
 function faceName(authorId: string | undefined): string {
-  if (authorId === undefined) return 'Someone';
+  if (authorId === undefined) return '其他人';
   const viewer = maybeSession()?.viewer;
-  return viewer && viewer.id === authorId ? viewer.name : 'Someone';
+  return viewer && viewer.id === authorId ? viewer.name : '其他人';
 }
 
 /** A sticker: an emoji, an icon from the catalog, or the face of whoever placed it (a vote). */
@@ -357,7 +357,7 @@ export const StickerView = memo(function StickerView({ element }: { element: Sti
       title={face ? name : stickerLabel(element)}
     >
       <StickerGlyph {...(element.art !== undefined ? { art: element.art } : {})} glyph={element.glyph} {...(face ? { who: { id: element.authorId ?? '', name } } : {})} size={size} />
-      {face ? <span className="wb-sr">Placed by {name}</span> : null}
+      {face ? <span className="wb-sr">放置者 {name}</span> : null}
       {face && featured ? (
         <span className="wb-by-chip" data-wb-chrome="" dir="auto" aria-hidden="true">
           {name}

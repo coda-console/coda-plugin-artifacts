@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Push-down while typing: as an edit makes a free text taller, the items
  * right below it move down by the growth (see `planTextPush`). The moves
@@ -25,7 +26,7 @@ function pushTo(push: ActivePush, growth: number): void {
   const delta = growth - push.applied;
   if (delta === 0) return;
   const frames = push.plan.frames.map((frame) => ({ ...frame, y: frame.y + push.applied }));
-  editContent((content) => moveElements(content, push.plan.ids, 0, delta, frames), { label: 'Edit text', coalesce: editCoalesceKey(push.plan.id) });
+  editContent((content) => moveElements(content, push.plan.ids, 0, delta, frames), { label: '编辑文字', coalesce: editCoalesceKey(push.plan.id) });
   push.applied = growth;
 }
 

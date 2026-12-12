@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection bar's controls for a selected video: play or pause, a time
  * slider, and the sound. They act on the video playing on the board
@@ -28,9 +29,9 @@ import { type ChromeSide, ToolButton } from './chrome.tsx';
 import { useCoarsePointer, useMediaQuery } from './hooks.ts';
 
 /** Why the slider waits for a video not playing. */
-const PLAY_TO_SCRUB = 'Play the video to move through it.';
+const PLAY_TO_SCRUB = '播放后可调整进度。';
 /** Why the slider is off for a video without a length. */
-const NO_LENGTH = 'This video doesn’t say how long it is (a screen recording often doesn’t), so you can’t move through it.';
+const NO_LENGTH = '视频时长未知，无法调整进度。';
 
 /** Play or pause the selected video, move through it, and turn its sound off or on. */
 export function VideoControls({ id, side }: { id: ElementId; side: ChromeSide }) {
@@ -46,7 +47,7 @@ export function VideoControls({ id, side }: { id: ElementId; side: ChromeSide })
 /** Plays the video, or pauses it while it plays. */
 function VideoPlayButton({ id, side }: { id: ElementId; side: ChromeSide }) {
   const playing = useVideoPlayback((state) => state.playing === id && !state.paused);
-  const label = playing ? 'Pause video' : 'Play video';
+  const label = playing ? '暂停视频' : '播放视频';
   return <ToolButton label={label} tipSide={side} size="lg" icon={playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />} onClick={() => toggleVideo(id)} />;
 }
 
@@ -58,7 +59,7 @@ function VideoScrubber({ id }: { id: ElementId }) {
   const coarse = useCoarsePointer();
   const duration = clock?.duration ?? 0;
   const reason =
-    clock === null || !clock.ready ? PLAY_TO_SCRUB : !clock.seekable ? NO_LENGTH : clock.reach < duration - 0.5 ? 'This video is still loading.' : undefined;
+    clock === null || !clock.ready ? PLAY_TO_SCRUB : !clock.seekable ? NO_LENGTH : clock.reach < duration - 0.5 ? '视频正在加载。' : undefined;
 
   // Where the video was moved to, shown until the clock catches up.
   const clockKey = `${clock?.time} ${playing}`;
@@ -139,8 +140,8 @@ function VideoScrubber({ id }: { id: ElementId }) {
           <BaseSlider.Track className="h-1 w-full rounded-full bg-chrome-line">
             <BaseSlider.Indicator className="rounded-full bg-chrome-accent" />
             <BaseSlider.Thumb
-              aria-label="Time"
-              getAriaValueText={(_formatted, value) => `${formatPlaybackTime(value)} of ${formatPlaybackTime(duration)}`}
+              aria-label="时间"
+              getAriaValueText={(_formatted, value) => `${formatPlaybackTime(value)} / ${formatPlaybackTime(duration)}`}
               className="size-3 rounded-full bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.2),0_1px_2px_rgb(0_0_0/0.2)] outline-none focus-visible:outline-2 focus-visible:outline-chrome-accent"
             />
           </BaseSlider.Track>
@@ -159,8 +160,8 @@ function VideoSoundButton({ id, side }: { id: ElementId; side: ChromeSide }) {
   const started = useVideoPlayback((state) => state.playing === id);
   const muted = useVideoPlayback((state) => state.playing === id && state.muted);
   const silent = useVideoClock((state) => state.clock?.id === id && state.clock.silent);
-  const reason = !started ? 'Play the video to change its sound.' : silent ? 'This video has no sound.' : undefined;
-  const label = muted ? 'Unmute' : 'Mute';
+  const reason = !started ? '播放后可调整音量。' : silent ? '视频没有音轨。' : undefined;
+  const label = muted ? '取消静音' : '静音';
   return (
     <ToolButton
       label={label}

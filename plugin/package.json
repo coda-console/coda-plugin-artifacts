@@ -38,7 +38,7 @@
         },
         "streams": {
           "image": {
-            "description": "存原图并回路径。",
+            "description": "取图片元素的原图，存成文件交回路径。",
             "input": {
               "type": "object",
               "properties": { "file": { "type": "string", "minLength": 1 }, "id": { "type": "string", "minLength": 1 } },
@@ -49,7 +49,7 @@
         },
         "operations": {
           "read": {
-            "description": "元素摘要及hash。ids取详情（含board/meta，图片src仅摘要）。",
+            "description": "读白板：元素摘要和 hash；给 ids 另回完整内容（ids 可含 board/meta，图片 src 是摘要）。改前先读，hash 作 ifMatch。",
             "input": {
               "type": "object",
               "properties": {
@@ -63,7 +63,7 @@
             "safe": true
           },
           "write": {
-            "description": "原子写elements/<id>或board/meta。set用data，update用RFC7396 patch。改删须读hash作ifMatch，冲突回conflicts。",
+            "description": "改白板，整批全成或全不成。path 为 elements/<id> 或 board/meta；set 用 data，update 用 patch（RFC 7396），delete 删除。改删已有的带读到的 hash 作 ifMatch，对不上不写、回 conflicts。",
             "input": {
               "type": "object",
               "properties": {
@@ -110,7 +110,7 @@
         },
         "operations": {
           "threads": {
-            "description": "批注列表，默认open。",
+            "description": "列出批注线程，status 默认 open。",
             "input": {
               "type": "object",
               "properties": {
@@ -124,7 +124,7 @@
             "safe": true
           },
           "thread": {
-            "description": "批注全文。",
+            "description": "读一个批注线程的全文。",
             "input": {
               "type": "object",
               "properties": { "file": { "type": "string", "minLength": 1 }, "thread": { "type": "string", "minLength": 1 } },
@@ -135,7 +135,7 @@
             "safe": true
           },
           "reply": {
-            "description": "以agent回复批注。",
+            "description": "以 agent 身份回复批注线程。",
             "input": {
               "type": "object",
               "properties": {
@@ -149,7 +149,7 @@
             "result": { "type": "object" }
           },
           "resolve": {
-            "description": "标记批注已处理。",
+            "description": "把批注线程标记为已处理。",
             "input": {
               "type": "object",
               "properties": { "file": { "type": "string", "minLength": 1 }, "thread": { "type": "string", "minLength": 1 } },
@@ -159,7 +159,7 @@
             "result": { "type": "object" }
           },
           "versions": {
-            "description": "版本倒序。file限文件，mine限本会话。省略file列本会话改过的文件。",
+            "description": "列出版本，新的在前。给 file 列这个文件的（mine 只看你的会话）；不给列你的会话改过的全部文件。",
             "input": {
               "type": "object",
               "properties": {
@@ -172,7 +172,7 @@
             "safe": true
           },
           "version": {
-            "description": "版本摘要，full取全文。",
+            "description": "读某一版：元素摘要，full 给完整内容。",
             "input": {
               "type": "object",
               "properties": {
@@ -187,7 +187,7 @@
             "safe": true
           },
           "compare": {
-            "description": "比较两版元素及board/meta。",
+            "description": "比较两版（from 到 to）的元素和 board/meta。",
             "input": {
               "type": "object",
               "properties": {
@@ -202,7 +202,7 @@
             "safe": true
           },
           "restore": {
-            "description": "恢复为新版本。current填versions返回的现版本号，变更则拒绝。",
+            "description": "恢复到某一版，作为新改动写入。current 填 versions 给的现在的版本号，之后又变过就不恢复。",
             "input": {
               "type": "object",
               "properties": {

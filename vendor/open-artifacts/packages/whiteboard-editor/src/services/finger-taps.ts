@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Two fingers tapped on the board undo the last change; three redo it
  * (see `tools/touch.ts` {@link fingerUp}). The fingers' brief pinch is
@@ -75,8 +76,8 @@ export function installFingerTaps(surface: HTMLElement): () => void {
     if (outcome === 'undo') undo();
     else redo();
     const after = useHistory.getState().redoDepth;
-    if (outcome === 'undo' && after > before) showGestureNotice('Last change undone');
-    else if (outcome === 'redo' && after < before) showGestureNotice('Last change redone');
+    if (outcome === 'undo' && after > before) showGestureNotice('已撤销上次改动');
+    else if (outcome === 'redo' && after < before) showGestureNotice('已重做上次改动');
   };
   const onContextMenu = (event: MouseEvent): void => {
     if (performance.now() > swallowMenuUntil) return;

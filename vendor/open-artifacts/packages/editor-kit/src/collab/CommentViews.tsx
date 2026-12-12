@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -25,7 +25,7 @@ import { CommentsLayer, InLayer } from './cds/layer.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
 import { openMessageCount, queuedNote, WAIT_FOR_STATUS_CHANGE, type CommentsController } from './comments.ts';
-import { ALL_COMMENTS_RIGHT } from './CommentList.tsx';
+import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
 import { screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type Point } from './pins.ts';
@@ -60,10 +60,10 @@ const stop = (event: { stopPropagation(): void }): void => event.stopPropagation
 export function timeAgo(iso: string, now = Date.now()): string {
   const seconds = Math.max(0, (now - Date.parse(iso)) / 1000);
   if (!Number.isFinite(seconds)) return '';
-  if (seconds < 60) return 'just now';
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return new Date(iso).toLocaleDateString();
+  if (seconds < 60) return '刚刚';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  return new Date(iso).toLocaleDateString('zh-CN');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -215,7 +215,7 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
     <div
       ref={element}
       data-comment-capture=""
-      aria-label="Comment mode: click to comment, drag to comment on an area"
+      aria-label="点按添加批注，拖动可批注一个区域"
       className="absolute inset-0 z-[2]"
       style={{ cursor: panning ? 'grab' : COMMENT_CURSOR }}
       onPointerDown={onDown}
@@ -255,7 +255,6 @@ const PIN = 36;
 const PIN_GAP = 4;
 const EDGE = 8;
 /** A thread's card and the composer: 330px wide, 6px from the pin. */
-const CARD_WIDTH = 330;
 const CARD_GAP = 6;
 /** The least room a card keeps beside its pin, however near the edge the pin is. */
 const CARD_MIN_ROOM = 48;
@@ -330,7 +329,7 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
   } else {
     left = pin.left + PIN + CARD_GAP;
     if (left + width > viewport.width - EDGE) {
-      const before = pin.left - CARD_GAP - width;
+      const before = Math.min(pin.left - CARD_GAP - width, viewport.width - EDGE - width);
       left = before >= EDGE ? before : Math.max(EDGE, viewport.width - EDGE - width);
     }
     top = pin.flip ? pin.top + PIN + 2 - height : pin.top - 2;
@@ -430,8 +429,8 @@ function PinButton({
 
 /** A message's author as the cards name them. */
 function authorName(message: CommentMessage, agent: AgentBadge): string {
-  if (message.author.kind === 'agent') return message.author.name || agent.name;
-  return message.author.name || 'Someone';
+  if (message.author.kind === 'agent') return message.author.name === 'Agent' ? agent.name : message.author.name || agent.name;
+  return message.author.name || '其他人';
 }
 
 /**
@@ -570,6 +569,9 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   const lit = screenTransform ? cachedHighlight : focus && highlight ? highlight(focus.anchor) : null;
   const pinned = placed.filter((p) => p.thread);
 
+  const reserveRight = commentListRoom(viewport.width, listOpen, !!active || (draft !== null && !comments.isWholeAnchor(draft)));
+  // 详情和输入卡片不盖住右侧列表，也给底栏留出位置。
+  const cardViewport = { width: viewport.width - reserveRight, height: viewport.height - (insets?.bottom ?? 0) };
   const pileSet = piles
     ? edgePiles({
         points: pinned.map((p) => ({ id: p.key, x: p.screen.x, y: p.screen.y })),
@@ -578,7 +580,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
         top: 0,
         floor: insets?.top ?? 0,
         foot: insets?.bottom ? insets.bottom + 8 : 0,
-        reserveRight: listOpen ? ALL_COMMENTS_RIGHT : 0,
+        reserveRight,
       })
     : null;
   const shown = pinned.filter((p) => !pileSet?.piled.has(p.key)).map((p) => ({ ...p, box: pinBox(p.screen, viewport) }));
@@ -649,7 +651,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
           </div>
         ) : null}
         {open ? (
-          <CommentPopover key={open.key} pin={pinBox(open.screen, viewport)} viewport={viewport} onEscape={() => select(null)}>
+          <CommentPopover key={open.key} pin={pinBox(open.screen, viewport)} viewport={cardViewport} onEscape={() => select(null)}>
             {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
           </CommentPopover>
         ) : null}
@@ -658,15 +660,15 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
             pin={pinBox(waiting.screen, viewport)}
             parked
             screenTransform={screenTransform}
-            label="Your draft comment"
+            label="批注草稿"
             avatar={<Avatar name={comments.viewerName()} size="sm" />}
             onClick={() => comments.store.getState().setDraft(parked.anchor)}
           />
         ) : null}
         {focus && !focus.thread && draft !== null ? (
           <>
-            <PinButton pin={pinBox(focus.screen, viewport)} draft screenTransform={screenTransform} label="New comment" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
-            <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={viewport} onEscape={() => comments.store.getState().setDraft(null)}>
+            <PinButton pin={pinBox(focus.screen, viewport)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
+            <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
               {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
             </CommentPopover>
           </>
@@ -720,8 +722,8 @@ function ThreadPin<A>({
       avatar={avatar}
       expanded={expanded}
       faded={detached}
-      label={`Comment: ${thread.label}${resolved ? ' (resolved)' : ''}`}
-      title={detached ? 'What this comment was on is gone' : thread.label}
+      label={`批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
+      title={detached ? '批注指向的内容已移除' : thread.label}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         press.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -859,15 +861,15 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   if (!top) return null;
   const close = onClose ?? (() => comments.store.getState().setActive(null));
   const note = comments.stateNote(state ?? comments.stateOf(comments.anchorOf(thread)));
-  const sendLabel = `Send to ${agent.name}`;
+  const sendLabel = `发给${agent.name}`;
   const status = thread.status === 'open' ? thread.agent?.status : undefined;
   const working: WorkingState | undefined = status === 'pending' ? 'queued' : status === 'delivered' ? 'working' : undefined;
   const setDraft = (next: { text: string; send: boolean }): void => comments.store.getState().setReply(thread.id, next);
   const editItem = (message: CommentMessage): MenuItemSpec[] =>
-    comments.canEdit(message.author) ? [{ label: 'Edit', icon: 'Edit', onSelect: () => setEditing({ id: message.id, send: false }) }] : [];
+    comments.canEdit(message.author) ? [{ label: '编辑', icon: 'Edit', onSelect: () => setEditing({ id: message.id, send: false }) }] : [];
   const topItems: MenuItemSpec[] = [
     ...editItem(top),
-    ...(comments.canRemove() ? [{ label: 'Delete thread', icon: 'Trash' as const, variant: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
+    ...(comments.canRemove() ? [{ label: '删除整条批注', icon: 'Trash' as const, variant: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
   ];
   /** The edit box in place of a message's text, while it is the one being edited. */
   const editor = (message: CommentMessage): ReactNode =>
@@ -907,8 +909,8 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
         commenting && (
           <ReplyField>
             <CdsComposer
-              label="Reply"
-              placeholder={thread.status === 'resolved' ? 'Reply to reopen…' : sendable && draft.send ? 'What do you want to edit?' : undefined}
+              label="回复"
+              placeholder={thread.status === 'resolved' ? '回复并重新打开…' : sendable && draft.send ? '想要修改什么？' : undefined}
               value={draft.text}
               onChange={(text) => setDraft({ ...draft, text })}
               sendBox={sendable ? { label: sendLabel, checked: draft.send, onCheckedChange: (send) => setDraft({ ...draft, send }) } : undefined}
@@ -981,7 +983,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
               {messageText(message, agent)}
             </Comment>
           ))}
-          {working ? <Comment authorName={agent.name} agent working={working} footnote={working === 'queued' ? queuedNote(agent) : thread.agent?.drafted ? draftedText(agent.name).label : 'Working…'} /> : null}
+          {working ? <Comment authorName={agent.name} agent working={working} footnote={working === 'queued' ? queuedNote(agent) : thread.agent?.drafted ? draftedText(agent.name).label : '处理中…'} /> : null}
         </Replies>
       ) : null}
     </CommentCard>
@@ -993,7 +995,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
 /* -------------------------------------------------------------------------- */
 
 /** The panel composer's prompt and name. */
-const WHOLE_PLACEHOLDER = 'Add a comment';
+const WHOLE_PLACEHOLDER = '添加批注';
 
 export interface CommentComposerProps<A> {
   comments: CommentsController<A>;
@@ -1033,7 +1035,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerP
       {...(whole ? { placeholder: WHOLE_PLACEHOLDER, label: WHOLE_PLACEHOLDER } : {})}
       value={text}
       onChange={(next) => comments.store.getState().setDraftText(next)}
-      sendBox={sendable ? { label: `Send to ${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on) } : undefined}
+      sendBox={sendable ? { label: `发给${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on) } : undefined}
       mentions={mentions}
       busy={busy}
       onSubmit={(body, how) => {
@@ -1073,12 +1075,12 @@ function ButtonBody<A>({ comments, shortcut, side }: Required<CommentsButtonProp
   const on = comments.store((s) => s.on);
   const panelOpen = comments.store((s) => s.listOpen);
   const waiting = !on && count > 0;
-  const tip = on ? 'Done commenting' : count > 0 ? `${count} open ${count === 1 ? 'comment' : 'comments'}` : 'Comments';
+  const tip = on ? '结束批注' : count > 0 ? `${count} 条待处理批注` : '批注';
   const setPanel = (open: boolean): void => {
     setMenuOpen(false);
     comments.store.getState().setListOpen(open);
   };
-  const item: MenuItemSpec = panelOpen ? { label: 'Hide comments', onSelect: () => setPanel(false) } : { label: 'Show all comments', trailing: count, onSelect: () => setPanel(true) };
+  const item: MenuItemSpec = panelOpen ? { label: '隐藏批注', onSelect: () => setPanel(false) } : { label: '显示全部批注', trailing: count, onSelect: () => setPanel(true) };
   return (
     <span className="flex shrink-0 items-center">
       {comments.canComment() ? (
@@ -1087,7 +1089,7 @@ function ButtonBody<A>({ comments, shortcut, side }: Required<CommentsButtonProp
             variant="ghost"
             iconOnly
             tooltip={false}
-            aria-label="Comments"
+            aria-label="批注"
             aria-pressed={on}
             icon={
               <span className="relative inline-flex">
@@ -1102,10 +1104,10 @@ function ButtonBody<A>({ comments, shortcut, side }: Required<CommentsButtonProp
         </Tooltip>
       ) : null}
       <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
-        <Tooltip content="Comment options" disabled={menuOpen} side={side}>
+        <Tooltip content="批注选项" disabled={menuOpen} side={side}>
           <Menu.Trigger
             render={
-              <Button variant="ghost" aria-label="Comment options" style={{ paddingInline: 2 }}>
+              <Button variant="ghost" aria-label="批注选项" style={{ paddingInline: 2 }}>
                 <Icon name="CaretDown" size="xs" />
               </Button>
             }

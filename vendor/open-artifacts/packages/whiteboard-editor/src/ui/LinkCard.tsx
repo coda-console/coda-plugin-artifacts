@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The link card (see `services/link-card.ts`): the link's site and path
  * (for a link to an element of this board, the element's title and kind),
@@ -17,7 +18,7 @@ import { copyLinkAddress, editCardLink, hideLinkCard, installLinkCards, openCard
 import { Card, ToolButton } from './chrome.tsx';
 
 /** Told on a card whose link the board does not open. */
-export const LINK_BLOCKED_MESSAGE = "This link can't be opened from here.";
+export const LINK_BLOCKED_MESSAGE = "无法在这里打开此链接。";
 
 /** The card on show. */
 export function LinkCard() {
@@ -78,7 +79,7 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
     <Card
       ref={root}
       role="group"
-      aria-label="Link details"
+      aria-label="链接详情"
       data-wb-link-card=""
       data-side={place?.side}
       className="fixed z-[31] flex max-w-[min(420px,calc(100vw-16px))] items-center gap-1 p-1 pl-3"
@@ -98,7 +99,7 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
       {card.blocked !== undefined ? <span className="shrink-0 px-1 text-[12px] text-chrome-muted">{LINK_BLOCKED_MESSAGE}</span> : null}
       <ToolButton
         size="lg"
-        label={copied ? 'Link copied' : 'Copy link'}
+        label={copied ? '已复制链接' : '复制链接'}
         tipSide="bottom"
         icon={copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
         onClick={() => {
@@ -107,11 +108,11 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
           });
         }}
       />
-      {card.editable ? <ToolButton size="lg" label="Edit link" tipSide="bottom" icon={<Pencil aria-hidden="true" />} onClick={() => editCardLink()} /> : null}
+      {card.editable ? <ToolButton size="lg" label="编辑链接" tipSide="bottom" icon={<Pencil aria-hidden="true" />} onClick={() => editCardLink()} /> : null}
       {inBoard ? (
-        target !== undefined ? <ToolButton size="lg" label="Go to" tip="Shows it on this board" tipSide="bottom" icon={<LocateFixed aria-hidden="true" />} onClick={() => openCardLink()} /> : null
+        target !== undefined ? <ToolButton size="lg" label="前往" tip="在白板上显示" tipSide="bottom" icon={<LocateFixed aria-hidden="true" />} onClick={() => openCardLink()} /> : null
       ) : card.target !== undefined ? (
-        <ToolButton size="lg" label="Open link" tip="Opens in a new tab" tipSide="bottom" aria-description="Opens in a new tab" icon={<ArrowUpRight aria-hidden="true" />} onClick={() => openCardLink()} />
+        <ToolButton size="lg" label="打开链接" tip="在新标签页打开" tipSide="bottom" aria-description="在新标签页打开" icon={<ArrowUpRight aria-hidden="true" />} onClick={() => openCardLink()} />
       ) : null}
     </Card>
   );

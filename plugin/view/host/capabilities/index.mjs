@@ -2,7 +2,7 @@
 // - db：接插件模块的缓冲层（db.mjs）。
 // - comments：接模块里的批注（comments.mjs）；发给 agent 由模块经 coda.tell 发到外壳选定的会话。
 // - agent：外壳选定的会话（默认是这一页的会话）。可用（available），不唤醒（wakesIdle 为 false：coda.tell 是知会，会话下一轮才读到），不跟踪请求。
-//   有了它，编辑器的批注卡片才显示「Send to Agent」，工具栏才有「Ask」；Ask 的请求经模块的 /ask 用 coda.tell 发到那个会话。
+//   有了它，编辑器的批注卡片才显示「发给助手」，工具栏才有「向助手提问」；Ask 的请求经模块的 /ask 用 coda.tell 发到那个会话。
 //   请求原文随投递记录存在模块里，外壳按投递编号重发（resendAsk）。
 // - user：查看者是 owner。room 不给：编辑器里的多人协作已裁掉，不再要它。
 // - history：接模块的版本（history.mjs）：默认只列这一页的会话的版本，编辑器的版本面板里切到全部；恢复经模块写进缓冲层。
@@ -18,7 +18,7 @@ import { connectDb } from './db.mjs';
 import { connectHistory } from './history.mjs';
 
 const OWNER = Object.freeze({ id: 'owner', name: '我', role: 'owner', kind: 'user' });
-const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: 'Agent', wakesIdle: false });
+const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手', wakesIdle: false });
 const noop = () => () => {};
 
 // 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection overlay, drawn over the board in screen units: the
  * selection's outline (a turned frame for one item; the union plus a
@@ -544,8 +545,8 @@ function ArrowHandles({ arrow, camera, line, legs, labelAt, editable }: { arrow:
           type="button"
           className="wb-arrow-label-handle"
           data-no-pan
-          aria-label="Add a label"
-          title="Add a label"
+          aria-label="添加标签"
+          title="添加标签"
           style={{ left: label.x, top: label.y }}
           onClick={() => useSelection.getState().edit({ kind: 'arrow-label', id: arrow.id })}
         >
@@ -668,14 +669,14 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
             ))
           : null}
       </div>
-      <div className="wb-crop-bar" data-wb-chrome role="toolbar" aria-label="Crop" style={{ left: frame.left + frame.width / 2, top: barTop }}>
+      <div className="wb-crop-bar" data-wb-chrome role="toolbar" aria-label="裁剪" style={{ left: frame.left + frame.width / 2, top: barTop }}>
         <button type="button" disabled={!editable || image.crop === undefined} onClick={() => writeImageCrop(id, undefined, gestureKey('crop-reset', id))}>
           <RotateCcw size={14} aria-hidden="true" />
-          Reset
+          重置
         </button>
         <button type="button" data-primary onClick={finishCrop}>
           <Check size={14} aria-hidden="true" />
-          Done
+          已完成
         </button>
       </div>
     </>

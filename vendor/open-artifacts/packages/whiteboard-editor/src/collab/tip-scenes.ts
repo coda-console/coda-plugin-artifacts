@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉光标聊天的提示动画（slash，光标聊天随多人协作裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉光标聊天的提示动画（slash，光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The little animated scenes above the empty board's tips: each acts out
  * its tip in a 120 × 76 drawing (keys pressed, an area dragged, a request
@@ -25,14 +25,14 @@ export const TIP_SCENE_HEIGHT = 76;
 /** The words the scenes type and label things with. */
 export const TIP_SCENE_WORDS = {
   keys: { cmd: '⌘', ctrl: 'Ctrl', k: 'K' },
-  cmdk: { ask: 'a launch plan', blocks: ['Plan', 'Build', 'Ship'] },
-  drag: { ask: 'an org chart', top: 'Team', kids: ['Design', 'Build', 'Sales'] },
-  prototype: { title: 'Guests', counts: ['2', '3', '4'], button: 'Book' },
-  flowchart: { start: 'Idea', step: 'Draft', test: 'OK?', yes: 'yes', no: 'no', done: 'Ship', redo: 'Fix' },
-  brainstorm: ['Hike', 'Tacos', 'Quiz', 'Music', 'Yoga', 'Film'],
-  explain: { title: 'How tides work', moon: 'Moon', tide: 'High tide' },
-  timeline: { months: ['Jan', 'Feb', 'Mar', 'Apr'], bars: ['Research', 'Design', 'Build', 'Launch'] },
-  retro: { sections: ['Went well', 'To improve', 'Actions'], example: 'Demo', note: ['Long', 'calls'] },
+  cmdk: { ask: '发布计划', blocks: ['规划', '开发', '上线'] },
+  drag: { ask: '组织架构图', top: '团队', kids: ['设计', '开发', '销售'] },
+  prototype: { title: '人数', counts: ['2', '3', '4'], button: '预订' },
+  flowchart: { start: '想法', step: '初稿', test: '通过？', yes: '是', no: '否', done: '上线', redo: '修改' },
+  brainstorm: ['徒步', '卷饼', '答题', '音乐', '瑜伽', '电影'],
+  explain: { title: '潮汐原理', moon: '月球', tide: '涨潮' },
+  timeline: { months: ['一月', '二月', '三月', '四月'], bars: ['调研', '设计', '开发', '发布'] },
+  retro: { sections: ['做得好', '待改进', '行动'], example: '演示', note: ['会议', '太长'] },
 } as const;
 
 /** How a scene plays. */

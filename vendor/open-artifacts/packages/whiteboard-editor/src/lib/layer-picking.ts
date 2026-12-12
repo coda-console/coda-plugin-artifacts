@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Pure parts of picking a drawing's layers (see `services/drawing-layers.ts`):
  * which drawings have pickable layers, where a board point falls in a
@@ -96,50 +97,50 @@ function spokenName(name: string): string {
 
 /** What is said and shown about layers. */
 export const LAYER_MESSAGES = {
-  layers: 'Layers',
-  menu: 'Layer actions',
-  list: 'Layers of this drawing',
-  select: 'Select layer',
-  all: 'All layers',
-  forward: 'Bring forward',
-  backward: 'Send backward',
-  hide: 'Hide',
-  show: 'Show',
-  whole: 'This works on the whole drawing, not on one layer.',
-  held: 'That works on the whole drawing, so nothing was done. Press Esc first.',
-  ended: 'Whole drawing selected',
-  atFront: 'This layer is already at the front.',
-  atBack: 'This layer is already at the back.',
-  nothingOver: 'Nothing lies over this layer.',
-  nothingUnder: 'Nothing lies under this layer.',
+  layers: '图层',
+  menu: '图层操作',
+  list: '绘图图层',
+  select: '选择图层',
+  all: '所有图层',
+  forward: '上移一层',
+  backward: '下移一层',
+  hide: '隐藏',
+  show: '显示',
+  whole: '该操作会作用于整幅图。',
+  held: '该操作需要选中整幅图，请先按 Esc。',
+  ended: '已选中整幅图',
+  atFront: '此图层已在最上层。',
+  atBack: '此图层已在最下层。',
+  nothingOver: '此图层上方没有内容。',
+  nothingUnder: '此图层下方没有内容。',
   refused: {
-    gone: 'This layer has been changed or removed, so nothing was done.',
-    last: 'This is the only layer that shows.',
-    long: 'This drawing has no room for that change.',
-    unread: 'This layer can’t be changed.',
-    offline: 'Layers can’t be changed while you’re offline.',
-    unsaved: 'Your last change isn’t saved yet. Try again in a moment.',
+    gone: '此图层已更改或移除，操作未执行。',
+    last: '这是唯一可见的图层。',
+    long: '绘图空间不足。',
+    unread: '无法修改此图层。',
+    offline: '离线时无法修改图层。',
+    unsaved: '上次更改尚未保存，请稍后重试。',
   } satisfies Record<LayerRefusal, string>,
 } as const;
 
 /** Said when a layer is picked: "{name}, layer {n} of {of}, selected". */
 export function layerSelectedMessage(name: string, n: number, of: number): string {
-  return `${spokenName(name)}, layer ${String(n)} of ${String(of)}, selected`;
+  return `已选择${spokenName(name)}，第 ${String(n)} 层，共 ${String(of)} 层`;
 }
 
 /** The picked layer's name on its button. */
 export function layerNameLabel(name: string): string {
-  return `Layer: ${spokenName(name)}`;
+  return `图层 · ${spokenName(name)}`;
 }
 
 /** Said when a layer is hidden. */
 export function layerHiddenMessage(name: string): string {
-  return `${spokenName(name)} hidden`;
+  return `已隐藏${spokenName(name)}`;
 }
 
 /** Said when a hidden layer is shown and picked. */
 export function layerShownMessage(name: string, n: number, of: number): string {
-  return `${spokenName(name)} shown, layer ${String(n)} of ${String(of)}, selected`;
+  return `已显示并选择${spokenName(name)}，第 ${String(n)} 层，共 ${String(of)} 层`;
 }
 
 /** How a layer moved. */
@@ -147,16 +148,16 @@ export type LayerStep = 'front' | 'back' | 'forward' | 'backward';
 
 /** Said when a layer moved. */
 export function layerMovedMessage(name: string, step: LayerStep): string {
-  const how = { front: 'brought to front', back: 'sent to back', forward: 'brought forward', backward: 'sent backward' }[step];
+  const how = { front: '已置顶', back: '已置底', forward: '已上移一层', backward: '已下移一层' }[step];
   return `${spokenName(name)} ${how}`;
 }
 
 /** Undo labels of layer edits. */
 export const LAYER_EDIT_LABELS: Readonly<Record<LayerStep | 'hide' | 'show', string>> = {
-  front: 'Bring layer to front',
-  back: 'Send layer to back',
-  forward: 'Bring layer forward',
-  backward: 'Send layer backward',
-  hide: 'Hide layer',
-  show: 'Show layer',
+  front: '图层置顶',
+  back: '图层置底',
+  forward: '图层上移',
+  backward: '图层下移',
+  hide: '隐藏图层',
+  show: '显示图层',
 };

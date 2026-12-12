@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Holding Z (with single-letter keys on) lays a sheet over the board: a
  * click on it zooms in a step around the pointer, an ⌥-click zooms out a
@@ -43,7 +44,7 @@ function hasOpenPopup(): boolean {
 }
 
 function announceZoom(): void {
-  announce(`Zoom ${zoomPercent(useCamera.getState().camera.zoom)}`);
+  announce(`缩放 ${zoomPercent(useCamera.getState().camera.zoom)}`);
 }
 
 /** A click with the zoom tool at a viewport point: a step in, or out with ⌥. */

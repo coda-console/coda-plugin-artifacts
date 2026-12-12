@@ -1,4 +1,4 @@
-// 送达状态：按模块的投递记录（files 服务的 /files/<编号>/deliveries，每个线程最近一次和最近一次「问 agent」），算出外壳上的几行字。
+// 送达状态：按模块的投递记录（files 服务的 /files/<编号>/deliveries，每个线程最近一次和最近一次「向助手提问」），算出外壳上的几行字。
 // coda.tell 是知会，不唤醒会话（2026-12-11 真机实测：闲着的会话收到了也不处理，要等它下一轮），所以送到了也要写明怎么让它读到：
 // 到那个会话里发一句话。没送到写明原因，可以重发。
 // 不碰页面，单元测试直接用（test/delivery-state.test.mjs）。
@@ -32,14 +32,14 @@ export function deliveryState(entry, { sessions = [], now = new Date() } = {}) {
 export const IDLE = '会话闲着时不会自己处理，到那个会话里发一句话，它就会读到';
 
 /** 没送到、又重发不了的 Ask（模块没存请求原文：老的记录，或请求太大没发）写在后面的一句。 */
-export const NO_RESEND = '不能重发：这次没存请求原文，在白板上重新问 agent';
+export const NO_RESEND = '不能重发：这次没存请求原文，在白板上重新向助手提问';
 
 /**
  * 模块的 { threads, ask } → 外壳的列表，新的在前：[{ thread（ask 为 null）, delivery（投递编号）, label, ok, retry, text }]。
  * 批注按线程重发；Ask 按投递编号重发，模块没存请求原文的（resendable 不为真）重发不了，retry 为假，text 后面写明不能重发和原因。
  * `labelOf(thread)`：线程的标签（编辑器给的，如 Shape "文件"），没有就写线程编号。
  * `agents`：线程自己的 agent 状态 [{ thread, status }]（delivered、replied）。线程在投递记录里找不到（早先的投递滑出了模块读的最近若干行，
- * 或是 agent 自己回复了一个没投递过的线程）时，在列表最后加一条只说线程自身状态的提示（hint 为真）：不是一次投递，没有时间、不参与排序、
+ * 或是 助手主动回复了一个没投递过的线程）时，在列表最后加一条只说线程自身状态的提示（hint 为真）：不是一次投递，没有时间、不参与排序、
  * 不进 deliverySummary、不能重发，不盖过真实记录；真实的投递记录仍是排序、汇总和重发的唯一依据。
  */
 export function deliveryRows({ threads = {}, ask = null }, { labelOf = () => null, agents = [], sessions = [], now = new Date() } = {}) {
@@ -51,7 +51,7 @@ export function deliveryRows({ threads = {}, ask = null }, { labelOf = () => nul
     return {
       thread: ask ? null : entry.thread,
       delivery: entry.id ?? null,
-      label: ask ? '问 agent' : `批注 ${labelOf(entry.thread) ?? entry.thread}`,
+      label: ask ? '向助手提问' : `批注 ${labelOf(entry.thread) ?? entry.thread}`,
       ...state,
       retry: state.retry && !stuck,
       ...(stuck ? { text: `${state.text}。${NO_RESEND}` } : {}),
@@ -69,10 +69,10 @@ export function deliveryRows({ threads = {}, ask = null }, { labelOf = () => nul
   return [...rows, ...hints];
 }
 
-// 线程自己的 agent 状态的说法：不说「已送进会话」（那是一次投递的结果），replied 也可能是 agent 自己回复了一个没投递过的线程。
+// 线程自己的 agent 状态的说法：不说「已送进会话」（那是一次投递的结果），replied 也可能是助手主动回复了一个没投递过的线程。
 const AGENT_HINTS = {
-  delivered: '线程记着已送达，具体的投递记录已不在最近的记录里',
-  replied: 'agent 已回复这个线程；没有它的投递记录（agent 自己回复的，或记录已不在最近的记录里）',
+  delivered: '这条批注已送达，近期记录中已无投递详情。',
+  replied: '助手已回复这条批注。近期没有对应的投递记录。',
 };
 
 /** 外壳栏上的一行（看最新的一条，`rows` 是 deliveryRows 的结果）：{ state: ok | fail, text }；没有投递为 null。 */

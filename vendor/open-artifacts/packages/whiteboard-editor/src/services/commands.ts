@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Editor commands shared by the toolbar, menus and keyboard: undo/redo and
  * board-level records such as the shared custom ink colors.
@@ -45,7 +46,7 @@ export function addBoardInk(color: HexColor): void {
       if (next === inks) return board;
       return { ...board, content: { ...board.content, inks: [...next] } };
     },
-    { label: 'Add color' },
+    { label: '添加颜色' },
   );
 }
 
@@ -62,6 +63,6 @@ export function removeBoardInk(color: string): void {
       else delete content.inks;
       return { ...board, content };
     },
-    { label: 'Remove color' },
+    { label: '移除颜色' },
   );
 }

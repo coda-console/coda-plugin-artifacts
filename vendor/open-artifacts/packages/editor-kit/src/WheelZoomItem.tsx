@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The "Scroll to zoom" menu row the canvases share (see wheel-zoom.ts), and
  * a hook for views that word their hints by it.
@@ -13,7 +14,7 @@ export function useWheelZooms(): boolean {
   return useSyncExternalStore(onWheelZoomsChange, wheelZooms, () => false);
 }
 
-/** A checked row that turns "Scroll to zoom" on and off. */
+/** A checked row that turns "滚动缩放" on and off. */
 export function WheelZoomMenuItem({ disabled, closeOnClick }: { disabled?: boolean; closeOnClick?: boolean }): ReactNode {
   const on = useWheelZooms();
   return (
@@ -21,11 +22,11 @@ export function WheelZoomMenuItem({ disabled, closeOnClick }: { disabled?: boole
       checked={on}
       disabled={disabled}
       closeOnClick={closeOnClick}
-      title={`The wheel zooms at the pointer without ${MOD.replace(/\+$/, '')}. Made for a mouse: two-finger scrolling on a trackpad zooms too.`}
-      description="Drag with the right button to pan"
+      title={`无需按住 ${MOD.replace(/\+$/, '')}，滚动鼠标滚轮即可在指针处缩放。触控板双指滚动也会缩放。`}
+      description="按住鼠标右键拖动以平移"
       onSelect={() => setWheelZooms(!on)}
     >
-      Scroll to zoom
+      滚动缩放
     </ChromeMenuItem>
   );
 }

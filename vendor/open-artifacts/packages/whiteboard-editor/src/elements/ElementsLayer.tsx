@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉「显示中的白板」（别人进行中的手势叠在存储的白板上、滑回原位），元素直接按存储的白板画（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉「显示中的白板」（别人进行中的手势叠在存储的白板上、滑回原位），元素直接按存储的白板画（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The element layer: every element of the board, drawn in board units
  * inside the camera layer of `BoardSurface`.
@@ -58,7 +58,7 @@ function PausedMedia({ element }: { element: Extract<BoardElement, { type: 'imag
   const item = useItemProps(element);
   return <div {...item} className="wb-el wb-paused-media" style={{
     left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element),
-  }}>{element.type === 'html' ? 'Embed paused' : 'Picture paused'}</div>;
+  }}>{element.type === 'html' ? '嵌入内容已暂停' : '图片已暂停'}</div>;
 }
 
 /** One element, drawn by the view of its type. */

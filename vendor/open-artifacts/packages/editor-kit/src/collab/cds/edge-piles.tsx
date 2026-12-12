@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Edge piles: a thread whose pin is out of view (the page scrolled past it, the canvas panned it off, it is under the
  * toolbar) gets no pin. Instead a tab hangs at that edge of the window, "More comments" and how many; a click shows the
@@ -160,7 +161,7 @@ const SHAPE_STYLE: Record<PileSide | 'floating', CSSProperties> = {
 };
 /** The caret points at the edge. */
 const CARET_TURN: Record<PileSide, string | undefined> = { above: 'rotate(180deg)', below: undefined, left: 'rotate(90deg)', right: 'rotate(-90deg)' };
-const WHERE: Record<PileSide, string> = { above: 'above', below: 'below', left: 'to the left', right: 'to the right' };
+const WHERE: Record<PileSide, string> = { above: '上方', below: '下方', left: '左侧', right: '右侧' };
 
 function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: readonly string[]; style: CSSProperties; floating: boolean; onOpen: (id: string) => void }) {
   const count = ids.length;
@@ -178,7 +179,7 @@ function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: rea
       className="flex min-h-0 min-w-0 items-baseline gap-1 overflow-hidden whitespace-nowrap text-caption leading-none"
       style={vertical ? { writingMode: 'vertical-rl', transform: side === 'left' ? 'rotate(180deg)' : undefined } : undefined}
     >
-      More comments
+      更多批注
       <span dir="ltr" className="text-muted tabular-nums">
         {count > 99 ? '99+' : count}
       </span>
@@ -190,7 +191,7 @@ function Pile({ side, ids, style, floating, onOpen }: { side: PileSide; ids: rea
         type="button"
         data-comment-edge-pile={side}
         data-comment-edge-pile-threads={ids.join(' ')}
-        aria-label={`More comments: jump to ${count === 1 ? '1 comment' : `${count} comments`} ${WHERE[side]}`}
+        aria-label={`更多批注，跳转至${WHERE[side]}的 ${count} 条批注`}
         className={cn(PILE_CLASS, SHAPE_CLASS[shape])}
         style={SHAPE_STYLE[shape]}
         onClick={() => ids[0] && onOpen(ids[0])}

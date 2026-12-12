@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Page side of the Open Artifacts Shell ("chrome") protocol.
  *
@@ -166,7 +167,7 @@ export function connectShell(): ShellConnection | null {
         const waiting = typeof id === 'string' ? clipboardWaiting.get(id) : undefined;
         if (!waiting) break;
         clipboardWaiting.delete(id as string);
-        if (typeof error === 'string') waiting.reject(new Error(error || 'The clipboard was not written.'));
+        if (typeof error === 'string') waiting.reject(new Error(error || '写入剪贴板失败。'));
         else waiting.resolve();
         break;
       }

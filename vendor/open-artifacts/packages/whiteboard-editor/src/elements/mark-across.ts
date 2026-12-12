@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * ⌘B and ⌘I on selected items (not while typing): bold or italic on all
  * of each item's text at once, written as one undo step.
@@ -47,7 +48,7 @@ export interface MarkKeyPress {
 const BOLD_WEIGHT = 600;
 
 /** Said when bold cannot be added to an item. */
-export const ALREADY_BOLD_MESSAGE = 'This text is already bold';
+export const ALREADY_BOLD_MESSAGE = '文字已加粗';
 
 /**
  * The mark a key press toggles: ⌘B or ⌘I (Ctrl elsewhere), without Shift

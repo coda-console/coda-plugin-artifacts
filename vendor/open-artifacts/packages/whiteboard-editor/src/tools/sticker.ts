@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Sticker tool: a press drops the armed sticker (an emoji, an icon from
  * the catalog, or the viewer's face as a vote) centered on the pointer,
@@ -184,7 +185,7 @@ function writeSticker(sticker: StickerElement, key: string): boolean {
       content.elements.some((element) => element.id === sticker.id)
         ? { ...content, elements: content.elements.map((element) => (element.id === sticker.id ? sticker : element)) }
         : { ...content, elements: [...content.elements, sticker] },
-    { label: 'Add sticker', coalesce: key },
+    { label: '添加贴纸', coalesce: key },
   );
 }
 
@@ -269,7 +270,7 @@ export function stickerPress(sample: PointerSample): Gesture | null {
     },
     cancel() {
       stopHold();
-      editContent((content) => ({ ...content, elements: content.elements.filter((element) => element.id !== sticker.id) }), { label: 'Add sticker', coalesce: key });
+      editContent((content) => ({ ...content, elements: content.elements.filter((element) => element.id !== sticker.id) }), { label: '添加贴纸', coalesce: key });
     },
   };
 }

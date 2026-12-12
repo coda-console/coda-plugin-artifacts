@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Scrolling regions that keyboard users can reach.
  */
@@ -119,7 +120,7 @@ export const ScrollBody = forwardRef<HTMLDivElement, ScrollBodyProps>(function S
             role: 'group',
             tabIndex: 0,
             'aria-labelledby': label === undefined ? (labelledBy ?? undefined) : undefined,
-            'aria-label': label ?? (labelledBy === null ? 'Panel content' : undefined),
+            'aria-label': label ?? (labelledBy === null ? '面板内容' : undefined),
           }
         : {})}
       className={cn(focusable && 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent', className)}

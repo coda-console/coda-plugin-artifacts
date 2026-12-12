@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * fixed under the bar the comments button is in, at the right edge; every thread newest first, open ones unless
  * "Show resolved" is ticked in its filter menu; "Send all to {agent}" for whoever may send; a click on a row shows the
@@ -23,23 +24,16 @@ import { sentMentionNames } from './mentions.ts';
 import { commentAgo } from './cds/time.ts';
 import { WAIT_FOR_STATUS_CHANGE, type ComposeRefusal, type CommentsController } from './comments.ts';
 import { CommentComposer, CommentPopover, ThreadCard, type AgentBadge } from './CommentViews.tsx';
-
-/** The panel: 300px, 12px from the right edge and from the bar above it. */
-const PANEL_WIDTH = 300;
-const PANEL_GAP = 12;
-/** The room the open panel takes at the right edge (pins' edge tabs keep clear of it). */
-export const ALL_COMMENTS_RIGHT = PANEL_WIDTH + PANEL_GAP * 2;
-/** A whole-artifact thread's card, beside the panel. */
-const WHOLE_CARD_WIDTH = 330;
+import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
 
 /** Why "Add comment" did not open the composer, said under it while the reason holds. */
 const COMPOSE_REFUSED: Record<ComposeRefusal, string> = {
-  posting: 'Wait until the comment finishes posting.',
-  writing: 'Finish or discard the comment you’re writing first.',
-  editing: 'Finish or discard the comment you’re editing first.',
+  posting: '请等待批注发送完成。',
+  writing: '请先发送或放弃正在撰写的批注。',
+  editing: '请先保存或放弃正在编辑的批注。',
 };
 /** The empty panel's line when it has a composer. */
-const EMPTY_WITH_COMPOSER = 'Add a comment on the whole artifact, or press the comment button to comment on a specific spot.';
+const EMPTY_WITH_COMPOSER = '可批注整块白板，也可以点按批注按钮后选择具体位置。';
 
 export interface AllCommentsProps<A> {
   comments: CommentsController<A>;
@@ -59,12 +53,15 @@ export interface AllCommentsProps<A> {
 export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
+  const viewport = useWindowSize();
+  const card = comments.store((s) => !!s.active || (s.draft !== null && !comments.isWholeAnchor(s.draft)));
+  const room = commentListRoom(viewport.width, open, card);
   const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">
-      {open ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} /> : null}
-      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} beside={open} /> : null}
+      {room ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} /> : null}
+      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} room={room} viewport={viewport} /> : null}
     </CommentsLayer>
   );
 }
@@ -93,7 +90,7 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
 
   return (
     <section
-      aria-label="All comments"
+      aria-label="全部批注"
       data-comments-panel=""
       className={cn(panelClass(true), 'fixed flex flex-col text-body text-primary')}
       style={{
@@ -117,9 +114,9 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
       }}
     >
       <div className="flex shrink-0 items-center gap-xs" style={{ padding: '10px 10px 6px 16px' }}>
-        <span className="min-w-0 flex-1 truncate font-medium">All comments</span>
+        <span className="min-w-0 flex-1 truncate font-medium">全部批注</span>
         <FilterMenu showResolved={showResolved} onShowResolved={(next) => comments.store.getState().setShowResolved(next)} />
-        <Button variant="ghost" iconOnly aria-label="Close" icon={<Icon name="X" size="sm" />} onClick={close} />
+        <Button variant="ghost" iconOnly aria-label="关闭" icon={<Icon name="X" size="sm" />} onClick={close} />
       </div>
       {compose ? (
         composing ? (
@@ -138,7 +135,7 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
         ) : (
           <div className="flex shrink-0 flex-col items-start gap-xs" style={{ padding: '0 12px 8px' }}>
             <Button data-comments-compose="" data-size="sm" variant="secondary" onClick={startComposing}>
-              Add comment
+              添加批注
             </Button>
             {refused && refusal ? (
               <span role="status" data-comments-compose-refused="" className="text-caption text-secondary">
@@ -152,19 +149,19 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
       <div className={cn('flex min-h-0 flex-col gap-xs overflow-y-auto [--cds-comment-card-bg:var(--cds-surface-2)]', fill && 'flex-1')} style={{ padding: '0 12px 12px' }}>
         {all.length === 0 ? (
           <div data-comments-empty="" className="flex flex-1 flex-col items-center justify-center gap-xs px-lg text-center" style={{ paddingBlock: 'var(--cds-pad-xl)' }}>
-            <span className="text-body font-medium text-secondary">No comments yet</span>
+            <span className="text-body font-medium text-secondary">暂无批注</span>
             <span className="text-caption text-muted">
-              {compose ? EMPTY_WITH_COMPOSER : comments.canComment() ? (hint ?? 'Press the comment button, then click anywhere on the artifact to add one.') : 'Only people with comment access can add one.'}
+              {compose ? EMPTY_WITH_COMPOSER : comments.canComment() ? (hint ?? '点按批注按钮，再点按白板添加批注。') : '需要批注权限才能添加。'}
             </span>
           </div>
         ) : shown.length === 0 ? (
           <span data-comments-filtered-empty="" className="px-lg text-center text-caption text-muted" style={{ paddingBlock: 'var(--cds-pad-xl)' }}>
-            No open comments.
+            没有待处理的批注。
             {resolved > 0 ? (
               <>
                 {' '}
                 <button type="button" className="cds-text-link cds-text-link-underline inline text-inherit" onClick={() => comments.store.getState().setShowResolved(true)}>
-                  {`Show ${resolved} resolved`}
+                  {`显示 ${resolved} 条已处理批注`}
                 </button>
               </>
             ) : null}
@@ -190,15 +187,14 @@ function useWindowSize(): { width: number; height: number } {
 }
 
 /** The open card of a thread on the whole artifact: at the top, just left of the open panel, or at the right edge. */
-function WholeCard<A>({ comments, agent, thread, top, beside }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; beside: boolean }): ReactNode {
-  const viewport = useWindowSize();
+function WholeCard<A>({ comments, agent, thread, top, room, viewport }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; room: number; viewport: ReturnType<typeof useWindowSize> }): ReactNode {
   const close = (): void => comments.store.getState().setActive(null);
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
         key={thread.id}
-        corner={{ x: viewport.width - (beside ? ALL_COMMENTS_RIGHT : PANEL_GAP) - WHOLE_CARD_WIDTH, y: top }}
-        width={WHOLE_CARD_WIDTH}
+        corner={{ x: viewport.width - (room || PANEL_GAP) - CARD_WIDTH, y: top }}
+        width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)}
         viewport={viewport}
         onEscape={close}
       >
@@ -220,8 +216,8 @@ function FilterMenu({ showResolved, onShowResolved }: { showResolved: boolean; o
   const [open, setOpen] = useLayerMenu();
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Tooltip content="Filter" disabled={open}>
-        <Menu.Trigger render={<Button variant="ghost" iconOnly tooltip={false} aria-label="Filter" icon={<FilterGlyph />} />} />
+      <Tooltip content="筛选" disabled={open}>
+        <Menu.Trigger render={<Button variant="ghost" iconOnly tooltip={false} aria-label="筛选" icon={<FilterGlyph />} />} />
       </Tooltip>
       <MenuPopup align="end">
         <BaseMenu.CheckboxItem
@@ -231,7 +227,7 @@ function FilterMenu({ showResolved, onShowResolved }: { showResolved: boolean; o
           className={cn(MENU_ITEM, 'group/cb text-primary data-[highlighted]:bg-fill-ghost-hover')}
         >
           <CheckboxMark />
-          <span className="min-w-0 flex-1 truncate">Show resolved</span>
+          <span className="min-w-0 flex-1 truncate">显示已处理</span>
         </BaseMenu.CheckboxItem>
       </MenuPopup>
     </Menu.Root>
@@ -249,7 +245,7 @@ function SendAll<A>({ comments, agent, threads }: { comments: CommentsController
   const open = threads.filter((t) => t.status === 'open' && t.messages.some((m) => m.author.kind === 'person'));
   if (!comments.canSendToAgent() || !agent.available || open.length === 0) return null;
   const nothingNew = !open.some((t) => comments.canSendThread(t));
-  const reason = nothingNew ? (justSent ? `These comments were just sent to ${agent.name}.` : `${agent.name} has every comment.`) : undefined;
+  const reason = nothingNew ? (justSent ? `这些批注刚刚发给了${agent.name}。` : `已向${agent.name}发送全部批注。`) : undefined;
   return (
     <div className="flex shrink-0 flex-col items-end gap-sm" style={{ padding: '0 12px 8px' }}>
       <Tooltip content={reason} side="bottom">
@@ -269,7 +265,7 @@ function SendAll<A>({ comments, agent, threads }: { comments: CommentsController
               .finally(() => setSending(false));
           }}
         >
-          {`Send all to ${agent.name}`}
+          {`全部发给${agent.name}`}
         </Button>
       </Tooltip>
     </div>
@@ -290,10 +286,10 @@ function PanelThread<A>({ comments, agent, thread, current }: { comments: Commen
   const replies = thread.messages.length - 1;
   const resolved = thread.status === 'resolved';
   const commenting = comments.canComment();
-  const author = first.author.kind === 'agent' ? first.author.name || agent.name : first.author.name || 'Someone';
+  const author = first.author.kind === 'agent' ? (first.author.name === 'Agent' ? agent.name : first.author.name || agent.name) : first.author.name || '其他人';
   const items: MenuItemSpec[] = [
-    ...(resolved && commenting ? [{ label: 'Reopen', icon: 'Comment' as const, onSelect: () => void comments.resolve(thread.id, false) }] : []),
-    ...(comments.canRemove() ? [{ label: 'Delete thread', icon: 'Trash' as const, variant: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
+    ...(resolved && commenting ? [{ label: '重新打开', icon: 'Comment' as const, onSelect: () => void comments.resolve(thread.id, false) }] : []),
+    ...(comments.canRemove() ? [{ label: '删除整条批注', icon: 'Trash' as const, variant: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
   ];
 
   return (
@@ -305,12 +301,12 @@ function PanelThread<A>({ comments, agent, thread, current }: { comments: Commen
         timestamp={
           <>
             {commentAgo(first.at)}
-            {resolved && ' · Resolved'}
-            {comments.isWhole(thread) ? <span data-comment-whole-artifact=""> · Whole artifact</span> : null}
+            {resolved && ' · 已处理'}
+            {comments.isWhole(thread) ? <span data-comment-whole-artifact=""> · 整块白板</span> : null}
             {thread.agent ? (
               <span
                 role="img"
-                aria-label={`Sent to ${agent.name}`}
+                aria-label={`已发给${agent.name}`}
                 className="inline-flex"
                 style={{ width: 18, height: 18, marginInlineStart: 4, verticalAlign: 'middle', color: 'var(--cds-fill-brand)' }}
               >
@@ -345,7 +341,7 @@ function PanelThread<A>({ comments, agent, thread, current }: { comments: Commen
       </Comment>
       {replies > 0 && !confirming ? (
         <button type="button" data-cds-part="replies-toggle" className="self-start text-body font-normal text-accent hover:underline">
-          {replies === 1 ? '1 reply' : `${replies} replies`}
+          {`${replies} 条回复`}
         </button>
       ) : null}
     </CommentCard>

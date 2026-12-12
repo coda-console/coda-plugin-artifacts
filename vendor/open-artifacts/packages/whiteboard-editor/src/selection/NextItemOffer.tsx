@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Draws the next-item offer (see `next-offer.ts`) in the camera layer: the
  * offered note or shape as a faint dashed outline at the arrow's free end,
@@ -51,7 +52,7 @@ function OfferView({ next }: { next: NextItem }) {
           <path d={roundedPolygonPathData(next.kind, next.w, next.h, true)} fill={shapeFillPaint(next)} />
         )}
       </svg>
-      {hint ? <span style={{ scale: String(1 / zoom) }}>{touch ? 'Tap to add' : `Click or ${enterKeyLabel()}`}</span> : null}
+      {hint ? <span style={{ scale: String(1 / zoom) }}>{touch ? '轻点添加' : `点按或按 ${enterKeyLabel()}`}</span> : null}
     </div>
   );
 }

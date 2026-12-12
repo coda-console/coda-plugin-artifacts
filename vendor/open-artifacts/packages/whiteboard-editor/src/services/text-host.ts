@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The text editor's host: what happens around an edit, beyond the typing
  * the in-place editor does itself.
@@ -42,7 +43,7 @@ import { useSelection, type TextEditTarget } from '../state/selection.ts';
 import { placeElement, randomNoteTilt } from '../tools/place.ts';
 import { openContextMenuAt } from '../ui/ContextMenu.tsx';
 import { boardElements, canEditBoard, editContent, patchElements, runTableCellCommand, viewerAuthor } from './actions.ts';
-import { announce, emptyBlockRemovedMessage } from './announce.ts';
+import { announce, ELEMENT_TYPE_LABELS, emptyBlockRemovedMessage } from './announce.ts';
 import { focusItem } from './keyboard.ts';
 import { finishTextPush } from './text-push.ts';
 
@@ -150,7 +151,7 @@ function nextItem(target: TextEditTarget): boolean {
   // A blank text only ends (and goes away); a read-only board only ends the edit.
   if ((source.type === 'text' && source.text.trim() === '') || !canEditBoard()) return false;
   useSelection.getState().edit(null);
-  placeElement(nextItemAfter(source), { label: `Add ${source.type}`, keepTool: true });
+  placeElement(nextItemAfter(source), { label: `添加${ELEMENT_TYPE_LABELS[source.type]}`, keepTool: true });
   return true;
 }
 
@@ -188,12 +189,12 @@ function removeIfBlank(target: TextEditTarget): void {
   }
   if (showsTextPlaceholder(element)) {
     finishTextPush(element.id, true);
-    if (element.text !== '') patchElements([element.id], (next) => (next.type === 'text' ? { ...next, text: '' } : next), { label: 'Edit text', coalesce: editCoalesceKey(element.id) });
+    if (element.text !== '') patchElements([element.id], (next) => (next.type === 'text' ? { ...next, text: '' } : next), { label: '编辑文字', coalesce: editCoalesceKey(element.id) });
     return;
   }
   finishTextPush(element.id, false);
   const ids = new Set<ElementId>([element.id]);
-  const removed = editContent((content) => removeElements(content, ids), { label: 'Remove empty', coalesce: editCoalesceKey(element.id) });
+  const removed = editContent((content) => removeElements(content, ids), { label: '移除空白内容', coalesce: editCoalesceKey(element.id) });
   if (!removed) return;
   useSelection.getState().prune((id) => id !== element.id);
   announce(emptyBlockRemovedMessage(element.type));

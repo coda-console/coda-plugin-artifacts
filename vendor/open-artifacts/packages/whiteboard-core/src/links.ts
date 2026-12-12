@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board links: which addresses a link card, a linked picture or a link in
  * text may point at, and how a card's title and subtitle read.
@@ -174,7 +175,7 @@ export function normalizeLinkFields(input: { href?: unknown; title?: unknown; ki
 /** A label for the card's kind (`Artifact` when unknown). */
 export function linkKindLabel(link: Pick<LinkElement, 'kind'>, live?: { kind?: LinkKind }): string {
   const kind = live?.kind ?? link.kind;
-  return kind === undefined ? 'Artifact' : LINK_KIND_LABELS[kind];
+  return kind === undefined ? '作品' : LINK_KIND_LABELS[kind];
 }
 
 /** The title a card shows: the live title, its stored title, or its kind. */

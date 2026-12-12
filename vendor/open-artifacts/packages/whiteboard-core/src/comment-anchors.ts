@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment anchors: where on the board a comment (or an agent ask) points,
  * stored in the host's comment record as a short CSS-selector-like string,
@@ -297,19 +298,18 @@ export interface CommentBoxPart {
  */
 export function describeCommentBoxPart(part: CommentBoxPart, coverage: number): string {
   if (coverage >= 0.85) return '';
-  if (part.x1 <= 0.15) return 'left edge';
-  if (part.x0 >= 0.85) return 'right edge';
-  if (part.y1 <= 0.15) return 'top edge';
-  if (part.y0 >= 0.85) return 'bottom edge';
+  if (part.x1 <= 0.15) return '左边缘';
+  if (part.x0 >= 0.85) return '右边缘';
+  if (part.y1 <= 0.15) return '上边缘';
+  if (part.y0 >= 0.85) return '下边缘';
   const midY = (part.y0 + part.y1) / 2;
   const midX = (part.x0 + part.x1) / 2;
-  const vertical =
-    part.y1 <= 0.55 && midY <= 0.35 ? 'top' : part.y0 >= 0.45 && midY >= 0.65 ? 'bottom' : part.y1 - part.y0 <= 0.5 ? 'middle' : '';
-  const horizontal =
-    part.x1 <= 0.55 && midX <= 0.35 ? 'left' : part.x0 >= 0.45 && midX >= 0.65 ? 'right' : part.x1 - part.x0 <= 0.5 ? 'centre' : '';
-  const label = [vertical, horizontal].filter(Boolean).join(' ');
-  if (label === 'top' || label === 'bottom') return label + ' half';
-  return label === 'left' || label === 'right' ? label + ' side' : label || 'part';
+  const vertical = part.y1 <= 0.55 && midY <= 0.35 ? '上' : part.y0 >= 0.45 && midY >= 0.65 ? '下' : '';
+  const horizontal = part.x1 <= 0.55 && midX <= 0.35 ? '左' : part.x0 >= 0.45 && midX >= 0.65 ? '右' : '';
+  if (horizontal && vertical) return horizontal + vertical + '方';
+  if (vertical) return vertical + (part.x1 - part.x0 <= 0.5 ? '方中间' : '半部');
+  if (horizontal) return horizontal + (part.y1 - part.y0 <= 0.5 ? '侧中间' : '侧');
+  return part.y1 - part.y0 <= 0.5 || part.x1 - part.x0 <= 0.5 ? '中间' : '局部';
 }
 
 /** The element itself, unless it is a section whose bottom is above `y` (a pin below it is not on it). */
@@ -475,9 +475,9 @@ export function sectionAnchorRect<R extends ScreenRect>(rect: R, element: BoardE
  */
 export function areaCommentLabel(cover: CommentAreaCover, fallback: string): string {
   const count = cover.items.length;
-  const suffix = (cover.frame?.part ? ' (' + cover.frame.part + ')' : '') + (count === 0 ? '' : ' \u00B7 ' + String(count) + (count === 1 ? ' item' : ' items'));
+  const suffix = (cover.frame?.part ? ' (' + cover.frame.part + ')' : '') + (count === 0 ? '' : ' \u00B7 ' + String(count) + ' 个元素');
   const title = cover.frame ? quoteSpokenText(cover.frame.el.text, cover.frame.el) : undefined;
-  const label = cover.frame ? 'Section' + (title !== undefined ? ', ' + title : '') : fallback;
+  const label = cover.frame ? '分区' + (title !== undefined ? '，' + title : '') : fallback;
   return truncateCommentLabelToBytes(replaceUnpairedSurrogates(label), COMMENT_LABEL_MAX_UTF8_BYTES - commentLabelByteLength(suffix)) + suffix;
 }
 

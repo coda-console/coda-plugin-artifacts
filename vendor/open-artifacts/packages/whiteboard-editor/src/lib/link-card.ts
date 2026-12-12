@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The rules behind board links and their hover card: when a click opens a
  * link, why a link does not open, and the hint for an item with several
@@ -50,5 +51,5 @@ export function linkBlock(href: string, target: string | undefined): LinkBlock |
 
 /** Told when the selected item holds several links (the controls offer one). */
 export function severalLinksMessage(touch: boolean): string {
-  return `Several links: open one with a ${touch ? 'tap' : 'click'}`;
+  return `有多个链接，${touch ? '点按' : '点击'}其中一个即可打开`;
 }

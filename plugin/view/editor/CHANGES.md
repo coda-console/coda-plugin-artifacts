@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-12 白板窄屏布局和简体中文界面
+
+- `whiteboard-editor/index.html` 和 `src/` 下的画布、工具、菜单、键盘操作、批注、提示及无障碍说明使用简体中文。顶端安全区由 Coda 外壳留出。窄屏工具栏保持单行，在空间不足时可横向滚动。
+- `editor-kit/src/collab/comment-layout.ts` 为新增文件。批注列表与卡片按可用宽度并排或切换，卡片避开工具栏。关闭详情时保留原列表状态。共享组件的批注、时间、提问和滚轮缩放提示使用中文。
+- `ui/src/` 中白板使用的版本面板、链接卡片、数值输入、弹窗等改为中文。
+- `live-store/src/`、`runtime/src/shell.ts` 与 `export-kit/src/pictures.ts` 里的同步状态和文件、剪贴板错误改为中文。
+- `whiteboard-core/src/` 中的元素名称、颜色、贴纸分类和提示、批注位置、计时与编辑反馈改为中文。文件中的元素类型、贴纸标识和字形不变。
+
 ## 2026-12-12：侧栏复用时卸载和重新挂载白板
 
 以下路径相对 `whiteboard-editor/src/`。
