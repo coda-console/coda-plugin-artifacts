@@ -668,6 +668,9 @@ async function editorChecks(h) {
     const old = await h.moduleDoc(`elements/${id}`);
     await h.agentWrite(`elements/${id}`, { x: old.x + 37 });
     await h.until(`模块里 ${id} 挪了`, async () => (await h.moduleDoc(`elements/${id}`)).x === old.x + 37);
+    // 版本面板在停止改动后才刷新。等它把这次改动列为「当前」，否则恢复会带上旧版本号，被并发保护拒绝。
+    await h.until(`面板显示刚修改的 ${id} 是当前版本`, async () =>
+      (await h.deepText('.wb-history-panel button[aria-expanded]')).replace(/\s+/g, ' ').includes(`修改 元素 ${id} 当前`));
     // 面板里「已恢复版本 <from>」现有几条（前面用工具恢复到同一版时已有一条），恢复后要多一条。
     const restoredRows = async () => (await h.deepText('.wb-history-panel')).split(`已恢复版本 ${from}`).length - 1;
     const rowsBefore = await restoredRows();
@@ -826,7 +829,7 @@ async function historyText(h, n) {
   return h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel [aria-expanded]').map((node) => node.parentElement.innerText).find((text) => text.includes('版本 ${n} ·')) ?? null`);
 }
 
-/** 在版本面板里展开版本 `n` 那一条，点它的「Preview」。各条只有展开后才写版本号，所以逐条展开找。 */
+/** 在版本面板里展开版本 `n` 那一条，点它的「预览」。各条只有展开后才写版本号，所以逐条展开找。 */
 async function previewVersion(h, n) {
   await h.until('版本面板列出版本', () => h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel button[aria-expanded]').length > 0`));
   const rows = await h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel button[aria-expanded]').length`);
@@ -1756,7 +1759,7 @@ try {
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
   });
   // 编辑器的版本面板：缩放菜单里的「版本历史」（真实的鼠标点击，右下角的提示不能挡住它）。默认只列这个会话的
-  // （人是「You」，agent，恢复那条写「Restored version」），面板里的「本会话 / 全部」切到全部后，外部改动（直接改文件的那几次）也列出来。
+  // （人是「你」，助手是「助手」，恢复那条写「已恢复版本」），切到「全部」后，外部改动（直接改文件的那几次）也列出来。
   await step('history-panel', '编辑器的版本面板里能看到这些版本，面板里切到「全部」后列出外部改动', async () => {
     await openHistoryPanel(harness());
     const panel = () => deepText('.wb-history-panel');
