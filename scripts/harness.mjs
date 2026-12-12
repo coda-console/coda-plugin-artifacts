@@ -100,7 +100,7 @@ const NEWCOMER = 'harness-newcomer';
 // 端到端检查：每种跑法都做，都算关键项。
 const E2E = ['entry-empty', 'interaction', 'edit-create', 'edit-text', 'file-written', 'reopen', 'startup-fast', 'leave-confirm', 'leave-discard', 'external-edit', 'agent-write', 'conflict-notice', 'reconnect-replay', 'reconnect-reset',
   'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'history-identity', 'history-restore', 'history-panel',
-  'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
+  'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   ...(IOS ? ['history-panel-narrow'] : [])];
@@ -1903,6 +1903,43 @@ try {
     const last = await lastOpened();
     if (last !== 'notes/second.board.json') throw new Error(`「上次打开」应记成 notes/second.board.json：${last}`);
     return `工作目录外：「${outside}」；不是白板：「${notBoard}」；粘贴「"${SECOND}"」后打开 notes/second.board.json，编辑器画出 ${fixtureItems} 个元素，「上次打开」记成它`;
+  });
+  await step('context-switch', '复用视图切会话，按各自的上次打开恢复白板、发送目标和写入归属', async () => {
+    await evaluate(viewContext, `window.contextCount = 0; coda.on('context', () => ++window.contextCount)`);
+    const switchContext = async (session) => {
+      const count = await evaluate(viewContext, 'window.contextCount');
+      const event = { codaView: 'event', name: 'context', value: { session, args: null } };
+      await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);
+      await until('原视图收到 context', () => evaluate(viewContext, `window.contextCount === ${count + 1}`));
+    };
+    const checkBoard = async (session, path) => {
+      await until(`${session} 打开 ${path} 并默认发给本会话`, () => evaluate(viewContext, `
+        document.querySelector('.ca-path').textContent === ${JSON.stringify(path)} &&
+        document.querySelector('.ca-target select').value === ${JSON.stringify(session)} &&
+        __codaArtifacts.sync?.connected`));
+      await waitRendered();
+      await until('只留一条事件流', () => net.streams.size === 1);
+    };
+    await switchContext(OTHER);
+    await until('新会话回到入口，旧画布和目标已清空', () => evaluate(viewContext, `
+      !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
+      !document.querySelector('.ca-target select').value && !!document.querySelector('[data-path="sample.board.json"]')`));
+    await evaluate(viewContext, `document.querySelector('[data-path="sample.board.json"]').click()`);
+    await checkBoard(OTHER, 'sample.board.json');
+    await evaluate(viewContext, `window.originalCanvas = document.querySelector('#root [data-wb-id="e5"]'); void 0`);
+    await switchContext(OTHER);
+    if (!await evaluate(viewContext, 'window.originalCanvas?.isConnected')) throw new Error('相同 context 重载了画布');
+    await evaluate(viewContext, `(async () => {
+      const db = await openartifacts.use('db');
+      await db.write([{ op: 'update', path: 'elements/e5', patch: { text: '同目录会话写入' } }]);
+    })()`);
+    const { versions } = await tool('versions', { file: 'sample.board.json' });
+    if (versions[0].session !== OTHER || versions[0].actor !== 'person') throw new Error('写入归属错误');
+    await waitSaved();
+    await switchContext(SESSION);
+    await checkBoard(SESSION, 'notes/second.board.json');
+    if ((await shownText('e5'))?.includes('同目录会话写入')) throw new Error('切回后仍显示另一会话的编辑');
+    return '原页面切到同目录会话，打开 sample.board.json，写入记在该会话，切回恢复 notes/second.board.json';
   });
   // 文件被删：栏下写明原因（模块的 missing）。再重启模块（缓冲层关掉、重新 activate，同一个状态目录）：视图重连时模块不认这个文件了（not_found），
   // 视图停止重连，栏上写明原因，给「重新打开」「换一个白板」；编辑器里的元素还在。

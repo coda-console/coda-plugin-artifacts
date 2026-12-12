@@ -4,7 +4,7 @@
 // 保存状态按 db.mjs 交来的事件算（saveState），显示成一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
 // 版本面板列哪些版本（本会话 / 全部）在面板里切换，不在这里。
-// 「换一个白板」：window.openartifacts 装上后换不了，所以先清掉这个会话的「上次打开」，清掉了再跳回入口地址（reload.mjs）；清不掉就不跳。
+// 「换一个白板」：先清掉这个会话的「上次打开」，清掉了再跳回入口地址（reload.mjs）；清不掉就不跳。
 // 「换一个白板」和「重新打开」时编辑器里还有没保存的改动（save-state.mjs 的 unsaved()），先在栏下（#ca-leave）页内确认，选「等保存完再切换」就等到保存好自动跳；
 // 栏下「重新载入」（启动停住时）不问。
 // 跳回入口被挡（约 2 秒后页面还在）：栏下写明「关掉白板视图再打开」，有 window.coda.close 时给「关掉视图」。清不掉的原因也写在这一栏。
@@ -70,7 +70,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上这块白板」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, session }) {
+export function mountShell({ trace, session, signal, generation }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const menu = shell.querySelector('.ca-menu');
@@ -142,9 +142,9 @@ export function mountShell({ trace, session }) {
     state.choices.forEach((choice, n) => { box.children[n].onclick = choice.run; });
   };
   // 跳回入口；被挡了、或「换一个白板」清不掉，就在栏下写明，有 close 时给「关掉视图」。
-  const reload = reloader({ location, entry, coda: window.coda, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent });
+  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, coda: window.coda, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent });
   stuckBar.querySelector('[data-action="dismiss"]').addEventListener('click', () => { stuckBar.hidden = true; });
-  const switchTo = () => reload.confirmSwitch(() => remembered.then(() => call('boards/forget', { session })));
+  const switchTo = () => reload.confirmSwitch(() => remembered.then(() => !signal.aborted && call('boards/forget', { session }, { signal })));
   gone.querySelector('[data-action="reopen"]').addEventListener('click', () => reload.confirmReopen());
   gone.querySelector('[data-action="switch"]').addEventListener('click', switchTo);
 
@@ -161,8 +161,11 @@ export function mountShell({ trace, session }) {
       do {
         again = false;
         try {
-          renderDeliveries(await deliveries.load());
+          const answer = await deliveries.load();
+          if (signal.aborted) return;
+          renderDeliveries(answer);
         } catch (error) {
+          if (signal.aborted) return;
           delivery.hidden = false;
           delivery.textContent = '送达状态取不到';
           delivery.title = error?.message ?? String(error);
@@ -219,7 +222,7 @@ export function mountShell({ trace, session }) {
   window.addEventListener('openartifacts:sync', (event) => {
     save.take({ type: 'editor-sync', pending: event.detail?.pending ?? 0, parked: event.detail?.parked ?? [] });
     showStatus();
-  });
+  }, { signal });
 
   const showNotice = (text) => {
     notice.querySelector('.ca-notice-text').textContent = text;
@@ -268,16 +271,18 @@ export function mountShell({ trace, session }) {
     sessionsLoading ??= (async () => {
       try {
         const answer = await deadline(loadSessions(), LIMITS_MS.sessions);
+        if (signal.aborted) return;
         if (!answer.listed) throw new Error(answer.reason);
         renderSessions(answer);
         sessionsListed = true;
       } catch (error) {
+        if (signal.aborted) return;
         const reason = error?.message ?? String(error);
         if (sessionsListed) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
         else renderSessions({ sessions: [{ id: session, title: '当前会话', current: true }], listed: false, reason });
       } finally {
         sessionsLoading = null;
-        targetBox.dataset.refreshes = String(++refreshes);
+        if (!signal.aborted) targetBox.dataset.refreshes = String(++refreshes);
       }
     })();
     return sessionsLoading;
@@ -292,12 +297,12 @@ export function mountShell({ trace, session }) {
   targetSelect.addEventListener('focus', refreshSessions);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshSessions();
-  });
+  }, { signal });
 
   // 启动慢了、出错了自动留证据（同一次启动一个文件）；没有 Coda 桥就存不了。不打开面板。
   const evidence = autoEvidence({
     trace,
-    post: (message) => window.coda?.postMessage?.(message),
+    post: (message) => !signal.aborted && window.coda?.postMessage?.({ ...message, generation }),
     probe: async () => (await import('./probes.mjs')).runChecks({ trace, viewBase: new URL('../../', import.meta.url).href }),
   });
   // 栏下写明先开始的那个过了上限还在等的步骤；都等到了就收起（只收自己写的这条）。
@@ -328,12 +333,13 @@ export function mountShell({ trace, session }) {
     try {
       const { runChecks } = await import('./probes.mjs');
       const report = await runChecks({ trace, viewBase: new URL('../../', import.meta.url).href });
+      if (signal.aborted) return;
       trace.report = report;
       renderChecks(list, report.checks);
       state.textContent = summarize(report.checks);
       if (window.coda?.postMessage) {
         saved.textContent = '正在交给模块保存…';
-        await window.coda.postMessage({ type: 'diagnostics', report });
+        await window.coda.postMessage({ type: 'diagnostics', report, generation });
       } else {
         saved.textContent = '没有 Coda 桥，结果没有保存';
       }
@@ -358,6 +364,7 @@ export function mountShell({ trace, session }) {
     try {
       const { runTransport, transportChecks } = await import('./transport.mjs');
       const transport = await runTransport();
+      if (signal.aborted) return;
       const checks = transportChecks(transport);
       const report = { meta: { ...reportMeta(trace), kind: 'transport' }, checks, transport };
       trace.transport = report;
@@ -365,7 +372,7 @@ export function mountShell({ trace, session }) {
       transportState.textContent = `${transport.cases.filter((one) => one.payloadMs !== null).length}/${transport.cases.length} 项到齐`;
       if (window.coda?.postMessage) {
         saved.textContent = '正在交给模块保存传输测试…';
-        await window.coda.postMessage({ type: 'diagnostics', report });
+        await window.coda.postMessage({ type: 'diagnostics', report, generation });
       } else {
         saved.textContent = '没有 Coda 桥，传输测试的结果没有保存';
       }
@@ -380,9 +387,10 @@ export function mountShell({ trace, session }) {
   // 模块的回音：保存到哪了，或为什么没存上。
   window.addEventListener('message', (event) => {
     const data = event.data;
+    if (data?.generation !== generation) return;
     if (data?.type === 'diagnostics-saved' && !data.boot) saved.textContent = `已保存：${data.file}`; // 带 boot 的是自动存的
     if (data?.type === 'diagnostics-failed') saved.textContent = `没有保存：${data.message}`;
-  });
+  }, { signal });
 
   more.addEventListener('click', () => { menu.hidden = !menu.hidden; });
   menu.querySelector('[data-action="diagnostics"]').addEventListener('click', () => {

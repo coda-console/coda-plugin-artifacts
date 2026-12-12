@@ -19,7 +19,7 @@ const RETRY_MS = [250, 500, 1000, 2000, 5000];
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
  * 回答 { capability, take(event), label(thread), agents(), close() }：label 是最近一次列出的线程的标签（外壳的送达状态用），不知道为 null；
  * agents 是最近一次列出的线程里有 agent 状态的 [{ thread, status }]（送达状态在投递记录里找不到线程时的提示用）；
- * close 停掉排着的重试、之后不再重试（单元测试用；视图里页面关了它就停了）。
+ * close 停掉排着的重试、之后不再重试。
  */
 export function connectComments({ id, session, target = () => session }) {
   const base = `files/files/${id}/comments`;
@@ -32,7 +32,8 @@ export function connectComments({ id, session, target = () => session }) {
   let unsure = true; // 不知道最新版本（还没列出过，或 db 又取了一份快照），列出成功才清
   let failures = 0;
   let retry = null;
-  let closed = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   const stale = () => unsure || rev < wanted;
 
   const apply = (answer) => {
@@ -52,13 +53,14 @@ export function connectComments({ id, session, target = () => session }) {
       try {
         do {
           again = false;
-          const answer = await call(base);
+          const answer = await call(base, undefined, { signal });
+          signal.throwIfAborted();
           unsure = false;
           apply(answer);
         } while (again);
         failures = 0;
       } catch (error) {
-        if (!closed) retry = setTimeout(() => stale() && refresh().catch(() => {}), RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+        if (!signal.aborted) retry = setTimeout(() => stale() && refresh().catch(() => {}), RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
         failures += 1;
         throw error;
       } finally {
@@ -68,7 +70,7 @@ export function connectComments({ id, session, target = () => session }) {
     return loading;
   };
   const failed = (error) => Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths));
-  const act = (action, body) => call(`${base}/${action}`, { ...body, session }).then(({ thread }) => thread, failed);
+  const act = (action, body) => call(`${base}/${action}`, { ...body, session }, { signal }).then(({ thread }) => thread, failed);
 
   const capability = {
     async list() {
@@ -92,13 +94,15 @@ export function connectComments({ id, session, target = () => session }) {
   };
   /** db.mjs 交来的事件流事件。 */
   const take = (event) => {
+    if (signal.aborted) return;
     if (event.type === 'comments') wanted = Math.max(wanted, event.rev);
     else if (event.type === 'snapshot') unsure = true;
     else return;
     if (stale()) refresh().catch(() => {});
   };
   const close = () => {
-    closed = true;
+    controller.abort();
+    listeners.clear();
     clearTimeout(retry);
   };
   const label = (thread) => threads.find((one) => one.id === thread)?.label || null;

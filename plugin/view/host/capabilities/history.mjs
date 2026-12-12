@@ -34,12 +34,18 @@ export function authorOf({ actor, session: by }, session) {
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话。
  * 回答 { capability, take(event), scope(), setScope(scope), close() }：take 收 db.mjs 交来的事件流事件；
- * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知（单元测试用）。
+ * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。
  */
 export function connectHistory({ id, session }) {
   const base = `files/files/${id}/history`;
   const listeners = new Set();
   const versions = new Map(); // 版本号 → Promise<{ documents, hashes }>
+  const controller = new AbortController();
+  const request = async (path, body) => {
+    const answer = await call(path, body, { signal: controller.signal });
+    controller.signal.throwIfAborted();
+    return answer;
+  };
   let scope = 'session';
   let timer = null;
   let current;
@@ -51,7 +57,7 @@ export function connectHistory({ id, session }) {
   };
   const version = (n) => {
     if (!versions.has(n)) {
-      const loading = call(`${base}/${n}`);
+      const loading = request(`${base}/${n}`);
       versions.set(n, loading);
       loading.catch(() => versions.get(n) === loading && versions.delete(n));
       if (versions.size > KEEP_VERSIONS) versions.delete(versions.keys().next().value);
@@ -61,7 +67,7 @@ export function connectHistory({ id, session }) {
 
   const capability = {
     async list() {
-      const { current: head, versions: listed } = await call(base, { session, scope }).catch(failed);
+      const { current: head, versions: listed } = await request(base, { session, scope }).catch(failed);
       current = head;
       return {
         versions: listed.map((one) => ({
@@ -91,7 +97,7 @@ export function connectHistory({ id, session }) {
       return new TextEncoder().encode(await capability.read(n, path));
     },
     async diff(n, path) {
-      const { op, before, after } = await call(`${base}/diff`, { version: n, path: docOf(path) }).catch(failed);
+      const { op, before, after } = await request(`${base}/diff`, { version: n, path: docOf(path) }).catch(failed);
       return { path, n, op, before: text(before), after: text(after) };
     },
     async restore(n, paths) {
@@ -99,7 +105,7 @@ export function connectHistory({ id, session }) {
         notify();
         throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
       }
-      const answer = await call(`${base}/restore`, { session, current, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
+      const answer = await request(`${base}/restore`, { session, current, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
         if (error.code === 'conflict') notify();
         return failed(error);
       });
@@ -130,6 +136,9 @@ export function connectHistory({ id, session }) {
     scope: () => scope,
     setScope: (next) => capability.setScope(next),
     close() {
+      controller.abort();
+      listeners.clear();
+      versions.clear();
       clearTimeout(timer);
     },
   };

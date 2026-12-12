@@ -35,10 +35,10 @@ export function problemOfInput(path) {
 }
 
 /**
- * 等用户选定并打开一个白板，回答 open(path) 的结果。`session`：window.coda.session；`last`：这个会话上次打开的白板（相对工作目录），没有为 null；
+ * 等用户选定并打开一个白板，回答 open(path) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的白板（相对工作目录），没有为 null；
  * `forget()`：清掉「上次打开」（上次的白板打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseBoard({ session, open, last = null, forget = async () => {}, step = (_, run) => run() }) {
+export function chooseBoard({ session, open, path, signal, last = null, forget = async () => {}, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   const reason = entry.querySelector('.ca-entry-reason');
@@ -56,16 +56,18 @@ export function chooseBoard({ session, open, last = null, forget = async () => {
   return new Promise((resolve) => {
     let busy = false;
     const attempt = async (getPath) => {
-      if (busy) return;
+      if (busy || signal?.aborted) return;
       busy = true;
       error.textContent = '';
       try {
         const path = await getPath();
+        if (signal?.aborted) return;
         hint.textContent = `正在打开 ${path}…`;
         const opened = await open(path);
         entry.hidden = true;
         resolve(opened);
       } catch (failure) {
+        if (signal?.aborted) return;
         error.textContent = `打不开：${failure?.message ?? failure}`;
         await refresh();
       } finally {
@@ -80,12 +82,14 @@ export function chooseBoard({ session, open, last = null, forget = async () => {
       sample.hidden = true;
       let boards;
       try {
-        ({ boards } = await step('list', () => call('boards/list', { session })));
+        ({ boards } = await step('list', () => call('boards/list', { session }, { signal })));
       } catch (failure) {
+        if (signal?.aborted) return;
         hint.textContent = '';
         error.textContent = `列不出白板：${failure?.message ?? failure}`;
         return;
       }
+      if (signal?.aborted) return;
       if (boards.length === 0) {
         hint.textContent = '工作目录里还没有 .board.json 白板。';
         sample.hidden = false;
@@ -118,8 +122,12 @@ export function chooseBoard({ session, open, last = null, forget = async () => {
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing) byPath();
     });
-    sample.addEventListener('click', () => attempt(async () => (await step('sample', () => call('boards/sample', { session }))).path));
+    sample.addEventListener('click', () => attempt(async () => (await step('sample', () => call('boards/sample', { session }, { signal }))).path));
 
+    if (path) {
+      attempt(() => path);
+      return;
+    }
     if (!last) {
       refresh();
       return;
@@ -132,13 +140,32 @@ export function chooseBoard({ session, open, last = null, forget = async () => {
         resolve(opened);
         return;
       } catch (failure) {
+        if (signal?.aborted) return;
         reason.textContent = `上次打开的 ${last} 打不开：${failure?.message ?? failure}`;
         reason.hidden = false;
         if (!TRANSIENT.has(failure?.code)) await forget().catch(() => {});
       } finally {
         busy = false;
       }
-      await refresh();
+      if (!signal?.aborted) await refresh();
     })();
   });
+}
+
+/** 桥只在创建时给初值，之后以 context 事件为准。每次挂载独占一个 signal。 */
+export function bindContexts(coda, start) {
+  let active;
+  let generation = 0;
+  const bind = ({ session, args }) => {
+    const file = args?.file;
+    const path = pathOfInput(args?.path ?? (typeof file === 'string' ? file : file?.path));
+    if (active && active.session === session && active.path === path) return;
+    const mine = ++generation;
+    active?.controller.abort();
+    const controller = new AbortController();
+    active = { session, path, controller };
+    start({ session, path, generation: mine, signal: controller.signal, current: () => generation === mine });
+  };
+  bind(coda ?? {});
+  coda?.on?.('context', bind);
 }

@@ -13,22 +13,44 @@
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
+import { connectComments } from './comments.mjs';
+import { connectDb } from './db.mjs';
+import { connectHistory } from './history.mjs';
 
 const OWNER = Object.freeze({ id: 'owner', name: '我', role: 'owner', kind: 'user' });
 const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: 'Agent', wakesIdle: false });
 const noop = () => () => {};
 
+// 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。
+export async function connectBoard({ id, session, target, signal, report }) {
+  const comments = connectComments({ id, session, target });
+  const history = connectHistory({ id, session });
+  const db = await connectDb({
+    id, session, signal,
+    report(event) {
+      if (signal.aborted) return;
+      comments.take(event);
+      history.take(event);
+      report(event);
+    },
+  });
+  signal.throwIfAborted();
+  signal.addEventListener('abort', comments.close, { once: true });
+  signal.addEventListener('abort', history.close, { once: true });
+  return { comments, history, db };
+}
+
 /** 重发一次 Ask：模块取投递编号 `delivery` 那一行存下的请求原文，发给 `to`。哪一页、什么时候点都发同一条。 */
-export const resendAsk = ({ id, session, to, delivery }) => call(`files/files/${id}/ask`, { session, to, delivery });
+export const resendAsk = ({ id, session, to, delivery, signal }) => call(`files/files/${id}/ask`, { session, to, delivery }, { signal });
 
 /**
  * `db`、`comments`、`history`：db.mjs、comments.mjs、history.mjs 回答的 capability；`id`、`session`：文件编号和这一页的会话；
  * `target()`：发给 agent 时发到的会话。发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
  */
-export function createCapabilities({ db, comments, history, id, session, target = () => session }) {
+export function createCapabilities({ db, comments, history, id, session, signal, target = () => session }) {
   const ask = async (request) => {
     try {
-      await call(`files/files/${id}/ask`, { session, to: target(), request: { text: request.text, title: request.title, context: request.context } });
+      await call(`files/files/${id}/ask`, { session, to: target(), request: { text: request.text, title: request.title, context: request.context } }, { signal });
       return { status: 'delivered' };
     } catch (error) {
       return { status: 'failed', reason: error.message };
@@ -41,7 +63,7 @@ export function createCapabilities({ db, comments, history, id, session, target 
     history,
     localFiles: {
       async readImage(path) {
-        const { name, type, data } = await call('paste/image', { session, path }).catch((error) => Promise.reject(new ArtifactError(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error.message)));
+        const { name, type, data } = await call('paste/image', { session, path }, { signal }).catch((error) => Promise.reject(new ArtifactError(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error.message)));
         const binary = atob(data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);

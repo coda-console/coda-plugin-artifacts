@@ -35,9 +35,9 @@ export async function activate(coda, { heartbeatMs } = {}) {
             const boot = typeof message.boot === 'string' ? message.boot : null;
             const file = await saveDiagnostics(coda.plugin.state, message.report, { file: autoFiles.get(boot) ?? null, auto: boot !== null });
             if (boot) autoFiles.set(boot, file);
-            view.postMessage({ type: 'diagnostics-saved', file, ...(boot ? { boot } : {}) });
+            view.postMessage({ type: 'diagnostics-saved', generation: message.generation, file, ...(boot ? { boot } : {}) });
           } catch (error) {
-            view.postMessage({ type: 'diagnostics-failed', message: String(error?.message ?? error) });
+            view.postMessage({ type: 'diagnostics-failed', generation: message.generation, message: String(error?.message ?? error) });
           }
         });
         return saving;
