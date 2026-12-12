@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A past version of a board, from the host's version history: the history
  * names every document `db/<collection>/<doc>` (beside `project/…` files)
@@ -32,10 +33,10 @@ export function formatBoardHistoryPath(path: string): string {
   const doc = boardDocOfHistoryPath(path);
   if (doc === undefined) return path.replace(/^(project|db)\//, '');
   const id = elementIdOfPath(doc);
-  if (id !== undefined) return `Element ${id}`;
-  if (doc === 'board/meta') return 'Board title and order';
-  if (doc === 'board/inks') return 'Recent colors';
-  if (doc === 'board/timer') return 'Timer';
+  if (id !== undefined) return `元素 ${id}`;
+  if (doc === 'board/meta') return '白板标题和顺序';
+  if (doc === 'board/inks') return '最近使用的颜色';
+  if (doc === 'board/timer') return '计时器';
   return doc;
 }
 

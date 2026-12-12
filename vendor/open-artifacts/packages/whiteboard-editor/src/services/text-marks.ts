@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * ⌘B / ⌘I on the selection (not while typing): bold or italic on the whole
  * text of the selected notes, shapes and texts, as one "Edit text" undo
@@ -14,7 +15,7 @@ import { boardElements, canEditBoard, selectedElements } from './actions.ts';
 import { announce, notify } from './announce.ts';
 
 /** Said once marked text is written. */
-export const TEXT_UPDATED_MESSAGE = 'Text updated';
+export const TEXT_UPDATED_MESSAGE = '文字已更新';
 
 /**
  * Toggles a mark over the selection. Returns `true` when the selection is
@@ -49,7 +50,7 @@ export function toggleSelectionMark(mark: TextMark, repeat = false): boolean {
       }
       return element.type === 'text' ? { ...element, text } : element;
     },
-    { label: 'Edit text' },
+    { label: '编辑文字' },
   );
   if (changed) announce(TEXT_UPDATED_MESSAGE);
   if (cut) notify(TEXT_CUT_NOTICE);

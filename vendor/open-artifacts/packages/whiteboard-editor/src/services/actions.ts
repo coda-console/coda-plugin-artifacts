@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board commands on the selection: delete, duplicate, group and ungroup,
  * lock, layer order, align and tidy, nudge and turn, select all, and the
@@ -215,7 +216,7 @@ export function deleteIds(ids: ReadonlySet<ElementId>, message?: string): boolea
   const gone = topLevelSelectedIds(elements, expanded, measures);
   const named = elements.filter((element) => gone.has(element.id) && (unlocked.has(element.id) || element.type !== 'arrow'));
   const arrows = before.elements.length - after.elements.length - named.length - (expanded.size - gone.size);
-  const committed = editContent(() => after, { label: 'Delete' });
+  const committed = editContent(() => after, { label: '删除' });
   if (!committed) return false;
   useSelection.getState().clear();
   announce(message ?? deletedMessage(named, Math.max(0, arrows)));
@@ -239,7 +240,7 @@ export function onlyArrowsMissingEnds(elements: readonly BoardElement[], ids: Re
  * Copies elements `offset` down and right (with what moves along) and
  * selects the copies; `undefined` when nothing was copied.
  */
-export function duplicateIds(ids: ReadonlySet<ElementId>, offset: number = DUPLICATE_OFFSET, label = 'Duplicate', coalesce?: string): ElementId[] | undefined {
+export function duplicateIds(ids: ReadonlySet<ElementId>, offset: number = DUPLICATE_OFFSET, label = '创建副本', coalesce?: string): ElementId[] | undefined {
   if (!ensureEditable() || ids.size === 0) return undefined;
   const elements = boardElements();
   if (onlyArrowsMissingEnds(elements, ids)) return void refuse(arrowNeedsEndsMessage('duplicate'));
@@ -291,7 +292,7 @@ export function groupSelection(): boolean {
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   const plan = planGroupSelection(elements, ids);
   if (isRefusal(plan)) return refuse(plan.refused);
-  if (!editContent((content) => applyGroupChanges(content, plan), { label: 'Group' })) return false;
+  if (!editContent((content) => applyGroupChanges(content, plan), { label: '组合' })) return false;
   announce(GROUPING_MESSAGES.group);
   return true;
 }
@@ -304,7 +305,7 @@ export function ungroupSelection(): boolean {
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   const plan = planUngroupSelection(elements, ids);
   if (isRefusal(plan)) return refuse(plan.refused);
-  if (!editContent((content) => applyGroupChanges(content, plan), { label: 'Ungroup' })) return false;
+  if (!editContent((content) => applyGroupChanges(content, plan), { label: '取消组合' })) return false;
   announce(GROUPING_MESSAGES.ungroup);
   return true;
 }
@@ -331,7 +332,7 @@ export function toggleLockSelection(): boolean {
       }
       return isElementLocked(element) ? element : { ...element, locked: true };
     },
-    { label: unlock ? 'Unlock' : 'Lock' },
+    { label: unlock ? '解锁' : '锁定' },
   );
   if (changed) announce(unlock ? LOCK_MESSAGES.off : LOCK_MESSAGES.on);
   return changed;
@@ -361,7 +362,7 @@ export function arrangeSelection(move: LayerMove): boolean {
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   const content = useBoard.getState().board.content;
   if (arrangedContent(content, ids, move) === content)
-    return refuse(move === 'front' || move === 'forward' ? 'Already at the front' : 'Already at the back');
+    return refuse(move === 'front' || move === 'forward' ? '已在最上层' : '已在最下层');
   if (!editContent((current) => arrangedContent(current, ids, move), { label: ARRANGE_MESSAGES[move] })) return false;
   announce(ARRANGE_MESSAGES[move]);
   return true;
@@ -386,7 +387,7 @@ export function alignSelectionTo(edge: AlignEdge): boolean {
 
 /** The refusal Tidy up gives for a selection it cannot arrange. */
 export const TIDY_REFUSAL =
-  'Tidy up needs two or more items that are not pen strokes, arrows, Sections or stickers lying on a selected item; a group counts as one item';
+  '至少选择两个元素才能整理。笔迹、箭头、分区和选中元素上的贴纸不计，组合计为一个元素。';
 
 /** Whether Tidy up can arrange the selection. */
 export function canTidy(elements: readonly BoardElement[], ids: ReadonlySet<ElementId>): boolean {
@@ -403,8 +404,8 @@ export function tidySelection(): boolean {
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   if (!canTidy(elements, ids)) return refuse(TIDY_REFUSAL);
   const measures = currentMeasures();
-  if (!editContent((content) => tidyUpSelection(content, ids, measures)?.after ?? content, { label: 'Tidy up' })) return refuse(ALREADY_ALIGNED_MESSAGE);
-  announce('Tidied up');
+  if (!editContent((content) => tidyUpSelection(content, ids, measures)?.after ?? content, { label: '整理排列' })) return refuse(ALREADY_ALIGNED_MESSAGE);
+  announce('已整理');
   return true;
 }
 
@@ -416,7 +417,7 @@ export function nudgeSelection(dx: number, dy: number, coalesce?: string): boole
   if (ids.size === 0) return refuse(selectedIds().size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
   const moving = collectMovingSet(elements, ids, currentMeasures());
   const moved = editContent((content) => moveElementsWithScope(content, withoutLockedIds(content.elements, moving.ids), dx, dy, moving.frames).after, {
-    label: 'Move',
+    label: '移动',
     ...(coalesce !== undefined ? { coalesce } : {}),
   });
   if (moved) announce(movedMessage(dx, dy));
@@ -434,7 +435,7 @@ export function rotateSelectionBy(degrees: number, coalesce?: string): boolean {
   if (turnables.upright.length > 0) return refuse(cannotTurnMessage(turnables.upright));
   if (turnables.items.length === 0) return refuse(cannotTurnMessage(['arrow']));
   const start = captureRotationStart(turnables.items, elements, currentMeasures());
-  const turned = editElements((current) => rotateElements(current, start, degrees), { label: 'Turn', ...(coalesce !== undefined ? { coalesce } : {}) });
+  const turned = editElements((current) => rotateElements(current, start, degrees), { label: '旋转', ...(coalesce !== undefined ? { coalesce } : {}) });
   if (turned) {
     const [only] = turnables.items;
     announce(turnables.items.length === 1 && only ? turnedMessage(degrees, elementTurn(boardElements().find((element) => element.id === only.id))) : turnedMessage(degrees));
@@ -489,7 +490,7 @@ export function setFillColor(color: FillColor): boolean {
           return element;
       }
     },
-    'Fill color',
+    '填充颜色',
     colorUpdatedMessage('fill'),
   );
 }
@@ -529,7 +530,7 @@ export function setInkColor(color: InkColor): boolean {
           return element;
       }
     },
-    'Ink color',
+    '笔迹颜色',
     colorUpdatedMessage(target),
   );
 }
@@ -546,8 +547,8 @@ export function setShapeBorder(stroke: InkColor | null): boolean {
       }
       return element.stroke === stroke ? element : { ...element, stroke };
     },
-    'Border',
-    stroke === null ? 'Border none' : colorUpdatedMessage('outline'),
+    '边框',
+    stroke === null ? '无边框' : colorUpdatedMessage('outline'),
   );
 }
 
@@ -556,8 +557,8 @@ export function setShapeFill(mode: 'fill' | 'none'): boolean {
   if (!ensureEditable()) return false;
   const shapes = selectedElements().filter((element): element is Extract<BoardElement, { type: 'shape' }> => element.type === 'shape' && !isElementLocked(element));
   if (shapes.length === 0) return false;
-  const changed = editContent((content) => setShapeFillMode(content, shapes, mode), { label: 'Fill' });
-  if (changed) announce(mode === 'fill' ? colorUpdatedMessage('fill') : 'Border none');
+  const changed = editContent((content) => setShapeFillMode(content, shapes, mode), { label: '填充' });
+  if (changed) announce(mode === 'fill' ? colorUpdatedMessage('fill') : '无边框');
   return changed;
 }
 
@@ -566,7 +567,7 @@ export function setTextSize(size: BoardTextSize): boolean {
   return restyle(
     (element) =>
       (element.type === 'note' || element.type === 'shape' || element.type === 'text' || element.type === 'table') && element.size !== size ? { ...element, size } : element,
-    'Text size',
+    '字号',
     textSizeMessage(size),
   );
 }
@@ -578,7 +579,7 @@ export function setTextAlign(textAlign: TextAlign): boolean {
       (element.type === 'note' || element.type === 'shape' || element.type === 'text' || element.type === 'table') && element.textAlign !== textAlign
         ? { ...element, textAlign }
         : element,
-    'Text alignment',
+    '文字对齐',
     textAlignedMessage(textAlign),
   );
 }
@@ -589,7 +590,7 @@ export function setBlockKind(kind: BlockKind, label: string): boolean {
   const targets = selectedElements().filter(isKindChangeable).filter((element) => !isElementLocked(element) && blockKindOf(element) !== kind);
   if (targets.length === 0) return false;
   const measures = currentMeasures();
-  const changed = editContent((content) => setKindForElements(content, targets, kind, (element) => elementLayoutBox(element, measures)), { label: 'Change kind' });
+  const changed = editContent((content) => setKindForElements(content, targets, kind, (element) => elementLayoutBox(element, measures)), { label: '更改类型' });
   if (changed) announce(shapeKindMessage(label));
   return changed;
 }
@@ -606,17 +607,17 @@ export function setArrowHead(end: 'start' | 'end', kind: ArrowHeadKind): boolean
       const { heads: _heads, ...rest } = element;
       return { ...rest, ...arrowHeadFields(next) };
     },
-    'Arrow ends',
-    (end === 'start' ? 'Arrow start: ' : 'Arrow end: ') + (kind === 'arrow' ? 'arrowhead' : kind),
+    '箭头端点',
+    (end === 'start' ? '箭头起点 · ' : '箭头终点 · ') + (kind === 'arrow' ? 'arrowhead' : kind),
   );
 }
 
 /** What is said when arrows take a line style. */
-export const ARROW_LINE_STYLE_MESSAGES: Readonly<Record<ArrowLineStyle, string>> = { solid: 'Solid', dashed: 'Dashed', flowing: 'Flowing' };
+export const ARROW_LINE_STYLE_MESSAGES: Readonly<Record<ArrowLineStyle, string>> = { solid: '实线', dashed: '虚线', flowing: '流动' };
 
 /** Makes the selected arrows solid, dashed or flowing (moving dashes). */
 export function setArrowLineStyle(style: ArrowLineStyle): boolean {
-  return restyle((element) => (element.type === 'arrow' ? withArrowLineStyle(element, style) : element), 'Line style', ARROW_LINE_STYLE_MESSAGES[style]);
+  return restyle((element) => (element.type === 'arrow' ? withArrowLineStyle(element, style) : element), '线条样式', ARROW_LINE_STYLE_MESSAGES[style]);
 }
 
 /** Drops the hand-set route of the selected arrows (they route themselves again). */
@@ -627,13 +628,13 @@ export function resetArrowRoute(): boolean {
       const { bends: _bends, jog: _jog, ...rest } = element;
       return rest;
     },
-    'Reset route',
-    'Arrow route reset',
+    '重置路径',
+    '已重置箭头路径',
   );
 }
 
 /** Told when a picture's link is not one it can follow. */
-export const NOT_A_LINK_MESSAGE = 'That address is not a link';
+export const NOT_A_LINK_MESSAGE = '链接地址无效';
 
 /**
  * Sets, changes or removes the link of the selected image (`null` or
@@ -660,7 +661,7 @@ export function setImageLink(id: ElementId, href: string | null): boolean {
       const { href: _href, ...rest } = element;
       return next === undefined ? rest : { ...rest, href: next };
     },
-    { label: 'Link' },
+    { label: '链接' },
   );
   if (changed) announce(next === undefined ? LINK_EDIT_MESSAGES.removed : image.href === undefined ? LINK_EDIT_MESSAGES.added : LINK_EDIT_MESSAGES.changed);
   return changed;
@@ -674,8 +675,8 @@ export function setTableHeader(color: FillColor | null): boolean {
       if (color === null) return element.head ? { ...element, head: false } : element;
       return element.head && element.color === color ? element : { ...element, head: true, color };
     },
-    'Header',
-    color === null ? 'Header off' : colorUpdatedMessage('fill'),
+    '表头',
+    color === null ? '隐藏表头' : colorUpdatedMessage('fill'),
   );
 }
 
@@ -688,11 +689,11 @@ export type TableCellCommand = 'row-above' | 'row-below' | 'row-delete' | 'col-l
 
 /** Table refusals. */
 export const TABLE_MESSAGES = {
-  full: 'A table holds at most ' + TABLE_LIMITS.cells.toLocaleString('en-US') + ' cells. Start another table.',
-  last: (axis: 'row' | 'column'): string => 'A table keeps at least one ' + axis,
-  aboveHead: 'Set the header color to None to add a row above it',
-  added: (axis: 'row' | 'column'): string => (axis === 'row' ? 'Row' : 'Column') + ' added',
-  removed: (axis: 'row' | 'column'): string => (axis === 'row' ? 'Row' : 'Column') + ' deleted',
+  full: '每张表最多容纳 ' + TABLE_LIMITS.cells.toLocaleString('zh-CN') + ' 个单元格，请新建另一张表。',
+  last: (axis: 'row' | 'column'): string => '表格至少保留一' + (axis === 'row' ? '行' : '列'),
+  aboveHead: '将表头颜色设为「无」后可在上方插入行',
+  added: (axis: 'row' | 'column'): string => '已添加一' + (axis === 'row' ? '行' : '列'),
+  removed: (axis: 'row' | 'column'): string => '已删除一' + (axis === 'row' ? '行' : '列'),
 } as const;
 
 /** Why each table command cannot run on a cell (absent when it can). */

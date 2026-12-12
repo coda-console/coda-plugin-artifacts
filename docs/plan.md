@@ -102,7 +102,7 @@
 
 ### 步 7：0.3.0 图片编辑器
 
-- **做什么**：见第 6 节。新协议 `image@1`；到这一步才需要用 `contributes.sessionToolsBytesLimit` 提高会话工具预算。
+- **做什么**：见第 6 节。新增协议 `image@1` 后按实际工具总量核对预算。
 - **依赖**：步 4；编辑器选型（未定）。
 - **完成**：能打开分层 PSD、改层、写回；不改任何一层时下游构建的产物与原件相同；层名唯一、顺序、偏移保住；隐藏、不透明度、混合、蒙版烘焙进像素或禁用；iPhone 精简版可用，大画布提示用 Mac 打开。
 - **状态**：选型未定，未开工。
@@ -123,11 +123,11 @@
 - 就算子框嵌得进去，它继承 `connect-src coda-view:`，能直接请求插件的服务。所以要跑脚本的 HTML 要等隔离内容框。
 - 整包 10 MiB，视图读的单个文件 8 MiB；`coda-view://blob/` 单次 5 MiB。
 - `coda-view://service/` 的 GET 应答带 `Cache-Control: immutable` 的会缓存在设备上（总量上限 2 GiB）；`coda-view://view/` 的静态文件只看到客户端内存缓存。iPhone 上是否命中没实测。
-- 会话工具预算：默认超过 8192 B 提醒，超过 12288 B 一个都不列。现在 11 个工具合计约 8.1 KB。可经 `contributes.sessionToolsBytesLimit`（Level 63）申请到 32768 B，需用户批准。
+- 会话工具预算按整个插件合计。宿主补入的字段也计入预算，新增协议时用 `coda plugin check plugin` 核对。需要超过宿主默认额度时，通过 `contributes.sessionToolsBytesLimit`（Level 63）申请用户授权，最高 32 KiB。
 - 流程动作 `tell-session` 能唤醒会话；它的文档语义是「同一个 `key` 只说一次」，和[草稿 3](coda-issues/3-session-inbox.md) 验收里写的「同 `key` 合并成最后一次」不一样，待真机确认。没实测。
 - `append-draft` 是会话协议 `coda/thread@1` 的一个操作，不是流程动作；它不唤醒会话，只把字写进输入框。
 
-估计：加 `text@1` 的工具很可能越过 8192 B 的提醒线，再加 `image@1` 更近硬线。没跑 `coda plugin check` 核对。推断：`engines.coda` 要随 `sessionToolsBytesLimit` 升到 63，还没经用户确认。
+白板的 11 个会话工具沿用宿主默认额度。将来新增 `text@1`、`image@1` 后，再根据检查结果决定是否调整 `engines.coda` 和申请额度。
 
 ## 4. 第 3 步：模块内核通用化（0.1.3，结果）
 

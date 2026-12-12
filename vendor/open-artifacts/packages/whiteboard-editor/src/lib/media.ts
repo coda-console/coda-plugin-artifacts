@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Browser helpers for pictures and videos people add to the board: telling
  * which files the board takes, shrinking pictures to fit the stored limits,
@@ -80,19 +81,19 @@ export type MediaRefusal = 'unsupported_type' | 'too_large' | 'old_quicktime' | 
 export function mediaRefusalMessage(reason: MediaRefusal, video: boolean): string {
   switch (reason) {
     case 'unsupported_type':
-      return video ? 'The board plays MP4 and WebM videos.' : 'The board takes PNG, JPEG, GIF, WebP, SVG, AVIF and BMP pictures.';
+      return video ? '白板支持播放 MP4 和 WebM 视频。' : '支持 PNG、JPEG、GIF、WebP、SVG、AVIF 和 BMP 图片。';
     case 'too_large':
-      return video ? `Videos over ${MAX_VIDEO_UPLOAD_BYTES / 1024 / 1024} MB can’t be added. Trim or compress it first.` : 'That picture is too large.';
+      return video ? `视频超过 ${MAX_VIDEO_UPLOAD_BYTES / 1024 / 1024} MB，请先裁剪或压缩。` : '图片过大。';
     case 'old_quicktime':
-      return 'That QuickTime video uses an old format. Export it as MP4 and try again.';
+      return '此 QuickTime 视频的格式较旧。请导出为 MP4 后重试。';
     case 'unplayable':
-      return 'That video could not be played here.';
+      return '无法在此处播放该视频。';
     case 'unavailable':
-      return video ? 'Uploads aren’t available in this view, so videos can’t be added.' : 'Uploads aren’t available in this view.';
+      return video ? '当前视图不支持上传，无法添加视频。' : '当前视图不支持上传。';
     case 'decode_failed':
-      return 'That picture could not be read.';
+      return '无法读取图片。';
     case 'upload_failed':
-      return video ? 'The video couldn’t be uploaded. Try again in a moment.' : 'The picture couldn’t be uploaded. Try again in a moment.';
+      return video ? '视频上传失败，请稍后重试。' : '图片上传失败，请稍后重试。';
   }
 }
 
@@ -156,7 +157,7 @@ export async function imagePixelSize(blob: Blob): Promise<PixelSize | undefined>
 /** Draws a picture at most `maxEdge` pixels on its longest side. */
 function drawWithin(source: ImageBitmap | HTMLImageElement | HTMLVideoElement, size: PixelSize, maxEdge: number): HTMLCanvasElement {
   const canvas = drawScaled(source, size.w, size.h, edgeScale(size.w, size.h, maxEdge), { smoothing: 'high' });
-  if (!canvas) throw new Error('No 2D canvas.');
+  if (!canvas) throw new Error('无法使用二维画布。');
   return canvas;
 }
 
@@ -172,7 +173,7 @@ function hasTransparency(canvas: HTMLCanvasElement): boolean {
 /** Encodes a canvas, WebP first (smallest), then JPEG or PNG as the browser allows. */
 async function encodeCanvas(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   const encoded = await encodePreferringWebp(canvas, quality, () => (hasTransparency(canvas) ? 'image/png' : 'image/jpeg'));
-  if (!encoded) throw new Error('Could not encode the picture.');
+  if (!encoded) throw new Error('无法编码图片。');
   return encoded;
 }
 
@@ -188,7 +189,7 @@ export async function downsampleImage(blob: Blob, options: { maxEdge: number; ma
     for (;;) {
       const encoded = await encodeCanvas(drawWithin(source, size, edge), 0.86);
       if (encoded.size <= options.maxBytes || edge <= MIN_EDGE) {
-        if (encoded.size > options.maxBytes) throw new Error('The picture is too large even when shrunk.');
+        if (encoded.size > options.maxBytes) throw new Error('图片缩小后仍然过大。');
         return encoded;
       }
       edge = Math.max(MIN_EDGE, Math.floor(edge * SHRINK_RATIO));
@@ -201,7 +202,7 @@ export async function downsampleImage(blob: Blob, options: { maxEdge: number; ma
 /** A small inline picture (`data:image/…;base64`) for boards without uploads. */
 export async function inlineImageDataUrl(blob: Blob): Promise<string> {
   const small = await downsampleImage(blob, { maxEdge: INLINE_START_EDGE, maxBytes: MAX_INLINE_IMAGE_BYTES });
-  return blobToDataUrl(small, () => new Error('Could not read the file.'));
+  return blobToDataUrl(small, () => new Error('无法读取文件。'));
 }
 
 /**

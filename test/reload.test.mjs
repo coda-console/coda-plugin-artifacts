@@ -450,7 +450,7 @@ test('没有没保存的改动时点「换一个白板」，清「上次打开�
   assert.deepEqual(location.calls, [['replace', ENTRY]]);
 });
 
-test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认；B 随后写回成功把 dropped 清掉也不跳，确认里写明有改动没存下', async (t) => {
+test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认；B 随后写回成功仍保留 dropped、不跳，确认里写明有改动没存下', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { location, forgets, control, send, open, choose, ids } = withSaveState();
   send({ type: 'editor-sync', pending: 2, parked: [] }, { type: 'write-start' });
@@ -462,16 +462,19 @@ test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认
   assert.match(open().text, /^还有改动没保存完，有 1 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel'], '作废了，不再提供「等」');
   assert.deepEqual(location.calls, []);
-  // B 写回成功：dropped 被清掉，保存状态里什么都没有了，但不自动跳。
+  // B 写回成功，A 的丢失提示仍在。
   send({ type: 'write-start' }, receipt(2, 'elements/b'), { type: 'saved', seq: 2 }, { type: 'editor-sync', pending: 0, parked: [] });
   assert.deepEqual(location.calls, []);
   assert.deepEqual(forgets, []);
-  assert.match(open().text, /^等保存的时候有改动没存下，不自动换一个白板了。其余的已经保存好，可以换一个白板。/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   t.mock.timers.tick(STUCK_MS);
   assert.deepEqual(location.calls, []);
   choose('cancel');
   assert.equal(open(), null);
+  await control.confirmReopen();
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试/);
+  assert.deepEqual(ids(), ['discard', 'cancel']);
 });
 
 test('确认的说法和后果一致：只有 held（模块已收下、没写进文件）不说会丢、不叫「放弃改动」；会丢的和 held 并存时各说各的', () => {
@@ -525,7 +528,6 @@ test('等保存时新纪元的回执先到、旧纪元的事件后到：不回�
     { type: 'saved', epoch: 'e1', seq: 10 },
     { type: 'change', epoch: 'e1', actor: 'person', seq: 11 },
     { type: 'snapshot', epoch: 'e1', seq: 12, saved: true, problem: null },
-    { type: 'write-start' },
     { type: 'write-end', receipt: { epoch: 'e1', seq: 13, documents: {} } },
   ]) {
     send(late);

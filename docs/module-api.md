@@ -334,7 +334,8 @@ await buffer.close();                                  // 见下
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /list` | `{ session }` | `{ boards: [{ path }] }`：会话工作目录里的 `.board.json`，路径相对工作目录。不跟随链接，不进 `node_modules` 和点开头的目录，最深 6 层，最多 200 个 |
+| `POST /list` | `{ session }` | `{ boards: [{ path }], truncated?, skipped? }`。按目录列出相对路径，最多 200 个 `.board.json`，发现第 201 个才返回 `truncated: true`。不跟随链接，不进 `node_modules` 和点开头的目录，最深 6 层。根目录读失败报 `unavailable`，有子目录读失败时 `skipped` 给出数量 |
+| `POST /create` | `{ session, title }` | `{ path }`。名称去掉首尾空格和可选的 `.board.json` 后缀后作为标题，文件在工作目录根下。名称不能为空、以点开头、含路径分隔符、冒号或控制字符。含后缀的文件名最多 255 字节。名称非法报 `invalid`，同名报 `conflict`，不会覆盖 |
 | `POST /sample` | `{ session }` | `{ path: "sample.board.json" }`：把示例白板（插件的 `fixtures/sample.board.json`）写到工作目录下；已经有这个文件就不覆盖 |
 | `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的白板（相对工作目录），没有为 null；记录里没有工作目录、或会话现在的工作目录（realpath）和记下时的不一样也是 null |
 | `POST /remember` | `{ session, id }` | `{}`：记下这个会话上次打开的白板；`id` 是 `/open` 回答的文件编号，路径和检出目录取这个编号登记的（视图打开成功后调）。没给 `id` 回 `invalid`，没登记过回 `not_found`，都不写记录 |
@@ -355,17 +356,18 @@ await buffer.close();                                  // 见下
 
 ### 入口和外壳
 
+- 视图收到新的 `context` 后卸载旧编辑器，终止原会话的请求和订阅，按新的会话和路径重新打开。相同会话、相同路径的重复通知不触发重挂。顶栏跟随 `board/meta.title` 更新，缺失时仅显示去掉后缀的文件名。窄屏下，顶栏由外壳统一处理顶部安全区，工具栏保持一行，批注详情与列表宽度不足时只显示详情。
 - **打开**：这个会话有「上次打开」就直接 `/open` 它；打不开就显示入口，写明「上次打开的 X 打不开：原因」。原因不是暂时的（不是 `unavailable`、`no_workspace`）就清掉「上次打开」。
-- **入口**：列出工作目录里的白板、「新建示例白板」、按路径打开。按路径打开的输入去掉两端空白和成对的引号，`file://` 地址取出路径；不以 `.board.json` 结尾的先挡下。其余（相对、绝对、在不在工作目录内、解开链接后是不是白板）由 `/open` 核对，原因照样写出来。沙箱没有 `allow-forms`，所以不用 `<form>`，点「打开」或回车。
-- **换一个白板**：外壳「⋯」菜单里。`window.openartifacts` 装上后换不了，所以先 `/forget`（成功了才往下；失败就不跳，栏下写明原因），再用 `location.replace(入口地址)` 跳回入口（Coda 会取消整页重载，见 `docs/spike/platform-findings.md` 第 3.7 节）。约 2 秒后页面还在，栏下写明「关掉白板视图再打开」，有 `window.coda.close` 时给「关掉视图」。原因和退路用栏下同一处提示；再点「重新打开」「换一个白板」时先收起上一次的提示、停掉它的计时器。
+- **入口**：按名称新建空白板，或列出工作目录里的白板、按路径打开。列表被截断时提示按路径打开其余白板，读取失败时可重试。没有白板且没有读错时可新建示例。按路径打开的输入去掉两端空白和成对的引号，`file://` 地址取出路径；不以 `.board.json` 结尾的先挡下。其余（相对、绝对、在不在工作目录内、解开链接后是不是白板）由 `/open` 核对，原因照样写出来。沙箱没有 `allow-forms`，所以不用 `<form>`，点「打开」或回车。
+- **换一个白板**：外壳「⋯」菜单里。主动换板时先 `/forget`（成功了才往下；失败就不跳，栏下写明原因），再用 `location.replace(入口地址)` 跳回入口（Coda 会取消整页重载，见 `docs/spike/platform-findings.md` 第 3.7 节）。约 2 秒后页面还在，栏下写明「关掉白板视图再打开」，有 `window.coda.close` 时给「关掉视图」。原因和退路用栏下同一处提示；再点「重新打开」「换一个白板」时先收起上一次的提示、停掉它的计时器。
 - **换白板、重新打开前的确认**：点「换一个白板」或「连不上这块白板」里的「重新打开」时，编辑器里还有没保存的改动（`save-state.mjs` 的 `unsaved()`）就不立刻跳，先在栏下（`#ca-leave`）页内确认；栏下的几条提示（连不上这块白板、确认、跳转被挡）在 `#ca-bars` 里自上而下排开，同时出现也互不遮挡：视图的框没有 `allow-modals`，`confirm()`、`alert()` 会被拦掉。没有没保存的改动时行为不变，不出现确认。
   - 算没保存的（`unsaved()`，「存下了」只认它这一个来源，「编辑器没有待发的了」不等于存下了）：`settling`：「保存中」（编辑器攒着没发的、这一页的写没回执的、模块收下了还没写回文件的）、「还没保存，正在重试」、「正在和模块核对」，等得到；`lost`：编辑器搁置、不再重试的改动（栏上「有 N 处改动存不了」），改的文档已被删掉而编辑器丢掉的那批（`dropped`，下一次写成功才清），事件流不再重连（`gone`）后编辑器里所有没写完的；`held`：模块收下了改动却报着写不进文件的问题（`write_failed`、`missing` 等），改动只在模块里、没进白板文件。确认里分开说：还在保存的（`settling`）和存不了的（`lost`）离开时真会丢，写「会丢掉」、按钮叫「放弃改动，现在切换」；`held` 离开不会丢（重新打开会从模块读回来，换白板只清「上次打开」），单独写「改动已由插件收下，还没写进白板文件」，不说会丢；只有 `held` 时按钮就叫「切换」「重新打开」，两类并存时各说各的。`lost`、`held` 不提供「等」（等不到）。
   - 三个选择：「等保存完再切换」（只在有 `settling` 时给）、「放弃改动，现在切换」、「取消」。选了等，保存状态一变（外壳每次更新栏上的保存状态时调 `refresh`）就重新看：没有没保存的了（`unsaved()` 为 null）才跳（「换一个白板」这时才 `/forget`，确认之前不清「上次打开」）；等的时候只要出现存不了的（`lost`、`held`，含 `dropped` 把待发清零的，哪怕同时还有别的在保存）就作废这次等待、退回确认，不再等；作废后别的改动写成功、保存状态清干净也不会再自动跳，确认里补一句「等保存的时候有改动没存下」（作废是等待自己的状态，不复制保存状态）；`/forget` 回来后、真正跳走前再核对一次，用户这期间又改了东西就不跳、回到确认（选「放弃」的不再核对）；一直在重试时确认一直开着，写着栏上现在的状态，随时可以放弃或取消。
   - 再点一次（或点别的动作）以最后一次为准：旧的确认收起、旧的等待作废，保存好后只跳一次。启动停住时栏下的「重新载入」和启动出错的那一栏不问：编辑器还没起来，没有改动可丢。
   - 编辑器的改动发生后外壳马上知道：live-store 的 `commit` 同步发快照，`pending` 把还没拆成文档的改动也算一个，`openartifacts:sync` 同步派发，早于攒批后的写（约 350 毫秒）；所以只等保存状态就够，不需要编辑器再提供「立刻发出」（测试台 `leave-confirm` 量了这个间隔）。
-- **发给哪个会话**：栏上的「发给」列出 `/sessions` 的回答，默认是这一页的会话。批注卡片的「Send to Agent」和工具栏的「Ask」都发给它（第 10 节的 `to`）。视图开着时会话会增减：点开「发给」、视图重新可见时重新取一次；选中的会话还在就保持。没刷新（请求失败、回答 `listed: false`、过了上限）时留着上一次取到的列表和选中的会话，提示条写明原因，不把发给谁改回本会话。
-- **启动慢了、出错了**：启动的每一步（上次打开、列出白板、新建示例白板、清掉上次打开、打开文件、取快照（请求 `/snapshot`；事件流不在启动链上）、Worker 脚本、编辑器载入和起来等）由 `view/host/startup.mjs` 记录、限时。某一步过了上限只提示、不中止：栏下写明「「某一步」已等 N 秒还没回答」，给「重新载入」和「关掉视图」，马上往 `diagnostics/` 存一份启动记录，随后在限定时间内补上探针的结果（`view/host/evidence.mjs`）；这一步照常等，回答到了就接着把白板装完、收起提示，同一份报告补上完成时间。只有启动真的出错才停下：栏下写明停在哪一步、什么错，画布收起，同样存一份。自动存的报告带启动编号（`boot`），模块按编号覆盖同一个文件。「记下上次打开」（`/remember`）不挡打开。
-- **送达状态**：栏上的小标签是最近一次投递的结果，点开是每个线程最近一次投递和最近一次 Ask（第 10 节的 `/deliveries`）：送到的写「已送进「会话」：会话闲着时不会自己处理，到那个会话里发一句话，它就会读到 · 时间」（`coda.tell` 不唤醒会话），没送到的写原因和「重发」。重发发给栏上现在选的会话，不一定是那一行原来的会话。事件流里来了 `deliveries` 事件（任何一页发的、送没送到都推）或取到快照（启动、续不上时）时重新取。批注按线程重发；Ask 按那一行的投递编号经模块重发（`/ask` 带 `delivery`），发的就是那一行存下的请求，重开视图、在另一页点都一样。没存请求原文的 Ask 记录（老的记录、请求太大没发）不显示「重发」，那一行写明不能重发和原因，栏上写「没送到 · 不能重发：没存请求原文」（`delivery-state.mjs` 的 `deliverySummary`）。线程的投递记录滑出了模块读的最近 200 行、或 agent 直接回复了一个没投递过的线程时，列表末尾按线程自己的 `agent.status`（`delivered`、`replied`）加一条只说线程状态的提示（`deliveryRows` 的 `agents`，来自 comments 连接的 `agents()`）：不带时间、不参与排序、不进栏上的汇总、不能重发，不写「已送进会话」；排序、汇总和重发只依据真实的投递记录（`/deliveries` 的回答不为此补记录）。提示只在送达状态本来就会重画的时机（收到 `deliveries` 事件、取到快照）按那时线程的状态算，线程状态变了不另外触发重取、重画（重画会重建正在重发的行，让「重发」变回可点而重复投递）。
+- **发给哪个会话**：栏上的「发给」列出 `/sessions` 的回答，默认是这一页的会话。批注卡片的「发给助手」和工具栏的「提问」都发给它（第 10 节的 `to`）。视图开着时会话会增减：点开「发给」、视图重新可见时重新取一次；选中的会话还在就保持。没刷新（请求失败、回答 `listed: false`、过了上限）时留着上一次取到的列表和选中的会话，提示条写明原因，不把发给谁改回本会话。
+- **启动慢了、出错了**：启动的每一步（上次打开、列出白板、新建空白板或示例白板、清掉上次打开、打开文件、取快照（请求 `/snapshot`；事件流不在启动链上）、Worker 脚本、编辑器载入和起来等）由 `view/host/startup.mjs` 记录、限时。某一步过了上限只提示、不中止：栏下写明「「某一步」已等 N 秒还没回答」，给「重新载入」和「关掉视图」，马上往 `diagnostics/` 存一份启动记录，随后在限定时间内补上探针的结果（`view/host/evidence.mjs`）；这一步照常等，回答到了就接着把白板装完、收起提示，同一份报告补上完成时间。只有启动真的出错才停下：栏下写明停在哪一步、什么错，画布收起，同样存一份。自动存的报告带启动编号（`boot`），模块按编号覆盖同一个文件。「记下上次打开」（`/remember`）不挡打开。
+- **送达状态**：栏上的小标签是最近一次投递的结果。每次打开面板都重新请求记录，失败时提示原因。面板列出每个线程最近一次投递和最近一次 Ask（第 10 节的 `/deliveries`）：送到的写「已送进「会话」：会话闲着时不会自己处理，到那个会话里发一句话，它就会读到 · 时间」（`coda.tell` 不唤醒会话），没送到的写原因和「重发」。重发发给栏上现在选的会话，不一定是那一行原来的会话。事件流里来了 `deliveries` 事件（任何一页发的、送没送到都推）或取到快照（启动、续不上时）时重新取。批注按线程重发；Ask 按那一行的投递编号经模块重发（`/ask` 带 `delivery`），发的就是那一行存下的请求，重开视图、在另一页点都一样。没存请求原文的 Ask 记录（老的记录、请求太大没发）不显示「重发」，那一行写明不能重发和原因，栏上写「没送到 · 不能重发：没存请求原文」（`delivery-state.mjs` 的 `deliverySummary`）。线程的投递记录滑出了模块读的最近 200 行、或 agent 直接回复了一个没投递过的线程时，列表末尾按线程自己的 `agent.status`（`delivered`、`replied`）加一条只说线程状态的提示（`deliveryRows` 的 `agents`，来自 comments 连接的 `agents()`）：不带时间、不参与排序、不进栏上的汇总、不能重发，不写「已送进会话」；排序、汇总和重发只依据真实的投递记录（`/deliveries` 的回答不为此补记录）。提示只在送达状态本来就会重画的时机（收到 `deliveries` 事件、取到快照）按那时线程的状态算，线程状态变了不另外触发重取、重画（重画会重建正在重发的行，让「重发」变回可点而重复投递）。
 - **连不上这块白板**：栏下一条提示，写明原因，给「重新打开」（跳回入口地址，按「上次打开」再试；被挡时同上）和「换一个白板」，两个按钮都先按上一条确认。两种情况：
   - 文件不在了：`status` 或快照的 `problem.code` 为 `missing`。问题解除（文件回来了）就收起；
   - 事件流不再重连（下面「db 能力怎么接」的 `gone`）：一直显示，栏上的保存状态换成「已停止同步：原因」。
@@ -441,7 +443,7 @@ await buffer.close();                                  // 见下
   | `location` | 编辑器给的位置，锚在元素上时带 `ids`（元素编号） |
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
-  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions? }]`。`kind` 为 `person`（名字是「我」）或 `agent`（名字是「Agent」） |
+  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions? }]`。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」） |
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
 
@@ -460,7 +462,7 @@ await buffer.close();                                  // 见下
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from? }`；给了 `from` 而线程已不在那里或不是 open，报 `conflict` | `{ thread }` |
 | `POST /files/<编号>/comments/remove` | `{ thread, message? }`：不给 `message` 删整个线程 | `{ thread: null }` |
 | `POST /files/<编号>/comments/send` | `{ thread, session, to? }`：发给 `to`（不给就是 `session`）的 agent | `{ thread }` |
-| `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? } }`：白板上的「Ask Agent」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found` | `{}` |
+| `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? } }`：白板上的「向助手提问」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found` | `{}` |
 | `GET /files/<编号>/deliveries` | — | `{ threads: { <线程>: 投递记录 }, ask }`：每个线程最近一次投递和最近一次 Ask（`deliveries.jsonl` 里最后的那一行，没有为 null），外壳的送达状态用。不带请求原文；存了请求的 Ask 记录另带 `resendable: true` |
 
 人的操作一律记为 `{ kind: 'person', name: '我' }`。
@@ -526,10 +528,10 @@ await buffer.close();                                  // 见下
   - 手里的比它旧（已知过期）时，取失败就过 0.25～5 秒（逐次加长）再取，直到取到这个版本或更新的为止。
   - 过期时 `list()` 也先重新列出，不交旧的。
   - `close()` 停掉排着的重试（单元测试用）。
-- `sendToAgent` 发给外壳里选定的会话（`to`），发完（送没送到都算）通知外壳重新取送达状态。
+- `sendToAgent` 发给外壳里选定的会话（`to`），模块记下投递结果后推送 `deliveries` 事件，外壳据此重新取送达状态。
 - `agent` 能力：
-  - `status()` 回答 `{ available: true, busy: false, name: 'Agent', wakesIdle: false }`。不唤醒，所以 `wakesIdle` 为 false；不跟踪请求，所以没有 `requests`。
-  - 有了它，编辑器的批注卡片才显示「Send to Agent」，工具栏才有「Ask Agent」。
+  - `status()` 回答 `{ available: true, busy: false, name: '助手', wakesIdle: false }`。不唤醒，所以 `wakesIdle` 为 false；不跟踪请求，所以没有 `requests`。
+  - 有了它，编辑器的批注卡片才显示「发给助手」，工具栏才有「向助手提问」。
   - `send(request)` 转交 `/ask`，发到外壳里选定的会话：送到回答 `{ status: 'delivered' }`，没送到回答 `{ status: 'failed', reason }`。重发不靠这一页的内存，见上面的 `delivery`。
 
 ## 11. agent 工具
@@ -542,7 +544,7 @@ await buffer.close();                                  // 见下
 | `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；以后的文档、表格等格式也用它 | `coda-artifacts_artifact_<操作>` |
 
 - **对象**：工具要一条记录作 `target`。模块 `activate` 时用 `coda.replace` 给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
-- **工具体积**：会话工具的合计按整个插件算（提醒线 8192 B，失败线 12288 B），拆协议不多出余量；现在 11 个工具合计 8064 B（`coda plugin check plugin` 列出每个工具的字节数）。说明从简，细节在技能 `board` 里。
+- 11 个会话工具均有中文说明，两个协议共用插件的预算。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。参数和调用示例见技能 `board`。
 - **调用的会话**：取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`。
   - 依据：`plugin.d.mts` 说 `parent` 是直接调用方（例如发起调用的会话），由发起的后端转述、接收方核对不了；研究记忆插件（`memory`）也这样认会话。
   - 没有 `parent`（不是会话调的），就报 `no_session`，不读写任何东西。
@@ -648,12 +650,12 @@ await buffer.close();                                  // 见下
 
 ### 视图这一侧
 
-`history` 能力照 OA 契约（`HistoryCapability`），编辑器的版本面板（缩放菜单的「Version history」）和预览直接用：
+`history` 能力照 OA 契约（`HistoryCapability`），编辑器的版本面板（缩放菜单的「版本历史」）和预览直接用：
 
 - `list()`：默认只列这一页的会话的版本；面板里的「本会话 / 全部」切到这个文件的全部版本，切换后通知面板重新列出（设计第 8 节）。
   - 切换用能力上的 `scope()`、`setScope('session' | 'all')`（OA 契约之外，我们加的可选成员）。
   - `n` 是上面列表的 `version`，`first`、`at` 照搬，最新一条带 `current`，`files` 的路径写成 OA 版本历史的 `db/elements/<id>`、`db/board/meta`。
-  - 作者：OA 只有 `person`、`agent`、`system`，`system` 会显示成「Original」。这一页的会话里的人是 `{ kind: 'person', id: 'owner', name: '我' }`（面板显示「You」）；别的会话的人名字是「我（别的会话）」；agent 是「Agent」或「Agent（别的会话）」；外部改动照 OA 的说法（agent 是「磁盘上的改动」）记为 `{ kind: 'agent', id: 'external', name: '外部改动' }`。
+  - 作者：OA 只有 `person`、`agent`、`system`，`system` 会显示成「初始版本」。这一页的会话里的人是 `{ kind: 'person', id: 'owner', name: '我' }`（面板显示「你」）；别的会话的人名字是「我（别的会话）」；agent 是「助手」或「助手（别的会话）」；外部改动照 OA 的说法（agent 是「磁盘上的改动」）记为 `{ kind: 'agent', id: 'external', name: '外部改动' }`。
   - `notices` 为空，`canRestore` 为真。
 - `files(n)`、`read(n, path)`：一次取整版，按版本缓存最近 4 版；预览逐个文档读时不再请求。`read` 回答文档的 JSON（缩进两格）。
 - `diff(n, path)`：转交 `/history/diff`，前后都是缩进两格的 JSON，面板按行比较。

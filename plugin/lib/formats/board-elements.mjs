@@ -49,9 +49,19 @@ export function describeElement(id, element) {
 
 /** 锚点指向哪里：线程指着的元素（location.ids，加简短描述），没有元素时是白板上的位置或整块白板。`elements`：元素 id → 元素。 */
 export function anchorWhere(thread, elements) {
-  const ids = Array.isArray(thread.location?.ids) ? thread.location.ids.filter((id) => typeof id === 'string') : [];
+  const { x, y, w, h, ids: stored } = thread.location ?? {};
+  const area = [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
+  let ids = Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];
+  if (area) {
+    // 有尺寸的元素按外接矩形相交，无尺寸的按定位点。
+    ids = [...elements.values()].filter((el) =>
+      el.x < x + w && el.x + (el.w ?? 0) >= x && el.y < y + h && el.y + (el.h ?? 0) >= y
+    ).map((el) => el.id);
+  }
+  const position = area ? `区域（x=${x}, y=${y}, w=${w}, h=${h}）` : '';
+  if (area && !ids.length) return `${position}内没有元素`;
   return ids.length
-    ? `元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${ids.length} 个` : ''}`
+    ? `${position}元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${ids.length} 个` : ''}`
     : thread.anchor === '' ? '整块白板' : '白板上的一处位置（不在元素上）';
 }
 

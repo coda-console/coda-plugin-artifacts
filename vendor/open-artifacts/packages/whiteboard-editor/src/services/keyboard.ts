@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -459,13 +460,13 @@ function placeWithTool(): boolean {
   const center = viewCenter();
   switch (tool.tool) {
     case 'note':
-      return placeElement(createNoteAt(center), { label: 'Add note' });
+      return placeElement(createNoteAt(center), { label: '添加便签' });
     case 'text':
-      return placeElement(createTextAt(center), { label: 'Add text' });
+      return placeElement(createTextAt(center), { label: '添加文字' });
     case 'shape':
-      return placeElement(createShapeAt(tool.shapeKind, center), { label: 'Add shape' });
+      return placeElement(createShapeAt(tool.shapeKind, center), { label: '添加形状' });
     case 'table':
-      return placeElement(createTableAt(center), { label: 'Add table' });
+      return placeElement(createTableAt(center), { label: '添加表格' });
     case 'sticker':
       return tool.sticker !== undefined && placeSticker(tool.sticker, center) !== undefined;
     default:
@@ -509,7 +510,7 @@ function escapeStep(): boolean {
   }
   if (tool.tool !== 'select') {
     tool.pick({ tool: 'select' });
-    announce(toolNameMessage('Select'));
+    announce(toolNameMessage('选择'));
     return true;
   }
   return false;
@@ -726,7 +727,7 @@ export function installKeyboard(): () => void {
       const same = tool.tool === shortcut.tool && (shortcut.tool !== 'shape' || shortcut.kind === undefined || shortcut.kind === tool.shapeKind);
       if (same && shortcut.tool !== 'select') {
         tool.pick({ tool: 'select' });
-        announce(toolNameMessage('Select'));
+        announce(toolNameMessage('选择'));
         return;
       }
       if (shortcut.tool === 'sticker') tool.armSticker(tool.sticker);

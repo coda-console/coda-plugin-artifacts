@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：「恢复选中元素」改走 history.restore(n, paths)（模块的局部恢复，版本里记上 restoredFrom），不再是本页的一步改动。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：「恢复选中元素」改走 history.restore(n, paths)（模块的局部恢复，版本里记上 restoredFrom），不再是本页的一步改动；停止后丢弃在途版本预览并重置面板。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Version history of the board: the host's `history` capability, the
  * panel's open state, a read-only preview of a past version, and restores.
@@ -119,10 +119,12 @@ export async function restoreVersion(n: number): Promise<void> {
   if (!history || !useVersionHistory.getState().canRestore) return;
   try {
     const result = await history.restore(n);
-    toast.add({ title: result.changed.length ? `Restored version ${n}` : `The board already matches version ${n}` });
+    if (history !== historyCapability()) return;
+    toast.add({ title: result.changed.length ? `已恢复版本 ${n}` : `白板已与版本 ${n} 一致` });
     await previewVersion(null);
   } catch (error) {
-    toast.add({ title: 'The version could not be restored', description: error instanceof Error ? error.message : String(error) });
+    if (history !== historyCapability()) return;
+    toast.add({ title: '无法恢复此版本', description: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -145,13 +147,16 @@ export async function restorePickedElements(): Promise<number> {
   const n = preview.n;
   try {
     await liveBoard()?.flush();
+    if (history !== historyCapability()) return 0;
     const result = await history.restore(n, elementHistoryPaths(picked));
+    if (history !== historyCapability()) return 0;
     const count = result.version === null ? 0 : result.changed.length;
-    toast.add({ title: count > 0 ? `Restored ${count === 1 ? 'an element' : `${count} elements`} from version ${n}` : `Already as in version ${n}` });
+    toast.add({ title: count > 0 ? `已从版本 ${n} 恢复 ${count} 个元素` : `已与版本 ${n} 一致` });
     useVersionHistory.setState({ picked: [] });
     return count;
   } catch (error) {
-    toast.add({ title: 'The elements could not be restored', description: error instanceof Error ? error.message : String(error) });
+    if (history !== historyCapability()) return 0;
+    toast.add({ title: '无法恢复所选元素', description: error instanceof Error ? error.message : String(error) });
     return 0;
   }
 }
@@ -173,7 +178,8 @@ export function startVersionHistory(): () => void {
     setCanRestore: (canRestore) => useVersionHistory.setState({ canRestore }),
   });
   return () => {
+    request++;
     stop();
-    useVersionHistory.setState({ available: false, open: false, previewing: null, preview: null, picked: [] });
+    useVersionHistory.setState(useVersionHistory.getInitialState(), true);
   };
 }

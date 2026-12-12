@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The corner grip of an area drawn to ask or comment about, in screen
  * units: a small dot marks the area's origin (its top-left corner), and the
@@ -79,11 +80,11 @@ export function AreaGrips() {
   const commentArea = draft && isCommentDraft(draft) && 'w' in draft.at ? draft.at : undefined;
   return (
     <>
-      {askArea ? <Grip box={askArea} label="Drag to resize the area" color={myColor} resize={(rect) => useAsk.getState().show({ kind: 'area', rect })} /> : null}
+      {askArea ? <Grip box={askArea} label="拖动调整区域大小" color={myColor} resize={(rect) => useAsk.getState().show({ kind: 'area', rect })} /> : null}
       {commentArea ? (
         <Grip
           box={commentArea}
-          label="Drag to resize the area"
+          label="拖动调整区域大小"
           resize={(rect) => {
             const elements = useBoard.getState().board.content.elements;
             const zoom = useCamera.getState().camera.zoom;

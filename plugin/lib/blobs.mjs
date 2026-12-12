@@ -4,7 +4,7 @@
 // - 落盘的样子（encode）：大字符串 → { "$blob": "<sha256>" }。用户数据里恰好只有一个键 $blob 或 $literal 的对象
 //   包成 { "$literal": <它> }，读时原样解开，不会被当成引用。用了这种写法的行、快照带 blobs: 1；没带的是旧格式，原样读。
 // - 先落盘再引用：encode 把行里要引用的 blob 都写完（先写临时文件再改名）才回答，调用方之后才追加那一行；写不了就抛出。
-//   同样的内容只存一份：blob 已经在、长度对得上就不再写。
+//   同样的内容只存一份：blob 已经在、哈希对得上就不再写。
 // - 内存里的样子（compact）：版本记录读出来后，大字符串换成 BlobRef（只认哈希；旧格式的行另带原文，不进比较）。
 //   列表、比较、算差异都在这种样子上做，不用读 blob；同样的内容哈希相同，比较结果和比原文一样。
 // - 要真正的内容时（读一版、恢复）用 resolve 解开：读 blob、核对哈希。blob 不在或内容对不上就抛 bad_file，写明是哪个 blob；
@@ -97,9 +97,10 @@ export function blobStore(state, id) {
   async function put(text, hash) {
     const bytes = Buffer.byteLength(text);
     const info = await stat(pathOf(hash)).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-    if (info?.size === bytes) return; // 同样的内容只存一份
+    if (info?.size === bytes && sha256(await readFile(pathOf(hash))) === hash) return; // 同样的内容只存一份
     await mkdir(dir, { recursive: true });
     await writeAtomic(pathOf(hash), text);
+    if (info) keep(hash, text);
   }
 
   async function text(ref) {

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：提示（toast）放到菜单、弹出层之下（z 1100 → 950，仍在对话框之上），不再挡住菜单项。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：提示（toast）放到菜单、弹出层之下（z 1100 → 950，仍在对话框之上），不再挡住菜单项。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Layout pieces: tabs, inspector sections and rows, the toolbar shell,
  * keyboard hints, toasts and a few small helpers.
@@ -286,7 +286,7 @@ function ToastList({ viewport }: { viewport: HTMLElement | null }) {
           <Toast.Action className="mt-1 self-start rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-hover" />
         ) : null}
       </ToastBody>
-      <Toast.Close aria-label="Dismiss" onKeyDown={guardToastClose} className="rounded p-0.5 text-fg-muted hover:bg-hover">
+      <Toast.Close aria-label="关闭" onKeyDown={guardToastClose} className="rounded p-0.5 text-fg-muted hover:bg-hover">
         <X className="size-3.5" />
       </Toast.Close>
     </Toast.Root>
@@ -300,7 +300,7 @@ export function Toaster({ children }: { children?: ReactNode }) {
     <Toast.Provider toastManager={toast} timeout={4000}>
       {children}
       <Toast.Portal>
-        <Toast.Viewport ref={setViewport} aria-label="Notifications" className="pointer-events-none fixed bottom-[var(--toast-foot,1rem)] right-4 z-[950] flex flex-col gap-2">
+        <Toast.Viewport ref={setViewport} aria-label="通知" className="pointer-events-none fixed bottom-[var(--toast-foot,1rem)] right-4 z-[950] flex flex-col gap-2">
           <ToastList viewport={viewport} />
         </Toast.Viewport>
       </Toast.Portal>

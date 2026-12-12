@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board links: opening them and their hover card.
  *
@@ -54,10 +55,10 @@ const LEAVE_WINDOW_MS = 1000;
 export const LINK_CARD_SELECTOR = '[data-wb-link-card]';
 
 /** Told when a link was copied. */
-export const LINK_COPIED_MESSAGE = 'Link copied';
+export const LINK_COPIED_MESSAGE = '已复制链接';
 
 /** Told when copying the address fails. */
-export const LINK_COPY_FAILED_MESSAGE = "The link couldn't be copied. Try again.";
+export const LINK_COPY_FAILED_MESSAGE = "复制链接失败，请重试。";
 
 /* ------------------------------------------------------------------------ */
 /* Finding links                                                            */

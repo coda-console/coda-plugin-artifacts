@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Words for what the agent is doing on the board: the label on a claimed
  * area ("Adding…"), the line a screen reader hears ("The agent is adding on
@@ -11,70 +12,70 @@ import type { ElementType } from '@openartifactsai/whiteboard-core';
 
 /** The gerund of the leading verb of a request, by verb. */
 export const ASK_VERB_GERUNDS: Readonly<Record<string, string>> = {
-  add: 'Adding',
-  align: 'Aligning',
-  arrange: 'Arranging',
-  brainstorm: 'Brainstorming',
-  build: 'Building',
-  change: 'Changing',
-  chart: 'Charting',
-  check: 'Checking',
-  clean: 'Cleaning up',
-  cluster: 'Clustering',
-  color: 'Coloring',
-  colour: 'Colouring',
-  connect: 'Connecting',
-  convert: 'Converting',
-  create: 'Creating',
-  delete: 'Deleting',
-  design: 'Designing',
-  diagram: 'Diagramming',
-  draft: 'Drafting',
-  draw: 'Drawing',
-  expand: 'Expanding',
-  explain: 'Explaining',
-  fill: 'Filling in',
-  fix: 'Fixing',
-  format: 'Formatting',
-  group: 'Grouping',
-  improve: 'Improving',
-  label: 'Labeling',
-  link: 'Linking',
-  list: 'Listing',
-  make: 'Making',
-  map: 'Mapping',
-  merge: 'Merging',
-  move: 'Moving',
-  number: 'Numbering',
-  organize: 'Organizing',
-  organise: 'Organising',
-  outline: 'Outlining',
-  plan: 'Planning',
-  polish: 'Polishing',
-  put: 'Placing',
-  rearrange: 'Rearranging',
-  redo: 'Redoing',
-  remove: 'Removing',
-  rename: 'Renaming',
-  reorder: 'Reordering',
-  reorganize: 'Reorganizing',
-  resize: 'Resizing',
-  restyle: 'Restyling',
-  rewrite: 'Rewriting',
-  shorten: 'Shortening',
-  simplify: 'Simplifying',
-  sketch: 'Sketching',
-  sort: 'Sorting',
-  split: 'Splitting',
-  structure: 'Structuring',
-  style: 'Styling',
-  summarize: 'Summarizing',
-  summarise: 'Summarising',
-  tidy: 'Tidying',
-  translate: 'Translating',
-  turn: 'Turning',
-  update: 'Updating',
-  write: 'Writing',
+  add: '添加',
+  align: '对齐',
+  arrange: '排列',
+  brainstorm: '构思',
+  build: '搭建',
+  change: '修改',
+  chart: '制作图表',
+  check: '检查',
+  clean: '清理',
+  cluster: '分类',
+  color: '上色',
+  colour: '上色',
+  connect: '连接',
+  convert: '转换',
+  create: '创建',
+  delete: '删除',
+  design: '设计',
+  diagram: '绘制图表',
+  draft: '起草',
+  draw: '绘制',
+  expand: '展开',
+  explain: '解释',
+  fill: '填写',
+  fix: '修复',
+  format: '调整格式',
+  group: '分组',
+  improve: '改进',
+  label: '标注',
+  link: '链接',
+  list: '列出',
+  make: '制作',
+  map: '绘制关系图',
+  merge: '合并',
+  move: '移动',
+  number: '编号',
+  organize: '整理',
+  organise: '整理',
+  outline: '编写提纲',
+  plan: '规划',
+  polish: '润色',
+  put: '放置',
+  rearrange: '重新排列',
+  redo: '重做',
+  remove: '移除',
+  rename: '重命名',
+  reorder: '调整顺序',
+  reorganize: '重新整理',
+  resize: '调整大小',
+  restyle: '调整样式',
+  rewrite: '重写',
+  shorten: '缩短',
+  simplify: '精简',
+  sketch: '画草图',
+  sort: '排序',
+  split: '拆分',
+  structure: '梳理结构',
+  style: '设置样式',
+  summarize: '总结',
+  summarise: '总结',
+  tidy: '整理',
+  translate: '翻译',
+  turn: '旋转',
+  update: '更新',
+  write: '书写',
 };
 
 /** Greetings and polite openers dropped before looking for the verb. */
@@ -109,18 +110,18 @@ export function elementActivity(type: ElementType): string | undefined {
     case 'text':
     case 'note':
     case 'shape':
-      return 'Writing';
+      return '书写';
     case 'stroke':
     case 'image':
-      return 'Sketching';
+      return '画草图';
     case 'arrow':
-      return 'Connecting';
+      return '连接';
     case 'container':
-      return 'Grouping';
+      return '分组';
     case 'table':
-      return 'Charting';
+      return '制作图表';
     case 'html':
-      return 'Building';
+      return '搭建';
     default:
       return undefined;
   }
@@ -128,25 +129,25 @@ export function elementActivity(type: ElementType): string | undefined {
 
 /** The line a screen reader hears for an activity: "The agent is adding on the board." */
 export function activityAnnouncement(activity: string): string {
-  return `The agent is ${activity.toLowerCase()} on the board.`;
+  return `助手正在白板上${activity}。`;
 }
 
 /** Words shown on a claim while nothing more specific is known. */
 export const WORKING_WORDS: readonly string[] = [
-  'Thinking',
-  'Pondering',
-  'Mulling',
-  'Tinkering',
-  'Puzzling',
-  'Doodling',
-  'Noodling',
-  'Brewing',
-  'Scheming',
-  'Musing',
-  'Conjuring',
-  'Percolating',
-  'Whittling',
-  'Untangling',
+  '思考',
+  '琢磨',
+  '斟酌',
+  '尝试',
+  '推敲',
+  '涂画',
+  '构思',
+  '酝酿',
+  '筹划',
+  '思索',
+  '创作',
+  '整理思路',
+  '精简内容',
+  '梳理脉络',
 ];
 
 /** Least time a working word stays before a more specific label replaces it (ms). */

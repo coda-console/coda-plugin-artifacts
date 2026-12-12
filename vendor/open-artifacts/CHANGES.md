@@ -8,6 +8,28 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-12 白板窄屏布局和简体中文界面
+
+- `whiteboard-editor/index.html` 和 `src/` 下的画布、工具、菜单、键盘操作、批注、提示及无障碍说明使用简体中文。顶端安全区由 Coda 外壳留出。窄屏工具栏保持单行，在空间不足时可横向滚动。
+- `editor-kit/src/collab/comment-layout.ts` 为新增文件。批注列表与卡片按可用宽度并排或切换，卡片避开工具栏。关闭详情时保留原列表状态。共享组件的批注、时间、提问和滚轮缩放提示使用中文。
+- `ui/src/` 中白板使用的版本面板、链接卡片、数值输入、弹窗等改为中文。
+- `live-store/src/`、`runtime/src/shell.ts` 与 `export-kit/src/pictures.ts` 里的同步状态和文件、剪贴板错误改为中文。
+- `whiteboard-core/src/` 中的元素名称、颜色、贴纸分类和提示、批注位置、计时与编辑反馈改为中文。文件中的元素类型、贴纸标识和字形不变。
+
+## 2026-12-12：侧栏复用时卸载和重新挂载白板
+
+以下路径相对 `whiteboard-editor/src/`。
+
+- `main.tsx` 提供 `window.codaBoard.mount`，返回卸载函数。`App.tsx`、`services/boot.ts`、`services/session.ts` 在卸载时同步停止服务和释放会话，取消延迟停止机制。
+- `state/reset.ts` 还原白板、选区和工具等状态。`services/storage-scope.ts` 按会话和文件隔离本地缓存。`services/load-recovery.ts`、`services/drawing-looks.ts`、`services/host-sync.ts` 清理加载保护、绘图 Worker 和保存状态。
+- `collab/comments.ts`、`collab/asks.ts`、`collab/AskPanel.tsx` 和 `services/agent.ts` 隔离批注、提问和附件。`services/version-history.ts`、`services/clipboard.ts`、`services/files.ts` 清理预览、剪贴板状态，丢弃上块白板的异步结果。
+
+## 2026-12-12：白板原型 SVG
+
+- `whiteboard-core/src/` 删除 `drawn-svg/vetting.ts` 及 `index.ts` 的导出，`check.ts`、`drawn-svg/layers.ts` 去掉手绘白名单检查。
+- `whiteboard-editor/src/export/drawn-svg.ts` 和 `services/drawing-looks.ts` 保留渐变定义、标题和说明，照常重绘其余几何图形。带文字、裁剪等内容的 SVG 跳过重绘，使用 `currentColor` 且根元素未指定 `color` 时补上画笔颜色。解码失败或 XML 不是有效 SVG 时显示占位图。
+- `whiteboard-core/src/schema.ts`、`image-source.ts`、`codec.ts` 将内嵌图片和编辑器同步上限对齐到单元素 JSON 262,144 字节。
+
 ## 2026-12-12：裁剪编辑器
 
 去掉在 Coda 里用不上的功能，从源头删：删掉功能的模块、它的导入和登记、只为它存在的类型、状态、菜单项和样式，产物里不再有它的代码。不用 CSS 隐藏、开关或空实现。白板的核心编辑、批注、版本面板、Ask、图片（含裁剪）、箭头不动。

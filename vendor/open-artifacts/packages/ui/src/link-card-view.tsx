@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The link cards.
  *
@@ -34,13 +35,13 @@ import {
 import { Tooltip } from './tooltip.tsx';
 
 /** Said once the address is on the clipboard. */
-export const LINK_COPIED_MESSAGE = 'Link copied';
+export const LINK_COPIED_MESSAGE = '已复制链接';
 /** Said when copying the address failed. */
-export const LINK_COPY_FAILED_MESSAGE = 'The link couldn’t be copied. Try again.';
+export const LINK_COPY_FAILED_MESSAGE = '复制链接失败，请重试。';
 /** Under an address the card can't open. */
-export const LINK_BLOCKED_MESSAGE = 'This link can’t be opened from here.';
+export const LINK_BLOCKED_MESSAGE = '无法在这里打开链接。';
 /** What the address link does, for screen readers. */
-export const LINK_OPENS_NEW_TAB = 'Opens in a new tab';
+export const LINK_OPENS_NEW_TAB = '在新标签页打开';
 /** The size a card is taken to have before it is measured. */
 export const LINK_CARD_ESTIMATE = { w: 500, h: 44 } as const;
 /** The card starts this far left of the link (screen pixels), so its address lines up with the link's text. */
@@ -78,7 +79,7 @@ export interface LinkCardProps {
 
 const keepTextFocus = (event: MouseEvent): void => event.preventDefault();
 
-export function LinkCard({ link, target, href, normalize, invalidMessage = 'Not a link address', onCopy, onEdit, onRemove, onReturn, above = false, avoid, editOnOpen = false, className }: LinkCardProps) {
+export function LinkCard({ link, target, href, normalize, invalidMessage = '无效的链接地址', onCopy, onEdit, onRemove, onReturn, above = false, avoid, editOnOpen = false, className }: LinkCardProps) {
   const card = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(editOnOpen);
   const [draft, setDraft] = useState(editOnOpen ? target : '');
@@ -128,7 +129,7 @@ export function LinkCard({ link, target, href, normalize, invalidMessage = 'Not 
     <div
       ref={card}
       role="dialog"
-      aria-label="Link"
+      aria-label="链接"
       data-link-card=""
       className={cn('fixed z-50 flex max-w-[min(420px,calc(100vw-12px))] items-center gap-1 rounded-control border border-line bg-surface p-1 text-[12px] shadow-lg', className)}
       style={place ? { top: place.top, left: place.left } : { top: -9999, left: -9999 }}
@@ -145,7 +146,7 @@ export function LinkCard({ link, target, href, normalize, invalidMessage = 'Not 
         <>
           <input
             autoFocus
-            aria-label="Link address"
+            aria-label="链接地址"
             aria-invalid={invalid || undefined}
             value={draft}
             spellCheck={false}
@@ -169,11 +170,11 @@ export function LinkCard({ link, target, href, normalize, invalidMessage = 'Not 
             <span className="text-fg-subtle">{shown.rest}</span>
           </span>
           {openable ? (
-            <IconButton size="sm" label="Open link" icon={<ExternalLink className="size-3.5" />} onMouseDown={keepTextFocus} onClick={() => window.open(href, '_blank', 'noopener,noreferrer')} />
+            <IconButton size="sm" label="打开链接" icon={<ExternalLink className="size-3.5" />} onMouseDown={keepTextFocus} onClick={() => window.open(href, '_blank', 'noopener,noreferrer')} />
           ) : null}
-          <IconButton size="sm" label="Copy link" icon={<Copy className="size-3.5" />} onMouseDown={keepTextFocus} onClick={() => onCopy(target)} />
-          <IconButton size="sm" label="Edit link" icon={<Pencil className="size-3.5" />} onClick={startEdit} />
-          <IconButton size="sm" label="Remove link" icon={<Unlink className="size-3.5" />} onMouseDown={keepTextFocus} onClick={onRemove} />
+          <IconButton size="sm" label="复制链接" icon={<Copy className="size-3.5" />} onMouseDown={keepTextFocus} onClick={() => onCopy(target)} />
+          <IconButton size="sm" label="编辑链接" icon={<Pencil className="size-3.5" />} onClick={startEdit} />
+          <IconButton size="sm" label="移除链接" icon={<Unlink className="size-3.5" />} onMouseDown={keepTextFocus} onClick={onRemove} />
         </>
       )}
     </div>
@@ -314,7 +315,7 @@ export const LinkDetailsCard = forwardRef<HTMLDivElement, LinkDetailsCardProps>(
         else if (ref) ref.current = node;
       }}
       role="group"
-      aria-label="Link details"
+      aria-label="链接详情"
       data-link-details=""
       data-side={place.side}
       className={cn('fixed z-50 flex max-w-[min(500px,calc(100vw-16px))] flex-col rounded-control border border-line bg-surface p-1 shadow-lg', className)}
@@ -325,7 +326,7 @@ export const LinkDetailsCard = forwardRef<HTMLDivElement, LinkDetailsCardProps>(
       <div className="flex min-w-0 items-center gap-1">
         {cut ? <Tooltip label={fullText}>{row}</Tooltip> : row}
         <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-line" />
-        <IconButton size="sm" label="Copy link" icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copy()} />
+        <IconButton size="sm" label="复制链接" icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copy()} />
       </div>
       {!openable ? <p className="px-1.5 pb-0.5 text-[12px] text-fg-subtle">{LINK_BLOCKED_MESSAGE}</p> : null}
     </div>

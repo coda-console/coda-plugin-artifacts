@@ -4,6 +4,9 @@
 // - 粘贴的文字是不是图片路径（Finder 复制图片时剪贴板里只有路径）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from '../vendor/open-artifacts/packages/editor-kit/src/collab/comment-layout.ts';
+import { commentAgo, commentTime } from '../vendor/open-artifacts/packages/editor-kit/src/collab/cds/time.ts';
+import { ICON_STICKERS, STICKER_CATEGORIES, STICKER_EMOJI, stickerGlyphForArt, stickerLabel } from '../vendor/open-artifacts/packages/whiteboard-core/src/stickers.ts';
 import { copyWithCommand, writeClipboardText } from '../vendor/open-artifacts/packages/editor-kit/src/clipboard.ts';
 import { createLiveStore } from '../vendor/open-artifacts/packages/live-store/src/engine.ts';
 import { pastedPicturePaths } from '../vendor/open-artifacts/packages/whiteboard-editor/src/lib/pasted-paths.ts';
@@ -175,7 +178,7 @@ test('复制的退路：没有 navigator.clipboard 时 writeClipboardText 改用
   await writeClipboardText('https://example.com/a');
   assert.deepEqual(globalThis.document.copied, { 'text/plain': 'https://example.com/a' });
   globalThis.document = fakeDocument({ works: false });
-  await assert.rejects(writeClipboardText('x'), /cannot copy/);
+  await assert.rejects(writeClipboardText('x'), /无法写入剪贴板/);
 });
 
 test('复制走桥：有 window.coda.copy 时 writeClipboardText 交给它，不碰复制命令；桥失败时退到复制命令', async (t) => {
@@ -202,4 +205,32 @@ test('粘贴的文字是图片路径：绝对路径、file:// 地址、相对路
   assert.equal(pastedPicturePaths('a.png 和别的文字'), undefined);
   assert.equal(pastedPicturePaths('a.png\n普通的一行'), undefined);
   assert.equal(pastedPicturePaths(''), undefined);
+});
+
+test('批注列表和详情空间不足时只留卡片，关掉详情恢复原列表，宽屏可并排', () => {
+  const list = PANEL_WIDTH + 2 * PANEL_GAP;
+  const both = list + CARD_WIDTH + PANEL_GAP;
+  for (const width of [320, 390, both - 1, both, 1024]) {
+    assert.equal(commentListRoom(width, false, true), 0);
+    assert.equal(commentListRoom(width, true, true), width < both ? 0 : list);
+    assert.equal(commentListRoom(width, true, false), list);
+  }
+});
+
+test('批注时间显示中文，贴纸分类和提示都有中文名，按原标识仍取到同一字形', () => {
+  const now = new Date(2026, 11, 12, 13);
+  const ago = (minutes) => new Date(now.getTime() - 60_000 * minutes).toISOString();
+  assert.equal(commentAgo(ago(0), now), '刚刚');
+  assert.equal(commentAgo(ago(5), now), '5 分钟前');
+  assert.equal(commentAgo(ago(120), now), '2 小时前');
+  assert.equal(commentAgo(ago(1440), now), '1 天前');
+  assert.match(commentTime(ago(1440), now), /^昨日 /);
+  for (const group of STICKER_CATEGORIES) assert.match(group.label, /\p{Script=Han}/u);
+  for (const [art, glyph] of [...Object.entries(STICKER_EMOJI), ...ICON_STICKERS.map(({ key, glyph }) => [key, glyph])]) {
+    assert.match(stickerLabel({ art, glyph }), /\p{Script=Han}/u, art);
+    assert.equal(stickerGlyphForArt(art), glyph, art);
+  }
+  assert.equal(stickerGlyphForArt('thumbs-up'), '👍');
+  assert.equal(stickerLabel({ art: 'icon-thumbs-up', glyph: '👍' }), '点赞');
+  assert.equal(stickerLabel({ glyph: '🪴' }), '🪴');
 });

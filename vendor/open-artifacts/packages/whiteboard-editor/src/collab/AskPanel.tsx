@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：isTypingTarget 改从 services/keyboard.ts 取（cursor-chat.ts 随多人协作裁掉，两处原本一样）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：isTypingTarget 改从 services/keyboard.ts 取（cursor-chat.ts 随多人协作裁掉，两处原本一样）；旧会话发送失败不恢复到新会话的草稿。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Ask panel: a box above the tool bar where a person writes a request
  * for the agent about the board, the selection or a dragged area. Enter
@@ -53,11 +53,11 @@ export function scopeTarget(scope: AskScope): AskTarget {
 function scopeLabel(scope: AskScope): string {
   switch (scope.kind) {
     case 'selection':
-      return scope.ids.length === 1 ? 'About 1 selected item' : `About ${scope.ids.length} selected items`;
+      return scope.ids.length === 1 ? '针对选中的 1 个元素' : `针对选中的 ${scope.ids.length} 个元素`;
     case 'area':
-      return 'About the area you dragged';
+      return '针对框选区域';
     default:
-      return 'About the board';
+      return '针对整块白板';
   }
 }
 
@@ -105,8 +105,10 @@ export function offerFilesToAsk(files: readonly File[]): void {
  * opens again on the same scope with them as the draft, unless the person has started another one.
  */
 async function sendWithFiles(text: string, scope: AskScope, via: 'panel' | 'area'): Promise<void> {
+  const session = maybeSession();
   const files = takeAttachedFiles();
   const result = await askAgent({ text, target: scopeTarget(scope), via, ...(files.length > 0 ? { files: attachedFilesContext(files) } : {}) });
+  if (session !== maybeSession()) return;
   if (result !== undefined && result.status !== 'failed') return;
   for (const message of giveBackAttachedFiles(files)) toast.add({ title: message });
   const ask = useAsk.getState();
@@ -128,7 +130,7 @@ function AttachedFileChips() {
   const files = useAttachedFiles((state) => state.files);
   if (files.length === 0) return null;
   return (
-    <ul className="flex flex-wrap gap-1" aria-label="Attached files">
+    <ul className="flex flex-wrap gap-1" aria-label="附件">
       {files.map((file) => (
         <li key={file.n} className="inline-flex h-6 max-w-[220px] items-center gap-1 rounded-[6px] bg-chrome-hover pl-2 pr-0.5 text-[12px] text-chrome-fg">
           <FileText aria-hidden="true" className="size-3.5 shrink-0 text-chrome-muted" />
@@ -137,11 +139,11 @@ function AttachedFileChips() {
           </span>
           <button
             type="button"
-            aria-label={`Remove ${file.name}`}
+            aria-label={`移除 ${file.name}`}
             className="inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-chrome-muted hover:bg-chrome-line hover:text-chrome-fg"
             onClick={() => {
               dropAttachedFile(file.n);
-              announce(`Removed ${file.name}.`);
+              announce(`已移除 ${file.name}。`);
             }}
           >
             <X aria-hidden="true" className="size-3" />
@@ -240,7 +242,7 @@ export function AskPanel() {
   };
 
   return (
-    <Card className="wb-ask-panel" data-wb-region="ask" role="dialog" aria-label={`Ask ${name}`} data-drop-over={dropOver ? '' : undefined} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <Card className="wb-ask-panel" data-wb-region="ask" role="dialog" aria-label={`向${name}提问`} data-drop-over={dropOver ? '' : undefined} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <div className="flex w-full flex-col gap-1.5 p-1.5">
         <div className="flex items-center gap-2">
           <span className="inline-flex h-6 items-center gap-1 rounded-[6px] bg-chrome-hover px-2 text-[12px] text-chrome-muted">
@@ -249,12 +251,12 @@ export function AskPanel() {
           </span>
           {scope.kind !== 'board' ? (
             <button type="button" className="text-[12px] text-chrome-muted underline-offset-2 hover:underline" onClick={() => useAsk.getState().show({ kind: 'board' })}>
-              Ask about the board instead
+              改为询问整块白板
             </button>
           ) : null}
           <span className="flex-1" />
-          <Tip label="Close" shortcut="Esc" side="top">
-            <ChromeButton square aria-label="Close" onClick={() => useAsk.getState().hide()}>
+          <Tip label="关闭" shortcut="Esc" side="top">
+            <ChromeButton square aria-label="关闭" onClick={() => useAsk.getState().hide()}>
               <X aria-hidden="true" />
             </ChromeButton>
           </Tip>
@@ -266,19 +268,19 @@ export function AskPanel() {
             rows={2}
             value={draft}
             disabled={!available}
-            placeholder={available ? `Ask ${name} to add, change or explain something` : 'No agent is connected to this board.'}
-            aria-label={`Request for ${name}`}
+            placeholder={available ? `请${name}添加、修改或解释内容` : '白板尚未连接助手。'}
+            aria-label={`给${name}的请求`}
             className="min-h-12 max-h-48 flex-1 resize-none rounded-[8px] bg-chrome-field px-2.5 py-2 text-[14px] leading-5 text-chrome-fg outline-none ring-1 ring-chrome-ring placeholder:text-chrome-muted focus:ring-chrome-accent"
             onChange={(event) => useAsk.getState().setDraft(event.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             {...keepFocus}
           />
-          <Tip label="Send" shortcut="Enter" side="top">
+          <Tip label="发送" shortcut="Enter" side="top">
             <ChromeButton
               square
               size="lg"
-              aria-label="Send"
+              aria-label="发送"
               disabled={!available || draft.trim() === ''}
               onClick={send}
               className={cn('bg-chrome-accent text-white hover:bg-chrome-accent/90', (!available || draft.trim() === '') && 'opacity-40')}

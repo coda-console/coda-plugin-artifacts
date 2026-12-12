@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The format controls of the typing bar: what the selection bar shows in
  * place of its usual commands while text is edited in place. Bold and
@@ -59,8 +60,8 @@ import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ToolButton, 
 
 /** Said when the link field opens. */
 export const LINK_FIELD_MESSAGES = {
-  edit: 'Edit the link, then press Return',
-  field: 'Type a web address, then press Return',
+  edit: '编辑链接后按回车键',
+  field: '输入网址后按回车键',
 } as const;
 
 /** The format buttons, for the selection bar to place. */
@@ -111,7 +112,7 @@ function selectionEditable(): HTMLElement | null {
 }
 
 /** The names of the mark buttons. */
-const MARK_LABELS: Readonly<Record<TextMark, string>> = { bold: 'Bold', italic: 'Italic' };
+const MARK_LABELS: Readonly<Record<TextMark, string>> = { bold: '粗体', italic: '斜体' };
 
 /** Frames to wait for a started edit's text field before giving up. */
 const EDIT_START_FRAMES = 30;
@@ -182,9 +183,9 @@ function wholeControls(item: RichTextItem, side: ChromeSide): FormatControls {
       markButton('italic'),
       <ToolButton
         key="link"
-        label="Link"
+        label="链接"
         data-fold-keep=""
-        tip={links[0] !== undefined ? `Edit the link to ${visibleLinkHref(links[0])}` : words ? 'Link the whole text' : 'Add a link'}
+        tip={links[0] !== undefined ? `编辑指向 ${visibleLinkHref(links[0])} 的链接` : words ? '为全文添加链接' : '添加链接'}
         tipSide={side}
         icon={<Link2 aria-hidden="true" />}
         pressed={links.length > 0}
@@ -195,7 +196,7 @@ function wholeControls(item: RichTextItem, side: ChromeSide): FormatControls {
     bullets: profile.lists ? (
       <ToolButton
         key="bullets"
-        label="Bulleted list"
+        label="项目符号列表"
         tipSide={side}
         icon={<List aria-hidden="true" />}
         pressed={bulleted}
@@ -361,8 +362,8 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
               finishLinking();
             }
           }}
-          placeholder={sections.length > 0 ? 'Paste a link or pick a section' : 'Paste a link'}
-          aria-label="Link address"
+          placeholder={sections.length > 0 ? '粘贴链接或选择分区' : '粘贴链接'}
+          aria-label="链接地址"
           aria-invalid={linking.bad !== '' ? true : undefined}
           className="h-8 w-60 max-w-[calc(100vw-200px)] rounded-[8px] bg-chrome-field px-2 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent"
         />
@@ -370,18 +371,18 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
           <ChromeMenu
             side="bottom"
             align="end"
-            tip={{ label: 'Link to a section' }}
+            tip={{ label: '链接到分区' }}
             onOpenChange={(open) => {
               pickingSection.current = open;
               if (!open) requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
             }}
             trigger={
-              <ChromeButton size="lg" square aria-label="Link to a section">
+              <ChromeButton size="lg" square aria-label="链接到分区">
                 <LocateFixed aria-hidden="true" />
               </ChromeButton>
             }
           >
-            <ChromeMenuLabel>Link to a section</ChromeMenuLabel>
+            <ChromeMenuLabel>链接到分区</ChromeMenuLabel>
             {sections.map((section) => (
               <ChromeMenuItem
                 key={section.id}
@@ -402,7 +403,7 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
         ) : null}
         {linking.chips.length > 0 ? (
           <ChromeButton size="lg" onClick={() => finishLinking(null)}>
-            Remove
+            移除
           </ChromeButton>
         ) : null}
       </form>
@@ -418,12 +419,12 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
   const links = editable ? (captureLinkTarget(document)?.chips ?? []) : [];
   const selection = document.getSelection();
   const linkTip = links[0]
-    ? `Edit the link to ${visibleLinkHref(links[0].dataset.href ?? '')}`
+    ? `编辑指向 ${visibleLinkHref(links[0].dataset.href ?? '')} 的链接`
     : (editable?.textContent ?? '').trim() === ''
-      ? 'Add a link'
+      ? '添加链接'
       : selection?.isCollapsed === false
-        ? 'Link the selected text'
-        : 'Link the whole text';
+        ? '为所选文字添加链接'
+        : '为全文添加链接';
   const markButton = (mark: 'bold' | 'italic') => (
     <ToolButton
       key={mark}
@@ -448,7 +449,7 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
       markButton('italic'),
       <ToolButton
         key="link"
-        label="Link"
+        label="链接"
         data-fold-keep=""
         tip={linkTip}
         tipSide={side}
@@ -462,7 +463,7 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
     bullets: bulletsShown ? (
       <ToolButton
         key="bullets"
-        label="Bulleted list"
+        label="项目符号列表"
         tipSide={side}
         shortcut={chordLabel('8', true)}
         icon={<List aria-hidden="true" />}

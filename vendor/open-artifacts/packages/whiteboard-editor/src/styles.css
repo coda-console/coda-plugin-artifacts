@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理。见 vendor/open-artifacts/CHANGES.md。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 /* Area sheets: element views, selection and tools, collaboration. */
@@ -367,7 +367,7 @@ body {
   position: absolute;
   z-index: 30;
   right: 12px;
-  top: calc(12px + env(safe-area-inset-top, 0px));
+  top: 12px;
   padding: 4px;
   gap: 2px;
 }
@@ -461,7 +461,7 @@ body {
   position: absolute;
   z-index: 32;
   right: 12px;
-  top: calc(60px + env(safe-area-inset-top, 0px));
+  top: 60px;
   bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   width: min(340px, calc(100% - 24px));
   display: flex;
@@ -487,7 +487,7 @@ body {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin: calc(12px + env(safe-area-inset-top, 0px)) min(364px, 40%) 0 12px;
+  margin: 12px min(364px, 40%) 0 12px;
   padding: 6px 8px;
   border-radius: 10px;
   background: var(--wbc-card);
@@ -579,4 +579,29 @@ body {
   background: var(--wb-paper);
   color: var(--wbc-muted);
   font-size: 12px;
+}
+
+/* Coda Artifacts：顶端安全区由外壳留出。窄屏底栏单行，极窄时仍可左右滑动。 */
+@media (max-width: 600px) {
+  .wb-foot { max-width: calc(100% - 12px - var(--wb-side-l) - var(--wb-side-r)); }
+  .wb-foot .wb-fbar {
+    box-sizing: border-box;
+    gap: 1px;
+    padding: 3px;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .wb-foot .wb-fbar > button {
+    flex: none;
+    min-width: 0;
+    width: clamp(28px, 8.8vw, 40px);
+    height: 40px;
+    padding-inline: 0;
+  }
+  .wb-foot .wb-fbar > button.wb-ask-button { width: auto; padding-inline: 6px; }
+  .wb-foot .wb-fbar .wb-ask-name { display: none; }
 }

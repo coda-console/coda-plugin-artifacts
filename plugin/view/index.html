@@ -62,13 +62,18 @@
     <section id="ca-entry" hidden>
       <p class="ca-entry-reason" hidden></p>
       <p class="ca-entry-hint"></p>
-      <ul class="ca-entry-list"></ul>
+      <button type="button" class="ca-entry-retry" hidden>重新读取目录</button>
+      <div class="ca-entry-open ca-entry-create" hidden>
+        <input class="ca-entry-title" type="text" aria-label="新白板名称" placeholder="新白板名称" autocomplete="off" />
+        <button type="button" class="ca-entry-new">新建白板</button>
+      </div>
       <button type="button" class="ca-entry-sample" hidden>新建示例白板</button>
       <div class="ca-entry-open">
         <input class="ca-entry-path" type="text" placeholder="按路径打开：相对工作目录，或绝对路径" aria-label="白板路径" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
         <button type="button" class="ca-entry-go">打开</button>
       </div>
-      <p class="ca-entry-error"></p>
+      <p class="ca-entry-error" role="alert"></p>
+      <ul class="ca-entry-list"></ul>
     </section>
     <div id="root"></div>
   </body>

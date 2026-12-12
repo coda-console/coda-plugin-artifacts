@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。把同步状态（含搁置的改动）交给宿主页面。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。把同步状态（含搁置的改动）交给宿主页面；卸载时清空保存状态。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's sync state for the page hosting the editor (Coda Artifacts'
  * shell bar): the status, how many documents wait, and which changes are
@@ -23,6 +23,11 @@ export interface HostSyncState {
 }
 
 let last = '';
+
+export function resetHostSync(): void {
+  last = '';
+  delete (window as { __openArtifactsSync?: HostSyncState }).__openArtifactsSync;
+}
 
 /** Tells the host the sync state, when it changed since the last time. */
 export function reportHostSync(snapshot: Pick<LiveSnapshot<unknown>, 'status' | 'pending' | 'parked'>): void {

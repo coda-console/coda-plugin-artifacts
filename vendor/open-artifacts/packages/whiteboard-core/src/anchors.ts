@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Links between the elements of a board: a link card, a linked picture or a
  * link in text that points at `#element=<id>` (see `links.ts`). Which element
@@ -14,25 +15,25 @@ import { MARKDOWN_LINK_PATTERN, TEXT_LINK_PATTERN } from './text/inline-markdown
 
 /** What a card to an element of the same board calls the element's kind. */
 export const ANCHOR_KIND_LABELS: Readonly<Record<ElementType, string>> = {
-  note: 'Sticky note',
-  shape: 'Shape',
-  text: 'Text',
-  container: 'Section',
-  arrow: 'Arrow',
-  sticker: 'Sticker',
-  image: 'Image',
-  stroke: 'Sketch',
-  timer: 'Timer',
-  html: 'Web embed',
-  link: 'Link card',
-  table: 'Table',
+  note: '便签',
+  shape: '形状',
+  text: '文字',
+  container: '分区',
+  arrow: '箭头',
+  sticker: '贴纸',
+  image: '图片',
+  stroke: '草图',
+  timer: '计时器',
+  html: '嵌入网页',
+  link: '链接卡片',
+  table: '表格',
 };
 
 /** The line under the title of a card to an element of the same board. */
-export const ON_THIS_BOARD = 'On this board';
+export const ON_THIS_BOARD = '在这块白板上';
 
 /** The line under the title of a card whose element is gone. */
-export const NOT_ON_THIS_BOARD = 'Not on this board';
+export const NOT_ON_THIS_BOARD = '不在这块白板上';
 
 /* -------------------------------------------------------------------------- */
 /* Reading links                                                              */
@@ -110,7 +111,7 @@ export function anchorTitle(target: BoardElement): string {
     case 'table':
       return firstRowText(target) || ANCHOR_KIND_LABELS.table;
     default:
-      return firstShownLine(elementPlainText(target)) || (target.type === 'container' ? 'Untitled section' : ANCHOR_KIND_LABELS[target.type]);
+      return firstShownLine(elementPlainText(target)) || (target.type === 'container' ? '未命名分区' : ANCHOR_KIND_LABELS[target.type]);
   }
 }
 
@@ -120,7 +121,7 @@ export function anchorSubtitle(target: BoardElement | undefined): string {
 }
 
 /** The title of a card to an element that is gone and had no title stored. */
-export const MISSING_ANCHOR_TITLE = 'Missing item';
+export const MISSING_ANCHOR_TITLE = '元素已不存在';
 
 /** What a link card shows. */
 export interface LinkCardFace {

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Groups: elements list their group ids innermost first (`groups`), so
  * groups nest. Clicking an element selects its outermost group; clicking
@@ -103,10 +104,10 @@ export function sameGroupList(a: readonly string[] | undefined, b: readonly stri
 
 /** Messages shown when grouping or ungrouping is refused. */
 export const GROUPING_REFUSALS = {
-  few: 'Select two or more items to group.',
-  already: 'These are already one group.',
-  deep: 'Groups can be nested at most ' + String(MAX_ELEMENT_GROUPS) + ' deep. Ungroup one first.',
-  nothing: 'Nothing to ungroup. Select a group.',
+  few: '请选择至少两个元素进行组合。',
+  already: '这些元素已在同一组合中。',
+  deep: '组合最多能嵌套 ' + String(MAX_ELEMENT_GROUPS) + ' 层，请先取消一层组合。',
+  nothing: '请先选中要取消的组合。',
 } as const;
 
 /** The groups a selection is inside: groups some, but not all, of whose members are selected. */

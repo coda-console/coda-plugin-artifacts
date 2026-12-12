@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's context menu. {@link BoardContextMenu} wraps the surface and
  * opens the menu on a right-click or a touch long-press; the keyboard
@@ -83,7 +84,7 @@ import { severalLinksMessage } from '../lib/link-card.ts';
 /* ------------------------------------------------------------------------ */
 
 /** Why table row and column commands are off when the table is gone. */
-const TABLE_GONE_MESSAGE = 'That table is no longer on the board';
+const TABLE_GONE_MESSAGE = '该表格已移除';
 
 /** The table cell under a DOM node (table views mark cells with `data-wb-row` and `data-wb-col`). */
 function cellAt(node: Element | null): { row: string; col: string } | undefined {
@@ -234,7 +235,7 @@ type BoardCommand = 'paste' | 'select-all' | 'fit' | 'add-note' | 'ask';
 /** Why the agent cannot be asked now (absent when it can). */
 function askRefusal(editable: boolean, agentAvailable: boolean): string | undefined {
   if (!editable) return READ_ONLY_MESSAGE;
-  return agentAvailable ? undefined : 'No agent is connected to this board.';
+  return agentAvailable ? undefined : '白板尚未连接助手。';
 }
 
 /** Why each item command cannot run on the selection (absent when it can). */
@@ -267,8 +268,8 @@ function itemRefusals(
   if (allLocked) {
     for (const command of ['rename', 'cut', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] ??= LOCKED_MESSAGE;
   } else {
-    if (arrangedContent(content, ids, 'front') === content) refusals.front = 'Already at the front';
-    if (arrangedContent(content, ids, 'back') === content) refusals.back = 'Already at the back';
+    if (arrangedContent(content, ids, 'front') === content) refusals.front = '已在最上层';
+    if (arrangedContent(content, ids, 'back') === content) refusals.back = '已在最下层';
     const group = groupingRefusal(planGroupSelection(elements, ids));
     if (group) refusals.group = group;
     const ungroup = groupingRefusal(planUngroupSelection(elements, ids));
@@ -398,7 +399,7 @@ function runBoardCommand(command: BoardCommand, board: Point | null): void {
       fitBoard();
       return;
     case 'add-note':
-      placeElement(createNoteAt(board ?? viewCenter()), { label: 'Add note' });
+      placeElement(createNoteAt(board ?? viewCenter()), { label: '添加便签' });
       return;
     case 'ask':
       useAsk.getState().show();
@@ -478,7 +479,7 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
       {...(danger ? { danger } : {})}
     />
   );
-  const lockItem = item('lock', locked ? 'Unlock' : 'Lock', keyLabel('L', { mod: true, shift: true }));
+  const lockItem = item('lock', locked ? '解锁' : '锁定', keyLabel('L', { mod: true, shift: true }));
   const table = cell ? content.elements.find((element) => element.id === cell.table) : undefined;
   const heatItems: ReactNode[] = [];
   if (cell && table?.type === 'table') {
@@ -502,25 +503,25 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     first.push(
       <CommandItem
         key="open-link"
-        label={links.length === 1 ? action.label : 'Open link'}
+        label={links.length === 1 ? action.label : '打开链接'}
         refusal={links.length > 1 ? severalLinksMessage(coarse) : undefined}
         onSelect={run('open-link')}
         {...(links.length === 1 ? { description: action.description } : {})}
       />,
     );
   }
-  if (section) first.push(item('rename', section.text.trim() === '' ? 'Add a title' : 'Rename'));
-  if (selected.length === 1) first.push(item('copy-element-link', 'Copy link to item'));
+  if (section) first.push(item('rename', section.text.trim() === '' ? '添加标题' : '重命名'));
+  if (selected.length === 1) first.push(item('copy-element-link', '复制元素链接'));
   const groups: ReactNode[][] = cell
     ? [
         first,
         [
-          item('row-above', 'Insert row above'),
-          item('row-below', 'Insert row below'),
-          item('row-delete', 'Delete row'),
-          item('col-left', 'Insert column left'),
-          item('col-right', 'Insert column right'),
-          item('col-delete', 'Delete column'),
+          item('row-above', '在上方插入行'),
+          item('row-below', '在下方插入行'),
+          item('row-delete', '删除行'),
+          item('col-left', '在左侧插入列'),
+          item('col-right', '在右侧插入列'),
+          item('col-delete', '删除列'),
         ],
         heatItems,
         [lockItem],
@@ -540,21 +541,21 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   }
   groups.push(
     [
-      item('cut', 'Cut', keyLabel('X', { mod: true })),
-      item('copy', 'Copy', keyLabel('C', { mod: true })),
-      item('paste', 'Paste', keyLabel('V', { mod: true })),
-      item('duplicate', 'Duplicate', keyLabel('D', { mod: true })),
+      item('cut', '剪切', keyLabel('X', { mod: true })),
+      item('copy', '复制', keyLabel('C', { mod: true })),
+      item('paste', '粘贴', keyLabel('V', { mod: true })),
+      item('duplicate', '创建副本', keyLabel('D', { mod: true })),
     ],
     [
-      item('front', 'Bring to front', keysOn ? ']' : isApplePlatform() ? keyLabel(']', { mod: true, alt: true }) : keyLabel(']', { mod: true, shift: true })),
-      item('back', 'Send to back', keysOn ? '[' : isApplePlatform() ? keyLabel('[', { mod: true, alt: true }) : keyLabel('[', { mod: true, shift: true })),
-      item('group', 'Group', keyLabel('G', { mod: true })),
-      item('ungroup', 'Ungroup', keyLabel('G', { mod: true, shift: true })),
-      item('tidy', 'Tidy up'),
+      item('front', '置于顶层', keysOn ? ']' : isApplePlatform() ? keyLabel(']', { mod: true, alt: true }) : keyLabel(']', { mod: true, shift: true })),
+      item('back', '置于底层', keysOn ? '[' : isApplePlatform() ? keyLabel('[', { mod: true, alt: true }) : keyLabel('[', { mod: true, shift: true })),
+      item('group', '组合', keyLabel('G', { mod: true })),
+      item('ungroup', '取消组合', keyLabel('G', { mod: true, shift: true })),
+      item('tidy', '整理排列'),
     ],
-    [picked !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : 'Delete') : item('delete', 'Delete', isApplePlatform() ? '⌫' : 'Delete', true)],
+    [picked !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : '删除') : item('delete', '删除', isApplePlatform() ? '⌫' : '删除', true)],
   );
-  if (refusals.ask === undefined) groups.push([item('ask', 'Ask the agent', modKey() + 'K')]);
+  if (refusals.ask === undefined) groups.push([item('ask', '询问助手', modKey() + 'K')]);
   return <MenuGroups groups={groups} />;
 }
 
@@ -582,9 +583,9 @@ function BoardMenuItems({ board }: { board: Point | null }) {
   return (
     <MenuGroups
       groups={[
-        [item('paste', 'Paste', keyLabel('V', { mod: true })), item('select-all', 'Select all', keyLabel('A', { mod: true }))],
-        [item('fit', 'Fit the board', keyLabel('0', { mod: true })), item('add-note', 'Add a note here')],
-        [item('ask', 'Ask the agent', modKey() + 'K')],
+        [item('paste', '粘贴', keyLabel('V', { mod: true })), item('select-all', '全选', keyLabel('A', { mod: true }))],
+        [item('fit', '适合窗口', keyLabel('0', { mod: true })), item('add-note', '在此添加便签')],
+        [item('ask', '询问助手', modKey() + 'K')],
       ]}
     />
   );
@@ -638,7 +639,7 @@ function BoardMenuPopup() {
     return () => cancelAnimationFrame(frame);
   }, [open, keyboard]);
   const anchor = useMemo(() => ({ getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: 0 }) }), [at]);
-  const name = kind === 'board' ? 'Board actions' : picked ? LAYER_MESSAGES.menu : count > 1 ? 'Actions for ' + String(count) + ' items' : 'Item actions';
+  const name = kind === 'board' ? '白板操作' : picked ? LAYER_MESSAGES.menu : count > 1 ? '操作 · ' + String(count) + ' items' : '元素操作';
   return (
     <BaseMenu.Root
       open={open}

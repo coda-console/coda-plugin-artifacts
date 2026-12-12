@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
@@ -378,7 +379,7 @@ export function startMove(hit: ElementId, start: Point, options: { additive: boo
   let copyIds: Set<ElementId> | undefined;
   let copies = 0;
   if (options.duplicate) {
-    const made = duplicateIds(ids, 0, 'Duplicate', key);
+    const made = duplicateIds(ids, 0, '创建副本', key);
     if (made === undefined) return undefined;
     copyIds = new Set(made);
     elements = boardElements();
@@ -402,7 +403,7 @@ export function startMove(hit: ElementId, start: Point, options: { additive: boo
   return {
     hit,
     key,
-    label: options.duplicate ? 'Duplicate' : 'Move',
+    label: options.duplicate ? '创建副本' : '移动',
     start,
     ids: moving.ids,
     riders: moving.riders,
@@ -524,7 +525,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
     lastTap = null;
     cancelPendingLinkOpen();
     if (hit) openElement(hit, sample.node, { point: sample.board, pointerType: event.pointerType });
-    else if (editable && event.timeStamp - touchClearedAt > NO_TEXT_AFTER_TOUCH_CLEAR_MS) placeElement(createTextAt(sample.board), { label: 'Add text', keepTool: true });
+    else if (editable && event.timeStamp - touchClearedAt > NO_TEXT_AFTER_TOUCH_CLEAR_MS) placeElement(createTextAt(sample.board), { label: '添加文字', keepTool: true });
     return SWALLOW;
   }
   if (event.pointerType === 'mouse') setGathering(false);

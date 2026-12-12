@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The gestures the selection overlay's handles start: resizing (per-type
  * aspect rules, turned boxes, snapping edges to neighbours), turning,
@@ -177,14 +178,14 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
         box = resizeRectFromEdges(start, edge, dx, dy, min, max);
         useInteraction.getState().setGuides(guideLines(guidesTouchingEdges(box, edge, candidates), still, box, context.view, context.zoom));
       }
-      editContent((content) => ({ ...content, elements: applyResizeDrag(content.elements, drag, box, RESIZE_FITTING) }), { label: 'Resize', coalesce: key });
+      editContent((content) => ({ ...content, elements: applyResizeDrag(content.elements, drag, box, RESIZE_FITTING) }), { label: '调整大小', coalesce: key });
     },
     up() {
       useInteraction.getState().reset();
     },
     cancel() {
       useInteraction.getState().reset();
-      editContent((content) => ({ ...content, elements: applyResizeDrag(content.elements, drag, start, RESIZE_FITTING) }), { label: 'Resize', coalesce: key });
+      editContent((content) => ({ ...content, elements: applyResizeDrag(content.elements, drag, start, RESIZE_FITTING) }), { label: '调整大小', coalesce: key });
     },
   };
 }
@@ -228,7 +229,7 @@ export function turnGesture(sample: PointerSample, options: { knob?: boolean } =
     move(next) {
       degrees = rotationAngle(start, from, next.board, next.event.shiftKey, base);
       if (options.knob && !next.event.shiftKey) degrees = normalizeTurnDegrees(snapKnobTurn(base + degrees) - base);
-      editContent((content) => ({ ...content, elements: rotateElements(content.elements, start, degrees) }), { label: 'Turn', coalesce: key });
+      editContent((content) => ({ ...content, elements: rotateElements(content.elements, start, degrees) }), { label: '旋转', coalesce: key });
       useInteraction.getState().setTurnDegrees(normalizeTurnDegrees(base + degrees));
     },
     up() {
@@ -237,7 +238,7 @@ export function turnGesture(sample: PointerSample, options: { knob?: boolean } =
     },
     cancel() {
       useInteraction.getState().reset();
-      editContent((content) => ({ ...content, elements: rotateElements(content.elements, start, 0) }), { label: 'Turn', coalesce: key });
+      editContent((content) => ({ ...content, elements: rotateElements(content.elements, start, 0) }), { label: '旋转', coalesce: key });
     },
   };
 }
@@ -262,7 +263,7 @@ export function arrowEndGesture(sample: PointerSample, arrowId: ElementId, end: 
   const key = gestureKey('arrow-end', arrowId);
   useInteraction.getState().setTransform('arrow');
   const write = (next: ArrowElement): void => {
-    editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === arrowId ? next : element)) }), { label: 'Move arrow end', coalesce: key });
+    editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === arrowId ? next : element)) }), { label: '移动箭头端点', coalesce: key });
   };
   void sample;
   return {
@@ -313,7 +314,7 @@ export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: 
     if (sameRoute(next, held)) return;
     held = next;
     editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === arrowId && element.type === 'arrow' ? withRouteOf(element, next) : element)) }), {
-      label: 'Move arrow route',
+      label: '移动箭头路径',
       coalesce: key,
     });
   };
@@ -390,7 +391,7 @@ export function sideDotItem(
 export function addNextItemAtDot(element: BoardElement, side: ArrowSide, tilt = randomNoteTilt()): boolean {
   const next = sideDotItem(element, side, tilt);
   if (!next || !ensureRoom()) return false;
-  const added = editContent((content) => ({ ...content, elements: [...content.elements, next] }), { label: next.type === 'note' ? 'Add note' : 'Add shape' });
+  const added = editContent((content) => ({ ...content, elements: [...content.elements, next] }), { label: next.type === 'note' ? '添加便签' : '添加形状' });
   if (!added) return false;
   useSideDotHover.setState({ dot: null });
   useSelection.getState().select([next.id]);
@@ -440,7 +441,7 @@ export function writeImageCrop(id: ElementId, crop: ImageCrop | undefined, key: 
         return crop ? { ...rest, crop } : rest;
       }),
     }),
-    { label: 'Crop', coalesce: key },
+    { label: '裁剪', coalesce: key },
   );
 }
 
@@ -492,7 +493,7 @@ export function cropFrameGesture(sample: PointerSample, id: ElementId, handle: C
           return nextCrop ? { ...rest, ...box, crop: nextCrop } : { ...rest, ...box };
         }),
       }),
-      { label: 'Crop', coalesce: key },
+      { label: '裁剪', coalesce: key },
     );
   };
   return {

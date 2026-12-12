@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：卸载时清空最近提问时间。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent that owns the board: whether it can be reached and is working,
  * and sending it requests. Every on-board "Ask" entry ends here; the agent
@@ -23,7 +24,7 @@ export interface AgentState {
   requests?: AgentStatus['requests'];
 }
 
-export const useAgent = create<AgentState>()(() => ({ available: false, busy: false, name: 'Agent' }));
+export const useAgent = create<AgentState>()(() => ({ available: false, busy: false, name: '助手' }));
 
 const agentKey = () => `wb-agent:${boardScope()}`;
 let settled = false;
@@ -74,13 +75,14 @@ export function watchAgent(): () => void {
     } catch { /* Storage is optional in embedded boards. */ }
     settleAgent();
   };
-  const unavailable = () => publish({ available: false, busy: false, name: 'Agent', wakesIdle: undefined, requests: undefined });
+  const unavailable = () => publish({ available: false, busy: false, name: '助手', wakesIdle: undefined, requests: undefined });
   if (!agent) unavailable();
   const off = watchAgentStatus(agent, status => publish({
-    available: status.available, busy: status.busy, name: status.name || 'Agent', wakesIdle: status.wakesIdle, requests: status.requests,
+    available: status.available, busy: status.busy, name: status.name || '助手', wakesIdle: status.wakesIdle, requests: status.requests,
   }), unavailable);
   return () => {
     off();
+    lastAskAt = 0;
     settleAgent();
   };
 }
@@ -96,7 +98,7 @@ export function askedRecently(withinMs: number): boolean {
 /** Sends a request to the agent (a turn now, or queued while it is away). */
 export async function sendToAgent(request: AgentRequest): Promise<AgentSendResult> {
   const agent = maybeSession()?.agent;
-  if (!agent) return { status: 'failed', reason: 'No agent is connected to this board.' };
+  if (!agent) return { status: 'failed', reason: '白板尚未连接助手。' };
   try {
     lastAskAt = Date.now();
     return await agent.send(request, { deliver: 'send' });

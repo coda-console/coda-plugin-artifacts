@@ -11,6 +11,8 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 ## 工具
 
+`coda-artifacts_board_write` 修改已有白板，不能创建白板文件。要从空白开始，在会话侧栏打开「白板」，已有白板打开时先点「⋯」里的「换一个白板」。输入名称，点「新建白板」，再用 `<名称>.board.json` 作为 `file`。同名文件不会被覆盖。
+
 工具分两组：`coda-artifacts_board_*` 读写白板（按白板格式）；`coda-artifacts_artifact_*` 管批注和版本，与文件格式无关，以后别的格式也用它们。入参和结果两组一样写。
 
 工具都省略 `target`。`file` 是相对会话工作目录的路径（如 `docs/plan.board.json`），只认工作目录之内的 `.board.json`。
@@ -95,7 +97,8 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 - **看原图**：用 `coda-artifacts_board_image`（`file`、`id`）。它把图片存成会话临时目录 `tool-results/` 里的一个文件，交回路径和字节数，再用你的读文件工具打开这个路径。文件名没有扩展名；读文件工具认不出时，先按摘要的 `mime` 复制成带扩展名（`.png`、`.jpg`、`.webp`、`.svg`）的文件再读。`src` 不是 data URL 的元素回 `invalid`。
 - **不要整个 `set` 图片元素**：你手里只有摘要，没有原图。`set` 时 `src` 必须是图片的 data URL，写摘要（或把摘要转成文字）整批以 `invalid` 拒绝。
 - **改位置、大小、裁剪用 `update`**，只给要改的字段（`x`、`y`、`w`、`h`、`crop`），不带 `src`。`update` 的补丁里 `src` 是摘要也以 `invalid` 拒绝。
-- 换图才在 `src` 写新图片的 data URL（`png`、`jpeg`、`webp` 不超过 100 KB，或 SVG）。
+- 换图才在 `src` 写新图片的 data URL。支持 Base64 编码的 PNG、JPEG、WebP 和 SVG，带文字的原型 SVG 可直接显示。SVG 也可用文本 data URL，需带 `xmlns` 和 `viewBox`，把 `#` 写成 `%23`。
+- 单元素 JSON 上限为 262 KB（262,144 字节），包括图片 data URL 和其他字段。请为 Base64 编码后的体积留足空间。
 
 ## 版本
 
@@ -112,7 +115,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 ## 批注
 
-人在白板上写批注，可以勾「Send to Agent」发给会话。你会在下一轮收到一条知会，格式固定：
+人在白板上写批注，可以勾「发给助手」发给会话。你会在下一轮收到一条知会，格式固定：
 
 ```
 [Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。

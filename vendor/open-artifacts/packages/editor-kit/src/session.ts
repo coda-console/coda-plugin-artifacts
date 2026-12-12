@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：只用宿主预先装好的运行时，不再自己装 OA 的页面提供者（本地类型服务、OA 外壳中转，Coda 里走不到）；去掉按 downloads 能力推导导出权限的 hostAbilities、mayExportHere（整板导出已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：只用宿主预先装好的运行时，不再自己装 OA 的页面提供者（本地类型服务、OA 外壳中转，Coda 里走不到）；去掉按 downloads 能力推导导出权限的 hostAbilities、mayExportHere（整板导出已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * An editor's connection to its host: installs `window.openartifacts` (unless
  * a host already did), resolves the capabilities the editor names, reads the
@@ -12,7 +12,7 @@ import { connectShell, installedRuntime, type CapabilityMap, type CapabilityName
 import { roleAbilities, type RoleAbilities } from './roles.ts';
 
 /** The viewer a host that names no one gets: reads only. */
-export const GUEST_VIEWER: Readonly<Viewer> = Object.freeze({ id: 'viewer', name: 'Viewer', role: 'viewer' });
+export const GUEST_VIEWER: Readonly<Viewer> = Object.freeze({ id: 'viewer', name: '访客', role: 'viewer' });
 
 /** The named capabilities; a missing one is `null`. */
 export type HostCapabilities<N extends CapabilityName> = { [K in N]: CapabilityMap[K] | null };
@@ -34,7 +34,7 @@ export interface HostConnection<N extends CapabilityName> {
  */
 export async function connectHost<const N extends Exclude<CapabilityName, 'user'>>(names: readonly N[], shell?: ShellConnection | null): Promise<HostConnection<N>> {
   const runtime = installedRuntime();
-  if (!runtime) throw new Error('This page has no host: window.openartifacts is not installed.');
+  if (!runtime) throw new Error('页面尚未接入白板宿主。');
   const [user, ...granted] = await Promise.all([runtime.use('user'), ...names.map((name) => runtime.use(name))]);
   const caps = Object.fromEntries(names.map((name, i) => [name, granted[i] ?? null])) as HostCapabilities<N>;
   const viewer: Viewer = (await user?.me()) ?? { ...GUEST_VIEWER };
@@ -56,7 +56,7 @@ export function sessionSlot<S>(): SessionSlot<S> {
   let current: S | null = null;
   return {
     session() {
-      if (current === null) throw new Error('The session has not started.');
+      if (current === null) throw new Error('会话尚未启动。');
       return current;
     },
     maybeSession: () => current,

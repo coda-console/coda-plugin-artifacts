@@ -182,3 +182,16 @@ test('解开过的 blob 留在内存里有总字节上限：超了从最久没�
   assert.deepEqual([await cached(b), await cached(big)], [false, false], 'b 最久没用被丢；超过上限的不留');
   assert.deepEqual([await cached(a), await cached(c), await cached(d)], [true, true, true]);
 });
+
+test('同长度的 blob 被改坏后，再存相同内容会修复磁盘并更新缓存', async () => {
+  const state = await tempDir();
+  const store = blobStore(state, 'x');
+  const original = 'a'.repeat(BLOB_BYTES);
+  const ref = decode(await store.encode(original));
+  const path = join(state, 'files', 'x', 'blobs', ref.hash);
+  await writeFile(path, 'b'.repeat(BLOB_BYTES));
+  await store.encode(original);
+  assert.equal(await readFile(path, 'utf8'), original);
+  await rm(path);
+  assert.equal(await store.resolve(ref), original);
+});

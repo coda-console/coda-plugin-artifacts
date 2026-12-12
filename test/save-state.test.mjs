@@ -131,16 +131,16 @@ test('写入结果不明：第一段是「正在和模块核对」，成功的�
 });
 
 // 0.1.2 第 3 块 #3：update 改的文档已被别处删掉（missing_document），编辑器丢掉这处改动、不再重试。
-test('改的文档已被别处删掉：单条的批不写「正在重试」，照实说不再重试，下一次写成功就清；多条的批编辑器会拆开重发，照旧是「正在重试」', () => {
+test('改的文档已被别处删掉：单条的批不写「正在重试」，照实说不再重试，别的写成功也不清；多条的批编辑器会拆开重发，照旧是「正在重试」', () => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, waiting(1), { type: 'write-start' });
   const dropped = { ...failed('missing_document', '要改的文档已经不在了：elements/e8，整批没有写入', false, 'elements/e8'), dropped: true };
   const note = '有改动没存下，不再重试：改的元素已被别处删掉：要改的文档已经不在了：elements/e8，整批没有写入';
   assert.equal(step(dropped), `保存中 · ${note}`);
   assert.equal(step(waiting(0)), `已保存 · ${note}`);
-  assert.equal(step({ type: 'write-start' }, receipt(1, 'elements/e3'), { type: 'saved', seq: 1 }), '已保存');
+  assert.equal(step({ type: 'write-start' }, receipt(1, 'elements/e3'), { type: 'saved', seq: 1 }), `已保存 · ${note}`);
   assert.equal(step(waiting(2), { type: 'write-start' }, failed('missing_document', '要改的文档已经不在了：elements/e8', false, 'elements/e8', 'elements/e3')),
-    '还没保存，正在重试：改动没送到模块（改的元素已被别处删掉：要改的文档已经不在了：elements/e8）');
+    `还没保存，正在重试：改动没送到模块（改的元素已被别处删掉：要改的文档已经不在了：elements/e8） · ${note}`);
 });
 
 // 第三轮评审 #4：对账的快照不推进事件流的位置，之后会补发比它旧的事件；旧的 saved 不把已确认的写回序号拉回去。
@@ -194,7 +194,7 @@ test('unsaved：被搁置的改动是 lost（等不到）；改的文档已被�
   // 编辑器把待发清零了，但改动没存下：不是「已存下」。
   step(waiting(1), { type: 'write-start' });
   assert.deepEqual(step({ ...failed('missing_document', '要改的文档已经不在了', false, 'elements/e8'), dropped: true }, waiting(0)), { settling: false, lost: 1, held: false });
-  assert.equal(step({ type: 'write-start' }, receipt(1, 'elements/e3'), { type: 'saved', seq: 1 }), null);
+  assert.deepEqual(step({ type: 'write-start' }, receipt(1, 'elements/e3'), { type: 'saved', seq: 1 }), { settling: false, lost: 1, held: false });
 });
 
 test('unsaved：模块报了写不进文件的问题，收下了没写回的改动是 held（不是在送，也不是已存下）；事件流不再重连后送不出去，没写完的都是 lost', () => {
@@ -282,7 +282,6 @@ for (const [name, event] of Object.entries(late)) {
     state.take({ type: 'write-start' });
     state.take(receiptAt(E2, 1, 'elements/b')); // 模块重启，新纪元的第一批
     assert.equal(state.text(), '保存中');
-    if (event.type === 'write-end') state.take({ type: 'write-start' });
     state.take(event);
     assert.equal(state.text(), '保存中');
     assert.notEqual(state.unsaved(), null);
@@ -301,4 +300,18 @@ test('新纪元的回执先到、旧纪元的 status 带着问题后到：问题
   state.take({ type: 'status', epoch: E1, seq: 99, problem: { code: 'write_failed', message: '旧纪元的问题' } });
   assert.equal(state.problem(), null);
   assert.equal(state.text(), '保存中');
+});
+
+test('旧纪元的成功和失败回执不结束现在的写、不改拒收原因和丢失提示', () => {
+  const step = stepper();
+  const start = { type: 'write-start' };
+  const lost = { ...failed('missing_document', '已删除', false, 'elements/a'), dropped: true };
+  step(settled(E1, 1), start, settled(E2, 1));
+  assert.equal(step(lost), '已保存', '失败没带纪元，按发出时的纪元判断');
+  step(start, lost, start, failed('invalid', '当前原因', true, 'elements/b'), editor(parkedDoc('elements/b')));
+  const before = step(start);
+  assert.match(before, /^保存中 · 有改动没存下.*当前原因/);
+  assert.equal(step(receiptAt(E1, 10, 'elements/b')), before);
+  assert.equal(step({ ...failed('conflict', '旧失败'), epoch: E1 }), before);
+  assert.match(step(receiptAt(E2, 1, 'elements/c')), /^已保存 · 有改动没存下.*当前原因/);
 });

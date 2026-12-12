@@ -60,7 +60,6 @@ const TRACE_CONNECTIONS = 50;
 const CODES = { conflict: 'conflict', invalid: 'invalid', too_many_elements: 'invalid', missing_document: 'not_found' };
 
 const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * 连上模块里的一个文件（`id` 是 /open 回答的文件编号）：经请求取到快照就回答（取不到就以失败结束），事件流随后在后台连。
@@ -73,7 +72,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * `stallMs`：事件流这么久没有字节、后台重取快照这么久没回答就当断了（默认 STALL_MS，单元测试用短值）。
  * `readMs`：编辑器的读、对账取快照的时限（默认 READ_MS，单元测试用短值）。
  * `attemptMs`、`limitMs`：写入每次请求的时限、一批的总时限（默认 WRITE_ATTEMPT_MS、WRITE_LIMIT_MS，单元测试用短值）。
- * close() 停掉事件流、后台重取和对账、不再重连（单元测试用；视图里页面关了它就停了）。`signal` 中止时也一样（启动停下时，startup.mjs）：
+ * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可送出一次。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
 export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS }) {
@@ -85,6 +84,15 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   let closed = false;
   let current = null; // 这一次连接的 AbortController
   const halt = new AbortController(); // 关了就中止后台重取（事件流续不上、对账）
+  const sleep = (ms) => new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      halt.signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    halt.signal.addEventListener('abort', finish);
+  });
   let hashEpoch = null;
   const hashes = new Map(); // 路径 → { hash, seq }：模块里这个文档的哈希（null：不存在）
   let batches = 0; // 这一页发过的批数，写入编号是 `${origin}-${batches}`
@@ -145,6 +153,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   const artifactError = (error) => new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths);
   // 编辑器的读：共用在途的请求，但自己的时限（readMs）从读开始算起，不管共用的是谁发的请求。
   const read = () => {
+    if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
     const shared = request(undefined, readMs);
     let timer;
     const late = new Promise((_, reject) => {
@@ -308,6 +317,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
           await resync(stallMs);
           fresh = true;
         }
+        if (closed) return;
         outcome = await listen();
         if (outcome === null) sync.error = '事件流结束了';
       } catch (error) {
@@ -332,6 +342,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       disconnected();
       if (was) failures = 0; // 这次连上过：从头退避
       await sleep(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+      if (closed) return;
       failures += 1;
       sync.reconnects += 1;
       fresh = false;
@@ -340,6 +351,11 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
 
   const close = () => {
     closed = true;
+    listeners.clear();
+    if (reading) {
+      reading.dead = true;
+      reading.abort.abort();
+    }
     current?.abort();
     halt.abort();
   };
@@ -349,7 +365,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   stream();
 
   // 发一批写；结果不明就原样重发，直到模块回答，或过了 `deadline`（页面时钟）：那时中止在途的请求、不再重发，以 unavailable 失败。
-  // 每次请求最多等 attemptMs。已经不再同步（gone）、或关了（含启动停下）就不发。
+  // 每次请求最多等 attemptMs。不再同步（gone）就不发，关了就不重试。
   // 结果不明（unsure）：有一次请求发出了而没得到模块对这个编号的答复。之后直到模块确认或明确拒绝，一直算结果不明：
   // 放弃（giveUp）时、之后重发收到的不是模块给的失败（平台、桥接层没有模块正文的回答，code 为 unavailable 而 unknown 为假）时，都以结果不明失败。
   // 一次都没发出（排队时就过了时限）的不算。
@@ -358,7 +374,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     const giveUp = () => Object.assign(new ServiceError('unavailable', `${limitMs / 1000} 秒内没送到`), { unknown: unsure });
     for (let failures = 0; ; failures += 1) {
       if (sync.gone) throw new ServiceError('unavailable', `已停止同步：${sync.gone}`);
-      if (closed) throw new ServiceError('unavailable', '已停止同步：事件流关了');
+      // unmount 的 flush 同步入队，轮到它时可能已经关闭。只送一次，仍用旧文件和旧会话。
+      if (closed && failures) throw giveUp();
       const left = deadline - performance.now();
       if (left <= 0) throw giveUp();
       const abort = new AbortController();
@@ -447,6 +464,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     list: async (collection) => (await listing(collection)).documents,
     listing,
     write(writes) {
+      if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
       const turn = sending.then(() => send(writes, deadline));
       sending = turn.catch(() => {});

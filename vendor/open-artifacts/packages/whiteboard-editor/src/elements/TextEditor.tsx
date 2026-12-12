@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The in-place text editor every element view shares (notes, shapes, free
  * text, section titles, arrow labels, table cells and embed sources).
@@ -105,7 +106,7 @@ export function writeElementText(id: ElementId, text: string): void {
           return element;
       }
     },
-    { coalesce: editCoalesceKey(id), label: 'Edit text' },
+    { coalesce: editCoalesceKey(id), label: '编辑文字' },
   );
 }
 
@@ -121,7 +122,7 @@ export function writeArrowLabel(id: ElementId, text: string, final = false): voi
       const { label: _dropped, ...rest } = element;
       return rest;
     },
-    { coalesce: editCoalesceKey(id), label: 'Edit label' },
+    { coalesce: editCoalesceKey(id), label: '编辑标签' },
   );
 }
 

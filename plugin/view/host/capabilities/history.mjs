@@ -2,7 +2,7 @@
 // - 列出（POST /files/<编号>/history）：默认只列这一页的会话的版本，可以切到这个文件的全部版本（setScope），切换后通知面板重新列出。
 //   scope、setScope 也在 capability 上（OA 契约之外，我们加的可选成员），编辑器的版本面板据此显示「本会话 / 全部」切换。
 //   每条的 n 是模块列表上的 version（这一条最后一批的版本号），读它就是这一条之后的白板；最新的一条带 current。
-// - 作者：OA 只有 person、agent、system（system 显示成「Original」）。这一页的会话里的人是 owner（面板显示「You」），
+// - 作者：OA 只有 person、agent、system（system 显示成「初始版本」）。这一页的会话里的人是 owner（面板显示「你」），
 //   别的会话的人、agent 名字里注明；外部改动（直接改文件）照 OA 的说法算 agent（「磁盘上的改动」），名字是「外部改动」。
 // - 路径照 OA 的版本历史写成 db/<集合>/<文档>（db/elements/<id>、db/board/meta）。
 // - 读某一版（files、read）：一次取整版（GET /files/<编号>/history/<版本>），按版本缓存最近几版，预览逐个文档 read 时不再请求。
@@ -27,21 +27,28 @@ const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : p
 export function authorOf({ actor, session: by }, session) {
   if (actor === 'external') return { kind: 'agent', id: 'external', name: '外部改动' };
   const other = by !== session;
-  if (actor === 'agent') return { kind: 'agent', id: `agent:${by}`, name: other ? 'Agent（别的会话）' : 'Agent' };
+  if (actor === 'agent') return { kind: 'agent', id: `agent:${by}`, name: other ? '助手（别的会话）' : '助手' };
   return other ? { kind: 'person', id: `person:${by}`, name: '我（别的会话）' } : { kind: 'person', id: 'owner', name: '我' };
 }
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话。
  * 回答 { capability, take(event), scope(), setScope(scope), close() }：take 收 db.mjs 交来的事件流事件；
- * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知（单元测试用）。
+ * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。
  */
 export function connectHistory({ id, session }) {
   const base = `files/files/${id}/history`;
   const listeners = new Set();
   const versions = new Map(); // 版本号 → Promise<{ documents, hashes }>
+  const controller = new AbortController();
+  const request = async (path, body) => {
+    const answer = await call(path, body, { signal: controller.signal });
+    controller.signal.throwIfAborted();
+    return answer;
+  };
   let scope = 'session';
   let timer = null;
+  let current;
 
   const notify = () => {
     clearTimeout(timer);
@@ -50,7 +57,7 @@ export function connectHistory({ id, session }) {
   };
   const version = (n) => {
     if (!versions.has(n)) {
-      const loading = call(`${base}/${n}`);
+      const loading = request(`${base}/${n}`);
       versions.set(n, loading);
       loading.catch(() => versions.get(n) === loading && versions.delete(n));
       if (versions.size > KEEP_VERSIONS) versions.delete(versions.keys().next().value);
@@ -60,7 +67,8 @@ export function connectHistory({ id, session }) {
 
   const capability = {
     async list() {
-      const { current, versions: listed } = await call(base, { session, scope }).catch(failed);
+      const { current: head, versions: listed } = await request(base, { session, scope }).catch(failed);
+      current = head;
       return {
         versions: listed.map((one) => ({
           n: one.version,
@@ -89,11 +97,19 @@ export function connectHistory({ id, session }) {
       return new TextEncoder().encode(await capability.read(n, path));
     },
     async diff(n, path) {
-      const { op, before, after } = await call(`${base}/diff`, { version: n, path: docOf(path) }).catch(failed);
+      const { op, before, after } = await request(`${base}/diff`, { version: n, path: docOf(path) }).catch(failed);
       return { path, n, op, before: text(before), after: text(after) };
     },
     async restore(n, paths) {
-      const answer = await call(`${base}/restore`, { session, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch(failed);
+      if (current === undefined) {
+        notify();
+        throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
+      }
+      const answer = await request(`${base}/restore`, { session, current, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
+        if (error.code === 'conflict') notify();
+        return failed(error);
+      });
+      if (answer.version != null) current = answer.version;
       return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path) };
     },
     dismissNotice: async () => {},
@@ -120,6 +136,9 @@ export function connectHistory({ id, session }) {
     scope: () => scope,
     setScope: (next) => capability.setScope(next),
     close() {
+      controller.abort();
+      listeners.clear();
+      versions.clear();
       clearTimeout(timer);
     },
   };

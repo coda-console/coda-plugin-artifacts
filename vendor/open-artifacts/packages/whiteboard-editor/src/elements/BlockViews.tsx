@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of the elements that hold text in a box: sticky notes, shapes,
  * free text and sections (containers with a title above them).
@@ -92,14 +93,14 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
             onChange={(text) => writeElementText(element.id, text)}
             profile={TEXT_PROFILES.note}
             label={editTextActionLabel(element)}
-            hint="Type something"
+            hint="输入内容"
           />
         ) : (
           <RichText text={element.text} profile={TEXT_PROFILES.note} font={font} />
         )}
         {element.author ? (
           <div className="wb-note-author">
-            <span className="wb-sr">Last edited by </span>
+            <span className="wb-sr">最后编辑者 </span>
             {element.author}
           </div>
         ) : null}
@@ -205,7 +206,7 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
           profile={TEXT_PROFILES.text}
           label={editTextActionLabel(element)}
           describedBy={hintId}
-          hint={hinted ? '' : 'Type something'}
+          hint={hinted ? '' : '输入内容'}
           className={hinted ? 'wb-edit-over-hint' : undefined}
         />
       ) : hinted ? null : (
@@ -305,7 +306,7 @@ function SectionTitle({ element }: { element: ContainerElement }) {
   const profile = textProfileForElement(element) ?? TEXT_PROFILES.title;
   return (
     <div ref={box} className={editing ? 'wb-container-title wb-editing' : asked && !picked && !element.locked ? 'wb-container-title wb-glowing' : 'wb-container-title'} dir="auto" style={{ '--wb-title-lift': ZOOMED_OUT_TITLE_LIFT } as ViewStyle}>
-      {element.locked ? <Lock className="wb-container-lock" size={12} aria-label="Locked" /> : null}
+      {element.locked ? <Lock className="wb-container-lock" size={12} aria-label="已锁定" /> : null}
       <span ref={measure} className="wb-container-title-text">
         {editing ? (
           <TextEditor
@@ -314,10 +315,10 @@ function SectionTitle({ element }: { element: ContainerElement }) {
             onChange={(text) => writeElementText(element.id, text)}
             profile={profile}
             label={editTextActionLabel(element)}
-            hint="Title"
+            hint="标题"
           />
         ) : empty ? (
-          <span className="wb-container-hint">Add a title</span>
+          <span className="wb-container-hint">添加标题</span>
         ) : (
           <RichText text={element.text} profile={profile} />
         )}

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where comments sit, without side effects (unit-tested): the place of a
  * thread's anchor on the board now, and the draft of a new comment at a
@@ -7,6 +8,7 @@
 
 import {
   anchorDrawnRect,
+  ANCHOR_KIND_LABELS,
   areaAnchorFor,
   areaCommentLabel,
   boardPointTarget,
@@ -98,7 +100,7 @@ export function anchorPlace(anchor: string, elements: readonly BoardElement[], m
 
 /** A short human label of an element: `Note "Q3 goals"`. */
 export function elementCommentLabel(element: BoardElement): string {
-  const kind = element.type === 'container' ? 'Section' : element.type === 'html' ? 'Embed' : element.type === 'stroke' ? 'Drawing' : element.type.charAt(0).toUpperCase() + element.type.slice(1);
+  const kind = ANCHOR_KIND_LABELS[element.type];
   const text = normalizeCommentLabelText(elementPlainText(element), 32);
   return text ? `${kind} "${text}"` : kind;
 }
@@ -115,7 +117,7 @@ export function pointCommentDraft(point: Point, elements: readonly BoardElement[
   const encoded = encodeCommentAnchor(anchor);
   return {
     anchor: encoded,
-    label: element ? elementCommentLabel(element) : 'Board',
+    label: element ? elementCommentLabel(element) : '白板',
     detail: describeAnchorForAgent(encoded, elements, measures, zoom),
     location: { x: Math.round(point.x), y: Math.round(point.y), ...(element ? { ids: [element.id] } : {}) },
     at: point,
@@ -129,7 +131,7 @@ export function areaCommentDraft(rect: Box, release: Point, elements: readonly B
   const encoded = encodeCommentAnchor(areaAnchorFor(rect, corner, cover));
   return {
     anchor: encoded,
-    label: areaCommentLabel(cover, 'Area'),
+    label: areaCommentLabel(cover, '区域'),
     detail: describeAnchorForAgent(encoded, elements, measures, zoom),
     location: {
       x: Math.round(rect.x),

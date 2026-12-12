@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：统一单文档和图片上限。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Whiteboard element schema: every element type, its fields, the named
  * enums (colors, sizes, shapes, arrow ends) and the limits the page and the
@@ -24,8 +25,10 @@ export const MAX_TEXT_CHARS = 4000;
 export const MAX_LABEL_CHARS = 200;
 /** Most points (x, y pairs) of one stroke. */
 export const MAX_STROKE_POINTS = 4000;
+/** Largest single JSON document the page writes, in UTF-8 bytes. */
+export const MAX_SYNC_RECORD_BYTES = 262_144;
 /** Longest inline raster image (`data:image/png;base64,…`), in characters. */
-export const MAX_RASTER_DATA_URL_CHARS = 102_400;
+export const MAX_RASTER_DATA_URL_CHARS = MAX_SYNC_RECORD_BYTES;
 /** Coordinates are clamped to ±this. */
 export const COORDINATE_LIMIT = 1e6;
 /** Smallest width or height of an element. */
@@ -94,6 +97,10 @@ export type NoteColor = (typeof NOTE_COLORS)[number];
 export const INK_COLOR_NAMES = ['ink', 'terracotta', 'blue', 'green', 'purple'] as const;
 export type InkColorName = (typeof INK_COLOR_NAMES)[number];
 
+export const COLOR_LABELS: Record<NoteColor | InkColorName, string> = {
+  yellow: '黄色', peach: '桃色', pink: '粉色', green: '绿色', blue: '蓝色', purple: '紫色', white: '白色', ink: '墨色', terracotta: '陶土色',
+};
+
 /** A `#rrggbb` color (stored lower-case). */
 export type HexColor = `#${string}`;
 /** A fill: a named fill color or any hex color. */
@@ -117,11 +124,11 @@ export interface TextSizeStyle {
 }
 
 export const TEXT_SIZE_STYLES: Readonly<Record<TextSize, TextSizeStyle>> = {
-  small: { label: 'Small', px: 14, weight: 400, bold: 700 },
-  body: { label: 'Body', px: 16, weight: 400, bold: 700 },
-  large: { label: 'Large', px: 28, weight: 500, bold: 700 },
-  title: { label: 'Title', px: 48, weight: 500, bold: 600 },
-  huge: { label: 'Huge', px: 96, weight: 500, bold: 600 },
+  small: { label: '小号', px: 14, weight: 400, bold: 700 },
+  body: { label: '正文', px: 16, weight: 400, bold: 700 },
+  large: { label: '大号', px: 28, weight: 500, bold: 700 },
+  title: { label: '标题', px: 48, weight: 500, bold: 600 },
+  huge: { label: '特大号', px: 96, weight: 500, bold: 600 },
 };
 
 /** Font sizes in pixels a text, note, shape or table may take besides the named sizes. */
@@ -179,18 +186,18 @@ export const SHAPE_KINDS = [
 export type ShapeKind = (typeof SHAPE_KINDS)[number];
 
 export const SHAPE_KIND_LABELS: Readonly<Record<ShapeKind, string>> = {
-  rect: 'Rectangle',
-  rounded: 'Square',
-  ellipse: 'Circle',
-  diamond: 'Diamond',
-  pill: 'Pill',
-  hexagon: 'Hexagon',
-  parallelogram: 'Parallelogram',
-  database: 'Database',
-  queue: 'Queue',
-  document: 'Document',
-  cloud: 'Cloud',
-  person: 'Person',
+  rect: '矩形',
+  rounded: '圆角矩形',
+  ellipse: '圆形',
+  diamond: '菱形',
+  pill: '胶囊形',
+  hexagon: '六边形',
+  parallelogram: '平行四边形',
+  database: '数据库',
+  queue: '队列',
+  document: '文档',
+  cloud: '云',
+  person: '人物',
 };
 
 /** Sides of a box an arrow may attach to. */
@@ -221,14 +228,14 @@ export const LINK_KINDS = ['whiteboard', 'design', 'design-system', 'slides', 'd
 export type LinkKind = (typeof LINK_KINDS)[number];
 
 export const LINK_KIND_LABELS: Readonly<Record<LinkKind, string>> = {
-  whiteboard: 'Whiteboard',
-  design: 'Design',
-  'design-system': 'Design system',
-  slides: 'Slide deck',
-  doc: 'Doc',
-  dashboard: 'Dashboard',
-  motion: 'Motion',
-  web: 'Web page',
+  whiteboard: '白板',
+  design: '设计',
+  'design-system': '设计系统',
+  slides: '幻灯片',
+  doc: '文档',
+  dashboard: '仪表盘',
+  motion: '动效',
+  web: '网页',
 };
 
 /** Looks an SVG drawing can be drawn in (`style`). */

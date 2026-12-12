@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Undo and redo: a stack of steps, a wrapper that announces what happened
  * (for screen readers and toasts), and a hook a step uses to say something
@@ -107,14 +108,14 @@ export function createCommandHistory(limit = HISTORY_LIMIT): CommandHistory {
 
 /** What the announced history says. */
 export const HISTORY_MESSAGES = {
-  nothingToUndo: 'Nothing to undo.',
-  nothingToRedo: 'Nothing to redo.',
-  undone: 'Undone.',
-  redone: 'Redone.',
+  nothingToUndo: '没有可撤销的改动。',
+  nothingToRedo: '没有可重做的改动。',
+  undone: '已撤销。',
+  redone: '已重做。',
 } as const;
 
 /** The label of a step that applied the agent's answer. */
-export const AGENT_STEP_LABEL = 'The agent’s answer';
+export const AGENT_STEP_LABEL = '助手的回答';
 
 /** The part of {@link CommandHistory} the announced wrapper exposes. */
 export interface AnnouncedHistory {

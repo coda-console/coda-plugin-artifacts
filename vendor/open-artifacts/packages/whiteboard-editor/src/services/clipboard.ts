@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：粘贴的文字是图片文件的路径（Finder 复制图片时剪贴板里只有路径）时，经宿主的 localFiles 按路径读图片插入；菜单的复制、剪切改用 editor-kit 的 copyWithCommand（同一套复制命令），删掉没人用的「复制为文字」。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：粘贴的文字是图片文件的路径（Finder 复制图片时剪贴板里只有路径）时，经宿主的 localFiles 按路径读图片插入；菜单的复制、剪切改用 editor-kit 的 copyWithCommand（同一套复制命令），删掉没人用的「复制为文字」；卸载后丢弃旧剪贴板及在途粘贴。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board clipboard. {@link installClipboard} handles the page's copy,
  * cut and paste events:
@@ -71,6 +71,7 @@ import { useSelection } from '../state/selection.ts';
 import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, viewCenter } from './navigation.ts';
+import { maybeSession } from './session.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -80,24 +81,22 @@ import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
 /** Refusals of a pasted table over a limit. */
 export const TABLE_PASTE_MESSAGES = {
   cells:
-    'A table holds at most ' + TABLE_LIMITS.cells.toLocaleString('en-US') + ' cells, so nothing was pasted. Paste it in parts, as several tables.',
-  bytes: 'That is more than one table can hold, so nothing was pasted. Paste it in parts, as several tables.',
+    '表格最多容纳 ' + TABLE_LIMITS.cells.toLocaleString('zh-CN') + ' 个单元格，无法粘贴。请拆分为多张表逐次粘贴。',
+  bytes: '超出单个表格容量，未粘贴。请分成多个表格粘贴。',
 } as const;
 
 /** Why the menu's Paste cannot run: it only has what was copied here. */
-export const INTERNAL_PASTE_ONLY_MESSAGE = 'This menu can only paste right after you copy or cut here.';
+export const INTERNAL_PASTE_ONLY_MESSAGE = '请先在这里复制或剪切，再从此菜单粘贴。';
 
 /** Said when the menu's Copy or Cut could not reach the clipboard. */
 export function clipboardCommandFailedMessage(kind: 'copy' | 'cut'): string {
-  return kind === 'cut' ? 'That could not be cut. Press ' + modKey() + 'X instead.' : 'That could not be copied. Press ' + modKey() + 'C instead.';
+  return kind === 'cut' ? '无法剪切，请按 ' + modKey() + 'X。' : '无法复制，请按 ' + modKey() + 'C。';
 }
 
 /** The notice for pictures left out of a paste because they live in another board's store. */
 export function leftOutMessage(count: number, videos: number): string {
-  const noun = videos === 0 ? 'image' : videos === count ? 'video' : 'item';
-  return count === 1
-    ? 'One ' + noun + ' was left out. It lives in another board’s asset store.'
-    : String(count) + ' ' + noun + 's were left out. They live in another board’s asset store.';
+  const noun = videos === 0 ? '张图片' : videos === count ? '个视频' : '个元素';
+  return `${count} ${noun}存放在其他白板中，未能粘贴。`;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -222,7 +221,7 @@ export function copySelectionCommand(kind: 'copy' | 'cut'): boolean {
   if (!copyWithCommand(copyFormats(copy))) return refuse(clipboardCommandFailedMessage(kind));
   lastCopy = copy;
   if (kind === 'cut') finishCut(copy);
-  else announce('Copied');
+  else announce('已复制');
   return true;
 }
 
@@ -235,7 +234,9 @@ export function copySelectionCommand(kind: 'copy' | 'cut'): boolean {
  * the toast kit, which the clipboard's pure helpers do not need).
  */
 async function insertMediaFiles(files: readonly File[], at?: Point): Promise<void> {
+  const session = maybeSession();
   const { insertFiles } = await import('./files.ts');
+  if (session !== maybeSession()) return;
   await insertFiles(files, at);
 }
 
@@ -283,7 +284,9 @@ export async function pasteBoardElements(items: readonly BoardElement[], at?: Po
   cutIds = undefined;
   if (items.length === 0 || !ensureEditable()) return false;
   const center = at ?? pointerOrCenter();
+  const session = maybeSession();
   const { kept, left } = await withoutForeignUploads(items);
+  if (session !== maybeSession()) return false;
   const leftVideos = left.filter((item) => item.type === 'image' && item.video !== undefined).length;
   if (left.length === 1 && leftVideos === 0 && imageFile !== undefined && kept.every((item) => item.type === 'sticker')) {
     await insertMediaFiles([imageFile], center);
@@ -307,7 +310,7 @@ export async function pasteBoardElements(items: readonly BoardElement[], at?: Po
       newIds = result.newIds;
       return result.content;
     },
-    { label: 'Paste' },
+    { label: '粘贴' },
   );
   if (newIds.length === 0) return refuse(BOARD_FULL_MESSAGE);
   const elements = boardElements();
@@ -365,7 +368,7 @@ export function pasteText(text: string): boolean {
   const target = anchored === undefined ? undefined : useBoard.getState().byId.get(anchored);
   const card = linkCardFromPaste(stored, content.elements, center, step, measures, target === undefined ? undefined : anchorTitle(target));
   const element: BoardElement = card ?? table?.el ?? pastedTextShape(text, center);
-  const label = element.type === 'link' ? 'Paste link' : element.type === 'table' ? 'Paste table' : 'Paste text';
+  const label = element.type === 'link' ? '粘贴链接' : element.type === 'table' ? '粘贴表格' : '粘贴文本';
   if (!addElements([element], label)) return false;
   announce(addedMessage(element.type));
   const cut = element.type === 'shape' ? element.text !== text : element.type === 'table' && table !== undefined && table.cut;
@@ -400,15 +403,17 @@ interface LocalFiles {
  * was not read (outside the conversation's folder, say).
  */
 async function pastePicturePaths(paths: readonly string[], text: string): Promise<void> {
+  const session = maybeSession();
   const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
   const files = (await runtime?.use('localFiles').catch(() => null)) as LocalFiles | null | undefined;
   const read = files?.readImage ? await Promise.allSettled(paths.map((path) => files.readImage(path))) : [];
+  if (session !== maybeSession()) return;
   const pictures = read.flatMap((one) => (one.status === 'fulfilled' ? [one.value] : [])).filter(isBoardMediaFile);
   const failed = read.find((one): one is PromiseRejectedResult => one.status === 'rejected');
   if (pictures.length > 0) await insertMediaFiles(pictures);
   else pasteText(text);
   if (failed && paths.some((path) => path.startsWith('/') || path.startsWith('file://'))) {
-    notify('Could not paste the picture', failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
+    notify('无法粘贴图片', failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
   }
 }
 
@@ -477,6 +482,8 @@ export function installClipboard(): () => void {
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
   return () => {
+    lastCopy = undefined;
+    cutIds = undefined;
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);

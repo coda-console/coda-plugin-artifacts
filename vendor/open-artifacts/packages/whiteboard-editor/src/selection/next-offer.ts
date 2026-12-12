@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The next-item offer.
  *
@@ -115,7 +116,7 @@ export function acceptNextOffer(offer: ArrowEndOffer): boolean {
   if (arrow?.type !== 'arrow') return false;
   const joined = setArrowEnd(arrow, offer.end, { end: offer.next.id, side: offer.side });
   if (!joined || !ensureRoom()) return false;
-  const label = offer.next.type === 'note' ? 'Add note' : 'Add shape';
+  const label = offer.next.type === 'note' ? '添加便签' : '添加形状';
   const added = editContent(
     (content) => appendElement({ ...content, elements: content.elements.map((element) => (element.id === joined.id ? joined : element)) }, offer.next),
     { label },

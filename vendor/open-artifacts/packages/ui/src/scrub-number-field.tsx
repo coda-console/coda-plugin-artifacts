@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * {@link ScrubNumberField}: a number field whose label is dragged sideways
  * to change the value, the way design tools do it.
@@ -323,7 +324,7 @@ export function ScrubNumberField({
         <span
           aria-hidden="true"
           data-scrub-for={inputId}
-          title={title ?? 'Drag to change'}
+          title={title ?? '拖动调整'}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(event) => endScrub(event.currentTarget, true)}
@@ -348,10 +349,10 @@ export function ScrubNumberField({
         aria-valuenow={numeric}
         aria-valuemin={min}
         aria-valuemax={max}
-        aria-valuetext={mixed ? 'Mixed' : numeric !== undefined ? `${formatNumber(numeric, decimals)}${unit ?? ''}` : undefined}
+        aria-valuetext={mixed ? '多种值' : numeric !== undefined ? `${formatNumber(numeric, decimals)}${unit ?? ''}` : undefined}
         disabled={disabled}
         value={draft}
-        placeholder={mixed ? 'Mixed' : placeholder}
+        placeholder={mixed ? '多种值' : placeholder}
         onFocus={(event) => {
           event.currentTarget.select();
           prepareFieldAnnounce<HTMLSpanElement>(event.currentTarget);

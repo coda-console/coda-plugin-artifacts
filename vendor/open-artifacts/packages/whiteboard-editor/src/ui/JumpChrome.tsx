@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * What going to an element of the board shows (`services/navigation.ts`):
  *
@@ -59,15 +60,15 @@ export function JumpBack() {
   const count = useJump((state) => state.back.length);
   if (count === 0) return null;
   return (
-    <Card role="group" aria-label="Back to the earlier view" data-wb-jump-back="" className="wb-jump-back">
-      <Tip label="Back to where you were" side="top">
+    <Card role="group" aria-label="回到之前的视图" data-wb-jump-back="" className="wb-jump-back">
+      <Tip label="返回原位置" side="top">
         <ChromeButton size="lg" className="gap-1.5 px-2.5" onClick={() => jumpBack()}>
           <ArrowLeft aria-hidden="true" />
-          Back
+          返回
         </ChromeButton>
       </Tip>
-      <Tip label="Stay here" side="top">
-        <ChromeButton size="lg" square aria-label="Stay here" onClick={() => clearJumpBack()}>
+      <Tip label="留在这里" side="top">
+        <ChromeButton size="lg" square aria-label="留在这里" onClick={() => clearJumpBack()}>
           <X aria-hidden="true" />
         </ChromeButton>
       </Tip>

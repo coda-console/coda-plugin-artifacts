@@ -39,7 +39,7 @@ const promptOf = (code, message) => `${PROMPTS[code] ?? code}${message ? `：${m
  *   写在第一段，代替「保存中」，不和「已保存」同时出现；下一次写成功、或编辑器那边没有要送的了（如撤销了）就清。
  * - 正在和模块核对：这一页有一批写结果不明（write-failed 带 unknown：发出过请求而没拿到回答，可能已经进了模块），db.mjs 在后台对账。
  *   写在第一段，代替上面两种，不和「已保存」同时出现；只有对账完成（checked）才清，成功的写、编辑器没有要送的了都不清。
- * - 有改动没存下，不再重试：改的文档已被别处删掉（write-failed 带 dropped），编辑器丢掉了这处改动；下一次写成功就清。
+ * - 有改动没存下，不再重试：改的文档已被别处删掉（write-failed 带 dropped），编辑器丢掉了这处改动；保留到离开这一页。
  * - 已保存：都写回了；写回失败等：模块报的问题（status）还在。
  * - 改动没被收下：编辑器报的搁置列表不空就提示，几处、原因以编辑器为准；原因优先用模块拒收那批时说的（write-failed 带 parked），
  *   编辑器自己挡下的（refused，如超长）用编辑器的说法。
@@ -55,6 +55,7 @@ const promptOf = (code, message) => `${PROMPTS[code] ?? code}${message ? `：${m
  */
 export function saveState() {
   let writing = 0;
+  let writeEpoch; // db 串行发写，失败时可能没有纪元，用这批发出时的纪元
   let changed = -1; // 最新一条人或 agent 改动的序号
   let saved = -1; // 最后一次写回时的序号
   let problem = null; // 模块报的问题
@@ -62,7 +63,7 @@ export function saveState() {
   let epoch; // 上面这些序号所属的纪元。序号只在同一纪元里比；纪元变了（模块重启）就从新纪元的这一条起重新算
   let refused = null; // 这一页最近一次暂时性被拒的原因，下一次写成功就清掉
   let checking = null; // 结果不明、正在对账的那批的原因，对账完成才清掉
-  let dropped = null; // 改的文档已被删掉、编辑器丢掉了的那批的原因，下一次写成功就清掉
+  let dropped = null; // 改的文档已被删掉、编辑器丢掉了的那批的原因，别的写成功也找不回这处改动
   let parked = []; // 编辑器报来的搁置的文档：{ path, message, refused }
   let unsent = false; // 编辑器还有没送出、也没搁置的改动
   let waiting = 0; // 编辑器还没写完的文档数（pending）
@@ -77,6 +78,7 @@ export function saveState() {
     if (left.has(next)) return false;
     left.add(epoch);
     epoch = next;
+    writing = 0;
     changed = -1;
     saved = -1;
     problemAt = -1;
@@ -109,23 +111,26 @@ export function saveState() {
         if (live) learn(event);
         break;
       case 'write-start':
+        writeEpoch = epoch;
         writing += 1;
         break;
       case 'write-end':
-        writing -= 1;
+        if (!live) break;
+        if (writing) writing -= 1;
         refused = null;
-        dropped = null;
         for (const path of Object.keys(event.receipt.documents)) reasons.delete(path);
-        if (live) changed = Math.max(changed, event.receipt.seq);
+        changed = Math.max(changed, event.receipt.seq);
         break;
       case 'write-failed':
-        writing -= 1;
+        if ((event.epoch ?? event.error.epoch ?? writeEpoch) !== epoch) break;
+        if (writing) writing -= 1;
         if (event.parked) for (const path of event.paths) reasons.set(path, event.error);
         else if (event.unknown) checking = event.error;
         else if (event.dropped) dropped = event.error;
         else refused = event.error;
         break;
       case 'checked':
+        if (event.epoch !== undefined && event.epoch !== epoch) break;
         checking = null;
         break;
       case 'editor-sync':

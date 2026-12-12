@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A floating toolbar that can fold. With `fold` on, controls that do not fit
  * the strip's width move into a "More tools" card opened from a button at the
@@ -41,7 +42,7 @@ import { cn, isComposingKey } from '@openartifactsai/ui';
 import { Card, ChromeButton, Tip } from './chrome.tsx';
 import { FOLD_OWNS_ESCAPE, arrowStep, firstInCard, focusExit, foldItems, placeCard, scrollToShow, shownRuns, takesEscape, type FoldRole, type FoldRun } from './toolbar-fold.ts';
 
-const MORE_TOOLS = 'More tools';
+const MORE_TOOLS = '更多工具';
 /** Controls the arrow keys visit, and those they pass over. */
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const PASSED_OVER = ':disabled, [role="radio"][tabindex="-1"]';

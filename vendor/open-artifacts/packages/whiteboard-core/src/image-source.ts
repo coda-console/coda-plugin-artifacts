@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：按单元素预算放宽 SVG 源码和 data URL 上限，见 CHANGES.md。
 /**
  * Which image sources an element may use, and the SVG checks behind them.
  *
@@ -13,15 +14,15 @@
  * SVG, so one bad element never breaks the board.
  */
 
-import { MAX_RASTER_DATA_URL_CHARS, MAX_TEXT_CHARS } from './schema.ts';
+import { MAX_RASTER_DATA_URL_CHARS, MAX_SYNC_RECORD_BYTES, MAX_TEXT_CHARS } from './schema.ts';
 import { truncateMarkdownText } from './text-limits.ts';
 
 export const RASTER_DATA_URL_PATTERN = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 export const SVG_BASE64_DATA_URL_PATTERN = /^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/;
 /** Longest SVG source accepted. */
-export const MAX_SVG_SOURCE_CHARS = 36_000;
+export const MAX_SVG_SOURCE_CHARS = (MAX_SYNC_RECORD_BYTES / 4) * 3;
 /** Longest SVG data URL (base64 or text). */
-export const MAX_SVG_DATA_URL_CHARS = 49_152;
+export const MAX_SVG_DATA_URL_CHARS = MAX_SYNC_RECORD_BYTES;
 export const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const XLINK_NAMESPACE = 'http://www.w3.org/1999/xlink';
 /** Parsing under a private namespace keeps the browser from treating the document as live SVG. */

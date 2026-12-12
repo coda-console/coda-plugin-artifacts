@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The pure half of the formatted (rich) in-place text editor.
  *
@@ -707,6 +708,6 @@ export function normalizeTextLinkUrl(input: string): string | null {
 }
 
 /** Told when the link field holds no web address. */
-export const INVALID_LINK_MESSAGE = 'Enter a web address or pick a section';
+export const INVALID_LINK_MESSAGE = '输入网址或选择分区';
 /** Told when a link would take the text over its limit. */
-export const LINK_TOO_LONG_MESSAGE = 'The text is too long to hold this link';
+export const LINK_TOO_LONG_MESSAGE = '文字过长，无法添加此链接';

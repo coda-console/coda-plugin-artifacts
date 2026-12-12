@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Side dots: where each dot sits on the board, how much room it needs, and
  * what its tooltip says. A dot shows only on a side with room around it
@@ -55,7 +56,7 @@ export function sideDotsWithRoom(
 
 /** A side dot's tooltip: what a click adds (when something fits), then the drag. */
 export function sideDotTitle(type: BoardElement['type'], adds: boolean): string {
-  const drag = 'Drag to connect';
+  const drag = '拖动连接';
   if (!adds) return drag;
-  return `${type === 'note' ? 'Click to add a sticky note' : 'Click to add a shape'}\n${drag}`;
+  return `${type === 'note' ? '点按添加便签' : '点按添加形状'}\n${drag}`;
 }

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -26,7 +26,7 @@ export const COMMENT_TEXT_BYTES = 4096;
 export const WHOLE_ARTIFACT = '';
 
 /** What the default check says when a comment is over {@link COMMENT_TEXT_BYTES}. */
-export const COMMENT_TOO_LONG = 'That comment is too long.';
+export const COMMENT_TOO_LONG = '批注过长。';
 
 /** Longest docs comment, in characters: the docs composer counts toward it. */
 export const COMMENT_TEXT_MAX = 4000;
@@ -181,7 +181,7 @@ export interface StatusChange {
 }
 
 /** What a menu says while a status change is on its way. */
-export const WAIT_FOR_STATUS_CHANGE = 'Wait for the current change to finish.';
+export const WAIT_FOR_STATUS_CHANGE = '请等待当前改动完成。';
 
 /** The threads as shown: the stored ones, with an unconfirmed status change already applied. */
 export function withStatusChange(threads: CommentThread[], change: StatusChange | null): CommentThread[] {
@@ -273,14 +273,14 @@ export interface MessageOptions {
 
 /** Under a thread sent to the agent that has not taken it yet; one that is not woken while it idles needs a message. */
 export function queuedNote(agent: { name: string; wakesIdle?: boolean }): string {
-  return agent.wakesIdle === false ? `${agent.name} gets this on its next turn: send it a message to start one` : 'Waiting for the agent';
+  return agent.wakesIdle === false ? `${agent.name} 会在下一轮读到，发条消息即可开始` : '等待助手';
 }
 
 /** The toast after a thread goes to the agent; one that is not woken while it idles needs a message from the person. */
 export function sentNotice(name: string, wakesIdle: boolean | undefined): { title: string; description?: string } {
   return wakesIdle === false
-    ? { title: `Sent to ${name}`, description: `${name} gets it on its next turn. If it is idle, send it a message there to start one.` }
-    : { title: `Sent to ${name}` };
+    ? { title: `已发给${name}`, description: `${name} 会在下一轮读到。若会话空闲，请到该会话发条消息。` }
+    : { title: `已发给${name}` };
 }
 
 export function openCount(threads: readonly CommentThread[]): number {
@@ -293,8 +293,8 @@ export function openMessageCount(threads: readonly CommentThread[]): number {
 
 /** The default note of a card whose anchor moved away. */
 function defaultStateNote(state: AnchorState | undefined): string | null {
-  if (state === 'detached') return 'What this was on is gone; shown on what held it.';
-  if (state === 'orphaned') return 'What this was on has been deleted.';
+  if (state === 'detached') return '原内容已移除，批注显示在原容器上。';
+  if (state === 'orphaned') return '批注指向的内容已删除。';
   return null;
 }
 
@@ -443,7 +443,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
 
   const failed = (error: unknown): void => {
-    notify({ title: 'The comment could not be saved', description: error instanceof Error ? error.message : String(error) });
+    notify({ title: '无法保存批注', description: error instanceof Error ? error.message : String(error) });
   };
   const put = (thread: CommentThread): void => {
     keep(stored.map((t) => (t.id === thread.id ? thread : t)));
@@ -536,7 +536,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const named = recipients(options, 'post');
       if (!named) return false;
       if (store.getState().threads.length >= maxThreads) {
-        notify({ title: `This ${noun} already has ${maxThreads} comments` });
+        notify({ title: `批注已达上限（${maxThreads} 条）` });
         return false;
       }
       const cap = capability;
@@ -650,7 +650,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       } catch (error) {
         keep(stored, { statusChange: null });
         notify({
-          title: resolved ? 'Couldn\u2019t resolve the comment thread. Try again.' : 'Couldn\u2019t reopen the comment thread. Try again.',
+          title: resolved ? '无法将批注标为已解决，请重试。' : '无法重新打开批注，请重试。',
           description: error instanceof Error ? error.message : String(error),
         });
         const now = store.getState();
@@ -687,7 +687,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const cap = capability;
       try {
         put(await writing('send', () => (parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id))));
-        notify(sentNotice(adapter.agentName?.() || 'the agent', adapter.agentWakesIdle?.()));
+        notify(sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.()));
         return true;
       } catch (error) {
         failed(error);
@@ -714,7 +714,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           sent++;
         }
       }
-      if (sent) notify(sentNotice(adapter.agentName?.() || 'the agent', adapter.agentWakesIdle?.()));
+      if (sent) notify(sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.()));
       const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (failure) failed(failure.reason);
     },
@@ -735,7 +735,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (thread.status === 'resolved' && !store.getState().showResolved) store.getState().setShowResolved(true);
       controller.reveal(thread);
     },
-    viewerName: () => adapter.viewerName?.() || 'You',
+    viewerName: () => adapter.viewerName?.() || '你',
   };
   return controller;
 }

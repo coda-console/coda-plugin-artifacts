@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Turning board edits into undo steps: the committer records what an edit
  * changed as a {@link BoardDiff}, applies it (rebased onto what others
@@ -50,9 +51,9 @@ export interface BoardStepCommitterOptions {
 
 /** What the committer says when the board limit blocks a step. */
 export const BOARD_STEP_MESSAGES = {
-  full: 'The board is full.',
-  cantUndo: 'Can’t undo — the board is full.',
-  cantRedo: 'Can’t redo — the board is full.',
+  full: '白板已满。',
+  cantUndo: '白板已满，无法撤销。',
+  cantRedo: '白板已满，无法重做。',
 } as const;
 
 /**

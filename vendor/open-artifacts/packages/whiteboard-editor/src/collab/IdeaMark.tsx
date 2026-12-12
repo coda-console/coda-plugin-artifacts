@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The mark of an idea the agent left for this viewer (screen units), next
  * to what the idea is about. Hovering or clicking opens its menu: what the
@@ -72,14 +73,14 @@ export function IdeaMark() {
       onOpenChange={(open) => useIdea.getState().setMenuOpen(open)}
       side="right"
       align="start"
-      label="Idea from the agent"
+      label="助手的建议"
       trigger={
         <button
           type="button"
           data-wb-chrome=""
           className={cn('wb-idea-mark', !idea.ended && 'wb-idea-streaming')}
           style={{ transform: `translate(${at.x + 6}px, ${at.y - 34}px)` }}
-          aria-label="Idea from the agent"
+          aria-label="助手的建议"
           onPointerEnter={() => {
             stopHover();
             hoverTimer.current = setTimeout(() => useIdea.getState().setMenuOpen(true), IDEA_HOVER_OPEN_MS);
@@ -93,7 +94,7 @@ export function IdeaMark() {
       <div className="flex w-80 max-w-full flex-col gap-2 p-1" onPointerLeave={() => useIdea.getState().setHover(null)}>
         <p className="whitespace-pre-wrap break-words" dir="auto">{idea.says}</p>
         {idea.options.length > 0 ? (
-          <ul className="flex flex-col gap-1" aria-label="Options">
+          <ul className="flex flex-col gap-1" aria-label="选项">
             {idea.options.map((option, index) => {
               const on = applied.has(index);
               const ready = option.version !== undefined && option.version.edits.length > 0;
@@ -112,7 +113,7 @@ export function IdeaMark() {
                   >
                     {on ? <Check aria-hidden="true" /> : option.later ? <Sparkles aria-hidden="true" /> : <span className="inline-block size-[18px]" aria-hidden="true" />}
                     <span className="min-w-0 flex-1 break-words" dir="auto">{option.label}</span>
-                    {option.version === undefined ? <span className="text-[12px] text-chrome-muted">Preparing…</span> : null}
+                    {option.version === undefined ? <span className="text-[12px] text-chrome-muted">准备中…</span> : null}
                   </ChromeButton>
                 </li>
               );
@@ -122,7 +123,7 @@ export function IdeaMark() {
         <div className="flex justify-end">
           <ChromeButton onClick={clearIdea}>
             <X aria-hidden="true" />
-            Clear
+            清除
           </ChromeButton>
         </div>
       </div>

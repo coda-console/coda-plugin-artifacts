@@ -33,7 +33,7 @@ test('列表：每个线程最近一次和最近一次 Ask，新的在前；线�
   }, { labelOf: (thread) => (thread === 't-1' ? 'Shape "文件"' : null), sessions, now });
   assert.deepEqual(rows.map(({ thread, delivery, label, ok, retry }) => [thread, delivery, label, ok, retry]), [
     ['t-2', null, '批注 t-2', false, true],
-    [null, 'd-a', '问 agent', true, false],
+    [null, 'd-a', '向助手提问', true, false],
     ['t-1', null, '批注 Shape "文件"', true, false],
   ]);
   // 没送到的 Ask：模块存了请求原文（resendable）才能重发。

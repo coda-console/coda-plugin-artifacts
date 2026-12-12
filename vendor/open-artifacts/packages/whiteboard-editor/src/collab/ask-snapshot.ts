@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /** What a whiteboard ask is about, as its `selectionSnapshot` (pure). */
 
 import type { JsonRecord, SelectionSnapshot } from '@openartifactsai/runtime';
@@ -21,7 +22,6 @@ export function askScopeSnapshot(scope: JsonRecord): SelectionSnapshot | null {
   const items = ids.map((id) => ({ id, ...labelled.get(id) }));
   const count = ids.length;
   if (count === 0) return null;
-  const noun = count === 1 ? 'element' : 'elements';
-  const label = kind === 'selection' ? `${count} selected ${noun}` : kind === 'area' ? `Area with ${count} ${noun}` : `${count} ${noun} at a point`;
+  const label = kind === 'selection' ? `已选 ${count} 个元素` : kind === 'area' ? `区域内有 ${count} 个元素` : `此处有 ${count} 个元素`;
   return selectionSnapshotOf({ kind: kind === 'selection' ? 'elements' : kind, label, count, items });
 }

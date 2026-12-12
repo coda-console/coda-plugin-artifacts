@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Pictures in the browser: reading blobs as `data:` URLs, encoding canvases,
  * decoding picture files, and drawing them smaller. Exports inline pictures
@@ -8,7 +9,7 @@
  */
 
 /** Reads a blob as a `data:` URL. `failure` makes the error a failed read rejects with (default: the reader's error, else "The file could not be read."). */
-export function blobToDataUrl(blob: Blob, failure: (error: DOMException | null) => Error = (error) => error ?? new Error('The file could not be read.')): Promise<string> {
+export function blobToDataUrl(blob: Blob, failure: (error: DOMException | null) => Error = (error) => error ?? new Error('无法读取文件。')): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

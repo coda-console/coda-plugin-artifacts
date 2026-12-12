@@ -1,9 +1,9 @@
-// 已修改（Coda Artifacts）：不再启动整板导出（只能经 OA 外壳发起，已裁掉）和 OA 的基准测试钩子（bench）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：不再启动整板导出（只能经 OA 外壳发起，已裁掉）和 OA 的基准测试钩子（bench）；启动和运行期间均可同步停止服务。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Boot: connects the session, follows the color scheme, restores this tab's
  * camera, connects the Shell and the agent, starts live sync, collaboration,
  * version history, and installs the board's input (tools, hover, keys,
- * clipboard, drops, the text editor's host). Returns a function that stops everything.
+ * clipboard, drops, the text editor's host). Aborting the signal stops everything.
  */
 
 import { connectShell, type ShellConnection } from '@openartifactsai/runtime';
@@ -26,7 +26,7 @@ import { installZoomTool } from './zoom-tool.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
-import { startSession } from './session.ts';
+import { startSession, stopSession } from './session.ts';
 import { setShellReport, startShell } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
 import { startSync } from './sync.ts';
@@ -56,12 +56,13 @@ export function holdShellCover(): ShellConnection | null {
  * listeners attach to it). Rejects when the page cannot reach its
  * document store.
  */
-export async function startBoard(): Promise<() => void> {
-  const stops: Array<() => void> = [];
+export async function startBoard(signal: AbortSignal): Promise<void> {
+  const stops: Array<() => void> = [stopSession];
   const stopAll = (): void => {
     for (const stop of stops.reverse()) stop();
     stops.length = 0;
   };
+  signal.addEventListener('abort', stopAll, { once: true });
   const shell = holdShellCover();
   const cameraKey = boardScope();
   // A page opened at an element shows that element, never a fit of the whole board.
@@ -70,7 +71,8 @@ export async function startBoard(): Promise<() => void> {
   stops.push(followColorScheme());
   stops.push(startTextMetrics());
   try {
-    await startSession(shell);
+    await startSession(shell, signal);
+    if (signal.aborted) return;
     startServices(stops, cameraKey, ownView);
   } catch (error) {
     // The page shows why it could not open.
@@ -79,7 +81,6 @@ export async function startBoard(): Promise<() => void> {
     throw error;
   }
   await whenAgentSettled();
-  return stopAll;
 }
 
 /** Runs `start` once the board is shown; returns a function that stops what it started (or cancels the wait). */

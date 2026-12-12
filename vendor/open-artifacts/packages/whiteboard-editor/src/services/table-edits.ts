@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Table edits with undo steps of their own.
  *
@@ -36,14 +37,14 @@ import { TABLE_MESSAGES, ensureEditable } from './actions.ts';
 import { LOCKED_MESSAGE, announce, notify, refuse } from './announce.ts';
 
 /** Names of the buttons that add a row or a column. */
-export const TABLE_ADD_LABELS = { row: 'Add a row', column: 'Add a column' } as const;
+export const TABLE_ADD_LABELS = { row: '添加行', column: '添加列' } as const;
 
 /** Read to screen readers while a cell is being edited. */
-export const TABLE_EDITOR_HINT = 'Tab and Return move between cells. Shift+F10 opens row and column actions. Escape goes back to the table.';
+export const TABLE_EDITOR_HINT = '按 Tab 或回车切换单元格，Shift+F10 打开行列操作，Esc 返回表格。';
 
 /** What the table edits say beyond the editor's own refusals. */
 export const TABLE_EDIT_MESSAGES = {
-  fullTyping: 'This table is full: what you type from here won’t be kept. Put it in another table.',
+  fullTyping: '表格已满，后续输入无法保存，请另建表格。',
 } as const;
 
 /** The running table editor (set while the live board is up). */

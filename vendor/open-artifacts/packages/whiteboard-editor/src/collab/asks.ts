@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Requests to the agent made on this board, and where each one stands.
  *
@@ -159,14 +159,14 @@ export function askScopeContext(target: AskTarget): JsonRecord {
 
 /** Tells the person how the host took a request. */
 function reportResult(result: AgentSendResult): void {
-  toast.add(agentResultMessage(result, 'this board', useAgent.getState()));
+  toast.add(agentResultMessage(result, '这块白板', useAgent.getState()));
 }
 
 /** Short titles of requests, by where they were made. */
 const ASK_TITLES: Readonly<Record<AskVia, string>> = {
-  panel: 'Ask from the board',
-  area: 'Ask about an area of the board',
-  comment: 'Comment sent to the agent',
+  panel: '白板提问',
+  area: '区域提问',
+  comment: '批注已发给助手',
 };
 
 /** A request to make. */
@@ -216,8 +216,9 @@ export async function askAgent(input: AskInput): Promise<AgentSendResult | undef
     },
   });
   const current = useAsks.getState().asks.get(key);
+  if (!current) return;
   // A claim may already have arrived while the send was in flight.
-  if (current && current.status === 'sending') {
+  if (current.status === 'sending') {
     const status = askStatusAfterSend(result);
     patchAsk(key, { status, ...(result.status === 'delivered' && result.drafted ? { drafted: true } : {}), ...(result.id ? { requestId: result.id } : {}) });
     // The host may have said where it stands (a session took it already) before it answered the send.
@@ -268,16 +269,18 @@ export async function sendThreadToAgent(thread: CommentThread, target: AskTarget
   addAsk({ key, text, target, via: 'comment', status: 'sending', at: Date.now(), thread: thread.id, ...(activity ? { activity } : {}) });
   try {
     const sent = await comments.sendToAgent(thread.id);
+    if (comments !== maybeSession()?.comments) return false;
     noteThreadChanged(sent);
     const drafted = sent.agent?.status === 'delivered' && sent.agent.drafted === true;
     if (useAsks.getState().asks.get(key)?.status === 'sending') patchAsk(key, { status: threadAskStatus(sent) ?? 'queued', ...(drafted ? { drafted: true } : {}) });
-    toast.add(agentResultMessage({ status: sent.agent?.status === 'delivered' ? 'delivered' : 'queued', ...(drafted ? { drafted: true as const } : {}) }, 'this board', useAgent.getState()));
+    toast.add(agentResultMessage({ status: sent.agent?.status === 'delivered' ? 'delivered' : 'queued', ...(drafted ? { drafted: true as const } : {}) }, '这块白板', useAgent.getState()));
     const ask = useAsks.getState().asks.get(key);
     if (ask) for (const listener of [...sentListeners]) listener(ask);
     return true;
   } catch (error) {
+    if (comments !== maybeSession()?.comments) return false;
     patchAsk(key, { status: 'failed' });
-    toast.add({ title: 'Could not reach the agent', description: error instanceof Error ? error.message : String(error) });
+    toast.add({ title: '无法连接助手', description: error instanceof Error ? error.message : String(error) });
     return false;
   }
 }
@@ -371,5 +374,6 @@ export function startAsks(): () => void {
     offAsks();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    expiredKeys.clear();
   };
 }

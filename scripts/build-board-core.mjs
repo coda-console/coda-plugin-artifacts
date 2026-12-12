@@ -39,9 +39,9 @@ for (const dir of await readdir(join(work, 'packages'))) {
 
 const entry = join(work, 'board-core.ts');
 await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, parseBoardFile } from './${CORE}/board-file.ts';
-export { BOARD_META_PATH, composeBoard, decomposeBoard } from './${CORE}/codec.ts';
+export { BOARD_META_PATH, composeBoard, decomposeBoard, toStoredElement } from './${CORE}/codec.ts';
 export { normalizeElement, parseBoardContent } from './${CORE}/normalize.ts';
-export { ELEMENT_ID_PATTERN, ELEMENT_TYPES, MAX_BOARD_ELEMENTS, isBoxElement } from './${CORE}/schema.ts';
+export { ELEMENT_ID_PATTERN, ELEMENT_TYPES, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement } from './${CORE}/schema.ts';
 export { orderElementsForReading } from './${CORE}/reading-order.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
 `);
@@ -76,6 +76,19 @@ await cp(join(vendor, 'LICENSE'), join(out, 'LICENSE'));
 await cp(join(vendor, 'NOTICE'), join(out, 'NOTICE'));
 await cp(join(vendor, 'CHANGES.md'), join(out, 'CHANGES.md'));
 await cp(join(vendor, 'packages', 'wasm-wb-geom', 'THIRD-PARTY-NOTICES.md'), join(out, 'wasm-wb-geom__THIRD-PARTY-NOTICES.md'));
-await rm(target, { recursive: true, force: true });
-await rename(out, target);
+const backup = `${target}.bak-${process.pid}`;
+let backedUp = false;
+try {
+  await rename(target, backup);
+  backedUp = true;
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+try {
+  await rename(out, target);
+} catch (error) {
+  if (backedUp) await rename(backup, target);
+  throw error;
+}
+if (backedUp) await rm(backup, { recursive: true });
 console.log(`已打包到 ${join(target, 'board-core.mjs')}（${Math.round(bundle.length / 1024)} KiB，起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md）`);

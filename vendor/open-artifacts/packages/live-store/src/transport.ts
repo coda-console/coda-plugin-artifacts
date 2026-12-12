@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The document store the live sync engine talks to, and the clock it runs on.
  *
@@ -103,7 +104,7 @@ export function syncErrorCode(error: unknown): SyncErrorCode {
 /** The message of a store failure, for status text. */
 export function syncErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message !== '') return error.message;
-  return typeof error === 'string' && error !== '' ? error : 'unknown error';
+  return typeof error === 'string' && error !== '' ? error : '未知错误';
 }
 
 /** True for failures that mean the viewer may no longer write. */

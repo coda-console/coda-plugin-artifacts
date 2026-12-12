@@ -65,7 +65,7 @@ test('批注知会：批注原文——人和 agent 轮流说话、回复指定�
   await golden.check('delivery.truncated', cut, { ...env.exact, [long.id]: '<THREAD>' });
 });
 
-test('提问知会：只有文字、带标题、带上下文、上下文很长被截、文字很长被截；发给别的会话', async (t) => {
+test('提问知会：只有文字、带标题、带上下文、较长上下文完整保留、文字很长被截；发给别的会话', async (t) => {
   const env = await baselineEnv(t);
   await ask(env, { text: '把三个形状排整齐' });
   await golden.check('ask.plain', told(env), env.exact);

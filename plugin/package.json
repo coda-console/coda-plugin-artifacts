@@ -63,7 +63,7 @@
             "safe": true
           },
           "write": {
-            "description": "改白板，整批全成或全不成。path 为 elements/<id> 或 board/meta；op 为 set、update（RFC 7396）、delete。改删已有的带读到的 hash 作 ifMatch，对不上不写、回 conflicts。",
+            "description": "改白板，整批全成或全不成。path 为 elements/<id> 或 board/meta；set 用 data，update 用 patch（RFC 7396），delete 删除。改删已有的带读到的 hash 作 ifMatch，对不上不写、回 conflicts。",
             "input": {
               "type": "object",
               "properties": {

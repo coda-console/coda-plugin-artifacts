@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Icons of the board chrome: lucide icons for tools and actions, and shape
  * outlines drawn from the same path generator the board renders shapes
@@ -17,7 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { SHAPE_KIND_LABELS, shapePathData, type ShapeKind } from '@openartifactsai/whiteboard-core';
-import type { ToolName, ToolPick } from '../lib/tools.ts';
+import { TOOL_SHORTCUTS, type ToolName, type ToolPick } from '../lib/tools.ts';
 
 /** Width × height each shape kind's icon is drawn at (others use 180 × 120). */
 const SHAPE_ICON_ASPECTS: Partial<Record<ShapeKind, readonly [number, number]>> = {
@@ -75,11 +76,7 @@ export function toolPickLabel(pick: ToolPick): string {
   switch (pick.tool) {
     case 'shape':
       return SHAPE_KIND_LABELS[pick.kind ?? 'rounded'];
-    case 'container':
-      return 'Section';
-    case 'note':
-      return 'Note';
     default:
-      return pick.tool.charAt(0).toUpperCase() + pick.tool.slice(1);
+      return TOOL_SHORTCUTS.find(({ tool }) => tool === pick.tool)?.label ?? '工具';
   }
 }

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * What screen readers hear about board elements: a short description of
  * each element ("Yellow sticky note, “Ship it”", "Arrow from “A” to “B”,
@@ -6,6 +7,7 @@
  */
 
 import {
+  COLOR_LABELS,
   NOTE_COLORS,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_STYLES,
@@ -37,22 +39,22 @@ import {
 } from '@openartifactsai/whiteboard-core';
 
 /** Name of the list of board items. */
-export const BOARD_ITEMS_LIST_LABEL = 'Board items';
+export const BOARD_ITEMS_LIST_LABEL = '白板元素';
 
 /** Prefix of the action that comments on an element. */
-export const COMMENT_ON_PREFIX = 'Comment on ';
+export const COMMENT_ON_PREFIX = '批注 · ';
 
 /** Most characters of an element's text quoted in a description. */
 export const SPOKEN_QUOTE_MAX = 40;
 
 /** "N item(s)". */
 export function formatItemCount(count: number): string {
-  return `${count} ${count === 1 ? 'item' : 'items'}`;
+  return `${count} 个元素`;
 }
 
 /** Name of the whole board region: "Whiteboard, N items". */
 export function whiteboardRegionLabel(count: number): string {
-  return `Whiteboard, ${formatItemCount(count)}`;
+  return `白板，${formatItemCount(count)}`;
 }
 
 /** Text as one spoken line: list markers kept, marks dropped, whitespace collapsed. */
@@ -77,40 +79,40 @@ export function isNamedPaletteColor(color: string): color is (typeof NOTE_COLORS
 
 /** The spoken kind of an element ("yellow sticky note", "large text", "video"…), lowercase. */
 export function describeElementKind(element: BoardElement): string {
-  const color = 'color' in element && typeof element.color === 'string' && isNamedPaletteColor(element.color) ? `${element.color} ` : '';
+  const color = 'color' in element && typeof element.color === 'string' && isNamedPaletteColor(element.color) ? COLOR_LABELS[element.color] : '';
   switch (element.type) {
     case 'note':
-      return `${color}sticky note`;
+      return `${color}便签`;
     case 'shape':
       return `${color}${SHAPE_KIND_LABELS[element.kind].toLowerCase()}`;
     case 'container':
-      return 'section';
+      return '分区';
     case 'text':
-      return element.size === 'body' || typeof element.size === 'number' ? 'text' : `${TEXT_SIZE_STYLES[element.size].label.toLowerCase()} text`;
+      return element.size === 'body' || typeof element.size === 'number' ? '文字' : `${TEXT_SIZE_STYLES[element.size].label.toLowerCase()}文字`;
     case 'sticker':
-      return element.art === 'face' ? 'face sticker' : `sticker ${stickerLabel(element)}`;
+      return element.art === 'face' ? '头像贴纸' : `贴纸 ${stickerLabel(element)}`;
     case 'image':
-      return element.video !== undefined ? 'video' : element.href !== undefined ? 'linked image' : 'image';
+      return element.video !== undefined ? '视频' : element.href !== undefined ? '带链接的图片' : '图片';
     case 'stroke':
-      return 'sketch';
+      return '草图';
     case 'html':
-      return 'web embed';
+      return '嵌入网页';
     case 'timer':
-      return 'shared timer';
+      return '共享计时器';
     case 'link':
-      return `${linkKindLabel(element).toLowerCase()} link`;
+      return `${linkKindLabel(element).toLowerCase()}链接`;
     case 'table':
-      return 'table';
+      return '表格';
     case 'arrow':
-      return 'arrow';
+      return '箭头';
   }
 }
 
 /** One end of an arrow, spoken: the quoted text or kind of what it points at. */
 export function describeArrowEnd(end: ArrowEnd, byId: ElementsById): string {
-  if (typeof end !== 'string') return 'a spot on the board';
+  if (typeof end !== 'string') return '白板位置';
   const target = byId.get(end);
-  if (!target || target.type === 'arrow') return 'unknown';
+  if (!target || target.type === 'arrow') return '未知元素';
   const text = 'text' in target && typeof target.text === 'string' ? quoteSpokenText(target.text, target) : undefined;
   return text ?? describeElementKind(target);
 }
@@ -119,11 +121,11 @@ export function describeArrowEnd(end: ArrowEnd, byId: ElementsById): string {
 function arrowKind(heads: readonly [string, string]): string {
   const arrows = heads.filter((head) => head === 'arrow').length;
   const circles = heads.filter((head) => head === 'circle').length;
-  if (arrows === 2) return 'two-way arrow';
-  if (arrows === 1) return circles > 0 ? 'arrow with a circle at its tail' : 'arrow';
-  if (circles === 2) return 'line with circles at both ends';
-  if (circles === 1) return `line with a circle at its ${heads[0] === 'circle' ? 'start' : 'end'}`;
-  return 'line';
+  if (arrows === 2) return '双向箭头';
+  if (arrows === 1) return circles > 0 ? '尾部圆点箭头' : '箭头';
+  if (circles === 2) return '两端圆点的线条';
+  if (circles === 1) return `${heads[0] === 'circle' ? '起点' : '终点'}带圆点的线条`;
+  return '线条';
 }
 
 /** The spoken description of an element. */
@@ -133,7 +135,7 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
     case 'note':
     case 'shape':
     case 'text': {
-      if (showsTextPlaceholder(element)) return `${kind}, empty, hint ${quoteSpokenText(element.placeholder) ?? ''}`;
+      if (showsTextPlaceholder(element)) return `${kind}，空白，提示 ${quoteSpokenText(element.placeholder) ?? ''}`;
       const quote = quoteSpokenText(element.text, element);
       return quote ? `${kind}, ${quote}` : kind;
     }
@@ -141,14 +143,14 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
       const box = elementLayoutBox(element, measures);
       const count = box ? elementsWithinBox(box, [...byId.values()], measures, element.id).length : 0;
       const title = quoteSpokenText(element.text, element);
-      return `Section${title ? `, ${title}` : ''}, ${formatItemCount(count)}`;
+      return `分区${title ? `，${title}` : ''}，${formatItemCount(count)}`;
     }
     case 'arrow': {
       const style = arrowLineStyle(element);
-      const name = `${style === 'solid' ? '' : `${style} `}${arrowKind(arrowHeads(element))}`;
-      const ends = arrowEndIds(element).length === 0 ? ', not attached' : (() => {
+      const name = `${style === 'solid' ? '' : style === 'dashed' ? '虚线' : '流动虚线'}${arrowKind(arrowHeads(element))}`;
+      const ends = arrowEndIds(element).length === 0 ? '，未连接' : (() => {
         const { from, to } = arrowDirectedEnds(element);
-        return ` from ${describeArrowEnd(from, byId)} to ${describeArrowEnd(to, byId)}`;
+        return `，从${describeArrowEnd(from, byId)}到${describeArrowEnd(to, byId)}`;
       })();
       const label = element.label ? quoteSpokenText(element.label) : undefined;
       return `${capitalizeFirstLetter(name)}${ends}${label ? `, ${label}` : ''}`;
@@ -167,7 +169,7 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
       const rows = tableRowIds(element).length;
       const cols = tableColumnIds(element).length;
       const text = quoteSpokenText(elementPlainText(element));
-      return `Table, ${rows} ${rows === 1 ? 'row' : 'rows'} by ${cols} ${cols === 1 ? 'column' : 'columns'}${text ? `, ${text}` : ''}`;
+      return `表格，${rows} 行 ${cols} 列${text ? `，${text}` : ''}`;
     }
     case 'sticker':
     case 'image':
@@ -190,17 +192,17 @@ export function placeholderHintId(id: ElementId): string {
 export function editTextActionLabel(element: Pick<BoardElement, 'type'>): string {
   switch (element.type) {
     case 'note':
-      return 'Edit sticky note text';
+      return '编辑便签文字';
     case 'shape':
-      return 'Edit shape text';
+      return '编辑形状文字';
     case 'container':
-      return 'Edit section title';
+      return '编辑分区标题';
     case 'arrow':
-      return 'Edit arrow label';
+      return '编辑箭头标签';
     case 'html':
-      return 'Edit embed HTML';
+      return '编辑嵌入的 HTML';
     default:
-      return 'Edit text';
+      return '编辑文字';
   }
 }
 
@@ -218,7 +220,7 @@ export function boardListItemProps(label: string, pos?: number, size?: number, d
   const placed = pos !== undefined && size !== undefined && size > 0;
   return {
     role: 'listitem',
-    'aria-label': placed ? `${label}, ${pos} of ${size}` : label,
+    'aria-label': placed ? `${label}，第 ${pos} 项，共 ${size} 项` : label,
     ...(placed ? { 'aria-posinset': pos, 'aria-setsize': size } : {}),
     ...(describedBy !== undefined ? { 'aria-describedby': describedBy } : {}),
   };

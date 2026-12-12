@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：窄屏提问按钮使用短名称，工具提示改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The tool bar at the foot of the board and its trays.
  *
@@ -15,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import {
   INK_COLOR_NAMES,
   SHAPE_KIND_LABELS,
-  capitalizeFirstLetter,
+  COLOR_LABELS,
   themedInkColor,
   type HexColor,
 } from '@openartifactsai/whiteboard-core';
@@ -90,15 +91,15 @@ function BoardToolbar({ touch }: { touch: boolean }) {
   const showAsk = (session?.canAsk ?? false) && agent.available;
 
   return (
-    <Card role="toolbar" aria-label="Board tools" className="wb-fbar">
+    <Card role="toolbar" aria-label="白板工具" className="wb-fbar">
       <ToolButton
-        label="Select"
+        label="选择"
         icon={<TOOL_ICONS.select aria-hidden="true" />}
         shortcut={toolShortcutKey('select', keysOn) ?? 'Esc'}
         pressed={shown === 'select' && !commentMode}
         onClick={() => pickFromButton({ tool: 'select' })}
       />
-      <ToolButton label="Hand" icon={<TOOL_ICONS.hand aria-hidden="true" />} shortcut={toolShortcutKey('hand', keysOn)} pressed={shown === 'hand'} onClick={() => pickFromButton({ tool: 'hand' })} />
+      <ToolButton label="抓手" icon={<TOOL_ICONS.hand aria-hidden="true" />} shortcut={toolShortcutKey('hand', keysOn)} pressed={shown === 'hand'} onClick={() => pickFromButton({ tool: 'hand' })} />
       {canEdit ? (
         <>
           <input
@@ -116,10 +117,10 @@ function BoardToolbar({ touch }: { touch: boolean }) {
             }}
           />
           <ChromeDivider />
-          <ToolButton label="Text" icon={<TOOL_ICONS.text aria-hidden="true" />} shortcut={toolShortcutKey('text', keysOn)} pressed={shown === 'text'} onClick={() => pickFromButton({ tool: 'text' })} />
+          <ToolButton label="文字" icon={<TOOL_ICONS.text aria-hidden="true" />} shortcut={toolShortcutKey('text', keysOn)} pressed={shown === 'text'} onClick={() => pickFromButton({ tool: 'text' })} />
           {touch ? null : (
             <ToolButton
-              label="Section"
+              label="分区"
               icon={<TOOL_ICONS.container aria-hidden="true" />}
               shortcut={toolShortcutKey('container', keysOn)}
               pressed={shown === 'container'}
@@ -127,24 +128,24 @@ function BoardToolbar({ touch }: { touch: boolean }) {
             />
           )}
           <ToolButton
-            label="Note"
-            tip="Sticky note"
+            label="便签"
+            tip="便签"
             icon={<TOOL_ICONS.note aria-hidden="true" />}
             shortcut={toolShortcutKey('note', keysOn)}
             pressed={shown === 'note'}
             onClick={() => pickFromButton({ tool: 'note' })}
           />
           <ToolButton
-            label="Draw"
-            tip={`Draw: ${toolPickLabel({ tool: drawPick })}`}
+            label="绘制"
+            tip={`绘制 · ${toolPickLabel({ tool: drawPick })}`}
             icon={<ToolPickIcon pick={{ tool: drawPick }} />}
             shortcut={toolShortcutKey(drawPick, keysOn)}
             pressed={DRAW_TOOLS.includes(shown)}
             onClick={() => pickFromButton({ tool: drawPick })}
           />
           <ToolButton
-            label="Shapes"
-            tip={`Shapes: ${toolPickLabel(shapesButtonPick)}`}
+            label="形状"
+            tip={`形状 · ${toolPickLabel(shapesButtonPick)}`}
             icon={<ToolPickIcon pick={shapesButtonPick} />}
             shortcut={toolShortcutKey(shapesButtonPick.tool, keysOn, shapesButtonPick.kind)}
             pressed={shapesButtonTools(touch).includes(shown)}
@@ -155,8 +156,8 @@ function BoardToolbar({ touch }: { touch: boolean }) {
       ) : null}
       {standaloneComment ? (
         <ToolButton
-          label="Comment"
-          tip={commentMode ? 'Comment mode is on: click the board to comment' : 'Comment'}
+          label="批注"
+          tip={commentMode ? '已开启批注模式，点按白板添加批注' : '批注'}
           icon={<MessageCircle aria-hidden="true" />}
           shortcut={keysOn ? 'C' : undefined}
           pressed={commentMode}
@@ -177,10 +178,10 @@ function BoardToolbar({ touch }: { touch: boolean }) {
 function AskButton({ name, busy }: { name: string; busy: boolean }) {
   const open = useAsk((state) => state.open);
   return (
-    <Tip label={busy ? `${name} is working on the board` : `Ask ${name} about the board`} shortcut={`${modKey()}K`} side="top">
-      <ChromeButton size="xl" pressed={open} className="gap-1.5 bg-chrome-hover px-3 hover:bg-chrome-line" onClick={() => useAsk.getState().toggle()}>
+    <Tip label={busy ? `${name} 正在编辑白板` : `向${name}询问白板内容`} shortcut={`${modKey()}K`} side="top">
+      <ChromeButton size="xl" pressed={open} aria-label={`向${name}提问`} className="wb-ask-button gap-1.5 bg-chrome-hover px-3 hover:bg-chrome-line" onClick={() => useAsk.getState().toggle()}>
         {busy ? <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-warning" /> : null}
-        Ask {name}
+        <span><span className="wb-ask-name">向{name}</span>提问</span>
       </ChromeButton>
     </Tip>
   );
@@ -269,13 +270,13 @@ function StickerButton({ keysOn, onUpload, fileInput }: { keysOn: boolean; onUpl
       }}
       side="top"
       gap={12}
-      label="Stickers"
+      label="贴纸"
       className="p-1.5"
       anchor={() => document.querySelector('.wb-fbar')}
       trigger={
         <ToolButton
-          label="Stickers"
-          tip={on && !awaiting ? 'The Sticker tool is on: click the board to place one' : 'Add a picture or a sticker'}
+          label="贴纸"
+          tip={on && !awaiting ? '已选中贴纸，点按白板放置' : '添加图片或贴纸'}
           icon={<TOOL_ICONS.sticker aria-hidden="true" />}
           shortcut={toolShortcutKey('sticker', keysOn)}
           pressed={on}
@@ -327,14 +328,14 @@ function DrawTray() {
   const swatches = useMemo<Swatch[]>(() => {
     const extra = (added ?? []).map((entry) => entry.color);
     return [
-      ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: capitalizeFirstLetter(name) })),
+      ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: COLOR_LABELS[name] })),
       ...extra.map((color) => ({ name: color, value: themedInkColor(color, scheme), label: color.toUpperCase() })),
     ];
   }, [added, scheme]);
   const removable = ink.startsWith('#') && (added ?? []).some((entry) => entry.color === ink) ? ink : undefined;
 
   return (
-    <Tray label="Draw">
+    <Tray label="绘制">
       {(['pen', 'arrow'] as const).map((name) => (
         <ToolButton
           key={name}
@@ -347,10 +348,10 @@ function DrawTray() {
         />
       ))}
       <ChromeDivider />
-      <SwatchRow label="Ink color" swatches={swatches} current={ink} onPick={(name) => useTool.getState().setInk(name as typeof ink)} size={18} className="max-w-[min(420px,calc(100vw-160px))] overflow-x-auto" />
+      <SwatchRow label="笔迹颜色" swatches={swatches} current={ink} onPick={(name) => useTool.getState().setInk(name as typeof ink)} size={18} className="max-w-[min(420px,calc(100vw-160px))] overflow-x-auto" />
       <ToolButton
         size="lg"
-        label="Add a color for everyone"
+        label="添加共享颜色"
         icon={<span aria-hidden="true" className="block size-[18px] rounded-full bg-[conic-gradient(#e5484d,#f76b15,#e2a336,#30a46c,#0090ff,#8e4ec6,#e5484d)] ring-1 ring-inset ring-black/10" />}
         onClick={() => custom.current?.click()}
       />
@@ -367,7 +368,7 @@ function DrawTray() {
       {removable ? (
         <ToolButton
           size="lg"
-          label={`Remove color ${removable.toUpperCase()} for everyone`}
+          label={`移除共享颜色 ${removable.toUpperCase()}`}
           icon={<span aria-hidden="true" className="text-[18px] leading-none">×</span>}
           onClick={() => {
             removeBoardInk(removable);
@@ -386,7 +387,7 @@ function ShapesTray({ touch }: { touch: boolean }) {
   const keysOn = usePreferences((state) => state.letterKeys);
   const kinds = [...BASIC_SHAPE_KINDS, ...MORE_SHAPE_KINDS];
   return (
-    <Tray label="Shapes">
+    <Tray label="形状">
       <div className="grid grid-cols-7 gap-0.5 max-[420px]:grid-cols-5">
         {kinds.map((shape) => (
           <ToolButton
@@ -400,9 +401,9 @@ function ShapesTray({ touch }: { touch: boolean }) {
           />
         ))}
         {touch ? (
-          <ToolButton size="lg" label="Section" icon={<TOOL_ICONS.container aria-hidden="true" />} pressed={tool === 'container'} onClick={() => useTool.getState().pick({ tool: 'container' })} />
+          <ToolButton size="lg" label="分区" icon={<TOOL_ICONS.container aria-hidden="true" />} pressed={tool === 'container'} onClick={() => useTool.getState().pick({ tool: 'container' })} />
         ) : null}
-        <ToolButton size="lg" label="Table" icon={<TOOL_ICONS.table aria-hidden="true" />} shortcut={toolShortcutKey('table', keysOn)} pressed={tool === 'table'} onClick={() => useTool.getState().pick({ tool: 'table' })} />
+        <ToolButton size="lg" label="表格" icon={<TOOL_ICONS.table aria-hidden="true" />} shortcut={toolShortcutKey('table', keysOn)} pressed={tool === 'table'} onClick={() => useTool.getState().pick({ tool: 'table' })} />
       </div>
     </Tray>
   );

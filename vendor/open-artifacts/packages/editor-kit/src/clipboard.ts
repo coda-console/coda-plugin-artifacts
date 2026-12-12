@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：复制文字先经 Coda 视图桥的 window.coda.copy；没有它、又没有 navigator.clipboard（不是安全上下文）时经 document.execCommand('copy')。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：复制文字先经 Coda 视图桥的 window.coda.copy；没有它、又没有 navigator.clipboard（不是安全上下文）时经 document.execCommand('copy')。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Writing the system clipboard from an editor. Some browsers keep the
  * clipboard from framed pages whatever the frame's `allow` says; there the
@@ -48,7 +48,7 @@ export async function writeClipboard(items: Record<string, Blob | PromiseLike<Bl
       const texts = await Promise.all(types.map(async (type) => [type, await (await items[type]!).text()] as const));
       if (copyWithCommand(Object.fromEntries(texts))) return;
     }
-    throw new Error('This browser cannot copy to the clipboard.');
+    throw new Error('当前浏览器无法写入剪贴板。');
   }
   await shell.writeClipboard(items);
 }
@@ -133,7 +133,7 @@ export async function writeClipboardText(text: string, shell?: ShellConnection |
   if (await copyThroughBridge(text)) return;
   if (!browserWritesText()) {
     if (copyWithCommand({ 'text/plain': text })) return;
-    if (!shell?.writesClipboard) throw new Error('This browser cannot copy to the clipboard.');
+    if (!shell?.writesClipboard) throw new Error('当前浏览器无法写入剪贴板。');
     await shell.writeClipboard({ 'text/plain': new Blob([text], { type: 'text/plain' }) });
     return;
   }

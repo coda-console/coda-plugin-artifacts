@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Arrow tool, and arrow drawing from an item's side dots: press where
  * the arrow starts (on an item it attaches there), drag to where it ends
@@ -96,7 +97,7 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
       const ends = newArrowEnds({ from, drop, start, byTool: options.byTool });
       if (!ends || !ensureRoom()) return;
       const arrow: ArrowElement = { type: 'arrow', id: createElementId(), ...ends, head: 'end', dash: false, color: options.color };
-      const label = arrowEndIds(arrow).length === 2 ? 'Connect' : 'Draw arrow';
+      const label = arrowEndIds(arrow).length === 2 ? '连接' : '绘制箭头';
       if (!editContent((content) => appendElement(content, arrow), { label })) return;
       useSelection.getState().select([arrow.id]);
       announce(addedMessage('arrow'));

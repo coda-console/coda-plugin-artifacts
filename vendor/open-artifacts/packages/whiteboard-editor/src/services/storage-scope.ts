@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：按宿主提供的会话和文件隔离缓存及视口。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where this board's memory in the browser is filed: the tab's camera, the
  * saved copy, the interrupted-load marker and the agent's last status.
@@ -18,8 +19,15 @@ export function storageScope(artifactId: string | null | undefined, pathname: st
   return artifactId ? `artifact:${encodeURIComponent(artifactId)}` : pathname.replace(TOKEN_SEGMENT, '') || '/';
 }
 
+let mountedScope: string | undefined;
+
+export function setBoardScope(scope: string): void {
+  mountedScope = scope;
+}
+
 /** This page's scope. */
 export function boardScope(): string {
+  if (mountedScope) return mountedScope;
   let id: string | null = null;
   try {
     id = shellArtifactId();

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The pure half of find in page (⌘F): how text and queries are folded
  * before they are compared, how a run of page text collapses its spaces the
@@ -20,16 +21,16 @@ export const MAX_FIND_QUERY_CHARS = 200;
 export const FIND_DEBOUNCE_MS = 120;
 
 /** Name of the bar, its field and placeholder. */
-export const FIND_IN_PAGE_LABEL = 'Find in page';
+export const FIND_IN_PAGE_LABEL = '在白板中查找';
 /** The step buttons. */
-export const PREVIOUS_MATCH_LABEL = 'Previous match';
-export const NEXT_MATCH_LABEL = 'Next match';
+export const PREVIOUS_MATCH_LABEL = '上一个匹配项';
+export const NEXT_MATCH_LABEL = '下一个匹配项';
 /** The close button. */
-export const CLOSE_FIND_BAR_LABEL = 'Close find bar';
+export const CLOSE_FIND_BAR_LABEL = '关闭查找栏';
 /** Why the step buttons do nothing yet. */
-export const TYPE_TO_SEARCH_LABEL = 'Type to search';
+export const TYPE_TO_SEARCH_LABEL = '输入查找内容';
 /** Said when nothing matches. */
-export const NO_MATCHES_LABEL = 'No matches';
+export const NO_MATCHES_LABEL = '未找到匹配项';
 
 /** Characters folded to another before comparing. */
 const FIND_FOLD_MAP: ReadonlyMap<string, string> = new Map([
@@ -254,7 +255,7 @@ export function findCountText(status: FindStatus): string {
 /** The counter as read out: "3 of 12", "3 of 1000 or more", "No matches". */
 export function findCountMessage(current: number, total: number, capped: boolean): string {
   if (total === 0) return NO_MATCHES_LABEL;
-  return capped ? `${current} of ${total} or more` : `${current} of ${total}`;
+  return capped ? `第 ${current} 项，至少 ${total} 项` : `第 ${current} 项，共 ${total} 项`;
 }
 
 /** Why the step buttons are off: nothing typed, or nothing found (none while searching). */

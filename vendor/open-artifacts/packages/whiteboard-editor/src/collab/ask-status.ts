@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉只给共享请求（多人协作）用的两个常量。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉只给共享请求（多人协作）用的两个常量。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where a request to the agent stands, as this page tracks it.
  *
@@ -25,13 +25,13 @@ export const ASK_STATUSES: readonly AskStatus[] = ['sending', 'queued', 'deliver
 
 /** Short labels shown on the board next to a request. */
 export const ASK_STATUS_LABELS: Readonly<Record<AskStatus, string>> = {
-  sending: 'Sending…',
-  queued: 'Queued',
-  delivered: 'Sent',
-  working: 'Working…',
-  done: 'Done',
-  stopped: 'Stopped',
-  failed: 'Could not send',
+  sending: '发送中…',
+  queued: '排队中',
+  delivered: '已发送',
+  working: '处理中…',
+  done: '已完成',
+  stopped: '已停止',
+  failed: '发送失败',
 };
 
 /**
@@ -41,7 +41,7 @@ export const ASK_STATUS_LABELS: Readonly<Record<AskStatus, string>> = {
  */
 export function askStatusLabel(status: AskStatus, wakesIdle?: boolean, drafted?: boolean): string {
   if (status === 'delivered' && drafted) return draftedText().label;
-  return status === 'queued' && wakesIdle === false ? 'Queued for its next turn' : ASK_STATUS_LABELS[status];
+  return status === 'queued' && wakesIdle === false ? '将在下一轮读取' : ASK_STATUS_LABELS[status];
 }
 
 /** How long a finished request stays drawn before it fades (ms). */

@@ -192,6 +192,19 @@ await writeFile(join(stage, 'SOURCE.md'), `# 来源
 - 重新生成：\`node scripts/build-editor.mjs\`。
 `);
 // 全部做完才替换旧产物：上面任何一步失败，plugin/view/editor/ 保持原样。
-await rm(target, { recursive: true, force: true });
-await rename(stage, target);
+const backup = `${target}.bak-${process.pid}`;
+let backedUp = false;
+try {
+  await rename(target, backup);
+  backedUp = true;
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+try {
+  await rename(stage, target);
+} catch (error) {
+  if (backedUp) await rename(backup, target);
+  throw error;
+}
+if (backedUp) await rm(backup, { recursive: true });
 console.log(`已构建到 ${target}（起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md，Worker ${workers.size} 个）`);

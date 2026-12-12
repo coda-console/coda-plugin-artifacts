@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The place ghost: what a placing tool would drop, drawn faintly under the
  * pointer. The Note, Shape and Text tools show the new item
@@ -138,7 +139,7 @@ function BlockGhost({ ghost }: { ghost: Exclude<Ghost, { kind: 'sticker' }> }): 
   if (ghost.kind === 'text') {
     return (
       <div className="wb-el wb-text wb-text-body" style={{ left: 0, top: TEXT_TEMPLATE_Y, '--wb-ink': inkColorOnFill('ink', undefined, scheme) } as React.CSSProperties}>
-        Text
+        文字
       </div>
     );
   }

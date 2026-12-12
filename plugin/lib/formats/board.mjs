@@ -3,7 +3,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { boardText, parseBoardText } from '../board-format.mjs';
 import { changedPaths } from '../changed-paths.mjs';
-import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, isBoxElement, normalizeElement } from '../oa/board-core.mjs';
+import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
 import { anchorWhere, elementForAgent, elementSummary, normalizedElement, orderedIds } from './board-elements.mjs';
 
 const META = 'board/meta';
@@ -119,7 +119,7 @@ export const boardFormat = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
   labels: { file: '白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>' },
-  limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: 262_144 },
+  limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: MAX_SYNC_RECORD_BYTES },
 
   /** 合法的文档路径（含只在内存里的 board/inks、board/timer、board/claim-*）。 */
   isPath: (path) => typeof path === 'string' && (MEMORY_PATH.test(path) || (path.startsWith(ELEMENTS) && ELEMENT_ID_PATTERN.test(elementId(path)))),
@@ -139,7 +139,12 @@ export const boardFormat = Object.freeze({
   /** 文档能不能写进来：不能时回答原因。OA 读不了的元素写回时会被丢掉，不收（箭头连不上的另算，见 normalize）。 */
   validate(path, data) {
     const id = elementId(path);
-    if (id !== null && normalizeElement({ ...data, id }) === undefined) return `${path}：不是 OA 能读的元素`;
+    if (id === null) return undefined;
+    const element = normalizeElement({ ...data, id });
+    if (element === undefined) return `${path}：不是 OA 能读的元素`;
+    if (element.type === 'image' && Buffer.byteLength(JSON.stringify(toStoredElement(element))) > MAX_SYNC_RECORD_BYTES) {
+      return `${path}：图片规整后单元素 JSON 超过 ${MAX_SYNC_RECORD_BYTES} 字节，请缩小图片`;
+    }
     return undefined;
   },
 

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The placing tools: Note, Text, Shape, Section and Table.
  *
@@ -53,7 +54,7 @@ export function notePress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const at = sample.board;
-  return placeOnRelease(() => placeElement(createNoteAt(at), { label: 'Add note' }));
+  return placeOnRelease(() => placeElement(createNoteAt(at), { label: '添加便签' }));
 }
 
 /** The Text tool's press. */
@@ -61,7 +62,7 @@ export function textPress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const at = sample.board;
-  return placeOnRelease(() => placeElement(createTextAt(at), { label: 'Add text' }));
+  return placeOnRelease(() => placeElement(createTextAt(at), { label: '添加文字' }));
 }
 
 /** The Table tool's press. */
@@ -69,7 +70,7 @@ export function tablePress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const at = sample.board;
-  return placeOnRelease(() => placeElement(createTableAt(at), { label: 'Add table' }));
+  return placeOnRelease(() => placeElement(createTableAt(at), { label: '添加表格' }));
 }
 
 /**
@@ -92,7 +93,7 @@ function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container'): Ges
   if (!ensureRoom()) return null;
   const start = sample.board;
   const min = kind === 'container' ? MIN_DRAG_TEXT_WIDTH : MIN_ELEMENT_SIZE;
-  const label = kind === 'container' ? 'Add section' : 'Add shape';
+  const label = kind === 'container' ? '添加分区' : '添加形状';
   const make = (box: Box): BoardElement => (kind === 'container' ? createContainer(box) : createShape(useTool.getState().shapeKind, box));
   let id: ElementId | null = null;
   let key = '';

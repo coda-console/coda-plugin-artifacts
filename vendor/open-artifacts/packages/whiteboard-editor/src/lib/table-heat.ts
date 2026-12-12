@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Table cell colors and heat maps as the page offers them: the color a new
  * heat map takes, what is said after each change, and the small ramp a heat
@@ -8,22 +9,22 @@ import { defaultTableHeatColor, tableHeatPaint, tableLineHasHeat, tableRowIds, t
 
 /** What is said after a cell color or heat map change. */
 export const TABLE_TINT_MESSAGES = {
-  heatAdded: 'Heat map added',
-  heatRemoved: 'Heat map removed',
-  heatColor: 'Heat map color updated',
-  fill: 'Cell color updated',
-  fillRemoved: 'Cell color removed',
-  switched: (axis: TableAxis): string => (axis === 'rows' ? 'Row heat map added. Column heat maps removed.' : 'Column heat map added. Row heat maps removed.'),
+  heatAdded: '已添加热力图',
+  heatRemoved: '已移除热力图',
+  heatColor: '已更新热力图颜色',
+  fill: '已更新单元格颜色',
+  fillRemoved: '已移除单元格颜色',
+  switched: (axis: TableAxis): string => (axis === 'rows' ? '已切换为行热力图。' : '已切换为列热力图。'),
 } as const;
 
 /** Names of the heat map toggles and removals. */
 export const TABLE_HEAT_LABELS = {
-  toggle: (axis: TableAxis): string => (axis === 'rows' ? 'Heat map this row' : 'Heat map this column'),
-  remove: (axis: TableAxis): string => (axis === 'rows' ? 'Remove row heat map' : 'Remove column heat map'),
+  toggle: (axis: TableAxis): string => (axis === 'rows' ? '创建行热力图' : '创建列热力图'),
+  remove: (axis: TableAxis): string => (axis === 'rows' ? '移除行热力图' : '移除列热力图'),
 } as const;
 
 /** Why a heat map cannot be turned on for a line. */
-export const HEAT_NEEDS_NUMBERS = 'A heat map needs two numbers of the same kind';
+export const HEAT_NEEDS_NUMBERS = '热力图需要两个同类型的数字';
 
 /** Why the heat map of one line cannot be turned on (absent when it can, or when it is on and may be turned off). */
 export function heatRefusal(table: Pick<TableElement, 'cols' | 'rows' | 'head' | 'heat'>, axis: TableAxis, line: string): string | undefined {

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Live sync and undo: binds the board store to the live board document
  * over the session's `db` capability, and records this person's edits as
@@ -234,7 +234,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     readOnly: !canEdit,
     measures: currentMeasures,
     initial: useBoard.getState().board,
-    formatTime: (epochMs) => new Date(epochMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+    formatTime: (epochMs) => new Date(epochMs).toLocaleTimeString('zh-CN', { hour: 'numeric', minute: '2-digit' }),
   });
   live = doc;
 
@@ -323,7 +323,7 @@ export function startSync(options: SyncOptions = {}): () => void {
       (now - open.at <= COALESCE_WINDOW_MS && (sameKey || change.follows === true))
     );
     const run = joins ? open : null;
-    const label = change.follows === true && run ? run.label : (change.label ?? 'Edit');
+    const label = change.follows === true && run ? run.label : (change.label ?? '编辑');
     const key = change.follows === true && run ? run.key : change.coalesce;
     lastSeeded = undefined;
     refused = false;

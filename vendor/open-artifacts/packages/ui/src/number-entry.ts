@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * What a number field does with what is typed or pasted into it, and what it
  * says about it. One set of rules and words for every editor's number fields:
@@ -157,22 +158,22 @@ export function limitsKept(limits: readonly NumberLimit[], kept: number | null):
 
 /** The field's name in a sentence: its accessible name, or "This field". */
 function fieldSubject(name: string | undefined): string {
-  return name?.trim() || 'This field';
+  return name?.trim() || '此项';
 }
 
 /** Said when a field that takes no negative numbers drops a minus sign (typed, pasted, or pressed). */
 export function minusIgnoredMessage(name?: string): string {
-  return `Minus sign ignored. ${fieldSubject(name)} doesn’t take negative numbers.`;
+  return `${fieldSubject(name)}不接受负数，已忽略负号。`;
 }
 
 /** Said when a typed value was held at a bound; `shown` is the bound as the field writes it, with its unit. */
 export function heldAtLimitMessage(reason: 'max' | 'min', shown: string, name?: string): string {
-  return `Changed to ${shown}. ${fieldSubject(name)} can’t go ${reason === 'max' ? 'higher' : 'lower'}.`;
+  return `${fieldSubject(name)}已达${reason === 'max' ? '上限' : '下限'}，已改为 ${shown}。`;
 }
 
 /** Said when the text committed is no number, so nothing changed. */
 export function notANumberMessage(name?: string, unit?: string): string {
-  return `Nothing changed. ${fieldSubject(name)} takes a number ${unit ? `in ${unit}` : 'only'}.`;
+  return `未作更改。${fieldSubject(name)}只接受数字${unit ? `（单位为 ${unit}）` : ''}。`;
 }
 
 /** How a message names the field and writes a value. */

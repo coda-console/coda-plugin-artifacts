@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The `@` list of a comment box. While the text before the caret is an `@name` being typed, a list of who it can name
  * opens over the `@` (the agent first); arrows move through it, Enter or Tab or a click puts the name in, Escape closes
@@ -317,7 +318,7 @@ function MentionList({
       ref={listRef}
       id={id}
       role="listbox"
-      aria-label="Mention suggestions"
+      aria-label="可提及的人"
       data-mention-list=""
       className={LIST}
       style={{ width: LIST_WIDTH, ...(place ?? { left: 0, top: 0, visibility: 'hidden' }) }}

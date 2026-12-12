@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The empty board's guidance: one tip about asking the agent, with a small
  * scene acting it out, shown once for the scene's length (plus a moment)
@@ -111,7 +111,7 @@ function EmptyBoardTip({ touch, name, chance, gone, onUp, onShown }: EmptyBoardT
       <div aria-hidden="true" className="wb-empty-tip" data-up={up && !gone ? '' : undefined}>
         {scene === undefined || goneAtMount ? null : <TipScene scene={scene} mac={mac} rest={reduced} />}
         <p className="wb-empty-line">
-          <span className="wb-empty-label">Tip</span> {before}
+          <span className="wb-empty-label">提示</span> {before}
           {keys === undefined ? null : (
             <span className="wb-empty-keys">
               {keys.map((key) => (
