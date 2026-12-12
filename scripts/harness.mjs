@@ -1920,6 +1920,8 @@ try {
         document.querySelector('.ca-target select').value === ${JSON.stringify(session)} &&
         __codaArtifacts.sync?.connected`));
       await waitRendered();
+      // 元素已在 DOM 里时，首屏遮罩仍可能挡住缩放菜单，编辑器也还处于 inert 状态。
+      await until('白板可以交互', () => evaluate(viewContext, "!document.querySelector('#root [data-wb-veil]')"));
       await until('只留一条事件流', () => net.streams.size === 1);
     };
     const checkSecond = async () => {
@@ -1929,29 +1931,34 @@ try {
       }
     };
     await checkSecond();
-    await switchContext(OTHER);
-    await until('新会话回到入口，旧画布和目标已清空', () => evaluate(viewContext, `
-      !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
-      !document.querySelector('.ca-target select').value && !!document.querySelector('[data-path="sample.board.json"]')`));
-    await evaluate(viewContext, `document.querySelector('[data-path="sample.board.json"]').click()`);
-    await checkBoard(OTHER, 'sample.board.json');
-    const sampleIds = await shownIds();
-    if (!sampleIds.includes('prototype') || sampleIds.includes('second-title')) throw new Error(`示例白板的内容不对：${sampleIds.join('、')}`);
-    await evaluate(viewContext, `window.originalCanvas = document.querySelector('#root [data-wb-id="e5"]'); void 0`);
-    await switchContext(OTHER);
-    if (!await evaluate(viewContext, 'window.originalCanvas?.isConnected')) throw new Error('相同 context 重载了画布');
-    const text = '同目录会话写入';
-    await pasteInView(harness(), { text });
-    const added = await until('示例白板收到编辑器的粘贴', async () => (await moduleElements()).find((item) => item.data.text === text));
-    const pastedId = added.path.slice('elements/'.length);
-    await until('画布显示粘贴的元素', async () => (await shownText(pastedId))?.includes(text));
-    const { versions } = await tool('versions', { file: 'sample.board.json' });
-    if (versions[0].session !== OTHER || versions[0].actor !== 'person') throw new Error('写入归属错误');
-    await waitSaved();
-    if ((await moduleElements()).filter((item) => item.data.text === text).length !== 1) throw new Error('切换后一次粘贴新增了多个元素');
-    await openHistoryPanel(harness());
-    await switchContext(SESSION);
-    await checkBoard(SESSION, 'notes/second.board.json');
+    let pastedId;
+    try {
+      await switchContext(OTHER);
+      await until('新会话回到入口，旧画布和目标已清空', () => evaluate(viewContext, `
+        !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
+        !document.querySelector('.ca-target select').value && !!document.querySelector('[data-path="sample.board.json"]')`));
+      await evaluate(viewContext, `document.querySelector('[data-path="sample.board.json"]').click()`);
+      await checkBoard(OTHER, 'sample.board.json');
+      const sampleIds = await shownIds();
+      if (!sampleIds.includes('prototype') || sampleIds.includes('second-title')) throw new Error(`示例白板的内容不对：${sampleIds.join('、')}`);
+      await evaluate(viewContext, `window.originalCanvas = document.querySelector('#root [data-wb-id="e5"]'); void 0`);
+      await switchContext(OTHER);
+      if (!await evaluate(viewContext, 'window.originalCanvas?.isConnected')) throw new Error('相同 context 重载了画布');
+      const text = '同目录会话写入';
+      await pasteInView(harness(), { text });
+      const added = await until('示例白板收到编辑器的粘贴', async () => (await moduleElements()).find((item) => item.data.text === text));
+      pastedId = added.path.slice('elements/'.length);
+      await until('画布显示粘贴的元素', async () => (await shownText(pastedId))?.includes(text));
+      const { versions } = await tool('versions', { file: 'sample.board.json' });
+      if (versions[0].session !== OTHER || versions[0].actor !== 'person') throw new Error('写入归属错误');
+      await waitSaved();
+      if ((await moduleElements()).filter((item) => item.data.text === text).length !== 1) throw new Error('切换后一次粘贴新增了多个元素');
+      await openHistoryPanel(harness());
+    } finally {
+      // 后面的删文件检查需要视图回到原会话的第二块白板。
+      await switchContext(SESSION);
+      await checkBoard(SESSION, 'notes/second.board.json');
+    }
     await checkSecond();
     if ((await shownIds()).includes(pastedId) || await deepHas('.wb-history-panel')) throw new Error('切回后仍显示另一会话的编辑或版本面板');
     return '原页面切到同目录会话，打开 sample.board.json，写入记在该会话，切回恢复 notes/second.board.json';
