@@ -1297,6 +1297,13 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   const { versions } = await view.capability.list();
   const from = versions.at(-1)?.n ?? 1;
   await db.capability.write([{ op: 'delete', path: 'elements/e3' }, { op: 'update', path: 'elements/e5', patch: { text: '这一页改的' } }]);
+  // 列表打开后又有写入，整板和局部恢复都不能覆盖它，刷新后才能恢复。
+  for (const paths of [undefined, ['db/elements/e3']]) {
+    await assert.rejects(view.capability.restore(from, paths), { code: 'conflict', message: /版本 2 之后又变过，现在是版本 3，没有恢复/ });
+    assert.equal(await db.capability.get('elements/e3'), null);
+    assert.equal(await textOf(db, 'elements/e5'), '这一页改的');
+  }
+  await view.capability.list();
   const restored = await view.capability.restore(from, ['db/elements/e3']);
   assert.deepEqual(restored.changed, ['db/elements/e3']);
   assert.ok(await db.capability.get('elements/e3'), 'e3 回来了');
@@ -1304,6 +1311,33 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   const latest = (await view.capability.list()).versions[0];
   // order 随 e3 回来一并规整，同在这一版里。
   assert.deepEqual([latest.restoredFrom, latest.author.id, latest.current, latest.files], [from, 'owner', true, [{ path: 'db/board/meta', op: 'edited' }, { path: 'db/elements/e3', op: 'added' }]]);
+});
+
+test('history 同一预览连续恢复两批元素，中间不重新列版本', async (t) => {
+  const { db, id } = await start(t);
+  const { capability: history } = connectHistory({ id, session: 's1' });
+  await db.capability.write([
+    { op: 'update', path: 'elements/e3', patch: { text: '第一批' } },
+    { op: 'update', path: 'elements/e8', patch: { text: '第二批' } },
+  ]);
+  await history.list();
+  assert.deepEqual(await history.restore(1, ['db/elements/e3']), { version: 3, changed: ['db/elements/e3'] });
+  assert.deepEqual(await history.restore(1, ['db/elements/e8']), { version: 4, changed: ['db/elements/e8'] });
+  assert.equal(await textOf(db, 'elements/e3'), '文件');
+  assert.equal(await textOf(db, 'elements/e8'), '批注送进会话');
+});
+
+test('history 无变化的恢复保留 current，别的会话推进版本后恢复报冲突并通知面板刷新', async (t) => {
+  const { db, id, buffer } = await start(t);
+  const { capability: history } = connectHistory({ id, session: 's1' });
+  const notices = [];
+  history.onChange((event) => notices.push(event));
+  await history.list();
+  assert.deepEqual(await history.restore(1, ['db/elements/e3']), { version: null, changed: [] });
+  await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '别的会话' } }], { actor: 'agent', session: 's2' });
+  await assert.rejects(history.restore(1, ['db/elements/e3']), { code: 'conflict', message: /版本 1 之后又变过，现在是版本 2/ });
+  assert.deepEqual(notices, [{ n: null }]);
+  assert.equal(await textOf(db, 'elements/e3'), '别的会话');
 });
 
 test('agent 能力：可用、不唤醒；Ask Agent 的请求经模块 tell 到这一页的会话', async (t) => {

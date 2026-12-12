@@ -10,7 +10,7 @@
 //   POST /files/<编号>/history     { session, scope } → { current, versions }：版本列表（新的在前），scope 为 session 时只列这个会话的；current 是记录里最新的版本号
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
-//   POST /files/<编号>/history/restore    { session, version, paths? } → { version, changed }：恢复，记为 person
+//   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
@@ -118,8 +118,8 @@ const COMMENT_ACTIONS = {
 // 视图的版本路由（rest 是 history 之后的部分）。`state`：插件状态目录。
 async function history(buffer, state, id, request, rest) {
   if (request.method === 'POST' && rest.length === 1 && rest[0] === 'restore') {
-    const { session = null, version, paths } = await readBody(request);
-    return buffer.restore(id, { version, paths, actor: 'person', session });
+    const { session = null, version, current, paths } = await readBody(request);
+    return buffer.restore(id, { version, current, paths, actor: 'person', session });
   }
   await readMeta(state, id); // 核对编号
   const log = await readHistory(state, id);

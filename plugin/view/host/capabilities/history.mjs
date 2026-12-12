@@ -42,6 +42,7 @@ export function connectHistory({ id, session }) {
   const versions = new Map(); // 版本号 → Promise<{ documents, hashes }>
   let scope = 'session';
   let timer = null;
+  let current;
 
   const notify = () => {
     clearTimeout(timer);
@@ -60,7 +61,8 @@ export function connectHistory({ id, session }) {
 
   const capability = {
     async list() {
-      const { current, versions: listed } = await call(base, { session, scope }).catch(failed);
+      const { current: head, versions: listed } = await call(base, { session, scope }).catch(failed);
+      current = head;
       return {
         versions: listed.map((one) => ({
           n: one.version,
@@ -93,7 +95,15 @@ export function connectHistory({ id, session }) {
       return { path, n, op, before: text(before), after: text(after) };
     },
     async restore(n, paths) {
-      const answer = await call(`${base}/restore`, { session, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch(failed);
+      if (current === undefined) {
+        notify();
+        throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
+      }
+      const answer = await call(`${base}/restore`, { session, current, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
+        if (error.code === 'conflict') notify();
+        return failed(error);
+      });
+      if (answer.version != null) current = answer.version;
       return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path) };
     },
     dismissNotice: async () => {},

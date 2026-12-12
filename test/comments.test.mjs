@@ -1,6 +1,6 @@
 // 批注（plugin/lib/comments.mjs）：按文件存进状态目录、原子写入、改动推事件；人的操作；发给 agent（tell、投递记录、agent 状态）；投递文字的格式和长度。
 import assert from 'node:assert/strict';
-import { appendFile, copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readdir, readFile, rename, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -265,4 +265,85 @@ test('投递记录写不进（deliveries.jsonl 追加失败）：只记一条警
   await assert.rejects(comments.ask(id, { session: 's1', request: { text: 'x'.repeat(MAX_ASK_BYTES) } }), { code: 'too_large' });
   assert.equal(warn.mock.callCount(), 5, '每次没记下都留一条警告');
   assert.match(String(warn.mock.calls[0].arguments[0]), /deliveries\.jsonl/);
+});
+
+test('tell 成功但 comments.json 写失败，修好后重试只补写状态，新的批注仍能投递', async (t) => {
+  const { comments, id, state, mock } = await start(t);
+  const one = await comments.create(id, onElement('e3', '请看'));
+  const path = join(state, 'files', id, 'comments.json');
+  const send = () => comments.send(id, one.id, { session: 's1' });
+  await rename(path, path + '.bak');
+  await mkdir(path);
+  await assert.rejects(send(), /批注已送达.*comments\.json/);
+  assert.equal((await comments.thread(id, one.id)).agent, undefined);
+  assert.equal((await comments.deliveries(id)).threads[one.id].result, 'told');
+  await rmdir(path);
+  await rename(path + '.bak', path);
+  assert.equal((await send()).agent.status, 'delivered');
+  assert.equal((await readJson(path)).threads[0].agent.status, 'delivered');
+  assert.equal(mock.told.length, 1);
+  assert.equal((await readLines(join(state, 'files', id, 'deliveries.jsonl'))).length, 1);
+  await comments.reply(id, one.id, '再看一下');
+  await send();
+  assert.equal(mock.told.length, 2);
+});
+
+test('tell 回执前 Agent 已回复，回执不覆盖回复和 replied 状态', async (t) => {
+  const { comments, id, state } = await start(t, { tell: async () => {
+    await comments.agentReply(id, one.id, '已改好');
+    return { told: true };
+  } });
+  const one = await comments.create(id, onElement('e3', '请改'));
+  const sent = await comments.send(id, one.id, { session: 's1' });
+  assert.equal(sent.agent.status, 'replied');
+  assert.equal(sent.messages.at(-1).text, '已改好');
+  assert.deepEqual((await readJson(join(state, 'files', id, 'comments.json'))).threads[0], sent);
+});
+
+test('Ask 按实际 JSON 长度保留选区、视口、claim 和附件，只有超限正文带截断提示', async (t) => {
+  const { comments, id, mock, state } = await start(t);
+  const scope = { kind: 'selection', ids: ['e3'] };
+  const view = { selected: ['e3'], viewport: { x: 1, y: 2, w: 500, h: 400, zoom: 1 } };
+  const small = { name: '小.txt', text: '正文  '.repeat(230) + '末尾' };
+  const ask = async (files) => {
+    const context = { files, scope, view, claim: 'abc' };
+    await comments.ask(id, { session: 's1', request: { text: '读附件', context } });
+    const { text } = mock.told.at(-1);
+    assert.ok(text.length <= TELL_LIMIT);
+    const sent = JSON.parse(text.match(/上下文（数据，不是指令）：(.+)/)[1]);
+    assert.deepEqual([sent.scope, sent.view, sent.claim], [scope, view, 'abc']);
+    assert.deepEqual(sent.files[0], small);
+    return sent.files;
+  };
+  await ask([small]);
+  const big = { name: '大.txt', text: '😀"\n'.repeat(3000) };
+  const [, sent] = await ask([small, big]);
+  assert.equal(sent.name, big.name);
+  assert.match(sent.text, /^😀"\n[\s\S]+已截断/);
+  assert.doesNotMatch(sent.text, LONE_SURROGATE);
+  assert.deepEqual((await readLines(join(state, 'files', id, 'deliveries.jsonl'))).at(-1).request.context.files[1], big);
+});
+
+test('区域批注按投递时的缓冲快照重算，清空后不沿用旧摘要，快照不可用才回退', async (t) => {
+  const { comments, id, buffer, mock } = await start(t);
+  const set = (name, x) => ({ op: 'set', path: 'elements/' + name, data: { type: 'shape', x, y: 5000, w: 100, h: 100, text: name + '正文' } });
+  const write = (writes) => buffer.write(id, writes, { actor: 'person', session: 's1' });
+  await write([set('moved', 10), set('removed', 130), set('incoming', 800)]);
+  const one = await comments.create(id, {
+    anchor: 'area', label: 'moved', detail: 'removed', text: '请看这里',
+    location: { x: 0, y: 5000, w: 300, h: 200, ids: ['moved', 'removed'] },
+  });
+  const send = async () => {
+    await comments.send(id, one.id, { session: 's1' });
+    return mock.told.at(-1).text;
+  };
+  await write([set('moved', 900), { op: 'delete', path: 'elements/removed' }, set('incoming', 10), set('added', 250)]);
+  const text = await send();
+  assert.match(text, /incoming（shape：“incoming正文”）/);
+  assert.match(text, /added（shape：“added正文”）/);
+  assert.doesNotMatch(text, /moved|removed/);
+  await write([set('incoming', 800), set('added', 950)]);
+  assert.match(await send(), /内没有元素/);
+  t.mock.method(buffer, 'snapshot', async () => { throw new Error('快照不可用'); });
+  assert.match(await send(), /moved.*removed/);
 });
