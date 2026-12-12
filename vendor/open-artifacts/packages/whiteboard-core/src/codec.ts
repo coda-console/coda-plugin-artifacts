@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：按插件的元素 JSON 字节数检查同步上限，见 CHANGES.md。
 /**
  * The board's document layout: how a board splits into store documents and
  * how documents compose back into a board.
@@ -15,10 +16,10 @@
  */
 
 import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
-import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
+import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
 import { persistedElementOf } from './derived.ts';
 import { EMPTY_SVG_DATA_URL, normalizeImageSource, svgBase64ToTextDataUrl } from './image-source.ts';
-import { canonicalValuesEqual, escapedJsonByteLength, jsonValueDepth } from './json.ts';
+import { canonicalValuesEqual, jsonValueDepth } from './json.ts';
 
 /** The meta document: title and drawing order. */
 export const BOARD_META_PATH = 'board/meta';
@@ -32,8 +33,6 @@ export const BOARD_INKS_PATH = 'board/inks';
 export const BOARD_CLAIM_PREFIX = 'board/claim-';
 /** Collections the board reads. */
 export const BOARD_COLLECTIONS = [ELEMENTS_COLLECTION, 'board'] as const;
-/** Largest single document the page writes. */
-export const MAX_SYNC_RECORD_BYTES = 204_800;
 /** Deepest document the page writes. */
 export const MAX_SYNC_RECORD_DEPTH = 8;
 /** Largest whole board the page keeps syncing. */
@@ -242,7 +241,7 @@ export function isReplaceOnlyPath(path: string): boolean {
  * bytes, too deep, or the whole board over the live-sync budget.
  */
 export function refuseDocument(path: string, value: unknown, boardBytes: number): string | undefined {
-  const bytes = escapedJsonByteLength(value);
+  const bytes = new TextEncoder().encode(JSON.stringify(value)).length;
   const kb = Math.ceil(bytes / 1024);
   if (bytes > MAX_SYNC_RECORD_BYTES) {
     return path.startsWith(`${ELEMENTS_COLLECTION}/`)

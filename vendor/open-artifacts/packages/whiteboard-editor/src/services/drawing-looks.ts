@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：纹理画风不再用手绘白名单拦截 SVG，见 CHANGES.md。
 /**
  * The look service: paints the textured drawing looks (marker, watercolor,
  * paper) and keeps what it painted.
@@ -13,7 +14,7 @@
  * the plain drawing, or the painting they showed before the drawing changed.
  */
 
-import { decodeSvgDataUrl, imageDrawingLook, unknownSvgParts, type BoardElement, type ColorScheme, type ElementId } from '@openartifactsai/whiteboard-core';
+import { decodeSvgDataUrl, imageDrawingLook, type BoardElement, type ColorScheme, type ElementId } from '@openartifactsai/whiteboard-core';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SETTLE_MS, lookPaintKey, lookPaintSize, type RasterLook } from '../lib/drawing-looks.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -150,7 +151,7 @@ export function retainDrawingLook(key: string): () => void {
 /**
  * Paints a drawing in a look (once per key; repeated asks share the work).
  * Resolves to its object URL, or `undefined` when it cannot be painted: not
- * a drawing, one that fails vetting (it stays grey), or no canvas to paint on.
+ * a drawing, one that cannot be decoded, or no canvas to paint on.
  */
 export function requestDrawingLook(request: LookRequest): Promise<string | undefined> {
   const { key, width, height } = lookRequestKey(request);
@@ -159,8 +160,8 @@ export function requestDrawingLook(request: LookRequest): Promise<string | undef
   if (unpaintable.has(key)) return Promise.resolve(undefined);
   const running = pending.get(key);
   if (running !== undefined) return running;
-  const svg = decodeSvgDataUrl(request.src);
-  if (svg === undefined || unknownSvgParts(svg).length > 0) {
+  const svg = decodeSvgDataUrl(request.src, true);
+  if (svg === undefined) {
     unpaintable.add(key);
     return Promise.resolve(undefined);
   }

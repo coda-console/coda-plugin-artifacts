@@ -60,7 +60,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activate, buffer, comments } from '../plugin/main.mjs';
@@ -72,7 +72,10 @@ const PLUGIN = join(ROOT, 'plugin');
 const WORK = join(ROOT, '.cache', 'harness');
 const STATE = join(WORK, 'state');
 const PROFILE = join(WORK, 'chrome-profile');
-const CHROME = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// 独立检出的检查也能复用本机解压的 Chrome for Testing 无头版。
+const SYSTEM_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const HEADLESS_SHELL = join(homedir(), 'Library', 'Caches', 'coda-plugin-artifacts', 'chrome-headless-shell', 'chrome-headless-shell');
+const CHROME = process.env.CHROME_PATH ?? (existsSync(SYSTEM_CHROME) ? SYSTEM_CHROME : HEADLESS_SHELL);
 const ENTRY = 'view/index.html';
 const IOS = process.argv.includes('--ios');
 const IOS_WIDTH = 390;
@@ -97,7 +100,7 @@ const NEWCOMER = 'harness-newcomer';
 // 端到端检查：每种跑法都做，都算关键项。
 const E2E = ['entry-empty', 'interaction', 'edit-create', 'edit-text', 'file-written', 'reopen', 'startup-fast', 'leave-confirm', 'leave-discard', 'external-edit', 'agent-write', 'conflict-notice', 'reconnect-replay', 'reconnect-reset',
   'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'history-identity', 'history-restore', 'history-panel',
-  'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
+  'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   ...(IOS ? ['history-panel-narrow'] : [])];
@@ -535,6 +538,8 @@ async function openHistoryPanel(h) {
   if (await h.deepHas('.wb-history-panel')) return;
   await h.key('Escape', 'Escape', 27);
   await h.mouseClick(await h.center('button[aria-label^="Zoom "]'));
+  // Chrome 159 的 iPhone 跑法会忽略菜单刚弹出时的点击，和下面的右键菜单一样。
+  if (IOS) await sleep(700);
   const items = `${h.DEEP}('[role^="menuitem"]').map((node) => node.textContent.trim() + ':' + (node.getAttribute('aria-checked') ?? '-')).join(' | ')`;
   const before = await h.evaluate(h.view(), items);
   await clickDeep(h, '[role^="menuitem"]', 'Version history');
@@ -1728,6 +1733,19 @@ try {
   });
   await editorChecks(harness());
 
+  await step('prototype-svg', '带文字的原型 SVG 在画布里加载原图', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 728"><text x="12" y="40" font-family="sans-serif" style="fill:#456">原型</text></svg>';
+    const src = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+    const data = { type: 'image', x: 0, y: 0, w: 390, h: 728, src };
+    await buffer.write(fileId, [{ op: 'set', path: 'elements/prototype', data }], { actor: 'agent', session: SESSION });
+    const loaded = await until('原型图片加载完成', () => evaluate(viewContext, `(() => {
+      const img = document.querySelector('#root [data-wb-id="prototype"] img');
+      return img?.complete && img.naturalWidth > 0 && img.src;
+    })()`));
+    if (loaded !== src) throw new Error('原型 SVG 被替换成占位图或其他内容');
+    return '图片加载成功，src 与写入的 SVG 一致';
+  });
+
   // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
   const reloadView = async () => {
     const stale = viewContext;
@@ -1736,7 +1754,7 @@ try {
     await recordPointer(viewContext);
     return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
   };
-  // 大白板：加一张约 90 KB 的噪点图（OA 内嵌位图的上限是 100 KB 字符），快照超过 64 KB。快照经请求取，启动照样在上限内完成。
+  // 大白板：加一张约 90 KB 的噪点图，快照超过 64 KB。快照经请求取，启动照样在上限内完成。
   await step('large-board-open', '大白板（快照超过 64 KB）照样在启动上限内打开', async () => {
     const src = noisePng(150);
     await buffer.write(fileId, [{ op: 'set', path: 'elements/big', data: { type: 'image', x: 1600, y: 1600, w: 100, h: 100, src } }], { actor: 'agent', session: SESSION });

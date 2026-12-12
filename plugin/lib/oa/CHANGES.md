@@ -8,6 +8,12 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-12：白板原型 SVG
+
+- `whiteboard-core/src/` 删除 `drawn-svg/vetting.ts` 及 `index.ts` 的导出，`check.ts`、`drawn-svg/layers.ts` 去掉手绘白名单检查。
+- `whiteboard-editor/src/export/drawn-svg.ts` 和 `services/drawing-looks.ts` 保留渐变定义、标题和说明，照常重绘其余几何图形。带文字、裁剪等内容的 SVG 跳过重绘，使用 `currentColor` 且根元素未指定 `color` 时补上画笔颜色。解码失败或 XML 不是有效 SVG 时显示占位图。
+- `whiteboard-core/src/schema.ts`、`image-source.ts`、`codec.ts` 将内嵌图片和编辑器同步上限对齐到单元素 JSON 262,144 字节。
+
 ## 2026-12-12：裁剪编辑器
 
 去掉在 Coda 里用不上的功能，从源头删：删掉功能的模块、它的导入和登记、只为它存在的类型、状态、菜单项和样式，产物里不再有它的代码。不用 CSS 隐藏、开关或空实现。白板的核心编辑、批注、版本面板、Ask、图片（含裁剪）、箭头不动。

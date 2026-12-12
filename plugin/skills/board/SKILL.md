@@ -95,7 +95,8 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 - **看原图**：用 `coda-artifacts_board_image`（`file`、`id`）。它把图片存成会话临时目录 `tool-results/` 里的一个文件，交回路径和字节数，再用你的读文件工具打开这个路径。文件名没有扩展名；读文件工具认不出时，先按摘要的 `mime` 复制成带扩展名（`.png`、`.jpg`、`.webp`、`.svg`）的文件再读。`src` 不是 data URL 的元素回 `invalid`。
 - **不要整个 `set` 图片元素**：你手里只有摘要，没有原图。`set` 时 `src` 必须是图片的 data URL，写摘要（或把摘要转成文字）整批以 `invalid` 拒绝。
 - **改位置、大小、裁剪用 `update`**，只给要改的字段（`x`、`y`、`w`、`h`、`crop`），不带 `src`。`update` 的补丁里 `src` 是摘要也以 `invalid` 拒绝。
-- 换图才在 `src` 写新图片的 data URL（`png`、`jpeg`、`webp` 不超过 100 KB，或 SVG）。
+- 换图才在 `src` 写新图片的 data URL。支持 Base64 编码的 PNG、JPEG、WebP 和 SVG，带文字的原型 SVG 可直接显示。SVG 也可用文本 data URL，需带 `xmlns` 和 `viewBox`，把 `#` 写成 `%23`。
+- 单元素 JSON 上限为 262 KB（262,144 字节），包括图片 data URL 和其他字段。请为 Base64 编码后的体积留足空间。
 
 ## 版本
 

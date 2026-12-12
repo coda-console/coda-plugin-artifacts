@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：移除手绘白名单导出，见 CHANGES.md。
 /**
  * `@openartifactsai/whiteboard-core`: the Whiteboard artifact model, shared by
  * the editor page, the type server and agent-side checks. Pure TypeScript,
@@ -51,7 +52,6 @@ export * from './arrows/end-snap.ts';
 export * from './arrows/bend-drag.ts';
 export * from './drawn-svg/xml.ts';
 export * from './drawn-svg/svg-geometry.ts';
-export * from './drawn-svg/vetting.ts';
 export * from './drawn-svg/restyle.ts';
 export * from './drawn-svg/contrast.ts';
 export * from './drawn-svg/looks.ts';

@@ -5,7 +5,8 @@ const MAX_BOARD_ELEMENTS = 800;
 const MAX_TEXT_CHARS = 4e3;
 const MAX_LABEL_CHARS = 200;
 const MAX_STROKE_POINTS = 4e3;
-const MAX_RASTER_DATA_URL_CHARS = 102400;
+const MAX_SYNC_RECORD_BYTES = 262144;
+const MAX_RASTER_DATA_URL_CHARS = MAX_SYNC_RECORD_BYTES;
 const COORDINATE_LIMIT = 1e6;
 const MIN_ELEMENT_SIZE = 8;
 const MAX_ELEMENT_SIZE = 8e3;
@@ -155,8 +156,8 @@ function truncateAuthorName(name) {
 }
 const RASTER_DATA_URL_PATTERN = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 const SVG_BASE64_DATA_URL_PATTERN = /^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/;
-const MAX_SVG_SOURCE_CHARS = 36e3;
-const MAX_SVG_DATA_URL_CHARS = 49152;
+const MAX_SVG_SOURCE_CHARS = MAX_SYNC_RECORD_BYTES / 4 * 3;
+const MAX_SVG_DATA_URL_CHARS = MAX_SYNC_RECORD_BYTES;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
 const SVG_PARSE_NAMESPACE = "urn:whiteboard:svg";
@@ -4306,6 +4307,7 @@ export {
   ELEMENT_ID_PATTERN,
   ELEMENT_TYPES,
   MAX_BOARD_ELEMENTS,
+  MAX_SYNC_RECORD_BYTES,
   boardFileJsonReplacer,
   buildBoardFile,
   composeBoard,
@@ -4315,5 +4317,6 @@ export {
   normalizeImageSource,
   orderElementsForReading,
   parseBoardContent,
-  parseBoardFile
+  parseBoardFile,
+  toStoredElement
 };

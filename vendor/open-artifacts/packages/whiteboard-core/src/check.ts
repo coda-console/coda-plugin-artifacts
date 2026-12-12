@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：删除手绘白名单及灰框提示，见 CHANGES.md。
 /**
  * Whole-board checks over the stored documents (see `codec.ts` for the
  * layout): what the editor would drop, refuse to sync or quietly repair.
@@ -21,7 +22,6 @@ import {
   refuseDocument,
   type DocumentValue,
 } from './codec.ts';
-import { UNKNOWN_SVG_PART, unknownSvgParts } from './drawn-svg/vetting.ts';
 import { savedIdeaPath, VERSION_OPTION_LIMITS } from './ideas.ts';
 import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS, UPLOADED_BLOB_PATH_PATTERN, normalizeImageSource } from './image-source.ts';
 import { escapedJsonByteLength } from './json.ts';
@@ -64,11 +64,6 @@ export interface BoardCheckOptions {
 /* Drawings                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** More nested `<g>` than this and the page shows a grey box. */
-export const MAX_DRAWING_GROUP_DEPTH = 5;
-/** More `opacity` attributes than this and the page shows a grey box. */
-export const MAX_DRAWING_OPACITY = 64;
-
 /** The SVG text of a drawing's data URI: `undefined` when it does not decode. */
 function drawingText(src: string): string | undefined {
   const comma = src.indexOf(',');
@@ -84,17 +79,6 @@ function drawingText(src: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** Deepest nesting of `<g>` in an SVG text. */
-function groupDepth(svg: string): number {
-  let depth = 0;
-  let deepest = 0;
-  for (const match of svg.matchAll(/<(\/?)g(?=[\s/>])[^>]*?(\/?)>/g)) {
-    if (match[1]) depth = Math.max(0, depth - 1);
-    else if (!match[2]) deepest = Math.max(deepest, ++depth);
-  }
-  return deepest;
 }
 
 const countText = (count: number): string => count.toLocaleString('en-US');
@@ -126,9 +110,7 @@ function drawingSizeFindings(src: string, svg: string, base64: boolean): Array<[
 /**
  * Findings about an image's SVG drawing (`data:image/svg+xml…`): a raw `#`,
  * a URI that does not decode or holds no `<svg>`, a drawing over the size
- * limits (saying by how much), and what makes the page
- * show a grey box instead (nesting, opacity layers, parts it does not know).
- * Empty for any other source.
+ * limits (saying by how much). Empty for any other source.
  */
 export function drawingFindings(src: unknown): Array<[BoardCheckLevel, string]> {
   if (typeof src !== 'string' || !src.startsWith('data:image/svg+xml')) return [];
@@ -140,22 +122,6 @@ export function drawingFindings(src: unknown): Array<[BoardCheckLevel, string]> 
   if (svg === undefined) return [['error', 'The SVG data URI does not decode (a lone % is written %25).']];
   const findings = drawingSizeFindings(src, svg, base64);
   if (!/^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/i.test(svg)) return [...findings, ['error', 'The SVG data URI holds no <svg> element.']];
-  const depth = groupDepth(svg);
-  if (depth > MAX_DRAWING_GROUP_DEPTH) {
-    findings.push(['error', `<g> groups nest ${depth} deep; with more than ${MAX_DRAWING_GROUP_DEPTH} nested <g> the page shows a grey box instead of the drawing. Flatten the groups.`]);
-  }
-  const opacity = svg.match(/\sopacity\s*=/g)?.length ?? 0;
-  if (opacity > MAX_DRAWING_OPACITY) {
-    findings.push(['error', `${opacity} opacity attributes; from the ${MAX_DRAWING_OPACITY + 1}th the page shows a grey box instead of the drawing. Use fill-opacity / stroke-opacity, or fewer.`]);
-  }
-  if (normalizeImageSource(src) === undefined) return findings; // reported as a source the board does not allow
-  const parts = unknownSvgParts(svg).filter((part) => !(part === UNKNOWN_SVG_PART && findings.length));
-  if (parts.length) {
-    findings.push([
-      'error',
-      `The page shows a grey box instead of this drawing: it has ${parts.join(', ')}. Keep to path, rect, circle, ellipse, line, polyline, polygon, g, defs and gradients with plain attributes.`,
-    ]);
-  }
   return findings;
 }
 

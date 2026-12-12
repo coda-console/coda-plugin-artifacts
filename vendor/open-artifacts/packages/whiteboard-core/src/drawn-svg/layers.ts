@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：图层编辑只检查 XML 和图层结构，见 CHANGES.md。
 /**
  * Layers of a drawing: the `<g>` elements right under the root `<svg>` whose
  * `id` reads as a name (`sun-rays` → "sun rays"). A layer with
@@ -6,7 +7,7 @@
  * Layers are found by reading the SVG text itself (no DOM), so each one's
  * place in the text is known and an edit (moving a layer, hiding or showing
  * it) rewrites only that span. Every edited drawing is checked again before
- * it is used: still within the size limits, still showing (vetting), and
+ * it is used: still within the size limits, well-formed, and
  * with its layers in the intended order.
  *
  * The shapes of each layer (as {@link drawingPaintPlan} reads them) give
@@ -16,7 +17,6 @@
 import { MAX_SVG_SOURCE_CHARS, normalizeImageSource, svgToBase64DataUrl } from '../image-source.ts';
 import { sanitizeShortLabel } from '../links.ts';
 import { drawingPaintPlan, type DrawingPaintPart } from './looks.ts';
-import { unknownSvgParts } from './vetting.ts';
 import { parseSvgTree, type XmlElement } from './xml.ts';
 
 /** Most layers a drawing may have (more and it has none). */
@@ -229,7 +229,7 @@ export function checkLayeredSvg(svg: string, ids: readonly string[]): string | L
   if (svg.length > MAX_SVG_SOURCE_CHARS || normalizeImageSource(svgToBase64DataUrl(svg)) === undefined) return 'long';
   const layers = drawingLayersOf(svg);
   const same = layers !== undefined && layers.length === ids.length && layers.every((layer, index) => layer.id === ids[index]);
-  return same && unknownSvgParts(svg).length === 0 ? svg : 'unread';
+  return same && typeof parseSvgTree(svg) !== 'string' ? svg : 'unread';
 }
 
 /**
@@ -361,10 +361,10 @@ function partsBox(parts: readonly DrawingPaintPart[]): LayerBox | undefined {
   return left <= right && top <= bottom ? [left, top, right, bottom] : undefined;
 }
 
-/** Reads the shapes of each layer; `undefined` when the drawing has no layers, does not vet or is not laid out plainly. */
+/** Reads the shapes of each layer; `undefined` when the drawing has no layers, cannot be parsed or is not laid out plainly. */
 export function readDrawingLayerShapes(svg: string): DrawingLayerShapes | undefined {
   const layers = drawingLayersOf(svg);
-  if (layers === undefined || unknownSvgParts(svg).length > 0) return undefined;
+  if (layers === undefined) return undefined;
   const root = parseSvgTree(svg);
   if (typeof root === 'string') return undefined;
   const size = plainSize(root);

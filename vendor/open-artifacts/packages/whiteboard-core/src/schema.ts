@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：统一单文档和图片上限，见 CHANGES.md。
 /**
  * The Whiteboard element schema: every element type, its fields, the named
  * enums (colors, sizes, shapes, arrow ends) and the limits the page and the
@@ -24,8 +25,10 @@ export const MAX_TEXT_CHARS = 4000;
 export const MAX_LABEL_CHARS = 200;
 /** Most points (x, y pairs) of one stroke. */
 export const MAX_STROKE_POINTS = 4000;
+/** Largest single JSON document the page writes, in UTF-8 bytes. */
+export const MAX_SYNC_RECORD_BYTES = 262_144;
 /** Longest inline raster image (`data:image/png;base64,…`), in characters. */
-export const MAX_RASTER_DATA_URL_CHARS = 102_400;
+export const MAX_RASTER_DATA_URL_CHARS = MAX_SYNC_RECORD_BYTES;
 /** Coordinates are clamped to ±this. */
 export const COORDINATE_LIMIT = 1e6;
 /** Smallest width or height of an element. */

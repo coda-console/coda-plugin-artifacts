@@ -2,6 +2,7 @@
 // 示例白板的 e12 是 OA 存成文字形式的 SVG（data:image/svg+xml,<svg…>，几百字节，history.mjs 的 brief 不截它），另加一张大的 PNG。
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { elementForAgent, imageDigest } from '../plugin/lib/formats/board-elements.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -11,7 +12,7 @@ import { BOARD_KIND, registerTools } from '../plugin/lib/tools.mjs';
 import { kindOf, setup } from './support/mock-coda.mjs';
 
 const FILE = 'board.board.json';
-const PNG_BYTES = randomBytes(70_000); // base64 后约 93 KB，在 OA 的 100 KB 以内
+const PNG_BYTES = randomBytes(70_000); // base64 后约 93 KB
 const PNG = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
 const OTHER_SVG = 'data:image/svg+xml;base64,PHN2Zy8+';
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -177,4 +178,96 @@ test('流 image：原图的字节和类型，sha256 与摘要一致；不是图�
   await buffer.write(id, [{ op: 'update', path: 'elements/p1', patch: { src: '/_blob/0123456789abcdef0123456789abcdef' }, ifMatch: (await doc('elements/p1')).sha256 }], { actor: 'person', session: 's1' });
   await assert.rejects(image({ file: FILE, id: 'p1' }), { code: 'invalid', message: /_blob/ });
   assert.equal((await call('read', { file: FILE, ids: ['p1'] })).full[0].data.src, '/_blob/0123456789abcdef0123456789abcdef', '不是 data URL 的 src 原样给');
+});
+
+// Node 直接加载编辑器源码，按 vendor 包的入口解析 OA 内部引用，无需安装构建依赖。
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
+    if (!match) return next(name, context);
+    return next(new URL(`../vendor/open-artifacts/packages/${match[1]}/src/${match[2] ?? 'index'}.ts`, import.meta.url).href, context);
+  },
+});
+const { drawnImageSrc, UNREADABLE_DRAWING_SVG } = await import('../vendor/open-artifacts/packages/whiteboard-editor/src/export/drawn-svg.ts');
+const { refuseDocument } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/codec.ts');
+hooks.deregister();
+
+const svgUrl = (svg) => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+const prototypeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 728">
+<defs><clipPath id="clip"><rect width="390" height="728"/></clipPath><circle id="dot" r="8"/></defs>
+<g clip-path="url(#clip)"><use href="#dot" x="20" y="20"/><text x="20" y="60" font-family="sans-serif" style="fill:currentColor">原型</text></g>
+</svg>`;
+const picture = { type: 'image', x: 0, y: 0, w: 390, h: 728 };
+
+test('带文字和引用的原型 SVG：文本和 Base64 均能写入、读回，画笔和画风保留原图', async (t) => {
+  const { call, doc } = await start(t);
+  const svg = prototypeSvg.replace('currentColor', '#456').replace('</svg>', '<!--' + 'a'.repeat(180_000) + '--></svg>');
+  const base64 = svgUrl(svg);
+  const text = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  for (const [id, src] of [['base', base64], ['text', text]]) {
+    const path = 'elements/' + id;
+    const result = await call('write', { file: FILE, writes: [{ op: 'set', path, data: { ...picture, src } }] });
+    assert.equal(result.written, true);
+    const { data } = await doc(path);
+    assert.equal(normalizeImageSource(data.src), base64);
+    assert.equal(refuseDocument(path, { ...data, src: base64 }, 0), undefined);
+    for (const style of ['plain', 'draft']) {
+      assert.equal(drawnImageSrc({ src, style }, 'ink'), src);
+      assert.equal(drawnImageSrc({ src: base64, style }, 'chalk'), base64);
+    }
+  }
+});
+
+test('解码失败、非 SVG 和破损 XML 都用占位图', () => {
+  for (const src of ['data:image/svg+xml;base64,!', 'data:image/svg+xml;base64,A', svgUrl('<html/>'), svgUrl('<svg xmlns="http://www.w3.org/2000/svg"><g></svg>')]) {
+    for (const style of ['plain', 'comic']) assert.equal(drawnImageSrc({ src, style }, 'ink'), svgUrl(UNREADABLE_DRAWING_SVG));
+  }
+});
+
+test('纯几何 SVG 仍按画笔着色、按蓝图画风重绘', () => {
+  const src = svgUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="5" y="5" width="90" height="90" fill="currentColor"/></svg>');
+  const draw = (style, pen) => Buffer.from(drawnImageSrc({ src, style }, pen).split(',')[1], 'base64').toString();
+  assert.match(draw('plain', 'ink'), /^<svg color="#0B0B0B"/);
+  assert.notEqual(draw('plain', 'chalk'), draw('plain', 'ink'));
+  assert.match(draw('blueprint', 'ink'), /fill="#1E4E8C"/);
+});
+
+test('带渐变定义的几何 SVG 保留定义和说明，其余几何图形仍按画笔与画风重绘', () => {
+  const src = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <title>渐变</title><desc>色块和线段</desc>
+    <defs><linearGradient id="sky"><stop stop-color="#123"/></linearGradient></defs>
+    <circle cx="10" cy="10" r="5" fill="url(#sky)"/>
+    <rect x="20" y="20" width="60" height="60" fill="#abc"/>
+    <line x1="10" y1="90" x2="90" y2="90" stroke="currentColor"/>
+  </svg>`);
+  const draw = (style, pen) => Buffer.from(drawnImageSrc({ src, style }, pen).split(',')[1], 'base64').toString();
+  const ink = draw('plain', 'ink');
+  assert.match(ink, /<title>渐变<\/title><desc>色块和线段<\/desc>/);
+  assert.match(ink, /<linearGradient id="sky"><stop stop-color="#123"/);
+  assert.match(ink, /<path [^>]*stroke="#abc"/);
+  assert.match(ink, /<path [^>]*fill="currentColor"/);
+  assert.match(draw('plain', 'chalk'), /<svg [^>]*color="#EFEFEF"/);
+  assert.match(draw('draft', 'ink'), /fill="#F5F0E4"/);
+  assert.match(draw('comic', 'ink'), /color="#141414"/);
+  assert.match(draw('blueprint', 'ink'), /fill="#1E4E8C"/);
+});
+
+test('不能重绘的原型 SVG 在深色白板只补 currentColor 的根颜色', () => {
+  const src = svgUrl(prototypeSvg);
+  const chalk = svgUrl(prototypeSvg.replace('<svg ', '<svg color="#EFEFEF" '));
+  for (const style of ['plain', 'draft']) assert.equal(drawnImageSrc({ src, style }, 'chalk'), chalk);
+});
+
+test('超出单元素 JSON 预算的图片写入提示字节上限', async (t) => {
+  const { call } = await start(t);
+  const tooLarge = [
+    'data:image/png;base64,' + 'A'.repeat(262_144),
+    // Base64 本身放得下，规整成文本后 JSON 转义引号超限。
+    svgUrl(prototypeSvg.replace('</svg>', '<!--' + '"'.repeat(132_000) + '--></svg>')),
+    'data:image/svg+xml,' + prototypeSvg.replaceAll('#', '%23').replace('</svg>', ' '.repeat(200_000) + '</svg>'),
+  ];
+  for (const src of tooLarge) {
+    const writes = [{ op: 'set', path: 'elements/huge', data: { ...picture, src } }];
+    await assert.rejects(call('write', { file: FILE, writes }), { code: 'invalid', message: /elements\/huge.*262144 字节/ });
+  }
 });
