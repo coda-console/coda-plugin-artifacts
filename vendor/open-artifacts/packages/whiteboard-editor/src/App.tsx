@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Whiteboard editor: connects to the host, starts live sync, and lays
  * out the board surface with its floating chrome.
@@ -43,39 +43,6 @@ import './tools/index.ts';
 
 type Phase = { kind: 'starting' } | { kind: 'ready' } | { kind: 'failed'; message: string };
 
-/**
- * The running board. Starting it wires page-wide singletons (the session,
- * the sync engine, input listeners), so it starts once per page: React's
- * development double mount (unmount, then mount again at once) keeps the
- * same run instead of tearing it down under the second mount.
- */
-let run: { ready: Promise<() => void>; holders: number; stopTimer: ReturnType<typeof setTimeout> | undefined } | null = null;
-
-/** Starts the board, or joins the run already started. */
-function holdBoard(): Promise<unknown> {
-  run ??= { ready: startBoard(), holders: 0, stopTimer: undefined };
-  clearTimeout(run.stopTimer);
-  run.stopTimer = undefined;
-  run.holders += 1;
-  return run.ready;
-}
-
-/** Leaves the run; the last holder stops it, unless the editor mounts again right away. */
-function releaseBoard(): void {
-  const current = run;
-  if (!current) return;
-  current.holders -= 1;
-  if (current.holders > 0) return;
-  current.stopTimer = setTimeout(() => {
-    if (run !== current || current.holders > 0) return;
-    run = null;
-    current.ready.then(
-      (stop) => stop(),
-      () => {},
-    );
-  }, 0);
-}
-
 /** The editor root. */
 export function App() {
   const paused = useBoardRecovery((state) => state.paused);
@@ -84,18 +51,15 @@ export function App() {
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
 
   useEffect(() => {
-    let cancelled = false;
-    holdBoard()
+    const controller = new AbortController();
+    startBoard(controller.signal)
       .then(() => {
-        if (!cancelled) setPhase({ kind: 'ready' });
+        if (!controller.signal.aborted) setPhase({ kind: 'ready' });
       })
       .catch((error: unknown) => {
-        if (!cancelled) setPhase({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
+        if (!controller.signal.aborted) setPhase({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
       });
-    return () => {
-      cancelled = true;
-      releaseBoard();
-    };
+    return () => controller.abort();
   }, []);
 
   // The board is shown once loaded and its first view has settled (see services/reveal.ts).

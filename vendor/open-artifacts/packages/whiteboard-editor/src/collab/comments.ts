@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -70,7 +71,7 @@ function placeNow(anchor: string) {
  * out about it), limits, permissions and agent requests. Its store is
  * {@link useComments}.
  */
-export const boardComments = createComments<BoardAnchor>({
+const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
   parse: (anchor) => ({ anchor }),
   serialize: (anchor) => anchor.anchor,
@@ -98,7 +99,8 @@ export const boardComments = createComments<BoardAnchor>({
 });
 
 /** The comments store (threads, the open card, the draft, the list). */
-export const useComments = boardComments.store;
+export let boardComments = createBoardComments();
+export let useComments = boardComments.store;
 
 /**
  * Comment mode under the pointer (board units): the area being dragged, and
@@ -321,5 +323,7 @@ export function startComments(): () => void {
   reportToShell();
   return () => {
     for (const stop of stops.reverse()) stop();
+    boardComments = createBoardComments();
+    useComments = boardComments.store;
   };
 }

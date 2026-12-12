@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：纹理画风不再用手绘白名单拦截 SVG，见 CHANGES.md。
+// 已修改（Coda Artifacts）：纹理画风不再用手绘白名单拦截 SVG；卸载时关闭绘图 Worker 并结束等待。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The look service: paints the textured drawing looks (marker, watercolor,
  * paper) and keeps what it painted.
@@ -241,6 +241,10 @@ export function startDrawingLooks(): () => void {
     offCamera();
     offBoard();
     generation++;
+    worker?.terminate();
+    worker = undefined;
+    for (const answer of answers.values()) answer.resolve(null);
+    answers.clear();
     pending.clear();
     consumers.clear();
     publishWithout(paintings.keys());

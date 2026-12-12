@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：卸载时清空最近提问时间。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent that owns the board: whether it can be reached and is working,
  * and sending it requests. Every on-board "Ask" entry ends here; the agent
@@ -81,6 +82,7 @@ export function watchAgent(): () => void {
   }), unavailable);
   return () => {
     off();
+    lastAskAt = 0;
     settleAgent();
   };
 }

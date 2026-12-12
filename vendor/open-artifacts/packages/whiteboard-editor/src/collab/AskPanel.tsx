@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：isTypingTarget 改从 services/keyboard.ts 取（cursor-chat.ts 随多人协作裁掉，两处原本一样）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：isTypingTarget 改从 services/keyboard.ts 取（cursor-chat.ts 随多人协作裁掉，两处原本一样）；旧会话发送失败不恢复到新会话的草稿。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Ask panel: a box above the tool bar where a person writes a request
  * for the agent about the board, the selection or a dragged area. Enter
@@ -105,8 +105,10 @@ export function offerFilesToAsk(files: readonly File[]): void {
  * opens again on the same scope with them as the draft, unless the person has started another one.
  */
 async function sendWithFiles(text: string, scope: AskScope, via: 'panel' | 'area'): Promise<void> {
+  const session = maybeSession();
   const files = takeAttachedFiles();
   const result = await askAgent({ text, target: scopeTarget(scope), via, ...(files.length > 0 ? { files: attachedFilesContext(files) } : {}) });
+  if (session !== maybeSession()) return;
   if (result !== undefined && result.status !== 'failed') return;
   for (const message of giveBackAttachedFiles(files)) toast.add({ title: message });
   const ask = useAsk.getState();

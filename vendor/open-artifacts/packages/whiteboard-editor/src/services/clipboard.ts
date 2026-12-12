@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：粘贴的文字是图片文件的路径（Finder 复制图片时剪贴板里只有路径）时，经宿主的 localFiles 按路径读图片插入；菜单的复制、剪切改用 editor-kit 的 copyWithCommand（同一套复制命令），删掉没人用的「复制为文字」。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：粘贴的文字是图片文件的路径（Finder 复制图片时剪贴板里只有路径）时，经宿主的 localFiles 按路径读图片插入；菜单的复制、剪切改用 editor-kit 的 copyWithCommand（同一套复制命令），删掉没人用的「复制为文字」；卸载后丢弃旧剪贴板及在途粘贴。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board clipboard. {@link installClipboard} handles the page's copy,
  * cut and paste events:
@@ -71,6 +71,7 @@ import { useSelection } from '../state/selection.ts';
 import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, viewCenter } from './navigation.ts';
+import { maybeSession } from './session.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -235,7 +236,9 @@ export function copySelectionCommand(kind: 'copy' | 'cut'): boolean {
  * the toast kit, which the clipboard's pure helpers do not need).
  */
 async function insertMediaFiles(files: readonly File[], at?: Point): Promise<void> {
+  const session = maybeSession();
   const { insertFiles } = await import('./files.ts');
+  if (session !== maybeSession()) return;
   await insertFiles(files, at);
 }
 
@@ -283,7 +286,9 @@ export async function pasteBoardElements(items: readonly BoardElement[], at?: Po
   cutIds = undefined;
   if (items.length === 0 || !ensureEditable()) return false;
   const center = at ?? pointerOrCenter();
+  const session = maybeSession();
   const { kept, left } = await withoutForeignUploads(items);
+  if (session !== maybeSession()) return false;
   const leftVideos = left.filter((item) => item.type === 'image' && item.video !== undefined).length;
   if (left.length === 1 && leftVideos === 0 && imageFile !== undefined && kept.every((item) => item.type === 'sticker')) {
     await insertMediaFiles([imageFile], center);
@@ -400,9 +405,11 @@ interface LocalFiles {
  * was not read (outside the conversation's folder, say).
  */
 async function pastePicturePaths(paths: readonly string[], text: string): Promise<void> {
+  const session = maybeSession();
   const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
   const files = (await runtime?.use('localFiles').catch(() => null)) as LocalFiles | null | undefined;
   const read = files?.readImage ? await Promise.allSettled(paths.map((path) => files.readImage(path))) : [];
+  if (session !== maybeSession()) return;
   const pictures = read.flatMap((one) => (one.status === 'fulfilled' ? [one.value] : [])).filter(isBoardMediaFile);
   const failed = read.find((one): one is PromiseRejectedResult => one.status === 'rejected');
   if (pictures.length > 0) await insertMediaFiles(pictures);
@@ -477,6 +484,8 @@ export function installClipboard(): () => void {
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
   return () => {
+    lastCopy = undefined;
+    cutIds = undefined;
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);

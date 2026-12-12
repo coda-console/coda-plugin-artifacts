@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Requests to the agent made on this board, and where each one stands.
  *
@@ -216,8 +216,9 @@ export async function askAgent(input: AskInput): Promise<AgentSendResult | undef
     },
   });
   const current = useAsks.getState().asks.get(key);
+  if (!current) return;
   // A claim may already have arrived while the send was in flight.
-  if (current && current.status === 'sending') {
+  if (current.status === 'sending') {
     const status = askStatusAfterSend(result);
     patchAsk(key, { status, ...(result.status === 'delivered' && result.drafted ? { drafted: true } : {}), ...(result.id ? { requestId: result.id } : {}) });
     // The host may have said where it stands (a session took it already) before it answered the send.
@@ -268,6 +269,7 @@ export async function sendThreadToAgent(thread: CommentThread, target: AskTarget
   addAsk({ key, text, target, via: 'comment', status: 'sending', at: Date.now(), thread: thread.id, ...(activity ? { activity } : {}) });
   try {
     const sent = await comments.sendToAgent(thread.id);
+    if (comments !== maybeSession()?.comments) return false;
     noteThreadChanged(sent);
     const drafted = sent.agent?.status === 'delivered' && sent.agent.drafted === true;
     if (useAsks.getState().asks.get(key)?.status === 'sending') patchAsk(key, { status: threadAskStatus(sent) ?? 'queued', ...(drafted ? { drafted: true } : {}) });
@@ -276,6 +278,7 @@ export async function sendThreadToAgent(thread: CommentThread, target: AskTarget
     if (ask) for (const listener of [...sentListeners]) listener(ask);
     return true;
   } catch (error) {
+    if (comments !== maybeSession()?.comments) return false;
     patchAsk(key, { status: 'failed' });
     toast.add({ title: 'Could not reach the agent', description: error instanceof Error ? error.message : String(error) });
     return false;
@@ -371,5 +374,6 @@ export function startAsks(): () => void {
     offAsks();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    expiredKeys.clear();
   };
 }

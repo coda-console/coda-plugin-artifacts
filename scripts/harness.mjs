@@ -1887,7 +1887,9 @@ try {
   let secondId = null;
   await step('open-by-path', '按路径打开：工作目录外的、不是白板的写明原因；带引号的绝对路径能打开', async () => {
     await mkdir(join(WORKSPACE, 'notes'));
-    await writeFile(SECOND, fixtureText);
+    const second = JSON.parse(fixtureText);
+    Object.assign(second.items.find((item) => item.id === 'e1'), { id: 'second-title', text: '第二块白板独有标题' });
+    await writeFile(SECOND, JSON.stringify(second));
     await writeFile(join(WORKSPACE, 'notes', 'todo.txt'), 'x');
     const outsideFile = `${WORKSPACE}-outside.board.json`; // 工作目录旁边，确实存在的白板
     await writeFile(outsideFile, fixtureText);
@@ -1920,25 +1922,38 @@ try {
       await waitRendered();
       await until('只留一条事件流', () => net.streams.size === 1);
     };
+    const checkSecond = async () => {
+      const ids = await shownIds();
+      if (!(await shownText('second-title'))?.includes('第二块白板独有标题') || ids.includes('prototype')) {
+        throw new Error(`第二块白板的内容不对：${ids.join('、')}`);
+      }
+    };
+    await checkSecond();
     await switchContext(OTHER);
     await until('新会话回到入口，旧画布和目标已清空', () => evaluate(viewContext, `
       !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
       !document.querySelector('.ca-target select').value && !!document.querySelector('[data-path="sample.board.json"]')`));
     await evaluate(viewContext, `document.querySelector('[data-path="sample.board.json"]').click()`);
     await checkBoard(OTHER, 'sample.board.json');
+    const sampleIds = await shownIds();
+    if (!sampleIds.includes('prototype') || sampleIds.includes('second-title')) throw new Error(`示例白板的内容不对：${sampleIds.join('、')}`);
     await evaluate(viewContext, `window.originalCanvas = document.querySelector('#root [data-wb-id="e5"]'); void 0`);
     await switchContext(OTHER);
     if (!await evaluate(viewContext, 'window.originalCanvas?.isConnected')) throw new Error('相同 context 重载了画布');
-    await evaluate(viewContext, `(async () => {
-      const db = await openartifacts.use('db');
-      await db.write([{ op: 'update', path: 'elements/e5', patch: { text: '同目录会话写入' } }]);
-    })()`);
+    const text = '同目录会话写入';
+    await pasteInView(harness(), { text });
+    const added = await until('示例白板收到编辑器的粘贴', async () => (await moduleElements()).find((item) => item.data.text === text));
+    const pastedId = added.path.slice('elements/'.length);
+    await until('画布显示粘贴的元素', async () => (await shownText(pastedId))?.includes(text));
     const { versions } = await tool('versions', { file: 'sample.board.json' });
     if (versions[0].session !== OTHER || versions[0].actor !== 'person') throw new Error('写入归属错误');
     await waitSaved();
+    if ((await moduleElements()).filter((item) => item.data.text === text).length !== 1) throw new Error('切换后一次粘贴新增了多个元素');
+    await openHistoryPanel(harness());
     await switchContext(SESSION);
     await checkBoard(SESSION, 'notes/second.board.json');
-    if ((await shownText('e5'))?.includes('同目录会话写入')) throw new Error('切回后仍显示另一会话的编辑');
+    await checkSecond();
+    if ((await shownIds()).includes(pastedId) || await deepHas('.wb-history-panel')) throw new Error('切回后仍显示另一会话的编辑或版本面板');
     return '原页面切到同目录会话，打开 sample.board.json，写入记在该会话，切回恢复 notes/second.board.json';
   });
   // 文件被删：栏下写明原因（模块的 missing）。再重启模块（缓冲层关掉、重新 activate，同一个状态目录）：视图重连时模块不认这个文件了（not_found），

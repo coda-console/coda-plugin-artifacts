@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：不再要 room 能力（多人协作已裁掉），会话里去掉 room 和 peerId；不再要 downloads 能力（整板导出已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：不再要 room 能力（多人协作已裁掉），会话里去掉 room 和 peerId；不再要 downloads 能力（整板导出已裁掉）；卸载时释放会话，忽略迟到的连接。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves every capability the board uses.
@@ -33,22 +33,27 @@ export interface Session extends RoleAbilities {
   shell: ShellConnection | null;
 }
 
-const slot = sessionSlot<Session>();
+let slot = sessionSlot<Session>();
+
+export function stopSession(): void {
+  slot = sessionSlot<Session>();
+}
 
 /** The session; throws before {@link startSession} resolved. */
-export const session = slot.session;
+export const session = () => slot.session();
 
 /** The session, or `null` before it started (for code that may run early). */
-export const maybeSession = slot.maybeSession;
+export const maybeSession = () => slot.maybeSession();
 
 /**
  * Connects to the host. Rejects when the document store is unavailable. `shell`: the Shell connection the boot
  * already opened (`null` outside a Shell), so the page keeps one connection; omitted, the session opens its own.
  */
-export async function startSession(shell?: ShellConnection | null): Promise<Session> {
+export async function startSession(shell: ShellConnection | null, signal: AbortSignal): Promise<void> {
   const connected = await connectHost(['db', 'comments', 'assets', 'agent', 'history'], shell);
+  if (signal.aborted) return;
   const { caps, viewer, abilities } = connected;
   const { db, comments, assets, agent, history } = caps;
   if (!db) throw new Error('This page could not reach its board. Open it again from your agent.');
-  return slot.set({ db, comments, assets, agent, history, viewer, ...abilities, shell: connected.shell });
+  slot.set({ db, comments, assets, agent, history, viewer, ...abilities, shell: connected.shell });
 }

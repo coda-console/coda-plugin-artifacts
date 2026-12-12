@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-12：侧栏复用时卸载和重新挂载白板
+
+以下路径相对 `whiteboard-editor/src/`。
+
+- `main.tsx` 提供 `window.codaBoard.mount`，返回卸载函数。`App.tsx`、`services/boot.ts`、`services/session.ts` 在卸载时同步停止服务和释放会话，取消延迟停止机制。
+- `state/reset.ts` 还原白板、选区和工具等状态。`services/storage-scope.ts` 按会话和文件隔离本地缓存。`services/load-recovery.ts`、`services/drawing-looks.ts`、`services/host-sync.ts` 清理加载保护、绘图 Worker 和保存状态。
+- `collab/comments.ts`、`collab/asks.ts`、`collab/AskPanel.tsx` 和 `services/agent.ts` 隔离批注、提问和附件。`services/version-history.ts`、`services/clipboard.ts`、`services/files.ts` 清理预览、剪贴板状态，丢弃上块白板的异步结果。
+
 ## 2026-12-12：白板原型 SVG
 
 - `whiteboard-core/src/` 删除 `drawn-svg/vetting.ts` 及 `index.ts` 的导出，`check.ts`、`drawn-svg/layers.ts` 去掉手绘白名单检查。

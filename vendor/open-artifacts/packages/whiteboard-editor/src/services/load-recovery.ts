@@ -1,9 +1,11 @@
+// 已修改（Coda Artifacts）：卸载时取消加载保护和未完成的锁请求回调。见 vendor/open-artifacts/CHANGES.md。
 import { create } from 'zustand';
 import { useBoard } from '../state/board.ts';
 import { boardScope } from './storage-scope.ts';
 
 export const useBoardRecovery = create(() => ({ paused: false }));
 const SETTLE_MS = 5000;
+let generation = 0;
 let finishGuard: (() => void) | undefined;
 const marker = () => 'wb-load:' + boardScope();
 
@@ -42,13 +44,15 @@ function guard(storage: Storage, key: string, retry: boolean, release: () => voi
 
 /** Web Locks distinguish an interrupted load from another tab currently opening this board. */
 export async function prepareBoardLoad(retry = false): Promise<void> {
+  const current = generation;
   const key = marker();
   try {
     if (!navigator.locks) return guard(sessionStorage, key, retry, () => {});
     await new Promise<void>((ready, reject) => {
       void navigator.locks.request(key, { ifAvailable: true }, (lock) => new Promise<void>((release) => {
         try {
-          guard(lock ? localStorage : sessionStorage, key, retry, release);
+          if (current === generation) guard(lock ? localStorage : sessionStorage, key, retry, release);
+          else release();
           ready();
         } catch (error) {
           release();
@@ -63,6 +67,13 @@ export async function prepareBoardLoad(retry = false): Promise<void> {
 export async function showBoardMedia(): Promise<void> {
   finishGuard?.();
   try { sessionStorage.removeItem(marker() + ':paused'); } catch { /* Storage can be disabled. */ }
+  const current = generation;
   await prepareBoardLoad(true);
+  if (current === generation) useBoardRecovery.setState({ paused: false });
+}
+
+export function stopBoardLoad(): void {
+  generation++;
+  finishGuard?.();
   useBoardRecovery.setState({ paused: false });
 }
