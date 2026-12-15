@@ -1,4 +1,4 @@
-// 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads }，先写临时文件再改名），
+// 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds? }，先写临时文件再改名），
 // 线程形状照 OA 的 CommentThread（runtime/src/capabilities.ts）：anchor、label、detail、location、status、resolvedBy、agent、messages。
 // 同一文件的改动排成一队；写盘后经缓冲层的事件流推一条 { type: 'comments', rev }，打开这个文件的视图据此重新列出（docs/module-api.md 第 10 节）。
 // 发给 agent：用 host.tell 把一段纯文本（deliveryText，不超过 4000 字）交给会话，每次投递记一行 files/<编号>/deliveries.jsonl

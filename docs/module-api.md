@@ -33,7 +33,7 @@ files/<文件编号>/
   ops.jsonl        操作记录，一行一条（见第 5 节）
   snapshots/       快照 <版本>.json：读旧版本时少重放一些的缓存，可以删掉（第 12 节）
   blobs/           大字段 <sha256>：ops.jsonl 和快照里不小于 4 KiB 的字符串，按内容哈希存一份（第 5 节）。不回收
-  comments.json    批注线程 { rev, threads }（第 10 节）
+  comments.json    批注线程和条目 { rev, threads, rounds? }（第 10 节）
   deliveries.jsonl 投递记录，一行一次（第 10 节）
 last/<散列>.json   每个会话上次打开的白板 { session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（「平台诊断」手动存的；启动有一步过了上限或出错时自动存的，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
@@ -302,12 +302,23 @@ const buffer = createBuffer({ host, state });
 await buffer.open({ session, path });                  // → 登记信息
 await buffer.snapshot(id, { checkDisk });              // → 快照；checkDisk 为真时先用 stat 核对一次文件（agent 读时用）
 await buffer.write(id, writes, { actor: 'agent', session, origin, writeId }); // → 回执；失败抛 BufferError（code 同上表）
+// 另可带 item、inferred（agent 的写归属到条目，记进操作记录；回执多一个 version）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
 await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
 await buffer.flush(id);                                // 立即写回
 const off = buffer.onRelease((id) => {});              // 文件释放（空闲、关闭）时调用；回答取消的函数
 await buffer.close();                                  // 见下
+```
+
+批注（`comments`）里给 agent 工具用的函数（第 10、11 节）：
+
+```js
+await comments.agentWrite(id, writes, { session, item });  // → { receipt, item, inferred, notice }：写入并归属到条目
+await comments.agentReply(id, thread, text);               // → 线程：普通回复
+await comments.agentReport(id, thread, text, result);      // → { thread, notice }：回复并报结果（done、failed）
+await comments.agentResolve(id, thread);                   // → 线程：关闭，当前的一轮没结束就补记已处理
+await comments.items(id);                                  // → { rev, items }：这个文件的全部条目
 ```
 
 `close()` 的约定：
@@ -523,7 +534,7 @@ await buffer.close();                                  // 见下
 - 带 `result` 的 `reply` 和 `resolve` 的兜底，条目状态和回复、关闭在**同一次**线程改动里写盘（涨一次 `rev`、推一次 `comments` 事件，同没有条目时一样）；写入推动的状态变化（`processing`、版本点更新）只改 `rounds`，不涨 `rev`、不推事件。
 - 状态机只管条目：线程的 `agent.status`（`delivered`、`replied`）照旧维护，视图靠它显示。
 
-后面各节补上：写入归属（第 11 节 `write`）、回报结果（`reply` 的 `result`）、关闭线程的兜底（`resolve`）。
+写入怎么归属到条目见第 11 节「写入归属」，`reply`、`resolve` 的行为见第 11 节的操作表。
 
 ### 发给 agent
 
@@ -610,7 +621,7 @@ await buffer.close();                                  // 见下
 | `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；以后的文档、表格等格式也用它 | `coda-artifacts_artifact_<操作>` |
 
 - **对象**：工具要一条记录作 `target`。模块 `activate` 时经适配层（`host.tools.records`，Coda 实现里是 `coda.replace`）给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
-- 11 个会话工具均有中文说明，两个协议共用插件的预算。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。参数和调用示例见技能 `board`。
+- 11 个会话工具均有中文说明，两个协议共用插件的预算（宿主在合计超过 8192 B 时提醒，12288 B 是硬线）。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。协议级的说明不计入工具；操作的说明只留一句话，细节（`item`、`result` 怎么用、不带编号时模块怎么处理）写在技能 `board`，参数和调用示例也见那里。
 - **调用的会话**：适配层（`lib/host/coda.mjs`）取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`，交给工具实现的是 `call.session`（不是会话时为 null，工具拒绝：`no_session`）。
   - 依据：`plugin.d.mts` 说 `parent` 是直接调用方（例如发起调用的会话），由发起的后端转述、接收方核对不了；研究记忆插件（`memory`）也这样认会话。
   - 没有 `parent`（不是会话调的），就报 `no_session`，不读写任何东西。

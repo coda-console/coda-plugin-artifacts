@@ -93,7 +93,7 @@ flowchart LR
   | `ops.jsonl` | 操作记录 |
   | `snapshots/` | 快照 |
   | `blobs/` | 记录和快照里的大字段（主要是图片），按内容哈希存一份 |
-  | `comments.json` | 批注线程 |
+  | `comments.json` | 批注线程和条目（线程的一轮交办） |
   | `deliveries.jsonl` | 投递记录 |
 
 - 文件身份是「检出目录 + 相对路径」：同一项目不同工作树里的同一路径，算两份文件。
