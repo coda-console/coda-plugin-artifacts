@@ -38,14 +38,14 @@ test('再次交出的安排：没有轮次或上一轮已结束开新的一轮�
 
 test('状态机：已交出 → 处理中（第一笔写入）→ 已处理；已结束后再写入状态不变、版本点更新；没做成没动过文件时没有版本点', () => {
   const one = round(1);
-  assert.equal(markWritten(one, { at, version: 4, inferred: true }), true);
-  assert.deepEqual([one.state, one.startedAt, one.inferred, one.versionPoint], ['processing', at, true, null]);
-  assert.equal(markWritten(one, { at, version: 5, inferred: false }), false, '处理中再写：什么都不变，版本点在报结果时定');
+  assert.equal(markWritten(one, { at, version: 4 }), true);
+  assert.deepEqual([one.state, one.startedAt, one.inferred, one.versionPoint], ['processing', at, false, null]);
+  assert.equal(markWritten(one, { at, version: 5 }), false, '处理中再写：什么都不变，版本点在报结果时定');
   markEnded(one, 'done', { at: '2026-12-16T08:05:00.000Z', version: 6 });
   assert.deepEqual([one.state, one.inferred, one.endedAt, one.versionPoint, one.reason], ['done', false, '2026-12-16T08:05:00.000Z', 6, null]);
-  assert.equal(markWritten(one, { at, version: 9, inferred: true }), true);
+  assert.equal(markWritten(one, { at, version: 9 }), true);
   assert.deepEqual([one.state, one.inferred, one.versionPoint], ['done', false, 9]);
-  assert.equal(markWritten(one, { at, version: 9, inferred: true }), false, '版本点没变就不算改');
+  assert.equal(markWritten(one, { at, version: 9 }), false, '版本点没变就不算改');
   const idle = round(2);
   markEnded(idle, 'failed', { at, version: 6, reason: '做不到' });
   assert.deepEqual([idle.state, idle.startedAt, idle.versionPoint, idle.reason], ['failed', null, null, '做不到']);
@@ -154,4 +154,186 @@ test('存储：轮次存在 comments.json 的同级键 rounds；没有条目的�
   await writeFile(file, JSON.stringify({ rev: 7, threads: [] }));
   const again = await baselineEnv(t);
   assert.deepEqual((await again.comments.items(again.id)).items, []);
+});
+
+// ---- 写入归属 ----
+import { readOps } from './support/mock-coda.mjs';
+import { FILE } from './support/env.mjs';
+
+const note = (id, text = id) => ({ op: 'set', path: `elements/${id}`, data: { type: 'note', x: 900, y: 0, w: 100, h: 100, text }, ifMatch: null });
+const BARE_RESULT = ['written', 'seq', 'hashes'];
+
+// 发给 s1 的一条线程：回答 { thread, item（t#1） }。
+async function handed(env, label = 'e3', to = 's1') {
+  const thread = await env.comments.create(env.id, onElement([label], `改一下 ${label}`));
+  await env.comments.send(env.id, thread.id, { session: 's1', to });
+  return { thread, item: `${thread.id}#1` };
+}
+const stateOf = async (env, item) => (await env.comments.items(env.id)).items.find((one) => one.item === item);
+// agent 的写入各行（规整一并改的 board/meta 等「normalized」行另看）。
+const opsOf = async (env) => (await readOps(env.state, env.id)).filter((line) => line.actor === 'agent' && !line.normalized && line.path.startsWith('elements/'));
+const version = async (env) => (await env.buffer.snapshot(env.id)).version;
+
+test('写入带完整编号：归到这一条，已交出 → 处理中（记下开始时间），结果里写明归属；再写一笔状态不变', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env);
+  const first = await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  assert.deepEqual([first.written, first.item, 'inferred' in first, 'notice' in first], [true, item, false, false]);
+  const after = await stateOf(env, item);
+  assert.deepEqual([after.state, after.inferred, after.versionPoint, after.endedAt], ['processing', false, null, null]);
+  assert.ok(Date.parse(after.startedAt));
+  const second = await env.call('write', { file: FILE, item, writes: [note('x2')] });
+  assert.equal(second.item, item);
+  assert.deepEqual(await stateOf(env, item), after, '处理中再写：状态、开始时间都不变');
+});
+
+test('写入归属记进操作记录（这一批的每一行带 item）和版本记录；版本列表里有归属的带条目编号，没有归属的输出和以前逐字相同', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env);
+  await env.buffer.write(env.id, [{ op: 'update', path: 'elements/e3', patch: { text: '人改的' } }], { actor: 'person', session: 's1' });
+  await env.call('write', { file: FILE, writes: [note('x0')] });
+  const written = await env.call('write', { file: FILE, item, writes: [note('x1'), note('x2')] });
+  const lines = await opsOf(env);
+  assert.deepEqual(lines.map((line) => [line.path, line.item]), [['elements/x0', undefined], ['elements/x1', item], ['elements/x2', item]]);
+  assert.equal(lines.every((line) => !('inferred' in line)), true, '显式的归属不带 inferred');
+  assert.equal((await readOps(env.state, env.id)).find((line) => line.actor === 'person').item, undefined, '人的写不带 item');
+  const { versions, current } = await env.call('versions', { file: FILE });
+  assert.equal(current, await version(env));
+  const byVersion = (v) => versions.find((line) => line.version === v);
+  assert.equal(byVersion(current).item, item);
+  assert.equal('inferred' in byVersion(current), false);
+  for (const line of versions.filter((one) => one.version !== current)) assert.equal('item' in line, false, `版本 ${line.version} 没有归属，不带 item`);
+  assert.deepEqual(Object.keys(byVersion(current - 1)), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'elements', 'meta'], '没有归属的条目和以前的字段一样');
+  assert.deepEqual(Object.keys(byVersion(current)), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'item', 'elements', 'meta']);
+  // 不给文件：调用会话改过的全部文件，同样带。
+  assert.equal((await env.call('versions', {})).files[0].versions[0].item, item);
+  assert.equal(written.seq > 0, true);
+});
+
+test('视图的版本路由不带条目；人的写的回执、事件不变（没有 version 字段）', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  const { body } = await env.svc('POST', `/files/${env.id}/history`, { session: 's1', scope: 'all' });
+  assert.equal(body.versions[0].actor, 'agent');
+  assert.doesNotMatch(JSON.stringify(body), /item|inferred/);
+  const receipt = await env.svc('POST', `/files/${env.id}/write`, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '人改的' } }], session: 's1' });
+  assert.deepEqual(Object.keys(receipt.body).sort(), ['documents', 'epoch', 'hashes', 'seq']);
+});
+
+test('只给线程编号：归到该线程当前的一轮', async (t) => {
+  const env = await baselineEnv(t);
+  const { thread, item } = await handed(env);
+  assert.equal((await env.call('write', { file: FILE, item: thread.id, writes: [note('x1')] })).item, item);
+  assert.equal((await stateOf(env, item)).state, 'processing');
+});
+
+test('编号不存在：整批拒绝（not_found，effects none），什么都没写——文件、版本、操作记录、条目都不变', async (t) => {
+  const env = await baselineEnv(t);
+  const { thread, item } = await handed(env);
+  const before = { version: await version(env), ops: (await readOps(env.state, env.id)).length, items: await env.comments.items(env.id), docs: (await env.buffer.snapshot(env.id)).documents };
+  const none = (await env.comments.create(env.id, onElement(['e4'], '从没交出过'))).id;
+  for (const bad of [`${thread.id}#2`, `${thread.id}#0`, 't-000000000000', 't-000000000000#1', none, `${none}#1`, `${thread.id}#x`]) {
+    await assert.rejects(env.call('write', { file: FILE, item: bad, writes: [note('x1')] }), { code: 'not_found', effects: 'none' }, bad);
+  }
+  await assert.rejects(env.call('write', { file: FILE, item: '', writes: [note('x1')] }), { code: 'invalid', effects: 'none' });
+  const items = await env.comments.items(env.id);
+  assert.equal(items.items.find((one) => one.item === item).state, 'delivered');
+  assert.deepEqual({ version: await version(env), ops: (await readOps(env.state, env.id)).length, items: before.items.items, docs: (await env.buffer.snapshot(env.id)).documents }, { ...before, items: before.items.items });
+  assert.equal(items.rev - before.items.rev, 1, '只有 create 那一次涨了 rev');
+});
+
+test('冲突（ifMatch 对不上）的写入不归属：条目仍是已交出', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env);
+  const result = await env.call('write', { file: FILE, item, writes: [{ op: 'update', path: 'elements/e3', patch: { text: 'x' }, ifMatch: '0'.repeat(64) }] });
+  assert.equal(result.written, false);
+  assert.equal('item' in result, false);
+  assert.equal((await stateOf(env, item)).state, 'delivered');
+  assert.equal((await opsOf(env)).length, 0);
+});
+
+test('没给 item、交给这个会话的处理中条目恰好 1 条：推断归属（记录里标明推断），结果里写明', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  const result = await env.call('write', { file: FILE, writes: [note('x2')] });
+  assert.deepEqual([result.item, result.inferred, 'notice' in result], [item, true, false]);
+  const lines = await opsOf(env);
+  assert.deepEqual(lines.map((line) => [line.path, line.item, line.inferred]), [['elements/x1', item, undefined], ['elements/x2', item, true]]);
+  const latest = (await env.call('versions', { file: FILE })).versions[0];
+  assert.deepEqual([latest.item, latest.inferred], [item, true]);
+});
+
+test('没给 item、已交出但还没开始处理的条目不参与推断：写入照常，结果和以前逐字相同，条目不动', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env);
+  const result = await env.call('write', { file: FILE, writes: [note('x1')] });
+  assert.deepEqual(Object.keys(result), BARE_RESULT);
+  assert.equal((await stateOf(env, item)).state, 'delivered');
+  assert.equal((await opsOf(env))[0].item, undefined);
+});
+
+test('没给 item、没有任何条目：结果和以前逐字相同（written、seq、hashes）', async (t) => {
+  const env = await baselineEnv(t);
+  const result = await env.call('write', { file: FILE, writes: [note('x1')] });
+  assert.deepEqual(Object.keys(result), BARE_RESULT);
+  assert.equal(result.written, true);
+});
+
+test('没给 item、交给别的会话的处理中条目不参与推断', async (t) => {
+  const env = await baselineEnv(t);
+  const { item } = await handed(env, 'e3', 's2');
+  await env.call('write', { file: FILE, item, writes: [note('x1')] }, 's2');
+  assert.equal((await stateOf(env, item)).state, 'processing');
+  const result = await env.call('write', { file: FILE, writes: [note('x2')] }, 's1');
+  assert.deepEqual(Object.keys(result), BARE_RESULT);
+  assert.equal((await opsOf(env)).at(-1).item, undefined);
+});
+
+test('没给 item、处理中的条目有 2 条以上：照常写入、不归属，结果里列出这几条的编号并说明不计入按条撤回', async (t) => {
+  const env = await baselineEnv(t);
+  const a = await handed(env);
+  const b = await handed(env, 'e4');
+  await env.call('write', { file: FILE, item: a.item, writes: [note('x1')] });
+  await env.call('write', { file: FILE, item: b.item, writes: [note('x2')] });
+  const result = await env.call('write', { file: FILE, writes: [note('x3')] });
+  assert.deepEqual(Object.keys(result), [...BARE_RESULT, 'notice']);
+  assert.equal(result.written, true);
+  assert.match(result.notice, new RegExp(`没带 item.*2 条（${a.item}、${b.item}）.*不会计入按条撤回`));
+  const last = (await opsOf(env)).at(-1);
+  assert.deepEqual([last.path, last.item], ['elements/x3', undefined]);
+  assert.equal((await env.buffer.snapshot(env.id)).documents.some((doc) => doc.path === 'elements/x3'), true);
+});
+
+test('旧的一轮处理中又交出一次：新开一轮，旧的一轮保持原样；两条处理中时不带编号的写入只给提醒', async (t) => {
+  const env = await baselineEnv(t);
+  const { thread, item } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  const before = await stateOf(env, item);
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  const { items } = await env.comments.items(env.id);
+  assert.deepEqual(items.map((one) => [one.item, one.state]), [[item, 'processing'], [`${thread.id}#2`, 'delivered']]);
+  assert.deepEqual(items[0], before, '旧的一轮原样');
+  assert.ok(items[1].base >= before.base);
+  // 只给线程编号归到最近一个没结束的（第 2 轮）。
+  assert.equal((await env.call('write', { file: FILE, item: thread.id, writes: [note('x2')] })).item, `${thread.id}#2`);
+  const result = await env.call('write', { file: FILE, writes: [note('x3')] });
+  assert.match(result.notice, new RegExp(`2 条（${item}、${thread.id}#2）`));
+});
+
+test('写入归属失败时写入不丢：条目状态存不下来只在结果里提醒', async (t) => {
+  const env = await baselineEnv(t);
+  const { thread, item } = await handed(env);
+  const original = env.comments.items;
+  // 写入落地前线程被人删了（归属已经判定）：写入照常成功，提醒条目已经不在。
+  const racing = env.buffer.write.bind(env.buffer);
+  env.buffer.write = async (...args) => {
+    await env.comments.remove(env.id, thread.id);
+    return racing(...args);
+  };
+  const result = await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  assert.equal(result.written, true);
+  assert.match(result.notice, /写入已经成功，但条目 .* 的状态没能保存/);
+  assert.equal(original, env.comments.items);
 });

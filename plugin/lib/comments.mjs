@@ -14,7 +14,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { listItems, newRound, planRound } from './items.mjs';
+import { attribute, listItems, markWritten, newRound, parseItem, planRound } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -449,6 +449,34 @@ export function createComments({ host, state, buffer }) {
     },
 
     // ---- agent（插件工具）的操作 ----
+
+    /**
+     * agent 写文件（缓冲层的写入，记为 agent 和它的会话），并把这批写入归属到条目（items.mjs 的 attribute）：
+     * 给了 `item` 就归到它（线程或轮次不存在抛 not_found，整批什么都没写）；没给就看交给这个会话、处理中的条目（恰好 1 条推断，2 条以上不归属）。
+     * 归属记在操作记录和版本记录里；写入落地后第一笔让条目从「已交出」变成「处理中」，已结束的条目版本点更新为这批之后的版本。
+     * 与文件格式无关：白板的 write 工具（tools.mjs）和别的格式都经它。写入本身失败（ifMatch 对不上等）照原样抛，条目不变。
+     * 回答 { receipt（缓冲层的回执）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
+     * 条目状态没能保存（写入已经落地）不让这次调用失败，写在 notice 里。
+     */
+    async agentWrite(id, writes, { session, item }) {
+      const { rounds, threads } = await settled(id);
+      const target = attribute({ rounds: rounds ?? {}, threadIds: threads.map((one) => one.id), item, session });
+      const receipt = await buffer.write(id, writes, { actor: 'agent', session, checkDisk: true, ...(target?.id ? { item: target.id, inferred: target.inferred } : {}) });
+      const done = { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
+      if (!target?.id) return done;
+      try {
+        const { thread: threadId, round } = parseItem(target.id);
+        await change(id, (_threads, all) => {
+          const one = all[threadId]?.find((entry) => entry.round === round);
+          if (!one) throw new BufferError('not_found', `条目 ${target.id} 已经不在了`);
+          // 没有改动也照写一次（rev 不涨）：重复写同样的内容没有副作用，比先比较再决定省事。
+          markWritten(one, { at: new Date().toISOString(), version: receipt.version ?? null });
+        }, { quiet: true });
+      } catch (error) {
+        done.notice = `写入已经成功，但条目 ${target.id} 的状态没能保存：${error.message}`;
+      }
+      return done;
+    },
     agentReply: (id, threadId, body) =>
       change(id, (threads) => {
         const one = find(threads, threadId);

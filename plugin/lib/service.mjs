@@ -126,7 +126,8 @@ async function history(buffer, state, id, request, rest) {
   const log = await readHistory(state, id);
   if (request.method === 'POST' && rest.length === 0) {
     const { session = null, scope = 'all' } = await readBody(request);
-    return { current: log.head, versions: groupVersions(log).filter((group) => scope !== 'session' || group.session === session) };
+    // 条目（item、inferred）是给 agent 工具看的，视图的版本列表不带。
+    return { current: log.head, versions: groupVersions(log).filter((group) => scope !== 'session' || group.session === session).map(({ item, inferred, ...group }) => group) };
   }
   if (request.method === 'GET' && rest.length === 1 && /^\d+$/.test(rest[0])) {
     const version = Number(rest[0]);

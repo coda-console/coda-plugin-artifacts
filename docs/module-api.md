@@ -221,6 +221,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
   - 同一个 `b` 的 `n` 行（`i` 为 0～n-1）都在，这一批才算记完整、才是一个版本。写了一半的批（磁盘满、进程中断）不算；它的版本号会被之后的批重用，靠 `b` 分开。同一行写了两次（补记时）只算一次。
   - 只动 `board/inks`、计时器等不进文件的文档的批不是版本，行上没有这几个字段。
   - 恢复的批另带 `restoredFrom`（恢复的是哪一版）；载入版本的行另带 `load: true`（第 12 节）。
+  - 归属到条目（第 10 节「条目」）的 agent 写入，这一批的每一行（含规整一并改的 `normalized` 行）另带 `item`（条目编号 `<线程>#<轮次>`）；归属是按「交给这个会话的处理中条目」推断的，另带 `inferred: true`。没有归属的批没有这两个字段，人的写从不带。
 - 外部改动重新载入时，每个变了的文档也记一行：`actor` 为 `external`，`op` 为 `set` 或 `delete`，同一次合并是一批。
 - 大字段（blobs.mjs）：行里和快照里不小于 4 KiB 的字符串（主要是图片的 data URL）按内容哈希存进 `files/<编号>/blobs/<sha256>`，行里只放 `{ "$blob": "<sha256>" }`。
   - 不是合法 UTF-16 的字符串（含孤立代理码元）不进 blob：存成 UTF-8 文件会变样，照旧内联在行里，由 JSON 转义原样保存。
@@ -485,7 +486,7 @@ await buffer.close();                                  // 见下
 | `from`、`to` | 由哪个会话交出（视图所在的会话）、交给哪个会话 |
 | `base` | 基准版本：交出那一刻文件的版本号（第 12 节），版本记录读不了时为 null。重发时不变 |
 | `state` | `delivered`（已交出）、`processing`（处理中）、`done`（已处理）、`failed`（没做成）。取值给后面的需求留了位置（草稿 `draft`、待交 `queued`、已撤回 `withdrawn`），这次不产生，所以不是布尔 |
-| `inferred` | 当前的状态是不是推断得来的：处理中是因为一笔没带编号、按「交给这个会话的处理中条目」归属的写入；已处理是关闭线程时模块替 agent 补记的 |
+| `inferred` | 当前的状态是不是推断得来的：只有「已处理」会是，即关闭线程时模块替 agent 补记的；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的） |
 | `sentAt`、`startedAt`、`endedAt` | 交出、第一笔归属的写入落地、结束的时间（ISO 8601），没发生为 null。重发时 `sentAt` 更新 |
 | `versionPoint` | 版本点：这一轮结束时文件的版本号；结束之后又有带这个编号的写入，更新为那笔写入之后的版本。没做成、又没动过文件的一轮没有版本点（null） |
 | `reason` | 没做成的原因：agent 回复的文字；别的状态为 null |
@@ -596,7 +597,7 @@ await buffer.close();                                  // 见下
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
 | `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, hash }`，`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的 |
-| `write` | 否 | `{ file, writes }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid` | 写进去：`{ written: true, seq, hashes }`。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容 |
+| `write` | 否 | `{ file, writes, item? }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容 |
 | `threads` | 是 | `{ file, status? }`，`status` 为 `open`（默认）、`resolved`、`all` | `{ file, threads: [{ id, label, ids, status, agent, messages, last }] }` |
 | `thread` | 是 | `{ file, thread }` | `{ file, thread }`：完整线程 |
 | `reply` | 否 | `{ file, thread, text }` | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }` |
@@ -607,6 +608,20 @@ await buffer.close();                                  // 见下
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
 | `image`（读的流） | 是 | `{ file, id }` | 原图的字节，见上「取原图」 |
 
+- **写入归属**：agent 的每批写入可以属于一个条目（第 10 节「条目」），归属在缓冲层、批注存储、版本记录里做，与文件格式无关（`comments.mjs` 的 `agentWrite`：白板的 `write` 只是调它；别的格式的写入入口也调它）。按顺序判断：
+  1. 给了 `item`：
+     - `<线程>#<轮次>` 且存在：归到它；
+     - 只给线程编号：归到该线程当前的一轮（第 10 节）；
+     - 线程或轮次不存在（线程没交出过也算）：**整批拒绝**，`not_found`，什么都没写；`item` 不是非空字符串报 `invalid`。
+  2. 没给 `item`：看交给调用者这个会话、属于这个文件、状态是**处理中**的条目——
+     - 恰好 1 条：归到它，操作记录和版本记录里标 `inferred`；
+     - 2 条以上：不归属，照常写入，结果里加 `notice`：列出这几条的编号，说明本次写入没带编号、不会计入按条撤回；
+     - 0 条：不归属，结果和没有这个功能时逐字相同。
+     - 状态是「已交出」但还没开始处理的条目**不参与**推断：信可能根本没发出去，agent 这时在做别的事。
+  3. 恢复（`restore`）不是写入工具的调用，不归属。人（视图）的写不归属。
+  - 写入落地后（先记 `ops.jsonl`，再推条目状态；`conflict` 的批什么都没落地，也不推状态）：条目是「已交出」的变成「处理中」，记开始时间；已结束的条目状态不变，版本点更新为这批之后的版本（缓冲层的回执另带 `version`，只有 agent 带 `item` 的写才有，视图的写回执不变）。
+  - 条目状态没能保存（写盘出错、线程在这期间被删了）不让写入失败：写入已经成功，结果里的 `notice` 说明。
+  - 条目状态的变化只改 `comments.json` 的 `rounds`，不涨 `rev`、不推事件（第 10 节）。
 - **ifMatch 的规则**：人的改动优先，agent 不能覆盖它没看过的改动。
   - `write` 的每条写都带 `ifMatch`，没给的按 `null`（必须不存在）。所以改、删已有文档必须带读到的哈希，不带的写只能新建。
   - 这条在缓冲层的同一次核对里生效，没有「先查在不在、再写」的空档。
@@ -655,6 +670,7 @@ await buffer.close();                                  // 见下
 | `first`、`at` | 第一批、最后一批的时间（ISO 8601） |
 | `actor`、`session` | 身份和会话（外部改动的会话为 null） |
 | `restoredFrom` | 恢复的是哪一版（只在恢复时有） |
+| `item`、`inferred` | agent 的这一批归属的条目（第 10 节），推断的另带 `inferred: true`。没有归属的条目没有这两个字段；视图的版本路由不带它们 |
 | `changes` | `[{ path, op }]`：这一条前后不一样的文档，`op` 为 `added`、`edited`、`deleted`；改了又改回的不算 |
 | `elements` | `{ count, ids }`：改了的元素 |
 | `meta` | 改没改 `board/meta`（标题、顺序） |
@@ -708,7 +724,7 @@ await buffer.close();                                  // 见下
 
 | 操作 | 输入 | 回答 |
 | --- | --- | --- |
-| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, elements, meta }` |
+| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, elements, meta }` |
 | `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。没有这一版报 `not_found` |
 | `compare` | `{ file, from, to }` | `{ file, from, to, added, removed, changed, meta }`：`added`、`removed` 是元素摘要；`changed` 是 `[{ id, type, fields: [{ field, before, after }] }]`；`meta` 是 `board/meta` 的 `{ fields }`（没改为 null）。字段值的 JSON 超过 300 字时只写长度 |
 | `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |

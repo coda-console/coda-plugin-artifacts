@@ -492,6 +492,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     write(writes, options) {
       checkWrites(writes, this.format);
       if (!ACTORS.has(options?.actor)) throw new BufferError('invalid', 'actor 应为 person 或 agent');
+      if (options.item !== undefined && options.item !== null && (typeof options.item !== 'string' || !options.item || options.item.length > 200)) throw new BufferError('invalid', 'item 应为 1～200 个字符的字符串');
       const { writeId } = options;
       if (writeId === undefined || writeId === null) return this.enqueue(() => this.apply(writes, options));
       if (typeof writeId !== 'string' || !writeId || writeId.length > 128) throw new BufferError('invalid', 'writeId 应为 1～128 个字符的字符串');
@@ -520,8 +521,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (failed) throw new BufferError(failed, `文件现在读不了，什么也没写：${problem.message}`);
     }
 
-    /** `checkDisk`：先以磁盘为准合并外部改动再核对 ifMatch（agent 的写）。 */
-    async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false }) {
+    /**
+     * `checkDisk`：先以磁盘为准合并外部改动再核对 ifMatch（agent 的写）。
+     * `item`：这批写入属于哪个条目（批注存储判定，comments.mjs 的 agentWrite），`inferred`：归属是推断的。只认 agent 的写；
+     * 记在这一批每一行上（版本记录据此在列表里标出条目），回执另带这一批之后文件的版本号（给条目定版本点）。人的写没有 item，回执不变。
+     */
+    async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false }) {
       if (checkDisk) await this.syncDisk();
       // 先在副本上按顺序做完整批并核对 ifMatch，有一条不符就整批拒绝，内存不动。
       const next = new Map();
@@ -549,6 +554,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (missing.length > 0) throw new BufferError('missing_document', `要改的文档已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
       const intended = new Map(next); // 写的一方给的（合并、规整之前）
       this.settle(next, entries, { actor, session, merge: actor === 'person' && restoredFrom === null, strict: actor === 'agent' || restoredFrom !== null });
+      const attribution = actor === 'agent' && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
+      if (attribution) for (const entry of entries) Object.assign(entry, attribution);
       // 超过上限时只拒绝增加元素的批：已经超限（外部合并造成）时，只删、只改的批照收，好分批删回上限以内。
       const { file: fileLabel, entity } = this.format.labels;
       const limit = this.format.limits.entities;
@@ -587,7 +594,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.scheduleWrite();
       }
       if (versioned) await this.checkpointIfDue();
-      return { epoch: this.epoch, seq: this.seq, documents, hashes };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes, ...(attribution ? { version: this.version } : {}) };
     }
 
     /**
@@ -869,7 +876,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk) await one.enqueue(() => one.verifyDisk());
       return one.snapshot();
     }),
-    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId? }。writeId 重复时交回原来的回执，不再执行。 */
+    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred? }。writeId 重复时交回原来的回执，不再执行。 */
     write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
     /**
      * 往这个文件的事件流里推一条事件（批注改了：{ type: 'comments', rev }），占一个序号，重连时照常补发。

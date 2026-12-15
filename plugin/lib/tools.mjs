@@ -53,7 +53,7 @@ function checkImageWrites(writes, documents) {
 }
 
 /** 列表上的一条版本（history.mjs 的 groupVersions）给 agent 看的样子：通用的字段加格式适配器的摘要（summary，白板是 elements、meta），不带 changes。 */
-const versionLine = ({ version, from, first, at, actor, session: by, restoredFrom, changes, ...summary }, session) => ({
+const versionLine = ({ version, from, first, at, actor, session: by, restoredFrom, item, inferred, changes, ...summary }, session) => ({
   version,
   from,
   first,
@@ -62,6 +62,7 @@ const versionLine = ({ version, from, first, at, actor, session: by, restoredFro
   session: by,
   mine: by === session,
   ...(restoredFrom ? { restoredFrom } : {}),
+  ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
   ...summary,
 });
 
@@ -130,8 +131,15 @@ export async function registerTools(host, { buffer, comments }) {
       checkImageWrites(input.writes, new Map(documents.map((doc) => [doc.path, doc.data])));
       const writes = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
       try {
-        const receipt = await buffer.write(meta.id, writes, { actor: 'agent', session, checkDisk: true });
-        return { written: true, seq: receipt.seq, hashes: receipt.hashes };
+        // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item });
+        return {
+          written: true,
+          seq: receipt.seq,
+          hashes: receipt.hashes,
+          ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
+          ...(notice ? { notice } : {}),
+        };
       } catch (error) {
         if (error.code !== 'conflict') throw error;
         const docs = new Map((await buffer.snapshot(meta.id)).documents.map((doc) => [doc.path, doc]));

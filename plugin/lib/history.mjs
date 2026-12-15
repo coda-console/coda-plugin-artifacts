@@ -35,6 +35,9 @@ const logs = new Map();
 /** 写回标记的 type：缓冲层每次写回（改名）成功后记一行 { type, hash（写出的字节的 sha256）, v（那时的版本号） }。 */
 export const WRITTEN = 'written';
 
+// 归属的条目（agent 的写带 item，推断的另带 inferred）：没有归属的什么都不带，输出和以前一样。
+const itemOf = ({ item, inferred }) => (typeof item === 'string' && item ? { item, ...(inferred ? { inferred: true } : {}) } : {});
+
 // { versions：写完整的批，按 v 排序（同一个 v 有几批写完整的，极少：报了失败其实写进去了，取文件里靠后的）,
 //   written：最后一个写回标记 { hash, v }，没有为 null }。
 async function readBatches(state, id) {
@@ -62,7 +65,7 @@ async function readBatches(state, id) {
     const entries = [...lines.values()].sort((a, b) => a.i - b.i);
     const [first] = entries;
     versions.delete(first.v);
-    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), entries });
+    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), entries });
   }
   const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written };
   logs.delete(path);
@@ -166,7 +169,7 @@ export function checkVersion(history, v) {
 
 /**
  * 合成列表上的条目（新的在前）：同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条，agent 的每批、恢复各自一条。
- * 每条：{ version（最后一批的 v，读它就是这条之后的内容）, from（第一批的 v）, first, at, actor, session, restoredFrom?,
+ * 每条：{ version（最后一批的 v，读它就是这条之后的内容）, from（第一批的 v）, first, at, actor, session, restoredFrom?, item?（agent 的这一批归属的条目）, inferred?（归属是推断的）,
  * changes: [{ path, op: added | edited | deleted }], ...格式适配器的 summarize(changes)（白板：elements: { count, ids }, meta） }。
  */
 export function groupVersions(history) {
@@ -176,12 +179,12 @@ export function groupVersions(history) {
     const joins = last && version.actor !== 'agent' && version.actor === last.actor && version.session === last.session
       && !version.restoredFrom && !last.restoredFrom && Date.parse(version.at) - Date.parse(last.members.at(-1).at) <= MERGE_MS;
     if (joins) last.members.push(version);
-    else groups.push({ actor: version.actor, session: version.session, restoredFrom: version.restoredFrom, members: [version] });
+    else groups.push({ actor: version.actor, session: version.session, restoredFrom: version.restoredFrom, ...itemOf(version), members: [version] });
   }
   return groups.map((group) => describe(group, history.format)).reverse();
 }
 
-function describe({ actor, session, restoredFrom, members }, format) {
+function describe({ actor, session, restoredFrom, item, inferred, members }, format) {
   // 每个路径：这一条之前的和之后的文档；改了又改回的不算。
   const paths = new Map();
   for (const entry of members.flatMap((version) => version.entries)) {
@@ -201,6 +204,7 @@ function describe({ actor, session, restoredFrom, members }, format) {
     actor,
     session,
     ...(restoredFrom ? { restoredFrom } : {}),
+    ...itemOf({ item, inferred }),
     changes,
     ...format.summarize(changes),
   };

@@ -88,12 +88,12 @@ export function attribute({ rounds, threadIds, item, session }) {
 }
 
 /**
- * 一笔归属到这一轮的写入落地了：已交出 → 处理中（`inferred`：这笔写入是推断归属的，状态也记为推断）；
- * 已结束的状态不变，版本点更新为这笔写入之后的版本；处理中的不动（版本点在报结果时定）。回答有没有改。
+ * 一笔归属到这一轮的写入落地了：已交出 → 处理中；已结束的状态不变，版本点更新为这笔写入之后的版本；处理中的不动（版本点在报结果时定）。回答有没有改。
+ * 推断归属只会落在已经处理中的条目上（attribute），所以「开始处理」一定是 agent 带着编号写的，处理中的状态不是推断来的。
  */
-export function markWritten(round, { at, version, inferred }) {
+export function markWritten(round, { at, version }) {
   if (round.state === STATES.delivered) {
-    Object.assign(round, { state: STATES.processing, startedAt: at, inferred });
+    Object.assign(round, { state: STATES.processing, startedAt: at, inferred: false });
     return true;
   }
   if (isEnded(round) && version !== null && round.versionPoint !== version) {
