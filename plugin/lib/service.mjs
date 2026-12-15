@@ -6,6 +6,7 @@
 //   GET  /files/<编号>/comments    { rev, threads }：批注线程
 //   POST /files/<编号>/comments/<动作>   人的批注操作（create、reply、edit、react、resolve、move、remove、send），见 COMMENT_ACTIONS
 //   POST /files/<编号>/ask         { session, to?, request } → {}：把白板上的「问 agent」发给会话 to（不给就是 session）
+//   GET  /files/<编号>/items       { rev, items }：这个文件的全部条目（线程的一轮交办）及状态，只读；视图现在不用
 //   GET  /files/<编号>/deliveries  { threads, ask }：每个线程最近一次投递和最近一次「问 agent」（外壳的送达状态）
 //   POST /files/<编号>/history     { session, scope } → { current, versions }：版本列表（新的在前），scope 为 session 时只列这个会话的；current 是记录里最新的版本号
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
@@ -161,6 +162,7 @@ export function filesHandler(buffer, comments, state) {
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
         }
         if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
+        if (request.method === 'GET' && action === 'items') return json(await comments.items(id));
         if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id));
         if (request.method === 'POST' && action === 'ask') {
           await comments.ask(id, await readBody(request));

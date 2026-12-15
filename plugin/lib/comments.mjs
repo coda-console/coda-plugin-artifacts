@@ -5,6 +5,8 @@
 // （jsonl.mjs 追加；读只读最近 RECENT_DELIVERIES 行），记下后经事件流推一条 { type: 'deliveries', rev }，所有打开这个文件的页面重新取送达状态；
 // 成功后线程的 agent 状态是 delivered，agent 用插件工具回复后是 replied（tools.mjs）。发到的会话（to）可以不是视图所在的会话（session），
 // 但它的工作目录必须就是这份文件登记时的检出目录：文件身份是「检出目录 + 路径」，别的工作树里的会话读不到这条批注。
+// 条目（线程的一轮交办，items.mjs）存在同一个文件的同级键 rounds（线程编号 → 轮次的数组）：线程的形状只给视图要的字段，
+// 轮次不在线程对象里，所以 list、thread 和每次改动的回答天然不带它们。只动轮次的改动（agent 的写入推动状态）不涨 rev、不推事件：视图看不到它们。
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,6 +14,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
+import { listItems, newRound, planRound } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -70,6 +73,24 @@ function findMessage(thread, messageId) {
 function addMessage(thread, added) {
   if (thread.messages.length >= MAX_MESSAGES) throw invalid(`一个线程最多 ${MAX_MESSAGES} 条批注`);
   thread.messages.push(added);
+}
+
+// ---- 条目 ----
+
+/**
+ * 交出成功后给线程记一轮：`planned` 是交出之前按当时的轮次算的（items.mjs 的 planRound，知会里印的编号就是它的 round）。
+ * 落账时再算一次：还是同一轮就开新的一轮，或（重发）更新这一轮的信编号、发出的会话和时间，基准版本不变；
+ * 不一样了（tell 的这一小段时间里 agent 报了结果）说明印在信里的那一轮已经往前走了，不动轮次，免得把已经结束的一轮改回去、或空出一个编号。
+ */
+function openRound(rounds, threadId, planned, { letter, from, to, base, at }) {
+  const list = (rounds[threadId] ??= []);
+  const now = planRound(list);
+  if (now.round !== planned.round || now.reuse !== planned.reuse) {
+    if (list.length === 0) delete rounds[threadId];
+    return;
+  }
+  if (now.reuse) Object.assign(list.at(-1), { letter, from, to, sentAt: at });
+  else list.push(newRound({ round: now.round, letter, from, to, base, at }));
 }
 
 // ---- 投递的文字 ----
@@ -154,7 +175,7 @@ export function askText({ path, request, format, toolName }) {
  */
 export function createComments({ host, state, buffer }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
-  const files = new Map(); // 文件编号 → Promise<{ rev, threads }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
+  const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
@@ -171,22 +192,32 @@ export function createComments({ host, state, buffer }) {
     return files.get(id);
   }
 
-  /** 排队改一个文件的线程：`change(threads)` 在副本上改，回答结果；写盘成功才生效，然后推事件。 */
-  function change(id, fn) {
+  /**
+   * 排队改一个文件的线程：`fn(threads, rounds)` 在副本上改，回答结果；写盘成功才生效。`rounds` 是条目（线程编号 → 轮次的数组）。
+   * 默认涨 rev 并推一条事件；`quiet`（只动了条目）不涨 rev、不推事件：线程没变，视图列出来的和之前一样。
+   */
+  function change(id, fn, { quiet = false } = {}) {
     const run = (queues.get(id) ?? Promise.resolve()).then(async () => {
       const current = await load(id);
       const threads = structuredClone(current.threads);
-      const result = await fn(threads);
-      const next = { rev: current.rev + 1, threads };
+      const rounds = structuredClone(current.rounds ?? {});
+      const result = await fn(threads, rounds);
+      const next = { rev: quiet ? current.rev : current.rev + 1, threads, ...(Object.keys(rounds).length > 0 ? { rounds } : {}) };
       await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
       current.rev = next.rev;
       current.threads = threads;
-      buffer.publish(id, { type: 'comments', rev: next.rev });
+      current.rounds = rounds;
+      if (!quiet) buffer.publish(id, { type: 'comments', rev: next.rev });
       return structuredClone(result);
     });
     queues.set(id, run.catch(() => {}));
     return run;
   }
+  /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
+  const settled = async (id) => {
+    await (queues.get(id) ?? Promise.resolve());
+    return load(id);
+  };
 
   // 缓冲层释放这个文件（空闲、写回之后）时一起丢掉线程的缓存，再用时重新读。排在这个文件已有的改动之后：
   // 改动都写盘了才丢，之后的读和改动从磁盘读到的就是最新的。
@@ -197,7 +228,11 @@ export function createComments({ host, state, buffer }) {
   });
 
   const thread = async (id, threadId) => structuredClone(find((await load(id)).threads, threadId));
-  const documentsOf = async (id) => new Map((await buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
+  // 文件现在的样子：{ documents（路径 → 文档）, version（版本号，版本记录读不了时为 null） }。
+  const snapshotOf = async (id) => {
+    const { documents, version } = await buffer.snapshot(id);
+    return { documents: new Map(documents.map((doc) => [doc.path, doc.data])), version };
+  };
 
   const deliveriesPath = (id) => join(fileDir(state, id), 'deliveries.jsonl');
   // 每次投递记一行：编号、谁发的、发到哪个会话、什么时候、哪个线程（ask 没有，另存请求原文，重发用）、结果。
@@ -268,6 +303,11 @@ export function createComments({ host, state, buffer }) {
       return structuredClone({ rev, threads });
     },
     thread,
+    /** 这个文件的全部条目：{ rev, items }，一轮一条（items.mjs 的 listItems）。条目不在线程里，视图的线程列表看不到它们。 */
+    async items(id) {
+      const { rev, threads, rounds } = await settled(id);
+      return structuredClone({ rev, items: listItems(rounds ?? {}, threads.map((one) => one.id)) });
+    },
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
     create: (id, input) =>
@@ -330,10 +370,12 @@ export function createComments({ host, state, buffer }) {
         return one;
       }),
     remove: (id, threadId, messageId) =>
-      change(id, (threads) => {
+      change(id, (threads, rounds) => {
         const one = find(threads, threadId);
-        if (messageId === undefined) threads.splice(threads.indexOf(one), 1);
-        else one.messages = one.messages.filter((each) => each !== findMessage(one, messageId));
+        if (messageId === undefined) {
+          threads.splice(threads.indexOf(one), 1);
+          delete rounds[threadId];
+        } else one.messages = one.messages.filter((each) => each !== findMessage(one, messageId));
         return null;
       }),
 
@@ -344,22 +386,28 @@ export function createComments({ host, state, buffer }) {
     async send(id, threadId, { session, to = session }) {
       const meta = await readMeta(state, id);
       const before = await thread(id, threadId);
-      const documents = await (isArea(before.location) ? documentsOf(id).catch(() => null) : documentsOf(id));
-      const words = deliveryText({ path: meta.path, thread: before, documents, format: formatOf(meta.path), toolName });
-      const key = sha256(JSON.stringify([id, threadId, session, to, words]));
+      // 这次交出的是线程的哪一轮：没有轮次或上一轮已结束开新的一轮，上一轮还是「已交出」就重发这一轮，上一轮「处理中」开新的一轮（items.mjs 的 planRound）。
+      const planned = planRound((await load(id)).rounds?.[threadId]);
+      const snapshot = await (isArea(before.location) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
+      const words = deliveryText({ path: meta.path, thread: before, documents: snapshot?.documents ?? null, format: formatOf(meta.path), toolName });
+      // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号。
+      const key = sha256(JSON.stringify([id, threadId, session, to, planned.round, words]));
       const first = !sending.has(key);
       if (first) {
+        const letter = newId('l');
         const sent = tell(id, meta, { session, to, kind: 'comment', thread: threadId, text: words });
-        sending.set(key, sent);
+        sending.set(key, { letter, sent });
         sent.catch(() => sending.delete(key));
       }
-      const entry = await sending.get(key);
+      const { letter, sent } = sending.get(key);
+      const entry = await sent;
       try {
-        const saved = await change(id, (threads) => {
+        const saved = await change(id, (threads, rounds) => {
           const one = find(threads, threadId);
           // 已回复的线程也能再次发起投递，但不能覆盖本次 tell 期间的新回复。
           const lastReply = (thread) => thread.messages.findLast((m) => m.author.kind === 'agent')?.id;
           if (one.agent?.status === before.agent?.status && lastReply(one) === lastReply(before)) one.agent = { status: 'delivered' };
+          openRound(rounds, threadId, planned, { letter, from: session, to, base: snapshot?.version ?? null, at: new Date().toISOString() });
           return one;
         });
         sending.delete(key);
