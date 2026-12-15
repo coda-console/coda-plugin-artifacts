@@ -3,14 +3,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { boardText, parseBoardText } from '../board-format.mjs';
 import { changedPaths } from '../changed-paths.mjs';
+import { BOARD_KIND } from '../protocols.mjs';
 import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
 import { anchorWhere, elementForAgent, elementSummary, normalizedElement, orderedIds } from './board-elements.mjs';
 
 const META = 'board/meta';
 const ELEMENTS = 'elements/';
 const BIG = 300; // 比较时字段值的 JSON 超过这么长就只给长度
-// 会话里白板的读写工具名的前缀（协议 coda-artifacts/board@1，tools.mjs）；知会里的 editHint 按这些名字教 agent 改白板。
-const BOARD_TOOL = 'coda-artifacts_board';
 const MEMORY_PATH = /^board\/(?:meta|inks|timer|claim-[A-Za-z0-9_.~:@+-]+)$/;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -191,7 +190,8 @@ export const boardFormat = Object.freeze({
   },
 
   /** 知会（批注、提问）的最后一行：建议 agent 用哪些工具改这类文件。改元素前先带上 ids 取完整内容（read 的摘要会截断文字），再带 ifMatch 写。 */
-  editHint: `要改白板：改元素前先用 ${BOARD_TOOL}_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${BOARD_TOOL}_write，改、删已有元素时带 ifMatch。`,
+  // 知会里按工具名教 agent 改白板（协议 BOARD_KIND，tools.mjs）；工具名由适配层给（host.toolName），见 formats/index.mjs 的 editHintOf。
+  editHint: (toolName) => `要改白板：改元素前先用 ${toolName(BOARD_KIND, 'read')} 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${toolName(BOARD_KIND, 'write')}，改、删已有元素时带 ifMatch。`,
 
   /**
    * 视图（人）的写不带 ifMatch，按字段合并、后写的赢；写 board/meta 时 order 和模块现在的合并（mergeOrder），

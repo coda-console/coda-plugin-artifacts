@@ -20,10 +20,10 @@ const noDataUrl = (value, what) => assert.equal(JSON.stringify(value).includes('
 
 async function start(t) {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   t.after(() => buffer.close());
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
-  await registerTools(env.mock.coda, { buffer, comments });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
+  await registerTools(env.mock.host, { buffer, comments });
   const { id } = await buffer.open({ session: 's1', path: FILE });
   // 人贴了一张 PNG（p1），版本 2。
   await buffer.write(id, [{ op: 'set', path: 'elements/p1', data: { type: 'image', x: 0, y: 800, w: 200, h: 150, src: PNG }, ifMatch: null }], { actor: 'person', session: 's1' });

@@ -1,7 +1,7 @@
 // 文件登记：文件身份是「检出目录 + 相对路径」，文件编号由它派生（同一份文件总是同一个编号）。
 // 状态目录下每个文件一个 files/<文件编号>/：meta.json（项目、检出目录、相对路径、当前内容哈希）、ops.jsonl、snapshots/；
 // comments.json、deliveries.jsonl 由后面的块加。
-// 打开时只认两种路径：扩展名是 .board.json，且（解开链接后）在会话的工作目录之内；工作目录经 coda/thread@1 的 workspace 查询取得。
+// 打开时只认两种路径：扩展名是 .board.json，且（解开链接后）在会话的工作目录之内；工作目录经适配层的 host.workspace 取得（host/interface.mjs）。
 // 登记之后的读写只认文件编号。
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -39,16 +39,16 @@ export async function writeAtomic(path, text) {
 }
 
 /** 会话的工作目录（realpath）和所在项目；没有可用的工作目录时抛 no_workspace。 */
-export async function workspaceOf(coda, session) {
+export async function workspaceOf(host, session) {
   let detail;
   try {
-    detail = await coda.query({ kind: 'coda/thread@1', id: session }, 'workspace', {});
+    detail = await host.workspace(session);
   } catch (error) {
     throw new BufferError('unavailable', `查不到会话的工作目录：${error?.message ?? error}`);
   }
-  if (detail?.state !== 'ready' || typeof detail.path !== 'string' || !detail.path) throw new BufferError('no_workspace', '会话没有可用的工作目录');
+  if (!detail) throw new BufferError('no_workspace', '会话没有可用的工作目录');
   try {
-    return { checkout: await realpath(detail.path), project: detail.project ?? null };
+    return { checkout: await realpath(detail.path), project: detail.project };
   } catch {
     throw new BufferError('no_workspace', '会话的工作目录已不在');
   }
@@ -65,11 +65,11 @@ function accept(path, only) {
  * `only`：只收这个格式的文件（格式适配器）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
  * 回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
-export async function registerFile(coda, state, { session, path, only }) {
+export async function registerFile(host, state, { session, path, only }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
-  const { checkout, project } = await workspaceOf(coda, session);
+  const { checkout, project } = await workspaceOf(host, session);
   let real;
   try {
     real = await realpath(isAbsolute(path) ? path : join(checkout, path));
@@ -94,9 +94,9 @@ const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
  * 只读历史用：按调用会话的工作目录和路径找登记过的文件，不要求文件还在（删掉了也能读它的版本）。
  * 规则同 registerFile：扩展名、在工作目录之内；文件还在时解开链接，不在时按字面。回答登记信息，没登记过抛 not_found。
  */
-export async function registeredFile(coda, state, { session, path }) {
+export async function registeredFile(host, state, { session, path }) {
   formatOf(path);
-  const { checkout } = await workspaceOf(coda, session);
+  const { checkout } = await workspaceOf(host, session);
   const absolute = isAbsolute(path) ? path : join(checkout, path);
   const real = await realpath(absolute).catch(() => absolute);
   const rel = relative(checkout, real);

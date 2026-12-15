@@ -1,5 +1,6 @@
 // 基线测试和状态目录样本的共用环境：把缓冲层、批注、agent 工具、两个服务接到假 coda 上，给出按会话调工具、按路径问服务的小函数。
 // 模块经 loadLib 动态载入：测试载入本仓库的 plugin/，样本生成脚本可以指向别的检出（比如生成样本时的那个提交）。
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PLUGIN, SAMPLE, kindOf, mockCoda, request, workspaceOf } from './mock-coda.mjs';
@@ -12,6 +13,8 @@ export async function loadLib(plugin = PLUGIN) {
   const load = (name) => import(pathToFileURL(join(plugin, 'lib', name)).href);
   const [buffer, comments, tools, service, boards] = await Promise.all(['buffer', 'comments', 'tools', 'service', 'boards'].map((name) => load(`${name}.mjs`)));
   return {
+    // 有宿主适配层（lib/host/）的版本，模块认适配对象 host；更早的版本（生成状态目录样本时的那个提交）认宿主对象 coda。
+    hosted: existsSync(join(plugin, 'lib', 'host', 'coda.mjs')),
     createBuffer: buffer.createBuffer,
     createComments: comments.createComments,
     registerTools: tools.registerTools,
@@ -34,11 +37,13 @@ export const answer = async (response) => ({
  */
 export async function startEnv({ lib, workspace, state, threads, tell, open = true }) {
   const mock = mockCoda({ state, threads: threads ?? { s1: workspaceOf(workspace) }, ...(tell ? { tell } : {}) });
-  const buffer = lib.createBuffer({ coda: mock.coda, state, ...OPTIONS });
-  const comments = lib.createComments({ coda: mock.coda, state, buffer });
-  await lib.registerTools(mock.coda, { buffer, comments });
+  const target = lib.hosted ? mock.host : mock.coda;
+  const named = lib.hosted ? { host: target } : { coda: target };
+  const buffer = lib.createBuffer({ ...named, state, ...OPTIONS });
+  const comments = lib.createComments({ ...named, state, buffer });
+  await lib.registerTools(target, { buffer, comments });
   const handler = lib.filesHandler(buffer, comments, state);
-  const boards = lib.boardsHandler(mock.coda, SAMPLE, state);
+  const boards = lib.boardsHandler(target, SAMPLE, state);
   const id = open ? (await buffer.open({ session: 's1', path: FILE })).id : null;
   return {
     mock, buffer, comments, handler, boards, id, state, workspace,

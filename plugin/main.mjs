@@ -7,6 +7,7 @@ import { boardsHandler } from './lib/boards.mjs';
 import { createBuffer } from './lib/buffer.mjs';
 import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
+import { createCodaHost } from './lib/host/coda.mjs';
 import { pasteHandler } from './lib/paste.mjs';
 import { filesHandler } from './lib/service.mjs';
 import { transportHandler } from './lib/transport.mjs';
@@ -20,9 +21,13 @@ export let buffer = null;
 /** 批注（docs/module-api.md 第 10 节）。测试台读它核对视图里加的批注。 */
 export let comments = null;
 
-/** `heartbeatMs`：事件流的心跳间隔，不给就用缓冲层的默认值（10 秒）；测试台注入短值。 */
+/**
+ * 装配：宿主对象 `coda` → 适配对象 `host`（lib/host/coda.mjs，接口见 lib/host/interface.mjs）→ 传给其余模块，它们只认适配对象。
+ * `heartbeatMs`：事件流的心跳间隔，不给就用缓冲层的默认值（10 秒）；测试台注入短值。
+ */
 export async function activate(coda, { heartbeatMs } = {}) {
-  coda.views.register('board', {
+  const host = createCodaHost(coda);
+  host.views.register('board', {
     open(view) {
       // 自动存的报告带这次启动的编号（boot）：同一编号覆盖同一个文件。编号只用来认，不进路径。
       // 依次存：同一编号的前一份还没写完时，后一份要等它定下文件名。
@@ -33,7 +38,7 @@ export async function activate(coda, { heartbeatMs } = {}) {
         saving = saving.then(async () => {
           try {
             const boot = typeof message.boot === 'string' ? message.boot : null;
-            const file = await saveDiagnostics(coda.plugin.state, message.report, { file: autoFiles.get(boot) ?? null, auto: boot !== null });
+            const file = await saveDiagnostics(host.stateDir, message.report, { file: autoFiles.get(boot) ?? null, auto: boot !== null });
             if (boot) autoFiles.set(boot, file);
             view.postMessage({ type: 'diagnostics-saved', generation: message.generation, file, ...(boot ? { boot } : {}) });
           } catch (error) {
@@ -44,11 +49,11 @@ export async function activate(coda, { heartbeatMs } = {}) {
       });
     },
   });
-  buffer = createBuffer({ coda, state: coda.plugin.state, heartbeatMs });
-  comments = createComments({ coda, state: coda.plugin.state, buffer });
-  await coda.serve('files', filesHandler(buffer, comments, coda.plugin.state));
-  await coda.serve('boards', boardsHandler(coda, SAMPLE, coda.plugin.state));
-  await coda.serve('paste', pasteHandler(coda));
-  await coda.serve('transport', transportHandler());
-  await registerTools(coda, { buffer, comments });
+  buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
+  comments = createComments({ host, state: host.stateDir, buffer });
+  await host.serve('files', filesHandler(buffer, comments, host.stateDir));
+  await host.serve('boards', boardsHandler(host, SAMPLE, host.stateDir));
+  await host.serve('paste', pasteHandler(host));
+  await host.serve('transport', transportHandler());
+  await registerTools(host, { buffer, comments });
 }

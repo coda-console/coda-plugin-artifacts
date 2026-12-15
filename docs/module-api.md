@@ -296,7 +296,8 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 agent 工具（第 11 节）直接调用，不经 HTTP。`main.mjs` 把 `activate` 时建的缓冲层导出为 `buffer`，批注导出为 `comments`（测试台也用它们模拟 agent 的改动、核对批注）：
 
 ```js
-const buffer = createBuffer({ coda, state });
+// host：宿主适配对象（lib/host/interface.mjs），不是宿主对象 coda；state：状态目录
+const buffer = createBuffer({ host, state });
 await buffer.open({ session, path });                  // → 登记信息
 await buffer.snapshot(id, { checkDisk });              // → 快照；checkDisk 为真时先用 stat 核对一次文件（agent 读时用）
 await buffer.write(id, writes, { actor: 'agent', session, origin, writeId }); // → 回执；失败抛 BufferError（code 同上表）
@@ -543,9 +544,9 @@ await buffer.close();                                  // 见下
 | `coda-artifacts/board@1` | 「白板」（`key: 'boards'`） | 按白板格式读写：`read`、`write`，读的流 `image`；对不是白板的文件报 `not_board` | `coda-artifacts_board_<操作或流>` |
 | `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；以后的文档、表格等格式也用它 | `coda-artifacts_artifact_<操作>` |
 
-- **对象**：工具要一条记录作 `target`。模块 `activate` 时用 `coda.replace` 给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
+- **对象**：工具要一条记录作 `target`。模块 `activate` 时经适配层（`host.tools.records`，Coda 实现里是 `coda.replace`）给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
 - 11 个会话工具均有中文说明，两个协议共用插件的预算。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。参数和调用示例见技能 `board`。
-- **调用的会话**：取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`。
+- **调用的会话**：适配层（`lib/host/coda.mjs`）取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`，交给工具实现的是 `call.session`（不是会话时为 null，工具拒绝：`no_session`）。
   - 依据：`plugin.d.mts` 说 `parent` 是直接调用方（例如发起调用的会话），由发起的后端转述、接收方核对不了；研究记忆插件（`memory`）也这样认会话。
   - 没有 `parent`（不是会话调的），就报 `no_session`，不读写任何东西。
   - 不接受参数里自报的会话：那样谁都能冒用别的会话的工作目录。

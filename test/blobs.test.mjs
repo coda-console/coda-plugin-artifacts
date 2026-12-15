@@ -17,7 +17,7 @@ const image = (src = SRC) => ({ type: 'image', x: 0, y: 900, w: 100, h: 100, src
 
 async function start(t, env) {
   env ??= await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const blobs = join(env.state, 'files', id, 'blobs');

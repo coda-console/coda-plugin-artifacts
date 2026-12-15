@@ -9,7 +9,7 @@ import { readJson, setup, waitFor } from './support/mock-coda.mjs';
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 
 async function open(t, env) {
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const events = [];

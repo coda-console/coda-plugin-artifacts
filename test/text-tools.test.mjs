@@ -23,10 +23,10 @@ after(registerFormat(textFormat));
 async function start(t, { open = true } = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, NAME), ORIGINAL);
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
-  await registerTools(env.mock.coda, { buffer, comments });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
+  await registerTools(env.mock.host, { buffer, comments });
   const id = open ? (await buffer.open({ session: 's1', path: NAME })).id : null;
   const call = (operation, input, session = 's1') => env.mock.invoke(kindOf(operation), operation, input, session);
   return { ...env, buffer, comments, id, call };
@@ -161,7 +161,7 @@ test('发到别的工作目录的会话被拒的说明，也用适配器的叫�
   const env = await start(t);
   const other = await tempDir('coda-artifacts-other-');
   const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace), s9: workspaceOf(other) } });
-  const comments = createComments({ coda: mock.coda, state: env.state, buffer: env.buffer });
+  const comments = createComments({ host: mock.host, state: env.state, buffer: env.buffer });
   const thread = await comments.create(env.id, { anchor: '', label: 'x', location: {}, text: 'y' });
   await assert.rejects(comments.send(env.id, thread.id, { session: 's1', to: 's9' }), { code: 'invalid', message: '这个会话的工作目录不是这份文本所在的目录，读不到这条批注' });
 });

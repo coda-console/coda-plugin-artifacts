@@ -18,9 +18,9 @@ test('每个经服务回答的错误码都答表里的状态；不经服务的�
 
 test('服务路由：too_large 答 413，missing_document 答 404', async (t) => {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   t.after(() => buffer.close());
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
   const handler = filesHandler(buffer, comments, env.state);
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const big = await request(handler, 'POST', `/files/${id}/ask`, { session: 's1', request: { text: '看看', context: 'x'.repeat(MAX_ASK_BYTES) } });

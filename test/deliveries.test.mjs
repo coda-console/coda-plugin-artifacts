@@ -12,9 +12,9 @@ import { mockCoda, readLines, request, setup, waitFor, workspaceOf } from './sup
 async function start(t, { idleMs = 60_000 } = {}) {
   const env = await setup();
   const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace) } });
-  const buffer = createBuffer({ coda: mock.coda, state: env.state, writeDelayMs: 60_000, idleMs, heartbeatMs: 60_000, watchDelayMs: 20 });
+  const buffer = createBuffer({ host: mock.host, state: env.state, writeDelayMs: 60_000, idleMs, heartbeatMs: 60_000, watchDelayMs: 20 });
   t.after(() => buffer.close());
-  const comments = createComments({ coda: mock.coda, state: env.state, buffer });
+  const comments = createComments({ host: mock.host, state: env.state, buffer });
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   return { ...env, mock, buffer, comments, id, handler: filesHandler(buffer, comments) };
 }

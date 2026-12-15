@@ -42,8 +42,8 @@
 // host.views.register(id: string, provider: { open(view): void }): void
 //   登记视图。视图打开时调 provider.open(view)；view.onMessage(fn) 收视图发来的消息（fn 的回答是 Promise 时宿主等它），view.postMessage(message) 给视图发消息。
 //
-// host.serve(name: string, handler: (request: Request, ctx: { signal: AbortSignal }) => Response | Promise<Response>): Promise<disposable>
-//   登记一个服务：视图经它的地址 coda-view://service/<name>/… 请求。handler 回答 Response；ctx.signal 在请求被取消时中止。
+// host.serve(name: string, handler: (request: Request, extra: { signal: AbortSignal }) => Response | Promise<Response>): Promise<disposable>
+//   登记一个服务：视图经它的地址 coda-view://service/<name>/… 请求。handler 回答 Response；extra.signal 在请求被取消时中止。
 
 /** `host.can` 认的能力名：workspace、sessions、tell、tools、views、services。 */
 export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'tools', 'views', 'services']);

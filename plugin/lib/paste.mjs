@@ -53,14 +53,14 @@ export async function readWorkspaceImage(checkout, path) {
   return { name: basename(real), type, size: bytes.length, data: bytes.toString('base64') };
 }
 
-export function pasteHandler(coda) {
+export function pasteHandler(host) {
   return async (request) => {
     const url = new URL(request.url);
     try {
       if (request.method !== 'POST' || url.pathname !== '/image') throw new BufferError('not_found', '没有这个地址');
       const { session, path } = await readBody(request);
       if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
-      const { checkout } = await workspaceOf(coda, session);
+      const { checkout } = await workspaceOf(host, session);
       return json(await readWorkspaceImage(checkout, path));
     } catch (error) {
       return failure(error);

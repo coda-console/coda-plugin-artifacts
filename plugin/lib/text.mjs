@@ -1,5 +1,5 @@
 // 通用的文字帮助函数：截断、折成一行。
-/** 截到 `max` 个 UTF-16 单元以内（coda.tell 按字数算），不拆开代理对。 */
+/** 截到 `max` 个 UTF-16 单元以内（host.tell 按字数算），不拆开代理对。 */
 export function cut(value, max) {
   if (value.length <= max) return value;
   const head = value.slice(0, max);

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { askText, deliveryText } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { normalizeElement } from '../plugin/lib/oa/board-core.mjs';
+import { toolName } from './support/mock-coda.mjs';
 
 const SKILL = new URL('../plugin/skills/board/SKILL.md', import.meta.url);
 
@@ -51,7 +52,7 @@ test('SKILL 和发给会话的知会里提到的工具名都在清单里；会�
   for (const name of mentioned(skill)) assert.ok(tools.has(name), `SKILL 提到的 ${name} 不是会话的工具`);
   for (const name of tools) assert.ok(mentioned(skill).has(name), `SKILL 没讲到 ${name}`);
   const thread = { id: 't-1', anchor: '', label: 'Whole board', location: {}, messages: [{ author: { kind: 'person' }, text: 'x'.repeat(5000) }] };
-  const texts = [deliveryText({ path: 'a.board.json', thread, documents: new Map(), format: boardFormat }), askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat })];
+  const texts = [deliveryText({ path: 'a.board.json', thread, documents: new Map(), format: boardFormat, toolName }), askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName })];
   for (const text of texts) {
     assert.ok(mentioned(text).size > 0);
     for (const name of mentioned(text)) assert.ok(tools.has(name), `知会里的 ${name} 不是会话的工具`);

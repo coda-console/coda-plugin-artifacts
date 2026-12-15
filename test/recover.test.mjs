@@ -20,7 +20,7 @@ const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, wat
 // 正常打开、关闭一次：ops.jsonl 里有载入版本 1 和写回标记 { 文件的哈希, 1 }。
 async function prepare() {
   const env = await setup();
-  const first = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const first = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   const { id } = await first.open({ session: 's1', path: 'board.board.json' });
   await first.close();
   const ops = join(env.state, 'files', id, 'ops.jsonl');
@@ -43,7 +43,7 @@ async function commit(env, v, changes, documents, actor = 'person') {
   return next;
 }
 async function reopen(t, env) {
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   return { buffer, id, snapshot: await buffer.snapshot(id) };
@@ -133,7 +133,7 @@ test('e：文件被外部删了：载入以 not_found 失败，不重新建文�
   const env = await prepare();
   await commit(env, 2, { 'elements/e3': { ...env.parsed.documents.get('elements/e3'), text: '没写回的' } }, env.parsed.documents);
   await rm(env.file);
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
   await assert.rejects(buffer.open({ session: 's1', path: 'board.board.json' }), { code: 'not_found' });
   await assert.rejects(stat(env.file), { code: 'ENOENT' });
@@ -146,7 +146,7 @@ test('f：没写回的批引用的 blob 不在：放弃恢复，以磁盘为准�
   const env = await prepare();
   const src = `data:image/png;base64,${'Q29kYSBm'.repeat(1000)}`;
   // 一张图（存进 blob）的那一批，以及之后的一批，都没写回。
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   await buffer.open({ session: 's1', path: 'board.board.json' });
   const blobs = join(env.state, 'files', env.id, 'blobs');
   // 用缓冲层把图记进日志（blob 落盘、行里是引用），再把写回改成失败、关掉：文件还是原样。
@@ -182,7 +182,7 @@ test('端到端：写了一批、还没写回进程就退出（插件更新、�
 
 test('运行中合并过外部改动，之后文件在没载入期间被还原成最后写出的字节：重新载入时以磁盘为准，不把那批外部改动重写进文件', async (t) => {
   const env = await prepare();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const external = new Map(env.parsed.documents);
   external.set('elements/e3', { ...env.parsed.documents.get('elements/e3'), text: '外部改的' });

@@ -92,7 +92,7 @@ function checkWrites(writes, format) {
  * writeDelayMs 停手多久写回，idleMs 空闲多久释放，heartbeatMs 事件流的心跳间隔，watchDelayMs 监听到变化后等多久再读，
  * keepEvents 每个文件留多少条事件供重连补发。
  */
-export function createBuffer({ coda, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000 }) {
+export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000 }) {
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号)
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
@@ -858,7 +858,7 @@ export function createBuffer({ coda, state, writeDelayMs = 300, idleMs = 10 * 60
      * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
      */
     open: live(async ({ session, path, only }) => {
-      const meta = await registerFile(coda, state, { session, path, only });
+      const meta = await registerFile(host, state, { session, path, only });
       const one = await board(meta.id);
       await one.enqueue(() => one.verifyDisk());
       return { ...one.meta, hash: one.diskHash };

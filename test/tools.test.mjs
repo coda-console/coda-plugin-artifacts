@@ -13,10 +13,10 @@ import { kindOf, PLUGIN, readEvents, readOps, request, setup, waitFor } from './
 
 async function start(t) {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   t.after(() => buffer.close());
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
-  await registerTools(env.mock.coda, { buffer, comments });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
+  await registerTools(env.mock.host, { buffer, comments });
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const call = (operation, input, session = 's1') => env.mock.invoke(kindOf(operation), operation, input, session);
   const controller = new AbortController();

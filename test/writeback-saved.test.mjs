@@ -47,7 +47,7 @@ async function start(t) {
   const file = join(workspace, NAME);
   await writeFile(file, ORIGINAL);
   const mock = mockCoda({ state, threads: { s1: workspaceOf(workspace) } });
-  const buffer = createBuffer({ coda: mock.coda, state, ...OPTIONS });
+  const buffer = createBuffer({ host: mock.host, state, ...OPTIONS });
   t.after(() => {
     hook.run = null;
     return buffer.close().catch(() => {});
@@ -61,7 +61,7 @@ async function startBoard(t) {
   const file = join(workspace, 'inflight.hookboard.json');
   await copyFile(SAMPLE, file);
   const mock = mockCoda({ state, threads: { s1: workspaceOf(workspace) } });
-  const buffer = createBuffer({ coda: mock.coda, state, ...OPTIONS });
+  const buffer = createBuffer({ host: mock.host, state, ...OPTIONS });
   t.after(() => {
     hookBoard.run = null;
     return buffer.close().catch(() => {});

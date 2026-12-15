@@ -4,8 +4,8 @@ import { createBuffer } from '../../plugin/lib/buffer.mjs';
 import { mockCoda, workspaceOf } from './mock-coda.mjs';
 
 const [state, workspace] = process.argv.slice(2);
-const { coda } = mockCoda({ state, threads: { s1: workspaceOf(workspace) } });
-const buffer = createBuffer({ coda, state, writeDelayMs: 60_000 });
+const { host } = mockCoda({ state, threads: { s1: workspaceOf(workspace) } });
+const buffer = createBuffer({ host, state, writeDelayMs: 60_000 });
 const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
 await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '崩溃前写的' } }], { actor: 'person', session: 's1' });
 process.exit(0);
