@@ -1554,14 +1554,23 @@ try {
       const text = await readFile(join(STATE, 'files', fileId, 'deliveries.jsonl'), 'utf8').catch(() => '');
       return text.split('\n').slice(0, -1).map((line) => JSON.parse(line)).findLast((entry) => entry.kind === 'comment' && entry.thread === threadId);
     }, 5000, 20);
+    // 知会是一封「信」（docs/module-api.md 第 10 节）：标记行、信的编号和条数、约定、怎么改白板，然后每条一段（序号、条目编号、文件、锚点、批注原文）。
+    const at = lines.indexOf('第 1 条');
+    const item = (await comments.items(fileId)).items.find((one) => one.thread === threadId);
     const checks = [
       ['发到视图的会话', sent.session === SESSION],
       ['第 1 行是标记行', lines[0].startsWith('[Coda Artifacts 批注]')],
-      ['第 2 行是文件路径', lines[1] === '文件：sample.board.json'],
-      ['第 3 行是锚点（元素编号和简短描述）', lines[2].startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`)],
-      ['第 4 行是线程编号', lines[3] === `线程：${threadId}`],
-      ['接着是批注原文', lines[4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
-      ['最后是回复用的工具', /coda-artifacts_artifact_reply/.test(lines.at(-2)) && /coda-artifacts_board_write/.test(lines.at(-1))],
+      ['第 2 行是信的编号和条数（l- 加 12 位十六进制，共 1 条）', /^信：l-[0-9a-f]{12}，共 1 条。$/.test(lines[1])],
+      ['信的编号就是条目上记的', Boolean(item) && lines[1] === `信：${item.letter}，共 1 条。`],
+      ['约定：先看完整封信、按条处理带 item、用回复工具报 done / failed、只有人要求才关闭线程',
+        lines[2] === '约定：' && lines[3] === '1. 先把整封信看完再动手。' && lines[4].includes('条目编号（item）')
+        && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：.*result 填 done.*failed/.test(lines[5])
+        && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
+      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[7]) && /coda-artifacts_board_write/.test(lines[7]) && /ifMatch/.test(lines[7])],
+      ['第 1 条：条目编号是 <线程>#1', at === 8 && lines[at + 1] === `条目：${threadId}#1`],
+      ['文件路径', lines[at + 2] === '文件：sample.board.json'],
+      ['锚点（元素编号和简短描述）', lines[at + 3]?.startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`) === true],
+      ['批注原文', lines[at + 4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
       ['不超过 4000 字', sent.text.length <= 4000],
       ['投递记了一行', delivery.thread === threadId && delivery.to === SESSION && delivery.result === 'told'],
     ];
