@@ -497,7 +497,7 @@ await comments.items(id);                                  // → { rev, items }
 | `from`、`to` | 由哪个会话交出（视图所在的会话）、交给哪个会话 |
 | `base` | 基准版本：交出那一刻文件的版本号（第 12 节），版本记录读不了时为 null。重发时不变 |
 | `state` | `delivered`（已交出）、`processing`（处理中）、`done`（已处理）、`failed`（没做成）。取值给后面的需求留了位置（草稿 `draft`、待交 `queued`、已撤回 `withdrawn`），这次不产生，所以不是布尔 |
-| `inferred` | 当前的状态是不是推断得来的：只有「已处理」会是，即关闭线程时模块替 agent 补记的；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的） |
+| `inferred` | 当前的状态是不是推断得来的：只有「已处理」会是，即模块替 agent 补记的——关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的） |
 | `sentAt`、`startedAt`、`endedAt` | 交出、第一笔归属的写入落地、结束的时间（ISO 8601），没发生为 null。重发时 `sentAt` 更新 |
 | `versionPoint` | 版本点：这一轮结束时文件的版本号；结束之后又有带这个编号的写入，更新为那笔写入之后的版本。没做成、又没动过文件的一轮没有版本点（null） |
 | `reason` | 没做成的原因：agent 回复的文字；别的状态为 null |
@@ -508,12 +508,13 @@ await comments.items(id);                                  // → { rev, items }
 | --- | --- |
 | 没有轮次，或最近一轮已结束（`done`、`failed`） | 新开一轮，`delivered`，记下基准版本 |
 | 最近一轮是 `delivered`（agent 还没动） | 重发：不新开轮次，沿用原编号和基准版本，换信编号 |
-| 最近一轮是 `processing` | 新开一轮。理由：追问是新的一轮，要有自己的基准版本、状态和版本点；把追问并进正在处理的一轮，它的基准、结果就和原来那一条混在一起了。旧的一轮保持原样（agent 没有对它报结果，就一直是处理中；它仍然是「没结束的一轮」） |
+| 最近一轮是 `processing` | 新开一轮，**同时把上一轮结束**：记为 `done`、`inferred: true`，`versionPoint` 和 `endedAt` 就是这次交出那一刻文件的版本号和时间。理由：追问是新的一轮，要有自己的基准版本、状态和版本点（把追问并进正在处理的一轮，基准和结果就混在一起了）；人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。不结束的话，上一轮会一直停在处理中，还会成为新一轮「已交出」期间无编号写入的唯一推断对象 |
 
 - 没送到（`unavailable`）不开轮次，线程也不变。
 - 知会里印的轮次是交出之前按当时的轮次算的：落账时再算一次，不一样了（`tell` 的这一小段时间里 agent 报了结果）就不动轮次，免得把已经结束的一轮改回去。
 - 并发的同一次交出（连点）共用一次 `tell`、一个信编号、一轮。
-- 「当前的一轮」（`item` 只给线程编号、`reply` 的 `result`、关闭线程的兜底都用它）：最近一个还没结束（`delivered`、`processing`）的；都结束了是最近一轮。
+- 不变量：每个线程任何时候最多只有一轮没结束（`delivered` 或 `processing`），而且就是最后一轮。
+- 「当前的一轮」（`item` 只给线程编号、`reply` 的 `result`、关闭线程的兜底都用它）：最近一个还没结束（`delivered`、`processing`）的；都结束了是最近一轮。按上面的不变量，就是最后一轮。
 
 状态怎么转（只有 agent 带编号的工具调用推动；`delivered` 是交出时的状态）：
 
@@ -526,6 +527,7 @@ await comments.items(id);                                  // → { rev, items }
 | `delivered`、`processing` | `done` | `reply` 带 `result: "done"`（当前的一轮） | `endedAt`、`versionPoint` = 那时文件的版本号 |
 | `delivered`、`processing` | `failed` | `reply` 带 `result: "failed"` | `endedAt`、`reason` = 回复的文字；动过文件（有 `startedAt`）的另记 `versionPoint` |
 | `delivered`、`processing` | `done`（`inferred: true`） | agent 调 `resolve` 关闭线程时，当前的一轮还没结束：模块替它补记 | `endedAt`、`versionPoint` |
+| `processing` | `done`（`inferred: true`） | 人在同一线程上追问并重新交出，新开一轮的同时结束它（上表） | `endedAt` 和 `versionPoint` 取交出那一刻 |
 | `done`、`failed` | 不变 | 带着这个编号的写入 | `versionPoint` 更新为这笔写入之后的版本 |
 | `done`、`failed` | 变成最后一次报的结果 | 当前的一轮已结束，又收到 `reply` 的 `result` | 同上两行 |
 

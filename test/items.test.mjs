@@ -24,7 +24,7 @@ test('当前的一轮：最近一个没结束的，都结束了是最近一轮�
   assert.equal(currentRound(undefined), undefined);
   assert.equal(currentRound([round(1, 'done'), round(2, 'failed')]).round, 2);
   assert.equal(currentRound([round(1, 'done'), round(2, 'processing')]).round, 2);
-  assert.equal(currentRound([round(1, 'processing'), round(2, 'done')]).round, 1, '旧的一轮还没结束时它是当前的（最近一个没结束的）');
+  assert.equal(currentRound([round(1, 'processing'), round(2, 'done')]).round, 1, '函数的定义：最近一个没结束的（实际数据里不会出现这种排列，见 openRound）');
 });
 
 test('再次交出的安排：没有轮次或上一轮已结束开新的一轮；上一轮已交出重发；上一轮处理中开新的一轮', () => {
@@ -306,20 +306,80 @@ test('没给 item、处理中的条目有 2 条以上：照常写入、不归属
   assert.equal((await env.buffer.snapshot(env.id)).documents.some((doc) => doc.path === 'elements/x3'), true);
 });
 
-test('旧的一轮处理中又交出一次：新开一轮，旧的一轮保持原样；两条处理中时不带编号的写入只给提醒', async (t) => {
+// 每个线程任何时候最多只有一轮没结束，而且就是最后一轮；返回每个线程的轮次状态，方便断言。
+async function openRounds(env) {
+  const { items } = await env.comments.items(env.id);
+  const byThread = Map.groupBy(items, (one) => one.thread);
+  for (const [thread, rounds] of byThread) {
+    const open = rounds.filter((one) => one.state === 'delivered' || one.state === 'processing');
+    assert.ok(open.length === 0 || (open.length === 1 && open[0] === rounds.at(-1)), `${thread}：没结束的轮次应至多一个、且是最后一轮：${rounds.map((one) => one.state)}`);
+  }
+  return Object.fromEntries([...byThread].map(([thread, rounds]) => [thread, rounds.map((one) => one.state)]));
+}
+
+test('处理中又交出一次：新一轮已交出，上一轮被结束（已处理、标为推断，版本点和结束时间就是交出那一刻）；已交出的重发不结束任何一轮', async (t) => {
   const env = await baselineEnv(t);
   const { thread, item } = await handed(env);
   await env.call('write', { file: FILE, item, writes: [note('x1')] });
   const before = await stateOf(env, item);
+  assert.equal(before.state, 'processing');
+  await env.buffer.write(env.id, [{ op: 'update', path: 'elements/e3', patch: { text: '人看过后又改了' } }], { actor: 'person', session: 's1' });
+  await env.comments.reply(env.id, thread.id, '还要加个边框');
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const { items } = await env.comments.items(env.id);
-  assert.deepEqual(items.map((one) => [one.item, one.state]), [[item, 'processing'], [`${thread.id}#2`, 'delivered']]);
-  assert.deepEqual(items[0], before, '旧的一轮原样');
-  assert.ok(items[1].base >= before.base);
-  // 只给线程编号归到最近一个没结束的（第 2 轮）。
+  assert.deepEqual(items.map((one) => [one.item, one.state, one.inferred]), [[item, 'done', true], [`${thread.id}#2`, 'delivered', false]]);
+  const [first, second] = items;
+  assert.equal(first.versionPoint, second.base, '版本点 = 新一轮交出那一刻文件的版本号');
+  assert.equal(first.versionPoint, await version(env));
+  assert.equal(first.endedAt, second.sentAt);
+  assert.deepEqual([first.startedAt, first.reason, first.base], [before.startedAt, null, before.base]);
+  assert.ok(second.base > before.base, '新一轮有自己的基准版本');
+  await openRounds(env);
+  // 新一轮还是已交出时再发：重发，不结束也不新开。
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.deepEqual((await env.comments.items(env.id)).items.map((one) => [one.item, one.state]), [[item, 'done'], [`${thread.id}#2`, 'delivered']]);
+  // 只给线程编号：就是第 2 轮。
   assert.equal((await env.call('write', { file: FILE, item: thread.id, writes: [note('x2')] })).item, `${thread.id}#2`);
-  const result = await env.call('write', { file: FILE, writes: [note('x3')] });
-  assert.match(result.notice, new RegExp(`2 条（${item}、${thread.id}#2）`));
+  assert.deepEqual(await openRounds(env), { [thread.id]: ['done', 'processing'] });
+});
+
+test('处理中 → 人追问并再次交出 → 助手不带编号写入：没有处理中的条目，写入不归属，结果里什么都不加，上一轮的版本点不变', async (t) => {
+  const env = await baselineEnv(t);
+  const { thread, item } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  await env.comments.reply(env.id, thread.id, '再追加一点');
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  const closed = await stateOf(env, item);
+  assert.deepEqual([closed.state, closed.inferred], ['done', true]);
+  const opsBefore = (await opsOf(env)).length;
+  const result = await env.call('write', { file: FILE, writes: [note('x2')] });
+  assert.deepEqual(Object.keys(result), BARE_RESULT);
+  const lines = await opsOf(env);
+  assert.deepEqual([lines.length - opsBefore, lines.at(-1).path, lines.at(-1).item], [1, 'elements/x2', undefined]);
+  assert.deepEqual(await stateOf(env, item), closed);
+  assert.deepEqual([(await stateOf(env, `${thread.id}#2`)).state], ['delivered']);
+});
+
+test('不变量：无论怎么交出、写入、报结果、关闭，每个线程至多一轮没结束且是最后一轮', async (t) => {
+  const env = await baselineEnv(t);
+  const a = await env.comments.create(env.id, onElement(['e3'], 'A'));
+  const b = await env.comments.create(env.id, onElement(['e4'], 'B'));
+  const send = (thread) => env.comments.send(env.id, thread.id, { session: 's1' });
+  const write = (thread, round, id) => env.call('write', { file: FILE, item: `${thread.id}#${round}`, writes: [note(id)] });
+  const reply = (thread, result) => env.call('reply', { file: FILE, thread: thread.id, text: `回报 ${result}`, result });
+  const steps = [
+    () => send(a), () => send(a), () => write(a, 1, 'y1'), () => send(b), () => send(a), () => write(a, 2, 'y2'), () => write(b, 1, 'y3'),
+    () => send(a), () => reply(a, 'failed'), () => send(a), () => send(b), () => write(a, 4, 'y4'), () => reply(b, 'done'), () => env.call('resolve', { file: FILE, thread: a.id }),
+    () => send(a), () => write(a, 5, 'y5'), () => send(a),
+  ];
+  for (const step of steps) {
+    await step();
+    await openRounds(env);
+  }
+  const states = await openRounds(env);
+  // a：#1 被第二次交出结束，#2 被再次交出结束，#3 报没做成，#4 被关闭兜底，#5 被最后一次交出结束，#6 刚交出。
+  assert.deepEqual(states[a.id], ['done', 'done', 'failed', 'done', 'done', 'delivered']);
+  assert.deepEqual(states[b.id], ['done', 'done']);
 });
 
 test('写入归属失败时写入不丢：条目状态存不下来只在结果里提醒', async (t) => {

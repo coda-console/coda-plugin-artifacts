@@ -79,7 +79,7 @@ function addMessage(thread, added) {
 
 /**
  * 交出成功后给线程记一轮：`planned` 是交出之前按当时的轮次算的（items.mjs 的 planRound，知会里印的编号就是它的 round）。
- * 落账时再算一次：还是同一轮就开新的一轮，或（重发）更新这一轮的信编号、发出的会话和时间，基准版本不变；
+ * 落账时再算一次：还是同一轮就开新的一轮（上一轮没结束的先结束），或（重发）更新这一轮的信编号、发出的会话和时间，基准版本不变；
  * 不一样了（tell 的这一小段时间里 agent 报了结果）说明印在信里的那一轮已经往前走了，不动轮次，免得把已经结束的一轮改回去、或空出一个编号。
  */
 function openRound(rounds, threadId, planned, { letter, from, to, base, at }) {
@@ -89,8 +89,14 @@ function openRound(rounds, threadId, planned, { letter, from, to, base, at }) {
     if (list.length === 0) delete rounds[threadId];
     return;
   }
-  if (now.reuse) Object.assign(list.at(-1), { letter, from, to, sentAt: at });
-  else list.push(newRound({ round: now.round, letter, from, to, base, at }));
+  if (now.reuse) {
+    Object.assign(list.at(-1), { letter, from, to, sentAt: at });
+    return;
+  }
+  // 新开一轮之前，上一轮要是还没结束（只可能是处理中）就把它结束：人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。
+  // 记为已处理、状态标为推断，版本点和结束时间就是这次交出的这一刻。这样每个线程任何时候最多只有一轮没结束，而且就是最后一轮。
+  for (const open of list.filter((one) => !isEnded(one))) markEnded(open, 'done', { at, version: base, inferred: true });
+  list.push(newRound({ round: now.round, letter, from, to, base, at }));
 }
 
 // ---- 投递的文字 ----

@@ -39,7 +39,7 @@ export function parseItem(value) {
   return match ? { thread: match[1], round: Number(match[2]) } : { thread: value.trim(), round: null };
 }
 
-/** 线程「当前的一轮」：最近一个还没结束（已交出或处理中）的；都结束了是最近一轮；没有轮次为 undefined。 */
+/** 线程「当前的一轮」：最近一个还没结束（已交出或处理中）的；都结束了是最近一轮；没有轮次为 undefined。线程至多只有最后一轮没结束（openRound 保证），所以就是最后一轮。 */
 export function currentRound(rounds = []) {
   return rounds.findLast((one) => !isEnded(one)) ?? rounds.at(-1);
 }
@@ -47,7 +47,8 @@ export function currentRound(rounds = []) {
 /**
  * 再次交出时的安排：回答 { round, reuse }。
  * 没有轮次、或最近一轮已结束：新开一轮；最近一轮还是已交出（agent 还没动）：重发，沿用原来的一轮；
- * 最近一轮是处理中：新开一轮（追问是新的一轮，有自己的基准版本，旧的一轮保持原样）。
+ * 最近一轮是处理中：新开一轮（追问是新的一轮，有自己的基准版本）；落账时（comments.mjs 的 openRound）上一轮顺手被结束，
+ * 所以每个线程任何时候最多只有一轮没结束，而且就是最后一轮，「当前的一轮」永远是它。
  */
 export function planRound(rounds = []) {
   const last = rounds.at(-1);
