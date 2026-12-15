@@ -142,7 +142,8 @@
               "properties": {
                 "file": { "type": "string", "minLength": 1 },
                 "thread": { "type": "string", "minLength": 1 },
-                "text": { "type": "string", "minLength": 1 }
+                "text": { "type": "string", "minLength": 1 },
+                "result": { "type": "string", "enum": ["done", "failed"] }
               },
               "required": ["file", "thread", "text"],
               "additionalProperties": false

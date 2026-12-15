@@ -504,6 +504,25 @@ await buffer.close();                                  // 见下
 - 并发的同一次交出（连点）共用一次 `tell`、一个信编号、一轮。
 - 「当前的一轮」（`item` 只给线程编号、`reply` 的 `result`、关闭线程的兜底都用它）：最近一个还没结束（`delivered`、`processing`）的；都结束了是最近一轮。
 
+状态怎么转（只有 agent 带编号的工具调用推动；`delivered` 是交出时的状态）：
+
+| 从 | 到 | 什么时候 | 记下 |
+| --- | --- | --- | --- |
+| （无） | `delivered` | 交出，新开一轮（上表） | `letter`、`from`、`to`、`base`、`sentAt` |
+| `delivered` | `delivered` | 重发 | 换 `letter`、`to`、`sentAt` |
+| `delivered` | `processing` | 第一笔归属到它的写入落地（第 11 节「写入归属」，带 `item` 的 `write`） | `startedAt` |
+| `processing` | `processing` | 再有写入 | 不变（版本点在报结果时定） |
+| `delivered`、`processing` | `done` | `reply` 带 `result: "done"`（当前的一轮） | `endedAt`、`versionPoint` = 那时文件的版本号 |
+| `delivered`、`processing` | `failed` | `reply` 带 `result: "failed"` | `endedAt`、`reason` = 回复的文字；动过文件（有 `startedAt`）的另记 `versionPoint` |
+| `delivered`、`processing` | `done`（`inferred: true`） | agent 调 `resolve` 关闭线程时，当前的一轮还没结束：模块替它补记 | `endedAt`、`versionPoint` |
+| `done`、`failed` | 不变 | 带着这个编号的写入 | `versionPoint` 更新为这笔写入之后的版本 |
+| `done`、`failed` | 变成最后一次报的结果 | 当前的一轮已结束，又收到 `reply` 的 `result` | 同上两行 |
+
+- 线程仍保持打开：报结果不关闭线程，只有人明确要求时 agent 才用 `resolve`（知会里这么说）。人在视图里关闭、重新打开线程都不动条目。
+- `reply` 不带 `result`：和以前完全一样，条目不动。线程没有条目时（没从「发给助手」交出过），带 `result` 的回复照记，结果里的 `notice` 说明结果没记。`result` 不是 `done`、`failed` 报 `invalid`，什么都不记。
+- 带 `result` 的 `reply` 和 `resolve` 的兜底，条目状态和回复、关闭在**同一次**线程改动里写盘（涨一次 `rev`、推一次 `comments` 事件，同没有条目时一样）；写入推动的状态变化（`processing`、版本点更新）只改 `rounds`，不涨 `rev`、不推事件。
+- 状态机只管条目：线程的 `agent.status`（`delivered`、`replied`）照旧维护，视图靠它显示。
+
 后面各节补上：写入归属（第 11 节 `write`）、回报结果（`reply` 的 `result`）、关闭线程的兜底（`resolve`）。
 
 ### 发给 agent
@@ -600,8 +619,8 @@ await buffer.close();                                  // 见下
 | `write` | 否 | `{ file, writes, item? }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容 |
 | `threads` | 是 | `{ file, status? }`，`status` 为 `open`（默认）、`resolved`、`all` | `{ file, threads: [{ id, label, ids, status, agent, messages, last }] }` |
 | `thread` | 是 | `{ file, thread }` | `{ file, thread }`：完整线程 |
-| `reply` | 否 | `{ file, thread, text }` | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }` |
-| `resolve` | 否 | `{ file, thread }` | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent |
+| `reply` | 否 | `{ file, thread, text, result? }`。`result` 为 `done` 或 `failed`，报这条（线程当前的一轮）的结果，见第 10 节「条目」 | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }`；带 `result` 时当前的一轮另标成已处理 / 没做成，线程保持打开。线程没有条目时另带 `notice`（结果没记） |
+| `resolve` | 否 | `{ file, thread }` | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent。线程当前的一轮还没结束的，模块替 agent 补记已处理（第 10 节） |
 | `versions` | 是 | `{ file?, mine? }` | 见第 12 节 |
 | `version` | 是 | `{ file, version, full? }` | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |

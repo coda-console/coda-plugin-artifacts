@@ -337,3 +337,142 @@ test('写入归属失败时写入不丢：条目状态存不下来只在结果�
   assert.match(result.notice, /写入已经成功，但条目 .* 的状态没能保存/);
   assert.equal(original, env.comments.items);
 });
+
+// ---- 回报结果、关闭的兜底、结束之后 ----
+
+test('reply 不带 result：和以前完全一样（回复照记、agent 状态 replied），条目不动', async (t) => {
+  const env = await baselineEnv(t);
+  const { item, thread } = await handed(env);
+  const before = await stateOf(env, item);
+  const replied = await env.call('reply', { file: FILE, thread: thread.id, text: '先问一句：红色是哪种红？' });
+  assert.deepEqual(Object.keys(replied), ['file', 'thread']);
+  assert.deepEqual([replied.thread.agent, replied.thread.status, replied.thread.messages.at(-1).text], [{ status: 'replied' }, 'open', '先问一句：红色是哪种红？']);
+  assert.deepEqual(await stateOf(env, item), before);
+});
+
+test('reply 带 done：照常记回复，当前的一轮变成已处理，版本点是那时文件的版本号；线程保持打开；给视图的线程不带条目', async (t) => {
+  const env = await baselineEnv(t);
+  const { item, thread } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  const { rev } = await env.comments.items(env.id);
+  const replied = await env.call('reply', { file: FILE, thread: thread.id, text: '改好了', result: 'done' });
+  assert.deepEqual(Object.keys(replied), ['file', 'thread']);
+  assert.deepEqual([replied.thread.status, replied.thread.agent, replied.thread.messages.at(-1).text], ['open', { status: 'replied' }, '改好了']);
+  assert.equal('resolvedBy' in replied.thread, false);
+  const done = await stateOf(env, item);
+  assert.deepEqual([done.state, done.inferred, done.versionPoint, done.reason], ['done', false, await version(env), null]);
+  assert.ok(Date.parse(done.endedAt));
+  assert.equal((await env.comments.items(env.id)).rev, rev + 1, '回复是一次对视图可见的改动');
+  assert.equal(Object.hasOwn(await env.comments.thread(env.id, thread.id), 'rounds'), false);
+});
+
+test('reply 带 failed：当前的一轮变成没做成，回复的文字就是原因；动过文件的有版本点，没动过的没有', async (t) => {
+  const env = await baselineEnv(t);
+  const worked = await handed(env);
+  await env.call('write', { file: FILE, item: worked.item, writes: [note('x1')] });
+  await env.call('reply', { file: FILE, thread: worked.thread.id, text: '做到一半，e3 是图片，改不了', result: 'failed' });
+  const failed = await stateOf(env, worked.item);
+  assert.deepEqual([failed.state, failed.reason, failed.versionPoint, failed.inferred], ['failed', '做到一半，e3 是图片，改不了', await version(env), false]);
+  const idle = await handed(env, 'e4');
+  await env.call('reply', { file: FILE, thread: idle.thread.id, text: '没看懂要改什么', result: 'failed' });
+  const none = await stateOf(env, idle.item);
+  assert.deepEqual([none.state, none.reason, none.startedAt, none.versionPoint], ['failed', '没看懂要改什么', null, null]);
+});
+
+test('reply 带 done 但 agent 没写过文件：已交出直接变成已处理（没有开始时间），版本点是现在的版本', async (t) => {
+  const env = await baselineEnv(t);
+  const { item, thread } = await handed(env);
+  await env.call('reply', { file: FILE, thread: thread.id, text: '看了，不用改', result: 'done' });
+  const one = await stateOf(env, item);
+  assert.deepEqual([one.state, one.startedAt, one.versionPoint], ['done', null, await version(env)]);
+});
+
+test('reply 带结果但线程没有条目（没交出过）：回复照记，结果里的 notice 说明结果没记；result 不是 done、failed 报 invalid，什么都不记', async (t) => {
+  const env = await baselineEnv(t);
+  const thread = await env.comments.create(env.id, onElement(['e3'], '口头说过了'));
+  const replied = await env.call('reply', { file: FILE, thread: thread.id, text: '改好了', result: 'done' });
+  assert.equal(replied.thread.messages.length, 2);
+  assert.match(replied.notice, /没有交给助手的条目.*结果没有记/);
+  assert.deepEqual((await env.comments.items(env.id)).items, []);
+  await assert.rejects(env.call('reply', { file: FILE, thread: thread.id, text: '再说一句', result: 'ok' }), { code: 'invalid', effects: 'none' });
+  assert.equal((await env.comments.thread(env.id, thread.id)).messages.length, 2);
+});
+
+test('结束之后再带着编号写入：照常归属，状态不变，版本点更新为这笔写入之后的版本', async (t) => {
+  const env = await baselineEnv(t);
+  const { item, thread } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  await env.call('reply', { file: FILE, thread: thread.id, text: '改好了', result: 'done' });
+  const done = await stateOf(env, item);
+  const { rev } = await env.comments.items(env.id);
+  const result = await env.call('write', { file: FILE, item, writes: [note('x2')] });
+  assert.equal(result.item, item);
+  const after = await stateOf(env, item);
+  assert.deepEqual([after.state, after.endedAt, after.versionPoint], ['done', done.endedAt, done.versionPoint + 1]);
+  assert.equal(after.versionPoint, await version(env));
+  assert.equal((await env.comments.items(env.id)).rev, rev, '只动条目：rev 不涨、不推事件');
+  // 只给线程编号：都结束了，归到最近一轮。
+  assert.equal((await env.call('write', { file: FILE, item: thread.id, writes: [note('x3')] })).item, item);
+  assert.equal((await stateOf(env, item)).versionPoint, await version(env));
+  // 已结束的条目不参与推断。
+  assert.deepEqual(Object.keys(await env.call('write', { file: FILE, writes: [note('x4')] })), BARE_RESULT);
+});
+
+test('结束后再交出是新的一轮（第 2 轮）：有自己的基准版本和状态，第 1 轮的版本点不被覆盖', async (t) => {
+  const env = await baselineEnv(t);
+  const { item, thread } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  await env.call('reply', { file: FILE, thread: thread.id, text: '改好了', result: 'done' });
+  const first = await stateOf(env, item);
+  await env.comments.reply(env.id, thread.id, '再加个边框');
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  const second = await stateOf(env, `${thread.id}#2`);
+  assert.deepEqual([second.state, second.round, second.base], ['delivered', 2, await version(env)]);
+  assert.ok(second.base >= first.versionPoint);
+  assert.equal((await env.comments.thread(env.id, thread.id)).agent.status, 'delivered');
+  // 带第 2 轮的编号写入、报完成：第 1 轮不变。
+  await env.call('write', { file: FILE, item: `${thread.id}#2`, writes: [note('x2')] });
+  await env.call('reply', { file: FILE, thread: thread.id, text: '边框加了', result: 'done' });
+  assert.deepEqual(await stateOf(env, item), first);
+  const again = await stateOf(env, `${thread.id}#2`);
+  assert.deepEqual([again.state, again.versionPoint], ['done', await version(env)]);
+  assert.ok(again.versionPoint > first.versionPoint);
+  // 只给线程编号的写入归到最近一轮；写第 1 轮的编号不影响第 2 轮。
+  await env.call('write', { file: FILE, item, writes: [note('x3')] });
+  assert.equal((await stateOf(env, item)).versionPoint, await version(env));
+  assert.equal((await stateOf(env, `${thread.id}#2`)).versionPoint, again.versionPoint);
+});
+
+test('resolve：当前的一轮还没结束就替 agent 补记已处理（标为推断）并定下版本点，然后照常关闭；已结束的一轮不动', async (t) => {
+  const env = await baselineEnv(t);
+  const a = await handed(env);
+  await env.call('write', { file: FILE, item: a.item, writes: [note('x1')] });
+  const resolved = await env.call('resolve', { file: FILE, thread: a.thread.id });
+  assert.deepEqual(Object.keys(resolved), ['file', 'thread']);
+  assert.deepEqual([resolved.thread.status, resolved.thread.resolvedBy], ['resolved', { kind: 'agent', name: 'Agent' }]);
+  const one = await stateOf(env, a.item);
+  assert.deepEqual([one.state, one.inferred, one.versionPoint, one.reason], ['done', true, await version(env), null]);
+  assert.ok(Date.parse(one.endedAt));
+  // 已交出（一笔都没写）也补记。
+  const b = await handed(env, 'e4');
+  await env.call('resolve', { file: FILE, thread: b.thread.id });
+  assert.deepEqual([(await stateOf(env, b.item)).state, (await stateOf(env, b.item)).inferred], ['done', true]);
+  // 已经报过结果的一轮不动（failed 不会被改成 done）。
+  const c = await handed(env, 'e5');
+  await env.call('reply', { file: FILE, thread: c.thread.id, text: '做不了', result: 'failed' });
+  const failed = await stateOf(env, c.item);
+  await env.call('resolve', { file: FILE, thread: c.thread.id });
+  assert.deepEqual(await stateOf(env, c.item), failed);
+  // 线程没有条目：和以前一样。
+  const d = await env.comments.create(env.id, onElement(['e6'], '没交出过'));
+  const plain = await env.call('resolve', { file: FILE, thread: d.id });
+  assert.equal(plain.thread.status, 'resolved');
+  assert.deepEqual((await env.comments.items(env.id)).items.map((entry) => entry.thread).includes(d.id), false);
+});
+
+test('人在视图里关闭线程不动条目', async (t) => {
+  const env = await baselineEnv(t);
+  const { item, thread } = await handed(env);
+  await env.svc('POST', `/files/${env.id}/comments/resolve`, { thread: thread.id, resolved: true });
+  assert.equal((await stateOf(env, item)).state, 'delivered');
+});

@@ -12,7 +12,7 @@ export const STATES = Object.freeze({ delivered: 'delivered', processing: 'proce
 export const RESULTS = Object.freeze(['done', 'failed']);
 
 export const itemId = (thread, round) => `${thread}#${round}`;
-const isEnded = (round) => round.state === STATES.done || round.state === STATES.failed;
+export const isEnded = (round) => round.state === STATES.done || round.state === STATES.failed;
 
 /** 一轮的记录（存在 comments.json 的 rounds[线程]，按轮次排）；时间是 ISO 8601，没发生的为 null。 */
 export function newRound({ round, letter, from, to, base, at }) {

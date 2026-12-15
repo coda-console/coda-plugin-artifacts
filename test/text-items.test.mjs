@@ -90,3 +90,31 @@ test('文本：冲突的写入（ifMatch 对不上）不归属，条目仍是已
   assert.equal((await itemOf(env, item)).state, 'delivered');
   assert.equal(await body(env), ORIGINAL);
 });
+
+test('文本：报完成 → 已处理且有版本点；报没做成；关闭的兜底；结束后再写入版本点更新——对任何格式的文件都一样', async (t) => {
+  const env = await start(t);
+  const { thread, item } = await handed(env);
+  await env.comments.agentWrite(env.id, set('改了第二行'), { session: 's1', item });
+  const replied = await env.call('reply', { file: NAME, thread: thread.id, text: '改好了', result: 'done' });
+  assert.deepEqual([replied.thread.status, replied.thread.agent], ['open', { status: 'replied' }]);
+  const done = await itemOf(env, item);
+  assert.deepEqual([done.state, done.versionPoint, done.reason], ['done', 2, null]);
+  await env.comments.agentWrite(env.id, set('又改了一处'), { session: 's1', item });
+  assert.deepEqual([(await itemOf(env, item)).state, (await itemOf(env, item)).versionPoint], ['done', 3]);
+  // 第 2 轮：没做成，原因是回复的文字；第 1 轮不变。
+  await env.comments.reply(env.id, thread.id, '再来一次');
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal((await itemOf(env, `${thread.id}#2`)).base, 3);
+  await env.call('reply', { file: NAME, thread: thread.id, text: '这次做不了', result: 'failed' });
+  const failed = await itemOf(env, `${thread.id}#2`);
+  assert.deepEqual([failed.state, failed.reason, failed.versionPoint], ['failed', '这次做不了', null]);
+  assert.deepEqual([(await itemOf(env, item)).state, (await itemOf(env, item)).versionPoint], ['done', 3]);
+  // 关闭的兜底。
+  const other = await env.comments.create(env.id, { anchor: '', label: '第一行', location: {}, text: '这行也改' });
+  await env.comments.send(env.id, other.id, { session: 's1' });
+  await env.comments.agentWrite(env.id, set('第三处'), { session: 's1', item: other.id });
+  await env.call('resolve', { file: NAME, thread: other.id });
+  const closed = await itemOf(env, `${other.id}#1`);
+  assert.deepEqual([closed.state, closed.inferred, closed.versionPoint], ['done', true, 4]);
+  assert.deepEqual((await env.call('versions', { file: NAME })).versions.map((line) => line.item).filter(Boolean), [`${other.id}#1`, item, item]);
+});

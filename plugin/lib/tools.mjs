@@ -17,7 +17,6 @@
 // 工具需要一条记录作对象（target）：activate 时给每个协议登记恰好一条记录（「白板」「批注与版本」），会话调用时省略 target 就是本机这一条。
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AGENT } from './comments.mjs';
 import { mergePatch } from './buffer.mjs';
 import { BufferError } from './errors.mjs';
 import { readMeta, registeredFile, workspaceOf } from './files.mjs';
@@ -166,11 +165,14 @@ export async function registerTools(host, { buffer, comments }) {
     },
     async reply(input, session) {
       const meta = await fileOf(input, session);
-      return { file: meta.path, thread: await comments.agentReply(meta.id, input.thread, input.text) };
+      if (input.result === undefined) return { file: meta.path, thread: await comments.agentReply(meta.id, input.thread, input.text) };
+      // 带结果：回复照记，线程当前的一轮标成已处理或没做成（批注存储，与格式无关）。
+      const { thread, notice } = await comments.agentReport(meta.id, input.thread, input.text, input.result);
+      return { file: meta.path, thread, ...(notice ? { notice } : {}) };
     },
     async resolve(input, session) {
       const meta = await fileOf(input, session);
-      return { file: meta.path, thread: await comments.setResolved(meta.id, input.thread, true, AGENT) };
+      return { file: meta.path, thread: await comments.agentResolve(meta.id, input.thread) };
     },
     async versions(input, session) {
       if (input.file !== undefined) {

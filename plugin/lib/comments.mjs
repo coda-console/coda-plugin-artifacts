@@ -14,7 +14,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { attribute, listItems, markWritten, newRound, parseItem, planRound } from './items.mjs';
+import { RESULTS, attribute, currentRound, isEnded, listItems, markEnded, markWritten, newRound, parseItem, planRound } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -484,5 +484,42 @@ export function createComments({ host, state, buffer }) {
         one.agent = { status: 'replied' };
         return one;
       }),
+    /**
+     * agent 回复并报这条的结果（reply 的 result：done 已处理、failed 没做成）：照常记回复（线程的 agent 状态变成 replied），
+     * 同一次改动里把线程当前的一轮（items.mjs 的 currentRound）标成已处理或没做成；线程保持打开，不关闭。
+     * 已处理的版本点是现在文件的版本号；没做成的原因就是回复的文字。线程没有条目（没交出过）时回复照记，notice 说明结果没记。
+     * 回答 { thread, notice }。
+     */
+    async agentReport(id, threadId, body, result) {
+      if (!RESULTS.includes(result)) throw invalid('result 应为 done 或 failed');
+      const version = (await buffer.snapshot(id)).version;
+      let notice = null;
+      const thread = await change(id, (threads, rounds) => {
+        const one = find(threads, threadId);
+        const added = message(AGENT, body);
+        addMessage(one, added);
+        one.agent = { status: 'replied' };
+        const round = currentRound(rounds[threadId]);
+        if (round) markEnded(round, result, { at: added.at, version, reason: added.text });
+        else notice = `批注线程 ${threadId} 没有交给助手的条目（没从「发给助手」交出过），回复已记下，结果没有记。`;
+        return one;
+      });
+      return { thread, notice };
+    },
+    /**
+     * agent 关闭线程（resolve）：线程当前的一轮还没结束（已交出、处理中）时，模块替 agent 补记「已处理」（状态标为推断）并定下版本点，然后照常关闭。
+     * 已经结束的一轮不动。
+     */
+    async agentResolve(id, threadId) {
+      const version = await buffer.snapshot(id).then((snapshot) => snapshot.version, () => null);
+      return change(id, (threads, rounds) => {
+        const one = find(threads, threadId);
+        one.status = 'resolved';
+        one.resolvedBy = AGENT;
+        const round = currentRound(rounds[threadId]);
+        if (round && !isEnded(round)) markEnded(round, 'done', { at: new Date().toISOString(), version, inferred: true });
+        return one;
+      });
+    },
   };
 }
