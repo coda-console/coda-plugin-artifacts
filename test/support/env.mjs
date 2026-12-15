@@ -1,6 +1,6 @@
 // 基线测试和状态目录样本的共用环境：把缓冲层、批注、agent 工具、两个服务接到假 coda 上，给出按会话调工具、按路径问服务的小函数。
 // 模块经 loadLib 动态载入：测试载入本仓库的 plugin/，样本生成脚本可以指向别的检出（比如生成样本时的那个提交）。
-import { existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PLUGIN, SAMPLE, kindOf, mockCoda, request, workspaceOf } from './mock-coda.mjs';
@@ -9,12 +9,25 @@ export const FILE = 'board.board.json';
 /** 写回和空闲释放都推到一分钟以后：测试里写回只在显式 flush 或关闭时发生，没有靠时间的步骤。 */
 export const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 
+/**
+ * 目标插件的内核认哪种宿主：认适配对象（host）为真，认宿主对象（coda）为假。
+ * 按它的 main.mjs 实际装配了适配层（用了 createCodaHost）来判断，不看 lib/host/ 的文件在不在：
+ * 只加了适配层文件、内核还没迁的中间版本，内核仍然读宿主对象。
+ */
+export function acceptsHost(plugin) {
+  try {
+    return readFileSync(join(plugin, 'main.mjs'), 'utf8').includes('createCodaHost');
+  } catch {
+    return false;
+  }
+}
+
 export async function loadLib(plugin = PLUGIN) {
   const load = (name) => import(pathToFileURL(join(plugin, 'lib', name)).href);
   const [buffer, comments, tools, service, boards] = await Promise.all(['buffer', 'comments', 'tools', 'service', 'boards'].map((name) => load(`${name}.mjs`)));
   return {
-    // 有宿主适配层（lib/host/）的版本，模块认适配对象 host；更早的版本（生成状态目录样本时的那个提交）认宿主对象 coda。
-    hosted: existsSync(join(plugin, 'lib', 'host', 'coda.mjs')),
+    // 内核已经迁到宿主适配层的版本认适配对象 host；更早的版本（生成状态目录样本时的那个提交，或只加了适配层文件的中间版本）认宿主对象 coda。
+    hosted: acceptsHost(plugin),
     createBuffer: buffer.createBuffer,
     createComments: comments.createComments,
     registerTools: tools.registerTools,
