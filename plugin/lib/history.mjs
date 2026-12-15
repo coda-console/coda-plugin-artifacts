@@ -210,5 +210,19 @@ function describe({ actor, session, restoredFrom, item, inferred, members }, for
   };
 }
 
+/**
+ * 版本记录里归属到每个条目的版本：Map(条目编号 → { firstVersion, startedAt, lastVersion })。只有真正产生了版本的 agent 写入带条目编号，所以空写入不算。
+ * 缓冲层的内存索引（buffer.mjs）和批注存储读条目列表（不载入文件）都用它。
+ */
+export function itemFacts(history) {
+  const facts = new Map();
+  for (const { v, at, item } of history.versions) {
+    if (!item) continue;
+    const seen = facts.get(item);
+    facts.set(item, seen ? { ...seen, lastVersion: v } : { firstVersion: v, startedAt: at, lastVersion: v });
+  }
+  return facts;
+}
+
 /** 列表上包含版本 v 的那一条（按当前的合并）。 */
 export const groupOf = (history, v) => groupVersions(history).find((group) => group.from <= v && v <= group.version);

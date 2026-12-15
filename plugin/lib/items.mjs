@@ -59,11 +59,25 @@ export function listItems(rounds, threadIds, facts) {
   return threadIds.flatMap((thread) => recordsOf(rounds, thread, facts));
 }
 
-/** 写入的 `item` 入参，或 reply、resolve、thread 的 `thread` 入参：`<线程>#<轮次>` 或只有线程编号（round 为 null）。 */
+const ITEM = /^([^#\s]+)#(\d+)$/;
+/**
+ * 写入的 `item` 入参，或 reply、resolve、thread 的 `thread` 入参：整串严格形如 `<线程编号>#<十进制数字>` 的才是条目编号；
+ * 其余的整串原样当线程编号（round 为 null）——不去首尾空格、不挑拣，匹配不上线程就是找不到，和这些入参只收线程编号时一样。
+ */
 export function parseItem(value) {
-  if (typeof value !== 'string' || !value.trim()) throw new BufferError('invalid', 'item 应为条目编号（<线程>#<轮次>）或线程编号');
-  const match = /^(.+)#(\d+)$/.exec(value.trim());
-  return match ? { thread: match[1], round: Number(match[2]) } : { thread: value.trim(), round: null };
+  if (typeof value !== 'string' || value === '') throw new BufferError('invalid', 'item 应为条目编号（<线程>#<轮次>）或线程编号');
+  const match = ITEM.exec(value);
+  return match ? { thread: match[1], round: Number(match[2]) } : { thread: value, round: null };
+}
+
+/** 版本记录里这个线程出现过的最大轮次（`facts`：条目编号 → 事实；读不到为 null）：新开一轮的编号不能和它重复。 */
+export function highestRound(facts, thread) {
+  let highest = 0;
+  for (const key of facts?.keys() ?? []) {
+    const match = ITEM.exec(key);
+    if (match?.[1] === thread) highest = Math.max(highest, Number(match[2]));
+  }
+  return highest;
 }
 
 /** 线程「当前的一轮」：最近一个还没结束（已交出或处理中）的；都结束了是最近一轮；没有轮次为 undefined。线程至多最后一轮没结束（bookLetter 保证），所以就是最后一轮。 */
@@ -75,28 +89,30 @@ export function currentRound(records = []) {
  * 交出之前决定这封信写哪个条目编号：回答 { round, reuse }。
  * 没有轮次、或最近一轮已结束：新开一轮；最近一轮还是已交出（agent 还没动，没有版本归属到它）：重发，沿用原来的一轮；
  * 最近一轮是处理中：新开一轮（追问是新的一轮，有自己的基准版本）。这只是知会里印的编号；落账时（bookLetter）按那一刻的账再处理。
+ * 新一轮的编号是账上最大的轮次和版本记录里这个线程出现过的最大轮次（`floor`，highestRound）里较大的加一：
+ * 账丢了（回退到不认识条目的旧版本又升级回来）而版本记录里还留着旧编号时，新编号不会和旧的撞上。
  */
-export function planRound(records = []) {
+export function planRound(records = [], floor = 0) {
   const last = records.at(-1);
   if (last?.state === STATES.delivered) return { round: last.round, reuse: true };
-  return { round: (last?.round ?? 0) + 1, reuse: false };
+  return { round: Math.max(last?.round ?? 0, floor) + 1, reuse: false };
 }
 
 /**
  * 投递返回后落账：这封信（`letter`）写的是 `planned.round` 那一轮。
  * - 那一轮已经在账上（重发；或同一线程同时交给两个会话，别的交出先落了账；原收件人已经报了结果）：把这封信记在它的信里，别的都不动——
  *   信里写的就是这个编号，agent 会按它写入、回报，账上要查得到每一封送达的信；
- * - 否则新开这一轮：基准版本取这一刻的文件版本 `base`，同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
+ * - 否则新开这一轮（编号要正好是账上最大轮次和 `floor`——版本记录里出现过的最大轮次——里较大的加一，对不上就不记）：基准版本取这一刻的文件版本 `base`，同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
  *   这样每个线程任何时候最多只有一轮没结束，而且就是最后一轮。
  * 回答有没有记上（落账时账上的轮次已经对不上，比如线程被删又重建，不记）。`list`：这个线程在账上的数组（会被改）。
  */
-export function bookLetter(list, planned, { letter, from, to, at, base }) {
+export function bookLetter(list, planned, { letter, from, to, at, base, floor = 0 }) {
   const existing = list.find((one) => one.round === planned.round);
   if (existing) {
     if (!existing.letters.some((one) => one.letter === letter)) existing.letters.push({ letter, from, to, at });
     return true;
   }
-  if (planned.round !== list.length + 1) return false;
+  if (planned.round !== Math.max(0, ...list.map((one) => one.round), floor) + 1) return false;
   for (const open of list.filter((one) => !isEnded(one))) endRound(open, STATES.done, { at, reason: null, inferred: true });
   list.push(newRound({ round: planned.round, base, letter: { letter, from, to, at } }));
   return true;

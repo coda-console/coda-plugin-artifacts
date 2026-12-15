@@ -30,7 +30,7 @@ import { confine, fileDir, isTempOf, readMeta, registerFile, sha256, tempPathOf,
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { CHECKPOINT_EVERY, WRITTEN, checkVersion, compactStateAt, readHistory, stateAt, writeSnapshot } from './history.mjs';
+import { CHECKPOINT_EVERY, WRITTEN, checkVersion, compactStateAt, itemFacts, readHistory, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -243,8 +243,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 版本记录里每个版本带的条目编号（agent 带编号的写入落成版本时记的）：条目的开始时间、最后一个归属的版本都从这里读，账上不另存。
     trackItems(history) {
-      this.itemLog = new Map();
-      for (const { v, at, item } of history.versions) if (item) this.noteItem(item, v, at);
+      this.itemLog = itemFacts(history);
     }
 
     noteItem(item, version, at) {

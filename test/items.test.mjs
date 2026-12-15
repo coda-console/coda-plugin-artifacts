@@ -17,12 +17,13 @@ const started = { startedAt: at, lastVersion: 2 };
 const record = (thread, n, state, extra = {}) => materialize(thread, { ...stored(n, extra), end: state === 'done' || state === 'failed' ? ended(state) : null }, state === 'delivered' ? undefined : started);
 const onElement = (ids, text) => ({ anchor: `#wb-${ids[0]}`, label: `Shape "${ids[0]}"`, location: { ids }, text });
 
-test('条目编号：<线程>#<轮次>；只给线程编号时轮次为 null；不是字符串或是空的以 invalid 拒绝', () => {
+test('条目编号：<线程>#<轮次>；只给线程编号时轮次为 null；不是字符串或是空串的以 invalid 拒绝；别的整串原样当线程编号，不去空格', () => {
   assert.equal(itemId('t-a', 2), 't-a#2');
   assert.deepEqual(parseItem('t-a#12'), { thread: 't-a', round: 12 });
   assert.deepEqual(parseItem('t-a'), { thread: 't-a', round: null });
   assert.deepEqual(parseItem('t-a#x'), { thread: 't-a#x', round: null }, '后缀不是数字就是线程编号的一部分，找不到时报 not_found');
-  for (const bad of ['', '  ', 5, null, {}]) assert.throws(() => parseItem(bad), { code: 'invalid' });
+  assert.deepEqual(parseItem('  '), { thread: '  ', round: null }, '全空白不去空格，整串当线程编号（找不到时报 not_found）');
+  for (const bad of ['', 5, null, {}]) assert.throws(() => parseItem(bad), { code: 'invalid' });
 });
 
 test('状态由账（结束的标记）和版本记录里的事实（有没有版本归属到它）推出：已交出 → 处理中 → 已处理 / 没做成；版本点是最后一个归属的版本', () => {

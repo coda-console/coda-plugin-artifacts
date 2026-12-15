@@ -15,8 +15,9 @@ import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
+import { itemFacts, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, attribute, bookLetter, endRound, isEnded, itemId, listItems, planRound, recipients as roundRecipients, recordsOf } from './items.mjs';
+import { RESULTS, attribute, bookLetter, endRound, highestRound, isEnded, itemId, listItems, planRound, recipients as roundRecipients, recordsOf } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -174,6 +175,24 @@ export function askText({ path, request, format, toolName }) {
 
 // ---- 存储 ----
 
+// 账（comments.json）的结构：{ rev（非负整数）, threads（有 id 和 messages 的对象的数组）, rounds?（线程编号 → 轮次的数组）}。
+// 一轮：{ round（正整数）, base（整数或 null）, letters（至少一封：{ letter, from, to, at } 都是字符串）, end（null 或 { state: done | failed, at }） }。
+function checkLedger(stored) {
+  const bad = (what) => {
+    throw new Error(`comments.json 的结构不对：${what}`);
+  };
+  const letter = (one) => isObject(one) && ['letter', 'to', 'at'].every((key) => typeof one[key] === 'string');
+  const round = (one) => isObject(one) && Number.isInteger(one.round) && one.round > 0 && (one.base === null || Number.isInteger(one.base))
+    && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letter)
+    && (one.end === null || (isObject(one.end) && (one.end.state === 'done' || one.end.state === 'failed') && typeof one.end.at === 'string'));
+  if (!isObject(stored)) bad('不是对象');
+  if (!Number.isInteger(stored.rev) || stored.rev < 0) bad('rev 不是非负整数');
+  if (!Array.isArray(stored.threads) || !stored.threads.every((one) => isObject(one) && typeof one.id === 'string' && Array.isArray(one.messages))) bad('threads 不是线程的数组');
+  if (stored.rounds !== undefined && (!isObject(stored.rounds) || !Object.values(stored.rounds).every((list) => Array.isArray(list) && list.every(round)))) bad('rounds 不是「线程 → 轮次的数组」');
+  return stored;
+}
+
+
 /**
  * `buffer`：缓冲层（推事件、给元素的描述）。回答批注的函数接口（docs/module-api.md 第 10 节），
  * 失败抛 BufferError：invalid、not_found、conflict（move 的 from 对不上）、unavailable（tell 没送到）。
@@ -185,11 +204,12 @@ export function createComments({ host, state, buffer }) {
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
 
-  // 没有条目的文件没有 rounds（已发布的版本写的 comments.json 就是这样）；读到时当作没有条目。
+  // 读出来的账先校验结构：合法 JSON 但结构不对（缺 threads、rounds 不是对象……）和解析失败走同一套规则，都当作读不了。
+  // 没有 rounds 的文件（已发布的版本写的 comments.json 就是这样）是合法的，读到时当作没有条目。
   function load(id) {
     if (!files.has(id)) {
       const loading = readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
-        JSON.parse,
+        (text) => checkLedger(JSON.parse(text)),
         (error) => (error.code === 'ENOENT' ? { rev: 0, threads: [] } : Promise.reject(error)),
       );
       files.set(id, loading);
@@ -224,8 +244,16 @@ export function createComments({ host, state, buffer }) {
     await (queues.get(id) ?? Promise.resolve());
     return load(id);
   };
-  /** 版本记录里归属到每个条目的版本（缓冲层，buffer.mjs 的 itemVersions）；读不了为 null。 */
+  /** 版本记录里归属到每个条目的版本（缓冲层的内存索引，buffer.mjs 的 itemVersions）；读不了为 null。写入判定、交出的编号用它。 */
   const factsOf = (id) => buffer.itemVersions(id).catch(() => null);
+  /** 同样的事实，直接从版本记录（ops.jsonl）读，不载入文件：列条目用它，文件不在、打不开时照样读得到。读不了抛 log_failed，不给错的状态。 */
+  const logFacts = async (id) => {
+    try {
+      return itemFacts(await readHistory(state, id));
+    } catch (error) {
+      throw new BufferError('log_failed', `版本记录读不了，条目的开始和版本点读不出来：${error.message}`);
+    }
+  };
 
   // 缓冲层释放这个文件（空闲、写回之后）时一起丢掉线程的缓存，再用时重新读。排在这个文件已有的改动之后：
   // 改动都写盘了才丢，之后的读和改动从磁盘读到的就是最新的。
@@ -312,10 +340,12 @@ export function createComments({ host, state, buffer }) {
     },
     thread,
     /** 这个文件的全部条目：{ rev, items }，一轮一条（items.mjs 的 listItems）。条目不在线程里，视图的线程列表看不到它们。 */
-    async items(id) {
-      const { rev, threads, rounds } = await settled(id);
-      return structuredClone({ rev, items: listItems(rounds ?? {}, threads.map((one) => one.id), await factsOf(id)) });
-    },
+    items: (id) =>
+      // 账和版本事实在同一个队列任务里读：agent 的写入、回报、关闭、交出的落账都是队列里的任务，不会插在两次读之间，回答是某个真实时刻的状态。
+      enqueue(id, async () => {
+        const { rev, threads, rounds } = await load(id);
+        return structuredClone({ rev, items: listItems(rounds ?? {}, threads.map((one) => one.id), await logFacts(id)) });
+      }),
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
     create: (id, input) =>
@@ -396,7 +426,8 @@ export function createComments({ host, state, buffer }) {
       const before = await thread(id, threadId);
       // 第一段（投递之前）：决定这封信写哪个条目编号。没有轮次或上一轮已结束开新的一轮，上一轮还是「已交出」（没有版本归属到它）就重发这一轮，
       // 上一轮「处理中」开新的一轮（items.mjs 的 planRound）。这只是信里印的编号：投递不占队列，到落账时账可能已经往前走了。
-      const planned = planRound(recordsOf((await load(id)).rounds ?? {}, threadId, await factsOf(id)));
+      const facts = await factsOf(id);
+      const planned = planRound(recordsOf((await load(id)).rounds ?? {}, threadId, facts), highestRound(facts, threadId));
       const snapshot = await (isArea(before.location) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
       const render = (letter) => deliveryText({ letter, items: [{ item: itemId(threadId, planned.round), path: meta.path, thread: before, documents: snapshot?.documents ?? null, format: formatOf(meta.path) }], toolName });
       // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号。
@@ -419,7 +450,8 @@ export function createComments({ host, state, buffer }) {
           if (one.agent?.status === before.agent?.status && lastReply(one) === lastReply(before)) one.agent = { status: 'delivered' };
           const base = await buffer.snapshot(id).then((now) => now.version, () => null);
           const list = (rounds[threadId] ??= []);
-          if (!bookLetter(list, planned, { letter, from: session, to, at: new Date().toISOString(), base })) console.warn(`条目账对不上，这封信（${letter}，${itemId(threadId, planned.round)}）没有记上`);
+          const floor = highestRound(await factsOf(id), threadId);
+          if (!bookLetter(list, planned, { letter, from: session, to, at: new Date().toISOString(), base, floor })) console.warn(`条目账对不上，这封信（${letter}，${itemId(threadId, planned.round)}）没有记上`);
           if (list.length === 0) delete rounds[threadId];
           return one;
         });
