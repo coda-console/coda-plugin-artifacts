@@ -23,18 +23,6 @@ export function newRound({ round, base, letter }) {
   return { round, base, letters: [letter], end: null };
 }
 
-/** 读账时把旧形状（每轮自带 letter、from、to、sentAt、state 等）读成现在的形状；现在的形状原样。 */
-export function normalizeRound(stored) {
-  if (Array.isArray(stored.letters)) return { round: stored.round, base: stored.base ?? null, letters: stored.letters, end: stored.end ?? null };
-  const ended = stored.state === STATES.done || stored.state === STATES.failed;
-  return {
-    round: stored.round,
-    base: stored.base ?? null,
-    letters: [{ letter: stored.letter, from: stored.from, to: stored.to, at: stored.sentAt }],
-    end: ended ? { state: stored.state, at: stored.endedAt ?? stored.sentAt, reason: stored.reason ?? null, inferred: stored.inferred === true } : null,
-  };
-}
-
 /**
  * 一轮带上版本记录里的事实之后的完整记录（给 `/items` 和各判定用）。`fact`：{ startedAt, lastVersion }，没有归属到它的版本为 undefined。
  * letter、from、to、sentAt 是最近送达的一封信；letters 是送达过的每一封。

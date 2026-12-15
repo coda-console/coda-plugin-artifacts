@@ -1,4 +1,4 @@
-// 条目的边界：条目账读不了、冷启动时无效的编号、超长的信、投递记录里随知会变的值、旧形状的账。docs/module-api.md 第 10、11 节。
+// 条目的边界：条目账读不了、冷启动时无效的编号、超长的信、投递记录里随知会变的值、已发布版本写的没有 rounds 的账。docs/module-api.md 第 10、11 节。
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -71,18 +71,19 @@ test('投递记录的 chars 是知会文字的长度、deliveries 事件的 rev 
   assert.deepEqual([...revs].sort((x, y) => x - y), revs, '只往前走');
 });
 
-test('旧形状的条目账（每轮自带 letter、state 这些字段）照常读：读出来和新形状一样；再交出时补成新形状，旧的一轮保留', async (t) => {
+test('已发布的版本写的 comments.json（只有 rev、threads，没有 rounds）照常读，能新开第 1 轮；线程和 rev 的行为不变', async (t) => {
   const env = await baselineEnv(t);
-  const thread = { id: 't-0123456789ab', anchor: '', label: '旧账', location: {}, status: 'open', messages: [{ id: 'm-0123456789ab', author: { kind: 'person', name: '我' }, text: '旧账', at: '2026-12-16T08:00:00.000Z' }] };
-  const old = { round: 1, letter: 'l-aaaaaaaaaaaa', from: 's1', to: 's2', base: 1, state: 'done', inferred: true, sentAt: '2026-12-16T08:00:00.000Z', startedAt: null, endedAt: '2026-12-16T08:05:00.000Z', versionPoint: 1, reason: null };
+  const thread = { id: 't-0123456789ab', anchor: '', label: '旧版写的', location: {}, status: 'open', messages: [{ id: 'm-0123456789ab', author: { kind: 'person', name: '我' }, text: '旧版写的批注', at: '2026-12-16T08:00:00.000Z' }] };
   const file = join(env.state, 'files', env.id, 'comments.json');
-  await writeFile(file, JSON.stringify({ rev: 3, threads: [thread], rounds: { [thread.id]: [old] } }));
-  const [one] = await roundsOf(env, thread);
-  assertShape(one, { item: `${thread.id}#1`, state: 'done', inferred: true, to: 's2', letter: 'l-aaaaaaaaaaaa', endedAt: old.endedAt, base: 1 });
-  assert.deepEqual(one.letters, [{ letter: 'l-aaaaaaaaaaaa', from: 's1', to: 's2', at: old.sentAt }]);
-  await env.comments.send(env.id, thread.id, { session: 's1' });
-  const stored = JSON.parse(await readFile(file, 'utf8')).rounds[thread.id];
-  assert.equal(stored.length, 2);
-  for (const round of stored) assert.deepEqual(Object.keys(round).sort(), ['base', 'end', 'letters', 'round']);
-  assert.deepEqual((await roundsOf(env, thread)).map((entry) => [entry.round, entry.state]), [[1, 'done'], [2, 'delivered']]);
+  await writeFile(file, JSON.stringify({ rev: 4, threads: [thread] }, null, 2));
+  assert.deepEqual(await env.comments.list(env.id), { rev: 4, threads: [thread] });
+  assert.deepEqual((await env.comments.items(env.id)).items, []);
+  const sent = await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.deepEqual(sent.agent, { status: 'delivered' });
+  const [first, ...more] = await roundsOf(env, thread);
+  assert.equal(more.length, 0);
+  assertShape(first, { item: `${thread.id}#1`, round: 1, state: 'delivered', base: 1 });
+  const stored = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual([stored.rev, Object.keys(stored)], [5, ['rev', 'threads', 'rounds']]);
+  assert.deepEqual(stored.threads[0].messages, thread.messages, '线程原样');
 });

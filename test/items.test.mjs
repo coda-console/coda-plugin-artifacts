@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { STATES, attribute, bookLetter, currentRound, endRound, itemId, listItems, materialize, newRound, normalizeRound, parseItem, planRound, recordsOf } from '../plugin/lib/items.mjs';
+import { STATES, attribute, bookLetter, currentRound, endRound, itemId, listItems, materialize, newRound, parseItem, planRound, recordsOf } from '../plugin/lib/items.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 
 const at = '2026-12-16T08:00:00.000Z';
@@ -70,14 +70,6 @@ test('落账：账上已有这一轮就把这封信记进它的信里（别的�
   assert.equal(bookLetter(open, { round: 2, reuse: false }, { ...letter(3), base: 8 }), true);
   assert.deepEqual([open[0].end, open[1].round, open[1].base, open[1].end], [{ state: 'done', at, reason: null, inferred: true }, 2, 8, null]);
   assert.equal(bookLetter(open, { round: 5, reuse: false }, { ...letter(4), base: 8 }), false, '轮次对不上（线程被删又重建）不记');
-});
-
-test('旧形状的一轮（自带 letter、state 这些字段）读成新形状：信、结束的标记都对得上', () => {
-  const old = { round: 1, letter: 'l-a', from: 's1', to: 's2', base: 3, state: 'failed', inferred: false, sentAt: at, startedAt: at, endedAt: '2026-12-16T08:09:00.000Z', versionPoint: 7, reason: '做不了' };
-  assert.deepEqual(normalizeRound(old), { round: 1, base: 3, letters: [{ letter: 'l-a', from: 's1', to: 's2', at }], end: { state: 'failed', at: '2026-12-16T08:09:00.000Z', reason: '做不了', inferred: false } });
-  assert.deepEqual(normalizeRound({ ...old, state: 'delivered' }).end, null);
-  const now = stored(2);
-  assert.deepEqual(normalizeRound(now), now);
 });
 
 test('归属：给完整编号、只给线程编号；编号不存在 not_found；不给时只看交给这个会话、处理中的条目（恰好 1 条推断，2 条以上提醒，0 条什么都不说）', () => {

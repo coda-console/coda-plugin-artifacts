@@ -16,7 +16,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, attribute, bookLetter, endRound, isEnded, itemId, listItems, normalizeRound, planRound, recipients as roundRecipients, recordsOf } from './items.mjs';
+import { RESULTS, attribute, bookLetter, endRound, isEnded, itemId, listItems, planRound, recipients as roundRecipients, recordsOf } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -185,16 +185,11 @@ export function createComments({ host, state, buffer }) {
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
 
-  // 读出来的账一律是现在的形状（旧形状的条目在这里读成新的）；没有条目的文件没有 rounds。
-  const parse = (text) => {
-    const stored = JSON.parse(text);
-    if (stored.rounds) stored.rounds = Object.fromEntries(Object.entries(stored.rounds).map(([thread, list]) => [thread, list.map(normalizeRound)]));
-    return stored;
-  };
+  // 没有条目的文件没有 rounds（已发布的版本写的 comments.json 就是这样）；读到时当作没有条目。
   function load(id) {
     if (!files.has(id)) {
       const loading = readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
-        parse,
+        JSON.parse,
         (error) => (error.code === 'ENOENT' ? { rev: 0, threads: [] } : Promise.reject(error)),
       );
       files.set(id, loading);
