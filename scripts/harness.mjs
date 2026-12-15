@@ -1562,12 +1562,13 @@ try {
       ['第 1 行是标记行', lines[0].startsWith('[Coda Artifacts 批注]')],
       ['第 2 行是信的编号和条数（l- 加 12 位十六进制，共 1 条）', /^信：l-[0-9a-f]{12}，共 1 条。$/.test(lines[1])],
       ['信的编号就是条目上记的', Boolean(item) && lines[1] === `信：${item.letter}，共 1 条。`],
-      ['约定：先看完整封信、按条处理带 item、用回复工具报 done / failed、只有人要求才关闭线程',
-        lines[2] === '约定：' && lines[3] === '1. 先把整封信看完再动手。' && lines[4].includes('条目编号（item）')
-        && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：.*result 填 done.*failed/.test(lines[5])
+      ['约定：先看完整封信、按条处理（item 填条目编号）、回报用同一个条目编号（thread）和 done / failed、只有人要求才关闭线程',
+        lines[2] === '约定：' && lines[3] === '1. 先把整封信看完再动手。' && lines[4] === '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。'
+        && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。$/.test(lines[5])
         && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
-      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[7]) && /coda-artifacts_board_write/.test(lines[7]) && /ifMatch/.test(lines[7])],
-      ['第 1 条：条目编号是 <线程>#1', at === 8 && lines[at + 1] === `条目：${threadId}#1`],
+      ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
+      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[8]) && /coda-artifacts_board_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
+      ['第 1 条：条目编号是 <线程>#1', at === 9 && lines[at + 1] === `条目：${threadId}#1`],
       ['文件路径', lines[at + 2] === '文件：sample.board.json'],
       ['锚点（元素编号和简短描述）', lines[at + 3]?.startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`) === true],
       ['批注原文', lines[at + 4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
