@@ -6,7 +6,9 @@
 // 成功后线程的 agent 状态是 delivered，agent 用插件工具回复后是 replied（tools.mjs）。发到的会话（to）可以不是视图所在的会话（session），
 // 但它的工作目录必须就是这份文件登记时的检出目录：文件身份是「检出目录 + 路径」，别的工作树里的会话读不到这条批注。
 // 条目（线程的一轮交办，items.mjs）存在同一个文件的同级键 rounds（线程编号 → 轮次的数组）：线程的形状只给视图要的字段，
-// 轮次不在线程对象里，所以 list、thread 和每次改动的回答天然不带它们。只动轮次的改动（agent 的写入推动状态）不涨 rev、不推事件：视图看不到它们。
+// 轮次不在线程对象里，所以 list、thread 和每次改动的回答天然不带它们。账只记交出和结束；开始了没有、最后一笔写入的版本从缓冲层的版本记录里读（itemVersions）。
+// agent 的写入（agentWrite）、回报（agentReport）、关闭（agentResolve）和交出的落账都是同一个文件的队列里的任务：对条目账来说按先后依次执行。
+// 投递是网络调用，不占队列：交出分两段，投递前决定这封信写哪个条目编号，投递返回后落账。
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,7 +16,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, attribute, currentRound, isEnded, itemId, listItems, markEnded, markWritten, newRound, parseItem, planRound } from './items.mjs';
+import { RESULTS, attribute, bookLetter, endRound, isEnded, itemId, listItems, normalizeRound, planRound, recipients as roundRecipients, recordsOf } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -75,30 +77,6 @@ function addMessage(thread, added) {
   thread.messages.push(added);
 }
 
-// ---- 条目 ----
-
-/**
- * 交出成功后给线程记一轮：`planned` 是交出之前按当时的轮次算的（items.mjs 的 planRound，知会里印的编号就是它的 round）。
- * 落账时再算一次：还是同一轮就开新的一轮（上一轮没结束的先结束），或（重发）更新这一轮的信编号、发出的会话和时间，基准版本不变；
- * 不一样了（tell 的这一小段时间里 agent 报了结果）说明印在信里的那一轮已经往前走了，不动轮次，免得把已经结束的一轮改回去、或空出一个编号。
- */
-function openRound(rounds, threadId, planned, { letter, from, to, base, at }) {
-  const list = (rounds[threadId] ??= []);
-  const now = planRound(list);
-  if (now.round !== planned.round || now.reuse !== planned.reuse) {
-    if (list.length === 0) delete rounds[threadId];
-    return;
-  }
-  if (now.reuse) {
-    Object.assign(list.at(-1), { letter, from, to, sentAt: at });
-    return;
-  }
-  // 新开一轮之前，上一轮要是还没结束（只可能是处理中）就把它结束：人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。
-  // 记为已处理、状态标为推断，版本点和结束时间就是这次交出的这一刻。这样每个线程任何时候最多只有一轮没结束，而且就是最后一轮。
-  for (const open of list.filter((one) => !isEnded(one))) markEnded(open, 'done', { at, version: base, inferred: true });
-  list.push(newRound({ round: now.round, letter, from, to, base, at }));
-}
-
 // ---- 投递的文字 ----
 
 const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
@@ -118,9 +96,10 @@ export function deliveryText({ letter, items, toolName }) {
     `信：${letter}，共 ${items.length} 条。`,
     '约定：',
     '1. 先把整封信看完再动手。',
-    '2. 按条处理：改文件时，写入工具要带上这条的条目编号（item）。',
-    `3. 每条做完，用 ${reply} 回报：file 填这条的文件，thread 填条目编号 # 前面的线程编号，result 填 done；做不成填 failed，text 写明原因。`,
+    '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
+    `3. 每条做完，用 ${reply} 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。`,
     `4. 只有人明确要求关闭线程时，才用 ${toolName(ARTIFACT_KIND, 'resolve')}。`,
+    `例（第 1 条）：item 填 ${items[0].item}；回报时 thread 填 ${items[0].item}，result 填 done。`,
     ...new Set(items.map(({ format }) => editHintOf(format, toolName))),
   ].join('\n');
   const parts = items.map(({ item, path, thread, documents, format }, n) => {
@@ -142,8 +121,10 @@ export function deliveryText({ letter, items, toolName }) {
   const full = render(parts.map((part) => part.body));
   if (full.length <= TELL_LIMIT) return full;
   const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'thread')} 读）`;
-  // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。
-  const room = Math.max(0, Math.floor((TELL_LIMIT - render(parts.map(() => '')).length - parts.length * note.length - 3) / parts.length));
+  // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。固定部分（不含批注原文）连同每条的说明就放不下时，拼不出信：抛错，不拼出超长的文字。
+  const fixed = render(parts.map(() => '')).length + parts.length * note.length + 3;
+  if (fixed > TELL_LIMIT) throw invalid(`信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`);
+  const room = Math.floor((TELL_LIMIT - fixed) / parts.length);
   return render(parts.map((part) => (part.body.length > room ? `${cut(part.body, room)}${note}` : part.body)));
 }
 
@@ -204,10 +185,16 @@ export function createComments({ host, state, buffer }) {
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
 
+  // 读出来的账一律是现在的形状（旧形状的条目在这里读成新的）；没有条目的文件没有 rounds。
+  const parse = (text) => {
+    const stored = JSON.parse(text);
+    if (stored.rounds) stored.rounds = Object.fromEntries(Object.entries(stored.rounds).map(([thread, list]) => [thread, list.map(normalizeRound)]));
+    return stored;
+  };
   function load(id) {
     if (!files.has(id)) {
       const loading = readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
-        JSON.parse,
+        parse,
         (error) => (error.code === 'ENOENT' ? { rev: 0, threads: [] } : Promise.reject(error)),
       );
       files.set(id, loading);
@@ -216,32 +203,34 @@ export function createComments({ host, state, buffer }) {
     return files.get(id);
   }
 
-  /**
-   * 排队改一个文件的线程：`fn(threads, rounds)` 在副本上改，回答结果；写盘成功才生效。`rounds` 是条目（线程编号 → 轮次的数组）。
-   * 默认涨 rev 并推一条事件；`quiet`（只动了条目）不涨 rev、不推事件：线程没变，视图列出来的和之前一样。
-   */
-  function change(id, fn, { quiet = false } = {}) {
-    const run = (queues.get(id) ?? Promise.resolve()).then(async () => {
-      const current = await load(id);
-      const threads = structuredClone(current.threads);
-      const rounds = structuredClone(current.rounds ?? {});
-      const result = await fn(threads, rounds);
-      const next = { rev: quiet ? current.rev : current.rev + 1, threads, ...(Object.keys(rounds).length > 0 ? { rounds } : {}) };
-      await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
-      current.rev = next.rev;
-      current.threads = threads;
-      current.rounds = rounds;
-      if (!quiet) buffer.publish(id, { type: 'comments', rev: next.rev });
-      return structuredClone(result);
-    });
+  /** 排进这个文件的队列：`task` 在排在前面的都做完之后才开始，做完（或出错）下一个才开始。 */
+  function enqueue(id, task) {
+    const run = (queues.get(id) ?? Promise.resolve()).then(task);
     queues.set(id, run.catch(() => {}));
     return run;
   }
+  /** 在队列里改一个文件的线程和条目：`fn(threads, rounds)` 在副本上改，回答结果；写盘成功才生效，涨 rev 并推一条事件。`rounds` 是账（线程编号 → 轮次的数组）。 */
+  async function mutate(id, fn) {
+    const current = await load(id);
+    const threads = structuredClone(current.threads);
+    const rounds = structuredClone(current.rounds ?? {});
+    const result = await fn(threads, rounds);
+    const next = { rev: current.rev + 1, threads, ...(Object.keys(rounds).length > 0 ? { rounds } : {}) };
+    await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
+    current.rev = next.rev;
+    current.threads = threads;
+    current.rounds = rounds;
+    buffer.publish(id, { type: 'comments', rev: next.rev });
+    return structuredClone(result);
+  }
+  const change = (id, fn) => enqueue(id, () => mutate(id, fn));
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
   const settled = async (id) => {
     await (queues.get(id) ?? Promise.resolve());
     return load(id);
   };
+  /** 版本记录里归属到每个条目的版本（缓冲层，buffer.mjs 的 itemVersions）；读不了为 null。 */
+  const factsOf = (id) => buffer.itemVersions(id).catch(() => null);
 
   // 缓冲层释放这个文件（空闲、写回之后）时一起丢掉线程的缓存，再用时重新读。排在这个文件已有的改动之后：
   // 改动都写盘了才丢，之后的读和改动从磁盘读到的就是最新的。
@@ -330,7 +319,7 @@ export function createComments({ host, state, buffer }) {
     /** 这个文件的全部条目：{ rev, items }，一轮一条（items.mjs 的 listItems）。条目不在线程里，视图的线程列表看不到它们。 */
     async items(id) {
       const { rev, threads, rounds } = await settled(id);
-      return structuredClone({ rev, items: listItems(rounds ?? {}, threads.map((one) => one.id)) });
+      return structuredClone({ rev, items: listItems(rounds ?? {}, threads.map((one) => one.id), await factsOf(id)) });
     },
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
@@ -410,8 +399,9 @@ export function createComments({ host, state, buffer }) {
     async send(id, threadId, { session, to = session }) {
       const meta = await readMeta(state, id);
       const before = await thread(id, threadId);
-      // 这次交出的是线程的哪一轮：没有轮次或上一轮已结束开新的一轮，上一轮还是「已交出」就重发这一轮，上一轮「处理中」开新的一轮（items.mjs 的 planRound）。
-      const planned = planRound((await load(id)).rounds?.[threadId]);
+      // 第一段（投递之前）：决定这封信写哪个条目编号。没有轮次或上一轮已结束开新的一轮，上一轮还是「已交出」（没有版本归属到它）就重发这一轮，
+      // 上一轮「处理中」开新的一轮（items.mjs 的 planRound）。这只是信里印的编号：投递不占队列，到落账时账可能已经往前走了。
+      const planned = planRound(recordsOf((await load(id)).rounds ?? {}, threadId, await factsOf(id)));
       const snapshot = await (isArea(before.location) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
       const render = (letter) => deliveryText({ letter, items: [{ item: itemId(threadId, planned.round), path: meta.path, thread: before, documents: snapshot?.documents ?? null, format: formatOf(meta.path) }], toolName });
       // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号。
@@ -426,12 +416,16 @@ export function createComments({ host, state, buffer }) {
       const { letter, sent } = sending.get(key);
       const entry = await sent;
       try {
-        const saved = await change(id, (threads, rounds) => {
+        // 第二段（投递返回之后）：按这一刻的账落账，基准版本也取这一刻的文件版本，和结束上一轮在同一步里（items.mjs 的 bookLetter）。
+        const saved = await change(id, async (threads, rounds) => {
           const one = find(threads, threadId);
           // 已回复的线程也能再次发起投递，但不能覆盖本次 tell 期间的新回复。
           const lastReply = (thread) => thread.messages.findLast((m) => m.author.kind === 'agent')?.id;
           if (one.agent?.status === before.agent?.status && lastReply(one) === lastReply(before)) one.agent = { status: 'delivered' };
-          openRound(rounds, threadId, planned, { letter, from: session, to, base: snapshot?.version ?? null, at: new Date().toISOString() });
+          const base = await buffer.snapshot(id).then((now) => now.version, () => null);
+          const list = (rounds[threadId] ??= []);
+          if (!bookLetter(list, planned, { letter, from: session, to, at: new Date().toISOString(), base })) console.warn(`条目账对不上，这封信（${letter}，${itemId(threadId, planned.round)}）没有记上`);
+          if (list.length === 0) delete rounds[threadId];
           return one;
         });
         sending.delete(key);
@@ -475,32 +469,47 @@ export function createComments({ host, state, buffer }) {
     // ---- agent（插件工具）的操作 ----
 
     /**
-     * agent 写文件（缓冲层的写入，记为 agent 和它的会话），并把这批写入归属到条目（items.mjs 的 attribute）：
-     * 给了 `item` 就归到它（线程或轮次不存在抛 not_found，整批什么都没写）；没给就看交给这个会话、处理中的条目（恰好 1 条推断，2 条以上不归属）。
-     * 归属记在操作记录和版本记录里；写入落地后第一笔让条目从「已交出」变成「处理中」，已结束的条目版本点更新为这批之后的版本。
-     * 与文件格式无关：白板的 write 工具（tools.mjs）和别的格式都经它。写入本身失败（ifMatch 对不上等）照原样抛，条目不变。
-     * 回答 { receipt（缓冲层的回执）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
-     * 条目状态没能保存（写入已经落地）不让这次调用失败，写在 notice 里。
+     * 写之前先核对 `item`（给了才核对）：线程或轮次不存在抛 not_found，条目账读不了抛 unavailable。只读账，不动缓冲层——
+     * 文件还没登记过时不可能有条目，调用方（tools.mjs 的 write）据此在登记、载入文件之前就拒绝，不留下登记、操作记录和快照。
+     * 真正的判定在 agentWrite 里按那一刻的账再做一次。
      */
-    async agentWrite(id, writes, { session, item }) {
-      const { rounds, threads } = await settled(id);
-      const target = attribute({ rounds: rounds ?? {}, threadIds: threads.map((one) => one.id), item, session });
-      const receipt = await buffer.write(id, writes, { actor: 'agent', session, checkDisk: true, ...(target?.id ? { item: target.id, inferred: target.inferred } : {}) });
-      const done = { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
-      if (!target?.id) return done;
+    async checkItem(id, item) {
+      let ledger;
       try {
-        const { thread: threadId, round } = parseItem(target.id);
-        await change(id, (_threads, all) => {
-          const one = all[threadId]?.find((entry) => entry.round === round);
-          if (!one) throw new BufferError('not_found', `条目 ${target.id} 已经不在了`);
-          // 没有改动也照写一次（rev 不涨）：重复写同样的内容没有副作用，比先比较再决定省事。
-          markWritten(one, { at: new Date().toISOString(), version: receipt.version ?? null });
-        }, { quiet: true });
+        ledger = await settled(id);
       } catch (error) {
-        done.notice = `写入已经成功，但条目 ${target.id} 的状态没能保存：${error.message}`;
+        throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
       }
-      return done;
+      const threadIds = ledger.threads.map((one) => one.id);
+      attribute({ rounds: Object.fromEntries(threadIds.map((thread) => [thread, recordsOf(ledger.rounds ?? {}, thread, null)])), threadIds, item, inference: false });
     },
+    /**
+     * agent 写文件（缓冲层的写入，记为 agent 和它的会话），并把这批写入归属到条目（items.mjs 的 attribute）：
+     * 给了 `item` 就归到它（线程或轮次不存在抛 not_found，整批什么都没写）；没给就看交给这个会话、处理中的条目（恰好 1 条推断，2 条以上不归属，0 条什么都不说）。
+     * 归属判定和写入在同一个队列任务里：判定看到的账和版本记录，就是这笔写入落成版本时的账和版本记录；同一个文件的回报、关闭、交出的落账不会插在中间。
+     * 写入落成版本时，归属记在操作记录和版本记录里（缓冲层），条目「开始了」「最后一个版本」就从那里读出，写完不需要再回头改账。
+     * 条目账读不了（comments.json 坏了）：没给 item 的写入当作不归属照常写，结果和没有条目时一样；给了 item 的拒绝（unavailable），什么都不写。
+     * 与文件格式无关：白板的 write 工具（tools.mjs）和别的格式都经它。写入本身失败（ifMatch 对不上等）照原样抛。
+     * 回答 { receipt（缓冲层的回执）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
+     */
+    agentWrite: (id, writes, { session, item }) =>
+      enqueue(id, async () => {
+        let ledger = null;
+        try {
+          ledger = await load(id);
+        } catch (error) {
+          if (item !== undefined) throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
+        }
+        let target = null;
+        if (ledger) {
+          const facts = item === undefined ? await factsOf(id) : null; // 推断才要看版本记录：谁已经开始了
+          const threadIds = ledger.threads.map((one) => one.id);
+          const rounds = Object.fromEntries(threadIds.map((thread) => [thread, recordsOf(ledger.rounds ?? {}, thread, facts)]));
+          target = attribute({ rounds, threadIds, item, session, inference: facts !== null });
+        }
+        const receipt = await buffer.write(id, writes, { actor: 'agent', session, checkDisk: true, ...(target?.id ? { item: target.id, inferred: target.inferred } : {}) });
+        return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
+      }),
     agentReply: (id, threadId, body) =>
       change(id, (threads) => {
         const one = find(threads, threadId);
@@ -509,41 +518,53 @@ export function createComments({ host, state, buffer }) {
         return one;
       }),
     /**
-     * agent 回复并报这条的结果（reply 的 result：done 已处理、failed 没做成）：照常记回复（线程的 agent 状态变成 replied），
-     * 同一次改动里把线程当前的一轮（items.mjs 的 currentRound）标成已处理或没做成；线程保持打开，不关闭。
-     * 已处理的版本点是现在文件的版本号；没做成的原因就是回复的文字。线程没有条目（没交出过）时回复照记，notice 说明结果没记。
-     * 回答 { thread, notice }。
+     * agent 回复并报结果（reply 的 result：done 已处理、failed 没做成）：照常记回复（线程的 agent 状态变成 replied），同一次改动里登记结果；线程保持打开，不关闭。
+     * 登记到哪一轮：
+     * - `round` 给了（thread 填的是完整条目编号）：那一轮，不论调用者是谁、那一轮结束没有（已结束的以最后一次为准）；没有这一轮抛 not_found，回复也不记；
+     * - 只给了线程编号：线程当前没结束的那一轮，而且调用者（`session`）要是它收过信的会话；线程没有轮次、当前这一轮已结束、或是别的会话的，
+     *   回复照记，结果不登记，notice 说明为什么、该怎么填。
+     * 没做成的原因就是回复的文字。版本点不由回报决定（是最后一笔归属到它的、产生了版本的写入的版本）。回答 { thread, notice }。
      */
-    async agentReport(id, threadId, body, result) {
+    agentReport(id, threadId, round, body, result, { session }) {
       if (!RESULTS.includes(result)) throw invalid('result 应为 done 或 failed');
-      const version = (await buffer.snapshot(id)).version;
       let notice = null;
-      const thread = await change(id, (threads, rounds) => {
+      return change(id, (threads, rounds) => {
         const one = find(threads, threadId);
+        const list = rounds[threadId] ?? [];
+        let target = null;
+        if (round !== null) {
+          target = list.find((entry) => entry.round === round);
+          if (!target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
+        }
         const added = message(AGENT, body);
         addMessage(one, added);
         one.agent = { status: 'replied' };
-        const round = currentRound(rounds[threadId]);
-        if (round) markEnded(round, result, { at: added.at, version, reason: added.text });
-        else notice = `批注线程 ${threadId} 没有交给助手的条目（没从「发给助手」交出过），回复已记下，结果没有记。`;
+        if (round === null) {
+          const open = list.findLast((entry) => !isEnded(entry));
+          const last = list.at(-1);
+          if (!last) notice = `批注线程 ${threadId} 没有交给助手的条目（没从「发给助手」交出过），回复已记下，结果没有记。`;
+          else if (!open) notice = `批注线程 ${threadId} 最近一轮（${itemId(threadId, last.round)}）已经结束，回复已记下，结果没有记。要更新它的结果，thread 填完整的条目编号 ${itemId(threadId, last.round)}。`;
+          else if (!roundRecipients(open).has(session)) notice = `批注线程 ${threadId} 当前这一轮（${itemId(threadId, open.round)}）交给了别的会话，不是你这个会话，回复已记下，结果没有记。要报这一轮的结果，thread 填完整的条目编号 ${itemId(threadId, open.round)}；报你收到的那封信里的条目，就填那封信里的条目编号。`;
+          else target = open;
+        }
+        if (target) endRound(target, result, { at: added.at, reason: added.text });
         return one;
-      });
-      return { thread, notice };
+      }).then((thread) => ({ thread, notice }));
     },
     /**
-     * agent 关闭线程（resolve）：线程当前的一轮还没结束（已交出、处理中）时，模块替 agent 补记「已处理」（状态标为推断）并定下版本点，然后照常关闭。
-     * 已经结束的一轮不动。
+     * agent 关闭线程（resolve）：这一轮还没结束（已交出、处理中）时，模块替 agent 补记「已处理」（状态标为推断），然后照常关闭；已经结束的不动。
+     * `round`：thread 填的是完整条目编号时就是那一轮（没有这一轮抛 not_found，线程也不关闭）；只给线程编号是线程当前没结束的那一轮。
      */
-    async agentResolve(id, threadId) {
-      const version = await buffer.snapshot(id).then((snapshot) => snapshot.version, () => null);
-      return change(id, (threads, rounds) => {
+    agentResolve: (id, threadId, round) =>
+      change(id, (threads, rounds) => {
         const one = find(threads, threadId);
+        const list = rounds[threadId] ?? [];
+        const target = round === null ? list.findLast((entry) => !isEnded(entry)) : list.find((entry) => entry.round === round);
+        if (round !== null && !target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
         one.status = 'resolved';
         one.resolvedBy = AGENT;
-        const round = currentRound(rounds[threadId]);
-        if (round && !isEnded(round)) markEnded(round, 'done', { at: new Date().toISOString(), version, inferred: true });
+        if (target && !isEnded(target)) endRound(target, 'done', { at: new Date().toISOString(), inferred: true });
         return one;
-      });
-    },
+      }),
   };
 }

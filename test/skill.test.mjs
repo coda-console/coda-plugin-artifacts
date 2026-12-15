@@ -60,8 +60,10 @@ test('SKILL 和发给会话的知会里提到的工具名都在清单里；会�
   }
   // SKILL 里的知会示例：标记行、约定、怎么改白板这些固定的行和真的知会逐字一样（信编号、条目、文件、锚点是示意的，不比）。
   const lines = letter.split('\n');
-  const fixed = [lines[0], ...lines.slice(2, 8)];
+  const fixed = [lines[0], ...lines.slice(2, 7), ...lines.slice(8, 9)];
   assert.equal(fixed.length, 7);
+  assert.match(lines[7], /^例（第 1 条）：item 填 t-1#1；回报时 thread 填 t-1#1，result 填 done。$/, '约定里有带这封信真实条目编号的示例');
+  assert.ok(skill.includes('\n例（第 1 条）：item 填 t-…#1；回报时 thread 填 t-…#1，result 填 done。\n'));
   for (const line of fixed) assert.ok(skill.includes(`\n${line}\n`), `SKILL 的知会示例里没有这一行：${line}`);
   assert.ok(skill.includes('\n信：l-…，共 1 条。\n') && skill.includes('\n条目：t-…#1\n'));
   // 技能要讲清 item 和 result 怎么用。

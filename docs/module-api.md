@@ -196,7 +196,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 | `too_large` | 413 | | 要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限（第 10 节） |
 | `bad_file` | 422 | 是 | 文件读不了（第 2 节），原文件不动 |
 | `log_failed` | 500 | 是 | 操作记录写不进 `ops.jsonl`，整批没写；作为 problem 是有改动还没记进去 |
-| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；批注没送到会话（第 10 节）；视图连不上模块 |
+| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；批注没送到会话（第 10 节）；视图连不上模块；条目账（`comments.json`）读不了时带 `item` 的写入（第 11 节） |
 | `internal` | 500 | | 其他 |
 | `no_session` | — | | 只有 agent 工具用（第 11 节）：调用方不是会话 |
 | `missing` | — | 是 | 文件不在了，暂停写回 |
@@ -221,7 +221,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
   - 同一个 `b` 的 `n` 行（`i` 为 0～n-1）都在，这一批才算记完整、才是一个版本。写了一半的批（磁盘满、进程中断）不算；它的版本号会被之后的批重用，靠 `b` 分开。同一行写了两次（补记时）只算一次。
   - 只动 `board/inks`、计时器等不进文件的文档的批不是版本，行上没有这几个字段。
   - 恢复的批另带 `restoredFrom`（恢复的是哪一版）；载入版本的行另带 `load: true`（第 12 节）。
-  - 归属到条目（第 10 节「条目」）的 agent 写入，这一批的每一行（含规整一并改的 `normalized` 行）另带 `item`（条目编号 `<线程>#<轮次>`）；归属是按「交给这个会话的处理中条目」推断的，另带 `inferred: true`。没有归属的批没有这两个字段，人的写从不带。
+  - 归属到条目（第 10 节「条目」）的 agent 写入，这一批的每一行（含规整一并改的 `normalized` 行）另带 `item`（条目编号 `<线程>#<轮次>`）；归属是按「交给这个会话的处理中条目」推断的，另带 `inferred: true`；这一批的行共用同一个 `at`。没有归属的批没有这两个字段，人的写从不带。条目开始了没有（有没有产生了版本的归属批）、最后一个归属的版本，都从这里读出（第 10 节）。
 - 外部改动重新载入时，每个变了的文档也记一行：`actor` 为 `external`，`op` 为 `set` 或 `delete`，同一次合并是一批。
 - 大字段（blobs.mjs）：行里和快照里不小于 4 KiB 的字符串（主要是图片的 data URL）按内容哈希存进 `files/<编号>/blobs/<sha256>`，行里只放 `{ "$blob": "<sha256>" }`。
   - 不是合法 UTF-16 的字符串（含孤立代理码元）不进 blob：存成 UTF-8 文件会变样，照旧内联在行里，由 JSON 转义原样保存。
@@ -302,7 +302,8 @@ const buffer = createBuffer({ host, state });
 await buffer.open({ session, path });                  // → 登记信息
 await buffer.snapshot(id, { checkDisk });              // → 快照；checkDisk 为真时先用 stat 核对一次文件（agent 读时用）
 await buffer.write(id, writes, { actor: 'agent', session, origin, writeId }); // → 回执；失败抛 BufferError（code 同上表）
-// 另可带 item、inferred（agent 的写归属到条目，记进操作记录；回执多一个 version）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
+// 另可带 item、inferred（agent 的写归属到条目，记进操作记录，回执不变）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
+await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
 await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
@@ -316,8 +317,9 @@ await buffer.close();                                  // 见下
 ```js
 await comments.agentWrite(id, writes, { session, item });  // → { receipt, item, inferred, notice }：写入并归属到条目
 await comments.agentReply(id, thread, text);               // → 线程：普通回复
-await comments.agentReport(id, thread, text, result);      // → { thread, notice }：回复并报结果（done、failed）
-await comments.agentResolve(id, thread);                   // → 线程：关闭，当前的一轮没结束就补记已处理
+await comments.checkItem(id, item);                        // 只核对 item 在不在（不动缓冲层）：写之前、登记文件之前用
+await comments.agentReport(id, thread, round, text, result, { session }); // → { thread, notice }：回复并报结果（done、failed），round 为 null 时按线程当前一轮、收件会话登记
+await comments.agentResolve(id, thread, round);            // → 线程：关闭，那一轮（round 为 null 是当前一轮）没结束就补记已处理
 await comments.items(id);                                  // → { rev, items }：这个文件的全部条目
 ```
 
@@ -444,7 +446,7 @@ await comments.items(id);                                  // → { rev, items }
 
 - 每个文件的线程存在 `files/<编号>/comments.json`：`{ rev, threads, rounds? }`。
   - 先写同目录的临时文件再改名，任何时候读到的都是完整的 JSON。
-  - `rev` 是版本号，每改一次加一，重启后接着从文件里的值往上加。只动条目（`rounds`）、线程没变的改动不涨 `rev`、也不推事件：视图看不到条目，推了只会让它白白重新列出。
+  - `rev` 是版本号，每改一次加一，重启后接着从文件里的值往上加。条目账（`rounds`）的改动都和线程的改动在同一次里（交出、带结果的回复、关闭），所以不单独涨 `rev`；agent 的写入不改账，不涨 `rev`、不推事件。
   - `rounds` 是条目（见下「条目」）：线程编号 → 轮次的数组。没有条目的文件没有这个键，旧文件照常读。它和线程并列，不在线程对象里：线程的形状只有下表的字段，`GET /comments`、各动作的回答和 agent 工具给出的线程都不带条目。
 - 同一文件的改动排成一队。每次改动在副本上做，写盘成功才生效，然后在这个文件的事件流里推一条 `{ type: 'comments', rev }`（第 3 节）。
 - 线程的形状沿用 OA 的 `CommentThread`（`runtime/src/capabilities.ts`），编辑器直接用：
@@ -484,59 +486,77 @@ await comments.items(id);                                  // → { rev, items }
 
 ### 条目
 
-一个条目是一个线程的**一轮交办**：人把线程交给 agent，是第 1 轮；agent 做完或做不成之后人再追问、再交一次，是新的一轮，有自己的基准版本、状态和版本点。编号是 `<线程编号>#<轮次>`（`t-1f2e3d4c5b6a#1`），轮次从 1 起。一次交出的若干条目是一封**信**，信有自己的编号（`l-` 加 12 位十六进制），记在条目上；现在只有「发给助手」这一条路，一封信一个条目，知会文字的拼装按 N 条写。
+一个条目是一个线程的**一轮交办**：人把线程交给 agent，是第 1 轮；agent 做完或做不成之后人再追问、再交一次，是新的一轮，有自己的基准版本、状态和版本点。编号是 `<线程编号>#<轮次>`（`t-1f2e3d4c5b6a#1`），轮次从 1 起。一次交出的若干条目是一封**信**，信有自己的编号（`l-` 加 12 位十六进制）；现在只有「发给助手」这一条路，一封信一个条目，知会文字的拼装按 N 条写。
 
-模块在交出之后看不见人有没有发送、agent 是否在运行，所以条目的状态只由 agent **带编号的工具调用**推动，不靠猜。实现是 `plugin/lib/items.mjs`（纯函数）和 `comments.mjs`（存储），存在 `comments.json` 的 `rounds`。
+模块在交出之后看不见人有没有发送、agent 是否在运行，所以条目的状态只由 agent **带编号的工具调用**推动，不靠猜。实现是 `plugin/lib/items.mjs`（纯函数）和 `comments.mjs`（存储）。
 
-一轮的记录：
+**账只记交出和结束，开始和版本点从版本记录里读。** 存在 `comments.json` 的 `rounds`（线程编号 → 轮次的数组）的只有：
 
-| 字段 | 内容 |
+| 账上的字段 | 内容 |
 | --- | --- |
 | `round` | 轮次，从 1 起 |
-| `letter` | 信的编号。重发（上一轮还没开始处理）时换成新的一封 |
-| `from`、`to` | 由哪个会话交出（视图所在的会话）、交给哪个会话 |
-| `base` | 基准版本：交出那一刻文件的版本号（第 12 节），版本记录读不了时为 null。重发时不变 |
-| `state` | `delivered`（已交出）、`processing`（处理中）、`done`（已处理）、`failed`（没做成）。取值给后面的需求留了位置（草稿 `draft`、待交 `queued`、已撤回 `withdrawn`），这次不产生，所以不是布尔 |
-| `inferred` | 当前的状态是不是推断得来的：只有「已处理」会是，即模块替 agent 补记的——关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的） |
-| `sentAt`、`startedAt`、`endedAt` | 交出、第一笔归属的写入落地、结束的时间（ISO 8601），没发生为 null。重发时 `sentAt` 更新 |
-| `versionPoint` | 版本点：这一轮结束时文件的版本号；结束之后又有带这个编号的写入，更新为那笔写入之后的版本。没做成、又没动过文件的一轮没有版本点（null） |
-| `reason` | 没做成的原因：agent 回复的文字；别的状态为 null |
+| `base` | 基准版本：新开这一轮、信的投递返回后落账那一刻，文件的版本号（第 12 节）；版本记录读不了时为 null。重发、补记别的信时不变 |
+| `letters` | 送达过的每一封信：`[{ letter（信编号）, from（谁交出的：视图所在的会话）, to（交给哪个会话）, at（投递返回、落账的时间） }]`。同一轮发了不止一次（重发、同时交给两个会话），每一封都留着，按落账的先后排 |
+| `end` | 没结束为 null；结束了是 `{ state（done 或 failed）, at, reason（没做成时是回复的文字，否则 null）, inferred（是不是模块替 agent 补记的） }` |
 
-交出（`send`，送到之后和线程的 `agent` 状态在同一次改动里记）：
+不在账上存的两样，因为它们本来就在版本记录里：agent 带 `item` 的写入落成版本时，这批的每一行操作记录带条目编号（第 5 节），版本列表里也带（第 12 节）。缓冲层据此建一份「条目 → 版本」的索引（`buffer.itemVersions`：载入版本记录时从 `ops.jsonl` 建，之后随写入更新，不另存盘），批注存储拿它推出：
 
-| 线程现在 | 做什么 |
-| --- | --- |
-| 没有轮次，或最近一轮已结束（`done`、`failed`） | 新开一轮，`delivered`，记下基准版本 |
-| 最近一轮是 `delivered`（agent 还没动） | 重发：不新开轮次，沿用原编号和基准版本，换信编号 |
-| 最近一轮是 `processing` | 新开一轮，**同时把上一轮结束**：记为 `done`、`inferred: true`，`versionPoint` 和 `endedAt` 就是这次交出那一刻文件的版本号和时间。理由：追问是新的一轮，要有自己的基准版本、状态和版本点（把追问并进正在处理的一轮，基准和结果就混在一起了）；人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。不结束的话，上一轮会一直停在处理中，还会成为新一轮「已交出」期间无编号写入的唯一推断对象 |
+- **开始时间 `startedAt`**：第一个归属到它的版本的时间；有这样的版本才算「开始处理」；
+- **版本点 `versionPoint`**：最后一个归属到它的版本的版本号；一个都没有为 null。它不取回报那一刻的文件版本，回报、关闭、再交出都不会清掉它或把它改到别人的版本上；结束之后又有带这个编号的写入，它跟着最后一个版本走。
+- 没有实质改动的写入（用原值 `update`）不产生版本，照常接受、照常返回，但不算开始处理，也不动版本点。
 
-- 没送到（`unavailable`）不开轮次，线程也不变。
-- 知会里印的轮次是交出之前按当时的轮次算的：落账时再算一次，不一样了（`tell` 的这一小段时间里 agent 报了结果）就不动轮次，免得把已经结束的一轮改回去。
-- 并发的同一次交出（连点）共用一次 `tell`、一个信编号、一轮。
-- 不变量：每个线程任何时候最多只有一轮没结束（`delivered` 或 `processing`），而且就是最后一轮。
-- 「当前的一轮」（`item` 只给线程编号、`reply` 的 `result`、关闭线程的兜底都用它）：最近一个还没结束（`delivered`、`processing`）的；都结束了是最近一轮。按上面的不变量，就是最后一轮。
+`GET /items` 给出的每一条（一轮一条）是账加上面这些事实推出来的：`{ item, thread, round, letter, from, to, letters, base, state, inferred, sentAt, startedAt, endedAt, versionPoint, reason }`。`letter`、`from`、`to`、`sentAt` 是最近送达的那一封信，`letters` 是全部；`state` 是 `delivered`（已交出）、`processing`（处理中：没结束，而且有版本归属到它）、`done`（已处理）、`failed`（没做成）。取值给后面的需求留了位置（草稿 `draft`、待交 `queued`、已撤回 `withdrawn`），这次不产生，所以不是布尔。`inferred` 是 `end.inferred`：只有「已处理」会是，即模块替 agent 补记的——agent 关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的）。
 
-状态怎么转（只有 agent 带编号的工具调用推动；`delivered` 是交出时的状态）：
+交出分**两段**，投递不占队列（向会话投递是网络调用）：
 
-| 从 | 到 | 什么时候 | 记下 |
+1. 投递之前：按当时的账和版本记录决定这封信写哪个条目编号，生成信编号，印进知会：
+
+   | 线程现在 | 信里写的 |
+   | --- | --- |
+   | 没有轮次，或最近一轮已结束（`done`、`failed`） | 新的一轮 |
+   | 最近一轮是 `delivered`（没有版本归属到它） | 这一轮（重发） |
+   | 最近一轮是 `processing` | 新的一轮 |
+
+2. 投递返回（送到了）之后落账，在批注存储的队列里，和线程的 `agent` 状态同一次改动，**按这一刻的账**处理（`items.mjs` 的 `bookLetter`）：
+   - 信里写的那一轮已经在账上（重发；同一线程同时交给两个会话，别的交出先落了账；原收件人在投递期间已经报了结果）：把这封信记进它的 `letters`，别的都不动。信里写的就是这个编号，收件人会按它写入、回报，所以每一封送达的信都要查得到；
+   - 否则新开这一轮，`base` 取这一刻的文件版本，**同一步里**把上一轮没结束的（只可能是处理中）结束：记为 `done`、`inferred: true`，`at` 就是这一刻。理由：追问是新的一轮，要有自己的基准版本、状态和版本点；人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。不结束的话，上一轮会一直停在处理中，还会成为新一轮「已交出」期间无编号写入的唯一推断对象。
+
+- 没送到（`unavailable`）不落账，线程也不变。
+- 并发的同一次交出（连点）共用一次 `tell`、一个信编号，落账两次只记一封。
+- **不变量**：每个线程任何时候最多只有一轮没结束（`delivered` 或 `processing`），而且就是最后一轮。
+- 「当前的一轮」：最近一个还没结束的；都结束了是最近一轮。按上面的不变量，就是最后一轮。
+
+**可串行化**：agent 的写入、`reply` 带结果、`resolve` 的兜底、交出的落账，对同一个文件的账来说，结果等于它们按某个先后顺序依次执行。做法是它们都是同一个文件的批注队列里的任务（见第 11 节「写入归属」，写入的判定和缓冲层的写入在同一个任务里）；账读不了（`comments.json` 坏了）时不带 `item` 的写入照常写，带 `item` 的拒绝（`unavailable`）。只有投递在队列外。
+
+状态怎么转（`delivered` 是交出时的状态；开始处理没有「转移」，是版本记录里有了归属的版本）：
+
+| 从 | 到 | 什么时候 | 账上记下 |
 | --- | --- | --- | --- |
-| （无） | `delivered` | 交出，新开一轮（上表） | `letter`、`from`、`to`、`base`、`sentAt` |
-| `delivered` | `delivered` | 重发 | 换 `letter`、`to`、`sentAt` |
-| `delivered` | `processing` | 第一笔归属到它的写入落地（第 11 节「写入归属」，带 `item` 的 `write`） | `startedAt` |
-| `processing` | `processing` | 再有写入 | 不变（版本点在报结果时定） |
-| `delivered`、`processing` | `done` | `reply` 带 `result: "done"`（当前的一轮） | `endedAt`、`versionPoint` = 那时文件的版本号 |
-| `delivered`、`processing` | `failed` | `reply` 带 `result: "failed"` | `endedAt`、`reason` = 回复的文字；动过文件（有 `startedAt`）的另记 `versionPoint` |
-| `delivered`、`processing` | `done`（`inferred: true`） | agent 调 `resolve` 关闭线程时，当前的一轮还没结束：模块替它补记 | `endedAt`、`versionPoint` |
-| `processing` | `done`（`inferred: true`） | 人在同一线程上追问并重新交出，新开一轮的同时结束它（上表） | `endedAt` 和 `versionPoint` 取交出那一刻 |
-| `done`、`failed` | 不变 | 带着这个编号的写入 | `versionPoint` 更新为这笔写入之后的版本 |
-| `done`、`failed` | 变成最后一次报的结果 | 当前的一轮已结束，又收到 `reply` 的 `result` | 同上两行 |
+| （无） | `delivered` | 交出，新开一轮（上表） | `base`、`letters` 里这一封 |
+| `delivered`、`processing`、`done`、`failed` | 不变 | 重发、补记别的信 | `letters` 多一封 |
+| `delivered` | `processing` | 第一笔带编号、真正产生了版本的写入落成（第 11 节「写入归属」） | 不改账（版本记录里有了归属的版本） |
+| `delivered`、`processing` | `done` | `reply` 带 `result: "done"`（见下） | `end` |
+| `delivered`、`processing` | `failed` | `reply` 带 `result: "failed"` | `end`，`reason` 是回复的文字 |
+| `delivered`、`processing` | `done`（`inferred`） | agent 调 `resolve` 关闭线程，这一轮还没结束：模块替它补记 | `end` |
+| `processing` | `done`（`inferred`） | 同一线程新开一轮，同一步里结束它 | `end` |
+| `done`、`failed` | 不变 | 带着这个编号的写入 | 不改账（版本点跟着最后一个归属的版本） |
+| `done`、`failed` | 变成最后一次报的结果 | 带完整条目编号的 `reply` 再报 | `end` 换成新的 |
 
-- 线程仍保持打开：报结果不关闭线程，只有人明确要求时 agent 才用 `resolve`（知会里这么说）。人在视图里关闭、重新打开线程都不动条目。
-- `reply` 不带 `result`：和以前完全一样，条目不动。线程没有条目时（没从「发给助手」交出过），带 `result` 的回复照记，结果里的 `notice` 说明结果没记。`result` 不是 `done`、`failed` 报 `invalid`，什么都不记。
-- 带 `result` 的 `reply` 和 `resolve` 的兜底，条目状态和回复、关闭在**同一次**线程改动里写盘（涨一次 `rev`、推一次 `comments` 事件，同没有条目时一样）；写入推动的状态变化（`processing`、版本点更新）只改 `rounds`，不涨 `rev`、不推事件。
+**结果回报绑定到轮次**：`reply`、`resolve`、`thread` 的 `thread` 入参**同时收线程编号和完整条目编号**（`<线程>#<轮次>`）。信里的约定是两个工具填同一个条目编号：改文件时 `item` 填它，回报时 `thread` 填它。
+
+- `reply` 不带 `result`：和以前完全一样（条目不动），完整编号只取 `#` 前面的线程。
+- `reply` 带 `result`：
+  - 给了完整条目编号：结果登记到那一轮，不论调用者是谁、那一轮结束没有（已结束的以最后一次为准，版本点不受影响）；这一轮不存在报 `not_found`，回复也不记；
+  - 只给线程编号：仅当线程当前有一轮没结束、**而且调用者就是那一轮收到过信的会话**（`letters` 里的 `to`）才登记；线程没有轮次、当前这一轮已结束、或是别的会话的，回复照记，结果不登记，返回里的 `notice` 说明为什么、该怎么填。这是为了旧信的指示不会把别的会话的新一轮报成没做成（第 1 轮交给甲并已结束，第 2 轮交给乙，甲晚到的、只给线程编号的 `failed`）；
+  - `result` 不是 `done`、`failed` 报 `invalid`，什么都不记。
+- `resolve`：完整条目编号结束的是那一轮（没结束才补记已处理；这一轮不存在报 `not_found`，线程也不关闭）；只给线程编号是线程当前没结束的那一轮，不看调用者。
+- 报结果不关闭线程，只有人明确要求时 agent 才用 `resolve`（知会里这么说）。人在视图里关闭、重新打开线程都不动条目。
+- 带结果的 `reply`、`resolve` 和回复、关闭在**同一次**线程改动里写盘（涨一次 `rev`、推一次 `comments` 事件，同没有条目时一样）；agent 的写入不改账，所以不涨 `rev`、不推事件。
 - 状态机只管条目：线程的 `agent.status`（`delivered`、`replied`）照旧维护，视图靠它显示。
 
 写入怎么归属到条目见第 11 节「写入归属」，`reply`、`resolve` 的行为见第 11 节的操作表。
+
+**升级和回退**：账（`rounds`）是新增的键，旧版本读到它不认识，原样忽略；但旧版本第一次保存批注（它只写 `{ rev, threads }`）就会把 `rounds` 整个丢掉。所以用新版本交出并写入之后，换回不认识条目的旧版本，条目状态（交出过哪几封信、结束的标记）会丢；`ops.jsonl` 和版本记录里的条目编号还在，不受影响。之后再升级回来，这些编号对应的条目在账上不存在，按「悬空编号」处理：版本列表照常带着它们，带这个编号写入报 `not_found`。不改存储位置。旧形状的账（每轮自带 `letter`、`state` 等字段，本需求开发期间的形状）读时转成现在的形状，下次改动时写成新形状。
 
 ### 发给 agent
 
@@ -557,9 +577,10 @@ await comments.items(id);                                  // → { rev, items }
   信：l-…，共 1 条。
   约定：
   1. 先把整封信看完再动手。
-  2. 按条处理：改文件时，写入工具要带上这条的条目编号（item）。
-  3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填条目编号 # 前面的线程编号，result 填 done；做不成填 failed，text 写明原因。
+  2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。
+  3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。
   4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。
+  例（第 1 条）：item 填 t-…#1；回报时 thread 填 t-…#1，result 填 done。
   要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。
   第 1 条
   条目：t-…#1
@@ -578,7 +599,7 @@ await comments.items(id);                                  // → { rev, items }
     - 标签最多 80 字，`detail` 最多 300 字。
   - 太长时只截批注原文（几条平分剩下的字数，比份额短的原样留着），在截断处写明「全文用 coda-artifacts_artifact_thread 读」，其余各行照旧。不拆开代理对。
   - `editHint` 那一行提醒改元素前先用 `read` 带上 `ids` 取完整内容：`read` 的摘要去掉了换行、截到 200 字，拿它回写会丢内容。
-  - 信编号在 `tell` 之前生成，交出成功后记在条目的 `letter` 上；并发的同一次交出共用一个。`deliveries.jsonl` 的投递记录不带信和条目编号（视图的送达状态读它，形状不变），`chars` 是这封信的长度。
+  - 信编号在 `tell` 之前生成，投递返回后记进条目的 `letters`（每一封送达的信都留着）；并发的同一次交出共用一个。固定部分（不含批注原文）就超出 4000 字（文件路径太长，或一封信里条目太多）时拼不出来，`deliveryText` 抛 `invalid`，不发。`deliveries.jsonl` 的投递记录不带信和条目编号（视图的送达状态读它，形状不变），`chars` 是这封信（知会文字）的长度，`deliveries` 事件的 `rev` 是记完后 `deliveries.jsonl` 的字节数：两个值都随知会文字变（信比以前长，数字也跟着变，跨位数也一样），**不作约定**，视图和测试只认形状（`chars` 是整数、`rev` 只往前走）。
 - `ask` 发的文字以 `[Coda Artifacts 请求]` 开头，接着是文件、请求原文（太长截断）、`context` 的 JSON（600 字以内，标明是数据不是指令），最后一行和批注的相同。
 - 每次投递（送到的、没送到的）在 `deliveries.jsonl` 记一行：
 
@@ -639,34 +660,35 @@ await comments.items(id);                                  // → { rev, items }
 | `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, hash }`，`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的 |
 | `write` | 否 | `{ file, writes, item? }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容 |
 | `threads` | 是 | `{ file, status? }`，`status` 为 `open`（默认）、`resolved`、`all` | `{ file, threads: [{ id, label, ids, status, agent, messages, last }] }` |
-| `thread` | 是 | `{ file, thread }` | `{ file, thread }`：完整线程 |
-| `reply` | 否 | `{ file, thread, text, result? }`。`result` 为 `done` 或 `failed`，报这条（线程当前的一轮）的结果，见第 10 节「条目」 | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }`；带 `result` 时当前的一轮另标成已处理 / 没做成，线程保持打开。线程没有条目时另带 `notice`（结果没记） |
-| `resolve` | 否 | `{ file, thread }` | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent。线程当前的一轮还没结束的，模块替 agent 补记已处理（第 10 节） |
+| `thread` | 是 | `{ file, thread }`。`thread` 填线程编号，或完整的条目编号（取 `#` 前面的线程） | `{ file, thread }`：完整线程 |
+| `reply` | 否 | `{ file, thread, text, result? }`。`thread` 填线程编号或完整的条目编号；`result` 为 `done` 或 `failed`，报这一条的结果，登记到哪一轮见第 10 节「结果回报绑定到轮次」 | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }`；带 `result` 时那一轮另标成已处理 / 没做成，线程保持打开。结果没登记时（只给线程编号，而线程没有条目、当前这一轮已结束、或不是调用者收到的）另带 `notice` 说明；完整编号指的轮次不存在报 `not_found` |
+| `resolve` | 否 | `{ file, thread }`。`thread` 填线程编号或完整的条目编号 | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent。那一轮（完整编号），或线程当前的一轮（线程编号）还没结束的，模块替 agent 补记已处理（第 10 节） |
 | `versions` | 是 | `{ file?, mine? }` | 见第 12 节 |
 | `version` | 是 | `{ file, version, full? }` | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
 | `image`（读的流） | 是 | `{ file, id }` | 原图的字节，见上「取原图」 |
 
-- **写入归属**：agent 的每批写入可以属于一个条目（第 10 节「条目」），归属在缓冲层、批注存储、版本记录里做，与文件格式无关（`comments.mjs` 的 `agentWrite`：白板的 `write` 只是调它；别的格式的写入入口也调它）。按顺序判断：
+- **写入归属**：agent 的每批写入可以属于一个条目（第 10 节「条目」），归属判定在批注存储里，记录在缓冲层的操作记录和版本记录里，与文件格式无关（`comments.mjs` 的 `agentWrite`：白板的 `write` 只是调它；别的格式的写入入口也调它）。按顺序判断：
   1. 给了 `item`：
      - `<线程>#<轮次>` 且存在：归到它；
      - 只给线程编号：归到该线程当前的一轮（第 10 节）；
-     - 线程或轮次不存在（线程没交出过也算）：**整批拒绝**，`not_found`，什么都没写；`item` 不是非空字符串报 `invalid`。
-  2. 没给 `item`：看交给调用者这个会话、属于这个文件、状态是**处理中**的条目——
+     - 线程或轮次不存在（线程没交出过也算）：**整批拒绝**，`not_found`，什么都没写；`item` 不是非空字符串报 `invalid`。文件还没登记过时不可能有条目，这个核对在登记、载入文件**之前**做：空的状态目录里第一次调用就带无效的 `item`，报 `not_found`，不留下登记、操作记录和快照。
+  2. 没给 `item`：看交给调用者这个会话（收到过它的信）、属于这个文件、状态是**处理中**（有版本归属到它、还没结束）的条目——
      - 恰好 1 条：归到它，操作记录和版本记录里标 `inferred`；
      - 2 条以上：不归属，照常写入，结果里加 `notice`：列出这几条的编号，说明本次写入没带编号、不会计入按条撤回；
      - 0 条：不归属，结果和没有这个功能时逐字相同。
      - 状态是「已交出」但还没开始处理的条目**不参与**推断：信可能根本没发出去，agent 这时在做别的事。
-  3. 恢复（`restore`）不是写入工具的调用，不归属。人（视图）的写不归属。
-  - 写入落地后（先记 `ops.jsonl`，再推条目状态；`conflict` 的批什么都没落地，也不推状态）：条目是「已交出」的变成「处理中」，记开始时间；已结束的条目状态不变，版本点更新为这批之后的版本（缓冲层的回执另带 `version`，只有 agent 带 `item` 的写才有，视图的写回执不变）。
-  - 条目状态没能保存（写盘出错、线程在这期间被删了）不让写入失败：写入已经成功，结果里的 `notice` 说明。
-  - 条目状态的变化只改 `comments.json` 的 `rounds`，不涨 `rev`、不推事件（第 10 节）。
-  - **已知局限：判定和写入不是一个原子步骤。** `agentWrite` 依次做三步：① 在批注存储里读条目状态、判定归属；② `buffer.write`（排缓冲层的队列，落地后记进 `ops.jsonl`）；③ 在批注存储里推条目状态。批注存储的队列和缓冲层的队列互不相干，① 之后、③ 之前，别的批注改动（视图的交出、回复、关闭，agent 的 `reply` 带 `result`、`resolve`）可以插进来。
-    - 会出错的并发：人在同一线程上再次交出，恰好落在 agent 一次写入的 ① 与 ③ 之间。例：写入按第 N 轮判定，第 N 轮随即被新一轮结束；这笔写入仍记在第 N 轮名下，并把它的版本点更新成这笔之后的版本。
-    - 后果有限：归属错一条（本该算新一轮，或不归任何一条），第 N 轮的版本点晚于它的结束时间；写入本身不丢，状态不会损坏。判定后线程被删、条目不见了，③ 找不到条目，写入已成功，结果里的 `notice` 说明。
-    - 窗口的宽度主要是 ② 在缓冲层队列里排队的时间（前面的写入、读磁盘核对，通常几毫秒到几十毫秒），③ 本身很短。
-    - 为什么没改：只把 ① 挪进缓冲层的队列（让缓冲层回调批注存储）只消掉排队那一段，批注存储和缓冲层是两个队列，② 与 ③ 之间、和交出的交错照旧；要彻底，得让 `agentWrite` 的 ①②③ 整个在批注存储的同一个队列任务里（需要把 `change` 拆成「排队」和「执行」两层），代价是人的批注操作（回复、表情、交出）要等 agent 这次写入做完（磁盘读异常时更久）。这不是小改动，现阶段的后果又有限，所以留作已知局限。
+  3. 条目账读不了（`comments.json` 不是完整的 JSON）：没给 `item` 的写入当作不归属照常写，结果和没有条目时逐字相同；给了 `item` 的拒绝，`unavailable`，说明原因，什么都不写。版本记录读不了时不推断（写入本身会以 `log_failed` 失败）。
+  4. 恢复（`restore`）不是写入工具的调用，不归属。人（视图）的写不归属。
+  - **判定和写入在同一个队列任务里**：`agentWrite` 是这个文件批注队列里的一个任务，先看账和版本记录判定归属，再 `buffer.write`（落成版本，归属记进操作记录），任务做完才轮到队列里的下一个（别的写入、带结果的 `reply`、`resolve` 的兜底、交出的落账）。判定看到的账，就是这笔写入落成版本时的账。写入落地后**不需要再回头改账**：「开始了」「最后一个版本」是版本记录里的事实（第 10 节），写入落成版本就是开始。`conflict`（`ifMatch` 对不上）的批什么都没落地，条目不变；没有实质改动的批不产生版本，不算开始。
+  - 结果里：归属到条目时另带 `item`（推断的另带 `inferred: true`）；缓冲层的回执不变，视图的写回执也不变。
+  - **仍然存在的局限**（最坏的情形）：
+    - 投递（向会话 `tell`）不在队列里，所以信里印的条目编号是投递之前按当时的账定的，落账时账可能已经往前走了：这一封仍记在它写的那一轮上（`letters`），不改那一轮的状态。后果：已结束的一轮可能收到一封信；收件人带着这个编号写入，版本点跟着走，状态仍是结束。这是有意的，每一封送达的信都查得到。
+    - 投递成功后账写不进（磁盘出错）：这封信没记在账上，交出以 `internal` 失败（「批注已送达，但送达状态没能保存」）；投递记录（`deliveries.jsonl`，视图的送达状态读它）仍然有这一行，只是没有条目编号。
+    - 队列被占住：agent 的一次写入在队列里的时间就是 `buffer.write` 的时间（通常几毫秒；读磁盘核对、记录读不了时更久），期间同一个文件的批注操作（回复、表情、交出的落账等）排在它后面等着。`buffer.write` 要是一直不返回，这个文件的批注操作会一起等着。
+    - 版本记录读不了（`log_failed`）时，条目都显示为没开始，也不做推断。
+    - 基准版本是落账那一刻读的文件版本，人的写入可以在读和账写盘之间落成版本：基准落后于账写盘时文件的实际版本，只影响「这一轮从哪个版本起算」的参考，不影响归属。
 - **ifMatch 的规则**：人的改动优先，agent 不能覆盖它没看过的改动。
   - `write` 的每条写都带 `ifMatch`，没给的按 `null`（必须不存在）。所以改、删已有文档必须带读到的哈希，不带的写只能新建。
   - 这条在缓冲层的同一次核对里生效，没有「先查在不在、再写」的空档。

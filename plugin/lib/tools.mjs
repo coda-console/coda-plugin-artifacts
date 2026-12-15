@@ -24,6 +24,7 @@ import { boardFormat } from './formats/board.mjs';
 import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, orderedIds } from './formats/board-elements.mjs';
 import { formatOf } from './formats/index.mjs';
 import { checkVersion, groupVersions, readHistory, stateAt } from './history.mjs';
+import { parseItem } from './items.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from './protocols.mjs';
 import { oneLine } from './text.mjs';
 
@@ -122,6 +123,15 @@ export async function registerTools(host, { buffer, comments }) {
       };
     },
     async write(input, session) {
+      // 给了 item：文件还没登记过就不可能有条目，登记、载入之前就拒绝（不留下登记、操作记录和快照）；登记过的先核对账，再载入。
+      if (input.item !== undefined) {
+        parseItem(input.item);
+        const known = await recordedFile(input, session).catch((error) => {
+          if (error.code !== 'not_found') throw error;
+          throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
+        });
+        await comments.checkItem(known.id, input.item);
+      }
       const meta = await boardFileOf(input, session);
       // 只让 agent 写进文件的文档（read 也只给这些的 hash）；board/inks、board/timer 等只在内存里的不开放。
       const other = input.writes.find((write) => write.path !== 'board/meta' && !String(write.path).startsWith('elements/'));
@@ -159,20 +169,23 @@ export async function registerTools(host, { buffer, comments }) {
       const { threads } = await comments.list(meta.id);
       return { file: meta.path, threads: threads.filter((one) => status === 'all' || one.status === status).map(threadSummary) };
     },
+    // thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。
     async thread(input, session) {
       const meta = await fileOf(input, session);
-      return { file: meta.path, thread: await comments.thread(meta.id, input.thread) };
+      return { file: meta.path, thread: await comments.thread(meta.id, parseItem(input.thread).thread) };
     },
     async reply(input, session) {
       const meta = await fileOf(input, session);
-      if (input.result === undefined) return { file: meta.path, thread: await comments.agentReply(meta.id, input.thread, input.text) };
-      // 带结果：回复照记，线程当前的一轮标成已处理或没做成（批注存储，与格式无关）。
-      const { thread, notice } = await comments.agentReport(meta.id, input.thread, input.text, input.result);
+      const { thread: threadId, round } = parseItem(input.thread);
+      if (input.result === undefined) return { file: meta.path, thread: await comments.agentReply(meta.id, threadId, input.text) };
+      // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
+      const { thread, notice } = await comments.agentReport(meta.id, threadId, round, input.text, input.result, { session });
       return { file: meta.path, thread, ...(notice ? { notice } : {}) };
     },
     async resolve(input, session) {
       const meta = await fileOf(input, session);
-      return { file: meta.path, thread: await comments.agentResolve(meta.id, input.thread) };
+      const { thread, round } = parseItem(input.thread);
+      return { file: meta.path, thread: await comments.agentResolve(meta.id, thread, round) };
     },
     async versions(input, session) {
       if (input.file !== undefined) {

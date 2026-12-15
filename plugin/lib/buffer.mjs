@@ -167,6 +167,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.queue = Promise.resolve(); // 改动、写回和外部改动的合并排成一队
       this.receipts = new Map(); // 写入编号 → 这批写的结果（Promise）：同一编号重放时交回它，不再执行
       this.version = null; // 记进 ops.jsonl 的最新版本号；版本记录还没读出来（读不了）时为 null
+      this.itemLog = new Map(); // 条目编号 → { firstVersion, startedAt, lastVersion }：版本记录里归属到每个条目的版本（版本记录读出来时建，之后随写入更新）
       this.checkpoint = 0; // 最近一份快照的版本号
       this.lastMark = null; // 最后一个写回标记 { hash, v }
       this.seenKey = null; // 上次读文件（或自己写出）时的 stat 指纹
@@ -237,6 +238,30 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     adopt(history) {
       this.version = history.head;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
+      this.trackItems(history);
+    }
+
+    // 版本记录里每个版本带的条目编号（agent 带编号的写入落成版本时记的）：条目的开始时间、最后一个归属的版本都从这里读，账上不另存。
+    trackItems(history) {
+      this.itemLog = new Map();
+      for (const { v, at, item } of history.versions) if (item) this.noteItem(item, v, at);
+    }
+
+    noteItem(item, version, at) {
+      const seen = this.itemLog.get(item);
+      this.itemLog.set(item, seen ? { ...seen, lastVersion: version } : { firstVersion: version, startedAt: at, lastVersion: version });
+    }
+
+    /** 条目 → { firstVersion, startedAt, lastVersion }（只有真正产生了版本的归属写入算）。要先把版本记录读出来；读不了抛 log_failed。 */
+    itemVersions() {
+      return this.enqueue(async () => {
+        try {
+          await this.ensureHistory();
+        } catch (error) {
+          throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
+        }
+        return new Map(this.itemLog);
+      });
     }
 
     // 写回标记：内存和文件一致、版本记录也跟上了（没有没写回的改动、没有没记上的记录），而最后一个标记不是现在的样子，就记一个
@@ -277,6 +302,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const compared = new Map([...current].map(([path, data]) => [path, compact(data)]));
       this.version = history.head;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
+      this.trackItems(history);
       const at = new Date().toISOString();
       const entries = changedPaths(recorded, compared).map((path) => ({
         at, actor: 'external', session: null, load: true, op: current.has(path) ? 'set' : 'delete', path, id: this.format.entityId(path),
@@ -524,7 +550,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     /**
      * `checkDisk`：先以磁盘为准合并外部改动再核对 ifMatch（agent 的写）。
      * `item`：这批写入属于哪个条目（批注存储判定，comments.mjs 的 agentWrite），`inferred`：归属是推断的。只认 agent 的写；
-     * 记在这一批每一行上（版本记录据此在列表里标出条目），回执另带这一批之后文件的版本号（给条目定版本点）。人的写没有 item，回执不变。
+     * 记在这一批每一行上（版本记录据此在列表里标出条目，itemVersions 据此知道条目开始了没有、最后一个版本是哪个）。人的写没有 item，回执不变。
      */
     async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false }) {
       if (checkDisk) await this.syncDisk();
@@ -554,8 +580,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (missing.length > 0) throw new BufferError('missing_document', `要改的文档已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
       const intended = new Map(next); // 写的一方给的（合并、规整之前）
       this.settle(next, entries, { actor, session, merge: actor === 'person' && restoredFrom === null, strict: actor === 'agent' || restoredFrom !== null });
+      // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
+      const at = new Date().toISOString();
       const attribution = actor === 'agent' && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
-      if (attribution) for (const entry of entries) Object.assign(entry, attribution);
+      if (attribution) for (const entry of entries) Object.assign(entry, attribution, { at });
       // 超过上限时只拒绝增加元素的批：已经超限（外部合并造成）时，只删、只改的批照收，好分批删回上限以内。
       const { file: fileLabel, entity } = this.format.labels;
       const limit = this.format.limits.entities;
@@ -566,14 +594,18 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 先补记还没记上的外部改动，再记这一批；写不进（或版本记录读不了）就整批失败，没记上的继续留着。
       // 改了进文件的文档才是一个版本，版本号和提交边界记在这批每一行上。
       const versioned = entries.some((entry) => this.format.isPersisted(entry.path) && !isDeepStrictEqual(entry.before, entry.after));
+      let lines = entries;
       try {
         await this.ensureHistory();
-        await this.record([...this.unlogged, ...(versioned ? this.stamp(entries, restoredFrom ? { restoredFrom } : {}) : entries)]);
+        lines = versioned ? this.stamp(entries, restoredFrom ? { restoredFrom } : {}) : entries;
+        await this.record([...this.unlogged, ...lines]);
         this.unlogged = [];
       } catch (error) {
         throw new BufferError('log_failed', `操作记录写不进去，整批没有写入：${error.message}`);
       }
       if (this.problem?.code === 'log_failed') this.setProblem(null);
+      // 只有真正产生了版本的归属写入才算这个条目的：没有实质改动的写入（原值 update）不产生版本，不算开始处理，也不动它的最后一个版本。
+      if (attribution && versioned) this.noteItem(item, lines[0].v, lines[0].at);
       const documents = {};
       const hashes = {};
       const adjusted = {}; // 写的一方不知道的：规整一并改的、这一批没写到的文档
@@ -594,7 +626,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.scheduleWrite();
       }
       if (versioned) await this.checkpointIfDue();
-      return { epoch: this.epoch, seq: this.seq, documents, hashes, ...(attribution ? { version: this.version } : {}) };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes };
     }
 
     /**
@@ -892,6 +924,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     restore: live(async (id, options) => (await board(id)).restore(options)),
     /** 订阅事件。`client`：{ send(event), end() }。回答取消订阅的函数。 */
     connect: live(async (id, position, client) => (await board(id)).connect(position, client)),
+    /**
+     * 版本记录里归属到每个条目的版本：Map(条目编号 → { firstVersion, startedAt, lastVersion })，只有真正产生了版本的 agent 写入算。
+     * 读不了版本记录抛 log_failed。批注存储用它判断条目开始了没有、版本点是几（条目账里不另存这两项）。
+     */
+    itemVersions: live(async (id) => (await board(id)).itemVersions()),
     /** 立即写回还没写回的改动（等排在前面的写回、合并做完）。 */
     flush: live(async (id) => {
       const one = await loaded.get(id);

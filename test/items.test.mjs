@@ -4,11 +4,17 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { STATES, attribute, currentRound, itemId, markEnded, markWritten, newRound, parseItem, planRound } from '../plugin/lib/items.mjs';
+import { STATES, attribute, bookLetter, currentRound, endRound, itemId, listItems, materialize, newRound, normalizeRound, parseItem, planRound, recordsOf } from '../plugin/lib/items.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 
 const at = '2026-12-16T08:00:00.000Z';
-const round = (n, state = STATES.delivered, extra = {}) => ({ ...newRound({ round: n, letter: `l-${n}`, from: 's1', to: 's1', base: 1, at }), state, ...extra });
+const letter = (n, to = 's1') => ({ letter: `l-${n}`, from: 's1', to, at });
+// 账上存的一轮；facts：版本记录里归属到条目的版本（buffer.itemVersions 的回答）。
+const stored = (n, extra = {}) => ({ ...newRound({ round: n, base: 1, letter: letter(n) }), ...extra });
+const ended = (state) => ({ state, at, reason: null, inferred: false });
+const started = { startedAt: at, lastVersion: 2 };
+// 带事实的一轮：state 是 'delivered' | 'processing' | 'done' | 'failed'。
+const record = (thread, n, state, extra = {}) => materialize(thread, { ...stored(n, extra), end: state === 'done' || state === 'failed' ? ended(state) : null }, state === 'delivered' ? undefined : started);
 const onElement = (ids, text) => ({ anchor: `#wb-${ids[0]}`, label: `Shape "${ids[0]}"`, location: { ids }, text });
 
 test('条目编号：<线程>#<轮次>；只给线程编号时轮次为 null；不是字符串或是空的以 invalid 拒绝', () => {
@@ -19,58 +25,83 @@ test('条目编号：<线程>#<轮次>；只给线程编号时轮次为 null；�
   for (const bad of ['', '  ', 5, null, {}]) assert.throws(() => parseItem(bad), { code: 'invalid' });
 });
 
+test('状态由账（结束的标记）和版本记录里的事实（有没有版本归属到它）推出：已交出 → 处理中 → 已处理 / 没做成；版本点是最后一个归属的版本', () => {
+  const one = stored(1);
+  assert.deepEqual(['state', 'startedAt', 'versionPoint', 'endedAt', 'inferred'].map((key) => materialize('t-a', one, undefined)[key]), ['delivered', null, null, null, false]);
+  assert.deepEqual(['state', 'startedAt', 'versionPoint'].map((key) => materialize('t-a', one, started)[key]), ['processing', at, 2]);
+  endRound(one, 'done', { at: '2026-12-16T08:05:00.000Z' });
+  const done = materialize('t-a', one, { startedAt: at, lastVersion: 9 });
+  assert.deepEqual([done.state, done.endedAt, done.versionPoint, done.inferred, done.reason], ['done', '2026-12-16T08:05:00.000Z', 9, false, null], '结束之后又有归属的版本：状态不变，版本点跟着最后一个版本');
+  endRound(one, 'failed', { at, reason: '做到一半', inferred: false });
+  assert.deepEqual([materialize('t-a', one, undefined).state, materialize('t-a', one, undefined).reason, materialize('t-a', one, undefined).versionPoint], ['failed', '做到一半', null], '没做成又没有归属的版本：没有版本点');
+  endRound(one, 'done', { at, inferred: true });
+  assert.deepEqual([materialize('t-a', one, undefined).reason, materialize('t-a', one, undefined).inferred], [null, true], '再报一次以最后一次为准');
+  assert.ok(Object.values(STATES).length === 4);
+});
+
 test('当前的一轮：最近一个没结束的，都结束了是最近一轮，没有轮次是 undefined', () => {
   assert.equal(currentRound([]), undefined);
   assert.equal(currentRound(undefined), undefined);
-  assert.equal(currentRound([round(1, 'done'), round(2, 'failed')]).round, 2);
-  assert.equal(currentRound([round(1, 'done'), round(2, 'processing')]).round, 2);
-  assert.equal(currentRound([round(1, 'processing'), round(2, 'done')]).round, 1, '函数的定义：最近一个没结束的（实际数据里不会出现这种排列，见 openRound）');
+  assert.equal(currentRound([record('t', 1, 'done'), record('t', 2, 'failed')]).round, 2);
+  assert.equal(currentRound([record('t', 1, 'done'), record('t', 2, 'processing')]).round, 2);
+  assert.equal(currentRound([record('t', 1, 'processing'), record('t', 2, 'done')]).round, 1, '函数的定义：最近一个没结束的（实际账上不会出现这种排列，见 bookLetter）');
 });
 
 test('再次交出的安排：没有轮次或上一轮已结束开新的一轮；上一轮已交出重发；上一轮处理中开新的一轮', () => {
   assert.deepEqual(planRound(undefined), { round: 1, reuse: false });
-  assert.deepEqual(planRound([round(1, 'delivered')]), { round: 1, reuse: true });
-  assert.deepEqual(planRound([round(1, 'done')]), { round: 2, reuse: false });
-  assert.deepEqual(planRound([round(1, 'failed')]), { round: 2, reuse: false });
-  assert.deepEqual(planRound([round(1, 'processing')]), { round: 2, reuse: false });
-  assert.deepEqual(planRound([round(1, 'done'), round(2, 'delivered')]), { round: 2, reuse: true });
+  assert.deepEqual(planRound([record('t', 1, 'delivered')]), { round: 1, reuse: true });
+  assert.deepEqual(planRound([record('t', 1, 'done')]), { round: 2, reuse: false });
+  assert.deepEqual(planRound([record('t', 1, 'failed')]), { round: 2, reuse: false });
+  assert.deepEqual(planRound([record('t', 1, 'processing')]), { round: 2, reuse: false });
+  assert.deepEqual(planRound([record('t', 1, 'done'), record('t', 2, 'delivered')]), { round: 2, reuse: true });
 });
 
-test('状态机：已交出 → 处理中（第一笔写入）→ 已处理；已结束后再写入状态不变、版本点更新；没做成没动过文件时没有版本点', () => {
-  const one = round(1);
-  assert.equal(markWritten(one, { at, version: 4 }), true);
-  assert.deepEqual([one.state, one.startedAt, one.inferred, one.versionPoint], ['processing', at, false, null]);
-  assert.equal(markWritten(one, { at, version: 5 }), false, '处理中再写：什么都不变，版本点在报结果时定');
-  markEnded(one, 'done', { at: '2026-12-16T08:05:00.000Z', version: 6 });
-  assert.deepEqual([one.state, one.inferred, one.endedAt, one.versionPoint, one.reason], ['done', false, '2026-12-16T08:05:00.000Z', 6, null]);
-  assert.equal(markWritten(one, { at, version: 9 }), true);
-  assert.deepEqual([one.state, one.inferred, one.versionPoint], ['done', false, 9]);
-  assert.equal(markWritten(one, { at, version: 9 }), false, '版本点没变就不算改');
-  const idle = round(2);
-  markEnded(idle, 'failed', { at, version: 6, reason: '做不到' });
-  assert.deepEqual([idle.state, idle.startedAt, idle.versionPoint, idle.reason], ['failed', null, null, '做不到']);
-  const worked = round(3, 'processing', { startedAt: at });
-  markEnded(worked, 'failed', { at, version: 7, reason: '做到一半' });
-  assert.deepEqual([worked.versionPoint, worked.reason], [7, '做到一半']);
-  markEnded(worked, 'done', { at, version: 8, inferred: true });
-  assert.deepEqual([worked.state, worked.inferred, worked.versionPoint, worked.reason], ['done', true, 8, null], '已结束的再报一次，以最后一次为准');
+test('落账：账上已有这一轮就把这封信记进它的信里（别的不动）；没有就新开一轮，基准版本取落账那一刻，同一步里结束上一轮没结束的（标为推断）', () => {
+  const list = [];
+  assert.equal(bookLetter(list, { round: 1, reuse: false }, { ...letter(1), base: 5 }), true);
+  assert.deepEqual(list, [{ round: 1, base: 5, letters: [letter(1)], end: null }]);
+  // 同一轮再来一封（重发、同时交给另一个会话、原收件人已经报了结果）：只多一封信。
+  endRound(list[0], 'done', { at });
+  assert.equal(bookLetter(list, { round: 1, reuse: true }, { ...letter(2, 's2'), base: 9 }), true);
+  assert.equal(bookLetter(list, { round: 1, reuse: true }, { ...letter(2, 's2'), base: 9 }), true, '同一封信记两次只算一次');
+  assert.deepEqual([list.length, list[0].base, list[0].letters.map((one) => [one.letter, one.to]), list[0].end.state], [1, 5, [['l-1', 's1'], ['l-2', 's2']], 'done']);
+  // 新开第 2 轮：上一轮没结束就结束它。
+  const open = [stored(1)];
+  assert.equal(bookLetter(open, { round: 2, reuse: false }, { ...letter(3), base: 8 }), true);
+  assert.deepEqual([open[0].end, open[1].round, open[1].base, open[1].end], [{ state: 'done', at, reason: null, inferred: true }, 2, 8, null]);
+  assert.equal(bookLetter(open, { round: 5, reuse: false }, { ...letter(4), base: 8 }), false, '轮次对不上（线程被删又重建）不记');
+});
+
+test('旧形状的一轮（自带 letter、state 这些字段）读成新形状：信、结束的标记都对得上', () => {
+  const old = { round: 1, letter: 'l-a', from: 's1', to: 's2', base: 3, state: 'failed', inferred: false, sentAt: at, startedAt: at, endedAt: '2026-12-16T08:09:00.000Z', versionPoint: 7, reason: '做不了' };
+  assert.deepEqual(normalizeRound(old), { round: 1, base: 3, letters: [{ letter: 'l-a', from: 's1', to: 's2', at }], end: { state: 'failed', at: '2026-12-16T08:09:00.000Z', reason: '做不了', inferred: false } });
+  assert.deepEqual(normalizeRound({ ...old, state: 'delivered' }).end, null);
+  const now = stored(2);
+  assert.deepEqual(normalizeRound(now), now);
 });
 
 test('归属：给完整编号、只给线程编号；编号不存在 not_found；不给时只看交给这个会话、处理中的条目（恰好 1 条推断，2 条以上提醒，0 条什么都不说）', () => {
-  const rounds = { 't-a': [round(1, 'done'), round(2, 'processing')], 't-b': [round(1, 'delivered')], 't-c': [round(1, 'processing', { to: 's2' })] };
+  const rounds = {
+    't-a': [record('t-a', 1, 'done'), record('t-a', 2, 'processing')],
+    't-b': [record('t-b', 1, 'delivered')],
+    't-c': [{ ...record('t-c', 1, 'processing'), letters: [letter(1, 's2')] }],
+  };
   const threadIds = ['t-a', 't-b', 't-c', 't-d'];
   assert.deepEqual(attribute({ rounds, threadIds, item: 't-a#1', session: 's1' }), { id: 't-a#1', inferred: false });
   assert.deepEqual(attribute({ rounds, threadIds, item: 't-a', session: 's1' }), { id: 't-a#2', inferred: false });
-  assert.deepEqual(attribute({ rounds: { 't-a': [round(1, 'done')] }, threadIds, item: 't-a', session: 's1' }), { id: 't-a#1', inferred: false }, '都结束了：最近一轮');
+  assert.deepEqual(attribute({ rounds: { 't-a': [record('t-a', 1, 'done')] }, threadIds, item: 't-a', session: 's1' }), { id: 't-a#1', inferred: false }, '都结束了：最近一轮');
   for (const item of ['t-a#3', 't-a#0', 't-d', 't-d#1', 't-x', 't-x#1']) assert.throws(() => attribute({ rounds, threadIds, item, session: 's1' }), { code: 'not_found' }, item);
   assert.deepEqual(attribute({ rounds, threadIds, session: 's1' }), { id: 't-a#2', inferred: true }, 't-b 只是已交出、t-c 交给了别的会话：都不参与');
   assert.deepEqual(attribute({ rounds, threadIds, session: 's2' }), { id: 't-c#1', inferred: true });
   assert.equal(attribute({ rounds, threadIds, session: 's9' }), null);
-  assert.equal(attribute({ rounds: { 't-b': [round(1, 'delivered')] }, threadIds, session: 's1' }), null, '只有已交出的：不推断');
-  const two = attribute({ rounds: { ...rounds, 't-b': [round(1, 'processing')] }, threadIds, session: 's1' });
+  assert.equal(attribute({ rounds, threadIds, session: 's1', inference: false }), null, '版本记录读不到时不推断');
+  assert.equal(attribute({ rounds: { 't-b': [record('t-b', 1, 'delivered')] }, threadIds, session: 's1' }), null, '只有已交出的：不推断');
+  const two = attribute({ rounds: { ...rounds, 't-b': [record('t-b', 1, 'processing')] }, threadIds, session: 's1' });
   assert.equal(two.id, null);
   assert.match(two.notice, /没带 item.*2 条（t-a#2、t-b#1）.*不会计入按条撤回/);
-  assert.equal(attribute({ rounds: { 't-gone': [round(1, 'processing')] }, threadIds, session: 's1' }), null, '线程已经删了的条目不参与');
+  assert.equal(attribute({ rounds: { 't-gone': [record('t-gone', 1, 'processing')] }, threadIds, session: 's1' }), null, '线程已经删了的条目不参与');
+  assert.deepEqual(listItems({ 't-a': [stored(1)] }, ['t-a', 't-z'], new Map()).map((one) => one.item), ['t-a#1']);
+  assert.equal(recordsOf({}, 't-a', null).length, 0);
 });
 
 test('交出：没有轮次就新开一轮（已交出，记下信编号、交给谁、谁交的、基准版本、交出时间）；条目只经 /items 看得到', async (t) => {
@@ -83,10 +114,11 @@ test('交出：没有轮次就新开一轮（已交出，记下信编号、交�
   assert.equal(body.rev, 2, '交出涨一次 rev，和以前一样');
   assert.equal(body.items.length, 1);
   const [item] = body.items;
-  assert.deepEqual({ ...item, letter: '<信>', sentAt: '<AT>' }, {
-    item: `${thread.id}#1`, thread: thread.id, round: 1, letter: '<信>', from: 's1', to: 's2', base, state: 'delivered', inferred: false,
+  assert.deepEqual({ ...item, letter: '<信>', sentAt: '<AT>', letters: '<信们>' }, {
+    item: `${thread.id}#1`, thread: thread.id, round: 1, letter: '<信>', from: 's1', to: 's2', letters: '<信们>', base, state: 'delivered', inferred: false,
     sentAt: '<AT>', startedAt: null, endedAt: null, versionPoint: null, reason: null,
   });
+  assert.deepEqual(item.letters, [{ letter: item.letter, from: 's1', to: 's2', at: item.sentAt }], '送达的每一封信都记在账上');
   assert.match(item.letter, /^l-[0-9a-f]{12}$/);
   assert.ok(Date.parse(item.sentAt));
   assert.ok(Number.isInteger(base) && base >= 1);
@@ -159,6 +191,7 @@ test('存储：轮次存在 comments.json 的同级键 rounds；没有条目的�
 // ---- 写入归属 ----
 import { readOps } from './support/mock-coda.mjs';
 import { FILE } from './support/env.mjs';
+import { versionsOf } from './support/items.mjs';
 
 const note = (id, text = id) => ({ op: 'set', path: `elements/${id}`, data: { type: 'note', x: 900, y: 0, w: 100, h: 100, text }, ifMatch: null });
 const BARE_RESULT = ['written', 'seq', 'hashes'];
@@ -180,11 +213,11 @@ test('写入带完整编号：归到这一条，已交出 → 处理中（记下
   const first = await env.call('write', { file: FILE, item, writes: [note('x1')] });
   assert.deepEqual([first.written, first.item, 'inferred' in first, 'notice' in first], [true, item, false, false]);
   const after = await stateOf(env, item);
-  assert.deepEqual([after.state, after.inferred, after.versionPoint, after.endedAt], ['processing', false, null, null]);
+  assert.deepEqual([after.state, after.inferred, after.versionPoint, after.endedAt], ['processing', false, 2, null], '版本点：最后一笔归属到它的写入落成的版本');
   assert.ok(Date.parse(after.startedAt));
   const second = await env.call('write', { file: FILE, item, writes: [note('x2')] });
   assert.equal(second.item, item);
-  assert.deepEqual(await stateOf(env, item), after, '处理中再写：状态、开始时间都不变');
+  assert.deepEqual(await stateOf(env, item), { ...after, versionPoint: 3 }, '处理中再写：状态、开始时间不变，版本点跟着最后一笔归属的版本');
 });
 
 test('写入归属记进操作记录（这一批的每一行带 item）和版本记录；版本列表里有归属的带条目编号，没有归属的输出和以前逐字相同', async (t) => {
@@ -329,9 +362,9 @@ test('处理中又交出一次：新一轮已交出，上一轮被结束（已�
   const { items } = await env.comments.items(env.id);
   assert.deepEqual(items.map((one) => [one.item, one.state, one.inferred]), [[item, 'done', true], [`${thread.id}#2`, 'delivered', false]]);
   const [first, second] = items;
-  assert.equal(first.versionPoint, second.base, '版本点 = 新一轮交出那一刻文件的版本号');
-  assert.equal(first.versionPoint, await version(env));
-  assert.equal(first.endedAt, second.sentAt);
+  assert.equal(first.versionPoint, 2, '版本点是上一轮最后一笔归属写入的版本，不是交出那一刻的版本（那是人写的）');
+  assert.equal(second.base, await version(env), '新一轮的基准版本是落账那一刻文件的版本');
+  assert.equal(first.endedAt, second.sentAt, '结束上一轮和新开一轮在同一步里');
   assert.deepEqual([first.startedAt, first.reason, first.base], [before.startedAt, null, before.base]);
   assert.ok(second.base > before.base, '新一轮有自己的基准版本');
   await openRounds(env);
@@ -382,20 +415,33 @@ test('不变量：无论怎么交出、写入、报结果、关闭，每个线�
   assert.deepEqual(states[b.id], ['done', 'done']);
 });
 
-test('写入归属失败时写入不丢：条目状态存不下来只在结果里提醒', async (t) => {
+test('写入和删线程同时发生：删除排在写入之后（同一个队列），写入照常归属，没有「条目不在了」的提醒', async (t) => {
   const env = await baselineEnv(t);
   const { thread, item } = await handed(env);
-  const original = env.comments.items;
-  // 写入落地前线程被人删了（归属已经判定）：写入照常成功，提醒条目已经不在。
-  const racing = env.buffer.write.bind(env.buffer);
+  const real = env.buffer.write.bind(env.buffer);
+  let inside;
+  const entered = new Promise((resolve) => {
+    inside = resolve;
+  });
+  let release;
+  const hold = new Promise((resolve) => {
+    release = resolve;
+  });
   env.buffer.write = async (...args) => {
-    await env.comments.remove(env.id, thread.id);
-    return racing(...args);
+    inside();
+    await hold;
+    return real(...args);
   };
-  const result = await env.call('write', { file: FILE, item, writes: [note('x1')] });
-  assert.equal(result.written, true);
-  assert.match(result.notice, /写入已经成功，但条目 .* 的状态没能保存/);
-  assert.equal(original, env.comments.items);
+  const writing = env.call('write', { file: FILE, item, writes: [note('x1')] });
+  await entered;
+  const removing = env.comments.remove(env.id, thread.id);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal((await env.comments.list(env.id)).threads.length, 1, '删除还在排队');
+  release();
+  const [result] = await Promise.all([writing, removing]);
+  assert.deepEqual([result.written, result.item, 'notice' in result], [true, item, false]);
+  assert.equal((await env.comments.list(env.id)).threads.length, 0);
+  assert.equal((await versionsOf(env))[0].item, item);
 });
 
 // ---- 回报结果、关闭的兜底、结束之后 ----
@@ -439,12 +485,12 @@ test('reply 带 failed：当前的一轮变成没做成，回复的文字就是�
   assert.deepEqual([none.state, none.reason, none.startedAt, none.versionPoint], ['failed', '没看懂要改什么', null, null]);
 });
 
-test('reply 带 done 但 agent 没写过文件：已交出直接变成已处理（没有开始时间），版本点是现在的版本', async (t) => {
+test('reply 带 done 但 agent 没写过文件：已交出直接变成已处理（没有开始时间、没有版本点）', async (t) => {
   const env = await baselineEnv(t);
   const { item, thread } = await handed(env);
   await env.call('reply', { file: FILE, thread: thread.id, text: '看了，不用改', result: 'done' });
   const one = await stateOf(env, item);
-  assert.deepEqual([one.state, one.startedAt, one.versionPoint], ['done', null, await version(env)]);
+  assert.deepEqual([one.state, one.startedAt, one.versionPoint], ['done', null, null], '一笔归属的写入都没有：没有版本点');
 });
 
 test('reply 带结果但线程没有条目（没交出过）：回复照记，结果里的 notice 说明结果没记；result 不是 done、failed 报 invalid，什么都不记', async (t) => {

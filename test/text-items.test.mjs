@@ -44,10 +44,10 @@ test('文本：交出开一轮（基准版本是文本当时的版本）；带�
   const opened = await itemOf(env, item);
   assert.deepEqual([opened.state, opened.base, opened.to], ['delivered', 1, 's1']);
   const { receipt, item: attributed, inferred, notice } = await env.comments.agentWrite(env.id, set('改了第二行'), { session: 's1', item });
-  assert.deepEqual([attributed, inferred, notice, receipt.version], [item, false, null, 2]);
+  assert.deepEqual([attributed, inferred, notice, Object.hasOwn(receipt, 'version')], [item, false, null, false], '回执不变：条目的版本从版本记录里读');
   assert.equal(await body(env), '改了第二行');
   const started = await itemOf(env, item);
-  assert.deepEqual([started.state, started.versionPoint], ['processing', null]);
+  assert.deepEqual([started.state, started.versionPoint], ['processing', 2]);
   assert.ok(Date.parse(started.startedAt));
   const ops = await readOps(env.state, env.id);
   assert.deepEqual(ops.filter((line) => line.actor === 'agent').map((line) => [line.path, line.item, line.v]), [[TEXT_PATH, item, 2]]);
