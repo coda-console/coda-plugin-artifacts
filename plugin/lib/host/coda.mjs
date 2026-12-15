@@ -37,7 +37,7 @@ export function createCodaHost(coda) {
     toolError: (code, message) => coda.error(code, message, { effects: 'none' }),
     tools: {
       handle: (protocol, operation, handler) => coda.handle(protocol, operation, (input, ctx) => handler(input, { session: callerSession(ctx) })),
-      stream: (protocol, name, handler) => coda.stream(protocol, name, (request, ctx) => handler(request, { session: callerSession(ctx), input: ctx.input })),
+      stream: (protocol, name, handler) => coda.stream(protocol, name, (request, ctx) => handler(request, { session: callerSession(ctx), input: ctx?.input })),
       records: (protocol, entries) => coda.replace(protocol, entries),
     },
     views: { register: (id, provider) => coda.views.register(id, provider) },

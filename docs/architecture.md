@@ -90,7 +90,7 @@ flowchart TB
 | `versionForAgent(documents, { full })` | `artifact@1` 的 `version` 给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
 | `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
-| `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件 |
+| `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
 `labels.file` 还用在知会（「有人在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
 

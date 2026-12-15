@@ -12,7 +12,7 @@
 //   现在内核不据此分支（现宿主全有），新增依赖某个能力的代码时先在这里登记，再按 can 决定怎么用。
 //
 // host.workspace(session: string): Promise<{ path: string, project: any } | null>
-//   能力 workspace。会话的工作目录：path 是绝对路径（还没做 realpath），project 是会话所在项目的描述（对象，没有为 null，内核只透传，不读里面的字段）。
+//   能力 workspace。会话的工作目录：path 是绝对路径（还没做 realpath），project 是会话所在项目的描述（对象 { id, … }，没有为 null；内核读 id，和 sessions() 里的 project 比，其余字段只透传）。
 //   会话没有可用的工作目录（还没准备好、没有路径）回答 null；查询本身失败（没有这个会话、权限、平台不支持）抛错，由调用方按 unavailable 处理。
 //
 // host.sessions(): Promise<Array<{ id: string, title: string | undefined, project: any, archived: boolean }>>
