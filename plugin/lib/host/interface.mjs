@@ -21,7 +21,8 @@
 //   能力 sessions。本机的会话记录：id 会话编号；title 会话标题（可能没有）；project 会话所属项目（至少有 id，和 workspace 回答里的 project.id 是同一个编号，内核用它比）；
 //   archived 会话（或它所在的一族）是否已归档。只要本机的。
 //   两步：sessions() 取记录，列不出（权限、平台不支持）在这里抛错，调用方当作「列不出」处理；read() 把取到的回答整理成数组，
-//   回答的形状不对（不是对象数组）时 read() 抛错，这是内部错误，调用方不当作「列不出」。
+//   回答不是数组（{}、null 等没有 map 的值），或数组里有 null、undefined 这样读不了字段的元素时，read() 抛错，这是内部错误，调用方不当作「列不出」；
+//   别的元素（对象、数字等读得了字段的值）不抛，缺的字段按没有处理（例如 [0] 得到一条 id 为 undefined 的记录），不另作校验。
 //
 // host.tell(session: string, text: string): Promise<{ told: boolean }>
 //   能力 tell。把一段纯文本投递给会话（对话里出现，agent 据此行动）。told 为 false 表示没送到（会话已归档）；出错抛错。

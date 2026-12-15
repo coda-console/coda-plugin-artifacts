@@ -229,6 +229,7 @@ test('能发批注的会话：只列检出目录和文件一样的（同项目�
   assert.equal((await post(handler, '/sessions', { session: 's1', id: '0'.repeat(24) })).body.error.code, 'not_found');
 });
 
+// 畸形值只钉状态码和错误码，不钉回答里的错误文字：文字是运行时对 TypeError 生成的（find、map 因实现而异），不是约定。
 test('会话列举：只有列举本身抛错才算列不出（200、listed 为 false）；成功返回但形状不对（{}、null、[null]）是内部错误（500）', async (t) => {
   const { workspace, state, mock } = await start();
   const buffer = createBuffer({ host: mock.host, state });

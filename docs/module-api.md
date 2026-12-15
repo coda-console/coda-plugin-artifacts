@@ -352,7 +352,7 @@ await buffer.close();                                  // 见下
 - **`/sessions`**：只列检出目录和文件 `id` 登记时的检出目录（realpath）相同的会话。文件身份是「检出目录 + 路径」，别的工作树里的会话按自己的目录找文件，读不到这条批注。
   - 内核经适配对象的 `sessions()` 取本机的会话记录（`lib/host/interface.mjs`）；现宿主（Coda）的实现里它是 `coda.list('coda/thread@1', { scope: 'local' })`（权限组 `read`）。宿主的记录是 `{ id, spec: { project, parent }, status: { title, archived, … } }`，不带路径，所以逐个查 `workspace`，把路径的 realpath 和检出目录比较。
   - 文件登记时有项目的，只查同项目的会话（记录的 `spec.project` 和 `workspace` 回答的 `project.id` 在运行时里取自同一个项目编号）；跳过已归档的（`archived`、`familyArchived`）；工作目录没就绪、查不到的不列。最多列 50 个。
-  - 视图所在的会话 `session` 总在第一个（`current: true`）。列举抛错（没有 `read` 权限、平台不支持）时只给它，`listed` 为 false，`reason` 写原因；列举成功但回答的形状不对（不是记录数组）不算列不出，是内部错误（500）。
+  - 视图所在的会话 `session` 总在第一个（`current: true`）。列举抛错（没有 `read` 权限、平台不支持）时只给它，`listed` 为 false，`reason` 写原因；列举成功但回答不是数组、或数组里有 `null` 元素，不算列不出，是内部错误（500）；错误文字是运行时给的，不作约定。别的元素不校验（例如 `[0]` 照常回 200）。
   - 依据：运行时的打包代码里 `coda/thread@1` 的记录形状，和已装的 `space-butler` 插件的同样用法。还没有在真机的 Coda 上实测。
 
 ### 入口和外壳

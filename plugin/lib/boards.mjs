@@ -63,7 +63,7 @@ export async function sessionsOf(host, { session, meta }) {
   } catch (error) {
     return { sessions: [current], listed: false, reason: `列不出会话：${error?.message ?? error}` };
   }
-  // 只有列举本身抛错才算列不出；回答的形状不对（read 抛错）是内部错误，照常往外抛。
+  // 只有列举本身抛错才算列不出；回答不是数组或有 null 元素（read 抛错）是内部错误，照常往外抛。
   const entries = listing.read();
   const titleOf = (entry) => entry?.title || '未命名会话';
   const own = entries.find((entry) => entry.id === session);
