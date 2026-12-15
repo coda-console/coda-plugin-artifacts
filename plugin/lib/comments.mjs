@@ -14,7 +14,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, attribute, currentRound, isEnded, listItems, markEnded, markWritten, newRound, parseItem, planRound } from './items.mjs';
+import { RESULTS, attribute, currentRound, isEnded, itemId, listItems, markEnded, markWritten, newRound, parseItem, planRound } from './items.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -98,29 +98,47 @@ function openRound(rounds, threadId, planned, { letter, from, to, base, at }) {
 const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
 
 /**
- * 把线程发给 agent 的纯文字，不超过 TELL_LIMIT 字。依次是：标记行、文件路径、锚点（位置描述由格式的适配器给）、线程编号、批注原文、回复用哪个工具、怎么改文件（适配器的 editHint）。
- * 批注原文太长时截断，并写明用哪个工具读全文。`path`：相对会话工作目录的路径；`documents`：现在的全部文档（路径 → 文档，来自缓冲层）；`format`：文件的格式适配器；`toolName`：适配层的 host.toolName。
+ * 一封信（一次交出的若干条目）发给 agent 的纯文字，不超过 TELL_LIMIT 字。依次是：标记行、信的编号和条数、约定、怎么改文件（适配器的 editHint）、
+ * 然后每条一段：条目编号、文件路径、锚点（位置描述由格式的适配器给）、批注原文。现在一封信只有一条，拼装按 N 条写。
+ * 批注原文太长时截断（几条平分剩下的字数），并写明用哪个工具读全文。
+ * `letter`：信的编号；`items`：[{ item（条目编号）, path（相对会话工作目录的路径）, thread, documents（现在的全部文档，路径 → 文档，来自缓冲层；不知道为 null）, format（文件的格式适配器） }]；
+ * `toolName`：适配层的 host.toolName。
  */
-export function deliveryText({ path, thread, documents, format, toolName }) {
-  // 区域的标签、详情也含创建时的元素摘要。有快照就只用重新算出的描述。
-  const where = documents ? format.describeAnchor(thread, documents) : `上次记录的位置（${oneLine(JSON.stringify(thread.location), 400)}）`;
-  const detail = thread.detail ? `；${oneLine(thread.detail, 300)}` : '';
+export function deliveryText({ letter, items, toolName }) {
+  const reply = toolName(ARTIFACT_KIND, 'reply');
+  const files = [...new Set(items.map(({ format }) => format.labels.file))];
   const head = [
-    `[Coda Artifacts 批注] 有人在${format.labels.file}上给你留了批注，请处理后用插件工具回复。`,
-    `文件：${path}`,
-    documents && isArea(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
-    `线程：${thread.id}`,
-    '批注原文：',
+    `[Coda Artifacts 批注] 有人${files.length === 1 ? `在${files[0]}上` : ''}给你留了批注，请处理后用插件工具回复。`,
+    `信：${letter}，共 ${items.length} 条。`,
+    '约定：',
+    '1. 先把整封信看完再动手。',
+    '2. 按条处理：改文件时，写入工具要带上这条的条目编号（item）。',
+    `3. 每条做完，用 ${reply} 回报：file 填这条的文件，thread 填条目编号 # 前面的线程编号，result 填 done；做不成填 failed，text 写明原因。`,
+    `4. 只有人明确要求关闭线程时，才用 ${toolName(ARTIFACT_KIND, 'resolve')}。`,
+    ...new Set(items.map(({ format }) => editHintOf(format, toolName))),
   ].join('\n');
-  const tail = [
-    `回复用 ${toolName(ARTIFACT_KIND, 'reply')}（file 填上面的文件，thread 填线程编号），处理完用 ${toolName(ARTIFACT_KIND, 'resolve')} 标记已处理。`,
-    editHintOf(format, toolName),
-  ].join('\n');
-  const body = thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n');
-  const full = `${head}\n${body}\n${tail}`;
+  const parts = items.map(({ item, path, thread, documents, format }, n) => {
+    // 区域的标签、详情也含创建时的元素摘要。有快照就只用重新算出的描述。
+    const where = documents ? format.describeAnchor(thread, documents) : `上次记录的位置（${oneLine(JSON.stringify(thread.location), 400)}）`;
+    const detail = thread.detail ? `；${oneLine(thread.detail, 300)}` : '';
+    return {
+      head: [
+        `第 ${n + 1} 条`,
+        `条目：${item}`,
+        `文件：${path}`,
+        documents && isArea(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
+        '批注原文：',
+      ].join('\n'),
+      body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
+    };
+  });
+  const render = (bodies) => `${head}\n${parts.map((part, n) => `${part.head}\n${bodies[n]}`).join('\n\n')}`;
+  const full = render(parts.map((part) => part.body));
   if (full.length <= TELL_LIMIT) return full;
   const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'thread')} 读）`;
-  return `${head}\n${cut(body, TELL_LIMIT - head.length - note.length - tail.length - 3)}${note}\n${tail}`;
+  // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。
+  const room = Math.max(0, Math.floor((TELL_LIMIT - render(parts.map(() => '')).length - parts.length * note.length - 3) / parts.length));
+  return render(parts.map((part) => (part.body.length > room ? `${cut(part.body, room)}${note}` : part.body)));
 }
 
 // 按序列化后的实际长度分配附件正文，保留文件名和视图上下文，不切 JSON 或代理对。
@@ -389,13 +407,13 @@ export function createComments({ host, state, buffer }) {
       // 这次交出的是线程的哪一轮：没有轮次或上一轮已结束开新的一轮，上一轮还是「已交出」就重发这一轮，上一轮「处理中」开新的一轮（items.mjs 的 planRound）。
       const planned = planRound((await load(id)).rounds?.[threadId]);
       const snapshot = await (isArea(before.location) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
-      const words = deliveryText({ path: meta.path, thread: before, documents: snapshot?.documents ?? null, format: formatOf(meta.path), toolName });
-      // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号。
-      const key = sha256(JSON.stringify([id, threadId, session, to, planned.round, words]));
+      const render = (letter) => deliveryText({ letter, items: [{ item: itemId(threadId, planned.round), path: meta.path, thread: before, documents: snapshot?.documents ?? null, format: formatOf(meta.path) }], toolName });
+      // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号。
+      const key = sha256(JSON.stringify([id, threadId, session, to, planned.round, render('')]));
       const first = !sending.has(key);
       if (first) {
         const letter = newId('l');
-        const sent = tell(id, meta, { session, to, kind: 'comment', thread: threadId, text: words });
+        const sent = tell(id, meta, { session, to, kind: 'comment', thread: threadId, text: render(letter) });
         sending.set(key, { letter, sent });
         sent.catch(() => sending.delete(key));
       }

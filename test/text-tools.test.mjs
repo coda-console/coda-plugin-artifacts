@@ -131,16 +131,25 @@ test('发给会话的批注知会：全文来自文本的适配器（文本、�
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const [{ session, text }] = env.mock.told;
   assert.equal(session, 's1');
+  const letter = /^信：(l-[0-9a-f]{12})，共 1 条。$/.exec(text.split('\n')[1])?.[1];
+  assert.ok(letter, '信的编号');
   assert.equal(text, [
     '[Coda Artifacts 批注] 有人在文本上给你留了批注，请处理后用插件工具回复。',
+    `信：${letter}，共 1 条。`,
+    '约定：',
+    '1. 先把整封信看完再动手。',
+    '2. 按条处理：改文件时，写入工具要带上这条的条目编号（item）。',
+    '3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填条目编号 # 前面的线程编号，result 填 done；做不成填 failed，text 写明原因。',
+    '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
+    textFormat.editHint,
+    '第 1 条',
+    `条目：${thread.id}#1`,
     `文件：${NAME}`,
     `锚点：整份文本（共 ${ORIGINAL.length} 字）；标签 第二行；语气太硬`,
-    `线程：${thread.id}`,
     '批注原文：',
     '人：这行改一下',
-    '回复用 coda-artifacts_artifact_reply（file 填上面的文件，thread 填线程编号），处理完用 coda-artifacts_artifact_resolve 标记已处理。',
-    textFormat.editHint,
   ].join('\n'));
+  assert.equal((await env.comments.items(env.id)).items[0].letter, letter, '信里的编号就是条目上记的');
   assert.doesNotMatch(text, /白板|coda-artifacts_board/);
 });
 

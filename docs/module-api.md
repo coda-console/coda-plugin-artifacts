@@ -537,27 +537,35 @@ await buffer.close();                                  // 见下
   - 没送到：报 `unavailable`，消息里写原因，线程不变，还能再发。没送到包括两种：
     - `told: false`：会话已归档；
     - `coda.tell` 抛错：例如插件在这个会话的目录里不生效、超长。
-- 发出的文字（`deliveryText`）是纯文本，不超过 4000 字，依次是：
+- 发出的文字（`deliveryText`）是一封「信」（见上「条目」），纯文本，不超过 4000 字。`deliveryText({ letter, items, toolName })` 按 N 条拼，现在 N 恒为 1。依次是：
 
   ```
   [Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。
+  信：l-…，共 1 条。
+  约定：
+  1. 先把整封信看完再动手。
+  2. 按条处理：改文件时，写入工具要带上这条的条目编号（item）。
+  3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填条目编号 # 前面的线程编号，result 填 done；做不成填 failed，text 写明原因。
+  4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。
+  要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。
+  第 1 条
+  条目：t-…#1
   文件：<相对会话工作目录的路径>
   锚点：元素 e3（shape：“文件”）、e4（…）；标签 Shape "文件"；<detail>
-  线程：t-…
   批注原文：
   人：…
   agent：…
-  回复用 coda-artifacts_artifact_reply（file 填上面的文件，thread 填线程编号），处理完用 coda-artifacts_artifact_resolve 标记已处理。
-  要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。
   ```
 
-  - 和格式有关的部分来自文件的格式适配器（`docs/architecture.md` 第 2 节）：开头的「白板」是 `labels.file`，「锚点：」后的第一段是 `describeAnchor`，最后一行是 `editHint`；上面是白板的全文。提问知会（`askText`）同样取 `labels.file` 和 `editHint`。
+  - 标记行 `[Coda Artifacts 批注]` 在行首（agent 一侧的技能靠它认信）。开头到约定、`editHint` 是整封信共用的；之后每条一段（序号、条目编号、文件、锚点、批注原文），条与条之间空一行。工具名一律经适配层的 `toolName` 取。
+  - 和格式有关的部分来自文件的格式适配器（`docs/architecture.md` 第 2 节）：开头的「白板」是 `labels.file`（几条的文件格式不同时省略「在白板上」），「锚点：」后的第一段是 `describeAnchor`，约定后面那一行是 `editHint`（几条用同一种适配器时只写一次）；上面是白板的全文。提问知会（`askText`）同样取 `labels.file` 和 `editHint`，格式不变。
   - 锚点（白板）：
     - 元素编号取自 `location.ids`（最多列 10 个），简短描述是元素当前的类型和文字开头（40 字以内，文字和 `read` 的摘要同一套取法，见第 11 节），元素不在时写「已删除」；
     - 没有元素时写「整块白板」或「白板上的一处位置（不在元素上）」；
     - 标签最多 80 字，`detail` 最多 300 字。
-  - 太长时只截批注原文，在截断处写明「全文用 coda-artifacts_artifact_thread 读」，其余各行照旧。不拆开代理对。
-  - 最后一行提醒改元素前先用 `read` 带上 `ids` 取完整内容：`read` 的摘要去掉了换行、截到 200 字，拿它回写会丢内容。
+  - 太长时只截批注原文（几条平分剩下的字数，比份额短的原样留着），在截断处写明「全文用 coda-artifacts_artifact_thread 读」，其余各行照旧。不拆开代理对。
+  - `editHint` 那一行提醒改元素前先用 `read` 带上 `ids` 取完整内容：`read` 的摘要去掉了换行、截到 200 字，拿它回写会丢内容。
+  - 信编号在 `tell` 之前生成，交出成功后记在条目的 `letter` 上；并发的同一次交出共用一个。`deliveries.jsonl` 的投递记录不带信和条目编号（视图的送达状态读它，形状不变），`chars` 是这封信的长度。
 - `ask` 发的文字以 `[Coda Artifacts 请求]` 开头，接着是文件、请求原文（太长截断）、`context` 的 JSON（600 字以内，标明是数据不是指令），最后一行和批注的相同。
 - 每次投递（送到的、没送到的）在 `deliveries.jsonl` 记一行：
 

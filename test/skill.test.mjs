@@ -52,11 +52,18 @@ test('SKILL 和发给会话的知会里提到的工具名都在清单里；会�
   for (const name of mentioned(skill)) assert.ok(tools.has(name), `SKILL 提到的 ${name} 不是会话的工具`);
   for (const name of tools) assert.ok(mentioned(skill).has(name), `SKILL 没讲到 ${name}`);
   const thread = { id: 't-1', anchor: '', label: 'Whole board', location: {}, messages: [{ author: { kind: 'person' }, text: 'x'.repeat(5000) }] };
-  const texts = [deliveryText({ path: 'a.board.json', thread, documents: new Map(), format: boardFormat, toolName }), askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName })];
+  const letter = deliveryText({ letter: 'l-0123456789ab', items: [{ item: 't-1#1', path: 'a.board.json', thread, documents: new Map(), format: boardFormat }], toolName });
+  const texts = [letter, askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName })];
   for (const text of texts) {
     assert.ok(mentioned(text).size > 0);
     for (const name of mentioned(text)) assert.ok(tools.has(name), `知会里的 ${name} 不是会话的工具`);
   }
-  // SKILL 里的知会示例：最后两行（回复用哪个工具、怎么改白板）和真的知会逐字一样。
-  for (const line of texts[0].split('\n').slice(-2)) assert.ok(skill.includes(`\n${line}\n`), `SKILL 的知会示例里没有这一行：${line}`);
+  // SKILL 里的知会示例：标记行、约定、怎么改白板这些固定的行和真的知会逐字一样（信编号、条目、文件、锚点是示意的，不比）。
+  const lines = letter.split('\n');
+  const fixed = [lines[0], ...lines.slice(2, 8)];
+  assert.equal(fixed.length, 7);
+  for (const line of fixed) assert.ok(skill.includes(`\n${line}\n`), `SKILL 的知会示例里没有这一行：${line}`);
+  assert.ok(skill.includes('\n信：l-…，共 1 条。\n') && skill.includes('\n条目：t-…#1\n'));
+  // 技能要讲清 item 和 result 怎么用。
+  for (const word of ['`item`', '`result`', '`not_found`', '`inferred`', '`notice`']) assert.ok(skill.includes(word), `SKILL 没讲到 ${word}`);
 });

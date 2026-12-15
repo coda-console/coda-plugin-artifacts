@@ -92,7 +92,8 @@ test('批注投递：经适配对象的 tell 送到会话，文字里的工具�
   assert.equal(told.length, 1);
   assert.equal(told[0].session, 's1');
   assert.ok(told[0].text.includes(thread.id));
-  assert.ok(told[0].text.includes(`回复用 fake:${ARTIFACT_KIND}:reply（`), '回复用哪个工具：来自适配对象');
-  assert.ok(told[0].text.includes(`fake:${ARTIFACT_KIND}:resolve`));
+  assert.ok(told[0].text.includes(`用 fake:${ARTIFACT_KIND}:reply 回报`), '回复用哪个工具：来自适配对象');
+  assert.ok(told[0].text.includes(`才用 fake:${ARTIFACT_KIND}:resolve`));
+  assert.ok(told[0].text.includes(`${thread.id}#1`), '条目编号');
   assert.doesNotMatch(told[0].text, /coda-artifacts_/, '内核不自己拼工具名');
 });
