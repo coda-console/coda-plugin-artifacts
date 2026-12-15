@@ -57,18 +57,20 @@ export async function listBoards(checkout) {
  */
 export async function sessionsOf(host, { session, meta }) {
   const current = { id: session, title: '当前会话', current: true };
-  let entries;
+  let listing;
   try {
-    entries = await host.sessions();
+    listing = await host.sessions();
   } catch (error) {
     return { sessions: [current], listed: false, reason: `列不出会话：${error?.message ?? error}` };
   }
+  // 只有列举本身抛错才算列不出；回答的形状不对（read 抛错）是内部错误，照常往外抛。
+  const entries = listing.read();
   const titleOf = (entry) => entry?.title || '未命名会话';
   const own = entries.find((entry) => entry.id === session);
   if (own) current.title = titleOf(own);
-  // 会话记录的 project 和 workspace 回答里的 project.id 是同一个项目编号（运行时里都取自会话的 projectId）。
+  // 会话记录的 project.id 和 workspace 回答里的 project.id 是同一个项目编号（运行时里都取自会话的 projectId）。
   const candidates = entries.filter((entry) => entry.id !== session && !entry.archived
-    && (!meta.project || entry.project === meta.project.id));
+    && (!meta.project || entry.project.id === meta.project.id));
   const same = await Promise.all(candidates.map(async (entry) => {
     try {
       const detail = await host.workspace(entry.id);

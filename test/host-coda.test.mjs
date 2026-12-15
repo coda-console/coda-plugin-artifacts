@@ -33,15 +33,22 @@ test('workspace：就绪的给 { path, project }，没准备好或没有路径�
   await assert.rejects(host.workspace('unknown'), { code: 'not_found' });
 });
 
-test('sessions：会话记录翻成 { id, title, project, archived }，会话自己或所在一族归档都算归档；列不出照抛', async () => {
+test('sessions：会话记录翻成 { id, title, project: { id }, archived }，会话自己或所在一族归档都算归档；列不出在取记录时抛，形状不对在 read() 时抛', async () => {
   const entry = (id, status, project = 'project-1') => ({ id, spec: { project, parent: null }, status });
   const { host } = mockCoda({ state: STATE, sessions: [entry('a', { title: '甲' }), entry('b', { title: '乙', archived: true }), entry('c', { familyArchived: true }, 'p2')] });
-  assert.deepEqual(await host.sessions(), [
-    { id: 'a', title: '甲', project: 'project-1', archived: false },
-    { id: 'b', title: '乙', project: 'project-1', archived: true },
-    { id: 'c', title: undefined, project: 'p2', archived: true },
+  assert.deepEqual((await host.sessions()).read(), [
+    { id: 'a', title: '甲', project: { id: 'project-1' }, archived: false },
+    { id: 'b', title: '乙', project: { id: 'project-1' }, archived: true },
+    { id: 'c', title: undefined, project: { id: 'p2' }, archived: true },
   ]);
   await assert.rejects(mockCoda({ state: STATE, sessions: new Error('平台不支持') }).host.sessions(), { message: '平台不支持' });
+  // 取记录成功、形状不对：取记录这一步不抛，read() 才抛（内核据此区分「列不出」和内部错误）。
+  for (const answer of [{}, null, [null]]) {
+    const one = mockCoda({ state: STATE });
+    one.coda.list = async () => answer;
+    const listing = await one.host.sessions();
+    assert.throws(() => listing.read(), TypeError, JSON.stringify(answer));
+  }
 });
 
 test('tell 原样交给宿主；toolError 带 effects: none', async () => {
@@ -68,4 +75,22 @@ test('登记工具：处理函数拿到调用者的会话（没有会话身份�
     { call: { session: 's1', input: { file: 'x', id: 'e1' } } },
   ]);
   assert.deepEqual(mock.records.get(BOARD_KIND), [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+});
+
+test('views.register、serve：处理函数原样交给宿主，服务上下文里的 signal 到得了处理函数', async () => {
+  const mock = mockCoda({ state: STATE });
+  const provider = { open() {} };
+  mock.host.views.register('board', provider);
+  assert.equal(mock.views.get('board'), provider);
+  const seen = [];
+  const handler = (request, ctx) => { seen.push({ url: request.url, signal: ctx.signal }); return new Response('ok'); };
+  await mock.host.serve('files', handler);
+  assert.equal(mock.services.get('files'), handler);
+  const controller = new AbortController();
+  const answer = await mock.services.get('files')(new Request('http://service/open'), { signal: controller.signal });
+  assert.equal(await answer.text(), 'ok');
+  assert.deepEqual(seen.map(({ url }) => url), ['http://service/open']);
+  assert.equal(seen[0].signal, controller.signal);
+  controller.abort();
+  assert.equal(seen[0].signal.aborted, true);
 });

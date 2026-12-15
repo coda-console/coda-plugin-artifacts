@@ -229,6 +229,27 @@ test('能发批注的会话：只列检出目录和文件一样的（同项目�
   assert.equal((await post(handler, '/sessions', { session: 's1', id: '0'.repeat(24) })).body.error.code, 'not_found');
 });
 
+test('会话列举：只有列举本身抛错才算列不出（200、listed 为 false）；成功返回但形状不对（{}、null、[null]）是内部错误（500）', async (t) => {
+  const { workspace, state, mock } = await start();
+  const buffer = createBuffer({ host: mock.host, state });
+  t.after(() => buffer.close());
+  await copyFile(SAMPLE, join(workspace, 'board.board.json'));
+  const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
+  const listing = (answer) => {
+    const one = mockCoda({ state, threads: mock.threads });
+    one.coda.list = async () => (answer instanceof Error ? Promise.reject(answer) : answer);
+    return boardsHandler(one.host, SAMPLE, state);
+  };
+  const thrown = await post(listing(new Error('没有权限')), '/sessions', { session: 's1', id });
+  assert.equal(thrown.status, 200);
+  assert.deepEqual(thrown.body, { listed: false, reason: '列不出会话：没有权限', sessions: [{ id: 's1', title: '当前会话', current: true }] });
+  for (const answer of [{}, null, [null]]) {
+    const { status, body } = await post(listing(answer), '/sessions', { session: 's1', id });
+    assert.equal(status, 500, JSON.stringify(answer));
+    assert.equal(body.error.code, 'internal', JSON.stringify(answer));
+  }
+});
+
 test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .board.json 的先挡下；其余交给 /open 核对（相对、绝对、出了工作目录、解开链接后不是白板）', async (t) => {
   assert.equal(pathOfInput('  docs/a.board.json \n'), 'docs/a.board.json');
   assert.equal(pathOfInput('"/home/me/My Board.board.json"'), '/home/me/My Board.board.json');

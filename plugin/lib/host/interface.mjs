@@ -9,15 +9,19 @@
 //
 // host.can(name: string): boolean
 //   能力查询。只登记现宿主现在真有、代码已经在用的能力（CAPABILITIES）；不认识的名字回答 false。
+//   true 只表示这个宿主实现支持该能力，不代表此刻一定调得通（比如列会话可能因权限失败，调用时照样抛错，调用方要处理）。
 //   现在内核不据此分支（现宿主全有），新增依赖某个能力的代码时先在这里登记，再按 can 决定怎么用。
 //
 // host.workspace(session: string): Promise<{ path: string, project: any } | null>
-//   能力 workspace。会话的工作目录：path 是绝对路径（还没做 realpath），project 是会话所在项目的描述（对象 { id, … }，没有为 null；内核读 id，和 sessions() 里的 project 比，其余字段只透传）。
+//   能力 workspace。会话的工作目录：path 是绝对路径（还没做 realpath），project 是会话所在项目的描述（对象 { id, … }，没有为 null）：内核读 id，其余字段原样记进文件登记信息（meta.json 和 /open 的回答都带整个对象）。
+//   项目身份在适配层里只有这一种形状：带 id 的对象；sessions() 里的 project 也是这个形状（至少有 id）。
 //   会话没有可用的工作目录（还没准备好、没有路径）回答 null；查询本身失败（没有这个会话、权限、平台不支持）抛错，由调用方按 unavailable 处理。
 //
-// host.sessions(): Promise<Array<{ id: string, title: string | undefined, project: any, archived: boolean }>>
-//   能力 sessions。本机的会话记录：id 会话编号；title 会话标题（可能没有）；project 会话所属项目的编号（用来和 workspace 回答里的 project.id 比，同一个编号）；
-//   archived 会话（或它所在的一族）是否已归档。只要本机的。列不出（权限、平台不支持）抛错。
+// host.sessions(): Promise<{ read(): Array<{ id: string, title: string | undefined, project: { id: any }, archived: boolean }> }>
+//   能力 sessions。本机的会话记录：id 会话编号；title 会话标题（可能没有）；project 会话所属项目（至少有 id，和 workspace 回答里的 project.id 是同一个编号，内核用它比）；
+//   archived 会话（或它所在的一族）是否已归档。只要本机的。
+//   两步：sessions() 取记录，列不出（权限、平台不支持）在这里抛错，调用方当作「列不出」处理；read() 把取到的回答整理成数组，
+//   回答的形状不对（不是对象数组）时 read() 抛错，这是内部错误，调用方不当作「列不出」。
 //
 // host.tell(session: string, text: string): Promise<{ told: boolean }>
 //   能力 tell。把一段纯文本投递给会话（对话里出现，agent 据此行动）。told 为 false 表示没送到（会话已归档）；出错抛错。

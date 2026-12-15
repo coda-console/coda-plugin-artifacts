@@ -24,13 +24,16 @@ export function createCodaHost(coda) {
     },
     async sessions() {
       // 本机的会话记录（权限组 read）：spec.project 是项目编号，status.archived、status.familyArchived 是会话自己、它所在一族是否归档。
+      // 列举本身失败在这里抛；回答的形状不对（不是对象数组）要到 read() 才暴露，是内部错误，不当作列不出。
       const entries = await coda.list(THREAD, { scope: 'local' });
-      return entries.map((entry) => ({
-        id: entry.id,
-        title: entry.status?.title,
-        project: entry.spec?.project,
-        archived: Boolean(entry.status?.archived || entry.status?.familyArchived),
-      }));
+      return {
+        read: () => entries.map((entry) => ({
+          id: entry.id,
+          title: entry.status?.title,
+          project: { id: entry.spec?.project },
+          archived: Boolean(entry.status?.archived || entry.status?.familyArchived),
+        })),
+      };
     },
     tell: (session, text) => coda.tell(session, text),
     toolName: toolNameOf,
