@@ -536,3 +536,17 @@ test('人在视图里关闭线程不动条目', async (t) => {
   await env.svc('POST', `/files/${env.id}/comments/resolve`, { thread: thread.id, resolved: true });
   assert.equal((await stateOf(env, item)).state, 'delivered');
 });
+
+test('线程删除后，版本记录里留下的条目编号照常输出：versions（给文件和不给文件）不报错，条目列表里已经没有它，带这个编号再写入报 not_found', async (t) => {
+  const env = await baselineEnv(t);
+  const { thread, item } = await handed(env);
+  await env.call('write', { file: FILE, item, writes: [note('x1')] });
+  await env.comments.remove(env.id, thread.id);
+  assert.deepEqual((await env.comments.items(env.id)).items, []);
+  const { versions } = await env.call('versions', { file: FILE });
+  assert.equal(versions[0].item, item, '悬空的编号只是版本记录里的一个字符串，原样给出');
+  const all = await env.call('versions', {});
+  assert.equal(all.files[0].versions[0].item, item);
+  assert.equal((await env.svc('POST', `/files/${env.id}/history`, { session: 's1', scope: 'all' })).status, 200);
+  await assert.rejects(env.call('write', { file: FILE, item, writes: [note('x2')] }), { code: 'not_found', effects: 'none' });
+});
