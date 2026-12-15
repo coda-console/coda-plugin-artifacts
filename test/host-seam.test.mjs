@@ -1,6 +1,7 @@
 // 宿主适配层的接缝：内核（缓冲层、批注）只认适配对象（plugin/lib/host/interface.mjs）。
 // 这里不用 test/support/mock-coda.mjs，也不碰 Coda 的实现（lib/host/coda.mjs）：只手写一个最小的假适配对象，
-// 跑通打开白板文件、带正确 ifMatch 的写、带错误 ifMatch 的冲突、一次批注投递。内核要是还伸手去够宿主对象的别的东西，这个测试就跑不通。
+// 跑通打开白板文件、带正确 ifMatch 的写、带错误 ifMatch 的冲突、一次批注投递。这三条路径要是还伸手去够适配对象没给的成员，这个测试就跑不通。
+// 它只证明这三条路径；服务、工具、列会话等别的路径不在这里，由 test/host-coda.test.mjs 核对 Coda 实现、其余测试经假 coda 覆盖。
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,18 +10,15 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 
 const SAMPLE = fileURLToPath(new URL('../plugin/fixtures/sample.board.json', import.meta.url));
 
-/** 只给内核用到的成员：状态目录、能力查询、会话的工作目录、投递、工具名。别的成员（登记工具、视图、服务、列会话）内核的这条路径用不到，不给。 */
-function fakeHost({ stateDir, workspace }) {
+/** 只给这三条路径真正读到的成员：会话的工作目录、投递、工具名。别的成员（状态目录、能力查询、登记工具、视图、服务、列会话）一概不给，读到就抛错。 */
+function fakeHost({ workspace }) {
   const told = [];
   const queried = [];
   const host = {
-    stateDir,
-    can: (name) => CAPABILITIES.includes(name),
     async workspace(session) {
       queried.push(session);
       return session === 's1' ? { path: workspace, project: { id: 'p1', name: '示例项目' } } : null;
@@ -47,7 +45,7 @@ async function start(t) {
   const stateDir = join(root, 'state');
   await Promise.all([mkdir(workspace), mkdir(stateDir)]);
   await copyFile(SAMPLE, join(workspace, 'board.board.json'));
-  const fake = fakeHost({ stateDir, workspace });
+  const fake = fakeHost({ workspace });
   const buffer = createBuffer({ host: fake.host, state: stateDir, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   // 先关缓冲层（有改动要写回），再删临时目录。
   t.after(async () => {

@@ -61,7 +61,7 @@ flowchart TB
 - **模块的内核只认宿主适配层，不认宿主对象**。`main.mjs` 装配：`activate(coda)` 拿到宿主对象，用 `lib/host/coda.mjs` 的 `createCodaHost(coda)` 造出适配对象 `host`，再把它传给缓冲层、批注、服务和工具。`lib/` 里除 `host/` 之外的文件不直接调宿主对象的方法，也不把宿主对象当参数传。
   - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
   - 发给 agent 的文字里的工具名经 `host.toolName` 取；格式适配器的 `editHint` 提到工具名时写成 `(toolName) => 字符串`（`formats/index.mjs` 的 `editHintOf` 取用）。协议名在 `lib/protocols.mjs`。
-  - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象，证明内核只认适配层；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
+  - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`tell`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **共用的纯 JS 只有错误码表** `plugin/lib/errors.mjs`。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
