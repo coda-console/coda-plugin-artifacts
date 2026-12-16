@@ -175,23 +175,27 @@ export function askText({ path, request, format, toolName }) {
 
 // ---- 存储 ----
 
-// 账（comments.json）的结构：{ rev（非负整数）, threads（有 id 和 messages 的对象的数组）, rounds?（线程编号 → 轮次的数组）}。
-// 一轮：{ round（正整数）, base（整数或 null）, letters（至少一封：{ letter, from, to, at } 都是字符串）, end（null 或 { state: done | failed, at }） }。
+// 账（comments.json）的结构，每一层每个字段都校验（写的一方是 items.mjs 的 newRound、endRound 和这里的 send、线程的改动）：
+// { rev（非负整数）, threads（有 id 和 messages 的对象的数组）, rounds?（线程编号 → 轮次的数组，轮次从小到大、不重复）}。
+// 一轮：{ round（正整数）, base（整数或 null）, letters（至少一封）, end（null 或 { state: done | failed, at, reason（字符串或 null）, inferred（布尔） }） }。
+// 一封信：{ letter, from, to, at } 都是字符串（from 是视图所在的会话，to 是收件会话，send 要求它们是非空字符串；at 是 ISO 时间）。
 function checkLedger(stored) {
   const bad = (what) => {
     throw new Error(`comments.json 的结构不对：${what}`);
   };
-  const letter = (one) => isObject(one) && ['letter', 'to', 'at'].every((key) => typeof one[key] === 'string');
+  const letter = (one) => isObject(one) && ['letter', 'from', 'to', 'at'].every((key) => typeof one[key] === 'string');
+  const end = (one) => isObject(one) && (one.state === 'done' || one.state === 'failed') && typeof one.at === 'string'
+    && (one.reason === null || typeof one.reason === 'string') && typeof one.inferred === 'boolean';
   const round = (one) => isObject(one) && Number.isInteger(one.round) && one.round > 0 && (one.base === null || Number.isInteger(one.base))
-    && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letter)
-    && (one.end === null || (isObject(one.end) && (one.end.state === 'done' || one.end.state === 'failed') && typeof one.end.at === 'string'));
+    && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letter) && (one.end === null || end(one.end));
+  // 轮次从小到大、不重复：「最后一轮就是当前的一轮」「新一轮的编号」都靠它。
+  const list = (rounds) => Array.isArray(rounds) && rounds.every(round) && rounds.every((one, n) => n === 0 || one.round > rounds[n - 1].round);
   if (!isObject(stored)) bad('不是对象');
   if (!Number.isInteger(stored.rev) || stored.rev < 0) bad('rev 不是非负整数');
   if (!Array.isArray(stored.threads) || !stored.threads.every((one) => isObject(one) && typeof one.id === 'string' && Array.isArray(one.messages))) bad('threads 不是线程的数组');
-  if (stored.rounds !== undefined && (!isObject(stored.rounds) || !Object.values(stored.rounds).every((list) => Array.isArray(list) && list.every(round)))) bad('rounds 不是「线程 → 轮次的数组」');
+  if (stored.rounds !== undefined && (!isObject(stored.rounds) || !Object.values(stored.rounds).every(list))) bad('rounds 不是「线程 → 轮次的数组（轮次从小到大、不重复）」');
   return stored;
 }
-
 
 /**
  * `buffer`：缓冲层（推事件、给元素的描述）。回答批注的函数接口（docs/module-api.md 第 10 节），

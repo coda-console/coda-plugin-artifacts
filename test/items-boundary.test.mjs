@@ -136,3 +136,70 @@ test('5. thread 入参只有整串严格形如 <线程编号>#<十进制数字> 
   assert.deepEqual(parseItem('t-a#12'), { thread: 't-a', round: 12 });
   assert.throws(() => parseItem(''), { code: 'invalid' });
 });
+
+// ---- 条目账 rounds 每一层的结构校验 ----
+const AT = '2026-12-16T08:00:00.000Z';
+const THREAD = { id: 't-0123456789ab', anchor: '', label: '手写的账', location: {}, status: 'open', messages: [{ id: 'm-0123456789ab', author: { kind: 'person', name: '我' }, text: '手写的账', at: AT }] };
+const goodLetter = (extra = {}) => ({ letter: 'l-0123456789ab', from: 's1', to: 's1', at: AT, ...extra });
+const goodRound = (n, extra = {}) => ({ round: n, base: 1, letters: [goodLetter()], end: null, ...extra });
+const ledgerOf = (rounds) => JSON.stringify({ rev: 3, threads: [THREAD], rounds: { [THREAD.id]: rounds } });
+const without = (object, key) => Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
+
+// 每一项：名字、把一轮（或一组轮次）弄坏之后的 rounds。
+const CORRUPT = {
+  '信缺 from': [goodRound(1, { letters: [without(goodLetter(), 'from')] })],
+  'from 不是字符串（数字）': [goodRound(1, { letters: [goodLetter({ from: 5 })] })],
+  'from 是 null': [goodRound(1, { letters: [goodLetter({ from: null })] })],
+  '信缺 to': [goodRound(1, { letters: [without(goodLetter(), 'to')] })],
+  'to 不是字符串': [goodRound(1, { letters: [goodLetter({ to: ['s1'] })] })],
+  '信缺 letter': [goodRound(1, { letters: [without(goodLetter(), 'letter')] })],
+  'letter 不是字符串': [goodRound(1, { letters: [goodLetter({ letter: 7 })] })],
+  '信缺 at': [goodRound(1, { letters: [without(goodLetter(), 'at')] })],
+  'at 不是字符串': [goodRound(1, { letters: [goodLetter({ at: 1765872000000 })] })],
+  '第二封信缺 from': [goodRound(1, { letters: [goodLetter(), without(goodLetter({ letter: 'l-aaaaaaaaaaaa' }), 'from')] })],
+  '信不是对象': [goodRound(1, { letters: ['l-0123456789ab'] })],
+  'letters 是空数组': [goodRound(1, { letters: [] })],
+  'letters 不是数组': [goodRound(1, { letters: goodLetter() })],
+  'round 不是正整数': [goodRound(0)],
+  'round 是小数': [goodRound(1.5)],
+  'base 是字符串': [goodRound(1, { base: '1' })],
+  '缺 base': [without(goodRound(1), 'base')],
+  '缺 end': [without(goodRound(1), 'end')],
+  'end 不是对象': [goodRound(1, { end: 'done' })],
+  'end.state 不认识': [goodRound(1, { end: { state: 'processing', at: AT, reason: null, inferred: false } })],
+  '缺 end.at': [goodRound(1, { end: { state: 'done', reason: null, inferred: false } })],
+  'end.at 不是字符串': [goodRound(1, { end: { state: 'done', at: 5, reason: null, inferred: false } })],
+  'end.reason 不是 null 或字符串': [goodRound(1, { end: { state: 'failed', at: AT, reason: 5, inferred: false } })],
+  '缺 end.reason': [goodRound(1, { end: { state: 'failed', at: AT, inferred: false } })],
+  'end.inferred 不是布尔': [goodRound(1, { end: { state: 'done', at: AT, reason: null, inferred: 'yes' } })],
+  '缺 end.inferred': [goodRound(1, { end: { state: 'done', at: AT, reason: null } })],
+  '轮次重复': [goodRound(1, { end: { state: 'done', at: AT, reason: null, inferred: false } }), goodRound(1)],
+  '轮次不是从小到大': [goodRound(2, { end: { state: 'done', at: AT, reason: null, inferred: false } }), goodRound(1)],
+  '轮次不是对象': ['#1'],
+};
+for (const [name, rounds] of Object.entries(CORRUPT)) {
+  test(`账里的轮次记录有问题（${name}）：带 item 的写入拒绝（unavailable），不产生归属版本；不带 item 的写入照常写、结果和没有账时一致`, async (t) => {
+    const env = await baselineEnv(t);
+    await writeFile(ledgerFile(env), ledgerOf(rounds));
+    const plain = await writeText(env, '普通写');
+    assert.deepEqual(Object.keys(plain), BARE_RESULT);
+    assert.equal(plain.written, true);
+    const before = { version: await versionOf(env), docs: (await env.buffer.snapshot(env.id)).documents };
+    await assert.rejects(writeText(env, '带编号', { item: `${THREAD.id}#1` }), { code: 'unavailable', effects: 'none', message: /批注记录.*读不了/ });
+    assert.deepEqual({ version: await versionOf(env), docs: (await env.buffer.snapshot(env.id)).documents }, before);
+    assert.equal((await versionsOf(env)).some((line) => line.item), false, '没有归属版本');
+  });
+}
+
+test('手写的合法账（每个字段都对、含已结束的一轮和多封信）照常读，带 item 的写入照常归属', async (t) => {
+  const env = await baselineEnv(t);
+  await writeFile(ledgerFile(env), ledgerOf([
+    goodRound(1, { end: { state: 'failed', at: AT, reason: '做不到', inferred: false }, letters: [goodLetter(), goodLetter({ letter: 'l-aaaaaaaaaaaa', to: 's2' })] }),
+    goodRound(2, { base: null }),
+  ]));
+  const items = (await env.comments.items(env.id)).items;
+  assert.deepEqual(items.map((one) => [one.item, one.state, one.letters.length]), [[`${THREAD.id}#1`, 'failed', 2], [`${THREAD.id}#2`, 'delivered', 1]]);
+  const result = await writeText(env, '带编号', { item: `${THREAD.id}#2` });
+  assert.equal(result.item, `${THREAD.id}#2`);
+  assert.equal((await roundsOf(env, THREAD))[1].state, 'processing');
+});
