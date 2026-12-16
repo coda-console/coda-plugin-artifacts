@@ -8,15 +8,19 @@
 // - 「有没有开始」「最后一笔写入的版本」不另存：agent 带编号的写入落成版本时，操作记录和版本记录里已经带了条目编号（buffer.mjs 的 itemVersions 从中读出），
 //   所以开始时间是第一个归属到它的版本的时间，版本点是最后一个归属到它的版本的版本号，空写入（不产生版本）不算。账和写入不会各说各话。
 // - 状态：delivered（已交出）→ processing（处理中：有版本归属到它）→ done（已处理）或 failed（没做成）。
-//   取值留给后面的需求：draft（草稿）、queued（待交）、withdrawn（已撤回）；这次不产生它们，所以不是布尔。
+//   另有 withdrawn（已撤回）：人在助手动手之前把这一轮收回，它也是结束，线程回到待交队列。
+// - 草稿（draft）、待交（queued）是线程的位置，不是一轮的状态：线程在待交队列里（comments.json 的 queue）就是待交，开着、不在队列里、没有没结束的一轮就是草稿（threadStage）。
+// - 谁可以放进队列、交出、撤回，判断集中在 mayDo 一个函数里。
 import { BufferError } from './errors.mjs';
 
-export const STATES = Object.freeze({ delivered: 'delivered', processing: 'processing', done: 'done', failed: 'failed' });
+export const STATES = Object.freeze({ delivered: 'delivered', processing: 'processing', done: 'done', failed: 'failed', withdrawn: 'withdrawn' });
+/** agent 回报的结果（reply 的 result）。已撤回只由人触发，不在其中。 */
 export const RESULTS = Object.freeze(['done', 'failed']);
 
 export const itemId = (thread, round) => `${thread}#${round}`;
 /** 一轮（账上存的，或带上版本记录里的事实之后的）结束了没有。 */
-export const isEnded = (round) => (round.end !== undefined ? round.end !== null : round.state === STATES.done || round.state === STATES.failed);
+export const isEnded = (round) => (round.end !== undefined ? round.end !== null : round.state === STATES.done || round.state === STATES.failed || round.state === STATES.withdrawn);
+export const isWithdrawn = (round) => round.state === STATES.withdrawn;
 
 /** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at }], end: null | { state, at, reason, inferred } }。 */
 export function newRound({ round, base, letter }) {
@@ -46,6 +50,7 @@ export function materialize(thread, stored, fact) {
     endedAt: stored.end?.at ?? null,
     versionPoint: fact?.lastVersion ?? null,
     reason: stored.end?.reason ?? null,
+    ...(stored.end?.state === STATES.withdrawn ? { withdrawnBy: stored.end.by } : {}),
   };
 }
 
@@ -104,11 +109,14 @@ export function planRound(records = [], floor = 0) {
  *   信里写的就是这个编号，agent 会按它写入、回报，账上要查得到每一封送达的信；
  * - 否则新开这一轮（编号要正好是账上最大轮次和 `floor`——版本记录里出现过的最大轮次——里较大的加一，对不上就不记）：基准版本取这一刻的文件版本 `base`，同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
  *   这样每个线程任何时候最多只有一轮没结束，而且就是最后一轮。
- * 回答有没有记上（落账时账上的轮次已经对不上，比如线程被删又重建，不记）。`list`：这个线程在账上的数组（会被改）。
+ * 回答：true（记上了）、false（落账时账上的轮次已经对不上，比如线程被删又重建，不记）、WITHDRAWN（信里写的那一轮已被撤回，不记）。`list`：这个线程在账上的数组（会被改）。
  */
+export const WITHDRAWN = 'withdrawn';
 export function bookLetter(list, planned, { letter, from, to, at, base, floor = 0 }) {
   const existing = list.find((one) => one.round === planned.round);
   if (existing) {
+    // 信里写的那一轮在投递期间被人撤回了：撤回算数，这封信不记（线程已经回到待交队列，要交就重新交出，新开一轮）。信已经送到会话，收件人带这个编号写入会被拒绝（attribute）。
+    if (existing.end?.state === STATES.withdrawn) return WITHDRAWN;
     if (!existing.letters.some((one) => one.letter === letter)) existing.letters.push({ letter, from, to, at });
     return true;
   }
@@ -118,6 +126,11 @@ export function bookLetter(list, planned, { letter, from, to, at, base, floor = 
   return true;
 }
 
+/** 撤回：这一轮结束，状态是已撤回。`by`：谁撤回的（视图所在的会话）。 */
+export function withdrawRound(stored, { at, by }) {
+  stored.end = { state: STATES.withdrawn, at, reason: null, inferred: false, by };
+}
+
 /** 这一轮结束：state 为 done 或 failed。failed 的 reason 是 agent 回复的文字（原因）。inferred：状态是模块替 agent 补记的。已结束的再报一次，以最后一次为准。 */
 export function endRound(stored, state, { at, reason = null, inferred = false }) {
   stored.end = { state, at, reason: state === STATES.failed ? reason : null, inferred };
@@ -125,6 +138,34 @@ export function endRound(stored, state, { at, reason = null, inferred = false })
 
 /** 这一轮收到过信的会话。 */
 export const recipients = (round) => new Set(round.letters.map((one) => one.to));
+
+/** 带已撤回的条目编号写入时的拒绝：写在错误里，助手读到就知道该做什么（信收不回，这是它得知撤回的唯一时机）。 */
+export const withdrawnError = (item) => new BufferError('withdrawn', `条目 ${item} 已被人撤回，这一条不要处理，这批什么都没写。信里要是还有别的条目，继续处理下一条；之后收到这个线程的新信，按新信里的条目编号。`);
+/** 带已撤回的条目编号回报结果时，回复照记、结果不记，说明里写明该怎么做。 */
+export const withdrawnNotice = (item) => `条目 ${item} 已被人撤回，回复已记下，结果没有记，状态不变。这一条不要处理，信里要是还有别的条目，继续处理下一条。`;
+
+/**
+ * 谁可以放进队列（enqueue）、移出队列（dequeue）、交出（handout，含「发给助手」）、撤回（withdraw）：全部的判断集中在这一个函数里，现在的答案是谁都可以——
+ * 草稿和队列是这个文件的，不归某个会话。以后要按会话、按谁写的收紧，只改这里。
+ * `who`：{ session }，请求自报的会话（视图所在的会话；人这一侧的请求只带这个身份，没带为 null）；`target`：这次操作的对象（线程、队列项、一轮的记录等）。
+ */
+export function mayDo(_action, _who, _target) {
+  return true;
+}
+
+/**
+ * 线程现在在流程的哪一站（视图画队列和每条的状态用）。`records`：这个线程的轮次（recordsOf，带版本记录里的事实）；`queued`：在不在待交队列里。
+ * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里）；
+ * 在队列里同时有没结束的一轮（追问、重发还没交出）时 state 取那一轮的状态，queued 另给 true：两件事都看得到。
+ * round：没结束的一轮；last：最近一轮（可以是已处理、没做成、已撤回）。
+ */
+export function threadStage(thread, records, queued) {
+  const open = records.findLast((one) => !isEnded(one)) ?? null;
+  const last = records.at(-1) ?? null;
+  const state = thread.status === 'resolved' ? 'closed' : open ? open.state : queued ? 'queued' : 'draft';
+  const brief = (one) => (one ? { item: one.item, state: one.state } : null);
+  return { state, queued, round: brief(open), last: brief(last) };
+}
 
 /**
  * 一批 agent 写入属于哪个条目（先于写入判断，什么都没写时就能拒绝）。`rounds`：线程 → 带事实的轮次（recordsOf）；`threadIds`：这个文件现有的线程；
@@ -142,9 +183,13 @@ export function attribute({ rounds, threadIds, item, session, inference = true }
     if (round === null) {
       const current = currentRound(list);
       if (!current) throw new BufferError('not_found', `批注线程 ${thread} 还没有交给助手的条目，item 要写条目编号（${thread}#<轮次>）`);
+      // 只给线程编号，而最近的一轮已被撤回（没有别的没结束的一轮）：同样拒绝，不退回到更早的一轮。
+      if (isWithdrawn(current)) throw withdrawnError(current.item);
       return { id: current.item, inferred: false };
     }
-    if (!list.some((one) => one.round === round)) throw new BufferError('not_found', `没有这个条目：${itemId(thread, round)}`);
+    const found = list.find((one) => one.round === round);
+    if (!found) throw new BufferError('not_found', `没有这个条目：${itemId(thread, round)}`);
+    if (isWithdrawn(found)) throw withdrawnError(itemId(thread, round));
     return { id: itemId(thread, round), inferred: false };
   }
   if (!inference) return null;

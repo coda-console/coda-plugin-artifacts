@@ -17,7 +17,8 @@ import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { itemFacts, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, attribute, bookLetter, endRound, highestRound, isEnded, itemId, listItems, planRound, recipients as roundRecipients, recordsOf } from './items.mjs';
+import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
+import { buildLedger, checkLedger } from './ledger.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -100,6 +101,8 @@ export function deliveryText({ letter, items, toolName }) {
     '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
     `3. 每条做完，用 ${reply} 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。`,
     `4. 只有人明确要求关闭线程时，才用 ${toolName(ARTIFACT_KIND, 'resolve')}。`,
+    // 信里不止一条才多这一条约定：一条的信的文字照旧（有基线）；一条的信被撤回时，写入的拒绝信息自己就写明了该怎么做。
+    ...(items.length > 1 ? ['5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。'] : []),
     `例（第 1 条）：item 填 ${items[0].item}；回报时 thread 填 ${items[0].item}，result 填 done。`,
     ...new Set(items.map(({ format }) => editHintOf(format, toolName))),
   ].join('\n');
@@ -124,7 +127,7 @@ export function deliveryText({ letter, items, toolName }) {
   const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'thread')} 读）`;
   // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。固定部分（不含批注原文）连同每条的说明就放不下时，拼不出信：抛错，不拼出超长的文字。
   const fixed = render(parts.map(() => '')).length + parts.length * note.length + 3;
-  if (fixed > TELL_LIMIT) throw invalid(`信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`);
+  if (fixed > TELL_LIMIT) throw new BufferError('invalid', `信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`, { tooLong: true });
   const room = Math.floor((TELL_LIMIT - fixed) / parts.length);
   return render(parts.map((part) => (part.body.length > room ? `${cut(part.body, room)}${note}` : part.body)));
 }
@@ -175,35 +178,23 @@ export function askText({ path, request, format, toolName }) {
 
 // ---- 存储 ----
 
-// 账（comments.json）的结构，每一层每个字段都校验（写的一方是 items.mjs 的 newRound、endRound 和这里的 send、线程的改动）：
-// { rev（非负整数）, threads（有 id 和 messages 的对象的数组）, rounds?（线程编号 → 轮次的数组，轮次从小到大、不重复）}。
-// 一轮：{ round（正整数）, base（整数或 null）, letters（至少一封）, end（null 或 { state: done | failed, at, reason（字符串或 null）, inferred（布尔） }） }。
-// 一封信：{ letter, from, to, at } 都是字符串（from 是视图所在的会话，to 是收件会话，send 要求它们是非空字符串；at 是 ISO 时间）。
-function checkLedger(stored) {
-  const bad = (what) => {
-    throw new Error(`comments.json 的结构不对：${what}`);
-  };
-  const letter = (one) => isObject(one) && ['letter', 'from', 'to', 'at'].every((key) => typeof one[key] === 'string');
-  const end = (one) => isObject(one) && (one.state === 'done' || one.state === 'failed') && typeof one.at === 'string'
-    && (one.reason === null || typeof one.reason === 'string') && typeof one.inferred === 'boolean';
-  const round = (one) => isObject(one) && Number.isInteger(one.round) && one.round > 0 && (one.base === null || Number.isInteger(one.base))
-    && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letter) && (one.end === null || end(one.end));
-  // 轮次从小到大、不重复：「最后一轮就是当前的一轮」「新一轮的编号」都靠它。
-  const list = (rounds) => Array.isArray(rounds) && rounds.every(round) && rounds.every((one, n) => n === 0 || one.round > rounds[n - 1].round);
-  if (!isObject(stored)) bad('不是对象');
-  if (!Number.isInteger(stored.rev) || stored.rev < 0) bad('rev 不是非负整数');
-  if (!Array.isArray(stored.threads) || !stored.threads.every((one) => isObject(one) && typeof one.id === 'string' && Array.isArray(one.messages))) bad('threads 不是线程的数组');
-  if (stored.rounds !== undefined && (!isObject(stored.rounds) || !Object.values(stored.rounds).every(list))) bad('rounds 不是「线程 → 轮次的数组（轮次从小到大、不重复）」');
-  return stored;
+// 账（comments.json）的结构和校验在 ledger.mjs；读到的和写出去的都过它。
+
+/** 把线程移出待交队列（不在队列里什么都不做）；回答在不在过。 */
+function dequeue(book, threadId) {
+  const at = book.queue.findIndex((one) => one.thread === threadId);
+  if (at >= 0) book.queue.splice(at, 1);
+  return at >= 0;
 }
 
 /**
  * `buffer`：缓冲层（推事件、给元素的描述）。回答批注的函数接口（docs/module-api.md 第 10 节），
  * 失败抛 BufferError：invalid、not_found、conflict（move 的 from 对不上）、unavailable（tell 没送到）。
+ * `permit`：谁可以放进队列、交出、撤回的判断（默认是 items.mjs 的 mayDo，现在谁都可以；测试可以换成别的）。
  */
-export function createComments({ host, state, buffer }) {
+export function createComments({ host, state, buffer, permit = mayDo }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
-  const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
+  const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
@@ -228,21 +219,31 @@ export function createComments({ host, state, buffer }) {
     queues.set(id, run.catch(() => {}));
     return run;
   }
-  /** 在队列里改一个文件的线程和条目：`fn(threads, rounds)` 在副本上改，回答结果；写盘成功才生效，涨 rev 并推一条事件。`rounds` 是账（线程编号 → 轮次的数组）。 */
-  async function mutate(id, fn) {
+  /**
+   * 在队列里改一个文件的线程、条目和待交队列：`fn(threads, rounds, book, { rev })` 在副本上改，回答结果；写盘成功才生效，涨 rev 并推事件。
+   * `rounds` 是账（线程编号 → 轮次的数组）；`book`：{ queue, writers }，待交队列（数组，按顺序）和线程的写者（线程编号 → 会话）；`rev` 是这次改完之后的版本号。
+   * 事件：默认推 `{ type: 'comments', rev }`（线程变了）；队列的内容变了另推 `{ type: 'queue', rev }`；`comments: false` 是只动队列的改动，不推 comments 事件。
+   * 写盘之前先过 checkLedger：写出的账一定读得回来，写不出合法账的改动不落盘（抛错，账不动）。
+   */
+  async function mutate(id, fn, { comments = true } = {}) {
     const current = await load(id);
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
-    const result = await fn(threads, rounds);
-    const next = { rev: current.rev + 1, threads, ...(Object.keys(rounds).length > 0 ? { rounds } : {}) };
+    const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}) };
+    const queueBefore = JSON.stringify(book.queue);
+    const result = await fn(threads, rounds, book, { rev: current.rev + 1 });
+    const next = checkLedger(buildLedger({ rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers }));
     await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
     current.rev = next.rev;
     current.threads = threads;
     current.rounds = rounds;
-    buffer.publish(id, { type: 'comments', rev: next.rev });
+    current.queue = book.queue;
+    current.writers = book.writers;
+    if (comments) buffer.publish(id, { type: 'comments', rev: next.rev });
+    if (JSON.stringify(book.queue) !== queueBefore) buffer.publish(id, { type: 'queue', rev: next.rev });
     return structuredClone(result);
   }
-  const change = (id, fn) => enqueue(id, () => mutate(id, fn));
+  const change = (id, fn, options) => enqueue(id, () => mutate(id, fn, options));
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
   const settled = async (id) => {
     await (queues.get(id) ?? Promise.resolve());
@@ -293,19 +294,25 @@ export function createComments({ host, state, buffer }) {
     return (await readTail(deliveriesPath(id), RECENT_DELIVERIES)).values;
   }
 
+  /** 一封信涉及几个线程就记几行（第一行用 entry 的投递编号，其余另取编号）；一个线程就是 entry 一行。 */
+  async function logLines(id, entry, lines) {
+    for (const [n, thread] of lines.entries()) await logDelivery(id, n === 0 ? entry : { ...entry, id: newId('d'), thread });
+  }
   /**
    * 把一段文字 tell 给会话 `to`（不给就是 `session`），记下这次投递。`session` 是视图所在的会话，记作发的一方。
    * 先核对 `to` 的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
    */
-  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, text: words, request }) {
+  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request }) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
-    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: threadId, chars: words.length, ...(request ? { request } : {}) };
+    // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
+    const lines = many ?? [threadId];
+    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}) };
     try {
       if ((await workspaceOf(host, to)).checkout !== meta.checkout) throw invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`);
     } catch (error) {
-      await logDelivery(id, { ...entry, result: 'failed', message: error.message });
+      await logLines(id, { ...entry, result: 'failed', message: error.message }, lines);
       throw error;
     }
     let told = false;
@@ -318,7 +325,7 @@ export function createComments({ host, state, buffer }) {
     const result = failure ? 'failed' : told ? 'told' : 'not_told';
     Object.assign(entry, { result }, failure ? { message: String(failure.message ?? failure) } : {});
     if (result !== 'told') {
-      await logDelivery(id, entry);
+      await logLines(id, entry, lines);
       throw new BufferError('unavailable', failure ? `没送到会话：${failure.message ?? failure}` : '没送到会话：会话已归档');
     }
     return entry;
@@ -334,6 +341,142 @@ export function createComments({ host, state, buffer }) {
     const message = `请求有 ${Math.ceil(bytes / 1024)} KB，超过上限 ${MAX_ASK_BYTES / 1024} KB（多半是选中的内容太多），没有发。少选一些再问`;
     await logDelivery(id, { id: newId('d'), by: { actor: 'person', session }, to, kind: 'ask', thread: null, chars: 0, result: 'failed', message });
     throw new BufferError('too_large', message);
+  }
+
+  // ---- 待交队列 ----
+
+  /** 队列里还有效的项（线程还在、还开着），按队列顺序。关闭、删除都在同一次改动里把线程移出队列，这里是防账被别的版本改过的兜底。 */
+  const liveQueue = (ledger) => (ledger.queue ?? []).filter((entry) => ledger.threads.some((one) => one.id === entry.thread && one.status === 'open'));
+  /** 队列给视图的样子：[{ thread, position（从 1 起）, by（谁放进队列的）, at, writer（谁写下这个线程的，不知道为 null） }]。 */
+  const queueView = (queue, writers = {}) => queue.map((entry, n) => ({ thread: entry.thread, position: n + 1, by: entry.by, at: entry.at, writer: writers[entry.thread] ?? null }));
+  const need = (value, what) => {
+    if (typeof value !== 'string' || value === '') throw invalid(`要给出${what}`);
+    return value;
+  };
+  const allowedSync = (action, session, target) => {
+    if (!permit(action, { session }, target)) throw new BufferError('forbidden', `这个会话（${session}）不能${{ enqueue: '放进待交队列', dequeue: '移出待交队列', handout: '交出', withdraw: '撤回' }[action] ?? action}`);
+  };
+  /** 请求里的线程编号列表（threads 数组，或单个 thread）：去掉重复，保持顺序；一个都没有报 invalid。 */
+  function threadList(body) {
+    const given = body.threads ?? (body.thread === undefined ? undefined : [body.thread]);
+    if (!Array.isArray(given) || given.length === 0 || !given.every((one) => typeof one === 'string' && one !== '')) throw invalid('threads 应为线程编号的数组（至少一个）');
+    return [...new Set(given)];
+  }
+
+  /**
+   * 交出：把若干线程的批注拼成一封信，一次 tell 交给会话 `to`。分两段（投递不占队列）：
+   * 第一段（投递之前）：决定要交的线程（queue 模式：请求给的子集或整个队列，按队列顺序；legacy 模式：就是请求里的那一个）、每条写哪个条目编号（planRound）、拼信；
+   * 信太长（固定部分就超过上限）拼不出时，queue 模式的多条信抛 too_large 写明按队列顺序最多能放几条，不拆成几封；一条的信照旧抛 invalid。
+   * 第二段（投递返回、送到了）：在批注队列里一次改动落账，每条各自按那一刻的账记（bookLetter），线程移出待交队列。投递失败什么都不落账，队列原样。
+   * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（没记上的：线程在投递期间被删、信里写的那一轮被撤回）, rev, queue }。
+   */
+  async function handOut(id, { session, to = session, legacy = false, threads: asked }) {
+    const meta = await readMeta(state, id);
+    let ids;
+    let before;
+    if (legacy) {
+      ids = asked;
+      before = [await thread(id, asked[0])];
+    } else {
+      need(session, '视图所在的会话');
+      const ledger = await load(id);
+      const queued = liveQueue(ledger).map((entry) => entry.thread);
+      if (asked !== undefined) {
+        for (const one of asked) {
+          if (!ledger.threads.some((candidate) => candidate.id === one)) throw new BufferError('not_found', `没有这个批注线程：${one}`);
+          if (!queued.includes(one)) throw invalid(`批注线程 ${one} 不在待交队列里（没放进队列，或线程已经关闭），没有交出`);
+        }
+      }
+      ids = asked === undefined ? queued : queued.filter((one) => asked.includes(one));
+      if (ids.length === 0) throw invalid('待交队列是空的，没有可以交出的');
+      before = ids.map((one) => structuredClone(find(ledger.threads, one)));
+    }
+    allowedSync('handout', session, { threads: ids, to });
+    // 第一段（投递之前）：没有轮次或上一轮已结束（含已撤回）开新的一轮，上一轮还是「已交出」（没有版本归属到它）就重发这一轮，
+    // 上一轮「处理中」开新的一轮（items.mjs 的 planRound）。这只是信里印的编号：投递不占队列，到落账时账可能已经往前走了。
+    const facts = await factsOf(id);
+    const rounds = (await load(id)).rounds ?? {};
+    const plan = ids.map((one) => ({ thread: one, ...planRound(recordsOf(rounds, one, facts), highestRound(facts, one)) }));
+    const snapshot = await (before.every((one) => isArea(one.location)) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
+    const render = (count) => (letter) => deliveryText({
+      letter,
+      items: before.slice(0, count).map((one, n) => ({ item: itemId(one.id, plan[n].round), path: meta.path, thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
+      toolName,
+    });
+    let probe;
+    try {
+      probe = render(ids.length)('');
+    } catch (error) {
+      throw tooLong(error, ids.length, render);
+    }
+    // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号。
+    const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), probe]));
+    const first = !sending.has(key);
+    if (first) {
+      const letter = newId('l');
+      const sent = tell(id, meta, { session, to, kind: 'comment', threads: ids, text: render(ids.length)(letter) });
+      sending.set(key, { letter, sent });
+      sent.catch(() => sending.delete(key));
+    }
+    const { letter, sent } = sending.get(key);
+    const entry = await sent;
+    try {
+      // 第二段（投递返回之后）：按这一刻的账落账，基准版本也取这一刻的文件版本，和结束上一轮在同一步里（items.mjs 的 bookLetter）。
+      const saved = await change(id, async (threads, ledgerRounds, book, { rev }) => {
+        // legacy 是一条：线程已经不在就和以前一样抛 not_found。queue 是几条：已经不在的跳过，别的照记（信已经送到，记得上的都要记）。
+        if (legacy) find(threads, ids[0]);
+        const present = plan.filter((one) => threads.some((candidate) => candidate.id === one.thread));
+        const base = await buffer.snapshot(id).then((now) => now.version, () => null);
+        const versions = await factsOf(id);
+        const at = new Date().toISOString();
+        const items = [];
+        const skipped = plan.filter((one) => !present.includes(one)).map((one) => ({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'gone' }));
+        for (const one of present) {
+          const target = find(threads, one.thread);
+          const was = before[ids.indexOf(one.thread)];
+          const list = (ledgerRounds[one.thread] ??= []);
+          const booked = bookLetter(list, one, { letter, from: session, to, at, base, floor: highestRound(versions, one.thread) });
+          if (list.length === 0) delete ledgerRounds[one.thread];
+          if (booked === WITHDRAWN) {
+            skipped.push({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'withdrawn' });
+            continue;
+          }
+          // 已回复的线程也能再次发起投递，但不能覆盖本次 tell 期间的新回复。
+          const lastReply = (candidate) => candidate.messages.findLast((m) => m.author.kind === 'agent')?.id;
+          if (target.agent?.status === was.agent?.status && lastReply(target) === lastReply(was)) target.agent = { status: 'delivered' };
+          if (!booked) console.warn(`条目账对不上，这封信（${letter}，${itemId(one.thread, one.round)}）没有记上`);
+          dequeue(book, one.thread);
+          items.push(itemId(one.thread, one.round));
+        }
+        if (legacy) return find(threads, ids[0]);
+        return { letter, items, skipped, rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      });
+      sending.delete(key);
+      return saved;
+    } catch (error) {
+      if (error instanceof BufferError) throw error;
+      throw new BufferError('internal', `批注已送达，但送达状态没能保存：${error.message}`);
+    } finally {
+      if (first) await logLines(id, entry, ids);
+    }
+  }
+  const liveQueueOf = (threads, queue) => queue.filter((entry) => threads.some((one) => one.id === entry.thread && one.status === 'open'));
+  /** 信太长（固定部分放不下）：多条的信回答 too_large，写明按队列顺序最前面的几条放得下；放得下一条都没有、或本来就一条，原样抛。 */
+  function tooLong(error, count, render) {
+    if (!error.tooLong || count === 1) return error;
+    let low = 0;
+    let high = count - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      try {
+        render(mid)('');
+        low = mid;
+      } catch {
+        high = mid - 1;
+      }
+    }
+    if (low === 0) return error;
+    return new BufferError('too_large', `这封信放不下 ${count} 条：一次知会最多 ${TELL_LIMIT} 字，每条的固定部分（条目编号、文件路径、锚点）加起来就超了，批注原文截短也救不了。按队列的顺序，最前面的 ${low} 条放得下，请先交这 ${low} 条（交出时用 threads 指定），再交剩下的。`);
   }
 
   return {
@@ -353,7 +496,7 @@ export function createComments({ host, state, buffer }) {
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
     create: (id, input) =>
-      change(id, async (threads) => {
+      change(id, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`一块${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 个批注线程`);
         const detail = field(input.detail, 'detail', true);
         const created = {
@@ -366,6 +509,8 @@ export function createComments({ host, state, buffer }) {
           messages: [message(PERSON, input.text, recipients(input.to))],
         };
         threads.push(created);
+        // 谁写下这个线程：请求自报的会话（视图的请求都带，直接调用的可以没有）。记在账的 writers 里，不进线程对象（线程的形状不变）。
+        if (typeof input.session === 'string' && input.session !== '') book.writers[created.id] = input.session;
         return created;
       }),
     reply: (id, threadId, body, options = {}) =>
@@ -396,11 +541,13 @@ export function createComments({ host, state, buffer }) {
         return one;
       }),
     setResolved: (id, threadId, resolved, author = PERSON) =>
-      change(id, (threads) => {
+      change(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         one.status = resolved ? 'resolved' : 'open';
-        if (resolved) one.resolvedBy = author;
-        else delete one.resolvedBy;
+        if (resolved) {
+          one.resolvedBy = author;
+          dequeue(book, threadId); // 关闭的线程不在待交队列里；重新打开后是草稿，不会自己回到队列
+        } else delete one.resolvedBy;
         return one;
       }),
     move: (id, threadId, anchor, place, from) =>
@@ -412,62 +559,110 @@ export function createComments({ host, state, buffer }) {
         return one;
       }),
     remove: (id, threadId, messageId) =>
-      change(id, (threads, rounds) => {
+      change(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         if (messageId === undefined) {
           threads.splice(threads.indexOf(one), 1);
           delete rounds[threadId];
+          delete book.writers[threadId];
+          dequeue(book, threadId);
         } else one.messages = one.messages.filter((each) => each !== findMessage(one, messageId));
         return null;
       }),
 
     /**
-     * 把线程发给 `to`（不给就是 `session`）的 agent：tell 成功后 agent 状态是 delivered，记一行投递；没送到抛 unavailable，线程不变（还能再发）。
-     * `session` 是视图所在的会话，记作发的一方。
+     * 「发给助手」：把线程发给 `to`（不给就是 `session`）的 agent，等价于「放进队列、立刻交出这一条」：tell 成功后 agent 状态是 delivered，记一行投递；
+     * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
+     * 区别只有：不要求线程已经在队列里，也不要求线程是开着的；回答是线程。
      */
-    async send(id, threadId, { session, to = session }) {
-      const meta = await readMeta(state, id);
-      const before = await thread(id, threadId);
-      // 第一段（投递之前）：决定这封信写哪个条目编号。没有轮次或上一轮已结束开新的一轮，上一轮还是「已交出」（没有版本归属到它）就重发这一轮，
-      // 上一轮「处理中」开新的一轮（items.mjs 的 planRound）。这只是信里印的编号：投递不占队列，到落账时账可能已经往前走了。
-      const facts = await factsOf(id);
-      const planned = planRound(recordsOf((await load(id)).rounds ?? {}, threadId, facts), highestRound(facts, threadId));
-      const snapshot = await (isArea(before.location) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
-      const render = (letter) => deliveryText({ letter, items: [{ item: itemId(threadId, planned.round), path: meta.path, thread: before, documents: snapshot?.documents ?? null, format: formatOf(meta.path) }], toolName });
-      // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号。
-      const key = sha256(JSON.stringify([id, threadId, session, to, planned.round, render('')]));
-      const first = !sending.has(key);
-      if (first) {
-        const letter = newId('l');
-        const sent = tell(id, meta, { session, to, kind: 'comment', thread: threadId, text: render(letter) });
-        sending.set(key, { letter, sent });
-        sent.catch(() => sending.delete(key));
-      }
-      const { letter, sent } = sending.get(key);
-      const entry = await sent;
-      try {
-        // 第二段（投递返回之后）：按这一刻的账落账，基准版本也取这一刻的文件版本，和结束上一轮在同一步里（items.mjs 的 bookLetter）。
-        const saved = await change(id, async (threads, rounds) => {
-          const one = find(threads, threadId);
-          // 已回复的线程也能再次发起投递，但不能覆盖本次 tell 期间的新回复。
-          const lastReply = (thread) => thread.messages.findLast((m) => m.author.kind === 'agent')?.id;
-          if (one.agent?.status === before.agent?.status && lastReply(one) === lastReply(before)) one.agent = { status: 'delivered' };
-          const base = await buffer.snapshot(id).then((now) => now.version, () => null);
-          const list = (rounds[threadId] ??= []);
-          const floor = highestRound(await factsOf(id), threadId);
-          if (!bookLetter(list, planned, { letter, from: session, to, at: new Date().toISOString(), base, floor })) console.warn(`条目账对不上，这封信（${letter}，${itemId(threadId, planned.round)}）没有记上`);
-          if (list.length === 0) delete rounds[threadId];
-          return one;
+    send: (id, threadId, { session, to = session }) => handOut(id, { session, to, legacy: true, threads: [threadId] }),
+
+
+    // ---- 待交队列（人这一侧；草稿和队列是这个文件的，不归会话，谁都可以放、交、撤，由 permit 判断）----
+
+    /**
+     * 待交队列和每个线程所在的位置：{ rev, queue（queueView）, threads: { <线程>: { state, queued, position, writer, round, last } } }。
+     * state 是 closed、delivered、processing、queued、draft 之一（items.mjs 的 threadStage）；round 是没结束的一轮、last 是最近一轮（{ item, state }，没有为 null）。
+     * 和 items 一样在队列任务里读账和版本事实：回答是某个真实时刻的状态。
+     */
+    queue: (id) =>
+      enqueue(id, async () => {
+        const ledger = await load(id);
+        const facts = await logFacts(id);
+        const live = liveQueue(ledger);
+        return structuredClone({
+          rev: ledger.rev,
+          queue: queueView(live, ledger.writers),
+          threads: Object.fromEntries(ledger.threads.map((one) => {
+            const at = live.findIndex((entry) => entry.thread === one.id);
+            return [one.id, { ...threadStage(one, recordsOf(ledger.rounds ?? {}, one.id, facts), at >= 0), position: at >= 0 ? at + 1 : null, writer: ledger.writers?.[one.id] ?? null }];
+          })),
         });
-        sending.delete(key);
-        return saved;
-      } catch (error) {
-        if (error instanceof BufferError) throw error;
-        throw new BufferError('internal', `批注已送达，但送达状态没能保存：${error.message}`);
-      } finally {
-        if (first) await logDelivery(id, entry);
-      }
+      }),
+    /**
+     * 放进待交队列：`threads` 一次放几个（也收单个 `thread`），按给的顺序排在队尾。线程要开着（草稿，或有没结束的一轮——追问、重发也走队列）；
+     * 已经在队列里的原位不动。全部可以才放，有一个不行（不存在 not_found、已关闭 conflict）整批不放。只动队列：不推 comments 事件，推 queue 事件。
+     * 回答 { rev, queue }。
+     */
+    enqueue: (id, body) => {
+      const session = need(body.session, '视图所在的会话');
+      const wanted = threadList(body);
+      return change(id, (threads, rounds, book, { rev }) => {
+        for (const one of wanted) {
+          const found = find(threads, one);
+          if (found.status !== 'open') throw new BufferError('conflict', `批注线程 ${one} 已经关闭，不能放进待交队列；重新打开之后再放`);
+          allowedSync('enqueue', session, { thread: found });
+        }
+        const at = new Date().toISOString();
+        for (const one of wanted) if (!book.queue.some((entry) => entry.thread === one)) book.queue.push({ thread: one, by: session, at });
+        return { rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      }, { comments: false });
     },
+    /** 移出待交队列（回到草稿）：threads 一次移几个，不在队列里的跳过。回答 { rev, queue }。 */
+    dequeue: (id, body) => {
+      const session = need(body.session, '视图所在的会话');
+      const wanted = threadList(body);
+      return change(id, (threads, rounds, book, { rev }) => {
+        for (const one of wanted) {
+          const entry = book.queue.find((candidate) => candidate.thread === one);
+          if (entry) allowedSync('dequeue', session, { thread: threads.find((candidate) => candidate.id === one) ?? null, entry });
+        }
+        for (const one of wanted) dequeue(book, one);
+        return { rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      }, { comments: false });
+    },
+    /** 交出待交队列里的条目：`threads` 给了就是队列的这个子集（按队列顺序），不给是整个队列；`to` 不给是 `session`。回答见 handOut。 */
+    handout: (id, body) => handOut(id, { session: body.session, to: body.to ?? body.session, threads: body.threads === undefined ? undefined : threadList(body) }),
+    /**
+     * 撤回已交出、助手还没动的条目：`item` 是完整的条目编号（<线程>#<轮次>）。条件：这一轮没结束，而且没有任何版本归属到它。
+     * 判断和账的改动在批注队列里，和助手的写入串行：结果只能是撤回成功，或者助手的第一笔写入已经落成、撤回被拒（already_started）。
+     * 成功后这一轮结束，状态是已撤回，线程回到待交队列（队尾；线程已经关闭则不回；已经在队列里则原位），线程的 agent 状态不再是已交出。
+     * 已经是已撤回的再撤回：什么都不动，照常回答。版本记录读不了就拒绝（不把读不到当作没开始）。回答 { item（这一轮的记录）, rev, queue }。
+     */
+    withdraw: (id, body) => {
+      const session = need(body.session, '视图所在的会话');
+      const { thread: threadId, round } = parseItem(need(body.item, '条目编号'));
+      if (round === null) throw invalid('item 要写完整的条目编号（<线程>#<轮次>）');
+      return change(id, async (threads, rounds, book, { rev }) => {
+        const one = find(threads, threadId);
+        const target = (rounds[threadId] ?? []).find((entry) => entry.round === round);
+        if (!target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
+        allowedSync('withdraw', session, { thread: one, round: target });
+        if (target.end?.state !== STATES.withdrawn) {
+          if (target.end) throw new BufferError('already_started', `条目 ${itemId(threadId, round)} 已经结束（${target.end.state === STATES.done ? '已处理' : '没做成'}），撤回不了`);
+          const versions = await factsOf(id);
+          if (versions === null) throw new BufferError('log_failed', `版本记录读不了，没法确认助手有没有开始处理 ${itemId(threadId, round)}，没有撤回`);
+          const started = versions.get(itemId(threadId, round));
+          if (started) throw new BufferError('already_started', `助手已经开始处理条目 ${itemId(threadId, round)}（版本 ${started.firstVersion} 起有写入归属到它），撤回不了`);
+          withdrawRound(target, { at: new Date().toISOString(), by: session });
+          if (one.agent?.status === 'delivered') delete one.agent;
+          if (one.status === 'open' && !book.queue.some((entry) => entry.thread === threadId)) book.queue.push({ thread: threadId, by: session, at: target.end.at });
+        }
+        const record = recordsOf(rounds, threadId, null).find((entry) => entry.round === round);
+        return { item: record, rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      });
+    },
+
     /**
      * 白板上的「问 agent」（agent 能力的 send，请求形状照 OA 的 AgentRequest）发给 `to`（不给就是 `session`）；没送到抛 unavailable。
      * 给 `delivery`（投递编号）而不给 `request` 时是重发：取那一行存下的请求原文再发一次（只在最近 RECENT_DELIVERIES 行里找），
@@ -570,10 +765,16 @@ export function createComments({ host, state, buffer }) {
         const added = message(AGENT, body);
         addMessage(one, added);
         one.agent = { status: 'replied' };
+        // 已撤回的一轮：回复照记，结果不登记、状态不变（收到这个编号的信，是在人撤回之前；这是助手得知撤回的另一个时机）。
+        if (target?.end?.state === STATES.withdrawn) {
+          notice = withdrawnNotice(itemId(threadId, target.round));
+          target = null;
+        }
         if (round === null) {
           const open = list.findLast((entry) => !isEnded(entry));
           const last = list.at(-1);
           if (!last) notice = `批注线程 ${threadId} 没有交给助手的条目（没从「发给助手」交出过），回复已记下，结果没有记。`;
+          else if (!open && last.end?.state === STATES.withdrawn) notice = withdrawnNotice(itemId(threadId, last.round));
           else if (!open) notice = `批注线程 ${threadId} 最近一轮（${itemId(threadId, last.round)}）已经结束，回复已记下，结果没有记。要更新它的结果，thread 填完整的条目编号 ${itemId(threadId, last.round)}。`;
           else if (!roundRecipients(open).has(session)) notice = `批注线程 ${threadId} 当前这一轮（${itemId(threadId, open.round)}）交给了别的会话，不是你这个会话，回复已记下，结果没有记。要报这一轮的结果，thread 填完整的条目编号 ${itemId(threadId, open.round)}；报你收到的那封信里的条目，就填那封信里的条目编号。`;
           else target = open;
@@ -587,13 +788,14 @@ export function createComments({ host, state, buffer }) {
      * `round`：thread 填的是完整条目编号时就是那一轮（没有这一轮抛 not_found，线程也不关闭）；只给线程编号是线程当前没结束的那一轮。
      */
     agentResolve: (id, threadId, round) =>
-      change(id, (threads, rounds) => {
+      change(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         const list = rounds[threadId] ?? [];
         const target = round === null ? list.findLast((entry) => !isEnded(entry)) : list.find((entry) => entry.round === round);
         if (round !== null && !target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
         one.status = 'resolved';
         one.resolvedBy = AGENT;
+        dequeue(book, threadId);
         if (target && !isEnded(target)) endRound(target, 'done', { at: new Date().toISOString(), inferred: true });
         return one;
       }),

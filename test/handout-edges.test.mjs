@@ -1,0 +1,199 @@
+// 交出的边界：多条的信投递失败（场景 6）、队列里的线程在交出前被关闭或删除（场景 7）、「发给助手」等价于放进队列并立刻交出一条（场景 8）、信太长。
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { baselineEnv } from './support/baseline.mjs';
+import { normalize } from './support/golden.mjs';
+import { defer, onElement } from './support/items.mjs';
+import { draft, enqueue, handout, itemsOf, ledgerOf, ledgerPath, queueState, queued } from './support/queue.mjs';
+
+const code = (answer) => answer.body.error?.code;
+const deliveries = async (env) => (await env.svc('GET', `/files/${env.id}/deliveries`)).body;
+
+// ---- 场景 6：多条的信投递失败 ----
+
+for (const [name, tell, message, result] of [
+  ['没送到（会话已归档，told: false）', () => ({ told: false }), /会话已归档/, 'not_told'],
+  ['tell 抛错', () => { throw new Error('通道断了'); }, /通道断了/, 'failed'],
+]) {
+  test(`场景 6：一封三条的信${name}：什么都不落账（账文件一个字节都不变，rev 不涨，没有轮次），队列原样，线程的 agent 状态不变；每个线程记一行没送到的投递；重试能送出`, async (t) => {
+    let failing = true;
+    const env = await baselineEnv(t, { tell: (...args) => (failing ? tell(...args) : { told: true }) });
+    const [a, b, c] = [await draft(env, 'e3'), await draft(env, 'e4'), await draft(env, 'e5')];
+    await enqueue(env, [b.id, a.id, c.id]);
+    const before = await readFile(ledgerPath(env), 'utf8');
+    const failed = await handout(env, { to: 's2' });
+    assert.equal(code(failed), 'unavailable');
+    assert.match(failed.body.error.message, message);
+    assert.equal(await readFile(ledgerPath(env), 'utf8'), before, '账原样');
+    assert.deepEqual([await queued(env), await itemsOf(env)], [[b.id, a.id, c.id], []]);
+    assert.deepEqual((await env.comments.list(env.id)).threads.map((one) => one.agent), [undefined, undefined, undefined]);
+    const lines = (await deliveries(env)).threads;
+    assert.deepEqual(Object.keys(lines).sort(), [a.id, b.id, c.id].sort());
+    for (const id of [a.id, b.id, c.id]) assert.deepEqual([lines[id].result, lines[id].to], [result, 's2']);
+    assert.equal(new Set(Object.values(lines).map((line) => line.id)).size, 3, '每个线程一行，编号各自不同');
+    failing = false;
+    const retry = await handout(env, { to: 's2' });
+    assert.deepEqual(retry.body.items, [`${b.id}#1`, `${a.id}#1`, `${c.id}#1`]);
+    assert.deepEqual(await queued(env), []);
+  });
+}
+
+test('场景 6：会话的工作目录不对（不是这份文件所在的目录）同样算没送到：不落账、队列原样', async (t) => {
+  const env = await baselineEnv(t);
+  const [a, b] = [await draft(env, 'e3'), await draft(env, 'e4')];
+  await enqueue(env, [a.id, b.id]);
+  const before = await readFile(ledgerPath(env), 'utf8');
+  const answer = await handout(env, { to: 's-elsewhere' });
+  assert.ok(['invalid', 'unavailable', 'not_found'].includes(code(answer)), code(answer));
+  assert.equal(await readFile(ledgerPath(env), 'utf8'), before);
+  assert.equal(env.mock.told.length, 0);
+});
+
+// ---- 场景 7：队列里的线程在交出前被关闭或删除 ----
+
+test('场景 7：队列里的线程在交出前被关闭或删除：关闭、删除都在同一次改动里把它移出队列，交出的是剩下的；点名交出已关闭的报 invalid、已删除的报 not_found，什么都不发', async (t) => {
+  const env = await baselineEnv(t);
+  const [a, b, c, d] = [await draft(env, 'e3'), await draft(env, 'e4'), await draft(env, 'e5'), await draft(env, 'e8')];
+  await enqueue(env, [a.id, b.id, c.id, d.id]);
+  await env.comments.setResolved(env.id, b.id, true);
+  await env.comments.remove(env.id, c.id);
+  assert.equal(code(await handout(env, { threads: [b.id] })), 'invalid');
+  assert.equal(code(await handout(env, { threads: [c.id] })), 'not_found');
+  assert.equal(env.mock.told.length, 0);
+  const out = await handout(env);
+  assert.deepEqual(out.body.items, [`${a.id}#1`, `${d.id}#1`]);
+  assert.match(env.mock.told[0].text, /共 2 条/);
+  assert.deepEqual((await itemsOf(env)).map((one) => one.thread), [a.id, d.id]);
+});
+
+test('场景 7：交出之前账被别的版本改过、队列里留着已关闭或已删除的线程（防御）：交出时这些项被略过，不进信', async (t) => {
+  const env = await baselineEnv(t);
+  const [a, b] = [await draft(env, 'e3'), await draft(env, 'e4')];
+  await enqueue(env, [a.id, b.id]);
+  // 手工造：线程 b 关闭了，但队列项还在；另有一项指向不存在的线程。
+  const { writeFile } = await import('node:fs/promises');
+  const stored = await ledgerOf(env);
+  stored.threads.find((one) => one.id === b.id).status = 'resolved';
+  stored.queue.push({ thread: 't-ghost', by: 's1', at: stored.queue[0].at });
+  await writeFile(ledgerPath(env), JSON.stringify(stored));
+  const fresh = await baselineEnv(t);
+  await writeFile(ledgerPath(fresh), JSON.stringify(stored));
+  assert.deepEqual((await queueState(fresh)).queue.map((entry) => entry.thread), [a.id]);
+  const out = await handout(fresh);
+  assert.deepEqual(out.body.items, [`${a.id}#1`]);
+});
+
+test('场景 7：投递期间（tell 还没返回）线程被删：信已经送出，没被删的照常记账，被删的略过并在回答的 skipped 里写明；投递期间线程被关闭：照常记账、移出队列', async (t) => {
+  const gate = defer();
+  const entered = defer();
+  const env = await baselineEnv(t, { tell: async () => { entered.resolve(); await gate.promise; return { told: true }; } });
+  const [a, b, c] = [await draft(env, 'e3'), await draft(env, 'e4'), await draft(env, 'e5')];
+  await enqueue(env, [a.id, b.id, c.id]);
+  const handing = handout(env);
+  await entered.promise;
+  await env.comments.remove(env.id, b.id);
+  await env.comments.setResolved(env.id, c.id, true);
+  gate.resolve();
+  const out = await handing;
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.items, [`${a.id}#1`, `${c.id}#1`]);
+  assert.deepEqual(out.body.skipped, [{ thread: b.id, item: `${b.id}#1`, reason: 'gone' }]);
+  assert.deepEqual(await queued(env), []);
+  assert.deepEqual((await itemsOf(env)).map((one) => [one.item, one.state]), [[`${a.id}#1`, 'delivered'], [`${c.id}#1`, 'delivered']]);
+});
+
+// ---- 场景 8：「发给助手」等价于放进队列并立刻交出一条 ----
+
+const generic = (value, env) => normalize(value, env.exact);
+
+test('场景 8：「发给助手」和「放进队列、交出这一条」发出的知会、投递记录、条目的账逐项一致（只差随机编号和时间）', async (t) => {
+  const run = async (viaQueue) => {
+    const env = await baselineEnv(t);
+    const thread = await env.comments.create(env.id, { ...onElement(['e3', 'e4'], '改成红色'), detail: '数据库形状' });
+    await env.comments.reply(env.id, thread.id, '再补一句');
+    if (viaQueue) {
+      await enqueue(env, [thread.id]);
+      await handout(env, { to: 's2' });
+    } else await env.svc('POST', `/files/${env.id}/comments/send`, { thread: thread.id, session: 's1', to: 's2' });
+    const { threads } = await env.comments.list(env.id);
+    const items = (await env.comments.items(env.id)).items.map((one) => ({ ...one, sentAt: '<AT>' }));
+    const latest = (await deliveries(env)).threads[thread.id];
+    return generic({ told: env.mock.told, thread: threads[0], items, delivery: latest }, env);
+  };
+  const legacy = await run(false);
+  const queued = await run(true);
+  assert.deepEqual(queued, legacy);
+  assert.equal(legacy.told.length, 1);
+  assert.match(legacy.told[0].text, /^信：<l#1>，共 1 条。$/m);
+  assert.doesNotMatch(legacy.told[0].text, /^5\. /m, '一条的信的约定不变（多条的信才多一条）');
+});
+
+test('场景 8：「发给助手」不碰队列：账里不出现 queue、writers，一次改动 rev 加一；线程在队列里时发出去之后移出队列；线程已关闭照样能发（和以前一样）', async (t) => {
+  const env = await baselineEnv(t);
+  const a = await env.comments.create(env.id, onElement(['e3'], '一'));
+  const rev = (await env.comments.list(env.id)).rev;
+  await env.comments.send(env.id, a.id, { session: 's1' });
+  assert.equal((await env.comments.list(env.id)).rev, rev + 1);
+  assert.deepEqual(Object.keys(await ledgerOf(env)), ['rev', 'threads', 'rounds']);
+  const b = await draft(env, 'e4');
+  await enqueue(env, [b.id]);
+  await env.svc('POST', `/files/${env.id}/comments/send`, { thread: b.id, session: 's1' });
+  assert.deepEqual(await queued(env), []);
+  await env.comments.setResolved(env.id, a.id, true);
+  await env.comments.send(env.id, a.id, { session: 's1' });
+  assert.equal(env.mock.told.length, 3);
+});
+
+test('场景 8：「发给助手」的错误和以前一样——线程不存在 not_found、没送到 unavailable（线程不变）、缺会话 invalid', async (t) => {
+  const env = await baselineEnv(t, { tell: () => ({ told: false }) });
+  const a = await env.comments.create(env.id, onElement(['e3'], '一'));
+  await assert.rejects(env.comments.send(env.id, 't-gone', { session: 's1' }), { code: 'not_found' });
+  await assert.rejects(env.comments.send(env.id, a.id, { session: 's1' }), { code: 'unavailable' });
+  await assert.rejects(env.comments.send(env.id, a.id, { to: 's1' }), { code: 'invalid' });
+  assert.deepEqual((await env.comments.list(env.id)).threads[0].agent, undefined);
+});
+
+// ---- 信太长 ----
+
+const heavy = (env, label) => env.comments.create(env.id, { ...onElement(['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10'], `${label}：${'说明'.repeat(200)}`), label: `标签${'很'.repeat(80)}`, detail: '详'.repeat(300) });
+
+test('信太长：先按现有规则截短每条的批注原文；固定部分仍然放不下就拒绝（too_large），错误里写明按队列顺序最多能放几条；不发、不落账、队列原样，不会悄悄拆成几封；按它说的少交几条就行', async (t) => {
+  const env = await baselineEnv(t);
+  const ids = [];
+  for (let n = 0; n < 8; n += 1) ids.push((await heavy(env, `第${n}条`)).id);
+  await enqueue(env, ids);
+  const before = await readFile(ledgerPath(env), 'utf8');
+  const refused = await handout(env);
+  assert.equal(code(refused), 'too_large');
+  assert.equal(refused.status, 413);
+  const fit = Number(/最前面的 (\d+) 条放得下/.exec(refused.body.error.message)?.[1]);
+  assert.ok(fit >= 1 && fit < 8, refused.body.error.message);
+  assert.match(refused.body.error.message, /不能|放不下 8 条/);
+  assert.equal(env.mock.told.length, 0, '一封都没发');
+  assert.equal(await readFile(ledgerPath(env), 'utf8'), before);
+  assert.deepEqual(await queued(env), ids);
+  // 比它说的多一条放不下，正好这么多放得下。
+  assert.equal(code(await handout(env, { threads: ids.slice(0, fit + 1) })), 'too_large');
+  const out = await handout(env, { threads: ids.slice(0, fit) });
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.items, ids.slice(0, fit).map((id) => `${id}#1`));
+  assert.ok(env.mock.told[0].text.length <= 4000);
+  assert.deepEqual(await queued(env), ids.slice(fit));
+});
+
+test('信太长：批注原文太长但固定部分放得下：不拒绝，每条的原文截短并写明用 thread 工具读全文（沿用现有规则）', async (t) => {
+  const env = await baselineEnv(t);
+  const ids = [];
+  for (const label of ['e3', 'e4', 'e5']) {
+    const one = await env.comments.create(env.id, onElement([label], `开头${'字'.repeat(1300)}`));
+    for (const n of [2, 3, 4]) await env.comments.reply(env.id, one.id, `第 ${n} 条${'字'.repeat(1300)}`);
+    ids.push(one.id);
+  }
+  await enqueue(env, ids);
+  const out = await handout(env);
+  assert.equal(out.status, 200);
+  const { text } = env.mock.told[0];
+  assert.equal(text.match(/批注太长，这里截断了/g).length, 3);
+  assert.ok(text.length <= 4000);
+});

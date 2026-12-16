@@ -37,7 +37,7 @@ test('状态由账（结束的标记）和版本记录里的事实（有没有�
   assert.deepEqual([materialize('t-a', one, undefined).state, materialize('t-a', one, undefined).reason, materialize('t-a', one, undefined).versionPoint], ['failed', '做到一半', null], '没做成又没有归属的版本：没有版本点');
   endRound(one, 'done', { at, inferred: true });
   assert.deepEqual([materialize('t-a', one, undefined).reason, materialize('t-a', one, undefined).inferred], [null, true], '再报一次以最后一次为准');
-  assert.ok(Object.values(STATES).length === 4);
+  assert.ok(Object.values(STATES).length === 5, '四种加上已撤回（待交队列的需求新增）');
 });
 
 test('当前的一轮：最近一个没结束的，都结束了是最近一轮，没有轮次是 undefined', () => {
