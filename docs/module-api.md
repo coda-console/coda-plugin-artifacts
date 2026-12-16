@@ -33,7 +33,7 @@ files/<文件编号>/
   ops.jsonl        操作记录，一行一条（见第 5 节）
   snapshots/       快照 <版本>.json：读旧版本时少重放一些的缓存，可以删掉（第 12 节）
   blobs/           大字段 <sha256>：ops.jsonl 和快照里不小于 4 KiB 的字符串，按内容哈希存一份（第 5 节）。不回收
-  comments.json    批注线程和条目 { rev, threads, rounds? }（第 10 节）
+  comments.json    批注线程、条目和待交队列 { rev, threads, rounds?, queue?, writers? }（第 10 节）
   deliveries.jsonl 投递记录，一行一次（第 10 节）
 last/<散列>.json   每个会话上次打开的白板 { session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（「平台诊断」手动存的；启动有一步过了上限或出错时自动存的，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
@@ -325,6 +325,11 @@ await comments.checkItem(id, item);                        // 只核对 item 在
 await comments.agentReport(id, thread, round, text, result, { session }); // → { thread, notice }：回复并报结果（done、failed），round 为 null 时按线程当前一轮、收件会话登记
 await comments.agentResolve(id, thread, round);            // → 线程：关闭，那一轮（round 为 null 是当前一轮）没结束就补记已处理
 await comments.items(id);                                  // → { rev, items }：这个文件的全部条目
+await comments.queue(id);                                  // → { rev, queue, threads }：待交队列和每个线程在流程的哪一站
+await comments.enqueue(id, { session, threads });          // → { rev, queue }：放进待交队列（全有或全无）
+await comments.dequeue(id, { session, threads });          // → { rev, queue }：移出
+await comments.handout(id, { session, to?, threads? });    // → { letter, items, skipped, rev, queue }：把队列（或子集）合成一封信交出
+await comments.withdraw(id, { session, item });            // → { item, rev, queue }：撤回已交出、助手还没动的条目
 ```
 
 `close()` 的约定：

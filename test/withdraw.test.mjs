@@ -317,3 +317,24 @@ test('不带编号的写入：已撤回的条目不参与推断（它不是处�
   const loose = await writeText(env, '无编号', { elem: 'e5' });
   assert.deepEqual([loose.item, loose.inferred, loose.notice], [`${b.id}#1`, true, undefined]);
 });
+
+test('投递期间信里写的那一轮被撤回：撤回算数，这封信不记账（skipped: withdrawn），线程仍在队列里、轮次仍是已撤回；再交出是新的一轮', async (t) => {
+  const gate = defer();
+  const entered = defer();
+  let told = 0;
+  const env = await baselineEnv(t, { tell: async () => { told += 1; if (told === 2) { entered.resolve(); await gate.promise; } return { told: true }; } });
+  const a = await draft(env, 'e3');
+  await deliver(env, [a.id]);
+  await enqueue(env, [a.id]); // 重发：信里写的还是 #1
+  const handing = handout(env);
+  await entered.promise;
+  assert.equal((await withdraw(env, `${a.id}#1`)).status, 200);
+  gate.resolve();
+  const out = await handing;
+  assert.equal(out.status, 200);
+  assert.deepEqual([out.body.items, out.body.skipped], [[], [{ thread: a.id, item: `${a.id}#1`, reason: 'withdrawn' }]]);
+  assertShape((await itemsOf(env))[0], { state: 'withdrawn' });
+  assert.equal((await itemsOf(env))[0].letters.length, 1, '第二封信没有记');
+  assert.deepEqual(await queued(env), [a.id]);
+  assert.deepEqual((await handout(env)).body.items, [`${a.id}#2`]);
+});
