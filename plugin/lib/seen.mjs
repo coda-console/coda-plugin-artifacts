@@ -90,7 +90,7 @@ export function createSeen({ state, buffer }) {
 
   async function save(id, entry, { strict }) {
     try {
-      await writeAtomic(pathOf(id), JSON.stringify(buildSeen(entry), null, 2) + '\n');
+      await writeAtomic(pathOf(id), JSON.stringify(checkSeen(buildSeen(entry)), null, 2) + '\n'); // 写出前自检：写不出不合法的文件
       entry.dirty = false;
       entry.damaged = false;
     } catch (error) {
@@ -104,6 +104,7 @@ export function createSeen({ state, buffer }) {
     const map = entry[role];
     const current = map.get(session)?.version ?? null;
     const { to = null, force = false, persist = false, value = null } = await fn(current);
+    if (to !== null && !(Number.isSafeInteger(to) && to >= 0)) throw new TypeError(`位置应为非负整数：${to}`);
     if (to !== null && (current === null || to > current || (force && to !== current))) {
       map.set(session, { version: to, at: new Date().toISOString() });
       entry.dirty = true;
