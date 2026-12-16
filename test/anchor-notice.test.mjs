@@ -69,20 +69,25 @@ test('10. 锚点元素没被改过（别的元素被改、或只是改成原值�
   assert.equal('anchorNotice' in written, false);
 });
 
-test('10. 锚点元素是自己（这个会话的助手）改的：不提示；别人改过之后自己又改了也不提示，自己改过之后别人又改了才提示', async (t) => {
+test('10. 锚点元素只有自己（这个会话的助手）改过：不提示；别人改过之后自己又改了，照样提示别人最近一次的改动；自己改过之后别人又改了，提示别人的', async (t) => {
   const env = await baselineEnv(t);
   const letter = await handOut(env, 'e3', 's1');
   const read = await env.call('read', { file: FILE });
   const own = await env.call('write', { file: FILE, item: letter.id, writes: [update('elements/e3', { text: '自己改' }, hashIn(read, 'e3'))] });
   assert.equal('anchorNotice' in own, false);
-  assert.equal('anchorNotice' in await thread(env, letter.id), false);
-  await person(env, 's2', [update('elements/e3', { text: '人改' })]);
-  assert.equal((await thread(env, letter.id)).anchorNotice.changed[0].actor, 'person', '自己改过之后别人又改了');
+  assert.equal('anchorNotice' in await thread(env, letter.id), false, '只有自己改过');
+  await person(env, 's2', [update('elements/e3', { text: '人改' })]); // 版本 3
+  assert.deepEqual((await thread(env, letter.id)).anchorNotice.changed, [{ path: 'elements/e3', version: 3, actor: 'person', op: 'edited' }], '自己改过之后别人又改了');
+  // 助手读到新哈希后自己又改 e3（带条目）：别人改过这件事还在，提示别人最近一次的改动（版本 3、人），不被自己的后续写入抹掉。
   const fresh = await env.call('read', { file: FILE, ids: ['e3'] });
-  await env.call('write', { file: FILE, item: letter.id, writes: [update('elements/e3', { text: '自己又改' }, fresh.full[0].hash)] });
-  assert.equal('anchorNotice' in await thread(env, letter.id), false, '别人改过之后自己看过又改了（写要带 ifMatch）');
-  // 别的会话的助手的提示不看 s1 改的：s2 读这个线程，s1 的改动对它是别人的。
-  assert.deepEqual((await thread(env, letter.id, 's2')).anchorNotice.changed.map(({ actor, session }) => [actor, session]), [['agent', 's1']]);
+  const again = await env.call('write', { file: FILE, item: letter.id, writes: [update('elements/e3', { text: '自己又改' }, fresh.full[0].hash)] });
+  assert.deepEqual(again.anchorNotice.changed, [{ path: 'elements/e3', version: 3, actor: 'person', op: 'edited' }]);
+  assert.deepEqual((await thread(env, letter.id)).anchorNotice.changed, [{ path: 'elements/e3', version: 3, actor: 'person', op: 'edited' }]);
+  // 别人又改了一次：最近一次别人的改动是这一次。
+  await person(env, 's2', [update('elements/e3', { text: '人又改' })]); // 版本 5
+  assert.equal((await thread(env, letter.id)).anchorNotice.changed[0].version, 5);
+  // 别的会话的助手读同一个线程：s1 的改动对它是别人的，最近一次别人的改动是人的版本 5。
+  assert.deepEqual((await thread(env, letter.id, 's2')).anchorNotice.changed.map(({ actor, version }) => [actor, version]), [['person', 5]]);
 });
 
 test('10. 锚点是整块白板或一处位置（没有元素编号）：不提示，不管别人改了什么', async (t) => {

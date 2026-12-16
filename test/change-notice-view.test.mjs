@@ -108,6 +108,7 @@ test('14. 视图的位置和助手的位置各存各的：同一个会话编号�
   assert.equal((await changes(env, 's1')).body.others.length, 1, '视图 s1 的位置没被助手领走');
   await seen(env, { session: 's1' });
   assert.equal((await changes(env, 's1')).body.others.length, 0);
+  await env.call('read', { file: FILE }); // 助手的下一次调用：上一个告知算收到了，位置落盘
   await person(env, 'v2', [update('elements/e4', { text: '又改' })]);
   await env.buffer.close();
   await seenFor(env.buffer, env.state).settled();

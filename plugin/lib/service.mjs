@@ -168,10 +168,12 @@ const viewSession = (value) => {
 };
 
 // 这个视图上次看到的版本之后别人改了哪些。从没看过（没有位置，或位置比版本记录还新）：since 为 null，others 为空，视图不用高亮。
+// 先读位置、再读版本记录：版本记录只会更新，位置不会比它新。
 async function viewChanges(seen, state, id, session) {
   await readMeta(state, id); // 核对编号
+  viewSession(session);
+  const since = await seen.get(id, 'views', session);
   const log = await readHistory(state, id);
-  const since = await seen.get(id, 'views', viewSession(session));
   if (since === null || since > log.head) return { since: null, current: log.head, others: [] };
   const report = changesSince(log, { since, who: { actor: 'person', session }, splitPersons: true });
   return {
@@ -182,19 +184,19 @@ async function viewChanges(seen, state, id, session) {
   };
 }
 
-// 视图报「看到哪了」：只往前（比现在的位置小的不动），不能比版本记录里最新的版本还新。写盘失败直接报错（视图靠它记住看到哪了）。
+// 视图报「看到哪了」：只往前（比现在的位置小的不动），不能比版本记录里最新的版本还新。写盘失败直接报错（视图靠它记住看到哪了），位置回到失败之前。
+// 版本头在位置队列里的这一步里读：并发的两个请求按先后各自看到当时最新的版本头，晚到的旧请求不会把位置退回去；
+// 位置比版本头还新（状态目录被换过）才退回来。
 async function viewSeen(seen, state, id, { session, version }) {
   await readMeta(state, id);
   viewSession(session);
-  const log = await readHistory(state, id);
-  const to = version === undefined ? log.head : version;
-  if (!Number.isInteger(to) || to < 0 || to > log.head) throw new BufferError('invalid', `version 应为 0～${log.head} 的整数（现在最新的版本是 ${log.head}）`);
-  // 位置比版本记录还新（状态目录被换过）：GET 当没有位置，这里也从头来（退回到 to），不然它永远回不到有效的位置。
-  const since = await seen.step(id, 'views', session, (current) => {
+  return seen.step(id, 'views', session, async (current) => {
+    const log = await readHistory(state, id);
+    const to = version === undefined ? log.head : version;
+    if (!Number.isInteger(to) || to < 0 || to > log.head) throw new BufferError('invalid', `version 应为 0～${log.head} 的整数（现在最新的版本是 ${log.head}）`);
     const stale = current !== null && current > log.head;
-    return { to, force: stale, persist: current === null || to > current || stale, value: stale ? to : Math.max(current ?? 0, to) };
+    return { to, force: stale, persist: current === null || to > current || stale, value: { since: stale ? to : Math.max(current ?? 0, to), current: log.head } };
   }, { strict: true });
-  return { since, current: log.head };
 }
 
 export function filesHandler(buffer, comments, state) {

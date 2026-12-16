@@ -67,7 +67,7 @@ test('读：没有文件、读不了、结构不对都回答 ok: false（区分�
   assert.deepEqual(await readSeen(env.state, ID), { ok: false, damaged: true });
   await writeFile(env.path, JSON.stringify(good));
   const read = await readSeen(env.state, ID);
-  assert.deepEqual([read.ok, [...read.agents], [...read.views]], [true, [['s1', { version: 3, at: AT }]], [['v1', { version: 0, at: AT }]]]);
+  assert.deepEqual([read.ok, [...read.agents], [...read.views]], [true, [['s1', { version: 3, at: AT, seq: 0, hold: null }]], [['v1', { version: 0, at: AT, seq: 0, hold: null }]]]);
 });
 
 test('每条写出路径写出的文件都读得回来：第一次出现、告知、视图前移、释放时写盘、修复损坏的、裁剪', async () => {

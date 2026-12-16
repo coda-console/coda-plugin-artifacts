@@ -119,7 +119,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 - `others`：别人改了哪些，按谁分组：`actor` 是 `person`（人，在白板视图里）、`agent`（另一个助手会话，`session` 是它的会话编号）、`external`（有人直接改了文件）。每组有 `from`、`to`（版本范围）、`versions`（几个版本）、`paths`（动了几个文档），`elements`（改了哪些元素：`count`、`ids`）和 `meta`（改没改标题、顺序）；恢复到旧版本的单独成组，带 `restoredFrom`。
 - `mine`：这段时间你自己改了哪些，方便对照。你自己的改动不会出现在 `others` 里；同一个会话侧栏里的人和你不是同一个：人改的算别人的。
-- `since`、`version`：从哪个版本之后、到哪个版本为止。告知之后你的读取位置前移，同一段改动不会再说第二遍；位置存在插件里，隔一阵、重开之后还在。
+- `since`、`version`：从哪个版本之后、到哪个版本为止。告知之后你的读取位置前移，同一段改动不会再说第二遍；位置存在插件里，隔一阵还在。插件重启时可能把刚说过的一段再说一遍（宁可重复，不会漏），别人的改动看到重复的不用慌。
 - 改动多时只列一部分：每边最多列 5 组，一组最多列 15 个文档（`more` 是没列出的个数），`totals` 写明总数，`truncated: true`。要看全，用 `coda-artifacts_artifact_versions` 列版本、`coda-artifacts_artifact_compare` 比较两版。
 - `earlierGone`：你上次被告知之后，更早的改动记录已经不在了（`oldest` 是最早保留的版本），列出的不全：重新读取白板，别再按以前读到的内容改。
 - `write` 写成功时附告知，是说「写之前（含你写入的同时）别人改了哪些」，你的写入已经成了；写被拒绝（`written: false`）时也附，多半就是因为别人改了。拿到告知后，要改的元素先重新 `read`（带 `ids`）再动手，用新的 `hash`。
@@ -127,7 +127,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 ## 批注锚点上的改动：`anchorNotice`
 
-批注线程交给你之后，它锚着的元素可能被别人改了。带 `item` 写入（成功或被拒绝），或用 `coda-artifacts_artifact_thread` 读这个线程时，要是这一条锚着的元素**自这一轮交出时的版本以来被别人改过**，结果里多带 `anchorNotice`：`item`、`base`（这一轮交出时的版本）、`changed`（每个被改的文档最近一次是哪个版本、谁改的、`op`，最多 10 个）、`total`。你自己改的不算；别人改过之后你又读了、改了的也不算。锚点是整块白板、一处位置（没有元素编号）时没有这个提示。动手前先读最新的内容，要看改了什么用 `coda-artifacts_artifact_compare` 比较 `base` 和现在。
+批注线程交给你之后，它锚着的元素可能被别人改了。带 `item` 写入（成功或被拒绝），或用 `coda-artifacts_artifact_thread` 读这个线程时，要是这一条锚着的元素**自这一轮交出时的版本以来被别人改过**，结果里多带 `anchorNotice`：`item`、`base`（这一轮交出时的版本）、`changed`（每个被改的文档最近一次是哪个版本、谁改的、`op`，最多 10 个，每个文档给别人最近一次的）、`total`。只有你自己改过的元素不提示；别人改过之后你又改了也照样提示（你的改动抹不掉别人改过这件事）。锚点是整块白板、一处位置（没有元素编号）时没有这个提示。动手前先读最新的内容，要看改了什么用 `coda-artifacts_artifact_compare` 比较 `base` 和现在。
 
 ## 批注
 

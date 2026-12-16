@@ -134,14 +134,14 @@ export function noticeBody(report, format) {
 
 /**
  * 一条批注锚着的文档（`paths`）自基准版本 `base` 之后（到 `upTo`）有没有被别人改过。回答 { changed, total }：
- * changed 是每个被别人改过的文档最近一次改动 [{ path, version, actor, session?, op }]（按路径排，最多 ANCHOR_LIMIT 个），total 是被别人改过的文档个数。
- * 一个文档在别人改过之后又被读者自己改过（写进去要带 ifMatch，读者看过了别人的改动），不算。没有被别人改过的 changed 为空。
+ * changed 是每个被别人改过的文档，别人最近一次的改动 [{ path, version, actor, session?, op }]（按路径排，最多 ANCHOR_LIMIT 个），total 是被别人改过的文档个数。
+ * 只要基准之后有别人的改动就算，读者自己之后又改过也不影响（自己改的不会盖掉「别人改过」这件事，也不是别人的最近一次）。没有被别人改过的 changed 为空。
  */
 export function anchorChanges(history, { base, paths, who, upTo = history.head }) {
   const wanted = new Set(paths);
-  const last = new Map(); // 路径 → 最近一次实质改动 { version, actor, session, op, mine }
+  const last = new Map(); // 路径 → 别人最近一次实质改动 { version, actor, session, op }
   for (const version of history.versions) {
-    if (version.v <= base || version.v > upTo) continue;
+    if (version.v <= base || version.v > upTo || isMine(version, who)) continue;
     const net = new Map();
     for (const entry of version.entries) {
       if (!wanted.has(entry.path) || !history.format.isPersisted(entry.path)) continue;
@@ -150,10 +150,10 @@ export function anchorChanges(history, { base, paths, who, upTo = history.head }
     }
     for (const [path, { before, after }] of net) {
       if (isDeepStrictEqual(before, after)) continue;
-      last.set(path, { version: version.v, actor: version.actor, session: version.session ?? null, op: before === null ? 'added' : after === null ? 'deleted' : 'edited', mine: isMine(version, who) });
+      last.set(path, { version: version.v, actor: version.actor, session: version.session ?? null, op: before === null ? 'added' : after === null ? 'deleted' : 'edited' });
     }
   }
-  const others = [...last].filter(([, one]) => !one.mine).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const others = [...last].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return {
     changed: others.slice(0, ANCHOR_LIMIT).map(([path, one]) => ({ path, version: one.version, actor: one.actor, ...(one.actor === 'agent' && one.session !== null ? { session: one.session } : {}), op: one.op })),
     total: others.length,

@@ -18,6 +18,8 @@ const person = (env, session, writes) => env.buffer.write(env.id, writes, { acto
 const hashIn = (read, id) => read.elements.find((element) => element.id === id).hash;
 /** 会话 session 改元素 id 的文字。ifMatch 用 hash，不给就先读一次（这次读会领走别人的改动告知：要看写的结果里的告知时，先读好 hash 再给）。 */
 const edit = async (env, id, text, session = 's1', hash) => env.call('write', { file: FILE, writes: [update(`elements/${id}`, { text }, hash ?? hashIn(await env.call('read', { file: FILE }, session), id))] }, session);
+/** 等后台写盘（上一次告知被确认之后的、释放时顺带的）做完。 */
+const settled = (env) => seenFor(env.buffer, env.state).settled();
 const seenPath = (env) => join(env.state, 'files', env.id, 'seen.json');
 const headOf = async (env) => (await readHistory(env.state, env.id)).head;
 /** 关掉缓冲层，用同一个工作目录和状态目录再起一套（位置存储是全新的，从盘上读）。 */
@@ -142,6 +144,7 @@ test('5. 写入因哈希对不上被整批拒绝时也附告知；按结果里�
   assert.equal(retried.written, true);
   assert.equal('changeNotice' in retried, false, '拒绝时已经告知过：重试不重复');
   // 其他错误（写法不对、不让写的路径）照旧抛错，不改位置。
+  await settled(env);
   const before = await readFile(seenPath(env), 'utf8');
   assert.deepEqual((await failure(() => env.call('write', { file: FILE, writes: [{ op: 'set', path: 'board/inks', data: {}, ifMatch: null }] }))).code, 'invalid');
   assert.equal(await readFile(seenPath(env), 'utf8'), before);
@@ -165,12 +168,13 @@ test('6. 会话第一次碰这个文件就是写入（没读过）：不告知�
   assert.equal((await readSeen(env.state, env.id)).agents.get('s3').version, await headOf(env));
 });
 
-test('7. 关掉重开后读取位置还在：告知过的不再说，没告知的照样说', async (t) => {
+test('7. 关掉重开后读取位置还在：告知过并被确认的不再说，没告知的照样说', async (t) => {
   let env = await baselineEnv(t);
   await env.call('read', { file: FILE });
   await env.call('read', { file: FILE }, 's2');
   await person(env, 's3', [update('elements/e3', { text: '人改的' })]);
   assert.equal((await env.call('read', { file: FILE })).changeNotice.others.length, 1, 's1 被告知');
+  assert.equal('changeNotice' in await env.call('read', { file: FILE }), false, '下一次调用来了：上一个告知算收到了，位置落盘');
   env = await restart(env);
   t.after(() => env.buffer.close().catch(() => {}));
   assert.equal('changeNotice' in await env.call('read', { file: FILE }), false, 's1 已经被告知过，重开后不重复');
@@ -358,6 +362,7 @@ test('11. 读取位置比版本记录里最早保留的版本还旧：告知里�
   assert.deepEqual(read.changeNotice.others.map(({ from, to }) => [from, to]), [[4, 6]], '列出还留着的');
   assert.equal(read.changeNotice.version, 6);
   assert.equal('changeNotice' in await env.call('read', { file: FILE }), false, '说过之后位置前移');
+  await settled(env);
   // 位置刚好接得上（最早保留的版本是位置的下一个）不算缺。
   await writeFile(seenPath(env), JSON.stringify({ v: 1, agents: { s2: { version: 3, at: '2026-01-01T00:00:00.000Z' } }, views: {} }));
   assert.equal('earlierGone' in (await env.call('read', { file: FILE }, 's2')).changeNotice, false);
@@ -394,6 +399,9 @@ test('12. 同一会话在两个文件上的位置互不影响；文件被移走�
   assert.equal('changeNotice' in await env.call('read', { file: FILE }), false);
   await env.buffer.write(otherId, [update('elements/e4', { text: '第二个文件的人的改动' })], { actor: 'person', session: 's2' });
   assert.deepEqual((await env.call('read', { file: other })).changeNotice.others.map(({ elements }) => elements.ids), [['e4']]);
+  await env.call('read', { file: other }); // 下一次调用：上一个告知算收到了
+  await env.call('read', { file: FILE });
+  await settled(env);
   assert.equal((await readSeen(env.state, otherId)).agents.get('s1').version, 2);
   assert.equal((await readSeen(env.state, env.id)).agents.get('s1').version, 2);
   // 文件移走：读和写的错误和以前一样（not_found），版本照常查，别的文件不受影响。

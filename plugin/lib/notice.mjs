@@ -53,7 +53,8 @@ export function createNotices({ state, buffer, comments, toolName }) {
         if (position > head) return {}; // 别的调用刚把位置前移到了更新的版本
         const report = changesSince(history, { since: position, upTo: upTo ?? history.head, who });
         if (report.others.length === 0 && !report.earlierGone) return { to: report.upTo }; // 只有自己的改动：位置前移，不告知，不写盘
-        return { to: report.upTo, persist: true, value: noticeBody(report, history.format) };
+        // 告知了别人的改动：位置先只在内存里前移（told），落盘要等这个会话的下一次调用确认结果收到了（seen.mjs 文件头），免得中途退出漏告知。
+        return { to: report.upTo, told: true, value: noticeBody(report, history.format) };
       });
       if (body) found.changeNotice = { message: changeMessage(body, toolName), ...body };
     } catch (error) {
