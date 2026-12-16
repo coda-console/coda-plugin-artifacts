@@ -18,19 +18,23 @@ const ledger = (extra = {}) => ({ rev: 1, threads: [{ id: 't-a', messages: [] }]
 const CASES = [
   ['没有 queue、writers（0.1.4 和起点提交写的）', ledger(), true],
   ['queue 为空数组', ledger({ queue: [] }), true],
-  ['queue 一项', ledger({ queue: [{ thread: 't-a', by: 's1', at }] }), true],
-  ['queue 两项（线程不同）', ledger({ queue: [{ thread: 't-a', by: 's1', at }, { thread: 't-b', by: 's2', at }] }), true],
+  ['queue 一项', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 's1', at }] }), true],
+  ['queue 两项（线程不同）', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 's1', at }, { id: 'q-2', thread: 't-b', by: 's2', at }] }), true],
   ['queue 不是数组', ledger({ queue: {} }), false],
   ['queue 是 null', ledger({ queue: null }), false],
   ['queue 项不是对象', ledger({ queue: ['t-a'] }), false],
-  ['queue 项缺 thread', ledger({ queue: [{ by: 's1', at }] }), false],
-  ['queue 项 thread 为空串', ledger({ queue: [{ thread: '', by: 's1', at }] }), false],
-  ['queue 项缺 by', ledger({ queue: [{ thread: 't-a', at }] }), false],
-  ['queue 项 by 为空串', ledger({ queue: [{ thread: 't-a', by: '', at }] }), false],
-  ['queue 项 by 不是字符串', ledger({ queue: [{ thread: 't-a', by: 3, at }] }), false],
-  ['queue 项缺 at', ledger({ queue: [{ thread: 't-a', by: 's1' }] }), false],
-  ['queue 项 at 不是字符串', ledger({ queue: [{ thread: 't-a', by: 's1', at: 5 }] }), false],
-  ['queue 同一个线程两项', ledger({ queue: [{ thread: 't-a', by: 's1', at }, { thread: 't-a', by: 's2', at }] }), false],
+  ['queue 项缺 thread', ledger({ queue: [{ id: 'q-1', by: 's1', at }] }), false],
+  ['queue 项缺 id', ledger({ queue: [{ thread: 't-a', by: 's1', at }] }), false],
+  ['queue 项 id 为空串', ledger({ queue: [{ id: '', thread: 't-a', by: 's1', at }] }), false],
+  ['queue 项 id 不是字符串', ledger({ queue: [{ id: 7, thread: 't-a', by: 's1', at }] }), false],
+  ['queue 两项 id 相同（线程不同）', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 's1', at }, { id: 'q-1', thread: 't-b', by: 's1', at }] }), false],
+  ['queue 项 thread 为空串', ledger({ queue: [{ id: 'q-1', thread: '', by: 's1', at }] }), false],
+  ['queue 项缺 by', ledger({ queue: [{ id: 'q-1', thread: 't-a', at }] }), false],
+  ['queue 项 by 为空串', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: '', at }] }), false],
+  ['queue 项 by 不是字符串', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 3, at }] }), false],
+  ['queue 项缺 at', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 's1' }] }), false],
+  ['queue 项 at 不是字符串', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 's1', at: 5 }] }), false],
+  ['queue 同一个线程两项', ledger({ queue: [{ id: 'q-1', thread: 't-a', by: 's1', at }, { thread: 't-a', by: 's2', at }] }), false],
   ['writers 为空对象', ledger({ writers: {} }), true],
   ['writers 线程 → 会话', ledger({ writers: { 't-a': 's1' } }), true],
   ['writers 是数组', ledger({ writers: ['s1'] }), false],
@@ -64,13 +68,13 @@ test('账的字段校验表：每一行合法的读得进、不合法的抛错�
     if (valid) assert.doesNotThrow(() => checkLedger(structuredClone(value)), name);
     else assert.throws(() => checkLedger(structuredClone(value)), /comments\.json 的结构不对/, name);
   }
-  assert.ok(CASES.filter(([, , valid]) => !valid).length >= 25);
+  assert.ok(CASES.filter(([, , valid]) => !valid).length >= 29);
   for (const bad of [null, [], 'x', 3]) assert.throws(() => checkLedger(bad), /不是对象/);
 });
 
 test('读到结构不对的账（queue、writers、已撤回的结束标记缺 by）：不带 item 的写入照常写，带 item 的报不可用；列线程、读队列都报错，不给错的状态', async (t) => {
   for (const [name, broken] of [
-    ['queue 重复', { queue: [{ thread: 't-x', by: 's1', at }, { thread: 't-x', by: 's1', at }] }],
+    ['queue 重复', { queue: [{ id: 'q-1', thread: 't-x', by: 's1', at }, { id: 'q-2', thread: 't-x', by: 's1', at }] }],
     ['writers 的值为空', { writers: { 't-x': '' } }],
     ['已撤回的结束标记缺 by', { rounds: { 't-x': [{ round: 1, base: 1, letters: [letter], end: { state: 'withdrawn', at, reason: null, inferred: false } }] } }],
   ]) {

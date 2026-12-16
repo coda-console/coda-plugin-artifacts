@@ -184,6 +184,13 @@ export function askText({ path, request, format, toolName }) {
 
 const SAMPLE_LETTER = `l-${'0'.repeat(12)}`;
 
+/** 按队列项的编号移出（交出返回后只移出出发时选中的那些项）。 */
+function dequeueEntries(book, entryIds) {
+  book.queue = book.queue.filter((entry) => !entryIds.includes(entry.id));
+}
+/** 一个线程里人写的批注（编号和文字）：交出期间有没有新的人的批注，比这个。 */
+const humanWords = (thread) => JSON.stringify(thread.messages.filter((one) => one.author.kind === 'person').map((one) => [one.id, one.text]));
+
 /** 把线程移出待交队列（不在队列里什么都不做）；回答在不在过。 */
 function dequeue(book, threadId) {
   const at = book.queue.findIndex((one) => one.thread === threadId);
@@ -227,15 +234,20 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 在队列里改一个文件的线程、条目和待交队列：`fn(threads, rounds, book, { rev })` 在副本上改，回答结果；写盘成功才生效，涨 rev 并推事件。
    * `rounds` 是账（线程编号 → 轮次的数组）；`book`：{ queue, writers }，待交队列（数组，按顺序）和线程的写者（线程编号 → 会话）；`rev` 是这次改完之后的版本号。
    * 事件：默认推 `{ type: 'comments', rev }`（线程变了）；队列的内容变了另推 `{ type: 'queue', rev }`；`comments: false` 是只动队列的改动，不推 comments 事件。
+   * `idempotent: true`：这次改动要是什么都没改，不写盘、不涨 rev、不推事件（回答的 rev 取现在的）。
    * 写盘之前先过 checkLedger：写出的账一定读得回来，写不出合法账的改动不落盘（抛错，账不动）。
    */
-  async function mutate(id, fn, { comments = true } = {}) {
+  async function mutate(id, fn, { comments = true, idempotent = false } = {}) {
     const current = await load(id);
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
     const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}) };
     const queueBefore = JSON.stringify(book.queue);
+    const whole = () => JSON.stringify([threads, rounds, book.queue, book.writers]);
+    const before = idempotent ? whole() : null;
     const result = await fn(threads, rounds, book, { rev: current.rev + 1 });
+    // idempotent：什么都没改（重复撤回、放进已经在队列里的、移出不在队列里的）就什么都不做：不写盘、不涨 rev、不推事件；回答里的 rev 是现在的。
+    if (idempotent && whole() === before) return structuredClone({ ...result, rev: current.rev });
     const next = checkLedger(buildLedger({ rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers }));
     await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
     current.rev = next.rev;
@@ -245,7 +257,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     current.writers = book.writers;
     if (comments) buffer.publish(id, { type: 'comments', rev: next.rev });
     if (JSON.stringify(book.queue) !== queueBefore) buffer.publish(id, { type: 'queue', rev: next.rev });
-    return structuredClone(result);
+    return structuredClone(idempotent ? { ...result, rev: next.rev } : result);
   }
   const change = (id, fn, options) => enqueue(id, () => mutate(id, fn, options));
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
@@ -352,7 +364,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   /** 队列里还有效的项（线程还在、还开着），按队列顺序。关闭、删除都在同一次改动里把线程移出队列，这里是防账被别的版本改过的兜底。 */
   const liveQueue = (ledger) => (ledger.queue ?? []).filter((entry) => ledger.threads.some((one) => one.id === entry.thread && one.status === 'open'));
   /** 队列给视图的样子：[{ thread, position（从 1 起）, by（谁放进队列的）, at, writer（谁写下这个线程的，不知道为 null） }]。 */
-  const queueView = (queue, writers = {}) => queue.map((entry, n) => ({ thread: entry.thread, position: n + 1, by: entry.by, at: entry.at, writer: writers[entry.thread] ?? null }));
+  const queueView = (queue, writers = {}) => queue.map((entry, n) => ({ id: entry.id, thread: entry.thread, position: n + 1, by: entry.by, at: entry.at, writer: writers[entry.thread] ?? null }));
   const need = (value, what) => {
     if (typeof value !== 'string' || value === '') throw invalid(`要给出${what}`);
     return value;
@@ -378,9 +390,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const meta = await readMeta(state, id);
     let ids;
     let before;
+    let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
     if (legacy) {
       ids = asked;
       before = [await thread(id, asked[0])];
+      departing = new Map([[asked[0], ((await load(id)).queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
     } else {
       need(session, '视图所在的会话');
       const ledger = await load(id);
@@ -394,6 +408,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       ids = asked === undefined ? queued : queued.filter((one) => asked.includes(one));
       if (ids.length === 0) throw invalid('待交队列是空的，没有可以交出的');
       before = ids.map((one) => structuredClone(find(ledger.threads, one)));
+      departing = new Map(ids.map((one) => [one, liveQueue(ledger).filter((entry) => entry.thread === one).map((entry) => entry.id)]));
     }
     allowedSync('handout', session, { threads: ids, to });
     // 第一段（投递之前）：没有轮次或上一轮已结束（含已撤回）开新的一轮，上一轮还是「已交出」（没有版本归属到它）就重发这一轮，
@@ -450,7 +465,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           const lastReply = (candidate) => candidate.messages.findLast((m) => m.author.kind === 'agent')?.id;
           if (target.agent?.status === was.agent?.status && lastReply(target) === lastReply(was)) target.agent = { status: 'delivered' };
           if (!booked) console.warn(`条目账对不上，这封信（${letter}，${itemId(one.thread, one.round)}）没有记上`);
-          dequeue(book, one.thread);
+          // 只移出出发时选中的队列项；投递期间人又给这个线程写了新的批注（信里没有）：留在队列里，下次交出时带上（这一轮还没开始，会重发同一轮）。
+          if (humanWords(target) === humanWords(was)) dequeueEntries(book, departing.get(one.thread));
           items.push(itemId(one.thread, one.round));
         }
         if (legacy) return find(threads, ids[0]);
@@ -612,29 +628,29 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     enqueue: (id, body) => {
       const session = need(body.session, '视图所在的会话');
       const wanted = threadList(body);
-      return change(id, (threads, rounds, book, { rev }) => {
+      return change(id, (threads, rounds, book) => {
         for (const one of wanted) {
           const found = find(threads, one);
           if (found.status !== 'open') throw new BufferError('conflict', `批注线程 ${one} 已经关闭，不能放进待交队列；重新打开之后再放`);
           allowedSync('enqueue', session, { thread: found });
         }
         const at = new Date().toISOString();
-        for (const one of wanted) if (!book.queue.some((entry) => entry.thread === one)) book.queue.push({ thread: one, by: session, at });
-        return { rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
-      }, { comments: false });
+        for (const one of wanted) if (!book.queue.some((entry) => entry.thread === one)) book.queue.push({ id: newId('q'), thread: one, by: session, at });
+        return { queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      }, { comments: false, idempotent: true });
     },
     /** 移出待交队列（回到草稿）：threads 一次移几个，不在队列里的跳过。回答 { rev, queue }。 */
     dequeue: (id, body) => {
       const session = need(body.session, '视图所在的会话');
       const wanted = threadList(body);
-      return change(id, (threads, rounds, book, { rev }) => {
+      return change(id, (threads, rounds, book) => {
         for (const one of wanted) {
           const entry = book.queue.find((candidate) => candidate.thread === one);
           if (entry) allowedSync('dequeue', session, { thread: threads.find((candidate) => candidate.id === one) ?? null, entry });
         }
         for (const one of wanted) dequeue(book, one);
-        return { rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
-      }, { comments: false });
+        return { queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      }, { comments: false, idempotent: true });
     },
     /** 交出待交队列里的条目：`threads` 给了就是队列的这个子集（按队列顺序），不给是整个队列；`to` 不给是 `session`。回答见 handOut。 */
     handout: (id, body) => handOut(id, { session: body.session, to: body.to ?? body.session, threads: body.threads === undefined ? undefined : threadList(body) }),
@@ -648,7 +664,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       const session = need(body.session, '视图所在的会话');
       const { thread: threadId, round } = parseItem(need(body.item, '条目编号'));
       if (round === null) throw invalid('item 要写完整的条目编号（<线程>#<轮次>）');
-      return change(id, async (threads, rounds, book, { rev }) => {
+      return change(id, async (threads, rounds, book) => {
         const one = find(threads, threadId);
         const target = (rounds[threadId] ?? []).find((entry) => entry.round === round);
         if (!target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
@@ -665,11 +681,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
             if (one.messages.some((entry) => entry.author.kind === 'agent')) one.agent = { status: 'replied' };
             else delete one.agent;
           }
-          if (one.status === 'open' && !book.queue.some((entry) => entry.thread === threadId)) book.queue.push({ thread: threadId, by: session, at: target.end.at });
+          if (one.status === 'open' && !book.queue.some((entry) => entry.thread === threadId)) book.queue.push({ id: newId('q'), thread: threadId, by: session, at: target.end.at });
         }
         const record = recordsOf(rounds, threadId, null).find((entry) => entry.round === round);
-        return { item: record, rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
-      });
+        return { item: record, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
+      }, { idempotent: true });
     },
 
     /**

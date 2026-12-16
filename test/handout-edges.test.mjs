@@ -75,7 +75,7 @@ test('场景 7：交出之前账被别的版本改过、队列里留着已关闭
   const { writeFile } = await import('node:fs/promises');
   const stored = await ledgerOf(env);
   stored.threads.find((one) => one.id === b.id).status = 'resolved';
-  stored.queue.push({ thread: 't-ghost', by: 's1', at: stored.queue[0].at });
+  stored.queue.push({ id: 'q-ghost', thread: 't-ghost', by: 's1', at: stored.queue[0].at });
   await writeFile(ledgerPath(env), JSON.stringify(stored));
   const fresh = await baselineEnv(t);
   await writeFile(ledgerPath(fresh), JSON.stringify(stored));

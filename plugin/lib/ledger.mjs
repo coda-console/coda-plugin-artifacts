@@ -6,7 +6,8 @@
 // - rounds：线程编号 → 轮次的数组，轮次从小到大、不重复。一轮：{ round（正整数）, base（整数或 null）, letters（至少一封）, end（null 或结束的标记）}。
 //   一封信：{ letter, from, to, at } 都是字符串；
 //   结束的标记：{ state: done | failed | withdrawn, at（字符串）, reason（字符串或 null）, inferred（布尔）}，withdrawn 另有 by（非空字符串：谁撤回的），done、failed 没有 by；
-// - queue：待交队列，按顺序，[{ thread（非空字符串）, by（非空字符串：谁放进队列的）, at }]，同一个线程至多一项；
+// - queue：待交队列，按顺序，[{ id（非空字符串：队列项的编号，q- 加 12 位十六进制，不重复）, thread（非空字符串）, by（非空字符串：谁放进队列的）, at }]，同一个线程至多一项；
+//   交出时按 id 认「出发时选中的那一项」：投递期间同一个线程被移出再放回，是另一项（另一个 id），不会被旧的交出带走；
 // - writers：线程编号 → 非空字符串（谁写下这个线程的：创建它的请求带的会话）。
 // 写的一方是 comments.mjs 的 mutate（每次落盘前都过 checkLedger，写不出不合法的账）、items.mjs 的 newRound、endRound。
 // 没有 rounds、queue、writers 的文件（已发布的版本写的）是合法的，读到时当作没有。写的时候，这三个键为空就不写出来。
@@ -24,8 +25,8 @@ const roundOk = (one) => isObject(one) && Number.isInteger(one.round) && one.rou
   && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letterOk) && (one.end === null || endOk(one.end));
 // 轮次从小到大、不重复：「最后一轮就是当前的一轮」「新一轮的编号」都靠它。
 const listOk = (rounds) => Array.isArray(rounds) && rounds.every(roundOk) && rounds.every((one, n) => n === 0 || one.round > rounds[n - 1].round);
-const queueOk = (queue) => Array.isArray(queue) && queue.every((one) => isObject(one) && filled(one.thread) && filled(one.by) && text(one.at))
-  && new Set(queue.map((one) => one.thread)).size === queue.length;
+const queueOk = (queue) => Array.isArray(queue) && queue.every((one) => isObject(one) && filled(one.id) && filled(one.thread) && filled(one.by) && text(one.at))
+  && new Set(queue.map((one) => one.thread)).size === queue.length && new Set(queue.map((one) => one.id)).size === queue.length;
 
 /** 校验账的结构，不合法抛 Error（读到时按「读不了」处理，写出前自检）。回答原对象。 */
 export function checkLedger(stored) {
@@ -36,7 +37,7 @@ export function checkLedger(stored) {
   if (!Number.isInteger(stored.rev) || stored.rev < 0) bad('rev 不是非负整数');
   if (!Array.isArray(stored.threads) || !stored.threads.every((one) => isObject(one) && typeof one.id === 'string' && Array.isArray(one.messages))) bad('threads 不是线程的数组');
   if (stored.rounds !== undefined && (!isObject(stored.rounds) || !Object.values(stored.rounds).every(listOk))) bad('rounds 不是「线程 → 轮次的数组（轮次从小到大、不重复）」');
-  if (stored.queue !== undefined && !queueOk(stored.queue)) bad('queue 不是待交队列（[{ thread, by, at }]，线程不重复）');
+  if (stored.queue !== undefined && !queueOk(stored.queue)) bad('queue 不是待交队列（[{ id, thread, by, at }]，线程和 id 都不重复）');
   if (stored.writers !== undefined && (!isObject(stored.writers) || !Object.values(stored.writers).every(filled))) bad('writers 不是「线程 → 非空会话编号」');
   return stored;
 }
