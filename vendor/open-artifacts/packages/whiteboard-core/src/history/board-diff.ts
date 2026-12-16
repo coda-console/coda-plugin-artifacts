@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：撤销、重做一步涉及多个元素时也按字段合并，不再整个值覆盖。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board diffs for undo: what one edit changed (elements before and after,
  * and their drawing order), and how to apply that change forward or back to
@@ -5,10 +6,12 @@
  *
  * Applying merges by field groups: only the fields the step changed (and the
  * fields that go with them) are written, so undoing a move does not revert
- * someone else's text edit of the same note. Tables, SVG drawings that the
- * step redraws and multi-element steps are applied as whole values, except a
- * step that only moved or resized its elements; a redrawn drawing still keeps
- * where someone else put it ({@link rebaseRedrawnDrawing}).
+ * someone else's text edit of the same note. This holds for a step that
+ * changed one element and for a step that changed several (each element is
+ * merged on its own). Tables and SVG drawings that the step redraws are applied
+ * as whole values; a redrawn drawing still keeps where someone else put it
+ * ({@link rebaseRedrawnDrawing}). Elements the step added or removed are added
+ * or removed whole.
  */
 
 import { canonicalValuesEqual } from '../json.ts';
@@ -110,22 +113,6 @@ export function rebaseRedrawnDrawing(next: BoardElement, current: BoardElement, 
     else kept.set(field, value);
   }
   return tryNormalizeElement(Object.fromEntries(kept)) ?? next;
-}
-
-/** Fields a move or resize changes. */
-export const GEOMETRY_FIELDS: ReadonlySet<string> = new Set([...FIELD_GROUPS.place, ...FIELD_GROUPS.box, 'turn']);
-
-/** True when every element the step modified changed only {@link GEOMETRY_FIELDS}. */
-export function diffChangesOnlyGeometry(diff: BoardDiff): boolean {
-  for (const { before, after } of diff.touched.values()) {
-    if (before === undefined || after === undefined) continue;
-    const beforeFields = new Map(Object.entries(before));
-    const afterFields = new Map(Object.entries(after));
-    for (const key of new Set([...beforeFields.keys(), ...afterFields.keys()])) {
-      if (!GEOMETRY_FIELDS.has(key) && !canonicalValuesEqual(beforeFields.get(key), afterFields.get(key))) return false;
-    }
-  }
-  return true;
 }
 
 /** True when the step modified more than one existing element. */
@@ -281,10 +268,7 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
   let changed = false;
   const endsPresent = (element: BoardElement): boolean => everyArrowEndId(element, (id) => elements.some((item) => item.id === id));
   const arrowRank = (change: ElementChange): number => Number(change.before?.type === 'arrow' && change.after?.type === 'arrow');
-  const onlyLockChanged = [...diff.touched.values()].every((change) =>
-    canonicalValuesEqual({ ...change.before, locked: undefined }, { ...change.after, locked: undefined }),
-  );
-  const wholeValues = force || (diffChangesSeveral(diff) && !onlyLockChanged && !diffChangesOnlyGeometry(diff));
+  const wholeValues = force;
   const entries = [...diff.touched].sort(([, a], [, b]) => arrowRank(a) - arrowRank(b));
   for (const [id, change] of entries) {
     const [target, source] = direction === 'forward' ? [change.after, change.before] : [change.before, change.after];
