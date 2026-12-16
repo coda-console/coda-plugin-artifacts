@@ -102,7 +102,7 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'history-identity', 'history-restore', 'history-panel',
   'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
-  'parked-undo', 'editor-save-status', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
+  'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -624,6 +624,82 @@ async function editorChecks(h) {
   h.results.push(duplicate && duplicate.pill && duplicate.sync === 'error' && duplicate.status.length === 0
     ? { id: 'editor-save-status', label: '编辑器里没有和外壳重复的保存状态', status: 'pass', detail: `编辑器处于 ${duplicate.sync}（有搁置）时，右上角的 pill 里没有保存状态（role=status 的节点 0 个）` }
     : { id: 'editor-save-status', label: '编辑器里没有和外壳重复的保存状态', status: 'fail', detail: `没在出错状态下看到 pill，或 pill 里有保存状态：${JSON.stringify(duplicate)}` });
+
+  // 人的撤销键只撤人自己的操作：一步涉及多个元素时也一样。点选一个形状、按住 ⇧ 加选另外几个，在选区栏里把填充颜色改成紫色，一步改了好几个元素；
+  // 助手之后改了其中一个元素的文字；撤销后这几个元素的颜色都回到改之前、助手的文字还在，重做后颜色又都是紫色、助手的文字还在。
+  // （只挪动位置、大小的多元素步骤本来就按字段合并，证明不了；这里要改位置、大小之外的字段。）
+  await h.step('undo-multi-element', '多个元素一起改了颜色之后助手改了其中一个的文字：撤销、重做只动颜色，助手的文字保留', async () => {
+    const mod = process.platform === 'darwin' ? 4 : 2;
+    // 每个元素除文字之外的字段（人的那一步改的就是这些）。
+    const withoutText = (docs) => new Map(docs.map(({ path, data }) => [path, JSON.stringify(Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'text')))]));
+    await h.key('Escape', 'Escape', 27);
+    // 前面的批注检查留着一张批注卡片（窄屏下盖住白板）：关掉它，后面的检查不再用到它。
+    if (await h.deepHas('[data-comment-card]')) {
+      await clickDeep(h, '[data-comment-card] [data-cds-part="close"]');
+      await h.until('批注卡片关了', async () => !(await h.deepHas('[data-comment-card]')));
+    }
+    // 中心在窗口里的形状（编辑器自己判断点中哪个元素，不看 DOM 的最上层；窄屏下白板缩得很小，但都在窗口里）。
+    const shapes = (await h.evaluate(h.view(), `['e3', 'e4', 'e5', 'e8'].filter((id) => {
+      const node = document.querySelector('#root [data-wb-id="' + id + '"]');
+      if (!node) return false;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return width > 8 && height > 8 && x + width / 2 > 0 && x + width / 2 < innerWidth && y + height / 2 > 100 && y + height / 2 < innerHeight - 140;
+    })`));
+    if (shapes.length < 2) throw new Error(`窗口里的形状不够两个：${shapes.join('、') || '没有'}`);
+    const press = async ({ x, y }, modifiers) => {
+      await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, h.viewInput());
+      for (const type of ['mousePressed', 'mouseReleased']) await h.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers }, h.viewInput());
+    };
+    for (const [index, id] of shapes.entries()) await press(await h.center(`#root [data-wb-id="${id}"]`), index === 0 ? 0 : 8);
+    const start = await h.moduleElements();
+    const startFields = withoutText(start);
+    await clickDeep(h, 'button[aria-label^="填充颜色"]').catch(async (error) => {
+      await h.shot('undo-multi-fail.png');
+      throw new Error(`${error.message}；按钮 ${await h.evaluate(h.view(), `JSON.stringify(${h.DEEP}('button[aria-label^="填充颜色"]').map((n) => { const r = n.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; }))`)}；点选了 ${shapes.join('、')}；窗口 ${await h.evaluate(h.view(), 'innerWidth + "x" + innerHeight')}`);
+    });
+    await clickDeep(h, '[role="radio"][aria-label="紫色"]');
+    const moved = await h.until('模块里多个元素改了颜色', async () => {
+      const now = withoutText(await h.moduleElements());
+      const changed = [...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path);
+      return changed.length >= 2 && changed;
+    }, 8000).catch(async (error) => {
+      await h.shot('undo-multi-fail.png');
+      const now = withoutText(await h.moduleElements());
+      throw new Error(`${error.message}；点选了 ${shapes.join('、')}；改了的 ${[...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path).join('、') || '没有'}；选区栏 ${await h.evaluate(h.view(), `JSON.stringify(${h.DEEP}('[aria-label="选区操作"] button').map((n) => n.getAttribute('aria-label')))`)}；编辑器报的 ${JSON.stringify(await editorSync(h))}`);
+    });
+    const doneDocs = await h.moduleElements();
+    const doneFields = withoutText(doneDocs);
+    // 这一步改了哪些字段（并集）：要含位置、大小之外的字段，才是旧实现整个值覆盖的那种多元素步骤。
+    const changedFields = [...new Set(moved.flatMap((path) => {
+      const was = start.find((doc) => doc.path === path).data;
+      const now = doneDocs.find((doc) => doc.path === path).data;
+      return [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => JSON.stringify(was[key]) !== JSON.stringify(now[key]));
+    }))];
+    const target = moved.includes('elements/e8') ? 'e8' : moved.find((path) => typeof doneDocs.find((doc) => doc.path === path).data.text === 'string')?.slice('elements/'.length);
+    if (!target) throw new Error(`被改的元素里没有带文字的：${moved.join('、')}`);
+    const wording = `助手后来改的（${target}）`;
+    await h.agentWrite(`elements/${target}`, { text: wording });
+    await h.until(`编辑器里 ${target} 是助手改的文字`, async () => (await h.evaluate(h.view(), `document.querySelector('#root [data-wb-id="${target}"]')?.textContent ?? ''`)).includes(wording), 8000);
+    const fieldsAre = (want) => h.until(want === 'start' ? '被改的元素都回到改之前' : '被改的元素又都是改之后的样子', async () => {
+      const now = withoutText(await h.moduleElements());
+      const expected = want === 'start' ? startFields : doneFields;
+      return moved.every((path) => now.get(path) === expected.get(path)) && now;
+    }, 8000);
+    const textOfTarget = async () => JSON.stringify((await h.moduleDoc(`elements/${target}`)).text);
+    await h.key('z', 'KeyZ', 90, mod, ['undo']);
+    await fieldsAre('start');
+    const afterUndo = await textOfTarget();
+    if (afterUndo !== JSON.stringify(wording)) throw new Error(`撤销后 ${target} 的文字不是助手改的：${afterUndo}`);
+    await h.key('z', 'KeyZ', 90, mod + 8, ['redo']);
+    await fieldsAre('done');
+    const afterRedo = await textOfTarget();
+    if (afterRedo !== JSON.stringify(wording)) throw new Error(`重做后 ${target} 的文字不是助手改的：${afterRedo}`);
+    // 收尾：撤销回去，后面的检查照常。
+    await h.key('z', 'KeyZ', 90, mod, ['undo']);
+    await fieldsAre('start');
+    await h.key('Escape', 'Escape', 27);
+    return `点选加 ⇧ 加选 ${shapes.join('、')}，把填充颜色改成紫色：${moved.length} 个元素一起改（${moved.map((path) => path.slice(9)).join('、')}；这一步改了的字段：${changedFields.join('、')}）；助手把 ${target} 的文字改成「${wording}」；⌘Z：${moved.length} 个元素都回到原样、${target} 的文字仍是助手改的；⇧⌘Z：又都改回紫色、文字仍是助手改的`;
+  });
 
   // iPhone 宽度：版本面板打开、预览旧版本时，预览的画面不被面板盖住，预览区可见的高度够用。
   if (IOS) {
