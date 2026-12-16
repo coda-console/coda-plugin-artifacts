@@ -11,7 +11,7 @@ import { ARTIFACT_KIND } from './protocols.mjs';
 import { seenFor } from './seen.mjs';
 
 /** 改动告知的说明文字：说清读者上次看到哪、现在到哪，哪些是别人的、哪些是自己的，列不全时怎么看全。 */
-function changeMessage(body, toolName) {
+export function changeMessage(body, toolName) {
   const lines = [`自版本 ${body.since}（你上次被告知到的）到版本 ${body.version}，文件有别人的改动，见 others；你自己这段时间的改动在 mine，方便对照。读、写之前先看 others 里改了哪些。`];
   if (body.others.length === 0) lines[0] = `自版本 ${body.since} 起的改动记录不全（见 earlierGone），可能有别人的改动。`;
   if (body.truncated) lines.push(`改动多，只列了一部分（totals 是总数，more 是一组里没列出的文档个数）；要看全，用 ${toolName(ARTIFACT_KIND, 'versions')} 列版本、${toolName(ARTIFACT_KIND, 'compare')} 比较两版。`);
@@ -20,7 +20,7 @@ function changeMessage(body, toolName) {
 }
 
 /** 锚点提示的说明文字。 */
-function anchorMessage({ item, base, total }, toolName) {
+export function anchorMessage({ item, base, total }, toolName) {
   return `条目 ${item} 的批注锚着的内容，自这一条交出时的版本 ${base} 以来被别人改过（${total} 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 ${toolName(ARTIFACT_KIND, 'compare')} 比较版本 ${base} 和现在。`;
 }
 

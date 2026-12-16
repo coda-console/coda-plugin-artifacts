@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { askText, deliveryText } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { anchorMessage, changeMessage } from '../plugin/lib/notice.mjs';
 import { normalizeElement } from '../plugin/lib/oa/board-core.mjs';
 import { toolName } from './support/mock-coda.mjs';
 
@@ -53,7 +54,9 @@ test('SKILL 和发给会话的知会里提到的工具名都在清单里；会�
   for (const name of tools) assert.ok(mentioned(skill).has(name), `SKILL 没讲到 ${name}`);
   const thread = { id: 't-1', anchor: '', label: 'Whole board', location: {}, messages: [{ author: { kind: 'person' }, text: 'x'.repeat(5000) }] };
   const letter = deliveryText({ letter: 'l-0123456789ab', items: [{ item: 't-1#1', path: 'a.board.json', thread, documents: new Map(), format: boardFormat }], toolName });
-  const texts = [letter, askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName })];
+  // 改动告知、锚点提示的说明文字里的工具名也要是会话的工具。
+  const body = { since: 1, version: 5, others: [{}], truncated: true, earlierGone: { oldest: 3 } };
+  const texts = [letter, askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName }), changeMessage(body, toolName), anchorMessage({ item: 't-1#1', base: 1, total: 2 }, toolName)];
   for (const text of texts) {
     assert.ok(mentioned(text).size > 0);
     for (const name of mentioned(text)) assert.ok(tools.has(name), `知会里的 ${name} 不是会话的工具`);
@@ -67,5 +70,5 @@ test('SKILL 和发给会话的知会里提到的工具名都在清单里；会�
   for (const line of fixed) assert.ok(skill.includes(`\n${line}\n`), `SKILL 的知会示例里没有这一行：${line}`);
   assert.ok(skill.includes('\n信：l-…，共 1 条。\n') && skill.includes('\n条目：t-…#1\n'));
   // 技能要讲清 item 和 result 怎么用。
-  for (const word of ['`item`', '`result`', '`not_found`', '`inferred`', '`notice`']) assert.ok(skill.includes(word), `SKILL 没讲到 ${word}`);
+  for (const word of ['`item`', '`result`', '`not_found`', '`inferred`', '`notice`', '`changeNotice`', '`anchorNotice`', '`earlierGone`']) assert.ok(skill.includes(word), `SKILL 没讲到 ${word}`);
 });

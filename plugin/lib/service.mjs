@@ -19,7 +19,7 @@
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
-import { changesSince } from './changes.mjs';
+import { changesSince, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt } from './history.mjs';
 import { seenFor } from './seen.mjs';
 
@@ -177,7 +177,7 @@ async function viewChanges(seen, state, id, session) {
   return {
     since,
     current: log.head,
-    others: report.others.map(({ changes, ...group }) => ({ ...group, changed: changes.length, changes, ...log.format.summarize(changes) })),
+    others: report.others.map(({ changes, ...group }) => withSummary({ ...group, paths: changes.length, changes }, log.format.summarize(changes))),
     ...(report.earlierGone ? { earlierGone: { oldest: report.oldest } } : {}),
   };
 }

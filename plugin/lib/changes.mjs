@@ -8,7 +8,7 @@
 // - 分组：按谁分。助手侧把所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；
 //   视图侧人也按会话分（视图要认出哪些是自己的）。恢复到旧版本（版本记录带 restoredFrom）的单独成组：一次恢复动很多元素，不和同一个人的普通改动混在一起。
 // - 一组的内容：版本范围（from、to）、版本个数、净改动的文档（同一组版本合起来每个文档的前后比，改了又改回的不算；没有净改动的组不列出），
-//   describe 给出 changed（净改动的文档个数）和适配器的摘要（白板：elements: { count, ids }、meta）。
+//   describeGroup 给出 paths（净改动的文档个数）和适配器的摘要（白板：elements: { count, ids }、meta）。
 import { isDeepStrictEqual } from 'node:util';
 import { netChanges } from './history.mjs';
 
@@ -71,11 +71,17 @@ export function changesSince(history, { since, upTo = history.head, who, splitPe
   };
 }
 
-/** 一组给读的一方看的样子：版本范围、个数，净改动的文档个数（changed）和适配器对它们的摘要；文档多时只摘要前 limit 个，余下的个数是 more。 */
+/**
+ * 一组给读的一方看的样子：版本范围、个数（versions），净改动的文档个数（paths）和适配器对它们的摘要（summarize，键由适配器定，和这里的通用键撞名时通用的赢）；
+ * 文档多时只摘要前 limit 个，余下的个数是 more。
+ */
 export function describeGroup({ changes, ...group }, format, limit = NOTICE_LIMITS.paths) {
   const shown = changes.slice(0, limit);
-  return { ...group, changed: changes.length, ...format.summarize(shown), ...(changes.length > shown.length ? { more: changes.length - shown.length } : {}) };
+  return withSummary({ ...group, paths: changes.length, ...(changes.length > shown.length ? { more: changes.length - shown.length } : {}) }, format.summarize(shown));
 }
+
+/** 通用的键在前，适配器摘要里不撞名的键接在后面。 */
+export const withSummary = (generic, summary) => ({ ...generic, ...Object.fromEntries(Object.entries(summary).filter(([key]) => !(key in generic))) });
 
 /**
  * 给助手的改动告知的内容（还没配上说明文字）：others、mine 各最多 NOTICE_LIMITS.entries 组，每组最多 NOTICE_LIMITS.paths 个文档，
