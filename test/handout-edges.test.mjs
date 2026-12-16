@@ -197,3 +197,37 @@ test('信太长：批注原文太长但固定部分放得下：不拒绝，每�
   assert.equal(text.match(/批注太长，这里截断了/g).length, 3);
   assert.ok(text.length <= 4000);
 });
+
+test('信太长的边界：固定部分在上限前后的几个字之内扫一遍，结果只有两种——送出（200），或拒绝（too_large）；拒绝时它说的最多条数真的能交出去', async (t) => {
+  // 两条重的、m 条轻的线程，再加一条细节长度为 d 的：d 每加 1，信的固定部分约加 1 个字；m 加 1 约加 150 个字，比 d 的范围（300）小，所以总有一个 m 让边界落在 d 的范围里。
+  const attempt = async (m, d) => {
+    const env = await baselineEnv(t);
+    const ids = [(await heavy(env, '重一')).id, (await heavy(env, '重二')).id];
+    for (let n = 0; n < m; n += 1) ids.push((await env.comments.create(env.id, onElement(['e1'], `轻${n}`))).id);
+    ids.push((await env.comments.create(env.id, { ...onElement(['e1'], '末'), detail: '详'.repeat(d) })).id);
+    await enqueue(env, ids);
+    return { env, ids, answer: await handout(env) };
+  };
+  let m = 0;
+  while ((await attempt(m, 300)).answer.status === 200) m += 1;
+  assert.equal((await attempt(m, 0)).answer.status, 200, '细节为空时放得下：边界就在 d 的范围里');
+  let [low, high] = [0, 300];
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    if ((await attempt(m, mid)).answer.status === 200) low = mid;
+    else high = mid;
+  }
+  const seen = new Set();
+  for (let d = Math.max(0, low - 20); d <= low + 3; d += 1) {
+    const { env, ids, answer } = await attempt(m, d);
+    seen.add(answer.status);
+    assert.ok([200, 413].includes(answer.status), `d=${d}：${answer.status} ${answer.body.error?.message}`);
+    if (answer.status === 413) {
+      const fit = Number(/最前面的 (\d+) 条放得下/.exec(answer.body.error.message)?.[1]);
+      assert.ok(fit >= 1 && fit < ids.length, `d=${d}：${answer.body.error.message}`);
+      const again = await handout(env, { threads: ids.slice(0, fit) });
+      assert.equal(again.status, 200, `d=${d}：它说的 ${fit} 条交不出去：${again.body.error?.message}`);
+    }
+  }
+  assert.deepEqual([...seen].sort(), [200, 413], '扫过的范围两边都有');
+});

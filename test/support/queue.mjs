@@ -30,9 +30,9 @@ export async function assertReadable(env, why) {
   const fresh = await reopen(env);
   const { threads } = await fresh.comments.list(fresh.id);
   const { items } = await fresh.comments.items(fresh.id);
-  await fresh.comments.queue(fresh.id);
+  const queue = (await fresh.svc('GET', `/files/${fresh.id}/queue`)).body;
   await fresh.buffer.close();
-  return { stored, threads, items, why };
+  return { stored, threads, items, queue, why };
 }
 /** 再起一套：同一个工作目录和状态目录，批注存储是全新的（从盘上读），用完调用方自己关 buffer。 */
 export async function reopen(env, { tell } = {}) {

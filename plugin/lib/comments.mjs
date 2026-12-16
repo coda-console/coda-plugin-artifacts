@@ -1,4 +1,4 @@
-// 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds? }，先写临时文件再改名），
+// 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds?, queue?, writers? }，先写临时文件再改名；结构和校验在 ledger.mjs），
 // 线程形状照 OA 的 CommentThread（runtime/src/capabilities.ts）：anchor、label、detail、location、status、resolvedBy、agent、messages。
 // 同一文件的改动排成一队；写盘后经缓冲层的事件流推一条 { type: 'comments', rev }，打开这个文件的视图据此重新列出（docs/module-api.md 第 10 节）。
 // 发给 agent：用 host.tell 把一段纯文本（deliveryText，不超过 4000 字）交给会话，每次投递记一行 files/<编号>/deliveries.jsonl
@@ -9,6 +9,8 @@
 // 轮次不在线程对象里，所以 list、thread 和每次改动的回答天然不带它们。账只记交出和结束；开始了没有、最后一笔写入的版本从缓冲层的版本记录里读（itemVersions）。
 // agent 的写入（agentWrite）、回报（agentReport）、关闭（agentResolve）和交出的落账都是同一个文件的队列里的任务：对条目账来说按先后依次执行。
 // 投递是网络调用，不占队列：交出分两段，投递前决定这封信写哪个条目编号，投递返回后落账。
+// 待交队列（queue）、线程的写者（writers）、撤回（已撤回的结束标记）也在同一个账里：批注可以先攒着，人一次交出若干条（合成一封信），已交出助手还没动的条目可以撤回。
+// 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -179,6 +181,8 @@ export function askText({ path, request, format, toolName }) {
 // ---- 存储 ----
 
 // 账（comments.json）的结构和校验在 ledger.mjs；读到的和写出去的都过它。
+
+const SAMPLE_LETTER = `l-${'0'.repeat(12)}`;
 
 /** 把线程移出待交队列（不在队列里什么都不做）；回答在不在过。 */
 function dequeue(book, threadId) {
@@ -403,9 +407,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       items: before.slice(0, count).map((one, n) => ({ item: itemId(one.id, plan[n].round), path: meta.path, thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
       toolName,
     });
+    // 先拼一次看放不放得下：用和真信编号一样长的占位（l- 加 12 位），不然固定部分恰好在上限前几个字时这里过了、真的信却超长。
     let probe;
     try {
-      probe = render(ids.length)('');
+      probe = render(ids.length)(SAMPLE_LETTER);
     } catch (error) {
       throw tooLong(error, ids.length, render);
     }
@@ -469,7 +474,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
       try {
-        render(mid)('');
+        render(mid)(SAMPLE_LETTER);
         low = mid;
       } catch {
         high = mid - 1;
@@ -655,7 +660,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           const started = versions.get(itemId(threadId, round));
           if (started) throw new BufferError('already_started', `助手已经开始处理条目 ${itemId(threadId, round)}（版本 ${started.firstVersion} 起有写入归属到它），撤回不了`);
           withdrawRound(target, { at: new Date().toISOString(), by: session });
-          if (one.agent?.status === 'delivered') delete one.agent;
+          // 线程的 agent 状态：已交出就不再是已交出；之前助手回复过的，回到已回复，否则回到没发过的样子。
+          if (one.agent?.status === 'delivered') {
+            if (one.messages.some((entry) => entry.author.kind === 'agent')) one.agent = { status: 'replied' };
+            else delete one.agent;
+          }
           if (one.status === 'open' && !book.queue.some((entry) => entry.thread === threadId)) book.queue.push({ thread: threadId, by: session, at: target.end.at });
         }
         const record = recordsOf(rounds, threadId, null).find((entry) => entry.round === round);

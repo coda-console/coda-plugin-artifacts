@@ -264,7 +264,7 @@ test('场景 5b：助手的写入先拿到批注队列（写入落成版本之�
   assert.deepEqual(await queued(env), [], '撤回没成，线程没回队列');
 });
 
-test('场景 5：两种先后各自只有一种结果——并发多次，写入成功和撤回成功永不同时发生', async (t) => {
+test('场景 5（不变量）：撤回和第一笔写入同时发出，多次：写入成功和撤回成功永不同时发生；两种先后各自的确定性测试是 5a、5b', async (t) => {
   const env = await baselineEnv(t);
   const outcomes = new Set();
   for (let n = 0; n < 12; n += 1) {
@@ -288,7 +288,7 @@ test('场景 5：两种先后各自只有一种结果——并发多次，写入
     }
     await env.comments.remove(env.id, a.id);
   }
-  assert.ok(outcomes.size >= 1);
+  assert.ok(outcomes.size >= 1, '至少一种');
 });
 
 test('带已撤回编号的回报和关闭：回复照记、结果不登记、状态不变；只给线程编号而最近一轮是被撤回的，notice 写明撤回；关闭线程（人要求）照常，已撤回的不被改成已处理', async (t) => {
@@ -337,4 +337,56 @@ test('投递期间信里写的那一轮被撤回：撤回算数，这封信不�
   assert.equal((await itemsOf(env))[0].letters.length, 1, '第二封信没有记');
   assert.deepEqual(await queued(env), [a.id]);
   assert.deepEqual((await handout(env)).body.items, [`${a.id}#2`]);
+});
+
+test('场景 5a（助手侧的判定）：撤回占着批注队列时，不经工具前置核对、直接调批注存储的 agentWrite：写入在队列里按那一刻的账判定，被拒（withdrawn），什么都没写', async (t) => {
+  const env = await baselineEnv(t);
+  const a = await draft(env, 'e3');
+  await deliver(env, [a.id]);
+  const gate = defer();
+  const entered = defer();
+  const real = env.buffer.itemVersions.bind(env.buffer);
+  env.buffer.itemVersions = async (...args) => {
+    entered.resolve();
+    await gate.promise;
+    return real(...args);
+  };
+  const version = (await env.buffer.snapshot(env.id)).version;
+  const revoking = withdraw(env, `${a.id}#1`);
+  await entered.promise;
+  const writes = [{ op: 'update', path: 'elements/e3', patch: { text: '直接写' }, ifMatch: (await doc(env, 'e3')).hash }];
+  const writing = env.comments.agentWrite(env.id, writes, { session: 's1', item: `${a.id}#1` }).then((value) => ({ value }), (error) => ({ error }));
+  await settle();
+  gate.resolve();
+  const [revoked, written] = await Promise.all([revoking, writing]);
+  assert.equal(revoked.status, 200);
+  assert.equal(written.error?.code, 'withdrawn');
+  assert.equal((await env.buffer.snapshot(env.id)).version, version, '什么都没写');
+  assert.equal((await versionsOf(env)).filter((line) => line.item).length, 0);
+});
+
+test('撤回之后线程的 agent 状态：之前助手回复过的回到已回复，没回复过的回到没发过的样子', async (t) => {
+  const env = await baselineEnv(t);
+  const [a, b] = [await draft(env, 'e3'), await draft(env, 'e4')];
+  await env.comments.agentReply(env.id, a.id, '先前的回复');
+  await deliver(env, [a.id, b.id]);
+  assert.deepEqual((await threadOf(env, a.id)).agent, { status: 'delivered' });
+  await withdraw(env, `${a.id}#1`);
+  await withdraw(env, `${b.id}#1`);
+  assert.deepEqual([(await threadOf(env, a.id)).agent, (await threadOf(env, b.id)).agent], [{ status: 'replied' }, undefined]);
+});
+
+test('场景 2（另外两种组合）：s2 只给线程编号、s1 给完整编号，写入和回报同样都归到这一轮', async (t) => {
+  const env = await baselineEnv(t);
+  const a = await draft(env, 'e3');
+  await deliver(env, [a.id], 's1');
+  await deliver(env, [a.id], 's2');
+  const bareS2 = await writeText(env, '乙只给线程编号', { item: a.id, session: 's2', elem: 'e3' });
+  assert.deepEqual([bareS2.item, bareS2.inferred], [`${a.id}#1`, undefined]);
+  const fullS1 = await writeText(env, '甲给完整编号', { item: `${a.id}#1`, session: 's1', elem: 'e4' });
+  assert.deepEqual([fullS1.item, fullS1.inferred], [`${a.id}#1`, undefined]);
+  await report(env, a.id, 'done', { text: '乙只给线程编号的回报', session: 's2' });
+  assertShape((await itemsOf(env))[0], { state: 'done', reason: null });
+  await report(env, `${a.id}#1`, 'failed', { text: '甲完整编号的回报', session: 's1' });
+  assertShape((await itemsOf(env))[0], { state: 'failed', reason: '甲完整编号的回报' });
 });

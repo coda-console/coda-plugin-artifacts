@@ -6,7 +6,7 @@ import test from 'node:test';
 import { checkLedger } from '../plugin/lib/ledger.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { onElement, report, writeText } from './support/items.mjs';
-import { assertReadable, dequeue, draft, enqueue, handout, itemsOf, ledgerOf, ledgerPath, withdraw } from './support/queue.mjs';
+import { assertReadable, dequeue, draft, enqueue, handout, itemsOf, ledgerOf, ledgerPath, queueState, withdraw } from './support/queue.mjs';
 
 const at = '2026-12-16T08:00:00.000Z';
 const letter = { letter: 'l-000000000001', from: 's1', to: 's1', at };
@@ -68,10 +68,11 @@ test('账的字段校验表：每一行合法的读得进、不合法的抛错�
   for (const bad of [null, [], 'x', 3]) assert.throws(() => checkLedger(bad), /不是对象/);
 });
 
-test('读到结构不对的账（queue、writers、结束的标记）：不带 item 的写入照常写，带 item 的报不可用；列线程、读队列都报错，不给错的状态', async (t) => {
+test('读到结构不对的账（queue、writers、已撤回的结束标记缺 by）：不带 item 的写入照常写，带 item 的报不可用；列线程、读队列都报错，不给错的状态', async (t) => {
   for (const [name, broken] of [
     ['queue 重复', { queue: [{ thread: 't-x', by: 's1', at }, { thread: 't-x', by: 's1', at }] }],
     ['writers 的值为空', { writers: { 't-x': '' } }],
+    ['已撤回的结束标记缺 by', { rounds: { 't-x': [{ round: 1, base: 1, letters: [letter], end: { state: 'withdrawn', at, reason: null, inferred: false } }] } }],
   ]) {
     const env = await baselineEnv(t);
     await writeFile(ledgerPath(env), JSON.stringify({ rev: 3, threads: [], ...broken }));
@@ -151,8 +152,12 @@ test('每一条写账的路径写出的账，关掉重开后都能读回并通�
   for (const [name, run] of steps) {
     const answer = await run();
     if (typeof answer?.status === 'number') assert.equal(answer.status, 200, `${name}：${JSON.stringify(answer.body)}`);
-    const { stored } = await assertReadable(env, name);
+    const { stored, threads, items, queue } = await assertReadable(env, name);
     checkLedger(stored);
+    // 重开后读到的和活的环境读到的一样：线程、条目、队列。
+    assert.deepEqual(threads, (await env.comments.list(env.id)).threads, name);
+    assert.deepEqual(items, await itemsOf(env), name);
+    assert.deepEqual(queue, await queueState(env), name);
     assert.ok(Number.isInteger(stored.rev), name);
   }
   const last = await ledgerOf(env);
