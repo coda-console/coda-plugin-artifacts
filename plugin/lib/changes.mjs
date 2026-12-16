@@ -7,13 +7,14 @@
 //   同一个会话里的人（视图）和助手是两个不同的读者：会话 s1 的助手看会话 s1 视图里人的改动，算别人的。
 // - 分组：按谁分。助手侧把所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；
 //   视图侧人也按会话分（视图要认出哪些是自己的）。恢复到旧版本（版本记录带 restoredFrom）的单独成组：一次恢复动很多元素，不和同一个人的普通改动混在一起。
-// - 一组的内容：版本范围（from、to）、版本个数、净改动的文档（同一组版本合起来每个文档的前后比，改了又改回的不算；没有净改动的组不列出），
-//   describeGroup 给出 paths（净改动的文档个数）和适配器的摘要（白板：elements: { count, ids }、meta）。
+// - 一组的内容：版本范围（from、to）、版本个数、这一组动过的文档，describeGroup 给出 paths（文档个数）和适配器的摘要（白板：elements: { count, ids }、meta）。
+//   哪些文档算改过看整段（读者位置之后到现在）的净改动：整段合起来前后一样的文档（谁改了又被改回，包括别人改了、读者自己改回去）不算；
+//   整段有净改动的文档，列在每个真正动过它的组里（一个组自己合起来前后一样、但整段变了——别人改了、另一个人又改了——照样列，op 是 edited）。
+//   这样不会有「每个组各自抵消、合起来文件其实变了」而被漏掉的改动。
 import { isDeepStrictEqual } from 'node:util';
-import { netChanges } from './history.mjs';
 
 /** 告知的长度上限：自己和别人各最多列几组，每组最多列几个文档（超出的只给总数）。 */
-export const NOTICE_LIMITS = Object.freeze({ entries: 6, paths: 20 });
+export const NOTICE_LIMITS = Object.freeze({ entries: 5, paths: 15 });
 /** 锚点提示里最多列几个文档。 */
 export const ANCHOR_LIMIT = 10;
 
@@ -35,11 +36,33 @@ function groupOf(version, splitPersons) {
   return { key: 'external', actor, session: null };
 }
 
+// 一个版本里每个进文件的文档的改动：Map(路径 → { before, after })，一个版本里同一个文档只算一次（第一次出现时的 before，最后的 after）；前后一样的不算。
+function versionChanges(version, format) {
+  const paths = new Map();
+  for (const entry of version.entries) {
+    if (!format.isPersisted(entry.path)) continue;
+    const seen = paths.get(entry.path);
+    paths.set(entry.path, { before: seen ? seen.before : entry.before, after: entry.after });
+  }
+  return new Map([...paths].filter(([, { before, after }]) => !isDeepStrictEqual(before, after)));
+}
+
+/** 整段版本（按版本号排）合起来有净改动的文档路径：每个文档取这一段之前的和之后的比。 */
+export function netPaths(versions, format) {
+  const paths = new Map();
+  for (const version of versions) {
+    for (const [path, { before, after }] of versionChanges(version, format)) paths.set(path, { before: paths.has(path) ? paths.get(path).before : before, after });
+  }
+  return new Set([...paths].filter(([, { before, after }]) => !isDeepStrictEqual(before, after)).map(([path]) => path));
+}
+
 /**
- * 一批版本（history.versions 的子集，按版本号排）按谁分组，每组算出净改动。回答 [{ actor, session?, from, to, versions, restoredFrom?, changes }]，按 from 排；
- * 净改动为空的组不列出。`session`：助手的组是它的会话，视图侧人的组是视图自报的会话，别的没有这一项。
+ * 一批版本（history.versions 的子集，按版本号排）按谁分组。回答 [{ actor, session?, from, to, versions, restoredFrom?, changes: [{ path, op: added | edited | deleted }] }]，按 from 排。
+ * 一组的 changes 是这一组真正动过的、而且整段有净改动的文档（`span`：整段的版本，不给就是 versions 自己；`netPaths`），op 是这一组自己合起来的前后（前后一样、整段却变了的是 edited）。
+ * 没有 changes 的组不列出。`session`：助手的组是它的会话，视图侧人的组是视图自报的会话，别的没有这一项。
  */
-export function groupChanges(versions, format, { splitPersons = false } = {}) {
+export function groupChanges(versions, format, { splitPersons = false, span = versions } = {}) {
+  const net = netPaths(span, format);
   const groups = new Map();
   for (const version of versions) {
     const { key, actor, session } = groupOf(version, splitPersons);
@@ -47,7 +70,12 @@ export function groupChanges(versions, format, { splitPersons = false } = {}) {
     groups.get(key).members.push(version);
   }
   return [...groups.values()].flatMap(({ actor, session, restoredFrom, members }) => {
-    const changes = netChanges(members, format);
+    const touched = new Map(); // 路径 → { before, after }：这一组每个版本动过的文档，第一次的 before 到最后的 after
+    for (const version of members) {
+      for (const [path, { before, after }] of versionChanges(version, format)) touched.set(path, { before: touched.has(path) ? touched.get(path).before : before, after });
+    }
+    const changes = [...touched].filter(([path]) => net.has(path)).sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([path, { before, after }]) => ({ path, op: isDeepStrictEqual(before, after) ? 'edited' : before === null ? 'added' : after === null ? 'deleted' : 'edited' }));
     if (changes.length === 0) return [];
     return [{ actor, ...(session !== null ? { session } : {}), from: members[0].v, to: members.at(-1).v, versions: members.length, ...(restoredFrom ? { restoredFrom } : {}), changes }];
   }).sort((a, b) => a.from - b.from);
@@ -66,8 +94,8 @@ export function changesSince(history, { since, upTo = history.head, who, splitPe
     upTo,
     oldest,
     earlierGone: oldest !== null && oldest > since + 1,
-    others: groupChanges(versions.filter((version) => !isMine(version, who)), history.format, { splitPersons }),
-    mine: groupChanges(versions.filter((version) => isMine(version, who)), history.format, { splitPersons }),
+    others: groupChanges(versions.filter((version) => !isMine(version, who)), history.format, { splitPersons, span: versions }),
+    mine: groupChanges(versions.filter((version) => isMine(version, who)), history.format, { splitPersons, span: versions }),
   };
 }
 

@@ -117,10 +117,10 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 白板上同时有人和别的助手会话在改，没有锁。插件替你记着「你这个会话上次被告知到哪个版本」。`coda-artifacts_board_read` 和 `coda-artifacts_board_write` 的结果里，**要是自那以后有别人的改动**，会多带一个 `changeNotice`；没有别人的改动（只有你自己的，或什么都没变）就没有这个键，结果和以前一样。
 
-- `others`：别人改了哪些，按谁分组：`actor` 是 `person`（人，在白板视图里）、`agent`（另一个助手会话，`session` 是它的会话编号）、`external`（有人直接改了文件）。每组有 `from`、`to`（版本范围）、`versions`（几个版本）、`paths`（净改动了几个文档），`elements`（改了哪些元素：`count`、`ids`）和 `meta`（改没改标题、顺序）；恢复到旧版本的单独成组，带 `restoredFrom`。
+- `others`：别人改了哪些，按谁分组：`actor` 是 `person`（人，在白板视图里）、`agent`（另一个助手会话，`session` 是它的会话编号）、`external`（有人直接改了文件）。每组有 `from`、`to`（版本范围）、`versions`（几个版本）、`paths`（动了几个文档），`elements`（改了哪些元素：`count`、`ids`）和 `meta`（改没改标题、顺序）；恢复到旧版本的单独成组，带 `restoredFrom`。
 - `mine`：这段时间你自己改了哪些，方便对照。你自己的改动不会出现在 `others` 里；同一个会话侧栏里的人和你不是同一个：人改的算别人的。
 - `since`、`version`：从哪个版本之后、到哪个版本为止。告知之后你的读取位置前移，同一段改动不会再说第二遍；位置存在插件里，隔一阵、重开之后还在。
-- 改动多时只列一部分：每边最多列 6 组，一组最多列 20 个文档（`more` 是没列出的个数），`totals` 写明总数，`truncated: true`。要看全，用 `coda-artifacts_artifact_versions` 列版本、`coda-artifacts_artifact_compare` 比较两版。
+- 改动多时只列一部分：每边最多列 5 组，一组最多列 15 个文档（`more` 是没列出的个数），`totals` 写明总数，`truncated: true`。要看全，用 `coda-artifacts_artifact_versions` 列版本、`coda-artifacts_artifact_compare` 比较两版。
 - `earlierGone`：你上次被告知之后，更早的改动记录已经不在了（`oldest` 是最早保留的版本），列出的不全：重新读取白板，别再按以前读到的内容改。
 - `write` 写成功时附告知，是说「写之前（含你写入的同时）别人改了哪些」，你的写入已经成了；写被拒绝（`written: false`）时也附，多半就是因为别人改了。拿到告知后，要改的元素先重新 `read`（带 `ids`）再动手，用新的 `hash`。
 - 第一次碰一个文件（这个会话没读过也没写过）不附告知，位置定在那一刻。`versions`、`version`、`compare`、`restore` 和批注的工具不附告知、不动位置。

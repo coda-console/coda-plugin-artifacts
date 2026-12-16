@@ -70,6 +70,7 @@ export async function readSeen(state, id) {
  */
 export function createSeen({ state, buffer }) {
   const cache = new Map(); // 文件编号 → 内存里的位置（还没写盘的才留着）
+  const pending = new Set(); // 释放时的顺带写盘（settled 等它们）
   const queues = new Map();
   const pathOf = (id) => join(fileDir(state, id), SEEN_FILE);
 
@@ -117,15 +118,21 @@ export function createSeen({ state, buffer }) {
 
   // 缓冲层释放这个文件：还在内存里没写盘的位置顺带写一次（排在已有的步骤之后），再丢掉缓存。
   buffer.onRelease?.((id) => {
-    enqueue(id, async () => {
+    const flush = enqueue(id, async () => {
       const entry = cache.get(id);
       if (entry?.dirty) await save(id, entry, { strict: false });
       cache.delete(id);
     }).catch(() => {});
+    pending.add(flush);
+    flush.then(() => pending.delete(flush));
   });
 
   return {
     step,
+    /** 释放时顺带写盘的都做完了才兑现（缓冲层的 close 不等它们；测试关掉重开之前等一下）。 */
+    settled: async () => {
+      while (pending.size > 0) await Promise.all([...pending]);
+    },
     /** 现在的位置（没有为 null）。排在这个文件已有的步骤之后读。 */
     get: (id, role, session) => step(id, role, session, (current) => ({ value: current })),
   };

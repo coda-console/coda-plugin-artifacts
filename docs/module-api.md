@@ -977,7 +977,9 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 判断集中在 `changes.mjs` 的 `isMine(版本, 读者身份)` 一个函数里：版本记录里的（身份 `actor`，会话 `session`）都和读者一样才是自己的；外部改动（`external`）永远不是任何人的。以后换身份模型只改它。
 - 读者身份：助手是（`agent`，它的会话）；视图是（`person`，视图自报的会话）。**同一个会话里的助手和视图是两个读者**：会话 s1 的助手看会话 s1 视图里的人改的，算别人的；位置也各存各的（`agents`、`views`）。
 - **人这一侧的会话编号是视图自报的，核对不了**（`coda.serve` 的调用方只说明是哪台设备，第 1 节）：任何视图都可以报任何会话编号，别的视图的位置就这样被它动到。信息只用于「提示」，不涉及权限，所以不防，但知道这一点。助手的会话编号取宿主填的调用方（第 11 节），可靠。
-- 分组：按谁分。助手侧所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；视图侧人也按会话分。**恢复到旧版本**（版本记录带 `restoredFrom`）的每一个版本单独成组，不和同一个人的普通改动混在一起（一次恢复动很多元素）。一组的内容是它所有版本合起来对每个文档的净改动（每个文档取这一组之前的和之后的比，改了又改回的不算）；没有净改动的组不列出，所以只有「改了又改回」的别人的版本不会产生告知。
+- 分组：按谁分。助手侧所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；视图侧人也按会话分。**恢复到旧版本**（版本记录带 `restoredFrom`）的每一个版本单独成组，不和同一个人的普通改动混在一起（一次恢复动很多元素）。
+- 一组列哪些文档：这一组每个版本真正动过的文档，**而且整段（读者位置之后到现在，别人和自己的版本合起来）这个文档有净改动**。整段合起来前后一样的（别人改了又被改回，包括读者自己改回去）不算；这样「别人改了又改回」不产生告知。整段有净改动的文档，列在每个真正动过它的组里，不论这一组自己合起来前后是否一样（例如人把 A 改成 B、助手把 B 改成 X、人把 X 改回 A、助手把 A 改成 B：每组各自抵消，但文件现在是 B，所以两组都列它，`op` 是 `edited`），不会因为各组互相抵消而漏掉。`op` 是这一组自己合起来的前后（`added`、`edited`、`deleted`），前后一样而整段变了的是 `edited`。
+- 没有要列的文档的组不列出。
 
 ### 读取位置
 
@@ -1024,7 +1026,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 2. P = H：什么都没变，什么都不附。
 3. P > H（版本记录比位置还短，状态目录被换过）：当没有位置。
 4. 否则取 P 之后到 H 的版本，按「谁」分成别人的（`others`）和自己的（`mine`）：
-   - 别人的是空的、记录也没缺：不附，位置 = H，**不写盘**；
+   - 别人的是空的（没有别人的版本，或别人改了又被改回、整段合起来没变）、记录也没缺：不附，位置 = H，**不写盘**；
    - 否则附 `changeNotice`，位置 = H，写盘。
 5. 读者 P 比版本记录里最早保留的版本还旧（最早保留的版本 `oldest` 大于 P + 1，P 之后有一段记录已经不在）：附告知，写明 `earlierGone: { oldest }`，说明更早的改动记录已不在、列出的不全、请重新读取；`others` 里只有还留着的。现在版本记录只追加不裁剪，所以这种情形今天碰不到，测试里手写一份缺了开头的 `ops.jsonl`。
 
@@ -1036,18 +1038,18 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | --- | --- |
 | `message` | 一段说明文字（谁、哪个版本范围、`others` 和 `mine` 是什么；截断时怎么看全；`earlierGone` 时要重新读取）；指路用的工具名取适配层的 `toolName`，不写死 |
 | `since`、`version` | 位置（上次被告知到的版本）和这次告知到的版本 |
-| `others`、`mine` | 各最多 6 组（`NOTICE_LIMITS.entries`）：`{ actor, session?, from, to, versions, restoredFrom?, paths, …适配器的摘要, more? }`。`actor` 是 `person`、`agent`（带 `session`）、`external`；`from`、`to` 是这一组的版本范围，`versions` 是个数；`paths` 是净改动的文档个数；摘要来自格式适配器的 `summarize`（白板：`elements: { count, ids }`、`meta`；摘要里的键和这里的通用键撞名时通用的赢）；一组最多摘要前 20 个文档（`NOTICE_LIMITS.paths`，按路径排，`board/meta` 在元素之前），余下的个数是 `more` |
+| `others`、`mine` | 各最多 5 组（`NOTICE_LIMITS.entries`）：`{ actor, session?, from, to, versions, restoredFrom?, paths, …适配器的摘要, more? }`。`actor` 是 `person`、`agent`（带 `session`）、`external`；`from`、`to` 是这一组的版本范围，`versions` 是个数；`paths` 是这一组动过的文档个数；摘要来自格式适配器的 `summarize`（白板：`elements: { count, ids }`、`meta`；摘要里的键和这里的通用键撞名时通用的赢）；一组最多摘要前 15 个文档（`NOTICE_LIMITS.paths`，按路径排，`board/meta` 在元素之前），余下的个数是 `more` |
 | `totals` | `{ others: { entries, versions }, mine: { … } }`：两边各有几组、几个版本（截断时看总数） |
 | `truncated` | 有任何一边的组被截掉、或一组的文档被截掉时为 `true`，说明里写明用 `artifact_versions`（列版本）、`artifact_compare`（比较两版）看全 |
 | `earlierGone` | `{ oldest }`，见规则 5 |
 
-整个 `changeNotice` 最多约 2～3 KB。
+**长度上限**：每边 5 组、每组 15 个文档，所以最坏的情形（元素编号 40 个字符、会话编号 31 个字符、两边都满）约 8.5 KB（`test/seen.test.mjs` 实测），平常（几个编号）不到 1 KB。
 
 **样例**（会话 s1 读过白板；人改了 e3；s1 带着条目编号写 e5。条目的锚点就是 e3，所以同一个结果里还有锚点提示）：
 
 ```json
 {
-  "written": true, "seq": 5, "hashes": { "elements/e5": "…" }, "item": "t-a334ef9c6624#1",
+  "written": true, "seq": 5, "hashes": { "elements/e5": "…" }, "item": "t-…#1",
   "changeNotice": {
     "message": "自版本 1（你上次被告知到的）到版本 3，文件有别人的改动，见 others；你自己这段时间的改动在 mine，方便对照。读、写之前先看 others 里改了哪些。",
     "since": 1, "version": 3,
@@ -1073,13 +1075,13 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 }
 ```
 
-**恢复到旧版本**（别人一次动很多元素）：单独成一组，带 `restoredFrom`（恢复自哪一版），`paths` 是动了多少个文档，摘要只列前 20 个、其余是 `more`，不和同一个人的普通改动混在一起。
+**恢复到旧版本**（别人一次动很多元素）：单独成一组，带 `restoredFrom`（恢复自哪一版），`paths` 是动了多少个文档，摘要只列前 15 个、其余是 `more`，不和同一个人的普通改动混在一起。
 
 **并发**：一个读者的「算告知 + 前移位置」是文件队列里的一步（`seen.mjs` 的 `step`），步内按版本记录里的版本算，位置只取 `max`（并发的两次调用不会把位置退回去），所以每个别人的改动对每个读者恰好告知一次、自己的从不算成别人的。读者看到的内容和位置的关系：读的告知只到读到的那一版，位置也只前移到那一版；写之后的告知到版本记录里最新的版本。
 
 ### 助手侧：锚点提示
 
-带条目编号写入（成功或被拒绝；没带 `item` 但推断出归属的也算），或用 `thread` 读一个线程（`thread` 填条目编号，或只给线程编号：线程当前的一轮）时，这一条批注**锚着的文档**自该轮的基准版本（`rounds[].base`，交出时文件的版本，第 10 节）以来被**别人**改过，结果里加 `anchorNotice`：
+带条目编号写入（成功，或被拒绝时给了 `item`；写成功而没带 `item`、推断出归属的也算，被拒绝的写不做推断），或用 `thread` 读一个线程（`thread` 填条目编号，或只给线程编号：线程当前的一轮）时，这一条批注**锚着的文档**自该轮的基准版本（`rounds[].base`，交出时文件的版本，第 10 节）以来被**别人**改过，结果里加 `anchorNotice`：
 
 | 字段 | 内容 |
 | --- | --- |
@@ -1099,8 +1101,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ```json
 "anchorNotice": {
-  "message": "条目 t-a334ef9c6624#1 的批注锚着的内容，自这一条交出时的版本 1 以来被别人改过（1 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。",
-  "item": "t-a334ef9c6624#1", "base": 1,
+  "message": "条目 t-…#1 的批注锚着的内容，自这一条交出时的版本 1 以来被别人改过（1 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。",
+  "item": "t-…#1", "base": 1,
   "changed": [{ "path": "elements/e3", "version": 2, "actor": "person", "op": "edited" }],
   "total": 1
 }
@@ -1117,7 +1119,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/changes?session=<会话>` | `session`：视图所在的会话（视图自报，核对不了；缺了或为空报 `invalid`）。只读，**不动位置** | `{ since, current, others, earlierGone? }`：`since` 是这个视图上次报的位置（从没报过、或比版本记录还新为 `null`，此时 `others` 为空，视图不用高亮）；`current` 是记录里最新的版本；`others` 是 `since` 之后别人（不是（`person`，这个会话））改的，按谁分组，每组 `{ actor, session?, from, to, versions, restoredFrom?, paths, changes: [{ path, op }], …适配器的摘要 }`，**不截断**（供高亮：`changes` 是全部净改动的文档，白板最多 800 个元素）；人按会话分组；`earlierGone: { oldest }` 同规则 5 |
-| `POST /files/<编号>/seen` | `{ session, version? }`：`version` 是 0～`current` 的整数，不给就是 `current`；超出范围、不是整数报 `invalid` | `{ since, current }`：位置**只前移**（比现在小的不动，回答里是现在的位置）；写盘失败报错（`500 internal`） |
+| `POST /files/<编号>/seen` | `{ session, version? }`：`version` 是 0～`current` 的整数，不给就是 `current`；超出范围、不是整数报 `invalid` | `{ since, current }`：位置**只前移**（比现在小的不动，回答里是现在的位置）；已存的位置比版本记录还新（状态目录被换过，`GET` 当没有位置）时从头来，位置退回到 `version`；写盘失败报错（`500 internal`） |
 
 视图的用法：重开时先 `GET changes` 得到别人改了哪些元素，高亮；用户看过（或视图判断算看过）后 `POST seen` 前移。视图这一版没有接这两个路由，路由和测试已备好（`test/change-notice-view.test.mjs`）。
 
@@ -1142,6 +1144,10 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - 告知是写之后给的：写入带 `ifMatch`，别人改了你要改的元素会被拒绝；别人改了别处时写照常成功，告知在结果里（事后说明，不是写之前的拦截）。
 - 位置的算法每次要读一次版本记录（`ops.jsonl`，已按大小和修改时间缓存；位置等于最新版本时不读）：`ops.jsonl` 很大（几十 MB）时，自己的每次写之后的下一次调用要重读一遍。以后要省，可以只读新增的尾部。
 - 视图自报会话，同一个会话编号的两个视图共用一个位置。
+- **告知在算出来时就算已告知**：位置前移发生在结果交给会话之前；工具结果要是在路上丢了（会话断了），这一段改动不会再说一遍，助手可以用 `artifact_versions` 看。
+- **`board_read` 现在会写插件状态**：第一次出现的读者要写一次位置文件（清单里 `read` 标的是只读：不改用户的文件，也不改白板；只在状态目录里建 `seen.json`）；之后的读不写盘，除非告知了别人的改动。
+- **`artifact_restore` 不附告知、不前移位置**：调用时带的 `current` 已经核对过「你看到的是不是最新版本」；之后的读照常告知（自己的恢复在 `mine`）。
+- **锚点提示只覆盖锚着具体元素的批注**：整块白板、一处位置、区域（没有 `location.ids`）都没有提示，靠改动告知。
 - 位置里的「别的会话」不回收（每边最多 200 项，超过丢最久没动的）。
 
 ### 场景和测试

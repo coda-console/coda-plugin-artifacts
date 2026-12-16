@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readSeen } from '../plugin/lib/seen.mjs';
+import { readSeen, seenFor } from '../plugin/lib/seen.mjs';
 import { baselineEnv, editFile } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
 import { workspaceOf } from './support/mock-coda.mjs';
@@ -110,6 +110,7 @@ test('14. 视图的位置和助手的位置各存各的：同一个会话编号�
   assert.equal((await changes(env, 's1')).body.others.length, 0);
   await person(env, 'v2', [update('elements/e4', { text: '又改' })]);
   await env.buffer.close();
+  await seenFor(env.buffer, env.state).settled();
   env = await startEnv({ lib, workspace: env.workspace, state: env.state, threads: { s1: workspaceOf(env.workspace) } });
   t.after(() => env.buffer.close().catch(() => {}));
   assert.deepEqual((await changes(env, 's1')).body.others.map(({ elements }) => elements.ids), [['e4']], '视图的位置重开后还在');
@@ -132,6 +133,10 @@ test('14. 位置比版本记录还新（状态目录换过）：视图当没看�
   await seen(env, { session: 'v1' });
   await writeFile(seenPath(env), JSON.stringify({ v: 1, agents: {}, views: { v1: { version: 99, at: '2026-01-01T00:00:00.000Z' } } }));
   assert.deepEqual((await changes(env, 'v1')).body, { since: null, current: 1, others: [] });
+  // 前移：比版本记录还新的位置退回来（不然它永远回不到有效的位置）。
+  await person(env, 'v2', [update('elements/e3', { text: '别人改的' })]);
+  assert.deepEqual((await seen(env, { session: 'v1', version: 1 })).body, { since: 1, current: 2 });
+  assert.deepEqual((await changes(env, 'v1')).body.others.map(({ actor, session }) => [actor, session]), [['person', 'v2']]);
 });
 
 test('14. 写位置失败（位置文件的位置被目录占了）：POST seen 报错，GET 不受影响', async (t) => {

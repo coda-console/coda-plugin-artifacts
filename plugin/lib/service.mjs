@@ -189,7 +189,11 @@ async function viewSeen(seen, state, id, { session, version }) {
   const log = await readHistory(state, id);
   const to = version === undefined ? log.head : version;
   if (!Number.isInteger(to) || to < 0 || to > log.head) throw new BufferError('invalid', `version 应为 0～${log.head} 的整数（现在最新的版本是 ${log.head}）`);
-  const since = await seen.step(id, 'views', session, (current) => ({ to, persist: current === null || to > current, value: Math.max(current ?? 0, to) }), { strict: true });
+  // 位置比版本记录还新（状态目录被换过）：GET 当没有位置，这里也从头来（退回到 to），不然它永远回不到有效的位置。
+  const since = await seen.step(id, 'views', session, (current) => {
+    const stale = current !== null && current > log.head;
+    return { to, force: stale, persist: current === null || to > current || stale, value: stale ? to : Math.max(current ?? 0, to) };
+  }, { strict: true });
   return { since, current: log.head };
 }
 

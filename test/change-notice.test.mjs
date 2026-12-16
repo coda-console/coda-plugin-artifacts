@@ -6,7 +6,7 @@ import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/
 import { join } from 'node:path';
 import test from 'node:test';
 import { readHistory } from '../plugin/lib/history.mjs';
-import { readSeen } from '../plugin/lib/seen.mjs';
+import { readSeen, seenFor } from '../plugin/lib/seen.mjs';
 import { PNG, baselineEnv, editFile, failure } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
 import { workspaceOf } from './support/mock-coda.mjs';
@@ -23,6 +23,7 @@ const headOf = async (env) => (await readHistory(env.state, env.id)).head;
 /** 关掉缓冲层，用同一个工作目录和状态目录再起一套（位置存储是全新的，从盘上读）。 */
 async function restart(env, { threads = ['s1', 's2', 's3'], between } = {}) {
   await env.buffer.close();
+  await seenFor(env.buffer, env.state).settled(); // 关闭时顺带写位置：等它写完再重开
   await between?.();
   return startEnv({ lib, workspace: env.workspace, state: env.state, threads: Object.fromEntries(threads.map((session) => [session, workspaceOf(env.workspace)])) });
 }
@@ -230,7 +231,7 @@ for (const [name, content] of [
   });
 }
 
-test('7. 位置文件是个目录（写不进去）：读写照常、不附告知、只留警告，不报错', async (t) => {
+test('7. 位置文件是个目录（写不进去）：读写照常，告知靠内存里的位置照给，只留警告，不报错', async (t) => {
   const env = await baselineEnv(t);
   await mkdir(seenPath(env));
   const warnings = [];
@@ -238,13 +239,16 @@ test('7. 位置文件是个目录（写不进去）：读写照常、不附告�
   const read = await env.call('read', { file: FILE });
   assert.equal('changeNotice' in read, false);
   await person(env, 's2', [update('elements/e3', { text: '人改的' })]);
-  const written = await edit(env, 'e4', '助手改的');
+  // 位置写不进盘，但还在内存里：告知照常给（edit 先读 hash，告知在这一次读里）；写照常成功。
+  const hash = (await env.call('read', { file: FILE, ids: ['e4'] }));
+  assert.deepEqual(hash.changeNotice.others.map(({ elements }) => elements.ids), [['e3']]);
+  const written = await edit(env, 'e4', '助手改的', 's1', hash.full[0].hash);
   assert.equal(written.written, true);
   assert.equal('changeNotice' in written, false);
   assert.ok(warnings.some((line) => line.includes('读取位置没写进')));
 });
 
-test('8. 改动很多时截断：每组最多列 20 个文档（写明总数 paths 和没列出的 more），最多列 6 组（写明总数 totals），指路用查版本、比较版本的工具', async (t) => {
+test('8. 改动很多时截断：每组最多列 15 个文档（写明总数 paths 和没列出的 more），最多列 5 组（写明总数 totals），指路用查版本、比较版本的工具', async (t) => {
   const sessions = ['s1', ...Array.from({ length: 8 }, (_, n) => `q${n + 1}`)];
   const env = await baselineEnv(t);
   const crowd = await startEnv({ lib, workspace: env.workspace, state: env.state, threads: Object.fromEntries(sessions.map((session) => [session, workspaceOf(env.workspace)])) });
@@ -257,16 +261,16 @@ test('8. 改动很多时截断：每组最多列 20 个文档（写明总数 pat
   for (const [n, session] of sessions.slice(1).entries()) await crowd.call('write', { file: FILE, writes: [{ op: 'set', path: `elements/z${n}`, data: { type: 'note', x: n * 10, y: 500, w: 100, h: 100, text: `z${n}` }, ifMatch: null }] }, session);
   const read = await crowd.call('read', { file: FILE });
   const { changeNotice } = read;
-  assert.equal(changeNotice.others.length, 6, '最多 6 组');
+  assert.equal(changeNotice.others.length, 5, '最多 5 组');
   assert.equal(changeNotice.truncated, true);
   assert.deepEqual(changeNotice.totals.others, { entries: 9, versions: 9 });
   const crowded = changeNotice.others[0];
   assert.equal(crowded.actor, 'person');
   assert.equal(crowded.paths, 31, '30 个元素和 board/meta（order 跟着变）');
-  assert.equal(crowded.elements.count + (crowded.meta ? 1 : 0), 20, '只摘要前 20 个文档（board/meta 排在前面）');
-  assert.equal(crowded.elements.ids.length, 19);
+  assert.equal(crowded.elements.count + (crowded.meta ? 1 : 0), 15, '只摘要前 15 个文档（board/meta 排在前面）');
+  assert.equal(crowded.elements.ids.length, 14);
   assert.equal(crowded.meta, true);
-  assert.equal(crowded.more, 11);
+  assert.equal(crowded.more, 16);
   assert.deepEqual(changeNotice.mine, []);
   assert.match(changeNotice.message, /coda-artifacts_artifact_versions/);
   assert.match(changeNotice.message, /coda-artifacts_artifact_compare/);
@@ -277,37 +281,60 @@ test('8. 改动很多时截断：每组最多列 20 个文档（写明总数 pat
   await person(crowd, 's2', [update('elements/e3', { text: '再改' })]);
   const next = (await crowd.call('read', { file: FILE })).changeNotice;
   assert.equal(next.mine.length, 1);
-  assert.deepEqual([next.mine[0].paths, next.mine[0].more], [31, 11]);
+  assert.deepEqual([next.mine[0].paths, next.mine[0].more], [31, 16]);
   assert.equal(next.truncated, true);
   assert.deepEqual(next.others.map(({ elements }) => elements.ids), [['e3']]);
 });
 
-test('9. 恢复旧版本（一次动很多元素）：单独成一组，写明恢复自哪一版；元素多时只列前 20 个，写明总数', async (t) => {
+test('9. 恢复旧版本（一次动很多元素）：单独成一组，写明恢复自哪一版；元素多时只列前 15 个，写明总数', async (t) => {
   const env = await baselineEnv(t);
-  await env.call('read', { file: FILE });
   const many = Array.from({ length: 25 }, (_, n) => ({ op: 'set', path: `elements/m${String(n).padStart(2, '0')}`, data: { type: 'note', x: n * 10, y: 0, w: 100, h: 100, text: `m${n}` } }));
-  await person(env, 's2', many); // 版本 2
-  await env.call('read', { file: FILE }, 's2');
+  await person(env, 's2', many); // 版本 2：加了 25 个元素
+  await env.call('read', { file: FILE }); // s1 第一次碰：位置在版本 2
+  await env.call('read', { file: FILE }, 's3');
   await env.buffer.restore(env.id, { version: 1, actor: 'person', session: 's2' }); // 版本 3：整块白板退回版本 1，25 个元素没了
   await person(env, 's2', [update('elements/e3', { text: '恢复之后的普通改动' })]); // 版本 4
   const read = await env.call('read', { file: FILE });
   const others = read.changeNotice.others;
   assert.deepEqual(others.map(({ actor, from, to, versions, restoredFrom }) => [actor, from, to, versions, restoredFrom]), [
-    ['person', 2, 4, 2, undefined],
     ['person', 3, 3, 1, 1],
-  ].sort((a, b) => a[1] - b[1]).filter(Boolean));
-  const restored = others.find((one) => one.restoredFrom === 1);
+    ['person', 4, 4, 1, undefined],
+  ]);
+  const restored = others[0];
   assert.equal(restored.paths, 26, '25 个元素和 board/meta');
-  assert.equal(restored.elements.ids.length, 19);
-  assert.equal(restored.more, 6);
+  assert.equal(restored.elements.ids.length, 14);
+  assert.equal(restored.more, 11);
   assert.equal(read.changeNotice.truncated, true);
-  // 助手自己恢复的，别人（s3）读到的也单独成组，带 restoredFrom。
+  // 助手自己恢复的，别人（s3）读到的也单独成组，带 restoredFrom：s3 先读到版本 4，助手把白板恢复到版本 2（25 个元素回来、e3 改回原文）。
   await env.call('read', { file: FILE }, 's3');
-  const current = (await env.call('versions', { file: FILE })).current;
-  const restore = await env.call('restore', { file: FILE, version: 1, current });
+  const restore = await env.call('restore', { file: FILE, version: 2, current: 4 });
   assert.equal(restore.restored, true);
   const seen = await env.call('read', { file: FILE }, 's3');
-  assert.deepEqual(seen.changeNotice.others.map(({ actor, session, restoredFrom }) => [actor, session, restoredFrom]).filter(([, session]) => session === 's1'), [['agent', 's1', 1]]);
+  assert.deepEqual(seen.changeNotice.others.map(({ actor, session, restoredFrom, from, paths }) => [actor, session, restoredFrom, from, paths]), [['agent', 's1', 2, 5, 27]]);
+});
+
+test('9. 别人合起来改了又改回的文档不算；各自抵消、合起来文件其实变了的照样告知（不会被漏掉）', async (t) => {
+  const env = await baselineEnv(t);
+  const original = (await env.buffer.snapshot(env.id)).documents.find((doc) => doc.path === 'elements/e3').data.text;
+  await env.call('read', { file: FILE }, 's3'); // 读者 s3：位置在版本 1，e3 是原文
+  const rewrite = async (session, text) => {
+    const hash = hashIn(await env.call('read', { file: FILE, ids: ['e3'] }, session), 'e3');
+    return env.call('write', { file: FILE, writes: [update('elements/e3', { text }, hash)] }, session);
+  };
+  await person(env, 's2', [update('elements/e3', { text: 'B' })]); // 版本 2：原文 → B
+  await rewrite('s2', 'X'); // 版本 3：B → X
+  await person(env, 's2', [update('elements/e3', { text: original })]); // 版本 4：X → 原文
+  await rewrite('s2', 'B'); // 版本 5：原文 → B
+  // 人这一组合起来原文 → 原文、s2 这一组合起来 B → B，各自抵消；整段原文 → B。
+  const read = await env.call('read', { file: FILE }, 's3');
+  assert.deepEqual(read.changeNotice.others.map(({ actor, session, elements, versions }) => [actor, session, elements.ids, versions]), [['person', undefined, ['e3'], 2], ['agent', 's2', ['e3'], 2]]);
+  // 整段改了又改回（s3 的位置之后别人改了 e4 又改回原文）：什么都不告知。
+  const first = await env.call('read', { file: FILE }, 's3');
+  assert.equal('changeNotice' in first, false);
+  const e4 = (await env.buffer.snapshot(env.id)).documents.find((doc) => doc.path === 'elements/e4').data.text;
+  await person(env, 's2', [update('elements/e4', { text: '临时' })]);
+  await person(env, 's2', [update('elements/e4', { text: e4 })]);
+  assert.equal('changeNotice' in await env.call('read', { file: FILE }, 's3'), false, '合起来没变：不告知，位置照样前移');
 });
 
 test('11. 读取位置比版本记录里最早保留的版本还旧：告知里说明更早的改动记录已不在，建议重新读取', async (t) => {
@@ -449,10 +476,11 @@ test('版本、比较、恢复、批注工具不附告知、不动位置', async
   const restored = await env.call('restore', { file: FILE, version: 1, current: 2 });
   assert.deepEqual(Object.keys(restored), ['restored', 'version', 'changed']);
   assert.equal(await readFile(seenPath(env), 'utf8'), bytes);
-  // 这些改动之后读，别人的和自己的都说。
+  // 这些改动之后读：别人改了又被自己恢复回去的 e3 合起来没变，不算；之后别人改的 e4 算。
+  await person(env, 's2', [update('elements/e4', { text: '恢复之后别人改的' })]);
   const read = await env.call('read', { file: FILE });
-  assert.deepEqual(read.changeNotice.others.map(({ elements }) => elements.ids), [['e3']]);
-  assert.deepEqual(read.changeNotice.mine.map(({ restoredFrom, versions }) => [restoredFrom, versions]), [[1, 1]]);
+  assert.deepEqual(read.changeNotice.others.map(({ elements, versions }) => [elements.ids, versions]), [[['e4'], 2]], '人这一组有两个版本（改 e3、改 e4），e3 合起来没变所以只列 e4');
+  assert.deepEqual(read.changeNotice.mine, [], '自己的恢复把 e3 改回了原文：合起来没变');
 });
 
 test('图片、取原图等其他工具照旧；告知里图片元素只给编号', async (t) => {

@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { groupChanges, isMine } from '../plugin/lib/changes.mjs';
+import { NOTICE_LIMITS, groupChanges, isMine, noticeBody } from '../plugin/lib/changes.mjs';
+import { changeMessage } from '../plugin/lib/notice.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { MAX_SEEN, SEEN_FILE, buildSeen, checkSeen, createSeen, readSeen } from '../plugin/lib/seen.mjs';
-import { tempDir } from './support/mock-coda.mjs';
+import { tempDir, toolName } from './support/mock-coda.mjs';
 
 const AT = '2026-01-01T00:00:00.000Z';
 const ID = 'a'.repeat(24);
@@ -187,4 +188,31 @@ test('groupChanges：人并成一组（视图侧按会话分），助手一个�
   assert.deepEqual(brief(groupChanges(versions, boardFormat, { splitPersons: true })).map(([actor, session, from]) => [actor, session, from]), [
     ['person', 'v1', 2], ['agent', 's2', 3], ['person', 'v2', 4], ['external', undefined, 5], ['agent', 's2', 8],
   ]);
+});
+
+test('groupChanges：每组各自抵消、合起来文件变了的，照样列在动过它的每个组里（op 是 edited）', () => {
+  const doc = (text) => ({ type: 'note', text });
+  const version = (v, actor, session, before, after) => ({ v, actor, session, entries: [{ path: 'elements/a', before: doc(before), after: doc(after) }] });
+  const versions = [version(2, 'person', 'v1', 'A', 'B'), version(3, 'agent', 's2', 'B', 'X'), version(4, 'person', 'v1', 'X', 'A'), version(5, 'agent', 's2', 'A', 'B')];
+  const groups = groupChanges(versions, boardFormat);
+  assert.deepEqual(groups.map(({ actor, session, versions: count, changes }) => [actor, session, count, changes]), [
+    ['person', undefined, 2, [{ path: 'elements/a', op: 'edited' }]],
+    ['agent', 's2', 2, [{ path: 'elements/a', op: 'edited' }]],
+  ]);
+  // 整段合起来没变（A → B → A）：谁都不列。
+  assert.deepEqual(groupChanges(versions.slice(0, 1).concat([version(3, 'agent', 's2', 'B', 'A')]), boardFormat), []);
+});
+
+test('长度上限：每边最多 NOTICE_LIMITS.entries 组、每组最多 NOTICE_LIMITS.paths 个文档，元素编号最长 40 个字符、两边都满时整个 changeNotice 不到 9 KB', () => {
+  const longId = (n) => `${'x'.repeat(36)}${String(n).padStart(4, '0')}`;
+  const group = (from, actor, session) => ({ actor, session, from, to: from, versions: 1, changes: Array.from({ length: 200 }, (_, n) => ({ path: `elements/${longId(n)}`, op: 'edited' })) });
+  const side = (actor) => Array.from({ length: NOTICE_LIMITS.entries + 3 }, (_, n) => group(n + 2, actor, `${'s'.repeat(30)}${n}`));
+  const body = noticeBody({ since: 1, upTo: 999, others: side('agent'), mine: side('agent'), earlierGone: true, oldest: 500 }, boardFormat);
+  const notice = { message: changeMessage(body, toolName), ...body };
+  assert.equal(body.others.length, NOTICE_LIMITS.entries);
+  assert.equal(body.mine.length, NOTICE_LIMITS.entries);
+  assert.equal(body.others[0].elements.ids.length, NOTICE_LIMITS.paths);
+  assert.equal(body.others[0].more, 200 - NOTICE_LIMITS.paths);
+  assert.deepEqual(body.totals.others, { entries: NOTICE_LIMITS.entries + 3, versions: NOTICE_LIMITS.entries + 3 });
+  assert.ok(JSON.stringify(notice).length < 9000, `最坏的情形 ${JSON.stringify(notice).length} 字节`);
 });
