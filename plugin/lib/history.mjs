@@ -184,18 +184,25 @@ export function groupVersions(history) {
   return groups.map((group) => describe(group, history.format)).reverse();
 }
 
-function describe({ actor, session, restoredFrom, item, inferred, members }, format) {
-  // 每个路径：这一条之前的和之后的文档；改了又改回的不算。
+/**
+ * 一组版本（`members`，按版本号排）合起来对进文件的文档的净改动：[{ path, op: added | edited | deleted }]（按路径排）。
+ * 每个路径取这一组之前的（第一次出现时的 before）和之后的（最后一次的 after）文档比；改了又改回的不算。
+ */
+export function netChanges(members, format) {
   const paths = new Map();
   for (const entry of members.flatMap((version) => version.entries)) {
     if (!format.isPersisted(entry.path)) continue;
     const seen = paths.get(entry.path);
     paths.set(entry.path, { before: seen ? seen.before : entry.before, after: entry.after });
   }
-  const changes = [...paths]
+  return [...paths]
     .filter(([, { before, after }]) => !isDeepStrictEqual(before, after))
     .map(([path, { before, after }]) => ({ path, op: before === null ? 'added' : after === null ? 'deleted' : 'edited' }))
     .sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+function describe({ actor, session, restoredFrom, item, inferred, members }, format) {
+  const changes = netChanges(members, format);
   return {
     version: members.at(-1).v,
     from: members[0].v,

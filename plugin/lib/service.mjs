@@ -14,10 +14,14 @@
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
 //   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
+//   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
+//   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
+import { changesSince } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt } from './history.mjs';
+import { seenFor } from './seen.mjs';
 
 export const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
@@ -156,6 +160,39 @@ async function history(buffer, state, id, request, rest) {
   throw new BufferError('not_found', '没有这个地址');
 }
 
+// 视图的读取位置路由（docs/module-api.md 第 13 节）。视图的会话编号是它自报的（核对不了），按它存位置、认哪些改动是它自己的（身份 person 加这个会话）。
+// 只读版本记录（和版本路由一样，不载入文件）：文件已经不在了也能答。
+const viewSession = (value) => {
+  if (typeof value !== 'string' || value === '') throw new BufferError('invalid', 'session 应为视图所在的会话编号（非空字符串）');
+  return value;
+};
+
+// 这个视图上次看到的版本之后别人改了哪些。从没看过（没有位置，或位置比版本记录还新）：since 为 null，others 为空，视图不用高亮。
+async function viewChanges(seen, state, id, session) {
+  await readMeta(state, id); // 核对编号
+  const log = await readHistory(state, id);
+  const since = await seen.get(id, 'views', viewSession(session));
+  if (since === null || since > log.head) return { since: null, current: log.head, others: [] };
+  const report = changesSince(log, { since, who: { actor: 'person', session }, splitPersons: true });
+  return {
+    since,
+    current: log.head,
+    others: report.others.map(({ changes, ...group }) => ({ ...group, changed: changes.length, changes, ...log.format.summarize(changes) })),
+    ...(report.earlierGone ? { earlierGone: { oldest: report.oldest } } : {}),
+  };
+}
+
+// 视图报「看到哪了」：只往前（比现在的位置小的不动），不能比版本记录里最新的版本还新。写盘失败直接报错（视图靠它记住看到哪了）。
+async function viewSeen(seen, state, id, { session, version }) {
+  await readMeta(state, id);
+  viewSession(session);
+  const log = await readHistory(state, id);
+  const to = version === undefined ? log.head : version;
+  if (!Number.isInteger(to) || to < 0 || to > log.head) throw new BufferError('invalid', `version 应为 0～${log.head} 的整数（现在最新的版本是 ${log.head}）`);
+  const since = await seen.step(id, 'views', session, (current) => ({ to, persist: current === null || to > current, value: Math.max(current ?? 0, to) }), { strict: true });
+  return { since, current: log.head };
+}
+
 export function filesHandler(buffer, comments, state) {
   return async (request, { signal }) => {
     const url = new URL(request.url);
@@ -169,6 +206,8 @@ export function filesHandler(buffer, comments, state) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
       }
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
+      if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
+      if (files === 'files' && rest.length === 0 && request.method === 'POST' && action === 'seen') return json(await viewSeen(seenFor(buffer, state), state, id, await readBody(request)));
       if (files === 'files' && rest.length === 0) {
         if (request.method === 'GET' && action === 'snapshot') return json(await buffer.snapshot(id));
         if (request.method === 'POST' && action === 'write') {

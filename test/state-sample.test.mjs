@@ -15,6 +15,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { compactStateAt, readHistory } from '../plugin/lib/history.mjs';
+import { readSeen } from '../plugin/lib/seen.mjs';
 import { normalize } from './support/golden.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
 import { readAll, restoreAll } from './support/state-sample.mjs';
@@ -64,10 +65,11 @@ async function open(t) {
   return env;
 }
 
-// 状态目录里除 meta.json 外的每个文件（路径相对 files/<编号>/）→ sha256。
+// 状态目录里除 meta.json 外的每个文件（路径相对 files/<编号>/）→ sha256。seen.json（读取位置，0.1.4 之后才有）另算：
+// 助手第一次读这个文件时会新建它（docs/module-api.md 第 13 节），样本里没有，见下面单独的核对；除它之外的文件读不能动。
 const durable = async (state, id) => {
   const dir = join(state, 'files', id);
-  return Object.fromEntries(await Promise.all((await walk(dir)).filter((name) => name !== 'meta.json').map(async (name) => [name, sha256(await readFile(join(dir, name)))])));
+  return Object.fromEntries(await Promise.all((await walk(dir)).filter((name) => name !== 'meta.json' && name !== 'seen.json').map(async (name) => [name, sha256(await readFile(join(dir, name)))])));
 };
 
 test('样本没被改过：每个文件的 sha256 和清单一致，文件一个不多一个不少，里面没有本机路径', async () => {
@@ -91,6 +93,11 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   for (const key of Object.keys(expected.read)) await t.test(key, () => assert.deepStrictEqual(actual[key], expected.read[key]));
   assert.deepEqual(Object.keys(actual), Object.keys(expected.read), '调用清单没有多出或少掉');
   assert.deepEqual(await durable(env.state, env.id), before, '只读的调用没有改 ops.jsonl、快照、blob、批注、投递记录');
+  // 样本里没有 seen.json：助手 s1 读白板时第一次出现，位置定在当时的最新版本，不附告知（actual.boardRead 已和预期一致）。
+  const seen = await readSeen(env.state, env.id);
+  assert.equal(seen.ok, true);
+  assert.deepEqual([...seen.agents].map(([session, one]) => [session, one.version]), [['s1', manifest.generated.head]]);
+  assert.equal(seen.views.size, 0);
 });
 
 test('版本记录的内部：第 50 版的快照被用到（不是静默从头重放），ops.jsonl 里有带和不带 blob 引用的行', async (t) => {

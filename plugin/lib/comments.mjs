@@ -19,7 +19,7 @@ import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { itemFacts, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
+import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { cut, oneLine } from './text.mjs';
@@ -761,6 +761,21 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         const receipt = await buffer.write(id, writes, { actor: 'agent', session, checkDisk: true, ...(target?.id ? { item: target.id, inferred: target.inferred } : {}) });
         return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
       }),
+    /**
+     * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []） }。
+     * `item`：条目编号，或只给线程编号（线程当前的一轮）。线程、轮次不存在、线程还没有轮次，或账读不了回答 null。只读账，不动缓冲层；改动告知（notice.mjs）用它。
+     */
+    async anchorOf(id, item) {
+      const { thread: threadId, round } = parseItem(item);
+      const ledger = await load(id).catch(() => null);
+      const one = ledger?.threads.find((candidate) => candidate.id === threadId);
+      if (!one) return null;
+      const records = recordsOf(ledger.rounds ?? {}, threadId, null);
+      const found = round === null ? currentRound(records) : records.find((record) => record.round === round);
+      if (!found) return null;
+      const format = formatOf((await readMeta(state, id)).path);
+      return { item: found.item, base: found.base, paths: format.anchorPaths?.(one) ?? [] };
+    },
     agentReply: (id, threadId, body) =>
       change(id, (threads) => {
         const one = find(threads, threadId);

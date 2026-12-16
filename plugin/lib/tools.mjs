@@ -25,6 +25,7 @@ import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSourc
 import { formatOf } from './formats/index.mjs';
 import { checkVersion, groupVersions, readHistory, stateAt } from './history.mjs';
 import { parseItem } from './items.mjs';
+import { createNotices } from './notice.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from './protocols.mjs';
 import { oneLine } from './text.mjs';
 
@@ -91,6 +92,8 @@ export async function registerTools(host, { buffer, comments }) {
   // 只读的版本操作：凭登记信息找文件，不要求文件还在（规则同不给文件时的 versions）。
   const recordedFile = (input, session) => registeredFile(host, state, { session, path: input.file });
   const state = host.stateDir;
+  // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。
+  const notices = createNotices({ state, buffer, comments, toolName: host.toolName });
   // 一个文件的某一版（先核对版本在不在）。
   const versionOf = async (id, version, history) => {
     checkVersion(history, version);
@@ -102,7 +105,7 @@ export async function registerTools(host, { buffer, comments }) {
     async read(input, session) {
       const meta = await boardFileOf(input, session);
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。
-      const { documents, problem } = await buffer.snapshot(meta.id, { checkDisk: true });
+      const { documents, problem, version } = await buffer.snapshot(meta.id, { checkDisk: true });
       const docs = new Map(documents.map((doc) => [doc.path, doc]));
       const board = docs.get('board/meta');
       const ids = orderedIds([...docs.keys()], (path) => docs.get(path)?.data);
@@ -120,6 +123,8 @@ export async function registerTools(host, { buffer, comments }) {
         elements: ids.map((id) => summary(id, element(id).data, element(id).sha256)),
         ...(input.ids ? { full: input.ids.map(full) } : {}),
         ...(problem ? { problem } : {}),
+        // 读到的内容是版本 version：有别人自上次告知以来的改动才附告知（notice.mjs），告知到这一版为止。
+        ...(await notices.afterCall(meta.id, { session, upTo: version })),
       };
     },
     async write(input, session) {
@@ -148,14 +153,19 @@ export async function registerTools(host, { buffer, comments }) {
           hashes: receipt.hashes,
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
+          // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
+          ...(await notices.afterCall(meta.id, { session, item })),
         };
       } catch (error) {
         if (error.code !== 'conflict') throw error;
-        const docs = new Map((await buffer.snapshot(meta.id)).documents.map((doc) => [doc.path, doc]));
+        const snapshot = await buffer.snapshot(meta.id);
+        const docs = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
         return {
           written: false,
           message: '有文档和你读到的不一样（或新建的已经存在），整批没写。conflicts 里是现在的版本，读过再改。',
           conflicts: error.paths.map(({ path, expected }) => ({ path, expected, hash: docs.get(path)?.sha256 ?? null, current: elementForAgent(docs.get(path)?.data ?? null) })),
+          // 被拒绝也附：对不上多半就是因为别人改了，一并说清改了哪些。
+          ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, upTo: snapshot.version })),
         };
       }
     },
@@ -172,7 +182,9 @@ export async function registerTools(host, { buffer, comments }) {
     // thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。
     async thread(input, session) {
       const meta = await fileOf(input, session);
-      return { file: meta.path, thread: await comments.thread(meta.id, parseItem(input.thread).thread) };
+      const found = await comments.thread(meta.id, parseItem(input.thread).thread);
+      // 这条批注锚着的内容自这一轮交出以来被别人改过：提示（没有就不带这个键）。
+      return { file: meta.path, thread: found, ...(await notices.anchorNotice(meta.id, { session, item: input.thread })) };
     },
     async reply(input, session) {
       const meta = await fileOf(input, session);

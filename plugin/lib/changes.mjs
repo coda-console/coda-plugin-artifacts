@@ -1,0 +1,127 @@
+// 改动告知的计算：从一个文件的版本记录（history.mjs 的 readHistory）算出「自某个版本以来，别人改了哪些、自己改了哪些」，
+// 以及一条批注锚着的内容自基准版本以来有没有被别人改过。纯函数，不读写盘，也不认文件格式（改了哪些的描述经格式适配器的 summarize）。
+// 说明见 docs/module-api.md 第 13 节。
+//
+// - 谁：版本记录里每个版本带身份（actor：person、agent、external）和会话。「是不是自己」只由 isMine 一个函数判断，现在的规则是
+//   （身份，会话）都一样；外部改动（external）永远不是自己的。以后换身份模型只改这里。
+//   同一个会话里的人（视图）和助手是两个不同的读者：会话 s1 的助手看会话 s1 视图里人的改动，算别人的。
+// - 分组：按谁分。助手侧把所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；
+//   视图侧人也按会话分（视图要认出哪些是自己的）。恢复到旧版本（版本记录带 restoredFrom）的单独成组：一次恢复动很多元素，不和同一个人的普通改动混在一起。
+// - 一组的内容：版本范围（from、to）、版本个数、净改动的文档（同一组版本合起来每个文档的前后比，改了又改回的不算；没有净改动的组不列出），
+//   describe 给出 changed（净改动的文档个数）和适配器的摘要（白板：elements: { count, ids }、meta）。
+import { isDeepStrictEqual } from 'node:util';
+import { netChanges } from './history.mjs';
+
+/** 告知的长度上限：自己和别人各最多列几组，每组最多列几个文档（超出的只给总数）。 */
+export const NOTICE_LIMITS = Object.freeze({ entries: 6, paths: 20 });
+/** 锚点提示里最多列几个文档。 */
+export const ANCHOR_LIMIT = 10;
+
+/**
+ * 这个版本是不是 `who`（{ actor, session }，读者的身份）自己改的：身份和会话都一样才是。外部改动不是任何人的。
+ * 版本没有会话（旧记录、外部改动）按 null 比。
+ */
+export function isMine(version, who) {
+  return version.actor !== 'external' && version.actor === who.actor && (version.session ?? null) === (who.session ?? null);
+}
+
+// 一个版本分到哪一组：{ key, actor, session }。splitPersons：人也按会话分（视图侧）。
+function groupOf(version, splitPersons) {
+  const { actor } = version;
+  const session = version.session ?? null;
+  if (version.restoredFrom) return { key: `restore:${version.v}`, actor, session: actor === 'person' && !splitPersons ? null : session };
+  if (actor === 'agent') return { key: `agent:${session}`, actor, session };
+  if (actor === 'person') return splitPersons ? { key: `person:${session}`, actor, session } : { key: 'person', actor, session: null };
+  return { key: 'external', actor, session: null };
+}
+
+/**
+ * 一批版本（history.versions 的子集，按版本号排）按谁分组，每组算出净改动。回答 [{ actor, session?, from, to, versions, restoredFrom?, changes }]，按 from 排；
+ * 净改动为空的组不列出。`session`：助手的组是它的会话，视图侧人的组是视图自报的会话，别的没有这一项。
+ */
+export function groupChanges(versions, format, { splitPersons = false } = {}) {
+  const groups = new Map();
+  for (const version of versions) {
+    const { key, actor, session } = groupOf(version, splitPersons);
+    if (!groups.has(key)) groups.set(key, { actor, session, restoredFrom: version.restoredFrom, members: [] });
+    groups.get(key).members.push(version);
+  }
+  return [...groups.values()].flatMap(({ actor, session, restoredFrom, members }) => {
+    const changes = netChanges(members, format);
+    if (changes.length === 0) return [];
+    return [{ actor, ...(session !== null ? { session } : {}), from: members[0].v, to: members.at(-1).v, versions: members.length, ...(restoredFrom ? { restoredFrom } : {}), changes }];
+  }).sort((a, b) => a.from - b.from);
+}
+
+/**
+ * 自版本 `since` 之后（不含）到 `upTo`（含）的改动：{ since, upTo, earlierGone, oldest, others, mine }。
+ * `who`：读者的身份 { actor, session }；others、mine 是 groupChanges 的结果（别人的、自己的）。
+ * earlierGone：版本记录里最早保留的版本（oldest）比 since + 1 还新，since 之后有一段记录已经不在，others、mine 不全。
+ */
+export function changesSince(history, { since, upTo = history.head, who, splitPersons = false }) {
+  const versions = history.versions.filter((version) => version.v > since && version.v <= upTo);
+  const oldest = history.versions[0]?.v ?? null;
+  return {
+    since,
+    upTo,
+    oldest,
+    earlierGone: oldest !== null && oldest > since + 1,
+    others: groupChanges(versions.filter((version) => !isMine(version, who)), history.format, { splitPersons }),
+    mine: groupChanges(versions.filter((version) => isMine(version, who)), history.format, { splitPersons }),
+  };
+}
+
+/** 一组给读的一方看的样子：版本范围、个数，净改动的文档个数（changed）和适配器对它们的摘要；文档多时只摘要前 limit 个，余下的个数是 more。 */
+export function describeGroup({ changes, ...group }, format, limit = NOTICE_LIMITS.paths) {
+  const shown = changes.slice(0, limit);
+  return { ...group, changed: changes.length, ...format.summarize(shown), ...(changes.length > shown.length ? { more: changes.length - shown.length } : {}) };
+}
+
+/**
+ * 给助手的改动告知的内容（还没配上说明文字）：others、mine 各最多 NOTICE_LIMITS.entries 组，每组最多 NOTICE_LIMITS.paths 个文档，
+ * totals 写明两边各有几组、几个版本；有任何截断时 truncated 为真。
+ */
+export function noticeBody(report, format) {
+  const side = (groups) => groups.slice(0, NOTICE_LIMITS.entries).map((group) => describeGroup(group, format));
+  const totals = (groups) => ({ entries: groups.length, versions: groups.reduce((sum, group) => sum + group.versions, 0) });
+  const others = side(report.others);
+  const mine = side(report.mine);
+  const cut = (groups, listed) => groups.length > listed.length || listed.some((group) => group.more !== undefined);
+  return {
+    since: report.since,
+    version: report.upTo,
+    others,
+    mine,
+    totals: { others: totals(report.others), mine: totals(report.mine) },
+    ...(cut(report.others, others) || cut(report.mine, mine) ? { truncated: true } : {}),
+    ...(report.earlierGone ? { earlierGone: { oldest: report.oldest } } : {}),
+  };
+}
+
+/**
+ * 一条批注锚着的文档（`paths`）自基准版本 `base` 之后（到 `upTo`）有没有被别人改过。回答 { changed, total }：
+ * changed 是每个被别人改过的文档最近一次改动 [{ path, version, actor, session?, op }]（按路径排，最多 ANCHOR_LIMIT 个），total 是被别人改过的文档个数。
+ * 一个文档在别人改过之后又被读者自己改过（写进去要带 ifMatch，读者看过了别人的改动），不算。没有被别人改过的 changed 为空。
+ */
+export function anchorChanges(history, { base, paths, who, upTo = history.head }) {
+  const wanted = new Set(paths);
+  const last = new Map(); // 路径 → 最近一次实质改动 { version, actor, session, op, mine }
+  for (const version of history.versions) {
+    if (version.v <= base || version.v > upTo) continue;
+    const net = new Map();
+    for (const entry of version.entries) {
+      if (!wanted.has(entry.path) || !history.format.isPersisted(entry.path)) continue;
+      const seen = net.get(entry.path);
+      net.set(entry.path, { before: seen ? seen.before : entry.before, after: entry.after });
+    }
+    for (const [path, { before, after }] of net) {
+      if (isDeepStrictEqual(before, after)) continue;
+      last.set(path, { version: version.v, actor: version.actor, session: version.session ?? null, op: before === null ? 'added' : after === null ? 'deleted' : 'edited', mine: isMine(version, who) });
+    }
+  }
+  const others = [...last].filter(([, one]) => !one.mine).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return {
+    changed: others.slice(0, ANCHOR_LIMIT).map(([path, one]) => ({ path, version: one.version, actor: one.actor, ...(one.actor === 'agent' && one.session !== null ? { session: one.session } : {}), op: one.op })),
+    total: others.length,
+  };
+}

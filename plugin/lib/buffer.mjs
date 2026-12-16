@@ -928,6 +928,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * 读不了版本记录抛 log_failed。批注存储用它判断条目开始了没有、版本点是几（条目账里不另存这两项）。
      */
     itemVersions: live(async (id) => (await board(id)).itemVersions()),
+    /**
+     * 记进 ops.jsonl 的最新版本号（没有版本记录或读不了为 null）。只读内存里的数，不读盘、不核对文件：改动告知（notice.mjs）用它快速判断「有没有新版本」。
+     */
+    version: live(async (id) => (await board(id)).version),
     /** 立即写回还没写回的改动（等排在前面的写回、合并做完）。 */
     flush: live(async (id) => {
       const one = await loaded.get(id);

@@ -189,6 +189,15 @@ export const boardFormat = Object.freeze({
     return anchorWhere(thread, elements);
   },
 
+  /**
+   * 批注锚着的文档路径（改动告知的锚点提示用）：线程 location.ids 里的元素（elements/<id>）。
+   * 锚点是整块白板、或一处位置（没有元素编号）时没有具体的文档，回答 []。区域按「现在碰到哪些元素」算出的元素不算：锚点提示只看人当初锚在了哪些元素上。
+   */
+  anchorPaths(thread) {
+    const ids = thread.location?.ids;
+    return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)))].map((id) => `${ELEMENTS}${id}`) : [];
+  },
+
   /** 知会（批注、提问）的最后一行：建议 agent 用哪些工具改这类文件。改元素前先带上 ids 取完整内容（read 的摘要会截断文字），再带 ifMatch 写。 */
   // 知会里按工具名教 agent 改白板（协议 BOARD_KIND，tools.mjs）；工具名由适配层给（host.toolName），见 formats/index.mjs 的 editHintOf。
   editHint: (toolName) => `要改白板：改元素前先用 ${toolName(BOARD_KIND, 'read')} 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${toolName(BOARD_KIND, 'write')}，改、删已有元素时带 ifMatch。`,
