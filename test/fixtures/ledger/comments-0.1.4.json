@@ -1,8 +1,8 @@
 {
-  "rev": 17,
+  "rev": 9,
   "threads": [
     {
-      "id": "t-1314fee2c9da",
+      "id": "t-38dd26b1d28c",
       "anchor": "#wb-e3",
       "label": "Shape \"e3\"",
       "location": {
@@ -13,13 +13,13 @@
       "status": "open",
       "messages": [
         {
-          "id": "m-2d6126286d28",
+          "id": "m-42b679220a84",
           "author": {
             "kind": "person",
             "name": "我"
           },
-          "text": "改一下 e3",
-          "at": "2026-12-16T06:51:14.889Z"
+          "text": "改成红色",
+          "at": "2026-12-16T07:15:53.794Z"
         }
       ],
       "agent": {
@@ -27,7 +27,7 @@
       }
     },
     {
-      "id": "t-7959ac2d0645",
+      "id": "t-934e59f9467d",
       "anchor": "#wb-e4",
       "label": "Shape \"e4\"",
       "location": {
@@ -38,21 +38,39 @@
       "status": "open",
       "messages": [
         {
-          "id": "m-58f4e838ccdb",
+          "id": "m-4772cfba8bf6",
           "author": {
             "kind": "person",
             "name": "我"
           },
-          "text": "改一下 e4",
-          "at": "2026-12-16T06:51:14.891Z"
+          "text": "再加一个",
+          "at": "2026-12-16T07:15:53.795Z"
+        },
+        {
+          "id": "m-3f3cb2dd0a08",
+          "author": {
+            "kind": "agent",
+            "name": "Agent"
+          },
+          "text": "改好了",
+          "at": "2026-12-16T07:15:53.797Z"
+        },
+        {
+          "id": "m-cdeca6c28316",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "再改一点",
+          "at": "2026-12-16T07:15:53.797Z"
         }
       ],
       "agent": {
-        "status": "delivered"
+        "status": "replied"
       }
     },
     {
-      "id": "t-300d7c2c52d3",
+      "id": "t-f64e09386eb7",
       "anchor": "#wb-e5",
       "label": "Shape \"e5\"",
       "location": {
@@ -60,33 +78,25 @@
           "e5"
         ]
       },
-      "status": "open",
+      "status": "resolved",
       "messages": [
         {
-          "id": "m-3b292ba9b721",
+          "id": "m-9b8d61c7ad13",
           "author": {
             "kind": "person",
             "name": "我"
           },
-          "text": "改一下 e5",
-          "at": "2026-12-16T06:51:14.897Z"
-        },
-        {
-          "id": "m-0508abb70e26",
-          "author": {
-            "kind": "agent",
-            "name": "Agent"
-          },
-          "text": "结果 done",
-          "at": "2026-12-16T06:51:14.900Z"
+          "text": "这个删掉",
+          "at": "2026-12-16T07:15:53.795Z"
         }
       ],
-      "agent": {
-        "status": "delivered"
+      "resolvedBy": {
+        "kind": "person",
+        "name": "我"
       }
     },
     {
-      "id": "t-b16ea72197ef",
+      "id": "t-3324f878bc83",
       "anchor": "#wb-e8",
       "label": "Shape \"e8\"",
       "location": {
@@ -97,81 +107,15 @@
       "status": "open",
       "messages": [
         {
-          "id": "m-80b341ac1082",
+          "id": "m-e85ac096fb66",
           "author": {
             "kind": "person",
             "name": "我"
           },
-          "text": "改一下 e8",
-          "at": "2026-12-16T06:51:14.900Z"
-        },
-        {
-          "id": "m-c53d32aab90b",
-          "author": {
-            "kind": "agent",
-            "name": "Agent"
-          },
-          "text": "做不成",
-          "at": "2026-12-16T06:51:14.902Z"
+          "text": "只是记一笔",
+          "at": "2026-12-16T07:15:53.795Z"
         }
-      ],
-      "agent": {
-        "status": "replied"
-      }
-    },
-    {
-      "id": "t-266422649c2d",
-      "anchor": "#wb-e2",
-      "label": "Shape \"e2\"",
-      "location": {
-        "ids": [
-          "e2"
-        ]
-      },
-      "status": "resolved",
-      "messages": [
-        {
-          "id": "m-788a59e46663",
-          "author": {
-            "kind": "person",
-            "name": "我"
-          },
-          "text": "改一下 e2",
-          "at": "2026-12-16T06:51:14.902Z"
-        }
-      ],
-      "agent": {
-        "status": "delivered"
-      },
-      "resolvedBy": {
-        "kind": "agent",
-        "name": "Agent"
-      }
-    },
-    {
-      "id": "t-868ec9893dd3",
-      "anchor": "#wb-e6",
-      "label": "Shape \"e6\"",
-      "location": {
-        "ids": [
-          "e6"
-        ]
-      },
-      "status": "open",
-      "messages": [
-        {
-          "id": "m-ed0df66baefa",
-          "author": {
-            "kind": "person",
-            "name": "我"
-          },
-          "text": "两封信",
-          "at": "2026-12-16T06:51:14.903Z"
-        }
-      ],
-      "agent": {
-        "status": "delivered"
-      }
+      ]
     }
   ]
 }
