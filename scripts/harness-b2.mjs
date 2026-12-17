@@ -335,10 +335,16 @@ export async function b2Checks(h) {
   // ---- 外壳栏标成 data-wb-chrome 之后：栏上的控件靠键盘能用，画布上的键盘操作照常 ----
   await step('shell-keys', '外壳栏上的「发给」下拉、「⋯」菜单、文件名用键盘能操作，栏上按空格、方向键不触发白板的快捷键（删除键上游本来就不看焦点在哪，不在此列）；焦点回到画布后空格抓手、方向键移动、删除键照常', async () => {
     await closeAllCards().catch(() => {});
-    const base = await h.visibleElement(['e3', 'e1', 'e5', 'e4', 'e8']);
+    // 屏幕上最大的、整个露在视口里的普通元素；便签放在它左上角里面一点（图钉在别处）。
+    const base = await evaluate(view(), `(() => {
+      const fits = [...document.querySelectorAll('#root [data-wb-id]')].filter((node) => !['container', 'arrow', 'stroke'].includes(node.getAttribute('data-wb-type'))).map((node) => ({ id: node.getAttribute('data-wb-id'), box: node.getBoundingClientRect() }))
+        .filter(({ box }) => box.left > 0 && box.top > 80 && box.right < innerWidth && box.bottom < innerHeight - 80);
+      fits.sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height);
+      return fits[0]?.id ?? null;
+    })()`);
     if (!base) throw new Error('找不到可见的元素');
     const doc = await h.moduleDoc(`elements/${base}`);
-    await h.personWrite([{ op: 'set', path: 'elements/b2key', data: { type: 'note', x: doc.x, y: doc.y, w: Math.max(doc.w ?? 120, 120), h: Math.max(doc.h ?? 120, 120), text: '按键测试' }, ifMatch: null }]);
+    await h.personWrite([{ op: 'set', path: 'elements/b2key', data: { type: 'note', x: doc.x + 12, y: doc.y + 12, w: 160, h: 160, text: '按键测试' }, ifMatch: null }]);
     await until('测试用的便签画出来了', () => h.deepHas('#root [data-wb-id="b2key"]'));
     const note = () => h.moduleDoc('elements/b2key');
     const handPressed = () => evaluate(view(), `document.querySelector('.wb-fbar button[aria-label="抓手"]').getAttribute('aria-pressed') === 'true'`);
