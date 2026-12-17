@@ -26,7 +26,7 @@
 // 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；勾「发给助手」回复，模块调用 tell（替身记下发出的文字，逐项核对）；
 // 用插件工具回复、标记已处理、改元素（经登记的处理函数，当会话去调），一秒内出现在视图里。
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
-// 编辑器的版本面板（缩放菜单的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
+// 编辑器的版本面板（外壳栏文件名下拉里的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
 // 入口和外壳（每种跑法都做）：重新载入视图直接回到上次的白板；发给会话后栏上显示送达和「闲着时发一句话它才读到」，「发给」只列工作目录相同的会话，
 // 没送到的显示原因、能重发；「⋯」里「换一个白板」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
 // 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「关掉视图」；
@@ -66,6 +66,7 @@ import { fileURLToPath } from 'node:url';
 import { activate, buffer, comments } from '../plugin/main.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
+import { b2Checks } from './harness-b2.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -103,6 +104,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
+  // 视图侧的入口（harness-b2.mjs）
+  'title-menu', 'comments-overview', 'send-all', 'hide-markers', 'lock-badge', 'restore-before', 'restore-skipped-locked',
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -253,6 +256,9 @@ const net = {
   streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before }] } 给 /items 的条目补 before（模块自己给了就不动）；
+  // itemsFail 让 /items 回答 log_failed；restoreStub 直接回答 history/restore（不真的恢复）。
+  itemsBefore: null, itemsFail: false, restoreStub: null,
   drop() {
     for (const res of net.streams) res.destroy();
     net.streams.clear();
@@ -313,9 +319,27 @@ async function serveService(req, res, url) {
   if (events && net.otherEpoch === 'once') net.otherEpoch = false;
   const aborted = new AbortController();
   res.on('close', () => aborted.abort());
+  if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/')) && net.restoreStub) {
+    return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(net.restoreStub));
+  }
+  const itemsRoute = id === 'files' && /^files\/[^/]+\/items$/.test(rest.join('/'));
+  if (itemsRoute && net.itemsFail) {
+    return res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'log_failed', message: '版本记录读不了（测试台）' } }));
+  }
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readBody(req);
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
-  const response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  if (itemsRoute && net.itemsBefore && response.status === 200) {
+    const answer = await response.json();
+    for (const [thread, rounds] of Object.entries(net.itemsBefore)) {
+      for (const { round, before } of rounds) {
+        const found = answer.items.find((one) => one.thread === thread && one.round === round);
+        if (found) found.before ??= before;
+        else answer.items.push({ item: `${thread}#${round}`, thread, round, state: 'done', before });
+      }
+    }
+    response = new Response(JSON.stringify(answer), { status: 200, headers: response.headers });
+  }
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
   if (!response.body) return res.end();
   // 调用方断开时取消读取，下面的循环随即结束，不靠处理函数自己收尾。
@@ -536,24 +560,23 @@ async function clickDeep(h, selector, text = '', index = 0) {
   return at;
 }
 
-/** 打开编辑器的版本面板：缩放菜单里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
+/** 打开编辑器的版本面板：外壳栏文件名下拉里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
 async function openHistoryPanel(h) {
   if (await h.deepHas('.wb-history-panel')) return;
   await h.key('Escape', 'Escape', 27);
-  await h.mouseClick(await h.center('button[aria-label^="缩放 "]'));
-  // Chrome 159 的 iPhone 跑法会忽略菜单刚弹出时的点击，和下面的右键菜单一样。
-  if (IOS) await sleep(700);
-  const items = `${h.DEEP}('[role^="menuitem"]').map((node) => node.textContent.trim() + ':' + (node.getAttribute('aria-checked') ?? '-')).join(' | ')`;
-  const before = await h.evaluate(h.view(), items);
-  await clickDeep(h, '[role^="menuitem"]', '版本历史');
-  // 没打开时记下分得清原因的状态：点之前和现在的菜单项（含勾选）、焦点、缩放。
+  const menuOpen = () => h.evaluate(h.view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
+  if (!(await menuOpen())) await h.mouseClick(await h.center('#ca-shell .ca-title-btn'));
+  await h.until('文件菜单打开', menuOpen);
+  const before = await h.evaluate(h.view(), "document.querySelector('#ca-shell .ca-file-menu [data-action=\"history\"]').outerHTML");
+  await h.mouseClick(await h.center('#ca-shell .ca-file-menu [data-action="history"]'));
+  // 没打开时记下分得清原因的状态：点之前的菜单项、焦点、按钮状态。
   await h.until('版本面板打开', () => h.deepHas('.wb-history-panel')).catch(async (error) => {
     await h.shot('history-open-fail.png');
     const after = await h.evaluate(h.view(), `(() => {
       const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
-      return { items: ${items}, active: deep(document)?.outerHTML.slice(0, 120), zoom: document.querySelector('button[aria-label^="缩放 "]')?.getAttribute('aria-label') };
+      return { active: deep(document)?.outerHTML.slice(0, 120), button: document.querySelector('#ca-shell .ca-title-btn').outerHTML.slice(0, 200), menu: !document.querySelector('#ca-shell .ca-file-menu').hidden };
     })()`);
-    throw new Error(`${error.message}；点之前的菜单 ${before}；现在 ${JSON.stringify(after)}；截图在 ${join(WORK, 'history-open-fail.png')}`);
+    throw new Error(`${error.message}；点之前的菜单项 ${before}；现在 ${JSON.stringify(after)}；截图在 ${join(WORK, 'history-open-fail.png')}`);
   });
 }
 
@@ -1178,7 +1201,7 @@ try {
         return { label: button.getAttribute('aria-label'), top, visible: left >= rect.left && right <= rect.right && bottom <= innerHeight && button.contains(hit) };
       });
       return { title: name.innerText, target: select.getBoundingClientRect().width, chosen: select.selectedOptions[0]?.textContent, label: bar.getAttribute('aria-label'),
-        buttons, overflows: bar.scrollWidth > bar.clientWidth || rect.left < 0 || rect.right > innerWidth,
+        buttons, overflows: bar.scrollWidth > bar.clientWidth || rect.left < 0 || rect.right > innerWidth, widths: [bar.scrollWidth, bar.clientWidth, Math.round(rect.left), Math.round(rect.right), innerWidth],
         pathHidden: !document.querySelector('.ca-path').getClientRects().length };
     })()`);
     if (seen.title !== JSON.parse(fixtureText).title || seen.target < 110 || !seen.chosen?.startsWith('本会话') || seen.label !== '白板工具' ||
@@ -1843,8 +1866,9 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
+    WORK, IOS, SESSION, OTHER, told, comments, fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
   });
-  // 编辑器的版本面板：缩放菜单里的「版本历史」（真实的鼠标点击，右下角的提示不能挡住它）。默认只列这个会话的
+  // 编辑器的版本面板：外壳栏文件名下拉里的「版本历史」（真实的鼠标点击）。默认只列这个会话的
   // （人是「你」，助手是「助手」，恢复那条写「已恢复版本」），切到「全部」后，外部改动（直接改文件的那几次）也列出来。
   await step('history-panel', '编辑器的版本面板里能看到这些版本，面板里切到「全部」后列出外部改动', async () => {
     await openHistoryPanel(harness());
@@ -1868,6 +1892,7 @@ try {
     return `本会话：${brief(mine)}\n全部：${brief(all)}\n截图 ${join(WORK, 'history.png')}`;
   });
   await editorChecks(harness());
+  await b2Checks(harness());
 
   await step('prototype-svg', '带文字的原型 SVG 在画布里加载原图', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 728"><text x="12" y="40" font-family="sans-serif" style="fill:#456">原型</text></svg>';
