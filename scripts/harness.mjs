@@ -256,7 +256,7 @@ const net = {
   streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
-  // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before }] } 给 /items 的条目补 before（模块自己给了就不动）；
+  // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
   // itemsFail 让 /items 回答 log_failed；restoreStub 直接回答 history/restore（不真的恢复）。
   itemsBefore: null, itemsFail: false, restoreStub: null,
   drop() {
@@ -332,9 +332,9 @@ async function serveService(req, res, url) {
   if (itemsRoute && net.itemsBefore && response.status === 200) {
     const answer = await response.json();
     for (const [thread, rounds] of Object.entries(net.itemsBefore)) {
-      for (const { round, before } of rounds) {
+      for (const { round, before, force } of rounds) {
         const found = answer.items.find((one) => one.thread === thread && one.round === round);
-        if (found) found.before ??= before;
+        if (found) found.before = force ? before : (found.before ?? before); // 模块自己给了就不动；force 的桩说什么就是什么
         else answer.items.push({ item: `${thread}#${round}`, thread, round, state: 'done', before });
       }
     }

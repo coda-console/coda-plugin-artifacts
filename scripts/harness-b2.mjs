@@ -389,10 +389,11 @@ export async function b2Checks(h) {
     const nullBefore = await newThread('助手还没写', { send: true }); // 最近一轮的 before 是 null
     const unsent = await newThread('还没交给助手');
     const missing = await newThread('版本已经被清理的', { send: true });
+    // force：模块里（以后）有自己的 before 时，这几条桩也说什么就是什么，检查不随模块的值变。
     h.net.itemsBefore = {
-      [sentThread.id]: [{ round: 1, before: oldest }, { round: 2, before: V }],
-      [nullBefore.id]: [{ round: 1, before: oldest }, { round: 2, before: null }],
-      [missing.id]: [{ round: 1, before: 987654 }],
+      [sentThread.id]: [{ round: 1, before: oldest, force: true }, { round: 2, before: V, force: true }],
+      [nullBefore.id]: [{ round: 1, before: oldest, force: true }, { round: 2, before: null, force: true }],
+      [missing.id]: [{ round: 1, before: 987654, force: true }],
     };
     try {
       await until('新线程的图钉出现', () => h.deepHas(`[data-comment-pin="${missing.id}"]`));
@@ -461,7 +462,7 @@ export async function b2Checks(h) {
     await dismissToasts();
     // 直接让编辑器预览版本 V（经「回到这条之前」同一条路：给一条线程补上 before）。
     const holder = shared.thread ?? (await newThread('用来预览的', { send: true }));
-    h.net.itemsBefore = { [holder.id]: [{ round: 1, before: V }] };
+    h.net.itemsBefore = { [holder.id]: [{ round: 1, before: V, force: true }] };
     const openPreview = async () => {
       await h.closeHistoryPanel().catch(() => {}); // 上一次恢复后面板还开着，盖住右边的图钉
       await until('线程的图钉', () => h.deepHas(`[data-comment-pin="${holder.id}"]`));
