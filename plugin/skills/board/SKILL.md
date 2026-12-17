@@ -19,7 +19,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 | 工具 | 用途 |
 | --- | --- |
-| `coda-artifacts_board_read` | 读白板：每个元素一行摘要（`id`、`type`、`text`、`x`、`y`、`w`、`h`，箭头的 `from`、`to`，`hash`），`board/meta` 的 `hash`。给 `ids` 时另回这些元素的完整内容（`full`；图片的 `src` 是摘要，见「图片」），`ids` 可以带 `board/meta` 取它的完整内容；不存在的 id 回 `data: null`。 |
+| `coda-artifacts_board_read` | 读白板：每个元素一行摘要（`id`、`type`、`text`、`x`、`y`、`w`、`h`，箭头的 `from`、`to`，锁着的元素另有 `locked: true`，`hash`），`board/meta` 的 `hash`。给 `ids` 时另回这些元素的完整内容（`full`；图片的 `src` 是摘要，见「图片」），`ids` 可以带 `board/meta` 取它的完整内容；不存在的 id 回 `data: null`。 |
 | `coda-artifacts_board_write` | 改白板，整批要么全成要么全不成，记为 agent。批注交办的条目带 `item`，见「批注」。 |
 | `coda-artifacts_board_image` | 取一个图片元素的原图（`file`、`id`），存成文件交回路径，见「图片」。 |
 | `coda-artifacts_artifact_threads` | 列出批注线程，`status` 为 `open`（默认）、`resolved` 或 `all`。 |
@@ -45,6 +45,16 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 - 改、删已有文档，必须带你读到的 `hash` 作 `ifMatch`。
 - 不带 `ifMatch` 的写，按「必须不存在」处理，只能用来新建。
 - 对不上时整批不写，回答 `written: false`，`conflicts` 里是每个对不上的文档现在的 `hash` 和内容（`current`）。在现在的版本上重做你的改动，再写一次；不要拿旧内容覆盖。
+
+## 锁着的元素
+
+元素的 `locked: true` 是软锁：人或助手主动加的，表示这个元素先别动。`read` 的摘要里锁着的元素带 `locked: true`，没锁的没有这个键。
+
+- 你对锁着的元素做 `update`、`set` 或 `delete`，**整批不写**，以 `locked` 拒绝；错误信息列出锁着的元素。同一批里别的写入也没写。
+- 要改，先**单独解锁**：一次只改 `locked` 的写入，如 `{ "op": "update", "path": "elements/e3", "patch": { "locked": false }, "ifMatch": "<读到的 hash>" }`，成功后下一次调用再改。**同一批里先解锁再改同一个元素不行**，要分两次调用。
+- 只加锁、解锁的写入不受限（照常带 `ifMatch`）。新建元素时可以直接带 `locked: true`，之后你要改它也得先解锁。`board/meta`（标题、绘制顺序）不受元素锁影响。
+- 谁的锁别想当然：是人锁的，多半是不想让你动，解锁前先看批注和上下文，没把握就在回复里问人；解锁和别的写入一样记进版本，看得出是你做的。
+- `restore` 遇到现在锁着的元素会**跳过**它们（目标版本里没有、现在有且锁着的也不删），其余照常恢复；回答里多一个 `skippedLocked`（被跳过的元素编号），没有被跳过的就没有这个键。
 
 元素要是 OA 认得的形状，否则整批以 `invalid` 拒绝。图片元素不要整个 `set`，见「图片」。新建照下面的模板写；改已有元素前先用 `read` 带上 `ids` 取完整内容（摘要里的 `text` 去掉了换行、截到 200 字，不能拿它回写）。白板最多 800 个元素。
 
@@ -109,13 +119,13 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 - `compare` 列出新增、删除的元素（摘要），改动的元素和 `board/meta` 逐字段给前后的值（太长的只写长度，要全文用 `version` 的 `full`）。
 - `restore` 要带 `current`：填你刚从 `versions` 看到的。恢复把那一版和现在不一样的地方作为一次新改动写进来，记为你，历史不删，人能再恢复回去。
   - 白板在 `current` 之后又变过（多半是人刚改了），就不恢复，回答 `restored: false`、`conflict: true` 和新的 `current`。先 `versions`、`compare` 看看人改了什么，确定还要恢复再带新的 `current` 调一次，不要不看就重试。
-  - 已经和那一版一样时回答 `restored: false`、`version: null`，什么也不写。
+  - 已经和那一版一样时回答 `restored: false`、`version: null`，什么也不写。锁着的元素不恢复，回答里有 `skippedLocked`（见「锁着的元素」）。
 - 文件删掉后仍能用 `versions`、`version`、`compare` 查它的历史（同一工作目录），`restore` 要文件还在。
 - 只想撤回某几个元素时，不要整版恢复：用 `version` 的 `full` 读出那几个元素，再用 `write` 带 `ifMatch` 改回去。图片元素只改回 `src` 以外的字段（`version` 给的 `src` 也是摘要）；要撤回换过的图，用 `restore`。
 
 ## 别人的改动：`changeNotice`
 
-白板上同时有人和别的助手会话在改，没有锁。插件替你记着「你这个会话上次被告知到哪个版本」。`coda-artifacts_board_read` 和 `coda-artifacts_board_write` 的结果里，**要是自那以后有别人的改动**，会多带一个 `changeNotice`；没有别人的改动（只有你自己的，或什么都没变）就没有这个键，结果和以前一样。
+白板上同时有人和别的助手会话在改，没有权限之分（只有元素上主动加的软锁，见「锁着的元素」）。插件替你记着「你这个会话上次被告知到哪个版本」。`coda-artifacts_board_read` 和 `coda-artifacts_board_write` 的结果里，**要是自那以后有别人的改动**，会多带一个 `changeNotice`；没有别人的改动（只有你自己的，或什么都没变）就没有这个键，结果和以前一样。
 
 - `others`：别人改了哪些，按谁分组：`actor` 是 `person`（人，在白板视图里）、`agent`（另一个助手会话，`session` 是它的会话编号）、`external`（有人直接改了文件）。每组有 `from`、`to`（版本范围）、`versions`（几个版本）、`paths`（动了几个文档），`elements`（改了哪些元素：`count`、`ids`）和 `meta`（改没改标题、顺序）；恢复到旧版本的单独成组，带 `restoredFrom`。
 - `mine`：这段时间你自己改了哪些，方便对照。你自己的改动不会出现在 `others` 里；同一个会话侧栏里的人和你不是同一个：人改的算别人的。
@@ -175,7 +185,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 信里不止一条时，头部是 `信：l-…，共 3 条。`，约定里多一条 `5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。`，然后是 `第 1 条`、`第 2 条`、`第 3 条` 各一段（条目编号、文件、锚点、批注原文），其余和一条的信一样。
 
 - **按条处理**：每一条各自的条目编号写入（`item`）、各自回报（`reply` 的 `thread` 填那一条的编号，`result`），一条做完再做下一条；不要用一条的编号去写别的条的改动。批注原文被截断了就用 `coda-artifacts_artifact_thread` 读全文（条目多的时候每条的原文可能截得很短）。
-- **人可以撤回已交出、你还没动的条目**（这里的「撤回」是人收回一条还没开始的交办；和「撤销你已经写下的改动」不是一回事，后者现在没有，要改回去用 `coda-artifacts_artifact_restore` 或再写一次）。信发出去之后收不回，所以你是在**带着那个编号来的时候**才得知：
+- **人可以撤回已交出、你还没动的条目**（这里的「撤回」是人收回一条还没开始的交办；和「撤销你已经写下的改动」不是一回事，后者现在没有，要改回去用 `coda-artifacts_artifact_restore` 或再写一次；想退掉某一条的全部改动，恢复到那一条开始之前的版本，人那边看得到）。信发出去之后收不回，所以你是在**带着那个编号来的时候**才得知：
   - `coda-artifacts_board_write` 带已撤回的 `item`（或只给线程编号、而这个线程最近的一轮就是被撤回的）：整批被拒，错误码 `withdrawn`，什么都没写。**这一条不要处理，继续下一条**；同一线程之后又收到新信，按新信里的条目编号（旧编号一直是撤回的，不会再生效）。
   - `coda-artifacts_artifact_reply` 带 `result` 报一条已撤回的：回复照常记下，结果不登记，状态不变，返回的 `notice` 会写明。同样不要再处理这一条。
   - 你已经开始处理（有带编号的写入落成了版本）的条目，人撤回不了。

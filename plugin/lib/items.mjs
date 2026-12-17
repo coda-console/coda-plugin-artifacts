@@ -28,7 +28,7 @@ export function newRound({ round, base, letter }) {
 }
 
 /**
- * 一轮带上版本记录里的事实之后的完整记录（给 `/items` 和各判定用）。`fact`：{ startedAt, lastVersion }，没有归属到它的版本为 undefined。
+ * 一轮带上版本记录里的事实之后的完整记录（给 `/items` 和各判定用）。`fact`：{ startedAt, lastVersion, before }，没有归属到它的版本为 undefined。
  * letter、from、to、sentAt 是最近送达的一封信；letters 是送达过的每一封。
  */
 export function materialize(thread, stored, fact) {
@@ -49,6 +49,7 @@ export function materialize(thread, stored, fact) {
     startedAt: fact?.startedAt ?? null,
     endedAt: stored.end?.at ?? null,
     versionPoint: fact?.lastVersion ?? null,
+    before: fact?.before ?? null,
     reason: stored.end?.reason ?? null,
     ...(stored.end?.state === STATES.withdrawn ? { withdrawnBy: stored.end.by } : {}),
   };

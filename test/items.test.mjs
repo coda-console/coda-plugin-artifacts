@@ -109,7 +109,7 @@ test('交出：没有轮次就新开一轮（已交出，记下信编号、交�
   const [item] = body.items;
   assert.deepEqual({ ...item, letter: '<信>', sentAt: '<AT>', letters: '<信们>' }, {
     item: `${thread.id}#1`, thread: thread.id, round: 1, letter: '<信>', from: 's1', to: 's2', letters: '<信们>', base, state: 'delivered', inferred: false,
-    sentAt: '<AT>', startedAt: null, endedAt: null, versionPoint: null, reason: null,
+    sentAt: '<AT>', startedAt: null, endedAt: null, versionPoint: null, before: null, reason: null,
   });
   assert.deepEqual(item.letters, [{ letter: item.letter, from: 's1', to: 's2', at: item.sentAt }], '送达的每一封信都记在账上');
   assert.match(item.letter, /^l-[0-9a-f]{12}$/);

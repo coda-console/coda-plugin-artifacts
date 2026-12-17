@@ -15,6 +15,12 @@ const MEMORY_PATH = /^board\/(?:meta|inks|timer|claim-[A-Za-z0-9_.~:@+-]+)$/;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const elementId = (path) => (path.startsWith(ELEMENTS) ? path.slice(ELEMENTS.length) : null);
 const isMeta = (meta) => isObject(meta) && Array.isArray(meta.order);
+const isLockedElement = (data) => isObject(data) && data.locked === true;
+const withoutLock = (data) => {
+  if (!isObject(data)) return data;
+  const { locked: _locked, ...rest } = data;
+  return rest;
+};
 const arrowEnds = (element) => [element.from, element.to].filter((end) => typeof end === 'string');
 
 // 一个元素写出再读回后的样子：只拿它（箭头再带上两端的元素）走一遍 serialize、parse，和写回整份文件时一样。
@@ -127,6 +133,13 @@ export const boardFormat = Object.freeze({
   /** 计入限额的实体（元素）编号；别的路径为 null。 */
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,
+
+  /** 软锁（元素的 locked: true，只在助手的写入和恢复时核对）：这个文档现在锁着吗；board/meta 和别的路径没有锁。 */
+  isLocked: (path, data) => elementId(path) !== null && isLockedElement(data),
+  /** 去掉锁的标记之后的文档：两个值只差 locked，就是纯粹的加锁、解锁。 */
+  withoutLock,
+  /** 教助手怎么解锁，写进 locked 错误的说明里。 */
+  unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": false}，带读到的 ifMatch），下一次调用再改',
 
   /** 文件文本 → { documents, context }；读不了抛 bad_file。context 原样交回 serialize（白板是文件里的 url）。 */
   parse(text) {

@@ -14,6 +14,7 @@
 // - 批注：列线程、读一个、以 agent 身份回复（agent 状态变成 replied）、标记已处理。改动经缓冲层的事件流实时推给打开的视图。
 // - 版本：按文件列（mine 只看调用的会话）、不给文件时列调用会话在它工作目录里改过的全部文件；读一版（摘要或整块）、比较两版、恢复。
 //   恢复记为 agent 和它的会话，要带它看到的当前版本（current），白板之后又变过就不恢复（restored: false、conflict）。
+//   软锁：元素的 locked: true 对 write 和 restore 生效（缓冲层的 checkLocks 和 restore）：write 动锁着的元素整批以 locked 拒绝，restore 跳过它们并在回答里列出（skippedLocked）；read 的摘要里锁着的带 locked: true。
 // 工具需要一条记录作对象（target）：activate 时给每个协议登记恰好一条记录（「白板」「批注与版本」），会话调用时省略 target 就是本机这一条。
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -120,7 +121,7 @@ export async function registerTools(host, { buffer, comments }) {
         file: meta.path,
         title: board?.data.title ?? '',
         meta: { path: 'board/meta', hash: board?.sha256 ?? null },
-        elements: ids.map((id) => summary(id, element(id).data, element(id).sha256)),
+        elements: ids.map((id) => summary(id, element(id).data, element(id).sha256, { showLock: true })),
         ...(input.ids ? { full: input.ids.map(full) } : {}),
         ...(problem ? { problem } : {}),
         // 读到的内容是版本 version：有别人自上次告知以来的改动才附告知（notice.mjs），告知到这一版为止。
@@ -239,9 +240,14 @@ export async function registerTools(host, { buffer, comments }) {
     async restore(input, session) {
       const meta = await fileOf(input, session);
       try {
-        const { version, changed } = await buffer.restore(meta.id, { version: input.version, current: input.current, actor: 'agent', session });
-        if (version === null) return { restored: false, version: null, message: `${formatOf(meta.path).labels.file}已经和版本 ${input.version} 一样，没有写` };
-        return { restored: true, version, changed };
+        const { version, changed, skippedLocked } = await buffer.restore(meta.id, { version: input.version, current: input.current, actor: 'agent', session });
+        // 现在锁着的元素不恢复，编号列在 skippedLocked 里（没有被跳过的就没有这个键）。
+        const skipped = skippedLocked ? { skippedLocked } : {};
+        if (version === null) {
+          const { file: label, entity } = formatOf(meta.path).labels;
+          return { restored: false, version: null, message: skippedLocked ? `${label}里除了锁着的${entity}（skippedLocked）已经和版本 ${input.version} 一样，没有写` : `${label}已经和版本 ${input.version} 一样，没有写`, ...skipped };
+        }
+        return { restored: true, version, changed, ...skipped };
       } catch (error) {
         if (error.code !== 'conflict') throw error;
         return { restored: false, conflict: true, message: `${error.message}。先用 versions 看看之后的改动，确定还要恢复再带上新的 current。`, current: error.current };

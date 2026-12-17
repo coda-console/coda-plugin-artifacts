@@ -117,6 +117,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 - 外部合并可能让两边合起来超限（见第 6 节「写回」）。这时不增加元素数的批（只删、只改、净减少）照收，人和 agent 可以分批删回上限以内；增加元素数的批照旧拒绝。
 - 一批先完成核对，再写进 `ops.jsonl`，最后改内存、推事件、排写回。
 - 记这一批之前，先补记还没记上的外部改动（第 5 节）。
+- 人的写不受软锁限制（第 11 节「软锁」）：编辑器界面自己管着人对锁定元素的操作，模块再拦会破坏编辑器自己的合法操作。
 - 人的写（`actor: person`，不是恢复）先和模块现在的合并：`board/meta` 的 `order` 里，视图不知道的元素（别人并发新加的）留在原来的相对位置，已经不在的去掉，双方都知道的按视图给的顺序（格式适配器的 `mergeIncoming`）。
 - 然后按格式规整，让内存和写出的文件一致（格式适配器的 `normalize`）：写到的元素换成写出再读回的样子（OA 补的默认字段、丢掉的字段），端点不在（或不是 OA `isBoxElement` 认的盒子）的箭头一并删掉，`board/meta` 也换成写出再读回的样子（`title`、`order` 等持久化字段一并：空标题换成 OA 的默认标题，`order` 去掉不在的、补上没列的；被删掉或 `order` 不是数组时同样换成读回的值）。一并改的文档记在这一批的身份下（这批没写到的路径补一行，带 `normalized: true`）。
   - 回执里是最终的值。`change` 事件照常带写的一方的 `origin`，内容是它写到的文档的最终值；这一批没写到、规整一并改的另推一条 `origin` 为 null 的 `change`（写的那一页按 `origin` 不处理自己的 `change`，靠回执跟上它写到的文档；结果不明的批写到的路径除外，见第 9 节「db 能力怎么接」的对账）。
@@ -195,6 +196,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 | `missing_document` | 404 | | 不带 `ifMatch` 的 `update` 改的文档已经不在了（别人删了），整批没写。`paths: [{ path }]`。视图转成契约的 `not_found` |
 | `no_workspace` | 409 | | 会话没有可用的工作目录（还在准备、已回收） |
 | `too_many_elements` | 409 | 是 | 这批写完白板会超过 800 个元素，整批没写；作为 problem 是文件里已经超过，暂停写回 |
+| `locked` | 409 | | agent 的写入要改、替换、删除当前锁着的元素（`locked: true`），整批没写；信息列出锁着的元素、说明要先单独解锁（第 11 节「软锁」）。只改 `locked` 的写入不在此列；人（视图）的写入不受限制，服务不会回这个码 |
 | `forbidden` | 403 | | 这个会话不能放进队列、移出队列、交出、撤回（`items.mjs` 的 `mayDo` 说了算，现在谁都可以；第 10 节） |
 | `withdrawn` | 409 | | agent 带着已被人撤回的条目编号写入，整批没写；信息写明这一条不要处理、继续下一条（第 10 节、第 11 节） |
 | `already_started` | 409 | | 撤回被拒：助手已经开始处理这一条（有版本归属到它），或这一轮已经结束（第 10 节） |
@@ -308,9 +310,9 @@ await buffer.open({ session, path });                  // → 登记信息
 await buffer.snapshot(id, { checkDisk });              // → 快照；checkDisk 为真时先用 stat 核对一次文件（agent 读时用）
 await buffer.write(id, writes, { actor: 'agent', session, origin, writeId }); // → 回执；失败抛 BufferError（code 同上表）
 // 另可带 item、inferred（agent 的写归属到条目，记进操作记录，回执不变）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
-await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
+await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion, before })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
 await buffer.version(id);                              // → 记进 ops.jsonl 的最新版本号（读不了版本记录为 null）；只读内存，改动告知（第 13 节）用它快速判断有没有新版本
-await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed }，见第 12 节
+await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed, skippedLocked? }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
 await buffer.flush(id);                                // 立即写回
@@ -517,13 +519,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `letters` | 送达过的每一封信：`[{ letter（信编号）, from（谁交出的：视图所在的会话）, to（交给哪个会话）, at（投递返回、落账的时间） }]`。同一轮发了不止一次（重发、同时交给两个会话），每一封都留着，按落账的先后排 |
 | `end` | 没结束为 null；结束了是 `{ state（done 或 failed）, at, reason（没做成时是回复的文字，否则 null）, inferred（是不是模块替 agent 补记的） }` |
 
-不在账上存的两样，因为它们本来就在版本记录里：agent 带 `item` 的写入落成版本时，这批的每一行操作记录带条目编号（第 5 节），版本列表里也带（第 12 节）。缓冲层据此建一份「条目 → 版本」的索引（`buffer.itemVersions`：载入版本记录时从 `ops.jsonl` 建，之后随写入更新，不另存盘），批注存储拿它推出：
+不在账上存的两样，因为它们本来就在版本记录里：agent 带 `item` 的写入落成版本时，这批的每一行操作记录带条目编号（第 5 节），版本列表里也带（第 12 节）。缓冲层据此建一份「条目 → 版本」（开始时间、第一个和最后一个归属的版本、`before`）的索引（`buffer.itemVersions`：载入版本记录时从 `ops.jsonl` 建，之后随写入更新，不另存盘），批注存储拿它推出：
 
 - **开始时间 `startedAt`**：第一个归属到它的版本的时间；有这样的版本才算「开始处理」；
 - **版本点 `versionPoint`**：最后一个归属到它的版本的版本号；一个都没有为 null。它不取回报那一刻的文件版本，回报、关闭、再交出都不会清掉它或把它改到别人的版本上；结束之后又有带这个编号的写入，它跟着最后一个版本走。
+- **开始之前的版本 `before`**：归属到它的**第一个**版本之前的那个版本号（版本记录里按版本号排，第一个归属版本的前一个）。把文件恢复到它（第 12 节的恢复），助手为这一条做的全部改动就都没有了；这一条开始之后别人（人、别的助手）的写入也一并退掉，因为恢复的是整个文件。还没有版本归属到它为 null；第一个归属版本就是文件的第一个版本（没有更早的版本可恢复）也为 null。像 `versionPoint` 一样从版本记录推出，账（`comments.json`）的形状不变，也不另存。一条的 `before` 只由它自己的第一个归属版本定，中间夹着别人的写入、之后又有多少归属写入都不影响它；同一线程的各轮各有各的。
 - 没有实质改动的写入（用原值 `update`）不产生版本，照常接受、照常返回，但不算开始处理，也不动版本点。
 
-`GET /items` 给出的每一条（一轮一条）是账加上面这些事实推出来的（账和事实在**同一个队列任务里**读，所以回答永远是某个真实时刻的状态；事实直接从版本记录 `ops.jsonl` 读，**不载入白板文件**，文件被移走、打不开时也读得到；版本记录读不了就报 `log_failed`，不给「都没开始」这种错的状态）：`{ item, thread, round, letter, from, to, letters, base, state, inferred, sentAt, startedAt, endedAt, versionPoint, reason }`。`letter`、`from`、`to`、`sentAt` 是最近送达的那一封信，`letters` 是全部；`state` 是 `delivered`（已交出）、`processing`（处理中：没结束，而且有版本归属到它）、`done`（已处理）、`failed`（没做成）、`withdrawn`（已撤回：人在助手动手之前收回了，也是结束；另带 `withdrawnBy`，谁撤回的）。草稿、待交不是一轮的状态，是线程的位置（`GET /queue`），不会出现在这里。`inferred` 是 `end.inferred`：只有「已处理」会是，即模块替 agent 补记的——agent 关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的）。
+`GET /items` 给出的每一条（一轮一条）是账加上面这些事实推出来的（账和事实在**同一个队列任务里**读，所以回答永远是某个真实时刻的状态；事实直接从版本记录 `ops.jsonl` 读，**不载入白板文件**，文件被移走、打不开时也读得到；版本记录读不了就报 `log_failed`，不给「都没开始」这种错的状态）：`{ item, thread, round, letter, from, to, letters, base, state, inferred, sentAt, startedAt, endedAt, versionPoint, before, reason }`。`letter`、`from`、`to`、`sentAt` 是最近送达的那一封信，`letters` 是全部；`state` 是 `delivered`（已交出）、`processing`（处理中：没结束，而且有版本归属到它）、`done`（已处理）、`failed`（没做成）、`withdrawn`（已撤回：人在助手动手之前收回了，也是结束；另带 `withdrawnBy`，谁撤回的）。草稿、待交不是一轮的状态，是线程的位置（`GET /queue`），不会出现在这里。`inferred` 是 `end.inferred`：只有「已处理」会是，即模块替 agent 补记的——agent 关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的）。
 
 交出分**两段**，投递不占队列（向会话投递是网络调用）：
 
@@ -822,7 +825,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
-| `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, hash }`，`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的。自这个会话上次被告知以来有别人的改动时，另带 `changeNotice`（第 13 节）；没有就没有这个键 |
+| `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, locked?, hash }`（`locked: true` 只有锁着的元素才有，没锁的没有这个键），`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的。自这个会话上次被告知以来有别人的改动时，另带 `changeNotice`（第 13 节）；没有就没有这个键 |
 | `write` | 否 | `{ file, writes, item? }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。`item` 是已撤回的条目：整批不写，报 `withdrawn`（信息写明这一条不要处理、继续下一条）。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容。写成功和冲突两种回答，在有别人的改动时都另带 `changeNotice`，归属到条目（`item`）而锚点元素被别人改过时另带 `anchorNotice`（第 13 节）；没有就没有这些键 |
 | `threads` | 是 | `{ file, status? }`，`status` 为 `open`（默认）、`resolved`、`all` | `{ file, threads: [{ id, label, ids, status, agent, messages, last }] }` |
 | `thread` | 是 | `{ file, thread }`。`thread` 填线程编号，或完整的条目编号（取 `#` 前面的线程） | `{ file, thread }`：完整线程。填条目编号（或只给线程编号：线程当前的一轮）而这一轮锚着的元素自它交出以来被别人改过时，另带 `anchorNotice`（第 13 节） |
@@ -855,6 +858,13 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
     - **版本记录读不了（`log_failed`）时，条目的事实读不到。** 条目的「开始」「最后一个版本」从版本记录读：`GET /items` 报 `log_failed`（不给「都没开始」的错状态）；agent 不带 `item` 的写入不做推断（写入本身会以 `log_failed` 失败）；交出时信里的编号按「没有开始」算，编号也读不到版本记录里的旧编号。看出来：文件状态里有 `log_failed`；记录读回来之后一切自己恢复，账不需要修。
     - **基准版本落后。** `base` 是落账那一刻读的文件版本，人的写入可以在读到它和账写盘之间落成版本，所以 `base` 可能比账写盘时的实际版本落后几个版本。账和事实的差别只在这一轮「从哪个版本起算」的参考上，不影响归属，也不影响版本点。看出来：版本列表里，`at` 早于这一轮第一封信的 `at` 的最新一条的版本号，比 `base` 大。
     - **删线程后悬空的条目编号。** 人删了线程，账里这个线程的条目一起删（`/items` 里没有了），但操作记录和版本记录里归属过它的版本还带着条目编号。账和事实的差别：版本列表里有一个账上没有的编号。后果：`versions` 照常带着它，带这个编号写入或回报报 `not_found`。看出来：版本列表里的 `item` 在 `/items` 里查不到。回退到旧版本再升级回来也是这种情况（见第 10 节「升级和回退」）。
+- **软锁**：元素的 `locked: true`（编辑器里人锁定的元素就是它）对 agent 的写入和恢复生效。不设权限，谁（人或任何助手）都能加锁、解锁；解锁就是一次普通的、记进版本记录的写入。规则在缓冲层，和 `ifMatch` 在同一次核对里（`buffer.mjs` 的 `checkLocks`）：
+  - `write` 的一批写完之后，当前锁着的元素（这一批开始时的现状）被改、被整个换、被删，整批不写，以 `locked` 拒绝（`coda.error`，不是 `written: false`）：信息列出锁着的元素，教助手先单独解锁。连带被改的（规整删掉连着被删元素的箭头）也算。
+  - **例外是纯粹的加锁、解锁**：写后的值和现在的值只有 `locked` 不同，允许，仍然要带对的 `ifMatch`（错的按 `conflict` 照常处理，先于锁）。解锁之后的下一次调用就能改。同一批里对一个现在锁着的元素写了不止一条（比如先解锁再改）不支持：整批拒绝，信息写明要分两次调用；这一条先于逐条核对 `ifMatch`（后一条要带的是前一条写完之后的哈希，助手拿不到，不先说只会撞上 `conflict`）。一条写入里既解锁又改别的字段同样拒绝。写后和现在完全一样（没有任何改动）的写入不算改动，照旧接受。
+  - 新建元素时直接带 `locked: true` 允许；之后 agent 改它被拒。`board/meta`（标题、绘制顺序）不受元素锁影响。
+  - 被拒的写入不产生版本，不改状态目录里的任何文件（和 `conflict` 一样）。人（视图）的写入不受锁限制（第 3 节）。
+  - 恢复（`restore`，agent 的工具和视图的路由）跳过当前锁着的元素，见第 12 节。
+  - 格式适配器的接口：`isLocked(path, data)`、`withoutLock(data)`、`unlockHint`（`formats/index.mjs`）；没有 `isLocked` 的格式没有锁。
 - **ifMatch 的规则**：人的改动优先，agent 不能覆盖它没看过的改动。
   - `write` 的每条写都带 `ifMatch`，没给的按 `null`（必须不存在）。所以改、删已有文档必须带读到的哈希，不带的写只能新建。
   - 这条在缓冲层的同一次核对里生效，没有「先查在不在、再写」的空档。
@@ -922,6 +932,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 把目标版本和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进缓冲层：记为调用者和它的会话，行上带 `restoredFrom`，是一个新的版本；历史不删。没有不一样的就什么也不写，回答 `version: null`。
 - `current` 是调用者看到的现在的版本号。给了而白板之后又变过（缓冲层的版本号不是它），就以 `conflict` 拒绝，什么也不写，错误带 `current`（现在的版本号）。agent 工具必须给，视图不给（人在面板上点恢复就是要恢复）。核对前先以磁盘为准（见上）。核对时如果还有没记上的外部改动（版本号停在旧值，带哪个 `current` 都对不上），先补记一次，还记不进去就以 `log_failed` 拒绝，不报 `conflict`：让 agent「带新的 current 再试」只会一直冲突。
 - 核对、读目标版本、算差异、写入在缓冲层的同一个队里一次做完，之间没有别的改动插进来。一批不受 500 条的上限（白板最多 800 个元素加 `board/meta`）。
+- **软锁**（第 11 节）：恢复那一刻当前锁着的元素不动，其余照常恢复：目标版本里不一样的锁着的元素不改回去；目标版本里没有、现在有且锁着的不删；目标版本里有（锁着也一样）、现在已经不存在的照常恢复出来。恢复某个元素会连带改掉锁着的别的元素（如删掉锁着的箭头连着的元素）时，这个元素也跳过。回答多一个键 `skippedLocked`：被跳过的元素编号（已排序），没有被跳过的就没有这个键，回答和以前逐字相同。只有锁着的元素有差别、其余都一样时什么也不写：`version: null`（agent 工具回 `restored: false`），仍带 `skippedLocked`。人这一侧的恢复路由规则相同。
 - 恢复经缓冲层的正常写入：推 `change` 事件，所有打开这个文件的视图都会收到，停手后写回文件。
 
 ### 视图的路由
@@ -933,7 +944,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /files/<编号>/history` | `{ session, scope }`，`scope` 为 `session` 时只列这个会话的，否则全部 | `{ current, versions }`：`current` 是记录里最新的版本号，`versions` 是上面的列表 |
 | `GET /files/<编号>/history/<版本>` | — | `{ version, documents, hashes }`：那一版的整块白板（路径 → 文档）和每个文档的哈希；没有这一版报 `not_found` |
 | `POST /files/<编号>/history/diff` | `{ version, path }` | `{ path, op, before, after }`：列表上包含这一版的那一条之前、这一版之后的这个文档（不存在为 null）；只读这一个文档用到的 blob，别的元素的 blob 坏了不影响 |
-| `POST /files/<编号>/history/restore` | `{ session, version, paths? }` | `{ version, changed }`：记为 person 和 `session` |
+| `POST /files/<编号>/history/restore` | `{ session, version, paths? }` | `{ version, changed, skippedLocked? }`：记为 person 和 `session`；`skippedLocked` 是因为当前锁着而跳过的元素编号，没有就没有这个键 |
 
 ### 视图这一侧
 
@@ -960,11 +971,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, elements, meta }` |
 | `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。没有这一版报 `not_found` |
 | `compare` | `{ file, from, to }` | `{ file, from, to, added, removed, changed, meta }`：`added`、`removed` 是元素摘要；`changed` 是 `[{ id, type, fields: [{ field, before, after }] }]`；`meta` 是 `board/meta` 的 `{ fields }`（没改为 null）。字段值的 JSON 超过 300 字时只写长度 |
-| `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
+| `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。当前锁着的元素被跳过时另带 `skippedLocked`（元素编号的数组，见第 12 节；没有被跳过的就没有这个键）。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
 
 ## 13. 改动告知与读取位置
 
-协作模型：多个会话打开同一个文件就是多人协作，不上锁，不限定谁能改；每个人和每个助手动手之前只需要知道**发生了哪些改动，哪些是自己的，哪些是别人的**。以前助手只有写入撞上哈希才知道别人改过它要改的那个元素，别人改了别处它不知道。这一节补上：
+协作模型：多个会话打开同一个文件就是多人协作，不设权限，不限定谁能改（唯一的限制是主动加的软锁，第 11 节「软锁」）；每个人和每个助手动手之前只需要知道**发生了哪些改动，哪些是自己的，哪些是别人的**。以前助手只有写入撞上哈希才知道别人改过它要改的那个元素，别人改了别处它不知道。这一节补上：
 
 1. 助手读、写白板的结果里附**改动告知**（`changeNotice`）；
 2. 带条目编号写入、读线程时附**锚点提示**（`anchorNotice`）；

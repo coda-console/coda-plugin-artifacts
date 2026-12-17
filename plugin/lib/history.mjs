@@ -211,15 +211,19 @@ function describe({ actor, session, restoredFrom, item, inferred, members }, for
 }
 
 /**
- * 版本记录里归属到每个条目的版本：Map(条目编号 → { firstVersion, startedAt, lastVersion })。只有真正产生了版本的 agent 写入带条目编号，所以空写入不算。
+ * 版本记录里归属到每个条目的版本：Map(条目编号 → { firstVersion, startedAt, lastVersion, before })。只有真正产生了版本的 agent 写入带条目编号，所以空写入不算。
  * 缓冲层的内存索引（buffer.mjs）和批注存储读条目列表（不载入文件）都用它。
  */
 export function itemFacts(history) {
   const facts = new Map();
+  let previous = null; // 前一个版本（版本记录里按 v 排序）
   for (const { v, at, item } of history.versions) {
-    if (!item) continue;
-    const seen = facts.get(item);
-    facts.set(item, seen ? { ...seen, lastVersion: v } : { firstVersion: v, startedAt: at, lastVersion: v });
+    if (item) {
+      const seen = facts.get(item);
+      // before：归属到这个条目的第一个版本之前的那个版本（恢复到它，助手为这一条做的改动就都没有了）；它是文件的第一个版本时没有更早的，为 null。
+      facts.set(item, seen ? { ...seen, lastVersion: v } : { firstVersion: v, startedAt: at, lastVersion: v, before: previous });
+    }
+    previous = v;
   }
   return facts;
 }
