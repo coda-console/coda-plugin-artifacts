@@ -105,7 +105,7 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   // 视图侧的入口（harness-b2.mjs）
-  'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-before-reset', 'send-all-row-outcome', 'restore-later-follows', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
+  'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-before-reset', 'send-all-row-outcome', 'send-all-row-actual-none', 'send-all-row-actual-more', 'restore-later-follows', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -261,6 +261,12 @@ const net = {
   itemsBefore: null, itemsFail: false, restoreStub: null,
   // 真实的恢复回答（history/restore，没被桩替掉的）：{ status, body }，按发生的先后。
   restoreLog: [],
+  // holdQueue 为真时，GET /files/<编号>/queue（「全部发给助手」点击时的预检）扣住，等 releaseQueue 放行。
+  holdQueue: false, heldQueue: [],
+  releaseQueue() {
+    net.holdQueue = false;
+    for (const go of net.heldQueue.splice(0)) go();
+  },
   drop() {
     for (const res of net.streams) res.destroy();
     net.streams.clear();
@@ -324,6 +330,7 @@ async function serveService(req, res, url) {
   if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/')) && net.restoreStub) {
     return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(net.restoreStub));
   }
+  if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/queue$/.test(rest.join('/')) && net.holdQueue) await new Promise((go) => net.heldQueue.push(go));
   const itemsRoute = id === 'files' && /^files\/[^/]+\/items$/.test(rest.join('/'));
   if (itemsRoute && net.itemsFail) {
     return res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'log_failed', message: '版本记录读不了（测试台）' } }));
@@ -661,6 +668,20 @@ async function editorChecks(h) {
     const mod = process.platform === 'darwin' ? 4 : 2;
     // 每个元素除文字之外的字段（人的那一步改的就是这些）。
     const withoutText = (docs) => new Map(docs.map(({ path, data }) => [path, JSON.stringify(Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'text')))]));
+    // 回到干净的起点，不依赖前面的检查留下什么：键盘焦点放回画布（真鼠标点画布会这样，测试台发的鼠标事件不挪焦点；
+    // 焦点留在外壳的「发给」下拉之类能打字的控件上时，⌘Z 是那个控件的，白板收不到，下面等颜色回退就会超时），
+    // 键盘事件发给视图自己的会话（发给宿主页的话，落在哪个控件上取决于浏览器记着的焦点）。
+    const focusBoard = () => h.evaluate(h.view(), `(() => {
+      document.activeElement?.blur?.();
+      document.querySelector('.wb-surface')?.focus();
+      return document.activeElement?.className ?? null;
+    })()`);
+    const viewKey = async (key, code, keyCode, modifiers, commands) => {
+      const focused = await focusBoard();
+      await h.cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, commands }, h.viewInput());
+      await h.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers }, h.viewInput());
+      return focused;
+    };
     await h.key('Escape', 'Escape', 27);
     // 前面的批注检查留着一张批注卡片（窄屏下盖住白板）：关掉它，后面的检查不再用到它。
     if (await h.deepHas('[data-comment-card]')) {
@@ -709,22 +730,31 @@ async function editorChecks(h) {
     const wording = `助手后来改的（${target}）`;
     await h.agentWrite(`elements/${target}`, { text: wording });
     await h.until(`编辑器里 ${target} 是助手改的文字`, async () => (await h.evaluate(h.view(), `document.querySelector('#root [data-wb-id="${target}"]')?.textContent ?? ''`)).includes(wording), 8000);
+    // 等不到时记下当时的界面：焦点、键盘事件落在哪、有没有预览、卡片、总览、批注模式、选区、模块里最近的版本。
+    const stateNow = async () => JSON.stringify(await h.evaluate(h.view(), `(() => {
+      const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
+      const active = deep(document);
+      return { focus: active ? active.tagName + '.' + String(active.className).slice(0, 40) : null, typing: !!active?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active?.tagName),
+        keys: window.__undoKeys, preview: ${h.DEEP}('.wb-history-preview').length, panel: ${h.DEEP}('.wb-history-panel').length, cards: ${h.DEEP}('[data-comment-card]').length,
+        overview: ${h.DEEP}('[data-comments-panel]').length, commentMode: document.querySelector('button[aria-label="批注"]')?.getAttribute('aria-pressed'), selection: ${h.DEEP}('.wb-sel-frame').length, hasFocus: document.hasFocus() };
+    })()`));
     const fieldsAre = (want) => h.until(want === 'start' ? '被改的元素都回到改之前' : '被改的元素又都是改之后的样子', async () => {
       const now = withoutText(await h.moduleElements());
       const expected = want === 'start' ? startFields : doneFields;
       return moved.every((path) => now.get(path) === expected.get(path)) && now;
-    }, 8000);
+    }, 8000).catch(async (error) => { throw new Error(`${error.message}；当时的界面 ${await stateNow()}；模块里最近的版本 ${JSON.stringify((await h.tool('versions', { file: 'sample.board.json' })).versions.slice(0, 4).map((one) => `${one.version}:${one.actor}`))}`); });
     const textOfTarget = async () => JSON.stringify((await h.moduleDoc(`elements/${target}`)).text);
-    await h.key('z', 'KeyZ', 90, mod, ['undo']);
+    await h.evaluate(h.view(), `window.__undoKeys = []; window.addEventListener('keydown', (event) => __undoKeys.push(event.key + ':' + event.metaKey + ':' + (event.target.className || event.target.tagName) + ':' + event.defaultPrevented), true)`);
+    await viewKey('z', 'KeyZ', 90, mod, ['undo']);
     await fieldsAre('start');
     const afterUndo = await textOfTarget();
     if (afterUndo !== JSON.stringify(wording)) throw new Error(`撤销后 ${target} 的文字不是助手改的：${afterUndo}`);
-    await h.key('z', 'KeyZ', 90, mod + 8, ['redo']);
+    await viewKey('z', 'KeyZ', 90, mod + 8, ['redo']);
     await fieldsAre('done');
     const afterRedo = await textOfTarget();
     if (afterRedo !== JSON.stringify(wording)) throw new Error(`重做后 ${target} 的文字不是助手改的：${afterRedo}`);
     // 收尾：撤销回去，后面的检查照常。
-    await h.key('z', 'KeyZ', 90, mod, ['undo']);
+    await viewKey('z', 'KeyZ', 90, mod, ['undo']);
     await fieldsAre('start');
     await h.key('Escape', 'Escape', 27);
     return `点选加 ⇧ 加选 ${shapes.join('、')}，把填充颜色改成紫色：${moved.length} 个元素一起改（${moved.map((path) => path.slice(9)).join('、')}；这一步改了的字段：${changedFields.join('、')}）；助手把 ${target} 的文字改成「${wording}」；⌘Z：${moved.length} 个元素都回到原样、${target} 的文字仍是助手改的；⇧⌘Z：又都改回紫色、文字仍是助手改的`;

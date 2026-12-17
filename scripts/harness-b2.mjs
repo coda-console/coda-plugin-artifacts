@@ -25,10 +25,7 @@ async function press(h, key, code, keyCode, text = undefined) {
 export async function b2Checks(h) {
   const { until, evaluate, view, sleep } = h;
   // 不通过时留一张图（.cache/harness/b2-fail-<编号>.png），看得出当时画面是什么样。
-  // HARNESS_SKIP=编号,编号：跳过这几项（改动前后对照时，把前面一项的失败残局挡在外面）。
-  const skipped = new Set((process.env.HARNESS_SKIP ?? '').split(',').filter(Boolean));
   const step = (id, label, run) => h.step(id, label, async () => {
-    if (skipped.has(id)) return '（按 HARNESS_SKIP 跳过）';
     try {
       return await run();
     } catch (error) {
@@ -754,6 +751,65 @@ export async function b2Checks(h) {
     await until('淡出', async () => !(await rowOf('2 条批注')), 8000);
     await retire(...three.slice(0, 2), ...two, ...ok);
     return `3 条（处理完、没做成、被删）→「${ended}」，之后淡出；2 条一成一败→「${partial}」；2 条都处理完→「${clean}」；截图 ${shotFile}`;
+  });
+
+  /** 列表开着、按钮写着（n），返回点击发送的函数（点完收起列表）。 */
+  const openAndArm = async (n) => {
+    await commentMenu('显示全部批注');
+    await until('列表打开', panelOpen);
+    await until(`按钮写着（${n}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${n}）`));
+  };
+  const clickSend = async () => {
+    await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
+    await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+  };
+
+  await step('send-all-row-actual-none', '点的时候是 1 条，投递期间这条被删、模块实际一条没交出：请求列表里不留这一行', async () => {
+    await closeAllCards().catch(() => {});
+    await retire(...(await h.comments.list(fileId)).threads.filter((one) => one.status === 'open'));
+    const only = await newThreadOn('e1', '实际交出零条');
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${only.id}"]`));
+    await openAndArm(1);
+    let release;
+    h.setTell(new Promise((resolve) => { release = () => resolve({ told: true }); }));
+    const tells = h.told.length;
+    await clickSend();
+    await until('知会发出、回执扣着', () => h.told.length === tells + 1);
+    const during = (await askRows()).filter((row) => row.includes('实际交出零条'));
+    await h.comments.remove(fileId, only.id); // 投递期间删掉这唯一一条
+    h.setTell({ told: true });
+    release();
+    await sleep(1500);
+    const rows = await askRows();
+    if (rows.some((row) => row.includes('实际交出零条') || row.startsWith('1 条批注'))) throw new Error(`模块实际没交出，列表里却留着一行：${rows.join(' / ')}`);
+    return `发送中有 ${during.length} 行（「${during[0] ?? ''}」），回执回来后模块没交出，这一行撤掉了；列表现在：${rows.join(' / ') || '空'}`;
+  });
+
+  await step('send-all-row-actual-more', '点的时候是 1 条，预检放行前又来一条：模块实际交了 2 条，这一行跟着两条，两条都结束才收尾', async () => {
+    await closeAllCards().catch(() => {});
+    await retire(...(await h.comments.list(fileId)).threads.filter((one) => one.status === 'open'));
+    const first = await newThreadOn('e1', '实际交出多一条');
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${first.id}"]`));
+    await openAndArm(1);
+    const rowOf = async (text) => (await askRows()).find((row) => row.startsWith(text));
+    h.net.holdQueue = true;
+    await clickSend();
+    await until('预检的读取扣住了', () => h.net.heldQueue.length > 0);
+    const second = await newThreadOn('e3', '实际交出多一条');
+    await sleep(400);
+    const tells = h.told.length;
+    h.net.releaseQueue();
+    await until('这一行写成「2 条批注」', async () => rowOf('2 条批注'), 8000).catch(async (error) => { throw new Error(`${error.message}：列表 ${(await askRows()).join(' / ')}`); });
+    if (h.told.length !== tells + 1 || !/共 2 条/.test(h.told.at(-1).text)) throw new Error(`应一次交出 2 条：${h.told.at(-1)?.text.split('\n').slice(0, 3).join(' / ')}`);
+    await tellDone(first, 'done');
+    await sleep(1200);
+    const waiting = await rowOf('2 条批注');
+    if (!waiting?.includes('已发送')) throw new Error(`只有一条报完，这一行不该收尾：${waiting ?? '没有这一行'}`);
+    await tellDone(second, 'done');
+    const ended = await until('两条都报完，这一行写「已处理」', async () => { const row = await rowOf('2 条批注'); return row?.includes('已处理') && row; }, 8000);
+    await until('淡出', async () => !(await rowOf('2 条批注')), 8000);
+    await retire(first, second);
+    return `预检放行前又来一条：列表上是「${waiting}」，一次交出 2 条；报完一条还是「已发送」，两条都报完「${ended}」后淡出`;
   });
 
   await step('restore-later-follows', '预览开着时又有新改动：横幅里的「之后还有」跟着更新，恢复前看到的是最新的', async () => {
