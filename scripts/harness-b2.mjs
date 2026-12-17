@@ -142,6 +142,12 @@ export async function b2Checks(h) {
     if (send) await h.comments.send(h.fileId(), thread.id, { session: h.SESSION });
     return thread;
   };
+  /** 同 newThread，但锚在元素 `elem` 上（把 e8 线程的锚点里的元素编号换成它）：几十条图钉叠在一处，窄屏上会挤成「更多批注」的页签。 */
+  const newThreadOn = async (elem, text) => {
+    const base = await anchorOfE8();
+    const swap = (value) => JSON.parse(JSON.stringify(value).replaceAll('e8', elem));
+    return h.comments.create(h.fileId(), { anchor: base.anchor.replaceAll('e8', elem), label: base.label.replaceAll('e8', elem), location: swap(base.location), text: `${text} ${++made}`, session: h.SESSION });
+  };
   const closeAllCards = async () => {
     await h.key('Escape', 'Escape', 27);
     await h.key('Escape', 'Escape', 27);
@@ -247,6 +253,41 @@ export async function b2Checks(h) {
     return `按钮「${shown}」，一次点击 tell 一次到 ${letter.session}、信里共 ${expected.length} 条、没带已交出的；交出后每行带「已发给助手」、按钮不可点；失败提示「${text.slice(0, 60)}」，按钮仍可点，再点送到（试了 ${h.told.length - tellsBefore} 次 tell）；截图 ${shotFile}`;
   });
 
+  await step('send-all-many', '一次交出很多条：工具栏上方的请求列表只多一行（「N 条批注 · 已发送」），不随条数变高，也不盖住画布', async () => {
+    await closeAllCards().catch(() => {});
+    const rows = () => evaluate(view(), `(() => { const box = document.querySelector('[data-wb-region="ask-status"]'); const rect = box?.getBoundingClientRect(); return { rows: box ? box.querySelectorAll('li').length : 0, height: rect ? Math.round(rect.height) : 0, top: rect ? Math.round(rect.top) : null, texts: box ? [...box.querySelectorAll('li')].map((li) => li.innerText.replace(/\\s+/g, ' ')) : [], vh: innerHeight }; })()`);
+    const seen = [];
+    const batch = [];
+    for (const count of [10, 20]) {
+      const before = await rows();
+      for (let n = 0; n < count; n++) batch.push(await newThreadOn(['e1', 'e3', 'e4', 'e5', 'e8'][n % 5], `批量 ${count}`));
+      await until(`${count} 条新线程都进了视图`, async () => (await deepCount('[data-comment-pin]')) >= count);
+      await commentMenu('显示全部批注');
+      await until('列表打开', panelOpen).catch(async (error) => {
+        const seen = await evaluate(view(), `({ cards: ${DEEP}('[data-comment-card]').length, panel: ${DEEP}('[data-comments-panel]').length, comment: document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed'), pins: ${DEEP}('[data-comment-pin]').length })`);
+        throw new Error(`${error.message}；${JSON.stringify(seen)}`);
+      });
+      await until(`按钮写着（${count}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${count}）`));
+      const tells = h.told.length;
+      await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
+      await until('交出了', () => h.told.length === tells + 1);
+      await sleep(700);
+      const after = await rows();
+      // 用列表自己的关闭按钮收起：小菜单的那一项在列表盖着它的位置上，点下去收起列表后，同一下点击会落到下面的图钉上、开出一张卡片（测试台里见到）。
+      await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+      await until('列表关闭', async () => !(await panelOpen()));
+      seen.push({ count, before: { rows: before.rows, height: before.height }, after, added: after.rows - before.rows });
+    }
+    const last = seen.at(-1).after;
+    const shotFile = await shot('2-send-all-many');
+    // 这 30 条图钉叠在一处，窄屏上会挤出视口，后面的检查点不到别的图钉：收掉它们。
+    await Promise.all(batch.map((one) => h.comments.setResolved(h.fileId(), one.id, true)));
+    const summary = seen.map((one) => `一次交出 ${one.count} 条：列表 ${one.before.rows} 行 → ${one.after.rows} 行（多 ${one.added} 行），高 ${one.before.height}px → ${one.after.height}px，占视口 ${Math.round((one.after.height / one.after.vh) * 100)}%`).join('；');
+    if (seen.some((one) => one.added > 1) || last.rows > 4 || last.height > 112) throw new Error(`请求列表随条数变高：${summary}；行：${last.texts.join(' / ')}`);
+    if (!seen.every((one) => one.after.texts.some((text) => new RegExp(`${one.count} 条批注`).test(text)))) throw new Error(`没有「N 条批注」一行：${summary}；行：${last.texts.join(' / ')}`);
+    return `${summary}；最后一次的行：${last.texts.join(' / ')}；截图 ${shotFile}`;
+  });
+
   await step('hide-markers', '隐藏批注标记：勾上后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
     await closeAllCards().catch(() => {});
     await evaluate(view(), `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(h.SESSION)}`);
@@ -289,6 +330,85 @@ export async function b2Checks(h) {
     await until('恢复显示', async () => (await pins()) > 0);
     if ((await stored()) !== '0') throw new Error(`恢复后偏好应是 0：${await stored()}`);
     return `有 ${shownBefore} 个图钉；勾上后 0 个，批注本身没变；偏好写进了浏览器存储（'1'）；进批注模式、开始写批注都让标记回来；批注模式开着时隐藏会结束批注模式；再点恢复；截图 ${shotFile}`;
+  });
+
+  // ---- 外壳栏标成 data-wb-chrome 之后：栏上的控件靠键盘能用，画布上的键盘操作照常 ----
+  await step('shell-keys', '外壳栏上的「发给」下拉、「⋯」菜单、文件名用键盘能操作，栏上按空格、方向键不触发白板的快捷键（删除键上游本来就不看焦点在哪，不在此列）；焦点回到画布后空格抓手、方向键移动、删除键照常', async () => {
+    await closeAllCards().catch(() => {});
+    const base = await h.visibleElement(['e3', 'e1', 'e5', 'e4', 'e8']);
+    if (!base) throw new Error('找不到可见的元素');
+    const doc = await h.moduleDoc(`elements/${base}`);
+    await h.personWrite([{ op: 'set', path: 'elements/b2key', data: { type: 'note', x: doc.x, y: doc.y, w: Math.max(doc.w ?? 120, 120), h: Math.max(doc.h ?? 120, 120), text: '按键测试' }, ifMatch: null }]);
+    await until('测试用的便签画出来了', () => h.deepHas('#root [data-wb-id="b2key"]'));
+    const note = () => h.moduleDoc('elements/b2key');
+    const handPressed = () => evaluate(view(), `document.querySelector('.wb-fbar button[aria-label="抓手"]').getAttribute('aria-pressed') === 'true'`);
+    // 键盘事件发给视图自己的会话（和鼠标一样）：发给宿主页的话，落到哪个控件上取决于浏览器记着的焦点，点过画布之后会落到旧的控件上。
+    const send = (event) => h.cdp.send('Input.dispatchKeyEvent', event, h.viewInput());
+    const press = async (key, code, keyCode, modifiers = 0) => {
+      await send({ type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+      await send({ type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+    };
+    const SHIFT = 8; // 按住 Shift 方向键挪 10 个单位（不按挪 1 个，缩小的画面上看不出来）
+    const select = async () => {
+      await press('Escape', 'Escape', 27);
+      await h.mouseClick(await h.center('#root [data-wb-id="b2key"]'));
+      await until('便签选中了', async () => (await evaluate(view(), `document.querySelector('#root [data-wb-id="b2key"]').closest('[data-wb-id]') !== null && ${DEEP}('.wb-sel-frame').length > 0`)));
+      await evaluate(view(), "document.querySelector('.wb-surface').focus()"); // 测试台发的鼠标事件不挪焦点，补上真鼠标点画布会有的这一步
+    };
+    const start = await note();
+    const tools = [];
+    // 1. 栏上：选中便签后，焦点放到栏上的各个控件上，按空格、方向键，白板都不该动。
+    await select();
+    for (const selector of ['#ca-shell .ca-title-btn', '#ca-shell .ca-more', '#ca-shell .ca-target select']) {
+      await evaluate(view(), `document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await press('ArrowRight', 'ArrowRight', 39, SHIFT);
+      await sleep(250);
+      const now = await note();
+      if (!now || now.x !== start.x || now.y !== start.y) throw new Error(`焦点在 ${selector} 上按方向键，白板动了：${JSON.stringify(now)}`);
+      tools.push(await handPressed());
+    }
+    await evaluate(view(), "document.querySelector('#ca-shell .ca-title-btn').focus()");
+    await send({ type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await sleep(200);
+    const handOnShell = await handPressed();
+    await send({ type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    if (handOnShell || tools.some(Boolean)) throw new Error('焦点在外壳栏上，空格却当成了抓手');
+    // 2. 栏上的控件靠键盘能用：「⋯」Enter 打开、再按 Enter 收起；「发给」下拉按方向键换选项再换回来。
+    await evaluate(view(), "document.querySelector('#ca-shell .ca-more').focus()");
+    await press('Enter', 'Enter', 13);
+    await send({ type: 'char', text: '\r' });
+    await sleep(200);
+    const opened = await evaluate(view(), "!document.querySelector('#ca-shell .ca-menu').hidden");
+    await evaluate(view(), "document.querySelector('#ca-shell .ca-menu').hidden = true");
+    // Tab 能从文件名依次走到「发给」下拉、「⋯」。
+    await evaluate(view(), "document.querySelector('#ca-shell .ca-title-btn').focus()");
+    const order = [];
+    for (let n = 0; n < 5 && !order.includes('ca-more'); n++) {
+      await press('Tab', 'Tab', 9);
+      await sleep(120);
+      order.push(await evaluate(view(), "document.activeElement?.classList?.[0] ?? document.activeElement?.tagName"));
+    }
+    if (!opened) throw new Error('「⋯」按 Enter 没有打开菜单');
+    if (!order.includes('SELECT') || !order.includes('ca-more')) throw new Error(`Tab 没有依次走到「发给」下拉和「⋯」：${order.join(' → ')}`);
+    // 3. 点回画布：空格抓手、方向键移动、删除键删除。
+    await select();
+    const left = () => evaluate(view(), `document.querySelector('#root [data-wb-id="b2key"]').getBoundingClientRect().left`);
+    // 真鼠标点画布，焦点会跟着过去；测试台发的鼠标事件不挪焦点，这里补上这一步。
+    await evaluate(view(), "document.querySelector('.wb-surface').focus()");
+    const before = await left();
+    await press('ArrowRight', 'ArrowRight', 39, SHIFT);
+    await until('方向键把便签挪了', async () => Math.abs((await left()) - before) > 0.5).catch(async (error) => {
+      throw new Error(`${error.message}；焦点 ${await evaluate(view(), 'document.activeElement?.tagName + "." + document.activeElement?.className')}；选中框 ${await deepCount('.wb-sel-frame')}；便签 x=${(await note())?.x}（起点 ${start.x}）`);
+    });
+    await press('ArrowLeft', 'ArrowLeft', 37, SHIFT);
+    await send({ type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await until('空格按住时是抓手', handPressed);
+    await send({ type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+    await until('空格放开后不是抓手', async () => !(await handPressed()));
+    await select();
+    await press('Delete', 'Delete', 46);
+    await until('删除键删掉了便签', async () => (await note()) === null);
+    return `焦点在外壳栏的文件名、「⋯」、「发给」上按方向键，选中的便签没动，空格没变抓手；「⋯」Enter 能打开，Tab 依次走到 ${order.join(' → ')}；点回画布后方向键挪便签、空格抓手、删除键删便签都照常`;
   });
 
   // ---- 锁的标记 ----
@@ -350,10 +470,15 @@ export async function b2Checks(h) {
   });
 
   // ---- 批注卡片里的「回到这条之前」、预览里的「之后还有…」、恢复时跳过锁着的元素 ----
+  // 下面带「真实」的检查都不经 before、skippedLocked 的桩：助手一侧真的经模块的工具入口写白板，模块真给出 before、真回 skippedLocked。
+  // 只有真实模块造不出来的场景留桩，检查名里带「桩」：版本已经不在记录里、版本记录读不了（log_failed）。
   const fileId = h.fileId();
-  const shared = {}; // 后一项检查接着用前一项建的线程（它的图钉在窄屏上也看得见）
+  const FILE = 'sample.board.json';
+  const deepText = (selector) => evaluate(view(), `${DEEP}(${JSON.stringify(selector)}).map((node) => node.innerText).join('\\n')`);
   /** 模块列出的全部版本（全部范围，新的在前）。 */
   const allVersions = async () => (await h.files(`files/${fileId}/history`, { session: h.SESSION, scope: 'all' })).versions;
+  const currentVersion = async () => (await h.files(`files/${fileId}/history`, { session: h.SESSION, scope: 'all' })).current;
+  const itemRows = async () => (await h.files(`files/${fileId}/items`)).items;
   /** 预览横幅里「之后还有」一行该是什么：和视图一样按身份分组数次数（助手、你在前，其余按出现的先后）。 */
   const laterLine = (versions, after) => {
     const counts = new Map();
@@ -364,8 +489,17 @@ export async function b2Checks(h) {
     const rank = (name) => (name === '助手' ? 0 : name === '你' ? 1 : 2);
     return counts.size ? `之后还有：${[...counts].sort(([a], [b]) => rank(a) - rank(b)).map(([name, count]) => `${name} ${count} 次改动`).join('、')}` : null;
   };
+  /** 助手一侧真写一次：先读 hash，经工具入口带条目编号和 ifMatch 写（`item` 不给就是不归属任何条目）。 */
+  const assistantWrite = async (item, elem, patch) => {
+    const { elements } = await h.tool('read', { file: FILE });
+    const answer = await h.tool('write', { file: FILE, ...(item ? { item } : {}), writes: [{ op: 'update', path: `elements/${elem}`, patch, ifMatch: elements.find((one) => one.id === elem).hash }] });
+    if (!answer.written) throw new Error(`助手的写入没写进去：${JSON.stringify(answer)}`);
+  };
+  const personWrite = (elem, patch) => h.personWrite([{ op: 'update', path: `elements/${elem}`, patch }]);
   const openCard = async (id) => {
     await closeAllCards().catch(() => {});
+    await h.closeHistoryPanel().catch(() => {}); // 面板开着会盖住右边的图钉
+    await until(`线程 ${id} 的图钉`, () => h.deepHas(`[data-comment-pin="${id}"]`));
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
     await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]'));
   };
@@ -375,142 +509,202 @@ export async function b2Checks(h) {
     await sleep(300);
     return evaluate(view(), `${DEEP}('[role="menuitem"]').filter((node) => node.getClientRects().length).map((node) => node.textContent.trim())`);
   };
-  const banner = () => evaluate(view(), `document.querySelector('#root .wb-history-banner, .wb-history-banner')?.innerText ?? ${DEEP}('.wb-history-banner')[0]?.innerText ?? null`);
+  /** 等卡片菜单里出现「回到这条之前」（每次重新点开菜单看一眼）。 */
+  const waitItem = (waiting = '菜单里有「回到这条之前」') => until(waiting, async () => { const list = await cardMenu(); return list.includes('回到这条之前') ? list : (await h.key('Escape', 'Escape', 27), null); });
+  const banner = () => deepText('.wb-history-banner');
   const laterOnScreen = () => evaluate(view(), `${DEEP}('[data-wb-later-changes]')[0]?.innerText ?? null`);
-
-  await step('restore-before', '批注卡片「⋯」里的「回到这条之前」：助手写过东西才有、多轮用最近一轮；点了预览那个版本并写明「之后还有谁的改动」，恢复流程不变', async () => {
-    const versions = await allVersions();
-    const V = h.personVersion();
-    const oldest = versions.at(-1).version;
-    if (!V || !versions.some((one) => one.version === V) || V <= oldest) throw new Error(`没有合适的旧版本：${V}，最早 ${oldest}`);
+  /** 开卡片、点「回到这条之前」，等预览打开；`name` 给了就在菜单开着时截一张图。 */
+  const goBefore = async (id, name) => {
+    await openCard(id);
+    await waitItem();
+    const file = name ? await shot(name) : null;
+    await h.clickDeep('[role="menuitem"]', '回到这条之前');
+    await until('版本面板和预览打开', async () => (await h.deepHas('.wb-history-panel')) && (await h.deepHas('.wb-history-banner')));
+    return file;
+  };
+  const restoreWhole = async () => {
     await dismissToasts();
-    const sentThread = await newThread('助手写过的这条', { send: true }); // 两轮：第一轮 before 是最早的版本，第二轮是 V
-    shared.thread = sentThread;
-    const nullBefore = await newThread('助手还没写', { send: true }); // 最近一轮的 before 是 null
+    await h.clickDeep('.wb-history-banner button', '恢复此版本');
+    await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', /^恢复$/);
+  };
+  const lastRestore = async () => {
+    await until('模块回了一次恢复', () => h.net.restoreLog.length > 0);
+    return h.net.restoreLog.at(-1);
+  };
+  const retire = (...threads) => Promise.all(threads.map((one) => h.comments.setResolved(fileId, one.id, true)));
+
+  await step('restore-before', '回到这条之前（真实的模块）：助手真写过才有这一项，多轮用最近一轮，点了预览的正是模块给的 before，「之后还有」的次数等于实际发生的改动；恢复流程不变', async () => {
+    await dismissToasts();
+    const thread = await newThread('助手真写过的这条', { send: true });
     const unsent = await newThread('还没交给助手');
-    const missing = await newThread('版本已经被清理的', { send: true });
-    // force：模块里（以后）有自己的 before 时，这几条桩也说什么就是什么，检查不随模块的值变。
-    h.net.itemsBefore = {
-      [sentThread.id]: [{ round: 1, before: oldest, force: true }, { round: 2, before: V, force: true }],
-      [nullBefore.id]: [{ round: 1, before: oldest, force: true }, { round: 2, before: null, force: true }],
-      [missing.id]: [{ round: 1, before: 987654, force: true }],
-    };
+    const round1 = `${thread.id}#1`;
+    const fresh = (await itemRows()).find((one) => one.item === round1);
+    if (!fresh || fresh.before !== null) throw new Error(`助手还没写时模块给的 before 应是 null：${JSON.stringify(fresh)}`);
+    await openCard(unsent.id);
+    const noneUnsent = await cardMenu();
+    await openCard(thread.id);
+    const noneUnwritten = await cardMenu();
+    if (noneUnsent.includes('回到这条之前') || noneUnwritten.includes('回到这条之前')) throw new Error(`助手没写过不该有这一项：${noneUnsent.join('、')} / ${noneUnwritten.join('、')}`);
+    // 助手真写两次（中间人改了一次）。
+    const v0 = await currentVersion();
+    await assistantWrite(round1, 'e4', { text: '助手第一次改的' });
+    await personWrite('e5', { text: '人在中间改的' });
+    await assistantWrite(round1, 'e4', { text: '助手第二次改的' });
+    const real = (await itemRows()).find((one) => one.item === round1);
+    if (real.before !== v0 || real.before === null) throw new Error(`模块给的 before 应是第一次写入之前的版本 ${v0}：${JSON.stringify(real)}`);
+    const menuShot = await goBefore(thread.id, '5-restore-before-menu');
+    const text = await banner();
+    if (!text.includes(`正在预览版本 ${v0}`)) throw new Error(`预览的不是 before ${v0}：${text}`);
+    const shown = await until('预览里写着「之后还有」', async () => laterOnScreen());
+    const expected = '之后还有：助手 2 次改动、你 1 次改动';
+    if (shown !== expected || laterLine(await allVersions(), v0) !== expected) throw new Error(`「之后还有」不对：界面「${shown}」，实际发生的改动是助手 2 次、你 1 次，模块列表算出「${laterLine(await allVersions(), v0)}」`);
+    if (await h.deepHas('[data-comment-card]')) throw new Error('预览时批注卡片还开着');
+    const previewShot = await shot('5-restore-before-preview');
+    // 恢复流程不变：确认框原样，取消后版本没变。
+    const head = await currentVersion();
+    await h.clickDeep('.wb-history-banner button', '恢复此版本');
+    const dialog = await until('确认框出现', async () => (await deepText('[role="dialog"], [role="alertdialog"]')) || null);
+    if (!dialog.includes(`恢复版本 ${v0}？`) || !dialog.includes('整块白板将恢复到此版本。所有人都能看到改动，当前版本保留在历史中。')) throw new Error(`确认框的文字变了：${dialog}`);
+    await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', '取消');
+    await until('确认框收起', async () => !(await deepText('[role="dialog"], [role="alertdialog"]')));
+    if ((await currentVersion()) !== head) throw new Error('取消之后版本变了');
+    await h.clickDeep('.wb-history-banner button', '返回当前版本');
+    await h.closeHistoryPanel();
+    // 多轮：助手报完成、人追问、再交出——新一轮助手还没写（before 为 null），不显示；写了之后用新一轮的 before。
+    await h.tool('reply', { file: FILE, thread: round1, text: '做完了', result: 'done' });
+    await h.comments.reply(fileId, thread.id, '再改一下');
+    await h.comments.send(fileId, thread.id, { session: h.SESSION });
+    const round2 = `${thread.id}#2`;
+    const second = (await itemRows()).find((one) => one.item === round2);
+    if (!second || second.before !== null) throw new Error(`第二轮助手还没写时 before 应是 null：${JSON.stringify(second)}`);
+    await openCard(thread.id);
+    const noneRound2 = await cardMenu();
+    if (noneRound2.includes('回到这条之前')) throw new Error('最近一轮 before 为 null，却退回第一轮的版本显示了这一项');
+    const v1 = await currentVersion();
+    await assistantWrite(round2, 'e4', { text: '助手第三次改的' });
+    const again = (await itemRows()).find((one) => one.item === round2);
+    if (again.before !== v1 || v1 <= v0) throw new Error(`第二轮的 before 应是 ${v1}（比第一轮的 ${v0} 新）：${JSON.stringify(again)}`);
+    await goBefore(thread.id);
+    if (!(await banner()).includes(`正在预览版本 ${v1}`)) throw new Error(`多轮应预览最近一轮的 ${v1}：${await banner()}`);
+    const laterTwo = await until('之后还有', async () => laterOnScreen());
+    if (laterTwo !== '之后还有：助手 1 次改动') throw new Error(`第二轮之后只有助手 1 次改动：${laterTwo}`);
+    await h.clickDeep('.wb-history-banner button', '返回当前版本');
+    await h.closeHistoryPanel();
+    await retire(thread, unsent);
+    return `助手没写时 before 为 null、没有这一项；助手真写（助手 2 次夹人 1 次）后模块给 before=${v0}，菜单有这一项，预览版本 ${v0}，横幅「${shown}」；确认框原样、取消后版本没变；多轮：新一轮没写时没有这一项，写了之后预览最近一轮的 ${v1}，横幅「${laterTwo}」；截图 ${menuShot}、${previewShot}`;
+  });
+
+  await step('restore-before-repeat', '回到这条之前（真实的模块）连做 10 次：卡片开着时助手才写，这一项靠视图收到的白板变化出现，不靠定时器', async () => {
+    const waits = [];
+    for (let n = 0; n < 10; n++) {
+      const thread = await newThread(`重复 ${n}`, { send: true });
+      await openCard(thread.id);
+      await h.key('Escape', 'Escape', 27).catch(() => {});
+      await openCard(thread.id);
+      await assistantWrite(`${thread.id}#1`, 'e4', { text: `重复写 ${n}` });
+      const wrote = Date.now();
+      await waitItem(`第 ${n + 1} 次：菜单里有「回到这条之前」`);
+      waits.push(Date.now() - wrote);
+      await h.key('Escape', 'Escape', 27);
+      await retire(thread);
+    }
+    waits.sort((a, b) => a - b);
+    if (waits.at(-1) > 5000) throw new Error(`有一次等了 ${waits.at(-1)} 毫秒：${waits.join('、')}`);
+    return `10/10 次出现；助手写完到菜单里有这一项（含点开菜单的时间）：最短 ${waits[0]}、中位 ${waits[5]}、最长 ${waits.at(-1)} 毫秒`;
+  });
+
+  await step('restore-skipped-locked', '恢复时有锁着的元素（真实的模块）：真锁一个、真恢复，模块真回 skippedLocked，界面提示的个数一致、没锁的恢复了、锁着的没动；之后只剩锁差异时说「没有恢复」', async () => {
+    const [locked, free] = ['e4', 'e5'];
+    const original = { [locked]: (await h.moduleDoc(`elements/${locked}`)).text, [free]: (await h.moduleDoc(`elements/${free}`)).text };
+    const thread = await newThread('要退回的这一条', { send: true });
+    const item = `${thread.id}#1`;
+    await assistantWrite(item, locked, { text: '锁着的这个被助手改了' });
+    await assistantWrite(item, free, { text: '没锁的这个被助手改了' });
+    await assistantWrite(item, locked, { locked: true }); // 纯粹的加锁
+    h.net.restoreLog.length = 0;
     try {
-      await until('新线程的图钉出现', () => h.deepHas(`[data-comment-pin="${missing.id}"]`));
-      // 没有这一项：从没交出过的、最近一轮 before 为 null 的。
-      await openCard(unsent.id);
-      const none1 = await cardMenu();
-      await openCard(nullBefore.id);
-      const none2 = await cardMenu();
-      if (none1.includes('回到这条之前') || none2.includes('回到这条之前')) throw new Error(`不该有这一项：${none1.join('、')} / ${none2.join('、')}`);
-      // 模块读不了版本记录（log_failed）时：不出现、也不弹错误。
-      h.net.itemsFail = true;
-      await openCard(sentThread.id);
-      const failed = await cardMenu();
-      const failedToast = await toastText();
-      h.net.itemsFail = false;
-      if (failed.includes('回到这条之前') || /读不了|log_failed|失败|错误/.test(failedToast)) throw new Error(`记录读不了时：菜单 ${failed.join('、')}，提示 ${failedToast}`);
-      // 助手写过的：有这一项；点了预览最近一轮的版本。
-      await openCard(sentThread.id);
-      const items = await until('菜单里有「回到这条之前」', async () => { const list = await cardMenu(); return list.includes('回到这条之前') ? list : (await h.key('Escape', 'Escape', 27), null); }).catch(async (error) => {
-        const direct = await evaluate(view(), `window.openartifacts.use('comments').then((comments) => comments.restorePoints()).then((points) => JSON.stringify(points))`);
-        throw new Error(`${error.message}；页面直接读 restorePoints ${direct}；/items 请求 ${h.requests.filter((path) => path.endsWith('/items')).length} 次；菜单 ${(await cardMenu()).join('、')}；线程 ${sentThread.id}`);
-      });
-      const shotMenu = await shot('5-restore-before-menu');
-      const lastBefore = (await h.files(`files/${fileId}/history`, { session: h.SESSION, scope: 'all' })).current;
-      const listBefore = await allVersions();
-      await h.clickDeep('[role="menuitem"]', '回到这条之前');
-      await until('版本面板打开并预览了那个版本', async () => (await h.deepHas('.wb-history-panel')) && (await banner())?.includes(`正在预览版本 ${V}`));
-      const expected = laterLine(listBefore, V);
-      const shown = await until('预览里写着「之后还有」', async () => laterOnScreen());
-      if (shown !== expected) throw new Error(`「之后还有」一行不对：界面「${shown}」，应为「${expected}」；V=${V}；页面里 versionsAfter(V) ${JSON.stringify(await evaluate(view(), `window.openartifacts.use('history').then((history) => history.versionsAfter(${V})).then((list) => list.map((one) => one.n + one.author.name))`))}；模块列表 ${(await allVersions()).map((one) => `${one.version}${one.actor[0]}${one.session === h.SESSION ? '' : '?'}`).join(' ')}`);
-      if (!/助手/.test(shown) || !/你/.test(shown)) throw new Error(`摘要里应有助手和你：${shown}`);
-      if (!(await h.deepHas('[data-comment-card]')) === false) throw new Error('预览时批注卡片还开着');
-      const shotPreview = await shot('5-restore-before-preview');
-      // 恢复流程不变：点「恢复此版本」是原来的确认框，取消后什么都没变。
-      await h.clickDeep('.wb-history-banner button', '恢复此版本');
-      const dialog = await until('确认框出现', async () => (await deepText('[role="dialog"], [role="alertdialog"]')) || null);
-      if (!dialog.includes(`恢复版本 ${V}？`) || !dialog.includes('整块白板将恢复到此版本。所有人都能看到改动，当前版本保留在历史中。')) throw new Error(`确认框的文字变了：${dialog}`);
-      await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', '取消');
-      await until('确认框收起', async () => !(await deepText('[role="dialog"], [role="alertdialog"]')));
-      if ((await h.files(`files/${fileId}/history`, { session: h.SESSION, scope: 'all' })).current !== lastBefore) throw new Error('取消之后版本变了');
-      await h.clickDeep('.wb-history-banner button', '返回当前版本');
-      await h.closeHistoryPanel();
-      // 版本已经不在记录里：一行说明，不打开面板，不报错。
-      await openCard(missing.id);
-      const gone = await until('有这一项', async () => { const list = await cardMenu(); return list.includes('回到这条之前') ? list : (await h.key('Escape', 'Escape', 27), null); });
+      await goBefore(thread.id);
+      await restoreWhole();
+      const partial = await until('提示出现', async () => { const now = await toastText(); return now.includes('锁着的元素') && now; });
+      const first = await lastRestore();
+      const skipped = first.body.skippedLocked;
+      if (first.status !== 200 || !Number.isInteger(first.body.version) || JSON.stringify(skipped) !== JSON.stringify([locked])) throw new Error(`模块的回答不是「恢复了、跳过了锁着的」：${JSON.stringify(first)}`);
+      if (!partial.includes(`有 ${skipped.length} 个锁着的元素没有恢复`) || !partial.includes(`已恢复版本`)) throw new Error(`提示和模块回的个数对不上：${partial}`);
+      const partialShot = await shotOf(h, '5-restore-skipped-locked'); // 提示条在画面里，不先收掉
+      const nowFree = await h.moduleDoc(`elements/${free}`);
+      const nowLocked = await h.moduleDoc(`elements/${locked}`);
+      if (nowFree.text !== original[free]) throw new Error(`没锁的没恢复：${nowFree.text}`);
+      if (nowLocked.text !== '锁着的这个被助手改了' || nowLocked.locked !== true) throw new Error(`锁着的动了：${JSON.stringify(nowLocked)}`);
+      await dismissToasts();
+      // 现在和那个版本只剩锁着的元素有差别：模块回 version:null 加 skippedLocked，界面说没有恢复，不说已恢复。
+      await goBefore(thread.id);
+      await restoreWhole();
+      const none = await until('提示出现', async () => { const now = await toastText(); return now.includes('没有恢复') && now; });
+      const second = await lastRestore();
+      if (second.body.version !== null || second.body.changed.length !== 0 || JSON.stringify(second.body.skippedLocked) !== JSON.stringify([locked])) throw new Error(`只剩锁差异时模块该回 version:null 加 skippedLocked：${JSON.stringify(second)}`);
+      if (none.includes('已恢复') || !none.includes('差别只剩 1 个锁着的元素')) throw new Error(`只剩锁差异时的提示不对：${none}`);
+      const onlyShot = await shotOf(h, '5-restore-only-locked');
+      await h.closeHistoryPanel().catch(() => {});
+      // 没有锁着的：回答里没有 skippedLocked 这个键，提示和以前一样；再恢复一次已经一致。
+      await assistantWrite(undefined, locked, { locked: false });
+      await assistantWrite(undefined, locked, { text: original[locked] });
+      const plain = await newThread('没有锁的那条', { send: true });
+      await assistantWrite(`${plain.id}#1`, free, { text: '又被助手改了' });
+      await dismissToasts();
+      await goBefore(plain.id);
+      await restoreWhole();
+      const done = await until('提示出现', async () => { const now = await toastText(); return now.includes('已恢复版本') && now; });
+      const third = await lastRestore();
+      if ('skippedLocked' in third.body || !Number.isInteger(third.body.version) || done.includes('锁着')) throw new Error(`没有锁时回答和提示应和以前一样：${JSON.stringify(third)} ${done}`);
+      await dismissToasts();
+      await goBefore(plain.id);
+      await restoreWhole();
+      const same = await until('提示出现', async () => { const now = await toastText(); return now.includes('一致') && now; });
+      const fourth = await lastRestore();
+      if ('skippedLocked' in fourth.body || fourth.body.version !== null || !same.includes('白板已与版本')) throw new Error(`已经一致时：${JSON.stringify(fourth)} ${same}`);
+      await dismissToasts();
+      await h.closeHistoryPanel().catch(() => {});
+      await retire(thread, plain);
+      return `真锁 ${locked}、助手还改了 ${free}：恢复回了 {version:${first.body.version}, skippedLocked:${JSON.stringify(skipped)}}，提示「${partial.replace(/\s+/g, ' ')}」，${free} 恢复了、${locked} 没动；再恢复只剩锁差异：{version:null, skippedLocked:${JSON.stringify(second.body.skippedLocked)}}，提示「${none.replace(/\s+/g, ' ')}」；没有锁时没有 skippedLocked 这个键、提示照旧，再恢复一次提示「已与版本一致」；截图 ${partialShot}、${onlyShot}`;
+    } finally {
+      h.net.restoreLog.length = 0;
+    }
+  });
+
+  // 以下两项用桩：真实模块造不出来（版本被清理、版本记录读不了）。
+  await step('restore-missing-version-stub', '（桩）回到这条之前：模块给的 before 指向一个已不在记录里的版本——一行说明，不打开面板，不报错', async () => {
+    const thread = await newThread('版本被清理的', { send: true });
+    await assistantWrite(`${thread.id}#1`, 'e4', { text: '桩：写过' });
+    h.net.itemsBefore = { [thread.id]: [{ round: 1, before: 987654, force: true }] };
+    try {
+      await openCard(thread.id);
+      await waitItem();
       await dismissToasts();
       await h.clickDeep('[role="menuitem"]', '回到这条之前');
       await until('说明版本找不到', async () => (await toastText()).includes('找不到这条批注之前的版本'));
       if (await h.deepHas('.wb-history-panel')) throw new Error('版本找不到却打开了面板');
       await dismissToasts();
-      return `有这一项：助手写过的（两轮取最近一轮 ${V}，不是第一轮 ${oldest}）；没有：没交出过的、最近一轮 null 的、记录读不了时（也没弹错误）；点了预览版本 ${V}，横幅写「${shown}」（与模块列表算的一致）；确认框原样、取消后版本没变；版本不在记录里时一行说明；截图 ${shotMenu}、${shotPreview}`;
+      await retire(thread);
+      return '一行说明「找不到这条批注之前的版本」，没有打开面板';
     } finally {
       h.net.itemsBefore = null;
-      h.net.itemsFail = false;
-    }
-
-    async function deepText(selector) {
-      return evaluate(view(), `${DEEP}(${JSON.stringify(selector)}).map((node) => node.innerText).join('\\n')`);
     }
   });
 
-  await step('restore-skipped-locked', '恢复时模块跳过了锁着的元素（skippedLocked）：给一行提示；一个都没恢复时说明是因为都锁着；没有这个键时和以前一样', async () => {
-    const V = h.personVersion();
-    await h.closeHistoryPanel().catch(() => {});
-    await closeAllCards().catch(() => {});
-    await dismissToasts();
-    // 直接让编辑器预览版本 V（经「回到这条之前」同一条路：给一条线程补上 before）。
-    const holder = shared.thread ?? (await newThread('用来预览的', { send: true }));
-    h.net.itemsBefore = { [holder.id]: [{ round: 1, before: V, force: true }] };
-    const openPreview = async () => {
-      await h.closeHistoryPanel().catch(() => {}); // 上一次恢复后面板还开着，盖住右边的图钉
-      await until('线程的图钉', () => h.deepHas(`[data-comment-pin="${holder.id}"]`));
-      await closeAllCards().catch(() => {});
-      await h.mouseClick(await h.deepCenter(`[data-comment-pin="${holder.id}"]`));
-      await until('卡片打开', () => h.deepHas('[data-comment-card] [data-cds-part="more"]')).catch(async (error) => {
-        const seen = await evaluate(view(), `(() => { const pin = ${DEEP}('[data-comment-pin="${holder.id}"]')[0], box = pin?.getBoundingClientRect(); return { pin: box && [box.x, box.y, box.width, box.height].map(Math.round), pins: ${DEEP}('[data-comment-pin]').length, cards: ${DEEP}('[data-comment-card]').length, panel: !!document.querySelector('.wb-history-panel') || ${DEEP}('.wb-history-panel').length, preview: ${DEEP}('.wb-history-preview').length, toasts: ${DEEP}('[data-toast]').length }; })()`);
-        await h.shot('restore-skipped-fail.png');
-        throw new Error(`${error.message}；${JSON.stringify(seen)}`);
-      });
-      await h.mouseClick(await h.deepCenter('[data-comment-card] [data-cds-part="more"]'));
-      if (h.IOS) await sleep(500);
-      await h.clickDeep('[role="menuitem"]', '回到这条之前');
-      await until('预览打开', async () => (await h.deepHas('.wb-history-banner')) && (await h.deepHas('.wb-history-pick')));
-    };
+  await step('restore-items-failed-stub', '（桩）回到这条之前：模块读不了版本记录（/items 回 log_failed）——这一项不出现，也不弹错误', async () => {
+    const thread = await newThread('记录读不了的', { send: true });
+    await assistantWrite(`${thread.id}#1`, 'e4', { text: '桩：读不了' });
+    h.net.itemsFail = true;
     try {
-      const results = [];
-      // 1. 恢复了一个元素，同时跳过 2 个锁着的：提示「恢复 1 个元素」加一行「有 2 个锁着的元素没有恢复」。
-      await openPreview();
-      h.net.restoreStub = { version: 9001, changed: ['elements/e3'], skippedLocked: ['e5', 'e6'] };
-      await h.mouseClick(await h.deepCenter('.wb-history-pick'));
-      await h.clickDeep('.wb-history-banner button', /^恢复 1 个元素/);
-      let text = await until('提示出现', async () => { const now = await toastText(); return now.includes('恢复') && now; });
-      if (!text.includes(`已从版本 ${V} 恢复 1 个元素`) || !text.includes('有 2 个锁着的元素没有恢复。')) throw new Error(`部分恢复时的提示不对：${text}`);
-      results.push(text);
       await dismissToasts();
-      // 2. 整版恢复，只剩锁着的有差别：{ version: null, changed: [], skippedLocked }，说明没恢复是因为都锁着，不说「已恢复」。
-      h.net.restoreStub = { version: null, changed: [], skippedLocked: ['e5'] };
-      await h.clickDeep('.wb-history-banner button', '恢复此版本');
-      await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', /^恢复$/);
-      text = await until('提示出现', async () => { const now = await toastText(); return now.includes('没有恢复') && now; });
-      if (text.includes('已恢复') || !text.includes('差别只剩 1 个锁着的元素')) throw new Error(`都锁着时的提示不对：${text}`);
-      results.push(text);
-      await dismissToasts();
-      // 3. 没有 skippedLocked 这个键：和以前一样（已经一致就说已与版本一致）。
-      await openPreview();
-      h.net.restoreStub = { version: null, changed: [] };
-      await h.clickDeep('.wb-history-banner button', '恢复此版本');
-      await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', /^恢复$/);
-      text = await until('提示出现', async () => { const now = await toastText(); return now.includes('一致') && now; });
-      if (text.includes('锁着') || !text.includes(`白板已与版本 ${V} 一致`)) throw new Error(`没有这个键时提示变了：${text}`);
-      results.push(text);
-      await dismissToasts();
-      await h.closeHistoryPanel().catch(() => {});
-      return results.map((one) => `「${one}」`).join('；');
+      await openCard(thread.id);
+      const list = await cardMenu();
+      const toasts = await toastText();
+      if (list.includes('回到这条之前') || /读不了|log_failed|失败|错误/.test(toasts)) throw new Error(`记录读不了时：菜单 ${list.join('、')}，提示 ${toasts}`);
+      await retire(thread);
+      return `菜单里没有这一项（${list.join('、')}），没有提示`;
     } finally {
-      h.net.restoreStub = null;
-      h.net.itemsBefore = null;
+      h.net.itemsFail = false;
     }
   });
 }

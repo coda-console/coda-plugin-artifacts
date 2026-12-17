@@ -91,7 +91,7 @@ const HOLD_OVER = IOS ? null : 32 * 1024;
 const HEARTBEAT_MS = 2000;
 // 模块的 ping（心跳、冲刷块）一行。
 const PING = `${JSON.stringify({ type: 'ping' })}\n`;
-const TOTAL_TIMEOUT_MS = 180_000;
+const TOTAL_TIMEOUT_MS = 420_000;
 const SESSION = 'harness-session';
 // 别的会话：OTHER 的工作目录和测试台的会话相同（「发给」里应列出），ELSEWHERE 是另一个目录（不应列出）。
 const OTHER = 'harness-other';
@@ -105,7 +105,7 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   // 视图侧的入口（harness-b2.mjs）
-  'title-menu', 'comments-overview', 'send-all', 'hide-markers', 'lock-badge', 'restore-before', 'restore-skipped-locked',
+  'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -259,6 +259,8 @@ const net = {
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
   // itemsFail 让 /items 回答 log_failed；restoreStub 直接回答 history/restore（不真的恢复）。
   itemsBefore: null, itemsFail: false, restoreStub: null,
+  // 真实的恢复回答（history/restore，没被桩替掉的）：{ status, body }，按发生的先后。
+  restoreLog: [],
   drop() {
     for (const res of net.streams) res.destroy();
     net.streams.clear();
@@ -329,6 +331,10 @@ async function serveService(req, res, url) {
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readBody(req);
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
   let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
+    const copy = response.clone();
+    net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
+  }
   if (itemsRoute && net.itemsBefore && response.status === 200) {
     const answer = await response.json();
     for (const [thread, rounds] of Object.entries(net.itemsBefore)) {
@@ -1866,7 +1872,7 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
-    WORK, IOS, SESSION, OTHER, told, comments, fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
+    WORK, IOS, SESSION, OTHER, told, comments, fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
   });
   // 编辑器的版本面板：外壳栏文件名下拉里的「版本历史」（真实的鼠标点击）。默认只列这个会话的
   // （人是「你」，助手是「助手」，恢复那条写「已恢复版本」），切到「全部」后，外部改动（直接改文件的那几次）也列出来。

@@ -28,8 +28,8 @@
 | `whiteboard-editor/src/collab/comments.ts` | `toggleCommentList`、`setCommentMarksHidden`；批注列表和版本面板同在右侧，开一个关另一个；开始批注（进批注模式、开始写一条）时，隐藏的标记自动回来；适配器多 `sendAll`、`useThreadItems`（见下）。 |
 | `whiteboard-editor/src/state/preferences.ts` | 多一个 `hideCommentMarks`：每个人自己的显示偏好，存在浏览器本地存储（读写有 try/catch，读不到按「显示」处理），不写进文件。视图的沙箱里本地存储是内存实现（`plugin/view/host/shims.mjs`），所以这个偏好活到视图关掉为止。 |
 | `whiteboard-editor/src/collab/CommentPins.tsx` | 隐藏标记时、预览旧版本时不画标记（卡片、批注本身不受影响）。 |
-| `editor-kit/src/collab/comments.ts`、`collab/CommentList.tsx` | 「全部发给助手」：宿主给了 `handout`（见 runtime）就按它算可交的条数、写在按钮上，没有可交的不可点，点一次交出；适配器的 `sendAll` 包一层编辑器自己的请求跟踪和提示（`whiteboard-editor/src/collab/asks.ts` 的 `sendThreadsToAgent`，每个线程各记一条请求，和单条「发给助手」一样）；失败时提示一句话，按钮仍可点。宿主没有 `handout` 时照上游的做法（每个线程各发一次）。 |
-| `runtime/src/capabilities.ts` | `CommentsCapability` 多可选的 `handout`（`ready()`、`onChange`、`send()`）和 `restorePoints()`；`HistoryCapability` 多可选的 `versionsAfter(n)`；`HistoryRestoreResult` 多可选的 `skippedLocked`。 |
+| `editor-kit/src/collab/comments.ts`、`collab/CommentList.tsx` | 「全部发给助手」：宿主给了 `handout`（见 runtime）就按它算可交的条数、写在按钮上，没有可交的不可点，点一次交出；适配器的 `sendAll` 包一层编辑器自己的请求跟踪和提示（`whiteboard-editor/src/collab/asks.ts` 的 `sendThreadsToAgent`）：一次交出 N 条（N ≥ 2）在工具栏上方的请求列表里只记一行「N 条批注 · 已发送」（`LocalAsk` 多 `group`，跟着这几条线程的状态走，全部处理完才算完），不再每个线程一行；一条的照旧；失败时提示一句话，按钮仍可点。宿主没有 `handout` 时照上游的做法（每个线程各发一次）。 |
+| `runtime/src/capabilities.ts` | `CommentsCapability` 多可选的 `handout`（`ready()`、`onChange`、`send()`）、`restorePoints()` 和 `onRestorePointsChange(listener)`（白板有改动时通知，一阵连着的改动通知一次）；`HistoryCapability` 多可选的 `versionsAfter(n)`；`HistoryRestoreResult` 多可选的 `skippedLocked`。 |
 
 ### 锁的标记
 
@@ -41,9 +41,9 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-editor/src/collab/restore-points.ts`（新增） | 助手为这条批注写过东西（宿主的 `restorePoints()` 给了这一轮之前的版本号）时，卡片「⋯」菜单里多「回到这条之前」：打开版本面板、预览那个版本，之后的恢复沿用面板原来的流程；版本已经不在记录里时一行说明，不打开面板。 |
+| `whiteboard-editor/src/collab/restore-points.ts`（新增） | 助手为这条批注写过东西（宿主的 `restorePoints()` 给了这一轮之前的版本号）时，卡片「⋯」菜单里多「回到这条之前」；卡片开着、助手还没写时，靠宿主在白板有改动时的通知重读，不靠定时器：打开版本面板、预览那个版本，之后的恢复沿用面板原来的流程；版本已经不在记录里时一行说明，不打开面板。 |
 | `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`cds/cds.tsx` | 适配器多 `useThreadItems`（卡片「⋯」菜单里编辑器自己的项，排在编辑之后、删除之前）；图标表多 `Undo`。 |
-| `whiteboard-editor/src/services/version-history.ts`、`ui/VersionHistory.tsx` | 预览横幅下多一行小字「之后还有：助手 3 次改动、你 2 次改动」（宿主的 `versionsAfter`，不管面板列的是本会话还是全部）；恢复的回答里有 `skippedLocked` 时提示一行「有 N 个锁着的元素没有恢复」，一个都没恢复时说明是因为都锁着、不说「已恢复」；没有这个键时和以前一样。 |
+| `whiteboard-editor/src/services/version-history.ts`、`ui/VersionHistory.tsx` | 预览横幅里多一行小字「之后还有：助手 3 次改动、你 2 次改动」（独占一行，放在标题和按钮下面，窄屏上也读得全；标题不再截断，放不下就换行）（宿主的 `versionsAfter`，不管面板列的是本会话还是全部）；恢复的回答里有 `skippedLocked` 时提示一行「有 N 个锁着的元素没有恢复」，一个都没恢复时说明是因为都锁着、不说「已恢复」；没有这个键时和以前一样。 |
 
 ## 2026-12-16：撤销、重做涉及多个元素的一步时也按字段合并
 
