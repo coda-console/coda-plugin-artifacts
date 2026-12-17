@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时不画标记。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -19,6 +19,7 @@ import type { Box, Camera, PinPlace, Point } from '@openartifactsai/editor-kit';
 import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
+import { usePreferences } from '../state/preferences.ts';
 import { useMeasures } from '../state/measures.ts';
 import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
 
@@ -53,6 +54,8 @@ export function CommentPins() {
   const height = useCamera((state) => state.height);
   const insets = useCamera((state) => state.insets);
   const agent = useAgentBadge();
+  // Hidden by the person's choice (a new comment or comment mode brings them back, see startComments).
+  const hidden = usePreferences((state) => state.hideCommentMarks);
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
   const viewport = useMemo(() => ({ width, height }), [width, height]);
@@ -80,6 +83,7 @@ export function CommentPins() {
   // A dragged pin lands on the element under its tip, at that point.
   const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, elements, measures, board.zoom), [elements, measures, board.zoom]);
 
+  if (hidden) return null;
   return (
     <div data-wb-chrome="" className="contents">
       <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} />

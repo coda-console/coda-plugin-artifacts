@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理；批注按钮旁的小菜单在窄屏占 14px，工具栏按钮的宽度随之收窄一点（8.8vw 改 8.5vw），免得 390 宽放不下。见 vendor/open-artifacts/CHANGES.md。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 /* Area sheets: element views, selection and tools, collaboration. */
@@ -598,10 +598,11 @@ body {
   .wb-foot .wb-fbar > button {
     flex: none;
     min-width: 0;
-    width: clamp(28px, 8.8vw, 40px);
+    width: clamp(28px, 8.5vw, 40px);
     height: 40px;
     padding-inline: 0;
   }
   .wb-foot .wb-fbar > button.wb-ask-button { width: auto; padding-inline: 6px; }
+  .wb-foot .wb-fbar > button.wb-comment-caret { width: 14px !important; margin-left: -4px; }
   .wb-foot .wb-fbar .wb-ask-name { display: none; }
 }

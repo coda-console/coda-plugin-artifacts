@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * fixed under the bar the comments button is in, at the right edge; every thread newest first, open ones unless
  * "Show resolved" is ticked in its filter menu; "Send all to {agent}" for whoever may send; a click on a row shows the
@@ -242,15 +242,19 @@ function FilterMenu({ showResolved, onShowResolved }: { showResolved: boolean; o
 function SendAll<A>({ comments, agent, threads }: { comments: CommentsController<A>; agent: AgentBadge; threads: readonly CommentThread[] }): ReactNode {
   const [sending, setSending] = useState(false);
   const [justSent, setJustSent] = useState(false);
+  // The host says which threads are still to hand over (when it hands them over together); otherwise the card's own rule.
+  const ready = comments.store((s) => s.handoutReady);
   const open = threads.filter((t) => t.status === 'open' && t.messages.some((m) => m.author.kind === 'person'));
   if (!comments.canSendToAgent() || !agent.available || open.length === 0) return null;
-  const nothingNew = !open.some((t) => comments.canSendThread(t));
+  const count = ready === null ? open.filter((t) => comments.canSendThread(t)).length : open.filter((t) => ready.includes(t.id)).length;
+  const nothingNew = count === 0;
   const reason = nothingNew ? (justSent ? `这些批注刚刚发给了${agent.name}。` : `已向${agent.name}发送全部批注。`) : undefined;
   return (
     <div className="flex shrink-0 flex-col items-end gap-sm" style={{ padding: '0 12px 8px' }}>
       <Tooltip content={reason} side="bottom">
         <Button
           data-comments-send-all=""
+          data-count={count}
           data-size="sm"
           variant="secondary"
           busy={sending}
@@ -265,7 +269,7 @@ function SendAll<A>({ comments, agent, threads }: { comments: CommentsController
               .finally(() => setSending(false));
           }}
         >
-          {`全部发给${agent.name}`}
+          {count > 0 ? `全部发给${agent.name}（${count}）` : `全部发给${agent.name}`}
         </Button>
       </Tooltip>
     </div>

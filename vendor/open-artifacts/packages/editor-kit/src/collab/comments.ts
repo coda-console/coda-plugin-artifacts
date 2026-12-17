@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -92,6 +92,12 @@ export interface CommentsAdapter<A> {
   sendToAgent?(thread: CommentThread, anchor: A): Promise<boolean>;
   /** Told of threads as the host hands them over: the list, every change and every write. */
   heard?(threads: readonly CommentThread[]): void;
+  /**
+   * Coda Artifacts: wraps "Send all to the agent" when the host hands several threads over at once
+   * ({@link CommentsCapability.handout}): the editor's own request tracking and messages. `send` does the hand-over;
+   * what it rejects with reaches the person as a message. Default: `send` and a "Sent to …" message.
+   */
+  sendAll?(threads: readonly CommentThread[], send: () => Promise<{ threads: CommentThread[]; sent: number }>): Promise<unknown>;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**
@@ -116,6 +122,8 @@ export interface CommentsState<A> {
   on: boolean;
   /** The thread list is open. */
   listOpen: boolean;
+  /** Coda Artifacts: ids of the threads "Send all" would hand over now, when the host hands them over together; `null` when it does not. */
+  handoutReady: readonly string[] | null;
   /** The thread shown in a card. */
   active: string | null;
   /** A thread being written (its anchor chosen, no message yet). */
@@ -305,6 +313,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const notify = (message: { title: string; description?: string }): void => adapter.notify?.(message);
   let capability: CommentsCapability | null = null;
   let unfollow: (() => void) | undefined;
+  let unhandout: (() => void) | undefined;
   /** Bumped by {@link CommentsController.stop}: a list arriving after it is dropped. */
   let generation = 0;
 
@@ -321,6 +330,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     threads: [],
     on: false,
     listOpen: false,
+    handoutReady: null,
     active: null,
     draft: null,
     showResolved: false,
@@ -495,6 +505,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         keep(threads, { active: active && threads.some((t) => t.id === active) ? active : null });
         adapter.heard?.(threads);
       });
+      const handout = found.handout;
+      if (handout) {
+        const sync = (): void => {
+          const ready = handout.ready();
+          const shown = store.getState().handoutReady;
+          if (shown === null || shown.length !== ready.length || shown.some((id, at) => id !== ready[at])) store.setState({ handoutReady: [...ready] });
+        };
+        unhandout = handout.onChange(sync);
+        sync();
+      }
       const thread = open ? store.getState().threads.find((t) => t.id === open) : undefined;
       if (thread) controller.reveal(thread);
     },
@@ -502,6 +522,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       generation += 1;
       unfollow?.();
       unfollow = undefined;
+      unhandout?.();
+      unhandout = undefined;
       learning = false;
     },
     capability: () => capability,
@@ -696,6 +718,26 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     async sendAllToAgent() {
       if (!capability || !canSendToAgent()) return;
+      const handout = capability.handout;
+      if (handout) {
+        // The host hands the ready threads over as one message.
+        const ready = new Set(handout.ready());
+        const picked = store.getState().threads.filter((t) => ready.has(t.id));
+        if (picked.length === 0) return;
+        const send = async (): Promise<{ threads: CommentThread[]; sent: number }> => {
+          const result = await handout.send();
+          keep(result.threads);
+          adapter.heard?.(result.threads);
+          return result;
+        };
+        try {
+          const result = await writing('send', () => (adapter.sendAll ? adapter.sendAll(picked, send) : send()));
+          if (!adapter.sendAll && (result as { sent: number }).sent > 0) notify(sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.()));
+        } catch (error) {
+          notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+        }
+        return;
+      }
       const open = store.getState().threads.filter((t) => controller.canSendThread(t));
       if (!open.length) return;
       // All at once: the host merges what reaches it within a short window into one message, so the agent gets

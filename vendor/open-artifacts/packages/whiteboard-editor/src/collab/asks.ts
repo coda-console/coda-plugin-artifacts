@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。加 sendThreadsToAgent（批注总览「全部发给助手」一次交出多条）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Requests to the agent made on this board, and where each one stands.
  *
@@ -282,6 +282,43 @@ export async function sendThreadToAgent(thread: CommentThread, target: AskTarget
     patchAsk(key, { status: 'failed' });
     toast.add({ title: '无法连接助手', description: error instanceof Error ? error.message : String(error) });
     return false;
+  }
+}
+
+/**
+ * Hands several threads to the agent as one message (the host's `handout`), tracked like one request per thread, as
+ * {@link sendThreadToAgent} does for one: each thread's request row follows the thread's agent state afterwards.
+ * Resolves what `send` resolved; rejects with what it rejected (the requests end as failed).
+ */
+export async function sendThreadsToAgent<T extends { threads: CommentThread[]; sent: number }>(
+  threads: readonly CommentThread[],
+  targetOf: (thread: CommentThread) => AskTarget,
+  send: () => Promise<T>,
+): Promise<T> {
+  const comments = maybeSession()?.comments;
+  const keys = new Map<string, string>();
+  for (const thread of threads) {
+    const key = createClaimKey();
+    keys.set(thread.id, key);
+    const activity = askActivity(thread.messages[0]?.text ?? '');
+    addAsk({ key, text: thread.messages.map((message) => message.text).join('\n'), target: targetOf(thread), via: 'comment', status: 'sending', at: Date.now(), thread: thread.id, ...(activity ? { activity } : {}) });
+  }
+  try {
+    const result = await send();
+    if (comments !== maybeSession()?.comments) return result;
+    const after = new Map(result.threads.map((thread) => [thread.id, thread]));
+    for (const [id, key] of keys) {
+      const sent = after.get(id);
+      if (sent) noteThreadChanged(sent);
+      if (useAsks.getState().asks.get(key)?.status === 'sending') patchAsk(key, { status: (sent && threadAskStatus(sent)) ?? 'queued', ...(sent?.agent?.status === 'delivered' && sent.agent.drafted === true ? { drafted: true } : {}) });
+    }
+    const first = result.threads.find((thread) => keys.has(thread.id));
+    const drafted = first?.agent?.status === 'delivered' && first.agent.drafted === true;
+    toast.add(agentResultMessage({ status: first?.agent?.status === 'delivered' ? 'delivered' : 'queued', ...(drafted ? { drafted: true as const } : {}) }, '这块白板', useAgent.getState()));
+    return result;
+  } catch (error) {
+    if (comments === maybeSession()?.comments) for (const key of keys.values()) patchAsk(key, { status: 'failed' });
+    throw error;
   }
 }
 

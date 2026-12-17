@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）；CommentsCapability 加可选的 handout（一次交出多条批注）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -683,6 +683,24 @@ export interface CommentsCapability {
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
+  /**
+   * Coda Artifacts: handing several threads to the agent as one message. The host knows where each thread stands
+   * (not handed over yet, handed over, being worked on, closed). Without it the editor sends threads one by one.
+   */
+  handout?: CommentsHandout;
+}
+
+/** What {@link CommentsCapability.handout} offers. */
+export interface CommentsHandout {
+  /** Ids of the threads a hand-over would take now (open, the last word a person's, not handed over yet). */
+  ready(): readonly string[];
+  /** Calls `listener` when {@link CommentsHandout.ready} may have changed; returns a function that stops it. */
+  onChange(listener: () => void): () => void;
+  /**
+   * Hands the ready threads over as one message, to the session the page sends to. Resolves every thread as it is
+   * afterwards and how many went out; rejects with a message a person can read.
+   */
+  send(): Promise<{ threads: CommentThread[]; sent: number }>;
 }
 
 /* -------------------------------------------------------------------------- */

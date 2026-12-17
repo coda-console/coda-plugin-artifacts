@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：窄屏提问按钮使用短名称，工具提示改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：窄屏提问按钮使用短名称，工具提示改为中文；批注按钮旁加一个小菜单（显示全部批注、隐藏批注标记）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The tool bar at the foot of the board and its trays.
  *
@@ -11,7 +11,7 @@
  * shape kind and the table). Clicking the active tool again puts it down.
  */
 
-import { MessageCircle } from 'lucide-react';
+import { ChevronDown, MessageCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   INK_COLOR_NAMES,
@@ -31,11 +31,12 @@ import { useBoard } from '../state/board.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
+import { setCommentMarksHidden, toggleCommentList, useComments } from '../collab/comments.ts';
 import { useNarrowTouch } from './hooks.ts';
 import { ShapeKindIcon, TOOL_ICONS, ToolPickIcon, toolPickLabel } from './icons.tsx';
 import { JumpBack } from './JumpChrome.tsx';
 import { StickerPicker } from './StickerPicker.tsx';
-import { Card, ChromeButton, ChromeDivider, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type Swatch } from './chrome.tsx';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type Swatch } from './chrome.tsx';
 
 /** File types the picture picker accepts. */
 export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,image/bmp,video/mp4,video/webm,video/quicktime';
@@ -164,6 +165,7 @@ function BoardToolbar({ touch }: { touch: boolean }) {
           onClick={() => useTool.getState().setCommentMode(!commentMode)}
         />
       ) : null}
+      {standaloneComment ? <CommentMenu /> : null}
       {showAsk ? (
         <>
           <ChromeDivider />
@@ -171,6 +173,34 @@ function BoardToolbar({ touch }: { touch: boolean }) {
         </>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * A small menu beside the comment button: the list of all comments (the panel, closed until asked for) and
+ * "Hide comment marks" (this viewer's own choice, kept in the browser).
+ */
+function CommentMenu() {
+  const listOpen = useComments((state) => state.listOpen);
+  const hidden = usePreferences((state) => state.hideCommentMarks);
+  return (
+    <ChromeMenu
+      side="top"
+      align="end"
+      tip={{ label: '批注选项' }}
+      trigger={
+        <ChromeButton size="xl" aria-label="批注选项" className="wb-comment-caret -ml-1.5 !w-4 !px-0">
+          <ChevronDown className="!size-3 text-chrome-muted" strokeWidth={2} aria-hidden="true" />
+        </ChromeButton>
+      }
+    >
+      <ChromeMenuItem checked={listOpen} onSelect={() => toggleCommentList()}>
+        显示全部批注
+      </ChromeMenuItem>
+      <ChromeMenuItem checked={hidden} onSelect={() => setCommentMarksHidden(!hidden)}>
+        隐藏批注标记
+      </ChromeMenuItem>
+    </ChromeMenu>
   );
 }
 
