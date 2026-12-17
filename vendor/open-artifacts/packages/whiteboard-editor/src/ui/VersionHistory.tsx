@@ -225,7 +225,7 @@ function VersionPreview(): ReactNode {
             {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
           </span>
           {laterText ? (
-            <span className="truncate text-[12px] text-chrome-muted" data-wb-later-changes="">
+            <span className="break-words text-[12px] leading-4 text-chrome-muted" data-wb-later-changes="">
               {laterText}
             </span>
           ) : null}
