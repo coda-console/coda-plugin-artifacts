@@ -19,6 +19,7 @@ export const ERRORS = Object.freeze({
   no_workspace: { http: 409, problem: false, meaning: '会话没有可用的工作目录（还在准备、已回收）' },
   too_many_elements: { http: 409, problem: true, meaning: '这批写完白板会超过 800 个元素，整批没写；作为 problem 时是文件里已经超过，暂停写回' },
   forbidden: { http: 403, problem: false, meaning: '这个会话不能做这件事（放进队列、移出队列、交出、撤回的权限判断，items.mjs 的 mayDo）' },
+  locked: { http: 409, problem: false, meaning: '助手的写入要改、替换、删除当前锁着的元素（locked: true），整批没写；错误信息列出锁着的元素、说明要先单独解锁。只加锁、解锁的写入不在此列。人这一侧的写入不受限制（服务不会回这个码）' },
   withdrawn: { http: 409, problem: false, meaning: '带着已撤回的条目编号写入，整批没写；错误信息告诉助手这一条不要处理，继续下一条' },
   already_started: { http: 409, problem: false, meaning: '撤回被拒：助手已经开始处理这一条（有版本归属到它），或这一轮已经结束' },
   too_large: { http: 413, problem: false, meaning: '要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限；一封多条的信放不下（错误里写明最多能放几条）' },

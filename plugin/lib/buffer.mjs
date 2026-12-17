@@ -246,12 +246,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.itemLog = itemFacts(history);
     }
 
+    // before：归属到这个条目的第一个版本之前的版本（版本号接连编下去，所以是前一号；没有更早的版本为 null）。和 history.mjs 的 itemFacts 同一个值。
     noteItem(item, version, at) {
       const seen = this.itemLog.get(item);
-      this.itemLog.set(item, seen ? { ...seen, lastVersion: version } : { firstVersion: version, startedAt: at, lastVersion: version });
+      this.itemLog.set(item, seen ? { ...seen, lastVersion: version } : { firstVersion: version, startedAt: at, lastVersion: version, before: version > 1 ? version - 1 : null });
     }
 
-    /** 条目 → { firstVersion, startedAt, lastVersion }（只有真正产生了版本的归属写入算）。要先把版本记录读出来；读不了抛 log_failed。 */
+    /** 条目 → { firstVersion, startedAt, lastVersion, before }（只有真正产生了版本的归属写入算）。要先把版本记录读出来；读不了抛 log_failed。 */
     itemVersions() {
       return this.enqueue(async () => {
         try {
@@ -553,32 +554,53 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      */
     async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false }) {
       if (checkDisk) await this.syncDisk();
+      // 软锁：对一个现在锁着的元素，一批里写了不止一条（比如先解锁再改）不支持，要分两次调用。先于逐条核对 ifMatch：
+      // 后一条的 ifMatch 是前一条写完之后的哈希，助手拿不到，不先说就只会撞上 conflict，看不出该分两次。
+      if (actor === 'agent' && restoredFrom === null && this.format.isLocked) {
+        const tally = new Map();
+        for (const write of writes) tally.set(write.path, (tally.get(write.path) ?? 0) + 1);
+        const many = [...tally].filter(([path, count]) => count > 1 && this.format.isLocked(path, this.documents.get(path)));
+        if (many.length > 0) {
+          const ids = many.map(([path]) => this.format.entityId(path) ?? path);
+          throw new BufferError('locked', `${this.format.labels.entity} ${ids.join('、')} 现在是锁着的，而这一批对它写了不止一条（比如先解锁再改）：整批没有写入。解锁和修改要分成两次调用，同一批里不行：先单独解锁（${this.format.unlockHint ?? '只改 locked'}），下一次再改。`, { ids });
+        }
+      }
       // 先在副本上按顺序做完整批并核对 ifMatch，有一条不符就整批拒绝，内存不动。
       const next = new Map();
       const current = (path) => (next.has(path) ? next.get(path) : (this.documents.get(path) ?? null));
       const conflicts = [];
       const missing = [];
       const entries = [];
+      let invalid = null; // 第一条不合法的写入（太大、OA 不收）：先不抛，让下面的锁检查排在它前面
+      const refused = new Set(); // 不合法的写入的路径
       for (const write of writes) {
         const before = current(write.path);
-        if (write.ifMatch !== undefined && documentHash(before) !== write.ifMatch) conflicts.push({ path: write.path, expected: write.ifMatch, actual: documentHash(before) });
+        // 出现过不合法的写入之后不再核对 ifMatch：和以前一样，不合法先于后面的冲突报出。
+        if (invalid === null && write.ifMatch !== undefined && documentHash(before) !== write.ifMatch) conflicts.push({ path: write.path, expected: write.ifMatch, actual: documentHash(before) });
         // 不带 ifMatch 的 update（人的写按字段合并）改的文档已经不在（别人删了）：整批以 missing_document 拒绝，
         // 不把补丁当成新文档写进去（OA 契约：update 不存在的文档回答 not_found，编辑器据此认作被删了）。
-        else if (write.op === 'update' && write.ifMatch === undefined && before === null) missing.push({ path: write.path });
+        else if (invalid === null && write.op === 'update' && write.ifMatch === undefined && before === null) missing.push({ path: write.path });
         // 有一条不符整批就按 conflict 拒绝：之后只核对 ifMatch，不再把补丁套到可能已经不在的文档上（那样会报成 invalid）。
         if (conflicts.length > 0 || missing.length > 0) continue;
         const after = write.op === 'set' ? structuredClone(write.data) : write.op === 'update' ? mergePatch(before, structuredClone(write.patch)) : null;
         const { documentBytes } = this.format.limits;
-        if (after !== null && Buffer.byteLength(JSON.stringify(after)) > documentBytes) throw new BufferError('invalid', `${write.path}：文档超过 ${documentBytes} 字节`);
-        const refused = after === null ? undefined : this.format.validate(write.path, after);
-        if (refused !== undefined) throw new BufferError('invalid', refused);
+        const reason = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：文档超过 ${documentBytes} 字节` : this.format.validate(write.path, after));
+        if (reason !== undefined) {
+          invalid ??= reason;
+          refused.add(write.path);
+        }
         next.set(write.path, after);
         entries.push({ actor, session, op: write.op, path: write.path, id: this.format.entityId(write.path), before, after });
       }
       if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 个文档已经变了，整批没有写入`, { paths: conflicts });
       if (missing.length > 0) throw new BufferError('missing_document', `要改的文档已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
+      // 软锁：直接写到锁着的元素、又不是纯粹的加锁解锁，先于内容校验和规整的 invalid 报 locked。
+      if (actor === 'agent' || restoredFrom !== null) this.checkDirectLocks(next, refused, writes);
+      if (invalid !== null) throw new BufferError('invalid', invalid);
       const intended = new Map(next); // 写的一方给的（合并、规整之前）
       this.settle(next, entries, { actor, session, merge: actor === 'person' && restoredFrom === null, strict: actor === 'agent' || restoredFrom !== null });
+      // 软锁：助手的写入和恢复不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
+      if (actor === 'agent' || restoredFrom !== null) this.checkLocks(next, writes);
       // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
       const at = new Date().toISOString();
       const attribution = actor === 'agent' && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
@@ -626,6 +648,82 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       if (versioned) await this.checkpointIfDue();
       return { epoch: this.epoch, seq: this.seq, documents, hashes };
+    }
+
+    /**
+     * 软锁（docs/design.md 的「锁」）：这批写完（`next`：路径 → 写后的值）会不会改到现在锁着的文档。按这一批开始时的现状（this.documents）判断：
+     * 锁着的文档写后值和现在一样、或只有锁的标记不同（纯粹的加锁、解锁）可以，别的（改字段、换内容、删除）都算。算上规整连带改的（如连着被删元素的箭头）。
+     * 有就整批以 locked 拒绝，说明是哪些、怎么解锁。格式适配器没有 isLocked 的没有锁。
+     */
+    checkLocks(next, writes) {
+      const { format } = this;
+      if (!format.isLocked) return;
+      const hits = [];
+      for (const [path, data] of next) {
+        const now = this.documents.get(path) ?? null;
+        if (now === null || !format.isLocked(path, now) || isDeepStrictEqual(now, data)) continue;
+        if (data !== null && isDeepStrictEqual(format.withoutLock(now), format.withoutLock(data))) continue;
+        hits.push({ path, unlocked: data !== null && !format.isLocked(path, data) });
+      }
+      this.refuseLocked(hits, writes);
+    }
+
+    /**
+     * 直接写到锁着的元素的检查，在内容校验（invalid）和规整之前做：`next` 是这批写完、还没规整的样子，`refused` 是内容不合法的路径（不可能是纯加锁解锁，算改动）。
+     * 其余的先照格式的规整算出写后的样子再比（set 少写的默认字段、箭头端点被同批删掉而丢掉，都在规整里体现），只差 locked 才算纯粹的加锁、解锁。
+     */
+    checkDirectLocks(next, refused, writes) {
+      const { format } = this;
+      if (!format.isLocked) return;
+      const direct = [...next].filter(([path]) => format.isLocked(path, this.documents.get(path) ?? null));
+      if (direct.length === 0) return;
+      const after = new Map(this.documents);
+      for (const [path, data] of next) if (!refused.has(path)) data === null ? after.delete(path) : after.set(path, data);
+      const settled = format.normalize(after, [...next.keys()].filter((path) => !refused.has(path)));
+      const hits = [];
+      for (const [path, data] of direct) {
+        const now = this.documents.get(path);
+        const value = data === null || refused.has(path) ? undefined : (settled.has(path) ? settled.get(path) : data);
+        if (value !== undefined && value !== null && isDeepStrictEqual(format.withoutLock(now), format.withoutLock(value))) continue;
+        hits.push({ path, unlocked: value !== undefined && value !== null && !format.isLocked(path, value) });
+      }
+      this.refuseLocked(hits, writes);
+    }
+
+    // 整批以 locked 拒绝：说明是哪些元素、怎么解锁。`hits`：[{ path, unlocked（这一批里把它解锁了）}]，没有就什么也不做。
+    refuseLocked(hits, writes) {
+      if (hits.length === 0) return;
+      const { format } = this;
+      const { entity } = format.labels;
+      const id = (path) => format.entityId(path) ?? path;
+      const parts = [`${entity} ${hits.map(({ path }) => id(path)).join('、')} 现在是锁着的（locked: true），这批会改动、替换或删除它，整批没有写入。要改先解锁：${format.unlockHint ?? '先单独解锁'}。`];
+      const split = hits.filter(({ unlocked }) => unlocked).map(({ path }) => id(path));
+      if (split.length > 0) parts.push(`${split.join('、')} 在这一批里既解锁又改了别的：解锁和修改要分成两次调用，先单独解锁（只改 locked），下一次再改，同一批里不行。`);
+      const indirect = hits.filter(({ path }) => !writes.some((write) => write.path === path)).map(({ path }) => id(path));
+      if (indirect.length > 0) parts.push(`${indirect.join('、')} 不是这批直接写的，是别的${entity}被改或删之后要连带改它（如连着被删${entity}的箭头）。`);
+      throw new BufferError('locked', parts.join(''), { ids: hits.map(({ path }) => id(path)) });
+    }
+
+    // 恢复前预演（不改任何状态）：现在的文档套上这些写入（set / delete），按格式规整之后的样子。回答 { after（全部文档）, changes（规整一并改的）, touched }。
+    simulate(writes) {
+      const after = new Map(this.documents);
+      const touched = writes.map((write) => write.path);
+      for (const write of writes) write.op === 'set' ? after.set(write.path, write.data) : after.delete(write.path);
+      const changes = this.format.normalize(after, touched);
+      for (const [path, data] of changes) data === null ? after.delete(path) : after.set(path, data);
+      return { after, changes, touched };
+    }
+
+    // 预演里连带改到的、现在锁着的文档（不是这些写入写到的）。
+    cascadedLocks(writes) {
+      const { changes, touched } = this.simulate(writes);
+      return [...changes.keys()].filter((path) => !touched.includes(path) && this.format.isLocked(path, this.documents.get(path)));
+    }
+
+    // 预演里写进来的 set 在规整时被丢掉的（如箭头连着的元素不在）。
+    droppedWrites(writes) {
+      const { changes } = this.simulate(writes);
+      return writes.filter((write) => write.op === 'set' && changes.get(write.path) === null);
     }
 
     /**
@@ -798,6 +896,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     /**
      * 恢复到版本 `version`：和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进来，记为调用者，行上带 restoredFrom。
+     * 现在锁着的文档跳过（回答多一个 skippedLocked：被跳过的元素编号，没有就没有这个键）。
      * 给了 `current`（调用者看到的最新版本）而文件之后又变过，就以 conflict 拒绝。核对、算差异、写入在队里一次做完；
      * 核对前先以磁盘为准合并外部改动（syncDisk）。
      */
@@ -825,12 +924,44 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         checkVersion(history, version);
         const target = await stateAt(state, this.id, version, history);
         const now = this.persisted(this.documents);
-        const writes = changedPaths(now, target)
+        let writes = changedPaths(now, target)
           .filter((path) => paths === undefined || paths.includes(path))
           .map((path) => (target.has(path) ? { op: 'set', path, data: target.get(path) } : { op: 'delete', path }));
-        if (writes.length === 0) return { version: null, changed: [] };
+        // 软锁：现在锁着的文档不恢复（含目标版本里没有、现在有且锁着的：不删），其余照常。按这一刻的现状判断。
+        // 因为锁而恢复不了的也跳过，而不是让严格规整把整批判成错误：
+        // - 恢复一个文档会连带改掉锁着的别的文档（如删掉锁着的箭头连着的元素）：引起这个连带改动的写入跳过；
+        // - 锁着的文档保持现状，使目标版本里的某个文档恢复出来站不住（如箭头连着的元素还是现在锁着的那一份，不是盒子）：它在规整时会被丢掉，跳过。
+        //   只算「不锁的话就不会被丢」的：不是锁造成的（部分恢复缺了端点等）照旧交给严格规整，以 invalid 拒绝。
+        const { format } = this;
+        const skipped = [];
+        if (format.isLocked) {
+          const skip = (dropped) => {
+            skipped.push(...dropped);
+            writes = writes.filter((write) => !dropped.includes(write));
+          };
+          const everything = writes;
+          const alwaysDropped = new Set(this.droppedWrites(everything).map((write) => write.path));
+          skip(writes.filter((write) => format.isLocked(write.path, now.get(write.path))));
+          for (let round = 0; round <= everything.length; round += 1) {
+            const dropped = this.droppedWrites(writes).filter((write) => !alwaysDropped.has(write.path));
+            if (dropped.length > 0) {
+              skip(dropped);
+              continue;
+            }
+            if (this.cascadedLocks(writes).length === 0) break;
+            const culprits = writes.filter((write) => this.cascadedLocks([write]).length > 0);
+            if (culprits.length === 0) break;
+            skip(culprits);
+          }
+        }
+        const skippedLocked = [...new Set(skipped.map((write) => format.entityId(write.path) ?? write.path))].sort();
+        const left = skippedLocked.length > 0 ? { skippedLocked } : {};
+        // 跳过了锁着的之后，要看规整之后文件会不会真的变（拟的写入里剩下的可能规整后和现在一样）；不变就什么也不写。
+        // 与锁无关、本来就恢复不了的写入（规整会丢掉，如缺端点的箭头）还在时不提前返回：照旧交给严格规整，以 invalid 拒绝。
+        const unchanged = skippedLocked.length > 0 && this.droppedWrites(writes).length === 0 && changedPaths(now, this.persisted(this.simulate(writes).after)).length === 0;
+        if (writes.length === 0 || unchanged) return { version: null, changed: [], ...left };
         await this.apply(writes, { actor, session, restoredFrom: version });
-        return { version: this.version, changed: writes.map((write) => write.path) };
+        return { version: this.version, changed: writes.map((write) => write.path), ...left };
       });
     }
 

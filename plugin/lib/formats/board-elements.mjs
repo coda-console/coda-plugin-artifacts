@@ -69,11 +69,14 @@ export function anchorWhere(thread, elements) {
 
 const pick = (data, keys) => Object.fromEntries(keys.filter((key) => data[key] !== undefined).map((key) => [key, data[key]]));
 
-/** 元素摘要：编号、类型、文字（按类型取看得到的，见 elementText）、位置、大小，箭头的两端，和文档 hash。都从 OA 规整后的元素取。 */
-export function elementSummary(id, data, hash) {
+/**
+ * 元素摘要：编号、类型、文字（按类型取看得到的，见 elementText）、位置、大小，箭头的两端，和文档 hash。都从 OA 规整后的元素取。
+ * `showLock`：锁着的元素多一个 locked: true（没锁的不带这个键）；只有 board_read 的摘要要它，版本、比较的摘要不带。
+ */
+export function elementSummary(id, data, hash, { showLock = false } = {}) {
   const element = normalizedElement(id, data);
   const text = elementText(element).replace(/\s+/g, ' ').trim().slice(0, 200);
-  return { id, type: element.type, ...(text ? { text } : {}), ...pick(element, ['x', 'y', 'w', 'h', 'from', 'to']), ...(hash ? { hash } : {}) };
+  return { id, type: element.type, ...(text ? { text } : {}), ...pick(element, ['x', 'y', 'w', 'h', 'from', 'to']), ...(showLock && element.locked === true ? { locked: true } : {}), ...(hash ? { hash } : {}) };
 }
 
 /** 元素编号按绘制顺序（board/meta 的 order），不在 order 里的排在后面。`data(path)` 取文档。 */
