@@ -44,3 +44,21 @@ test('版本恢复：回答里有 skippedLocked 就原样交给编辑器，没�
   assert.equal(authorOf({ actor: 'agent', session: 's1' }, 's1').name, '助手');
   history.close();
 });
+
+test('回到这条之前：白板有改动时通知（一阵连着的改动只通知一次），关掉之后不再通知；别的事件不通知', async (t) => {
+  const env = await baselineEnv(t);
+  viaModule(t, env);
+  const view = connectComments({ id: env.id, session: 's1' });
+  let calls = 0;
+  const stop = view.capability.onRestorePointsChange(() => { calls += 1; });
+  for (let n = 0; n < 3; n++) view.take({ type: 'change', seq: n, changes: {} });
+  view.take({ type: 'ping' });
+  assert.equal(calls, 0, '停手之后才通知');
+  await new Promise((done) => setTimeout(done, 450));
+  assert.equal(calls, 1, '一阵改动通知一次');
+  stop();
+  view.take({ type: 'change', seq: 9, changes: {} });
+  await new Promise((done) => setTimeout(done, 450));
+  assert.equal(calls, 1, '取消之后不再通知');
+  view.close();
+});

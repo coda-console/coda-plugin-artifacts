@@ -9,6 +9,8 @@
 // - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭），
 //   事件流里来了 queue、comments、快照就重新取；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
 //   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；失败抛人能看懂的话。
+// - onRestorePointsChange（同样是我们加的）：事件流里来了白板的改动（助手可能刚写过某个线程）就通知一次（停手 RESTORE_NOTIFY_MS 后，一阵改动只通知一次），
+//   卡片开着时据此重读 restorePoints，不靠定时器。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
@@ -19,6 +21,8 @@ const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict'
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // 交给助手时，线程在流程的这几站才算还没交出去。
 const NOT_HANDED = new Set(['draft', 'queued']);
+// 白板改动之后过多久通知「回到这条之前」的数据可能变了（一阵连着的改动只通知一次）。
+const RESTORE_NOTIFY_MS = 300;
 
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
@@ -97,6 +101,15 @@ export function connectComments({ id, session, target = () => session }) {
   // 每个线程在流程的哪一站（GET /queue 的 threads[].state）；还没取到、上次没取成都是 null（这时没有可交的）。
   const queueBase = `files/files/${id}/queue`;
   const handoutListeners = new Set();
+  const restoreListeners = new Set();
+  let restoreTimer = null;
+  const restoreMaybeChanged = () => {
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(() => {
+      restoreTimer = null;
+      for (const listener of restoreListeners) listener();
+    }, RESTORE_NOTIFY_MS);
+  };
   let stations = null;
   let stationsLoading = null;
   let stationsAgain = false;
@@ -180,6 +193,10 @@ export function connectComments({ id, session, target = () => session }) {
         return { threads: structuredClone(threads), sent: picked.length - (answer.skipped?.length ?? 0) };
       },
     },
+    onRestorePointsChange(listener) {
+      restoreListeners.add(listener);
+      return () => restoreListeners.delete(listener);
+    },
     async restorePoints() {
       try {
         const { items } = await call(`files/files/${id}/items`, undefined, { signal });
@@ -194,6 +211,7 @@ export function connectComments({ id, session, target = () => session }) {
   /** db.mjs 交来的事件流事件。 */
   const take = (event) => {
     if (signal.aborted) return;
+    if (event.type === 'change') restoreMaybeChanged();
     if (event.type === 'comments') wanted = Math.max(wanted, event.rev);
     else if (event.type === 'snapshot') unsure = true;
     else if (event.type !== 'queue') return;
@@ -203,7 +221,9 @@ export function connectComments({ id, session, target = () => session }) {
   const close = () => {
     controller.abort();
     listeners.clear();
+    restoreListeners.clear();
     clearTimeout(retry);
+    clearTimeout(restoreTimer);
   };
   const label = (thread) => threads.find((one) => one.id === thread)?.label || null;
   const agents = () => threads.filter((one) => one.agent?.status).map((one) => ({ thread: one.id, status: one.agent.status }));

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。加 sendThreadsToAgent（批注总览「全部发给助手」一次交出多条）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。加 sendThreadsToAgent（批注总览「全部发给助手」一次交出多条，请求列表里只占一行，LocalAsk 多 group）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Requests to the agent made on this board, and where each one stands.
  *
@@ -22,6 +22,7 @@ import { currentMeasures } from '../state/measures.ts';
 import {
   ASK_FADE_MS,
   ASK_LINGER_MS,
+  ASK_STATUSES,
   askStatusAfterClaims,
   askStatusAfterSend,
   asksAfterIdle,
@@ -68,6 +69,8 @@ export interface LocalAsk {
   activity?: string;
   /** The comment thread it was sent from. */
   thread?: string;
+  /** Several threads handed over together (one row): where each stands. */
+  group?: Readonly<Record<string, AskStatus>>;
   /** Put in the agent's conversation for the person to send there (a `delivered` that waits on them). */
   drafted?: boolean;
   /** The id the host follows it by (the send's answer): the agent status says where it stands under this id. */
@@ -285,10 +288,18 @@ export async function sendThreadToAgent(thread: CommentThread, target: AskTarget
   }
 }
 
+/** Where several threads' requests stand as one: settled once every one is (failed if any failed), else the least advanced. */
+function groupStatus(members: Readonly<Record<string, AskStatus>>): AskStatus {
+  const all = Object.values(members);
+  if (all.every(isAskSettled)) return all.includes('failed') ? 'failed' : all.every((status) => status === 'stopped') ? 'stopped' : 'done';
+  return all.filter((status) => !isAskSettled(status)).sort((a, b) => ASK_STATUSES.indexOf(a) - ASK_STATUSES.indexOf(b))[0] ?? 'queued';
+}
+
 /**
- * Hands several threads to the agent as one message (the host's `handout`), tracked like one request per thread, as
- * {@link sendThreadToAgent} does for one: each thread's request row follows the thread's agent state afterwards.
- * Resolves what `send` resolved; rejects with what it rejected (the requests end as failed).
+ * Hands several threads to the agent as one message (the host's `handout`). Tracked as one request, one row in the
+ * request list ("3 条批注 · 已发送"), however many threads go: the row follows the threads' agent states and settles
+ * when all of them have. (One thread is tracked as {@link sendThreadToAgent} does.) Resolves what `send` resolved;
+ * rejects with what it rejected (the request ends as failed).
  */
 export async function sendThreadsToAgent<T extends { threads: CommentThread[]; sent: number }>(
   threads: readonly CommentThread[],
@@ -296,28 +307,39 @@ export async function sendThreadsToAgent<T extends { threads: CommentThread[]; s
   send: () => Promise<T>,
 ): Promise<T> {
   const comments = maybeSession()?.comments;
-  const keys = new Map<string, string>();
-  for (const thread of threads) {
-    const key = createClaimKey();
-    keys.set(thread.id, key);
-    const activity = askActivity(thread.messages[0]?.text ?? '');
-    addAsk({ key, text: thread.messages.map((message) => message.text).join('\n'), target: targetOf(thread), via: 'comment', status: 'sending', at: Date.now(), thread: thread.id, ...(activity ? { activity } : {}) });
-  }
+  const key = createClaimKey();
+  const single = threads.length === 1 ? threads[0] : undefined;
+  const members: Record<string, AskStatus> = Object.fromEntries(threads.map((thread) => [thread.id, 'sending' as AskStatus]));
+  const activity = single ? askActivity(single.messages[0]?.text ?? '') : undefined;
+  addAsk({
+    key,
+    text: single ? single.messages.map((message) => message.text).join('\n') : `${threads.length} 条批注`,
+    target: single ? targetOf(single) : { kind: 'board' },
+    via: 'comment',
+    status: 'sending',
+    at: Date.now(),
+    ...(single ? { thread: single.id } : { group: members }),
+    ...(activity ? { activity } : {}),
+  });
   try {
     const result = await send();
     if (comments !== maybeSession()?.comments) return result;
     const after = new Map(result.threads.map((thread) => [thread.id, thread]));
-    for (const [id, key] of keys) {
-      const sent = after.get(id);
+    for (const thread of threads) {
+      const sent = after.get(thread.id);
       if (sent) noteThreadChanged(sent);
-      if (useAsks.getState().asks.get(key)?.status === 'sending') patchAsk(key, { status: (sent && threadAskStatus(sent)) ?? 'queued', ...(sent?.agent?.status === 'delivered' && sent.agent.drafted === true ? { drafted: true } : {}) });
+      members[thread.id] = (sent && threadAskStatus(sent)) ?? 'queued';
     }
-    const first = result.threads.find((thread) => keys.has(thread.id));
+    const first = threads.map((thread) => after.get(thread.id)).find((thread) => thread !== undefined);
     const drafted = first?.agent?.status === 'delivered' && first.agent.drafted === true;
+    const current = useAsks.getState().asks.get(key);
+    if (current?.status === 'sending') {
+      patchAsk(key, { status: single ? ((first && threadAskStatus(first)) ?? 'queued') : groupStatus({ ...(current.group ?? {}), ...members }), ...(single ? {} : { group: { ...(current.group ?? {}), ...members } }), ...(drafted ? { drafted: true } : {}) });
+    }
     toast.add(agentResultMessage({ status: first?.agent?.status === 'delivered' ? 'delivered' : 'queued', ...(drafted ? { drafted: true as const } : {}) }, '这块白板', useAgent.getState()));
     return result;
   } catch (error) {
-    if (comments === maybeSession()?.comments) for (const key of keys.values()) patchAsk(key, { status: 'failed' });
+    if (comments === maybeSession()?.comments) patchAsk(key, { status: 'failed' });
     throw error;
   }
 }
@@ -327,7 +349,16 @@ export function noteThreadChanged(thread: CommentThread): void {
   const status = threadAskStatus(thread);
   if (status === undefined) return;
   for (const ask of useAsks.getState().asks.values()) {
-    if (ask.thread !== thread.id || isAskSettled(ask.status)) continue;
+    if (isAskSettled(ask.status)) continue;
+    // One row for several threads: it follows all of them.
+    if (ask.group !== undefined) {
+      if (!(thread.id in ask.group) || ask.group[thread.id] === status) continue;
+      const group = { ...ask.group, [thread.id]: status };
+      const next = groupStatus(group);
+      patchAsk(ask.key, { group, ...(ask.status === 'sending' || ask.status === next ? {} : { status: next }) });
+      continue;
+    }
+    if (ask.thread !== thread.id) continue;
     // A claim is the better signal once the agent works on the board.
     if (ask.status === 'working' && status !== 'done') continue;
     if (ask.status !== status) patchAsk(ask.key, { status });

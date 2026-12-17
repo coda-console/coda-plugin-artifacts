@@ -219,16 +219,9 @@ function VersionPreview(): ReactNode {
     <div className="wb-history-preview" role="region" aria-label={`版本 ${n}，只读`}>
       <div className="wb-history-banner">
         <History className="size-4 shrink-0" aria-hidden="true" />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[13px]">
-            正在预览版本 {n}
-            {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
-          </span>
-          {laterText ? (
-            <span className="break-words text-[12px] leading-4 text-chrome-muted" data-wb-later-changes="">
-              {laterText}
-            </span>
-          ) : null}
+        <span className="min-w-0 flex-1 break-words text-[13px]">
+          正在预览版本 {n}
+          {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
         </span>
         {editable && picked.length > 0 ? (
           <Button size="sm" icon={<RotateCcw className="size-3.5" />} onClick={() => void restorePickedElements()}>
@@ -243,6 +236,12 @@ function VersionPreview(): ReactNode {
         <Button size="sm" icon={<X className="size-3.5" />} onClick={() => void previewVersion(null)}>
           返回当前版本
         </Button>
+        {laterText ? (
+          // Its own row under the title and buttons, so a narrow screen can read all of it.
+          <span className="basis-full break-words pl-[22px] text-[12px] leading-4 text-chrome-muted" data-wb-later-changes="">
+            {laterText}
+          </span>
+        ) : null}
       </div>
       <div ref={stage} className="wb-history-stage">
         {loading || painting ? (

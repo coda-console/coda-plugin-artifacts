@@ -24,9 +24,6 @@ interface RestorePointsState {
 
 const useRestorePoints = create<RestorePointsState>()(() => ({ owner: null, before: {} }));
 
-/** How often a card open on a thread the agent has, but has not written for yet, looks again, ms. */
-const POLL_MS = 2000;
-
 let loading: Promise<void> | null = null;
 let again = false;
 
@@ -83,13 +80,12 @@ export function useRestoreItems(thread: CommentThread, closeCard: () => void): r
   const before = useRestorePoints((state) => (state.owner !== null && state.owner === maybeSession()?.comments ? state.before[thread.id] : undefined));
   const available = useVersionHistory((state) => state.available);
   // The card opened, or the thread changed (the agent answered): read again. While the agent has the thread but no
-  // restore point is known yet (it may not have written anything yet), read again every few seconds the card stays open.
+  // restore point is known yet (it may not have written anything yet), the host says when the board changed: read then.
   const waiting = before === undefined && thread.agent !== undefined;
   useEffect(() => {
     void refreshRestorePoints();
     if (!waiting) return;
-    const timer = setInterval(() => void refreshRestorePoints(), POLL_MS);
-    return () => clearInterval(timer);
+    return maybeSession()?.comments?.onRestorePointsChange?.(() => void refreshRestorePoints());
   }, [thread.id, thread.agent?.status, thread.messages.length, waiting]);
   if (before === undefined || !available) return [];
   return [

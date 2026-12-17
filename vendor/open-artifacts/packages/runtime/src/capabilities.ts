@@ -694,6 +694,11 @@ export interface CommentsCapability {
    * empty answer).
    */
   restorePoints?(): Promise<Record<string, number>>;
+  /**
+   * Coda Artifacts: calls `listener` when {@link CommentsCapability.restorePoints} may answer differently (the board
+   * changed: the agent may have written for a thread); returns a function that stops it. A burst of changes is one call.
+   */
+  onRestorePointsChange?(listener: () => void): () => void;
 }
 
 /** What {@link CommentsCapability.handout} offers. */
