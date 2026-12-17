@@ -134,7 +134,7 @@ test('版本记录读不出事实（facts 为 null，和 versionPoint 一样）�
   const rounds = { 't-a': [{ round: 1, base: 1, letters: [{ letter: 'l-1', from: 's1', to: 's1', at: '2026-12-17T00:00:00.000Z' }], end: null }] };
   const [one] = listItems(rounds, ['t-a'], null);
   assert.deepEqual([one.before, one.versionPoint, one.state], [null, null, 'delivered']);
-  assert.equal(recordsOf(rounds, 't-a', null)[0].before, null);
+  assert.equal('before' in recordsOf(rounds, 't-a', null)[0], false, '别处用到的条目记录不带 before');
 });
 
 test('版本记录真的读不了（ops.jsonl 被换成目录）：GET /items 和以前一样报 log_failed（不给「都没开始」的错状态），不因 before 另有变化', async (t) => {
@@ -158,4 +158,26 @@ test('账（comments.json）的形状不变：条目的 before 不存进账里',
   await env.call('write', { file: FILE, item: `${thread.id}#1`, writes: [note('x1')] });
   const ledger = await readFile(join(env.state, 'files', env.id, 'comments.json'), 'utf8');
   assert.doesNotMatch(ledger, /before|versionPoint|startedAt/);
+});
+
+test('before 只出现在 GET /items：撤回、交出、队列、线程列表、助手工具的回答里都没有这个键', async (t) => {
+  const env = await baselineEnv(t);
+  const a = (await env.svc('POST', `/files/${env.id}/comments/create`, { ...onElement(['e3'], '改一下'), session: 's1' })).body.thread;
+  const b = (await env.svc('POST', `/files/${env.id}/comments/create`, { ...onElement(['e4'], '再改一下'), session: 's1' })).body.thread;
+  const post = (path, body) => env.svc('POST', `/files/${env.id}/${path}`, { session: 's1', ...body });
+  const answers = [];
+  answers.push((await post('queue/add', { threads: [a.id, b.id] })).body);
+  answers.push((await post('queue/handout', { to: 's1', threads: [a.id] })).body);
+  answers.push((await post('queue/withdraw', { item: `${a.id}#1` })).body);
+  answers.push((await env.svc('GET', `/files/${env.id}/queue`)).body);
+  answers.push((await post('queue/handout', { to: 's1', threads: [b.id] })).body);
+  await env.call('write', { file: FILE, item: `${b.id}#1`, writes: [note('x1')] });
+  answers.push((await post('queue/withdraw', { item: `${b.id}#1` })).body); // 已经开始：被拒的回答
+  answers.push(await env.comments.list(env.id));
+  answers.push(await env.call('threads', { file: FILE, status: 'all' }), await env.call('thread', { file: FILE, thread: `${b.id}#1` }));
+  answers.push(await env.call('reply', { file: FILE, thread: `${b.id}#1`, text: '好了', result: 'done' }));
+  answers.push(await env.call('versions', { file: FILE }));
+  for (const answer of answers) assert.doesNotMatch(JSON.stringify(answer), /"before"/);
+  const listed = (await env.svc('GET', `/files/${env.id}/items`)).body.items;
+  assert.ok(listed.length >= 2 && listed.every((one) => 'before' in one), 'GET /items 的每一条都有');
 });

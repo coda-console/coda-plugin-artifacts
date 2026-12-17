@@ -29,9 +29,10 @@ export function newRound({ round, base, letter }) {
 
 /**
  * 一轮带上版本记录里的事实之后的完整记录（给 `/items` 和各判定用）。`fact`：{ startedAt, lastVersion, before }，没有归属到它的版本为 undefined。
+ * `withBefore`：记录里带 before（开始之前的版本）。只有 `GET /items`（listItems）要，别的用到条目记录的地方（撤回的回答、交出、队列、判定）都不带，回答和以前逐字节相同。
  * letter、from、to、sentAt 是最近送达的一封信；letters 是送达过的每一封。
  */
-export function materialize(thread, stored, fact) {
+export function materialize(thread, stored, fact, { withBefore = false } = {}) {
   const last = stored.letters.at(-1);
   const state = stored.end ? stored.end.state : fact ? STATES.processing : STATES.delivered;
   return {
@@ -49,20 +50,20 @@ export function materialize(thread, stored, fact) {
     startedAt: fact?.startedAt ?? null,
     endedAt: stored.end?.at ?? null,
     versionPoint: fact?.lastVersion ?? null,
-    before: fact?.before ?? null,
+    ...(withBefore ? { before: fact?.before ?? null } : {}),
     reason: stored.end?.reason ?? null,
     ...(stored.end?.state === STATES.withdrawn ? { withdrawnBy: stored.end.by } : {}),
   };
 }
 
 /** 一个线程的全部轮次（带事实）。`rounds`：账（线程 → 存的轮次）；`facts`：buffer.itemVersions 的回答，读不到时为 null（都当没有开始）。 */
-export function recordsOf(rounds, thread, facts) {
-  return (rounds[thread] ?? []).map((stored) => materialize(thread, stored, facts?.get(itemId(thread, stored.round))));
+export function recordsOf(rounds, thread, facts, options) {
+  return (rounds[thread] ?? []).map((stored) => materialize(thread, stored, facts?.get(itemId(thread, stored.round)), options));
 }
 
 /** 一个文件的全部条目，一轮一条，按线程出现的先后、轮次排。 */
 export function listItems(rounds, threadIds, facts) {
-  return threadIds.flatMap((thread) => recordsOf(rounds, thread, facts));
+  return threadIds.flatMap((thread) => recordsOf(rounds, thread, facts, { withBefore: true }));
 }
 
 const ITEM = /^([^#\s]+)#(\d+)$/;

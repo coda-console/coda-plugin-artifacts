@@ -45,6 +45,8 @@ function checkImageWrites(writes, documents) {
     const before = next.has(write.path) ? next.get(write.path) : (documents.get(write.path) ?? null);
     const after = write.op === 'set' ? write.data : write.op === 'update' ? mergePatch(before, write.patch) : null;
     next.set(write.path, after);
+    // 现在锁着的元素：这里不判，交给缓冲层按软锁报 locked（锁先于内容校验）。
+    if (documents.get(write.path)?.locked === true) continue;
     if (String(write.path).startsWith('elements/') && isObject(after) && after.type === 'image' && !isImageSource(after.src)) {
       if (typeof after.src === 'string' && after.src.startsWith('data:image/')) {
         throw new BufferError('invalid', `${write.path}：图片 data URL 无效或过大。请使用 PNG、JPEG、WebP 或 SVG，含 Base64 的单元素 JSON 不得超过 ${boardFormat.limits.documentBytes} 字节`);

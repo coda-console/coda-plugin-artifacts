@@ -355,3 +355,148 @@ test('文件里原本就带 locked: true 的元素（外部写的）：载入后
   const error = await failure(() => loaded.call('write', { file: FILE, writes: [update('elements/e4', { text: 'x' }, hash)] }));
   assert.equal(error.code, 'locked');
 });
+
+// ---- 评审后补的：恢复遇到锁时不整体中止、不误报成功、直接碰锁先报 locked ----
+
+test('恢复：锁着的元素保持现状使目标版本里的箭头站不住——箭头也跳过、列出，别的元素照常恢复（不整体 invalid）', async (t) => {
+  const env = await baselineEnv(t);
+  // e3、e4、e5 是盒子，e6 是 e3 → e4 的箭头。版本 1 是起点。
+  const base = await version(env);
+  // 人把 e3 换成带锁的箭头 e4 → e5，同时改 e5 的文字；规整移除旧的 e6（端点 e3 不再是盒子）
+  await person(env, [
+    { op: 'set', path: 'elements/e3', data: { type: 'arrow', from: 'e4', to: 'e5', locked: true } },
+    update('elements/e5', { text: 'e5 改后' }),
+  ]);
+  const paths = (await env.buffer.snapshot(env.id)).documents.map((doc) => doc.path);
+  assert.equal(paths.includes('elements/e6'), false, '前提：旧箭头被规整移除');
+  const lockedBefore = JSON.stringify((await env.buffer.snapshot(env.id)).documents.find((doc) => doc.path === 'elements/e3'));
+  const original5 = JSON.parse(await readFile(env.file, 'utf8')).items.find((item) => item.id === 'e5').text;
+  for (const restore of [
+    () => env.call('restore', { file: FILE, version: base, current: undefined }),
+    () => env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base }).then(({ status, body }) => (assert.equal(status, 200), body)),
+  ]) {
+    const answer = await restore().catch((error) => assert.fail(`恢复不该失败：${error.message}`));
+    assert.deepEqual(answer.skippedLocked, ['e3', 'e6']);
+    assert.equal(await textOf(env, 'e5'), original5, 'e5 照常恢复');
+    assert.equal(JSON.stringify((await env.buffer.snapshot(env.id)).documents.find((doc) => doc.path === 'elements/e3')), lockedBefore, '锁着的 e3 一个字节不变');
+    await person(env, [update('elements/e5', { text: 'e5 改后' })]); // 下一种方式再来一遍
+  }
+});
+
+test('恢复：只有「目标版本没有、现在有且锁着」的元素有差别——什么也不写，两边都回 version: null 并列出，ops.jsonl 不多一行', async (t) => {
+  const env = await baselineEnv(t);
+  const base = await version(env);
+  await person(env, [{ op: 'set', path: 'elements/n1', data: { type: 'note', x: 900, y: 0, text: '锁着的新元素', locked: true } }]);
+  const start = await version(env);
+  const files = await stateFiles(env.state);
+  const agent = await env.call('restore', { file: FILE, version: base, current: start });
+  assert.deepEqual([agent.restored, agent.version, agent.skippedLocked], [false, null, ['n1']]);
+  const human = await env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base });
+  assert.deepEqual(human.body, { version: null, changed: [], skippedLocked: ['n1'] });
+  assert.equal(await version(env), start);
+  assert.deepEqual(await stateFiles(env.state), files, '没有写任何东西（含操作记录）');
+});
+
+test('直接碰锁着的元素：先报 locked，早于规整和内容校验的 invalid（入参结构不合法仍先报 invalid；错的 ifMatch 仍先按冲突）', async (t) => {
+  const env = await baselineEnv(t);
+  // 锁着的箭头 e6（e3 → e4）改 label，同一批删它的端点 e4（规整会丢掉 e6）
+  await setLock(env, 'e6', true);
+  const e6 = await hashOf(env, 'e6');
+  const e4 = await hashOf(env, 'e4');
+  const dangling = await failure(() => env.call('write', { file: FILE, writes: [update('elements/e6', { label: '改' }, e6), { op: 'delete', path: 'elements/e4', ifMatch: e4 }] }));
+  assert.equal(dangling.code, 'locked');
+  assert.match(dangling.message, /元素 e6 /);
+  // 锁着的图片 e12 把 src 清掉（内容校验会报 invalid）
+  await setLock(env, 'e12', true);
+  let hash = await hashOf(env, 'e12');
+  const image = await failure(() => env.call('write', { file: FILE, writes: [update('elements/e12', { src: null }, hash)] }));
+  assert.equal(image.code, 'locked');
+  // 没锁的图片同样的写入，照旧 invalid
+  await setLock(env, 'e12', false);
+  hash = await hashOf(env, 'e12');
+  const plain = await failure(() => env.call('write', { file: FILE, writes: [update('elements/e12', { src: null }, hash)] }));
+  assert.equal(plain.code, 'invalid');
+  // 入参结构不合法：invalid
+  assert.equal((await failure(() => env.call('write', { file: FILE, writes: [{ op: 'nope', path: 'elements/e6' }] }))).code, 'invalid');
+  // 错的 ifMatch：冲突先于锁
+  await setLock(env, 'e3', true);
+  const stale = await env.call('write', { file: FILE, writes: [update('elements/e3', { text: 'x' }, '0'.repeat(64))] });
+  assert.equal(stale.written, false);
+  // 锁着的图片 + 同批别处不合法的写入：locked 优先
+  await setLock(env, 'e12', true);
+  const [h4, h12] = [await hashOf(env, 'e4'), await hashOf(env, 'e12')];
+  const mixed = await failure(() => env.call('write', { file: FILE, writes: [update('elements/e4', { w: 'wide' }, h4), update('elements/e12', { x: 5 }, h12)] }));
+  assert.equal(mixed.code, 'locked');
+});
+
+// ---- 性质：恢复在有锁时不因锁而整体失败，写出的文件自洽 ----
+
+const rng = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+async function randomRestore(t, seed, actor) {
+  const random = rng(seed);
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const env = await baselineEnv(t);
+  const base = await version(env);
+  const before = new Map((await env.buffer.snapshot(env.id)).documents.map((doc) => [doc.path, doc.data]));
+  const target = new Map(before);
+  const ids = [...before.keys()].filter((path) => path.startsWith('elements/')).map((path) => path.slice(9));
+  const boxes = ids.filter((id) => ['note', 'shape', 'container', 'text'].includes(before.get(`elements/${id}`).type));
+  // 第二个版本：随机的一批人写入（换类型、删、加、加锁、改字）。人的写入过规整，写不进去的整条丢掉没关系。
+  const writes = [];
+  const touch = (id) => `elements/${id}`;
+  for (let n = 0; n < 2 + Math.floor(random() * 6); n += 1) {
+    const kind = pick(['lock', 'lock', 'toArrow', 'toNote', 'delete', 'text', 'addBox', 'addArrow']);
+    const id = pick(ids);
+    if (kind === 'lock') writes.push(update(touch(id), { locked: true }));
+    else if (kind === 'toArrow') writes.push({ op: 'set', path: touch(id), data: { type: 'arrow', from: pick(boxes), to: pick(boxes), ...(random() < 0.5 ? { locked: true } : {}) } });
+    else if (kind === 'toNote') writes.push({ op: 'set', path: touch(id), data: { type: 'note', x: 10, y: 10, text: `换成便签 ${id}`, ...(random() < 0.4 ? { locked: true } : {}) } });
+    else if (kind === 'delete') writes.push({ op: 'delete', path: touch(id) });
+    else if (kind === 'text') writes.push(update(touch(id), { text: `改 ${n}` }));
+    else if (kind === 'addBox') writes.push({ op: 'set', path: `elements/z${n}`, data: { type: 'note', x: 5, y: 5, text: 'new', ...(random() < 0.5 ? { locked: true } : {}) } });
+    else writes.push({ op: 'set', path: `elements/y${n}`, data: { type: 'arrow', from: pick(boxes), to: pick(boxes), ...(random() < 0.5 ? { locked: true } : {}) } });
+  }
+  await env.buffer.write(env.id, writes, { actor: 'person', session: 's1' }).catch(() => {});
+  const now = new Map((await env.buffer.snapshot(env.id)).documents.map((doc) => [doc.path, doc.data]));
+  const head = await version(env);
+  if (head === base) return null;
+  const answer = actor === 'agent'
+    ? await env.call('restore', { file: FILE, version: base, current: head })
+    : (await env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base })).body;
+  const after = new Map((await env.buffer.snapshot(env.id)).documents.map((doc) => [doc.path, doc.data]));
+  const skipped = new Set(answer.skippedLocked ?? []);
+  const elementIds = [...after.keys()].filter((path) => path.startsWith('elements/'));
+  // 自洽：箭头的两端都在、而且是盒子；顺序里的编号都存在、没有漏；
+  const isBox = (id) => ['note', 'shape', 'container', 'text', 'image', 'table', 'sticker', 'link', 'embed'].includes(after.get(`elements/${id}`)?.type);
+  for (const path of elementIds) {
+    const data = after.get(path);
+    if (data.type === 'arrow') for (const end of [data.from, data.to]) if (typeof end === 'string') assert.ok(isBox(end), `seed ${seed}：箭头 ${path} 的端点 ${end} 不存在或不是盒子`);
+  }
+  assert.deepEqual([...new Set(after.get('board/meta').order)].sort(), elementIds.map((path) => path.slice(9)).sort(), `seed ${seed}：顺序和元素对得上`);
+  for (const path of new Set([...now.keys(), ...target.keys(), ...after.keys()])) {
+    if (!path.startsWith('elements/')) continue;
+    const id = path.slice(9);
+    const wasLocked = now.get(path)?.locked === true;
+    if (wasLocked) assert.deepEqual(after.get(path), now.get(path), `seed ${seed}：锁着的 ${id} 一个字节不变`);
+    else if (!skipped.has(id)) assert.deepEqual(after.get(path) ?? null, target.get(path) ?? null, `seed ${seed}：没被跳过的 ${id} 恢复成目标版本的样子`);
+    else assert.deepEqual(after.get(path) ?? null, now.get(path) ?? null, `seed ${seed}：被跳过的 ${id} 保持现状`);
+  }
+  return { skipped: skipped.size, head };
+}
+
+test('性质（随机种子 1..60，人和助手各一半）：有箭头、有锁的两个版本，恢复不因锁整体失败；写出的文件自洽，锁着的不变，其余恢复成目标版本', async (t) => {
+  let exercised = 0;
+  let skippedSome = 0;
+  for (let seed = 1; seed <= 60; seed += 1) {
+    const result = await randomRestore(t, seed, seed % 2 === 0 ? 'agent' : 'person');
+    if (result) exercised += 1;
+    if (result?.skipped) skippedSome += 1;
+  }
+  assert.ok(exercised >= 40, `有效的种子 ${exercised}`);
+  assert.ok(skippedSome >= 10, `真正跳过了元素的种子 ${skippedSome}`);
+});
