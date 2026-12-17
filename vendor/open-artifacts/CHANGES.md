@@ -25,17 +25,25 @@
 | --- | --- |
 | `whiteboard-editor/src/ui/Toolbar.tsx` | 批注按钮旁多一个小菜单（`CommentMenu`，「批注选项」）：「显示全部批注」（开关批注列表，默认不展开）、「隐藏批注标记」（勾选）。上游的 `CommentsButton` 在 shadow root 里自带一个批注按钮和这样的菜单，白板的工具栏用的是自己的 `ToolButton`，所以只接上菜单这一半（菜单项沿用上游的两项，另加隐藏标记）。 |
 | `whiteboard-editor/src/styles.css` | 窄屏（≤ 600 px）菜单箭头占 14 px，工具栏按钮宽度随之收窄一点（`8.8vw` 改 `8.5vw`），390 宽仍放得下一整行。 |
-| `whiteboard-editor/src/collab/comments.ts` | `toggleCommentList`、`setCommentMarksHidden`；批注列表和版本面板同在右侧，开一个关另一个；开始批注（进批注模式、开始写一条）时，隐藏的标记自动回来；适配器多 `sendAll`。 |
+| `whiteboard-editor/src/collab/comments.ts` | `toggleCommentList`、`setCommentMarksHidden`；批注列表和版本面板同在右侧，开一个关另一个；开始批注（进批注模式、开始写一条）时，隐藏的标记自动回来；适配器多 `sendAll`、`useThreadItems`（见下）。 |
 | `whiteboard-editor/src/state/preferences.ts` | 多一个 `hideCommentMarks`：每个人自己的显示偏好，存在浏览器本地存储（读写有 try/catch，读不到按「显示」处理），不写进文件。视图的沙箱里本地存储是内存实现（`plugin/view/host/shims.mjs`），所以这个偏好活到视图关掉为止。 |
-| `whiteboard-editor/src/collab/CommentPins.tsx` | 隐藏标记时不画标记（卡片、批注本身不受影响）。 |
+| `whiteboard-editor/src/collab/CommentPins.tsx` | 隐藏标记时、预览旧版本时不画标记（卡片、批注本身不受影响）。 |
 | `editor-kit/src/collab/comments.ts`、`collab/CommentList.tsx` | 「全部发给助手」：宿主给了 `handout`（见 runtime）就按它算可交的条数、写在按钮上，没有可交的不可点，点一次交出；适配器的 `sendAll` 包一层编辑器自己的请求跟踪和提示（`whiteboard-editor/src/collab/asks.ts` 的 `sendThreadsToAgent`，每个线程各记一条请求，和单条「发给助手」一样）；失败时提示一句话，按钮仍可点。宿主没有 `handout` 时照上游的做法（每个线程各发一次）。 |
-| `runtime/src/capabilities.ts` | `CommentsCapability` 多可选的 `handout`（`ready()`、`onChange`、`send()`）。 |
+| `runtime/src/capabilities.ts` | `CommentsCapability` 多可选的 `handout`（`ready()`、`onChange`、`send()`）和 `restorePoints()`；`HistoryCapability` 多可选的 `versionsAfter(n)`；`HistoryRestoreResult` 多可选的 `skippedLocked`。 |
 
 ### 锁的标记
 
 | 文件 | 改动 |
 | --- | --- |
 | `whiteboard-editor/src/elements/LockMarks.tsx`（新增）、`elements/ElementsLayer.tsx`、`elements/elements.css` | 锁着的元素（`locked` 为 `true`，分区除外：它的标题里本来就有锁）在右上角画一个很小的锁（屏幕上 12 px，不超过元素短边的三分之一，低对比度，不吃点击，对读屏隐藏），平时就在。只在 DOM 里：版本预览等画布画图从元素本身画，不认它。不改变锁对操作的限制。 |
+
+### 批注卡片里的「回到这条之前」、预览里的「之后还有」、恢复时跳过锁着的元素
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/restore-points.ts`（新增） | 助手为这条批注写过东西（宿主的 `restorePoints()` 给了这一轮之前的版本号）时，卡片「⋯」菜单里多「回到这条之前」：打开版本面板、预览那个版本，之后的恢复沿用面板原来的流程；版本已经不在记录里时一行说明，不打开面板。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`cds/cds.tsx` | 适配器多 `useThreadItems`（卡片「⋯」菜单里编辑器自己的项，排在编辑之后、删除之前）；图标表多 `Undo`。 |
+| `whiteboard-editor/src/services/version-history.ts`、`ui/VersionHistory.tsx` | 预览横幅下多一行小字「之后还有：助手 3 次改动、你 2 次改动」（宿主的 `versionsAfter`，不管面板列的是本会话还是全部）；恢复的回答里有 `skippedLocked` 时提示一行「有 N 个锁着的元素没有恢复」，一个都没恢复时说明是因为都锁着、不说「已恢复」；没有这个键时和以前一样。 |
 
 ## 2026-12-16：撤销、重做涉及多个元素的一步时也按字段合并
 

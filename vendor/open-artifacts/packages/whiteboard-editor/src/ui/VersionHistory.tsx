@@ -27,6 +27,7 @@ import { faceNameResolver } from '../services/face-names.ts';
 import { maybeSession } from '../services/session.ts';
 import {
   historyCapability,
+  loadLaterChanges,
   previewVersion,
   restorePickedElements,
   restoreVersion,
@@ -137,6 +138,7 @@ function VersionPreview(): ReactNode {
   const [painted, setPainted] = useState<Painted | null>(null);
   const [painting, setPainting] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [later, setLater] = useState<{ n: number; text: string | null } | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
 
@@ -165,6 +167,18 @@ function VersionPreview(): ReactNode {
       if (made) URL.revokeObjectURL(made.url);
     };
   }, [preview, scheme]);
+
+  // Who made the changes after this version: a restore of the whole version would undo them too.
+  useEffect(() => {
+    // The line of an earlier preview of the same version is out of date; show none until this read comes back.
+    setLater(null);
+    if (previewing === null) return;
+    let live = true;
+    void loadLaterChanges(previewing).then((text) => live && setLater({ n: previewing, text }));
+    return () => {
+      live = false;
+    };
+  }, [previewing]);
 
   useLayoutEffect(() => {
     const element = stage.current;
@@ -199,14 +213,22 @@ function VersionPreview(): ReactNode {
   const fit = painted ? Math.min(1, (size.w - FIT_MARGIN * 2) / painted.frame.width, (size.h - FIT_MARGIN * 2) / painted.frame.height) : 0;
   const empty = preview !== null && preview.board.content.elements.length === 0;
   const editable = canRestore && (maybeSession()?.canEdit ?? false);
+  const laterText = later?.n === n ? later.text : null;
   const pickedSet = new Set(picked);
   return (
     <div className="wb-history-preview" role="region" aria-label={`版本 ${n}，只读`}>
       <div className="wb-history-banner">
         <History className="size-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px]">
-          正在预览版本 {n}
-          {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[13px]">
+            正在预览版本 {n}
+            {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
+          </span>
+          {laterText ? (
+            <span className="truncate text-[12px] text-chrome-muted" data-wb-later-changes="">
+              {laterText}
+            </span>
+          ) : null}
         </span>
         {editable && picked.length > 0 ? (
           <Button size="sm" icon={<RotateCcw className="size-3.5" />} onClick={() => void restorePickedElements()}>

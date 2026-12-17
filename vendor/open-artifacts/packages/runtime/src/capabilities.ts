@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）；CommentsCapability 加可选的 handout（一次交出多条批注）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -688,6 +688,12 @@ export interface CommentsCapability {
    * (not handed over yet, handed over, being worked on, closed). Without it the editor sends threads one by one.
    */
   handout?: CommentsHandout;
+  /**
+   * Coda Artifacts: for each thread the agent has written for, the version just before its latest round of work
+   * began (thread id → version number). Threads without one are left out. Never rejects (an unreadable record is an
+   * empty answer).
+   */
+  restorePoints?(): Promise<Record<string, number>>;
 }
 
 /** What {@link CommentsCapability.handout} offers. */
@@ -788,6 +794,8 @@ export interface HistoryRestoreResult {
   version: number | null;
   /** The paths it wrote or deleted. */
   changed: string[];
+  /** Coda Artifacts: ids of locked elements the restore left alone; absent when none were skipped. */
+  skippedLocked?: string[];
 }
 
 /** The history changed: `n` is the newest version (it may be one that grew). */
@@ -816,6 +824,11 @@ export interface HistoryCapability {
    * `not_writer` for readers, `not_found` for a version no longer kept.
    */
   restore(n: number, paths?: string[]): Promise<HistoryRestoreResult>;
+  /**
+   * Coda Artifacts: the versions after `n` from everyone (the list's scope does not narrow it), newest first, so a
+   * preview can say who made the changes a restore of `n` would undo.
+   */
+  versionsAfter?(n: number): Promise<HistoryVersion[]>;
   /** Dismisses one of the viewer's notices. */
   dismissNotice(id: string): Promise<void>;
   /**

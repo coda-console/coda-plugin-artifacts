@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片「⋯」菜单里的「回到这条之前」（useThreadItems）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -36,6 +36,7 @@ import { currentMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
 import { noteThreadChanged, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
 import { usePreferences } from '../state/preferences.ts';
 
@@ -86,6 +87,8 @@ const createBoardComments = () => createComments<BoardAnchor>({
   sendToAgent: (thread) => sendThreadToAgent(thread, threadTarget(thread)),
   // "Send all" in the comment list: one message for all of them, each tracked like a single send.
   sendAll: (threads, send) => sendThreadsToAgent(threads, threadTarget, send),
+  // The card's ⋯ menu: "回到这条之前" once the agent has written for the thread.
+  useThreadItems: (thread) => useRestoreItems(thread, () => boardComments.store.getState().setActive(null)),
   heard: (threads) => {
     for (const thread of threads) noteThreadChanged(thread);
   },
@@ -360,6 +363,7 @@ export function startComments(): () => void {
   reportToShell();
   return () => {
     for (const stop of stops.reverse()) stop();
+    resetRestorePoints();
     boardComments = createBoardComments();
     useComments = boardComments.store;
   };

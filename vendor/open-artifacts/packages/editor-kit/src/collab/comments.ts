@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片「⋯」菜单里编辑器自己的项）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -98,6 +98,11 @@ export interface CommentsAdapter<A> {
    * what it rejects with reaches the person as a message. Default: `send` and a "Sent to …" message.
    */
   sendAll?(threads: readonly CommentThread[], send: () => Promise<{ threads: CommentThread[]; sent: number }>): Promise<unknown>;
+  /**
+   * Coda Artifacts: extra rows for a thread card's ⋯ menu (after Edit, before Delete). Called as a React hook on every
+   * render of the card, so it may use hooks.
+   */
+  useThreadItems?(thread: CommentThread): readonly { label: string; onSelect(): void }[];
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**

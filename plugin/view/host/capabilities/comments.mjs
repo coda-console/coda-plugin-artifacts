@@ -9,6 +9,7 @@
 // - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭），
 //   事件流里来了 queue、comments、快照就重新取；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
 //   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；失败抛人能看懂的话。
+// - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
 
@@ -178,6 +179,16 @@ export function connectComments({ id, session, target = () => session }) {
         await Promise.all([refresh(), refreshStations()]).catch(() => {});
         return { threads: structuredClone(threads), sent: picked.length - (answer.skipped?.length ?? 0) };
       },
+    },
+    async restorePoints() {
+      try {
+        const { items } = await call(`files/files/${id}/items`, undefined, { signal });
+        const latest = new Map();
+        for (const item of items ?? []) if (!latest.has(item.thread) || item.round > latest.get(item.thread).round) latest.set(item.thread, item);
+        return Object.fromEntries([...latest].filter(([, item]) => Number.isInteger(item.before)).map(([thread, item]) => [thread, item.before]));
+      } catch {
+        return {};
+      }
     },
   };
   /** db.mjs 交来的事件流事件。 */
