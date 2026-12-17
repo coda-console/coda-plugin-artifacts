@@ -119,6 +119,14 @@ function removeAsk(key: string): void {
   });
 }
 
+function replaceAsk(ask: LocalAsk): void {
+  useAsks.setState((state) => {
+    const asks = new Map(state.asks);
+    asks.set(ask.key, ask);
+    return { asks };
+  });
+}
+
 function addAsk(ask: LocalAsk): void {
   useAsks.setState((state) => {
     const asks = new Map(state.asks);
@@ -361,25 +369,31 @@ export async function sendThreadsToAgent<T extends { threads: CommentThread[]; s
     const result = await send();
     if (comments !== maybeSession()?.comments) return result;
     const after = new Map(result.threads.map((thread) => [thread.id, thread]));
-    if (single) {
-      const sent = after.get(single.id);
-      if (sent) noteThreadChanged(sent);
-      const drafted = sent?.agent?.status === 'delivered' && sent.agent.drafted === true;
-      if (useAsks.getState().asks.get(key)?.status === 'sending') patchAsk(key, { status: (sent && threadAskStatus(sent)) ?? 'queued', ...(drafted ? { drafted: true } : {}) });
-    } else {
-      // The members are what was actually handed over.
-      const handed = result.handed ?? threads.map((thread) => thread.id);
-      if (handed.length === 0) removeAsk(key);
-      else {
-        const members: Record<string, MemberStatus> = {};
-        for (const id of handed) {
-          const now = memberStatusOf(after.get(id), 'sending');
-          members[id] = now === 'sending' ? 'queued' : now;
-        }
-        patchAsk(key, { group: members, text: `${handed.length} 条批注`, status: 'queued' });
-        if (groupEnded(members)) endGroup(key, members);
-        else patchAsk(key, { status: groupStatus(members) as AskStatus });
+    // What was actually handed over decides the row, whatever was clicked on: none, one (a plain request row) or several (one group row).
+    const handed = result.handed ?? threads.map((thread) => thread.id);
+    const current = useAsks.getState().asks.get(key);
+    if (handed.length === 0) removeAsk(key);
+    else if (current !== undefined && handed.length === 1) {
+      const id = handed[0]!;
+      const thread = after.get(id) ?? threads.find((one) => one.id === id);
+      if (thread !== undefined) {
+        const status = threadAskStatus(thread) ?? 'queued';
+        const now = Date.now();
+        const text = thread.messages.map((message) => message.text).join('\n');
+        const activity = askActivity(thread.messages[0]?.text ?? '');
+        const drafted = thread.agent?.status === 'delivered' && thread.agent.drafted === true;
+        replaceAsk({ key, text, target: targetOf(thread), via: 'comment', status, at: current.at, thread: id, ...(isAskSettled(status) ? { settledAt: now } : {}), ...(activity ? { activity } : {}), ...(drafted ? { drafted: true } : {}) });
       }
+    } else if (current !== undefined) {
+      const members: Record<string, MemberStatus> = {};
+      for (const id of handed) {
+        const now = memberStatusOf(after.get(id), 'sending');
+        members[id] = now === 'sending' ? 'queued' : now;
+      }
+      // Several (a single row that turned out to be several is reshaped into the group row).
+      replaceAsk({ key, text: `${handed.length} 条批注`, target: { kind: 'board' }, via: 'comment', status: 'queued', at: current.at, group: members });
+      if (groupEnded(members)) endGroup(key, members);
+      else patchAsk(key, { status: groupStatus(members) as AskStatus });
     }
     const handedIds = result.handed ?? threads.map((one) => one.id);
     if (handedIds.length === 0) return result;

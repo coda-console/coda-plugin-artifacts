@@ -142,14 +142,22 @@ test('全部发给助手：预检读队列失败一次、随后恢复：可交�
   view.close();
 });
 
-test('全部发给助手：回答里的 handed 是实际交出的，投递期间被删的不算', async (t) => {
-  const env = await baselineEnv(t);
+test('全部发给助手：回答里的 handed 是实际交出的：投递期间被删的不算，没有可交的为空', async (t) => {
+  let release;
+  let told = 0;
+  const hold = new Promise((resolve) => { release = resolve; });
+  const env = await baselineEnv(t, { tell: async () => { told += 1; await hold; return { told: true }; } });
   viaModule(t, env);
   const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
   const view = await page(env);
-  const answer = await view.capability.handout.send();
-  assert.deepEqual([...answer.handed].sort(), [a.id, b.id].sort());
-  assert.equal(answer.sent, answer.handed.length);
+  const sending = view.capability.handout.send();
+  await waitFor(() => told === 1, '知会发出去了，回执还没回来');
+  await env.comments.remove(env.id, b.id); // 投递期间被删
+  release();
+  const answer = await sending;
+  assert.deepEqual(answer.handed, [a.id], '被删的不算交出');
+  assert.equal(answer.sent, 1);
+  assert.equal(answer.threads.some((one) => one.id === b.id), false);
   assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
   view.close();
 });
