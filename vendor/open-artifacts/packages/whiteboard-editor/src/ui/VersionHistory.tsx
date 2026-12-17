@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：面板里加「本会话 / 全部」切换（history 能力有 scope 时）；「恢复选中元素」经宿主的局部恢复。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：面板里加「本会话 / 全部」切换（history 能力有 scope 时）；「恢复选中元素」经宿主的局部恢复。去掉缩放菜单里的版本历史入口（`useVersionHistoryEntry`，入口挪到外壳栏的文件名下拉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Version history on the board: the panel (`HistoryPanel` from the UI
  * package) on the right, and a read-only preview of a past version over the
@@ -25,7 +25,6 @@ import { loadPictureAssets } from '../export/images.ts';
 import { canvasToPngBlob, drawBoardCanvas } from '../export/paint.ts';
 import { faceNameResolver } from '../services/face-names.ts';
 import { maybeSession } from '../services/session.ts';
-import { useShellDraws } from '../services/shell.ts';
 import {
   historyCapability,
   previewVersion,
@@ -262,14 +261,6 @@ function VersionPreview(): ReactNode {
       />
     </div>
   );
-}
-
-/** The history entry point outside a Shell, for the zoom menu. */
-export function useVersionHistoryEntry(): { shown: boolean; open: boolean } {
-  const available = useVersionHistory((s) => s.available);
-  const open = useVersionHistory((s) => s.open);
-  const framed = useShellDraws((s) => s.framed);
-  return { shown: available && !framed, open };
 }
 
 /** Version history: the panel and the preview. */

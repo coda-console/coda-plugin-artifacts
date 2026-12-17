@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉保存状态（外壳栏显示保存状态，见 docs/design.md 第 10 节）；去掉白板计时器和它的铃声开关；去掉缩放菜单里的「Follow」「Follow me」（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉保存状态（外壳栏显示保存状态，见 docs/design.md 第 10 节）；去掉白板计时器和它的铃声开关；去掉缩放菜单里的「Follow」「Follow me」（多人协作已裁掉）；去掉缩放菜单里的「版本历史」（入口挪到外壳栏的文件名下拉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The pill at the top right of the board: the zoom menu and, for viewers, a “Read-only” badge (“Comment only” for commenters)
  * saying why. The save status is the host's (Coda Artifacts' shell bar).
@@ -26,8 +26,6 @@ import { useCamera, zoomRange } from '../state/camera.ts';
 import { useHistory } from '../state/history.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useSelection } from '../state/selection.ts';
-import { useVersionHistoryEntry } from './VersionHistory.tsx';
-import { toggleVersionHistory } from '../services/version-history.ts';
 import { Card, ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu, Tip } from './chrome.tsx';
 
 /** The top-right pill. */
@@ -98,7 +96,6 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
   const wheelZooms = useWheelZooms();
   const animateLines = usePreferences((state) => state.animateLines);
   const flowing = useBoard((state) => hasFlowingArrow(state.board.content.elements));
-  const history = useVersionHistoryEntry();
   const mod = modKey();
   const percent = zoomPercent(zoom);
   const preset = ZOOM_PRESETS.some((value) => Math.abs(value - zoom) < 1e-4);
@@ -164,14 +161,6 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
         <ChromeMenuItem checked={animateLines} onSelect={() => usePreferences.getState().setAnimateLines(!animateLines)}>
           线条动画
         </ChromeMenuItem>
-      ) : null}
-      {history.shown ? (
-        <>
-          <ChromeMenuSeparator />
-          <ChromeMenuItem checked={history.open} onSelect={() => toggleVersionHistory()}>
-            版本历史
-          </ChromeMenuItem>
-        </>
       ) : null}
     </ChromeMenu>
   );

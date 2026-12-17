@@ -144,6 +144,7 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     if (!current()) return;
     await boot.step('editor', () => {
       unmount = board.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
+      shell.setHistory(board.history);
       return editorMounted(signal);
     });
     if (current()) boot.done();

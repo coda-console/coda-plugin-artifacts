@@ -29,8 +29,12 @@
     <script type="module" src="./host/boot.mjs"></script>
   </head>
   <body>
-    <header id="ca-shell">
-      <div class="ca-title"><span class="ca-name"></span><span class="ca-path"></span></div>
+    <!-- data-wb-chrome：编辑器把带这个标记的地方当控件，焦点在外壳栏上时 Enter、空格、方向键留给控件自己，不当成白板的快捷键（空格是抓手）。 -->
+    <header id="ca-shell" data-wb-chrome>
+      <div class="ca-title">
+        <button class="ca-title-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="ca-file-menu" disabled><span class="ca-name"></span><span class="ca-caret" aria-hidden="true"></span></button>
+        <span class="ca-path"></span>
+      </div>
       <span class="ca-status"></span>
       <button class="ca-delivery" type="button" aria-controls="ca-deliveries" hidden></button>
       <label class="ca-target" hidden><span>发给</span><select aria-label="批注发给哪个会话"></select></label>
@@ -38,6 +42,9 @@
       <div class="ca-menu" role="menu" hidden>
         <button type="button" role="menuitem" data-action="switch" hidden>换一个白板</button>
         <button type="button" role="menuitem" data-action="diagnostics">平台诊断</button>
+      </div>
+      <div class="ca-file-menu" id="ca-file-menu" role="menu" aria-label="文件" hidden>
+        <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="history">版本历史</button>
       </div>
     </header>
     <section id="ca-deliveries" hidden>

@@ -8,6 +8,15 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-17：视图侧的几处入口
+
+原则：不加新面板、新侧栏、新页面；不用它的时候看不见或几乎看不见。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/whiteboard-editor/src/ui/BoardPill.tsx`、`ui/VersionHistory.tsx` | 缩放菜单里的「版本历史」去掉，连同只为它存在的 `useVersionHistoryEntry`。版本历史的入口只剩外壳栏文件名下拉里的一个（宿主代码，`plugin/view/host/shell.mjs`）。 |
+| `packages/whiteboard-editor/src/main.tsx` | `window.codaBoard` 多一个 `history`：`state()`（面板能不能开、开没开）、`toggle(open?)`、`subscribe(listener)`，给外壳栏的文件名下拉开关版本面板用。 |
+
 ## 2026-12-16：撤销、重做涉及多个元素的一步时也按字段合并
 
 人的撤销键只撤人自己的操作，不动助手的改动。
