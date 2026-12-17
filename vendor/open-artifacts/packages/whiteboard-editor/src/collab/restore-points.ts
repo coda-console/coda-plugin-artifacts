@@ -13,6 +13,7 @@ import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
 import type { CommentThread, CommentsCapability } from '@openartifactsai/runtime';
 import { maybeSession } from '../services/session.ts';
+import { createCoalescedReader } from './coalesce.ts';
 import { historyCapability, previewVersion, toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
 
 interface RestorePointsState {
@@ -24,39 +25,25 @@ interface RestorePointsState {
 
 const useRestorePoints = create<RestorePointsState>()(() => ({ owner: null, before: {} }));
 
-let loading: Promise<void> | null = null;
-let again = false;
+const reader = createCoalescedReader();
 
 /**
- * Reads the restore points from the host, one read at a time (asked again while one is on its way, it reads once more
- * when that one is done); an unreadable record leaves the rows out.
+ * Reads the restore points from the host, one read at a time per board (asked again while one is on its way, it reads
+ * once more when that one is done); an unreadable record leaves the rows out.
  */
 export function refreshRestorePoints(): Promise<void> {
   const comments = maybeSession()?.comments;
   if (!comments?.restorePoints) return Promise.resolve();
-  if (loading) {
-    again = true;
-    return loading;
-  }
-  loading = (async () => {
-    do {
-      again = false;
-      try {
-        const before = await comments.restorePoints!();
-        if (comments === maybeSession()?.comments) useRestorePoints.setState({ owner: comments, before });
-      } catch {
-        // Never rejects in the host; anything else leaves what was read.
-      }
-    } while (again && comments === maybeSession()?.comments);
-    loading = null;
-  })();
-  return loading;
+  return reader(
+    comments,
+    () => comments.restorePoints!(),
+    (before) => useRestorePoints.setState({ owner: comments, before }),
+    () => comments === maybeSession()?.comments,
+  );
 }
 
 /** Forgets what was read (the board was closed). */
 export function resetRestorePoints(): void {
-  loading = null;
-  again = false;
   useRestorePoints.setState({ owner: null, before: {} });
 }
 

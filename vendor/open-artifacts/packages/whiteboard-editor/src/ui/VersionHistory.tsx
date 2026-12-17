@@ -168,15 +168,24 @@ function VersionPreview(): ReactNode {
     };
   }, [preview, scheme]);
 
-  // Who made the changes after this version: a restore of the whole version would undo them too.
+  // Who made the changes after this version: a restore of the whole version would undo them too. New versions that
+  // arrive while the preview stays open are counted too (the host says the history changed), so what is read before
+  // restoring is the latest.
   useEffect(() => {
     // The line of an earlier preview of the same version is out of date; show none until this read comes back.
     setLater(null);
     if (previewing === null) return;
     let live = true;
-    void loadLaterChanges(previewing).then((text) => live && setLater({ n: previewing, text }));
+    let asked = 0;
+    const load = (): void => {
+      const mine = ++asked;
+      void loadLaterChanges(previewing).then((text) => live && mine === asked && setLater({ n: previewing, text }));
+    };
+    load();
+    const off = historyCapability()?.onChange(load);
     return () => {
       live = false;
+      off?.();
     };
   }, [previewing]);
 

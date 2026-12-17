@@ -113,6 +113,8 @@ export function connectComments({ id, session, target = () => session }) {
   let stations = null;
   let stationsLoading = null;
   let stationsAgain = false;
+  let stationsFailures = 0;
+  let stationsRetry = null;
   const stationsChanged = () => {
     for (const listener of handoutListeners) listener();
   };
@@ -121,6 +123,7 @@ export function connectComments({ id, session, target = () => session }) {
       stationsAgain = true;
       return stationsLoading;
     }
+    clearTimeout(stationsRetry);
     stationsLoading = (async () => {
       try {
         do {
@@ -130,11 +133,14 @@ export function connectComments({ id, session, target = () => session }) {
           stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state]));
           stationsChanged();
         } while (stationsAgain);
+        stationsFailures = 0;
       } catch (error) {
+        // 这次没取成：留着上次取到的（点击时会重新取，取不到就不交），并过一会儿自己再取，直到取到为止，不靠别的事件来唤醒。
         if (!signal.aborted) {
-          stations = null;
-          stationsChanged();
+          clearTimeout(stationsRetry);
+          stationsRetry = setTimeout(() => refreshStations().catch(() => {}), RETRY_MS[Math.min(stationsFailures, RETRY_MS.length - 1)]);
         }
+        stationsFailures += 1;
         throw error;
       } finally {
         stationsLoading = null;
@@ -179,7 +185,7 @@ export function connectComments({ id, session, target = () => session }) {
           return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
         }
         const picked = ready();
-        if (picked.length === 0) return { threads: structuredClone(threads), sent: 0 };
+        if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
         let answer;
         try {
           await call(`${queueBase}/add`, { threads: picked, session }, { signal });
@@ -190,12 +196,26 @@ export function connectComments({ id, session, target = () => session }) {
         }
         // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
         await Promise.all([refresh(), refreshStations()]).catch(() => {});
-        return { threads: structuredClone(threads), sent: picked.length - (answer.skipped?.length ?? 0) };
+        // 实际交出的以预检之后取到的为准（点击到交出之间线程可能变了）；信已送出但没能记上的（被删、被撤回）不算。
+        const left = new Set((answer.skipped ?? []).map((one) => one.thread));
+        const handed = picked.filter((one) => !left.has(one));
+        return { threads: structuredClone(threads), sent: handed.length, handed };
       },
     },
     onRestorePointsChange(listener) {
       restoreListeners.add(listener);
       return () => restoreListeners.delete(listener);
+    },
+    // 这几个线程最近一轮的结果里有几个是助手报了「没做成」（GET /items 的 state 为 failed；线程上只有 replied，分不出）；读不了回答 null。
+    async itemOutcomes(ids) {
+      try {
+        const { items } = await call(`files/files/${id}/items`, undefined, { signal });
+        const latest = new Map();
+        for (const item of items ?? []) if (ids.includes(item.thread) && (!latest.has(item.thread) || item.round > latest.get(item.thread).round)) latest.set(item.thread, item);
+        return { failed: [...latest.values()].filter((item) => item.state === 'failed').length };
+      } catch {
+        return null;
+      }
     },
     async restorePoints() {
       try {
@@ -211,7 +231,8 @@ export function connectComments({ id, session, target = () => session }) {
   /** db.mjs 交来的事件流事件。 */
   const take = (event) => {
     if (signal.aborted) return;
-    if (event.type === 'change') restoreMaybeChanged();
+    // 白板有改动，或重连后经快照补回了（断线期间助手写的改动不会再当 change 推来）：「回到这条之前」的数据可能变了。
+    if (event.type === 'change' || event.type === 'snapshot') restoreMaybeChanged();
     if (event.type === 'comments') wanted = Math.max(wanted, event.rev);
     else if (event.type === 'snapshot') unsure = true;
     else if (event.type !== 'queue') return;
@@ -223,6 +244,7 @@ export function connectComments({ id, session, target = () => session }) {
     listeners.clear();
     restoreListeners.clear();
     clearTimeout(retry);
+    clearTimeout(stationsRetry);
     clearTimeout(restoreTimer);
   };
   const label = (thread) => threads.find((one) => one.id === thread)?.label || null;

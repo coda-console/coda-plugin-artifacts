@@ -699,6 +699,11 @@ export interface CommentsCapability {
    * changed: the agent may have written for a thread); returns a function that stops it. A burst of changes is one call.
    */
   onRestorePointsChange?(listener: () => void): () => void;
+  /**
+   * Coda Artifacts: of the threads' latest rounds, how many the agent answered "could not do it" (a thread itself only
+   * says it was answered). `null`: the record could not be read. Never rejects.
+   */
+  itemOutcomes?(threads: readonly string[]): Promise<{ failed: number } | null>;
 }
 
 /** What {@link CommentsCapability.handout} offers. */
@@ -709,9 +714,10 @@ export interface CommentsHandout {
   onChange(listener: () => void): () => void;
   /**
    * Hands the ready threads over as one message, to the session the page sends to. Resolves every thread as it is
-   * afterwards and how many went out; rejects with a message a person can read.
+   * afterwards, how many went out and which ones (`handed`: what the host actually handed over, which can differ from
+   * {@link CommentsHandout.ready} read a moment before); rejects with a message a person can read.
    */
-  send(): Promise<{ threads: CommentThread[]; sent: number }>;
+  send(): Promise<{ threads: CommentThread[]; sent: number; handed?: string[] }>;
 }
 
 /* -------------------------------------------------------------------------- */

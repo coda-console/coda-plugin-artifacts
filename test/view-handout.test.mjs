@@ -118,3 +118,38 @@ test('交出失败的话：不同的错误各有一句人看得懂的话，不�
   assert.match(said[2], /会话已归档/);
   assert.equal(new Set(said).size >= 4, true);
 });
+
+test('全部发给助手：预检读队列失败一次、随后恢复：可交的不丢，再点能直接发出；后台的读取失败也会自己重试', async (t) => {
+  const env = await baselineEnv(t);
+  let queueFailures = 1;
+  viaModule(t, env, { override: (path, method) => (method === 'GET' && path.endsWith('/queue') && queueFailures > 0 && queueFailures-- ? { status: 503, body: { error: { code: 'unavailable', message: '读不了' } } } : undefined) });
+  const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
+  queueFailures = 0;
+  const view = await page(env);
+  const ids = [...view.capability.handout.ready()].sort();
+  assert.deepEqual(ids, [a.id, b.id].sort());
+  queueFailures = 1;
+  await assert.rejects(view.capability.handout.send(), /可以再点一次|没能交给助手|没送到/);
+  assert.deepEqual([...view.capability.handout.ready()].sort(), ids, '取不到的时候留着上次的，按钮不会变灰');
+  const answer = await view.capability.handout.send();
+  assert.equal(answer.sent, 2, '服务恢复后原来可交的直接再发');
+  assert.deepEqual([...answer.handed].sort(), ids);
+  // 没有预检、而是事件触发的读取失败：自己过一会儿重取，不用等下一个事件。
+  const c = await personThread(env, 'e5');
+  queueFailures = 1;
+  view.take({ type: 'comments', rev: 9999 });
+  await waitFor(() => view.capability.handout.ready().includes(c.id), '失败的读取自己重试后看到新线程');
+  view.close();
+});
+
+test('全部发给助手：回答里的 handed 是实际交出的，投递期间被删的不算', async (t) => {
+  const env = await baselineEnv(t);
+  viaModule(t, env);
+  const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
+  const view = await page(env);
+  const answer = await view.capability.handout.send();
+  assert.deepEqual([...answer.handed].sort(), [a.id, b.id].sort());
+  assert.equal(answer.sent, answer.handed.length);
+  assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
+  view.close();
+});

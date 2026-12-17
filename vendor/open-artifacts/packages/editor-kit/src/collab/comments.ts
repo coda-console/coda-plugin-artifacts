@@ -97,7 +97,7 @@ export interface CommentsAdapter<A> {
    * ({@link CommentsCapability.handout}): the editor's own request tracking and messages. `send` does the hand-over;
    * what it rejects with reaches the person as a message. Default: `send` and a "Sent to …" message.
    */
-  sendAll?(threads: readonly CommentThread[], send: () => Promise<{ threads: CommentThread[]; sent: number }>): Promise<unknown>;
+  sendAll?(threads: readonly CommentThread[], send: () => Promise<{ threads: CommentThread[]; sent: number; handed?: string[] }>): Promise<unknown>;
   /**
    * Coda Artifacts: extra rows for a thread card's ⋯ menu (after Edit, before Delete). Called as a React hook on every
    * render of the card, so it may use hooks.
@@ -729,7 +729,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const ready = new Set(handout.ready());
         const picked = store.getState().threads.filter((t) => ready.has(t.id));
         if (picked.length === 0) return;
-        const send = async (): Promise<{ threads: CommentThread[]; sent: number }> => {
+        const send = async (): Promise<{ threads: CommentThread[]; sent: number; handed?: string[] }> => {
           const result = await handout.send();
           keep(result.threads);
           adapter.heard?.(result.threads);

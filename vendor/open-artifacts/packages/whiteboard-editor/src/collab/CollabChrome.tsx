@@ -35,7 +35,7 @@ function AskRow({ ask }: { ask: LocalAsk }) {
     <li className={cn('wb-ask-row', ask.fading && 'wb-ask-row-leaving')} data-status={ask.status}>
       {pending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <span className="wb-ask-dot" aria-hidden="true" />}
       <span className="min-w-0 flex-1 truncate">{clip(ask.text, ASK_ROW_CHARS)}</span>
-      <span className="shrink-0 text-chrome-muted">{askStatusLabel(ask.status, wakesIdle, ask.drafted)}</span>
+      <span className="shrink-0 text-chrome-muted">{ask.outcome ?? askStatusLabel(ask.status, wakesIdle, ask.drafted)}</span>
     </li>
   );
 }
@@ -59,7 +59,8 @@ function AskStatusList() {
 /** The "All comments" panel: the shared one (`@openartifactsai/editor-kit`), under the board's top bar. */
 function CommentsPanel() {
   const agent = useAgentBadge();
-  return <AllComments comments={boardComments} agent={agent} top={60} hint="开启批注后，点按白板或拖动选择区域。" />;
+  // The tool bar at the foot (and the safe area under it) stays reachable under a long list: the panel ends above it.
+  return <AllComments comments={boardComments} agent={agent} top={60} bottom="calc(76px + env(safe-area-inset-bottom, 0px))" hint="开启批注后，点按白板或拖动选择区域。" />;
 }
 
 /** Collaboration panels (place above the board, inside the editor root). */
