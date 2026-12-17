@@ -957,7 +957,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         const skippedLocked = [...new Set(skipped.map((write) => format.entityId(write.path) ?? write.path))].sort();
         const left = skippedLocked.length > 0 ? { skippedLocked } : {};
         // 跳过了锁着的之后，要看规整之后文件会不会真的变（拟的写入里剩下的可能规整后和现在一样）；不变就什么也不写。
-        const unchanged = skippedLocked.length > 0 && changedPaths(now, this.persisted(this.simulate(writes).after)).length === 0;
+        // 与锁无关、本来就恢复不了的写入（规整会丢掉，如缺端点的箭头）还在时不提前返回：照旧交给严格规整，以 invalid 拒绝。
+        const unchanged = skippedLocked.length > 0 && this.droppedWrites(writes).length === 0 && changedPaths(now, this.persisted(this.simulate(writes).after)).length === 0;
         if (writes.length === 0 || unchanged) return { version: null, changed: [], ...left };
         await this.apply(writes, { actor, session, restoredFrom: version });
         return { version: this.version, changed: writes.map((write) => write.path), ...left };

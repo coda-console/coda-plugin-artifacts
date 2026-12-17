@@ -500,3 +500,24 @@ test('性质（随机种子 1..60，人和助手各一半）：有箭头、有�
   assert.ok(exercised >= 40, `有效的种子 ${exercised}`);
   assert.ok(skippedSome >= 10, `真正跳过了元素的种子 ${skippedSome}`);
 });
+
+test('局部恢复里有锁着的元素，又有与锁无关、本来就恢复不了的箭头：照旧 invalid，不被回答成没有变化', async (t) => {
+  const env = await baselineEnv(t);
+  // e3、e4 是盒子，e6 是 e3 → e4 的箭头。人删掉 e4（规整连带删掉 e6），再给无关的 e8 加锁。
+  const base = await version(env);
+  await person(env, [{ op: 'delete', path: 'elements/e4' }]);
+  await person(env, [update('elements/e8', { locked: true })]);
+  const start = await version(env);
+  const files = await stateFiles(env.state);
+  const only = await env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base, paths: ['elements/e6'] });
+  assert.equal(only.status, 400);
+  assert.equal(only.body.error.code, 'invalid');
+  const mixed = await env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base, paths: ['elements/e8', 'elements/e6'] });
+  assert.equal(mixed.status, 400, '多了一个锁着的元素，结果不变');
+  assert.equal(mixed.body.error.code, 'invalid');
+  assert.equal(await version(env), start);
+  assert.deepEqual(await stateFiles(env.state), files, '什么也没写');
+  // 不回归：只剩锁着的元素有差别时，仍回 version: null 并列出（助手的 restore 没有 paths，走不到局部恢复，整批恢复的规则见上面的测试）
+  const lonely = await env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base, paths: ['elements/e8'] });
+  assert.deepEqual(lonely.body, { version: null, changed: [], skippedLocked: ['e8'] });
+});
