@@ -25,7 +25,10 @@ async function press(h, key, code, keyCode, text = undefined) {
 export async function b2Checks(h) {
   const { until, evaluate, view, sleep } = h;
   // 不通过时留一张图（.cache/harness/b2-fail-<编号>.png），看得出当时画面是什么样。
+  // HARNESS_SKIP=编号,编号：跳过这几项（改动前后对照时，把前面一项的失败残局挡在外面）。
+  const skipped = new Set((process.env.HARNESS_SKIP ?? '').split(',').filter(Boolean));
   const step = (id, label, run) => h.step(id, label, async () => {
+    if (skipped.has(id)) return '（按 HARNESS_SKIP 跳过）';
     try {
       return await run();
     } catch (error) {
@@ -258,6 +261,7 @@ export async function b2Checks(h) {
     const rows = () => evaluate(view(), `(() => { const box = document.querySelector('[data-wb-region="ask-status"]'); const rect = box?.getBoundingClientRect(); return { rows: box ? box.querySelectorAll('li').length : 0, height: rect ? Math.round(rect.height) : 0, top: rect ? Math.round(rect.top) : null, texts: box ? [...box.querySelectorAll('li')].map((li) => li.innerText.replace(/\\s+/g, ' ')) : [], vh: innerHeight }; })()`);
     const seen = [];
     const batch = [];
+    let longShot = null;
     for (const count of [10, 20]) {
       const before = await rows();
       for (let n = 0; n < count; n++) batch.push(await newThreadOn(['e1', 'e3', 'e4', 'e5', 'e8'][n % 5], `批量 ${count}`));
@@ -273,9 +277,16 @@ export async function b2Checks(h) {
       await until('交出了', () => h.told.length === tells + 1);
       await sleep(700);
       const after = await rows();
-      // 用列表自己的关闭按钮收起：小菜单的那一项在列表盖着它的位置上，点下去收起列表后，同一下点击会落到下面的图钉上、开出一张卡片（测试台里见到）。
-      await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+      // 长列表打开时工具栏整排仍然点得到：列表在工具栏上方结束，不盖住它；用原来的菜单项收起列表，过程中不开任何批注卡片。
+      await dismissToasts(); // 窄屏上提示条盖在工具栏上，和列表无关
+      await sleep(300);
+      const geometry = await evaluate(view(), `(() => { const panel = ${DEEP}('[data-comments-panel]')[0].getBoundingClientRect(), bar = document.querySelector('.wb-fbar').getBoundingClientRect(), caret = document.querySelector('button[aria-label="批注选项"]').getBoundingClientRect(); const hit = document.elementFromPoint(caret.x + caret.width / 2, caret.y + caret.height / 2); return { panelBottom: Math.round(panel.bottom), barTop: Math.round(bar.top), caretFree: hit === document.querySelector('button[aria-label="批注选项"]') || document.querySelector('button[aria-label="批注选项"]').contains(hit), hit: hit?.outerHTML.slice(0, 120) }; })()`);
+      if (geometry.panelBottom > geometry.barTop || !geometry.caretFree) throw new Error(`${count} 条时列表盖住了工具栏：${JSON.stringify(geometry)}`);
+      if (count === 20) longShot = await shot('2-comments-long-list');
+      await commentMenu('显示全部批注');
       await until('列表关闭', async () => !(await panelOpen()));
+      const stray = await evaluate(view(), `({ cards: ${DEEP}('[data-comment-card]').length, comment: document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') })`);
+      if (stray.cards !== 0 || stray.comment === 'true') throw new Error(`收起列表时开出了批注卡片：${JSON.stringify(stray)}`);
       seen.push({ count, before: { rows: before.rows, height: before.height }, after, added: after.rows - before.rows });
     }
     const last = seen.at(-1).after;
@@ -285,7 +296,7 @@ export async function b2Checks(h) {
     const summary = seen.map((one) => `一次交出 ${one.count} 条：列表 ${one.before.rows} 行 → ${one.after.rows} 行（多 ${one.added} 行），高 ${one.before.height}px → ${one.after.height}px，占视口 ${Math.round((one.after.height / one.after.vh) * 100)}%`).join('；');
     if (seen.some((one) => one.added > 1) || last.rows > 4 || last.height > 112) throw new Error(`请求列表随条数变高：${summary}；行：${last.texts.join(' / ')}`);
     if (!seen.every((one) => one.after.texts.some((text) => new RegExp(`${one.count} 条批注`).test(text)))) throw new Error(`没有「N 条批注」一行：${summary}；行：${last.texts.join(' / ')}`);
-    return `${summary}；最后一次的行：${last.texts.join(' / ')}；截图 ${shotFile}`;
+    return `${summary}；最后一次的行：${last.texts.join(' / ')}；长列表打开时列表在工具栏上方结束，用原来的菜单项收起、没开出卡片；截图 ${shotFile}、${longShot}`;
   });
 
   await step('hide-markers', '隐藏批注标记：勾上后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
@@ -675,6 +686,94 @@ export async function b2Checks(h) {
     } finally {
       h.net.restoreLog.length = 0;
     }
+  });
+
+  await step('restore-before-reset', '断线重连后（只靠快照补回写入）：已经开着的卡片也出现「回到这条之前」，不用再编辑或重开卡片', async () => {
+    const thread = await newThread('断线期间助手写的', { send: true });
+    await openCard(thread.id);
+    const before = (await h.evaluate(view(), '({ ...__codaArtifacts.sync })'));
+    // 断开事件流、挡住重连，助手写；放开后纪元对不上，模块发 reset，视图只能靠请求重取的快照补上这次写入。
+    h.net.blocked = true;
+    h.net.drop();
+    await sleep(300);
+    await assistantWrite(`${thread.id}#1`, 'e4', { text: '断线期间助手写的' });
+    h.net.otherEpoch = 'once';
+    h.net.blocked = false;
+    await until('视图收到 reset、取了快照', async () => { const now = await h.evaluate(view(), '({ ...__codaArtifacts.sync })'); return now.resets > before.resets && now.snapshots > before.snapshots; }, 20_000);
+    const list = await waitItem('开着的卡片里出现「回到这条之前」');
+    await h.key('Escape', 'Escape', 27);
+    await retire(thread);
+    return `重连走 reset（reset ${before.resets} 之后更多），卡片没重开，菜单里有：${list.join('、')}`;
+  });
+
+  const askRows = () => evaluate(view(), `[...document.querySelectorAll('[data-wb-region="ask-status"] li')].map((li) => li.innerText.replace(/\\s+/g, ' '))`);
+  /** 把线程一次交出，等请求列表里有「N 条批注」那一行。 */
+  const bulkSend = async (threads) => {
+    await commentMenu('显示全部批注');
+    await until('列表打开', panelOpen);
+    await until(`按钮写着（${threads.length}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${threads.length}）`));
+    await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
+    await until(`有「${threads.length} 条批注」一行`, async () => (await askRows()).some((row) => row.startsWith(`${threads.length} 条批注`)));
+    await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+  };
+  const tellDone = (thread, result) => h.tool('reply', { file: FILE, thread: `${thread.id}#1`, text: `结果 ${result}`, result });
+
+  await step('send-all-row-outcome', '一次交出多条合成的那一行：成员都结束（处理完、没处理成、被删、撤回）后收尾淡出，写明几条没处理成', async () => {
+    await closeAllCards().catch(() => {});
+    await retire(...(await h.comments.list(fileId)).threads.filter((one) => one.status === 'open'));
+    const rowOf = async (text) => (await askRows()).find((row) => row.startsWith(text));
+    // a. 3 条：一条处理完、一条报没做成、一条被删。
+    const three = [];
+    for (const elem of ['e1', 'e3', 'e4']) three.push(await newThreadOn(elem, '收尾 a'));
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${three[2].id}"]`));
+    await bulkSend(three);
+    await tellDone(three[0], 'done');
+    await tellDone(three[1], 'failed');
+    const stillWaiting = await rowOf('3 条批注');
+    if (!stillWaiting?.includes('已发送')) throw new Error(`还有一条没结束，这一行不该收尾：${stillWaiting}`);
+    await h.comments.remove(fileId, three[2].id);
+    const ended = await until('这一行写明几条没处理成', async () => { const row = await rowOf('3 条批注'); return row?.includes('已处理，其中 1 条没处理成') && row; }, 8000);
+    const shotFile = await shot('2-send-all-row-outcome');
+    await until('这一行淡出了', async () => !(await rowOf('3 条批注')), 8000);
+    // b. 2 条：一条成功一条失败，不能整行写「已完成」。
+    const two = [await newThreadOn('e1', '收尾 b'), await newThreadOn('e3', '收尾 b')];
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${two[1].id}"]`));
+    await bulkSend(two);
+    await tellDone(two[0], 'done');
+    await tellDone(two[1], 'failed');
+    const partial = await until('这一行写明 1 条没处理成', async () => { const row = await rowOf('2 条批注'); return row?.includes('已处理，其中 1 条没处理成') && row; }, 8000);
+    if (partial.includes('已完成')) throw new Error(`部分失败却写「已完成」：${partial}`);
+    await until('淡出', async () => !(await rowOf('2 条批注')), 8000);
+    // c. 都处理完：就是「已处理」。
+    const ok = [await newThreadOn('e1', '收尾 c'), await newThreadOn('e3', '收尾 c')];
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${ok[1].id}"]`));
+    await bulkSend(ok);
+    await tellDone(ok[0], 'done');
+    await tellDone(ok[1], 'done');
+    const clean = await until('这一行写「已处理」', async () => { const row = await rowOf('2 条批注'); return row?.includes('已处理') && !row.includes('没处理成') && row; }, 8000);
+    await until('淡出', async () => !(await rowOf('2 条批注')), 8000);
+    await retire(...three.slice(0, 2), ...two, ...ok);
+    return `3 条（处理完、没做成、被删）→「${ended}」，之后淡出；2 条一成一败→「${partial}」；2 条都处理完→「${clean}」；截图 ${shotFile}`;
+  });
+
+  await step('restore-later-follows', '预览开着时又有新改动：横幅里的「之后还有」跟着更新，恢复前看到的是最新的', async () => {
+    const thread = await newThread('预览时又有改动', { send: true });
+    const item = `${thread.id}#1`;
+    const v0 = await currentVersion();
+    await assistantWrite(item, 'e4', { text: '第一次' });
+    await goBefore(thread.id);
+    const first = await until('「之后还有」', async () => laterOnScreen());
+    if (first !== '之后还有：助手 1 次改动') throw new Error(`起点不对：${first}`);
+    await assistantWrite(item, 'e4', { text: '第二次' });
+    await personWrite('e5', { text: '人又改了' });
+    await assistantWrite(item, 'e4', { text: '第三次' });
+    const expected = laterLine(await allVersions(), v0);
+    if (expected !== '之后还有：助手 3 次改动、你 1 次改动') throw new Error(`实际发生的改动算出「${expected}」`);
+    const now = await until('横幅跟着更新', async () => (await laterOnScreen()) === expected && expected, 5000).catch(async (error) => { throw new Error(`${error.message}：横幅还是「${await laterOnScreen()}」，应为「${expected}」`); });
+    await h.clickDeep('.wb-history-banner button', '返回当前版本');
+    await h.closeHistoryPanel();
+    await retire(thread);
+    return `预览版本 ${v0} 时横幅「${first}」，别处又写 3 次后更新为「${now}」`;
   });
 
   // 以下两项用桩：真实模块造不出来（版本被清理、版本记录读不了）。
