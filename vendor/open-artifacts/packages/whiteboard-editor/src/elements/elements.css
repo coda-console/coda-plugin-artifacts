@@ -1,3 +1,4 @@
+/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * elements/elements.css: styles of the element views.
  *
@@ -422,6 +423,25 @@
 
 .wb-container-hint {
   opacity: 0.65;
+}
+
+/* A locked element's padlock (LockMarks.tsx): a box over the element, the icon at its top-right corner. The icon keeps 12 screen pixels at any zoom
+   (--wb-zoom is the camera's zoom, so 12px / zoom board units), never past a third of the element's shorter side, low in contrast. */
+.wb-lock-mark {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+}
+
+.wb-lock-mark > svg {
+  position: absolute;
+  top: calc(4px / var(--wb-zoom, 1));
+  right: calc(4px / var(--wb-zoom, 1));
+  width: min(calc(12px / var(--wb-zoom, 1)), var(--wb-lock-cap));
+  height: min(calc(12px / var(--wb-zoom, 1)), var(--wb-lock-cap));
+  color: var(--wb-ink);
+  opacity: 0.4;
 }
 
 /* The section under the pointer: its title in the accent. */

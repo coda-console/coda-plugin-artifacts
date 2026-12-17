@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉「显示中的白板」（别人进行中的手势叠在存储的白板上、滑回原位），元素直接按存储的白板画（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：锁着的元素多画一个锁形标记（LockMarks）；去掉「显示中的白板」（别人进行中的手势叠在存储的白板上、滑回原位），元素直接按存储的白板画（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The element layer: every element of the board, drawn in board units
  * inside the camera layer of `BoardSurface`.
@@ -44,6 +44,7 @@ import { NoteView, SectionView, ShapeView, TextView } from './BlockViews.tsx';
 import { useBoardRecovery } from '../services/load-recovery.ts';
 import { rotationStyle } from './style.ts';
 import { useItemProps } from './item.tsx';
+import { LockMarks } from './LockMarks.tsx';
 import { useElementView } from './view-state.ts';
 
 /** The ids in draw order: sections first (in board order), then the rest. */
@@ -119,6 +120,7 @@ export function ElementsLayer() {
       {ids.map((id) => (
         <ElementView key={id} id={id} />
       ))}
+      <LockMarks />
     </div>
   );
 }
