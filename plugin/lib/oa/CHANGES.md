@@ -8,6 +8,54 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-17：视图侧的几处入口
+
+原则：不加新面板、新侧栏、新页面；不用它的时候看不见或几乎看不见。路径相对 `packages/`。
+
+### 版本历史入口挪到外壳栏的文件名下拉
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/ui/BoardPill.tsx`、`ui/VersionHistory.tsx` | 缩放菜单里的「版本历史」去掉，连同只为它存在的 `useVersionHistoryEntry`。入口只剩外壳栏文件名下拉里的一个（宿主代码，`plugin/view/host/shell.mjs`）。 |
+| `whiteboard-editor/src/main.tsx` | `window.codaBoard` 多一个 `history`：`state()`（面板能不能开、开没开）、`toggle(open?)`、`subscribe(listener)`，给文件名下拉开关版本面板用。 |
+
+### 批注总览的入口、「全部发给助手」、隐藏批注标记
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/ui/Toolbar.tsx` | 批注按钮旁多一个小菜单（`CommentMenu`，「批注选项」）：「显示全部批注」（开关批注列表，默认不展开）、「隐藏批注标记」（勾选）。上游的 `CommentsButton` 在 shadow root 里自带一个批注按钮和这样的菜单，白板的工具栏用的是自己的 `ToolButton`，所以只接上菜单这一半（菜单项沿用上游的两项，另加隐藏标记）。 |
+| `whiteboard-editor/src/styles.css` | 窄屏（≤ 600 px）菜单箭头占 14 px，工具栏按钮宽度随之收窄一点（`8.8vw` 改 `8.5vw`），390 宽仍放得下一整行。 |
+| `whiteboard-editor/src/collab/comments.ts` | `toggleCommentList`、`setCommentMarksHidden`；批注列表和版本面板同在右侧，开一个关另一个；开始批注（进批注模式、开始写一条）时，隐藏的标记自动回来；适配器多 `sendAll`、`useThreadItems`（见下）。 |
+| `whiteboard-editor/src/state/preferences.ts` | 多一个 `hideCommentMarks`：每个人自己的显示偏好，存在浏览器本地存储（读写有 try/catch，读不到按「显示」处理），不写进文件。视图的沙箱里本地存储是内存实现（`plugin/view/host/shims.mjs`），所以这个偏好活到视图关掉为止。 |
+| `whiteboard-editor/src/collab/CommentPins.tsx` | 隐藏标记时、预览旧版本时不画标记（卡片、批注本身不受影响）。 |
+| `editor-kit/src/collab/CommentList.tsx` | 批注列表多一个 `bottom`（给底栏留的位置），白板传工具栏那一排加安全区的高度：长列表在工具栏上方结束，不再盖住批注小菜单，窄屏上点工具栏不会落到列表的一行上、开出卡片。 |
+| `editor-kit/src/collab/comments.ts`、`collab/CommentList.tsx` | 「全部发给助手」：宿主给了 `handout`（见 runtime）就按它算可交的条数、写在按钮上，没有可交的不可点，点一次交出；适配器的 `sendAll` 包一层编辑器自己的请求跟踪和提示（`whiteboard-editor/src/collab/asks.ts` 的 `sendThreadsToAgent`）：一次交出 N 条（N ≥ 2）在工具栏上方的请求列表里只记一行「N 条批注 · 已发送」（`LocalAsk` 多 `group`，跟着这几条线程的状态走，全部处理完才算完），不再每个线程一行；一条的照旧。点的时候是几条都一样：这一行的形状由实际交出的决定（0 条撤行、1 条是普通的一行、多条是合成的一行）。这一行的成员是宿主回答里**实际交出的**（`send()` 的 `handed`），不是点击前的快照；成员处理完（助手回复）、被删、被撤回、人关闭都算结束，全部结束后这一行才收尾淡出，写「已处理」，宿主能告诉有几条助手报了没做成时写「已处理，其中 N 条没处理成」（线程本身只有 `replied`，分不出，靠宿主读条目；读不了就只写「已处理」）。纯规则在 `whiteboard-editor/src/collab/ask-group.ts`；失败时提示一句话，按钮仍可点。宿主没有 `handout` 时照上游的做法（每个线程各发一次）。 |
+| `runtime/src/capabilities.ts` | `CommentsCapability` 多可选的 `handout`（`ready()`、`onChange`、`send()`）、`restorePoints()` 和 `onRestorePointsChange(listener)`（白板有改动、或重连后取了快照时通知，一阵连着的改动通知一次）、`itemOutcomes(threads)`（这几条里助手报了没做成的有几条）；`handout.send()` 多回答 `handed`；`HistoryCapability` 多可选的 `versionsAfter(n)`；`HistoryRestoreResult` 多可选的 `skippedLocked`。 |
+
+### 锁的标记
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/elements/LockMarks.tsx`（新增）、`elements/ElementsLayer.tsx`、`elements/elements.css` | 锁着的元素（`locked` 为 `true`，分区除外：它的标题里本来就有锁）在右上角画一个很小的锁（屏幕上 12 px，不超过元素短边的三分之一，低对比度，不吃点击，对读屏隐藏），平时就在。只在 DOM 里：版本预览等画布画图从元素本身画，不认它。不改变锁对操作的限制。 |
+
+### 批注卡片里的「回到这条之前」、预览里的「之后还有」、恢复时跳过锁着的元素
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/restore-points.ts`（新增） | 助手为这条批注写过东西（宿主的 `restorePoints()` 给了这一轮之前的版本号）时，卡片「⋯」菜单里多「回到这条之前」；卡片开着、助手还没写时，靠宿主在白板有改动、或重连后取了快照时的通知重读，不靠定时器；读取按会话分开排队（`collab/coalesce.ts`），换文件后旧读取结束不影响新文件：打开版本面板、预览那个版本，之后的恢复沿用面板原来的流程；版本已经不在记录里时一行说明，不打开面板。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`cds/cds.tsx` | 适配器多 `useThreadItems`（卡片「⋯」菜单里编辑器自己的项，排在编辑之后、删除之前）；图标表多 `Undo`。 |
+| `whiteboard-editor/src/services/version-history.ts`、`ui/VersionHistory.tsx` | 预览横幅里多一行小字「之后还有：助手 3 次改动、你 2 次改动」（独占一行，放在标题和按钮下面，窄屏上也读得全；标题不再截断，放不下就换行；预览开着时有新版本，人数和次数跟着更新）（宿主的 `versionsAfter`，不管面板列的是本会话还是全部）；恢复的回答里有 `skippedLocked` 时提示一行「有 N 个锁着的元素没有恢复」，一个都没恢复时说明是因为都锁着、不说「已恢复」；没有这个键时和以前一样。 |
+
+## 2026-12-16：撤销、重做涉及多个元素的一步时也按字段合并
+
+人的撤销键只撤人自己的操作，不动助手的改动。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/whiteboard-core/src/history/board-diff.ts` | `applyBoardDiff` 不再把「改了多个元素、且改了位置、大小、锁定之外的字段」的一步整个值覆盖。每个元素像单元素的一步那样，只恢复这一步改过的字段（和同组联动的字段），助手之后改的别的字段保留。删去只为那条规则存在的 `GEOMETRY_FIELDS`、`diffChangesOnlyGeometry`。整个值覆盖仍用于 `force`（提交一步时落到当前文档、版本恢复），以及表格、重画的 SVG 图。 |
+
+一步里新建、删除的元素处理不变，与单元素的一步一致：撤销时新建的元素整个删掉（助手后来改过它也一样），删掉的元素按删之前的样子放回；步骤之后助手已删掉的元素，撤销和重做都不把它救回来。人和助手改了同一个字段时，人撤销仍把助手的值盖回去（`mergeChangedFields`）；用过「问助手」后助手的写入记成一步「助手的回答」放进人的撤销栈（`services/sync.ts`）。这两处这次没动。
+
 ## 2026-12-12 白板窄屏布局和简体中文界面
 
 - `whiteboard-editor/index.html` 和 `src/` 下的画布、工具、菜单、键盘操作、批注、提示及无障碍说明使用简体中文。顶端安全区由 Coda 外壳留出。窄屏工具栏保持单行，在空间不足时可横向滚动。
