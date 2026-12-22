@@ -714,10 +714,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       return { after, changes, touched };
     }
 
-    // 预演里连带改到的、现在锁着的文档（不是这些写入写到的）。
-    cascadedLocks(writes) {
+    // 预演里连带改到的、要保持现状的文档：现在锁着的，和 `kept` 里已经决定跳过的（不是这些写入写到的）。
+    cascadedKept(writes, kept) {
       const { changes, touched } = this.simulate(writes);
-      return [...changes.keys()].filter((path) => !touched.includes(path) && this.format.isLocked(path, this.documents.get(path)));
+      return [...changes.keys()].filter((path) => !touched.includes(path) && (kept.has(path) || this.format.isLocked(path, this.documents.get(path))));
     }
 
     // 预演里写进来的 set 在规整时被丢掉的（如箭头连着的元素不在）。
@@ -928,16 +928,16 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           .filter((path) => paths === undefined || paths.includes(path))
           .map((path) => (target.has(path) ? { op: 'set', path, data: target.get(path) } : { op: 'delete', path }));
         // 软锁：现在锁着的文档不恢复（含目标版本里没有、现在有且锁着的：不删），其余照常。按这一刻的现状判断。
-        // 因为锁而恢复不了的也跳过，而不是让严格规整把整批判成错误：
-        // - 恢复一个文档会连带改掉锁着的别的文档（如删掉锁着的箭头连着的元素）：引起这个连带改动的写入跳过；
+        // 因为锁而恢复不了的也跳过，而不是让严格规整把整批判成错误。跳过的都保持现状，和锁着的一样不许被别的写入连带改掉：
+        // - 恢复一个文档会连带改掉锁着的、或已经跳过的别的文档（如删掉这样的箭头现在连着的元素）：引起这个连带改动的写入也跳过；
         // - 锁着的文档保持现状，使目标版本里的某个文档恢复出来站不住（如箭头连着的元素还是现在锁着的那一份，不是盒子）：它在规整时会被丢掉，跳过。
         //   只算「不锁的话就不会被丢」的：不是锁造成的（部分恢复缺了端点等）照旧交给严格规整，以 invalid 拒绝。
         const { format } = this;
-        const skipped = [];
+        const kept = new Set(); // 跳过的文档
         if (format.isLocked) {
           const skip = (dropped) => {
-            skipped.push(...dropped);
-            writes = writes.filter((write) => !dropped.includes(write));
+            for (const { path } of dropped) kept.add(path);
+            writes = writes.filter(({ path }) => !kept.has(path));
           };
           const everything = writes;
           const alwaysDropped = new Set(this.droppedWrites(everything).map((write) => write.path));
@@ -948,13 +948,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
               skip(dropped);
               continue;
             }
-            if (this.cascadedLocks(writes).length === 0) break;
-            const culprits = writes.filter((write) => this.cascadedLocks([write]).length > 0);
+            if (this.cascadedKept(writes, kept).length === 0) break;
+            const culprits = writes.filter((write) => this.cascadedKept([write], kept).length > 0);
             if (culprits.length === 0) break;
             skip(culprits);
           }
         }
-        const skippedLocked = [...new Set(skipped.map((write) => format.entityId(write.path) ?? write.path))].sort();
+        const skippedLocked = [...kept].map((path) => format.entityId(path) ?? path).sort();
         const left = skippedLocked.length > 0 ? { skippedLocked } : {};
         // 跳过了锁着的之后，要看规整之后文件会不会真的变（拟的写入里剩下的可能规整后和现在一样）；不变就什么也不写。
         // 与锁无关、本来就恢复不了的写入（规整会丢掉，如缺端点的箭头）还在时不提前返回：照旧交给严格规整，以 invalid 拒绝。

@@ -383,6 +383,38 @@ test('恢复：锁着的元素保持现状使目标版本里的箭头站不住�
   }
 });
 
+test('恢复：已经跳过的箭头也保持现状——会连带删掉它的写入（删掉它现在连着的新盒子）一并跳过、列出，别的照常恢复', async (t) => {
+  const env = await baselineEnv(t);
+  // e3、e4、e5 是盒子，e6 是 e3 → e4 的箭头。版本 1 是起点。
+  const base = await version(env);
+  const original5 = await textOf(env, 'e5');
+  // e3 换成带锁的箭头；e6 改连到新加的盒子 added；另有一个无关的新便签和 e5 的改字。
+  await person(env, [
+    { op: 'set', path: 'elements/added', data: { type: 'shape', shape: 'rect', x: 900, y: 0, w: 100, h: 80, text: 'added' } },
+    { op: 'set', path: 'elements/e6', data: { type: 'arrow', from: 'added', to: 'e4' } },
+    { op: 'set', path: 'elements/e3', data: { type: 'arrow', from: 'e4', to: 'e5', locked: true } },
+    { op: 'set', path: 'elements/extra', data: { type: 'note', x: 900, y: 300, text: '无关的新元素' } },
+    update('elements/e5', { text: 'e5 改后' }),
+  ]);
+  const elements = async () => new Map((await env.buffer.snapshot(env.id)).documents.map((doc) => [doc.path, doc.data]));
+  const before = await elements();
+  assert.deepEqual([before.get('elements/e6').from, before.get('elements/e6').to], ['added', 'e4'], '前提：e6 现在连着新加的盒子');
+  for (const [name, restore] of Object.entries({
+    agent: async () => env.call('restore', { file: FILE, version: base, current: await version(env) }),
+    person: async () => (await env.svc('POST', `/files/${env.id}/history/restore`, { session: 's1', version: base })).body,
+  })) {
+    const answer = await restore();
+    // e3 锁着；e6 要的 e3 不是盒子，恢复不了；added 一删 e6 就跟着没了，所以也留下。
+    assert.deepEqual(answer.skippedLocked, ['added', 'e3', 'e6'], name);
+    assert.deepEqual(answer.changed.filter((path) => path !== 'board/meta').sort(), ['elements/e5', 'elements/extra'], name);
+    const after = await elements();
+    for (const id of ['added', 'e3', 'e6']) assert.deepEqual(after.get(`elements/${id}`), before.get(`elements/${id}`), `${name}：跳过的 ${id} 保持现状`);
+    assert.equal(after.get('elements/e5').text, original5, `${name}：e5 照常恢复`);
+    assert.equal(after.has('elements/extra'), false, `${name}：无关的新元素照常删掉`);
+    await person(env, [{ op: 'set', path: 'elements/extra', data: { type: 'note', x: 900, y: 300, text: '无关的新元素' } }, update('elements/e5', { text: 'e5 改后' })]); // 下一种方式再来一遍
+  }
+});
+
 test('恢复：只有「目标版本没有、现在有且锁着」的元素有差别——什么也不写，两边都回 version: null 并列出，ops.jsonl 不多一行', async (t) => {
   const env = await baselineEnv(t);
   const base = await version(env);
@@ -447,18 +479,24 @@ async function randomRestore(t, seed, actor) {
   const target = new Map(before);
   const ids = [...before.keys()].filter((path) => path.startsWith('elements/')).map((path) => path.slice(9));
   const boxes = ids.filter((id) => ['note', 'shape', 'container', 'text'].includes(before.get(`elements/${id}`).type));
+  const arrows = ids.filter((id) => before.get(`elements/${id}`).type === 'arrow');
   // 第二个版本：随机的一批人写入（换类型、删、加、加锁、改字）。人的写入过规整，写不进去的整条丢掉没关系。
   const writes = [];
   const touch = (id) => `elements/${id}`;
   for (let n = 0; n < 2 + Math.floor(random() * 6); n += 1) {
-    const kind = pick(['lock', 'lock', 'toArrow', 'toNote', 'delete', 'text', 'addBox', 'addArrow']);
+    const kind = pick(['lock', 'lock', 'toArrow', 'toNote', 'delete', 'text', 'addBox', 'addArrow', 'retarget', 'retarget']);
     const id = pick(ids);
     if (kind === 'lock') writes.push(update(touch(id), { locked: true }));
     else if (kind === 'toArrow') writes.push({ op: 'set', path: touch(id), data: { type: 'arrow', from: pick(boxes), to: pick(boxes), ...(random() < 0.5 ? { locked: true } : {}) } });
     else if (kind === 'toNote') writes.push({ op: 'set', path: touch(id), data: { type: 'note', x: 10, y: 10, text: `换成便签 ${id}`, ...(random() < 0.4 ? { locked: true } : {}) } });
     else if (kind === 'delete') writes.push({ op: 'delete', path: touch(id) });
     else if (kind === 'text') writes.push(update(touch(id), { text: `改 ${n}` }));
-    else if (kind === 'addBox') writes.push({ op: 'set', path: `elements/z${n}`, data: { type: 'note', x: 5, y: 5, text: 'new', ...(random() < 0.5 ? { locked: true } : {}) } });
+    else if (kind === 'retarget') {
+      // 原有的箭头改连到新加的盒子，原来的一端多半换成锁着的箭头：恢复时箭头跳过，新盒子删不得
+      const arrow = pick(arrows);
+      writes.push({ op: 'set', path: `elements/w${n}`, data: { type: 'note', x: 5, y: 5, text: 'new' } }, { op: 'set', path: touch(arrow), data: { type: 'arrow', from: `w${n}`, to: pick(boxes) } });
+      if (random() < 0.7) writes.push({ op: 'set', path: touch(before.get(touch(arrow)).from), data: { type: 'arrow', from: pick(boxes), to: pick(boxes), locked: true } });
+    } else if (kind === 'addBox') writes.push({ op: 'set', path: `elements/z${n}`, data: { type: 'note', x: 5, y: 5, text: 'new', ...(random() < 0.5 ? { locked: true } : {}) } });
     else writes.push({ op: 'set', path: `elements/y${n}`, data: { type: 'arrow', from: pick(boxes), to: pick(boxes), ...(random() < 0.5 ? { locked: true } : {}) } });
   }
   await env.buffer.write(env.id, writes, { actor: 'person', session: 's1' }).catch(() => {});
