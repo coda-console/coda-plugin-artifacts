@@ -812,6 +812,50 @@ export async function b2Checks(h) {
     return `预检放行前又来一条：列表上是「${waiting}」，一次交出 2 条；报完一条还是「已发送」，两条都报完「${ended}」后淡出`;
   });
 
+  await step('send-all-row-late-round', '助手按上一轮的编号迟到地再报一次：这一次交出的那一行不提前收尾，也不算进没处理成的；实际只交出一条时一样', async () => {
+    await closeAllCards().catch(() => {});
+    await retire(...(await h.comments.list(fileId)).threads.filter((one) => one.status === 'open'));
+    const rowOf = async (text) => (await askRows()).find((row) => row.startsWith(text));
+    const reportRound = (thread, round, result) => h.tool('reply', { file: FILE, thread: `${thread.id}#${round}`, text: `第 ${round} 轮 ${result}`, result });
+    /** 交出过一轮、助手报完了、人又追问的一条：再交出就是第 2 轮。 */
+    const followedUp = async (elem, text) => {
+      const thread = await newThreadOn(elem, text);
+      await h.comments.send(fileId, thread.id, { session: h.SESSION });
+      await reportRound(thread, 1, 'done');
+      await h.comments.reply(fileId, thread.id, '再改一下');
+      return thread;
+    };
+    // a. 追问的一条（第 2 轮）和一条新的一起交出；助手先迟到地又报一次第 1 轮，再报完新的那条。
+    const pair = [await followedUp('e1', '迟到 a'), await newThreadOn('e3', '迟到 a')];
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${pair[1].id}"]`));
+    await bulkSend(pair);
+    await reportRound(pair[0], 1, 'failed');
+    await reportRound(pair[1], 1, 'done');
+    await sleep(1200);
+    const status = (await h.comments.thread(fileId, pair[0].id)).agent?.status;
+    if (status !== 'replied') throw new Error(`前提不成立：迟到的回报应让线程写成已回复，实际 ${status}`);
+    const waiting = await rowOf('2 条批注');
+    if (!waiting?.includes('已发送')) throw new Error(`追问的那一轮还没报，这一行不该收尾：${waiting ?? '没有这一行'}`);
+    await reportRound(pair[0], 2, 'done');
+    const ended = await until('这一轮报完，这一行写「已处理」', async () => { const row = await rowOf('2 条批注'); return row?.includes('已处理') && row; }, 8000);
+    if (ended.includes('没处理成')) throw new Error(`上一轮的「没做成」算进了这一次：${ended}`);
+    await until('淡出', async () => !(await rowOf('2 条批注')), 8000);
+    // b. 只有追问的这一条：普通的一行，也只认这一轮。
+    const only = await followedUp('e1', '迟到 b');
+    await until('图钉', () => h.deepHas(`[data-comment-pin="${only.id}"]`));
+    await openAndArm(1);
+    await clickSend();
+    await until('有这一行', async () => (await rowOf('迟到 b'))?.includes('已发送'));
+    await reportRound(only, 1, 'done');
+    await sleep(1200);
+    const single = await rowOf('迟到 b');
+    if (!single?.includes('已发送')) throw new Error(`只交出一条时，上一轮迟到的回报也不该让这一行收尾：${single ?? '没有这一行'}`);
+    await reportRound(only, 2, 'done');
+    const singleEnded = await until('这一轮报完，这一行收尾', async () => { const row = await rowOf('迟到 b'); return row?.includes('已完成') && row; }, 8000);
+    await retire(...pair, only);
+    return `两条：迟到的回报之后还是「${waiting}」，这一轮报完「${ended}」；一条：「${single}」→「${singleEnded}」`;
+  });
+
   await step('restore-later-follows', '预览开着时又有新改动：横幅里的「之后还有」跟着更新，恢复前看到的是最新的', async () => {
     const thread = await newThread('预览时又有改动', { send: true });
     const item = `${thread.id}#1`;
@@ -850,6 +894,30 @@ export async function b2Checks(h) {
     } finally {
       h.net.itemsBefore = null;
     }
+  });
+
+  await step('restore-version-unreadable-stub', '（桩）回到这条之前：这一版暂时读不了（连不上模块）——说暂时读不到，不说它没了，不打开面板；能读之后再点就打开', async () => {
+    const thread = await newThread('暂时读不了的', { send: true });
+    await assistantWrite(`${thread.id}#1`, 'e4', { text: '桩：暂时读不了' });
+    h.net.versionFail = true;
+    try {
+      await openCard(thread.id);
+      await waitItem();
+      await dismissToasts();
+      await h.clickDeep('[role="menuitem"]', '回到这条之前');
+      await until('说明暂时读不到', async () => (await toastText()).includes('暂时读不到这条批注之前的版本'));
+      if ((await toastText()).includes('不在历史记录里')) throw new Error(`读不了却说版本没了：${await toastText()}`);
+      if (await h.deepHas('.wb-history-panel')) throw new Error('读不了却打开了面板');
+      await dismissToasts();
+    } finally {
+      h.net.versionFail = false;
+    }
+    await goBefore(thread.id);
+    await until('预览打开', async () => (await banner()).length > 0);
+    await h.clickDeep('.wb-history-banner button', '返回当前版本');
+    await h.closeHistoryPanel();
+    await retire(thread);
+    return '读不了时一行「暂时读不到这条批注之前的版本，请稍后再试一次」，没有打开面板；能读之后再点，预览打开';
   });
 
   await step('restore-items-failed-stub', '（桩）回到这条之前：模块读不了版本记录（/items 回 log_failed）——这一项不出现，也不弹错误', async () => {

@@ -34,7 +34,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
-import { noteThreadChanged, noteThreadsPresent, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
+import { followHandedItems, noteThreadChanged, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
@@ -91,8 +91,8 @@ const createBoardComments = () => createComments<BoardAnchor>({
   useThreadItems: (thread) => useRestoreItems(thread, () => boardComments.store.getState().setActive(null)),
   heard: (threads) => {
     for (const thread of threads) noteThreadChanged(thread);
-    // A thread a request row was waiting for may be gone from the list altogether.
-    noteThreadsPresent(new Set(boardComments.store.getState().threads.map((thread) => thread.id)));
+    // Whatever changed may have ended an item a "send all" row waits for.
+    followHandedItems();
   },
   noun: 'board',
   maxThreads: MAX_THREADS,

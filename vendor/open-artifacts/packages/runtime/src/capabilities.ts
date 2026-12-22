@@ -700,10 +700,19 @@ export interface CommentsCapability {
    */
   onRestorePointsChange?(listener: () => void): () => void;
   /**
-   * Coda Artifacts: of the threads' latest rounds, how many the agent answered "could not do it" (a thread itself only
-   * says it was answered). `null`: the record could not be read. Never rejects.
+   * Coda Artifacts: where the items of a hand-over stand ({@link CommentsHandout.send}'s `handed`): how many the agent
+   * still owes an answer (`open`), how many it answered "could not do it" (`failed`). An item is one round of a
+   * thread, and only that round counts: a late answer to an earlier round, or a later hand-over of the same thread,
+   * changes the thread but not the item. An item taken back, or whose thread was deleted or closed, is not waited for.
+   * While the record cannot be read this keeps trying; `null`: the page is gone. Never rejects.
    */
-  itemOutcomes?(threads: readonly string[]): Promise<{ failed: number } | null>;
+  itemOutcomes?(items: readonly string[]): Promise<{ open: number; failed: number } | null>;
+}
+
+/** One thread as it was handed over: `item` names the round of it the host recorded. */
+export interface CommentHandedItem {
+  thread: string;
+  item: string;
 }
 
 /** What {@link CommentsCapability.handout} offers. */
@@ -717,7 +726,7 @@ export interface CommentsHandout {
    * afterwards, how many went out and which ones (`handed`: what the host actually handed over, which can differ from
    * {@link CommentsHandout.ready} read a moment before); rejects with a message a person can read.
    */
-  send(): Promise<{ threads: CommentThread[]; sent: number; handed?: string[] }>;
+  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }>;
 }
 
 /* -------------------------------------------------------------------------- */

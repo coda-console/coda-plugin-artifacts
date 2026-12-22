@@ -4,7 +4,9 @@ import test from 'node:test';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { authorOf, connectHistory } from '../plugin/view/host/capabilities/history.mjs';
 import { baselineEnv } from './support/baseline.mjs';
-import { report, writeText } from './support/items.mjs';
+import { FILE } from './support/env.mjs';
+import { defer, report, writeText } from './support/items.mjs';
+import { enqueue, handout, withdraw } from './support/queue.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 test('回到这条之前：每个线程取最近一轮的 before，为 null 或没有这个键的不给；版本记录读不了（log_failed）时回答空，不报错', async (t) => {
@@ -63,36 +65,99 @@ test('回到这条之前：白板有改动时通知（一阵连着的改动只�
   view.close();
 });
 
-test('回到这条之前：重连后经快照补回写入也通知（断线期间的改动不会再当 change 推来）；通知后读到的是新的 before', async (t) => {
+test('回到这条之前：重连后经快照补回写入也通知（断线期间的改动不会再当 change 推来）；通知后读到的是新的 before', { timeout: 20_000 }, async (t) => {
   const env = await baselineEnv(t);
   viaModule(t, env);
   const thread = await env.comments.create(env.id, { anchor: '#wb-e4', label: 'e4', location: { ids: ['e4'] }, text: '改一下', session: 's1' });
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const view = connectComments({ id: env.id, session: 's1' });
-  const seen = [];
-  view.capability.onRestorePointsChange(async () => seen.push(await view.capability.restorePoints()));
+  const reread = defer();
+  view.capability.onRestorePointsChange(() => reread.resolve(view.capability.restorePoints()));
   assert.deepEqual(await view.capability.restorePoints(), {}, '助手还没写');
   await writeText(env, '断线期间助手写的', { item: `${thread.id}#1`, elem: 'e4' }); // 视图没收到 change
   view.take({ type: 'snapshot' }); // 重连：只有快照
-  await new Promise((done) => setTimeout(done, 500));
-  assert.equal(seen.length, 1, '快照也通知了');
-  assert.ok(Number.isInteger(seen[0][thread.id]), `读到真实的 before：${JSON.stringify(seen[0])}`);
+  const points = await reread.promise; // 等通知后的那次读取真的读完；一直不通知就由测试超时报出来
+  assert.ok(Number.isInteger(points[thread.id]), `读到真实的 before：${JSON.stringify(points)}`);
   view.close();
 });
 
-test('这几条线程最近一轮里助手报了「没做成」的有几条：线程上只有 replied，分不出，要读条目；读不了回答 null', async (t) => {
+test('交出去的几个条目：只看这几轮自己的状态——上一轮迟到的回报、之后再交出的一轮都不算；没做成的照条数算', async (t) => {
   const env = await baselineEnv(t);
-  let failing = false;
-  viaModule(t, env, { override: (path) => (failing && path.endsWith('/items') ? { status: 500, body: { error: { code: 'log_failed', message: '读不了' } } } : undefined) });
-  const [a, b, c] = [await env.comments.create(env.id, { anchor: '#wb-e3', label: 'e3', location: { ids: ['e3'] }, text: 'a', session: 's1' }), await env.comments.create(env.id, { anchor: '#wb-e4', label: 'e4', location: { ids: ['e4'] }, text: 'b', session: 's1' }), await env.comments.create(env.id, { anchor: '#wb-e5', label: 'e5', location: { ids: ['e5'] }, text: 'c', session: 's1' })];
-  for (const one of [a, b, c]) await env.comments.send(env.id, one.id, { session: 's1' });
+  viaModule(t, env);
+  const thread = (label) => env.comments.create(env.id, { anchor: `#wb-${label}`, label, location: { ids: [label] }, text: `改 ${label}`, session: 's1' });
+  const give = async (...threads) => {
+    await enqueue(env, threads.map((one) => one.id));
+    return (await handout(env)).body.items;
+  };
+  const [a, b] = [await thread('e3'), await thread('e4')];
+  assert.deepEqual(await give(a), [`${a.id}#1`]);
   await report(env, `${a.id}#1`, 'done');
-  await report(env, `${b.id}#1`, 'failed');
+  await env.comments.reply(env.id, a.id, '再改一下');
+  const items = await give(a, b);
+  assert.deepEqual(items, [`${a.id}#2`, `${b.id}#1`]);
   const view = connectComments({ id: env.id, session: 's1' });
-  assert.deepEqual(await view.capability.itemOutcomes([a.id, b.id, c.id]), { failed: 1 });
-  assert.deepEqual(await view.capability.itemOutcomes([a.id]), { failed: 0 });
-  assert.deepEqual(await view.capability.itemOutcomes(['t-gone']), { failed: 0 }, '被删的线程没有条目，不算失败');
-  failing = true;
-  assert.equal(await view.capability.itemOutcomes([a.id]), null);
+  await view.capability.list();
+  const outcomes = () => view.capability.itemOutcomes(items);
+  assert.deepEqual(await outcomes(), { open: 2, failed: 0 });
+  // 助手又按上一轮的编号报了一次：线程写成「已回复」，这一轮还没有
+  await report(env, `${a.id}#1`, 'failed');
+  assert.equal((await env.comments.thread(env.id, a.id)).agent.status, 'replied', '前提：线程上看已经回复了');
+  await report(env, `${b.id}#1`, 'done');
+  assert.deepEqual(await outcomes(), { open: 1, failed: 0 }, '上一轮迟到的回报不算数，也不算进没做成的');
+  await report(env, `${a.id}#2`, 'failed');
+  assert.deepEqual(await outcomes(), { open: 0, failed: 1 });
+  // 之后又交出新的一轮、又做成了：这一次交出的结果不变
+  await env.comments.reply(env.id, a.id, '第三次');
+  assert.deepEqual(await give(a), [`${a.id}#3`]);
+  await report(env, `${a.id}#3`, 'done');
+  assert.deepEqual(await outcomes(), { open: 0, failed: 1 });
   view.close();
+});
+
+test('交出去的几个条目：线程被删、被人关闭、被撤回的不再等；助手关闭的算处理完', async (t) => {
+  const env = await baselineEnv(t);
+  viaModule(t, env);
+  const threads = [];
+  for (const label of ['e3', 'e4', 'e5', 'e8']) threads.push(await env.comments.create(env.id, { anchor: `#wb-${label}`, label, location: { ids: [label] }, text: `改 ${label}`, session: 's1' }));
+  const [removed, closed, taken, resolved] = threads;
+  await enqueue(env, threads.map((one) => one.id));
+  const { items } = (await handout(env)).body;
+  const view = connectComments({ id: env.id, session: 's1' });
+  const outcomes = async () => {
+    view.take({ type: 'snapshot' }); // 视图手里的线程跟上
+    await view.capability.list();
+    return view.capability.itemOutcomes(items);
+  };
+  assert.deepEqual(await outcomes(), { open: 4, failed: 0 });
+  await env.comments.remove(env.id, removed.id);
+  assert.deepEqual(await outcomes(), { open: 3, failed: 0 }, '删掉的');
+  await env.comments.setResolved(env.id, closed.id, true);
+  assert.deepEqual(await outcomes(), { open: 2, failed: 0 }, '人关闭的');
+  assert.equal((await withdraw(env, `${taken.id}#1`)).status, 200);
+  assert.deepEqual(await outcomes(), { open: 1, failed: 0 }, '撤回的');
+  await env.call('resolve', { file: FILE, thread: `${resolved.id}#1` });
+  assert.deepEqual(await outcomes(), { open: 0, failed: 0 }, '助手关闭的');
+  view.close();
+});
+
+test('交出去的几个条目：读不了时不说处理完了，过一会儿自己再读；页面关掉就不再读，回答 null', { timeout: 20_000 }, async (t) => {
+  const env = await baselineEnv(t);
+  let failures = 2;
+  let reads = 0;
+  viaModule(t, env, {
+    override: (path) => {
+      if (!path.endsWith('/items')) return undefined;
+      reads += 1;
+      return failures > 0 && failures-- ? { status: 500, body: { error: { code: 'log_failed', message: '读不了' } } } : undefined;
+    },
+  });
+  const thread = await env.comments.create(env.id, { anchor: '#wb-e3', label: 'e3', location: { ids: ['e3'] }, text: 'a', session: 's1' });
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  const view = connectComments({ id: env.id, session: 's1' });
+  assert.deepEqual(await view.capability.itemOutcomes([`${thread.id}#1`]), { open: 1, failed: 0 });
+  assert.equal(reads, 3, '失败两次之后读到');
+  failures = Infinity;
+  const pending = view.capability.itemOutcomes([`${thread.id}#1`]);
+  view.close();
+  assert.equal(await pending, null);
 });

@@ -5,13 +5,14 @@
  * The host knows, for each thread the agent has written for, the version just before its latest round of work began
  * (`comments.restorePoints()`). The menu row shows only for such threads. Choosing it opens the version panel on that
  * version, read-only; restoring it (the whole version, or picked elements) is the panel's own, unchanged flow, and the
- * preview says who made the changes after it. A version the host no longer keeps is told in one line.
+ * preview says who made the changes after it. A version the host no longer keeps, or cannot read just now, is told in
+ * one line.
  */
 
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
-import type { CommentThread, CommentsCapability } from '@openartifactsai/runtime';
+import { isArtifactError, type CommentThread, type CommentsCapability } from '@openartifactsai/runtime';
 import { maybeSession } from '../services/session.ts';
 import { createCoalescedReader } from './coalesce.ts';
 import { historyCapability, previewVersion, toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
@@ -47,14 +48,20 @@ export function resetRestorePoints(): void {
   useRestorePoints.setState({ owner: null, before: {} });
 }
 
-/** The version panel on the version before the agent's work on a comment; a version no longer kept is said in one line. */
+/** The version panel on the version before the agent's work on a comment; when it cannot be opened, one line says why. */
 export async function goBeforeComment(n: number): Promise<void> {
   const history = historyCapability();
   if (!history) return;
   try {
     await history.files(n);
-  } catch {
-    if (history === historyCapability()) toast.add({ title: '找不到这条批注之前的版本', description: '它已经不在历史记录里了。' });
+  } catch (error) {
+    if (history !== historyCapability()) return;
+    // Only "not found" means the version is gone: with the host out of reach it may well still be there.
+    toast.add(
+      isArtifactError(error, 'not_found')
+        ? { title: '找不到这条批注之前的版本', description: '它已经不在历史记录里了。' }
+        : { title: '暂时读不到这条批注之前的版本', description: '请稍后再试一次。' },
+    );
     return;
   }
   if (history !== historyCapability()) return;

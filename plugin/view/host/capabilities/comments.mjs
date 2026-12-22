@@ -8,7 +8,8 @@
 //   过期时 list 也先重新列出；列出失败就过一会儿再试（0.25～5 秒逐次加长），直到取到这个版本或更新的为止。
 // - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭），
 //   事件流里来了 queue、comments、快照就重新取；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
-//   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；失败抛人能看懂的话。
+//   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；回答实际交出的条目，失败抛人能看懂的话。
+// - itemOutcomes（同样是我们加的）：交出去的那几个条目现在怎样（GET /items 里它们自己的状态，不看线程的状态），请求列表里那一行据此收尾。
 // - onRestorePointsChange（同样是我们加的）：事件流里来了白板的改动（助手可能刚写过某个线程）就通知一次（停手 RESTORE_NOTIFY_MS 后，一阵改动只通知一次），
 //   卡片开着时据此重读 restorePoints，不靠定时器。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
@@ -21,6 +22,8 @@ const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict'
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // 交给助手时，线程在流程的这几站才算还没交出去。
 const NOT_HANDED = new Set(['draft', 'queued']);
+// 条目（一轮交办）还没结束的状态。
+const UNFINISHED = new Set(['delivered', 'processing']);
 // 白板改动之后过多久通知「回到这条之前」的数据可能变了（一阵连着的改动只通知一次）。
 const RESTORE_NOTIFY_MS = 300;
 
@@ -152,6 +155,16 @@ export function connectComments({ id, session, target = () => session }) {
     .filter((thread) => thread.status === 'open' && thread.messages.at(-1)?.author?.kind === 'person' && NOT_HANDED.has(stations.get(thread.id)))
     .map((thread) => thread.id));
   const act = (action, body) => call(`${base}/${action}`, { ...body, session }, { signal }).then(({ thread }) => thread, failed);
+  // 等一会儿再试；页面关掉就不等了。
+  const pause = (ms) => new Promise((done) => {
+    const stop = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      done();
+    };
+    const timer = setTimeout(stop, ms);
+    signal.addEventListener('abort', stop);
+  });
 
   const capability = {
     async list() {
@@ -196,9 +209,8 @@ export function connectComments({ id, session, target = () => session }) {
         }
         // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
         await Promise.all([refresh(), refreshStations()]).catch(() => {});
-        // 实际交出的以预检之后取到的为准（点击到交出之间线程可能变了）；信已送出但没能记上的（被删、被撤回）不算。
-        const left = new Set((answer.skipped ?? []).map((one) => one.thread));
-        const handed = picked.filter((one) => !left.has(one));
+        // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
+        const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
         return { threads: structuredClone(threads), sent: handed.length, handed };
       },
     },
@@ -206,16 +218,25 @@ export function connectComments({ id, session, target = () => session }) {
       restoreListeners.add(listener);
       return () => restoreListeners.delete(listener);
     },
-    // 这几个线程最近一轮的结果里有几个是助手报了「没做成」（GET /items 的 state 为 failed；线程上只有 replied，分不出）；读不了回答 null。
+    // 这几个条目（handout.send 的 handed）里，助手还欠着几个（open）、报了「没做成」的几个（failed）。只看条目自己的状态：线程上只有最近一次的 replied，
+    // 早先一轮迟到的回报、之后再交出的一轮都会改它。线程被删（条目跟着没了）、被人关闭、被撤回的不再等。
+    // 读不了就过一会儿再读，直到读到为止：不知道的时候不说处理完了。页面关掉后回答 null。
     async itemOutcomes(ids) {
-      try {
-        const { items } = await call(`files/files/${id}/items`, undefined, { signal });
-        const latest = new Map();
-        for (const item of items ?? []) if (ids.includes(item.thread) && (!latest.has(item.thread) || item.round > latest.get(item.thread).round)) latest.set(item.thread, item);
-        return { failed: [...latest.values()].filter((item) => item.state === 'failed').length };
-      } catch {
-        return null;
+      for (let tries = 0; !signal.aborted; tries += 1) {
+        // 先看线程、后读条目：助手关闭线程时，它的条目在同一步里已经结束，不会当成人关闭的。
+        const closed = new Set(threads.filter((one) => one.status !== 'open').map((one) => one.id));
+        try {
+          const { items } = await call(`files/files/${id}/items`, undefined, { signal });
+          const mine = items.filter((one) => ids.includes(one.item));
+          return {
+            open: mine.filter((one) => UNFINISHED.has(one.state) && !closed.has(one.thread)).length,
+            failed: mine.filter((one) => one.state === 'failed').length,
+          };
+        } catch {
+          if (!signal.aborted) await pause(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);
+        }
       }
+      return null;
     },
     async restorePoints() {
       try {

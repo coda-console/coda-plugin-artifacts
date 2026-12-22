@@ -257,8 +257,8 @@ const net = {
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
-  // itemsFail 让 /items 回答 log_failed；restoreStub 直接回答 history/restore（不真的恢复）。
-  itemsBefore: null, itemsFail: false, restoreStub: null,
+  // itemsFail 让 /items 回答 log_failed；versionFail 让读某一版（history/<版本>）回答 unavailable；restoreStub 直接回答 history/restore（不真的恢复）。
+  itemsBefore: null, itemsFail: false, versionFail: false, restoreStub: null,
   // 真实的恢复回答（history/restore，没被桩替掉的）：{ status, body }，按发生的先后。
   restoreLog: [],
   // holdQueue 为真时，GET /files/<编号>/queue（「全部发给助手」点击时的预检）扣住，等 releaseQueue 放行。
@@ -331,6 +331,9 @@ async function serveService(req, res, url) {
     return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(net.restoreStub));
   }
   if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/queue$/.test(rest.join('/')) && net.holdQueue) await new Promise((go) => net.heldQueue.push(go));
+  if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/history\/\d+$/.test(rest.join('/')) && net.versionFail) {
+    return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台读不了这一版' } }));
+  }
   const itemsRoute = id === 'files' && /^files\/[^/]+\/items$/.test(rest.join('/'));
   if (itemsRoute && net.itemsFail) {
     return res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'log_failed', message: '版本记录读不了（测试台）' } }));

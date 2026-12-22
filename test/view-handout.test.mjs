@@ -133,7 +133,7 @@ test('全部发给助手：预检读队列失败一次、随后恢复：可交�
   assert.deepEqual([...view.capability.handout.ready()].sort(), ids, '取不到的时候留着上次的，按钮不会变灰');
   const answer = await view.capability.handout.send();
   assert.equal(answer.sent, 2, '服务恢复后原来可交的直接再发');
-  assert.deepEqual([...answer.handed].sort(), ids);
+  assert.deepEqual(answer.handed.map((one) => one.thread).sort(), ids);
   // 没有预检、而是事件触发的读取失败：自己过一会儿重取，不用等下一个事件。
   const c = await personThread(env, 'e5');
   queueFailures = 1;
@@ -142,7 +142,7 @@ test('全部发给助手：预检读队列失败一次、随后恢复：可交�
   view.close();
 });
 
-test('全部发给助手：回答里的 handed 是实际交出的：投递期间被删的不算，没有可交的为空', async (t) => {
+test('全部发给助手：回答里的 handed 是实际交出的条目（线程和它这一轮的编号）：投递期间被删的不算，没有可交的为空', async (t) => {
   let release;
   let told = 0;
   const hold = new Promise((resolve) => { release = resolve; });
@@ -155,7 +155,7 @@ test('全部发给助手：回答里的 handed 是实际交出的：投递期间
   await env.comments.remove(env.id, b.id); // 投递期间被删
   release();
   const answer = await sending;
-  assert.deepEqual(answer.handed, [a.id], '被删的不算交出');
+  assert.deepEqual(answer.handed, [{ thread: a.id, item: `${a.id}#1` }], '被删的不算交出');
   assert.equal(answer.sent, 1);
   assert.equal(answer.threads.some((one) => one.id === b.id), false);
   assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
