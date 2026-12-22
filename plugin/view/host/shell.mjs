@@ -4,6 +4,8 @@
 // 保存状态按 db.mjs 交来的事件算（saveState），显示成一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
 // 版本面板列哪些版本（本会话 / 全部）在面板里切换，不在这里。
+// 文件名是个按钮（.ca-title-btn）：点开文件菜单，里面是「版本历史」，开关编辑器的版本面板（window.codaBoard.history，经 setHistory 接上）；编辑器还没起来、
+// 或这块白板没有版本记录时按钮不可点、也不画箭头。Esc、点菜单外面、选了一项都会收起；用键盘打开时焦点落在第一项上。
 // 「换一个白板」：先清掉这个会话的「上次打开」，清掉了再跳回入口地址（reload.mjs）；清不掉就不跳。
 // 「换一个白板」和「重新打开」时编辑器里还有没保存的改动（save-state.mjs 的 unsaved()），先在栏下（#ca-leave）页内确认，选「等保存完再切换」就等到保存好自动跳；
 // 栏下「重新载入」（启动停住时）不问。
@@ -97,6 +99,9 @@ export function mountShell({ trace, session, signal, generation }) {
   const leaveBar = document.getElementById('ca-leave');
   const entry = entryOf(location.href); // 编辑器加载前记下：重新载入就跳回这里
   const name = shell.querySelector('.ca-name');
+  const fileButton = shell.querySelector('.ca-title-btn');
+  const fileMenu = shell.querySelector('.ca-file-menu');
+  const historyItem = fileMenu.querySelector('[data-action="history"]');
   let filename = '', boardTitle, titleEpoch, titleSeq = -1;
   name.textContent = boardName(filename);
   function updateTitle(event) {
@@ -424,7 +429,48 @@ export function mountShell({ trace, session, signal, generation }) {
     if (data?.type === 'diagnostics-failed') saved.textContent = `没有保存：${data.message}`;
   }, { signal });
 
-  more.addEventListener('click', () => { menu.hidden = !menu.hidden; });
+  // 文件菜单：和「⋯」菜单不同时开着。
+  const closeFileMenu = ({ focus = false } = {}) => {
+    if (fileMenu.hidden) return;
+    fileMenu.hidden = true;
+    fileButton.setAttribute('aria-expanded', 'false');
+    if (focus) fileButton.focus();
+  };
+  fileButton.addEventListener('click', (event) => {
+    const open = fileMenu.hidden;
+    if (!open) return closeFileMenu();
+    menu.hidden = true;
+    fileMenu.hidden = false;
+    fileButton.setAttribute('aria-expanded', 'true');
+    if (event.detail === 0) historyItem.focus(); // 键盘（Enter、空格）打开：焦点进菜单
+  });
+  historyItem.addEventListener('click', () => {
+    closeFileMenu({ focus: true });
+    historyApi?.toggle();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !fileMenu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeFileMenu({ focus: true });
+    }
+  }, { signal, capture: true });
+  document.addEventListener('pointerdown', (event) => {
+    if (!fileMenu.hidden && !fileMenu.contains(event.target) && !fileButton.contains(event.target)) closeFileMenu();
+  }, { signal, capture: true });
+  let historyApi = null; // 编辑器的版本面板开关（window.codaBoard.history）
+  let stopHistory = () => {};
+  signal.addEventListener('abort', () => stopHistory(), { once: true });
+  const showHistory = ({ available, open }) => {
+    fileButton.disabled = !available;
+    historyItem.setAttribute('aria-checked', String(open));
+    if (!available) closeFileMenu();
+  };
+
+  more.addEventListener('click', () => {
+    closeFileMenu();
+    menu.hidden = !menu.hidden;
+  });
   menu.querySelector('[data-action="diagnostics"]').addEventListener('click', () => {
     menu.hidden = true;
     panel.hidden = false;
@@ -447,6 +493,13 @@ export function mountShell({ trace, session, signal, generation }) {
       name.title = path;
       shell.querySelector('.ca-path').textContent = path;
       menu.querySelector('[data-action="switch"]').hidden = false;
+    },
+    /** 编辑器挂上后接上它的版本面板开关：有版本记录时文件名可点，菜单里的勾跟着面板开合。 */
+    setHistory(api) {
+      stopHistory();
+      historyApi = api;
+      stopHistory = api.subscribe(showHistory);
+      showHistory(api.state());
     },
     setSessions(load) {
       loadSessions = load;

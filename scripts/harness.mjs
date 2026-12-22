@@ -26,7 +26,7 @@
 // 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；勾「发给助手」回复，模块调用 tell（替身记下发出的文字，逐项核对）；
 // 用插件工具回复、标记已处理、改元素（经登记的处理函数，当会话去调），一秒内出现在视图里。
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
-// 编辑器的版本面板（缩放菜单的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
+// 编辑器的版本面板（外壳栏文件名下拉里的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
 // 入口和外壳（每种跑法都做）：重新载入视图直接回到上次的白板；发给会话后栏上显示送达和「闲着时发一句话它才读到」，「发给」只列工作目录相同的会话，
 // 没送到的显示原因、能重发；「⋯」里「换一个白板」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
 // 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「关掉视图」；
@@ -66,6 +66,7 @@ import { fileURLToPath } from 'node:url';
 import { activate, buffer, comments } from '../plugin/main.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
+import { b2Checks } from './harness-b2.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -90,7 +91,7 @@ const HOLD_OVER = IOS ? null : 32 * 1024;
 const HEARTBEAT_MS = 2000;
 // 模块的 ping（心跳、冲刷块）一行。
 const PING = `${JSON.stringify({ type: 'ping' })}\n`;
-const TOTAL_TIMEOUT_MS = 180_000;
+const TOTAL_TIMEOUT_MS = 420_000;
 const SESSION = 'harness-session';
 // 别的会话：OTHER 的工作目录和测试台的会话相同（「发给」里应列出），ELSEWHERE 是另一个目录（不应列出）。
 const OTHER = 'harness-other';
@@ -102,7 +103,9 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'history-identity', 'history-restore', 'history-panel',
   'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
-  'parked-undo', 'editor-save-status', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
+  'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
+  // 视图侧的入口（harness-b2.mjs）
+  'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-before-reset', 'send-all-row-outcome', 'send-all-row-actual-none', 'send-all-row-actual-more', 'restore-later-follows', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -253,6 +256,17 @@ const net = {
   streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
+  // itemsFail 让 /items 回答 log_failed；versionFail 让读某一版（history/<版本>）回答 unavailable；restoreStub 直接回答 history/restore（不真的恢复）。
+  itemsBefore: null, itemsFail: false, versionFail: false, restoreStub: null,
+  // 真实的恢复回答（history/restore，没被桩替掉的）：{ status, body }，按发生的先后。
+  restoreLog: [],
+  // holdQueue 为真时，GET /files/<编号>/queue（「全部发给助手」点击时的预检）扣住，等 releaseQueue 放行。
+  holdQueue: false, heldQueue: [],
+  releaseQueue() {
+    net.holdQueue = false;
+    for (const go of net.heldQueue.splice(0)) go();
+  },
   drop() {
     for (const res of net.streams) res.destroy();
     net.streams.clear();
@@ -313,9 +327,35 @@ async function serveService(req, res, url) {
   if (events && net.otherEpoch === 'once') net.otherEpoch = false;
   const aborted = new AbortController();
   res.on('close', () => aborted.abort());
+  if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/')) && net.restoreStub) {
+    return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(net.restoreStub));
+  }
+  if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/queue$/.test(rest.join('/')) && net.holdQueue) await new Promise((go) => net.heldQueue.push(go));
+  if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/history\/\d+$/.test(rest.join('/')) && net.versionFail) {
+    return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台读不了这一版' } }));
+  }
+  const itemsRoute = id === 'files' && /^files\/[^/]+\/items$/.test(rest.join('/'));
+  if (itemsRoute && net.itemsFail) {
+    return res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'log_failed', message: '版本记录读不了（测试台）' } }));
+  }
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readBody(req);
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
-  const response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
+    const copy = response.clone();
+    net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
+  }
+  if (itemsRoute && net.itemsBefore && response.status === 200) {
+    const answer = await response.json();
+    for (const [thread, rounds] of Object.entries(net.itemsBefore)) {
+      for (const { round, before, force } of rounds) {
+        const found = answer.items.find((one) => one.thread === thread && one.round === round);
+        if (found) found.before = force ? before : (found.before ?? before); // 模块自己给了就不动；force 的桩说什么就是什么
+        else answer.items.push({ item: `${thread}#${round}`, thread, round, state: 'done', before });
+      }
+    }
+    response = new Response(JSON.stringify(answer), { status: 200, headers: response.headers });
+  }
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
   if (!response.body) return res.end();
   // 调用方断开时取消读取，下面的循环随即结束，不靠处理函数自己收尾。
@@ -536,24 +576,23 @@ async function clickDeep(h, selector, text = '', index = 0) {
   return at;
 }
 
-/** 打开编辑器的版本面板：缩放菜单里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
+/** 打开编辑器的版本面板：外壳栏文件名下拉里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
 async function openHistoryPanel(h) {
   if (await h.deepHas('.wb-history-panel')) return;
   await h.key('Escape', 'Escape', 27);
-  await h.mouseClick(await h.center('button[aria-label^="缩放 "]'));
-  // Chrome 159 的 iPhone 跑法会忽略菜单刚弹出时的点击，和下面的右键菜单一样。
-  if (IOS) await sleep(700);
-  const items = `${h.DEEP}('[role^="menuitem"]').map((node) => node.textContent.trim() + ':' + (node.getAttribute('aria-checked') ?? '-')).join(' | ')`;
-  const before = await h.evaluate(h.view(), items);
-  await clickDeep(h, '[role^="menuitem"]', '版本历史');
-  // 没打开时记下分得清原因的状态：点之前和现在的菜单项（含勾选）、焦点、缩放。
+  const menuOpen = () => h.evaluate(h.view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
+  if (!(await menuOpen())) await h.mouseClick(await h.center('#ca-shell .ca-title-btn'));
+  await h.until('文件菜单打开', menuOpen);
+  const before = await h.evaluate(h.view(), "document.querySelector('#ca-shell .ca-file-menu [data-action=\"history\"]').outerHTML");
+  await h.mouseClick(await h.center('#ca-shell .ca-file-menu [data-action="history"]'));
+  // 没打开时记下分得清原因的状态：点之前的菜单项、焦点、按钮状态。
   await h.until('版本面板打开', () => h.deepHas('.wb-history-panel')).catch(async (error) => {
     await h.shot('history-open-fail.png');
     const after = await h.evaluate(h.view(), `(() => {
       const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
-      return { items: ${items}, active: deep(document)?.outerHTML.slice(0, 120), zoom: document.querySelector('button[aria-label^="缩放 "]')?.getAttribute('aria-label') };
+      return { active: deep(document)?.outerHTML.slice(0, 120), button: document.querySelector('#ca-shell .ca-title-btn').outerHTML.slice(0, 200), menu: !document.querySelector('#ca-shell .ca-file-menu').hidden };
     })()`);
-    throw new Error(`${error.message}；点之前的菜单 ${before}；现在 ${JSON.stringify(after)}；截图在 ${join(WORK, 'history-open-fail.png')}`);
+    throw new Error(`${error.message}；点之前的菜单项 ${before}；现在 ${JSON.stringify(after)}；截图在 ${join(WORK, 'history-open-fail.png')}`);
   });
 }
 
@@ -624,6 +663,105 @@ async function editorChecks(h) {
   h.results.push(duplicate && duplicate.pill && duplicate.sync === 'error' && duplicate.status.length === 0
     ? { id: 'editor-save-status', label: '编辑器里没有和外壳重复的保存状态', status: 'pass', detail: `编辑器处于 ${duplicate.sync}（有搁置）时，右上角的 pill 里没有保存状态（role=status 的节点 0 个）` }
     : { id: 'editor-save-status', label: '编辑器里没有和外壳重复的保存状态', status: 'fail', detail: `没在出错状态下看到 pill，或 pill 里有保存状态：${JSON.stringify(duplicate)}` });
+
+  // 人的撤销键只撤人自己的操作：一步涉及多个元素时也一样。点选一个形状、按住 ⇧ 加选另外几个，在选区栏里把填充颜色改成紫色，一步改了好几个元素；
+  // 助手之后改了其中一个元素的文字；撤销后这几个元素的颜色都回到改之前、助手的文字还在，重做后颜色又都是紫色、助手的文字还在。
+  // （只挪动位置、大小的多元素步骤本来就按字段合并，证明不了；这里要改位置、大小之外的字段。）
+  await h.step('undo-multi-element', '多个元素一起改了颜色之后助手改了其中一个的文字：撤销、重做只动颜色，助手的文字保留', async () => {
+    const mod = process.platform === 'darwin' ? 4 : 2;
+    // 每个元素除文字之外的字段（人的那一步改的就是这些）。
+    const withoutText = (docs) => new Map(docs.map(({ path, data }) => [path, JSON.stringify(Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'text')))]));
+    // 回到干净的起点，不依赖前面的检查留下什么：键盘焦点放回画布（真鼠标点画布会这样，测试台发的鼠标事件不挪焦点；
+    // 焦点留在外壳的「发给」下拉之类能打字的控件上时，⌘Z 是那个控件的，白板收不到，下面等颜色回退就会超时），
+    // 键盘事件发给视图自己的会话（发给宿主页的话，落在哪个控件上取决于浏览器记着的焦点）。
+    const focusBoard = () => h.evaluate(h.view(), `(() => {
+      document.activeElement?.blur?.();
+      document.querySelector('.wb-surface')?.focus();
+      return document.activeElement?.className ?? null;
+    })()`);
+    const viewKey = async (key, code, keyCode, modifiers, commands) => {
+      const focused = await focusBoard();
+      await h.cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, commands }, h.viewInput());
+      await h.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers }, h.viewInput());
+      return focused;
+    };
+    await h.key('Escape', 'Escape', 27);
+    // 前面的批注检查留着一张批注卡片（窄屏下盖住白板）：关掉它，后面的检查不再用到它。
+    if (await h.deepHas('[data-comment-card]')) {
+      await clickDeep(h, '[data-comment-card] [data-cds-part="close"]');
+      await h.until('批注卡片关了', async () => !(await h.deepHas('[data-comment-card]')));
+    }
+    // 中心在窗口里的形状（编辑器自己判断点中哪个元素，不看 DOM 的最上层；窄屏下白板缩得很小，但都在窗口里）。
+    const shapes = (await h.evaluate(h.view(), `['e3', 'e4', 'e5', 'e8'].filter((id) => {
+      const node = document.querySelector('#root [data-wb-id="' + id + '"]');
+      if (!node) return false;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return width > 8 && height > 8 && x + width / 2 > 0 && x + width / 2 < innerWidth && y + height / 2 > 100 && y + height / 2 < innerHeight - 140;
+    })`));
+    if (shapes.length < 2) throw new Error(`窗口里的形状不够两个：${shapes.join('、') || '没有'}`);
+    const press = async ({ x, y }, modifiers) => {
+      await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, h.viewInput());
+      for (const type of ['mousePressed', 'mouseReleased']) await h.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers }, h.viewInput());
+    };
+    for (const [index, id] of shapes.entries()) await press(await h.center(`#root [data-wb-id="${id}"]`), index === 0 ? 0 : 8);
+    const start = await h.moduleElements();
+    const startFields = withoutText(start);
+    await clickDeep(h, 'button[aria-label^="填充颜色"]').catch(async (error) => {
+      await h.shot('undo-multi-fail.png');
+      throw new Error(`${error.message}；按钮 ${await h.evaluate(h.view(), `JSON.stringify(${h.DEEP}('button[aria-label^="填充颜色"]').map((n) => { const r = n.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; }))`)}；点选了 ${shapes.join('、')}；窗口 ${await h.evaluate(h.view(), 'innerWidth + "x" + innerHeight')}`);
+    });
+    await clickDeep(h, '[role="radio"][aria-label="紫色"]');
+    const moved = await h.until('模块里多个元素改了颜色', async () => {
+      const now = withoutText(await h.moduleElements());
+      const changed = [...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path);
+      return changed.length >= 2 && changed;
+    }, 8000).catch(async (error) => {
+      await h.shot('undo-multi-fail.png');
+      const now = withoutText(await h.moduleElements());
+      throw new Error(`${error.message}；点选了 ${shapes.join('、')}；改了的 ${[...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path).join('、') || '没有'}；选区栏 ${await h.evaluate(h.view(), `JSON.stringify(${h.DEEP}('[aria-label="选区操作"] button').map((n) => n.getAttribute('aria-label')))`)}；编辑器报的 ${JSON.stringify(await editorSync(h))}`);
+    });
+    const doneDocs = await h.moduleElements();
+    const doneFields = withoutText(doneDocs);
+    // 这一步改了哪些字段（并集）：要含位置、大小之外的字段，才是旧实现整个值覆盖的那种多元素步骤。
+    const changedFields = [...new Set(moved.flatMap((path) => {
+      const was = start.find((doc) => doc.path === path).data;
+      const now = doneDocs.find((doc) => doc.path === path).data;
+      return [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => JSON.stringify(was[key]) !== JSON.stringify(now[key]));
+    }))];
+    const target = moved.includes('elements/e8') ? 'e8' : moved.find((path) => typeof doneDocs.find((doc) => doc.path === path).data.text === 'string')?.slice('elements/'.length);
+    if (!target) throw new Error(`被改的元素里没有带文字的：${moved.join('、')}`);
+    const wording = `助手后来改的（${target}）`;
+    await h.agentWrite(`elements/${target}`, { text: wording });
+    await h.until(`编辑器里 ${target} 是助手改的文字`, async () => (await h.evaluate(h.view(), `document.querySelector('#root [data-wb-id="${target}"]')?.textContent ?? ''`)).includes(wording), 8000);
+    // 等不到时记下当时的界面：焦点、键盘事件落在哪、有没有预览、卡片、总览、批注模式、选区、模块里最近的版本。
+    const stateNow = async () => JSON.stringify(await h.evaluate(h.view(), `(() => {
+      const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
+      const active = deep(document);
+      return { focus: active ? active.tagName + '.' + String(active.className).slice(0, 40) : null, typing: !!active?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active?.tagName),
+        keys: window.__undoKeys, preview: ${h.DEEP}('.wb-history-preview').length, panel: ${h.DEEP}('.wb-history-panel').length, cards: ${h.DEEP}('[data-comment-card]').length,
+        overview: ${h.DEEP}('[data-comments-panel]').length, commentMode: document.querySelector('button[aria-label="批注"]')?.getAttribute('aria-pressed'), selection: ${h.DEEP}('.wb-sel-frame').length, hasFocus: document.hasFocus() };
+    })()`));
+    const fieldsAre = (want) => h.until(want === 'start' ? '被改的元素都回到改之前' : '被改的元素又都是改之后的样子', async () => {
+      const now = withoutText(await h.moduleElements());
+      const expected = want === 'start' ? startFields : doneFields;
+      return moved.every((path) => now.get(path) === expected.get(path)) && now;
+    }, 8000).catch(async (error) => { throw new Error(`${error.message}；当时的界面 ${await stateNow()}；模块里最近的版本 ${JSON.stringify((await h.tool('versions', { file: 'sample.board.json' })).versions.slice(0, 4).map((one) => `${one.version}:${one.actor}`))}`); });
+    const textOfTarget = async () => JSON.stringify((await h.moduleDoc(`elements/${target}`)).text);
+    await h.evaluate(h.view(), `window.__undoKeys = []; window.addEventListener('keydown', (event) => __undoKeys.push(event.key + ':' + event.metaKey + ':' + (event.target.className || event.target.tagName) + ':' + event.defaultPrevented), true)`);
+    await viewKey('z', 'KeyZ', 90, mod, ['undo']);
+    await fieldsAre('start');
+    const afterUndo = await textOfTarget();
+    if (afterUndo !== JSON.stringify(wording)) throw new Error(`撤销后 ${target} 的文字不是助手改的：${afterUndo}`);
+    await viewKey('z', 'KeyZ', 90, mod + 8, ['redo']);
+    await fieldsAre('done');
+    const afterRedo = await textOfTarget();
+    if (afterRedo !== JSON.stringify(wording)) throw new Error(`重做后 ${target} 的文字不是助手改的：${afterRedo}`);
+    // 收尾：撤销回去，后面的检查照常。
+    await viewKey('z', 'KeyZ', 90, mod, ['undo']);
+    await fieldsAre('start');
+    await h.key('Escape', 'Escape', 27);
+    return `点选加 ⇧ 加选 ${shapes.join('、')}，把填充颜色改成紫色：${moved.length} 个元素一起改（${moved.map((path) => path.slice(9)).join('、')}；这一步改了的字段：${changedFields.join('、')}）；助手把 ${target} 的文字改成「${wording}」；⌘Z：${moved.length} 个元素都回到原样、${target} 的文字仍是助手改的；⇧⌘Z：又都改回紫色、文字仍是助手改的`;
+  });
 
   // iPhone 宽度：版本面板打开、预览旧版本时，预览的画面不被面板盖住，预览区可见的高度够用。
   if (IOS) {
@@ -1102,7 +1240,7 @@ try {
         return { label: button.getAttribute('aria-label'), top, visible: left >= rect.left && right <= rect.right && bottom <= innerHeight && button.contains(hit) };
       });
       return { title: name.innerText, target: select.getBoundingClientRect().width, chosen: select.selectedOptions[0]?.textContent, label: bar.getAttribute('aria-label'),
-        buttons, overflows: bar.scrollWidth > bar.clientWidth || rect.left < 0 || rect.right > innerWidth,
+        buttons, overflows: bar.scrollWidth > bar.clientWidth || rect.left < 0 || rect.right > innerWidth, widths: [bar.scrollWidth, bar.clientWidth, Math.round(rect.left), Math.round(rect.right), innerWidth],
         pathHidden: !document.querySelector('.ca-path').getClientRects().length };
     })()`);
     if (seen.title !== JSON.parse(fixtureText).title || seen.target < 110 || !seen.chosen?.startsWith('本会话') || seen.label !== '白板工具' ||
@@ -1554,14 +1692,24 @@ try {
       const text = await readFile(join(STATE, 'files', fileId, 'deliveries.jsonl'), 'utf8').catch(() => '');
       return text.split('\n').slice(0, -1).map((line) => JSON.parse(line)).findLast((entry) => entry.kind === 'comment' && entry.thread === threadId);
     }, 5000, 20);
+    // 知会是一封「信」（docs/module-api.md 第 10 节）：标记行、信的编号和条数、约定、怎么改白板，然后每条一段（序号、条目编号、文件、锚点、批注原文）。
+    const at = lines.indexOf('第 1 条');
+    const item = (await comments.items(fileId)).items.find((one) => one.thread === threadId);
     const checks = [
       ['发到视图的会话', sent.session === SESSION],
       ['第 1 行是标记行', lines[0].startsWith('[Coda Artifacts 批注]')],
-      ['第 2 行是文件路径', lines[1] === '文件：sample.board.json'],
-      ['第 3 行是锚点（元素编号和简短描述）', lines[2].startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`)],
-      ['第 4 行是线程编号', lines[3] === `线程：${threadId}`],
-      ['接着是批注原文', lines[4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
-      ['最后是回复用的工具', /coda-artifacts_artifact_reply/.test(lines.at(-2)) && /coda-artifacts_board_write/.test(lines.at(-1))],
+      ['第 2 行是信的编号和条数（l- 加 12 位十六进制，共 1 条）', /^信：l-[0-9a-f]{12}，共 1 条。$/.test(lines[1])],
+      ['信的编号就是条目上记的', Boolean(item) && lines[1] === `信：${item.letter}，共 1 条。`],
+      ['约定：先看完整封信、按条处理（item 填条目编号）、回报用同一个条目编号（thread）和 done / failed、只有人要求才关闭线程',
+        lines[2] === '约定：' && lines[3] === '1. 先把整封信看完再动手。' && lines[4] === '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。'
+        && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。$/.test(lines[5])
+        && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
+      ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
+      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[8]) && /coda-artifacts_board_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
+      ['第 1 条：条目编号是 <线程>#1', at === 9 && lines[at + 1] === `条目：${threadId}#1`],
+      ['文件路径', lines[at + 2] === '文件：sample.board.json'],
+      ['锚点（元素编号和简短描述）', lines[at + 3]?.startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`) === true],
+      ['批注原文', lines[at + 4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
       ['不超过 4000 字', sent.text.length <= 4000],
       ['投递记了一行', delivery.thread === threadId && delivery.to === SESSION && delivery.result === 'told'],
     ];
@@ -1757,8 +1905,9 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
+    WORK, IOS, SESSION, OTHER, told, comments, fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
   });
-  // 编辑器的版本面板：缩放菜单里的「版本历史」（真实的鼠标点击，右下角的提示不能挡住它）。默认只列这个会话的
+  // 编辑器的版本面板：外壳栏文件名下拉里的「版本历史」（真实的鼠标点击）。默认只列这个会话的
   // （人是「你」，助手是「助手」，恢复那条写「已恢复版本」），切到「全部」后，外部改动（直接改文件的那几次）也列出来。
   await step('history-panel', '编辑器的版本面板里能看到这些版本，面板里切到「全部」后列出外部改动', async () => {
     await openHistoryPanel(harness());
@@ -1782,6 +1931,7 @@ try {
     return `本会话：${brief(mine)}\n全部：${brief(all)}\n截图 ${join(WORK, 'history.png')}`;
   });
   await editorChecks(harness());
+  await b2Checks(harness());
 
   await step('prototype-svg', '带文字的原型 SVG 在画布里加载原图', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 728"><text x="12" y="40" font-family="sans-serif" style="fill:#456">原型</text></svg>';

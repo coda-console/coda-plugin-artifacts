@@ -1,0 +1,163 @@
+// 视图侧的「全部发给助手」（plugin/view/host/capabilities/comments.mjs 的 handout），跑在真模块上：
+// 视图里 fetch 的 coda-view://service/files/… 换成直接调模块的服务处理函数，和视图经桥走的是同一批路由。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { connectComments, handoutFailure } from '../plugin/view/host/capabilities/comments.mjs';
+import { baselineEnv } from './support/baseline.mjs';
+import { report, writeText } from './support/items.mjs';
+import { draft, enqueue, handout, queueState } from './support/queue.mjs';
+import { waitFor } from './support/mock-coda.mjs';
+import { viaModule } from './support/view-host.mjs';
+
+/** 视图这一页：连上批注，等它列出线程、取到每个线程在流程的哪一站。 */
+async function page(env, { target = () => 's2' } = {}) {
+  const view = connectComments({ id: env.id, session: 's1', target });
+  view.take({ type: 'snapshot' });
+  await view.capability.list();
+  await waitFor(() => view.capability.handout.ready().length > 0, '取到每个线程在流程的哪一站');
+  return view;
+}
+
+const personThread = (env, label) => draft(env, label);
+
+test('全部发给助手：可交的是开着、最后一句是人说的、还在草稿或待交的线程；一次交出，一封知会发到选定的会话，交出的不再可交', async (t) => {
+  const env = await baselineEnv(t);
+  const calls = viaModule(t, env);
+  const [a, b, sent] = [await personThread(env, 'e3'), await personThread(env, 'e4'), await personThread(env, 'e5')];
+  await env.comments.send(env.id, sent.id, { session: 's1' }); // 已交出过，助手还没回
+  const closed = await personThread(env, 'e8');
+  await env.comments.setResolved(env.id, closed.id, true);
+  const view = await page(env);
+  assert.deepEqual([...view.capability.handout.ready()].sort(), [a.id, b.id].sort(), '已交出的、已关闭的不算');
+  const tellsBefore = env.mock.told.length;
+  const answer = await view.capability.handout.send();
+  assert.equal(env.mock.told.length, tellsBefore + 1, '一次点击只知会一次');
+  assert.equal(env.mock.told.at(-1).session, 's2', '发到选定的会话');
+  assert.match(env.mock.told.at(-1).text, /共 2 条/);
+  assert.ok(!env.mock.told.at(-1).text.includes(sent.messages[0].text), '已交出的没有再交');
+  assert.equal(answer.sent, 2);
+  assert.deepEqual(answer.threads.filter((one) => [a.id, b.id].includes(one.id)).map((one) => one.agent?.status), ['delivered', 'delivered'], '和单条「发给助手」之后一样，线程是已交出');
+  assert.deepEqual(view.capability.handout.ready(), []);
+  const again = await view.capability.handout.send();
+  assert.equal(again.sent, 0);
+  assert.equal(env.mock.told.length, tellsBefore + 1, '没有可交的就什么也不发');
+  assert.ok(calls.some((call) => call.path.endsWith('/queue/add')) && calls.some((call) => call.path.endsWith('/queue/handout')), '走的是待交队列的两个路由');
+  view.close();
+});
+
+test('全部发给助手：助手正在处理的不交；助手处理完一轮之后人又说了话的可以交；助手回过话而人没再说的不交', async (t) => {
+  const env = await baselineEnv(t);
+  viaModule(t, env);
+  const [working, followUp, answered] = [await personThread(env, 'e3'), await personThread(env, 'e4'), await personThread(env, 'e5')];
+  for (const one of [working, followUp, answered]) await env.comments.send(env.id, one.id, { session: 's1' });
+  // working：助手带编号写了东西，还没报结果；followUp：报了做完、人又追问；answered：报了做完，人没再说。
+  await writeText(env, '助手写的', { item: `${working.id}#1`, elem: 'e3' });
+  await report(env, `${followUp.id}#1`, 'done');
+  await report(env, `${answered.id}#1`, 'done');
+  await env.comments.reply(env.id, followUp.id, '再改一下');
+  const view = connectComments({ id: env.id, session: 's1', target: () => 's1' });
+  view.take({ type: 'snapshot' });
+  await view.capability.list();
+  await waitFor(() => view.capability.handout.ready().length > 0, '取到每个线程在流程的哪一站');
+  assert.deepEqual(view.capability.handout.ready(), [followUp.id]);
+  const stations = Object.fromEntries(Object.entries((await queueState(env)).threads).map(([id, one]) => [id, one.state]));
+  assert.deepEqual([stations[working.id], stations[followUp.id], stations[answered.id]], ['processing', 'draft', 'draft']);
+  view.close();
+});
+
+test('全部发给助手：没送到时批注不丢（仍待交），报一句人看得懂的话，再点一次能送到', async (t) => {
+  let down = true;
+  const env = await baselineEnv(t, { tell: () => (down ? { told: false } : { told: true }) });
+  viaModule(t, env);
+  const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
+  const view = await page(env);
+  await assert.rejects(view.capability.handout.send(), (error) => {
+    assert.match(error.message, /没送到会话/);
+    assert.match(error.message, /可以再点一次/);
+    assert.doesNotMatch(error.message, /队列|信的|条目|轮次|ifMatch/);
+    return true;
+  });
+  assert.deepEqual([...view.capability.handout.ready()].sort(), [a.id, b.id].sort(), '失败后还是可交的');
+  const stations = (await queueState(env)).threads;
+  assert.deepEqual([stations[a.id].state, stations[b.id].state], ['queued', 'queued'], '放进了待交，没有开轮次');
+  down = false;
+  const done = await view.capability.handout.send();
+  assert.equal(done.sent, 2);
+  assert.deepEqual(view.capability.handout.ready(), []);
+  view.close();
+});
+
+test('全部发给助手：只交点击那一刻可交的；别处放进待交的、助手正在处理的线程（追问排进了队列）不跟着交出，仍留在队列里', async (t) => {
+  const env = await baselineEnv(t);
+  viaModule(t, env);
+  const [mine, queuedElsewhere, working] = [await personThread(env, 'e3'), await personThread(env, 'e4'), await personThread(env, 'e5')];
+  await env.comments.send(env.id, working.id, { session: 's1' });
+  await writeText(env, '助手开始写了', { item: `${working.id}#1`, elem: 'e5' });
+  await enqueue(env, [queuedElsewhere.id, working.id]); // 别处放进待交；助手处理中的线程追问，也排进了队列
+  const view = await page(env);
+  assert.deepEqual([...view.capability.handout.ready()].sort(), [mine.id, queuedElsewhere.id].sort(), '处理中的不算可交');
+  const answer = await view.capability.handout.send();
+  assert.equal(answer.sent, 2);
+  assert.match(env.mock.told.at(-1).text, /共 2 条/);
+  assert.ok(!env.mock.told.at(-1).text.includes(`${working.id}#`), '处理中的那条不在这封里');
+  assert.deepEqual((await queueState(env)).queue.map((entry) => entry.thread), [working.id], '那条仍在队列里');
+  view.close();
+});
+
+test('交出失败的话：不同的错误各有一句人看得懂的话，不带队列、信、条目、轮次这类内部用词', () => {
+  const said = [
+    handoutFailure({ code: 'too_large', message: '这封信放不下 9 条：……' }),
+    handoutFailure({ code: 'conflict', message: '批注线程 t-1 已经关闭，不能放进待交队列' }),
+    handoutFailure({ code: 'unavailable', message: '没送到会话：会话已归档' }),
+    handoutFailure({ code: 'unavailable', message: '连不上插件模块：fetch failed' }),
+    handoutFailure({ code: 'invalid', message: '线程 x 不在待交队列里' }),
+    handoutFailure(undefined),
+  ];
+  for (const text of said) assert.doesNotMatch(text, /队列|信的|条目|轮次|ifMatch|线程/, text);
+  assert.match(said[0], /分批/);
+  assert.match(said[2], /会话已归档/);
+  assert.equal(new Set(said).size >= 4, true);
+});
+
+test('全部发给助手：预检读队列失败一次、随后恢复：可交的不丢，再点能直接发出；后台的读取失败也会自己重试', async (t) => {
+  const env = await baselineEnv(t);
+  let queueFailures = 1;
+  viaModule(t, env, { override: (path, method) => (method === 'GET' && path.endsWith('/queue') && queueFailures > 0 && queueFailures-- ? { status: 503, body: { error: { code: 'unavailable', message: '读不了' } } } : undefined) });
+  const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
+  queueFailures = 0;
+  const view = await page(env);
+  const ids = [...view.capability.handout.ready()].sort();
+  assert.deepEqual(ids, [a.id, b.id].sort());
+  queueFailures = 1;
+  await assert.rejects(view.capability.handout.send(), /可以再点一次|没能交给助手|没送到/);
+  assert.deepEqual([...view.capability.handout.ready()].sort(), ids, '取不到的时候留着上次的，按钮不会变灰');
+  const answer = await view.capability.handout.send();
+  assert.equal(answer.sent, 2, '服务恢复后原来可交的直接再发');
+  assert.deepEqual(answer.handed.map((one) => one.thread).sort(), ids);
+  // 没有预检、而是事件触发的读取失败：自己过一会儿重取，不用等下一个事件。
+  const c = await personThread(env, 'e5');
+  queueFailures = 1;
+  view.take({ type: 'comments', rev: 9999 });
+  await waitFor(() => view.capability.handout.ready().includes(c.id), '失败的读取自己重试后看到新线程');
+  view.close();
+});
+
+test('全部发给助手：回答里的 handed 是实际交出的条目（线程和它这一轮的编号）：投递期间被删的不算，没有可交的为空', async (t) => {
+  let release;
+  let told = 0;
+  const hold = new Promise((resolve) => { release = resolve; });
+  const env = await baselineEnv(t, { tell: async () => { told += 1; await hold; return { told: true }; } });
+  viaModule(t, env);
+  const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
+  const view = await page(env);
+  const sending = view.capability.handout.send();
+  await waitFor(() => told === 1, '知会发出去了，回执还没回来');
+  await env.comments.remove(env.id, b.id); // 投递期间被删
+  release();
+  const answer = await sending;
+  assert.deepEqual(answer.handed, [{ thread: a.id, item: `${a.id}#1` }], '被删的不算交出');
+  assert.equal(answer.sent, 1);
+  assert.equal(answer.threads.some((one) => one.id === b.id), false);
+  assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
+  view.close();
+});

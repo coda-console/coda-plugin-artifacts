@@ -16,7 +16,7 @@ async function start(options = {}) {
   const workspace = await tempDir('coda-artifacts-ws-');
   const state = await tempDir('coda-artifacts-state-');
   const mock = mockCoda({ state, threads: { s1: workspaceOf(workspace) }, ...options });
-  return { workspace, state, mock, handler: boardsHandler(mock.coda, SAMPLE, state) };
+  return { workspace, state, mock, handler: boardsHandler(mock.host, SAMPLE, state) };
 }
 const post = async (handler, path, body) => {
   const response = await request(handler, 'POST', path, body);
@@ -28,7 +28,7 @@ async function open(env, session, path) {
   const file = join(env.mock.threads[session].path, path);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, '{}');
-  return (await registerFile(env.mock.coda, env.state, { session, path })).id;
+  return (await registerFile(env.mock.host, env.state, { session, path })).id;
 }
 
 test('列出工作目录里的 .board.json：逐层按名字排序，不进 node_modules 和点开头的目录', async () => {
@@ -76,7 +76,7 @@ test('上次打开的白板：按会话记在状态目录里，各会话分开�
   assert.deepEqual((await post(handler, '/last', { session: 's3' })).body, { path: null });
   for (const name of await readdir(join(state, 'last'))) assert.match(name, /^[0-9a-f]{24}\.json$/);
   // 重启模块（新的处理函数，同一个状态目录）还记得。
-  const again = boardsHandler(mockCoda({ state, threads: mock.threads }).coda, SAMPLE, state);
+  const again = boardsHandler(mockCoda({ state, threads: mock.threads }).host, SAMPLE, state);
   assert.deepEqual((await post(again, '/last', { session: 's1' })).body, { path: 'docs/a.board.json' });
   assert.deepEqual((await post(handler, '/forget', { session: 's1' })).body, {});
   assert.deepEqual((await post(handler, '/last', { session: 's1' })).body, { path: null });
@@ -212,8 +212,8 @@ test('能发批注的会话：只列检出目录和文件一样的（同项目�
     otherProject: workspaceOf(workspace),
   });
   const sessions = [thread('s1'), thread('same'), thread('viaLink'), thread('otherTree'), thread('archived', 'project-1', { archived: true }), thread('preparing'), thread('broken'), thread('otherProject', 'project-2')];
-  const handler = boardsHandler(mockCoda({ state, threads: mock.threads, sessions }).coda, SAMPLE, state);
-  const buffer = createBuffer({ coda: mock.coda, state });
+  const handler = boardsHandler(mockCoda({ state, threads: mock.threads, sessions }).host, SAMPLE, state);
+  const buffer = createBuffer({ host: mock.host, state });
   t.after(() => buffer.close());
   await copyFile(SAMPLE, join(workspace, 'board.board.json'));
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
@@ -224,9 +224,31 @@ test('能发批注的会话：只列检出目录和文件一样的（同项目�
     { id: 'viaLink', title: '标题 viaLink', current: false },
   ] });
   // 列不出（没有 read 权限、平台不支持）：只给本会话，写明原因。
-  const refused = boardsHandler(mockCoda({ state, threads: mock.threads, sessions: new Error('没有权限') }).coda, SAMPLE, state);
+  const refused = boardsHandler(mockCoda({ state, threads: mock.threads, sessions: new Error('没有权限') }).host, SAMPLE, state);
   assert.deepEqual((await post(refused, '/sessions', { session: 's1', id })).body, { listed: false, reason: '列不出会话：没有权限', sessions: [{ id: 's1', title: '当前会话', current: true }] });
   assert.equal((await post(handler, '/sessions', { session: 's1', id: '0'.repeat(24) })).body.error.code, 'not_found');
+});
+
+// 畸形值只钉状态码和错误码，不钉回答里的错误文字：文字是运行时对 TypeError 生成的（find、map 因实现而异），不是约定。
+test('会话列举：只有列举本身抛错才算列不出（200、listed 为 false）；成功返回但形状不对（{}、null、[null]）是内部错误（500）', async (t) => {
+  const { workspace, state, mock } = await start();
+  const buffer = createBuffer({ host: mock.host, state });
+  t.after(() => buffer.close());
+  await copyFile(SAMPLE, join(workspace, 'board.board.json'));
+  const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
+  const listing = (answer) => {
+    const one = mockCoda({ state, threads: mock.threads });
+    one.coda.list = async () => (answer instanceof Error ? Promise.reject(answer) : answer);
+    return boardsHandler(one.host, SAMPLE, state);
+  };
+  const thrown = await post(listing(new Error('没有权限')), '/sessions', { session: 's1', id });
+  assert.equal(thrown.status, 200);
+  assert.deepEqual(thrown.body, { listed: false, reason: '列不出会话：没有权限', sessions: [{ id: 's1', title: '当前会话', current: true }] });
+  for (const answer of [{}, null, [null]]) {
+    const { status, body } = await post(listing(answer), '/sessions', { session: 's1', id });
+    assert.equal(status, 500, JSON.stringify(answer));
+    assert.equal(body.error.code, 'internal', JSON.stringify(answer));
+  }
 });
 
 test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .board.json 的先挡下；其余交给 /open 核对（相对、绝对、出了工作目录、解开链接后不是白板）', async (t) => {
@@ -239,7 +261,7 @@ test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .b
   assert.equal(problemOfInput('a.board.json'), null);
 
   const { workspace, state, mock } = await start();
-  const buffer = createBuffer({ coda: mock.coda, state });
+  const buffer = createBuffer({ host: mock.host, state });
   t.after(() => buffer.close());
   const files = filesHandler(buffer, null, state);
   const outside = await tempDir();
@@ -276,7 +298,7 @@ test('新建空白白板可直接打开，支持附带后缀，重名或非法�
   const board = JSON.parse(await readFile(join(workspace, path), 'utf8'));
   assert.equal(board.title, '空白画布');
   assert.deepEqual(board.items, []);
-  assert.equal((await registerFile(mock.coda, state, { session: 's1', path })).path, path);
+  assert.equal((await registerFile(mock.host, state, { session: 's1', path })).path, path);
   await writeFile(join(workspace, path), '保留原文');
   assert.equal((await create('空白画布')).status, 409);
   assert.equal(await readFile(join(workspace, path), 'utf8'), '保留原文');

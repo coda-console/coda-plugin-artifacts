@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：不再把自己的请求经 room 共享给别人；请求发出时现取视图上下文（不再先发布到 room）；去掉从光标聊天发出的请求（cursor-chat）；切换白板后不再处理旧请求结果。加 sendThreadsToAgent（批注总览「全部发给助手」一次交出多条，请求列表里只占一行，跟着实际交出的那几个条目走，LocalAsk 多 items）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Requests to the agent made on this board, and where each one stands.
  *
@@ -12,7 +12,7 @@
 import { create } from 'zustand';
 import { ASK_TOO_LONG, agentResultMessage, askTooLong } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import type { AgentSendResult, CommentThread, JsonRecord, JsonValue } from '@openartifactsai/runtime';
+import type { AgentSendResult, CommentHandedItem, CommentThread, JsonRecord, JsonValue } from '@openartifactsai/runtime';
 import { boardPointTarget, createClaimKey, elementsWithinBox, type Box } from '@openartifactsai/whiteboard-core';
 import type { Point, Rect } from '../lib/camera.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
@@ -31,6 +31,8 @@ import {
   type AskStatus,
 } from './ask-status.ts';
 import { askActivity } from './activity-labels.ts';
+import { outcomeLabel } from './ask-group.ts';
+import { createCoalescedReader } from './coalesce.ts';
 import { currentViewContext } from './current-view-context.ts';
 import { viewContextItem } from './view-context.ts';
 import { askScopeSnapshot } from './ask-snapshot.ts';
@@ -68,6 +70,10 @@ export interface LocalAsk {
   activity?: string;
   /** The comment thread it was sent from. */
   thread?: string;
+  /** The items the host recorded for it ("send all"): it ends when they have, whatever else happens to their threads. */
+  items?: readonly string[];
+  /** What the row says in place of its status once it has ended (several items: how many could not be done). */
+  outcome?: string;
   /** Put in the agent's conversation for the person to send there (a `delivered` that waits on them). */
   drafted?: boolean;
   /** The id the host follows it by (the send's answer): the agent status says where it stands under this id. */
@@ -102,6 +108,14 @@ function patchAsk(key: string, patch: Partial<LocalAsk>): void {
     if (patch.status !== undefined && isAskSettled(patch.status) && !isAskSettled(ask.status)) next.settledAt = Date.now();
     const asks = new Map(state.asks);
     asks.set(key, next);
+    return { asks };
+  });
+}
+
+function removeAsk(key: string): void {
+  useAsks.setState((state) => {
+    const asks = new Map(state.asks);
+    asks.delete(key);
     return { asks };
   });
 }
@@ -282,6 +296,75 @@ export async function sendThreadToAgent(thread: CommentThread, target: AskTarget
     patchAsk(key, { status: 'failed' });
     toast.add({ title: '无法连接助手', description: error instanceof Error ? error.message : String(error) });
     return false;
+  }
+}
+
+const itemReader = createCoalescedReader();
+
+/**
+ * Ends the rows of "send all" ({@link LocalAsk.items}) whose items the agent owes no more answers on, as the host has
+ * them on record. Asked whenever the comments changed; one read at a time per row.
+ */
+export function followHandedItems(): void {
+  const comments = maybeSession()?.comments;
+  if (!comments?.itemOutcomes) return;
+  for (const { key, items, status } of useAsks.getState().asks.values()) {
+    if (items === undefined || isAskSettled(status)) continue;
+    void itemReader(
+      items,
+      () => comments.itemOutcomes!(items),
+      (answer) => {
+        if (answer === null || answer.open > 0) return;
+        patchAsk(key, { status: 'done', ...(items.length > 1 ? { outcome: outcomeLabel(answer.failed) } : {}) });
+      },
+      () => {
+        const ask = useAsks.getState().asks.get(key);
+        return comments === maybeSession()?.comments && ask !== undefined && !isAskSettled(ask.status);
+      },
+    );
+  }
+}
+
+/**
+ * Hands several threads to the agent as one message (the host's `handout`), tracked as one request: one row in the
+ * request list, however many threads go. What the host actually handed over shapes the row, whatever was clicked on:
+ * nothing (no row), one thread (a row like {@link sendThreadToAgent}'s) or several ("3 条批注 · 已发送"). The row follows
+ * those very items ({@link followHandedItems}), not their threads: a late answer to an earlier round says nothing about
+ * this one. Resolves what `send` resolved; rejects with what it rejected (the request ends as failed).
+ */
+export async function sendThreadsToAgent<T extends { threads: CommentThread[]; handed: readonly CommentHandedItem[] }>(
+  threads: readonly CommentThread[],
+  targetOf: (thread: CommentThread) => AskTarget,
+  send: () => Promise<T>,
+): Promise<T> {
+  const comments = maybeSession()?.comments;
+  const key = createClaimKey();
+  const at = Date.now();
+  /** The row for `count` threads: one is described by its own words and place. */
+  const row = (count: number, thread: CommentThread | undefined, status: AskStatus): LocalAsk => {
+    if (count !== 1 || thread === undefined) return { key, text: `${count} 条批注`, target: { kind: 'board' }, via: 'comment', status, at };
+    const activity = askActivity(thread.messages[0]?.text ?? '');
+    return { key, text: thread.messages.map((message) => message.text).join('\n'), target: targetOf(thread), via: 'comment', status, at, ...(activity ? { activity } : {}) };
+  };
+  addAsk(row(threads.length, threads[0], 'sending'));
+  try {
+    const result = await send();
+    if (comments !== maybeSession()?.comments) return result;
+    const { handed } = result;
+    if (handed.length === 0) {
+      removeAsk(key);
+      return result;
+    }
+    const first = [...result.threads, ...threads].find((thread) => thread.id === handed[0]!.thread);
+    const drafted = first?.agent?.status === 'delivered' && first.agent.drafted === true;
+    addAsk({ ...row(handed.length, first, 'delivered'), items: handed.map(({ item }) => item), ...(drafted ? { drafted: true } : {}) });
+    // The agent may have answered before the hand-over did.
+    followHandedItems();
+    toast.add(agentResultMessage({ status: first?.agent?.status === 'delivered' ? 'delivered' : 'queued', ...(drafted ? { drafted: true as const } : {}) }, '这块白板', useAgent.getState()));
+    return result;
+  } catch (error) {
+    if (comments === maybeSession()?.comments) patchAsk(key, { status: 'failed' });
+    throw error;
   }
 }
 

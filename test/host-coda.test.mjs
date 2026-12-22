@@ -1,0 +1,96 @@
+// 现宿主（Coda）的适配实现（plugin/lib/host/coda.mjs）：把假 coda 的形状翻成适配对象的形状。内核测试经它跑，这里单独核对每个成员。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createCodaHost } from '../plugin/lib/host/coda.mjs';
+import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
+import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/protocols.mjs';
+import { mockCoda, workspaceOf } from './support/mock-coda.mjs';
+
+const STATE = '/state';
+
+test('能力查询只认登记过的能力；状态目录取 coda.plugin.state', () => {
+  const { host } = mockCoda({ state: STATE });
+  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'tools', 'views', 'services']);
+  assert.equal(Object.isFrozen(CAPABILITIES), true);
+  for (const name of CAPABILITIES) assert.equal(host.can(name), true, name);
+  for (const name of ['', 'nope', undefined, null]) assert.equal(host.can(name), false, String(name));
+  assert.equal(host.stateDir, STATE);
+});
+
+test('工具名：协议名换成 <命名空间>_<协议短名>，加操作名；不依赖 this', () => {
+  const { toolName } = mockCoda({ state: STATE }).host;
+  assert.equal(toolName(ARTIFACT_KIND, 'reply'), 'coda-artifacts_artifact_reply');
+  assert.equal(toolName(BOARD_KIND, 'write'), 'coda-artifacts_board_write');
+});
+
+test('workspace：就绪的给 { path, project }，没准备好或没有路径给 null，查询失败照抛', async () => {
+  const { host } = mockCoda({ state: STATE, threads: { ready: workspaceOf('/ws'), preparing: workspaceOf(null, 'preparing'), empty: workspaceOf(''), bare: { state: 'ready', path: '/bare' }, broken: new Error('没有权限') } });
+  assert.deepEqual(await host.workspace('ready'), { path: '/ws', project: { id: 'project-1', name: '示例项目' } });
+  assert.equal(await host.workspace('preparing'), null);
+  assert.equal(await host.workspace('empty'), null);
+  assert.deepEqual(await host.workspace('bare'), { path: '/bare', project: null });
+  await assert.rejects(host.workspace('broken'), { message: '没有权限' });
+  await assert.rejects(host.workspace('unknown'), { code: 'not_found' });
+});
+
+test('sessions：会话记录翻成 { id, title, project: { id }, archived }，会话自己或所在一族归档都算归档；列不出在取记录时抛，形状不对在 read() 时抛', async () => {
+  const entry = (id, status, project = 'project-1') => ({ id, spec: { project, parent: null }, status });
+  const { host } = mockCoda({ state: STATE, sessions: [entry('a', { title: '甲' }), entry('b', { title: '乙', archived: true }), entry('c', { familyArchived: true }, 'p2')] });
+  assert.deepEqual((await host.sessions()).read(), [
+    { id: 'a', title: '甲', project: { id: 'project-1' }, archived: false },
+    { id: 'b', title: '乙', project: { id: 'project-1' }, archived: true },
+    { id: 'c', title: undefined, project: { id: 'p2' }, archived: true },
+  ]);
+  await assert.rejects(mockCoda({ state: STATE, sessions: new Error('平台不支持') }).host.sessions(), { message: '平台不支持' });
+  // 取记录成功、形状不对：取记录这一步不抛，read() 才抛（内核据此区分「列不出」和内部错误）。
+  for (const answer of [{}, null, [null]]) {
+    const one = mockCoda({ state: STATE });
+    one.coda.list = async () => answer;
+    const listing = await one.host.sessions();
+    assert.throws(() => listing.read(), TypeError, JSON.stringify(answer));
+  }
+});
+
+test('tell 原样交给宿主；toolError 带 effects: none', async () => {
+  const { host, told } = mockCoda({ state: STATE, tell: () => ({ told: false }) });
+  assert.deepEqual(await host.tell('s1', '文字'), { told: false });
+  assert.deepEqual(told, [{ session: 's1', text: '文字' }]);
+  const error = host.toolError('invalid', '不行');
+  assert.equal(error.code, 'invalid');
+  assert.equal(error.effects, 'none');
+});
+
+test('登记工具：处理函数拿到调用者的会话（没有会话身份时为 null），读的流另带参数；记录整份登记', async () => {
+  const mock = mockCoda({ state: STATE });
+  const seen = [];
+  mock.host.tools.handle(ARTIFACT_KIND, 'ping', (input, call) => seen.push({ input, call }));
+  await mock.host.tools.stream(BOARD_KIND, 'image', (request, call) => { seen.push({ call }); return new Response('ok'); });
+  await mock.host.tools.records(BOARD_KIND, [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+  mock.invoke(ARTIFACT_KIND, 'ping', { a: 1 }, 's1');
+  mock.invoke(ARTIFACT_KIND, 'ping', { a: 2 }, null);
+  await mock.openStream(BOARD_KIND, 'image', { file: 'x', id: 'e1' }, 's1');
+  assert.deepEqual(seen, [
+    { input: { a: 1 }, call: { session: 's1' } },
+    { input: { a: 2 }, call: { session: null } },
+    { call: { session: 's1', input: { file: 'x', id: 'e1' } } },
+  ]);
+  assert.deepEqual(mock.records.get(BOARD_KIND), [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+});
+
+test('views.register、serve：处理函数原样交给宿主，服务上下文里的 signal 到得了处理函数', async () => {
+  const mock = mockCoda({ state: STATE });
+  const provider = { open() {} };
+  mock.host.views.register('board', provider);
+  assert.equal(mock.views.get('board'), provider);
+  const seen = [];
+  const handler = (request, ctx) => { seen.push({ url: request.url, signal: ctx.signal }); return new Response('ok'); };
+  await mock.host.serve('files', handler);
+  assert.equal(mock.services.get('files'), handler);
+  const controller = new AbortController();
+  const answer = await mock.services.get('files')(new Request('http://service/open'), { signal: controller.signal });
+  assert.equal(await answer.text(), 'ok');
+  assert.deepEqual(seen.map(({ url }) => url), ['http://service/open']);
+  assert.equal(seen[0].signal, controller.signal);
+  controller.abort();
+  assert.equal(seen[0].signal.aborted, true);
+});

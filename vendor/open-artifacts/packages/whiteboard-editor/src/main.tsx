@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：提供挂载和同步卸载入口。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：提供挂载和同步卸载入口；另提供版本面板的开关，给外壳栏文件名下拉里的「版本历史」用。见 vendor/open-artifacts/CHANGES.md。
 /** Entry point of the Whiteboard editor page. */
 
 // First: values kept under the names from before the rename move to their new keys before any module reads them.
@@ -10,6 +10,7 @@ import { App } from './App.tsx';
 import { guardComposingKeys } from './lib/composing-keys.ts';
 import { holdShellCover } from './services/boot.ts';
 import { prepareBoardLoad, stopBoardLoad } from './services/load-recovery.ts';
+import { toggleVersionHistory, useVersionHistory } from './services/version-history.ts';
 import { dropLegacyKeys, setBoardScope } from './services/storage-scope.ts';
 import { resetBoardState } from './state/reset.ts';
 import './styles.css';
@@ -42,10 +43,24 @@ function mount(container: HTMLElement, scope: string): () => void {
   };
 }
 
+/** What the host's title menu needs of the version panel: whether it can open, whether it is open, and a switch. */
+const history = {
+  state: () => {
+    const { available, open } = useVersionHistory.getState();
+    return { available, open };
+  },
+  toggle: (open?: boolean): void => toggleVersionHistory(open),
+  /** Calls `listener` when `available` or `open` changes; returns a function that stops it. */
+  subscribe: (listener: (state: { available: boolean; open: boolean }) => void): (() => void) =>
+    useVersionHistory.subscribe((state, previous) => {
+      if (state.available !== previous.available || state.open !== previous.open) listener({ available: state.available, open: state.open });
+    }),
+};
+
 declare global {
   interface Window {
-    codaBoard: { mount: typeof mount };
+    codaBoard: { mount: typeof mount; history: typeof history };
   }
 }
 
-window.codaBoard = { mount };
+window.codaBoard = { mount, history };

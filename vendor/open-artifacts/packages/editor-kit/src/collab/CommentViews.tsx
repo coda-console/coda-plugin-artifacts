@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片的「⋯」菜单里加编辑器自己的项（适配器的 useThreadItems）。统一中文提示。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -867,8 +867,10 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   const setDraft = (next: { text: string; send: boolean }): void => comments.store.getState().setReply(thread.id, next);
   const editItem = (message: CommentMessage): MenuItemSpec[] =>
     comments.canEdit(message.author) ? [{ label: '编辑', icon: 'Edit', onSelect: () => setEditing({ id: message.id, send: false }) }] : [];
+  const extraItems = comments.adapter.useThreadItems?.(thread) ?? [];
   const topItems: MenuItemSpec[] = [
     ...editItem(top),
+    ...extraItems.map((item): MenuItemSpec => ({ label: item.label, icon: 'Undo', onSelect: item.onSelect })),
     ...(comments.canRemove() ? [{ label: '删除整条批注', icon: 'Trash' as const, variant: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
   ];
   /** The edit box in place of a message's text, while it is the one being edited. */

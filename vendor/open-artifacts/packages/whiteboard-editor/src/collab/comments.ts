@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片「⋯」菜单里的「回到这条之前」（useThreadItems）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -34,8 +34,11 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
-import { noteThreadChanged, sendThreadToAgent, type AskTarget } from './asks.ts';
+import { followHandedItems, noteThreadChanged, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
+import { toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
+import { usePreferences } from '../state/preferences.ts';
 
 export {
   anchorPlace,
@@ -82,8 +85,14 @@ const createBoardComments = () => createComments<BoardAnchor>({
   canSendToAgent: () => maybeSession()?.canAsk ?? false,
   canRemove: () => maybeSession()?.canRemoveComments ?? false,
   sendToAgent: (thread) => sendThreadToAgent(thread, threadTarget(thread)),
+  // "Send all" in the comment list: one message for all of them, each tracked like a single send.
+  sendAll: (threads, send) => sendThreadsToAgent(threads, threadTarget, send),
+  // The card's ⋯ menu: "回到这条之前" once the agent has written for the thread.
+  useThreadItems: (thread) => useRestoreItems(thread, () => boardComments.store.getState().setActive(null)),
   heard: (threads) => {
     for (const thread of threads) noteThreadChanged(thread);
+    // Whatever changed may have ended an item a "send all" row waits for.
+    followHandedItems();
   },
   noun: 'board',
   maxThreads: MAX_THREADS,
@@ -97,6 +106,21 @@ const createBoardComments = () => createComments<BoardAnchor>({
     else if (place) panToPoint(place.point);
   },
 });
+
+/** Opens or closes the "All comments" panel (opening closes the version panel: both sit at the right edge). */
+export function toggleCommentList(open?: boolean): void {
+  const state = useComments.getState();
+  state.setListOpen(open ?? !state.listOpen);
+}
+
+/**
+ * Hides or shows the comment pins on the board, for this viewer only. Hiding also leaves comment mode (its pins would
+ * be hidden under the person's hands); showing them again, or starting a comment, is {@link startComments}'s business.
+ */
+export function setCommentMarksHidden(hidden: boolean): void {
+  if (hidden && useTool.getState().commentMode) useTool.getState().setCommentMode(false);
+  usePreferences.getState().setHideCommentMarks(hidden);
+}
 
 /** The comments store (threads, the open card, the draft, the list). */
 export let boardComments = createBoardComments();
@@ -309,6 +333,24 @@ export function startComments(): () => void {
       if (state.threads !== previous.threads || state.listOpen !== previous.listOpen || state.available !== previous.available) reportToShell();
     }),
   );
+  // Hidden pins come back when comment mode starts or a comment is begun (otherwise the person could not find what they just wrote).
+  stops.push(
+    useComments.subscribe((state, previous) => {
+      const started = (state.on && !previous.on) || (state.draft !== null && previous.draft === null);
+      if (started && usePreferences.getState().hideCommentMarks) usePreferences.getState().setHideCommentMarks(false);
+    }),
+  );
+  // The comment list and the version panel share the right edge: opening one closes the other.
+  stops.push(
+    useComments.subscribe((state, previous) => {
+      if (state.listOpen && !previous.listOpen && useVersionHistory.getState().open) toggleVersionHistory(false);
+    }),
+  );
+  stops.push(
+    useVersionHistory.subscribe((state, previous) => {
+      if (state.open && !previous.open && useComments.getState().listOpen) useComments.getState().setListOpen(false);
+    }),
+  );
   stops.push(
     onShellCommand((command) => {
       if (command.cmd === 'comments_mode') {
@@ -323,6 +365,7 @@ export function startComments(): () => void {
   reportToShell();
   return () => {
     for (const stop of stops.reverse()) stop();
+    resetRestorePoints();
     boardComments = createBoardComments();
     useComments = boardComments.store;
   };

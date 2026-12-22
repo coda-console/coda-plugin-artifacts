@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -683,6 +683,50 @@ export interface CommentsCapability {
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
+  /**
+   * Coda Artifacts: handing several threads to the agent as one message. The host knows where each thread stands
+   * (not handed over yet, handed over, being worked on, closed). Without it the editor sends threads one by one.
+   */
+  handout?: CommentsHandout;
+  /**
+   * Coda Artifacts: for each thread the agent has written for, the version just before its latest round of work
+   * began (thread id → version number). Threads without one are left out. Never rejects (an unreadable record is an
+   * empty answer).
+   */
+  restorePoints?(): Promise<Record<string, number>>;
+  /**
+   * Coda Artifacts: calls `listener` when {@link CommentsCapability.restorePoints} may answer differently (the board
+   * changed: the agent may have written for a thread); returns a function that stops it. A burst of changes is one call.
+   */
+  onRestorePointsChange?(listener: () => void): () => void;
+  /**
+   * Coda Artifacts: where the items of a hand-over stand ({@link CommentsHandout.send}'s `handed`): how many the agent
+   * still owes an answer (`open`), how many it answered "could not do it" (`failed`). An item is one round of a
+   * thread, and only that round counts: a late answer to an earlier round, or a later hand-over of the same thread,
+   * changes the thread but not the item. An item taken back, or whose thread was deleted or closed, is not waited for.
+   * While the record cannot be read this keeps trying; `null`: the page is gone. Never rejects.
+   */
+  itemOutcomes?(items: readonly string[]): Promise<{ open: number; failed: number } | null>;
+}
+
+/** One thread as it was handed over: `item` names the round of it the host recorded. */
+export interface CommentHandedItem {
+  thread: string;
+  item: string;
+}
+
+/** What {@link CommentsCapability.handout} offers. */
+export interface CommentsHandout {
+  /** Ids of the threads a hand-over would take now (open, the last word a person's, not handed over yet). */
+  ready(): readonly string[];
+  /** Calls `listener` when {@link CommentsHandout.ready} may have changed; returns a function that stops it. */
+  onChange(listener: () => void): () => void;
+  /**
+   * Hands the ready threads over as one message, to the session the page sends to. Resolves every thread as it is
+   * afterwards, how many went out and which ones (`handed`: what the host actually handed over, which can differ from
+   * {@link CommentsHandout.ready} read a moment before); rejects with a message a person can read.
+   */
+  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -770,6 +814,8 @@ export interface HistoryRestoreResult {
   version: number | null;
   /** The paths it wrote or deleted. */
   changed: string[];
+  /** Coda Artifacts: ids of locked elements the restore left alone; absent when none were skipped. */
+  skippedLocked?: string[];
 }
 
 /** The history changed: `n` is the newest version (it may be one that grew). */
@@ -798,6 +844,11 @@ export interface HistoryCapability {
    * `not_writer` for readers, `not_found` for a version no longer kept.
    */
   restore(n: number, paths?: string[]): Promise<HistoryRestoreResult>;
+  /**
+   * Coda Artifacts: the versions after `n` from everyone (the list's scope does not narrow it), newest first, so a
+   * preview can say who made the changes a restore of `n` would undo.
+   */
+  versionsAfter?(n: number): Promise<HistoryVersion[]>;
   /** Dismisses one of the viewer's notices. */
   dismissNotice(id: string): Promise<void>;
   /**

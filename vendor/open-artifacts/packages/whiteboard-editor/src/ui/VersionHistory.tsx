@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：面板里加「本会话 / 全部」切换（history 能力有 scope 时）；「恢复选中元素」经宿主的局部恢复。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：面板里加「本会话 / 全部」切换（history 能力有 scope 时）；「恢复选中元素」经宿主的局部恢复。去掉缩放菜单里的版本历史入口（`useVersionHistoryEntry`，入口挪到外壳栏的文件名下拉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Version history on the board: the panel (`HistoryPanel` from the UI
  * package) on the right, and a read-only preview of a past version over the
@@ -25,9 +25,9 @@ import { loadPictureAssets } from '../export/images.ts';
 import { canvasToPngBlob, drawBoardCanvas } from '../export/paint.ts';
 import { faceNameResolver } from '../services/face-names.ts';
 import { maybeSession } from '../services/session.ts';
-import { useShellDraws } from '../services/shell.ts';
 import {
   historyCapability,
+  loadLaterChanges,
   previewVersion,
   restorePickedElements,
   restoreVersion,
@@ -138,6 +138,7 @@ function VersionPreview(): ReactNode {
   const [painted, setPainted] = useState<Painted | null>(null);
   const [painting, setPainting] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [later, setLater] = useState<{ n: number; text: string | null } | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
 
@@ -166,6 +167,27 @@ function VersionPreview(): ReactNode {
       if (made) URL.revokeObjectURL(made.url);
     };
   }, [preview, scheme]);
+
+  // Who made the changes after this version: a restore of the whole version would undo them too. New versions that
+  // arrive while the preview stays open are counted too (the host says the history changed), so what is read before
+  // restoring is the latest.
+  useEffect(() => {
+    // The line of an earlier preview of the same version is out of date; show none until this read comes back.
+    setLater(null);
+    if (previewing === null) return;
+    let live = true;
+    let asked = 0;
+    const load = (): void => {
+      const mine = ++asked;
+      void loadLaterChanges(previewing).then((text) => live && mine === asked && setLater({ n: previewing, text }));
+    };
+    load();
+    const off = historyCapability()?.onChange(load);
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, [previewing]);
 
   useLayoutEffect(() => {
     const element = stage.current;
@@ -200,12 +222,13 @@ function VersionPreview(): ReactNode {
   const fit = painted ? Math.min(1, (size.w - FIT_MARGIN * 2) / painted.frame.width, (size.h - FIT_MARGIN * 2) / painted.frame.height) : 0;
   const empty = preview !== null && preview.board.content.elements.length === 0;
   const editable = canRestore && (maybeSession()?.canEdit ?? false);
+  const laterText = later?.n === n ? later.text : null;
   const pickedSet = new Set(picked);
   return (
     <div className="wb-history-preview" role="region" aria-label={`版本 ${n}，只读`}>
       <div className="wb-history-banner">
         <History className="size-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px]">
+        <span className="min-w-0 flex-1 break-words text-[13px]">
           正在预览版本 {n}
           {editable && !empty ? <span className="text-chrome-muted"> · 点按选择元素</span> : null}
         </span>
@@ -222,6 +245,12 @@ function VersionPreview(): ReactNode {
         <Button size="sm" icon={<X className="size-3.5" />} onClick={() => void previewVersion(null)}>
           返回当前版本
         </Button>
+        {laterText ? (
+          // Its own row under the title and buttons, so a narrow screen can read all of it.
+          <span className="basis-full break-words pl-[22px] text-[12px] leading-4 text-chrome-muted" data-wb-later-changes="">
+            {laterText}
+          </span>
+        ) : null}
       </div>
       <div ref={stage} className="wb-history-stage">
         {loading || painting ? (
@@ -262,14 +291,6 @@ function VersionPreview(): ReactNode {
       />
     </div>
   );
-}
-
-/** The history entry point outside a Shell, for the zoom menu. */
-export function useVersionHistoryEntry(): { shown: boolean; open: boolean } {
-  const available = useVersionHistory((s) => s.available);
-  const open = useVersionHistory((s) => s.open);
-  const framed = useShellDraws((s) => s.framed);
-  return { shown: available && !framed, open };
 }
 
 /** Version history: the panel and the preview. */

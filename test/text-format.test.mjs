@@ -23,7 +23,7 @@ after(registerFormat(textFormat));
 
 async function start(t, env) {
   env ??= await textEnv();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
   const { id } = await buffer.open({ session: 's1', path: NAME });
   return { ...env, buffer, id };
@@ -117,7 +117,7 @@ test('外部改动：文件被换掉后合并进来（文件为准）；内存�
 
 test('不认识的扩展名照旧：登记的格式只管自己的扩展名，白板之外的文件仍被拒绝', async () => {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   await assert.rejects(buffer.open({ session: 's1', path: 'notes.txt' }), { code: 'not_board' });
   assert.equal((await buffer.open({ session: 's1', path: 'board.board.json' })).path, 'board.board.json');
   await buffer.close();
@@ -196,7 +196,7 @@ test('版本列表：每一版有摘要（适配器的 summarize 并进条目）
 test('读某一版：视图的 history 路由取出这一版的文本和哈希，diff 给出这一条之前和之后的文本', async (t) => {
   const { buffer, id, state, mock } = await start(t);
   await person(buffer, id, set('第二版'));
-  const handler = filesHandler(buffer, createComments({ coda: mock.coda, state, buffer }), state);
+  const handler = filesHandler(buffer, createComments({ host: mock.host, state, buffer }), state);
   const read = await request(handler, 'GET', `/files/${id}/history/2`);
   assert.deepEqual(await read.json(), { version: 2, documents: { [TEXT_PATH]: { text: '第二版' } }, hashes: { [TEXT_PATH]: documentHash({ text: '第二版' }) } });
   const diff = await request(handler, 'POST', `/files/${id}/history/diff`, { version: 2, path: TEXT_PATH });

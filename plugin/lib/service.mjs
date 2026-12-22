@@ -5,16 +5,23 @@
 //   GET  /files/<编号>/events?since=<序号>&epoch=<纪元>   事件流，按行输出 JSON：不带快照，先发 ping，续不上发 reset
 //   GET  /files/<编号>/comments    { rev, threads }：批注线程
 //   POST /files/<编号>/comments/<动作>   人的批注操作（create、reply、edit、react、resolve、move、remove、send），见 COMMENT_ACTIONS
+//   GET  /files/<编号>/queue       { rev, queue, threads }：待交队列（按顺序）和每个线程在流程的哪一站（草稿、待交、已交出、处理中、已关闭，以及最近一轮的状态）
+//   POST /files/<编号>/queue/<动作>  人的队列操作（add 放进队列、remove 移出、handout 交出、withdraw 撤回），见 QUEUE_ACTIONS；队列变了另推事件 { type: 'queue', rev }
 //   POST /files/<编号>/ask         { session, to?, request } → {}：把白板上的「问 agent」发给会话 to（不给就是 session）
+//   GET  /files/<编号>/items       { rev, items }：这个文件的全部条目（线程的一轮交办）及状态，只读；视图现在不用
 //   GET  /files/<编号>/deliveries  { threads, ask }：每个线程最近一次投递和最近一次「问 agent」（外壳的送达状态）
 //   POST /files/<编号>/history     { session, scope } → { current, versions }：版本列表（新的在前），scope 为 session 时只列这个会话的；current 是记录里最新的版本号
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
 //   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
+//   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
+//   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
+import { changesSince, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt } from './history.mjs';
+import { seenFor } from './seen.mjs';
 
 export const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
@@ -115,6 +122,14 @@ const COMMENT_ACTIONS = {
   send: (comments, id, { thread, session, to }) => comments.send(id, thread, { session, to }),
 };
 
+// 人（视图）的队列操作：请求体 → 批注接口（comments.mjs）的调用。回答见 docs/module-api.md 第 10 节「待交队列」。
+const QUEUE_ACTIONS = {
+  add: (comments, id, body) => comments.enqueue(id, body),
+  remove: (comments, id, body) => comments.dequeue(id, body),
+  handout: (comments, id, body) => comments.handout(id, body),
+  withdraw: (comments, id, body) => comments.withdraw(id, body),
+};
+
 // 视图的版本路由（rest 是 history 之后的部分）。`state`：插件状态目录。
 async function history(buffer, state, id, request, rest) {
   if (request.method === 'POST' && rest.length === 1 && rest[0] === 'restore') {
@@ -125,7 +140,8 @@ async function history(buffer, state, id, request, rest) {
   const log = await readHistory(state, id);
   if (request.method === 'POST' && rest.length === 0) {
     const { session = null, scope = 'all' } = await readBody(request);
-    return { current: log.head, versions: groupVersions(log).filter((group) => scope !== 'session' || group.session === session) };
+    // 条目（item、inferred）是给 agent 工具看的，视图的版本列表不带。
+    return { current: log.head, versions: groupVersions(log).filter((group) => scope !== 'session' || group.session === session).map(({ item, inferred, ...group }) => group) };
   }
   if (request.method === 'GET' && rest.length === 1 && /^\d+$/.test(rest[0])) {
     const version = Number(rest[0]);
@@ -144,6 +160,45 @@ async function history(buffer, state, id, request, rest) {
   throw new BufferError('not_found', '没有这个地址');
 }
 
+// 视图的读取位置路由（docs/module-api.md 第 13 节）。视图的会话编号是它自报的（核对不了），按它存位置、认哪些改动是它自己的（身份 person 加这个会话）。
+// 只读版本记录（和版本路由一样，不载入文件）：文件已经不在了也能答。
+const viewSession = (value) => {
+  if (typeof value !== 'string' || value === '') throw new BufferError('invalid', 'session 应为视图所在的会话编号（非空字符串）');
+  return value;
+};
+
+// 这个视图上次看到的版本之后别人改了哪些。从没看过（没有位置，或位置比版本记录还新）：since 为 null，others 为空，视图不用高亮。
+// 先读位置、再读版本记录：版本记录只会更新，位置不会比它新。
+async function viewChanges(seen, state, id, session) {
+  await readMeta(state, id); // 核对编号
+  viewSession(session);
+  const since = await seen.get(id, 'views', session);
+  const log = await readHistory(state, id);
+  if (since === null || since > log.head) return { since: null, current: log.head, others: [] };
+  const report = changesSince(log, { since, who: { actor: 'person', session }, splitPersons: true });
+  return {
+    since,
+    current: log.head,
+    others: report.others.map(({ changes, ...group }) => withSummary({ ...group, paths: changes.length, changes }, log.format.summarize(changes))),
+    ...(report.earlierGone ? { earlierGone: { oldest: report.oldest } } : {}),
+  };
+}
+
+// 视图报「看到哪了」：只往前（比现在的位置小的不动），不能比版本记录里最新的版本还新。写盘失败直接报错（视图靠它记住看到哪了），位置回到失败之前。
+// 版本头在位置队列里的这一步里读：并发的两个请求按先后各自看到当时最新的版本头，晚到的旧请求不会把位置退回去；
+// 位置比版本头还新（状态目录被换过）才退回来。
+async function viewSeen(seen, state, id, { session, version }) {
+  await readMeta(state, id);
+  viewSession(session);
+  return seen.step(id, 'views', session, async (current) => {
+    const log = await readHistory(state, id);
+    const to = version === undefined ? log.head : version;
+    if (!Number.isInteger(to) || to < 0 || to > log.head) throw new BufferError('invalid', `version 应为 0～${log.head} 的整数（现在最新的版本是 ${log.head}）`);
+    const stale = current !== null && current > log.head;
+    return { to, force: stale, persist: current === null || to > current || stale, value: { since: stale ? to : Math.max(current ?? 0, to), current: log.head } };
+  }, { strict: true });
+}
+
 export function filesHandler(buffer, comments, state) {
   return async (request, { signal }) => {
     const url = new URL(request.url);
@@ -153,7 +208,12 @@ export function filesHandler(buffer, comments, state) {
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
         return json({ thread: await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request)) });
       }
+      if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
+        return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
+      }
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
+      if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
+      if (files === 'files' && rest.length === 0 && request.method === 'POST' && action === 'seen') return json(await viewSeen(seenFor(buffer, state), state, id, await readBody(request)));
       if (files === 'files' && rest.length === 0) {
         if (request.method === 'GET' && action === 'snapshot') return json(await buffer.snapshot(id));
         if (request.method === 'POST' && action === 'write') {
@@ -161,6 +221,8 @@ export function filesHandler(buffer, comments, state) {
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
         }
         if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
+        if (request.method === 'GET' && action === 'items') return json(await comments.items(id));
+        if (request.method === 'GET' && action === 'queue') return json(await comments.queue(id));
         if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id));
         if (request.method === 'POST' && action === 'ask') {
           await comments.ask(id, await readBody(request));

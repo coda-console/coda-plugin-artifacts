@@ -23,10 +23,10 @@ after(registerFormat(textFormat));
 async function start(t, { open = true } = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, NAME), ORIGINAL);
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
   t.after(() => buffer.close().catch(() => {}));
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
-  await registerTools(env.mock.coda, { buffer, comments });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
+  await registerTools(env.mock.host, { buffer, comments });
   const id = open ? (await buffer.open({ session: 's1', path: NAME })).id : null;
   const call = (operation, input, session = 's1') => env.mock.invoke(kindOf(operation), operation, input, session);
   return { ...env, buffer, comments, id, call };
@@ -131,16 +131,26 @@ test('发给会话的批注知会：全文来自文本的适配器（文本、�
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const [{ session, text }] = env.mock.told;
   assert.equal(session, 's1');
+  const letter = /^信：(l-[0-9a-f]{12})，共 1 条。$/.exec(text.split('\n')[1])?.[1];
+  assert.ok(letter, '信的编号');
   assert.equal(text, [
     '[Coda Artifacts 批注] 有人在文本上给你留了批注，请处理后用插件工具回复。',
+    `信：${letter}，共 1 条。`,
+    '约定：',
+    '1. 先把整封信看完再动手。',
+    '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
+    '3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。',
+    '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
+    `例（第 1 条）：item 填 ${thread.id}#1；回报时 thread 填 ${thread.id}#1，result 填 done。`,
+    textFormat.editHint,
+    '第 1 条',
+    `条目：${thread.id}#1`,
     `文件：${NAME}`,
     `锚点：整份文本（共 ${ORIGINAL.length} 字）；标签 第二行；语气太硬`,
-    `线程：${thread.id}`,
     '批注原文：',
     '人：这行改一下',
-    '回复用 coda-artifacts_artifact_reply（file 填上面的文件，thread 填线程编号），处理完用 coda-artifacts_artifact_resolve 标记已处理。',
-    textFormat.editHint,
   ].join('\n'));
+  assert.equal((await env.comments.items(env.id)).items[0].letter, letter, '信里的编号就是条目上记的');
   assert.doesNotMatch(text, /白板|coda-artifacts_board/);
 });
 
@@ -161,7 +171,7 @@ test('发到别的工作目录的会话被拒的说明，也用适配器的叫�
   const env = await start(t);
   const other = await tempDir('coda-artifacts-other-');
   const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace), s9: workspaceOf(other) } });
-  const comments = createComments({ coda: mock.coda, state: env.state, buffer: env.buffer });
+  const comments = createComments({ host: mock.host, state: env.state, buffer: env.buffer });
   const thread = await comments.create(env.id, { anchor: '', label: 'x', location: {}, text: 'y' });
   await assert.rejects(comments.send(env.id, thread.id, { session: 's1', to: 's9' }), { code: 'invalid', message: '这个会话的工作目录不是这份文本所在的目录，读不到这条批注' });
 });

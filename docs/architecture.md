@@ -19,7 +19,9 @@ flowchart TB
     history["历史 history.mjs、blobs.mjs"]
     comments["批注与投递 comments.mjs"]
     tools["agent 工具 tools.mjs"]
+    host["宿主适配层 host/"]
   end
+  codaHost["宿主对象 coda"]
   shared["共用的纯 JS<br/>lib/errors.mjs"]
   disk[("工作目录里的文件<br/>插件状态目录")]
   editor --> caps
@@ -37,6 +39,11 @@ flowchart TB
   buffer --> disk
   history --> disk
   comments --> disk
+  buffer --> host
+  comments --> host
+  tools --> host
+  svc --> host
+  host --> codaHost
   caps -.-> shared
   module -.-> shared
 ```
@@ -47,9 +54,14 @@ flowchart TB
 | 能力 | `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
 | 外壳 | `plugin/view/host/` 其余文件 | 能力、服务、桥 | 编辑器内部 |
 | 服务 | `lib/service.mjs`（files）、`boards.mjs`、`paste.mjs` | 缓冲层、批注 | 视图 |
-| 模块 | `plugin/lib/` | 状态目录、工作目录里登记过的文件、`coda` 的模块接口 | 视图 |
+| 模块 | `plugin/lib/` | 状态目录、工作目录里登记过的文件、宿主适配层（`lib/host/`） | 视图、宿主对象（`coda`）本身 |
+| 宿主适配层 | `plugin/lib/host/` | `coda` 的模块接口（只在 `host/coda.mjs` 里） | 缓冲层、批注、格式等内核 |
 | agent 工具 | `lib/tools.mjs`，经协议操作和流 | 缓冲层、批注、历史 | 服务（不走 HTTP，直接调函数） |
 
+- **模块的内核只认宿主适配层，不认宿主对象**。`main.mjs` 装配：`activate(coda)` 拿到宿主对象，用 `lib/host/coda.mjs` 的 `createCodaHost(coda)` 造出适配对象 `host`，再把它传给缓冲层、批注、服务和工具。`lib/` 里除 `host/` 之外的文件不直接调宿主对象的方法，也不把宿主对象当参数传。
+  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
+  - 发给 agent 的文字里的工具名经 `host.toolName` 取；格式适配器的 `editHint` 提到工具名时写成 `(toolName) => 字符串`（`formats/index.mjs` 的 `editHintOf` 取用）。协议名在 `lib/protocols.mjs`。
+  - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`tell`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **共用的纯 JS 只有错误码表** `plugin/lib/errors.mjs`。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
@@ -78,7 +90,7 @@ flowchart TB
 | `versionForAgent(documents, { full })` | `artifact@1` 的 `version` 给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
 | `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
-| `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件 |
+| `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
 `labels.file` 还用在知会（「有人在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
 
@@ -108,8 +120,8 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
 | `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，8 个 |
 
-- **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时用 `coda.replace` 登记。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以两个协议各用各的。
-- **会话的身份**：处理函数取 `ctx.caller.parent`（`coda/thread@1`）作调用的会话，按它的工作目录核对文件；没有就报 `no_session`。
+- **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以两个协议各用各的。
+- **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
 - 两个协议共用整个插件的**会话工具预算**。11 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/board/SKILL.md`。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对 SKILL 和知会里提到的都存在。
 
@@ -125,6 +137,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `files/<编号>/blobs/<sha256>` | 记录和快照里不小于 4 KiB 的字符串 | 原子写，先落盘再引用 |
 | `files/<编号>/comments.json` | 批注线程 `{ rev, threads }` | 原子写 |
 | `files/<编号>/deliveries.jsonl` | 投递记录，一次投递一行 | JSONL 追加 |
+| `files/<编号>/seen.json` | 读取位置：每个读者（助手会话、视图）上次被告知到哪个版本，读到结构不对的当没有（[module-api.md](module-api.md) 第 13 节） | 原子写，同一文件的读改写串行；读不因它写盘 |
 | `last/<散列>.json` | 每个会话上次打开的白板：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `diagnostics/` | 视图诊断结果 | |
 

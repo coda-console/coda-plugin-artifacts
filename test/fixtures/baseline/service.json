@@ -1671,7 +1671,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
-          "chars": 338,
+          "chars": 557,
           "result": "not_told"
         }
       },
@@ -3880,7 +3880,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
-          "chars": 338,
+          "chars": 557,
           "result": "not_told"
         }
       },

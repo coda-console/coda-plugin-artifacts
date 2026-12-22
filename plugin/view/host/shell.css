@@ -43,16 +43,54 @@ html body #root {
   flex: 1 1 0;
   align-items: baseline;
   gap: 8px;
-  overflow: hidden;
   white-space: nowrap;
 }
 
 #ca-shell .ca-name {
-  flex: none;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 600;
+}
+
+/* 文件名是个按钮：点开文件菜单。平时和纯文字一样，只多一个很小的下拉箭头；点按区用伪元素撑到 44px 高，不改变栏的高度。 */
+#ca-shell .ca-title-btn {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 2px;
+  margin: 0 -2px;
+}
+
+#ca-shell .ca-title-btn::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -4px;
+  right: -4px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+#ca-shell .ca-title-btn:disabled {
+  cursor: default;
+}
+
+#ca-shell .ca-caret {
+  flex: none;
+  align-self: center;
+  width: 0;
+  height: 0;
+  border-inline: 3.5px solid transparent;
+  border-top: 4px solid var(--ca-secondary);
+}
+
+#ca-shell .ca-title-btn:disabled .ca-caret {
+  display: none;
 }
 
 #ca-shell .ca-path,
@@ -97,7 +135,8 @@ html body #root {
   background: var(--ca-hover);
 }
 
-#ca-shell .ca-menu {
+#ca-shell .ca-menu,
+#ca-shell .ca-file-menu {
   position: absolute;
   top: calc(100% + 4px);
   right: 8px;
@@ -111,7 +150,13 @@ html body #root {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 
+#ca-shell .ca-file-menu {
+  right: auto;
+  left: max(8px, env(safe-area-inset-left, 0px));
+}
+
 #ca-shell .ca-menu[hidden],
+#ca-shell .ca-file-menu[hidden],
 #ca-shell .ca-target[hidden],
 #ca-diagnostics[hidden],
 #ca-deliveries[hidden],
@@ -204,9 +249,23 @@ html body #root {
   #ca-shell .ca-delivery:not([hidden]) ~ .ca-target select { min-height: 25px; }
 }
 
-#ca-shell .ca-menu button {
+#ca-shell .ca-menu button,
+#ca-shell .ca-file-menu button {
   padding: 8px 10px;
   text-align: left;
+}
+
+/* 版本历史开着时，菜单项前面有个对勾（和编辑器里勾选项的习惯一致）。 */
+#ca-shell .ca-file-menu [aria-checked='true']::before {
+  content: '✓';
+  margin-right: 6px;
+}
+
+@media (max-width: 600px) {
+  #ca-shell .ca-menu button,
+  #ca-shell .ca-file-menu button {
+    min-height: 44px;
+  }
 }
 
 #ca-diagnostics,

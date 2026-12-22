@@ -37,7 +37,7 @@ async function churnWatchers(t) {
 
 async function open(t) {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST });
   t.after(() => buffer.close());
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const events = [];
@@ -155,7 +155,7 @@ test('同目录别的文件持续有事件时，外部改动仍在时限内同�
     syncBuiltinESMExports();
   });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, watchDelayMs });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, watchDelayMs });
   t.after(() => buffer.close());
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   assert.equal(typeof directory, 'function', '目录监听的回调');
@@ -184,7 +184,7 @@ async function silentWatch(t) {
     syncBuiltinESMExports();
   });
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST });
   t.after(() => buffer.close());
   const handler = filesHandler(buffer);
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });

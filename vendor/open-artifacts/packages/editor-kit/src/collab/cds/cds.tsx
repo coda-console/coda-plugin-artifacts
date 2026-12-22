@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：图标表加 Undo（批注卡片菜单里的「回到这条之前」）。见 vendor/open-artifacts/CHANGES.md。
 import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox';
 import { isComposingKey } from '@openartifactsai/ui';
 import { Menu as BaseMenu } from '@base-ui/react/menu';
@@ -14,6 +15,7 @@ import {
   MessageCircle,
   Pencil,
   Trash2,
+  Undo2,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -96,6 +98,7 @@ const ICONS = {
   ArrowUp: { icon: ArrowUp },
   Edit: { icon: Pencil },
   Trash: { icon: Trash2 },
+  Undo: { icon: Undo2 },
   Comment: { icon: MessageCircle },
   Info: { icon: Info },
   WarningCircle: { icon: CircleAlert },

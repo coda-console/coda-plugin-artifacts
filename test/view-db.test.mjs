@@ -43,8 +43,8 @@ const SERVICE = 'coda-view://service/';
  */
 async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs, attemptMs, limitMs, prepare = async () => {} } = {}) {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, writeDelayMs, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
   const handler = filesHandler(buffer, comments, env.state);
   const net = { streams: new Set(), writes: [], blocked: false, rewrite: (url) => url, loseReceipt: null, answerWrite: null, breakBody: null, failComments: 0, answerEvents: null, eventRequests: 0, holdSnapshot: false, abortedSnapshots: 0, snapshotAt: [], answerSnapshot: null, failWrites: 0, holdWrites: 0, abortedWrites: 0 };
   const arrivals = [];

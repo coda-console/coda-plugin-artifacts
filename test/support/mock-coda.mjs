@@ -2,13 +2,15 @@
 // plugin、views.register、serve（登记处理函数，经 request 当调用方去问）、query（coda/thread@1 的 workspace，回答由 threads 给）、
 // list（coda/thread@1 的记录，由 records 给：数组，或 Error 表示列不出）、
 // handle（登记操作，经 invoke 当会话去调）、stream（登记记录的流，经 openStream 当会话去读）、replace（记下登记的记录）、error、tell（记下发给会话的文字，回答由 tell 给）。
-// 另有临时目录、按时限等条件、读事件流的小工具。
+// 另有 host：经「Coda 实现」（plugin/lib/host/coda.mjs）由这个假 coda 构造的适配对象，内核的测试把它传给缓冲层、批注、服务和工具；
+// 以及临时目录、按时限等条件、读事件流的小工具。
 import { readFileSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createCodaHost } from '../../plugin/lib/host/coda.mjs';
 
 export const PLUGIN = fileURLToPath(new URL('../../plugin/', import.meta.url));
 export const SAMPLE = join(PLUGIN, 'fixtures', 'sample.board.json');
@@ -22,6 +24,9 @@ export const kindOf = (operation) => {
   if (!kind) throw new Error(`清单里没有操作 ${operation}`);
   return kind;
 };
+
+/** 适配层的 toolName（发给 agent 的文字里的工具名），直接调批注文字函数的测试用。 */
+export const { toolName } = createCodaHost({ plugin: { state: '' } });
 
 export const workspaceOf = (path, state = 'ready') => ({ path, state, project: { id: 'project-1', name: '示例项目' } });
 
@@ -88,7 +93,7 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
     const caller = { plugin: 'coda-artifacts', ...(session ? { parent: { kind: 'coda/thread@1', id: session } } : {}) };
     return handler(new Request(`http://stream/?${new URLSearchParams(input)}`), { input, caller, signal: new AbortController().signal });
   };
-  return { coda, services, views, queries, threads, operations, records, streams, told, invoke, openStream };
+  return { coda, host: createCodaHost(coda), services, views, queries, threads, operations, records, streams, told, invoke, openStream };
 }
 
 /** 当视图去问一个服务处理函数。 */

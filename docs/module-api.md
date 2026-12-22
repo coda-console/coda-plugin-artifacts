@@ -33,8 +33,9 @@ files/<文件编号>/
   ops.jsonl        操作记录，一行一条（见第 5 节）
   snapshots/       快照 <版本>.json：读旧版本时少重放一些的缓存，可以删掉（第 12 节）
   blobs/           大字段 <sha256>：ops.jsonl 和快照里不小于 4 KiB 的字符串，按内容哈希存一份（第 5 节）。不回收
-  comments.json    批注线程 { rev, threads }（第 10 节）
+  comments.json    批注线程、条目和待交队列 { rev, threads, rounds?, queue?, writers? }（第 10 节）
   deliveries.jsonl 投递记录，一行一次（第 10 节）
+  seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
 last/<散列>.json   每个会话上次打开的白板 { session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（「平台诊断」手动存的；启动有一步过了上限或出错时自动存的，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
 ```
@@ -116,6 +117,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 - 外部合并可能让两边合起来超限（见第 6 节「写回」）。这时不增加元素数的批（只删、只改、净减少）照收，人和 agent 可以分批删回上限以内；增加元素数的批照旧拒绝。
 - 一批先完成核对，再写进 `ops.jsonl`，最后改内存、推事件、排写回。
 - 记这一批之前，先补记还没记上的外部改动（第 5 节）。
+- 人的写不受软锁限制（第 11 节「软锁」）：编辑器界面自己管着人对锁定元素的操作，模块再拦会破坏编辑器自己的合法操作。
 - 人的写（`actor: person`，不是恢复）先和模块现在的合并：`board/meta` 的 `order` 里，视图不知道的元素（别人并发新加的）留在原来的相对位置，已经不在的去掉，双方都知道的按视图给的顺序（格式适配器的 `mergeIncoming`）。
 - 然后按格式规整，让内存和写出的文件一致（格式适配器的 `normalize`）：写到的元素换成写出再读回的样子（OA 补的默认字段、丢掉的字段），端点不在（或不是 OA `isBoxElement` 认的盒子）的箭头一并删掉，`board/meta` 也换成写出再读回的样子（`title`、`order` 等持久化字段一并：空标题换成 OA 的默认标题，`order` 去掉不在的、补上没列的；被删掉或 `order` 不是数组时同样换成读回的值）。一并改的文档记在这一批的身份下（这批没写到的路径补一行，带 `normalized: true`）。
   - 回执里是最终的值。`change` 事件照常带写的一方的 `origin`，内容是它写到的文档的最终值；这一批没写到、规整一并改的另推一条 `origin` 为 null 的 `change`（写的那一页按 `origin` 不处理自己的 `change`，靠回执跟上它写到的文档；结果不明的批写到的路径除外，见第 9 节「db 能力怎么接」的对账）。
@@ -164,6 +166,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 | `conflict` | `epoch, seq, path, id, mine, theirs` | 外部改动覆盖了内存里没写回的修改。`id` 是元素 id（`board/meta` 等不是元素的为 null），`mine` 是被覆盖的内存版本，`theirs` 是文件里的版本（已生效）。外壳据此提示「外部改动覆盖了你对某元素的修改」 |
 | `status` | `epoch, seq, problem` | 文件状态变了：`problem` 为 `{ code, message }` 或 `null`（恢复）。`code` 有：`bad_file`（外部改成了读不了的内容）；`missing`（文件或所在目录不在了）；`outside_workspace`（路径核对不过，见第 1 节）；`too_many_elements`（合并后超过元素上限，暂停写回）；`write_failed`（写回出错）；`log_failed`（有外部改动或冲突还没记进 `ops.jsonl`，内存已跟上文件；全部补记上才清除）。除 `log_failed` 外都不写盘，内存里的改动留着，问题解除后再写回 |
 | `comments` | `epoch, seq, rev` | 这个文件的批注改了，`rev` 是改后的版本号（第 10 节）。视图比自己手里的新就重新列出 |
+| `queue` | `epoch, seq, rev` | 这个文件的待交队列变了（放进、移出、交出、撤回、线程被关闭或删除移出了队列），`rev` 是改后的版本号（第 10 节）。视图收到后重新取 `GET /queue`。只动队列的操作不推 `comments`；同时改了线程的（交出、撤回、关闭、删除）两个都推 |
 | `deliveries` | `epoch, seq, rev` | 这个文件的投递记录多了一行（第 10 节），`rev` 是记完后 `deliveries.jsonl` 的长度。外壳收到后重新取送达状态 |
 | `saved` | `epoch, seq, hash` | 内存与文件一致了：写回成功，或外部改动合并后没有留下没写回的改动（外部改动盖过了所有没写回的修改也算）。`hash` 是文件内容的 sha256。外壳据此显示「已保存」：这一条之前的改动都已在文件里 |
 | `ping` | — | 连上时的第一条；心跳，每 10 秒一条（服务的流 120 秒没有字节就会被平台断开）。每轮非 ping 的事件之后也紧跟一条，作冲刷块（另排 `setTimeout(0)`）。Mac 上流里一次大的写出，末尾一段要等这条流后面另有一次写出才交给页面：冲刷块让大的实时改动不必等心跳，但真机上它时灵时不灵，没起作用时由心跳放出，所以最多晚到约 10 秒（[issue 草稿 7](coda-issues/7-mac-stream-large-write-tail-held.md)） |
@@ -185,18 +188,22 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 
 | code | HTTP | problem | 什么时候 |
 | --- | --- | --- | --- |
-| `invalid` | 400 | | 请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；元素不是 OA 认得的形状；agent 把图片摘要当 `src` 写回（第 11 节） |
+| `invalid` | 400 | | 请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；队列操作缺会话、没给线程、点名交出的线程不在队列里、队列是空的；元素不是 OA 认得的形状；agent 把图片摘要当 `src` 写回（第 11 节） |
 | `not_board` | 400 | | 扩展名没有登记；`board@1` 的 `read`、`write`、`image` 对别的格式（不是 `.board.json`）的文件也报它 |
 | `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话的工作目录之内 |
 | `not_found` | 404 | | 文件不存在、文件编号没登记过、地址不对；没有这个批注线程、版本或元素 |
-| `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null） |
+| `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null）；把已关闭的线程放进待交队列也报它（没有 `paths`） |
 | `missing_document` | 404 | | 不带 `ifMatch` 的 `update` 改的文档已经不在了（别人删了），整批没写。`paths: [{ path }]`。视图转成契约的 `not_found` |
 | `no_workspace` | 409 | | 会话没有可用的工作目录（还在准备、已回收） |
 | `too_many_elements` | 409 | 是 | 这批写完白板会超过 800 个元素，整批没写；作为 problem 是文件里已经超过，暂停写回 |
-| `too_large` | 413 | | 要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限（第 10 节） |
+| `locked` | 409 | | agent 的写入要改、替换、删除当前锁着的元素（`locked: true`），整批没写；信息列出锁着的元素、说明要先单独解锁（第 11 节「软锁」）。只改 `locked` 的写入不在此列；人（视图）的写入不受限制，服务不会回这个码 |
+| `forbidden` | 403 | | 这个会话不能放进队列、移出队列、交出、撤回（`items.mjs` 的 `mayDo` 说了算，现在谁都可以；第 10 节） |
+| `withdrawn` | 409 | | agent 带着已被人撤回的条目编号写入，整批没写；信息写明这一条不要处理、继续下一条（第 10 节、第 11 节） |
+| `already_started` | 409 | | 撤回被拒：助手已经开始处理这一条（有版本归属到它），或这一轮已经结束（第 10 节） |
+| `too_large` | 413 | | 要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限；一封多条的信放不下，信息写明按队列顺序最多能放几条（第 10 节） |
 | `bad_file` | 422 | 是 | 文件读不了（第 2 节），原文件不动 |
-| `log_failed` | 500 | 是 | 操作记录写不进 `ops.jsonl`，整批没写；作为 problem 是有改动还没记进去 |
-| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；批注没送到会话（第 10 节）；视图连不上模块 |
+| `log_failed` | 500 | 是 | 操作记录写不进 `ops.jsonl`，整批没写；作为 problem 是有改动还没记进去；`GET /items`、`GET /queue` 读不了版本记录（条目的开始和版本点读不出来）、撤回时读不了版本记录（不知道助手开始了没有，不撤）也报它 |
+| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；批注没送到会话（第 10 节）；视图连不上模块；条目账（`comments.json`）读不了（解析不了，或结构不对）时带 `item` 的写入（第 11 节） |
 | `internal` | 500 | | 其他 |
 | `no_session` | — | | 只有 agent 工具用（第 11 节）：调用方不是会话 |
 | `missing` | — | 是 | 文件不在了，暂停写回 |
@@ -221,6 +228,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
   - 同一个 `b` 的 `n` 行（`i` 为 0～n-1）都在，这一批才算记完整、才是一个版本。写了一半的批（磁盘满、进程中断）不算；它的版本号会被之后的批重用，靠 `b` 分开。同一行写了两次（补记时）只算一次。
   - 只动 `board/inks`、计时器等不进文件的文档的批不是版本，行上没有这几个字段。
   - 恢复的批另带 `restoredFrom`（恢复的是哪一版）；载入版本的行另带 `load: true`（第 12 节）。
+  - 归属到条目（第 10 节「条目」）的 agent 写入，这一批的每一行（含规整一并改的 `normalized` 行）另带 `item`（条目编号 `<线程>#<轮次>`）；归属是按「交给这个会话的处理中条目」推断的，另带 `inferred: true`；这一批的行共用同一个 `at`。没有归属的批没有这两个字段，人的写从不带。条目开始了没有（有没有产生了版本的归属批）、最后一个归属的版本，都从这里读出（第 10 节）。
 - 外部改动重新载入时，每个变了的文档也记一行：`actor` 为 `external`，`op` 为 `set` 或 `delete`，同一次合并是一批。
 - 大字段（blobs.mjs）：行里和快照里不小于 4 KiB 的字符串（主要是图片的 data URL）按内容哈希存进 `files/<编号>/blobs/<sha256>`，行里只放 `{ "$blob": "<sha256>" }`。
   - 不是合法 UTF-16 的字符串（含孤立代理码元）不进 blob：存成 UTF-8 文件会变样，照旧内联在行里，由 JSON 转义原样保存。
@@ -296,16 +304,37 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 agent 工具（第 11 节）直接调用，不经 HTTP。`main.mjs` 把 `activate` 时建的缓冲层导出为 `buffer`，批注导出为 `comments`（测试台也用它们模拟 agent 的改动、核对批注）：
 
 ```js
-const buffer = createBuffer({ coda, state });
+// host：宿主适配对象（lib/host/interface.mjs），不是宿主对象 coda；state：状态目录
+const buffer = createBuffer({ host, state });
 await buffer.open({ session, path });                  // → 登记信息
 await buffer.snapshot(id, { checkDisk });              // → 快照；checkDisk 为真时先用 stat 核对一次文件（agent 读时用）
 await buffer.write(id, writes, { actor: 'agent', session, origin, writeId }); // → 回执；失败抛 BufferError（code 同上表）
-await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed }，见第 12 节
+// 另可带 item、inferred（agent 的写归属到条目，记进操作记录，回执不变）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
+await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion, before })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
+await buffer.version(id);                              // → 记进 ops.jsonl 的最新版本号（读不了版本记录为 null）；只读内存，改动告知（第 13 节）用它快速判断有没有新版本
+await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed, skippedLocked? }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
 await buffer.flush(id);                                // 立即写回
 const off = buffer.onRelease((id) => {});              // 文件释放（空闲、关闭）时调用；回答取消的函数
 await buffer.close();                                  // 见下
+```
+
+批注（`comments`）里给 agent 工具用的函数（第 10、11 节）：
+
+```js
+await comments.agentWrite(id, writes, { session, item });  // → { receipt, item, inferred, notice }：写入并归属到条目
+await comments.agentReply(id, thread, text);               // → 线程：普通回复
+await comments.checkItem(id, item);                        // 只核对 item 在不在（不动缓冲层）：写之前、登记文件之前用
+await comments.anchorOf(id, item);                         // → { item, base, paths } | null：条目的基准版本和锚着的文档路径（格式适配器的 anchorPaths），锚点提示用（第 13 节）
+await comments.agentReport(id, thread, round, text, result, { session }); // → { thread, notice }：回复并报结果（done、failed），round 为 null 时按线程当前一轮、收件会话登记
+await comments.agentResolve(id, thread, round);            // → 线程：关闭，那一轮（round 为 null 是当前一轮）没结束就补记已处理
+await comments.items(id);                                  // → { rev, items }：这个文件的全部条目
+await comments.queue(id);                                  // → { rev, queue, threads }：待交队列和每个线程在流程的哪一站
+await comments.enqueue(id, { session, threads });          // → { rev, queue }：放进待交队列（全有或全无）
+await comments.dequeue(id, { session, threads });          // → { rev, queue }：移出
+await comments.handout(id, { session, to?, threads? });    // → { letter, items, skipped, rev, queue }：把队列（或子集）合成一封信交出
+await comments.withdraw(id, { session, item });            // → { item, rev, queue }：撤回已交出、助手还没动的条目
 ```
 
 `close()` 的约定：
@@ -349,9 +378,9 @@ await buffer.close();                                  // 见下
   - **怎么写**：`/remember` 带视图打开时拿到的文件编号，记录里的路径和检出目录取自这个编号登记的（打开成功的那个文件），不查 `/remember` 到达时会话的工作目录。所以打开和记录之间会话换了工作目录，记下的仍是打开的那个文件。
   - **怎么读**：`/last` 核对记录里的检出目录和会话现在的工作目录一致，不一致交回 `null`（记录留着，下一次 `/remember` 覆盖）。记录里没有检出目录的（0.1.2 以前写的）当没有，交回 `null`，视图回到入口。`/last` 要查会话的工作目录，查不到同 `/open`（`unavailable`、`no_workspace`）；`/remember` 不查。
 - **`/sessions`**：只列检出目录和文件 `id` 登记时的检出目录（realpath）相同的会话。文件身份是「检出目录 + 路径」，别的工作树里的会话按自己的目录找文件，读不到这条批注。
-  - 本机的会话记录用 `coda.list('coda/thread@1', { scope: 'local' })` 取（权限组 `read`）。记录是 `{ id, spec: { project, parent }, status: { title, archived, … } }`，不带路径，所以逐个查 `workspace`，把路径的 realpath 和检出目录比较。
+  - 内核经适配对象的 `sessions()` 取本机的会话记录（`lib/host/interface.mjs`）；现宿主（Coda）的实现里它是 `coda.list('coda/thread@1', { scope: 'local' })`（权限组 `read`）。宿主的记录是 `{ id, spec: { project, parent }, status: { title, archived, … } }`，不带路径，所以逐个查 `workspace`，把路径的 realpath 和检出目录比较。
   - 文件登记时有项目的，只查同项目的会话（记录的 `spec.project` 和 `workspace` 回答的 `project.id` 在运行时里取自同一个项目编号）；跳过已归档的（`archived`、`familyArchived`）；工作目录没就绪、查不到的不列。最多列 50 个。
-  - 视图所在的会话 `session` 总在第一个（`current: true`）。`coda.list` 抛错（没有 `read` 权限、平台不支持）时只给它，`listed` 为 false，`reason` 写原因。
+  - 视图所在的会话 `session` 总在第一个（`current: true`）。列举抛错（没有 `read` 权限、平台不支持）时只给它，`listed` 为 false，`reason` 写原因；列举成功但回答不是数组、或数组里有 `null` 元素，不算列不出，是内部错误（500）；错误文字是运行时给的，不作约定。别的元素不校验（例如 `[0]` 照常回 200）。
   - 依据：运行时的打包代码里 `coda/thread@1` 的记录形状，和已装的 `space-butler` 插件的同样用法。还没有在真机的 Coda 上实测。
 
 ### 入口和外壳
@@ -429,9 +458,11 @@ await buffer.close();                                  // 见下
 
 ### 存储
 
-- 每个文件的线程存在 `files/<编号>/comments.json`：`{ rev, threads }`。
+- 每个文件的线程存在 `files/<编号>/comments.json`：`{ rev, threads, rounds?, queue?, writers? }`。
   - 先写同目录的临时文件再改名，任何时候读到的都是完整的 JSON。
-  - `rev` 是版本号，每改一次加一，重启后接着从文件里的值往上加。
+  - `rev` 是版本号，每改一次加一，重启后接着从文件里的值往上加。条目账（`rounds`）的改动都和线程的改动在同一次里（交出、带结果的回复、关闭），所以不单独涨 `rev`；agent 的写入不改账，不涨 `rev`、不推事件。待交队列（`queue`）和写者（`writers`）也在同一个账里、用同一个 `rev`：只动队列的操作（放进、移出）涨 `rev`，但只推 `queue` 事件，不推 `comments`（线程没变）。
+  - `queue`、`writers` 的含义和校验见下「待交队列」的「账的字段」。三个可选的键（`rounds`、`queue`、`writers`）为空就不写出来。注意 `writers`：视图的创建请求带 `session`，所以**经视图创建过线程的文件，`comments.json` 里都有 `writers`**（没有交出过、没用过队列也一样）；只有没带会话的直接调用创建的线程不记。线程、各路由、各工具的回答不受影响。
+  - `rounds` 是条目（见下「条目」）：线程编号 → 轮次的数组。没有条目的文件没有这个键，旧文件照常读。它和线程并列，不在线程对象里：线程的形状只有下表的字段，`GET /comments`、各动作的回答和 agent 工具给出的线程都不带条目。
 - 同一文件的改动排成一队。每次改动在副本上做，写盘成功才生效，然后在这个文件的事件流里推一条 `{ type: 'comments', rev }`（第 3 节）。
 - 线程的形状沿用 OA 的 `CommentThread`（`runtime/src/capabilities.ts`），编辑器直接用：
 
@@ -463,9 +494,237 @@ await buffer.close();                                  // 见下
 | `POST /files/<编号>/comments/remove` | `{ thread, message? }`：不给 `message` 删整个线程 | `{ thread: null }` |
 | `POST /files/<编号>/comments/send` | `{ thread, session, to? }`：发给 `to`（不给就是 `session`）的 agent | `{ thread }` |
 | `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? } }`：白板上的「向助手提问」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found` | `{}` |
+| `GET /files/<编号>/queue` | — | `{ rev, queue, threads }`：待交队列（按顺序）和每个线程在流程的哪一站，见下「待交队列」 |
+| `POST /files/<编号>/queue/add` | `{ session, threads }`（也收单个 `thread`）：放进待交队列 | `{ rev, queue }` |
+| `POST /files/<编号>/queue/remove` | `{ session, threads }`：移出待交队列 | `{ rev, queue }` |
+| `POST /files/<编号>/queue/handout` | `{ session, to?, threads? }`：把队列（或它的子集）交出，合成一封信交给 `to`（不给就是 `session`） | `{ letter, items, skipped, rev, queue }` |
+| `POST /files/<编号>/queue/withdraw` | `{ session, item }`：撤回已交出、助手还没动的条目（完整的条目编号） | `{ item, rev, queue }` |
+| `GET /files/<编号>/items` | — | `{ rev, items }`：这个文件的全部条目及状态，一轮一条（字段见下「条目」，另带 `item`、`thread`；已撤回的另带 `withdrawnBy`）。只读，视图用它判断批注卡片里有没有「回到这条之前」、一次交出的那几条什么时候都结束了 |
 | `GET /files/<编号>/deliveries` | — | `{ threads: { <线程>: 投递记录 }, ask }`：每个线程最近一次投递和最近一次 Ask（`deliveries.jsonl` 里最后的那一行，没有为 null），外壳的送达状态用。不带请求原文；存了请求的 Ask 记录另带 `resendable: true` |
 
 人的操作一律记为 `{ kind: 'person', name: '我' }`。
+
+### 条目
+
+一个条目是一个线程的**一轮交办**：人把线程交给 agent，是第 1 轮；agent 做完或做不成之后人再追问、再交一次，是新的一轮，有自己的基准版本、状态和版本点。编号是 `<线程编号>#<轮次>`（`t-1f2e3d4c5b6a#1`），轮次从 1 起。一次交出的若干条目是一封**信**，信有自己的编号（`l-` 加 12 位十六进制）；「发给助手」交出一条（等价于放进待交队列、立刻交出这一条），队列的 `handout` 一次交出若干条（见下「待交队列」）。
+
+模块在交出之后看不见人有没有发送、agent 是否在运行，所以条目的状态只由 agent **带编号的工具调用**推动，不靠猜。实现是 `plugin/lib/items.mjs`（纯函数）和 `comments.mjs`（存储）。
+
+**账只记交出和结束，开始和版本点从版本记录里读。** 存在 `comments.json` 的 `rounds`（线程编号 → 轮次的数组）的只有：
+
+| 账上的字段 | 内容 |
+| --- | --- |
+| `round` | 轮次，从 1 起 |
+| `base` | 基准版本：新开这一轮、信的投递返回后落账那一刻，文件的版本号（第 12 节）；版本记录读不了时为 null。重发、补记别的信时不变 |
+| `letters` | 送达过的每一封信：`[{ letter（信编号）, from（谁交出的：视图所在的会话）, to（交给哪个会话）, at（投递返回、落账的时间） }]`。同一轮发了不止一次（重发、同时交给两个会话），每一封都留着，按落账的先后排 |
+| `end` | 没结束为 null；结束了是 `{ state（done 或 failed）, at, reason（没做成时是回复的文字，否则 null）, inferred（是不是模块替 agent 补记的） }` |
+
+不在账上存的两样，因为它们本来就在版本记录里：agent 带 `item` 的写入落成版本时，这批的每一行操作记录带条目编号（第 5 节），版本列表里也带（第 12 节）。缓冲层据此建一份「条目 → 版本」（开始时间、第一个和最后一个归属的版本、`before`）的索引（`buffer.itemVersions`：载入版本记录时从 `ops.jsonl` 建，之后随写入更新，不另存盘），批注存储拿它推出：
+
+- **开始时间 `startedAt`**：第一个归属到它的版本的时间；有这样的版本才算「开始处理」；
+- **版本点 `versionPoint`**：最后一个归属到它的版本的版本号；一个都没有为 null。它不取回报那一刻的文件版本，回报、关闭、再交出都不会清掉它或把它改到别人的版本上；结束之后又有带这个编号的写入，它跟着最后一个版本走。
+- **开始之前的版本 `before`**：归属到它的**第一个**版本之前的那个版本号（版本记录里按版本号排，第一个归属版本的前一个）。把文件恢复到它（第 12 节的恢复），助手为这一条做的改动就都退掉了，**现在锁着的元素除外**（恢复跳过它们，包括这一条新增、现在锁着的元素，它们恢复后还在，回答里列在 `skippedLocked`）；这一条开始之后别人（人、别的助手）的写入也一并退掉，因为恢复的是整个文件。`before` 只出现在 `GET /items` 的回答里，撤回、交出、队列等别的回答里的条目记录不带它。还没有版本归属到它为 null；第一个归属版本就是文件的第一个版本（没有更早的版本可恢复）也为 null。像 `versionPoint` 一样从版本记录推出，账（`comments.json`）的形状不变，也不另存。一条的 `before` 只由它自己的第一个归属版本定，中间夹着别人的写入、之后又有多少归属写入都不影响它；同一线程的各轮各有各的。
+- 没有实质改动的写入（用原值 `update`）不产生版本，照常接受、照常返回，但不算开始处理，也不动版本点。
+
+`GET /items` 给出的每一条（一轮一条）是账加上面这些事实推出来的（账和事实在**同一个队列任务里**读，所以回答永远是某个真实时刻的状态；事实直接从版本记录 `ops.jsonl` 读，**不载入白板文件**，文件被移走、打不开时也读得到；版本记录读不了就报 `log_failed`，不给「都没开始」这种错的状态）：`{ item, thread, round, letter, from, to, letters, base, state, inferred, sentAt, startedAt, endedAt, versionPoint, before, reason }`。`letter`、`from`、`to`、`sentAt` 是最近送达的那一封信，`letters` 是全部；`state` 是 `delivered`（已交出）、`processing`（处理中：没结束，而且有版本归属到它）、`done`（已处理）、`failed`（没做成）、`withdrawn`（已撤回：人在助手动手之前收回了，也是结束；另带 `withdrawnBy`，谁撤回的）。草稿、待交不是一轮的状态，是线程的位置（`GET /queue`），不会出现在这里。`inferred` 是 `end.inferred`：只有「已处理」会是，即模块替 agent 补记的——agent 关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的）。
+
+交出分**两段**，投递不占队列（向会话投递是网络调用）：
+
+1. 投递之前：按当时的账和版本记录决定这封信写哪个条目编号，生成信编号，印进知会：
+
+   | 线程现在 | 信里写的 |
+   | --- | --- |
+   | 没有轮次，或最近一轮已结束（`done`、`failed`） | 新的一轮 |
+   | 最近一轮是 `delivered`（没有版本归属到它） | 这一轮（重发） |
+   | 最近一轮是 `processing` | 新的一轮 |
+   | 最近一轮是 `withdrawn` | 新的一轮（轮次接着加，不重用被撤回的编号） |
+
+   **新一轮的编号**是「账上最大的轮次」和「版本记录里这个线程出现过的最大轮次」里较大的加一，不是账上的轮次数加一。账丢了（见下「升级和回退」）而版本记录里还留着旧编号时，新编号不会和旧的重复：账为空、版本记录里有 `t#1` 的线程再次交出，新信是 `#2`，状态 `delivered`，版本点为空；旧的 `#1` 继续按悬空编号处理。落账时按同样的规则再核对一次（编号对不上就不记，打一条警告）。
+
+2. 投递返回（送到了）之后落账，在批注存储的队列里，和线程的 `agent` 状态同一次改动，**按这一刻的账**处理（`items.mjs` 的 `bookLetter`）：
+   - 信里写的那一轮已经在账上（重发；同一线程同时交给两个会话，别的交出先落了账；原收件人在投递期间已经报了结果）：把这封信记进它的 `letters`，别的都不动。信里写的就是这个编号，收件人会按它写入、回报，所以每一封送达的信都要查得到；
+   - 否则新开这一轮，`base` 取这一刻的文件版本，**同一步里**把上一轮没结束的（只可能是处理中）结束：记为 `done`、`inferred: true`，`at` 就是这一刻。理由：追问是新的一轮，要有自己的基准版本、状态和版本点；人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。不结束的话，上一轮会一直停在处理中，还会成为新一轮「已交出」期间无编号写入的唯一推断对象。
+
+- 没送到（`unavailable`）不落账，线程也不变。
+- 并发的同一次交出（连点）共用一次 `tell`、一个信编号，落账两次只记一封。
+- **不变量**：每个线程任何时候最多只有一轮没结束（`delivered` 或 `processing`），而且就是最后一轮。
+- 「当前的一轮」：最近一个还没结束的；都结束了是最近一轮。按上面的不变量，就是最后一轮。
+
+**可串行化**：agent 的写入、`reply` 带结果、`resolve` 的兜底、交出的落账、撤回，对同一个文件的账来说，结果等于它们按某个先后顺序依次执行。做法是它们都是同一个文件的批注队列里的任务（见第 11 节「写入归属」，写入的判定和缓冲层的写入在同一个任务里）；列条目也是队列里的任务（读账和读版本事实不会被别的操作隔开）。账读不了——`comments.json` 解析不了，或解析得了但结构不对（不是对象、`threads` 不是线程的数组、`rev` 不是非负整数、`rounds` 不是「线程 → 轮次的数组」、`queue` 不是待交队列、`writers` 不是「线程 → 会话」、一轮的 `round`、`base`、`letters`、`end` 任何一项形状不对——信缺 `letter`、`from`、`to`、`at` 之一或不是字符串，`end` 缺 `state`、`at`、`reason`、`inferred` 或类型不对——或同一线程的轮次不是从小到大、有重复）——时不带 `item` 的写入照常写，带 `item` 的拒绝（`unavailable`）。只有投递在队列外。
+
+状态怎么转（`delivered` 是交出时的状态；开始处理没有「转移」，是版本记录里有了归属的版本）：
+
+| 从 | 到 | 什么时候 | 账上记下 |
+| --- | --- | --- | --- |
+| （无） | `delivered` | 交出，新开一轮（上表） | `base`、`letters` 里这一封 |
+| `delivered`、`processing`、`done`、`failed` | 不变 | 重发、补记别的信 | `letters` 多一封 |
+| `delivered` | `processing` | 第一笔带编号、真正产生了版本的写入落成（第 11 节「写入归属」） | 不改账（版本记录里有了归属的版本） |
+| `delivered`、`processing` | `done` | `reply` 带 `result: "done"`（见下） | `end` |
+| `delivered`、`processing` | `failed` | `reply` 带 `result: "failed"` | `end`，`reason` 是回复的文字 |
+| `delivered` | `withdrawn` | 人撤回（见下「撤回」）：没有任何版本归属到它，这一轮没结束 | `end`（`state: withdrawn`，`by`） |
+| `withdrawn` | 不变 | 带着这个编号的写入（被拒）、`reply` 带结果（回复照记，结果不记） | 不改账 |
+| `delivered`、`processing` | `done`（`inferred`） | agent 调 `resolve` 关闭线程，这一轮还没结束：模块替它补记 | `end` |
+| `processing` | `done`（`inferred`） | 同一线程新开一轮，同一步里结束它 | `end` |
+| `done`、`failed` | 不变 | 带着这个编号的写入 | 不改账（版本点跟着最后一个归属的版本） |
+| `done`、`failed` | 变成最后一次报的结果 | 带完整条目编号的 `reply` 再报 | `end` 换成新的 |
+
+**结果回报绑定到轮次**：`reply`、`resolve`、`thread` 的 `thread` 入参**同时收线程编号和完整条目编号**（`<线程>#<轮次>`）。只有整串严格形如 `<线程编号>#<十进制数字>`（线程编号里没有 `#` 和空白）的才当条目编号解析；别的整串**一个字符都不动**，按原来的方式当线程编号匹配（首尾带空格、全空白、`#` 后不是数字都是找不到线程，和这三个工具只收线程编号时报的错一样，不会读到线程、写回复或关闭线程）。写入的 `item` 同样不去空格、不宽容：形状不对按找不到拒绝，空串报 `invalid`。信里的约定是两个工具填同一个条目编号：改文件时 `item` 填它，回报时 `thread` 填它。
+
+- `reply` 不带 `result`：和以前完全一样（条目不动），完整编号只取 `#` 前面的线程。
+- `reply` 带 `result`：
+  - 给了完整条目编号：结果登记到那一轮，不论调用者是谁、那一轮结束没有（已结束的以最后一次为准，版本点不受影响）；这一轮不存在报 `not_found`，回复也不记；
+  - 只给线程编号：仅当线程当前有一轮没结束、**而且调用者就是那一轮收到过信的会话**（`letters` 里的 `to`）才登记；线程没有轮次、当前这一轮已结束、或是别的会话的，回复照记，结果不登记，返回里的 `notice` 说明为什么、该怎么填。这是为了旧信的指示不会把别的会话的新一轮报成没做成（第 1 轮交给甲并已结束，第 2 轮交给乙，甲晚到的、只给线程编号的 `failed`）；
+  - `result` 不是 `done`、`failed` 报 `invalid`，什么都不记。
+- `resolve`：完整条目编号结束的是那一轮（没结束才补记已处理；这一轮不存在报 `not_found`，线程也不关闭）；只给线程编号是线程当前没结束的那一轮，**不看调用者，这是有意的规则**：关闭线程本来就是任何会话都能做的，线程关了这一轮也就没有继续的意义；补记的结果标了 `inferred`，和 agent 真正报的结果分得开。（所以它和只给线程编号的 `reply` 不同：`reply` 登记的是调用者自己报的结果，要看是不是收件会话。）
+- 报结果不关闭线程，只有人明确要求时 agent 才用 `resolve`（知会里这么说）。人在视图里关闭、重新打开线程都不动条目。
+- 带结果的 `reply`、`resolve` 和回复、关闭在**同一次**线程改动里写盘（涨一次 `rev`、推一次 `comments` 事件，同没有条目时一样）；agent 的写入不改账，所以不涨 `rev`、不推事件。
+- 状态机只管条目：线程的 `agent.status`（`delivered`、`replied`）照旧维护，视图靠它显示。
+
+写入怎么归属到条目见第 11 节「写入归属」，`reply`、`resolve` 的行为见第 11 节的操作表。
+
+**升级和回退**：账（`rounds`，以及待交队列的 `queue`、`writers`）是新增的键，旧版本读到它们不认识，原样忽略；但旧版本第一次保存批注（它只写 `{ rev, threads }`）就会把 `rounds` 整个丢掉。所以用新版本交出并写入之后，换回不认识条目的旧版本，条目状态（交出过哪几封信、结束的标记）会丢；`ops.jsonl` 和版本记录里的条目编号还在，不受影响。之后再升级回来，这些编号对应的条目在账上不存在，按「悬空编号」处理：版本列表照常带着它们，带这个编号写入报 `not_found`；再次交出时新一轮的编号从版本记录里出现过的最大轮次往后数，不会重用旧编号（上面「交出分两段」）。不改存储位置。没有 `rounds` 的 `comments.json`（已发布的版本写的）照常读，当作没有条目，第一次交出时开第 1 轮。没有 `queue`、`writers` 的账（0.1.4 和上一个需求写的）照常读，当作队列空、写者不知道。**回退的另一个后果**：账里一旦出现已撤回的轮次（`end.state: withdrawn`），上一个需求的版本校验不认识它，会把整份 `comments.json` 当作读不了（线程列不出来，带 `item` 的写入报 `unavailable`）；没有撤回过的账，回退后只是丢掉 `queue`、`writers`（队列里的线程回到草稿）。
+
+### 待交队列
+
+批注可以先**攒着**，人决定什么时候**一次交出若干条**，合成一封信交给**所选的会话**；已交出但助手还没动的条目可以**撤回**。实现在 `plugin/lib/comments.mjs`（存储和流程）、`plugin/lib/items.mjs`（纯函数：状态、判断谁可以做什么）、`plugin/lib/ledger.mjs`（账的结构和校验）。投递通道不变：仍是宿主的知会（`host.tell`），送出后收不回，也不能预览，不往用户输入框里放任何东西。
+
+**草稿和队列是这个文件的，不归会话。** 对所有打开这个文件的人和助手可见；每条记下是谁写的、谁放进队列的；谁都可以放进、移出、交出、撤回。会话只是信的**收件人**：交出时指定交给哪个会话，不给就是发起请求的会话。
+
+**人这一侧的请求带什么身份**：服务的 `caller` 只说明是哪台设备、不说明是哪个会话（第 1 节、`architecture.md` 的已知局限；本模块的处理函数也没有用它），agent 工具的 `ctx.caller.parent` 才是会话（第 11 节）。视图在每个批注、队列请求的体里带 `session`，是视图所在的会话编号（和 `/open` 的 `session` 同一个），**自报的，模块核对不了**。所以：
+
+- 「谁写的」`writers`：创建线程的请求里的 `session`（`POST /comments/create`；直接调用、没带的不记）。回复、编辑不另记写者；
+- 「谁放进队列的」队列项的 `by`：放进队列（`add`）请求里的 `session`；撤回把线程放回队列时是撤回请求里的 `session`；
+- 「谁撤回的」`end.by`：撤回请求里的 `session`；
+- 「谁交出的」信的 `from`：交出请求里的 `session`（同「发给助手」）；
+- 收件人 `to`：请求里的 `to`，不给是 `session`。
+
+别的身份（用户、设备）今天请求里没有，不发明。
+
+**谁可以做什么集中在一个函数**：`items.mjs` 的 `mayDo(action, who, target)`，`action` 为 `enqueue`、`dequeue`、`handout`（含「发给助手」）、`withdraw`，`who` 是 `{ session }`，`target` 是这次的对象。现在的答案是谁都可以。要收紧只改它；`createComments` 收一个可选的 `permit`（默认就是 `mayDo`），测试用它换成拒绝的函数核对每条路径都问了它。不允许报 `forbidden`，什么都不改、不发。
+
+#### 线程在流程的哪一站
+
+| 站 | 含义 |
+| --- | --- |
+| 草稿 `draft` | 线程开着、没有没结束的一轮、不在队列里 |
+| 待交 `queued` | 线程在队列里（`queue`），有顺序 |
+| 已交出 `delivered` → 处理中 `processing` → 已处理 `done` / 没做成 `failed` | 一轮的状态（上面「条目」） |
+| 已撤回 `withdrawn` | 一轮的状态：人在助手动手之前收回了；线程回到待交队列 |
+| 已关闭 `closed` | 线程被关闭，不在队列里 |
+
+草稿、待交、已关闭是线程的位置，已交出到已撤回是一轮的状态；**两者不互斥**：线程可以已经有一轮没结束（已交出、处理中），同时又排在队列里（追问、重发还没交出）。读的路由两样都给。
+
+#### 读
+
+`GET /files/<编号>/queue`：
+
+```json
+{ "rev": 12,
+  "queue": [{ "id": "q-…", "thread": "t-…", "position": 1, "by": "<会话>", "at": "…", "writer": "<会话>|null" }],
+  "threads": { "t-…": { "state": "draft|queued|delivered|processing|closed", "queued": true, "position": 1, "writer": null,
+                        "round": { "item": "t-…#1", "state": "delivered" }, "last": { "item": "t-…#1", "state": "withdrawn" } } } }
+```
+
+`state`：线程关闭是 `closed`；有没结束的一轮是那一轮的状态（`delivered`、`processing`）；否则在队列里是 `queued`；都不是是 `draft`。`queued` 单独给：有没结束的一轮又在队列里时 `state` 是那一轮的状态，`queued` 为 true，`position` 是队列里的位置（不在队列里为 null）。`round` 是没结束的一轮、`last` 是最近一轮（可以是已处理、没做成、已撤回），没有为 null。账和版本事实在同一个队列任务里读（同 `GET /items`），版本记录读不了报 `log_failed`。每一条的完整记录（信、基准版本、版本点、结束时间）仍在 `GET /items`。
+
+**事件**：`{ type: 'queue', rev }`，队列变了就推（放进、移出、交出、撤回、线程被关闭或删除移出了队列）。只动队列的操作（放进、移出）不推 `comments`；交出、撤回、关闭、删除同时改了线程，`comments` 也推。视图收到后重新取 `GET /queue`。没有用过队列的文件，事件流和以前一样。
+
+#### 放进、移出
+
+- `add`：`threads` 按给的顺序排在队尾；重复的只放一次；已经在队列里的原位不动、`by` 不变。**全有或全无**：线程不存在 `not_found`、线程已关闭 `conflict`，整批不放；缺会话、没给线程 `invalid`。线程只要开着就能放：已经有没结束的一轮的（追问、重发）也能放，交出时按下面的规则决定这一条写哪一轮。
+- `remove`：移出，回到草稿；不在队列里的跳过。
+- **什么都没改的操作什么都不写**：`add` 的线程都已经在队列里、`remove` 的线程都不在队列里、重复的撤回，都不写盘、不涨 `rev`、不推事件，回答的 `rev` 是现在的。
+- 线程被删除、被人或助手关闭时，**在同一次改动里**移出队列（删除时 `writers` 也删）。重新打开的线程是草稿，不会自己回到队列。
+
+#### 交出
+
+`handout`：`threads` 给了就是队列的这个子集（**按队列顺序**，不按请求里的顺序），不给是整个队列；点名的不在队列里（没放进来、已关闭）报 `invalid`，线程不存在报 `not_found`，队列是空的报 `invalid`，都什么都不发。和「发给助手」是**同一段实现**（`handOut`），也分两段，沿用上面「条目」的规则：
+
+1. 投递之前：每个线程按当时的账决定写哪一轮（`planRound`：没有轮次、上一轮已结束或已撤回开新的一轮；上一轮是已交出重发这一轮；上一轮是处理中开新的一轮），拼成一封信，一次 `tell` 交给 `to`（会话的工作目录要和文件的检出目录相同，同 `/open`）。
+2. 投递返回后：在批注队列里**一次改动**落账，每条各自按那一刻的账记（`bookLetter`），线程的 `agent` 状态是 `delivered`。**只移出出发时实际选中的那些队列项**（按队列项的 `id`，出发时记下）；投递期间新放进去的项——哪怕是同一个线程被移出再放回——是另一项，原样留在队列里。「发给助手」出发时线程不在队列里的，返回后不动队列。见下表。
+3. **投递失败**（`told: false`、`tell` 抛错、工作目录对不上）：抛 `unavailable` 或 `invalid`，**批注账（`comments.json`）和队列一个字节都不变，没有轮次**。送达日志（`deliveries.jsonl`）照旧追加：每个线程记一行没送到（`not_told` 或 `failed`），送达状态按线程取——这是原有的行为，「发给助手」失败时也一样；「什么都不落账」说的是批注账和队列。
+4. 送到了：每个线程记一行 `told`（一封信涉及几个线程就几行，`chars` 是整封信的长度；一个线程的信还是一行，和以前一样）。
+5. 回答 `{ letter, items（记上的条目编号，按信里的顺序）, skipped, rev, queue }`。`skipped` 是信已经送出、但没能记上的：`reason: 'gone'` 线程在投递期间被删了；`reason: 'withdrawn'` 信里写的那一轮在投递期间被人撤回了（撤回算数，线程已经回到队列，要交就再交一次，新开一轮；收件人带这个编号写入会被拒绝）。投递期间被关闭的线程照常记账、移出队列。落账失败（磁盘出错）抛 `internal`，队列保持原样：信已经送到，再交一次是重发同一轮，不会重复开轮次。
+6. 并发的同一次交出（连点）共用一次 `tell`、一个信编号，落账两次只记一封。
+7. **信太长**：`deliveryText` 先按现有规则截短每条的批注原文（几条平分剩下的字数，并提示用 `thread` 工具读全文）；固定部分（标记行、约定、每条的条目编号、文件、锚点）自己就超过 4000 字才放不下。多条的信放不下时抛 `too_large`（HTTP 413），**不发、不落账、队列原样、不拆成几封**，信息写明按队列顺序最前面的 K 条放得下，由人用 `threads` 分批交。一条的信放不下的错误和以前一样（`invalid`，原文不变）。注意：固定部分放得下就不拒绝，所以条数多时每条保留的批注原文可能很短（一个字都不剩，只留提示）。
+
+**投递期间队列或线程被改**（交出出发时选中的队列项记为「那一项」；每一行都有测试，`test/queue-race.test.mjs`、`test/handout-edges.test.mjs`）：
+
+| 情况 | 返回后的队列 | 返回后的账 | 测试 |
+| --- | --- | --- | --- |
+| 期间把这个线程移出再放回（同一个会话或另一个会话），线程还补了新要求 | 新放回的项原样留着（`id`、`by` 是新的），那一项已经没有了 | 这一轮照常记（已交出，一封信）；信里没有新要求，下次交出重发同一轮时带上 | 移出再放回（同一会话）、（另一个会话） |
+| 期间移出，没有放回 | 没有这个线程 | 这一轮照常记账 | 移出，没有放回 |
+| 期间新放进别的线程 | 新放进去的留着，不在信里 | 只记信里的线程 | 新放进去别的线程 |
+| 「发给助手」，出发时线程不在队列里，期间被放进队列 | 原样（那一项不是它选中的） | 这一轮照常记 | 「发给助手」出发时线程不在队列里 |
+| 「发给助手」，出发时线程在队列里；期间别的线程移出再放回 | 出发时的那一项移出，别的新项留着 | 照常记 | 「发给助手」出发时线程在队列里 |
+| 期间同一个线程被另一次交出选中（交给另一个会话） | 那一项被先落账的那次移出，后落账的没有东西可移，不多删别的 | 两封信记在同一轮的 `letters` 里 | 同一个线程被另一次交出选中 |
+| 期间同一个线程被「发给助手」抢先发出 | 同上，队列里没有它 | 同上 | 被「发给助手」抢先发出 |
+| 期间线程被追加了新的人的批注（出发时在队列里） | **那一项留在队列里**（信里没有这条新要求，别让它丢了）；助手的回复不算新要求，照常移出 | 这一轮照常记；下次交出同一轮重发（助手还没动），信里有新要求 | 追加了新的人的批注 |
+| 期间线程被关闭 / 被删除 | 关闭、删除时已经移出队列 | 关闭的照常记账；删除的略过（`skipped: gone`） | 场景 7 |
+| 期间这一轮被撤回 | 线程已被撤回放回队列，原样 | 这封信不记（`skipped: withdrawn`） | 投递期间信里写的那一轮被撤回 |
+| 投递失败 | 期间怎么被改都原样保留（含期间新放进去的） | 批注账一个字节不变，没有轮次 | 投递失败：期间队列怎么被改 |
+
+「发给助手」（`POST /comments/send`）等价于「放进队列、立刻交出这一条」：回答、知会文字、投递记录、账里的每一项和以前**逐字节一致**（`test/baseline-*.test.mjs` 和 `test/handout-edges.test.mjs` 的场景 8）。区别只有实现上：不要求线程在队列里、不要求线程开着（和以前一样），所以不碰 `queue`、`writers`，不用过队列的校验；它交出的线程要是在队列里，同一次改动里移出。
+
+#### 撤回
+
+`withdraw`：`item` 是完整的条目编号（只给线程编号报 `invalid`）。
+
+- **条件**：这一轮没结束，而且**没有任何版本归属到它**（`itemVersions` 里查不到）。没有产生版本的写入（原值 `update`、`ifMatch` 对不上整批没写）不算开始，之后仍能撤回。版本记录读不了报 `log_failed`，不撤（不把读不到当作没开始）。
+- **和助手的第一笔写入串行**：撤回的判断和改账在批注队列里，助手的写入（判定归属和 `buffer.write`）也是同一个队列里的一个任务，所以结果只能是二者之一：**撤回成功**（之后的写入被拒，`withdrawn`），或者**写入先落成、撤回被拒**（`already_started`，条目是处理中）。
+- **成功后**：这一轮结束，状态 `withdrawn`（记下 `end.by`、时间）；线程回到待交队列的队尾（本来就在队列里则原位不动）；**队列里不放已关闭的线程**：已关闭线程上的条目照样可以撤回，这一轮记为已撤回，但线程不进队列，之后重新打开也不会自动回到队列（重新打开的是草稿），要人再放；线程的 `agent` 状态如果是 `delivered` 就不再是：之前助手回复过的回到 `replied`，没回复过的去掉这个字段（回到没发过的样子）。撤回的轮次编号不会重用：再放回队列交出是新的一轮，轮次接着往上加。
+- 这一轮已经结束（已处理、没做成）撤回被拒（`already_started`）；已经是已撤回的再撤回：**什么都不动**——不写盘、不涨 `rev`、不推事件，照常回答（回答里的 `rev` 是现在的）。
+- **信收不回，所以助手得知撤回的时机有两个**，都在它带着已撤回的编号来的时候：
+  - **写入**：`item` 是已撤回的完整编号，或只给线程编号而线程最近的一轮就是被撤回的（没有别的没结束的一轮）：**整批拒绝**，错误码 `withdrawn`，什么都没写。信息：`条目 <编号> 已被人撤回，这一条不要处理，这批什么都没写。信里要是还有别的条目，继续处理下一条；之后收到这个线程的新信，按新信里的条目编号。`旧信的持有者即使这个线程已经又交出了新的一轮，带旧编号写入仍然被拒。
+  - **回报**（`reply` 带 `result`）：**回复照记（线程出现这条 agent 回复，`agent` 状态是 `replied`），结果不登记，状态不变**，返回里的 `notice` 写明：`条目 <编号> 已被人撤回，回复已记下，结果没有记，状态不变。这一条不要处理，信里要是还有别的条目，继续处理下一条。` 这和现有「结果登记不了时回复照记、`notice` 说明」是同一个做法。不带 `result` 的回复不变。
+- 不带编号时的自动归属：已撤回的条目不参与（它不是处理中）。
+- **名字**：这里的「撤回」是人收回一条还没开始的交办。另一件事是「按条撤回」——把助手某一条交办写下的改动撤销掉（按条目编号找到那些版本，第 11 节写入归属里提到的 `notice` 说的就是它），现在没有。
+- 助手关闭线程（`resolve`）不改已撤回的条目；关闭的线程同时移出队列。
+
+#### 场景
+
+| 场景 | 规则 | 测试 |
+| --- | --- | --- |
+| 1. 第一封信已交出、助手还没动，再次交出同一线程（同一个会话） | 不新开一轮：信里写同一个条目编号（`planRound` 的重发），两封信都记在这一轮的 `letters` 里，基准版本不变，条目仍是已交出；收件人带这个编号写入照常 | `test/withdraw.test.mjs` 场景 1 |
+| 2. 第二次交给另一个会话；之后两个会话分别带完整编号、只带线程编号写入和回报 | 同一轮多一封信，收件人有两个；写入：完整编号、只给线程编号（当前没结束的一轮）都归到这一轮，不带编号时两个收件会话都能推断，没收到过信的不行；回报：完整编号不论调用者是谁都登记（以最后一次为准），只给线程编号要调用者是这一轮的收件会话，否则回复照记、结果不登记、`notice` 说明 | 场景 2 |
+| 3. 撤回 → 放回队列 → 再交出 | 新开一轮，编号是账上最大的轮次加一（`#1` 撤回后是 `#2`，不重用）；持有旧信的助手带 `#1` 写入整批被拒（即使 `#2` 已存在），回报只记回复；带 `#2` 照常 | 场景 3、轮次一路接着加 |
+| 4. 多条的信交出后其中一条被撤回 | 其余条目一个字段都不变；被撤回的回到队列；助手按信的顺序处理到它时，写入被拒（继续下一条），回报只记回复 | 场景 4 |
+| 5. 撤回与第一笔写入并发 | 都在批注队列里串行：撤回先则撤回成功、写入被拒（`withdrawn`，什么都没写）；写入先则写入成功、撤回被拒（`already_started`） | 场景 5a、5b、5 |
+| 6. 多条的信投递失败 | 账一个字节不变、队列原样、没有轮次；每个线程记一行没送到；`told: false` 的行是 `not_told`，抛错是 `failed`；重试能送出 | `test/handout-edges.test.mjs` 场景 6（三个） |
+| 7. 队列里的线程在交出前被关闭或删除 | 关闭、删除时在同一次改动里移出队列，交出的是剩下的；点名交出已关闭的 `invalid`、已删除的 `not_found`；投递期间被删的略过（`skipped: gone`）、被关闭的照常记账 | 场景 7（三个） |
+| 8. 「发给助手」 | 等价于放进队列并立刻交出一条：知会文字、投递记录、条目的账、线程和以前逐字节一致；不碰 `queue`、`writers` | 场景 8（三个）、`test/baseline-*.test.mjs` |
+
+#### 账的字段
+
+新增和改动的字段（`comments.json`；校验在 `plugin/lib/ledger.mjs` 的 `checkLedger`，每次读入和每次写出之前都过；表里的每一行对应 `test/ledger.test.mjs` 的校验用例）：
+
+| 字段 | 合法形状 | 校验了没有 |
+| --- | --- | --- |
+| `queue` | 缺省，或 `[{ thread, by, at }]`，按队列顺序；空数组也合法，写出时为空不写这个键 | 是 |
+| `queue[].id` | 非空字符串（`q-` 加 12 位十六进制）；队列里不重复。交出按它认「出发时选中的那一项」，投递期间同一个线程被移出再放回是另一项 | 是（含重复、缺失） |
+| `queue[].thread` | 非空字符串；同一个线程至多一项 | 是（含重复） |
+| `queue[].by` | 非空字符串：谁放进队列的（请求自报的会话） | 是 |
+| `queue[].at` | 字符串（ISO 时间） | 是 |
+| `writers` | 缺省，或「线程编号 → 非空字符串」（谁写下这个线程的）；空对象不写这个键 | 是 |
+| `rounds[线程][].end.state` | `done`、`failed` 或 `withdrawn`（新增） | 是 |
+| `rounds[线程][].end.by` | `state` 为 `withdrawn` 时必须有，非空字符串（谁撤回的）；`done`、`failed` 不能有 | 是 |
+| `rounds[线程][].end` 其余 | `at` 字符串；`reason` 字符串或 null（已撤回为 null）；`inferred` 布尔（已撤回为 false） | 是（沿用） |
+
+别的字段（`rev`、`threads`、`round`、`base`、`letters`）不变，仍是原来的校验；线程对象里除 `id`、`messages` 之外的字段不逐个校验（沿用）。
+
+**读到结构不对的账时的行为沿用现有规则**：合法 JSON 但结构不对（含 `queue`、`writers`、`end.by` 不对）和解析失败走同一套规则：列线程、读队列、读条目都报错，不带 `item` 的写入照常写，带 `item` 的报 `unavailable`。队列项指向不存在或已关闭的线程（只可能是账被别的版本改过，本模块的改动都会同时移出队列）不算结构错误：读队列、交出时略过它们。
+
+**每一条写账的路径写出的账都读得回来**：账只在 `mutate` 里写，写之前先过 `checkLedger`（写不出合法账的改动不落盘）；`test/ledger.test.mjs` 对创建、回复、编辑、表情、移动、关闭、重开、删批注、删线程、放进、移出、交出、「发给助手」、撤回、再交出、助手的回复、回报（含对已撤回的）、助手关闭线程逐步做完后，都关掉重开、读回并校验。兼容基线：0.1.4 写的账（没有 `rounds`）和上一个需求的提交写的账（`test/fixtures/ledger/`）都读得进，并能在它们之上继续放进、交出、撤回。
+
+#### 已知局限
+
+- **撤回收不回信。** 助手可能已经读到信、甚至正在处理：撤回只对「还没有任何版本归属到它」成立；助手在撤回之后才来写入时才被拒。人看到「已撤回」时，助手可能还在按信里的内容准备动手。
+- **信里写的条目在落账前被撤回**（投递期间）：信已经送出，撤回算数，这封信不记账（`skipped: withdrawn`），线程留在队列里。助手拿着这封信写入会被拒绝。
+- **`GET /deliveries` 仍显示这个线程最近一次投递是已送达**：它记的是投递的历史，不随撤回改；撤回的状态看 `GET /queue`、`GET /items`。线程的 `agent` 状态（视图的「已发给助手」）撤回时会去掉。
+- **写者只记创建线程的请求自报的会话。** 回复、编辑不另记；会话编号是自报的，核对不了。
+- **队列的顺序就是放进去的先后**，没有重排的路由；撤回放回的线程在队尾。
+- **多条的信每条保留的批注原文可能很短**（见「交出」第 7 条）。
+- 队列、交出、撤回在视图里还没有界面，上面的路由和事件是给以后的视图接的。
 
 ### 发给 agent
 
@@ -479,27 +738,36 @@ await buffer.close();                                  // 见下
   - 没送到：报 `unavailable`，消息里写原因，线程不变，还能再发。没送到包括两种：
     - `told: false`：会话已归档；
     - `coda.tell` 抛错：例如插件在这个会话的目录里不生效、超长。
-- 发出的文字（`deliveryText`）是纯文本，不超过 4000 字，依次是：
+- 发出的文字（`deliveryText`）是一封「信」（见上「条目」），纯文本，不超过 4000 字。`deliveryText({ letter, items, toolName })` 按 N 条拼，N 为 1（「发给助手」）或队列交出的条数。**只有 N 大于 1 的信**在约定里多一条：`5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。`；一条的信的文字一个字不变（有基线），它被撤回时写入的拒绝信息自己就写明了该怎么做。依次是：
 
   ```
   [Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。
+  信：l-…，共 1 条。
+  约定：
+  1. 先把整封信看完再动手。
+  2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。
+  3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。
+  4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。
+  例（第 1 条）：item 填 t-…#1；回报时 thread 填 t-…#1，result 填 done。
+  要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。
+  第 1 条
+  条目：t-…#1
   文件：<相对会话工作目录的路径>
   锚点：元素 e3（shape：“文件”）、e4（…）；标签 Shape "文件"；<detail>
-  线程：t-…
   批注原文：
   人：…
   agent：…
-  回复用 coda-artifacts_artifact_reply（file 填上面的文件，thread 填线程编号），处理完用 coda-artifacts_artifact_resolve 标记已处理。
-  要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。
   ```
 
-  - 和格式有关的部分来自文件的格式适配器（`docs/architecture.md` 第 2 节）：开头的「白板」是 `labels.file`，「锚点：」后的第一段是 `describeAnchor`，最后一行是 `editHint`；上面是白板的全文。提问知会（`askText`）同样取 `labels.file` 和 `editHint`。
+  - 标记行 `[Coda Artifacts 批注]` 在行首（agent 一侧的技能靠它认信）。开头到约定、`editHint` 是整封信共用的；之后每条一段（序号、条目编号、文件、锚点、批注原文），条与条之间空一行。工具名一律经适配层的 `toolName` 取。
+  - 和格式有关的部分来自文件的格式适配器（`docs/architecture.md` 第 2 节）：开头的「白板」是 `labels.file`（几条的文件格式不同时省略「在白板上」），「锚点：」后的第一段是 `describeAnchor`，约定后面那一行是 `editHint`（几条用同一种适配器时只写一次）；上面是白板的全文。提问知会（`askText`）同样取 `labels.file` 和 `editHint`，格式不变。
   - 锚点（白板）：
     - 元素编号取自 `location.ids`（最多列 10 个），简短描述是元素当前的类型和文字开头（40 字以内，文字和 `read` 的摘要同一套取法，见第 11 节），元素不在时写「已删除」；
     - 没有元素时写「整块白板」或「白板上的一处位置（不在元素上）」；
     - 标签最多 80 字，`detail` 最多 300 字。
-  - 太长时只截批注原文，在截断处写明「全文用 coda-artifacts_artifact_thread 读」，其余各行照旧。不拆开代理对。
-  - 最后一行提醒改元素前先用 `read` 带上 `ids` 取完整内容：`read` 的摘要去掉了换行、截到 200 字，拿它回写会丢内容。
+  - 太长时只截批注原文（几条平分剩下的字数，比份额短的原样留着），在截断处写明「全文用 coda-artifacts_artifact_thread 读」，其余各行照旧。不拆开代理对。
+  - `editHint` 那一行提醒改元素前先用 `read` 带上 `ids` 取完整内容：`read` 的摘要去掉了换行、截到 200 字，拿它回写会丢内容。
+  - 信编号在 `tell` 之前生成，投递返回后记进条目的 `letters`（每一封送达的信都留着）；并发的同一次交出共用一个。固定部分（不含批注原文）就超出 4000 字（文件路径太长，或一封信里条目太多）时拼不出来，`deliveryText` 抛 `invalid`，不发。`deliveries.jsonl` 的投递记录不带信和条目编号（视图的送达状态读它，形状不变），`chars` 是这封信（知会文字）的长度，`deliveries` 事件的 `rev` 是记完后 `deliveries.jsonl` 的字节数：两个值都随知会文字变（信比以前长，数字也跟着变，跨位数也一样），**不作约定**，视图和测试只认形状（`chars` 是整数、`rev` 只往前走）。
 - `ask` 发的文字以 `[Coda Artifacts 请求]` 开头，接着是文件、请求原文（太长截断）、`context` 的 JSON（600 字以内，标明是数据不是指令），最后一行和批注的相同。
 - 每次投递（送到的、没送到的）在 `deliveries.jsonl` 记一行：
 
@@ -543,9 +811,9 @@ await buffer.close();                                  // 见下
 | `coda-artifacts/board@1` | 「白板」（`key: 'boards'`） | 按白板格式读写：`read`、`write`，读的流 `image`；对不是白板的文件报 `not_board` | `coda-artifacts_board_<操作或流>` |
 | `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；以后的文档、表格等格式也用它 | `coda-artifacts_artifact_<操作>` |
 
-- **对象**：工具要一条记录作 `target`。模块 `activate` 时用 `coda.replace` 给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
-- 11 个会话工具均有中文说明，两个协议共用插件的预算。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。参数和调用示例见技能 `board`。
-- **调用的会话**：取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`。
+- **对象**：工具要一条记录作 `target`。模块 `activate` 时经适配层（`host.tools.records`，Coda 实现里是 `coda.replace`）给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
+- 11 个会话工具均有中文说明，两个协议共用插件的预算（宿主在合计超过 8192 B 时提醒，12288 B 是硬线）。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。协议级的说明不计入工具；操作的说明只留一句话，细节（`item`、`result` 怎么用、不带编号时模块怎么处理）写在技能 `board`，参数和调用示例也见那里。
+- **调用的会话**：适配层（`lib/host/coda.mjs`）取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`，交给工具实现的是 `call.session`（不是会话时为 null，工具拒绝：`no_session`）。
   - 依据：`plugin.d.mts` 说 `parent` 是直接调用方（例如发起调用的会话），由发起的后端转述、接收方核对不了；研究记忆插件（`memory`）也这样认会话。
   - 没有 `parent`（不是会话调的），就报 `no_session`，不读写任何东西。
   - 不接受参数里自报的会话：那样谁都能冒用别的会话的工作目录。
@@ -557,18 +825,47 @@ await buffer.close();                                  // 见下
 
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
-| `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, hash }`，`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的 |
-| `write` | 否 | `{ file, writes }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid` | 写进去：`{ written: true, seq, hashes }`。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容 |
+| `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, locked?, hash }`（`locked: true` 只有锁着的元素才有，没锁的没有这个键），`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的。自这个会话上次被告知以来有别人的改动时，另带 `changeNotice`（第 13 节）；没有就没有这个键 |
+| `write` | 否 | `{ file, writes, item? }`，写法同第 3 节，一批最多 200 条。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。`item` 是已撤回的条目：整批不写，报 `withdrawn`（信息写明这一条不要处理、继续下一条）。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容。写成功和冲突两种回答，在有别人的改动时都另带 `changeNotice`，归属到条目（`item`）而锚点元素被别人改过时另带 `anchorNotice`（第 13 节）；没有就没有这些键 |
 | `threads` | 是 | `{ file, status? }`，`status` 为 `open`（默认）、`resolved`、`all` | `{ file, threads: [{ id, label, ids, status, agent, messages, last }] }` |
-| `thread` | 是 | `{ file, thread }` | `{ file, thread }`：完整线程 |
-| `reply` | 否 | `{ file, thread, text }` | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }` |
-| `resolve` | 否 | `{ file, thread }` | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent |
+| `thread` | 是 | `{ file, thread }`。`thread` 填线程编号，或完整的条目编号（取 `#` 前面的线程） | `{ file, thread }`：完整线程。填条目编号（或只给线程编号：线程当前的一轮）而这一轮锚着的元素自它交出以来被别人改过时，另带 `anchorNotice`（第 13 节） |
+| `reply` | 否 | `{ file, thread, text, result? }`。`thread` 填线程编号或完整的条目编号；`result` 为 `done` 或 `failed`，报这一条的结果，登记到哪一轮见第 10 节「结果回报绑定到轮次」 | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }`；带 `result` 时那一轮另标成已处理 / 没做成，线程保持打开。结果没登记时（只给线程编号，而线程没有条目、当前这一轮已结束、或不是调用者收到的；指的那一轮已被人撤回）另带 `notice` 说明（已撤回的：回复照记、状态不变，第 10 节「撤回」）；完整编号指的轮次不存在报 `not_found` |
+| `resolve` | 否 | `{ file, thread }`。`thread` 填线程编号或完整的条目编号 | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent。那一轮（完整编号），或线程当前的一轮（线程编号）还没结束的，模块替 agent 补记已处理（第 10 节） |
 | `versions` | 是 | `{ file?, mine? }` | 见第 12 节 |
 | `version` | 是 | `{ file, version, full? }` | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
 | `image`（读的流） | 是 | `{ file, id }` | 原图的字节，见上「取原图」 |
 
+- **写入归属**：agent 的每批写入可以属于一个条目（第 10 节「条目」），归属判定在批注存储里，记录在缓冲层的操作记录和版本记录里，与文件格式无关（`comments.mjs` 的 `agentWrite`：白板的 `write` 只是调它；别的格式的写入入口也调它）。按顺序判断：
+  1. 给了 `item`：
+     - `<线程>#<轮次>` 且存在：归到它；**已被人撤回的**（第 10 节「撤回」）整批拒绝，`withdrawn`，什么都没写；
+     - 只给线程编号：归到该线程当前的一轮（第 10 节）；当前这一轮是被撤回的（没有别的没结束的一轮）同样整批拒绝，`withdrawn`；
+     - 线程或轮次不存在（线程没交出过也算）：**整批拒绝**，`not_found`，什么都没写；`item` 不是非空字符串报 `invalid`。文件还没登记过时不可能有条目，这个核对在登记、载入文件**之前**做：空的状态目录里第一次调用就带无效的 `item`，报 `not_found`，不留下登记、操作记录和快照。
+  2. 没给 `item`：看交给调用者这个会话（收到过它的信）、属于这个文件、状态是**处理中**（有版本归属到它、还没结束）的条目——
+     - 恰好 1 条：归到它，操作记录和版本记录里标 `inferred`；
+     - 2 条以上：不归属，照常写入，结果里加 `notice`：列出这几条的编号，说明本次写入没带编号、不会计入按条撤回；
+     - 0 条：不归属，结果和没有这个功能时逐字相同。
+     - 状态是「已交出」但还没开始处理的条目**不参与**推断：信可能根本没发出去，agent 这时在做别的事；已撤回的条目也不参与。
+  3. 条目账读不了（`comments.json` 不是完整的 JSON，或是合法 JSON 但结构不对，校验规则见第 10 节「可串行化」；两种走同一套规则）：没给 `item` 的写入当作不归属照常写，结果和没有条目时逐字相同；给了 `item` 的拒绝，`unavailable`，说明原因，什么都不写。版本记录读不了时不推断（写入本身会以 `log_failed` 失败）。
+  4. 恢复（`restore`）不是写入工具的调用，不归属。人（视图）的写不归属。
+  - **判定和写入在同一个队列任务里**：`agentWrite` 是这个文件批注队列里的一个任务，先看账和版本记录判定归属，再 `buffer.write`（落成版本，归属记进操作记录），任务做完才轮到队列里的下一个（别的写入、带结果的 `reply`、`resolve` 的兜底、交出的落账）。判定看到的账，就是这笔写入落成版本时的账。写入落地后**不需要再回头改账**：「开始了」「最后一个版本」是版本记录里的事实（第 10 节），写入落成版本就是开始。`conflict`（`ifMatch` 对不上）的批什么都没落地，条目不变；没有实质改动的批不产生版本，不算开始。
+  - 结果里：归属到条目时另带 `item`（推断的另带 `inferred: true`）；缓冲层的回执不变，视图的写回执也不变。
+  - **仍然存在的局限**（最坏的情形；每条写明什么情况下、账和事实差在哪、怎么看出来）：
+    - **信里的条目编号和账对不上。** 投递（向会话 `tell`）不在队列里，信里印的编号是投递之前按当时的账定的；投递的这一小段时间里账可能往前走了（原收件人报了结果、别的交出先落了账）。账和信的差别：这封信写的那一轮可能已经结束了。落账时这封信照样记进它写的那一轮的 `letters`，那一轮的状态不动。后果：已结束的一轮收到一封信；收件人带着这个编号写入，版本点跟着走，状态仍是结束。看出来：`/items` 里这一轮 `state` 是 `done` / `failed`，`letters` 的最后一封 `at` 晚于 `endedAt`。
+    - **投递成功了，账写不进。** 磁盘出错时，信已经送到会话，但这封信不在账上：交出以 `internal` 失败（「批注已送达，但送达状态没能保存」），线程的 `agent` 状态也没改。账和事实的差别：会话手里有一封账上查不到的信，信里的条目编号在账上可能不存在。投递记录（`deliveries.jsonl`，视图的送达状态读它）仍有这一行，但它不带信编号和条目编号。看出来：`/items` 里没有这封信的编号（在 `letters` 里找不到），而 `deliveries.jsonl` 里这个线程有一行 `told`。agent 带着这个条目编号写入时报 `not_found`（线程或轮次不存在），回报也一样。
+    - **可串行化的代价：队列被占住。** agent 的一次写入在批注队列里占的时间就是 `buffer.write` 的时间（通常几毫秒；读磁盘核对、版本记录读不了时更久）。这期间同一个文件的批注操作——人的回复、表情、新建、编辑，agent 的 `reply`、`resolve`，交出的落账——都排在它后面等，视图上表现为这些操作慢一点才返回。`buffer.write` 要是一直不返回，这个文件的批注操作会一起等着。（读批注，`GET /comments` 和 `list`，不进队列，不受影响。）
+    - **版本记录读不了（`log_failed`）时，条目的事实读不到。** 条目的「开始」「最后一个版本」从版本记录读：`GET /items` 报 `log_failed`（不给「都没开始」的错状态）；agent 不带 `item` 的写入不做推断（写入本身会以 `log_failed` 失败）；交出时信里的编号按「没有开始」算，编号也读不到版本记录里的旧编号。看出来：文件状态里有 `log_failed`；记录读回来之后一切自己恢复，账不需要修。
+    - **基准版本落后。** `base` 是落账那一刻读的文件版本，人的写入可以在读到它和账写盘之间落成版本，所以 `base` 可能比账写盘时的实际版本落后几个版本。账和事实的差别只在这一轮「从哪个版本起算」的参考上，不影响归属，也不影响版本点。看出来：版本列表里，`at` 早于这一轮第一封信的 `at` 的最新一条的版本号，比 `base` 大。
+    - **删线程后悬空的条目编号。** 人删了线程，账里这个线程的条目一起删（`/items` 里没有了），但操作记录和版本记录里归属过它的版本还带着条目编号。账和事实的差别：版本列表里有一个账上没有的编号。后果：`versions` 照常带着它，带这个编号写入或回报报 `not_found`。看出来：版本列表里的 `item` 在 `/items` 里查不到。回退到旧版本再升级回来也是这种情况（见第 10 节「升级和回退」）。
+- **软锁**：元素的 `locked: true`（编辑器里人锁定的元素就是它）对 agent 的写入和恢复生效。不设权限，谁（人或任何助手）都能加锁、解锁；解锁就是一次普通的、记进版本记录的写入。规则在缓冲层，和 `ifMatch` 在同一次核对里（`buffer.mjs` 的 `checkLocks`）：
+  - `write` 的一批写完之后，当前锁着的元素（这一批开始时的现状）被改、被整个换、被删，整批不写，以 `locked` 拒绝（`coda.error`，不是 `written: false`）：信息列出锁着的元素，教助手先单独解锁。连带被改的（规整删掉连着被删元素的箭头）也算。
+  - **检查的先后**：入参结构（`invalid`）→ `ifMatch` 核对（`conflict`、`missing_document`）→ 锁（`locked`）→ 内容校验和规整（`invalid`）。一批里只要有一条直接写到当前锁着的元素、又不是纯粹的加锁解锁（包括同批删了它的端点使它被规整丢掉、把图片的 `src` 清掉这类本来会报 `invalid` 的写入），就报 `locked`；对不上 `ifMatch` 的先按冲突回答，助手看到现在的内容（含 `locked: true`）之后再来才会碰到锁。
+  - **例外是纯粹的加锁、解锁**：写后的值和现在的值只有 `locked` 不同，允许，仍然要带对的 `ifMatch`（错的按 `conflict` 照常处理，先于锁）。解锁之后的下一次调用就能改。同一批里对一个现在锁着的元素写了不止一条（比如先解锁再改）不支持：整批拒绝，信息写明要分两次调用；这一条先于逐条核对 `ifMatch`（后一条要带的是前一条写完之后的哈希，助手拿不到，不先说只会撞上 `conflict`）。一条写入里既解锁又改别的字段同样拒绝。写后和现在完全一样（没有任何改动）的写入不算改动，照旧接受。
+  - 新建元素时直接带 `locked: true` 允许；之后 agent 改它被拒。`board/meta`（标题、绘制顺序）不受元素锁影响。
+  - 被拒的写入不产生版本，不改状态目录里的任何文件（和 `conflict` 一样）。人（视图）的写入不受锁限制（第 3 节）。
+  - 恢复（`restore`，agent 的工具和视图的路由）跳过当前锁着的元素，见第 12 节。
+  - 格式适配器的接口：`isLocked(path, data)`、`withoutLock(data)`、`unlockHint`（`formats/index.mjs`）；没有 `isLocked` 的格式没有锁。
 - **ifMatch 的规则**：人的改动优先，agent 不能覆盖它没看过的改动。
   - `write` 的每条写都带 `ifMatch`，没给的按 `null`（必须不存在）。所以改、删已有文档必须带读到的哈希，不带的写只能新建。
   - 这条在缓冲层的同一次核对里生效，没有「先查在不在、再写」的空档。
@@ -617,6 +914,7 @@ await buffer.close();                                  // 见下
 | `first`、`at` | 第一批、最后一批的时间（ISO 8601） |
 | `actor`、`session` | 身份和会话（外部改动的会话为 null） |
 | `restoredFrom` | 恢复的是哪一版（只在恢复时有） |
+| `item`、`inferred` | agent 的这一批归属的条目（第 10 节），推断的另带 `inferred: true`。没有归属的条目没有这两个字段；视图的版本路由不带它们 |
 | `changes` | `[{ path, op }]`：这一条前后不一样的文档，`op` 为 `added`、`edited`、`deleted`；改了又改回的不算 |
 | `elements` | `{ count, ids }`：改了的元素 |
 | `meta` | 改没改 `board/meta`（标题、顺序） |
@@ -635,6 +933,7 @@ await buffer.close();                                  // 见下
 - 把目标版本和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进缓冲层：记为调用者和它的会话，行上带 `restoredFrom`，是一个新的版本；历史不删。没有不一样的就什么也不写，回答 `version: null`。
 - `current` 是调用者看到的现在的版本号。给了而白板之后又变过（缓冲层的版本号不是它），就以 `conflict` 拒绝，什么也不写，错误带 `current`（现在的版本号）。agent 工具必须给，视图不给（人在面板上点恢复就是要恢复）。核对前先以磁盘为准（见上）。核对时如果还有没记上的外部改动（版本号停在旧值，带哪个 `current` 都对不上），先补记一次，还记不进去就以 `log_failed` 拒绝，不报 `conflict`：让 agent「带新的 current 再试」只会一直冲突。
 - 核对、读目标版本、算差异、写入在缓冲层的同一个队里一次做完，之间没有别的改动插进来。一批不受 500 条的上限（白板最多 800 个元素加 `board/meta`）。
+- **软锁**（第 11 节）：恢复那一刻当前锁着的元素不动，其余照常恢复：目标版本里不一样的锁着的元素不改回去；目标版本里没有、现在有且锁着的不删；目标版本里有（锁着也一样）、现在已经不存在的照常恢复出来。因为锁而恢复不了的也跳过，而不是让严格规整把整批判成错误：恢复某个元素会连带改掉锁着的别的元素（如删掉锁着的箭头连着的元素）时，这个元素跳过；锁着的元素保持现状，使目标版本里的某个元素恢复出来站不住（如目标版本里的箭头连着一个现在是锁着的、已经不是盒子的元素，规整会丢掉这个箭头）时，这个元素也跳过。跳过的元素和锁着的一样保持现状：恢复别的元素会连带改掉它的（如它是箭头，恢复要删掉它现在连着的元素），那个元素也跳过。只算「不锁就不会出问题」的；不是锁造成的（如 `paths` 部分恢复缺了端点）照旧以 `invalid` 拒绝。结果是写出的文件自洽，锁着的和跳过的元素一个字节不变，其余能恢复的都恢复。回答多一个键 `skippedLocked`：被跳过的元素编号（已排序），没有被跳过的就没有这个键，回答和以前逐字相同。跳过之后规整完文件不会有任何变化（只有锁着的元素有差别、其余都一样，包括「目标版本里没有、现在有且锁着」的元素）时什么也不写，也不记一行操作记录：`version: null`（agent 工具回 `restored: false`），仍带 `skippedLocked`。人这一侧的恢复路由规则相同。
 - 恢复经缓冲层的正常写入：推 `change` 事件，所有打开这个文件的视图都会收到，停手后写回文件。
 
 ### 视图的路由
@@ -646,7 +945,7 @@ await buffer.close();                                  // 见下
 | `POST /files/<编号>/history` | `{ session, scope }`，`scope` 为 `session` 时只列这个会话的，否则全部 | `{ current, versions }`：`current` 是记录里最新的版本号，`versions` 是上面的列表 |
 | `GET /files/<编号>/history/<版本>` | — | `{ version, documents, hashes }`：那一版的整块白板（路径 → 文档）和每个文档的哈希；没有这一版报 `not_found` |
 | `POST /files/<编号>/history/diff` | `{ version, path }` | `{ path, op, before, after }`：列表上包含这一版的那一条之前、这一版之后的这个文档（不存在为 null）；只读这一个文档用到的 blob，别的元素的 blob 坏了不影响 |
-| `POST /files/<编号>/history/restore` | `{ session, version, paths? }` | `{ version, changed }`：记为 person 和 `session` |
+| `POST /files/<编号>/history/restore` | `{ session, version, paths? }` | `{ version, changed, skippedLocked? }`：记为 person 和 `session`；`skippedLocked` 是因为当前锁着而跳过的元素编号，没有就没有这个键 |
 
 ### 视图这一侧
 
@@ -670,7 +969,239 @@ await buffer.close();                                  // 见下
 
 | 操作 | 输入 | 回答 |
 | --- | --- | --- |
-| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, elements, meta }` |
+| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, elements, meta }` |
 | `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。没有这一版报 `not_found` |
 | `compare` | `{ file, from, to }` | `{ file, from, to, added, removed, changed, meta }`：`added`、`removed` 是元素摘要；`changed` 是 `[{ id, type, fields: [{ field, before, after }] }]`；`meta` 是 `board/meta` 的 `{ fields }`（没改为 null）。字段值的 JSON 超过 300 字时只写长度 |
-| `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
+| `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。当前锁着的元素被跳过时另带 `skippedLocked`（元素编号的数组，见第 12 节；没有被跳过的就没有这个键）。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
+
+## 13. 改动告知与读取位置
+
+协作模型：多个会话打开同一个文件就是多人协作，不设权限，不限定谁能改（唯一的限制是主动加的软锁，第 11 节「软锁」）；每个人和每个助手动手之前只需要知道**发生了哪些改动，哪些是自己的，哪些是别人的**。以前助手只有写入撞上哈希才知道别人改过它要改的那个元素，别人改了别处它不知道。这一节补上：
+
+1. 助手读、写白板的结果里附**改动告知**（`changeNotice`）；
+2. 带条目编号写入、读线程时附**锚点提示**（`anchorNotice`）；
+3. 给视图两个路由：别人改了哪些、把「看到哪了」前移。**视图本身这一版不改。**
+
+实现在 `plugin/lib/seen.mjs`（读取位置的存储）、`changes.mjs`（改动的计算，纯函数）、`notice.mjs`（把它们接到工具上）。
+
+### 谁是自己，谁是别人
+
+- 判断集中在 `changes.mjs` 的 `isMine(版本, 读者身份)` 一个函数里：版本记录里的（身份 `actor`，会话 `session`）都和读者一样才是自己的；外部改动（`external`）永远不是任何人的。以后换身份模型只改它。
+- 读者身份：助手是（`agent`，它的会话）；视图是（`person`，视图自报的会话）。**同一个会话里的助手和视图是两个读者**：会话 s1 的助手看会话 s1 视图里的人改的，算别人的；位置也各存各的（`agents`、`views`）。
+- **人这一侧的会话编号是视图自报的，核对不了**（`coda.serve` 的调用方只说明是哪台设备，第 1 节）：任何视图都可以报任何会话编号，别的视图的位置就这样被它动到。信息只用于「提示」，不涉及权限，所以不防，但知道这一点。助手的会话编号取宿主填的调用方（第 11 节），可靠。
+- 分组：按谁分。助手侧所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；视图侧人也按会话分。**恢复到旧版本**（版本记录带 `restoredFrom`）的每一个版本单独成组，不和同一个人的普通改动混在一起（一次恢复动很多元素）。
+- 一组列哪些文档：这一组每个版本真正动过的文档，**而且整段（读者位置之后到现在，别人和自己的版本合起来）这个文档有净改动**。整段合起来前后一样的（别人改了又被改回，包括读者自己改回去）不算；这样「别人改了又改回」不产生告知。整段有净改动的文档，列在每个真正动过它的组里，不论这一组自己合起来前后是否一样（例如人把 A 改成 B、助手把 B 改成 X、人把 X 改回 A、助手把 A 改成 B：每组各自抵消，但文件现在是 B，所以两组都列它，`op` 是 `edited`），不会因为各组互相抵消而漏掉。`op` 是这一组自己合起来的前后（`added`、`edited`、`deleted`），前后一样而整段变了的是 `edited`。
+- 没有要列的文档的组不列出。
+
+### 读取位置
+
+每个文件、每个读者一个「上次被告知到哪个版本」，存在 `files/<文件编号>/seen.json`（和 `comments.json` 同级）：
+
+```json
+{ "v": 1, "agents": { "<会话>": { "version": 12, "at": "2026-12-16T08:00:00.000Z", "seq": 3 } }, "views": { "<会话>": { "version": 7, "at": "…", "seq": 4 } } }
+```
+
+| 字段 | 合法形状 | 校验了没有 |
+| --- | --- | --- |
+| `v` | 整数 `1` | 是（`checkSeen`）：别的值（含更新的版本写的）整份当没有 |
+| `agents` | 对象：会话 → 项；助手会话的位置 | 是：必须是对象，至多 `MAX_SEEN`（200）项 |
+| `views` | 对象：会话 → 项；视图的位置 | 是：同上 |
+| 键（会话编号） | 1～200 个字符的字符串 | 是（任何字符，`__proto__` 也只是普通的键，内存里用 Map） |
+| `version` | 非负安全整数，版本记录里的版本号（0 是第一个版本之前） | 是 |
+| `at` | 能被 `Date.parse` 读懂的时间串，这一项最后一次前移的时间 | 是 |
+| `seq` | 可选，非负安全整数：写出的先后（每次前移取整份文件里最大的加一，没有当 0）。写出时每边超过 200 项，丢最早的：`at` 早的，`at` 相同（同一毫秒）`seq` 小的 | 是 |
+| 文件整体 | 上面的合起来 | 读到时过 `checkSeen`；写出前也过（`save` 自检），写不出不合法的文件；`step` 收的新位置也要是非负整数 |
+
+- **读到结构不对的位置文件（读不成 JSON、字段不合法、`v` 不认识）：退化为没有读取位置**——所有读者都像第一次碰这个文件，不报错、不挡读写；之后第一次前移时整份换成合法的（损坏的那份不保留）。0.1.4 及以前没有这个文件，同样当没有位置。位置比版本记录里最新的版本还大（状态目录被换过）也当没有位置，重新定在现在。
+- **没有位置时（这个读者第一次碰这个文件）：不告知，位置定在当前版本**，并写盘。
+- **写盘纪律**同批注账：先写临时文件再改名（`files.mjs` 的 `writeAtomic`），同一个文件的读改写排成一队（串行，并发的两个读者不会互相盖掉，`seen.mjs` 的 `step`）。写盘失败（目录没了除外）留一条警告，不让读、写本身失败（位置留在内存里，下次一并写出）；视图明确前移的路由（`POST …/seen`）写盘失败才报错，并且这一步对位置的改动撤销（内存里的位置回到失败之前），视图靠它记住看到哪了。
+- **不漏告知**（核心规则）：**落盘的位置不能领先于助手确实收到的告知。** 算出告知到交给助手之间进程可能退出，所以：
+  - 告知了别人的改动的那一步，位置只在**内存里**前移，落盘的仍是前移之前的位置（`hold`）；
+  - 这个会话的**下一次**读或写到达，说明上一个结果收到了，这时才把落盘的位置前移到那个告知，在后台写盘（不在这次调用的等待路径上，写不进只留警告）；
+  - 缓冲层释放这个文件、关闭时顺带写的也是 `hold` 之前的位置；写盘永远只写已确认的位置。
+  所以进程在任何时刻退出、写盘在任何一步失败，重开后只会**重复**告知，不会漏。正常运行时（没有退出）每个别人的改动对每个会话仍恰好告知一次。下一节「中断点」逐个列出。
+- **读不因为位置写盘**：位置只在这几种时候写盘——读者第一次出现（没有告知）、上一个告知被确认（后台）、视图明确前移。只越过读者**自己**的改动的前移（每次读写都有）只记在内存里，缓冲层释放这个文件时顺带写一次（`onRelease`，尽力而为）。没写出去就丢了（进程被杀）也不要紧：重载之后从旧位置重算，那一段全是自己的改动，照样不告知、位置照样前移到同一处。内存里只留还没写盘的和还没被确认的告知，和磁盘一样的随用随丢。
+- 每个文件一份（文件移走、删除，别的文件的位置不受影响，也不因为位置报错）；这个文件在状态目录里的目录没了（写不了）时不报错，位置留在内存里。
+- 位置文件的大小有上限：每边至多 200 项，写出时超过丢最早写入的（`at`，同一毫秒按 `seq`；被丢的读者下次像第一次碰这个文件）。
+
+### 助手侧：改动告知
+
+**哪些工具附告知、哪些前移位置**
+
+| 工具 | 附告知 | 前移位置 |
+| --- | --- | --- |
+| `board_read` | 是 | 是：告知到读到的那一版为止（先取快照，告知和位置都不超过快照的版本；之后的改动下次再说） |
+| `board_write`，写成功 | 是：写之后算，所以写之前核对磁盘时合并进来的外部改动、写的同时别人的改动都在里面；自己这一批在 `mine` | 是：到版本记录里最新的版本 |
+| `board_write`，`written: false`（哈希对不上，整批拒绝） | 是：对不上多半就是因为别人改了 | 是：到快照的版本 |
+| `board_write` 抛错（`invalid`、`not_found`、`withdrawn` 等，什么都没写） | 否（错误带不了数据） | 否 |
+| `board_image`（流） | 否 | 否 |
+| `artifact_versions`、`version`、`compare` | 否：它们本来就是看版本的工具 | 否 |
+| `artifact_restore` | 否：调用时带的 `current` 已经是「你看到的最新版本」的核对，冲突时回答里有新的 `current`；它不是读写白板内容的工具 | 否 |
+| `artifact_threads`、`thread`、`reply`、`resolve` | 否（`thread` 另有锚点提示，见下） | 否 |
+
+**规则**：位置 P（读者上次被告知到的版本）、最新版本 H。
+1. 没有位置：不告知，位置 = H，写盘（没有告知，没有要等的确认）。
+2. P = H：什么都没变，什么都不附。
+3. P > H（版本记录比位置还短，状态目录被换过）：当没有位置。
+4. 否则取 P 之后到 H 的版本，按「谁」分成别人的（`others`）和自己的（`mine`）：
+   - 别人的是空的（没有别人的版本，或别人改了又被改回、整段合起来没变）、记录也没缺：不附，位置 = H，**不写盘**；
+   - 否则附 `changeNotice`，位置 = H，只在内存里（落盘等这个会话的下一次调用确认，见「不漏告知」）。
+5. 读者 P 比版本记录里最早保留的版本还旧（最早保留的版本 `oldest` 大于 P + 1，P 之后有一段记录已经不在）：附告知，写明 `earlierGone: { oldest }`，说明更早的改动记录已不在、列出的不全、请重新读取；`others` 里只有还留着的。现在版本记录只追加不裁剪，所以这种情形今天碰不到，测试里手写一份缺了开头的 `ops.jsonl`。
+
+**没有别人的改动时结果和没有这个功能时逐字节一致**：这一节所有的告知都是「有才加键」，没有告知的键不出现（`test/baseline-*.test.mjs` 不变，只有自己的改动也不附）。
+
+**`changeNotice` 的形状**：
+
+| 字段 | 内容 |
+| --- | --- |
+| `message` | 一段说明文字（谁、哪个版本范围、`others` 和 `mine` 是什么；截断时怎么看全；`earlierGone` 时要重新读取）；指路用的工具名取适配层的 `toolName`，不写死 |
+| `since`、`version` | 位置（上次被告知到的版本）和这次告知到的版本 |
+| `others`、`mine` | 各最多 5 组（`NOTICE_LIMITS.entries`）：`{ actor, session?, from, to, versions, restoredFrom?, paths, …适配器的摘要, more? }`。`actor` 是 `person`、`agent`（带 `session`）、`external`；`from`、`to` 是这一组的版本范围，`versions` 是个数；`paths` 是这一组动过的文档个数；摘要来自格式适配器的 `summarize`（白板：`elements: { count, ids }`、`meta`；摘要里的键和这里的通用键撞名时通用的赢）；一组最多摘要前 15 个文档（`NOTICE_LIMITS.paths`，按路径排，`board/meta` 在元素之前），余下的个数是 `more` |
+| `totals` | `{ others: { entries, versions }, mine: { … } }`：两边各有几组、几个版本（截断时看总数） |
+| `truncated` | 有任何一边的组被截掉、或一组的文档被截掉时为 `true`，说明里写明用 `artifact_versions`（列版本）、`artifact_compare`（比较两版）看全 |
+| `earlierGone` | `{ oldest }`，见规则 5 |
+
+**长度上限**：每边 5 组、每组 15 个文档，所以最坏的情形（元素编号 40 个字符、会话编号 31 个字符、两边都满）约 8.5 KB（`test/seen.test.mjs` 实测），平常（几个编号）不到 1 KB。
+
+**样例**（会话 s1 读过白板；人改了 e3；s1 带着条目编号写 e5。条目的锚点就是 e3，所以同一个结果里还有锚点提示）：
+
+```json
+{
+  "written": true, "seq": 5, "hashes": { "elements/e5": "…" }, "item": "t-…#1",
+  "changeNotice": {
+    "message": "自版本 1（你上次被告知到的）到版本 3，文件有别人的改动，见 others；你自己这段时间的改动在 mine，方便对照。读、写之前先看 others 里改了哪些。",
+    "since": 1, "version": 3,
+    "others": [{ "actor": "person", "from": 2, "to": 2, "versions": 1, "paths": 1, "elements": { "count": 1, "ids": ["e3"] }, "meta": false }],
+    "mine": [{ "actor": "agent", "session": "s1", "from": 3, "to": 3, "versions": 1, "paths": 1, "elements": { "count": 1, "ids": ["e5"] }, "meta": false }],
+    "totals": { "others": { "entries": 1, "versions": 1 }, "mine": { "entries": 1, "versions": 1 } }
+  },
+  "anchorNotice": { … 见下 }
+}
+```
+
+改动多、截断时（另一个会话的助手一批写了 30 个元素）：
+
+```json
+"changeNotice": {
+  "message": "自版本 3（你上次被告知到的）到版本 4，文件有别人的改动，见 others；……改动多，只列了一部分（totals 是总数，more 是一组里没列出的文档个数）；要看全，用 coda-artifacts_artifact_versions 列版本、coda-artifacts_artifact_compare 比较两版。",
+  "since": 3, "version": 4,
+  "others": [{ "actor": "agent", "session": "s2", "from": 4, "to": 4, "versions": 1, "paths": 31, "more": 11,
+               "elements": { "count": 19, "ids": ["m00", "m01", "…", "m18"] }, "meta": true }],
+  "mine": [],
+  "totals": { "others": { "entries": 1, "versions": 1 }, "mine": { "entries": 0, "versions": 0 } },
+  "truncated": true
+}
+```
+
+**恢复到旧版本**（别人一次动很多元素）：单独成一组，带 `restoredFrom`（恢复自哪一版），`paths` 是动了多少个文档，摘要只列前 15 个、其余是 `more`，不和同一个人的普通改动混在一起。
+
+**并发**：一个读者的「算告知 + 前移位置」是文件队列里的一步（`seen.mjs` 的 `step`），步内按版本记录里的版本算，位置只取 `max`（并发的两次调用不会把位置退回去），所以每个别人的改动对每个读者恰好告知一次、自己的从不算成别人的。读者看到的内容和位置的关系：读的告知只到读到的那一版，位置也只前移到那一版；写之后的告知到版本记录里最新的版本。
+
+**中断点**：告知从算出到记位置之间的每个可中断点，重开后的结果（`test/seen-interrupt.test.mjs`）：
+
+| # | 中断点 | 磁盘上 s1 的位置 | 重开后 | 测试 |
+| --- | --- | --- | --- | --- |
+| 1 | 算出告知之后、结果返回之前退出（位置只在内存里前移） | 旧（前移之前） | 再告知一次（重复，不漏） | 可中断点 1/2 |
+| 2 | 结果返回之后、助手下一次调用之前退出（结果可能在路上丢了） | 旧 | 再告知一次 | 可中断点 1/2 |
+| 3 | 助手的下一次调用到达，后台写盘完成之后退出 | 新（已确认） | 不重复 | 可中断点 3 |
+| 4 | 后台写盘写到一半退出（临时文件留着，`seen.json` 是旧的或新的完整文件） | 旧 | 再告知一次，临时文件不碍事 | 可中断点 4 |
+| 5 | 后台写盘失败（目录占位等） | 旧 | 再告知一次；进程活着时位置在内存里，不重复 | 可中断点 5 |
+| 6 | 缓冲层关闭（优雅退出）时有没确认的告知 | 写的是旧的（`hold`） | 再告知一次；已确认的写新的，不重复 | 可中断点 6 |
+| 7 | 别的读者写盘时顺带写出整份文件 | s1 仍是旧的（只写已确认的） | 同 1 | 可中断点 7 |
+| 8 | 缓冲层空闲释放（进程没退出） | 写旧的，缓存留着，下一次调用确认后写新的 | 进程活着：不重复 | 可中断点 8 |
+| 9 | 算告知的中途出错、新位置不合法 | 不动 | — | 可中断点 9 |
+| 10 | 视图前移写盘失败 | 不动，内存里回到失败之前 | — | 视图前移写盘失败 |
+
+没法区分的两种：结果在路上丢了而进程没退出、助手又发起了下一次调用（下一次调用就被当作收到）；同一个会话并行发出两个调用（后一个先确认前一个）。这两种位置会领先于助手实际收到的告知，窗口很小，已在已知局限里写明。
+
+### 助手侧：锚点提示
+
+带条目编号写入（成功，或被拒绝时给了 `item`；写成功而没带 `item`、推断出归属的也算，被拒绝的写不做推断），或用 `thread` 读一个线程（`thread` 填条目编号，或只给线程编号：线程当前的一轮）时，这一条批注**锚着的文档**自该轮的基准版本（`rounds[].base`，交出时文件的版本，第 10 节）以来被**别人**改过，结果里加 `anchorNotice`：
+
+| 字段 | 内容 |
+| --- | --- |
+| `message` | 说明文字：哪个条目、从哪个版本起、动手前先读最新内容、用 `artifact_compare` 比较基准版本和现在 |
+| `item`、`base` | 条目编号和这一轮的基准版本 |
+| `changed` | 每个被别人改过的文档，别人最近一次的改动 `[{ path, version, actor, session?, op }]`（`op`：`added`、`edited`、`deleted`；助手的带 `session`），按路径排，最多 10 个 |
+| `total` | 被别人改过的文档个数 |
+| `earlierGone` | 基准版本比最早保留的版本还旧时 `{ oldest }`：记录不全 |
+
+- 没被改过：结果不变，没有这个键。
+- **自己改的不算别人的，也抹不掉别人的**：只要基准版本之后有别人的改动就提示，给出每个文档**别人**最近一次的改动（版本、是谁）；读者自己之后又改过（写要带 `ifMatch`，读者看过了别人的改动）不影响，只有自己改过的文档不提示。别的会话的助手读同一个线程时，这个会话的改动对它是别人的。
+- **锚点没有元素编号**（整块白板；一处位置；区域锚点没有 `location.ids`）：没有具体的文档，不提示。区域按「现在碰到哪些元素」算出的元素不算，只看人当初锚在了哪些元素上（`location.ids`）。
+- 锚着哪些文档由格式适配器的可选成员 `anchorPaths(thread)` 给（`formats/index.mjs`，白板：`location.ids` 里合法的元素编号 → `elements/<id>`；没有这个成员的适配器没有锚点提示）。
+- 锚点提示和改动告知互不依赖：读线程只可能有锚点提示（不动读取位置）；写可能两样都有。
+
+**样例**（上面那条的 `anchorNotice`）：
+
+```json
+"anchorNotice": {
+  "message": "条目 t-…#1 的批注锚着的内容，自这一条交出时的版本 1 以来被别人改过（1 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。",
+  "item": "t-…#1", "base": 1,
+  "changed": [{ "path": "elements/e3", "version": 2, "actor": "person", "op": "edited" }],
+  "total": 1
+}
+```
+
+### 告知算不出来的时候
+
+告知是附带的：版本记录读不了、状态目录写不了位置、缓冲层已关闭、批注账读不了……一律当没有告知（只留一条警告），读、写本身照常，位置不前移。只有「工具本来就会失败」的情形（文件不存在、不是白板、没有会话等）照旧报错，告知不引入新的错误。
+
+### 视图的路由
+
+在 files 服务下，错误的形状和错误码同第 4 节。两个路由都只读版本记录（`readMeta` + `readHistory`，和版本路由一样，不载入文件），所以**文件已经不在了也能回答**；编号没登记过报 `not_found`。
+
+| 路由 | 请求 | 回答 |
+| --- | --- | --- |
+| `GET /files/<编号>/changes?session=<会话>` | `session`：视图所在的会话（视图自报，核对不了；缺了或为空报 `invalid`）。只读，**不动位置** | `{ since, current, others, earlierGone? }`：`since` 是这个视图上次报的位置（从没报过、或比版本记录还新为 `null`，此时 `others` 为空，视图不用高亮）；`current` 是记录里最新的版本；`others` 是 `since` 之后别人（不是（`person`，这个会话））改的，按谁分组，每组 `{ actor, session?, from, to, versions, restoredFrom?, paths, changes: [{ path, op }], …适配器的摘要 }`，**不截断**（供高亮：`changes` 是全部净改动的文档，白板最多 800 个元素）；人按会话分组；`earlierGone: { oldest }` 同规则 5 |
+| `POST /files/<编号>/seen` | `{ session, version? }`：`version` 是 0～`current` 的整数，不给就是 `current`；超出范围、不是整数报 `invalid` | `{ since, current }`：位置**只前移**（比现在小的不动，回答里是现在的位置）；已存的位置比版本记录还新（状态目录被换过，`GET` 当没有位置）时从头来，位置退回到 `version`；写盘失败报错（`500 internal`） |
+
+视图的用法：重开时先 `GET changes` 得到别人改了哪些元素，高亮；用户看过（或视图判断算看过）后 `POST seen` 前移。视图这一版没有接这两个路由，路由和测试已备好（`test/change-notice-view.test.mjs`）。
+
+### 函数接口
+
+```js
+const seen = seenFor(buffer, state);                 // 这个缓冲层配的位置存储（工具和服务共用一份）
+await seen.step(id, 'agents' | 'views', session, (现在的位置 | null) => ({ to?, force?, persist?, value? }), { strict });
+await seen.get(id, role, session);                   // → 位置 | null
+await readSeen(state, id);                           // → { ok: true, agents, views } | { ok: false, damaged }（测试、诊断用）
+checkSeen(stored); buildSeen(entry);                 // 校验和落盘前的拼装
+isMine(version, who); changesSince(history, { since, upTo, who, splitPersons }); groupChanges(versions, format, { splitPersons });
+noticeBody(report, format); anchorChanges(history, { base, paths, who, upTo });   // changes.mjs，纯函数
+const notices = createNotices({ state, buffer, comments, toolName });
+await notices.afterCall(id, { session, item?, upTo? });   // → { changeNotice?, anchorNotice? }，不抛错
+await notices.anchorNotice(id, { session, item });        // → { anchorNotice? }，不抛错
+```
+
+### 已知局限
+
+- 位置的粒度是整个文件的版本号：别人改的是别的元素也会告知（告知里写明了改的是哪些，助手自己判断相不相关）。
+- **确认是推断的**：下一次调用到达就当上一个告知收到了。结果在路上丢了而进程没退出、助手接着发起下一次调用，或同一个会话并行发出两个调用，位置会领先于助手实际收到的告知，那一段改动不再说（助手可以用 `artifact_versions` 看）。进程退出则不会：重开后落盘的位置是旧的。
+- 告知是写之后给的：写入带 `ifMatch`，别人改了你要改的元素会被拒绝；别人改了别处时写照常成功，告知在结果里（事后说明，不是写之前的拦截）。
+- 位置的算法每次要读一次版本记录（`ops.jsonl`，已按大小和修改时间缓存；位置等于最新版本时不读）：`ops.jsonl` 很大（几十 MB）时，自己的每次写之后的下一次调用要重读一遍。以后要省，可以只读新增的尾部。
+- 视图自报会话，同一个会话编号的两个视图共用一个位置。
+- **`board_read` 现在会写插件状态**：第一次出现的读者要写一次位置文件（清单里 `read` 标的是只读：不改用户的文件，也不改白板；只在状态目录里建 `seen.json`）；之后的读不写盘，除非告知了别人的改动。
+- **`artifact_restore` 不附告知、不前移位置**：调用时带的 `current` 已经核对过「你看到的是不是最新版本」；之后的读照常告知（自己的恢复在 `mine`）。
+- **锚点提示只覆盖锚着具体元素的批注**：整块白板、一处位置、区域（没有 `location.ids`）都没有提示，靠改动告知。
+- 位置里的「别的会话」不回收（每边最多 200 项，超过丢最久没动的）。
+
+### 场景和测试
+
+| # | 场景 | 测试 |
+| --- | --- | --- |
+| 1 | S1 读 → 人改 e3 → S1 写 e5：写的结果告知「人改了 e3」；紧接着再写不再告知 | `change-notice.test.mjs`：1. 助手读之后人改了 e3… |
+| 2 | S1 读 → 自己写 → 再读：没有别人的改动，逐字节一致 | 2. 读、自己写、再读… |
+| 3 | 两个助手交替改：各自看到对方的，标明会话；自己的不算成别人的 | 3. 两个助手交替改… |
+| 4 | 外部程序直接改了文件：标为外部 | 4. 外部程序直接改了文件… |
+| 5 | 写入被整批拒绝时也告知；重试不重复 | 5. 写入因哈希对不上… |
+| 6 | 第一次碰就是写入 | 6. 会话第一次碰这个文件就是写入… |
+| 7 | 关掉重开后位置还在；位置文件损坏不挡读写 | 7.（5 个测试，含 10 种损坏） |
+| 8 | 改动很多时截断 | 8. 改动很多时截断… |
+| 9 | 恢复旧版本的呈现 | 9. 恢复旧版本… |
+| 10 | 锚点提示：改了／没改／自己改的／整块白板、一处位置 | `anchor-notice.test.mjs`（9 个测试） |
+| 11 | 位置早于最早保留的版本 | 11.（2 个测试） |
+| 12 | 同一会话两个文件互不影响；文件移走、删除不报错 | 12. 同一会话在两个文件上… |
+| 13 | 并发：位置前移不丢、不串 | 13. 并发… 和 `seen.test.mjs` 的「串行」 |
+| 14 | 人这一侧的两个路由（从没看过、隔了很多版本、文件已不在） | `change-notice-view.test.mjs` |
+| — | 不认白板（假文本适配器） | `change-notice-text.test.mjs` |
+| — | 不漏告知（中断点）、视图前移失败回滚、并发 POST、淘汰顺序 | `seen-interrupt.test.mjs` |

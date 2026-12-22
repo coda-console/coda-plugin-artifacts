@@ -25,6 +25,8 @@ export const textFormat = Object.freeze({
   // 给 agent 的样子：读某一版直接给文本，两版比较给出两边的文本（那一版没有这个文档时为 null）；锚点说整份文本（带字数）；改文件不用插件工具，所以最后一行不提工具名。
   versionForAgent: (documents) => ({ text: documents.get(TEXT_PATH)?.text ?? null }),
   compareForAgent: (before, after) => ({ before: before.get(TEXT_PATH)?.text ?? null, after: after.get(TEXT_PATH)?.text ?? null }),
+  // 批注锚着的文档：整份文本（location.whole）；别的锚点（一处位置）没有具体的文档。
+  anchorPaths: (thread) => (thread.location?.whole === true ? [TEXT_PATH] : []),
   describeAnchor: (thread, documents) => `整份文本（共 ${documents.get(TEXT_PATH)?.text.length ?? 0} 字）`,
   editHint: '要改文本：直接改文件里的文字，保存即可。',
 });

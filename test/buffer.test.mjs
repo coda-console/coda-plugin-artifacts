@@ -15,7 +15,7 @@ const FAST = { writeDelayMs: 40, idleMs: 60_000, heartbeatMs: 60_000, watchDelay
 async function start(t, options = {}, content = null) {
   const env = await setup();
   if (content !== null) await writeFile(env.file, content);
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, ...options });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, ...options });
   t.after(() => buffer.close());
   const handler = filesHandler(buffer);
   const opened = await buffer.open({ session: 's1', path: 'board.board.json' });
@@ -255,7 +255,7 @@ test('意外退出后的残留：上次没改名、超过一定时间的临时�
     await writeFile(join(env.workspace, name), 'not ours');
     await utimes(join(env.workspace, name), old, old);
   }
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST });
   t.after(() => buffer.close());
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   assert.deepEqual((await readdir(env.workspace)).sort(), [
@@ -372,7 +372,7 @@ test('外部改成读不了的文件：保留内存、不覆盖它，推 status�
 
 test('懒加载与释放：空闲后写回再释放；有连接时不释放；释放后按编号调用重新载入', async (t) => {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, writeDelayMs: 60_000, idleMs: 150 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, writeDelayMs: 60_000, idleMs: 150 });
   t.after(() => buffer.close());
   const handler = filesHandler(buffer);
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
@@ -388,7 +388,7 @@ test('懒加载与释放：空闲后写回再释放；有连接时不释放；�
   stream.close();
   await waitFor(() => buffer.loaded().length === 0, '断开后释放');
   // 模块重启（新的缓冲层，同一个状态目录）：编号仍然有效，第一次调用时才载入。
-  const restarted = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST });
+  const restarted = createBuffer({ host: env.mock.host, state: env.state, ...FAST });
   t.after(() => restarted.close());
   assert.deepEqual(restarted.loaded(), []);
   const snapshot = await restarted.snapshot(id);
@@ -398,7 +398,7 @@ test('懒加载与释放：空闲后写回再释放；有连接时不释放；�
 
 test('事件流在连上之前就被取消：不留订阅，空闲后照常释放，之后关闭缓冲层不出错', async (t) => {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, idleMs: 150 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, idleMs: 150 });
   t.after(() => buffer.close());
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const response = await request(filesHandler(buffer), 'GET', `/files/${id}/events`);
@@ -620,7 +620,7 @@ test('登记后把上级目录换成指向工作区外的链接：写回和重�
   const sample = await readFile(env.file, 'utf8');
   await mkdir(join(env.workspace, 'sub'));
   await writeFile(join(env.workspace, 'sub', 'b.board.json'), sample);
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, writeDelayMs: 60_000 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, writeDelayMs: 60_000 });
   t.after(() => buffer.close().catch(() => {}));
   const { id } = await buffer.open({ session: 's1', path: 'sub/b.board.json' });
   const outside = await tempDir();
@@ -632,7 +632,7 @@ test('登记后把上级目录换成指向工作区外的链接：写回和重�
   assert.equal(await readFile(join(outside, 'b.board.json'), 'utf8'), sample);
   assert.deepEqual(await readdir(outside), ['b.board.json'], '临时文件也不写到工作区外');
   assert.equal((await buffer.snapshot(id)).problem.code, 'outside_workspace');
-  const restarted = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST });
+  const restarted = createBuffer({ host: env.mock.host, state: env.state, ...FAST });
   t.after(() => restarted.close());
   await assert.rejects(restarted.snapshot(id), { code: 'outside_workspace' });
   // 关闭时改动写不回去：close 以失败结束（改动已在 ops.jsonl 里，下次载入时补写）。
@@ -719,7 +719,7 @@ test('ops.jsonl 追加失败：整批失败（log_failed），内存、事件、
   // 重启后载入时发现残行，同样先写「#」和换行。
   await buffer.close();
   await appendFile(ops, '{"at":"又一半');
-  const restarted = createBuffer({ coda: mock.coda, state, ...FAST });
+  const restarted = createBuffer({ host: mock.host, state, ...FAST });
   t.after(() => restarted.close());
   await restarted.write(id, edit('重启后记的'), { actor: 'agent' });
   // 重启后载入时记录（被换过）和文件对不上，先记一批载入版本，再记这一批；都接在残行之后的新行上。
@@ -828,7 +828,7 @@ test('close：一个文件写回出错不影响别的文件清理，全部清完
   t.mock.timers.enable({ apis: ['setInterval'] });
   const env = await setup();
   await writeFile(join(env.workspace, 'second.board.json'), await readFile(env.file, 'utf8'));
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, writeDelayMs: 60_000, heartbeatMs: 10 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, writeDelayMs: 60_000, heartbeatMs: 10 });
   t.after(() => buffer.close().catch(() => {}));
   const first = await buffer.open({ session: 's1', path: 'board.board.json' });
   const second = await buffer.open({ session: 's1', path: 'second.board.json' });
@@ -881,7 +881,7 @@ test('close：之后所有入口一律 unavailable，不进登记、载入等任
 
 test('关闭时写回失败：close 以失败结束并列出文件，不另存恢复文件；写回条件恢复后再载入，按 ops.jsonl 补写，版本只有这一批', async (t) => {
   const env = await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST, writeDelayMs: 60_000 });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, writeDelayMs: 60_000 });
   t.after(() => buffer.close().catch(() => {}));
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   await buffer.write(
@@ -905,7 +905,7 @@ test('关闭时写回失败：close 以失败结束并列出文件，不另存�
   // 写回条件恢复后，按编号重新载入：文件还是最后写出的那份，补写标记之后的批。
   await rm(env.file, { recursive: true });
   await rename(`${env.file}.moved`, env.file);
-  const restarted = createBuffer({ coda: env.mock.coda, state: env.state, ...FAST });
+  const restarted = createBuffer({ host: env.mock.host, state: env.state, ...FAST });
   t.after(() => restarted.close());
   const snapshot = await restarted.snapshot(id);
   assert.equal(snapshot.problem, null);

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * fixed under the bar the comments button is in, at the right edge; every thread newest first, open ones unless
  * "Show resolved" is ticked in its filter menu; "Send all to {agent}" for whoever may send; a click on a row shows the
@@ -40,6 +40,8 @@ export interface AllCommentsProps<A> {
   agent: AgentBadge;
   /** Where the panel starts, px from the window's top (default 12: under a Shell's bar, the frame's top). */
   top?: number;
+  /** Room kept free at the window's bottom (a CSS length, default the 12px gap): a tool bar there stays reachable under a long list. */
+  bottom?: string;
   /** What the empty panel says to someone who can comment. */
   hint?: string;
   /** Run the window's full height (down to the same gap from the bottom) rather than fit the threads. */
@@ -50,7 +52,7 @@ export interface AllCommentsProps<A> {
  * The "All comments" panel, while the comments store says it is open; and the open card of a thread on the whole
  * artifact, which has no pin to open by.
  */
-export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false }: AllCommentsProps<A>): ReactNode {
+export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${PANEL_GAP}px`, hint, fill = false }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
   const viewport = useWindowSize();
@@ -60,7 +62,7 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = 
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">
-      {room ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} /> : null}
+      {room ? <Panel comments={comments} agent={agent} top={top} bottom={bottom} hint={hint} fill={fill} /> : null}
       {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} room={room} viewport={viewport} /> : null}
     </CommentsLayer>
   );
@@ -68,7 +70,7 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = 
 
 const firstAt = (thread: CommentThread): string => thread.messages[0]?.at ?? '';
 
-function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
+function Panel<A>({ comments, agent, top, bottom, hint, fill }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
   const { dark } = useCdsRoot();
   const threads = comments.store((s) => s.threads);
   const showResolved = comments.store((s) => s.showResolved);
@@ -98,7 +100,7 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
         right: PANEL_GAP,
         width: PANEL_WIDTH,
         maxWidth: `calc(100vw - ${PANEL_GAP * 2}px)`,
-        [fill ? 'height' : 'maxHeight']: `calc(100dvh - ${top + PANEL_GAP}px)`,
+        [fill ? 'height' : 'maxHeight']: `calc(100dvh - ${top}px - ${bottom})`,
         zIndex: 40,
         // Over a host that lets the pointer through (a frame's comments layer), the panel still takes it.
         pointerEvents: 'auto',
@@ -242,15 +244,19 @@ function FilterMenu({ showResolved, onShowResolved }: { showResolved: boolean; o
 function SendAll<A>({ comments, agent, threads }: { comments: CommentsController<A>; agent: AgentBadge; threads: readonly CommentThread[] }): ReactNode {
   const [sending, setSending] = useState(false);
   const [justSent, setJustSent] = useState(false);
+  // The host says which threads are still to hand over (when it hands them over together); otherwise the card's own rule.
+  const ready = comments.store((s) => s.handoutReady);
   const open = threads.filter((t) => t.status === 'open' && t.messages.some((m) => m.author.kind === 'person'));
   if (!comments.canSendToAgent() || !agent.available || open.length === 0) return null;
-  const nothingNew = !open.some((t) => comments.canSendThread(t));
+  const count = ready === null ? open.filter((t) => comments.canSendThread(t)).length : open.filter((t) => ready.includes(t.id)).length;
+  const nothingNew = count === 0;
   const reason = nothingNew ? (justSent ? `这些批注刚刚发给了${agent.name}。` : `已向${agent.name}发送全部批注。`) : undefined;
   return (
     <div className="flex shrink-0 flex-col items-end gap-sm" style={{ padding: '0 12px 8px' }}>
       <Tooltip content={reason} side="bottom">
         <Button
           data-comments-send-all=""
+          data-count={count}
           data-size="sm"
           variant="secondary"
           busy={sending}
@@ -265,7 +271,7 @@ function SendAll<A>({ comments, agent, threads }: { comments: CommentsController
               .finally(() => setSending(false));
           }}
         >
-          {`全部发给${agent.name}`}
+          {count > 0 ? `全部发给${agent.name}（${count}）` : `全部发给${agent.name}`}
         </Button>
       </Tooltip>
     </div>

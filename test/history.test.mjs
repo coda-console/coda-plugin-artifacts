@@ -23,10 +23,10 @@ const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, wat
 // `open` 为假时不打开文件（源文件已经删掉的情形）。
 async function start(t, env, { open = true, ...options } = {}) {
   env ??= await setup();
-  const buffer = createBuffer({ coda: env.mock.coda, state: env.state, ...OPTIONS, ...options });
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS, ...options });
   t.after(() => buffer.close().catch(() => {}));
-  const comments = createComments({ coda: env.mock.coda, state: env.state, buffer });
-  await registerTools(env.mock.coda, { buffer, comments });
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
+  await registerTools(env.mock.host, { buffer, comments });
   const id = open ? (await buffer.open({ session: 's1', path: FILE })).id : null;
   const call = (operation, input, session = 's1') => env.mock.invoke(kindOf(operation), operation, input, session);
   const handler = filesHandler(buffer, comments, env.state);

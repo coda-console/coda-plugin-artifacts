@@ -1,4 +1,4 @@
-// 视图入口和外壳用的服务（coda.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
+// 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
 //   POST /list      { session } → { boards: [{ path }], truncated?, skipped? }   会话工作目录里的 .board.json，路径相对工作目录
 //   POST /create    { session, title } → { path }          工作目录根下独占新建空白白板
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
@@ -19,7 +19,6 @@ const SAMPLE_NAME = 'sample.board.json';
 const MAX_BOARDS = 200;
 const MAX_DEPTH = 6;
 const MAX_SESSIONS = 50;
-const THREAD = 'coda/thread@1';
 
 /** 工作目录里的 .board.json（不跟随链接，不进 node_modules 和点开头的目录），逐层按名字排序，最多 MAX_BOARDS 个。 */
 export async function listBoards(checkout) {
@@ -53,27 +52,29 @@ export async function listBoards(checkout) {
 
 /**
  * 能把这份文件的批注发过去的会话：检出目录（realpath）和文件登记时的一样。文件身份是「检出目录 + 路径」，别的工作树里的会话按自己的目录找文件，读不到这条批注。
- * 本机的会话记录（coda/thread@1，权限组 read）不带路径，所以逐个查 workspace 再比较；同项目的才查，跳过已归档的，查不到的不列。
+ * 本机的会话记录（host.sessions）不带路径，所以逐个查 workspace 再比较；同项目的才查，跳过已归档的，查不到的不列。
  * 视图所在的会话 `session` 总在第一个。列不出（权限、平台不支持）时只给它，listed 为 false，reason 写原因。
  */
-export async function sessionsOf(coda, { session, meta }) {
+export async function sessionsOf(host, { session, meta }) {
   const current = { id: session, title: '当前会话', current: true };
-  let entries;
+  let listing;
   try {
-    entries = await coda.list(THREAD, { scope: 'local' });
+    listing = await host.sessions();
   } catch (error) {
     return { sessions: [current], listed: false, reason: `列不出会话：${error?.message ?? error}` };
   }
-  const titleOf = (entry) => entry?.status?.title || '未命名会话';
+  // 只有列举本身抛错才算列不出；回答不是数组或有 null 元素（read 抛错）是内部错误，照常往外抛。
+  const entries = listing.read();
+  const titleOf = (entry) => entry?.title || '未命名会话';
   const own = entries.find((entry) => entry.id === session);
   if (own) current.title = titleOf(own);
-  // 会话记录的 spec.project 和 workspace 查询回答的 project.id 是同一个项目编号（运行时里都取自会话的 projectId）。
-  const candidates = entries.filter((entry) => entry.id !== session && !entry.status?.archived && !entry.status?.familyArchived
-    && (!meta.project || entry.spec?.project === meta.project.id));
+  // 会话记录的 project.id 和 workspace 回答里的 project.id 是同一个项目编号（运行时里都取自会话的 projectId）。
+  const candidates = entries.filter((entry) => entry.id !== session && !entry.archived
+    && (!meta.project || entry.project.id === meta.project.id));
   const same = await Promise.all(candidates.map(async (entry) => {
     try {
-      const detail = await coda.query({ kind: THREAD, id: entry.id }, 'workspace', {});
-      return detail?.state === 'ready' && typeof detail.path === 'string' && (await realpath(detail.path)) === meta.checkout;
+      const detail = await host.workspace(entry.id);
+      return detail !== null && (await realpath(detail.path)) === meta.checkout;
     } catch {
       return false;
     }
@@ -83,7 +84,7 @@ export async function sessionsOf(coda, { session, meta }) {
 }
 
 /** `sample`：示例白板文件（插件的 fixtures/sample.board.json）；`state`：插件状态目录（上次打开的白板存在 last/ 下）。 */
-export function boardsHandler(coda, sample, state) {
+export function boardsHandler(host, sample, state) {
   // 会话编号来自请求体，散列后作文件名。
   const lastPath = (session) => join(state, 'last', `${sha256(session).slice(0, 24)}.json`);
   // 同一个会话的 last、remember、forget 排队：慢的 remember 不会在后到的 forget 清掉记录之后又把它写回去。
@@ -126,7 +127,7 @@ export function boardsHandler(coda, sample, state) {
     '/last': ({ session }) => inOrder(session, async () => {
       const saved = await readFile(lastPath(session), 'utf8').then(JSON.parse, () => null);
       if (saved?.session !== session || typeof saved.path !== 'string' || typeof saved.checkout !== 'string') return { path: null };
-      if (saved.checkout !== (await workspaceOf(coda, session)).checkout) return { path: null };
+      if (saved.checkout !== (await workspaceOf(host, session)).checkout) return { path: null };
       return { path: saved.path };
     }),
     // 目录和路径取 id 登记的（打开成功的那个文件），和 /remember 到达时会话的工作目录无关；到达就入队（登记信息在队里读），按先后落盘。
@@ -144,7 +145,7 @@ export function boardsHandler(coda, sample, state) {
       return {};
     }),
     async '/sessions'({ session, id }) {
-      return sessionsOf(coda, { session, meta: await readMeta(state, id) });
+      return sessionsOf(host, { session, meta: await readMeta(state, id) });
     },
   };
   // 这些要先查会话的工作目录。
@@ -155,7 +156,7 @@ export function boardsHandler(coda, sample, state) {
       if (request.method !== 'POST' || !Object.hasOwn(routes, url.pathname)) throw new BufferError('not_found', '没有这个地址');
       const body = await readBody(request);
       if (typeof body.session !== 'string' || !body.session) throw new BufferError('invalid', '要给出会话');
-      const checkout = inWorkspace.has(url.pathname) ? (await workspaceOf(coda, body.session)).checkout : null;
+      const checkout = inWorkspace.has(url.pathname) ? (await workspaceOf(host, body.session)).checkout : null;
       return json(await routes[url.pathname](body, checkout));
     } catch (error) {
       return failure(error);

@@ -9,6 +9,8 @@
 // - diff：列表上包含这一版的那一条之前、这一版之后的同一文档（POST …/history/diff），JSON 缩进两格，面板按行比较。
 // - 恢复（POST …/history/restore）：经模块写进缓冲层，记为 person 和这一页的会话，打开这个文件的页面都会收到改动；可以只恢复部分路径
 //   （编辑器的「恢复选中元素」就是带 paths 的恢复，版本里记上 restoredFrom）。
+// - restore 的回答里有 skippedLocked（模块恢复时跳过了当前锁着的元素，数组是它们的编号）就原样交给编辑器，没有这个键时和以前一样。
+// - versionsAfter（OA 契约之外，我们加的可选成员）：版本 n 之后所有人做的版本（不管面板切在本会话还是全部），预览旧版本时说「之后还有谁的改动」。
 // - onChange：事件流里来了改动（谁改的都算），或 db 经请求取到快照（启动、续不上时），停手 NOTIFY_MS 后通知一次（{ n: null }），面板重新列出；连续改动时每来一条就重新计时。
 // - notices、note：不支持（列表里没有提醒，note 以 unavailable 失败）。
 import { ArtifactError } from '../errors.mjs';
@@ -65,20 +67,22 @@ export function connectHistory({ id, session }) {
     return versions.get(n).catch(failed);
   };
 
+  const versionOf = (one) => ({
+    n: one.version,
+    first: one.first,
+    at: one.at,
+    author: authorOf(one, session),
+    files: one.changes.map(({ path, op }) => ({ path: PREFIX + path, op })),
+    ...(one.restoredFrom ? { restoredFrom: one.restoredFrom } : {}),
+    ...(one.version === current ? { current: true } : {}),
+  });
+
   const capability = {
     async list() {
       const { current: head, versions: listed } = await request(base, { session, scope }).catch(failed);
       current = head;
       return {
-        versions: listed.map((one) => ({
-          n: one.version,
-          first: one.first,
-          at: one.at,
-          author: authorOf(one, session),
-          files: one.changes.map(({ path, op }) => ({ path: PREFIX + path, op })),
-          ...(one.restoredFrom ? { restoredFrom: one.restoredFrom } : {}),
-          ...(one.version === current ? { current: true } : {}),
-        })),
+        versions: listed.map(versionOf),
         notices: [],
         canRestore: true,
       };
@@ -110,7 +114,12 @@ export function connectHistory({ id, session }) {
         return failed(error);
       });
       if (answer.version != null) current = answer.version;
-      return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path) };
+      const skipped = Array.isArray(answer.skippedLocked) && answer.skippedLocked.length > 0 ? { skippedLocked: [...answer.skippedLocked] } : {};
+      return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path), ...skipped };
+    },
+    async versionsAfter(n) {
+      const { versions: listed } = await request(base, { session, scope: 'all' }).catch(failed);
+      return listed.filter((one) => one.version > n).map(versionOf);
     },
     dismissNotice: async () => {},
     note: () => Promise.reject(new ArtifactError('unavailable', '不支持版本备注')),

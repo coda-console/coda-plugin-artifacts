@@ -14,8 +14,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 async function start() {
   const workspace = await tempDir('coda-artifacts-ws-');
   const outside = await tempDir('coda-artifacts-outside-');
-  const { coda } = mockCoda({ state: await tempDir('coda-artifacts-state-'), threads: { s1: workspaceOf(workspace) } });
-  const handler = pasteHandler(coda);
+  const { host } = mockCoda({ state: await tempDir('coda-artifacts-state-'), threads: { s1: workspaceOf(workspace) } });
+  const handler = pasteHandler(host);
   const read = async (path, session = 's1') => {
     const response = await request(handler, 'POST', '/image', { session, path });
     const body = await response.json();

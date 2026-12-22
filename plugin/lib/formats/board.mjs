@@ -3,19 +3,24 @@
 import { isDeepStrictEqual } from 'node:util';
 import { boardText, parseBoardText } from '../board-format.mjs';
 import { changedPaths } from '../changed-paths.mjs';
+import { BOARD_KIND } from '../protocols.mjs';
 import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
 import { anchorWhere, elementForAgent, elementSummary, normalizedElement, orderedIds } from './board-elements.mjs';
 
 const META = 'board/meta';
 const ELEMENTS = 'elements/';
 const BIG = 300; // 比较时字段值的 JSON 超过这么长就只给长度
-// 会话里白板的读写工具名的前缀（协议 coda-artifacts/board@1，tools.mjs）；知会里的 editHint 按这些名字教 agent 改白板。
-const BOARD_TOOL = 'coda-artifacts_board';
 const MEMORY_PATH = /^board\/(?:meta|inks|timer|claim-[A-Za-z0-9_.~:@+-]+)$/;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const elementId = (path) => (path.startsWith(ELEMENTS) ? path.slice(ELEMENTS.length) : null);
 const isMeta = (meta) => isObject(meta) && Array.isArray(meta.order);
+const isLockedElement = (data) => isObject(data) && data.locked === true;
+const withoutLock = (data) => {
+  if (!isObject(data)) return data;
+  const { locked: _locked, ...rest } = data;
+  return rest;
+};
 const arrowEnds = (element) => [element.from, element.to].filter((end) => typeof end === 'string');
 
 // 一个元素写出再读回后的样子：只拿它（箭头再带上两端的元素）走一遍 serialize、parse，和写回整份文件时一样。
@@ -129,6 +134,13 @@ export const boardFormat = Object.freeze({
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,
 
+  /** 软锁（元素的 locked: true，只在助手的写入和恢复时核对）：这个文档现在锁着吗；board/meta 和别的路径没有锁。 */
+  isLocked: (path, data) => elementId(path) !== null && isLockedElement(data),
+  /** 去掉锁的标记之后的文档：两个值只差 locked，就是纯粹的加锁、解锁。 */
+  withoutLock,
+  /** 教助手怎么解锁，写进 locked 错误的说明里。 */
+  unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": false}，带读到的 ifMatch），下一次调用再改',
+
   /** 文件文本 → { documents, context }；读不了抛 bad_file。context 原样交回 serialize（白板是文件里的 url）。 */
   parse(text) {
     const { documents, url } = parseBoardText(text);
@@ -190,8 +202,18 @@ export const boardFormat = Object.freeze({
     return anchorWhere(thread, elements);
   },
 
+  /**
+   * 批注锚着的文档路径（改动告知的锚点提示用）：线程 location.ids 里的元素（elements/<id>）。
+   * 锚点是整块白板、或一处位置（没有元素编号）时没有具体的文档，回答 []。区域按「现在碰到哪些元素」算出的元素不算：锚点提示只看人当初锚在了哪些元素上。
+   */
+  anchorPaths(thread) {
+    const ids = thread.location?.ids;
+    return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)))].map((id) => `${ELEMENTS}${id}`) : [];
+  },
+
   /** 知会（批注、提问）的最后一行：建议 agent 用哪些工具改这类文件。改元素前先带上 ids 取完整内容（read 的摘要会截断文字），再带 ifMatch 写。 */
-  editHint: `要改白板：改元素前先用 ${BOARD_TOOL}_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${BOARD_TOOL}_write，改、删已有元素时带 ifMatch。`,
+  // 知会里按工具名教 agent 改白板（协议 BOARD_KIND，tools.mjs）；工具名由适配层给（host.toolName），见 formats/index.mjs 的 editHintOf。
+  editHint: (toolName) => `要改白板：改元素前先用 ${toolName(BOARD_KIND, 'read')} 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${toolName(BOARD_KIND, 'write')}，改、删已有元素时带 ifMatch。`,
 
   /**
    * 视图（人）的写不带 ifMatch，按字段合并、后写的赢；写 board/meta 时 order 和模块现在的合并（mergeOrder），

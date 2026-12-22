@@ -9,14 +9,14 @@ import { askText, createComments, deliveryText, MAX_ASK_BYTES, TELL_LIMIT } from
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { deliveryRows } from '../plugin/view/host/delivery-state.mjs';
-import { mockCoda, readEvents, readJson, readLines, request, setup, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
+import { mockCoda, readEvents, readJson, readLines, request, setup, tempDir, toolName, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 async function start(t, { tell } = {}) {
   const env = await setup();
   const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace) }, ...(tell ? { tell } : {}) });
-  const buffer = createBuffer({ coda: mock.coda, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
+  const buffer = createBuffer({ host: mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   t.after(() => buffer.close());
-  const comments = createComments({ coda: mock.coda, state: env.state, buffer });
+  const comments = createComments({ host: mock.host, state: env.state, buffer });
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   return { ...env, mock, buffer, comments, id, handler: filesHandler(buffer, comments) };
 }
@@ -39,7 +39,7 @@ test('按文件存：files/<编号>/comments.json，rev 每改一次加一；两
   assert.equal(saved.rev, 2);
   assert.deepEqual(saved.threads.map((thread) => thread.messages.length), [2]);
   assert.equal((await readJson(join(state, 'files', other, 'comments.json'))).threads[0].messages[0].text, '另一块白板');
-  const again = createComments({ coda: mock.coda, state, buffer });
+  const again = createComments({ host: mock.host, state, buffer });
   assert.deepEqual(await again.list(id), await comments.list(id));
   await assert.rejects(comments.list('000000000000000000000000'), { code: 'not_found' });
 });
@@ -131,24 +131,58 @@ test('发给 agent：tell 到给出的会话，线程变成 delivered，投递�
   assert.equal((await readLines(join(state, 'files', id, 'deliveries.jsonl'))).at(-1).kind, 'ask');
 });
 
-test('投递文字：依次是标记行、文件路径、锚点（元素编号和简短描述）、线程编号、批注原文、回复用的工具，不超过 4000 字', () => {
+// 一封只有一条的信（现在「发给助手」交出的就是这样的信）。
+const LETTER = 'l-0123456789ab';
+const letterOf = (path, thread, documents, extra = {}) => deliveryText({ letter: LETTER, items: [{ item: `${thread.id}#1`, path, thread, documents, format: boardFormat }], toolName, ...extra });
+
+test('投递文字（一封一条的信）：标记行、信的编号和条数、约定、怎么改白板、条目编号、文件、锚点（元素编号和简短描述）、批注原文，不超过 4000 字', () => {
   const documents = new Map([['elements/e3', { type: 'shape', x: 0, y: 0, w: 10, h: 10, text: '文件\n（数据库）' }]]);
   const thread = { id: 't-abc', anchor: '#wb-e3', label: 'Shape "文件"', detail: '数据流里左边那个框', location: { ids: ['e3', 'e99'] }, messages: [
     { author: { kind: 'person', name: '我' }, text: '改成红色' },
     { author: { kind: 'agent', name: 'Agent' }, text: '好的' },
   ] };
-  const text = deliveryText({ path: 'docs/plan.board.json', thread, documents, format: boardFormat });
-  const lines = text.split('\n');
-  assert.match(lines[0], /^\[Coda Artifacts 批注\]/);
-  assert.equal(lines[1], '文件：docs/plan.board.json');
-  assert.equal(lines[2], '锚点：元素 e3（shape：“文件 （数据库）”）、e99（已删除）；标签 Shape "文件"；数据流里左边那个框');
-  assert.equal(lines[3], '线程：t-abc');
-  assert.deepEqual(lines.slice(4, 7), ['批注原文：', '人：改成红色', 'agent：好的']);
-  assert.match(lines[7], /^回复用 coda-artifacts_artifact_reply.*coda-artifacts_artifact_resolve/);
-  assert.match(lines[8], /改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容.*coda-artifacts_board_write.*ifMatch/);
+  const text = letterOf('docs/plan.board.json', thread, documents);
+  assert.equal(text, [
+    '[Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。',
+    `信：${LETTER}，共 1 条。`,
+    '约定：',
+    '1. 先把整封信看完再动手。',
+    '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
+    '3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。',
+    '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
+    '例（第 1 条）：item 填 t-abc#1；回报时 thread 填 t-abc#1，result 填 done。',
+    '要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。',
+    '第 1 条',
+    '条目：t-abc#1',
+    '文件：docs/plan.board.json',
+    '锚点：元素 e3（shape：“文件 （数据库）”）、e99（已删除）；标签 Shape "文件"；数据流里左边那个框',
+    '批注原文：',
+    '人：改成红色',
+    'agent：好的',
+  ].join('\n'));
   assert.ok(text.length <= TELL_LIMIT);
-  assert.match(deliveryText({ path: 'a.board.json', thread: { ...thread, anchor: '', location: {} }, documents, format: boardFormat }), /锚点：整块白板/);
-  assert.match(deliveryText({ path: 'a.board.json', thread: { ...thread, location: { x: 1, y: 2 } }, documents, format: boardFormat }), /锚点：白板上的一处位置/);
+  assert.equal(text.split('\n')[0].startsWith('[Coda Artifacts 批注]'), true, '标记在行首');
+  assert.match(letterOf('a.board.json', { ...thread, anchor: '', location: {} }, documents), /锚点：整块白板/);
+  assert.match(letterOf('a.board.json', { ...thread, location: { x: 1, y: 2 } }, documents), /锚点：白板上的一处位置/);
+});
+
+test('投递文字按 N 条拼：信里写总条数，每条一段（序号、条目编号、文件、锚点、批注原文），工具名都经适配层；太长时几条平分剩下的字数', () => {
+  const thread = (id, label, char) => ({ id, anchor: '', label, location: {}, messages: [{ author: { kind: 'person', name: '我' }, text: `${char}`.repeat(3000) }] });
+  const items = [
+    { item: 't-a#1', path: 'a.board.json', thread: thread('t-a', 'Whole board', 'a'), documents: new Map(), format: boardFormat },
+    { item: 't-b#3', path: 'docs/b.board.json', thread: thread('t-b', 'Whole board', 'b'), documents: new Map(), format: boardFormat },
+  ];
+  const text = deliveryText({ letter: LETTER, items, toolName });
+  assert.ok(text.length <= TELL_LIMIT, `${text.length} 字`);
+  assert.match(text, new RegExp(`信：${LETTER}，共 2 条。`));
+  for (const part of ['第 1 条\n条目：t-a#1\n文件：a.board.json', '第 2 条\n条目：t-b#3\n文件：docs/b.board.json']) assert.ok(text.includes(part), part);
+  assert.equal(text.split('批注太长，这里截断了').length, 3, '每条各自截断，各写明读全文用的工具');
+  const bodies = text.split('批注原文：\n').slice(1).map((part) => part.split('…（批注太长')[0]);
+  assert.ok(Math.abs(bodies[0].length - bodies[1].length) <= 3, '平分');
+  // 不太长时不截断，两条之间空一行。
+  const short = deliveryText({ letter: LETTER, items: items.map((one) => ({ ...one, thread: { ...one.thread, messages: [{ author: { kind: 'person' }, text: '短' }] } })), toolName });
+  assert.match(short, /人：短\n\n第 2 条\n/);
+  assert.doesNotMatch(short, /批注太长/);
 });
 
 test('元素上看得到的文字按 OA 的类型取；投递文字的锚点用同一套取法', () => {
@@ -165,17 +199,17 @@ test('元素上看得到的文字按 OA 的类型取；投递文字的锚点用�
   for (const [element, text] of cases) assert.equal(elementText(element), text, element.type);
   const thread = { id: 't-1', anchor: '#wb-e6', label: 'Arrow', location: { ids: ['e6', 'e7'] }, messages: [{ author: { kind: 'person', name: '我' }, text: '看看' }] };
   const documents = new Map([['elements/e6', { type: 'arrow', from: 'e1', to: 'e2', label: '写回' }], ['elements/e7', { type: 'link', x: 0, y: 0, href: 'https://example.com', title: 'x'.repeat(60) }]]);
-  assert.equal(deliveryText({ path: 'a.board.json', thread, documents, format: boardFormat }).split('\n')[2], `锚点：元素 e6（arrow：“写回”）、e7（link：“${'x'.repeat(39)}…”）；标签 Arrow`);
+  assert.equal(letterOf('a.board.json', thread, documents).split('\n').find((line) => line.startsWith('锚点：')), `锚点：元素 e6（arrow：“写回”）、e7（link：“${'x'.repeat(39)}…”）；标签 Arrow`);
 });
 
 test('投递文字太长：截断批注原文，写明用哪个工具读全文，各项和回复工具仍在，不超过 4000 字、不拆开代理对', () => {
   const long = (char) => ({ author: { kind: 'person', name: '我' }, text: char.repeat(1500) });
   const thread = { id: 't-long', anchor: '#wb-e3', label: 'x'.repeat(4000), detail: 'y'.repeat(4000), location: { ids: Array.from({ length: 30 }, (_, n) => `e${n}`) }, messages: [long('a'), long('😀'), long('b')] };
-  const text = deliveryText({ path: 'a.board.json', thread, documents: new Map(), format: boardFormat });
+  const text = letterOf('a.board.json', thread, new Map());
   assert.ok(text.length <= TELL_LIMIT, `${text.length} 字`);
   assert.doesNotMatch(text, LONE_SURROGATE);
   assert.match(text, /批注太长，这里截断了；全文用 coda-artifacts_artifact_thread 读/);
-  for (const part of ['文件：a.board.json', '线程：t-long', '等 30 个', 'coda-artifacts_artifact_reply', 'coda-artifacts_board_write']) assert.ok(text.includes(part), part);
+  for (const part of ['文件：a.board.json', '条目：t-long#1', '等 30 个', 'coda-artifacts_artifact_reply', 'coda-artifacts_board_write']) assert.ok(text.includes(part), part);
 });
 
 test('发到选定的会话：工作目录要是文件的检出目录（别的工作树的会话不行）；投递记下谁发的、发到哪；每个线程最近一次投递和最近一次 Ask', async (t) => {
@@ -211,7 +245,7 @@ test('发到选定的会话：工作目录要是文件的检出目录（别的�
 });
 
 test('Ask 的文字也提醒改元素前先带 ids 取完整内容，不超过 4000 字', () => {
-  const text = askText({ path: 'a.board.json', request: { text: 'x'.repeat(5000), context: { selection: ['e1'] } }, format: boardFormat });
+  const text = askText({ path: 'a.board.json', request: { text: 'x'.repeat(5000), context: { selection: ['e1'] } }, format: boardFormat, toolName });
   assert.ok(text.length <= TELL_LIMIT);
   assert.match(text.split('\n').at(-1), /改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容/);
 });
