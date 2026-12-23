@@ -67,18 +67,46 @@ test('给了以后内容又变过：打开不画', async (t) => {
   assert.equal(await stored(), changed);
 });
 
+/** 算一次要几百毫秒的面板（算法里拿不到时间，按次数空转）。 */
+const slow = async (t) => {
+  const compute = `(inputs, artifact, kit) => { let x = 0; for (let i = 0; i < 3e7; i += 1) x = (x + i) % 7; return x < 0 ? [] : (${COMPUTE})(inputs, artifact, kit); }`;
+  const set = await tunePage(t, { content: DOC, compute, anchor: '第一段。', controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.8 }] });
+  const page = await set.open();
+  await waitFor(() => page.sandbox.started === 1, '打开的试算开跑');
+  return { ...set, page };
+};
+/** 这一页什么都没画，也不算“正在调”。 */
+const untouched = async (page) => {
+  await sleep(100);
+  const { dirty, ready, problem } = page.panel.state();
+  assert.deepEqual([dirty, ready, problem, page.painted()], [false, false, null, 0]);
+};
+
 test('打开试算还没算完正文就变了：这一次不画', async (t) => {
-  // 算法里拿不到时间，按次数空转（几百毫秒）。
-  const slow = `(inputs, artifact, kit) => { let x = 0; for (let i = 0; i < 2e8; i += 1) x = (x + i) % 7; return x < 0 ? [] : (${COMPUTE})(inputs, artifact, kit); }`;
-  const { open, person } = await tunePage(t, { content: DOC, compute: slow, anchor: '第一段。', controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.8 }] });
-  const page = await open();
-  // 先让试算开跑（这一步从外面看不见），再改正文。
-  await sleep(150);
+  const { page, person } = await slow(t);
   const changed = `${DOC}\n第四段。\n`;
   await person(changed);
   await waitFor(() => page.value() === changed, '读到新的正文');
-  await sleep(2500);
-  assert.deepEqual([page.panel.state().dirty, page.painted()], [false, 0]);
+  await waitFor(() => page.sandbox.finished === 1, '试算算完');
+  await untouched(page);
+  assert.equal(page.sandbox.started, 1, '也不拿新正文再试一次');
+});
+
+test('打开试算还没算完就拨了一下又还原：什么都不画', async (t) => {
+  const { page } = await slow(t);
+  page.panel.set({ brief: 0.9 });
+  page.panel.reset();
+  await waitFor(() => page.sandbox.finished === 1, '试算算完');
+  await untouched(page);
+});
+
+test('打开试算时拨了一下，拨的那次还在算就点还原：效果不回来', async (t) => {
+  const { page } = await slow(t);
+  page.panel.set({ brief: 0.9 });
+  await waitFor(() => page.sandbox.started === 2, '轮到拨过的取值开算');
+  page.panel.reset();
+  await waitFor(() => page.sandbox.finished === 2, '两次都算完');
+  await untouched(page);
 });
 
 test('以前存下的面板没记版本：打开不画，照原来的办法', async (t) => {

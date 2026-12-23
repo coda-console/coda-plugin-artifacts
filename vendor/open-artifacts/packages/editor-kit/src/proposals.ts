@@ -534,6 +534,7 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** Moves controls; the effect follows. */
   set(inputs: ProposalInputs): void {
     if (this.state.busy) return;
+    this.trying = false;
     this.patch({ inputs, dirty: true, hidden: false, news: null });
     void this.compute();
   }
@@ -544,6 +545,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.timer = undefined;
     this.shown = null;
     this.again = false;
+    this.trying = false;
     this.deps.format.clear();
     this.patch({ inputs: restOf(this.proposal, this.state.adopted), dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
   }
@@ -615,6 +617,9 @@ export class ProposalPanel<A extends AdoptionOf> {
     return this.running;
   }
 
+  /** What opening tried did change something and is now drawn. */
+  protected putForward(): void {}
+
   /** Every place an effect was seen to change. */
   protected seen(_changes: ProposalChanges): void {}
 
@@ -640,10 +645,12 @@ export class ProposalPanel<A extends AdoptionOf> {
     // Changed again since it was adopted: putting the controls back means the proposal's own settings.
     book.rest(this.proposal);
     const { inputs } = this.state;
+    const trial = !this.state.dirty;
+    // Moved, or put back, while it ran: what comes out is about neither.
+    const overtaken = (): boolean => this.closed || this.state.hidden || this.state.dirty === trial || (trial && !this.trying);
     try {
       const effect = await host.compute(this.proposal.id, inputs, start.artifact, format.settle ? { settle: format.settle } : {});
-      const trial = !this.state.dirty;
-      if (this.closed || (trial && !this.trying) || this.state.hidden) return;
+      if (overtaken()) return;
       // The artifact changed while this ran: its result is about one that is gone (on trial: nothing to put forward).
       if (format.now() !== now) {
         this.again = !trial;
@@ -657,6 +664,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       this.shown = { changes, inputs, over: now };
       format.show(changes, now);
       this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, problem: null });
+      if (trial) this.putForward();
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
       const { code } = (error ?? {}) as { code?: string };

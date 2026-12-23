@@ -16,7 +16,8 @@ const EDITOR = 'whiteboard-editor/src/';
 const load = editorSource({
   'ui/src/index': 'export const toast = { add() {} };',
   [`${EDITOR}services/session`]: 'export const session = () => globalThis.__adoptPage.session, maybeSession = session;',
-  [`${EDITOR}services/viewport`]: 'export const cameraGliding = () => false, glideCamera = () => {}, stopCameraGlide = () => {};',
+  // 视角默认不动；测“让开再放回去”的用例给一个自己的替身（`globalThis.__adoptPage.viewport`）。
+  [`${EDITOR}services/viewport`]: 'const own = () => globalThis.__adoptPage.viewport; export const cameraGliding = () => own()?.cameraGliding() ?? false, glideCamera = (to) => own()?.glideCamera(to), stopCameraGlide = () => own()?.stopCameraGlide();',
   [`${EDITOR}services/shell`]: 'export const setShellReport = () => {}, onShellCommand = () => () => {}, useShellDraws = { getState: () => ({ framed: false }) };',
   [`${EDITOR}services/commands`]: 'export const installUndoHandler = (keys) => ((globalThis.__adoptPage.keys = keys), () => {}), undo = () => {}, redo = undo;',
   [`${EDITOR}services/agent`]: 'export const askedRecently = () => false, useAgent = { getState: () => ({ busy: false }), subscribe: () => () => {} };',
@@ -38,6 +39,7 @@ const { changeElements, useBoard } = await load(`${EDITOR}state/board`);
 const { useHistory } = await load(`${EDITOR}state/history`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 export const core = await load('whiteboard-core/src/index');
+export const { useCamera } = await load(`${EDITOR}state/camera`);
 
 // 同步只问字体载入没有；别处按“没有 document”走（文字宽度用估的）。
 const withDocument = (run) => {
