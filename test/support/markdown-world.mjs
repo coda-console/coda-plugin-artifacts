@@ -138,11 +138,14 @@ export async function play({ text: first, ops, unsure = false }) {
       const [from, to] = rowOf(before, oldStart);
       const row = before.slice(from, to);
       // 明明白白写进一段里：插的是别处的记号、不带换行，两边紧挨着的都是同一行里人打的字；这一行只有一段人打的字，两头的换行
-      // 要么不是人打的、要么紧挨着那段。撤销那一摞里还有能重做的不算（重做可能往这行放字）。
+      // 要么不是人打的、要么紧挨着那段。撤销那一摞里还有能重做的不算（重做可能往这行放字）。那段连着上下行里人打的字，两头挨着
+      // 人删过字的地方也不算：删了接着另起一行打，撤销要把删的放回来，是已知限制里会拼出两截的那种。
       const solid = /^o*h+o*$/.test(owners.slice(from, to)) && (owners[from - 1] !== 'h' || owners[from] === 'h') && (owners[to] !== 'h' || owners[to - 1] === 'h');
       const within = oldStart > from && oldEnd < to && owners[oldStart - 1] === 'h' && owners[oldEnd] === 'h';
+      const [head, tail] = [owners.slice(0, oldStart).match(/[^h]?h*$/)[0][0], owners.slice(oldEnd).match(/^h*([^h]?)/)[1]];
+      const healed = /[OH]/.test(`${head}${tail}`);
       const again = guarded.has(row);
-      if (/[⟦⟧«»]/.test(added) && !added.includes('\n') && (again || (solid && within && !editor.steps().redo))) guarded.add(after.slice(...rowOf(after, newStart)));
+      if (/[⟦⟧«»]/.test(added) && !added.includes('\n') && (again || (solid && within && !healed && !editor.steps().redo))) guarded.add(after.slice(...rowOf(after, newStart)));
     }
     owners = next;
     const rows = new Set(after.split('\n'));
