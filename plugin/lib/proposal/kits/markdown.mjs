@@ -1,5 +1,6 @@
 // Markdown 的现成算法（docs/runtime.md 第 4.2 节的 kit），用法见 docs/plan-markdown.md 第 5 节。
-// markdownKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面不能引用函数外的任何东西。
+// markdownKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面不能引用函数外的东西，
+// 只有写在 markdownKit.uses 里的（文件末尾）跟着一起送进去。
 // 所以认标题的那几行和 formats/markdown.mjs 的 headings 各写一份，test/proposal-markdown.test.mjs 核对两份认得一样。
 //
 // 改的方法回答一组 writes（和 write 工具的写法一样，不带 ifMatch）：和原文一样时是 []，否则是一条把整份文字换掉的 update。
@@ -7,6 +8,8 @@
 // （下面的 notes），merge 按处合并；压在一起而没有确定答案的，报错，不猜。
 //
 // 定位一律按原文或标题，不按行号、下标：人改过、或采纳过之后再算，行号早就不是那一行了。
+import { abut } from '../../text/diff.mjs';
+
 export function markdownKit(artifact, inherited) {
   const PATH = 'text/body';
   const docs = artifact?.docs ?? {};
@@ -259,7 +262,8 @@ export function markdownKit(artifact, inherited) {
         at = Math.min(span.at(-1).end, cut.end);
       }
       left += now.slice(at, span.at(-1).end);
-      if (/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?)?[ \t]*$/.test(left.replace(/[\r\n]/g, ''))) {
+      // 还剩着单独的 \r（或删到它为止，后面是一个空行）不算删空：那是另外的行，下面另看。
+      if (now[span.at(-1).end - 1] !== '\r' && /^[ \t]*(?:>[ \t]*)*(?:#{1,6}|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?)?[ \t]*$/.test(left.replace(/\n/g, ''))) {
         for (let n = first; n <= last; n += 1) gone.add(n);
       }
     }
@@ -277,6 +281,14 @@ export function markdownKit(artifact, inherited) {
         while (to < row.end && space(to)) to += 1;
         extra.push({ start: cut.end, end: to });
       }
+    }
+    // 单独的 \r 隔开的一行，rows 里不单算一行（它按 \n 分）。删空了的，连它自己的换行一起去掉，和别的行一样。
+    const breaks = (i) => now[i] === '\r' || now[i] === '\n';
+    const single = (i) => now[i] === '\r' && now[i + 1] !== '\n';
+    for (const cut of cuts) {
+      const emptied = (cut.start === 0 || breaks(cut.start - 1)) && breaks(cut.end) && !breaks(cut.end - 1);
+      if (!emptied || !(single(cut.start - 1) || single(cut.end)) || others.some((edit) => edit.start <= cut.end && edit.end >= cut.start)) continue;
+      extra.push({ start: cut.end, end: cut.end + (now.startsWith('\r\n', cut.end) ? 2 : 1) });
     }
     // 本来就整行落在删掉范围里的空行也算没了，挨着的空行才数得对。
     rows.forEach((row, n) => {
@@ -351,10 +363,11 @@ export function markdownKit(artifact, inherited) {
     let out = '';
     let at = 0;
     for (const edit of all) {
-      out += now.slice(at, edit.start) + edit.text;
+      out += abut(out, now.slice(at, edit.start));
+      out += abut(out, edit.text);
       at = Math.max(at, edit.end);
     }
-    return out + now.slice(at);
+    return out + abut(out, now.slice(at));
   };
 
   // 把「对 now 的这几处编辑」交出去：writes 是对 root 说的，记录挂在数组和那一条上。
@@ -378,7 +391,7 @@ export function markdownKit(artifact, inherited) {
   };
   const writing = ({ start, end }, words, kind = 'replace') => {
     // 挪过去的是原文，一个字节不动；新写的换行跟着这份文档。
-    const text = kind === 'move' ? words : plainEol(words).replace(/\n/g, eol);
+    const text = kind === 'move' ? words : plainEol(words).split('\n').reduce((out, line) => out + abut(out, eol) + line);
     if (text === now.slice(start, end)) return [];
     return [text === '' && kind === 'replace' ? cutting({ start, end }) : { start, end, text, kind }];
   };
@@ -391,6 +404,10 @@ export function markdownKit(artifact, inherited) {
     while (head < now.length && head < text.length && now[head] === text[head]) head += 1;
     let tail = 0;
     while (tail < now.length - head && tail < text.length - head && now[now.length - 1 - tail] === text[text.length - 1 - tail]) tail += 1;
+    // 两头不停在一个 \r\n 中间：那是一个换行，接回去时要认得出。
+    const splits = (words, i) => words[i - 1] === '\r' && words[i] === '\n';
+    if (splits(now, head) || splits(text, head)) head -= 1;
+    if (tail > 0 && (splits(now, now.length - tail) || splits(text, text.length - tail))) tail -= 1;
     const edit = { start: head, end: now.length - tail, text: text.slice(head, text.length - tail), kind: 'replace' };
     return { from: now, to: text, edits: edit.start === edit.end && edit.text === '' ? [] : [edit], covers: new Set() };
   };
@@ -640,3 +657,6 @@ export function markdownKit(artifact, inherited) {
 
   return { text, outline, section, count, which, find, replace, wording, rewrite, cut, drop, reorder, reorderParagraphs, promote, demote, merge, after, ladder, clamp, settle };
 }
+
+/** 要跟着源码一起送进 Worker 的函数（sandbox.mjs 的 workerSource）：各自也要自成一体。 */
+markdownKit.uses = { abut };
