@@ -1,0 +1,162 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 摆在哪，不碰界面：临时的一块停哪、内容让多少、底边收掉哪几颗、层和贴着的那条落在哪。数字见 docs/design.md「尺寸」。
+ * 坐标都是页面坐标。
+ */
+import type { BlockId, Rect } from './index.ts';
+
+/** 页面宽到这个数算宽。 */
+export const WIDE = 640;
+export const RIGHT_WIDTH = 280;
+/** 离页面边的距离。 */
+export const EDGE = 8;
+/** 左上、右上两块占到的高（含上下的空）。 */
+export const TOP_STRIP = 44;
+/** iPhone 上两块看着 32，点得到 44。 */
+export const TOP_STRIP_TOUCH = 48;
+export const BAR_HEIGHT = 40;
+export const BAR_HEIGHT_TOUCH = 44;
+export const BAR_GAP = 12;
+/** 底边那条连上下的空一共占多少。 */
+export const BAR_STRIP = BAR_HEIGHT + BAR_GAP + EDGE + 4;
+/** 临时的一块停下面时最多占页面高的几成。 */
+export const BLOCK_SHARE: Record<BlockId, number> = { tune: 0.4, comments: 0.6 };
+
+export type Dock = 'none' | 'right' | 'bottom' | 'float';
+
+export const isWide = (width: number): boolean => width >= WIDE;
+
+export function dockOf(o: { block: BlockId | null; popped: boolean; wide: boolean; side: boolean }): Dock {
+  if (o.block === null) return 'none';
+  if (!o.wide) return 'bottom';
+  if (o.popped && o.block === 'tune') return 'float';
+  return o.side ? 'bottom' : 'right';
+}
+
+/** 停下面的一块最高多少。 */
+export const blockCap = (block: BlockId, pageHeight: number): number => Math.round(pageHeight * BLOCK_SHARE[block]);
+
+/**
+ * 内容元素要让出多少。`blockHeight` 是停下面那一块现在的高；`bar` 是底下有没有那一条（块停在它上面，内容再往上让）；
+ * `side` 是常驻在右边那一列的宽。
+ */
+export function yieldOf(o: { dock: Dock; blockHeight: number; bar: boolean; side: number }): { right: number; bottom: number } {
+  const right = (o.dock === 'right' ? RIGHT_WIDTH : 0) + o.side;
+  const bottom = o.dock === 'bottom' ? o.blockHeight + (o.bar ? BAR_STRIP : 0) : 0;
+  return { right, bottom };
+}
+
+/** 浮着的东西压住内容元素四边各多少。 */
+export function coveredOf(o: { dock: Dock; bar: boolean; plus: boolean; touch: boolean }): { top: number; right: number; bottom: number; left: number } {
+  const top = o.touch ? TOP_STRIP_TOUCH : TOP_STRIP;
+  // 块停下面时，底边那条在块的下面，压不着内容。
+  const bottom = o.dock === 'bottom' ? 0 : o.bar ? (o.touch ? BAR_HEIGHT_TOUCH + BAR_GAP + 8 : BAR_STRIP - 8) : o.plus ? 64 : 0;
+  return { top, right: 0, bottom, left: 0 };
+}
+
+export interface Fit { id: string; width: number; group: number; wide?: boolean; fold?: { into: string; rank: number } }
+
+/** 一条上分组的分隔占多宽。 */
+export const SEPARATOR = 9;
+
+/**
+ * 面上摆哪些，哪些收进别人的层里。不够宽就按 `rank` 从小到大收；没有能收的就留着（那一条横着滑）。
+ * 收进去的那颗自己也被收掉的话，里面的东西跟着它的去处走。
+ */
+export function fitBar(items: readonly Fit[], available: number, wide: boolean): { shown: string[]; folded: Record<string, string[]>; scroll: boolean } {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const gone = new Set(items.filter((i) => i.wide && !wide).map((i) => i.id));
+  const width = (): number => {
+    const shown = items.filter((i) => !gone.has(i.id));
+    return shown.reduce((sum, i) => sum + i.width, 0) + SEPARATOR * Math.max(0, new Set(shown.map((i) => i.group)).size - 1);
+  };
+  const foldable = items.filter((i) => i.fold && byId.has(i.fold.into) && i.fold.into !== i.id).sort((a, b) => a.fold!.rank - b.fold!.rank);
+  for (const item of foldable) {
+    if (width() <= available) break;
+    gone.add(item.id);
+  }
+  const folded: Record<string, string[]> = {};
+  for (const item of items) {
+    if (!gone.has(item.id) || !item.fold) continue;
+    let into = item.fold.into;
+    const seen = new Set([item.id]);
+    while (gone.has(into) && !seen.has(into)) {
+      seen.add(into);
+      const next = byId.get(into)?.fold?.into;
+      if (next === undefined) break;
+      into = next;
+    }
+    if (byId.has(into) && !gone.has(into)) (folded[into] ??= []).push(item.id);
+  }
+  return { shown: items.filter((i) => !gone.has(i.id)).map((i) => i.id), folded, scroll: width() > available };
+}
+
+export interface Size { width: number; height: number }
+
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const overlap = (a: Rect, b: Rect): number =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+/**
+ * 点按钮开的一层落在哪。`from` 是那颗按钮，`host` 是它所在的那一块；不压住左上、右上两块：
+ * `host` 在上半页就往下放，在下半页就往上放；放不下就换一边，还不下就限高（里面滚）。
+ */
+export function placeLayer(o: { from: Rect; host: Rect; size: Size; view: Size; top: number }): { x: number; y: number; maxHeight: number } {
+  const { from, host, size, view } = o;
+  const x = clamp(from.x + from.w / 2 - size.width / 2, EDGE, Math.max(EDGE, view.width - EDGE - size.width));
+  const below = { y: host.y + host.h + 6, room: view.height - (host.y + host.h + 6) - EDGE };
+  const above = { room: host.y - 6 - o.top };
+  const upper = host.y + host.h / 2 < view.height / 2;
+  const down = upper ? below.room >= size.height || below.room >= above.room : !(above.room >= size.height || above.room >= below.room);
+  if (down) return { x, y: below.y, maxHeight: Math.max(0, below.room) };
+  const height = Math.min(size.height, above.room);
+  return { x, y: Math.max(o.top, host.y - 6 - height), maxHeight: Math.max(0, above.room) };
+}
+
+/** 在某一点平铺（右键、长按）。 */
+export function placeAt(at: { x: number; y: number }, size: Size, view: Size, top: number): { x: number; y: number; maxHeight: number } {
+  const x = clamp(at.x, EDGE, Math.max(EDGE, view.width - EDGE - size.width));
+  const wanted = at.y + size.height + EDGE > view.height ? at.y - size.height : at.y;
+  const y = clamp(wanted, top, Math.max(top, view.height - EDGE - size.height));
+  return { x, y, maxHeight: Math.max(0, view.height - EDGE - y) };
+}
+
+/**
+ * 贴着某样东西的那一条。`below`：放在下面优先（文档的线程），否则上面优先（白板的选中条）。
+ * `area` 是能放的范围；那样东西整个在范围外回答 `null`。
+ */
+export function placeNear(target: Rect, size: Size, area: Rect, below: boolean, gap: number): { x: number; y: number } | null {
+  if (target.y + target.h < area.y - 30 || target.y > area.y + area.h || target.x + target.w < area.x || target.x > area.x + area.w) return null;
+  const up = target.y - gap - size.height;
+  const down = target.y + target.h + gap;
+  const bottom = area.y + area.h;
+  const y = below ? (down + size.height <= bottom || up < area.y ? down : up) : up >= area.y ? up : down;
+  return {
+    x: clamp(target.x + target.w / 2 - size.width / 2, area.x, Math.max(area.x, area.x + area.w - size.width)),
+    y: clamp(y, area.y, Math.max(area.y, bottom - size.height)),
+  };
+}
+
+/** 弹出去的面板落在哪：四个角里压住 `avoid` 最少的一个，先试右下。 */
+export function placeFloat(size: Size, view: Size, avoid: Rect | null, top: number, bottom: number): { x: number; y: number } {
+  const right = Math.max(EDGE, view.width - EDGE - size.width);
+  const low = Math.max(top, view.height - bottom - size.height);
+  const corners = [{ x: right, y: low }, { x: right, y: top }, { x: EDGE, y: low }, { x: EDGE, y: top }];
+  if (!avoid) return corners[0]!;
+  let best = corners[0]!;
+  let least = Number.POSITIVE_INFINITY;
+  for (const c of corners) {
+    const covered = overlap({ x: c.x, y: c.y, w: size.width, h: size.height }, avoid);
+    if (covered < least) {
+      best = c;
+      least = covered;
+    }
+  }
+  return best;
+}
+
+/** 拖动弹出的面板时夹在页面里。 */
+export const clampFloat = (at: { x: number; y: number }, size: Size, view: Size): { x: number; y: number } => ({
+  x: clamp(at.x, EDGE, Math.max(EDGE, view.width - EDGE - size.width)),
+  y: clamp(at.y, EDGE, Math.max(EDGE, view.height - EDGE - size.height)),
+});

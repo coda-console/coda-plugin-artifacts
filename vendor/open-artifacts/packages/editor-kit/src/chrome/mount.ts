@@ -1,0 +1,974 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 界面外框的画法。规矩在 state.ts、swipe.ts、place.ts（不碰界面、单测得到），这里只照着画：
+ * 收数据、摆节点、听手指和按键、让内容元素让位。接口见 index.ts，怎么往里放东西见 README.md。
+ */
+import type {
+  Act, Assistant, BarItem, Block, BlockId, Bottom, Chrome, ChromeState, Groups, Layout, MountChrome, Near, Opener, PhoneMode, Rect, Review, Rows, Selection, Versions, Watched,
+} from './index.ts';
+import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
+import {
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  type Dock,
+} from './place.ts';
+import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
+import { CHROME_CSS } from './styles.ts';
+import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
+
+/** 左下的撤销留多久。 */
+const UNDO_MS = 4000;
+const HINT_MS = 2000;
+const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
+/** 点在这些上面不算点空白。 */
+const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep]';
+
+function watched<T>(read: () => T): Watched<T> & { emit(): void } {
+  const watchers = new Set<(value: T) => void>();
+  let last = JSON.stringify(read());
+  return {
+    get: read,
+    subscribe(watcher) {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
+    emit() {
+      const value = read();
+      const now = JSON.stringify(value);
+      if (now === last) return;
+      last = now;
+      for (const watcher of [...watchers]) watcher(value);
+    },
+  };
+}
+
+const rectOf = (node: Element): Rect => {
+  const r = node.getBoundingClientRect();
+  return { x: r.x, y: r.y, w: r.width, h: r.height };
+};
+const move = (node: HTMLElement, x: number, y: number): void => {
+  node.style.left = `${Math.round(x)}px`;
+  node.style.top = `${Math.round(y)}px`;
+};
+
+export const mountChrome: MountChrome = (options) => {
+  const { page, content, surface, file, touch } = options;
+  const doc = page.ownerDocument;
+  const win = doc.defaultView!;
+  const now = (): number => win.performance.now();
+
+  // ---- 节点 ----
+  const root = el(doc, 'div', touch ? 'ca-chrome cc-touch' : 'ca-chrome');
+  root.setAttribute('data-wb-chrome', '');
+  const style = el(doc, 'style');
+  style.textContent = CHROME_CSS;
+  const probe = el(doc, 'div', 'cc-probe');
+  const make = (className: string): HTMLDivElement => {
+    const node = el(doc, 'div', className);
+    node.hidden = true;
+    return node;
+  };
+  const tl = make('cc-float cc-chip cc-tl');
+  const tr = make('cc-float cc-chip cc-tr');
+  const bar = make('cc-float cc-bar');
+  const plus = make('cc-float cc-plus');
+  const pop = make('cc-float cc-pop');
+  const near = make('cc-float cc-near');
+  const layer = make('cc-float cc-layer');
+  const block = make('cc-block');
+  const blockHead = el(doc, 'div', 'cc-block-head');
+  const blockHost = el(doc, 'div', 'cc-block-host');
+  block.append(blockHead, blockHost);
+  const sideColumn = make('cc-side');
+  const undo = make('cc-float cc-chip cc-undo');
+  const hint = make('cc-float cc-chip cc-hint');
+  // 先后就是盖住谁：后面的在上。
+  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, pop, near, hint, layer);
+  page.append(root);
+
+  // ---- 状态 ----
+  let state: RuleState = initialState;
+  let finger = initialSwipe;
+  let bottom: Bottom | null = null;
+  let phone: PhoneMode | null = null;
+  let review: Review | null = null;
+  let selection: Selection | null = null;
+  let counts: Assistant | null = null;
+  let versions: Versions | null = null;
+  let marks: { on: boolean; toggle(): void } | null = null;
+  const blocks = new Map<BlockId, Block>();
+  let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
+  let floating: { x: number; y: number } | null = null;
+  let nearNow: Near | null = null;
+  let nearShown: { content: Near['content']; unmount: () => void } | null = null;
+  let menu: { at: { x: number; y: number }; rows: Rows } | null = null;
+  let side: { width: number; content: (host: HTMLElement) => () => void } | null = null;
+  let sideShown: { content: (host: HTMLElement) => () => void; unmount: () => void } | null = null;
+  /** 开着的那一层是从哪颗按钮出来的。 */
+  let anchor: { button: HTMLElement; from: 'bar' | 'pop' } | null = null;
+  let folded: Record<string, string[]> = {};
+  let undoUntil = 0;
+  let layout: Layout = { wide: isWide(page.clientWidth), dock: 'none', covered: { top: 0, right: 0, bottom: 0, left: 0 } };
+  let destroyed = false;
+  let rendering = false;
+  let dirty = false;
+  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame', number>> = {};
+
+  const chromeState = watched<ChromeState>(() => ({
+    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden,
+  }));
+  const layoutState = watched<Layout>(() => layout);
+
+  // ---- 开合 ----
+  function dropNear(): void {
+    nearShown?.unmount();
+    nearShown = null;
+    near.textContent = '';
+  }
+  /** `mine`：是编辑器自己撤的，不用回头告诉它。 */
+  function apply(event: RuleEvent, mine = false): boolean {
+    const before = state;
+    state = step(state, event);
+    if (state === before) return false;
+    if (before.layer === 'near' && state.layer !== 'near') {
+      const gone = nearNow;
+      nearNow = null;
+      dropNear();
+      if (!mine) gone?.closed();
+    }
+    if (state.layer === null || state.layer === 'near') anchor = null;
+    if (!state.popped) floating = null;
+    render();
+    return true;
+  }
+
+  const items: ItemHost = {
+    doc,
+    act(item: Act) {
+      if (item.goto) apply({ type: 'went', wide: layout.wide });
+      item.run();
+    },
+    open(item: Opener, from: HTMLElement) {
+      // 层里的按钮不会再开一层（类型上就写不出），这里只会是底边和贴着选中的那一条。
+      if (items.isOpen(item, from)) {
+        apply({ type: 'drop-layer' });
+        return;
+      }
+      anchor = { button: from, from: pop.contains(from) ? 'pop' : 'bar' };
+      apply({ type: 'layer', layer: { tool: item.id } });
+      item.press?.();
+      render();
+    },
+    isOpen: (item, from) => typeof state.layer === 'object' && state.layer?.tool === item.id && anchor?.button === from,
+  };
+
+  // ---- 左上、右上 ----
+  const name = button(doc, 'cc-b cc-t cc-name');
+  name.setAttribute('data-opens', 'name');
+  const nameText = el(doc, 'span', 'cc-text');
+  const chevron = el(doc, 'span');
+  face(chevron, 'chev', null);
+  name.append(nameText, chevron.firstElementChild!);
+  const problem = el(doc, 'span', 'cc-problem');
+  const problemText = el(doc, 'span', 'cc-text');
+  const retry = button(doc, 'cc-b cc-t');
+  retry.textContent = '重试';
+  problem.append(problemText, retry);
+  tl.append(name, problem);
+  name.addEventListener('click', () => {
+    apply(state.layer === 'name' ? { type: 'drop-layer' } : { type: 'layer', layer: 'name' });
+  });
+  retry.addEventListener('click', () => file.get().problem?.retry?.());
+
+  function drawName(): void {
+    const facts = file.get();
+    tl.hidden = facts.name === '';
+    nameText.textContent = facts.name;
+    attr(name, 'title', facts.path);
+    attr(name, 'aria-expanded', String(state.layer === 'name'));
+    name.classList.toggle('cc-on', state.layer === 'name');
+    problem.hidden = !facts.problem;
+    problemText.textContent = facts.problem?.text ?? '';
+    attr(problemText, 'title', facts.problem?.text ?? null);
+    retry.hidden = !facts.problem?.retry;
+    // 没存上的提示不跟着滑动藏。
+    tl.classList.toggle('cc-stay', Boolean(facts.problem));
+  }
+
+  const corner = (id: BlockId): HTMLButtonElement => {
+    const node = button(doc, 'cc-b cc-t');
+    node.setAttribute('data-opens', id);
+    node.setAttribute('data-id', id);
+    node.addEventListener('click', () => apply({ type: 'toggle', block: id }));
+    tr.append(node);
+    return node;
+  };
+  const tuneButton = corner('tune');
+  const commentsButton = corner('comments');
+
+  function drawCorner(node: HTMLButtonElement, id: BlockId, count: number, fresh: boolean): void {
+    const label = id === 'tune' ? '调整' : '批注';
+    const signature = JSON.stringify([count, fresh, layout.wide]);
+    if (node.dataset.face !== signature) {
+      node.dataset.face = signature;
+      node.textContent = '';
+      const icon = el(doc, 'span');
+      face(icon, id === 'tune' ? 'tune' : 'comment', null);
+      node.append(icon.firstElementChild!);
+      if (layout.wide) node.append(el(doc, 'span', 'cc-text', label));
+      if (count > 0) node.append(el(doc, 'em', 'cc-count', String(count)));
+      if (fresh) node.append(el(doc, 'i', 'cc-dot'));
+    }
+    node.classList.toggle('cc-on', state.block === id);
+    attr(node, 'aria-label', label);
+    attr(node, 'title', label);
+    attr(node, 'aria-pressed', String(state.block === id));
+  }
+  function drawAssistant(): void {
+    tr.hidden = counts === null;
+    if (!counts) return;
+    tuneButton.hidden = counts.tune === null;
+    if (counts.tune) drawCorner(tuneButton, 'tune', counts.tune.count, counts.tune.fresh);
+    drawCorner(commentsButton, 'comments', counts.comments.count, false);
+  }
+
+  // ---- 底边 ----
+  const barDrawn = emptyDrawn();
+  const plusDrawn = emptyDrawn();
+  const popDrawn = emptyDrawn();
+  const layerDrawn = emptyDrawn();
+  const undoDrawn = emptyDrawn();
+
+  function clear(node: HTMLElement, drawn: Drawn): void {
+    dropItems(drawn);
+    node.textContent = '';
+    delete node.dataset.mode;
+  }
+  const act = (id: string, label: string, run: () => void, extra: Partial<Act> = {}): Act => ({ kind: 'act', id, label, run, ...extra });
+
+  /** 一组组摆进一条里，组间画分隔。键沿用原节点。 */
+  function drawGroups(node: HTMLElement, drawn: Drawn, groups: Groups): HTMLElement[] {
+    const list = groups.flatMap((group, i) => group.map((item) => ({ item, group: i })));
+    const keys = list.map(({ item, group }) => `${group}:${item.kind}:${item.id}`);
+    const keep = new Set(keys);
+    dropItems(drawn, keep);
+    if (drawn.signature !== keys.join(',')) {
+      drawn.signature = keys.join(',');
+      node.textContent = '';
+      list.forEach(({ item, group }, i) => {
+        if (i > 0 && list[i - 1]!.group !== group) {
+          const sep = el(doc, 'span', 'cc-sep');
+          sep.dataset.group = String(group);
+          node.append(sep);
+        }
+        node.append(itemView(items, drawn, keys[i]!, item).el);
+      });
+    }
+    return list.map(({ item }, i) => itemView(items, drawn, keys[i]!, item).el);
+  }
+
+  /** 放不下的收进层里。 */
+  function fitInto(width: number, nodes: HTMLElement[], groups: Groups): void {
+    const list = groups.flatMap((group, i) => group.map((item) => ({ item, group: i })));
+    for (const node of nodes) node.hidden = false;
+    const fit = fitBar(
+      list.map(({ item, group }, i) => ({ id: item.id, width: nodes[i]!.offsetWidth, group, wide: (item as BarItem).wide, fold: (item as BarItem).fold })),
+      width,
+      layout.wide,
+    );
+    folded = fit.folded;
+    const visible = new Set(fit.shown);
+    const seen = new Set<number>();
+    list.forEach(({ item, group }, i) => {
+      nodes[i]!.hidden = !visible.has(item.id);
+      if (visible.has(item.id)) seen.add(group);
+    });
+    for (const sep of bar.querySelectorAll<HTMLElement>('.cc-sep')) {
+      const group = Number(sep.dataset.group);
+      sep.hidden = !seen.has(group) || ![...seen].some((g) => g < group);
+    }
+  }
+
+  const barMode = (): 'review' | 'phone' | 'bar' | 'plus' | 'none' => {
+    if (review) return 'review';
+    if (touch && phone) return 'phone';
+    if (!bottom) return 'none';
+    return touch ? 'plus' : 'bar';
+  };
+
+  function reviewGroups(r: Review): Groups {
+    return [
+      [
+        act('prev', '上一版', () => review?.prev?.(), { icon: { svg: '<path d="M14.5 6L8.5 12l6 6"/>' }, disabled: !r.prev }),
+        act('version', r.label, () => {}),
+        act('next', '下一版', () => review?.next?.(), { icon: { svg: '<path d="M9.5 6l6 6-6 6"/>' }, disabled: !r.next }),
+      ],
+      [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled })],
+      [act('restore', '回到这一版', () => review?.restore()), act('leave', '看现在的', () => review?.leave())],
+    ];
+  }
+
+  function drawBottom(): void {
+    const mode = barMode();
+    const barShown = mode === 'bar' || mode === 'review' || mode === 'phone';
+    bar.hidden = !barShown;
+    plus.hidden = mode !== 'plus';
+    folded = {};
+    if (barShown) {
+      if (bar.dataset.mode !== mode) {
+        clear(bar, barDrawn);
+        bar.dataset.mode = mode;
+      }
+      let groups: Groups = mode === 'review' ? reviewGroups(review!) : mode === 'phone' ? phone!.groups : bottom!.groups;
+      if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
+      const nodes = drawGroups(bar, barDrawn, groups);
+      const available = root.clientWidth - contentTaken().right - 16 - 14;
+      fitInto(available, nodes, groups);
+      if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
+    } else if (bar.dataset.mode) clear(bar, barDrawn);
+
+    if (mode === 'plus') {
+      const b = bottom!.phone;
+      const item: Act = b === 'add'
+        ? act('add', state.layer === 'add' ? '收起' : '加东西', () => {
+          apply(state.layer === 'add' ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
+        }, { icon: state.layer === 'add' ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } })
+        : b;
+      drawRows(items, plus, plusDrawn, [[item]]);
+      if (b === 'add') {
+        const node = plus.querySelector('button')!;
+        node.setAttribute('data-opens', 'add');
+        node.setAttribute('aria-expanded', String(state.layer === 'add'));
+      }
+    } else if (plusDrawn.signature) clear(plus, plusDrawn);
+  }
+
+  // ---- 临时的一块、让位 ----
+  function contentTaken(): { right: number; dock: Dock } {
+    const dock = dockOf({ block: state.block, popped: state.popped, wide: isWide(page.clientWidth), side: side !== null });
+    return { right: yieldOf({ dock, blockHeight: 0, bar: false, side: side?.width ?? 0 }).right, dock };
+  }
+
+  function drawSide(): void {
+    if (sideShown && sideShown.content !== side?.content) {
+      sideShown.unmount();
+      sideShown = null;
+      sideColumn.textContent = '';
+    }
+    sideColumn.hidden = side === null;
+    if (!side) return;
+    sideColumn.style.width = `${side.width}px`;
+    if (!sideShown) {
+      const body = el(doc, 'div', 'cc-block-body');
+      sideColumn.append(body);
+      sideShown = { content: side.content, unmount: side.content(body) };
+    }
+  }
+
+  function drawHead(id: BlockId, data: Block): void {
+    const tabs = data.tabs ?? [];
+    const canPop = id === 'tune' && layout.wide;
+    const signature = JSON.stringify([id, tabs.map((t) => [t.id, t.label, t.done, t.fresh]), data.current, canPop, state.popped]);
+    if (blockHead.dataset.face === signature) return;
+    blockHead.dataset.face = signature;
+    const scrolled = blockHead.querySelector('.cc-tabs')?.scrollLeft ?? 0;
+    blockHead.textContent = '';
+    if (tabs.length > 1) {
+      const list = el(doc, 'div', 'cc-tabs');
+      list.setAttribute('role', 'tablist');
+      for (const tab of tabs) {
+        const node = button(doc, 'cc-b cc-t');
+        node.setAttribute('role', 'tab');
+        node.setAttribute('data-id', tab.id);
+        attr(node, 'aria-selected', String(tab.id === data.current));
+        node.append(el(doc, 'span', 'cc-text', tab.done ? `${tab.label} ✓` : tab.label));
+        if (tab.fresh) node.append(el(doc, 'i', 'cc-dot'));
+        node.addEventListener('click', () => blocks.get(id)?.pick?.(tab.id));
+        list.append(node);
+      }
+      blockHead.append(list);
+      list.scrollLeft = scrolled;
+    } else blockHead.append(el(doc, 'span', 'cc-title', tabs[0]?.label ?? BLOCK_TITLE[id]));
+    if (canPop) {
+      const node = button(doc, 'cc-b');
+      const label = state.popped ? '停回右边' : '弹成小窗';
+      face(node, state.popped ? 'dock' : 'float', null);
+      attr(node, 'aria-label', label);
+      attr(node, 'title', label);
+      attr(node, 'data-id', 'pop');
+      node.addEventListener('click', () => apply({ type: 'pop', popped: !state.popped, wide: layout.wide }));
+      blockHead.append(node);
+    }
+    const shut = button(doc, 'cc-b');
+    face(shut, 'close', null);
+    attr(shut, 'aria-label', '收起');
+    attr(shut, 'data-id', 'close-block');
+    shut.addEventListener('click', () => {
+      // 只收这一块，开着的层不算它的事。
+      apply({ type: 'toggle', block: id });
+    });
+    blockHead.append(shut);
+  }
+
+  function drawBlock(dock: Dock): void {
+    const id = state.block;
+    const data = id ? blocks.get(id) : undefined;
+    if (shown && (!data || shown.id !== id || shown.content !== data.content)) {
+      shown.unmount();
+      shown.body.remove();
+      shown = null;
+    }
+    block.hidden = !data;
+    if (!id || !data) {
+      delete block.dataset.block;
+      return;
+    }
+    block.dataset.block = id;
+    // 只改类名和尺寸：节点从头到尾是这一个，里面拖着的滑杆、打着的字都不动。
+    block.className = `cc-block cc-dock-${dock}`;
+    if (dock !== 'float') {
+      block.style.left = '';
+      block.style.top = '';
+    }
+    block.style.right = '';
+    const barBelow = !bar.hidden;
+    block.style.bottom = dock === 'bottom' ? `calc(${barBelow ? BAR_STRIP : 0}px + env(safe-area-inset-bottom, 0px))` : '';
+    block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight)}px` : '';
+    drawHead(id, data);
+    if (!shown) {
+      const body = el(doc, 'div', 'cc-block-body');
+      blockHost.append(body);
+      shown = { id, content: data.content, body, unmount: data.content(body) };
+    }
+  }
+
+  const safe = (): { top: number; right: number; bottom: number; left: number } => {
+    const s = win.getComputedStyle(probe);
+    return { top: parseFloat(s.paddingTop) || 0, right: parseFloat(s.paddingRight) || 0, bottom: parseFloat(s.paddingBottom) || 0, left: parseFloat(s.paddingLeft) || 0 };
+  };
+
+  function yieldContent(dock: Dock): void {
+    const barBelow = !bar.hidden;
+    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
+    const inset = safe();
+    const width = taken.right ? `calc(100% - ${taken.right}px)` : '';
+    const height = taken.bottom ? `calc(100% - var(--ca-header-height, 0px) - ${taken.bottom + (dock === 'bottom' ? inset.bottom : 0)}px)` : '';
+    if (content.style.width !== width) content.style.width = width;
+    if (content.style.height !== height) content.style.height = height;
+    root.style.setProperty('--cc-right', `${taken.right}px`);
+    root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
+    const base = coveredOf({ dock, bar: barBelow, plus: !plus.hidden, touch });
+    const covered = {
+      top: base.top + inset.top,
+      right: base.right,
+      bottom: dock === 'bottom' ? 0 : base.bottom + inset.bottom,
+      left: base.left,
+    };
+    layout = { wide: layout.wide, dock, covered };
+    for (const [edge, value] of Object.entries(covered)) content.style.setProperty(`--ca-covered-${edge}`, `${value}px`);
+  }
+
+  // ---- 层 ----
+  /** 收进一颗按钮的层里，或铺进 ＋ 里：摆不成按钮的开层按钮照它的 `press`、`unroll` 办。 */
+  function unfold(item: BarItem): { acts: (Act | BarItem)[]; rows: Rows } {
+    if (item.kind === 'act') return { acts: [item], rows: [] };
+    if (item.kind === 'choice') return { acts: [], rows: [[item]] };
+    if (item.unroll) return { acts: [], rows: item.rows() };
+    if (!item.press) return { acts: [], rows: [] };
+    const icon = typeof item.icon === 'object' && 'swatch' in item.icon ? undefined : item.icon;
+    return { acts: [act(item.id, item.label, () => item.press?.(), { icon, on: item.on, goto: true })], rows: [] };
+  }
+  function flatten(list: readonly BarItem[]): Rows {
+    const acts: Act[] = [];
+    const rows: Rows = [];
+    for (const item of list) {
+      const out = unfold(item);
+      acts.push(...(out.acts as Act[]));
+      rows.push(...out.rows);
+    }
+    return acts.length ? [acts, ...rows] : rows;
+  }
+
+  function toolRows(id: string): Rows | null {
+    const groups = anchor?.from === 'pop' ? selection?.tools : barMode() === 'phone' ? phone?.groups : bottom?.groups;
+    const all = groups?.flat() ?? [];
+    const opener = all.find((i): i is BarItem & Opener => i.kind === 'open' && i.id === id);
+    if (!opener) return null;
+    const extra = (anchor?.from === 'pop' ? [] : (folded[id] ?? [])).map((key) => all.find((i) => i.id === key)!);
+    return [...opener.rows(), ...flatten(extra)];
+  }
+
+  function drawNameLayer(): void {
+    const facts = file.get();
+    const at = layer.querySelector('.cc-versions')?.scrollTop ?? 0;
+    const head = el(doc, 'div', 'cc-head');
+    head.append(el(doc, 'b', undefined, facts.name), el(doc, 'small', undefined, facts.path));
+    const parts: HTMLElement[] = [head];
+    if (versions && versions.rows.length) {
+      parts.push(el(doc, 'h5', 'cc-section', '版本'));
+      const list = el(doc, 'div', 'cc-versions');
+      for (const row of versions.rows) {
+        const node = button(doc, 'cc-b cc-t');
+        node.setAttribute('data-goto', '');
+        node.setAttribute('data-id', row.id);
+        node.classList.toggle('cc-on', row.id === versions.current);
+        node.append(el(doc, 'span', 'cc-text', row.time), el(doc, 'small', undefined, [row.who, row.what].filter(Boolean).join(' · ')));
+        node.addEventListener('click', () => {
+          const view = versions?.view;
+          apply({ type: 'went', wide: layout.wide });
+          view?.(row.id);
+        });
+        list.append(node);
+      }
+      parts.push(list);
+    }
+    const rows = el(doc, 'div', 'cc-row cc-one');
+    const all = button(doc, 'cc-b cc-t');
+    face(all, 'folder', '全部文件');
+    attr(all, 'data-id', 'browse');
+    all.setAttribute('data-goto', '');
+    all.addEventListener('click', () => {
+      apply({ type: 'went', wide: layout.wide });
+      file.get().browse();
+    });
+    rows.append(all);
+    parts.push(rows);
+    if (marks) {
+      const line = el(doc, 'div', 'cc-row cc-one');
+      const node = button(doc, 'cc-b cc-t cc-switch');
+      node.setAttribute('role', 'switch');
+      attr(node, 'aria-checked', String(marks.on));
+      attr(node, 'data-id', 'marks');
+      node.append(el(doc, 'span', 'cc-text', '显示批注标记'), el(doc, 'span', 'cc-track'));
+      node.addEventListener('click', () => marks?.toggle());
+      line.append(node);
+      parts.push(line);
+    }
+    // 内容没变就不重画：重画会丢掉列表滚到的地方和键盘焦点。
+    const signature = parts.map((p) => p.outerHTML).join('');
+    if (layer.dataset.face === signature) return;
+    layer.dataset.face = signature;
+    layer.replaceChildren(...parts);
+    const list = layer.querySelector('.cc-versions');
+    if (list) list.scrollTop = at;
+  }
+
+  function drawLayer(): void {
+    const open = state.layer;
+    if (open === null || open === 'near') {
+      if (!layer.hidden) {
+        clear(layer, layerDrawn);
+        layer.hidden = true;
+        delete layer.dataset.layer;
+        delete layer.dataset.face;
+      }
+      return;
+    }
+    const key = typeof open === 'object' ? open.tool : open;
+    if (layer.dataset.layer !== key) {
+      clear(layer, layerDrawn);
+      delete layer.dataset.face;
+      layer.scrollTop = 0;
+      layer.dataset.layer = key;
+    }
+    layer.hidden = false;
+    if (open === 'name') {
+      drawNameLayer();
+      return;
+    }
+    let rows: Rows | null = null;
+    let tile = false;
+    if (typeof open === 'object') rows = toolRows(open.tool);
+    else if (open === 'menu') rows = menu?.rows ?? null;
+    else if (bottom && barMode() === 'plus') {
+      rows = bottom.groups.flatMap((group) => flatten(group));
+      tile = true;
+    }
+    // 开它的那样东西没了（数据换了），层跟着收。
+    if (!rows) {
+      apply({ type: 'drop-layer' });
+      return;
+    }
+    drawRows(items, layer, layerDrawn, rows, tile);
+  }
+
+  // ---- 贴着的、浮着的摆在哪 ----
+  const view = (): { width: number; height: number } => ({ width: root.clientWidth, height: root.clientHeight });
+  const topStrip = (): number => (touch ? TOP_STRIP_TOUCH : TOP_STRIP);
+  /** 内容上没被别的东西压住的那一片。 */
+  function open(): Rect {
+    const r = rectOf(content);
+    const c = layout.covered;
+    return { x: r.x + EDGE, y: r.y + c.top, w: Math.max(0, r.w - c.right - 2 * EDGE), h: Math.max(0, r.h - c.top - c.bottom) };
+  }
+
+  function placeSelection(): void {
+    const s = selection;
+    const hide = !s || state.layer === 'near' || state.layer === 'menu' || state.layer === 'add';
+    const rect = hide ? null : s.rect();
+    if (!s || !rect) {
+      pop.hidden = true;
+      return;
+    }
+    const groups: Groups = [
+      ...(s.panel ? [[act('panel', '调整', () => selection?.panel?.(), { icon: 'tune' })]] : []),
+      ...s.tools,
+      ...(s.say ? [[act('say', '说一句', () => selection?.say?.())]] : []),
+    ];
+    pop.hidden = false;
+    const nodes = drawGroups(pop, popDrawn, groups);
+    groups.flat().forEach((item, i) => { nodes[i]!.hidden = Boolean((item as BarItem).wide) && !layout.wide; });
+    const at = placeNear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8);
+    if (!at) pop.hidden = true;
+    else move(pop, at.x, at.y);
+  }
+
+  function placeFloating(): void {
+    if (nearNow && state.layer === 'near') {
+      near.hidden = false;
+      if (!touch) {
+        const target = nearNow.anchor();
+        const size = { width: near.offsetWidth, height: near.offsetHeight };
+        const area = open();
+        const at = target ? placeNear(target, size, area, true, 8) : { x: area.x + area.w - size.width, y: area.y };
+        near.style.visibility = at ? '' : 'hidden';
+        if (at) move(near, at.x, at.y);
+      }
+    } else near.hidden = true;
+
+    if (!layer.hidden) {
+      layer.style.maxHeight = '';
+      const size = { width: layer.offsetWidth, height: layer.offsetHeight };
+      let at: { x: number; y: number; maxHeight: number };
+      if (state.layer === 'menu' && menu) at = placeAt(menu.at, size, view(), topStrip());
+      else if (state.layer === 'name') {
+        const host = rectOf(tl);
+        at = { ...placeLayer({ from: host, host, size, view: view(), top: topStrip() }), x: host.x };
+      } else if (state.layer === 'add') {
+        const host = rectOf(plus.hidden ? bar : plus);
+        at = placeLayer({ from: host, host, size, view: view(), top: topStrip() });
+        at.x = Math.max(EDGE, host.x + host.w - size.width);
+      } else {
+        // 按钮被重画掉了就按它那一条摆。
+        const hostNode = anchor?.from === 'pop' ? pop : bar;
+        const from = anchor?.button.isConnected && !anchor.button.hidden ? anchor.button : hostNode;
+        at = placeLayer({ from: rectOf(from), host: rectOf(hostNode), size, view: view(), top: topStrip() });
+      }
+      layer.style.maxHeight = `${Math.round(at.maxHeight)}px`;
+      move(layer, at.x, at.y);
+    }
+
+    if (layout.dock === 'float' && !block.hidden) {
+      const size = { width: block.offsetWidth, height: block.offsetHeight };
+      floating ??= placeFloat(size, view(), blocks.get(state.block!)?.avoid?.() ?? null, topStrip(), BAR_STRIP);
+      floating = clampFloat(floating, size, view());
+      move(block, floating.x, floating.y);
+    }
+  }
+
+  function drawUndo(): void {
+    const all = bottom?.groups.flat() ?? [];
+    const pair = ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
+    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && layout.dock !== 'bottom' && state.layer !== 'add';
+    undo.hidden = !visible;
+    if (!visible) return;
+    drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
+    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + 6px)`;
+  }
+
+  /** 弹出键盘时，贴着键盘的那一排和从底下升起的框让到键盘上面。 */
+  function keyboard(): void {
+    const vv = win.visualViewport;
+    const covered = touch && vv ? Math.max(0, win.innerHeight - vv.height - vv.offsetTop) : 0;
+    const lift = covered > 80 ? `${Math.round(covered)}px` : '';
+    near.style.bottom = touch ? lift : '';
+    bar.style.bottom = lift && barMode() === 'phone' ? `calc(${lift} + 6px)` : '';
+  }
+
+  function draw(): void {
+    layout = { ...layout, wide: isWide(page.clientWidth) };
+    root.classList.toggle('cc-away', touch && finger.hidden);
+    drawName();
+    drawAssistant();
+    drawBottom();
+    drawSide();
+    const dock = contentTaken().dock;
+    // 让位要先量块的高，所以先画块，再缩内容。
+    layout = { ...layout, dock };
+    drawBlock(dock);
+    yieldContent(dock);
+    if (!plus.hidden && (dock === 'bottom' || state.layer === 'near')) plus.hidden = true;
+    drawLayer();
+    placeSelection();
+    placeFloating();
+    drawUndo();
+    keyboard();
+  }
+
+  function render(): void {
+    if (destroyed) return;
+    if (rendering) {
+      dirty = true;
+      return;
+    }
+    rendering = true;
+    try {
+      let turns = 0;
+      do {
+        dirty = false;
+        draw();
+        turns += 1;
+      } while (dirty && turns < 4);
+    } finally {
+      rendering = false;
+    }
+    chromeState.emit();
+    layoutState.emit();
+  }
+
+  /** 尺寸变了：下一帧再画，免得和量尺寸的互相催。 */
+  function later(): void {
+    if (timers.frame !== undefined || destroyed) return;
+    timers.frame = win.requestAnimationFrame(() => {
+      timers.frame = undefined;
+      render();
+    });
+  }
+
+  // ---- 手指、滚动 ----
+  function swiped(event: SwipeEvent): void {
+    if (!touch) return;
+    const before = finger.hidden;
+    finger = swipe(surface, finger, event);
+    win.clearTimeout(timers.swipe);
+    if (finger.back !== null) timers.swipe = win.setTimeout(() => swiped({ type: 'tick', t: now() }), Math.max(0, finger.back - now()) + 1);
+    if (before === finger.hidden) return;
+    root.classList.toggle('cc-away', finger.hidden);
+    chromeState.emit();
+  }
+
+  const off: (() => void)[] = [];
+  const listen = (target: EventTarget, type: string, listener: (event: never) => void, opts?: AddEventListenerOptions | boolean): void => {
+    target.addEventListener(type, listener as EventListener, opts);
+    off.push(() => target.removeEventListener(type, listener as EventListener, opts));
+  };
+
+  /** 刚才那一下是用来收层的，不再算点空白。 */
+  let swallow = false;
+  let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
+  let scrolledAt = -Infinity;
+  if (touch) {
+    const passive = { capture: true, passive: true };
+    const each = (event: TouchEvent, fn: (t: Touch) => void): void => { for (const t of Array.from(event.changedTouches)) fn(t); };
+    listen(content, 'touchstart', (event: TouchEvent) => {
+      each(event, (t) => swiped({ type: 'down', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
+      const t = event.changedTouches[0]!;
+      const target = event.composedPath()[0];
+      const interactive = target instanceof win.Element && target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content;
+      // 惯性滚着的时候按一下是刹车，不算点。
+      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !interactive && now() - scrolledAt > 150 } : null;
+    }, passive);
+    listen(content, 'touchmove', (event: TouchEvent) => {
+      each(event, (t) => {
+        swiped({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
+        if (tap?.id === t.identifier && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > MOVE) tap.ok = false;
+      });
+    }, passive);
+    const lift = (cancelled: boolean) => (event: TouchEvent): void => {
+      each(event, (t) => {
+        swiped({ type: 'up', id: String(t.identifier), t: now() });
+        if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) swiped({ type: 'tap', t: now() });
+      });
+      tap = null;
+    };
+    listen(content, 'touchend', lift(false), passive);
+    listen(content, 'touchcancel', lift(true), passive);
+    if (surface === 'scroll') {
+      listen(content, 'scroll', (event: Event) => {
+        const target = event.target;
+        // 只看正文那一个滚动框，里面横着滚的代码块之类不算。
+        if (!(target instanceof win.HTMLElement) || target.clientHeight < content.clientHeight * 0.6) return;
+        scrolledAt = now();
+        swiped({ type: 'scroll', top: target.scrollTop, max: target.scrollHeight - target.clientHeight, t: now() });
+      }, passive);
+    }
+    // 拖滑杆时左上、右上也让开。
+    const slider = (event: Event): boolean => event.composedPath()[0] instanceof win.Element && (event.composedPath()[0] as Element).closest('input[type="range"], [role="slider"]') !== null;
+    listen(block, 'touchstart', (event: TouchEvent) => { if (slider(event)) swiped({ type: 'hold', held: true, t: now() }); }, passive);
+    for (const type of ['touchend', 'touchcancel']) listen(block, type, () => { if (finger.held) swiped({ type: 'hold', held: false, t: now() }); }, passive);
+  }
+
+  // ---- 点旁边、Esc、不抢焦点 ----
+  const pressed = (path: EventTarget[]): void => {
+    swallow = false;
+    if (state.layer === null) return;
+    const inside = path.includes(layer) || path.includes(near) || (anchor !== null && path.includes(anchor.button))
+      || (state.layer === 'name' && path.includes(name)) || (state.layer === 'add' && path.includes(plus))
+      || path.some((n) => n instanceof win.Element && n.hasAttribute('data-ca-keep'));
+    if (inside) return;
+    swallow = true;
+    apply({ type: 'outside' });
+  };
+  listen(doc, 'pointerdown', (event: PointerEvent) => pressed(event.composedPath()), true);
+  // 批注卡片的事件盾拦下的按下和 Esc 到不了页面，由它转告（collab/cds/layer.tsx）。
+  listen(win, 'ca-press', (event: CustomEvent<EventTarget[]>) => pressed(event.detail));
+  listen(win, 'ca-escape', (event: Event) => {
+    if (state.layer === null) return;
+    event.preventDefault();
+    apply({ type: 'drop-layer' });
+  });
+  listen(win, 'keydown', (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    if (state.layer === null && state.block === null) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    apply({ type: 'close' });
+  }, true);
+  listen(root, 'mousedown', (event: MouseEvent) => {
+    if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
+  });
+  // 外框上的按下、右键不往下传：编辑器听整页的那些（点旁边取消选中之类）不该当它是点在内容上。
+  for (const type of ['pointerdown', 'dblclick', 'contextmenu']) {
+    listen(root, type, (event: Event) => {
+      event.stopPropagation();
+      if (type === 'contextmenu' && !(event.target instanceof win.HTMLInputElement)) event.preventDefault();
+    });
+  }
+
+  // 拖着弹出的面板走。
+  listen(blockHead, 'pointerdown', (event: PointerEvent) => {
+    if (layout.dock !== 'float' || (event.target as Element).closest('button')) return;
+    const from = rectOf(block);
+    const start = { x: event.clientX, y: event.clientY };
+    blockHead.setPointerCapture(event.pointerId);
+    const drag = (e: PointerEvent): void => {
+      floating = clampFloat({ x: from.x + e.clientX - start.x, y: from.y + e.clientY - start.y }, { width: from.w, height: from.h }, view());
+      move(block, floating.x, floating.y);
+    };
+    const stop = (): void => {
+      blockHead.removeEventListener('pointermove', drag);
+      blockHead.removeEventListener('pointerup', stop);
+      blockHead.removeEventListener('pointercancel', stop);
+    };
+    blockHead.addEventListener('pointermove', drag);
+    blockHead.addEventListener('pointerup', stop);
+    blockHead.addEventListener('pointercancel', stop);
+  });
+
+  // ---- 尺寸 ----
+  const observer = new win.ResizeObserver(later);
+  observer.observe(page);
+  observer.observe(content);
+  observer.observe(block);
+  observer.observe(blockHost);
+  listen(win, 'resize', later);
+  if (win.visualViewport) {
+    listen(win.visualViewport, 'resize', later);
+    listen(win.visualViewport, 'scroll', later);
+  }
+  off.push(file.subscribe(() => render()));
+
+  const chrome: Chrome = {
+    bottom(next) { bottom = next; render(); },
+    phoneMode(next) { phone = next; render(); },
+    review(next) {
+      review = next;
+      if (!apply({ type: 'review', on: next !== null })) render();
+    },
+    selection(next) {
+      selection = next;
+      if (!next && anchor?.from === 'pop') apply({ type: 'drop-layer' });
+      render();
+    },
+    moved() {
+      if (destroyed || rendering) return;
+      placeSelection();
+      placeFloating();
+    },
+    near(next) {
+      if (!next) {
+        nearNow = null;
+        if (!apply({ type: 'drop-layer' }, true)) render();
+        return;
+      }
+      // 再交一次是换内容，是编辑器自己换的：不调上一个的 `closed()`。
+      if (nearShown && nearShown.content !== next.content) dropNear();
+      nearNow = next;
+      if (!nearShown) {
+        const body = el(doc, 'div', 'cc-block-body');
+        near.append(body);
+        nearShown = { content: next.content, unmount: () => {} };
+        nearShown.unmount = next.content(body);
+        observer.observe(body);
+      }
+      if (state.layer !== 'near') apply({ type: 'layer', layer: 'near' });
+      else render();
+    },
+    menu(at, rows) {
+      menu = { at, rows };
+      if (state.layer !== 'menu') apply({ type: 'layer', layer: 'menu' });
+      else render();
+    },
+    assistant(next) { counts = next; render(); },
+    block(id, next) {
+      if (next) blocks.set(id, next);
+      else blocks.delete(id);
+      if (!apply({ type: next ? 'offer' : 'withdraw', block: id })) render();
+    },
+    side(next) { side = next; render(); },
+    versions(next) { versions = next; render(); },
+    marks(next) { marks = next; render(); },
+    open(id, tab) {
+      apply({ type: 'open', block: id });
+      if (tab !== undefined && state.block === id) blocks.get(id)?.pick?.(tab);
+    },
+    close: () => apply({ type: 'close' }),
+    went() { apply({ type: 'went', wide: layout.wide }); },
+    changed() {
+      if (!touch) return;
+      undoUntil = now() + UNDO_MS;
+      win.clearTimeout(timers.undo);
+      timers.undo = win.setTimeout(render, UNDO_MS + 20);
+      render();
+    },
+    hint(text, run) {
+      const node = button(doc, 'cc-b cc-t');
+      node.textContent = text;
+      if (run) node.addEventListener('click', () => { hint.hidden = true; run(); });
+      hint.replaceChildren(node);
+      hint.hidden = false;
+      win.clearTimeout(timers.hint);
+      timers.hint = win.setTimeout(() => { hint.hidden = true; }, HINT_MS);
+    },
+    motion: {
+      finger(phase, x, y) {
+        const t = now();
+        swiped(phase === 'up' ? { type: 'up', id: 'manual', t } : { type: phase, id: 'manual', x, y, t });
+      },
+      scrolled(top, max) { swiped({ type: 'scroll', top, max, t: now() }); },
+      hold(held) { swiped({ type: 'hold', held, t: now() }); },
+    },
+    state: chromeState,
+    layout: layoutState,
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      for (const undoListen of off) undoListen();
+      observer.disconnect();
+      win.clearTimeout(timers.swipe);
+      win.clearTimeout(timers.undo);
+      win.clearTimeout(timers.hint);
+      if (timers.frame !== undefined) win.cancelAnimationFrame(timers.frame);
+      nearNow = null;
+      dropNear();
+      shown?.unmount();
+      sideShown?.unmount();
+      for (const drawn of [barDrawn, plusDrawn, popDrawn, layerDrawn, undoDrawn]) dropItems(drawn);
+      content.style.width = '';
+      content.style.height = '';
+      for (const edge of ['top', 'right', 'bottom', 'left']) content.style.removeProperty(`--ca-covered-${edge}`);
+      root.remove();
+    },
+  };
+  render();
+  return chrome;
+};

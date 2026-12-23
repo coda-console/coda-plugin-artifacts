@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉 collab/PresenceViews.tsx（别人的光标、选中框和头像，多人协作界面已裁掉）；导出方案面板 TunePanel.tsx、批注的头像和贴底的判断（文档自己画标记、摆气泡时用）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉 collab/PresenceViews.tsx（别人的光标、选中框和头像，多人协作界面已裁掉）；导出方案面板 TunePanel.tsx、批注的头像和贴底的判断（文档自己画标记、摆气泡时用）；导出 hostCommentList。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@openartifactsai/editor-kit/react`: the views editors share. Every one is
  * driven by a controller from the pure entry (`@openartifactsai/editor-kit`)
@@ -12,6 +12,7 @@ export { adoptedWords, tuneWords } from './collab/tune-words.ts';
 export { CommentsLayer, InLayer } from './collab/cds/layer.tsx';
 export { Avatar } from './collab/cds/cds.tsx';
 export { commentListRoom, panelDocked } from './collab/comment-layout.ts';
+export { hostCommentList } from './collab/list-host.ts';
 export * from './collab/HistoryViews.tsx';
 export * from './Announcer.tsx';
 export * from './chrome.tsx';

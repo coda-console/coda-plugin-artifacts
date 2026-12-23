@@ -10,6 +10,9 @@
     "./session": "./src/session.ts",
     "./proposals": "./src/proposals.ts",
     "./chrome": "./src/chrome/index.ts",
+    "./chrome/mount": "./src/chrome/mount.ts",
+    "./chrome/facts": "./src/chrome/facts.ts",
+    "./chrome/halves": "./src/chrome/halves.ts",
     "./styles.css": "./src/styles.css"
   },
   "dependencies": {
