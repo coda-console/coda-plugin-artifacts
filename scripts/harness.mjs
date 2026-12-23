@@ -1340,6 +1340,11 @@ try {
     if (ms > 1000) throw new Error(`${detail}，超过一秒`);
     return detail;
   });
+  /** 「适合窗口」：打开时从左上角看起，画面外的批注标记、水彩图都还没画。 */
+  const seeAll = async () => {
+    await until('白板可以交互', () => evaluate(viewContext, "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"));
+    await key('0', 'Digit0', 48, process.platform === 'darwin' ? 4 : 2);
+  };
   const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
   const entryText = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '（隐藏）' : '') + innerText)(document.getElementById('ca-entry'))");
   // 换一个文件前还有没保存的改动（0.1.2 第 4 块）。放在启动检查之后、别的检查改白板之前：后面的检查会在白板上留一张图盖住别的元素，点不到形状。改一处，写请求压在测试台里（栏上一直是「保存中」），点标题下拉里的「换一个文件」，
@@ -1983,6 +1988,7 @@ try {
     try {
       await reloadView();
       await waitRendered();
+      await seeAll();
       await until('批注的图钉出现', () => deepHas(`[data-comment-pin="${opened.id}"]`));
       const expected = '已保存 · 和模块断开了，正在重连';
       const status = await until(`栏上是「${expected}」`, async () => (await statusText()) === expected && expected).catch(async (error) => {
@@ -2317,6 +2323,7 @@ try {
   // 编辑器自己起的 Worker：whiteboard-looks 给示例里的水彩图上色，要经 blob 地址起来并回过消息。
   const looksNow = () => evaluate(viewContext, "__codaArtifacts.workers.filter((w) => w.name === 'whiteboard-looks')");
   const looksLine = (looks) => looks.map((w) => `${w.url}：${w.via}，收到消息 ${w.messages} 条${w.error ? `，出错：${w.error}` : ''}`).join('\n') || '编辑器没有起 whiteboard-looks';
+  await seeAll().catch(() => {});
   results.push(await until('编辑器起的 whiteboard-looks 回过消息或出错', async () => {
     const looks = await looksNow();
     return looks.length && looks.every((w) => w.messages > 0 || w.error) && looks;
