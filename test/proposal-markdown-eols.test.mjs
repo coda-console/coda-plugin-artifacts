@@ -31,6 +31,21 @@ for (const [name, change, wanted] of CASES) {
   });
 }
 
+// 删空了的列表项、引用、标题按人看到的行认：单独的 \r 也是换行。
+const EMPTIED = [
+  ['列表项后面跟着空行', 'head\n- remove\r\r\nkeep\n', 'head\n\r\nkeep\n'],
+  ['全是 \\n', 'head\n- remove\n\nkeep\n', 'head\n\nkeep\n'],
+  ['项自己以单独的 \\r 结尾', 'head\n- remove\rkeep\n', 'head\nkeep\n'],
+  ['整份只有单独的 \\r', 'head\r- remove\rkeep\r', 'head\rkeep\r'],
+  ['引用', 'head\n> remove\r\r\nkeep\n', 'head\n\r\nkeep\n'],
+  ['标题', 'head\n# remove\r\r\nkeep\n', 'head\n\r\nkeep\n'],
+  ['带勾的', 'head\n- [ ] remove\r\r\nkeep\n', 'head\n\r\nkeep\n'],
+  ['有序的', 'head\n1. remove\r\r\nkeep\n', 'head\n\r\nkeep\n'],
+];
+for (const [name, raw, wanted] of EMPTIED) {
+  test(`删空了的行整行去掉：${name}`, () => assert.equal(run(raw, (kit) => kit.cut('remove')), wanted));
+}
+
 test('挪过去的段落以单独的 \\r 结尾、写法里带着 \\r\\r\\n：都不少一行', () => {
   assert.equal(toEditor(run('a\r\r\n\nb\n\nc\n', (kit) => kit.reorderParagraphs(['b', 'a']))), 'b\n\na\n\n\nc\n');
   assert.equal(toEditor(run('a\nb\n', (kit) => kit.replace('a', 'x\r\r\ny'))), 'x\n\ny\nb\n');
@@ -100,4 +115,38 @@ test('随机：\\r、\\n、\\r\\n 混着，换、删、拼、调顺序之后，�
     }
   }
   for (const [name, count] of Object.entries(seen)) assert.ok(count > 300, `${name} ${count}`);
+});
+
+test('随机：只剩记号的行挨着单独的 \\r，删一处之后和全用 \\n 时逐行一样，留下的行换行不变', () => {
+  const r = random(20261225);
+  const MARKS = ['- ', '* ', '> ', '# ', '- [ ] ', '1. ', '> - '];
+  const linesOf = (text) => [...text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)].filter((one) => one[0] !== '').map((one) => ({ text: one[1], feed: one[2], start: one.index }));
+  let seen = 0;
+  for (let round = 0; round < 6000; round += 1) {
+    // 每行末尾挂一截各不相同的空白（第几行就按几写成空格、制表符），认得出留下的是哪一行。
+    const count = 2 + r.int(6);
+    let raw = '';
+    for (let j = 0; j < count; j += 1) {
+      const line = r.pick([r.pick(MARKS), r.pick(MARKS) + `w${j}`, r.pick(MARKS) + `w${j}`, '', `甲 w${j} 乙`]);
+      raw += line + [0, 1, 2, 3].map((bit) => ((j >> bit) & 1 ? '\t' : ' ')).join('') + r.pick(['\r', '\r', '\n', '\r\n']);
+    }
+    const lines = linesOf(raw);
+    // 删一处：从某一行的行首、行中或行尾起，到本行或后面一行为止；不劈开 \r\n，也不是整行标题的写法。
+    const spot = (j) => lines[j].start + r.pick([0, r.int(lines[j].text.length + 1), lines[j].text.length]);
+    const at = r.int(lines.length);
+    const [from, to] = [spot(at), spot(Math.min(lines.length - 1, at + r.int(3) % 2))].sort((a, b) => a - b);
+    const place = raw.slice(from, to);
+    const flat = toEditor(raw);
+    if (place === '' || /^#{1,6}[ \t]/.test(place) || flat.indexOf(toEditor(place)) !== flat.lastIndexOf(toEditor(place))) continue;
+    const got = run(raw, (kit) => kit.cut(place));
+    const context = JSON.stringify({ round, raw, place, got });
+    assert.equal(toEditor(got), run(flat, (kit) => kit.cut(toEditor(place))), context);
+    for (const line of linesOf(got)) {
+      const kept = lines.find((one) => one.text === line.text);
+      // 换行被这一处删掉了的行，接的是后面那一行的换行，不在这里核对。
+      if (kept && !(from <= kept.start + kept.text.length && to > kept.start + kept.text.length)) assert.equal(line.feed, kept.feed, context);
+    }
+    seen += 1;
+  }
+  assert.ok(seen > 3000, `${seen}`);
 });

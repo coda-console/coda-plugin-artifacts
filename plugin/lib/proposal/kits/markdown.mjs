@@ -243,16 +243,24 @@ export function markdownKit(artifact, inherited) {
   // ---- 一组改动怎么成文 ----
 
   // 删掉几段之后收拾：删空了的行（只剩列表、引用、标题的记号）整行去掉；因此挨在一起的空行并成一个。回答要删的区间。
+  // 这里的行是人看到的行：\r\n、单独的 \r、\n 各算一个换行。rows 按 \n 分（认标题、代码块、报行号靠它），两者不混用。
   const tidy = (cuts, others) => {
-    const touched = (row) => others.some((edit) => edit.start <= row.end && edit.end >= row.start);
+    const lines = [];
+    for (const found of now.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
+      const [whole, text, feed] = found;
+      if (whole === '') break;
+      const start = found.index;
+      lines.push({ start, end: start + text.length, next: start + text.length + feed.length, blank: /^[ \t]*$/.test(text) });
+    }
+    const touched = (line) => others.some((edit) => edit.start <= line.end && edit.end >= line.start);
     const extra = [];
     const gone = new Set();
     // 删掉换行符又删进下一行的，那几行会连成一行：按连成的这一行看剩下什么。
-    const joins = (n) => cuts.some((cut) => cut.start <= rows[n].end && cut.end > rows[n].next);
-    for (let first = 0, last = 0; first < rows.length; first = last + 1) {
+    const joins = (n) => cuts.some((cut) => cut.start <= lines[n].end && cut.end > lines[n].next);
+    for (let first = 0, last = 0; first < lines.length; first = last + 1) {
       last = first;
-      while (last + 1 < rows.length && joins(last)) last += 1;
-      const span = rows.slice(first, last + 1);
+      while (last + 1 < lines.length && joins(last)) last += 1;
+      const span = lines.slice(first, last + 1);
       if (span.some(touched) || !cuts.some((cut) => cut.start < span.at(-1).end && cut.end > span[0].start)) continue;
       let left = '';
       let at = span[0].start;
@@ -262,41 +270,32 @@ export function markdownKit(artifact, inherited) {
         at = Math.min(span.at(-1).end, cut.end);
       }
       left += now.slice(at, span.at(-1).end);
-      // 还剩着单独的 \r（或删到它为止，后面是一个空行）不算删空：那是另外的行，下面另看。
-      if (now[span.at(-1).end - 1] !== '\r' && /^[ \t]*(?:>[ \t]*)*(?:#{1,6}|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?)?[ \t]*$/.test(left.replace(/\n/g, ''))) {
+      if (/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?)?[ \t]*$/.test(left)) {
         for (let n = first; n <= last; n += 1) gone.add(n);
       }
     }
     // 行里删一截：两边都剩空格的收掉一边。
     for (const cut of cuts) {
-      const row = rows[rowAt(cut.start)];
-      if (!row || cut.end > row.end) continue;
+      const line = lines.findLast((one) => one.start <= cut.start);
+      if (!line || cut.end > line.end) continue;
       const space = (i) => now[i] === ' ' || now[i] === '\t';
-      if (space(cut.start - 1) && (cut.end === row.end || space(cut.end))) {
+      if (space(cut.start - 1) && (cut.end === line.end || space(cut.end))) {
         let from = cut.start;
-        while (from > row.start && space(from - 1)) from -= 1;
+        while (from > line.start && space(from - 1)) from -= 1;
         extra.push({ start: from, end: cut.start });
-      } else if (cut.start === row.start && space(cut.end)) {
+      } else if (cut.start === line.start && space(cut.end)) {
         let to = cut.end;
-        while (to < row.end && space(to)) to += 1;
+        while (to < line.end && space(to)) to += 1;
         extra.push({ start: cut.end, end: to });
       }
     }
-    // 单独的 \r 隔开的一行，rows 里不单算一行（它按 \n 分）。删空了的，连它自己的换行一起去掉，和别的行一样。
-    const breaks = (i) => now[i] === '\r' || now[i] === '\n';
-    const single = (i) => now[i] === '\r' && now[i + 1] !== '\n';
-    for (const cut of cuts) {
-      const emptied = (cut.start === 0 || breaks(cut.start - 1)) && breaks(cut.end) && !breaks(cut.end - 1);
-      if (!emptied || !(single(cut.start - 1) || single(cut.end)) || others.some((edit) => edit.start <= cut.end && edit.end >= cut.start)) continue;
-      extra.push({ start: cut.end, end: cut.end + (now.startsWith('\r\n', cut.end) ? 2 : 1) });
-    }
     // 本来就整行落在删掉范围里的空行也算没了，挨着的空行才数得对。
-    rows.forEach((row, n) => {
-      if (cuts.some((cut) => cut.start <= row.start && cut.end >= row.next)) gone.add(n);
+    lines.forEach((line, n) => {
+      if (cuts.some((cut) => cut.start <= line.start && cut.end >= line.next)) gone.add(n);
     });
     const lone = [...gone].sort((a, b) => a - b);
     const survivor = (from, step) => {
-      for (let n = from + step; n >= 0 && n < rows.length; n += step) if (!gone.has(n)) return n;
+      for (let n = from + step; n >= 0 && n < lines.length; n += step) if (!gone.has(n)) return n;
       return -1;
     };
     for (let i = 0; i < lone.length; i += 1) {
@@ -305,15 +304,15 @@ export function markdownKit(artifact, inherited) {
       const last = lone[i];
       const before = survivor(first, -1);
       const behind = survivor(last, 1);
-      if ((before >= 0 && !rows[before].blank) || (behind >= 0 && !rows[behind].blank)) continue;
+      if ((before >= 0 && !lines[before].blank) || (behind >= 0 && !lines[behind].blank)) continue;
       const spare = behind >= 0 ? behind : before;
-      if (spare >= 0 && !touched(rows[spare]) && !marks.fenced[spare]) gone.add(spare);
+      if (spare >= 0 && !touched(lines[spare]) && !marks.fenced[rowAt(lines[spare].start)]) gone.add(spare);
     }
-    for (const n of gone) extra.push({ start: rows[n].start, end: rows[n].next });
+    for (const n of gone) extra.push({ start: lines[n].start, end: lines[n].next });
     // 原来末尾没有换行：最后几行删掉之后，新的末行也不带。
-    if (rows.length > 0 && rows.at(-1).next === rows.at(-1).end && gone.has(rows.length - 1)) {
-      const kept = survivor(rows.length, -1);
-      if (kept >= 0) extra.push({ start: rows[kept].end, end: now.length });
+    if (lines.length > 0 && lines.at(-1).next === lines.at(-1).end && gone.has(lines.length - 1)) {
+      const kept = survivor(lines.length, -1);
+      if (kept >= 0) extra.push({ start: lines[kept].end, end: now.length });
     }
     return extra;
   };
