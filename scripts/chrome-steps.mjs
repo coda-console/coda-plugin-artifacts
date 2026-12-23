@@ -285,6 +285,11 @@ export async function boardChromeSteps(harness) {
     const at = await center(`#root [data-wb-id="${id}"]`);
     await mouseDrag(at, 0, -24);
     await until('拖动写进了模块', async () => JSON.stringify(await moduleDoc(path)) !== before);
+    if (IOS) {
+      await tools.wait('刚改过，出撤销那一条', '.ca-chrome .cc-undo:not([hidden])');
+      const strip = await ev(`(() => { const r = document.querySelector('.ca-chrome .cc-undo').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: innerWidth, h: innerHeight }; })()`);
+      must(strip.top > strip.h / 2 && strip.bottom <= strip.h && strip.left < strip.w / 2, '撤销那一条应在左下', strip);
+    }
     await sleep(300);
     await reach('undo');
     await until('撤销写进了模块', async () => JSON.stringify(await moduleDoc(path)) === before);

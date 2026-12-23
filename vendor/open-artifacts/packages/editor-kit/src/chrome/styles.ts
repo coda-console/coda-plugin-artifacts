@@ -59,7 +59,7 @@ export const CHROME_CSS = `
 .cc-plus { right: calc(16px + var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; transition: opacity 0.15s; }
 .cc-plus .cc-b { border-radius: 22px; }
 .cc-plus .cc-b.cc-t { padding: 0 16px; font-weight: 600; }
-.cc-undo { left: calc(16px + env(safe-area-inset-left, 0px)); }
+.cc-undo { top: auto; left: calc(16px + env(safe-area-inset-left, 0px)); }
 .cc-pop { height: 40px; padding: 0 6px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
 .cc-pop > * { flex: none; }
 .cc-touch .cc-pop { height: 44px; padding: 0 4px; }
