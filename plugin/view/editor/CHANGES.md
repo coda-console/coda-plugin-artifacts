@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：看旧版本，两个编辑器共用的控制器
+
+路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/version-viewer.ts`（新增） | 在看哪一版、上一版下一版、和现在比、回到这一版、恢复一部分。版本列这份文件的全部，最新那一版就是现在。某一版怎么读、怎么摆上画面、和现在差在哪、一部分怎么恢复，由编辑器交。写之前先把没存的存完，列表之后有别人的改动就不写。 |
+| `editor-kit/src/collab/version-chrome.ts`（新增） | 把上面那个变成外框要的两样：名字那一层里的列表、看旧版本时底边换成的那一条；变了才重交，点开名字那一层时重读一遍列表。 |
+| `editor-kit/src/index.ts` | 导出这两个。 |
+
+怎么接，写在两个文件的开头。
+
 ## 2026-12-24：界面外框的接口草稿
 
 路径相对 `packages/`。只有类型和用法示意，还没有实现，产物不变。
