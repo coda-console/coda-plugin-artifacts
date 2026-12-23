@@ -53,10 +53,11 @@ export const markdown = Object.freeze({
       import('../capabilities/text.mjs'), import('../capabilities/text-comments.mjs'),
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(),
     ]);
-    const proposals = connectProposals({ id, session, format });
+    const onText = textComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
+    const proposals = connectProposals({ id, session, format, comments: onText });
     return {
       text: connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools }),
-      comments: { ...comments, capability: textComments(comments.capability), take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
+      comments: { ...comments, capability: onText, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
       proposals: { ...proposals, capability: { ...proposals.capability, text: textProposals(format.words) } },
     };
   },

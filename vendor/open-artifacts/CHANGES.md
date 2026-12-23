@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：调整面板的内容
+
+面板要从批注气泡里搬到界面外框的「调整」那一块。这里先放不碰页面的部分和里头的画法，编辑器还没有接上。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/tune/`（新增） | `nav.ts`：交给外框什么（右上的数和蓝点、一排名字、先开哪一块、哪一块算看过了）。`body.ts`：里头显示什么（还原和采纳、已采纳、内容变过、算不出来、还没有面板时那句话到哪了）。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`collab/cds/tune-block.css`（新增） | 那一块里的内容和样式，画在批注层里。 |
+| `editor-kit/src/collab/TunePanel.tsx` | 那组控件单独导出成 `TuneControls`，气泡里的面板和新的一块画同一组。 |
+| `editor-kit/src/collab/cds/comments.css`（连同生成的 `comments-css.ts`）、`scripts/build-comments-css.mjs` | 引进 `tune-block.css`；藏单选圆点的那条规则对新的一块也算；生成脚本多扫 `TuneBlock.tsx`。 |
+| `editor-kit/src/react.ts`、`editor-kit/package.json` | 导出 `TuneBlock` 和 `./tune`。 |
+
 ## 2026-12-24：看旧版本，两个编辑器共用的控制器
 
 路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧。
@@ -19,6 +31,17 @@
 | `editor-kit/src/index.ts` | 导出这两个。 |
 
 怎么接，写在两个文件的开头。
+## 2026-12-24：白板的底边、选中条、右键各有什么
+
+规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。这里只算出「有什么」和画好要自己画的几块，还没接到外框上，界面还是原来的。
+
+| 文件 | 改动 |
+| --- | --- |
+| `chrome/facts.ts`、`chrome/rows.ts`、`chrome/selection.ts`、`chrome/menus.ts`、`chrome/bottom.ts`、`chrome/icons.ts`（新增） | 从一份快照算出底边、选中条、右键和各自点开的一层，点了只交一条命令，不碰页面。最多两级，一层里不再开菜单。 |
+| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。 |
+| `lib/free-spot.ts`（新增） | 手指点一下就放时放在哪：眼前离中间最近、不压着东西的空处；没有就往下找。 |
+| `elements/mark-across.ts` | 加整段文字贴链接、去链接（`linksInText`、`linkWholeText`），导出 `profileOf`。 |
+| `ui/StickerPicker.tsx`、`ui/LayerBar.tsx` | 贴纸目录和搜索、图层的小图拿出来给 `chrome/blocks.tsx` 用，样子和行为不变。 |
 
 ## 2026-12-24：界面外框的接口草稿
 
@@ -41,6 +64,14 @@
 | `editor-kit/src/follow.ts` | 跟随器加 `added(keys)`：只记助手加了哪几个，不动画面。这里的宿主说不出助手在不在忙，原来的提示从来不出现。没听说过助手在忙，就不算在跟随。 |
 | `whiteboard-editor/src/collab/activity.ts`、`services/follow-agent.ts` | 助手写进来的新元素交给跟随器：落在画面外就出现原有的「新增 N 项」，人点了才过去，过去时不缩到看不清（人原来就缩得更小的除外）。 |
 | `whiteboard-editor/src/lib/follow-agent.ts` | 提示里的方位补上中文；点了不会接着跟随，说明跟着改。 |
+
+## 2026-12-24：面板清单、看过没有、请助手重做
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `ProposalsCapability` 加 `shelf()`（一份文件的全部面板排好、带计数，类型 `PanelShelf`、`ShelfPanel`）、`see(id)`、`askRedo(id)`；`Proposal` 多可选的 `seen`；`ProposalArtifact` 多可选的 `arranged`（预览里拖动前后画在哪）；批注线程和新建批注多可选的 `wants`。只有类型，编辑器界面还没用。 |
 
 ## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
 

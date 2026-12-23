@@ -5,7 +5,7 @@
 // - 求值 compute 起，装入代码只用事先存好的引用和运算符，不再调任何全局和原型上的方法；换快照就换一个 Worker。
 // - 只有浏览器里的 Worker 算隔离；Node 里（技能的试跑脚本、测试）只是换个线程跑，不是安全边界。
 // - 模块（宿主进程）不用 createRunner：它从不执行 compute。
-import { LIMITS, checkWrites, coerceInputs } from './schema.mjs';
+import { LIMITS, checkArranged, checkWrites, coerceInputs } from './schema.mjs';
 import { sourceProblem } from './source.mjs';
 import { entriesOf } from './values.mjs';
 
@@ -193,7 +193,8 @@ const now = () => performance.now();
  * - `timeoutMs`、`firstTimeoutMs`：每次计算的时限；起了新 Worker 或换了快照后的第一次用后者。
  *
  * load({ proposal, artifact })：换方案或快照（下一次计算起一个新的 Worker）。proposal 是核对过的（checkProposal 的结果，多带别的字段也行）；
- *   artifact 是 { docs, boxes? }，docs 路径 → 文档、boxes 元素编号 → { x, y, w, h }，Map 或普通对象都行，没有 compute 的方案可以不给。
+ *   artifact 是 { docs, boxes?, arranged? }，docs 路径 → 文档、boxes 元素编号 → { x, y, w, h }，Map 或普通对象都行，没有 compute 的方案可以不给。
+ *   arranged 是人在预览里拖过之后看到的样子（checkArranged）：没拖过就不带，compute 拿到的 artifact 里也就没有这个键。
  *   之前没算完的、排着的都回答「被顶掉」。compute 里有不许用的写法时，run 回答 error 和原因（source.mjs）。
  * run(inputs) → Promise<{ ok: true, writes, ms } | { ok: false, reason, message }>，reason：
  *   superseded（被顶掉）、timeout、error（代码出错、Worker 起不来）、invalid（交回的东西不对）、closed。
@@ -285,7 +286,8 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
     load({ proposal: next, artifact: snapshot }) {
       if (closed) return;
       proposal = next;
-      artifact = { docs: Object.fromEntries(entriesOf(snapshot?.docs)), ...(snapshot?.boxes ? { boxes: Object.fromEntries(entriesOf(snapshot.boxes)) } : {}) };
+      const arranged = checkArranged(snapshot?.arranged);
+      artifact = { docs: Object.fromEntries(entriesOf(snapshot?.docs)), ...(snapshot?.boxes ? { boxes: Object.fromEntries(entriesOf(snapshot.boxes)) } : {}), ...(arranged ? { arranged } : {}) };
       problem = next.compute ? sourceProblem(next.compute) : null;
       waiting?.resolve(superseded());
       waiting = null;

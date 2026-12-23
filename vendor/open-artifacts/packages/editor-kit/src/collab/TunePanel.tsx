@@ -379,6 +379,31 @@ function ControlView({ control, value, disabled, onChange, paint }: { control: P
 
 const ignore = (): void => {};
 
+/** 一块面板的那几个控件（批注气泡里和调整面板里画的是同一组）。 */
+export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, onInput, onHold }: {
+  controls: readonly ProposalControl[];
+  inputs: ProposalInputs;
+  isEnabled(id: string): boolean;
+  /** 全部不能动（只许看，或正在写进去）。 */
+  disabled?: boolean;
+  paint?(value: string): string;
+  onInput(id: string, value: unknown): void;
+  onHold?(on: boolean): void;
+}): ReactNode {
+  return (
+    <Holding.Provider value={onHold ?? ignore}>
+      {controls.map((control) => {
+        const off = !isEnabled(control.id);
+        return (
+          <div key={control.id} className="cds-tune-control" data-off={off || undefined}>
+            <ControlView control={control} value={inputs[control.id] ?? control.value} disabled={disabled || off} paint={paint} onChange={(value) => onInput(control.id, value)} />
+          </div>
+        );
+      })}
+    </Holding.Provider>
+  );
+}
+
 /** The part of the card that scrolls. */
 const regionOf = (el: HTMLElement | null): HTMLElement | null => el?.closest<HTMLElement>('[role="group"][tabindex]') ?? null;
 /** What is this close to an edge is at it, px. */
@@ -454,7 +479,6 @@ function useClearOfFoot(root: { current: HTMLElement | null }): void {
 /** A proposal's panel (see the module comment). `paint` turns a swatch's value into a CSS color. */
 export function TunePanel({ paint = (value) => value, rootRef, ...props }: TunePanelProps & { paint?(value: string): string; rootRef?(node: HTMLElement | null): void }): ReactNode {
   const { title, controls, inputs, presets = [], note, readOnly = false, busy = false, canAdopt, canReset } = props;
-  const values: ProposalInputs = Object.fromEntries(controls.map((control) => [control.id, inputs[control.id] ?? control.value]));
   const titleId = useId();
   const root = useRef<HTMLElement>(null);
   const answer = useContext(PanelAnswer);
@@ -517,16 +541,7 @@ export function TunePanel({ paint = (value) => value, rootRef, ...props }: TuneP
           </div>
         ) : null}
       </div>
-      <Holding.Provider value={props.onHold ?? ignore}>
-        {controls.map((control) => {
-          const off = !props.isEnabled(control.id);
-          return (
-            <div key={control.id} className="cds-tune-control" data-off={off || undefined}>
-              <ControlView control={control} value={values[control.id]} disabled={readOnly || busy || off} paint={paint} onChange={(value) => props.onInput(control.id, value)} />
-            </div>
-          );
-        })}
-      </Holding.Provider>
+      <TuneControls controls={controls} inputs={inputs} isEnabled={props.isEnabled} disabled={readOnly || busy} paint={paint} onInput={props.onInput} onHold={props.onHold} />
       <div className="cds-tune-foot" data-more={more || undefined}>
         {answer ? <Button variant="ghost" className="cds-tune-button cds-tune-answer" onClick={answer}>回复</Button> : null}
         {more && !note ? <button type="button" className="cds-tune-more" onClick={seeMore}>下面还有<Icon name="CaretDown" size="xs" /></button> : null}
