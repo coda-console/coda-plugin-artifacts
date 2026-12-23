@@ -649,26 +649,28 @@ test('回答丢了、后来查到写成了的采纳，换成平常的一步之�
   assert.equal(await press(w, 'undo'), '宽度是 96 pt。\n高度是 70。\n');
 });
 
-test('迟到的回执只补记得了一处：撤掉它之后，重做也只放回这一处，不当成整次', async () => {
-  const w = start('宽度是 40。\n高度是 30。\n');
-  const hold = w.world.sync.hold();
-  const late = hold.keep(() => true);
-  hold.release();
-  const accepted = w.server().replace('40', '96').replace('30', '60');
-  w.world.server.commit(accepted, 'person');
-  await w.settle();
-  w.other((text) => text.replace('96', '98'));
-  await w.settle();
-  late.fill(accepted);
-  await w.settle();
-  assert.equal(await press(w, 'undo'), '宽度是 98。\n高度是 30。\n');
-  for (const [from, to] of [['98', '40'], ['30', '31'], ['31', '30']]) {
-    w.other((text) => text.replace(from, to));
+// 查清之前别处把宽度改成了 98：这次采纳只管得着高度。高度让别处来回写过，位置就没了，重做放不回去；没碰过的放得回。
+for (const [name, writes, height] of [['高度没再碰过', [['98', '40']], 60], ['高度也让别处改走又改回', [['98', '40'], ['30', '31'], ['31', '30']], 30]]) {
+  test(`迟到的回执只补记得了一处，${name}：重做不当成整次，助手写的 40 不动`, async () => {
+    const w = start('宽度是 40。\n高度是 30。\n');
+    const hold = w.world.sync.hold();
+    const late = hold.keep(() => true);
+    hold.release();
+    const accepted = w.server().replace('40', '96').replace('30', '60');
+    w.world.server.commit(accepted, 'person');
     await w.settle();
-  }
-  // 宽度的 40 是助手写的，这次采纳没退过它；高度的位置让助手写过了，重做放不回去。
-  assert.equal(await press(w, 'redo'), '宽度是 40。\n高度是 30。\n');
-});
+    w.other((text) => text.replace('96', '98'));
+    await w.settle();
+    late.fill(accepted);
+    await w.settle();
+    assert.equal(await press(w, 'undo'), '宽度是 98。\n高度是 30。\n');
+    for (const [from, to] of writes) {
+      w.other((text) => text.replace(from, to));
+      await w.settle();
+    }
+    assert.equal(await press(w, 'redo'), `宽度是 40。\n高度是 ${height}。\n`);
+  });
+}
 
 test('重做只放回了一处：再撤销只退这一处，别处后来写出一样的字也不算采纳写的', async () => {
   const w = start('宽度是 40。\n高度是 30。\n');

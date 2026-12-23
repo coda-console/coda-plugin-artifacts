@@ -112,32 +112,31 @@ const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolea
     kept.push(...found.slice(start, end));
     swaps.push(one);
   };
-  // 多半一处对一处，没有多的：挨着配完就是。
-  let at = 0;
-  for (const one of wanted) {
-    const end = at < found.length ? until(one, at) : 0;
-    if (!end) break;
-    take(one, at, end);
-    at = end;
-  }
-  if (swaps.length === wanted.length) return { kept, swaps };
-  [kept.length, swaps.length] = [0, 0];
-  /** `most[n][k]`：`wanted` 从第 n 处、`found` 从第 k 段起，最多配得上几处。 */
-  const most = Array.from({ length: wanted.length + 1 }, () => new Uint32Array(found.length + 1));
-  for (let n = wanted.length - 1; n >= 0; n -= 1) {
-    for (let k = found.length - 1; k >= 0; k -= 1) {
-      const end = until(wanted[n]!, k);
-      most[n]![k] = Math.max(most[n + 1]![k]!, most[n]![k + 1]!, end ? 1 + most[n + 1]![end]! : 0);
+  // 多半只有一两处对不上：两头一处对一段的先配掉，中间剩下的才要挑。
+  let [n, k, last, end] = [0, 0, wanted.length, found.length];
+  for (; n < last && k < end && until(wanted[n]!, k) === k + 1; [n, k] = [n + 1, k + 1]) take(wanted[n]!, k, k + 1);
+  while (last > n && end > k && until(wanted[last - 1]!, end - 1) === end) [last, end] = [last - 1, end - 1];
+  /** `most[i][j]`：`wanted` 从第 n + i 处、`found` 从第 k + j 段起，中间这些最多配得上几处。 */
+  const most = Array.from({ length: last - n + 1 }, () => new Uint32Array(end - k + 1));
+  const matched = (i: number, j: number): number => {
+    const to = until(wanted[n + i]!, k + j);
+    return to > end ? 0 : to;
+  };
+  for (let i = last - n - 1; i >= 0; i -= 1) {
+    for (let j = end - k - 1; j >= 0; j -= 1) {
+      const to = matched(i, j);
+      most[i]![j] = Math.max(most[i + 1]![j]!, most[i]![j + 1]!, to ? 1 + most[i + 1]![to - k]! : 0);
     }
   }
-  for (let [n, k] = [0, 0]; n < wanted.length && k < found.length; ) {
-    const end = until(wanted[n]!, k);
-    if (end && most[n]![k] === 1 + most[n + 1]![end]!) {
-      take(wanted[n]!, k, end);
-      [n, k] = [n + 1, end];
-    } else if (most[n]![k] === most[n + 1]![k]) n += 1;
-    else k += 1;
+  for (let [i, j] = [0, 0]; n + i < last && k + j < end; ) {
+    const to = matched(i, j);
+    if (to && most[i]![j] === 1 + most[i + 1]![to - k]!) {
+      take(wanted[n + i]!, k + j, to);
+      [i, j] = [i + 1, to - k];
+    } else if (most[i]![j] === most[i + 1]![j]) i += 1;
+    else j += 1;
   }
+  for (; last < wanted.length; [last, end] = [last + 1, end + 1]) take(wanted[last]!, end, end + 1);
   return { kept, swaps };
 };
 
