@@ -1299,7 +1299,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
   "changed": ["elements/e3"], "proposal": { "id": "pr-1", "title": "间距" }, "inputs": { "gap": 24 } }
 ```
 
-`inputs` 读不出来时（大字段丢了或坏了）是 `inputs: null, inputsUnreadable: true`。`version` 是写成后的版本号；取值和现在一样时没有新版本，`changed` 为空、`version` 是原来的号。归到条目时另带 `item`。
+`inputs` 读不出来时（大字段丢了或坏了）是 `inputs: null, inputsUnreadable: true`。`changed` 是整批前后不一样的进文件的文档：一批里改了又改回、新建又删掉、删掉又原样建回的不列。`version` 是写成后的版本号；取值和现在一样时没有新版本，`changed` 为空、`version` 是原来的号。归到条目时另带 `item`。
 
 ### `GET /files/<编号>/operations/<操作编号>`
 

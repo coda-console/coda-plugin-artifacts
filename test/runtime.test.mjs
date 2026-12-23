@@ -294,6 +294,47 @@ test('提交取值和现在一样：文件不变、不产生版本，回执照�
   assert.deepEqual((await svc('GET', `/files/${env.id}/operations/c-1`)).body, receipt);
 });
 
+/** 同一次提交问四遍：当场的回执、同号重交、按编号查、重启后再查和再交。四条路要给一样的回执，回答当场那份。 */
+async function fourWays(t, env, commit, svc, request1) {
+  const first = await commit(request1);
+  assert.equal(first.status, 200);
+  const path = `/files/${env.id}/operations/${request1.operation}`;
+  const answers = { 同号重交: await commit(request1), 按编号查: await svc('GET', path) };
+  const again = await restart(t, env);
+  const later = commitEnv(again);
+  answers.重启后按编号查 = await later.svc('GET', path);
+  answers.重启后同号重交 = await later.commit(request1);
+  for (const [way, one] of Object.entries(answers)) assert.deepEqual([way, one.body], [way, first.body]);
+  return first.body;
+}
+
+// 一批里来回改过、最后和整批之前一样的文档不算改过。另带一处真的改动，这一批才算一个版本。
+const BIG = '长'.repeat(3000); // 版本记录里这么长的字符串另存，读回来比的是引用
+for (const [name, bounce] of [
+  ['改了又改回', (before) => [update('elements/e3', { x: before.x + 1 }), update('elements/e3', { x: before.x })]],
+  ['新建又删掉', () => [add('a1'), { op: 'delete', path: 'elements/a1' }]],
+  ['删掉又原样建回', (before) => [{ op: 'delete', path: 'elements/e3' }, { op: 'set', path: 'elements/e3', data: before }]],
+  ['带大段内容的删掉又原样建回', (before, big) => [{ op: 'delete', path: 'elements/big' }, { op: 'set', path: 'elements/big', data: big }]],
+]) {
+  test(`回执的 changed 只列整批前后不一样的（${name}）：当场、同号重交、按编号查、重启后都一样`, async (t) => {
+    const env = await env3(t);
+    await person(env, [add('big', BIG)], 's9');
+    const writes = [...bounce(await docOf(env, 'elements/e3'), await docOf(env, 'elements/big')), update('elements/e4', { x: 7 })];
+    const { commit, svc } = commitEnv(env);
+    const receipt = await fourWays(t, env, commit, svc, body(await versionOf(env), 'c-net', writes));
+    assert.deepEqual([receipt.version, receipt.changed], [3, ['elements/e4']]);
+  });
+}
+
+// 反过来：经过中间值、最后确实变了的要列出来。
+test('回执的 changed：同一个文档在一批里写了两次、最后和原来不一样的要列出来：当场、同号重交、按编号查、重启后都一样', async (t) => {
+  const env = await env3(t);
+  const { x } = await docOf(env, 'elements/e3');
+  const { commit, svc } = commitEnv(env);
+  const receipt = await fourWays(t, env, commit, svc, body(1, 'c-twice', [...move(x + 1), ...move(x + 2), update('elements/e4', { x: 7 })]));
+  assert.deepEqual([receipt.version, receipt.changed], [2, ['elements/e3', 'elements/e4']]);
+});
+
 test('提交的拒绝：锁着的元素、没有注入方案存储、没有这个方案、写法不对', async (t) => {
   const env = await env3(t);
   const { commit } = commitEnv(env);
@@ -451,3 +492,26 @@ test('文本：提交、查回执、版本列表、采纳告知走同一套', as
   assert.equal((await env.runtime.adoptions(env.id, 's1')).length, 1);
   assert.equal((await env.runtime.adoptions(env.id, 's2')).length, 0);
 });
+
+// 这种格式整份只有一个文档：一批里来回改、最后没变，就不产生版本。
+for (const [name, bounce] of [
+  ['改了又改回', (set) => [...set('中间的样子\n'), ...set('第一行\n')]],
+  ['删掉又原样建回', (set) => [{ op: 'delete', path: TEXT_PATH }, ...set('第一行\n')]],
+]) {
+  test(`文本：${name}，回执的 changed 为空、版本号不动：当场、同号重交、按编号查、重启后都一样`, async (t) => {
+    const env = await textEnv(t);
+    const payload = body(1, 'c-net', bounce(env.set));
+    const ask = async (buffer, method, path, data) => answer(await request(filesHandler(buffer, env.comments, env.state), method, path, data));
+    const first = await ask(env.buffer, 'POST', `/files/${env.id}/commit`, payload);
+    assert.deepEqual([first.status, first.body.version, first.body.changed], [200, 1, []]);
+    const path = `/files/${env.id}/operations/c-net`;
+    assert.deepEqual((await ask(env.buffer, 'POST', `/files/${env.id}/commit`, payload)).body, first.body);
+    assert.deepEqual((await ask(env.buffer, 'GET', path)).body, first.body);
+    await env.buffer.close();
+    const again = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
+    t.after(() => again.close().catch(() => {}));
+    await again.open({ session: 's1', path: env.name });
+    assert.deepEqual((await ask(again, 'GET', path)).body, first.body);
+    assert.deepEqual((await ask(again, 'POST', `/files/${env.id}/commit`, payload)).body, first.body);
+  });
+}

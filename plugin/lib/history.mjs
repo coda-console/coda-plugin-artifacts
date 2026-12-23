@@ -56,7 +56,12 @@ const submissionOf = ({ operation, proposal, inputs }) => (typeof operation === 
 
 /** 一次带操作编号的提交记下的回执：`first` 是这一批的第一行（或那一行说明），`entries` 是这一批的行。 */
 export function receiptOf(first, entries, format) {
-  const changed = entries.filter((entry) => format.isPersisted(entry.path) && !isDeepStrictEqual(entry.before, entry.after)).map((entry) => entry.path);
+  // 改了哪些按整批前后看（和缓冲层算不算一个版本同一个看法）：同一个文档在一批里可能写了几次，取第一次的 before 和最后一次的 after。
+  const net = new Map();
+  for (const { path, before, after } of entries) {
+    if (format.isPersisted(path)) net.set(path, { before: net.has(path) ? net.get(path).before : before, after });
+  }
+  const changed = [...net].filter(([, { before, after }]) => !isDeepStrictEqual(before, after)).map(([path]) => path);
   return {
     ...submissionOf(first),
     ...itemOf(first),
@@ -68,7 +73,7 @@ export function receiptOf(first, entries, format) {
     at: first.at,
     actor: first.actor,
     session: first.session ?? null,
-    changed: [...new Set(changed)].sort(),
+    changed: changed.sort(),
   };
 }
 
