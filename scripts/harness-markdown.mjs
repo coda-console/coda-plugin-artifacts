@@ -678,6 +678,45 @@ check('composing', '组字中助手改了别处和同一行：组字不断、拼
   return JSON.stringify((await onDisk(name)).split('\n').filter((line) => line.includes('第一段')));
 });
 
+// 上屏把拼音换成字，算不算「换掉原字」看它有没有并进撤销历史的同一步（markdown-editor 的 changes.ts）：这里走浏览器真的组字。
+check('ime-undo', '输入法打的一句，上屏前停得久，别处改了一个字：撤销不抽字', async () => {
+  const name = await open('', { shown: null });
+  await click('.cm-content');
+  await until('正文有焦点', () => ev(`document.hasFocus() && document.activeElement === document.querySelector('.cm-content')`));
+  await ev(`window.__imeUndo = []; for (const type of ['compositionstart', 'compositionend']) document.addEventListener(type, () => __imeUndo.push(type), true)`);
+  // 撤销历史里有几步：认历史那个状态的样子（done、undone 两摞），每一步带着它的改动。
+  const steps = () => ev(`(() => {
+    const content = document.querySelector('.cm-content');
+    const { state } = (content.cmTile ?? content.cmView).view;
+    const history = state.values.find((one) => Array.isArray(one?.done) && Array.isArray(one?.undone));
+    return history.done.filter((one) => one.changes).length;
+  })()`);
+  const seen = [];
+  for (const [pinyin, word] of [['jintian', '今天'], ['wancheng', '完成'], ['chugao', '初稿。']]) {
+    for (let n = 1; n <= pinyin.length; n += 1) await frame.compose(pinyin.slice(0, n));
+    assert.ok((await text()).endsWith(pinyin), await text());
+    await sleep(750); // 超过撤销历史归拢的间隔（500 毫秒）
+    await frame.insert(word);
+    seen.push(await steps());
+  }
+  assert.deepEqual(await ev('__imeUndo'), Array(3).fill(['compositionstart', 'compositionend']).flat(), '没有真的组字');
+  await diskIs(name, '今天完成初稿。');
+  await agent(name, '初', '终');
+  await shownIs('今天完成终稿。');
+  const after = await steps();
+  const texts = [];
+  for (let n = 0; n < 3; n += 1) {
+    await undo();
+    await sleep(60);
+    texts.push(await text());
+  }
+  const said = `上屏三次后历史各有 ${seen.join('、')} 步，别处改过后 ${after} 步；撤销三次依次是 ${JSON.stringify(texts)}`;
+  assert.deepEqual(texts, Array(3).fill('今天完成终稿。'), said);
+  await sleep(1200);
+  assert.equal(await onDisk(name), '今天完成终稿。');
+  return said;
+});
+
 check('offline', '断线：接着打字，助手也在改；连上后自己补齐，写了两遍的事没有', async () => {
   const name = await open(DOC);
   await caret('第一段');
