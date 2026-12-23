@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片「⋯」菜单里的「回到这条之前」（useThreadItems）；气泡里的方案面板（useThreadPanels）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片「⋯」菜单里的「回到这条之前」（useThreadItems）；气泡里的方案面板（useThreadPanels）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -36,7 +36,8 @@ import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
 import { followHandedItems, noteThreadChanged, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
-import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor } from './comment-places.ts';
+import { currentSight } from './current-view-context.ts';
 import { makeRoom } from './proposal-panel.ts';
 import { useProposalArea, useProposalPanels } from './proposals.tsx';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
@@ -47,8 +48,10 @@ export {
   anchorPlace,
   areaCommentDraft,
   elementCommentLabel,
+  elementsCommentDraft,
   isCommentDraft,
   pointCommentDraft,
+  threadAnchor,
   type BoardAnchor,
   type CommentDraft,
   type ThreadPlace,
@@ -80,6 +83,7 @@ function placeNow(anchor: string) {
 const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
   parse: (anchor) => ({ anchor }),
+  read: threadAnchor,
   serialize: (anchor) => anchor.anchor,
   label: (anchor) => anchor.label ?? '白板',
   detail: (anchor) => anchor.detail,
@@ -159,8 +163,9 @@ export function moveThread(id: string, point: Point): Promise<void> {
 
 /** What a thread is about, as a request target. */
 export function threadTarget(thread: CommentThread): AskTarget {
-  const place = placeNow(thread.anchor);
+  const place = placeNow(threadAnchor(thread));
   if (!place) return { kind: 'board' };
+  if (place.ids) return { kind: 'selection', ids: place.ids };
   if (place.rect) return { kind: 'area', rect: place.rect };
   return { kind: 'point', point: place.point };
 }
@@ -180,7 +185,7 @@ export function activeCommentPin(): { thread?: string; x: number; y: number; w?:
   }
   const thread = active ? threads.find((other) => other.id === active) : undefined;
   if (!thread) return undefined;
-  const place = placeNow(thread.anchor);
+  const place = placeNow(threadAnchor(thread));
   if (!place) return undefined;
   return place.rect
     ? { thread: thread.id, x: round(place.rect.x), y: round(place.rect.y), w: round(place.rect.w), h: round(place.rect.h) }
@@ -315,6 +320,9 @@ export function startComments(): () => void {
   if (comments) {
     void boardComments.start(comments);
     stops.push(() => boardComments.stop());
+    // What the person has in sight and picked goes with whatever is handed to the agent, as of that moment.
+    const unlook = comments.describeView?.(currentSight);
+    if (unlook) stops.push(unlook);
     stops.push(watchCommentPresses());
   }
 

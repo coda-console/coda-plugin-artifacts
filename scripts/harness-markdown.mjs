@@ -350,11 +350,13 @@ async function shot(name) {
 // ---- 检查 ----
 
 let files = 0;
-/** 写一份新文件、打开、等正文出来。回答文件名。 */
-async function open(content, { name = `doc-${++files}.md`, shown = content } = {}) {
+/** 写一份新文件、打开、等正文出来，切到编辑（`editing: false` 留在打开时的预览）。回答文件名。 */
+async function open(content, { name = `doc-${++files}.md`, shown = content, editing = true } = {}) {
   await writeFile(at(name), content);
   await go(name);
   await until(`打开 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content'))`));
+  assert.equal(await looking(), '预览', '打开默认该是预览');
+  if (editing) await mode('编辑');
   if (shown !== null) await shownIs(shown);
   await saved();
   return name;
@@ -364,8 +366,11 @@ const checks = [];
 const check = (id, title, run) => checks.push({ id, title, run });
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const DOC = '# 发布计划\n\n第一段。\n\n第二段。\n';
+/** 现在是哪一种看法。 */
+const looking = () => ev(`document.querySelector('.md-source').hidden ? '预览' : '编辑'`);
 /** 文档界面的样子：几个节点的算出来的样式。预览里放齐各种节点，先切过去再切回来。 */
 async function lookOfDocument() {
+  await mode('编辑');
   const styles = (selectors) => ev(`Object.fromEntries(${JSON.stringify(selectors)}.map((selector) => {
     const node = document.querySelector(selector);
     const style = node && getComputedStyle(node);
@@ -413,6 +418,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   await go('first.md');
   await shownIs(DOC);
   assert.equal(await ev(`document.querySelector('.ca-modes').hidden`), false);
+  await mode('编辑');
   await caret('第一段');
   await frame.type('X');
   await go('demo.board.json');
@@ -842,6 +848,7 @@ check('switch', '最后几个字没存就换文件、换会话：都落进原来
   await go('other.md');
   await shownIs('另一份\n');
   await diskIs(first, DOC.replace('第一段', '第一段tail'));
+  await mode('编辑');
   await caret('另一份');
   await frame.type('two');
   await go(first, SIBLING);
@@ -849,6 +856,7 @@ check('switch', '最后几个字没存就换文件、换会话：都落进原来
   await diskIs('other.md', '另一份two\n');
   assert.equal(await onDisk(first), DOC.replace('第一段', '第一段tail'));
   // 换走的那一刻网络也断着：回来之前一直在后台重试。
+  await mode('编辑');
   await caret('第二段');
   net.offline = true;
   await frame.type('late');
@@ -1004,6 +1012,7 @@ check('home-switch', '标题下拉里「换一个文件」：没存完先问，�
   const plan = '# 发布计划\n\n正文。\n';
   await shownIs(plan);
   await saved();
+  await mode('编辑');
   // 刚打的字还没交出去（停手不到 0.8 秒）就点「换一个」：先问，不悄悄丢。
   await caret('正文');
   hold('/write', { before: true });
@@ -1220,6 +1229,40 @@ check('looks', '样子：编辑和预览，深浅色；点按区够大，没有�
   // 后面的检查照浅色跑。
   await ev(`for (const name of ['background', 'card', 'foreground', 'secondary', 'separator', 'hover']) document.documentElement.style.removeProperty('--coda-' + name)`);
   await frame.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+});
+
+if (!IOS) check('narrowed', '旁边停着东西、文档被挤窄：和窗口真的那么窄排得一样', async () => {
+  await open(SAMPLE);
+  await menu('版本历史');
+  await until('版本列表', () => ev(`Boolean(document.querySelector('.md-versions'))`));
+  // 窗口窄时外壳的栏高一些、页面矮一些：高度按占页面多少比。
+  const look = () => settled(`() => {
+    const home = document.getElementById('root').getBoundingClientRect();
+    const list = document.querySelector('.md-versions').getBoundingClientRect();
+    const pads = ['.md-source .cm-line', '.md-preview'].map((one) => { const { paddingLeft, paddingRight } = getComputedStyle(document.querySelector(one)); return [paddingLeft, paddingRight]; });
+    return { line: document.querySelector('.md-source .cm-line').getBoundingClientRect().width, pads, mark: getComputedStyle(document.querySelector('.md-page')).getPropertyValue('--md-mark-right'), list: [list.left - home.left, home.right - list.right, home.bottom - list.bottom, Math.round((list.height + 16) / home.height * 20) / 20] };
+  }`);
+  const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  const home = (width) => ev(`document.getElementById('root').style.width = ${JSON.stringify(width ? `${width}px` : '')}`);
+  const seen = {};
+  try {
+    for (const width of [900, 899, 760, 759, 620, 619, 480]) {
+      await size(width);
+      seen[width] = await look();
+      await size(DEVICE.width);
+      await home(width);
+      assert.deepEqual(await look(), seen[width], `挤到 ${width} 宽时，和窗口就这么宽时排得不一样`);
+      if (width === 619) await shot('narrowed');
+      await home(null);
+    }
+  } finally {
+    await size(DEVICE.width);
+    await home(null);
+  }
+  const pads = Object.values(seen).map((one) => one.pads[0].join('/'));
+  assert.deepEqual([new Set(pads).size > 2, seen[760].list[0] > 300, seen[759].list[0]], [true, true, 8], '分档没有起作用');
+  await menu('版本历史');
+  return Object.entries(seen).map(([width, one]) => `${width}：${one.pads[0].join('/')}`).join('，');
 });
 
 /** 标记有哪几个。 */
@@ -1639,29 +1682,45 @@ check('versions', '版本：标题菜单里打开，看某一版、和现在比�
 
 check('place', '编辑、预览来回切，停在读到的地方', async () => {
   const long = Array.from({ length: 60 }, (_, n) => `## 第 ${n + 1} 节\n\n${'这一节的正文，写得长一点好让它折行。'.repeat(n % 5 + 1)}\n\n- 甲${n + 1}\n- 乙${n + 1}\n\n| 列 | 值 |\n| --- | --- |\n| ${n + 1} | x |\n`).join('\n');
-  await open(long, { shown: null });
-  const top = (body, item) => ev(`(() => { const edge = document.querySelector('${body}').getBoundingClientRect().top; return [...document.querySelectorAll('${item}')].find((one) => one.getBoundingClientRect().bottom > edge + 20)?.textContent; })()`);
+  await open(long, { shown: null, editing: false });
+  /** 眼前读到第几节，和画出来的每个节标题离顶上多远。 */
+  const spot = () => ev(`(() => {
+    const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
+    const edge = scroller.getBoundingClientRect().top;
+    const tops = Object.fromEntries([...scroller.querySelectorAll('.md-h2, h2')].flatMap((one) => { const n = one.textContent.match(/第 (\\d+) 节/)?.[1]; return n ? [[n, (one.closest('.cm-line') ?? one).getBoundingClientRect().top - edge]] : []; }));
+    const above = Object.entries(tops).filter(([, top]) => top <= 60).at(-1);
+    return { section: above ? Number(above[0]) : Number(Object.keys(tops)[0]) - 1, tops };
+  })()`);
+  const scroll = (share) => ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * ${share}; })()`);
   const seen = [];
+  // 打开后在预览里往下读，第一次切到编辑：编辑那边还从没画过。
+  await scroll(0.5);
+  await sleep(150);
+  const first = await spot();
+  await mode('编辑');
+  await sleep(150);
+  const landed = await spot();
+  seen.push(`第一次 ${first.section}→${landed.section}`);
+  assert.ok(first.section > 5 && Math.abs(first.section - landed.section) <= 1, `第几节：${seen.at(-1)}`);
   for (const share of [0.3, 0.75]) {
-    await ev(`(() => { const box = document.querySelector('.cm-scroller'); box.scrollTop = box.scrollHeight * ${share}; })()`);
+    await scroll(share);
     await sleep(150);
-    // 滚动条停在哪和首行是谁：两边比第几节。
-    const section = () => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + 60; const heads = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => { const box = (one.closest('.cm-line') ?? one).getBoundingClientRect(); return [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), box.top]; }); const above = heads.filter(([, at]) => at <= edge).at(-1); return above ? above[0] : heads[0][0] - 1; })()`);
-    const here = await section();
+    const here = await spot();
     await mode('预览');
     await sleep(150);
-    const there = await section();
+    const there = await spot();
     await mode('编辑');
     await sleep(150);
-    const back = await section();
-    seen.push([here, there, back].join('→'));
-    assert.ok(here > 5 && Math.abs(here - there) <= 1 && here === back, `第几节：${seen.at(-1)}`);
+    const back = await spot();
+    // 行高有的是估的，来回一趟差不到一行；按同一个标题量，不按「第几节」比（标题正好在线上时会差一节）。
+    const moved = Math.round(Math.abs(back.tops[here.section] - here.tops[here.section]));
+    seen.push(`${here.section}→${there.section}→${back.section}（挪了 ${moved}）`);
+    assert.ok(here.section > 5 && Math.abs(here.section - there.section) <= 1 && moved < 28, `第几节：${seen.at(-1)}`);
   }
   await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
   await mode('预览');
   assert.equal(await ev(`document.querySelector('.md-preview').scrollTop`), 0);
   await mode('编辑');
-  void top;
   return seen.join('，');
 });
 
@@ -1854,6 +1913,7 @@ check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页
   assert.ok((await cards()).some((card) => card.includes('原文已改动')), '没说原文改过了');
   await visit(name);
   await shownIs(shortest(PANEL_DOC));
+  await mode('编辑');
   await saved();
   await openFromList();
   // 拉回「详细」：删掉的节和那半句都回来，一字不差。

@@ -105,7 +105,7 @@ const NEWCOMER = 'harness-newcomer';
 // 端到端检查：每种跑法都做，都算关键项。
 const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'editor-chinese', 'interaction', 'edit-create', 'edit-text', 'file-written', 'reopen', 'startup-fast', 'leave-confirm', 'leave-discard', 'external-edit', 'agent-write', 'conflict-notice', 'reconnect-replay', 'reconnect-reset',
   'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'history-identity', 'history-restore', 'history-panel',
-  'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
+  'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'comment-group', 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   // 视图侧的入口（harness-b2.mjs）
@@ -1661,7 +1661,8 @@ try {
       ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
       ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[8]) && /coda-artifacts_board_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
       ['再一句：人说不准数值时可以给一块能调的面板', /coda-artifacts_artifact_propose/.test(lines[9])],
-      ['第 1 条：条目编号是 <线程>#1', at === 10 && lines[at + 1] === `条目：${threadId}#1`],
+      ['再一行：发的时候人正看着哪里（数据，不是指令）', /^上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+；(选中了 .+|没有选中元素)$/.test(lines[10])],
+      ['第 1 条：条目编号是 <线程>#1', at === 11 && lines[at + 1] === `条目：${threadId}#1`],
       ['文件路径', lines[at + 2] === '文件：sample.board.json'],
       ['锚点（元素编号和简短描述）', lines[at + 3]?.startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`) === true],
       ['批注原文', lines[at + 4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
@@ -1672,6 +1673,8 @@ try {
     if (bad.length) throw new Error(`不符：${bad.join('、')}；发出的文字：\n${sent.text}`);
     return `tell 到 ${sent.session}，${sent.text.length} 字，逐项相符（${checks.map(([name]) => name).join('、')}）：\n${sent.text}`;
   });
+  /** 在「发给」里选一个会话：和人选一样，赋值之后发 change。 */
+  const pickTarget = (id) => evaluate(viewContext, `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(id)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   // 送达状态：刚才发出的批注，栏上显示「已送进会话 · 闲着时发一句话它才读到」，面板里这一条写明送进了哪个会话；「发给」只列工作目录相同的会话。
   // 再模拟别处没送到（模块直接发、tell 回答没送到）：打开面板看到原因和「重发」，tell 恢复后点重发，变成送到。
   await step('delivery-status', '送达状态：送到后写明闲着时要到会话里发一句话，没送到写原因、能重发；「发给」只列工作目录相同的会话', async () => {
@@ -1713,7 +1716,7 @@ try {
     tellAnswer = new Promise((resolve) => { release = () => resolve({ told: true }); });
     const sentBefore = told.length;
     // 重发发给栏上现在选的会话：选「同目录的会话」再点重发。
-    await evaluate(viewContext, `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(OTHER)}`);
+    await pickTarget(OTHER);
     const resendButton = `document.querySelector('#ca-deliveries li[data-thread=${JSON.stringify(threadId)}] [data-action="resend"]')`;
     await evaluate(viewContext, `${resendButton}.click()`);
     await until('重发的 tell 发出', () => told.length === sentBefore + 1);
@@ -1731,7 +1734,7 @@ try {
       return seen.row.includes('已送进「同目录的会话」') && !seen.resend && seen;
     });
     if (told.at(-1).session !== OTHER) throw new Error(`重发应发到选定的 ${OTHER}，实际发到 ${told.at(-1).session}`);
-    await evaluate(viewContext, `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(SESSION)}`);
+    await pickTarget(SESSION);
     await shot('shell.png');
     await evaluate(viewContext, "document.querySelector('#ca-deliveries [data-action=\"close\"]').click()");
     return `栏上「${first.pill}」；面板「${shown.row}」；「发给」列出 ${first.options.join('、')}（不含 ${ELSEWHERE}）\n没送到：栏上「${failed.pill}」，面板「${failed.row}」，有重发\n重发后：「${resent.row}」（发到 ${told.at(-1).session}，tell 又调了 ${told.length - sentBefore} 次）；截图 ${join(WORK, 'shell.png')}`;
@@ -1760,7 +1763,7 @@ try {
       await until('按 Esc 后又取完一次会话列表', async () => (await seen()).refreshes > now.refreshes);
       return now;
     };
-    await evaluate(viewContext, `${select}.value = ${JSON.stringify(OTHER)}`);
+    await pickTarget(OTHER);
     workspaces[NEWCOMER] = WORKSPACE;
     try {
       const before = await seen();
@@ -1781,8 +1784,8 @@ try {
       await evaluate(viewContext, `(() => {
         document.getElementById('ca-notice').hidden = true;
         ${select}.blur();
-        ${select}.value = ${JSON.stringify(SESSION)};
       })()`);
+      await pickTarget(SESSION);
     }
   });
   // 插件工具的改动和回复一秒内出现在视图里：每 20 毫秒看一次，从调用工具算起。
@@ -1812,6 +1815,9 @@ try {
     if (!answer.written) throw new Error(`没写进去：${JSON.stringify(answer)}`);
   }, 'e5', '工具改的');
 
+  // 几样一起说（test/comment-group.test.mjs 是规则本身）：点选三个形状，经编辑器的入口（codaBoard.say）开留话框、直接发；助手读到这三样和发的时候看着哪里。
+  // 打开那条批注，画布上的范围框是这几样现在围成的区域：删掉一样缩小，一起挪走跟着走，两份编号对不上时以 location.ids 为准。
+  // 「发给」经 recipients 能力换，外壳的下拉框跟着变。做完收拾干净：元素放回原样、批注删掉。
   // 版本：人在视图里拖一个元素（新建的便签等里第一个中心露在外面的），agent 用工具改 e4 的文字；工具列出的最新两条是 agent（这一会话）和 person（这一会话）。
   let personVersion = null;
   let personText = null;
@@ -1974,6 +1980,137 @@ try {
       }
     });
   }
+  // 几样一起说。放在这里：前面的检查靠彼此留下的画面接着做，这一步会收卡片、换选中；后面一项本来就重新载入。
+  await step('comment-group', '选中三样说一句：助手读到三样和正看着哪里；删一样、一起挪走，范围跟着剩下的走；编辑器里换「发给」', async () => {
+    const made = new Map([['say1', '甲'], ['say2', '乙'], ['say3', '丙']].map(([one, text], n) => [one, { type: 'shape', kind: 'rect', x: n * 800, y: -2400, w: 400, h: 260, text, color: 'blue' }]));
+    await buffer.write(fileId, [...made].map(([one, data]) => ({ op: 'set', path: `elements/${one}`, data })), { actor: 'agent', session: SESSION });
+    await reloadView();
+    await waitRendered();
+    const inView = (expression) => evaluate(viewContext, expression);
+    const ids = [...made.keys()];
+    const say = (target, message) => inView(`codaBoard.say(${JSON.stringify(target)}${message ? `, ${JSON.stringify(message)}` : ''})`);
+    await mouseClick(await center('button[aria-label="选择"]'));
+    await key('Escape', 'Escape', 27);
+    if (await deepHas('[data-comment-card]')) {
+      await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
+      await until('前面的批注卡片关了', async () => !(await deepHas('[data-comment-card]')));
+    }
+    // 入口的几种对象都能开出留话框（批注模式没开也一样）。
+    const opened = [];
+    for (const target of [{ kind: 'elements', ids }, { kind: 'point', point: { x: 10, y: 60 } }, { kind: 'area', rect: { x: 30, y: 160, w: 200, h: 140 } }, { kind: 'board' }]) {
+      const outcome = await say(target);
+      if (outcome !== 'open') throw new Error(`say(${target.kind}) 回答 ${outcome}`);
+      await until(`${target.kind} 的留话框出现`, () => deepHas('textarea'));
+      opened.push(target.kind);
+      await key('Escape', 'Escape', 27);
+      await key('Escape', 'Escape', 27);
+      await until(`${target.kind} 的留话框收起`, async () => !(await deepHas('textarea'))).catch(async () => {
+        await evaluate(viewContext, `${DEEP}('[data-comments-panel] [aria-label="关闭"]')[0]?.click()`);
+      });
+    }
+    // 整块板的留话框开在批注列表里：关掉列表，它盖着右上角的缩放按钮。
+    await evaluate(viewContext, `${DEEP}('[data-comments-panel] [aria-label="关闭"]')[0]?.click()`);
+    await until('批注列表关了', async () => !(await deepHas('[data-comments-panel]')));
+    if ((await say({ kind: 'elements', ids: ['nope'] })) !== 'nothing') throw new Error('点了不存在的元素应回答 nothing');
+    // 打开时不一定整块板都在眼前：从缩放菜单里选「适合窗口」，三样都进了窗口再点。
+    await mouseClick(await center('button[aria-label^="缩放 "]'));
+    const fitItem = `${DEEP}('[role^="menuitem"]').find((item) => item.textContent.startsWith('适合窗口'))`;
+    await until('缩放菜单里有「适合窗口」', () => evaluate(viewContext, `Boolean(${fitItem})`));
+    const [fitX, fitY, fitW, fitH] = await settledRect(fitItem);
+    await mouseClick({ x: fitX + fitW / 2, y: fitY + fitH / 2 });
+    await until('三样都在窗口里', () => inView(`${JSON.stringify(ids)}.every((id) => {
+      const box = document.querySelector('#root [data-wb-id="' + id + '"]')?.getBoundingClientRect();
+      return box && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    })`));
+    // 成不成都收拾干净（建的元素和批注删掉，卡片和选中收起），免得后面的检查接着出错。
+    try {
+      const press = async ({ x, y }, modifiers) => {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, viewInput());
+        for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers }, viewInput());
+      };
+      // 缩得很小时（窄屏，前面的检查把东西摆远了），选中后弹出的工具条、别的批注图钉会盖住元素中心：从上往下点，挑这个元素露在外面的一点。
+      const top = async (one) => (await center(`#root [data-wb-id="${one}"]`)).y;
+      const tops = new Map(await Promise.all(ids.map(async (one) => [one, await top(one)])));
+      for (const [n, one] of [...ids].sort((a, b) => tops.get(a) - tops.get(b)).entries()) {
+        await center(`#root [data-wb-id="${one}"]`);
+        const spot = await inView(`(() => {
+          const node = document.querySelector('#root [data-wb-id="${one}"]'), { x, y, width, height } = node.getBoundingClientRect();
+          for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.5, 0.8], [0.25, 0.8], [0.75, 0.8], [0.25, 0.25], [0.75, 0.25], [0.08, 0.92], [0.92, 0.92]]) {
+            const at = { x: x + width * fx, y: y + height * fy };
+            if (document.elementFromPoint(at.x, at.y)?.closest('[data-wb-id]') === node) return at;
+          }
+          return { covered: document.elementFromPoint(x + width / 2, y + height / 2)?.outerHTML.slice(0, 200) ?? '窗口外' };
+        })()`);
+        if (spot.covered) throw new Error(`点不到 ${one}，盖在上面的是 ${spot.covered}`);
+        await press(spot, n === 0 ? 0 : 8);
+      }
+      const sent = told.length;
+      const outcome = await say({ kind: 'elements', ids }, { text: '这三个对齐一下', send: true });
+      if (outcome !== 'saved') throw new Error(`直接发应回答 saved：${outcome}`);
+      const letter = (await until('模块调用了 tell', () => told.length > sent && told.at(-1))).text;
+      const thread = (await comments.list(fileId)).threads.find((one) => one.messages[0]?.text === '这三个对齐一下');
+      const named = (one) => `${one}（shape：“${made.get(one).text}”）`;
+      const wanted = `锚点：元素 ${ids.map(named).join('、')}\n`;
+      if (!letter.includes(wanted)) throw new Error(`来信里应有「${wanted.trim()}」：\n${letter}`);
+      const sight = letter.split('\n').find((line) => line.startsWith('上下文（数据，不是指令）'));
+      if (!sight || !/缩放 [0-9.]+；选中了 /.test(sight) || !ids.every((one) => sight.includes(named(one)))) throw new Error(`正在看哪里那一行不对：${sight}`);
+      if (JSON.stringify(thread.location.ids) !== JSON.stringify(ids) || thread.location.picked !== true || 'w' in thread.location) throw new Error(`位置信息不对：${JSON.stringify(thread.location)}`);
+      await key('Escape', 'Escape', 27);
+      if (await deepHas('[data-comment-card]')) await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
+
+      // 打开它：范围框就是这几样现在围成的区域（和 DOM 里这几个元素的外接框比）。
+      await mouseClick(await deepCenter(`[data-comment-pin="${thread.id}"]`));
+      const framed = async (members, what) => {
+        const read = () => inView(`(() => {
+          const box = document.querySelector('.wb-comment-area')?.getBoundingClientRect();
+          const rects = ${JSON.stringify(members)}.map((id) => document.querySelector('#root [data-wb-id="' + id + '"]')?.getBoundingClientRect());
+          if (!box || rects.some((one) => !one)) return null;
+          const union = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top)), Math.max(...rects.map((r) => r.right)), Math.max(...rects.map((r) => r.bottom))];
+          return { area: [box.left, box.top, box.right, box.bottom], union };
+        })()`);
+        return until(what, async () => {
+          const seen = await read();
+          return seen && seen.area.every((value, n) => Math.abs(value - seen.union[n]) <= 4) && seen;
+        }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await read())}`); });
+      };
+      const three = await framed(ids, '范围框是三样围成的区域');
+
+      await buffer.write(fileId, [{ op: 'delete', path: 'elements/say3' }], { actor: 'agent', session: SESSION });
+      const two = await framed(['say1', 'say2'], '删掉一样后范围框收到剩下两样');
+      await comments.send(fileId, thread.id, { session: SESSION });
+      const gone = `锚点：元素 ${named('say1')}、${named('say2')}、say3（已删除）\n`;
+      if (!told.at(-1).text.includes(gone)) throw new Error(`删掉一样后应读到「${gone.trim()}」：\n${told.at(-1).text}`);
+
+      for (const one of ['say1', 'say2']) await agentWrite(`elements/${one}`, { x: made.get(one).x + 200, y: made.get(one).y + 150 });
+      const moved = await until('一起挪走后范围框跟着走', async () => {
+        const seen = await framed(['say1', 'say2'], '挪走后的范围框');
+        return seen.area[0] > two.area[0] + 5 && seen.area[1] > two.area[1] + 3 && seen;
+      });
+
+      await comments.move(fileId, thread.id, thread.anchor, { ...thread.location, ids: ['say2'] });
+      await framed(['say2'], 'location.ids 只剩 say2（锚点串还写着三样）时范围框只围 say2');
+
+      // 「发给」：编辑器经 recipients 能力看到和外壳一样的清单，换一个，下拉框跟着变。
+      const choice = () => inView(`openartifacts.use('recipients').then((one) => ({ ...one.get(), select: document.querySelector('#ca-shell .ca-target select').value }))`);
+      const first = await choice();
+      if (first.chosen !== SESSION || first.select !== SESSION || !first.options.some((one) => one.id === OTHER)) throw new Error(`发给谁不对：${JSON.stringify(first)}`);
+      await inView(`openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(OTHER)}))`);
+      const second = await choice();
+      if (second.chosen !== OTHER || second.select !== OTHER) throw new Error(`换了之后不对：${JSON.stringify(second)}`);
+      await comments.reply(fileId, thread.id, '再发一次');
+      await inView(`openartifacts.use('comments').then((one) => one.sendToAgent(${JSON.stringify(thread.id)}))`);
+      if (told.at(-1).session !== OTHER) throw new Error(`应发给选中的 ${OTHER}：${told.at(-1).session}`);
+      await inView(`openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(SESSION)}))`);
+
+      return `入口开出留话框：${opened.join('、')}；点选 ${ids.join('、')} 直接发，来信「${wanted.trim()}」，「${sight}」；范围框三样 ${three.area.map(Math.round).join(',')} → 删 say3 ${two.area.map(Math.round).join(',')} → 挪走 ${moved.area.map(Math.round).join(',')}；改「发给」到 ${OTHER} 后发到了那里`;
+    } finally {
+      for (const one of (await comments.list(fileId)).threads.filter((each) => each.messages[0]?.text === '这三个对齐一下')) await comments.remove(fileId, one.id);
+      await buffer.write(fileId, ids.map((one) => ({ op: 'delete', path: `elements/${one}` })), { actor: 'agent', session: SESSION });
+      await until('这条批注的图钉和卡片收起', async () => !(await deepHas('[data-comment-card]')));
+      await key('Escape', 'Escape', 27);
+    }
+  });
+
   // 事件流一直连不上（503）时重新打开：白板上已有的批注（新加一条没处理的）、版本面板、保存状态都在，不靠任何实时事件；
   // 栏上保存状态照快照是「已保存」，同时看得出断开了；事件流连上后断开的提示消失。
   await step('reopen-no-live-events', '白板上已有批注时，事件流一直连不上也照样打开：批注、版本面板有内容，保存状态是已保存且看得出断开，不靠任何实时事件', async () => {

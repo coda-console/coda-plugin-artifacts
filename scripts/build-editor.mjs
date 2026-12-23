@@ -45,7 +45,8 @@ const EDITORS = {
 };
 
 // 单测不装依赖：撤销历史用的几个文件从同一份锁定的依赖里原样抄一份给它（markdown 的 fixtures）。
-const FIXTURES = [['@codemirror/state', 'dist/index.js', 'state.mjs'], ['@codemirror/commands', 'dist/index.js', 'commands.mjs'], ['@marijn/find-cluster-break', 'src/index.js', 'find-cluster-break.mjs']];
+const FIXTURES = [['@codemirror/state', 'dist/index.js', 'state.mjs'], ['@codemirror/commands', 'dist/index.js', 'commands.mjs'], ['@marijn/find-cluster-break', 'src/index.js', 'find-cluster-break.mjs'],
+  ['@lezer/common', 'dist/index.js', 'lezer-common.mjs'], ['@lezer/highlight', 'dist/index.js', 'lezer-highlight.mjs'], ['@lezer/markdown', 'dist/index.js', 'lezer-markdown.mjs']];
 async function copyFixtures(work, dir) {
   const rows = [];
   await mkdir(dir, { recursive: true });
@@ -58,7 +59,7 @@ async function copyFixtures(work, dir) {
   }
   await writeFile(join(dir, 'README.md'), `# 单测用的 CodeMirror
 
-由 \`scripts/build-editor.mjs markdown\` 从文档编辑器锁定的依赖里原样抄来，不要手改。只给单测用（\`test/support/headless-markdown.mjs\`），不进插件。
+由 \`scripts/build-editor.mjs markdown\` 从文档编辑器锁定的依赖里原样抄来，不要手改。只给单测用（\`test/support/headless-markdown.mjs\`、\`test/support/markdown-tools.mjs\`），不进插件。
 
 | 文件 | 出处 | 许可（同名的 .LICENSE） |
 | --- | --- | --- |

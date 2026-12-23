@@ -4,7 +4,7 @@
 //
 // 「几处」是采纳前后按差异认出来的改动段：先按行，改动的那一块里把相像的行配成对，配上的再按词比。所以同一段里别的句子
 // 改过不算改到这一处，删掉一行也不会让下一段被认成删了重写。纯函数，不引 node: 模块。
-import { diff, lines, tokenDiff, tokens } from './diff.mjs';
+import { charFrom, charUpTo, diff, lines, tokenDiff, tokens, whole, wordwise } from './diff.mjs';
 
 /**
  * 一次采纳：`before` 是这块面板动手之前这几处的样子（连着采纳过几次的，各处都取第一次之前的），`after` 是写进去的整份。
@@ -62,6 +62,7 @@ const ends = (one, other) => {
 };
 
 const empty = (line) => line.trim() === '';
+const UNIT = /[\p{L}\p{N}_]/u; // 数和词里的字
 const PAIR = 8; // 对上一行抵得上多留住几个字：两边行数一样时按先后一行对一行，不当成删一行、又插一行
 const LABEL = 40; // 开头的名目一样（「地点：」）抵得上多留住这么多字：内容整个换掉了，也还是那一行
 const labelOf = (line) => /^[^：:。]{1,12}[：:]/.exec(line)?.[0];
@@ -125,17 +126,18 @@ function bySentence(x, y, hunk, before, after) {
   const removed = hunk.bs === hunk.be;
   if (!removed && hunk.as !== hunk.ae) return hunk;
   const [list, from, to] = removed ? [x, hunk.as, hunk.ae] : [y, hunk.bs, hunk.be];
-  const whole = (by) => STOP.test(list[to + by - 1]) && (from + by === 0 || STOP.test(list[from + by - 1]));
+  const sentence = (by) => STOP.test(list[to + by - 1]) && (from + by === 0 || STOP.test(list[from + by - 1]));
   const moved = (by) => ({ as: hunk.as + by, ae: hunk.ae + by, bs: hunk.bs + by, be: hunk.be + by });
-  if (whole(0)) return hunk;
+  if (sentence(0)) return hunk;
   const low = Math.max((before?.ae ?? -1) + 1 - hunk.as, (before?.be ?? -1) + 1 - hunk.bs);
   const high = Math.min((after?.as ?? x.length + 1) - 1 - hunk.ae, (after?.bs ?? y.length + 1) - 1 - hunk.be);
-  for (let by = 1; by <= high && list[from + by - 1] === list[to + by - 1]; by += 1) if (whole(by)) return moved(by);
-  for (let by = -1; by >= low && list[from + by] === list[to + by]; by -= 1) if (whole(by)) return moved(by);
+  for (let by = 1; by <= high && list[from + by - 1] === list[to + by - 1]; by += 1) if (sentence(by)) return moved(by);
+  for (let by = -1; by >= low && list[from + by] === list[to + by]; by -= 1) if (sentence(by)) return moved(by);
   return hunk;
 }
 
-// 从 `from` 到 `to` 要换掉的几段 [{ start, end, text }]，坐标是 `from` 的，从前到后。
+// 从 `from` 到 `to` 要换掉的几段 [{ start, end, text }]，坐标是 `from` 的，从前到后。按整个数、整个词算（diff.mjs 的 wordwise）：
+// 把一个数接长了是换掉它，在它旁边添单位不是。
 function editsOf(from, to) {
   const [a, b] = [lines(from), lines(to)];
   const starts = [0];
@@ -157,13 +159,20 @@ function editsOf(from, to) {
         const { x, y, hunks } = within(a[pi], b[pj]);
         const at = [starts[pi]];
         for (const token of x) at.push(at.at(-1) + token.length);
-        for (const hunk of hunks) replace(at[hunk.as], at[hunk.ae], y.slice(hunk.bs, hunk.be).join(''));
+        for (const hunk of hunks) {
+          // 数字和单位算在一个词里比出来的，两头一样的字不算换。
+          const text = y.slice(hunk.bs, hunk.be).join('');
+          let [start, end, head, tail] = [at[hunk.as], at[hunk.ae], 0, text.length];
+          for (let one; start < end && head < tail && UNIT.test((one = charFrom(text, head))) && charFrom(from, start) === one; ) [start, head] = [start + one.length, head + one.length];
+          for (let one; start < end && head < tail && UNIT.test((one = charUpTo(text, tail))) && charUpTo(from, end) === one; ) [end, tail] = [end - one.length, tail - one.length];
+          replace(start, end, text.slice(head, tail));
+        }
       }
       i = pi + 1;
       j = pj + 1;
     }
   }
-  return out;
+  return wordwise(from, out.map(({ start, end, text }) => ({ from: start, to: end, insert: text }))).map((one) => ({ start: one.from, end: one.to, text: one.insert }));
 }
 
 // 后来的一处改动有没有碰到采纳改到的一处（都是「采纳后」里的坐标）。只挨着不算；删掉的地方（空段）要正好插在那里、或把那里包住才算。
@@ -214,15 +223,27 @@ function restored({ before, after, over }, text, some = false) {
   const back = (words) => words !== '' && text.includes(words) && !after.includes(words);
   const returned = (spot) => spot.start === spot.end && spot.text.includes('\n') && back(spot.text.trim());
   if (!some && free.some(returned)) return null;
-  const mine = some ? free.filter((spot) => spot && !returned(spot)) : free;
-  let out = '';
-  let at = 0;
-  // 同一个起点上，只插不删的排在前面。
-  for (const edit of [...mine, ...later].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    out += full.slice(at, edit.start) + edit.text;
-    at = edit.end;
+  const others = new Set(later);
+  for (let mine = some ? free.filter((spot) => spot && !returned(spot)) : free; ; ) {
+    let out = '';
+    let at = 0;
+    const edges = [];
+    // 同一个起点上，只插不删的排在前面。
+    for (const edit of [...mine, ...later].sort((a, b) => a.start - b.start || a.end - b.end)) {
+      out += full.slice(at, edit.start);
+      edges.push([edit, out.length, out.length + edit.text.length]);
+      out += edit.text;
+      at = edit.end;
+    }
+    out += full.slice(at);
+    // 放回来的和别处写的接成了一个数、一个词：那一处不能放。
+    // 紧跟在后面的那个数也不能变：`-5` 前面放回 `10-`，那一横就不是负号了。
+    const turned = (edit, end) => whole(full, edit.end, full.length) && !whole(out, end, out.length);
+    const glued = new Set(edges.filter(([edit, start, end]) => !others.has(edit) && (!whole(out, start, end) || turned(edit, end))).map(([edit]) => edit));
+    if (glued.size === 0) return unpadded(out, text);
+    if (!some) return null;
+    mine = mine.filter((spot) => !glued.has(spot));
   }
-  return unpadded(out + full.slice(at), text);
 }
 
 /** `text` 里这次采纳改到的几处是不是都还是它留下的样子。 */
