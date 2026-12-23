@@ -10,7 +10,10 @@
 
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Watched<T> { get(): T; subscribe(watcher: (value: T) => void): () => void }
-/** 往外框给的格子里画东西，回答卸载。格子关掉就卸载。里面去往内容的条目带 data-goto 并调 `chrome.went()`；不许再开菜单。 */
+/**
+ * 往外框给的格子里画东西，回答卸载。格子关掉就卸载。里面去往内容的条目带 data-goto 并调 `chrome.went()`；不许再开菜单。
+ * 同一格开着的时候只画一次：停右、停下、弹成小窗之间换，只改格子的位置和大小，不重画，节点也不搬家（里面可能正拖着滑杆、打着字、滚到一半）。
+ */
 export type Mount = (host: HTMLElement) => () => void;
 
 /** 图标：外框认得的名字；一次性的图标给 24×24 描边 SVG 的内部标记（代码里写死的，不许拼别人的文字）。 */
@@ -30,6 +33,8 @@ export interface Act {
   text?: boolean;
   on?: boolean;
   disabled?: boolean;
+  /** 快捷键（⌘Z），写在 Mac 的悬停提示里。 */
+  keys?: string;
   /** 只给「去内容上」的（选一个形状去画、跳到分区）。当场生效的（换颜色、撤销）不给，层留着。 */
   goto?: boolean;
   run(): void;
@@ -87,7 +92,10 @@ export interface Review {
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
 export interface Selection { rect(): Rect | null; tools: Groups; panel?(): void; say?(): void }
-/** 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。 */
+/**
+ * 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。
+ * `anchor()` 回答 null（批注脱开了，或说的是整份）：Mac 停在内容右上、右上那块的下面。东西在屏外时，编辑器先带人过去再调。
+ */
 export interface Near { anchor(): Rect | null; content: Mount; closed(): void }
 
 export type BlockId = 'tune' | 'comments';
@@ -136,7 +144,8 @@ export interface Layout { wide: boolean; dock: 'none' | 'right' | 'bottom' | 'fl
 
 /**
  * 外框画的按钮不抢焦点（正在打的字、键盘都留着），根上带 `data-wb-chrome`。
- * Esc：有层或块开着时外框先收最上面的一样并吃掉这一下；没有才轮到编辑器。点旁边：收掉层，这一下照样落到内容上。
+ * Esc：有层或块开着时外框先收最上面的一样并吃掉这一下；没有才轮到编辑器。点旁边：收掉层，这一下照样落到内容上（选中、放光标），
+ * 但不再算一次「点空白」：手机上收层的那一点不切换藏和现。
  */
 export interface Chrome {
   bottom(bar: Bottom | null): void;
