@@ -340,10 +340,10 @@ test('依据记录没有、内容坏了：照旧当没有', async (t) => {
 // ---- 提交（第 4.5、5.1 节）----
 
 const INFO = { id: 'pr-1', title: '间距', session: 's1', item: null };
-function commitEnv(env, entries = { 'pr-1': INFO }, { failing = false } = {}) {
+function commitEnv(env, entries = { 'pr-1': INFO }, { failing = false, get = async (id, proposal) => entries[proposal] ?? null } = {}) {
   const adopted = [];
   const proposals = {
-    get: async (id, proposal) => entries[proposal] ?? null,
+    get,
     adopted: async (id, proposal) => {
       adopted.push(proposal);
       if (failing) throw new Error('记不下');
@@ -416,6 +416,71 @@ test('提交的重交：回答原来的回执、不重复写；同时发两次�
   assert.equal((await docOf(env, 'elements/e3')).x, 99);
   assert.equal(adopted.length, notified, '认出来的重交不再通知');
   assert.equal((await commit(adopt(1, 'c-1', move(21)))).body.error.code, 'operation_reused');
+});
+
+/** 发一次提交，等到模块读完它的正文（编号读到了才认得）。 */
+const arrive = async (sending) => (await new Promise((resolve) => setTimeout(resolve, 20)), { sending });
+/** 一直没有结果。 */
+const pending = async (promise) => (await Promise.race([promise.then(() => 'done'), new Promise((resolve) => setTimeout(resolve, 60, 'pending'))])) === 'pending';
+
+for (const [where, stick] of [
+  // 进队列之前：认过重交，正在取面板。
+  ['取面板', (env, gate) => ({ get: async () => (await gate, INFO) })],
+  // 排在批注的队列里；不带方案的排在这个文件的队列里。
+  ['批注的队列', (env, gate) => (env.comments.exclusive(env.id, () => gate), {})],
+  ['文件的队列', (env, gate) => (env.buffer.write(env.id, [update('elements/e4', { x: 5 })], { actor: 'person', check: async () => { await gate; throw new Error('不写'); } }).catch(() => {}), { plain: true })],
+]) {
+  test(`查回执：同一编号的提交卡在${where}，等到有了结果才回答，写成了给回执、被拒了才是 not_found；别的编号不等`, async (t) => {
+    const env = await env3(t);
+    for (const [operation, version, status] of [['c-1', 1, 200], ['c-2', 9, 409]]) {
+      const gate = Promise.withResolvers();
+      const { plain, ...options } = stick(env, gate.promise);
+      const { commit, svc } = commitEnv(env, undefined, options);
+      const ask = (one) => svc('GET', `/files/${env.id}/operations/${one}`);
+      const { sending } = await arrive(commit((plain ? body : adopt)(version, operation, move(20))));
+      const asked = ask(operation);
+      assert.ok(await pending(asked), '提交还没有结果就回答了');
+      assert.equal((await ask('c-3')).status, 404);
+      gate.resolve();
+      const [done, answered] = [await sending, await asked];
+      assert.equal(done.status, status);
+      if (status === 200) assert.deepEqual(answered, done);
+      else assert.deepEqual([answered.status, answered.body.error.code], [404, 'not_found']);
+    }
+  });
+}
+
+test('查回执：同一编号两次重交叠着，一次有了结果还不够，都做完才回答', async (t) => {
+  const env = await env3(t);
+  const gates = [Promise.withResolvers(), Promise.withResolvers()];
+  const waits = gates.map(({ promise }) => promise);
+  const { commit, svc } = commitEnv(env, undefined, { get: () => waits.shift() ?? INFO });
+  const both = [];
+  for (let time = 0; time < 2; time += 1) both.push((await arrive(commit(adopt(1, 'c-1', move(20))))).sending);
+  const asked = svc('GET', `/files/${env.id}/operations/c-1`);
+  gates[0].resolve(null);
+  assert.equal((await both[0]).status, 404);
+  assert.ok(await pending(asked), '还有一次没做完就回答了');
+  gates[1].resolve(INFO);
+  assert.equal((await both[1]).status, 200);
+  assert.deepEqual((await asked).body, (await both[1]).body);
+});
+
+test('查回执：等的时候模块关了，以 unavailable 回答，不挂着；重启后只看版本记录', async (t) => {
+  const env = await env3(t);
+  const gate = Promise.withResolvers();
+  const { commit, svc } = commitEnv(env, undefined, { get: async () => (await gate.promise, INFO) });
+  const ask = () => svc('GET', `/files/${env.id}/operations/c-1`);
+  const { sending } = await arrive(commit(adopt(1, 'c-1', move(20))));
+  const asked = ask();
+  assert.ok(await pending(asked));
+  const again = await restart(t, env);
+  assert.deepEqual([(await asked).status, (await asked).body.error.code], [503, 'unavailable']);
+  assert.equal((await ask()).body.error.code, 'unavailable', '关了之后来问的，那次还没有结果');
+  assert.equal((await commitEnv(again).svc('GET', `/files/${env.id}/operations/c-1`)).body.error.code, 'not_found');
+  gate.resolve();
+  assert.equal((await sending).body.error.code, 'unavailable');
+  assert.equal(await versionOf(again), 1);
 });
 
 test('提交取值和现在一样：文件不变、不产生版本，回执照记', async (t) => {

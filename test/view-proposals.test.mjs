@@ -149,29 +149,24 @@ test('采纳：头一次没收到回答，重交又被不是模块的失败挡�
   await assert.rejects(commitOf(capability, 3), { code: 'unavailable', message: '白板没收下这次改动，什么都没写' });
 });
 
-test('不确定的那次后来怎样了：只查不交；读不到、不回答就接着等，重连了马上再查；连着两次都没有才算没写进去', { timeout: 5000 }, async (t) => {
+test('不确定的那次后来怎样了：只查不交；读不到、不回答就接着等，重连了马上再查；一次「没有」就是没写进去', { timeout: 5000 }, async (t) => {
   const receipt = { operation: 'view-1', version: 4, at: '', changed: ['elements/a'] };
-  const none = [404, { error: { code: 'not_found', message: '没有' } }];
-  const answers = { outcomes: () => [200, { rev: 0, items: [] }] };
-  const { capability, take, sent } = await setup(t, { limits: { attempt: 60, commit: 400 }, answers });
-  // 没有、读不到、不回答、没有、没有。
-  const turns = [none, null, 'hang', none, none];
+  const answers = {};
+  const { capability, take, sent, seen } = await setup(t, { limits: { attempt: 60, commit: 400 }, answers });
+  const others = () => seen.filter(({ path }) => path !== 'operations/view-1').length;
+  const before = others();
+  // 连不上、挂着不回答（模块在等那次提交做完）、版本记录读不了、没有。
+  const turns = [null, 'hang', [500, { error: { code: 'log_failed', message: '版本记录读不了' } }], [404, { error: { code: 'not_found', message: '没有' } }]];
   answers['operations/view-1'] = () => turns.shift();
   assert.equal(await capability.outcomeOf('view-1'), null);
-  assert.equal(turns.length, 0);
-  // 前面排着的提交还没做完，模块不回答 outcomes：回执里没有说明不了什么。
-  answers.outcomes = () => 'hang';
-  answers['operations/view-1'] = () => none;
-  const asked = sent('operations/view-1').length;
+  assert.deepEqual([turns.length, sent('operations/view-1').length, others()], [0, 4, before]);
+  // 写成了：和平常一样，等那一版到了才算完。
+  answers['operations/view-1'] = () => null;
   let got;
   const outcome = capability.outcomeOf('view-1').then((one) => (got = one));
-  while (sent('outcomes').length < 8) await new Promise((resolve) => setTimeout(resolve, 10));
+  while (sent('operations/view-1').length < 7) await new Promise((resolve) => setTimeout(resolve, 10)); // 问了三次，接下来歇一秒
   assert.equal(got, undefined);
-  assert.equal(sent('operations/view-1').length, asked);
-  // 写成了：和平常一样，等那一版到了才算完。
-  answers.outcomes = () => [200, { rev: 0, items: [] }];
   answers['operations/view-1'] = () => [200, receipt];
-  await new Promise((resolve) => setTimeout(resolve, 80)); // 上一次问的到了时限，正歇着
   const from = performance.now();
   take({ type: 'snapshot', epoch: 'e', seq: 6, version: 4, documents: [] });
   await outcome;

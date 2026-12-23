@@ -372,14 +372,15 @@ test('采纳的取值在盘上读不出来了：照样算采纳过，控件回�
 
 /* ---------- 回答丢了，直到总时限：不确定写进去没有 ---------- */
 
-/** 采纳 2 倍而回答都丢了；人先在 a 上改过一步。回答 { env, view, outage, xs(), known() }：known 等到弄清了。 */
-async function unsure(t, commits, { lookups, ...more } = {}) {
+/** 采纳 2 倍而回答都丢了；人先在 a 上改过一步。`stuck`：模块取面板等它。回答 { env, view, outage, xs(), known() }：known 等到弄清了。 */
+async function unsure(t, commits, { lookups, stuck, ...more } = {}) {
   const env = await adoptPage(t, { compute: GAP, elements: BOARD, ...more });
   const view = await env.open();
   view.edit(change('a', { text: '采纳之前改的' }));
   await view.quiet();
   await view.turn(2);
   const outage = env.outage(commits, { lookups });
+  env.stick(stuck);
   await view.adopt();
   assert.equal(view.state().busy, false);
   return {
@@ -436,7 +437,7 @@ test('采纳没写成、回执一直没拿到：查清了归还占位，说没�
 });
 
 test('不确定而回执暂时读不到：接着等；白板已经是采纳后的样子，这时再调也不叠加', async (t) => {
-  const { view, now, known } = await unsure(t, 'written', { lookups: 'queue' });
+  const { view, now, known } = await unsure(t, 'written', { lookups: 'first' });
   await waitFor(() => view.effect() && Object.keys(view.effect()).length === 0, '效果和白板一样了');
   assert.equal(view.places(), 1);
   assert.equal(view.state().ready, false);
@@ -540,6 +541,20 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
     assert.deepEqual(await now(), [commits === 'written' ? MINE : '便签', 200, 400]);
   });
 }
+
+test('提交到了模块，卡在取面板（还没进队列）：查回执等着它，写成了照样一步退回，不先说没写进去', async (t) => {
+  const gate = Promise.withResolvers();
+  const { env, view, now, known, outage } = await unsure(t, 'slow', { stuck: gate.promise });
+  outage.over();
+  await env.sleep(700); // 头一次查的回答够来几遍了
+  assert.deepEqual([view.places(), view.state().unsure, view.state().news], [1, 1, null]);
+  gate.resolve();
+  await known();
+  assert.deepEqual([view.state().adopted, view.state().dirty], [{ times: 2 }, false]);
+  assert.deepEqual(await now(), [MINE, 400, 400]);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 200, 400]);
+});
 
 test('提交堵在路上，查过说没写进去之后才落进去：补上撤销的那一步', async (t) => {
   const { view, outage, now, known } = await unsure(t, 'late');

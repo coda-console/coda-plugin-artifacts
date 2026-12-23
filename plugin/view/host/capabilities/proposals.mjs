@@ -18,8 +18,8 @@
 //   依据变了：以 code 'stale' 失败，没有写。正好没有新的事件时（事件说的版本号没记成），向模块问一次现在是第几版（也在总时限里），下一次才对得上。
 //   到总时限还不明，就以 code 'unsure' 失败，带着操作编号（operation）：可能写进去了。之后只查、不再交。别的失败都是确实没写。
 // - outcomeOf：不明的那次后来怎样了，弄清为止：写成了回答回执（和 commit 一样等那一版到了编辑器），没写进去回答 null。读不到就接着等，重连后马上再查。
-//   查回执（GET /operations/<编号>）只读版本记录，不等模块里还排着的提交；所以每轮先读一次 /outcomes（和提交排同一个队列，排在它前面的都做完了才回答），
-//   连着两轮都没有才算没写进去。
+//   查回执（GET /operations/<编号>）时模块自己等同一编号正在做的提交，所以一次「没有」就是没写进去；请求还在路上、更晚才到模块的，
+//   由编辑器从采纳记录里认出来（collab/proposal-panel.ts 的 recover）。
 // - 每个请求都有单次时限（limits.attempt）：挂住一次不会让列表不再刷新，也不会卡住别的。
 import { isLocked, isPath, isPersisted, settled } from '../../../lib/formats/board-paths.mjs';
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
@@ -337,18 +337,14 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
       return receipt;
     },
     async outcomeOf(operation) {
-      for (let tries = 0, misses = 0; !signal.aborted; tries += 1) {
+      for (let tries = 0; !signal.aborted; tries += 1) {
         try {
-          await read('outcomes');
-          const receipt = await read(`operations/${encodeURIComponent(operation)}`).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
-          if (receipt) {
-            await come(receipt);
-            return receipt;
-          }
-          misses += 1;
-          if (misses === 2) return null;
-        } catch {
-          misses = 0; // 读不到：什么也说明不了
+          const receipt = await read(`operations/${encodeURIComponent(operation)}`);
+          await come(receipt);
+          return receipt;
+        } catch (error) {
+          if (error.code === 'not_found') return null;
+          // 别的都是没读到：什么也说明不了。
         }
         if (!signal.aborted) await nap(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);
       }

@@ -310,6 +310,12 @@ export async function round(t, seed, always) {
     if (view.places() !== 0) problems.push(`${what}：撤销栈里还占着 ${view.places()} 个位置`);
     if (canUndo !== mine > 0 || canRedo !== redo > 0 || redoDepth !== redo) problems.push(`${what}：应该能撤销 ${mine} 步、重做 ${redo} 步，是 ${canUndo ? '能' : '不能'}撤销、重做 ${redoDepth} 步`);
   };
+  /** 提交到了模块，做得慢，到总时限还没做完；这时已经查得了，模块要等它做完才答。 */
+  const dawdle = () => {
+    tags.add('不确定（还在做）');
+    env.stick(new Promise((resolve) => setTimeout(resolve, 1500)).then(() => env.stick(null)));
+    return env.outage('slow', { lookups: false });
+  };
   /** 不确定的都查清了，占的位置都有了着落。 */
   const cleared = () => waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '查清了').catch(() => {}); // 没等到的，下面查步数时会说
   const settled = async (what) => {
@@ -452,7 +458,8 @@ export async function round(t, seed, always) {
         // 回执还没到，又在另一块面板上采纳；两个回执按任意先后到。后采纳的在上面，一次撤销退的是它。
         // 先的那笔有时一直没有回答，后的那笔都写成了才查清。
         const dropped = chance(40);
-        const releases = [dropped ? (env.outage('written'), () => outage.over()) : env.hold('/commit')];
+        const slow = dropped && chance(50) && dawdle();
+        const releases = [dropped ? (slow || env.outage('written'), () => outage.over()) : env.hold('/commit')];
         const adoptions = [view.adopt()];
         if (dropped) await adoptions[0];
         const outage = dropped && env.outage('through');
@@ -497,7 +504,7 @@ export async function round(t, seed, always) {
         // 有时回答一直丢到总时限，读到之前或之后才查清。
         const dropped = chance(45);
         const slow = dropped && chance(50);
-        const outage = dropped && env.outage('written');
+        const outage = dropped && ((!slow && chance(50) && dawdle()) || env.outage('written'));
         const release = dropped ? outage.over : env.hold('/commit');
         const adopting = view.adopt();
         await waitFor(async () => !same(await env.docs(), now) && differences(await env.docs(), effectOn(start, times), { order: !mixed }).length === 0, '模块写成').catch(() => problems.push(`没写成：${view.state().problem ?? view.state().news}`));

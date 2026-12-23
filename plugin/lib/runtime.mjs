@@ -7,6 +7,8 @@
 //   什么都不写），采纳告知这次不说；读到、写成之后要记的那一步只警告、不写盘（不能盖掉别的会话的），改动排在内存里，读得出来时按先后在盘上那份上做。
 // - 核对依据不在这里做：缓冲层在写入的同一个串行任务里（磁盘上的外部改动并进来之后）调这里给的判断（unchangedSince、exactly）。
 // - 操作编号：同一编号、同样的内容回答原来的结果（缓冲层按版本记录认，进程重启后也认得）；同一编号内容不同报 operation_reused。
+// - 查回执：视图的提交从一进来到有了结果都记着（只在内存里），同一编号的先等它们做完再读版本记录。所以「没有」是确定的：到过模块的都算完了，
+//   没有这次提交；请求还在路上的不算。进程重启后没有正在做的，版本记录就是全部。
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -88,8 +90,37 @@ export function createRuntime({ state, buffer }) {
   const telling = new Map(); // 文件编号 + 会话 → 已经告知、还没确认的最后一次采纳的操作编号
   const unsaved = new Set(); // 内存里记下了、还没写进盘的文件编号
   const waiting = new Map(); // 文件编号 → 盘上那份读不出来时没做成的改动 [会话, change]，按先后
+  const doing = new Map(); // 文件编号 → Map(操作编号 → Set(正在做的提交 { done, leave }))
   const pathOf = (id) => join(fileDir(state, id), RUNTIME_FILE);
   const keyOf = (id, session) => `${id}\0${session}`;
+
+  /** 包住提交：一进来就记下，有了结果（成或败）再去掉。 */
+  const tracked = (submit) => (id, body, options) => {
+    const result = submit(id, body, options);
+    const { promise: done, resolve, reject } = Promise.withResolvers();
+    done.catch(() => {}); // 可能没有人在等
+    const one = { done, leave: () => reject(new BufferError('unavailable', '文件已释放，这次提交还没有结果')) };
+    const { operation } = body;
+    if (!doing.has(id)) doing.set(id, new Map());
+    const ofFile = doing.get(id);
+    if (!ofFile.has(operation)) ofFile.set(operation, new Set());
+    const same = ofFile.get(operation).add(one);
+    const end = () => {
+      same.delete(one);
+      if (same.size === 0) ofFile.delete(operation);
+      if (ofFile.size === 0) doing.delete(id);
+      resolve();
+    };
+    result.then(end, end);
+    return result;
+  };
+  /** 等到没有这个编号的提交正在做。文件释放了（模块关闭）还没有结果的，以 unavailable 失败，不一直等。 */
+  const finished = async (id, operation) => {
+    for (let same; (same = doing.get(id)?.get(operation)); ) await Promise.all([...same].map(({ done }) => done));
+  };
+  buffer.onRelease?.((id) => {
+    for (const same of doing.get(id)?.values() ?? []) for (const { leave } of same) leave();
+  });
 
   const enqueue = (id, task) => {
     const run = (queues.get(id) ?? Promise.resolve()).then(task);
@@ -251,7 +282,7 @@ export function createRuntime({ state, buffer }) {
      * `proposals`：方案的存储 { get(文件编号, 方案编号), adopted(文件编号, 方案编号)（写成了，通知它） }，没有注入时带方案的提交报 not_found。
      * 回答回执。
      */
-    async commit(id, body, { comments, proposals = null }) {
+    commit: tracked(async (id, body, { comments, proposals = null }) => {
       const { session = null, basis, operation, proposal = null, inputs = null, writes } = body;
       if (session !== null && (typeof session !== 'string' || !session || session.length > 200)) throw new BufferError('invalid', 'session 应为视图所在的会话编号');
       checkOperation(operation);
@@ -315,11 +346,12 @@ export function createRuntime({ state, buffer }) {
         }
       }
       return finish(record);
-    },
+    }),
 
-    /** 凭操作编号查回执；没有这次提交（没提交过，或被拒绝）报 not_found。只读版本记录，不载入文件。 */
+    /** 凭操作编号查回执，同一编号正在做的先等它有结果；没有这次提交（没提交过，或被拒绝）报 not_found。只读版本记录，不载入文件。 */
     async receipt(id, operation) {
       checkOperation(operation);
+      await finished(id, operation);
       const record = (await recorded(id)).find((one) => one.operation === operation);
       if (!record) throw new BufferError('not_found', `没有这次提交：${operation}`);
       return receiptFor(id, record);

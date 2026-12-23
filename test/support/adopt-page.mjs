@@ -4,6 +4,7 @@ import { setMaxListeners } from 'node:events';
 import { nodeSpawn } from '../../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectDb } from '../../plugin/view/host/capabilities/db.mjs';
 import { connectProposals } from '../../plugin/view/host/capabilities/proposals.mjs';
+import { proposalsFor } from '../../plugin/lib/proposals.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
 import { FILE, loadLib, startEnv } from './env.mjs';
@@ -76,6 +77,13 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
   const held = new Map();
   const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
+  let stuck = null; // 模块取面板时等它：提交到了，还没进队列
+  const slowed = () => {
+    const proposals = proposalsFor(env.buffer, env.state);
+    const { get } = proposals;
+    proposals.get = async (...given) => (await stuck, get(...given));
+  };
+  slowed();
   let out = null; // 正断着：{ commits, late }
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
@@ -86,11 +94,15 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       sent += 1;
       // 写成了，回答丢在路上；或者压根没送到（late：先压着，deliver 时才到模块）。
       if (out.commits === 'written') await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
+      if (out.commits === 'slow') env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
       if (out.commits === 'late') out.late ??= () => env.handler(new Request(`http://service/${path}`, { method: init.method, body: init.body }), { caller: { local: true }, signal: new AbortController().signal });
       throw new TypeError('断开');
     }
     if (path.endsWith('/commit')) sent += 1;
-    if (out?.lookups && (path.endsWith('/outcomes') || (out.lookups !== 'queue' && /\/operations\/[^/]+$/.test(path)))) throw new TypeError('断开');
+    if (out && /\/operations\/[^/]+$/.test(path)) {
+      if (out.lookups === true) throw new TypeError('断开');
+      if (out.lookups === 'first') ((out.lookups = false), await out.gate.promise);
+    }
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
     await [...held].find(([end]) => path.endsWith(end))?.[1];
     if (forgotten && /\/(proposals|operations\/[^/]+)$/.test(path) && answer.ok) {
@@ -211,22 +223,25 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       await env.buffer.close();
       const { workspace, state } = env;
       Object.assign(env, await startEnv({ lib: await loadLib(), workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((one) => [one, workspaceOf(workspace)])) }));
+      slowed();
       t.after(() => env.buffer.close().catch(() => {}));
     },
+    /** 提交到了模块，取面板（进队列之前）要等 `promise`。 */
+    stick: (promise) => (stuck = promise),
     /** 采纳的取值从此读不出来（存大段文字的文件丢了）。 */
     forget: () => (forgotten = true),
     /** 交过几次提交（重交的也算）。 */
     sent: () => sent,
     /**
-     * 提交的回答都丢了，直到总时限。`commits`：'written' 写成了，'never' 没送到，'late' 压着、deliver() 时才到模块，'through' 照常；
-     * `lookups`：查回执也读不到（'queue'：只有排着队的读不到，版本记录照常）。回答 { over(), deliver() }。
+     * 提交的回答都丢了，直到总时限。`commits`：'written' 写成了，'slow' 到了模块、没等它做完，'never' 没送到，'late' 压着、deliver() 时才到模块，'through' 照常；
+     * `lookups`：查回执也读不到（'first'：只有头一次查，也就是查这次提交的，挂到 over() 才回答）。回答 { over(), deliver() }。
      */
     outage(commits, { lookups = true } = {}) {
-      const mine = (out = { commits, lookups, late: null });
+      const mine = (out = { commits, lookups, late: null, gate: Promise.withResolvers() });
       const { commit } = limits;
       if (commits !== 'through') limits.commit = 40;
       return {
-        over: () => ((out = null), (limits.commit = commit)),
+        over: () => ((out = null), mine.gate.resolve(), (limits.commit = commit)),
         deliver: () => mine.late(),
       };
     },

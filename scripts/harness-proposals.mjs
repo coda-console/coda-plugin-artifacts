@@ -866,12 +866,13 @@ export async function proposalChecks(h) {
   });
 
   await step('proposal-unsure', '一直没有回答：先写不确定，不占着人；连上以后写成了的一步退回，没写成的说一声、能再点；都不重交', async () => {
-    // 页面里：提交没有回答（sent：写成了，回答丢在路上；不然没送出去），钟拨过总时限；查回执要等的那一样先读不到，lit() 之后才行。
+    // 页面里：提交没有回答（sent：写成了，回答丢在路上；不然没送出去），钟拨过总时限；头一次查回执（查的就是这次提交）挂到 lit() 才回答。
     const dark = (sent) => evaluate(view(), `(() => {
-      const real = window.fetch, clock = performance.now;
-      window.__lit = () => { window.fetch = real; };
+      const real = window.fetch, clock = performance.now, gate = Promise.withResolvers();
+      let asked = false;
+      window.__lit = () => { window.fetch = real; gate.resolve(); };
       window.fetch = async (input, init) => {
-        if (String(input).endsWith('/outcomes')) throw new TypeError('断开');
+        if (!asked && String(input).includes('/operations/')) { asked = true; await gate.promise; }
         if (!String(input).endsWith('/commit')) return real(input, init);
         if (${sent}) await real(input, init).catch(() => {});
         performance.now = () => clock.call(performance) + 60000;
