@@ -1,6 +1,7 @@
 // 方案的核对和补全（docs/runtime.md 第 4.1、4.2 节）：模块收下助手的方案时、视图装入时、技能里的脚本试跑时用同一份。
 // compute 是别人写的代码：这里只核对大小和语法，任何时候都不执行它。
 import { BufferError } from '../errors.mjs';
+import { oneLine } from '../text.mjs';
 import { sourceProblem } from './source.mjs';
 import { isPlainObject, utf8Bytes } from './values.mjs';
 
@@ -16,6 +17,11 @@ export const LIMITS = Object.freeze({
   computeMs: 250, // 每次计算
   firstComputeMs: 2000, // 起 Worker、装入快照之后的第一次
 });
+
+/** 面板算不出来时，报错原文最多留这么多字。 */
+export const MAX_TROUBLE_MESSAGE = 500;
+/** 报错原文记下来的样子：折成一行、截短。模块记、视图认「是不是列表上那个问题」都用它。 */
+export const troubleWords = (message) => oneLine(message, MAX_TROUBLE_MESSAGE);
 
 const ID_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const MAX_SEED = 1_000_000_000;

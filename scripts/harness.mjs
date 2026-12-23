@@ -2586,8 +2586,8 @@ try {
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），方案的核对、套改动、隔离运行和白板算法（capabilities/proposals.mjs 引）。
-  const SHARED = ['errors.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），折行截短，方案的核对、套改动、隔离运行和白板算法（capabilities/proposals.mjs 引）。
+  const SHARED = ['errors.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({

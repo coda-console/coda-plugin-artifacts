@@ -381,6 +381,23 @@ test('结果不明之后重发只收到不是模块给的失败：仍算结果�
   assert.equal(heard.filter((event) => event.resync).at(-1).changes['elements/e3'].text, '改的');
 });
 
+test('写入一直只收到桥接层的 502（模块其实收下了）：在时限内重发，放弃时栏上在核对、不说没保存，对完账「已保存」', { timeout: 10_000 }, async (t) => {
+  const { db, net, reported, heard } = await start(t, { writeDelayMs: 40, attemptMs: 1000, limitMs: 600 });
+  const bridge = () => {
+    net.answerWrite = bridge;
+    return new Response('网关出错', { status: 502 });
+  };
+  net.loseReceipt = bridge;
+  const error = await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '改的' } }]).then(() => null, (failure) => failure);
+  net.answerWrite = null;
+  assert.equal(error?.code, 'unavailable');
+  assert.ok(net.writes.length >= 2, '重发过');
+  assert.equal(new Set(net.writes.map(({ writeId }) => writeId)).size, 1);
+  assert.match(barOf(reported.slice(0, reported.findIndex(({ type }) => type === 'write-failed') + 1)), /^正在和模块核对/);
+  assert.ok(await reached(() => reported.some((event) => event.type === 'checked') && barOf(reported) === '已保存'), `对完账是「${barOf(reported)}」`);
+  assert.equal(heard.filter((event) => event.resync).at(-1).changes['elements/e3'].text, '改的');
+});
+
 // 评审 #3：对账的请求还在路上时事件流因换纪元重取过更新的快照，对账那份旧的回答晚到要作废。
 test('对账的快照被换纪元后的重取赶在前面：晚到的旧纪元回答作废，不交给编辑器、不改哈希；核对按新的那份完成', { timeout: 10_000 }, async (t) => {
   const { db, net, buffer, id, reported, heard } = await start(t, { attemptMs: 1000, limitMs: 400 });

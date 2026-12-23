@@ -117,6 +117,23 @@ test('回执正文读不出（读到一半断开、解析不了）也算结果�
   }
 });
 
+test('桥接层拿自己的 502 换掉了回执：结果不明，原样重发同一批，只落地一次，不报失败', { timeout: 5000 }, async (t) => {
+  const { db, net, reported, agent, buffer, id } = await start(t);
+  // 模块写成之后、重发之前，别人又改了同一处：重发认出编号，不盖回去。
+  net.loseReceipt = async () => (await agent('elements/e3', '别人后改的'), new Response('网关出错', { status: 502 }));
+  const receipt = await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '改的' } }]);
+  assert.equal(receipt.documents['elements/e3'].text, '改的');
+  assert.equal(net.writes.length, 2);
+  assert.deepEqual(net.writes[0], net.writes[1]);
+  assert.deepEqual(reported.filter(({ type }) => type.startsWith('write-')).map(({ type }) => type), ['write-start', 'write-end']);
+  assert.equal((await docOf(buffer, id, 'elements/e3')).text, '别人后改的');
+  // 没送到模块的 502：重发就写进去了。
+  net.answerWrite = () => new Response('网关出错', { status: 502 });
+  await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '下一批' } }]);
+  assert.equal((await docOf(buffer, id, 'elements/e4')).text, '下一批');
+  assert.equal(net.writes.length, 4);
+});
+
 test('不是模块的失败回答（平台拒收等）不重发：交给编辑器当 unavailable，之后的写照常发出', { timeout: 3000 }, async (t) => {
   const { db, net } = await start(t);
   net.answerWrite = () => new Response('请求体太大', { status: 413 });

@@ -84,6 +84,11 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     proposals.get = async (...given) => (await stuck, get(...given));
   };
   slowed();
+  // 回答没了：请求出错，或者桥接层拿自己的 502 换掉了它（没有模块的错误码）。
+  const lose = ({ bridge }) => {
+    if (bridge) return new Response('网关出错', { status: 502 });
+    throw new TypeError('断开');
+  };
   let out = null; // 正断着：{ commits, late }
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
@@ -96,11 +101,11 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       if (out.commits === 'written') await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
       if (out.commits === 'slow') env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
       if (out.commits === 'late') out.late ??= () => env.handler(new Request(`http://service/${path}`, { method: init.method, body: init.body }), { caller: { local: true }, signal: new AbortController().signal });
-      throw new TypeError('断开');
+      return lose(out);
     }
     if (path.endsWith('/commit')) sent += 1;
     if (out && /\/operations\/[^/]+$/.test(path)) {
-      if (out.lookups === true) throw new TypeError('断开');
+      if (out.lookups === true) return lose(out);
       if (out.lookups === 'first') ((out.lookups = false), await out.gate.promise);
     }
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
@@ -234,10 +239,10 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     sent: () => sent,
     /**
      * 提交的回答都丢了，直到总时限。`commits`：'written' 写成了，'slow' 到了模块、没等它做完，'never' 没送到，'late' 压着、deliver() 时才到模块，'through' 照常；
-     * `lookups`：查回执也读不到（'first'：只有头一次查，也就是查这次提交的，挂到 over() 才回答）。回答 { over(), deliver() }。
+     * `lookups`：查回执也读不到（'first'：只有头一次查，也就是查这次提交的，挂到 over() 才回答）；`bridge`：丢了的回答以桥接层的 502 回来。回答 { over(), deliver() }。
      */
-    outage(commits, { lookups = true } = {}) {
-      const mine = (out = { commits, lookups, late: null, gate: Promise.withResolvers() });
+    outage(commits, { lookups = true, bridge = false } = {}) {
+      const mine = (out = { commits, lookups, bridge, late: null, gate: Promise.withResolvers() });
       const { commit } = limits;
       if (commits !== 'through') limits.commit = 40;
       return {

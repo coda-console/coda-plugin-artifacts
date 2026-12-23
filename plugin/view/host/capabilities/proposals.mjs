@@ -4,7 +4,8 @@
 //   这次取不到就当没有方案，不打扰人，过一会儿再试。
 // - compute：在专用的 Worker 里跑（每个方案一个，用到才起，面板关掉就停）；交回的改动套到 artifact.docs 上，锁着的、不认识的剔掉，
 //   再经编辑器给的 settle 换成会写进文件的样子（和模块的规整一致：看到的就是会写进去的），回答「变了的文档」。
-//   没有一条套得上、又不是因为锁，或者有元素白板认不出来，就以人能看懂的话失败。算不出来时另报给模块一次（POST …/proposals/<方案编号>/trouble）。
+//   没有一条套得上、又不是因为锁，或者有元素白板认不出来，就以人能看懂的话失败。算不出来时另报给模块（POST …/proposals/<方案编号>/trouble），
+//   列表上这块面板已经记着同样的问题就不报。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
 //   重连时这里先知道新的版本号，编辑器还在重读文档：两边是不是同一版，由编辑器在交之前核对（collab/proposal-panel.ts 的 ground）。
 //   事件、快照里没有版本号（模块还不支持）时 basis 以失败告终，什么都不写。
@@ -17,6 +18,7 @@
 //   否则 db.mjs 当成回声不交给编辑器。
 //   依据变了：以 code 'stale' 失败，没有写。正好没有新的事件时（事件说的版本号没记成），向模块问一次现在是第几版（也在总时限里），下一次才对得上。
 //   到总时限还不明，就以 code 'unsure' 失败，带着操作编号（operation）：可能写进去了。之后只查、不再交。别的失败都是确实没写。
+//   模块回 internal（没料到的错，可能是写成之后的步骤抛的）也算不明，而且不必重交：马上以 unsure 失败，去查回执。
 // - outcomeOf：不明的那次后来怎样了，弄清为止：写成了回答回执（和 commit 一样等那一版到了编辑器），没写进去回答 null。读不到就接着等，重连后马上再查。
 //   查回执（GET /operations/<编号>）时模块自己等同一编号正在做的提交，所以一次「没有」就是没写进去；请求还在路上、更晚才到模块的，
 //   由编辑器从采纳记录里认出来（collab/proposal-panel.ts 的 recover）。
@@ -25,7 +27,7 @@ import { isLocked, isPath, isPersisted, settled } from '../../../lib/formats/boa
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { boardKit } from '../../../lib/proposal/kits/board.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
-import { isEnabled } from '../../../lib/proposal/schema.mjs';
+import { isEnabled, troubleWords } from '../../../lib/proposal/schema.mjs';
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
 import { NativeWorker } from '../shims.mjs';
@@ -77,8 +79,10 @@ const refusalOf = (error) => {
 // 采纳的取值读不出来了（模块回 inputs: null）：照样是采纳过，当作一个取值也不知道，控件就停在默认。
 const known = (proposal) => ({ ...proposal, adopted: proposal.adopted.map((one) => (one.inputs ? one : { ...one, inputs: {} })) });
 
-// 重交时收到这样的失败，说明不了前一次尝试写没写成：不是模块的回答，或模块这时读不了版本记录、认不出编号。
+// 重交时收到这样的失败，说明不了前一次尝试写没写成：平台拒收，或模块这时读不了版本记录、认不出编号。
 const tellsNothing = ({ code }) => code === 'unavailable' || code === 'log_failed';
+
+const unsure = (operation) => Object.assign(new ArtifactError('unsure', '不确定写进去没有'), { operation });
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：单次请求和整个提交的时限（都是测试里换掉）。
@@ -90,8 +94,8 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
   const { signal } = controller;
   const listeners = new Set();
   const runners = new Map(); // 方案编号 → { runner, artifact }
-  const told = new Set(); // 报过的问题
-  const waiting = new Set(); // 等版本的：每来一条事件就看一遍
+  const telling = new Set(); // 正在报的问题：到有了结果、列表带上它为止
+  const waiting = new Set(); // 等版本、等列表的：每来一条事件、每次换了列表就看一遍
   const naps = new Set(); // 查不明的提交时歇着的：重连了（或关了）就叫醒
   let rev = -1;
   let proposals = [];
@@ -154,6 +158,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
         if (answer.rev > rev) {
           ({ rev } = answer);
           proposals = answer.proposals.map(known);
+          for (const check of [...waiting]) check();
           for (const listener of listeners) listener();
         }
       } while (again);
@@ -230,13 +235,19 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     return found;
   };
 
-  // 算不出来时告诉模块一次，助手好知道自己给的面板坏了。同一块面板同样的问题只说一次；说不上就算了，不打扰人。
+  // 算不出来时告诉模块，助手好知道自己给的面板坏了。列表上这块面板记着的就是这个问题时不再说（采纳成功过、换了面板，它就从列表上没了）；
+  // 正在说的也不重复：拖动时一帧算一次。没说上就算了，不打扰人，下次再算不出来时再说。
   function trouble(proposal, { reason, message }, inputs) {
     if (!['error', 'invalid', 'timeout'].includes(reason)) return;
-    const key = JSON.stringify([proposal, reason, message]);
-    if (told.has(key)) return;
-    told.add(key);
-    within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal })).catch(() => {});
+    const words = troubleWords(message);
+    const before = proposals.find((one) => one.id === proposal)?.trouble;
+    const key = JSON.stringify([proposal, reason, words]);
+    if (telling.has(key) || (before?.reason === reason && before.message === words)) return;
+    telling.add(key);
+    within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal }))
+      .then((answer) => until(() => rev >= answer.rev, EVENT_LIMIT_MS))
+      .catch(() => {})
+      .finally(() => telling.delete(key));
   }
 
   /** 问版本记录里的一样东西：没有（再问也一样）为 null，暂时没读到（连不上、到时限没回答）以 unavailable 失败。 */
@@ -326,10 +337,11 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
             throw new ArtifactError('stale', '白板刚变了');
           }
           if (error.code === 'operation_reused') console.error(`采纳用了重复的操作编号 ${operation}：${error.message}`); // 编号每次新的，不该发生
+          if (error.code === 'internal') throw unsure(operation);
           const wait = RETRY_MS[Math.min(tries, RETRY_MS.length - 1)];
           unclear ||= error.unknown;
           if (!error.unknown && !(unclear && tellsNothing(error))) throw new ArtifactError(error.code === 'locked' ? 'locked' : 'unavailable', refusalOf(error));
-          if (signal.aborted || performance.now() + wait >= deadline) throw Object.assign(new ArtifactError('unsure', '连不上白板，不确定写进去没有'), { operation });
+          if (signal.aborted || performance.now() + wait >= deadline) throw unsure(operation);
           await sleep(wait);
         }
       }

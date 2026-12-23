@@ -10,7 +10,7 @@ export const SERVICE = 'coda-view://service/';
 /**
  * 缓冲层、files 服务，和视图用的 fetch（装到 globalThis 上）。
  * `writeDelayMs` 默认很长：不写回，就没有 saved 事件占序号。net.drop() 断开所有事件流；net.blocked 为真时事件流的请求回答 503；net.rewrite 改写请求的地址（模拟模块那边纪元变了、文件编号没了）；
- * net.loseReceipt 是函数时，下一个写请求照常交给模块，然后调它，再让 fetch 失败（回执在路上丢了）；
+ * net.loseReceipt 是函数时，下一个写请求照常交给模块，然后调它，再让 fetch 失败（回执在路上丢了）；它回答 Response 的话就拿来换掉回执（桥接层自己的回答）；
  * net.failWrites 大于 0 时，写请求不交给模块、让 fetch 失败（连不上），每次减一（Infinity 一直连不上）；
  * net.holdWrites 大于 0 时，下一个写请求不交给模块、一直不回答，直到被中止，每次减一；net.abortedWrites 数被中止的；
  * net.delayWrite 是函数时，下一个写请求先不交给模块、调它，一直不回答直到被中止；之后 net.landDelayed() 才把它交给模块（中止之前模块已经收下、排在队里，晚些才执行）；
@@ -115,7 +115,8 @@ export async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs,
     const lose = /\/write$/.test(path) && net.loseReceipt;
     if (!lose) return response;
     net.loseReceipt = null;
-    await lose();
+    const instead = await lose();
+    if (instead instanceof Response) return instead;
     throw new TypeError('Failed to fetch');
   };
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });

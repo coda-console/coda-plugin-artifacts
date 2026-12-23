@@ -311,10 +311,16 @@ export async function round(t, seed, always) {
     if (canUndo !== mine > 0 || canRedo !== redo > 0 || redoDepth !== redo) problems.push(`${what}：应该能撤销 ${mine} 步、重做 ${redo} 步，是 ${canUndo ? '能' : '不能'}撤销、重做 ${redoDepth} 步`);
   };
   /** 提交到了模块，做得慢，到总时限还没做完；这时已经查得了，模块要等它做完才答。 */
+  /** 回答都丢了：连不上，或者以桥接层的 502 回来。 */
+  const outageOf = (commits, options) => {
+    const bridge = chance(50);
+    if (bridge) tags.add('回答成了 502');
+    return env.outage(commits, { ...options, bridge });
+  };
   const dawdle = () => {
     tags.add('不确定（还在做）');
     env.stick(new Promise((resolve) => setTimeout(resolve, 1500)).then(() => env.stick(null)));
-    return env.outage('slow', { lookups: false });
+    return outageOf('slow', { lookups: false });
   };
   /** 不确定的都查清了，占的位置都有了着落。 */
   const cleared = () => waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '查清了').catch(() => {}); // 没等到的，下面查步数时会说
@@ -416,7 +422,7 @@ export async function round(t, seed, always) {
         redo = 0;
       } else if (route === 'lost') {
         // 没送到模块，回答也一直没有：接着改几步、撤销几步，查清了占的位置归还，再点一次。
-        const outage = env.outage('never');
+        const outage = outageOf('never');
         await view.adopt();
         const [sent, early] = [env.sent(), chance(50)];
         if (early) outage.over();
@@ -459,7 +465,7 @@ export async function round(t, seed, always) {
         // 先的那笔有时一直没有回答，后的那笔都写成了才查清。
         const dropped = chance(40);
         const slow = dropped && chance(50) && dawdle();
-        const releases = [dropped ? (slow || env.outage('written'), () => outage.over()) : env.hold('/commit')];
+        const releases = [dropped ? (slow || outageOf('written'), () => outage.over()) : env.hold('/commit')];
         const adoptions = [view.adopt()];
         if (dropped) await adoptions[0];
         const outage = dropped && env.outage('through');
@@ -504,7 +510,7 @@ export async function round(t, seed, always) {
         // 有时回答一直丢到总时限，读到之前或之后才查清。
         const dropped = chance(45);
         const slow = dropped && chance(50);
-        const outage = dropped && ((!slow && chance(50) && dawdle()) || env.outage('written'));
+        const outage = dropped && ((!slow && chance(50) && dawdle()) || outageOf('written'));
         const release = dropped ? outage.over : env.hold('/commit');
         const adopting = view.adopt();
         await waitFor(async () => !same(await env.docs(), now) && differences(await env.docs(), effectOn(start, times), { order: !mixed }).length === 0, '模块写成').catch(() => problems.push(`没写成：${view.state().problem ?? view.state().news}`));

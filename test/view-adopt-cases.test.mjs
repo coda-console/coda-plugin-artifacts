@@ -373,13 +373,13 @@ test('采纳的取值在盘上读不出来了：照样算采纳过，控件回�
 /* ---------- 回答丢了，直到总时限：不确定写进去没有 ---------- */
 
 /** 采纳 2 倍而回答都丢了；人先在 a 上改过一步。`stuck`：模块取面板等它。回答 { env, view, outage, xs(), known() }：known 等到弄清了。 */
-async function unsure(t, commits, { lookups, stuck, ...more } = {}) {
+async function unsure(t, commits, { lookups, stuck, bridge, ...more } = {}) {
   const env = await adoptPage(t, { compute: GAP, elements: BOARD, ...more });
   const view = await env.open();
   view.edit(change('a', { text: '采纳之前改的' }));
   await view.quiet();
   await view.turn(2);
-  const outage = env.outage(commits, { lookups });
+  const outage = env.outage(commits, { lookups, bridge });
   env.stick(stuck);
   await view.adopt();
   assert.equal(view.state().busy, false);
@@ -541,6 +541,44 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
     assert.deepEqual(await now(), [commits === 'written' ? MINE : '便签', 200, 400]);
   });
 }
+
+for (const [commits, went, left] of [['written', '写成了', [MINE, 400, 400]], ['never', '没写成', [MINE, 200, 400]]]) {
+  test(`桥接层拿自己的 502 换掉了回执（其实${went}）：不当没写，查清了才收尾`, async (t) => {
+    const { env, view, now, known } = await unsure(t, commits, { bridge: true });
+    assert.deepEqual([view.places(), view.state().unsure, view.state().problem], [1, 1, null]);
+    const sent = env.sent();
+    await known();
+    assert.equal(env.sent(), sent);
+    assert.deepEqual(await now(), left);
+    if (commits === 'never') {
+      assert.equal(view.state().news, '刚才那次没写进去，可以再点「采纳」');
+      await view.adopt();
+      assert.deepEqual(await now(), [MINE, 400, 400]);
+    }
+    view.undo();
+    assert.deepEqual(await now(), [MINE, 200, 400]);
+    view.undo();
+    assert.deepEqual(await now(), ['便签', 200, 400]);
+  });
+}
+
+test('模块写成之后、后面的步骤抛了没料到的错，回的是 internal：查到写成了，照样一步退回', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  await view.turn(2);
+  let thrown = 0;
+  const leave = await env.env.buffer.connect(env.id, {}, { send: ({ type }) => { if (type === 'change' && !thrown++) throw new Error('没料到'); }, end() {} });
+  await view.adopt();
+  leave();
+  assert.equal(thrown, 1);
+  await waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '弄清了');
+  await view.quiet();
+  assert.deepEqual([view.state().adopted, view.state().problem, env.sent()], [{ times: 2 }, null, 1]);
+  assert.equal((await env.docs())['elements/b'].x, 400);
+  view.undo();
+  await view.quiet();
+  assert.equal((await env.docs())['elements/b'].x, 200);
+});
 
 test('提交到了模块，卡在取面板（还没进队列）：查回执等着它，写成了照样一步退回，不先说没写进去', async (t) => {
   const gate = Promise.withResolvers();

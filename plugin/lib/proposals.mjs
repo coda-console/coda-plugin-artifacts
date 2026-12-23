@@ -19,15 +19,13 @@ import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, writeAtomic } from './files.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
-import { coerceInputs } from './proposal/schema.mjs';
-import { oneLine } from './text.mjs';
+import { coerceInputs, troubleWords } from './proposal/schema.mjs';
 
 export const PROPOSALS_FILE = 'proposals.json';
 export const MAX_PROPOSALS = 40;
 export const MAX_ADOPTIONS = 20;
 export const TROUBLE_REASONS = Object.freeze(['error', 'invalid', 'timeout']);
-/** 报错原文最多留这么多字。 */
-export const MAX_TROUBLE_MESSAGE = 500;
+export { MAX_TROUBLE_MESSAGE } from './proposal/schema.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isStored = (one) => isObject(one) && typeof one.id === 'string' && typeof one.thread === 'string' && typeof one.title === 'string' && Array.isArray(one.controls);
@@ -243,7 +241,7 @@ export function createProposals({ state, buffer }) {
         const data = await load(id);
         const found = current(data.proposals).find((one) => one.id === proposalId);
         if (!found) throw new BufferError('not_found', `没有这个方案：${proposalId}`);
-        const words = oneLine(message, MAX_TROUBLE_MESSAGE);
+        const words = troubleWords(message);
         const adoptions = by?.get(found.id) ?? [];
         const before = by ? standing(found.trouble, adoptions) : undefined;
         if (before?.reason === reason && before.message === words) return { rev: data.rev };
