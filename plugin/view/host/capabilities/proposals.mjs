@@ -16,6 +16,11 @@
 //   回执到了还要等那一版的 change（连同模块规整时一并改的那条）从事件流到了编辑器才算完；模块推这条 change 时不带这一页的 origin，
 //   否则 db.mjs 当成回声不交给编辑器。
 //   依据变了：以 code 'stale' 失败，没有写。正好没有新的事件时（事件说的版本号没记成），向模块问一次现在是第几版（也在总时限里），下一次才对得上。
+//   到总时限还不明，就以 code 'unsure' 失败，带着操作编号（operation）：可能写进去了。之后只查、不再交。别的失败都是确实没写。
+// - outcomeOf：不明的那次后来怎样了，弄清为止：写成了回答回执（和 commit 一样等那一版到了编辑器），没写进去回答 null。读不到就接着等，重连后马上再查。
+//   查回执（GET /operations/<编号>）只读版本记录，不等模块里还排着的提交；所以每轮先读一次 /outcomes（和提交排同一个队列，排在它前面的都做完了才回答），
+//   连着两轮都没有才算没写进去。
+// - 每个请求都有单次时限（limits.attempt）：挂住一次不会让列表不再刷新，也不会卡住别的。
 import { isLocked, isPath, isPersisted, settled } from '../../../lib/formats/board-paths.mjs';
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { boardKit } from '../../../lib/proposal/kits/board.mjs';
@@ -64,14 +69,19 @@ const wordsOf = ({ reason, message }) => {
 };
 /** 提交被拒的话：锁着的照实说，别的是这一侧或模块的错误。 */
 const refusalOf = (error) => {
-  if (error.unknown) return '连不上白板，不确定写进去没有';
   if (error.code === 'locked') return '要动的内容里有刚锁上的，或者连着锁着的箭头，这次什么都没写';
   if (error.code === 'not_found') return '这块面板已经不在了';
   return '白板没收下这次改动，什么都没写';
 };
 
+// 采纳的取值读不出来了（模块回 inputs: null）：照样是采纳过，当作一个取值也不知道，控件就停在默认。
+const known = (proposal) => ({ ...proposal, adopted: proposal.adopted.map((one) => (one.inputs ? one : { ...one, inputs: {} })) });
+
+// 重交时收到这样的失败，说明不了前一次尝试写没写成：不是模块的回答，或模块这时读不了版本记录、认不出编号。
+const tellsNothing = ({ code }) => code === 'unavailable' || code === 'log_failed';
+
 /**
- * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：提交的时限（都是测试里换掉）。
+ * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：单次请求和整个提交的时限（都是测试里换掉）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
 export function connectProposals({ id, session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
@@ -82,6 +92,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
   const runners = new Map(); // 方案编号 → { runner, artifact }
   const told = new Set(); // 报过的问题
   const waiting = new Set(); // 等版本的：每来一条事件就看一遍
+  const naps = new Set(); // 查不明的提交时歇着的：重连了（或关了）就叫醒
   let rev = -1;
   let proposals = [];
   let head; // 这一页手里的文档是第几版；模块不给版本号时一直是 undefined
@@ -98,6 +109,18 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  /** 歇 `ms` 毫秒；重连了就不歇了。 */
+  const nap = (ms) => new Promise((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      naps.delete(wake);
+      resolve();
+    };
+    const timer = setTimeout(wake, ms);
+    naps.add(wake);
+  });
+  const wakeAll = () => [...naps].forEach((wake) => wake());
+
   /** 跑一次请求，`ms` 毫秒没有结果（或连接关了）就中止它。 */
   async function within(ms, run) {
     const own = new AbortController();
@@ -113,6 +136,9 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     }
   }
 
+  /** 读一样东西（带单次时限）。 */
+  const read = (path) => within(limits.attempt, (signal) => call(`${base}/${path}`, undefined, { signal }));
+
   async function refresh() {
     if (loading) {
       again = true;
@@ -123,10 +149,11 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     try {
       do {
         again = false;
-        const answer = await call(`${base}/proposals`, undefined, { signal });
+        const answer = await read('proposals');
         if (signal.aborted) return;
         if (answer.rev > rev) {
-          ({ rev, proposals } = answer);
+          ({ rev } = answer);
+          proposals = answer.proposals.map(known);
           for (const listener of listeners) listener();
         }
       } while (again);
@@ -176,6 +203,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     if (event.type === 'snapshot') {
       rev = -1; // 重连后可能是换过进程的模块：以它现在回答的为准
       refresh();
+      wakeAll();
     } else if (event.type === 'proposals') {
       if (event.rev > rev) refresh();
       return;
@@ -208,14 +236,19 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     const key = JSON.stringify([proposal, reason, message]);
     if (told.has(key)) return;
     told.add(key);
-    call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal }).catch(() => {});
+    within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal })).catch(() => {});
   }
 
   /** 问版本记录里的一样东西：没有（再问也一样）为 null，暂时没读到（连不上、到时限没回答）以 unavailable 失败。 */
-  const recorded = (path) => within(limits.attempt, (signal) => call(`${base}/${path}`, undefined, { signal })).catch((error) => {
+  const recorded = (path) => read(path).catch((error) => {
     if (isGone(error)) return null;
     throw new ArtifactError('unavailable', '版本记录暂时读不到');
   });
+
+  /** 写成的那一版（连同规整连带改的）到了编辑器。等不到也算写成了：事件流续上之后照样会到。 */
+  async function come({ version, changed }) {
+    if (await reached(version)) await until(() => head > version || paths === null || changed.every((path) => paths.has(path)), REST_LIMIT_MS);
+  }
 
   const capability = {
     list: () => proposals,
@@ -283,6 +316,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
       const body = { session, basis, operation, proposal: proposalId, inputs, writes: diffWrites(docs, to) };
       const deadline = performance.now() + limits.commit;
       let receipt;
+      let unclear = false; // 有一次尝试不知道写没写成
       for (let tries = 0; !receipt; tries += 1) {
         try {
           receipt = await within(Math.min(limits.attempt, deadline - performance.now()), (signal) => call(`${base}/commit`, body, { signal }));
@@ -293,19 +327,39 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
           }
           if (error.code === 'operation_reused') console.error(`采纳用了重复的操作编号 ${operation}：${error.message}`); // 编号每次新的，不该发生
           const wait = RETRY_MS[Math.min(tries, RETRY_MS.length - 1)];
-          if (signal.aborted || !error.unknown || performance.now() + wait >= deadline) throw new ArtifactError(error.code === 'locked' ? 'locked' : 'unavailable', refusalOf(error));
+          unclear ||= error.unknown;
+          if (!error.unknown && !(unclear && tellsNothing(error))) throw new ArtifactError(error.code === 'locked' ? 'locked' : 'unavailable', refusalOf(error));
+          if (signal.aborted || performance.now() + wait >= deadline) throw Object.assign(new ArtifactError('unsure', '连不上白板，不确定写进去没有'), { operation });
           await sleep(wait);
         }
       }
-      // 等不到也算写成了：事件流续上之后照样会到。
-      if (await reached(receipt.version)) await until(() => head > receipt.version || paths === null || receipt.changed.every((path) => paths.has(path)), REST_LIMIT_MS);
+      await come(receipt);
       return receipt;
+    },
+    async outcomeOf(operation) {
+      for (let tries = 0, misses = 0; !signal.aborted; tries += 1) {
+        try {
+          await read('outcomes');
+          const receipt = await read(`operations/${encodeURIComponent(operation)}`).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
+          if (receipt) {
+            await come(receipt);
+            return receipt;
+          }
+          misses += 1;
+          if (misses === 2) return null;
+        } catch {
+          misses = 0; // 读不到：什么也说明不了
+        }
+        if (!signal.aborted) await nap(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);
+      }
+      throw new ArtifactError('closed', '页面关了');
     },
   };
 
   const close = () => {
     controller.abort();
     clearTimeout(retry);
+    wakeAll();
     listeners.clear();
     for (const { runner } of runners.values()) runner.close();
     runners.clear();

@@ -124,13 +124,76 @@ test('采纳：一直没有回答的请求到点就中止，用同一个编号�
   assert.deepEqual(first, second);
 });
 
-test('采纳：每次都没有回答，到总时限就停下来照实说', { timeout: 5000 }, async (t) => {
+test('采纳：每次都没有回答，到总时限就停下来，说不确定，带着操作编号', { timeout: 5000 }, async (t) => {
   const { capability, sent } = await setup(t, { limits: { attempt: 60, commit: 500 }, answers: { commit: () => 'hang' } });
   const started = performance.now();
-  await assert.rejects(commitOf(capability, 3), { code: 'unavailable', message: '连不上白板，不确定写进去没有' });
+  const { operation } = await commitOf(capability, 3).then(() => assert.fail('应该失败'), (error) => (assert.deepEqual([error.code, error.message], ['unsure', '连不上白板，不确定写进去没有']), error));
   assert.ok(performance.now() - started < 1500);
-  assert.equal(new Set(sent('commit').map((one) => one.body.operation)).size, 1);
+  assert.deepEqual([...new Set(sent('commit').map((one) => one.body.operation))], [operation]);
   assert.ok(sent('commit').length > 1);
+});
+
+test('采纳：头一次没收到回答，重交又被不是模块的失败挡回来：还是不确定；模块明确拒绝的才算没写', { timeout: 5000 }, async (t) => {
+  let tries = 0;
+  let second = () => [502, '网关'];
+  const { capability } = await setup(t, { limits: { attempt: 60, commit: 400 }, answers: { commit: () => (++tries === 1 ? null : second()) } });
+  await assert.rejects(commitOf(capability, 3), { code: 'unsure' });
+  tries = 0;
+  second = () => [500, { error: { code: 'log_failed', message: '版本记录读不了' } }];
+  await assert.rejects(commitOf(capability, 3), { code: 'unsure' });
+  tries = 0;
+  second = () => [409, { error: { code: 'locked', message: '锁着' } }];
+  await assert.rejects(commitOf(capability, 3), { code: 'locked' });
+  tries = 1;
+  second = () => [502, '网关'];
+  await assert.rejects(commitOf(capability, 3), { code: 'unavailable', message: '白板没收下这次改动，什么都没写' });
+});
+
+test('不确定的那次后来怎样了：只查不交；读不到、不回答就接着等，重连了马上再查；连着两次都没有才算没写进去', { timeout: 5000 }, async (t) => {
+  const receipt = { operation: 'view-1', version: 4, at: '', changed: ['elements/a'] };
+  const none = [404, { error: { code: 'not_found', message: '没有' } }];
+  const answers = { outcomes: () => [200, { rev: 0, items: [] }] };
+  const { capability, take, sent } = await setup(t, { limits: { attempt: 60, commit: 400 }, answers });
+  // 没有、读不到、不回答、没有、没有。
+  const turns = [none, null, 'hang', none, none];
+  answers['operations/view-1'] = () => turns.shift();
+  assert.equal(await capability.outcomeOf('view-1'), null);
+  assert.equal(turns.length, 0);
+  // 前面排着的提交还没做完，模块不回答 outcomes：回执里没有说明不了什么。
+  answers.outcomes = () => 'hang';
+  answers['operations/view-1'] = () => none;
+  const asked = sent('operations/view-1').length;
+  let got;
+  const outcome = capability.outcomeOf('view-1').then((one) => (got = one));
+  while (sent('outcomes').length < 8) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(got, undefined);
+  assert.equal(sent('operations/view-1').length, asked);
+  // 写成了：和平常一样，等那一版到了才算完。
+  answers.outcomes = () => [200, { rev: 0, items: [] }];
+  answers['operations/view-1'] = () => [200, receipt];
+  await new Promise((resolve) => setTimeout(resolve, 80)); // 上一次问的到了时限，正歇着
+  const from = performance.now();
+  take({ type: 'snapshot', epoch: 'e', seq: 6, version: 4, documents: [] });
+  await outcome;
+  assert.ok(performance.now() - from < 200, '重连了还在歇着');
+  assert.deepEqual(got, receipt);
+  assert.equal(sent('commit').length, 0);
+});
+
+test('取面板列表的请求挂住了：到时限就放开，重连、来了新方案都看得到', { timeout: 5000 }, async (t) => {
+  let rev = 1;
+  let hang = true; // 下一个请求挂住
+  const { capability, take, sent } = await setup(t, { limits: { attempt: 60, commit: 400 }, answers: {
+    proposals: () => (hang ? ((hang = false), 'hang') : [200, { rev, proposals: [{ ...panel('() => []'), title: `第 ${rev} 版` }] }]),
+  } });
+  // setup 等到列表来了才回答：头一次挂住也等得到。
+  assert.equal(capability.list()[0].title, '第 1 版');
+  hang = true;
+  take({ type: 'snapshot', epoch: 'e', seq: 6, version: 3, documents: [] }); // 又挂住
+  rev = 2;
+  take({ type: 'proposals', seq: 7, epoch: 'e', rev: 2 });
+  while (capability.list()[0].title !== '第 2 版') await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(sent('proposals').length, 4);
 });
 
 test('算法交回放不进白板的元素：先按编辑器的规整过一遍，认不出来的不画，说清楚是哪个，并上报', async (t) => {

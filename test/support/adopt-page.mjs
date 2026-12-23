@@ -6,8 +6,8 @@ import { connectDb } from '../../plugin/view/host/capabilities/db.mjs';
 import { connectProposals } from '../../plugin/view/host/capabilities/proposals.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
-import { FILE } from './env.mjs';
-import { sleep, waitFor } from './mock-coda.mjs';
+import { FILE, loadLib, startEnv } from './env.mjs';
+import { sleep, waitFor, workspaceOf } from './mock-coda.mjs';
 
 const page = (globalThis.__adoptPage = { session: null, keys: null });
 const EDITOR = 'whiteboard-editor/src/';
@@ -59,13 +59,13 @@ export function hurry(ms) {
 /** 一份白板（`elements`：路径 → 文档；不给就用示例）、一块面板（`second`：再来一块，这是它的算法）。回答的 open() 打开一页（再开就是重新载入）。 */
 export async function adoptPage(t, { compute, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }] }) {
   const env = await baselineEnv(t);
-  const { buffer, id } = env;
-  const snapshot = () => buffer.snapshot(id);
+  const { id } = env;
+  const snapshot = () => env.buffer.snapshot(id);
   const docs = async () => Object.fromEntries((await snapshot()).documents.map(({ path, data }) => [path, data]));
-  const others = (...writes) => buffer.write(id, writes, { actor: 'agent' });
+  const others = (...writes) => env.buffer.write(id, writes, { actor: 'agent' });
   if (elements) {
     const old = Object.keys(await docs()).filter((path) => path.startsWith('elements/'));
-    await buffer.write(id, [
+    await env.buffer.write(id, [
       ...old.map((path) => ({ op: 'delete', path })),
       ...Object.entries(elements).map(([path, data]) => ({ op: 'set', path, data })),
       { op: 'update', path: 'board/meta', patch: { order: Object.keys(elements).map((path) => path.slice('elements/'.length)) } },
@@ -75,15 +75,33 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
   const { proposal } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute });
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
   const held = new Map();
+  const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
+  let out = null; // 正断着：{ commits, late }
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const path = String(input).slice('coda-view://service/files/'.length);
     const controller = new AbortController();
     init.signal?.addEventListener('abort', () => controller.abort());
+    if (out && out.commits !== 'through' && path.endsWith('/commit')) {
+      sent += 1;
+      // 写成了，回答丢在路上；或者压根没送到（late：先压着，deliver 时才到模块）。
+      if (out.commits === 'written') await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
+      if (out.commits === 'late') out.late ??= () => env.handler(new Request(`http://service/${path}`, { method: init.method, body: init.body }), { caller: { local: true }, signal: new AbortController().signal });
+      throw new TypeError('断开');
+    }
+    if (path.endsWith('/commit')) sent += 1;
+    if (out?.lookups && (path.endsWith('/outcomes') || (out.lookups !== 'queue' && /\/operations\/[^/]+$/.test(path)))) throw new TypeError('断开');
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
     await [...held].find(([end]) => path.endsWith(end))?.[1];
+    if (forgotten && /\/(proposals|operations\/[^/]+)$/.test(path) && answer.ok) {
+      const lost = (one) => ({ ...one, inputs: null, inputsUnreadable: true });
+      const body = await answer.json();
+      return Response.json(body.proposals ? { ...body, proposals: body.proposals.map((one) => ({ ...one, adopted: one.adopted.map(lost) })) } : lost(body));
+    }
     return answer;
   };
+  let sent = 0;
+  let forgotten = false;
   let close = async () => {};
   t.after(async () => {
     held.clear();
@@ -96,7 +114,7 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     let deaf = false;
     let tell;
     let relist = null;
-    const link = connectProposals({ id, session: 's1', spawn: nodeSpawn });
+    const link = connectProposals({ id, session: 's1', spawn: nodeSpawn, limits });
     const db = await connectDb({ id, session: 's1', report: (event) => deaf || link.take(event) });
     page.session = {
       canEdit: true,
@@ -136,8 +154,8 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     return {
       /** 撤销栈里占着、还没有着落的位置有几个。 */
       places: () => places,
-      /** 换成开着另一块（`false`：换回来）。 */
-      swap: (on = true) => panel.setOpen(found(on ? other : proposal)),
+      /** 换成开着另一块（`false`：换回来，`null`：都关掉）。 */
+      swap: (on = true) => panel.setOpen(on === null ? null : found(on ? other : proposal)),
       state,
       doc,
       history: () => useHistory.getState(),
@@ -186,6 +204,30 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       return () => {
         if (held.get(end) === gate.promise) held.delete(end);
         gate.resolve();
+      };
+    },
+    /** 模块重启：写回、关掉，在同一个状态目录上重新起一份；这一页自己重连。 */
+    async restart() {
+      await env.buffer.close();
+      const { workspace, state } = env;
+      Object.assign(env, await startEnv({ lib: await loadLib(), workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((one) => [one, workspaceOf(workspace)])) }));
+      t.after(() => env.buffer.close().catch(() => {}));
+    },
+    /** 采纳的取值从此读不出来（存大段文字的文件丢了）。 */
+    forget: () => (forgotten = true),
+    /** 交过几次提交（重交的也算）。 */
+    sent: () => sent,
+    /**
+     * 提交的回答都丢了，直到总时限。`commits`：'written' 写成了，'never' 没送到，'late' 压着、deliver() 时才到模块，'through' 照常；
+     * `lookups`：查回执也读不到（'queue'：只有排着队的读不到，版本记录照常）。回答 { over(), deliver() }。
+     */
+    outage(commits, { lookups = true } = {}) {
+      const mine = (out = { commits, lookups, late: null });
+      const { commit } = limits;
+      if (commits !== 'through') limits.commit = 40;
+      return {
+        over: () => ((out = null), (limits.commit = commit)),
+        deliver: () => mine.late(),
       };
     },
     /** 别的窗口采纳：不经过这一页。 */

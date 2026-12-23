@@ -4,6 +4,7 @@
 // - 再调：应该等于在「没发生过」的那块（从第一次采纳之前算起）上用新取值算一遍；采纳改到的那几处后来有人动过的，从现在算、控件回默认；
 // - 自己的步数一步不少，撤销、重做到底都走得通。
 // 页面自己撑高的形状（只认这个元素按自己现在的文字算出来的高）、模块补上的先后不算差别；贴纸跟着宿主走，两边都先跟到位再比。
+// 采纳的回答有时一直丢到总时限（写成了的、没写成的都有），面板不确定，连上之后才查清：写成了的和平常一样，没写成的不留空步、不重交。
 // 哪些是采纳挪的，看算法里写着要挪谁，不问产品代码；几笔采纳谁先谁后，看发起的先后。
 import { fileURLToPath } from 'node:url';
 import { adoptPage, core, hurry, panel, quicken } from './adopt-page.mjs';
@@ -116,6 +117,9 @@ function differences(is, want, { order = true, loose, stale } = {}) {
       const loose = (doc) => ({ ...doc, on: null, ...(want[path].on ? { x: 0, y: 0 } : {}) });
       if (same(loose(is[path]), loose(want[path]))) continue;
     }
+    // 贴纸落到了宿主底下（撤销过挪层级的一步，整份先后跟着退）：再动它，白板就不当它还贴着。
+    const under = want[path]?.type === 'sticker' && want[path].on && orderOf(is).indexOf(want[path].on[0]) > orderOf(is).indexOf(path.slice('elements/'.length));
+    if (under && is[path] && same({ ...is[path], on: null }, { ...want[path], on: null })) continue;
     if (alike(is[path], want[path], stale?.[path])) continue;
     if (loose?.has(path) && same({ ...is[path], h: 0 }, { ...want[path], h: 0 })) continue;
     found.push(`${path} 是 ${JSON.stringify(is[path])?.slice(0, 140)}，应该是 ${JSON.stringify(want[path])?.slice(0, 140)}`);
@@ -244,6 +248,8 @@ export async function round(t, seed, always) {
     const doc = now[pathOf(step.id)];
     return step.do === 'set' && doc?.type === 'shape' ? { ...step, patch: { h: grown(doc).h, ...step.patch } } : step;
   };
+  /** 自己删掉垫着的便签，或者删掉贴纸又放回来，贴纸会贴到底下的另一个上：这样的一步撤销了不算等于没改。 */
+  const sticks = (step) => step.do === 'take' && (HOSTS.includes(step.id) || now[pathOf(step.id)]?.type === 'sticker');
   const count = (step) => {
     const path = pathOf(step.id);
     const next = written(now, writesOf(step, now));
@@ -254,7 +260,8 @@ export async function round(t, seed, always) {
     if (step.bind) turned.has(path) ? turned.delete(path) : turned.add(path);
     else if (real) edited.add(path);
     if (step.do === 'front' || step.do === 'back') {
-      if (String(orderOf(next)) === String(orderOf(now))) return;
+      // 先后本来就说不准时，和手里的一样不等于文件里也一样。
+      if (!mixed && String(orderOf(next)) === String(orderOf(now))) return;
       vague = true;
       mixed = true;
       roamed.add(step.id);
@@ -303,6 +310,8 @@ export async function round(t, seed, always) {
     if (view.places() !== 0) problems.push(`${what}：撤销栈里还占着 ${view.places()} 个位置`);
     if (canUndo !== mine > 0 || canRedo !== redo > 0 || redoDepth !== redo) problems.push(`${what}：应该能撤销 ${mine} 步、重做 ${redo} 步，是 ${canUndo ? '能' : '不能'}撤销、重做 ${redoDepth} 步`);
   };
+  /** 不确定的都查清了，占的位置都有了着落。 */
+  const cleared = () => waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '查清了').catch(() => {}); // 没等到的，下面查步数时会说
   const settled = async (what) => {
     try {
       await view.quiet();
@@ -363,14 +372,14 @@ export async function round(t, seed, always) {
   let adoptions = 0;
   for (let more = 1 + random(3); more > 0 && problems.length === 0; more -= 1) {
     const times = 2 + random(6);
-    const start = touched === false && without ? without : now;
+    let start = touched === false && without ? without : now;
     if (touched === null || differences(now, effectOn(start, times), { order: !mixed }).length === 0) break;
-    const picked = pick(['here', 'here', 'window', 'waiting', 'overlap']);
+    const picked = pick(['here', 'here', 'window', 'waiting', 'overlap', 'lost']);
     const route = always ?? picked;
     log.push(`采纳 ${times}（${route}）`);
     tags.add(`采纳 ${route}`);
-    const chained = start === without ? spots : new Set();
-    const from = await env.docs();
+    let chained = start === without ? spots : new Set();
+    let from = await env.docs();
     adoptions += 1;
     if (route === 'window') {
       const target = effectOn(start, times);
@@ -399,10 +408,54 @@ export async function round(t, seed, always) {
         last = landed(times);
         mine += 1;
         redo = 0;
+      } else if (route === 'lost') {
+        // 没送到模块，回答也一直没有：接着改几步、撤销几步，查清了占的位置归还，再点一次。
+        const outage = env.outage('never');
+        await view.adopt();
+        const [sent, early] = [env.sent(), chance(50)];
+        if (early) outage.over();
+        const made = [];
+        for (let count = random(3); count > 0; count -= 1) {
+          const step = later();
+          // 采纳改到的形状被文字撑高了，再改高存进去的还是撑出来的，看不出改过。
+          if (sticks(step) || (step.patch?.h && spots.has(pathOf(step.id)))) continue;
+          if (here(step)) made.push(step);
+        }
+        const undone = random(made.length + 1);
+        for (let count = 0; count < undone; count += 1) back();
+        for (const step of made.slice(0, made.length - undone)) count(own(step));
+        if (made.length > undone) last = null; // 栈顶不再是上一次采纳
+        if (!early) outage.over();
+        await cleared();
+        log.push(`没写成，自己改了 ${made.length} 步、撤销了 ${undone} 步`);
+        tags.add('不确定（没写成）');
+        if (env.sent() !== sent) problems.push('没写成：弄清之后又交了一次');
+        if (!/没写进去/.test(view.state().news)) problems.push(`没写成：面板没说，写着 ${view.state().problem ?? view.state().news}`);
+        await agreed('没写成');
+        steps('没写成');
+        // 别人改过高、文字又撑得更高的，自己动过一步就把撑出来的高存回去了：说不准算不算动过。
+        if (made.length > 0 && [...spots].some((path) => swallowed.has(path))) touched = null;
+        start = touched === false && without ? without : now;
+        if (problems.length > 0 || touched === null || differences(now, effectOn(start, times), { order: !mixed }).length === 0) {
+          adoptions -= 1;
+          break;
+        }
+        chained = start === without ? spots : new Set();
+        from = await env.docs();
+        await view.turn(times);
+        await view.adopt();
+        if (view.state().problem || view.state().news) problems.push(`没写成，再点也没采纳成：${view.state().problem ?? view.state().news}`);
+        last = landed(times);
+        mine += 1;
+        redo = 0;
       } else if (route === 'overlap') {
         // 回执还没到，又在另一块面板上采纳；两个回执按任意先后到。后采纳的在上面，一次撤销退的是它。
-        const releases = [env.hold('/commit')];
+        // 先的那笔有时一直没有回答，后的那笔都写成了才查清。
+        const dropped = chance(40);
+        const releases = [dropped ? (env.outage('written'), () => outage.over()) : env.hold('/commit')];
         const adoptions = [view.adopt()];
+        if (dropped) await adoptions[0];
+        const outage = dropped && env.outage('through');
         await waitFor(() => view.doc.caughtUp() && differences(Object.fromEntries(core.decomposeBoard(view.doc.value())), effectOn(start, times), { order: !mixed }).length === 0, '第一笔到了编辑器').catch(() => problems.push('第一笔没到编辑器'));
         await env.sleep(20);
         last = landed(times);
@@ -424,7 +477,9 @@ export async function round(t, seed, always) {
         }
         mine += added ? 2 : 1;
         redo = 0;
-        log.push(added ? `又在另一块上采纳 ${JSON.stringify(side)}，回执${reversed ? '倒着' : '按先后'}到` : '另一块没有可采纳的');
+        await cleared();
+        if (dropped) tags.add('重叠（先的不确定）');
+        log.push(added ? `又在另一块上采纳 ${JSON.stringify(side)}，${dropped ? '先的不确定，' : ''}回执${reversed ? '倒着' : '按先后'}到` : '另一块没有可采纳的');
         steps('两笔都到了');
         if (added) {
           tags.add(`重叠${reversed ? '（倒着到）' : ''}`);
@@ -439,7 +494,11 @@ export async function round(t, seed, always) {
         // 写成之后这一页还没读到（重连，重读一直没回）：接着改几步、撤销几步，再让它读到。
         stale = now;
         view.cut();
-        const release = env.hold('/commit');
+        // 有时回答一直丢到总时限，读到之前或之后才查清。
+        const dropped = chance(45);
+        const slow = dropped && chance(50);
+        const outage = dropped && env.outage('written');
+        const release = dropped ? outage.over : env.hold('/commit');
         const adopting = view.adopt();
         await waitFor(async () => !same(await env.docs(), now) && differences(await env.docs(), effectOn(start, times), { order: !mixed }).length === 0, '模块写成').catch(() => problems.push(`没写成：${view.state().problem ?? view.state().news}`));
         const made = [];
@@ -459,10 +518,17 @@ export async function round(t, seed, always) {
           }
         }
         const read = await view.resync();
-        const restore = hurry(60);
-        release();
-        await adopting;
-        restore();
+        if (dropped) {
+          tags.add('不确定（写成了）');
+          log.push(`回答丢了，读到${slow ? '之后' : '之前'}才能查`);
+          await adopting;
+          if (!slow) release();
+        } else {
+          const restore = hurry(60);
+          release();
+          await adopting;
+          restore();
+        }
         last = landed(times);
         let settledAt = { now, without };
         for (let count = random(3); count > 0; count -= 1) {
@@ -504,7 +570,8 @@ export async function round(t, seed, always) {
         await waitFor(() => flushed, '存完').catch(() => problems.push(`重读完了，先前发起的 flush() 还没结束（待存 ${view.doc.getSnapshot().pending}）`));
         if (flushed) await flushing;
         mine += 1;
-        await waitFor(() => view.places() === 0, '这一步记好').catch(() => {}); // 没等到的，下面查步数时会说
+        if (slow) release();
+        await cleared();
         // 自己真挪过的不超过一个时，挪的是哪个没有歧义：整份先后一个不差。
         if (wishes.filter(({ do: what }) => what !== 'make').length < 2) {
           const saved = orderOf(await settled('重读之后'));
@@ -557,15 +624,19 @@ export async function round(t, seed, always) {
     let own = 0;
     for (let count = random(3); count > 0; count -= 1) {
       const step = later();
-      // 自己删掉垫着的便签，贴纸会换贴到底下另一张；这样的一步撤销了不算等于没改。
-      if (!(step.do === 'take' && HOSTS.includes(step.id)) && here(step)) own += 1;
+      if (!sticks(step) && here(step)) own += 1;
     }
     for (let count = 0; count < own; count += 1) back();
     const before = await agreed('撤掉自己后来的');
     log.push(`撤掉自己后来的 ${own} 步，撤销采纳`);
     back();
     const undone = await settled('撤销');
-    if (adoptions === 1 && differences(undone, before).length > 0 && view.state().adopted !== null) problems.push(`撤销：控件应该回默认，还停在 ${JSON.stringify(view.state().adopted)}`);
+    // 采纳改到的几处一处也没退成（如拿掉的箭头，一头后来被别人删了），只退了先后：和别人把层级挪回去分不出来，不算动过。
+    const onlyOrder = spots.size > 0 && [...spots].every((path) => same(undone[path], before[path]));
+    // 只挪了先后的采纳，互换的那对后来被删了一个：剩下的在采纳前后先后一样，看不出退没退。
+    const [prior, since] = [last.previous, left].map((docs) => orderOf(docs).filter((id) => undone[pathOf(id)]).join());
+    const blurred = spots.size === 0 && prior === since;
+    if (adoptions === 1 && !onlyOrder && !blurred && differences(undone, before).length > 0 && view.state().adopted !== null) problems.push(`撤销：控件应该回默认，还停在 ${JSON.stringify(view.state().adopted)}`);
     // 采纳新建、之后有人动过的留着。
     const kept = last.made.filter((path) => now[path] && (edited.has(path) || turned.has(path)) && (undone[path] || !swallowed.has(path)));
     check('撤销', differences(undone, { ...world, ...Object.fromEntries(kept.map((path) => [path, now[path]])) }, { order: false, loose: swallowed }));
@@ -576,16 +647,22 @@ export async function round(t, seed, always) {
     const at = (docs, id) => orderOf(docs).filter((one) => last.previous[pathOf(one)] && left[pathOf(one)]).indexOf(id);
     const swapped = [...movers].some((id) => Math.abs(at(last.previous, id) - at(left, id)) === 1);
     const still = orderOf(now).filter((id) => !last.moved.has(id) && undone[pathOf(id)]);
-    // 后来的人也只让相邻的两个互换了，同样分不清。
-    const hopped = [...roamed].some((id) => {
-      const [was, is] = [left, now].map((docs) => orderOf(docs).filter((one) => left[pathOf(one)] && now[pathOf(one)]).indexOf(id));
-      return Math.abs(was - is) === 1;
-    });
+    // 后来的人挪的，从结果看也可能是没动的那些之一（只让相邻的两个互换了，挪了两个正好整个倒过来），同样分不清。
+    const [was, is] = [left, now].map((docs) => orderOf(docs).filter((one) => left[pathOf(one)] && now[pathOf(one)]));
+    const stays = (id) => {
+      // 不动的最多能有几个；给了 id 就要有它。
+      const length = [];
+      const places = is.map((one) => was.indexOf(one)).filter((at) => id === undefined || (at - was.indexOf(id)) * (is.indexOf(was[at]) - is.indexOf(id)) > 0 || at === was.indexOf(id));
+      places.forEach((at, index) => (length[index] = 1 + Math.max(0, ...length.slice(0, index).filter((_, before) => places[before] < at))));
+      return Math.max(0, ...length);
+    };
+    const hopped = [...roamed].some((id) => is.includes(id) && stays(id) === stays());
     const told = !jumbled && !hopped && !(swapped && roamed.size > 0);
     // 后来没被人挪过的，先后回到采纳前。
     const calm = both.filter((id) => !roamed.has(id));
     if (told && order(undone, calm) !== order(world, calm)) problems.push(`撤销：没被别人挪过的之间先后是 ${order(undone, calm)}，应该是 ${order(world, calm)}`);
-    if (told && order(undone, still) !== order(now, still)) problems.push(`撤销：没被采纳挪过的之间先后变了：${order(now, still)} → ${order(undone, still)}`);
+    // 后来没人挪过先后的，上面已经整份和采纳前比过；这次采纳自己把它们换了的（之前撤销过挪层级的一步，整份先后跟着退过），撤销就该换回去。
+    if (told && vague && order(undone, still) !== order(now, still)) problems.push(`撤销：没被采纳挪过的之间先后变了：${order(now, still)} → ${order(undone, still)}`);
     log.push('重做');
     forth();
     check('重做', differences(await settled('重做'), before));

@@ -1,7 +1,7 @@
 // 采纳之后的撤销和再调，连同步和撤销栈都是真的（support/adopt-page.mjs）：边上的几种情况逐条写明，随机的见 view-adopt-random.test.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adoptPage, core, hurry } from './support/adopt-page.mjs';
+import { adoptPage, core, hurry, panel } from './support/adopt-page.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 
 const note = (x, more = {}) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '便签', color: 'yellow', ...more });
@@ -348,6 +348,209 @@ test('没采纳成（白板刚变、写不进去）：占的位置归还，不�
   await view.adopt();
   assert.equal(view.places(), 0);
   assert.equal(view.history().canUndo, false);
+});
+
+test('采纳的取值在盘上读不出来了：照样算采纳过，控件回默认，再调从采纳前算', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  let view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  await view.quiet();
+  env.forget();
+  view = await env.open();
+  await view.quiet();
+  assert.deepEqual([view.state().adopted, view.state().inputs, view.state().dirty], [{}, { times: 1 }, false]);
+  assert.deepEqual([view.state().last.inputs, view.state().last.version], [{}, panel.useProposals.getState().version]);
+  await view.turn(3);
+  assert.equal(view.effect()['elements/b'].x, 600);
+  await view.adopt();
+  view.undo();
+  await view.quiet();
+  assert.equal((await env.docs())['elements/b'].x, 400);
+  assert.deepEqual([view.state().adopted, view.state().inputs], [{}, { times: 1 }]);
+});
+
+/* ---------- 回答丢了，直到总时限：不确定写进去没有 ---------- */
+
+/** 采纳 2 倍而回答都丢了；人先在 a 上改过一步。回答 { env, view, outage, xs(), known() }：known 等到弄清了。 */
+async function unsure(t, commits, { lookups, ...more } = {}) {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD, ...more });
+  const view = await env.open();
+  view.edit(change('a', { text: '采纳之前改的' }));
+  await view.quiet();
+  await view.turn(2);
+  const outage = env.outage(commits, { lookups });
+  await view.adopt();
+  assert.equal(view.state().busy, false);
+  return {
+    env, view, outage,
+    /** a 的字、b 和 c 的横坐标。 */
+    now: async () => {
+      await view.quiet();
+      const docs = await env.docs();
+      return [docs['elements/a'].text, docs['elements/b'].x, docs['elements/c'].x];
+    },
+    async known() {
+      outage.over();
+      await waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '弄清了');
+    },
+  };
+}
+const MINE = '采纳之前改的';
+
+test('采纳写成了、回执一直没拿到：查到之后和平常一样，撤销退的正是它，再调从采纳前算；没有重交', async (t) => {
+  const { env, view, now, known } = await unsure(t, 'written');
+  const sent = env.sent();
+  await known();
+  assert.deepEqual(await now(), [MINE, 400, 400]);
+  assert.deepEqual([view.state().adopted, view.state().inputs, view.state().dirty, view.state().news], [{ times: 2 }, { times: 2 }, false, null]);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 200, 400]);
+  view.redo();
+  assert.deepEqual(await now(), [MINE, 400, 400]);
+  await view.turn(3);
+  assert.equal(view.effect()['elements/b'].x, 600);
+  assert.equal(env.sent(), sent);
+  view.undo();
+  view.undo();
+  assert.deepEqual(await now(), ['便签', 200, 400]);
+});
+
+test('采纳没写成、回执一直没拿到：查清了归还占位，说没写进去，再点一次照样采纳', async (t) => {
+  const { env, view, now, known } = await unsure(t, 'never');
+  assert.equal(view.places(), 1);
+  assert.equal(view.state().problem, null);
+  const sent = env.sent();
+  await known();
+  assert.equal(env.sent(), sent);
+  assert.equal(view.state().news, '刚才那次没写进去，可以再点「采纳」');
+  assert.equal(view.effect()['elements/b'].x, 400);
+  assert.deepEqual(await now(), [MINE, 200, 400]);
+  await view.adopt();
+  assert.deepEqual(await now(), [MINE, 400, 400]);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 200, 400]);
+  view.undo();
+  assert.deepEqual(await now(), ['便签', 200, 400]);
+  assert.equal(view.history().canUndo, false);
+});
+
+test('不确定而回执暂时读不到：接着等；白板已经是采纳后的样子，这时再调也不叠加', async (t) => {
+  const { view, now, known } = await unsure(t, 'written', { lookups: 'queue' });
+  await waitFor(() => view.effect() && Object.keys(view.effect()).length === 0, '效果和白板一样了');
+  assert.equal(view.places(), 1);
+  assert.equal(view.state().ready, false);
+  await view.turn(3);
+  assert.equal(view.effect()['elements/b'].x, 600);
+  await known();
+  // 人已经拨到别处：控件不动，效果照旧，只说一声。
+  assert.deepEqual([view.state().inputs, view.state().adopted, view.state().dirty, view.state().news], [{ times: 3 }, { times: 2 }, true, '刚才那次已经写进去了']);
+  await view.adopt();
+  assert.deepEqual(await now(), [MINE, 600, 400]);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 400, 400]);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 200, 400]);
+});
+
+test('不确定而版本记录整个读不到：不拿采纳后的样子往上叠，说还没读到；读到了接着算，撤销那一步也在', async (t) => {
+  const { view, now, known } = await unsure(t, 'written');
+  await waitFor(() => view.doc.value().content.elements.find(({ id }) => id === 'b').x === 400, '白板跟上');
+  await view.turn(3);
+  assert.equal(view.effect(), null);
+  assert.match(view.state().problem, /还没读到/);
+  assert.equal(view.places(), 1);
+  await known();
+  await waitFor(() => view.effect(), '算出来');
+  assert.equal(view.effect()['elements/b'].x, 600);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 200, 400]);
+});
+
+for (const [commits, x] of [['written', 400], ['never', 200]]) {
+  const went = commits === 'written' ? '写成了' : '没写成';
+  test(`不确定（其实${went}）的时候接着改、撤销、重做：各步都在原来的位置`, async (t) => {
+    const { view, now, known } = await unsure(t, commits);
+    view.edit(change('c', { x: 900 }));
+    view.edit(change('c', { x: 950 }));
+    view.undo();
+    view.redo();
+    view.undo();
+    assert.equal(view.history().redoDepth, 1);
+    await known();
+    assert.deepEqual(await now(), [MINE, x, 900]);
+    assert.equal(view.history().redoDepth, 1);
+    view.undo();
+    assert.deepEqual(await now(), [MINE, x, 400]);
+    view.undo();
+    assert.deepEqual(await now(), [commits === 'written' ? MINE : '便签', 200, 400]);
+    while (view.history().canRedo) view.redo();
+    assert.deepEqual(await now(), [MINE, x, 950]);
+  });
+
+  test(`不确定（其实${went}）的时候关掉面板，弄清了再打开；模块还重启过`, async (t) => {
+    const { env, view, now, known } = await unsure(t, commits);
+    view.swap(null);
+    await env.restart();
+    await known();
+    view.swap(false);
+    assert.deepEqual(await now(), [MINE, x, 400]);
+    if (commits === 'written') {
+      assert.deepEqual([view.state().inputs, view.state().dirty], [{ times: 2 }, false]);
+      view.undo();
+      assert.deepEqual(await now(), [MINE, 200, 400]);
+    } else {
+      assert.equal(view.state().news, '刚才那次没写进去，可以再点「采纳」');
+      await view.adopt();
+      assert.deepEqual(await now(), [MINE, 400, 400]);
+    }
+  });
+
+  test(`不确定（其实${went}）的时候又点一次采纳：只成一笔，一步退回`, async (t) => {
+    const { view, now, outage, known } = await unsure(t, commits);
+    outage.over(); // 第一笔还没查到，第二笔已经发了
+    if (view.state().ready) await view.adopt();
+    await known();
+    assert.deepEqual(await now(), [MINE, 400, 400]);
+    assert.deepEqual([view.state().adopted, view.state().dirty], [{ times: 2 }, false]);
+    view.undo();
+    assert.deepEqual(await now(), [MINE, 200, 400]);
+    view.undo();
+    assert.deepEqual(await now(), ['便签', 200, 400]);
+    assert.equal(view.history().canUndo, false);
+  });
+
+  test(`两块面板先后采纳，先的那次不确定（其实${went}）：各退各的`, async (t) => {
+    const second = '(inputs) => (inputs.times > 1 ? [{ op: "update", path: "elements/c", patch: { x: 1000 * inputs.times } }] : [])';
+    const { env, view, outage, now, known } = await unsure(t, commits, { second });
+    await waitFor(async () => view.doc.value().content.elements.find(({ id }) => id === 'b').x === x, '白板跟上');
+    // 第一笔还查不到，第二笔正常写成。
+    outage.over();
+    const again = env.outage('through');
+    view.swap();
+    await view.turn(2);
+    await view.adopt();
+    assert.equal(view.places(), 1);
+    again.over();
+    await known();
+    assert.deepEqual(await now(), [MINE, x, 2000]);
+    view.undo();
+    assert.deepEqual(await now(), [MINE, x, 400]);
+    view.undo();
+    assert.deepEqual(await now(), [commits === 'written' ? MINE : '便签', 200, 400]);
+  });
+}
+
+test('提交堵在路上，查过说没写进去之后才落进去：补上撤销的那一步', async (t) => {
+  const { view, outage, now, known } = await unsure(t, 'late');
+  await known();
+  assert.equal(view.history().canUndo, true);
+  assert.equal(view.state().news, '刚才那次没写进去，可以再点「采纳」');
+  await outage.deliver();
+  await waitFor(() => view.state().adopted?.times === 2 && !view.state().dirty && view.places() === 0, '认出来了');
+  assert.deepEqual(await now(), [MINE, 400, 400]);
+  view.undo();
+  assert.deepEqual(await now(), [MINE, 200, 400]);
 });
 
 const host = (x) => note(x, { w: 300, h: 300 });

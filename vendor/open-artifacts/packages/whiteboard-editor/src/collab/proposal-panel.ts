@@ -21,6 +21,10 @@
  *   nothing is written, the effect is redrawn and the person decides again.
  *   The version it stands on is that of the very documents it was worked out
  *   over, also when the page has just reconnected.
+ * - Whether it went in may stay unknown (the answers got lost). The panel is
+ *   free again then and says so; its place in the undo history is kept, and
+ *   the host is asked, never sent it again, until it is known: gone in, it
+ *   ends as any other adoption; not gone in, the place goes.
  * - Adjusting an adopted proposal again starts from the board as it is, with
  *   what the adoption changed put back to before it (`lib/origin.ts`), so
  *   effects never pile up. Once someone changed one of those places again,
@@ -33,7 +37,7 @@
  */
 
 import { create } from 'zustand';
-import type { Proposal, ProposalArtifact, ProposalBasis, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
+import type { Proposal, ProposalArtifact, ProposalBasis, ProposalChanges, ProposalInputs, ProposalReceipt, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
 import { canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { maybeSession } from '../services/session.ts';
@@ -64,10 +68,15 @@ const LEARN_RETRY_MS = [250, 500, 1000, 2000, 5000] as const;
 const GROUND_MS = 10_000;
 const GROUND_STEP_MS = 50;
 
-const NOTES = {
+/** What the panel says besides what is wrong. */
+export const NOTES = {
   recomputed: '白板变了，效果已按现在的样子重算',
   stale: '白板刚变了，效果已经重画，再看一眼',
   unread: '采纳之前的样子还没读到，正在重试',
+  unsure: '还不确定写进去没有，连上就查',
+  landed: '刚才那次已经写进去了',
+  lost: '刚才那次没写进去，可以再点「采纳」',
+  lostAtRest: '刚才那次没写进去',
 } as const;
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -83,6 +92,8 @@ export interface PanelState {
   skipped: number;
   news: string | null;
   problem: string | null;
+  /** Adoptions sent of which it is not known yet whether they went in. */
+  unsure: number;
   /** The inputs last adopted, while the adoption stands (undo takes it back): where the controls rest. */
   adopted: ProposalInputs | null;
   /** The last adoption, whatever became of it since. */
@@ -138,7 +149,7 @@ export function panelOf(proposal: Proposal): PanelState {
   const known = useProposals.getState().panels[proposal.id];
   if (known) return known;
   const last = proposal.adopted.at(-1) ?? null;
-  return { inputs: restOf(proposal, last?.inputs ?? null), dirty: false, ready: false, busy: false, skipped: 0, news: null, problem: null, adopted: last?.inputs ?? null, last };
+  return { inputs: restOf(proposal, last?.inputs ?? null), dirty: false, ready: false, busy: false, skipped: 0, news: null, problem: null, unsure: 0, adopted: last?.inputs ?? null, last };
 }
 
 function patch(proposal: Proposal, change: Partial<PanelState>): void {
@@ -202,6 +213,134 @@ function overNow(changes: ProposalChanges, { artifact, adoption }: ReturnType<ty
   if (!adoption) return changes;
   const moved = rebased(changes, adoption, artifact.docs, now.docs) as ProposalChanges;
   return Object.fromEntries(settle(new Map(Object.entries(now.docs)), new Map(Object.entries(moved))).changes);
+}
+
+/* ------------------------------------------------------------------------ */
+/* What became of an adoption                                               */
+/* ------------------------------------------------------------------------ */
+
+/** An adoption as it was sent: what its undo step and adjusting it again are made of, whenever it is known that it went in. */
+interface Sent {
+  host: ProposalsCapability;
+  sync: ProposalSync;
+  proposal: Proposal;
+  basis: ProposalBasis;
+  inputs: ProposalInputs;
+  changes: ProposalChanges;
+  /** The board it stood on, as large as it was drawn then, and the adoption that stood at. */
+  now: ProposalArtifact;
+  measures: ReturnType<typeof currentMeasures>;
+  from: Adoption | undefined;
+  /** Its place in the undo history. */
+  record: ReturnType<ProposalSync['reserve']>;
+}
+
+/** Those found not to have gone in, by operation: should one turn up after all, it still becomes an undo step. */
+const lost = new Map<string, Sent>();
+
+/**
+ * Resolves once the board on this page holds what was written as `version` (`false`: this page stopped). Its event may
+ * be waiting behind the documents being read again (just reconnected).
+ */
+async function arrived({ host, sync }: Sent, version: number, changed: readonly string[], after: Docs): Promise<boolean> {
+  while (capability === host && syncForProposals() === sync) {
+    if (sync.caughtUp() && (host.version() ?? 0) >= version) return true;
+    // Someone going on typing keeps it from having caught up.
+    const docs = sync.documents();
+    if (changed.every((path) => canonicalValuesEqual(docs.get(path) ?? null, after[path] ?? null))) return true;
+    await delay(GROUND_STEP_MS);
+  }
+  return false;
+}
+
+/** It went in: its undo step goes where its place was kept, and adjusting it again starts from before it. */
+async function land(sent: Sent, { operation, version, changed }: ProposalReceipt): Promise<void> {
+  const { host, proposal, inputs, now, measures, record } = sent;
+  // The step is what this adoption changed, over the documents it stood on, whatever the board came to look like by
+  // the time its event got here. The host may have tidied something along with it: then that version has the last
+  // word. Should it not be readable, the step is what was asked for.
+  const changes: Record<string, DocumentValue | null> = { ...sent.changes };
+  if (changed.some((path) => !(path in changes))) {
+    const states = await host.statesOf(operation).catch(() => null);
+    if (states) {
+      for (const path of changed) changes[path] = states.after[path] ?? null;
+    }
+  }
+  const docs = written(now.docs, changes);
+  if (changed.length === 0) record(null);
+  else {
+    const ids = new Set(changed.flatMap((path) => /^elements\/([^/]+)$/.exec(path)?.[1] ?? []));
+    const [before, after] = [contentOf(now.docs), contentOf(docs)];
+    const recorded = arrived(sent, version, changed, docs).then((there) => {
+      // Before the board holds it there is nothing to take back: a step undone by then would be spent for nothing.
+      record(there ? {
+        label: `采纳「${proposal.title}」`,
+        before,
+        after,
+        ids,
+        onTurn: (on) => {
+          rest(proposal);
+          patch(proposal, { standsOn: on ? useBoard.getState().board.content : null });
+        },
+      } : null);
+    });
+    // Longer than this the panel does not wait; the step still goes in when the board has it.
+    await Promise.race([recorded, delay(GROUND_MS)]);
+  }
+  if (capability === host) remember(proposal.id, adoptionOf({ version, inputs }, now.docs, docs, sent.from, (id) => measures.get(id)));
+}
+
+/** Any of those taken for not gone in that is on record as adopted was only late: it is looked up again, and its step goes on top. */
+function recover(proposals: readonly Proposal[]): void {
+  for (const { operation } of proposals.flatMap((proposal) => proposal.adopted)) {
+    const sent = lost.get(operation);
+    if (!sent) continue;
+    lost.delete(operation);
+    void follow({ ...sent, record: sent.sync.reserve() }, operation);
+  }
+}
+
+/** The panel after its adoption went in: at rest at it, unless the person has gone on to something else since. */
+function settlePanel({ proposal, inputs }: Sent, version: number, panel: OpenPanel | null): void {
+  const { dirty, inputs: at, last } = panelOf(proposal);
+  // Adopted once more since.
+  if (last && last.version > version) return;
+  const adopted = { adopted: inputs, last: { inputs, version }, standsOn: undefined };
+  if (dirty && !sameJson(at, inputs)) {
+    patch(proposal, { ...adopted, news: NOTES.landed });
+    panel?.boardChanged();
+  } else {
+    panel?.drop();
+    patch(proposal, { ...adopted, inputs, dirty: false, ready: false, news: null, problem: null });
+  }
+  rest(proposal);
+}
+
+/** Finds out what became of an adoption that may have gone in, and ends it accordingly. The panel is free meanwhile. */
+async function follow(sent: Sent, operation: string): Promise<void> {
+  const { host, proposal, basis, record } = sent;
+  const { unsure } = panelOf(proposal);
+  patch(proposal, { unsure: unsure + 1 });
+  let receipt: ProposalReceipt | null;
+  try {
+    receipt = await host.outcomeOf(operation);
+  } catch {
+    // This page stopped.
+    return record(null);
+  }
+  if (receipt) await land(sent, receipt);
+  else {
+    record(null);
+    if (capability === host) lost.set(operation, sent);
+    recover(host.list());
+  }
+  // Another adoption under way has the panel until it is through.
+  while (capability === host && panelOf(proposal).busy) await delay(GROUND_STEP_MS);
+  if (capability !== host) return;
+  const { dirty, last, unsure: still } = panelOf(proposal);
+  patch(proposal, { unsure: still - 1 });
+  if (receipt) settlePanel(sent, receipt.version, open?.proposal.id === proposal.id ? open : null);
+  else if (!last || last.version <= basis.version) patch(proposal, { news: dirty ? NOTES.lost : NOTES.lostAtRest });
 }
 
 /** The effect as it would be stored. */
@@ -284,7 +423,7 @@ export class OpenPanel {
       for (const type of ['pointerup', 'pointercancel', 'blur'] as const) window.removeEventListener(type, up, true);
     });
     // Opened again where it was left: the board shows what the controls say.
-    patch(proposal, { news: null, ready: false });
+    patch(proposal, { ready: false });
     if (this.state.dirty) void this.compute();
     else void this.settleRest();
     void this.survey();
@@ -492,6 +631,8 @@ export class OpenPanel {
     for (const stop of this.stops) stop();
     clearTimeout(this.timer);
     clearTimeout(this.following);
+    // What is said while the panel is closed is still news when it opens.
+    patch(this.proposal, { news: null });
     capability?.release(this.proposal.id);
     // The board may be another by the next time.
     useProposals.setState(({ areas: { [this.proposal.id]: _, ...areas } }) => ({ areas }));
@@ -499,7 +640,13 @@ export class OpenPanel {
     if (!this.adopting) clearPreview(this);
   }
 
-  private boardChanged(): void {
+  /** Takes the effect off the board: it is in now. */
+  drop(): void {
+    this.shown = null;
+    clearPreview(this);
+  }
+
+  boardChanged(): void {
     if (this.adopting || this.closed) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -594,21 +741,6 @@ export class OpenPanel {
     }
   }
 
-  /**
-   * Resolves once the board on this page holds what was written as `version` (`false`: this page stopped). Its event may
-   * be waiting behind the documents being read again (just reconnected).
-   */
-  private async arrived(host: ProposalsCapability, sync: ProposalSync, version: number, changed: readonly string[], after: Docs): Promise<boolean> {
-    while (capability === host && syncForProposals() === sync) {
-      if (sync.caughtUp() && (host.version() ?? 0) >= version) return true;
-      // Someone going on typing keeps it from having caught up.
-      const docs = sync.documents();
-      if (changed.every((path) => canonicalValuesEqual(docs.get(path) ?? null, after[path] ?? null))) return true;
-      await delay(GROUND_STEP_MS);
-    }
-    return false;
-  }
-
   /** Writes the effect shown. */
   async adopt(): Promise<void> {
     const host = capability;
@@ -619,6 +751,7 @@ export class OpenPanel {
     const { proposal } = this;
     // The place in the undo history, until it is known to be needed.
     let place: ReturnType<ProposalSync['reserve']> | null = null;
+    let sent: Sent | null = null;
     try {
       const wanted = this.shown;
       const ground = await this.ground(host, sync);
@@ -628,50 +761,21 @@ export class OpenPanel {
         return;
       }
       const { basis, now } = ground;
-      const measures = currentMeasures();
+      const { inputs, changes } = seen;
       // Whatever is done on the board from here on comes after it, however late the answer.
       const record = (place = sync.reserve());
-      const receipt = await host.commit(proposal.id, { basis, inputs: seen.inputs, docs: now.docs, changes: seen.changes });
-      const { version, changed } = receipt;
-      // The step is what this adoption changed, over the documents it stood on, whatever the board came to look like by
-      // the time its event got here. The host may have tidied something along with it: then that version has the last
-      // word. Should it not be readable, the step is what was asked for.
-      const changes: Record<string, DocumentValue | null> = { ...seen.changes };
-      if (changed.some((path) => !(path in changes))) {
-        const states = await host.statesOf(receipt.operation).catch(() => null);
-        if (states) {
-          for (const path of changed) changes[path] = states.after[path] ?? null;
-        }
-      }
-      const docs = written(now.docs, changes);
-      if (changed.length > 0) {
-        const ids = new Set(changed.flatMap((path) => /^elements\/([^/]+)$/.exec(path)?.[1] ?? []));
-        const [before, after] = [contentOf(now.docs), contentOf(docs)];
-        place = null;
-        const recorded = this.arrived(host, sync, version, changed, docs).then((there) => {
-          // Before the board holds it there is nothing to take back: a step undone by then would be spent for nothing.
-          record(there ? {
-            label: `采纳「${proposal.title}」`,
-            before,
-            after,
-            ids,
-            onTurn: (on) => {
-              rest(proposal);
-              patch(proposal, { standsOn: on ? useBoard.getState().board.content : null });
-            },
-          } : null);
-        });
-        // Longer than this the panel does not wait; the step still goes in when the board has it.
-        await Promise.race([recorded, delay(GROUND_MS)]);
-      }
-      remember(proposal.id, adoptionOf({ version, inputs: seen.inputs }, now.docs, docs, standing(adoptions.get(proposal.id) ?? [], now.docs), (id) => measures.get(id)));
-      this.shown = null;
-      clearPreview(this);
-      patch(proposal, { adopted: seen.inputs, inputs: seen.inputs, dirty: false, ready: false, last: { inputs: seen.inputs, version }, standsOn: undefined });
-      rest(proposal);
+      sent = { host, sync, proposal, basis, inputs, changes, now, measures: currentMeasures(), from: standing(adoptions.get(proposal.id) ?? [], now.docs), record };
+      const receipt = await host.commit(proposal.id, { basis, inputs, docs: now.docs, changes });
+      place = null;
+      await land(sent, receipt);
+      settlePanel(sent, receipt.version, this);
     } catch (error) {
-      const stale = (error as { code?: string } | null)?.code === 'stale';
-      if (stale) {
+      const { code, operation } = (error ?? {}) as { code?: string; operation?: string };
+      if (code === 'unsure' && sent && operation !== undefined) {
+        // It may be in: the place is kept until that is known.
+        place = null;
+        void follow(sent, operation);
+      } else if (code === 'stale') {
         // What changed may still be on its way here; when it comes the effect is worked out once more.
         await this.compute();
         patch(proposal, { news: NOTES.stale });
@@ -683,7 +787,7 @@ export class OpenPanel {
       if (this.closed) clearPreview(this);
       else if (!this.state.dirty) void this.settleRest();
       else {
-        const last = taken?.artifact;
+        const last = this.shown?.over ?? taken?.artifact;
         if (artifactNow() !== last) this.boardChanged();
       }
     }
@@ -801,6 +905,7 @@ export function startProposals(): () => void {
         if (open?.proposal.id === proposal.id) void open.settleRest();
       }
     }
+    recover(proposals);
   };
   const stop = host.onChange(read);
   read();
@@ -811,6 +916,7 @@ export function startProposals(): () => void {
     taken = null;
     begun = null;
     adoptions.clear();
+    lost.clear();
     moved = null;
     panelNode = null;
     useProposals.setState({ proposals: [], panels: {}, areas: {}, version: undefined, open: null });

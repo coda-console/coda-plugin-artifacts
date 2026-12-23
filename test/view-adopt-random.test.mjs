@@ -10,10 +10,17 @@ test('随机 24 轮：撤销回到采纳前、重做回到撤销前，再调总�
   assert.deepEqual(failed.map(({ seed, log, problems }) => ({ seed, log, problems })), []);
 });
 
+test('随机 24 轮，采纳的回答都丢到总时限、其实没写成：占的位置归还，不留空步，不重交，再点一次照样成', { timeout: 60_000 }, async () => {
+  quicken(10);
+  const { failed, tags } = await rounds(1, (count) => count < 24, 'lost');
+  assert.deepEqual(failed.map(({ seed, log, problems }) => ({ seed, log, problems })), []);
+  assert.ok(tags.get('不确定（没写成）') > 0);
+});
+
 test('随机 40 轮，都在重连：重读期间两页各自新建、调先后，谁的也不丢，先前发起的 flush() 总会结束', { timeout: 60_000 }, async () => {
   quicken(10);
   const { failed, tags } = await rounds(1, (count) => count < 40, 'waiting');
   assert.deepEqual(failed.map(({ seed, log, problems }) => ({ seed, log, problems })), []);
   // 这几种都走到了，才算查过。
-  for (const tag of ['没听说时新建', '重读时别人也调先后', '重读时别人也调先后（一样的）']) assert.ok(tags.get(tag) > 0, `没走到：${tag}`);
+  for (const tag of ['没听说时新建', '重读时别人也调先后', '重读时别人也调先后（一样的）', '不确定（写成了）']) assert.ok(tags.get(tag) > 0, `没走到：${tag}`);
 });

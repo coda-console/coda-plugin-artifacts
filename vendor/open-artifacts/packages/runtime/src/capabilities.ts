@@ -758,6 +758,7 @@ export interface ProposalAdoption {
   operation: string;
   version: number;
   at: string;
+  /** Empty when they are not on record any more. */
   inputs: ProposalInputs;
 }
 
@@ -853,9 +854,15 @@ export interface ProposalsCapability {
   /**
    * Writes `changes` (over `docs`, the documents at `basis`) as one version made by the person, and resolves once the
    * change has reached the page through `db`. Rejects with code `stale` when the artifact changed since `basis`
-   * (nothing is written), else with a message a person can read.
+   * (nothing is written), and with code `unsure` and the `operation` when no answer came: it may have gone in, so ask
+   * {@link ProposalsCapability.outcomeOf}. Else with a message a person can read: nothing was written.
    */
   commit(id: string, input: { basis: ProposalBasis; inputs: ProposalInputs; docs: ProposalArtifact['docs']; changes: ProposalChanges }): Promise<ProposalReceipt>;
+  /**
+   * What became of a commit that ended `unsure`: its receipt, as {@link ProposalsCapability.commit} would have given it,
+   * or `null` when it did not go in. Only asks, never sends it again, for as long as it takes; rejects when the page stops.
+   */
+  outcomeOf(operation: string): Promise<ProposalReceipt | null>;
 }
 
 /* -------------------------------------------------------------------------- */

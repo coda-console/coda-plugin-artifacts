@@ -9,7 +9,7 @@ import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -863,6 +863,52 @@ export async function proposalChecks(h) {
     const sent = net.commits.slice(commits);
     equal('交了两次、同一个编号、只写了一版', [sent.length, new Set(sent.map((one) => one.body.operation)).size, (await buffer.version(id)) - version], [2, 1, 1]);
     return '第二次交回的是原来的回执';
+  });
+
+  await step('proposal-unsure', '一直没有回答：先写不确定，不占着人；连上以后写成了的一步退回，没写成的说一声、能再点；都不重交', async () => {
+    // 页面里：提交没有回答（sent：写成了，回答丢在路上；不然没送出去），钟拨过总时限；查回执要等的那一样先读不到，lit() 之后才行。
+    const dark = (sent) => evaluate(view(), `(() => {
+      const real = window.fetch, clock = performance.now;
+      window.__lit = () => { window.fetch = real; };
+      window.fetch = async (input, init) => {
+        if (String(input).endsWith('/outcomes')) throw new TypeError('断开');
+        if (!String(input).endsWith('/commit')) return real(input, init);
+        if (${sent}) await real(input, init).catch(() => {});
+        performance.now = () => clock.call(performance) + 60000;
+        setTimeout(() => { delete performance.now; }, 50);
+        throw new TypeError('断开');
+      };
+    })()`);
+    const lit = () => evaluate(view(), 'window.__lit()');
+    const unsure = '还不确定写进去没有，连上就查';
+    await startOver();
+    await setProposals();
+    const start = await drawn();
+    await open('spacing');
+    await slideTo(0.9);
+    const commits = net.commits.length;
+    await dark(true);
+    await adopt();
+    await until('写着不确定', async () => (await note()) === unsure);
+    const picture = await shot('9-unsure');
+    await lit();
+    await until('查到了，写着已采纳', async () => (await note()).startsWith('已采纳'));
+    equal('只交过一次', net.commits.length - commits, 1);
+    await undo();
+    await until('一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    await settled();
+    await slideTo(0.9);
+    await dark(false);
+    await adopt();
+    await until('又写着不确定', async () => (await note()) === unsure);
+    await lit();
+    await until('说没写进去', async () => (await note()) === '刚才那次没写进去，可以再点「采纳」');
+    equal('没有重交', net.commits.length - commits, 1);
+    await adopt();
+    await until('再点就采纳了', async () => (await note()).startsWith('已采纳'));
+    await undo();
+    await until('还是一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    return `截图 ${picture}`;
   });
 
   await step('proposal-reopen', '关掉气泡恢复原样；再打开，控件停在上次的位置，效果也还在', async () => {

@@ -14,7 +14,7 @@ import { undoKeyCommand } from '../services/keyboard.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
-import { defaultsOf, enabled, giveRoomBack, open, panelOf, sameJson, setMeasureUnseen, setOpen, setPanelNode, shownOf, TYPING_MS, useProposals, type PanelState } from './proposal-panel.ts';
+import { defaultsOf, enabled, giveRoomBack, NOTES, open, panelOf, sameJson, setMeasureUnseen, setOpen, setPanelNode, shownOf, TYPING_MS, useProposals, type PanelState } from './proposal-panel.ts';
 
 setMeasureUnseen(measureUnseen);
 
@@ -48,12 +48,14 @@ function wordsOf(control: ProposalControl, value: unknown): string {
 
 function noteOf(proposal: Proposal, panel: PanelState, version: number | undefined, content: unknown): { text: string; tone?: 'plain' | 'problem' } | null {
   if (panel.problem) return { text: panel.problem, tone: 'problem' };
+  if (panel.unsure > 0) return { text: NOTES.unsure };
   const locked = panel.skipped > 0 ? `有 ${panel.skipped} 个锁着的没动` : '';
   if (panel.news) return { text: [panel.news, locked].filter(Boolean).join('；') };
   if (locked) return { text: locked };
   if (!panel.last || panel.dirty) return null;
   const { inputs } = panel.last;
-  const words = proposal.controls.filter((control) => enabled(proposal, control.id, { ...defaultsOf(proposal), ...inputs })).map((control) => wordsOf(control, inputs[control.id] ?? control.value)).filter(Boolean).slice(0, 3).join('，');
+  // Nothing in it: it was adopted, but at what is not on record any more.
+  const words = Object.keys(inputs).length === 0 ? '' : proposal.controls.filter((control) => enabled(proposal, control.id, { ...defaultsOf(proposal), ...inputs })).map((control) => wordsOf(control, inputs[control.id] ?? control.value)).filter(Boolean).slice(0, 3).join('，');
   const stands = panel.standsOn === undefined ? version === panel.last.version : panel.standsOn === content;
   return { text: [stands ? '已采纳' : '上次采纳', words].filter(Boolean).join(' · ') };
 }
