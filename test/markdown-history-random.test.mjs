@@ -736,7 +736,9 @@ function facts(seed) {
     const rows = next.map((_, n) => n).filter((n) => next[n].text !== old[n].text);
     if (rows.length === 0) return lit;
     const [from, to, may] = key === 'undo' ? ['to', 'was', '生效'] : ['was', 'to', '退掉'];
-    const swaps = (site) => rows.includes(site.row) && old[site.row].text.includes(site[from]) && old[site.row].text.replace(site[from], site[to]) === next[site.row].text;
+    /** 整处从 `cut` 换成 `put`；两头别处紧挨着写的（`1` 添成 `1151`）算写在它旁边，留着。 */
+    const swapped = (one, cut, put, after) => [...one].some((_, n) => one.startsWith(cut, n) && one.slice(0, n) + put + one.slice(n + cut.length) === after);
+    const swaps = (site) => rows.includes(site.row) && swapped(old[site.row].text, site[from], site[to], next[site.row].text);
     const moved = adoptions.find(({ sites }) => sites.filter(swaps).length === rows.length);
     if (!moved) fail('动了的不是哪一次采纳的整几处');
     const mine = moved.sites.filter(swaps);
