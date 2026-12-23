@@ -4,7 +4,7 @@
 //
 // 「几处」是采纳前后按差异认出来的改动段：先按行，改动的那一块里把相像的行配成对，配上的再按词比。所以同一段里别的句子
 // 改过不算改到这一处，删掉一行也不会让下一段被认成删了重写。纯函数，不引 node: 模块。
-import { diff, lines, tokenDiff, tokens, whole, wordwise } from './diff.mjs';
+import { charFrom, charUpTo, diff, lines, tokenDiff, tokens, whole, wordwise } from './diff.mjs';
 
 /**
  * 一次采纳：`before` 是这块面板动手之前这几处的样子（连着采纳过几次的，各处都取第一次之前的），`after` 是写进去的整份。
@@ -163,8 +163,8 @@ function editsOf(from, to) {
           // 数字和单位算在一个词里比出来的，两头一样的字不算换。
           const text = y.slice(hunk.bs, hunk.be).join('');
           let [start, end, head, tail] = [at[hunk.as], at[hunk.ae], 0, text.length];
-          while (start < end && head < tail && UNIT.test(text[head]) && from[start] === text[head]) [start, head] = [start + 1, head + 1];
-          while (start < end && head < tail && UNIT.test(text[tail - 1]) && from[end - 1] === text[tail - 1]) [end, tail] = [end - 1, tail - 1];
+          for (let one; start < end && head < tail && UNIT.test((one = charFrom(text, head))) && charFrom(from, start) === one; ) [start, head] = [start + one.length, head + one.length];
+          for (let one; start < end && head < tail && UNIT.test((one = charUpTo(text, tail))) && charUpTo(from, end) === one; ) [end, tail] = [end - one.length, tail - one.length];
           replace(start, end, text.slice(head, tail));
         }
       }

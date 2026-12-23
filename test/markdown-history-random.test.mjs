@@ -681,7 +681,7 @@ function facts(seed) {
     return { from: found.index + 2, to: found.index + 2 + found[1].length, text: found[1] };
   });
   /** 一行里的数（带负号、小数点；连字符不是负号）：这里自己认，不用编辑器的切法。 */
-  const numbers = (text) => text.match(/(?:(?<![A-Za-z0-9-])-)?(?:\d+(?:\.\d+)*|(?<![A-Za-z.])\.\d+)/g) ?? [];
+  const numbers = (text) => text.match(/(?:(?<![A-Za-z\p{Nd}-])-)?(?:\p{Nd}+(?:\.\p{Nd}+)*|(?<![A-Za-z.])\.\p{Nd}+)/gu) ?? [];
   const had = Array.from({ length: LINES }, () => new Set());
   const remember = () => values().forEach(({ text }, n) => numbers(text).forEach((one) => had[n].add(one)));
   /** 每次采纳：改了哪几行，各从什么换成什么，此刻算什么。`late`：回执迟到的。 */
@@ -692,7 +692,7 @@ function facts(seed) {
     const { from, to, text } = values()[n];
     const near = adoptions.flatMap(({ sites }) => sites).filter((site) => site.row === n);
     const roll = rng.next();
-    const next = given ?? (roll < 0.35 && near.length > 0 ? full(rng.pick(near), 'was') : roll < 0.7 && near.length > 0 ? full(rng.pick(near), 'to') : roll < 0.85 ? text.slice(0, 1 + rng.int(text.length)) || fresh() : fresh());
+    const next = given ?? (roll < 0.35 && near.length > 0 ? full(rng.pick(near), 'was') : roll < 0.7 && near.length > 0 ? full(rng.pick(near), 'to') : roll < 0.85 ? text.slice(0, 1 + rng.int(text.length)).replace(/[\ud800-\udbff]$/, '') || fresh() : fresh());
     if (next === text) return;
     if (near.some((site) => full(site, 'was') === next || full(site, 'to') === next)) total.clash += 1;
     // 一半照字比出来的写（只写差的那几个字），一半整个换掉。
@@ -701,12 +701,12 @@ function facts(seed) {
     log.push(`别处 ${n} 行 ${text} → ${next}`);
     remember();
   };
-  /** 别处把 `n` 行的值接长一截：多一位、小数、负号、单位。 */
+  /** 别处把 `n` 行的值接长一截：多一位（有的占两个位置）、小数、负号、单位。 */
   const longer = (n) => {
     const { from, to, text } = values()[n];
     // 已经有单位的，后面只把单位那个词接长：一个值最多一个单位，数和单位各算各的才说得清。
-    const behind = /\d$/.test(text) ? ['5', '.5', 'px', '%'] : text.endsWith('%') ? [] : ['x'];
-    const ahead = text.startsWith('-') ? ['1'] : ['1', '-'];
+    const behind = /\p{Nd}$/u.test(text) ? ['5', '𝟞', '.5', 'px', '%'] : text.endsWith('%') ? [] : ['x'];
+    const ahead = text.startsWith('-') ? ['1', '𝟞'] : ['1', '𝟞', '-'];
     const [front, back] = rng.pick([...behind.map((one) => ['', one]), ...ahead.map((one) => [one, ''])]);
     editor.port.apply([front ? { from, to: from, insert: front } : { from: to, to, insert: back }], { actor: 'agent' });
     log.push(`别处 ${n} 行 ${text} 接成 ${front}${text}${back}`);
@@ -764,10 +764,10 @@ function facts(seed) {
     const rows = next.map((_, n) => n).filter((n) => next[n].text !== old[n].text);
     if (rows.length === 0) return lit;
     const [from, to, may] = key === 'undo' ? ['to', 'was', '生效'] : ['was', 'to', '退掉'];
-    /** 整处从 `cut` 换成 `put`；别处后来在后面添的单位、在没有负号的数前面添的 `1-`（那一横是连字符）留着。别的都算接长，不是原来那一处。 */
-    const swapped = (one, cut, put, after) => ['', /^-\d/.test(cut) ? '' : (/^-?\d+-/.exec(one)?.[0] ?? '')].some((front) => {
+    /** 整处从 `cut` 换成 `put`；别处后来在后面添的单位、在没有负号的数前面添的 `1-`（那一横是连字符）、在 `1-` 和 `%` 后面添的数留着。别的都算接长，不是原来那一处。 */
+    const swapped = (one, cut, put, after) => ['', /^-\d/.test(cut) ? '' : (/^-?\p{Nd}+-/u.exec(one)?.[0] ?? '')].some((front) => {
       const rest = one.startsWith(front + cut) ? one.slice(front.length + cut.length) : null;
-      return rest !== null && /^\.?[a-z%]*$/.test(rest) && !(/[a-z]$/.test(cut) && /^[a-z]/.test(rest)) && front + put + rest === after;
+      return rest !== null && (/^\.?[a-z%]*$/.test(rest) || (/(\p{Nd}-|%)$/u.test(cut) && /^\p{Nd}+(\.\p{Nd}+)*[a-z%]*$/u.test(rest))) && !(/[a-z]$/.test(cut) && /^[a-z]/.test(rest)) && front + put + rest === after;
     });
     const swaps = (site) => rows.includes(site.row) && swapped(old[site.row].text, site[from], site[to], next[site.row].text);
     const moved = adoptions.find(({ sites }) => sites.filter(swaps).length === rows.length);
