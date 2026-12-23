@@ -64,6 +64,7 @@ test('带错 ifMatch 的解锁：照原有冲突规则（written: false、confli
   await setLock(env, 'e3', true);
   const stale = await hashOf(env, 'e3');
   await person(env, [update('elements/e3', { text: '人改的' })]);
+  await env.call('read', { file: FILE }); // 别人改过：重读后才有新依据
   const answer = await env.call('write', { file: FILE, writes: [update('elements/e3', { locked: false }, stale)] });
   assert.equal(answer.written, false);
   assert.equal(answer.conflicts[0].path, 'elements/e3');

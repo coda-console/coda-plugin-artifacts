@@ -9,7 +9,7 @@ import { FILE, loadLib, startEnv } from './support/env.mjs';
 import { assertShape, defer, handOut, onElement, roundsOf, settle, versionOf, versionsOf, writeText } from './support/items.mjs';
 import { workspaceOf } from './support/mock-coda.mjs';
 
-const BARE_RESULT = ['written', 'seq', 'hashes'];
+const BARE_RESULT = ['written', 'seq', 'hashes', 'version', 'operation'];
 // 关掉模块、改状态目录里的东西、重新起一套（同一份状态和工作目录）。
 async function restart(t, env, mutate = async () => {}, options = {}) {
   await env.buffer.close();

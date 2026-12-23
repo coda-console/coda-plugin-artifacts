@@ -72,7 +72,9 @@ test('a：追加了批、还没写回就退出：重放这些批、走写回、�
   assert.equal(text(await fileDocuments(env.file), 'elements/e3'), '没写回的');
   assert.deepEqual(await fileDocuments(env.file), persisted(expected));
   const added = (await lines(env.ops)).slice(before);
-  assert.deepEqual(added.map((line) => [line.type, line.v, line.hash]), [['written', 2, sha256(await readFile(env.file, 'utf8'))]], '只多了一个标记');
+  const hash = sha256(await readFile(env.file, 'utf8'));
+  assert.deepEqual(added.map((line) => [line.type, line.v, line.hash]), [['writing', 2, hash], ['written', 2, hash]], '只多了写回前后的两行');
+  assert.equal(added[0].from.v, 1);
   await settled(t, env, buffer);
 });
 
@@ -86,7 +88,8 @@ test('b：改名成功、标记还没记上：文件已经是最新版本，只�
   assert.deepEqual([snapshot.version, snapshot.saved], [2, true]);
   assert.equal(await readFile(env.file, 'utf8'), written, '文件没动');
   const added = (await lines(env.ops)).slice(before);
-  assert.deepEqual(added.map((line) => [line.type, line.v, line.hash]), [['written', 2, sha256(written)]]);
+  // disk 行记的是「文件相对底变了什么」（这里是自己那次写回），和标记一起把记录补齐。
+  assert.deepEqual(added.map((line) => [line.type, line.v, line.hash]), [['disk', undefined, undefined], ['written', 2, sha256(written)]]);
   await settled(t, env, buffer);
 });
 

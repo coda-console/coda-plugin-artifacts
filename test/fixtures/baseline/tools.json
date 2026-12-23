@@ -369,7 +369,9 @@
       "elements/e8": null,
       "board/meta": "0fbc8d8312637fa5d6aa1a6d9120a42af8e33d95759e131c49ea06d3cb04bf7e",
       "elements/e9": null
-    }
+    },
+    "version": 2,
+    "operation": "<o#1>"
   },
   "board.write.conflict": {
     "written": false,
@@ -484,6 +486,7 @@
         "actor": "agent",
         "session": "s1",
         "mine": true,
+        "operation": "<o#1>",
         "elements": {
           "count": 2,
           "ids": [
@@ -501,6 +504,7 @@
         "actor": "agent",
         "session": "s1",
         "mine": true,
+        "operation": "<o#2>",
         "elements": {
           "count": 1,
           "ids": [
@@ -599,6 +603,7 @@
         "actor": "agent",
         "session": "s1",
         "mine": true,
+        "operation": "<o#1>",
         "elements": {
           "count": 2,
           "ids": [
@@ -616,6 +621,7 @@
         "actor": "agent",
         "session": "s1",
         "mine": true,
+        "operation": "<o#2>",
         "elements": {
           "count": 1,
           "ids": [
@@ -696,6 +702,7 @@
             "actor": "agent",
             "session": "s1",
             "mine": true,
+            "operation": "<o#1>",
             "elements": {
               "count": 2,
               "ids": [
@@ -713,6 +720,7 @@
             "actor": "agent",
             "session": "s1",
             "mine": true,
+            "operation": "<o#2>",
             "elements": {
               "count": 1,
               "ids": [
@@ -757,6 +765,7 @@
   "artifact.version.summary": {
     "file": "board.board.json",
     "version": 6,
+    "operation": "<o#1>",
     "title": "Coda Artifacts 示例白板",
     "elements": [
       {
@@ -1479,6 +1488,7 @@
         "actor": "agent",
         "session": "s1",
         "mine": true,
+        "operation": "<o#1>",
         "elements": {
           "count": 2,
           "ids": [
@@ -1496,6 +1506,7 @@
         "actor": "agent",
         "session": "s1",
         "mine": true,
+        "operation": "<o#2>",
         "elements": {
           "count": 1,
           "ids": [

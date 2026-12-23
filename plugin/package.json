@@ -63,12 +63,13 @@
             "safe": true
           },
           "write": {
-            "description": "改白板，整批全成或全不成。path：elements/<id> 或 board/meta；set 用 data，update 用 patch，delete 删除。改删已有的带读到的 hash 作 ifMatch，对不上不写、回 conflicts。item：条目编号。",
+            "description": "改白板，整批全成或全不成。path：elements/<id> 或 board/meta；set 用 data，update 用 patch，delete 删除。改删已有的带读到的 hash 作 ifMatch，对不上不写、回 conflicts；读后别人改过回 stale，重读再写。item：条目编号。operation：同号重交不重写。",
             "input": {
               "type": "object",
               "properties": {
                 "file": { "type": "string", "minLength": 1 },
                 "item": { "type": "string", "minLength": 1 },
+                "operation": { "type": "string" },
                 "writes": {
                   "type": "array",
                   "minItems": 1,
@@ -107,7 +108,7 @@
         "status": { "type": "object", "properties": {}, "additionalProperties": false },
         "resource": { "columns": ["name"], "symbol": "text.bubble" },
         "permissions": {
-          "use": { "title": "读写会话工作目录里文件的批注和版本", "sessions": true, "operations": ["threads", "thread", "reply", "resolve", "versions", "version", "compare", "restore"] }
+          "use": { "title": "读写会话工作目录里文件的批注和版本", "sessions": true, "operations": ["threads", "thread", "reply", "resolve", "versions", "version", "compare", "restore", "propose"] }
         },
         "operations": {
           "threads": {
@@ -213,6 +214,25 @@
                 "current": { "type": "integer", "minimum": 0 }
               },
               "required": ["file", "version", "current"],
+              "additionalProperties": false
+            },
+            "result": { "type": "object" }
+          },
+          "propose": {
+            "description": "给人一块可调面板，点采纳才写入；数值说不准或要人挑时用。thread、at（元素 id）给一个。kind：slider、pad、choice、toggle、stepper、color、text、seed。写法见技能 board 的 references/tweak-panel.md。",
+            "input": {
+              "type": "object",
+              "properties": {
+                "file": { "type": "string" },
+                "thread": { "type": "string" },
+                "at": { "type": ["string", "array"] },
+                "say": { "type": "string" },
+                "title": { "type": "string" },
+                "controls": { "type": "array" },
+                "compute": { "type": "string" },
+                "presets": { "type": "array" }
+              },
+              "required": ["file", "title", "controls"],
               "additionalProperties": false
             },
             "result": { "type": "object" }

@@ -70,6 +70,7 @@ test('读：ids 可以带 board/meta，回完整的 meta，hash 直接作写它�
   // 人改了标题之后，再拿读到的 hash 写：冲突。
   const { full: [now] } = await call('read', { file: 'board.board.json', ids: ['board/meta'] });
   await buffer.write(id, [{ op: 'update', path: 'board/meta', patch: { title: '人改的' } }], { actor: 'person' });
+  await call('read', { file: 'board.board.json' }); // 别人改过：重读后才有新依据，拿旧 hash 写仍逐文档冲突
   const stale = await call('write', { file: 'board.board.json', writes: [{ op: 'update', path: 'board/meta', patch: { title: 'agent 改的' }, ifMatch: now.hash }] });
   assert.equal(stale.written, false);
   assert.deepEqual(stale.conflicts.map((conflict) => conflict.path), ['board/meta']);
@@ -102,6 +103,10 @@ test('冲突：改、删已有元素不带 ifMatch，或人改过之后拿旧 ha
   assert.deepEqual(missing.conflicts.map(({ path, expected, hash }) => [path, expected, hash]), [['elements/e4', null, before.hash]]);
   // 人改了 e4，agent 拿读到的旧 hash 来改：不写，交回人改的版本。
   await buffer.write(id, [{ op: 'update', path: 'elements/e4', patch: { text: '人改的' } }], { actor: 'person', session: 's1' });
+  // 人改过之后先整批拒绝（整份依据），重读之后才走逐文档的核对。
+  const outdated = await call('write', { file: 'board.board.json', writes: [{ op: 'update', path: 'elements/e4', patch: { text: 'agent 想改的' }, ifMatch: before.hash }] });
+  assert.deepEqual([outdated.written, outdated.stale], [false, true]);
+  await call('read', { file: 'board.board.json' });
   const stale = await call('write', { file: 'board.board.json', writes: [
     { op: 'update', path: 'elements/e5', patch: { text: '这条也不写' }, ifMatch: (await docOf(buffer, id, 'elements/e5')).sha256 },
     { op: 'update', path: 'elements/e4', patch: { text: 'agent 想改的' }, ifMatch: before.hash },
@@ -122,6 +127,7 @@ test('冲突：agent 读到 hash 后元素被人删了，再按原 hash 更新�
   const { call, buffer, id } = await start(t);
   const e4 = (await call('read', { file: 'board.board.json' })).elements.find((element) => element.id === 'e4');
   await buffer.write(id, [{ op: 'delete', path: 'elements/e4', ifMatch: e4.hash }], { actor: 'person', session: 's1' });
+  await call('read', { file: 'board.board.json' }); // 别人改过：重读后才有新依据
   const answer = await call('write', { file: 'board.board.json', writes: [{ op: 'update', path: 'elements/e4', patch: { text: 'agent 想改的' }, ifMatch: e4.hash }] });
   assert.equal(answer.written, false);
   assert.deepEqual(answer.conflicts, [{ path: 'elements/e4', expected: e4.hash, hash: null, current: null }]);

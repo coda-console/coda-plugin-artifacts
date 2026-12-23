@@ -7,13 +7,14 @@
 //   同一个会话里的人（视图）和助手是两个不同的读者：会话 s1 的助手看会话 s1 视图里人的改动，算别人的。
 // - 分组：按谁分。助手侧把所有的人并成一组（助手不需要分辨是哪个视图里的人），别的会话的助手一个会话一组，外部程序一组；
 //   视图侧人也按会话分（视图要认出哪些是自己的）。恢复到旧版本（版本记录带 restoredFrom）的单独成组：一次恢复动很多元素，不和同一个人的普通改动混在一起。
+//   采纳方案的版本（带 proposal）也单独成组，组上带 proposal: { id, title }。
 // - 一组的内容：版本范围（from、to）、版本个数、这一组动过的文档，describeGroup 给出 paths（文档个数）和适配器的摘要（白板：elements: { count, ids }、meta）。
 //   哪些文档算改过看整段（读者位置之后到现在）的净改动：整段合起来前后一样的文档（谁改了又被改回，包括别人改了、读者自己改回去）不算；
 //   整段有净改动的文档，列在每个真正动过它的组里（一个组自己合起来前后一样、但整段变了——别人改了、另一个人又改了——照样列，op 是 edited）。
 //   这样不会有「每个组各自抵消、合起来文件其实变了」而被漏掉的改动。
 import { isDeepStrictEqual } from 'node:util';
 
-/** 告知的长度上限：自己和别人各最多列几组，每组最多列几个文档（超出的只给总数）。 */
+/** 告知的长度上限：自己和别人各最多列几组（排在后面的采纳方案的组另外最多列这么多），每组最多列几个文档（超出的只给总数）。 */
 export const NOTICE_LIMITS = Object.freeze({ entries: 5, paths: 15 });
 /** 锚点提示里最多列几个文档。 */
 export const ANCHOR_LIMIT = 10;
@@ -30,6 +31,7 @@ export function isMine(version, who) {
 function groupOf(version, splitPersons) {
   const { actor } = version;
   const session = version.session ?? null;
+  if (version.proposal) return { key: `proposal:${version.v}`, actor, session: actor === 'person' && !splitPersons ? null : session };
   if (version.restoredFrom) return { key: `restore:${version.v}`, actor, session: actor === 'person' && !splitPersons ? null : session };
   if (actor === 'agent') return { key: `agent:${session}`, actor, session };
   if (actor === 'person') return splitPersons ? { key: `person:${session}`, actor, session } : { key: 'person', actor, session: null };
@@ -66,10 +68,10 @@ export function groupChanges(versions, format, { splitPersons = false, span = ve
   const groups = new Map();
   for (const version of versions) {
     const { key, actor, session } = groupOf(version, splitPersons);
-    if (!groups.has(key)) groups.set(key, { actor, session, restoredFrom: version.restoredFrom, members: [] });
+    if (!groups.has(key)) groups.set(key, { actor, session, restoredFrom: version.restoredFrom, proposal: version.proposal, members: [] });
     groups.get(key).members.push(version);
   }
-  return [...groups.values()].flatMap(({ actor, session, restoredFrom, members }) => {
+  return [...groups.values()].flatMap(({ actor, session, restoredFrom, proposal, members }) => {
     const touched = new Map(); // 路径 → { before, after }：这一组每个版本动过的文档，第一次的 before 到最后的 after
     for (const version of members) {
       for (const [path, { before, after }] of versionChanges(version, format)) touched.set(path, { before: touched.has(path) ? touched.get(path).before : before, after });
@@ -77,7 +79,7 @@ export function groupChanges(versions, format, { splitPersons = false, span = ve
     const changes = [...touched].filter(([path]) => net.has(path)).sort((a, b) => (a[0] < b[0] ? -1 : 1))
       .map(([path, { before, after }]) => ({ path, op: isDeepStrictEqual(before, after) ? 'edited' : before === null ? 'added' : after === null ? 'deleted' : 'edited' }));
     if (changes.length === 0) return [];
-    return [{ actor, ...(session !== null ? { session } : {}), from: members[0].v, to: members.at(-1).v, versions: members.length, ...(restoredFrom ? { restoredFrom } : {}), changes }];
+    return [{ actor, ...(session !== null ? { session } : {}), from: members[0].v, to: members.at(-1).v, versions: members.length, ...(restoredFrom ? { restoredFrom } : {}), ...(proposal ? { proposal } : {}), changes }];
   }).sort((a, b) => a.from - b.from);
 }
 
@@ -116,7 +118,9 @@ export const withSummary = (generic, summary) => ({ ...generic, ...Object.fromEn
  * totals 写明两边各有几组、几个版本；有任何截断时 truncated 为真。
  */
 export function noticeBody(report, format) {
-  const side = (groups) => groups.slice(0, NOTICE_LIMITS.entries).map((group) => describeGroup(group, format));
+  // 采纳方案的组不能被前面的组挤掉（读的一方要知道人采纳了什么）：排在上限之外的也留最近几组。
+  const side = (groups) => [...groups.slice(0, NOTICE_LIMITS.entries), ...groups.slice(NOTICE_LIMITS.entries).filter((group) => group.proposal).slice(-NOTICE_LIMITS.entries)]
+    .map((group) => describeGroup(group, format));
   const totals = (groups) => ({ entries: groups.length, versions: groups.reduce((sum, group) => sum + group.versions, 0) });
   const others = side(report.others);
   const mine = side(report.mine);

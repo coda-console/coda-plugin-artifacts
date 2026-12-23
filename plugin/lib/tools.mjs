@@ -3,10 +3,13 @@
 //   对不是白板的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。
 // - coda-artifacts/artifact@1（批注与版本，coda-artifacts_artifact_*）：批注线程（threads、thread、reply、resolve）和版本（versions、version、compare、restore），
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
+//   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute 在模块里只核对、从不执行。
 // - 文件用相对「调用工具的会话」工作目录的路径指定，经 buffer.open 按和 /open 相同的规则核对、登记、载入。
 //   调用的会话取适配层给的 call.session（宿主填的直接调用方，host/interface.mjs 的 host.tools）；没有就拒绝（no_session），不接受参数里自报的会话。
 // - 改白板经缓冲层，记为 agent 和它的会话。每条写都带 ifMatch：没给的按 null（必须不存在）。所以改、删已有文档必须带读到的 hash，
 //   agent 盖不掉它没看过的改动；对不上时不写，把现在的版本交回去（written: false、conflicts）。
+// - 写之前另核对整份依据（runtime.mjs）：这个会话读到（read）或写成之后别人改过这个文件，整批不写（written: false、stale: true），
+//   附上从依据到现在的改动告知；连着几次都这样就要它停下来告诉人。读记依据；写带操作编号（operation），重交回答原来的结果。
 // - 图片：交给 agent 的元素内容里（read 的 full、write 冲突的 current、version 的 full、compare 在两版交给 agent 的样子上比），
 //   data URL 形式的 src 换成摘要 { mime, bytes, sha256 }（formats/board-elements.mjs），一张图不会撑爆工具结果；
 //   原图经读的流 image 取（会话把应答体写进自己的临时目录，交回路径）。只认图片元素，别的类型多带的 src 不动。
@@ -24,15 +27,29 @@ import { readMeta, registeredFile, workspaceOf } from './files.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, orderedIds } from './formats/board-elements.mjs';
 import { formatOf } from './formats/index.mjs';
-import { checkVersion, groupVersions, readHistory, stateAt } from './history.mjs';
+import { checkVersion, groupVersions, readHistory, stateAt, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
+import { checkProposal } from './proposal/schema.mjs';
+import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from './protocols.mjs';
+import { runtimeFor, staleMessage } from './runtime.mjs';
 import { oneLine } from './text.mjs';
 
 export { ARTIFACT_KIND, BOARD_KIND };
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** 面板写法的说明在哪（各格式适配器的 panelGuide）：写错时的回答末尾带上；认不出格式、或这种格式还没有说明为 undefined。 */
+const panelGuideOf = (file) => {
+  try {
+    return formatOf(file).panelGuide;
+  } catch {
+    return undefined;
+  }
+};
+/** 一块面板新开批注时最多指着几处。 */
+const MAX_AT = 50;
+/** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
 const IMAGE_HINT = '图片的 src 要是图片的 data URL，不能写 read 给的摘要。改位置、大小、裁剪用 update，只给要改的字段，不带 src；换图才在 src 写新图片的 data URL';
 
 /**
@@ -84,7 +101,7 @@ function threadSummary(thread) {
 }
 
 /** 登记操作和记录。回答 disposables。 */
-export async function registerTools(host, { buffer, comments }) {
+export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir) }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
     return call.session;
@@ -95,6 +112,7 @@ export async function registerTools(host, { buffer, comments }) {
   // 只读的版本操作：凭登记信息找文件，不要求文件还在（规则同不给文件时的 versions）。
   const recordedFile = (input, session) => registeredFile(host, state, { session, path: input.file });
   const state = host.stateDir;
+  const runtime = runtimeFor(buffer, state);
   // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。
   const notices = createNotices({ state, buffer, comments, toolName: host.toolName });
   // 一个文件的某一版（先核对版本在不在）。
@@ -103,12 +121,20 @@ export async function registerTools(host, { buffer, comments }) {
     return stateAt(state, id, version, history);
   };
 
+  // 面板是读批注时附带的：方案记录读不了只是这次不带，不让读批注失败。
+  const panelRead = (read) => read().catch((error) => {
+    console.warn(`面板读不出来，这次读批注不带：${error.message}`);
+    return null;
+  });
+
+  const linesOf = async (id, groups, session) => (await withInputs(state, id, groups)).map((group) => versionLine(group, session));
+
   // 白板的读写（coda-artifacts/board@1）。
   const board = {
     async read(input, session) {
       const meta = await boardFileOf(input, session);
-      // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。
-      const { documents, problem, version } = await buffer.snapshot(meta.id, { checkDisk: true });
+      // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
+      const { documents, problem, version } = await runtime.snapshot(meta.id, { session });
       const docs = new Map(documents.map((doc) => [doc.path, doc]));
       const board = docs.get('board/meta');
       const ids = orderedIds([...docs.keys()], (path) => docs.get(path)?.data);
@@ -138,28 +164,44 @@ export async function registerTools(host, { buffer, comments }) {
           if (error.code !== 'not_found') throw error;
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });
-        await comments.checkItem(known.id, input.item);
+        // 受理过的编号是重交：条目后来怎样了都回答原来的结果。
+        if (!(input.operation !== undefined && await buffer.operation(known.id, input.operation))) await comments.checkItem(known.id, input.item);
       }
       const meta = await boardFileOf(input, session);
       // 只让 agent 写进文件的文档（read 也只给这些的 hash）；board/inks、board/timer 等只在内存里的不开放。
       const other = input.writes.find((write) => write.path !== 'board/meta' && !String(write.path).startsWith('elements/'));
       if (other) throw new BufferError('invalid', `只能写 elements/<id> 和 board/meta：${other.path}`);
-      const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
-      checkImageWrites(input.writes, new Map(documents.map((doc) => [doc.path, doc.data])));
+      if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
+        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
+        checkImageWrites(input.writes, new Map(documents.map((doc) => [doc.path, doc.data])));
+      }
       const writes = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation });
         return {
           written: true,
           seq: receipt.seq,
           hashes: receipt.hashes,
+          version: receipt.version,
+          operation: receipt.record.operation,
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
           // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
           ...(await notices.afterCall(meta.id, { session, item })),
         };
       } catch (error) {
+        if (error.code === 'stale') {
+          return {
+            written: false,
+            stale: true,
+            message: staleMessage(error),
+            basis: { kind: 'artifact', version: error.basis },
+            version: error.current,
+            // 变了什么：从依据到现在的改动告知（形状、截断同平常的），说过了读取位置就前移。
+            ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, since: error.basis, upTo: error.current })),
+          };
+        }
         if (error.code !== 'conflict') throw error;
         const snapshot = await buffer.snapshot(meta.id);
         const docs = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
@@ -180,14 +222,17 @@ export async function registerTools(host, { buffer, comments }) {
       const meta = await fileOf(input, session);
       const status = input.status ?? 'open';
       const { threads } = await comments.list(meta.id);
-      return { file: meta.path, threads: threads.filter((one) => status === 'all' || one.status === status).map(threadSummary) };
+      const panels = await panelRead(async () => new Set((await proposals.list(meta.id)).proposals.map((one) => one.thread)));
+      return { file: meta.path, threads: threads.filter((one) => status === 'all' || one.status === status).map((one) => ({ ...threadSummary(one), ...(panels?.has(one.id) ? { panel: true } : {}) })) };
     },
     // thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。
     async thread(input, session) {
       const meta = await fileOf(input, session);
       const found = await comments.thread(meta.id, parseItem(input.thread).thread);
+      // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
+      const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
       // 这条批注锚着的内容自这一轮交出以来被别人改过：提示（没有就不带这个键）。
-      return { file: meta.path, thread: found, ...(await notices.anchorNotice(meta.id, { session, item: input.thread })) };
+      return { file: meta.path, thread: found, ...(panel ? { panel } : {}), ...(await notices.anchorNotice(meta.id, { session, item: input.thread })) };
     },
     async reply(input, session) {
       const meta = await fileOf(input, session);
@@ -202,12 +247,48 @@ export async function registerTools(host, { buffer, comments }) {
       const { thread, round } = parseItem(input.thread);
       return { file: meta.path, thread: await comments.agentResolve(meta.id, thread, round) };
     },
+    // 交出一块面板。先把能查的都查完（二选一、面板写法、格式收不收），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
+    // 不核对依据：读到的版本旧了也收，面板打开时按现在的样子算，别人改了什么由附带的告知说。
+    async propose(input, session) {
+      const { file, thread, at, say, ...rest } = input;
+      if ((thread === undefined) === (at === undefined)) throw new BufferError('invalid', 'thread 和 at 要给一个、也只给一个：回一条批注用 thread，在元素上新开一条用 at');
+      let panel;
+      try {
+        panel = checkProposal(rest);
+      } catch (error) {
+        const guide = error instanceof BufferError ? panelGuideOf(file) : undefined;
+        if (guide) throw new BufferError(error.code, `${error.message}。${guide}`);
+        throw error;
+      }
+      const meta = await fileOf(input, session);
+      const format = formatOf(meta.path);
+      if (!format.kit || !format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。要改就直接改，拿不准的在回复里问人`);
+      const text = say ?? panel.title;
+      const add = (where) => proposals.add(meta.id, { ...where, session, panel, hold: true });
+      let result;
+      if (thread !== undefined) {
+        const { thread: threadId, round } = parseItem(thread);
+        const { notice, attached } = await comments.agentReport(meta.id, threadId, round, text, 'done', { session, attach: ({ item, latest }) => add({ thread: threadId, item, latest }) });
+        // 结果没登记的说明照给；改了面板重给、采纳仍归原来那一条的，没有要说的。
+        result = { proposal: attached.id, thread: threadId, item: attached.item, ...(notice && attached.item === null ? { notice } : {}) };
+      } else {
+        const ids = [...new Set([at].flat())];
+        if (ids.length === 0 || ids.length > MAX_AT || !ids.every((id) => typeof id === 'string' && id !== '')) throw new BufferError('invalid', `at 应为一个${format.labels.at}或 1～${MAX_AT} 个${format.labels.atMany}`);
+        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
+        const anchor = format.anchorFor(ids, new Map(documents.map((doc) => [doc.path, doc.data])));
+        if (anchor.missing) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(anchor.missing.join('、'), 300)}。先读一下现在有哪些，什么都没记`);
+        const { thread: created, attached } = await comments.agentCreate(meta.id, { ...anchor, text }, { attach: ({ thread: threadId }) => add({ thread: threadId, item: null }) });
+        result = { proposal: attached.id, thread: created.id, item: null };
+      }
+      const { item, ...answer } = result;
+      return { ...answer, ...(await notices.afterCall(meta.id, { session, item })) };
+    },
     async versions(input, session) {
       if (input.file !== undefined) {
         const meta = await recordedFile(input, session);
         const history = await readHistory(state, meta.id);
         const groups = groupVersions(history).filter((group) => !input.mine || group.session === session);
-        return { file: meta.path, current: history.head, versions: groups.map((group) => versionLine(group, session)) };
+        return { file: meta.path, current: history.head, versions: await linesOf(meta.id, groups, session) };
       }
       // 不给文件：调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录）。
       const { checkout } = await workspaceOf(host, session);
@@ -222,7 +303,7 @@ export async function registerTools(host, { buffer, comments }) {
         });
         if (history === null) continue;
         const groups = groupVersions(history).filter((group) => group.session === session);
-        if (groups.length > 0) files.push({ file: meta.path, current: history.head, versions: groups.map((group) => versionLine(group, session)) });
+        if (groups.length > 0) files.push({ file: meta.path, current: history.head, versions: await linesOf(id, groups, session) });
       }
       return { session, files };
     },
@@ -230,7 +311,8 @@ export async function registerTools(host, { buffer, comments }) {
       const meta = await recordedFile(input, session);
       const history = await readHistory(state, meta.id);
       const documents = await versionOf(meta.id, input.version, history);
-      return { file: meta.path, version: input.version, ...history.format.versionForAgent(documents, { full: input.full }) };
+      const [submission] = await withInputs(state, meta.id, [submissionAt(history, input.version)]);
+      return { file: meta.path, version: input.version, ...submission, ...history.format.versionForAgent(documents, { full: input.full }) };
     },
     async compare(input, session) {
       const meta = await recordedFile(input, session);

@@ -121,6 +121,7 @@ test('write 冲突交回的 current 里 src 是摘要', async (t) => {
   const { call, buffer, id, doc } = await start(t);
   const { full: [p1] } = await call('read', { file: FILE, ids: ['p1'] });
   await buffer.write(id, [{ op: 'update', path: 'elements/p1', patch: { y: 900 }, ifMatch: p1.hash }], { actor: 'person', session: 's1' });
+  await call('read', { file: FILE }); // 别人改过：重读后才有新依据，拿旧 hash 写仍逐文档冲突
   const answer = await call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/p1', patch: { x: 10 }, ifMatch: p1.hash }] });
   assert.equal(answer.written, false);
   noDataUrl(answer, 'write 的冲突');

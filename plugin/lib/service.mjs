@@ -2,13 +2,19 @@
 //   POST /open                    { session, path } → 登记信息
 //   GET  /files/<编号>/snapshot    当前快照
 //   POST /files/<编号>/write       { writes, session?, origin?, writeId? } → 回执（操作者记为 person；writeId 重复时交回原来的回执）
+//   POST /files/<编号>/commit      { session, basis, operation, proposal?, inputs?, writes } → 提交的回执（记为 person；依据对不上 409 stale，带 current）
+//   GET  /files/<编号>/operations/<操作编号>   那次提交的回执，没有为 404
 //   GET  /files/<编号>/events?since=<序号>&epoch=<纪元>   事件流，按行输出 JSON：不带快照，先发 ping，续不上发 reset
 //   GET  /files/<编号>/comments    { rev, threads }：批注线程
+//   GET  /files/<编号>/proposals   { rev, proposals }：助手给的可调面板；有增减、被采纳、报了问题时事件流里推 { type: 'proposals', rev }
+//   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version }] }：这块面板的全部采纳，取自版本记录
+//   POST /files/<编号>/proposals/<方案编号>/trouble  { reason, message?, inputs? } → { rev }：这块面板在人这边算不出来，记下来告诉助手
 //   POST /files/<编号>/comments/<动作>   人的批注操作（create、reply、edit、react、resolve、move、remove、send），见 COMMENT_ACTIONS
-//   GET  /files/<编号>/queue       { rev, queue, threads }：待交队列（按顺序）和每个线程在流程的哪一站（草稿、待交、已交出、处理中、已关闭，以及最近一轮的状态）
+//   GET  /files/<编号>/queue       { rev, queue, threads }：待交队列（按顺序）和每个线程在流程的哪一站（草稿、空闲、待交、已交出、处理中、已关闭，以及最近一轮的状态）
 //   POST /files/<编号>/queue/<动作>  人的队列操作（add 放进队列、remove 移出、handout 交出、withdraw 撤回），见 QUEUE_ACTIONS；队列变了另推事件 { type: 'queue', rev }
 //   POST /files/<编号>/ask         { session, to?, request } → {}：把白板上的「问 agent」发给会话 to（不给就是 session）
-//   GET  /files/<编号>/items       { rev, items }：这个文件的全部条目（线程的一轮交办）及状态，只读；视图现在不用
+//   GET  /files/<编号>/items       { rev, items }：这个文件的全部条目（线程的一轮交办）及状态，只读
+//   GET  /files/<编号>/outcomes    { rev, items: [{ item, thread, end }] }：每一轮结束了没有，只读账，版本记录读不了时照样能答
 //   GET  /files/<编号>/deliveries  { threads, ask }：每个线程最近一次投递和最近一次「问 agent」（外壳的送达状态）
 //   POST /files/<编号>/history     { session, scope } → { current, versions }：版本列表（新的在前），scope 为 session 时只列这个会话的；current 是记录里最新的版本号
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
@@ -20,16 +26,18 @@ import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { changesSince, withSummary } from './changes.mjs';
-import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt } from './history.mjs';
+import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
+import { proposalsFor } from './proposals.mjs';
+import { runtimeFor } from './runtime.mjs';
 import { seenFor } from './seen.mjs';
 
 export const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
 export function failure(error) {
   if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error) } }, 500);
-  const { code, message, paths } = error;
+  const { code, message, paths, current } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
-  return json({ error: { code, message, ...(paths ? { paths } : {}) } }, ERRORS[code]?.http ?? 500);
+  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}) } }, ERRORS[code]?.http ?? 500);
 }
 
 export async function readBody(request) {
@@ -141,7 +149,8 @@ async function history(buffer, state, id, request, rest) {
   if (request.method === 'POST' && rest.length === 0) {
     const { session = null, scope = 'all' } = await readBody(request);
     // 条目（item、inferred）是给 agent 工具看的，视图的版本列表不带。
-    return { current: log.head, versions: groupVersions(log).filter((group) => scope !== 'session' || group.session === session).map(({ item, inferred, ...group }) => group) };
+    const groups = groupVersions(log).filter((group) => scope !== 'session' || group.session === session).map(({ item, inferred, ...group }) => group);
+    return { current: log.head, versions: await withInputs(state, id, groups) };
   }
   if (request.method === 'GET' && rest.length === 1 && /^\d+$/.test(rest[0])) {
     const version = Number(rest[0]);
@@ -199,7 +208,9 @@ async function viewSeen(seen, state, id, { session, version }) {
   }, { strict: true });
 }
 
-export function filesHandler(buffer, comments, state) {
+/** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。 */
+export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state) } = {}) {
+  const runtime = runtimeFor(buffer, state);
   return async (request, { signal }) => {
     const url = new URL(request.url);
     const [, files, id, action, ...rest] = url.pathname.split('/');
@@ -212,6 +223,9 @@ export function filesHandler(buffer, comments, state) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
       }
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
+      if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
+      if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'adoptions' && request.method === 'GET') return json({ adoptions: await runtime.adoptionsOf(id, decodeURIComponent(rest[0])) });
+      if (files === 'files' && action === 'operations' && rest.length === 1 && request.method === 'GET') return json(await runtime.receipt(id, decodeURIComponent(rest[0])));
       if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && action === 'seen') return json(await viewSeen(seenFor(buffer, state), state, id, await readBody(request)));
       if (files === 'files' && rest.length === 0) {
@@ -221,7 +235,10 @@ export function filesHandler(buffer, comments, state) {
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
         }
         if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
+        if (request.method === 'GET' && action === 'proposals') return json(await proposals.list(id));
+        if (request.method === 'POST' && action === 'commit') return json(await runtime.commit(id, await readBody(request), { comments, proposals }));
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));
+        if (request.method === 'GET' && action === 'outcomes') return json(await comments.outcomes(id));
         if (request.method === 'GET' && action === 'queue') return json(await comments.queue(id));
         if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id));
         if (request.method === 'POST' && action === 'ask') {

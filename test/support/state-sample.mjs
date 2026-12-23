@@ -39,8 +39,10 @@ export async function readAll({ call, svc, boardsSvc, id }) {
 
   // ---- 视图用的服务 ----
   // 快照里的 epoch、seq 是这次载入的运行态，board/inks 这类只在内存里的文档重载后不在：只比进文件的文档、version、saved、problem。
-  const snapshot = await svc('GET', `/files/${id}/snapshot`);
-  out.snapshot = { ...snapshot, body: { ...snapshot.body, epoch: '<运行态>', seq: '<运行态>', documents: snapshot.body.documents.filter((doc) => doc.path === 'board/meta' || doc.path.startsWith('elements/')) } };
+  // log（版本记录编号）是后来加的字段，样本生成时还没有。
+  const current = await svc('GET', `/files/${id}/snapshot`);
+  const { log, ...body } = current.body;
+  out.snapshot = { ...current, body: { ...body, epoch: '<运行态>', seq: '<运行态>', documents: body.documents.filter((doc) => doc.path === 'board/meta' || doc.path.startsWith('elements/')) } };
   out.historyAll = await svc('POST', `/files/${id}/history`, { session: SESSION, scope: 'all' });
   out.historySession = await svc('POST', `/files/${id}/history`, { session: SESSION, scope: 'session' });
   out.historyS2 = await svc('POST', `/files/${id}/history`, { session: 's2', scope: 'session' });

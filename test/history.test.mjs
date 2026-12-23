@@ -262,7 +262,7 @@ test('恢复时白板在看到的版本之后又变过：以冲突拒绝，什�
 
 test('恢复和 agent 的写以磁盘为准：外部改动已落盘、监听还没合并时，旧的 current、旧的 ifMatch 都以冲突拒绝；文件读不了时以问题码失败', async (t) => {
   // 监听等 60 秒才去读：外部改动在磁盘上，缓冲层还不知道。
-  const { buffer, id, call, file, state } = await start(t, null, { watchDelayMs: 60_000 });
+  const { buffer, id, call, file, state, mock } = await start(t, null, { watchDelayMs: 60_000 });
   await buffer.write(id, edit('e3', '人改的'), { actor: 'person', session: 's1' });
   await buffer.flush(id);
   const { current } = await call('versions', { file: FILE });
@@ -270,9 +270,15 @@ test('恢复和 agent 的写以磁盘为准：外部改动已落盘、监听还�
   const hash = elements.find((element) => element.id === 'e4').hash;
   await replaceExternally(file, (items) => (items.find((item) => item.id === 'e4').text = '外部改的'));
   const agentLines = async () => (await readOps(state, id)).filter((line) => line.actor === 'agent');
-  const answer = await call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/e4', patch: { text: 'agent 改的' }, ifMatch: hash }] });
+  const attempt = { file: FILE, writes: [{ op: 'update', path: 'elements/e4', patch: { text: 'agent 改的' }, ifMatch: hash }] };
+  // 没读过的会话没有整份依据：逐文档核对，拿磁盘上的版本比。
+  mock.threads.s2 = mock.threads.s1;
+  const answer = await call('write', attempt, 's2');
   assert.equal(answer.written, false);
   assert.deepEqual(answer.conflicts.map((one) => [one.path, one.current.text]), [['elements/e4', '外部改的']]);
+  // 读过的会话：读到之后外部改过，整批不写。
+  const outdated = await call('write', attempt);
+  assert.deepEqual([outdated.written, outdated.stale, outdated.version], [false, true, current + 1]);
   // 恢复单独造一次还没合并的外部改动：拿合并后看到的版本号去恢复，也以冲突拒绝。
   const { current: seen } = await call('versions', { file: FILE });
   assert.equal(seen, current + 1);

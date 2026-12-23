@@ -152,6 +152,7 @@ test('投递文字（一封一条的信）：标记行、信的编号和条数�
     '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
     '例（第 1 条）：item 填 t-abc#1；回报时 thread 填 t-abc#1，result 填 done。',
     '要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。',
+    '人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。',
     '第 1 条',
     '条目：t-abc#1',
     '文件：docs/plan.board.json',

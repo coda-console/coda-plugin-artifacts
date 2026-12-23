@@ -723,11 +723,11 @@ test('ops.jsonl 追加失败：整批失败（log_failed），内存、事件、
   t.after(() => restarted.close());
   await restarted.write(id, edit('重启后记的'), { actor: 'agent' });
   // 重启后载入时记录（被换过）和文件对不上，先记一批载入版本，再记这一批；都接在残行之后的新行上。
-  // 中间还有写回标记（type: written）。
+  // 中间还有写回前后记的两种行（type: writing、written）。
   const lines = (await readFile(ops, 'utf8')).split('\n');
   assert.deepEqual([lines[0], lines.at(-1)], ['{"at":"写了一半#', '']);
   assert.deepEqual(lines.filter((line) => line.endsWith('#')), ['{"at":"写了一半#', '{"at":"又一半#']);
-  const parsed = lines.filter((line) => line && !line.endsWith('#')).map((line) => JSON.parse(line)).filter((line) => !line.load && line.type !== 'written');
+  const parsed = lines.filter((line) => line && !line.endsWith('#')).map((line) => JSON.parse(line)).filter((line) => !line.load && line.type !== 'written' && line.type !== 'writing');
   assert.deepEqual(parsed.map((line) => line.after.text), ['记下来了', '重启后记的']);
 });
 
@@ -787,6 +787,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
       ['set', 'external', 'elements/e3'],
       ['set', 'external', 'elements/e4'],
       ['conflict', 'external', 'elements/e3'],
+      ['disk', undefined, undefined], // 文件里改成了什么（恢复时用），不是一条改动记录
       ['update', 'agent', 'elements/e6'],
     ],
   );

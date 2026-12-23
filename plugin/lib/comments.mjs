@@ -21,7 +21,9 @@ import { itemFacts, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
+import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
+import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
 import { cut, oneLine } from './text.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
@@ -76,6 +78,12 @@ function findMessage(thread, messageId) {
   if (!found) throw new BufferError('not_found', `没有这条批注：${messageId}`);
   return found;
 }
+// 线程上的 panelId（它现在带哪块可调面板）只在账里：进程死在面板记录和批注账两次写之间时靠它认（proposals.mjs）。交给界面和工具的线程不带。
+const shownThread = (value) => {
+  if (!value?.messages) return value;
+  const { panelId: _panelId, ...thread } = value;
+  return thread;
+};
 function addMessage(thread, added) {
   if (thread.messages.length >= MAX_MESSAGES) throw invalid(`一个线程最多 ${MAX_MESSAGES} 条批注`);
   thread.messages.push(added);
@@ -107,6 +115,8 @@ export function deliveryText({ letter, items, toolName }) {
     ...(items.length > 1 ? ['5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。'] : []),
     `例（第 1 条）：item 填 ${items[0].item}；回报时 thread 填 ${items[0].item}，result 填 done。`,
     ...new Set(items.map(({ format }) => editHintOf(format, toolName))),
+    // 收方案（有 kit）的格式多一句：可以给一块能调的面板。
+    ...new Set(items.map(({ format }) => (format.kit ? format.proposalHint?.(toolName) : undefined)).filter(Boolean)),
   ].join('\n');
   const parts = items.map(({ item, path, thread, documents, format }, n) => {
     // 区域的标签、详情也含创建时的元素摘要。有快照就只用重新算出的描述。
@@ -205,6 +215,7 @@ function dequeue(book, threadId) {
  */
 export function createComments({ host, state, buffer, permit = mayDo }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
+  const runtime = runtimeFor(buffer, state);
   const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
@@ -257,9 +268,32 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     current.writers = book.writers;
     if (comments) buffer.publish(id, { type: 'comments', rev: next.rev });
     if (JSON.stringify(book.queue) !== queueBefore) buffer.publish(id, { type: 'queue', rev: next.rev });
-    return structuredClone(idempotent ? { ...result, rev: next.rev } : result);
+    return structuredClone(idempotent ? { ...result, rev: next.rev } : shownThread(result));
   }
   const change = (id, fn, options) => enqueue(id, () => mutate(id, fn, options));
+  /**
+   * 和 change 一样，但这次改动里还要交一块面板：`fn` 多拿一个 attach(挂在哪)。面板记在另一份记录里（proposals.mjs 的 add 带 hold）：
+   * 批注账写成了才收掉原来那块，写不成撤掉新的。回答 { result, attached（{ id, item }，没挂为 undefined） }。
+   */
+  const changeWithPanel = (id, attach, fn) => enqueue(id, async () => {
+    let panel;
+    // `thread`：改动里的那条线程。面板编号记在它上面，和那句话同一次写盘。
+    const hang = async (thread, where) => {
+      panel = await attach(where);
+      thread.panelId = panel.id;
+    };
+    let result;
+    try {
+      result = await mutate(id, (threads, rounds, book) => fn(threads, rounds, book, hang));
+    } catch (error) {
+      await panel?.drop?.().catch((failed) => console.warn(`批注没写成，新面板也没撤掉：${failed.message}`));
+      throw error;
+    }
+    if (panel === undefined) return { result };
+    const { keep, drop: _drop, ...attached } = panel;
+    await keep?.().catch((error) => console.warn(`新面板记下了，原来那块没收掉（读的一方只认新的）：${error.message}`));
+    return { result, attached };
+  });
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
   const settled = async (id) => {
     await (queues.get(id) ?? Promise.resolve());
@@ -284,7 +318,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     drop.then(() => queues.get(id) === drop && queues.delete(id));
   });
 
-  const thread = async (id, threadId) => structuredClone(find((await load(id)).threads, threadId));
+  const thread = async (id, threadId) => structuredClone(shownThread(find((await load(id)).threads, threadId)));
   // 文件现在的样子：{ documents（路径 → 文档）, version（版本号，版本记录读不了时为 null） }。
   const snapshotOf = async (id) => {
     const { documents, version } = await buffer.snapshot(id);
@@ -504,7 +538,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     /** 这个文件的全部线程：{ rev, threads }。 */
     async list(id) {
       const { rev, threads } = await load(id);
-      return structuredClone({ rev, threads });
+      return structuredClone({ rev, threads: threads.map(shownThread) });
     },
     thread,
     /** 这个文件的全部条目：{ rev, items }，一轮一条（items.mjs 的 listItems）。条目不在线程里，视图的线程列表看不到它们。 */
@@ -514,6 +548,18 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         const { rev, threads, rounds } = await load(id);
         return structuredClone({ rev, items: listItems(rounds ?? {}, threads.map((one) => one.id), await logFacts(id)) });
       }),
+    /**
+     * 每一轮结束了没有：{ rev, items: [{ item, thread, end（done、failed、withdrawn，没结束为 null） }] }。只读账：结束状态本来就记在账上，
+     * 版本记录读不了时照样答得出。没结束的是已交出还是处理中，要看版本记录，这里不分。
+     */
+    outcomes: (id) =>
+      enqueue(id, async () => {
+        const { rev, threads, rounds } = await load(id);
+        const items = threads.flatMap((one) => (rounds?.[one.id] ?? []).map((stored) => ({ item: itemId(one.id, stored.round), thread: one.id, end: stored.end?.state ?? null })));
+        return { rev, items };
+      }),
+    /** 把 `task` 排进这个文件的批注队列：归属到条目的写入（如采纳方案）和交出、撤回、回报按先后依次执行。`task` 里不能再调批注的函数。 */
+    exclusive: (id, task) => enqueue(id, task),
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
     create: (id, input) =>
@@ -567,7 +613,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         one.status = resolved ? 'resolved' : 'open';
         if (resolved) {
           one.resolvedBy = author;
-          dequeue(book, threadId); // 关闭的线程不在待交队列里；重新打开后是草稿，不会自己回到队列
+          dequeue(book, threadId); // 关闭的线程不在待交队列里；重新打开后是草稿或空闲，不会自己回到队列
         } else delete one.resolvedBy;
         return one;
       }),
@@ -579,8 +625,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         if (place !== undefined) one.location = location(place);
         return one;
       }),
-    remove: (id, threadId, messageId) =>
-      change(id, (threads, rounds, book) => {
+    remove: (id, threadId, messageId) => enqueue(id, async () => {
+      const removed = await mutate(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         if (messageId === undefined) {
           threads.splice(threads.indexOf(one), 1);
@@ -589,7 +635,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           dequeue(book, threadId);
         } else one.messages = one.messages.filter((each) => each !== findMessage(one, messageId));
         return null;
-      }),
+      });
+      // 整条删掉时，挂在上面的可调面板跟着删（在同一个队列任务里，删完之前采纳插不进来）。批注已经删成了，这一步失败只记一条警告。
+      if (messageId === undefined) await proposalsFor(buffer, state).dropThread(id, threadId).catch((error) => console.warn(`批注删了，面板没删掉（${threadId}）：${error.message}`));
+      return removed;
+    }),
 
     /**
      * 「发给助手」：把线程发给 `to`（不给就是 `session`）的 agent，等价于「放进队列、立刻交出这一条」：tell 成功后 agent 状态是 delivered，记一行投递；
@@ -603,7 +653,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
     /**
      * 待交队列和每个线程所在的位置：{ rev, queue（queueView）, threads: { <线程>: { state, queued, position, writer, round, last } } }。
-     * state 是 closed、delivered、processing、queued、draft 之一（items.mjs 的 threadStage）；round 是没结束的一轮、last 是最近一轮（{ item, state }，没有为 null）。
+     * state 是 closed、delivered、processing、queued、draft、idle 之一（items.mjs 的 threadStage）；round 是没结束的一轮、last 是最近一轮（{ item, state }，没有为 null）。
      * 和 items 一样在队列任务里读账和版本事实：回答是某个真实时刻的状态。
      */
     queue: (id) =>
@@ -621,7 +671,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         });
       }),
     /**
-     * 放进待交队列：`threads` 一次放几个（也收单个 `thread`），按给的顺序排在队尾。线程要开着（草稿，或有没结束的一轮——追问、重发也走队列）；
+     * 放进待交队列：`threads` 一次放几个（也收单个 `thread`），按给的顺序排在队尾。线程开着就行（空闲的也能放；有没结束的一轮的，追问、重发也走队列）；
      * 已经在队列里的原位不动。全部可以才放，有一个不行（不存在 not_found、已关闭 conflict）整批不放。只动队列：不推 comments 事件，推 queue 事件。
      * 回答 { rev, queue }。
      */
@@ -639,7 +689,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         return { queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
       }, { comments: false, idempotent: true });
     },
-    /** 移出待交队列（回到草稿）：threads 一次移几个，不在队列里的跳过。回答 { rev, queue }。 */
+    /** 移出待交队列（回到草稿或空闲）：threads 一次移几个，不在队列里的跳过。回答 { rev, queue }。 */
     dequeue: (id, body) => {
       const session = need(body.session, '视图所在的会话');
       const wanted = threadList(body);
@@ -741,10 +791,25 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 写入落成版本时，归属记在操作记录和版本记录里（缓冲层），条目「开始了」「最后一个版本」就从那里读出，写完不需要再回头改账。
      * 条目账读不了（comments.json 坏了）：没给 item 的写入当作不归属照常写，结果和没有条目时一样；给了 item 的拒绝（unavailable），什么都不写。
      * 与文件格式无关：白板的 write 工具（tools.mjs）和别的格式都经它。写入本身失败（ifMatch 对不上等）照原样抛。
-     * 回答 { receipt（缓冲层的回执）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
+     * - 依据（runtime.mjs）：这个会话读过或写过这个文件的话，从那以后有别人产生的版本就整批不写，抛 stale
+     *   （带 basis、current、streak：连着第几次）。依据取调用到达时的那一个。
+     * - `operation`：操作编号，不给就生成一个。受理过的编号、同样的内容：回答原来的结果，不再写、不再核对；内容不同抛 operation_reused。
+     * 回答 { receipt（缓冲层的回执，record 是记下的提交，replayed 为真是重交）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
      */
-    agentWrite: (id, writes, { session, item }) =>
-      enqueue(id, async () => {
+    async agentWrite(id, writes, { session, item, operation: given, request: own }) {
+      const operation = given === undefined ? newOperation() : checkOperation(given);
+      // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
+      const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
+      const basis = runtime.basisOf(id, session); // 现在就取：排队期间同一会话别的读不算这一次的依据
+      return enqueue(id, async () => {
+        const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, ...options });
+        // 受理过的编号不再判归属、不核对依据：缓冲层直接回答原来的结果。
+        if (given !== undefined && await buffer.operation(id, operation)) {
+          const receipt = await commit({ operation: { id: operation, request } });
+          const { record } = receipt;
+          await runtime.wrote(id, session, record.changed.length > 0 ? record.version : null);
+          return { receipt, item: record.item ?? null, inferred: record.inferred === true, notice: record.notice ?? null };
+        }
         let ledger = null;
         try {
           ledger = await load(id);
@@ -758,9 +823,23 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           const rounds = Object.fromEntries(threadIds.map((thread) => [thread, recordsOf(ledger.rounds ?? {}, thread, facts)]));
           target = attribute({ rounds, threadIds, item, session, inference: facts !== null });
         }
-        const receipt = await buffer.write(id, writes, { actor: 'agent', session, checkDisk: true, ...(target?.id ? { item: target.id, inferred: target.inferred } : {}) });
+        const since = await basis;
+        let receipt;
+        try {
+          receipt = await commit({
+            checkDisk: true,
+            ...(target?.id ? { item: target.id, inferred: target.inferred } : {}),
+            operation: { id: operation, request, ...(target?.notice ? { notice: target.notice } : {}) },
+            ...(since === null ? {} : { check: unchangedSince(since, session) }),
+          });
+        } catch (error) {
+          if (error.code === 'stale') error.streak = runtime.staleAgain(id, session);
+          throw error;
+        }
+        await runtime.wrote(id, session, receipt.record.changed.length > 0 ? receipt.version : null);
         return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
-      }),
+      });
+    },
     /**
      * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []） }。
      * `item`：条目编号，或只给线程编号（线程当前的一轮）。线程、轮次不存在、线程还没有轮次，或账读不了回答 null。只读账，不动缓冲层；改动告知（notice.mjs）用它。
@@ -775,6 +854,27 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       if (!found) return null;
       const format = formatOf((await readMeta(state, id)).path);
       return { item: found.item, base: found.base, paths: format.anchorPaths?.(one) ?? [] };
+    },
+    /**
+     * 助手自己开一条批注（给一块面板时锚在元素上）：{ anchor, label, location, text }，锚点由格式适配器给。线程是开着的、状态是已回复；
+     * 不记 writers（那是「哪个会话的人写下的」），也没有交办。`attach({ thread })` 在同一个队列任务里挂上，失败整个不建。回答 { thread, attached }。
+     */
+    agentCreate(id, { anchor, label, location: place, text: body }, { attach } = {}) {
+      return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
+        if (threads.length >= MAX_THREADS) throw invalid(`一块${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 个批注线程`);
+        const created = {
+          id: newId('t'),
+          anchor: field(anchor, 'anchor'),
+          label: field(label, 'label'),
+          location: location(place),
+          status: 'open',
+          agent: { status: 'replied' },
+          messages: [message(AGENT, body)],
+        };
+        threads.push(created);
+        if (attach) await hang(created, { thread: created.id });
+        return created;
+      }).then(({ result, attached }) => ({ thread: result, attached }));
     },
     agentReply: (id, threadId, body) =>
       change(id, (threads) => {
@@ -791,10 +891,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      *   回复照记，结果不登记，notice 说明为什么、该怎么填。
      * 没做成的原因就是回复的文字。版本点不由回报决定（是最后一笔归属到它的、产生了版本的写入的版本）。回答 { thread, notice }。
      */
-    agentReport(id, threadId, round, body, result, { session }) {
+    agentReport(id, threadId, round, body, result, { session, attach }) {
       if (!RESULTS.includes(result)) throw invalid('result 应为 done 或 failed');
       let notice = null;
-      return change(id, (threads, rounds) => {
+      return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
         const one = find(threads, threadId);
         const list = rounds[threadId] ?? [];
         let target = null;
@@ -820,8 +920,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           else target = open;
         }
         if (target) endRound(target, result, { at: added.at, reason: added.text });
+        if (attach) {
+          // 和回复、结果在同一个队列任务里挂上：挂失败整个不记。item：这次登记了结果的条目；latest：没登记是因为这条最近一轮已经结束时的编号。
+          const last = list.at(-1);
+          const ended = round === null && !target && last && isEnded(last) && last.end?.state !== STATES.withdrawn;
+          await hang(one, { item: target ? itemId(threadId, target.round) : null, latest: ended ? itemId(threadId, last.round) : null });
+        }
         return one;
-      }).then((thread) => ({ thread, notice }));
+      }).then(({ result, attached }) => ({ thread: result, notice, ...(attach ? { attached } : {}) }));
     },
     /**
      * agent 关闭线程（resolve）：这一轮还没结束（已交出、处理中）时，模块替 agent 补记「已处理」（状态标为推断），然后照常关闭；已经结束的不动。

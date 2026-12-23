@@ -7,7 +7,13 @@
 // - snapshots/<v>.json 只是缓存：只为写完整的版本存，读不了、坏了（结构不对、内容哈希对不上）、跑在日志前面的都跳过，
 //   从更早的快照或从头重放。
 // - 只有以换行结尾的行才算写完：最后一段没有换行的（追加时中断）即使是完整的 JSON 也不算。
-// - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复各自单独一条。
+// - 一次追加要么整次算、要么整次不算：追加了不止一行时每行带 a（这次追加的编号）和 an（行数），读到的不够 an 行就全当没有。
+//   一次追加里的几样（外部那一版和它的 disk 行、冲突行，一批和补记的写回标记）缺一样就会误导恢复；整次不算，
+//   等于停在那次追加之前，外部的改动重启后再认一次、重新合。旧记录没有这两个字段，照旧逐行看。
+// - 形状不对的行（缺必需的字段、类型不对）和读不成 JSON 的行一样当它不存在：少了一行的批整批不算版本。
+// - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。
+// - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、inputs）；
+//   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -15,7 +21,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { readLines } from './jsonl.mjs';
-import { blobStore, compact, decode } from './blobs.mjs';
+import { BlobRef, blobStore, compact, decode } from './blobs.mjs';
 
 export const MERGE_MS = 120_000;
 export const CHECKPOINT_EVERY = 50;
@@ -38,23 +44,105 @@ export const WRITTEN = 'written';
 // 归属的条目（agent 的写带 item，推断的另带 inferred）：没有归属的什么都不带，输出和以前一样。
 const itemOf = ({ item, inferred }) => (typeof item === 'string' && item ? { item, ...(inferred ? { inferred: true } : {}) } : {});
 
+/** 没产生版本的提交单记一行的 type。 */
+export const OPERATION = 'operation';
+
+// 版本带的提交信息：没有操作编号的什么都不带，输出和以前一样。
+// 方案信息不全的（记录被改过）当没有：这一版照常算，只是不当采纳方案看。
+const isProposal = (value) => typeof value?.id === 'string' && typeof value.title === 'string';
+const submissionOf = ({ operation, proposal, inputs }) => (typeof operation === 'string' && operation
+  ? { operation, ...(isProposal(proposal) ? { proposal } : {}), ...(inputs !== undefined ? { inputs } : {}) }
+  : {});
+
+/** 一次带操作编号的提交记下的回执：`first` 是这一批的第一行（或那一行说明），`entries` 是这一批的行。 */
+export function receiptOf(first, entries, format) {
+  const changed = entries.filter((entry) => format.isPersisted(entry.path) && !isDeepStrictEqual(entry.before, entry.after)).map((entry) => entry.path);
+  return {
+    ...submissionOf(first),
+    ...itemOf(first),
+    ...(first.proposalSession && isProposal(first.proposal) ? { proposalSession: first.proposalSession } : {}),
+    ...(first.notice ? { notice: first.notice } : {}),
+    request: first.request,
+    hashes: first.hashes ?? {},
+    version: first.v ?? first.version,
+    at: first.at,
+    actor: first.actor,
+    session: first.session ?? null,
+    changed: [...new Set(changed)].sort(),
+  };
+}
+
+/** 版本记录里的全部回执，按先后（没产生版本的排在它当时的版本之后）。 */
+export function receiptsOf({ versions, notes, format }) {
+  return [
+    ...versions.filter((version) => version.operation).map((version) => receiptOf(version.entries[0], version.entries, format)),
+    ...notes.map((note) => receiptOf(note, [], format)),
+  ].sort((a, b) => a.version - b.version || (a.changed.length === 0) - (b.changed.length === 0));
+}
+
+/** 写回改名之前记的一行的 type：{ type, v, hash, from?: { v, hash }, temp?: { ino }, was?: { ino, mtime } }。v、hash 是要写出去的那一版和字节，from.v 是最后一次整版一致时的版本，from.hash 是写之前磁盘的字节；temp 是临时文件的身份，was 是写之前正式文件的身份和修改时间。 */
+export const WRITING = 'writing';
+
+/** 外部改动并进来时记的一行的 type：{ type, changes: { 路径: 文件里的样子（删了为 null） } }，恢复时靠它算出磁盘上应该是什么。 */
+export const DISK = 'disk';
+
+const ACTORS = new Set(['person', 'agent', 'external']);
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof BlobRef);
+const isDocument = (value) => value === null || isRecord(value);
+const isName = (value) => typeof value === 'string' && value !== '';
+const isSession = (value) => value === undefined || value === null || typeof value === 'string';
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+// 一行版本记录必需的字段都在、类型对。
+const isEntry = (entry) => isCount(entry.v) && entry.v > 0 && isName(entry.b) && isCount(entry.i) && isCount(entry.n)
+  && isName(entry.path) && ACTORS.has(entry.actor) && typeof entry.at === 'string' && isSession(entry.session)
+  && isDocument(entry.before) && isDocument(entry.after) && (entry.proposal === undefined || isRecord(entry.proposal));
+const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && ACTORS.has(entry.actor) && isSession(entry.session)
+  && (entry.proposal === undefined || isRecord(entry.proposal));
+
 // { versions：写完整的批，按 v 排序（同一个 v 有几批写完整的，极少：报了失败其实写进去了，取文件里靠后的）,
-//   written：最后一个写回标记 { hash, v }，没有为 null }。
+//   written：最后一个写回标记 { hash, v }，没有为 null；disk：那个标记之后记的外部改动的文件样子；
+//   intent：还说不准写成了没有的那次写回 { v, hash, from, temp?, was? }（from 是写之前磁盘的字节哈希或 null），没有为 null }。
 async function readBatches(state, id) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null };
+  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null };
   const cached = logs.get(path);
   if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
   let written = null;
+  const notes = [];
+  let disk = [];
+  let intent = null;
   // jsonl.mjs 只交回以换行结尾、读得成 JSON 的行（追加时中断留下的半行、残行、「#」分隔都不算）。
   // 带 blobs: 1 的行解开引用，旧格式的行把大字符串换成带原文的 BlobRef：之后都在内存里的样子上比较（blobs.mjs）。
-  for (const line of (await readLines(path)).values) {
+  const lines = (await readLines(path)).values;
+  const appended = new Map(); // 追加编号 → 读到了几行
+  for (const line of lines) if (typeof line?.a === 'string') appended.set(line.a, (appended.get(line.a) ?? 0) + 1);
+  for (const line of lines) {
+    if (typeof line?.a === 'string' && !(appended.get(line.a) >= line.an)) continue; // 只写进了一部分的追加
     const entry = line?.blobs === 1 ? decode(line) : compact(line);
-    if (entry?.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) written = { hash: entry.hash, v: entry.v };
-    // 冲突、恢复等说明行（带 type）和没有提交边界的行不是版本。
-    if (entry?.type !== undefined || !Number.isInteger(entry?.v) || typeof entry.b !== 'string' || !Number.isInteger(entry.i) || !Number.isInteger(entry.n)) continue;
+    if (!isRecord(entry)) continue;
+    if (entry.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) {
+      written = { hash: entry.hash, v: entry.v };
+      disk = [];
+      intent = null;
+    }
+    if (entry.type === WRITING && typeof entry.hash === 'string' && isCount(entry.v)) {
+      // temp、was 是文件身份（旧记录、平台给不出可靠 inode 时没有）：要写出去的临时文件，和那时的正式文件。
+      intent = {
+        v: entry.v, hash: entry.hash, from: typeof entry.from?.hash === 'string' ? entry.from.hash : null,
+        ...(isName(entry.temp?.ino) && isName(entry.was?.ino) && isName(entry.was?.mtime) ? { temp: entry.temp.ino, was: { ino: entry.was.ino, mtime: entry.was.mtime, ...(isName(entry.was.birth) ? { birth: entry.was.birth } : {}) } } : {}),
+      };
+    }
+    // disk 行排在「打算写」之后：那次没写成（改名没做成时记一行空的；写成了的话，它的标记会排在前面，见 buffer.mjs 的 record）。
+    if (entry.type === DISK && isRecord(entry.changes) && Object.values(entry.changes).every(isDocument)) {
+      disk.push(entry.changes);
+      intent = null;
+    }
+    if (entry.type === OPERATION && isNote(entry)) notes.push(entry);
+    // 冲突、恢复等说明行（带 type）和缺字段、类型不对的行不是版本。
+    if (entry.type !== undefined || !isEntry(entry)) continue;
     if (!batches.has(entry.b)) batches.set(entry.b, { n: entry.n, lines: new Map() });
     const batch = batches.get(entry.b);
     if (!batch.lines.has(entry.i)) batch.lines.set(entry.i, entry); // 补记时同一行可能写了两次
@@ -65,9 +153,9 @@ async function readBatches(state, id) {
     const entries = [...lines.values()].sort((a, b) => a.i - b.i);
     const [first] = entries;
     versions.delete(first.v);
-    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), entries });
+    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), entries });
   }
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written };
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
@@ -81,15 +169,16 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
 
 /**
  * 一个文件的全部版本：{ versions（写完整的批，按 v 排序：{ v, at, actor, session, restoredFrom?, entries }）, snapshots（可用的快照版本号）,
- * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, format（这个文件的格式适配器） }。
+ * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, notes（没产生版本的提交记的行）,
+ * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）, format（这个文件的格式适配器） }。
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written }, snapshots, adapter] = await Promise.all([
+  const [{ versions, written, notes, disk, intent }, snapshots, adapter] = await Promise.all([
     readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
   ]);
   const known = new Set(versions.map((version) => version.v));
-  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, format: adapter };
 }
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -168,23 +257,23 @@ export function checkVersion(history, v) {
 }
 
 /**
- * 合成列表上的条目（新的在前）：同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条，agent 的每批、恢复各自一条。
+ * 合成列表上的条目（新的在前）：同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条，agent 的每批、恢复、带操作编号的提交各自一条。
  * 每条：{ version（最后一批的 v，读它就是这条之后的内容）, from（第一批的 v）, first, at, actor, session, restoredFrom?, item?（agent 的这一批归属的条目）, inferred?（归属是推断的）,
- * changes: [{ path, op: added | edited | deleted }], ...格式适配器的 summarize(changes)（白板：elements: { count, ids }, meta） }。
+ * operation?（这一批的操作编号）, proposal?、inputs?（采纳的方案和取值）, changes: [{ path, op: added | edited | deleted }], ...格式适配器的 summarize(changes)（白板：elements: { count, ids }, meta） }。
  */
 export function groupVersions(history) {
   const groups = [];
   for (const version of history.versions) {
     const last = groups.at(-1);
     const joins = last && version.actor !== 'agent' && version.actor === last.actor && version.session === last.session
-      && !version.restoredFrom && !last.restoredFrom && Date.parse(version.at) - Date.parse(last.members.at(-1).at) <= MERGE_MS;
+      && !version.restoredFrom && !last.restoredFrom && !version.operation && !last.operation && Date.parse(version.at) - Date.parse(last.members.at(-1).at) <= MERGE_MS;
     if (joins) last.members.push(version);
-    else groups.push({ actor: version.actor, session: version.session, restoredFrom: version.restoredFrom, ...itemOf(version), members: [version] });
+    else groups.push({ actor: version.actor, session: version.session, restoredFrom: version.restoredFrom, ...itemOf(version), ...submissionOf(version), members: [version] });
   }
   return groups.map((group) => describe(group, history.format)).reverse();
 }
 
-function describe({ actor, session, restoredFrom, item, inferred, members }, format) {
+function describe({ actor, session, restoredFrom, item, inferred, operation, proposal, inputs, members }, format) {
   // 每个路径：这一条之前的和之后的文档；改了又改回的不算。
   const paths = new Map();
   for (const entry of members.flatMap((version) => version.entries)) {
@@ -205,9 +294,20 @@ function describe({ actor, session, restoredFrom, item, inferred, members }, for
     session,
     ...(restoredFrom ? { restoredFrom } : {}),
     ...itemOf({ item, inferred }),
+    ...submissionOf({ operation, proposal, inputs }),
     changes,
-    ...format.summarize(changes),
+    ...summaryOf(format, changes, members),
   };
+}
+
+// 第二个参数是各版本记下的格式附注（buffer.mjs 的 record，按先后），没有附注的格式是空数组。附注坏了（记录被改过）就不带它，列表照常。
+function summaryOf(format, changes, members) {
+  try {
+    return format.summarize(changes, members.flatMap((version) => version.entries).flatMap((entry) => (entry.note ? [entry.note] : [])));
+  } catch (error) {
+    console.warn(`版本附注读不了，这一条只说改没改：${error.message}`);
+    return format.summarize(changes);
+  }
 }
 
 /**
@@ -227,6 +327,27 @@ export function itemFacts(history) {
   }
   return facts;
 }
+
+/** 版本 v 这一批带的提交信息（操作编号、方案、取值），没有是 {}。 */
+export const submissionAt = (history, v) => submissionOf(history.versions.find((version) => version.v === v) ?? {});
+
+/**
+ * 采纳的取值交给调用方的样子：大字段在版本记录里是引用（blobs.mjs），这里解开。读不了的（引用的内容丢了、坏了）给
+ * { inputs: null, inputsUnreadable: true }：只有这一条读不出取值，别的照常。
+ */
+export async function inputsOf(state, id, inputs) {
+  try {
+    return { inputs: await blobStore(state, id).resolve(inputs) };
+  } catch (error) {
+    console.warn(`采纳的取值读不出来：${error.message}`);
+    return { inputs: null, inputsUnreadable: true };
+  }
+}
+
+/** 列出的条目里带取值的解开（见 inputsOf）。 */
+export const withInputs = (state, id, groups) => Promise.all(groups.map(async (group) => (group.inputs === undefined
+  ? group
+  : { ...group, ...await inputsOf(state, id, group.inputs) })));
 
 /** 列表上包含版本 v 的那一条（按当前的合并）。 */
 export const groupOf = (history, v) => groupVersions(history).find((group) => group.from <= v && v <= group.version);

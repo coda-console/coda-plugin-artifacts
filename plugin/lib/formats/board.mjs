@@ -3,14 +3,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import { boardText, parseBoardText } from '../board-format.mjs';
 import { changedPaths } from '../changed-paths.mjs';
-import { BOARD_KIND } from '../protocols.mjs';
-import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
-import { anchorWhere, elementForAgent, elementSummary, normalizedElement, orderedIds } from './board-elements.mjs';
+import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
+import { boardKit } from '../proposal/kits/board.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
+import { anchorWhere, elementForAgent, elementSummary, elementText, normalizedElement, orderedIds } from './board-elements.mjs';
+import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
 
 const META = 'board/meta';
 const ELEMENTS = 'elements/';
 const BIG = 300; // 比较时字段值的 JSON 超过这么长就只给长度
-const MEMORY_PATH = /^board\/(?:meta|inks|timer|claim-[A-Za-z0-9_.~:@+-]+)$/;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const elementId = (path) => (path.startsWith(ELEMENTS) ? path.slice(ELEMENTS.length) : null);
@@ -123,19 +124,25 @@ function diffBoards(before, after) {
 export const boardFormat = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
-  labels: { file: '白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>' },
+  labels: { file: '白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号', atMany: '编号' },
   limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: MAX_SYNC_RECORD_BYTES },
+  /** 给方案的现成算法（docs/runtime.md 第 4.2 节）：一个自成一体的函数，视图把它的源码送进跑方案的 Worker。 */
+  kit: boardKit,
+  /** 面板的写法在哪：propose 收到写错的面板时接在原因后面。 */
+  panelGuide: '写法见技能 board 的 references/tweak-panel.md',
 
-  /** 合法的文档路径（含只在内存里的 board/inks、board/timer、board/claim-*）。 */
-  isPath: (path) => typeof path === 'string' && (MEMORY_PATH.test(path) || (path.startsWith(ELEMENTS) && ELEMENT_ID_PATTERN.test(elementId(path)))),
+  /** 合法的文档路径（含只在内存里的 board/inks、board/timer、board/claim-*）。和 isPersisted、isLocked、settled 一起写在 board-paths.mjs，视图用同一份。 */
+  isPath,
   /** 进文件的文档（board/meta、elements/<id>）；别的只在内存里。 */
-  isPersisted: (path) => path === META || path.startsWith(ELEMENTS),
+  isPersisted,
   /** 计入限额的实体（元素）编号；别的路径为 null。 */
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,
 
   /** 软锁（元素的 locked: true，只在助手的写入和恢复时核对）：这个文档现在锁着吗；board/meta 和别的路径没有锁。 */
-  isLocked: (path, data) => elementId(path) !== null && isLockedElement(data),
+  isLocked,
+  /** 同一个意思的几种写法归成一种，只用来比较（applyWrites 判断改没改）。 */
+  settled,
   /** 去掉锁的标记之后的文档：两个值只差 locked，就是纯粹的加锁、解锁。 */
   withoutLock,
   /** 教助手怎么解锁，写进 locked 错误的说明里。 */
@@ -158,6 +165,12 @@ export const boardFormat = Object.freeze({
       return `${path}：图片规整后单元素 JSON 超过 ${MAX_SYNC_RECORD_BYTES} 字节，请缩小图片`;
     }
     return undefined;
+  },
+
+  /** 采纳面板的提交不收的改动，回答原因：白板标题改了，撤销退不回来（编辑器的撤销步骤只装元素和先后）。 */
+  refusesProposal(path, before, after) {
+    if (path !== META || (before?.title ?? '') === (after?.title ?? '')) return undefined;
+    return `${path}：面板改不了白板标题（title）：采纳后撤销退不回来`;
   },
 
   /** 外部改动与内存两边都改了同一文档时的三方合并：回答 { value, conflict }，合不了回答 null（以文件为准并记冲突）。 */
@@ -210,6 +223,27 @@ export const boardFormat = Object.freeze({
     const ids = thread.location?.ids;
     return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)))].map((id) => `${ELEMENTS}${id}`) : [];
   },
+
+  /**
+   * 助手给一块面板、要在元素上新开批注时的锚点：{ anchor, label, location }；有不存在的元素回答 { missing: [编号] }。
+   * 图钉钉在第一个元素的右上角（箭头没有自己的位置，钉在中间），location.ids 带上全部元素：锚点提示和知会里的描述读它。
+   */
+  anchorFor(ids, documents) {
+    const missing = ids.filter((id) => !ELEMENT_ID_PATTERN.test(id) || !documents.has(`${ELEMENTS}${id}`));
+    if (missing.length > 0) return { missing };
+    const [first] = ids;
+    const element = normalizedElement(first, documents.get(`${ELEMENTS}${first}`));
+    const placed = Number.isFinite(element.x) && Number.isFinite(element.y);
+    const text = normalizeCommentLabelText(elementText(element), 32);
+    return {
+      anchor: encodeCommentAnchor({ kind: 'item', id: first, fx: placed ? 1 : 0.5, fy: placed ? 0 : 0.5 }),
+      label: `${ANCHOR_KIND_LABELS[element.type]}${text ? ` "${text}"` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`,
+      location: { ...(placed ? { x: Math.round(element.x + (element.w ?? 0)), y: Math.round(element.y) } : {}), ids },
+    };
+  },
+
+  /** 批注的来信里，这种格式收方案（有 kit）时多的一句：告诉助手可以给面板。 */
+  proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。`,
 
   /** 知会（批注、提问）的最后一行：建议 agent 用哪些工具改这类文件。改元素前先带上 ids 取完整内容（read 的摘要会截断文字），再带 ifMatch 写。 */
   // 知会里按工具名教 agent 改白板（协议 BOARD_KIND，tools.mjs）；工具名由适配层给（host.toolName），见 formats/index.mjs 的 editHintOf。

@@ -1,0 +1,83 @@
+// 让写盘的某一步失败：往某个文件追加（可以只挑某类行）、改名到某个文件。回答撤掉的函数；叠着用的话按相反的顺序撤。
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+
+function patch(name, hits, code) {
+  const original = fs[name];
+  const state = { count: 0, rejected: [] }; // rejected：没写成的内容（追加的文本）
+  fs[name] = function (...args) {
+    if (!hits(...args)) return original.apply(this, args);
+    state.count += 1;
+    state.rejected.push(String(args[1]));
+    return Promise.reject(Object.assign(new Error(`模拟 ${name} 失败`), { code }));
+  };
+  syncBuiltinESMExports();
+  return Object.assign(() => {
+    fs[name] = original;
+    syncBuiltinESMExports();
+  }, { state });
+}
+
+/** 追加的文本里写完整的行。 */
+export const linesOf = (text) => String(text).split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+
+// 这次追加带不带 `type` 这类行：'batch' 是版本行，不给就算带。
+const matches = (text, type) => type === undefined || linesOf(text).some((line) => (type === 'batch' ? line.type === undefined : line.type === type));
+
+/** 回答的函数带 state：{ count, rejected }。`type`：'writing'、'written' 只让带这类行的追加失败，'batch' 只让带版本行的失败，不给就全失败。 */
+export function failAppend(path, type) {
+  return patch('appendFile', (file, text) => file === path && matches(text, type), 'EIO');
+}
+
+export const failRename = (target) => patch('rename', (from, to) => to === target, 'EACCES');
+
+/**
+ * 从头到尾看着一个进程写盘（随机测试用）。记下往 `log` 追加成了什么（accepted）、没成什么（rejected）、把临时文件改名到
+ * `target` 做成了几次（renamed）。可以让某类行追加失败（state.fail = { type }，规则同 failAppend），或把往后第几次追加按任意字节
+ * 截断（state.tear = { skip, cut: (字节) => 写进几个字节 }）：之后这个进程什么都写不进，等于停在那里，直到调用方把 dead 清掉。
+ * 叠在它上面的 failAppend、failRename 要先撤。
+ */
+export function journal(log, target) {
+  const state = { fail: null, tear: null, dead: false, torn: null, accepted: [], rejected: [], renamed: 0 };
+  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm'].map((name) => [name, fs[name]]));
+  const refuse = (name) => Promise.reject(Object.assign(new Error(`模拟：进程停了，${name} 没做成`), { code: 'EIO' }));
+  for (const name of ['truncate', 'writeFile', 'rm']) {
+    fs[name] = (...args) => (state.dead ? refuse(name) : original[name](...args));
+  }
+  fs.rename = async (from, to) => {
+    if (state.dead) return refuse('rename');
+    await original.rename(from, to);
+    if (to === target && String(from).endsWith('.tmp')) state.renamed += 1;
+  };
+  fs.appendFile = async (file, data, ...rest) => {
+    if (state.dead) return refuse('appendFile');
+    if (file !== log) return original.appendFile(file, data, ...rest);
+    const text = String(data);
+    if (state.tear && state.tear.skip-- === 0) {
+      const bytes = Buffer.from(text);
+      const kept = state.tear.cut(bytes);
+      const at = await fs.stat(file).then((info) => info.size, () => 0);
+      await original.appendFile(file, bytes.subarray(0, kept));
+      state.dead = true;
+      // 整段都写进去了才停的，算记上了（只是调用方不知道）。
+      state.torn = { at, kept, full: kept === bytes.length, text };
+      (state.torn.full ? state.accepted : state.rejected).push(text);
+      return refuse('appendFile');
+    }
+    if (state.fail && matches(text, state.fail.type)) {
+      state.rejected.push(text);
+      return refuse('appendFile');
+    }
+    await original.appendFile(file, data, ...rest);
+    state.accepted.push(text);
+    return undefined;
+  };
+  syncBuiltinESMExports();
+  return {
+    state,
+    restore() {
+      Object.assign(fs, original);
+      syncBuiltinESMExports();
+    },
+  };
+}

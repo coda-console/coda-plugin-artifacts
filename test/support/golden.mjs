@@ -10,20 +10,20 @@ const UPDATE = process.env.UPDATE_BASELINE === '1';
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const EPOCH = /^[0-9a-f]{16}$/;
-const RANDOM_ID = /\b([tmdl])-[0-9a-f]{12}\b/g;
+const RANDOM_ID = /\b([tmdlo])-[0-9a-f]{12}\b/g;
 /** 值是时间戳的字段名：值必须是 ISO 时间（不是就抛），换成 <AT>。 */
 const TIME_KEYS = new Set(['at', 'first', 'editedAt']);
 
 /**
  * 规整随运行变化的值，别的一概不动：
- * - 字段名为 at、first、editedAt 的字符串（必须是 ISO 时间）→ <AT>；字段名为 epoch 的（16 位十六进制）→ <EPOCH>；
- * - 字符串里形如 t-、m-、d-、l- 加 12 位十六进制的随机编号（线程、批注、投递、信）→ <t#1>、<m#1>…，同一个编号在一份结果里换成同一个占位，按第一次出现的先后编号；
+ * - 字段名为 at、first、editedAt 的字符串（必须是 ISO 时间）→ <AT>；字段名为 epoch 的（16 位十六进制）→ <EPOCH>，log 的（版本记录编号，12 位）→ <LOG>；
+ * - 字符串里形如 t-、m-、d-、l-、o- 加 12 位十六进制的随机编号（线程、批注、投递、信、提交）→ <t#1>、<m#1>…，同一个编号在一份结果里换成同一个占位，按第一次出现的先后编号；
  * - `exact`：{ 原文: 占位 }，字符串里的原文逐字换成占位（文件编号、工作目录路径这类每次运行不同、但调用方知道的值）。
  * 64 位的文档哈希、seq、rev、版本号都不碰。
  */
 export function normalize(value, exact = {}) {
   const ids = new Map();
-  const counts = { t: 0, m: 0, d: 0, l: 0 };
+  const counts = { t: 0, m: 0, d: 0, l: 0, o: 0 };
   const text = (string) => {
     let out = string;
     for (const [from, to] of Object.entries(exact)) out = out.replaceAll(from, to);
@@ -37,6 +37,10 @@ export function normalize(value, exact = {}) {
       if (TIME_KEYS.has(key)) {
         assert.match(item, ISO, `字段 ${key} 应为 ISO 时间`);
         return '<AT>';
+      }
+      if (key === 'log') {
+        assert.match(item, /^[0-9a-f]{12}$/, '字段 log 应为 12 位十六进制');
+        return '<LOG>';
       }
       if (key === 'epoch') {
         assert.match(item, EPOCH, '字段 epoch 应为 16 位十六进制');

@@ -1,8 +1,8 @@
 // 缓冲层：白板文件在模块内存里的 db 文档、改动记录、写回、外部改动合并和实时事件。接口与事件格式见 docs/module-api.md。
 //
 // - 懒加载：open 或第一次按编号调用时才读文件；没有事件连接、也没有调用，过 idleMs 后先写回再释放（还有写不回的改动时不释放）。
-// - 恢复：ops.jsonl 是预写日志。每次写回成功后记一个写回标记（写出的字节的 sha256、版本号）；载入时标记之后还有记上的批，
-//   就是提交了却没写回（插件宿主重启时模块没有关停的机会），按 recover 的规则补写。没有另外的恢复文件。
+// - 恢复：ops.jsonl 是预写日志。写回改名之前记一行「打算写」哪一版、哪些字节，改名成功后记一个写回标记（字节的 sha256、版本号）；
+//   载入时标记之后还有记上的批，就可能有提交了却没写回的（插件宿主重启时模块没有关停的机会），按 recover 的规则补写。没有另外的恢复文件。
 // - 改动：一批 set / update（RFC 7396 合并）/ delete，ifMatch 是文档的 sha256（null：必须不存在），整批要么全成要么全不成；
 //   和写回、合并排在同一队里：先核对，再写进 ops.jsonl（写不进就整批失败），然后才改内存、推 change 事件，停手 writeDelayMs 后写回。
 // - 每次读写文件前都重新核对真实路径仍在登记时的工作目录之内（files.mjs 的 confine）。
@@ -18,20 +18,25 @@
 // - 版本（history.mjs）：改了进文件的文档的批、外部改动的合并、载入时文件和记录不一样（载入版本，身份外部）各是一个版本，
 //   都记进 ops.jsonl，每行带 v（版本号）、b（批编号）、i、n（提交边界）。版本号只在整批记上之后才前进，不会跑在日志前面；
 //   记录读不了时白板照样能打开（报 log_failed，改动拒收），之后每次记录前再试着读。每 CHECKPOINT_EVERY 个版本存一份快照（缓存）。
-// - 以磁盘为准的核对：恢复和 agent 的写（checkDisk）在同一个队列任务里先读一次文件，和上次已知的不一样就先按外部改动合并，
-//   再核对 current、ifMatch；文件读不了就以对应的问题码失败，什么也不写。
+// - 以磁盘为准的核对：恢复、agent 的写和提交（checkDisk）在同一个队列任务里先读一次文件，和上次已知的不一样就先按外部改动合并，
+//   再核对 current、依据、ifMatch；文件读不了就以对应的问题码失败，什么也不写。
+// - 依据和操作编号（docs/runtime.md 第 3、5 节）：带 operation 的批先按版本记录认是不是受理过（认得就回答原来的结果，不再执行）；
+//   带 check 的批在同一个任务里、核对磁盘之后调它（判断在 runtime.mjs）。版本号和内存里的文档在同一步里前进。
 import { statSync, watch } from 'node:fs';
 import { open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { BufferError } from './errors.mjs';
+import { BufferError, reusedOperation } from './errors.mjs';
 import { confine, fileDir, isTempOf, readMeta, registerFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
+import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { CHECKPOINT_EVERY, WRITTEN, checkVersion, compactStateAt, itemFacts, readHistory, stateAt, writeSnapshot } from './history.mjs';
+import { CHECKPOINT_EVERY, DISK, OPERATION, WRITTEN, WRITING, checkVersion, compactStateAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
+
+export { mergePatch };
 
 const HASH = /^[0-9a-f]{64}$/;
 const MAX_WRITES = 500;
@@ -43,11 +48,17 @@ export const documentHash = (data) => (data === null || data === undefined ? nul
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 // 文件的 stat 指纹：inode、大小、修改时间（纳秒）。替换会换 inode，就地写会改修改时间。
 const statKey = (stats) => `${stats.ino}:${stats.size}:${stats.mtimeNs}`;
+// 文件身份（inode、创建时间、修改时间）：认「打算写」那一次改名做成了没有用。给不出可靠 inode 的平台（0）回答 null，
+// 给不出创建时间的不带 birth。
+const identityOf = (stats) => (stats && stats.ino > 0n ? { ino: String(stats.ino), mtime: String(stats.mtimeNs), ...(stats.birthtimeNs > 0n ? { birth: String(stats.birthtimeNs) } : {}) } : null);
+// 还是不是原来那个文件。改过名的话正式文件换成了临时文件的 inode，所以 inode 相同就说明没改名，只有一个例外：原 inode
+// 释放后又分给了别人的新文件。创建时间、修改时间有一样对得上就排除它（touch、原样重写不改创建时间）；两样都对不上按换过算。
+const sameFile = (file, was) => file.ino === was.ino && (file.mtime === was.mtime || (was.birth !== undefined && file.birth === was.birth));
 const MISSING = 'missing';
 
-// 读文件，同时回答读之前的 stat 指纹（文件不在：text 为 null）。指纹取在读之前，读到的内容不会比它旧，
+// 读文件，同时回答读之前的 stat 指纹（文件不在：text 为 null）。`decode`：格式适配器要自己从字节解出文字时给（不给按 UTF-8 读）。指纹取在读之前，读到的内容不会比它旧，
 // 所以之后 stat 还是这个指纹，就说明读过之后文件没变过。
-async function readWithKey(path) {
+async function readWithKey(path, decode) {
   let handle;
   try {
     handle = await open(path, 'r');
@@ -57,23 +68,12 @@ async function readWithKey(path) {
   }
   try {
     const key = statKey(await handle.stat({ bigint: true }));
-    return { text: await handle.readFile('utf8'), key };
+    return { text: decode ? decode(await handle.readFile()) : await handle.readFile('utf8'), key };
   } finally {
     await handle.close();
   }
 }
 const problemOf = (error, fallback) => ({ code: error.code === 'not_found' ? 'missing' : error instanceof BufferError ? error.code : fallback, message: error.message });
-
-/** RFC 7396：对象合并，数组和标量替换，null 删除键。 */
-export function mergePatch(target, patch) {
-  if (!isObject(patch)) return patch;
-  const result = isObject(target) ? { ...target } : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete result[key];
-    else result[key] = mergePatch(result[key], value);
-  }
-  return result;
-}
 
 function checkWrites(writes, format) {
   if (!Array.isArray(writes)) throw new BufferError('invalid', 'writes 应为数组');
@@ -135,9 +135,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const info = await stat(temp).catch(() => null);
       if (info?.isFile() && Date.now() - info.mtimeMs > ORPHAN_TEMP_MS) await rm(temp, { force: true });
     }
-    const { text, key } = await readWithKey(absolute);
-    if (text === null) throw new BufferError('not_found', `文件不存在：${meta.path}`);
     const format = formatOf(meta.path);
+    const { text, key } = await readWithKey(absolute, format.decode);
+    if (text === null) throw new BufferError('not_found', `文件不存在：${meta.path}`);
     const parsed = format.parse(text);
     const one = new Board({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
     one.seenKey = key;
@@ -167,9 +167,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.queue = Promise.resolve(); // 改动、写回和外部改动的合并排成一队
       this.receipts = new Map(); // 写入编号 → 这批写的结果（Promise）：同一编号重放时交回它，不再执行
       this.version = null; // 记进 ops.jsonl 的最新版本号；版本记录还没读出来（读不了）时为 null
+      this.logId = null; // 这本版本记录的编号（第一版那一批的编号）：清空后版本号从头数，靠它认出不是同一本
       this.itemLog = new Map(); // 条目编号 → { firstVersion, startedAt, lastVersion }：版本记录里归属到每个条目的版本（版本记录读出来时建，之后随写入更新）
+      this.operations = new Map(); // 操作编号 → 记下的回执（history.mjs 的 receiptOf），按先后；和 itemLog 一样随版本记录建、随写入更新
       this.checkpoint = 0; // 最近一份快照的版本号
-      this.lastMark = null; // 最后一个写回标记 { hash, v }
+      this.lastMark = null; // 最后一个记上了的写回标记 { hash, v }
+      this.synced = null; // 最后一次确知磁盘正好是某一版：{ hash, v, after }（after：当时待记队列的最后一行）。和 lastMark 不一样就是标记还没记上
+      this.detached = false; // 放弃过恢复：内存不是任何一版的样子，写回不记「打算写」
       this.seenKey = null; // 上次读文件（或自己写出）时的 stat 指纹
       this.fileWatcher = null; // 文件本身的监听；文件不在（或不是普通文件）时为 null，等目录监听重新挂上
       this.watchedIno = null; // 文件监听挂在哪个 inode 上
@@ -179,15 +183,23 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     /**
      * 载入时以 ops.jsonl 为预写日志恢复（docs/module-api.md 第 6 节「恢复」）。`text` 是刚读到的文件。
-     * 最后一个写回标记 M（{ hash, v }）之后还有记上的批（head > M.v），就是提交了却没写回（进程退出时没有关停的机会）：
-     * - 文件的字节就是 M 写出的那份（a：追加了批、没写回；c：写回暂停期间记的批）：以文件为底，重放 M.v 之后改过的文档，
-     *   走正常的写回（超限照旧暂停，不写）。这些批本来就是版本，不再记版本。
-     * - 文件不是 M 写出的那份：内存取最新版本、底取 M.v 那一版，按外部改动的规则合并（reconcile）。
-     *   文件已经是最新版本（b：改名成功、标记没记上）时合不出差别，只补标记；外部又改过（d）就按元素合并，外部那部分记一批。
-     * - 那两版读不了（f：引用的 blob 不在或对不上）：放弃恢复，以磁盘为准；不记载入版本（会把没写回的批撤掉），只记一行说明。
-     *   那些批留在历史里，还能从版本面板恢复。
+     * 最后一个写回标记 M（{ hash, v }）之后还有记上的批（head > M.v），就可能有提交了却没写回的（进程退出时没有关停的机会）。
+     * 磁盘现在以哪一版为底，候选最多两个：
+     * - 确知的：M.v 那一版，加上 M 之后并进来过的外部改动在文件里的样子（expectedDisk）；
+     * - 打算写的：M 之后有「打算写」I（改名之前记的），而且后面没有外部改动：I.v 那一版（改名成功、标记没记上就退出的）。
+     * 文件的字节对得上打算写的就是写成了。字节还是写之前的，可能是没改名，也可能改了名又被外部换回去：看文件身份。
+     * 还是原来那个文件（inode 相同，创建时间或修改时间对得上），是没改名、内容没人动过；是那个临时文件（改名之后正式文件就是它），或别的文件
+     * （之后有人换过），按外部改动处理（底取打算写的那一版，以文件为准，两版不一样的地方记冲突）。
+     * 字节两边都对不上（外面后来又改过）：文件还是那个临时文件就是写成了；不是才看值，只看两版不一样的地方：有一个带编号的
+     * 文档（白板的元素，删除不算）在文件里是打算写的值，就是写成了，否则当没写成。旧记录和给不出可靠 inode 的平台没有身份，只看字节和值。
+     * - 文件的字节正是底的那一版：重放之后改过的文档，走正常的写回（超限照旧暂停，不写）。这些批本来就是版本，不再记版本。
+     * - 别的情况：内存取最新版本、底取选定的那个，拿现在的文件当外部改动合并（reconcile）。文件和底一样，就是单纯没写完，直接写回；
+     *   文件已经是最新版本时合不出差别，只补标记；外部又改过（含把文件还原成旧的字节）就按元素合并，外部那部分记一批，两边都改的
+     *   以文件为准并记冲突。靠值选的，两版不一样、文件里又不是最新值的地方一律记冲突（选错了也不能悄悄丢）。
+     * - 要用的版本读不了（引用的 blob 不在或对不上），或待补写的内容这个格式收不了（记录被改坏）：放弃恢复，以磁盘为准；
+     *   不记载入版本（会把没写回的批撤掉），只记一行说明。那些批留在历史里，还能从版本面板恢复。
      * 没有标记（旧的记录）或标记之后没有批：照旧（catchUp，文件和记录不一样就记载入版本），内存和文件一致时补一个标记。
-     * 只有 a、c、d 会写用户的文件，而且都走 writeBack。文件不在时（e）载入本来就失败，不重建文件。
+     * 文件不在时载入本来就失败，不重建文件。
      */
     async recover(text) {
       let history;
@@ -197,53 +209,107 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         return this.catchUp(); // 记录读不了：照旧打开，报 log_failed
       }
       const mark = history.written;
-      this.lastMark = mark;
-      // 标记之后有外部的批：标记之后我们见过文件是别的样子，现在的样子可能是被人还原回去的（git checkout 等），
-      // 不能当成没写回来重放。以磁盘为准，照旧载入（不写文件）；混在里面的没写回的批不恢复，留在历史里。
-      const externalAfter = mark !== null && history.versions.some((version) => version.v > mark.v && version.actor === 'external');
-      if (mark === null || history.head <= mark.v || externalAfter) {
+      this.lastMark = this.synced = mark;
+      if (mark === null || history.head <= mark.v) {
         await this.catchUp();
         return this.markIfSynced();
       }
+      // 打算写的就是标记那一版（只动了内存里的文档）、或比记录还新（记录丢了尾巴）的，不算候选。
+      const intent = history.intent !== null && history.intent.v > mark.v && history.intent.v <= history.head ? history.intent : null;
+      const disk = this.base; // 载入时从文件解析出来的
+      const same = (one, other) => isDeepStrictEqual(one ?? null, other ?? null);
       let latest;
-      let written;
+      let base;
+      let exact; // 文件的字节正是底的那一版
+      let unsure = []; // 靠值选的底：两个候选不一样的路径
+      let without = null; // 底取了打算写的那一版时：没写成的那一版
       try {
-        [latest, written] = await Promise.all([stateAt(state, this.id, history.head, history), stateAt(state, this.id, mark.v, history)]);
+        latest = await stateAt(state, this.id, history.head, history);
+        const written = await stateAt(state, this.id, mark.v, history);
+        const expected = await this.expectedDisk(history, written);
+        base = expected ?? written;
+        exact = (expected === null && this.diskHash === mark.hash) || this.diskHash === intent?.from;
+        const file = intent?.temp === undefined ? null : identityOf(await stat(this.absolute, { bigint: true }).catch(() => null));
+        const renamed = file !== null && file.ino === intent.temp;
+        const prewrite = intent !== null && this.diskHash !== intent.hash && (this.diskHash === intent.from || (expected === null && this.diskHash === mark.hash));
+        // 字节是写之前的，文件却不是没动过的原文件：改名之后被换回去了，或之后有人换过文件。
+        const replaced = prewrite && file !== null && !sameFile(file, intent.was);
+        if (intent !== null && (this.diskHash === intent.hash || replaced || renamed || !(exact || this.diskHash === mark.hash))) {
+          const intended = await stateAt(state, this.id, intent.v, history);
+          exact = this.diskHash === intent.hash;
+          const differ = exact ? [] : changedPaths(base, intended);
+          if (exact || replaced || renamed || differ.some((path) => this.format.entityId(path) !== null && intended.has(path) && same(disk.get(path), intended.get(path)))) {
+            without = base;
+            base = intended;
+            this.synced = { hash: intent.hash, v: intent.v }; // 认定写成了：这个标记跟着下一次追加补上
+          }
+          unsure = differ;
+        }
+        for (const path of changedPaths(base, latest)) {
+          const reason = latest.has(path) ? this.format.validate(path, latest.get(path)) : undefined;
+          if (reason !== undefined) throw new Error(`待补写的内容收不了：${reason}`);
+        }
       } catch (error) {
+        this.synced = mark;
+        this.detached = true;
         this.adopt(history);
         this.unlogged.push({ type: 'recovery_skipped', actor: null, session: null, head: history.head, written: mark.v, message: error.message });
         await this.retryLog();
         return this.setProblem(this.logProblem());
       }
       this.adopt(history);
-      const pending = changedPaths(written, latest);
-      if (this.diskHash === mark.hash) {
+      const pending = changedPaths(base, latest);
+      if (exact) {
         for (const path of pending) {
           if (latest.has(path)) this.documents.set(path, latest.get(path));
           else this.documents.delete(path);
           this.dirty.add(path);
         }
-        return this.writeBack();
+        return this.dirty.size > 0 ? this.writeBack() : this.markIfSynced();
       }
       for (const path of [...this.documents.keys()]) if (this.format.isPersisted(path)) this.documents.delete(path);
       for (const [path, data] of latest) this.documents.set(path, data);
-      this.base = written;
-      this.diskHash = mark.hash;
+      this.base = base;
+      this.diskHash = null; // 文件是什么字节都要合一次
       this.dirty = new Set(pending);
-      await this.reconcile(text, { load: true });
+      // 底和最新版本一样、文件却不是的地方，三方合并看不出两边都改过：按另一个候选那边是改过的，在这里记冲突。
+      const overridden = unsure.filter((path) => !this.dirty.has(path) && !same(disk.get(path), latest.get(path)))
+        .map((path) => ({ path, id: this.format.entityId(path), mine: latest.get(path) ?? null, theirs: disk.get(path) ?? null }));
+      await this.reconcile(text, { load: true, overridden, unwritten: without && { paths: unsure, base: without, mine: latest } });
       if (this.dirty.size > 0) return this.writeBack();
+    }
+
+    // M.v 那一版（`written`）加上 M 之后并进来过的外部改动在文件里的样子；之后没有外部改动回答 null。
+    // 外部那一版的行里是合并的结果，文件里的样子另记在 disk 行里（reconcile）；没有 disk 行的旧记录用行里的值。
+    async expectedDisk(history, written) {
+      const changes = [
+        ...history.versions.filter((version) => version.v > history.written.v && version.actor === 'external')
+          .flatMap((version) => version.entries.filter((entry) => !entry.normalized && this.format.isPersisted(entry.path)).map((entry) => [entry.path, entry.after])),
+        ...history.disk.flatMap((one) => Object.entries(one).filter(([path]) => this.format.isPersisted(path))),
+      ];
+      if (changes.length === 0) return null;
+      const store = blobStore(state, this.id);
+      const expected = new Map(written);
+      for (const [path, data] of new Map(changes)) {
+        if (data === null) expected.delete(path);
+        else expected.set(path, await store.resolve(data));
+      }
+      return expected;
     }
 
     // 恢复时直接用读出的版本记录（不再和文件比较记载入版本）。
     adopt(history) {
       this.version = history.head;
+      this.logId = history.versions[0]?.entries[0].b ?? null;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
-      this.trackItems(history);
+      this.track(history);
     }
 
-    // 版本记录里每个版本带的条目编号（agent 带编号的写入落成版本时记的）：条目的开始时间、最后一个归属的版本都从这里读，账上不另存。
-    trackItems(history) {
+    // 版本记录里每个版本带的条目编号（带编号的写入落成版本时记的）：条目的开始时间、最后一个归属的版本都从这里读，账上不另存。
+    // 受理过的操作编号也在这里建索引。
+    track(history) {
       this.itemLog = itemFacts(history);
+      this.operations = new Map(receiptsOf(history).map((record) => [record.operation, record]));
     }
 
     // before：归属到这个条目的第一个版本之前的版本（版本号接连编下去，所以是前一号；没有更早的版本为 null）。和 history.mjs 的 itemFacts 同一个值。
@@ -255,27 +321,78 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     /** 条目 → { firstVersion, startedAt, lastVersion, before }（只有真正产生了版本的归属写入算）。要先把版本记录读出来；读不了抛 log_failed。 */
     itemVersions() {
       return this.enqueue(async () => {
-        try {
-          await this.ensureHistory();
-        } catch (error) {
-          throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
-        }
+        await this.requireHistory();
         return new Map(this.itemLog);
       });
     }
 
-    // 写回标记：内存和文件一致、版本记录也跟上了（没有没写回的改动、没有没记上的记录），而最后一个标记不是现在的样子，就记一个
-    // （文件的字节的 sha256、现在的版本号）。写回成功后、合并外部改动后、载入时都调。记不上不要紧，下次再记；
-    // 载入时按「文件不是最后写出的那份」处理（recover）。
-    async markIfSynced() {
-      if (this.version === null || this.dirty.size > 0 || this.unlogged.length > 0 || this.problem !== null) return;
-      if (this.lastMark?.hash === this.diskHash && this.lastMark.v === this.version) return;
-      const mark = { hash: this.diskHash, v: this.version };
+    // 版本记录要读得出来，读不了抛 log_failed。
+    async requireHistory() {
       try {
-        await this.record([{ type: WRITTEN, ...mark }]);
-        this.lastMark = mark;
+        await this.ensureHistory();
+      } catch (error) {
+        throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
+      }
+    }
+
+    // 版本记录读得出来、而且没有欠着没记的外部改动（版本号才是现在文件的版本号）。先补记一次，还记不进去抛 log_failed。
+    async requireCurrentLog(what) {
+      await this.requireHistory();
+      await this.retryLog();
+      if (this.problem?.code === 'log_failed') this.setProblem(this.logProblem());
+      if (this.unlogged.length > 0) throw new BufferError('log_failed', `有 ${this.unlogged.length} 条外部改动或冲突还没记进 ops.jsonl，${what}`);
+    }
+
+    // 内存和文件一致时记下「磁盘正好是现在这一版」。记不记得上是另一回事：没记上的跟着下一次追加补上（record）。
+    noteSynced() {
+      if (this.version === null || this.dirty.size > 0) return;
+      const v = Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0));
+      this.synced = { hash: this.diskHash, v, after: this.unlogged.at(-1) };
+    }
+
+    // 还没记上的写回标记 { hash, v, after }，没有为 null。
+    unrecordedMark() {
+      const { synced, lastMark } = this;
+      return synced && !(synced.hash === lastMark?.hash && synced.v === lastMark.v) ? synced : null;
+    }
+
+    // 写回标记：内存和文件一致、版本记录也跟上了（没有没写回的改动、没有没记上的记录），而最后一个标记不是现在的样子，就记一个
+    // （文件的字节的 sha256、现在的版本号）。写回成功后、合并外部改动后、载入时都调。
+    async markIfSynced() {
+      this.noteSynced();
+      if (this.unlogged.length > 0 || this.problem !== null) return;
+      try {
+        await this.record([]); // 只补标记
       } catch {
-        // 下次再记
+        // 跟着下一次追加
+      }
+    }
+
+    // 改名之前记一笔「打算写」哪一版、哪些字节：改名成功、标记没记上就退出的，载入时靠它认出文件已经写成了（recover）。
+    // 记不上不挡写回（文件比日志要紧），那次载入时按只有标记判断。记录里没有现在这一版（读不了、还有没记上的、放弃过恢复）时不记。
+    // 回答记没记上。
+    // `staged` 是写好的临时文件的 stat：连同这时正式文件的身份一起记下，载入时字节分不清就看身份。
+    async recordIntent(text, staged) {
+      await this.retryLog();
+      if (this.version === null || this.unlogged.length > 0 || this.detached) return false;
+      const from = this.synced && { v: this.synced.v, hash: this.diskHash };
+      const temp = identityOf(staged);
+      const was = identityOf(await stat(this.absolute, { bigint: true }).catch(() => null));
+      try {
+        await this.record([{ type: WRITING, v: this.version, hash: sha256(text), ...(from ? { from } : {}), ...(temp && was ? { temp: { ino: temp.ino }, was } : {}) }]);
+        return true;
+      } catch {
+        return false; // 见上
+      }
+    }
+
+    // 记了「打算写」又没改名（改名失败、外部先改了）：记一行空的 disk，载入时就知道那次没写成（旧版读到空改动什么也不做）。
+    // 记不上就算了，和中途退出一个样。
+    async cancelIntent() {
+      try {
+        await this.record([{ type: DISK, changes: {} }]);
+      } catch {
+        // 见上
       }
     }
 
@@ -301,8 +418,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const current = this.persisted(this.documents);
       const compared = new Map([...current].map(([path, data]) => [path, compact(data)]));
       this.version = history.head;
+      this.logId = history.versions[0]?.entries[0].b ?? null;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
-      this.trackItems(history);
+      this.track(history);
       const at = new Date().toISOString();
       const entries = changedPaths(recorded, compared).map((path) => ({
         at, actor: 'external', session: null, load: true, op: current.has(path) ? 'set' : 'delete', path, id: this.format.entityId(path),
@@ -446,7 +564,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // 读文件前先核对路径；记下读之前的 stat 指纹。
     async readDisk() {
       await confine(this.meta);
-      const { text, key } = await readWithKey(this.absolute);
+      const { text, key } = await readWithKey(this.absolute, this.format.decode);
       this.seenKey = key;
       return text;
     }
@@ -470,6 +588,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         problem: this.problem,
         saved: this.dirty.size === 0 && !this.writing,
         version: this.version,
+        log: this.logId,
       };
     }
 
@@ -483,13 +602,38 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 追加到 ops.jsonl（jsonl.mjs：排队、失败截回、半行补分隔）；失败就抛出，调用方决定怎么办。版本号只在记上之后才前进。
     // 大字段先存进 blob（blobs.mjs），都落盘了才追加引用它们的行；blob 写不了同样抛出，这几行不追加。
-    async record(entries) {
+    // `advance` 为 false 时版本号由调用方前进（和内存里的文档放在同一步，别人读快照时不会拿到新版本号配旧内容）。
+    async record(entries, { advance = true } = {}) {
+      // 还没记上的写回标记跟着这次追加补上，排在那之后的行（尤其是外部改动的 disk 行）前面：载入时靠这个先后。
+      const mark = this.unrecordedMark();
+      if (mark) entries = entries.toSpliced(entries.indexOf(mark.after) + 1, 0, { type: WRITTEN, hash: mark.hash, v: mark.v });
       if (entries.length === 0) return;
       const store = blobStore(state, this.id);
       const lines = [];
-      for (const entry of entries) lines.push({ ...(await store.encode({ at: new Date().toISOString(), file: this.id, ...entry })), blobs: 1 });
-      await appendLines(join(fileDir(state, this.id), 'ops.jsonl'), lines);
-      for (const entry of entries) if (entry.v > this.version) this.version = entry.v;
+      for (const entry of entries) {
+        // 格式要随版本记下的东西（可选的 annotate）：版本列表的摘要用，记录里的大段内容之后只剩哈希。算不出来不挡记录。
+        let note;
+        if (this.format.annotate && entry.type === undefined && this.format.isPersisted(entry.path)) {
+          try {
+            note = this.format.annotate(entry.path, await store.resolve(entry.before).catch(() => undefined), entry.after);
+          } catch (error) {
+            console.warn(`${entry.path} 的版本附注没算出来：${error.message}`);
+          }
+        }
+        lines.push({ ...(await store.encode({ at: new Date().toISOString(), file: this.id, ...entry, ...(note ? { note } : {}) })), blobs: 1 });
+      }
+      // 不止一行的追加每行带上它的编号和行数：只写进了一部分的整次不算（history.mjs）。
+      const a = lines.length > 1 ? randomBytes(6).toString('hex') : null;
+      await appendLines(join(fileDir(state, this.id), 'ops.jsonl'), a === null ? lines : lines.map((line) => ({ ...line, a, an: lines.length })));
+      if (mark) this.lastMark = { hash: mark.hash, v: mark.v };
+      if (advance) this.advance(entries);
+    }
+
+    advance(entries) {
+      for (const entry of entries) {
+        if (entry.v > this.version) this.version = entry.v;
+        if (entry.v === 1) this.logId ??= entry.b; // 空记录上记的第一版
+      }
     }
 
     // 补记没记上的外部改动和冲突；还是写不进就留着。
@@ -552,11 +696,31 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * `item`：这批写入属于哪个条目（批注存储判定，comments.mjs 的 agentWrite），`inferred`：归属是推断的。只认 agent 的写；
      * 记在这一批每一行上（版本记录据此在列表里标出条目，itemVersions 据此知道条目开始了没有、最后一个版本是哪个）。人的写没有 item，回执不变。
      */
-    async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false }) {
+    // 同一操作编号的重交：内容一样回答原来的结果（什么都不写），不一样报 operation_reused。
+    replay(prior, request) {
+      if (prior.request !== request) throw reusedOperation(prior);
+      return { epoch: this.epoch, seq: this.seq, documents: {}, hashes: prior.hashes, version: prior.version, record: prior, replayed: true };
+    }
+
+    /**
+     * `operation`：{ id, request（内容指纹）, notice?, proposal?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
+     * `guard`：按 agent 写入的规则核对软锁和规整（采纳方案的提交：记为人，内容是助手写的）。
+     */
+    async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false, operation = null, check = null, guard = false }) {
+      if (operation) {
+        await this.requireHistory();
+        const prior = this.operations.get(operation.id);
+        if (prior) return this.replay(prior, operation.request);
+      }
       if (checkDisk) await this.syncDisk();
+      if (check) {
+        await this.requireCurrentLog('什么都没写');
+        await check({ version: this.version, log: this.logId, history: () => readHistory(state, this.id, this.format) });
+      }
+      const strict = actor === 'agent' || restoredFrom !== null || guard;
       // 软锁：对一个现在锁着的元素，一批里写了不止一条（比如先解锁再改）不支持，要分两次调用。先于逐条核对 ifMatch：
       // 后一条的 ifMatch 是前一条写完之后的哈希，助手拿不到，不先说就只会撞上 conflict，看不出该分两次。
-      if (actor === 'agent' && restoredFrom === null && this.format.isLocked) {
+      if ((actor === 'agent' || guard) && restoredFrom === null && this.format.isLocked) {
         const tally = new Map();
         for (const write of writes) tally.set(write.path, (tally.get(write.path) ?? 0) + 1);
         const many = [...tally].filter(([path, count]) => count > 1 && this.format.isLocked(path, this.documents.get(path)));
@@ -584,7 +748,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (conflicts.length > 0 || missing.length > 0) continue;
         const after = write.op === 'set' ? structuredClone(write.data) : write.op === 'update' ? mergePatch(before, structuredClone(write.patch)) : null;
         const { documentBytes } = this.format.limits;
-        const reason = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：文档超过 ${documentBytes} 字节` : this.format.validate(write.path, after));
+        const unfit = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：文档超过 ${documentBytes} 字节` : this.format.validate(write.path, after));
+        const reason = unfit ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
         if (reason !== undefined) {
           invalid ??= reason;
           refused.add(write.path);
@@ -595,16 +760,17 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 个文档已经变了，整批没有写入`, { paths: conflicts });
       if (missing.length > 0) throw new BufferError('missing_document', `要改的文档已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
       // 软锁：直接写到锁着的元素、又不是纯粹的加锁解锁，先于内容校验和规整的 invalid 报 locked。
-      if (actor === 'agent' || restoredFrom !== null) this.checkDirectLocks(next, refused, writes);
+      if (strict) this.checkDirectLocks(next, refused, writes);
       if (invalid !== null) throw new BufferError('invalid', invalid);
       const intended = new Map(next); // 写的一方给的（合并、规整之前）
-      this.settle(next, entries, { actor, session, merge: actor === 'person' && restoredFrom === null, strict: actor === 'agent' || restoredFrom !== null });
-      // 软锁：助手的写入和恢复不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
-      if (actor === 'agent' || restoredFrom !== null) this.checkLocks(next, writes);
+      this.settle(next, entries, { actor, session, merge: actor === 'person' && restoredFrom === null, strict });
+      // 软锁：助手的写入、恢复、采纳方案的提交不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
+      if (strict) this.checkLocks(next, writes);
       // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
       const at = new Date().toISOString();
-      const attribution = actor === 'agent' && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
+      const attribution = (actor === 'agent' || operation?.proposal) && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
       if (attribution) for (const entry of entries) Object.assign(entry, attribution, { at });
+      if (operation) for (const entry of entries) entry.at = at;
       // 超过上限时只拒绝增加元素的批：已经超限（外部合并造成）时，只删、只改的批照收，好分批删回上限以内。
       const { file: fileLabel, entity } = this.format.labels;
       const limit = this.format.limits.entities;
@@ -614,16 +780,31 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (elements > limit && elements > count) throw new BufferError('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
       // 先补记还没记上的外部改动，再记这一批；写不进（或版本记录读不了）就整批失败，没记上的继续留着。
       // 改了进文件的文档才是一个版本，版本号和提交边界记在这批每一行上。
-      const versioned = entries.some((entry) => this.format.isPersisted(entry.path) && !isDeepStrictEqual(entry.before, entry.after));
+      // 按整批的前后看：一批里改了又改回的不算版本，不让别人的依据失效。
+      const versioned = [...next].some(([path, data]) => this.format.isPersisted(path) && !isDeepStrictEqual(this.documents.get(path) ?? null, data));
       let lines = entries;
+      let recorded = []; // 这次追加进 ops.jsonl 的行
+      let submitted = null; // 带操作编号时记下的回执
       try {
         await this.ensureHistory();
         lines = versioned ? this.stamp(entries, restoredFrom ? { restoredFrom } : {}) : entries;
-        await this.record([...this.unlogged, ...lines]);
+        let note = [];
+        if (operation) {
+          const { id: operationId, request, ...facts } = operation;
+          const given = { operation: operationId, request, hashes: Object.fromEntries([...next].map(([path, data]) => [path, documentHash(data)])), ...facts };
+          // 编号记在这一批的第一行上，和这一批一起算记完整；没有产生版本的单记一行。
+          if (versioned) lines = [{ ...lines[0], ...given }, ...lines.slice(1)];
+          else note = [{ type: OPERATION, at, actor, session, ...attribution, ...given, version: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)) }];
+          submitted = receiptOf(versioned ? lines[0] : note[0], versioned ? lines : [], this.format);
+        }
+        recorded = [...this.unlogged, ...lines, ...note];
+        await this.record(recorded, { advance: false });
         this.unlogged = [];
       } catch (error) {
         throw new BufferError('log_failed', `操作记录写不进去，整批没有写入：${error.message}`);
       }
+      this.advance(recorded);
+      if (submitted) this.operations.set(submitted.operation, submitted);
       if (this.problem?.code === 'log_failed') this.setProblem(null);
       // 只有真正产生了版本的归属写入才算这个条目的：没有实质改动的写入（原值 update）不产生版本，不算开始处理，也不动它的最后一个版本。
       if (attribution && versioned) this.noteItem(item, lines[0].v, lines[0].at);
@@ -642,12 +823,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         // 写的那一页按 origin 认出自己的 change、不处理，它写的文档（合并、规整后的值）靠回执跟上；这一批没写到的另推一条不带 origin 的。
         const extra = origin !== null && Object.keys(adjusted).length > 0;
         const own = extra ? Object.fromEntries([...intended.keys()].map((path) => [path, documents[path]])) : documents;
-        this.emit({ type: 'change', actor, session, origin, changes: own, hashes: Object.fromEntries(Object.keys(own).map((path) => [path, hashes[path]])) });
-        if (extra) this.emit({ type: 'change', actor, session, origin: null, changes: adjusted, hashes: Object.fromEntries(Object.keys(adjusted).map((path) => [path, hashes[path]])) });
+        this.emit({ type: 'change', actor, session, origin, changes: own, hashes: Object.fromEntries(Object.keys(own).map((path) => [path, hashes[path]])), version: this.version });
+        if (extra) this.emit({ type: 'change', actor, session, origin: null, changes: adjusted, hashes: Object.fromEntries(Object.keys(adjusted).map((path) => [path, hashes[path]])), version: this.version });
         this.scheduleWrite();
       }
       if (versioned) await this.checkpointIfDue();
-      return { epoch: this.epoch, seq: this.seq, documents, hashes };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: this.version, ...(submitted ? { record: submitted } : {}) };
     }
 
     /**
@@ -785,16 +966,20 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const temp = tempPathOf(this.absolute);
       let text;
       let written;
+      let announced = false; // 这次的「打算写」记上了
       try {
         text = this.format.serialize(this.documents, this.context);
         await confine(this.meta);
         await writeFile(temp, text);
-        written = statKey(await stat(temp, { bigint: true })); // 改名不改 inode 和修改时间
+        const staged = await stat(temp, { bigint: true });
+        written = statKey(staged); // 改名不改 inode 和修改时间
+        announced = await this.recordIntent(text, staged); // 在下面那一眼之前记，核对到改名之间不插别的
         // 改名前再看一眼（路径照样核对）：外部先改了就不覆盖，先合并（合并完还有没写回的改动会再排一次写回）。
         const current = await this.readDisk();
         if (current === null || sha256(current) !== this.diskHash) {
           await rm(temp, { force: true }).catch(() => {}); // 清理失败不能挡住后面的恢复和合并
           for (const path of pending) this.dirty.add(path);
+          if (announced) await this.cancelIntent();
           return this.reconcile(current);
         }
         await rename(temp, this.absolute);
@@ -802,6 +987,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         await rm(temp, { force: true }).catch(() => {}); // 清理失败不能盖掉原来的写回错误，也不能跳过下面的恢复和上报
         for (const path of pending) this.dirty.add(path);
         this.setProblem(problemOf(error, 'write_failed'));
+        if (announced) await this.cancelIntent();
         return;
       } finally {
         this.writing = false;
@@ -809,6 +995,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.diskHash = sha256(text);
       this.seenKey = written;
       this.base = this.format.parse(text).documents;
+      this.synced = null;
+      this.noteSynced(); // 先记下，下面补记时标记就跟着走
       await this.retryLog();
       this.setProblem(this.logProblem());
       await this.markIfSynced(); // 改名成功之后才记
@@ -817,7 +1005,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     /** 文件现在的内容（null：不在了）和内存合并。`load`：载入时的合并，外部的那一批行上带 load: true（载入版本）。 */
-    async reconcile(text, { load = false } = {}) {
+    // `overridden`：调用者已经判定按文件取的冲突（恢复时底取了最新版本，三方合并看不出它们两边都改过）。
+    // `unwritten`：恢复时底取了打算写的那一版而拿不准它写没写成，{ paths: 两个候选不一样的路径, base: 没写成的那一版, mine: 内存的 }。
+    async reconcile(text, { load = false, overridden = [], unwritten = null } = {}) {
       if (text === null) return this.setProblem({ code: 'missing', message: '文件不在了，暂停写回' });
       const hash = sha256(text);
       if (hash === this.diskHash) {
@@ -839,7 +1029,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const changes = {};
       const hashes = {};
       const entries = [];
-      const conflicts = [];
+      const conflicts = [...overridden];
       for (const path of new Set([...this.documents.keys(), ...theirs.keys(), ...this.base.keys()])) {
         const external = theirs.get(path) ?? null;
         if (isDeepStrictEqual(external, this.base.get(path) ?? null)) continue; // 外部没改：留内存的
@@ -874,16 +1064,34 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (index >= 0) entries[index].after = data;
         else entries.push({ at, actor: 'external', session: null, op: data === null ? 'delete' : 'set', path, id: this.format.entityId(path), before: mine, after: data, normalized: true });
       }
+      // 底取了打算写的那一版，那次的改动在上面的合并里算「内存没改」：同一个文档之后又改过、走了合并的，被文件盖掉也看不出来。
+      // 拿没写成的那一版做底，把内存的改动再套到合并结果上：套得出变化或撞上了，就是有内存的内容没进合并结果。
+      for (const path of unwritten?.paths ?? []) {
+        const mine = unwritten.mine.get(path) ?? null;
+        const merged = this.documents.get(path) ?? null;
+        if (isDeepStrictEqual(mine, merged) || conflicts.some((conflict) => conflict.path === path)) continue;
+        const again = mine && merged ? this.format.merge(path, unwritten.base.get(path) ?? null, mine, merged) : null;
+        if (!again || again.conflict || !isDeepStrictEqual(again.value, merged)) conflicts.push({ path, id: this.format.entityId(path), mine, theirs: theirs.get(path) ?? null });
+      }
+      // 文件里改了哪些、现在是什么样（和合并出来的不一定一样）：单记一行，重启恢复时靠它算出磁盘上应该是什么。
+      const onDisk = Object.fromEntries([...new Set([...this.base.keys(), ...theirs.keys()])]
+        .filter((path) => this.format.isPersisted(path) && !isDeepStrictEqual(this.base.get(path) ?? null, theirs.get(path) ?? null))
+        .map((path) => [path, theirs.get(path) ?? null]));
       // 外部改动的合并是一个版本（只有进文件的文档会出现在这里）。版本记录读不了时不编号，读出来后含在载入版本里。
       if (this.version !== null) entries.splice(0, entries.length, ...this.stamp(entries, load ? { load: true } : {}));
       this.base = theirs;
       this.context = parsed.context;
       this.diskHash = hash;
-      if (Object.keys(changes).length > 0) this.emit({ type: 'change', actor: 'external', session: null, origin: null, changes, hashes });
+      // 事件要在改内存的同一段同步代码里推（快照的内容和它的序号对得上），所以带的是这次合并编好的版本号，不等记完；
+      // 记不下来时快照的版本号还是原来的，拿事件里的号当依据会回 stale。
+      const version = this.version === null ? null : entries.reduce((latest, entry) => Math.max(latest, entry.v ?? 0), this.version);
+      if (Object.keys(changes).length > 0) this.emit({ type: 'change', actor: 'external', session: null, origin: null, changes, hashes, version });
       for (const conflict of conflicts) this.emit({ type: 'conflict', ...conflict });
       // 外部改动已经在文件里了，内存照样跟上；记不下来的留在待记队列里，用 status 报 log_failed，之后补记成功才清除。
       const at = new Date().toISOString();
-      this.unlogged.push(...entries, ...conflicts.map((conflict) => ({ at, type: 'conflict', actor: 'external', session: null, ...conflict })));
+      this.unlogged.push(...entries, ...conflicts.map((conflict) => ({ at, type: 'conflict', actor: 'external', session: null, ...conflict })),
+        // 没有要记的版本（外部改的和内存里没写回的一样）也要记：写回标记是另一次追加，进程停在它之前就没人知道文件变过了。
+        ...(Object.keys(onDisk).length > 0 ? [{ at, type: DISK, changes: onDisk }] : []));
       await this.retryLog();
       this.setProblem(this.logProblem());
       if (entries.length > 0) await this.checkpointIfDue();
@@ -907,17 +1115,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       return this.enqueue(async () => {
         await this.syncDisk();
-        try {
-          await this.ensureHistory();
-        } catch (error) {
-          throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
-        }
+        await this.requireHistory();
         if (current !== undefined) {
           // 还有没记上的外部改动：版本号停在旧值，agent 带哪个 current 都对不上，按 conflict 让它「带新的 current 再试」只会一直冲突。
           // 先补记一次；还记不进去就报 log_failed（和写入一样）。
-          await this.retryLog();
-          if (this.problem?.code === 'log_failed') this.setProblem(this.logProblem());
-          if (this.unlogged.length > 0) throw new BufferError('log_failed', `有 ${this.unlogged.length} 条外部改动或冲突还没记进 ops.jsonl，没有恢复`);
+          await this.requireCurrentLog('没有恢复');
           if (current !== this.version) throw new BufferError('conflict', `${this.format.labels.file}在版本 ${current} 之后又变过，现在是版本 ${this.version}，没有恢复`, { current: this.version });
         }
         const history = await readHistory(state, this.id, this.format);
@@ -1038,8 +1240,24 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk) await one.enqueue(() => one.verifyDisk());
       return one.snapshot();
     }),
-    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred? }。writeId 重复时交回原来的回执，不再执行。 */
+    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时交回原来的回执，不再执行。 */
     write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
+    /** 受理过的操作编号记下的回执，没有为 null。排在这个文件已有的改动之后读。读不了版本记录抛 log_failed。 */
+    operation: live(async (id, operationId) => {
+      const one = await board(id);
+      return one.enqueue(async () => {
+        await one.requireHistory();
+        return one.operations.get(operationId) ?? null;
+      });
+    }),
+    /** 会话 `session` 给的方案被采纳的回执，按先后。 */
+    adoptions: live(async (id, session) => {
+      const one = await board(id);
+      return one.enqueue(async () => {
+        await one.requireHistory();
+        return [...one.operations.values()].filter((record) => record.proposalSession === session);
+      });
+    }),
     /**
      * 往这个文件的事件流里推一条事件（批注改了：{ type: 'comments', rev }），占一个序号，重连时照常补发。
      * 文件没载入（没有视图连着）时什么也不做。
