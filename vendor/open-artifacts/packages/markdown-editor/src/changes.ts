@@ -5,7 +5,7 @@
  */
 import { Annotation, Facet, StateEffect, StateField, Transaction, type ChangeSet, type EditorState, type StateCommand, type Text, type TransactionSpec } from '@codemirror/state';
 import type { TextActor, TextChange, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
-import { isolateHistory, redo, redoDepth, undo, undoDepth } from './history.ts';
+import { Frozen, redo, redoDepth, undo, undoDepth, without } from './history.ts';
 
 /** 标在别处来的改动的事务上。 */
 export const Remote = Annotation.define<{ actor: TextActor }>();
@@ -25,49 +25,15 @@ const joined = (ranges: readonly TextRange[]): TextRange[] => {
   return out;
 };
 
-/**
- * 换掉过原字的段（选中重打、删了接着打、采纳换进来的、撤销和重做换回来的）。撤销它们要把原字放回来，原样换一遍
- * （见 {@link voiding}）挪不掉「放回」，只会拼出新旧两截，所以这些段不作废。
- *
- * 「原字」指这一步撤销之前就有的字：同一步里自己刚打的又换掉（输入法上屏、退格改错字）不算。是不是同一步照撤销历史的：
- * 这一笔之后能撤的步数没变，就是并进了上一步。
- */
-export const replaced = StateField.define<{ ranges: readonly TextRange[]; step: readonly TextRange[]; cuts: readonly number[] }>({
-  create: () => ({ ranges: [], step: [], cuts: [] }),
-  update(value, tr) {
-    if (!tr.docChanged) return value;
-    const follow = ({ from, to }: TextRange): TextRange => ({ from: tr.changes.mapPos(from, 1), to: tr.changes.mapPos(to, -1) });
-    const kept = value.ranges.map(follow);
-    if (tr.annotation(Remote)) return { ranges: joined(kept), step: joined(value.step.map(follow)), cuts: value.cuts.map((at) => tr.changes.mapPos(at)) };
-    const history = tr.isUserEvent('undo') || tr.isUserEvent('redo');
-    const same = !history && undoDepth(tr.state) === undoDepth(tr.startState);
-    const [step, cuts] = same ? [value.step, value.cuts] : [[], []];
-    const added: TextRange[] = [];
-    const cut: number[] = [];
-    tr.changes.iterChanges((fromA, toA, from, to) => {
-      // 换掉的字是不是原来就有的；改在换进去的段里面的，和它算一处。
-      const original = toA > fromA && (!step.some((range) => range.from <= fromA && toA <= range.to) || value.ranges.some((range) => range.from < toA && fromA < range.to));
-      if (to === from) {
-        if (original) cut.push(from);
-      } else {
-        added.push({ from, to });
-        if (original || cuts.includes(fromA)) kept.push({ from, to });
-      }
-    });
-    if (history) return { ranges: joined(kept), step: [], cuts: [] };
-    return { ranges: joined(kept), step: joined([...step.map(follow), ...added]), cuts: [...cuts.map((at) => tr.changes.mapPos(at, -1)), ...cut] };
-  },
-});
-
-/** 正文里人自己打的那些段（打开以来），按先后，挨着的接成一段。 */
+/** 正文里人自己打的那些段（打开以来），按先后，挨着的接成一段。冻住了的不在里面。 */
 export const typed = StateField.define<readonly TextRange[]>({
   create: () => [],
-  provide: () => replaced,
   update(value, tr) {
     if (!tr.docChanged) return value;
     const added: TextRange[] = [];
     tr.changes.iterChanges((_fromA, _toA, from, to) => void (to > from && added.push({ from, to })));
-    const kept = value.map(({ from, to }) => ({ from: tr.changes.mapPos(from, 1), to: tr.changes.mapPos(to, -1) }));
+    const frozen = tr.annotation(Frozen) ?? [];
+    const kept = value.flatMap((range) => without(range, frozen)).map(({ from, to }) => ({ from: tr.changes.mapPos(from, 1), to: tr.changes.mapPos(to, -1) }));
     if (!tr.annotation(Remote)) return joined([...kept, ...added]);
     // 别处插在人那一段中间的字不是人打的：从那里分成两段。
     return joined(kept).flatMap((range) => {
@@ -187,8 +153,8 @@ function touched(doc: Text, change: TextChange): TextRange {
 }
 
 /**
- * 别处往人打的段里写了字（改换几个、插在中间；紧挨着头尾的不算）：写到的那几行里人打的部分，连它两头人打的换行。
- * 只删字的不算。
+ * 别处往人打的段里写了字（改换几个、插在中间；紧挨着头尾的不算）：写到的那几行里人打的部分，连它两头人打的换行，
+ * 和别处换掉的那一截并在一起（它跨出人打的段时，边上的旧字也不会放进它中间）。只删字的不算。
  */
 function written(own: readonly TextRange[], doc: Text, changes: readonly TextChange[]): TextRange[] {
   const out: TextRange[] = [];
@@ -207,44 +173,14 @@ function written(own: readonly TextRange[], doc: Text, changes: readonly TextCha
       let [from, to] = [Math.max(lines.from, range.from), Math.min(lines.to, range.to)];
       while (from > range.from && doc.sliceString(from - 1, from) === '\n') from -= 1;
       while (to < range.to && doc.sliceString(to, to + 1) === '\n') to += 1;
-      if (to > from) out.push({ from, to });
+      if (to > from) out.push({ from: Math.min(from, change.from), to: Math.max(to, change.to) });
     }
   }
   return joined(out);
 }
 
-/** 标在“原样换一遍”那一笔上：字和位置都没变，跟着正文挪东西的不理它。 */
-export const Voiding = Annotation.define<boolean>();
-
-/**
- * 把这几段逐字换成原样的字（不进撤销，算别处的）：撤销历史里撤掉它们的部分就此作废，各个位置一个不挪
- * （整段一次换掉的话，历史里落在中间的插入会被挤到两头）。
- */
-function voiding(state: EditorState, ranges: readonly TextRange[], actor: TextActor): TransactionSpec {
-  const changes: TextChange[] = [];
-  for (const { from, to } of ranges) {
-    let at = from;
-    for (const char of state.doc.sliceString(from, to)) changes.push({ from: at, to: (at += char.length), insert: char });
-  }
-  return { changes, selection: state.selection, annotations: [Voiding.of(true), Remote.of({ actor }), Transaction.addToHistory.of(false), isolateHistory.of('full')] };
-}
-
-/** `ranges` 里去掉 `holes`。 */
-const without = (ranges: readonly TextRange[], holes: readonly TextRange[]): TextRange[] =>
-  ranges.flatMap((range) => {
-    const parts: TextRange[] = [];
-    let at = range.from;
-    for (const hole of joined(holes)) {
-      if (hole.to <= at || hole.from >= range.to) continue;
-      if (hole.from > at) parts.push({ from: at, to: hole.from });
-      at = hole.to;
-    }
-    if (at < range.to) parts.push({ from: at, to: range.to });
-    return parts;
-  });
-
-/** 套上别处来的改动（按先后、不重叠）。回答要先后派发的几笔。 */
-export function arriving(state: EditorState, incoming: readonly TextChange[], actor: TextActor): TransactionSpec[] {
+/** 套上别处来的改动（按先后、不重叠）。往人打的字里写过字的那几行从此冻住，撤销、重做都不动（history.ts）。 */
+export function arriving(state: EditorState, incoming: readonly TextChange[], actor: TextActor): TransactionSpec {
   const own = state.field(typed);
   const placed: TextChange[] = [];
   incoming.forEach((change, index) => {
@@ -252,11 +188,11 @@ export function arriving(state: EditorState, incoming: readonly TextChange[], ac
     const high = incoming[index + 1]?.from ?? state.doc.length;
     placed.push(clearOf(own, state.doc, whole(state.doc, change, low, high), low, high));
   });
-  // 还没查清的采纳这时到的、记着是人写的，当作它自己的内容：人自己点的采纳不作废人打的字。不带身份的（重读现状拿到的）
+  // 还没查清的采纳这时到的、记着是人写的，当作它自己的内容：人自己点的采纳不冻住人打的字。不带身份的（重读现状拿到的）
   // 分不出是谁写的，按别处的算：宁可少撤，不从别处写过的地方抽字。
   const mine = actor === 'person' && (state.facet(waits)?.open() ?? false);
-  const spoiled = mine ? [] : without(written(own, state.doc, placed), state.field(replaced).ranges);
-  return [...(spoiled.length > 0 ? [voiding(state, spoiled, actor)] : []), { changes: placed, annotations: [Remote.of({ actor }), Transaction.addToHistory.of(false)] }];
+  const frozen = mine ? [] : written(own, state.doc, placed);
+  return { changes: placed, annotations: [Remote.of({ actor }), Transaction.addToHistory.of(false), ...(frozen.length > 0 ? [Frozen.of(frozen)] : [])] };
 }
 /** 冲突处留下选中的那份：是人的一次改动。 */
 export const keeping = (from: number, to: number, insert: string): TransactionSpec => ({ changes: { from, to, insert }, userEvent: 'input.resolve' });
@@ -280,7 +216,7 @@ export interface Waits {
   /** 有还没查清的采纳：它写进去的字可能正当别处的改动套进来。 */
   open(): boolean;
   /** 两摞里什么也不会做的步子各几个（按钮不为它们亮着），正等着的撤销几下（有就能按重做取消）。 */
-  none(): { undo: number; redo: number; owed: number };
+  none(state: EditorState): { undo: number; redo: number; owed: number };
 }
 export const waits = Facet.define<Waits, Waits | null>({ combine: (values) => values[0] ?? null });
 
@@ -288,7 +224,7 @@ export const waits = Facet.define<Waits, Waits | null>({ combine: (values) => va
 export const steps = {
   state({ state }: { state: EditorState }): { undo: boolean; redo: boolean } {
     if (isPlacing(state)) return { undo: false, redo: false };
-    const none = state.facet(waits)?.none() ?? { undo: 0, redo: 0, owed: 0 };
+    const none = state.facet(waits)?.none(state) ?? { undo: 0, redo: 0, owed: 0 };
     return { undo: undoDepth(state) > none.undo, redo: redoDepth(state) > none.redo || none.owed > 0 };
   },
   undo: (target: Target): boolean => !isPlacing(target.state) && (target.state.facet(waits)?.undo(target, undo) || undo(target)),

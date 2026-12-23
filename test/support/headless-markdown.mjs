@@ -20,13 +20,15 @@ const hooks = registerHooks({
   resolve: (name, context, next) => (Object.hasOwn(PLACES, name) ? { url: PLACES[name], format: 'module', shortCircuit: true } : next(name, context)),
 });
 const load = (file) => import(new URL(file, SOURCE).href);
-const [{ history }, { EditorState, Transaction }, changes, { nextItem }, { DRAFT, createKeeper }, { placing }, { post }] = await Promise.all([
-  load('history.ts'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('keeper.ts'), load('placing.ts'), load('posting.ts'),
+const [own, original, { EditorState, Transaction }, changes, { nextItem }, { DRAFT, createKeeper }, { placing }, { post }] = await Promise.all([
+  load('history.ts'), import('@codemirror/commands'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('keeper.ts'), load('placing.ts'), load('posting.ts'),
 ]);
 hooks.deregister();
 
-const { Adopted, Remote, Voiding, arriving, hunksOf, keeping, steps, stepsWatcher, typed } = changes;
+const { Adopted, Remote, arriving, hunksOf, keeping, steps, stepsWatcher, typed } = changes;
 export { DRAFT, createKeeper, post };
+/** 撤销历史两份：编辑器自己带的、`@codemirror/commands` 原来的。直接对着状态核对时用。 */
+export const histories = { own, original, changes, EditorState, Transaction };
 
 /**
  * `now()`：这一刻的毫秒数（撤销按它把连着打的字并成一步）。`onChange({ mine, adopted, hunks, before, after })`：正文改了，和 document.tsx 听到的一样。
@@ -34,14 +36,15 @@ export { DRAFT, createKeeper, post };
  */
 export function headlessEditor(doc, { now, tools, onChange }) {
   const place = placing();
-  let state = EditorState.create({ doc, extensions: [history(), typed, place.extension] });
+  let state = EditorState.create({ doc, extensions: [own.history(), typed, place.extension] });
   let composing = false;
+  let batches = 0;
   /** 和编辑器视图一样收：一条现成的事务、一串（挪采纳的位置时），或几个事务说明。一次派发只报一次改动。 */
   const dispatch = (...specs) => {
     const list = Array.isArray(specs[0]) ? specs[0] : [specs[0] instanceof Transaction ? specs[0] : state.update(...specs, { annotations: Transaction.time.of(now()) })];
     const before = state;
+    batches += 1;
     state = list.at(-1).state;
-    if (list.every((tr) => tr.annotation(Voiding))) return;
     place.noticed(list);
     if (list.some((tr) => tr.docChanged) && !state.doc.eq(before.doc)) {
       const whole = list.slice(1).reduce((all, tr) => all.compose(tr.changes), list[0].changes);
@@ -57,6 +60,8 @@ export function headlessEditor(doc, { now, tools, onChange }) {
   return {
     text: () => state.doc.toString(),
     type: (from, to, insert, userEvent = insert === '' ? 'delete.backward' : 'input.type') => dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent }),
+    /** 一次改好几处。 */
+    edit: (changes) => dispatch({ changes, userEvent: 'input' }),
     enter(at) {
       dispatch({ selection: { anchor: at } });
       dispatch(nextItem(state) ?? { changes: { from: at, insert: '\n' }, selection: { anchor: at + 1 }, userEvent: 'input' });
@@ -67,6 +72,8 @@ export function headlessEditor(doc, { now, tools, onChange }) {
     select: (anchor, head = anchor) => dispatch({ selection: { anchor, head } }),
     selection: () => ({ anchor: state.selection.main.anchor, head: state.selection.main.head }),
     told: () => told,
+    /** 派发过几批。 */
+    batches: () => batches,
     get composing() { return composing; },
     set composing(value) { composing = value; },
     port: {
@@ -74,7 +81,7 @@ export function headlessEditor(doc, { now, tools, onChange }) {
       composing: () => composing,
       apply(list, meta) {
         if (composing) throw new Error('组字中套了别处的改动');
-        for (const spec of arriving(state, list, meta.actor ?? null)) dispatch(spec);
+        dispatch(arriving(state, list, meta.actor ?? null));
       },
       replace: (...change) => dispatch(keeping(...change)),
       holding: (on) => place.holding(target(), on),

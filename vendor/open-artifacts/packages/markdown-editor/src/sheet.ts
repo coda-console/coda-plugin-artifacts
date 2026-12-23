@@ -6,7 +6,6 @@
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import type { TextRange } from '@openartifactsai/runtime';
-import { Voiding } from './changes.ts';
 
 export interface Box {
   left: number;
@@ -53,7 +52,6 @@ const setLit = StateEffect.define<TextRange | null>();
 const lit = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
-    if (tr.annotation(Voiding)) return value;
     let next = value.map(tr.changes);
     for (const effect of tr.effects) {
       if (!effect.is(setLit)) continue;

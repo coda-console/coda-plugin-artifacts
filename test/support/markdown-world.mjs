@@ -55,8 +55,8 @@ const kindsOf = (weights) => Object.entries(weights).flatMap(([kind, weight]) =>
 const KINDS = kindsOf(WEIGHTS);
 // 不带采纳时的那一串一步不能变：固定种子跑出来的还是原来那些经过。
 const ADOPTING = kindsOf({ ...WEIGHTS, adopt: 10 });
-// 专门让别处往人连着打的几个字中间插一截（另开一组种子，上面两串一步不变）。
-const INSIDE = { run: 16, inside: 9 };
+// 专门让别处往人连着打的几个字中间插一截，人也常选中重打、删了再打（另开一组种子，上面两串一步不变）。
+const INSIDE = { run: 16, inside: 9, retype: 8 };
 
 /** 种子 → 开头的文字和一串操作。`adopt`：操作里掺上面板采纳；`unsure`：采纳的回答有时丢了（撤销先占一步，过一阵查清再补）；`inside`：掺上 {@link INSIDE}。 */
 export function plan(seed, length = 60, { adopt = false, unsure = false, inside = false } = {}) {
@@ -110,51 +110,49 @@ export async function play({ text: first, ops, unsure = false }) {
     }
   };
 
-  /* ---- 别处往人打的段里写过字的行：撤销、重做前后一字不变 ---- */
-  // 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的，o 别的；大写是那一片人删过、换过，或撤销、重做、采纳动过（那样的行不核对）。
+  /* ---- 别处往人打的字中间写过：那一段连同写进来的字，撤销、重做前后原样连着 ---- */
+  // 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的（采纳、撤销和重做放回来的也算），o 别的，u 别处写过的那几行里人打的（冻住了，
+  // 之后再往里写不重新算）。只认明明白白的：写进来的带别处的记号、不带换行，换掉的和左右紧挨着的都是同一行里人打的字（换掉的是
+  // 原有的字、人只在它两边各打了几个，不算写进人打的字里）。
   let owners = 'o'.repeat(toEditor(first).length);
   let undoing = false;
-  const guarded = new Set(); // 行的全文
+  const guarded = new Set(); // 那一段的全文
   let checked = 0;
-  const rowOf = (text, at) => [text.lastIndexOf('\n', at - 1) + 1, (text.indexOf('\n', at) + 1 || text.length + 1) - 1];
-  const own = ({ mine, adopted: applied, hunks, before, after }) => {
-    const human = mine && !applied && !undoing;
+  const own = ({ mine, hunks, before, after }) => {
     let next = '';
     let at = 0;
     for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
-      next += owners.slice(at, oldStart) + (human ? 'h' : 'o').repeat(newEnd - newStart);
+      next += owners.slice(at, oldStart) + (mine ? 'h' : 'o').repeat(newEnd - newStart);
       at = oldEnd;
     }
     next += owners.slice(at);
-    for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
-      const scar = mine ? !human || oldEnd > oldStart : false;
-      if (scar) {
-        const [from, to] = [Math.max(0, newStart - 1), newEnd + 1];
-        next = next.slice(0, from) + next.slice(from, to).toUpperCase() + next.slice(to);
-        continue;
+    if (!mine) {
+      for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
+        if (newEnd === newStart) continue;
+        const typedAt = (n) => owners[n] === 'h' && before[n] !== '\n';
+        const added = after.slice(newStart, newEnd);
+        if (/[⟦⟧«»]/.test(added) && !`${added}${before.slice(oldStart, oldEnd)}`.includes('\n') && /^h*$/.test(owners.slice(oldStart, oldEnd)) && typedAt(oldStart - 1) && typedAt(oldEnd)) {
+          let [from, to] = [oldStart, oldEnd];
+          while (typedAt(from - 1)) from -= 1;
+          while (typedAt(to)) to += 1;
+          guarded.add(before.slice(from, oldStart) + added + before.slice(oldEnd, to));
+        }
+        // 写到的那几行（连两头的换行）从此不算人打的。
+        let from = after.lastIndexOf('\n', newStart - 1) + 1;
+        let to = (after.indexOf('\n', newEnd) + 1 || after.length + 1) - 1;
+        while (after[from - 1] === '\n') from -= 1;
+        while (after[to] === '\n') to += 1;
+        next = next.slice(0, from) + next.slice(from, to).replaceAll('h', 'u') + next.slice(to);
       }
-      if (mine || undoing) continue;
-      const added = after.slice(newStart, newEnd);
-      const [from, to] = rowOf(before, oldStart);
-      const row = before.slice(from, to);
-      // 明明白白写进一段里：插的是别处的记号、不带换行，两边紧挨着的都是同一行里人打的字；这一行只有一段人打的字，两头的换行
-      // 要么不是人打的、要么紧挨着那段。撤销那一摞里还有能重做的不算（重做可能往这行放字）。那段连着上下行里人打的字，两头挨着
-      // 人删过字的地方也不算：删了接着另起一行打，撤销要把删的放回来，是已知限制里会拼出两截的那种。
-      const solid = /^o*h+o*$/.test(owners.slice(from, to)) && (owners[from - 1] !== 'h' || owners[from] === 'h') && (owners[to] !== 'h' || owners[to - 1] === 'h');
-      const within = oldStart > from && oldEnd < to && owners[oldStart - 1] === 'h' && owners[oldEnd] === 'h';
-      const [head, tail] = [owners.slice(0, oldStart).match(/[^h]?h*$/)[0][0], owners.slice(oldEnd).match(/^h*([^h]?)/)[1]];
-      const healed = /[OH]/.test(`${head}${tail}`);
-      const again = guarded.has(row);
-      if (/[⟦⟧«»]/.test(added) && !added.includes('\n') && (again || (solid && within && !healed && !editor.steps().redo))) guarded.add(after.slice(...rowOf(after, newStart)));
     }
     owners = next;
-    const rows = new Set(after.split('\n'));
-    if (!undoing) for (const row of guarded) if (!rows.has(row)) guarded.delete(row);
+    // 人自己、别处后来又改过的，不再护着。
+    if (!undoing) for (const words of guarded) if (!after.includes(words)) guarded.delete(words);
   };
-  /** 按一下撤销或重做：护着的行一字不动。 */
+  /** 按一下撤销或重做：护着的一字不动。 */
   const pressed = (press) => {
     const before = editor.text();
-    const held = [...guarded].filter((row) => before.split('\n').includes(row));
+    const held = [...guarded];
     undoing = true;
     try {
       press();
@@ -162,8 +160,7 @@ export async function play({ text: first, ops, unsure = false }) {
       undoing = false;
     }
     checked += held.length;
-    const rows = editor.text().split('\n');
-    for (const row of held) if (!rows.includes(row)) fail('撤销、重做动了别处往里写过字的行', { row, before, after: editor.text() });
+    for (const words of held) if (!editor.text().includes(words)) fail('撤销、重做动了别处往里写过字的那一段', { words, before, after: editor.text() });
   };
 
   /* ---- 批注：引文在自己那一行里有没有被动过 ---- */
@@ -325,7 +322,7 @@ export async function play({ text: first, ops, unsure = false }) {
   let typing = false; // 上次核对之后人改过字
   const spliced = new Set(); // 人删掉换行、和别的行并在一起过的行：后半截的字撤销后回别的行，说不清引文算哪一行的
   function changed({ mine, adopted: applied, hunks, before, after }) {
-    own({ mine, adopted: applied, hunks, before, after });
+    own({ mine, hunks, before, after });
     if (applied) {
       // 采纳套进来时撞上提交途中打的字，会两份都留（打字时删掉的也可能这样回来）：撤销采纳退掉它带回来的那份，不算退别人的字。
       const had = countIn(before);
@@ -502,6 +499,24 @@ export async function play({ text: first, ops, unsure = false }) {
       const next = old.slice(0, spot - start) + word + old.slice(spot - start);
       const answer = await module('agent', () => agent.write({ file: NAME, edits: [{ old, new: next }] }, 's1'));
       note(`助手在人打的字中间插 ${word}：${answer.written ? '写了' : answer.message ?? '没写'}`);
+    },
+    async retype(rng) {
+      if (editor.composing) return;
+      const [from, to] = span(rng, editor.text(), 14);
+      const words = mark('p') + mark('p');
+      if (rng.next() < 0.5) {
+        note(`选中 ${from}–${to} 重打 ${words}`);
+        return editor.type(from, to, words, 'input.type');
+      }
+      // 删了隔一会儿在原处接着打：两步（或并成一步）。
+      note(`删 ${from}–${to}，接着在原处打 ${words}`);
+      editor.type(from, to, '');
+      await clock.run(clock.now() + rng.int(1000), tick);
+      // 等的时候别处、采纳可能套进来，原处挪成了别的字：别打进一个表情的两半中间。
+      const now = editor.text();
+      let at = Math.min(from, now.length);
+      if (/[\udc00-\udfff]/.test(now[at] ?? '')) at -= 1;
+      editor.type(at, at, words);
     },
     type(rng) {
       if (editor.composing) return;
@@ -902,15 +917,17 @@ export async function play({ text: first, ops, unsure = false }) {
     await agree('选完冲突');
     await anchors('选完冲突');
     note('—— 全撤掉 ——');
+    // 还有能重做的，先重做到头：那一摞在别处改过之后也得对得上。
+    step = '重做';
+    while (editor.steps().redo) pressed(editor.redo);
     step = '撤销';
     const text = editor.text();
-    const redoable = editor.steps().redo;
     let undone = 0;
     while (editor.steps().undo) {
       pressed(editor.undo);
       if ((undone += 1) > 500) fail('撤不完');
     }
-    if (!redoable && undone > 0) {
+    if (undone > 0) {
       step = '重做';
       for (let n = 0; n < undone; n += 1) pressed(editor.redo);
       if (editor.text() !== text) fail('全撤掉再全重做，和原来不一样', { before: text, after: editor.text() });

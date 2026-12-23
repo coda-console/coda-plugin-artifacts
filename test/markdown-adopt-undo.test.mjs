@@ -140,7 +140,7 @@ test('提交被拒：途中打的字照样能撤', async () => {
 const REWRITE = (text) => text.replace('采纳的一段。', '助手改写过了。');
 const RESTORE = (text) => text.replace('助手改写过了。', '采纳的一段。');
 
-test('采纳的字被别处改走：撤销、重做什么也不动，这一步不丢；改回来之后撤销退得掉、重做放得回', async () => {
+test('采纳的字被别处改走：撤销接着退更早的，采纳这一步不丢；改回来之后撤销退得掉、重做放得回', async () => {
   const w = start(BASE);
   w.type('乙段。', '先打的。');
   await w.adopt(ADD);
@@ -148,7 +148,8 @@ test('采纳的字被别处改走：撤销、重做什么也不动，这一步�
   await w.settle();
   const rewritten = w.editor.text();
   assert.equal(w.undo(), true);
-  assert.equal(w.editor.text(), rewritten);
+  assert.equal(w.editor.text(), rewritten.replace('先打的。', ''));
+  assert.equal(w.editor.steps().undo, false);
   w.redo();
   assert.equal(w.editor.text(), rewritten);
   w.other(RESTORE);
@@ -224,14 +225,15 @@ for (const [open, close] of [['⟦', '⟧'], ['（', '）']]) {
   });
 }
 
-test('已知限制：采纳把 40 换成 96，别处又改成 98，撤销拼出 408；重做回到 98', async () => {
+test('采纳把 40 换成 96，别处又改成 98：撤销、重做都还是 98，按钮不亮', async () => {
   const w = start('宽度是 40。\n');
   await w.adopt((text) => text.replace('40', '96'));
   w.other((text) => text.replace('96', '98'));
   await w.settle();
+  assert.equal(w.editor.steps().undo, false);
   w.undo();
   await w.settle();
-  assert.equal(w.editor.text(), '宽度是 408。\n');
+  assert.equal(w.editor.text(), '宽度是 98。\n');
   w.redo();
   await w.settle();
   assert.equal(w.editor.text(), '宽度是 98。\n');
@@ -252,7 +254,7 @@ test('采纳后接着打单位，别处改了单位：撤两次回到原来的�
   assert.equal(w.editor.text(), '宽度是 40 pt。\n');
 });
 
-// 回执丢了的那次采纳，写进去的字当别处的改动套进来：是人自己点的采纳，不把人在那几行打的字也作废。
+// 回执丢了的那次采纳，写进去的字当别处的改动套进来：是人自己点的采纳，不把人在那几行打的字也冻住。
 for (const [name, written, left] of [
   // 插在人打的字中间：两步都退得干净。
   ['插几个字', '宽度是 40（含边框），高度是 30。', ''],
@@ -318,15 +320,86 @@ test('已知限制：丢了回执的那次采纳不带身份到（重读现状�
   assert.equal(w.editor.steps().undo, false);
 });
 
-test('已知限制：采纳插进来的一段被别处写过字，撤销键还亮着，按一下什么也不变', async () => {
+test('采纳插进来的一段被别处写过字：撤销键不为它亮，按一下退的是更早的', async () => {
   const w = start('甲段。\n');
   await w.adopt((text) => text.replace('甲段。', '甲段。\n\n采纳的一段话。'));
   w.other((text) => text.replace('采纳的', '采纳过的'));
   await w.settle();
-  const before = w.editor.text();
-  assert.equal(w.editor.steps().undo, true);
+  assert.equal(w.editor.steps().undo, false);
   w.undo();
   await w.settle();
-  assert.equal(w.editor.text(), before);
-  assert.equal(w.editor.steps().undo, false);
+  assert.equal(w.editor.text(), '甲段。\n\n采纳过的一段话。\n');
+
+  const v = start('甲段。\n');
+  v.type('甲段。', '先打的。');
+  await v.adopt((text) => text.replace('先打的。', '先打的。\n\n采纳的一段话。'));
+  v.other((text) => text.replace('采纳的', '采纳过的'));
+  await v.settle();
+  assert.equal(v.editor.steps().undo, true);
+  v.undo();
+  await v.settle();
+  assert.equal(v.editor.text(), '甲段。\n\n采纳过的一段话。\n');
+  assert.deepEqual(v.editor.steps(), { undo: false, redo: true });
+  v.redo();
+  await v.settle();
+  assert.equal(v.editor.text(), '甲段。先打的。\n\n采纳过的一段话。\n');
+  assert.deepEqual(v.editor.steps(), { undo: true, redo: false });
+});
+
+test('等着重做的几步让别处冻没了：按一下重做还是只走一步，占位那一步顺带回来', async () => {
+  const w = start('尾。\n');
+  const { editor } = w;
+  const later = async (after, words) => {
+    await w.world.clock.run(w.world.clock.now() + 1000);
+    w.type(after, words);
+    await w.settle();
+  };
+  editor.type(0, 0, '今天完成初稿。\n');
+  await w.settle();
+  await later('今天', '甲');
+  await later('完成', '乙');
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => false);
+  hold.release();
+  await later('尾。', '丙');
+  await later('丙', '丁');
+  for (let n = 0; n < 4; n += 1) w.undo();
+  await w.settle();
+  assert.equal(editor.text(), '今天完成初稿。\n尾。\n');
+  // 甲、乙要放回的地方在别处写过的那句中间：重做不放回。
+  w.other((text) => text.replace('初', '终'));
+  await w.settle();
+  w.redo();
+  await w.settle();
+  assert.equal(editor.text(), '今天完成终稿。\n尾。丙\n');
+  w.redo();
+  await w.settle();
+  assert.equal(editor.text(), '今天完成终稿。\n尾。丙丁\n');
+  assert.equal(editor.steps().redo, false);
+  late.drop();
+});
+
+test('等着重做的都让别处冻没了：查到写成了的采纳照样换成平常的一步', async () => {
+  const w = start('宽度是 40。\n');
+  const { editor } = w;
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  editor.type(0, 0, '今天完成初稿。\n');
+  await w.world.clock.run(w.world.clock.now() + 1000);
+  w.type('今天', '甲');
+  await w.settle();
+  w.undo();
+  await w.settle();
+  w.world.server.commit(w.server().replace('40', '96'), 'person');
+  await w.settle();
+  w.other((text) => text.replace('初', '终'));
+  await w.settle();
+  assert.equal(editor.steps().redo, false);
+  late.fill('宽度是 96。\n');
+  await w.settle();
+  assert.equal(editor.text(), '今天完成终稿。\n宽度是 96。\n');
+  w.undo();
+  await w.settle();
+  assert.equal(editor.text(), '今天完成终稿。\n宽度是 40。\n');
 });

@@ -3,6 +3,10 @@
  * 撤销历史：从 `@codemirror/commands` 6.11.2 的 `dist/index.js` 抄来 history 那一段，补上类型，注释和先后照旧。
  * 整个编辑器只用这一份，不要再从 `@codemirror/commands` 引撤销、重做和它们的标注（两边的标注互不相认）。
  *
+ * 只改了一处：别处的改动可以带上 {@link Frozen}，说哪几段从此冻住，撤销、重做都不动它们（{@link freeze}）。原来那份只会按位置
+ * 挪：撤销里「删掉新字」那一半挪得掉，「放回旧字」那一半挪不掉，也没有留口子。没带这个标注的，和原来那份一样。加的几段前面都写着
+ * 「Coda Artifacts」。
+ *
  * MIT License
  *
  * Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -27,7 +31,7 @@
  */
 import {
   Annotation, ChangeDesc, ChangeSet, EditorSelection, Facet, StateEffect, StateField, Transaction, combineConfig,
-  type EditorState, type Extension, type StateCommand, type TransactionSpec,
+  type ChangeSpec, type EditorState, type Extension, type StateCommand, type Text, type TransactionSpec,
 } from '@codemirror/state';
 import { EditorView, type KeyBinding } from '@codemirror/view';
 
@@ -51,6 +55,13 @@ integrate some kinds of effects in the history, so that they can
 be undone (and redone again).
 */
 export const invertedEffects = Facet.define<(tr: Transaction) => readonly StateEffect<any>[]>();
+
+/** Coda Artifacts：标在不进历史的改动上。这一笔之前的坐标里，这几段从此冻住（按先后、互不相接）。 */
+export const Frozen = Annotation.define<readonly Span[]>();
+interface Span {
+  readonly from: number;
+  readonly to: number;
+}
 
 interface HistoryConfig {
   /** The minimum depth (amount of events) to store. Defaults to 100. */
@@ -95,8 +106,13 @@ const historyField_ = StateField.define<HistoryState>({
     let isolate = tr.annotation(isolateHistory);
     if (isolate == 'full' || isolate == 'before')
       state = state.isolate();
-    if (tr.annotation(Transaction.addToHistory) === false)
+    if (tr.annotation(Transaction.addToHistory) === false) {
+      // Coda Artifacts
+      let frozen = tr.annotation(Frozen);
+      if (frozen?.length)
+        return state.addFrozen(tr.changes.desc, frozen);
       return !tr.changes.empty ? state.addMapping(tr.changes.desc) : state;
+    }
     let event = HistEvent.fromTransaction(tr);
     let time = tr.annotation(Transaction.time)!, userEvent = tr.annotation(Transaction.userEvent);
     if (event)
@@ -349,6 +365,121 @@ function mapEvent(event: HistEvent, mapping: ChangeDesc, extraSelections: readon
   let fullMapping = event.mapped ? event.mapped.composeDesc(before) : before;
   return new HistEvent(mappedChanges, StateEffect.mapEffects(event.effects, mapping), fullMapping, event.startSelection!.map(before), selections);
 }
+
+/* ---------- Coda Artifacts 加的，到 `joinableUserEvent` 为止 ---------- */
+
+/** `range` 里去掉 `holes`（按 `from` 排好）。 */
+export function without({ from, to }: Span, holes: readonly Span[]): Span[] {
+  const parts: Span[] = [];
+  let at = from;
+  for (const hole of holes) {
+    if (hole.to <= at || hole.from >= to) continue;
+    if (hole.from > at) parts.push({ from: at, to: hole.from });
+    at = hole.to;
+  }
+  if (at < to) parts.push({ from: at, to });
+  return parts;
+}
+
+/** 一处改动：`[from, to)` 换成 `[newFrom, newTo)`。 */
+interface Hunk extends Span {
+  readonly newFrom: number;
+  readonly newTo: number;
+  readonly insert: Text;
+}
+/** 按先后问「碰到 [from, to] 的有哪几段」（两头挨着也算），从上次停下的地方接着找。 */
+function nearby(spans: readonly Span[]): (from: number, to: number) => Span[] {
+  let first = 0;
+  return (from, to) => {
+    while (first < spans.length && spans[first]!.to < from) first += 1;
+    let end = first;
+    while (end < spans.length && spans[end]!.from <= to) end += 1;
+    return spans.slice(first, end);
+  };
+}
+/** 几段跟着一步改动挪：开头往左靠、末尾往右靠，和 `mapPos` 的 -1、1 一样；几百处改动、几百段时不用每段从头数。 */
+function carry(spans: readonly Span[], hunks: readonly Hunk[]): Span[] {
+  const place = (at: number, side: -1 | 1): number => {
+    // 第一处末尾不在 `at` 前面的。
+    let [low, high] = [0, hunks.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (hunks[middle]!.to < at) low = middle + 1;
+      else high = middle;
+    }
+    const hunk = hunks[low];
+    const before = hunks[low - 1];
+    if (!hunk || at < hunk.from) return before ? at - before.to + before.newTo : at;
+    if (hunk.to > hunk.from && at === hunk.from) return hunk.newFrom;
+    if (hunk.to > hunk.from && at === hunk.to) return hunk.newTo;
+    return side < 0 ? hunk.newFrom : hunk.newTo;
+  };
+  return spans.map(({ from, to }) => ({ from: place(from, -1), to: place(to, 1) }));
+}
+/** 挨着的并成一段（空的也留着）。 */
+function merged(spans: readonly Span[]): Span[] {
+  const out: { from: number; to: number }[] = [];
+  for (const { from, to } of [...spans].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1);
+    if (last && from <= last.to) last.to = Math.max(last.to, to);
+    else out.push({ from, to });
+  }
+  return out;
+}
+/**
+ * 别处的改动带着冻住的段时怎么挪一摞历史：从最上面一步往下，碰到冻住的段的那几处作废，其余照挪；作废的那几处当它一直在，
+ * 下面的步子也绕开它。一次走完，不留 `mapped`。
+ */
+function freeze(branch: Branch, mapping: ChangeDesc, frozen: readonly Span[]): Branch {
+  // 上面的步子作废过的地方：位置让冻住的字占着，旧字挨着它也不放回。
+  let taken: readonly Span[] = [];
+  let selections: readonly EditorSelection[] = none;
+  const out: HistEvent[] = [];
+  while (branch.length) {
+    const event = branch[branch.length - 1]!;
+    branch = branch.slice(0, branch.length - 1);
+    // 攒着没往下推的先推一步，和弹出这一步时做的一样。
+    if (event.mapped) branch = addMappingToBranch(branch, event.mapped);
+    selections = conc(event.selectionsAfter.map((one) => one.map(mapping)), selections);
+    if (!event.changes) break;
+
+    // 分成照做的和作废的。相邻的几处并成一处看：同一步里删了接着打的，存着的是挨着的一删一插，分开挪会让别处插在它们交界的字隔开。
+    const hunks: Hunk[] = [];
+    const kept: (Span & { insert?: Text })[] = [];
+    const gone: (Span & { insert?: Text })[] = [];
+    const [within, beside] = [nearby(frozen), nearby(taken)];
+    event.changes.iterChanges((from, to, newFrom, newTo, insert) => {
+      hunks.push({ from, to, newFrom, newTo, insert });
+      const [held, occupied] = [within(from, to), beside(from, to)];
+      const all = [...held, ...occupied].sort((a, b) => a.from - b.from);
+      if (insert.length === 0) {
+        // 只删字：冻住的部分不删，其余照删。
+        const parts = without({ from, to }, all);
+        kept.push(...parts);
+        gone.push(...without({ from, to }, parts));
+        return;
+      }
+      // 删新字、放回旧字的整处算：新字碰到冻住的就都不动。只放回旧字的：落在冻住的段里面、挨着占了的位置，不放。
+      const stuck = to > from ? all.some((one) => one.from < to && one.to > from) : occupied.length > 0 || held.some((one) => one.from < from && from < one.to);
+      (stuck ? gone : kept).push({ from, to, insert });
+    });
+    const { length } = event.changes;
+    const keeping = ChangeSet.of(kept, length);
+    let below = mapping.mapDesc(keeping, true);
+    if (gone.length) below = ChangeSet.of(gone, length).map(keeping).invertedDesc.composeDesc(below);
+    const next = keeping.map(mapping);
+    if (!next.empty || event.effects.length) {
+      out.push(new HistEvent(next, StateEffect.mapEffects(event.effects, mapping), undefined, event.startSelection!.map(below), selections));
+      selections = none;
+    }
+    frozen = carry(frozen, hunks);
+    taken = carry(merged([...taken, ...gone]), hunks);
+    mapping = below;
+  }
+  if (selections.length) out.push(HistEvent.selection(selections));
+  return out.reverse();
+}
+
 const joinableUserEvent = /^(input\.type|delete)($|\.)/;
 class HistoryState {
   readonly done: Branch;
@@ -391,6 +522,10 @@ class HistoryState {
   }
   addMapping(mapping: ChangeDesc): HistoryState {
     return new HistoryState(addMappingToBranch(this.done, mapping), addMappingToBranch(this.undone, mapping), this.prevTime, this.prevUserEvent);
+  }
+  // Coda Artifacts：后面打的字另起一步，和 `isolate` 一样。
+  addFrozen(mapping: ChangeDesc, frozen: readonly Span[]): HistoryState {
+    return new HistoryState(freeze(this.done, mapping, frozen), freeze(this.undone, mapping, frozen));
   }
   pop(side: BranchName, state: EditorState, onlySelection: boolean): Transaction | null {
     let branch = side == 0 /* BranchName.Done */ ? this.done : this.undone;

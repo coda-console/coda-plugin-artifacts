@@ -30,7 +30,7 @@
 import { ChangeSet, EditorState, StateEffect, Transaction, type Extension, type StateCommand, type Text, type TransactionSpec } from '@codemirror/state';
 import type { TextChange, TextTurns } from '@openartifactsai/runtime';
 import { Adopted, Remote, hold, holding, waits } from './changes.ts';
-import { invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from './history.ts';
+import { historyField, invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from './history.ts';
 
 interface Memo {
   /** 这次采纳改的那几段现在在哪；别处动过没有。 */
@@ -125,8 +125,8 @@ export function placing(): Placing {
   let moving = false;
   /** 套进来过的采纳：跟着正文看别处动没动过它改的地方。 */
   const stepped: Memo[] = [];
-  /** 撤掉了、还能重做的那几步各改到哪几段（最后的最先重做）。按字改动了它们记着的地方，重做就对不上了。`empty`：先占位置的那一步。 */
-  const waiting: { ranges: { from: number; to: number }[]; empty: Memo | null }[] = [];
+  /** 撤掉了、还能重做的那几步各改到哪几段（最后的最先重做）。按字改动了它们记着的地方，重做就对不上了。 */
+  const waiting: { from: number; to: number }[][] = [];
   /** 先占过位置的那些。 */
   const late: Memo[] = [];
   /** 提交开始后要动历史的事：按着的那一步放进去、打的字放回之后按先后做。回答 Promise 的做完了才做下一件。 */
@@ -142,7 +142,7 @@ export function placing(): Placing {
   /** 不是人按的撤销、重做（挪位置用的、重做时顺带带回来的）：`turned` 不理它们。 */
   const internal = new WeakSet<Transaction>();
   const touches = (changes: readonly TextChange[]): boolean =>
-    waiting.slice(0, -1).some(({ ranges }) => ranges.some((range) => changes.some((change) => change.from <= range.to && change.to >= range.from)));
+    waiting.slice(0, -1).some((ranges) => ranges.some((range) => changes.some((change) => change.from <= range.to && change.to >= range.from)));
   const follow = (tr: Transaction): void => {
     const undoing = tr.isUserEvent('undo');
     const redoing = tr.isUserEvent('redo');
@@ -161,17 +161,17 @@ export function placing(): Placing {
       waiting.length = 0;
       for (const memo of late) if (memo.late === 'undone') memo.late = 'gone';
     }
+    // 别处的改动把等着重做的都冻没了、改没了。
+    if (tr.annotation(Remote) && redoDepth(tr.state) === 0) waiting.length = 0;
     // 能重做的没有了：这一批事务都听完、补完之后再换（`turned`）。
     if (stuck && waiting.length === 0) due = true;
     // 挪位置时原样放回的占位步子：又在历史里了。
     if (!undoing && !redoing) for (const effect of tr.effects) if (effect.is(turn) && effect.value.memo.late) effect.value.memo.late = 'done';
-    for (const { ranges } of waiting) for (const range of ranges) [range.from, range.to] = [tr.changes.mapPos(range.from, -1), tr.changes.mapPos(range.to, 1)];
+    for (const ranges of waiting) for (const range of ranges) [range.from, range.to] = [tr.changes.mapPos(range.from, -1), tr.changes.mapPos(range.to, 1)];
     if (undoing) {
       const ranges: { from: number; to: number }[] = [];
       tr.changes.iterChangedRanges((_from, _to, from, to) => void ranges.push({ from, to }));
-      let empty: Memo | null = null;
-      for (const effect of tr.effects) if (effect.is(turn) && effect.value.memo.late) empty = effect.value.memo;
-      waiting.push({ ranges, empty });
+      waiting.push(ranges);
     }
     for (const memo of stepped) {
       if (tr.annotation(Remote)) tr.changes.iterChangedRanges((from, to) => void (memo.disturbed ||= memo.ranges.some((range) => from <= range.to && to >= range.from)));
@@ -251,9 +251,11 @@ export function placing(): Placing {
 
   /** 先占位置的那一步重做出什么字；没有可放回的是 null。 */
   const again = (memo: Memo, now: string): string | null => (memo.turns && memo.undone ? (memo.undone.to === now ? memo.undone.from : memo.turns.forth(now)) : null);
-  /** 重做完一步之后：紧接着是先占位置、重做了也什么都不会变的那一步，一起带回来（它原来就在刚重做的那步上面）。 */
+  /** 重做完一步之后：紧接着是先占位置的（或只剩记号的，见 {@link none}）、重做了也什么都不会变的那一步，一起带回来（它原来就在刚重做的那步上面）。 */
   const idle = (target: PlacingTarget): boolean => {
-    const memo = waiting.at(-1)?.empty;
+    // 看历史里真的那一摞：别处的改动会让其中几步没了，`waiting` 不一定对得齐。
+    const next = target.state.field(historyField).undone.at(-1);
+    const memo = next?.effects.find((effect) => effect.is(turn) && (effect.value.memo.late || next.changes?.empty))?.value.memo as Memo | undefined;
     if (!memo) return false;
     const now = target.state.doc.toString();
     const want = again(memo, now);
@@ -261,8 +263,19 @@ export function placing(): Placing {
   };
 
   /** 两摞里什么也不会做的步子、等着的撤销。要等的占位停得住撤销，按钮照样亮着。 */
-  const none = (): { undo: number; redo: number; owed: number } => {
+  const none = (state: EditorState): { undo: number; redo: number; owed: number } => {
     const found = { undo: 0, redo: 0, owed: 0 };
+    // 平常的采纳，改的地方整个冻住了（或让别处改没了），只剩记号：按字也认不出来的，撤到它、重做到它都什么也不会变。
+    const { done, undone } = state.field(historyField);
+    for (const { changes, effects } of [...done, ...undone]) {
+      if (!changes?.empty) continue;
+      for (const effect of effects) {
+        if (!effect.is(turn) || effect.value.memo.late || !effect.value.memo.turns) continue;
+        const { on, memo } = effect.value;
+        const now = state.doc.toString();
+        if (((on ? again(memo, now) : memo.turns!.back(now)) ?? now) === now) found[on ? 'redo' : 'undo'] += 1;
+      }
+    }
     for (const memo of late) {
       found.owed += memo.owed;
       // 查到写成了的照样退得掉；撤过它（那时还没查到）的，重做到它什么也不会做。
@@ -282,7 +295,7 @@ export function placing(): Placing {
     command({ state: target.state, dispatch: (tr) => void made.push(tr) });
     const memo = made[0]?.effects.find((effect) => effect.is(turn) && effect.value.memo.there?.())?.value.memo as Memo | undefined;
     if (!memo) return false;
-    memo.owed = Math.min(memo.owed + 1, undoDepth(target.state) - none().undo);
+    memo.owed = Math.min(memo.owed + 1, undoDepth(target.state) - none(target.state).undo);
     count(target);
     return true;
   };
@@ -498,6 +511,8 @@ export function placing(): Placing {
           count(target);
           continue;
         }
+        /** 这一步没什么可做的：这一下接着退（重做）下一步。 */
+        const pass = (): void => void (undoing ? back(target) : redo({ state: target.state, dispatch: (next) => target.dispatch([next]) }));
         for (const effect of tr.effects) {
           if (!effect.is(turn)) continue;
           const { memo } = effect.value;
@@ -510,9 +525,7 @@ export function placing(): Placing {
             // 重做只放回上一次撤销实际退掉的。
             memo.undone = !undoing || want === null || want === was ? null : { from: was, to: want };
             if (turns && want !== null && want !== was) target.dispatch({ changes: turns.between(was, want), annotations: Transaction.addToHistory.of(false) });
-            // 这一步没什么可做的：这一下接着退（重做）下一步。
-            else if (undoing) back(target);
-            else redo({ state: target.state, dispatch: (next) => target.dispatch([next]) });
+            else pass();
             count(target);
             continue;
           }
@@ -527,18 +540,25 @@ export function placing(): Placing {
               // 正文不是采纳后的样子：会删掉、插进换行的补回原样；只动标点的照撤销键本来动的走，和打字一样。
               want = turns.back(was) ?? (breaks(tr) ? was : null);
               if (want !== null && want !== now && touches(turns.between(now, want))) want = null;
-              memo.undone = want === null ? null : { from: was, to: want };
+              memo.undone = want === null || (want === was && tr.changes.empty) ? null : { from: was, to: want };
             } else if (undone!.to === was) want = undone!.from;
             // 中间又有别处的改动：上次什么也没退的照样不动，退过的按字认，认不出照位置的。
             else want = undone!.from === undone!.to ? was : turns.forth(was);
             // 不另记一步：撤销、重做到的就是这一步。
-            if (want === null || want === now) continue;
-            // 先原样收回这一次撤销、重做动的地方，再套要改的：只按两份文字的差来改，删掉的可能是一样的另一处，历史里记的位置就歪了。
-            const changes =
-              now === tr.newDoc.toString()
-                ? tr.changes.invert(tr.startState.doc).compose(ChangeSet.of(turns.between(was, want), was.length))
-                : turns.between(now, want);
-            target.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+            if (want !== null && want !== now) {
+              // 先原样收回这一次撤销、重做动的地方，再套要改的：只按两份文字的差来改，删掉的可能是一样的另一处，历史里记的位置就歪了。
+              const changes =
+                now === tr.newDoc.toString()
+                  ? tr.changes.invert(tr.startState.doc).compose(ChangeSet.of(turns.between(was, want), was.length))
+                  : turns.between(now, want);
+              target.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+              continue;
+            }
+          }
+          // 只剩记号的（见 `none`），按字认也没有可动的。
+          if (tr.changes.empty) {
+            pass();
+            count(target);
           }
         }
         while (!undoing && idle(target)) {
