@@ -1,0 +1,73 @@
+// 走查自己查得出东西吗：往页面里种一个毛病，看对应那一条红不红。种在外框那一层（`config.host`）里，和接的是哪种页面无关。
+
+/** 页面里：造一个元素放进外框那一层。`where` 是定位用的样式。 */
+// `apart`：种在根上、不在外框那一层里（样子页一重画就把那一层里的清掉）。
+const make = (config, { attrs = {}, style = '', html = '', apart = false }) => `(() => {
+  const host = ${apart ? config.root : `${config.root}.querySelector(${JSON.stringify(config.host)})`};
+  const n = document.createElement('div');
+  for (const [k, v] of Object.entries(${JSON.stringify(attrs)})) n.setAttribute(k, v);
+  n.style.cssText = ${JSON.stringify(`position:absolute;z-index:99;background:#fff;pointer-events:auto;font-size:13px;`)} + ${JSON.stringify(style)};
+  n.innerHTML = ${JSON.stringify(html)};
+  host.append(n);
+  return true;
+})()`;
+const layer = (html, style = 'left:40px;top:120px;width:220px;height:160px', key = 'planted') => ({ attrs: { 'data-ui': '', 'data-layer': key }, style, html });
+const button = (name, extra = '', style = 'width:80px;height:48px') => `<button aria-label="${name}" ${extra} style="${style};font-size:13px">${name}</button>`;
+
+export const PLANTS = [
+  { rule: '层数', put: [layer('一'), layer('二', 'left:40px;top:300px;width:220px;height:80px', 'other')] },
+  { rule: '再开一层', put: [layer(button('种子', 'data-opens="open:x"'))] },
+  { rule: '没打标记的浮层', put: [{ style: 'left:10%;top:30%;width:60%;height:30%', html: '浮着' }] },
+  { rule: '横向溢出', put: [layer('<div style="width:400px;height:20px">很宽</div>', 'left:40px;top:120px;width:120px;height:60px')] },
+  { rule: '互相压住', put: [layer(button('甲', '', 'position:absolute;left:0;top:0;width:80px;height:48px') + button('乙', '', 'position:absolute;left:30px;top:10px;width:80px;height:48px'))] },
+  { rule: '点按太小', put: [layer(button('小', '', 'width:14px;height:14px;padding:0'))] },
+  { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
+  { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
+  { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },
+  { rule: '位置动了', run: (config) => `(() => { ${config.root}.querySelector(${JSON.stringify(config.places.help)}).style.transform = 'translate(-6px, 3px)'; })()` },
+  { rule: '点了没反应', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子') }], click: '种子' },
+  { rule: '去内容上没收层', put: [layer(button('种子', 'data-goto=""'))], click: '种子' },
+  { rule: '只是看却改了内容', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('关闭') }], click: '关闭', run: (config) => `(() => { ${config.root}.querySelector(${JSON.stringify(config.host)}).lastElementChild.addEventListener('click', ${config.mutate}); })()` },
+  { rule: 'Esc 没收掉最上面的', put: [layer('不理 Esc')], esc: true },
+  { rule: '点旁边没收层', put: [{ ...layer('不理旁边', 'left:40px;top:120px;width:120px;height:60px'), apart: true }], blank: true },
+  { rule: '手指按着没藏', touch: true, swipe: true, run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:1!important;visibility:visible!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
+  // 种一枚「批注标记」，一让开就跟着藏。
+  { rule: '不该藏的藏了', touch: true, swipe: true, put: [{ attrs: { 'data-pin': '' }, style: 'left:20px;top:200px;width:44px;height:44px', html: '钉', apart: true }], then: (config) => `(() => { const pin = ${config.root}.querySelector(':scope > [data-pin]'); const tick = () => { pin.style.opacity = window.__walk.fading().hidden > 0 ? '0' : '1'; requestAnimationFrame(tick); }; tick(); })()` },
+  // 种一条「去内容上」的按钮，点完把左上那一块藏掉。
+  { rule: '程序动了就让开', touch: true, put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子', 'data-goto=""'), apart: true }], click: '种子', run: (config) => `(() => { ${config.root}.lastElementChild.addEventListener('click', () => ${config.root}.querySelector(${JSON.stringify(config.fades)}).classList.add('hide')); })()` },
+  { rule: '块超高', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:60%', html: '很高' }] },
+  // 影子根里面的东西也要摸得到。
+  { rule: '点按太小', about: /影子/, put: [layer('<div class="holder"></div>')], run: (config) => `(() => { const root = ${config.root}.querySelector('.holder').attachShadow({ mode: 'open' }); root.innerHTML = '<button aria-label="影子" style="width:14px;height:14px;padding:0">影</button>'; })()` },
+  { rule: '抬手没回来', touch: true, run: (config) => `(() => { const hide = () => { const n = ${config.root}.querySelector(${JSON.stringify(config.fades)}); if (n && !n.classList.contains('hide')) n.classList.add('hide'); }; hide(); new MutationObserver(hide).observe(${config.root}, { subtree: true, attributes: true, childList: true }); })()` },
+];
+
+/**
+ * 每一样开一页新的。`open()` 回一页（`session`），`start(session)` 回走查的人（walker）和它的账。回每一样认出来没有。
+ */
+export async function selftest({ open, start, touch }) {
+  const results = [];
+  for (const plant of PLANTS) {
+    if (plant.touch && !touch) continue;
+    const session = await open();
+    const { walker, report } = await start(session);
+    const { frame, config } = session;
+    report.reds.clear(); // 页面本来就有的不算
+    for (const one of plant.put ?? []) await frame.evaluate(make(config, one));
+    if (plant.run) await frame.evaluate(plant.run(config));
+    if (plant.then) await frame.evaluate(plant.then(config));
+    await frame.evaluate('window.__walk.quiet()');
+    const state = await walker.scan();
+    if (plant.click || plant.esc || plant.blank || plant.swipe) {
+      const points = await frame.evaluate(`window.__walk.content(${JSON.stringify(Array.from({ length: 80 }, (_, i) => ((i * 37) % 80) / 80))})`);
+      const at = points.find((one) => !one.item);
+      const target = plant.click && state.cands.find((one) => one.name === plant.click);
+      if (plant.click && !target) report.reds.set('?', { rule: '自检：种下的按钮没枚举到', what: plant.click });
+      else await walker.act(target ? { kind: 'click', target, focus: '' } : plant.esc ? { kind: 'esc', focus: '' } : plant.blank ? { kind: 'blank', at, focus: '' } : { kind: 'swipe', at, dy: -80, focus: '' }, state);
+    } else await walker.look(state);
+    const reds = [...report.reds.values()];
+    const caught = reds.some((one) => one.rule === plant.rule && (!plant.about || plant.about.test(one.what)));
+    results.push({ rule: plant.about ? `${plant.rule}（影子根里）` : plant.rule, caught, seen: [...new Set(reds.map((one) => one.rule))] });
+    await session.close();
+  }
+  return results;
+}
