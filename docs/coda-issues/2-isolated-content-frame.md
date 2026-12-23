@@ -61,4 +61,4 @@ Coda Artifacts 白板之后的产物（原型图、网页应用、带图表的 H
 >
 > Mac 和 iPhone 上嵌 sandbox 子框的试验还没做，结果之后补在评论里。
 
-还没补：Mac 和 iPhone 上嵌 `sandbox` 子框（`srcdoc`、`blob:`、`data:`）的试验结果，见 [plan.md](../plan.md) 的步 2。
+还没补：Mac 和 iPhone 上嵌 `sandbox` 子框（`srcdoc`、`blob:`、`data:`）的试验结果，见 [plan.md](../plan.md) 第 5 节「真机试验」。
