@@ -30,12 +30,22 @@ export async function b2Checks(h) {
       return await run();
     } catch (error) {
       await h.shot(`b2-fail-${id}.png`).catch(() => {});
+      await tidy().catch(() => {});
       throw error;
     }
   });
   const DEEP = h.DEEP;
-  /** 点掉所有提示条（它们会盖住工具栏，也让截图乱）。 */
-  const dismissToasts = () => evaluate(view(), `${DEEP}('[data-toast] button').forEach((button) => button.click())`);
+  /** 点掉所有提示条（它们会盖住工具栏，也让截图乱），等它们真的不见了：退场有动画，机器忙的时候比固定等的时间长。3 秒还在就往下走，由后面的检查说。 */
+  const dismissToasts = () => until('提示条都收了', () => evaluate(view(), `(() => { const left = ${DEEP}('[data-toast]'); for (const toast of left) { if (toast.dataset.harnessDismissed) continue; toast.dataset.harnessDismissed = '1'; toast.querySelectorAll('button').forEach((button) => button.click()); } return left.length === 0; })()`), 3000).catch(() => {});
+  /** 一项没通过之后把界面放回平常的样子：列表收起、标记显示。不放回去的话，后面每一项都要白等到时限，整个测试台超时。 */
+  let clear = null; // 这一项自己留下的东西怎么收
+  const tidy = async () => {
+    await clear?.();
+    clear = null;
+    await closeAllCards().catch(() => {});
+    if (await panelOpen()) await commentMenu('显示全部批注');
+    if (await evaluate(view(), "(() => { try { return localStorage.getItem('open-artifacts-whiteboard-hide-comment-marks') === '1'; } catch { return false; } })()")) await commentMenu('隐藏批注标记');
+  };
   /** 截图前先收掉提示条。 */
   const shot = async (name) => {
     await dismissToasts();
@@ -116,13 +126,12 @@ export async function b2Checks(h) {
     const expanded = () => evaluate(view(), `document.querySelector('button[aria-label="批注选项"]').getAttribute('aria-expanded') === 'true'`);
     await dismissToasts(); // 窄屏上提示条盖在工具栏上
     await sleep(200);
-    await h.mouseClick(await h.center('button[aria-label="批注选项"]'));
-    await sleep(h.IOS ? 600 : 150);
-    if (!(await expanded())) {
+    // 等到展开为止，真没展开才再点：只固定等一小会儿的话，机器忙时第二下正好把刚展开的又关上。
+    for (let left = 4; ; left -= 1) {
       await h.mouseClick(await h.center('button[aria-label="批注选项"]'));
-      await sleep(h.IOS ? 600 : 150);
+      if (await until('小菜单展开', expanded, left ? 1500 : 10_000).catch((error) => { if (!left) throw error; return false; })) break;
     }
-    await until('小菜单展开', expanded);
+    await sleep(h.IOS ? 600 : 150);
   };
   /** 点工具栏批注按钮旁的小菜单，再点其中文字含 `text` 的一项。 */
   const commentMenu = async (text) => {
@@ -259,6 +268,8 @@ export async function b2Checks(h) {
     const seen = [];
     const batch = [];
     let longShot = null;
+    // 这 30 条图钉叠在一处，窄屏上会挤出视口，后面的检查点不到别的图钉：收掉它们，没通过时也收。
+    clear = () => Promise.all(batch.map((one) => h.comments.setResolved(h.fileId(), one.id, true)));
     for (const count of [10, 20]) {
       const before = await rows();
       for (let n = 0; n < count; n++) batch.push(await newThreadOn(['e1', 'e3', 'e4', 'e5', 'e8'][n % 5], `批量 ${count}`));
@@ -272,6 +283,7 @@ export async function b2Checks(h) {
       const tells = h.told.length;
       await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
       await until('交出了', () => h.told.length === tells + 1);
+      await until('提示「已发给助手」出现', async () => (await toastText()).includes('已发给助手'));
       await sleep(700);
       const after = await rows();
       // 长列表打开时工具栏整排仍然点得到：列表在工具栏上方结束，不盖住它；用原来的菜单项收起列表，过程中不开任何批注卡片。
@@ -288,8 +300,8 @@ export async function b2Checks(h) {
     }
     const last = seen.at(-1).after;
     const shotFile = await shot('2-send-all-many');
-    // 这 30 条图钉叠在一处，窄屏上会挤出视口，后面的检查点不到别的图钉：收掉它们。
-    await Promise.all(batch.map((one) => h.comments.setResolved(h.fileId(), one.id, true)));
+    await clear();
+    clear = null;
     const summary = seen.map((one) => `一次交出 ${one.count} 条：列表 ${one.before.rows} 行 → ${one.after.rows} 行（多 ${one.added} 行），高 ${one.before.height}px → ${one.after.height}px，占视口 ${Math.round((one.after.height / one.after.vh) * 100)}%`).join('；');
     if (seen.some((one) => one.added > 1) || last.rows > 4 || last.height > 112) throw new Error(`请求列表随条数变高：${summary}；行：${last.texts.join(' / ')}`);
     if (!seen.every((one) => one.after.texts.some((text) => new RegExp(`${one.count} 条批注`).test(text)))) throw new Error(`没有「N 条批注」一行：${summary}；行：${last.texts.join(' / ')}`);
