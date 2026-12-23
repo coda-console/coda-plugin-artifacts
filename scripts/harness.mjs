@@ -68,6 +68,7 @@ import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { b2Checks } from './harness-b2.mjs';
+import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
@@ -81,8 +82,10 @@ const SYSTEM_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chr
 const HEADLESS_SHELL = join(homedir(), 'Library', 'Caches', 'coda-plugin-artifacts', 'chrome-headless-shell', 'chrome-headless-shell');
 const CHROME = process.env.CHROME_PATH ?? (existsSync(SYSTEM_CHROME) ? SYSTEM_CHROME : HEADLESS_SHELL);
 const IOS = process.argv.includes('--ios');
-const IOS_WIDTH = 390;
-const IOS_HEIGHT = 844;
+// --size=宽x高：按这个尺寸跑（不给：iPhone 390×844，Mac 照窗口 1200×800）。
+const SIZE = process.argv.find((arg) => arg.startsWith('--size='))?.slice(7).split('x').map(Number) ?? null;
+const IOS_WIDTH = SIZE?.[0] ?? 390;
+const IOS_HEIGHT = SIZE?.[1] ?? 844;
 const IOS_SCALE = 3;
 const KEEP = process.argv.includes('--keep');
 // 只跑一部分（开发时用）：HARNESS_ONLY=proposal（逗号隔开可以给几个）只新建示例白板、跑编号以它们开头的检查，其余不跑，跑完一项就写一行；退出码只看跑了的。
@@ -488,23 +491,17 @@ async function clickDeep(h, selector, text = '', index = 0) {
   return at;
 }
 
-/** 打开编辑器的版本面板：外壳栏文件名下拉里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
+/** 打开编辑器的版本面板：左上名字里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
 async function openHistoryPanel(h) {
   if (await h.deepHas('.wb-history-panel')) return;
   await h.key('Escape', 'Escape', 27);
-  const menuOpen = () => h.evaluate(h.view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
-  if (!(await menuOpen())) await h.mouseClick(await h.center('#ca-shell .ca-title-btn'));
-  await h.until('文件菜单打开', menuOpen);
-  const before = await h.evaluate(h.view(), "document.querySelector('#ca-shell .ca-file-menu [data-action=\"history\"]').outerHTML");
-  await h.mouseClick(await h.center('#ca-shell .ca-file-menu [data-action="history"]'));
-  // 没打开时记下分得清原因的状态：点之前的菜单项、焦点、按钮状态。
+  const layerOpen = () => h.evaluate(h.view(), `Boolean(document.querySelector('.ca-chrome [data-layer="name"]'))`);
+  if (!(await layerOpen())) await h.mouseClick(await h.center('.ca-chrome .cc-tl [data-opens="name"]'));
+  await h.until('名字那一层打开', layerOpen);
+  await h.mouseClick(await h.center('.ca-chrome [data-layer="name"] [data-id="panel"]'));
   await h.until('版本面板打开', () => h.deepHas('.wb-history-panel')).catch(async (error) => {
     await h.shot('history-open-fail.png');
-    const after = await h.evaluate(h.view(), `(() => {
-      const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
-      return { active: deep(document)?.outerHTML.slice(0, 120), button: document.querySelector('#ca-shell .ca-title-btn').outerHTML.slice(0, 200), menu: !document.querySelector('#ca-shell .ca-file-menu').hidden };
-    })()`);
-    throw new Error(`${error.message}；点之前的菜单项 ${before}；现在 ${JSON.stringify(after)}；截图在 ${join(WORK, 'history-open-fail.png')}`);
+    throw new Error(`${error.message}；截图在 ${join(WORK, 'history-open-fail.png')}`);
   });
 }
 
@@ -996,6 +993,7 @@ try {
   // 不能在这里填 3：Chrome 159 起，模拟 3 倍像素比时跨进程的沙箱 iframe（视图）的布局视口会被多除一次 3（只有 130×281，宿主页正常是 390×844），
   // 白板挤在一个很小的窗口里，按元素中心算出的点击落到工具栏按钮上（2026-12-12 Chrome 158 升到 159 时 --ios 有 30 项不通过，就是这个原因）。
   if (IOS) await cdp.send('Emulation.setDeviceMetricsOverride', { width: IOS_WIDTH, height: IOS_HEIGHT, deviceScaleFactor: 0, mobile: true }, page);
+  else if (SIZE) await cdp.send('Emulation.setDeviceMetricsOverride', { width: SIZE[0], height: SIZE[1], deviceScaleFactor: 0, mobile: false }, page);
   await cdp.send('Page.navigate', { url: `${ORIGIN}/` }, page);
 
   // 找视图（沙箱 iframe）的主执行上下文。
@@ -1167,6 +1165,7 @@ try {
     return join(WORK, name);
   };
   const boardShot = await shot('board.png');
+  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds });
   await step('board-chrome', '白板标题、会话选择与中文工具栏在视口内，按钮同排可点', async () => {
     const seen = await evaluate(viewContext, `(() => {
       const name = document.querySelector('#ca-shell .ca-name'), select = document.querySelector('.ca-target select');
@@ -1345,8 +1344,8 @@ try {
     .catch(() => { throw new Error('没有先出现确认，页面已经换掉了'); });
   const leaveButtons = () => evaluate(viewContext, "[...document.querySelectorAll('#ca-leave button')].map((b) => b.textContent)");
   const openSwitch = async () => {
-    await mouseClick(await center('#ca-shell .ca-title-btn'));
-    await mouseClick(await center('#ca-shell [data-action="switch"]'));
+    await mouseClick(await center('.ca-chrome .cc-tl [data-opens="name"]'));
+    await mouseClick(await center('.ca-chrome [data-id="browse"]'));
   };
   // 画面上点得到的一个形状（前面的检查可能留着选中的图片，它的裁剪层会盖住别的元素）。
   const leaveTarget = async () => {
@@ -2012,8 +2011,8 @@ try {
     if ((await lastOpened()) !== 'sample.board.json') throw new Error(`换之前「上次打开」应是 sample.board.json：${await lastOpened()}`);
     const stale = viewContext;
     await evaluate(viewContext, `(() => {
-      document.querySelector('#ca-shell .ca-title-btn').click();
-      document.querySelector('#ca-shell [data-action="switch"]').click();
+      document.querySelector('.ca-chrome .cc-tl [data-opens="name"]').click();
+      document.querySelector('.ca-chrome [data-id="browse"]').click();
     })()`);
     viewContext = await findView(stale);
     await recordPointer(viewContext);
@@ -2287,8 +2286,8 @@ try {
     try {
       await evaluate(viewContext, `(() => {
         window.__harnessStayed = true;
-        document.querySelector('#ca-shell .ca-title-btn').click();
-        document.querySelector('#ca-shell [data-action="switch"]').click();
+        document.querySelector('.ca-chrome .cc-tl [data-opens="name"]').click();
+        document.querySelector('.ca-chrome [data-id="browse"]').click();
       })()`);
       // 等多久才显示由单测（假时钟）核对；这里不按真实时长断言，机器忙时会偶发失败。
       await until('入口地址被请求了一次', () => net.heldEntries > held);
@@ -2356,8 +2355,7 @@ try {
   // 在外壳的「⋯」里打开诊断面板，等模块回音存好了（diagnostics-saved）再读那个文件。
   const savedCount = posted.length;
   const opened = await evaluate(viewContext, `(() => {
-    document.querySelector('#ca-shell .ca-more').click();
-    document.querySelector('#ca-shell [data-action="diagnostics"]').click();
+    window.__codaArtifacts.diagnose(); // 打开着文件时页面上没有诊断的按钮（首页上有）
     return !document.getElementById('ca-diagnostics').hidden;
   })()`);
   const diagnosticsDir = join(STATE, 'diagnostics');
