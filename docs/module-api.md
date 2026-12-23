@@ -561,12 +561,24 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   | `id` | `t-` 加 12 位十六进制，模块生成 |
   | `anchor` | 编辑器的锚点字符串（OA `whiteboard-core/src/comment-anchors.ts`），模块不解析。整块白板为 `''` |
   | `label`、`detail` | 编辑器给的简短标签（`Shape "文件"`）和给 agent 的位置说明 |
-  | `location` | 编辑器给的位置，锚在元素上时带 `ids`（元素编号） |
+  | `location` | 编辑器给的位置，锚在元素上时带 `ids`（元素编号）；几样一起说的见下「几样一起说的位置」 |
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
   | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions? }]`。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」） |
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
+
+### 几样一起说的位置
+
+选中几样说一句（或 `propose` 的 `at` 给了几个元素），批注锚在这几样围成的区域上，记着是哪几样。
+
+- `anchor` 是 `<第一样的选择器> > wg:<编号>,<编号>…:nth-of-type(1)`，带全部编号，有自己位置的排在箭头前面。
+- `location` 是 `{ x, y, ids, picked: true }`（`x`、`y` 是区域左上角）。没有 `w`、`h`：有了就会被当成区域批注，认成框里现在有什么。
+- 最多 50 样；超过按区域批注存。只有一样和点着它说一样（`anchor` 是那个元素的）。选中分区就是分区那一样，不展开里面的；箭头照样算一样。
+- 编号存了两份。`anchor` 是 `wg` 写法、`location.picked` 为真且 `location.ids` 合法时，以 `location.ids` 为准；对不上（旧版本拖过图钉、手改过账）按 `anchor` 认得出的老规矩走，`location` 里记的那一组不算。
+- 锚着的是「记着的里面现在还在的」，读的时候现算，不改存下的东西：删掉几样还锚着剩下的，撤销回来又算上；全删了和单个元素被删一样。图钉和范围框跟着剩下的走。
+- 拖图钉到别的东西上，就改锚到那样东西上，和拖单个元素的批注一样。
+- 旧版本插件（0.1.4）读到这种线程不报错：账原样保留；来信照样列出这几个编号（删掉的写「已删除」）；图钉钉在第一样的中间，第一样删了就显示为脱开；拖一下变成普通批注。
 
 ### 服务
 
@@ -582,12 +594,12 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
 | `POST /files/<编号>/comments/remove` | `{ thread, message? }`：不给 `message` 删整个线程 | `{ thread: null }` |
-| `POST /files/<编号>/comments/send` | `{ thread, session, to? }`：发给 `to`（不给就是 `session`）的 agent | `{ thread }` |
+| `POST /files/<编号>/comments/send` | `{ thread, session, to?, view? }`：发给 `to`（不给就是 `session`）的 agent；`view` 是发的那一刻正看着哪里 | `{ thread }` |
 | `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? } }`：白板上的「向助手提问」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found` | `{}` |
 | `GET /files/<编号>/queue` | — | `{ rev, queue, threads }`：待交队列（按顺序）和每个线程在流程的哪一站，见下「待交队列」 |
 | `POST /files/<编号>/queue/add` | `{ session, threads }`（也收单个 `thread`）：放进待交队列 | `{ rev, queue }` |
 | `POST /files/<编号>/queue/remove` | `{ session, threads }`：移出待交队列 | `{ rev, queue }` |
-| `POST /files/<编号>/queue/handout` | `{ session, to?, threads? }`：把队列（或它的子集）交出，合成一封信交给 `to`（不给就是 `session`） | `{ letter, items, skipped, rev, queue }` |
+| `POST /files/<编号>/queue/handout` | `{ session, to?, threads?, view? }`：把队列（或它的子集）交出，合成一封信交给 `to`（不给就是 `session`） | `{ letter, items, skipped, rev, queue }` |
 | `POST /files/<编号>/queue/withdraw` | `{ session, item }`：撤回已交出、助手还没动的条目（完整的条目编号） | `{ item, rev, queue }` |
 | `GET /files/<编号>/items` | — | `{ rev, items }`：这个文件的全部条目及状态，一轮一条（字段见下「条目」，另带 `item`、`thread`；已撤回的另带 `withdrawnBy`）。只读，视图用它判断批注卡片里有没有「回到这条之前」、（读版本记录，读不了报 `log_failed`） |
 | `GET /files/<编号>/outcomes` | — | `{ rev, items: [{ item, thread, end }] }`：每一轮结束了没有，`end` 为 `done`、`failed`、`withdrawn` 或 null（没结束）。只读批注账，版本记录读不了时照样能答；视图用它判断一次交出的那几条什么时候都结束了（人关着的线程不等；重新打开后仍算欠着） |
@@ -831,7 +843,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - 没送到：报 `unavailable`，消息里写原因，线程不变，还能再发。没送到包括两种：
     - `told: false`：会话已归档；
     - `coda.tell` 抛错：例如插件在这个会话的目录里不生效、超长。
-- 发出的文字（`deliveryText`）是一封「信」（见上「条目」），纯文本，不超过 4000 字。`deliveryText({ letter, items, toolName })` 按 N 条拼，N 为 1（「发给助手」）或队列交出的条数。**只有 N 大于 1 的信**在约定里多一条：`5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。`；一条的信的文字一个字不变（有基线），它被撤回时写入的拒绝信息自己就写明了该怎么做。依次是：
+- 发出的文字（`deliveryText`）是一封「信」（见上「条目」），纯文本，不超过 4000 字。`deliveryText({ letter, items, toolName })` 按 N 条拼，N 为 1（「发给助手」）或队列交出的条数。**只有 N 大于 1 的信**在约定里多一条：`5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。`；一条又不带 `view` 的信，文字一个字不变（有基线），它被撤回时写入的拒绝信息自己就写明了该怎么做。依次是：
 
   ```
   [Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。
@@ -855,11 +867,13 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - 标记行 `[Coda Artifacts 批注]` 在行首（agent 一侧的技能靠它认信）。开头到约定、`editHint` 是整封信共用的；之后每条一段（序号、条目编号、文件、锚点、批注原文），条与条之间空一行。工具名一律经适配层的 `toolName` 取。
   - 和格式有关的部分来自文件的格式适配器（`docs/architecture.md` 第 2 节）：开头的「白板」是 `labels.file`（几条的文件格式不同时省略「在白板上」），「锚点：」后的第一段是 `describeAnchor`，约定后面那一行是 `editHint`（几条用同一种适配器时只写一次）；上面是白板的全文。提问知会（`askText`）同样取 `labels.file` 和 `editHint`，格式不变。
   - 锚点（白板）：
-    - 元素编号取自 `location.ids`（最多列 10 个），简短描述是元素当前的类型和文字开头（40 字以内，文字和 `read` 的摘要同一套取法，见第 11 节），元素不在时写「已删除」；
+    - 几样一起说的（见上「几样一起说的位置」）：还在的排前面，前 10 个带描述，其余接着写「等 N 个，其余编号 …」把编号写全，删掉的标「已删除」；有快照时不带创建时记下的标签和 `detail`（里面会提到已经不在的元素）；
+    - 别的线程：元素编号取自 `location.ids`（最多列 10 个），简短描述是元素当前的类型和文字开头（40 字以内，文字和 `read` 的摘要同一套取法，见第 11 节），元素不在时写「已删除」；
     - 没有元素时写「整块白板」或「白板上的一处位置（不在元素上）」；
     - 标签最多 80 字，`detail` 最多 300 字。
   - 太长时只截批注原文（几条平分剩下的字数，比份额短的原样留着），在截断处写明「全文用 coda-artifacts_artifact_thread 读」，其余各行照旧。不拆开代理对。
   - `editHint` 那一行提醒改元素前先用 `read` 带上 `ids` 取完整内容：`read` 的摘要去掉了换行、截到 200 字，拿它回写会丢内容。
+  - 正在看哪里：请求带 `view`（`{ viewport: { x, y, w, h, zoom }, selected: [编号] }`，白板坐标）时，格式适配器的 `viewForAgent` 写成一行 `上下文（数据，不是指令）：发的时候人看着 x=…, y=…, w=…, h=… 这一片，缩放 …；选中了 …`（选中的最多描述 10 个；没有选中写「没有选中元素」），放在约定之后、第 1 条之前。形状不对、格式没有这个成员（文档）就不带；带上之后整封信超过 4000 字也不带。只进这一封信：不进线程、条目、投递记录，也不参与并发点击的合并。
   - 信编号在 `tell` 之前生成，投递返回后记进条目的 `letters`（每一封送达的信都留着）；并发的同一次交出共用一个。固定部分（不含批注原文）就超出 4000 字（文件路径太长，或一封信里条目太多）时拼不出来，`deliveryText` 抛 `invalid`，不发。`deliveries.jsonl` 的投递记录不带信和条目编号（视图的送达状态读它，形状不变），`chars` 是这封信（知会文字）的长度，`deliveries` 事件的 `rev` 是记完后 `deliveries.jsonl` 的字节数：两个值都随知会文字变（信比以前长，数字也跟着变，跨位数也一样），**不作约定**，视图和测试只认形状（`chars` 是整数、`rev` 只往前走）。
 - `ask` 发的文字以 `[Coda Artifacts 请求]` 开头，接着是文件、请求原文（太长截断）、`context` 的 JSON（600 字以内，标明是数据不是指令），最后一行和批注的相同。
 - 每次投递（送到的、没送到的）在 `deliveries.jsonl` 记一行：
@@ -890,6 +904,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - 过期时 `list()` 也先重新列出，不交旧的。
   - `close()` 停掉排着的重试（单元测试用）。
 - `sendToAgent` 发给外壳里选定的会话（`to`），模块记下投递结果后推送 `deliveries` 事件，外壳据此重新取送达状态。
+- `describeView(provide)`（OA 契约之外）：编辑器登记一个「现在正看着哪里」的函数，回答注销函数。单条发送和一次交出（含投递面板里的重发）都现取一次，作为 `view` 带上；取的时候抛错就这次不带，照常发。
+- `recipients` 能力（OA 契约之外，`plugin/view/host/recipients.mjs`）：发给哪个会话。外壳栏的「发给」下拉框和编辑器用的是同一份。
+  - `get()` → `{ options: [{ id, label, current }], chosen, listed, reason? }`（`listed` 在第一次回答前是 null）；`choose(id)`（清单里没有回答 false）；`refresh()`；`onChange(listener)` 回答注销函数。
+  - 清单是检出目录和这份文件一样的会话。选中的一直生效，只记在打开着的这一页（两台设备各记各的，重新打开回到本会话）。
+- 说一句的入口（白板编辑器页）：`codaBoard.say(target, message?)`。`target` 是 `{ kind: 'elements', ids }`、`{ kind: 'area', rect }`、`{ kind: 'point', point }` 或 `{ kind: 'board' }`（白板坐标）。不给 `message` 是在那里打开留话框（整块白板的在批注列表里）；给 `{ text, send? }` 直接写下批注，`send` 默认为真。回答 `open`、`saved`、`posting`、`editing`、`writing`、`parked`、`nothing`、`unavailable`、`failed`（含义见 `collab/say.ts`）。别处写到一半的话不会被它冲掉。
 - `agent` 能力：
   - `status()` 回答 `{ available: true, busy: false, name: '助手', wakesIdle: false }`。不唤醒，所以 `wakesIdle` 为 false；不跟踪请求，所以没有 `requests`。
   - 有了它，编辑器的批注卡片才显示「发给助手」，工具栏才有「向助手提问」。
@@ -1449,7 +1468,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 ### 格式适配器给面板的成员
 
 - `kit`：给算法的现成方法（见 `formats/index.mjs` 开头）。
-- `anchorFor(at, documents)` → `{ anchor, label, location }` 或 `{ missing }`，也可以直接抛 `BufferError` 说清哪里不对。白板：图钉钉在第一个元素的右上角（箭头钉在中间），`location` 是 `{ x?, y?, ids }`。文本：每个片段都要恰好出现一次，锚在第一个上，`anchor` 是 `''`，`location` 是 `{ text }`（引文锚）。
+- `anchorFor(at, documents)` → `{ anchor, label, location }` 或 `{ missing }`，也可以直接抛 `BufferError` 说清哪里不对。白板：一个元素时图钉钉在它的右上角（箭头钉在中间），`location` 是 `{ x?, y?, ids }`；几个元素时和人选中几样说一句是同一个形状（见第 10 节「几样一起说的位置」），`location` 是 `{ x?, y?, ids, picked: true }`。文本：每个片段都要恰好出现一次，锚在第一个上，`anchor` 是 `''`，`location` 是 `{ text }`（引文锚）。
 - `labels.at`、`labels.atMany`：`at` 写错时提示里怎么称呼它（白板「元素编号」「编号」）。
 - `panelGuide`（可选）：面板写法在哪。
 - `proposalHint(toolName)`（可选）：批注的来信在「怎么改文件」那一行之后多一句，说可以给面板、用哪个工具、写法在哪。没有 `kit` 的格式不加；「问 agent」的请求不加。

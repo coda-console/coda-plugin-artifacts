@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。几样一起说的落点和草稿。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where comments sit, without side effects (unit-tested): the place of a
  * thread's anchor on the board now, and the draft of a new comment at a
@@ -10,16 +10,22 @@ import {
   anchorDrawnRect,
   ANCHOR_KIND_LABELS,
   areaAnchorFor,
+  arrowBoundsBox,
   areaCommentLabel,
   boardPointTarget,
+  commentAnchorMembers,
   commentAreaCover,
   commentBoxCornerPoint,
   createAnchorIdLookup,
   decodeCommentAnchor,
   describeAnchorForAgent,
+  effectiveCommentAnchor,
   elementBounds,
   elementPlainText,
   encodeCommentAnchor,
+  encodeItemsAnchor,
+  itemsTarget,
+  MAX_ANCHOR_ITEMS,
   nearestCommentBoxCorner,
   normalizeCommentLabelText,
   type BoardElement,
@@ -27,7 +33,7 @@ import {
   type CommentAnchor,
   type ElementMeasures,
 } from '@openartifactsai/whiteboard-core';
-import type { JsonRecord } from '@openartifactsai/runtime';
+import type { CommentThread, JsonRecord } from '@openartifactsai/runtime';
 import type { Point } from '../lib/camera.ts';
 
 /**
@@ -72,6 +78,13 @@ export interface ThreadPlace {
   rect?: Box;
   /** The element it is on, for a comment on an element. */
   id?: string;
+  /** Those of the picked elements that are left, for a comment on several of them. */
+  ids?: string[];
+}
+
+/** The anchor to read a stored thread by: of a comment on several elements, its `location` says which. */
+export function threadAnchor(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): string {
+  return effectiveCommentAnchor(thread.anchor, thread.location);
 }
 
 /**
@@ -80,6 +93,12 @@ export interface ThreadPlace {
  */
 export function anchorPlace(anchor: string, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): ThreadPlace | undefined {
   if (anchor === '') return undefined;
+  // Several picked elements: around those left, the pin on the top-right corner.
+  const members = commentAnchorMembers(anchor);
+  if (members) {
+    const target = itemsTarget(members, elements, measures);
+    return target && { point: commentBoxCornerPoint(target.rect, 1), rect: target.rect, ids: target.ids };
+  }
   const decoded = decodeCommentAnchor(anchor, createAnchorIdLookup(elements.map((element) => element.id)));
   if (decoded === null) return undefined;
   switch (decoded.kind) {
@@ -121,6 +140,49 @@ export function pointCommentDraft(point: Point, elements: readonly BoardElement[
     detail: describeAnchorForAgent(encoded, elements, measures, zoom),
     location: { x: Math.round(point.x), y: Math.round(point.y), ...(element ? { ids: [element.id] } : {}) },
     at: point,
+  };
+}
+
+/**
+ * The draft for a comment on picked elements (those of `ids` the board has):
+ * one is a comment on that element, several one on the box around them that
+ * names each, and past {@link MAX_ANCHOR_ITEMS} a comment on that box as an
+ * area. `undefined` when the board has none of them.
+ */
+export function elementsCommentDraft(ids: readonly string[], elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft | undefined {
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const picked = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+  // Arrows last: an older reader pins to the first, and an arrow has no box to pin on.
+  const ordered = [...picked.filter((element) => element.type !== 'arrow'), ...picked.filter((element) => element.type === 'arrow')];
+  const first = ordered[0];
+  if (!first) return undefined;
+  const members = ordered.map((element) => element.id);
+  const target = itemsTarget(members, elements, measures);
+  if (ordered.length === 1) {
+    const box = elementBounds(first, measures);
+    // An arrow is commented on as a click on it does: a point, naming it.
+    const line = box ? undefined : first.type === 'arrow' ? arrowBoundsBox(first, byId, measures) : undefined;
+    const at = box ? { x: box.x + box.w, y: box.y } : line ? { x: line.x + line.w / 2, y: line.y + line.h / 2 } : undefined;
+    if (!at) return undefined;
+    const encoded = encodeCommentAnchor(box ? { kind: 'item', id: first.id, fx: 1, fy: 0 } : { kind: 'board', x: Math.round(at.x), y: Math.round(at.y) });
+    return {
+      anchor: encoded,
+      label: elementCommentLabel(first),
+      detail: describeAnchorForAgent(encoded, elements, measures, zoom),
+      location: { x: Math.round(at.x), y: Math.round(at.y), ids: members },
+      at,
+    };
+  }
+  if (!target) return undefined;
+  if (ordered.length > MAX_ANCHOR_ITEMS) return areaCommentDraft(target.rect, { x: target.rect.x + target.rect.w, y: target.rect.y }, elements, measures, zoom);
+  const encoded = encodeItemsAnchor(members);
+  return {
+    anchor: encoded,
+    label: `${elementCommentLabel(first)} 等 ${members.length} 个`,
+    detail: describeAnchorForAgent(encoded, elements, measures, zoom),
+    // No w and h: with them a reader takes whatever is in the box now.
+    location: { x: Math.round(target.rect.x), y: Math.round(target.rect.y), ids: members, picked: true },
+    at: target.rect,
   };
 }
 

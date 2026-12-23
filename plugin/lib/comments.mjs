@@ -93,6 +93,8 @@ function addMessage(thread, added) {
 // ---- 投递的文字 ----
 
 const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
+// 锚着什么是照现在算的（区域里现在有什么、选中的几样里现在还在哪些）：创建时记下的标签、详情会提到已经不在的元素，有快照就不带。
+const isLive = (location) => isArea(location) || location?.picked === true;
 
 /**
  * 一封信（一次交出的若干条目）发给 agent 的纯文字，不超过 TELL_LIMIT 字。依次是：标记行、信的编号和条数、约定、怎么改文件（适配器的 editHint）、
@@ -100,8 +102,9 @@ const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w
  * 批注原文太长时截断（几条平分剩下的字数），并写明用哪个工具读全文。
  * `letter`：信的编号；`items`：[{ item（条目编号）, path（相对会话工作目录的路径）, thread, documents（现在的全部文档，路径 → 文档，来自缓冲层；不知道为 null）, format（文件的格式适配器） }]；
  * `toolName`：适配层的 host.toolName。
+ * `sight`：发的那一刻人正看着哪里（适配器 viewForAgent 给的一行），不给就没有。它是可有可无的：带上之后整封信放不下，就不带。
  */
-export function deliveryText({ letter, items, toolName }) {
+export function deliveryText({ letter, items, toolName, sight }) {
   const reply = toolName(ARTIFACT_KIND, 'reply');
   const files = [...new Set(items.map(({ format }) => format.labels.file))];
   const head = [
@@ -128,14 +131,19 @@ export function deliveryText({ letter, items, toolName }) {
         `第 ${n + 1} 条`,
         `条目：${item}`,
         `文件：${path}`,
-        documents && isArea(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
+        documents && isLive(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
         '批注原文：',
       ].join('\n'),
       body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
     };
   });
-  const render = (bodies) => `${head}\n${parts.map((part, n) => `${part.head}\n${bodies[n]}`).join('\n\n')}`;
-  const full = render(parts.map((part) => part.body));
+  const render = (bodies, seen) => `${head}\n${seen ? `${seen}\n` : ''}${parts.map((part, n) => `${part.head}\n${bodies[n]}`).join('\n\n')}`;
+  const bodies = parts.map((part) => part.body);
+  if (sight) {
+    const seen = render(bodies, sight);
+    if (seen.length <= TELL_LIMIT) return seen;
+  }
+  const full = render(bodies);
   if (full.length <= TELL_LIMIT) return full;
   const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'thread')} 读）`;
   // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。固定部分（不含批注原文）连同每条的说明就放不下时，拼不出信：抛错，不拼出超长的文字。
@@ -421,7 +429,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 第二段（投递返回、送到了）：在批注队列里一次改动落账，每条各自按那一刻的账记（bookLetter），线程移出待交队列。投递失败什么都不落账，队列原样。
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（没记上的：线程在投递期间被删、信里写的那一轮被撤回）, rev, queue }。
    */
-  async function handOut(id, { session, to = session, legacy = false, threads: asked }) {
+  async function handOut(id, { session, to = session, legacy = false, threads: asked, view }) {
     const meta = await readMeta(state, id);
     let ids;
     let before;
@@ -452,8 +460,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const rounds = (await load(id)).rounds ?? {};
     const plan = ids.map((one) => ({ thread: one, ...planRound(recordsOf(rounds, one, facts), highestRound(facts, one)) }));
     const snapshot = await (before.every((one) => isArea(one.location)) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
-    const render = (count) => (letter) => deliveryText({
+    // 发的那一刻人正看着哪里：只进这一封信，不进账、不进投递记录。
+    const sight = view === undefined ? undefined : formatOf(meta.path).viewForAgent?.(view, snapshot?.documents ?? null);
+    const render = (count, seen) => (letter) => deliveryText({
       letter,
+      sight: seen,
       items: before.slice(0, count).map((one, n) => ({ item: itemId(one.id, plan[n].round), path: meta.path, thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
       toolName,
     });
@@ -464,12 +475,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     } catch (error) {
       throw tooLong(error, ids.length, render);
     }
-    // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号。
+    // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号，也不含正在看哪里（两次点击之间画面可能动了一下）。
     const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), probe]));
     const first = !sending.has(key);
     if (first) {
       const letter = newId('l');
-      const sent = tell(id, meta, { session, to, kind: 'comment', threads: ids, text: render(ids.length)(letter) });
+      const sent = tell(id, meta, { session, to, kind: 'comment', threads: ids, text: render(ids.length, sight)(letter) });
       sending.set(key, { letter, sent });
       sent.catch(() => sending.delete(key));
     }
@@ -651,7 +662,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
      * 区别只有：不要求线程已经在队列里，也不要求线程是开着的；回答是线程。
      */
-    send: (id, threadId, { session, to = session }) => handOut(id, { session, to, legacy: true, threads: [threadId] }),
+    send: (id, threadId, { session, to = session, view }) => handOut(id, { session, to, legacy: true, threads: [threadId], view }),
 
 
     // ---- 待交队列（人这一侧；草稿和队列是这个文件的，不归会话，谁都可以放、交、撤，由 permit 判断）----
@@ -708,7 +719,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       }, { comments: false, idempotent: true });
     },
     /** 交出待交队列里的条目：`threads` 给了就是队列的这个子集（按队列顺序），不给是整个队列；`to` 不给是 `session`。回答见 handOut。 */
-    handout: (id, body) => handOut(id, { session: body.session, to: body.to ?? body.session, threads: body.threads === undefined ? undefined : threadList(body) }),
+    handout: (id, body) => handOut(id, { session: body.session, to: body.to ?? body.session, threads: body.threads === undefined ? undefined : threadList(body), view: body.view }),
     /**
      * 撤回已交出、助手还没动的条目：`item` 是完整的条目编号（<线程>#<轮次>）。条件：这一轮没结束，而且没有任何版本归属到它。
      * 判断和账的改动在批注队列里，和助手的写入串行：结果只能是撤回成功，或者助手的第一笔写入已经落成、撤回被拒（already_started）。

@@ -129,7 +129,7 @@ const COMMENT_ACTIONS = {
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
   move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
-  send: (comments, id, { thread, session, to }) => comments.send(id, thread, { session, to }),
+  send: (comments, id, { thread, session, to, view }) => comments.send(id, thread, { session, to, view }),
 };
 
 // 人（视图）的队列操作：请求体 → 批注接口（comments.mjs）的调用。回答见 docs/module-api.md 第 10 节「待交队列」。
