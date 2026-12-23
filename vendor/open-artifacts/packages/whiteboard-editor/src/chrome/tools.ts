@@ -29,7 +29,8 @@ export function connectTools(chrome: Chrome): () => void {
   };
   const insets = (layout: Layout): void => {
     const { top, right, bottom, left } = layout.covered;
-    useCamera.getState().setInsets({ top: top + 12, right: right + 16, bottom: bottom + 24 + OLD_BAR, left: left + 16 });
+    // 顶上照原来的默认值（56）留，外框更高时才加。
+    useCamera.getState().setInsets({ top: Math.max(56, top + 8), right: right + 16, bottom: bottom + 24 + OLD_BAR, left: left + 16 });
   };
   draw();
   insets(chrome.layout.get());

@@ -38,8 +38,8 @@ export interface Sheet {
   spot(): () => void;
 }
 
-/** 正文顶上留的白（像素），和样式表里的一致。 */
-export const TOP = 14;
+/** 正文顶上留的白（像素）：这以上的被左上、右上压着，读到哪、滚到哪都从它下沿算。多少由样式定。 */
+export const topInset = (padded: Element): number => parseFloat(getComputedStyle(padded).paddingTop) || 0;
 
 export function railIn(scroller: HTMLElement): HTMLElement {
   const rail = document.createElement('div');
@@ -66,7 +66,7 @@ export const quoted: Extension = lit;
 
 export function sourceSheet(view: EditorView): Sheet {
   const scroller = view.scrollDOM;
-  const edge = (): number => scroller.getBoundingClientRect().top + TOP;
+  const edge = (): number => scroller.getBoundingClientRect().top + topInset(view.contentDOM);
   return {
     scroller,
     rail: railIn(scroller),
@@ -96,7 +96,7 @@ export function sourceSheet(view: EditorView): Sheet {
       }
       const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(at)));
       const position = line.from + Math.floor(line.length * (at % 1));
-      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: TOP }) });
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: topInset(view.contentDOM) }) });
     },
     light: (range) => view.dispatch({ effects: setLit.of(range) }),
     hold(range) {

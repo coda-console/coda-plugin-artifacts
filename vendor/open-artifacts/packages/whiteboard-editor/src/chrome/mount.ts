@@ -28,5 +28,6 @@ export function mountBoardChrome(content: HTMLElement): () => void {
     for (const stop of stops.reverse()) stop();
     chrome.destroy();
     file.stop();
+    if (trace) delete trace.chrome;
   };
 }

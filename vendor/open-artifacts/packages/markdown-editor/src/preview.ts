@@ -11,7 +11,7 @@
 import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
-import { TOP, railIn, type Box, type Sheet } from './sheet.ts';
+import { topInset, railIn, type Box, type Sheet } from './sheet.ts';
 
 const TAGS = [
   'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre',
@@ -243,7 +243,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
     return exact ? { from: start.exact!, to: end.exact! } : { from: start.block.from, to: end.block.to };
   };
 
-  const edge = (): number => scroller.getBoundingClientRect().top + TOP;
+  const edge = (): number => scroller.getBoundingClientRect().top + topInset(scroller);
   const lineOf = (at: number): number => {
     let [low, high] = [0, lines.length];
     while (high - low > 1) {
@@ -315,7 +315,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
       let height = (): number | undefined => (range ? this.box(range)?.top : undefined);
       let was = height();
       if (was === undefined || was < top || was > bottom) {
-        const element = blocks.find((block) => block.element.getBoundingClientRect().bottom > top + TOP)?.element;
+        const element = blocks.find((block) => block.element.getBoundingClientRect().bottom > top + topInset(scroller))?.element;
         height = () => (element?.isConnected ? element.getBoundingClientRect().top : undefined);
         was = height();
       }
