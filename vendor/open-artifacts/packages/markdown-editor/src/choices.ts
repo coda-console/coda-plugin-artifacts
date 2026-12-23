@@ -21,7 +21,7 @@ export const CONFLICT = {
 /** 批注里怎么称呼这份东西。 */
 export const WORDS = {
   whole: '整份文档',
-  empty: '可批注整份文档，也可以选中一段字后点「批注」。',
+  say: '对整篇文档说一句',
   /** 原文没了的批注：列表里那一句，气泡里后面跟着原来的话。 */
   detached: '原文已改动',
   comment: '批注',

@@ -48,7 +48,7 @@ export interface OpenDocument {
 /** 预览开着时内容变了，停这么久再重画（毫秒）。 */
 const REDRAW_MS = 150;
 
-export function openDocument(container: HTMLElement, { text, comments, history: versions, links, agent, proposals }: Capabilities, startIn: Mode, onChange: () => void): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history: versions, links, agent, proposals }: Capabilities, scope: string, startIn: Mode, onChange: () => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -161,6 +161,7 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
 
   if (comments && text.tools) {
     remarks = createRemarks({
+      scope,
       page,
       tools: text.tools,
       text: now,

@@ -22,7 +22,7 @@
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { COMMENT_TEXT_BYTES, createComments, openMessageCount, shareRightEdge, showMarksForComments } from '@openartifactsai/editor-kit';
+import { COMMENT_TEXT_BYTES, createComments, localDrafts, openMessageCount, shareRightEdge, showMarksForComments } from '@openartifactsai/editor-kit';
 import { boardPointTarget, elementBounds, type Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { screenToBoard, type Point } from '../lib/camera.ts';
@@ -30,6 +30,7 @@ import { revealBox } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
 import { isPinching, panToPoint } from '../services/viewport.ts';
 import { onShellCommand, setShellReport } from '../services/shell.ts';
+import { boardScope } from '../services/storage-scope.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
@@ -74,6 +75,24 @@ function placeNow(anchor: string) {
   return anchorPlace(anchor, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);
 }
 
+/** What the words begun there were about is gone from the board: the list is where they are taken up again. */
+export function lostPlace(anchor: BoardAnchor): boolean {
+  return anchor.anchor !== '' && placeNow(anchor.anchor) === undefined;
+}
+
+/**
+ * The same things picked again, wherever on them the pin was put (a click on one element counts as that element):
+ * words begun on them are there. An empty spot and a dragged area are only themselves.
+ */
+function samePlace(a: BoardAnchor, b: BoardAnchor): boolean {
+  const things = (anchor: BoardAnchor): string | null => {
+    const ids = isCommentDraft(anchor) && !('w' in anchor.at && !anchor.location?.['picked']) ? anchor.location?.['ids'] : undefined;
+    return Array.isArray(ids) && ids.length > 0 ? [...ids].map(String).sort().join(' ') : null;
+  };
+  const one = things(a);
+  return one !== null && one === things(b);
+}
+
 /**
  * The board's comments: the editor kit's controller, with the board's
  * anchors (the encoded core anchor, plus what a new comment's draft worked
@@ -109,7 +128,8 @@ const createBoardComments = () => createComments<BoardAnchor>({
   maxThreads: MAX_THREADS,
   // The whole board: no pin; written from the "All comments" panel.
   wholeArtifact: () => ({ anchor: '', label: WHOLE_BOARD, location: {} }),
-  parksDrafts: true,
+  same: samePlace,
+  draftStore: () => localDrafts(boardScope()),
   // A row of the "All comments" panel: the thread's place comes into view.
   reveal: (anchor) => {
     const place = anchorPlace(anchor.anchor, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);

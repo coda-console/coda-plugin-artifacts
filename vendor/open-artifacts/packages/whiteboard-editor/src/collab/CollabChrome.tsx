@@ -16,7 +16,8 @@ import { askStatusLabel, isAskPending } from './ask-status.ts';
 import { useAsks, type LocalAsk } from './asks.ts';
 import { AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgentBadge } from './CommentPins.tsx';
-import { boardComments } from './comments.ts';
+import { boardComments, lostPlace } from './comments.ts';
+import { useBoard } from '../state/board.ts';
 import { EmptyBoard } from './EmptyBoard.tsx';
 
 /** Most characters of a request shown in its status row. */
@@ -59,8 +60,10 @@ function AskStatusList() {
 /** The "All comments" panel: the shared one (`@openartifactsai/editor-kit`), under the board's top bar. */
 function CommentsPanel() {
   const agent = useAgentBadge();
+  // Drawn again when the board changes: a thing words were begun on may be gone.
+  useBoard((state) => state.board.content.elements);
   // The tool bar at the foot (and the safe area under it) stays reachable under a long list: the panel ends above it.
-  return <AllComments comments={boardComments} agent={agent} top={60} bottom="calc(76px + env(safe-area-inset-bottom, 0px))" hint="开启批注后，点按白板或拖动选择区域。" />;
+  return <AllComments comments={boardComments} agent={agent} top={60} bottom="calc(76px + env(safe-area-inset-bottom, 0px))" lost={lostPlace} />;
 }
 
 /** Collaboration panels (place above the board, inside the editor root). */

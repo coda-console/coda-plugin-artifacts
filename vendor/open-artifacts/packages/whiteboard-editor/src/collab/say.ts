@@ -31,16 +31,13 @@ export interface SayMessage {
 }
 
 /**
- * What came of it. `open`: the composer is up. `saved`: the comment is
- * written (and handed over when asked; a failed hand-over says so itself and
- * leaves the comment). The rest: nothing happened. `posting`: a write is on
- * its way; `editing`: an edited message has unsaved changes; `writing`:
- * another composer holds words; `parked`: a comment set aside elsewhere
- * waits to be taken up; `nothing`: none of the elements is there;
- * `unavailable`: no comments here now; `failed`: it was not saved (the
- * reason is on screen).
+ * What came of it. `open`: the composer is up (with the words begun there
+ * before, if any). `saved`: the comment is written (and handed over when
+ * asked; a failed hand-over says so itself and leaves the comment). The rest:
+ * nothing happened. `nothing`: none of the elements is there; `unavailable`:
+ * no comments here now; `failed`: it was not saved (the reason is on screen).
  */
-export type SayOutcome = 'open' | 'saved' | 'posting' | 'editing' | 'writing' | 'parked' | 'nothing' | 'unavailable' | 'failed';
+export type SayOutcome = 'open' | 'saved' | 'nothing' | 'unavailable' | 'failed';
 
 function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): CommentDraft | undefined {
   const { elements } = seenBoard();
@@ -61,21 +58,14 @@ export async function sayAbout(target: SayTarget, message?: SayMessage): Promise
   if (!boardComments.canComment() || useVersionHistory.getState().previewing !== null) return 'unavailable';
   const anchor = target.kind === 'board' ? boardComments.wholeArtifact() : draftFor(target);
   if (!anchor) return 'nothing';
-  const state = useComments.getState();
   if (message) {
-    // Writing it would clear the composer: not over words that are still there.
-    if (state.draft !== null && state.draftText.trim() !== '') return 'writing';
     const saved = await boardComments.create(anchor, message.text, { send: message.send ?? true });
     return saved ? 'saved' : 'failed';
   }
-  // The whole board's composer lives in the list of comments.
+  // The whole board's box lives on top of the list of comments.
   if (target.kind === 'board') {
     toggleCommentList(true);
-    return boardComments.composeWhole() ?? 'open';
-  }
-  const refusal = boardComments.composeRefusal();
-  if (refusal) return refusal;
-  state.setDraft(anchor);
-  if (useComments.getState().draft?.anchor === anchor.anchor) return 'open';
-  return state.parked ? 'parked' : 'writing';
+    boardComments.composeWhole();
+  } else useComments.getState().setDraft(anchor);
+  return 'open';
 }

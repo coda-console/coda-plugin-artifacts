@@ -2,10 +2,10 @@
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、选中字后的「批注」、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, commentListRoom, panelDocked, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
+import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, ThreadCard, commentListRoom, panelDocked, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { BESIDE, GUTTER, MARK, WORDS } from './choices.ts';
-import { DRAFT } from './keeper.ts';
+import { draftOf } from './keeper.ts';
 import type { Remarks, RemarksLayout } from './remarks.ts';
 import type { Box } from './sheet.ts';
 import type { Panels } from './tuning.ts';
@@ -30,7 +30,9 @@ function near(quote: Box, { width, height }: RemarksLayout): NonNullable<Comment
 function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number }): ReactNode {
   const { comments } = remarks;
   const thread = comments.store((s) => s.threads.find((one) => one.id === id));
-  const open = comments.store((s) => (id === DRAFT ? s.draft !== null : s.active === id));
+  /** 是一条没发出去的草稿：它的锚。 */
+  const begun = draftOf(id);
+  const open = comments.store((s) => (begun === null ? s.active === id : s.draft === begun));
   const agent = remarks.layout((s) => s.agent);
   const first = thread?.messages[0];
   const byAgent = first?.author.kind === 'agent';
@@ -38,16 +40,16 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
   const press = (): void => {
     const state = comments.store.getState();
     if (thread) state.setActive(open ? null : id);
-    else if (state.parked) state.setDraft(state.parked.anchor);
+    else if (begun !== null && !open) state.setDraft(begun);
   };
   return (
     <button
       type="button"
-      data-mark={id}
-      aria-label={thread ? `批注 · ${thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : id === DRAFT ? '新批注' : '批注草稿'}
+      data-mark={begun === null ? id : open ? 'draft' : 'parked'}
+      aria-label={thread ? `批注 · ${thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
       aria-expanded={open}
       className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
-      style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: id === DRAFT ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
+      style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
       onClick={press}
     >
       {/* 点得到的范围比看到的大。 */}
@@ -92,7 +94,9 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   const area = panels.usePanelArea(thread?.id ?? null);
   // 整份的批注由列表那边画。
   const writing = draft !== null && draft !== '';
-  const open = writing || Boolean(thread && !comments.isWhole(thread));
+  // 开着的那条在别处删掉了：说一声，写了一半的话还看得见。
+  const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
+  const open = writing || gone !== null || Boolean(thread && !comments.isWhole(thread));
   const listOpen = comments.store((s) => s.listOpen);
   const panelled = open && !writing && area !== undefined;
   // 「全部批注」开着时带面板的气泡让到它左边（和白板一样）；手机上两个放不下，照旧叠着。
@@ -119,16 +123,18 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   const waiting = panelled && !beside && room > 0 && layout.brought !== (thread?.id ?? null);
   if (!open) return null;
   const { store } = comments;
-  const close = (): void => (writing ? store.getState().setDraft(null) : store.getState().setActive(null));
+  const close = (): void => (writing ? store.getState().setDraft(null) : gone ? store.getState().dismissGone() : store.getState().setActive(null));
   const place: Partial<CommentPopoverProps> = {
     ...(layout.quote && !beside ? { pin: near(layout.quote, { ...layout, width: free }) } : { corner: { x: free - EDGE - CARD_WIDTH, y: EDGE } }),
     ...(area !== undefined ? { panel: { area: waiting ? 'pending' : area, onPlaced: (card: Box) => thread && panels.onPlaced?.(thread.id, card) } } : docked ? { panel: { area: null } } : {}),
   };
   return (
-    <CommentPopover key={thread?.id ?? DRAFT} viewport={low ? { ...viewport, docked: true } : viewport} onEscape={close} {...place}>
+    <CommentPopover key={thread?.id ?? (gone ? gone.id : 'draft')} viewport={low ? { ...viewport, docked: true } : viewport} onEscape={close} {...place}>
       {(maxHeight) => (
         <Measured remarks={remarks}>
-          {thread ? (
+          {gone ? (
+            <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />
+          ) : thread ? (
             <ThreadCard comments={comments} agent={layout.agent} thread={thread} state={remarks.detached(thread) ? 'orphaned' : 'ok'} maxHeight={maxHeight} foldReply={(docked || low) && area !== undefined} />
           ) : (
             <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />
@@ -192,7 +198,7 @@ export function RemarksView({ remarks, panels, away }: { remarks: Remarks; panel
         <OpenCard remarks={remarks} panels={panels} />
       </CommentsLayer>
       {/* 列表的每一行要看原文还在不在，跟着线程和位置重画。 */}
-      <AllComments key="list" comments={comments} agent={agent} top={top + EDGE} bottom="calc(12px + env(safe-area-inset-bottom, 0px))" words={WORDS} note={known.length > 0 ? note : undefined} />
+      <AllComments key="list" comments={comments} agent={agent} top={top + EDGE} bottom="calc(12px + env(safe-area-inset-bottom, 0px))" words={WORDS} note={known.length > 0 ? note : undefined} lost={remarks.lost} />
     </>
   );
 }

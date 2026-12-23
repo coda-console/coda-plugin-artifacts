@@ -58,13 +58,13 @@ const tell = (): void => {
   comments.tell();
 };
 
-function mount(container: HTMLElement, _scope: string): () => void {
+function mount(container: HTMLElement, scope: string): () => void {
   let mounted = true;
   mode = 'preview';
   void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
-    current = openDocument(container, { ...caps, text: caps.text }, mode, tell);
+    current = openDocument(container, { ...caps, text: caps.text }, scope, mode, tell);
     tell();
   });
   return () => {

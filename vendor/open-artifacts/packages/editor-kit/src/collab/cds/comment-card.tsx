@@ -1,12 +1,10 @@
 // 已修改（Coda Artifacts）：将白板编辑器文案改为中文；给滚动的那一块和每条批注的头一行加了标记，头一行停在顶上（样式在 comments.css）。见 vendor/open-artifacts/CHANGES.md。
 /**
- * CommentCard and its parts: same DOM, data attributes and class
- * strings, the raised card and the flat one (a row in a list, `onExpand` on a click away from its controls). Left out:
- * reactions, "show more" clamping, the toolbar's arrow-key roving, touch sizing at runtime.
+ * The open thread's card and its parts: a head that stays, the messages scrolling under it, the reply box at the foot;
+ * the edit box and the delete confirmation that take a message's or the reply box's place.
  */
 import {
   createContext,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -18,109 +16,36 @@ import {
   type RefObject,
 } from 'react';
 import {
-  Avatar,
   Button,
-  Checkbox,
   cn,
   FIELD_CLASS,
   focusedIn,
-  Icon,
-  Menu,
-  MenuItems,
-  MenuPopup,
   panelClass,
   panelVars,
   PlainEditor,
   returnFocus,
-  Tooltip,
   useCdsRoot,
-  type MenuItemSpec,
 } from './cds.tsx';
 import { isComposingKey } from '@openartifactsai/ui';
 import { COMMENT_TEXT_BYTES } from '../comments.ts';
 import { AGENT_KEY } from '../mentions.ts';
 import { MentionMarks, useMentions, type MentionsSpec } from '../mentions/mention-list.tsx';
 
-const CardContext = createContext({ expanded: false });
-const InRepliesContext = createContext(false);
-const CloseContext = createContext<{ onClose: () => void; closeLabel?: string } | null>(null);
-const PlacementContext = createContext<'pinned' | 'float'>('float');
 /** Set inside a ReplyField: the composer there is the card's reply box. */
 export const ReplyFieldContext = createContext(false);
 
-/** The "Send to Agent" checkbox under a composer or an edit field. */
-export interface SendBoxSpec {
-  label: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-}
-
-/**
- * `lockedBy`: the text mentions the agent by this name, so the comment goes to it whatever the box says. The box shows
- * ticked and cannot be cleared (it says why); what the viewer had ticked comes back when the mention goes.
- */
-export function SendBox({ box, disabled = false, lockedBy }: { box: SendBoxSpec; disabled?: boolean; lockedBy?: string }) {
-  if (lockedBy === undefined) return <Checkbox label={box.label} checked={box.checked} disabled={disabled} onCheckedChange={box.onCheckedChange} />;
-  const reason = `批注中提到了 @${lockedBy}，移除提及后可取消勾选。`;
-  return (
-    <Tooltip content={reason}>
-      <span data-send-locked="" className="inline-flex min-w-0">
-        <Checkbox label={box.label} checked disabled onCheckedChange={() => {}} />
-        <span className="sr-only">{reason}</span>
-      </span>
-    </Tooltip>
-  );
-}
-
-/** Hover-revealed action group of a comment that is not pinned. */
-const FLOAT =
-  `pointer-events-none absolute inset-y-0 end-full ps-8 opacity-0 empty:hidden [&:not(:has(button,a[href],[role=button]))]:bg-none [&:not(:has(button,a[href],[role=button]))]:ps-0 bg-[linear-gradient(to_right,transparent,var(--cds-comment-card-row-tint,transparent)_30%),linear-gradient(to_right,transparent,var(--cds-comment-card-bg,var(--cds-page-bg))_30%)] rtl:bg-[linear-gradient(to_left,transparent,var(--cds-comment-card-row-tint,transparent)_30%),linear-gradient(to_left,transparent,var(--cds-comment-card-bg,var(--cds-page-bg))_30%)] group-hover/comment:pointer-events-auto group-hover/comment:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100 has-[[data-resolving]]:pointer-events-auto has-[[data-resolving]]:opacity-100 touch:pointer-events-auto touch:static touch:bg-none touch:ps-0 touch:opacity-100`;
-/** Touch sizing of an action button. */
-const ACTION =
-  `touch:mx-[calc((2.75rem*var(--cds-rem-scale,1)_-_var(--cds-h-control))/2)] touch:[&:not(:has(~_:is(button,a[href],[role=button],input,[data-cds-part=resolved-mark]),~_*_:is(button,a[href],[role=button],input)))]:me-0 touch:before:absolute touch:before:top-1/2 touch:before:left-1/2 touch:before:size-[calc(2.75rem*var(--cds-rem-scale,1))] touch:before:-translate-x-1/2 touch:before:-translate-y-1/2 touch:before:content-['']`;
-/** Touch sizing of the actions toolbar. */
-const TOOLBAR =
-  `touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:[--cds-h-control:calc(2rem*var(--cds-rem-scale,1))] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:[--cds-radius:calc(0.5rem*var(--cds-rem-scale,1))] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:mx-[calc((2.75rem*var(--cds-rem-scale,1)_-_var(--cds-h-control))/2)] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step]):not(:has(~_:is(button,a[href],[role=button],input,[data-cds-part=resolved-mark]),~_*_:is(button,a[href],[role=button],input)))]:me-0 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:absolute touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:top-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:left-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:size-[calc(2.75rem*var(--cds-rem-scale,1))] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:-translate-x-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:-translate-y-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:content-['']`;
-
-/**
- * How much of the top of a card's scroll region its head covers, px: the thread's first line, with 关闭,
- * stays there while the rest scrolls under it (comments.css). Whatever scrolls something to the top stops this short.
- */
-export function headRoom(region: HTMLElement): number {
-  const head = region.querySelector<HTMLElement>(':scope > [data-cds-part="comment"] > [data-cds-part="comment-head"]');
-  return head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
-}
-
 const CARD =
   "group/comment-card relative flex flex-col font-sans text-body font-normal text-primary outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-hidden focus-visible:after:shadow-focus";
-/** A flat card (a row in a list of threads): tinted while hovered or active. */
-const FLAT =
-  'bg-[var(--cds-comment-card-row-tint,transparent)] hover:[--cds-comment-card-row-tint:var(--cds-comment-card-hover-tint,var(--cds-alpha-1))] data-[active]:[--cds-comment-card-row-tint:var(--cds-comment-card-hover-tint,var(--cds-alpha-1))] after:inset-px';
 /** With a `maxHeight`: the box around the comments' scroll region (it draws the region's focus ring)… */
 const SCROLL_BOX =
   'relative flex min-h-0 flex-col mt-[calc(var(--cds-pad-lg)-8px)] mb-pad-xs has-[>:focus-visible]:after:pointer-events-none has-[>:focus-visible]:after:absolute has-[>:focus-visible]:after:inset-0 has-[>:focus-visible]:after:shadow-focus has-[>:focus-visible]:after:outline-hidden';
 /** …and the region: the comments scroll in it, the reply box stays under it. */
 const SCROLL_REGION =
   'flex min-h-0 flex-col gap-sm overflow-y-auto overscroll-contain px-lg pt-[8px] pb-[max(8px,var(--cds-pad-md))] outline-none scroll-fade-y scroll-fade-hide-top scroll-fade-size-4';
-/** What a click on a collapsed card may land on without expanding it (the replies toggle expands it). */
-const CARD_CONTROLS =
-  'a[href], button, input, select, textarea, summary, label, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [contenteditable]:not([contenteditable="false"]), [data-cds-part="edit-field"], [data-cds-part="delete-confirm"], [data-cds-part="reply-field"]';
-
-function expandsCard(target: EventTarget, card: HTMLElement): boolean {
-  if (!(target instanceof Element) || !card.contains(target)) return false;
-  const selection = card.ownerDocument.getSelection();
-  if (selection !== null && !selection.isCollapsed && card.contains(selection.anchorNode)) return false;
-  const control = target.closest(CARD_CONTROLS);
-  return control === null || !card.contains(control) || control.matches('[data-cds-part="replies-toggle"]');
-}
-
 export function CommentCard({
-  variant = 'raised',
-  expanded = true,
   active = false,
-  onExpand,
-  onClose,
   labelledBy,
+  head,
   reply,
   maxHeight,
   scrollRegionLabel = '批注对话',
@@ -129,15 +54,11 @@ export function CommentCard({
   className,
   children,
 }: {
-  /** `flat` is a row in a list of threads (no panel of its own). */
-  variant?: 'raised' | 'flat';
-  expanded?: boolean;
   active?: boolean;
-  /** A click or Enter on a collapsed card, away from its controls. */
-  onExpand?: () => void;
-  onClose?: () => void;
   labelledBy?: string;
-  /** The ReplyField, drawn under the comments while the card is expanded. */
+  /** A line that stays over the comments (what the card is about, and what can be done with it). */
+  head?: ReactNode;
+  /** The ReplyField, drawn under the comments. */
   reply?: ReactNode;
   /** The comments go in a region that scrolls past this height (px or a CSS length); the reply box stays under it. */
   maxHeight?: number | string;
@@ -149,206 +70,27 @@ export function CommentCard({
   children: ReactNode;
 }) {
   const { dark } = useCdsRoot();
-  const raised = variant === 'raised';
-  const expandable = Boolean(onExpand) && !expanded;
   return (
-    <CardContext.Provider value={{ expanded }}>
-      <CloseContext.Provider value={onClose ? { onClose } : null}>
-        <article
-          data-cds="CommentCard"
-          data-variant={variant}
-          data-expanded={expanded || undefined}
-          data-active={active || undefined}
-          aria-labelledby={labelledBy}
-          tabIndex={expandable ? 0 : -1}
-          className={cn(
-            CARD,
-            expandable && 'cursor-interactive',
-            raised ? cn(panelClass(true), 'transition-shadow duration-fast [--cds-comment-card-bg:var(--cds-surface-2)]') : FLAT,
-            className,
-          )}
-          style={raised ? panelVars(dark) : undefined}
-          onClick={expandable ? event => !event.defaultPrevented && expandsCard(event.target, event.currentTarget) && onExpand?.() : undefined}
-          onKeyDown={
-            expandable
-              ? event => {
-                  if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-                  event.preventDefault();
-                  if (!event.repeat) onExpand?.();
-                }
-              : undefined
-          }
-        >
-          {maxHeight === undefined ? (
-            <div className="flex min-h-0 flex-col gap-sm p-lg">{children}</div>
-          ) : (
-            <div className={SCROLL_BOX}>
-              <div {...scrollProps} ref={scrollRef} data-cds-part="conversation" role="group" tabIndex={0} aria-label={scrollRegionLabel} className={SCROLL_REGION} style={{ maxHeight }}>
-                {children}
-              </div>
-            </div>
-          )}
-          {expanded && reply}
-        </article>
-      </CloseContext.Provider>
-    </CardContext.Provider>
-  );
-}
-
-export type WorkingState = 'queued' | 'working';
-
-export function Comment({
-  authorName,
-  agent = false,
-  working,
-  timestamp,
-  actions,
-  editor,
-  confirm,
-  footnote,
-  nameId,
-  children,
-}: {
-  authorName: string;
-  /** Written by the agent: the robot avatar. */
-  agent?: boolean;
-  /** The agent has it (working) or it is waiting for one (queued): a dot instead of the avatar. */
-  working?: WorkingState;
-  timestamp?: ReactNode;
-  actions?: ReactNode;
-  /** An EditField: replaces the body. */
-  editor?: ReactNode;
-  /** A DeleteConfirm: drawn under the body. */
-  confirm?: ReactNode;
-  footnote?: ReactNode;
-  nameId?: string;
-  children?: ReactNode;
-}) {
-  const { expanded } = useContext(CardContext);
-  const inReplies = useContext(InRepliesContext);
-  const close = useContext(CloseContext);
-  const id = useId();
-  const ids = { name: nameId ?? `${id}-name`, time: `${id}-time`, body: `${id}-body` };
-  const placement = expanded && !inReplies ? 'pinned' : 'float';
-  const actionsEl = actions ?? (close && !inReplies ? <Actions /> : undefined);
-  const avatar = working ? (
-    <span className="flex size-[var(--cds-avatar-sm)] shrink-0 items-center justify-center">
-      <WorkingDot queued={working === 'queued'} />
-    </span>
-  ) : (
-    <Avatar name={authorName} variant={agent ? 'agent' : 'default'} size="sm" className="shrink-0" />
-  );
-  const Tag = inReplies ? 'article' : 'div';
-  return (
-    <Tag
-      data-cds-part="comment"
-      data-by-agent={agent || undefined}
-      data-working={working || undefined}
-      aria-labelledby={inReplies ? `${ids.name} ${ids.time}` : undefined}
-      tabIndex={inReplies ? -1 : undefined}
-      className="group/comment relative flex flex-col gap-xs rounded outline-none focus-visible:shadow-focus focus-visible:outline-hidden touch:isolate"
+    <article
+      data-cds="CommentCard"
+      data-active={active || undefined}
+      aria-labelledby={labelledBy}
+      tabIndex={-1}
+      className={cn(CARD, panelClass(true), 'transition-shadow duration-fast [--cds-comment-card-bg:var(--cds-surface-2)]', className)}
+      style={panelVars(dark)}
     >
-      <div data-cds-part="comment-head" className={cn('relative flex flex-wrap items-center gap-x-sm text-footnote font-normal touch:z-[1]', !editor && '-mb-[calc(var(--cds-gap-xs)/2)]')}>
-        <span aria-hidden="true" className="-me-[calc(var(--cds-gap-sm)-var(--cds-gap-xs))] inline-flex shrink-0">
-          {avatar}
-        </span>
-        <span className="flex min-h-control flex-1 flex-wrap content-center items-baseline gap-x-xs before:h-0 before:w-16 before:basis-full before:content-['']">
-          <span className="grid max-w-full grid-cols-[minmax(0,max-content)]">
-            <span id={ids.name} className="min-w-0 break-words font-semibold">
-              {authorName}
-            </span>
-          </span>
-          {timestamp != null && (
-            <span id={ids.time} className="shrink-0 text-caption font-normal whitespace-nowrap text-muted" data-cds-part="timestamp">
-              {timestamp}
-            </span>
-          )}
-        </span>
-        <PlacementContext.Provider value={placement}>{actionsEl}</PlacementContext.Provider>
-      </div>
-      {editor ?? (
-        <div className="flex flex-col text-body font-normal text-primary" data-cds-part="body" id={ids.body}>
-          {children != null && children !== '' && (
-            <div className="text-pretty wrap-anywhere [&_code]:break-all [&_pre]:max-w-full [&_pre]:overflow-x-auto">
-              <div className="whitespace-pre-wrap">{children}</div>
-            </div>
-          )}
-          {footnote != null && footnote !== false && (
-            <span className="text-caption font-normal text-[color:var(--cds-text-stays-secondary,var(--cds-text-muted))]" data-cds-part="footnote">
-              {footnote}
-            </span>
-          )}
+      {head}
+      {maxHeight === undefined ? (
+        <div className="flex min-h-0 flex-col gap-sm p-lg">{children}</div>
+      ) : (
+        <div className={SCROLL_BOX}>
+          <div {...scrollProps} ref={scrollRef} data-cds-part="conversation" role="group" tabIndex={0} aria-label={scrollRegionLabel} className={SCROLL_REGION} style={{ maxHeight }}>
+            {children}
+          </div>
         </div>
       )}
-      {confirm}
-    </Tag>
-  );
-}
-
-function WorkingDot({ queued }: { queued: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      data-cds-part="working-dot"
-      className="relative block rounded-full p-[calc(0.125rem*var(--cds-rem-scale,1))] motion-safe:animate-[cds-fade-in_var(--cds-dur-base)_var(--cds-ease-out)]"
-    >
-      {!queued && (
-        <span
-          style={{ animationDelay: `${-(Date.now() % 2500)}ms` }}
-          className="cds-working-dot-halo absolute inset-[calc(0.125rem*var(--cds-rem-scale,1))] rounded-full bg-fill-brand"
-        />
-      )}
-      <span
-        className={cn(
-          'relative block size-[calc(0.5rem*var(--cds-rem-scale,1))] rounded-full',
-          queued
-            ? 'border-[length:calc(0.125rem*var(--cds-rem-scale,1))] border-current text-[color:var(--cds-text-stays-secondary,var(--cds-text-muted))]'
-            : 'bg-fill-brand forced-colors:border-[length:calc(0.25rem*var(--cds-rem-scale,1))]',
-        )}
-      />
-    </span>
-  );
-}
-
-/** `placement` overrides the comment's: `pinned` keeps the actions showing (the selected row of a list). */
-export function Actions({ placement: forced, children }: { placement?: 'pinned' | 'float'; children?: ReactNode }) {
-  const inherited = useContext(PlacementContext);
-  const placement = forced ?? inherited;
-  const inReplies = useContext(InRepliesContext);
-  const close = useContext(CloseContext);
-  const closeButton =
-    close && !inReplies ? (
-      <Button
-        variant="ghost"
-        iconOnly
-        aria-label={close.closeLabel ?? '关闭'}
-        icon={<Icon name="X" size="sm" />}
-        onClick={close.onClose}
-        className={ACTION}
-        data-cds-part="close"
-      />
-    ) : null;
-  return (
-    <span
-      role="toolbar"
-      aria-label="批注操作"
-      tabIndex={-1}
-      data-cds-part="actions"
-      data-placement={placement}
-      className={cn('relative ms-auto flex shrink-0 items-center self-stretch', TOOLBAR)}
-    >
-      {placement === 'float' ? (
-        <>
-          <span className={cn('flex items-center', FLOAT)}>{children}</span>
-          {closeButton}
-        </>
-      ) : (
-        <>
-          {children}
-          {closeButton}
-        </>
-      )}
-    </span>
+      {reply}
+    </article>
   );
 }
 
@@ -379,110 +121,11 @@ export function useLayerMenu(): [boolean, (open: boolean) => void] {
   return [open, setOpen];
 }
 
-export function MoreMenu({
-  items,
-  label = '更多选项',
-  disabled = false,
-  waitReason,
-}: {
-  items: readonly MenuItemSpec[];
-  label?: string;
-  /** The menu does not open. */
-  disabled?: boolean;
-  /** The menu opens, but every item is disabled for this reason. */
-  waitReason?: string;
-}) {
-  const [open, setOpen] = useLayerMenu();
-  if (items.length === 0) return null;
-  return (
-    <Menu.Root open={open} onOpenChange={setOpen} modal={false} disabled={disabled}>
-      <Tooltip content={label} disabled={open}>
-        <Menu.Trigger
-          render={
-            <Button
-              variant="ghost"
-              iconOnly
-              tooltip={false}
-              aria-label={label}
-              icon={<Icon name="DotsHorizontal" size="sm" />}
-              className={ACTION}
-              data-cds-part="more"
-            />
-          }
-        />
-      </Tooltip>
-      <MenuPopup align="end">
-        <MenuItems
-          items={items.map(item => ({
-            ...item,
-            ...(waitReason === undefined ? {} : { disabled: true, disabledReason: waitReason }),
-            onSelect: () => {
-              setOpen(false);
-              item.onSelect();
-            },
-          }))}
-        />
-      </MenuPopup>
-    </Menu.Root>
-  );
-}
-
-export function ResolveAction({
-  resolved = false,
-  busy = false,
-  disabled = false,
-  onResolve,
-}: {
-  resolved?: boolean;
-  busy?: boolean;
-  /** Shown but not pressable (another change is on its way). */
-  disabled?: boolean;
-  onResolve?: () => void;
-}) {
-  if (resolved) {
-    return (
-      <Tooltip content="已处理" side="top">
-        <span role="img" aria-label="已处理" data-cds-part="resolved-mark" className="inline-flex size-control items-center justify-center">
-          <Icon name="CheckCircleFilled" size="sm" className="text-accent" />
-        </span>
-      </Tooltip>
-    );
-  }
-  if (!onResolve) return null;
-  return (
-    <>
-      <Button
-        variant="ghost"
-        iconOnly
-        aria-label="标记为已处理"
-        {...(busy ? { 'aria-busy': true, 'aria-disabled': true } : disabled ? { 'aria-disabled': true } : {})}
-        data-cds-part="resolve"
-        data-resolving={busy ? 'true' : undefined}
-        icon={
-          busy ? (
-            <span className="cds-resolve-check relative inline-flex">
-              <svg viewBox="0 0 16 16" aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
-                <rect className="cds-resolve-square" x="0.75" y="0.75" width="14.5" height="14.5" rx="4" />
-              </svg>
-              <Icon name="Check" size="sm" className="relative" />
-            </span>
-          ) : (
-            <Icon name="Check" size="sm" />
-          )
-        }
-        onClick={busy || disabled ? undefined : onResolve}
-        className={ACTION}
-      />
-      <span role="status" className="sr-only" />
-    </>
-  );
-}
-
 const TEXT_ENTRY = 'textarea, [contenteditable="true"], [role="textbox"]';
 
 /**
  * A part that takes focus while it is shown (an edit box, a delete confirmation): focuses `target` when it appears,
- * and when it goes away with focus inside, gives focus back to what had it, else the comment's ⋯ button, else the card.
+ * and when it goes away with focus inside, gives focus back to what had it, else the message's 编辑, else the card.
  */
 function useFocusPart(part: RefObject<HTMLElement | null>, target: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
@@ -499,12 +142,14 @@ function useFocusPart(part: RefObject<HTMLElement | null>, target: RefObject<HTM
     return () => {
       const active = focusedIn(node);
       if (!active || !node.contains(active)) return;
-      returnFocus(root, [restore, node.closest('[data-cds-part="comment"]')?.querySelector('[data-cds-part="more"]'), node.closest('[data-cds="CommentCard"]')]);
+      returnFocus(root, [restore, node.closest('[data-cds-part="comment"]')?.querySelector('[data-comment-edit]'), node.closest('[data-cds="CommentCard"]')]);
     };
   }, [part, target]);
 }
 
 /** Clicks on the bare parts of a field focus its text box. */
+const NOWHERE: RefObject<HTMLElement | null> = { current: null };
+
 function focusOnBareClick(event: MouseEvent<HTMLElement>, box: HTMLElement | null) {
   const target = event.target as Element;
   if (event.defaultPrevented || target.closest(`${TEXT_ENTRY}, button, input, [role="checkbox"]`)) return;
@@ -513,41 +158,40 @@ function focusOnBareClick(event: MouseEvent<HTMLElement>, box: HTMLElement | nul
 }
 
 export function EditField({
+  value,
   savedValue,
+  onChange,
   onSave,
   onCancel,
+  focus = true,
   busy = false,
-  sendBox,
   mentions,
-  onChanged,
 }: {
+  /** The words in the box: kept by whoever draws it, so they outlast it. */
+  value: string;
   savedValue: string;
-  /** `send`: hand the thread to the agent (the box, or a mention of it); `to`: whom the message names now. */
+  onChange: (value: string) => void;
+  /** `send`: hand the thread to the agent (a mention of it); `to`: whom the message names now. */
   onSave: (text: string, how: { send: boolean; to: string[] }) => void;
+  /** Drops the changed words and closes the box. */
   onCancel: () => void;
-  /** Whether the words now differ from the saved ones, each time that turns. */
-  onChanged?: (changed: boolean) => void;
+  /** Takes the focus when it appears. */
+  focus?: boolean;
   busy?: boolean;
-  sendBox?: SendBoxSpec;
   /** Who `@` can name (with `picked`: whom the saved text already names). */
   mentions?: MentionsSpec;
 }) {
-  const [value, setValue] = useState(savedValue);
-  const [initialChecked] = useState(sendBox?.checked);
   const part = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const field = useMentions(mentions, value, setValue, editor);
-  const mentionsAgent = sendBox !== undefined && field.mentionsAgent;
-  useFocusPart(part, editor);
+  const field = useMentions(mentions, value, onChange, editor);
+  useFocusPart(part, focus ? editor : NOWHERE);
   const changed = value.trim() !== savedValue.trim();
-  useEffect(() => onChanged?.(changed), [changed]);
   const save = () => {
     if (busy) return;
     const text = value.trim();
-    const send = mentionsAgent || Boolean(sendBox?.checked);
-    const unchanged = text === savedValue.trim() && sendBox?.checked === initialChecked;
-    if (text === '' || unchanged) return onCancel();
+    const send = field.mentionsAgent;
+    if (text === '' || !changed) return onCancel();
     const named = field.targets(text);
     onSave(text, { send, to: send && !named.includes(AGENT_KEY) ? [AGENT_KEY, ...named] : named });
   };
@@ -560,13 +204,14 @@ export function EditField({
             aria-label="编辑批注"
             maxLength={COMMENT_TEXT_BYTES}
             value={value}
-            onChange={setValue}
+            onChange={onChange}
             onSubmit={save}
             readOnly={busy}
             className="scroll-thin max-h-[8lh]"
             onKeyDown={event => {
               if (field.onKeyDown(event)) return;
-              if (event.key === 'Escape' && !isComposingKey(event.nativeEvent)) {
+              // With changed words Escape is left to the card: closing it keeps them.
+              if (event.key === 'Escape' && !changed && !isComposingKey(event.nativeEvent)) {
                 event.preventDefault();
                 event.stopPropagation();
                 if (!busy) onCancel();
@@ -583,7 +228,6 @@ export function EditField({
         {field.parts}
       </div>
       <div className="flex flex-wrap items-center gap-sm">
-        {sendBox && <SendBox box={sendBox} disabled={busy} lockedBy={mentionsAgent ? mentions?.agentName : undefined} />}
         <div className="ms-auto flex items-center gap-sm">
           <Button variant="secondary" aria-disabled={busy || undefined} onClick={busy ? undefined : onCancel}>
             取消
@@ -619,20 +263,8 @@ export function DeleteConfirm({ onDelete, onCancel, busy = false, label }: { onD
   );
 }
 
-export function Replies({ children }: { children: ReactNode }) {
-  return (
-    <InRepliesContext.Provider value={true}>
-      <div data-cds-part="replies" className="flex flex-col gap-sm">
-        {children}
-      </div>
-    </InRepliesContext.Provider>
-  );
-}
-
 export function ReplyField({ children }: { children: ReactNode }) {
-  const { expanded } = useContext(CardContext);
   const box = useRef<HTMLDivElement>(null);
-  if (!expanded) return null;
   const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
