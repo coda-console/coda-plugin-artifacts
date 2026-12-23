@@ -1,5 +1,5 @@
 // 随机核对纯打字的那一条：人打字、删字，别处往打过的一截中间插字。写过之后撤销、重做，那一截连同插的字一字不动；撤到底
-// 再重做到头，正文回到撤之前。每一下各算一步；换掉原字的不在这里（不作废，见 markdown-undo-others）。
+// 再重做到头，正文回到撤之前。每一下各算一步；换掉原字的见 markdown-history-random、markdown-undo-others。
 // 种子固定；MARKDOWN_TYPED_SEEDS=起-止 可以换一段。
 import assert from 'node:assert/strict';
 import test from 'node:test';

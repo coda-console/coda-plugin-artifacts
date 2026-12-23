@@ -678,7 +678,7 @@ check('composing', '组字中助手改了别处和同一行：组字不断、拼
   return JSON.stringify((await onDisk(name)).split('\n').filter((line) => line.includes('第一段')));
 });
 
-// 上屏把拼音换成字，算不算「换掉原字」看它有没有并进撤销历史的同一步（markdown-editor 的 changes.ts）：这里走浏览器真的组字。
+// 上屏把拼音换成字，历史里怎么分步由浏览器和编辑器说了算：这里走浏览器真的组字。
 check('ime-undo', '输入法打的一句，上屏前停得久，别处改了一个字：撤销不抽字', async () => {
   const name = await open('', { shown: null });
   await click('.cm-content');
