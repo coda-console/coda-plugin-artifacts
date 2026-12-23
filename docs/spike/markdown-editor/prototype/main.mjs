@@ -1,5 +1,5 @@
 // 能点的样子：真编辑器、真同步核心、真的锚和三方合并，服务端和「助手」是页面里假的。
-// 产品界面里只有产品自己的字；最上面那条虚线框里的两个按钮是预览用的。
+// 产品界面里只有产品自己的字；最上面那条虚线框里的按钮是预览用的。
 import { undoDepth } from '@codemirror/commands';
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
@@ -54,10 +54,18 @@ const body = el('div', { class: 'body' }, editorHost, preview, card, overview);
 const app = el('main', { class: 'app' },
   el('header', {}, el('div', { class: 'name' }, el('strong', {}, '发布周报'), status), el('div', { class: 'seg' }, editTab, previewTab), commentsButton),
   body);
+// 看效果时删掉的内容怎么画，两种都留着比。
+const DELETED = [['gap', '短线'], ['struck', '划线']];
+const deletedButtons = DELETED.map(([mode, label]) => el('button', { type: 'button', 'aria-pressed': String(mode === 'gap'), onclick: () => showDeleted(mode) }, label));
+function showDeleted(mode) {
+  DELETED.forEach(([one], i) => deletedButtons[i].setAttribute('aria-pressed', String(one === mode)));
+  tune.showDeleted(mode);
+}
 const demo = el('div', { class: 'demo' },
   el('span', {}, '预览工具'),
   el('button', { type: 'button', onclick: () => agentEdits() }, '让助手改一段'),
-  el('button', { type: 'button', onclick: () => sameSentence() }, '让助手和我改同一句'));
+  el('button', { type: 'button', onclick: () => sameSentence() }, '让助手和我改同一句'),
+  el('span', { class: 'group' }, el('span', {}, '删掉的内容'), ...deletedButtons));
 document.body.append(demo, app);
 
 // ---- 批注 ----
@@ -455,4 +463,4 @@ refresh();
 requestAnimationFrame(() => showThread('p1'));
 
 // 给截图和检查用。
-window.demo = { view, sync, server, tune, undoDepth: () => undoDepth(view.state), showThread, toggleOverview, setPreview, closeCards, agentEdits, sameSentence };
+window.demo = { view, sync, server, tune, showDeleted, undoDepth: () => undoDepth(view.state), showThread, toggleOverview, setPreview, closeCards, agentEdits, sameSentence };

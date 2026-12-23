@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { launch } from './cdp.mjs';
+import { launch } from '../../../scripts/cdp.mjs';
 
 const dir = process.argv[2];
 const url = pathToFileURL(join(dir, 'harness.html')).href;

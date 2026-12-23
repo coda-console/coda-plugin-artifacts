@@ -10,8 +10,9 @@
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
     shell["外壳 view/host/<br/>入口、栏、诊断、重新载入"]
-    caps["能力 view/host/capabilities/<br/>db、comments、history、agent"]
-    editor["OA 编辑器 view/editor/<br/>构建产物"]
+    formatsView["格式说明 view/host/formats/<br/>白板、文档各一份"]
+    caps["能力 view/host/capabilities/<br/>db、text、comments、history、agent"]
+    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）<br/>构建产物"]
   end
   bridge["桥 window.coda<br/>copy、close、paste"]
   svc["服务 coda-view://service/…<br/>files、boards、paste"]
@@ -29,7 +30,9 @@ flowchart TB
   shared["浏览器和 Node 都能载入的纯 JS<br/>errors、merge-patch、proposal/、<br/>board-paths、text/"]
   disk[("工作目录里的文件<br/>插件状态目录")]
   editor --> caps
+  shell --> formatsView
   shell --> caps
+  formatsView -->|接上哪几项| caps
   shell --> bridge
   caps --> svc
   svc --> buffer
@@ -63,10 +66,11 @@ flowchart TB
 
 | 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 界面层 | 编辑器 `plugin/view/editor/`（OA 源码的构建产物） | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块：只认 OA 的能力接口 |
+| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
+| 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
-| 界面层 | 外壳 `plugin/view/host/` 其余文件 | 能力、服务、桥 | 编辑器内部 |
-| 助手层 | `lib/tools.mjs`（经协议操作和流）、`lib/text-tools.mjs`（Markdown 的读写，还没登记成工具）、`skills/` | 协作层、领域层 | 服务（不走 HTTP，直接调函数） |
+| 界面层 | 外壳 `plugin/view/host/` 其余文件 | 格式说明、能力、服务、桥 | 编辑器内部；是哪种格式（只问格式说明） |
+| 助手层 | `lib/tools.mjs`（经协议操作和流）、`lib/text-tools.mjs`（Markdown 的读写）、`skills/` | 协作层、领域层 | 服务（不走 HTTP，直接调函数） |
 | 协作层 | `buffer`、`comments`（和 `items`、`ledger`）、`history`（和 `blobs`）、`runtime`、`proposals`、`changes`、`notice`、`seen` | 状态目录、工作目录里登记过的文件、领域层的适配器、宿主适配层 | 某一类文件里面有什么（只认文档路径） |
 | 领域层 | `lib/formats/`、`lib/proposal/kits/`、`lib/text/` | 打包的白板内核、纯函数 | 谁改的、会话 |
 | 层之间的门 | 服务 `lib/service.mjs`（files）、`boards.mjs`、`paste.mjs` | 缓冲层、批注、方案、提交 | 视图 |
@@ -81,16 +85,16 @@ flowchart TB
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **模块从不执行方案的 `compute`**。模块在宿主的进程里，能碰文件，只核对大小和语法；计算只在视图的一个专用 Worker 里跑（[runtime.md](runtime.md) 第 4.3 节）。
-- **视图和模块共用的纯 JS 不引 `node:`**。现在视图实际载入的只有错误码表 `plugin/lib/errors.mjs`。`lib/proposal/`、`merge-patch.mjs`、`formats/board-paths.mjs`（白板的路径和软锁判断）、`lib/text/`（差异、三方合并、局部替换、批注锚）按同样的要求写好了，等界面接。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
+- **视图和模块共用的纯 JS 不引 `node:`**。打开白板时视图载入错误码表 `plugin/lib/errors.mjs`；可调面板要的 `lib/proposal/`、`merge-patch.mjs`、`text.mjs`，两种格式都载入。白板另有 `formats/board-paths.mjs`（路径和软锁判断）；文档另有 `lib/text/` 里的同步、比较、合并、批注锚和面板用的几份（局部替换 `edits.mjs`、存版本差异的 `splices.mjs` 只有模块用）。各自的 `kits/` 只在打开那种格式时载入。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
   - 放在 `lib/`，因为它首先是模块的东西：错误码由模块抛出，服务（`service.mjs` 的 `failure`）按表里的 `http` 定 HTTP 状态。视图能按相对路径读插件目录里的任何文件，所以不用复制一份。
-  - 约束：这个文件不能 import `node:` 模块。测试台的 `server-requests` 只放行视图读 `view/` 以外的这一个文件。
+  - 约束：这些文件都不能 import `node:` 模块。视图读 `view/` 以外的哪几个文件，两个测试台各有一份清单，多读了就不过：白板的 `server-requests`、文档的 `isolated`。
   - 错误码转成编辑器的哪个码，由各个能力按自己的用途定（各自的 `CODES`），不在表里。
 
 ## 2. 格式适配器
 
 缓冲层不认识白板的字段，所有和格式有关的事都经 `plugin/lib/formats/` 的适配器做。
 
-- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（现在只有 `boardFormat`；`formats/markdown.mjs` 写好了，没界面所以没登记，测试经 `registerFormat` 登记，见 [plan-markdown.md](plan-markdown.md)）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
+- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat` 和 `markdownFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
 - **接口**（`formats/index.mjs` 文件头）：
 
 | 成员 | 作用 |
@@ -110,6 +114,8 @@ flowchart TB
 | `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
 | `isLocked`、`withoutLock`、`unlockHint`（可选） | 软锁：没有 `isLocked` 的格式没有锁 |
 | `anchorPaths`（可选） | 批注锚着哪些文档（改动告知里的锚点提示用） |
+| `anchorTouched`（可选） | 锚比整个文档细时：一版改动碰没碰到锚着的地方，并把锚跟到新内容上。没有的按文档判断 |
+| `anchorSummary`（可选） | 批注列表里这一条锚着什么（白板：`ids`，Markdown：`quote`） |
 | `kit`、`anchorFor`、`proposalHint` | 可调面板：现成算法、在元素上新开批注的锚点、来信里提一句。没有 `kit` 的格式不收方案 |
 | `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
@@ -122,29 +128,29 @@ flowchart TB
     - 端点不在、或不是盒子的箭头一起删。盒子只认 OA 的 `isBoxElement`。
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
-- **加第二种格式**（文档、表格）：写一个实现上表的适配器，加进 `FORMATS`。缓冲层、`ops.jsonl`、批注、版本的存储不用改。下面这些地方现在还只认白板，登记第二种格式时要一起统一：
+- **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 
 | 地方 | 现在只认白板的部分 |
 | --- | --- |
 | `lib/files.mjs` | 导出 `BOARD_EXTENSION`，只给 `boards.mjs` 用 |
-| `lib/boards.mjs` | 入口列出 `.board.json`，按名称新建空白白板或创建 `sample.board.json` 示例 |
-| `view/host/entry.mjs` | 按路径打开前先挡下不以 `.board.json` 结尾的输入，提示文字写死白板 |
-| `lib/tools.mjs` | 线程摘要（`threadSummary`）里的 `ids` 取 `location.ids`，是白板元素的形状，文字批注的引文带不出来 |
-| 视图 | 编辑器、能力都是 OA 白板的；别的格式要各自的编辑器 |
+| `lib/boards.mjs` | `/create`、`/sample` 只建白板；列文件和「上次打开」不分格式 |
+| `view/host/entry.mjs` | 首页上的「新建白板」「新建示例白板」；列表、搜索、打开不分格式，图标和名字从格式说明问 |
+| `view/host/capabilities/proposals.mjs` | 算法、路径判断、提示文字写死白板；文档接面板时改由格式说明给 |
 
 ## 3. 协议与会话工具
 
-agent 经协议的操作和流使用插件，会话里的工具名是 `<命名空间>_<协议短名>_<操作或流>`。两个协议都由本插件定义并实现，所以不用写进 `uses`。
+agent 经协议的操作和流使用插件，会话里的工具名是 `<命名空间>_<协议短名>_<操作或流>`。几个协议都由本插件定义并实现，所以不用写进 `uses`。
 
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
 | `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，9 个 |
+| `coda-artifacts/text@1` | `.md` 读写 `read`、`write` | 「文档」（`key: 'texts'`） | `coda-artifacts_text_*`，2 个 |
 
-- **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以两个协议各用各的。
+- **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 两个协议共用整个插件的**会话工具预算**。12 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/board/SKILL.md`。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
-- **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对 SKILL 和知会里提到的都存在。
+- 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的两个技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
 
@@ -161,7 +167,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `files/<编号>/runtime.json` | 每个会话的依据（最近读全、或核对过依据后写成的版本）和听到过的最后一次采纳 | 原子写；写不进只留警告；不存在、坏了、读不出来都当没有记录（改已有内容要先重读） |
 | `files/<编号>/proposals.json` | 可调面板 `{ v, rev, proposals }`，挂在批注上，批注删了跟着删；采纳不在这里，读的时候从版本记录推（[module-api.md](module-api.md) 第 15 节） | 原子写 |
 | `files/<编号>/seen.json` | 读取位置：每个读者（助手会话、视图）上次被告知到哪个版本，读到结构不对的当没有（[module-api.md](module-api.md) 第 13 节） | 原子写，同一文件的读改写串行；读不因它写盘 |
-| `last/<散列>.json` | 每个会话上次打开的白板：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
+| `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `diagnostics/` | 视图诊断结果 | |
 
 - **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。`actor` 是 `person`、`agent` 或 `external`。
@@ -249,7 +255,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`），启动前做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
 | IndexedDB 不可用 | 编辑器用不到，不垫 | 同上 3.3 |
 | 不是安全上下文：没有 `crypto.subtle`、`navigator.clipboard` | 编辑、批注路径用不到；复制先走桥的 `window.coda.copy`，没有再用 `execCommand('copy')` | 同上 3.5 |
-| 视图不能整页重载，框架只能导航回入口地址 | 「换一个白板」「重新打开」用 `location.replace(入口地址)`，被挡时提示关掉视图（`view/host/reload.mjs`）；跳之前编辑器里还有没保存的改动，先在栏下页内确认（不用 `confirm()`：视图的框没有 `allow-modals`），保存状态算「有没有没保存的」见 `save-state.mjs` 的 `unsaved()` | 同上 3.7 |
+| 视图不能整页重载，框架只能导航回入口地址 | 「换一个文件」「重新打开」用 `location.replace(入口地址)`，被挡时提示关掉视图（`view/host/reload.mjs`）；跳之前编辑器里还有没保存的改动，先在栏下页内确认（不用 `confirm()`：视图的框没有 `allow-modals`），保存状态算「有没有没保存的」见 `save-state.mjs` 的 `unsaved()` | 同上 3.7 |
 | 桥能 `copy`（写文字）、`close`（关视图）；`paste` 只读文字，只在用户手势里可用 | 复制走桥；Finder 复制的图片只有路径，经模块的 paste 服务按路径读 | Coda `docs/plugins.md`「视图」的桥表；[issue 草稿 6](coda-issues/6-plugin-view-workers-and-secure-context.md) 的补充 |
 | 模块不能指望关停时写回：宿主在装、更新、停用插件时重启，`deactivate` 两秒后就被杀，进程崩溃更没有机会 | 预写日志恢复（第 4 节） | Coda `docs/plugins.md`「插件宿主」；[module-api.md](module-api.md) 第 6 节 |
 | Mac 上服务流式回答里一次大的写出（约 96 KB），末尾要等这条流后面另有一次写出才交给页面（iPhone 没有；卡在哪一层、冲刷块为什么时灵时不灵还不知道） | 快照只经 `GET /snapshot` 取，事件流不带快照、连上先发一个小 `ping`，续不上发 `reset`；启动只等请求来的快照（`view/host/capabilities/db.mjs`）。每批事件后补一个冲刷块（`lib/service.mjs`），心跳 10 秒（`lib/buffer.mjs`），冲刷块没起作用时末尾最多晚到约 10 秒；测试台的 Mac 跑法照这个模拟（一次写出超过 32 KB 时压住末尾，等下一次单独的写出） | [issue 草稿 7](coda-issues/7-mac-stream-large-write-tail-held.md) |
@@ -262,12 +268,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **第三方许可**：
   - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。认不出许可来源、或找不到许可文件，构建失败。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制成编辑器产物的 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
-- **构建**：`node scripts/build-editor.mjs` 出编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`。
-  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`。两个脚本各自在 `.cache/editor-build/`、`.cache/core-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
+- **构建**：`node scripts/build-editor.mjs` 出两个编辑器（可加 `board` 或 `markdown` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`。
+  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/core-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可文件、`workers.json` 等），全部成功后才替换 `plugin/view/editor/`、`plugin/lib/oa/`；中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **裁掉的**：都是 Coda 里没有入口、或只为 OA 自己的外壳和服务存在的功能。从源头删掉，不用隐藏或开关，细节见 `vendor/open-artifacts/CHANGES.md`。插件目录从约 5.9 MiB（6082 KiB）降到约 3.9 MiB（4025 KiB，`coda plugin check` 的计法）。
@@ -295,6 +301,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
 4. 测试台默认跑法（Mac，含事件流里一次写出超过 32 KB 时压住末尾、等下一次单独写出的模拟）：要本机的 Google Chrome（`/Applications` 下，或 `CHROME_PATH`），所以这一步写 `coda:runsOn="darwin"`：在不是 macOS 的电脑上，运行到这一步一开始就失败并说明缺什么；是 macOS 但找不到 Chrome，测试台报错失败。都不会误判为通过；
 5. 测试台 iPhone 尺寸跑法（`--ios`）：同样写 `coda:runsOn="darwin"`，排在默认跑法之后串行跑，因为两次共用一个浏览器数据目录。
+6. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，合计约两分钟；状态目录和浏览器数据目录是它自己的。
 
 任何一步退出码不为 0，整个检查失败。
 
