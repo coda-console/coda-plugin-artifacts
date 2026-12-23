@@ -36,10 +36,11 @@ const current = (all) => {
 };
 // 只留现在的，超过上限去掉最旧的。
 const settled = (all) => current(all).slice(-MAX_PROPOSALS);
-// 上报之后采纳成功过（`at` 不早于上报），那个问题就过去了。`adoptions`：这块面板的回执。
-const standing = (trouble, adoptions) => (trouble && !adoptions.some((one) => one.at >= trouble.at) ? trouble : undefined);
-// heard 只是这里记「告知过没有」的，不交出去。
-const said = ({ heard: _heard, ...trouble }) => trouble;
+// 上报之后采纳成功过，那个问题就过去了。先后看在版本记录里的位置，不看时间：`after` 是上报时已有的最后一次采纳（没有为 null），它后面还有就是采纳过了。
+// `adoptions`：这块面板的回执，按先后。
+const standing = (trouble, adoptions) => (trouble && adoptions.findLastIndex((one) => one.operation === trouble.after) === adoptions.length - 1 ? trouble : undefined);
+// heard（告知过没有）、after 只是这里记的，不交出去。
+const said = ({ heard: _heard, after: _after, ...trouble }) => trouble;
 
 export function createProposals({ state, buffer }) {
   const files = new Map(); // 文件编号 → Promise<{ rev, proposals }>
@@ -226,29 +227,23 @@ export function createProposals({ state, buffer }) {
     /**
      * 视图报「这块算不出来」：{ reason（error、invalid、timeout）, message?, inputs? }，记在面板上、只留最近一次。
      * reason 和截短后的 message 都和记着的一样就是同一个问题（拖动时取值一直在变，不算新问题）：什么都不动。回答 { rev }。
-     * 记着的那个在采纳之后已经不算了的，再报一样的也是新问题；版本记录读不了、认不出算不算时当新的记（宁可多告知一次）。
+     * 记着的那个在采纳之后已经不算了的，再报一样的也是新问题。版本记录读不了就排不出和采纳的先后：抛 log_failed、不记，视图下次算不出来会再报。
      */
     async trouble(id, proposalId, { reason, message = '', inputs } = {}) {
       if (!TROUBLE_REASONS.includes(reason)) throw new BufferError('invalid', `reason 应为 ${TROUBLE_REASONS.join('、')} 之一`);
       if (typeof message !== 'string') throw new BufferError('invalid', 'message 应为字符串');
       if (inputs !== undefined && !isObject(inputs)) throw new BufferError('invalid', 'inputs 应为对象');
       await readMeta(state, id);
-      const by = await adoptionsBy(id).catch((error) => {
-        console.warn(`面板的问题当新的记：${error.message}`);
-        return null;
-      });
+      const adoptions = (await adoptionsBy(id)).get(proposalId) ?? [];
       return enqueue(id, async () => {
         const data = await load(id);
         const found = current(data.proposals).find((one) => one.id === proposalId);
         if (!found) throw new BufferError('not_found', `没有这个方案：${proposalId}`);
         const words = troubleWords(message);
-        const adoptions = by?.get(found.id) ?? [];
-        const before = by ? standing(found.trouble, adoptions) : undefined;
+        const before = standing(found.trouble, adoptions);
         if (before?.reason === reason && before.message === words) return { rev: data.rev };
-        // 上报的时间要晚于已经有的每一次采纳：同一毫秒里先采纳、后出的问题不能算清掉了。
-        const at = new Date(Math.max(Date.now(), ...adoptions.map((one) => Date.parse(one.at) + 1 || 0))).toISOString();
         // 取值按这块面板的控件收拢：不认识的键丢掉，越界的收回来，大小有上限。
-        const trouble = { reason, message: words, ...(inputs ? { inputs: coerceInputs(found, inputs) } : {}), at };
+        const trouble = { reason, message: words, ...(inputs ? { inputs: coerceInputs(found, inputs) } : {}), at: new Date().toISOString(), after: adoptions.at(-1)?.operation ?? null };
         await save(id, data, data.proposals.map((one) => (one === found ? { ...found, trouble } : one)));
         return { rev: data.rev };
       });

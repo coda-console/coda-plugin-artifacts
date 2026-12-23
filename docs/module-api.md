@@ -1321,13 +1321,13 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, heard? } }`（`heard`：告知过没有，只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
-版本记录读不了时不当作没采纳过：`list`（和读取路由）抛 `log_failed`（没有面板时照常回空的）；`panelOf` 照给面板，没有 `adopted`、多一个 `adoptedUnreadable: true`，问题照记着的给；`trouble()` 当新的问题记；`troubles()` 抛出，这次不说、不记为听过。
+版本记录读不了时不当作没采纳过：`list`（和读取路由）抛 `log_failed`（没有面板时照常回空的）；`panelOf` 照给面板，没有 `adopted`、多一个 `adoptedUnreadable: true`，问题照记着的给；`trouble()` 排不出和采纳的先后，也抛 `log_failed`、不记；`troubles()` 抛出，这次不说、不记为听过。
 
-上报过问题之后采纳成功过（采纳的 `at` 不早于上报的 `at`），那个问题就不算了：列表、`panelOf`、告知、`trouble()` 认不认作同一个问题，四处都这么推，盘上那条不动。`trouble()` 记的 `at` 晚于已有的每一次采纳（同一毫秒里先采纳后出的问题仍算数）。
+上报过问题之后采纳成功过，那个问题就不算了：列表、`panelOf`、告知、`trouble()` 认不认作同一个问题，四处都这么推，盘上那条不动。先后看在版本记录里的位置（排在 `after` 后面还有没有采纳），不看时间：同一毫秒里的、时钟往回调过的都排得对。
 
 - 一条批注只有一块当前的面板：同一条上再给一块，旧的去掉。采纳过的记录在版本记录里还查得到。
 - 面板和批注里那句话分在两个文件里，不是一起写的。交面板时先放新的（记 `pending`）、原来那块留着（`add` 带 `hold`），批注账写成了调 `keep()` 收掉原来的、去掉 `pending`，没写成调 `drop()` 撤掉新的。这期间记录里同一条批注有两块，读的一方只认后放的。
@@ -1360,7 +1360,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - 有增减、被采纳或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
-  - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`。
+  - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`；版本记录读不了 `log_failed`，没记上。
   - 只留最近一次。`reason` 和截短后的 `message` 都没变就是同一个问题（拖动时取值一直在变，不算），不写盘、不推事件，记着的还是第一次的取值和时间。
   - 之后采纳成功就不算了（上报之前的采纳、同一编号重交都不算），再报同样的问题当新的；换了新面板自然没有。
   - 视图只看列表去重：手里这份列表上，这块面板的 `trouble` 和这次的 `reason`、折行截短后的 `message` 都一样就不报（折行截短和模块用同一个函数，`lib/proposal/schema.mjs` 的 `troubleWords`）。正在报的同一个问题也不再报，到请求失败、超时，或列表带上了它为止；没报上的不另外重试，下次再算不出来自然会报。

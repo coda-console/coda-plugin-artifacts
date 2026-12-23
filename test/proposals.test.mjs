@@ -879,27 +879,38 @@ test('回答里的版本号不比内容新：取回执的当口又采纳了一�
   assert.equal(after.proposals[0].adopted.length, 1);
 });
 
-test('上报问题和采纳的先后：同一毫秒里先采纳后出的问题还在；之后再采纳清掉；清掉之后再报同样的问题算新的、再告知一次', async (t) => {
-  const env = await setup(t);
-  const { proposal, thread } = await propose(env, { at: 'e3' });
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2030-01-01T00:00:00.000Z') });
-  await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })]);
-  await trouble(env, proposal, BROKEN);
-  const standing = async () => [(await listOf(env))[0].trouble?.message, (await panelAt(env, thread)).trouble?.message];
-  assert.deepEqual(await standing(), ['坏了', '坏了']);
-  assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
-  await env.call('read', { file: FILE }); // 听过了
-  t.mock.timers.tick(5);
-  await adopt(env, proposal, 'c-2', [update('elements/e3', { x: 2 })]);
-  assert.deepEqual(await standing(), [undefined, undefined]);
-  assert.equal((await env.call('read', { file: FILE })).troubleNotice, undefined);
-  env.events.length = 0;
-  t.mock.timers.tick(5);
-  await trouble(env, proposal, BROKEN);
-  assert.equal(env.pushed().length, 1);
-  assert.deepEqual(await standing(), ['坏了', '坏了']);
-  assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
-});
+for (const [name, step] of [['时钟停在同一毫秒', 0], ['时钟一直往回调', -5000], ['时钟照常走', 5]]) {
+  test(`上报问题和采纳的先后只看版本记录里的位置（${name}）：先采纳后出的问题还在；之后再采纳清掉；清掉之后再报同样的问题算新的、再告知一次`, async (t) => {
+    const env = await setup(t);
+    const { proposal, thread } = await propose(env, { at: 'e3' });
+    let now = Date.parse('2030-01-01T00:00:00.000Z');
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const next = () => t.mock.timers.setTime((now += step));
+    await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })]);
+    next();
+    await trouble(env, proposal, BROKEN);
+    const standing = async (one = env) => [(await listOf(one))[0].trouble?.message, (await panelAt(one, thread)).trouble?.message];
+    assert.deepEqual(await standing(), ['坏了', '坏了']);
+    assert.deepEqual(Object.keys((await listOf(env))[0].trouble), ['reason', 'message', 'at'], '排先后用的不交出去');
+    assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
+    await env.call('read', { file: FILE }); // 听过了
+    next();
+    await adopt(env, proposal, 'c-2', [update('elements/e3', { x: 2 })]);
+    assert.deepEqual(await standing(), [undefined, undefined]);
+    assert.equal((await env.call('read', { file: FILE })).troubleNotice, undefined);
+    env.events.length = 0;
+    next();
+    await trouble(env, proposal, BROKEN);
+    assert.equal(env.pushed().length, 1);
+    assert.deepEqual(await standing(), ['坏了', '坏了']);
+    assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
+    const again = await restart(t, env);
+    assert.deepEqual(await standing(again), ['坏了', '坏了']);
+    next();
+    await adopt(again, proposal, 'c-3', [update('elements/e3', { x: 3 })]);
+    assert.deepEqual(await standing(again), [undefined, undefined]);
+  });
+}
 
 test('面板换了一块：新的没有采纳过，旧的那几次仍查得到；批注删了面板没了', async (t) => {
   const env = await setup(t);
@@ -942,11 +953,12 @@ test('文件没载入时读列表：从版本记录推，和载入着的一样�
   assert.deepEqual([got.adopted.inputs, got.adopted.inputsUnreadable], [null, true]);
 });
 
-test('版本记录读不了：列表报 log_failed，读批注给面板并标明读不出；问题照给、当新的记，告知等读得了再说；不会当成没采纳过', async (t) => {
+test('版本记录读不了：列表报 log_failed，读批注给面板并标明读不出；记着的问题照给，新的问题明确拒收，告知等读得了再说；不会当成没采纳过', async (t) => {
   const env = await setup(t);
   t.mock.method(console, 'warn', () => {});
   const { proposal, thread } = await propose(env, { at: 'e3' });
   await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })]);
+  await trouble(env, proposal, BROKEN);
   await env.buffer.close();
   await seenFor(env.buffer, env.state).settled();
   const log = join(env.state, 'files', env.id, 'ops.jsonl');
@@ -958,8 +970,8 @@ test('版本记录读不了：列表报 log_failed，读批注给面板并标明
   const got = await panelAt(broken, thread);
   assert.deepEqual([got.proposal, got.adoptedUnreadable, 'adopted' in got], [proposal, true, false]);
   assert.deepEqual((await broken.call('threads', { file: FILE })).threads.map((one) => one.panel), [true]);
-  assert.equal((await broken.svc('POST', `/files/${broken.id}/proposals/${proposal}/trouble`, BROKEN)).status, 200);
-  assert.equal((await panelAt(broken, thread)).trouble.message, '坏了');
+  assert.equal((await trouble(broken, proposal, { reason: 'timeout' })).body.error?.code, 'log_failed', '排不出和采纳的先后，不记');
+  assert.equal(got.trouble.message, '坏了');
   assert.equal((await broken.call('read', { file: FILE })).troubleNotice, undefined);
   await broken.buffer.close();
   await seenFor(broken.buffer, env.state).settled();
