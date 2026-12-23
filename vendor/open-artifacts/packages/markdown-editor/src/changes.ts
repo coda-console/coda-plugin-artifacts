@@ -8,7 +8,7 @@ import { Annotation, Facet, StateEffect, StateField, Transaction, type ChangeSet
 import type { TextActor, TextChange, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
 /** 标在别处来的改动的事务上。 */
-export const Remote = Annotation.define<{ actor: TextActor | null; /** 人自己那次还没查清的采纳的内容。 */ own?: boolean }>();
+export const Remote = Annotation.define<{ actor: TextActor }>();
 /**
  * 标在已经写进文件、当作人的一步套进来的改动上（采纳面板）：进撤销，不算新打的字。撤销会退掉它，所以它写进来的字在 {@link typed}
  * 里和人打的一样算：别处后来写的、挨着它的字套进来时同样要让开。
@@ -256,7 +256,7 @@ export function arriving(state: EditorState, incoming: readonly TextChange[], ac
   // 分不出是谁写的，按别处的算：宁可少撤，不从别处写过的地方抽字。
   const mine = actor === 'person' && (state.facet(waits)?.open() ?? false);
   const spoiled = mine ? [] : without(written(own, state.doc, placed), state.field(replaced).ranges);
-  return [...(spoiled.length > 0 ? [voiding(state, spoiled, actor)] : []), { changes: placed, annotations: [Remote.of({ actor, own: mine }), Transaction.addToHistory.of(false)] }];
+  return [...(spoiled.length > 0 ? [voiding(state, spoiled, actor)] : []), { changes: placed, annotations: [Remote.of({ actor }), Transaction.addToHistory.of(false)] }];
 }
 /** 冲突处留下选中的那份：是人的一次改动。 */
 export const keeping = (from: number, to: number, insert: string): TransactionSpec => ({ changes: { from, to, insert }, userEvent: 'input.resolve' });

@@ -298,3 +298,35 @@ test('采纳还没查清时，不带身份到的别处写字：人那一行照�
   await w.settle();
   assert.equal(w.editor.text(), written);
 });
+
+test('已知限制：丢了回执的那次采纳不带身份到（重读现状拿到的），采纳退得掉，它写到的行里人打的字撤不掉了', async () => {
+  const typed = '宽度是 40，高度是 30。';
+  const written = '宽度是 40（含边框），高度是 30。';
+  const w = start('');
+  w.type('', typed);
+  await w.settle();
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  w.world.server.commit(written, null);
+  await w.settle();
+  late.fill(written);
+  await w.settle();
+  w.undo();
+  await w.settle();
+  assert.equal(w.editor.text(), typed);
+  assert.equal(w.editor.steps().undo, false);
+});
+
+test('已知限制：采纳插进来的一段被别处写过字，撤销键还亮着，按一下什么也不变', async () => {
+  const w = start('甲段。\n');
+  await w.adopt((text) => text.replace('甲段。', '甲段。\n\n采纳的一段话。'));
+  w.other((text) => text.replace('采纳的', '采纳过的'));
+  await w.settle();
+  const before = w.editor.text();
+  assert.equal(w.editor.steps().undo, true);
+  w.undo();
+  await w.settle();
+  assert.equal(w.editor.text(), before);
+  assert.equal(w.editor.steps().undo, false);
+});

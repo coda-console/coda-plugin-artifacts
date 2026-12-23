@@ -480,6 +480,15 @@ export async function play({ text: first, ops, unsure = false }) {
   let reading = null; // 助手读到、还没写回去的
   const doIt = {
     async inside(rng) {
+      // 多半自己先另起一行连着打两截、等它交上去、让助手读过：光靠碰上现成的，很少走得到。
+      if (!editor.composing && rng.next() < 0.7) {
+        const at = rng.pick([...editor.text().matchAll(/$/gm)].map((one) => one.index));
+        const words = mark('p') + mark('p');
+        note(`在 ${at} 另起一行连打 ${words}`);
+        editor.type(at, at, `\n${words}`);
+        await clock.run(clock.now() + 3000, tick);
+        await module('agent', () => agent.read({ file: NAME }, 's1'));
+      }
       const text = await now();
       const spots = [...text.matchAll(/⟨p\d+⟩(?=⟨p\d+⟩|字|ab)/g)].map((one) => one.index + one[0].length);
       if (spots.length === 0) return;
