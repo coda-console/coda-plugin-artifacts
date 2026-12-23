@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：白板的底边、选中条、右键各有什么
+
+规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。这里只算出「有什么」和画好要自己画的几块，还没接到外框上，界面还是原来的。
+
+| 文件 | 改动 |
+| --- | --- |
+| `chrome/facts.ts`、`chrome/rows.ts`、`chrome/selection.ts`、`chrome/menus.ts`、`chrome/bottom.ts`、`chrome/icons.ts`（新增） | 从一份快照算出底边、选中条、右键和各自点开的一层，点了只交一条命令，不碰页面。最多两级，一层里不再开菜单。 |
+| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。 |
+| `lib/free-spot.ts`（新增） | 手指点一下就放时放在哪：眼前离中间最近、不压着东西的空处；没有就往下找。 |
+| `elements/mark-across.ts` | 加整段文字贴链接、去链接（`linksInText`、`linkWholeText`），导出 `profileOf`。 |
+| `ui/StickerPicker.tsx`、`ui/LayerBar.tsx` | 贴纸目录和搜索、图层的小图拿出来给 `chrome/blocks.tsx` 用，样子和行为不变。 |
+
 ## 2026-12-24：界面外框的接口草稿
 
 路径相对 `packages/`。只有类型和用法示意，还没有实现，产物不变。
