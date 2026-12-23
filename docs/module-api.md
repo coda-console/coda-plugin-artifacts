@@ -35,7 +35,7 @@ files/<文件编号>/
   blobs/           大字段 <sha256>：ops.jsonl 和快照里不小于 4 KiB 的字符串，按内容哈希存一份（第 5 节）。不回收
   comments.json    批注线程、条目和待交队列 { rev, threads, rounds?, queue?, writers? }（第 10 节）
   deliveries.jsonl 投递记录，一行一次（第 10 节）
-  runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，第 11 节）。最多 200 个会话；写不进只留警告，读不了当没有
+  runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，第 11 节）。最多 200 个会话；写不进只留警告（内存里的值在文件空闲释放时也不丢，下一次写得进时补上），不存在或内容坏了当没有，别的读错误见第 11 节
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
 last/<散列>.json   每个会话上次打开的白板 { session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（「平台诊断」手动存的；启动有一步过了上限或出错时自动存的，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
@@ -350,6 +350,7 @@ await buffer.write(id, writes, { actor: 'agent', session, origin, writeId }); //
 //   check({ version, log, history })（log 是版本记录编号；和写入在同一个串行任务里，磁盘上的外部改动并进来之后调，抛出则整批不写）、guard（按 agent 写入的软锁和规整规则核对）
 await buffer.operation(id, 操作编号);                    // → 回执记录 | undefined
 await buffer.adoptions(id, session);                     // → 这个会话给的方案被采纳的回执记录，按先后
+await buffer.submissions(id);                            // → 全部回执记录，按先后；文件没载入或版本记录没读出来为 null。不载入文件、不进文件的队列（第 15 节）
 // 另可带 item、inferred（agent 的写归属到条目，记进操作记录）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
 await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion, before })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
 await buffer.version(id);                              // → 记进 ops.jsonl 的最新版本号（读不了版本记录为 null）；只读内存，改动告知（第 13 节）用它快速判断有没有新版本
@@ -887,6 +888,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - **整份依据**（`docs/runtime.md` 第 3 节；实现在 `runtime.mjs`，判定在 `comments.agentWrite`，与格式无关）：依据是这个会话最近一次完整读到的版本（白板的任何一次 `read`，带不带 `ids` 都算；Markdown 要整份读到，分段的合起来读全才算），或自己最近一次写成的版本，取较新的。
   - 从依据到现在有别人（人、别的会话、外部程序；同一会话视图里的人也算别人）产生的版本，整批不写，回答 `stale`，`changeNotice` 从依据起算说明变了什么（第 13 节的形状和截断规则）。分几批改了又改回也算（版本号前进了）。自己会话的版本不算。
   - 依据之后的每一版都要在版本记录里、都是自己的；缺一版（记录丢了一段）没法确认，按 `stale`。版本记录换过、版本号又对上的也按 `stale`：`runtime.json` 里和依据一起记着那一版那一批的编号（`tag`），对不上就不成立（没有 `tag` 的旧记录只比版本号）。
+  - `runtime.json` 读不出来（打开的文件太多、权限、磁盘错误；不是没有、也不是内容坏了）时不当作没读过、不缓存，下次再读：助手的写入回 `unavailable`、什么都不写（受理过的编号重交照常回原来的结果）；采纳告知这次不说；读到、写成之后要记的那一步只警告、不写盘，改动排在内存里，读得出来时按先后在盘上那份上做。读和写成的回答不受影响。
   - 核对和写入在缓冲层同一个串行任务里，磁盘上的外部改动并进来之后；先于逐条 `ifMatch`、软锁。
   - 没有依据（这个会话没读过、也没写成过）不核对，行为和没有这个功能时一样。
   - `stale` 之后要重新 `read` 才有新依据；只看到告知不算读过。
@@ -1289,7 +1291,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - 记为 `person` 和 `session`。依据要和现在的版本**完全相等**（先把磁盘上的外部改动并进来再比）：不等回 409 `stale`，带 `current`，什么都不写；同一编号可以拿新依据重算后再交。
 - `basis.log` 是快照里的 `log`（第 3 节），可不给。给了且和现在这本版本记录的编号不一样（记录换过、版本号又对上了）同样回 `stale`，这时 `current` 可能等于 `basis.version`；不给就只比版本号。
 - 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
-- 写成后调 `proposals.adopted(文件编号, 方案编号, { operation, version, at, inputs })`。它出错只留警告（提交已经记进版本记录）；同一编号重交时**会再调一次**，实现要按 `operation` 认重复。
+- 写成后调 `proposals.adopted(文件编号, 方案编号)`，让方案的存储通知开着的页面；采纳本身只在版本记录里（第 15 节）。它出错只留警告，不让提交失败。事后认出来的重交不再调。
 - 同一编号、同样内容（`writes`、`proposal`、`inputs`、`session`；不含依据）再交：回原来的回执，不重复写。内容不同回 409 `operation_reused`。文件已经被移走、载入不了时，只凭版本记录认重交，照样回原来的回执。
 
 回答（回执）：
@@ -1315,15 +1317,22 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, title, controls, compute?, presets, adopted: [{ operation, version, at, inputs }], trouble?: { reason, message, inputs?, at } }`（`trouble` 另有一个只在盘上的 `heard`：告知过没有）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, heard? } }`（`heard`：告知过没有，只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
+
+**采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
+
+版本记录读不了时不当作没采纳过：`list`（和读取路由）抛 `log_failed`（没有面板时照常回空的）；`panelOf` 照给面板，没有 `adopted`、多一个 `adoptedUnreadable: true`，问题照记着的给；`trouble()` 当新的问题记；`troubles()` 抛出，这次不说、不记为听过。
+
+上报过问题之后采纳成功过（采纳的 `at` 不早于上报的 `at`），那个问题就不算了：列表、`panelOf`、告知、`trouble()` 认不认作同一个问题，四处都这么推，盘上那条不动。`trouble()` 记的 `at` 晚于已有的每一次采纳（同一毫秒里先采纳后出的问题仍算数）。
 
 - 一条批注只有一块当前的面板：同一条上再给一块，旧的去掉。采纳过的记录在版本记录里还查得到。
 - 面板和批注里那句话分在两个文件里，不是一起写的。交面板时先放新的（记 `pending`）、原来那块留着（`add` 带 `hold`），批注账写成了调 `keep()` 收掉原来的、去掉 `pending`，没写成调 `drop()` 撤掉新的。这期间记录里同一条批注有两块，读的一方只认后放的。
 - 进程死在中间以批注账为准：账里那条线程记着它现在带哪块（`panelId`，和那句话同一次写盘；只在账里，交给视图和工具的线程不带）。载入时还带 `pending` 的面板，账里记着它才算数，否则当没放过。所以死在账写盘前，原来的面板和回复都在、像什么都没发生；死在账写盘后，新面板和新回复都在。没有 `pending` 的记录（含以前写下的）照旧认后放的。
 - 批注线程删了，面板跟着删（`comments.remove` 删整条时在同一个队列任务里调 `dropThread`）；关闭、重新打开不动它。载入时按批注账清掉线程不在账里的（还没有账就是一个也没有）；批注账读不了时不清。
 - 删、撤写不进盘时，内存里照样拿掉（留着的话它还能被采纳）。
-- 每个文件最多 40 块，超了去掉最旧的；新面板确认下来（`keep()`）之后才挤掉。一块最多记最近 20 次采纳。
+- 每个文件最多 40 块，超了去掉最旧的；新面板确认下来（`keep()`）之后才挤掉。
 - 内容坏了（不是 JSON、结构不对）当作没有面板，版本号改用现在的秒数（不比坏之前小），下次改动时重写。别的读错误（权限、是个目录等）抛 `unavailable`，不缓存。
+- 加锁顺序是 批注 → 缓冲层 → 方案（提交在缓冲层的队里核对面板还在不在），所以这里的队列任务不等缓冲层的队列，回执在队列外面取。`list` 先取面板和 `rev`、再取回执：回答里的 `rev` 不会比内容新。
 - 缓冲层释放这个文件时丢掉缓存。
 
 `proposalsFor(buffer, state)` 回答这个缓冲层的那一份（服务、工具、批注用同一份）：
@@ -1333,7 +1342,8 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 | `list(id)` | `{ rev, proposals }`，先给的在前；文件没登记过抛 `not_found` |
 | `get(id, 方案编号)` | `{ id, title, session, item }`；没有这块为 `null`（提交用） |
 | `add(id, { thread, item, latest, session, panel, hold? })` | `{ id, item }`；`panel` 是 `checkProposal` 的结果。`hold` 为真另带 `keep()`、`drop()` |
-| `adopted(id, 方案编号, { operation, version, at, inputs })` | 同一个 `operation` 只记一次；这块已经没了什么都不做。留满 20 次后比留着的都早的（版本号、时间都不比它们大）当作记过了。晚于 `trouble` 的采纳才清掉它 |
+| `adopted(id, 方案编号)` | 这块被采纳了（提交已经写进版本记录）：`rev` 加一、推事件。写不进盘照样推；这块已经没了什么都不做 |
+| `threads(id)` | 有面板的批注线程编号（批注列表标记用，不读版本记录） |
 | `trouble(id, 方案编号, { reason, message?, inputs? })` | `{ rev }`（上报路由用） |
 | `troubles(id, 会话)` | 这个会话给的面板里还没听过的上报（告知用） |
 | `panelOf(id, 线程编号)` | 读批注时带的 `panel`，没有为 `null` |
@@ -1343,12 +1353,12 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
-- 有增减、被采纳或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减，视图可以照 `comments` 事件的办法按它认新旧。
+- 有增减、被采纳或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
   - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`。
   - 只留最近一次。`reason` 和截短后的 `message` 都没变就是同一个问题（拖动时取值一直在变，不算），不写盘、不推事件，记着的还是第一次的取值和时间。
-  - 之后采纳成功就清掉（同一编号重交、补记上报之前的采纳都不算）；换了新面板自然没有。
+  - 之后采纳成功就不算了（上报之前的采纳、同一编号重交都不算），再报同样的问题当新的；换了新面板自然没有。
 
 ### 告诉助手：`troubleNotice`
 
@@ -1356,7 +1366,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 读批注时看到面板
 
-`artifact@1` 的 `thread` 结果多一个 `panel`：`{ proposal, title, controls, compute?, presets, adopted?: { version, at, inputs }, trouble? }`（`adopted` 是最近一次），没有面板不带这个键；`threads` 列表上有面板的带 `panel: true`，不带内容。谁读都看得到。读它不算听过告知。方案记录读不了时这两处只是不带面板，读批注照常。工具声明没有变。
+`artifact@1` 的 `thread` 结果多一个 `panel`：`{ proposal, title, controls, compute?, presets, adopted?: { version, at, inputs }, trouble? }`（`adopted` 是最近一次；版本记录读不了时换成 `adoptedUnreadable: true`），没有面板不带这个键；`threads` 列表上有面板的带 `panel: true`，不带内容。谁读都看得到。读它不算听过告知。方案记录（`proposals.json`）读不了时这两处只是不带面板，读批注照常。工具声明没有变。
 
 ### `artifact@1` 的 `propose`
 

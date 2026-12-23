@@ -2,7 +2,9 @@
 // - 依据（第 3 节）按文件和会话记：最近一次完整读到的版本，或自己最近一次写成的版本，取较新的。存在状态目录的 files/<编号>/runtime.json：
 //   { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（tag：那一版那一批的编号，版本记录换过、版本号又对上时靠它认出不是同一版；
 //   没有 tag 的旧记录只比版本号。heard：这个会话已确认听过的最后一次采纳的操作编号）。
-//   写不进只留一条警告（值留在内存里）；读不了、结构不对当没有。
+//   写不进只留一条警告（值留在内存里，文件空闲释放时也不丢，下一次写得进时一起补上）；
+//   文件不存在、内容坏了（不是 JSON、结构不对）当没有。别的读错误不当没有、不缓存，下次再读：这时助手的写入以 unavailable 失败（没法核对，
+//   什么都不写），采纳告知这次不说；读到、写成之后要记的那一步只警告、不写盘（不能盖掉别的会话的），改动排在内存里，读得出来时按先后在盘上那份上做。
 // - 核对依据不在这里做：缓冲层在写入的同一个串行任务里（磁盘上的外部改动并进来之后）调这里给的判断（unchangedSince、exactly）。
 // - 操作编号：同一编号、同样的内容回答原来的结果（缓冲层按版本记录认，进程重启后也认得）；同一编号内容不同报 operation_reused。
 import { randomBytes } from 'node:crypto';
@@ -84,6 +86,8 @@ export function createRuntime({ state, buffer }) {
   const queues = new Map();
   const streaks = new Map(); // 文件编号 + 会话 → 连着几次 stale（只在内存里）
   const telling = new Map(); // 文件编号 + 会话 → 已经告知、还没确认的最后一次采纳的操作编号
+  const unsaved = new Set(); // 内存里记下了、还没写进盘的文件编号
+  const waiting = new Map(); // 文件编号 → 盘上那份读不出来时没做成的改动 [会话, change]，按先后
   const pathOf = (id) => join(fileDir(state, id), RUNTIME_FILE);
   const keyOf = (id, session) => `${id}\0${session}`;
 
@@ -94,32 +98,68 @@ export function createRuntime({ state, buffer }) {
     tail.then(() => queues.get(id) === tail && queues.delete(id));
     return run;
   };
+  // 盘上记着的：会话 → 记下的字段。没有这个文件、内容坏了是空的；别的读错误抛 unavailable。
+  const read = async (id) => {
+    let text;
+    try {
+      text = await readFile(pathOf(id), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return new Map();
+      throw new BufferError('unavailable', `依据记录（${RUNTIME_FILE}）读不了：${error.message}`);
+    }
+    try {
+      const stored = JSON.parse(text);
+      if (stored?.v === 1 && isObject(stored.sessions)) return new Map(Object.entries(stored.sessions).filter(([, one]) => isObject(one)));
+    } catch {
+      // 和结构不对一样处理。
+    }
+    return new Map();
+  };
+  // 在记录上做一个改动（`change(现在的)` 回答要换成的字段，什么都不换回答 null），改了的挪到最后（超过上限时丢最久没动的）。回答改了没有。
+  const apply = (sessions, session, change) => {
+    const before = sessions.get(session) ?? {};
+    const changed = change(before);
+    if (!changed) return false;
+    sessions.delete(session);
+    sessions.set(session, { ...before, ...changed, at: new Date().toISOString() });
+    return true;
+  };
+  // 读不出来期间没做成的改动，读出来时补做。要在盘上那份上做：改什么可能看它现在记着什么。
   const load = (id) => {
     if (!files.has(id)) {
-      files.set(id, readFile(pathOf(id), 'utf8').then((text) => {
-        const stored = JSON.parse(text);
-        if (stored?.v !== 1 || !isObject(stored.sessions)) return new Map();
-        return new Map(Object.entries(stored.sessions).filter(([, one]) => isObject(one)));
-      }).catch(() => new Map()));
+      const loading = read(id).then((sessions) => {
+        for (const [session, change] of waiting.get(id) ?? []) if (apply(sessions, session, change)) unsaved.add(id);
+        waiting.delete(id);
+        return sessions;
+      });
+      files.set(id, loading);
+      loading.catch(() => files.get(id) === loading && files.delete(id)); // 这次读不了不记住
     }
     return files.get(id);
   };
-  buffer.onRelease?.((id) => enqueue(id, () => files.delete(id)));
+  // 盘上没有的不能随缓存丢掉：丢了依据，下一次写就当这个会话没读过、不做整份的核对。
+  buffer.onRelease?.((id) => enqueue(id, () => unsaved.has(id) || files.delete(id)));
 
   const entryOf = (id, session) => enqueue(id, async () => (await load(id)).get(session) ?? {});
-  /** 改一个会话记下的东西：`change(现在的)` 回答要换成的字段，什么都不换回答 null。 */
+  /** 改一个会话记下的东西（`change` 见 apply）。内存里有盘上没有的时，这一笔什么都不改也写一次。 */
   const update = (id, session, change) => enqueue(id, async () => {
-    const sessions = await load(id);
-    const before = sessions.get(session) ?? {};
-    const changed = change(before);
-    if (!changed) return;
-    sessions.delete(session);
-    sessions.set(session, { ...before, ...changed, at: new Date().toISOString() });
+    let sessions;
+    try {
+      sessions = await load(id);
+    } catch (error) {
+      waiting.set(id, [...(waiting.get(id) ?? []), [session, change]]);
+      console.warn(`${error.message}，要记的这一笔先留在内存里`);
+      return;
+    }
+    if (!apply(sessions, session, change) && !unsaved.has(id)) return;
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value); // 按最近一次改动排，丢最久没动的
     try {
       await writeAtomic(pathOf(id), JSON.stringify({ v: 1, sessions: Object.fromEntries(sessions) }, null, 2) + '\n');
+      unsaved.delete(id);
     } catch (error) {
-      if (error.code !== 'ENOENT') console.warn(`依据没写进 ${pathOf(id)}：${error.message}`);
+      if (error.code === 'ENOENT') return; // 这个文件的状态目录没了
+      unsaved.add(id);
+      console.warn(`依据没写进 ${pathOf(id)}：${error.message}`);
     }
   });
   // 依据只往新的走；记下的比现在的版本还新（换过状态目录）就以这次的为准。
@@ -127,7 +167,8 @@ export function createRuntime({ state, buffer }) {
     if (!isVersion(version)) return;
     const head = await buffer.version(id);
     const log = await readHistory(state, id).catch(() => null);
-    const tagAt = (v) => (log ? tagOf(log, v) : undefined);
+    const tags = new Map(log?.versions.map((one) => [one.v, one.entries[0].b]));
+    const tagAt = (v) => tags.get(v);
     await update(id, session, ({ basis, tag }) => {
       // 记下的依据还算数：不比现在的版本新，记录里那一版还是当时那一批。
       const valid = isVersion(basis) && basis <= head && (tag === undefined || tagAt(basis) === tag);
@@ -163,9 +204,11 @@ export function createRuntime({ state, buffer }) {
       await advance(id, session, snapshot.version);
       return snapshot;
     },
-    /** 这个会话现在的依据 { version, tag? }（交给 unchangedSince）；没读过、没写过为 null。 */
+    /** 这个会话现在的依据 { version, tag? }（交给 unchangedSince）；没读过、没写过为 null。记录读不出来抛 unavailable：不能当没读过。 */
     basisOf: async (id, session) => {
-      const { basis, tag } = await entryOf(id, session);
+      const { basis, tag } = await entryOf(id, session).catch((error) => {
+        throw new BufferError(error.code, `${error.message}。没法核对这份文件在你读过之后别人改过没有，这次什么都没写；可以再试`);
+      });
       return isVersion(basis) ? { version: basis, ...(tag === undefined ? {} : { tag }) } : null;
     },
     /** 写成了：产生了版本（`version` 不为 null）就记为依据；连着 stale 的次数清零。 */
@@ -205,7 +248,7 @@ export function createRuntime({ state, buffer }) {
     /**
      * 人（视图）的提交（docs/module-api.md 第 14 节）：{ session, basis, operation, proposal?, inputs?, writes }。记为 person；
      * 依据要和现在的版本完全相等。`comments`：批注（方案归到某条交办时，写入和它的队列排在一起）；
-     * `proposals`：方案的存储 { get(文件编号, 方案编号), adopted(文件编号, 方案编号, 采纳记录) }，没有注入时带方案的提交报 not_found。
+     * `proposals`：方案的存储 { get(文件编号, 方案编号), adopted(文件编号, 方案编号)（写成了，通知它） }，没有注入时带方案的提交报 not_found。
      * 回答回执。
      */
     async commit(id, body, { comments, proposals = null }) {
@@ -223,22 +266,7 @@ export function createRuntime({ state, buffer }) {
       if (other) throw new BufferError('invalid', `提交只能写 ${format.labels.persistedPaths}：${other.path}`);
       const request = requestOf({ actor: 'person', session, writes, proposal, inputs });
 
-      // 采纳记到方案上。提交已经落进版本记录，这里出错不让提交失败；同一编号重交时会再记一次，所以对方要按 operation 认重复。
-      const adopted = async (receipt) => {
-        // 取值读不出来的重交不记：第一次提交时记过了，再记只会留下一份空的取值。
-        if (!receipt.proposal || !proposals || receipt.inputsUnreadable) return;
-        const { operation: done, version, at, inputs: values } = receipt;
-        try {
-          await proposals.adopted(id, receipt.proposal.id, { operation: done, version, at, inputs: values });
-        } catch (error) {
-          console.warn(`采纳没记到方案 ${receipt.proposal.id} 上（提交 ${done} 已经写进版本记录）：${error.message}`);
-        }
-      };
-      const finish = async (record) => {
-        const receipt = await receiptFor(id, record);
-        await adopted(receipt);
-        return receipt;
-      };
+      const finish = (record) => receiptFor(id, record);
       // 先认重交：受理过的提交带的是旧依据，方案也可能已经删了，文件也可能已经不在了（那就只看版本记录）。
       const prior = await buffer.operation(id, operation).catch(async (error) => {
         const recorded = await readHistory(state, id).then((history) => receiptsOf(history).find((one) => one.operation === operation), () => undefined);
@@ -278,6 +306,14 @@ export function createRuntime({ state, buffer }) {
       // 带方案的提交和批注的改动（删批注、换面板）排同一个队列：核对过面板到写进去之间插不进它们。
       // 互相等的顺序只有 批注 → 缓冲层 → 方案，没有反过来的。
       const { record } = info ? await comments.exclusive(id, write) : await write();
+      // 采纳已经记进版本记录，这里只是让开着的页面重取面板：出错不让提交失败。
+      if (info) {
+        try {
+          await proposals.adopted(id, proposal);
+        } catch (error) {
+          console.warn(`方案 ${proposal} 被采纳了（提交 ${operation}），页面没得到通知：${error.message}`);
+        }
+      }
       return finish(record);
     },
 
@@ -290,7 +326,7 @@ export function createRuntime({ state, buffer }) {
     },
 
     /**
-     * 方案 `proposal` 的全部采纳 [{ operation, version }]，按先后：视图据此一路追到第一次采纳之前。取自版本记录，方案上记着的只有最近几次。
+     * 方案 `proposal` 的全部采纳 [{ operation, version }]，按先后：视图据此一路追到第一次采纳之前。取自版本记录，面板列表上只带最近几次。
      * 没产生版本的（取值没变）不算。只读版本记录，不载入文件。
      */
     adoptionsOf: async (id, proposal) => (await recorded(id))

@@ -222,7 +222,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const meta = await fileOf(input, session);
       const status = input.status ?? 'open';
       const { threads } = await comments.list(meta.id);
-      const panels = await panelRead(async () => new Set((await proposals.list(meta.id)).proposals.map((one) => one.thread)));
+      const panels = await panelRead(() => proposals.threads(meta.id));
       return { file: meta.path, threads: threads.filter((one) => status === 'all' || one.status === status).map((one) => ({ ...threadSummary(one), ...(panels?.has(one.id) ? { panel: true } : {}) })) };
     },
     // thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。

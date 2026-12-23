@@ -1250,6 +1250,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         return one.operations.get(operationId) ?? null;
       });
     }),
+    /**
+     * 已载入、版本记录读出来了的文件内存里的全部回执，按先后；别的为 null（调用方自己读版本记录）。不载入文件，也不进这个文件的队列：
+     * 方案存储在提交排队核对面板的当口也要能回答（proposals.mjs）。
+     */
+    submissions: live(async (id) => {
+      const one = await loaded.get(id)?.catch(() => null);
+      return one && one.version !== null ? [...one.operations.values()] : null;
+    }),
     /** 会话 `session` 给的方案被采纳的回执，按先后。 */
     adoptions: live(async (id, session) => {
       const one = await board(id);

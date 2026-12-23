@@ -2,17 +2,19 @@
 // 白板经 agent 工具和服务路由测；末尾几条在别的格式（test/support/text-format.mjs）上跑同一套。
 // 方案的存储用假的（{ get, adopted }）。
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
-import { runtimeFor } from '../plugin/lib/runtime.mjs';
+import { RUNTIME_FILE, createRuntime, runtimeFor } from '../plugin/lib/runtime.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
-import { baselineEnv, editFile } from './support/baseline.mjs';
+import { baselineEnv, editFile, failure } from './support/baseline.mjs';
+import { failRead, failRename } from './support/faults.mjs';
 import { FILE, answer, loadLib, startEnv } from './support/env.mjs';
 import { handOut } from './support/items.mjs';
 import { kindOf, readEvents, readOps, request, setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
@@ -204,6 +206,137 @@ test('没有改动的写入也认编号（不产生版本），重启后查得�
   assert.deepEqual([status, body.version, body.changed, body.actor, body.session], [200, 1, [], 'agent', 's1']);
 });
 
+test('依据没写进盘：文件空闲释放后内存里那份还在，下一次写照样按它核对', async (t) => {
+  const env = await env3(t);
+  t.mock.method(console, 'warn', () => {});
+  let release;
+  const runtime = createRuntime({ state: env.state, buffer: { onRelease: (listener) => (release = listener), version: env.buffer.version, snapshot: env.buffer.snapshot } });
+  const restore = failRename(join(env.state, 'files', env.id, RUNTIME_FILE));
+  try {
+    await runtime.read(env.id, 's1', 1);
+  } finally {
+    restore();
+  }
+  await release(env.id);
+  assert.equal((await runtime.basisOf(env.id, 's1'))?.version, 1);
+  // 之后写得进了：盘上补齐，释放照常丢缓存。
+  await runtime.read(env.id, 's2', 1);
+  await release(env.id);
+  assert.equal((await runtime.basisOf(env.id, 's1'))?.version, 1);
+});
+
+/** 几个会话读过之后重启（内存里的记录没了），回答新环境和 runtime.json 的路径。 */
+async function readThenRestart(t, sessions) {
+  const env = await env3(t);
+  for (const session of sessions) await read(env, session);
+  const again = await restart(t, env);
+  for (const session of ['s2', 's3']) again.mock.threads[session] = workspaceOf(env.workspace);
+  again.runtime = runtimeFor(again.buffer, again.state);
+  return { env: again, record: join(env.state, 'files', env.id, RUNTIME_FILE) };
+}
+
+test('依据记录读不出来（不是没有、也不是内容坏了）：助手的写入明确失败、什么都不写，记录不被盖掉；读得出来之后别的会话的依据还在、照常核对', async (t) => {
+  const { env, record } = await readThenRestart(t, ['s1', 's2']);
+  t.mock.method(console, 'warn', () => {});
+  const before = await readFile(record, 'utf8');
+  const restore = failRead(record);
+  try {
+    const refused = await failure(() => write(env, [add('a1')]));
+    assert.equal(refused.code, 'unavailable');
+    assert.match(refused.message, /依据记录.*读不了.*什么都没写.*再试/);
+    assert.equal(await versionOf(env), 1);
+    // 读照常（s3 头一次读），只是依据先记在内存里，不写盘。
+    assert.ok((await read(env, 's3')).elements);
+    assert.equal(readFileSync(record, 'utf8'), before);
+  } finally {
+    restore();
+  }
+  await person(env, [update('elements/e3', { x: 5 })]);
+  for (const session of ['s1', 's2', 's3']) {
+    const stale = await write(env, [add(`from-${session}`)], { session });
+    assert.deepEqual([stale.written, stale.stale], [false, true], session);
+  }
+  await read(env, 's1');
+  assert.equal((await write(env, [add('a1')])).written, true);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(record, 'utf8')).sessions).sort(), ['s1', 's2', 's3']);
+});
+
+test('依据记录读不出来时读到的依据：读得出来之后并到盘上那份上面，还没写盘时文件释放也不丢', async (t) => {
+  const env = await env3(t);
+  t.mock.method(console, 'warn', () => {});
+  let release;
+  const runtime = createRuntime({ state: env.state, buffer: { onRelease: (listener) => (release = listener), version: env.buffer.version, snapshot: env.buffer.snapshot } });
+  const restore = failRead(join(env.state, 'files', env.id, RUNTIME_FILE));
+  try {
+    await runtime.read(env.id, 's1', 1);
+    await assert.rejects(runtime.basisOf(env.id, 's1'), { code: 'unavailable' });
+  } finally {
+    restore();
+  }
+  assert.equal((await runtime.basisOf(env.id, 's1'))?.version, 1);
+  await release(env.id);
+  assert.equal((await runtime.basisOf(env.id, 's1'))?.version, 1);
+  // 之后哪怕这一笔什么都不改，也把内存里多出来的补进盘里。
+  await runtime.read(env.id, 's1', 1);
+  assert.equal(JSON.parse(await readFile(join(env.state, 'files', env.id, RUNTIME_FILE), 'utf8')).sessions.s1.basis, 1);
+});
+
+test('依据记录读不出来期间要记的：读得出来时按先后在盘上那份上做，结果和一直读得出一样', async (t) => {
+  const env = await env3(t);
+  t.mock.method(console, 'warn', () => {});
+  await person(env, move(10));
+  await read(env);
+  const again = await restart(t, env);
+  const runtime = runtimeFor(again.buffer, again.state);
+  const restore = failRead(join(env.state, 'files', env.id, RUNTIME_FILE));
+  try {
+    await runtime.read(again.id, 's1', 1); // 更旧的一版：依据只往新的走
+  } finally {
+    restore();
+  }
+  assert.equal((await runtime.basisOf(again.id, 's1')).version, 2);
+});
+
+test('写成之后记依据时记录读不出来：回答照样是写成了', async (t) => {
+  const env = await env3(t);
+  t.mock.method(console, 'warn', () => {});
+  const writes = [add('a1')];
+  assert.equal((await write(env, writes, { operation: 'op-1' })).written, true);
+  const again = await restart(t, env);
+  // 同一编号重交：不用核对依据，写成之后记依据那一步读不出记录。
+  const restore = failRead(join(env.state, 'files', env.id, RUNTIME_FILE));
+  try {
+    const resent = await write(again, writes, { operation: 'op-1' });
+    assert.deepEqual([resent.written, resent.version], [true, 2]);
+  } finally {
+    restore();
+  }
+});
+
+test('采纳告知碰到依据记录读不出来：这次不说，读照常；读得出来了再说', async (t) => {
+  const env = await env3(t);
+  t.mock.method(console, 'warn', () => {});
+  const { commit } = commitEnv(env, { 'pr-1': { ...INFO, session: 's1' } });
+  await read(env);
+  assert.equal((await commit(adopt(1, 'c-1', move(20)))).status, 200);
+  const again = await restart(t, env);
+  const restore = failRead(join(env.state, 'files', env.id, RUNTIME_FILE));
+  try {
+    const got = await read(again);
+    assert.ok(got.elements);
+    assert.equal(got.adoptNotice, undefined);
+  } finally {
+    restore();
+  }
+  assert.equal((await read(again)).adoptNotice.total, 1);
+});
+
+test('依据记录没有、内容坏了：照旧当没有', async (t) => {
+  const { env, record } = await readThenRestart(t, ['s1']);
+  await writeFile(record, '{ 坏的');
+  assert.equal(await env.runtime.basisOf(env.id, 's1'), null);
+});
+
 // ---- 提交（第 4.5、5.1 节）----
 
 const INFO = { id: 'pr-1', title: '间距', session: 's1', item: null };
@@ -211,8 +344,8 @@ function commitEnv(env, entries = { 'pr-1': INFO }, { failing = false } = {}) {
   const adopted = [];
   const proposals = {
     get: async (id, proposal) => entries[proposal] ?? null,
-    adopted: async (id, proposal, record) => {
-      adopted.push([proposal, record]);
+    adopted: async (id, proposal) => {
+      adopted.push(proposal);
       if (failing) throw new Error('记不下');
     },
   };
@@ -233,7 +366,7 @@ test('提交：记为人，回执写明版本、改了哪些、方案和取值�
   const { status, body: receipt } = await commit(adopt(2, 'c-1', move(20), { inputs }));
   assert.equal(status, 200);
   assert.deepEqual({ ...receipt, at: null }, { operation: 'c-1', version: 3, at: null, actor: 'person', session: 's9', changed: ['elements/e3'], proposal: { id: 'pr-1', title: '间距' }, inputs });
-  assert.deepEqual(adopted, [['pr-1', { operation: 'c-1', version: 3, at: receipt.at, inputs }]]);
+  assert.deepEqual(adopted, ['pr-1']);
   await person(env, move(30), 's9');
   const { versions } = await env.call('versions', { file: FILE });
   assert.deepEqual(versions.slice(0, 3).map((line) => [line.version, line.actor, line.operation, line.proposal?.id]), [[4, 'person', undefined, undefined], [3, 'person', 'c-1', 'pr-1'], [2, 'person', undefined, undefined]]);
@@ -267,20 +400,21 @@ test('提交的依据要和现在的版本完全相等：别人改过、还没�
   assert.equal((await commit(adopt(3, 'c-1', move(20)))).status, 200, '拿现在的版本重算后，同一个编号可以再交');
 });
 
-test('提交的重交：回答原来的回执、不重复写，再记一次采纳；同时发两次也只写一次；记采纳出错不让提交失败', async (t) => {
+test('提交的重交：回答原来的回执、不重复写；同时发两次也只写一次；通知采纳出错不让提交失败', async (t) => {
   const env = await env3(t);
   t.mock.method(console, 'warn', () => {});
   const { commit, adopted } = commitEnv(env, { 'pr-1': INFO }, { failing: true });
   const request1 = adopt(1, 'c-1', move(20));
   const both = await Promise.all([commit(request1), commit(request1)]);
+  const notified = adopted.length;
+  assert.ok(notified >= 1);
   assert.deepEqual(both.map((one) => one.status), [200, 200]);
   assert.deepEqual(both[0].body, both[1].body);
   assert.equal(await versionOf(env), 2);
   await person(env, move(99), 's9');
   assert.deepEqual((await commit(request1)).body, both[0].body);
   assert.equal((await docOf(env, 'elements/e3')).x, 99);
-  assert.ok(adopted.length >= 3);
-  assert.equal(new Set(adopted.map(([, record]) => record.operation)).size, 1);
+  assert.equal(adopted.length, notified, '认出来的重交不再通知');
   assert.equal((await commit(adopt(1, 'c-1', move(21)))).body.error.code, 'operation_reused');
 });
 

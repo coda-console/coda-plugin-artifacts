@@ -15,6 +15,9 @@
 //   4. 改名做成了、标记没记上，外部整个换掉成别的内容：外部改回写之前的值的地方，认不认得出都行。
 //   5. 版本记录缺了该有的东西（「打算写」、外部改动、冲突行没记上）：只要求回过成功的改动在文件里或冲突记录里，
 //      外部写的新值（模块从没见过的）不被盖掉。
+//
+// 多数提交是按一块面板的采纳（改白板标题的除外，面板不许）：每次重启后和收尾时，面板列表上的采纳要和自己发过的提交对得上
+// ——回过 200 的一次不少、先后照发的先后，列出来的每一次都能按编号查到同样的回执，没列出来的查不到；文件没载入时读到的也一样。
 import { createHash } from 'node:crypto';
 import { readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -23,6 +26,7 @@ import { createComments } from '../../plugin/lib/comments.mjs';
 import { fileDir } from '../../plugin/lib/files.mjs';
 import { boardFormat } from '../../plugin/lib/formats/board.mjs';
 import { stateAt } from '../../plugin/lib/history.mjs';
+import { MAX_ADOPTIONS, proposalsFor } from '../../plugin/lib/proposals.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
 import { failRename, journal, linesOf } from './faults.mjs';
 import { mockCoda, request, setup, workspaceOf } from './mock-coda.mjs';
@@ -73,13 +77,15 @@ export async function runSequence(seed, { steps = 16 } = {}) {
     opened.push(buffer);
     const comments = createComments({ host, state, buffer });
     const handler = filesHandler(buffer, comments, state);
-    env = { buffer, handler };
+    env = { buffer, handler, comments };
     env.id = (await buffer.open({ session: 's1', path: 'board.board.json' })).id;
   };
 
   const trace = [];
   const violations = [];
-  const stats = { restarts: 0, exact: 0, loose: 0, commits: 0, tears: 0, restoredAfterWrite: 0, restoredBeforeWrite: 0, unrecordable: 0, nudged: 0 };
+  const stats = { restarts: 0, exact: 0, loose: 0, commits: 0, adoptions: 0, tears: 0, restoredAfterWrite: 0, restoredBeforeWrite: 0, unrecordable: 0, nudged: 0 };
+  const sent = []; // 按面板采纳的提交，按发的先后：{ operation, inputs, acked }
+  let panel; // 那块面板的编号
   const fail = (message) => violations.push(`第 ${trace.length} 步 ${message}`);
   const required = []; // { key, mine, theirs?, unwritten（记不进去、还只在内存里）, lost（没记进去进程就停了） }
   const excused = []; // 可以记也可以不记的冲突
@@ -96,6 +102,9 @@ export async function runSequence(seed, { steps = 16 } = {}) {
     board.items.push(EXTRA);
     await writeFile(file, JSON.stringify(board));
     await start();
+    const { id: thread } = await env.comments.create(env.id, { anchor: '', label: 'Whole board', location: {}, text: '调一调', session: 's1' });
+    const controls = [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 1e6, step: 1, value: 0 }];
+    panel = (await proposalsFor(env.buffer, state).add(env.id, { thread, item: null, session: 's1', panel: { title: '松紧', compute: '() => []', controls, presets: [] } })).id;
     const log = join(fileDir(state, env.id), 'ops.jsonl');
     watch = journal(log, file);
     const memory = fieldsOfText(await readFile(file, 'utf8'));
@@ -231,6 +240,24 @@ export async function runSequence(seed, { steps = 16 } = {}) {
         memory[key] = now[key];
         base[key] = fields[key];
       }
+    };
+
+    const checkAdoptions = async (handler) => {
+      const get = async (path) => {
+        const reply = await request(handler, 'GET', `/files/${env.id}/${path}`);
+        return { status: reply.status, body: await reply.json() };
+      };
+      const list = await get('proposals');
+      if (list.status !== 200 || list.body.proposals.length !== 1) return fail(`面板列表读不出来：${list.status} ${JSON.stringify(list.body).slice(0, 200)}`);
+      const { adopted } = list.body.proposals[0];
+      const recorded = []; // 按编号查得到的（回过 200 的一定要查得到；没回成的可能记上了）
+      for (const one of sent) {
+        const { status, body } = await get(`operations/${one.operation}`);
+        if (status === 200) recorded.push({ operation: body.operation, version: body.version, at: body.at, inputs: body.inputs });
+        else if (one.acked) fail(`${one.operation} 回过 200，按编号查是 ${status}`);
+      }
+      const want = JSON.stringify(recorded.slice(-MAX_ADOPTIONS));
+      if (JSON.stringify(adopted) !== want) fail(`面板上的采纳和回执不一致：${JSON.stringify(adopted.map((one) => one.operation))} ≠ ${want.slice(0, 400)}`);
     };
 
     // 做一个动作并对照模型。run 回答成功写进去的字段（在看到外部改动之后生效）。
@@ -372,10 +399,20 @@ export async function runSequence(seed, { steps = 16 } = {}) {
         }
         const { version, log } = await env.buffer.snapshot(env.id);
         const body = { basis: { kind: 'artifact', version, ...(log ? { log } : {}) }, operation: `op${counter += 1}`, writes: changes.map((one) => one.write) };
+        // 按编号定要不要带面板，不用随机数：加这一项之前的种子排出的动作序列不变。
+        const adoption = counter % 4 !== 0 && changes.every((one) => one.key !== 'title') ? { operation: body.operation, inputs: { gap: counter }, acked: false } : null;
+        if (adoption) {
+          Object.assign(body, { proposal: panel, inputs: adoption.inputs });
+          sent.push(adoption);
+        }
         const reply = await request(env.handler, 'POST', `/files/${env.id}/commit`, body);
         trace.push(`提交 ${changes.map((one) => `${one.key}=${one.value}`)} → ${reply.status}`);
         if (reply.status !== 200) return tornFull() ? changes : [];
         stats.commits += 1;
+        if (adoption) {
+          adoption.acked = true;
+          stats.adoptions += 1;
+        }
         operations.push({ body, receipt: await reply.json(), changes });
         return changes;
       }),
@@ -427,7 +464,7 @@ export async function runSequence(seed, { steps = 16 } = {}) {
         if (watch.state.dead) {
           watch.state.dead = false;
           await actions.restart();
-        }
+        } else await checkAdoptions(env.handler);
       },
       resend: async () => {
         if (operations.length === 0) return;
@@ -518,6 +555,12 @@ export async function runSequence(seed, { steps = 16 } = {}) {
     await actions.flush();
     if ((await readFile(file, 'utf8')) !== settled || (await readFile(log, 'utf8')) !== logged) fail('再载入一次又改了东西');
     if (differing(fieldsOfText(settled), memory) !== '') fail(`最后文件里不是应该的：${differing(fieldsOfText(settled), memory)}`);
+    await checkAdoptions(env.handler);
+    // 文件没载入时读到的也一样。
+    const cold = createBuffer({ host, state, writeDelayMs: 1e9, idleMs: 1e9, heartbeatMs: 1e9, watchDelayMs: 1e9 });
+    opened.push(cold);
+    await checkAdoptions(filesHandler(cold, createComments({ host, state, buffer: cold }), state));
+    if (cold.loaded().length > 0) fail('读面板列表把文件载入了');
     for (const { body, receipt, changes } of operations) {
       const reply = await request(env.handler, 'POST', `/files/${env.id}/commit`, body);
       const again = await reply.json();

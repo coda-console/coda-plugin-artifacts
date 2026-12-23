@@ -14,6 +14,7 @@ import { MAX_ADOPTIONS, MAX_PROPOSALS, MAX_TROUBLE_MESSAGE, PROPOSALS_FILE, crea
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { baselineEnv, failure } from './support/baseline.mjs';
 import { FILE, answer, loadLib, startEnv } from './support/env.mjs';
+import { failRename } from './support/faults.mjs';
 import { handOut, roundsOf } from './support/items.mjs';
 import { request, workspaceOf } from './support/mock-coda.mjs';
 import { TEXT_PATH, textFormat } from './support/text-format.mjs';
@@ -246,7 +247,7 @@ test('方案记录坏了当作没有，版本号不变小，下次改动重写�
   assert.equal((await third.list()).proposals.length, 1);
 });
 
-test('每个文件最多留 40 块，去掉最旧的；一块只记最近 20 次采纳，同一次只记一次；没有这块就什么都不记', async (t) => {
+test('每个文件最多留 40 块，去掉最旧的；没有这块就什么都不推', async (t) => {
   const env = await setup(t);
   const add = (thread) => env.store.add(env.id, { thread, item: null, session: 's1', panel: panel() });
   const ids = [];
@@ -254,14 +255,9 @@ test('每个文件最多留 40 块，去掉最旧的；一块只记最近 20 次
   assert.deepEqual((await env.list()).proposals.map((one) => one.id), ids.slice(1));
   assert.equal(await env.store.get(env.id, ids[0]), null);
   assert.deepEqual(await env.store.get(env.id, ids[1]), { id: ids[1], title: '松紧', session: 's1', item: null });
-  const record = (n) => ({ operation: `c-${n}`, version: n, at: new Date().toISOString(), inputs: { gap: n } });
-  for (let n = 1; n <= MAX_ADOPTIONS + 2; n++) await env.store.adopted(env.id, ids[1], record(n));
-  const { rev } = await env.list();
-  await env.store.adopted(env.id, ids[1], record(MAX_ADOPTIONS + 2));
-  await env.store.adopted(env.id, ids[0], record(1));
-  const after = await env.list();
-  assert.equal(after.rev, rev);
-  assert.deepEqual(after.proposals[0].adopted.map((one) => one.operation), Array.from({ length: MAX_ADOPTIONS }, (_, i) => `c-${i + 3}`));
+  env.events.length = 0;
+  await env.store.adopted(env.id, ids[0]);
+  assert.deepEqual(env.pushed(), []);
   assert.equal((await env.svc('GET', '/files/000000000000000000000000/proposals')).status, 404);
 });
 
@@ -687,7 +683,7 @@ test('带面板的那句话删了、重启之后面板还在；记着是哪块�
 test('以前写下的记录没有这些记号：同一条批注上两块时照旧认后放的', async (t) => {
   const env = await setup(t);
   const { id: thread } = await env.comments.create(env.id, { anchor: '', label: 'Whole board', location: {}, text: '调一调', session: 's1' });
-  const record = (id, title) => ({ id, thread, item: null, session: 's1', at: new Date().toISOString(), title, controls: panel().controls, presets: [], adopted: [] });
+  const record = (id, title) => ({ id, thread, item: null, session: 's1', at: new Date().toISOString(), title, controls: panel().controls, presets: [] });
   await writeFile(proposalsPath(env), JSON.stringify({ v: 1, rev: 2, proposals: [record('p-000000000001', '旧的'), record('p-000000000002', '后放的')] }));
   const again = await restart(t, env);
   assert.deepEqual(await titles(again), [['p-000000000002', '后放的']]);
@@ -756,13 +752,21 @@ test('一块面板的全部采纳取自版本记录：比记着的 20 次多也�
     if (n === 7) await env.buffer.write(env.id, [{ op: 'update', path: 'elements/e4', patch: { text: '别人' } }], { actor: 'agent' });
   }
   assert.deepEqual((await all(proposal)).body, { adoptions: made });
+  // 列表和读批注只带最近 20 次，当场和重启后一样。
+  const latest = Array.from({ length: MAX_ADOPTIONS }, (_, index) => `op-${index + 6}`);
+  const listed = (await env.list()).proposals[0].adopted;
+  assert.deepEqual(listed.map((one) => one.operation), latest);
+  assert.deepEqual(listed.at(-1).inputs, { gap: MAX_ADOPTIONS + 5 });
+  const again = await restart(t, env);
+  assert.deepEqual((await again.list()).proposals[0].adopted, listed);
+  assert.deepEqual((await again.call('thread', { file: FILE, thread: (await again.comments.list(again.id)).threads[0].id })).panel.adopted.inputs, { gap: MAX_ADOPTIONS + 5 });
   assert.deepEqual((await all('p-000000000000')).body, { adoptions: [] });
   assert.equal((await env.svc('GET', `/files/000000000000000000000000/proposals/${proposal}/adoptions`)).status, 404);
 });
 
 // ---- 很旧的重交 ----
 
-test('比留着的最旧一次还旧的重交：当作早就记过了，列表不动、上报的问题不清', async (t) => {
+test('很旧的重交：列表不动、上报的问题不清、页面不用重取', async (t) => {
   const env = await setup(t);
   const { proposal } = await propose(env, { at: 'e3' });
   const { version } = await env.buffer.snapshot(env.id);
@@ -771,24 +775,200 @@ test('比留着的最旧一次还旧的重交：当作早就记过了，列表�
   for (let n = 0; n <= MAX_ADOPTIONS; n++) assert.equal((await send(n)).status, 200);
   await trouble(env, proposal, { reason: 'timeout' });
   const before = await env.list();
+  // 没产生版本的采纳也列着（只带最近 20 次）。
+  assert.deepEqual(before.proposals[0].adopted.map((one) => one.operation), Array.from({ length: MAX_ADOPTIONS }, (_, index) => `op-${index + 1}`));
   env.events.length = 0;
   assert.equal((await send(0)).status, 200);
   assert.deepEqual(await env.list(), before);
   assert.deepEqual(env.pushed(), []);
 });
 
-test('补记一次早于上报问题的采纳：按先后插回去，不清掉问题', async (t) => {
+// ---- 采纳只认版本记录 ----
+
+const listOf = async (env) => (await env.list()).proposals;
+const panelAt = async (env, thread, session = 's2') => (await env.call('thread', { file: FILE, thread }, session)).panel;
+const BROKEN = { reason: 'error', message: '坏了' };
+
+test('采纳已经写进版本记录、proposals.json 写不进：提交照样 200，页面得知重取；当场、别的会话、重启后都看得到这次采纳，上报过的问题也清掉了', async (t) => {
+  const env = await setup(t);
+  t.mock.method(console, 'warn', () => {});
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  await trouble(env, proposal, BROKEN);
+  const before = await env.list();
+  env.events.length = 0;
+  const restore = failRename(proposalsPath(env));
+  let receipt;
+  try {
+    const reply = await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 321 })]);
+    assert.equal(reply.status, 200);
+    receipt = reply.body;
+  } finally {
+    restore();
+  }
+  const entry = { operation: 'c-1', version: receipt.version, at: receipt.at, inputs: { gap: 32 } };
+  const check = async (now) => {
+    const [listed] = await listOf(now);
+    assert.deepEqual([listed.adopted, listed.trouble], [[entry], undefined]);
+    const got = await panelAt(now, thread);
+    assert.deepEqual([got.adopted, got.trouble], [{ version: receipt.version, at: receipt.at, inputs: { gap: 32 } }, undefined]);
+  };
+  await check(env);
+  assert.equal(env.pushed().length, 1);
+  assert.ok(env.pushed()[0] > before.rev);
+  assert.equal((await env.list()).rev, env.pushed()[0]);
+  const read = await env.call('read', { file: FILE });
+  assert.equal(read.adoptNotice.total, 1);
+  assert.equal(read.troubleNotice, undefined);
+  const again = await restart(t, env);
+  await check(again);
+});
+
+test('提交写进版本记录后进程就死了、没走到通知那一步：重启后列表、读批注都看得到这次采纳，之前的问题不再告知', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  await trouble(env, proposal, BROKEN);
+  const copy = mkdtempSync(join(tmpdir(), 'coda-artifacts-crash-'));
+  t.after(() => rm(copy, { recursive: true, force: true }));
+  env.store.adopted = async () => cpSync(env.state, copy, { recursive: true });
+  assert.equal((await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 321 })])).status, 200);
+  const again = await reopen(t, env, copy);
+  const [listed] = await listOf(again);
+  assert.deepEqual([listed.adopted.map((one) => [one.operation, one.inputs]), listed.trouble], [[['c-1', { gap: 32 }]], undefined]);
+  assert.deepEqual((await panelAt(again, thread, 's1')).adopted.inputs, { gap: 32 });
+  assert.equal((await again.call('read', { file: FILE })).troubleNotice, undefined);
+});
+
+test('两次采纳几乎同时、通知到得先后颠倒：按写进版本记录的先后排', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  const notify = env.store.adopted;
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let reached;
+  const entered = new Promise((resolve) => (reached = resolve));
+  env.store.adopted = async (...args) => {
+    env.store.adopted = notify;
+    reached();
+    await gate;
+    return notify(...args);
+  };
+  const first = adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })], { gap: 8 });
+  await entered;
+  assert.equal((await adopt(env, proposal, 'c-2', [update('elements/e3', { x: 2 })], { gap: 16 })).status, 200);
+  release();
+  assert.equal((await first).status, 200);
+  assert.deepEqual((await listOf(env))[0].adopted.map((one) => one.operation), ['c-1', 'c-2']);
+  assert.deepEqual((await panelAt(env, thread)).adopted.inputs, { gap: 16 });
+});
+
+test('回答里的版本号不比内容新：取回执的当口又采纳了一次，页面还会再取', async (t) => {
   const env = await setup(t);
   const { proposal } = await propose(env, { at: 'e3' });
-  const record = (operation, version, at) => env.store.adopted(env.id, proposal, { operation, version, at, inputs: { gap: version } });
-  await record('c-2', 2, new Date().toISOString());
-  await trouble(env, proposal, { reason: 'error', message: '坏了' });
-  await record('c-1', 1, '2000-01-01T00:00:00.000Z'); // 当时没记上，重交时才补
-  const [stored] = (await env.list()).proposals;
-  assert.deepEqual(stored.adopted.map((one) => one.operation), ['c-1', 'c-2']);
-  assert.equal(stored.trouble.message, '坏了');
-  await record('c-3', 3, new Date().toISOString());
-  assert.equal((await env.list()).proposals[0].trouble, undefined);
+  const before = await env.list();
+  const submissions = env.buffer.submissions;
+  env.buffer.submissions = async (id) => {
+    env.buffer.submissions = submissions;
+    const records = await submissions(id);
+    assert.equal((await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })])).status, 200);
+    return records;
+  };
+  const during = await env.list();
+  assert.deepEqual([during.rev, during.proposals[0].adopted], [before.rev, []]);
+  const after = await env.list();
+  assert.ok(after.rev > during.rev);
+  assert.equal(after.proposals[0].adopted.length, 1);
+});
+
+test('上报问题和采纳的先后：同一毫秒里先采纳后出的问题还在；之后再采纳清掉；清掉之后再报同样的问题算新的、再告知一次', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2030-01-01T00:00:00.000Z') });
+  await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })]);
+  await trouble(env, proposal, BROKEN);
+  const standing = async () => [(await listOf(env))[0].trouble?.message, (await panelAt(env, thread)).trouble?.message];
+  assert.deepEqual(await standing(), ['坏了', '坏了']);
+  assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
+  await env.call('read', { file: FILE }); // 听过了
+  t.mock.timers.tick(5);
+  await adopt(env, proposal, 'c-2', [update('elements/e3', { x: 2 })]);
+  assert.deepEqual(await standing(), [undefined, undefined]);
+  assert.equal((await env.call('read', { file: FILE })).troubleNotice, undefined);
+  env.events.length = 0;
+  t.mock.timers.tick(5);
+  await trouble(env, proposal, BROKEN);
+  assert.equal(env.pushed().length, 1);
+  assert.deepEqual(await standing(), ['坏了', '坏了']);
+  assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
+});
+
+test('面板换了一块：新的没有采纳过，旧的那几次仍查得到；批注删了面板没了', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })]);
+  const next = await propose(env, { thread });
+  assert.deepEqual((await listOf(env)).map((one) => [one.id, one.adopted]), [[next.proposal, []]]);
+  assert.equal('adopted' in (await panelAt(env, thread)), false);
+  assert.equal((await env.svc('GET', `/files/${env.id}/proposals/${proposal}/adoptions`)).body.adoptions.length, 1);
+  await env.comments.remove(env.id, thread);
+  assert.deepEqual(await listOf(env), []);
+});
+
+test('文件没载入时读列表：从版本记录推，和载入着的一样，不为此载入文件；取值的大字段丢了照样算采纳过、标明读不出', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })], { gap: 8 });
+  await adopt(env, proposal, 'c-2', [update('elements/e3', { x: 2 })], { gap: 16 });
+  const listed = await listOf(env);
+  await env.buffer.close();
+  await seenFor(env.buffer, env.state).settled();
+  const cold = async () => {
+    const again = await startEnv({ lib, workspace: env.workspace, state: env.state, threads: { s1: workspaceOf(env.workspace) }, open: false });
+    t.after(() => again.buffer.close().catch(() => {}));
+    const reply = await again.svc('GET', `/files/${env.id}/proposals`);
+    assert.deepEqual(again.buffer.loaded(), []);
+    return { again, proposals: reply.body.proposals };
+  };
+  const { again, proposals } = await cold();
+  assert.deepEqual(proposals, listed);
+  // 再采纳一次，取值里带一段进 blob 的大字段，再把它弄丢。
+  const { version } = await again.buffer.snapshot(env.id);
+  await again.svc('POST', `/files/${env.id}/commit`, { session: 's1', basis: { kind: 'artifact', version }, operation: 'c-3', proposal, inputs: { note: '丢'.repeat(3000) }, writes: [update('elements/e3', { x: 3 })] });
+  await again.buffer.close();
+  await rm(join(env.state, 'files', env.id, 'blobs'), { recursive: true });
+  t.mock.method(console, 'warn', () => {});
+  const last = await cold();
+  assert.deepEqual(last.proposals[0].adopted.map((one) => [one.operation, one.inputs, one.inputsUnreadable]), [['c-1', { gap: 8 }, undefined], ['c-2', { gap: 16 }, undefined], ['c-3', null, true]]);
+  const got = (await last.again.call('thread', { file: FILE, thread })).panel;
+  assert.deepEqual([got.adopted.inputs, got.adopted.inputsUnreadable], [null, true]);
+});
+
+test('版本记录读不了：列表报 log_failed，读批注给面板并标明读不出；问题照给、当新的记，告知等读得了再说；不会当成没采纳过', async (t) => {
+  const env = await setup(t);
+  t.mock.method(console, 'warn', () => {});
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 1 })]);
+  await env.buffer.close();
+  await seenFor(env.buffer, env.state).settled();
+  const log = join(env.state, 'files', env.id, 'ops.jsonl');
+  await rename(log, `${log}.aside`);
+  await mkdir(log);
+  const broken = await restart(t, env);
+  const reply = await broken.svc('GET', `/files/${broken.id}/proposals`);
+  assert.equal(reply.body.error?.code, 'log_failed');
+  const got = await panelAt(broken, thread);
+  assert.deepEqual([got.proposal, got.adoptedUnreadable, 'adopted' in got], [proposal, true, false]);
+  assert.deepEqual((await broken.call('threads', { file: FILE })).threads.map((one) => one.panel), [true]);
+  assert.equal((await broken.svc('POST', `/files/${broken.id}/proposals/${proposal}/trouble`, BROKEN)).status, 200);
+  assert.equal((await panelAt(broken, thread)).trouble.message, '坏了');
+  assert.equal((await broken.call('read', { file: FILE })).troubleNotice, undefined);
+  await broken.buffer.close();
+  await seenFor(broken.buffer, env.state).settled();
+  await rm(log, { recursive: true });
+  await rename(`${log}.aside`, log);
+  const healed = await restart(t, broken);
+  const [listed] = await listOf(healed);
+  assert.deepEqual([listed.adopted.map((one) => one.operation), listed.trouble.message], [['c-1'], '坏了']);
+  assert.equal((await healed.call('read', { file: FILE })).troubleNotice.total, 1);
 });
 
 test('设计文档写的两档计算时限和代码一致', async () => {

@@ -132,13 +132,15 @@ export function createTextTools({ host, buffer, comments }) {
     return { text: doc?.data.text ?? '', hash: doc?.sha256 ?? null, version, problem };
   };
 
-  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。改不成不影响已经写成的内容。
+  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。改不成不影响已经写成的内容，回答 false。
   async function saveAnchor(id, threadId, before, next) {
     try {
       const thread = await comments.thread(id, threadId);
       if (isDeepStrictEqual(thread.location?.text, before)) await comments.move(id, threadId, thread.anchor, { ...thread.location, text: next });
+      return true;
     } catch (error) {
       console.warn(`批注 ${threadId} 的锚没更新：${error.message}`);
+      return false;
     }
   }
 
@@ -166,7 +168,11 @@ export function createTextTools({ host, buffer, comments }) {
       if (isOwn) mine = moved ? { status: hit ? 'followed' : 'kept', line: lineAt(after, moved.start), quote: oneLine(after.slice(moved.start, moved.end), 80) } : { status: 'detached', quote };
       // 别人的锚只是位置提示变了（前面插了几行）就不写：引文和前后文还认得出，省得每条批注都改一次账。
       const same = moved && ['quote', 'tail', 'prefix', 'suffix'].every((key) => moved.anchor[key] === anchor[key]);
-      if (moved && !(same && (!isOwn || moved.anchor.start === anchor.start))) await saveAnchor(id, thread.id, anchor, moved.anchor);
+      if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) continue;
+      if ((await saveAnchor(id, thread.id, anchor, moved.anchor)) || !isOwn) continue;
+      // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
+      const now = locate(after, anchor);
+      mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
     }
     return { ...(mine ? { anchor: mine } : {}), ...(touched.length > 0 ? { touchedAnchors: touched } : {}) };
   }

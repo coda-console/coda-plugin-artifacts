@@ -10,6 +10,7 @@ import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { failRead, failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
@@ -148,6 +149,37 @@ test('锚：自己这条跟到改写后的新文字上；别的批注被碰到�
   assert.equal(await anchorText(env, beside), '核对版本');
   const { location } = await env.comments.thread(env.id, beside.id);
   assert.equal(location.text.start, (await textNow(env)).indexOf('核对版本'), '位置提示跟上了');
+});
+
+test('锚没挪成（批注账写不进）：文字照样写成，结果按账上还留着的引文说，不说跟过去了', async (t) => {
+  const env = await start(t);
+  t.mock.method(console, 'warn', () => {});
+  const own = await comment(env, '整份覆盖会丢字。');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  const accounts = join(env.state, 'files', env.id, 'comments.json');
+  const restore = failRename(accounts);
+  let done;
+  try {
+    done = await env.write({ item: own.id, edits: [{ old: '整份覆盖会丢字。', new: '两个人一起改时，后写的盖掉先写的。' }] });
+  } finally {
+    restore();
+  }
+  assert.equal(done.written, true);
+  assert.deepEqual(done.anchor, { status: 'detached', quote: '整份覆盖会丢字。' });
+  assert.equal((await env.comments.thread(env.id, own.id)).location.text.quote, '整份覆盖会丢字。');
+});
+
+test('依据记录读不出来：写明确失败、文件不动；读得出来了照常写', async (t) => {
+  const env = await start(t);
+  t.mock.method(console, 'warn', () => {});
+  const restore = failRead(join(env.state, 'files', env.id, 'runtime.json'));
+  try {
+    await assert.rejects(env.write({ edits: [{ old: '丢字', new: '丢内容' }] }), (error) => error.code === 'unavailable' && /什么都没写/.test(error.message));
+    assert.equal(await textNow(env), ORIGINAL);
+  } finally {
+    restore();
+  }
+  assert.equal((await env.write({ edits: [{ old: '丢字', new: '丢内容' }] })).written, true);
 });
 
 test('锚：整份重写同样处理', async (t) => {

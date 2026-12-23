@@ -29,6 +29,9 @@ export function failAppend(path, type) {
   return patch('appendFile', (file, text) => file === path && matches(text, type), 'EIO');
 }
 
+/** 读 `path` 失败（默认是打开的文件太多）。 */
+export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => file === path, code);
+
 export const failRename = (target) => patch('rename', (from, to) => to === target, 'EACCES');
 
 /**

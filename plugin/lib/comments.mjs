@@ -801,6 +801,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
       const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
       const basis = runtime.basisOf(id, session); // 现在就取：排队期间同一会话别的读不算这一次的依据
+      basis.catch(() => {}); // 取不到时在下面 await 处让写入失败；重交不用它
       return enqueue(id, async () => {
         const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, ...options });
         // 受理过的编号不再判归属、不核对依据：缓冲层直接回答原来的结果。
