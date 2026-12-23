@@ -285,3 +285,17 @@ test('只换认得出的几处（后来补上的那一步撤销用）：被别�
   const cut = adoptionOf({ version: 2, inputs: {} }, doc(a, b, c), doc(a, c));
   assert.equal(takeBack(cut, doc(a, c, b)), doc(a, c, b));
 });
+
+test('按整个字符认：占两个位置的数字、字母接长了的就算动过；扩展区的汉字、单位不算', () => {
+  // [采纳前, 采纳后, 别处改成, 换回之后]
+  for (const [before, after, other, back] of [
+    ['40', '9', '9𝟞', '9𝟞'], ['40', '9', '𝟞9', '𝟞9'], ['40', '9𝟞', '9𝟟', '9𝟟'], ['red', 'blue', 'blue𝐱', 'blue𝐱'], ['-30', '-40', '𝟞-40', '𝟞-40'],
+    ['40', '9', '9𠮷', '40𠮷'], ['𠮷', '蓝', '深蓝', '深𠮷'], ['9𝐱', '40𝐱', '40𝐲', '9𝐲'],
+  ]) {
+    const line = (one) => `宽度是 ${one}。\n高度是 5。\n`;
+    const one = adoptionOf({ version: 1, inputs: {} }, line(before), line(after).replace('5', '7'));
+    assert.equal(startOf(one, line(other).replace('5', '7')), other === back ? line(other).replace('5', '7') : line(back), `${before}→${after}，${other}`);
+    assert.equal(takeBack(one, line(other).replace('5', '7')), line(back), `${before}→${after}，${other}`);
+    assert.equal(stands(one, line(other).replace('5', '7')), other !== back);
+  }
+});
