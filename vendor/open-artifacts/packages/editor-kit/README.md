@@ -30,7 +30,6 @@ Pure entry (`src/`):
 |---|---|
 | `collab/comments.ts` | `createComments(adapter)`: the comments store and actions (threads, drafts, replies, resolve, send to agent). |
 | `collab/history.ts` | `createHistory(adapter)`: the version history store (list, preview, restore, notices). |
-| `collab/history-wiring.ts` | `wireVersionHistory`, `readVersionFiles`: history over the `history` capability with a files store. |
 | `collab/presence.ts` | `createPresence(adapter)`, peer colors (`PEER_COLORS`, `AGENT_COLOR`, `peerColor`), `peerValue`. |
 | `collab/collab.ts` | `createCollab`: the glue between comments, history and the Shell (chrome report, commands, the right-hand panel, Esc and comment-mode keys). |
 | `collab/pins.ts` | Camera math for comment pins and cards. |

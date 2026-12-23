@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：看旧版本时说清为什么不能改。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Dropping onto the board. {@link installDrop} takes picture and video
  * files dropped on the surface (they land where they were dropped), text
@@ -11,8 +12,8 @@
 
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
-import { canEditBoard } from './actions.ts';
-import { READ_ONLY_MESSAGE, refuse } from './announce.ts';
+import { canEditBoard, readOnlyMessage } from './actions.ts';
+import { refuse } from './announce.ts';
 import { insertFiles } from './files.ts';
 
 /** Class on the surface while a drop it can take hovers over it. */
@@ -59,7 +60,7 @@ export function installDrop(surface: HTMLElement): () => void {
     if (!kind || !event.dataTransfer) return;
     event.preventDefault();
     if (!canEditBoard()) {
-      refuse(READ_ONLY_MESSAGE);
+      refuse(readOnlyMessage());
       return;
     }
     const at = dropBoardPoint({ x: event.clientX, y: event.clientY }, surface.getBoundingClientRect());

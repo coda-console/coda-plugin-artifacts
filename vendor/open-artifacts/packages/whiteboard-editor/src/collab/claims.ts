@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：量到的尺寸用真的白板的（state/measures.ts）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：量到的尺寸用真的白板的（state/measures.ts）。看旧版本时照样收拾过期的。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent's claims on the board: where it is working right now.
  *
@@ -59,7 +59,7 @@ function dropClaims(keys: readonly string[], expired: boolean): void {
       const kept = claimed.filter((claim) => !gone.has(claim.key));
       return kept.length === claimed.length ? board : { ...board, content: withClaimed(board.content, kept) };
     },
-    { history: false },
+    { history: false, regardless: true },
   );
 }
 

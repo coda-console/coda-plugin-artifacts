@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；看旧版本时不能改。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board commands on the selection: delete, duplicate, group and ungroup,
  * lock, layer order, align and tidy, nudge and turn, select all, and the
@@ -73,6 +73,7 @@ import { changeBoard, useBoard, type ChangeOptions } from '../state/board.ts';
 import { storedLinkOf } from '../elements/links.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { MOVED_FIELDS, TURNED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
+import { OLD_VERSION_MESSAGE, lookingBack, useLookingBack } from '../state/looking-back.ts';
 import { useSelection } from '../state/selection.ts';
 import {
   ALIGN_ACTION_LABELS,
@@ -110,10 +111,21 @@ import { flushTableCell, tableEditor } from './table-edits.ts';
 /**
  * Whether the viewer may change the board. Without a session (tests, a
  * local preview) the board is editable; the session's role decides
- * otherwise.
+ * otherwise. Not while an old version is looked at.
  */
 export function canEditBoard(): boolean {
-  return maybeSession()?.canEdit ?? true;
+  return !lookingBack() && (maybeSession()?.canEdit ?? true);
+}
+
+/** {@link canEditBoard} for a view: renders again when it changes. */
+export function useCanEditBoard(): boolean {
+  useLookingBack((state) => state.on);
+  return canEditBoard();
+}
+
+/** Why the board cannot be changed now. */
+export function readOnlyMessage(): string {
+  return lookingBack() ? OLD_VERSION_MESSAGE : READ_ONLY_MESSAGE;
 }
 
 /** The viewer as the author of new things (either part may be unknown). */
@@ -124,7 +136,7 @@ export function viewerAuthor(): EditAuthor {
 
 /** Refuses with the read-only reason unless the viewer may edit. */
 export function ensureEditable(): boolean {
-  return canEditBoard() || refuse(READ_ONLY_MESSAGE);
+  return canEditBoard() || refuse(readOnlyMessage());
 }
 
 /** The board's elements, back to front. */

@@ -540,7 +540,7 @@ const editorSync = (h) => h.evaluate(h.view(), 'window.__openArtifactsSync ?? nu
  * 编辑器改造的端到端检查：
  * - editor-save-status：编辑器里没有和外壳重复的保存状态（在编辑器确实处于搁置、出错的状态下看，不是空闲时看）；
  * - parked-undo：模块拒收一次写，外壳栏提示「模块没收下」；撤销后编辑器的搁置列表变空，提示消失；
- * - history-restore-picked：版本面板里预览一个旧版本，选中一个元素，点「恢复 1 个元素」，版本列表多一条带 restoredFrom 的恢复；
+ * - history-restore-picked：版本面板里点一个旧版本，在画布上点中一个元素，点「恢复这一样」，版本列表多一条带 restoredFrom 的恢复；
  * - copy-bridge：编辑器的「复制元素链接」经桥的 window.coda.copy 复制（不走复制命令）；
  * - copy-fallback（只在 --webkit-limits）：桥的 copy 失败、又没有 navigator.clipboard 时，「复制元素链接」经复制命令写进剪贴板，⌘C 照常；
  * - paste-path：粘贴工作目录里图片的路径，模块读出图片、编辑器插入成图片元素；paste-image（记录）：粘贴一张大图，记下压成多大。
@@ -678,45 +678,35 @@ async function editorChecks(h) {
     return `点选加 ⇧ 加选 ${shapes.join('、')}，把填充颜色改成紫色：${moved.length} 个元素一起改（${moved.map((path) => path.slice(9)).join('、')}；这一步改了的字段：${changedFields.join('、')}）；助手把 ${target} 的文字改成「${wording}」；⌘Z：${moved.length} 个元素都回到原样、${target} 的文字仍是助手改的；⇧⌘Z：又都改回紫色、文字仍是助手改的`;
   });
 
-  // iPhone 宽度：版本面板打开、预览旧版本时，预览的画面不被面板盖住，预览区可见的高度够用。
+  // iPhone 宽度：版本面板打开、看旧版本时，画布还露着一大块，露着的那块点得到。
   if (IOS) {
-    await h.step('history-panel-narrow', 'iPhone 宽度下预览旧版本：版本面板不盖住预览', async () => {
+    await h.step('history-panel-narrow', 'iPhone 宽度下看旧版本：版本面板不把画布盖没', async () => {
       const from = h.personVersion();
       if (!from) throw new Error('前面没列出版本');
       await openHistoryPanel(h);
       await previewVersion(h, from);
-      const seen = await h.until('预览画好了', () => h.evaluate(h.view(), `(() => {
-        const [stage] = ${h.DEEP}('.wb-history-stage'), [panel] = ${h.DEEP}('.wb-history-panel'), [image] = ${h.DEEP}('.wb-history-stage img');
-        if (!stage || !panel || !image || !image.complete || image.getBoundingClientRect().height === 0) return null;
-        const box = (node) => { const { top, bottom, left, right, height } = node.getBoundingClientRect(); return { top, bottom, left, right, height }; };
-        return { stage: box(stage), panel: box(panel), image: box(image), viewport: innerHeight };
+      const seen = await h.until('画布换成了那一版', () => h.evaluate(h.view(), `(() => {
+        const [bar] = ${h.DEEP}('.wb-history-banner'), [panel] = ${h.DEEP}('.wb-history-panel');
+        if (!bar || !panel || codaBoard.versions.store.getState().content === null) return null;
+        const [top, bottom] = [bar.getBoundingClientRect().bottom, panel.getBoundingClientRect().top];
+        return { top, bottom, viewport: innerHeight, canvas: Boolean(${HIT}(innerWidth / 2, (top + bottom) / 2)?.closest('.wb-surface')) };
       })()`), 15_000);
-      const covered = (a) => Math.max(0, Math.min(a.bottom, seen.panel.bottom) - Math.max(a.top, seen.panel.top)) * (Math.min(a.right, seen.panel.right) > Math.max(a.left, seen.panel.left) ? 1 : 0);
-      const imageShown = 1 - covered(seen.image) / seen.image.height;
-      const stageShown = (seen.stage.height - covered(seen.stage)) / seen.viewport;
-      const MIN_STAGE = 0.4;
-      if (imageShown < 0.99 || stageShown < MIN_STAGE) {
-        await h.shot('history-narrow-fail.png');
-        throw new Error(`预览画面露出 ${Math.round(imageShown * 100)}%，预览区不被盖住的高度占视口 ${Math.round(stageShown * 100)}%（要求画面全露出、预览区至少 ${MIN_STAGE * 100}%）；${JSON.stringify(seen)}`);
-      }
+      const shown = (seen.bottom - seen.top) / seen.viewport;
       await h.shot('history-narrow.png');
+      if (shown < 0.4 || !seen.canvas) throw new Error(`露着的画布占视口 ${Math.round(shown * 100)}%（至少 40%）；${JSON.stringify(seen)}；截图 history-narrow.png`);
       await closeHistoryPanel(h);
-      return `视口高 ${seen.viewport}：面板 ${Math.round(seen.panel.top)}～${Math.round(seen.panel.bottom)}，预览区 ${Math.round(seen.stage.top)}～${Math.round(seen.stage.bottom)}（不被盖住的部分占视口 ${Math.round(stageShown * 100)}%），预览画面 ${Math.round(seen.image.top)}～${Math.round(seen.image.bottom)} 全部露出；截图 history-narrow.png`;
+      return `视口高 ${seen.viewport}：上面那条到 ${Math.round(seen.top)}，面板从 ${Math.round(seen.bottom)} 起，中间露着的画布占 ${Math.round(shown * 100)}%；截图 history-narrow.png`;
     });
   }
 
-  await h.step('history-restore-picked', '版本面板里恢复选中元素：版本列表多出一条带 restoredFrom 的恢复', async () => {
+  await h.step('history-restore-picked', '看旧版本时恢复点中的一样：版本列表多出一条带 restoredFrom 的恢复', async () => {
     const from = h.personVersion();
     if (!from) throw new Error('前面没列出版本');
     await openHistoryPanel(h);
     await previewVersion(h, from);
-    await h.until('预览里能选元素', () => h.deepHas('.wb-history-pick'), 15_000);
-    // 预览里中心没被版本面板盖住的元素（iPhone 宽度下面板占下面 45%）。
-    const id = await h.until('预览里有露在外面的元素', () => h.evaluate(h.view(), `${h.DEEP}('.wb-history-pick').map((node) => {
-      const { x, y, width, height } = node.getBoundingClientRect();
-      const hit = ${HIT}(x + width / 2, y + height / 2);
-      return hit === node && width > 4 && height > 4 ? node.getAttribute('aria-label').replace('选择元素 ', '') : null;
-    }).find(Boolean) ?? null`));
+    await h.until('画布换成了那一版', () => h.evaluate(h.view(), 'codaBoard.versions.store.getState().content !== null'), 15_000);
+    // 中心露在外面的元素（iPhone 宽度下面板占着下面）。
+    const id = await h.until('那一版上有露在外面的元素', () => visibleElement(h, ['e3', 'e1', 'e5', 'e4', 'e8', 'e2']));
     // 在版本 from 之后改动它（agent 挪一下），再从预览里恢复它。
     const old = await h.moduleDoc(`elements/${id}`);
     await h.agentWrite(`elements/${id}`, { x: old.x + 37 });
@@ -727,8 +717,12 @@ async function editorChecks(h) {
     // 面板里「已恢复版本 <from>」现有几条（前面用工具恢复到同一版时已有一条），恢复后要多一条。
     const restoredRows = async () => (await h.deepText('.wb-history-panel')).split(`已恢复版本 ${from}`).length - 1;
     const rowsBefore = await restoredRows();
-    await clickDeep(h, `.wb-history-pick[aria-label="选择元素 ${id}"]`);
-    await clickDeep(h, '.wb-history-banner button', '恢复 1 个元素');
+    // 控制器自己的列表也要读到这次改动，才算「看到了」。
+    const { version: head } = (await h.tool('versions', { file: 'sample.board.json' })).versions[0];
+    await h.until(`列表列到版本 ${head}`, () => h.evaluate(h.view(), `codaBoard.versions.store.getState().versions[0]?.n === ${head}`));
+    await h.mouseClick(await h.center(`#root [data-wb-id="${id}"]`));
+    await h.until('「恢复这一样」点得了', () => h.evaluate(h.view(), `${h.DEEP}('.wb-history-banner button').some((node) => node.textContent.trim() === '恢复这一样' && !node.disabled)`));
+    await clickDeep(h, '.wb-history-banner button', '恢复这一样');
     const { versions } = await h.until('模块的版本多了一条恢复', async () => {
       const listed = await h.tool('versions', { file: 'sample.board.json' });
       return listed.versions[0].restoredFrom === from && listed;
@@ -740,7 +734,7 @@ async function editorChecks(h) {
     const rowsAfter = await h.until('面板多列出一条这次的恢复', async () => (await restoredRows()) > rowsBefore && restoredRows())
       .catch(async (error) => { throw new Error(`${error.message}；之前 ${rowsBefore} 条，现在 ${await restoredRows()} 条`); });
     await closeHistoryPanel(h);
-    return `预览版本 ${from}，agent 把 ${id} 挪开后，在预览里选中 ${id}，点「恢复 1 个元素」：模块最新一条是版本 ${latest.version}（person ${latest.session}，改了 ${latest.elements.ids.join('、')}，restoredFrom ${latest.restoredFrom}），${id} 回到 x=${now.x}；面板里「已恢复版本 ${from}」从 ${rowsBefore} 条变成 ${rowsAfter} 条`;
+    return `预览版本 ${from}，agent 把 ${id} 挪开后，在画布上点中 ${id}，点「恢复这一样」：模块最新一条是版本 ${latest.version}（person ${latest.session}，改了 ${latest.elements.ids.join('、')}，restoredFrom ${latest.restoredFrom}），${id} 回到 x=${now.x}；面板里「已恢复版本 ${from}」从 ${rowsBefore} 条变成 ${rowsAfter} 条`;
   });
 
   // 右键菜单：先点一下选中元素，再在同一处按右键，点菜单里的 `label`。

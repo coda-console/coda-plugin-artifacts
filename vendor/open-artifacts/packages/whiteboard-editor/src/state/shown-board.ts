@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。「画出来的白板」：平时就是真的白板；看方案的效果时，在真的白板上盖几个文档再画。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。「画出来的白板」：平时就是真的白板；看方案的效果时，在真的白板上盖几个文档再画；看旧版本时，整块换成那一版。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board as drawn. It is the board store's board (the same objects)
  * unless a preview lays documents over it: then it is what the board would
@@ -14,10 +14,15 @@
  * over the new one at once. An element that changed since the preview was
  * worked out (or whose text is being edited, or picture cropped) shows as it
  * really is, until the preview is worked out again.
+ *
+ * An old version ({@link showVersion}) is drawn instead of the board, not
+ * over it: it stays as it is whatever happens to the board meanwhile, and
+ * what is seen ({@link seenBoard}) is its own elements, also those the board
+ * no longer has. Nothing is written from it (`state/looking-back.ts`).
  */
 
 import { create } from 'zustand';
-import { canonicalValuesEqual, type Board, type BoardContent, type BoardElement, type DocumentValue, type ElementId, type ElementsById } from '@openartifactsai/whiteboard-core';
+import { canonicalValuesEqual, shareUnchangedBoard, type Board, type BoardContent, type BoardElement, type DocumentValue, type ElementId, type ElementsById } from '@openartifactsai/whiteboard-core';
 import { sameSize } from '../lib/origin.ts';
 import { useBoard, type BoardState } from './board.ts';
 import { setPreviewed, settlePreview } from './measures.ts';
@@ -51,6 +56,13 @@ interface Preview {
 let composer: PreviewComposer | null = null;
 let preview: Preview | null = null;
 
+/** Brings an old version into the shape the board is drawn in (wired by `services/sync.ts`). */
+export type VersionComposer = (board: Board) => Board;
+
+let versionComposer: VersionComposer | null = null;
+/** The old version drawn instead of the board: as it was kept, and as drawn. */
+let version: { kept: Board; drawn: ShownBoard } | null = null;
+
 // What is measured of an element drawn otherwise than it is, is not its size.
 setPreviewed((id) => {
   const [real, shown] = [useBoard.getState().byId, useShownBoard.getState().byId];
@@ -71,22 +83,25 @@ function standing({ changes, from }: Preview): PreviewChanges {
   return left ?? changes;
 }
 
+function indexed(board: Board): ShownBoard {
+  const byId = new Map<ElementId, BoardElement>();
+  const order = new Map<ElementId, number>();
+  board.content.elements.forEach((element, index) => {
+    byId.set(element.id, element);
+    order.set(element.id, index);
+  });
+  return { board, byId, order };
+}
+
 function redraw(): void {
   const real = useBoard.getState();
   let next: ShownBoard = pick(real);
-  const changes = preview && composer ? standing(preview) : null;
+  const changes = !version && preview && composer ? standing(preview) : null;
   if (changes && changes.size > 0) {
     const board = composer!(changes);
-    if (board.content !== real.board.content) {
-      const byId = new Map<ElementId, BoardElement>();
-      const order = new Map<ElementId, number>();
-      board.content.elements.forEach((element, index) => {
-        byId.set(element.id, element);
-        order.set(element.id, index);
-      });
-      next = { board, byId, order };
-    }
+    if (board.content !== real.board.content) next = indexed(board);
   }
+  if (version) next = version.drawn;
   const shown = useShownBoard.getState();
   if (next.board === shown.board && next.byId === shown.byId && next.order === shown.order) return;
   useShownBoard.setState(next);
@@ -99,7 +114,7 @@ function redraw(): void {
     const was = shown.byId.get(element.id);
     return was === element || (was !== undefined && canonicalValuesEqual(was, element));
   });
-  settlePreview((id) => preview !== null && (real.byId.get(id) !== next.byId.get(id) || real.byId.get(id)?.type === 'container'), whole ? () => true : takes);
+  settlePreview((id) => (preview !== null || version !== null) && (real.byId.get(id) !== next.byId.get(id) || real.byId.get(id)?.type === 'container'), whole ? () => true : takes);
 }
 
 // Registered as the module loads, so it runs before any view's own subscription to the board store.
@@ -137,6 +152,36 @@ export function isPreviewing(): boolean {
   return preview !== null;
 }
 
+/** Wires old versions to how the board is drawn; `null` ends looking at one. */
+export function setVersionComposer(next: VersionComposer | null): void {
+  versionComposer = next;
+  if (next === null) clearVersion();
+}
+
+function drawn(kept: Board): ShownBoard {
+  // Elements that are as they are drawn already stay the same objects, so they are not drawn or measured again; the board's own come first.
+  const like = shareUnchangedBoard(useShownBoard.getState().board, kept);
+  return indexed(versionComposer ? versionComposer(like) : like);
+}
+
+/** Draws `board` instead of the board, until {@link clearVersion}. */
+export function showVersion(board: Board): void {
+  version = { kept: board, drawn: drawn(board) };
+  redraw();
+}
+
+/** Draws the old version anew (the fonts have loaded). */
+export function redrawVersion(): void {
+  if (version) showVersion(version.kept);
+}
+
+/** Draws the board (or the preview over it) again. */
+export function clearVersion(): void {
+  if (!version) return;
+  version = null;
+  redraw();
+}
+
 /* ------------------------------------------------------------------------ */
 /* Where things are seen to lie                                             */
 /* ------------------------------------------------------------------------ */
@@ -167,9 +212,11 @@ let lastSeen: { real: Board; shown: Board; elements: readonly BoardElement[]; by
 /**
  * The board's elements as they lie on screen, back to front: each is the real
  * element, placed where the preview draws it. What only the preview has is
- * left out. With no preview these are the board's own.
+ * left out. With no preview these are the board's own. Of an old version
+ * they are the version's.
  */
 export function seenBoard(): { elements: readonly BoardElement[]; byId: ElementsById } {
+  if (version) return { elements: version.drawn.board.content.elements, byId: version.drawn.byId };
   const real = useBoard.getState();
   const { board } = useShownBoard.getState();
   if (board === real.board) return { elements: real.board.content.elements, byId: real.byId };
