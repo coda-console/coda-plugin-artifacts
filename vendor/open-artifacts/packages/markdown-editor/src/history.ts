@@ -205,6 +205,20 @@ export const undoDepth = depth(0 /* BranchName.Done */);
 The amount of redoable change events available in a given state.
 */
 export const redoDepth = depth(1 /* BranchName.Undone */);
+/**
+ * Coda Artifacts：只读。撤销（`undoing`）或重做那一摞，从最上面往下按弹出时的样子一步步给出：每一步的位置是按到它的那一刻的
+ * （上面几步都弹过了），攒着没往下推的先推一步。
+ */
+export function* popping(state: EditorState, undoing: boolean): Generator<{ changes: ChangeSet; effects: readonly StateEffect<any>[] }> {
+  const { done, undone } = state.field(historyField_);
+  for (let branch = undoing ? done : undone; branch.length; ) {
+    const { changes, effects, mapped } = branch[branch.length - 1]!;
+    if (!changes) return;
+    yield { changes, effects };
+    branch = branch.slice(0, -1);
+    if (mapped) branch = addMappingToBranch(branch, mapped);
+  }
+}
 function hasSelection(side: BranchName) {
   return function (state: EditorState): boolean {
     let histState = state.field(historyField_, false);

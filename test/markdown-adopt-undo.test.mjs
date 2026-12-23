@@ -403,3 +403,163 @@ test('等着重做的都让别处冻没了：查到写成了的采纳照样换�
   await w.settle();
   assert.equal(editor.text(), '今天完成终稿。\n宽度是 40。\n');
 });
+
+/* ---------- 一条规则：没碰过的按位置退；碰过、处处还是采纳的样子，按字整次退；不然退没冻住的几处 ---------- */
+
+/** 撤销（重做）一下，等静下来；回答正文。按之前按钮亮不亮，正好是正文变没变。 */
+async function press(w, key) {
+  const [before, can] = [w.editor.text(), w.editor.steps()[key]];
+  w[key]();
+  await w.settle();
+  assert.equal(w.server(), w.editor.text());
+  assert.equal(w.editor.text() !== before, can, `${key} 的按钮${can ? '亮着，正文没变' : '没亮，正文变了'}：${JSON.stringify(before)} → ${JSON.stringify(w.editor.text())}`);
+  assert.deepEqual(w.editor.told(), w.editor.steps());
+  return w.editor.text();
+}
+
+test('占位等查清时撤了两步、其中一步的重做让别处冻没了：重做剩下那步再撤，采纳退得掉', async () => {
+  const w = start('宽度是 40。\n尾巴。\n');
+  w.editor.type(0, 0, 'abcd\n');
+  await w.settle();
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  for (const [after, words] of [['ab', 'X'], ['40', 'Y']]) {
+    await w.world.clock.run(w.world.clock.now() + 1000);
+    w.type(after, words);
+    await w.settle();
+  }
+  w.undo();
+  w.undo();
+  await w.settle();
+  const accepted = w.server().replace('40', '96');
+  w.world.server.commit(accepted, 'person');
+  await w.settle();
+  w.other((text) => text.replace('b', 'B'));
+  await w.settle();
+  late.fill(accepted);
+  await w.settle();
+  assert.equal(await press(w, 'redo'), 'aBcd\n宽度是 96Y。\n尾巴。\n');
+  assert.equal(await press(w, 'undo'), 'aBcd\n宽度是 96。\n尾巴。\n');
+  assert.equal(await press(w, 'undo'), 'aBcd\n宽度是 40。\n尾巴。\n');
+});
+
+test('采纳旁边打的字被别处改、连带冻住了：采纳那个数还是它写的，撤销整次退回', async () => {
+  const w = start('40。\n');
+  w.type('40', ' abc');
+  await w.adopt((text) => text.replace('40', '96'));
+  w.other((text) => text.replace('b', 'B'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '40 aBc。\n');
+  assert.equal(await press(w, 'redo'), '96 aBc。\n');
+});
+
+test('采纳改两处，接着打的单位被别处改了：两处都退，不只退一半', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n');
+  await w.adopt((text) => text.replace('40', '96').replace('30', '60'));
+  w.type('96', ' px');
+  await w.settle();
+  w.other((text) => text.replace('px', 'pt'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 40 pt。\n高度是 30。\n');
+  assert.equal(await press(w, 'redo'), '宽度是 96 pt。\n高度是 60。\n');
+  await press(w, 'undo');
+  // 撤掉之后别处又改了冻住过的那处：重做只放回另一处，不拼字。
+  w.other((text) => text.replace('40', '50'));
+  await w.settle();
+  assert.equal(await press(w, 'redo'), '宽度是 50 pt。\n高度是 60。\n');
+});
+
+test('接连采纳两次都撤掉、前一次是按字退的，别处又删了那处几个字：重做不把两次的字拼在一起', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n');
+  await w.adopt((text) => text.replace('40', '甲乙丙').replace('30', '60'));
+  w.other((text) => text.replace('甲乙丙', '一二三'));
+  await w.settle();
+  w.other((text) => text.replace('一二三', '甲乙丙'));
+  await w.settle();
+  await w.adopt((text) => text.replace('甲乙丙', '丁戊己').replace('60', '90'));
+  await press(w, 'undo');
+  assert.equal(await press(w, 'undo'), '宽度是 40。\n高度是 30。\n');
+  w.other((text) => text.replace('40', '4'));
+  await w.settle();
+  assert.equal(await press(w, 'redo'), '宽度是 4。\n高度是 60。\n');
+  assert.equal(await press(w, 'redo'), '宽度是 4。\n高度是 90。\n');
+});
+
+test('采纳改两处，别处写过其中一处：撤销退另一处（一个空行也退），写过的那处不动', async () => {
+  const w = start('宽度是 40。\n甲。\n乙。\n');
+  await w.adopt((text) => text.replace('40', '96').replace('甲。\n乙。', '甲。\n\n乙。'));
+  w.other((text) => text.replace('96', '98'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 98。\n甲。\n乙。\n');
+  assert.equal(await press(w, 'undo'), '宽度是 98。\n甲。\n乙。\n');
+});
+
+test('采纳两次改同一处，第二次的回答丢了、后来查到写成了：撤两次回到最初，来回都对', async () => {
+  const w = start('宽度是 40。\n尾巴。\n');
+  await w.adopt((text) => text.replace('40', '96'));
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  const accepted = w.server().replace('96', '120');
+  w.world.server.commit(accepted, 'person');
+  await w.settle();
+  late.fill(accepted);
+  await w.settle();
+  for (let round = 0; round < 2; round += 1) {
+    for (const [key, size] of [['undo', 96], ['undo', 40], ['redo', 96], ['redo', 120]]) assert.equal(await press(w, key), `宽度是 ${size}。\n尾巴。\n`);
+  }
+});
+
+test('回答丢了、后来查到写成了的采纳，换成平常的一步之后照同一条规则：一处改写了、一处旁边冻住了，两处都不动', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n');
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  const accepted = w.server().replace('40', '96').replace('30', '60');
+  w.world.server.commit(accepted, 'person');
+  await w.settle();
+  late.fill(accepted);
+  await w.settle();
+  w.type('96', ' px');
+  await w.settle();
+  w.other((text) => text.replace('px', 'pt'));
+  await w.settle();
+  w.other((text) => text.replace('60', '70'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 96 pt。\n高度是 70。\n');
+});
+
+test('打了马上又删掉的字留下空的一步：按一下撤销越过它，按钮不为它亮', async () => {
+  const w = start('甲段。\n');
+  w.type('甲段。', '字');
+  w.editor.type(3, 4, '');
+  w.world.sync.edited();
+  await w.settle();
+  assert.deepEqual(w.editor.steps(), { undo: false, redo: false });
+  assert.equal(await press(w, 'undo'), '甲段。\n');
+});
+
+test('读按钮时按字认几次：上面有打的字一次也不认，只剩采纳时同一份正文只认一次', () => {
+  let now = 0;
+  const editor = headlessEditor('A\n'.repeat(100), { now: () => (now += 1000), tools, onChange() {} });
+  let asked = 0;
+  for (let n = 0; n < 20; n += 1) {
+    const change = { from: 2 * n, to: 2 * n + 1, insert: 'B' };
+    editor.port.step([change], undefined, undefined, { back: () => ((asked += 1), null), forth: () => null, between: () => [] });
+    editor.port.apply([{ ...change, insert: 'C' }], { actor: 'agent' });
+  }
+  asked = 0;
+  for (let n = 0; n < 9; n += 1) assert.equal(editor.steps().undo, false);
+  assert.equal(asked, 0);
+  editor.port.apply([{ from: 199, to: 199, insert: 'D' }], { actor: 'agent' });
+  assert.equal(asked, 20);
+  for (let n = 0; n < 9; n += 1) editor.steps();
+  assert.equal(asked, 20);
+  asked = 0;
+  for (let n = 0; n < 9; n += 1) {
+    editor.type(100, 100, 'E');
+    assert.equal(editor.steps().undo, true);
+  }
+  assert.equal(asked, 0);
+});

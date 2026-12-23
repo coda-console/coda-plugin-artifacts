@@ -111,18 +111,28 @@ export async function play({ text: first, ops, unsure = false }) {
   };
 
   /* ---- 别处往人打的字中间写过：那一段连同写进来的字，撤销、重做前后原样连着 ---- */
-  // 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的（采纳、撤销和重做放回来的也算），o 别的，u 别处写过的那几行里人打的（冻住了，
+  // 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的（撤销和重做放回来的也算），q 采纳换掉、换进去的（旁边冻住了照样整次退，
+  // 不在这里护；整份正文该是什么样，直接对历史的那组逐字核对），o 别的，u 别处写过的那几行里人打的（冻住了，
   // 之后再往里写不重新算）。只认明明白白的：写进来的带别处的记号、不带换行，换掉的和左右紧挨着的都是同一行里人打的字（换掉的是
   // 原有的字、人只在它两边各打了几个，不算写进人打的字里）。
   let owners = 'o'.repeat(toEditor(first).length);
   let undoing = false;
   const guarded = new Set(); // 那一段的全文
   let checked = 0;
-  const own = ({ mine, hunks, before, after }) => {
+  const swapped = new Set(); // 采纳换掉的、换进去的那几截
+  const own = ({ mine, applied, hunks, before, after }) => {
+    if (applied) for (const { oldStart, oldEnd, newStart, newEnd } of hunks) swapped.add(before.slice(oldStart, oldEnd)).add(after.slice(newStart, newEnd));
+    const whose = (text) => {
+      if (!mine || applied || (undoing && swapped.has(text))) return (mine ? 'q' : 'o').repeat(text.length);
+      let who = 'h'.repeat(text.length);
+      // 撤销整截放回来的里头也可能夹着采纳的字（人选中重打时一起盖掉过）。
+      if (undoing) for (const one of swapped) if (one.length > 1) for (let at = text.indexOf(one); at >= 0; at = text.indexOf(one, at + one.length)) who = who.slice(0, at) + 'q'.repeat(one.length) + who.slice(at + one.length);
+      return who;
+    };
     let next = '';
     let at = 0;
     for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
-      next += owners.slice(at, oldStart) + (mine ? 'h' : 'o').repeat(newEnd - newStart);
+      next += owners.slice(at, oldStart) + whose(after.slice(newStart, newEnd));
       at = oldEnd;
     }
     next += owners.slice(at);
@@ -149,15 +159,24 @@ export async function play({ text: first, ops, unsure = false }) {
     // 人自己、别处后来又改过的，不再护着。
     if (!undoing) for (const words of guarded) if (!after.includes(words)) guarded.delete(words);
   };
-  /** 按一下撤销或重做：护着的一字不动。 */
-  const pressed = (press) => {
+  let unsettled = 0; // 占着位置、还没查清的采纳
+  let presses = 0;
+  /** 按一下撤销（重做）：护着的一字不动；没有占位在等、没有提交按着的时候，按钮亮着正文就变，不亮就不变。 */
+  const pressed = (key) => {
+    const press = editor[key];
     const before = editor.text();
+    const lit = editor.steps()[key];
+    const plain = unsettled === 0 && pending === null;
     const held = [...guarded];
     undoing = true;
     try {
       press();
     } finally {
       undoing = false;
+    }
+    if (plain) {
+      presses += 1;
+      if ((editor.text() !== before) !== lit) fail(lit ? '按钮亮着，按了正文没变' : '按钮没亮，按了正文变了', { key, before, after: editor.text() });
     }
     checked += held.length;
     for (const words of held) if (!editor.text().includes(words)) fail('撤销、重做动了别处往里写过字的那一段', { words, before, after: editor.text() });
@@ -322,7 +341,7 @@ export async function play({ text: first, ops, unsure = false }) {
   let typing = false; // 上次核对之后人改过字
   const spliced = new Set(); // 人删掉换行、和别的行并在一起过的行：后半截的字撤销后回别的行，说不清引文算哪一行的
   function changed({ mine, adopted: applied, hunks, before, after }) {
-    own({ mine, hunks, before, after });
+    own({ mine, applied, hunks, before, after });
     if (applied) {
       // 采纳套进来时撞上提交途中打的字，会两份都留（打字时删掉的也可能这样回来）：撤销采纳退掉它带回来的那份，不算退别人的字。
       const had = countIn(before);
@@ -574,12 +593,12 @@ export async function play({ text: first, ops, unsure = false }) {
       if (editor.composing) return;
       note('撤销');
       step = '撤销';
-      pressed(editor.undo);
+      pressed('undo');
     },
     redo() {
       if (editor.composing) return;
       note('重做');
-      pressed(editor.redo);
+      pressed('redo');
     },
     resolve(rng) {
       if (editor.composing || conflicts.length === 0) return;
@@ -640,18 +659,21 @@ export async function play({ text: first, ops, unsure = false }) {
           for (const mark of marksIn(from)) if (!kept.includes(mark)) others.add(mark);
         }
         const place = hold.keep();
+        unsettled += 1;
         pending = null;
         note('采纳的回答丢了，先放开');
         await later(wait);
         if (!receipt) {
           voided += 1;
           note('采纳没写成，占的那一步作废');
-          return void place?.drop();
+          place?.drop();
+          return void (unsettled -= 1);
         }
         for (let tries = 0; spoken < receipt.version && tries < 20; tries += 1) await later(500);
         while (editor.composing) await later(200);
         step = '采纳补上';
         place?.fill(next);
+        unsettled -= 1;
         filled += 1;
         note('采纳查到写成了，补上撤销那一步');
       };
@@ -919,27 +941,27 @@ export async function play({ text: first, ops, unsure = false }) {
     note('—— 全撤掉 ——');
     // 还有能重做的，先重做到头：那一摞在别处改过之后也得对得上。
     step = '重做';
-    while (editor.steps().redo) pressed(editor.redo);
+    while (editor.steps().redo) pressed('redo');
     step = '撤销';
     const text = editor.text();
     let undone = 0;
     while (editor.steps().undo) {
-      pressed(editor.undo);
+      pressed('undo');
       if ((undone += 1) > 500) fail('撤不完');
     }
     if (undone > 0) {
       step = '重做';
-      for (let n = 0; n < undone; n += 1) pressed(editor.redo);
+      for (let n = 0; n < undone; n += 1) pressed('redo');
       if (editor.text() !== text) fail('全撤掉再全重做，和原来不一样', { before: text, after: editor.text() });
       step = '撤销';
-      while (editor.steps().undo) pressed(editor.undo);
+      while (editor.steps().undo) pressed('undo');
     }
     note(`撤了 ${undone} 步`);
     step = '收尾';
     await quiet();
     await agree('全撤掉');
     await anchors('全撤掉');
-    return { adopted, landed, filled, voided, marks: born.size, conflicts: twice.size, threads: threads.length, twinned, untouched: excused.left, lost: excused.lost.size, removed: excused.gone.size, guarded: checked, text: editor.text() };
+    return { adopted, landed, filled, voided, marks: born.size, conflicts: twice.size, threads: threads.length, twinned, untouched: excused.left, lost: excused.lost.size, removed: excused.gone.size, guarded: checked, presses, text: editor.text() };
   } catch (error) {
     const first = broken ?? error;
     first.trace = trace;

@@ -749,6 +749,8 @@ export interface TextTurns {
   forth(text: string): string | null;
   /** The changes that take `from` to `to`. */
   between(from: string, to: string): TextChange[];
+  /** When these answer for the places still standing: the ones that answer only while every place stands. */
+  whole?: TextTurns;
 }
 
 /** Who made a change that came from elsewhere, when the host knows. */

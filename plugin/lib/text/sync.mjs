@@ -416,7 +416,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   // `there`、`top` 见 port.keep。
   function reserve(before, there, top) {
     const place = editor.keep?.(there, top);
-    return { fill: (written) => place?.fill(turnsOf(before, toEditor(written), true)), drop: () => place?.drop() };
+    return { fill: (written) => place?.fill({ ...turnsOf(before, toEditor(written), true), whole: turnsOf(before, toEditor(written)) }), drop: () => place?.drop() };
   }
 
   // 攒着的远端现状按到达的先后放进来。

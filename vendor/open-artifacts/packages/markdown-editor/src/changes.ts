@@ -237,8 +237,8 @@ export interface Waits {
   redo(target: Target): boolean;
   /** 有还没查清的采纳：它写进去的字可能正当别处的改动套进来。 */
   open(): boolean;
-  /** 两摞里什么也不会做的步子各几个（按钮不为它们亮着），正等着的撤销几下（有就能按重做取消）。 */
-  none(state: EditorState): { undo: number; redo: number; owed: number };
+  /** 撤销、重做按一下有没有用。 */
+  can(state: EditorState): { undo: boolean; redo: boolean };
 }
 export const waits = Facet.define<Waits, Waits | null>({ combine: (values) => values[0] ?? null });
 
@@ -246,8 +246,7 @@ export const waits = Facet.define<Waits, Waits | null>({ combine: (values) => va
 export const steps = {
   state({ state }: { state: EditorState }): { undo: boolean; redo: boolean } {
     if (isPlacing(state)) return { undo: false, redo: false };
-    const none = state.facet(waits)?.none(state) ?? { undo: 0, redo: 0, owed: 0 };
-    return { undo: undoDepth(state) > none.undo, redo: redoDepth(state) > none.redo || none.owed > 0 };
+    return state.facet(waits)?.can(state) ?? { undo: undoDepth(state) > 0, redo: redoDepth(state) > 0 };
   },
   undo: (target: Target): boolean => !isPlacing(target.state) && (target.state.facet(waits)?.undo(target, undo) || undo(target)),
   redo: (target: Target): boolean => !isPlacing(target.state) && (target.state.facet(waits)?.redo(target) || redo(target)),
