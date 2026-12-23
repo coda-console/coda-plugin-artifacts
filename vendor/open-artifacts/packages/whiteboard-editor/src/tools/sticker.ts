@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时给选中的投票仍按真的位置落。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Sticker tool: a press drops the armed sticker (an emoji, an icon from
  * the catalog, or the viewer's face as a vote) centered on the pointer,
@@ -31,7 +31,8 @@ import {
 import type { Point } from '../lib/camera.ts';
 import { FACE_STICKER_GLYPH, FACE_STICKER_SIZE, createVote, voteSpotOn } from '../lib/votes.ts';
 import { addedMessage, announce } from '../services/announce.ts';
-import { editContent, viewerAuthor } from '../services/actions.ts';
+import { boardElements, editContent, viewerAuthor } from '../services/actions.ts';
+import { currentMeasures } from '../state/measures.ts';
 import { useRecentStickers } from '../state/recent-stickers.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
@@ -203,7 +204,10 @@ export interface PlaceStickerOptions {
 export function placeSticker(choice: StickerChoice, center: Point, options: PlaceStickerOptions = {}): ElementId | undefined {
   if (!ensureRoom()) return undefined;
   const context = hitContext();
-  const sticker = createStickerAt(choice, center, context, choice.art === FACE_STICKER_ART ? voteHost(context) : undefined);
+  // A vote goes on the selected item where it really is: that is what binds a sticker to it.
+  const real = { ...context, elements: boardElements(), measures: currentMeasures() };
+  const host = choice.art === FACE_STICKER_ART ? voteHost(real) : undefined;
+  const sticker = createStickerAt(choice, center, host ? real : context, host);
   if (!sticker || !writeSticker(sticker, gestureKey('sticker', sticker.id))) return undefined;
   rememberUse(choice, sticker);
   if (options.pop !== false) pop(sticker.id);

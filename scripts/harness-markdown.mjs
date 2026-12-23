@@ -2589,6 +2589,47 @@ check('polish-foot', '点到的、聚焦的控件都在按钮栏上面', async (
   assert.deepEqual(seen.filter((one) => one.over > 1), [], '还压在按钮栏下面');
 });
 
+check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横着拖、点一下照常取值', async () => {
+  if (!IOS) return '只在 iPhone 尺寸查';
+  const name = await open(PANEL_DOC);
+  const thread = await remark('影响办公', '能不能换个版式');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...TALL });
+  await pressMark(thread);
+  await until('面板', async () => (await each('button')).some((label) => label.trim() === '收一收'));
+  await rested(cardBox);
+  const card = `${ALL}('[data-comment-card]')[0]`;
+  const region = `${card}.querySelector('[role="group"][tabindex]')`;
+  const value = () => ev(`Number(${card}.querySelector('.cds-tune-slider-thumb').getAttribute('aria-valuenow'))`);
+  const scrolled = () => ev(`${region}.scrollTop`);
+  const touch = (type, at) => frame.call('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
+  const swipe = async (from, dx, dy) => {
+    await touch('touchStart', { x: from.x, y: from.y });
+    for (let n = 1; n <= 8; n++) await touch('touchMove', { x: from.x + (dx * n) / 8, y: from.y + (dy * n) / 8 }), await sleep(16);
+    await touch('touchEnd');
+    await sleep(500);
+  };
+  /** 滑杆滚到气泡中间，回答它上面靠右的一点。 */
+  const onSlider = async () => {
+    await ev(`(() => { const region = ${region}, at = region.querySelector('.cds-tune-slider').getBoundingClientRect(), seen = region.getBoundingClientRect(); region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; })()`);
+    return settled(`() => { const box = ${card}.querySelector('.cds-tune-slider').getBoundingClientRect(); return { x: box.left + box.width * 0.8, y: box.top + box.height / 2, width: box.width }; }`);
+  };
+  let at = await onSlider();
+  const [value0, scroll0] = [await value(), await scrolled()];
+  await swipe(at, 4, -90);
+  assert.equal(await value(), value0, '竖着滑把值改了');
+  assert.ok((await scrolled()) > scroll0, `竖着滑没有滚动：${scroll0} → ${await scrolled()}`);
+  at = await onSlider();
+  await swipe(at, -at.width * 0.5, 3);
+  const dragged = await value();
+  assert.notEqual(dragged, value0, '横着拖没改值');
+  at = await onSlider();
+  await swipe(at, 0, 0);
+  assert.notEqual(await value(), dragged, '点一下没取值');
+  const seen = `${value0} → 竖滑不动 → 横拖 ${dragged} → 点 ${await value()}`;
+  await fold();
+  return seen;
+});
+
 // ---- 跑 ----
 
 const watchdog = setTimeout(() => {

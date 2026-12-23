@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board commands on the selection: delete, duplicate, group and ungroup,
  * lock, layer order, align and tidy, nudge and turn, select all, and the
@@ -25,6 +25,7 @@ import {
   withArrowLineStyle,
   arrowNeedsEndsMessage,
   captureRotationStart,
+  carriedArrowEnds,
   collectMoveIdsWithAttached,
   collectMovingSet,
   duplicateSelection,
@@ -70,7 +71,8 @@ import type { LayerMove } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, setKindForElements, setShapeFillMode, type BlockKind } from '../selection/kind-change.ts';
 import { changeBoard, useBoard, type ChangeOptions } from '../state/board.ts';
 import { storedLinkOf } from '../elements/links.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { currentMeasures, shownMeasures } from '../state/measures.ts';
+import { MOVED_FIELDS, TURNED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
 import {
   ALIGN_ACTION_LABELS,
@@ -242,16 +244,18 @@ export function onlyArrowsMissingEnds(elements: readonly BoardElement[], ids: Re
  */
 export function duplicateIds(ids: ReadonlySet<ElementId>, offset: number = DUPLICATE_OFFSET, label = '创建副本', coalesce?: string): ElementId[] | undefined {
   if (!ensureEditable() || ids.size === 0) return undefined;
-  const elements = boardElements();
+  const { elements } = seenBoard();
   if (onlyArrowsMissingEnds(elements, ids)) return void refuse(arrowNeedsEndsMessage('duplicate'));
-  const measures = currentMeasures();
+  const measures = shownMeasures();
   const source = collectMoveIdsWithAttached(elements, ids, measures);
+  const { place } = seenPlaces(source, MOVED_FIELDS);
   let newIds: ElementId[] = [];
   editContent(
     (content) => {
-      const result = duplicateSelection(content, source, offset, viewerAuthor().id, measures);
+      const result = duplicateSelection(place(content), source, offset, viewerAuthor().id, measures);
       newIds = result.newIds;
-      return result.content;
+      // Only the copies are written: the originals stay where they really are.
+      return newIds.length === 0 ? content : { ...content, elements: [...content.elements, ...result.content.elements.slice(content.elements.length)] };
     },
     { label, ...(coalesce !== undefined ? { coalesce } : {}) },
   );
@@ -377,10 +381,10 @@ export function alignSelectionTo(edge: AlignEdge): boolean {
   if (!ensureEditable()) return false;
   const ids = withoutLockedIds(boardElements(), selectedIds());
   if (ids.size === 0) return refuse(selectedIds().size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
-  const measures = currentMeasures();
-  const result = alignSelection(useBoard.getState().board.content, ids, edge, measures);
-  if (result === undefined) return refuse(ALREADY_ALIGNED_MESSAGE);
-  if (!editContent((content) => alignSelection(content, ids, edge, measures)?.after ?? content, { label: ALIGN_ACTION_LABELS[edge].name })) return false;
+  const measures = shownMeasures();
+  const { place } = seenPlaces(collectMovingSet(seenBoard().elements, ids, measures).ids, MOVED_FIELDS);
+  if (alignSelection(place(useBoard.getState().board.content), ids, edge, measures) === undefined) return refuse(ALREADY_ALIGNED_MESSAGE);
+  if (!editContent((content) => alignSelection(place(content), ids, edge, measures)?.after ?? content, { label: ALIGN_ACTION_LABELS[edge].name })) return false;
   announce(ALIGN_ACTION_LABELS[edge].said);
   return true;
 }
@@ -400,11 +404,12 @@ export function canTidy(elements: readonly BoardElement[], ids: ReadonlySet<Elem
 export function tidySelection(): boolean {
   if (!ensureEditable()) return false;
   const ids = selectedIds();
-  const elements = boardElements();
+  const { elements } = seenBoard();
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   if (!canTidy(elements, ids)) return refuse(TIDY_REFUSAL);
-  const measures = currentMeasures();
-  if (!editContent((content) => tidyUpSelection(content, ids, measures)?.after ?? content, { label: '整理排列' })) return refuse(ALREADY_ALIGNED_MESSAGE);
+  const measures = shownMeasures();
+  const { place } = seenPlaces(collectMovingSet(elements, ids, measures).ids, MOVED_FIELDS);
+  if (!editContent((content) => tidyUpSelection(place(content), ids, measures)?.after ?? content, { label: '整理排列' })) return refuse(ALREADY_ALIGNED_MESSAGE);
   announce('已整理');
   return true;
 }
@@ -412,11 +417,12 @@ export function tidySelection(): boolean {
 /** Moves the selection (with what moves along) by a board offset. */
 export function nudgeSelection(dx: number, dy: number, coalesce?: string): boolean {
   if (!ensureEditable()) return false;
-  const elements = boardElements();
+  const { elements } = seenBoard();
   const ids = withoutLockedIds(elements, selectedIds());
   if (ids.size === 0) return refuse(selectedIds().size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
-  const moving = collectMovingSet(elements, ids, currentMeasures());
-  const moved = editContent((content) => moveElementsWithScope(content, withoutLockedIds(content.elements, moving.ids), dx, dy, moving.frames).after, {
+  const moving = collectMovingSet(elements, ids, shownMeasures());
+  const { place } = seenPlaces(withoutLockedIds(elements, moving.ids), MOVED_FIELDS);
+  const moved = editContent((content) => moveElementsWithScope(place(content), withoutLockedIds(content.elements, moving.ids), dx, dy, moving.frames).after, {
     label: '移动',
     ...(coalesce !== undefined ? { coalesce } : {}),
   });
@@ -427,15 +433,19 @@ export function nudgeSelection(dx: number, dy: number, coalesce?: string): boole
 /** Turns the selection by `degrees` around its middle. */
 export function rotateSelectionBy(degrees: number, coalesce?: string): boolean {
   if (!ensureEditable()) return false;
-  const elements = boardElements();
+  const { elements } = seenBoard();
   const ids = selectedIds();
   if (ids.size === 0) return refuse(NOTHING_SELECTED_MESSAGE);
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   const turnables = rotatableSelection(elements, ids);
   if (turnables.upright.length > 0) return refuse(cannotTurnMessage(turnables.upright));
   if (turnables.items.length === 0) return refuse(cannotTurnMessage(['arrow']));
-  const start = captureRotationStart(turnables.items, elements, currentMeasures());
-  const turned = editElements((current) => rotateElements(current, start, degrees), { label: '旋转', ...(coalesce !== undefined ? { coalesce } : {}) });
+  const start = captureRotationStart(turnables.items, elements, shownMeasures());
+  const { place } = seenPlaces([...ids, ...carriedArrowEnds(elements, ids, []).keys()], TURNED_FIELDS);
+  const turned = editContent((content) => {
+    const placed = place(content);
+    return { ...placed, elements: [...rotateElements(placed.elements, start, degrees)] };
+  }, { label: '旋转', ...(coalesce !== undefined ? { coalesce } : {}) });
   if (turned) {
     const [only] = turnables.items;
     announce(turnables.items.length === 1 && only ? turnedMessage(degrees, elementTurn(boardElements().find((element) => element.id === only.id))) : turnedMessage(degrees));
