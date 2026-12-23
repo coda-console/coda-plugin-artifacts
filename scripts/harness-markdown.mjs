@@ -1256,6 +1256,8 @@ async function fold() {
 const pressMark = (id) => click(`[data-mark="${id}"]`);
 /** 原来在标题菜单里的几项，现在各在哪。 */
 async function menu(label) {
+  // 手机上点过正文会把左上、右上藏起来（点一下就切换）：先叫回来。
+  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
   if (label === '全部批注') return click('.ca-chrome .cc-tr [data-id="comments"]');
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   const id = { 版本历史: 'panel', 换一个文件: 'browse', 隐藏批注标记: 'marks' }[label];

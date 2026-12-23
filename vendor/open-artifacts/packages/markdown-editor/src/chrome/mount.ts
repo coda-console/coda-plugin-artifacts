@@ -15,6 +15,9 @@ import './interim.css';
 export function mountDocChrome(content: HTMLElement, editor: DocEditor): () => void {
   const file = fileFacts();
   const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'scroll', file, touch: touchLayout() });
+  // 测试台用：手机上把藏起来的左上、右上叫回来。
+  const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown } } | null)?.__codaArtifacts;
+  if (trace) trace.chrome = chrome;
   const halves = assistantHalves(chrome);
   const stops = [
     connectTools(chrome, editor),
@@ -25,6 +28,7 @@ export function mountDocChrome(content: HTMLElement, editor: DocEditor): () => v
   return () => {
     for (const stop of stops.reverse()) stop();
     chrome.destroy();
+    if (trace) delete trace.chrome;
     file.stop();
   };
 }

@@ -1178,7 +1178,18 @@ try {
     return join(WORK, name);
   };
   const boardShot = await shot('board.png');
+  // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
+  const reloadView = async () => {
+    const stale = viewContext;
+    await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
+    viewContext = await findView(stale);
+    await recordPointer(viewContext);
+    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
+  };
   await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds });
+  // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
+  await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
+  await reloadView();
   await step('board-chrome', '白板标题、会话选择与中文工具栏在视口内，按钮同排可点', async () => {
     const seen = await evaluate(viewContext, `(() => {
       const name = document.querySelector('#ca-shell .ca-name'), select = document.querySelector('.ca-target select');
@@ -1894,14 +1905,6 @@ try {
     const brief = (text) => text.replace(/\s+/g, ' ').slice(0, 300);
     return `本会话：${brief(mine)}\n全部：${brief(all)}\n截图 ${join(WORK, 'history.png')}`;
   });
-  // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
-  const reloadView = async () => {
-    const stale = viewContext;
-    await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
-    viewContext = await findView(stale);
-    await recordPointer(viewContext);
-    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
-  };
   if (!ONLY) {
     await editorChecks(harness());
     await b2Checks(harness());
