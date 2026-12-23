@@ -749,6 +749,11 @@ export interface TextTurns {
   forth(text: string): string | null;
   /** The changes that take `from` to `to`. */
   between(from: string, to: string): TextChange[];
+  /**
+   * Whether `[from, to)` ends where numbers (sign and decimal point included) and words end, on both sides: what an
+   * adoption wrote has changed once others made it longer, though every character of it still stands.
+   */
+  whole(text: string, from: number, to: number): boolean;
   /** For a step filled in late, which knows no positions of its own: takes back the places still standing, and leaves the rest. */
   part?(text: string): string;
 }

@@ -15,7 +15,8 @@
  * 别处怎么改字都不改这两样：改走又改回来的仍算生效；别处自己写出和采纳一样的字，也不因此算采纳写的。
  *
  * 弹出它之前先看（{@link swapped}）该动的那几处：
- * - 历史里的位置上，现在的字正是要换掉的那几个，就照位置换。
+ * - 历史里的位置上，现在的字正是要换掉的那几个，就照位置换。一个数、一个英文词是一个整体：别处把它接长了，就算它变了；换过去会和旁边
+ *   别处写的接成一个的，也不换。记下改了哪几处时用的是同一个切法。
  * - 有哪处不是（别处改过、删掉过一截，连带冻住了），该动的又正好是这次采纳原来的全部几处，看整份正文认不认得出这一次采纳
  *   （{@link TextTurns}）：认得出，差的那几处按字补，整次换掉。
  * - 不是全部，或认不出，只换位置上还是的那几处，别的不动。
@@ -56,6 +57,8 @@ interface Memo {
   off: readonly Swap[];
   /** 按字认整次该得到什么；先占位置的，查到写成了才有。没记全的（只认得出一部分）没有。 */
   turns: TextTurns | null;
+  /** 一段的两头是不是都断得开（{@link TextTurns.whole}）。 */
+  whole: TextTurns['whole'] | null;
   /** 在这份正文上撤销（重做）该动哪几处。同一份正文只认一次。 */
   read: { doc: Text; undoing: boolean; outcome: Outcome } | null;
   /** 先占位置、还没换成平常一步的：这一步现在在哪一摞里（撤掉之后又改了别的，就没了）。 */
@@ -94,24 +97,27 @@ const changing = (list: readonly Hunk[], length: number): ChangeSet => ChangeSet
 /** 反过来换。 */
 const flipped = (list: readonly Swap[]): Swap[] => list.map(({ cut, put }) => ({ cut: put, put: cut }));
 
+/** 认出来的一处，和它在历史里的那几段。 */
+interface Picked {
+  swap: Swap;
+  hunks: Hunk[];
+}
 /**
  * `found` 里哪些正好是 `wanted` 的整处：位置上现在的字，就是要换掉的那几个字（重做时反过来看 `wanted`）。别处删掉了一半的、
  * 删光了又写上别的，都不是；别处在两截中间写了字（没碰掉一个字）的，几截合起来算一处。有几处换的是一样的字时，按先后配得最多的算。
+ * `whole(start, end)`：这几段的两头是不是都断得开。
  */
-const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolean): { kept: Hunk[]; swaps: Swap[] } => {
+const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolean, whole: (start: number, end: number) => boolean): Picked[] => {
   /** 从 `found` 的第 `start` 段起，正好凑成 `one` 的到哪一段为止；凑不成是 0。 */
   const until = ({ cut, put }: Swap, start: number): number => {
     if (!undoing) [cut, put] = [put, cut];
     let [end, off, on] = [start, '', ''];
     do [off, on] = [off + found[end]!.cut, on + found[end++]!.put];
     while (end < found.length && (off !== cut || on !== put) && cut.startsWith(off) && put.startsWith(on));
-    return off === cut && on === put ? end : 0;
+    return off === cut && on === put && whole(start, end) ? end : 0;
   };
-  const [kept, swaps]: [Hunk[], Swap[]] = [[], []];
-  const take = (one: Swap, start: number, end: number): void => {
-    kept.push(...found.slice(start, end));
-    swaps.push(one);
-  };
+  const picked: Picked[] = [];
+  const take = (swap: Swap, start: number, end: number): void => void picked.push({ swap, hunks: found.slice(start, end) });
   // 多半只有一两处对不上：两头一处对一段的先配掉，中间剩下的才要挑。
   let [n, k, last, end] = [0, 0, wanted.length, found.length];
   for (; n < last && k < end && until(wanted[n]!, k) === k + 1; [n, k] = [n + 1, k + 1]) take(wanted[n]!, k, k + 1);
@@ -137,7 +143,34 @@ const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolea
     else j += 1;
   }
   for (; last < wanted.length; [last, end] = [last + 1, end + 1]) take(wanted[last]!, end, end + 1);
-  return { kept, swaps };
+  return picked;
+};
+
+/** 这几段（按先后，挨着的合起来看）两头是不是都断得开，没和旁边的字连成一个数、一个词。前后只看几十个字：没有更长的数。 */
+const apart = (doc: Text, whole: TextTurns['whole'], spans: readonly TextRange[]): boolean => {
+  for (let n = 0; n < spans.length; n += 1) {
+    const { from } = spans[n]!;
+    while (spans[n + 1]?.from === spans[n]!.to) n += 1;
+    const { to } = spans[n]!;
+    const low = Math.max(0, from - 64);
+    if (!whole(doc.sliceString(low, Math.min(doc.length, to + 64)), from - low, to - low)) return false;
+  }
+  return true;
+};
+/** 照位置能换的几处：别处把现在的字接长了的不算；换过去会和旁边别处写的字接成一个数、一个词的也不算。 */
+const placed = (doc: Text, found: readonly Hunk[], { live, off, whole }: Memo, undoing: boolean): { kept: Hunk[]; swaps: Swap[] } => {
+  let picked = intact(found, undoing ? live : off, undoing, (start, end) => !whole || apart(doc, whole, found.slice(start, end)));
+  for (let before = -1; whole && before !== picked.length; ) {
+    before = picked.length;
+    const next = changing(picked.flatMap((one) => one.hunks), doc.length).apply(doc);
+    let shift = 0;
+    picked = picked.filter((one) => apart(next, whole, one.hunks.map(({ from, to, put }) => {
+      const start = from + shift;
+      shift += put.length - (to - from);
+      return { from: start, to: start + put.length };
+    })));
+  }
+  return { kept: picked.flatMap((one) => one.hunks), swaps: picked.map((one) => one.swap) };
 };
 
 /** 撤销（重做）采纳这一步实际动哪几处。`swaps`：是 `wrote` 里的哪几处（撤销先占位置的那种，是刚认出来的全部）；`whole`：整次按字认出来的。 */
@@ -151,7 +184,7 @@ const swapped = (doc: Text, step: Step, memo: Memo, undoing: boolean): Outcome =
   const { wrote, turns } = memo;
   const wanted = undoing ? memo.live : memo.off;
   const found = hunks(doc, step.changes);
-  const { kept, swaps } = intact(found, wanted, undoing);
+  const { kept, swaps } = placed(doc, found, memo, undoing);
   let outcome: Outcome = { ...acting(doc, step, found, kept), swaps, whole: false };
   // 自己没记下改了哪几处的（先占位置的那种）只有撤销时认。
   if (turns && (wrote ? swaps.length < wanted.length && wanted.length === wrote.length : undoing)) {
@@ -531,7 +564,7 @@ export function placing(): Placing {
     },
     keep(target, there, top = false) {
       const at = top ? null : mark;
-      const memo: Memo = { wrote: null, live: [], off: [], turns: null, read: null, late: null, there: there ?? null, owed: 0, quiet: !at?.typed.length, open: true };
+      const memo: Memo = { wrote: null, live: [], off: [], turns: null, whole: null, read: null, late: null, there: there ?? null, owed: 0, quiet: !at?.typed.length, open: true };
       late.push(memo);
       if (!top) mark = null;
       /** 另一次提交正按着时：它那一步要退回自己开始处、挪着上面打的字，动历史的等它放开。 */
@@ -544,7 +577,7 @@ export function placing(): Placing {
       else place();
       return {
         fill(turns) {
-          [memo.turns, memo.read] = [turns, null];
+          [memo.turns, memo.whole, memo.read] = [turns, turns.whole, null];
           memo.there = null;
           memo.open = false;
           free(() => {
@@ -590,7 +623,7 @@ export function placing(): Placing {
     step(target, changes, own, result, turns) {
       const at = mark;
       mark = null;
-      const memo: Memo = { wrote: null, live: [], off: [], turns: turns ?? null, read: null, late: null, there: null, owed: 0, quiet: false, open: false };
+      const memo: Memo = { wrote: null, live: [], off: [], turns: turns ?? null, whole: turns?.whole ?? null, read: null, late: null, there: null, owed: 0, quiet: false, open: false };
       // 又记下一步：等着的撤销不是冲着它的。
       for (const one of late) [one.owed, one.quiet] = [0, false];
       insert(target, at, changes, own, result, memo);

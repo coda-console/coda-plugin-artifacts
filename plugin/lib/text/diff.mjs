@@ -304,30 +304,65 @@ export function textHunks(before, after) {
   return out;
 }
 
-const partOfWord = (char) => WORD.test(char) && !CJK.test(char);
+const partOfWord = (char = '') => WORD.test(char) && !CJK.test(char);
+const digit = (char = '') => /^\p{N}/u.test(char);
+/** 这个点是不是小数点：后面是数字，前面是数字或不是字母（`.5`）。 */
+const dotAt = (text, at) => text[at] === '.' && digit(text[at + 1]) && (digit(text[at - 1]) || !(partOfWord(text[at - 1]) || text[at - 1] === '.'));
+/** 这一横是不是负号：后面是数，前面不紧挨着字母、数字（`col-40` 的不是）。 */
+const signAt = (text, at) => /^[-−]/.test(text[at] ?? '') && (digit(text[at + 1]) || dotAt(text, at + 1)) && !partOfWord(text[at - 1]) && !/^[-−]/.test(text[at - 1] ?? '');
 /**
- * `text` 上的几处改动 [{ from, to, insert }] 按整个词算：`30` 改成 `60`，换的是整个数，不只是那个 `3`。同一个词里的几处并成一处，
- * 结果一样。汉字一个字就是一个词。
+ * `text` 里第 `at` 个字和它前一个字是不是同一个数、同一个英文词里的，中间断不开。一个数连负号、小数点是一个整体，数字后面的单位（`9px`）
+ * 不算进去；字母开头的，后面的数字算进去（`h2`）。汉字一个字就是一个词。
+ */
+function joined(text, at) {
+  if (at <= 0 || at >= text.length) return false;
+  const [left, right] = [text[at - 1], text[at]];
+  // 表情的两半、跟在字上的附加符号。
+  if (/^[\udc00-\udfff\p{M}\u200d]/u.test(right) || left === '\u200d') return true;
+  if (signAt(text, at - 1) || dotAt(text, at - 1)) return true;
+  if (dotAt(text, at)) return digit(left);
+  if (!partOfWord(left) || !partOfWord(right)) return false;
+  if (!digit(left) || digit(right)) return true;
+  let start = at - 1;
+  while (digit(text[start]) || dotAt(text, start)) start -= 1;
+  return partOfWord(text[start]);
+}
+/** `text` 的 [from, to) 以一横（一点）开头、后面是数，可前面紧挨着字母、数字或另一横：它在这儿不是负号（小数点），那个数变了。 */
+const hyphened = (text, from, to) => to - from > 1 && /^[-−.]/.test(text[from]) && (digit(text[from + 1]) || dotAt(text, from + 1)) && !signAt(text, from) && !dotAt(text, from);
+/**
+ * `text` 的 [from, to) 两头是不是都断得开（{@link joined}）。采纳改了哪几处按它切（{@link wordwise}），别处后来有没有把那几处接长也问它：
+ * `9` 成了 `96`、`9.5`、`-9`，就不再是整个的了；`9px`、`9%` 里的 `9` 还是。
+ */
+export const whole = (text, from, to) => !joined(text, from) && !joined(text, to) && !hyphened(text, from, to);
+/**
+ * `text` 上的几处改动 [{ from, to, insert }]（按先后、不重叠）按整个数、整个词算（{@link whole}）：`30` 改成 `60`，换的是整个数，
+ * 不只是那个 `3`；`0.5` 改成 `0.7` 也是。改之前、改之后看都断得开的地方才是一处的两头。同一个词里的几处并成一处，结果一样。
  */
 export function wordwise(text, changes) {
+  let after = '';
+  let end = 0;
+  const list = changes.map(({ from, to, insert }) => {
+    after += text.slice(end, from);
+    const start = after.length;
+    after += insert;
+    end = to;
+    return { from, to, start, stop: after.length };
+  });
+  after += text.slice(end);
+  const torn = (at, now) => joined(text, at) || joined(after, now);
   const out = [];
-  for (const change of changes) {
-    const { from, to, insert } = change;
-    const old = text.slice(from, to);
-    const one = { from, to, parts: [change] };
-    if (partOfWord(old[0] ?? '') || partOfWord(insert[0] ?? '')) while (one.from > 0 && partOfWord(text[one.from - 1])) one.from -= 1;
-    if (partOfWord(old.at(-1) ?? '') || partOfWord(insert.at(-1) ?? '')) while (one.to < text.length && partOfWord(text[one.to])) one.to += 1;
-    for (let last = out.at(-1); last && one.from < last.to; last = out.at(-1)) {
-      out.pop();
-      Object.assign(one, { from: Math.min(one.from, last.from), to: Math.max(one.to, last.to), parts: [...last.parts, ...one.parts] });
+  list.forEach((one, k) => {
+    // 往左到断得开的地方；碰上前一处就并进去。
+    while (one.from > 0 && (torn(one.from, one.start) || hyphened(text, one.from, one.to) || hyphened(after, one.start, one.stop))) {
+      if (out.at(-1)?.to === one.from) [one.from, one.start] = [out.at(-1).from, out.pop().start];
+      else [one.from, one.start] = [one.from - 1, one.start - 1];
     }
     out.push(one);
-  }
-  return out.map(({ from, to, parts }) => {
-    let [insert, at] = ['', from];
-    for (const part of parts) [insert, at] = [insert + text.slice(at, part.from) + part.insert, part.to];
-    return { from, to, insert: insert + text.slice(at, to) };
+    // 往右一样，下一处从哪开始由它自己往左并。
+    const most = list[k + 1]?.from ?? text.length;
+    while (one.to < most && torn(one.to, one.stop)) [one.to, one.stop] = [one.to + 1, one.stop + 1];
   });
+  return out.map(({ from, to, start, stop }) => ({ from, to, insert: after.slice(start, stop) }));
 }
 
 /** 旧文字里一段的开头在新文字里的位置：落在换掉的段里取新段的开头；正好插在它前面的不算进这一段。 */

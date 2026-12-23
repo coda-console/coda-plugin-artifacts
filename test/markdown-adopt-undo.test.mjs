@@ -720,6 +720,56 @@ test('一次采纳里好几处换的是一样的字：别处改过头一处，�
   assert.equal(await press(w, 'redo'), '宽度是 98。\n高度是 60。\n深度是 96。\n');
 });
 
+// 一个数是一个整体（含负号、小数点），一个英文词也是：别处把它接长了就算它变了，不动；在旁边添单位、标点、汉字不算。
+const LONGER = [
+  // [采纳前, 采纳后, 别处改成, 撤销之后]
+  ['40', '9', '96', '96'], ['0.5', '0.7', '0.75', '0.75'], ['0.5', '0.7', '1.7', '1.7'], ['12', '9', '9.5', '9.5'], ['30', '40', '-40', '-40'],
+  ['-30', '-40', '40', '40'], ['7', '40', '140', '140'], ['5', '7', '.7', '.7'], ['h1', 'h', 'h2', 'h2'], ['red', 'blue', 'blues', 'blues'], ['red', 'blue', 'darkblue', 'darkblue'],
+  ['40', '9', '9px', '40px'], ['40', '9', '9%', '40%'], ['40', '9', '9。', '40。'], ['40', '9', '9. ', '40. '], ['40', '9', '约9', '约40'], ['红', '蓝', '深蓝', '深红'],
+  ['col-40', 'col-60', 'col-60px', 'col-40px'], ['col-40', 'col-60', 'col60', 'col60'], ['9px', '12px', '12em', '9em'], ['40', '-40', '-40px', '40px'], ['-30', '-40', '10-40', '10-40'], ['a', 'a-5', 'a-5px', 'a-5px'], ['40', '-60', '1-60', '1-60'],
+];
+for (const [before, after, other, back] of LONGER) {
+  test(`采纳 ${before}→${after}，别处改成 ${other}：撤销得 ${back}`, async () => {
+    const w = start(`数是 ${before} 吧\n尾。\n`);
+    await w.adopt((text) => text.replace(before, after));
+    w.other((text) => text.replace(after, other));
+    await w.settle();
+    assert.equal(await press(w, 'undo'), `数是 ${back} 吧\n尾。\n`);
+    if (back === other) return;
+    assert.equal(await press(w, 'redo'), `数是 ${other} 吧\n尾。\n`);
+  });
+  if (other.includes(after) && back === other) {
+    test(`采纳 ${after}→${before} 撤掉了，别处改成 ${other}：重做不动`, async () => {
+      const w = start(`数是 ${after} 吧\n尾。\n`);
+      await w.adopt((text) => text.replace(after, before));
+      await press(w, 'undo');
+      w.other((text) => text.replace(after, other));
+      await w.settle();
+      assert.equal(await press(w, 'redo'), `数是 ${other} 吧\n尾。\n`);
+    });
+  }
+}
+
+test('采纳删掉一个数，别处在原处写了另一个、中间没有空格：撤销不把两个数拼成一个', async () => {
+  const w = start('宽40高\n尾。\n');
+  await w.adopt((text) => text.replace('40', ''));
+  w.other((text) => text.replace('宽', '宽98'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽98高\n尾。\n');
+});
+
+test('采纳改两处，别处把其中一处接长了：另一处照样退、照样放回；接长的又改回来，按字整次退', async () => {
+  const w = start('透明度 0.5。\n高度 30。\n');
+  await w.adopt((text) => text.replace('0.5', '0.7').replace('30', '60'));
+  w.other((text) => text.replace('0.7', '0.75'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '透明度 0.75。\n高度 30。\n');
+  assert.equal(await press(w, 'redo'), '透明度 0.75。\n高度 60。\n');
+  w.other((text) => text.replace('0.75', '0.7'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '透明度 0.5。\n高度 30。\n');
+});
+
 test('打了马上又删掉的字留下空的一步：按一下撤销越过它，按钮不为它亮', async () => {
   const w = start('甲段。\n');
   w.type('甲段。', '字');
