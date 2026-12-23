@@ -99,7 +99,7 @@ test('回一条批注：等于回复并报已处理，条目记在方案上；�
   assert.equal(id, result.proposal);
   assert.ok(!Number.isNaN(Date.parse(at)));
   assert.deepEqual(stored, {
-    thread: thread.id, item: `${thread.id}#1`, session: 's1', title: '松紧',
+    thread: thread.id, item: `${thread.id}#1`, session: 's1', seen: false, title: '松紧',
     controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, step: 0.8, value: 24 }],
     compute: '() => []', presets: [{ label: '紧', inputs: { gap: 8 } }], adopted: [],
   });

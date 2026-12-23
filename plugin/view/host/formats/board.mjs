@@ -55,9 +55,9 @@ export const board = Object.freeze({
   },
   conflictNotice: (event) => `外部改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`,
   proposal,
-  async connect({ id, session }) {
+  async connect({ id, session, comments }) {
     const [{ connectProposals }, format] = await Promise.all([import('../capabilities/proposals.mjs'), proposal()]);
-    return { proposals: connectProposals({ id, session, format }) };
+    return { proposals: connectProposals({ id, session, format, comments: comments.capability }) };
   },
   inspect: ({ path, documents }) => ({
     board: { name: path, ids: documents.filter((doc) => doc.path.startsWith('elements/')).map((doc) => doc.path.slice('elements/'.length)) },
