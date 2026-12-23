@@ -62,26 +62,18 @@ function editorStarted(trace) {
     ok ? `编辑器已挂载，快照经请求取到` : `#root 子元素 ${root.childElementCount}，经请求取到的快照 ${trace.sync?.snapshots ?? 0} 份`);
 }
 
-function renderedIds() {
-  const ids = new Set();
-  for (const node of document.querySelectorAll('#root [data-wb-id]')) {
-    const box = node.getBoundingClientRect();
-    if (box.width > 0 && box.height > 0) ids.add(node.getAttribute('data-wb-id'));
-  }
-  return ids;
-}
+// 停在首页、还没选文件时没有格式。
+const renderedOf = (trace) => trace.format?.rendered ?? { id: 'file-rendered', label: '文件显示', empty: '还没有打开文件', look: () => null };
 
-/** 诊断时画面上画出的元素：打开时白板里有元素，就要至少画出一个（之后增删过，所以不逐个对）。 */
-async function boardRendered(trace) {
-  const skip = notYet(trace, 'editor', 'board-rendered', '白板渲染');
+/** 打开的文件在画面上画出来没有：怎么算画出来由格式说明的 rendered 定（formats/）。 */
+async function fileRendered(trace) {
+  const { id, label, empty, look } = renderedOf(trace);
+  const skip = notYet(trace, 'editor', id, label);
   if (skip) return skip;
-  if (!trace.board) return check('board-rendered', '白板渲染', 'fail', '还没有打开白板');
-  const expected = trace.board.ids.length;
-  await waitFor(() => expected === 0 || renderedIds().size > 0, INITIAL_RENDER_TIMEOUT_MS);
-  const seen = renderedIds();
-  const ok = expected === 0 || seen.size > 0;
-  return check('board-rendered', '白板渲染', ok ? 'pass' : 'fail',
-    `${trace.board.name}：打开时 ${expected} 个元素，现在画面上画出 ${seen.size} 个（${[...seen].slice(0, 20).join(' ')}）`);
+  if (!look(trace)) return check(id, label, 'fail', empty);
+  await waitFor(() => look(trace).ok, INITIAL_RENDER_TIMEOUT_MS);
+  const { ok, detail } = look(trace);
+  return check(id, label, ok ? 'pass' : 'fail', detail);
 }
 
 /** 一条事件流连接的时序：开始（页面时钟）、回答头、第一块，各是开始后多少毫秒。 */
@@ -295,10 +287,10 @@ export async function runChecks({ trace, viewBase }) {
     await run('startup', '启动的各步', () => startupCheck(trace)),
     await run('editor-started', '编辑器启动', () => editorStarted(trace)),
     errorsCheck(trace),
-    await run('board-rendered', '白板渲染', () => boardRendered(trace)),
+    await run(renderedOf(trace).id, renderedOf(trace).label, () => fileRendered(trace)),
     await run('db-subscription', 'db 同步（快照经请求，事件流接模块）', () => dbStream(trace)),
     await run('module-import', 'ES 模块动态加载', () => moduleImport()),
-    await run('worker', '编辑器的 Worker', () => editorWorkerCheck(trace)),
+    ...(trace.format?.editor.workers ? [await run('worker', '编辑器的 Worker', () => editorWorkerCheck(trace))] : []),
     await run('secure-context', '安全上下文与加密接口', () => secureContext()),
     await run('wasm', 'WebAssembly', () => webAssembly()),
     await run('webgl', 'WebGL', () => webGL()),

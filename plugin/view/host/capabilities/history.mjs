@@ -22,7 +22,6 @@ const KEEP_VERSIONS = 4; // 缓存最近几版的内容
 const NOTIFY_MS = 250; // 停手多久后通知面板重新列出（模块每次列出都要读一遍 ops.jsonl）
 
 const failed = (error) => Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths));
-const text = (data) => (data === null ? null : JSON.stringify(data, null, 2));
 const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : path);
 
 /** 模块列表上一条的作者 → OA 的 HistoryAuthor。`session`：这一页的会话。 */
@@ -34,11 +33,12 @@ export function authorOf({ actor, session: by }, session) {
 }
 
 /**
- * `id`：/open 回答的文件编号；`session`：这一页的会话。
+ * `id`：/open 回答的文件编号；`session`：这一页的会话；`show(data)`：一个文档给人看、给编辑器读的样子（格式说明的 `versionText`，默认缩进的 JSON）。
  * 回答 { capability, take(event), scope(), setScope(scope), close() }：take 收 db.mjs 交来的事件流事件；
  * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。
  */
-export function connectHistory({ id, session }) {
+export function connectHistory({ id, session, show = (data) => JSON.stringify(data, null, 2) }) {
+  const text = (data) => (data === null ? null : show(data));
   const base = `files/files/${id}/history`;
   const listeners = new Set();
   const versions = new Map(); // 版本号 → Promise<{ documents, hashes }>

@@ -4,8 +4,9 @@
 //   这次取不到就当没有方案，不打扰人，过一会儿再试。
 // - compute：在专用的 Worker 里跑（每个方案一个，用到才起，面板关掉就停）；交回的改动套到 artifact.docs 上，锁着的、不认识的剔掉，
 //   再经编辑器给的 settle 换成会写进文件的样子（和模块的规整一致：看到的就是会写进去的），回答「变了的文档」。
-//   没有一条套得上、又不是因为锁，或者有元素白板认不出来，就以人能看懂的话失败。算不出来时另报给模块（POST …/proposals/<方案编号>/trouble），
+//   没有一条套得上、又不是因为锁，或者编辑器认不出改出来的东西，就以人能看懂的话失败。算不出来时另报给模块（POST …/proposals/<方案编号>/trouble），
 //   列表上这块面板已经记着同样的问题就不报。
+// - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
 //   重连时这里先知道新的版本号，编辑器还在重读文档：两边是不是同一版，由编辑器在交之前核对（collab/proposal-panel.ts 的 ground）。
 //   事件、快照里没有版本号（模块还不支持）时 basis 以失败告终，什么都不写。
@@ -21,12 +22,10 @@
 //   模块回 internal（没料到的错，可能是写成之后的步骤抛的）也算不明，而且不必重交：马上以 unsure 失败，去查回执。
 // - outcomeOf：不明的那次后来怎样了，弄清为止：写成了回答回执（和 commit 一样等那一版到了编辑器），没写进去回答 null。读不到就接着等，重连后马上再查。
 //   查回执（GET /operations/<编号>）时模块自己等同一编号正在做的提交，所以一次「没有」就是那时没写进去。请求还在路上、更晚才到模块的，
-//   只可能写成依据的下一版：由编辑器在白板越过那一版时（isPast）再查一次（collab/proposal-panel.ts 的 overtake）。
-// - isPast：听说过的最新一版比给的新。事件、快照之外，这一页写入的回执、编辑器重读的快照也算：它们可能带着事件还没到的改动，白板比 version() 先变。
+//   只可能写成依据的下一版：由编辑器在文件越过那一版时（isPast）再查一次（editor-kit/src/proposals.ts 的 overtake）。
+// - isPast：听说过的最新一版比给的新。事件、快照之外，这一页写入的回执、编辑器重读的快照也算：它们可能带着事件还没到的改动，编辑器里比 version() 先变。
 // - 每个请求都有单次时限（limits.attempt）：挂住一次不会让列表不再刷新，也不会卡住别的。
-import { isLocked, isPath, isPersisted, settled } from '../../../lib/formats/board-paths.mjs';
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
-import { boardKit } from '../../../lib/proposal/kits/board.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
 import { isEnabled, troubleWords } from '../../../lib/proposal/schema.mjs';
 import { ArtifactError } from '../errors.mjs';
@@ -44,10 +43,7 @@ const EVENT_LIMIT_MS = 10_000;
 const REST_LIMIT_MS = 500;
 
 // 版本记录里确实没有、再问也一样的：编号认不出（记录换过）、那一版引用的内容丢了。
-const isGone = ({ code }) => code === 'not_found' || code === 'bad_file' || code === 'invalid';
-
-// 提交只收写进文件的文档，试算时同样只认这些：看到的就是会写进去的。
-const isWritable = (path) => isPath(path) && isPersisted(path);
+const isMissing = ({ code }) => code === 'not_found' || code === 'bad_file' || code === 'invalid';
 
 // 页面的内容安全策略只让 blob 地址的经典 Worker 起来；用平台原本的构造函数（编辑器的 Worker 清单、记录不算它）。
 function spawnInPage(source) {
@@ -64,17 +60,17 @@ function spawnInPage(source) {
 
 // 面板上给人看的话。算法里写给人看的中文说明照说；带编号、英文的（现成算法和浏览器的报错）是给助手看的，上报时才带。
 const readable = (message) => /[\u4e00-\u9fff]/.test(message) && !/[A-Za-z]/.test(message);
-const wordsOf = ({ reason, message }) => {
+const wordsOf = ({ reason, message }, { isGone, words }) => {
   if (reason === 'timeout') return '算得太久，已经停下了';
-  if (reason === 'error' && message.startsWith('没有元素 ')) return '要动的内容已经不在白板上了';
+  if (reason === 'error' && isGone(message)) return words.gone;
   if (reason === 'error' && readable(message)) return message;
   return '这块面板的算法出了错，可以请助手改一改';
 };
 /** 提交被拒的话：锁着的照实说，别的是这一侧或模块的错误。 */
-const refusalOf = (error) => {
-  if (error.code === 'locked') return '要动的内容里有刚锁上的，或者连着锁着的箭头，这次什么都没写';
+const refusalOf = (error, words) => {
+  if (error.code === 'locked') return words.locked;
   if (error.code === 'not_found') return '这块面板已经不在了';
-  return '白板没收下这次改动，什么都没写';
+  return words.refused;
 };
 
 // 采纳的取值读不出来了（模块回 inputs: null）：照样是采纳过，当作一个取值也不知道，控件就停在默认。
@@ -83,14 +79,19 @@ const known = (proposal) => ({ ...proposal, adopted: proposal.adopted.map((one) 
 // 重交时收到这样的失败，说明不了前一次尝试写没写成：平台拒收，或模块这时读不了版本记录、认不出编号。
 const tellsNothing = ({ code }) => code === 'unavailable' || code === 'log_failed';
 
-const unsure = (operation) => Object.assign(new ArtifactError('unsure', '不确定写进去没有'), { operation });
+const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', words.offline), { operation });
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：单次请求和整个提交的时限（都是测试里换掉）。
+ * `format`：这种格式自己的东西——
+ *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
+ *   isGone(message)（算法报的是不是「要动的东西没了」）、words（给人看的话：gone、unfit(认不出的)、unreadable(认不出的)、
+ *   notReady、lagging、stale、offline、locked、refused）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
-export function connectProposals({ id, session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+export function connectProposals({ id, session, format, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
   const base = `files/files/${id}`;
+  const { words } = format;
   const controller = new AbortController();
   const { signal } = controller;
   const listeners = new Set();
@@ -266,7 +267,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
 
   /** 问版本记录里的一样东西：没有（再问也一样）为 null，暂时没读到（连不上、到时限没回答）以 unavailable 失败。 */
   const recorded = (path) => read(path).catch((error) => {
-    if (isGone(error)) return null;
+    if (isMissing(error)) return null;
     throw new ArtifactError('unavailable', '版本记录暂时读不到');
   });
 
@@ -286,7 +287,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     async compute(proposalId, inputs, artifact, { settle } = {}) {
       const proposal = find(proposalId);
       let own = runners.get(proposalId);
-      if (!own) runners.set(proposalId, (own = { runner: createRunner({ spawn, kit: boardKit }), artifact: null }));
+      if (!own) runners.set(proposalId, (own = { runner: createRunner({ spawn, kit: format.kit }), artifact: null }));
       if (own.artifact !== artifact) {
         own.artifact = artifact;
         own.runner.load({ proposal, artifact });
@@ -294,17 +295,17 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
       const result = await own.runner.run(inputs);
       if (!result.ok) {
         trouble(proposalId, result, inputs);
-        throw new ArtifactError(result.reason, wordsOf(result));
+        throw new ArtifactError(result.reason, wordsOf(result, format));
       }
-      const { changed, skippedLocked, problems } = applyWrites(artifact.docs, result.writes, { isPath: isWritable, isLocked, settled });
+      const { changed, skippedLocked, problems } = applyWrites(artifact.docs, result.writes, format.apply);
       if (changed.size === 0 && skippedLocked.length === 0 && problems.length > 0) {
         trouble(proposalId, { reason: 'invalid', message: problems[0].message }, inputs);
-        throw new ArtifactError('invalid', '要动的内容已经不在白板上了');
+        throw new ArtifactError('invalid', words.gone);
       }
       const { changes, unreadable } = settle ? settle(new Map(Object.entries(artifact.docs)), changed) : { changes: changed, unreadable: [] };
       if (unreadable.length > 0) {
-        trouble(proposalId, { reason: 'invalid', message: `白板认不出这些元素：${unreadable.map(({ path, reason }) => (reason ? `${path}（${reason}）` : path)).join('、')}` }, inputs);
-        throw new ArtifactError('invalid', `${unreadable[0].what}${unreadable.length > 1 ? `等 ${unreadable.length} 个` : ''}放不进白板，可以请助手改一改`);
+        trouble(proposalId, { reason: 'invalid', message: words.unreadable(unreadable) }, inputs);
+        throw new ArtifactError('invalid', words.unfit(unreadable));
       }
       return { changes: Object.fromEntries(changes), skippedLocked: skippedLocked.length };
     },
@@ -318,8 +319,8 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
       runners.delete(proposalId);
     },
     async basis() {
-      if (head === undefined) throw new ArtifactError('unavailable', '现在还不能写进白板');
-      if (!(await settledIn())) throw new ArtifactError('unavailable', '白板的同步没跟上，请稍后再点一次');
+      if (head === undefined) throw new ArtifactError('unavailable', words.notReady);
+      if (!(await settledIn())) throw new ArtifactError('unavailable', words.lagging);
       return { kind: 'artifact', version: head, ...(log ? { log } : {}) };
     },
     // 按先后；一次都没有就是空的。
@@ -349,14 +350,14 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
         } catch (error) {
           if (error.code === 'stale') {
             await reread(Math.min(limits.attempt, deadline - performance.now()));
-            throw new ArtifactError('stale', '白板刚变了');
+            throw new ArtifactError('stale', words.stale);
           }
           if (error.code === 'operation_reused') console.error(`采纳用了重复的操作编号 ${operation}：${error.message}`); // 编号每次新的，不该发生
-          if (error.code === 'internal') throw unsure(operation);
+          if (error.code === 'internal') throw unsure(operation, words);
           const wait = RETRY_MS[Math.min(tries, RETRY_MS.length - 1)];
           unclear ||= error.unknown;
-          if (!error.unknown && !(unclear && tellsNothing(error))) throw new ArtifactError(error.code === 'locked' ? 'locked' : 'unavailable', refusalOf(error));
-          if (signal.aborted || performance.now() + wait >= deadline) throw unsure(operation);
+          if (!error.unknown && !(unclear && tellsNothing(error))) throw new ArtifactError(error.code === 'locked' ? 'locked' : 'unavailable', refusalOf(error, words));
+          if (signal.aborted || performance.now() + wait >= deadline) throw unsure(operation, words);
           await sleep(wait);
         }
       }

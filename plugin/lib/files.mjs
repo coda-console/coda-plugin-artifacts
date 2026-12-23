@@ -1,7 +1,7 @@
 // 文件登记：文件身份是「检出目录 + 相对路径」，文件编号由它派生（同一份文件总是同一个编号）。
 // 状态目录下每个文件一个 files/<文件编号>/：meta.json（项目、检出目录、相对路径、当前内容哈希）、ops.jsonl、snapshots/；
 // comments.json、deliveries.jsonl 由后面的块加。
-// 打开时只认两种路径：扩展名是 .board.json，且（解开链接后）在会话的工作目录之内；工作目录经适配层的 host.workspace 取得（host/interface.mjs）。
+// 打开时只认两种路径：扩展名登记过（formats/index.mjs），且（解开链接后）在会话的工作目录之内；工作目录经适配层的 host.workspace 取得（host/interface.mjs）。
 // 登记之后的读写只认文件编号。
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -14,7 +14,7 @@ import { formatOf } from './formats/index.mjs';
 export const BOARD_EXTENSION = boardFormat.extensions[0];
 const FILE_ID = /^[0-9a-f]{24}$/;
 
-const inside = (root, path) => {
+export const inside = (root, path) => {
   const rel = relative(root, path);
   return !isAbsolute(rel) && rel.split(sep)[0] !== '..';
 };
@@ -54,9 +54,15 @@ export async function workspaceOf(host, session) {
   }
 }
 
-// 路径的扩展名要登记过；给了 `only` 时还要是这个格式的。
+// 路径的扩展名要登记过；给了 `only` 时还要是这个格式的。哪个格式都不认的扩展名，报错里只说这次收的那种。
 function accept(path, only) {
-  const format = formatOf(path);
+  let format;
+  try {
+    format = formatOf(path);
+  } catch (error) {
+    if (!only) throw error;
+    throw new BufferError(error.code, `只能打开 ${only.extensions.join('、')} 文件`);
+  }
   if (only && format !== only) throw new BufferError('not_board', `${path} 不是${only.labels.file}文件，只收 ${only.extensions.join('、')}`);
 }
 

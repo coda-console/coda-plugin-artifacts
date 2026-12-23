@@ -152,7 +152,7 @@ export function connectComments({ id, session, target = () => session }) {
   const ready = () => (stations === null ? [] : threads
     .filter((thread) => thread.status === 'open' && thread.messages.at(-1)?.author?.kind === 'person' && NOT_HANDED.has(stations.get(thread.id)))
     .map((thread) => thread.id));
-  const act = (action, body) => call(`${base}/${action}`, { ...body, session }, { signal }).then(({ thread }) => thread, failed);
+  const act = (action, body, options = { signal }) => call(`${base}/${action}`, { ...body, session }, options).then(({ thread }) => thread, failed);
   // 等一会儿再试；页面关掉就不等了。
   const pause = (ms) => new Promise((done) => {
     const stop = () => {
@@ -169,12 +169,13 @@ export function connectComments({ id, session, target = () => session }) {
       if (stale()) await refresh().catch(failed);
       return structuredClone(threads);
     },
-    create: (input) => act('create', input),
+    // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。
+    create: (input) => act('create', input, {}),
     reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }),
     edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
-    move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from }),
+    move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }),
     remove: async (thread, message) => {
       await act('remove', { thread, message });
     },
