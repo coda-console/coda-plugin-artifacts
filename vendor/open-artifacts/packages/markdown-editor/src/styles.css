@@ -55,6 +55,8 @@
 html, body { height: 100%; margin: 0; }
 body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 100%; }
 #root { overflow: hidden; }
+/* 宽窄按文档自己有多宽算，不按窗口：旁边停着面板、把它挤窄了，就照窄的排。 */
+:has(> .md-page) { container: md-paper / inline-size; }
 
 .md-page {
   --md-left: 16px;
@@ -178,7 +180,7 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-row.new mark { background: var(--md-new-mark); }
 .md-fold { display: block; width: 100%; min-height: 44px; color: var(--md-dim); font-size: 13px; text-align: center; cursor: pointer; }
 .md-fold:hover { background: var(--md-soft); }
-@media (max-width: 759px) {
+@container md-paper (width < 760px) {
   .md-versions { top: auto; left: 8px; width: auto; height: 45%; }
   /* 看着某一版时，列表收成一条矮抽屉，不盖住正在看的。 */
   .md-old ~ .md-versions { height: 30%; }
@@ -193,11 +195,11 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
   .md-old-bar button::before { content: ''; position: absolute; inset: -11px -2px; }
 }
 
-@media (min-width: 620px) {
+@container md-paper (width >= 620px) {
   .md-page { --md-left: 40px; --md-right: var(--md-gutter-wide); --md-mark-right: 15px; }
 }
 /* 很宽时正文居中，一行别太长。 */
-@media (min-width: 900px) {
+@container md-paper (width >= 900px) {
   .md-page { --md-left: max(40px, calc((100% - 760px) / 2)); --md-right: max(var(--md-gutter-wide), calc((100% - 760px) / 2)); --md-mark-right: max(15px, calc((100% - 760px) / 2 - 41px)); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -207,11 +209,11 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 /* 可调面板看效果（effect.ts）：只读的那一份盖在真的上面；改过的字、删掉的接缝。 */
 .md-page, .md-source { position: relative; }
 /* 带面板的气泡开着（宽屏，remarks.ts 给属性）：气泡占右边一列（330 像素加两边各 8），正文往左让；左边让不开了再收窄。 */
-@media (min-width: 600px) {
+@container md-paper (width >= 600px) {
   .md-page[data-card-beside] { --md-lane: calc(var(--md-card-lane) + var(--md-list, 0px)); --md-right: calc(var(--md-lane) + var(--md-gutter-narrow)); --md-mark-right: calc(var(--md-lane) + 4px); }
   .md-page[data-card-beside] .md-elsewhere { left: calc((100% - var(--md-lane)) / 2); }
 }
-@media (min-width: 900px) {
+@container md-paper (width >= 900px) {
   .md-page[data-card-beside] {
     --md-right: max(calc(var(--md-lane) + var(--md-gutter-narrow)), calc((100% - 760px) / 2));
     --md-left: max(40px, min(calc((100% - 760px) / 2), calc(100% - 760px - var(--md-right))));

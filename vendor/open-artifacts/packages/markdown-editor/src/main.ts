@@ -12,7 +12,8 @@ import './styles.css';
 
 const MODES = [{ id: 'edit', label: '编辑' }, { id: 'preview', label: '预览' }] as const;
 
-let mode: Mode = 'edit';
+/** 打开默认看排好的，要改再点「编辑」。 */
+let mode: Mode = 'preview';
 let current: OpenDocument | null = null;
 
 /** 一项给宿主看的状态：变了叫一声。 */
@@ -59,7 +60,7 @@ const tell = (): void => {
 
 function mount(container: HTMLElement, _scope: string): () => void {
   let mounted = true;
-  mode = 'edit';
+  mode = 'preview';
   void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
