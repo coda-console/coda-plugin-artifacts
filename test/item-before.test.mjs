@@ -68,6 +68,7 @@ test('没有带编号的写入（推断归属）也一样：第一笔归属到�
   await env.call('write', { file: FILE, item, writes: [note('x1')] }); // 开始处理
   const first = await beforeOf(env, item);
   await person(env, '人改');
+  await env.call('read', { file: FILE }); // 别人改过：读过才能接着写
   const inferred = await env.call('write', { file: FILE, writes: [note('x2')] }); // 没带 item：按处理中推断
   assert.equal(inferred.inferred, true);
   assert.equal(await beforeOf(env, item), first);
@@ -86,6 +87,7 @@ test('同一线程两轮：各自的 before 不同且正确', async (t) => {
   const second = `${thread.id}#2`;
   assert.equal(await beforeOf(env, second), null, '第二轮还没开始');
   const beforeSecond = await version(env);
+  await env.call('read', { file: FILE }); // 人改过：读过才能接着写
   await env.call('write', { file: FILE, item: second, writes: [note('x2')] });
   assert.deepEqual([await beforeOf(env, first), await beforeOf(env, second)], [start, beforeSecond]);
   assert.ok(beforeSecond > start + 1);

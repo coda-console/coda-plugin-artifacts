@@ -3,20 +3,21 @@
 //   这次请求有时限（READ_MS）：模块不回答就中止、不再让之后的读共用它，以 unavailable 结束，编辑器照它的办法退避重试，下一次读另发请求。
 //   读搭在别人发的在途请求（事件流续不上后的后台重取）上时，读自己的 READ_MS 照样算：到了这次读以 unavailable 结束，之后的读另发请求，
 //   在途的那个请求不中止，仍按它自己的截止（STALL_MS）和退避走。
+// - 模块的改动事件带着版本号（version）时原样交给编辑器，方案面板据此知道自己看的是哪一版。
 // - 写：整批交给模块（/files/<编号>/write），回执带 epoch、seq 和写后的文档（模块合并、规整后的样子）。
 //   update 不带 ifMatch：人的改动按字段合并，后写的赢（agent 刚改过同一个文档也不拒绝人的改动）；
 //   board/meta 的 order 由模块和它现在的合并（别人刚加的元素留在原来的位置）。改的文档已经不在时模块以 missing_document 拒绝，
 //   这里转成契约的 not_found，编辑器据此认作被删了、丢掉这处改动（只有一条写的批；多条的批它拆开各自重发）。
 //   set、delete 照旧：每个路径第一条带 ifMatch（这一页知道的模块里这个文档的哈希，来自快照、事件、回执，按 seq 只往前走；没见过的路径不带）。
 //   模块按 ifMatch 拒绝时按契约以 conflict 失败（带 paths），同时记下模块现在的哈希，编辑器重试时就对得上。
-// - 写入编号：每批带一个 writeId。结果不明（没收到回答、回执正文读不出，或模块回答 unavailable：可能已经写进去了，只是回执丢了）时，原样重发同一批（同一编号、同样的 ifMatch）；
-//   模块认出编号就交回原来的回执，不再执行，不会把这批的旧值盖到之后别人的改动上。别的失败（平台拒收等）照常交给编辑器。
+// - 写入编号：每批带一个 writeId。结果不明（service.mjs 的 unknown：没收到回答、回执正文读不出、5xx 而不是模块的回答，或模块回答 unavailable。可能已经写进去了，只是回执丢了）时，原样重发同一批（同一编号、同样的 ifMatch）；
+//   模块认出编号就交回原来的回执，不再执行，不会把这批的旧值盖到之后别人的改动上。别的失败（平台以 4xx 拒收等）照常交给编辑器。
 //   各批依次发：前一批有了回答（或放弃了），后一批才发（它的 ifMatch 按那时知道的哈希算）。
 // - 重试只归编辑器管：这里只负责在时限内把结果不明的同一批送到。每次请求最多等 WRITE_ATTEMPT_MS，不回答就中止、重发同一批，不堵住后面的写；
 //   一批从交到这里（排队的时间也算）起 WRITE_LIMIT_MS 还没送到，就中止在途的请求、不再重发，以 unavailable 失败，交给编辑器稍后重试（新的一批、新的编号）。
 //   这个总时限短于编辑器自己等一批的 60 秒（OA 的 STUCK_WRITE_TIMEOUT_MS）：编辑器放弃之前这里已经停手，不会有两套重发叠在一起。
 //   模块在中止之前已经收到的请求照常执行（中止只是不再等它的回答）。
-// - 对账：一批写有一次请求发出了而没得到模块对这个编号的答复，最后也没有（总时限到了、连接断了、之后重发只收到不是模块给的失败；
+// - 对账：一批写有一次请求发出了而没得到模块对这个编号的答复，最后也没有（总时限到了、连接断了、之后重发被平台拒收；
 //   模块明确确认或拒绝的不算），它可能已经进了模块，而编辑器以为没有（之后人撤销了，它就没有要送的了）。
 //   这时马上在后台跑下面「重取快照」的例程（和事件流续不上时同一套：哈希、交给外壳的 snapshot、告诉编辑器 resync；
 //   事件流已有位置时不推进它，之后才到的事件照常交给外壳，序号不大于这份快照的 change 不再交给编辑器），
@@ -64,7 +65,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
 /**
  * 连上模块里的一个文件（`id` 是 /open 回答的文件编号）：经请求取到快照就回答（取不到就以失败结束），事件流随后在后台连。
  * `report(event)`：取到的快照（{ type: 'snapshot', …/snapshot 的回答 }）、事件流里模块的事件（change、status、conflict、saved 等），
- * 以及这一页自己的 write-start、write-end（带 receipt）、write-failed（带 error、这批写的 paths，parked 为真表示编辑器把它们搁置、不再重试，
+ * 编辑器读到的快照（{ type: 'read', epoch, version }：方案面板据此知道手里最新可能是第几版，事件可能还没到），以及这一页自己的 write-start、write-end（带 receipt）、write-failed（带 error、这批写的 paths，parked 为真表示编辑器把它们搁置、不再重试，
  * dropped 为真表示编辑器认作文档被删了、丢掉这处改动、不再重试，unknown 为真表示结果不明、开始对账）、checked（对账完成）、
  * connection、gone（不再重连，带 error），外壳据此显示保存状态和提示。
  * 回答 { capability, initial, sync, close }：capability 交给运行时；initial 是启动时取到的快照；sync 是同步的状态（诊断和测试台读它）：
@@ -162,7 +163,10 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         reject(new ServiceError('unavailable', `读快照 ${readMs / 1000} 秒没有回答`));
       }, readMs);
     });
-    return Promise.race([shared.promise, late]).catch((error) => Promise.reject(artifactError(error))).finally(() => clearTimeout(timer));
+    return Promise.race([shared.promise, late]).then((value) => {
+      report({ type: 'read', epoch: value.epoch, version: value.version });
+      return value;
+    }).catch((error) => Promise.reject(artifactError(error))).finally(() => clearTimeout(timer));
   };
   const listing = async (collection) => {
     const { epoch, seq, documents } = await read();
@@ -231,7 +235,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       remember(event.epoch, event.seq, Object.entries(event.hashes));
       const included = covered?.epoch === event.epoch && event.seq <= covered.seq; // 对账的快照已经含了：不再套一遍
       if (!included && (event.origin !== origin || Object.keys(event.changes).some((path) => doubted.has(path)))) {
-        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}) };
+        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...(event.version === undefined ? {} : { version: event.version }) };
         for (const listener of listeners) listener(change);
       }
     }
@@ -367,7 +371,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 发一批写；结果不明就原样重发，直到模块回答，或过了 `deadline`（页面时钟）：那时中止在途的请求、不再重发，以 unavailable 失败。
   // 每次请求最多等 attemptMs。不再同步（gone）就不发，关了就不重试。
   // 结果不明（unsure）：有一次请求发出了而没得到模块对这个编号的答复。之后直到模块确认或明确拒绝，一直算结果不明：
-  // 放弃（giveUp）时、之后重发收到的不是模块给的失败（平台、桥接层没有模块正文的回答，code 为 unavailable 而 unknown 为假）时，都以结果不明失败。
+  // 放弃（giveUp）时以结果不明失败；之后重发被平台拒收（4xx、没有模块的错误码：code 为 unavailable 而 unknown 为假）只说明这一次没到模块，
+  // 抹不掉前面那次，照样算不明、接着重发。
   // 一次都没发出（排队时就过了时限）的不算。
   async function deliver(body, deadline) {
     let unsure = false;

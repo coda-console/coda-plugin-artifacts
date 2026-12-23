@@ -31,9 +31,14 @@ test('10. 基准版本之后别人（人）改了锚点元素：读线程和带 
   // 条目编号也行；读线程不动读取位置，也不附改动告知。
   assert.deepEqual((await thread(env, `${letter.id}#1`)).anchorNotice.changed, anchorNotice.changed);
   assert.equal('changeNotice' in seen, false);
-  // 带 item 写入（写别的元素）：写的结果里也提示，并且和改动告知并列。
-  const written = await env.call('write', { file: FILE, item: `${letter.id}#1`, writes: [update('elements/e5', { text: '按批注处理' }, hashIn(read, 'e5'))] });
-  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'item', 'changeNotice', 'anchorNotice']);
+  // 带 item 写入（写别的元素）：人改过之后整批不写，结果里也提示，并且和改动告知并列；重读后写成，同样提示。
+  const input = { file: FILE, item: `${letter.id}#1`, writes: [update('elements/e5', { text: '按批注处理' }, hashIn(read, 'e5'))] };
+  const refused = await env.call('write', input);
+  assert.deepEqual(Object.keys(refused), ['written', 'stale', 'message', 'basis', 'version', 'changeNotice', 'anchorNotice']);
+  assert.deepEqual(refused.anchorNotice.changed, anchorNotice.changed);
+  await env.call('read', { file: FILE });
+  const written = await env.call('write', input);
+  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchorNotice']);
   assert.deepEqual(written.anchorNotice.changed, anchorNotice.changed);
   assert.equal(written.item, `${letter.id}#1`);
   // 写被拒绝（hash 对不上）也提示。
@@ -132,6 +137,7 @@ test('10. 锚点算不出来（批注记录读不了等）：读线程、写入�
   const letter = await handOut(env, 'e3', 's1');
   const read = await env.call('read', { file: FILE });
   await person(env, 's2', [update('elements/e3', { text: '人改' })]);
+  await env.call('read', { file: FILE }); // 人改过：读过才能接着写
   t.mock.method(console, 'warn', () => {});
   const original = env.comments.anchorOf;
   env.comments.anchorOf = async () => {

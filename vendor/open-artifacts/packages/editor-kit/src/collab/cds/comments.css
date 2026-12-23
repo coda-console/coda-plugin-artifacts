@@ -445,11 +445,55 @@
   }
 }
 
+/* ---------- the head of a thread's card ---------- */
+
+/* Who began the thread, and 关闭, stay at the top of the card while the talk and its panel scroll under them. The first
+   comment draws no box of its own, so its head can stay for as long as the whole region scrolls. */
+@layer utilities {
+  [data-cds-part="conversation"] > [data-cds-part="comment"] { display: contents; }
+  [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="comment-head"] {
+    position: sticky;
+    /* Up over the region's own padding, or what scrolls shows above the head. */
+    top: -8px;
+    z-index: 2;
+    margin: -8px calc(-1 * var(--cds-pad-lg)) calc(-1 * var(--cds-gap-sm));
+    padding: 8px var(--cds-pad-lg) calc(var(--cds-gap-xs) / 2);
+    /* Within the card's own corners. */
+    border-radius: var(--cds-radius-card) var(--cds-radius-card) 0 0;
+    background: var(--cds-comment-card-bg, var(--cds-surface-2));
+  }
+  /* The gaps the first comment's own box gave its parts. */
+  [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="comment-head"]:has(+ [data-cds-part="edit-field"]) { padding-bottom: var(--cds-gap-xs); }
+  [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="delete-confirm"] { margin-top: calc(var(--cds-gap-xs) - var(--cds-gap-sm)); }
+  /* What the keyboard brings into sight stops under the head. */
+  [data-cds-part="conversation"] { scroll-padding-top: calc(var(--cds-h-control) + 16px); }
+  /* A line once something has gone under it: none by itself, so none either where nothing scrolls (the timeline is
+     inactive then and the animation does nothing). */
+  @supports (animation-timeline: scroll()) {
+    [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="comment-head"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      height: 1px;
+      background: var(--cds-border-strong);
+      opacity: 0;
+      animation: cds-head-line linear both;
+      animation-timeline: scroll(nearest y);
+      animation-range: 0 8px;
+    }
+  }
+}
+
 /* ---------- keyframes ---------- */
 
 @keyframes cds-fade-in {
   from {
     opacity: 0;
+  }
+}
+@keyframes cds-head-line {
+  to {
+    opacity: 1;
   }
 }
 @keyframes cds-fade-top {
@@ -500,5 +544,170 @@
   80%,
   100% {
     color: var(--cds-on-accent);
+  }
+}
+
+/* ---------- a proposal's panel (TunePanel.tsx) ---------- */
+
+@layer components {
+  .cds-tune {
+    --tune-hit: var(--cds-h-control);
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: calc(0.75rem * var(--cds-rem-scale, 1));
+    padding: calc(0.625rem * var(--cds-rem-scale, 1)) var(--cds-pad-lg) 0;
+    border-radius: var(--cds-radius);
+    background: var(--cds-alpha-1);
+    font-size: var(--cds-font-size-footnote);
+    line-height: var(--cds-leading-footnote);
+    color: var(--cds-text-primary);
+  }
+  .cds-tune:focus { outline: none; }
+  /* The title and the presets share a row where they fit. */
+  .cds-tune-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cds-pad-sm) var(--cds-gap-sm); }
+  .cds-tune-title { font-weight: 600; overflow-wrap: anywhere; }
+  /* Of no use the way another control stands: greyed out where it is. */
+  .cds-tune-control { min-width: 0; }
+  .cds-tune-control[data-off] { opacity: 0.4; }
+  .cds-tune-control[data-off] :is(.cds-tune-slider, .cds-tune-pad, .cds-tune-step, .cds-tune-button) { opacity: 1; }
+  .cds-tune-control[data-off] :is(label, input, button, .cds-tune-slider, .cds-tune-pad-area) { cursor: default; }
+  .cds-tune-field { display: flex; min-width: 0; flex-direction: column; gap: var(--cds-pad-xs); margin: 0; padding: 0; border: 0; }
+  .cds-tune-row { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--cds-gap-sm); min-height: var(--tune-hit); }
+  .cds-tune-head { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); }
+  .cds-tune-label { padding: 0; color: var(--cds-text-secondary); overflow-wrap: anywhere; }
+  legend.cds-tune-label { display: flex; width: 100%; justify-content: space-between; margin-bottom: var(--cds-pad-xs); }
+  .cds-tune-value { flex-shrink: 0; color: var(--cds-text-muted); font-variant-numeric: tabular-nums; }
+  .cds-tune-ends { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
+
+  /* The whole height of a slider takes the press; dragging it never scrolls the card or the page. */
+  .cds-tune-slider { position: relative; display: flex; height: var(--cds-h-control-nested); align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .cds-tune-slider[data-disabled], .cds-tune-pad[data-disabled] { opacity: 0.45; }
+  .cds-tune-slider-track { width: calc(100% + 14px); height: 4px; margin-inline: -7px; padding-inline: 7px; border-radius: 999px; background: linear-gradient(90deg, var(--cds-fill-accent) 7px, var(--cds-border-strong) 7px); }
+  .cds-tune-slider-fill { display: block; height: 100%; background: var(--cds-fill-accent); }
+  .cds-tune-slider-thumb {
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--cds-border-strong), 0 1px 3px rgb(0 0 0 / 0.2);
+    outline: none;
+  }
+  .cds-tune-slider-thumb:focus-visible, .cds-tune-pad-axis:focus-visible { box-shadow: 0 0 0 2px var(--cds-fill-accent); outline: none; }
+
+  .cds-tune-pad { display: flex; flex-direction: column; gap: var(--cds-pad-xs); }
+  .cds-tune-pad-end { align-self: center; font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
+  .cds-tune-pad-box {
+    display: flex;
+    height: calc(6.5rem * var(--cds-rem-scale, 1));
+    border-radius: var(--cds-radius);
+    background:
+      linear-gradient(var(--cds-border), var(--cds-border)) center / 100% 1px no-repeat,
+      linear-gradient(var(--cds-border), var(--cds-border)) center / 1px 100% no-repeat,
+      var(--cds-fill-field);
+    box-shadow: var(--cds-shadow-field);
+  }
+  .cds-tune-pad-area { position: relative; flex: 1; margin: 11px; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .cds-tune-pad-area::before { content: ""; position: absolute; inset: -11px; }
+  .cds-tune-pad-dot { position: absolute; width: 0; height: 0; }
+  .cds-tune-pad-axis { position: absolute; top: -8px; left: -8px; width: 16px; height: 16px; border-radius: 999px; outline: none; }
+  .cds-tune-pad-axis:first-child { background: var(--cds-fill-accent); box-shadow: 0 0 0 2px #fff, 0 1px 4px 2px rgb(0 0 0 / 0.2); }
+
+  .cds-tune input[type="radio"] { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+  .cds-tune-segments { display: flex; padding: 2px; border-radius: var(--cds-radius); background: var(--cds-fill-control); }
+  .cds-tune-segment { position: relative; display: flex; flex: 1; min-width: 0; min-height: calc(var(--tune-hit) - 4px); align-items: center; justify-content: center; padding: 0 var(--cds-pad-sm); border-radius: calc(var(--cds-radius) - 2px); text-align: center; cursor: var(--cds-cursor-interactive); }
+  .cds-tune-segment[data-on] { background: var(--cds-surface-3); box-shadow: 0 0 0 1px var(--cds-border), 0 1px 2px rgb(0 0 0 / 0.08); }
+  .cds-tune-cards { display: flex; flex-direction: column; gap: var(--cds-pad-xs); }
+  .cds-tune-cards[data-pairs] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cds-tune-card { position: relative; display: flex; min-height: var(--tune-hit); flex-direction: column; justify-content: center; padding: var(--cds-pad-sm) var(--cds-pad-md); border-radius: var(--cds-radius); background: var(--cds-fill-field); box-shadow: var(--cds-shadow-field); cursor: var(--cds-cursor-interactive); }
+  .cds-tune-card:hover { box-shadow: var(--cds-shadow-field-hover); }
+  .cds-tune-card[data-on] { background: var(--cds-tint-accent); box-shadow: inset 0 0 0 1px var(--cds-fill-accent); }
+  .cds-tune-option { overflow-wrap: anywhere; }
+  .cds-tune-option-note { font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); overflow-wrap: anywhere; }
+  .cds-tune-segment:has(:focus-visible), .cds-tune-card:has(:focus-visible), .cds-tune-swatch:has(:focus-visible) > span { box-shadow: 0 0 0 2px var(--cds-fill-accent); }
+
+  .cds-tune-switch { appearance: none; position: relative; flex-shrink: 0; width: 28px; height: 16px; margin: 0; border-radius: 999px; background: var(--cds-border-strong); cursor: var(--cds-cursor-interactive); transition: background-color var(--cds-dur-fast); }
+  .cds-tune-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform var(--cds-dur-fast); }
+  .cds-tune-switch:checked { background: var(--cds-fill-accent); }
+  .cds-tune-switch:checked::after { transform: translateX(12px); }
+  .cds-tune-switch:focus-visible, .cds-tune-count:focus-visible, .cds-tune-step:focus-visible { outline: none; box-shadow: var(--cds-focus-shadow); }
+
+  .cds-tune-stepper { display: inline-flex; align-items: center; border-radius: var(--cds-radius); box-shadow: var(--cds-shadow-field); background: var(--cds-fill-field); }
+  .cds-tune-step { width: var(--tune-hit); height: var(--tune-hit); border: 0; border-radius: var(--cds-radius); background: none; color: inherit; font: inherit; font-size: var(--cds-font-size-body); cursor: var(--cds-cursor-interactive); touch-action: manipulation; }
+  .cds-tune-step:hover { background: var(--cds-fill-ghost-hover); }
+  .cds-tune-step:disabled { opacity: 0.35; background: none; cursor: default; }
+  .cds-tune-count { min-width: 2em; border-radius: var(--cds-radius-chip); text-align: center; font-variant-numeric: tabular-nums; }
+
+  .cds-tune-swatches { display: flex; flex-wrap: wrap; gap: 2px; margin-inline: -4px; }
+  .cds-tune-swatch { position: relative; display: flex; width: var(--tune-hit); height: var(--tune-hit); align-items: center; justify-content: center; cursor: var(--cds-cursor-interactive); }
+  .cds-tune-swatch > span { width: 20px; height: 20px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--cds-border-strong); }
+  .cds-tune-swatch[data-on] > span { box-shadow: inset 0 0 0 1px var(--cds-border-strong), 0 0 0 2px var(--cds-surface-2), 0 0 0 4px var(--cds-fill-accent); }
+  /* Leaving the color as it is has no color to show: a word instead of a dot. */
+  .cds-tune-swatch[data-as-is] { width: auto; min-width: var(--tune-hit); padding-inline: 4px; }
+  .cds-tune-swatch[data-as-is] > span { display: flex; width: auto; align-items: center; padding-inline: 8px; font-size: var(--cds-font-size-caption); color: var(--cds-text-secondary); }
+
+  .cds-tune-seed { display: flex; align-items: center; gap: var(--cds-pad-xs); }
+
+  .cds-tune-text { width: 100%; min-width: 0; min-height: var(--tune-hit); padding: 0 var(--cds-pad-md); border: 0; border-radius: var(--cds-radius); background: var(--cds-fill-field); box-shadow: var(--cds-shadow-field); color: inherit; font: inherit; outline: none; }
+  .cds-tune-text:focus { box-shadow: var(--cds-focus-shadow); }
+
+  .cds-tune-presets { display: flex; flex-wrap: wrap; gap: var(--cds-pad-xs); }
+  .cds-tune .cds-tune-button { font-size: inherit; }
+
+  /* The buttons stay in sight while a tall panel scrolls in its card. */
+  .cds-tune-foot {
+    display: flex;
+    min-height: 2.5rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cds-gap-sm);
+    position: sticky;
+    /* Down over the scrolling region's own padding, or what scrolls shows under the buttons. */
+    bottom: calc(-1 * max(8px, var(--cds-pad-md)));
+    margin: 0 calc(-1 * var(--cds-pad-lg));
+    /* Below: the depth of the region's fade (`scroll-fade-size-4`), so it does not reach the buttons. */
+    padding: var(--cds-pad-xs) var(--cds-pad-lg) calc(var(--spacing) * 4);
+    border-radius: 0 0 var(--cds-radius) var(--cds-radius);
+    background: linear-gradient(var(--cds-alpha-1), var(--cds-alpha-1)), var(--cds-comment-card-bg, var(--cds-surface-2));
+  }
+  /* More controls under the buttons: a line they go under, and a word beside the buttons. */
+  .cds-tune-foot::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--cds-border-strong); opacity: 0; transition: opacity var(--cds-dur-fast); }
+  .cds-tune-foot[data-more]::before { opacity: 1; }
+  .cds-tune-more { position: relative; display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; background: none; color: var(--cds-text-secondary); font: inherit; font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); cursor: var(--cds-cursor-interactive); outline: none; }
+  .cds-tune-more::before { content: ""; position: absolute; inset: -14px -8px; border-radius: var(--cds-radius); }
+  .cds-tune-more:focus-visible::before { box-shadow: var(--cds-focus-shadow); }
+  .cds-tune-answer { flex-shrink: 0; margin-inline-start: calc(-1 * var(--cds-pad-sm)); }
+  /* Beside the buttons, so a line that comes and goes does not move the controls under a finger. */
+  .cds-tune-note { flex: 1; min-width: 0; font-size: var(--cds-font-size-caption); line-height: 1.35; color: var(--cds-text-muted); overflow-wrap: anywhere; }
+  .cds-tune-problem { color: var(--cds-text-danger); }
+  .cds-tune-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: var(--cds-pad-xs); }
+
+  /* Fingers: every control takes a press at least 44 px tall. */
+  @media (pointer: coarse), (max-width: 480px) {
+    .cds-tune { --tune-hit: 44px; gap: 10px; }
+    /* The buttons keep their size; the press reaches past them. */
+    .cds-tune .cds-tune-button { position: relative; min-height: 32px; min-width: 44px; }
+    .cds-tune .cds-tune-button::before { content: ""; position: absolute; inset: -6px -3px; }
+    .cds-tune-presets { gap: var(--cds-pad-sm); }
+    .cds-tune-top { row-gap: var(--cds-pad-md); min-height: 32px; }
+    .cds-tune-foot { min-height: 52px; }
+    .cds-tune-slider { height: 44px; margin-block: -10px; }
+    /* What a slider runs between is told beside its name: a line saved for the board. */
+    .cds-tune-field:has(> .cds-tune-ends) { display: grid; grid-template: "name ends" "track track" / auto minmax(0, 1fr); column-gap: var(--cds-gap-sm); align-items: baseline; }
+    .cds-tune-field:has(> .cds-tune-ends) > .cds-tune-slider { grid-area: track; }
+    .cds-tune-field > .cds-tune-ends { grid-area: ends; justify-content: flex-end; gap: 0; text-align: end; }
+    .cds-tune-field > .cds-tune-ends > :first-child::after { content: "\2002\2194\2002"; }
+    .cds-tune-slider-thumb { width: 22px; height: 22px; }
+    .cds-tune-pad-box { height: 6rem; }
+    .cds-tune-pad-axis { top: -11px; left: -11px; width: 22px; height: 22px; }
+    .cds-tune-segment { min-height: 44px; }
+    .cds-tune-row:has(.cds-tune-switch) { min-height: 44px; }
+    .cds-tune-switch { width: 42px; height: 24px; }
+    .cds-tune-switch::after { width: 20px; height: 20px; }
+    .cds-tune-switch:checked::after { transform: translateX(18px); }
+    .cds-tune-swatch > span { width: 26px; height: 26px; }
   }
 }

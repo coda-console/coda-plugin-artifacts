@@ -163,7 +163,7 @@ export async function waitFor(predicate, what = '条件', timeout = 5000) {
 }
 
 /** 文件 `id` 的 ops.jsonl，去掉载入版本的行（第一次打开时文件的样子，load 为真）和写回标记（type 为 written）。 */
-export const readOps = async (state, id) => (await readLines(join(state, 'files', id, 'ops.jsonl'))).filter((line) => !line.load && line.type !== 'written');
+export const readOps = async (state, id) => (await readLines(join(state, 'files', id, 'ops.jsonl'))).filter((line) => !line.load && line.type !== 'written' && line.type !== 'writing');
 
 export const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 // 跳过读不成 JSON 的行（残行、缓冲层为隔开残行写的「#」），和读 ops.jsonl 的一方一样。

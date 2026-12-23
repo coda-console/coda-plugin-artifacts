@@ -87,6 +87,7 @@ test('复用视图：A → B → A，各自恢复白板和目标，旧订阅和�
   last.db.close();
   last.comments.close();
   last.history.close();
+  last.proposals.close();
 });
 
 test('没有 on 的视图仍用初始会话启动', () => {

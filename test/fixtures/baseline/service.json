@@ -369,7 +369,8 @@
       ],
       "problem": null,
       "saved": true,
-      "version": 1
+      "version": 1,
+      "log": "<LOG>"
     }
   },
   "write.ok": {
@@ -397,7 +398,8 @@
       "hashes": {
         "elements/e3": "55834c7d0de9dabcdffaf475710e6ca884e4caeb9b2a12a79cd558ce760a3c85",
         "elements/a9": null
-      }
+      },
+      "version": 2
     }
   },
   "write.ok.ifMatch": {
@@ -429,7 +431,8 @@
       "hashes": {
         "elements/e4": "0965a457618fba71175df78024c1c0ea8d12e08feeef1d5f624e0113073edc18",
         "board/inks": "71623496e2501661977140dd1aea832c4168a817fac9389fd0019651d7838667"
-      }
+      },
+      "version": 3
     }
   },
   "snapshot.after": {
@@ -681,7 +684,8 @@
       ],
       "problem": null,
       "saved": false,
-      "version": 3
+      "version": 3,
+      "log": "<LOG>"
     }
   },
   "write.errors": {
@@ -1671,7 +1675,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
-          "chars": 557,
+          "chars": 657,
           "result": "not_told"
         }
       },
@@ -1760,6 +1764,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#1>",
           "changes": [
             {
               "path": "board/meta",
@@ -1790,6 +1795,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#2>",
           "changes": [
             {
               "path": "elements/e5",
@@ -2001,6 +2007,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#1>",
           "changes": [
             {
               "path": "board/meta",
@@ -2031,6 +2038,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#2>",
           "changes": [
             {
               "path": "elements/e5",
@@ -2216,6 +2224,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#1>",
           "changes": [
             {
               "path": "board/meta",
@@ -2246,6 +2255,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#2>",
           "changes": [
             {
               "path": "elements/e5",
@@ -3159,6 +3169,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#1>",
           "changes": [
             {
               "path": "board/meta",
@@ -3189,6 +3200,7 @@
           "at": "<AT>",
           "actor": "agent",
           "session": "s1",
+          "operation": "<o#2>",
           "changes": [
             {
               "path": "elements/e5",
@@ -3711,6 +3723,7 @@
         "elements/e3": "55834c7d0de9dabcdffaf475710e6ca884e4caeb9b2a12a79cd558ce760a3c85",
         "elements/a9": null
       },
+      "version": 2,
       "epoch": "<EPOCH>",
       "seq": 1
     },
@@ -3764,6 +3777,7 @@
       "hashes": {
         "elements/e4": "f710fe6f70ece9d4a401203f72cd47f0c17fb729731620b86265333027bfc84f"
       },
+      "version": 3,
       "epoch": "<EPOCH>",
       "seq": 7
     },
@@ -3798,6 +3812,7 @@
         "elements/e4": "66e0ecef86d2afa83b85f26176b09344b5cd40c3b00b3fac287eaef32baa280a",
         "elements/e8": "c508c6586af11cdb031836be26fcec5f49357243265dab388dbb9ada5e40b367"
       },
+      "version": 4,
       "epoch": "<EPOCH>",
       "seq": 8
     },
@@ -3880,7 +3895,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
-          "chars": 557,
+          "chars": 657,
           "result": "not_told"
         }
       },
@@ -3962,6 +3977,7 @@
         "hashes": {
           "elements/e4": "f710fe6f70ece9d4a401203f72cd47f0c17fb729731620b86265333027bfc84f"
         },
+        "version": 3,
         "epoch": "<EPOCH>",
         "seq": 7
       },
@@ -3996,6 +4012,7 @@
           "elements/e4": "66e0ecef86d2afa83b85f26176b09344b5cd40c3b00b3fac287eaef32baa280a",
           "elements/e8": "c508c6586af11cdb031836be26fcec5f49357243265dab388dbb9ada5e40b367"
         },
+        "version": 4,
         "epoch": "<EPOCH>",
         "seq": 8
       },

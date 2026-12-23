@@ -6,7 +6,7 @@ export const TEXT_PATH = 'text/body';
 export const textFormat = Object.freeze({
   name: 'text',
   extensions: ['.fake.txt'],
-  labels: { file: '文本', entity: '段落', persistedPaths: TEXT_PATH },
+  labels: { file: '文本', entity: '段落', persistedPaths: TEXT_PATH, at: '位置', atMany: '位置' },
   limits: { entities: 1000, documentBytes: 1_048_576 },
   isPath: (path) => path === TEXT_PATH,
   isPersisted: (path) => path === TEXT_PATH,
@@ -28,5 +28,11 @@ export const textFormat = Object.freeze({
   // 批注锚着的文档：整份文本（location.whole）；别的锚点（一处位置）没有具体的文档。
   anchorPaths: (thread) => (thread.location?.whole === true ? [TEXT_PATH] : []),
   describeAnchor: (thread, documents) => `整份文本（共 ${documents.get(TEXT_PATH)?.text.length ?? 0} 字）`,
+  // 收可调面板（docs/module-api.md 的方案一节）要的两个成员：这种格式只有整份文本一个可指的东西，写作 'all'。没有 proposalHint：批注的来信不多那一句。
+  kit: () => ({}),
+  anchorFor: (ids) => {
+    const missing = ids.filter((id) => id !== 'all');
+    return missing.length > 0 ? { missing } : { anchor: 'body', label: '整份文本', location: { whole: true } };
+  },
   editHint: '要改文本：直接改文件里的文字，保存即可。',
 });

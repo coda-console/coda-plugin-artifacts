@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -730,6 +730,147 @@ export interface CommentsHandout {
 }
 
 /* -------------------------------------------------------------------------- */
+/* proposals: adjustable suggestions (Coda Artifacts)                          */
+/* -------------------------------------------------------------------------- */
+
+/** What the controls are set to, by control id. */
+export type ProposalInputs = Record<string, unknown>;
+
+/** One control of a proposal's panel. Its `value` is how the artifact stands now. */
+export type ProposalControl = {
+  id: string;
+  label: string;
+  /** Only means something while another control (a `choice` or a `toggle`) stands at one of these: else it is greyed out where it is, its value kept. */
+  when?: { id: string; is: readonly unknown[] };
+} & (
+  | { kind: 'slider'; min: number; max: number; step: number; unit?: string; ends?: readonly [string, string]; value: number }
+  | { kind: 'pad'; x: { ends: readonly [string, string] }; y: { ends: readonly [string, string] }; value: { x: number; y: number } }
+  | { kind: 'choice'; options: ReadonlyArray<{ value: string; label: string; note?: string; writes?: readonly unknown[] }>; look?: 'cards'; value: string }
+  | { kind: 'toggle'; value: boolean }
+  | { kind: 'stepper'; min: number; max: number; step?: number; value: number }
+  | { kind: 'color'; swatches: ReadonlyArray<{ value: string; label: string; /** Leaves the color as it is: no color of its own to show. */ asIs?: boolean }>; value: string }
+  | { kind: 'text'; maxLength: number; placeholder?: string; value: string }
+  | { kind: 'seed'; value: number }
+);
+
+/** One time a proposal was adopted. */
+export interface ProposalAdoption {
+  operation: string;
+  version: number;
+  at: string;
+  /** Empty when they are not on record any more. */
+  inputs: ProposalInputs;
+}
+
+/** A proposal the agent left on a comment thread: a panel of controls, and what they do to the artifact. */
+export interface Proposal {
+  id: string;
+  thread: string;
+  at: string;
+  title: string;
+  controls: readonly ProposalControl[];
+  compute?: string;
+  presets?: ReadonlyArray<{ label: string; inputs: ProposalInputs }>;
+  adopted: readonly ProposalAdoption[];
+}
+
+/** What a proposal computes from: every document by path, and the measured box of each element by its id. */
+export interface ProposalArtifact {
+  docs: Readonly<Record<string, JsonRecord>>;
+  boxes: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+}
+
+/** Documents by path as they would be (`null`: taken away); only the ones that differ. */
+export type ProposalChanges = Readonly<Record<string, JsonRecord | null>>;
+
+/** Changes over `docs` as they would be stored, and the ones that cannot be. */
+export type ProposalSettle = (
+  docs: ReadonlyMap<string, JsonRecord>,
+  changes: ReadonlyMap<string, JsonRecord | null>,
+) => { changes: ReadonlyMap<string, JsonRecord | null>; unreadable: ReadonlyArray<{ path: string; what: string; reason?: string }> };
+
+/** What a proposal would do. */
+export interface ProposalEffect {
+  changes: ProposalChanges;
+  /** How many changes were left out because what they touch is locked. */
+  skippedLocked: number;
+}
+
+/** Which version of the artifact a commit was worked out on. */
+export interface ProposalBasis {
+  kind: 'artifact';
+  version: number;
+}
+
+/** A commit that went in. */
+export interface ProposalReceipt {
+  operation: string;
+  version: number;
+  at: string;
+  /** The paths it changed. */
+  changed: readonly string[];
+}
+
+/**
+ * Coda Artifacts: the agent's adjustable proposals. The page draws the controls and the effect; the host keeps the
+ * proposals, runs what they compute (away from the page) and writes what the person adopts.
+ */
+export interface ProposalsCapability {
+  /** Every proposal of the artifact, oldest first (empty while the host keeps none, or has not read them yet). */
+  list(): readonly Proposal[];
+  /**
+   * The version the page's documents are as of (`undefined`: not known): where it is an adoption's own `version`, the
+   * artifact is as that adoption left it.
+   */
+  version(): number | undefined;
+  /**
+   * Whether the artifact is known to have gone past `version`: from anything the page was told, so never later than what
+   * came after it shows on the page, and possibly before {@link ProposalsCapability.version} says so.
+   */
+  isPast(version: number): boolean;
+  /** Calls `listener` when {@link ProposalsCapability.list}, {@link ProposalsCapability.version} or {@link ProposalsCapability.isPast} changed; returns a function that stops it. */
+  onChange(listener: () => void): () => void;
+  /**
+   * What proposal `id` would do to `artifact` with the controls at `inputs`. Writes nothing. Pass the same `artifact`
+   * object while the artifact has not changed: the host sends it to the sandbox once. Rejects with a message a person
+   * can read when it cannot be worked out. `settle` turns the changes into what would be stored (so what is shown is what
+   * goes in) and tells which of them the artifact cannot hold: those make it fail, named by `what`.
+   */
+  compute(id: string, inputs: ProposalInputs, artifact: ProposalArtifact, options?: { settle?: ProposalSettle }): Promise<ProposalEffect>;
+  /** Whether control `control` of proposal `id` means anything with the controls at `inputs` (its `when`, and that of the one it names). */
+  isEnabled(id: string, control: string, inputs: ProposalInputs): boolean;
+  /** Stops whatever still runs for `id` (its panel closed). */
+  release(id: string): void;
+  /**
+   * The version the page's documents are as of. Resolves once every change the page made and the host confirmed has
+   * come round in the event stream, so call it after flushing the page's own edits and read the documents right after.
+   */
+  basis(): Promise<ProposalBasis>;
+  /**
+   * Every adoption of a proposal that changed something, oldest first ({@link Proposal.adopted} holds the latest only).
+   * Rejects while that cannot be read; asking again later may work.
+   */
+  adoptionsOf(id: string): Promise<ReadonlyArray<Pick<ProposalAdoption, 'operation' | 'version'>>>;
+  /**
+   * Every stored document just before and just after an adoption (its `operation`), by path, and its inputs; `null` when
+   * there is no such record (any more). Rejects while it cannot be read; asking again later may work.
+   */
+  statesOf(operation: string): Promise<{ before: ProposalArtifact['docs']; after: ProposalArtifact['docs']; inputs?: ProposalInputs } | null>;
+  /**
+   * Writes `changes` (over `docs`, the documents at `basis`) as one version made by the person, and resolves once the
+   * change has reached the page through `db`. Rejects with code `stale` when the artifact changed since `basis`
+   * (nothing is written), and with code `unsure` and the `operation` when no answer came: it may have gone in, so ask
+   * {@link ProposalsCapability.outcomeOf}. Else with a message a person can read: nothing was written.
+   */
+  commit(id: string, input: { basis: ProposalBasis; inputs: ProposalInputs; docs: ProposalArtifact['docs']; changes: ProposalChanges }): Promise<ProposalReceipt>;
+  /**
+   * What became of a commit that ended `unsure`: its receipt, as {@link ProposalsCapability.commit} would have given it,
+   * or `null` when it has not gone in so far (one still on its way may, as the version right after its `basis` or never). Only asks, never sends it again, for as long as it takes; rejects when the page stops.
+   */
+  outcomeOf(operation: string): Promise<ProposalReceipt | null>;
+}
+
+/* -------------------------------------------------------------------------- */
 /* history: versions of the artifact                                          */
 /* -------------------------------------------------------------------------- */
 
@@ -1086,6 +1227,8 @@ export interface CapabilityMap {
   db: DbCapability;
   comments: CommentsCapability;
   history: HistoryCapability;
+  /** Coda Artifacts: the agent's adjustable proposals. */
+  proposals: ProposalsCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

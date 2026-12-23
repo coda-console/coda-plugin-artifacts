@@ -1,0 +1,30 @@
+{
+  "title": "时间线怎么排",
+  "controls": [
+    {
+      "id": "layout",
+      "kind": "choice",
+      "label": "排法",
+      "look": "cards",
+      "value": "row",
+      "options": [
+        {
+          "value": "row",
+          "label": "一行",
+          "note": "现在的样子，从左读到右"
+        },
+        {
+          "value": "grid",
+          "label": "两行",
+          "note": "窄屏上也看得全"
+        },
+        {
+          "value": "column",
+          "label": "一列",
+          "note": "像清单，从上读到下"
+        }
+      ]
+    }
+  ],
+  "compute": "function (inputs, artifact, kit) {\n  if (inputs.layout === 'row') return [];\n  const cards = ['c1', 'c2', 'c3', 'c4'];\n  const placed = inputs.layout === 'grid' ? kit.grid(cards, { columns: 2, gapX: 48, gapY: 40 }) : kit.column(cards, { gap: 40 });\n  const moved = kit.merge(placed, kit.refit('s1', placed));\n  // 时间线变高了：下面的风险分区（连同里面的便签）往下让，保持原来的距离。\n  const [top, below, frame] = [kit.box('s1'), kit.box('s2'), kit.after(moved).box('s1')];\n  const pushed = kit.moveTo({ s2: { y: frame.y + frame.h + (below.y - top.y - top.h) } });\n  // 箭头原来固定从右边出、左边进，换了排法让它自己挑边。\n  const sides = ['a1', 'a2', 'a3'].map((id) => kit.set(id, { fromSide: null, toSide: null }));\n  return kit.merge(moved, pushed, ...sides);\n}"
+}

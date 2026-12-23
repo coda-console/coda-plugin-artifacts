@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：锁着的元素多画一个锁形标记（LockMarks）；去掉「显示中的白板」（别人进行中的手势叠在存储的白板上、滑回原位），元素直接按存储的白板画（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：锁着的元素多画一个锁形标记（LockMarks）；去掉「显示中的白板」（别人进行中的手势叠在存储的白板上、滑回原位），元素直接按存储的白板画（多人协作已裁掉）。元素层改按「画出来的白板」（state/shown-board.ts）画，看方案的效果时盖在真的白板上，分区随内容长高也按画出来的和真的各算各的。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The element layer: every element of the board, drawn in board units
  * inside the camera layer of `BoardSurface`.
@@ -9,7 +9,7 @@
  * and strokes as SVG with the id on their hit path) so tools find elements
  * with `closest('[data-wb-id]')`.
  *
- * Every view subscribes to its own element (`useElement`) and re-renders
+ * Every view subscribes to its own element (`useShownElement`) and re-renders
  * only when that element changes. Pan and zoom never re-render: the layer keeps
  * `--wb-zoom` current with a camera subscription, and section titles scale
  * themselves the same way.
@@ -30,10 +30,12 @@ import {
   withoutSectionHeights,
   type BoardElement,
   type ElementId,
+  type ElementMeasures,
 } from '@openartifactsai/whiteboard-core';
-import { useBoard, useElement } from '../state/board.ts';
+import { useBoard } from '../state/board.ts';
+import { useShownBoard, useShownElement } from '../state/shown-board.ts';
 import { useCamera } from '../state/camera.ts';
-import { currentMeasures, reportMeasure, useMeasures } from '../state/measures.ts';
+import { currentMeasures, reportMeasure, shownMeasures, useMeasures, type Measured } from '../state/measures.ts';
 import { useTheme } from '../state/theme.ts';
 import { BOARD_ITEMS_LIST_LABEL } from './describe.ts';
 import { HtmlView } from './HtmlView.tsx';
@@ -64,7 +66,7 @@ function PausedMedia({ element }: { element: Extract<BoardElement, { type: 'imag
 
 /** One element, drawn by the view of its type. */
 export const ElementView = memo(function ElementView({ id }: { id: ElementId }) {
-  const element = useElement(id);
+  const element = useShownElement(id);
   const paused = useBoardRecovery((state) => state.paused);
   if (!element) return null;
   if (paused && (element.type === 'image' || element.type === 'html')) return <PausedMedia element={element} />;
@@ -109,7 +111,7 @@ function useZoomVariable(root: RefObject<HTMLDivElement | null>): void {
 
 /** Every element of the board, in draw order (render inside the camera layer). */
 export function ElementsLayer() {
-  const ids = useBoard(useShallow((state) => layerOrder(state.board.content.elements)));
+  const ids = useShownBoard(useShallow((state) => layerOrder(state.board.content.elements)));
   const owns = useElementView(useShallow((state) => [...state.reading.keys()]));
   const root = useRef<HTMLDivElement>(null);
   useZoomVariable(root);
@@ -151,21 +153,27 @@ function LayerBookkeeping() {
     let frame = 0;
     const run = () => {
       frame = 0;
-      const elements = useBoard.getState().board.content.elements;
-      const byId = useBoard.getState().byId;
-      const measures = currentMeasures();
+      const elements = useShownBoard.getState().board.content.elements;
+      const byId = useShownBoard.getState().byId;
+      const measures = shownMeasures();
       const frozen = useElementView.getState().frozen ?? undefined;
 
       // Sections grow around what sits in them, and nested titles get room.
-      const growth = sectionGrowthForContents(elements, withoutSectionHeights(measures), frozen);
-      const titleRoom = nestedSectionTitleRoom(elements, measures, frozen);
-      for (const element of elements) {
-        if (element.type !== 'container') continue;
-        const sectionH = growth.get(element.id);
-        const room = titleRoom.get(element.id);
-        const measured = measures.get(element.id);
-        if (measured?.sectionH !== sectionH || measured?.titleMost !== room) reportMeasure(element.id, { sectionH, titleMost: room });
-      }
+      const grow = (elements: readonly BoardElement[], measures: ElementMeasures, of: Measured) => {
+        const growth = sectionGrowthForContents(elements, withoutSectionHeights(measures), frozen);
+        const titleRoom = nestedSectionTitleRoom(elements, measures, frozen);
+        for (const element of elements) {
+          if (element.type !== 'container') continue;
+          const sectionH = growth.get(element.id);
+          const room = titleRoom.get(element.id);
+          const measured = measures.get(element.id);
+          if (measured?.sectionH !== sectionH || measured?.titleMost !== room) reportMeasure(element.id, { sectionH, titleMost: room }, of);
+        }
+      };
+      const real = useBoard.getState().board.content.elements;
+      grow(real, currentMeasures(), 'real');
+      // A preview moves what sits in sections it leaves alone: as drawn, they grow around that.
+      if (elements !== real) grow(elements, measures, 'preview');
 
       // Measures of elements that are gone.
       for (const id of measures.keys()) if (!byId.has(id)) reportMeasure(id, null);
@@ -183,7 +191,7 @@ function LayerBookkeeping() {
       if (frame === 0) frame = requestAnimationFrame(run);
     };
     run();
-    const offBoard = useBoard.subscribe((state, previous) => {
+    const offBoard = useShownBoard.subscribe((state, previous) => {
       if (state.board !== previous.board) schedule();
     });
     const offMeasures = useMeasures.subscribe(schedule);

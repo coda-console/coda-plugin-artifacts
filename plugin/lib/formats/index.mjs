@@ -7,12 +7,18 @@
 // - entityId(path)：计入限额的实体编号，别的路径为 null；countEntities(documents)；
 // - parse(text) → { documents: Map, context }（读不了抛 bad_file），serialize(documents, context) → text；
 // - validate(path, data) → 不能收时的原因（字符串），能收为 undefined；
+// - refusesProposal(path, before, after)（可选）→ 采纳面板的提交不收这个改动时的原因；别的写入不问它；
 // - merge(path, base, mine, theirs) → { value, conflict }，合不了为 null（外部改动与内存两边都改了时）；
 // - mergeIncoming(path, current, incoming, exists) → 人（视图）写进来的文档和模块现在的合并后的值；
 // - summarize(changes) → 版本列表上一条的摘要：changes 是这一条的 [{ path, op: added | edited | deleted }]（只含进文件的文档），
-//   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）；
+//   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后）；改动告知只传 changes；
+// - annotate(path, before, after)（可选）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
+//   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
+// - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
 // - isLocked(path, data)、withoutLock(data)、unlockHint（可选）：软锁。isLocked 回答这个文档现在锁着吗，withoutLock 去掉锁的标记（两个值只差锁就是纯粹的加锁、解锁），
 //   unlockHint 写进 locked 错误里教 agent 怎么解锁。缓冲层据此让 agent 的写入和恢复不改锁着的文档（buffer.mjs 的 checkLocks、restore）；没有 isLocked 的适配器没有锁；
+// - settled(path, data)（可选）→ 同一个意思的几种写法归成一种（不改传进来的），只用来比两份是不是一样：给方案套改动的 applyWrites
+//   （proposal/apply.mjs）据此判断改没改，要和 normalize 的结果一致（归成一样的，存下来也得一样）。data 为 null 时原样回答。没有就按原样比；
 // - normalize(documents, touched) → Map(路径 → 新值或 null)：让内存和写出再读回的文件一致要一并改的文档（touched：这一批写到的路径）；
 // - versionForAgent(documents, { full }) → artifact@1 读某一版的内容（并进 { file, version, … }）：documents 是那一版的（路径 → 文档），
 //   full 为真给整块的原文，否则给摘要（白板：full 是 { meta, elements: [{ id, data }] }，否则 { title, elements: [摘要] }）；
@@ -21,6 +27,13 @@
 // - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
+// - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
+//   不能引用函数外的东西（白板见 proposal/kits/board.mjs）。没有 kit 的格式不收方案；
+// - anchorFor(ids, documents)（收方案的格式要有）→ 助手给面板、要新开批注时的锚点 { anchor, label, location }（anchor、label、location 照批注线程的同名字段）。
+//   ids 是 propose 的 at：这种格式里指一处的写法（白板是元素编号，Markdown 是原文片段）。指不到时回答 { missing: [编号] }，
+//   或自己抛写明原因的 BufferError（原文出现多次这类 missing 说不清的）。报错里怎么叫这些东西由 labels.at、labels.atMany 给；
+// - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
+// - proposalHint(toolName)（可选，有 kit 时用）→ 批注的来信里多的一句：可以给一块能调的面板、用哪个工具、写法在哪；
 // - editHint → 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件，一行字符串（白板：读写白板的工具名和 ifMatch 的用法）；
 //   提到工具名的适配器给函数 (toolName) => 字符串，工具名问适配层（host.toolName）要，不自己写死；不提工具名的给字符串。取用走 editHintOf。
 //   工具名要是清单生成的会话工具，test/skill.test.mjs 核对。

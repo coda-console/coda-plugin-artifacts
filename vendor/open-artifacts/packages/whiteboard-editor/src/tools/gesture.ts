@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：只在方案的效果里存在、白板上还没有的元素点不中。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The pointer gesture framework. A press on the board asks the active tool
  * for a {@link Gesture}; the surface then routes that pointer's moves and
@@ -7,6 +8,7 @@
 
 import type { ElementId } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, type Point } from '../lib/camera.ts';
+import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import type { ToolName } from '../lib/tools.ts';
 import { TOUCH_PEN_SLOP, isTouchScreenPen } from './pen-input.ts';
@@ -63,10 +65,10 @@ export function toolPress(name: ToolName): ToolPress | undefined {
   return tools.get(name);
 }
 
-/** The element id at a DOM node (closest `[data-wb-id]`). */
+/** The element id at a DOM node (closest `[data-wb-id]`). One that only a preview draws is not there to press yet. */
 export function elementIdAt(node: Element | null): ElementId | null {
-  const host = node?.closest<HTMLElement>('[data-wb-id]');
-  return host?.dataset.wbId ?? null;
+  const id = node?.closest<HTMLElement>('[data-wb-id]')?.dataset.wbId;
+  return id !== undefined && useBoard.getState().byId.has(id) ? id : null;
 }
 
 /** Builds a sample from a DOM pointer event over the surface element. */

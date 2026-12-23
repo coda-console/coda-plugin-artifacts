@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；给滚动的那一块和每条批注的头一行加了标记，头一行停在顶上（样式在 comments.css）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * CommentCard and its parts: same DOM, data attributes and class
  * strings, the raised card and the flat one (a row in a list, `onExpand` on a click away from its controls). Left out:
@@ -81,6 +81,15 @@ const ACTION =
 /** Touch sizing of the actions toolbar. */
 const TOOLBAR =
   `touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:[--cds-h-control:calc(2rem*var(--cds-rem-scale,1))] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:[--cds-radius:calc(0.5rem*var(--cds-rem-scale,1))] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:mx-[calc((2.75rem*var(--cds-rem-scale,1)_-_var(--cds-h-control))/2)] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step]):not(:has(~_:is(button,a[href],[role=button],input,[data-cds-part=resolved-mark]),~_*_:is(button,a[href],[role=button],input)))]:me-0 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:absolute touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:top-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:left-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:size-[calc(2.75rem*var(--cds-rem-scale,1))] touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:-translate-x-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:-translate-y-1/2 touch:[&_[data-cds=Button][data-cds-icon-only][data-cds-ghost]:not([data-cds-part],[data-size],[data-step])]:before:content-['']`;
+
+/**
+ * How much of the top of a card's scroll region its head covers, px: the thread's first line, with 关闭,
+ * stays there while the rest scrolls under it (comments.css). Whatever scrolls something to the top stops this short.
+ */
+export function headRoom(region: HTMLElement): number {
+  const head = region.querySelector<HTMLElement>(':scope > [data-cds-part="comment"] > [data-cds-part="comment-head"]');
+  return head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
+}
 
 const CARD =
   "group/comment-card relative flex flex-col font-sans text-body font-normal text-primary outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-hidden focus-visible:after:shadow-focus";
@@ -174,7 +183,7 @@ export function CommentCard({
             <div className="flex min-h-0 flex-col gap-sm p-lg">{children}</div>
           ) : (
             <div className={SCROLL_BOX}>
-              <div {...scrollProps} ref={scrollRef} role="group" tabIndex={0} aria-label={scrollRegionLabel} className={SCROLL_REGION} style={{ maxHeight }}>
+              <div {...scrollProps} ref={scrollRef} data-cds-part="conversation" role="group" tabIndex={0} aria-label={scrollRegionLabel} className={SCROLL_REGION} style={{ maxHeight }}>
                 {children}
               </div>
             </div>
@@ -239,7 +248,7 @@ export function Comment({
       tabIndex={inReplies ? -1 : undefined}
       className="group/comment relative flex flex-col gap-xs rounded outline-none focus-visible:shadow-focus focus-visible:outline-hidden touch:isolate"
     >
-      <div className={cn('relative flex flex-wrap items-center gap-x-sm text-footnote font-normal touch:z-[1]', !editor && '-mb-[calc(var(--cds-gap-xs)/2)]')}>
+      <div data-cds-part="comment-head" className={cn('relative flex flex-wrap items-center gap-x-sm text-footnote font-normal touch:z-[1]', !editor && '-mb-[calc(var(--cds-gap-xs)/2)]')}>
         <span aria-hidden="true" className="-me-[calc(var(--cds-gap-sm)-var(--cds-gap-xs))] inline-flex shrink-0">
           {avatar}
         </span>

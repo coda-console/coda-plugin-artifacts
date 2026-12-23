@@ -30,36 +30,40 @@ async function restart(env, { threads = ['s1', 's2', 's3'], between } = {}) {
   return startEnv({ lib, workspace: env.workspace, state: env.state, threads: Object.fromEntries(threads.map((session) => [session, workspaceOf(env.workspace)])) });
 }
 
-test('1. 助手读之后人改了 e3：助手写 e5 的结果里告知「人改了 e3」，同时列出自己改的 e5；紧接着再写不再告知', async (t) => {
+test('1. 助手读之后人改了 e3：助手写 e5 整批不写，结果里告知「人改了 e3」；重读后写成，不再重复告知', async (t) => {
   const env = await baselineEnv(t);
   const first = await env.call('read', { file: FILE });
   assert.equal('changeNotice' in first, false, '第一次碰这个文件：不告知');
   await person(env, 's1', [update('elements/e3', { text: '人改的' })]);
-  const written = await edit(env, 'e5', 'agent 改的', 's1', hashIn(first, 'e5'));
-  assert.equal(written.written, true);
-  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'changeNotice']);
-  const { changeNotice } = written;
+  const refused = await edit(env, 'e5', 'agent 改的', 's1', hashIn(first, 'e5'));
+  assert.deepEqual(Object.keys(refused), ['written', 'stale', 'message', 'basis', 'version', 'changeNotice']);
+  assert.deepEqual([refused.written, refused.stale, refused.basis, refused.version], [false, true, { kind: 'artifact', version: 1 }, 2]);
+  const { changeNotice } = refused;
   assert.equal(changeNotice.since, 1);
-  assert.equal(changeNotice.version, 3);
+  assert.equal(changeNotice.version, 2);
   assert.deepEqual(changeNotice.others, [{ actor: 'person', from: 2, to: 2, versions: 1, paths: 1, elements: { count: 1, ids: ['e3'] }, meta: false }]);
-  assert.deepEqual(changeNotice.mine, [{ actor: 'agent', session: 's1', from: 3, to: 3, versions: 1, paths: 1, elements: { count: 1, ids: ['e5'] }, meta: false }]);
-  assert.deepEqual(changeNotice.totals, { others: { entries: 1, versions: 1 }, mine: { entries: 1, versions: 1 } });
+  assert.deepEqual(changeNotice.mine, []);
+  assert.deepEqual(changeNotice.totals, { others: { entries: 1, versions: 1 }, mine: { entries: 0, versions: 0 } });
   assert.equal('truncated' in changeNotice, false);
   assert.match(changeNotice.message, /自版本 1/);
   assert.match(changeNotice.message, /others/);
-  const again = await edit(env, 'e5', '再改一次', 's1', written.hashes['elements/e5']);
-  assert.equal('changeNotice' in again, false, '告知之后位置前移：不重复');
+  assert.equal('changeNotice' in await env.call('read', { file: FILE }), false, '告知过了：重读不重复');
+  const written = await edit(env, 'e5', 'agent 改的', 's1', hashIn(first, 'e5'));
+  assert.equal(written.written, true);
+  assert.equal('changeNotice' in written, false);
   assert.equal('changeNotice' in await env.call('read', { file: FILE }), false);
 });
 
 test('1. 读的结果里也附告知，告知到读到的那一版为止；位置前移后同一段改动不再说', async (t) => {
   const env = await baselineEnv(t);
-  await env.call('read', { file: FILE });
+  const first = await env.call('read', { file: FILE });
   await person(env, 's2', [update('elements/e3', { text: '人改的' }), update('board/meta', { title: '新标题' })]);
+  // 自己在位置之后的改动（不经工具写进去的，位置没跟着前移）：列在 mine，和别人的分开。
+  await env.buffer.write(env.id, [update('elements/e5', { text: '自己改的' }, hashIn(first, 'e5'))], { actor: 'agent', session: 's1' });
   const read = await env.call('read', { file: FILE });
   assert.deepEqual(Object.keys(read), ['file', 'title', 'meta', 'elements', 'changeNotice']);
   assert.deepEqual(read.changeNotice.others, [{ actor: 'person', from: 2, to: 2, versions: 1, paths: 2, elements: { count: 1, ids: ['e3'] }, meta: true }]);
-  assert.deepEqual(read.changeNotice.mine, []);
+  assert.deepEqual(read.changeNotice.mine, [{ actor: 'agent', session: 's1', from: 3, to: 3, versions: 1, paths: 1, elements: { count: 1, ids: ['e5'] }, meta: false }]);
   assert.equal(read.title, '新标题');
   assert.equal('changeNotice' in await env.call('read', { file: FILE }), false);
 });
@@ -68,7 +72,7 @@ test('2. 读、自己写、再读：没有别人的改动，结果和没有这�
   const env = await baselineEnv(t);
   await env.call('read', { file: FILE });
   const written = await edit(env, 'e3', '自己改的');
-  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes']);
+  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation']);
   const read = await env.call('read', { file: FILE });
   assert.deepEqual(Object.keys(read), ['file', 'title', 'meta', 'elements']);
   // 同一个文件、同一份内容，第一次碰它的会话 s3 读到的（不附告知）逐字节一样。
@@ -82,8 +86,10 @@ test('3. 两个助手交替改：各自看到对方的改动，标明是另一�
   const r2 = await env.call('read', { file: FILE }, 's2');
   assert.equal('changeNotice' in await edit(env, 'e3', 's1 改', 's1', hashIn(r1, 'e3')), false);
   const second = await edit(env, 'e4', 's2 改', 's2', hashIn(r2, 'e4'));
+  assert.equal(second.stale, true);
   assert.deepEqual(second.changeNotice.others.map(({ actor, session, elements }) => [actor, session, elements.ids]), [['agent', 's1', ['e3']]]);
-  assert.deepEqual(second.changeNotice.mine.map(({ actor, session, elements }) => [actor, session, elements.ids]), [['agent', 's2', ['e4']]]);
+  await env.call('read', { file: FILE }, 's2');
+  assert.equal('changeNotice' in await edit(env, 'e4', 's2 改', 's2', hashIn(r2, 'e4')), false);
   // s1 再读：别人的是 s2 的 e4；自己的 e3 在位置之前，不再出现，更不会出现在 others 里。
   const read = await env.call('read', { file: FILE }, 's1');
   assert.deepEqual(read.changeNotice.others.map(({ actor, session, elements }) => [actor, session, elements.ids]), [['agent', 's2', ['e4']]]);
@@ -93,6 +99,8 @@ test('3. 两个助手交替改：各自看到对方的改动，标明是另一�
   const third = await edit(env, 'e8', 's2 又改', 's2', hashIn(r2, 'e8'));
   assert.deepEqual(third.changeNotice.others.map(({ session, elements }) => [session, elements.ids]), [['s1', ['e5']]]);
   assert.equal(third.changeNotice.others.every(({ session }) => session !== 's2'), true);
+  await env.call('read', { file: FILE }, 's2');
+  assert.equal((await edit(env, 'e8', 's2 又改', 's2', hashIn(r2, 'e8'))).written, true);
   // 同一个会话里的人（视图）和助手是两个读者：s1 视图里的人改的，s1 的助手也看得到，标为人。
   await person(env, 's1', [update('elements/e1', { text: 's1 视图里的人改的' })]);
   const fourth = await env.call('read', { file: FILE }, 's1');
@@ -127,20 +135,25 @@ test('4. 外部程序直接改了文件：标为外部改动（没有会话）',
     value.items.find((item) => item.id === 'e3').text = '外部又改的';
   });
   const written = await edit(env, 'e5', '助手改的', 's1', hashIn(first, 'e5'));
+  assert.equal(written.stale, true, '外部改过：读过才能接着写');
   assert.deepEqual(written.changeNotice.others.map(({ actor, session, elements }) => [actor, session, elements.ids]), [['external', undefined, ['e3']]]);
 });
 
-test('5. 写入因哈希对不上被整批拒绝时也附告知；按结果里的新 hash 重试成功，不再重复告知', async (t) => {
+test('5. 写入因哈希对不上被整批拒绝时也附告知（只新建的批不核对整份依据，撞上已有的文档走逐文档的核对）；读过后按新 hash 重试成功，不再重复告知', async (t) => {
   const env = await baselineEnv(t);
-  const stale = hashIn(await env.call('read', { file: FILE }), 'e3');
+  // s1 第一次碰这个文件就是一次被拒绝的写：位置定下了，但没有读过。
+  await env.call('write', { file: FILE, writes: [update('elements/e3', { text: 'x' }, '0'.repeat(64))] });
   await person(env, 's2', [update('elements/e3', { text: '人改的' }), update('elements/e4', { text: '人也改了这个' })]);
-  const rejected = await env.call('write', { file: FILE, writes: [update('elements/e3', { text: '用旧 hash 写' }, stale)] });
+  const rejected = await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/e3', data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: '当新的建' }, ifMatch: null }] });
   assert.equal(rejected.written, false);
   assert.deepEqual(Object.keys(rejected), ['written', 'message', 'conflicts', 'changeNotice']);
   assert.deepEqual(rejected.changeNotice.others.map(({ actor, elements }) => [actor, elements.ids]), [['person', ['e3', 'e4']]]);
   assert.deepEqual(rejected.changeNotice.mine, []);
   assert.equal(rejected.changeNotice.version, 2);
-  const retried = await env.call('write', { file: FILE, writes: [update('elements/e3', { text: '重试' }, rejected.conflicts[0].hash)] });
+  const retry = [update('elements/e3', { text: '重试' }, rejected.conflicts[0].hash)];
+  assert.equal((await env.call('write', { file: FILE, writes: retry })).basis, null, '光有结果里的 hash 不算读过');
+  assert.equal('changeNotice' in await env.call('read', { file: FILE }), false, '拒绝时已经告知过：读不重复');
+  const retried = await env.call('write', { file: FILE, writes: retry });
   assert.equal(retried.written, true);
   assert.equal('changeNotice' in retried, false, '拒绝时已经告知过：重试不重复');
   // 其他错误（写法不对、不让写的路径）照旧抛错，不改位置。
@@ -434,17 +447,15 @@ test('13. 并发：几个会话同时读写，位置前移不丢、不串：别�
     for (const one of result.changeNotice?.others ?? []) assert.notEqual(`${one.actor}:${one.session}`, `agent:${session}`, '别人的一边没有自己');
   };
   const wrote = []; // { by, id }
-  const create = (session, id) => env.call('write', { file: FILE, writes: [{ op: 'set', path: `elements/${id}`, data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: id }, ifMatch: null }] }, session)
-    .then((result) => {
-      wrote.push({ by: session, id });
-      noteTold(session, result);
-    });
+  // 写直接进缓冲层（不经工具的整份依据核对，几个会话才能一直交错着写）；告知全部由并发的读领。
+  const create = (session, id) => env.buffer.write(env.id, [{ op: 'set', path: `elements/${id}`, data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: id }, ifMatch: null }], { actor: 'agent', session })
+    .then(() => wrote.push({ by: session, id }));
   const look = (session) => env.call('read', { file: FILE }, session).then((result) => noteTold(session, result));
   for (let round = 0; round < 12; round += 1) {
     const id = (who) => `${who}${round}`;
     await Promise.all([
       person(env, 'v1', [{ op: 'set', path: `elements/${id('p')}`, data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: 'p' } }]).then(() => wrote.push({ by: 'person', id: id('p') })),
-      create('s1', id('a')), create('s2', id('b')), look('s3'), look('s1'), look('s2'), create('s3', id('c')),
+      create('s1', id('a')), create('s2', id('b')), look('s3'), look('s1'), look('s2'), create('s3', id('c')), look('s1'), look('s2'),
     ]);
   }
   await Promise.all(sessions.map(look));

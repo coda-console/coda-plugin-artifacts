@@ -64,6 +64,7 @@ test('带错 ifMatch 的解锁：照原有冲突规则（written: false、confli
   await setLock(env, 'e3', true);
   const stale = await hashOf(env, 'e3');
   await person(env, [update('elements/e3', { text: '人改的' })]);
+  await env.call('read', { file: FILE }); // 别人改过：重读后才有新依据
   const answer = await env.call('write', { file: FILE, writes: [update('elements/e3', { locked: false }, stale)] });
   assert.equal(answer.written, false);
   assert.equal(answer.conflicts[0].path, 'elements/e3');
@@ -124,6 +125,7 @@ test('新建元素直接带 locked: true 成功；之后助手改它被拒；摘
   const env = await baselineEnv(t);
   const created = await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/n1', data: { type: 'note', x: 900, y: 0, w: 180, h: 120, text: '新便签', locked: true }, ifMatch: null }] });
   assert.equal(created.written, true);
+  await read(env);
   const error = await failure(() => env.call('write', { file: FILE, writes: [update('elements/n1', { text: '改' }, created.hashes['elements/n1'])] }));
   assert.equal(error.code, 'locked');
   assert.match(error.message, /元素 n1 /);

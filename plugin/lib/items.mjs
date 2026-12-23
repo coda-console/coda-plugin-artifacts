@@ -9,7 +9,8 @@
 //   所以开始时间是第一个归属到它的版本的时间，版本点是最后一个归属到它的版本的版本号，空写入（不产生版本）不算。账和写入不会各说各话。
 // - 状态：delivered（已交出）→ processing（处理中：有版本归属到它）→ done（已处理）或 failed（没做成）。
 //   另有 withdrawn（已撤回）：人在助手动手之前把这一轮收回，它也是结束，线程回到待交队列。
-// - 草稿（draft）、待交（queued）是线程的位置，不是一轮的状态：线程在待交队列里（comments.json 的 queue）就是待交，开着、不在队列里、没有没结束的一轮就是草稿（threadStage）。
+// - 草稿（draft）、待交（queued）、空闲（idle）是线程的位置，不是一轮的状态：线程在待交队列里（comments.json 的 queue）就是待交；开着、不在队列里、没有没结束的一轮的，
+//   最后一句是人说的是草稿（有话等着发），否则是空闲（助手回过了、或助手自己开的，没有要发的）（threadStage）。
 // - 谁可以放进队列、交出、撤回，判断集中在 mayDo 一个函数里。
 import { BufferError } from './errors.mjs';
 
@@ -157,14 +158,16 @@ export function mayDo(_action, _who, _target) {
 
 /**
  * 线程现在在流程的哪一站（视图画队列和每条的状态用）。`records`：这个线程的轮次（recordsOf，带版本记录里的事实）；`queued`：在不在待交队列里。
- * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里）；
+ * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里、最后一句是人说的）、
+ * idle（同样开着、没有没结束的一轮、不在队列里，但没有要发的：最后一句是助手的，或一句话都没有）；
  * 在队列里同时有没结束的一轮（追问、重发还没交出）时 state 取那一轮的状态，queued 另给 true：两件事都看得到。
  * round：没结束的一轮；last：最近一轮（可以是已处理、没做成、已撤回）。
  */
 export function threadStage(thread, records, queued) {
   const open = records.findLast((one) => !isEnded(one)) ?? null;
   const last = records.at(-1) ?? null;
-  const state = thread.status === 'resolved' ? 'closed' : open ? open.state : queued ? 'queued' : 'draft';
+  const waiting = thread.messages.at(-1)?.author.kind === 'person'; // 有话等着发给助手
+  const state = thread.status === 'resolved' ? 'closed' : open ? open.state : queued ? 'queued' : waiting ? 'draft' : 'idle';
   const brief = (one) => (one ? { item: one.item, state: one.state } : null);
   return { state, queued, round: brief(open), last: brief(last) };
 }
@@ -202,5 +205,5 @@ export function attribute({ rounds, threadIds, item, session, inference = true }
   }
   if (processing.length === 0) return null;
   if (processing.length === 1) return { id: processing[0], inferred: true };
-  return { id: null, notice: `本次写入没带 item，交给你的处理中条目有 ${processing.length} 条（${processing.join('、')}），没法判断属于哪一条，已照常写入，但不会计入按条撤回。` };
+  return { id: null, notice: `本次写入没带 item，交给你的处理中条目有 ${processing.length} 条（${processing.join('、')}），没法判断属于哪一条，已照常写入，但没有记到任何一条名下。` };
 }

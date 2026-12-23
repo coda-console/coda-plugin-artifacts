@@ -4,6 +4,8 @@
 
 ## 1. 分层与依赖方向
 
+人和助手怎么一起改同一份东西，分**四层**：界面层、助手层、协作层、领域层。各层管什么见 [runtime.md](runtime.md) 第 1 节。下面的图按代码在哪个进程画，表里标出每一块属于哪一层。
+
 ```mermaid
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
@@ -19,10 +21,12 @@ flowchart TB
     history["历史 history.mjs、blobs.mjs"]
     comments["批注与投递 comments.mjs"]
     tools["agent 工具 tools.mjs"]
+    runtime["依据、提交、回执 runtime.mjs"]
+    proposals["方案存储 proposals.mjs"]
     host["宿主适配层 host/"]
   end
   codaHost["宿主对象 coda"]
-  shared["共用的纯 JS<br/>lib/errors.mjs"]
+  shared["浏览器和 Node 都能载入的纯 JS<br/>errors、merge-patch、proposal/、<br/>board-paths、text/"]
   disk[("工作目录里的文件<br/>插件状态目录")]
   editor --> caps
   shell --> caps
@@ -34,6 +38,15 @@ flowchart TB
   tools --> comments
   tools --> history
   comments --> buffer
+  comments --> runtime
+  comments --> proposals
+  svc --> runtime
+  svc --> proposals
+  tools --> runtime
+  tools --> proposals
+  runtime --> history
+  runtime --> disk
+  proposals --> disk
   buffer --> formats
   buffer --> history
   buffer --> disk
@@ -48,15 +61,18 @@ flowchart TB
   module -.-> shared
 ```
 
-| 层 | 在哪 | 能依赖 | 不能依赖 |
+| 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 编辑器 | `plugin/view/editor/`（OA 源码的构建产物） | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块：只认 OA 的能力接口 |
-| 能力 | `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
-| 外壳 | `plugin/view/host/` 其余文件 | 能力、服务、桥 | 编辑器内部 |
-| 服务 | `lib/service.mjs`（files）、`boards.mjs`、`paste.mjs` | 缓冲层、批注 | 视图 |
-| 模块 | `plugin/lib/` | 状态目录、工作目录里登记过的文件、宿主适配层（`lib/host/`） | 视图、宿主对象（`coda`）本身 |
-| 宿主适配层 | `plugin/lib/host/` | `coda` 的模块接口（只在 `host/coda.mjs` 里） | 缓冲层、批注、格式等内核 |
-| agent 工具 | `lib/tools.mjs`，经协议操作和流 | 缓冲层、批注、历史 | 服务（不走 HTTP，直接调函数） |
+| 界面层 | 编辑器 `plugin/view/editor/`（OA 源码的构建产物） | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块：只认 OA 的能力接口 |
+| 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
+| 界面层 | 外壳 `plugin/view/host/` 其余文件 | 能力、服务、桥 | 编辑器内部 |
+| 助手层 | `lib/tools.mjs`（经协议操作和流）、`lib/text-tools.mjs`（Markdown 的读写，还没登记成工具）、`skills/` | 协作层、领域层 | 服务（不走 HTTP，直接调函数） |
+| 协作层 | `buffer`、`comments`（和 `items`、`ledger`）、`history`（和 `blobs`）、`runtime`、`proposals`、`changes`、`notice`、`seen` | 状态目录、工作目录里登记过的文件、领域层的适配器、宿主适配层 | 某一类文件里面有什么（只认文档路径） |
+| 领域层 | `lib/formats/`、`lib/proposal/kits/`、`lib/text/` | 打包的白板内核、纯函数 | 谁改的、会话 |
+| 层之间的门 | 服务 `lib/service.mjs`（files）、`boards.mjs`、`paste.mjs` | 缓冲层、批注、方案、提交 | 视图 |
+| 和平台的接缝 | `plugin/lib/host/` | `coda` 的模块接口（只在 `host/coda.mjs` 里） | 缓冲层、批注、格式等内核 |
+
+`lib/proposal/` 是方案面板的纯代码：核对面板、套改动、跑 `compute` 的 Worker 源码、白板的现成算法，各文件给什么见 [runtime.md](runtime.md) 第 5.3 节。
 
 - **模块的内核只认宿主适配层，不认宿主对象**。`main.mjs` 装配：`activate(coda)` 拿到宿主对象，用 `lib/host/coda.mjs` 的 `createCodaHost(coda)` 造出适配对象 `host`，再把它传给缓冲层、批注、服务和工具。`lib/` 里除 `host/` 之外的文件不直接调宿主对象的方法，也不把宿主对象当参数传。
   - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
@@ -64,7 +80,8 @@ flowchart TB
   - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`tell`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
-- **共用的纯 JS 只有错误码表** `plugin/lib/errors.mjs`。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
+- **模块从不执行方案的 `compute`**。模块在宿主的进程里，能碰文件，只核对大小和语法；计算只在视图的一个专用 Worker 里跑（[runtime.md](runtime.md) 第 4.3 节）。
+- **视图和模块共用的纯 JS 不引 `node:`**。现在视图实际载入的只有错误码表 `plugin/lib/errors.mjs`。`lib/proposal/`、`merge-patch.mjs`、`formats/board-paths.mjs`（白板的路径和软锁判断）、`lib/text/`（差异、三方合并、局部替换、批注锚）按同样的要求写好了，等界面接。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
   - 放在 `lib/`，因为它首先是模块的东西：错误码由模块抛出，服务（`service.mjs` 的 `failure`）按表里的 `http` 定 HTTP 状态。视图能按相对路径读插件目录里的任何文件，所以不用复制一份。
   - 约束：这个文件不能 import `node:` 模块。测试台的 `server-requests` 只放行视图读 `view/` 以外的这一个文件。
   - 错误码转成编辑器的哪个码，由各个能力按自己的用途定（各自的 `CODES`），不在表里。
@@ -73,7 +90,7 @@ flowchart TB
 
 缓冲层不认识白板的字段，所有和格式有关的事都经 `plugin/lib/formats/` 的适配器做。
 
-- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（现在只有 `boardFormat`）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
+- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（现在只有 `boardFormat`；`formats/markdown.mjs` 写好了，没界面所以没登记，测试经 `registerFormat` 登记，见 [plan-markdown.md](plan-markdown.md)）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
 - **接口**（`formats/index.mjs` 文件头）：
 
 | 成员 | 作用 |
@@ -90,6 +107,10 @@ flowchart TB
 | `versionForAgent(documents, { full })` | `artifact@1` 的 `version` 给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
 | `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
+| `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
+| `isLocked`、`withoutLock`、`unlockHint`（可选） | 软锁：没有 `isLocked` 的格式没有锁 |
+| `anchorPaths`（可选） | 批注锚着哪些文档（改动告知里的锚点提示用） |
+| `kit`、`anchorFor`、`proposalHint` | 可调面板：现成算法、在元素上新开批注的锚点、来信里提一句。没有 `kit` 的格式不收方案 |
 | `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
 `labels.file` 还用在知会（「有人在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
@@ -101,14 +122,14 @@ flowchart TB
     - 端点不在、或不是盒子的箭头一起删。盒子只认 OA 的 `isBoxElement`。
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
-- **加第二种格式**（文档、表格）：写一个实现上表的适配器，加进 `FORMATS`。缓冲层、`ops.jsonl`、批注、版本的存储不用改。下面这些地方现在还只认白板，加第二种格式时要一起统一：
+- **加第二种格式**（文档、表格）：写一个实现上表的适配器，加进 `FORMATS`。缓冲层、`ops.jsonl`、批注、版本的存储不用改。下面这些地方现在还只认白板，登记第二种格式时要一起统一：
 
 | 地方 | 现在只认白板的部分 |
 | --- | --- |
 | `lib/files.mjs` | 导出 `BOARD_EXTENSION`，只给 `boards.mjs` 用 |
 | `lib/boards.mjs` | 入口列出 `.board.json`，按名称新建空白白板或创建 `sample.board.json` 示例 |
 | `view/host/entry.mjs` | 按路径打开前先挡下不以 `.board.json` 结尾的输入，提示文字写死白板 |
-| `lib/tools.mjs` | 线程摘要（`threadSummary`）里的 `ids` 取 `location.ids`，是白板元素的形状；批注锚点不随文本改动定位 |
+| `lib/tools.mjs` | 线程摘要（`threadSummary`）里的 `ids` 取 `location.ids`，是白板元素的形状，文字批注的引文带不出来 |
 | 视图 | 编辑器、能力都是 OA 白板的；别的格式要各自的编辑器 |
 
 ## 3. 协议与会话工具
@@ -118,11 +139,11 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
-| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，8 个 |
+| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，9 个 |
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以两个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 两个协议共用整个插件的**会话工具预算**。11 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/board/SKILL.md`。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- 两个协议共用整个插件的**会话工具预算**。12 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/board/SKILL.md`。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对 SKILL 和知会里提到的都存在。
 
 ## 4. 状态目录与持久化
@@ -137,6 +158,8 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `files/<编号>/blobs/<sha256>` | 记录和快照里不小于 4 KiB 的字符串 | 原子写，先落盘再引用 |
 | `files/<编号>/comments.json` | 批注线程 `{ rev, threads }` | 原子写 |
 | `files/<编号>/deliveries.jsonl` | 投递记录，一次投递一行 | JSONL 追加 |
+| `files/<编号>/runtime.json` | 每个会话的依据（最近读全、或核对过依据后写成的版本）和听到过的最后一次采纳 | 原子写；写不进只留警告；不存在、坏了、读不出来都当没有记录（改已有内容要先重读） |
+| `files/<编号>/proposals.json` | 可调面板 `{ v, rev, proposals }`，挂在批注上，批注删了跟着删；采纳不在这里，读的时候从版本记录推（[module-api.md](module-api.md) 第 15 节） | 原子写 |
 | `files/<编号>/seen.json` | 读取位置：每个读者（助手会话、视图）上次被告知到哪个版本，读到结构不对的当没有（[module-api.md](module-api.md) 第 13 节） | 原子写，同一文件的读改写串行；读不因它写盘 |
 | `last/<散列>.json` | 每个会话上次打开的白板：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `diagnostics/` | 视图诊断结果 | |
@@ -147,7 +170,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 外部改动重新载入，记成 `actor: external` 的一批；
   - 规整一并改的文档补一行，带 `normalized: true`；
   - 冲突记一行 `type: conflict`；
-  - 写回标记 `{"type":"written","hash","v"}`，恢复时放弃的说明 `{"type":"recovery_skipped",…}`（下面「恢复」），都不是版本。
+  - 外部改动并进来时另记一行 `type: disk`（文件里实际的样子）；
+  - 写回改名之前记「打算写」`{"type":"writing","v","hash","from","temp","was"}`（后两个是临时文件和正式文件的身份）；记了又没改名（改名失败、外部先改了）时记一行空的 `{"type":"disk","changes":{}}` 撤掉它；
+  - 写回标记 `{"type":"written","hash","v"}`；当时没记上的跟着下一次追加补记，排在之后发生的行前面；
+  - 恢复时放弃的说明 `{"type":"recovery_skipped",…}`。以上几种都不是版本（下面「恢复」）。
+  - 带操作编号的提交在批的第一行记编号和回执要用的几样（采纳方案的另记方案和取值）；没产生版本的提交单记一行 `type: operation`。回执只从这里查，所以重启后还认得同一个编号。
+- **一次追加整次算或整次不算**：追加了不止一行时每行带 `a`、`an`，读到的行数不够就全当没有。外部那一版和它的 `disk` 行、冲突行、补记的标记不会只剩一部分。
 - **外部改动的合并是先生效后记**（`buffer.mjs` 的 `reconcile`），和编辑相反：文件已经被改了，内存只能跟上。
   - 先改内存、推 `change`（和 `conflict`）事件，再把外部的一批和冲突追加进 `ops.jsonl`。
   - 追加失败（含 blob 写不了）时，这些行留在待记队列里，`status` 报 `log_failed`。下一次记录前先补记：下一批编辑把它们和自己一起追加，补不上这批编辑也整批失败。
@@ -169,32 +197,21 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 宿主重启时模块来不及可靠地写回（第 7 节），所以不另存恢复文件，靠日志补。细节见 [module-api.md](module-api.md) 第 6 节「恢复」。
 
-- **写的时候**：编辑的批先记进 `ops.jsonl` 才生效（外部合并先生效后记，见上），停手约 300 毫秒才写回。每次写回（改名）成功后追加写回标记 M：写出字节的 sha256 和当时的版本号。还有没写回的改动、或待记队列不空时不记。
-- **文件不在**（情形 e）：载入在恢复之前就以 `not_found` 失败，下面的判断都不走；不重建文件，历史照样能读。
-- **载入时**：取最后一个标记 M 和最新版本 head，依次判断：
-  1. 没有标记，或 M 之后没有批（head 不大于 M 的版本号）：普通载入。文件和记录重放出的不一样就记一个载入版本（外部的一批）；记上后（或本来就一致）补一个标记。
-  2. M 之后有外部的批（`actor: external` 的版本，含载入版本和 d 记的那批）：M 之后见过文件是别的样子，现在的样子可能是被人还原回去的（`git checkout` 等），不能当作没写回来重放。以磁盘为准，走普通载入，不写文件。混在其中、没写回的批不补写，只留在历史里。
-  3. 其余情况，M 之后的批都是编辑，就是记上了却没写回的批，按下表处理：
-
-| 情形 | 判断 | 做法 |
-| --- | --- | --- |
-| a、c | 文件的字节就是 M 写出的那份 | 以文件为底，重放 M 之后改过的文档，走正常的写回（超限照旧暂停） |
-| b | 文件不是 M 写出的，但内容已经等于最新版本（改名成功、标记没记上） | 只补标记 |
-| d | 文件被外部改过 | 内存取最新版本、底取 M 那一版，按「外部改动」的规则三方合并；外部那部分记一批（`load: true`），冲突以文件为准并记下，再写回 |
-| f | head 和 M 那两版里有读不了的（引用的 blob 不在或对不上） | 以磁盘为准，不写文件，不记载入版本；只记一行 `recovery_skipped`，标记和最新版本都不变 |
-
-- **f 的后果**：
-  - blob 一直缺着。只要没有新的写回标记，之后每次载入都走 f，每次再记一行 `recovery_skipped`。
-  - 白板之后被改动并写回、或合并了外部改动，就会记下新的标记。再下一次载入走第 1 种：记录重放出的样子（含没写回的那几批）和文件不一样，记一个载入版本，把那几批撤掉。
+- **写的时候**：编辑的批先记进 `ops.jsonl` 才生效（外部合并先生效后记，见上），停手约 300 毫秒才写回。写回改名之前记一行「打算写」（哪一版、哪些字节），改名成功后记写回标记。「打算写」记不上不挡写回（文件比日志要紧）；标记记不上的跟着下一次追加补上。
+- **载入时**：最后一个标记之后还有记上的批，就可能有没写回的。磁盘现在以哪一版为底只有两个候选：标记那一版（加上之后看到过的外部改动），或打算写的那一版。先认文件字节的哈希。字节还是写之前的，再看文件身份分清没改名还是改了名又被换回去；两边的字节都对不上时，身份认得出就认身份，认不出才看两版不一样的元素在文件里是哪个值。选定之后拿文件和它三方合并，没写回的批照常补上。细节见 [module-api.md](module-api.md) 第 6 节「恢复」。
+- **不靠猜写到了哪一版**：值会改掉又改回，从文件里的值反推版本号推不准，所以写之前就记下。
+- **文件不在**：载入在恢复之前就以 `not_found` 失败；不重建文件，历史照样能读。
+- **读不了**（要用的版本引用的 blob 不在或对不上，或待补写的内容收不了）：以磁盘为准，不写文件，不记载入版本，只记一行 `recovery_skipped`。
+  - blob 一直缺着。只要没有新的写回标记，之后每次载入都走这一条，每次再记一行。
+  - 白板之后被改动并写回、或合并了外部改动，就会记下新的标记。再下一次载入照普通载入：记录重放出的样子（含没写回的那几批）和文件不一样，记一个载入版本，把那几批撤掉。
   - 读一版只解析这一版内容里用到的 blob。内容里引用了缺失 blob 的版本读不了（`bad_file`），也不能从版本面板恢复；内容里没用到它的版本照常读、照常恢复。
 - 只在内存里的文档（`board/inks`、`board/timer`、`board/claim-*`）不是版本，重启后不恢复。
 
-**已知局限**：下面几种情形，没写回的批不会写进文件。逐条说它们在不在历史里、能不能恢复；说「能恢复」时，都以那一版内容里用到的 blob 都在为前提（见 f）。
+**已知局限**：
 
-- **升级那一次不受保护**：装上这个版本时被结束的是旧代码，它不记写回标记。新代码载入时找不到标记，走第 1 种，记一个载入版本，那一次没写回的批被撤掉。它们留在历史里，能从版本面板恢复。
-- **M 之后有外部的批**（第 2 种）：没写回的批不补写；文件和记录不一样时记一个载入版本，把它们撤掉。它们留在历史里，能恢复。例如 d 把外部那部分记进日志之后、写回之前又崩溃：下次载入走第 2 种，d 合并出的结果没写进文件。合并前那几批和 d 记的那批都在历史里，能恢复。
-- **f**：没写回的批留在历史里。内容里用到缺失 blob 的版本读不了、不能恢复，其余版本能恢复。
-- **改名之后、记标记之前崩溃**：下次按 b、d 处理。其中一种变体：崩溃后、下次载入前，用户在磁盘上撤回了一部分。三方合并以 M 那一版为底，撤回的部分和底一样，会被内存里的值覆盖，日志里也不会记这次撤回。撤回的那部分就是 M 那一版的内容，能从历史里读 M 那一版找回。要堵住，得在改名之前先记「写回意图」。
+- **升级那一次不受保护**：装上这个版本时被结束的是旧代码。它不记「打算写」，可能也不记标记：没有标记的照普通载入，记一个载入版本，那一次没写回的批被撤掉（留在历史里，能从版本面板恢复）；有标记的按只有确知那一个候选判断。
+- **读不了**：没写回的批留在历史里。内容里用到缺失 blob 的版本读不了、不能恢复，其余版本能恢复。
+- **认不出的外部改动**：模块不在时，外部恰好把内容改回（或改成）两个候选里的值，和模块自己写没写分不出来。改回旧值的那部分可能被内存里的值盖掉。见 [module-api.md](module-api.md) 第 6 节。
 
 ## 5. 图片
 

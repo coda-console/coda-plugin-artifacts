@@ -7,8 +7,9 @@ export const SERVICE = 'coda-view://service/';
 
 /**
  * 模块回答的错误：code 是模块的错误码（docs/module-api.md 第 4 节），conflict 另带 paths。连不上模块时 code 为 unavailable。
- * unknown 为真表示请求的结果不明、可以原样重发：没收到回答（fetch 失败）、回答成功但正文读不出（读到一半断了、解析不了），
- * 或模块自己回答 unavailable。别的失败（如平台拒收、不是模块的回答）为假。
+ * unknown 为真表示请求的结果不明（可能已经做了，只是回答没到）、可以原样重发：没收到回答（fetch 失败）、回答成功但正文读不出（读到一半断了、解析不了）、
+ * 5xx 而不是模块的回答（正文里没有模块的错误码：桥接层、平台可能拿自己的错误换掉了模块的回答），或模块自己回答 unavailable。
+ * 别的失败为假：模块带着别的错误码回答的；4xx 而不是模块的回答（平台拒收，没到模块）。
  */
 export class ServiceError extends Error {
   constructor(code, message, paths) {
@@ -22,7 +23,8 @@ export class ServiceError extends Error {
 /** 回答失败时转成 ServiceError。 */
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown: error?.code === 'unavailable' });
+  const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown });
 }
 
 /** `path`：服务名开头的路径，如 `files/open`。给了 `body` 就 POST。`signal`：中止这次请求（中止后以 unavailable 失败）。 */

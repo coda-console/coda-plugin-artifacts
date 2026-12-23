@@ -66,10 +66,11 @@ async function open(t) {
 }
 
 // 状态目录里除 meta.json 外的每个文件（路径相对 files/<编号>/）→ sha256。seen.json（读取位置，0.1.4 之后才有）另算：
-// 助手第一次读这个文件时会新建它（docs/module-api.md 第 13 节），样本里没有，见下面单独的核对；除它之外的文件读不能动。
+// 助手第一次读这个文件时会新建它（docs/module-api.md 第 13 节），样本里没有，见下面单独的核对；runtime.json（整份依据）同样。
+// 除这两个之外的文件读不能动。
 const durable = async (state, id) => {
   const dir = join(state, 'files', id);
-  return Object.fromEntries(await Promise.all((await walk(dir)).filter((name) => name !== 'meta.json' && name !== 'seen.json').map(async (name) => [name, sha256(await readFile(join(dir, name)))])));
+  return Object.fromEntries(await Promise.all((await walk(dir)).filter((name) => name !== 'meta.json' && name !== 'seen.json' && name !== 'runtime.json').map(async (name) => [name, sha256(await readFile(join(dir, name)))])));
 };
 
 test('样本没被改过：每个文件的 sha256 和清单一致，文件一个不多一个不少，里面没有本机路径', async () => {
@@ -98,6 +99,9 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   assert.equal(seen.ok, true);
   assert.deepEqual([...seen.agents].map(([session, one]) => [session, one.version]), [['s1', manifest.generated.head]]);
   assert.equal(seen.views.size, 0);
+  // 同样另算的还有 runtime.json（整份依据）：读过就记下读到的版本。
+  const basis = JSON.parse(await readFile(join(env.state, 'files', env.id, 'runtime.json'), 'utf8'));
+  assert.deepEqual(Object.entries(basis.sessions).map(([session, one]) => [session, one.basis]), [['s1', manifest.generated.head]]);
 });
 
 test('版本记录的内部：第 50 版的快照被用到（不是静默从头重放），ops.jsonl 里有带和不带 blob 引用的行', async (t) => {

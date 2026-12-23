@@ -1,0 +1,62 @@
+{
+  "title": "风险便签的松紧和主次",
+  "controls": [
+    {
+      "id": "feel",
+      "kind": "pad",
+      "label": "版面",
+      "x": {
+        "ends": [
+          "紧凑",
+          "疏朗"
+        ]
+      },
+      "y": {
+        "ends": [
+          "规整",
+          "随意"
+        ]
+      },
+      "value": {
+        "x": 0.5,
+        "y": 0
+      }
+    },
+    {
+      "id": "rank",
+      "kind": "slider",
+      "label": "主次",
+      "ends": [
+        "一视同仁",
+        "突出第一个"
+      ],
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "value": 0
+    }
+  ],
+  "compute": "function (inputs, artifact, kit) {\n  const notes = ['n1', 'n2', 'n3', 'n4']; // 从最要紧的排起\n  const gap = kit.lerp(8, 40, inputs.feel.x); // 0.5 正好是现在的 24\n  const area = kit.bounds(notes);\n  const sized = kit.emphasize(notes, inputs.rank);\n  const placed = kit.after(sized).row(notes, { gap, x: area.x, y: area.y, align: 'center' });\n  const tidy = kit.merge(sized, placed);\n  // 偏移和倾斜跟着间距走，挤的时候收着点，免得撞上。\n  const loose = kit.after(tidy).jitter(notes, { amount: inputs.feel.y, seed: 7, shift: gap / 4, turn: gap / 10 });\n  return kit.merge(tidy, loose, kit.refit('s2', tidy));\n}",
+  "presets": [
+    {
+      "label": "现在这样",
+      "inputs": {
+        "feel": {
+          "x": 0.5,
+          "y": 0
+        },
+        "rank": 0
+      }
+    },
+    {
+      "label": "像便签墙",
+      "inputs": {
+        "feel": {
+          "x": 0.6,
+          "y": 0.7
+        },
+        "rank": 0.3
+      }
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import test, { after } from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { kindOf, readOps, setup } from './support/mock-coda.mjs';
 import { TEXT_PATH, textFormat } from './support/text-format.mjs';
@@ -44,7 +45,7 @@ test('文本：交出开一轮（基准版本是文本当时的版本）；带�
   const opened = await itemOf(env, item);
   assert.deepEqual([opened.state, opened.base, opened.to], ['delivered', 1, 's1']);
   const { receipt, item: attributed, inferred, notice } = await env.comments.agentWrite(env.id, set('改了第二行'), { session: 's1', item });
-  assert.deepEqual([attributed, inferred, notice, Object.hasOwn(receipt, 'version')], [item, false, null, false], '回执不变：条目的版本从版本记录里读');
+  assert.deepEqual([attributed, inferred, notice, receipt.version], [item, false, null, 2], '回执带现在的版本号');
   assert.equal(await body(env), '改了第二行');
   const started = await itemOf(env, item);
   assert.deepEqual([started.state, started.versionPoint], ['processing', 2]);
@@ -53,7 +54,7 @@ test('文本：交出开一轮（基准版本是文本当时的版本）；带�
   assert.deepEqual(ops.filter((line) => line.actor === 'agent').map((line) => [line.path, line.item, line.v]), [[TEXT_PATH, item, 2]]);
   const { versions } = await env.call('versions', { file: NAME });
   assert.deepEqual(versions.map((line) => [line.version, line.item]), [[2, item], [1, undefined]]);
-  assert.deepEqual(Object.keys(versions[0]), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'item', 'changed']);
+  assert.deepEqual(Object.keys(versions[0]), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'item', 'operation', 'changed']);
   assert.deepEqual(Object.keys(versions[1]), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'changed']);
 });
 
@@ -86,6 +87,7 @@ test('文本：冲突的写入（ifMatch 对不上）不归属，条目仍是已
   const env = await start(t);
   const { item } = await handed(env);
   const writes = [{ op: 'set', path: TEXT_PATH, data: { text: 'x' }, ifMatch: '0'.repeat(64) }];
+  await runtimeFor(env.buffer, env.state).snapshot(env.id, { session: 's1' });
   await assert.rejects(env.comments.agentWrite(env.id, writes, { session: 's1', item }), { code: 'conflict' });
   assert.equal((await itemOf(env, item)).state, 'delivered');
   assert.equal(await body(env), ORIGINAL);

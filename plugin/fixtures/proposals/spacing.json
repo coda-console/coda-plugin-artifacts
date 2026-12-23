@@ -1,0 +1,30 @@
+{
+  "title": "时间线的卡片间距",
+  "controls": [
+    {
+      "id": "gap",
+      "kind": "slider",
+      "label": "间距",
+      "min": 16,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "value": 48
+    }
+  ],
+  "compute": "function (inputs, artifact, kit) {\n  const cards = ['c1', 'c2', 'c3', 'c4'];\n  const moves = kit.row(cards, { gap: inputs.gap, align: 'keep' });\n  return kit.merge(moves, kit.refit('s1', moves)); // 分区跟着变宽变窄\n}",
+  "presets": [
+    {
+      "label": "紧凑",
+      "inputs": {
+        "gap": 24
+      }
+    },
+    {
+      "label": "疏朗",
+      "inputs": {
+        "gap": 88
+      }
+    }
+  ]
+}

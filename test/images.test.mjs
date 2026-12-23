@@ -66,6 +66,7 @@ test('只认图片元素：便签多带的 src，image 回 invalid、{"src": nul
   const { call, buffer, id, image, doc } = await start(t);
   await buffer.write(id, [{ op: 'set', path: 'elements/n1', data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: '便签', src: PNG }, ifMatch: null }], { actor: 'person', session: 's1' });
   await assert.rejects(image({ file: FILE, id: 'n1' }), { code: 'invalid', effects: 'none', message: /不是图片/ });
+  await call('read', { file: FILE });
   const cleared = await call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/n1', patch: { src: null }, ifMatch: (await doc('elements/n1')).sha256 }] });
   assert.equal(cleared.written, true);
   assert.equal('src' in (await doc('elements/n1')).data, false);
@@ -121,6 +122,7 @@ test('write 冲突交回的 current 里 src 是摘要', async (t) => {
   const { call, buffer, id, doc } = await start(t);
   const { full: [p1] } = await call('read', { file: FILE, ids: ['p1'] });
   await buffer.write(id, [{ op: 'update', path: 'elements/p1', patch: { y: 900 }, ifMatch: p1.hash }], { actor: 'person', session: 's1' });
+  await call('read', { file: FILE }); // 别人改过：重读后才有新依据，拿旧 hash 写仍逐文档冲突
   const answer = await call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/p1', patch: { x: 10 }, ifMatch: p1.hash }] });
   assert.equal(answer.written, false);
   noDataUrl(answer, 'write 的冲突');

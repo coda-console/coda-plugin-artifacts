@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：量到的尺寸用真的白板的（state/measures.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent's claims on the board: where it is working right now.
  *
@@ -19,7 +20,7 @@ import { OUTSIDE_CLAIM_BESIDE_MS, WORKING_QUIET_MS, withClaimed } from '@openart
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { changeBoard, onRemoteChange, useBoard } from '../state/board.ts';
-import { useMeasures } from '../state/measures.ts';
+import { currentMeasures } from '../state/measures.ts';
 import { noteExpiredClaims, useAsks } from './asks.ts';
 import { EMPTY_CLAIM_TRACK, besideDrops, hearClaims, markBeside, nextClaimDue, settleClaims, type ClaimTrack } from './claim-frames.ts';
 
@@ -82,7 +83,7 @@ export function startClaims(): () => void {
   const settle = (): void => {
     settleTimer = undefined;
     const { elements } = useBoard.getState().board.content;
-    const { track, expired } = settleClaims(useClaims.getState().track, Date.now(), canEdit, elements, useMeasures.getState().measures);
+    const { track, expired } = settleClaims(useClaims.getState().track, Date.now(), canEdit, elements, currentMeasures());
     update(track);
     if (canEdit) dropClaims(expired, true);
   };
@@ -147,7 +148,7 @@ export function startClaims(): () => void {
     lastElements = elements;
     const now = Date.now();
     const working = agentActivity() === 'working' || now - stoppedAt <= WORKING_QUIET_MS;
-    update(hearClaims(useClaims.getState().track, { claimed, elements, previous, changed, now, measures: useMeasures.getState().measures, own, working }));
+    update(hearClaims(useClaims.getState().track, { claimed, elements, previous, changed, now, measures: currentMeasures(), own, working }));
   };
 
   // Hear once per change, after the sync engine said whether it was remote.

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：移除手绘白名单导出，见 CHANGES.md。
+// 已修改（Coda Artifacts）：移除手绘白名单导出，加上 settle.ts，见 CHANGES.md。
 /**
  * `@openartifactsai/whiteboard-core`: the Whiteboard artifact model, shared by
  * the editor page, the type server and agent-side checks. Pure TypeScript,
@@ -13,6 +13,7 @@ export * from './json.ts';
 export * from './normalize.ts';
 export * from './derived.ts';
 export * from './codec.ts';
+export * from './settle.ts';
 
 // Element content: pictures, links, stickers, tables, the shared timer, inks.
 export * from './image-source.ts';

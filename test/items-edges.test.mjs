@@ -14,7 +14,7 @@ test('条目账读不了（comments.json 不是完整的 JSON）：不带 item �
   const env = await baselineEnv(t);
   await writeFile(join(env.state, 'files', env.id, 'comments.json'), '{');
   const plain = await writeText(env, '普通写');
-  assert.deepEqual(Object.keys(plain), ['written', 'seq', 'hashes']);
+  assert.deepEqual(Object.keys(plain), ['written', 'seq', 'hashes', 'version', 'operation']);
   assert.equal(plain.written, true);
   const before = { version: await versionOf(env), docs: (await env.buffer.snapshot(env.id)).documents };
   await assert.rejects(writeText(env, '带编号', { item: 't-aaaaaaaaaaaa#1' }), { code: 'unavailable', effects: 'none', message: /批注记录.*读不了/ });

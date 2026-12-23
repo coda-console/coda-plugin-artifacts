@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：量到的尺寸用真的白板的（state/measures.ts）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection bar ("Selection actions"): a floating bar of commands for
  * the selected items, placed above the selection (below it when there is
@@ -1137,7 +1137,7 @@ export function SelectionBar(): ReactNode {
   const tool = useTool((state) => effectiveTool(state));
   const byId = useBoard((state) => state.byId);
   const elements = useBoard((state) => state.board.content.elements);
-  const measures = useMeasures((state) => state.measures);
+  const measures = useMeasures((state) => state.real);
   const camera = useCamera((state) => state.camera);
   const viewWidth = useCamera((state) => state.width);
   const viewHeight = useCamera((state) => state.height);

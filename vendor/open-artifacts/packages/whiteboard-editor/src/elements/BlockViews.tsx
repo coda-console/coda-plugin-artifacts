@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：分区标题的缩放按画出来的尺寸算（state/measures.ts）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of the elements that hold text in a box: sticky notes, shapes,
  * free text and sections (containers with a title above them).
@@ -42,7 +42,7 @@ import {
 import { paperTextColor, textAlignOf } from '../export/look.ts';
 import { maybeSession } from '../services/session.ts';
 import { useCamera } from '../state/camera.ts';
-import { currentMeasures, useMeasures } from '../state/measures.ts';
+import { shownMeasures, useMeasures } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useSectionHover } from '../tools/hover.ts';
 import { editTextActionLabel, placeholderHintId, placeholderNeedsDescription } from './describe.ts';
@@ -270,7 +270,7 @@ function useTitleScale(box: RefObject<HTMLDivElement | null>, element: Container
     if (!node) return undefined;
     const apply = () => {
       const zoom = useCamera.getState().camera.zoom;
-      const shown = containerTitleScale(element, currentMeasures(), zoom);
+      const shown = containerTitleScale(element, shownMeasures(), zoom);
       // Being edited, the title shows whatever the room, without the nested-title cap.
       const scale = editing ? containerTitleScaleForZoom(zoom) : shown;
       node.hidden = scale === undefined;
