@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -634,6 +634,8 @@ export interface CommentThread {
   /** Extra structured location (coordinates, element ids), for the agent. */
   location: JsonRecord;
   status: 'open' | 'resolved';
+  /** Coda Artifacts: the person asked for a panel of controls to adjust themselves, not for the change itself. */
+  wants?: 'panel';
   /** Who resolved it, while it is resolved (when the host knows). */
   resolvedBy?: CommentAuthor;
   agent?: CommentAgentState;
@@ -652,6 +654,8 @@ export interface CommentCreate {
   to?: string[];
   /** Assigns the new thread to this person. */
   assignee?: string;
+  /** Coda Artifacts: {@link CommentThread.wants}. */
+  wants?: 'panel';
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -1001,12 +1005,48 @@ export interface Proposal {
   compute?: string;
   presets?: ReadonlyArray<{ label: string; inputs: ProposalInputs }>;
   adopted: readonly ProposalAdoption[];
+  /** `false` while nobody has looked at it (on any device). Absent on the ones kept from before this was recorded. */
+  seen?: boolean;
+}
+
+/** One panel on an artifact's shelf: a proposal whose thread is open, with what that thread is about. */
+export interface ShelfPanel {
+  id: string;
+  thread: string;
+  title: string;
+  at: string;
+  adopted: boolean;
+  seen: boolean;
+  /** The thread's own {@link CommentThread.anchor}, {@link CommentThread.label} and {@link CommentThread.location}. */
+  anchor: string;
+  label: string;
+  location: JsonRecord;
+}
+
+/**
+ * Every panel of an artifact in the order to show them: the ones not adopted yet first, then the adopted ones, the
+ * newest first in each. A resolved thread's panel is left out until the thread is reopened.
+ */
+export interface PanelShelf {
+  panels: readonly ShelfPanel[];
+  /** How many have not been adopted. */
+  pending: number;
+  /** How many nobody has looked at. */
+  unseen: number;
 }
 
 /** What a proposal computes from: every document by path, and the measured box of each element by its id. */
 export interface ProposalArtifact {
   docs: Readonly<Record<string, JsonRecord>>;
   boxes: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+  /**
+   * Where things were drawn before and after the person dragged some of them in the preview, by element id. Absent when
+   * nothing was dragged. Pass it only while what was dragged still sits where it was dropped.
+   */
+  arranged?: {
+    before: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+    after: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+  };
 }
 
 /** Documents by path as they would be (`null`: taken away); only the ones that differ. */
@@ -1047,6 +1087,19 @@ export interface ProposalReceipt {
 export interface ProposalsCapability {
   /** Every proposal of the artifact, oldest first (empty while the host keeps none, or has not read them yet). */
   list(): readonly Proposal[];
+  /**
+   * The panels to show and how many wait ({@link PanelShelf}); `null` until the host has read both the proposals and
+   * the comment threads. {@link ProposalsCapability.onChange} also tells when this changes.
+   */
+  shelf(): PanelShelf | null;
+  /** The person has looked at proposal `id`: every device stops marking it as new. Never rejects. */
+  see(id: string): Promise<void>;
+  /**
+   * Asks the agent to make the panel of proposal `id` again from how the artifact stands now: says so on its thread and
+   * sends the thread to the agent. Resolves `true` once it is delivered (calls meanwhile are the same request),
+   * `false` when it could not be.
+   */
+  askRedo(id: string): Promise<boolean>;
   /**
    * The version the page's documents are as of (`undefined`: not known): where it is an adoption's own `version`, the
    * artifact is as that adoption left it.

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：图层的小图（thumbFor）给 chrome/blocks.tsx 用。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The controls of a drawing's layers: the Layers menu of a selected
  * drawing, the layer bar shown while one layer is picked (its name opens
@@ -31,7 +32,7 @@ function LayerThumb({ src, size, box }: { src: string; size: readonly [number, n
   );
 }
 
-function thumbFor(drawing: LayeredDrawing, layer: DrawingLayer, pen: DrawnPen): ReactNode {
+export function thumbFor(drawing: LayeredDrawing, layer: DrawingLayer, pen: DrawnPen): ReactNode {
   const shape = drawing.shapes.layers.find((item) => item.n === layer.n);
   const alone = shape === undefined ? undefined : drawingLayerAlone(drawing.svg, layer);
   if (shape === undefined || alone === undefined) return undefined;

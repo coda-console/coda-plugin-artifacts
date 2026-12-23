@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：不再启动整板导出（只能经 OA 外壳发起，已裁掉）和 OA 的基准测试钩子（bench）；启动和运行期间均可同步停止服务。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：不再启动整板导出（只能经 OA 外壳发起，已裁掉）和 OA 的基准测试钩子（bench）；启动和运行期间均可同步停止服务。画面只在打开那一下摆（opening-view.ts），之后不再自动铺满。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Boot: connects the session, follows the color scheme, restores this tab's
  * camera, connects the Shell and the agent, starts live sync, collaboration,
@@ -16,7 +16,6 @@ import { primeAgentState, watchAgent, whenAgentSettled } from './agent.ts';
 import { announce } from './announce.ts';
 import { startDrawingLayers } from './drawing-layers.ts';
 import { startDrawingLooks } from './drawing-looks.ts';
-import { startAutoFit } from './auto-fit.ts';
 import { openedAtElement, startElementDeepLinks } from './deep-links.ts';
 import { installClipboard } from './clipboard.ts';
 import { startCropMemory } from './crop.ts';
@@ -26,6 +25,7 @@ import { installZoomTool } from './zoom-tool.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
+import { restoreOwnView, startOpeningView } from './opening-view.ts';
 import { startSession, stopSession } from './session.ts';
 import { setShellReport, startShell } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
@@ -35,7 +35,7 @@ import { startTextMetrics } from './text-metrics.ts';
 import { startTextPush } from './text-push.ts';
 import { startTurnedAnchors } from './turned-anchor.ts';
 import { startVersionHistory } from './version-history.ts';
-import { keepCameraRemembered, restoreCamera } from './viewport.ts';
+import { keepCameraRemembered } from './viewport.ts';
 
 let shell: ShellConnection | null | undefined;
 
@@ -65,8 +65,8 @@ export async function startBoard(signal: AbortSignal): Promise<void> {
   signal.addEventListener('abort', stopAll, { once: true });
   const shell = holdShellCover();
   const cameraKey = boardScope();
-  // A page opened at an element shows that element, never a fit of the whole board.
-  const ownView = restoreCamera(cameraKey) || openedAtElement() !== undefined;
+  // A page opened at an element shows that element, not the view a board opens with.
+  const ownView = restoreOwnView(cameraKey) || openedAtElement() !== undefined;
   primeAgentState();
   stops.push(followColorScheme());
   stops.push(startTextMetrics());
@@ -109,7 +109,7 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startShell());
   stops.push(watchAgent());
   stops.push(startSync({ announce }));
-  stops.push(startAutoFit({ ownView }));
+  if (!ownView) stops.push(startOpeningView(cameraKey));
   stops.push(startElementDeepLinks());
   stops.push(startCollab());
   stops.push(startDrawingLooks());

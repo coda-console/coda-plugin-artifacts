@@ -68,6 +68,14 @@ function recipients(value) {
   return value.length ? { to: [...new Set(value)] } : {};
 }
 const message = (author, body, extra = {}) => ({ id: newId('m'), author, text: text(body), at: new Date().toISOString(), ...extra });
+// 新开的批注带的标记：人想要的是一块能自己调的面板。记在线程自己的字段上，不记在 location 里：挪图钉会整个换掉 location。
+function wanting(value) {
+  if (value === undefined) return {};
+  if (value !== 'panel') throw invalid("wants 只能是 'panel'");
+  return { wants: value };
+}
+// 这条批注上人要过面板、面板还没给（thread.panelId 只在账里，所以要拿账里的那份线程问）。
+const wantsPanel = (thread) => thread.wants === 'panel' && thread.panelId === undefined;
 
 function find(threads, threadId) {
   const thread = threads.find((one) => one.id === threadId);
@@ -132,6 +140,8 @@ export function deliveryText({ letter, items, toolName, sight }) {
         `条目：${item}`,
         `文件：${path}`,
         documents && isLive(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
+        // 能收面板的格式才说；没要的批注，信的文字一个字不变。
+        ...(format.kit && wantsPanel(thread) ? ['人想要一块能自己调的面板'] : []),
         '批注原文：',
       ].join('\n'),
       body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
@@ -436,7 +446,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
     if (legacy) {
       ids = asked;
-      before = [await thread(id, asked[0])];
+      before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板
       departing = new Map([[asked[0], ((await load(id)).queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
     } else {
       need(session, '视图所在的会话');
@@ -587,6 +597,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           ...(detail !== undefined ? { detail } : {}),
           location: location(input.location),
           status: 'open',
+          ...wanting(input.wants),
           messages: [message(PERSON, input.text, recipients(input.to))],
         };
         threads.push(created);
