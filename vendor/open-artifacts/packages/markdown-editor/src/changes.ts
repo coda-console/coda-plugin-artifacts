@@ -66,20 +66,35 @@ function slid({ from, to, insert }: TextChange, by: number, doc: Text): TextChan
   return { ...next, insert: by > 0 ? whole.slice(by) : whole.slice(0, insert.length) };
 }
 
+/** 只插入或只删除的一处最多往左、往右各能挪几个字而结果不变：比一遍两头相同的字就知道，不用一个一个位置试。 */
+function room({ from, to, insert }: TextChange, doc: Text, most: number): { left: number; right: number } {
+  const chunk = insert === '' ? doc.sliceString(from, to) : insert;
+  const size = Math.min(most, chunk.length);
+  const [before, after] = [doc.sliceString(Math.max(0, from - size), from), doc.sliceString(to, to + size)];
+  let [left, right] = [0, 0];
+  while (left < before.length && before[before.length - 1 - left] === chunk[chunk.length - 1 - left]) left += 1;
+  while (right < after.length && after[right] === chunk[right]) right += 1;
+  return { left, right };
+}
+
 const PAIRS = ['⟦⟧', '（）', '()', '【】', '[]', '《》', '«»', '‹›', '「」', '『』', '{}', '“”', '‘’'];
-/** 有几个括号在这一截里找不到另一半。 */
-function unpaired(text: string): number {
-  let count = 0;
-  for (const [open, close] of PAIRS) {
-    let depth = 0;
-    for (const char of text) {
-      if (char === open) depth += 1;
-      else if (char === close && depth > 0) depth -= 1;
-      else if (char === close) count += 1;
+/**
+ * 这一截从第 `turn` 个字转起（前面的挪到末尾），有几个括号找不到另一半。每种括号记一遍「开了几个减关了几个」，每个转法都从它
+ * 直接得出，不用一个一个重数。
+ */
+function unpaired(text: string): (turn: number) => number {
+  const kinds = PAIRS.filter(([open, close]) => text.includes(open!) || text.includes(close!)).map(([open, close]) => {
+    // 前 n 个字之后开着几个；到 n 为止、从 n 起各自最低到过多少。
+    const [sum, before, after] = [new Int32Array(text.length + 1), new Int32Array(text.length + 1), new Int32Array(text.length + 1)];
+    for (let n = 1; n <= text.length; n += 1) {
+      sum[n] = sum[n - 1]! + (text[n - 1] === open ? 1 : text[n - 1] === close ? -1 : 0);
+      before[n] = Math.min(before[n - 1]!, sum[n]!);
     }
-    count += depth;
-  }
-  return count;
+    after[text.length] = sum[text.length]!;
+    for (let n = text.length - 1; n >= 0; n -= 1) after[n] = Math.min(after[n + 1]!, sum[n]!);
+    return { sum, before, after, all: sum[text.length]! };
+  });
+  return (turn) => kinds.reduce((count, { sum, before, after, all }) => count + all - 2 * Math.min(after[turn]!, all + before[turn]!) + 2 * sum[turn]!, 0);
 }
 
 /**
@@ -91,22 +106,21 @@ function whole(doc: Text, change: TextChange, low: number, high: number): TextCh
   if ((from === to) === (insert === '')) {
     // 换掉一段时，缺的那半个括号常被当作没变的字留在旁边：紧挨着的正是它，就一起换（结果一样）。
     const [before, after] = [doc.sliceString(Math.max(low, from - 1), from), doc.sliceString(to, Math.min(high, to + 1))];
-    if (after !== '' && unpaired(insert + after) < unpaired(insert)) return { from, to: to + 1, insert: insert + after };
-    if (before !== '' && unpaired(before + insert) < unpaired(insert)) return { from: from - 1, to, insert: before + insert };
+    if (after !== '' && unpaired(insert + after)(0) < unpaired(insert)(0)) return { from, to: to + 1, insert: insert + after };
+    if (before !== '' && unpaired(before + insert)(0) < unpaired(insert)(0)) return { from: from - 1, to, insert: before + insert };
     return change;
   }
-  const chunk = (one: TextChange): string => (one.insert === '' ? doc.sliceString(one.from, one.to) : one.insert);
-  let best = { change, left: unpaired(chunk(change)) };
-  for (const way of [-1, 1]) {
-    for (let by = way; best.left > 0 && Math.abs(by) <= chunk(change).length && from + by >= low && to + by <= high; by += way) {
-      const moved = slid(change, by, doc);
-      // 挪不动了（下一个字不一样），再远的也挪不到。
-      if (!moved) {
-        if (!LOW.test(doc.sliceString(from + by, from + by + 1))) break;
-        continue;
-      }
-      const left = unpaired(chunk(moved));
-      if (left < best.left) best = { change: moved, left };
+  const chunk = insert === '' ? doc.sliceString(from, to) : insert;
+  const left = unpaired(chunk);
+  let best = { change, left: left(0) };
+  if (best.left === 0) return change;
+  const reach = room(change, doc, chunk.length);
+  // 近的先试，往左先于往右。
+  for (const [way, most] of [[-1, Math.min(reach.left, from - low)], [1, Math.min(reach.right, high - to)]] as const) {
+    for (let by = way; best.left > 0 && Math.abs(by) <= most; by += way) {
+      const now = left(way < 0 ? chunk.length + by : by);
+      const moved = now < best.left ? slid(change, by, doc) : null;
+      if (moved) best = { change: moved, left: now };
     }
   }
   return best.change;
@@ -133,17 +147,21 @@ function clearOf(own: readonly TextRange[], doc: Text, change: TextChange, low: 
   return best.change;
 }
 
-/** 这一处是整行插在行与行之间的：哪一行的字也没写到。 */
-const between = (doc: Text, { from, to, insert }: TextChange): boolean =>
-  from === to && ((insert.endsWith('\n') && (from === 0 || doc.sliceString(from - 1, from) === '\n')) || (insert.startsWith('\n') && (from === doc.length || doc.sliceString(from, from + 1) === '\n')));
-
-/** 别处这一处写到了哪几行。整行插进来的，按字比时可能落在一行中间：结果一样的位置里有在行与行之间的就算那里。 */
+/** 别处这一处写到了哪几行。整行插进来的，按字比时可能落在一行中间：结果一样的位置里有在行与行之间的就算那里，哪一行也没写到。 */
 function touched(doc: Text, change: TextChange): TextRange {
   let { from, to } = change;
   if (from === to && change.insert.includes('\n')) {
-    for (let by = -change.insert.length; by <= change.insert.length; by += 1) {
-      const moved = from + by < 0 || to + by > doc.length ? null : by === 0 ? change : slid(change, by, doc);
-      if (moved && between(doc, moved)) return { from: moved.from, to: moved.from };
+    const { insert } = change;
+    const { left, right } = room(change, doc, insert.length);
+    // 范围两头各多带一个字，看得见边上的换行；正文的头尾也算行边。
+    const start = from - left;
+    const near = `${start === 0 ? '\n' : ''}${doc.sliceString(Math.max(0, start - 1), from + right + 1)}${from + right === doc.length ? '\n' : ''}`;
+    for (let by = -left; by <= right; by += 1) {
+      // 挪 `by` 个字，插的那截跟着转 `by` 个字：头一个、末一个字各是哪个。
+      const at = by + left;
+      const first = insert.at(by % insert.length);
+      const last = insert.at((by - 1) % insert.length);
+      if ((near[at] === '\n' && last === '\n') || (near[at + 1] === '\n' && first === '\n')) return { from: from + by, to: from + by };
     }
   }
   // 换掉的那头是换行、换进来的那头也是：那一行没写到。
