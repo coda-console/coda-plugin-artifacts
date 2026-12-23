@@ -25,7 +25,7 @@ const [{ history }, { EditorState, Transaction }, changes, { nextItem }, { DRAFT
 ]);
 hooks.deregister();
 
-const { Adopted, Remote, arriving, hunksOf, keeping, steps, stepsWatcher, typed } = changes;
+const { Adopted, Remote, Voiding, arriving, hunksOf, keeping, steps, stepsWatcher, typed } = changes;
 export { DRAFT, createKeeper, post };
 
 /**
@@ -41,6 +41,7 @@ export function headlessEditor(doc, { now, tools, onChange }) {
     const list = Array.isArray(specs[0]) ? specs[0] : [specs[0] instanceof Transaction ? specs[0] : state.update(...specs, { annotations: Transaction.time.of(now()) })];
     const before = state;
     state = list.at(-1).state;
+    if (list.every((tr) => tr.annotation(Voiding))) return;
     place.noticed(list);
     if (list.some((tr) => tr.docChanged) && !state.doc.eq(before.doc)) {
       const whole = list.slice(1).reduce((all, tr) => all.compose(tr.changes), list[0].changes);
@@ -63,6 +64,8 @@ export function headlessEditor(doc, { now, tools, onChange }) {
     undo: () => steps.undo(target()),
     redo: () => steps.redo(target()),
     steps: () => steps.state(target()),
+    select: (anchor, head = anchor) => dispatch({ selection: { anchor, head } }),
+    selection: () => ({ anchor: state.selection.main.anchor, head: state.selection.main.head }),
     told: () => told,
     get composing() { return composing; },
     set composing(value) { composing = value; },
@@ -71,7 +74,7 @@ export function headlessEditor(doc, { now, tools, onChange }) {
       composing: () => composing,
       apply(list, meta) {
         if (composing) throw new Error('组字中套了别处的改动');
-        dispatch(arriving(state, list, meta.actor ?? null));
+        for (const spec of arriving(state, list, meta.actor ?? null)) dispatch(spec);
       },
       replace: (...change) => dispatch(keeping(...change)),
       holding: (on) => place.holding(target(), on),

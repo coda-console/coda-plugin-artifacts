@@ -3,7 +3,7 @@
 //
 // 平时跑固定的几十轮；大批量跑：MARKDOWN_SEEDS=1001-3000 MARKDOWN_STEPS=60 node --test test/markdown-random.test.mjs（可以分几份同时跑）。
 // 出错时已经缩到最短，信息里有种子和经过。掺着面板采纳的另跑一组，种子用 MARKDOWN_ADOPT_SEEDS 换；采纳的回答会丢的再一组，
-// 用 MARKDOWN_UNSURE_SEEDS 换。
+// 用 MARKDOWN_UNSURE_SEEDS 换；专门往人打的字中间插字的一组用 MARKDOWN_INSIDE_SEEDS。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { check } from './support/markdown-world.mjs';
@@ -44,6 +44,15 @@ test(`随机 ${begin}–${end}，采纳的回答有时丢了`, async (t) => {
   }
   t.diagnostic(`采纳写成 ${total.adopted} 次；回答丢了的里面补上撤销那一步 ${total.filled} 次、作废 ${total.voided} 次`);
   assert.ok((total.filled > 0 && total.voided > 0) || end - begin < 10, '两种收场都走到了');
+});
+
+const [lowest, highest] = range(process.env.MARKDOWN_INSIDE_SEEDS ?? '1-30');
+
+test(`随机 ${lowest}–${highest}，别处往人打的字中间插字（掺着面板采纳）`, async (t) => {
+  let guarded = 0;
+  for (let seed = lowest; seed <= highest; seed += 1) guarded += (await check(seed, steps, { inside: true, adopt: seed % 2 === 0 })).guarded;
+  t.diagnostic(`撤销、重做时核对过写过字的行 ${guarded} 行次`);
+  assert.ok(guarded > 0 || highest - lowest < 10, '写进人打的字里走到了');
 });
 
 // 出过错的种子：采纳那一步按字退回时改动过还等着重做的几步（全撤掉再全重做对不上）、别处的插入按字比时劈开了成对的括号

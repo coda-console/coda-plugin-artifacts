@@ -9,7 +9,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM, parser } from '@lezer/markdown';
 import type { TextEditorPort } from '@openartifactsai/runtime';
-import { Adopted, Remote, arriving, isPlacing, keeping, typed, waits } from './changes.ts';
+import { Adopted, Remote, Voiding, arriving, isPlacing, keeping, typed, waits } from './changes.ts';
 import { continueList } from './lists.ts';
 import { placing } from './placing.ts';
 
@@ -82,6 +82,8 @@ export function createEditor({ parent, doc, extensions = [], onEdit, onComposed 
         EditorState.phrases.of({ 'Selection deleted': '选中的字已删除' }),
         EditorView.contentAttributes.of({ 'aria-label': '正文', spellcheck: 'false', autocapitalize: 'off' }),
         EditorView.updateListener.of((update) => {
+          // 原样换一遍的那笔字和位置都没变。
+          if (update.transactions.every((tr) => tr.annotation(Voiding))) return;
           place.noticed(update.transactions);
           // 等听改动的都听过这一笔再补（补的是另一笔改动）。
           if (place.due() || update.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))) queueMicrotask(() => place.turned(view, update.transactions));
@@ -110,7 +112,9 @@ export function createEditor({ parent, doc, extensions = [], onEdit, onComposed 
     port: {
       text: () => view.state.doc.toString(),
       composing,
-      apply: (changes, meta) => view.dispatch(arriving(view.state, changes, meta.actor ?? null)),
+      apply: (changes, meta) => {
+        for (const spec of arriving(view.state, changes, meta.actor ?? null)) view.dispatch(spec);
+      },
       replace: (from, to, insert) => view.dispatch(keeping(from, to, insert)),
       // 单独一步：撤销一次退掉整次采纳，不和前后打的字并在一起；提交途中打过字的，这一步放在那些字下面。
       holding: (on) => place.holding(view, on),

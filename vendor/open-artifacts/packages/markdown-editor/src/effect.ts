@@ -10,6 +10,7 @@
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import type { EffectMarks, ProposalEffectView, TextTools } from '@openartifactsai/runtime';
+import { Voiding } from './changes.ts';
 import { DELETED, EFFECT } from './choices.ts';
 import { look } from './editor.ts';
 import { renderMarkdown } from './preview.ts';
@@ -19,7 +20,8 @@ const setMarks = StateEffect.define<DecorationSet>();
 const markField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
-    let next = value.map(tr.changes);
+    // 作废用的那一笔字没变、位置没挪，照原样留着；跟着它挪会丢掉贴着的行装饰和插件。
+    let next = tr.annotation(Voiding) ? value : value.map(tr.changes);
     for (const effect of tr.effects) if (effect.is(setMarks)) next = effect.value;
     return next;
   },

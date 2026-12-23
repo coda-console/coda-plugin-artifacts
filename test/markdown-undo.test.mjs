@@ -64,14 +64,14 @@ test('人写的一行被别处改写了大半，只剩几个字没变：撤销�
   assert.equal(w.editor.text(), '甲段。\n- 第三项：遇到问题找值班的人（六）\n乙段。\n');
 });
 
-test('别处只改了人写的一行里的几个字：撤销照旧退掉人写的那一行', async () => {
+test('别处往人写的一行里写了几个字：那一行整个留着，不抽走剩下的', async () => {
   const w = start('甲段。\n乙段。\n');
   w.type('甲段。\n', '先备份，再升级，然后通知值班的同事。\n');
   await w.settle();
   w.other((text) => text.replace('值班的同事', '值班的人'));
   await w.settle();
   w.undoAll();
-  assert.doesNotMatch(w.editor.text(), /先备份|再升级/);
+  assert.equal(w.editor.text(), '甲段。\n先备份，再升级，然后通知值班的人。\n乙段。\n');
 });
 
 test('别处一处改动从上一行删到人写的那行中间，那行里另外还改了字：套出来的字和文件里一样', async () => {

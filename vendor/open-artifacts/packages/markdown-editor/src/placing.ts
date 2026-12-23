@@ -48,6 +48,8 @@ interface Memo {
   owed: number;
   /** 占了以后人什么也没做过（没打字、撤销、重做，没记下别的步子）：写成了就和当时记下一样。 */
   quiet: boolean;
+  /** 写没写成还没查清。 */
+  open: boolean;
 }
 /** 采纳那一步的记号。`on`：这一笔是套上它（采纳、重做），还是退掉它（撤销）。`memo` 随着这一步走。 */
 interface Turn {
@@ -428,7 +430,7 @@ export function placing(): Placing {
   };
 
   return {
-    extension: [holding, waits.of({ undo: wait, redo: cancel, none }), turning, EditorState.transactionExtender.of(() => (moving ? { annotations: Adopted.of(true) } : null))],
+    extension: [holding, waits.of({ undo: wait, redo: cancel, none, open: () => late.some((memo) => memo.open) }), turning, EditorState.transactionExtender.of(() => (moving ? { annotations: Adopted.of(true) } : null))],
     noticed(transactions) {
       // 撤销、重做、占位的步子就算什么也没动也要记：它们照样占着历史里的一步。
       for (const tr of transactions) if (tr.docChanged || tr.isUserEvent('undo') || tr.isUserEvent('redo') || tr.effects.some((effect) => effect.is(turn))) follow(tr);
@@ -451,7 +453,7 @@ export function placing(): Placing {
     },
     keep(target, there, top = false) {
       const at = top ? null : mark;
-      const memo: Memo = { ranges: [], disturbed: false, undone: null, turns: null, late: null, there: there ?? null, owed: 0, quiet: !at?.typed.length };
+      const memo: Memo = { ranges: [], disturbed: false, undone: null, turns: null, late: null, there: there ?? null, owed: 0, quiet: !at?.typed.length, open: true };
       late.push(memo);
       if (!top) mark = null;
       /** 另一次提交正按着时：它那一步要退回自己开始处、挪着上面打的字，动历史的等它放开。 */
@@ -466,6 +468,7 @@ export function placing(): Placing {
         fill(turns) {
           memo.turns = turns;
           memo.there = null;
+          memo.open = false;
           free(() => {
             // 撤过它又改了别的，这一步没了：补在最上面。
             if (memo.late === 'gone') put(target, memo, null);
@@ -479,6 +482,7 @@ export function placing(): Placing {
         drop() {
           if (memo.turns) return;
           memo.there = null;
+          memo.open = false;
           free(() => owe(target, memo));
         },
       };
@@ -554,7 +558,7 @@ export function placing(): Placing {
     step(target, changes, own, result, turns) {
       const at = mark;
       mark = null;
-      const memo: Memo = { ranges: [], disturbed: false, undone: null, turns: turns ?? null, late: null, there: null, owed: 0, quiet: false };
+      const memo: Memo = { ranges: [], disturbed: false, undone: null, turns: turns ?? null, late: null, there: null, owed: 0, quiet: false, open: false };
       // 又记下一步：等着的撤销不是冲着它的。
       for (const one of late) [one.owed, one.quiet] = [0, false];
       const applied = insert(target, at, changes, own, result, turns ? [turn.of({ on: true, memo })] : [], false);

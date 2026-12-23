@@ -4,7 +4,7 @@ import { StateEffect, StateField, type EditorState, type Extension, type Range }
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import type { TextConflict } from '@openartifactsai/runtime';
 import { CONFLICT, FRESH_MS } from './choices.ts';
-import { Remote } from './changes.ts';
+import { Remote, Voiding } from './changes.ts';
 
 type Side = 'mine' | 'theirs';
 type Keep = Side | 'both';
@@ -78,6 +78,7 @@ const FRESH_LINES = 60;
 const fresh = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
+    if (tr.annotation(Voiding)) return value;
     let next = value.map(tr.changes);
     for (const effect of tr.effects) {
       if (effect.is(addFresh)) next = next.update({ add: effect.value.lines.map((from) => Decoration.line({ class: 'md-fresh', fresh: effect.value.id }).range(from)), sort: true });
@@ -92,7 +93,7 @@ let flashes = 0;
 const flashAgent = EditorView.updateListener.of((update) => {
   const lines = new Set<number>();
   for (const tr of update.transactions) {
-    if (tr.annotation(Remote)?.actor !== 'agent') continue;
+    if (tr.annotation(Remote)?.actor !== 'agent' || tr.annotation(Voiding)) continue;
     const [before, after] = [tr.startState.doc, tr.newDoc];
     tr.changes.iterChanges((fromA, toA, from, to) => {
       // 整行插进来、整行删掉时，两头挨着的那一行没人改，不亮。
@@ -119,6 +120,7 @@ export function marks(keep: (conflict: string, side: Keep) => void): Extension {
   const conflicts = StateField.define<DecorationSet>({
     create: () => Decoration.none,
     update(value, tr) {
+      if (tr.annotation(Voiding)) return value;
       for (const effect of tr.effects) if (effect.is(setConflicts)) return drawConflicts(tr.state, effect.value, keep);
       return value.map(tr.changes);
     },

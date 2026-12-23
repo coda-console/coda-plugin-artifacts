@@ -16,7 +16,7 @@ function start(raw) {
     w.sync.edited();
   };
   return {
-    editor, type, settle: () => w.clock.run(),
+    editor, type, settle: () => w.clock.run(), world: w,
     other: (change) => serverEdit(w.server, 'agent', change),
     /** 一次采纳：按住、模块写成、事件到了、套进来。`during`：提交还没回来时做的事。 */
     async adopt(change, during = () => {}) {
@@ -223,3 +223,78 @@ for (const [open, close] of [['⟦', '⟧'], ['（', '）']]) {
     assert.equal(w.server(), w.editor.text());
   });
 }
+
+test('已知限制：采纳把 40 换成 96，别处又改成 98，撤销拼出 408；重做回到 98', async () => {
+  const w = start('宽度是 40。\n');
+  await w.adopt((text) => text.replace('40', '96'));
+  w.other((text) => text.replace('96', '98'));
+  await w.settle();
+  w.undo();
+  await w.settle();
+  assert.equal(w.editor.text(), '宽度是 408。\n');
+  w.redo();
+  await w.settle();
+  assert.equal(w.editor.text(), '宽度是 98。\n');
+  assert.equal(w.server(), '宽度是 98。\n');
+});
+
+test('采纳后接着打单位，别处改了单位：撤两次回到原来的数、留着别处的单位', async () => {
+  const w = start('宽度是 40。\n');
+  await w.adopt((text) => text.replace('40', '96'));
+  await w.settle();
+  w.type('96', ' px');
+  await w.settle();
+  w.other((text) => text.replace('px', 'pt'));
+  await w.settle();
+  w.undo();
+  w.undo();
+  await w.settle();
+  assert.equal(w.editor.text(), '宽度是 40 pt。\n');
+});
+
+// 回执丢了的那次采纳，写进去的字当别处的改动套进来：是人自己点的采纳，不把人在那几行打的字也作废。
+for (const [name, written, left] of [
+  // 插在人打的字中间：两步都退得干净。
+  ['插几个字', '宽度是 40（含边框），高度是 30。', ''],
+  // 换掉人打的字：换掉的那两个字撤不掉（占位之前这些字就当别处的套进来了），别的照常退。
+  ['换掉人打的字', '宽度是 96，高度是 30。', '40'],
+]) {
+  test(`迟到的采纳在人刚打的行里${name}：撤销先退采纳、再退打的字`, async () => {
+    const typed = '宽度是 40，高度是 30。';
+    const w = start('');
+    w.type('', typed);
+    await w.settle();
+    const hold = w.world.sync.hold();
+    const late = hold.keep(() => true);
+    hold.release();
+    w.world.server.commit(written, 'person');
+    await w.settle();
+    late.fill(written);
+    await w.settle();
+    w.undo();
+    await w.settle();
+    assert.equal(w.editor.text(), typed);
+    w.undo();
+    await w.settle();
+    assert.equal(w.editor.text(), left);
+  });
+}
+
+// 采纳还没查清时，别处的字可能是重读现状拿到的（不带身份）：不能当成人自己采纳的，照样作废。
+test('采纳还没查清时，不带身份到的别处写字：人那一行照样不抽字', async () => {
+  const typed = '宽度是 40，高度是 30。';
+  const written = '宽度是 40（含边框），高度是 30。';
+  const w = start('');
+  w.type('', typed);
+  await w.settle();
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  w.world.server.commit(written, null);
+  await w.settle();
+  late.drop();
+  await w.settle();
+  w.undo();
+  await w.settle();
+  assert.equal(w.editor.text(), written);
+});

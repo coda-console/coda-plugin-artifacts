@@ -55,10 +55,12 @@ const kindsOf = (weights) => Object.entries(weights).flatMap(([kind, weight]) =>
 const KINDS = kindsOf(WEIGHTS);
 // 不带采纳时的那一串一步不能变：固定种子跑出来的还是原来那些经过。
 const ADOPTING = kindsOf({ ...WEIGHTS, adopt: 10 });
+// 专门让别处往人连着打的几个字中间插一截（另开一组种子，上面两串一步不变）。
+const INSIDE = { run: 16, inside: 9 };
 
-/** 种子 → 开头的文字和一串操作。`adopt`：操作里掺上面板采纳；`unsure`：采纳的回答有时丢了（撤销先占一步，过一阵查清再补）。 */
-export function plan(seed, length = 60, { adopt = false, unsure = false } = {}) {
-  const kinds = adopt ? ADOPTING : KINDS;
+/** 种子 → 开头的文字和一串操作。`adopt`：操作里掺上面板采纳；`unsure`：采纳的回答有时丢了（撤销先占一步，过一阵查清再补）；`inside`：掺上 {@link INSIDE}。 */
+export function plan(seed, length = 60, { adopt = false, unsure = false, inside = false } = {}) {
+  const kinds = inside ? kindsOf({ ...WEIGHTS, ...INSIDE, ...(adopt ? { adopt: 10 } : {}) }) : adopt ? ADOPTING : KINDS;
   const rng = random(seed);
   const lines = Array.from({ length: 3 + rng.int(6) }, (_, i) => `${rng.pick(['', '', '- ', '1. ', '> - '])}§${i + 1} ${rng.pick(SENTENCES)}${rng.pick(['', rng.pick(SENTENCES)])}`);
   const eol = rng.next() < 0.2 ? '\r\n' : '\n';
@@ -106,6 +108,59 @@ export async function play({ text: first, ops, unsure = false }) {
       born.add(mark);
       gone.delete(mark);
     }
+  };
+
+  /* ---- 别处往人打的段里写过字的行：撤销、重做前后一字不变 ---- */
+  // 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的，o 别的；大写是那一片人删过、换过，或撤销、重做、采纳动过（那样的行不核对）。
+  let owners = 'o'.repeat(toEditor(first).length);
+  let undoing = false;
+  const guarded = new Set(); // 行的全文
+  let checked = 0;
+  const rowOf = (text, at) => [text.lastIndexOf('\n', at - 1) + 1, (text.indexOf('\n', at) + 1 || text.length + 1) - 1];
+  const own = ({ mine, adopted: applied, hunks, before, after }) => {
+    const human = mine && !applied && !undoing;
+    let next = '';
+    let at = 0;
+    for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
+      next += owners.slice(at, oldStart) + (human ? 'h' : 'o').repeat(newEnd - newStart);
+      at = oldEnd;
+    }
+    next += owners.slice(at);
+    for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
+      const scar = mine ? !human || oldEnd > oldStart : false;
+      if (scar) {
+        const [from, to] = [Math.max(0, newStart - 1), newEnd + 1];
+        next = next.slice(0, from) + next.slice(from, to).toUpperCase() + next.slice(to);
+        continue;
+      }
+      if (mine || undoing) continue;
+      const added = after.slice(newStart, newEnd);
+      const [from, to] = rowOf(before, oldStart);
+      const row = before.slice(from, to);
+      // 明明白白写进一段里：插的是别处的记号、不带换行，两边紧挨着的都是同一行里人打的字；这一行只有一段人打的字，两头的换行
+      // 要么不是人打的、要么紧挨着那段。撤销那一摞里还有能重做的不算（重做可能往这行放字）。
+      const solid = /^o*h+o*$/.test(owners.slice(from, to)) && (owners[from - 1] !== 'h' || owners[from] === 'h') && (owners[to] !== 'h' || owners[to - 1] === 'h');
+      const within = oldStart > from && oldEnd < to && owners[oldStart - 1] === 'h' && owners[oldEnd] === 'h';
+      const again = guarded.has(row);
+      if (/[⟦⟧«»]/.test(added) && !added.includes('\n') && (again || (solid && within && !editor.steps().redo))) guarded.add(after.slice(...rowOf(after, newStart)));
+    }
+    owners = next;
+    const rows = new Set(after.split('\n'));
+    if (!undoing) for (const row of guarded) if (!rows.has(row)) guarded.delete(row);
+  };
+  /** 按一下撤销或重做：护着的行一字不动。 */
+  const pressed = (press) => {
+    const before = editor.text();
+    const held = [...guarded].filter((row) => before.split('\n').includes(row));
+    undoing = true;
+    try {
+      press();
+    } finally {
+      undoing = false;
+    }
+    checked += held.length;
+    const rows = editor.text().split('\n');
+    for (const row of held) if (!rows.includes(row)) fail('撤销、重做动了别处往里写过字的行', { row, before, after: editor.text() });
   };
 
   /* ---- 批注：引文在自己那一行里有没有被动过 ---- */
@@ -267,6 +322,7 @@ export async function play({ text: first, ops, unsure = false }) {
   let typing = false; // 上次核对之后人改过字
   const spliced = new Set(); // 人删掉换行、和别的行并在一起过的行：后半截的字撤销后回别的行，说不清引文算哪一行的
   function changed({ mine, adopted: applied, hunks, before, after }) {
+    own({ mine, adopted: applied, hunks, before, after });
     if (applied) {
       // 采纳套进来时撞上提交途中打的字，会两份都留（打字时删掉的也可能这样回来）：撤销采纳退掉它带回来的那份，不算退别人的字。
       const had = countIn(before);
@@ -423,6 +479,18 @@ export async function play({ text: first, ops, unsure = false }) {
   const now = async () => (await buffer.snapshot(id)).documents[0].data.text;
   let reading = null; // 助手读到、还没写回去的
   const doIt = {
+    async inside(rng) {
+      const text = await now();
+      const spots = [...text.matchAll(/⟨p\d+⟩(?=⟨p\d+⟩|字|ab)/g)].map((one) => one.index + one[0].length);
+      if (spots.length === 0) return;
+      const spot = rng.pick(spots);
+      const start = text.lastIndexOf('\n', spot - 1) + 1;
+      const old = text.slice(start, (text.indexOf('\n', spot) + 1 || text.length + 1) - 1);
+      const word = mark('a');
+      const next = old.slice(0, spot - start) + word + old.slice(spot - start);
+      const answer = await module('agent', () => agent.write({ file: NAME, edits: [{ old, new: next }] }, 's1'));
+      note(`助手在人打的字中间插 ${word}：${answer.written ? '写了' : answer.message ?? '没写'}`);
+    },
     type(rng) {
       if (editor.composing) return;
       const at = place(rng, editor.text());
@@ -479,12 +547,12 @@ export async function play({ text: first, ops, unsure = false }) {
       if (editor.composing) return;
       note('撤销');
       step = '撤销';
-      editor.undo();
+      pressed(editor.undo);
     },
     redo() {
       if (editor.composing) return;
       note('重做');
-      editor.redo();
+      pressed(editor.redo);
     },
     resolve(rng) {
       if (editor.composing || conflicts.length === 0) return;
@@ -827,22 +895,22 @@ export async function play({ text: first, ops, unsure = false }) {
     const redoable = editor.steps().redo;
     let undone = 0;
     while (editor.steps().undo) {
-      editor.undo();
+      pressed(editor.undo);
       if ((undone += 1) > 500) fail('撤不完');
     }
     if (!redoable && undone > 0) {
       step = '重做';
-      for (let n = 0; n < undone; n += 1) editor.redo();
+      for (let n = 0; n < undone; n += 1) pressed(editor.redo);
       if (editor.text() !== text) fail('全撤掉再全重做，和原来不一样', { before: text, after: editor.text() });
       step = '撤销';
-      while (editor.steps().undo) editor.undo();
+      while (editor.steps().undo) pressed(editor.undo);
     }
     note(`撤了 ${undone} 步`);
     step = '收尾';
     await quiet();
     await agree('全撤掉');
     await anchors('全撤掉');
-    return { adopted, landed, filled, voided, marks: born.size, conflicts: twice.size, threads: threads.length, twinned, untouched: excused.left, lost: excused.lost.size, removed: excused.gone.size, text: editor.text() };
+    return { adopted, landed, filled, voided, marks: born.size, conflicts: twice.size, threads: threads.length, twinned, untouched: excused.left, lost: excused.lost.size, removed: excused.gone.size, guarded: checked, text: editor.text() };
   } catch (error) {
     const first = broken ?? error;
     first.trace = trace;
