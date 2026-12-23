@@ -829,6 +829,15 @@ function tabled(found, wanted, undoing, whole) {
   for (; last < wanted.length; [last, end] = [last + 1, end + 1]) take(wanted[last], end, end + 1);
   return picked;
 }
+/** `torn` 这几个位置断不开：挨着的几段合起来看，每一截只看两头。 */
+const tearing = (found, torn) => (start, end) => {
+  for (let n = start; n < end; n += 1) {
+    const { from } = found[n];
+    while (n + 1 < end && found[n + 1].from === found[n].to) n += 1;
+    if (torn.includes(from) || torn.includes(found[n].to)) return false;
+  }
+  return true;
+};
 /** 一组几段：`wanted` 里的大多照样在 `found` 里，有的没了、有的拆成几截、有的换成别的，有几处两头断不开。 */
 function matching(seed) {
   let state = seed;
@@ -858,45 +867,110 @@ function matching(seed) {
     at += one.cut.length;
     return { from, to: at, ...one };
   });
-  // 哪几个边界断不开：挨着的几段合起来看，只看整截的两头。
-  const torn = new Set(Array.from({ length: int(5) }, () => int(at + 1)));
-  const whole = (start, end) => {
-    for (let n = start; n < end; n += 1) {
-      const { from } = found[n];
-      while (n + 1 < end && found[n + 1].from === found[n].to) n += 1;
-      if (torn.has(from) || torn.has(found[n].to)) return false;
-    }
-    return true;
-  };
-  return [found, wanted, undoing, whole];
+  return [found, wanted, undoing, tearing(found, Array.from({ length: int(5) }, () => int(at + 1)))];
 }
+const WAYS = ['全改掉', '一半改掉', '只剩半截', '挨着的几截', '几种混着'];
+/** 一组几段，照一次采纳许多处、别处成片改掉的样子：`way` 是怎么改的，每处的字或者都一样、或者互为开头、或者各不相同。 */
+function sweeping(seed, way) {
+  let state = Math.imul(seed, 0x9e3779b1) >>> 0;
+  const int = (n) => {
+    state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0;
+    return ((state ^ (state >>> 13)) >>> 0) % n;
+  };
+  const size = 1 + int(24);
+  const look = int(3);
+  const undoing = int(2) === 0;
+  const word = (n) => (look === 0 ? '96' : look === 1 ? '968'.slice(0, 1 + int(3)) : `${n}九六`);
+  const wanted = Array.from({ length: size }, (_, n) => (undoing ? { cut: '40', put: word(n) } : { cut: word(n), put: '40' }));
+  const pieces = wanted.flatMap(({ cut, put }) => {
+    if (!undoing) [cut, put] = [put, cut];
+    const how = way === '几种混着' ? WAYS[int(4)] : way;
+    const at = int(put.length + 1);
+    if (how === '全改掉' || (how === '一半改掉' && int(2) === 0)) return [{ cut, put: ['', '7', '9'][int(3)] }];
+    if (how === '只剩半截') return [{ cut, put: put.slice(0, at) }];
+    if (how === '挨着的几截') return [{ cut, put: put.slice(0, at) }, { cut: '', put: put.slice(at) }, ...(int(3) === 0 ? [{ cut: '', put: '9' }] : [])].slice(0, 1 + int(3));
+    return [{ cut, put }];
+  });
+  const near = int(3);
+  let at = 0;
+  const found = pieces.map((one) => {
+    const from = (at += int(3) < near ? 0 : 1);
+    at += one.cut.length;
+    return { from, to: at, ...one };
+  });
+  return [found, wanted, undoing, tearing(found, Array.from({ length: int(4) }, () => int(at + 1)))];
+}
+/** 和整张表比：挑的是不是同几处、同几段。回答挑了几处、有没有几截合成一处的、有没有落下的。 */
+const checked = (given, name) => {
+  const [found, wanted] = given;
+  const places = (list) => list.map(({ swap, hunks }) => [wanted.indexOf(swap), ...hunks.map((one) => found.indexOf(one))].join());
+  const mine = intact(...given);
+  assert.deepEqual(places(mine), places(tabled(...given)), name);
+  return { some: mine.length > 0, joined: mine.some(({ hunks }) => hunks.length > 1), dropped: mine.length < wanted.length };
+};
 test('哪几处还整处在：和照定义填整张表算出来的一模一样，挑的也是同几处', () => {
   let [some, joined, dropped] = [0, 0, 0];
   for (let seed = 1; seed <= 20_000; seed += 1) {
-    const given = matching(seed);
-    const [mine, theirs] = [intact(...given), tabled(...given)];
-    const [found, wanted] = given;
-    const places = (list) => list.map(({ swap, hunks }) => [wanted.indexOf(swap), ...hunks.map((one) => found.indexOf(one))].join());
-    assert.deepEqual(places(mine), places(theirs), `种子 ${seed}`);
-    if (mine.length > 0) some += 1;
-    if (mine.some(({ hunks }) => hunks.length > 1)) joined += 1;
-    if (mine.length > 0 && mine.length < wanted.length) dropped += 1;
+    const one = checked(matching(seed), `种子 ${seed}`);
+    if (one.some) some += 1;
+    if (one.joined) joined += 1;
+    if (one.some && one.dropped) dropped += 1;
   }
   assert.ok(some > 10_000 && joined > 3000 && dropped > 5000, `${some} ${joined} ${dropped}`);
 });
-test('哪几处还整处在：几百处里只差几处，看的次数跟着处数走，不跟着处数的平方走', () => {
-  /** `size` 处，首尾两处两头断不开。回答看了几眼要换的字。 */
-  const looks = (size, text) => {
+test('哪几处还整处在：成片改掉的、改掉一半的、剩半截的、挨着几截的，也和整张表一模一样', () => {
+  for (const way of WAYS) {
+    let [some, joined, dropped] = [0, 0, 0];
+    for (let seed = 1; seed <= 3000; seed += 1) {
+      const one = checked(sweeping(seed, way), `${way} 种子 ${seed}`);
+      if (one.some) some += 1;
+      if (one.joined) joined += 1;
+      if (one.dropped) dropped += 1;
+    }
+    assert.ok(some > 100 && dropped > 1000 && (joined > 500 || !['挨着的几截', '几种混着'].includes(way)), `${way}：${some} ${joined} ${dropped}`);
+  }
+});
+test('哪几处还整处在：配不上的先放一边，看的次数跟着处数走，不跟着处数的平方走', () => {
+  /** `size` 处，别处把第 n 处改成 `later(n)`；`torn(n)`：那一处两头断不开。回答两边的字一共看了几眼、断不断得开问了几次。 */
+  const looks = (size, text, later, torn = () => false) => {
     let count = 0;
-    const wanted = Array.from({ length: size }, (_, n) => ({ get cut() { count += 1; return text(n); }, put: 'x' }));
-    const found = wanted.map((_, n) => ({ from: n * 10, to: n * 10 + 1, cut: text(n), put: 'x' }));
-    assert.equal(intact(found, wanted, true, (start) => start > 0 && start < size - 1).length, size - 2);
+    const seen = (put) => ({ get cut() { count += 1; return '40'; }, get put() { count += 1; return put; } });
+    const wanted = Array.from({ length: size }, (_, n) => seen(text(n)));
+    const found = wanted.map((_, n) => Object.defineProperties({ from: n * 10, to: n * 10 + 2 }, Object.getOwnPropertyDescriptors(seen(later(n, text(n))))));
+    const kept = wanted.filter((_, n) => later(n, text(n)) === text(n) && !torn(n)).length;
+    assert.equal(intact(found, wanted, true, (start) => ((count += 1), !torn(start))).length, kept);
     return count;
   };
-  for (const text of [() => '9', (n) => `${n}九`]) {
-    const [once, twice] = [looks(400, text), looks(800, text)];
-    assert.ok(twice < once * 2.2, `400 处 ${once} 次，800 处 ${twice} 次`);
+  const texts = { 一样: () => '96', 各不相同: (n) => `${n}九六` };
+  const ways = {
+    首尾断不开: [(_, was) => was, (n, size) => n === 0 || n === size - 1],
+    全断不开: [(_, was) => was, () => true],
+    全改成别的: [() => '7'],
+    全删掉: [() => ''],
+    只剩半截: [(_, was) => was.slice(0, -1)],
+    一半改掉: [(n, was) => (n % 2 ? was : '7')],
+    一半剩半截: [(n, was) => (n % 2 ? was : was.slice(0, -1))],
+  };
+  for (const [name, text] of Object.entries(texts)) for (const [way, [later, torn]] of Object.entries(ways)) {
+    const [once, twice] = [400, 800].map((size) => looks(size, text, later, torn && ((n) => torn(n, size))));
+    assert.ok(once < 400 * 40 && twice < once * 2.4, `${name}，${way}：400 处 ${once} 次，800 处 ${twice} 次`);
   }
+});
+test('一处不能换、带得挨着的一处也不能换，一路带到底：断不断得开问的次数跟着处数走', () => {
+  /** 每处把 `b，` 换成 `，a`，一处接一处；别处在最前面写了个字、又删掉了它们之间的隔开。 */
+  const asks = (size) => {
+    const [before, after] = [`${'b，｜'.repeat(size)}\n`, `${'，a｜'.repeat(size)}\n`];
+    const editor = headlessEditor(before, { now: () => 0, tools, onChange() {} });
+    const turns = turnsOf(before, after);
+    let asked = 0;
+    editor.port.step(Array.from({ length: size }, (_, n) => ({ from: n * 3, to: n * 3 + 2, insert: '，a' })), undefined, undefined, { ...turns, whole: (...args) => (asked += 1) && turns.whole(...args) });
+    asked = 0;
+    editor.port.apply([{ from: 0, to: 0, insert: 'z' }, ...Array.from({ length: size }, (_, n) => ({ from: n * 3 + 2, to: n * 3 + 3, insert: '' }))], { actor: 'agent' });
+    editor.steps();
+    return asked;
+  };
+  const [once, twice] = [asks(100), asks(200)];
+  assert.ok(once < 100 * 80 && twice < once * 2.4, `100 处 ${once} 次，200 处 ${twice} 次`);
 });
 
 test('打了马上又删掉的字留下空的一步：按一下撤销越过它，按钮不为它亮', async () => {
