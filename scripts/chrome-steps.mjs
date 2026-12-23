@@ -332,6 +332,25 @@ export async function boardChromeSteps(harness) {
   await step('chrome-name', '左上名字：点开是文件名、位置、全部文件、显示批注标记', () => tools.nameLayer('sample.board.json'));
   await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
 
+  await step('chrome-escape', '列表开着又选着东西：Esc 一下只做一件事', async () => {
+    await tools.closeAll();
+    await h.click('.ca-chrome .cc-tr [data-id="comments"]');
+    await tools.wait('列表开了', '.ca-chrome [data-block="comments"]');
+    await sleep(300);
+    const ids = await shownIds();
+    const id = ids.includes('e4') ? 'e4' : ids[0];
+    await mouseClick(await center(`#root [data-wb-id="${id}"]`));
+    const selected = () => tools.has('[aria-label="选区操作"]');
+    await until('选中了', selected);
+    await h.escape();
+    await until('先取消选中', async () => !(await selected()));
+    await sleep(200);
+    must(await tools.has('.ca-chrome [data-block="comments"]'), 'Esc 一下做了两件事', null);
+    await h.escape();
+    await tools.wait('再一下收列表', '.ca-chrome [data-block]', false);
+    return '第一下取消选中、列表还在，第二下收列表';
+  });
+
   if (IOS) {
     await step('chrome-swipe', '手指一划左上、右上、右下让开，抬手 0.6 秒后回来；原地点一下不动', async () => {
       await tools.closeAll();

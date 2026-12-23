@@ -368,7 +368,8 @@ const check = (id, title, run) => checks.push({ id, title, run });
 // 有些东西还没搬进界面外框，查它们的几项先跳过。哪一路搬过来了，改到新位置、从这里删掉。
 const WAITING = {
   // 手机上这几项要点的地方还在旧的底部面板里，被外框的底边压着。
-  批注: ['polish-aside', ...(IOS ? ['remarks', 'panel-preview'] : [])],
+  批注: ['polish-aside', ...(IOS ? ['remarks'] : [])],
+  调整: IOS ? ['panel-preview'] : [],
   旧版本: IOS ? ['versions'] : [],
 };
 const SKIPPED = new Map(Object.entries(WAITING).flatMap(([lane, ids]) => ids.map((id) => [id, lane])));
