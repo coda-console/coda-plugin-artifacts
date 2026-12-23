@@ -3,12 +3,14 @@
  * 调整面板那一块里头的内容（`docs/design.md`「调整」）。名字和那排页签、收起、弹成小窗是外框画的；这里只画里面：
  * 控件、「来自批注」、还原和采纳、内容变过、还没有面板时的输入框。显示什么由 `tune/body.ts` 算。
  *
- * 画在批注层里（`cds/layer.tsx`）：样式在那里，按键和按下也不会漏给编辑器。高度听装它的地方的，放不下时中间滚。
+ * 画在批注层里（`cds/layer.tsx`）：样式在那里，按键和按下也不会漏给编辑器。高度听装它的地方的：放不下先收紧排法，
+ * 还放不下中间滚。
  */
 import { isComposingKey } from '@openartifactsai/ui';
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { ProposalInputs } from '@openartifactsai/runtime';
 import type { PanelBody, TuneBody, Wish } from '../tune/body.ts';
+import { watchFit } from '../tune/fit.ts';
 import { Button, cn, Icon } from './cds/cds.tsx';
 import { CommentsLayer } from './cds/layer.tsx';
 import { TuneControls } from './TunePanel.tsx';
@@ -176,8 +178,11 @@ function Empty({ wish, readOnly, onWish, onResend, onThread }: { wish: Wish | nu
 }
 
 export function TuneBlockContent({ body, paint, ...actions }: TuneBlockProps): ReactNode {
+  const ref = useRef<HTMLElement>(null);
+  // 每次画完重看：里头有什么变了。
+  useLayoutEffect(() => (ref.current ? watchFit(ref.current) : undefined));
   return (
-    <section className="cds-tune-block" data-tune-panel="" data-state={body.kind} aria-label="调整">
+    <section ref={ref} className="cds-tune-block" data-tune-panel="" data-state={body.kind} aria-label="调整">
       {body.kind === 'panel' ? (
         <Panel key={body.id} body={body} paint={paint} {...actions} />
       ) : body.kind === 'empty' ? (
@@ -190,7 +195,7 @@ export function TuneBlockContent({ body, paint, ...actions }: TuneBlockProps): R
 /** 挂进外框给的格子里用这一个：自带批注层。`onEscape`：焦点在里面时按 Esc（层外听不到）。 */
 export function TuneBlock({ onEscape, ...props }: TuneBlockProps & { onEscape?(): boolean }): ReactNode {
   return (
-    <CommentsLayer style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }} onEscape={onEscape} mark="data-tune-layer">
+    <CommentsLayer style={{ display: 'flex', flex: '1 1 auto', flexDirection: 'column', minHeight: 0 }} onEscape={onEscape} mark="data-tune-layer">
       <TuneBlockContent {...props} />
     </CommentsLayer>
   );
