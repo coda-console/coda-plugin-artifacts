@@ -1,0 +1,278 @@
+// 转发口：本机回环上的一个固定端口。`/__tune/…` 自己答（取值从这里推给页面），其余原样转给人点过头的那个本机端口。
+// 只认「编号 → 取值」：编号是谁、取值从哪来都由调用方给（lib/tuning.mjs），这里不认文件、批注、白板。
+//
+// - 端口用到时才开，只听 127.0.0.1。开不成只影响这一项：state().problem 写明原因，下一次用到再试。
+// - 一次接一个画面：（编号，上游端口）。人点过头的记在 live.json 里，重启后还认得。
+// - 这里没有「允许」的路由：允许、不再接只能经调用方（视图的服务）来。
+import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import { join } from 'node:path';
+import { writeAtomic } from '../files.mjs';
+import { clientScript } from './client.mjs';
+import { BLOCKED, forward, ownsOf, refusal } from './forward.mjs';
+import { badPortPage, deniedPage, downPage, nothingPage, unknownPage, waitingPage } from './pages.mjs';
+
+export const LIVE_PORT = 47831;
+const HOST = '127.0.0.1';
+const MAX_PENDING = 20;
+const MAX_APPROVED = 200;
+const ID = /^[\w-]{1,64}$/;
+
+const isPort = (port) => Number.isInteger(port) && port >= 1 && port <= 65535;
+const isPair = (one) => typeof one?.file === 'string' && ID.test(one.file) && isPort(one.port);
+const same = (one, file, port) => one !== null && one.file === file && one.port === port;
+const targetOf = (current) => (current ? `${current.file}:${current.port}` : null);
+
+/** 链接里的 to：只认这个口上的一个路径。不对回答 '/'。 */
+function pathOf(to) {
+  if (typeof to !== 'string' || !to.startsWith('/')) return '/';
+  try {
+    const url = new URL(to, 'http://here.invalid');
+    if (url.host !== 'here.invalid' || url.pathname.startsWith('//') || url.pathname.startsWith('/__tune/')) return '/';
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return '/';
+  }
+}
+
+/**
+ * `stateDir`：记录放哪；`port`：听哪个端口（测试给 0 用随机端口）；`known(编号)`：这个编号接不接画面（异步）；
+ * `changed(编号)`：这个编号的 state() 变了（编号为 undefined：都变了，端口开没开成）。
+ */
+export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000 }) {
+  const record = join(stateDir, 'live.json');
+  let approved = []; // [{ file, port }]，按先后
+  let pending = []; // 打开过链接、还没点头的
+  let current = null; // 现在接着的 { file, port }
+  let server = null;
+  let opening = null;
+  let problem = null;
+  let closed = false;
+  let seq = 0;
+  let saving = Promise.resolve();
+  const values = new Map(); // 编号 → 现在该给页面的取值
+  const streams = new Map(); // res → 它要的 target
+  const beat = setInterval(() => {
+    for (const res of streams.keys()) res.write(': beat\n\n');
+  }, beatMs);
+  beat.unref();
+
+  const ready = readFile(record, 'utf8').then((text) => {
+    const saved = JSON.parse(text);
+    approved = (saved.approved ?? []).filter(isPair);
+    pending = (saved.pending ?? []).filter(isPair);
+    current = isPair(saved.current) ? saved.current : null;
+  }).catch((error) => {
+    if (error.code !== 'ENOENT') console.warn(`转发口的记录读不了，当作还没有点过头：${error.message}`);
+  });
+
+  const save = () => {
+    const text = `${JSON.stringify({ v: 1, approved, pending, current })}\n`;
+    saving = saving.then(() => writeAtomic(record, text)).catch((error) => console.warn(`转发口的记录写不了：${error.message}`));
+    return saving;
+  };
+
+  const boundPort = () => server?.address()?.port ?? port;
+  const isOwn = (one) => one === port || one === boundPort();
+
+  const event = (file) => `data: ${JSON.stringify({ seq, values: values.get(file) })}\n\n`;
+
+  /** 换接（或不接）之后：原来那一个的页面收 gone。 */
+  function retarget(next) {
+    current = next;
+    for (const [res, target] of streams) {
+      if (target === targetOf(current)) continue;
+      streams.delete(res);
+      res.end('event: gone\ndata: {}\n\n');
+    }
+    changed(undefined); // 别的编号的 elsewhere 也变了
+  }
+
+  const isApproved = (file, upstream) => approved.some((one) => same(one, file, upstream));
+  const isPending = (file, upstream) => pending.some((one) => same(one, file, upstream));
+  const drop = (list, file, upstream) => list.filter((one) => !same(one, file, upstream));
+
+  /** 接上点过头的那一个。 */
+  function use(file, upstream) {
+    if (same(current, file, upstream)) return Promise.resolve();
+    retarget({ file, port: upstream });
+    const saved = save();
+    changed(file);
+    return saved;
+  }
+
+  // ---- /__tune/… ----
+
+  const html = (res, status, body) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(body);
+
+  async function open(res, params) {
+    const file = params.get('file') ?? '';
+    if (!ID.test(file) || !(await known(file))) return html(res, 404, unknownPage());
+    const text = params.get('port') ?? '';
+    const upstream = /^\d{1,5}$/.test(text) ? Number(text) : 0;
+    if (!isPort(upstream) || isOwn(upstream)) return html(res, 400, badPortPage());
+    const to = pathOf(params.get('to') ?? '/');
+    if (isApproved(file, upstream)) {
+      await use(file, upstream);
+      return res.writeHead(302, { location: to, 'cache-control': 'no-store' }).end();
+    }
+    // 只有人点开链接那一次记下「在等点头」；这一页自己再来（wait=1）不记，免得「不再接」之后又冒出来。
+    if (!params.has('wait') && !isPending(file, upstream)) {
+      pending = [...pending, { file, port: upstream }].slice(-MAX_PENDING);
+      await save();
+      changed(file);
+    }
+    if (!isPending(file, upstream)) return html(res, 200, deniedPage());
+    const again = `/__tune/open?file=${file}&port=${upstream}&wait=1${to === '/' ? '' : `&to=${encodeURIComponent(to)}`}`;
+    return html(res, 200, waitingPage(upstream, again));
+  }
+
+  function events(res, target) {
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
+    if (target === null || target !== targetOf(current)) return res.end('event: gone\ndata: {}\n\n');
+    const { file } = current;
+    res.write(': hello\n\n'); // 应用内预览要有第一块才把响应交给页面
+    streams.set(res, target);
+    res.on('close', () => {
+      if (streams.delete(res)) changed(file);
+    });
+    if (values.has(file)) res.write(event(file));
+    changed(file);
+  }
+
+  async function answer(req, res) {
+    if (refusal(req, ownsOf(boundPort())) || !req.url.startsWith('/')) return res.writeHead(403, { connection: 'close' }).end();
+    await ready;
+    const at = req.url.indexOf('?');
+    const path = at < 0 ? req.url : req.url.slice(0, at);
+    if (BLOCKED.test(path)) return res.writeHead(403).end();
+    if (path === '/__tune' || path.startsWith('/__tune/')) {
+      if (req.method !== 'GET') return res.writeHead(405, { allow: 'GET' }).end();
+      const params = new URLSearchParams(at < 0 ? '' : req.url.slice(at + 1));
+      if (path === '/__tune/open') return open(res, params);
+      if (path === '/__tune/tune.js') return res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(clientScript(targetOf(current)));
+      if (path === '/__tune/events') return events(res, params.get('for'));
+      return res.writeHead(404).end();
+    }
+    // 记录可能是上一次的端口号留下的：别转给自己。
+    if (!current || isOwn(current.port)) return html(res, 503, nothingPage());
+    const upstream = current.port;
+    return forward(req, res, upstream, () => downPage(upstream));
+  }
+
+  function listen() {
+    return new Promise((resolve) => {
+      const made = http.createServer((req, res) => {
+        answer(req, res).catch((error) => {
+          console.warn(`转发口处理请求出错：${error.message}`);
+          if (res.headersSent) res.destroy();
+          else res.writeHead(500).end();
+        });
+      });
+      // 这一版不转协议升级（WebSocket），CONNECT 没人接，node 自己掐断。
+      made.on('upgrade', (req, socket) => socket.destroy());
+      made.once('error', (error) => {
+        problem = error.code === 'EADDRINUSE'
+          ? { code: 'port_in_use', message: `端口 ${port} 被别的程序占着，画面接不上；别的功能照常。` }
+          : { code: 'listen_failed', message: `端口 ${port} 开不了（${error.code ?? error.message}），画面接不上；别的功能照常。` };
+        resolve();
+      });
+      made.listen(port, HOST, () => {
+        made.on('error', (error) => console.warn(`转发口出错：${error.message}`));
+        server = made;
+        problem = null;
+        resolve();
+      });
+    });
+  }
+
+  /** 端口没开就开一次。开没开成看 state()。 */
+  async function ensure() {
+    await ready;
+    if (server || closed) return;
+    opening ??= (async () => {
+      const before = problem?.code;
+      await listen();
+      opening = null;
+      if (server || problem?.code !== before) changed(undefined);
+    })();
+    await opening;
+  }
+
+  return {
+    ensure,
+    /** 重启后：上次接着一个画面就把端口开回来，开着的页面自己连回来。 */
+    async resume() {
+      await ready;
+      if (current) await ensure();
+    },
+    /** 人点了「允许」：记住这一对，并换成接它。 */
+    async allow(file, upstream) {
+      await ensure();
+      if (!isPort(upstream) || isOwn(upstream)) return false;
+      pending = drop(pending, file, upstream);
+      if (!isApproved(file, upstream)) approved = [...approved, { file, port: upstream }].slice(-MAX_APPROVED);
+      if (same(current, file, upstream)) await save();
+      else await use(file, upstream);
+      changed(file);
+      return true;
+    },
+    /** 不再接：忘掉点过的头和还没点的；正接着就断开。 */
+    async deny(file, upstream) {
+      await ready;
+      approved = drop(approved, file, upstream);
+      pending = drop(pending, file, upstream);
+      if (same(current, file, upstream)) retarget(null);
+      await save();
+      changed(file);
+    },
+    /** 这个编号现在该给页面的取值。 */
+    set(file, next) {
+      values.set(file, next);
+      seq += 1;
+      if (current?.file !== file) return;
+      for (const res of streams.keys()) res.write(event(file));
+    },
+    /** 不再跟着这个编号的取值了（没有页面接着时）。 */
+    clear(file) {
+      values.delete(file);
+    },
+    /** 让接着的页面重新载入。回答发给了几张。 */
+    reload(file) {
+      if (current?.file !== file) return 0;
+      for (const res of streams.keys()) res.write('event: reload\ndata: {}\n\n');
+      return streams.size;
+    },
+    state(file) {
+      return {
+        listening: server !== null,
+        problem,
+        current: current?.file === file ? current.port : null,
+        elsewhere: current !== null && current.file !== file,
+        pending: pending.filter((one) => one.file === file).map((one) => one.port),
+        allowed: approved.filter((one) => one.file === file).map((one) => one.port),
+        pages: current?.file === file ? streams.size : 0,
+      };
+    },
+    /** 给人点开的链接，端口号那一处由助手填。 */
+    link: (file) => `http://${HOST}:${boundPort()}/__tune/open?file=${file}&port=PORT`,
+    /** 断干净：结束事件流，关监听，掐掉还开着的连接（转发中的上游请求跟着断）。 */
+    async close() {
+      closed = true;
+      clearInterval(beat);
+      await opening;
+      for (const res of streams.keys()) res.end();
+      streams.clear();
+      if (server) {
+        const stopping = server;
+        server = null;
+        await new Promise((resolve) => {
+          stopping.close(resolve);
+          stopping.closeAllConnections();
+        });
+      }
+      await ready;
+      await saving;
+    },
+  };
+}

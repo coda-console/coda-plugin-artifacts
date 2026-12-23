@@ -18,7 +18,7 @@
     "views": [
       { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" }
     ],
-    "skills": ["skills/board", "skills/markdown"],
+    "skills": ["skills/board", "skills/markdown", "skills/tune"],
     "protocolImplementations": ["coda-artifacts/board@1", "coda-artifacts/artifact@1", "coda-artifacts/text@1"],
     "protocols": [
       {

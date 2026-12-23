@@ -12,6 +12,7 @@ import { pasteHandler } from './lib/paste.mjs';
 import { proposalsFor } from './lib/proposals.mjs';
 import { filesHandler } from './lib/service.mjs';
 import { transportHandler } from './lib/transport.mjs';
+import { createTuning } from './lib/tuning.mjs';
 import { registerTools } from './lib/tools.mjs';
 
 /** 「新建示例白板」的模板。 */
@@ -21,12 +22,15 @@ const SAMPLE = fileURLToPath(new URL('./fixtures/sample.board.json', import.meta
 export let buffer = null;
 /** 批注（docs/module-api.md 第 10 节）。测试台读它核对视图里加的批注。 */
 export let comments = null;
+// 参数文件接画面（lib/tuning.mjs）。
+let tuning = null;
 
 /**
  * 装配：宿主对象 `coda` → 适配对象 `host`（lib/host/coda.mjs，接口见 lib/host/interface.mjs）→ 传给其余模块，它们只认适配对象。
  * `heartbeatMs`：事件流的心跳间隔，不给就用缓冲层的默认值（10 秒）；测试台注入短值。
+ * `livePort`：参数文件接画面的转发口听哪个端口，不给是固定的 47831；测试给 0 用随机端口。用到时才开。
  */
-export async function activate(coda, { heartbeatMs } = {}) {
+export async function activate(coda, { heartbeatMs, livePort } = {}) {
   const host = createCodaHost(coda);
   host.views.register('board', {
     open(view) {
@@ -54,9 +58,17 @@ export async function activate(coda, { heartbeatMs } = {}) {
   comments = createComments({ host, state: host.stateDir, buffer });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
   const proposals = proposalsFor(buffer, host.stateDir);
-  await host.serve('files', filesHandler(buffer, comments, host.stateDir, { proposals }));
+  tuning = createTuning({ buffer, state: host.stateDir, port: livePort });
+  await host.serve('files', filesHandler(buffer, comments, host.stateDir, { proposals, tuning }));
   await host.serve('boards', boardsHandler(host, SAMPLE, host.stateDir));
   await host.serve('paste', pasteHandler(host));
   await host.serve('transport', transportHandler());
-  await registerTools(host, { buffer, comments, proposals });
+  await registerTools(host, { buffer, comments, proposals, tuning });
+  await tuning.resume();
+}
+
+/** 停模块：转发口关掉，连接断干净（宿主只给两秒，这里不等文件写回：缓冲层有预写日志）。 */
+export async function deactivate() {
+  await tuning?.close();
+  tuning = null;
 }

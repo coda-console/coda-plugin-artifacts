@@ -1,0 +1,91 @@
+---
+name: tune
+description: Coda Artifacts 的可调参数（.tune）用法：做小游戏、动画、界面这类网页，数值要人边看画面边试（手感、节奏、幅度）时读；收到关于 .tune 文件的「[Coda Artifacts 批注]」知会时读。写参数文件、给页面接两行线、交调参面板、给画面链接。
+---
+
+# 边看画面边调参数
+
+工程里放一个参数文件，网页自己读它。交一块面板，人拖着看**运行中的画面**跟着变，点「采纳」才写进文件（记一个版本，能撤销、恢复）。拖动时不写文件，也不经过你。
+
+## 参数文件
+
+扩展名 `.tune`，内容是**一层** JSON，值只有数、字、真假；最多 200 个键、64 KB。范围和控件写在面板里，不进文件。
+
+```json
+{
+  "gravity": 1800,
+  "jumpSpeed": 620,
+  "coyote": 0.1,
+  "shake": 2,
+  "hitstop": 0.02
+}
+```
+
+新建、改值都用你自己的写文件工具直接改。两边改不同的键会自动合。
+
+## 页面接线
+
+两行：引脚本，把读来的参数交给它。
+
+```html
+<script src="/__tune/tune.js"></script>
+<script type="module">
+  const params = await (await fetch('./feel.tune', { cache: 'no-store' })).json();
+  window.tune?.(params, (now) => { /* 开局时抄走的值在这里重设；不需要就省掉 */ });
+  // …游戏照常跑
+</script>
+```
+
+- 推来的值**改在 `params` 这个对象上**，只改本来就有、类型一样的键。要每帧、每次动作现读 `params.gravity`，别开局抄一份。
+- 没装插件、不经转发口打开时这个脚本不存在，`window.tune?.` 什么都不做，页面照常跑。
+
+## 交面板
+
+人说「跳起来发飘」「打击感弱」「想自己调」这类说不准改到多少的话，给面板；要求说得清楚（「重力改成 2000」）直接改文件。
+
+`coda-artifacts_artifact_propose({ file: "feel.tune", at: ["gravity", "jumpSpeed"], say, title, controls, compute })`
+
+- `at` 是这块面板关系到的参数名（新开一条批注）；回已有批注改用 `thread`。
+- 控件 1 到 3 个为宜，用人的话起名；`value` 是现在的样子。控件写法同别的面板（`slider`、`toggle`、`choice`、`stepper`…）。
+- `compute(inputs, artifact, kit)` 回答改动：`kit.get(名)` 读现在的值，`kit.set({ 名: 值 })` 改，`kit.toward({ 名: 目标 }, t)` 从现在往目标走 t 成（t 为 0 不动）。
+- **控件停在打开时的 `value` 时什么都别写**：人之后改过的数不该被写回旧的。
+
+「重力、跳多高、爽快程度」的例子（参数同上，现在跳高约 107）：
+
+```json
+{
+  "title": "跳跃手感",
+  "controls": [
+    { "id": "gravity", "kind": "slider", "label": "重力", "min": 800, "max": 3200, "step": 50, "value": 1800 },
+    { "id": "height", "kind": "slider", "label": "跳多高", "min": 60, "max": 180, "step": 1, "value": 107 },
+    { "id": "crisp", "kind": "slider", "label": "爽快", "min": 0, "max": 1, "step": 0.05, "ends": ["稳", "爽"], "value": 0 }
+  ]
+}
+```
+
+```js
+(inputs, artifact, kit) => {
+  const gravity = inputs.gravity === 1800 ? kit.get('gravity') : inputs.gravity;
+  // 改重力时保住跳的高度：起跳速度跟着算。两样都没动就不碰它。
+  const moved = gravity !== kit.get('gravity') || inputs.height !== 107;
+  const jump = moved ? { jumpSpeed: Math.round(Math.sqrt(2 * gravity * inputs.height)) } : {};
+  return [...kit.set({ gravity, ...jump }), ...kit.toward({ coyote: 0.14, shake: 6, hitstop: 0.07 }, inputs.crisp)];
+}
+```
+
+## 给画面链接
+
+起好开发服务器后交面板，回答里带 `live.link`（形如 `http://127.0.0.1:…/__tune/open?file=…&port=PORT`）。
+
+- `PORT` 换成开发服务器的端口；页面不在根路径另加 `&to=/路径`。写进回复给人点。
+- 人第一次打开会看到一句话，要在参数页点「允许」。**你不能替人点。** 换了端口要人再点一次。一次只接一个画面。
+- 回答带 `live.problem`（端口被占）就原样告诉人，别换端口自己起转发。
+- 链接在 Coda 的网页预览里打开。预览说端口没开放时，告诉人把链接里的端口号加进后端状态目录的 `web-preview-ports`；那个文件由人改。
+
+## 经这个口不灵的
+
+- 没有热更新和页面自己的 WebSocket：改完代码请人点参数页的「重新载入画面」。开发服务器在本机直接打开时热更新正常，**不代表**人那边也有。
+- Cookie 登录、跳到外站、超过 8 MiB 的上传不行。
+- 页面里写死 `localhost:别的端口` 的接口，别的设备到不了；接口走相对路径。
+- `python3 -m http.server` 要加 `--bind 127.0.0.1`；它的音频、视频在预览里放不了。
+- 改过 `hmr.port`、`base`、HTTPS 的开发服务器没试过。

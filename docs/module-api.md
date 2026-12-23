@@ -79,7 +79,7 @@ diagnostics/       视图诊断结果（「平台诊断」手动存的；启动�
 
 ### `POST /open`
 
-请求：`{ session, path, format? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径。`format` 是要打开的格式（`board`、`markdown`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
+请求：`{ session, path, format? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径。`format` 是要打开的格式（`board`、`markdown`、`tune`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
 
 回答：`{ id, project, checkout, path, hash }`，与 `meta.json` 相同。
 
@@ -1509,3 +1509,75 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ```
 
 提交的 `writes` 用它算出的结果经 `diffWrites` 得到，不直接交 `compute` 的原样回答。
+
+## 16. 参数文件接运行中的画面
+
+实现：格式适配器 `lib/formats/tune.mjs`，转发口 `lib/live/`（只认「编号 → 取值」），两者之间 `lib/tuning.mjs`。给助手的用法在技能 `tune`。
+
+**参数文件（`.tune`）**：一层 JSON 对象，值只有数（有限）、字、真假；键名非空、不含控制字符、不能是 `__proto__`、不能写两遍；最多 200 个键、64 KB。不合的文件读不了（`bad_file`）。一个键一个文档 `keys/<键名>` → `{ "value": … }`。两边改不同的键自动合，同一个键按文件里的算。写回保住键的顺序、缩进和没改的值的写法；新键接在最后。首页和文件搜索不列它（视图还打不开）。批注、版本、比较、恢复、面板（`kit`：`get`、`set`、`toward`；`at` 是参数名）和别的格式一样。
+
+### 视图用的路由
+
+都在 `files` 服务上，编号是 `/open`（`format: "tune"`）回答的 `id`。别的格式的编号回 400 `invalid`。
+
+| 路由 | 请求体 | 回答 |
+| --- | --- | --- |
+| `GET /files/<编号>/live` | — | `{ live: 状态 }`（端口没开就在这时开） |
+| `POST /files/<编号>/live/allow` | `{ port }` | `{ live: 状态 }`：人点了「允许」，记住这一对并换成接它 |
+| `POST /files/<编号>/live/deny` | `{ port }` | `{ live: 状态 }`：「不再接」，忘掉点过的头和还在等的；正接着就断开 |
+| `POST /files/<编号>/live/reload` | `{}` | `{ pages }`：让接着的页面重新载入，发给了几张 |
+| `POST /files/<编号>/live/values` | `{ view, values, version }` | `{ pages }`：看效果 |
+| `POST /files/<编号>/live/release` | `{ view }` | `{ released }`：收回这个视图试着的取值；不是它的（别的视图后来盖过了）为 `false` |
+
+`port` 是开发服务器的端口，1～65535 的整数，不能是转发口自己。
+
+**事件流**：`GET /files/<编号>/events?since=…&epoch=…&live=<view>`。参数文件的事件流另带 `{ "type": "live", "live": 状态 }`：连上时发一次现在的，之后一变就发。它**不带 `seq`、`epoch`**，不参与续传。`view` 是视图自己取的编号（`[A-Za-z0-9_.:-]`，最长 100），每个打开的视图一个。
+
+**状态**：
+
+```json
+{ "listening": true, "problem": null, "current": 5173, "elsewhere": false,
+  "pending": [], "allowed": [5173], "pages": 1, "trying": false }
+```
+
+| 字段 | 意思 |
+| --- | --- |
+| `listening`、`problem` | 转发口开没开成；没开成时 `problem` 是 `{ code: "port_in_use" \| "listen_failed", message }`，`message` 可以直接给人看 |
+| `current` | 正接着这份文件的哪个端口，没接为 `null` |
+| `elsewhere` | 转发口正接着另一份文件（在这里点「允许」会换过来） |
+| `pending` | 打开过链接、在等人点头的端口。每个给「允许」和「不再接」 |
+| `allowed` | 点过头的端口。可以「不再接」；不是 `current` 的可以再 `allow` 换过去 |
+| `pages` | 接上了几张画面 |
+| `trying` | 页面现在拿的是某个视图试着的取值，不是文件里的 |
+
+**看效果（`values`）**：`values` 是整份取值（`键名 → 值`），规则同文件；不写文件、不成版本。`version` 是算这份取值时快照的版本号（快照里是 `null` 时给 `null`）。
+
+- 版本对不上（比如刚采纳过、外部改过）回 409 `stale`，带 `current`：按新的快照重算再发。
+- 这个 `view` 没有开着的事件流回 503 `unavailable`。
+- 两个视图同时发，后到的算数。
+- 页面跟回文件里的值：这个视图 `release`、它的事件流全断了、文件里的值变了（采纳、撤销、恢复、外部改动）。事件流重连之后面板还开着的话，视图要再发一次。
+
+视图该做的：面板打开后每次取值变化发一次 `values`（拖动时自己节流，一次只留一个在路上，回来后发最新的）；面板收起、还原时 `release`；采纳走第 14 节的 `commit`，不用另外通知画面。
+
+### 转发口
+
+固定听 `127.0.0.1:47831`，用到时才开（视图看参数页、助手交面板、上次正接着一个画面时模块启动）。被占了只影响接画面，下一次用到再试。停模块时连接全部断开。
+
+| 地址 | 做什么 |
+| --- | --- |
+| `GET /__tune/open?file=<编号>&port=<端口>[&to=<路径>]` | 给人点的链接。点过头的：换成接它，302 到 `to`（默认 `/`）。没点过头的：记进 `pending`，回一页话，每 2 秒自己再看一次，点了头就接着打开 |
+| `GET /__tune/tune.js` | 页面引的脚本：`window.tune(params, apply)` |
+| `GET /__tune/events?for=<编号>:<端口>` | 给页面推取值（SSE）。`data: { seq, values }`；`event: reload`；不是现在接着的回 `event: gone` |
+| 别的 | 原样转给 `current` 那个端口（先试 127.0.0.1 再试 ::1）；没接着回 503 一页话，上游连不上回 502 一页自己会重试的话 |
+
+这个口上**没有**点头的路由，页面和助手都走不到 `allow`。
+
+- 进来的请求先核对 `Host`（只认 `127.0.0.1`、`localhost` 加本端口），带 `Origin` 的要是自己，`Sec-Fetch-Site` 说来自别处的只放行整页打开。
+- 转给上游时 `Host`、`Origin`、`Referer` 换成 `localhost:<端口>`；指向上游自己的绝对跳转改成相对地址；路径里带 `/__open-in-editor` 的不转。
+- 不转 WebSocket 升级，不听别的地址，不替不认 Range 的上游切片。
+
+点过的头、在等的、正接着哪一个记在状态目录的 `live.json` 里。
+
+### `propose` 的回答
+
+`.tune` 的回答另带 `live: { link, note, problem? }`：`link` 形如 `http://127.0.0.1:47831/__tune/open?file=<编号>&port=PORT`，`PORT` 由助手填。

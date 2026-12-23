@@ -52,6 +52,8 @@ const panelGuideOf = (file) => {
 };
 /** 一块面板新开批注时最多指着几处。 */
 const MAX_AT = 50;
+/** propose 回答里链接旁边的话（技能 tune）。 */
+const LINK_NOTE = '把 PORT 换成开发服务器的端口，写进给人的回复；页面不在根路径时另加 &to=/路径。人第一次打开要在参数页点「允许」，你不能替人点';
 /** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
 const IMAGE_HINT = '图片的 src 要是图片的 data URL，不能写 read 给的摘要。改位置、大小、裁剪用 update，只给要改的字段，不带 src；换图才在 src 写新图片的 data URL';
 
@@ -105,7 +107,7 @@ function threadSummary(thread, format) {
 }
 
 /** 登记操作和记录。回答 disposables。 */
-export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir) }) {
+export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), tuning }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
     return call.session;
@@ -294,7 +296,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         result = { proposal: attached.id, thread: created.id, item: null };
       }
       const { item, ...answer } = result;
-      return { ...answer, ...(await notices.afterCall(meta.id, { session, item })) };
+      // 能接画面的文件：回答里带现成的链接，助手填上开发服务器端口就能给人（不为这个另写工具说明）。
+      const live = format.live && tuning ? await tuning.link(meta.id) : null;
+      return { ...answer, ...(live ? { live: { ...live, note: LINK_NOTE } } : {}), ...(await notices.afterCall(meta.id, { session, item })) };
     },
     async versions(input, session) {
       if (input.file !== undefined) {

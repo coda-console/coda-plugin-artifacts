@@ -23,6 +23,8 @@
 //   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
 //   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
 //   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
+//   GET  /files/<编号>/live、POST /files/<编号>/live/<动作>   参数文件（.tune）接运行中的画面，见 docs/module-api.md 第 16 节和 LIVE_ACTIONS；
+//   这种文件的事件流另带 { type: 'live', live: 状态 }（events 的 live 参数：视图自己取的编号）
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
@@ -74,7 +76,7 @@ export function flushScheduler(ping) {
   };
 }
 
-function events(buffer, id, url, signal) {
+function events(buffer, id, url, signal, tuning) {
   const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
   const epoch = url.searchParams.get('epoch') ?? undefined;
   const encoder = new TextEncoder();
@@ -82,9 +84,11 @@ function events(buffer, id, url, signal) {
   let abort;
   let flush = null; // 冲刷块的调度（flushScheduler）
   let stopped = false;
+  let unwatch = () => {};
   const stop = () => {
     stopped = true;
     flush?.stop();
+    unwatch();
     disconnect();
     signal.removeEventListener('abort', abort);
   };
@@ -114,12 +118,23 @@ function events(buffer, id, url, signal) {
       if (signal.aborted) return controller.error(signal.reason);
       signal.addEventListener('abort', abort, { once: true });
       disconnect = await buffer.connect(id, { since, epoch }, client);
-      if (stopped) disconnect(); // 连接期间已取消、断开或结束：订阅没人再解除，这里解除
+      if (stopped) return disconnect(); // 连接期间已取消、断开或结束：订阅没人再解除，这里解除
+      // 画面的状态不占序号、不补发：每次连上先发一次现在的。
+      if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('live'), send: (live) => client.send({ type: 'live', live }) });
     },
     cancel: stop,
   });
   return new Response(stream, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
 }
+
+// 参数文件接画面的动作（tuning.mjs）：请求体 → 调用。allow、deny 回答 { live: 状态 }。
+const LIVE_ACTIONS = {
+  allow: async (tuning, id, { port }) => ({ live: await tuning.allow(id, port) }),
+  deny: async (tuning, id, { port }) => ({ live: await tuning.deny(id, port) }),
+  reload: (tuning, id) => tuning.reload(id),
+  values: (tuning, id, body) => tuning.values(id, body),
+  release: (tuning, id, body) => tuning.release(id, body),
+};
 
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。
 const COMMENT_ACTIONS = {
@@ -211,8 +226,8 @@ async function viewSeen(seen, state, id, { session, version }) {
   }, { strict: true });
 }
 
-/** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。 */
-export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state) } = {}) {
+/** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。`tuning`：参数文件接画面（tuning.mjs），不给就没有那几条路由。 */
+export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), tuning } = {}) {
   const runtime = runtimeFor(buffer, state);
   return async (request, { signal }) => {
     const url = new URL(request.url);
@@ -228,6 +243,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       }
       if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
+      }
+      if (tuning && files === 'files' && action === 'live') {
+        if (request.method === 'GET' && rest.length === 0) return json({ live: await tuning.state(id) });
+        if (request.method === 'POST' && rest.length === 1 && Object.hasOwn(LIVE_ACTIONS, rest[0])) return json(await LIVE_ACTIONS[rest[0]](tuning, id, await readBody(request)));
       }
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
@@ -255,7 +274,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         }
         if (request.method === 'GET' && action === 'events') {
           await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
-          return events(buffer, id, url, signal);
+          return events(buffer, id, url, signal, tuning && (await tuning.handles(id)) ? tuning : null);
         }
       }
       throw new BufferError('not_found', '没有这个地址');
