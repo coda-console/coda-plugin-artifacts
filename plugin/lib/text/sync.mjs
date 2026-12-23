@@ -14,7 +14,7 @@
 //   清空了，或写进去后没来得及写回就被外部改动顶掉）也走这条，合并只会偏向多出一份，不删字。
 //
 // 换行符：编辑器里只有 \n，原文件的 \r\n、\r 在这里进出时换算，没改到的行原样。哈希只用服务端给的，这里不算。
-import { diff, dominantEol, mapEnd, mapStart, textHunks } from './diff.mjs';
+import { abut, diff, dominantEol, mapEnd, mapStart, textHunks } from './diff.mjs';
 import { mergeInto } from './merge.mjs';
 import { stands, startOf, takeBack } from './origin.mjs';
 
@@ -25,6 +25,7 @@ const splitLines = (text) => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? 
 const eolOf = (line) => /(\r\n|\r|\n)$/.exec(line)?.[0] ?? '';
 
 /** 编辑器里的文字 → 写回去的原文：和底稿 `raw` 相同的行连换行符照旧，改了的行沿用原来那一行的，多出来的用底稿里最多的那种。
+ * 上一行以单独的 \r 结尾、接着是只有 \n 的空行时，空行的换行写成 \r，不然两行读回来是一行。
  * `usual`：底稿里一个换行也没有时（整份删空过）用的，是这份文件以前的那种。 */
 export function fromEditor(raw, text, usual = '\n') {
   if (!raw.includes('\n') && !raw.includes('\r')) return usual === '\n' ? text : text.replace(/\n/g, usual);
@@ -38,14 +39,13 @@ export function fromEditor(raw, text, usual = '\n') {
   let out = '';
   let at = 0;
   for (const hunk of diff(before.map(toEditor), after)) {
-    out += before.slice(at, hunk.as).join('');
+    out += abut(out, before.slice(at, hunk.as).join(''));
     after.slice(hunk.bs, hunk.be).forEach((line, k) => {
-      if (!line.endsWith('\n')) out += line;
-      else out += line.slice(0, -1) + ((hunk.as + k < hunk.ae && eolOf(before[hunk.as + k])) || common);
+      out += abut(out, line.endsWith('\n') ? line.slice(0, -1) + ((hunk.as + k < hunk.ae && eolOf(before[hunk.as + k])) || common) : line);
     });
     at = hunk.ae;
   }
-  return out + before.slice(at).join('');
+  return out + abut(out, before.slice(at).join(''));
 }
 
 /** 两份文字之间要做的改动：[{ from, to, insert }]，坐标都是旧文字的，从前到后、互不重叠。 */
@@ -69,13 +69,14 @@ const hunksOf = (changes) => {
 };
 
 // 服务端回答的形状 → 这里用的 { text, hash, seq, epoch, version? }。`path` 是那份文字在缓冲区里的文档路径；文件删掉了 text 为 null。
-// version 是模块给的版本号，按依据提交（采纳面板）时要；模块不给就没有这个键。
+// version 是模块给的、这份文字的版本号，按依据提交（采纳面板）时要；模块不给就没有这个键。
+// 按版本记录认出的重发（recorded），回执里的 version 是当初写成的那一版，正文却是现在的：它是第几版看 current，没给就算不知道。
 const versioned = ({ version }) => (Number.isInteger(version) ? { version } : {});
 export function fromSnapshot(snapshot, path) {
   const document = snapshot.documents.find((one) => one.path === path);
   return { text: document?.data?.text ?? null, hash: document?.sha256 ?? null, seq: snapshot.seq, epoch: snapshot.epoch, ...versioned(snapshot) };
 }
-export const fromReceipt = (receipt, path) => ({ text: receipt.documents[path]?.text ?? null, hash: receipt.hashes[path] ?? null, seq: receipt.seq, epoch: receipt.epoch, ...versioned(receipt), ...(receipt.recorded ? { recorded: true } : {}) });
+export const fromReceipt = (receipt, path) => ({ text: receipt.documents[path]?.text ?? null, hash: receipt.hashes[path] ?? null, seq: receipt.seq, epoch: receipt.epoch, ...versioned(receipt.recorded ? { version: receipt.current } : receipt), ...(receipt.recorded ? { recorded: true } : {}) });
 /** change 事件里没改到这份文字的回答 null。 */
 export function fromEvent(event, path) {
   if (event.type !== 'change' || !(path in event.changes)) return null;

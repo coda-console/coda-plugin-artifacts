@@ -391,3 +391,28 @@ test('写成之后挪某条批注时出错：仍回答写成了，结果里说�
   const stored = (await env.comments.thread(env.id, good)).location.text;
   assert.equal(stored.start, next.indexOf(QUOTE));
 });
+
+for (const [name, refused] of [['自己的一条', ['乙']], ['别人的一条', ['甲']], ['自己的和别人的都坏', ['甲', '乙', '丙']]]) {
+  test(`写成之后批注的新位置存不上（${name}）：列进 anchorFailures，别的照常挪，正文算写成`, async (t) => {
+    const env = await start(t, '# 方案\n\n甲：第一轮\n整份覆盖会丢字。\n\n乙：第一轮\n写之前核对版本。\n\n丙：第一轮\n合并时按行对齐。\n');
+    const ids = { 甲: await env.comment('整份覆盖会丢字。'), 乙: await env.handOut(QUOTE), 丙: await env.comment('合并时按行对齐。') };
+    const anchorOf = async (one) => (await env.comments.thread(env.id, ids[one])).location.text;
+    const before = { 甲: await anchorOf('甲'), 乙: await anchorOf('乙'), 丙: await anchorOf('丙') };
+    const bad = refused.map((one) => ids[one]);
+    const { move } = env.comments;
+    t.mock.method(env.comments, 'move', (id, thread, ...rest) => (bad.includes(thread) ? Promise.reject(new Error('账写不进去')) : move(id, thread, ...rest)));
+    const warned = t.mock.method(console, 'warn', () => {});
+    await env.read();
+    // 每条引文的上一行改一下：前文变了，三条的锚都要存。自己那条的引文也改。
+    const done = await env.write({ item: `${ids.乙}#1`, edits: [...['甲', '乙', '丙'].map((one) => ({ old: `${one}：第一轮`, new: `${one}：第二轮` })), { old: QUOTE, new: '写之前先核对一遍版本。' }] });
+    assert.equal(done.written, true);
+    assert.match(await env.text(), /丙：第二轮/);
+    const byThread = (list) => [...list].sort((a, b) => a.thread.localeCompare(b.thread));
+    assert.deepEqual(byThread(done.anchorFailures ?? []), byThread(bad.map((thread) => ({ thread, message: '账写不进去' }))));
+    for (const thread of bad) assert.equal(warned.mock.calls.filter((call) => String(call.arguments[0]).includes(thread)).length, 1);
+    // 存不上的账上照旧，别的都存了新位置；自己那条没记上时照实说，不说跟过去了。
+    for (const one of ['甲', '乙', '丙']) (refused.includes(one) ? assert.deepEqual : assert.notDeepEqual)(await anchorOf(one), before[one]);
+    const kept = locate(await env.text(), before.乙);
+    assert.equal(done.anchor.status, refused.includes('乙') ? (kept ? 'kept' : 'detached') : 'followed');
+  });
+}

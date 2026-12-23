@@ -2,7 +2,7 @@
 // - 这个会话上次打开过文件（last）就直接打开它；打不开（文件不在了等）再显示首页，写明原因。
 // - 列出当前会话工作目录里最近改过的一批（boards 服务的 /files），点一个就打开；一个都没有时给「新建示例白板」（/sample，在工作目录下写 sample.board.json，随即打开它）。
 // - 搜索和按路径打开是同一个输入框：打字就搜（模块在整个工作目录里搜，不只是列出来的这批）；输入或粘贴的是一个能打开的路径时，
-//   列表最上面多一行「打开 <路径>」。按回车打开第一行。在不在工作目录内、是不是那种文件（解开链接后）由模块的 /open 核对，它的原因照样写出来。
+//   它排在列表最上面（没列出来的多一行「打开 <路径>」）。按回车打开第一行。在不在工作目录内、是不是那种文件（解开链接后）由模块的 /open 核对，它的原因照样写出来。
 // - 有工作目录即可按名称新建空白白板（boards 服务的 /create），已有的文件不覆盖。
 // open 失败就把原因写在首页上，可以换一个再试。
 // 第一次列出、新建白板经调用方的 step（startup.mjs）跑：过了上限外壳会提示、留证据，这里照常等。打字时的搜索不算启动的步骤。
@@ -101,16 +101,19 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
       }
     };
 
-    /** 输入的是一个能打开的路径、又不在列出来的里头：给它一行。 */
+    /** 输入的是一个能打开的路径：排在第一的是它的那一行。列出来的里头有它就是那一行，没有就给「打开 …」。 */
     const direct = (query, known = []) => {
       const typed = pathOfInput(query);
-      return problemOfPath(typed) || known.includes(typed) ? [] : [rowOf(typed, `打开 ${typed}`)];
+      if (problemOfPath(typed)) return [];
+      const listed = known.find((path) => path === typed.replace(/^(?:\.\/)+/, ''));
+      return [listed === undefined ? rowOf(typed, `打开 ${typed}`) : rowOf(listed)];
     };
 
     /** 按输入框里的字画列表：`answer` 是 /files 的回答，`query` 是问它时的字。 */
     function show({ files, truncated, skipped }, query) {
       const known = files.map((one) => one.path).filter(formatFor); // 这一页还不认得的格式不列
-      list.replaceChildren(...direct(query, known), ...known.map((path) => rowOf(path)));
+      const first = direct(query, known);
+      list.replaceChildren(...first, ...known.filter((path) => path !== first[0]?.firstChild.dataset.path).map((path) => rowOf(path)));
       const empty = list.childElementCount === 0;
       sample.hidden = !empty || Boolean(query) || Boolean(skipped) || Boolean(truncated);
       retry.hidden = !skipped;

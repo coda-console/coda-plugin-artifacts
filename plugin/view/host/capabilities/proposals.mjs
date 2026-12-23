@@ -105,7 +105,7 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
   let log; // 快照里的版本记录编号：随依据交上去，版本记录换过、版本号又对上时模块认得出来
   let position = null; // 手里的文档在事件流里的位置 { epoch, seq }
   let paths = new Set(); // 成为这一版的 change 里已经到了的路径；快照给的是全部，记为 null
-  let written = null; // 这一页自己写成的最新一版 { epoch, version }
+  let written = null; // 这一页自己写成的（回执带来的内容）最新一版 { epoch, version }
   let newest = null; // 听说过的最新一版 { epoch, version }，不管从哪听说的
   const past = new Set(); // 模块换过的进程（事件流的纪元）：它们迟到的回执说的不是现在的版本
   let loading = false;
@@ -217,7 +217,8 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
       past.delete(event.epoch);
       if (written?.epoch !== event.epoch) written = null;
     }
-    const { epoch, version } = event.receipt ?? event;
+    // 按版本记录认出的重发（recorded），内容是现在的，比那一批写成的 version 可能还新：依据要等的、文件到了的，都是 current 那一版。
+    const { epoch, version: made, current: version = made } = event.receipt ?? event;
     const news = hear(epoch, version);
     if (Number.isInteger(event.seq) && (event.epoch !== position?.epoch || event.seq > position.seq)) position = { epoch: event.epoch, seq: event.seq };
     if (event.type === 'snapshot') {

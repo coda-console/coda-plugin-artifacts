@@ -177,20 +177,14 @@ export function createTextTools({ host, buffer, comments }) {
     return undefined;
   }
 
-  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。改不成不影响已经写成的内容，回答 false。
+  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。存不上就抛错。
   async function saveAnchor(id, threadId, before, next) {
-    try {
-      const thread = await comments.thread(id, threadId);
-      if (isDeepStrictEqual(thread.location?.text, before)) await comments.move(id, threadId, thread.anchor, { ...thread.location, text: next });
-      return true;
-    } catch (error) {
-      console.warn(`批注 ${threadId} 的锚没更新：${error.message}`);
-      return false;
-    }
+    const thread = await comments.thread(id, threadId);
+    if (isDeepStrictEqual(thread.location?.text, before)) await comments.move(id, threadId, thread.anchor, { ...thread.location, text: next });
   }
 
   // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
-  // 正文这时已经写进去了：一条批注处理出错不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
+  // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
   async function moveAnchors(id, threads, before, { text: after, hunks }, own) {
     const touched = [];
     const failures = [];
@@ -218,10 +212,16 @@ export function createTextTools({ host, buffer, comments }) {
       // 别人的锚只是位置提示变了（前面插了几行）就不写：引文和前后文还认得出，省得每条批注都改一次账。
       const same = moved && ['quote', 'tail', 'prefix', 'suffix'].every((key) => moved.anchor[key] === anchor[key]);
       if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) return;
-      if ((await saveAnchor(id, thread.id, anchor, moved.anchor)) || !isOwn) return;
-      // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
-      const now = locate(after, anchor);
-      mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
+      try {
+        await saveAnchor(id, thread.id, anchor, moved.anchor);
+      } catch (error) {
+        if (isOwn) {
+          // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
+          const now = locate(after, anchor);
+          mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
+        }
+        throw error;
+      }
     };
     for (const thread of threads) {
       try {

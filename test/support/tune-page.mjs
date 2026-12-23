@@ -13,9 +13,10 @@ import { TEXT_KIND } from '../../plugin/lib/protocols.mjs';
 import { textTools } from '../../plugin/view/host/capabilities/text-comments.mjs';
 import { nodeSpawn } from '../../plugin/skills/board/scripts/node-spawn.mjs';
 import { baselineEnv } from './baseline.mjs';
+import { loadLib, startEnv } from './env.mjs';
 import { editorSource } from './editor.mjs';
 import { headlessEditor } from './headless-markdown.mjs';
-import { waitFor } from './mock-coda.mjs';
+import { waitFor, workspaceOf } from './mock-coda.mjs';
 
 const { textPanels } = await editorSource()('markdown-editor/src/panel');
 export const format = await markdown.proposal();
@@ -25,7 +26,8 @@ export const FILE = 'a.md';
  * 一份文档、一块面板。open() 打开一页（再开就是重新载入）；编辑器的撤销、重做和真的一样只退自己的，别处的改动把记着的步子跟着挪。
  * net：hold(片段) 扣住路径里有它的请求的回答，回答放行的函数，holdBefore 扣的是请求本身；refuse(片段) 让这种请求回 503，回答撤掉的函数；
  * outage(commits) 提交的回答都丢了，直到总时限（和 adopt-page.mjs 的一样：'written' 写成了、'never' 没送到、'late' 压着到 deliver() 才到），
- * 查回执也断着，over() 接上。
+ * 查回执也断着，over() 接上；lose(片段) 让下一个这种请求的回答丢在路上，丢了之后兑现；answers 是写请求的回答。
+ * restart()：模块写回、关掉，在同一个状态目录上重新起一份，这一页自己重连。
  */
 export async function tunePage(t, { content, compute, anchor, controls, real = false }) {
   const env = await baselineEnv(t, { open: false });
@@ -39,6 +41,9 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
   const calls = [];
   const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
   let out = null; // 正断着：{ commits, late, gate }
+  const losing = new Map(); // 路径片段 → 丢了一个之后兑现
+  const streams = new Set(); // 连着的事件流
+  const answers = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const path = String(input).slice('coda-view://service/files/'.length);
@@ -55,12 +60,22 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
       throw new TypeError('断开');
     }
     if (out && /\/operations\/[^/]+$/.test(path)) throw new TypeError('断开');
+    if (/\/events(\?|$)/.test(path)) streams.add(controller);
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
+    if (path.endsWith('/write')) answers.push(await answer.clone().json());
+    const lost = [...losing.keys()].find((part) => path.includes(part));
+    if (lost) {
+      losing.get(lost)();
+      losing.delete(lost);
+      throw new TypeError('断开');
+    }
     await [...held].find(([part]) => path.includes(part))?.[1];
     return answer;
   };
   const net = {
     calls,
+    answers,
+    lose: (part) => new Promise((resolve) => losing.set(part, resolve)),
     outage(commits) {
       const mine = (out = { commits, late: null });
       limits.commit = 40;
@@ -199,6 +214,8 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
     Object.assign(page, {
       panel,
       binding,
+      /** 外壳手里的文档是第几版。 */
+      version: () => proposals.capability.version(),
       /** 气泡关掉又打开。 */
       reopen() {
         page.panel.close();
@@ -287,5 +304,15 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
     const answer = await env.svc('POST', `/files/${id}/commit`, { session: 's2', basis: { kind: 'artifact', version }, proposal: made.proposal, operation: `w-${version}`, inputs: { times }, writes: [{ op: 'set', path: 'text/body', data: { text } }] });
     if (answer.status !== 200) throw new Error(`别的窗口没采纳成：${JSON.stringify(answer.body)}`);
   };
-  return { env, id, proposal: made.proposal, thread: made.thread, net, open, stored, onDisk, agent, person, window: commit };
+  const restart = async () => {
+    await env.buffer.close();
+    const { workspace, state } = env;
+    const threads = Object.fromEntries(['s1', 's2', 's3'].map((one) => [one, workspaceOf(workspace)]));
+    Object.assign(env, await startEnv({ lib: await loadLib(), workspace, state, threads, open: false }));
+    const { buffer } = env;
+    t.after(() => buffer.close().catch(() => {}));
+    for (const stream of streams) stream.abort();
+    streams.clear();
+  };
+  return { env, id, restart, proposal: made.proposal, thread: made.thread, net, open, stored, onDisk, agent, person, window: commit };
 }

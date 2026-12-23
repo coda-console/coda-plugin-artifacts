@@ -250,3 +250,36 @@ test('一边删一节、前面插一段，另一边在中间那段末尾打字�
   const wanted = '段1：甲。\n\n新段：插进来的。\n\n段2：乙。打的字。\n\n段4：丁。\n';
   for (const [a, b] of [[mine, theirs], [theirs, mine]]) assert.deepEqual(merge3(base, a, b), { text: wanted, conflicts: [] });
 });
+
+// 文件里有单独的 \r（编辑器里也是一行）时，拼起来的地方不能凑出一个 \r\n，把两行并成一行。
+test('两边各删掉一半，剩下单独的 \\r 和 \\n 挨到一起：不并成一个换行', () => {
+  assert.deepEqual(merge3('a\rb。X\nc\n', 'a\rX\nc\n', 'a\rb。\nc\n'), { text: 'a\r\rc\n', conflicts: [] });
+  assert.deepEqual(merge3('a\rb。X\n\nc\n', 'a\rX\n\nc\n', 'a\rb。\n\nc\n'), { text: 'a\r\r\rc\n', conflicts: [] });
+});
+
+test('随机：三种换行混着，合出来的 \\r\\n 不比两边原有的多，改动记录套得回去', () => {
+  const r = random(9);
+  const pieces = ['a', '。', 'b', '\r', '\n', '\r\n', '\r', '\n'];
+  const edited = (parts) => {
+    const next = [...parts];
+    for (let n = r.int(3); n >= 0; n -= 1) next.splice(r.int(next.length + 1), r.int(3), ...(r.int(3) === 0 ? [r.pick(['x', '。'])] : []));
+    return next;
+  };
+  const sound = (parts) => parts.every((part, i) => part !== '\n' || parts[i - 1] !== '\r');
+  // 编号的 CRLF：每个都换成认得出的写法比不了，数个数就够：合并只会留下底稿、两边有的。
+  const crlf = (text) => text.split('\r\n').length - 1;
+  let seen = 0;
+  for (let round = 0; round < 6000; round += 1) {
+    const base = Array.from({ length: 3 + r.int(9) }, () => r.pick(pieces));
+    const [mine, theirs] = [edited(base), edited(base)];
+    if (![base, mine, theirs].every(sound)) continue;
+    const [b, m, t] = [base, mine, theirs].map((parts) => parts.join(''));
+    if (crlf(b) + crlf(m) + crlf(t) > 0) continue;
+    seen += 1;
+    const { text, changes } = mergeInto(b, m, t);
+    const context = JSON.stringify({ round, b, m, t, text });
+    assert.equal(crlf(text), 0, context);
+    assert.equal(changes.toReversed().reduce((now, { from, to, insert }) => now.slice(0, from) + insert + now.slice(to), m), text, context);
+  }
+  assert.ok(seen > 300, `${seen}`);
+});

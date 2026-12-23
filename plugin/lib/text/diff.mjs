@@ -20,6 +20,12 @@ export function dominantEol(text) {
   return crlf * 2 > all ? '\r\n' : '\n';
 }
 
+/**
+ * `piece` 要接在 `before` 后面：`before` 以单独的 \r 结尾、`piece` 以 \n 开头时，直接拼会凑成一个 \r\n，人看到的两行就并成了一行。
+ * 回答改好的 `piece`：开头连着的几个 \n 写成 \r，长度不变。只用在本来不挨着的两段上。
+ */
+export const abut = (before, piece) => (before.endsWith('\r') && piece.startsWith('\n') ? piece.replace(/^\n+/, (run) => '\r'.repeat(run.length)) : piece);
+
 let segmenter = null;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const WORD = /^[\p{L}\p{N}_]/u;

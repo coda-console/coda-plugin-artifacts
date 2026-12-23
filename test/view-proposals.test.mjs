@@ -352,3 +352,17 @@ test('放不进的带着原因：报给助手的话里写在路径后面', async
   await assert.rejects(capability.compute('p-1', { by: 5 }, { docs, boxes: {} }, { settle }), { message: '新的白板标题等 2 个放不进白板，可以请助手改一改' });
   assert.equal(sent('proposals/p-1/trouble')[0].body.message, '白板认不出这些元素：board/meta（撤销退不回来）、elements/x');
 });
+
+test('按版本记录认出的重发：回执带来的内容比这一批新，事件没到之前就算越过这一批那一版，依据等它到', async (t) => {
+  const { capability, take } = await setup(t);
+  take({ type: 'snapshot', epoch: 'f', seq: 0, version: 4, documents: [] });
+  take({ type: 'write-end', receipt: { epoch: 'f', seq: 1, version: 4, current: 5, recorded: true } });
+  assert.equal(capability.isPast(4), true);
+  let basis = null;
+  capability.basis().then((one) => (basis = one));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(basis, null);
+  take({ type: 'change', epoch: 'f', seq: 1, version: 5, changes: {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(basis, { kind: 'artifact', version: 5 });
+});

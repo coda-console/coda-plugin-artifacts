@@ -4,7 +4,7 @@
 // - 两边改到同一些行：再按词切开合一次（diff.mjs 的 tokens）。词上不重叠就合上；还重叠才算冲突。
 // - 冲突以整段行为单位。默认两边的整段都留在结果里（按字典序排，交换 mine、theirs 结果一样）；
 //   conflict: 'mine' | 'theirs' 时结果只用那一边，另一边在 conflicts 里，一个字不丢。
-import { dominantEol, lineDiff, lines, textHunks, tokenDiff, tokens } from './diff.mjs';
+import { abut, dominantEol, lineDiff, lines, textHunks, tokenDiff, tokens } from './diff.mjs';
 
 // 底稿 base（数组）上两边的改动段归成簇：重叠的归一簇；只挨着不算重叠，同一处的两个插入算。
 function clusters(base, mine, theirs, differ) {
@@ -37,11 +37,16 @@ function sideOf(base, side, cluster, which) {
 
 // 结果是照着「我的」那份改出来的：留几个字、去掉几个字、加上几个字，一路记成改动。
 // 直接记，不拿合完的结果和我的那份再比一遍：比出来的可能把别人的字认成我刚打的（正好有一样的字），之后撤销会退错。
+// 每次接上去的是整行或整词，和前面的在哪一份里都不挨着时，单独的 \r 后面接上 \n 会凑成一个换行：那个 \n 写成 \r（diff.mjs 的 abut）。
 function writer(mine) {
   let text = '';
   let at = 0; // 我的那份用到哪了
   const changes = [];
-  const change = (drop, insert) => {
+  const pass = (length) => {
+    text += mine.slice(at, at + length);
+    at += length;
+  };
+  const splice = (drop, insert) => {
     if (drop === 0 && insert === '') return;
     const last = changes.at(-1);
     if (last && last.to === at) {
@@ -53,18 +58,21 @@ function writer(mine) {
   };
   return {
     keep(length) {
-      text += mine.slice(at, at + length);
-      at += length;
+      const piece = mine.slice(at, at + length);
+      const feeds = abut(text, piece) === piece ? 0 : /^\n+/.exec(piece)[0].length;
+      splice(feeds, '\r'.repeat(feeds));
+      pass(length - feeds);
     },
-    change,
+    change: (drop, insert) => splice(drop, abut(text, insert)),
     /** 这里原来是 `before`（和我的那份一样），换成对方的 `after`。 */
     become(before, after) {
       const start = at;
-      for (const hunk of textHunks(before, after)) {
-        this.keep(start + hunk.oldStart - at);
-        change(hunk.oldEnd - hunk.oldStart, after.slice(hunk.newStart, hunk.newEnd));
+      const next = abut(text, after);
+      for (const hunk of textHunks(before, next)) {
+        pass(start + hunk.oldStart - at);
+        splice(hunk.oldEnd - hunk.oldStart, next.slice(hunk.newStart, hunk.newEnd));
       }
-      this.keep(start + before.length - at);
+      pass(start + before.length - at);
     },
     text: () => text,
     changes,
@@ -114,7 +122,7 @@ export function mergeInto(base, mine, theirs, { conflict = 'both' } = {}) {
   const eol = dominantEol(base) ?? (mine.includes('\r\n') || theirs.includes('\r\n') ? '\r\n' : '\n');
   // 接下来要写 `tail`。前面停在半行上（某一边删掉了末尾换行）而后面还有内容时补一个换行，不把两行粘成一行。
   const seam = (tail) => {
-    if (out.text() !== '' && tail !== '' && !out.text().endsWith('\n')) out.change(0, eol);
+    if (out.text() !== '' && tail !== '' && !/[\r\n]$/.test(out.text())) out.change(0, eol);
   };
   let at = 0;
   for (const cluster of clusters(b, m, t, lineDiff)) {

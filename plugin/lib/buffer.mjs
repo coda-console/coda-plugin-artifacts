@@ -399,12 +399,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     // 版本记录里认得的编号（重启过，或回执已经不在内存里）：不再执行，回现在的样子。原来写出的是版本 `v`；
-    // 不能回当时的回执：它的纪元已经没有了，用旧内容配现在的序号会盖掉之后别人的改动。
+    // 不能回当时的回执：它的纪元已经没有了，用旧内容配现在的序号会盖掉之后别人的改动。回的内容是第几版另说（current，和快照的 version 同一个）。
     replayWrite({ v, paths }, writes) {
       const all = [...new Set([...writes.map((write) => write.path), ...paths])];
       const documents = Object.fromEntries(all.map((path) => [path, this.documents.get(path) ?? null]));
       const hashes = Object.fromEntries(all.map((path) => [path, documentHash(documents[path])]));
-      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: v, recorded: true };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: v, current: this.version, recorded: true };
     }
 
     // before：归属到这个条目的第一个版本之前的版本（版本号接连编下去，所以是前一号；没有更早的版本为 null）。和 history.mjs 的 itemFacts 同一个值。

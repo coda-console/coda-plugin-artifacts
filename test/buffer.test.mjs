@@ -188,7 +188,7 @@ test('写入编号是重放时唯一的保护：新建的元素没有 ifMatch，
   for (let n = 0; n < 200; n += 1) receipts.push(await buffer.write(id, [{ op: 'update', path: 'elements/e4', patch: { text: `第 ${n} 批` } }], { actor: 'person', writeId: `fill-${n}` }));
   assert.deepEqual(await buffer.write(id, [{ op: 'update', path: 'elements/e4', patch: { text: '不该执行' } }], { actor: 'person', writeId: 'fill-199' }), receipts[199]);
   const replayed = await buffer.write(id, create, { actor: 'person', writeId: 'new-1' });
-  assert.deepEqual([replayed.recorded, replayed.seq, replayed.version], [true, receipts[199].seq, first.version]);
+  assert.deepEqual([replayed.recorded, replayed.seq, replayed.version, replayed.current], [true, receipts[199].seq, first.version, receipts[199].version]);
   assert.equal((await buffer.snapshot(id)).documents.find((doc) => doc.path === 'elements/n1').data.text, 'agent 改的');
 });
 
@@ -209,7 +209,7 @@ test('写入编号记在版本记录里：重启后同号重发交回现在的�
   // 同号的重发，内容一样不一样都只认编号（和在内存里时一样）：第一次碰这个文件就是它，也认得。
   for (const writes of [set('elements/e3', '人改的'), set('elements/e4', '不该执行')]) {
     const replayed = await again.write(id, writes, { actor: 'person', session: 's1', writeId: 'w1' });
-    assert.deepEqual([replayed.recorded, replayed.version, replayed.documents['elements/e3'].text], [true, first.version, '别人又改的']);
+    assert.deepEqual([replayed.recorded, replayed.version, replayed.current, replayed.documents['elements/e3'].text], [true, first.version, first.version + 1, '别人又改的']);
   }
   assert.equal((await again.snapshot(id)).version, first.version + 1);
   assert.equal((await again.write(id, set('elements/e4', '执行了'), { actor: 'person', session: 's1', writeId: 'noop' })).recorded, undefined);

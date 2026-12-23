@@ -1,7 +1,7 @@
 // 同步核心（plugin/lib/text/sync.mjs）：人打字、别人同时改、请求丢失和迟到。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fromEditor, toEditor } from '../plugin/lib/text/sync.mjs';
+import { fromEditor, fromReceipt, toEditor } from '../plugin/lib/text/sync.mjs';
 import { random } from './support/random.mjs';
 import { serverEdit, world } from './support/sync-world.mjs';
 
@@ -232,6 +232,45 @@ test('换行符：没改到的行原样，改了的行沿用原来的，新行�
   serverEdit(w.server, 'agent', (text) => text.replace('甲', '甲甲'));
   await settled(w);
   assert.equal(w.server.now().text, '甲甲\r\n乙\n丙！\r\n\r\n丁');
+});
+
+test('以单独的 \\r 结尾的行后面接上空行：空行的换行也写成 \\r，不和它并成一个 \\r\\n', () => {
+  const check = (raw, edited, written) => {
+    assert.equal(toEditor(fromEditor(raw, edited)), edited);
+    assert.equal(fromEditor(raw, edited), written);
+  };
+  check('a\rb\nc\n', 'a\n\nb\nc\n', 'a\r\rb\nc\n'); // 新插的空行
+  check('a\rb\nc\n', 'a\n\n\n\nb\nc\n', 'a\r\r\r\rb\nc\n');
+  check('a\rb\nc\n', 'a\n\nc\n', 'a\r\rc\n'); // 夹在中间那一行的字删光
+  check('a\rb\n\n\nc\r\n', 'a\n\n\nc\n', 'a\r\r\rc\r\n'); // 删掉整行，两个没改过的原行挨到一起
+  check('a\rb\n\r\nc\n', 'a\n\nc\n', 'a\r\r\nc\n'); // 接的是 \r\n 的空行：本来就分得开
+});
+
+test('按版本记录认出的重发：正文是第几版看 current，没给就不知道，不拿当初写成的那一版顶替', () => {
+  const receipt = { epoch: 'e', seq: 4, documents: { a: { text: '现在的' } }, hashes: { a: 'h' }, version: 2 };
+  const versionOf = (more) => fromReceipt({ ...receipt, ...more }, 'a').version;
+  assert.equal(versionOf({}), 2);
+  assert.equal(versionOf({ recorded: true, current: 3 }), 3);
+  assert.equal(versionOf({ recorded: true }), undefined);
+  assert.equal(versionOf({ recorded: true, current: null }), undefined);
+});
+
+test('随机：三种换行混着的底稿，插行、删行、清空行，写回去再读回来还是编辑器里的字', () => {
+  const rng = random(20261223);
+  for (let round = 0; round < 3000; round += 1) {
+    const row = () => rng.pick(['', '', 'a', 'b', '甲 乙']);
+    const raw = Array.from({ length: 1 + rng.int(8) }, () => row() + rng.pick(['\r', '\n', '\r\n'])).join('') + rng.pick(['', '尾']);
+    const rows = toEditor(raw).split('\n');
+    for (let n = rng.int(4); n >= 0; n -= 1) {
+      const at = rng.int(rows.length);
+      const kind = rng.int(3);
+      if (kind === 0) rows.splice(at, 0, row());
+      else if (kind === 1 && rows.length > 1) rows.splice(at, 1);
+      else rows[at] = '';
+    }
+    const edited = rows.join('\n');
+    assert.equal(toEditor(fromEditor(raw, edited)), edited, JSON.stringify({ round, raw, edited }));
+  }
 });
 
 test('服务端拒收（太大之类）不反复重交，人再改了才再试', async () => {
