@@ -107,14 +107,22 @@ interface Picked {
  * 删光了又写上别的，都不是；别处在两截中间写了字（没碰掉一个字）的，几截合起来算一处。有几处换的是一样的字时，按先后配得最多的算。
  * `whole(start, end)`：这几段的两头是不是都断得开。
  */
-const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolean, whole: (start: number, end: number) => boolean): Picked[] => {
+export const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolean, whole: (start: number, end: number) => boolean): Picked[] => {
+  /** 同一截断不断得开只问一次：要翻正文。 */
+  const known = new Map<number, boolean>();
+  const sound = (start: number, end: number): boolean => {
+    const key = start * (found.length + 1) + end;
+    let answer = known.get(key);
+    if (answer === undefined) known.set(key, (answer = whole(start, end)));
+    return answer;
+  };
   /** 从 `found` 的第 `start` 段起，正好凑成 `one` 的到哪一段为止；凑不成是 0。 */
   const until = ({ cut, put }: Swap, start: number): number => {
     if (!undoing) [cut, put] = [put, cut];
     let [end, off, on] = [start, '', ''];
     do [off, on] = [off + found[end]!.cut, on + found[end++]!.put];
     while (end < found.length && (off !== cut || on !== put) && cut.startsWith(off) && put.startsWith(on));
-    return off === cut && on === put && whole(start, end) ? end : 0;
+    return off === cut && on === put && sound(start, end) ? end : 0;
   };
   const picked: Picked[] = [];
   const take = (swap: Swap, start: number, end: number): void => void picked.push({ swap, hunks: found.slice(start, end) });
@@ -122,25 +130,55 @@ const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolea
   let [n, k, last, end] = [0, 0, wanted.length, found.length];
   for (; n < last && k < end && until(wanted[n]!, k) === k + 1; [n, k] = [n + 1, k + 1]) take(wanted[n]!, k, k + 1);
   while (last > n && end > k && until(wanted[last - 1]!, end - 1) === end) [last, end] = [last - 1, end - 1];
-  /** `most[i][j]`：`wanted` 从第 n + i 处、`found` 从第 k + j 段起，中间这些最多配得上几处。 */
-  const most = Array.from({ length: last - n + 1 }, () => new Uint32Array(end - k + 1));
-  const matched = (i: number, j: number): number => {
-    const to = until(wanted[n + i]!, k + j);
-    return to > end ? 0 : to;
+  // 不挨着别的段、自己两头又断不开的，和谁合起来都配不上：先放一边。`open` 是中间剩下的那几段。
+  const alone = (at: number): boolean => found[at - 1]?.to !== found[at]!.from && found[at + 1]?.from !== found[at]!.to;
+  const open: number[] = [];
+  for (let at = k; at < end; at += 1) if (!alone(at) || sound(at, at + 1)) open.push(at);
+  const rows = last - n;
+  /** 中间的第 `i` 处从 `open` 的第 `j` 段起配掉几段；配不上是 0。 */
+  const size = (i: number, j: number): number => {
+    const to = until(wanted[n + i]!, open[j]!);
+    return to > end ? 0 : Math.max(0, to - open[j]!);
   };
-  for (let i = last - n - 1; i >= 0; i -= 1) {
-    for (let j = end - k - 1; j >= 0; j -= 1) {
-      const to = matched(i, j);
-      most[i]![j] = Math.max(most[i + 1]![j]!, most[i]![j + 1]!, to ? 1 + most[i + 1]![to - k]! : 0);
+  /**
+   * 从第 `i` 处、第 `j` 段往后配得最多时，剩下几处、几段没配上，叫它的差。几百处里通常只有几处对不上，所以不填整张表，从末尾起按差
+   * 一层一层往前找：`reach[d]` 记着每条斜线（`i - j` 不变）上，差不超过 `d` 的最靠前到哪个 `i`。同一条斜线上越靠前差越大，记一个就够；
+   * 差和离末尾那条斜线多远同奇偶，隔一条记一条。
+   */
+  const base = rows - open.length;
+  const reach: Int32Array[] = [];
+  const far = rows + 1;
+  /** 第 `d` 层从哪条斜线记起：出了界的不记。 */
+  const lowest = (d: number): number => base - d + 2 * Math.max(0, Math.ceil((d - rows) / 2));
+  const nearest = (d: number, diagonal: number): number => reach[d]?.[(diagonal - lowest(d)) / 2] ?? far;
+  const within = (d: number, i: number, j: number): boolean => i >= nearest(d, i - j);
+  for (let d = 0; rows > 0 && open.length > 0 && !within(d - 1, 0, 0); d += 1) {
+    const low = lowest(d);
+    const layer = new Int32Array((Math.min(rows, base + d) - low >> 1) + 1);
+    for (let slot = 0; slot < layer.length; slot += 1) {
+      const diagonal = low + 2 * slot;
+      const least = Math.max(0, diagonal);
+      let i = d === 0 ? rows : Math.max(least, Math.min(nearest(d - 1, diagonal + 1) - 1, nearest(d - 1, diagonal - 1)));
+      for (; i > least; i -= 1) {
+        const many = size(i - 1, i - 1 - diagonal);
+        if (many === 0 || (many > 1 && !within(d - many + 1, i, i - 1 - diagonal + many))) break;
+      }
+      layer[slot] = i;
     }
+    reach.push(layer);
   }
-  for (let [i, j] = [0, 0]; n + i < last && k + j < end; ) {
-    const to = matched(i, j);
-    if (to && most[i]![j] === 1 + most[i + 1]![to - k]!) {
-      take(wanted[n + i]!, k + j, to);
-      [i, j] = [i + 1, to - k];
-    } else if (most[i]![j] === most[i + 1]![j]) i += 1;
-    else j += 1;
+  // 照先后走一遍：能配、配了又不少配的就配，不然跳过一处，再不然跳过一段。
+  for (let [i, j, at, d] = [0, 0, k, reach.length - 1]; i < rows && j < open.length; ) {
+    const usable = open[j] === at;
+    const many = usable ? size(i, j) : 0;
+    if (many > 0 && within(d - many + 1, i + 1, j + many)) {
+      take(wanted[n + i]!, at, at + many);
+      [i, j, at, d] = [i + 1, j + many, at + many, d - many + 1];
+    } else if (within(d - 1, i + 1, j)) [i, d] = [i + 1, d - 1];
+    else {
+      at += 1;
+      if (usable) [j, d] = [j + 1, d - 1];
+    }
   }
   for (; last < wanted.length; [last, end] = [last + 1, end + 1]) take(wanted[last]!, end, end + 1);
   return picked;

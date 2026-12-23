@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { wordwise } from '../plugin/lib/text/diff.mjs';
-import { changesBetween, fromEditor, toEditor } from '../plugin/lib/text/sync.mjs';
+import { changesBetween, fromEditor, toEditor, turnsOf } from '../plugin/lib/text/sync.mjs';
 import { textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
-import { headlessEditor } from './support/headless-markdown.mjs';
+import { headlessEditor, intact } from './support/headless-markdown.mjs';
 import { serverEdit, world } from './support/sync-world.mjs';
 
 function start(raw) {
@@ -771,6 +771,132 @@ test('采纳改两处，别处把其中一处接长了：另一处照样退、�
   w.other((text) => text.replace('0.75', '0.7'));
   await w.settle();
   assert.equal(await press(w, 'undo'), '透明度 0.5。\n高度 30。\n');
+});
+
+/** `lines` 行各改一个数的一次采纳；别处把首尾两行的接长。`value(n)` 是第 n 行的 [采纳前, 采纳后]。回答问了几次断不断得开。 */
+const many = (lines, value) => {
+  const text = (side) => Array.from({ length: lines }, (_, n) => `项目${n}：${value(n)[side]}。\n`).join('');
+  const [before, after] = [text(0), text(1)];
+  const editor = headlessEditor(before, { now: () => 0, tools, onChange() {} });
+  const turns = turnsOf(before, after);
+  let asked = 0;
+  editor.port.step(wordwise(before, changesBetween(before, after)), undefined, undefined, { ...turns, whole: (...args) => (asked += 1) && turns.whole(...args) });
+  asked = 0;
+  const [first, last] = [after.indexOf('。'), after.lastIndexOf('。')];
+  editor.port.apply([{ from: first, to: first, insert: '6' }, { from: last, to: last, insert: '6' }], { actor: 'agent' });
+  assert.deepEqual(editor.steps(), { undo: true, redo: false });
+  const seen = asked;
+  editor.undo();
+  assert.equal(editor.text(), Array.from({ length: lines }, (_, n) => `项目${n}：${n === 0 || n === lines - 1 ? `${value(n)[1]}6` : value(n)[0]}。\n`).join(''));
+  return seen;
+};
+test('一次采纳几百处，别处接长了首尾两处：只退中间的；断不断得开每处只问几次，处数翻倍、次数也只翻倍', () => {
+  for (const value of [() => ['40', '9'], (n) => [`${n}40`, `${n}9`]]) {
+    const [once, twice] = [many(400, value), many(800, value)];
+    assert.ok(once < 400 * 12, `400 处问了 ${once} 次`);
+    assert.ok(twice < once * 2.2, `400 处 ${once} 次，800 处 ${twice} 次`);
+  }
+});
+
+/** 照定义算的「配得最多」：整张表填满，先按先后、能配就配。对照用，又慢又直白。 */
+function tabled(found, wanted, undoing, whole) {
+  const until = ({ cut, put }, start) => {
+    if (!undoing) [cut, put] = [put, cut];
+    for (let [end, off, on] = [start, '', '']; end < found.length; ) {
+      [off, on] = [off + found[end].cut, on + found[end].put];
+      end += 1;
+      if (off === cut && on === put) return whole(start, end) ? end : 0;
+      if (!cut.startsWith(off) || !put.startsWith(on)) return 0;
+    }
+    return 0;
+  };
+  const picked = [];
+  const take = (swap, start, end) => picked.push({ swap, hunks: found.slice(start, end) });
+  let [n, k, last, end] = [0, 0, wanted.length, found.length];
+  for (; n < last && k < end && until(wanted[n], k) === k + 1; [n, k] = [n + 1, k + 1]) take(wanted[n], k, k + 1);
+  while (last > n && end > k && until(wanted[last - 1], end - 1) === end) [last, end] = [last - 1, end - 1];
+  const matched = (i, j) => (until(wanted[i], j) > end ? 0 : until(wanted[i], j));
+  const most = Array.from({ length: last + 1 }, () => new Uint32Array(end + 1));
+  for (let i = last - 1; i >= n; i -= 1) for (let j = end - 1; j >= k; j -= 1) most[i][j] = Math.max(most[i + 1][j], most[i][j + 1], matched(i, j) ? 1 + most[i + 1][matched(i, j)] : 0);
+  for (let [i, j] = [n, k]; i < last && j < end; ) {
+    const to = matched(i, j);
+    if (to && most[i][j] === 1 + most[i + 1][to]) {
+      take(wanted[i], j, to);
+      [i, j] = [i + 1, to];
+    } else if (most[i][j] === most[i + 1][j]) i += 1;
+    else j += 1;
+  }
+  for (; last < wanted.length; [last, end] = [last + 1, end + 1]) take(wanted[last], end, end + 1);
+  return picked;
+}
+/** 一组几段：`wanted` 里的大多照样在 `found` 里，有的没了、有的拆成几截、有的换成别的，有几处两头断不开。 */
+function matching(seed) {
+  let state = seed;
+  const int = (n) => {
+    state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0;
+    return ((state ^ (state >>> 13)) >>> 0) % n;
+  };
+  const kinds = 1 + int(3);
+  const word = () => Array.from({ length: int(4) }, () => 'ab'[int(kinds > 1 ? 2 : 1)]).join('');
+  const undoing = int(2) === 0;
+  const wanted = Array.from({ length: int(9) }, () => ({ cut: word(), put: word() }));
+  const pieces = [];
+  for (const { cut, put } of wanted) {
+    const roll = int(8);
+    const [off, on] = undoing ? [cut, put] : [put, cut];
+    if (roll === 0) continue;
+    if (roll === 1) pieces.push({ cut: word(), put: on });
+    else if (roll < 4) {
+      const [a, b] = [int(off.length + 1), int(on.length + 1)];
+      pieces.push({ cut: off.slice(0, a), put: on.slice(0, b) }, { cut: off.slice(a), put: on.slice(b) });
+    } else pieces.push({ cut: off, put: on });
+    if (roll === 7) pieces.push({ cut: word(), put: word() });
+  }
+  let at = 0;
+  const found = pieces.map((one) => {
+    const from = (at += int(3) === 0 ? 0 : 1);
+    at += one.cut.length;
+    return { from, to: at, ...one };
+  });
+  // 哪几个边界断不开：挨着的几段合起来看，只看整截的两头。
+  const torn = new Set(Array.from({ length: int(5) }, () => int(at + 1)));
+  const whole = (start, end) => {
+    for (let n = start; n < end; n += 1) {
+      const { from } = found[n];
+      while (n + 1 < end && found[n + 1].from === found[n].to) n += 1;
+      if (torn.has(from) || torn.has(found[n].to)) return false;
+    }
+    return true;
+  };
+  return [found, wanted, undoing, whole];
+}
+test('哪几处还整处在：和照定义填整张表算出来的一模一样，挑的也是同几处', () => {
+  let [some, joined, dropped] = [0, 0, 0];
+  for (let seed = 1; seed <= 20_000; seed += 1) {
+    const given = matching(seed);
+    const [mine, theirs] = [intact(...given), tabled(...given)];
+    const [found, wanted] = given;
+    const places = (list) => list.map(({ swap, hunks }) => [wanted.indexOf(swap), ...hunks.map((one) => found.indexOf(one))].join());
+    assert.deepEqual(places(mine), places(theirs), `种子 ${seed}`);
+    if (mine.length > 0) some += 1;
+    if (mine.some(({ hunks }) => hunks.length > 1)) joined += 1;
+    if (mine.length > 0 && mine.length < wanted.length) dropped += 1;
+  }
+  assert.ok(some > 10_000 && joined > 3000 && dropped > 5000, `${some} ${joined} ${dropped}`);
+});
+test('哪几处还整处在：几百处里只差几处，看的次数跟着处数走，不跟着处数的平方走', () => {
+  /** `size` 处，首尾两处两头断不开。回答看了几眼要换的字。 */
+  const looks = (size, text) => {
+    let count = 0;
+    const wanted = Array.from({ length: size }, (_, n) => ({ get cut() { count += 1; return text(n); }, put: 'x' }));
+    const found = wanted.map((_, n) => ({ from: n * 10, to: n * 10 + 1, cut: text(n), put: 'x' }));
+    assert.equal(intact(found, wanted, true, (start) => start > 0 && start < size - 1).length, size - 2);
+    return count;
+  };
+  for (const text of [() => '9', (n) => `${n}九`]) {
+    const [once, twice] = [looks(400, text), looks(800, text)];
+    assert.ok(twice < once * 2.2, `400 处 ${once} 次，800 处 ${twice} 次`);
+  }
 });
 
 test('打了马上又删掉的字留下空的一步：按一下撤销越过它，按钮不为它亮', async () => {
