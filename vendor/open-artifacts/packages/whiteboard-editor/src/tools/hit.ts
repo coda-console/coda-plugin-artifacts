@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Hit testing for presses: the element under a point (with the section
  * fallback a press on empty space inside a section gets), where an arrow end
@@ -5,7 +6,7 @@
  * constraint Shift puts on lines.
  *
  * Everything takes a {@link HitContext} so it can be tested without stores;
- * {@link hitContext} builds one from the live board, measures and camera.
+ * {@link hitContext} builds one from the board as seen, measures and camera.
  */
 
 import {
@@ -36,7 +37,8 @@ import {
 import { visibleRect, type Point, type Rect } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { shownMeasures } from '../state/measures.ts';
+import { seenBoard, useShownBoard } from '../state/shown-board.ts';
 import { SIDE_DOT_OFFSET_PX } from './place.ts';
 
 /** What hit tests look at. */
@@ -53,17 +55,26 @@ export interface HitContext {
   view: Rect;
 }
 
-/** A hit context over the live board, measures and camera. */
+/** A hit context over the board as seen, measures and camera. */
 export function hitContext(): HitContext {
-  const { board, byId } = useBoard.getState();
+  const { elements, byId } = seenBoard();
   const { camera, width, height } = useCamera.getState();
   return {
-    elements: board.content.elements,
+    elements,
     byId,
-    measures: currentMeasures(),
+    measures: shownMeasures(),
     zoom: camera.zoom,
     view: visibleRect(camera, width || Infinity, height || Infinity),
   };
+}
+
+/** Whether what is on top at a point is only in a preview: it is not on the board, so nothing under it is meant. */
+export function previewOnTop(point: Point, pointerType: string): boolean {
+  const { board, byId } = useShownBoard.getState();
+  if (board === useBoard.getState().board) return false;
+  const zoom = useCamera.getState().camera.zoom;
+  const top = topElementAt(board.content.elements, point.x, point.y, hitSlop(pointerType, zoom), shownMeasures(), byId, zoom);
+  return top !== undefined && !useBoard.getState().byId.has(top.id);
 }
 
 /** The topmost element at a point (see core `topElementAt`). */

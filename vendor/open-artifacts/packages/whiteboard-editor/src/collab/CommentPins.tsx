@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时和预览旧版本时不画标记；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时和预览旧版本时不画标记；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -20,9 +20,9 @@ import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
-import { useShownBoard } from '../state/shown-board.ts';
+import { seenBoard, useShownBoard } from '../state/shown-board.ts';
 import { useVersionHistory } from '../services/version-history.ts';
-import { useMeasures } from '../state/measures.ts';
+import { shownMeasures, useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
 import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
 
@@ -88,7 +88,7 @@ export function CommentPins() {
     [drawn, measures, board.zoom],
   );
   // A dragged pin lands on the element under its tip, at that point.
-  const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, elements, measures, board.zoom), [elements, measures, board.zoom]);
+  const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, seenBoard().elements, shownMeasures(), board.zoom), [board.zoom]);
 
   if (hidden || previewing) return null;
   return (

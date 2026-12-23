@@ -8,6 +8,22 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/state/shown-board.ts` | 加 `seenBoard`（真的元素，摆在预览画着的位置；只在预览里有的不算）和 `seenPlaces`（手势只把自己动的那几个、自己写的那几项摆到画着的位置，取消时摆回）。裁剪中的图片和正在改字的一样，照真的画。 |
+| `whiteboard-editor/src/tools/hit.ts`、`tools/select.ts` | 按住、框选、双击、箭头接头按画面上的位置认；点在只有预览里有的元素上，不动它下面的（手指仍可平移）。 |
+| `whiteboard-editor/src/tools/select.ts`、`services/actions.ts`、`selection/transform.ts` | 拖动、⌥ 复制、创建副本、方向键微移、对齐、整理、改大小、旋转、按角度转、箭头路径、点圆点加一个：从看到的位置算（对齐吸附对着画着的邻居），只写原来就写的那几项。 |
+| `whiteboard-editor/src/collab/comments.ts`、`CommentPins.tsx`、`AreaGrip.tsx` | 批注落点按画面上的位置认。 |
+| `editor-kit/src/collab/TunePanel.tsx`、`cds/comments.css`（连同生成的 `comments-css.ts`） | 手指在滑杆上竖着滑是滚动，横着过一小段才算拖，点一下仍取值；二维方块、鼠标、笔照旧。 |
+
+`whiteboard-editor/src/tools/sticker.ts`：给选中的东西投票仍按真的位置落，票跟着它。
+
+还照真的位置认的：橡皮擦笔迹、右键菜单判断点没点在选区里、悬停保持、⌘C 多张复制的相对位置；贴纸工具点在被挪过的卡片上，贴纸写在点的地方，宿主按真的位置认。
+
 ## 2026-12-23：文档编辑器评审后改的
 
 路径相对 `packages/`。

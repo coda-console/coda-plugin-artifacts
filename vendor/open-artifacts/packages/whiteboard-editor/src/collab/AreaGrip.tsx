@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The corner grip of an area drawn to ask or comment about, in screen
  * units: a small dot marks the area's origin (its top-left corner), and the
@@ -11,9 +11,9 @@ import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { boardToScreen, screenToBoard, type Point } from '../lib/camera.ts';
 import { useAsk } from '../state/ask.ts';
-import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { seenBoard } from '../state/shown-board.ts';
+import { shownMeasures } from '../state/measures.ts';
 import { AREA_PICK_MIN_PX } from './area-pick.ts';
 import { areaCornerPoint, areaFromCorners, oppositeCorner, type AreaCorner } from './ask-marks.ts';
 import { areaCommentDraft, isCommentDraft, useComments } from './comments.ts';
@@ -86,9 +86,9 @@ export function AreaGrips() {
           box={commentArea}
           label="拖动调整区域大小"
           resize={(rect) => {
-            const elements = useBoard.getState().board.content.elements;
+            const { elements } = seenBoard();
             const zoom = useCamera.getState().camera.zoom;
-            useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, currentMeasures(), zoom));
+            useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, shownMeasures(), zoom));
           }}
         />
       ) : null}

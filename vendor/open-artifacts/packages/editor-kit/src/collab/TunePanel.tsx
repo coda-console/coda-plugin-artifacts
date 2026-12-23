@@ -63,38 +63,62 @@ const percent = (value: number): string => `${Math.round(clamp(value, 0, 1) * 10
  * The element captures the pointer: the comments layer keeps its pointer events to itself, so nothing above it hears
  * the drag.
  */
-function useDragOver(disabled: boolean, onAt: (x: number, y: number) => void): HTMLAttributes<HTMLDivElement> {
+function useDragOver(disabled: boolean, onAt: (x: number, y: number) => void, scrolls = false): HTMLAttributes<HTMLDivElement> {
   const pointer = useRef<number | null>(null);
+  // A finger on something the panel scrolls past: where it landed, until it has gone far enough to tell which way.
+  const landed = useRef<{ x: number; y: number } | null>(null);
   const hold = useContext(Holding);
   const take = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
     onAt(clamp((event.clientX - box.left) / box.width, 0, 1), clamp((event.clientY - box.top) / box.height, 0, 1));
   };
+  const grab = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    landed.current = null;
+    hold(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic events carry no capturable pointer, and a lifted one none either.
+    }
+    event.currentTarget.querySelector<HTMLElement>('[role="slider"]')?.focus({ preventScroll: true });
+    take(event);
+  };
   const end = (event: ReactPointerEvent): void => {
     if (pointer.current !== event.pointerId) return;
     pointer.current = null;
-    hold(false);
+    if (landed.current === null) hold(false);
+    landed.current = null;
   };
   return {
     onPointerDown(event) {
       if (disabled || event.button !== 0 || pointer.current !== null) return;
-      event.preventDefault();
       pointer.current = event.pointerId;
-      hold(true);
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Synthetic events carry no capturable pointer.
+      if (scrolls && event.pointerType === 'touch') {
+        landed.current = { x: event.clientX, y: event.clientY };
+        return;
       }
-      event.currentTarget.querySelector<HTMLElement>('[role="slider"]')?.focus({ preventScroll: true });
-      take(event);
+      event.preventDefault();
+      grab(event);
     },
     onPointerMove(event) {
-      if (pointer.current === event.pointerId) take(event);
+      if (pointer.current !== event.pointerId) return;
+      const from = landed.current;
+      if (from === null) return take(event);
+      const [along, across] = [Math.abs(event.clientX - from.x), Math.abs(event.clientY - from.y)];
+      if (Math.max(along, across) < 6) return;
+      if (across > along) end(event);
+      else grab(event);
     },
-    onPointerUp: end,
+    onPointerUp(event) {
+      // A tap takes the value where it landed.
+      if (pointer.current === event.pointerId && landed.current !== null) grab(event);
+      end(event);
+    },
     onPointerCancel: end,
-    onLostPointerCapture: end,
+    // A finger's own capture moving from the thumb to the track is not the end of the drag.
+    onLostPointerCapture: (event) => {
+      if (event.target === event.currentTarget) end(event);
+    },
     onContextMenu: (event) => event.preventDefault(),
   };
 }
@@ -105,7 +129,7 @@ function Slider({ control, value, disabled, onChange }: ControlProps<'slider', n
     const held = clamp(Math.round((min + Math.round((next - min) / step) * step) * 1e6) / 1e6, min, max);
     if (held !== value) onChange(held);
   };
-  const drag = useDragOver(disabled, (x) => to(min + x * (max - min)));
+  const drag = useDragOver(disabled, (x) => to(min + x * (max - min)), true);
   // Fine steps are for dragging: an arrow key moves at least a hundredth of the range.
   const keyStep = Math.max(1, Math.round((max - min) / 100 / step)) * step;
   const key = (event: ReactKeyboardEvent): void => {

@@ -581,7 +581,7 @@
   .cds-tune-ends { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
 
   /* The whole height of a slider takes the press; dragging it never scrolls the card or the page. */
-  .cds-tune-slider { position: relative; display: flex; height: var(--cds-h-control-nested); align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .cds-tune-slider { position: relative; display: flex; height: var(--cds-h-control-nested); align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
   .cds-tune-slider[data-disabled], .cds-tune-pad[data-disabled] { opacity: 0.45; }
   .cds-tune-slider-track { width: calc(100% + 14px); height: 4px; margin-inline: -7px; padding-inline: 7px; border-radius: 999px; background: linear-gradient(90deg, var(--cds-fill-accent) 7px, var(--cds-border-strong) 7px); }
   .cds-tune-slider-fill { display: block; height: 100%; background: var(--cds-fill-accent); }

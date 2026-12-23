@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
@@ -37,6 +37,7 @@ import {
   unionBounds,
   withoutLockedIds,
   withoutLockedIdsUnlessAll,
+  type BoardContent,
   type BoardElement,
   type Box,
   type CarriedArrowEnds,
@@ -48,7 +49,8 @@ import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } f
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
 import { useAsk } from '../state/ask.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { shownMeasures } from '../state/measures.ts';
+import { MOVED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -56,7 +58,7 @@ import { setLiftedElements } from '../elements/view-state.ts';
 import { videoClickedRecently } from '../elements/video-playback.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { panGesture } from './hand.ts';
-import { containerAtPoint, hitContext, hitElementAt, pressTargetAt, type HitContext } from './hit.ts';
+import { containerAtPoint, hitContext, hitElementAt, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
 import { LASSO, isGathering, lassoPick, setGathering } from './lasso.ts';
 import { PEN_DOUBLE_TAP, isTouchScreenPen, pressKind } from './pen-input.ts';
 import { penPressWhileTyping } from './pen-text.ts';
@@ -352,6 +354,8 @@ export interface MoveState {
   origins: Map<ElementId, Point>;
   /** Free arrow ends that move along. */
   freeEnds: CarriedArrowEnds;
+  /** Puts what a preview drew elsewhere back where it was (see `seenPlaces`). */
+  back: (content: BoardContent) => BoardContent;
   /** Boxes of the moving items at the start (riders and arrows left out), for snapping. */
   startBoxes: Box[];
   /** Boxes of the items staying put. */
@@ -366,8 +370,8 @@ export interface MoveState {
  * Returns `undefined` when nothing can move (locked, or a refused copy).
  */
 export function startMove(hit: ElementId, start: Point, options: { additive: boolean; duplicate: boolean }): MoveState | undefined {
-  let elements = boardElements();
-  const measures = currentMeasures();
+  let { elements } = seenBoard();
+  const measures = shownMeasures();
   const selection = selectedIds();
   const group = expandSelectionToGroups(elements, new Set([hit]), selection);
   let ids: ReadonlySet<ElementId> = options.additive ? new Set([...selection, ...group]) : selection.has(hit) ? selection : group;
@@ -382,7 +386,7 @@ export function startMove(hit: ElementId, start: Point, options: { additive: boo
     const made = duplicateIds(ids, 0, '创建副本', key);
     if (made === undefined) return undefined;
     copyIds = new Set(made);
-    elements = boardElements();
+    elements = seenBoard().elements;
     ids = topLevelSelectedIds(elements, copyIds, measures);
     copies = ids.size;
     useSelection.getState().select([...ids]);
@@ -409,6 +413,7 @@ export function startMove(hit: ElementId, start: Point, options: { additive: boo
     riders: moving.riders,
     origins,
     freeEnds,
+    back: seenPlaces(moving.ids, MOVED_FIELDS).back,
     startBoxes,
     still: stillBoxes(elements, moving.ids, measures),
     copies,
@@ -488,7 +493,7 @@ function moveGesture(move: MoveState): Gesture {
     },
     cancel() {
       stop();
-      editContent((content) => applyMoveDrag(content, { dx: 0, dy: 0, origins: move.origins, freeEnds: move.freeEnds }), { label: move.label, coalesce: move.key });
+      editContent((content) => move.back(applyMoveDrag(content, { dx: 0, dy: 0, origins: move.origins, freeEnds: move.freeEnds })), { label: move.label, coalesce: move.key });
     },
   };
 }
@@ -505,6 +510,8 @@ export function selectPress(sample: PointerSample): Gesture | null {
   const { event } = sample;
   if (useTool.getState().commentMode) return null;
   if (isTypingTarget(sample.node)) return null;
+  // On something only a preview has: nothing under it is meant (a finger still pans).
+  if (previewOnTop(sample.board, event.pointerType)) return event.pointerType === 'touch' ? touchGesture(sample, null, false, () => {}) : SWALLOW;
   const editing = useSelection.getState().editing;
   const context = hitContext();
   const editable = canEditBoard();

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The gestures the selection overlay's handles start: resizing (per-type
  * aspect rules, turned boxes, snapping edges to neighbours), turning,
@@ -43,6 +43,7 @@ import {
   withoutLockedIds,
   type ArrowElement,
   type ArrowSide,
+  type BoardContent,
   type BoardElement,
   type Box,
   type CropHandle,
@@ -60,7 +61,8 @@ import { create } from 'zustand';
 import { ARROW_ROUTE_MOVED_MESSAGE, addedMessage, announce, turnedMessage } from '../services/announce.ts';
 import { boardElements, editContent, selectedIds, viewerAuthor } from '../services/actions.ts';
 import { useBoard } from '../state/board.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { currentMeasures, shownMeasures } from '../state/measures.ts';
+import { RESIZED_FIELDS, TURNED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { glideToReveal } from '../services/navigation.ts';
@@ -138,9 +140,11 @@ export function selectionFrame(elements: readonly BoardElement[], measures = cur
 
 /** Starts resizing the selection from a handle. */
 export function resizeGesture(sample: PointerSample, handle: HandleName): Gesture | null {
-  const before = useBoard.getState().board.content;
-  const measures = currentMeasures();
-  const ids = withoutLockedIds(before.elements, selectedIds());
+  const real = useBoard.getState().board.content;
+  const measures = shownMeasures();
+  const ids = withoutLockedIds(real.elements, selectedIds());
+  const places = seenPlaces([...ids, ...carriedArrowEnds(seenBoard().elements, ids, []).keys()], RESIZED_FIELDS);
+  const before = places.place(real);
   const selected = before.elements.filter((element) => ids.has(element.id) && element.type !== 'arrow');
   const frame = selectionFrame(selected, measures);
   if (!frame || selected.length === 0) return null;
@@ -156,8 +160,12 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
   const aspectTypes = selected.every((element) => ASPECT_TYPES.has(element.type));
   const min = { w: Math.min(40, start.w), h: Math.min(40, start.h) };
   const max = { w: MAX_ELEMENT_SIZE, h: MAX_ELEMENT_SIZE };
-  const still = stillBoxes(before.elements, new Set(members.keys()), measures);
+  const still = stillBoxes(seenBoard().elements, new Set(members.keys()), measures);
   const key = gestureKey('resize', selected[0]!.id);
+  const resized = (content: BoardContent, box: Box): BoardContent => {
+    const placed = places.place(content);
+    return { ...placed, elements: [...applyResizeDrag(placed.elements, drag, box, RESIZE_FITTING)] };
+  };
   useInteraction.getState().setTransform('resize');
   const origin = sample.board;
   return {
@@ -178,14 +186,14 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
         box = resizeRectFromEdges(start, edge, dx, dy, min, max);
         useInteraction.getState().setGuides(guideLines(guidesTouchingEdges(box, edge, candidates), still, box, context.view, context.zoom));
       }
-      editContent((content) => ({ ...content, elements: applyResizeDrag(content.elements, drag, box, RESIZE_FITTING) }), { label: '调整大小', coalesce: key });
+      editContent((content) => resized(content, box), { label: '调整大小', coalesce: key });
     },
     up() {
       useInteraction.getState().reset();
     },
     cancel() {
       useInteraction.getState().reset();
-      editContent((content) => ({ ...content, elements: applyResizeDrag(content.elements, drag, start, RESIZE_FITTING) }), { label: '调整大小', coalesce: key });
+      editContent((content) => places.back(resized(content, start)), { label: '调整大小', coalesce: key });
     },
   };
 }
@@ -213,11 +221,16 @@ export function snapKnobTurn(degrees: number): number {
  * steps; from the turn knob, near multiples of 15° snap on their own).
  */
 export function turnGesture(sample: PointerSample, options: { knob?: boolean } = {}): Gesture | null {
-  const elements = boardElements();
+  const { elements } = seenBoard();
   const ids = withoutLockedIds(elements, selectedIds());
   const items = rotatableSelection(elements, ids).items;
   if (items.length === 0) return null;
-  const start = captureRotationStart(items, elements, currentMeasures());
+  const start = captureRotationStart(items, elements, shownMeasures());
+  const places = seenPlaces([...ids, ...carriedArrowEnds(elements, ids, []).keys()], TURNED_FIELDS);
+  const turned = (content: BoardContent, degrees: number): BoardContent => {
+    const placed = places.place(content);
+    return { ...placed, elements: [...rotateElements(placed.elements, start, degrees)] };
+  };
   const base = items.length === 1 ? elementTurn(items[0]) : 0;
   const from = sample.board;
   const key = gestureKey('turn', items[0]!.id);
@@ -229,7 +242,7 @@ export function turnGesture(sample: PointerSample, options: { knob?: boolean } =
     move(next) {
       degrees = rotationAngle(start, from, next.board, next.event.shiftKey, base);
       if (options.knob && !next.event.shiftKey) degrees = normalizeTurnDegrees(snapKnobTurn(base + degrees) - base);
-      editContent((content) => ({ ...content, elements: rotateElements(content.elements, start, degrees) }), { label: '旋转', coalesce: key });
+      editContent((content) => turned(content, degrees), { label: '旋转', coalesce: key });
       useInteraction.getState().setTurnDegrees(normalizeTurnDegrees(base + degrees));
     },
     up() {
@@ -238,7 +251,7 @@ export function turnGesture(sample: PointerSample, options: { knob?: boolean } =
     },
     cancel() {
       useInteraction.getState().reset();
-      editContent((content) => ({ ...content, elements: rotateElements(content.elements, start, 0) }), { label: '旋转', coalesce: key });
+      editContent((content) => places.back(turned(content, 0)), { label: '旋转', coalesce: key });
     },
   };
 }
@@ -309,6 +322,10 @@ export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: 
   const slop = sample.event.pointerType === 'mouse' ? ARROW_LEG_START_SLOP_PX.mouse : ARROW_LEG_START_SLOP_PX.touch;
   let moved = false;
   let held = arrow;
+  // The route is the drawn one: bend it against things where they are drawn.
+  const { byId } = seenBoard();
+  const drawn = byId.get(arrowId);
+  const measures = shownMeasures();
   useInteraction.getState().setTransform('arrow');
   const write = (next: ArrowElement): void => {
     if (sameRoute(next, held)) return;
@@ -323,7 +340,7 @@ export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: 
     move(next) {
       moved ||= Math.hypot(next.screen.x - start.x, next.screen.y - start.y) >= slop;
       if (!moved) return;
-      const bends = bendsForDraggedSegment(arrow, route, leg, next.board.x, next.board.y, ARROW_LEG_GRAB_PX / currentZoom(), useBoard.getState().byId, layoutBoxResolver(currentMeasures()));
+      const bends = bendsForDraggedSegment(drawn?.type === 'arrow' ? drawn : arrow, route, leg, next.board.x, next.board.y, ARROW_LEG_GRAB_PX / currentZoom(), byId, layoutBoxResolver(measures));
       // No valid route here: keep the last one.
       if (bends === undefined) return;
       write(bends === 'same' ? arrow : setArrowBends(arrow, bends ?? undefined));
@@ -389,7 +406,7 @@ export function sideDotItem(
  * selects it, starts typing into it and glides the view just enough to show it.
  */
 export function addNextItemAtDot(element: BoardElement, side: ArrowSide, tilt = randomNoteTilt()): boolean {
-  const next = sideDotItem(element, side, tilt);
+  const next = sideDotItem(seenBoard().byId.get(element.id) ?? element, side, tilt, seenBoard().elements, shownMeasures());
   if (!next || !ensureRoom()) return false;
   const added = editContent((content) => ({ ...content, elements: [...content.elements, next] }), { label: next.type === 'note' ? '添加便签' : '添加形状' });
   if (!added) return false;

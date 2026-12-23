@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片「⋯」菜单里的「回到这条之前」（useThreadItems）；气泡里的方案面板（useThreadPanels）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片「⋯」菜单里的「回到这条之前」（useThreadItems）；气泡里的方案面板（useThreadPanels）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -32,7 +32,8 @@ import { isPinching, panToPoint } from '../services/viewport.ts';
 import { onShellCommand, setShellReport } from '../services/shell.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { currentMeasures, shownMeasures } from '../state/measures.ts';
+import { seenBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
 import { followHandedItems, noteThreadChanged, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
@@ -141,8 +142,8 @@ export const useCommentDrag = create<{ dragging: Box | null; hover: Box | null }
 
 /** The box of the element under a board point, or null (the board itself). */
 function elementBoxAt(point: Point): Box | null {
-  const elements = useBoard.getState().board.content.elements;
-  const measures = currentMeasures();
+  const { elements } = seenBoard();
+  const measures = shownMeasures();
   const id = boardPointTarget(point.x, point.y, elements, measures).selected[0];
   const element = id === undefined ? undefined : elements.find((other) => other.id === id);
   const box = element ? elementBounds(element, measures) : undefined;
@@ -153,7 +154,7 @@ const sameBox = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a 
 
 /** Moves a thread's pin to a board point (re-anchoring it to what is there). */
 export function moveThread(id: string, point: Point): Promise<void> {
-  return boardComments.move(id, pointCommentDraft(point, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
+  return boardComments.move(id, pointCommentDraft(point, seenBoard().elements, shownMeasures(), useCamera.getState().camera.zoom));
 }
 
 /** What a thread is about, as a request target. */
@@ -265,8 +266,8 @@ function watchCommentPresses(): () => void {
     press = null;
     const rect = useCommentDrag.getState().dragging;
     useCommentDrag.setState({ dragging: null });
-    const elements = useBoard.getState().board.content.elements;
-    const measures = currentMeasures();
+    const { elements } = seenBoard();
+    const measures = shownMeasures();
     const zoom = useCamera.getState().camera.zoom;
     const release = boardPointAt(event.clientX, event.clientY, surface);
     useComments.getState().setDraft(rect && rect.w > 0 && rect.h > 0 ? areaCommentDraft(rect, release, elements, measures, zoom) : pointCommentDraft(start, elements, measures, zoom));

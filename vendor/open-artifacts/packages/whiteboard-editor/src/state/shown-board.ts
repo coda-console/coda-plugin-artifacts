@@ -5,18 +5,19 @@
  * look like once those documents were written.
  *
  * What draws the board (element views, arrows, padlocks, the selection's
- * frame) reads this store. Whatever computes an edit reads the board store,
- * so a preview can never leak into a write, the undo history or the sync
- * engine.
+ * frame) reads this store. Edits are written onto the board store. A press
+ * goes by what is on screen ({@link seenBoard}), and an edit that starts
+ * from there lays only its own elements where they were drawn
+ * ({@link seenPlaces}), so nothing else of a preview gets into a write.
  *
  * The board under a preview stays live: when it changes, the preview is laid
  * over the new one at once. An element that changed since the preview was
- * worked out (or whose text is being edited) shows as it really is, until
- * the preview is worked out again.
+ * worked out (or whose text is being edited, or picture cropped) shows as it
+ * really is, until the preview is worked out again.
  */
 
 import { create } from 'zustand';
-import { canonicalValuesEqual, type Board, type BoardElement, type DocumentValue, type ElementId } from '@openartifactsai/whiteboard-core';
+import { canonicalValuesEqual, type Board, type BoardContent, type BoardElement, type DocumentValue, type ElementId, type ElementsById } from '@openartifactsai/whiteboard-core';
 import { sameSize } from '../lib/origin.ts';
 import { useBoard, type BoardState } from './board.ts';
 import { setPreviewed, settlePreview } from './measures.ts';
@@ -59,11 +60,11 @@ setPreviewed((id) => {
 /** The preview's changes that still apply: not to elements that changed since, nor to the one being edited. */
 function standing({ changes, from }: Preview): PreviewChanges {
   const now = useBoard.getState().byId;
-  const editing = useSelection.getState().editing?.id;
+  const { editing, cropping } = useSelection.getState();
   let left: Map<string, DocumentValue | null> | null = null;
   for (const path of changes.keys()) {
     const id = ELEMENT_PATH.exec(path)?.[1];
-    if (id === undefined || (id !== editing && now.get(id) === from.get(id))) continue;
+    if (id === undefined || (id !== editing?.id && id !== cropping && now.get(id) === from.get(id))) continue;
     left ??= new Map(changes);
     left.delete(path);
   }
@@ -106,7 +107,7 @@ useBoard.subscribe((state, previous) => {
   if (state.board !== previous.board) redraw();
 });
 useSelection.subscribe((state, previous) => {
-  if (preview && state.editing?.id !== previous.editing?.id) redraw();
+  if (preview && (state.editing?.id !== previous.editing?.id || state.cropping !== previous.cropping)) redraw();
 });
 
 /** Wires previews to the live document; `null` ends any preview. */
@@ -134,6 +135,73 @@ export function clearPreview(owner: object): void {
 /** Whether a preview covers the board. */
 export function isPreviewing(): boolean {
   return preview !== null;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Where things are seen to lie                                             */
+/* ------------------------------------------------------------------------ */
+
+type Field = 'x' | 'y' | 'w' | 'h' | 'turn' | 'wrap' | 'from' | 'to' | 'fromSide' | 'toSide' | 'bends' | 'jog';
+
+/** What a move writes, what a turn writes, what a resize writes. */
+export const MOVED_FIELDS: readonly Field[] = ['x', 'y', 'from', 'to'];
+export const TURNED_FIELDS: readonly Field[] = [...MOVED_FIELDS, 'turn'];
+export const RESIZED_FIELDS: readonly Field[] = [...TURNED_FIELDS, 'w', 'h', 'wrap'];
+const ALL_FIELDS: readonly Field[] = [...RESIZED_FIELDS, 'fromSide', 'toSide', 'bends', 'jog'];
+
+/** `element` with `fields` as `like` has them; itself when they already are. */
+function placedAs(element: BoardElement, like: BoardElement, fields: readonly Field[]): BoardElement {
+  let next: Record<string, unknown> | null = null;
+  for (const field of fields) {
+    const [is, wanted] = [(element as unknown as Record<string, unknown>)[field], (like as unknown as Record<string, unknown>)[field]];
+    if (is === wanted || (is !== undefined && wanted !== undefined && canonicalValuesEqual(is as DocumentValue, wanted as DocumentValue))) continue;
+    next ??= { ...element };
+    if (wanted === undefined) delete next[field];
+    else next[field] = wanted;
+  }
+  return (next as BoardElement | null) ?? element;
+}
+
+let lastSeen: { real: Board; shown: Board; elements: readonly BoardElement[]; byId: ElementsById } | null = null;
+
+/**
+ * The board's elements as they lie on screen, back to front: each is the real
+ * element, placed where the preview draws it. What only the preview has is
+ * left out. With no preview these are the board's own.
+ */
+export function seenBoard(): { elements: readonly BoardElement[]; byId: ElementsById } {
+  const real = useBoard.getState();
+  const { board } = useShownBoard.getState();
+  if (board === real.board) return { elements: real.board.content.elements, byId: real.byId };
+  if (lastSeen?.real !== real.board || lastSeen.shown !== board) {
+    const elements = board.content.elements.flatMap((drawn) => {
+      const element = real.byId.get(drawn.id);
+      return element ? [placedAs(element, drawn, ALL_FIELDS)] : [];
+    });
+    lastSeen = { real: real.board, shown: board, elements, byId: new Map(elements.map((element) => [element.id, element])) };
+  }
+  return lastSeen;
+}
+
+/**
+ * For an edit that starts from what is on screen: `place` lays `ids` where
+ * they are drawn now, in the content about to be written; `back` lays them
+ * where they really are now, to call the edit off.
+ */
+export function seenPlaces(ids: Iterable<ElementId>, fields: readonly Field[]) {
+  const seen = seenBoard().byId;
+  const { byId } = useBoard.getState();
+  const moved = new Map<ElementId, { drawn: BoardElement; real: BoardElement }>();
+  for (const id of ids) {
+    const [drawn, real] = [seen.get(id), byId.get(id)];
+    if (drawn && real && placedAs(real, drawn, fields) !== real) moved.set(id, { drawn, real });
+  }
+  const lay = <T extends BoardContent>(content: T, at: 'drawn' | 'real'): T =>
+    moved.size === 0 ? content : { ...content, elements: content.elements.map((element) => {
+      const places = moved.get(element.id);
+      return places ? placedAs(element, places[at], fields) : element;
+    }) };
+  return { place: <T extends BoardContent>(content: T): T => lay(content, 'drawn'), back: <T extends BoardContent>(content: T): T => lay(content, 'real') };
 }
 
 /** One drawn element by id, re-rendering only when it changes. */

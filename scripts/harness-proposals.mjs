@@ -9,7 +9,7 @@ import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1021,6 +1021,157 @@ export async function proposalChecks(h) {
     await until('箭头键选回「一行」，就是原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     if (await canAdopt()) throw new Error('和现在一样还能采纳');
     return `截图 ${picture}`;
+  });
+
+  await step('proposal-grab', '看着效果拖一张被挪过的卡片：只写手上这一张，落点是看到的位置加拖动的距离', async () => {
+    await startOver();
+    // 第二张画在第四张真的位置上，第四张画在第二张的。
+    await setProposals({ layout: { title: '换个位置', controls: [{ id: 'swap', kind: 'toggle', label: '二四对调', value: false }], compute: "(inputs, artifact, kit) => inputs.swap ? kit.moveTo({ c2: { x: 784, y: 200 }, c4: { x: 288, y: 200 } }) : []" } });
+    await open('layout');
+    await sleep(400);
+    const start = await drawn();
+    await h.clickDeep('.cds-tune-switch');
+    await until('换了位置', async () => (await drawn(['c2'])).c2 !== start.c2);
+    await still();
+    const boxes = () => evaluate(view(), "['c1', 'c2'].map((one) => { const node = document.querySelector('#root .wb-surface [data-wb-id=\"' + one + '\"]'); const { left, top, width, height } = (node.closest('[data-wb-type]') ?? node).getBoundingClientRect(); return { left, top, width, height }; })");
+    /** 画着这张卡片的地方里，上面没盖别的东西的一点。 */
+    const onCard = (card) => evaluate(view(), `(() => {
+      const node = document.querySelector('#root .wb-surface [data-wb-id="${card}"]'); const box = (node.closest('[data-wb-type]') ?? node).getBoundingClientRect();
+      for (const fy of [0.5, 0.25, 0.75]) for (const fx of [0.5, 0.25, 0.75]) {
+        const x = box.left + box.width * fx, y = box.top + box.height * fy;
+        if (document.elementFromPoint(x, y)?.closest('[data-wb-id]')?.dataset.wbId === '${card}') return { x, y };
+      }
+      return null;
+    })()`);
+    const [one, two] = await boxes();
+    const zoom = one.width / 200; // c1 没被挪：拿它当尺子
+    const seen = { x: 40 + (two.left - one.left) / zoom, y: 200 + (two.top - one.top) / zoom };
+    const from = await onCard('c2');
+    if (!from) throw new Error('画出来的第二张被别的东西盖住，按不到');
+    const docs = async () => Object.fromEntries((await buffer.snapshot(id)).documents.filter((doc) => doc.path.startsWith('elements/')).map((doc) => [doc.path.slice(9), doc.data]));
+    const was = await docs();
+    const by = { x: 30, y: 60 };
+    const frame = () => evaluate(view(), 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    if (h.IOS) {
+      const touch = (type, at) => h.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [], modifiers: type === 'touchStart' ? 0 : MOD }, h.viewInput());
+      await touch('touchStart', from);
+      await sleep(700); // 按住拿起来
+      for (let n = 1; n <= 6; n++) await touch('touchMove', { x: from.x + (by.x * n) / 6, y: from.y + (by.y * n) / 6 }), await frame();
+      await touch('touchEnd');
+    } else {
+      const mouse = (type, at, modifiers) => h.cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers }, h.viewInput());
+      await mouse('mousePressed', from, 0);
+      for (let n = 1; n <= 6; n++) await mouse('mouseMoved', { x: from.x + (by.x * n) / 6, y: from.y + (by.y * n) / 6 }, MOD), await frame();
+      await mouse('mouseReleased', { x: from.x + by.x, y: from.y + by.y }, MOD);
+    }
+    await sleep(300);
+    await settled();
+    const now = await docs();
+    const changed = Object.keys({ ...was, ...now }).filter((one) => JSON.stringify(was[one]) !== JSON.stringify(now[one]));
+    equal('文件里只有手上那张变了', changed, ['c2']);
+    const want = { x: seen.x + by.x / zoom, y: seen.y + by.y / zoom };
+    if (Math.abs(now.c2.x - want.x) > 1 || Math.abs(now.c2.y - want.y) > 1) throw new Error(`落点：应为 (${want.x.toFixed(1)}, ${want.y.toFixed(1)})，实际 (${now.c2.x}, ${now.c2.y})`);
+    const said = `c2 写到 (${Math.round(now.c2.x)}, ${Math.round(now.c2.y)})，其余没动`;
+    if (h.IOS) return said;
+    // 效果按现在的样子重算过了，c2 又画在第四张的位置上：按住 ⌥ 拖出一份，再用方向键挪第四张。
+    await sleep(500);
+    await still();
+    const [first, second] = await boxes();
+    const scale = first.width / 200;
+    const shown = { x: 40 + (second.left - first.left) / scale, y: 200 + (second.top - first.top) / scale };
+    const grab = await onCard('c2');
+    const mouse = (type, at, modifiers) => h.cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers }, h.viewInput());
+    await mouse('mousePressed', grab, 1);
+    for (let n = 1; n <= 6; n++) await mouse('mouseMoved', { x: grab.x + (by.x * n) / 6, y: grab.y + (by.y * n) / 6 }, 1 | MOD), await frame();
+    await mouse('mouseReleased', { x: grab.x + by.x, y: grab.y + by.y }, 1 | MOD);
+    await sleep(300);
+    await settled();
+    const copied = await docs();
+    const added = Object.keys(copied).filter((one) => !(one in now));
+    equal('原来的都没动，只多一张', [added.length, Object.keys(now).filter((one) => JSON.stringify(now[one]) !== JSON.stringify(copied[one]))], [1, []]);
+    const copy = copied[added[0]];
+    if (Math.abs(copy.x - shown.x - by.x / scale) > 1 || Math.abs(copy.y - shown.y - by.y / scale) > 1) throw new Error(`副本落点：应在 (${(shown.x + by.x / scale).toFixed(1)}, ${(shown.y + by.y / scale).toFixed(1)})，实际 (${copy.x}, ${copy.y})`);
+    // 第四张画在 (288, 200)，真的在 (784, 200)。
+    await sleep(500);
+    await still();
+    await h.mouseClick(await onCard('c4'));
+    // 焦点还在面板的开关上：交还给白板，方向键才归它。
+    await evaluate(view(), "document.activeElement?.blur?.(); document.querySelector('.wb-surface')?.focus()");
+    await key('ArrowRight', 'ArrowRight', 39);
+    await sleep(300);
+    await settled();
+    const nudged = await docs();
+    equal('微移只写那一张，从看到的位置挪一步', [Object.keys(nudged).filter((one) => JSON.stringify(copied[one]) !== JSON.stringify(nudged[one])), nudged.c4.x, nudged.c4.y], [['c4'], 289, 200]);
+    // 焦点在白板上时 Esc 关不掉气泡：点它的「关闭」。
+    await h.clickDeep('[data-comment-card] button[aria-label="关闭"]');
+    return `${said}；⌥ 复制落在看到的位置，方向键从看到的位置挪`;
+  });
+
+  await step('proposal-grab-comment', '看着效果放批注：落在看到的那张上', async () => {
+    await startOver();
+    await setProposals({ layout: { title: '换个位置', controls: [{ id: 'swap', kind: 'toggle', label: '二四对调', value: false }], compute: "(inputs, artifact, kit) => inputs.swap ? kit.moveTo({ c2: { x: 784, y: 200 }, c4: { x: 288, y: 200 } }) : []" } });
+    await open('layout');
+    await sleep(400);
+    const start = await drawn();
+    await h.clickDeep('.cds-tune-switch');
+    await until('换了位置', async () => (await drawn(['c2'])).c2 !== start.c2);
+    await still();
+    await h.mouseClick(await h.center('button[aria-label="批注"]'));
+    await until('批注按钮按下', () => evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') === 'true'`));
+    await still();
+    if ((await drawn(['c2'])).c2 === start.c2) return '进批注模式时效果已经收起：走不到';
+    await h.mouseClick(await h.center('#root .wb-surface [data-wb-id="c2"]'));
+    await until('批注的输入框出现', () => h.deepHas('textarea'));
+    await h.clickDeep('textarea');
+    await h.cdp.send('Input.insertText', { text: '看着效果放的批注' }, h.viewInput());
+    await sleep(150);
+    await key('Enter', 'Enter', 13);
+    const thread = await until('模块里有这条批注', async () => (await h.comments.list(id)).threads.find((one) => one.messages[0]?.text === '看着效果放的批注'));
+    await h.comments.setResolved(id, thread.id, true);
+    // 新批注的气泡还开着，Esc 关不掉它：点「关闭」，不留给后面的项。
+    if (await cards()) await h.clickDeep('[data-comment-card] button[aria-label="关闭"]');
+    await until('气泡收了', async () => !(await cards()), 3000);
+    // 批注模式是这一项开的，关回去。
+    if (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') === 'true'`)) await h.mouseClick(await h.center('button[aria-label="批注"]'));
+    equal('批注挂在看到的那张上', thread.anchor.split(' ')[0], '#wb-c2');
+    return `挂在 ${thread.anchor}`;
+  });
+
+  await step('proposal-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横着拖、点一下照常取值', async () => {
+    if (!h.IOS) return '只在 iPhone 尺寸查';
+    await startOver();
+    await setProposals();
+    await open('every');
+    await sleep(400);
+    const touch = (type, at) => h.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [] }, h.viewInput());
+    const swipe = async (from, dx, dy) => {
+      await touch('touchStart', from);
+      for (let n = 1; n <= 8; n++) await touch('touchMove', { x: from.x + (dx * n) / 8, y: from.y + (dy * n) / 8 }), await sleep(16);
+      await touch('touchEnd');
+      await sleep(500);
+    };
+    const gap = () => evaluate(view(), `Number(${DEEP}('[data-tune-panel] .cds-tune-slider-thumb')[0].getAttribute('aria-valuenow'))`);
+    const scrolled = () => evaluate(view(), `${DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop`);
+    /** 滑杆滚到气泡中间，回答它上面靠右的一点（离现在的值远）。 */
+    const onSlider = async () => {
+      await reveal(`${DEEP}('[data-tune-panel] .cds-tune-slider')[0]`);
+      await sleep(200);
+      const track = await rectOf('[data-tune-panel] .cds-tune-slider');
+      return { x: track.left + track.width * 0.8, y: track.top + track.height / 2, width: track.width, left: track.left };
+    };
+    let at = await onSlider();
+    const [value0, scroll0] = [await gap(), await scrolled()];
+    await swipe(at, 4, -90);
+    equal('竖着滑不改值', await gap(), value0);
+    if (!((await scrolled()) > scroll0)) throw new Error(`竖着滑没有滚动：${scroll0} → ${await scrolled()}`);
+    at = await onSlider();
+    await swipe(at, -at.width * 0.5, 3);
+    const dragged = await gap();
+    if (dragged === value0) throw new Error('横着拖没改值');
+    at = await onSlider();
+    await swipe(at, 0, 0);
+    if ((await gap()) === dragged) throw new Error('点一下没取值');
+    return `${value0} → 竖滑不动 → 横拖 ${dragged} → 点 ${await gap()}`;
   });
 
   await step('proposal-tone', '语气：在写好的几档之间换，白板上的字跟着换', async () => {
