@@ -307,6 +307,8 @@ export async function boardChromeSteps(harness) {
 
   await step('chrome-layer', '层开着时办完一件事照新的画；变灰的写明原因', async () => {
     await tools.closeAll();
+    const low = await ev(`(() => { window.__codaArtifacts.chrome.hint('试一句'); const r = document.querySelector('.ca-chrome .cc-hint').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; })()`);
+    must(low.bottom > low.h / 2 && low.bottom <= low.h, '提示应在下方', low);
     await ev(`(() => {
       let count = 0, ink = 'a';
       window.__codaArtifacts.chrome.menu({ x: 40, y: 120 }, () => [[

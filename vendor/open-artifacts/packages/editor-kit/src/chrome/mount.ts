@@ -948,7 +948,6 @@ export const mountChrome: MountChrome = (options) => {
       hint.replaceChildren(node);
       hint.hidden = false;
       win.clearTimeout(timers.hint);
-      win.clearTimeout(timers.escape);
       timers.hint = win.setTimeout(() => { hint.hidden = true; }, HINT_MS);
     },
     motion: {
