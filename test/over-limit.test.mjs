@@ -57,11 +57,17 @@ async function start(t) {
       stop();
     }
   };
+  /**
+   * 人改一处、外部改另一处，让两边合起来。顺序要紧：先等人的进了内存，紧接着写文件，中间不让出事件循环。
+   * 反过来不行：队里可能正排着一次磁盘核对，它先读到外部那一份直接认下，人那份不带 ifMatch 的整份写随后把它盖掉，两边就没合。
+   */
+  one.collide = async (typed, external) => {
+    await one.person(typed);
+    writeFileSync(file, external);
+  };
   /** 人改第一行、外部改第二行，等到模块停在超限上。 */
   one.overflow = async () => {
-    // 外部先写，紧接着人写，中间不让出事件循环：模块读到外部那一份时内存里一定已经是人的。
-    writeFileSync(file, theirs);
-    await one.person(mine);
+    await one.collide(mine, theirs);
     return one.until((now) => now.problem?.code === 'unwritable');
   };
   return one;
@@ -151,8 +157,7 @@ test('超限停写后回到没超的版本：恢复照常写回', async (t) => {
   await env.person('A1\nB\n');
   await env.until((now) => now.saved);
   const good = (await env.snapshot()).version;
-  writeFileSync(env.file, `A1\n${'Y'.repeat(LONG)}\n`);
-  await env.person(`${'X'.repeat(LONG)}\nB\n`);
+  await env.collide(`${'X'.repeat(LONG)}\nB\n`, `A1\n${'Y'.repeat(LONG)}\n`);
   await env.until((now) => now.problem?.code === 'unwritable');
   const over = (await env.snapshot()).version; // 合出来超限的那一版也记在版本里
   const restore = async (version) => env.buffer.restore(env.id, { version, current: (await env.snapshot()).version, actor: 'person', session: 's1' });
@@ -165,10 +170,9 @@ test('超限停写后回到没超的版本：恢复照常写回', async (t) => {
   assert.equal((await env.snapshot()).saved, true);
 });
 
-test('超限停写时视图里一步步删短：被拒的加字不会卡住后面的删除', async (t) => {
-  const env = await start(t);
-  await env.overflow();
-  const editor = fakeEditor(merged);
+/** 接上视图那一侧的同步核心：它不听事件，`type` 打完字就交，等回答处理完。 */
+async function view(t, env, text) {
+  const editor = fakeEditor(text);
   const posted = [];
   const sync = createSync({
     editor,
@@ -188,13 +192,51 @@ test('超限停写时视图里一步步删短：被拒的加字不会卡住后�
     }),
   });
   t.after(() => sync.dispose());
-  const type = async (next) => {
-    editor.replace(0, editor.text().length, next);
-    sync.edited();
+  const send = async () => {
     sync.flush();
     await Promise.allSettled(posted);
     await tick();
   };
+  const type = async (next) => {
+    editor.replace(0, editor.text().length, next);
+    sync.edited();
+    await send();
+  };
+  return { editor, sync, posted, type, send };
+}
+
+test('磁盘核对正在进行时外部改了文件：测试照样摆得出超限', async (t) => {
+  const env = await start(t);
+  const checking = env.buffer.snapshot(env.id, { checkDisk: true });
+  await env.overflow();
+  await checking;
+  assert.equal(await env.disk(), theirs);
+  assert.equal(await env.text(), merged);
+});
+
+test('模块先读到外部改动、人的字随后才交：合起来超限当场拒收，文件不动，视图留着字并说原因', async (t) => {
+  const env = await start(t);
+  const page = await view(t, env, 'A\nB\n');
+  writeFileSync(env.file, theirs);
+  await env.buffer.snapshot(env.id, { checkDisk: true });
+  await page.type(mine); // 底稿还是旧的：409，取现在的那份合起来
+  await page.send();
+  await assert.rejects(page.posted[0], { code: 'conflict' });
+  await assert.rejects(page.posted[1], { code: 'invalid' });
+  assert.equal(page.sync.state().status, 'error');
+  assert.equal(page.sync.state().error.message, '文档超过 2 MB');
+  assert.equal(page.editor.text(), merged);
+  assert.equal(await env.disk(), theirs);
+  // 模块里没有欠着的东西：人的字只在页面上，助手读到的就是文件。
+  const now = await env.snapshot();
+  assert.equal(now.saved, true);
+  assert.equal(now.problem, null);
+});
+
+test('超限停写时视图里一步步删短：被拒的加字不会卡住后面的删除', async (t) => {
+  const env = await start(t);
+  await env.overflow();
+  const { posted, type } = await view(t, env, merged);
   await type(`${merged}多打的字`);
   await assert.rejects(posted[0], { code: 'invalid' });
   assert.equal(await env.text(), merged);
