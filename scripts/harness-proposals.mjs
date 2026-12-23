@@ -137,6 +137,7 @@ export async function proposalChecks(h) {
       await sleep(80);
     }
     await until('气泡收了', async () => !(await cards()), 3000);
+    await h.center('#root [data-wb-id]'); // 白板滑回去，停稳了再往下
   };
   /** 重新载入这一页，等标记画出来、第一眼的视角定下来（之前上面盖着一层，点不到）。 */
   const reload = async (thread) => {

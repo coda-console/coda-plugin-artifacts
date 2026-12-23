@@ -583,12 +583,9 @@ async function clickDeep(h, selector, text = '', index = 0) {
   const target = `${h.DEEP}(${JSON.stringify(selector)}).filter((node) => ${test})[${index}]`;
   await h.until(`有 ${selector}「${text}」`, () => h.evaluate(h.view(), `Boolean(${target})`));
   await h.evaluate(h.view(), `${target}.scrollIntoView({ block: 'nearest' })`);
-  let last = null;
   const at = await h.until(`${selector}「${text}」停稳`, async () => {
-    const now = await h.evaluate(h.view(), `(({ x, y, width, height }) => [x + width / 2, y + height / 2, width, height])(${target}.getBoundingClientRect())`);
-    const steady = last !== null && now.join() === last.join() && now[2] > 0;
-    last = now;
-    return steady && { x: now[0], y: now[1] };
+    const [x, y, width, height] = await h.settledRect(target);
+    return width > 0 && { x: x + width / 2, y: y + height / 2 };
   });
   const covered = await h.evaluate(h.view(), `(() => { const hit = ${HIT}(${at.x}, ${at.y}); const node = ${target}; return node.contains(hit) || hit?.contains(node) ? null : (hit?.outerHTML ?? '没有节点').slice(0, 200); })()`);
   if (covered) throw new Error(`${selector}「${text}」被盖住了，点不到：最上面是 ${covered}`);
@@ -1175,7 +1172,27 @@ try {
     await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, commands }, page);
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers }, page);
   };
-  const center = (selector) => evaluate(viewContext, `(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
+  /**
+   * `target`（页面里求出节点的表达式）停稳之后的 [x, y, 宽, 高]：连着四帧一样。收起气泡之后白板要滑回去，弹出、展开也有动画，
+   * 途中量的位置点下去会点到别处；隔固定的时间量两次不够，机器忙的时候那段时间里可能一帧都没画。
+   */
+  const settledRect = (target) => evaluate(viewContext, `(async () => {
+    const until = performance.now() + 10_000;
+    for (let last = null, same = 0; ; ) {
+      const { x, y, width, height } = (${target}).getBoundingClientRect();
+      const now = [x, y, width, height];
+      same = last !== null && now.join() === last.join() ? same + 1 : 0;
+      if (same >= 3) return now;
+      if (performance.now() > until) throw new Error('10 秒还没停稳');
+      last = now;
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+  })()`);
+  /** `selector` 的中心，停稳之后的。 */
+  const center = async (selector) => {
+    const [x, y, width, height] = await settledRect(`document.querySelector(${JSON.stringify(selector)})`);
+    return { x: x + width / 2, y: y + height / 2 };
+  };
   /**
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
    * 错误里写明在等什么（`waiting`）、等了多久。
@@ -1635,14 +1652,11 @@ try {
   const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found; })`;
   const deepHas = (selector) => evaluate(viewContext, `${DEEP}(${JSON.stringify(selector)}).length > 0`);
   const deepText = (selector) => evaluate(viewContext, `${DEEP}(${JSON.stringify(selector)}).map((node) => node.innerText).join('\\n')`);
-  /** 第一个匹配的节点的中心，等它停稳（卡片弹出、展开有动画）：位置、大小连着两次（隔 100 毫秒）一样、不为零。 */
+  /** 第一个匹配的节点的中心，等它停稳（卡片弹出、展开有动画）、大小不为零。 */
   const deepCenter = async (selector) => {
-    let last = null;
     const rect = await until(`${selector} 停稳`, async () => {
-      const now = await evaluate(viewContext, `(({ x, y, width, height }) => [x, y, width, height])(${DEEP}(${JSON.stringify(selector)})[0].getBoundingClientRect())`);
-      const steady = last !== null && now.join() === last.join() && now[2] > 0 && now[3] > 0;
-      last = now;
-      return steady && now;
+      const now = await settledRect(`${DEEP}(${JSON.stringify(selector)})[0]`);
+      return now[2] > 0 && now[3] > 0 && now;
     });
     return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
   };
@@ -1938,7 +1952,7 @@ try {
   });
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
-    evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
+    evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
     WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
   });
