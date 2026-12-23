@@ -111,7 +111,7 @@ export const mountChrome: MountChrome = (options) => {
   let destroyed = false;
   let rendering = false;
   let dirty = false;
-  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame', number>> = {};
+  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
     layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden,
@@ -824,10 +824,11 @@ export const mountChrome: MountChrome = (options) => {
     event.stopImmediatePropagation();
     apply({ type: 'close' });
   }, true);
+  // 有的监听挂得比外框晚（气泡开着、焦点不在里面时收气泡的那个），所以等这一下传完、确实没人用掉，才收块。
   listen(win, 'keydown', (event: KeyboardEvent) => {
-    if (!escape(event) || event.defaultPrevented || state.block === null) return;
-    event.preventDefault();
-    apply({ type: 'close' });
+    const block = state.block;
+    if (!escape(event) || block === null) return;
+    timers.escape = win.setTimeout(() => { if (!event.defaultPrevented && state.block === block) apply({ type: 'close' }); });
   });
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
@@ -947,6 +948,7 @@ export const mountChrome: MountChrome = (options) => {
       hint.replaceChildren(node);
       hint.hidden = false;
       win.clearTimeout(timers.hint);
+      win.clearTimeout(timers.escape);
       timers.hint = win.setTimeout(() => { hint.hidden = true; }, HINT_MS);
     },
     motion: {
@@ -967,6 +969,7 @@ export const mountChrome: MountChrome = (options) => {
       win.clearTimeout(timers.swipe);
       win.clearTimeout(timers.undo);
       win.clearTimeout(timers.hint);
+      win.clearTimeout(timers.escape);
       if (timers.frame !== undefined) win.cancelAnimationFrame(timers.frame);
       nearNow = null;
       dropNear();

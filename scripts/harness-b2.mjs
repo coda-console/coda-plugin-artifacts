@@ -194,7 +194,9 @@ export async function b2Checks(h) {
     // 开着时和版本面板互斥：打开版本面板，列表收起；再打开列表，版本面板收起。
     await h.openHistoryPanel();
     await until('打开版本面板时列表收起', async () => !(await panelOpen()));
-    await commentMenu('显示全部批注');
+    // 手机上版本面板盖着旧工具栏，从右上那颗「批注」开。
+    if (h.IOS) await h.mouseClick(await h.center('.ca-chrome .cc-tr [data-id="comments"]'));
+    else await commentMenu('显示全部批注');
     await until('再打开列表时版本面板收起', async () => (await panelOpen()) && !(await h.deepHas('.wb-history-panel')));
     // 再点一次关闭，菜单里这一项的勾也没了。
     await commentMenu('显示全部批注');
