@@ -87,6 +87,32 @@ test('把单独的 \\r 后面那一行的字删光、插空行：不和它并成
   assert.equal(edit('ab\nc\n', 'b', '\r'), 'a\r\rc\n');
 });
 
+/** 照改动段把旧文字换成新文字：段里取新的，段外取旧的。段漏记了什么，就和新文字对不上。 */
+const replayed = (before, { text, hunks }) => {
+  let [out, at] = ['', 0];
+  for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
+    assert.ok(oldStart >= at, `改动段按先后、不重叠：${JSON.stringify(hunks)}`);
+    out += before.slice(at, oldStart);
+    assert.equal(out.length, newStart, JSON.stringify(hunks));
+    out += text.slice(newStart, newEnd);
+    at = oldEnd;
+  }
+  return out + before.slice(at);
+};
+test('改动段记全了：拼接处把 \\n 写成 \\r 的也算改到', () => {
+  // [原文, 几处替换, 改动段]
+  for (const [text, changes, hunks] of [
+    ['a\rb\nc\n', [{ old: 'b', new: '' }], [{ oldStart: 2, oldEnd: 4, newStart: 2, newEnd: 3 }]],
+    ['a\rb\n\nc\n', [{ old: 'b', new: '' }], [{ oldStart: 2, oldEnd: 5, newStart: 2, newEnd: 4 }]],
+    ['a\rb\nc\nd\n', [{ old: 'b', new: '' }, { old: 'd', new: 'dd' }], [{ oldStart: 2, oldEnd: 4, newStart: 2, newEnd: 3 }, { oldStart: 7, oldEnd: 7, newStart: 6, newEnd: 7 }]],
+    ['ab\nc\n', [{ old: 'b', new: '\r' }], [{ oldStart: 1, oldEnd: 3, newStart: 1, newEnd: 3 }]],
+  ]) {
+    const result = apply(text, changes);
+    assert.deepEqual(result.hunks, hunks, JSON.stringify(text));
+    assert.equal(replayed(text, result), result.text);
+  }
+});
+
 test('随机：三种换行混着，局部替换、整份重写之后，人看到的正好是改了的样子', () => {
   const r = random(41);
   const pieces = ['甲', '乙', '丙丁', '\r', '\n', '\r\n', '\r', '\n'];
@@ -112,10 +138,13 @@ test('随机：三种换行混着，局部替换、整份重写之后，人看�
     if (result.ok) {
       seen += 1;
       assert.equal(toEditor(result.text), toEditor(before) + toEditor(next) + toEditor(after), context);
+      assert.equal(replayed(text, result), result.text, context);
     }
     const content = some(r.int(8)).join('');
     const closed = /[\r\n]$/.test(content) || content === '' || !text.endsWith('\n') ? content : `${content}\n`;
     assert.equal(toEditor(rewrite(text, content).text), toEditor(closed), context + JSON.stringify(content));
+    const written = rewrite(text, content);
+    assert.equal(replayed(text, written), written.text, context + JSON.stringify(content));
   }
   assert.ok(seen > 500, `${seen}`);
 });
