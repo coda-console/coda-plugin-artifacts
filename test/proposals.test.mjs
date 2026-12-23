@@ -95,7 +95,8 @@ test('回一条批注：等于回复并报已处理，条目记在方案上；�
   const { rev, proposals } = await env.list();
   assert.equal(rev, 1);
   assert.deepEqual(env.pushed(), [1]);
-  const [{ id, at, ...stored }] = proposals;
+  const [{ id, at, givenVersion, ...stored }] = proposals;
+  assert.equal(givenVersion, await env.buffer.version(env.id), '记着给它时内容是第几版');
   assert.equal(id, result.proposal);
   assert.ok(!Number.isNaN(Date.parse(at)));
   assert.deepEqual(stored, {

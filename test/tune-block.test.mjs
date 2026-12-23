@@ -194,7 +194,7 @@ const said = (...texts) => texts.map(([kind, text], n) => ({ id: `m${n}`, author
 const talk = thread('t1', ['a'], { messages: said(['person', '  太挤了，\n松一点  '], ['agent', '给你一块面板']) });
 const fresh = () => panelStore(() => undefined, () => {}, () => true).panelOf(given);
 const body = (change = {}, more = {}) =>
-  panelBody({ proposal: given, thread: talk, state: { ...fresh(), ...change }, stands: false, stale: null, redo: 'idle', canEdit: true, unsure: '还不确定', enabled: () => true, ...more });
+  panelBody({ proposal: given, thread: talk, state: { ...fresh(), ...change }, stands: false, restChanges: null, version: 1, redo: 'idle', canEdit: true, unsure: '还不确定', enabled: () => true, ...more });
 
 test('来自批注：人先说的那句，压成一行；助手自己开的批注用助手那句', () => {
   assert.equal(fromWords(talk), '太挤了， 松一点');
@@ -246,10 +246,23 @@ test('控件停的地方不是原处（效果收起来了）：还能还原', ()
 });
 
 test('内容变过：还没算出来不说；说了以后控件照样能用，按钮跟着送没送到变', () => {
-  assert.equal(body({}, { stale: null }).stale, null);
-  assert.equal(body({}, { stale: false }).stale, null);
-  for (const redo of ['idle', 'sending', 'sent', 'failed']) assert.deepEqual(body({}, { stale: true, redo }).stale, { redo });
-  assert.equal(body({ dirty: true, ready: true }, { stale: true }).canAdopt, true);
+  assert.equal(body({}, { restChanges: null }).stale, null);
+  assert.equal(body({}, { restChanges: false }).stale, null);
+  for (const redo of ['idle', 'sending', 'sent', 'failed']) assert.deepEqual(body({}, { restChanges: true, redo }).stale, { redo });
+  assert.equal(body({ dirty: true, ready: true }, { restChanges: true }).canAdopt, true);
+});
+
+test('算得出改动还要内容比给面板时新，才算变过了；没记版本的旧面板只看算不算得出改动', () => {
+  const at = (givenVersion, version, restChanges) => body({}, { proposal: givenVersion === undefined ? given : { ...given, givenVersion }, version, restChanges }).stale !== null;
+  // 默认取值本来就改内容：刚给的不说变过。
+  assert.equal(at(3, 3, true), false);
+  assert.equal(at(3, 2, true), false, '这一页还没读到给面板那时的版本');
+  assert.equal(at(3, 4, true), true);
+  assert.equal(at(3, undefined, true), false, '还不知道是第几版时不说');
+  assert.equal(at(3, 4, false), false, '内容变了但这块不受影响');
+  assert.equal(at(undefined, 1, true), true);
+  assert.equal(at(undefined, undefined, true), true);
+  assert.equal(at(undefined, 9, false), false);
 });
 
 test('还没有面板时那句话到哪了：从批注上看', () => {

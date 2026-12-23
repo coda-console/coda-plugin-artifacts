@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：刚给的面板不说变过；紧凑排法按这一块自己的高度
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `Proposal` 多一个 `givenVersion`：给它那一刻内容是第几版（以前存下的没有）。 |
+| `editor-kit/src/proposals.ts` | `movedSince`：给了以后内容变过没有（没记版本的算变过）。默认取值就会改内容的面板，打开时直接画出效果（不写）：给了以后内容又变过、采纳过的不画；没动控件就关掉的不当成人拨过。气泡里的面板也走这一段。 |
+| `editor-kit/src/tune/body.ts` | 「内容变过」要停着的取值算得出改动、并且内容比给面板时新。 |
+| `editor-kit/src/tune/fit.ts`（新增）、`collab/TuneBlock.tsx`、`collab/cds/tune-block.css` | 紧凑排法不再看页面高度：先按完整的排，放不下才收紧（`data-compact`）。 |
+
 ## 2026-12-24：调整面板的内容
 
 面板要从批注气泡里搬到界面外框的「调整」那一块。这里先放不碰页面的部分和里头的画法，编辑器还没有接上。路径相对 `packages/`。

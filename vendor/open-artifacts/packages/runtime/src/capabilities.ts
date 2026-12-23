@@ -969,6 +969,8 @@ export interface Proposal {
   id: string;
   thread: string;
   at: string;
+  /** The artifact's version when it was given. Absent on the ones kept from before this was recorded. */
+  givenVersion?: number;
   title: string;
   controls: readonly ProposalControl[];
   compute?: string;
