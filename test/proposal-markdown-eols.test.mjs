@@ -46,6 +46,20 @@ for (const [name, raw, wanted] of EMPTIED) {
   test(`删空了的行整行去掉：${name}`, () => assert.equal(run(raw, (kit) => kit.cut('remove')), wanted));
 }
 
+// 代码块里的空行是代码的一部分，不并。围栏跟在单独的 \r 后面也认得。
+const FENCED = [
+  ['围栏跟在单独的 \\r 后面', 'head\r```\r\rremove\r\r```\n', 'head\r```\r\r\r```\n'],
+  ['代码块在单独的 \\r 后面结束，后头的空行照并', '```\n\n```\r\rremove\r\rtail\n', '```\n\n```\r\rtail\n'],
+  ['三种换行混着', 'head\r\n```\r\n\rremove\n\r```\r', 'head\r\n```\r\n\r\r```\r'],
+  ['全是 \\n', 'head\n```\n\nremove\n\n```\n', 'head\n```\n\n\n```\n'],
+];
+for (const [name, raw, wanted] of FENCED) {
+  test(`代码块里删一行，两边的空行都留着：${name}`, () => {
+    assert.equal(run(raw, (kit) => kit.cut('remove')), wanted);
+    assert.equal(toEditor(wanted), run(toEditor(raw), (kit) => kit.cut('remove')), '和全用 \\n 时看到的一样');
+  });
+}
+
 test('挪过去的段落以单独的 \\r 结尾、写法里带着 \\r\\r\\n：都不少一行', () => {
   assert.equal(toEditor(run('a\r\r\n\nb\n\nc\n', (kit) => kit.reorderParagraphs(['b', 'a']))), 'b\n\na\n\n\nc\n');
   assert.equal(toEditor(run('a\nb\n', (kit) => kit.replace('a', 'x\r\r\ny'))), 'x\n\ny\nb\n');
@@ -117,7 +131,7 @@ test('随机：\\r、\\n、\\r\\n 混着，换、删、拼、调顺序之后，�
   for (const [name, count] of Object.entries(seen)) assert.ok(count > 300, `${name} ${count}`);
 });
 
-test('随机：只剩记号的行挨着单独的 \\r，删一处之后和全用 \\n 时逐行一样，留下的行换行不变', () => {
+test('随机：只剩记号的行、代码块挨着单独的 \\r，删一处之后和全用 \\n 时逐行一样，留下的行换行不变', () => {
   const r = random(20261225);
   const MARKS = ['- ', '* ', '> ', '# ', '- [ ] ', '1. ', '> - '];
   const linesOf = (text) => [...text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)].filter((one) => one[0] !== '').map((one) => ({ text: one[1], feed: one[2], start: one.index }));
@@ -127,7 +141,7 @@ test('随机：只剩记号的行挨着单独的 \\r，删一处之后和全用 
     const count = 2 + r.int(6);
     let raw = '';
     for (let j = 0; j < count; j += 1) {
-      const line = r.pick([r.pick(MARKS), r.pick(MARKS) + `w${j}`, r.pick(MARKS) + `w${j}`, '', `甲 w${j} 乙`]);
+      const line = r.pick([r.pick(MARKS), r.pick(MARKS) + `w${j}`, r.pick(MARKS) + `w${j}`, '', '', `甲 w${j} 乙`, '```']);
       raw += line + [0, 1, 2, 3].map((bit) => ((j >> bit) & 1 ? '\t' : ' ')).join('') + r.pick(['\r', '\r', '\n', '\r\n']);
     }
     const lines = linesOf(raw);

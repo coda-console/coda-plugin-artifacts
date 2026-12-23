@@ -76,13 +76,14 @@ export function markdownKit(artifact, inherited) {
   })();
 
   // 开头的元数据块占几行；标题 { row, last（标题占到哪一行）, level, title, setext }；哪些行在代码块里。
-  const marks = (() => {
+  // `lines`：按哪一种分行看就传哪一份，回答里的行号对的也是它。
+  const marksOf = (lines) => {
     const titles = [];
     const fenced = [];
     let fence = null;
-    let front = rows.length > 0 && rows[0].text === '---';
-    let frontRows = front ? rows.length : 0;
-    rows.forEach(({ text }, n) => {
+    let front = lines.length > 0 && lines[0].text === '---';
+    let frontRows = front ? lines.length : 0;
+    lines.forEach(({ text }, n) => {
       if (front) {
         if (n > 0 && (text === '---' || text === '...')) {
           front = false;
@@ -94,7 +95,7 @@ export function markdownKit(artifact, inherited) {
       } else {
         const open = /^ {0,3}(`{3,}|~{3,})/.exec(text);
         const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(text);
-        const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(rows[n + 1]?.text ?? '');
+        const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(lines[n + 1]?.text ?? '');
         if (open) {
           fence = open[1];
           fenced[n] = true;
@@ -103,7 +104,8 @@ export function markdownKit(artifact, inherited) {
       }
     });
     return { titles, fenced, frontRows };
-  })();
+  };
+  const marks = marksOf(rows);
 
   // 段落：连着的非空行。标题自成一段；代码块里的空行不分段；元数据块不算。
   const blocks = (() => {
@@ -243,15 +245,16 @@ export function markdownKit(artifact, inherited) {
   // ---- 一组改动怎么成文 ----
 
   // 删掉几段之后收拾：删空了的行（只剩列表、引用、标题的记号）整行去掉；因此挨在一起的空行并成一个。回答要删的区间。
-  // 这里的行是人看到的行：\r\n、单独的 \r、\n 各算一个换行。rows 按 \n 分（认标题、代码块、报行号靠它），两者不混用。
+  // 这里的行是人看到的行：\r\n、单独的 \r、\n 各算一个换行，在不在代码块里也按它认。rows 按 \n 分（认标题、报行号靠它），两者不混用。
   const tidy = (cuts, others) => {
     const lines = [];
     for (const found of now.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
       const [whole, text, feed] = found;
       if (whole === '') break;
       const start = found.index;
-      lines.push({ start, end: start + text.length, next: start + text.length + feed.length, blank: /^[ \t]*$/.test(text) });
+      lines.push({ start, end: start + text.length, next: start + text.length + feed.length, text, blank: /^[ \t]*$/.test(text) });
     }
+    const { fenced } = marksOf(lines);
     const touched = (line) => others.some((edit) => edit.start <= line.end && edit.end >= line.start);
     const extra = [];
     const gone = new Set();
@@ -306,7 +309,7 @@ export function markdownKit(artifact, inherited) {
       const behind = survivor(last, 1);
       if ((before >= 0 && !lines[before].blank) || (behind >= 0 && !lines[behind].blank)) continue;
       const spare = behind >= 0 ? behind : before;
-      if (spare >= 0 && !touched(lines[spare]) && !marks.fenced[rowAt(lines[spare].start)]) gone.add(spare);
+      if (spare >= 0 && !touched(lines[spare]) && !fenced[spare]) gone.add(spare);
     }
     for (const n of gone) extra.push({ start: lines[n].start, end: lines[n].next });
     // 原来末尾没有换行：最后几行删掉之后，新的末行也不带。
