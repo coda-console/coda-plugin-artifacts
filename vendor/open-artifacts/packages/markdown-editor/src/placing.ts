@@ -95,24 +95,48 @@ const changing = (list: readonly Hunk[], length: number): ChangeSet => ChangeSet
 const flipped = (list: readonly Swap[]): Swap[] => list.map(({ cut, put }) => ({ cut: put, put: cut }));
 
 /**
- * `found` 里哪些正好是 `wanted` 的整处：位置上现在的字，就是要换掉的那几个字（重做时反过来看 `wanted`）。别处删掉了一半的、删光了又写上别的，都不是；
- * 别处在两截中间写了字（没碰掉一个字）的，几截合起来算一处。
+ * `found` 里哪些正好是 `wanted` 的整处：位置上现在的字，就是要换掉的那几个字（重做时反过来看 `wanted`）。别处删掉了一半的、
+ * 删光了又写上别的，都不是；别处在两截中间写了字（没碰掉一个字）的，几截合起来算一处。有几处换的是一样的字时，按先后配得最多的算。
  */
 const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolean): { kept: Hunk[]; swaps: Swap[] } => {
+  /** 从 `found` 的第 `start` 段起，正好凑成 `one` 的到哪一段为止；凑不成是 0。 */
+  const until = ({ cut, put }: Swap, start: number): number => {
+    if (!undoing) [cut, put] = [put, cut];
+    let [end, off, on] = [start, '', ''];
+    do [off, on] = [off + found[end]!.cut, on + found[end++]!.put];
+    while (end < found.length && (off !== cut || on !== put) && cut.startsWith(off) && put.startsWith(on));
+    return off === cut && on === put ? end : 0;
+  };
   const [kept, swaps]: [Hunk[], Swap[]] = [[], []];
-  let next = 0;
+  const take = (one: Swap, start: number, end: number): void => {
+    kept.push(...found.slice(start, end));
+    swaps.push(one);
+  };
+  // 多半一处对一处，没有多的：挨着配完就是。
+  let at = 0;
   for (const one of wanted) {
-    const { cut, put } = undoing ? one : { cut: one.put, put: one.cut };
-    for (let start = next; start < found.length; start += 1) {
-      let [end, off, on] = [start, '', ''];
-      do [off, on] = [off + found[end]!.cut, on + found[end++]!.put];
-      while (end < found.length && (off !== cut || on !== put) && cut.startsWith(off) && put.startsWith(on));
-      if (off !== cut || on !== put) continue;
-      kept.push(...found.slice(start, end));
-      swaps.push(one);
-      next = end;
-      break;
+    const end = at < found.length ? until(one, at) : 0;
+    if (!end) break;
+    take(one, at, end);
+    at = end;
+  }
+  if (swaps.length === wanted.length) return { kept, swaps };
+  [kept.length, swaps.length] = [0, 0];
+  /** `most[n][k]`：`wanted` 从第 n 处、`found` 从第 k 段起，最多配得上几处。 */
+  const most = Array.from({ length: wanted.length + 1 }, () => new Uint32Array(found.length + 1));
+  for (let n = wanted.length - 1; n >= 0; n -= 1) {
+    for (let k = found.length - 1; k >= 0; k -= 1) {
+      const end = until(wanted[n]!, k);
+      most[n]![k] = Math.max(most[n + 1]![k]!, most[n]![k + 1]!, end ? 1 + most[n + 1]![end]! : 0);
     }
+  }
+  for (let [n, k] = [0, 0]; n < wanted.length && k < found.length; ) {
+    const end = until(wanted[n]!, k);
+    if (end && most[n]![k] === 1 + most[n + 1]![end]!) {
+      take(wanted[n]!, k, end);
+      [n, k] = [n + 1, end];
+    } else if (most[n]![k] === most[n + 1]![k]) n += 1;
+    else k += 1;
   }
   return { kept, swaps };
 };

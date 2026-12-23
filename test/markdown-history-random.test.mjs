@@ -570,10 +570,12 @@ function adopting(seed, refill) {
       const sites = [];
       const before = render();
       const changes = [];
+      // 有的采纳几行都换成一样的字：接连两次，换掉的、写进去的就都一样了。
+      const shared = more.next() < 0.3 ? fresh(3) : '';
       lines.forEach((line, k) => {
         if (k !== n && rng.next() < 0.6) return;
         if (rng.next() < 0.85) {
-          sites.push({ piece: line.value, was: line.value.text, to: fresh(3), dead: false, cut: false });
+          sites.push({ piece: line.value, was: line.value.text, to: shared || fresh(3), dead: false, cut: false });
           changes.push({ from: where(line.value), to: where(line.value) + line.value.text.length, insert: sites.at(-1).to });
         }
         if (line.gap.text === '' && rng.next() < 0.3) {

@@ -709,6 +709,15 @@ test('迟到的回执还没换成平常的一步就撤了它：从此照一样�
   assert.equal(await press(w, 'redo'), '宽度是 96。\n高度是 60。\n尾一。\n');
 });
 
+test('一次采纳里好几处换的是一样的字：别处改过头一处，后头几处照样都退、都放回', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n深度是 40。\n');
+  await w.adopt((text) => text.replaceAll('40', '96').replace('30', '60'));
+  w.other((text) => text.replace('96', '98'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 98。\n高度是 30。\n深度是 40。\n');
+  assert.equal(await press(w, 'redo'), '宽度是 98。\n高度是 60。\n深度是 96。\n');
+});
+
 test('打了马上又删掉的字留下空的一步：按一下撤销越过它，按钮不为它亮', async () => {
   const w = start('甲段。\n');
   w.type('甲段。', '字');
