@@ -906,9 +906,15 @@ for (const [name, step] of [['时钟停在同一毫秒', 0], ['时钟一直往�
     assert.equal((await env.call('read', { file: FILE })).troubleNotice.total, 1);
     const again = await restart(t, env);
     assert.deepEqual(await standing(again), ['坏了', '坏了']);
+    // 没有变化的采纳不产生版本，照样排在它之后；重启后从版本记录读出来的先后也一样。
     next();
-    await adopt(again, proposal, 'c-3', [update('elements/e3', { x: 3 })]);
+    await adopt(again, proposal, 'c-3', [update('elements/e3', { x: 2 })]);
     assert.deepEqual(await standing(again), [undefined, undefined]);
+    next();
+    await trouble(again, proposal, BROKEN);
+    const third = await restart(t, again);
+    assert.deepEqual(await standing(third), ['坏了', '坏了']);
+    assert.deepEqual((await listOf(third))[0].adopted.map((one) => [one.operation, one.version]), [['c-1', 2], ['c-2', 3], ['c-3', 3]]);
   });
 }
 
