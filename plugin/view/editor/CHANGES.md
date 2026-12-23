@@ -19,7 +19,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `whiteboard-editor/src/state/shown-board.ts`（新增） | `useShownBoard`：平时就是 `useBoard` 的那一份（同一个引用，不多渲染）；看效果时在真的白板上盖「路径 → 文档或 null」，按写进去之后的样子算出来（同一套合并、规整、箭头跟随）。真的白板变了就在新内容上重新盖。不产生写入、不进撤销、不发出去；去掉就是原样。 |
-| `whiteboard-editor/src/services/sync.ts` | 把盖一层要用的算法交给上面那个文件；新增 `syncForProposals()`：取真的文档、等改动存完、采纳后记撤销的一步。`reserve()` 在提交之前占住撤销栈里的位置，回一个函数，写成之后把前后两份交给它（不看事件到时白板的样子）；重做用撤销时真正退掉的反向差别，再撤销用重做时真正放回的。确实没写成才交 `null`、位置归还；不确定写没写成时位置先留着。`reserve(there)` 的 `there` 说改动可能已经在白板上了没有：是的话撤销等这一步有着落。 |
+| `whiteboard-editor/src/services/sync.ts` | 把盖一层要用的算法交给上面那个文件；新增 `syncForProposals()`：取真的文档、等改动存完、采纳后记撤销的一步。`reserve()` 在提交之前占住撤销栈里的位置，回一个函数，写成之后把前后两份交给它（不看事件到时白板的样子）；重做用撤销时真正退掉的反向差别，再撤销用重做时真正放回的。确实没写成才交 `null`、位置归还；不确定写没写成时位置先留着。`reserve(there)` 的 `there` 说改动可能已经在白板上了没有：是的话撤销等这一步有着落。`recheck()`：`there()` 的回答可能变了时叫它，撤销、重做按钮跟着亮、灭。 |
 | `whiteboard-editor/src/elements/ElementsLayer.tsx`、`elements/hooks.ts`、`elements/LockMarks.tsx`、`elements/CardViews.tsx`、`selection/SelectionOverlay.tsx`、`collab/CommentPins.tsx` | 只管画的地方改读 `useShownBoard`：元素、箭头、锁、选中框、批注标记一起跟着效果走。 |
 | `whiteboard-editor/src/tools/gesture.ts` | 只在效果里存在、白板上还没有的元素点不中。 |
 | `whiteboard-core/src/settle.ts`（新增）、`index.ts` | `settleDocuments(文档, 改动)`：把算法交回的改动换成写出再读回之后的样子（用写回文件的同一套读写和规整），认不出的列出来并说得出是哪个（「新加的箭头」「便签「甲」」）。看到的、交出去的、写进去的因此是同一份。和模块的规整对得上，见仓库的 `test/view-settle.test.mjs`。 |
@@ -33,7 +33,7 @@
 | `whiteboard-editor/src/services/sync.ts` | 采纳由宿主的模块写，写好的改动从事件流回来；这里据此往人的撤销栈里补一步，不再写一遍。 |
 | `whiteboard-core/src/history/board-diff.ts` | 新增 `diffAdoption`：只换叠放先后的改动在事件里一个元素编号都没有（先后是白板自己那份文档的一个字段），按范围取差别时把换了位置的元素算进来，这样采纳也记得下、撤得回；和改元素混在一起时仍是一步。换了位置的只算最少的那几个（先后不变的最长一串之外的），撤销、重做时把它们放回没被别人挪过的邻居旁边，后来又被别人挪过的不动；人自己的其他步骤照旧。算「最少的那几个」的 `movedIds` 导出给 `origin.ts` 用；`movedBack` 看现在的先后离这一步之前近还是离之后近，已经回去了的不再退一次。 |
 | `whiteboard-core/src/history/board-diff.ts`、`whiteboard-core/src/sync/live-board.ts`、`live-store/src/engine.ts` | 绘制顺序是一整份，别人换过之后不拿手里旧的一整份盖上去。编解码器多一个可选的 `order`（哪个字段是先后、怎么挪、什么时候不必写），不给就和从前一样；白板的给 `rebaseOrder`（在现在的先后上只挪自己动过的）和 `orderImplied`（只在最上面新建、只删掉的不写，存的那边自己会补、会去）。引擎记着每一笔改动是在哪份先后上做的，套到换过的先后上时重排；重读期间先后压着不发，读完再发，`flush()` 等它。等着的 `flush()` 在每次状态变化时都看一眼：待写的没经发送就没了（又改回来、别人删了、和别人的一样了）或这次没读成，也照样结束。 |
-| `whiteboard-core/src/history/command-history.ts` | 新增 `reserve()`：先占住一步的位置，晚些再放进去。中间什么都没做过就是平常的一步；做过别的就只插进原来的位置，后面的步骤和重做都不动。占着的位置就排在撤销栈里，几个之间保持占的先后，和哪个先填无关；填 `null` 是不要了。`reserve(there)`：这一步的改动已经看得见时（`there()`），撤销到了这个位置就等它填上，不越过它退更早的；填上（或不要）之后接着做，其间按了重做、又做了一步就不算了。 |
+| `whiteboard-core/src/history/command-history.ts` | 新增 `reserve()`：先占住一步的位置，晚些再放进去。中间什么都没做过就是平常的一步；做过别的就只插进原来的位置，后面的步骤和重做都不动。占着的位置就排在撤销栈里，几个之间保持占的先后，和哪个先填无关；填 `null` 是不要了。`reserve(there)`：这一步的改动已经看得见时（`there()`），撤销到了这个位置就等它填上，不越过它退更早的；填上（或不要）之后接着做，其间按了重做、又做了一步就不算了。等上、取消都通知订阅者：等着的时候重做可用。 |
 | `whiteboard-core/src/settle.ts` | 改动写出的箭头两端不是白板上的盒子时算放不进（原来当成删掉这条箭头；模块是整批拒收），面板删掉一端、连带走的箭头不变。改白板标题也算放不进：撤销步骤只装元素和先后，退不回来；模块侧同样拒收。 |
 
 ### 面板

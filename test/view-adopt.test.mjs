@@ -109,6 +109,7 @@ async function setup(t, compute = GAP) {
       settle: async () => (await doc.flush(), doc.getSnapshot().pending === 0),
       caughtUp: () => doc.caughtUp() && doc.getSnapshot().pending === 0,
       reserve: () => (step) => step && steps.push(step),
+      recheck() {},
     };
     page.session = { proposals: link.capability };
     await waitFor(() => link.capability.list().length > 0, '面板列出来');

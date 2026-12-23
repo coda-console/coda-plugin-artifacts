@@ -103,7 +103,8 @@ export function createCommandHistory(limit = HISTORY_LIMIT): CommandHistory {
       // (No more of them than there would be steps to undo.)
       const place = last as Place;
       place.undos = Math.min(place.undos + 1, done.filter((one) => !passes(one)).length);
-      return;
+      // A redo takes it back: there is one now.
+      return notify();
     }
     const step = last as HistoryStep;
     if (step.canUndo?.() === false) return;
@@ -147,7 +148,10 @@ export function createCommandHistory(limit = HISTORY_LIMIT): CommandHistory {
     undo,
     redo() {
       const waits = awaited();
-      if (waits) return void (waits.undos -= 1);
+      if (waits) {
+        waits.undos -= 1;
+        return notify();
+      }
       const step = undone.at(-1);
       if (step === undefined || step.canDo?.() === false) return;
       stirred();

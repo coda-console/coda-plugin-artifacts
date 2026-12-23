@@ -282,6 +282,10 @@ test('占住的位置：之后做的、撤销的、重做的都不动；中间�
   const play = (script, limit) => {
     const { history, step, undoAll } = made(limit);
     const places = {};
+    // 界面上的撤销、重做按钮只听通知：每一步之后，通知过的样子要和实际的一样。
+    const state = () => [history.canUndo(), history.canRedo(), history.redoDepth()];
+    let told = state();
+    history.subscribe(() => { told = state(); });
     for (const [what, name] of script.split(' ').map((one) => [one[0], one.slice(1)])) {
       if (what === '.') history.seed(step(name));
       if (what === '[') places[name] = history.reserve();
@@ -290,6 +294,7 @@ test('占住的位置：之后做的、撤销的、重做的都不动；中间�
       if (what === ']') places[name](step(name));
       if (what === '<') history.undo();
       if (what === '>') history.redo();
+      assert.deepEqual(told, state(), `${script}：${what}${name} 之后`);
     }
     return [undoAll(), history.waiting().map(({ label }) => label).join('')];
   };
@@ -809,6 +814,34 @@ test('平常的采纳也一样：改动先到、回执还没到时按撤销，�
   await view.quiet();
   assert.deepEqual([view.docs()['elements/b'].x, view.state().adopted], [400, { times: 2 }]);
 });
+
+for (const [what, edited] of [['之前改过一步', true], ['撤销栈原本是空的', false]]) {
+  test(`等回执的时候，撤销、重做按钮跟着亮、灭（${what}）：按了撤销能用重做取消，再按一次撤销就等到退掉采纳`, async (t) => {
+    const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+    const view = await env.open();
+    if (edited) view.edit(change('a', { text: MINE }));
+    await view.quiet();
+    await view.turn(2);
+    const buttons = () => [view.history().canUndo, view.history().canRedo];
+    assert.deepEqual(buttons(), [edited, false]);
+    const answer = env.hold('/commit');
+    const adopting = view.adopt();
+    await waitFor(() => view.docs()['elements/b'].x === 400, '改动到了');
+    await waitFor(() => view.history().canUndo, '撤销亮了');
+    assert.deepEqual(buttons(), [true, false]);
+    view.undo();
+    assert.deepEqual(buttons(), [true, true]);
+    view.redo();
+    assert.deepEqual(buttons(), [true, false]);
+    view.undo();
+    assert.equal(view.docs()['elements/b'].x, 400);
+    answer();
+    await adopting;
+    await view.quiet();
+    assert.deepEqual([view.docs()['elements/a'].text, view.docs()['elements/b'].x], [edited ? MINE : '便签', 200]);
+    assert.deepEqual([...buttons(), view.history().redoDepth], [edited, true, 1]);
+  });
+}
 
 const host = (x) => note(x, { w: 300, h: 300 });
 const star = (on, x = 40) => ({ type: 'sticker', x, y: 40, size: 48, art: 'star', on: [on, 0, 0, x, 40] });

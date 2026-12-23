@@ -119,6 +119,8 @@ export interface ProposalSync {
    * place goes. `there`: whether the change may show on the board by now; from then on an undo waits for it here.
    */
   reserve(there: () => boolean): (step: AdoptedStep | null) => void;
+  /** To be called when what a `there` answers may have changed: tells the buttons whether there is something to undo now. */
+  recheck(): void;
 }
 
 let proposalSync: ProposalSync | null = null;
@@ -461,6 +463,10 @@ export function startSync(options: SyncOptions = {}): () => void {
           undo: () => void (off = turn(on, 'back')),
         });
       };
+    },
+    recheck() {
+      const { canUndo, canRedo } = useHistory.getState();
+      if (raw.canUndo() !== canUndo || raw.canRedo() !== canRedo) publishHistory();
     },
   };
   stops.push(() => {

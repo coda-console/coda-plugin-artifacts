@@ -943,6 +943,8 @@ export function startProposals(): () => void {
       }
     }
     overtake(host);
+    // The change of an adoption still unanswered may be on the board by now: an undo is for it.
+    syncForProposals()?.recheck();
   };
   const stop = host.onChange(read);
   read();
