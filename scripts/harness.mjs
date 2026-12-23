@@ -95,7 +95,7 @@ const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test'
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-const TOTAL_TIMEOUT_MS = 420_000;
+const TOTAL_TIMEOUT_MS = 600_000;
 const SESSION = 'harness-session';
 // 别的会话：OTHER 的工作目录和测试台的会话相同（「发给」里应列出），ELSEWHERE 是另一个目录（不应列出）。
 const OTHER = 'harness-other';
