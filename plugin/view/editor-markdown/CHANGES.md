@@ -30,6 +30,14 @@
 | `whiteboard-editor/src/collab/activity.ts`、`services/follow-agent.ts` | 助手写进来的新元素交给跟随器：落在画面外就出现原有的「新增 N 项」，人点了才过去，过去时不缩到看不清（人原来就缩得更小的除外）。 |
 | `whiteboard-editor/src/lib/follow-agent.ts` | 提示里的方位补上中文；点了不会接着跟随，说明跟着改。 |
 
+## 2026-12-24：面板清单、看过没有、请助手重做
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `ProposalsCapability` 加 `shelf()`（一份文件的全部面板排好、带计数，类型 `PanelShelf`、`ShelfPanel`）、`see(id)`、`askRedo(id)`；`Proposal` 多可选的 `seen`；`ProposalArtifact` 多可选的 `arranged`（预览里拖动前后画在哪）；批注线程和新建批注多可选的 `wants`。只有类型，编辑器界面还没用。 |
+
 ## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
 
 路径相对 `packages/`。
