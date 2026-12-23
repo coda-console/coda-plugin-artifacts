@@ -85,7 +85,8 @@ export function connectComments({ id, session, target = () => session }) {
           again = false;
           const answer = await call(base, undefined, { signal });
           signal.throwIfAborted();
-          unsure = false;
+          // 问出去以后又来过快照、新版本的：这份可能是早先的，补问的那次答了才算知道。
+          if (!again) unsure = false;
           apply(answer);
         } while (again);
         failures = 0;
