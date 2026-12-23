@@ -223,7 +223,7 @@ test('查清之前撤过占的那一步、查清之后才打字：采纳补在�
   assert.equal(page.can().undo, false);
 });
 
-test('撤到它时改到的几处挤着能重做的步子，这一下没退：打过字之后补在最上面，撤得掉', async (t) => {
+test('撤到它时改到的几处挤着能重做的步子：照样整次退掉，重做先放回采纳，再放回那一步', async (t) => {
   const { page, known, is } = await unsure(t, 'written');
   await is(shortest(early(DOC)));
   page.type(page.value().replace('三。', '三改。'));
@@ -232,13 +232,17 @@ test('撤到它时改到的几处挤着能重做的步子，这一下没退：�
   await is(shortest(early(DOC)));
   await known();
   page.undo();
-  await is(shortest(DOC));
-  page.type(titled(page.value()));
-  await is(titled(shortest(DOC)));
-  page.undo();
-  await is(titled(DOC));
-  page.undo();
-  await is(DOC);
+  await is(early(DOC));
+  page.redo();
+  await is(shortest(early(DOC)));
+  page.redo();
+  await is(shortest(early(DOC)).replace('三。', '三改。'));
+  assert.equal(page.can().redo, false);
+  for (const text of [shortest(early(DOC)), early(DOC), DOC]) {
+    page.undo();
+    await is(text);
+  }
+  assert.equal(page.can().undo, false);
 });
 
 test('查到之后和平常的采纳一样：写进去的字后来被改过一处，撤销的结果两条路一字不差', async (t) => {

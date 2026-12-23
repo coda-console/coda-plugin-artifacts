@@ -15,6 +15,7 @@ import { TEXT_PATH } from '../../plugin/lib/formats/markdown.mjs';
 import { diffWrites } from '../../plugin/lib/proposal/apply.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
 import { createTextTools } from '../../plugin/lib/text-tools.mjs';
+import { mapEnd, mapStart } from '../../plugin/lib/text/diff.mjs';
 import { toEditor } from '../../plugin/lib/text/sync.mjs';
 import { connectComments } from '../../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../../plugin/view/host/capabilities/text-comments.mjs';
@@ -68,6 +69,75 @@ export function plan(seed, length = 60, { adopt = false, unsure = false, inside 
   return { text, ops: Array.from({ length }, () => ({ kind: rng.pick(kinds), seed: rng.int(2 ** 31) })), unsure };
 }
 
+/**
+ * 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的（撤销和重做放回来的也算），q 采纳换掉、换进去的（旁边冻住了照样整次退，
+ * 不在这里护；整份正文该是什么样，直接对历史的那组逐字核对），o 别的，u 别处写过的那几行里人打的（冻住了，
+ * 之后再往里写不重新算）。只认明明白白的：写进来的带别处的记号、不带换行，换掉的和左右紧挨着的都是同一行里人打的字（换掉的是
+ * 原有的字、人只在它两边各打了几个，不算写进人打的字里）。
+ */
+export function ownership(length) {
+  let owners = 'o'.repeat(length);
+  const guarded = new Set(); // 那一段的全文
+  // 眼下不在正文里的、采纳换掉或换进去的那几截：{ from, to（从哪拿走的，跟着正文挪）, text }。撤销、重做在原处放回来的才还算采纳的；
+  // 别处有人打了一模一样的字，不归它。
+  let taken = [];
+  const note = ({ mine, applied, undoing, hunks, before, after }) => {
+    const shifted = taken.map((one) => {
+      const [from, to] = [mapStart(hunks, one.from), mapEnd(hunks, one.to)];
+      return { ...one, from: Math.min(from, to), to: Math.max(from, to) };
+    });
+    const whose = ({ oldStart, oldEnd, newStart, newEnd }) => {
+      const text = after.slice(newStart, newEnd);
+      if (!mine || applied) return (mine ? 'q' : 'o').repeat(text.length);
+      let who = 'h'.repeat(text.length);
+      if (!undoing) return who;
+      // 放回来的一截里也可能夹着采纳的字（人选中重打时一起盖掉过）。
+      taken.forEach((one, k) => {
+        const at = one.from <= oldEnd && one.to >= oldStart ? text.indexOf(one.text) : -1;
+        if (at < 0) return;
+        who = who.slice(0, at) + 'q'.repeat(one.text.length) + who.slice(at + one.text.length);
+        shifted[k] = null;
+      });
+      return who;
+    };
+    const lost = hunks.flatMap(({ oldStart, oldEnd, newStart, newEnd }) => {
+      if (applied) return oldEnd > oldStart ? [{ from: newStart, to: newEnd, text: before.slice(oldStart, oldEnd) }] : [];
+      return [...owners.slice(oldStart, oldEnd).matchAll(/q+/g)].map(({ 0: run, index }) => ({ from: newStart, to: newEnd, text: before.slice(oldStart + index, oldStart + index + run.length) }));
+    });
+    let next = '';
+    let at = 0;
+    for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
+      next += owners.slice(at, oldStart) + whose({ oldStart, oldEnd, newStart, newEnd });
+      at = oldEnd;
+    }
+    next += owners.slice(at);
+    taken = [...shifted.filter(Boolean), ...lost];
+    if (!mine) {
+      for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
+        if (newEnd === newStart) continue;
+        const typedAt = (n) => owners[n] === 'h' && before[n] !== '\n';
+        const added = after.slice(newStart, newEnd);
+        if (/[⟦⟧«»]/.test(added) && !`${added}${before.slice(oldStart, oldEnd)}`.includes('\n') && /^h*$/.test(owners.slice(oldStart, oldEnd)) && typedAt(oldStart - 1) && typedAt(oldEnd)) {
+          let [from, to] = [oldStart, oldEnd];
+          while (typedAt(from - 1)) from -= 1;
+          while (typedAt(to)) to += 1;
+          guarded.add(before.slice(from, oldStart) + added + before.slice(oldEnd, to));
+        }
+        // 写到的那几行（连两头的换行）从此不算人打的。
+        let from = after.lastIndexOf('\n', newStart - 1) + 1;
+        let to = (after.indexOf('\n', newEnd) + 1 || after.length + 1) - 1;
+        while (after[from - 1] === '\n') from -= 1;
+        while (after[to] === '\n') to += 1;
+        next = next.slice(0, from) + next.slice(from, to).replaceAll('h', 'u') + next.slice(to);
+      }
+    }
+    owners = next;
+    // 人自己、别处后来又改过的，不再护着。
+    if (!undoing) for (const words of guarded) if (!after.includes(words)) guarded.delete(words);
+  };
+  return { note, guarded, owners: () => owners };
+}
+
 /** 照着跑一遍，静下来之后核对。不对就抛错，错误的 message 写明哪一条、`trace` 是经过。 */
 export async function play({ text: first, ops, unsure = false }) {
   const env = await setup();
@@ -111,54 +181,10 @@ export async function play({ text: first, ops, unsure = false }) {
   };
 
   /* ---- 别处往人打的字中间写过：那一段连同写进来的字，撤销、重做前后原样连着 ---- */
-  // 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的（撤销和重做放回来的也算），q 采纳换掉、换进去的（旁边冻住了照样整次退，
-  // 不在这里护；整份正文该是什么样，直接对历史的那组逐字核对），o 别的，u 别处写过的那几行里人打的（冻住了，
-  // 之后再往里写不重新算）。只认明明白白的：写进来的带别处的记号、不带换行，换掉的和左右紧挨着的都是同一行里人打的字（换掉的是
-  // 原有的字、人只在它两边各打了几个，不算写进人打的字里）。
-  let owners = 'o'.repeat(toEditor(first).length);
   let undoing = false;
-  const guarded = new Set(); // 那一段的全文
   let checked = 0;
-  const swapped = new Set(); // 采纳换掉的、换进去的那几截
-  const own = ({ mine, applied, hunks, before, after }) => {
-    if (applied) for (const { oldStart, oldEnd, newStart, newEnd } of hunks) swapped.add(before.slice(oldStart, oldEnd)).add(after.slice(newStart, newEnd));
-    const whose = (text) => {
-      if (!mine || applied || (undoing && swapped.has(text))) return (mine ? 'q' : 'o').repeat(text.length);
-      let who = 'h'.repeat(text.length);
-      // 撤销整截放回来的里头也可能夹着采纳的字（人选中重打时一起盖掉过）。
-      if (undoing) for (const one of swapped) if (one.length > 1) for (let at = text.indexOf(one); at >= 0; at = text.indexOf(one, at + one.length)) who = who.slice(0, at) + 'q'.repeat(one.length) + who.slice(at + one.length);
-      return who;
-    };
-    let next = '';
-    let at = 0;
-    for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
-      next += owners.slice(at, oldStart) + whose(after.slice(newStart, newEnd));
-      at = oldEnd;
-    }
-    next += owners.slice(at);
-    if (!mine) {
-      for (const { oldStart, oldEnd, newStart, newEnd } of hunks) {
-        if (newEnd === newStart) continue;
-        const typedAt = (n) => owners[n] === 'h' && before[n] !== '\n';
-        const added = after.slice(newStart, newEnd);
-        if (/[⟦⟧«»]/.test(added) && !`${added}${before.slice(oldStart, oldEnd)}`.includes('\n') && /^h*$/.test(owners.slice(oldStart, oldEnd)) && typedAt(oldStart - 1) && typedAt(oldEnd)) {
-          let [from, to] = [oldStart, oldEnd];
-          while (typedAt(from - 1)) from -= 1;
-          while (typedAt(to)) to += 1;
-          guarded.add(before.slice(from, oldStart) + added + before.slice(oldEnd, to));
-        }
-        // 写到的那几行（连两头的换行）从此不算人打的。
-        let from = after.lastIndexOf('\n', newStart - 1) + 1;
-        let to = (after.indexOf('\n', newEnd) + 1 || after.length + 1) - 1;
-        while (after[from - 1] === '\n') from -= 1;
-        while (after[to] === '\n') to += 1;
-        next = next.slice(0, from) + next.slice(from, to).replaceAll('h', 'u') + next.slice(to);
-      }
-    }
-    owners = next;
-    // 人自己、别处后来又改过的，不再护着。
-    if (!undoing) for (const words of guarded) if (!after.includes(words)) guarded.delete(words);
-  };
+  const owned = ownership(toEditor(first).length);
+  const { guarded } = owned; // 那一段的全文
   let unsettled = 0; // 占着位置、还没查清的采纳
   let presses = 0;
   /** 按一下撤销（重做）：护着的一字不动；没有占位在等、没有提交按着的时候，按钮亮着正文就变，不亮就不变。 */
@@ -341,7 +367,7 @@ export async function play({ text: first, ops, unsure = false }) {
   let typing = false; // 上次核对之后人改过字
   const spliced = new Set(); // 人删掉换行、和别的行并在一起过的行：后半截的字撤销后回别的行，说不清引文算哪一行的
   function changed({ mine, adopted: applied, hunks, before, after }) {
-    own({ mine, applied, hunks, before, after });
+    owned.note({ mine, applied, undoing, hunks, before, after });
     if (applied) {
       // 采纳套进来时撞上提交途中打的字，会两份都留（打字时删掉的也可能这样回来）：撤销采纳退掉它带回来的那份，不算退别人的字。
       const had = countIn(before);

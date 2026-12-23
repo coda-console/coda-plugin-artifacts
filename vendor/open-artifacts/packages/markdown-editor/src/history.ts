@@ -3,9 +3,11 @@
  * 撤销历史：从 `@codemirror/commands` 6.11.2 的 `dist/index.js` 抄来 history 那一段，补上类型，注释和先后照旧。
  * 整个编辑器只用这一份，不要再从 `@codemirror/commands` 引撤销、重做和它们的标注（两边的标注互不相认）。
  *
- * 只改了一处：别处的改动可以带上 {@link Frozen}，说哪几段从此冻住，撤销、重做都不动它们（{@link freeze}）。原来那份只会按位置
- * 挪：撤销里「删掉新字」那一半挪得掉，「放回旧字」那一半挪不掉，也没有留口子。没带这个标注的，和原来那份一样。加的几段前面都写着
- * 「Coda Artifacts」。
+ * 改了两处，原来那份只会按位置挪，都没有留口子：
+ * - 别处的改动可以带上 {@link Frozen}，说哪几段从此冻住，撤销、重做都不动它们（{@link freeze}）：撤销里「删掉新字」那一半挪得掉，
+ *   「放回旧字」那一半挪不掉。
+ * - 弹出一步时先问 {@link deciding}：这一步实际动哪几处。没照位置动的地方，那一摞里更早的几步在那儿也冻住。
+ * 没带标注、没人回答的，和原来那份一样。加的几段前面都写着「Coda Artifacts」。
  *
  * MIT License
  *
@@ -62,6 +64,20 @@ interface Span {
   readonly from: number;
   readonly to: number;
 }
+
+/** Coda Artifacts：历史里的一步：撤销（重做）它按位置动哪几处，带着什么记号。 */
+export interface Step {
+  readonly changes: ChangeSet;
+  readonly effects: readonly StateEffect<any>[];
+}
+/** Coda Artifacts：弹出一步时实际动哪几处。`shift`：从「全照位置动」的正文到实际的正文差在哪，更早的几步在这些地方冻住；没差是 null。 */
+export interface Popped {
+  readonly changes: ChangeSet;
+  readonly shift: ChangeDesc | null;
+}
+/** Coda Artifacts：撤销、重做弹出一步时先问它，实际动哪几处；回答 null 的全照位置动。答的标在那条事务上（{@link Pop}）。 */
+export const deciding = Facet.define<(state: EditorState, step: Step, undoing: boolean) => Popped | null>();
+export const Pop = Annotation.define<Popped>();
 
 interface HistoryConfig {
   /** The minimum depth (amount of events) to store. Defaults to 100. */
@@ -207,16 +223,15 @@ The amount of redoable change events available in a given state.
 export const redoDepth = depth(1 /* BranchName.Undone */);
 /**
  * Coda Artifacts：只读。撤销（`undoing`）或重做那一摞，从最上面往下按弹出时的样子一步步给出：每一步的位置是按到它的那一刻的
- * （上面几步都弹过了），攒着没往下推的先推一步。
+ * （上面几步都弹过了），攒着没往下推的先推一步。`next(as)`：刚给的那一步实际动的是哪几处（{@link deciding}），不给就是全照位置动。
  */
-export function* popping(state: EditorState, undoing: boolean): Generator<{ changes: ChangeSet; effects: readonly StateEffect<any>[] }> {
+export function* popping(state: EditorState, undoing: boolean): Generator<Step, void, Popped | null | undefined> {
   const { done, undone } = state.field(historyField_);
   for (let branch = undoing ? done : undone; branch.length; ) {
-    const { changes, effects, mapped } = branch[branch.length - 1]!;
-    if (!changes) return;
-    yield { changes, effects };
-    branch = branch.slice(0, -1);
-    if (mapped) branch = addMappingToBranch(branch, mapped);
+    const event = branch[branch.length - 1]!;
+    if (!event.changes) return;
+    const as = yield { changes: event.changes, effects: event.effects };
+    branch = below(branch, as);
   }
 }
 function hasSelection(side: BranchName) {
@@ -494,6 +509,17 @@ function freeze(branch: Branch, mapping: ChangeDesc, frozen: readonly Span[]): B
   return out.reverse();
 }
 
+/** 弹出最上面那一步之后剩下的。`as`：它实际动了哪几处。 */
+function below(branch: Branch, as: Popped | null | undefined): Branch {
+  const event = branch[branch.length - 1]!;
+  let rest: Branch = branch.length == 1 ? none : branch.slice(0, branch.length - 1);
+  if (event.mapped) rest = addMappingToBranch(rest, event.mapped);
+  if (!as?.shift) return rest;
+  const spans: Span[] = [];
+  as.shift.iterChangedRanges((from, to) => void spans.push({ from, to }));
+  return freeze(rest, as.shift, spans);
+}
+
 const joinableUserEvent = /^(input\.type|delete)($|\.)/;
 class HistoryState {
   readonly done: Branch;
@@ -559,14 +585,15 @@ class HistoryState {
       return null;
     }
     else {
-      let rest = branch.length == 1 ? none : branch.slice(0, branch.length - 1);
-      if (event.mapped)
-        rest = addMappingToBranch(rest, event.mapped);
+      // Coda Artifacts
+      let as: Popped | null = null;
+      for (let decide of state.facet(deciding)) as ??= decide(state, { changes: event.changes, effects: event.effects }, side == 0 /* BranchName.Done */);
+      let rest = below(branch, as);
       return state.update({
-        changes: event.changes,
-        selection: event.startSelection,
+        changes: as ? as.changes : event.changes,
+        selection: as?.shift ? event.startSelection!.map(as.shift) : event.startSelection,
         effects: event.effects,
-        annotations: fromHistory.of({ side, rest, selection }),
+        annotations: as ? [fromHistory.of({ side, rest, selection }), Pop.of(as)] : fromHistory.of({ side, rest, selection }),
         filter: false,
         userEvent: side == 0 /* BranchName.Done */ ? 'undo' : 'redo',
         scrollIntoView: true,

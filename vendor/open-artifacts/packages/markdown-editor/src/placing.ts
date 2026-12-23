@@ -8,15 +8,15 @@
  * - 提交的那一下里撤销、重做不响应：退到一半就说不清采纳该插在哪了。
  * - 打字的地方和采纳改的地方挤在一起、放回去对不上合出来的字时，按平常的套在最上面。
  *
- * 撤销历史按位置记，别处改写了采纳的字，按位置就退不回采纳前。所以这一步另带一个记号（按位置改没了也留在历史里），撤销它时：
- * 1. 别处没碰过它改的那几处：按位置退，和打的字一样。
- * 2. 碰过，但每一处都还是采纳留下的样子（改走又改回来，或只是旁边打的字被改、连带冻住了）：按字整次退回采纳前（{@link TextTurns}）。
- * 3. 碰过，有的已经不是了：按位置退没冻住的，冻住的不动。
- * 重做放回的正是撤销退掉的。按字改的不归历史里任何一步：会碰到还等着重做的、人打的字时（改了它们就对不上），也按位置走；按字补回的
- * 那几处，历史里没有位置了，和别处写过的一样冻住，免得等着重做的采纳按位置拼在旁边（它们自己能按字放回）。
+ * 撤销、重做采纳只有一条规矩：每一处要么整处换掉，要么原样不动；重做只放回上次撤销退掉的。撤销历史只按位置记，不知道那儿的字还是不是
+ * 当时写的，所以这一步另带一个记号，记着它把哪几处换成了什么。弹出它之前先看（{@link swapped}）：
+ * - 历史里的位置上，现在的字正是它写的那几个，就照位置换。
+ * - 有哪处不是（别处改过、删掉过一截，连带冻住了），看整份正文认不认得出这一次采纳（{@link TextTurns}）：认得出，差的那几处按字补，整次换掉。
+ * - 认不出，只换位置上还是的那几处，别的不动。上次只退掉了一部分的，重做也只照位置，不去认整次。
+ * 弹出的那一下就只动该动的（{@link deciding}），历史记下的正是真动过的几处；没照位置动的地方，更早的几步在那儿的位置也不作数了，一样冻住。
  *
- * 一个字也不会变的一步（冻住了、改没了的采纳，打了又删掉的字）：这一下接着退更早的，按钮不为它亮。按钮和按键问的是同一个
- * 判断（{@link outcome}），历史是唯一的一份账：还等着重做的有哪些、各在哪，都从它现读（{@link popping}）。
+ * 一个字也不会变的一步（冻住了、改没了的采纳，打了又删掉的字）：这一下接着退更早的，按钮不为它亮。按钮和按键问的是同一个判断
+ * （{@link outcome}），历史是唯一的一份账，要看哪一步都从它现读（{@link popping}）。
  *
  * 不知道写没写成的（回答丢到了总时限），或回执到了、写进去的字还没到的：提交开始的位置上先放一步什么也不改的
  * （{@link Placing.keep}），按住的同步和撤销键随即放开。当时没查到、正文后来越过了依据的，最上面再占一步。改动还不可能看得见时，
@@ -27,27 +27,28 @@
  *
  * 查到写成了，写进去的字这时多半已经当别处的改动套进来了。没有等着重做的步子时，照上面的办法把占的那一步换成一步平常的采纳：撤到它
  * 那里，换回采纳前（不进历史），套上采纳这一步，再把撤掉的几步原样放回。整批下来字没变，批注等听改动的都不跟着挪。撤到一半（重做
- * 那一摞不空）时不能这么做，挪了就丢了重做：那一步留着，撤销、重做到它时按字认，改到的几处里没被别人动过的换回去；改到的几处挤着
- * 还等着重做的步子时这一下什么也不退、接着退下一步。重做那一摞一空（全重做了，或又打了字），再换成平常的一步；刚才那种已经被新打
- * 的字挤出历史的，补在最上面。
+ * 那一摞不空）时不能这么做，挪了就丢了重做：那一步留着，撤销到它时按字认，改到的几处里没被别人动过的换回去。重做那一摞一空
+ * （全重做了，或又打了字），再换成平常的一步；已经被新打的字挤出历史的，补在最上面。
  */
-import { ChangeSet, EditorState, StateEffect, Transaction, type ChangeDesc, type Extension, type StateCommand, type Text, type TransactionSpec } from '@codemirror/state';
+import { ChangeSet, EditorState, StateEffect, Transaction, type Extension, type StateCommand, type Text, type TransactionSpec } from '@codemirror/state';
 import type { TextChange, TextRange, TextTurns } from '@openartifactsai/runtime';
-import { Adopted, Remote, hold, holding, waits } from './changes.ts';
-import { Frozen, invertedEffects, isolateHistory, popping, redo, redoDepth, undo, undoDepth } from './history.ts';
+import { Adopted, hold, holding, waits } from './changes.ts';
+import { deciding, invertedEffects, isolateHistory, Pop, popping, redo, redoDepth, undo, undoDepth, type Popped, type Step } from './history.ts';
 
+/** 一处：把 `cut` 换成 `put`。 */
+interface Swap {
+  cut: string;
+  put: string;
+}
 interface Memo {
-  /** 这次采纳改的那几段现在在哪；动过没有：别处改到、连带冻住了，或它等着重做时位置让别的采纳按字改过。 */
-  ranges: { from: number; to: number }[];
-  disturbed: boolean;
-  /** 它一共改了哪几种几处（{@link sites}）：撤销时按位置动得到的少于这些，就是有的冻住了、位置丢了。 */
-  sites: string;
-  /** 上一次撤销前、撤销后的字。`words`：重做得按字放回（那次按字退的，或它的位置后来让别的采纳按字改过）；不然照位置就对。 */
-  undone: { from: Text; to: Text; words: boolean } | null;
+  /** 撤销这一步，该把哪几处写进去的字换回什么。先占位置的，换成平常的一步才有。 */
+  wrote: Swap[] | null;
+  /** 上一次撤销真退掉的几处，重做该把它们换回什么。`whole`：整次都退掉了。 */
+  undone: { swaps: Swap[]; whole: boolean } | null;
   /** 按字认这一步该得到什么；先占位置的，查到写成了才有。 */
   turns: TextTurns | null;
-  /** 按字在这份正文上撤销（重做）该动哪几处；该按位置走的是 null。同一份正文只认一次。 */
-  read: { doc: Text; undoing: boolean; changes: ChangeSet | null } | null;
+  /** 在这份正文上撤销（重做）该动哪几处。同一份正文只认一次。 */
+  read: { doc: Text; undoing: boolean; outcome: Outcome } | null;
   /** 先占位置的那种：这一步现在在哪一摞里（撤掉之后又改了别的，就没了）。 */
   late: 'done' | 'undone' | 'gone' | null;
   /** 先占位置的那种，还没了结：改动此刻是不是可能已经看得见了。写成了、没写成之后是 null。 */
@@ -67,96 +68,98 @@ interface Turn {
 const turn = StateEffect.define<Turn>({ map: (value) => value });
 const turning = invertedEffects.of((tr) => tr.effects.flatMap((effect) => (effect.is(turn) ? [turn.of({ ...effect.value, on: !effect.value.on })] : [])));
 
-/** 历史里的一步：撤销（重做）它按位置动哪几处，带着什么记号。撤销、重做的事务也是这个样子。 */
-type Step = Pick<Transaction, 'changes' | 'effects'>;
-/** 一步里采纳的记号。 */
-const marks = ({ effects }: Step): Turn[] => effects.flatMap((effect) => (effect.is(turn) ? [effect.value] : []));
+/** 一步（一条事务）里采纳的记号。 */
+const marks = ({ effects }: Pick<Step, 'effects'>): Turn[] => effects.flatMap((effect) => (effect.is(turn) ? [effect.value] : []));
 
 /** 套上去正文变不变：换成一样的字不算变。 */
 const alters = (doc: Text, changes: ChangeSet): boolean => !changes.empty && (changes.newLength !== changes.length || !changes.apply(doc).eq(doc));
 
-/** 按字要动的地方，碰到还等着重做的哪几步。它们各自的位置是重做到那一步时的，换回现在的再比。 */
-const touched = (state: EditorState, changes: ChangeSet): Step[] => {
-  const out: Step[] = [];
-  const back: ChangeDesc[] = [];
-  let { doc } = state;
-  for (const step of popping(state, false)) {
-    if (!alters(doc, step.changes)) continue;
-    let hit = false;
-    step.changes.iterChangedRanges((from, to) => {
-      const [start, end] = back.reduceRight(([low, high], one) => [one.mapPos(low, -1), one.mapPos(high, 1)], [from, to]);
-      hit ||= Boolean(changes.touchesRange(start!, end!));
-    });
-    if (hit) out.push(step);
-    back.push(step.changes.invertedDesc);
-    doc = step.changes.apply(doc);
-  }
+/** 一处改动，和它换掉、换上的字。 */
+type Hunk = TextRange & Swap;
+const hunks = (doc: Text, changes: ChangeSet): Hunk[] => {
+  const out: Hunk[] = [];
+  changes.iterChanges((from, to, _from, _to, insert) => void out.push({ from, to, cut: doc.sliceString(from, to), put: insert.toString() }), true);
   return out;
 };
-/** 那几步里有打的字：按字改了，它们就对不上了。采纳不怕，它自己能按字放回。 */
-const jams = (steps: Step[]): boolean => steps.some((step) => !marks(step).some(({ memo }) => memo.turns));
+const changing = (list: readonly Hunk[], length: number): ChangeSet => ChangeSet.of(list.map(({ from, to, put }) => ({ from, to, insert: put })), length);
+/** 反过来换。 */
+const flipped = (list: readonly Swap[]): Swap[] => list.map(({ cut, put }) => ({ cut: put, put: cut }));
 
 /**
- * `doc` 上按位置已经动了 `made`，要的是 `want`：还得补哪几处。按位置动过的那几处里已经对了的不碰：收回来再套一遍，历史里记着
- * 的它们的位置就歪了。另补的几处历史里没有位置了，和冻住一样（{@link Frozen}）：等着重做的采纳要放回也只能按字，不拼在旁边。
+ * `found` 里哪些正好是 `wanted` 的整处：位置上现在的字，就是要换掉的那几个字。别处删掉了一半的、删光了又写上别的，都不是；
+ * 别处在两截中间写了字（没碰掉一个字）的，几截合起来算一处。
  */
-const missing = (doc: Text, made: ChangeSet, want: Text, between: TextTurns['between']): TransactionSpec => {
-  let right: (TextRange & { insert: Text })[] = [];
-  const wrong: typeof right = [];
-  made.iterChanges((from, to, _from, _to, insert) => void right.push({ from, to, insert }));
-  for (;;) {
-    const kept = ChangeSet.of(right, doc.length);
-    const now = kept.apply(doc);
-    const left = ChangeSet.of(between(now.toString(), want.toString()), now.length);
-    const fits = ({ from, to }: TextRange): boolean => !left.touchesRange(kept.mapPos(from, -1), kept.mapPos(to, 1));
-    if (right.every(fits)) {
-      const off = ChangeSet.of(wrong, doc.length).map(kept);
-      const frozen: TextRange[] = [];
-      left.iterChangedRanges((start, end) => {
-        const from = off.mapPos(start, 1);
-        frozen.push({ from, to: Math.max(from, off.mapPos(end, -1)) });
-      });
-      return { changes: off.invert(now).compose(left), annotations: [Transaction.addToHistory.of(false), Frozen.of(frozen)] };
+const intact = (found: readonly Hunk[], wanted: readonly Swap[]): { kept: Hunk[]; swaps: Swap[] } => {
+  const [kept, swaps]: [Hunk[], Swap[]] = [[], []];
+  let next = 0;
+  for (const one of wanted) {
+    const { cut, put } = one;
+    for (let start = next; start < found.length; start += 1) {
+      let [end, off, on] = [start, '', ''];
+      do [off, on] = [off + found[end]!.cut, on + found[end++]!.put];
+      while (end < found.length && (off !== cut || on !== put) && cut.startsWith(off) && put.startsWith(on));
+      if (off !== cut || on !== put) continue;
+      kept.push(...found.slice(start, end));
+      swaps.push(one);
+      next = end;
+      break;
     }
-    wrong.push(...right.filter((one) => !fits(one)));
-    right = right.filter(fits);
   }
+  return { kept, swaps };
 };
 
-/** 撤销这一步动几处，其中几处要删掉写进去的字。 */
-const sites = (changes: ChangeDesc): string => {
-  let [all, cut] = [0, 0];
-  changes.iterChangedRanges((from, to) => void ([all, cut] = [all + 1, cut + Number(to > from)]));
-  return `${all}/${cut}`;
-};
-/** 按字撤销（重做）这次采纳该动哪几处；该按位置走的（认不出，或按位置处处动得到）是 null。 */
-const byWords = (state: EditorState, step: Step, memo: Memo, undoing: boolean): ChangeSet | null => {
-  const { turns, undone } = memo;
-  if (!turns || (undoing ? !memo.late && !memo.disturbed : !undone?.words)) return null;
-  const { doc } = state;
-  if (memo.read?.doc !== doc || memo.read.undoing !== undoing) {
+/** 撤销（重做）采纳这一步：实际动哪几处，各把什么换成什么，是不是整次。 */
+interface Outcome extends Popped {
+  swaps: Swap[];
+  whole: boolean;
+}
+/** 每一处要么整处换掉，要么原样不动：位置上都还是那几个字，就照位置；不然按字认整次；再不然只换位置上还是的那几处。 */
+const swapped = (doc: Text, step: Step, memo: Memo, undoing: boolean): Outcome => {
+  if (memo.read?.doc === doc && memo.read.undoing === undoing) return memo.read.outcome;
+  const { wrote, undone, turns } = memo;
+  const wanted = undoing ? wrote : undone && undone.swaps;
+  const whole = undoing || (undone?.whole ?? false);
+  const found = hunks(doc, step.changes);
+  const { kept, swaps } = intact(found, wanted ?? []);
+  const all = wanted !== null && swaps.length === wanted.length;
+  let outcome: Outcome = { ...acting(doc, step, found, kept), swaps, whole: all && whole };
+  if (!all && whole && turns) {
     const was = doc.toString();
-    const want = undoing ? turns.back(was) : undone!.to.eq(doc) ? undone!.from.toString() : turns.forth(was);
-    // 撤销时按位置还处处动得到，就照位置走：正文里另有一样的一份时，按字可能认到那一份上；等着重做时别处删掉的，也不又带回来。
-    const right = want === null || (undoing ? sites(step.changes) === memo.sites : step.changes.apply(doc).toString() === want);
-    memo.read = { doc, undoing, changes: right ? null : ChangeSet.of(turns.between(was, want), was.length) };
+    const strict = undoing ? turns.back(was) : turns.forth(was);
+    // 自己没记下位置的（先占位置的那种），整次认不出就换还认得出的几处。
+    const want = strict ?? (undoing && !wrote ? turns.part?.(was) : null) ?? null;
+    if (want !== null) {
+      // 位置上对的那几处照样照位置动：更早的步子在那儿还有位置。
+      const words = acting(doc, step, found, kept, (now) => ChangeSet.of(turns.between(now.toString(), want), now.length));
+      outcome = { ...words, swaps: hunks(doc, words.changes), whole: strict !== null };
+    }
   }
-  const { changes } = memo.read;
-  if (!changes || !undoing) return changes;
-  // 按位置退错了地方、要收回来的那几处（正文里另有一样的一份），碰到等着重做的字也一样。
-  const [off, want]: [TextChange[], Text] = [[], changes.apply(doc)];
-  step.changes.iterChanges((from, to, _from, _to, insert) => {
-    if (!want.slice(changes.mapPos(from, -1), changes.mapPos(to, 1)).eq(insert)) off.push({ from, to, insert: insert.toString() });
-  });
-  return jams([...touched(state, changes), ...touched(state, ChangeSet.of(off, doc.length))]) ? null : changes;
+  memo.read = { doc, undoing, outcome };
+  return outcome;
 };
-/** `state` 上撤销（重做）`step` 这一步，正文一共该动哪几处。按钮和按键都问它。 */
-const outcome = (state: EditorState, step: Step, undoing: boolean): ChangeSet => marks(step).map(({ memo }) => byWords(state, step, memo, undoing)).find(Boolean) ?? step.changes;
+/** 照位置换 `found` 里的 `kept` 这几处；`more`：再按字补哪些，补在换完之后的字上。 */
+const acting = (doc: Text, step: Step, found: Hunk[], kept: Hunk[], more?: (now: Text) => ChangeSet): Popped => {
+  if (!more && kept.length === found.length) return { changes: step.changes, shift: null };
+  const right = changing(kept, doc.length);
+  // 全照位置动的话，还会多动哪几处：收回来。
+  const at = new Set(kept);
+  const off = changing(found.filter((one) => !at.has(one)), doc.length).map(right).invertedDesc;
+  if (!more) return { changes: right, shift: off };
+  const rest = more(right.apply(doc));
+  return { changes: right.compose(rest), shift: off.composeDesc(rest.desc) };
+};
+
+/** `state` 上撤销（重做）`step` 这一步，正文实际动哪几处；不是采纳的是 null，全照位置动。按钮和按键都问它。 */
+const outcome = (state: EditorState, step: Step, undoing: boolean): Outcome | null => {
+  const [mark] = marks(step);
+  return mark ? swapped(state.doc, step, mark.memo, undoing) : null;
+};
 /** 按到 `step` 这一步有没有用：正文会变，或停在要等的占位上。 */
-const moves = (state: EditorState, step: Step, undoing: boolean): boolean => (undoing && marks(step).some(({ memo }) => memo.there?.())) || alters(state.doc, outcome(state, step, undoing));
+const moves = (state: EditorState, step: Step, undoing: boolean): boolean => (undoing && marks(step).some(({ memo }) => memo.there?.())) || alters(state.doc, (outcome(state, step, undoing) ?? step).changes);
 /** 按一下有没有用：从最上面往下问，问到有用的一步就停。 */
 const lit = (state: EditorState, undoing: boolean): boolean => {
-  for (const step of popping(state, undoing)) if (moves(state, step, undoing)) return true;
+  const steps = popping(state, undoing);
+  for (let next = steps.next(); !next.done; next = steps.next(outcome(state, next.value, undoing))) if (moves(state, next.value, undoing)) return true;
   return false;
 };
 
@@ -205,8 +208,6 @@ export function placing(): Placing {
   let mark: Mark | null = null;
   /** 正在挪位置：这中间的事务都算套进来的，不算人打的。 */
   let moving = false;
-  /** 套进来过的采纳：跟着正文看别处动没动过它改的地方。 */
-  const stepped: Memo[] = [];
   /** 先占过位置的那些。 */
   const late: Memo[] = [];
   /** 提交开始后要动历史的事：按着的那一步放进去、打的字放回之后按先后做。回答 Promise 的做完了才做下一件。 */
@@ -234,25 +235,22 @@ export function placing(): Placing {
     }
     // 撤掉、重做了占位的那一步；或者挪位置时原样放回：又在历史里了。
     for (const { memo } of marks(tr)) if (memo.late) memo.late = undoing ? 'undone' : 'done';
+    const popped = tr.annotation(Pop) as Outcome | undefined;
+    for (const { memo } of popped ? marks(tr) : []) {
+      const { swaps, whole } = popped!;
+      memo.undone = undoing && swaps.length > 0 ? { swaps: flipped(swaps), whole } : null;
+      memo.read = null;
+    }
     // 能重做的刚没有了，又有查到写成了、还没换成的：这一批事务都听完、补完之后再换（`turned`）。
     if (redoDepth(tr.startState) > 0 && redoDepth(tr.state) === 0 && late.some((memo) => memo.turns)) due = true;
-    const remote = Boolean(tr.annotation(Remote));
-    const frozen = tr.annotation(Frozen) ?? [];
-    for (const memo of stepped) {
-      const near = (from: number, to: number): void => void (memo.disturbed ||= remote && memo.ranges.some((range) => from <= range.to && to >= range.from));
-      tr.changes.iterChangedRanges(near);
-      for (const { from, to } of frozen) near(from, to);
-      memo.ranges = memo.ranges.map(({ from, to }) => ({ from: tr.changes.mapPos(from, -1), to: tr.changes.mapPos(to, 1) }));
-    }
   };
 
   /** 占的那一步放进历史：放在提交开始时（`at`）的位置，没有的放在最上面。能重做的步子照样能重做。 */
   const put = (target: PlacingTarget, memo: Memo, at: Mark | null): void => {
     memo.late = 'done';
-    const mark = turn.of({ on: true, memo });
     // 提交开始后打过字的，能重做的早没了。
-    if (redoDepth(target.state) === 0 || (at && at.typed.length > 0)) insert(target, at, [], [], target.state.doc.toString(), [mark], true);
-    else ahead(target, mark);
+    if (redoDepth(target.state) === 0 || (at && at.typed.length > 0)) insert(target, at, [], [], target.state.doc.toString(), memo);
+    else ahead(target, turn.of({ on: true, memo }));
     count(target);
   };
 
@@ -282,12 +280,10 @@ export function placing(): Placing {
     move(target, made);
   };
 
-  /** 只是挪历史的一批（字最后没变）：套进去，采纳记着的那几段不跟着这一退一放挪。 */
+  /** 只是挪历史的一批（字最后没变）。 */
   const move = (target: PlacingTarget, made: Transaction[]): void => {
     for (const tr of made) internal.add(tr);
-    const kept = stepped.map((one) => [one, one.ranges] as const);
     target.dispatch(made);
-    for (const [one, was] of kept) one.ranges = was;
   };
 
   /**
@@ -363,17 +359,20 @@ export function placing(): Placing {
   };
 
   /**
-   * 套进一步，放在提交开始时（`at`）的位置，放不回去就套在最上面。`marked`：这一步带的记号；`always`：套在最上面也带。
-   * 回答记号带上了的话，它在现在的字上改到哪。
+   * 套进一步，放在提交开始时（`at`）的位置，放不回去就套在最上面。`memo`：这一步的记号带的，改了哪几处记在它上面。
    */
-  const insert = (target: PlacingTarget, at: Mark | null, changes: TextChange[], own: TextChange[] | undefined, result: string | undefined, marked: StateEffect<Turn>[], always: boolean): ChangeSet | null => {
-    // 放不回提交开始的位置、套在打的字上面的（两边改到一处了）不带记号，照位置退：按字认会把挤在一起的那几处都当成改过。
-    const over = !always && at && at.typed.length > 0 ? [] : marked;
+  const insert = (target: PlacingTarget, at: Mark | null, changes: TextChange[], own: TextChange[] | undefined, result: string | undefined, memo: Memo): void => {
+    const mark = turn.of({ on: true, memo });
+    const writes = (doc: Text, adopted: ChangeSet): ChangeSet => {
+      if (!memo.late) memo.wrote = flipped(hunks(doc, adopted));
+      return adopted;
+    };
     // 单独一步：撤销一次退掉整次采纳。
-    const onTop = (): ChangeSet | null => {
-      const applied = ChangeSet.of(changes, target.state.doc.length);
-      target.dispatch({ changes: applied, effects: [hold.of(false), ...over], annotations: [Adopted.of(true), isolateHistory.of('full')], userEvent: 'input.tune' });
-      return over.length > 0 ? applied : null;
+    const onTop = (): void => {
+      // 放不回提交开始的位置、套在打的字上面的（两边改到一处了）只照位置退：按字认会把挤在一起的那几处都当成改过。
+      if (!memo.late && at && at.typed.length > 0) memo.turns = null;
+      const applied = writes(target.state.doc, ChangeSet.of(changes, target.state.doc.length));
+      target.dispatch({ changes: applied, effects: [hold.of(false), mark], annotations: [Adopted.of(true), isolateHistory.of('full')], userEvent: 'input.tune' });
     };
     if (!at || at.typed.length === 0 || !own || result === undefined) return onTop();
     const adopting = ChangeSet.of(own, at.doc.length);
@@ -402,7 +401,7 @@ export function placing(): Placing {
       for (let tries = 0; tries < 200 && (tries < at.typed.length || !state.doc.eq(at.doc)); tries += 1) if (!undo({ state, dispatch: push })) break;
       if (state.doc.eq(at.doc)) {
         placed = true;
-        push(state.update({ changes: adopting, effects: marked, annotations: isolateHistory.of('full'), userEvent: 'input.tune' }));
+        push(state.update({ changes: writes(state.doc, adopting), effects: mark, annotations: isolateHistory.of('full'), userEvent: 'input.tune' }));
         for (const typed of later) push(state.update({ changes: typed, annotations: isolateHistory.of('full'), userEvent: 'input' }));
         push(state.update({ selection, effects: [hold.of(false), ...still(target)] }));
       }
@@ -413,8 +412,6 @@ export function placing(): Placing {
     if (!placed || !state.doc.eq(doc)) return onTop();
     for (const tr of made) internal.add(tr);
     target.dispatch(made);
-    // 改到的几段按现在的字认：打的字已经放在上面了。
-    return ChangeSet.of(changes, target.state.doc.length - changes.reduce((by, { from, to, insert }) => by + insert.length - (to - from), 0));
   };
 
   /**
@@ -433,8 +430,8 @@ export function placing(): Placing {
     /** 它上面的几步，撤掉的先后。 */
     const above: Transaction[] = [];
     let found = false;
-    /** 这次采纳改的那几段；没换成就是 null。 */
-    let ranges: { from: number; to: number }[] | null = null;
+    /** 这次采纳改的那几处；没换成就是 null。 */
+    let wrote: Swap[] | null = null;
     moving = true;
     try {
       for (let tries = 0; tries < 200 && !found && undo({ state, dispatch: push }); tries += 1) {
@@ -443,38 +440,30 @@ export function placing(): Placing {
         if (!found) above.push(last);
       }
       const written = state.doc.toString();
-      const before = found ? (turns.back(written) ?? written) : written;
+      const before = found ? (turns.back(written) ?? turns.part?.(written) ?? written) : written;
       if (before !== written) {
         push(state.update({ changes: turns.between(written, before), annotations: Transaction.addToHistory.of(false) }));
         const applied = ChangeSet.of(turns.between(before, written), before.length);
-        const changed: { from: number; to: number }[] = [];
-        applied.iterChangedRanges((_from, _to, from, to) => void changed.push({ from, to }));
-        ranges = changed;
-        memo.sites = sites(applied.invertedDesc);
+        wrote = flipped(hunks(state.doc, applied));
         push(state.update({ changes: applied, effects: turn.of({ on: true, memo }), annotations: isolateHistory.of('full'), userEvent: 'input.tune' }));
         for (const one of above.reverse()) {
-          const changes = one.changes.invert(one.startState.doc);
-          ranges = ranges.map(({ from, to }) => ({ from: changes.mapPos(from, -1), to: changes.mapPos(to, 1) }));
-          push(state.update({ changes, effects: marks(one).map((value) => turn.of({ ...value, on: true })), annotations: isolateHistory.of('full'), userEvent: 'input' }));
+          push(state.update({ changes: one.changes.invert(one.startState.doc), effects: marks(one).map((value) => turn.of({ ...value, on: true })), annotations: isolateHistory.of('full'), userEvent: 'input' }));
         }
         push(state.update({ selection: target.state.selection, effects: still(target) }));
       }
     } finally {
       moving = false;
     }
-    if (!ranges || !state.doc.eq(target.state.doc)) return count(target);
+    if (!wrote || !state.doc.eq(target.state.doc)) return count(target);
     memo.late = null;
-    memo.undone = null;
-    memo.turns = turns.whole ?? turns;
+    [memo.wrote, memo.undone, memo.read] = [wrote, null, null];
     late.splice(late.indexOf(memo), 1);
     move(target, made);
-    memo.ranges = ranges;
-    stepped.push(memo);
     count(target);
   };
 
   return {
-    extension: [holding, waits.of({ undo: wait, redo: cancel, can: (state) => ({ undo: lit(state, true), redo: late.some((memo) => memo.owed > 0) || lit(state, false) }), open: () => late.some((memo) => memo.open) }), turning, EditorState.transactionExtender.of(() => (moving ? { annotations: Adopted.of(true) } : null))],
+    extension: [holding, waits.of({ undo: wait, redo: cancel, can: (state) => ({ undo: lit(state, true), redo: late.some((memo) => memo.owed > 0) || lit(state, false) }), open: () => late.some((memo) => memo.open) }), turning, deciding.of((state, step, undoing) => (moving ? null : outcome(state, step, undoing))), EditorState.transactionExtender.of(() => (moving ? { annotations: Adopted.of(true) } : null))],
     noticed(transactions) {
       // 撤销、重做、占位的步子就算什么也没动也要记：它们照样占着历史里的一步。
       for (const tr of transactions) if (tr.docChanged || tr.isUserEvent('undo') || tr.isUserEvent('redo') || tr.effects.some((effect) => effect.is(turn))) follow(tr);
@@ -497,7 +486,7 @@ export function placing(): Placing {
     },
     keep(target, there, top = false) {
       const at = top ? null : mark;
-      const memo: Memo = { ranges: [], disturbed: false, sites: '', undone: null, turns: null, read: null, late: null, there: there ?? null, owed: 0, quiet: !at?.typed.length, open: true };
+      const memo: Memo = { wrote: null, undone: null, turns: null, read: null, late: null, there: there ?? null, owed: 0, quiet: !at?.typed.length, open: true };
       late.push(memo);
       if (!top) mark = null;
       /** 另一次提交正按着时：它那一步要退回自己开始处、挪着上面打的字，动历史的等它放开。 */
@@ -510,7 +499,7 @@ export function placing(): Placing {
       else place();
       return {
         fill(turns) {
-          memo.turns = turns;
+          [memo.turns, memo.read] = [turns, null];
           memo.there = null;
           memo.open = false;
           free(() => {
@@ -542,18 +531,8 @@ export function placing(): Placing {
           count(target);
           continue;
         }
-        const { doc } = tr.startState;
-        // 正文这中间又变过的，按位置的留着。
-        const all = target.state.doc === tr.newDoc ? outcome(tr.startState, tr, undoing) : tr.changes;
-        const words = all !== tr.changes && marks(tr)[0]!.memo.turns;
-        for (const { memo } of marks(tr)) [memo.undone, memo.read] = [undoing && alters(doc, all) ? { from: doc, to: all.apply(doc), words: Boolean(words) } : null, null];
-        if (words) {
-          for (const step of touched(tr.startState, all)) for (const { memo } of marks(step)) if (memo.undone) memo.disturbed = memo.undone.words = true;
-          // 不另记一步：撤销、重做到的就是这一步。
-          target.dispatch(missing(doc, tr.changes, all.apply(doc), words.between));
-        }
         const again = (): void => void redo({ state: target.state, dispatch: (next) => (internal.add(next), target.dispatch([next])) });
-        if (alters(doc, all)) {
+        if (alters(tr.startState.doc, tr.changes)) {
           // 重做完一步，紧接着是什么也不会变的（占的位置、冻住了的采纳），一起带回来：它原来就在刚重做的那步上面。
           for (let next; !undoing && (next = popping(target.state, false).next().value) && !moves(target.state, next, false); ) again();
         } else if (undoing) back(target);
@@ -566,14 +545,10 @@ export function placing(): Placing {
     step(target, changes, own, result, turns) {
       const at = mark;
       mark = null;
-      const memo: Memo = { ranges: [], disturbed: false, sites: '', undone: null, turns: turns ?? null, read: null, late: null, there: null, owed: 0, quiet: false, open: false };
+      const memo: Memo = { wrote: null, undone: null, turns: turns ?? null, read: null, late: null, there: null, owed: 0, quiet: false, open: false };
       // 又记下一步：等着的撤销不是冲着它的。
       for (const one of late) [one.owed, one.quiet] = [0, false];
-      const applied = insert(target, at, changes, own, result, turns ? [turn.of({ on: true, memo })] : [], false);
-      if (!applied) return;
-      applied.iterChangedRanges((_from, _to, from, to) => void memo.ranges.push({ from, to }));
-      memo.sites = sites(applied.invertedDesc);
-      stepped.push(memo);
+      insert(target, at, changes, own, result, memo);
     },
   };
 }

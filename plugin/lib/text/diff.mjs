@@ -304,6 +304,32 @@ export function textHunks(before, after) {
   return out;
 }
 
+const partOfWord = (char) => WORD.test(char) && !CJK.test(char);
+/**
+ * `text` 上的几处改动 [{ from, to, insert }] 按整个词算：`30` 改成 `60`，换的是整个数，不只是那个 `3`。同一个词里的几处并成一处，
+ * 结果一样。汉字一个字就是一个词。
+ */
+export function wordwise(text, changes) {
+  const out = [];
+  for (const change of changes) {
+    const { from, to, insert } = change;
+    const old = text.slice(from, to);
+    const one = { from, to, parts: [change] };
+    if (partOfWord(old[0] ?? '') || partOfWord(insert[0] ?? '')) while (one.from > 0 && partOfWord(text[one.from - 1])) one.from -= 1;
+    if (partOfWord(old.at(-1) ?? '') || partOfWord(insert.at(-1) ?? '')) while (one.to < text.length && partOfWord(text[one.to])) one.to += 1;
+    for (let last = out.at(-1); last && one.from < last.to; last = out.at(-1)) {
+      out.pop();
+      Object.assign(one, { from: Math.min(one.from, last.from), to: Math.max(one.to, last.to), parts: [...last.parts, ...one.parts] });
+    }
+    out.push(one);
+  }
+  return out.map(({ from, to, parts }) => {
+    let [insert, at] = ['', from];
+    for (const part of parts) [insert, at] = [insert + text.slice(at, part.from) + part.insert, part.to];
+    return { from, to, insert: insert + text.slice(at, to) };
+  });
+}
+
 /** 旧文字里一段的开头在新文字里的位置：落在换掉的段里取新段的开头；正好插在它前面的不算进这一段。 */
 export function mapStart(hunks, position) {
   let delta = 0;
