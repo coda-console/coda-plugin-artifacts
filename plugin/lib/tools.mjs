@@ -196,7 +196,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
             written: false,
             stale: true,
             message: staleMessage(error),
-            basis: { kind: 'artifact', version: error.basis },
+            basis: error.basis === null ? null : { kind: 'artifact', version: error.basis },
             version: error.current,
             // 变了什么：从依据到现在的改动告知（形状、截断同平常的），说过了读取位置就前移。
             ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, since: error.basis, upTo: error.current })),

@@ -139,19 +139,21 @@ test('4. 外部程序直接改了文件：标为外部改动（没有会话）',
   assert.deepEqual(written.changeNotice.others.map(({ actor, session, elements }) => [actor, session, elements.ids]), [['external', undefined, ['e3']]]);
 });
 
-test('5. 写入因哈希对不上被整批拒绝时也附告知（没读过的会话没有整份依据，走逐文档的核对）；按结果里的新 hash 重试成功，不再重复告知', async (t) => {
+test('5. 写入因哈希对不上被整批拒绝时也附告知（只新建的批不核对整份依据，撞上已有的文档走逐文档的核对）；读过后按新 hash 重试成功，不再重复告知', async (t) => {
   const env = await baselineEnv(t);
-  const stale = hashIn(await env.call('read', { file: FILE }, 's3'), 'e3');
   // s1 第一次碰这个文件就是一次被拒绝的写：位置定下了，但没有读过。
   await env.call('write', { file: FILE, writes: [update('elements/e3', { text: 'x' }, '0'.repeat(64))] });
   await person(env, 's2', [update('elements/e3', { text: '人改的' }), update('elements/e4', { text: '人也改了这个' })]);
-  const rejected = await env.call('write', { file: FILE, writes: [update('elements/e3', { text: '用旧 hash 写' }, stale)] });
+  const rejected = await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/e3', data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: '当新的建' }, ifMatch: null }] });
   assert.equal(rejected.written, false);
   assert.deepEqual(Object.keys(rejected), ['written', 'message', 'conflicts', 'changeNotice']);
   assert.deepEqual(rejected.changeNotice.others.map(({ actor, elements }) => [actor, elements.ids]), [['person', ['e3', 'e4']]]);
   assert.deepEqual(rejected.changeNotice.mine, []);
   assert.equal(rejected.changeNotice.version, 2);
-  const retried = await env.call('write', { file: FILE, writes: [update('elements/e3', { text: '重试' }, rejected.conflicts[0].hash)] });
+  const retry = [update('elements/e3', { text: '重试' }, rejected.conflicts[0].hash)];
+  assert.equal((await env.call('write', { file: FILE, writes: retry })).basis, null, '光有结果里的 hash 不算读过');
+  assert.equal('changeNotice' in await env.call('read', { file: FILE }), false, '拒绝时已经告知过：读不重复');
+  const retried = await env.call('write', { file: FILE, writes: retry });
   assert.equal(retried.written, true);
   assert.equal('changeNotice' in retried, false, '拒绝时已经告知过：重试不重复');
   // 其他错误（写法不对、不让写的路径）照旧抛错，不改位置。

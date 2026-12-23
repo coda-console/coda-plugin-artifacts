@@ -66,6 +66,7 @@ test('只认图片元素：便签多带的 src，image 回 invalid、{"src": nul
   const { call, buffer, id, image, doc } = await start(t);
   await buffer.write(id, [{ op: 'set', path: 'elements/n1', data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: '便签', src: PNG }, ifMatch: null }], { actor: 'person', session: 's1' });
   await assert.rejects(image({ file: FILE, id: 'n1' }), { code: 'invalid', effects: 'none', message: /不是图片/ });
+  await call('read', { file: FILE });
   const cleared = await call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/n1', patch: { src: null }, ifMatch: (await doc('elements/n1')).sha256 }] });
   assert.equal(cleared.written, true);
   assert.equal('src' in (await doc('elements/n1')).data, false);

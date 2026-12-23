@@ -35,7 +35,7 @@ files/<文件编号>/
   blobs/           大字段 <sha256>：ops.jsonl 和快照里不小于 4 KiB 的字符串，按内容哈希存一份（第 5 节）。不回收
   comments.json    批注线程、条目和待交队列 { rev, threads, rounds?, queue?, writers? }（第 10 节）
   deliveries.jsonl 投递记录，一行一次（第 10 节）
-  runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，第 11 节）。最多 200 个会话；写不进只留警告（内存里的值在文件空闲释放时也不丢，下一次写得进时补上），不存在或内容坏了当没有，别的读错误见第 11 节
+  runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
 last/<散列>.json   每个会话上次打开的白板 { session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（「平台诊断」手动存的；启动有一步过了上限或出错时自动存的，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
@@ -366,7 +366,7 @@ await buffer.close();                                  // 见下
 
 ```js
 await comments.agentWrite(id, writes, { session, item, operation, request });  // → { receipt, item, inferred, notice }：核对整份依据、写入并归属到条目；receipt.record 是这次的回执记录
-// 依据不成立时抛 stale（BufferError，带 basis、current、streak：连着第几次）。request：重交时比的内容指纹，不给就按 writes、item、会话算
+// 依据不成立时抛 stale（BufferError，带 basis（没有记录为 null）、current、streak：连着第几次）。request：重交时比的内容指纹，不给就按 writes、item、会话算
 await runtimeFor(buffer, state).read(id, session, version); // 这个会话完整读到了这一版（runtime.mjs）
 await comments.outcomes(id);                               // → { rev, items: [{ item, thread, end }] }：只读账
 await comments.exclusive(id, task);                        // 和这个文件的批注操作排在一起做一件事（归到条目的提交用）
@@ -885,12 +885,12 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
 | `image`（读的流） | 是 | `{ file, id }` | 原图的字节，见上「取原图」 |
 
-- **整份依据**（`docs/runtime.md` 第 3 节；实现在 `runtime.mjs`，判定在 `comments.agentWrite`，与格式无关）：依据是这个会话最近一次完整读到的版本（白板的任何一次 `read`，带不带 `ids` 都算；Markdown 要整份读到，分段的合起来读全才算），或自己最近一次写成的版本，取较新的。
+- **整份依据**（`docs/runtime.md` 第 3 节；实现在 `runtime.mjs`，判定在 `comments.agentWrite`，与格式无关）：依据是这个会话最近一次完整读到的版本（白板的任何一次 `read`，带不带 `ids` 都算；Markdown 要整份读到，分段的合起来读全才算），或之后核对过依据的写成的版本，取较新的。
   - 从依据到现在有别人（人、别的会话、外部程序；同一会话视图里的人也算别人）产生的版本，整批不写，回答 `stale`，`changeNotice` 从依据起算说明变了什么（第 13 节的形状和截断规则）。分几批改了又改回也算（版本号前进了）。自己会话的版本不算。
   - 依据之后的每一版都要在版本记录里、都是自己的；缺一版（记录丢了一段）没法确认，按 `stale`。版本记录换过、版本号又对上的也按 `stale`：`runtime.json` 里和依据一起记着那一版那一批的编号（`tag`），对不上就不成立（没有 `tag` 的旧记录只比版本号）。
-  - `runtime.json` 读不出来（打开的文件太多、权限、磁盘错误；不是没有、也不是内容坏了）时不当作没读过、不缓存，下次再读：助手的写入回 `unavailable`、什么都不写（受理过的编号重交照常回原来的结果）；采纳告知这次不说；读到、写成之后要记的那一步只警告、不写盘，改动排在内存里，读得出来时按先后在盘上那份上做。读和写成的回答不受影响。
+  - 记录在 `runtime.json`。没有这个文件、内容坏了、读不出来、会话被挤掉、写不进盘又丢了缓存，都当这个会话没有依据记录，按下一条处理：丢记录最多多读一遍。
   - 核对和写入在缓冲层同一个串行任务里，磁盘上的外部改动并进来之后；先于逐条 `ifMatch`、软锁。
-  - 没有依据（这个会话没读过、也没写成过）不核对，行为和没有这个功能时一样。
+  - 没有依据记录的会话只能新建（这时不核对）。一批里只要有一条带 `ifMatch`（改、删已有内容；Markdown 的 `edits` 和 `content` 都是），整批不写，回答 `stale`、`basis: null`，让它先读（Markdown 要读全）。新建成了、同一编号重交都不建立依据。
   - `stale` 之后要重新 `read` 才有新依据；只看到告知不算读过。
   - 同一会话对同一文件连着 3 次 `stale`（内存里记），`message` 要求它停下来告诉人；写成一次清零。
   - 版本、比较、恢复、批注工具不建立也不推进依据。
@@ -1094,7 +1094,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `board_read` | 是 | 是：告知到读到的那一版为止（先取快照，告知和位置都不超过快照的版本；之后的改动下次再说） |
 | `board_write`，写成功 | 是：写之后算，所以写之前核对磁盘时合并进来的外部改动、写的同时别人的改动都在里面；自己这一批在 `mine` | 是：到版本记录里最新的版本 |
 | `board_write`，`written: false`（哈希对不上，整批拒绝） | 是：对不上多半就是因为别人改了 | 是：到快照的版本 |
-| `board_write`，`written: false, stale: true` | 是：**从依据起算**（不管读取位置），说清从读过之后变了什么 | 是：到现在的版本，和别的告知一样要下一次调用确认才落盘 |
+| `board_write`，`written: false, stale: true` | 是：**从依据起算**（不管读取位置），说清从读过之后变了什么；没有依据记录的（`basis: null`）按读取位置 | 是：到现在的版本，和别的告知一样要下一次调用确认才落盘 |
 | `board_write` 抛错（`invalid`、`not_found`、`withdrawn` 等，什么都没写） | 否（错误带不了数据） | 否 |
 | `board_image`（流） | 否 | 否 |
 | `artifact_versions`、`version`、`compare` | 否：它们本来就是看版本的工具 | 否 |
@@ -1245,7 +1245,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 - 位置的粒度是整个文件的版本号：别人改的是别的元素也会告知（告知里写明了改的是哪些，助手自己判断相不相关）。
 - **确认是推断的**：下一次调用到达就当上一个告知收到了。结果在路上丢了而进程没退出、助手接着发起下一次调用，或同一个会话并行发出两个调用，位置会领先于助手实际收到的告知，那一段改动不再说（助手可以用 `artifact_versions` 看）。进程退出则不会：重开后落盘的位置是旧的。
-- 读过的会话，别人改过任何地方写入都会以 `stale` 拒绝（第 11 节「整份依据」），所以写成功的结果里一般没有别人的改动；没读过的会话只靠 `ifMatch`，告知在结果里（事后说明，不是写之前的拦截）。
+- 读过的会话，别人改过任何地方写入都会以 `stale` 拒绝（第 11 节「整份依据」），所以写成功的结果里一般没有别人的改动；没有依据记录的会话只能新建，只靠逐文档的 `ifMatch: null`，告知在结果里（事后说明，不是写之前的拦截）。
 - 位置的算法每次要读一次版本记录（`ops.jsonl`，已按大小和修改时间缓存；位置等于最新版本时不读）：`ops.jsonl` 很大（几十 MB）时，自己的每次写之后的下一次调用要重读一遍。以后要省，可以只读新增的尾部。
 - 视图自报会话，同一个会话编号的两个视图共用一个位置。
 - **`board_read` 现在会写插件状态**：第一次出现的读者要写一次位置文件（清单里 `read` 标的是只读：不改用户的文件，也不改白板；只在状态目录里建 `seen.json`）；之后的读不写盘，除非告知了别人的改动。

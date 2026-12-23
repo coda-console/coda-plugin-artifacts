@@ -8,6 +8,7 @@ import test, { after } from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { kindOf, readOps, setup } from './support/mock-coda.mjs';
 import { TEXT_PATH, textFormat } from './support/text-format.mjs';
@@ -86,6 +87,7 @@ test('文本：冲突的写入（ifMatch 对不上）不归属，条目仍是已
   const env = await start(t);
   const { item } = await handed(env);
   const writes = [{ op: 'set', path: TEXT_PATH, data: { text: 'x' }, ifMatch: '0'.repeat(64) }];
+  await runtimeFor(env.buffer, env.state).snapshot(env.id, { session: 's1' });
   await assert.rejects(env.comments.agentWrite(env.id, writes, { session: 's1', item }), { code: 'conflict' });
   assert.equal((await itemOf(env, item)).state, 'delivered');
   assert.equal(await body(env), ORIGINAL);

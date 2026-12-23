@@ -1,7 +1,7 @@
 // 助手读写 Markdown 的函数（plugin/lib/text-tools.mjs）：带行号的读、两种写法、批注条目和告知、锚。
 // 函数还没登记成工具，这里直接调；.md 经 registerFormat 登记。
 import assert from 'node:assert/strict';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
@@ -10,7 +10,7 @@ import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
-import { failRead, failRename } from './support/faults.mjs';
+import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
@@ -71,6 +71,7 @@ test('读：带行号、附哈希和版本；只读一段；空文件、只有�
 
 test('局部替换：几条一起成；有一条对不上整批不写、说清哪一条；写回后 CRLF、BOM 原样', async (t) => {
   const env = await start(t, `\uFEFF${ORIGINAL.replace(/\n/g, '\r\n')}`);
+  await env.read();
   const done = await env.write({ edits: [{ old: '整份覆盖会丢字。', new: '整份覆盖会互相盖掉。' }, { old: '## 做法\n写之前', new: '## 办法\n写之前' }] });
   assert.deepEqual([done.written, done.hash, done.version], [true, documentHash({ text: await textNow(env) }), 2]);
   await env.buffer.flush(env.id);
@@ -139,6 +140,7 @@ test('锚：自己这条跟到改写后的新文字上；别的批注被碰到�
   const hit = await comment(env, '丢字');
   const beside = await comment(env, '核对版本');
   await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
   const done = await env.write({ item: own.id, edits: [{ old: '# 方案\n', new: '# 方案\n\n开头新加一段比较长的说明文字。\n' }, { old: '整份覆盖会丢字。', new: '两个人一起改时，后写的盖掉先写的。' }] });
   assert.equal(done.written, true);
   assert.deepEqual(done.anchor, { status: 'followed', line: 6, quote: '两个人一起改时，后写的盖掉先写的。' });
@@ -156,6 +158,7 @@ test('锚没挪成（批注账写不进）：文字照样写成，结果按账�
   t.mock.method(console, 'warn', () => {});
   const own = await comment(env, '整份覆盖会丢字。');
   await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
   const accounts = join(env.state, 'files', env.id, 'comments.json');
   const restore = failRename(accounts);
   let done;
@@ -169,17 +172,32 @@ test('锚没挪成（批注账写不进）：文字照样写成，结果按账�
   assert.equal((await env.comments.thread(env.id, own.id)).location.text.quote, '整份覆盖会丢字。');
 });
 
-test('依据记录读不出来：写明确失败、文件不动；读得出来了照常写', async (t) => {
+test('没读过、只读了一段的会话局部替换也回 stale、basis 为 null；读全了能写；依据记录丢了再重读', async (t) => {
   const env = await start(t);
   t.mock.method(console, 'warn', () => {});
-  const restore = failRead(join(env.state, 'files', env.id, 'runtime.json'));
-  try {
-    await assert.rejects(env.write({ edits: [{ old: '丢字', new: '丢内容' }] }), (error) => error.code === 'unavailable' && /什么都没写/.test(error.message));
-    assert.equal(await textNow(env), ORIGINAL);
-  } finally {
-    restore();
-  }
-  assert.equal((await env.write({ edits: [{ old: '丢字', new: '丢内容' }] })).written, true);
+  const edit = { edits: [{ old: '丢字', new: '丢内容' }] };
+  const refused = async (input) => {
+    const got = await env.write(input);
+    assert.deepEqual([got.written, got.stale, got.basis], [false, true, null]);
+    assert.match(got.message, /没有你读过这份文件的记录.*分段读的要读全/);
+  };
+  await refused(edit);
+  await refused({ edits: [{ old: '没有这句', new: 'x' }] }); // 先说要读，不说没找到原文
+  await env.read({ from: 1, to: 4 });
+  await refused(edit);
+  assert.equal(await textNow(env), ORIGINAL);
+  await env.read({ from: 5 });
+  assert.equal((await env.write(edit)).written, true);
+  // 重启后记录丢了：人在别处改过，按原文还匹配得上，照样不写。
+  await env.buffer.close();
+  await rm(join(env.state, 'files', env.id, 'runtime.json'));
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
+  t.after(() => buffer.close().catch(() => {}));
+  const tools = createTextTools({ host: env.mock.host, buffer, comments: createComments({ host: env.mock.host, state: env.state, buffer }) });
+  await buffer.open({ session: 's1', path: NAME });
+  await buffer.write(env.id, [{ op: 'set', path: TEXT_PATH, data: { text: (await textNow({ ...env, buffer })).replace('## 现状', '## 现在') } }], { actor: 'person', session: 's1' });
+  const got = await tools.write({ file: NAME, edits: [{ old: '丢内容', new: '丢字' }] }, 's1');
+  assert.deepEqual([got.written, got.stale, got.basis], [false, true, null]);
 });
 
 test('锚：整份重写同样处理', async (t) => {
@@ -192,29 +210,32 @@ test('锚：整份重写同样处理', async (t) => {
   assert.equal(await anchorText(env, own), '写之前先核对读到的版本。');
 });
 
-test('人在写入途中改了文件：没有整份依据的照新内容重来，两边的字都在；有依据的回 stale', async (t) => {
+test('写入途中同一会话的另一次写插进来：照新内容重来，两边的字都在；一直在变就放弃；人插进来的回 stale', async (t) => {
   const env = await start(t);
+  await env.read();
   const write = env.comments.agentWrite;
+  const own = (text) => env.buffer.write(env.id, [{ op: 'set', path: TEXT_PATH, data: { text } }], { actor: 'agent', session: 's1' });
   let races = 0;
   env.comments.agentWrite = async (...args) => {
-    if (races++ === 0) await person(env, ORIGINAL.replace('## 现状', '## 现在'));
+    if (races++ === 0) await own(ORIGINAL.replace('## 现状', '## 现在'));
     return write(...args);
   };
   const done = await env.write({ edits: [{ old: '丢字', new: '丢内容' }] });
   assert.deepEqual([done.written, races], [true, 2]);
   assert.equal(await textNow(env), ORIGINAL.replace('## 现状', '## 现在').replace('丢字', '丢内容'));
   env.comments.agentWrite = async (...args) => {
-    await person(env, `${await textNow(env)}再加\n`);
+    await own(`${await textNow(env)}又写\n`);
     return write(...args);
   };
-  // 有整份依据的会话（上面写成过一次）：途中被改就是 stale，不重试。
-  const outdated = await env.write({ edits: [{ old: '丢内容', new: '丢字' }] });
-  assert.deepEqual([outdated.written, outdated.stale], [false, true]);
-  // 没有依据的会话照新内容重来；一直在变：有限次数后放弃。
-  env.mock.threads.s2 = env.mock.threads.s1;
-  const gaveUp = await env.write({ edits: [{ old: '丢内容', new: '丢字' }] }, 's2');
+  const gaveUp = await env.write({ edits: [{ old: '丢内容', new: '丢字' }] });
   assert.equal(gaveUp.written, false);
   assert.match(gaveUp.message, /试了 3 次/);
+  env.comments.agentWrite = async (...args) => {
+    await person(env, `${await textNow(env)}人加\n`);
+    return write(...args);
+  };
+  const outdated = await env.write({ edits: [{ old: '丢内容', new: '丢字' }] });
+  assert.deepEqual([outdated.written, outdated.stale], [false, true]);
 });
 
 test('整份依据：分段读要合起来读全才算；连着 3 次 stale 要求停下来告诉人', async (t) => {

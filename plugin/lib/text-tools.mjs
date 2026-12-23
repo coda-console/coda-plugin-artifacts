@@ -5,8 +5,8 @@
 // - 写法一，局部替换（edits）：原文恰好出现一次才换，全成或全不成（text/edits.mjs）。
 // - 写法二，整份重写（content）：必须带读到的 hash，对不上不写。
 // - 两种写法都核对整份依据（docs/runtime.md 第 3 节）：这个会话读全（分段的合起来读全）或写成之后别人改过，回 stale、不写。
-//   没有依据的会话只靠原文匹配、hash。
-// - 写进缓冲层时总带现在的 hash 作 ifMatch：没有依据的会话，这次调用里文件又变了就照新的内容重来，不盖别人的字。
+//   没有依据记录（没读全过，或记录丢了）也回 stale（basis 为 null）、不写：两种写法都是改已有内容。
+// - 写进缓冲层时总带现在的 hash 作 ifMatch：同一会话同时的另一次调用让内容变了（自己的版本不算别人改过），就照新的内容重来。
 // - 带操作编号重交：回答原来的结果（指纹按入参算，写出的整份每次不同）。
 // - 这批改动碰到别的批注锚着的文字不拒绝，在结果里列出（touchedAnchors）；处理自己这一条批注时，它的锚跟到新文字上。
 import { isDeepStrictEqual } from 'node:util';
@@ -238,7 +238,7 @@ export function createTextTools({ host, buffer, comments }) {
         written: false,
         stale: true,
         message: staleMessage(error),
-        basis: { kind: 'artifact', version: error.basis },
+        basis: error.basis === null ? null : { kind: 'artifact', version: error.basis },
         version: error.current,
         hash: (await current(meta.id)).hash,
         ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, since: error.basis, upTo: error.current })),
@@ -248,16 +248,13 @@ export function createTextTools({ host, buffer, comments }) {
         if (UNREADABLE[problem?.code]) throw new BufferError(UNREADABLE[problem.code], `文件现在读不了，什么也没写：${problem.message}`);
         // 写过的编号：现在的内容已经带着那次改动，不能再按它对原文，直接回原来的结果。
         if (await recorded()) return written(await comments.agentWrite(meta.id, [], options));
-        // 依据不成立的先按 stale 回（原文对不上多半也是因为它）。真正的判定在 agentWrite 里和写入一起做。
-        const basis = await runtime.basisOf(meta.id, session);
-        if (basis !== null) {
-          try {
-            await unchangedSince(basis, session)({ version, history: () => readHistory(state, meta.id, markdownFormat) });
-          } catch (error) {
-            if (error.code !== 'stale') throw error;
-            error.streak = runtime.staleAgain(meta.id, session);
-            return staled(error);
-          }
+        // 依据不成立（或没有记录：文本的写都是改已有内容）的先按 stale 回（原文对不上多半也是因为它）。真正的判定在 agentWrite 里和写入一起做。
+        try {
+          await unchangedSince(await runtime.basisOf(meta.id, session), session)({ version, history: () => readHistory(state, meta.id, markdownFormat) });
+        } catch (error) {
+          if (error.code !== 'stale') throw error;
+          error.streak = runtime.staleAgain(meta.id, session);
+          return staled(error);
         }
         if (content !== undefined && input.hash !== hash) return refuse(hash, '文件和你读到的不一样，整份没写。重新读，在现在的内容上改。');
         const next = content !== undefined ? rewrite(text, content) : applyEdits(text, edits);

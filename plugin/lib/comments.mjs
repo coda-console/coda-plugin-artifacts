@@ -791,8 +791,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 写入落成版本时，归属记在操作记录和版本记录里（缓冲层），条目「开始了」「最后一个版本」就从那里读出，写完不需要再回头改账。
      * 条目账读不了（comments.json 坏了）：没给 item 的写入当作不归属照常写，结果和没有条目时一样；给了 item 的拒绝（unavailable），什么都不写。
      * 与文件格式无关：白板的 write 工具（tools.mjs）和别的格式都经它。写入本身失败（ifMatch 对不上等）照原样抛。
-     * - 依据（runtime.mjs）：这个会话读过或写过这个文件的话，从那以后有别人产生的版本就整批不写，抛 stale
-     *   （带 basis、current、streak：连着第几次）。依据取调用到达时的那一个。
+     * - 依据（runtime.mjs）：这个会话有依据记录（读过这个文件）的话，从那以后有别人产生的版本就整批不写，抛 stale
+     *   （带 basis、current、streak：连着第几次）。没有记录的会话只能新建：有一条改、删已有内容（带 ifMatch）就抛 stale，basis 为 null。
+     *   依据取调用到达时的那一个。
      * - `operation`：操作编号，不给就生成一个。受理过的编号、同样的内容：回答原来的结果，不再写、不再核对；内容不同抛 operation_reused。
      * 回答 { receipt（缓冲层的回执，record 是记下的提交，replayed 为真是重交）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
      */
@@ -801,14 +802,13 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
       const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
       const basis = runtime.basisOf(id, session); // 现在就取：排队期间同一会话别的读不算这一次的依据
-      basis.catch(() => {}); // 取不到时在下面 await 处让写入失败；重交不用它
       return enqueue(id, async () => {
         const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, ...options });
         // 受理过的编号不再判归属、不核对依据：缓冲层直接回答原来的结果。
         if (given !== undefined && await buffer.operation(id, operation)) {
           const receipt = await commit({ operation: { id: operation, request } });
           const { record } = receipt;
-          await runtime.wrote(id, session, record.changed.length > 0 ? record.version : null);
+          await runtime.wrote(id, session, null); // 重交什么都没写，依据不动
           return { receipt, item: record.item ?? null, inferred: record.inferred === true, notice: record.notice ?? null };
         }
         let ledger = null;
@@ -825,19 +825,21 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           target = attribute({ rounds, threadIds, item, session, inference: facts !== null });
         }
         const since = await basis;
+        // 只新建、又没有依据记录的批不核对；别的都核对（没有记录而要改、删已有内容的，这项核对直接不成立）。
+        const checked = since !== null || writes.some((write) => typeof write.ifMatch === 'string');
         let receipt;
         try {
           receipt = await commit({
             checkDisk: true,
             ...(target?.id ? { item: target.id, inferred: target.inferred } : {}),
             operation: { id: operation, request, ...(target?.notice ? { notice: target.notice } : {}) },
-            ...(since === null ? {} : { check: unchangedSince(since, session) }),
+            ...(checked ? { check: unchangedSince(since, session) } : {}),
           });
         } catch (error) {
           if (error.code === 'stale') error.streak = runtime.staleAgain(id, session);
           throw error;
         }
-        await runtime.wrote(id, session, receipt.record.changed.length > 0 ? receipt.version : null);
+        await runtime.wrote(id, session, since !== null && receipt.record.changed.length > 0 ? receipt.version : null);
         return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
       });
     },

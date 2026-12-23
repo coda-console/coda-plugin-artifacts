@@ -18,6 +18,10 @@
 //
 // 多数提交是按一块面板的采纳（改白板标题的除外，面板不许）：每次重启后和收尾时，面板列表上的采纳要和自己发过的提交对得上
 // ——回过 200 的一次不少、先后照发的先后，列出来的每一次都能按编号查到同样的回执，没列出来的查不到；文件没载入时读到的也一样。
+//
+// `agent` 打开时再混进两个助手会话：读、带现在的文档哈希改（单文档的核对永远通过，只剩整份依据拦）、只新建、同号重交，
+// 外加依据记录丢了（删掉、截断、挤掉一个会话、写不进盘、读不出来，然后重启）。要求：没有一次改动是在这个会话读过之后
+// 内容又被别人改过的情况下写进去的，没读过的会话一次都改不成。判断只看测试自己记的「它上次读到什么、之后自己写了什么」。
 import { createHash } from 'node:crypto';
 import { readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,8 +31,9 @@ import { fileDir } from '../../plugin/lib/files.mjs';
 import { boardFormat } from '../../plugin/lib/formats/board.mjs';
 import { stateAt } from '../../plugin/lib/history.mjs';
 import { MAX_ADOPTIONS, proposalsFor } from '../../plugin/lib/proposals.mjs';
+import { RUNTIME_FILE, runtimeFor } from '../../plugin/lib/runtime.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
-import { failRename, journal, linesOf } from './faults.mjs';
+import { failRead, failRename, journal, linesOf } from './faults.mjs';
 import { mockCoda, request, setup, workspaceOf } from './mock-coda.mjs';
 
 const ELEMENTS = ['e3', 'e4', 'e5'];
@@ -63,13 +68,15 @@ const ACTIONS = [
   ['externalRestore', 7], ['externalTouch', 5], ['restart', 14], ['resend', 3], ['fault', 8], ['tear', 14], ['dieBeforeRename', 6], ['dieBeforeMark', 6],
 ];
 const FAULTS = ['writing', 'written', 'disk', 'batch', undefined]; // undefined：什么都追加不上
+const AGENT_ACTIONS = [['agentRead', 14], ['agentWrite', 22], ['agentCreate', 7], ['agentResend', 4], ['loseBasis', 10]];
+const SESSIONS = ['s1', 's2'];
 
-export async function runSequence(seed, { steps = 16 } = {}) {
+export async function runSequence(seed, { agent = false, steps = agent ? 30 : 16 } = {}) {
   const next = random(seed);
   const pick = (list) => list[Math.floor(next() * list.length)];
   const chance = (p) => next() < p;
   const { workspace, state, file } = await setup();
-  const host = mockCoda({ state, threads: { s1: workspaceOf(workspace) } }).host;
+  const host = mockCoda({ state, threads: Object.fromEntries(SESSIONS.map((session) => [session, workspaceOf(workspace)])) }).host;
   const opened = [];
   let env;
   const start = async () => {
@@ -83,7 +90,9 @@ export async function runSequence(seed, { steps = 16 } = {}) {
 
   const trace = [];
   const violations = [];
-  const stats = { restarts: 0, exact: 0, loose: 0, commits: 0, adoptions: 0, tears: 0, restoredAfterWrite: 0, restoredBeforeWrite: 0, unrecordable: 0, nudged: 0 };
+  const stats = { restarts: 0, exact: 0, loose: 0, commits: 0, adoptions: 0, tears: 0, restoredAfterWrite: 0, restoredBeforeWrite: 0, unrecordable: 0, nudged: 0, agentModified: 0, agentRefused: 0, agentCreated: 0, lost: 0 };
+  const sawBy = Object.fromEntries(SESSIONS.map((session) => [session, null])); // 这个会话读到的字段加上它之后自己写的；没读过为 null
+  const agentOps = []; // 写成过的：{ session, writes, operation, version }
   const sent = []; // 按面板采纳的提交，按发的先后：{ operation, inputs, acked }
   let panel; // 那块面板的编号
   const fail = (message) => violations.push(`第 ${trace.length} 步 ${message}`);
@@ -376,6 +385,54 @@ export async function runSequence(seed, { steps = 16 } = {}) {
       }
     };
 
+    // 助手的一次写（`change` 同 writeOf，带现在的文档哈希；null 是新建）。写进去了就对照它读过的内容。
+    const agentStep = async (session, choose) => {
+      // 外部改动先并进来，模型跟上，下面的「写之前」才是准的。注入的失败留给写那一步。
+      const fault = armed;
+      armed = null;
+      await step('read', async () => { trace.push('模块读到'); await env.buffer.snapshot(env.id, { checkDisk: true }); });
+      armed = fault;
+      if (watch.state.dead) return;
+      await step('write', async () => {
+        const before = await snapshotFields();
+        const change = await choose(before);
+        const { documents } = await env.buffer.snapshot(env.id);
+        const hash = documents.find((doc) => doc.path === change.write.path)?.sha256 ?? null;
+        const writes = [{ ...change.write, ifMatch: hash }];
+        const operation = `a${counter += 1}`;
+        const label = `${session} ${hash === null ? '新建' : '改'} ${change.key}=${change.value}`;
+        // 写进去了（回了话，或只是没来得及回话）：读过之后别人改过的话，这次就是按旧依据写的。
+        const took = async () => {
+          const saw = sawBy[session];
+          if (hash !== null) {
+            stats.agentModified += 1;
+            if (saw === null) fail(`${session} 没读过就改了已有内容`);
+            else {
+              const now = await snapshotFields();
+              const moved = KEYS.filter((key) => saw[key] !== before[key] || (key !== change.key && saw[key] !== now[key]));
+              if (moved.length > 0) fail(`${session} 按旧依据写进去了：${moved.map((key) => `${key} 读到的是 ${saw[key]}，写的时候是 ${before[key]}`).join('；')}`);
+            }
+          } else stats.agentCreated += 1;
+          if (saw !== null) sawBy[session] = { ...saw, [change.key]: change.value };
+          return [change];
+        };
+        try {
+          const { receipt } = await env.comments.agentWrite(env.id, writes, { session, operation });
+          trace.push(`${label} → ${receipt.version}`);
+          agentOps.push({ session, writes, operation, version: receipt.version });
+          return await took();
+        } catch (error) {
+          trace.push(`${label} → ${error.code ?? error.message}`);
+          if (error.code === 'stale' || error.code === 'conflict') {
+            stats.agentRefused += 1;
+            return [];
+          }
+          if (error.code === 'log_failed') return tornFull() ? took() : [];
+          throw error;
+        }
+      });
+    };
+
     // 写一半就停的那次追加其实整段写进去了、里面就有这次写的那一批：那它是记下了的，只是没来得及回话。
     const tornFull = () => watch.state.torn?.full === true && linesOf(watch.state.torn.text).some((line) => line.type === undefined && line.actor !== 'external');
     const actions = {
@@ -537,11 +594,103 @@ export async function runSequence(seed, { steps = 16 } = {}) {
         armed = { type: pick(FAULTS) };
         trace.push(`下一步 ${armed.type ?? '全部'} 追加失败`);
       },
+      agentRead: async (session = pick(SESSIONS)) => {
+        await step('read', async () => {
+          trace.push(`${session} 读`);
+          const { documents } = await runtimeFor(env.buffer, state).snapshot(env.id, { session });
+          sawBy[session] = fieldsOf(new Map(documents.map(({ path, data }) => [path, data])));
+        });
+      },
+      // 多半照规矩先读再改，中间偶尔插进人的写入。
+      agentWrite: async () => {
+        const session = pick(SESSIONS);
+        if (chance(0.6)) {
+          await actions.agentRead(session);
+          if (chance(0.25)) await actions.person();
+        }
+        await agentStep(session, writeOf);
+      },
+      // 只新建：会删了又加回来的那个元素，先由人删掉。
+      agentCreate: async (session = pick(SESSIONS)) => {
+        if (memory[GONE] !== null) {
+          await step('write', async () => {
+            trace.push(`人删 ${GONE}`);
+            try {
+              await env.buffer.write(env.id, [{ op: 'delete', path: pathOf(GONE) }], { actor: 'person' });
+            } catch (error) {
+              if (error.code !== 'log_failed') throw error;
+              return tornFull() ? [{ key: GONE, value: null }] : [];
+            }
+            return [{ key: GONE, value: null }];
+          });
+          if (watch.state.dead) return;
+        }
+        await agentStep(session, async () => {
+          const { id, ...data } = EXTRA;
+          const value = newValue(GONE, 'c', null);
+          return { key: GONE, value, write: { op: 'set', path: pathOf(GONE), data: { ...data, text: value } } };
+        });
+      },
+      agentResend: async () => {
+        if (agentOps.length === 0) return;
+        const { session, writes, operation, version } = pick(agentOps);
+        await step('write', async () => {
+          trace.push(`${session} 重交 ${operation}`);
+          try {
+            const { receipt } = await env.comments.agentWrite(env.id, writes, { session, operation });
+            if (receipt.version !== version) fail(`助手重交回执不对：${receipt.version} ≠ ${version}`);
+          } catch (error) {
+            if (error.code !== 'log_failed') throw error;
+          }
+        });
+      },
+      // 依据记录丢了：盘上动手脚（或那段时间写不进、读不出），再重启丢掉内存里的。
+      loseBasis: async () => {
+        const record = join(fileDir(state, env.id), RUNTIME_FILE);
+        const how = pick(['删掉', '截断', '挤掉一个会话', '写不进盘', '读不出来']);
+        const session = pick(SESSIONS);
+        if (chance(0.7)) await actions.agentRead(session); // 丢之前多半读过
+        const text = await readFile(record, 'utf8').catch(() => null);
+        stats.lost += 1;
+        trace.push(`依据记录${how}`);
+        if (how === '删掉') await rm(record, { force: true });
+        else if (how === '截断' && text !== null) await writeFile(record, text.slice(0, Math.floor(next() * text.length)));
+        else if (how === '挤掉一个会话' && text !== null) {
+          // 之前可能已经截断过：那就本来当没有。
+          const stored = await Promise.resolve().then(() => JSON.parse(text)).catch(() => null);
+          if (stored) {
+            delete stored.sessions[session];
+            await writeFile(record, JSON.stringify(stored));
+          }
+        } else if (how === '写不进盘') {
+          const restore = failRename(record);
+          try {
+            await actions.agentRead(session);
+          } finally {
+            restore();
+          }
+        }
+        if (how === '读不出来') {
+          const restore = failRead(record);
+          try {
+            await actions.restart();
+            await actions.agentCreate(session);
+          } finally {
+            restore();
+          }
+        } else await actions.restart();
+        // 丢了之后多半有人改了别处，助手接着按原来读到的改。
+        if (chance(0.7)) await actions.person();
+        if (chance(0.5)) await actions.agentCreate(session);
+        if (chance(0.4)) await actions.agentResend();
+        await agentStep(session, writeOf);
+      },
     };
-    const total = ACTIONS.reduce((sum, [, weight]) => sum + weight, 0);
+    const mix = agent ? [...ACTIONS, ...AGENT_ACTIONS] : ACTIONS;
+    const total = mix.reduce((sum, [, weight]) => sum + weight, 0);
     for (let i = 0; i < steps; i += 1) {
       let roll = next() * total;
-      const [name] = ACTIONS.find(([, weight]) => (roll -= weight) < 0);
+      const [name] = mix.find(([, weight]) => (roll -= weight) < 0);
       await actions[name]();
     }
 

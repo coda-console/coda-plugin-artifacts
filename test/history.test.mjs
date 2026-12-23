@@ -271,9 +271,9 @@ test('恢复和 agent 的写以磁盘为准：外部改动已落盘、监听还�
   await replaceExternally(file, (items) => (items.find((item) => item.id === 'e4').text = '外部改的'));
   const agentLines = async () => (await readOps(state, id)).filter((line) => line.actor === 'agent');
   const attempt = { file: FILE, writes: [{ op: 'update', path: 'elements/e4', patch: { text: 'agent 改的' }, ifMatch: hash }] };
-  // 没读过的会话没有整份依据：逐文档核对，拿磁盘上的版本比。
+  // 没读过的会话只新建时不核对整份依据：逐文档核对，拿磁盘上的版本比。
   mock.threads.s2 = mock.threads.s1;
-  const answer = await call('write', attempt, 's2');
+  const answer = await call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/e4', data: { type: 'note', x: 0, y: 0, w: 100, h: 100, text: '当新的建' } }] }, 's2');
   assert.equal(answer.written, false);
   assert.deepEqual(answer.conflicts.map((one) => [one.path, one.current.text]), [['elements/e4', '外部改的']]);
   // 读过的会话：读到之后外部改过，整批不写。

@@ -12,3 +12,10 @@ test('随机的写入、写回失败、记录追加失败或写一半、外部�
   // 该跑到的都跑到了，不是空过。
   assert.ok(stats.restarts > 350 && stats.commits > 80 && stats.adoptions > 40 && stats.tears > 60 && stats.restoredAfterWrite > 8 && stats.restoredBeforeWrite > 3 && stats.nudged > 3 && stats.exact > stats.loose * 2, JSON.stringify(stats));
 });
+
+test('混进两个助手会话和依据记录丢失：没有一次改动按旧依据写进去，没读过的会话改不了已有内容', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { failed, stats } = await runSeeds(1, 60, { agent: true });
+  assert.deepEqual(failed.slice(0, 3).map(describe), []);
+  assert.ok(stats.lost > 60 && stats.agentModified > 60 && stats.agentRefused > 150 && stats.agentCreated > 50, JSON.stringify(stats));
+});

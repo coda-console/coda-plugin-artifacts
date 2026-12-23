@@ -54,7 +54,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 - 做法：**重新 `read`**，按现在的内容重新算你要写什么，再 `write`。只看告知、原样重发，还是 `stale`。
 - 连着 3 次 `stale`（多半是人正在编辑）：停下来告诉人，不要再硬试。
 - 写成的回答带 `version` 和 `operation`。调用结果丢了、不知道写没写成时，用**同一个 `operation`、同样的 `writes` 和 `item`** 再调一次：写过了就回原来的结果，不会写两遍。想让它可以这样重交，调用前自己给 `operation`（字母、数字和 `. _ : -`，每批换一个）；同一编号换了内容报 `operation_reused`。
-- 这个会话没读过也没写成过的文件不做这项核对。
+- 没读过的文件只能新建，改、删回 `stale`。
 
 ## 锁着的元素
 

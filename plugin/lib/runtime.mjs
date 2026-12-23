@@ -2,9 +2,9 @@
 // - 依据（第 3 节）按文件和会话记：最近一次完整读到的版本，或自己最近一次写成的版本，取较新的。存在状态目录的 files/<编号>/runtime.json：
 //   { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（tag：那一版那一批的编号，版本记录换过、版本号又对上时靠它认出不是同一版；
 //   没有 tag 的旧记录只比版本号。heard：这个会话已确认听过的最后一次采纳的操作编号）。
-//   写不进只留一条警告（值留在内存里，文件空闲释放时也不丢，下一次写得进时一起补上）；
-//   文件不存在、内容坏了（不是 JSON、结构不对）当没有。别的读错误不当没有、不缓存，下次再读：这时助手的写入以 unavailable 失败（没法核对，
-//   什么都不写），采纳告知这次不说；读到、写成之后要记的那一步只警告、不写盘（不能盖掉别的会话的），改动排在内存里，读得出来时按先后在盘上那份上做。
+//   写不进只留一条警告。没有这个文件、内容坏了、读不出来、这个会话被挤掉了，全都当没有记录：没有记录的会话只能新建，改、删已有内容要先读
+//   （带着 ifMatch 却没有记录，说明读过而记录没了，或哈希不是整份读来的），所以丢记录最多多读一遍。
+// - 依据只由读和核对过依据的写入往前走：没读过就新建成了的、同一编号重交的，不算读过。
 // - 核对依据不在这里做：缓冲层在写入的同一个串行任务里（磁盘上的外部改动并进来之后）调这里给的判断（unchangedSince、exactly）。
 // - 操作编号：同一编号、同样的内容回答原来的结果（缓冲层按版本记录认，进程重启后也认得）；同一编号内容不同报 operation_reused。
 // - 查回执：视图的提交从一进来到有了结果都记着（只在内存里），同一编号的先等它们做完再读版本记录。所以「没有」是确定的：到过模块的都算完了，
@@ -28,14 +28,18 @@ const isVersion = (value) => Number.isSafeInteger(value) && value >= 0;
 
 /** 连着几次因为 stale 没写成，就要求停下来告诉人。 */
 export const STALE_LIMIT = 3;
-/** 助手写入的依据不成立时给它的话。 */
-export const staleMessage = ({ basis, current, streak }) => [
-  basis < current
+/** 助手写入的依据不成立时给它的话。`basis` 为 null：没有它读过这份文件的记录。 */
+export const staleMessage = ({ basis, current, streak }) => {
+  const why = () => (basis < current
     ? `整批没写：从你依据的版本 ${basis}（最近一次读到或写成的）到现在的版本 ${current}，这份文件别人改过，改了什么见 changeNotice（没有这个键是改了又改回）。`
-    : `整批没写：这个文件的版本记录换过了，现在的版本 ${current} 和你依据的版本 ${basis} 对不上是哪一份。`,
-  '重新读取，按现在的内容算好再写；只看告知不算读过。',
-  ...(streak >= STALE_LIMIT ? [`已经连着 ${streak} 次因为别人在改没写成：停下来把情况告诉人，不要再试。`] : []),
-].join('');
+    : `整批没写：这个文件的版本记录换过了，现在的版本 ${current} 和你依据的版本 ${basis} 对不上是哪一份。`);
+  return [
+    ...(basis === null
+      ? ['整批没写：没有你读过这份文件的记录，改、删已有内容要先有它。先重新读取再写（分段读的要读全）。']
+      : [why(), '重新读取，按现在的内容算好再写；只看告知不算读过。']),
+    ...(streak >= STALE_LIMIT ? [`已经连着 ${streak} 次${basis === null ? '' : '因为别人在改'}没写成：停下来把情况告诉人，不要再试。`] : []),
+  ].join('');
+};
 
 export const newOperation = () => `o-${randomBytes(6).toString('hex')}`;
 export function checkOperation(value) {
@@ -51,9 +55,11 @@ const stable = (value) => {
 /** 一次提交的内容指纹：同一操作编号再来时比它。依据不算在内（重交的一方带的还是旧依据）。 */
 export const requestOf = (parts) => sha256(JSON.stringify(stable(parts)));
 
-const stale = (basis, current) => new BufferError('stale', basis === current
-  ? `依据的版本 ${basis} 和现在的版本号一样，但版本记录换过了，不是同一份；什么都没写`
-  : `依据的是版本 ${basis}，现在是版本 ${current}，什么都没写`, { basis, current });
+const stale = (basis, current) => new BufferError('stale', basis === null
+  ? '没有读过这份文件的记录，什么都没写'
+  : basis === current
+    ? `依据的版本 ${basis} 和现在的版本号一样，但版本记录换过了，不是同一份；什么都没写`
+    : `依据的是版本 ${basis}，现在是版本 ${current}，什么都没写`, { basis, current });
 
 /** 提交的依据（整份，docs/runtime.md 第 4.5 节）：要和现在的版本完全相等；`log` 给了（快照里的版本记录编号）也要对得上。 */
 export const exactly = (basis, log) => ({ version, log: current }) => {
@@ -64,11 +70,12 @@ export const exactly = (basis, log) => ({ version, log: current }) => {
 const tagOf = (history, v) => history.versions.find((one) => one.v === v)?.entries[0].b;
 
 /**
- * 助手写入的依据（版本号，或 runtime.basisOf 给的 { version, tag }）：依据的那一版之后有别人（人、别的会话、外部程序）产生的版本就不成立，
+ * 助手写入的依据（版本号，或 runtime.basisOf 给的 { version, tag }；null 是没有记录，一律不成立）：依据的那一版之后有别人（人、别的会话、外部程序）产生的版本就不成立，
  * 自己会话的不算。依据之后的每一版都要在记录里、都是自己的，缺一版就没法确认，按不成立算；记下的 tag 和记录里那一版的对不上
  * （记录换过、版本号又对上了）也不成立。
  */
 export const unchangedSince = (given, session) => async ({ version, history }) => {
+  if (given === null) throw stale(null, version);
   const { version: basis, tag } = typeof given === 'number' ? { version: given } : given;
   if (version >= basis) {
     const log = await history();
@@ -84,12 +91,10 @@ export const unchangedSince = (given, session) => async ({ version, history }) =
 };
 
 export function createRuntime({ state, buffer }) {
-  const files = new Map(); // 文件编号 → Promise<Map(会话 → { basis?, heard?, at })>
+  const files = new Map(); // 文件编号 → Promise<Map(会话 → { basis?, tag?, heard?, at })>
   const queues = new Map();
   const streaks = new Map(); // 文件编号 + 会话 → 连着几次 stale（只在内存里）
   const telling = new Map(); // 文件编号 + 会话 → 已经告知、还没确认的最后一次采纳的操作编号
-  const unsaved = new Set(); // 内存里记下了、还没写进盘的文件编号
-  const waiting = new Map(); // 文件编号 → 盘上那份读不出来时没做成的改动 [会话, change]，按先后
   const doing = new Map(); // 文件编号 → Map(操作编号 → Set(正在做的提交 { done, leave }))
   const pathOf = (id) => join(fileDir(state, id), RUNTIME_FILE);
   const keyOf = (id, session) => `${id}\0${session}`;
@@ -129,68 +134,36 @@ export function createRuntime({ state, buffer }) {
     tail.then(() => queues.get(id) === tail && queues.delete(id));
     return run;
   };
-  // 盘上记着的：会话 → 记下的字段。没有这个文件、内容坏了是空的；别的读错误抛 unavailable。
+  // 盘上记着的：会话 → 记下的字段。没有这个文件、内容坏了、读不出来，都是空的（当没有记录是安全的，见文件头）。
   const read = async (id) => {
-    let text;
     try {
-      text = await readFile(pathOf(id), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') return new Map();
-      throw new BufferError('unavailable', `依据记录（${RUNTIME_FILE}）读不了：${error.message}`);
-    }
-    try {
-      const stored = JSON.parse(text);
+      const stored = JSON.parse(await readFile(pathOf(id), 'utf8'));
       if (stored?.v === 1 && isObject(stored.sessions)) return new Map(Object.entries(stored.sessions).filter(([, one]) => isObject(one)));
-    } catch {
-      // 和结构不对一样处理。
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.warn(`${pathOf(id)} 读不了，当没有记录：${error.message}`);
     }
     return new Map();
   };
-  // 在记录上做一个改动（`change(现在的)` 回答要换成的字段，什么都不换回答 null），改了的挪到最后（超过上限时丢最久没动的）。回答改了没有。
-  const apply = (sessions, session, change) => {
-    const before = sessions.get(session) ?? {};
-    const changed = change(before);
-    if (!changed) return false;
-    sessions.delete(session);
-    sessions.set(session, { ...before, ...changed, at: new Date().toISOString() });
-    return true;
-  };
-  // 读不出来期间没做成的改动，读出来时补做。要在盘上那份上做：改什么可能看它现在记着什么。
   const load = (id) => {
-    if (!files.has(id)) {
-      const loading = read(id).then((sessions) => {
-        for (const [session, change] of waiting.get(id) ?? []) if (apply(sessions, session, change)) unsaved.add(id);
-        waiting.delete(id);
-        return sessions;
-      });
-      files.set(id, loading);
-      loading.catch(() => files.get(id) === loading && files.delete(id)); // 这次读不了不记住
-    }
+    if (!files.has(id)) files.set(id, read(id));
     return files.get(id);
   };
-  // 盘上没有的不能随缓存丢掉：丢了依据，下一次写就当这个会话没读过、不做整份的核对。
-  buffer.onRelease?.((id) => enqueue(id, () => unsaved.has(id) || files.delete(id)));
+  buffer.onRelease?.((id) => enqueue(id, () => files.delete(id)));
 
   const entryOf = (id, session) => enqueue(id, async () => (await load(id)).get(session) ?? {});
-  /** 改一个会话记下的东西（`change` 见 apply）。内存里有盘上没有的时，这一笔什么都不改也写一次。 */
+  /** 改一个会话记下的东西：`change(现在的)` 回答要换成的字段，什么都不换回答 null。 */
   const update = (id, session, change) => enqueue(id, async () => {
-    let sessions;
-    try {
-      sessions = await load(id);
-    } catch (error) {
-      waiting.set(id, [...(waiting.get(id) ?? []), [session, change]]);
-      console.warn(`${error.message}，要记的这一笔先留在内存里`);
-      return;
-    }
-    if (!apply(sessions, session, change) && !unsaved.has(id)) return;
+    const sessions = await load(id);
+    const before = sessions.get(session) ?? {};
+    const changed = change(before);
+    if (!changed) return;
+    sessions.delete(session);
+    sessions.set(session, { ...before, ...changed, at: new Date().toISOString() });
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value); // 按最近一次改动排，丢最久没动的
     try {
       await writeAtomic(pathOf(id), JSON.stringify({ v: 1, sessions: Object.fromEntries(sessions) }, null, 2) + '\n');
-      unsaved.delete(id);
     } catch (error) {
-      if (error.code === 'ENOENT') return; // 这个文件的状态目录没了
-      unsaved.add(id);
-      console.warn(`依据没写进 ${pathOf(id)}：${error.message}`);
+      if (error.code !== 'ENOENT') console.warn(`依据没写进 ${pathOf(id)}：${error.message}`); // ENOENT：这个文件的状态目录没了
     }
   });
   // 依据只往新的走；记下的比现在的版本还新（换过状态目录）就以这次的为准。
@@ -198,8 +171,7 @@ export function createRuntime({ state, buffer }) {
     if (!isVersion(version)) return;
     const head = await buffer.version(id);
     const log = await readHistory(state, id).catch(() => null);
-    const tags = new Map(log?.versions.map((one) => [one.v, one.entries[0].b]));
-    const tagAt = (v) => tags.get(v);
+    const tagAt = (v) => (log ? tagOf(log, v) : undefined);
     await update(id, session, ({ basis, tag }) => {
       // 记下的依据还算数：不比现在的版本新，记录里那一版还是当时那一批。
       const valid = isVersion(basis) && basis <= head && (tag === undefined || tagAt(basis) === tag);
@@ -235,14 +207,12 @@ export function createRuntime({ state, buffer }) {
       await advance(id, session, snapshot.version);
       return snapshot;
     },
-    /** 这个会话现在的依据 { version, tag? }（交给 unchangedSince）；没读过、没写过为 null。记录读不出来抛 unavailable：不能当没读过。 */
+    /** 这个会话现在的依据 { version, tag? }（交给 unchangedSince）；没有记录为 null。 */
     basisOf: async (id, session) => {
-      const { basis, tag } = await entryOf(id, session).catch((error) => {
-        throw new BufferError(error.code, `${error.message}。没法核对这份文件在你读过之后别人改过没有，这次什么都没写；可以再试`);
-      });
+      const { basis, tag } = await entryOf(id, session);
       return isVersion(basis) ? { version: basis, ...(tag === undefined ? {} : { tag }) } : null;
     },
-    /** 写成了：产生了版本（`version` 不为 null）就记为依据；连着 stale 的次数清零。 */
+    /** 写成了：连着 stale 的次数清零。`version` 不为 null 就记为依据——只给核对过依据、产生了版本的写入传，没核对过的不算读过。 */
     async wrote(id, session, version) {
       streaks.delete(keyOf(id, session));
       await advance(id, session, version);
