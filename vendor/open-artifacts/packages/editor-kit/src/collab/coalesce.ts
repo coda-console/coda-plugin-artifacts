@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。同一时刻对同一个会话只读一次、读的当中又来请求就读完再读一次；在途标记跟着会话走，不共用。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件（原在 whiteboard-editor，文档也要用）。同一时刻对同一个会话只读一次、读的当中又来请求就读完再读一次；在途标记跟着会话走，不共用。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Reads one at a time per owner. Asked again while a read is on its way, a reader reads once more when that one is
  * done. The "on its way" mark belongs to the owner (a board's session), so a read that finishes after the board was

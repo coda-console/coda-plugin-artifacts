@@ -5,8 +5,8 @@
  */
 
 import { useEffect } from 'react';
-import type { CommentThread, Proposal, ProposalControl } from '@openartifactsai/runtime';
-import { TunePanel } from '@openartifactsai/editor-kit/react';
+import type { CommentThread, Proposal } from '@openartifactsai/runtime';
+import { adoptedWords, TunePanel } from '@openartifactsai/editor-kit/react';
 import { blockColorHex, inkColorHex, NOTE_COLORS, type Box } from '@openartifactsai/whiteboard-core';
 import { measureUnseen } from '../elements/measure-unseen.tsx';
 import { redo, undo } from '../services/commands.ts';
@@ -18,34 +18,6 @@ import { defaultsOf, enabled, giveRoomBack, NOTES, open, panelOf, sameJson, setM
 
 setMeasureUnseen(measureUnseen);
 
-/* ------------------------------------------------------------------------ */
-/* Words                                                                    */
-/* ------------------------------------------------------------------------ */
-
-const leaning = (ends: readonly [string, string], part: number): string => (part < 0.45 ? `偏${ends[0]}` : part > 0.55 ? `偏${ends[1]}` : '居中');
-
-/** What a control stands at, in a few words. */
-function wordsOf(control: ProposalControl, value: unknown): string {
-  switch (control.kind) {
-    case 'slider':
-      return `${control.label} ${control.ends ? leaning(control.ends, (Number(value) - control.min) / (control.max - control.min)) : Math.round(Number(value) * 1000) / 1000}`;
-    case 'pad': {
-      const { x, y } = value as { x: number; y: number };
-      return `${control.label} ${leaning(control.x.ends, x)}、${leaning(control.y.ends, y)}`;
-    }
-    case 'choice':
-      return control.options.find((option) => option.value === value)?.label ?? '';
-    case 'toggle':
-      return `${control.label}${value ? '开' : '关'}`;
-    case 'color':
-      return control.swatches.find((swatch) => swatch.value === value)?.label ?? '';
-    case 'seed':
-      return '';
-    default:
-      return `${control.label} ${String(value)}`;
-  }
-}
-
 function noteOf(proposal: Proposal, panel: PanelState, version: number | undefined, content: unknown): { text: string; tone?: 'plain' | 'problem' } | null {
   if (panel.problem) return { text: panel.problem, tone: 'problem' };
   if (panel.unsure > 0) return { text: NOTES.unsure };
@@ -55,7 +27,7 @@ function noteOf(proposal: Proposal, panel: PanelState, version: number | undefin
   if (!panel.last || panel.dirty) return null;
   const { inputs } = panel.last;
   // Nothing in it: it was adopted, but at what is not on record any more.
-  const words = Object.keys(inputs).length === 0 ? '' : proposal.controls.filter((control) => enabled(proposal, control.id, { ...defaultsOf(proposal), ...inputs })).map((control) => wordsOf(control, inputs[control.id] ?? control.value)).filter(Boolean).slice(0, 3).join('，');
+  const words = Object.keys(inputs).length === 0 ? '' : adoptedWords(proposal.controls.filter((control) => enabled(proposal, control.id, { ...defaultsOf(proposal), ...inputs })), inputs);
   const stands = panel.standsOn === undefined ? version === panel.last.version : panel.standsOn === content;
   return { text: [stands ? '已采纳' : '上次采纳', words].filter(Boolean).join(' · ') };
 }

@@ -362,6 +362,71 @@ const EDGE = 8;
 /** Less than this out of sight is not worth scrolling the talk away for, px. */
 const LITTLE = 40;
 
+/**
+ * The buttons stay along the bottom of the region and would lie over what is just above them. So their height is told
+ * to the controls (they stop short of them when scrolled into sight: comments.css), and a control pressed or focused
+ * while partly under them is brought up. Never while it is held, so nothing moves under a dragging finger; a press that ends in a click only after
+ * the click (WebKit drops a tap when what is under it has moved).
+ */
+function useClearOfFoot(root: { current: HTMLElement | null }): void {
+  useEffect(() => {
+    const el = root.current;
+    const region = regionOf(el);
+    const foot = el?.querySelector<HTMLElement>(':scope > .cds-tune-foot');
+    if (!el || !region || !foot) return;
+    let held: EventTarget | null = null;
+    let frame = 0;
+    /** Brings the control `target` is in clear of the buttons; of one taller than what shows, only the part touched. */
+    const reveal = (target: EventTarget | null): void => {
+      if (held || !(target instanceof Element) || !el.contains(target)) return;
+      const control = target.closest('.cds-tune-control');
+      if (!control) return;
+      const top = region.getBoundingClientRect().top + Math.max(EDGE, headRoom(region));
+      const line = foot.getBoundingClientRect().top;
+      const piece = control.getBoundingClientRect().height <= line - top ? control : (target.closest('label') ?? target);
+      const box = piece.getBoundingClientRect();
+      const by = Math.min(box.bottom - line, box.top - top);
+      if (by > 0) region.scrollTop += Math.ceil(by);
+    };
+    const later = (target: EventTarget | null): void => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => reveal(target));
+    };
+    const used = (event: Event): void => later(event.target);
+    const down = (event: Event): void => {
+      held = event.target;
+    };
+    const up = (): void => {
+      // A drag ends in no click.
+      const dragged = held instanceof Element && held.closest('.cds-tune-slider, .cds-tune-pad') ? held : null;
+      held = null;
+      if (dragged) later(dragged);
+    };
+    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('focusin', used);
+    el.addEventListener('click', used);
+    // The comments layer keeps pointer events to itself (cds/shield.ts), so a release inside is heard here; the window
+    // hears the one made outside.
+    for (const type of ['pointerup', 'pointercancel'] as const) for (const one of [el, window]) one.addEventListener(type, up, true);
+    // The buttons grow when a line of words appears, the region shrinks when the keyboard comes up.
+    const size = new ResizeObserver(() => {
+      el.style.setProperty('--cds-tune-foot', `${foot.offsetHeight}px`);
+      reveal((el.getRootNode() as Document | ShadowRoot).activeElement);
+    });
+    size.observe(foot);
+    size.observe(region);
+    return () => {
+      cancelAnimationFrame(frame);
+      size.disconnect();
+      el.style.removeProperty('--cds-tune-foot');
+      el.removeEventListener('pointerdown', down, true);
+      el.removeEventListener('focusin', used);
+      el.removeEventListener('click', used);
+      for (const type of ['pointerup', 'pointercancel'] as const) for (const one of [el, window]) one.removeEventListener(type, up, true);
+    };
+  }, []);
+}
+
 /** A proposal's panel (see the module comment). `paint` turns a swatch's value into a CSS color. */
 export function TunePanel({ paint = (value) => value, rootRef, ...props }: TunePanelProps & { paint?(value: string): string; rootRef?(node: HTMLElement | null): void }): ReactNode {
   const { title, controls, inputs, presets = [], note, readOnly = false, busy = false, canAdopt, canReset } = props;
@@ -387,6 +452,7 @@ export function TunePanel({ paint = (value) => value, rootRef, ...props }: TuneP
     if (said >= missing) region.scrollTop += said;
     else if (own >= missing || own > view.height / 3) region.scrollTop += own;
   }, []);
+  useClearOfFoot(root);
   // Whether controls are left under the buttons, for the line that says so.
   const [more, setMore] = useState(false);
   useEffect(() => {

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。见 vendor/open-artifacts/CHANGES.md。
 /**
  * fixed under the bar the comments button is in, at the right edge; every thread newest first, open ones unless
  * "Show resolved" is ticked in its filter menu; "Send all to {agent}" for whoever may send; a click on a row shows the
@@ -32,8 +32,14 @@ const COMPOSE_REFUSED: Record<ComposeRefusal, string> = {
   writing: '请先发送或放弃正在撰写的批注。',
   editing: '请先保存或放弃正在编辑的批注。',
 };
-/** The empty panel's line when it has a composer. */
-const EMPTY_WITH_COMPOSER = '可批注整块白板，也可以点按批注按钮后选择具体位置。';
+/** What the panel calls the artifact, and what it says while there is nothing in it. */
+export interface CommentListWords {
+  /** A comment on all of it, not on a spot. */
+  whole: string;
+  /** The empty panel's line when it has a composer. */
+  empty: string;
+}
+const BOARD_WORDS: CommentListWords = { whole: '整块白板', empty: '可批注整块白板，也可以点按批注按钮后选择具体位置。' };
 
 export interface AllCommentsProps<A> {
   comments: CommentsController<A>;
@@ -46,13 +52,19 @@ export interface AllCommentsProps<A> {
   hint?: string;
   /** Run the window's full height (down to the same gap from the bottom) rather than fit the threads. */
   fill?: boolean;
+  /** Coda Artifacts: the editor's words (default: the whiteboard's). */
+  words?: CommentListWords;
+  /** Coda Artifacts: a short remark on a thread's row, after its time ("原文已改动"). */
+  note?(thread: CommentThread): string | null;
 }
+
+const NO_NOTE = (): null => null;
 
 /**
  * The "All comments" panel, while the comments store says it is open; and the open card of a thread on the whole
  * artifact, which has no pin to open by.
  */
-export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${PANEL_GAP}px`, hint, fill = false }: AllCommentsProps<A>): ReactNode {
+export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${PANEL_GAP}px`, hint, fill = false, words = BOARD_WORDS, note = NO_NOTE }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
   const viewport = useWindowSize();
@@ -62,7 +74,7 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">
-      {room ? <Panel comments={comments} agent={agent} top={top} bottom={bottom} hint={hint} fill={fill} /> : null}
+      {room ? <Panel comments={comments} agent={agent} top={top} bottom={bottom} hint={hint} fill={fill} words={words} note={note} /> : null}
       {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} room={room} viewport={viewport} /> : null}
     </CommentsLayer>
   );
@@ -70,7 +82,7 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
 
 const firstAt = (thread: CommentThread): string => thread.messages[0]?.at ?? '';
 
-function Panel<A>({ comments, agent, top, bottom, hint, fill }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
+function Panel<A>({ comments, agent, top, bottom, hint, fill, words, note }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
   const { dark } = useCdsRoot();
   const threads = comments.store((s) => s.threads);
   const showResolved = comments.store((s) => s.showResolved);
@@ -153,7 +165,7 @@ function Panel<A>({ comments, agent, top, bottom, hint, fill }: Required<Omit<Al
           <div data-comments-empty="" className="flex flex-1 flex-col items-center justify-center gap-xs px-lg text-center" style={{ paddingBlock: 'var(--cds-pad-xl)' }}>
             <span className="text-body font-medium text-secondary">暂无批注</span>
             <span className="text-caption text-muted">
-              {compose ? EMPTY_WITH_COMPOSER : comments.canComment() ? (hint ?? '点按批注按钮，再点按白板添加批注。') : '需要批注权限才能添加。'}
+              {compose ? words.empty : comments.canComment() ? (hint ?? '点按批注按钮，再点按白板添加批注。') : '需要批注权限才能添加。'}
             </span>
           </div>
         ) : shown.length === 0 ? (
@@ -171,7 +183,7 @@ function Panel<A>({ comments, agent, top, bottom, hint, fill }: Required<Omit<Al
         ) : null}
         {shown.map((thread) => (
           // The current row is the thread whose card is showing (out of comment mode no card shows, but for one on the whole artifact).
-          <PanelThread key={thread.id} comments={comments} agent={agent} thread={thread} current={(on || comments.isWhole(thread)) && active === thread.id} />
+          <PanelThread key={thread.id} comments={comments} agent={agent} thread={thread} current={(on || comments.isWhole(thread)) && active === thread.id} whole={words.whole} note={note(thread)} />
         ))}
       </div>
     </section>
@@ -293,7 +305,7 @@ function SendAll<A>({ comments, agent, threads }: { comments: CommentsController
  * is hovered or current; the delete confirmation opens in the row. A click elsewhere on it, the replies line included,
  * shows the thread where it is.
  */
-function PanelThread<A>({ comments, agent, thread, current }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; current: boolean }): ReactNode {
+function PanelThread<A>({ comments, agent, thread, current, whole, note }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; current: boolean; whole: string; note: string | null }): ReactNode {
   const [confirming, setConfirming] = useState(false);
   const deleting = comments.store((s) => s.writing.includes(`delete:${thread.id}`));
   const change = comments.store((s) => s.statusChange);
@@ -318,7 +330,8 @@ function PanelThread<A>({ comments, agent, thread, current }: { comments: Commen
           <>
             {commentAgo(first.at)}
             {resolved && ' · 已处理'}
-            {comments.isWhole(thread) ? <span data-comment-whole-artifact=""> · 整块白板</span> : null}
+            {comments.isWhole(thread) ? <span data-comment-whole-artifact=""> · {whole}</span> : null}
+            {note ? <span data-comment-note=""> · {note}</span> : null}
             {wentToAgent(thread) ? (
               <span
                 role="img"

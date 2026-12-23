@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -730,6 +730,202 @@ export interface CommentsHandout {
 }
 
 /* -------------------------------------------------------------------------- */
+/* text: one text, edited here while others change it (Coda Artifacts)         */
+/* -------------------------------------------------------------------------- */
+
+/** One replacement: `[from, to)` of the text before the change becomes `insert`. Lists are in order and do not overlap. */
+export interface TextChange {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+/**
+ * What taking an adopted step back, and putting it on again, come to by the words, for when positions have gone wrong
+ * (what it wrote was changed away and back). `null`: some place it changed has been changed by others since.
+ */
+export interface TextTurns {
+  back(text: string): string | null;
+  forth(text: string): string | null;
+  /** The changes that take `from` to `to`. */
+  between(from: string, to: string): TextChange[];
+}
+
+/** Who made a change that came from elsewhere, when the host knows. */
+export type TextActor = 'person' | 'agent' | 'external' | null;
+
+/** What the host asks of the editor holding the text. Every position counts UTF-16 units with `\n` line breaks. */
+export interface TextEditorPort {
+  text(): string;
+  /** An input method is composing: nothing from elsewhere may be applied now. */
+  composing(): boolean;
+  /** Applies changes from elsewhere. They must not enter the person's undo history. */
+  apply(changes: TextChange[], meta: { actor?: TextActor; /** The version they bring the text up to, when the host knows. */ version?: number }): void;
+  /** Applies a change the person asked for through the host (picking a side of a conflict); undoable. */
+  replace(from: number, to: number, insert: string): void;
+  /**
+   * A write past the editor starts (`true`) or is over: what the person types meanwhile is not sent, and the step it
+   * ends in (if any) belongs where it started.
+   */
+  holding?(on: boolean): void;
+  /**
+   * Applies, as one step of the person's own, a change that is already stored (an adopted proposal): undoable, and not
+   * to be reported as an edit. `changes` are over the text now. `own` are the same change over the text as it was when
+   * {@link TextEditorPort.holding} began, and `result` the text to end with: an editor that can put the step below what
+   * was typed since does so.
+   */
+  step(changes: TextChange[], own?: TextChange[], result?: string, turns?: TextTurns): void;
+  /**
+   * An adopted proposal may have been written and its step is not there yet: keeps a place in the undo history for it,
+   * where {@link TextEditorPort.holding} began when that is still on, or (`top`) above what was done, once nothing is
+   * held. `fill` once it turns out written (undo and redo then go by what still reads as it left it), `drop` when not.
+   *
+   * `there`: whether what was written may show in the text by now. From then on an undo that comes to the place waits
+   * for one of the two, never taking back an earlier step in its stead; a redo calls it off, and so does typing.
+   */
+  keep?(there?: () => boolean, top?: boolean): { fill(turns: TextTurns): void; drop(): void };
+  /** What a `there` answers may have changed. */
+  recheck?(): void;
+}
+
+/** A place both sides changed. Both versions stand in the text, one after the other, in `[from, to)`. */
+export interface TextConflict {
+  id: string;
+  from: number;
+  to: number;
+  /** Both versions as they read now: they can be edited where they stand. A side that deleted the place is empty. */
+  mine: string;
+  theirs: string;
+  /** Where the versions stand, in order, without the final line break. One of them when the other side deleted the place. */
+  parts: { side: 'mine' | 'theirs'; from: number; to: number }[];
+  /** Whose version `theirs` is. */
+  by: TextActor;
+}
+
+/** Where an attached text stands. `missing`: the file is gone; `error`: the host refused it and will not retry until the next edit. */
+export interface TextState {
+  status: 'saved' | 'unsaved' | 'saving' | 'offline' | 'error' | 'missing';
+  conflicts: TextConflict[];
+}
+
+/** An editor attached to the text. */
+export interface TextBinding {
+  /** The person changed the text. */
+  edited(): void;
+  /** The input method finished composing. */
+  composed(): void;
+  /** Saves now instead of after a pause (the page is being hidden). */
+  flush(): void;
+  /** Settles a conflict: keeps one side, or `both` as they stand. False when it no longer exists or an input method is composing. */
+  resolve(conflict: string, side: 'mine' | 'theirs' | 'both'): boolean;
+  /**
+   * Hands over what is unsaved now and resolves `true` once the host has taken all the editor holds: whoever asks the host
+   * from then on is told that text. It does not wait for the disk (the host writes the file a little later). `false` when
+   * the host refuses the text, the file is gone, or it takes too long. After `detach` it waits for the last hand-over.
+   */
+  settled(): Promise<boolean>;
+  /**
+   * Whether the editor holds the file as the host last heard of it: nothing unsaved, and no change of others still to
+   * be taken in. The version a page knows can run ahead of its text (after a reconnect, while an input method
+   * composes), so whoever takes a basis asks this first.
+   */
+  caughtUp(): boolean;
+  /** The conflicts at their current positions. */
+  conflicts(): TextConflict[];
+  /** The editor's text with the file's own line breaks: what would be saved. */
+  raw(): string;
+  /** `written`, worked out over a text without a single line break left, with the line breaks the file used to have; otherwise as it is. */
+  lined(written: string): string;
+  /** The version of the text the host last confirmed (`undefined`: not known). */
+  version(): number | undefined;
+  /**
+   * While something writes the text past the editor (an adopted proposal): nothing typed is sent, nothing from elsewhere
+   * is merged. `null` unless caught up. Only the first of the two calls counts.
+   */
+  hold(): {
+    /** Whether `written` has arrived, held back: {@link adopt} would find it. */
+    has(written: string): boolean;
+    /** `written` is what was written: that change goes in as one step of the person's own; `false` when it has not arrived (it is then merged as anyone's). */
+    adopt(written: string): boolean;
+    release(): void;
+    /**
+     * No answer came, or the text written is not here yet: lets go as {@link release} does, keeping a place in the undo
+     * history for what may have gone in (`there`: see {@link TextEditorPort.keep}).
+     */
+    keep(there?: () => boolean): TextPlace | null;
+  } | null;
+  /** The same place for one that may have been written over `before` after all, on top: nothing is held for it. */
+  keep(before: string, there?: () => boolean): TextPlace | null;
+  /** What a `there` answers may have changed: the undo and redo buttons are looked at again. */
+  recheck(): void;
+  /** The editor is going away: the host takes over what is not saved yet. */
+  detach(): void;
+}
+
+/** The place kept in the undo history for an adoption that may have been written. */
+export interface TextPlace {
+  /** It was: `written` is the whole text it wrote. */
+  fill(written: string): void;
+  drop(): void;
+}
+
+/** A stretch of a text, `[from, to)`. */
+export interface TextRange {
+  from: number;
+  to: number;
+}
+
+/** What changed between two texts: `[oldStart, oldEnd)` became `[newStart, newEnd)`. In order, not overlapping, down to words. */
+export interface TextHunk {
+  oldStart: number;
+  oldEnd: number;
+  newStart: number;
+  newEnd: number;
+}
+
+/** One line of two texts laid side by side. `marks`: the words that changed in it (absent: the whole line did). */
+export interface ComparedLine {
+  kind: 'same' | 'old' | 'new';
+  text: string;
+  marks?: ReadonlyArray<readonly [number, number]>;
+}
+
+/** What the host can work out about texts, with the code the module itself uses. An anchor names a stretch by its words, so it can be found again after changes. */
+export interface TextTools {
+  hunks(before: string, after: string): TextHunk[];
+  compare(before: string, after: string): ComparedLine[];
+  /** Where a stretch went; `null` when nothing of it is left. */
+  follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
+  anchor(text: string, range: TextRange): string;
+  /**
+   * Where an anchor is in a text (`sure: false`: guessed from similar words); `null` when it cannot be told.
+   * `hint`: where {@link follow} took it; weighed against other places with the same words.
+   */
+  locate(text: string, anchor: string, hint?: TextRange | null): (TextRange & { sure: boolean }) | null;
+  /**
+   * Whether {@link follow} took a stretch to the wrong line, which a rewrite of the whole text can make it do where the
+   * same words stand on several lines: the right place, or `null` when it cannot be told.
+   */
+  realign(before: string, after: string, was: TextRange, now: TextRange): TextRange | null;
+  /** The words an anchor was made on (a long one: its beginning). */
+  quote(anchor: string): string;
+}
+
+/** Coda Artifacts: opens web addresses outside the view. */
+export interface LinksCapability {
+  open(url: string): Promise<void>;
+}
+
+/** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
+export interface TextCapability {
+  readonly tools: TextTools;
+  /** The text now, with `\n` line breaks. Build the editor from it and attach in the same task. */
+  current(): string;
+  /** Attaches the one editor of the text. */
+  attach(editor: TextEditorPort, onChange?: (state: TextState) => void): TextBinding;
+}
+
+/* -------------------------------------------------------------------------- */
 /* proposals: adjustable suggestions (Coda Artifacts)                          */
 /* -------------------------------------------------------------------------- */
 
@@ -868,6 +1064,43 @@ export interface ProposalsCapability {
    * or `null` when it has not gone in so far (one still on its way may, as the version right after its `basis` or never). Only asks, never sends it again, for as long as it takes; rejects when the page stops.
    */
   outcomeOf(operation: string): Promise<ProposalReceipt | null>;
+  /** For a text artifact: what the host knows about texts that the panel needs. Absent for the board. */
+  text?: TextProposals;
+}
+
+/** What a page needs besides {@link ProposalsCapability} to run a proposal's panel on a text. Texts carry their own line breaks. */
+export interface TextProposals {
+  /** What an adoption changed, from the text it stood on to the text with it written (`earlier`: the one it stood on). */
+  adoptionOf<A extends { version: number; inputs: ProposalInputs }>(own: A, before: string, after: string, earlier?: { before: string; after: string }): A & { before: string; after: string };
+  /** Whether every place the adoption changed is still as it left it in `text`. */
+  stands(adoption: { before: string; after: string }, text: string): boolean;
+  /** `text` with those places put back to before it. */
+  startOf(adoption: { before: string; after: string }, text: string): string;
+  /** How to draw `after` over `before`. */
+  effect(before: string, after: string): ProposalEffectView;
+  /** What the panel says. */
+  words: { recomputed: string; stale: string; unread: string; unsaved: string; lagging: string; typed: string; unsure: string; landed: string; lost: string; lostAtRest: string };
+}
+
+/** Where the places an effect changed are, in the effect's text. */
+export interface EffectMarks {
+  added: ReadonlyArray<readonly [number, number]>;
+  /** Lines gave way to fewer others just above the line at this position (at the text's length: below the last line). */
+  gaps: readonly number[];
+  /** Coda Artifacts: text was taken out of a line here and nothing put in its place. */
+  cuts: readonly number[];
+  /** Coda Artifacts: whole lines taken out with nothing put in their place, above the line at `at`: how many, and the words of the first. */
+  gone: ReadonlyArray<{ at: number; lines: number; title: string }>;
+  /** Removed text to draw struck through: `block` on lines of its own, else within a line. */
+  struck: ReadonlyArray<{ at: number; text: string; block: boolean }>;
+  /** The changed line ranges, from the text now (`as`, `ae`) to the effect (`bs`, `be`). */
+  hunks: ReadonlyArray<{ as: number; ae: number; bs: number; be: number }>;
+}
+
+export interface ProposalEffectView {
+  /** The text the effect would leave, with `\n` line breaks. */
+  text: string;
+  marks(deleted: 'gap' | 'struck'): EffectMarks;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1229,6 +1462,10 @@ export interface CapabilityMap {
   history: HistoryCapability;
   /** Coda Artifacts: the agent's adjustable proposals. */
   proposals: ProposalsCapability;
+  /** Coda Artifacts: the artifact's one text. */
+  text: TextCapability;
+  /** Coda Artifacts: web addresses open in the system's browser. */
+  links: LinksCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

@@ -164,12 +164,13 @@ function timeRange(version: HistoryPanelVersion): string {
 }
 
 const OP_ICON = { added: FilePlus, edited: FilePen, deleted: FileMinus } as const;
+const OP_LABEL = { added: '新增', edited: '修改', deleted: '删除' } as const;
 const OP_TONE = { added: 'text-success', edited: 'text-fg-muted', deleted: 'text-danger' } as const;
 
 function summary(version: HistoryPanelVersion, formatPath: (path: string) => string): string {
   if (version.restoredFrom !== undefined) return `已恢复版本 ${version.restoredFrom}`;
   const files = version.files;
-  if (files.length === 1) return `${files[0]!.op === 'edited' ? '修改' : files[0]!.op === 'added' ? '新增' : '删除'} ${formatPath(files[0]!.path)}`;
+  if (files.length === 1) return `${OP_LABEL[files[0]!.op]} ${formatPath(files[0]!.path)}`;
   return `${files.length} 项改动`;
 }
 
@@ -426,7 +427,7 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
                                     >
                                       <Icon className={cn('size-3.5 shrink-0', OP_TONE[change.op])} />
                                       <span className="min-w-0 flex-1 truncate text-fg">{formatPath(change.path)}</span>
-                                      <span className="shrink-0 text-[10px] text-fg-subtle">{change.op}</span>
+                                      <span className="shrink-0 text-[10px] text-fg-subtle">{OP_LABEL[change.op]}</span>
                                     </button>
                                     {listing.canRestore && !version.current ? (
                                       <IconButton

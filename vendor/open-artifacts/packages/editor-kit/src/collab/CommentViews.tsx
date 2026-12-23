@@ -298,8 +298,8 @@ export interface CommentPopoverProps {
   pin?: PinBox;
   /** …or with its top-left corner here (a page that marks its threads itself). */
   corner?: Point;
-  /** The surface it is kept inside (px, from the layer's top-left corner). */
-  viewport: Size;
+  /** The surface it is kept inside (px, from the layer's top-left corner). `docked`: see comment-layout.ts. */
+  viewport: Size & { docked?: boolean };
   /** Its width (px; default 330). */
   width?: number;
   /**
@@ -347,7 +347,7 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     top = Math.max(EDGE, Math.min(top, viewport.height - EDGE - height));
     if (typeof children === 'function') maxHeight = cardMaxHeight(pin, viewport);
   }
-  const size = `${viewport.width}x${viewport.height}`;
+  const size = `${viewport.width}x${viewport.height}${panelDocked(surface) ? 'd' : ''}`;
   const spot = panel && roomy && height > 0 ? (held?.size === size ? held : panel.area === 'pending' ? null : placePanelCard({ width, height }, surface, { left, top }, panel.area)) : null;
   if (roomy) {
     maxHeight = roomy.maxHeight;
