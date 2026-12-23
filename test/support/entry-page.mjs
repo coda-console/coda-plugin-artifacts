@@ -42,7 +42,7 @@ export async function entryPage(t, { mock, state }) {
   const entry = new Element();
   const real = [globalThis.document, globalThis.fetch];
   const handler = boardsHandler(mock.host, SAMPLE, state);
-  const page = { opened: [], asked: [], gate: null };
+  const page = { opened: [], asked: [], drawn: 0, gate: null };
   globalThis.document = { getElementById: () => entry, createElement: (tag) => new Element(tag), activeElement: null };
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
@@ -61,21 +61,19 @@ export async function entryPage(t, { mock, state }) {
   const { replaceChildren } = list;
   list.replaceChildren = (...items) => {
     replaceChildren.call(list, ...items);
+    page.drawn = page.asked.length; // 首页一次只问一个：画出来的就是最近问的那次
     for (const { firstChild: button } of items) button.click = () => list.fire('click', { target: button });
   };
   chooseFile({ session: 's1', open: async (path) => (page.opened.push(path), path), signal: stop.signal });
-  await waitFor(() => list.childElementCount > 0, '列出来');
+  await waitFor(() => page.drawn > 0, '列出来');
   return Object.assign(page, {
     rows: () => list.children.map(({ firstChild: { dataset, parts } }) => ({ path: dataset.path, words: parts.get('.ca-entry-name').textContent })),
-    /** 打字；`wait`：等搜完。 */
+    /** 打字；`wait`：等按这些字搜到的画出来。打开过一个之后首页不再画，一页只打开一个。 */
     async type(text, { wait = true } = {}) {
       const before = page.asked.length;
       input.value = text;
       input.fire('input');
-      if (!wait) return;
-      await waitFor(() => page.asked.length > before && page.asked.at(-1) === text.trim(), '搜过');
-      await waitFor(() => entry.querySelector('.ca-entry-hint').textContent !== '正在找工作目录里的文件…');
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (wait) await waitFor(() => page.drawn > before && page.asked.at(-1) === text.trim(), '搜到的画出来');
     },
     async enter() {
       input.fire('keydown', { key: 'Enter' });

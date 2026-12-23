@@ -62,16 +62,15 @@ test('更深的目录里有同样结尾、更新的文件：打的 docs/README.m
   assert.equal(await page.enter(), 'docs/README.md');
 });
 
-test('绝对路径、file:// 地址：第一行、回车都是它', async (t) => {
-  const { page, workspace } = await start(t);
-  const path = join(workspace, 'README.md');
-  for (const typed of [path, `file://${path}`]) {
-    page.opened.length = 0;
-    await page.type(typed);
+for (const [name, scheme] of [['绝对路径', ''], ['file:// 地址', 'file://']]) {
+  test(`${name}：第一行、回车都是它`, async (t) => {
+    const { page, workspace } = await start(t);
+    const path = join(workspace, 'README.md');
+    await page.type(scheme + path);
     assert.equal(page.rows()[0].path, path);
     assert.equal(await page.enter(), path);
-  }
-});
+  });
+}
 
 test('文件多到列不全，打的那个没列进来：给「打开 …」一行，排第一', async (t) => {
   const { page } = await start(t, many);
