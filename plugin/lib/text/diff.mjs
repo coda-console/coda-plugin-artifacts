@@ -304,31 +304,34 @@ export function textHunks(before, after) {
   return out;
 }
 
-const partOfWord = (char = '') => WORD.test(char) && !CJK.test(char);
-const digit = (char = '') => /^\p{N}/u.test(char);
+/** `text` 里从 `at` 开始的、到 `at` 为止的那一个字：占两个位置的（扩展区的汉字、花体的数字和字母）整个取，不取半个。没有是空串。 */
+export const charFrom = (text, at) => (at >= 0 && at < text.length ? String.fromCodePoint(text.codePointAt(at)) : '');
+export const charUpTo = (text, at) => (/^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(Math.max(0, at - 2), Math.max(0, at))) ? text.slice(at - 2, at) : (text[at - 1] ?? ''));
+const partOfWord = (char) => WORD.test(char) && !CJK.test(char);
+const digit = (char) => /^\p{N}/u.test(char);
 /** 这个点是不是小数点：后面是数字，前面是数字或不是字母（`.5`）。 */
-const dotAt = (text, at) => text[at] === '.' && digit(text[at + 1]) && (digit(text[at - 1]) || !(partOfWord(text[at - 1]) || text[at - 1] === '.'));
+const dotAt = (text, at) => text[at] === '.' && digit(charFrom(text, at + 1)) && (digit(charUpTo(text, at)) || !(partOfWord(charUpTo(text, at)) || text[at - 1] === '.'));
 /** 这一横是不是负号：后面是数，前面不紧挨着字母、数字（`col-40` 的不是）。 */
-const signAt = (text, at) => /^[-−]/.test(text[at] ?? '') && (digit(text[at + 1]) || dotAt(text, at + 1)) && !partOfWord(text[at - 1]) && !/^[-−]/.test(text[at - 1] ?? '');
+const signAt = (text, at) => /^[-−]/.test(text[at] ?? '') && (digit(charFrom(text, at + 1)) || dotAt(text, at + 1)) && !partOfWord(charUpTo(text, at)) && !/^[-−]/.test(text[at - 1] ?? '');
 /**
  * `text` 里第 `at` 个字和它前一个字是不是同一个数、同一个英文词里的，中间断不开。一个数连负号、小数点是一个整体，数字后面的单位（`9px`）
  * 不算进去；字母开头的，后面的数字算进去（`h2`）。汉字一个字就是一个词。
  */
 function joined(text, at) {
   if (at <= 0 || at >= text.length) return false;
-  const [left, right] = [text[at - 1], text[at]];
-  // 表情的两半、跟在字上的附加符号。
+  const [left, right] = [charUpTo(text, at), charFrom(text, at)];
+  // 占两个位置的字的两半、跟在字上的附加符号。
   if (/^[\udc00-\udfff\p{M}\u200d]/u.test(right) || left === '\u200d') return true;
   if (signAt(text, at - 1) || dotAt(text, at - 1)) return true;
   if (dotAt(text, at)) return digit(left);
   if (!partOfWord(left) || !partOfWord(right)) return false;
   if (!digit(left) || digit(right)) return true;
-  let start = at - 1;
-  while (digit(text[start]) || dotAt(text, start)) start -= 1;
-  return partOfWord(text[start]);
+  let start = at;
+  while (digit(charUpTo(text, start)) || dotAt(text, start - 1)) start -= charUpTo(text, start).length;
+  return partOfWord(charUpTo(text, start));
 }
 /** `text` 的 [from, to) 以一横（一点）开头、后面是数，可前面紧挨着字母、数字或另一横：它在这儿不是负号（小数点），那个数变了。 */
-const hyphened = (text, from, to) => to - from > 1 && /^[-−.]/.test(text[from]) && (digit(text[from + 1]) || dotAt(text, from + 1)) && !signAt(text, from) && !dotAt(text, from);
+const hyphened = (text, from, to) => to - from > 1 && /^[-−.]/.test(text[from]) && (digit(charFrom(text, from + 1)) || dotAt(text, from + 1)) && !signAt(text, from) && !dotAt(text, from);
 /**
  * `text` 的 [from, to) 两头是不是都断得开（{@link joined}）。采纳改了哪几处按它切（{@link wordwise}），别处后来有没有把那几处接长也问它：
  * `9` 成了 `96`、`9.5`、`-9`，就不再是整个的了；`9px`、`9%` 里的 `9` 还是。
