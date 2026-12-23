@@ -60,7 +60,7 @@ export function followScreen(width: number, height: number, insets: FollowInsets
   return { w: width, h: Math.max(1, height - insets.top - insets.bottom) };
 }
 
-const WHERE: Record<Heading, string> = { n: 'above', e: '在右侧', s: 'below', w: '在左侧' };
+const WHERE: Record<Heading, string> = { n: '在上面', e: '在右边', s: '在下面', w: '在左边' };
 
 /** The banner's words. */
 export const FOLLOW_AGENT_LABELS = {
@@ -69,10 +69,7 @@ export const FOLLOW_AGENT_LABELS = {
   stopTip: '停止跟随助手。触碰白板也会停止跟随。',
   chip: '助手新增了内容',
   count: (count: number): string => `新增 ${count} 项`,
-  go: (count: number, heading: Heading): string =>
-    count === 1
-      ? `查看新元素（${WHERE[heading]}），并继续跟随助手。`
-      : `查看 ${count} 个新元素（${WHERE[heading]}），并继续跟随助手。`,
+  go: (count: number, heading: Heading): string => `去看新加的 ${count} 个元素（${WHERE[heading]}）`,
   hide: '隐藏',
   hideTip: '隐藏提示，保持当前位置。',
 } as const;

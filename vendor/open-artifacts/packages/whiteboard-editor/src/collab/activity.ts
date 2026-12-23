@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：加 onAgentAdded，告诉别处助手新加了哪几个元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent's activity as the board shows it: what it is doing ("Writing",
  * "Connecting", from the kind of element it just wrote), spoken to screen
@@ -72,6 +73,16 @@ function playEntrance(ids: readonly string[]): void {
   });
 }
 
+const addedListeners = new Set<(ids: readonly string[]) => void>();
+
+/** Calls `listener` with the elements the agent just added to the board; returns a function that stops. */
+export function onAgentAdded(listener: (ids: readonly string[]) => void): () => void {
+  addedListeners.add(listener);
+  return () => {
+    addedListeners.delete(listener);
+  };
+}
+
 /** Starts following the agent's writes; returns a function that stops. */
 export function startActivity(): () => void {
   const db = maybeSession()?.db;
@@ -106,6 +117,7 @@ export function startActivity(): () => void {
     }
     // Let React draw the new elements before animating them.
     const ids = created.map(([id]) => id);
+    for (const listener of addedListeners) listener(ids);
     requestAnimationFrame(() => playEntrance(ids));
   };
   const schedule = (): void => {

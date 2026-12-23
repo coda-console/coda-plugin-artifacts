@@ -1,10 +1,12 @@
-// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。宿主说不出助手在不在忙：助手加的东西在画面外就提示，人点了才过去，过去时不缩到看不清。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Following the agent's work on the board: binds the shared follower
  * (`createFollower`) to the agent's status, edits arriving from elsewhere,
  * the camera and the person's input. `useFollowAgent` is what the banner
  * (`ui/FollowAgentBanner.tsx`) renders.
  *
+ * - What the agent adds out of view is counted even while the host does not
+ *   say it is working; then the view stays put until the banner is pressed.
  * - Any press, wheel, pinch or drop, and any key but a modifier, is the
  *   person taking over and stops following; presses and keys on the banner
  *   itself do not.
@@ -17,9 +19,10 @@
 
 import { useSyncExternalStore } from 'react';
 import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
+import { onAgentAdded } from '../collab/activity.ts';
 import { useComments } from '../collab/comments.ts';
-import { followBoxes, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, toFollowCamera } from '../lib/follow-agent.ts';
-import { MIN_ZOOM } from '../lib/camera.ts';
+import { followBoxes, followKey, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, toFollowCamera } from '../lib/follow-agent.ts';
+import { READABLE_ZOOM } from '../lib/opening.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
@@ -70,7 +73,10 @@ export function startFollowAgent(): () => void {
     camera: () => toFollowCamera(useCamera.getState().camera, insets()),
     go: (camera) => glideCamera(fromFollowCamera(camera, insets())),
     halt: stopCameraGlide,
-    minZoom: MIN_ZOOM,
+    // Going to new work never leaves it too small to read, unless the viewer had it smaller.
+    get minZoom() {
+      return Math.min(READABLE_ZOOM, useCamera.getState().camera.zoom);
+    },
   });
   follower = instance;
 
@@ -113,6 +119,10 @@ export function startFollowAgent(): () => void {
     instance.working(state.busy);
   });
   const offRemote = onRemoteChange(() => queueMicrotask(() => follower === instance && instance.remoteChanged()));
+  const offAdded = onAgentAdded((ids) => {
+    const { byId } = useBoard.getState();
+    instance.added(ids.flatMap((id) => (byId.has(id) ? [followKey(byId.get(id)!)] : [])));
+  });
   const offCamera = useCamera.subscribe((state, previous) => {
     if (state.camera !== previous.camera || state.width !== previous.width || state.height !== previous.height) instance.viewChanged();
   });
@@ -145,6 +155,7 @@ export function startFollowAgent(): () => void {
     offState();
     offAgent();
     offRemote();
+    offAdded();
     offCamera();
     offComments();
     if (sayLater !== undefined) clearTimeout(sayLater);

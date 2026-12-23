@@ -1,13 +1,16 @@
 // 随机测试里和格式无关的几样（白板的 adopt-rounds.mjs、文档的 tune-rounds.mjs 都用）：固定种子的随机数、一轮接一轮地跑、
 // 命令行上按起始种子和秒数跑、把等的时间缩短。
 import { fileURLToPath } from 'node:url';
+import { LIMITS } from '../../plugin/lib/proposal/schema.mjs';
 import { removeTempDirs } from './mock-coda.mjs';
 
 /** 「最多等 10 秒」的那几处：平常等不到头，别让它们拖着进程不退；`hurry` 让它们只等这么久（毫秒），回答恢复的函数。 */
 const realTimeout = globalThis.setTimeout;
 let longest = 10_000;
 let pace = 1;
-globalThis.setTimeout = (run, wait, ...rest) => (wait === 10_000 ? realTimeout(run, longest, ...rest).unref() : realTimeout(run, (wait ?? 0) / pace, ...rest));
+/** 面板算法的时限（sandbox.mjs 的 pump）不缩短：它在另一个线程里真的要算，机器忙时缩到二十几毫秒会误停。别处也有等 250 毫秒的，所以还要看是谁在等。 */
+const computing = (run, wait) => (wait === LIMITS.computeMs || wait === LIMITS.firstComputeMs) && String(run).includes("failed('timeout'");
+globalThis.setTimeout = (run, wait, ...rest) => (wait === 10_000 ? realTimeout(run, longest, ...rest).unref() : realTimeout(run, computing(run, wait) ? wait : (wait ?? 0) / pace, ...rest));
 /** 等的都按这个倍数缩短（攒一批、等停顿、过会儿再试），好多跑几轮。 */
 export const quicken = (times) => (pace = times);
 export function hurry(ms) {

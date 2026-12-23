@@ -70,6 +70,7 @@ import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+import { LOOK_CHECKS, lookChecks } from './harness-look.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -97,7 +98,7 @@ const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test'
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-const TOTAL_TIMEOUT_MS = 420_000;
+const TOTAL_TIMEOUT_MS = 600_000;
 const SESSION = 'harness-session';
 // 别的会话：OTHER 的工作目录和测试台的会话相同（「发给」里应列出），ELSEWHERE 是另一个目录（不应列出）。
 const OTHER = 'harness-other';
@@ -114,6 +115,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-before-reset', 'send-all-row-outcome', 'send-all-row-actual-none', 'send-all-row-actual-more', 'restore-later-follows', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
   // 助手的可调方案（harness-proposals.mjs）
   ...PROPOSAL_CHECKS,
+  // 白板的画面（harness-look.mjs）
+  ...LOOK_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -1282,6 +1285,8 @@ try {
   });
   await step('edit-text', '基本编辑：改已有形状的文字', async () => {
     const before = await moduleDoc('elements/e4');
+    // 上一步的便签还选着，它的浮条可能盖着 e4。
+    await key('Escape', 'Escape', 27);
     await mouseClick(await center('#root [data-wb-id="e4"]'), 2);
     await until('e4 进入打字状态（可编辑元素获得焦点）', async () => (await typingText()) !== null);
     await key('a', 'KeyA', 65, process.platform === 'darwin' ? 4 : 2, ['selectAll']);
@@ -1334,6 +1339,11 @@ try {
     if (ms > 1000) throw new Error(`${detail}，超过一秒`);
     return detail;
   });
+  /** 「适合窗口」：打开时从左上角看起，画面外的批注标记、水彩图都还没画。 */
+  const seeAll = async () => {
+    await until('白板可以交互', () => evaluate(viewContext, "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"));
+    await key('0', 'Digit0', 48, process.platform === 'darwin' ? 4 : 2);
+  };
   const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
   const entryText = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '（隐藏）' : '') + innerText)(document.getElementById('ca-entry'))");
   // 换一个文件前还有没保存的改动（0.1.2 第 4 块）。放在启动检查之后、别的检查改白板之前：后面的检查会在白板上留一张图盖住别的元素，点不到形状。改一处，写请求压在测试台里（栏上一直是「保存中」），点标题下拉里的「换一个文件」，
@@ -1887,6 +1897,7 @@ try {
     await b2Checks(harness());
   }
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();
@@ -1976,6 +1987,7 @@ try {
     try {
       await reloadView();
       await waitRendered();
+      await seeAll();
       await until('批注的图钉出现', () => deepHas(`[data-comment-pin="${opened.id}"]`));
       const expected = '已保存 · 和模块断开了，正在重连';
       const status = await until(`栏上是「${expected}」`, async () => (await statusText()) === expected && expected).catch(async (error) => {
@@ -2310,6 +2322,7 @@ try {
   // 编辑器自己起的 Worker：whiteboard-looks 给示例里的水彩图上色，要经 blob 地址起来并回过消息。
   const looksNow = () => evaluate(viewContext, "__codaArtifacts.workers.filter((w) => w.name === 'whiteboard-looks')");
   const looksLine = (looks) => looks.map((w) => `${w.url}：${w.via}，收到消息 ${w.messages} 条${w.error ? `，出错：${w.error}` : ''}`).join('\n') || '编辑器没有起 whiteboard-looks';
+  await seeAll().catch(() => {});
   results.push(await until('编辑器起的 whiteboard-looks 回过消息或出错', async () => {
     const looks = await looksNow();
     return looks.length && looks.every((w) => w.messages > 0 || w.error) && looks;
@@ -2497,8 +2510,8 @@ try {
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），折行截短，方案的核对、套改动、隔离运行和白板算法（capabilities/proposals.mjs 引）。
-  const SHARED = ['errors.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引）。
+  const SHARED = ['errors.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({

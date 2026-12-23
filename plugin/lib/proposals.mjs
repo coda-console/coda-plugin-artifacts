@@ -1,5 +1,6 @@
 // 方案（docs/runtime.md 第 4、5 节）的存储：每个文件一份 files/<编号>/proposals.json，{ v, rev, proposals }。
-// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, title, controls, compute?, presets }，挂在一条批注上：
+// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, title, controls, compute?, presets, seen? }，挂在一条批注上：
+// - seen 记人看过没有，记在这里，所以一台设备看过别的设备也算。新给的（换掉旧的那块也是新的）是 false，see 之后是 true；以前存下的没有这个键，按看过算；
 // - 一条批注只有一块当前的面板，同一条里再给一块，旧的去掉（采纳过的记录在版本记录里还查得到）；批注删了跟着没，关闭又打开还在；
 // - 采纳只有版本记录里那一份（带面板的提交记下的回执），这里不存：读的时候现推，面板上的 adopted 是其中最近 MAX_ADOPTIONS 次（取值可能很大；
 //   全部的见 runtime.mjs 的 adoptionsOf）。「上报问题之后采纳成功过就清掉」也从这里推，盘上那条问题记录不动。版本记录读不了时不能当作没采纳过：
@@ -189,6 +190,7 @@ export function createProposals({ state, buffer }) {
         item: item ?? (latest !== null && old?.item === latest ? latest : null),
         session,
         at: new Date().toISOString(),
+        seen: false,
         ...panel,
         ...(hold ? { pending: true } : {}),
       };
@@ -217,6 +219,18 @@ export function createProposals({ state, buffer }) {
         }),
       };
     }),
+    /**
+     * 人看过这块了：记在面板上、版本号加一、推事件，别的设备上的蓝点跟着灭。已经看过的、这块已经不在了（换掉了、批注删了）什么都不做。回答 { rev }。
+     */
+    async see(id, proposalId) {
+      await readMeta(state, id);
+      return enqueue(id, async () => {
+        const data = await load(id);
+        const found = current(data.proposals).find((one) => one.id === proposalId);
+        if (found?.seen === false) await save(id, data, data.proposals.map((one) => (one === found ? { ...found, seen: true } : one)));
+        return { rev: data.rev };
+      });
+    },
     /**
      * 这块被采纳了（提交已经记进版本记录）：版本号加一、推事件，让开着的页面重取。采纳本身不记在这里；这块已经没了什么都不做。
      */

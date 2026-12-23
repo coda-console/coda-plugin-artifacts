@@ -32,7 +32,8 @@ export interface Act {
   icon?: Icon;
   text?: boolean;
   on?: boolean;
-  disabled?: boolean;
+  /** 变灰。给一句话的，是为什么现在不能用：写在悬停提示里，也念给读屏。 */
+  disabled?: boolean | string;
   /** 快捷键（⌘Z），写在 Mac 的悬停提示里。 */
   keys?: string;
   /** 只给「去内容上」的（选一个形状去画、跳到分区）。当场生效的（换颜色、撤销）不给，层留着。 */
@@ -42,7 +43,7 @@ export interface Act {
 /** 几个里挑一个：预览｜编辑、字号、三支笔。 */
 export interface Choice { kind: 'choice'; id: string; label: string; value: string | null; options: { value: string; label: string; icon?: Icon }[]; pick(value: string): void }
 export interface Swatches { kind: 'swatches'; id: string; label: string; value: string | null; options: { value: string; label: string; css: string }[]; pick(value: string): void }
-export interface Switch { kind: 'switch'; id: string; label: string; on: boolean; toggle(): void }
+export interface Switch { kind: 'switch'; id: string; label: string; on: boolean; disabled?: boolean | string; toggle(): void }
 export interface Field { kind: 'field'; id: string; label: string; value: string; placeholder?: string; commit(value: string): void }
 export interface Custom { kind: 'custom'; id: string; mount: Mount }
 
@@ -57,7 +58,7 @@ export interface Opener {
   label: string;
   icon: Icon | { swatch: string };
   on?: boolean;
-  /** 每次打开时现问。 */
+  /** 打开时现问。开着的时候，里面办完一件事、或这一条重交了，再问一次照新的画（同一个 id 的 `Custom` 不重画）。 */
   rows(): Rows;
   /** 摆在面上：开层的同时办。iPhone 的 ＋ 里、被收进别的层时：只办这件，不开层。 */
   press?(): void;
@@ -155,8 +156,8 @@ export interface Chrome {
   /** 选中条、贴着出的框所指的东西在画面上动了。可以每帧调。 */
   moved(): void;
   near(float: Near | null): void;
-  /** 右键、长按空白处：在那一点平铺一层。 */
-  menu(at: { x: number; y: number }, rows: Rows): void;
+  /** 右键、长按：在那一点平铺一层。里面办完一件事还开着的，再问一次 `rows()`。 */
+  menu(at: { x: number; y: number }, rows: () => Rows): void;
   assistant(counts: Assistant): void;
   block(id: BlockId, block: Block | null): void;
   /** 常驻在右边的一列（图片的图层和属性）；有它时临时的一块停下面。 */

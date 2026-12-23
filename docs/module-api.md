@@ -563,8 +563,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   | `label`、`detail` | 编辑器给的简短标签（`Shape "文件"`）和给 agent 的位置说明 |
   | `location` | 编辑器给的位置，锚在元素上时带 `ids`（元素编号） |
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
+  | `wants` | 可选，只会是 `panel`（见下） |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
   | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions? }]`。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」） |
+
+  - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
 
@@ -575,7 +578,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/comments` | — | `{ rev, threads }` |
-| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to? }` | `{ thread }` |
+| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants? }` | `{ thread }` |
 | `POST /files/<编号>/comments/reply` | `{ thread, text, to? }` | `{ thread }` |
 | `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的 | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |
@@ -1378,7 +1381,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
@@ -1404,6 +1407,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 | `get(id, 方案编号)` | `{ id, title, session, item }`；没有这块为 `null`（提交用） |
 | `add(id, { thread, item, latest, session, panel, hold? })` | `{ id, item }`；`panel` 是 `checkProposal` 的结果。`hold` 为真另带 `keep()`、`drop()` |
 | `adopted(id, 方案编号)` | 这块被采纳了（提交已经写进版本记录）：`rev` 加一、推事件。写不进盘照样推；这块已经没了什么都不做 |
+| `see(id, 方案编号)` | `{ rev }`：人看过了。头一次才写、`rev` 加一、推事件；看过的、已经换掉或删掉的什么都不做 |
 | `threads(id)` | 有面板的批注线程编号（批注列表标记用，不读版本记录） |
 | `trouble(id, 方案编号, { reason, message?, inputs? })` | `{ rev }`（上报路由用） |
 | `troubles(id, 会话)` | 这个会话给的面板里还没听过的上报（告知用） |
@@ -1413,14 +1417,34 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 ### 路由和事件
 
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
+- `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
 - `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
-- 有增减、被采纳或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
+- 有增减、被采纳、被看过或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
   - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`；版本记录读不了 `log_failed`，没记上。
   - 只留最近一次。`reason` 和截短后的 `message` 都没变就是同一个问题（拖动时取值一直在变，不算），不写盘、不推事件，记着的还是第一次的取值和时间。
   - 之后采纳成功就不算了（上报之前的采纳、同一编号重交都不算），再报同样的问题当新的；换了新面板自然没有。
   - 视图只看列表去重：手里这份列表上，这块面板的 `trouble` 和这次的 `reason`、折行截短后的 `message` 都一样就不报（折行截短和模块用同一个函数，`lib/proposal/schema.mjs` 的 `troubleWords`）。正在报的同一个问题也不再报，到请求失败、超时，或列表带上了它为止；没报上的不另外重试，下次再算不出来自然会报。
+
+### 面板清单、看过没有、请助手重做
+
+给界面的三样都在视图的 `proposals` 能力上（`view/host/capabilities/proposals.mjs`，类型见 `runtime/src/capabilities.ts`）。
+
+- `shelf()` → `{ panels, pending, unseen }`，面板清单和批注清单有一份还没取到时是 `null`。排法和计数是纯函数 `panelShelf(proposals, threads)`（`lib/proposal/shelf.mjs`）：
+  - 只列批注开着的；批注关了、还不在清单里（面板先记下、批注还没写进去，或刚删掉）的不列也不计数。
+  - 没采纳过的在前、采纳过的在后，各自新给的在前。新旧按记录里的先后，不看时间。
+  - 每块：`{ id, thread, title, at, adopted, seen, anchor, label, location }`，后三样是那条批注的（文档的 `anchor` 和编辑器看到的一样）。
+  - `pending` 是还没采纳的块数，`unseen` 是没看过的块数，都只数列出来的。
+  - `onChange` 在清单变了时通知：面板有增减、被采纳、被看过，或批注关了、重开了、挪了。只回一句话不通知。
+- 看过没有记在面板记录上：新给的（含在原批注上换掉旧的）写 `seen: false`，`see(编号)` 记成看过；以前存下的记录没有这一项，按看过算。`see` 不抛错，没记上的蓝点还在。
+- `askRedo(编号)` → `Promise<boolean>`，送没送到。不开新的通道：在那条批注里回一句「内容变过了，请照现在的样子重做这块面板」（`REDO_WORDS`），再走「发给助手」。
+  - 进行中的再点是同一次。那句话已经是这条批注最后一句：送到过（投递记录里有它之后的 `told`）就直接回 `true`，没送到过只补送，不重发那句话。
+  - 面板已经不在、批注关了，回 `false`，什么都不写。
+
+### 拖动前后的样子
+
+交给 `compute` 的 `artifact` 可以带 `arranged`：`{ before, after }`（`docs/runtime.md` 4.2）。编辑器在算之前放进去，视图能力原样交给沙箱，沙箱用 `checkArranged` 核对后放进 `artifact`；模块不经手。
 
 ### 告诉助手：`troubleNotice`
 

@@ -25,9 +25,15 @@
 //   只可能写成依据的下一版：由编辑器在文件越过那一版时（isPast）再查一次（editor-kit/src/proposals.ts 的 overtake）。
 // - isPast：听说过的最新一版比给的新。事件、快照之外，这一页写入的回执、编辑器重读的快照也算：它们可能带着事件还没到的改动，编辑器里比 version() 先变。
 // - 每个请求都有单次时限（limits.attempt）：挂住一次不会让列表不再刷新，也不会卡住别的。
+// - shelf：这份文件的全部面板，按批注排好、带计数（lib/proposal/shelf.mjs）。要面板清单和批注清单两份，都到手了才有，之前是 null；
+//   批注那一份从 comments 能力来（格式换过锚的给换过的那一个），关了、重开了批注清单变了，清单也跟着变、通知 onChange。
+// - see：人看过一块面板了，记到模块里。没记上不打扰人，蓝点还在，下次打开再记。
+// - askRedo：在面板那条批注里替人发一句请助手重做，再发给助手（现成的回复和「发给助手」）。回答送没送到；进行中的再点是同一次，
+//   那句话已经在最后、也送到过的不再发；话记下了没送到的，再点只补送。
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
 import { isEnabled, troubleWords } from '../../../lib/proposal/schema.mjs';
+import { REDO_WORDS, panelShelf } from '../../../lib/proposal/shelf.mjs';
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
 import { NativeWorker } from '../shims.mjs';
@@ -83,13 +89,14 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：单次请求和整个提交的时限（都是测试里换掉）。
+ * `comments`：这一页编辑器用的 comments 能力（list、onChange、reply、sendToAgent）；不给就没有 shelf，askRedo 回答没送到。
  * `format`：这种格式自己的东西——
  *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
  *   isGone(message)（算法报的是不是「要动的东西没了」）、words（给人看的话：gone、unfit(认不出的)、unreadable(认不出的)、
  *   notReady、lagging、stale、offline、locked、refused）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
-export function connectProposals({ id, session, format, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+export function connectProposals({ id, session, format, comments = null, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
   const base = `files/files/${id}`;
   const { words } = format;
   const controller = new AbortController();
@@ -101,6 +108,10 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
   const naps = new Set(); // 查不明的提交时歇着的：重连了（或关了）就叫醒
   let rev = -1;
   let proposals = [];
+  let listed = false; // 面板清单至少取到过一次
+  let threads = null; // 批注清单，还没取到是 null
+  let shelved = 'null'; // 上次通知时的面板清单（shelf）
+  const redoing = new Map(); // 方案编号 → 正在发的那次「请重做」
   let head; // 这一页手里的文档是第几版；模块不给版本号时一直是 undefined
   let log; // 快照里的版本记录编号：随依据交上去，版本记录换过、版本号又对上时模块认得出来
   let position = null; // 手里的文档在事件流里的位置 { epoch, seq }
@@ -161,6 +172,7 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
         if (answer.rev > rev) {
           ({ rev } = answer);
           proposals = answer.proposals.map(known);
+          listed = true;
           for (const check of [...waiting]) check();
           tell();
         }
@@ -204,9 +216,21 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
     newest = { epoch, version };
     return true;
   }
+  const shelf = () => (listed && threads !== null ? panelShelf(proposals, threads) : null);
   const tell = () => {
+    shelved = JSON.stringify(shelf());
     for (const listener of listeners) listener();
   };
+  // 批注清单变了：面板清单跟着变了才通知（回一句话、挪个位置不惊动编辑器）。
+  const heed = (list) => {
+    threads = list;
+    if (JSON.stringify(shelf()) !== shelved) tell();
+  };
+  const unheed = comments?.onChange(heed);
+  // 头一次可能等不到 onChange（手里的已经是最新的）；取不到的由 comments 能力自己重试，取到时经 onChange 来。
+  comments?.list().then((list) => {
+    if (threads === null && !signal.aborted) heed(list);
+  }, () => {});
 
   function take(event) {
     if (event.type === 'snapshot') log = event.log;
@@ -266,6 +290,26 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
       .finally(() => telling.delete(key));
   }
 
+  async function redo(proposalId) {
+    const thread = proposals.find((one) => one.id === proposalId)?.thread;
+    if (!thread || !comments) return false;
+    try {
+      // 现问模块，不用手里那份：上一次记下的那句话可能还没经事件流回来。
+      const found = (await read('comments')).threads.find((one) => one.id === thread);
+      if (found?.status !== 'open') return false;
+      const last = found.messages.at(-1);
+      if (last?.author?.kind !== 'person' || last.text !== REDO_WORDS) await comments.reply(thread, REDO_WORDS);
+      else {
+        const sent = (await read('deliveries')).threads[thread];
+        if (sent?.result === 'told' && sent.at >= last.at) return true;
+      }
+      await comments.sendToAgent(thread);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** 问版本记录里的一样东西：没有（再问也一样）为 null，暂时没读到（连不上、到时限没回答）以 unavailable 失败。 */
   const recorded = (path) => read(path).catch((error) => {
     if (isMissing(error)) return null;
@@ -279,6 +323,16 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
 
   const capability = {
     list: () => proposals,
+    shelf: () => structuredClone(shelf()),
+    async see(proposalId) {
+      if (proposals.find((one) => one.id === proposalId)?.seen !== false) return;
+      await within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposalId)}/seen`, {}, { signal })).catch(() => {});
+    },
+    askRedo(proposalId) {
+      let going = redoing.get(proposalId);
+      if (!going) redoing.set(proposalId, (going = redo(proposalId).finally(() => redoing.delete(proposalId))));
+      return going;
+    },
     version: () => head,
     isPast: (version) => newest !== null && newest.version > version,
     onChange(listener) {
@@ -383,6 +437,7 @@ export function connectProposals({ id, session, format, spawn = spawnInPage, lim
 
   const close = () => {
     controller.abort();
+    unheed?.();
     clearTimeout(retry);
     wakeAll();
     listeners.clear();

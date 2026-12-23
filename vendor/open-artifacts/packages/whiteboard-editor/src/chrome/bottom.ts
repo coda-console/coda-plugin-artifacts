@@ -1,0 +1,88 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 底边：往白板上加东西、撤销重做、看全部。iPhone 上同一套铺在 ＋ 里，拿起画笔时底下换成笔的那一条（`penTools`）。
+ * 没有「选择」和「抓手」：不拿工具就是选择，再点一下当前的工具放下它。
+ * 用鼠标是拿起工具、去画面上放；用手指点一下就放在眼前的空处（`lib/free-spot.ts`），只有画笔是拿起来画。
+ */
+
+import { SHAPE_KIND_LABELS, themedInkColor, type HexColor, type InkColor, type ShapeKind } from '@openartifactsai/whiteboard-core';
+import type { Act, BarItem, Bottom, Groups, Opener, Rows } from '@openartifactsai/editor-kit/chrome';
+import { BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, samePick, toolShortcutKey, type ToolPick } from '../lib/tools.ts';
+import type { Facts, Hands } from './facts.ts';
+import { shapeIcon } from './icons.ts';
+import { inkOptions, keysLabel, rowsOf } from './rows.ts';
+
+const SELECT: ToolPick = { tool: 'select' };
+
+/** 墨色一排、加一种颜色、去掉正拿着的那种（别人加的也能去，只是不再摆出来，画过的不变）。 */
+function inkRows(facts: Facts, { send, draw }: Hands): Rows {
+  const { ink } = facts.tool;
+  const shared = facts.inks.some(({ color }) => color === ink);
+  return rowsOf(
+    [{ kind: 'swatches', id: 'ink', label: '笔迹颜色', value: ink, options: inkOptions(facts), pick: (color) => send({ do: 'ink', color: color as InkColor }) }],
+    [{ kind: 'custom', id: 'mix', mount: draw.mix() }],
+    [shared && { kind: 'act', id: 'forget-ink', label: '去掉这种颜色', run: () => send({ do: 'forget-ink', color: ink as HexColor }) }],
+  );
+}
+
+export function bottomTools(facts: Facts, hands: Hands): Bottom {
+  const { send, draw } = hands;
+  const view = (id: 'fit' | 'zoom-in' | 'zoom-out', label: string, keys: string): Act => ({ kind: 'act', id, label, icon: id, goto: id === 'fit', keys, run: () => send({ do: id }) });
+  const fit = view('fit', '看全部', facts.letterKeys ? '⇧1' : keysLabel(facts, '0', { mod: true }));
+  // 手指是捏着缩放，不摆缩小、放大。
+  const views: BarItem[] = facts.touch ? [fit] : [{ ...view('zoom-out', '缩小', keysLabel(facts, '−', { mod: true })), wide: true }, fit, { ...view('zoom-in', '放大', keysLabel(facts, '+', { mod: true })), wide: true }];
+  if (!facts.editable) return { groups: [views], phone: fit };
+
+  const { tool } = facts;
+  const holds = (pick: ToolPick): boolean => samePick(tool, pick);
+  const key = (pick: ToolPick): Partial<Act> => {
+    const keys = facts.touch ? undefined : toolShortcutKey(pick.tool, facts.letterKeys, pick.kind);
+    return keys === undefined ? {} : { keys: keys.replace('shift+', '⇧') };
+  };
+  const add = (id: string, label: string, icon: Act['icon'], pick: ToolPick): Act => ({
+    kind: 'act', id, label, ...(icon !== undefined ? { icon } : {}), on: holds(pick), goto: true, ...key(pick),
+    run: () => send(facts.touch ? { do: 'put', pick } : { do: 'take', pick: holds(pick) ? SELECT : pick }),
+  });
+  const shape = (kind: ShapeKind): Act => add(`shape-${kind}`, SHAPE_KIND_LABELS[kind], shapeIcon(kind), { tool: 'shape', kind });
+  const holdsShape = tool.tool === 'shape' || tool.tool === 'arrow';
+  const holdsPen = tool.tool === 'pen';
+  const shapes: Opener = {
+    kind: 'open', id: 'shape', label: '形状', icon: 'shape', on: holdsShape, unroll: true,
+    ...(holdsShape ? { press: () => send({ do: 'take', pick: SELECT }) } : {}),
+    rows: () => [[...BASIC_SHAPE_KINDS.map(shape), ...MORE_SHAPE_KINDS.slice(0, 5).map(shape)], [...MORE_SHAPE_KINDS.slice(5).map(shape), add('arrow', '箭头', 'arrow', { tool: 'arrow' })]],
+  };
+  const pen: Opener = {
+    kind: 'open', id: 'pen', label: '画笔', icon: 'pen', on: holdsPen, press: () => send({ do: 'take', pick: holdsPen ? SELECT : { tool: 'pen' } }), rows: () => inkRows(facts, hands),
+  };
+  const image: Opener = {
+    kind: 'open', id: 'image', label: '图片和贴纸', icon: 'image', on: tool.tool === 'sticker', unroll: true,
+    ...(tool.tool === 'sticker' ? { press: () => send({ do: 'take', pick: SELECT }) } : {}),
+    rows: () => [[{ kind: 'act', id: 'upload', label: '上传图片', icon: 'image', text: true, run: () => send({ do: 'upload' }) }], [{ kind: 'custom', id: 'stickers', mount: draw.stickers() }]],
+  };
+  const into = (rank: number): Pick<BarItem, 'fold'> => ({ fold: { into: 'shape', rank } });
+  const groups: Groups = [
+    [
+      add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), shapes, pen, { ...image, ...into(1) },
+      { ...add('table', '表格', 'table', { tool: 'table' }), wide: true, ...into(2) }, { ...add('frame', '分区', 'frame', { tool: 'container' }), wide: true, ...into(3) },
+    ],
+    historyActs(facts, hands),
+    views,
+  ];
+  return { groups, phone: 'add' };
+}
+
+function historyActs(facts: Facts, { send }: Pick<Hands, 'send'>): Act[] {
+  return [
+    { kind: 'act', id: 'undo', label: '撤销', icon: 'undo', disabled: !facts.undo, keys: keysLabel(facts, 'Z', { mod: true }), run: () => send({ do: 'undo' }) },
+    { kind: 'act', id: 'redo', label: '重做', icon: 'redo', disabled: !facts.redo, keys: keysLabel(facts, 'Z', { mod: true, shift: true }), run: () => send({ do: 'redo' }) },
+  ];
+}
+
+/** iPhone 上拿着笔时底下的一条：颜色、撤销重做；「完成」由外框摆，按了就是放下笔。没拿着笔是 null。 */
+export function penTools(facts: Facts, hands: Hands): { groups: Groups; done(): void } | null {
+  if (!facts.touch || !facts.editable || facts.tool.tool !== 'pen') return null;
+  return {
+    groups: [[{ kind: 'open', id: 'pen-ink', label: '笔迹颜色', icon: { swatch: themedInkColor(facts.tool.ink, facts.scheme) }, rows: () => inkRows(facts, hands) }], historyActs(facts, hands)],
+    done: () => hands.send({ do: 'take', pick: SELECT }),
+  };
+}

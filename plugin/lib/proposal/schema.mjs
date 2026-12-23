@@ -3,7 +3,7 @@
 import { BufferError } from '../errors.mjs';
 import { oneLine } from '../text.mjs';
 import { sourceProblem } from './source.mjs';
-import { isPlainObject, utf8Bytes } from './values.mjs';
+import { entriesOf, isPlainObject, utf8Bytes } from './values.mjs';
 
 export const LIMITS = Object.freeze({
   computeBytes: 48 * 1024, // compute 的大小：文字面板里大半是预先写好的话
@@ -365,6 +365,19 @@ export function isEnabled(proposal, id, inputs) {
   const { id: other, is, above } = control.when;
   const value = coerceInputs(proposal, inputs)[other];
   return (is ? is.includes(value) : value > above) && isEnabled(proposal, other, inputs);
+}
+
+/**
+ * 人在预览里拖过之后看到的样子（compute 的 artifact.arranged）：{ before, after }，各是 元素编号 → { x, y, w, h }，拖之前、拖之后画在哪。
+ * Map 或普通对象都行。四个数不齐的框丢掉；两边有一边一个框也认不出的，回答 undefined（当没拖过）。
+ */
+export function checkArranged(value) {
+  const boxes = (given) => {
+    const kept = entriesOf(given).filter(([, box]) => ['x', 'y', 'w', 'h'].every((key) => Number.isFinite(box?.[key])));
+    return kept.length > 0 ? Object.fromEntries(kept.map(([id, { x, y, w, h }]) => [id, { x, y, w, h }])) : null;
+  };
+  const [before, after] = [boxes(value?.before), boxes(value?.after)];
+  return before && after ? { before, after } : undefined;
 }
 
 /** 各控件的默认取值（现在的样子）。 */

@@ -8,6 +8,29 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：看旧版本，两个编辑器共用的控制器
+
+路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/version-viewer.ts`（新增） | 在看哪一版、上一版下一版、和现在比、回到这一版、恢复一部分。版本列这份文件的全部，最新那一版就是现在。某一版怎么读、怎么摆上画面、和现在差在哪、一部分怎么恢复，由编辑器交。写之前先把没存的存完，列表之后有别人的改动就不写。 |
+| `editor-kit/src/collab/version-chrome.ts`（新增） | 把上面那个变成外框要的两样：名字那一层里的列表、看旧版本时底边换成的那一条；变了才重交，点开名字那一层时重读一遍列表。 |
+| `editor-kit/src/index.ts` | 导出这两个。 |
+
+怎么接，写在两个文件的开头。
+## 2026-12-24：白板的底边、选中条、右键各有什么
+
+规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。这里只算出「有什么」和画好要自己画的几块，还没接到外框上，界面还是原来的。
+
+| 文件 | 改动 |
+| --- | --- |
+| `chrome/facts.ts`、`chrome/rows.ts`、`chrome/selection.ts`、`chrome/menus.ts`、`chrome/bottom.ts`、`chrome/icons.ts`（新增） | 从一份快照算出底边、选中条、右键和各自点开的一层，点了只交一条命令，不碰页面。最多两级，一层里不再开菜单。 |
+| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。 |
+| `lib/free-spot.ts`（新增） | 手指点一下就放时放在哪：眼前离中间最近、不压着东西的空处；没有就往下找。 |
+| `elements/mark-across.ts` | 加整段文字贴链接、去链接（`linksInText`、`linkWholeText`），导出 `profileOf`。 |
+| `ui/StickerPicker.tsx`、`ui/LayerBar.tsx` | 贴纸目录和搜索、图层的小图拿出来给 `chrome/blocks.tsx` 用，样子和行为不变。 |
+
 ## 2026-12-24：界面外框的接口草稿
 
 路径相对 `packages/`。只有类型和用法示意，还没有实现，产物不变。
@@ -17,6 +40,26 @@
 | `editor-kit/src/chrome/index.ts`（新增） | 编辑器和宿主往外框交什么：底边、选中条、贴着出的框、临时的一块、看旧版本、名字那一层、让位后的尺寸。 |
 | `editor-kit/src/chrome/examples.ts`（新增） | 各项最短用法，只做类型检查。 |
 | `editor-kit/package.json` | 导出 `./chrome`。 |
+## 2026-12-24：白板打开就读得到，之后画面不自己动
+
+规矩见仓库的 `docs/design.md`「打开时的大小」。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/lib/opening.ts`（新增） | 打开时从哪看起：在 100% 和「正文 16 号画成 11px」（0.6875）之间放得下就居中；放不下就用 0.6875，从内容的左上角摆起。左上角那一屏什么都没有时（思维导图这类），从最上面一行摆起。空白板 100%，原点在内容会开始的地方。 |
+| `whiteboard-editor/src/services/opening-view.ts`（新增），`services/auto-fit.ts`（删除） | 只管打开那一下：幕布拿开之前，内容、量到的尺寸、窗口变了就重摆，拿开以后不再动画面。原来内容变大、窗口变了都会重新铺满。另记一份「打开时摆在哪」：记住的画面还是那一份的，不算人的，下次重新摆；没有这份记录、又缩到看不清的（以前的版本自动铺的），不恢复。 |
+| `whiteboard-editor/src/services/boot.ts`、`services/deep-links.ts` | 接上面两个。打开时指着的元素已经不在了，照平时打开的样子摆，不再铺满整块。 |
+| `editor-kit/src/follow.ts` | 跟随器加 `added(keys)`：只记助手加了哪几个，不动画面。这里的宿主说不出助手在不在忙，原来的提示从来不出现。没听说过助手在忙，就不算在跟随。 |
+| `whiteboard-editor/src/collab/activity.ts`、`services/follow-agent.ts` | 助手写进来的新元素交给跟随器：落在画面外就出现原有的「新增 N 项」，人点了才过去，过去时不缩到看不清（人原来就缩得更小的除外）。 |
+| `whiteboard-editor/src/lib/follow-agent.ts` | 提示里的方位补上中文；点了不会接着跟随，说明跟着改。 |
+
+## 2026-12-24：面板清单、看过没有、请助手重做
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `ProposalsCapability` 加 `shelf()`（一份文件的全部面板排好、带计数，类型 `PanelShelf`、`ShelfPanel`）、`see(id)`、`askRedo(id)`；`Proposal` 多可选的 `seen`；`ProposalArtifact` 多可选的 `arranged`（预览里拖动前后画在哪）；批注线程和新建批注多可选的 `wants`。只有类型，编辑器界面还没用。 |
 
 ## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
 
