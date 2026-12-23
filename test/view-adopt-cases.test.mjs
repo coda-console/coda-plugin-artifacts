@@ -577,6 +577,8 @@ for (const [commits, went, left] of [['written', '写成了', [MINE, 400, 400]],
       assert.equal(view.state().news, '刚才那次没写进去，可以再点「采纳」');
       await view.adopt();
       assert.deepEqual(await now(), [MINE, 400, 400]);
+      // 白板越过了没写成的那次的依据：再查最后一次。
+      await waitFor(() => view.places() === 0, '补查有着落');
     }
     view.undo();
     assert.deepEqual(await now(), [MINE, 200, 400]);
