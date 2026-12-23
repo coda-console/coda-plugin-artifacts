@@ -45,6 +45,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
   const used = new Map();
   const path = [];
   const places = new Map(); // 尺寸 → 四个地方第一次在哪
+  const opened = new Map(); // 标记 → 点它开出来过的层、块
   let size = session.size;
   let seenProblems = 0;
   let step = 0;
@@ -85,7 +86,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     if (config.touch && settled && state.hidden.hidden > 0) {
       await sleep(900);
       const now = await ev('window.__walk.fading()');
-      if (now.hidden > 0) await red('抬手没回来', `手没按着，还藏着 ${now.hidden} 样`);
+      if (now.hidden > 0) await red('抬手没回来', `手没按着，还藏着 ${now.hidden} 样：${now.what}`);
     }
     for (const problem of top.problems.slice(seenProblems)) await red('页面报错', problem.split('\n')[0].slice(0, 120));
     seenProblems = top.problems.length;
@@ -146,7 +147,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
 
   const describe = (action) => {
     const t = action.target;
-    if (t) return `${action.kind === 'slide' ? '拖' : '点'} ${t.key}（${t.kind}${t.shadow ? '，影子根里' : ''}）`;
+    if (t) return `${action.kind === 'slide' ? '拖' : '点'} ${t.key}${t.key.endsWith(`|${t.name}`) ? '' : `「${t.name}」`}（${t.kind}${t.shadow ? '，影子根里' : ''}）`;
     if (action.at) return `${{ item: '点内容上一样东西', blank: '点空白处', menu: config.touch ? '长按空白处' : '右键空白处', swipe: `滑动 ${action.dy}` }[action.kind]} @${Math.round(action.at.x)},${Math.round(action.at.y)}`;
     return action.kind === 'type' ? `打字「${action.text}」${action.enter ? '并回车' : ''}` : '按 Esc';
   };
@@ -170,6 +171,8 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     }
     if (kind === 'swipe') {
       const kept = await ev('window.__walk.keeps()');
+      // 正在改字时滑动不要求让开（打字要用的那些得留着）。
+      const typing = (await session.writing()) || /TEXTAREA|INPUT/.test(action.focus);
       const from = await ev('window.__walk.scrolled()');
       return drag(at.x, at.y, at.x, at.y + action.dy, async () => {
         await sleep(250);
@@ -179,6 +182,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
         if (gone.length) await red('不该藏的藏了', `滑动时 ${gone[0]}`);
         // 开着层、块时滑的是它们下面的内容，藏不藏不在这一条里查。
         if (before.layers.length || before.blocks.length || !now.all) return;
+        if (typing) return;
         if (from && to) {
           // 文档看正文往哪边滚了多少：往下才藏，往回就出；到顶、到底也出。
           const d = to.y - from.y, end = to.y <= 0 || to.y >= to.max - 1;
@@ -203,7 +207,10 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     const viewing = target ? target.view : ['esc', 'swipe', 'menu', 'blank', 'item'].includes(kind) && !(await session.armed()) && !/TEXTAREA|INPUT/.test(action.focus);
     const calm = target?.kind === 'goto' && (await hiddenNow()) === 0;
     // 有反应没有只对「点一颗按钮」查：停在原地的（选中着的页签、当前工具）和点进输入框的另算。
-    const expects = kind === 'click' && !target.selected && target.kind !== 'field';
+    // 这颗标记自己开出来的那一层、那一块还开着时，再点它可以什么都不变。
+    const held = (state) => [...state.layers, ...state.blocks].map((one) => one.sig);
+    const already = target?.kind === 'pin' && (opened.get(target.pin) ?? []).some((sig) => held(before).includes(sig));
+    const expects = kind === 'click' && !target.selected && target.kind !== 'field' && !already;
     const printed = viewing || expects ? await session.fingerprint() : null;
     const picture = expects ? await top.screenshot() : null;
     path.push(`${step} ${describe(action)}`);
@@ -216,6 +223,10 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       if (late > 0) await red('程序动了就让开', `${target.key} 之后藏了 ${late} 样`);
     } else await settle();
     let after = await scan();
+    if (target?.kind === 'pin') {
+      const fresh = held(after).filter((sig) => !held(before).includes(sig));
+      if (fresh.length) opened.set(target.pin, fresh);
+    }
 
     if (viewing && (await session.fingerprint()) !== printed) await red('只是看却改了内容', describe(action));
     const stays = (list, was) => was.filter((one) => list.some((now) => now.sig === one.sig));

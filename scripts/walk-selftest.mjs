@@ -34,11 +34,11 @@ export const PLANTS = [
   // 种一枚「批注标记」，一让开就跟着藏。
   { rule: '不该藏的藏了', touch: true, swipe: true, put: [{ attrs: { 'data-pin': '' }, style: 'left:20px;top:200px;width:44px;height:44px', html: '钉', apart: true }], then: (config) => `(() => { const pin = ${config.root}.querySelector(':scope > [data-pin]'); const tick = () => { pin.style.opacity = window.__walk.fading().hidden > 0 ? '0' : '1'; requestAnimationFrame(tick); }; tick(); })()` },
   // 种一条「去内容上」的按钮，点完把左上那一块藏掉。
-  { rule: '程序动了就让开', touch: true, put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子', 'data-goto=""'), apart: true }], click: '种子', run: (config) => `(() => { ${config.root}.lastElementChild.addEventListener('click', () => ${config.root}.querySelector(${JSON.stringify(config.fades)}).classList.add('hide')); })()` },
+  { rule: '程序动了就让开', touch: true, put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子', 'data-goto=""'), apart: true }], click: '种子', run: (config) => `(() => { ${config.root}.lastElementChild.addEventListener('click', () => { ${config.root}.querySelector(${JSON.stringify(config.fades)}).style.opacity = '0'; }); })()` },
   { rule: '块超高', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:60%', html: '很高' }] },
   // 影子根里面的东西也要摸得到。
   { rule: '点按太小', about: /影子/, put: [layer('<div class="holder"></div>')], run: (config) => `(() => { const root = ${config.root}.querySelector('.holder').attachShadow({ mode: 'open' }); root.innerHTML = '<button aria-label="影子" style="width:14px;height:14px;padding:0">影</button>'; })()` },
-  { rule: '抬手没回来', touch: true, run: (config) => `(() => { const hide = () => { const n = ${config.root}.querySelector(${JSON.stringify(config.fades)}); if (n && !n.classList.contains('hide')) n.classList.add('hide'); }; hide(); new MutationObserver(hide).observe(${config.root}, { subtree: true, attributes: true, childList: true }); })()` },
+  { rule: '抬手没回来', touch: true, run: (config) => `(() => { const hide = () => { const n = ${config.root}.querySelector(${JSON.stringify(config.fades)}); if (n && n.style.opacity !== '0') n.style.opacity = '0'; }; hide(); new MutationObserver(hide).observe(${config.root}, { subtree: true, attributes: true, childList: true }); })()` },
 ];
 
 /**

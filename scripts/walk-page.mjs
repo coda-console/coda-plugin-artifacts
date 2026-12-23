@@ -127,6 +127,7 @@ function install(config, rootOf) {
         disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' || Boolean(closest(el, '[inert]')),
         selected: ['aria-selected', 'aria-checked', 'aria-pressed'].some((name) => el.getAttribute(name) === 'true') || el.classList.contains('on') || el.classList.contains('cur') || el.classList.contains('cc-on'),
         opens: el.getAttribute('data-opens'),
+        pin: el.getAttribute('data-pin'),
       });
     }
     return out;
@@ -241,8 +242,10 @@ function install(config, rootOf) {
   };
   /** 随滑动藏起来的那些，现在藏着几个、一共几个。 */
   const fading = () => {
-    const all = every(rootOf()).filter((el) => el.matches(config.fades) && el.getBoundingClientRect().width > 0);
-    return { all: all.length, hidden: all.filter((el) => el.matches(config.hidden) || Number(getComputedStyle(el).opacity) < 0.05).length };
+    // 因为别的缘故藏着的（划出画面的贴身条、到点消失的提示）不算。
+    const all = every(rootOf()).filter((el) => el.matches(config.fades) && !el.matches(config.gone) && el.getBoundingClientRect().width > 0);
+    const off = all.filter((el) => Number(getComputedStyle(el).opacity) < 0.05);
+    return { all: all.length, hidden: off.length, what: off.map((el) => `${el.getAttribute('data-place') ?? ''}.${String(el.className).replace(/\s+/g, '.')}「${words(el).slice(0, 12)}」`).join(' ') };
   };
 
   const W = {

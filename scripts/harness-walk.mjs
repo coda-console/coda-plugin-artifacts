@@ -50,6 +50,7 @@ try {
     console.log(`自检 ${results.filter((one) => one.caught).length}/${results.length}`);
   } else {
     const report = newReport();
+    const paths = {};
     const started = Date.now();
     const until = () => seconds !== null && Date.now() - started > Number(seconds) * 1000;
     let last = seed;
@@ -57,12 +58,13 @@ try {
       const session = await open();
       const one = await walker({ session, report, seed: now, out, log: console.log });
       await one.run(steps, until);
+      paths[now] = one.path;
       await session.close();
       last = now;
       if (seconds === null || until()) break;
     }
     const reds = [...report.reds.values()];
-    await writeFile(join(out, 'report.json'), JSON.stringify({ format, touch, size, steps: report.steps, states: report.states.size, counts: report.counts, reds }, null, 2));
+    await writeFile(join(out, 'report.json'), JSON.stringify({ format, touch, size, steps: report.steps, states: report.states.size, counts: report.counts, reds, paths }, null, 2));
     console.log(`种子 ${seed}–${last}，${report.steps} 步，${report.states.size} 种情形，${Math.round((Date.now() - started) / 1000)} 秒`);
     console.log(Object.entries(report.counts).sort().map(([name, n]) => `${name} ${n}`).join('　'));
     for (const red of reds) console.log(`✗ ${red.rule}：${red.what}　×${red.count}　（--seed=${red.seed} --steps=${red.step}，${red.size}）${red.shot ? `　图 ${red.shot}` : ''}\n  ${red.path.join(' → ') || '（开页就是这样）'}`);

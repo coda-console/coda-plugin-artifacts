@@ -29,12 +29,12 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
     blocks: '[data-block]',
     floating: '.win',
     host: '.ui',
-    content: '.canvas, .docbox',
-    marked: '[data-ui], [data-pin], [data-layer], [data-block], [data-place]',
+    content: '.canvas, .docbox, .files',
+    marked: '[data-ui], [data-pin], [data-layer], [data-block], [data-place], .files',
     frame: '.ui, .veil, .flash, .kbd',
     item: '[data-id], [data-item], h1, h2, h3, p, li, td',
     fades: '[data-fade]',
-    hidden: '.hide, .going',
+    gone: '.hide, .going, .veil',
     viewActs: '^(closepanel|shut|close|open:|panel:|thread:|block:|cur:|zoom:|fit|ver:|cmp|showpanel:|jump:|files)',
   };
   return {
@@ -45,6 +45,7 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
     sizes,
     mutate: `() => { ${app}.S.board.planted = (${app}.S.board.planted ?? 0) + 1; }`,
     armed: () => ev(`Boolean(${app}.S.tool || ${app}.S.edit || ${app}.editing)`),
+    writing: () => ev(`Boolean(${app}.S.edit || ${app}.editing)`),
     fingerprint: () => ev(`JSON.stringify([${app}.S.board, ${app}.S.docs])`),
     async resize(next) {
       size = next;
