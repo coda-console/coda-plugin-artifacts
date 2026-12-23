@@ -157,6 +157,12 @@ const apart = (doc: Text, whole: TextTurns['whole'], spans: readonly TextRange[]
   }
   return true;
 };
+/** 从 `at` 起往后的字，和前面是断开的；一横紧跟在字母、数字后面不算负号，那个数和前面断不开。 */
+const starts = (doc: Text, whole: TextTurns['whole'], at: number): boolean => {
+  const low = Math.max(0, at - 64);
+  const text = doc.sliceString(low, Math.min(doc.length, at + 64));
+  return whole(text, at - low, text.length);
+};
 /** 照位置能换的几处：别处把现在的字接长了的不算；换过去会和旁边别处写的字接成一个数、一个词的也不算。 */
 const placed = (doc: Text, found: readonly Hunk[], { live, off, whole }: Memo, undoing: boolean): { kept: Hunk[]; swaps: Swap[] } => {
   let picked = intact(found, undoing ? live : off, undoing, (start, end) => !whole || apart(doc, whole, found.slice(start, end)));
@@ -164,11 +170,15 @@ const placed = (doc: Text, found: readonly Hunk[], { live, off, whole }: Memo, u
     before = picked.length;
     const next = changing(picked.flatMap((one) => one.hunks), doc.length).apply(doc);
     let shift = 0;
-    picked = picked.filter((one) => apart(next, whole, one.hunks.map(({ from, to, put }) => {
-      const start = from + shift;
-      shift += put.length - (to - from);
-      return { from: start, to: start + put.length };
-    })));
+    picked = picked.filter((one) => {
+      const spans = one.hunks.map(({ from, to, put }) => {
+        const start = from + shift;
+        shift += put.length - (to - from);
+        return { from: start, to: start + put.length };
+      });
+      // 紧跟在后面的那个数也不能变：`-5` 前面放回 `10-`，那一横就不是负号了。
+      return apart(next, whole, spans) && (starts(next, whole, spans.at(-1)!.to) || !starts(doc, whole, one.hunks.at(-1)!.to));
+    });
   }
   return { kept: picked.flatMap((one) => one.hunks), swaps: picked.map((one) => one.swap) };
 };

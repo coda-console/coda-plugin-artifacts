@@ -765,7 +765,7 @@ function facts(seed) {
     if (rows.length === 0) return lit;
     const [from, to, may] = key === 'undo' ? ['to', 'was', '生效'] : ['was', 'to', '退掉'];
     /** 整处从 `cut` 换成 `put`；别处后来在后面添的单位、在没有负号的数前面添的 `1-`（那一横是连字符）留着。别的都算接长，不是原来那一处。 */
-    const swapped = (one, cut, put, after) => ['', /^\d/.test(cut) ? (/^-?\d+-/.exec(one)?.[0] ?? '') : ''].some((front) => {
+    const swapped = (one, cut, put, after) => ['', /^-\d/.test(cut) ? '' : (/^-?\d+-/.exec(one)?.[0] ?? '')].some((front) => {
       const rest = one.startsWith(front + cut) ? one.slice(front.length + cut.length) : null;
       return rest !== null && /^\.?[a-z%]*$/.test(rest) && !(/[a-z]$/.test(cut) && /^[a-z]/.test(rest)) && front + put + rest === after;
     });

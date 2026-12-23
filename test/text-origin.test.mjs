@@ -64,7 +64,7 @@ test('一个数、一个英文词是一个整体：别处接长了就不立了�
     const text = `数是 ${other} 吧。\n`;
     return stands(adoption, text) ? /^数是 (.*) 吧。\n$/.exec(startOf(adoption, text))[1] : null;
   };
-  for (const [was, now, other] of [['40', '9', '96'], ['0.5', '0.7', '0.75'], ['0.5', '0.7', '1.7'], ['12', '9', '9.5'], ['30', '40', '-40'], ['h1', 'h', 'h2'], ['red', 'blue', 'blues'], ['40', '-60', '1-60']]) {
+  for (const [was, now, other] of [['40', '9', '96'], ['0.5', '0.7', '0.75'], ['0.5', '0.7', '1.7'], ['12', '9', '9.5'], ['30', '40', '-40'], ['h1', 'h', 'h2'], ['red', 'blue', 'blues'], ['40', '-60', '1-60'], ['-', '-60', '1-60'], ['-xx', '-60', '1-60']]) {
     assert.equal(at(was, now, other), null, `${was}→${now}→${other}`);
   }
   for (const [was, now, other, back] of [['40', '9', '9px', '40px'], ['40', '9', '9%', '40%'], ['0.5', '0.7', '0.7em', '0.5em'], ['红', '蓝', '深蓝', '深红'], ['col-40', 'col-60', 'col-60px', 'col-40px']]) {
@@ -82,6 +82,8 @@ test('改了哪几处按整个数、整个词切：连负号、小数点；单�
   assert.equal(cut('the red one', 6, 7, 'n'), 'red→ren');
   assert.equal(cut('深红色', 1, 2, '蓝'), '红→蓝');
   assert.equal(cut('宽 40', 2, 2, '-'), '40→-40');
+  assert.equal(cut('宽 -40', 2, 2, '1'), '-40→1-40');
+  assert.equal(cut('col-40', 0, 3, ''), 'col-40→-40');
   // 两头断不断得开：[文字, 那一段, 断得开]。
   for (const [text, part, free] of [['96', '9', false], ['9px', '9', true], ['9%', '9', true], ['9.', '9', true], ['9.5', '9', false], ['-9', '9', false], ['x-9', '9', true], ['1-9', '-9', false], ['--9', '-9', false], ['h2', 'h', false], ['深蓝', '蓝', true], ['a.5', '.5', false], ['=.5', '.5', true]]) {
     const from = text.indexOf(part);

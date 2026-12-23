@@ -237,7 +237,9 @@ function restored({ before, after, over }, text, some = false) {
     }
     out += full.slice(at);
     // 放回来的和别处写的接成了一个数、一个词：那一处不能放。
-    const glued = new Set(edges.filter(([edit, start, end]) => !others.has(edit) && !whole(out, start, end)).map(([edit]) => edit));
+    // 紧跟在后面的那个数也不能变：`-5` 前面放回 `10-`，那一横就不是负号了。
+    const turned = (edit, end) => whole(full, edit.end, full.length) && !whole(out, end, out.length);
+    const glued = new Set(edges.filter(([edit, start, end]) => !others.has(edit) && (!whole(out, start, end) || turned(edit, end))).map(([edit]) => edit));
     if (glued.size === 0) return unpadded(out, text);
     if (!some) return null;
     mine = mine.filter((spot) => !glued.has(spot));

@@ -350,6 +350,8 @@ export function wordwise(text, changes) {
   });
   after += text.slice(end);
   const torn = (at, now) => joined(text, at) || joined(after, now);
+  /** 紧跟在后面的那一横（一点）还是不是负号（小数点），改之前、改之后不一样：`-40` 前面接了 `1` 成 `1-40`，那个数也变了。 */
+  const turned = (at, now) => signAt(text, at) !== signAt(after, now) || dotAt(text, at) !== dotAt(after, now);
   const out = [];
   list.forEach((one, k) => {
     // 往左到断得开的地方；碰上前一处就并进去。
@@ -360,7 +362,7 @@ export function wordwise(text, changes) {
     out.push(one);
     // 往右一样，下一处从哪开始由它自己往左并。
     const most = list[k + 1]?.from ?? text.length;
-    while (one.to < most && torn(one.to, one.stop)) [one.to, one.stop] = [one.to + 1, one.stop + 1];
+    while (one.to < most && (torn(one.to, one.stop) || turned(one.to, one.stop))) [one.to, one.stop] = [one.to + 1, one.stop + 1];
   });
   return out.map(({ from, to, start, stop }) => ({ from, to, insert: after.slice(start, stop) }));
 }
