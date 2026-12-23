@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：提供挂载和同步卸载入口；另提供版本面板的开关，给外壳栏文件名下拉里的「版本历史」用。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：提供挂载和同步卸载入口；另提供版本面板的开关，给外壳栏文件名下拉里的「版本历史」用；挂上界面外框。见 vendor/open-artifacts/CHANGES.md。
 /** Entry point of the Whiteboard editor page. */
 
 // First: values kept under the names from before the rename move to their new keys before any module reads them.
@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Toaster, TooltipProvider } from '@openartifactsai/ui';
 import { App } from './App.tsx';
+import { mountBoardChrome } from './chrome/mount.ts';
 import { guardComposingKeys } from './lib/composing-keys.ts';
 import { holdShellCover } from './services/boot.ts';
 import { prepareBoardLoad, stopBoardLoad } from './services/load-recovery.ts';
@@ -21,6 +22,8 @@ function mount(container: HTMLElement, scope: string): () => void {
   setBoardScope(scope);
   holdShellCover();
   const removeGuard = guardComposingKeys(window, (target) => target instanceof Element && target.closest('.wb-edit') !== null);
+  // 外框在编辑器之前挂上：它要先听到 Esc。
+  const removeChrome = mountBoardChrome(container);
   const root = createRoot(container);
   let mounted = true;
   void prepareBoardLoad().then(() => {
@@ -36,6 +39,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   });
   return () => {
     mounted = false;
+    removeChrome();
     root.unmount();
     removeGuard();
     stopBoardLoad();

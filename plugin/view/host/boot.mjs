@@ -170,7 +170,8 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
         labelOf: (thread) => comments.label(thread),
         agents: () => comments.agents(),
       });
-      Object.assign(runtime, capabilities);
+      // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。
+      Object.assign(runtime, capabilities, { file: shell.file });
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();
@@ -179,10 +180,6 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     if (!current()) return;
     await boot.step('editor', () => {
       unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
-      shell.setHistory(editor.history);
-      shell.setComments(editor.comments);
-      shell.setModes(editor.modes);
-      shell.setSteps(editor.steps);
       return editorMounted(signal);
     });
     if (current()) boot.done();

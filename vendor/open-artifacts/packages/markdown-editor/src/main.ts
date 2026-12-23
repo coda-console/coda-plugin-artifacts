@@ -7,6 +7,7 @@
  * 多三项：`modes`（切换看法）、`steps`（手机上的撤销、重做），按钮都由宿主画在栏上；`comments`（标题菜单里的「全部批注」「隐藏批注标记」）。
  */
 import { connectHost } from '@openartifactsai/editor-kit/session';
+import { mountDocChrome } from './chrome/mount.ts';
 import { openDocument, type Mode, type OpenDocument } from './document.tsx';
 import './styles.css';
 
@@ -60,6 +61,8 @@ const tell = (): void => {
 function mount(container: HTMLElement, _scope: string): () => void {
   let mounted = true;
   mode = 'edit';
+  // 外框在编辑器之前挂上：它要先听到 Esc。
+  const removeChrome = mountDocChrome(container, { modes, history, comments, steps });
   void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
@@ -68,6 +71,7 @@ function mount(container: HTMLElement, _scope: string): () => void {
   });
   return () => {
     mounted = false;
+    removeChrome();
     current?.close();
     current = null;
     tell();
