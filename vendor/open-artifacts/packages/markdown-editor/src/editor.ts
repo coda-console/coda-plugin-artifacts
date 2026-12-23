@@ -2,7 +2,7 @@
 /**
  * 正文：CodeMirror 6 上的 Markdown 源码编辑。只用 Markdown 的解析器（@lezer/markdown），不带 HTML、JS、CSS 的语法，打包小四成。
  */
-import { defaultKeymap, history, historyKeymap, redo, undo, undoSelection } from '@codemirror/commands';
+import { defaultKeymap } from '@codemirror/commands';
 import { HighlightStyle, Language, defineLanguageFacet, syntaxHighlighting } from '@codemirror/language';
 import { EditorState, Prec, type Extension, type StateCommand } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -10,6 +10,7 @@ import { tags } from '@lezer/highlight';
 import { GFM, parser } from '@lezer/markdown';
 import type { TextEditorPort } from '@openartifactsai/runtime';
 import { Adopted, Remote, Voiding, arriving, isPlacing, keeping, typed, waits } from './changes.ts';
+import { history, historyKeymap, redo, undo, undoSelection } from './history.ts';
 import { continueList } from './lists.ts';
 import { placing } from './placing.ts';
 

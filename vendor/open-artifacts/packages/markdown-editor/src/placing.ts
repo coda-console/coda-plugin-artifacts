@@ -27,10 +27,10 @@
  * 还等着重做的步子时这一下什么也不退、接着退下一步。重做那一摞一空（全重做了，或又打了字），再换成平常的一步；刚才那种已经被新打
  * 的字挤出历史的，补在最上面。
  */
-import { invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { ChangeSet, EditorState, StateEffect, Transaction, type Extension, type StateCommand, type Text, type TransactionSpec } from '@codemirror/state';
 import type { TextChange, TextTurns } from '@openartifactsai/runtime';
 import { Adopted, Remote, hold, holding, waits } from './changes.ts';
+import { invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from './history.ts';
 
 interface Memo {
   /** 这次采纳改的那几段现在在哪；别处动过没有。 */

@@ -21,7 +21,7 @@ const hooks = registerHooks({
 });
 const load = (file) => import(new URL(file, SOURCE).href);
 const [{ history }, { EditorState, Transaction }, changes, { nextItem }, { DRAFT, createKeeper }, { placing }, { post }] = await Promise.all([
-  import('@codemirror/commands'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('keeper.ts'), load('placing.ts'), load('posting.ts'),
+  load('history.ts'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('keeper.ts'), load('placing.ts'), load('posting.ts'),
 ]);
 hooks.deregister();
 

@@ -3,9 +3,9 @@
  * 正文的改动从哪来、怎么退。不碰页面，随机测试直接用。
  * 别处来的改动（{@link Remote}）不进撤销，撤销只退自己打的。
  */
-import { isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Annotation, Facet, StateEffect, StateField, Transaction, type ChangeSet, type EditorState, type StateCommand, type Text, type TransactionSpec } from '@codemirror/state';
 import type { TextActor, TextChange, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
+import { isolateHistory, redo, redoDepth, undo, undoDepth } from './history.ts';
 
 /** 标在别处来的改动的事务上。 */
 export const Remote = Annotation.define<{ actor: TextActor }>();
