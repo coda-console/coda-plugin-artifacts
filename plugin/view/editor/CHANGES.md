@@ -20,6 +20,18 @@
 | `chrome/describe.ts`（新增） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
 | `main.ts` | 打开默认是预览，不再是编辑。 |
 | `styles.css` | 宽窄几档从按窗口的 `@media` 改成按文档自己多宽（容器查询）：旁边停着东西、把它挤窄了，就照窄的排。 |
+## 2026-12-24：几样一起说、带上正看着哪里、发给谁、一个入口
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/comment-anchors.ts` | 一条批注可以锚在几样东西上（最多 50 样）：锚点串 `<第一样的选择器> > wg:<编号,…>:nth-of-type(1)`，`location` 是 `{ x, y, ids, picked: true }`。读的时候按“记着的编号里还在的”算范围；两份编号对不上时按锚点串的老规矩认。 |
+| `whiteboard-editor/src/collab/comment-places.ts`、`comments.ts`、`CollabBoardLayer.tsx` | 这种批注的图钉、范围框、点开后圈出的几样；`elementsCommentDraft` 开留话框。 |
+| `whiteboard-editor/src/collab/current-view-context.ts`、`comments.ts` | 发给助手的那一刻带上视野、缩放、选中（`describeView`），不存进批注。 |
+| `whiteboard-editor/src/collab/say.ts`、`main.tsx` | `codaBoard.say(target, message?)`：对一样、几样、一片、一处、整块说一句。 |
+| `whiteboard-editor/src/services/session.ts`、`runtime/src/capabilities.ts` | `recipients` 能力：有哪些会话、现在发给谁、换人、变了通知。 |
+| `editor-kit/src/collab/comments.ts` | 适配器可选的 `read(thread)`：读锚点时结合 `location`。 |
 
 ## 2026-12-24：调整面板的内容
 

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。加几样一起说的锚点（记编号，读的时候算还在的几样）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment anchors: where on the board a comment (or an agent ask) points,
  * stored in the host's comment record as a short CSS-selector-like string,
@@ -15,15 +15,20 @@
  * An element id that is not a valid CSS id is written as a 12-digit hash
  * (`wi<hash>:nth-of-type(1)`) and found again among the board's ids.
  *
+ * Coda Artifacts adds a comment on several picked elements
+ * (`<first element> > wg:<id>,<id>…:nth-of-type(1)`): see
+ * {@link commentAnchorMembers}. A reader that does not know the tail reads
+ * it as a point on the first element.
+ *
  * Resolving an anchor yields what to select, where to pin, and (for areas)
  * the drawn rectangle and the section part it covers; describing it yields
  * the short context line the agent reads with an ask.
  */
 
 import { elementsWithinBox } from './attachments.ts';
-import { containerTitleBounds, elementLayoutBox, geometryHooks, pointInBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
+import { arrowBoundsBox, containerTitleBounds, elementBounds, elementLayoutBox, geometryHooks, pointInBox, unionBounds, type Box, type ElementMeasures, type Point } from './geometry.ts';
 import { elementsInMarquee, topElementAt } from './hit-test.ts';
-import { arrowEndIds, elementPlainText, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
+import { arrowEndIds, ELEMENT_ID_PATTERN, elementPlainText, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
 
 /* -------------------------------------------------------------------------- */
 /* Label text                                                                 */
@@ -262,6 +267,66 @@ export function decodeCommentAnchor(anchor: string, ids: AnchorIdLookup): Commen
       corner: areaCorner,
     };
   return { kind: 'item', id, fx: 0.5, fy: 0.5 };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Several picked elements (Coda Artifacts)                                   */
+/* -------------------------------------------------------------------------- */
+
+/** Most elements one comment names; past it the comment is on their area. */
+export const MAX_ANCHOR_ITEMS = 50;
+
+const ITEMS_TAIL_PATTERN = /^wg:(.+):nth-of-type\(1\)$/;
+
+/** A list of element ids a comment can name: 1 to {@link MAX_ANCHOR_ITEMS}, none twice. */
+function namedItems(ids: unknown): ids is ElementId[] {
+  return (
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= MAX_ANCHOR_ITEMS &&
+    ids.every((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) &&
+    new Set(ids).size === ids.length
+  );
+}
+
+/** The stored string for a comment on `ids` (not empty; the first is what an older reader pins to). */
+export function encodeItemsAnchor(ids: readonly ElementId[]): string {
+  return anchorElementSelector(ids[0]!) + ' > wg:' + ids.join(',') + ':nth-of-type(1)';
+}
+
+/**
+ * The elements a comment on several of them names, whether or not they still
+ * exist; `null` for every other anchor. They are stored twice, in the string
+ * and in `location` (`picked: true` with `ids`): `location` counts, and the
+ * string answers where `location` does not record them. A location that
+ * records a set under another kind of anchor counts for nothing.
+ */
+export function commentAnchorMembers(anchor: string, location?: unknown): ElementId[] | null {
+  const parts = anchor.split(' > ');
+  const tail = parts.length === 2 ? ITEMS_TAIL_PATTERN.exec(parts[1]!) : null;
+  const written = tail ? tail[1]!.split(',') : null;
+  if (!namedItems(written)) return null;
+  const recorded = location as { picked?: unknown; ids?: unknown } | null | undefined;
+  return recorded?.picked === true && namedItems(recorded.ids) ? [...recorded.ids] : written;
+}
+
+/** The anchor to read a thread by: its string, rewritten when `location` names other elements than it does. */
+export function effectiveCommentAnchor(anchor: string, location?: unknown): string {
+  const members = commentAnchorMembers(anchor, location);
+  return members ? encodeItemsAnchor(members) : anchor;
+}
+
+/** The box around those of `ids` the board still has, and which they are; `undefined` when none is left. */
+export function itemsTarget(ids: readonly ElementId[], elements: readonly BoardElement[], measures?: ElementMeasures): { ids: ElementId[]; rect: Box } | undefined {
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const live = ids.filter((id) => byId.has(id));
+  const boxes = live.flatMap((id) => {
+    const element = byId.get(id)!;
+    const box = element.type === 'arrow' ? arrowBoundsBox(element, byId, measures) : elementBounds(element, measures);
+    return box ? [box] : [];
+  });
+  const rect = unionBounds(boxes);
+  return rect ? { ids: live, rect } : undefined;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -526,6 +591,12 @@ export function areaAnchorCover(anchor: string, elements: readonly BoardElement[
  */
 export function resolveCommentAnchor(anchor: string | null, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentTarget | undefined {
   if (anchor === null) return { selected: [] };
+  // Before the single-element reading: the first of them may be gone while others are left.
+  const members = commentAnchorMembers(anchor);
+  if (members) {
+    const target = itemsTarget(members, elements, measures);
+    return target && { selected: target.ids, drawn: { rect: target.rect, frame: null } };
+  }
   const decoded = decodeCommentAnchor(anchor, createAnchorIdLookup(elements.map((element) => element.id)));
   if (decoded === null) return undefined;
   if (decoded.kind === 'board') return boardPointTarget(decoded.x, decoded.y, elements, measures);

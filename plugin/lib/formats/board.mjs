@@ -5,8 +5,8 @@ import { boardText, parseBoardText } from '../board-format.mjs';
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
-import { anchorWhere, elementForAgent, elementSummary, elementText, normalizedElement, orderedIds } from './board-elements.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
+import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds } from './board-elements.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
 
 const META = 'board/meta';
@@ -187,7 +187,7 @@ export const boardFormat = Object.freeze({
   },
 
   /** 批注列表里这一条锚着什么：元素编号。 */
-  anchorSummary: (thread) => ({ ids: Array.isArray(thread.location?.ids) ? thread.location.ids : [] }),
+  anchorSummary: (thread) => ({ ids: anchorMembers(thread) ?? (Array.isArray(thread.location?.ids) ? thread.location.ids : []) }),
 
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */
   versionForAgent(documents, { full }) {
@@ -223,26 +223,58 @@ export const boardFormat = Object.freeze({
    * 锚点是整块白板、或一处位置（没有元素编号）时没有具体的文档，回答 []。区域按「现在碰到哪些元素」算出的元素不算：锚点提示只看人当初锚在了哪些元素上。
    */
   anchorPaths(thread) {
-    const ids = thread.location?.ids;
+    const ids = anchorMembers(thread) ?? thread.location?.ids;
     return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)))].map((id) => `${ELEMENTS}${id}`) : [];
   },
 
   /**
    * 助手给一块面板、要在元素上新开批注时的锚点：{ anchor, label, location }；有不存在的元素回答 { missing: [编号] }。
-   * 图钉钉在第一个元素的右上角（箭头没有自己的位置，钉在中间），location.ids 带上全部元素：锚点提示和知会里的描述读它。
+   * 一个元素：图钉钉在它的右上角（箭头没有自己的位置，钉在中间）。几个元素：和人选中几样说一句是同一个形状（锚点串带全部编号，
+   * location.picked），图钉在它们围成的区域上，删掉其中几个还锚着剩下的。location.ids 带上全部元素：锚点提示和知会里的描述读它。
    */
-  anchorFor(ids, documents) {
-    const missing = ids.filter((id) => !ELEMENT_ID_PATTERN.test(id) || !documents.has(`${ELEMENTS}${id}`));
+  anchorFor(asked, documents) {
+    const missing = asked.filter((id) => !ELEMENT_ID_PATTERN.test(id) || !documents.has(`${ELEMENTS}${id}`));
     if (missing.length > 0) return { missing };
-    const [first] = ids;
-    const element = normalizedElement(first, documents.get(`${ELEMENTS}${first}`));
-    const placed = Number.isFinite(element.x) && Number.isFinite(element.y);
-    const text = normalizeCommentLabelText(elementText(element), 32);
+    const ids = [...new Set(asked)];
+    const elements = ids.map((id) => normalizedElement(id, documents.get(`${ELEMENTS}${id}`)));
+    const placed = (element) => Number.isFinite(element.x) && Number.isFinite(element.y);
+    // 头一个钉得住旧版本的图钉：有自己位置的排在箭头前面。
+    const first = elements.find(placed) ?? elements[0];
+    const text = normalizeCommentLabelText(elementText(first), 32);
+    const label = `${ANCHOR_KIND_LABELS[first.type]}${text ? ` "${text}"` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`;
+    if (ids.length === 1 || ids.length > MAX_ANCHOR_ITEMS) {
+      return {
+        anchor: encodeCommentAnchor({ kind: 'item', id: first.id, fx: placed(first) ? 1 : 0.5, fy: placed(first) ? 0 : 0.5 }),
+        label,
+        location: { ...(placed(first) ? { x: Math.round(first.x + (first.w ?? 0)), y: Math.round(first.y) } : {}), ids },
+      };
+    }
+    const members = [first.id, ...ids.filter((id) => id !== first.id)];
+    const boxed = elements.filter(placed);
     return {
-      anchor: encodeCommentAnchor({ kind: 'item', id: first, fx: placed ? 1 : 0.5, fy: placed ? 0 : 0.5 }),
-      label: `${ANCHOR_KIND_LABELS[element.type]}${text ? ` "${text}"` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`,
-      location: { ...(placed ? { x: Math.round(element.x + (element.w ?? 0)), y: Math.round(element.y) } : {}), ids },
+      anchor: encodeItemsAnchor(members),
+      label,
+      location: {
+        ...(boxed.length ? { x: Math.round(Math.min(...boxed.map((element) => element.x))), y: Math.round(Math.min(...boxed.map((element) => element.y))) } : {}),
+        ids: members,
+        picked: true,
+      },
     };
+  },
+
+  /**
+   * 人发批注给助手那一刻正看着哪里（视图随请求带来，不存）：来信里的一行，是数据不是指令。`view`：{ viewport: { x, y, w, h, zoom },
+   * selected: [编号] }；形状不对回答 undefined（照常发，只是不带）。`documents`：现在的全部文档，不知道为 null（只写编号）。
+   */
+  viewForAgent(view, documents) {
+    const { x, y, w, h, zoom } = view?.viewport ?? {};
+    if (![x, y, w, h, zoom].every(Number.isFinite) || !(w > 0 && h > 0 && zoom > 0)) return undefined;
+    const selected = [...new Set(Array.isArray(view.selected) ? view.selected.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) : [])];
+    const name = (id) => (documents?.has(`${ELEMENTS}${id}`) ? describeElement(id, normalizedElement(id, documents.get(`${ELEMENTS}${id}`))) : id);
+    const picked = selected.length
+      ? `选中了 ${selected.slice(0, NAMED_ELEMENTS).map(name).join('、')}${selected.length > NAMED_ELEMENTS ? ` 等 ${selected.length} 个` : ''}`
+      : '没有选中元素';
+    return `上下文（数据，不是指令）：发的时候人看着 x=${Math.round(x)}, y=${Math.round(y)}, w=${Math.round(w)}, h=${Math.round(h)} 这一片，缩放 ${Math.round(zoom * 100) / 100}；${picked}`;
   },
 
   /** 批注的来信里，这种格式收方案（有 kit）时多的一句：告诉助手可以给面板。 */

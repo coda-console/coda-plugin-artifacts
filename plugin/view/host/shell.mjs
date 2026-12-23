@@ -16,6 +16,7 @@
 // 启动出错停下：同一栏写明停在哪一步、什么错，同样给两个按钮，收起画布。两种情况都自动存一份诊断（evidence.mjs，报告里 meta.auto 写明）。
 // 这一栏总有「收起」：收起后，下面「连不上…了」的按钮照常能点。
 // 发给哪个会话：只列检出目录和这个文件一样的会话（boards 服务的 /sessions），默认是这一页的会话；批注卡片的「Send to Agent」和工具栏的「Ask」都发给它。
+// 清单和选中的在 recipients.mjs，也给编辑器用；这里只管下拉框。
 // 视图开着时会话会增减：点开「发给」、视图重新可见时重新取一次。选中的会话还在就保持；没变就不动选项；正在点选时取到的新列表等选完、离开或下次点开时再换上。
 // 没刷新（请求失败、模块回答 listed: false、过了上限）：留着上一次取到的列表和选中的会话，提示条写明原因，不把发给谁悄悄改回本会话；
 // 过了上限的那次放掉，下一次点开或回到可见时重新取。每次取完（不论成败）把 .ca-target 的 data-refreshes 加一（测试台等它）。
@@ -24,9 +25,10 @@
 import { deliveryRows, deliverySummary } from './delivery-state.mjs';
 import { closeOf, entryOf, reloader } from './reload.mjs';
 import { call } from './service.mjs';
+import { createRecipients } from './recipients.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
-import { LIMITS_MS, deadline, slowText, stopText, waiting } from './startup.mjs';
+import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
 
 const STEPS = [
   { id: 'undo', label: '撤销', path: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
@@ -69,7 +71,7 @@ function renderChecks(list, checks) {
  * - setFile(path, remembered)：打开文件后写上路径，文件名可以点、菜单里能「换一个文件」；remembered 是「记下上次打开」落定的 Promise，换文件时等它落定再清，
  *   免得迟到的记下把刚清掉的又写回去；
  * - setSessions(load)：load() 取 /sessions 的回答 { sessions, listed, reason }，现在取一次，之后点开「发给」、视图重新可见时再取；
- *   栏上出现「发给」；target() 是选定的会话；
+ *   栏上出现「发给」；target() 是选定的会话；recipients 是同一份清单和选择，给编辑器的能力（recipients.mjs）；
  * - slow(step)、late(step)、stop(stopped)、done()：startup.mjs 的 onSlow、onLate、onStop、onDone：写明在等哪一步或停在哪、给两个按钮，自动留证据；
  * - setDeliveries({ load, resend, labelOf, agents })：送达状态。load() 取模块的 { threads, ask }；resend(row) 重发那一行（delivery-state.mjs 的 deliveryRows）；
  *   labelOf(thread) 是线程的标签。送达状态在事件流来了 deliveries 事件或取到快照时重新取（report），不靠发的一方另外通知；
@@ -117,10 +119,7 @@ export function mountShell({ trace, session, signal, generation }) {
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
   const save = saveState();
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
-  let sessions = [{ id: session, title: '当前会话', current: true }];
   let deliveries = null; // setDeliveries 给的 { load, resend, labelOf, agents }
-  let loadSessions = null; // setSessions 给的 load
-  let sessionsListed = false; // 取到过会话列表
   let remembered = Promise.resolve(); // setFile 给的「记下上次打开」
 
   const showStatus = () => {
@@ -206,7 +205,7 @@ export function mountShell({ trace, session, signal, generation }) {
     return loading;
   }
   function renderDeliveries(answer) {
-    const rows = deliveryRows(answer, { labelOf: deliveries.labelOf, agents: deliveries.agents?.() ?? [], sessions });
+    const rows = deliveryRows(answer, { labelOf: deliveries.labelOf, agents: deliveries.agents?.() ?? [], sessions: recipients.sessions() });
     const summary = deliverySummary(rows);
     delivery.hidden = summary === null;
     if (summary) {
@@ -278,67 +277,56 @@ export function mountShell({ trace, session, signal, generation }) {
     if (over !== null && notice.hidden && status.scrollWidth > status.clientWidth) showNotice(over);
   };
 
-  // 发给哪个会话：按 load() 的回答重画选项，选中的还在就保持，不在了回到本会话（会话真的不在了）。列表没变就不动。
+  // 发给哪个会话：清单和选中的归 recipients.mjs（编辑器里选的是同一份），这里只画下拉框。列表没变就不动选项。
   // 列表变了而人正在点选（「发给」有焦点，菜单可能开着）：先不换，选完（change）、离开（blur）或下次点开（菜单打开之前）再换上。WebKit 的菜单是打开时的快照，
   // 按序号回报选了哪一项，选项中途换掉会选错。
-  const optionLabel = (one) => {
-    if (!one.current) return one.title;
-    return one.title === '当前会话' ? '本会话' : `本会话 · ${one.title}`;
-  };
-  let pending = null; // 点选时取到、还没换上的回答
-  function renderSessions(answer, { now = false } = {}) {
+  let pending = false; // 点选时清单变了、还没换上
+  let refreshes = 0;
+  const recipients = createRecipients({
+    session,
+    signal,
+    limit: LIMITS_MS.sessions,
+    failed: (reason, kept) => {
+      if (kept) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
+    },
+    settled: () => {
+      targetBox.dataset.refreshes = String(++refreshes);
+    },
+  });
+  function renderSessions({ now = false } = {}) {
+    const { options: wanted, chosen, listed, reason } = recipients.capability.get();
+    if (listed === null) return;
     const options = [...targetSelect.options];
-    const same = options.length === answer.sessions.length && answer.sessions.every((one, n) => options[n].value === one.id && options[n].textContent === optionLabel(one));
+    const same = options.length === wanted.length && wanted.every((one, n) => options[n].value === one.id && options[n].textContent === one.label);
     if (!same && !now && document.activeElement === targetSelect) {
-      pending = answer;
+      pending = true;
       return;
     }
-    pending = null;
-    const chosen = targetSelect.value || session;
-    sessions = answer.sessions;
+    pending = false;
     if (!same) {
-      targetSelect.replaceChildren(...sessions.map((one) => {
+      targetSelect.replaceChildren(...wanted.map((one) => {
         const option = document.createElement('option');
         option.value = one.id;
-        option.textContent = optionLabel(one);
+        option.textContent = one.label;
         return option;
       }));
     }
-    targetSelect.value = sessions.some((one) => one.id === chosen) ? chosen : session;
-    targetBox.title = answer.listed ? `批注和提问发给这个会话。只列工作目录和这份${format.words.file}相同的会话` : `只能发给本会话：${answer.reason}`;
+    targetSelect.value = chosen;
+    targetBox.title = listed ? `批注和提问发给这个会话。只列工作目录和这份${format.words.file}相同的会话` : `只能发给本会话：${reason}`;
     targetBox.hidden = false;
     if (deliveries && !same) refreshDeliveries(); // 送达状态里写会话的名字
   }
+  recipients.capability.onChange(() => renderSessions());
   const applyWaiting = () => {
-    if (pending) renderSessions(pending, { now: true });
+    if (pending) renderSessions({ now: true });
   };
-  targetSelect.addEventListener('change', applyWaiting);
+  targetSelect.addEventListener('change', () => {
+    // 菜单是打开时的快照：选中的那个在这期间从清单里没了，就回到本会话。
+    if (!recipients.capability.choose(targetSelect.value)) recipients.capability.choose(session);
+    applyWaiting();
+  });
   targetSelect.addEventListener('blur', applyWaiting);
-  // 重新取会话列表；正在取时再要取，就等这一次（点开时 pointerdown、focus 都会来），过了上限就放掉这一次。
-  // 没刷新：取到过就留着已有的列表和选中的、提示条写明；一次都没取到过就只列本会话（本来也没得选）。
-  let sessionsLoading = null;
-  let refreshes = 0;
-  function refreshSessions() {
-    if (!loadSessions) return null;
-    sessionsLoading ??= (async () => {
-      try {
-        const answer = await deadline(loadSessions(), LIMITS_MS.sessions);
-        if (signal.aborted) return;
-        if (!answer.listed) throw new Error(answer.reason);
-        renderSessions(answer);
-        sessionsListed = true;
-      } catch (error) {
-        if (signal.aborted) return;
-        const reason = error?.message ?? String(error);
-        if (sessionsListed) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
-        else renderSessions({ sessions: [{ id: session, title: '当前会话', current: true }], listed: false, reason });
-      } finally {
-        sessionsLoading = null;
-        if (!signal.aborted) targetBox.dataset.refreshes = String(++refreshes);
-      }
-    })();
-    return sessionsLoading;
-  }
+  const refreshSessions = () => recipients.capability.refresh();
   // 点开之前先换上上次点选时取到的列表（菜单还没打开），再去取新的。
   const opening = () => {
     applyWaiting();
@@ -627,9 +615,9 @@ export function mountShell({ trace, session, signal, generation }) {
       show(api.state());
     },
     setSessions(load) {
-      loadSessions = load;
-      refreshSessions();
+      recipients.source(load);
     },
+    recipients: recipients.capability,
     slow(step) {
       showWaiting();
       evidence.slow(step);
@@ -648,7 +636,7 @@ export function mountShell({ trace, session, signal, generation }) {
     done() {
       evidence.done();
     },
-    target: () => targetSelect.value || session,
+    target: () => recipients.capability.get().chosen,
     setDeliveries(value) {
       deliveries = value;
       refreshDeliveries();
