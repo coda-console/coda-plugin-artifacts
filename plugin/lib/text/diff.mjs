@@ -150,6 +150,82 @@ export function diff(a, b) {
   return out;
 }
 
+const ALIGN = 4000; // 两边行数的乘积超过它就不重新对齐
+
+// 两行有几分像：共有的词占多少（0–1）。
+function alike(one, other) {
+  const [a, b] = [tokens(one), tokens(other)];
+  const count = new Map();
+  for (const token of a) count.set(token, (count.get(token) ?? 0) + 1);
+  let common = 0;
+  for (const token of b) {
+    const left = count.get(token) ?? 0;
+    if (left === 0) continue;
+    common += 1;
+    count.set(token, left - 1);
+  }
+  return (2 * common) / (a.length + b.length);
+}
+
+// 一段里哪行对哪行：一样的行最先，像的行其次，空行只在不碍事时对上。回答改动段（挨着的接成一段）。
+function align(a, b) {
+  const blank = (line) => line.trim() === '';
+  const weigh = (i, j) => {
+    if (blank(a[i]) || blank(b[j])) return a[i] === b[j] ? 0.1 : 0;
+    if (a[i] === b[j]) return 2;
+    const like = alike(a[i], b[j]);
+    return like >= 0.5 ? like : 0;
+  };
+  const width = b.length + 1;
+  const best = new Float64Array((a.length + 1) * width);
+  const pairs = new Float64Array(a.length * b.length);
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      const pair = weigh(i, j);
+      pairs[i * b.length + j] = pair;
+      best[i * width + j] = Math.max(best[(i + 1) * width + j], best[i * width + j + 1], pair > 0 ? pair + best[(i + 1) * width + j + 1] : 0);
+    }
+  }
+  const out = [];
+  const add = (as, ae, bs, be) => {
+    const last = out.at(-1);
+    if (last && last.ae === as && last.be === bs) [last.ae, last.be] = [ae, be];
+    else out.push({ as, ae, bs, be });
+  };
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    const pair = i < a.length && j < b.length ? pairs[i * b.length + j] : 0;
+    if (pair > 0 && best[i * width + j] === pair + best[(i + 1) * width + j + 1]) {
+      if (a[i] !== b[j]) add(i, i + 1, j, j + 1);
+      i += 1;
+      j += 1;
+    } else if (i < a.length && best[i * width + j] === best[(i + 1) * width + j]) {
+      add(i, i + 1, j, j);
+      i += 1;
+    } else {
+      add(i, i, j, j + 1);
+      j += 1;
+    }
+  }
+  return out;
+}
+
+/** 行一级的差异。空行到处都是，最短的差异常拿它当对齐的地方，把上一段对到下一段上：只隔着空行的几处改动，按哪行像哪行重新对一遍。 */
+export function lineDiff(a, b) {
+  const hunks = diff(a, b);
+  const out = [];
+  for (let k = 0; k < hunks.length;) {
+    let end = k + 1;
+    while (end < hunks.length && a.slice(hunks[end - 1].ae, hunks[end].as).every((line) => line.trim() === '')) end += 1;
+    const [first, last] = [hunks[k], hunks[end - 1]];
+    if (end - k === 1 || (last.ae - first.as) * (last.be - first.bs) > ALIGN) out.push(...hunks.slice(k, end));
+    else for (const hunk of align(a.slice(first.as, last.ae), b.slice(first.bs, last.be))) out.push({ as: hunk.as + first.as, ae: hunk.ae + first.as, bs: hunk.bs + first.bs, be: hunk.be + first.bs });
+    k = end;
+  }
+  return out;
+}
+
 /**
  * 词一级的差异，把只隔着一项（不是换行）的两段接成一段：改写一句话时偶然相同的一个字不该把它切开
  * （否则另一边对这个字的改动会混进改写后的句子里）。
@@ -163,14 +239,42 @@ export function tokenDiff(a, b) {
       last.be = hunk.be;
     } else out.push({ ...hunk });
   }
-  return out;
+  return out.map((hunk, k) => byLine(a, b, hunk, out[k - 1], out[k + 1]));
 }
 
-const offsets = (parts) => {
+// 只插入、只删除的一段里有换行时，挪到从行首开始（两头有相同的项，挪了结果也一样）：列表里删掉一条，删的是那一行，不是从「- 」后面删到下一行的「- 」。
+function byLine(a, b, hunk, before, after) {
+  const removed = hunk.bs === hunk.be;
+  if (!removed && hunk.as !== hunk.ae) return hunk;
+  const [list, from, to] = removed ? [a, hunk.as, hunk.ae] : [b, hunk.bs, hunk.be];
+  const atLine = (at) => at === 0 || list[at - 1].endsWith('\n');
+  if (atLine(from) || !list.slice(from, to).some((item) => item.endsWith('\n'))) return hunk;
+  const moved = (by) => ({ as: hunk.as + by, ae: hunk.ae + by, bs: hunk.bs + by, be: hunk.be + by });
+  // 不碰到前后两段。
+  const low = Math.max((before?.ae ?? -1) + 1 - hunk.as, (before?.be ?? -1) + 1 - hunk.bs);
+  const high = Math.min((after?.as ?? a.length + 1) - 1 - hunk.ae, (after?.bs ?? b.length + 1) - 1 - hunk.be);
+  for (let by = -1; by >= low && list[from + by] === list[to + by]; by -= 1) if (atLine(from + by)) return moved(by);
+  for (let by = 1; by <= high && list[from + by - 1] === list[to + by - 1]; by += 1) if (atLine(from + by)) return moved(by);
+  return hunk;
+}
+
+/** 每一项从第几个字开始，最后多一个总长。 */
+export const offsets = (parts) => {
   const at = [0];
   for (const part of parts) at.push(at.at(-1) + part.length);
   return at;
 };
+
+// 换掉的一段两头一样的字不算改（`log` → `long log` 只是插了几个字）：引文、冲突的边正好落在词中间时，不把没改的字算进去。
+const LOW = /[\udc00-\udfff]/;
+function trimmed(before, after, { oldStart, oldEnd, newStart, newEnd }) {
+  while (oldStart < oldEnd && newStart < newEnd && before[oldStart] === after[newStart]) [oldStart, newStart] = [oldStart + 1, newStart + 1];
+  while (oldStart < oldEnd && newStart < newEnd && before[oldEnd - 1] === after[newEnd - 1]) [oldEnd, newEnd] = [oldEnd - 1, newEnd - 1];
+  // 不停在一个表情的两半中间。
+  if (LOW.test(before[oldStart] ?? '') || LOW.test(after[newStart] ?? '')) [oldStart, newStart] = [oldStart - 1, newStart - 1];
+  if (LOW.test(before[oldEnd] ?? '') || LOW.test(after[newEnd] ?? '')) [oldEnd, newEnd] = [oldEnd + 1, newEnd + 1];
+  return { oldStart, oldEnd, newStart, newEnd };
+}
 
 /**
  * 两份文字之间改了哪些：[{ oldStart, oldEnd, newStart, newEnd }]（字符串下标，按先后、不重叠）。先按行，改了的行再按词。
@@ -182,13 +286,13 @@ export function textHunks(before, after) {
   const atA = offsets(a);
   const atB = offsets(b);
   const out = [];
-  for (const hunk of diff(a, b)) {
+  for (const hunk of lineDiff(a, b)) {
     const oa = tokens(a.slice(hunk.as, hunk.ae).join(''));
     const ob = tokens(b.slice(hunk.bs, hunk.be).join(''));
     const ta = offsets(oa);
     const tb = offsets(ob);
     for (const inner of tokenDiff(oa, ob)) {
-      out.push({ oldStart: atA[hunk.as] + ta[inner.as], oldEnd: atA[hunk.as] + ta[inner.ae], newStart: atB[hunk.bs] + tb[inner.bs], newEnd: atB[hunk.bs] + tb[inner.be] });
+      out.push(trimmed(before, after, { oldStart: atA[hunk.as] + ta[inner.as], oldEnd: atA[hunk.as] + ta[inner.ae], newStart: atB[hunk.bs] + tb[inner.bs], newEnd: atB[hunk.bs] + tb[inner.be] }));
     }
   }
   return out;

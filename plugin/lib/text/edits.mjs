@@ -95,10 +95,10 @@ export function findOnce(text, snippet) {
 }
 
 /**
- * `changes`：[{ old, new }]。成功回答 { ok: true, text, hunks }；
+ * `changes`：[{ old, new }]。`usual`：文字里一个换行也没有时，多出来的行用的换行符。成功回答 { ok: true, text, hunks }；
  * 失败回答 { ok: false, failures: [{ index（从 1 起）, reason: empty | same | not_found | ambiguous | overlap, count?, lines?, nearest?, with? }] }。
  */
-export function applyEdits(text, changes) {
+export function applyEdits(text, changes, usual = '\n') {
   const { view, at } = unify(text);
   const failures = [];
   const found = [];
@@ -123,7 +123,7 @@ export function applyEdits(text, changes) {
   for (const { start, end, replacement } of found) {
     const segment = text.slice(start, end);
     const lineEnd = text.indexOf('\n', start);
-    const eol = dominantEol(segment) ?? (lineEnd > 0 && text[lineEnd - 1] === '\r' ? '\r\n' : null) ?? dominantEol(text) ?? '\n';
+    const eol = dominantEol(segment) ?? (lineEnd > 0 && text[lineEnd - 1] === '\r' ? '\r\n' : null) ?? dominantEol(text) ?? usual;
     const next = keepEols(segment, replacement, eol);
     out += text.slice(copied, start);
     for (const hunk of textHunks(segment, next)) {
@@ -136,13 +136,13 @@ export function applyEdits(text, changes) {
 }
 
 /**
- * 整份重写成 `content`：开头的 BOM 照原样（有就留着、没有不添），原来末尾有换行而 `content` 没写的补上，没改到的行连换行符一个字节不动。
+ * 整份重写成 `content`：开头的 BOM 照原样（有就留着、没有不添），原来末尾有换行而 `content` 没写的补上，没改到的行连换行符一个字节不动；`usual` 同上。
  * 回答 { text, hunks }。
  */
-export function rewrite(text, content) {
+export function rewrite(text, content, usual = '\n') {
   const body = text.startsWith(BOM) ? text.slice(1) : text;
   let next = normalized(content.startsWith(BOM) ? content.slice(1) : content);
   if (body.endsWith('\n') && next !== '' && !next.endsWith('\n')) next += '\n';
-  const out = (text.startsWith(BOM) ? BOM : '') + keepEols(body, next, dominantEol(body) ?? '\n');
+  const out = (text.startsWith(BOM) ? BOM : '') + keepEols(body, next, dominantEol(body) ?? usual);
   return { text: out, hunks: textHunks(text, out) };
 }

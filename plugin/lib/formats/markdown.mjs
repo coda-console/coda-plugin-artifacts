@@ -1,4 +1,4 @@
-// Markdown（.md）的格式适配器（接口见 formats/index.mjs）。现在还没在生产里登记：没有界面，登记了也打不开；测试经 registerFormat 登记。
+// Markdown（.md）的格式适配器（接口见 formats/index.mjs）。
 //
 // - 工作目录里那份文件的整份文字是唯一的真相，不转成块或别的模型。一个文档 text/body，内容 { text }。
 // - 读了不改再写回逐字节一样：换行符（LF、CRLF、混用）、末尾换行、制表符、行尾空格都在 text 里原样放着。
@@ -7,11 +7,12 @@
 //   它写进来时也已经是一个版本）。
 import { BufferError } from '../errors.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
-import { ARTIFACT_KIND } from '../protocols.mjs';
-import { isAnchor, locate, makeAnchor } from '../text/anchor.mjs';
-import { bare, diff, lines } from '../text/diff.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
+import { follow, isAnchor, locate, makeAnchor, touches } from '../text/anchor.mjs';
+import { bare, diff, lines, textHunks } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
+import { splices } from '../text/splices.mjs';
 import { cut, oneLine } from '../text.mjs';
 
 export const TEXT_PATH = 'text/body';
@@ -24,6 +25,8 @@ const COMPARE_LINES = 200;
 const COMPARE_CHARS = 12_000;
 const LINE_CHARS = 500;
 const OUTLINE = 60;
+const QUOTE_CHARS = 80; // 批注列表里一条引文最多这么长
+const QUOTE_TAIL = 20;
 
 const textOf = (data) => (typeof data?.text === 'string' ? data.text : null);
 const body = (documents) => textOf(documents.get(TEXT_PATH));
@@ -100,6 +103,14 @@ function netNotes(notes) {
   return { lines: { added: count(added) + moreAdded, removed: count(removed) + moreRemoved }, headings: [...titles].filter(Boolean) };
 }
 
+// 批注列表里的原话：短的整段给，长的给两头。
+function brief(anchor) {
+  const flat = (anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`).replace(/\s+/g, ' ').trim();
+  if (flat.length <= QUOTE_CHARS) return flat;
+  const tail = flat.slice(-QUOTE_TAIL);
+  return `${cut(flat, QUOTE_CHARS - QUOTE_TAIL)}…${/^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail}`;
+}
+
 /** 批注锚的位置描述。 */
 function where(text, anchor) {
   const found = locate(text, anchor);
@@ -118,6 +129,7 @@ export const markdownFormat = Object.freeze({
   limits: { entities: 1, documentBytes: 6 * MAX_FILE_BYTES + 64 },
   isPath: (path) => path === TEXT_PATH,
   isPersisted: (path) => path === TEXT_PATH,
+  partialReads: true, // 写到一半的文件也是合法的文字：缓冲层要等它静下来才敢认（buffer.mjs）
   entityId: () => null,
   countEntities: () => 0,
 
@@ -141,10 +153,12 @@ export const markdownFormat = Object.freeze({
   },
   serialize: (documents, context) => BOM.repeat(context?.boms ?? 0) + (body(documents) ?? ''),
 
-  validate(path, data) {
+  validate(path, data, before = null) {
     if (typeof data.text !== 'string') return `${path}：text 要是字符串`;
     if (!data.text.isWellFormed()) return `${path}：文字里有不成对的代理字符，写进文件会变样`;
-    if (Buffer.byteLength(data.text) > MAX_FILE_BYTES) return `${path}：文字超过 ${MAX_FILE_BYTES / 1024} KB`;
+    // 已经超了的（外部改动合进来超限，写回停着），不变大的改动收下：不然要一次删到上限以内才删得动。
+    const bytes = Buffer.byteLength(data.text);
+    if (bytes > MAX_FILE_BYTES && !(typeof before?.text === 'string' && bytes <= Buffer.byteLength(before.text))) return `文档超过 ${MAX_FILE_BYTES / 1024 ** 2} MB`;
     return undefined;
   },
   // 写进来的文字开头带 BOM：文件原来的 BOM 已经记在 context 里，这里去掉新带进来的，内存和写出再读回的一致。
@@ -159,6 +173,8 @@ export const markdownFormat = Object.freeze({
     return { value: { text: merged.text }, conflict: merged.conflicts.length > 0 };
   },
   mergeIncoming: (path, current, incoming) => incoming,
+  /** 版本记录把改过的全文存成和上一版的差异（可选成员，blobs.mjs）。 */
+  diffText: splices,
 
   /**
    * 缓冲层记版本时调用（可选成员）：这一行改动值得随版本记录记下的东西。版本列表的摘要要它：summarize 拿不到文字（大段内容在记录里只是哈希）。
@@ -248,13 +264,27 @@ export const markdownFormat = Object.freeze({
     };
   },
 
-  /** 改动告知的锚点提示按文档判断，这里只有一个文档：锚在一段文字上的批注若回答它，文件任何地方一改就会提示，所以只有整份的批注算。 */
-  anchorPaths: (thread) => (thread.location?.whole === true ? [TEXT_PATH] : []),
+  // 整份的批注和锚在一段文字上的都在这一个文档里；后一种碰没碰到由下面的 anchorTouched 再细分。
+  anchorPaths: (thread) => (thread.location?.whole === true || isAnchor(thread.location?.text) ? [TEXT_PATH] : []),
+  /** 这一版改动碰没碰到锚着的那段话，以及锚跟到新文字上的样子。整份的批注回答 undefined：按文档判断。 */
+  anchorTouched(location, before, after) {
+    const anchor = location?.text;
+    if (!isAnchor(anchor)) return undefined;
+    const old = textOf(before) ?? '';
+    const now = textOf(after) ?? '';
+    const found = locate(old, anchor);
+    if (!found) return { touched: locate(now, anchor) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
+    const hunks = textHunks(old, now);
+    const moved = follow(anchor, old, now, hunks);
+    return { touched: touches(hunks, found), location: moved ? { ...location, text: moved.anchor } : location };
+  },
+  anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
   describeAnchor(thread, documents) {
     const text = body(documents) ?? '';
     return isAnchor(thread.location?.text) ? where(text, thread.location.text) : `整份文档（共 ${lines(text).length} 行）`;
   },
   kit: markdownKit,
+  panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
   /**
    * 给面板、要在一处原文上新开批注时的锚点。文本没有元素编号，`snippets` 是原文片段，每个都要恰好出现一次；批注锚在第一个上。
    * 找不到、出现多次直接抛错（写明哪一处、在哪几行）。
@@ -275,7 +305,6 @@ export const markdownFormat = Object.freeze({
     const label = `「${oneLine(text.slice(start, end), 32)}」${places.length > 1 ? ` 等 ${places.length} 处` : ''}`;
     return { anchor: '', label, location: { text: makeAnchor(text, start, end) } };
   },
-  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 按原文改。`,
-  // 读写 Markdown 的插件工具还没进清单（text-tools.mjs），这里不能提工具名；进清单后改成给出工具名的函数。
-  editHint: '要改文档：直接改文件里的文字，保存即可。',
+  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 按原文改（写法见技能 markdown 的 references/tweak-panel.md）。`,
+  editHint: (toolName) => `要改文档：先用 ${toolName(TEXT_KIND, 'read')} 读，再用 ${toolName(TEXT_KIND, 'write')} 改；不要直接改文件，那样归不到条目上。`,
 });
