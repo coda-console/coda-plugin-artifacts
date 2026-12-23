@@ -11,7 +11,7 @@
  */
 export const ERRORS = Object.freeze({
   invalid: { http: 400, problem: false, meaning: '请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；元素不是 OA 认得的形状；把图片摘要当 src 写回' },
-  not_board: { http: 400, problem: false, meaning: '扩展名不是 .board.json' },
+  not_board: { http: 400, problem: false, meaning: '扩展名没有登记，或不是这个工具、这次打开要的格式' },
   outside_workspace: { http: 403, problem: true, meaning: '文件（解开链接后）不在会话的工作目录之内' },
   not_found: { http: 404, problem: false, meaning: '文件不存在、文件编号没登记过、地址不对、没有这个批注线程或版本、没有这个元素' },
   conflict: { http: 409, problem: false, meaning: 'ifMatch 不符，整批没写；paths 列出每个不符的文档（path、expected、actual）' },
@@ -33,6 +33,7 @@ export const ERRORS = Object.freeze({
   missing: { http: null, problem: true, meaning: '文件不在了，暂停写回' },
   read_failed: { http: null, problem: true, meaning: '读文件出错（不是文件不在）' },
   write_failed: { http: null, problem: true, meaning: '写回文件出错' },
+  unwritable: { http: null, problem: true, meaning: '要写回的内容超过了这个格式能读回的上限（外部改动和没写回的改动合起来超了）：暂停写回，原文件不动，删短后自己写回' },
 });
 
 // 缓冲层对外的错误：code 是上表的错误码，服务按它定 HTTP 状态；conflict 另带 paths。

@@ -59,7 +59,8 @@ export function netPaths(versions, format) {
 }
 
 /**
- * 一批版本（history.versions 的子集，按版本号排）按谁分组。回答 [{ actor, session?, from, to, versions, restoredFrom?, changes: [{ path, op: added | edited | deleted }] }]，按 from 排。
+ * 一批版本（history.versions 的子集，按版本号排）按谁分组。回答 [{ actor, session?, from, to, versions, restoredFrom?, changes: [{ path, op: added | edited | deleted }],
+ * notes?: [{ path, note }] }]，按 from 排。
  * 一组的 changes 是这一组真正动过的、而且整段有净改动的文档（`span`：整段的版本，不给就是 versions 自己；`netPaths`），op 是这一组自己合起来的前后（前后一样、整段却变了的是 edited）。
  * 没有 changes 的组不列出。`session`：助手的组是它的会话，视图侧人的组是视图自报的会话，别的没有这一项。
  */
@@ -79,7 +80,10 @@ export function groupChanges(versions, format, { splitPersons = false, span = ve
     const changes = [...touched].filter(([path]) => net.has(path)).sort((a, b) => (a[0] < b[0] ? -1 : 1))
       .map(([path, { before, after }]) => ({ path, op: isDeepStrictEqual(before, after) ? 'edited' : before === null ? 'added' : after === null ? 'deleted' : 'edited' }));
     if (changes.length === 0) return [];
-    return [{ actor, ...(session !== null ? { session } : {}), from: members[0].v, to: members.at(-1).v, versions: members.length, ...(restoredFrom ? { restoredFrom } : {}), ...(proposal ? { proposal } : {}), changes }];
+    // 格式随版本记下的附注（annotate）：适配器的摘要要看内容时靠它。按路径带着，摘要只取列出的那些文档的。
+    const listed = new Set(changes.map(({ path }) => path));
+    const notes = members.flatMap((version) => version.entries).flatMap(({ path, note }) => (note && listed.has(path) ? [{ path, note }] : []));
+    return [{ actor, ...(session !== null ? { session } : {}), from: members[0].v, to: members.at(-1).v, versions: members.length, ...(restoredFrom ? { restoredFrom } : {}), ...(proposal ? { proposal } : {}), changes, ...(notes.length > 0 ? { notes } : {}) }];
   }).sort((a, b) => a.from - b.from);
 }
 
@@ -105,9 +109,15 @@ export function changesSince(history, { since, upTo = history.head, who, splitPe
  * 一组给读的一方看的样子：版本范围、个数（versions），净改动的文档个数（paths）和适配器对它们的摘要（summarize，键由适配器定，和这里的通用键撞名时通用的赢）；
  * 文档多时只摘要前 limit 个，余下的个数是 more。
  */
-export function describeGroup({ changes, ...group }, format, limit = NOTICE_LIMITS.paths) {
+export function describeGroup({ changes, notes, ...group }, format, limit = NOTICE_LIMITS.paths) {
   const shown = changes.slice(0, limit);
-  return withSummary({ ...group, paths: changes.length, ...(changes.length > shown.length ? { more: changes.length - shown.length } : {}) }, format.summarize(shown));
+  return withSummary({ ...group, paths: changes.length, ...(changes.length > shown.length ? { more: changes.length - shown.length } : {}) }, format.summarize(shown, notesOf(notes, shown)));
+}
+
+/** 一组里这些改动的附注（summarize 的第二个参数）。 */
+export function notesOf(notes = [], changes) {
+  const paths = new Set(changes.map(({ path }) => path));
+  return notes.filter(({ path }) => paths.has(path)).map(({ note }) => note);
 }
 
 /** 通用的键在前，适配器摘要里不撞名的键接在后面。 */
@@ -137,25 +147,27 @@ export function noticeBody(report, format) {
 }
 
 /**
+ * 版本 `since` 之后（不含）到 `upTo`（含），`paths` 里的文档每一版的实质改动，按版本先后：{ version, path, before, after }（一版里同一个文档合成一次）。
+ */
+export function* documentChanges(history, { since, upTo = history.head, paths }) {
+  const wanted = new Set(paths);
+  for (const version of history.versions) {
+    if (version.v <= since || version.v > upTo) continue;
+    for (const [path, { before, after }] of versionChanges(version, history.format)) if (wanted.has(path)) yield { version, path, before, after };
+  }
+}
+
+/**
  * 一条批注锚着的文档（`paths`）自基准版本 `base` 之后（到 `upTo`）有没有被别人改过。回答 { changed, total }：
  * changed 是每个被别人改过的文档，别人最近一次的改动 [{ path, version, actor, session?, op }]（按路径排，最多 ANCHOR_LIMIT 个），total 是被别人改过的文档个数。
  * 只要基准之后有别人的改动就算，读者自己之后又改过也不影响（自己改的不会盖掉「别人改过」这件事，也不是别人的最近一次）。没有被别人改过的 changed 为空。
+ * `touched(版本号, 路径)`：这一版对这个文档的改动算不算碰到了锚（锚比整个文档细时给，不给就都算）。
  */
-export function anchorChanges(history, { base, paths, who, upTo = history.head }) {
-  const wanted = new Set(paths);
+export function anchorChanges(history, { base, paths, who, upTo = history.head, touched = () => true }) {
   const last = new Map(); // 路径 → 别人最近一次实质改动 { version, actor, session, op }
-  for (const version of history.versions) {
-    if (version.v <= base || version.v > upTo || isMine(version, who)) continue;
-    const net = new Map();
-    for (const entry of version.entries) {
-      if (!wanted.has(entry.path) || !history.format.isPersisted(entry.path)) continue;
-      const seen = net.get(entry.path);
-      net.set(entry.path, { before: seen ? seen.before : entry.before, after: entry.after });
-    }
-    for (const [path, { before, after }] of net) {
-      if (isDeepStrictEqual(before, after)) continue;
-      last.set(path, { version: version.v, actor: version.actor, session: version.session ?? null, op: before === null ? 'added' : after === null ? 'deleted' : 'edited' });
-    }
+  for (const { version, path, before, after } of documentChanges(history, { since: base, upTo, paths })) {
+    if (isMine(version, who) || !touched(version.v, path)) continue;
+    last.set(path, { version: version.v, actor: version.actor, session: version.session ?? null, op: before === null ? 'added' : after === null ? 'deleted' : 'edited' });
   }
   const others = [...last].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return {

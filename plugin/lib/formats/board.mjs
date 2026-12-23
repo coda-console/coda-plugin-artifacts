@@ -186,6 +186,9 @@ export const boardFormat = Object.freeze({
     return { elements: { count: ids.length, ids }, meta: changes.some(({ path }) => path === META) };
   },
 
+  /** 批注列表里这一条锚着什么：元素编号。 */
+  anchorSummary: (thread) => ({ ids: Array.isArray(thread.location?.ids) ? thread.location.ids : [] }),
+
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */
   versionForAgent(documents, { full }) {
     const data = (path) => documents.get(path);

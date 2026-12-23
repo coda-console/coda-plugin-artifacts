@@ -14,6 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
@@ -489,7 +490,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           const target = find(threads, one.thread);
           const was = before[ids.indexOf(one.thread)];
           const list = (ledgerRounds[one.thread] ??= []);
-          const booked = bookLetter(list, one, { letter, from: session, to, at, base, floor: highestRound(versions, one.thread) });
+          // 适配器能跟着锚走的格式（anchorTouched），把这一刻的锚记在这一轮上：之后的锚会挪，从基准版本起算要用当时的。
+          const location = formatOf(meta.path).anchorTouched ? structuredClone(target.location) : undefined;
+          const booked = bookLetter(list, one, { letter, from: session, to, at, base, location, floor: highestRound(versions, one.thread) });
           if (list.length === 0) delete ledgerRounds[one.thread];
           if (booked === WITHDRAWN) {
             skipped.push({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'withdrawn' });
@@ -617,10 +620,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         } else delete one.resolvedBy;
         return one;
       }),
-    move: (id, threadId, anchor, place, from) =>
+    // `from`、`was`：挪之前的锚、位置；给了而现在已经不是它，就不挪。锚在一段文字上的（锚是空串）靠 `was` 认。
+    move: (id, threadId, anchor, place, from, was) =>
       change(id, (threads) => {
         const one = find(threads, threadId);
         if (from !== undefined && (one.anchor !== from || one.status !== 'open')) throw new BufferError('conflict', '线程已经不在拖动前的位置了');
+        if (was !== undefined && !isDeepStrictEqual(one.location, was)) throw new BufferError('conflict', '线程的位置已经在别处改过了');
         one.anchor = field(anchor, 'anchor');
         if (place !== undefined) one.location = location(place);
         return one;
@@ -844,7 +849,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       });
     },
     /**
-     * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []） }。
+     * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []）,
+     * location（这一轮交出时的锚；账里没记的取线程现在的） }。
      * `item`：条目编号，或只给线程编号（线程当前的一轮）。线程、轮次不存在、线程还没有轮次，或账读不了回答 null。只读账，不动缓冲层；改动告知（notice.mjs）用它。
      */
     async anchorOf(id, item) {
@@ -856,7 +862,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       const found = round === null ? currentRound(records) : records.find((record) => record.round === round);
       if (!found) return null;
       const format = formatOf((await readMeta(state, id)).path);
-      return { item: found.item, base: found.base, paths: format.anchorPaths?.(one) ?? [] };
+      const location = ledger.rounds[threadId].find((stored) => stored.round === found.round).location ?? one.location;
+      return { item: found.item, base: found.base, paths: format.anchorPaths?.({ ...one, location }) ?? [], location };
     },
     /**
      * 助手自己开一条批注（给一块面板时锚在元素上）：{ anchor, label, location, text }，锚点由格式适配器给。线程是开着的、状态是已回复；
