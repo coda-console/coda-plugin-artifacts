@@ -8,6 +8,8 @@ const load = editorSource({
   'editor-kit/src/index': 'export const wheelZooms = () => false;',
   'whiteboard-editor/src/tools/pen-input': "export const useLastInput = { getState: () => ({ kind: 'mouse' }) }; export const isTouchScreenPen = () => false;",
   'whiteboard-editor/src/services/palm-rejection': 'export const penOrPalmDown = () => false;',
+  'whiteboard-editor/src/services/shell': 'export const onShellCommand = () => () => {};',
+  'whiteboard-editor/src/services/announce': 'export const announce = () => {}; export const notify = (text) => { globalThis.notified = text; };',
 });
 const session = new Map();
 globalThis.sessionStorage = { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, String(value)) };
@@ -19,6 +21,8 @@ const { useCamera } = await load('whiteboard-editor/src/state/camera');
 const { useBoard } = await load('whiteboard-editor/src/state/board');
 const { reportMeasure } = await load('whiteboard-editor/src/state/measures');
 const { fitBoard } = await load('whiteboard-editor/src/services/navigation');
+const { startElementDeepLinks } = await load('whiteboard-editor/src/services/deep-links');
+const { setBoardScope } = await load('whiteboard-editor/src/services/storage-scope');
 const { rememberCamera } = await load('whiteboard-editor/src/lib/camera');
 
 const insets = { left: 16, top: 56, right: 16, bottom: 88 };
@@ -186,5 +190,27 @@ test('记住的位置：人挪过、缩过的恢复，自动摆的不恢复，�
     rememberCamera('k', { x: 7, y: 8, zoom });
     assert.equal(reopen(), kept, `${zoom}`);
     assert.deepEqual(camera(), kept ? { x: 7, y: 8, zoom } : { x: 0, y: 0, zoom: 1 });
+  }
+});
+
+test('打开时指着的元素：在就去看它；不在了照平时打开的样子摆，不缩到看不清', () => {
+  for (const [id, there] of [['b', true], ['gone', false]]) {
+    session.clear();
+    fresh();
+    globalThis.notified = undefined;
+    globalThis.location = { hash: `#element=${id}`, pathname: '/' };
+    setBoardScope('k');
+    show([shape('a', 0, 0), shape('b', 9000, 9000)]);
+    const stop = startElementDeepLinks();
+    useBoard.setState({ revealed: true });
+    const at = onScreen(camera(), { x: 9000, y: 9000, w: 200, h: 100 });
+    assert.equal(at.left > 0 && at.right < 1200 && at.top > 0 && at.bottom < 760, there);
+    if (!there) {
+      assert.equal(camera().zoom, READABLE_ZOOM);
+      cornerAt(camera(), { x: 0, y: 0, w: 1, h: 1 });
+      assert.match(globalThis.notified, /已从白板移除/);
+    }
+    stop();
+    delete globalThis.location;
   }
 });
