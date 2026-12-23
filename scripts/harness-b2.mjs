@@ -341,12 +341,14 @@ export async function b2Checks(h) {
     await commentMenu('显示全部批注');
     await until('列表打开', panelOpen);
     await h.clickDeep('[data-comments-compose]', '添加批注');
-    await until('开始写批注时标记回来', async () => (await pins()) > 0);
+    // 手机上列表占着下半屏，图钉可能在画面外：这里看偏好，收了列表再数图钉。
+    await until('开始写批注时不再隐藏', async () => (await stored()) === '0');
     await h.key('Escape', 'Escape', 27);
     await commentMenu('显示全部批注').catch(() => {});
     await closeAllCards().catch(() => {});
     if (await panelOpen()) await commentMenu('显示全部批注');
     await until('列表关了', async () => !(await panelOpen()));
+    await until('开始写批注后标记回来', async () => (await pins()) > 0);
     // 批注模式开着时隐藏：批注模式同时结束（勾和画面一致）。
     await h.mouseClick(await h.center('button[aria-label="批注"]'));
     await until('批注模式开着', async () => (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed')`)) === 'true');
@@ -536,7 +538,12 @@ export async function b2Checks(h) {
     const hold = (on) => evaluate(view(), `window.__codaArtifacts?.chrome?.motion.hold(${on})`);
     if (h.IOS) { await hold(true); await sleep(250); }
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
-    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]'));
+    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]')).catch(async (error) => {
+      // 点下去的地方实际是什么：多半是被别的东西盖住了。
+      const at = await h.deepCenter(`[data-comment-pin="${id}"]`);
+      const hit = await evaluate(view(), `(() => { let hit = document.elementFromPoint(${at.x}, ${at.y}); while (hit?.shadowRoot?.elementFromPoint(${at.x}, ${at.y})) { const inner = hit.shadowRoot.elementFromPoint(${at.x}, ${at.y}); if (inner === hit) break; hit = inner; } return hit?.outerHTML.slice(0, 160) ?? null; })()`);
+      throw new Error(`${error.message}；图钉在 (${Math.round(at.x)}, ${Math.round(at.y)})，那里是 ${hit}`);
+    });
     if (h.IOS) await hold(false);
   };
   const cardMenu = async () => {

@@ -507,7 +507,10 @@ async function openHistoryPanel(h) {
   await h.key('Escape', 'Escape', 27);
   const layerOpen = () => h.evaluate(h.view(), `Boolean(document.querySelector('.ca-chrome [data-layer="name"]'))`);
   if (!(await layerOpen())) await h.mouseClick(await h.center('.ca-chrome .cc-tl [data-opens="name"]'));
-  await h.until('名字那一层打开', layerOpen);
+  await h.until('名字那一层打开', layerOpen).catch(async (error) => {
+    const seen = await h.evaluate(h.view(), `(() => { const button = document.querySelector('.ca-chrome .cc-tl [data-opens="name"]'); const box = button.getBoundingClientRect(); const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return JSON.stringify([document.querySelector('.ca-chrome').className, hit?.outerHTML.slice(0, 160)]); })()`);
+    throw new Error(`${error.message}；${seen}`);
+  });
   await h.mouseClick(await h.center('.ca-chrome [data-layer="name"] [data-id="panel"]'));
   await h.until('版本面板打开', () => h.deepHas('.wb-history-panel')).catch(async (error) => {
     await h.shot('history-open-fail.png');
@@ -1190,6 +1193,7 @@ try {
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
+  await until('白板可以交互', () => evaluate(viewContext, "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"));
   await step('board-chrome', '白板标题、会话选择与中文工具栏在视口内，按钮同排可点', async () => {
     const seen = await evaluate(viewContext, `(() => {
       const name = document.querySelector('#ca-shell .ca-name'), select = document.querySelector('.ca-target select');

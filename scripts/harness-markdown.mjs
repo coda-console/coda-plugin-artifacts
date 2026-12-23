@@ -1667,6 +1667,9 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
     await sleep(150);
     // 滚动条停在哪和首行是谁：两边比第几节。
     const section = () => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + parseFloat(getComputedStyle(scroller.querySelector('.cm-content') ?? scroller).paddingTop) + 46; const heads = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => { const box = (one.closest('.cm-line') ?? one).getBoundingClientRect(); return [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), box.top]; }); const above = heads.filter(([, at]) => at <= edge).at(-1); return above ? above[0] : heads[0][0] - 1; })()`);
+    // 同一个标题来回一趟挪了多少像素：节号只在标题正好压线时才看得出差别。两边都按行取整，容两行。
+    const heading = (n) => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + parseFloat(getComputedStyle(scroller.querySelector('.cm-content') ?? scroller).paddingTop); const all = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), Math.round((one.closest('.cm-line') ?? one).getBoundingClientRect().top - edge)]); return ${n ?? null} === null ? all.sort((a, b) => Math.abs(a[1]) - Math.abs(b[1]))[0] : all.find(([at]) => at === ${n ?? null}) ?? null; })()`);
+    const [near, offset] = await heading();
     const here = await section();
     await mode('预览');
     await sleep(150);
@@ -1674,8 +1677,9 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
     await mode('编辑');
     await sleep(150);
     const back = await section();
-    seen.push([here, there, back].join('→'));
-    assert.ok(here > 5 && Math.abs(here - there) <= 1 && here === back, `第几节：${seen.at(-1)}`);
+    const moved = ((await heading(near))?.[1] ?? Infinity) - offset;
+    seen.push(`${[here, there, back].join('→')}（挪 ${moved}px）`);
+    assert.ok(here > 5 && Math.abs(here - there) <= 1 && Math.abs(moved) <= 60, `第几节：${seen.at(-1)}`);
   }
   await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
   await mode('预览');
