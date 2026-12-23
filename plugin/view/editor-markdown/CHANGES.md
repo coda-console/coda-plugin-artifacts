@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：界面外框的接口草稿
+
+路径相对 `packages/`。只有类型和用法示意，还没有实现，产物不变。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts`（新增） | 编辑器和宿主往外框交什么：底边、选中条、贴着出的框、临时的一块、看旧版本、名字那一层、让位后的尺寸。 |
+| `editor-kit/src/chrome/examples.ts`（新增） | 各项最短用法，只做类型检查。 |
+| `editor-kit/package.json` | 导出 `./chrome`。 |
+
 ## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
 
 路径相对 `packages/`。
