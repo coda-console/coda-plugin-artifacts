@@ -1,0 +1,148 @@
+// 局部替换和整份重写的核对与应用。纯函数。
+//
+// - 原文要恰好出现一次（重叠着出现两次也算两次）；几条都对着同一份旧文字找，不能重叠；有一条不行整批不做。
+// - 换行符不挑：原文、新文写 \n 就行（读出来给人看的行本来就不带 \r）。对上了以后，没改到的行一个字节不动，
+//   改了的行沿用原来那一行的换行符，多出来的行用周围用的那种。
+// - 回答里的 hunks 是实际改到的段（diff.mjs 的形状），原文里为了唯一而多带的上下文不算改到。
+import { bare, diff, dominantEol, lines, textHunks } from './diff.mjs';
+import { fuzzyFind } from './fuzzy.mjs';
+
+export const BOM = '\uFEFF';
+const SNIPPET = 200;
+
+const normalized = (text) => text.replace(/\r\n/g, '\n');
+
+// 把文字里的 \r\n 当 \n 看：回答看到的样子和「看到的第几个字 → 原文第几个字」。
+function unify(text) {
+  let view = '';
+  const at = [];
+  for (let i = 0; i < text.length; i += 1) {
+    at.push(i);
+    if (text[i] === '\r' && text[i + 1] === '\n') {
+      view += '\n';
+      i += 1;
+    } else view += text[i];
+  }
+  at.push(text.length);
+  return { view, at };
+}
+
+const eolOf = (line) => (line.endsWith('\r\n') ? '\r\n' : line.endsWith('\n') ? '\n' : null);
+
+/** 把 `original` 这一段换成 `replacement`（换行都写 \n）：相同的行原样留着，换掉的行沿用对应旧行的换行符，多出来的用 `eol`。 */
+export function keepEols(original, replacement, eol) {
+  const before = lines(original);
+  const after = lines(replacement);
+  const hunks = diff(before.map(normalized), after);
+  let out = '';
+  let at = 0;
+  for (const hunk of hunks) {
+    out += before.slice(at, hunk.as).join('');
+    after.slice(hunk.bs, hunk.be).forEach((line, k) => {
+      const old = hunk.as + k < hunk.ae ? eolOf(before[hunk.as + k]) : null;
+      out += line.endsWith('\n') ? bare(line) + (old ?? eol) : line;
+    });
+    at = hunk.ae;
+  }
+  return out + before.slice(at).join('');
+}
+
+/** 位置在第几行（从 1 起）。 */
+export function lineAt(text, position) {
+  let line = 1;
+  for (let at = text.indexOf('\n'); at >= 0 && at < position; at = text.indexOf('\n', at + 1)) line += 1;
+  return line;
+}
+
+function occurrences(view, needle) {
+  const found = [];
+  for (let at = view.indexOf(needle); at >= 0 && found.length < 100; at = view.indexOf(needle, at + 1)) found.push(at);
+  return found;
+}
+
+// 和原文最像的一段：{ line, text }；没有像样的回答 null。
+function nearest(view, needle) {
+  let [best] = fuzzyFind(view, needle, { maxRatio: 0.4 });
+  if (!best) {
+    // 太短、改得太碎时退到按行找：原文里最长的那一行在哪。
+    const probe = needle.split('\n').map((line) => line.trim()).sort((a, b) => b.length - a.length)[0] ?? '';
+    for (let size = probe.length; size >= 2 && !best; size = Math.floor(size / 2)) {
+      const at = view.indexOf(probe.slice(0, size));
+      if (at >= 0) best = { start: at, end: at + size };
+    }
+  }
+  if (!best) return null;
+  const from = view.lastIndexOf('\n', best.start - 1) + 1;
+  const to = view.indexOf('\n', Math.max(best.start, best.end - 1));
+  return { line: lineAt(view, best.start), text: view.slice(from, to < 0 ? view.length : to).slice(0, SNIPPET) };
+}
+
+// needle（已经规整过换行）在哪：恰好一处回答 { hit }，否则回答 { failure: { reason: not_found | ambiguous, … } }。
+function seek(view, needle) {
+  const hits = occurrences(view, needle);
+  if (hits.length === 1) return { hit: hits[0] };
+  if (hits.length > 1) return { failure: { reason: 'ambiguous', count: hits.length, lines: hits.slice(0, 10).map((hit) => lineAt(view, hit)) } };
+  const near = nearest(view, needle);
+  return { failure: { reason: 'not_found', ...(near ? { nearest: near } : {}) } };
+}
+
+/** 一处原文在哪（换行写法不一也认）：恰好一处回答 { start, end }，否则回答和 applyEdits 的失败项一样的 { reason, count?, lines?, nearest? }。 */
+export function findOnce(text, snippet) {
+  const { view, at } = unify(text);
+  const needle = normalized(snippet);
+  const { hit, failure } = seek(view, needle);
+  return failure ?? { start: at[hit], end: at[hit + needle.length] };
+}
+
+/**
+ * `changes`：[{ old, new }]。成功回答 { ok: true, text, hunks }；
+ * 失败回答 { ok: false, failures: [{ index（从 1 起）, reason: empty | same | not_found | ambiguous | overlap, count?, lines?, nearest?, with? }] }。
+ */
+export function applyEdits(text, changes) {
+  const { view, at } = unify(text);
+  const failures = [];
+  const found = [];
+  changes.forEach((change, n) => {
+    const index = n + 1;
+    const needle = normalized(String(change.old ?? ''));
+    const replacement = normalized(String(change.new ?? ''));
+    if (needle === '') return void failures.push({ index, reason: 'empty' });
+    if (needle === replacement) return void failures.push({ index, reason: 'same' });
+    const { hit, failure } = seek(view, needle);
+    if (failure) return void failures.push({ index, ...failure });
+    found.push({ index, start: at[hit], end: at[hit + needle.length], replacement });
+  });
+  found.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < found.length; i += 1) {
+    if (found[i].start < found[i - 1].end) failures.push({ index: found[i].index, reason: 'overlap', with: found[i - 1].index });
+  }
+  if (failures.length > 0) return { ok: false, failures: failures.sort((a, b) => a.index - b.index) };
+  let out = '';
+  let copied = 0;
+  const hunks = [];
+  for (const { start, end, replacement } of found) {
+    const segment = text.slice(start, end);
+    const lineEnd = text.indexOf('\n', start);
+    const eol = dominantEol(segment) ?? (lineEnd > 0 && text[lineEnd - 1] === '\r' ? '\r\n' : null) ?? dominantEol(text) ?? '\n';
+    const next = keepEols(segment, replacement, eol);
+    out += text.slice(copied, start);
+    for (const hunk of textHunks(segment, next)) {
+      hunks.push({ oldStart: start + hunk.oldStart, oldEnd: start + hunk.oldEnd, newStart: out.length + hunk.newStart, newEnd: out.length + hunk.newEnd });
+    }
+    out += next;
+    copied = end;
+  }
+  return { ok: true, text: out + text.slice(copied), hunks };
+}
+
+/**
+ * 整份重写成 `content`：开头的 BOM 照原样（有就留着、没有不添），原来末尾有换行而 `content` 没写的补上，没改到的行连换行符一个字节不动。
+ * 回答 { text, hunks }。
+ */
+export function rewrite(text, content) {
+  const body = text.startsWith(BOM) ? text.slice(1) : text;
+  let next = normalized(content.startsWith(BOM) ? content.slice(1) : content);
+  if (body.endsWith('\n') && next !== '' && !next.endsWith('\n')) next += '\n';
+  const out = (text.startsWith(BOM) ? BOM : '') + keepEols(body, next, dominantEol(body) ?? '\n');
+  return { text: out, hunks: textHunks(text, out) };
+}

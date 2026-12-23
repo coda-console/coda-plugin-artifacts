@@ -1,0 +1,235 @@
+// 助手读写 Markdown 的函数（plugin/lib/text-tools.mjs）：带行号的读、两种写法、批注条目和告知、锚。
+// 函数还没登记成工具，这里直接调；.md 经 registerFormat 登记。
+import assert from 'node:assert/strict';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test, { after } from 'node:test';
+import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
+import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
+import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { setup, tempDir } from './support/mock-coda.mjs';
+
+const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
+const NAME = 'notes.md';
+const ORIGINAL = '# 方案\n\n## 现状\n整份覆盖会丢字。\n\n## 做法\n写之前核对版本。\n';
+after(registerFormat(markdownFormat));
+
+async function start(t, content = ORIGINAL) {
+  const env = await setup();
+  const file = join(env.workspace, NAME);
+  await writeFile(file, content);
+  const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });
+  t.after(() => buffer.close().catch(() => {}));
+  const comments = createComments({ host: env.mock.host, state: env.state, buffer });
+  const tools = createTextTools({ host: env.mock.host, buffer, comments });
+  const { id } = await buffer.open({ session: 's1', path: NAME });
+  const read = (input = {}, session = 's1') => tools.read({ file: NAME, ...input }, session);
+  const write = (input, session = 's1') => tools.write({ file: NAME, ...input }, session);
+  return { ...env, file, buffer, comments, tools, id, read, write };
+}
+const textNow = async (env) => (await env.buffer.snapshot(env.id)).documents[0].data.text;
+const person = (env, text) => env.buffer.write(env.id, [{ op: 'set', path: TEXT_PATH, data: { text } }], { actor: 'person', session: 's1' });
+const comment = async (env, quote, label = quote) => {
+  const text = await textNow(env);
+  const at = text.indexOf(quote);
+  return env.comments.create(env.id, { anchor: '', label, location: { text: makeAnchor(text, at, at + quote.length) }, text: `改一下「${quote}」` });
+};
+const anchorText = async (env, thread) => {
+  const { location } = await env.comments.thread(env.id, thread.id);
+  const text = await textNow(env);
+  const found = locate(text, location.text);
+  return found ? text.slice(found.start, found.end) : null;
+};
+
+test('读：带行号、附哈希和版本；只读一段；空文件、只有换行的文件、CRLF、超长行', async (t) => {
+  const env = await start(t);
+  const all = await env.read();
+  assert.deepEqual([all.file, all.hash, all.version, all.eol, all.finalNewline, all.totalLines, all.from, all.to, all.truncated],
+    [NAME, documentHash({ text: ORIGINAL }), 1, 'lf', true, 7, 1, 7, undefined]);
+  assert.equal(all.text, '1\t# 方案\n2\t\n3\t## 现状\n4\t整份覆盖会丢字。\n5\t\n6\t## 做法\n7\t写之前核对版本。');
+  const part = await env.read({ from: 3, to: 4 });
+  assert.deepEqual([part.text, part.from, part.to, part.hash], ['3\t## 现状\n4\t整份覆盖会丢字。', 3, 4, all.hash]);
+  await assert.rejects(env.read({ from: 4, to: 3 }), { code: 'invalid' });
+  for (const [content, expected] of [['', [0, '', 'lf', false]], ['\n\n', [2, '1\t\n2\t', 'lf', true]], ['\uFEFFa\r\nb', [2, '1\ta\n2\tb', 'crlf', false]], ['a\r\nb\n', [2, '1\ta\n2\tb', 'mixed', true]]]) {
+    const one = await start(t, content);
+    const got = await one.read();
+    assert.deepEqual([got.totalLines, got.text, got.eol, got.finalNewline], expected, JSON.stringify(content));
+  }
+  const long = await start(t, `${'长'.repeat(70_000)}\n第二行\n`);
+  const first = await long.read();
+  assert.deepEqual([first.to, first.truncated, first.next], [1, true, 2]);
+  assert.match(first.text, /这一行太长，截断了/);
+  assert.equal((await long.read({ from: first.next })).text, '2\t第二行');
+  const many = await start(t, '行\n'.repeat(5000));
+  const page = await many.read();
+  assert.deepEqual([page.totalLines, page.to, page.next], [5000, 2000, 2001]);
+});
+
+test('局部替换：几条一起成；有一条对不上整批不写、说清哪一条；写回后 CRLF、BOM 原样', async (t) => {
+  const env = await start(t, `\uFEFF${ORIGINAL.replace(/\n/g, '\r\n')}`);
+  const done = await env.write({ edits: [{ old: '整份覆盖会丢字。', new: '整份覆盖会互相盖掉。' }, { old: '## 做法\n写之前', new: '## 办法\n写之前' }] });
+  assert.deepEqual([done.written, done.hash, done.version], [true, documentHash({ text: await textNow(env) }), 2]);
+  await env.buffer.flush(env.id);
+  assert.equal(await readFile(env.file, 'utf8'), `\uFEFF${ORIGINAL.replace('丢字', '互相盖掉').replace('做法', '办法').replace(/\n/g, '\r\n')}`);
+  const failed = await env.write({ edits: [{ old: '# 方案\n', new: '# 新方案\n' }, { old: '##', new: '###' }, { old: '写之后核对版本。', new: 'x' }] });
+  assert.equal(failed.written, false);
+  assert.equal(failed.message, '整批没写。第 2 条：原文出现了 2 次（第 3、6 行），多带几个字让它只出现一次；第 3 条：没找到原文；最像的在第 7 行：「写之前核对版本。」。');
+  assert.deepEqual(failed.failures.map((one) => [one.index, one.reason]), [[2, 'ambiguous'], [3, 'not_found']]);
+  assert.equal(failed.hash, done.hash);
+  assert.equal((await env.buffer.snapshot(env.id)).version, 2);
+  assert.deepEqual([(await env.write({ edits: [{ old: '版本', new: '版本' }] })).written, (await textNow(env)).includes('核对版本')], [false, true]);
+});
+
+test('整份重写：必须带现在的哈希，读过之后别人改了就不写；改完一样也不写', async (t) => {
+  const env = await start(t);
+  await assert.rejects(env.write({ content: 'x' }), { code: 'invalid' });
+  await assert.rejects(env.write({}), { code: 'invalid' });
+  await assert.rejects(env.write({ content: 'x', hash: 'h', edits: [{ old: 'a', new: 'b' }] }), { code: 'invalid' });
+  const { hash } = await env.read();
+  await person(env, `${ORIGINAL}人加的一行。\n`);
+  const stale = await env.write({ content: '助手的整份\n', hash });
+  assert.deepEqual([stale.written, stale.stale, stale.hash], [false, true, documentHash({ text: await textNow(env) })]);
+  assert.ok((await textNow(env)).includes('人加的一行'));
+  assert.equal(stale.changeNotice.others.length, 1, '顺带告诉它别人改了');
+  await env.read(); // 重读后才有新依据
+  const same = await env.write({ content: await textNow(env), hash: stale.hash });
+  assert.equal(same.written, false);
+  const done = await env.write({ content: '# 重写\n只有这些', hash: stale.hash });
+  assert.equal(done.written, true);
+  assert.equal(await textNow(env), '# 重写\n只有这些\n', '原来末尾有换行就补上');
+});
+
+test('外部改了文件还没被监听到：读过的会话两种写法都不写，重读后局部替换在新内容上做', async (t) => {
+  const env = await start(t);
+  const { hash } = await env.read();
+  await writeFile(`${env.file}.external`, `${ORIGINAL}外部加的。\n`);
+  await rename(`${env.file}.external`, env.file);
+  assert.equal((await env.write({ content: 'x', hash })).written, false);
+  assert.equal((await env.write({ edits: [{ old: '丢字', new: '丢内容' }] })).stale, true, '局部替换也核对整份依据');
+  await env.read();
+  assert.equal((await env.write({ edits: [{ old: '丢字', new: '丢内容' }] })).written, true);
+  assert.equal(await textNow(env), `${ORIGINAL.replace('丢字', '丢内容')}外部加的。\n`);
+});
+
+test('条目和告知：带 item 写入归属到条目、版本带条目编号；别人改过的在 changeNotice 里；条目不存在什么都不写', async (t) => {
+  const env = await start(t);
+  const thread = await comment(env, '整份覆盖会丢字。');
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  await env.read();
+  await person(env, ORIGINAL.replace('核对版本', '核对读到的版本'));
+  await assert.rejects(env.write({ item: `${thread.id}#9`, edits: [{ old: '丢字', new: 'x' }] }), { code: 'not_found' });
+  const input = { item: thread.id, edits: [{ old: '整份覆盖会丢字。', new: '整份覆盖会让两边互相盖掉。' }] };
+  const outdated = await env.write(input);
+  assert.equal(outdated.stale, true);
+  assert.deepEqual(outdated.changeNotice.others.map((one) => [one.actor, one.changed]), [['person', true]]);
+  await env.read();
+  const done = await env.write(input);
+  assert.deepEqual([done.written, done.item, done.inferred], [true, `${thread.id}#1`, undefined]);
+  const [item] = (await env.comments.items(env.id)).items;
+  assert.deepEqual([item.state, item.versionPoint], ['processing', done.version]);
+});
+
+test('锚：自己这条跟到改写后的新文字上；别的批注被碰到不拒绝、在结果里说，原引文留着；没碰到的跟着挪位置', async (t) => {
+  const env = await start(t);
+  const own = await comment(env, '整份覆盖会丢字。');
+  const hit = await comment(env, '丢字');
+  const beside = await comment(env, '核对版本');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  const done = await env.write({ item: own.id, edits: [{ old: '# 方案\n', new: '# 方案\n\n开头新加一段比较长的说明文字。\n' }, { old: '整份覆盖会丢字。', new: '两个人一起改时，后写的盖掉先写的。' }] });
+  assert.equal(done.written, true);
+  assert.deepEqual(done.anchor, { status: 'followed', line: 6, quote: '两个人一起改时，后写的盖掉先写的。' });
+  assert.deepEqual(done.touchedAnchors, [{ thread: hit.id, quote: '丢字', status: 'detached' }]);
+  assert.equal(await anchorText(env, own), '两个人一起改时，后写的盖掉先写的。');
+  assert.equal((await env.comments.thread(env.id, hit.id)).location.text.quote, '丢字', '原引文没动');
+  assert.equal(await anchorText(env, hit), null);
+  assert.equal(await anchorText(env, beside), '核对版本');
+  const { location } = await env.comments.thread(env.id, beside.id);
+  assert.equal(location.text.start, (await textNow(env)).indexOf('核对版本'), '位置提示跟上了');
+});
+
+test('锚：整份重写同样处理', async (t) => {
+  const env = await start(t);
+  const own = await comment(env, '写之前核对版本。');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  const { hash } = await env.read();
+  const done = await env.write({ item: own.id, hash, content: ORIGINAL.replace('写之前核对版本。', '写之前先核对读到的版本。') });
+  assert.equal(done.anchor.status, 'followed');
+  assert.equal(await anchorText(env, own), '写之前先核对读到的版本。');
+});
+
+test('人在写入途中改了文件：没有整份依据的照新内容重来，两边的字都在；有依据的回 stale', async (t) => {
+  const env = await start(t);
+  const write = env.comments.agentWrite;
+  let races = 0;
+  env.comments.agentWrite = async (...args) => {
+    if (races++ === 0) await person(env, ORIGINAL.replace('## 现状', '## 现在'));
+    return write(...args);
+  };
+  const done = await env.write({ edits: [{ old: '丢字', new: '丢内容' }] });
+  assert.deepEqual([done.written, races], [true, 2]);
+  assert.equal(await textNow(env), ORIGINAL.replace('## 现状', '## 现在').replace('丢字', '丢内容'));
+  env.comments.agentWrite = async (...args) => {
+    await person(env, `${await textNow(env)}再加\n`);
+    return write(...args);
+  };
+  // 有整份依据的会话（上面写成过一次）：途中被改就是 stale，不重试。
+  const outdated = await env.write({ edits: [{ old: '丢内容', new: '丢字' }] });
+  assert.deepEqual([outdated.written, outdated.stale], [false, true]);
+  // 没有依据的会话照新内容重来；一直在变：有限次数后放弃。
+  env.mock.threads.s2 = env.mock.threads.s1;
+  const gaveUp = await env.write({ edits: [{ old: '丢内容', new: '丢字' }] }, 's2');
+  assert.equal(gaveUp.written, false);
+  assert.match(gaveUp.message, /试了 3 次/);
+});
+
+test('整份依据：分段读要合起来读全才算；连着 3 次 stale 要求停下来告诉人', async (t) => {
+  const env = await start(t);
+  await env.read();
+  await person(env, `${ORIGINAL}人加的一行。\n`);
+  const edit = { edits: [{ old: '丢字', new: '丢内容' }] };
+  await env.read({ from: 1, to: 4 });
+  assert.equal((await env.write(edit)).stale, true, '只读了一段');
+  assert.doesNotMatch((await env.write(edit)).message, /停下来/);
+  assert.match((await env.write(edit)).message, /停下来/);
+  await env.read({ from: 1, to: 4 });
+  await env.read({ from: 6 });
+  assert.equal((await env.write(edit)).stale, true, '中间漏了第 5 行');
+  await env.read({ from: 1, to: 4 });
+  await env.read({ from: 5 });
+  assert.equal((await env.write(edit)).written, true);
+});
+
+test('operation：写成的回答带 version、operation；同一编号再交回答原来的结果（原文已经换掉了也一样），同时发两次只写一次', async (t) => {
+  const env = await start(t);
+  await env.read();
+  const input = { operation: 'md-1', edits: [{ old: '丢字', new: '丢内容' }] };
+  const twice = await Promise.all([env.write(input), env.write(input)]);
+  assert.deepEqual(twice.map((one) => [one.written, one.version, one.operation]), [[true, 2, 'md-1'], [true, 2, 'md-1']]);
+  assert.equal((await env.buffer.snapshot(env.id)).version, 2);
+  await person(env, `${await textNow(env)}人加的。\n`);
+  const replayed = await env.write(input);
+  assert.deepEqual([replayed.written, replayed.version, replayed.hash], [true, 2, twice[0].hash]);
+  assert.ok((await textNow(env)).endsWith('人加的。\n'));
+  await assert.rejects(env.write({ operation: 'md-1', edits: [{ old: '丢内容', new: 'x' }] }), { code: 'operation_reused' });
+  await assert.rejects(env.write({ operation: '../x', edits: input.edits }), { code: 'invalid' });
+});
+
+test('别的格式、工作目录之外的文件照样拒绝', async (t) => {
+  const env = await start(t);
+  await assert.rejects(env.tools.read({ file: 'board.board.json' }, 's1'), { code: 'not_board' });
+  const other = await tempDir('coda-artifacts-other-');
+  await writeFile(join(other, 'x.md'), 'x');
+  await assert.rejects(env.tools.read({ file: join(other, 'x.md') }, 's1'), { code: 'outside_workspace' });
+});
+
+test('以后进清单的两个工具：结构齐全、说明是中文', () => {
+  assert.deepEqual(TEXT_PROTOCOL.permissions.use.operations, Object.keys(TEXT_PROTOCOL.operations));
+  for (const operation of Object.values(TEXT_PROTOCOL.operations)) {
+    assert.match(operation.description, /[\p{Script=Han}]/u);
+    assert.deepEqual(operation.input.required, ['file']);
+    assert.equal(operation.input.additionalProperties, false);
+  }
+});

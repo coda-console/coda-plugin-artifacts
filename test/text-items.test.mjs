@@ -44,7 +44,7 @@ test('文本：交出开一轮（基准版本是文本当时的版本）；带�
   const opened = await itemOf(env, item);
   assert.deepEqual([opened.state, opened.base, opened.to], ['delivered', 1, 's1']);
   const { receipt, item: attributed, inferred, notice } = await env.comments.agentWrite(env.id, set('改了第二行'), { session: 's1', item });
-  assert.deepEqual([attributed, inferred, notice, Object.hasOwn(receipt, 'version')], [item, false, null, false], '回执不变：条目的版本从版本记录里读');
+  assert.deepEqual([attributed, inferred, notice, receipt.version], [item, false, null, 2], '回执带现在的版本号');
   assert.equal(await body(env), '改了第二行');
   const started = await itemOf(env, item);
   assert.deepEqual([started.state, started.versionPoint], ['processing', 2]);
@@ -53,7 +53,7 @@ test('文本：交出开一轮（基准版本是文本当时的版本）；带�
   assert.deepEqual(ops.filter((line) => line.actor === 'agent').map((line) => [line.path, line.item, line.v]), [[TEXT_PATH, item, 2]]);
   const { versions } = await env.call('versions', { file: NAME });
   assert.deepEqual(versions.map((line) => [line.version, line.item]), [[2, item], [1, undefined]]);
-  assert.deepEqual(Object.keys(versions[0]), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'item', 'changed']);
+  assert.deepEqual(Object.keys(versions[0]), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'item', 'operation', 'changed']);
   assert.deepEqual(Object.keys(versions[1]), ['version', 'from', 'first', 'at', 'actor', 'session', 'mine', 'changed']);
 });
 
