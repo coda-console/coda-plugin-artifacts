@@ -8,7 +8,8 @@
 // 种子固定；MARKDOWN_HISTORY_SEEDS=起-止 可以换一段。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { stands, startOf } from '../plugin/lib/text/origin.mjs';
+import { wordwise } from '../plugin/lib/text/diff.mjs';
+import { stands, startOf, takeBack } from '../plugin/lib/text/origin.mjs';
 import { changesBetween } from '../plugin/lib/text/sync.mjs';
 import { textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { headlessEditor, histories } from './support/headless-markdown.mjs';
@@ -16,6 +17,11 @@ import { random } from './support/random.mjs';
 
 const { own, original, changes: { Adopted, arriving, typed, waits }, EditorState, Transaction } = histories;
 const [FIRST, LAST] = (process.env.MARKDOWN_HISTORY_SEEDS ?? '1-600').split('-').map(Number);
+/** 各种情形都走到了：只对默认那一段要求，指定了种子（单跑一颗）时不管。 */
+const covered = (total) => {
+  if (process.env.MARKDOWN_HISTORY_SEEDS) return;
+  for (const [key, value] of Object.entries(total)) assert.ok(value > 0, key);
+};
 const PEOPLE = 'abcdefgh甲乙丙\n';
 const seeds = function* () {
   for (let seed = FIRST; seed <= LAST; seed += 1) yield seed;
@@ -163,7 +169,7 @@ test(`随机 ${FIRST}–${LAST}，没有冻住的时候：每撤、每重做一�
   const total = { far: 0, steps: 0 };
   for (const seed of seeds()) for (const [key, value] of Object.entries(alike(seed))) total[key] += value;
   t.diagnostic(`别处的改动 ${total.far} 次，收尾时对过 ${total.steps} 下`);
-  assert.ok(total.far > 0);
+  covered({ far: total.far });
 });
 
 /* ---------- 有冻住的 ---------- */
@@ -319,7 +325,7 @@ test(`随机 ${FIRST}–${LAST}，别处往人打的字里写：撤到底再重�
   const total = { frozen: 0, checked: 0, behind: 0, untouched: 0 };
   for (const seed of seeds()) for (const [key, value] of Object.entries(apart(seed))) total[key] += value;
   t.diagnostic(`冻住 ${total.frozen} 段（其中 ${total.behind} 次还有能重做的），核对过 ${total.checked} 段次；没写过的段落 ${total.untouched} 段回到最初`);
-  assert.ok(total.frozen > 0 && total.behind > 0 && total.untouched > 0);
+  covered(total);
 });
 
 /* ---------- 掺着采纳 ---------- */
@@ -331,8 +337,8 @@ const LINES = 4;
  * 场地把这几处各记一份：现在什么字、每个字是不是人打的（h）、历史里哪几步动过它、那几步在它上面还作不作数：冻住了（`dead`），
  * 或别处删掉过它一截（`cut`：历史里的位置从此只盖住剩下的那半截，补齐了也一样）。
  *
- * 规矩只有一条：采纳那一步的撤销、重做，每一处要么整处换掉，要么原样不动；重做只放回上次撤销退掉的。它另有一份不看这本账的
- * 核对（`whole`）。`refill`：别处删了一半的，有时又补齐。
+ * 规矩只有一条：采纳那一步的撤销、重做，每一处要么整处换掉，要么原样不动；撤销只看还在生效的几处，重做只放回上次退掉的几处。它另有
+ * 一份不看这本账的核对（`whole`），下面还有一个更不客气的场地（{@link facts}）。`refill`：别处删了一半的，有时又补齐。
  */
 function adopting(seed, refill) {
   const rng = random(seed);
@@ -362,7 +368,7 @@ function adopting(seed, refill) {
   let now = 0;
   const editor = headlessEditor(render(), { now: () => (now += 1000), tools, onChange() {} });
   /**
-   * 能撤的、能重做的：{ adopted, sites, moved: 上次撤销退掉了哪几处, all: 那次是不是整次 }。
+   * 能撤的、能重做的：{ adopted, sites, live: 还在生效的几处, off: 上次撤销退掉的几处 }。
    * 一处 { piece, was（那一步之前的字）, to（之后的字）, dead, cut }。
    */
   let done = [];
@@ -414,7 +420,7 @@ function adopting(seed, refill) {
 
   /**
    * 采纳的一步在 `sites` 这几处从 `old` 换到 `next`：位置都作数的照位置；不然按字整次（`words`：认不认得出）；再不然只换作数的。
-   * 换过的几处，这一步的位置又作数了；没照位置换的几处，那一摞里更早的（`rest`）从此不作数。回答动了哪几处、是不是整次。
+   * 换过的几处，这一步的位置又作数了；没照位置换的几处，那一摞里更早的（`rest`）从此不作数。回答动了哪几处。
    */
   const swap = (sites, old, next, rest, words) => {
     const right = sites.filter((site) => exact(site, site[old]));
@@ -434,7 +440,7 @@ function adopting(seed, refill) {
     }
     if (byWords) total.words += 1;
     else if (!all && right.length > 0) total.parts += 1;
-    return { moved, all: all || byWords };
+    return moved;
   };
 
   /** 按一下：该变成什么样，从最上面一步一步推，推到正文变了为止。回答变没变。 */
@@ -449,9 +455,10 @@ function adopting(seed, refill) {
           return true;
         }
       } else {
-        const { moved, all } = swap(step.sites, 'to', 'was', [done, []], () => step.sites.every(({ piece: one, to }) => has(one, to)));
-        Object.assign(step, { moved, all });
-        if (moved.length > 0) return true;
+        const { sites, live } = step;
+        step.off = swap(live, 'to', 'was', [done, []], () => live.length === sites.length && sites.every(({ piece: one, to }) => has(one, to)));
+        step.live = live.filter((site) => !step.off.includes(site));
+        if (step.off.length > 0) return true;
       }
       total.skipped += 1;
     }
@@ -461,14 +468,16 @@ function adopting(seed, refill) {
     let changed = false;
     while (undone.length > 0) {
       const step = undone.at(-1);
-      const { adopted, sites, moved, all } = step;
-      const words = () => all && moved.every(({ piece: one, was }) => has(one, was));
-      const moves = adopted ? moved.length > 0 && (words() || moved.some((site) => exact(site, site.was))) : !sites[0].dead;
+      const { adopted, sites, live, off } = step;
+      const words = () => off.length === sites.length && sites.every(({ piece: one, was }) => has(one, was));
+      const moves = adopted ? off.length > 0 && (words() || off.some((site) => exact(site, site.was))) : !sites[0].dead;
       // 变过了：紧接着什么也不变的一起带回来，会变的留给下一下。
       if (changed && moves) break;
       done.push(undone.pop());
-      if (adopted) swap(moved, 'was', 'to', [[], undone], words);
-      else if (moves) put(sites[0].piece, sites[0].to);
+      if (adopted) {
+        const back = swap(off, 'was', 'to', [[], undone], words);
+        Object.assign(step, { live: sites.filter((site) => live.includes(site) || back.includes(site)), off: [] });
+      } else if (moves) put(sites[0].piece, sites[0].to);
       changed ||= moves;
     }
     return changed;
@@ -579,7 +588,7 @@ function adopting(seed, refill) {
       log.push(`采纳 → ${JSON.stringify(after)}`);
       const by = (adoption) => (text) => (stands(adoption, text) ? startOf(adoption, text) : null);
       editor.port.step(changes, undefined, undefined, { back: by({ before, after }), forth: by({ before: after, after: before }), between: changesBetween });
-      record({ adopted: true, sites });
+      record({ adopted: true, sites, live: sites, off: [] });
       total.adopted += 1;
     } else if (roll < 0.36) {
       const words = fresh(3);
@@ -630,11 +639,138 @@ test(`随机 ${FIRST}–${LAST}，掺着采纳：每撤、每重做一下都和�
   const total = {};
   for (const seed of seeds()) for (const refill of [false, true]) for (const [key, value] of Object.entries(adopting(seed, refill))) total[key] = (total[key] ?? 0) + value;
   t.diagnostic(`采纳 ${total.adopted} 次；别处改走 ${total.away}、改回 ${total.back}、改旁边打的 ${total.near}、删一半 ${total.half}（又补齐 ${total.refill}）次；撤销、重做 ${total.presses} 下：按字整次换 ${total.words}，只换一部分 ${total.parts}，越过没用的 ${total.skipped}`);
-  for (const [key, value] of Object.entries(total)) assert.ok(value > 0, key);
+  covered(total);
 });
 
 // 9200902、9205295：只退掉一部分的采纳，重做成了整次，盖掉、补回了别处改过的字；148：撤销时跳过的一处带坏了别的采纳的重做；
 // 121：什么也退不掉的一步随着重做带回来，多出半截字。
 test('掺着采纳的回归种子', () => {
   for (const seed of [121, 148, 9200902, 9205295]) for (const refill of [false, true]) adopting(seed, refill);
+});
+
+/* ---------- 掺着采纳，只看实际发生的 ---------- */
+
+/**
+ * 上面那本账推演的办法和代码一样，规则想错了两边会一起错。这里不推演，只看正文里实际发生了什么：每处各占一行、行首唯一；某一处上一次
+ * 真的变了是因为采纳或重做，就记「生效」，是因为撤销，就记「退掉」；别处改字不改这笔账。撤销只许动生效的，重做只许动退掉的；重做动了
+ * 几处，没动的几处从此两边都不许再动。
+ *
+ * 别处写的多半从这一行采纳过的旧值、新值，和现在值的半截里挑，专门去撞；有的采纳回执迟到（先占位置，字当别处的改动到，中间又让别处改过，
+ * 只补记得了一部分）。
+ */
+function facts(seed) {
+  const rng = random(seed);
+  const total = { adopted: 0, late: 0, partly: 0, presses: 0, moved: 0, some: 0, again: 0, clash: 0 };
+  let serial = 1000 + rng.int(50);
+  const fresh = () => String((serial += 1 + rng.int(60)));
+  const doc = `${Array.from({ length: LINES }, (_, n) => `${n}「${fresh()}」`).join('\n')}\n尾\n`;
+  let now = 0;
+  const editor = headlessEditor(doc, { now: () => (now += 1000), tools, onChange() {} });
+  const log = [JSON.stringify(doc)];
+  const fail = (rule) => assert.fail(`种子 ${seed}：${rule}\n${log.join('\n')}`);
+  /** 每行：值从哪到哪、什么字。值后面隔一个空格是人打的单位。 */
+  const values = (text = editor.text()) => Array.from({ length: LINES }, (_, n) => {
+    const found = new RegExp(`^${n}「(\\S*?)(?: [^」\n]*)?」$`, 'm').exec(text) ?? fail(`${n} 行乱了：${JSON.stringify(text)}`);
+    return { from: found.index + 2, to: found.index + 2 + found[1].length, text: found[1] };
+  });
+  /** 每次采纳：改了哪几行，各从什么换成什么，此刻算什么。`late`：回执迟到的。 */
+  const adoptions = [];
+  const turns = (before, after) => {
+    const by = (adoption) => (text) => (stands(adoption, text) ? startOf(adoption, text) : null);
+    return { back: by({ before, after }), forth: by({ before: after, after: before }), between: (one, other) => wordwise(one, changesBetween(one, other)) };
+  };
+  /** 别处写 `n` 行的值；不给写成什么就挑一个。 */
+  const other = (n, given) => {
+    const { from, to, text } = values()[n];
+    const near = adoptions.flatMap(({ sites }) => sites).filter((site) => site.row === n);
+    const roll = rng.next();
+    const next = given ?? (roll < 0.35 && near.length > 0 ? rng.pick(near).was : roll < 0.7 && near.length > 0 ? rng.pick(near).to : roll < 0.85 ? text.slice(0, 1 + rng.int(text.length)) || fresh() : fresh());
+    if (next === text) return;
+    if (near.some((site) => site.was === next || site.to === next)) total.clash += 1;
+    // 一半照字比出来的写（只写差的那几个字），一半整个换掉。
+    const changes = rng.next() < 0.5 ? changesBetween(text, next).map((one) => ({ ...one, from: from + one.from, to: from + one.to })) : [{ from, to, insert: next }];
+    editor.port.apply(changes, { actor: rng.pick(['agent', 'external']) });
+    log.push(`别处 ${n} 行 ${text} → ${next}`);
+  };
+  /** 别处把一次采纳的几处都写成它换之前（之后）的字，有的先绕一下：看着像整次，其实不是。 */
+  const align = () => {
+    const { sites } = rng.pick(adoptions.slice(-2));
+    const side = rng.pick(['was', 'to']);
+    for (const site of sites) {
+      if (rng.next() < 0.3) other(site.row, fresh());
+      other(site.row, site[side]);
+    }
+  };
+  const adopt = () => {
+    const before = editor.text();
+    const at = values();
+    const rows = at.map((_, n) => n).filter(() => rng.next() < 0.6);
+    if (rows.length === 0) return;
+    const sites = rows.map((row) => ({ row, was: at[row].text, to: fresh(), state: '生效' }));
+    const changes = sites.map(({ row, to }) => ({ from: at[row].from, to: at[row].to, insert: to }));
+    let after = before;
+    for (const { from, to, insert } of changes.toReversed()) after = after.slice(0, from) + insert + after.slice(to);
+    const late = rng.next() < 0.35;
+    log.push(`采纳${late ? '（回执迟到）' : ''} ${sites.map(({ row, was, to }) => `${row} 行 ${was} → ${to}`).join('、')}`);
+    total.adopted += 1;
+    adoptions.push({ sites, late });
+    if (!late) return editor.port.step(changes, undefined, undefined, turns(before, after));
+    total.late += 1;
+    const place = editor.port.keep(() => true);
+    editor.port.apply(changes, { actor: null });
+    for (let n = rng.int(3); n > 0; n -= 1) other(rng.pick(rows));
+    if (!stands({ before, after }, editor.text())) total.partly += 1;
+    place.fill({ ...turns(before, after), part: (text) => takeBack({ before, after }, text) });
+    log.push('  查到写成了');
+  };
+  const press = (key) => {
+    const [before, lit] = [editor.text(), editor.steps()[key]];
+    const old = values(before);
+    editor[key]();
+    const next = values();
+    log.push(`${key}（按钮${lit ? '亮' : '不亮'}）→ ${next.map(({ text }) => text).join('、')}`);
+    total.presses += 1;
+    if ((editor.text() !== before) !== lit) fail('按钮和按了变不变对不上');
+    const rows = next.map((_, n) => n).filter((n) => next[n].text !== old[n].text);
+    if (rows.length === 0) return lit;
+    const [from, to, may] = key === 'undo' ? ['to', 'was', '生效'] : ['was', 'to', '退掉'];
+    const swaps = (site) => rows.includes(site.row) && old[site.row].text.includes(site[from]) && old[site.row].text.replace(site[from], site[to]) === next[site.row].text;
+    const moved = adoptions.find(({ sites }) => sites.filter(swaps).length === rows.length);
+    if (!moved) fail('动了的不是哪一次采纳的整几处');
+    const mine = moved.sites.filter(swaps);
+    if (mine.some(({ state }) => state !== may)) fail(`动了不是${may}的一处：${JSON.stringify(mine)}`);
+    // 该动的正好是全部几处、字又都原样在，就得整次。
+    if (!moved.late && mine.length < moved.sites.length && moved.sites.every((site) => site.state === may && old[site.row].text === site[from])) fail('处处认得出，却只动了一部分');
+    total.moved += 1;
+    if (mine.length < moved.sites.length) total.some += 1;
+    if (moved.partial) total.again += 1;
+    moved.partial = mine.length < moved.sites.length;
+    for (const site of moved.sites) if (site.state === '退掉') site.state = '没了';
+    for (const site of mine) site.state = key === 'undo' ? '退掉' : '生效';
+    return true;
+  };
+  for (let step = 0; step < 30; step += 1) {
+    const roll = rng.next();
+    if (roll < 0.14) adopt();
+    else if (roll < 0.2) {
+      // 紧跟着值打单位：别处再写这个值，会连带冻住它。
+      const { to } = values()[rng.int(LINES)];
+      editor.type(to, to, rng.pick([' px', ' 毫米']));
+      log.push('打单位');
+    } else if (roll < 0.42) press('undo');
+    else if (roll < 0.6) press('redo');
+    else if (roll < 0.7 && adoptions.length > 0) align();
+    else other(rng.int(LINES));
+  }
+  while (press('redo'));
+  while (press('undo'));
+  while (press('redo'));
+  return total;
+}
+
+test(`随机 ${FIRST}–${LAST}，掺着采纳，只看实际发生的：撤销只动还在生效的，重做只动上次退掉的，每一处整处换掉或不动`, (t) => {
+  const total = {};
+  for (const seed of seeds()) for (const [key, value] of Object.entries(facts(seed))) total[key] = (total[key] ?? 0) + value;
+  t.diagnostic(`采纳 ${total.adopted} 次，回执迟到 ${total.late}（只认得出一部分 ${total.partly}）；别处写出采纳用过的值 ${total.clash} 次；撤销、重做 ${total.presses} 下，动了采纳的 ${total.moved}，其中只动一部分 ${total.some}，动过一部分之后又动 ${total.again}`);
+  covered(total);
 });

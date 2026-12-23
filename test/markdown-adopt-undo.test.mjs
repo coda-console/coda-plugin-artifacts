@@ -649,6 +649,66 @@ test('回答丢了、后来查到写成了的采纳，换成平常的一步之�
   assert.equal(await press(w, 'undo'), '宽度是 96 pt。\n高度是 70。\n');
 });
 
+test('迟到的回执只补记得了一处：撤掉它之后，重做也只放回这一处，不当成整次', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n');
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  const accepted = w.server().replace('40', '96').replace('30', '60');
+  w.world.server.commit(accepted, 'person');
+  await w.settle();
+  w.other((text) => text.replace('96', '98'));
+  await w.settle();
+  late.fill(accepted);
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 98。\n高度是 30。\n');
+  for (const [from, to] of [['98', '40'], ['30', '31'], ['31', '30']]) {
+    w.other((text) => text.replace(from, to));
+    await w.settle();
+  }
+  // 宽度的 40 是助手写的，这次采纳没退过它；高度的位置让助手写过了，重做放不回去。
+  assert.equal(await press(w, 'redo'), '宽度是 40。\n高度是 30。\n');
+});
+
+test('重做只放回了一处：再撤销只退这一处，别处后来写出一样的字也不算采纳写的', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n');
+  await w.adopt((text) => text.replace('40', '96').replace('30', '60'));
+  assert.equal(await press(w, 'undo'), '宽度是 40。\n高度是 30。\n');
+  w.other((text) => text.replace('40', '50'));
+  await w.settle();
+  assert.equal(await press(w, 'redo'), '宽度是 50。\n高度是 60。\n');
+  w.other((text) => text.replace('50', '96'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 96。\n高度是 30。\n');
+  assert.equal(await press(w, 'redo'), '宽度是 96。\n高度是 60。\n');
+});
+
+test('迟到的回执还没换成平常的一步就撤了它：从此照一样的规矩，重做只放回一处，再撤销也只退这一处', async () => {
+  const w = start('宽度是 40。\n高度是 30。\n尾。\n');
+  const hold = w.world.sync.hold();
+  const late = hold.keep(() => true);
+  hold.release();
+  // 占了之后打过字又撤了：有等着重做的，占的那一步先留着。
+  w.type('尾', '一');
+  await w.settle();
+  w.undo();
+  await w.settle();
+  const accepted = w.server().replace('40', '96').replace('30', '60');
+  w.world.server.commit(accepted, 'person');
+  await w.settle();
+  late.fill(accepted);
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 40。\n高度是 30。\n尾。\n');
+  w.other((text) => text.replace('40', '50'));
+  await w.settle();
+  assert.equal(await press(w, 'redo'), '宽度是 50。\n高度是 60。\n尾。\n');
+  w.other((text) => text.replace('50', '96'));
+  await w.settle();
+  assert.equal(await press(w, 'undo'), '宽度是 96。\n高度是 30。\n尾。\n');
+  assert.equal(await press(w, 'redo'), '宽度是 96。\n高度是 60。\n尾。\n');
+  assert.equal(await press(w, 'redo'), '宽度是 96。\n高度是 60。\n尾一。\n');
+});
+
 test('打了马上又删掉的字留下空的一步：按一下撤销越过它，按钮不为它亮', async () => {
   const w = start('甲段。\n');
   w.type('甲段。', '字');
