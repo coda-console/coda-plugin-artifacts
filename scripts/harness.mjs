@@ -69,6 +69,7 @@ import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+import { LOOK_CHECKS, lookChecks } from './harness-look.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -111,6 +112,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-before-reset', 'send-all-row-outcome', 'send-all-row-actual-none', 'send-all-row-actual-more', 'restore-later-follows', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
   // 助手的可调方案（harness-proposals.mjs）
   ...PROPOSAL_CHECKS,
+  // 白板的画面（harness-look.mjs）
+  ...LOOK_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -1283,6 +1286,8 @@ try {
   });
   await step('edit-text', '基本编辑：改已有形状的文字', async () => {
     const before = await moduleDoc('elements/e4');
+    // 上一步的便签还选着，它的浮条可能盖着 e4。
+    await key('Escape', 'Escape', 27);
     await mouseClick(await center('#root [data-wb-id="e4"]'), 2);
     await until('e4 进入打字状态（可编辑元素获得焦点）', async () => (await typingText()) !== null);
     await key('a', 'KeyA', 65, process.platform === 'darwin' ? 4 : 2, ['selectAll']);
@@ -1888,6 +1893,7 @@ try {
     await b2Checks(harness());
   }
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();
