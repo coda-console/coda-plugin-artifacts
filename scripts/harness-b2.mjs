@@ -221,7 +221,7 @@ export async function b2Checks(h) {
     const disabled = () => evaluate(view(), `(${button}).getAttribute('aria-disabled') === 'true'`);
     if (await disabled()) throw new Error(`有 ${expected.length} 条可交，按钮却不可点`);
     // 目标会话选「同目录的会话」，一次点击：tell 恰好多一次，发到那个会话，信里是这几条。
-    await evaluate(view(), `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(h.OTHER)}`);
+    await evaluate(view(), `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(h.OTHER)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const before = h.told.length;
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until('tell 多了一次', () => h.told.length === before + 1);
@@ -310,7 +310,7 @@ export async function b2Checks(h) {
 
   await step('hide-markers', '隐藏批注标记：勾上后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
     await closeAllCards().catch(() => {});
-    await evaluate(view(), `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(h.SESSION)}`);
+    await evaluate(view(), `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(h.SESSION)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const pins = () => deepCount('[data-comment-pin]');
     const shownBefore = await until('有图钉', async () => (await pins()) > 0 && (await pins()));
     const threadsBefore = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
