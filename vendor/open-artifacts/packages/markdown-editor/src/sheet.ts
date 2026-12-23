@@ -1,0 +1,140 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 正文的两种画法（编辑、预览）各回答同样几件事：一段字画在哪、滚到哪、现在读到哪、选中了哪段。批注和来回切换只认这些，不管底下是什么。
+ * 位置都是源码里的下标，屏幕上的都是视口坐标（像素）。
+ */
+import { StateEffect, StateField, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import type { TextRange } from '@openartifactsai/runtime';
+
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface Sheet {
+  /** 滚的是它。 */
+  readonly scroller: HTMLElement;
+  /** 跟着正文一起滚的一层，从正文的左上角算；标记挂在这里。 */
+  readonly rail: HTMLElement;
+  /** 一段字的四边（视口坐标）；滚出去的也说，可能是估的。没画出来回答 `null`。 */
+  box(range: TextRange): Box | null;
+  /** 读到哪了：最上面露着的那一行（源码的行号从 1 起，小数是这一行里读过的部分）。在最顶上回答 1。 */
+  reading(): number;
+  /** 滚到那里。 */
+  read(line: number): void;
+  /** 引着的那段字轻轻标出来；`null` 收起。 */
+  light(range: TextRange | null): void;
+  /** 人选中的那段字（源码里的）。没选、选的不在这里回答 `null`。 */
+  selected(): TextRange | null;
+  /**
+   * 正文要换个排法（让出一列）了：记住 `range`（它露着的话，不然最上面那一行）现在在屏幕上多高。
+   * 回答一个函数，排完调它，滚到还在那个高度；可以调不止一次。
+   */
+  hold(range: TextRange | null): () => void;
+  /** 记下现在读到哪，返回回到那里的函数：按正文里的位置记，折行变了、没画过的行量出了真高度也回得去。 */
+  spot(): () => void;
+}
+
+/** 正文顶上留的白（像素），和样式表里的一致。 */
+export const TOP = 14;
+
+export function railIn(scroller: HTMLElement): HTMLElement {
+  const rail = document.createElement('div');
+  rail.className = 'md-rail';
+  scroller.append(rail);
+  return rail;
+}
+
+const setLit = StateEffect.define<TextRange | null>();
+const lit = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const effect of tr.effects) {
+      if (!effect.is(setLit)) continue;
+      const range = effect.value;
+      next = range && range.to > range.from && range.to <= tr.state.doc.length ? Decoration.set(Decoration.mark({ class: 'md-quoted' }).range(range.from, range.to)) : Decoration.none;
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+export const quoted: Extension = lit;
+
+export function sourceSheet(view: EditorView): Sheet {
+  const scroller = view.scrollDOM;
+  const edge = (): number => scroller.getBoundingClientRect().top + TOP;
+  return {
+    scroller,
+    rail: railIn(scroller),
+    box(range) {
+      if (range.to > view.state.doc.length) return null;
+      const [start, end] = [view.coordsAtPos(range.from, 1), view.coordsAtPos(range.to, -1)];
+      const around = view.contentDOM.getBoundingClientRect();
+      const row = start && end && end.top < start.bottom;
+      return {
+        top: start?.top ?? view.documentTop + view.lineBlockAt(range.from).top,
+        bottom: end?.bottom ?? view.documentTop + view.lineBlockAt(range.to).bottom,
+        left: row ? start.left : around.left,
+        right: row ? end.right : around.right,
+      };
+    },
+    reading() {
+      if (scroller.scrollTop <= 1) return 1;
+      const height = edge() - view.documentTop;
+      const block = view.lineBlockAtHeight(height);
+      const part = block.height > 0 ? Math.min(0.99, Math.max(0, (height - block.top) / block.height)) : 0;
+      return view.state.doc.lineAt(block.from).number + part;
+    },
+    read(at) {
+      if (at <= 1) {
+        scroller.scrollTop = 0;
+        return;
+      }
+      const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(at)));
+      const position = line.from + Math.floor(line.length * (at % 1));
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: TOP }) });
+    },
+    light: (range) => view.dispatch({ effects: setLit.of(range) }),
+    hold(range) {
+      const { top, bottom } = scroller.getBoundingClientRect();
+      const heightOf = (at: number): number | undefined => view.coordsAtPos(Math.min(at, view.state.doc.length), 1)?.top;
+      let at = range?.from ?? -1;
+      let was = at < 0 ? undefined : heightOf(at);
+      if (was === undefined || was < top || was > bottom) {
+        at = view.lineBlockAtHeight(edge() - view.documentTop).from;
+        was = heightOf(at);
+      }
+      return () => {
+        // 按位置交给编辑器滚：它量过真实行高才动，改像素会被还没更新的总高卡住。
+        if (was !== undefined) view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: was - top }) });
+        // 只有行内边距变时编辑器不一定自己重量行高。
+        view.requestMeasure();
+      };
+    },
+    spot() {
+      const { doc } = view.state;
+      const from = scroller.scrollTop;
+      const snapshot = view.scrollSnapshot();
+      return () => {
+        // 正文改过，记下的位置对不上了：按像素回去。
+        if (view.state.doc === doc) view.dispatch({ effects: snapshot });
+        else scroller.scrollTop = from;
+      };
+    },
+    selected() {
+      const { from, to } = view.state.selection.main;
+      return trim(view.state.doc.sliceString(from, to), from);
+    },
+  };
+}
+
+/** 去掉两头的空白；什么都不剩回答 `null`。 */
+export function trim(text: string, from: number): TextRange | null {
+  const start = text.length - text.trimStart().length;
+  const end = text.trimEnd().length;
+  return end > start ? { from: from + start, to: from + end } : null;
+}

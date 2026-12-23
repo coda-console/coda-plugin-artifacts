@@ -1,0 +1,17 @@
+{
+  "name": "@openartifactsai/markdown-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Coda Artifacts: the Markdown document editor. Source editing with CodeMirror, a sanitized preview; what is on disk is the only truth.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@openartifactsai/editor-kit": "0.26.3",
+    "@openartifactsai/runtime": "0.26.3",
+    "@openartifactsai/ui": "0.26.3"
+  },
+  "license": "Apache-2.0"
+}

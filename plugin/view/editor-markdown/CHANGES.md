@@ -1,0 +1,307 @@
+# 改动清单
+
+本目录的 OA 源码以上游 Release 0.26.3（提交 `d1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954`）为起点，之后由 Coda Artifacts 直接修改。这里列出相对起点的全部改动。
+
+- Open Artifacts 以 Apache-2.0 许可发布（见 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
+- 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向本清单。
+- 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
+- 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
+
+## 2026-12-23：文档编辑器评审后改的
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/posting.ts`（新增） | 从 `remarks.ts` 挪出来：新批注等模块收下正文才建，等不到不建、草稿留着；等的时候人取消或搁下了也不建。原来最多等 2 秒，等不到照样建。不碰页面，单测直接用。 |
+| `editor-kit/src/collab/history.ts` | 恢复前的 `settle` 失败时不恢复，说明原因；原来失败了照样恢复。只有文档编辑器给了 `settle`。 |
+| `markdown-editor/src/document.tsx` | 恢复旧版本前正文没被收下就不恢复；文件没了的除外（正是要找回来）。 |
+| `markdown-editor/src/panel.ts` | 编辑器卸下后，没交出去的采纳不再接着等。 |
+| `markdown-editor/src/tune.tsx` | 组字结束后排的定时器，卸下时取消，不再轮询。 |
+| `runtime/src/capabilities.ts` | `settled()` 的说明写准：等的是宿主收下，不是写回磁盘。只有注释。 |
+
+## 2026-12-23：文档的编辑、合并、批注锚补随机测试时改的
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/changes.ts`（新增） | 从 `editor.ts`、`marks.ts`、`document.tsx` 挪出来：别处来的改动怎么标、撤销重做、这次改了哪几处。不碰页面，随机测试直接用。记着哪些字是人打的（`typed`），别处的改动能挪位置而结果不变时，不切开它们；采纳写进来的字按打的字记（`Adopted`）；别处的插入、删除、替换在结果不变的几种比法里挑括号成对的，撤销不剩半截；人写的一整行被别处改写了大半的，整行算别处的，撤销不从里面抽字；提交期间的记账（`hold`、`holding`、`isPlacing`）也在这里。撤销、重做和按钮遇到占着的位置怎么办，经 `waits` 问 `placing.ts`；`stepsWatcher` 在按钮该亮灭的样子变了时才说。 |
+| `markdown-editor/src/keeper.ts`（新增） | 从 `remarks.ts` 挪出来：停手存锚。草稿发出去成了线程，位置接着用；早一点的列表里漏掉的线程，位置不丢；锚没存上的，批注有变化时再试，没连上的隔 1、2、5、15 秒自己再试；字都存着时，别处改过正文也停手核对一次；草稿发出去的回答一到就按编号接上位置；送来的锚指到另一处一样的话时换回来（正文没变只换一次）；发草稿时先核对再建锚，说不准的用选中时的那句。 |
+| `markdown-editor/src/tracker.ts` | 别处整份重写、恢复时，按改之前的前后文再对一下，不挂到重复的另一句上，说不准的先脱开；上次没存上的，没人打字也接着存；猜到的位置停手时重新找；存着的锚换了、照它找不到时先留在原处，并再核对一次（猜来的不留）；引文没了时，别处同样的一句算不算由宿主的算法说了算；`certain`：马上要建锚的先核对，猜来的不给。 |
+| `markdown-editor/src/marks.ts` | 冲突两份各在哪用宿主给的 `parts`，不再自己猜。 |
+| `markdown-editor/src/editor.ts` | CodeMirror 读屏念的「Selection deleted」给了中文。 |
+| `runtime/src/capabilities.ts` | `TextConflict` 加 `parts`，`mine`、`theirs` 是现在的字；`TextTools.locate` 多可选的 `hint`，另加 `realign`。只有类型。 |
+| `ui/src/history.tsx` | 每一处改动写「新增、修改、删除」，原来是 added、edited、deleted。白板的版本面板跟着变。 |
+
+## 2026-12-23：文档的批注和版本
+
+白板已有的批注、版本组件接到文档上；和格式无关的部分从白板挪进 `editor-kit`，白板改成引它，行为不变；样子只有一处不同：版本列表里每一处改动的标签从英文改成了中文（上一节的 `ui/src/history.tsx`）。做法见仓库的 `docs/plan-markdown.md` 第 6 节。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/` | 加 `document.tsx`（把各块接在一起）、`sheet.ts`、`tracker.ts`、`remarks.ts`、`RemarksView.tsx`、`Versions.tsx`、`folded.ts`、`lists.ts`、`tuning.ts`（面板的接缝）。`preview.ts` 的每一块记着源码的行，和源码互相对得上；网页链接交给宿主。`marks.ts` 的冲突按钮改成「只留这份」「都留」。「刚改过」只亮助手真改过的行，整行插入、删除时挨着的行不亮。挂在 `window.codaMarkdown` 的多了 `history`、`comments`、`steps`。样式引 `ui`、`editor-kit` 的，构建加 Tailwind。 |
+| `runtime/src/capabilities.ts` | `text` 能力加 `tools`、`settled()`、`caughtUp()`、`resolve(…, 'both')`；加 `links` 能力的类型。只有类型。 |
+| `editor-kit/src/collab/restore-points.ts` | 从 `whiteboard-editor/src/collab/` 挪来（「回到这条之前」）。 |
+| `editor-kit/src/collab/coalesce.ts` | 从 `whiteboard-editor/src/collab/` 挪来（按会话分开排队读取），内容没改；白板的 `collab/asks.ts` 改成从 `editor-kit` 引。 |
+| `editor-kit/src/collab/history.ts`、`HistoryViews.tsx` | 中文；加停下、「之后还有谁的改动」、范围切换、看旧版时顶上那一条（从 `whiteboard-editor/src/services/version-history.ts`、`ui/VersionHistory.tsx` 挪来）。去掉没有编辑器用的平移缩放预览框。 |
+| `editor-kit/src/collab/side-panels.ts`（新增） | 右边一次只开一个面板；从列表点开一条时放出藏着的标记（从 `whiteboard-editor/src/collab/comments.ts` 挪来）。 |
+| `editor-kit/src/collab/CommentList.tsx` | 可选的 `words`、`note`：整份内容叫什么、每行旁边补一句。不给就是白板的话。 |
+| `editor-kit/src/collab/comments.ts` | 整份内容的锚可以是空串（原来当成没有，「添加批注」点了没反应）。 |
+| `editor-kit/src/react.ts`、`index.ts` | 多导出 `Avatar`、`panelDocked` 和上面几样。 |
+
+## 2026-12-23：文档（Markdown）编辑器
+
+一个新的包，和白板编辑器并列，不引白板的任何东西；白板的源码没有改。分层见仓库的 `docs/plan-markdown.md` 第 6 节。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/`（新增） | 源码编辑（CodeMirror 6）和净化过的预览（markdown-it、DOMPurify），两边都改了的地方两份都留、上面带按钮，助手刚改过的行亮一下。只认宿主给的 `text` 能力，不知道哈希和重发。挂在 `window.codaMarkdown`：`mount(容器, 作用域)` 和 `modes`（编辑、预览的切换，按钮由宿主画）。还没定的取舍都在 `src/choices.ts`。 |
+| `runtime/src/capabilities.ts` | 加 `text` 能力的类型（`TextCapability` 等），`CapabilityMap` 多一项。只有类型，白板的产物不变。 |
+| `editor-kit/package.json` | 加一个出口 `./session`（`connectHost`）：总入口会带上 React、zustand，文档编辑器现在用不到。 |
+
+## 2026-12-23：文档上的可调面板
+
+和白板共用面板里和格式无关的部分（`editor-kit/src/proposals.ts`，见下一节）。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/panel.ts`（新增） | 文字怎么回答 `ProposalFormat`：整份文字是一个文档（按文件自己的换行写法，正文里一个换行也不剩时用原来的那种）；改过哪几处按差异认（宿主给的纯函数）；写好的改动当人的一步套进编辑器，提交期间同步核心压住；打字、点正文时效果收起、取值留着。不确定写没写成时放开同步、留着撤销的位置，查到写成了等字到了再填。回执到了而字还没到时先占住位置，等满 10 秒不再占着面板，字到了照样补上。没有画面代码。 |
+| `markdown-editor/src/placing.ts`（新增）、`runtime/src/capabilities.ts`（`holding`、`step`） | 采纳这一步放在它发生的位置：提交期间人打的字在撤销历史里仍排在采纳之后（先退字、再退采纳），重做不丢。提交的那一下里撤销、重做不响应（按键、`historyUndo`、外壳按钮三处都拦）；打的字和采纳改到同一处时做不到，采纳记在最上面。回答丢到了总时限、不知道写没写成时不再按着：提交开始处先占一步什么也不改的（`keep`），查到写成了，没有等着重做的步子就把它换成平常的一步（撤到它、套上采纳、撤掉的原样放回；整批字没变，`document.tsx` 不让批注跟着挪，滚动位置照旧），还有的话先按字认、重做那一摞空了再换；正文越过依据起（改动可能已经在里面），撤销停在占的那一步上等它了结：写成了退它，没写成照常退更早的，等的时候按重做是取消，又打了字不再等；在那之前撤销越过它。撤销、重做的按钮按此刻按下去有没有用亮灭。占位置不丢掉能重做的步子。提交期间打了又删掉的字，不再让同一步在历史里记两遍。提交途中人回到正文，画面让开，没写成也不再盖回去（`panel.ts`）。采纳那一步另带记号，别处改写过它改的地方之后，回到采纳后的样子才按整份退回，会粘行的剩字补回原样（`TextTurns`，`editor.ts` 在撤销、重做之后交给它看）。 |
+| `markdown-editor/src/effect.ts`、`preview-marks.ts`（新增） | 画效果：编辑里盖一份只读的正文，预览里逐块比出改过的块、块里只标改了的字（表格、代码块整块）。行里删的字画竖线，整行整节删掉留一行占位（只画，选不中）。换内容时按最上面起第一个换完还在的行对齐，人没滚过就一直按它。点效果回到正文只认没拖动、也没选中文字的点击。真的那份一个字不动。 |
+| `runtime/src/capabilities.ts` | `EffectMarks` 多 `cuts`（行里删字的位置）、`gone`（整行删掉的地方：几行、第一行的字）；`gaps` 只剩「换成了更少的几行」。只有类型。 |
+| `editor-kit/src/collab/tune-words.ts`（新增）、`react.ts`、`markdown-editor/src/tune.tsx`、`whiteboard-editor/src/collab/proposals.tsx` | 采纳后那一行里的取值两边共用一份，每项写成「名字：值」，用「 · 」隔开。 |
+| `editor-kit/src/collab/TunePanel.tsx`、`cds/comments.css`、`cds/comments-css.ts` | 底部按钮栏不压住正在用的控件：控件按按钮栏高度留 `scroll-margin`（只给控件，按钮栏自己的按钮不算被挡）；点完、拖完、聚焦后把压着的控件提上来，按着的时候不动。 |
+| `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`sheet.ts`、`preview.ts`、`styles.css` | 带面板的气泡在宽屏开着时正文往左让开一列（「全部批注」开着时气泡在它左边；两列放得下正文也让两列，放不下正文不动、气泡贴着引文；让开后正文不足 280 像素的贴底、正文不动），按读着的那一行对齐滚动；编辑里按正文位置滚，不改像素（行高是估的），关掉气泡回到原处也按位置记（`Sheet.spot`）。`preview.ts` 的「源码和画出来的字」抽成 `wordsIn` 共用。 |
+| `markdown-editor/src/tune.tsx`（新增）、`document.tsx`、`main.ts`、`editor.ts`、`choices.ts`、`styles.css` | `tuning.ts` 这道接缝的面板一半：气泡里用 `editor-kit` 的 `TunePanel`，看效果时让标记让开；`document.tsx` 在有批注、宿主给了 `proposals` 时接上，采纳套进来之后核对一次锚。 |
+| `runtime/src/capabilities.ts` | `TextEditorPort.step`（已经写进去的改动当人的一步套进来，第四个参数 `TextTurns` 供撤销按字认）、可选的 `holding`、`keep`（先占撤销的一步，`TextPlace`；参数说改动看得见了没有、是不是占在最上面）、`recheck`（看得见与否可能变了）；`TextBinding` 多 `raw`、`lined`（一个换行也不剩的文字上算出来的，用文件原来的换行写法）、`version`、`hold`（多 `has`、`keep`）、`keep`、`recheck`，`caughtUp` 按同步核心的账判（正在现取、纪元对不上时不算）；`ProposalsCapability` 多可选的 `text`（`TextProposals`：采纳改到哪几处、从哪份文字算、怎么画、面板上的话）。只有类型，白板的产物不变。 |
+
+## 2026-12-23：助手的可调方案（批注气泡里的面板）
+
+助手在批注里给一块带控件的面板，人拖动时白板当场变样（只在这个窗口里，不写文件），点「采纳」才写进去、算一步。设计见仓库的 `docs/runtime.md` 第 4 节。路径相对 `packages/`。没有这项能力的宿主照旧，面板不出现。
+
+规则只有一条：**画的读「画出来的白板」，算写入的读真的白板**。
+
+### 看效果：盖一层再画，不动文档
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/state/shown-board.ts`（新增） | `useShownBoard`：平时就是 `useBoard` 的那一份（同一个引用，不多渲染）；看效果时在真的白板上盖「路径 → 文档或 null」，按写进去之后的样子算出来（同一套合并、规整、箭头跟随）。真的白板变了就在新内容上重新盖。不产生写入、不进撤销、不发出去；去掉就是原样。 |
+| `whiteboard-editor/src/services/sync.ts` | 把盖一层要用的算法交给上面那个文件；新增 `syncForProposals()`：取真的文档、等改动存完、采纳后记撤销的一步。`reserve()` 在提交之前占住撤销栈里的位置，回一个函数，写成之后把前后两份交给它（不看事件到时白板的样子）；重做用撤销时真正退掉的反向差别，再撤销用重做时真正放回的。确实没写成才交 `null`、位置归还；不确定写没写成时位置先留着。`reserve(there)` 的 `there` 说改动可能已经在白板上了没有：是的话撤销等这一步有着落。`recheck()`：`there()` 的回答可能变了时叫它，撤销、重做按钮跟着亮、灭。 |
+| `whiteboard-editor/src/elements/ElementsLayer.tsx`、`elements/hooks.ts`、`elements/LockMarks.tsx`、`elements/CardViews.tsx`、`selection/SelectionOverlay.tsx`、`collab/CommentPins.tsx` | 只管画的地方改读 `useShownBoard`：元素、箭头、锁、选中框、批注标记一起跟着效果走。 |
+| `whiteboard-editor/src/tools/gesture.ts` | 只在效果里存在、白板上还没有的元素点不中。 |
+| `whiteboard-core/src/settle.ts`（新增）、`index.ts` | `settleDocuments(文档, 改动)`：把算法交回的改动换成写出再读回之后的样子（用写回文件的同一套读写和规整），认不出的列出来并说得出是哪个（「新加的箭头」「便签「甲」」）。看到的、交出去的、写进去的因此是同一份。和模块的规整对得上，见仓库的 `test/view-settle.test.mjs`。 |
+| `whiteboard-editor/src/state/measures.ts`、`elements/ElementsLayer.tsx`、`elements/BlockViews.tsx`、`ui/SelectionBar.tsx`、`collab/claims.ts` | 量到的尺寸分两份：真的白板的（`currentMeasures`，算改动的只读它）和画出来的（`shownMeasures`、`useMeasures` 的 `measures`）。没有效果时是同一份；看效果时量到的归后一份，收起就扔掉，采纳了由真的接过去。见仓库的 `test/view-measures.test.mjs`。 |
+
+### 采纳后的撤销：只退这一步、之后没人动过的字段
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/history/board-diff.ts` | 新增 `withoutLaterChanges`：撤销或重做前，把之后又被改过的字段从这一步里去掉（按字段比；一起才有意义的字段算一组）。字段和层级分开判断，只有这一步新建、删除的元素层级才跟着元素走；`asLeft`：形状被文字撑高、文字换行后的高、贴纸跟着走，这些页面自己规整出来的不算改动；贴纸换了宿主就是有人动过，这时它的位置和宿主算一处；只是跟着宿主走的，退回宿主上原来的地方。只有采纳方案的那一步用它，人自己的其他步骤照旧。 |
+| `whiteboard-editor/src/services/sync.ts` | 采纳由宿主的模块写，写好的改动从事件流回来；这里据此往人的撤销栈里补一步，不再写一遍。 |
+| `whiteboard-core/src/history/board-diff.ts` | 新增 `diffAdoption`：只换叠放先后的改动在事件里一个元素编号都没有（先后是白板自己那份文档的一个字段），按范围取差别时把换了位置的元素算进来，这样采纳也记得下、撤得回；和改元素混在一起时仍是一步。换了位置的只算最少的那几个（先后不变的最长一串之外的），撤销、重做时把它们放回没被别人挪过的邻居旁边，后来又被别人挪过的不动；人自己的其他步骤照旧。算「最少的那几个」的 `movedIds` 导出给 `origin.ts` 用；`movedBack` 看现在的先后离这一步之前近还是离之后近，已经回去了的不再退一次。 |
+| `whiteboard-core/src/history/board-diff.ts`、`whiteboard-core/src/sync/live-board.ts`、`live-store/src/engine.ts` | 绘制顺序是一整份，别人换过之后不拿手里旧的一整份盖上去。编解码器多一个可选的 `order`（哪个字段是先后、怎么挪、什么时候不必写），不给就和从前一样；白板的给 `rebaseOrder`（在现在的先后上只挪自己动过的）和 `orderImplied`（只在最上面新建、只删掉的不写，存的那边自己会补、会去）。引擎记着每一笔改动是在哪份先后上做的，套到换过的先后上时重排；重读期间先后压着不发，读完再发，`flush()` 等它。等着的 `flush()` 在每次状态变化时都看一眼：待写的没经发送就没了（又改回来、别人删了、和别人的一样了）或这次没读成，也照样结束。 |
+| `whiteboard-core/src/history/command-history.ts` | 新增 `reserve()`：先占住一步的位置，晚些再放进去。中间什么都没做过就是平常的一步；做过别的就只插进原来的位置，后面的步骤和重做都不动。占着的位置就排在撤销栈里，几个之间保持占的先后，和哪个先填无关；填 `null` 是不要了。`reserve(there)`：这一步的改动已经看得见时（`there()`），撤销到了这个位置就等它填上，不越过它退更早的；填上（或不要）之后接着做，其间按了重做、又做了一步就不算了。等上、取消都通知订阅者：等着的时候重做可用。 |
+| `whiteboard-core/src/settle.ts` | 改动写出的箭头两端不是白板上的盒子时算放不进（原来当成删掉这条箭头；模块是整批拒收），面板删掉一端、连带走的箭头不变。改白板标题也算放不进：撤销步骤只装元素和先后，退不回来；模块侧同样拒收。 |
+
+### 面板
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 新增能力 `proposals`（`ProposalsCapability`）：`list`（采纳的取值读不出来时 `inputs` 是空的）、`onChange`、`version`（手里的文档是第几版，变了也走 `onChange`）、`isPast`（听说过的最新一版是不是已经越过某一版，不晚于改动画到页面上，也走 `onChange`）、`compute`（第四个参数可带 `settle`：看之前先规整一遍，认不出的由宿主说清楚并上报）、`isEnabled`、`release`、`basis`、`adoptionsOf`（一块面板的全部采纳）、`statesOf`（一次采纳前后的整份文档和取值，按操作编号；确实没有是 `null`，暂时没读到是失败）、`commit`（不确定写进去没有时以 `unsure` 失败，带 `operation`）、`outcomeOf`（不确定的那次后来怎样：回执，或那时没写成的 `null`；只查，弄清为止）。 |
+| `editor-kit/src/proposals.ts`（新增）、`editor-kit/package.json` | 面板里和格式无关的部分（从白板那份挪出来，出口 `./proposals`）：一次只算一组取值、依据按整份文档、撤销按确切的前后两份、不确定写没写成时留着撤销的位置、按编号只查不交（`keep`）、查过说没写进去的请求可能更晚才到，在文件越过它的依据时再占一次位置、再查最后一次（`overtake`、`again`）、告诉格式改动可能已经看得见了没有（`begin`、`again` 的 `there`）、列表上没有了的面板不留状态、再调一路追到第一次采纳之前、没读到不当没有。画法、怎么认改过哪几处、怎么进编辑器由各格式的 `ProposalFormat` 回答。 |
+| `editor-kit/src/collab/TunePanel.tsx`（新增）、`react.ts` | 八种控件（滑块、方块、几选一、开关、步进、颜色、文字、随机）、预设、「采纳」「还原」和一行小字。批注层在 shadow root 里拦指针事件，上游的 `SliderInput` 在这里拖不动，所以拖动自己用指针捕获做。控件可以带 `when`（另一个控件不是那几个值时置灰、点不动，位置和取值不变）；颜色里的「保持现在的颜色」（`asIs`）画成「原样」两个字，不是某个颜色；换过版的随机可以退回上一版。没有说明、名字又短的选项排两列。预设和标题排一行。控件没露全时按钮上面有一道细线、旁边写「下面还有」，点了往下走。拖动开始和结束经 `onHold` 报给编辑器。文字控件里输入法组字期间只在框里显示，选定之后才算。 |
+| `editor-kit/src/collab/cds/comments.css`、`cds/comments-css.ts`、`scripts/build-comments-css.mjs` | 面板的样式（`cds-tune*`），颜色都用批注层现有的变量；生成脚本多扫一个文件。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`CommentList.tsx`、`comment-layout.ts` | 适配器多 `useThreadPanels`、`usePanelArea`、`onPanelPlaced`；有面板的气泡宽一点、避开面板要动的那一片，打开后位置不再跟着效果跑；窄屏停在底部（画面给了 `docked` 的宽屏也是），最高 60%，回复框先收成一个「回复」按钮。看效果时（适配器给的 `aside`）标记都淡出，开着的那条和它的选中框也是。 |
+| `editor-kit/src/collab/cds/comment-card.tsx`、`cds/comments.css`、`TunePanel.tsx`、`CommentViews.tsx` | 气泡的头（谁提的、「处理」「⋯」「关闭」那一行）停在顶上，下面的内容照旧滚，滚过去之后头下面才有一道细线（不用滚的气泡没有）；打开时让开前面的话、跟到新回复，都按头占掉的高度少滚一点（`headRoom`）。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts`、`collab/proposals.tsx`（新增）、`collab/comments.ts`、`collab/index.ts`、`collab/CollabBoardLayer.tsx`、`services/session.ts` | 控件的取值（关掉再开停在上次的位置）、看效果、白板变了重新算、采纳（依据的版本和手里那份文档成对：重连后还在重读时等它读完；写成之后等白板读到那一版再记撤销；确实没写成就归还占的位置；重交到总时限还不确定的，面板放开、位置留着，按编号只查不交，查到了和平常写成的走同一段收尾，没有就归还并说一声）、改动可能已经在白板上而那一步还没记下时撤销先等着、从版本记录一路追到第一次采纳之前（白板每换一版都重新问，别的窗口采纳过的也算；暂时读不到就再试，不在采纳后的样子上算）、撤销后控件回到之前那一档。白板自己的部分在 `proposal-panel.ts`，和格式无关的在 `editor-kit/src/proposals.ts`，气泡里的面板在 `proposals.tsx`。面板打开时先悄悄试算几档，知道会动哪一片，气泡好避开。焦点在面板里时 ⌘Z、⇧⌘Z 照样是白板的撤销、重做。气泡怎么放都会挡住要动的那一片时，视角平移（窄屏上也可能缩小）让开；关掉气泡，人没动过视角就回到原处。小字写「已采纳」还是「上次采纳」：看白板现在的版本号是不是采纳写成的那一版；采纳的取值读不出来时只写这几个字，不列取值。接到一起的测试见仓库的 `test/view-adopt.test.mjs`、`test/view-adopt-cases.test.mjs`，随机的在 `test/view-adopt-random.test.mjs`（做法见 `test/support/adopt-rounds.mjs`、`test/support/adopt-late-rounds.mjs`）。 |
+| `whiteboard-editor/src/lib/origin.ts`（新增） | 采纳之后再调从哪里算起：现在的白板，只把这块面板采纳时改到的那几处换回采纳前的样子；那几处自己又被改过就从现在的样子算、控件回默认。层级只看先后，别处加减元素不算改过；采纳改了元素的字段时，层级单独被动过也不算；只挪了层级的，先后已经离采纳前更近（或一样近）就算被动过；从版本记录里认的时候，只挪了层级的那次要连同它前面的一起看（`mayStand`）。页面自己撑高的大小不算改过，也不写出去。纯函数，见仓库的 `test/view-origin.test.mjs`。 |
+| `whiteboard-editor/src/elements/measure-unseen.tsx`（新增）、`elements/hooks.ts` | 重新载入之后，采纳前那几处的文字和便签没画在屏幕上、没有量过的尺寸：照画的样子在看不见的地方排一次量出来（中文按估算，宽度会差近一倍）。`hooks.ts` 只导出取整。 |
+| `whiteboard-editor/src/lib/room.ts`（新增） | 视角挪到哪：拖着时不动；松手、点选项或预设之后，改到的元素没露全才挪（面板管着的别的元素，原来看得见的一起留住），在气泡旁边的空地里挑看得最大、离得最近的一处，不比打开面板时更大。纯函数，见仓库的 `test/view-room.test.mjs`。 |
+
+批注列表里（`editor-kit/src/collab/CommentList.tsx`）「已发给助手」的小图标：助手自己新开的批注，在人回了话并发出去之前不画。
+
+原来的「想法」（`collab/ideas.ts`、`idea-edits.ts`、`IdeaMark.tsx`）没有动：一个「几选一」控件、每个选项带自己的改动，就是它的样子，以后可以去掉。
+
+## 2026-12-17：视图侧的几处入口
+
+原则：不加新面板、新侧栏、新页面；不用它的时候看不见或几乎看不见。路径相对 `packages/`。
+
+### 版本历史入口挪到外壳栏的文件名下拉
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/ui/BoardPill.tsx`、`ui/VersionHistory.tsx` | 缩放菜单里的「版本历史」去掉，连同只为它存在的 `useVersionHistoryEntry`。入口只剩外壳栏文件名下拉里的一个（宿主代码，`plugin/view/host/shell.mjs`）。 |
+| `whiteboard-editor/src/main.tsx` | `window.codaBoard` 多一个 `history`：`state()`（面板能不能开、开没开）、`toggle(open?)`、`subscribe(listener)`，给文件名下拉开关版本面板用。 |
+
+### 批注总览的入口、「全部发给助手」、隐藏批注标记
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/ui/Toolbar.tsx` | 批注按钮旁多一个小菜单（`CommentMenu`，「批注选项」）：「显示全部批注」（开关批注列表，默认不展开）、「隐藏批注标记」（勾选）。上游的 `CommentsButton` 在 shadow root 里自带一个批注按钮和这样的菜单，白板的工具栏用的是自己的 `ToolButton`，所以只接上菜单这一半（菜单项沿用上游的两项，另加隐藏标记）。 |
+| `whiteboard-editor/src/styles.css` | 窄屏（≤ 600 px）菜单箭头占 14 px，工具栏按钮宽度随之收窄一点（`8.8vw` 改 `8.5vw`），390 宽仍放得下一整行。 |
+| `whiteboard-editor/src/collab/comments.ts` | `toggleCommentList`、`setCommentMarksHidden`；批注列表和版本面板同在右侧，开一个关另一个；开始批注（进批注模式、开始写一条）时，隐藏的标记自动回来；适配器多 `sendAll`、`useThreadItems`（见下）。 |
+| `whiteboard-editor/src/state/preferences.ts` | 多一个 `hideCommentMarks`：每个人自己的显示偏好，存在浏览器本地存储（读写有 try/catch，读不到按「显示」处理），不写进文件。视图的沙箱里本地存储是内存实现（`plugin/view/host/shims.mjs`），所以这个偏好活到视图关掉为止。 |
+| `whiteboard-editor/src/collab/CommentPins.tsx` | 隐藏标记时、预览旧版本时不画标记（卡片、批注本身不受影响）。 |
+| `editor-kit/src/collab/CommentList.tsx` | 批注列表多一个 `bottom`（给底栏留的位置），白板传工具栏那一排加安全区的高度：长列表在工具栏上方结束，不再盖住批注小菜单，窄屏上点工具栏不会落到列表的一行上、开出卡片。 |
+| `editor-kit/src/collab/comments.ts`、`collab/CommentList.tsx` | 「全部发给助手」：宿主给了 `handout`（见 runtime）就按它算可交的条数、写在按钮上，没有可交的不可点，点一次交出；适配器的 `sendAll` 包一层编辑器自己的请求跟踪和提示（`whiteboard-editor/src/collab/asks.ts` 的 `sendThreadsToAgent`）：一次交出 N 条（N ≥ 2）在工具栏上方的请求列表里只记一行「N 条批注 · 已发送」，不再每个线程一行；一条的照旧。点的时候是几条都一样：这一行的形状由实际交出的决定（0 条撤行、1 条是普通的一行、多条是合成的一行）。这一行跟着宿主回答里**实际交出的那几个条目**走（`send()` 的 `handed`，每条线程这一轮的编号；`LocalAsk` 多 `items`），不看线程的状态：助手对上一轮迟到的回报、之后再交出的一轮，都会改线程，但不算这一次的。批注一有变化就问宿主（`itemOutcomes`）这几个条目还欠着几个：处理完、没做成、被删、被撤回、人关闭都算结束，一个不欠了这一行才收尾淡出，写「已处理」，有助手报了没做成的写「已处理，其中 N 条没处理成」（这句话在 `whiteboard-editor/src/collab/ask-group.ts`）；失败时提示一句话，按钮仍可点。宿主没有 `handout` 时照上游的做法（每个线程各发一次）。 |
+| `runtime/src/capabilities.ts` | `CommentsCapability` 多可选的 `handout`（`ready()`、`onChange`、`send()`）、`restorePoints()` 和 `onRestorePointsChange(listener)`（白板有改动、或重连后取了快照时通知，一阵连着的改动通知一次）、`itemOutcomes(items)`（交出去的这几个条目里，助手还欠着几个、报了没做成的几个）；`handout.send()` 多回答 `handed`（实际交出的每条线程和它这一轮的条目编号）；`HistoryCapability` 多可选的 `versionsAfter(n)`；`HistoryRestoreResult` 多可选的 `skippedLocked`。 |
+
+### 锁的标记
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/elements/LockMarks.tsx`（新增）、`elements/ElementsLayer.tsx`、`elements/elements.css` | 锁着的元素（`locked` 为 `true`，分区除外：它的标题里本来就有锁）在右上角画一个很小的锁（屏幕上 12 px，不超过元素短边的三分之一，低对比度，不吃点击，对读屏隐藏），平时就在。只在 DOM 里：版本预览等画布画图从元素本身画，不认它。不改变锁对操作的限制。 |
+
+### 批注卡片里的「回到这条之前」、预览里的「之后还有」、恢复时跳过锁着的元素
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/restore-points.ts`（新增） | 助手为这条批注写过东西（宿主的 `restorePoints()` 给了这一轮之前的版本号）时，卡片「⋯」菜单里多「回到这条之前」；卡片开着、助手还没写时，靠宿主在白板有改动、或重连后取了快照时的通知重读，不靠定时器；读取按会话分开排队（`coalesce.ts`，现在在 `editor-kit/src/collab/`），换文件后旧读取结束不影响新文件：打开版本面板、预览那个版本，之后的恢复沿用面板原来的流程；版本已经不在记录里、或暂时读不了时各有一行说明，不打开面板。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`cds/cds.tsx` | 适配器多 `useThreadItems`（卡片「⋯」菜单里编辑器自己的项，排在编辑之后、删除之前）；图标表多 `Undo`。 |
+| `whiteboard-editor/src/services/version-history.ts`、`ui/VersionHistory.tsx` | 预览横幅里多一行小字「之后还有：助手 3 次改动、你 2 次改动」（独占一行，放在标题和按钮下面，窄屏上也读得全；标题不再截断，放不下就换行；预览开着时有新版本，人数和次数跟着更新）（宿主的 `versionsAfter`，不管面板列的是本会话还是全部）；恢复的回答里有 `skippedLocked` 时提示一行「有 N 个锁着的元素没有恢复」，一个都没恢复时说明是因为都锁着、不说「已恢复」；没有这个键时和以前一样。 |
+
+## 2026-12-16：撤销、重做涉及多个元素的一步时也按字段合并
+
+人的撤销键只撤人自己的操作，不动助手的改动。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/whiteboard-core/src/history/board-diff.ts` | `applyBoardDiff` 不再把「改了多个元素、且改了位置、大小、锁定之外的字段」的一步整个值覆盖。每个元素像单元素的一步那样，只恢复这一步改过的字段（和同组联动的字段），助手之后改的别的字段保留。删去只为那条规则存在的 `GEOMETRY_FIELDS`、`diffChangesOnlyGeometry`。整个值覆盖仍用于 `force`（提交一步时落到当前文档、版本恢复），以及表格、重画的 SVG 图。 |
+
+一步里新建、删除的元素处理不变，与单元素的一步一致：撤销时新建的元素整个删掉（助手后来改过它也一样），删掉的元素按删之前的样子放回；步骤之后助手已删掉的元素，撤销和重做都不把它救回来。人和助手改了同一个字段时，人撤销仍把助手的值盖回去（`mergeChangedFields`）；用过「问助手」后助手的写入记成一步「助手的回答」放进人的撤销栈（`services/sync.ts`）。这两处这次没动。
+
+## 2026-12-12 白板窄屏布局和简体中文界面
+
+- `whiteboard-editor/index.html` 和 `src/` 下的画布、工具、菜单、键盘操作、批注、提示及无障碍说明使用简体中文。顶端安全区由 Coda 外壳留出。窄屏工具栏保持单行，在空间不足时可横向滚动。
+- `editor-kit/src/collab/comment-layout.ts` 为新增文件。批注列表与卡片按可用宽度并排或切换，卡片避开工具栏。关闭详情时保留原列表状态。共享组件的批注、时间、提问和滚轮缩放提示使用中文。
+- `ui/src/` 中白板使用的版本面板、链接卡片、数值输入、弹窗等改为中文。
+- `live-store/src/`、`runtime/src/shell.ts` 与 `export-kit/src/pictures.ts` 里的同步状态和文件、剪贴板错误改为中文。
+- `whiteboard-core/src/` 中的元素名称、颜色、贴纸分类和提示、批注位置、计时与编辑反馈改为中文。文件中的元素类型、贴纸标识和字形不变。
+
+## 2026-12-12：侧栏复用时卸载和重新挂载白板
+
+以下路径相对 `whiteboard-editor/src/`。
+
+- `main.tsx` 提供 `window.codaBoard.mount`，返回卸载函数。`App.tsx`、`services/boot.ts`、`services/session.ts` 在卸载时同步停止服务和释放会话，取消延迟停止机制。
+- `state/reset.ts` 还原白板、选区和工具等状态。`services/storage-scope.ts` 按会话和文件隔离本地缓存。`services/load-recovery.ts`、`services/drawing-looks.ts`、`services/host-sync.ts` 清理加载保护、绘图 Worker 和保存状态。
+- `collab/comments.ts`、`collab/asks.ts`、`collab/AskPanel.tsx` 和 `services/agent.ts` 隔离批注、提问和附件。`services/version-history.ts`、`services/clipboard.ts`、`services/files.ts` 清理预览、剪贴板状态，丢弃上块白板的异步结果。
+
+## 2026-12-12：白板原型 SVG
+
+- `whiteboard-core/src/` 删除 `drawn-svg/vetting.ts` 及 `index.ts` 的导出，`check.ts`、`drawn-svg/layers.ts` 去掉手绘白名单检查。
+- `whiteboard-editor/src/export/drawn-svg.ts` 和 `services/drawing-looks.ts` 保留渐变定义、标题和说明，照常重绘其余几何图形。带文字、裁剪等内容的 SVG 跳过重绘，使用 `currentColor` 且根元素未指定 `color` 时补上画笔颜色。解码失败或 XML 不是有效 SVG 时显示占位图。
+- `whiteboard-core/src/schema.ts`、`image-source.ts`、`codec.ts` 将内嵌图片和编辑器同步上限对齐到单元素 JSON 262,144 字节。
+
+## 2026-12-12：裁剪编辑器
+
+去掉在 Coda 里用不上的功能，从源头删：删掉功能的模块、它的导入和登记、只为它存在的类型、状态、菜单项和样式，产物里不再有它的代码。不用 CSS 隐藏、开关或空实现。白板的核心编辑、批注、版本面板、Ask、图片（含裁剪）、箭头不动。
+
+JSON 文件（`package.json`）没法写注释，改动只记在这里。
+
+### 整板导出（PNG、GIF、MP4、JSON）
+
+只能由 OA 外壳的「导出」发起（`onShellCommand('export_format')`），Coda 里没有这个入口。
+
+- 删掉 `whiteboard-editor/src/services/export.ts`、`services/export-formats.ts`、`services/bench.ts`（OA 的基准测试钩子，也调导出），以及 `export/png.ts`、`gif.ts`、`mp4.ts`、`board-file.ts`、`flow-frames.ts`、`file-budget.ts`。`services/boot.ts` 不再启动它们。
+- 版本预览要用的 `faceNameResolver` 挪到新文件 `services/face-names.ts`。版本预览画图用的 `export/paint.ts`、`frame.ts`、`images.ts`、`drawn-svg.ts`、`look.ts` 等留着。
+- 删掉 7 个包：`motion-export`、`motion-core`、`motion-audio`、`motion-stage`、`server-sdk`、`wasm-motion`、`wasm-export`。`whiteboard-editor/package.json` 去掉对它们的依赖。
+- 删掉 `editor-kit/src/downloads.ts`（`saveFile`，只给导出用）。编辑器的会话不再要 `downloads` 能力。
+- `editor-kit/src/session.ts` 删掉 `hostAbilities`、`mayExportHere`（按 `downloads` 能力推导谁能导出），`connectHost` 的权限直接取 `roleAbilities`；`roles.ts` 去掉只给它们用的 `canSaveToHost`。
+- 产物里少了 MP4 用的 mediabunny、GIF 用的 wasm-motion 和它的 Worker、PNG 优化与 PDF、ZIP 用的 wasm-export 和它的 Worker，以及视频帧用的 30 多个字体文件和它们的 OFL 许可文本。
+
+### 超限视频的压缩
+
+`editor-kit/src/video-shrink/`（Worker 里用 mediabunny 重新编码）和 `VideoShrinkNotice.tsx` 删掉，`editor-kit/package.json` 去掉对应的两个出口和对 mediabunny 的依赖。`whiteboard-editor/src/services/files.ts` 里超过 20 MB 的视频直接不收（Coda 的视图没有 WebCodecs，本来就压不了）。
+
+### 白板计时器
+
+右上角 pill 里的计时器：倒计时、结束时的光晕、铃声、贴纸播放一次动画。
+
+- 删掉 `ui/Timer.tsx`、`services/chime.ts`、`lib/sticker-party.ts`。
+- `state/preferences.ts` 去掉铃声偏好，`ui/BoardPill.tsx` 去掉计时器按钮和「Timer chime」菜单项，`ui/StickerGlyph.tsx`、`elements/MediaViews.tsx` 去掉贴纸的一次性播放，`styles.css` 去掉计时器的样式。
+- 白板格式里的 `timer` 元素（`TimerView`）和 `board/timer` 文档留着：它们是格式的一部分，文件里有就照样显示。
+
+### 多人协作的界面
+
+在线成员、别人的光标和选中框、别人正在画的笔画和箭头、光标聊天、跟随别人和「Follow me」、别人的上传占位、经 room 共享的请求。
+
+- 删掉 `collab/` 下的 `presence.ts`、`presence-sender.ts`、`peers.ts`、`colors.ts`、`follow.ts`、`follow-rules.ts`、`cursor-chat.ts`、`live-gestures.ts`、`gesture-wire.ts`、`peer-hands.ts`、`upload-wire.ts`、`PeerCursors.tsx`、`PeerSketches.tsx`、`CursorChatBox.tsx`，以及 `state/presence.ts`、`state/shown.ts`（把别人进行中的手势叠在白板上画、滑回原位）。
+- `collab/publish-context.ts` 换成 `collab/current-view-context.ts`：视图上下文不再经 `room.presence` 发布，请求发出时现取，随请求交给宿主。
+- 调用方：
+  - `collab/index.ts`、`CollabBoardLayer.tsx`、`CollabOverlay.tsx`、`CollabChrome.tsx`、`asks.ts`、`ask-status.ts`、`claim-frames.ts`、`hooks.ts`（这一页的颜色就是头像色）、`uploads.ts`、`UploadPlaceholders.tsx`、`EmptyBoard.tsx`、`empty-tips.ts`、`tip-scenes.ts`（光标聊天的提示和动画）、`AskPanel.tsx`。
+  - `elements/ElementsLayer.tsx`、`elements/hooks.ts`（直接按存储的白板画）、`elements/MediaViews.tsx`、`selection/AreaMarquee.tsx`、`services/auto-fit.ts`、`services/follow-agent.ts`、`services/session.ts`（不再要 `room`，去掉 `peerId`）、`services/face-names.ts`、`ui/BoardPill.tsx`（「Follow」「Follow me」菜单项）、`collab.css`（对应样式）。
+  - 注释：`state/board.ts`、`state/selection.ts`、`state/camera.ts`、`canvas/BoardSurface.tsx`。
+- editor-kit：
+  - `follow.ts` 去掉 `held`、`heldChanged`（看板者跟随别人时暂停跟随 agent）。
+  - `collab/comments.ts` 的 @ 名单不再从 room 取在线的人和成员，`followPeople` 改为只问宿主看板者是谁的 `learnViewer`；`CommentViews.tsx` 跟着改。
+  - 删掉 `collab/presence.ts`（经 room 的在线状态）、`collab/PresenceViews.tsx`（别人的光标、选中框、头像），`index.ts`、`react.ts` 不再导出它们。白板的头像色用的 `collab/peer-colors.ts` 留着。
+- 宿主（`plugin/view/host/capabilities/index.mjs`）不再给 `room`、`downloads` 能力。
+
+### OA 自己装运行时的路径
+
+`editor-kit/src/session.ts` 的 `connectHost` 原来调 `installRuntime(createPageProvider())`：宿主没装运行时的话，经 OA 外壳中转（`broker.ts`），或连 OA 的本地类型服务（`local-provider.ts`，访问权变了时调 `location.reload()`）。Coda 的视图在编辑器加载前就装好 `window.openartifacts`，这条路走不到。
+
+- `connectHost` 改为只用宿主装好的运行时（`runtime/src/client.ts` 新导出的 `installedRuntime`），没有就报错。
+- 删掉 `runtime/src/broker.ts`、`local-provider.ts`，以及 `client.ts` 里的 `createRuntime`、`installRuntime` 和提供者接口。
+
+### 只给 OA 外壳录帧用的样式
+
+`html[data-frame-capture]` 只由 OA 外壳录视频帧时设置。删掉 `styles.css`、`collab/collab.css`、`find/find.css` 里的这几条。
+
+### 许可证
+
+- mediabunny（MPL-2.0）不再进产物，也不再是构建依赖（`build/package.json`、`build/package-lock.json` 去掉它和只给它用的 `@types/dom-webcodecs`、`@types/dom-mediacapture-transform`、`tslib`）。
+- 产物里原来随视频帧字体带的 `assets/*-OFL-*.txt` 随字体一起没了。
+- 第三方许可原文随产物分发（构建脚本改动，不是 OA 源码改动）：`scripts/build-editor.mjs` 构建时记下真正进了产物的 node_modules 包，把每个包的许可文件复制到 `plugin/view/editor/licenses/`，并写 `licenses/README.md` 列出包、版本、许可。找不到许可文件就构建失败。
+  - 字体：产物里只有 Inter（`@fontsource-variable/inter` 5.3.0，OFL-1.1），许可原文在 `licenses/fontsource-variable__inter.txt`。裁剪前也带着它，但没附许可文本。
+  - 代码：React、react-dom、scheduler、use-sync-external-store、Base UI（react、utils）、Floating UI（core、dom、react-dom、utils）、clsx、zustand、Tailwind（生成的样式）是 MIT，lucide-react 是 ISC。压缩后它们原来的许可注释没了，现在都有原文。
+  - 别的资源：贴纸用的 Noto 表情图运行时从 fonts.gstatic.com 取（视图的 CSP 不放行，实际取不到），不在产物里；产物里的 `data:image/svg+xml` 是代码里拼出来的图标，没有单独的许可要求。
+  - Vite 注入的代码：产物里有 Vite 的虚拟模块 `vite/modulepreload-polyfill.js`、`vite/preload-helper.js`，以及 Vite 内置的 @rollup/plugin-commonjs 注入的 `commonjsHelpers.js`，都算在 `vite` 名下，许可原文取 `build/node_modules/vite/LICENSE.md`（MIT；@rollup/plugin-commonjs 的声明在它里面）。modulepreload polyfill 改编自 es-module-shims（MIT），Vite 的许可文件里没有它的声明，构建脚本在 `licenses/vite.txt` 末尾补上 es-module-shims 的 MIT 原文。
+  - 预编译的 WASM：新增 `packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，列出 `generated/` 下 WASM 里的第三方代码：Rust 标准库（core、alloc、std，rustc 1.99.1，版权方照 Rust 的 `COPYRIGHT`）和 `std` 带进来的 hashbrown 0.17.1、dlmalloc 0.2.14，以及 wasm-bindgen 0.2.117，都是 MIT OR Apache-2.0，附两种许可原文。这份清单是从 WASM 字节里认出的来源（`producers` 段和内嵌的源码路径）整理的，本仓库没有这个 crate 的 Rust 源码和 Cargo.lock，没法从依赖清单核对。编辑器产物用到 wasm-wb-geom 时构建脚本把它复制成 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md`；`plugin/lib/oa/board-core.mjs` 也内嵌同一份 WASM 字节，`scripts/build-board-core.mjs` 把它带进 `plugin/lib/oa/`。
+  - 认不出许可来源就构建失败：产物里每个模块要么来自 node_modules 包、要么是 OA 自己的 `packages/`、要么是 Vite 的虚拟模块，别的一律报错。
+- OA 的 `LICENSE`、`NOTICE` 原文不变。
+
+## 2026-12-12：iPhone 上的版本面板，复制走 Coda 的桥
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/whiteboard-editor/src/styles.css` | 窄屏（≤ 640 px）预览旧版本时，版本面板收成矮抽屉（`--wb-history-drawer`，30dvh），预览区在它上面结束（`margin-bottom`），预览画面不再被面板盖住。宽屏不变。 |
+| `packages/editor-kit/src/clipboard.ts` | 复制文字先经 Coda 视图桥的 `window.coda.copy(text)`（`copyThroughBridge`），在不是安全上下文的视图里也能把文字放进本设备的剪贴板。`writeClipboardText` 先走桥，没有桥或桥失败再走原来的路（剪贴板接口、外壳、复制命令）；`writeClipboard` 只有 `text/plain` 时也先走桥。受影响的是「Copy link to item」和链接卡片的「Copy link」。 |
+| `packages/whiteboard-editor/src/services/clipboard.ts` | 菜单的「Copy」「Cut」改用 editor-kit 的 `copyWithCommand`，删掉 OA 自己的那份复制命令实现（`copyThroughCommand`），只留一套。删掉没有任何地方调用的 `copySelectionAsText`。白板的复制、剪切要写带元素的 HTML，桥只能写文字，所以照旧走浏览器的复制命令和 copy 事件。 |
+
+## 2026-12-11：编辑器改造（保存栏提示、版本面板、剪贴板、粘贴图片）
+
+### 保存状态交给外壳
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/whiteboard-editor/src/ui/BoardPill.tsx` | 去掉右上角 pill 里的保存状态（`SaveStatus`：保存中、离线、出错、存不了的图标）。保存状态由外壳栏显示，见 `docs/design.md` 第 10 节。 |
+| `packages/live-store/src/engine.ts` | 快照加 `parked`：搁置、不再重试的文档（存储拒收或编码器挡下，且还有改动没写），按路径排序；不变时是同一个数组。判断和状态（`status: 'error'`）用的是同一条规则，所以撤销那处改动后它随之消失。加 `caughtUp()`：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答（成功或失败）、从存着的副本重新载入的结果套上之前，先把还没记成文档的本地改动记下（原来这一瞬间，最多 16 毫秒里的改动会从视图里消失、也不发出去），见仓库的 `test/view-live-window.test.mjs`。 |
+| `packages/whiteboard-editor/src/services/host-sync.ts`（新增） | 把同步状态（`status`、`pending`、`parked`）交给宿主页面：变了就发 window 事件 `openartifacts:sync`，最新的一份也放在 `window.__openArtifactsSync`。 |
+| `packages/whiteboard-editor/src/services/sync.ts` | 每次发布快照时调 `reportHostSync`。 |
+
+外壳（`plugin/view/host/save-state.mjs`、`shell.mjs`）据此显示「有 N 处改动模块没收下」，不再按被拒的整批写自己记路径（GitHub issue #2）。
+
+### 版本面板
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/runtime/src/capabilities.ts` | `HistoryCapability` 加可选的 `scope()`、`setScope(scope)` 和类型 `HistoryScope`（`'session'`、`'all'`）。没有它们的宿主照旧。 |
+| `packages/ui/src/history.tsx` | `HistoryPanel` 加可选的 `scope` 属性（`HistoryPanelScope`）：列表上方一排切换按钮（`data-history-scope`，每个按钮 `data-scope`、`aria-pressed`）。 |
+| `packages/whiteboard-editor/src/ui/VersionHistory.tsx` | history 能力有 `scope` 时，面板显示「本会话 / 全部」切换（中文；面板其余部分仍是英文）。 |
+| `packages/whiteboard-editor/src/services/version-history.ts` | 「恢复选中元素」（`restorePickedElements`）改走 `history.restore(n, ['db/elements/<id>', …])`：先把本页没写出的改动写出，再由宿主做局部恢复，版本里记上 `restoredFrom`。原来是本页的一步可撤销改动，版本里看不出是恢复。新增 `elementHistoryPaths`。 |
+| `packages/ui/src/layout.tsx` | 提示（toast）的层级从 1100 降到 950：在菜单、弹出层（1000）之下，仍在对话框（900、901）之上。原来右下角的提示（如「Sent to the agent」）会盖住缩放菜单最下面的「Version history」。 |
+
+已知：恢复一个现在已删掉的元素时，只写回它自己的文档，不动 `board/meta` 里的顺序，它会排在最上层。
+
+### 剪贴板和粘贴图片
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/editor-kit/src/clipboard.ts` | 新增 `copyWithCommand`：经 `document.execCommand('copy')` 写文字格式（`text/plain`、`text/html`）。`writeClipboardText` 在没有 `navigator.clipboard`（不是安全上下文，如 Coda 的插件视图）或浏览器拒绝时改用它；`writeClipboard` 只有文字格式时也用它。白板的「Copy」「Cut」原本就经复制命令，不受影响；受影响的是「Copy link to item」、链接卡片的「Copy link」。 |
+| `packages/whiteboard-editor/src/lib/pasted-paths.ts`（新增） | `pastedPicturePaths`：粘贴的文字是不是图片文件的路径（一行一个：绝对路径、`file://` 地址、相对路径）。 |
+| `packages/whiteboard-editor/src/services/clipboard.ts` | 粘贴的文字是图片路径时：剪贴板里另有图片文件就插入文件；没有就经宿主的 `localFiles.readImage(path)`（Coda Artifacts 的模块按路径读会话工作目录里的图片）读出来插入；一张都读不出就照旧当文字贴。Mac 上在 Finder 里复制图片，剪贴板里只有路径。 |
+
+## 2026-12-10：复制进本仓库
+
+起点。复制的文件（根目录的 `LICENSE`、`NOTICE`、`tsconfig.json` 和 `packages/`，共 961 个）与上游逐字节一致，见 `SOURCE.md`。
