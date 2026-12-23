@@ -816,13 +816,19 @@ export const mountChrome: MountChrome = (options) => {
     event.preventDefault();
     apply({ type: 'drop-layer' });
   });
+  // 层盖在内容上，先收它；块排在最后：卡片、菜单、输入框、选中的东西自己用得上 Esc 时归它们。
+  const escape = (event: KeyboardEvent): boolean => event.key === 'Escape' && !event.isComposing && event.keyCode !== 229;
   listen(win, 'keydown', (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
-    if (state.layer === null && state.block === null) return;
+    if (!escape(event) || state.layer === null) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     apply({ type: 'close' });
   }, true);
+  listen(win, 'keydown', (event: KeyboardEvent) => {
+    if (!escape(event) || event.defaultPrevented || state.block === null) return;
+    event.preventDefault();
+    apply({ type: 'close' });
+  });
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
   });
