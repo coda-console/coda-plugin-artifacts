@@ -6,7 +6,8 @@
 // 用 MARKDOWN_UNSURE_SEEDS 换；专门往人打的字中间插字的一组用 MARKDOWN_INSIDE_SEEDS。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { check } from './support/markdown-world.mjs';
+import { textHunks } from '../plugin/lib/text/diff.mjs';
+import { check, ownership } from './support/markdown-world.mjs';
 
 const range = (text) => text.split('-').map(Number);
 const [from, to] = range(process.env.MARKDOWN_SEEDS ?? '1-60');
@@ -79,4 +80,30 @@ test('随机采纳回答丢了的回归种子', async () => {
 // 场地把采纳写的字也当成要护着的（1283、3418）。
 test('随机采纳又插字的回归种子', async () => {
   for (const seed of [1074, 1117, 1283, 1484, 3418]) await check(seed, 60, { adopt: true, inside: true });
+});
+
+test('场地自己的账：采纳写的字按位置认，人在别处打的一模一样的字还算人的，别处往里写要护着', () => {
+  let text = '一「四十」\n二「」\n';
+  const { note, owners, guarded } = ownership(text.length);
+  const step = (next, by) => {
+    note({ mine: true, ...by, hunks: textHunks(text, next), before: text, after: next });
+    text = next;
+  };
+  const whose = (row) => owners().split('').slice(text.indexOf(row) + 2).join('').slice(0, 3);
+  step('一「甲乙丙」\n二「」\n', { applied: true });
+  step('一「甲乙丙」\n二「甲乙丙」\n');
+  assert.deepEqual([whose('一'), whose('二')], ['qqq', 'hhh']);
+  step('一「甲乙丙」\n二「」\n');
+  // 采纳那一份正撤着（它的字不在正文里），人那一份撤回来：不归采纳。
+  step('一「四十」\n二「」\n', { undoing: true });
+  step('一「四十」\n二「甲乙丙」\n', { undoing: true });
+  assert.equal(whose('二'), 'hhh');
+  step('一「甲乙丙」\n二「甲乙丙」\n', { undoing: true });
+  assert.deepEqual([whose('一'), whose('二')], ['qqq', 'hhh']);
+  // 采纳那一份撤掉、重做回来，还是采纳的。
+  step('一「四十」\n二「甲乙丙」\n', { undoing: true });
+  step('一「甲乙丙」\n二「甲乙丙」\n', { undoing: true });
+  assert.deepEqual([whose('一'), whose('二')], ['qqq', 'hhh']);
+  step('一「甲乙丙」\n二「甲«e1»乙丙」\n', { mine: false });
+  assert.deepEqual([...guarded], ['甲«e1»乙丙']);
 });
