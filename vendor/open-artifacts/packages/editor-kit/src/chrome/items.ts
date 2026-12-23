@@ -56,6 +56,14 @@ export function button(doc: Document, className: string): HTMLButtonElement {
   return node;
 }
 
+/** 变灰。给了一句话的（为什么现在不能用）写进悬停提示，也念给读屏。 */
+function grey(node: HTMLButtonElement, disabled: boolean | string | undefined, title: string | null): void {
+  const why = typeof disabled === 'string' && disabled !== '' ? disabled : null;
+  node.disabled = disabled !== undefined && disabled !== false;
+  attr(node, 'title', why ?? title);
+  attr(node, 'aria-description', why);
+}
+
 function view(host: ItemHost, item: Drawable, tile: boolean): View {
   const { doc } = host;
   let current = item;
@@ -74,10 +82,9 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
       face(node, a.icon, text);
       node.classList.toggle('cc-t', text !== null);
       node.classList.toggle('cc-on', a.on === true);
-      node.disabled = a.disabled === true;
       attr(node, 'data-id', a.id);
       attr(node, 'aria-label', a.label);
-      attr(node, 'title', a.keys ? `${a.label} ${a.keys}` : a.label);
+      grey(node, a.disabled, a.keys ? `${a.label} ${a.keys}` : a.label);
       attr(node, 'aria-pressed', a.on === undefined ? null : String(a.on));
       attr(node, 'data-goto', a.goto ? '' : null);
     });
@@ -141,6 +148,7 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
     return plain(node, (next) => {
       const s = next as Extract<Item, { kind: 'switch' }>;
       label.textContent = s.label;
+      grey(node, s.disabled, null);
       attr(node, 'data-id', s.id);
       attr(node, 'aria-checked', String(s.on));
     });

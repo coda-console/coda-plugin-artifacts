@@ -100,7 +100,7 @@ export const mountChrome: MountChrome = (options) => {
   let floating: { x: number; y: number } | null = null;
   let nearNow: Near | null = null;
   let nearShown: { content: Near['content']; unmount: () => void } | null = null;
-  let menu: { at: { x: number; y: number }; rows: Rows } | null = null;
+  let menu: { at: { x: number; y: number }; rows: () => Rows } | null = null;
   let side: { width: number; content: (host: HTMLElement) => () => void } | null = null;
   let sideShown: { content: (host: HTMLElement) => () => void; unmount: () => void } | null = null;
   /** 开着的那一层是从哪颗按钮出来的。 */
@@ -578,7 +578,7 @@ export const mountChrome: MountChrome = (options) => {
     let rows: Rows | null = null;
     let tile = false;
     if (typeof open === 'object') rows = toolRows(open.tool);
-    else if (open === 'menu') rows = menu?.rows ?? null;
+    else if (open === 'menu') rows = menu?.rows() ?? null;
     else if (bottom && barMode() === 'plus') {
       rows = bottom.groups.flatMap((group) => flatten(group));
       tile = true;
@@ -866,6 +866,10 @@ export const mountChrome: MountChrome = (options) => {
     listen(win.visualViewport, 'scroll', later);
   }
   off.push(file.subscribe(() => render()));
+  // 层里办完一件事还开着的：再问一次 `rows()` 照新的画（选中的颜色不停在旧的）。那颗按钮自己的处理先跑。
+  listen(layer, 'click', () => render());
+  listen(layer, 'change', () => render());
+  listen(layer, 'keydown', (event: KeyboardEvent) => { if (event.key === 'Enter' && !event.isComposing) render(); });
 
   const chrome: Chrome = {
     bottom(next) { bottom = next; render(); },

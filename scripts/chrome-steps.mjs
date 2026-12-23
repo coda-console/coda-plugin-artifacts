@@ -300,6 +300,28 @@ export async function boardChromeSteps(harness) {
     return `拖动后撤销、重做、撤销都写进了模块；看全部后元素宽 ${Math.round(await zoom())}（之前 ${Math.round(fitted)}）`;
   });
 
+  await step('chrome-layer', '层开着时办完一件事照新的画；变灰的写明原因', async () => {
+    await tools.closeAll();
+    await ev(`(() => {
+      let count = 0, ink = 'a';
+      window.__codaArtifacts.chrome.menu({ x: 40, y: 120 }, () => [[
+        { kind: 'swatches', id: 'probe-ink', label: '颜色', value: ink, options: [{ value: 'a', label: '甲', css: '#e5484d' }, { value: 'b', label: '乙', css: '#3e63dd' }], pick: (next) => { ink = next; } },
+        { kind: 'act', id: 'probe-count', label: '加一 ' + count, run: () => { count += 1; } },
+        { kind: 'act', id: 'probe-off', label: '整理', disabled: '先选中两样', run: () => {} },
+      ]]);
+    })()`);
+    await tools.wait('那一层开了', '.ca-chrome [data-layer="menu"]');
+    const off = await ev(`(() => { const n = document.querySelector('.ca-chrome [data-layer] [data-id="probe-off"]'); return [n.disabled, n.title, n.getAttribute('aria-description'), n.getAttribute('aria-label')]; })()`);
+    must(off.join() === 'true,先选中两样,先选中两样,整理', '变灰的那一颗没写原因', off);
+    await h.click('.ca-chrome [data-layer] [data-value="b"]');
+    await until('选中的颜色跟着换了', () => ev(`document.querySelector('.ca-chrome [data-layer] [data-value="b"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
+    await h.click('.ca-chrome [data-layer] [data-id="probe-count"]');
+    await until('字照新的画了', () => ev(`document.querySelector('.ca-chrome [data-layer] [data-id="probe-count"]')?.textContent === '加一 1'`), 3000);
+    await h.escape();
+    await tools.wait('收掉了', '.ca-chrome [data-layer]', false);
+    return '色点换了选中、按钮换了字；灰的那颗悬停和读屏都说得出原因';
+  });
+
   await step('chrome-name', '左上名字：点开是文件名、位置、全部文件、显示批注标记', () => tools.nameLayer('sample.board.json'));
   await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
 

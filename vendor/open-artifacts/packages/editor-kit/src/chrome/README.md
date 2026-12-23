@@ -51,7 +51,8 @@ chrome.bottom({
 
 ## 开一层
 
-按钮自己开层的写 `kind: 'open'`，`rows()` 每次打开时现问；层开着时重交 `bottom`，层里的跟着变。
+按钮自己开层的写 `kind: 'open'`，`rows()` 打开时现问；层开着时，里面点过一下、填完一格，或重交了 `bottom`，再问一次照新的画（同一个 id 的 `Custom` 不重画）。
+右键、长按用 `chrome.menu(点, () => rows)`，同样的规矩。变灰要说原因的，`disabled` 给那一句话。
 
 ```ts
 { kind: 'open', id: 'shape', label: '形状', icon: 'shape', rows: () => [[rect, round], [ellipse]], unroll: true }

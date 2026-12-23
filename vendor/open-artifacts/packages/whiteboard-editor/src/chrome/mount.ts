@@ -14,6 +14,9 @@ import './interim.css';
 export function mountBoardChrome(content: HTMLElement): () => void {
   const file = fileFacts();
   const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'canvas', file, touch: touchLayout() });
+  // 测试台用：往外框里交东西，看层怎么重画。
+  const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown } } | null)?.__codaArtifacts;
+  if (trace) trace.chrome = chrome;
   const halves = assistantHalves(chrome);
   const stops = [
     connectTools(chrome),
