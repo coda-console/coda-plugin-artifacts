@@ -8,6 +8,7 @@
 export * from './collab/CommentViews.tsx';
 export * from './collab/CommentList.tsx';
 export * from './collab/TunePanel.tsx';
+export * from './collab/TuneBlock.tsx';
 export { adoptedWords, tuneWords } from './collab/tune-words.ts';
 export { CommentsLayer, InLayer } from './collab/cds/layer.tsx';
 export { Avatar } from './collab/cds/cds.tsx';

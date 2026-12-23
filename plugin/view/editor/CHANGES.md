@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：调整面板的内容
+
+面板要从批注气泡里搬到界面外框的「调整」那一块。这里先放不碰页面的部分和里头的画法，编辑器还没有接上。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/tune/`（新增） | `nav.ts`：交给外框什么（右上的数和蓝点、一排名字、先开哪一块、哪一块算看过了）。`body.ts`：里头显示什么（还原和采纳、已采纳、内容变过、算不出来、还没有面板时那句话到哪了）。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`collab/cds/tune-block.css`（新增） | 那一块里的内容和样式，画在批注层里。 |
+| `editor-kit/src/collab/TunePanel.tsx` | 那组控件单独导出成 `TuneControls`，气泡里的面板和新的一块画同一组。 |
+| `editor-kit/src/collab/cds/comments.css`（连同生成的 `comments-css.ts`）、`scripts/build-comments-css.mjs` | 引进 `tune-block.css`；藏单选圆点的那条规则对新的一块也算；生成脚本多扫 `TuneBlock.tsx`。 |
+| `editor-kit/src/react.ts`、`editor-kit/package.json` | 导出 `TuneBlock` 和 `./tune`。 |
+
 ## 2026-12-24：看旧版本，两个编辑器共用的控制器
 
 路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧。

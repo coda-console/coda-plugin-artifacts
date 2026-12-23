@@ -1,0 +1,116 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 调整面板里头显示什么：控件停在哪、下面那一行怎么说、按钮能不能点、内容变没变、还没有面板时发出去的那句话到哪了。
+ * 不碰页面，画法在 `collab/TuneBlock.tsx`。
+ */
+import type { CommentThread, PanelShelf, Proposal, ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
+import { adoptedWords } from '../collab/tune-words.ts';
+import { defaultsOf, sameJson, type PanelState } from '../proposals.ts';
+
+/** 「请助手照现在的重做」走到哪了。 */
+export type Redo = 'idle' | 'sending' | 'sent' | 'failed';
+
+export interface PanelBody {
+  kind: 'panel';
+  id: string;
+  thread: string;
+  /** 「来自批注：」后面那句。 */
+  from: string;
+  controls: readonly ProposalControl[];
+  inputs: ProposalInputs;
+  presets: Proposal['presets'];
+  /** 这组取值下这个控件有没有用。 */
+  enabled(control: string): boolean;
+  /** 内容变过了（这块是照旧样子做的）：控件照样能用。 */
+  stale: { redo: Redo } | null;
+  note: { text: string; tone?: 'problem' } | null;
+  /** 停在已经采纳、也还立着的取值上：给「已采纳」，不给按钮。值是那一行取值的话（说不出来是空串）。 */
+  adopted: string | null;
+  canAdopt: boolean;
+  canReset: boolean;
+  busy: boolean;
+  readOnly: boolean;
+}
+
+/** 还没有面板时，人发出去的那句话：发出去了、没送到、正在发、助手回了话（没给面板）。 */
+export interface Wish {
+  thread: string | null;
+  state: 'sending' | 'sent' | 'unsent' | 'replied';
+}
+
+export type TuneBody = { kind: 'loading' } | { kind: 'empty'; wish: Wish | null; readOnly: boolean } | PanelBody;
+
+export interface PanelBodyInput {
+  proposal: Proposal;
+  thread: CommentThread | undefined;
+  /** 停着的取值和它周边：面板没开过时是 `panelStore` 给的那一份。 */
+  state: PanelState;
+  /** 上一次采纳改的地方现在还是那样。 */
+  stands: boolean;
+  /**
+   * 用停着的取值（`restOf`：采纳过的或默认的，不是人拨到一半的）在现在的内容上算一次，有没有改动。`null`：还没算出来。
+   */
+  stale: boolean | null;
+  redo: Redo;
+  canEdit: boolean;
+  /** 不知道采纳写进去没有时说什么（格式给的话）。 */
+  unsure: string;
+  enabled(control: string, inputs: ProposalInputs): boolean;
+}
+
+/** 批注开头那句话：人先说的那句；助手自己开的批注用助手那句。 */
+export function fromWords(thread: CommentThread | undefined): string {
+  const said = thread?.messages.find((message) => message.author.kind === 'person') ?? thread?.messages[0];
+  return (said?.text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+export function panelBody({ proposal, thread, state, stands, stale, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
+  const rest = { ...defaultsOf(proposal), ...state.adopted };
+  const atRest = proposal.controls.every((control) => sameJson(state.inputs[control.id], rest[control.id]));
+  const words = (): string => {
+    const inputs = state.last?.inputs ?? {};
+    // 一项都没有：采纳过，但采纳的是什么值已经读不到了。
+    if (Object.keys(inputs).length === 0) return '';
+    return adoptedWords(proposal.controls.filter((control) => enabled(control.id, { ...defaultsOf(proposal), ...inputs })), inputs);
+  };
+  const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
+  const settled = state.last !== null && !state.dirty && !state.busy && atRest;
+  const adopted = settled && stands && !state.problem && state.unsure === 0 ? words() : null;
+  const note = ((): PanelBody['note'] => {
+    if (state.problem) return { text: state.problem, tone: 'problem' };
+    if (state.unsure > 0) return { text: unsure };
+    const said = [state.news, locked].filter(Boolean).join('；');
+    if (said) return { text: said };
+    if (adopted !== null || !state.last || state.dirty) return null;
+    return { text: ['上次采纳', words()].filter(Boolean).join(' · ') };
+  })();
+  return {
+    kind: 'panel',
+    id: proposal.id,
+    thread: proposal.thread,
+    from: fromWords(thread),
+    controls: proposal.controls,
+    inputs: state.inputs,
+    presets: proposal.presets,
+    enabled: (control) => enabled(control, state.inputs),
+    stale: stale ? { redo } : null,
+    note,
+    adopted,
+    canAdopt: canEdit && state.ready && !state.busy,
+    canReset: canEdit && !state.busy && (state.dirty || !atRest),
+    busy: state.busy,
+    readOnly: !canEdit,
+  };
+}
+
+/**
+ * 还没有面板时那句话到哪了，从批注本身看（换一页、换设备也看得出）：开着的、带 `wants: 'panel'`、清单里还没有它的面板的
+ * 最后一条。没有这样的批注回 `null`。
+ */
+export function wishOf(threads: readonly CommentThread[], shelf: PanelShelf | null): Wish | null {
+  const made = new Set(shelf?.panels.map((panel) => panel.thread));
+  const asked = threads.findLast((thread) => thread.status === 'open' && thread.wants === 'panel' && !made.has(thread.id));
+  if (!asked) return null;
+  const status = asked.agent?.status;
+  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent' };
+}
