@@ -1,6 +1,7 @@
-// agent 工具：两个协议的操作和流（清单 contributes.protocols），会话里叫 <命名空间>_<协议短名>_<操作或流>。见 docs/module-api.md 第 11 节。
+// agent 工具：三个协议的操作和流（清单 contributes.protocols），会话里叫 <命名空间>_<协议短名>_<操作或流>。见 docs/module-api.md 第 11 节。
 // - coda-artifacts/board@1（白板，coda-artifacts_board_*）：读写白板（read、write）和读的流 image（取图片原图），按白板格式；
 //   对不是白板的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。
+// - coda-artifacts/text@1（文档，coda-artifacts_text_*）：读写 .md（read、write），实现在 text-tools.mjs，这里只接线。
 // - coda-artifacts/artifact@1（批注与版本，coda-artifacts_artifact_*）：批注线程（threads、thread、reply、resolve）和版本（versions、version、compare、restore），
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
 //   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute 在模块里只核对、从不执行。
@@ -18,7 +19,7 @@
 // - 版本：按文件列（mine 只看调用的会话）、不给文件时列调用会话在它工作目录里改过的全部文件；读一版（摘要或整块）、比较两版、恢复。
 //   恢复记为 agent 和它的会话，要带它看到的当前版本（current），白板之后又变过就不恢复（restored: false、conflict）。
 //   软锁：元素的 locked: true 对 write 和 restore 生效（缓冲层的 checkLocks 和 restore）：write 动锁着的元素整批以 locked 拒绝，restore 跳过它们并在回答里列出（skippedLocked）；read 的摘要里锁着的带 locked: true。
-// 工具需要一条记录作对象（target）：activate 时给每个协议登记恰好一条记录（「白板」「批注与版本」），会话调用时省略 target 就是本机这一条。
+// 工具需要一条记录作对象（target）：activate 时给每个协议登记恰好一条记录（「白板」「批注与版本」「文档」），会话调用时省略 target 就是本机这一条。
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mergePatch } from './buffer.mjs';
@@ -31,12 +32,14 @@ import { checkVersion, groupVersions, readHistory, stateAt, submissionAt, withIn
 import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { checkProposal } from './proposal/schema.mjs';
+import { readProposal } from './proposal-files.mjs';
 import { proposalsFor } from './proposals.mjs';
-import { ARTIFACT_KIND, BOARD_KIND } from './protocols.mjs';
+import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from './protocols.mjs';
 import { runtimeFor, staleMessage } from './runtime.mjs';
+import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
 
-export { ARTIFACT_KIND, BOARD_KIND };
+export { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND };
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** 面板写法的说明在哪（各格式适配器的 panelGuide）：写错时的回答末尾带上；认不出格式、或这种格式还没有说明为 undefined。 */
@@ -87,12 +90,13 @@ const versionLine = ({ version, from, first, at, actor, session: by, restoredFro
   ...summary,
 });
 
-function threadSummary(thread) {
+// 锚着什么由文件的格式适配器给（anchorSummary：白板是 ids，文档是引着的原话），没有这个成员的格式这里什么都不带。
+function threadSummary(thread, format) {
   const last = thread.messages.at(-1);
   return {
     id: thread.id,
     label: thread.label,
-    ids: Array.isArray(thread.location?.ids) ? thread.location.ids : [],
+    ...format.anchorSummary?.(thread),
     status: thread.status,
     agent: thread.agent?.status ?? null,
     messages: thread.messages.length,
@@ -223,7 +227,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const status = input.status ?? 'open';
       const { threads } = await comments.list(meta.id);
       const panels = await panelRead(() => proposals.threads(meta.id));
-      return { file: meta.path, threads: threads.filter((one) => status === 'all' || one.status === status).map((one) => ({ ...threadSummary(one), ...(panels?.has(one.id) ? { panel: true } : {}) })) };
+      return { file: meta.path, threads: threads.filter((one) => status === 'all' || one.status === status).map((one) => ({ ...threadSummary(one, formatOf(meta.path)), ...(panels?.has(one.id) ? { panel: true } : {}) })) };
     },
     // thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。
     async thread(input, session) {
@@ -250,15 +254,24 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     // 交出一块面板。先把能查的都查完（二选一、面板写法、格式收不收），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
     // 不核对依据：读到的版本旧了也收，面板打开时按现在的样子算，别人改了什么由附带的告知说。
     async propose(input, session) {
-      const { file, thread, at, say, ...rest } = input;
+      const { file, thread, at, say, proposalFile, computeFile, ...direct } = input;
       if ((thread === undefined) === (at === undefined)) throw new BufferError('invalid', 'thread 和 at 要给一个、也只给一个：回一条批注用 thread，在元素上新开一条用 at');
+      // 方案二选一：直接给，或给工作目录里试过的那份文件。读进来之后两条路一样，存的是内容。
+      const given = Object.keys(direct).filter((key) => direct[key] !== undefined && direct[key] !== null);
+      if (proposalFile !== undefined && given.length > 0) throw new BufferError('invalid', `方案二选一：给了 proposalFile 就不要再给 ${given.join('、')}`);
+      if (proposalFile === undefined && computeFile !== undefined) throw new BufferError('invalid', 'computeFile 要和 proposalFile 一起给（控件写在 proposalFile 里）');
+      if (proposalFile === undefined && given.length === 0) throw new BufferError('invalid', '没给方案：直接给 title、controls（和 compute、presets），或给 proposalFile');
+      const rest = proposalFile === undefined ? direct : await readProposal((await workspaceOf(host, session)).checkout, { proposalFile, computeFile });
       let panel;
       try {
         panel = checkProposal(rest);
       } catch (error) {
-        const guide = error instanceof BufferError ? panelGuideOf(file) : undefined;
-        if (guide) throw new BufferError(error.code, `${error.message}。${guide}`);
-        throw error;
+        if (!(error instanceof BufferError)) throw error;
+        // 试的时候带了 --compute、交的时候漏了 computeFile，光看核对的话像是控件写错了。
+        const forgot = proposalFile !== undefined && rest.compute === undefined ? 'proposalFile 里没有 compute，单独写在 .js 里的另给 computeFile' : undefined;
+        const more = [forgot, panelGuideOf(file)].filter(Boolean);
+        if (more.length === 0) throw error;
+        throw new BufferError(error.code, [error.message, ...more].join('。'));
       }
       const meta = await fileOf(input, session);
       const format = formatOf(meta.path);
@@ -350,7 +363,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     }
   };
   const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session))));
-  const disposables = [...handle(BOARD_KIND, board), ...handle(ARTIFACT_KIND, artifact)];
+  // 文档的读、写在 text-tools.mjs，这里只接线。
+  const text = createTextTools({ host, buffer, comments });
+  const disposables = [...handle(BOARD_KIND, board), ...handle(ARTIFACT_KIND, artifact), ...handle(TEXT_KIND, text)];
 
   // 读的流 image：一张图片元素的原图。会话把应答体写进自己的临时目录（tool-results/），交回路径和字节数。
   // 错误在第一个字节之前用 host.toolError 抛（会话看到错误码和说明）；回 4xx 的 Response 会话只看到「HTTP 状态」。
@@ -367,5 +382,6 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   })));
   await host.tools.records(BOARD_KIND, [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
   await host.tools.records(ARTIFACT_KIND, [{ key: 'artifacts', spec: { name: '批注与版本' }, status: {} }]);
+  await host.tools.records(TEXT_KIND, [{ key: 'texts', spec: { name: '文档' }, status: {} }]);
   return disposables;
 }

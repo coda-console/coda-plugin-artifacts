@@ -17,6 +17,33 @@ export function markdownKit(artifact, inherited) {
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, typeof value === 'number' && Number.isFinite(value) ? value : min));
   const brief = (words) => (words.length > 30 ? `${words.slice(0, 30)}…` : words).replace(/\r?\n/g, '↵');
+  const plain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+  // ---- 标题序号 ----
+
+  // 认的样子：一、 1. 1、 1) （一） (1) 第一章／节／部分。「1.5 倍」这种不算。
+  const NUMBERED = /^(第[ \t]?|[（(])?([0-9]{1,3}|[一二三四五六七八九十]{1,3})([ \t]?(?:章|节|部分)|[）)]|[、．]|\.(?![0-9]))[ \t]*/;
+  const DIGITS = '一二三四五六七八九';
+  const fromChinese = (word) => {
+    const ten = word.indexOf('十');
+    if (ten < 0) return word.length === 1 ? DIGITS.indexOf(word) + 1 : 0;
+    const tens = ten === 0 ? 1 : DIGITS.indexOf(word.slice(0, ten)) + 1;
+    const units = word.length > ten + 1 ? DIGITS.indexOf(word.slice(ten + 1)) + 1 : 0;
+    return tens > 0 && (units > 0 || word.length === ten + 1) ? tens * 10 + units : 0;
+  };
+  const toChinese = (n) => `${n < 10 ? '' : `${n < 20 ? '' : DIGITS[Math.floor(n / 10) - 1]}十`}${n % 10 ? DIGITS[(n % 10) - 1] : ''}`;
+  /** 标题开头的序号：{ n, mark（连同后面的空白）, rest, style, at, length（数字在标题里的位置） }；没有序号回答 null。 */
+  const numberOf = (title) => {
+    const found = NUMBERED.exec(title);
+    if (!found) return null;
+    const [mark, open = '', digits, close] = found;
+    const paired = /^[（(]/.test(open) ? /^[）)]/.test(close) : open.startsWith('第') ? /章|节|部分/.test(close) : !/章|节|部分/.test(close);
+    const n = /^[0-9]/.test(digits) ? Number(digits) : fromChinese(digits);
+    const rest = title.slice(mark.length);
+    if (!paired || !(n > 0) || rest === '') return null;
+    return { n, mark, rest, style: `${open.trim()}|${/^[0-9]/.test(digits) ? 'a' : 'c'}|${close.trim()}`, at: open.length, length: digits.length };
+  };
+  const unnumbered = (title) => numberOf(title)?.rest ?? title;
 
   // ---- 按行看 ----
 
@@ -122,22 +149,27 @@ export function markdownKit(artifact, inherited) {
   });
 
   // 按标题找一节。`key`：标题的文字，或从外到里的几层 ['本周进展', '风险']。
+  // 路径里的一层可以是几种叫法（{ 名字: 标题 }，换过语气也认得）。序号写不写都认：原样的找不到才略过序号比。
   const match = (key) => {
-    const path = [key].flat();
-    return sections.filter((section) => {
-      if (section.title !== path.at(-1)) return false;
+    const path = [key].flat().map((one) => (plain(one) ? Object.values(one) : [one]));
+    const found = (same) => sections.filter((section) => {
+      const fits = (one, names) => names.some((name) => same(one.title, name));
+      if (!fits(section, path.at(-1))) return false;
       let outer = parentOf(section);
       for (let i = path.length - 2; i >= 0; i -= 1) {
-        while (outer && outer.title !== path[i]) outer = parentOf(outer);
+        while (outer && !fits(outer, path[i])) outer = parentOf(outer);
         if (!outer) return false;
         outer = parentOf(outer);
       }
       return true;
     });
+    const exact = found((title, name) => title === name);
+    return exact.length > 0 ? exact : found((title, name) => unnumbered(title) === unnumbered(name));
   };
+  const titleOf = (key) => [key].flat().map((one) => (plain(one) ? Object.values(one).join('｜') : one)).join('／');
   const sectionOf = (key, { optional = false } = {}) => {
     const found = match(key);
-    const said = [key].flat().join('／');
+    const said = titleOf(key);
     if (found.length === 0 && optional) return null;
     if (found.length === 0) throw new Error(`没有「${said}」这个标题（现有：${sections.map((one) => one.title).join('、') || '一个标题也没有'}）`);
     if (found.length > 1) throw new Error(`标题「${said}」有 ${found.length} 个（第 ${found.map((one) => one.row + 1).join('、')} 行）：带上外层标题，写成 ['外层', '${[key].flat().at(-1)}']`);
@@ -161,30 +193,44 @@ export function markdownKit(artifact, inherited) {
   })();
   const raw = (i) => (position ? position[i] : i);
 
+  const plainEol = (words) => words.replace(/\r\n/g, '\n');
   // 一处原文：一个字符串，或几种说法（数组，或 { 名字: 说法 }），认现在文里有的那一种。
   const variantsOf = (place) => {
     const list = typeof place === 'string' ? [place] : Array.isArray(place) ? place : typeof place === 'object' && place !== null ? Object.values(place) : [];
     if (list.length === 0 || !list.every((one) => typeof one === 'string' && one !== '')) throw new Error('原文要是非空字符串，或几种说法组成的数组、对象');
-    return [...new Set(list.map((one) => one.replace(/\r\n/g, '\n')))];
+    return [...new Set(list.map(plainEol))];
   };
+  // 引的是一整行标题（「## 其他」）：只认整个标题，「## 其他事项」不算。引文没带序号的，带序号的标题也认得。
+  const HEADING = /^(#{1,6})[ \t]+([^\n]*?)[ \t]*$/;
+  const headingHits = (variant, level, title) => marks.titles
+    .filter((one) => !one.setext && one.level === level && (one.title === title || (!numberOf(title) && unnumbered(one.title) === title)))
+    .map((one) => ({ start: rows[one.row].start, end: rows[one.row].end, said: variant, mark: one.title === title ? '' : numberOf(one.title).mark }));
+  /** 这处原文在文里的每一处：{ start, end, said（认出的是哪种说法）, mark?（认的时候略过的标题序号） }。 */
   const hits = (place) => {
     const found = [];
     for (const variant of variantsOf(place)) {
-      for (let at = view.indexOf(variant); at >= 0 && found.length < 200; at = view.indexOf(variant, at + 1)) found.push({ from: at, to: at + variant.length });
+      const heading = HEADING.exec(variant);
+      if (heading) found.push(...headingHits(variant, heading[1].length, heading[2].replace(/[ \t]+#+$/, '')));
+      else for (let at = view.indexOf(variant); at >= 0 && found.length < 200; at = view.indexOf(variant, at + 1)) found.push({ start: raw(at), end: raw(at + variant.length), said: variant });
     }
-    // 整个落在另一种说法里面的不算另一处（「发布」在「完成发布」里）。
-    return found.filter((one) => !found.some((other) => other !== one && other.from <= one.from && other.to >= one.to && other.to - other.from > one.to - one.from));
+    return found;
   };
-  /** 恰好一处时回答 { start, end }；一处也没有回答 null；不止一处报错。 */
-  const locate = (place) => {
-    const found = hits(place);
-    if (found.length === 0) return null;
+  // 整个落在更长的一处里面的不算另一处（「发布」在「完成发布」里）。几处原文一起找时互相也这么算。
+  const longest = (lists) => {
+    const all = lists.flat();
+    return lists.map((list) => list.filter((one) => !all.some((other) => other.start <= one.start && other.end >= one.end && other.end - other.start > one.end - one.start)));
+  };
+  const only = (found, place) => {
     if (found.length > 1) {
-      const lines = found.slice(0, 5).map((one) => rowAt(raw(one.from)) + 1);
+      const lines = found.slice(0, 5).map((one) => rowAt(one.start) + 1);
       throw new Error(`「${brief(variantsOf(place)[0])}」在文里出现 ${found.length} 次（第 ${lines.join('、')} 行），多带几个字，要恰好一次`);
     }
-    return { start: raw(found[0].from), end: raw(found[0].to) };
+    return found[0] ?? null;
   };
+  /** 几处原文各找一处：没有的那一项是 null，不止一处报错。 */
+  const locateAll = (places) => longest(places.map(hits)).map((found, index) => only(found, places[index]));
+  /** 恰好一处时回答那一处；一处也没有回答 null；不止一处报错。 */
+  const locate = (place) => locateAll([place])[0];
   const must = (place) => {
     const found = locate(place);
     if (!found) throw new Error(`文里找不到「${brief(variantsOf(place)[0])}」（可能已经改过或删掉）`);
@@ -322,9 +368,17 @@ export function markdownKit(artifact, inherited) {
     return writes;
   };
   const cutting = ({ start, end }) => ({ start, end, text: '', kind: 'cut' });
+  // 换成一行标题时，新写法没带序号的沿用文里现在的序号。
+  const numbered = ({ start, end }, words) => {
+    const heading = HEADING.exec(words);
+    if (!heading || numberOf(heading[2])) return words;
+    const there = marks.titles.find((one) => !one.setext && rows[one.row].start === start && rows[one.row].end === end);
+    const mark = there && numberOf(there.title)?.mark;
+    return mark ? `${heading[1]} ${mark}${heading[2]}` : words;
+  };
   const writing = ({ start, end }, words, kind = 'replace') => {
     // 挪过去的是原文，一个字节不动；新写的换行跟着这份文档。
-    const text = kind === 'move' ? words : words.replace(/\r\n/g, '\n').replace(/\n/g, eol);
+    const text = kind === 'move' ? words : plainEol(words).replace(/\n/g, eol);
     if (text === now.slice(start, end)) return [];
     return [text === '' && kind === 'replace' ? cutting({ start, end }) : { start, end, text, kind }];
   };
@@ -359,7 +413,14 @@ export function markdownKit(artifact, inherited) {
     return { ...node(found), text: now.slice(start, end) };
   };
   /** 这处原文在文里有几处。 */
-  const count = (place) => hits(place).length;
+  const count = (place) => longest([hits(place)])[0].length;
+  /** 几种说法里文里现在是哪一种：回答名字（数组回答下标），都没有回答 null。一种是另一种的一部分时认长的。 */
+  const which = (set) => {
+    const found = locate(set);
+    if (!found) return null;
+    const key = Object.keys(set).find((name) => plainEol(set[name]) === found.said);
+    return Array.isArray(set) ? Number(key) : (key ?? null);
+  };
   /** 这处原文在哪：{ line, section（所在小节的标题或 null）, text }。要恰好一处。 */
   const find = (place) => {
     const { start, end } = must(place);
@@ -372,25 +433,78 @@ export function markdownKit(artifact, inherited) {
     if (typeof words !== 'string') throw new Error('replace 的第二个参数要是字符串');
     return give(writing(must(place), words));
   };
+  // 只有一组时直接给那一组也认。
+  const groups = (sets) => {
+    if (plain(sets) || (Array.isArray(sets) && sets.length > 0 && sets.every((one) => typeof one === 'string'))) return [sets];
+    if (!Array.isArray(sets)) throw new Error('wording 的第一个参数是几组说法的数组：[{ 名字: 说法, … }, …]');
+    return sets;
+  };
   /**
    * 换一组写好的说法：`sets` 里每一项是一处话的几种写法（{ 名字: 说法 } 或数组），`which` 是名字或下标。
    * 现在是哪一种认哪一种，已经是要的那种就不动。哪一种都找不到报错；`skip` 为真时跳过（和删减拼在一起用）。
    */
   const wording = (sets, which, { skip = false } = {}) => {
-    const edits = [];
-    for (const set of sets) {
+    const list = groups(sets);
+    const places = locateAll(list);
+    return give(list.flatMap((set, index) => {
       const wanted = typeof set === 'object' && set !== null ? set[which] : undefined;
       if (typeof wanted !== 'string') throw new Error(`这组说法里没有 ${JSON.stringify(which)} 这一种：「${brief(variantsOf(set)[0])}」`);
-      const found = skip ? locate(set) : must(set);
-      if (found) edits.push(...writing(found, wanted));
+      const found = places[index];
+      if (!found && !skip) must(set);
+      return found ? writing(found, numbered(found, wanted)) : [];
+    }));
+  };
+
+  // ---- 语气 × 长短 ----
+
+  // 一行是一处话：{ 语气: 写法 | [从长到短], at? }。回答 { tones: [[语气, 写法们]], lengths, at }。
+  const rowOf = (row, index) => {
+    const where = `rewrite 的第 ${index + 1} 行`;
+    if (!plain(row)) throw new Error(`${where}要是 { 语气: 写法, … }`);
+    const given = Object.entries(row).filter(([key]) => key !== 'at').map(([tone, list]) => [tone, [list].flat()]);
+    for (const [tone, list] of given) if (list.length === 0 || !list.every((one) => typeof one === 'string')) throw new Error(`${where}的 ${tone} 要是一句写法，或从长到短的几句`);
+    // 和定位用同一种换行（variantsOf）：认语气、认长短档位才对得上认出来的那一种；写出去时再换成这份文档的（writing）。
+    const tones = given.map(([tone, list]) => [tone, list.map(plainEol)]);
+    const texts = [...new Set(tones.flatMap(([, list]) => list).filter((one) => one !== ''))];
+    if (texts.length === 0) throw new Error(`${where}一句写法也没有`);
+    const lengths = Math.max(...tones.map(([, list]) => list.length));
+    const at = row.at === undefined ? [] : [row.at].flat();
+    if (!at.every((one) => typeof one === 'number' && Number.isFinite(one))) throw new Error(`${where}的 at 要是数（滑块走到哪里换下一种）`);
+    // at 没写的：一个也没写就把 0 到 1 平分；写了前几个的，剩下的在它和 1 之间平分。
+    const last = at.at(-1);
+    const left = lengths - 1 - at.length;
+    const thresholds = Array.from({ length: lengths - 1 }, (_, i) => at[i] ?? (last === undefined ? (i + 1) / lengths : last + ((1 - last) * (i - at.length + 1)) / (left + 1)));
+    return { tones, texts, thresholds };
+  };
+  /**
+   * 语气和长短一起调。`rows` 一行一处话；`tone`：要哪种语气，null 保持文里现在的；`brief`：滑块的值，0 保持现在的长短。
+   * 长短只换到排在后面的写法，不换回前面的。现在是哪种按文里的字认（取最长的）；一行里几种语气写法相同、分不出时，跟多数行一样。
+   * 这一行没写要的那种语气，沿用它现在那种的写法。一种写法也认不出的行（删掉了、人改过）不动。
+   */
+  const rewrite = (rows_, { tone = null, brief: level = 0 } = {}) => {
+    const list = (plain(rows_) ? [rows_] : [rows_].flat()).map(rowOf);
+    if (tone !== null && !list.some((row) => row.tones.some(([name]) => name === tone))) {
+      throw new Error(`没有一行写了「${tone}」这种语气（写了的有：${[...new Set(list.flatMap((row) => row.tones.map(([name]) => name)))].join('、')}）`);
     }
-    return give(edits);
+    const places = locateAll(list.map((row) => row.texts));
+    const fits = list.map((row, index) => (places[index] ? row.tones.filter(([, texts]) => texts.includes(places[index].said)) : []));
+    // 分得出语气的那些行里，哪种最多。
+    const votes = new Map();
+    for (const found of fits) if (found.length === 1) votes.set(found[0][0], (votes.get(found[0][0]) ?? 0) + 1);
+    const usual = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const value = typeof level === 'number' && Number.isFinite(level) ? level : 0;
+    return give(list.flatMap((row, index) => {
+      const found = places[index];
+      if (!found) return [];
+      const [now_, current] = fits[index].find(([name]) => name === usual) ?? fits[index][0];
+      const texts = row.tones.find(([name]) => name === (tone ?? now_))?.[1] ?? current;
+      const wanted = value > 0 ? row.thresholds.filter((one) => value + 1e-9 >= one).length : 0;
+      const step = Math.min(texts.length - 1, Math.max(current.indexOf(found.said), wanted));
+      return texts[step] === found.said ? [] : writing(found, numbered(found, texts[step]));
+    }));
   };
   /** 删掉几句或几段（每项一处原文）。已经不在的当作删过了。 */
-  const cut = (...places) => give(places.flatMap((place) => {
-    const found = locate(place);
-    return found ? [cutting(found)] : [];
-  }));
+  const cut = (...places) => give(locateAll(places).flatMap((found) => (found ? [cutting(found)] : [])));
   /** 整节删掉（标题和下面的全部）。没有这一节当作删过了。 */
   const drop = (key) => {
     const found = sectionOf(key, { optional: true });
@@ -473,8 +587,56 @@ export function markdownKit(artifact, inherited) {
     return merge(...steps.slice(0, Math.round(clamp(t, 0, 1) * steps.length)));
   };
 
-  /** compute 交回结果时过一遍（sandbox.mjs）：几组改动直接拼成一个数组交回的，按处合并，后一条不会盖掉前一条。 */
-  const settle = (writes) => (Array.isArray(writes) && writes.length > 1 ? merge(writes) : writes);
+  // 带序号的标题，按层级和样式分组。一组原来是连着的，删掉或挪动之后还让它从原来的起点连着。
+  const numberedHeadings = (tree) => {
+    const found = [];
+    const walk = (node, parent) => {
+      const number = node.title === null ? null : numberOf(node.title);
+      if (number) found.push({ ...number, line: node.line, title: node.title, group: `${node.level}|${number.style}`, parent });
+      for (const child of node.children) walk(child, node);
+    };
+    walk(tree, null);
+    return Map.groupBy ? Map.groupBy(found, (one) => one.group) : found.reduce((map, one) => map.set(one.group, [...(map.get(one.group) ?? []), one]), new Map());
+  };
+  const running = (list, start) => list.every((one, i) => one.n === start + i);
+  const families = (list) => [...list.reduce((map, one) => map.set(one.parent, [...(map.get(one.parent) ?? []), one]), new Map()).values()];
+  /** 改完的样子 `to` 里断了号、错了序的标题接上序号。 */
+  const renumber = (to) => {
+    const before = numberedHeadings(markdownKit({ docs: { [PATH]: { text: root } } }).outline());
+    if (before.size === 0) return to;
+    const after_ = numberedHeadings(markdownKit({ docs: { [PATH]: { text: to } } }).outline());
+    const fixes = new Map(); // 行号 → 新的号
+    for (const [group, list] of after_) {
+      const old = before.get(group);
+      if (!old) continue;
+      // 整篇连着编的（各章的节接着往下数）整篇接；每个上级下面各自起头的各接各的。
+      const whole = running(old, old[0].n);
+      const starts = new Set(families(old).filter((family) => running(family, family[0].n)).map((family) => family[0].n));
+      if (!whole && (starts.size !== 1 || families(old).some((family) => !running(family, family[0].n)))) continue;
+      const start = whole ? old[0].n : [...starts][0];
+      for (const family of whole ? [list] : families(list)) family.forEach((one, i) => one.n !== start + i && fixes.set(one.line - 1, { one, n: start + i }));
+    }
+    if (fixes.size === 0) return to;
+    const out = to.split('\n');
+    for (const [line, { one, n }] of fixes) {
+      const at = out[line].indexOf(one.title) + one.at;
+      out[line] = `${out[line].slice(0, at)}${one.style.includes('|a|') ? n : toChinese(n)}${out[line].slice(at + one.length)}`;
+    }
+    return out.join('\n');
+  };
 
-  return { text, outline, section, count, find, replace, wording, cut, drop, reorder, reorderParagraphs, promote, demote, merge, after, ladder, clamp, settle };
+  /**
+   * compute 交回结果时过一遍（sandbox.mjs）：几组改动直接拼成一个数组交回的，按处合并，后一条不会盖掉前一条；
+   * 删掉、挪动过章节的，标题序号在这里接上。
+   */
+  const settle = (writes) => {
+    if (!Array.isArray(writes)) return writes;
+    const merged = writes.length > 1 ? merge(writes) : writes;
+    const note = merged.length === 1 ? (notes.get(merged) ?? notes.get(merged[0])) : undefined;
+    if (!note) return merged;
+    const to = renumber(note.to);
+    return to === note.to ? merged : to === root ? [] : [{ op: 'update', path: PATH, patch: { text: to } }];
+  };
+
+  return { text, outline, section, count, which, find, replace, wording, rewrite, cut, drop, reorder, reorderParagraphs, promote, demote, merge, after, ladder, clamp, settle };
 }

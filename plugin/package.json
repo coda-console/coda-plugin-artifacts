@@ -2,7 +2,7 @@
   "id": "coda-artifacts",
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
-  "description": "把文件用 Artifacts 的方式打开：人和 Agent 在同一个界面里编辑、批注。现在会话侧栏能打开工作目录里的 .board.json 白板，改动经缓冲层实时写回文件；批注存在插件里，可以发给会话，agent 用插件工具读写白板、回复批注、查看和恢复版本。",
+  "description": "把文件用 Artifacts 的方式打开：人和 Agent 在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）和 Markdown 文档（.md），改动经缓冲层实时写回文件；批注存在插件里，可以发给会话，agent 用插件工具读写白板和文档、回复批注、查看和恢复版本。",
   "version": "0.1.4",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
@@ -16,10 +16,10 @@
   "uses": { "coda/thread@1": ["read", "workspace"] },
   "contributes": {
     "views": [
-      { "id": "board", "title": "白板", "entry": "view/index.html", "in": ["side"], "icon": "scribble.variable", "frame": "canvas" }
+      { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" }
     ],
-    "skills": ["skills/board"],
-    "protocolImplementations": ["coda-artifacts/board@1", "coda-artifacts/artifact@1"],
+    "skills": ["skills/board", "skills/markdown"],
+    "protocolImplementations": ["coda-artifacts/board@1", "coda-artifacts/artifact@1", "coda-artifacts/text@1"],
     "protocols": [
       {
         "name": "coda-artifacts/board@1",
@@ -98,7 +98,7 @@
       {
         "name": "coda-artifacts/artifact@1",
         "title": "批注与版本",
-        "description": "会话工作目录里 Artifacts 文件（现在是 .board.json 白板）的批注线程和版本，与文件格式无关。批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读技能 board。",
+        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、.md 文档）的批注线程和版本，与文件格式无关。批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、markdown）。",
         "spec": {
           "type": "object",
           "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },
@@ -175,7 +175,7 @@
             "safe": true
           },
           "version": {
-            "description": "读某一版：元素摘要，full 给完整内容。",
+            "description": "读某一版：摘要，full 给完整内容。",
             "input": {
               "type": "object",
               "properties": {
@@ -190,7 +190,7 @@
             "safe": true
           },
           "compare": {
-            "description": "比较两版的元素和 board/meta。",
+            "description": "比较两版。",
             "input": {
               "type": "object",
               "properties": {
@@ -219,7 +219,7 @@
             "result": { "type": "object" }
           },
           "propose": {
-            "description": "给人一块可调面板，点采纳才写入；数值说不准或要人挑时用。thread、at（元素 id）给一个。kind：slider、pad、choice、toggle、stepper、color、text、seed。写法见技能 board 的 references/tweak-panel.md。",
+            "description": "给人可调面板，点采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个。kind：slider、pad、choice、toggle、stepper、color、text、seed。试过的文件交 proposalFile、computeFile，代替 title 起的四项。写法见 board、markdown 技能的 references/tweak-panel.md。",
             "input": {
               "type": "object",
               "properties": {
@@ -230,9 +230,68 @@
                 "title": { "type": "string" },
                 "controls": { "type": "array" },
                 "compute": { "type": "string" },
-                "presets": { "type": "array" }
+                "presets": { "type": "array" },
+                "proposalFile": { "type": "string" },
+                "computeFile": { "type": "string" }
               },
-              "required": ["file", "title", "controls"],
+              "required": ["file"],
+              "additionalProperties": false
+            },
+            "result": { "type": "object" }
+          }
+        }
+      },
+      {
+        "name": "coda-artifacts/text@1",
+        "title": "文档",
+        "description": "会话工作目录里的 .md 文档。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。先读技能 markdown。",
+        "spec": {
+          "type": "object",
+          "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },
+          "required": ["name"],
+          "additionalProperties": false
+        },
+        "status": { "type": "object", "properties": {}, "additionalProperties": false },
+        "resource": { "columns": ["name"], "symbol": "doc.text" },
+        "permissions": {
+          "use": { "title": "读写会话工作目录里的 Markdown 文档", "sessions": true, "operations": ["read", "write"] }
+        },
+        "operations": {
+          "read": {
+            "description": "读 .md：带行号的原文和整份 hash；行号和制表符不是原文。from、to 读一段。",
+            "input": {
+              "type": "object",
+              "properties": {
+                "file": { "type": "string" },
+                "from": { "type": "integer" },
+                "to": { "type": "integer" }
+              },
+              "required": ["file"],
+              "additionalProperties": false
+            },
+            "result": { "type": "object" },
+            "safe": true
+          },
+          "write": {
+            "description": "改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号；operation 同号重交不重写。",
+            "input": {
+              "type": "object",
+              "properties": {
+                "file": { "type": "string" },
+                "item": { "type": "string" },
+                "edits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": { "old": { "type": "string" }, "new": { "type": "string" } },
+                    "required": ["old", "new"]
+                  }
+                },
+                "content": { "type": "string" },
+                "hash": { "type": "string" },
+                "operation": { "type": "string" }
+              },
+              "required": ["file"],
               "additionalProperties": false
             },
             "result": { "type": "object" }
