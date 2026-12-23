@@ -8,9 +8,32 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：看旧版本时，画布就是那一版
+
+规矩见仓库的 `docs/design.md`「看旧版本」。路径相对 `packages/whiteboard-editor/src/`。原来是盖一张大图，现在画布自己换成那一版：位置和缩放不变，能平移缩放，不能改；底边那一条和名字里的列表等外框接上，旧的版本面板先留着。
+
+| 文件 | 改动 |
+| --- | --- |
+| `services/old-version.ts`（新增） | 白板交给公用控制器（`version-viewer.ts`）的那几样：怎么读成白板（有一份读不到就整版算读不出来）、怎么换上去和收掉、哪些和现在不一样（改过的、现在没有的、后来加的）、恢复一样或几样。不一样按存着的文档比，画出来一样的不算。 |
+| `state/looking-back.ts`（新增） | 在不在看旧版本、那时点中了哪几样。点中的另存一份，不用平时的选中：平时的选中指的是现在的元素。 |
+| `state/shown-board.ts` | 「画出来的白板」多一种：整块换成某一版，白板怎么变都不动它。没变的元素和现在的共用一个对象，不重画、不重量；量出来的大小单独存，不混进现在的。 |
+| `services/sync.ts` | 旧版本和白板一样画：贴纸跟着贴着的东西、文字撑高；字体后到就再画一次。 |
+| `state/board.ts`、`services/actions.ts`、`services/commands.ts` | 看着时不收改动、不撤销不重做，说一句为什么。白板自己的收拾和先前开始的（传图、认领到时、量出来的图层、转过的锚点）带 `regardless`，照样落下。 |
+| `services/version-history.ts` | 只留把控制器接到这个页面，和旧面板开没开着。看之前先把打字、手势、裁剪、网页存的状态收尾。原来的 `previewVersion`、`togglePicked`、`restorePickedElements`、`restoreVersion`、`readVersionBoard`、`elementHistoryPaths` 去掉。 |
+| `tools/old-version.ts`（新增）、`canvas/BoardSurface.tsx`、`services/keyboard.ts` | 看着时按下只做两件事：拖是平移，点是点中（先整组，再点进去；⇧、⌘ 加减）。键盘只留缩放、平移和 Esc（先放开点中的，再回到现在的）。 |
+| `selection/OldVersionMarks.tsx`（新增） | 点中的框；开着「和现在比」时，改过的和现在没有的描橙色，后来加的在它现在的位置描虚线。 |
+| `ui/VersionHistory.tsx` | 去掉大图。面板里点一版就在画布上看；顶上那一条加上一版、下一版、和现在比、恢复这一样。外框接上后连面板一起删。 |
+| `App.tsx`、`styles.css` | 看着时收起跟着现在的白板走的：批注标记、认领框、选中条、链接卡、跟随提示、上传占位；底边只藏不卸，别的角按它量位置。 |
+| `collab/`（`comments.ts`、`CommentPins.tsx`、`restore-points.ts`、`EmptyBoard.tsx`、`ideas.ts`、`proposal-panel.ts`）、`services/deep-links.ts`、`services/follow-agent.ts` | 打开一条批注、点元素链接：先回到现在的。批注上的「看那一版」也走控制器。助手在改时画面不跟，回来再提示。看着时不能采纳、不能换选项。 |
+| `services/navigation.ts` | 「看全部」按画面上看到的算（`fitBoard` 一行）。 |
+| `elements/HtmlView.tsx`、`elements/CardViews.tsx`、`find/FindBar.tsx`、`selection/SelectionOverlay.tsx`、`services/`（`files.ts`、`drop.ts`、`finger-taps.ts`）、`tools/hover.ts`、`ui/`（`ContextMenu.tsx`、`StickerPicker.tsx`、`sticker-drag.ts`） | 看着时不能改、不出右键菜单、不出查找；嵌入的网页存不了状态。 |
+| `main.tsx` | `window.codaBoard.versions` 就是控制器：外框接上之前，测试台直接叫它。 |
+| `export/`（`paint.ts`、`images.ts`、`frame.ts`、`raster-text.ts`、`text-layout.ts`）、`services/face-names.ts` | 删掉：只给那张大图用。 |
+| `../../editor-kit/src/collab/history-wiring.ts` | 删掉：没有人用了。 |
+
 ## 2026-12-24：看旧版本，两个编辑器共用的控制器
 
-路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧。
+路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧（白板后来接上了，见上一节）。
 
 | 文件 | 改动 |
 | --- | --- |
@@ -273,7 +296,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 只能由 OA 外壳的「导出」发起（`onShellCommand('export_format')`），Coda 里没有这个入口。
 
 - 删掉 `whiteboard-editor/src/services/export.ts`、`services/export-formats.ts`、`services/bench.ts`（OA 的基准测试钩子，也调导出），以及 `export/png.ts`、`gif.ts`、`mp4.ts`、`board-file.ts`、`flow-frames.ts`、`file-budget.ts`。`services/boot.ts` 不再启动它们。
-- 版本预览要用的 `faceNameResolver` 挪到新文件 `services/face-names.ts`。版本预览画图用的 `export/paint.ts`、`frame.ts`、`images.ts`、`drawn-svg.ts`、`look.ts` 等留着。
+- 版本预览要用的 `faceNameResolver` 挪到新文件 `services/face-names.ts`。版本预览画图用的 `export/paint.ts`、`frame.ts`、`images.ts`、`drawn-svg.ts`、`look.ts` 等留着。（2026-12-24 去掉了那张大图，只留 `drawn-svg.ts`、`look.ts`。）
 - 删掉 7 个包：`motion-export`、`motion-core`、`motion-audio`、`motion-stage`、`server-sdk`、`wasm-motion`、`wasm-export`。`whiteboard-editor/package.json` 去掉对它们的依赖。
 - 删掉 `editor-kit/src/downloads.ts`（`saveFile`，只给导出用）。编辑器的会话不再要 `downloads` 能力。
 - `editor-kit/src/session.ts` 删掉 `hostAbilities`、`mayExportHere`（按 `downloads` 能力推导谁能导出），`connectHost` 的权限直接取 `roleAbilities`；`roles.ts` 去掉只给它们用的 `canSaveToHost`。
