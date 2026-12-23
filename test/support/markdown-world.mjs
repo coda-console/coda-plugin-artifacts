@@ -73,9 +73,9 @@ export function plan(seed, length = 60, { adopt = false, unsure = false, inside 
  * 每个字是谁的，场地自己记（不看编辑器的账）：h 人打的（撤销和重做放回来的也算），q 采纳换掉、换进去的（旁边冻住了照样整次退，
  * 不在这里护；整份正文该是什么样，直接对历史的那组逐字核对），o 别的，u 别处写过的那几行里人打的（冻住了，
  * 之后再往里写不重新算）。只认明明白白的：写进来的带别处的记号、不带换行，换掉的和左右紧挨着的都是同一行里人打的字（换掉的是
- * 原有的字、人只在它两边各打了几个，不算写进人打的字里）。
+ * 原有的字、人只在它两边各打了几个，不算写进人打的字里）。`late`：回答丢了的采纳写进去的记号，它们当别处的改动到，照样算 q。
  */
-export function ownership(length) {
+export function ownership(length, late = new Set()) {
   let owners = 'o'.repeat(length);
   const guarded = new Set(); // 那一段的全文
   // 眼下不在正文里的、采纳换掉或换进去的那几截：{ from, to（从哪拿走的，跟着正文挪）, text }。撤销、重做在原处放回来的才还算采纳的；
@@ -88,7 +88,12 @@ export function ownership(length) {
     });
     const whose = ({ oldStart, oldEnd, newStart, newEnd }) => {
       const text = after.slice(newStart, newEnd);
-      if (!mine || applied) return (mine ? 'q' : 'o').repeat(text.length);
+      if (!mine) {
+        let who = 'o'.repeat(text.length);
+        for (const mark of late) if (text.includes(mark)) who = who.slice(0, text.indexOf(mark)) + 'q'.repeat(mark.length) + who.slice(text.indexOf(mark) + mark.length);
+        return who;
+      }
+      if (applied) return 'q'.repeat(text.length);
       let who = 'h'.repeat(text.length);
       if (!undoing) return who;
       // 放回来的一截里也可能夹着采纳的字（人选中重打时一起盖掉过）。
@@ -183,7 +188,8 @@ export async function play({ text: first, ops, unsure = false }) {
   /* ---- 别处往人打的字中间写过：那一段连同写进来的字，撤销、重做前后原样连着 ---- */
   let undoing = false;
   let checked = 0;
-  const owned = ownership(toEditor(first).length);
+  const lateMarks = new Set(); // 回答丢了、其实写成了的采纳写进去的记号
+  const owned = ownership(toEditor(first).length, lateMarks);
   const { guarded } = owned; // 那一段的全文
   let unsettled = 0; // 占着位置、还没查清的采纳
   let presses = 0;
@@ -683,6 +689,7 @@ export async function play({ text: first, ops, unsure = false }) {
           // 写成了而编辑器还没套进来：这一次去掉的字和别处去掉的一样，撤销自己的删除把旧样子带回来，它照样去掉。
           const kept = marksIn(next);
           for (const mark of marksIn(from)) if (!kept.includes(mark)) others.add(mark);
+          for (const mark of kept) if (!marksIn(from).includes(mark)) lateMarks.add(mark);
         }
         const place = hold.keep();
         unsettled += 1;
