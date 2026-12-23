@@ -93,9 +93,11 @@ test('别处插一截算写到了哪几行：和一个位置一个位置试的�
   const seen = { between: 0, inside: 0, edge: 0 };
   for (let seed = 1; seed <= 6000; seed += 1) {
     const rng = random(seed);
-    const doc = `a${letters(rng, 12, ['a', 'b', '\n', '\n'])}b`;
+    // 一部分掺上落单的低位代理（表情的后半个）：挪过去的地方不能在它前面。
+    const odd = seed % 3 === 0 ? ['\udc00'] : [];
+    const doc = `a${letters(rng, 12, ['a', 'b', '\n', '\n', ...odd])}b`;
     const at = 1 + rng.int(doc.length - 1);
-    const insert = rng.next() < 0.6 ? doc.slice(at, at + rng.int(6)) + letters(rng, 3, ['a', '\n']) : letters(rng, 5, ['a', 'b', '\n']);
+    const insert = rng.next() < 0.6 ? doc.slice(at, at + rng.int(6)) + letters(rng, 3, ['a', '\n', ...odd]) : letters(rng, 5, ['a', 'b', '\n', ...odd]);
     if (!insert.includes('\n')) continue;
     const spec = arriving(typing(doc), [{ from: at, to: at, insert }], 'agent');
     const [one] = spec.changes;
@@ -113,6 +115,15 @@ test('别处插一截算写到了哪几行：和一个位置一个位置试的�
     assert.deepEqual(frozen, want, `种子 ${seed}：${JSON.stringify({ doc, one })}`);
   }
   assert.ok(seen.between > 300 && seen.inside > 300, JSON.stringify(seen));
+});
+
+test('括号一层套一层，越挪越成对：落在最成对的那一处', () => {
+  for (const n of [3, 40, 32_000]) {
+    const state = start(`${'('.repeat(n)}X`);
+    const [one] = arriving(state, [{ from: n, to: n, insert: `${')'.repeat(n)}${'('.repeat(n)}` }], 'agent').changes;
+    assert.deepEqual([one.from, one.insert === `${'('.repeat(n)}${')'.repeat(n)}`], [0, true]);
+    if (n < 100) assert.deepEqual(one, whole(`${'('.repeat(n)}X`, { from: n, to: n, insert: `${')'.repeat(n)}${'('.repeat(n)}` }));
+  }
 });
 
 test('一大片一样的字中间插一大片：照样套得进来', () => {

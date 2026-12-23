@@ -54,10 +54,13 @@ const LOW = /[\udc00-\udfff]/;
 /** 最多挪这么远：再远的相同，多半只是凑巧。 */
 const REACH = 2000;
 
+/** 哪一头落在一个表情的两半中间。 */
+const splits = (doc: Text, { from, to }: TextRange): boolean => [from, to].some((at) => LOW.test(doc.sliceString(at, at + 1)));
+
 /** 只插入或只删除的一处挪 `by` 个字；挪了结果就不一样的，回答 null。 */
 function slid({ from, to, insert }: TextChange, by: number, doc: Text): TextChange | null {
   const next = { from: from + by, to: to + by };
-  if ([next.from, next.to].some((at) => LOW.test(doc.sliceString(at, at + 1)))) return null;
+  if (splits(doc, next)) return null;
   const [start, end] = by > 0 ? [from, next.from] : [next.from, from];
   const passed = doc.sliceString(start, end);
   if (insert === '') return passed === doc.sliceString(start + to - from, end + to - from) ? { ...next, insert } : null;
@@ -112,18 +115,17 @@ function whole(doc: Text, change: TextChange, low: number, high: number): TextCh
   }
   const chunk = insert === '' ? doc.sliceString(from, to) : insert;
   const left = unpaired(chunk);
-  let best = { change, left: left(0) };
+  let best = { by: 0, left: left(0) };
   if (best.left === 0) return change;
   const reach = room(change, doc, chunk.length);
-  // 近的先试，往左先于往右。
+  // 近的先试，往左先于往右。挑好了再挪，只挪一次。
   for (const [way, most] of [[-1, Math.min(reach.left, from - low)], [1, Math.min(reach.right, high - to)]] as const) {
     for (let by = way; best.left > 0 && Math.abs(by) <= most; by += way) {
       const now = left(way < 0 ? chunk.length + by : by);
-      const moved = now < best.left ? slid(change, by, doc) : null;
-      if (moved) best = { change: moved, left: now };
+      if (now < best.left && !splits(doc, { from: from + by, to: to + by })) best = { by, left: now };
     }
   }
-  return best.change;
+  return (best.by !== 0 && slid(change, best.by, doc)) || change;
 }
 
 /**
@@ -159,6 +161,7 @@ function touched(doc: Text, change: TextChange): TextRange {
     for (let by = -left; by <= right; by += 1) {
       // 挪 `by` 个字，插的那截跟着转 `by` 个字：头一个、末一个字各是哪个。
       const at = by + left;
+      if (LOW.test(near[at + 1] ?? '')) continue;
       const first = insert.at(by % insert.length);
       const last = insert.at((by - 1) % insert.length);
       if ((near[at] === '\n' && last === '\n') || (near[at + 1] === '\n' && first === '\n')) return { from: from + by, to: from + by };
@@ -180,10 +183,11 @@ function written(own: readonly TextRange[], doc: Text, changes: readonly TextCha
     if (change.insert === '') continue;
     const inside = own.filter((range) => {
       let { from, to } = range;
+      if (change.from === change.to ? change.from <= from || change.from >= to : change.from >= to || change.to <= from) return false;
       // 头尾按字算，不算两头的换行：紧挨着那句话插字不算写进去。
       while (from < to && doc.sliceString(from, from + 1) === '\n') from += 1;
       while (to > from && doc.sliceString(to - 1, to) === '\n') to -= 1;
-      return change.from === change.to ? from < change.from && change.from < to : change.from < range.to && change.to > range.from;
+      return change.from < change.to || (from < change.from && change.from < to);
     });
     if (inside.length === 0) continue;
     const lines = touched(doc, change);
