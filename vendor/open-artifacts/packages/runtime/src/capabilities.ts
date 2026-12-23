@@ -823,7 +823,12 @@ export interface ProposalsCapability {
    * artifact is as that adoption left it.
    */
   version(): number | undefined;
-  /** Calls `listener` when {@link ProposalsCapability.list} or {@link ProposalsCapability.version} changed; returns a function that stops it. */
+  /**
+   * Whether the artifact is known to have gone past `version`: from anything the page was told, so never later than what
+   * came after it shows on the page, and possibly before {@link ProposalsCapability.version} says so.
+   */
+  isPast(version: number): boolean;
+  /** Calls `listener` when {@link ProposalsCapability.list}, {@link ProposalsCapability.version} or {@link ProposalsCapability.isPast} changed; returns a function that stops it. */
   onChange(listener: () => void): () => void;
   /**
    * What proposal `id` would do to `artifact` with the controls at `inputs`. Writes nothing. Pass the same `artifact`
@@ -860,7 +865,7 @@ export interface ProposalsCapability {
   commit(id: string, input: { basis: ProposalBasis; inputs: ProposalInputs; docs: ProposalArtifact['docs']; changes: ProposalChanges }): Promise<ProposalReceipt>;
   /**
    * What became of a commit that ended `unsure`: its receipt, as {@link ProposalsCapability.commit} would have given it,
-   * or `null` when it did not go in. Only asks, never sends it again, for as long as it takes; rejects when the page stops.
+   * or `null` when it has not gone in so far (one still on its way may, as the version right after its `basis` or never). Only asks, never sends it again, for as long as it takes; rejects when the page stops.
    */
   outcomeOf(operation: string): Promise<ProposalReceipt | null>;
 }

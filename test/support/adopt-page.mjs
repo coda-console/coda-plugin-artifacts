@@ -26,6 +26,8 @@ const load = editorSource({
   [`${EDITOR}tools/gesture`]: 'export const isGestureKey = () => false;',
   [`${EDITOR}lib/fonts`]: 'export const onBoardFontsLoaded = () => () => {};',
 });
+/** 按编号查一次采纳的请求。 */
+export const LOOKUP = /\/operations\/[^/]+$/;
 globalThis.window ??= new EventTarget();
 setMaxListeners(0, globalThis.window);
 globalThis.requestAnimationFrame ??= (run) => setTimeout(run, 0);
@@ -73,9 +75,10 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     ], { actor: 'person', session: 's2' });
   }
   const at = Object.keys(elements ?? { 'elements/e3': null })[0].slice('elements/'.length);
-  const { proposal } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute });
+  const { proposal, thread } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute });
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
-  const held = new Map();
+  const held = new Map(); // 地址以什么结尾（或者配得上的式子）→ { promise, before }
+  const holdOf = (path) => [...held].find(([end]) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)))?.[1];
   const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
   let stuck = null; // 模块取面板时等它：提交到了，还没进队列
   const slowed = () => {
@@ -104,12 +107,14 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       return lose(out);
     }
     if (path.endsWith('/commit')) sent += 1;
+    if (LOOKUP.test(path)) asked += 1;
+    if (holdOf(path)?.before) await holdOf(path).promise;
     if (out && /\/operations\/[^/]+$/.test(path)) {
       if (out.lookups === true) return lose(out);
       if (out.lookups === 'first') ((out.lookups = false), await out.gate.promise);
     }
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
-    await [...held].find(([end]) => path.endsWith(end))?.[1];
+    await holdOf(path)?.promise;
     if (forgotten && /\/(proposals|operations\/[^/]+)$/.test(path) && answer.ok) {
       const lost = (one) => ({ ...one, inputs: null, inputsUnreadable: true });
       const body = await answer.json();
@@ -118,6 +123,7 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     return answer;
   };
   let sent = 0;
+  let asked = 0;
   let forgotten = false;
   let close = async () => {};
   t.after(async () => {
@@ -132,7 +138,8 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     let tell;
     let relist = null;
     const link = connectProposals({ id, session: 's1', spawn: nodeSpawn, limits });
-    const db = await connectDb({ id, session: 's1', report: (event) => deaf || link.take(event) });
+    // deaf 是 'stream' 时只有事件流没到，请求（重读、这一页自己的写）照常有回答。
+    const db = await connectDb({ id, session: 's1', report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
     page.session = {
       canEdit: true,
       viewer: { id: 'v', role: 'editor' },
@@ -161,26 +168,60 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     };
     const state = () => panel.panelOf(mine());
     const sync = syncForProposals();
-    let places = 0;
+    const places = new Set();
+    const taken = []; // 占过的，先占的在前
     const { reserve } = sync;
-    sync.reserve = () => {
-      const fill = reserve();
-      places += 1;
-      return (step) => ((places -= 1), fill(step));
+    sync.reserve = (there) => {
+      const fill = reserve(there);
+      places.add(fill);
+      taken.push(fill);
+      return (step) => (places.delete(fill), fill(step));
     };
     return {
       /** 撤销栈里占着、还没有着落的位置有几个。 */
-      places: () => places,
+      places: () => places.size,
+      /** 最后占的那个位置还空着没有：回答一个问它的函数。 */
+      lastPlace() {
+        const last = [...places].at(-1);
+        return () => places.has(last);
+      },
+      /** 接下来占的第一个位置还空着没有（还没占也算）：回答一个问它的函数。 */
+      nextPlace() {
+        const index = taken.length;
+        return () => index >= taken.length || places.has(taken[index]);
+      },
       /** 换成开着另一块（`false`：换回来，`null`：都关掉）。 */
       swap: (on = true) => panel.setOpen(on === null ? null : found(on ? other : proposal)),
       state,
       doc,
       history: () => useHistory.getState(),
+      /** 这一页的白板，路径 → 文档。 */
+      docs: () => Object.fromEntries(sync.documents()),
+      /** 给哪几块面板留着状态。 */
+      kept: () => Object.keys(panel.useProposals.getState().panels),
+      /** 列表上有哪几块面板。 */
+      listed: () => panel.useProposals.getState().proposals.map((one) => one.id),
+      /** 从现在起，面板上的话和「还不确定」每变一次记一条；回答记下的。 */
+      watch() {
+        const seen = [];
+        const words = () => Object.values(panel.useProposals.getState().panels).map(({ news, problem, unsure }) => [news, problem, unsure]);
+        let last = JSON.stringify(words());
+        t.after(panel.useProposals.subscribe(() => {
+          const now = JSON.stringify(words());
+          if (now !== last) seen.push(JSON.parse((last = now)));
+        }));
+        return seen;
+      },
       shown: () => useBoard.getState().board.content,
       /** 画着的效果会写的。 */
       effect: () => panel.open.shown?.changes ?? null,
-      /** 断开：之后的改动听不到。 */
-      cut: () => (deaf = true),
+      /** 断开：之后的改动听不到。`what` 为 'stream'：只有事件流没到，请求照常有回答。 */
+      cut: (what = true) => (deaf = what),
+      /** 事件流没到时，编辑器自己从头重读一遍（重连之后、事件补来之前）。 */
+      async reread() {
+        const now = await snapshot();
+        tell({ changes: {}, resync: true, epoch: now.epoch, seq: now.seq });
+      },
       /** 重连后续不上，从头重读；重读到 release() 才有回答。 */
       async resync() {
         const gate = Promise.withResolvers();
@@ -197,8 +238,8 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
           await doc.flush();
           const now = await snapshot();
           const same = sync.caughtUp() && link.capability.version() === now.version && core.canonicalValuesEqual(Object.fromEntries(sync.documents()), Object.fromEntries(now.documents.map(({ path, data }) => [path, data])));
-          const { running, timer, learning, adopting, state } = panel.open;
-          return same && !running && !timer && !learning && !adopting && state.problem === null;
+          const { running, timer, learning, adopting, state } = panel.open ?? {};
+          return same && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
         }, '停下来', 8000);
       },
       async turn(times) {
@@ -213,16 +254,25 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     };
   };
   return {
-    env, id, proposal, docs, others, open, sleep,
-    /** 扣住地址以这个结尾的请求的回答，回答放行的函数。 */
-    hold(end) {
-      const gate = Promise.withResolvers();
-      held.set(end, gate.promise);
+    env, id, proposal, thread, docs, others, open, sleep,
+    /** 扣住地址以这个结尾（或者配得上这个式子）的请求的回答，回答放行的函数。`before`：扣在到模块之前，放行时才去问。 */
+    hold(end, { before = false } = {}) {
+      const gate = { ...Promise.withResolvers(), before };
+      held.set(end, gate);
       return () => {
-        if (held.get(end) === gate.promise) held.delete(end);
+        if (held.get(end) === gate) held.delete(end);
         gate.resolve();
       };
     },
+    /** 删掉面板挂着的那条批注。 */
+    async discard(one = thread) {
+      const { status, body } = await env.svc('POST', `/files/${id}/comments/remove`, { thread: one });
+      if (status !== 200) throw new Error(`批注没删掉：${JSON.stringify(body)}`);
+    },
+    /** 同一条批注上换一块面板（不给 `thread` 就另开一条批注）；回答 { proposal, thread }。 */
+    renew: (one = thread, algorithm = compute) => env.call('propose', { file: FILE, ...(one ? { thread: one } : { at }), title: '新的一块', controls, compute: algorithm }),
+    /** 按编号查过几次。 */
+    asked: () => asked,
     /** 模块重启：写回、关掉，在同一个状态目录上重新起一份；这一页自己重连。 */
     async restart() {
       await env.buffer.close();
@@ -247,7 +297,8 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       if (commits !== 'through') limits.commit = 40;
       return {
         over: () => ((out = null), mine.gate.resolve(), (limits.commit = commit)),
-        deliver: () => mine.late(),
+        /** 压着的提交这时才到模块；回答它写成了没有。 */
+        deliver: async () => (await mine.late()).ok,
       };
     },
     /** 别的窗口采纳：不经过这一页。 */

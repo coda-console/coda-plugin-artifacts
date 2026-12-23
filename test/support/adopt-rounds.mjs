@@ -305,7 +305,9 @@ export async function round(t, seed, always) {
   };
   const back = () => (view.undo(), (mine -= 1), (redo += 1));
   const forth = () => (view.redo(), (mine += 1), (redo -= 1));
-  const steps = (what) => {
+  const steps = async (what) => {
+    // 说过没写成的，白板越过它的依据时再占一次位置、查最后一次：等它有着落。
+    await waitFor(() => view.places() === 0, '占的位置都有着落').catch(() => {});
     const { canUndo, canRedo, redoDepth } = view.history();
     if (view.places() !== 0) problems.push(`${what}：撤销栈里还占着 ${view.places()} 个位置`);
     if (canUndo !== mine > 0 || canRedo !== redo > 0 || redoDepth !== redo) problems.push(`${what}：应该能撤销 ${mine} 步、重做 ${redo} 步，是 ${canUndo ? '能' : '不能'}撤销、重做 ${redoDepth} 步`);
@@ -444,7 +446,7 @@ export async function round(t, seed, always) {
         if (env.sent() !== sent) problems.push('没写成：弄清之后又交了一次');
         if (!/没写进去/.test(view.state().news)) problems.push(`没写成：面板没说，写着 ${view.state().problem ?? view.state().news}`);
         await agreed('没写成');
-        steps('没写成');
+        await steps('没写成');
         // 别人改过高、文字又撑得更高的，自己动过一步就把撑出来的高存回去了：说不准算不算动过。
         if (made.length > 0 && [...spots].some((path) => swallowed.has(path))) touched = null;
         start = touched === false && without ? without : now;
@@ -493,7 +495,7 @@ export async function round(t, seed, always) {
         await cleared();
         if (dropped) tags.add('重叠（先的不确定）');
         log.push(added ? `又在另一块上采纳 ${JSON.stringify(side)}，${dropped ? '先的不确定，' : ''}回执${reversed ? '倒着' : '按先后'}到` : '另一块没有可采纳的');
-        steps('两笔都到了');
+        await steps('两笔都到了');
         if (added) {
           tags.add(`重叠${reversed ? '（倒着到）' : ''}`);
           now = written(now, writesOf(side.front ? { do: 'front', id: side.id } : { do: 'set', id: side.id, patch: { y: 7777 } }, now));
@@ -592,7 +594,7 @@ export async function round(t, seed, always) {
           if (String(saved) !== String(wanted)) problems.push(`重读之后：先后是 ${saved}，应该是 ${wanted}`);
         }
         await agreed('重读之后');
-        steps('重读之后');
+        await steps('重读之后');
         // 把等的时候做的都撤掉，栈顶就是这次采纳。
         for (let count = 0; count < made.length - undone; count += 1) back();
         ({ now, without } = settledAt);
@@ -606,7 +608,7 @@ export async function round(t, seed, always) {
         await agreed('撤掉等的时候做的');
       }
     }
-    steps('采纳之后');
+    await steps('采纳之后');
     // 改到了哪几处以文件里的为准：只差在撑高里面的没有写。
     const after = await settled(`采纳 ${times} 之后`);
     spots = new Set([...spots].filter((path) => !same(from[path], after[path]) || (chained.has(path) && !same(after[path], without[path]))));
@@ -679,14 +681,14 @@ export async function round(t, seed, always) {
     log.push('重做');
     forth();
     check('重做', differences(await settled('重做'), before));
-    steps('重做');
+    await steps('重做');
     // 一路撤销到底、重做到底，步数对得上。
     const total = mine;
     for (let count = 0; count < total; count += 1) back();
-    steps('撤销到底');
+    await steps('撤销到底');
     await settled('撤销到底');
     for (let count = 0; count < total; count += 1) forth();
-    steps('重做到底');
+    await steps('重做到底');
     return { problems, log, tags };
   }
 

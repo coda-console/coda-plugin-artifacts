@@ -65,7 +65,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
 /**
  * 连上模块里的一个文件（`id` 是 /open 回答的文件编号）：经请求取到快照就回答（取不到就以失败结束），事件流随后在后台连。
  * `report(event)`：取到的快照（{ type: 'snapshot', …/snapshot 的回答 }）、事件流里模块的事件（change、status、conflict、saved 等），
- * 以及这一页自己的 write-start、write-end（带 receipt）、write-failed（带 error、这批写的 paths，parked 为真表示编辑器把它们搁置、不再重试，
+ * 编辑器读到的快照（{ type: 'read', epoch, version }：方案面板据此知道手里最新可能是第几版，事件可能还没到），以及这一页自己的 write-start、write-end（带 receipt）、write-failed（带 error、这批写的 paths，parked 为真表示编辑器把它们搁置、不再重试，
  * dropped 为真表示编辑器认作文档被删了、丢掉这处改动、不再重试，unknown 为真表示结果不明、开始对账）、checked（对账完成）、
  * connection、gone（不再重连，带 error），外壳据此显示保存状态和提示。
  * 回答 { capability, initial, sync, close }：capability 交给运行时；initial 是启动时取到的快照；sync 是同步的状态（诊断和测试台读它）：
@@ -163,7 +163,10 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         reject(new ServiceError('unavailable', `读快照 ${readMs / 1000} 秒没有回答`));
       }, readMs);
     });
-    return Promise.race([shared.promise, late]).catch((error) => Promise.reject(artifactError(error))).finally(() => clearTimeout(timer));
+    return Promise.race([shared.promise, late]).then((value) => {
+      report({ type: 'read', epoch: value.epoch, version: value.version });
+      return value;
+    }).catch((error) => Promise.reject(artifactError(error))).finally(() => clearTimeout(timer));
   };
   const listing = async (collection) => {
     const { epoch, seq, documents } = await read();

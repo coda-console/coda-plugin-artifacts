@@ -116,9 +116,9 @@ export interface ProposalSync {
    * Keeps the place in this person's undo history for a change about to be written to the store; the function returned
    * records it there once the board holds it (never, should it not go in). Writes nothing. Edits made meanwhile, and what
    * they undid, stay as they are, and places kept one after another stay in that order. `null`: nothing was written, the
-   * place goes.
+   * place goes. `there`: whether the change may show on the board by now; from then on an undo waits for it here.
    */
-  reserve(): (step: AdoptedStep | null) => void;
+  reserve(there: () => boolean): (step: AdoptedStep | null) => void;
 }
 
 let proposalSync: ProposalSync | null = null;
@@ -437,11 +437,11 @@ export function startSync(options: SyncOptions = {}): () => void {
       return doc.getSnapshot().pending === 0;
     },
     caughtUp: () => doc.caughtUp() && doc.getSnapshot().pending === 0,
-    reserve() {
+    reserve(there) {
       // What is typed from here on comes after it.
       open = null;
       closeAnswer();
-      const record = raw.reserve();
+      const record = raw.reserve(there);
       return (step) => {
         const diff = step && diffAdoption(step.before, step.after, step.ids);
         if (!step || !diff) return record(null);

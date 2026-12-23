@@ -20,8 +20,9 @@
 //   到总时限还不明，就以 code 'unsure' 失败，带着操作编号（operation）：可能写进去了。之后只查、不再交。别的失败都是确实没写。
 //   模块回 internal（没料到的错，可能是写成之后的步骤抛的）也算不明，而且不必重交：马上以 unsure 失败，去查回执。
 // - outcomeOf：不明的那次后来怎样了，弄清为止：写成了回答回执（和 commit 一样等那一版到了编辑器），没写进去回答 null。读不到就接着等，重连后马上再查。
-//   查回执（GET /operations/<编号>）时模块自己等同一编号正在做的提交，所以一次「没有」就是没写进去；请求还在路上、更晚才到模块的，
-//   由编辑器从采纳记录里认出来（collab/proposal-panel.ts 的 recover）。
+//   查回执（GET /operations/<编号>）时模块自己等同一编号正在做的提交，所以一次「没有」就是那时没写进去。请求还在路上、更晚才到模块的，
+//   只可能写成依据的下一版：由编辑器在白板越过那一版时（isPast）再查一次（collab/proposal-panel.ts 的 overtake）。
+// - isPast：听说过的最新一版比给的新。事件、快照之外，这一页写入的回执、编辑器重读的快照也算：它们可能带着事件还没到的改动，白板比 version() 先变。
 // - 每个请求都有单次时限（limits.attempt）：挂住一次不会让列表不再刷新，也不会卡住别的。
 import { isLocked, isPath, isPersisted, settled } from '../../../lib/formats/board-paths.mjs';
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
@@ -104,6 +105,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
   let position = null; // 手里的文档在事件流里的位置 { epoch, seq }
   let paths = new Set(); // 成为这一版的 change 里已经到了的路径；快照给的是全部，记为 null
   let written = null; // 这一页自己写成的最新一版 { epoch, version }
+  let newest = null; // 听说过的最新一版 { epoch, version }，不管从哪听说的
   const past = new Set(); // 模块换过的进程（事件流的纪元）：它们迟到的回执说的不是现在的版本
   let loading = false;
   let again = false;
@@ -159,7 +161,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
           ({ rev } = answer);
           proposals = answer.proposals.map(known);
           for (const check of [...waiting]) check();
-          for (const listener of listeners) listener();
+          tell();
         }
       } while (again);
       failures = 0;
@@ -195,6 +197,16 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
     }
   }
 
+  /** 听说有这一版；回答是不是头一次听说。 */
+  function hear(epoch, version) {
+    if (!Number.isInteger(version) || past.has(epoch) || (newest?.epoch === epoch && version <= newest.version)) return false;
+    newest = { epoch, version };
+    return true;
+  }
+  const tell = () => {
+    for (const listener of listeners) listener();
+  };
+
   function take(event) {
     if (event.type === 'snapshot') log = event.log;
     if (event.type === 'snapshot' && position && event.epoch !== position.epoch) {
@@ -204,6 +216,8 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
       past.delete(event.epoch);
       if (written?.epoch !== event.epoch) written = null;
     }
+    const { epoch, version } = event.receipt ?? event;
+    const news = hear(epoch, version);
     if (Number.isInteger(event.seq) && (event.epoch !== position?.epoch || event.seq > position.seq)) position = { epoch: event.epoch, seq: event.seq };
     if (event.type === 'snapshot') {
       rev = -1; // 重连后可能是换过进程的模块：以它现在回答的为准
@@ -214,19 +228,19 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
       return;
     }
     if (event.type === 'write-end') {
-      const { epoch, version } = event.receipt;
       // 新进程的回执可以早于它的快照：记着，等快照。
       if (Number.isInteger(version) && !past.has(epoch) && (written?.epoch !== epoch || version > written.version)) written = { epoch, version };
     }
+    let moved = false;
     if ((event.type === 'snapshot' || event.type === 'change') && Number.isInteger(event.version) && !(head > event.version)) {
       if (event.type === 'snapshot') paths = null;
       else if (event.version !== head) paths = new Set();
       if (event.type === 'change') for (const path of Object.keys(event.changes)) paths?.add(path);
-      const moved = event.version !== head;
+      moved = event.version !== head;
       head = event.version;
       for (const check of [...waiting]) check();
-      if (moved) for (const listener of listeners) listener();
     }
+    if (moved || news) tell();
   }
 
   const find = (proposal) => {
@@ -264,6 +278,7 @@ export function connectProposals({ id, session, spawn = spawnInPage, limits = { 
   const capability = {
     list: () => proposals,
     version: () => head,
+    isPast: (version) => newest !== null && newest.version > version,
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

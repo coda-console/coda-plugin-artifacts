@@ -1,7 +1,7 @@
 // 采纳之后的撤销和再调，连同步和撤销栈都是真的（support/adopt-page.mjs）：边上的几种情况逐条写明，随机的见 view-adopt-random.test.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adoptPage, core, hurry, panel } from './support/adopt-page.mjs';
+import { adoptPage, core, hurry, LOOKUP, panel } from './support/adopt-page.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 
 const note = (x, more = {}) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '便签', color: 'yellow', ...more });
@@ -285,6 +285,8 @@ test('占住的位置：之后做的、撤销的、重做的都不动；中间�
     for (const [what, name] of script.split(' ').map((one) => [one[0], one.slice(1)])) {
       if (what === '.') history.seed(step(name));
       if (what === '[') places[name] = history.reserve();
+      if (what === '{') places[name] = history.reserve(() => true); // 改动已经在白板上
+      if (what === '!') places[name](null);
       if (what === ']') places[name](step(name));
       if (what === '<') history.undo();
       if (what === '>') history.redo();
@@ -303,6 +305,23 @@ test('占住的位置：之后做的、撤销的、重做的都不动；中间�
   assert.equal(play('.a [X [Y .b ]Y ]X')[0], 'bYXa');
   assert.equal(play('.a [X .b .c .d ]X', 3)[0], 'dcb'); // 到了步数上限，最早的先走
   assert.equal(play('[X .b ]X')[0], 'bX');
+  // 改动已经在白板上：撤销等它有着落，不越过它退更早的。
+  assert.deepEqual(play('.a {X < ]X'), ['a', 'Xa']);
+  assert.equal(play('.a {X < < ]X')[1], 'Xa');
+  assert.equal(play('.a {X < !X')[1], 'a'); // 不是它：照平常退
+  assert.equal(play('.a {X !X')[0], 'a');
+  assert.equal(play('.a {X < > ]X')[0], 'Xa'); // 重做取消了等着的撤销
+  assert.equal(play('.a {X < .b ]X')[0], 'bXa'); // 之后又做了一步：那次撤销不算了
+  assert.equal(play('.a {X < .b < ]X')[0], 'Xa');
+  assert.equal(play('.a {X [Y < ]X ]Y')[0], 'Ya'); // 还没到白板上的照旧越过
+  assert.equal(play('{X < < < > ]X')[0], 'X'); // 等着的不多过能撤的步数
+  // 等着的时候上面又占了一个（堵着的另一次也要查）：重做照样取消；查清了照样退，不越过上面那个。
+  assert.equal(play('.a {X < {Y > !Y ]X')[0], 'Xa');
+  assert.equal(play('.a {X < {Y > ]X !Y')[0], 'Xa');
+  assert.deepEqual(play('.a {X < {Y ]X !Y'), ['a', 'Xa']);
+  assert.deepEqual(play('.a {X < {Y !Y ]X'), ['a', 'Xa']);
+  assert.equal(play('.a {X < {Y ]X ]Y')[1], 'YXa');
+  assert.equal(play('.a .b {X < {Y ]Y < ]X')[0], 'Xba'); // 上面那个成了一步：下面等着的不算了，不会多退
 });
 
 /* ---------- 几笔采纳重叠、改绑的贴纸、重读期间的先后 ---------- */
@@ -429,6 +448,8 @@ test('采纳没写成、回执一直没拿到：查清了归还占位，说没�
   assert.deepEqual(await now(), [MINE, 200, 400]);
   await view.adopt();
   assert.deepEqual(await now(), [MINE, 400, 400]);
+  // 白板越过了没写成的那次的依据：再查最后一次。
+  await waitFor(() => view.places() === 0, '补查有着落');
   view.undo();
   assert.deepEqual(await now(), [MINE, 200, 400]);
   view.undo();
@@ -480,6 +501,8 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
     assert.equal(view.history().redoDepth, 1);
     await known();
     assert.deepEqual(await now(), [MINE, x, 900]);
+    // 没写成的，自己的改动一存白板就越过了它的依据：再查最后一次。
+    await waitFor(() => view.places() === 0, '补查有着落');
     assert.equal(view.history().redoDepth, 1);
     view.undo();
     assert.deepEqual(await now(), [MINE, x, 400]);
@@ -604,6 +627,185 @@ test('提交堵在路上，查过说没写进去之后才落进去：补上撤�
   assert.deepEqual(await now(), [MINE, 400, 400]);
   view.undo();
   assert.deepEqual(await now(), [MINE, 200, 400]);
+});
+
+/** 提交堵在路上、查过一次说没有；人先在 a 上改过一步。`arrived()`：迟到的改动已经在这一页的白板上（一到就回答，这时查回执还没有回答）。 */
+async function lateCommit(t) {
+  const made = await unsure(t, 'late');
+  await made.known();
+  const { env, view, outage } = made;
+  assert.deepEqual([view.places(), view.history().canUndo, view.state().news], [0, true, '刚才那次没写进去，可以再点「采纳」']);
+  return {
+    ...made,
+    deliver: async () => assert.equal(await outage.deliver(), true, '迟到的提交该写得进去'),
+    async arrived() {
+      const until = performance.now() + 3000;
+      while (view.docs()['elements/b'].x !== 400) {
+        assert.ok(performance.now() < until, '迟到的改动没到这一页');
+        await new Promise(setImmediate);
+      }
+    },
+    /** 撤销栈正好是「自己改的、采纳」：从采纳撤销过（`undone`）或没撤销过开始，撤销、重做、撤销到底都对。 */
+    async inOrder({ undone = false } = {}) {
+      await waitFor(() => view.places() === 0, '有了着落');
+      const { now } = made;
+      if (!undone) {
+        assert.deepEqual(await now(), [MINE, 400, 400]);
+        view.undo();
+      }
+      assert.deepEqual(await now(), [MINE, 200, 400]);
+      view.redo();
+      assert.deepEqual(await now(), [MINE, 400, 400]);
+      view.undo();
+      view.undo();
+      assert.deepEqual(await now(), ['便签', 200, 400]);
+      assert.deepEqual([view.history().canUndo, view.history().redoDepth], [false, 2]);
+      view.redo();
+      view.redo();
+      assert.deepEqual(await now(), [MINE, 400, 400]);
+    },
+    sent: env.sent(),
+  };
+}
+
+for (const [what, gone] of [
+  ['原来的批注删了', async (env) => (await env.discard(), [])],
+  ['面板换成了新的', async (env) => [(await env.renew()).proposal]],
+]) {
+  test(`说没写进去之后提交才落进去，面板列表刷新前${what}：撤销退的照样是采纳，不给没了的面板留状态`, async (t) => {
+    const { env, view, deliver, arrived, inOrder } = await lateCommit(t);
+    const list = env.hold('/proposals', { before: true });
+    await deliver();
+    await arrived();
+    const left = await gone(env);
+    list();
+    await waitFor(() => view.listed().join() === left.join(), '列表刷新了');
+    view.swap(null);
+    await inOrder();
+    assert.ok(!view.kept().includes(env.proposal), '没了的面板还留着状态');
+  });
+}
+
+for (const [when, answered] of [['查回执还没有回答', false], ['查清之后', true]]) {
+  test(`说没写进去之后提交才落进去，改动到了、面板列表还没刷新，${when}按一次撤销：退的是采纳，更早的编辑不动`, async (t) => {
+    const { env, view, deliver, arrived, inOrder } = await lateCommit(t);
+    t.after(env.hold('/proposals', { before: true }));
+    const lookup = answered ? () => {} : env.hold(LOOKUP);
+    await deliver();
+    await arrived();
+    if (answered) await waitFor(() => view.places() === 0, '查清了');
+    view.undo();
+    if (!answered) {
+      await env.sleep(100);
+      assert.deepEqual([view.docs()['elements/a'].text, view.docs()['elements/b'].x], [MINE, 400], '结果出来之前什么都不退');
+    }
+    lookup();
+    await waitFor(() => view.docs()['elements/b'].x === 200, '退掉采纳');
+    await inOrder({ undone: true });
+  });
+}
+
+test('迟到的提交一直没来、别人改了白板：查一次就了结，不多一步撤销，不再说一遍，也不再查', async (t) => {
+  const { env, view, now, outage } = await lateCommit(t);
+  const [asked, seen] = [env.asked(), view.watch()];
+  await env.others(patch('c', { x: 900 }));
+  await waitFor(() => env.asked() > asked && view.places() === 0, '查过了');
+  await env.others(patch('c', { x: 901 }));
+  assert.deepEqual(await now(), [MINE, 200, 901]);
+  assert.equal(await outage.deliver(), false, '依据变了，再到也写不进去');
+  await env.sleep(100);
+  assert.equal(env.asked(), asked + 1);
+  assert.deepEqual(seen.filter(([, , unsure]) => unsure > 0), []);
+  assert.deepEqual(seen.filter(([news]) => /没写进去/.test(news)), []);
+  assert.deepEqual([view.history().canUndo, view.history().redoDepth, view.places()], [true, 0, 0]);
+  view.undo();
+  assert.deepEqual(await now(), ['便签', 200, 901]);
+  assert.equal(view.history().canUndo, false);
+});
+
+test('说「没有」的时候白板早就变过了：不用再等，也不再查', async (t) => {
+  const { env, view, known } = await unsure(t, 'late');
+  await env.others(patch('c', { x: 900 }));
+  await known();
+  const asked = env.asked();
+  await env.others(patch('c', { x: 901 }));
+  await view.quiet();
+  assert.equal(env.asked(), asked);
+});
+
+test('查回执的「没有」还在路上，提交落了进去、改动先到：不当没写进去，撤销退的是采纳', async (t) => {
+  const { env, view, outage } = await unsure(t, 'late', { lookups: false });
+  // 前几次查还没到总时限就问过了也无妨：扣住的是模块已经答了「没有」、还没到这一页的那一次。
+  const lookup = env.hold(LOOKUP);
+  await waitFor(() => env.asked() > 0, '查了');
+  await env.sleep(50);
+  assert.equal(await outage.deliver(), true);
+  await waitFor(() => view.docs()['elements/b'].x === 400, '改动到了');
+  assert.equal(view.places(), 1);
+  const seen = view.watch();
+  lookup();
+  await waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '弄清了');
+  await view.quiet();
+  assert.deepEqual(seen.filter(([news]) => /没写进去/.test(news)), []);
+  view.undo();
+  await view.quiet();
+  assert.deepEqual([view.docs()['elements/a'].text, view.docs()['elements/b'].x], [MINE, 200]);
+});
+
+test('断线时迟到的提交落了进去：重连、重读时版本跳着走，照样认得', async (t) => {
+  const { env, view, deliver, arrived, inOrder } = await lateCommit(t);
+  t.after(env.hold('/proposals', { before: true }));
+  view.cut();
+  await deliver();
+  await env.others(patch('c', { y: 77 }));
+  (await view.resync())();
+  await arrived();
+  view.undo();
+  await waitFor(() => view.docs()['elements/b'].x === 200, '退掉采纳');
+  await inOrder({ undone: true });
+});
+
+for (const [how, before] of [
+  ['编辑器重读白板', (view) => view.reread()],
+  ['自己写同一个元素的回执', (view) => view.edit(change('b', { text: '自己后来改的' }))],
+]) {
+  test(`事件流还没到，迟到的改动先随${how}到了白板：这时按撤销也不退更早的编辑`, async (t) => {
+    const { env, view, deliver, arrived } = await lateCommit(t);
+    t.after(env.hold('/proposals', { before: true }));
+    view.cut('stream');
+    await deliver();
+    await before(view);
+    await arrived();
+    view.undo();
+    assert.deepEqual([view.docs()['elements/a'].text, view.docs()['elements/b'].x], [MINE, 400]);
+    (await view.resync())(); // 流续上了
+    await waitFor(() => view.docs()['elements/b'].x === 200, '退掉采纳');
+    assert.equal(view.docs()['elements/a'].text, MINE);
+    view.redo();
+    assert.equal(view.docs()['elements/b'].x, 400);
+    assert.equal(view.docs()['elements/a'].text, MINE);
+  });
+}
+
+test('平常的采纳也一样：改动先到、回执还没到时按撤销，等回执到了退的是采纳', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  view.edit(change('a', { text: MINE }));
+  await view.quiet();
+  await view.turn(2);
+  const answer = env.hold('/commit');
+  const adopting = view.adopt();
+  await waitFor(() => view.docs()['elements/b'].x === 400, '改动到了');
+  assert.equal(view.history().canUndo, true);
+  view.undo();
+  assert.deepEqual([view.docs()['elements/a'].text, view.docs()['elements/b'].x], [MINE, 400]);
+  answer();
+  await adopting;
+  await view.quiet();
+  assert.deepEqual([view.docs()['elements/a'].text, view.docs()['elements/b'].x, view.state().adopted], [MINE, 200, null]);
+  view.redo();
+  await view.quiet();
+  assert.deepEqual([view.docs()['elements/b'].x, view.state().adopted], [400, { times: 2 }]);
 });
 
 const host = (x) => note(x, { w: 300, h: 300 });

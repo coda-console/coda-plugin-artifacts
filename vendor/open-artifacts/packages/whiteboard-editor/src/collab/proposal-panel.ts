@@ -25,6 +25,13 @@
  *   free again then and says so; its place in the undo history is kept, and
  *   the host is asked, never sent it again, until it is known: gone in, it
  *   ends as any other adoption; not gone in, the place goes.
+ * - One that had not gone in when asked may still be on its way to the host.
+ *   It can only become the very next version after the one it stands on, so
+ *   as soon as the board goes past that version a place is kept again and
+ *   the host is asked once more, without a word: that settles it.
+ * - Once the change of an adoption may show on the board, undo waits until
+ *   its step is there (or is known not to be), rather than taking back an
+ *   earlier one.
  * - Adjusting an adopted proposal again starts from the board as it is, with
  *   what the adoption changed put back to before it (`lib/origin.ts`), so
  *   effects never pile up. Once someone changed one of those places again,
@@ -152,7 +159,12 @@ export function panelOf(proposal: Proposal): PanelState {
   return { inputs: restOf(proposal, last?.inputs ?? null), dirty: false, ready: false, busy: false, skipped: 0, news: null, problem: null, unsure: 0, adopted: last?.inputs ?? null, last };
 }
 
+/** Whether the host still has it: not once its thread was deleted or another panel took its place. */
+const listed = (proposal: Proposal): boolean => useProposals.getState().proposals.some((one) => one.id === proposal.id);
+
+/** (Nothing is kept for a panel that is gone.) */
 function patch(proposal: Proposal, change: Partial<PanelState>): void {
+  if (!listed(proposal)) return;
   useProposals.setState((state) => ({ panels: { ...state.panels, [proposal.id]: { ...panelOf(proposal), ...change } } }));
 }
 
@@ -235,8 +247,11 @@ interface Sent {
   record: ReturnType<ProposalSync['reserve']>;
 }
 
-/** Those found not to have gone in, by operation: should one turn up after all, it still becomes an undo step. */
+/** Those found not to have gone in while they still could, by operation: until the board goes past the version they stand on. */
 const lost = new Map<string, Sent>();
+
+/** Keeps the place of an adoption standing on `basis` in the undo history. */
+const placeOf = (host: ProposalsCapability, sync: ProposalSync, basis: ProposalBasis): Sent['record'] => sync.reserve(() => host.isPast(basis.version));
 
 /**
  * Resolves once the board on this page holds what was written as `version` (`false`: this page stopped). Its event may
@@ -287,21 +302,36 @@ async function land(sent: Sent, { operation, version, changed }: ProposalReceipt
     // Longer than this the panel does not wait; the step still goes in when the board has it.
     await Promise.race([recorded, delay(GROUND_MS)]);
   }
-  if (capability === host) remember(proposal.id, adoptionOf({ version, inputs }, now.docs, docs, sent.from, (id) => measures.get(id)));
+  if (capability === host && listed(proposal)) remember(proposal.id, adoptionOf({ version, inputs }, now.docs, docs, sent.from, (id) => measures.get(id)));
 }
 
-/** Any of those taken for not gone in that is on record as adopted was only late: it is looked up again, and its step goes on top. */
-function recover(proposals: readonly Proposal[]): void {
-  for (const { operation } of proposals.flatMap((proposal) => proposal.adopted)) {
-    const sent = lost.get(operation);
-    if (!sent) continue;
+/** The board went on: those that have gone in by now, or never will, are asked about for the last time. */
+function overtake(host: ProposalsCapability): void {
+  for (const [operation, sent] of lost) {
+    if (!host.isPast(sent.basis.version)) continue;
     lost.delete(operation);
-    void follow({ ...sent, record: sent.sync.reserve() }, operation);
+    void lookAgain({ ...sent, record: placeOf(host, sent.sync, sent.basis) }, operation);
   }
 }
 
+async function lookAgain(sent: Sent, operation: string): Promise<void> {
+  // (Rejected: this page stopped.)
+  const receipt = await sent.host.outcomeOf(operation).catch(() => null);
+  if (!receipt) return sent.record(null);
+  await land(sent, receipt);
+  if (await free(sent)) settlePanel(sent, receipt.version);
+}
+
+/** Resolves once no other adoption under way has the panel (`false`: this page stopped). */
+async function free({ host, proposal }: Sent): Promise<boolean> {
+  while (capability === host && panelOf(proposal).busy) await delay(GROUND_STEP_MS);
+  return capability === host;
+}
+
 /** The panel after its adoption went in: at rest at it, unless the person has gone on to something else since. */
-function settlePanel({ proposal, inputs }: Sent, version: number, panel: OpenPanel | null): void {
+function settlePanel({ proposal, inputs }: Sent, version: number): void {
+  if (!listed(proposal)) return;
+  const panel = open?.proposal.id === proposal.id ? open : null;
   const { dirty, inputs: at, last } = panelOf(proposal);
   // Adopted once more since.
   if (last && last.version > version) return;
@@ -322,8 +352,14 @@ async function follow(sent: Sent, operation: string): Promise<void> {
   const { unsure } = panelOf(proposal);
   patch(proposal, { unsure: unsure + 1 });
   let receipt: ProposalReceipt | null;
+  let settled: boolean;
   try {
-    receipt = await host.outcomeOf(operation);
+    do {
+      // Not gone in says so for good only when asked after the board went past its basis: before, it may have gone in
+      // since the answer was given.
+      settled = host.isPast(basis.version);
+      receipt = await host.outcomeOf(operation);
+    } while (!receipt && !settled && host.isPast(basis.version));
   } catch {
     // This page stopped.
     return record(null);
@@ -331,15 +367,13 @@ async function follow(sent: Sent, operation: string): Promise<void> {
   if (receipt) await land(sent, receipt);
   else {
     record(null);
-    if (capability === host) lost.set(operation, sent);
-    recover(host.list());
+    if (capability === host && !settled) lost.set(operation, sent);
   }
-  // Another adoption under way has the panel until it is through.
-  while (capability === host && panelOf(proposal).busy) await delay(GROUND_STEP_MS);
-  if (capability !== host) return;
+  if (!(await free(sent))) return;
   const { dirty, last, unsure: still } = panelOf(proposal);
-  patch(proposal, { unsure: still - 1 });
-  if (receipt) settlePanel(sent, receipt.version, open?.proposal.id === proposal.id ? open : null);
+  // (Gone from the list and back meanwhile, it starts over.)
+  patch(proposal, { unsure: Math.max(0, still - 1) });
+  if (receipt) settlePanel(sent, receipt.version);
   else if (!last || last.version <= basis.version) patch(proposal, { news: dirty ? NOTES.lost : NOTES.lostAtRest });
 }
 
@@ -763,12 +797,12 @@ export class OpenPanel {
       const { basis, now } = ground;
       const { inputs, changes } = seen;
       // Whatever is done on the board from here on comes after it, however late the answer.
-      const record = (place = sync.reserve());
+      const record = (place = placeOf(host, sync, basis));
       sent = { host, sync, proposal, basis, inputs, changes, now, measures: currentMeasures(), from: standing(adoptions.get(proposal.id) ?? [], now.docs), record };
       const receipt = await host.commit(proposal.id, { basis, inputs, docs: now.docs, changes });
       place = null;
       await land(sent, receipt);
-      settlePanel(sent, receipt.version, this);
+      settlePanel(sent, receipt.version);
     } catch (error) {
       const { code, operation } = (error ?? {}) as { code?: string; operation?: string };
       if (code === 'unsure' && sent && operation !== undefined) {
@@ -892,9 +926,12 @@ export function startProposals(): () => void {
   const host = capability;
   if (!host) return () => {};
   const read = (): void => {
-    const { proposals: before, panels } = useProposals.getState();
+    const { proposals: before, panels: kept } = useProposals.getState();
     const proposals = host.list();
-    useProposals.setState({ proposals, version: host.version() });
+    const gone = before.filter(({ id }) => !proposals.some((one) => one.id === id)).map(({ id }) => id);
+    for (const id of gone) adoptions.delete(id);
+    const panels = gone.length > 0 ? Object.fromEntries(Object.entries(kept).filter(([id]) => !gone.includes(id))) : kept;
+    useProposals.setState({ proposals, panels, version: host.version() });
     for (const proposal of proposals) {
       // Adopted from another window. (One adopted here says so itself, once its change is in.)
       const last = proposal.adopted.at(-1);
@@ -905,7 +942,7 @@ export function startProposals(): () => void {
         if (open?.proposal.id === proposal.id) void open.settleRest();
       }
     }
-    recover(proposals);
+    overtake(host);
   };
   const stop = host.onChange(read);
   read();
