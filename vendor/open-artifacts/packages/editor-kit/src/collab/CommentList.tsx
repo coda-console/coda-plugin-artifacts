@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。见 vendor/open-artifacts/CHANGES.md。
 /**
  * fixed under the bar the comments button is in, at the right edge; every thread newest first, open ones unless
  * "Show resolved" is ticked in its filter menu; "Send all to {agent}" for whoever may send; a click on a row shows the
@@ -191,6 +191,7 @@ function useWindowSize(): { width: number; height: number } {
 /** The open card of a thread on the whole artifact: at the top, just left of the open panel, or at the right edge. */
 function WholeCard<A>({ comments, agent, thread, top, room, viewport }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; room: number; viewport: ReturnType<typeof useWindowSize> }): ReactNode {
   const close = (): void => comments.store.getState().setActive(null);
+  const holdsPanel = comments.adapter.usePanelArea?.(thread.id) !== undefined;
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
@@ -198,6 +199,7 @@ function WholeCard<A>({ comments, agent, thread, top, room, viewport }: { commen
         corner={{ x: viewport.width - (room || PANEL_GAP) - CARD_WIDTH, y: top }}
         width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)}
         viewport={viewport}
+        {...(holdsPanel ? { panel: { area: null } } : {})}
         onEscape={close}
       >
         {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={thread} state="ok" maxHeight={maxHeight} />}
@@ -234,6 +236,14 @@ function FilterMenu({ showResolved, onShowResolved }: { showResolved: boolean; o
       </MenuPopup>
     </Menu.Root>
   );
+}
+
+/** Whether something of a person's in this thread was handed to the agent. A thread the agent opened itself was not, until a person answered and sent that. */
+function wentToAgent({ agent, messages }: CommentThread): boolean {
+  if (!agent) return false;
+  if (messages[0]?.author.kind !== 'agent' || agent.status !== 'replied') return true;
+  const person = messages.findIndex((message) => message.author.kind === 'person');
+  return person >= 0 && messages.slice(person).some((message) => message.author.kind === 'agent');
 }
 
 /**
@@ -309,7 +319,7 @@ function PanelThread<A>({ comments, agent, thread, current }: { comments: Commen
             {commentAgo(first.at)}
             {resolved && ' · 已处理'}
             {comments.isWhole(thread) ? <span data-comment-whole-artifact=""> · 整块白板</span> : null}
-            {thread.agent ? (
+            {wentToAgent(thread) ? (
               <span
                 role="img"
                 aria-label={`已发给${agent.name}`}

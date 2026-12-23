@@ -1,0 +1,314 @@
+// proposals 能力（OA 契约之外，我们加的）：助手留在批注上的可调方案。形状见 runtime/src/capabilities.ts 的 ProposalsCapability，
+// 模块的路由见 docs/module-api.md 第 14、15 节，取值怎么变成画面、怎么采纳见编辑器的 collab/proposal-panel.ts。
+// - 列出（GET /files/<编号>/proposals）：只留最近一次的，事件流里来了 { type: 'proposals', rev } 比手里的新、或 db 交来快照时重取。
+//   这次取不到就当没有方案，不打扰人，过一会儿再试。
+// - compute：在专用的 Worker 里跑（每个方案一个，用到才起，面板关掉就停）；交回的改动套到 artifact.docs 上，锁着的、不认识的剔掉，
+//   再经编辑器给的 settle 换成会写进文件的样子（和模块的规整一致：看到的就是会写进去的），回答「变了的文档」。
+//   没有一条套得上、又不是因为锁，或者有元素白板认不出来，就以人能看懂的话失败。算不出来时另报给模块一次（POST …/proposals/<方案编号>/trouble）。
+// - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
+//   重连时这里先知道新的版本号，编辑器还在重读文档：两边是不是同一版，由编辑器在交之前核对（collab/proposal-panel.ts 的 ground）。
+//   事件、快照里没有版本号（模块还不支持）时 basis 以失败告终，什么都不写。
+// - adoptionsOf：一块面板的全部采纳；statesOf：一次采纳前后的整份内容（凭操作编号找到它那一版）和取值。都取自版本记录，
+//   重新载入之后再调，编辑器据此一路追到第一次采纳之前，知道改了哪几处、原来什么样。
+//   「确实没有」（空的、null）和「暂时没读到」（以 unavailable 失败，过一会儿再问）分开：没读到就当没有，会在采纳后的样子上再算一遍。
+// - commit（POST /files/<编号>/commit）：依据之后的全部差异一次写进去。结果不明时用同一个操作编号重交，模块认出编号就回答原来的回执，不会写两遍。
+//   每次尝试有自己的时限，到点中止、照样重交：挂着不回答的请求不会一直占着。
+//   回执到了还要等那一版的 change（连同模块规整时一并改的那条）从事件流到了编辑器才算完；模块推这条 change 时不带这一页的 origin，
+//   否则 db.mjs 当成回声不交给编辑器。
+//   依据变了：以 code 'stale' 失败，没有写。正好没有新的事件时（事件说的版本号没记成），向模块问一次现在是第几版（也在总时限里），下一次才对得上。
+import { isLocked, isPath, isPersisted, settled } from '../../../lib/formats/board-paths.mjs';
+import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
+import { boardKit } from '../../../lib/proposal/kits/board.mjs';
+import { createRunner } from '../../../lib/proposal/sandbox.mjs';
+import { isEnabled } from '../../../lib/proposal/schema.mjs';
+import { ArtifactError } from '../errors.mjs';
+import { call } from '../service.mjs';
+import { NativeWorker } from '../shims.mjs';
+
+// 取不到、重交的等待（毫秒），连续失败时逐次加长。
+const RETRY_MS = [250, 500, 1000, 2000, 5000];
+// 提交一次最多等这么久没回答；结果不明时总共最多重交这么久；事件流迟迟不来时最多等这么久。
+const ATTEMPT_LIMIT_MS = 10_000;
+const COMMIT_LIMIT_MS = 30_000;
+const EVENT_LIMIT_MS = 10_000;
+
+// 规整连带改的那条事件在回执之后最多再等这么久。
+const REST_LIMIT_MS = 500;
+
+// 版本记录里确实没有、再问也一样的：编号认不出（记录换过）、那一版引用的内容丢了。
+const isGone = ({ code }) => code === 'not_found' || code === 'bad_file' || code === 'invalid';
+
+// 提交只收写进文件的文档，试算时同样只认这些：看到的就是会写进去的。
+const isWritable = (path) => isPath(path) && isPersisted(path);
+
+// 页面的内容安全策略只让 blob 地址的经典 Worker 起来；用平台原本的构造函数（编辑器的 Worker 清单、记录不算它）。
+function spawnInPage(source) {
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  const worker = new NativeWorker(url);
+  // 一起步就收走地址会让有的浏览器取不到脚本：等它停掉再收。
+  const terminate = worker.terminate.bind(worker);
+  worker.terminate = () => {
+    terminate();
+    URL.revokeObjectURL(url);
+  };
+  return worker;
+}
+
+// 面板上给人看的话。算法里写给人看的中文说明照说；带编号、英文的（现成算法和浏览器的报错）是给助手看的，上报时才带。
+const readable = (message) => /[\u4e00-\u9fff]/.test(message) && !/[A-Za-z]/.test(message);
+const wordsOf = ({ reason, message }) => {
+  if (reason === 'timeout') return '算得太久，已经停下了';
+  if (reason === 'error' && message.startsWith('没有元素 ')) return '要动的内容已经不在白板上了';
+  if (reason === 'error' && readable(message)) return message;
+  return '这块面板的算法出了错，可以请助手改一改';
+};
+/** 提交被拒的话：锁着的照实说，别的是这一侧或模块的错误。 */
+const refusalOf = (error) => {
+  if (error.unknown) return '连不上白板，不确定写进去没有';
+  if (error.code === 'locked') return '要动的内容里有刚锁上的，或者连着锁着的箭头，这次什么都没写';
+  if (error.code === 'not_found') return '这块面板已经不在了';
+  return '白板没收下这次改动，什么都没写';
+};
+
+/**
+ * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：提交的时限（都是测试里换掉）。
+ * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
+ */
+export function connectProposals({ id, session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+  const base = `files/files/${id}`;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const listeners = new Set();
+  const runners = new Map(); // 方案编号 → { runner, artifact }
+  const told = new Set(); // 报过的问题
+  const waiting = new Set(); // 等版本的：每来一条事件就看一遍
+  let rev = -1;
+  let proposals = [];
+  let head; // 这一页手里的文档是第几版；模块不给版本号时一直是 undefined
+  let log; // 快照里的版本记录编号：随依据交上去，版本记录换过、版本号又对上时模块认得出来
+  let position = null; // 手里的文档在事件流里的位置 { epoch, seq }
+  let paths = new Set(); // 成为这一版的 change 里已经到了的路径；快照给的是全部，记为 null
+  let written = null; // 这一页自己写成的最新一版 { epoch, version }
+  const past = new Set(); // 模块换过的进程（事件流的纪元）：它们迟到的回执说的不是现在的版本
+  let loading = false;
+  let again = false;
+  let retry;
+  let failures = 0;
+  let commits = 0;
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** 跑一次请求，`ms` 毫秒没有结果（或连接关了）就中止它。 */
+  async function within(ms, run) {
+    const own = new AbortController();
+    const stop = () => own.abort();
+    const timer = setTimeout(stop, ms);
+    signal.addEventListener('abort', stop);
+    if (signal.aborted) stop();
+    try {
+      return await run(own.signal);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+  }
+
+  async function refresh() {
+    if (loading) {
+      again = true;
+      return;
+    }
+    clearTimeout(retry);
+    loading = true;
+    try {
+      do {
+        again = false;
+        const answer = await call(`${base}/proposals`, undefined, { signal });
+        if (signal.aborted) return;
+        if (answer.rev > rev) {
+          ({ rev, proposals } = answer);
+          for (const listener of listeners) listener();
+        }
+      } while (again);
+      failures = 0;
+    } catch (error) {
+      // not_found：文件没了，再试也一样，等下一条事件或快照。
+      if (!signal.aborted && error.code !== 'not_found') retry = setTimeout(refresh, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]);
+    } finally {
+      loading = false;
+    }
+  }
+
+  const until = (holds, ms) => (holds() ? Promise.resolve(true) : new Promise((resolve) => {
+    const done = (ok) => {
+      clearTimeout(timer);
+      waiting.delete(check);
+      resolve(ok);
+    };
+    const check = () => holds() && done(true);
+    const timer = setTimeout(done, ms, false);
+    waiting.add(check);
+  }));
+  const reached = (version) => until(() => head >= version, EVENT_LIMIT_MS);
+  // 这一页自己写成的都到了；等的时候模块换了进程，旧进程的就不用等了。
+  const settledIn = () => until(() => !written || ((written.epoch === undefined || written.epoch === position?.epoch) && head >= written.version), EVENT_LIMIT_MS);
+
+  // 依据被拒，而手里已经是最新的：版本号按模块现在说的算。有新的事件在路上时不动，等它来。
+  async function reread(ms) {
+    try {
+      const { epoch, seq, version } = await within(ms, (signal) => call(`${base}/snapshot`, undefined, { signal }));
+      if (epoch === position?.epoch && seq === position.seq && Number.isInteger(version)) head = version;
+    } catch {
+      // 读不到、到时限没回答就维持原样：下一次提交再被拒时再问。
+    }
+  }
+
+  function take(event) {
+    if (event.type === 'snapshot') log = event.log;
+    if (event.type === 'snapshot' && position && event.epoch !== position.epoch) {
+      // 模块换过进程：版本号从它的版本记录重新来，之前没记成的不算数。
+      head = undefined;
+      past.add(position.epoch);
+      past.delete(event.epoch);
+      if (written?.epoch !== event.epoch) written = null;
+    }
+    if (Number.isInteger(event.seq) && (event.epoch !== position?.epoch || event.seq > position.seq)) position = { epoch: event.epoch, seq: event.seq };
+    if (event.type === 'snapshot') {
+      rev = -1; // 重连后可能是换过进程的模块：以它现在回答的为准
+      refresh();
+    } else if (event.type === 'proposals') {
+      if (event.rev > rev) refresh();
+      return;
+    }
+    if (event.type === 'write-end') {
+      const { epoch, version } = event.receipt;
+      // 新进程的回执可以早于它的快照：记着，等快照。
+      if (Number.isInteger(version) && !past.has(epoch) && (written?.epoch !== epoch || version > written.version)) written = { epoch, version };
+    }
+    if ((event.type === 'snapshot' || event.type === 'change') && Number.isInteger(event.version) && !(head > event.version)) {
+      if (event.type === 'snapshot') paths = null;
+      else if (event.version !== head) paths = new Set();
+      if (event.type === 'change') for (const path of Object.keys(event.changes)) paths?.add(path);
+      const moved = event.version !== head;
+      head = event.version;
+      for (const check of [...waiting]) check();
+      if (moved) for (const listener of listeners) listener();
+    }
+  }
+
+  const find = (proposal) => {
+    const found = proposals.find((one) => one.id === proposal);
+    if (!found) throw new ArtifactError('not_found', '这块面板已经不在了');
+    return found;
+  };
+
+  // 算不出来时告诉模块一次，助手好知道自己给的面板坏了。同一块面板同样的问题只说一次；说不上就算了，不打扰人。
+  function trouble(proposal, { reason, message }, inputs) {
+    if (!['error', 'invalid', 'timeout'].includes(reason)) return;
+    const key = JSON.stringify([proposal, reason, message]);
+    if (told.has(key)) return;
+    told.add(key);
+    call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal }).catch(() => {});
+  }
+
+  /** 问版本记录里的一样东西：没有（再问也一样）为 null，暂时没读到（连不上、到时限没回答）以 unavailable 失败。 */
+  const recorded = (path) => within(limits.attempt, (signal) => call(`${base}/${path}`, undefined, { signal })).catch((error) => {
+    if (isGone(error)) return null;
+    throw new ArtifactError('unavailable', '版本记录暂时读不到');
+  });
+
+  const capability = {
+    list: () => proposals,
+    version: () => head,
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async compute(proposalId, inputs, artifact, { settle } = {}) {
+      const proposal = find(proposalId);
+      let own = runners.get(proposalId);
+      if (!own) runners.set(proposalId, (own = { runner: createRunner({ spawn, kit: boardKit }), artifact: null }));
+      if (own.artifact !== artifact) {
+        own.artifact = artifact;
+        own.runner.load({ proposal, artifact });
+      }
+      const result = await own.runner.run(inputs);
+      if (!result.ok) {
+        trouble(proposalId, result, inputs);
+        throw new ArtifactError(result.reason, wordsOf(result));
+      }
+      const { changed, skippedLocked, problems } = applyWrites(artifact.docs, result.writes, { isPath: isWritable, isLocked, settled });
+      if (changed.size === 0 && skippedLocked.length === 0 && problems.length > 0) {
+        trouble(proposalId, { reason: 'invalid', message: problems[0].message }, inputs);
+        throw new ArtifactError('invalid', '要动的内容已经不在白板上了');
+      }
+      const { changes, unreadable } = settle ? settle(new Map(Object.entries(artifact.docs)), changed) : { changes: changed, unreadable: [] };
+      if (unreadable.length > 0) {
+        trouble(proposalId, { reason: 'invalid', message: `白板认不出这些元素：${unreadable.map(({ path, reason }) => (reason ? `${path}（${reason}）` : path)).join('、')}` }, inputs);
+        throw new ArtifactError('invalid', `${unreadable[0].what}${unreadable.length > 1 ? `等 ${unreadable.length} 个` : ''}放不进白板，可以请助手改一改`);
+      }
+      return { changes: Object.fromEntries(changes), skippedLocked: skippedLocked.length };
+    },
+    // 面板刚被换掉、还没重画的那一下：照常画。
+    isEnabled(proposalId, control, inputs) {
+      const proposal = proposals.find((one) => one.id === proposalId);
+      return !proposal || isEnabled(proposal, control, inputs);
+    },
+    release(proposalId) {
+      runners.get(proposalId)?.runner.close();
+      runners.delete(proposalId);
+    },
+    async basis() {
+      if (head === undefined) throw new ArtifactError('unavailable', '现在还不能写进白板');
+      if (!(await settledIn())) throw new ArtifactError('unavailable', '白板的同步没跟上，请稍后再点一次');
+      return { kind: 'artifact', version: head, ...(log ? { log } : {}) };
+    },
+    // 按先后；一次都没有就是空的。
+    adoptionsOf: async (proposalId) => (await recorded(`proposals/${encodeURIComponent(proposalId)}/adoptions`))?.adoptions ?? [],
+    // 整份内容是路径 → 文档：回执说它是哪一版，版本记录里有那一版和前一版。
+    async statesOf(operation) {
+      const receipt = await recorded(`operations/${encodeURIComponent(operation)}`);
+      if (!receipt || receipt.changed.length === 0) return null;
+      const [before, after] = await Promise.all([receipt.version - 1, receipt.version].map((one) => recorded(`history/${one}`)));
+      return before && after && { before: before.documents, after: after.documents, ...(receipt.inputs ? { inputs: receipt.inputs } : {}) };
+    },
+    async commit(proposalId, { basis, inputs, docs, changes }) {
+      const to = { ...docs };
+      for (const [path, data] of Object.entries(changes)) {
+        if (data === null) delete to[path];
+        else to[path] = data;
+      }
+      // 不是安全上下文，没有 crypto.randomUUID。
+      const operation = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++commits}`;
+      const body = { session, basis, operation, proposal: proposalId, inputs, writes: diffWrites(docs, to) };
+      const deadline = performance.now() + limits.commit;
+      let receipt;
+      for (let tries = 0; !receipt; tries += 1) {
+        try {
+          receipt = await within(Math.min(limits.attempt, deadline - performance.now()), (signal) => call(`${base}/commit`, body, { signal }));
+        } catch (error) {
+          if (error.code === 'stale') {
+            await reread(Math.min(limits.attempt, deadline - performance.now()));
+            throw new ArtifactError('stale', '白板刚变了');
+          }
+          if (error.code === 'operation_reused') console.error(`采纳用了重复的操作编号 ${operation}：${error.message}`); // 编号每次新的，不该发生
+          const wait = RETRY_MS[Math.min(tries, RETRY_MS.length - 1)];
+          if (signal.aborted || !error.unknown || performance.now() + wait >= deadline) throw new ArtifactError(error.code === 'locked' ? 'locked' : 'unavailable', refusalOf(error));
+          await sleep(wait);
+        }
+      }
+      // 等不到也算写成了：事件流续上之后照样会到。
+      if (await reached(receipt.version)) await until(() => head > receipt.version || paths === null || receipt.changed.every((path) => paths.has(path)), REST_LIMIT_MS);
+      return receipt;
+    },
+  };
+
+  const close = () => {
+    controller.abort();
+    clearTimeout(retry);
+    listeners.clear();
+    for (const { runner } of runners.values()) runner.close();
+    runners.clear();
+  };
+  return { capability, take, close };
+}

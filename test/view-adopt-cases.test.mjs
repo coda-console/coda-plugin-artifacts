@@ -1,0 +1,506 @@
+// 采纳之后的撤销和再调，连同步和撤销栈都是真的（support/adopt-page.mjs）：边上的几种情况逐条写明，随机的见 view-adopt-random.test.mjs。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { adoptPage, core, hurry } from './support/adopt-page.mjs';
+import { waitFor } from './support/mock-coda.mjs';
+
+const note = (x, more = {}) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '便签', color: 'yellow', ...more });
+const LONG = '长长的一行\n'.repeat(30);
+const shape = (x, more = {}) => ({ type: 'shape', kind: 'rect', x, y: 2000, w: 200, h: 50, text: LONG, ...more });
+const BOARD = { 'elements/a': note(0), 'elements/b': note(200), 'elements/c': note(400) };
+// b 的横坐标乘上倍数：在采纳后的样子上再算就会叠上去。
+const GAP = '(inputs, artifact) => [{ op: "update", path: "elements/b", patch: { x: artifact.docs["elements/b"].x * inputs.times } }]';
+const patch = (id, fields) => ({ op: 'update', path: `elements/${id}`, patch: fields });
+const change = (id, fields) => (elements) => elements.map((element) => (element.id === id ? { ...element, ...fields } : element));
+
+test('别的窗口第一次采纳，白板到了、方案列表还没刷新：再调从采纳前算', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  const release = env.hold('/proposals');
+  await env.window(2, [patch('b', { x: 400 })]);
+  await waitFor(() => view.doc.value().content.elements.find(({ id }) => id === 'b').x === 400, '白板到了');
+  await view.turn(3);
+  assert.equal(view.effect()['elements/b'].x, 600);
+  await view.adopt();
+  assert.equal((await env.docs())['elements/b'].x, 600);
+  release();
+});
+
+test('别的窗口采纳后，方案列表和采纳记录都还没读到：先不画，读到了从采纳前算', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  const releases = [env.hold('/proposals'), env.hold('/adoptions')];
+  await env.window(2, [patch('b', { x: 400 })]);
+  await waitFor(() => view.doc.value().content.elements.find(({ id }) => id === 'b').x === 400, '白板到了');
+  await view.turn(3);
+  assert.equal(view.effect(), null);
+  assert.match(view.state().problem, /还没读到/);
+  for (const release of releases) release();
+  await waitFor(() => view.effect(), '算出来');
+  assert.equal(view.effect()['elements/b'].x, 600);
+});
+
+test('采纳写成后重读一直没回，人改了一笔又撤销：补进来的那一步在它原来的位置，能重做', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  view.edit(change('a', { text: '采纳之前改的' }));
+  await view.quiet();
+  t.after(hurry(150));
+  await view.turn(2);
+  view.cut();
+  const release = env.hold('/commit');
+  const adopting = view.adopt();
+  await waitFor(async () => (await env.docs())['elements/b'].x === 400, '模块写成');
+  const read = await view.resync();
+  release();
+  await adopting;
+  assert.equal(view.doc.caughtUp(), false);
+  view.edit(change('c', { text: '新打的字一' }));
+  view.edit(change('c', { text: '新打的字二' }));
+  view.undo();
+  assert.equal(view.history().redoDepth, 1);
+  read();
+  await view.quiet();
+  assert.equal(view.history().redoDepth, 1);
+  const texts = async () => (await view.quiet(), Object.values(await env.docs()).flatMap((doc) => (doc.type ? [doc.type === 'note' ? [doc.text, doc.x] : doc.text] : [])));
+  const landed = await texts();
+  assert.deepEqual(landed, [['采纳之前改的', 0], ['便签', 400], ['新打的字一', 400]]);
+  view.undo();
+  assert.deepEqual(await texts(), [['采纳之前改的', 0], ['便签', 400], ['便签', 400]]);
+  view.undo();
+  assert.deepEqual(await texts(), [['采纳之前改的', 0], ['便签', 200], ['便签', 400]]);
+  view.undo();
+  assert.deepEqual(await texts(), [['便签', 0], ['便签', 200], ['便签', 400]]);
+  for (let step = 0; step < 4; step += 1) view.redo();
+  assert.deepEqual(await texts(), [['采纳之前改的', 0], ['便签', 400], ['新打的字二', 400]]);
+  assert.equal(view.history().canRedo, false);
+});
+
+const NEW = `(inputs) => (inputs.times > 1 ? [{ op: "set", path: "elements/n", data: ${JSON.stringify(shape(0))} }] : [])`;
+for (const edited of [false, true]) {
+  test(`面板新建的长文字形状，编辑器按文字撑高${edited ? '、又随别的编辑存进了文件' : ''}：撤销后没了，重做又有`, async (t) => {
+    const env = await adoptPage(t, { compute: NEW, elements: BOARD });
+    const view = await env.open();
+    await view.turn(2);
+    await view.adopt();
+    await view.quiet();
+    assert.ok(view.shown().elements.find(({ id }) => id === 'n').h > 500);
+    if (edited) {
+      view.edit(change('a', { text: '改了别的' }));
+      await view.quiet();
+      assert.ok((await env.docs())['elements/n'].h > 500);
+      view.undo();
+    }
+    view.undo();
+    await view.quiet();
+    assert.equal((await env.docs())['elements/n'], undefined);
+    view.redo();
+    await view.quiet();
+    assert.equal((await env.docs())['elements/n'].text, LONG);
+  });
+}
+
+for (const reload of [false, true]) {
+  test(`采纳把形状改矮、撑高的又存进了文件${reload ? '，重新载入' : ''}：再调不叠加`, async (t) => {
+    const compute = '(inputs, artifact) => [{ op: "update", path: "elements/s", patch: { h: 50, x: artifact.docs["elements/s"].x * inputs.times } }]';
+    const env = await adoptPage(t, { compute, elements: { ...BOARD, 'elements/s': shape(100, { h: 60 }) } });
+    let view = await env.open();
+    await view.turn(2);
+    await view.adopt();
+    view.edit(change('a', { text: '改了别的' }));
+    await view.quiet();
+    assert.ok((await env.docs())['elements/s'].h > 500);
+    if (reload) view = await env.open();
+    await view.turn(3);
+    assert.equal(view.effect()['elements/s'].x, 300);
+    assert.equal(view.state().adopted.times, 2);
+  });
+}
+
+test('撤销采纳只写它改过的：别的形状撑高的大小不写进文件', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: { ...BOARD, 'elements/s': shape(100) } });
+  const view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  view.undo();
+  await view.quiet();
+  const docs = await env.docs();
+  assert.deepEqual([docs['elements/b'].x, docs['elements/s'].h], [200, 50]);
+});
+
+test('采纳新贴的贴纸，它贴着的便签后来被别人挪了、贴纸跟着走：撤销后贴纸没了', async (t) => {
+  const compute = '(inputs) => [{ op: "set", path: "elements/k", data: { type: "sticker", x: 40, y: 40, size: 48, art: "star", on: ["a", 0, 0, 40, 40] } }]';
+  const env = await adoptPage(t, { compute, elements: BOARD });
+  const view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  await env.others(patch('a', { x: 1000 }));
+  await waitFor(() => view.shown().elements.find(({ id }) => id === 'k').x === 1040, '贴纸跟过去');
+  view.undo();
+  await view.quiet();
+  assert.equal((await env.docs())['elements/k'], undefined);
+});
+
+test('采纳挪了一个的层级、改了它的字，别人后来只改它的字：撤销后层级退回，字留着', async (t) => {
+  const compute = `(inputs) => [{ op: "update", path: "elements/c", patch: { text: "采纳的字" } }, { op: "update", path: "board/meta", patch: { order: ["c", "a", "b"] } }]`;
+  const env = await adoptPage(t, { compute, elements: BOARD });
+  const view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  await env.others(patch('c', { text: '别人后来的字' }));
+  await view.quiet();
+  view.undo();
+  await view.quiet();
+  const docs = await env.docs();
+  assert.deepEqual([docs['board/meta'].order, docs['elements/c'].text], [['a', 'b', 'c'], '别人后来的字']);
+  view.redo();
+  await view.quiet();
+  assert.deepEqual((await env.docs())['board/meta'].order, ['c', 'a', 'b']);
+});
+
+test('采纳挪了一个的层级，别人后来给另外两个换了先后：再调还是从采纳前算，别人的先后留着', async (t) => {
+  const compute = `(inputs, artifact) => [{ op: "update", path: "elements/c", patch: { x: artifact.docs["elements/c"].x * inputs.times } }, { op: "update", path: "board/meta", patch: { order: ["c", ...artifact.docs["board/meta"].order.filter((id) => id !== "c")] } }]`;
+  const env = await adoptPage(t, { compute, elements: BOARD });
+  const view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  await env.others({ op: 'update', path: 'board/meta', patch: { order: ['c', 'b', 'a'] } });
+  await view.quiet();
+  await view.turn(3);
+  await view.adopt();
+  const docs = await env.docs();
+  assert.deepEqual([docs['elements/c'].x, docs['board/meta'].order], [1200, ['c', 'b', 'a']]);
+});
+
+// ---------- 撤销栈：先占住位置，晚些放进去 ----------
+
+for (const reload of [false, true]) {
+  test(`先后采纳两次，第二次只多挪了层级，别人后来又挪了它${reload ? '，重新载入' : ''}：控件停在第二次的取值`, async (t) => {
+    const compute = `(inputs, artifact) => {
+      const order = artifact.docs["board/meta"].order.filter((id) => id !== "b");
+      order.splice(inputs.times, 0, "b");
+      return [{ op: "update", path: "elements/a", patch: { text: "改过" } }, { op: "update", path: "board/meta", patch: { order } }];
+    }`;
+    const env = await adoptPage(t, { compute, elements: { ...BOARD, 'elements/d': note(600), 'elements/e': note(800), 'elements/f': note(1000) } });
+    let view = await env.open();
+    for (const times of [2, 5]) {
+      await view.turn(times);
+      await view.adopt();
+      await view.quiet();
+    }
+    await env.others({ op: 'update', path: 'board/meta', patch: { order: ['b', 'a', 'c', 'd', 'e', 'f'] } });
+    if (reload) view = await env.open();
+    await view.quiet();
+    assert.deepEqual(view.state().adopted, { times: 5 });
+  });
+}
+
+for (const by of ['自己撤销', '别人放回去']) {
+  test(`采纳只把一个和邻居换了层级，${by}：控件回默认，再调从现在算、不多挪一次`, async (t) => {
+    const compute = `(inputs, artifact) => {
+      const order = artifact.docs["board/meta"].order.slice();
+      const at = order.indexOf("b");
+      order.splice(at, 1);
+      order.splice(at + inputs.times, 0, "b");
+      return [{ op: "update", path: "board/meta", patch: { order } }];
+    }`;
+    const env = await adoptPage(t, { compute, elements: { ...BOARD, 'elements/d': note(600), 'elements/e': note(800) } });
+    const view = await env.open();
+    await view.turn(1);
+    await view.adopt();
+    await view.quiet();
+    assert.deepEqual(view.state().adopted, { times: 1 });
+    if (by === '自己撤销') view.undo();
+    else await env.others({ op: 'update', path: 'board/meta', patch: { order: ['a', 'b', 'c', 'd', 'e'] } });
+    await view.quiet();
+    assert.equal(view.state().adopted, null);
+    if (by !== '自己撤销') {
+      // 已经放回去了，撤销就不再动它。
+      view.undo();
+      await view.quiet();
+      assert.deepEqual((await env.docs())['board/meta'].order, ['a', 'b', 'c', 'd', 'e']);
+    }
+    await view.turn(2);
+    assert.deepEqual(view.effect()['board/meta'].order, ['a', 'c', 'd', 'b', 'e']);
+  });
+}
+
+test('先后采纳三次，中间那次把一个元素调回了原样，最后一次在别的窗口：别人改那个元素不算动过采纳', async (t) => {
+  const compute = `(inputs, artifact) => {
+    const { b, c } = { b: artifact.docs["elements/b"], c: artifact.docs["elements/c"] };
+    return [{ op: "update", path: "elements/b", patch: { color: inputs.times === 2 ? "blue" : "yellow" } }, { op: "update", path: "elements/c", patch: { x: c.x + inputs.times * 10 } }];
+  }`;
+  const env = await adoptPage(t, { compute, elements: BOARD });
+  const view = await env.open();
+  await env.window(2, [patch('b', { color: 'blue' }), patch('c', { x: 420 })]);
+  await view.quiet();
+  await view.turn(3);
+  await view.adopt();
+  await view.quiet();
+  await env.window(4, [patch('c', { x: 440 })]);
+  await view.quiet();
+  assert.deepEqual(view.state().adopted, { times: 4 });
+  await env.others(patch('b', { x: 5000 }));
+  await view.quiet();
+  assert.deepEqual(view.state().adopted, { times: 4 });
+  await view.turn(5);
+  assert.equal(view.effect()['elements/c'].x, 450);
+});
+
+test('采纳的字被别人改过：撤销、重做都不动它；别人又改回采纳的字，再撤销照样退回采纳前', async (t) => {
+  const env = await adoptPage(t, { compute: "(inputs) => (inputs.times > 1 ? [{ op: 'update', path: 'elements/a', patch: { text: '采纳的字' } }] : [])", elements: BOARD });
+  const view = await env.open();
+  const words = async () => (await view.quiet(), (await env.docs())['elements/a'].text);
+  await view.turn(2);
+  await view.adopt();
+  await view.quiet();
+  await env.others(patch('a', { text: '别人写的' }));
+  await view.quiet();
+  view.undo();
+  assert.equal(await words(), '别人写的');
+  view.redo();
+  assert.equal(await words(), '别人写的');
+  await env.others(patch('a', { text: '采纳的字' }));
+  await view.quiet();
+  // 板上正是采纳写的样子，没有别人的内容会丢。
+  view.undo();
+  assert.equal(await words(), '便签');
+});
+
+test('占住的位置：之后做的、撤销的、重做的都不动；中间没动过就和平常记一步一样', () => {
+  const made = (limit) => {
+    const history = core.createCommandHistory(limit);
+    const log = [];
+    const step = (label) => ({ label, do: () => log.push(`+${label}`), undo: () => log.push(`-${label}`) });
+    const undoAll = () => {
+      log.length = 0;
+      while (history.canUndo()) history.undo();
+      return log.map((one) => one.slice(1)).join('');
+    };
+    return { history, step, undoAll };
+  };
+  const play = (script, limit) => {
+    const { history, step, undoAll } = made(limit);
+    const places = {};
+    for (const [what, name] of script.split(' ').map((one) => [one[0], one.slice(1)])) {
+      if (what === '.') history.seed(step(name));
+      if (what === '[') places[name] = history.reserve();
+      if (what === ']') places[name](step(name));
+      if (what === '<') history.undo();
+      if (what === '>') history.redo();
+    }
+    return [undoAll(), history.waiting().map(({ label }) => label).join('')];
+  };
+  // 撤销到底的先后。
+  assert.equal(play('.a [X ]X')[0], 'Xa');
+  assert.equal(play('.a .b < [X ]X')[0], 'Xa'); // 平常：新动作清掉重做
+  assert.equal(play('.a [X .b .c < ]X')[0], 'bXa');
+  assert.equal(play('.a [X .b .c < ]X > ')[0], 'cbXa');
+  assert.equal(play('.a .b [X < < ]X')[0], 'X'); // 撤过了那个位置：它还在白板上，算最后做的
+  assert.equal(play('.a .b [X < < ]X > >')[0], 'baX');
+  assert.equal(play('.a .b [X < .c ]X')[0], 'cXa');
+  assert.equal(play('.a [X [Y .b ]X ]Y')[0], 'bYXa');
+  assert.equal(play('.a [X [Y .b ]Y ]X')[0], 'bYXa');
+  assert.equal(play('.a [X .b .c .d ]X', 3)[0], 'dcb'); // 到了步数上限，最早的先走
+  assert.equal(play('[X .b ]X')[0], 'bX');
+});
+
+/* ---------- 几笔采纳重叠、改绑的贴纸、重读期间的先后 ---------- */
+
+for (const later of [false, true]) {
+  test(`两块面板先后采纳，回执${later ? '倒着' : '按先后'}到：先撤掉后采纳的`, async (t) => {
+    const set = (id, text) => `(inputs) => (inputs.times > 1 ? [{ op: "update", path: "elements/${id}", patch: { text: "${text}" } }] : [])`;
+    const env = await adoptPage(t, { compute: set('a', '第一笔'), second: set('b', '第二笔'), elements: BOARD });
+    const view = await env.open();
+    const texts = async () => (await view.quiet(), [(await env.docs())['elements/a'].text, (await env.docs())['elements/b'].text]);
+    const answers = [];
+    const adoptions = [];
+    for (const [id, text] of [['a', '第一笔'], ['b', '第二笔']]) {
+      if (id === 'b') view.swap();
+      await view.turn(2);
+      answers.push(env.hold('/commit'));
+      adoptions.push(view.adopt());
+      await waitFor(() => view.shown().elements.find((one) => one.id === id).text === text, `${text}到了编辑器`);
+      await env.sleep(20);
+    }
+    assert.equal(view.places(), 2);
+    for (const index of later ? [1, 0] : [0, 1]) {
+      answers[index]();
+      await adoptions[index];
+    }
+    assert.equal(view.places(), 0);
+    assert.deepEqual(await texts(), ['第一笔', '第二笔']);
+    view.undo();
+    assert.deepEqual(await texts(), ['第一笔', '便签']);
+    view.undo();
+    assert.deepEqual(await texts(), ['便签', '便签']);
+    view.redo();
+    assert.deepEqual(await texts(), ['第一笔', '便签']);
+  });
+}
+
+test('没采纳成（白板刚变、写不进去）：占的位置归还，不留在撤销栈里', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  await view.turn(2);
+  view.cut();
+  await env.others(patch('b', { x: 300 })); // 这一页没听到，依据对不上
+  await view.adopt();
+  assert.equal(view.places(), 0);
+  assert.equal(view.history().canUndo, false);
+});
+
+const host = (x) => note(x, { w: 300, h: 300 });
+const star = (on, x = 40) => ({ type: 'sticker', x, y: 40, size: 48, art: 'star', on: [on, 0, 0, x, 40] });
+const HOSTS = { 'elements/a': host(0), 'elements/b': host(0) };
+
+test('采纳新建的贴纸，别人原地改绑到另一个元素：撤销留着它', async (t) => {
+  const env = await adoptPage(t, { compute: `(inputs) => (inputs.times > 1 ? [{ op: "set", path: "elements/k", data: ${JSON.stringify(star('a'))} }] : [])`, elements: HOSTS });
+  const view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  await env.others(patch('k', { on: ['b', 0, 0, 40, 40] }));
+  await view.quiet();
+  view.undo();
+  await view.quiet();
+  assert.equal((await env.docs())['elements/k']?.on[0], 'b');
+});
+
+test('采纳挪了贴纸，宿主后来被别人挪走、贴纸跟着走：撤销退回采纳前贴的地方，还跟着宿主', async (t) => {
+  const compute = `(inputs, artifact) => {
+    const x = 40 + inputs.times * 10;
+    return [{ op: "update", path: "elements/s", patch: { x, on: ["a", 0, 0, x, 40] } }];
+  }`;
+  const env = await adoptPage(t, { compute, elements: { ...BOARD, 'elements/s': { type: 'sticker', x: 40, y: 40, size: 48, art: 'star', on: ['a', 0, 0, 40, 40] } } });
+  const view = await env.open();
+  await view.turn(3);
+  await view.adopt();
+  await env.others(patch('a', { x: 5000 }));
+  await view.quiet();
+  const at = () => view.shown().elements.find(({ id }) => id === 's').x;
+  assert.equal(at(), 5070);
+  view.undo();
+  await view.quiet();
+  assert.equal(at(), 5040);
+  view.redo();
+  await view.quiet();
+  assert.equal(at(), 5070);
+});
+
+test('采纳把宿主和贴纸一起挪了，宿主后来被别人挪了竖向：撤销后贴纸还在宿主上原来的地方', async (t) => {
+  const compute = `(inputs, artifact) => {
+    const x = 1000 * inputs.times;
+    return [{ op: "update", path: "elements/a", patch: { x } }, { op: "update", path: "elements/s", patch: { x: x + 90, on: ["a", x, 0, x + 90, 40] } }];
+  }`;
+  const env = await adoptPage(t, { compute, elements: { ...BOARD, 'elements/s': { type: 'sticker', x: 40, y: 40, size: 48, art: 'star', on: ['a', 0, 0, 40, 40] } } });
+  const view = await env.open();
+  await view.turn(3);
+  await view.adopt();
+  await env.others(patch('a', { y: 700 }));
+  await view.quiet();
+  const at = () => ['a', 's'].map((one) => view.shown().elements.find(({ id }) => id === one)).map(({ x, y }) => [x, y]);
+  assert.deepEqual(at(), [[3000, 700], [3090, 740]]);
+  view.undo();
+  await view.quiet();
+  assert.deepEqual(at(), [[0, 700], [40, 740]]);
+  view.redo();
+  await view.quiet();
+  assert.deepEqual(at(), [[3000, 700], [3090, 740]]);
+});
+
+test('采纳挪了贴纸，别人原地改绑：撤销不把它挪回去', async (t) => {
+  const env = await adoptPage(t, { compute: `(inputs) => (inputs.times > 1 ? [{ op: "update", path: "elements/k", patch: { x: 140, on: ["a", 0, 0, 140, 40] } }] : [])`, elements: { ...HOSTS, 'elements/k': star('a') } });
+  const view = await env.open();
+  await view.turn(2);
+  await view.adopt();
+  await env.others(patch('k', { on: ['b', 0, 0, 140, 40] }));
+  await view.quiet();
+  view.undo();
+  await view.quiet();
+  const { x, on } = (await env.docs())['elements/k'];
+  assert.deepEqual([x, on], [140, ['b', 0, 0, 140, 40]]);
+});
+
+const order = async (env) => (await env.docs())['board/meta'].order;
+const LAYER = '(inputs) => (inputs.times > 1 ? [{ op: "update", path: "board/meta", patch: { order: ["c", "a", "b"] } }] : [])';
+const without = (id) => (elements) => elements.filter((one) => one.id !== id);
+const add = (id, x) => (elements) => [...elements, core.normalizeElement({ id, ...note(x) })];
+for (const [name, edit, during, settled] of [
+  ['在最上面新建', add('new', 600), ['c', 'a', 'b', 'new'], ['c', 'a', 'b', 'new']],
+  ['删掉一个', without('a'), ['c', 'b'], ['c', 'b']],
+  // 真动了先后的：读到之前不发，读到了只挪自己动过的那个。
+  ['把一个挪到最上面', (elements) => [...without('a')(elements), elements.find(({ id }) => id === 'a')], ['c', 'a', 'b'], ['c', 'b', 'a']],
+  ['一次新建两个，编号倒着', (elements) => add('m1', 800)(add('m2', 600)(elements)), ['c', 'a', 'b', 'm1', 'm2'], ['c', 'a', 'b', 'm2', 'm1']],
+]) {
+  test(`采纳换了先后、这一页还在重读，人${name}：采纳的先后留着`, async (t) => {
+    const env = await adoptPage(t, { compute: LAYER, elements: BOARD });
+    const view = await env.open();
+    t.after(hurry(150));
+    await view.turn(2);
+    view.cut();
+    const release = env.hold('/commit');
+    const adopting = view.adopt();
+    await waitFor(async () => (await order(env)).join() === 'c,a,b', '模块写成');
+    const read = await view.resync();
+    release();
+    await adopting;
+    view.edit(edit);
+    await env.sleep(700); // 攒一批、发出去的时间都过了
+    assert.deepEqual(await order(env), during);
+    read();
+    await view.quiet();
+    assert.deepEqual(await order(env), settled);
+    view.undo(); // 自己的那一步
+    await view.quiet();
+    view.undo(); // 采纳
+    await view.quiet();
+    assert.deepEqual(await order(env), ['a', 'b', 'c']);
+  });
+}
+
+test('别人换了先后、这一页还没听到，人在最上面新建：不把先后盖回去', async (t) => {
+  const env = await adoptPage(t, { compute: LAYER, elements: BOARD });
+  const view = await env.open();
+  view.cut();
+  await env.others({ op: 'update', path: 'board/meta', patch: { order: ['b', 'c', 'a'] } });
+  view.edit(add('new', 600));
+  await waitFor(async () => (await env.docs())['elements/new'], '写进去');
+  assert.deepEqual(await order(env), ['b', 'c', 'a', 'new']);
+});
+
+test('在别人换过的先后上重做自己的调整：只挪自己动过的，最上面的还在最上面', () => {
+  const list = (text) => [...text];
+  for (const [base, mine, theirs, want] of [
+    ['abc', 'abcn', 'bca', 'bcan'], // 新建在最上面
+    ['abcd', 'acdb', 'dabc', 'dacb'], // 挪到最上面
+    ['abcd', 'dabc', 'bacd', 'dbac'], // 挪到最下面
+    ['abcde', 'acdbe', 'eabcd', 'eacdb'], // 挪到中间：跟着没动过的邻居
+    ['abcd', 'acd', 'dabc', 'dac'], // 删掉的不带回来
+    ['abc', 'cab', 'abcx', 'cabx'], // 别人新加的留着
+    ['abc', 'abc', 'cba', 'cba'],
+  ]) assert.equal(core.rebaseOrder(list(base), list(mine), list(theirs)).join(''), want, `${base} → ${mine}，现在 ${theirs}`);
+  assert.equal(core.orderImplied(['a', 'x', 'b'], ['a', 'b', 'm', 'n']), true);
+  assert.equal(core.orderImplied(['a', 'b'], ['a', 'b', 'n', 'm']), false);
+  assert.equal(core.orderImplied(['a', 'b'], ['b', 'a']), false);
+});
+
+test('撤销栈：几个占位不管按什么顺序填、中间撤销重做过几步，都保持先后；不要的占位不留痕迹', () => {
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  for (const fill of orders) for (const missing of [null, 0, 1, 2]) for (const between of ['', 'u', 'ur', 'us', 'uur']) for (const at of [0, 1, 2]) {
+    const history = core.createCommandHistory();
+    const step = (label) => ({ label, do() {}, undo() {} });
+    history.seed(step('x'));
+    history.seed(step('y'));
+    const places = [0, 1, 2].map(() => history.reserve());
+    fill.forEach((index, turn) => {
+      if (turn === at) for (const one of between) one === 'u' ? history.undo() : one === 'r' ? history.redo() : history.seed(step('s'));
+      places[index](index === missing ? null : step(String(index)));
+    });
+    const labels = [];
+    while (history.canUndo()) (history.undo(), labels.unshift(history.waiting().at(-1).label));
+    const kept = labels.filter((label) => label >= '0' && label <= '9');
+    assert.deepEqual(kept, [...kept].sort(), `${fill} 缺 ${missing} 中间 ${between}@${at}：${labels}`);
+    if (at === 0) assert.equal(kept.length, missing === null ? 3 : 2);
+    if (at === 0 && between === 'us') assert.equal(labels.at(-1), 's');
+  }
+});

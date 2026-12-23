@@ -43,6 +43,8 @@ export { BOARD_META_PATH, composeBoard, decomposeBoard, toStoredElement } from '
 export { normalizeElement, parseBoardContent } from './${CORE}/normalize.ts';
 export { ELEMENT_ID_PATTERN, ELEMENT_TYPES, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement } from './${CORE}/schema.ts';
 export { orderElementsForReading } from './${CORE}/reading-order.ts';
+export { encodeCommentAnchor, normalizeCommentLabelText } from './${CORE}/comment-anchors.ts';
+export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
 `);
 

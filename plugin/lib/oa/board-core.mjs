@@ -2063,7 +2063,7 @@ const BOARD_FILE_VERSION = 1;
 const BOARD_FILE_DEFAULT_TITLE = "Whiteboard";
 const IMAGE_DATA_URL_PATTERN = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]*={0,2}$/;
 const UNPAIRED_SURROGATE_PATTERN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-function replaceUnpairedSurrogates(text) {
+function replaceUnpairedSurrogates$1(text) {
   return text.replace(UNPAIRED_SURROGATE_PATTERN, "�");
 }
 function withoutShareKeys(word) {
@@ -2090,7 +2090,7 @@ function scrubExportLinks(text) {
   });
 }
 function boardFileJsonReplacer(_key, value) {
-  return typeof value === "string" && !IMAGE_DATA_URL_PATTERN.test(value) ? replaceUnpairedSurrogates(scrubExportLinks(value)) : value;
+  return typeof value === "string" && !IMAGE_DATA_URL_PATTERN.test(value) ? replaceUnpairedSurrogates$1(scrubExportLinks(value)) : value;
 }
 function htmlDocumentTitle(html) {
   const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1]?.replace(/\s+/g, " ").trim();
@@ -4303,7 +4303,70 @@ function orderElementsForReading(elements, measures) {
   });
   return result;
 }
+const COMMENT_LABEL_MAX_CODEPOINTS = 40;
+new TextEncoder();
+function replaceUnpairedSurrogates(text) {
+  return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, String.fromCharCode(65533));
+}
+function normalizeCommentLabelText(text, maxChars = COMMENT_LABEL_MAX_CODEPOINTS) {
+  const chars = Array.from(
+    replaceUnpairedSurrogates(text ?? "").replace(/\s+/g, " ").trim().replace(/"/g, "’")
+  );
+  return chars.length <= maxChars ? chars.join("") : chars.slice(0, Math.max(0, maxChars - 1)).join("").trimEnd() + "…";
+}
+const CSS_ID_SELECTOR_PATTERN = /^#[A-Za-z_-][A-Za-z0-9_-]{0,31}$/;
+const BOARD_ID_ANCHOR_PATTERN = /^#wb-([A-Za-z0-9_-]{1,29})$/;
+function encodeAnchorCoordinate(value) {
+  const clamped = Math.max(-9999999, Math.min(9999999, Math.round(Number.isFinite(value) ? value : 0)));
+  return (clamped < 0 ? "1" : "0") + String(Math.abs(clamped)).padStart(7, "0");
+}
+function clampUnitFraction(value) {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
+}
+function encodeAnchorFraction(value) {
+  return String(Math.min(9999, Math.round(clampUnitFraction(value) * 9999))).padStart(4, "0");
+}
+function encodeAnchorSize(value) {
+  return String(Math.max(1, Math.min(9999999, Math.round(Number.isFinite(value) ? value : 1)))).padStart(7, "0");
+}
+function hashCommentAnchorId(text) {
+  let h1 = -559038737;
+  let h2 = 1103547991;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
+  h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0").slice(-12);
+}
+function anchorElementSelector(id) {
+  const selector = "#wb-" + id;
+  return CSS_ID_SELECTOR_PATTERN.test(selector) && BOARD_ID_ANCHOR_PATTERN.test(selector) ? selector : "wi" + hashCommentAnchorId(id) + ":nth-of-type(1)";
+}
+function encodeCommentAnchor(anchor) {
+  const suffix = ":nth-of-type(" + String(1) + ")";
+  if (anchor.kind === "board") return "wp" + encodeAnchorCoordinate(anchor.x) + encodeAnchorCoordinate(anchor.y) + suffix;
+  if (anchor.kind === "item") return anchorElementSelector(anchor.id) + " > wx" + encodeAnchorFraction(anchor.fx) + encodeAnchorFraction(anchor.fy) + suffix;
+  return (anchor.kind === "area" ? "wa" + encodeAnchorCoordinate(anchor.x) + encodeAnchorCoordinate(anchor.y) : anchorElementSelector(anchor.id) + " > wo" + encodeAnchorCoordinate(anchor.dx) + encodeAnchorCoordinate(anchor.dy)) + ":nth-of-type(1) > wz" + encodeAnchorSize(anchor.w) + encodeAnchorSize(anchor.h) + String(anchor.corner) + suffix;
+}
+const ANCHOR_KIND_LABELS = {
+  note: "便签",
+  shape: "形状",
+  text: "文字",
+  container: "分区",
+  arrow: "箭头",
+  sticker: "贴纸",
+  image: "图片",
+  stroke: "草图",
+  timer: "计时器",
+  html: "嵌入网页",
+  link: "链接卡片",
+  table: "表格"
+};
 export {
+  ANCHOR_KIND_LABELS,
   BOARD_FILE_FORMAT,
   BOARD_FILE_VERSION,
   BOARD_META_PATH,
@@ -4315,7 +4378,9 @@ export {
   buildBoardFile,
   composeBoard,
   decomposeBoard,
+  encodeCommentAnchor,
   isBoxElement,
+  normalizeCommentLabelText,
   normalizeElement,
   normalizeImageSource,
   orderElementsForReading,

@@ -1,11 +1,13 @@
 // 视图侧「回到这条之前」「版本恢复」的数据来源（plugin/view/host/capabilities/comments.mjs 的 restorePoints、history.mjs），跑在真模块上。
 import assert from 'node:assert/strict';
+import { mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { authorOf, connectHistory } from '../plugin/view/host/capabilities/history.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
-import { defer, report, writeText } from './support/items.mjs';
+import { defer, handOut, report, writeText } from './support/items.mjs';
 import { enqueue, handout, withdraw } from './support/queue.mjs';
 import { viaModule } from './support/view-host.mjs';
 
@@ -146,7 +148,7 @@ test('交出去的几个条目：读不了时不说处理完了，过一会儿�
   let reads = 0;
   viaModule(t, env, {
     override: (path) => {
-      if (!path.endsWith('/items')) return undefined;
+      if (!path.endsWith('/outcomes')) return undefined;
       reads += 1;
       return failures > 0 && failures-- ? { status: 500, body: { error: { code: 'log_failed', message: '读不了' } } } : undefined;
     },
@@ -160,4 +162,54 @@ test('交出去的几个条目：读不了时不说处理完了，过一会儿�
   const pending = view.capability.itemOutcomes([`${thread.id}#1`]);
   view.close();
   assert.equal(await pending, null);
+});
+
+test('交出去的几个条目：版本记录一直读不了、结果都已落账，那一行照样收尾，没做成的条数对', { timeout: 20_000 }, async (t) => {
+  const env = await baselineEnv(t);
+  let view = null;
+  let reads = 0;
+  // 读法要是还依赖版本记录，就会一直重试：第 4 次读时关掉页面，让它回答 null 而不是干等。
+  viaModule(t, env, {
+    override: (path) => {
+      if (path.endsWith('/items') || path.endsWith('/outcomes')) {
+        reads += 1;
+        if (reads > 3) view.close();
+      }
+      return undefined;
+    },
+  });
+  const threads = [];
+  for (const label of ['e3', 'e4', 'e5']) threads.push(await handOut(env, label));
+  const [a, b, c] = threads;
+  await report(env, `${a.id}#1`, 'done');
+  await report(env, `${b.id}#1`, 'failed');
+  await report(env, `${c.id}#1`, 'failed');
+  await env.buffer.close();
+  const ops = join(env.state, 'files', env.id, 'ops.jsonl');
+  await rm(ops, { force: true });
+  await mkdir(ops);
+  await assert.rejects(() => env.comments.items(env.id), { code: 'log_failed' }, '前提：经版本记录的读法读不出来');
+  view = connectComments({ id: env.id, session: 's1' });
+  assert.deepEqual(await view.capability.itemOutcomes(threads.map((one) => `${one.id}#1`)), { open: 0, failed: 2 });
+  assert.equal(reads, 1);
+  view.close();
+});
+
+test('交出去的几个条目：人关掉一条已交出的批注又重新打开，它的条目仍算助手欠着的', async (t) => {
+  const env = await baselineEnv(t);
+  viaModule(t, env);
+  const thread = await handOut(env);
+  const view = connectComments({ id: env.id, session: 's1' });
+  const outcomes = async () => {
+    view.take({ type: 'snapshot' }); // 视图手里的线程跟上
+    await view.capability.list();
+    return view.capability.itemOutcomes([`${thread.id}#1`]);
+  };
+  assert.deepEqual(await outcomes(), { open: 1, failed: 0 });
+  await env.comments.setResolved(env.id, thread.id, true);
+  assert.deepEqual(await outcomes(), { open: 0, failed: 0 }, '关着的时候不等它');
+  await env.comments.setResolved(env.id, thread.id, false);
+  assert.deepEqual(await outcomes(), { open: 1, failed: 0 }, '重新打开：这一轮没结束过，照样欠着');
+  assert.equal((await env.comments.items(env.id)).items[0].state, 'delivered');
+  view.close();
 });

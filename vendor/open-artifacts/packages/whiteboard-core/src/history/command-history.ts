@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增 reserve：先占住一步的位置，晚些再放进去（或不要了），之后做的步骤和重做都不动，几个占位之间保持先后。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Undo and redo: a stack of steps, a wrapper that announces what happened
  * (for screen readers and toasts), and a hook a step uses to say something
@@ -23,6 +23,12 @@ export interface CommandHistory {
   exec(step: HistoryStep): void;
   /** Records a step already applied. */
   seed(step: HistoryStep): void;
+  /**
+   * Keeps this place for a step that is known only later; the function returned records it there. What was done, undone
+   * or redone meanwhile stays; with nothing done meanwhile it is as {@link CommandHistory.seed} would have been. Places
+   * kept one after another stay in that order, whichever step comes first. `null`: there is no step, the place goes.
+   */
+  reserve(): (step: HistoryStep | null) => void;
   undo(): void;
   redo(): void;
   canUndo(): boolean;
@@ -42,17 +48,36 @@ export interface CommandHistory {
 /** Steps kept, at most. */
 export const HISTORY_LIMIT = 200;
 
+/** A place kept in the stack for a step known only later. `quiet`: nothing happened since. */
+interface Place {
+  quiet: boolean;
+}
+
 /** Creates an undo stack holding at most `limit` steps. */
 export function createCommandHistory(limit = HISTORY_LIMIT): CommandHistory {
-  const done: HistoryStep[] = [];
+  /** The steps done, oldest first, and among them the places kept: nothing but {@link CommandHistory.reserve} sees those. */
+  const done: Array<HistoryStep | Place> = [];
   const undone: HistoryStep[] = [];
+  const places = new Set<HistoryStep | Place>();
+  /** The places right above a step when it was undone: redone, it goes back under them. */
+  const under = new WeakMap<HistoryStep, ReadonlySet<HistoryStep | Place>>();
   const listeners = new Set<() => void>();
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
   };
+  const steps = (): HistoryStep[] => done.filter((one): one is HistoryStep => !places.has(one));
+  /** Where the latest step is (-1: none). */
+  const top = (): number => done.findLastIndex((one) => !places.has(one));
+  const stirred = (): void => {
+    for (const place of places) (place as Place).quiet = false;
+  };
+  const trim = (): void => {
+    if (done.length - places.size > limit) done.splice(done.findIndex((one) => !places.has(one)), 1);
+  };
   const record = (step: HistoryStep): void => {
+    stirred();
     done.push(step);
-    if (done.length > limit) done.shift();
+    trim();
     undone.length = 0;
     notify();
   };
@@ -63,10 +88,28 @@ export function createCommandHistory(limit = HISTORY_LIMIT): CommandHistory {
       record(step);
     },
     seed: record,
+    reserve() {
+      const place: Place = { quiet: true };
+      places.add(place);
+      done.push(place);
+      return (step) => {
+        if (!places.delete(place)) return;
+        const index = done.indexOf(place);
+        if (step === null) return void done.splice(index, 1);
+        done[index] = step;
+        if (place.quiet) undone.length = 0;
+        stirred();
+        trim();
+        notify();
+      };
+    },
     undo() {
-      const step = done.at(-1);
+      const index = top();
+      const step = done[index] as HistoryStep | undefined;
       if (step === undefined || step.canUndo?.() === false) return;
-      done.pop();
+      stirred();
+      under.set(step, new Set(done.slice(index + 1)));
+      done.splice(index, 1);
       step.undo();
       undone.push(step);
       notify();
@@ -74,28 +117,35 @@ export function createCommandHistory(limit = HISTORY_LIMIT): CommandHistory {
     redo() {
       const step = undone.at(-1);
       if (step === undefined || step.canDo?.() === false) return;
+      stirred();
       undone.pop();
       step.do();
-      done.push(step);
+      const index = top() + 1;
+      const above = under.get(step);
+      done.splice(index + done.slice(index).findLastIndex((place) => !above?.has(place)) + 1, 0, step);
       notify();
     },
-    canUndo: () => done.length > 0,
+    canUndo: () => top() >= 0,
     canRedo: () => undone.length > 0,
     redoDepth: () => undone.length,
     clear() {
-      if (done.length === 0 && undone.length === 0) return;
-      done.length = 0;
+      if (top() < 0 && undone.length === 0) return;
+      done.splice(0, done.length, ...done.filter((one) => places.has(one)));
       undone.length = 0;
+      stirred();
       notify();
     },
     above(step) {
-      const index = done.lastIndexOf(step);
-      return index < 0 ? undefined : done.slice(index + 1);
+      const all = steps();
+      const index = all.lastIndexOf(step);
+      return index < 0 ? undefined : all.slice(index + 1);
     },
     waiting: () => [...undone],
     drop(step) {
-      if (done.at(-1) !== step || undone.length > 0) return false;
-      done.pop();
+      const index = top();
+      if (done[index] !== step || undone.length > 0) return false;
+      stirred();
+      done.splice(index, 1);
       notify();
       return true;
     },

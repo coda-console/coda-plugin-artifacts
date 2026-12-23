@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作（在线成员、光标、选中、光标聊天、跟随、实时手势、上传占位的共享）和视图上下文的发布。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作（在线成员、光标、选中、光标聊天、跟随、实时手势、上传占位的共享）和视图上下文的发布；启动时接上助手的可调方案（proposals.tsx）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent on the board: the view context the agent reads, requests to
  * the agent and their status, the agent's claims and activity, comments,
@@ -19,6 +19,7 @@ import { startClaims } from './claims.ts';
 import { startComments } from './comments.ts';
 import { startIdeas } from './ideas.ts';
 import { startMovingWatch } from './moving.ts';
+import { startProposals } from './proposal-panel.ts';
 
 export { CollabBoardLayer } from './CollabBoardLayer.tsx';
 export { CollabChrome } from './CollabChrome.tsx';
@@ -45,6 +46,7 @@ export function startCollab(): () => void {
     startAsks(),
     startClaims(),
     startComments(),
+    startProposals(),
     startAreaPick(),
     startAskKeys(),
     startIdeas(),

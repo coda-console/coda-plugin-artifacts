@@ -64,9 +64,11 @@ import { homedir, tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activate, buffer, comments } from '../plugin/main.mjs';
+import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { b2Checks } from './harness-b2.mjs';
+import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -83,6 +85,9 @@ const IOS_WIDTH = 390;
 const IOS_HEIGHT = 844;
 const IOS_SCALE = 3;
 const KEEP = process.argv.includes('--keep');
+// 只跑一部分（开发时用）：HARNESS_ONLY=proposal（逗号隔开可以给几个）只新建示例白板、跑编号以它们开头的检查，其余不跑，跑完一项就写一行；退出码只看跑了的。
+const ONLY = process.env.HARNESS_ONLY?.split(',') ?? null;
+class OnlyDone extends Error {}
 const LIMITS = process.argv.includes('--webkit-limits');
 const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test' : '127.0.0.1';
 // Mac 跑法（不是 --ios）：事件流里一次写出超过这么多字节时，交出这么多，压住其余的（见 serveService）。
@@ -106,6 +111,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
   // 视图侧的入口（harness-b2.mjs）
   'title-menu', 'comments-overview', 'send-all', 'send-all-many', 'hide-markers', 'shell-keys', 'lock-badge', 'restore-before', 'restore-before-repeat', 'restore-before-reset', 'send-all-row-outcome', 'send-all-row-actual-none', 'send-all-row-actual-more', 'restore-later-follows', 'restore-skipped-locked', 'restore-missing-version-stub', 'restore-items-failed-stub',
+  // 助手的可调方案（harness-proposals.mjs）
+  ...PROPOSAL_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -261,6 +268,9 @@ const net = {
   itemsBefore: null, itemsFail: false, versionFail: false, restoreStub: null,
   // 真实的恢复回答（history/restore，没被桩替掉的）：{ status, body }，按发生的先后。
   restoreLog: [],
+  // 采纳（POST …/commit）：commits 按先后记 { body, status, answer }；loseCommit 为真时下一次照常写进去、但不回答（连接断掉）；
+  // beforeCommit() 在交给模块之前做一次。troubles 记视图报的「算不出来」。
+  commits: [], loseCommit: false, beforeCommit: null, troubles: [],
   // holdQueue 为真时，GET /files/<编号>/queue（「全部发给助手」点击时的预检）扣住，等 releaseQueue 放行。
   holdQueue: false, heldQueue: [],
   releaseQueue() {
@@ -339,6 +349,9 @@ async function serveService(req, res, url) {
     return res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'log_failed', message: '版本记录读不了（测试台）' } }));
   }
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readBody(req);
+  const commit = id === 'files' && /^files\/[^/]+\/commit$/.test(rest.join('/'));
+  if (commit) await net.beforeCommit?.();
+  if (id === 'files' && /^files\/[^/]+\/proposals\/[^/]+\/trouble$/.test(rest.join('/'))) net.troubles.push(JSON.parse(body.toString('utf8')));
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
   let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
   if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
@@ -355,6 +368,13 @@ async function serveService(req, res, url) {
       }
     }
     response = new Response(JSON.stringify(answer), { status: 200, headers: response.headers });
+  }
+  if (commit) {
+    net.commits.push({ body: JSON.parse(body.toString('utf8')), status: response.status, answer: await response.clone().json() });
+    if (net.loseCommit) {
+      net.loseCommit = false;
+      return res.destroy();
+    }
   }
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
   if (!response.body) return res.end();
@@ -1023,7 +1043,8 @@ try {
   chrome = spawn(CHROME, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check',
     `--host-resolver-rules=MAP ${HOST} 127.0.0.1`,
-    '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1200,800',
+    // 平时用软件渲染，哪台机器都一样；量帧率时 HARNESS_GPU=1 用这台机器的显卡（只在 Mac 上试过）。
+    ...(process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--window-size=1200,800',
     // iPhone 的 3 倍像素比由浏览器本身给，不用 Emulation.setDeviceMetricsOverride 模拟（见下面 IOS 的那一行）。
     ...(IOS ? [`--force-device-scale-factor=${IOS_SCALE}`] : []),
     'about:blank',
@@ -1170,8 +1191,11 @@ try {
   };
   /** 跑一项检查：`run` 回答 detail（成立）；抛错就是不通过，detail 写明没跑完在哪。 */
   const step = async (id, label, run) => {
+    if (ONLY && id !== 'entry-empty' && !ONLY.some((one) => id.startsWith(one))) return;
+    const started = Date.now();
     const result = await run().then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
     results.push({ id, label, ...result });
+    if (ONLY) console.log(`${result.status === 'pass' ? '·' : '×'} ${id} ${Date.now() - started} 毫秒${result.status === 'pass' ? '' : `：${result.detail}`}`);
   };
 
   // 模块和文件里的白板：模块用它的函数接口读（buffer.snapshot），文件直接读盘。
@@ -1668,9 +1692,19 @@ try {
     // 回复框写一句，勾「发给助手」（勾选不抢回复框的焦点），回车发出。
     await typeInto('[data-comment-card] textarea', '请把它改成红色');
     const box = `${DEEP}('[data-comment-card] [role="checkbox"]')[0]`;
-    const boxAt = await deepCenter('[data-comment-card] [role="checkbox"]');
-    await mouseClick(boxAt);
-    await until('「发给助手」勾上', () => evaluate(viewContext, `${box}.getAttribute('aria-checked') === 'true'`)).catch(async (error) => {
+    // 点进回复框时底下那一行展开（90 毫秒），翻到标记上方的卡片跟着往上挪。机器忙得一直没画新的一帧时，过渡停在起点，隔 100 毫秒量两次也一样；
+    // 所以等过渡走完、又画过两帧再量。还是点空了（没勾上、点的位置上也不是它），就重量一次。
+    const checked = () => evaluate(viewContext, `${box}.getAttribute('aria-checked') === 'true'`);
+    let boxAt = null;
+    for (let tries = 0; tries < 2; tries++) {
+      await until('卡片展开完', () => evaluate(viewContext, `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() =>
+        done(!${DEEP}('[data-comment-card]')[0].getAnimations({ subtree: true }).some((one) => one instanceof CSSTransition && one.playState !== 'finished')))))`));
+      boxAt = await deepCenter('[data-comment-card] [role="checkbox"]');
+      await mouseClick(boxAt);
+      if (await until('勾上', checked, 2000).catch(() => false)) break;
+      if (await evaluate(viewContext, `${box}.contains(${HIT}(${boxAt.x}, ${boxAt.y}))`)) break;
+    }
+    await until('「发给助手」勾上', checked).catch(async (error) => {
       await shot('comment-fail.png');
       // 没勾上时记下分得清原因的状态：点的位置上现在是什么、勾选框现在在哪、卡片几张、还在跑的动画、焦点在哪。
       const state = await evaluate(viewContext, `(() => {
@@ -1706,7 +1740,8 @@ try {
         && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
       ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
       ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[8]) && /coda-artifacts_board_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
-      ['第 1 条：条目编号是 <线程>#1', at === 9 && lines[at + 1] === `条目：${threadId}#1`],
+      ['再一句：人说不准数值时可以给一块能调的面板', /coda-artifacts_artifact_propose/.test(lines[9])],
+      ['第 1 条：条目编号是 <线程>#1', at === 10 && lines[at + 1] === `条目：${threadId}#1`],
       ['文件路径', lines[at + 2] === '文件：sample.board.json'],
       ['锚点（元素编号和简短描述）', lines[at + 3]?.startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`) === true],
       ['批注原文', lines[at + 4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
@@ -1904,8 +1939,8 @@ try {
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
-    WORK, IOS, SESSION, OTHER, told, comments, fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
+    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
+    WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
   });
   // 编辑器的版本面板：外壳栏文件名下拉里的「版本历史」（真实的鼠标点击）。默认只列这个会话的
   // （人是「你」，助手是「助手」，恢复那条写「已恢复版本」），切到「全部」后，外部改动（直接改文件的那几次）也列出来。
@@ -1930,8 +1965,23 @@ try {
     const brief = (text) => text.replace(/\s+/g, ' ').slice(0, 300);
     return `本会话：${brief(mine)}\n全部：${brief(all)}\n截图 ${join(WORK, 'history.png')}`;
   });
-  await editorChecks(harness());
-  await b2Checks(harness());
+  // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
+  const reloadView = async () => {
+    const stale = viewContext;
+    await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
+    viewContext = await findView(stale);
+    await recordPointer(viewContext);
+    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
+  };
+  if (!ONLY) {
+    await editorChecks(harness());
+    await b2Checks(harness());
+  }
+  if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
+  if (ONLY) {
+    cdp.close();
+    throw new OnlyDone();
+  }
 
   await step('prototype-svg', '带文字的原型 SVG 在画布里加载原图', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 728"><text x="12" y="40" font-family="sans-serif" style="fill:#456">原型</text></svg>';
@@ -1946,14 +1996,6 @@ try {
     return '图片加载成功，src 与写入的 SVG 一致';
   });
 
-  // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
-  const reloadView = async () => {
-    const stale = viewContext;
-    await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
-    viewContext = await findView(stale);
-    await recordPointer(viewContext);
-    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
-  };
   // 大白板：加一张约 90 KB 的噪点图，快照超过 64 KB。快照经请求取，启动照样在上限内完成。
   await step('large-board-open', '大白板（快照超过 64 KB）照样在启动上限内打开', async () => {
     const src = noisePng(150);
@@ -2544,10 +2586,10 @@ try {
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读错误码表（view/host/errors.mjs 经 ../../lib/errors.mjs 引，和模块共用一份）。
-  const SHARED = '/view/lib/errors.mjs';
-  const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && p !== SHARED);
-  const sharedLoaded = requests.includes(SHARED);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），方案的核对、套改动、隔离运行和白板算法（capabilities/proposals.mjs 引）。
+  const SHARED = ['errors.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p));
+  const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({
     id: 'server-requests', label: '测试台服务收到的请求', status: foreign.length || outside.length || !sharedLoaded ? 'fail' : 'pass',
     detail: `共 ${requests.length} 个；插件文件和服务之外的：${foreign.join(' ') || '没有'}；view/ 之外的插件文件（视图只读 lib/errors.mjs，不读 fixtures/）：${outside.join(' ') || '没有'}；错误码表 lib/errors.mjs ${sharedLoaded ? '载入了' : '没有载入'}\n桥调用：${Object.entries(bridgeCalls).map(([k, n]) => `${k}×${n}`).join(' ')}`,
@@ -2561,8 +2603,10 @@ try {
   log(report ? `环境：${report.meta.userAgent}\nisSecureContext=${report.meta.isSecureContext} crypto.subtle=${report.meta.cryptoSubtle} origin=${report.meta.origin}\n垫片：${report.meta.shims.join('；')}` : '没有拿到诊断报告');
   cdp.close();
 } catch (error) {
-  console.error('测试台出错：', error?.stack ?? error);
-  exitCode = 1;
+  if (!(error instanceof OnlyDone)) {
+    console.error('测试台出错：', error?.stack ?? error);
+    exitCode = 1;
+  }
 } finally {
   clearTimeout(watchdog);
   await cleanup();
@@ -2573,7 +2617,7 @@ for (const item of results) {
   log(`\n${MARK[item.status]} ${item.label}  [${item.id}]`);
   for (const line of String(item.detail).split('\n')) log(`    ${line}`);
 }
-const failedCritical = CRITICAL.filter((id) => results.find((r) => r.id === id)?.status !== 'pass');
+const failedCritical = CRITICAL.filter((id) => !ONLY || id === 'entry-empty' || ONLY.some((one) => id.startsWith(one))).filter((id) => results.find((r) => r.id === id)?.status !== 'pass');
 const failed = results.filter((r) => r.status === 'fail').map((r) => r.id);
 if (failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
 log(`\n结果：${results.filter((r) => r.status === 'pass').length} 通过，${failed.length} 不通过${failed.length ? `（${failed.join('、')}）` : ''}，${results.filter((r) => r.status === 'unverified').length} 未验证，${results.filter((r) => r.status === 'info').length} 记录`);

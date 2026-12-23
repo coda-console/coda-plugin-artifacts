@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉「显示中的白板」（别人进行中的手势），派生值直接按存储的白板算（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉「显示中的白板」（别人进行中的手势），派生值直接按存储的白板算（多人协作已裁掉）。派生值改按「画出来的白板」算（看方案的效果时，箭头跟着走）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Hooks the element views share:
  *
@@ -16,10 +16,10 @@
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { elementBoundsWithTitle, type BoardElement, type ElementId, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import { boardToScreen, type Rect } from '../lib/camera.ts';
-import { useBoard, type BoardState } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { reportMeasure, useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { useShownBoard, type ShownBoard } from '../state/shown-board.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -27,7 +27,7 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 /* ------------------------------------------------------------------------ */
 
 function subscribeBoardAndMeasures(listener: () => void): () => void {
-  const offBoard = useBoard.subscribe(listener);
+  const offBoard = useShownBoard.subscribe(listener);
   const offMeasures = useMeasures.subscribe(listener);
   return () => {
     offBoard();
@@ -40,14 +40,14 @@ function subscribeBoardAndMeasures(listener: () => void): () => void {
  * either changes (or `key` does); the previous value is kept while `equal`
  * says nothing changed, so the component re-renders only on real changes.
  */
-export function useBoardDerived<T>(compute: (state: BoardState, measures: ElementMeasures) => T, key: unknown, equal: (a: T, b: T) => boolean = Object.is): T {
+export function useBoardDerived<T>(compute: (state: ShownBoard, measures: ElementMeasures) => T, key: unknown, equal: (a: T, b: T) => boolean = Object.is): T {
   const cache = useRef<{ board: unknown; measures: unknown; key: unknown; value: T } | null>(null);
   const computeRef = useRef(compute);
   computeRef.current = compute;
   const equalRef = useRef(equal);
   equalRef.current = equal;
   const read = useCallback((): T => {
-    const state = useBoard.getState();
+    const state = useShownBoard.getState();
     const measures = useMeasures.getState().measures;
     const cached = cache.current;
     if (cached && cached.board === state.board && cached.measures === measures && Object.is(cached.key, key)) return cached.value;
@@ -77,7 +77,7 @@ export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
 export type MeasureMode = 'h' | 'wh' | 'title';
 
 /** Rounds a measured size to a quarter pixel (keeps reports stable). */
-function quarter(value: number): number {
+export function quarter(value: number): number {
   return Math.round(value * 4) / 4;
 }
 

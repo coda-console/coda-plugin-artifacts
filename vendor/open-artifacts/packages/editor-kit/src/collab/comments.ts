@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片「⋯」菜单里编辑器自己的项）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片「⋯」菜单里编辑器自己的项）、useThreadPanels（气泡里跟在某句话下面的面板）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -13,7 +13,8 @@
 import { useCapability, type CommentAuthor, type CommentHandedItem, type CommentSendOptions, type CommentsCapability, type CommentThread, type JsonRecord } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { AGENT_KEY, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type MentionPerson } from './mentions.ts';
-import type { AnchorState } from './pins.ts';
+import type { ReactNode } from 'react';
+import type { AnchorState, Box } from './pins.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -103,6 +104,19 @@ export interface CommentsAdapter<A> {
    * render of the card, so it may use hooks.
    */
   useThreadItems?(thread: CommentThread): readonly { label: string; onSelect(): void }[];
+  /**
+   * Coda Artifacts: panels drawn in a thread's card, each under one message (`after`: its id; a message that is gone:
+   * at the end). Called as a React hook on every render of the card, so it may use hooks.
+   */
+  useThreadPanels?(thread: CommentThread): readonly { key: string; after: string | null; node: ReactNode }[];
+  /**
+   * Coda Artifacts: whether the open thread's card holds such a panel, and what the panel changes (world units), so the
+   * card keeps off it: `undefined` no panel; `'pending'` about to be known (the card waits unseen); `null` not known.
+   * Called as a React hook.
+   */
+  usePanelArea?(threadId: string | null): Box | null | 'pending' | undefined;
+  /** Coda Artifacts: where on the surface (px) such a card went when it opened. */
+  onPanelPlaced?(threadId: string, card: { left: number; top: number; right: number; bottom: number }): void;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**

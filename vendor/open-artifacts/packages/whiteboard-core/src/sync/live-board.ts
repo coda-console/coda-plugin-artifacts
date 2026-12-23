@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：先后按改动合并（编解码器的 order）：别人换过先后时，只在现在的先后上挪自己动过的那几个。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live board: the sync engine bound to the board codec, with helpers to
  * read and change the board's content and title.
@@ -6,6 +7,7 @@
 import { BOARD_RECORD_CODEC, type OrderCarry } from '../codec.ts';
 import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
+import { orderImplied, rebaseOrder } from '../history/board-diff.ts';
 import { canonicalValuesEqual } from '../json.ts';
 import { parseBoardContent } from '../normalize.ts';
 import type { Board, BoardContent, BoardElement } from '../schema.ts';
@@ -77,6 +79,7 @@ export function createBoardLiveCodec(parseContent: (raw: unknown) => BoardConten
     replaceOnly: BOARD_RECORD_CODEC.replaceOnly,
     refuse: BOARD_RECORD_CODEC.refuse,
     share: shareUnchangedBoard,
+    order: { field: 'order', rebase: rebaseOrder, implied: orderImplied },
   };
 }
 

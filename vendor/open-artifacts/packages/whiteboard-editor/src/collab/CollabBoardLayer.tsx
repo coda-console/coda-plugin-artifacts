@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；看方案的效果时，开着的那条批注的范围框先收起。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Collaboration drawings in board units, inside the camera layer: the
  * agent's claim frames, outlines previewing an idea's option, the area being picked to ask about, areas of comments, the
@@ -18,6 +18,7 @@ import { isAskPending } from './ask-status.ts';
 import { useAsks } from './asks.ts';
 import { anchorPlace, isCommentDraft, useCommentDrag, useComments } from './comments.ts';
 import { useClaimViews, useFading, useMyColor } from './hooks.ts';
+import { useTuning } from './proposal-panel.ts';
 import { previewIdeaVersion } from './idea-edits.ts';
 import { useIdea } from './ideas.ts';
 
@@ -138,7 +139,9 @@ function CommentAreas() {
   const thread = active ? threads.find((other) => other.id === active) : undefined;
   const activeRect = thread ? anchorPlace(thread.anchor, elements, measures)?.rect : undefined;
   const draftRect = draft && isCommentDraft(draft) && 'w' in draft.at ? draft.at : undefined;
-  const rect = dragging ?? draftRect ?? activeRect;
+  // While an effect is looked at the open comment's own area stands aside, as its pin does.
+  const tuning = useTuning();
+  const rect = dragging ?? draftRect ?? (tuning ? undefined : activeRect);
   // Nothing outlined under the pointer while a card or the composer is open (a click there only closes it).
   const outline = !dragging && draft === null && !active ? hover : null;
   return (

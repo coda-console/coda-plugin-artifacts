@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -149,6 +149,20 @@ export interface LiveCodec<T, C = unknown> {
   refuse(path: string, value: unknown, totalBytes: number): string | undefined;
   /** Keeps unchanged parts of `previous` in `next` (identity); returns `previous` when equal. */
   share?(previous: T, next: T): T;
+  /**
+   * The field of the meta document that lists the order. It is one whole
+   * value, so writing it from an old copy takes back what others did to it
+   * since. With this an edit of it is what it did to the list: it is made
+   * again on the list as it is now, and waits while the documents are read
+   * again.
+   */
+  readonly order?: {
+    readonly field: string;
+    /** The edit `base` → `mine` made on `theirs`. */
+    rebase(base: unknown, mine: unknown, theirs: unknown): unknown;
+    /** Whether `mine` is what composes from the list `stored` anyway, so there is nothing to write. */
+    implied(stored: unknown, mine: unknown): boolean;
+  };
 }
 
 /**
@@ -287,6 +301,11 @@ export interface LiveStore<T> {
   setReadOnly(readOnly: boolean): void;
   /** Bytes of every document, as the store counts them. */
   documentBytes(): number;
+  /**
+   * Whether the value holds everything the store has told of: not while its
+   * documents are being read (again), when changes heard meanwhile wait.
+   */
+  caughtUp(): boolean;
   /** Stops syncing (call {@link LiveStore.flush} first to send pending edits). */
   dispose(): void;
 }
@@ -338,7 +357,7 @@ export const LIVE_MESSAGES = {
 /* -------------------------------------------------------------------------- */
 
 /** A change to one document. */
-type Change = { kind: 'delete' } | { kind: 'patch'; patch: DocumentValue; replace: boolean };
+type Change = { kind: 'delete' } | { kind: 'patch'; patch: DocumentValue; replace: boolean; /** The order it was made on (when it changes the order). */ from?: { order: unknown } };
 
 const DELETE: Change = { kind: 'delete' };
 
@@ -455,10 +474,23 @@ function defaultFormatTime(epochMs: number): string {
 export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>): LiveStore<T> {
   const { transport, codec } = options;
   const keepsNulls = codec.keepsNulls === true;
-  const applyChange = (doc: DocumentValue | undefined, change: Change, removed: boolean): DocumentValue | undefined =>
-    applyDocumentChange(doc, change, removed, keepsNulls);
+  const { order } = codec;
+  const applyChange = (doc: DocumentValue | undefined, change: Change, removed: boolean): DocumentValue | undefined => {
+    const next = applyDocumentChange(doc, change, removed, keepsNulls);
+    if (order === undefined || doc === undefined || next === undefined || change.kind === 'delete' || change.from === undefined) return next;
+    const theirs = doc[order.field];
+    if (canonicalValuesEqual(theirs, change.from.order)) return next;
+    return { ...next, [order.field]: order.rebase(change.from.order, change.patch[order.field], theirs) };
+  };
   const changeBetween = (base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined =>
     documentChangeBetween(base, target, replace, keepsNulls);
+  /** {@link changeBetween} for the document at `path`: an edit of the order knows the list it was made on. */
+  const editBetween = (path: string, base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined => {
+    if (order === undefined || path !== codec.metaPath || base === undefined || target === undefined || replace) return changeBetween(base, target, replace);
+    const implied = order.implied(base[order.field], target[order.field]);
+    const change = changeBetween(base, implied ? { ...target, [order.field]: base[order.field] } : target, replace);
+    return change?.kind === 'patch' && !change.replace && order.field in change.patch ? { ...change, from: { order: base[order.field] } } : change;
+  };
   const timers = options.timers ?? SYSTEM_TIMERS;
   const formatTime = options.formatTime ?? defaultFormatTime;
   const collections = new Set(codec.collections);
@@ -661,7 +693,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     let change: Change | undefined;
     if (doc === undefined) change = base === undefined ? undefined : DELETE;
     else if (base === undefined || codec.replaceOnly(path)) change = canonicalValuesEqual(base, doc) ? undefined : { kind: 'patch', patch: doc, replace: true };
-    else change = changeBetween(base, doc, false);
+    else change = editBetween(path, base, doc, false);
     setPending(entry, change, now);
     const previousBytes = bytes.get(path) ?? 0;
     setBytes(path, doc);
@@ -736,7 +768,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     const pending = entry.pending;
     if (pending !== undefined && pending.kind === 'patch' && !pending.replace) {
       const patch = dropShapeConflicts(pending.patch, viewOf(entry, false));
-      if (patch !== pending.patch) setPending(entry, Object.keys(patch).length === 0 ? undefined : { kind: 'patch', patch, replace: false }, entry.lastAt);
+      if (patch !== pending.patch) setPending(entry, Object.keys(patch).length === 0 ? undefined : { ...pending, patch }, entry.lastAt);
     }
   }
 
@@ -884,15 +916,19 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
         materialize();
         const touched = replayBuffered();
         relistRunning = false;
+        relistWanted = false;
+        if (!isAccessError(syncErrorCode(error))) {
+          const delay = LIVE_RECONNECT_BACKOFF_MS[Math.min(relistFailures, LIVE_RECONNECT_BACKOFF_MS.length - 1)] ?? 60_000;
+          relistFailures += 1;
+          relistTimer = timers.setTimeout(() => {
+            relistTimer = undefined;
+            resyncSoon();
+          }, delay);
+        }
         if (touched.length > 0) refresh(touched, true);
         schedule();
-        if (isAccessError(syncErrorCode(error))) return;
-        const delay = LIVE_RECONNECT_BACKOFF_MS[Math.min(relistFailures, LIVE_RECONNECT_BACKOFF_MS.length - 1)] ?? 60_000;
-        relistFailures += 1;
-        relistTimer = timers.setTimeout(() => {
-          relistTimer = undefined;
-          resyncSoon();
-        }, delay);
+        // (What waits for the next try is not waited for.)
+        emitStatus();
       },
     );
   }
@@ -979,6 +1015,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       (listings) => {
         if (attempt !== loadAttempt || disposed) return;
         clearLoadTimers();
+        // The saved copy may have been edited since the last tick.
+        materialize();
         listings.forEach((result, index) => takeListing(codec.collections[index]!, result));
         loadState = 'live';
         loadFailures = 0;
@@ -1100,7 +1138,17 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   /* ---------------------------------------------------------------- writes */
 
   function sendable(entry: Entry): boolean {
-    return entry.pending !== undefined && entry.inflight === undefined && entry.parked === undefined && !guarded.has(entry.path);
+    return entry.pending !== undefined && entry.inflight === undefined && entry.parked === undefined && !guarded.has(entry.path) && !heldBack(entry);
+  }
+
+  /** An edit of the order waits until the list it goes on is known (see {@link LiveCodec.order}). */
+  function heldBack(entry: Entry): boolean {
+    return entry.pending?.kind === 'patch' && entry.pending.from !== undefined && !caughtUp();
+  }
+
+  /** Whether the documents held are the store's as far as this page was told. */
+  function caughtUp(): boolean {
+    return !disposed && loadState === 'live' && !relistRunning && !relistWanted && relistTimer === undefined;
   }
 
   function dueAt(entry: Entry): number {
@@ -1195,7 +1243,13 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     const writes: SyncWrite[] = [];
     const sent: Entry[] = [];
     for (const entry of batch) {
-      const change = entry.pending;
+      let change = entry.pending;
+      if (change?.kind === 'patch' && change.from !== undefined) {
+        // On the order as it is now.
+        const base = viewOf(entry, false);
+        if (base !== undefined) change = editBetween(entry.path, base, applyChange(base, change, entry.removedSeen), false);
+        if (change === undefined) setPending(entry, undefined, 0);
+      }
       if (change === undefined) continue;
       let write: SyncWrite;
       let inflight: Change = change;
@@ -1251,7 +1305,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     const base = viewOf(entry, false);
     const target = applyChange(applyChange(base, inflight, entry.removedSeen), entry.pending, entry.removedSeen);
     const replace = (inflight.kind === 'patch' && inflight.replace) || (entry.pending.kind === 'patch' && entry.pending.replace) || inflight.kind === 'delete';
-    entry.pending = changeBetween(base, target, replace);
+    entry.pending = editBetween(entry.path, base, target, replace);
     if (entry.pending === undefined) entry.firstAt = 0;
   }
 
@@ -1279,6 +1333,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     if (flight.settled) return;
     flight.settled = true;
     if (flight.timer !== undefined) timers.clearTimeout(flight.timer);
+    // The answer recomposes the value: an edit made since the last tick is staged first (while its base is still in flight), or it would be lost.
+    if (!disposed) materialize();
     flights.delete(flight);
     if (disposed) return;
     const now = timers.now();
@@ -1375,12 +1431,13 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     if (flights.size > 0 || directWrites > 0) return false;
     if (!writing()) return true;
     const now = timers.now();
-    for (const entry of entries.values()) if (sendable(entry) && entry.failures === 0 && entry.notBefore <= now) return false;
+    for (const entry of entries.values()) if ((sendable(entry) || ((relistRunning || relistWanted) && heldBack(entry))) && entry.failures === 0 && entry.notBefore <= now) return false;
     return !unmaterialized;
   }
 
   function resolveFlushWaiters(): void {
     if (flushWaiters.length === 0 || !flushIdle()) return;
+    urgent = false;
     const waiters = flushWaiters;
     flushWaiters = [];
     for (const resolve of waiters) resolve();
@@ -1642,6 +1699,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   function emit(change: LiveChange<T>): void {
     saveCopySoon();
     settleWriteWaiters();
+    // What was waiting may have gone without being sent: undone, removed, or the same as someone else's by now.
+    resolveFlushWaiters();
     const next = buildSnapshot();
     if (!change.valueChanged && sameSnapshot(snapshot, next)) return;
     snapshot = next;
@@ -1679,6 +1738,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       materialize();
       return totalBytes;
     },
+    caughtUp,
     dispose() {
       if (disposed) return;
       disposed = true;

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection overlay, drawn over the board in screen units: the
  * selection's outline (a turned frame for one item; the union plus a
@@ -65,6 +65,7 @@ import { useSectionHover } from '../tools/hover.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { announce, notify } from '../services/announce.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
+import { useShownBoard } from '../state/shown-board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
@@ -727,8 +728,9 @@ function HoverDots({ element, dots, camera, measures }: { element: BoardElement;
 /** The selection overlay (the board surface's `overlay`). */
 export function SelectionOverlay(): ReactNode {
   const camera = useCamera((state) => state.camera);
-  const elements = useBoard((state) => state.board.content.elements);
-  const byId = useBoard((state) => state.byId);
+  // The frame sits on what is drawn (a preview's elements, while one covers the board).
+  const elements = useShownBoard((state) => state.board.content.elements);
+  const byId = useShownBoard((state) => state.byId);
   const measures = useMeasures((state) => state.measures);
   const ids = useSelection((state) => state.ids);
   const editing = useSelection((state) => state.editing);

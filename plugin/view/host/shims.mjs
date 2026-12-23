@@ -43,7 +43,7 @@ function shimStorage(trace, name) {
 }
 
 /** 垫片之前的 Worker 构造函数（诊断用它测平台原本的表现）。 */
-export const NativeWorker = window.Worker;
+export const NativeWorker = globalThis.Worker; // 单元测试在 Node 里引用这个文件时没有它
 
 /**
  * 编辑器的 Worker 改用 blob 地址起。`list` 是 editor/workers.json 的地址：构建脚本列出的 Worker 脚本，都是不依赖其他文件的经典脚本。

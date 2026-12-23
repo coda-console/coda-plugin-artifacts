@@ -3,6 +3,7 @@
 //   这次请求有时限（READ_MS）：模块不回答就中止、不再让之后的读共用它，以 unavailable 结束，编辑器照它的办法退避重试，下一次读另发请求。
 //   读搭在别人发的在途请求（事件流续不上后的后台重取）上时，读自己的 READ_MS 照样算：到了这次读以 unavailable 结束，之后的读另发请求，
 //   在途的那个请求不中止，仍按它自己的截止（STALL_MS）和退避走。
+// - 模块的改动事件带着版本号（version）时原样交给编辑器，方案面板据此知道自己看的是哪一版。
 // - 写：整批交给模块（/files/<编号>/write），回执带 epoch、seq 和写后的文档（模块合并、规整后的样子）。
 //   update 不带 ifMatch：人的改动按字段合并，后写的赢（agent 刚改过同一个文档也不拒绝人的改动）；
 //   board/meta 的 order 由模块和它现在的合并（别人刚加的元素留在原来的位置）。改的文档已经不在时模块以 missing_document 拒绝，
@@ -231,7 +232,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       remember(event.epoch, event.seq, Object.entries(event.hashes));
       const included = covered?.epoch === event.epoch && event.seq <= covered.seq; // 对账的快照已经含了：不再套一遍
       if (!included && (event.origin !== origin || Object.keys(event.changes).some((path) => doubted.has(path)))) {
-        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}) };
+        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...(event.version === undefined ? {} : { version: event.version }) };
         for (const listener of listeners) listener(change);
       }
     }

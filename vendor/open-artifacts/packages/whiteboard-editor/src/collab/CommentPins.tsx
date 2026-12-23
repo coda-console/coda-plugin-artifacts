@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时和预览旧版本时不画标记。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时和预览旧版本时不画标记；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -20,8 +20,10 @@ import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { useShownBoard } from '../state/shown-board.ts';
 import { useVersionHistory } from '../services/version-history.ts';
 import { useMeasures } from '../state/measures.ts';
+import { useTuning } from './proposal-panel.ts';
 import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
 
 /** What the agent has done with a thread, in words. */
@@ -49,6 +51,8 @@ export function useAgentBadge(): AgentBadge {
 /** Every comment pin in view, the open card and the composer. */
 export function CommentPins() {
   const elements = useBoard((state) => state.board.content.elements);
+  // Pins go with what is drawn: a proposal's effect may have moved their elements (or taken them away: then where they are).
+  const drawn = useShownBoard((state) => state.board.content.elements);
   const measures = useMeasures((state) => state.measures);
   const board = useCamera((state) => state.camera);
   const width = useCamera((state) => state.width);
@@ -57,6 +61,7 @@ export function CommentPins() {
   const agent = useAgentBadge();
   // Hidden by the person's choice (a new comment or comment mode brings them back, see startComments), and out of the way of a version preview.
   const hidden = usePreferences((state) => state.hideCommentMarks);
+  const tuning = useTuning();
   const previewing = useVersionHistory((state) => state.previewing !== null);
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
@@ -66,21 +71,21 @@ export function CommentPins() {
     (anchor: BoardAnchor): PinPlace | null => {
       // A comment being written sits where it was clicked (an area's top-right corner).
       if (isCommentDraft(anchor)) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
-      const at = anchorPlace(anchor.anchor, elements, measures, board.zoom);
+      const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom) ?? anchorPlace(anchor.anchor, elements, measures, board.zoom);
       return at ? { world: at.point, state: 'ok' } : null;
     },
-    [elements, measures, board.zoom],
+    [drawn, elements, measures, board.zoom],
   );
   // The open comment's element is outlined (an area's box is drawn on the board: CollabBoardLayer.tsx).
   const highlight = useCallback(
     (anchor: BoardAnchor): Box | null => {
       if (isCommentDraft(anchor) && 'w' in anchor.at) return null;
-      const at = anchorPlace(anchor.anchor, elements, measures, board.zoom);
+      const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom);
       if (!at || at.rect) return null;
-      const element = at.id ? elements.find((other) => other.id === at.id) : undefined;
+      const element = at.id ? drawn.find((other) => other.id === at.id) : undefined;
       return (element && elementBounds(element, measures)) ?? null;
     },
-    [elements, measures, board.zoom],
+    [drawn, measures, board.zoom],
   );
   // A dragged pin lands on the element under its tip, at that point.
   const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, elements, measures, board.zoom), [elements, measures, board.zoom]);
@@ -88,7 +93,7 @@ export function CommentPins() {
   if (hidden || previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} aside={tuning} />
     </div>
   );
 }

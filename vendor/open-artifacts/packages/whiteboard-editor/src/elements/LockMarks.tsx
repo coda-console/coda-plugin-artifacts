@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。锁着的元素在右上角画一个很小、低对比度的锁形标记（平时就在，不用选中）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。锁着的元素在右上角画一个很小、低对比度的锁形标记（平时就在，不用选中），跟着画出来的白板走（看方案的效果时也对得上）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A small padlock at the top-right corner of every locked element, drawn in
  * board units inside the element layer. Only the DOM carries it: pictures
@@ -17,16 +17,16 @@ import { memo, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Lock } from 'lucide-react';
 import { elementBounds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
-import { useBoard, useElement } from '../state/board.ts';
 import { useMeasures } from '../state/measures.ts';
+import { useShownBoard, useShownElement } from '../state/shown-board.ts';
 
 /** Locked elements that get a padlock, in board order. */
 function useLockedIds(): ElementId[] {
-  return useBoard(useShallow((state) => state.board.content.elements.filter((element: BoardElement) => element.locked && element.type !== 'container').map((element) => element.id)));
+  return useShownBoard(useShallow((state) => state.board.content.elements.filter((element: BoardElement) => element.locked && element.type !== 'container').map((element) => element.id)));
 }
 
 const LockMark = memo(function LockMark({ id }: { id: ElementId }) {
-  const element = useElement(id);
+  const element = useShownElement(id);
   const measures = useMeasures((state) => state.measures);
   const box = element ? elementBounds(element, measures) : undefined;
   if (!box || box.w <= 0 || box.h <= 0) return null;

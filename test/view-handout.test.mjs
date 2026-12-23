@@ -61,7 +61,7 @@ test('全部发给助手：助手正在处理的不交；助手处理完一轮�
   await waitFor(() => view.capability.handout.ready().length > 0, '取到每个线程在流程的哪一站');
   assert.deepEqual(view.capability.handout.ready(), [followUp.id]);
   const stations = Object.fromEntries(Object.entries((await queueState(env)).threads).map(([id, one]) => [id, one.state]));
-  assert.deepEqual([stations[working.id], stations[followUp.id], stations[answered.id]], ['processing', 'draft', 'draft']);
+  assert.deepEqual([stations[working.id], stations[followUp.id], stations[answered.id]], ['processing', 'draft', 'idle']);
   view.close();
 });
 

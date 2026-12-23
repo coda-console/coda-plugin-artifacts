@@ -1,6 +1,6 @@
 // 视图的启动顺序：记下平台原本的表现并垫上（shims）→ 外壳 → 入口：这个会话上次打开过白板就直接打开它，否则（或打不开）选一个，
 // 交给模块打开（files 服务的 /open），经请求取它的快照（事件流随后在后台连，启动不等它），记下「上次打开」（不等它）；Worker 脚本和编辑器入口一开始就去取，和这些并行
-// → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，db 接模块的缓冲层，comments 接模块里的批注，history 接模块的版本）→ 加载 OA 编辑器。
+// → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，db 接模块的缓冲层，comments 接模块里的批注，history 接模块的版本，proposals 接助手的可调方案）→ 加载 OA 编辑器。
 // 每一步（含入口的列出、新建示例、清掉上次打开）经 startup.mjs 记录、限时：某一步过了上限，外壳写明它已等多久、给「重新载入」「关掉视图」，
 // 自动存一份诊断，这一步照常等，回答到了就接着装完；启动出错才停下。
 // 编辑器模块只载入一次。每次打开调用它的 mount，切换前同步卸载。
@@ -104,7 +104,7 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     const last = session && !path ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let remembered = Promise.resolve();
-    const { meta, db, comments, history } = await chooseBoard({
+    const { meta, db, comments, history, proposals } = await chooseBoard({
       session, path, signal, last,
       step: boot.step,
       forget: () => boot.step('forget', () => call('boards/forget', { session }, { signal })),
@@ -129,7 +129,7 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     await ready;
     if (!current()) return;
     await boot.step('runtime', () => {
-      const capabilities = createCapabilities({ db: db.capability, comments: comments.capability, history: history.capability, id: meta.id, session, signal, target: shell.target });
+      const capabilities = createCapabilities({ db: db.capability, comments: comments.capability, history: history.capability, proposals: proposals.capability, id: meta.id, session, signal, target: shell.target });
       shell.setDeliveries({
         load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
         resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),

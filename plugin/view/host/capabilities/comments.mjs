@@ -9,7 +9,7 @@
 // - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭），
 //   事件流里来了 queue、comments、快照就重新取；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
 //   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；回答实际交出的条目，失败抛人能看懂的话。
-// - itemOutcomes（同样是我们加的）：交出去的那几个条目现在怎样（GET /items 里它们自己的状态，不看线程的状态），请求列表里那一行据此收尾。
+// - itemOutcomes（同样是我们加的）：交出去的那几个条目结束了没有（GET /outcomes：只读账，版本记录读不了也能答；不看线程的状态），请求列表里那一行据此收尾。
 // - onRestorePointsChange（同样是我们加的）：事件流里来了白板的改动（助手可能刚写过某个线程）就通知一次（停手 RESTORE_NOTIFY_MS 后，一阵改动只通知一次），
 //   卡片开着时据此重读 restorePoints，不靠定时器。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
@@ -22,8 +22,6 @@ const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict'
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // 交给助手时，线程在流程的这几站才算还没交出去。
 const NOT_HANDED = new Set(['draft', 'queued']);
-// 条目（一轮交办）还没结束的状态。
-const UNFINISHED = new Set(['delivered', 'processing']);
 // 白板改动之后过多久通知「回到这条之前」的数据可能变了（一阵连着的改动只通知一次）。
 const RESTORE_NOTIFY_MS = 300;
 
@@ -226,11 +224,11 @@ export function connectComments({ id, session, target = () => session }) {
         // 先看线程、后读条目：助手关闭线程时，它的条目在同一步里已经结束，不会当成人关闭的。
         const closed = new Set(threads.filter((one) => one.status !== 'open').map((one) => one.id));
         try {
-          const { items } = await call(`files/files/${id}/items`, undefined, { signal });
+          const { items } = await call(`files/files/${id}/outcomes`, undefined, { signal });
           const mine = items.filter((one) => ids.includes(one.item));
           return {
-            open: mine.filter((one) => UNFINISHED.has(one.state) && !closed.has(one.thread)).length,
-            failed: mine.filter((one) => one.state === 'failed').length,
+            open: mine.filter((one) => one.end === null && !closed.has(one.thread)).length,
+            failed: mine.filter((one) => one.end === 'failed').length,
           };
         } catch {
           if (!signal.aborted) await pause(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);

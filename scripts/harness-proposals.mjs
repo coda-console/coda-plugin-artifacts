@@ -1,0 +1,1458 @@
+// 测试台里方案面板的检查（harness.mjs 引入，默认的 Mac 尺寸和 --ios 都跑）：真的编辑器、真的 Worker、真的鼠标、手指和键盘，
+// 面板用助手的 propose 工具交，采纳走真的提交路由。白板换成方案例子的那一张（fixtures/proposals/launch-plan.board.json），做完放回原来的样子。
+import { readdirSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
+
+// 拿一批真面板走一遍（验收用，平时不跑）：HARNESS_PANELS=<目录>，每个 <名字>.json 是一张白板和一块面板：
+// { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
+const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
+
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+
+const FILE = 'sample.board.json';
+const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
+const source = (fn) => fn.toString();
+
+/** 八种控件各一个（看样子、键盘和点按区用），带只在某种排法下有用的控件和「保持现在的颜色」。 */
+function everyControl() {
+  return {
+    title: '八种控件',
+    controls: [
+      { id: 'order', kind: 'choice', label: '排法', options: [{ value: 'row', label: '一行' }, { value: 'grid', label: '网格' }, { value: 'column', label: '一列' }], value: 'row' },
+      { id: 'count', kind: 'stepper', label: '每行几个', min: 1, max: 3, value: 2, when: { id: 'order', is: ['grid'] } },
+      { id: 'gap', kind: 'slider', label: '间距', min: 16, max: 120, step: 1, unit: 'px', value: 48 },
+      { id: 'feel', kind: 'pad', label: '便签', x: { ends: ['紧凑', '疏朗'] }, y: { ends: ['规整', '随意'] }, value: { x: 0.5, y: 0 } },
+      { id: 'again', kind: 'seed', label: '便签的摆放', value: 0 },
+      { id: 'tone', kind: 'color', label: '第二步的颜色', swatches: [{ value: 'same', label: '现在的颜色', asIs: true }, { value: 'yellow', label: '黄' }, { value: 'peach', label: '杏' }, { value: 'pink', label: '粉' }, { value: 'green', label: '绿' }, { value: 'purple', label: '紫' }], value: 'same' },
+      { id: 'name', kind: 'text', label: '第二步的名字', maxLength: 24, placeholder: '不超过 24 个字', value: '内测' },
+      { id: 'dashed', kind: 'toggle', label: '虚线箭头', value: false },
+    ],
+    compute: source(function (inputs, artifact, kit) {
+      const cards = ['c1', 'c2', 'c3', 'c4'];
+      const notes = ['n1', 'n2', 'n3', 'n4'];
+      const { gap } = inputs;
+      const laid = inputs.order === 'column' ? kit.column(cards, { gap }) : inputs.order === 'grid' ? kit.grid(cards, { columns: inputs.count, gap }) : kit.row(cards, { gap, align: 'keep' });
+      const spaced = kit.row(notes, { gap: kit.lerp(8, 40, inputs.feel.x), align: 'keep' });
+      const loose = kit.after(spaced).jitter(notes, { amount: Math.max(inputs.feel.y, inputs.again ? 0.4 : 0), seed: 7 + inputs.again, shift: 6, turn: 3 });
+      const name = kit.element('c2').text.replace(/^.*/, inputs.name);
+      return kit.merge(laid, spaced, loose,
+        inputs.tone === 'same' ? [] : kit.recolor(['c2'], inputs.tone),
+        name === kit.element('c2').text ? [] : kit.texts({ c2: name }),
+        inputs.dashed ? kit.merge(...['a1', 'a2', 'a3'].map((id) => kit.set(id, { dash: true }))) : []);
+    }),
+    presets: [{ label: '紧凑', inputs: { gap: 20 } }, { label: '竖着排', inputs: { order: 'column' } }],
+  };
+}
+
+export async function proposalChecks(h) {
+  const { evaluate, view, until, sleep, net, buffer } = h;
+  const id = h.fileId();
+  const DEEP = h.DEEP;
+  const MOD = process.platform === 'darwin' ? 4 : 2;
+  const SHIFT = 8;
+
+  // ---- 小工具 ----
+
+  const shot = async (name) => {
+    const dir = process.env.HARNESS_SHOTS_DIR || join(h.WORK, 'proposal-shots');
+    await mkdir(dir, { recursive: true });
+    await sleep(250);
+    const { data } = await h.cdp.send('Page.captureScreenshot', { format: 'png' }, h.page);
+    const file = join(dir, `${name}-${h.IOS ? 'phone' : 'desktop'}.png`);
+    await writeFile(file, Buffer.from(data, 'base64'));
+    return file;
+  };
+  const equal = (what, a, b) => {
+    // 一组元素的样子太长：只说第一个不一样的。
+    const plain = (one) => typeof one === 'object' && one !== null && !Array.isArray(one);
+    const odd = plain(a) && plain(b) && Object.keys({ ...b, ...a }).find((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
+    if (odd) return equal(`${what}（${odd}）`, a[odd] ?? null, b[odd] ?? null);
+    if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}：应为 ${JSON.stringify(b)}，实际 ${JSON.stringify(a)}`);
+  };
+  /**
+   * 画面上每个元素的样子：整段标记（位置、大小、颜色、文字、线的路径都在里面；样式不分先后）。
+   * 分区只取外框和文字：标题的字号随缩放变，视角动过之后也要能比。给读屏的先后不算：别的元素挪了它也会变。`ids` 只看这几个。
+   */
+  const drawn = (ids = null) => evaluate(view(), `(() => {
+    const wanted = ${JSON.stringify(ids)};
+    return Object.fromEntries([...document.querySelectorAll('#root .wb-surface [data-wb-id]')].filter((node) => !wanted || wanted.includes(node.dataset.wbId)).map((node) => {
+      const whole = node.closest('[data-wb-type]') ?? node.closest('g') ?? node;
+      const look = whole.dataset.wbType === 'container' ? whole.cloneNode(false).outerHTML + whole.textContent : whole.outerHTML;
+      return [node.dataset.wbId, (look.includes(' data-wb-cut=') ? '字没露全 ' : '') + look.replace(/ data-wb-cut="true"/g, '').replace(/ aria-label="[^"]*"| aria-(posinset|setsize)="\\d+"/g, '').replace(/_r_[0-9a-z]+_/g, '_r_').replace(/ style="([^"]*)"/g, (_, style) => ' style="' + style.split(/;(?![^(]*\\))/).map((one) => one.trim()).filter(Boolean).sort().join('; ') + '"')];
+    }));
+  })()`);
+  /** 视角：画白板的那一层的位移和缩放。 */
+  const cameraNow = () => evaluate(view(), "[...document.querySelectorAll('#root .wb-surface *')].find((node) => node.style?.transform?.includes('scale'))?.style.transform ?? ''");
+  /** 等视角停下来：真的画过几帧都一样才算（软件渲染时一帧可能卡几百毫秒）。 */
+  const still = async () => {
+    let last = await cameraNow();
+    for (let same = 0; same < 3;) {
+      await evaluate(view(), 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 40))))');
+      const now = await cameraNow();
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+    return last;
+  };
+  /** 这些元素里没全露出来的（出了画面、压在工具栏或气泡下面）。 */
+  const outOfSight = (ids) => evaluate(view(), `(() => {
+    const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(), card = ${DEEP}('[data-comment-card]')[0]?.getBoundingClientRect(), bar = document.querySelector('#root [role="toolbar"][aria-label="白板工具"]')?.getBoundingClientRect();
+    const over = (a, b) => b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+    return ${JSON.stringify(ids)}.filter((id) => { const box = document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]')?.getBoundingClientRect(); return box && (box.left < surface.left - 1 || box.right > surface.right + 1 || box.top < surface.top - 1 || box.bottom > surface.bottom + 1 || over(box, card) || over(box, bar)); });
+  })()`);
+  const leftOf = async (elem) => evaluate(view(), `Math.round(document.querySelector('#root .wb-surface [data-wb-id="${elem}"]').getBoundingClientRect().left * 10) / 10`);
+  /** 写进去多少：写请求数、提交数、版本号、文件里的内容、还没存下的处数。 */
+  const written = async () => ({
+    writes: net.writes.length, commits: net.commits.length, version: await buffer.version(id), file: await readFile(join(h.WORKSPACE, 'sample.board.json'), 'utf8'),
+    pending: await evaluate(view(), 'window.__openArtifactsSync?.pending ?? 0'),
+  });
+  const panelText = () => h.deepText('[data-tune-panel]');
+  const note = () => h.deepText('.cds-tune-note');
+  const value = () => h.deepText('[data-tune-panel] .cds-tune-value');
+  const gapNow = async () => Number.parseInt(await value(), 10); // 「24 px」→ 24
+  const canAdopt = () => evaluate(view(), `${h.DEEP}('[data-tune-panel] .cds-tune-actions button').some((node) => node.textContent.includes('采纳') && !node.disabled)`);
+  /** 把面板里的一个控件（页面里的表达式）滚到气泡中间：只滚气泡，scrollIntoView 会连画布一起滚。 */
+  const reveal = (node) => evaluate(view(), `(() => { const node = ${node}, region = node?.closest('[role="group"][tabindex]'); if (!region) return; const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; })()`);
+  // 底下的「还原」「采纳」一直在；别的按钮先滚到看得见的地方。
+  const press = async (text) => {
+    await reveal(`${h.DEEP}('[data-tune-panel] button').find((node) => node.textContent.includes(${JSON.stringify(text)}) && !node.closest('.cds-tune-actions'))`);
+    await h.clickDeep('[data-tune-panel] button', text);
+  };
+  const adopt = async () => {
+    await until('「采纳」可点', canAdopt);
+    await press('采纳');
+  };
+  const key = async (key, code, keyCode, modifiers = 0, commands = []) => {
+    await h.cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, commands }, h.viewInput());
+    await h.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers }, h.viewInput());
+  };
+  const undo = () => key('z', 'KeyZ', 90, MOD, ['undo']);
+  const redo = () => key('z', 'KeyZ', 90, MOD | SHIFT, ['redo']);
+  const cards = () => h.deepHas('[data-comment-card]');
+  const close = async () => {
+    for (let i = 0; i < 4 && (await cards()); i++) {
+      await key('Escape', 'Escape', 27);
+      await sleep(80);
+    }
+    await until('气泡收了', async () => !(await cards()), 3000);
+  };
+  /** 重新载入这一页，等标记画出来、第一眼的视角定下来（之前上面盖着一层，点不到）。 */
+  const reload = async (thread) => {
+    await h.reload();
+    await until('画出标记', () => h.deepHas(`[data-comment-pin="${thread}"]`), 8000);
+    await until('白板可以交互', () => evaluate(view(), "!document.querySelector('#root [data-wb-veil]')"), 8000);
+  };
+  const open = async (n) => {
+    await close();
+    await h.clickDeep(`[data-comment-pin="${threads[n]}"]`);
+    await until('气泡里出现面板', () => h.deepHas('[data-tune-panel]'));
+    await until('气泡显出来', () => evaluate(view(), `${h.DEEP}('[data-comment-card]')[0]?.style.opacity !== '0'`));
+    await h.deepCenter('[data-comment-card]');
+  };
+  const rectOf = (selector, index = 0) => evaluate(view(), `(({ left, top, right, bottom, width, height }) => ({ left, top, right, bottom, width, height }))(${h.DEEP}(${JSON.stringify(selector)})[${index}].getBoundingClientRect())`);
+  /** 用鼠标（iPhone 尺寸用手指）从 `from` 拖到 `to`，每走一步等一帧，回答每步 `probe` 的结果。 */
+  const drag = async (from, to, steps, probe = async () => null) => {
+    const seen = [];
+    const send = h.IOS
+      ? (type, at) => h.cdp.send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[type], touchPoints: type === 'up' ? [] : [{ x: at.x, y: at.y }] }, h.viewInput())
+      : (type, at) => h.cdp.send('Input.dispatchMouseEvent', { type: { down: 'mousePressed', move: 'mouseMoved', up: 'mouseReleased' }[type], x: at.x, y: at.y, button: 'left', buttons: type === 'up' ? 0 : 1, clickCount: 1 }, h.viewInput());
+    await send('down', from);
+    for (let n = 1; n <= steps; n++) {
+      await send('move', { x: from.x + ((to.x - from.x) * n) / steps, y: from.y + ((to.y - from.y) * n) / steps });
+      await evaluate(view(), 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+      seen.push(await probe());
+    }
+    await send('up', to);
+    return seen;
+  };
+  /** 把第一根滑块拖到 `part`（0 到 1）。 */
+  const slideTo = async (part, { steps = 6, probe } = {}) => {
+    const thumb = await h.deepCenter('[data-tune-panel] .cds-tune-slider-thumb');
+    const track = await rectOf('[data-tune-panel] .cds-tune-slider');
+    return drag(thumb, { x: track.left + track.width * part, y: thumb.y }, steps, probe);
+  };
+  /** 工具栏批注按钮旁的小菜单里点「显示全部批注」（iPhone 尺寸里刚点过别的东西时第一下会被吞：没展开就再点一下）。 */
+  const commentList = async () => {
+    const expanded = () => evaluate(view(), `document.querySelector('button[aria-label="批注选项"]').getAttribute('aria-expanded') === 'true'`);
+    await evaluate(view(), `${h.DEEP}('[data-toast] button').forEach((button) => button.click())`); // 窄屏上提示条盖在工具栏上
+    await sleep(200);
+    for (let i = 0; i < 3 && !(await expanded()); i++) {
+      await h.mouseClick(await h.center('button[aria-label="批注选项"]'));
+      await sleep(h.IOS ? 600 : 200);
+    }
+    await h.clickDeep('[role^="menuitem"]', '显示全部批注');
+  };
+  const settled = () => until('都存下了', async () => (await evaluate(view(), 'window.__openArtifactsSync?.pending ?? 0')) === 0 && (await h.statusText()) === '已保存');
+
+  // 截图用：HARNESS_SCHEME=light 或 dark 指定白板的深浅色，不给就跟这台机器走。
+  if (process.env.HARNESS_SCHEME) {
+    for (const target of new Set([h.page, h.viewInput()])) await h.cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: process.env.HARNESS_SCHEME }] }, target);
+  }
+
+  // ---- 干净的起点 ----
+
+  const before = new Map((await buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
+  const boardOf = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.board.json`, import.meta.url), 'utf8')).items;
+  const fixture = await boardOf('launch-plan');
+  const personWrite = async (writes) => {
+    for (let i = 0; i < writes.length; i += 100) await h.personWrite(writes.slice(i, i + 100));
+  };
+  /** 白板放成例子的样子（叠放的次序也是），等编辑器画的和它一样多。 */
+  const startOver = async (items = fixture) => {
+    const now = (await buffer.snapshot(id)).documents.filter((doc) => doc.path.startsWith('elements/'));
+    const wanted = new Map(items.map(({ id: elem, ...data }) => [`elements/${elem}`, data]));
+    await personWrite([...now.filter((doc) => !wanted.has(doc.path)).map((doc) => ({ op: 'delete', path: doc.path })), ...[...wanted].filter(([path, data]) => JSON.stringify(now.find((doc) => doc.path === path)?.data) !== JSON.stringify(data)).map(([path, data]) => ({ op: 'set', path, data }))]);
+    await h.personWrite([{ op: 'update', path: 'board/meta', patch: { order: items.map((one) => one.id) } }]);
+    await until('画出例子的白板', async () => JSON.stringify(await h.shownIds()) === JSON.stringify(items.map((one) => one.id).sort()));
+    await settled();
+    await sleep(100);
+  };
+  const threads = {};
+  const panels = { spacing: await example('spacing'), feel: await example('feel'), layout: await example('layout'), tone: await example('tone'), every: checkProposal(everyControl()), long: checkProposal(everyControl()) };
+  /** 每条批注换上一块没碰过的面板（只换面板，不多一条回复）；`own`：{ 名字: 面板 } 换掉其中几块。 */
+  const setProposals = async (own = {}) => {
+    for (const [name, panel] of Object.entries({ ...panels, ...own })) await h.proposals.add(id, { thread: threads[name], item: null, session: h.SESSION, panel: { presets: [], ...panel } });
+    await until('页面拿到新的面板', async () => (await evaluate(view(), "fetch('coda-view://service/files/files/" + id + "/proposals').then((answer) => answer.json()).then(({ proposals }) => proposals.length)")) >= Object.keys(threads).length);
+    await sleep(80);
+  };
+  const fit = async () => {
+    await evaluate(view(), "document.activeElement?.blur?.(); document.querySelector('.wb-surface')?.focus()");
+    await key('0', 'Digit0', 48, MOD);
+    await sleep(400);
+  };
+  await close().catch(() => {});
+  await startOver();
+  // 人留下批注、发给助手，助手交一块面板当作回答。
+  for (const [name, elem, text, say] of [
+    ['spacing', 'c2', '这几张卡片太挤了吧', '做了一块能调的面板，拖一拖看看。'],
+    ['feel', 'n2', '便签太死板了，也分不出轻重', '松紧、随意、主次都可以调。'],
+    ['layout', 's1', '这一行换个排法会不会更清楚', '给你三种排法。'],
+  ]) {
+    const one = await h.comments.create(id, { anchor: `#wb-${elem}`, label: elem, location: { ids: [elem] }, text, session: h.SESSION });
+    await h.comments.send(id, one.id, { session: h.SESSION });
+    await h.tool('propose', { file: FILE, thread: one.id, say, ...panels[name] });
+    threads[name] = one.id;
+  }
+  // 从对话提的要求：助手自己新开一条批注放面板，第一条就是助手写的。
+  threads.tone = (await h.tool('propose', { file: FILE, at: 't3', say: '公告的语气给你三档，中间是现在的原文。', ...panels.tone })).thread;
+  threads.every = (await h.comments.create(id, { anchor: '#wb-c3', label: 'c3', location: { ids: ['c3'] }, text: '全部控件', session: h.SESSION })).id;
+  await h.comments.agentReply(id, threads.every, '都在这里。');
+  // 话说得长一些：打开时面板前面的话会先滚过去。
+  threads.long = (await h.comments.create(id, { anchor: '#wb-c4', label: 'c4', location: { ids: ['c4'] }, text: '这一行的间距、便签的松紧、第二步的颜色和名字我都想自己试一试，最好能放在一起调。排成一行还是网格也没想好，先都给我看看吧。', session: h.SESSION })).id;
+  await h.comments.agentReply(id, threads.long, '都放在一块面板里了：上面三个管排法和间距，中间两个管便签，下面是第二步的颜色、名字和箭头的样子。拖一拖就能在白板上看到效果，合适了再点「采纳」。');
+  await fit();
+  const step = (name, label, run) => h.step(name, label, async () => {
+    try {
+      return await run();
+    } catch (error) {
+      throw new Error(`${error.message}；面板：${(await panelText().catch(() => '')).replace(/\s+/g, ' ')}；截图 ${await shot(`fail-${name}`).catch(() => '没有')}`);
+    } finally {
+      net.beforeCommit = null;
+      net.loseCommit = false;
+      await close().catch(() => {});
+    }
+  });
+
+  await step('proposal-open', '打开气泡：面板跟在助手那句话下面，没碰控件前「采纳」「还原」都不可点、白板没变，气泡不挡住要调的那一片', async () => {
+    const [was, counts] = [await drawn(), await written()];
+    const looking = await evaluate(view(), "JSON.stringify(document.querySelector('#root [data-wb-id=\"c1\"]').getBoundingClientRect())");
+    await open('spacing');
+    const order = await evaluate(view(), `(() => { const card = ${h.DEEP}('[data-comment-card]')[0]; const text = card.innerText; return [text.indexOf('做了一块能调的面板'), text.indexOf('时间线的卡片间距')]; })()`);
+    if (!(order[0] >= 0 && order[1] > order[0])) throw new Error(`面板不在助手那句话后面：${order}`);
+    const off = await evaluate(view(), `${h.DEEP}('[data-tune-panel] .cds-tune-actions button').map((node) => node.disabled)`);
+    equal('「还原」「采纳」不可点', off, [true, true]);
+    equal('白板没变', await drawn(), was);
+    equal('没有写入', await written(), counts);
+    await sleep(500); // iPhone 上白板让到气泡上面，走一小段
+    const card = await rectOf('[data-comment-card]');
+    const hidden = [];
+    for (const elem of ['c1', 'c2', 'c3', 'c4']) {
+      const box = await evaluate(view(), `(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('#root .wb-surface [data-wb-id="${elem}"]').getBoundingClientRect())`);
+      if (box.left < card.right && box.right > card.left && box.top < card.bottom && box.bottom > card.top) hidden.push(elem);
+      if (box.top < 0 || box.left < 0) hidden.push(`${elem} 出了画面`);
+    }
+    if (hidden.length > 0) throw new Error(`气泡挡住了 ${hidden.join('、')}`);
+    const picture = await shot('1-open');
+    const sight = () => evaluate(view(), "JSON.stringify(document.querySelector('#root [data-wb-id=\"c1\"]').getBoundingClientRect())");
+    const aside = await sight();
+    await close();
+    await until('关掉气泡，视角回到打开前', async () => (await sight()) === looking);
+    const shifted = aside !== looking;
+    await open('spacing');
+    if (await evaluate(view(), `Boolean(document.querySelector('#root [data-wb-inspector], #root aside'))`)) throw new Error('多出了侧栏');
+    return `面板在助手那句话下面；气泡 ${Math.round(card.width)}×${Math.round(card.height)}，四张卡片都露着${shifted ? '（视角让了一下，关掉就回来）' : ''}；截图 ${picture}`;
+  });
+
+  await step('proposal-head', '打开带面板的气泡：「关闭」就在可视范围里、点得到，内容滚到哪儿它都停在顶上', async () => {
+    await startOver();
+    await setProposals();
+    await open('long');
+    await sleep(400);
+    const at = (scroll) => evaluate(view(), `(() => {
+      const card = ${h.DEEP}('[data-comment-card]')[0], region = card.querySelector('[role="group"][tabindex]'), button = card.querySelector('[data-cds-part="close"]');
+      if (${scroll} !== null) region.scrollTop = ${scroll};
+      const box = button.getBoundingClientRect(), seen = region.getBoundingClientRect(), x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+      const hit = card.getRootNode().elementFromPoint(x, y);
+      return { scrolled: Math.round(region.scrollTop), top: Math.round(box.top), shows: box.top >= seen.top - 1 && box.bottom <= seen.bottom + 1 && box.top >= 0 && box.bottom <= innerHeight, hit: button.contains(hit) };
+    })()`);
+    const opened = await at(null);
+    const picture = await shot('1-head');
+    const [top, end] = [await at(0), await at(1e6)];
+    if (!opened.shows || !opened.hit) throw new Error(`打开气泡时「关闭」看不到或点不到：${JSON.stringify(opened)}`);
+    if (opened.scrolled === 0 || end.scrolled <= opened.scrolled) throw new Error(`打开时没有往下滚、或没有再滚的余地，量不出头停没停住：${JSON.stringify([opened, end])}`);
+    for (const one of [top, end]) if (!one.shows || !one.hit || Math.abs(one.top - opened.top) > 1) throw new Error(`滚动之后「关闭」挪了地方或点不到：${JSON.stringify([opened, one])}`);
+    await h.clickDeep('[data-comment-card] [data-cds-part="close"]');
+    await until('气泡收了', async () => !(await cards()), 3000);
+    return `打开时内容往下滚了 ${opened.scrolled}，能滚 ${end.scrolled}；「关闭」一直离顶 ${opened.top}，点了就收；截图 ${picture}`;
+  });
+
+  await step('proposal-head-line', '气泡的头下面那条线：不用滚的短气泡没有；长气泡滚动前没有，滚过去才有，滚回来又没有', async () => {
+    // 滚到 `scroll`（null：不动），画过两帧后那条线有多明显（没有这条线算 0），还能滚多少。
+    const line = (scroll) => evaluate(view(), `(async () => {
+      const region = ${h.DEEP}('[data-comment-card] [data-cds-part="conversation"]')[0];
+      if (${scroll} !== null) region.scrollTop = ${scroll};
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const style = getComputedStyle(region.querySelector('[data-cds-part="comment-head"]'), '::after');
+      return { opacity: style.content === 'none' ? 0 : Number(style.opacity), room: region.scrollHeight - region.clientHeight };
+    })()`);
+    const { id: thread } = await h.comments.create(id, { anchor: '#wb-n1', label: 'n1', location: { ids: ['n1'] }, text: '这张先留着', session: h.SESSION });
+    const pictures = [];
+    try {
+      await close();
+      await until('画出短批注的标记', () => h.deepHas(`[data-comment-pin="${thread}"]`));
+      await h.clickDeep(`[data-comment-pin="${thread}"]`);
+      await until('气泡显出来', async () => (await cards()) && evaluate(view(), `${h.DEEP}('[data-comment-card]')[0].style.opacity !== '0'`));
+      await h.deepCenter('[data-comment-card]');
+      const short = await line(null);
+      pictures.push(await shot('1-head-line-short'));
+      if (short.room > 0) throw new Error(`这条短批注的气泡也要滚，量不出来：${JSON.stringify(short)}`);
+      if (short.opacity !== 0) throw new Error(`短气泡不用滚，头下面却有线：${JSON.stringify(short)}`);
+    } finally {
+      await close().catch(() => {});
+      await h.comments.remove(id, thread);
+    }
+    await open('long');
+    const [top, under] = [await line(0), await line(60)];
+    pictures.push(await shot('1-head-line-long'));
+    const back = await line(0);
+    if (under.room < 60) throw new Error(`长气泡没有滚的余地，量不出来：${JSON.stringify(under)}`);
+    equal('长气泡滚动前、滚过去、滚回来，线的不透明度', [top, under, back].map(({ opacity }) => opacity), [0, 1, 0]);
+    return `短气泡没有线；长气泡滚动前 ${top.opacity}、滚过 60 后 ${under.opacity}、滚回来 ${back.opacity}；截图 ${pictures.join('、')}`;
+  });
+
+  await step('proposal-preview', '拖滑块：白板跟着变（箭头也走），没有写入、不进撤销；「还原」后一点不差', async () => {
+    // 先做一步真的改动：看完效果后撤销键退的应该是它，不是效果。
+    const [was, version] = [await drawn(), await buffer.version(id)];
+    await evaluate(view(), "document.querySelector('.wb-surface').focus()");
+    await h.mouseClick(await h.center(`#root [data-wb-id="${await h.visibleElement(['n1', 'c1'])}"]`));
+    await sleep(150);
+    await key('ArrowUp', 'ArrowUp', 38);
+    await until('人自己的一步写进去了', async () => (await buffer.version(id)) > version);
+    await settled();
+    await key('Escape', 'Escape', 27);
+    await open('spacing');
+    await sleep(500);
+    const [start, counts] = [await drawn(), await written()];
+    const scroll = await evaluate(view(), `[scrollX, scrollY, ${h.DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop, getComputedStyle(document.querySelector('.wb-surface')).transform]`);
+    const seen = await slideTo(0.95, { steps: 8, probe: async () => [await leftOf('c4'), (await drawn(['a3'])).a3, await value()] });
+    const lefts = seen.map(([left]) => left);
+    if (new Set(lefts).size < 5 || lefts.some((left, i) => i > 0 && left < lefts[i - 1])) throw new Error(`拖的时候右边的框没有一路跟着走：${lefts}`);
+    if (new Set(seen.map(([, path]) => path)).size < 5) throw new Error('箭头没有跟着走');
+    equal('拖滑块没带着页面、气泡滚', await evaluate(view(), `[scrollX, scrollY, ${h.DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop, getComputedStyle(document.querySelector('.wb-surface')).transform]`), scroll);
+    await until('「采纳」亮了', canAdopt);
+    await sleep(300);
+    equal('看效果没有写入', await written(), counts);
+    const picture = await shot('2-preview');
+    await press('还原');
+    await until('回到原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    equal('滑块回到 48', await value(), '48 px');
+    equal('还原没有写入', await written(), counts);
+    if (await canAdopt()) throw new Error('还原之后「采纳」还亮着');
+    await close();
+    await undo();
+    await until('撤销退的是人自己的那一步', async () => JSON.stringify(await drawn()) === JSON.stringify(was));
+    await settled();
+    return `右边的卡片 ${lefts[0]} → ${lefts.at(-1)}，中间 ${new Set(lefts).size} 个位置；写请求、版本号、文件、没存下的都没动；截图 ${picture}`;
+  });
+
+  await step('proposal-adopt', '采纳：和看到的一样地写进去，成一个版本，画面不闪；撤销一次全退，重做一次全回', async () => {
+    await open('spacing');
+    const start = await drawn();
+    const counts = await written();
+    await slideTo(0.2);
+    await until('「采纳」亮了', canAdopt);
+    await sleep(100);
+    const effect = await drawn();
+    // 每一帧记下右边框的位置，点下「采纳」到落定之间不能有别的样子。
+    await evaluate(view(), `(() => { const seen = window.__seen = []; const look = () => { seen.push(document.querySelector('#root .wb-surface [data-wb-id="c4"]').closest('[data-wb-type]').style.cssText); window.__look = requestAnimationFrame(look); }; look(); })()`);
+    await adopt();
+    const said = await until('写着已采纳', async () => (await note()).startsWith('已采纳') && note());
+    await settled();
+    await sleep(200);
+    const frames = await evaluate(view(), '(cancelAnimationFrame(window.__look), [window.__seen.length, [...new Set(window.__seen)]])');
+    if (frames[1].length !== 1) throw new Error(`采纳时画面闪了：${JSON.stringify(frames[1])}`);
+    equal('写进去的和看到的一样', await drawn(), effect);
+    const after = await written();
+    equal('正好一个版本、一次提交，没有别的写', [after.version - counts.version, after.commits - counts.commits, after.writes - counts.writes], [1, 1, 0]);
+    const { body } = net.commits.at(-1);
+    equal('交的是最少的改动，没有多带的字段', body.writes.every((one) => one.op === 'update' && Object.keys(one.patch).every((field) => ['x', 'w'].includes(field))), true);
+    equal('依据是点之前的版本，带快照给的版本记录编号', body.basis, { kind: 'artifact', version: counts.version, log: (await buffer.snapshot(id)).log });
+    if (await canAdopt()) throw new Error('采纳之后没再动控件，「采纳」还亮着');
+    const picture = await shot('3-adopted');
+    // 焦点留在点过的地方，直接按撤销。
+    await undo();
+    await until('撤销一次就全退回去', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    await until('改写「上次采纳」，滑块回到采纳之前', async () => (await note()) === said.replace('已采纳', '上次采纳') && (await value()) === '48 px');
+    await settled();
+    await redo();
+    await until('重做一次就全回来', async () => JSON.stringify(await drawn()) === JSON.stringify(effect));
+    await until('又写着已采纳', async () => (await note()) === said);
+    await settled();
+    return `「${said}」；${frames[0]} 帧里只有一种样子；${body.writes.length} 处改动一个版本；截图 ${picture}`;
+  });
+
+  await step('proposal-again', '采纳之后再调：在采纳之前的样子上算，不越叠越多；按「还原」回到采纳的那一档', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.2);
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    const [start, now, nowGap] = [await drawn(), await value(), await gapNow()];
+    await slideTo((88 - 16) / 104);
+    await until('「采纳」亮了', canAdopt);
+    const wanted = await gapNow();
+    const docs = async () => Object.fromEntries((await buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
+    await press('还原');
+    equal('还原回到采纳的那一档', await value(), now);
+    equal('白板也回到采纳后的样子', await drawn(), start);
+    await slideTo((88 - 16) / 104);
+    await adopt();
+    await until('写着新的取值', async () => (await note()) === `已采纳 · 间距 ${wanted}`);
+    const { 'elements/c1': c1, 'elements/c4': c4 } = await docs();
+    equal('间距正好是滑块上的数', c4.x - c1.x - 3 * 200, wanted * 3);
+    await undo();
+    await until('撤销一次回到上一次采纳的', async () => (await h.moduleDoc('elements/c4')).x === 40 + 3 * (200 + nowGap));
+    await undo();
+    await until('再撤销一次回到最初', async () => (await h.moduleDoc('elements/c4')).x === 784);
+    await settled();
+    return `${now} → ${wanted}，四张卡片的间距就是 ${wanted}；两次采纳是两步撤销`;
+  });
+
+  await step('proposal-reload', '重新载入之后：文件还是采纳后的那一版写「已采纳」，撤销过或又变过写「上次采纳」', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.2);
+    await adopt();
+    const said = await until('写着已采纳', async () => (await note()).startsWith('已采纳') && note());
+    const [stood, before] = [await value(), said.replace('已采纳', '上次采纳')];
+    await settled();
+    await close();
+    const again = async () => {
+      await reload(threads.spacing);
+      await fit();
+      await open('spacing');
+    };
+    await again();
+    equal('没变过：还是「已采纳」，控件停在采纳的那一档', [await note(), await value(), await canAdopt()], [said, stood, false]);
+    // 别处变了一点：不再是那一版了，可采纳的那些还在，控件不挪。
+    await h.agentWrite('elements/t2', { x: 6 });
+    await until('变过了：改写「上次采纳」', async () => (await note()) === before);
+    equal('控件没挪', await value(), stood);
+    await close();
+    await again();
+    await sleep(400);
+    equal('重新载入后也这样写，控件也停在那一档', [await note(), await value()], [before, stood]);
+    await close();
+    // 采纳被退回去了（重新载入之后撤销记录没了，照着原来的样子写回去，和撤销写的一样）。
+    await startOver();
+    await again();
+    await until('退回去了：写「上次采纳」，控件回到原来的 48', async () => (await note()) === before && (await value()) === '48 px');
+    return `「${said}」→「${before}」；退回去之后控件在 ${await value()}`;
+  });
+
+  await step('proposal-readopt', '按比例算的面板：采纳后重新载入再调，从采纳之前算，不叠加；连着采纳、撤销重做、别处改过之后也一样；那几处自己被改过才从现在的样子算', async () => {
+    await startOver();
+    // 间距是现在的几倍：在采纳后的样子上再算一遍就会翻倍。
+    const times = { id: 'times', kind: 'slider', label: '几倍', min: 1, max: 5, step: 1, value: 1 };
+    await setProposals({ spacing: { ...panels.spacing, presets: [], controls: [times], compute: source((inputs, artifact, kit) => {
+      const cards = ['c1', 'c2', 'c3', 'c4'];
+      const gap = kit.box('c2').x - kit.box('c1').x - kit.box('c1').w;
+      return kit.row(cards, { gap: gap * inputs.times, align: 'keep' });
+    }) } });
+    const gap = async () => { const [a, b] = await Promise.all(['c1', 'c2'].map((one) => h.moduleDoc(`elements/${one}`))); return b.x - a.x - a.w; };
+    const seen = () => evaluate(view(), `(() => { const [a, b] = ['c1', 'c2'].map((one) => document.querySelector('#root .wb-surface [data-wb-id="' + one + '"]').closest('[data-wb-type]').style); return parseFloat(b.left) - parseFloat(a.left) - parseFloat(a.width); })()`);
+    const at = () => evaluate(view(), `${DEEP}('[data-tune-panel] [role="slider"]')[0].getAttribute('aria-valuenow')`);
+    const turn = async (times) => {
+      await evaluate(view(), `${DEEP}('[data-tune-panel] [role="slider"]')[0].focus()`);
+      for (let n = Math.abs(times); n > 0; n--) await key(...(times > 0 ? ['ArrowRight', 'ArrowRight', 39] : ['ArrowLeft', 'ArrowLeft', 37]));
+    };
+    const shows = (what, wanted) => until(`${what}：画出来的间距是 ${wanted}`, async () => (await seen()) === wanted, 3000).catch(async (error) => { throw new Error(`${error.message}，实际 ${await seen()}`); });
+    const again = async () => {
+      await settled();
+      await close();
+      await reload(threads.spacing);
+      await fit();
+      await open('spacing');
+    };
+    const one = await gap();
+    await open('spacing');
+    await turn(2);
+    await shows('拨到 3 倍', 3 * one);
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    await again();
+    equal('控件停在采纳的 3 倍，不显示改动', [await at(), await seen(), await canAdopt()], ['3', 3 * one, false]);
+    await turn(1);
+    await shows('重新载入后拨到 4 倍', 4 * one);
+    await turn(-1);
+    await shows('拨回 3 倍', 3 * one);
+    await sleep(200);
+    equal('和现在一样，没有可采纳的', await canAdopt(), false);
+    await turn(-1);
+    await shows('拨到 2 倍', 2 * one);
+    await adopt();
+    await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍 2');
+    equal('写进去的是 2 倍', await gap(), 2 * one);
+    // 第二次是从最早那一版算的：再重新载入，还是从那里算。
+    await again();
+    equal('停在 2 倍', [await at(), await canAdopt()], ['2', false]);
+    await turn(3);
+    await shows('拨到 5 倍', 5 * one);
+    await adopt();
+    await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍 5');
+    // 撤销、重做：白板回到哪一次采纳的样子，就从那一次的起点算。
+    await undo();
+    await until('撤销回到 2 倍', async () => (await gap()) === 2 * one);
+    await redo();
+    await until('重做回到 5 倍', async () => (await gap()) === 5 * one);
+    await settled();
+    await turn(-1);
+    await shows('重做之后拨到 4 倍', 4 * one);
+    await press('还原');
+    await shows('还原', 5 * one);
+    // 别处改过：还是从采纳之前算，控件停在采纳的取值；重新载入也一样。
+    await h.agentWrite('elements/t2', { x: 6 });
+    await sleep(300);
+    equal('别处改过，控件不动', await at(), '5');
+    await turn(-3);
+    await shows('别处改过之后拨到 2 倍', 2 * one);
+    await press('还原');
+    await again();
+    equal('重新载入后控件还停在那里', await at(), '5');
+    await turn(-3);
+    await shows('重新载入后拨到 2 倍', 2 * one);
+    await press('还原');
+    // 采纳改到的那几处自己又被改过：从现在的样子算，控件回到默认。
+    await h.agentWrite('elements/c2', { text: '后来改的' });
+    await until('控件回到默认', async () => (await at()) === '1');
+    await turn(1);
+    await shows('从现在的 5 倍算', 10 * one);
+    await press('还原');
+    equal('还原到默认', await at(), '1');
+    await again();
+    equal('重新载入后也在默认', await at(), '1');
+    return `间距 ${one}：3 倍采纳 → 重新载入 → 4、3、2 倍都从 ${one} 算；连着采纳两次、撤销重做、别处改过之后也是；那几处自己被改过才从现在的样子算`;
+  });
+
+  await step('proposal-remeasure', '靠文字和便签量出来的大小算的面板：撤销后再拨、重新载入后再拨，都和第一次一样', async () => {
+    await startOver();
+    // t2 折行、n1 换字，都会让自己变样；c1 放在哪由它们原来的宽高定。
+    await setProposals({ spacing: { ...panels.spacing, presets: [], controls: [{ id: 'n', kind: 'slider', label: '几档', min: 0, max: 4, step: 1, value: 0 }], compute: source((inputs, artifact, kit) => {
+      if (inputs.n === 0) return [];
+      const [text, note] = [kit.box('t2'), kit.box('n1')];
+      return [
+        { op: 'update', path: 'elements/t2', patch: { wrap: 100 + 20 * inputs.n } },
+        { op: 'update', path: 'elements/n1', patch: { text: '换成很长的一段话，'.repeat(12 * inputs.n) } },
+        { op: 'update', path: 'elements/c1', patch: { x: text.w + 10 * inputs.n, y: text.h + 2 * note.h } },
+      ];
+    }) } });
+    const place = () => evaluate(view(), `(() => { const { left, top } = document.querySelector('#root .wb-surface [data-wb-id="c1"]').closest('[data-wb-type]').style; return [parseFloat(left), parseFloat(top)]; })()`);
+    const turn = async (way) => {
+      const was = await place();
+      await evaluate(view(), `${DEEP}('[data-tune-panel] [role="slider"]')[0].focus()`);
+      await key(...(way > 0 ? ['ArrowRight', 'ArrowRight', 39] : ['ArrowLeft', 'ArrowLeft', 37]));
+      await until('c1 挪了', async () => JSON.stringify(await place()) !== JSON.stringify(was));
+      await sleep(300);
+      return place();
+    };
+    const begin = await place();
+    await open('spacing');
+    const first = await turn(1);
+    const second = await turn(1);
+    equal('每档只挪 10', [second[0] - first[0], second[1]], [10, first[1]]);
+    await turn(-1);
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    await undo();
+    await until('一步退回', async () => JSON.stringify(await place()) === JSON.stringify(begin));
+    await settled();
+    equal('撤销后再拨', await turn(1), first);
+    await adopt();
+    await until('又已采纳', async () => (await note()).startsWith('已采纳'));
+    await settled();
+    await close();
+    await reload(threads.spacing);
+    await fit();
+    await open('spacing');
+    equal('重新载入后再拨', await turn(1), second);
+    equal('拨回来', await turn(-1), first);
+    await sleep(200);
+    equal('和现在一样，没有可采纳的', await canAdopt(), false);
+    await close();
+    return `c1 按量出来的宽高放在 ${first.join('、')}`;
+  });
+
+  await step('proposal-sight', '效果跑出画面：拖的时候视角不动，松手后缩到看得全、不压在工具栏和气泡下面；收回来又放回打开时的大小；标记和选中框一直让开；关掉都回到原处', async () => {
+    await startOver();
+    // 间距能拉到画面外面去的一块。
+    const wide = { ...panels.spacing, controls: panels.spacing.controls.map((control) => ({ ...control, max: 900 })) };
+    await setProposals({ spacing: wide });
+    await fit();
+    const home = await still();
+    /** 看得见的批注标记；开着的那条的选中框还在就加 100。 */
+    const pins = () => evaluate(view(), `${DEEP}('[data-comment-pin]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length + ${DEEP}('[data-comment-target]').filter((node) => getComputedStyle(node).opacity !== '0').length * 100`);
+    await sleep(200);
+    const all = await pins();
+    if (all < 3) throw new Error(`一开始就只有 ${all} 个标记`);
+    await open('spacing');
+    await still();
+    equal('打开时标记都在，选中框也在', await pins(), all + 100);
+    const zoom = (camera) => Number(camera.match(/scale\(([\d.]+)/)[1]);
+    const opened = await cameraNow();
+    const seen = await slideTo(1, { steps: 10, probe: async () => [await cameraNow(), await pins()] });
+    equal('拖的时候视角一点没动', [...new Set(seen.map(([camera]) => camera))], [opened]);
+    // 头几步标记正在淡出。
+    equal('拖起来标记和选中框就让开，不闪', [...new Set(seen.slice(-5).map(([, count]) => count))], [0]);
+    await until('松手后视角才动', async () => (await cameraNow()) !== opened);
+    const after = await still();
+    if (!(zoom(after) < zoom(opened))) throw new Error(`没有缩小：${opened} → ${after}`);
+    equal('改到的都看得全', await outOfSight(['c1', 'c2', 'c3', 'c4', 's1']), []);
+    const picture = await shot('20-sight');
+    const back = await slideTo(0.5, { steps: 6, probe: async () => [await cameraNow(), await pins()] });
+    equal('再拖一次：视角不动，标记也没回来过', [...new Set(back.map((one) => one.join()))], [`${after},0`]);
+    const half = await still();
+    if (!(zoom(half) > zoom(after) && zoom(half) < zoom(opened))) throw new Error(`收回一半，视角该放回来一些：${after} → ${half}`);
+    equal('放回来也看得全', await outOfSight(['c1', 'c2', 'c3', 'c4', 's1']), []);
+    await slideTo(0.05);
+    await sleep(200);
+    equal('够看全就回到打开时的大小和位置，不更大', await still(), opened);
+    await slideTo(1);
+    await sleep(200);
+    equal('再拉开，和上次一样', await still(), after);
+    await press('还原');
+    await until('还原之后标记和选中框回来', async () => (await pins()) === all + 100);
+    equal('视角也回到打开时', await still(), opened);
+    // 人自己挪过，就从人挪到的地方算：不拉回去，关掉也不动。
+    await slideTo(1);
+    await sleep(200);
+    await still();
+    const wheel = await evaluate(view(), `(() => { const card = ${DEEP}('[data-comment-card]')[0].getBoundingClientRect(); return { x: innerWidth / 2, y: card.top > 200 ? card.top - 30 : card.bottom + 20 }; })()`);
+    await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: wheel.x, y: wheel.y, deltaX: 0, deltaY: 12 }, h.viewInput());
+    await sleep(200);
+    const own = await still();
+    if (own === after) throw new Error('滚轮没挪动视角');
+    await slideTo(0.05);
+    await sleep(200);
+    equal('从人挪到的地方算', await still(), own);
+    await press('还原');
+    await sleep(200);
+    equal('还原也不拉走', await still(), own);
+    await close();
+    await sleep(200);
+    equal('关掉也留在人挪到的地方', await still(), own);
+    await fit();
+    equal('回到最初', await still(), home);
+    await open('spacing');
+    await still();
+    await close();
+    equal('关掉气泡回到原处', await still(), home);
+    // 看着效果直接关掉：标记回来，视角也回来。
+    await open('spacing');
+    await slideTo(1);
+    await still();
+    equal('又让开了', await pins(), 0);
+    await close();
+    await until('标记回来', async () => (await pins()) === all);
+    equal('视角回到原处', await still(), home);
+    // 只改到一头的时候，另一头原来看得见的也留着：不能为了露出它，把和它一起看的挤出去。
+    const far = { id: 'far', kind: 'choice', label: '最后一张', value: 'no', options: [{ value: 'no', label: '不动' }, { value: 'last', label: '挪远' }, { value: 'all', label: '一起降一点' }] };
+    await setProposals({ spacing: { ...panels.spacing, presets: [], controls: [far], compute: source((inputs) => (inputs.far === 'no' ? [] : inputs.far === 'last' ? [{ op: 'update', path: 'elements/c4', patch: { x: 2600 } }] : ['c1', 'c2', 'c3', 'c4'].map((one) => ({ op: 'update', path: `elements/${one}`, patch: { y: 210 } })))) } });
+    await open('spacing');
+    await still();
+    await sleep(400);
+    await h.clickDeep('.cds-tune-segment, .cds-tune-card', '挪远');
+    await until('「采纳」亮了', canAdopt);
+    await sleep(200);
+    await still();
+    equal('挪远的看得见，没动的也还在', await outOfSight(['c1', 'c2', 'c3', 'c4']), []);
+    const both = await shot('22-sight-kept');
+    await close();
+    equal('视角又回到原处', await still(), home);
+    return `${Math.round(zoom(home) * 100)}% → 松手后 ${Math.round(zoom(after) * 100)}%，关掉回到 ${Math.round(zoom(home) * 100)}%；${all} 个标记让开又回来；截图 ${picture}、${both}`;
+  });
+
+  await step('proposal-undo-kept', '采纳之后别人又改了其中一处：撤销只退没再被改过的，别人的留着；重做也不盖掉', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.9);
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    const adopted = await h.moduleDoc('elements/c2');
+    await h.agentWrite('elements/c4', { x: 1100, text: '助手改过' });
+    await until('助手的改动画出来了', async () => (await drawn(['c4'])).c4.includes('助手改过'));
+    await undo();
+    await until('没被改过的退回去了', async () => (await h.moduleDoc('elements/c2')).x === 288);
+    const [s1, c4] = [await h.moduleDoc('elements/s1'), await h.moduleDoc('elements/c4')];
+    equal('助手后来改的留着', [c4.x, c4.text], [1100, '助手改过']);
+    equal('分区退回去了', s1.w, 992);
+    await redo();
+    await until('重做回来了', async () => (await h.moduleDoc('elements/c2')).x === adopted.x);
+    equal('重做没盖掉助手的', (await h.moduleDoc('elements/c4')).x, 1100);
+    return `撤销后第二张卡片 ${adopted.x} → 288，最后一张留在助手放的 1100；重做后仍是 1100`;
+  });
+
+  await step('proposal-undo-order', '只换叠放先后的采纳：撤销一次回到采纳前（退的不是更早那一笔），重做回来；同时挪了东西也只是一步', async () => {
+    // 一块盖在第一张卡片上的底牌（排在最后，画在最上面），面板把它放到最下面。
+    const covered = [...fixture, { type: 'shape', id: 'bg', kind: 'rounded', x: 30, y: 190, w: 220, h: 140, color: 'pink', text: '' }];
+    const under = (moved) => ({
+      title: '底牌放到下面', controls: [{ id: 'under', kind: 'toggle', label: '放到最下面', value: false }],
+      compute: source(function (inputs, artifact) {
+        if (!inputs.under) return [];
+        const order = artifact.docs['board/meta'].order;
+        return [{ op: 'update', path: 'board/meta', patch: { order: ['bg', ...order.filter((one) => one !== 'bg')] } }];
+      }).replace('return [{', moved ? "return [{ op: 'update', path: 'elements/c4', patch: { x: 900 } }, {" : 'return [{'),
+    });
+    const order = async () => (await h.moduleDoc('board/meta')).order;
+    const facts = [];
+    for (const moved of [false, true]) {
+      await close();
+      await startOver(covered);
+      await setProposals({ spacing: under(moved) });
+      // 人先做一步：撤销键要是退掉了它，就是采纳没有记成自己的一步。
+      const version = await buffer.version(id);
+      await evaluate(view(), "document.querySelector('.wb-surface').focus()");
+      await h.mouseClick(await h.center(`#root [data-wb-id="${await h.visibleElement(['n1', 'n2'])}"]`));
+      await sleep(150);
+      await key('ArrowUp', 'ArrowUp', 38);
+      await until('人自己的一步写进去了', async () => (await buffer.version(id)) > version);
+      await settled();
+      await key('Escape', 'Escape', 27);
+      const state = async () => [await order(), (await h.moduleDoc('elements/c4')).x, await h.moduleDoc('elements/n1'), await h.moduleDoc('elements/n2')];
+      const before = await state();
+      await open('spacing');
+      await h.clickDeep('[data-tune-panel] .cds-tune-switch');
+      await adopt();
+      await until('已采纳', async () => (await note()).startsWith('已采纳'));
+      await settled();
+      const after = await state();
+      equal('底牌排到了最前', after[0][0], 'bg');
+      await undo();
+      await until('撤销一次回到采纳前', async () => JSON.stringify(await state()) === JSON.stringify(before));
+      await settled();
+      await redo();
+      await until('重做一次回到采纳后', async () => JSON.stringify(await state()) === JSON.stringify(after));
+      await settled();
+      facts.push(moved ? '挪卡片加换先后是一步' : '只换先后是一步');
+    }
+    return facts.join('；');
+  });
+
+  await step('proposal-outside', '看效果时助手改了白板：按现在的样子重算，写一行小字；人自己动了也一样', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.2);
+    await until('「采纳」亮了', canAdopt);
+    const gap = await gapNow();
+    await h.agentWrite('elements/c1', { x: 30, text: '提前冻结' });
+    await until('小字写着重算了', async () => (await note()).includes('白板变了，效果已按现在的样子重算'));
+    const shown = await drawn(['c1', 'c2']);
+    if (!shown.c1.includes('提前冻结')) throw new Error('助手的改动没画出来');
+    equal('按新的位置重新排', [await h.moduleDoc('elements/c2').then((one) => one.x), shown.c2.includes(`${230 + gap}px`)], [288, true]);
+    const picture = await shot('4-recomputed');
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    equal('采纳的是重算后的', (await h.moduleDoc('elements/c2')).x, 230 + gap);
+    return `第一张卡片挪到 30 之后，第二张跟到 ${230 + gap}；截图 ${picture}`;
+  });
+
+  await step('proposal-gone', '要动的元素没了：写明算不出来，白板照真的样子画，不能采纳；放回来又能调', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.2);
+    await until('「采纳」亮了', canAdopt);
+    const c4 = await h.moduleDoc('elements/c4');
+    await h.personWrite([{ op: 'delete', path: 'elements/c4' }]);
+    const said = await until('写明算不出来', async () => (await note()).startsWith('算不出来') && note());
+    if (await canAdopt()) throw new Error('算不出来还能采纳');
+    equal('第二张卡片回到真的位置', (await drawn(['c2'])).c2.includes('288px'), true);
+    equal('报给模块一次', net.troubles.filter((one) => one.message.includes('c4')).length, 1);
+    const { trouble } = await until('模块记下了', async () => (await h.proposals.list(id)).proposals.find((one) => one.thread === threads.spacing && one.trouble));
+    equal('记的是出错和那一刻的取值', [trouble.reason, trouble.inputs.gap], ['error', await gapNow()]);
+    const picture = await shot('5-problem');
+    await h.personWrite([{ op: 'set', path: 'elements/c4', data: c4 }]);
+    await until('又算出来了', canAdopt);
+    return `「${said}」；截图 ${picture}`;
+  });
+
+  await step('proposal-unreadable', '算法交回白板放不进的元素：不画，写明是哪个，报给模块；歪一点的按规整后的样子画，也照这样写进去', async () => {
+    await startOver();
+    const by = { id: 'by', kind: 'slider', label: '挪多少', min: 0, max: 100, step: 1, value: 0 };
+    const crooked = (compute) => ({ ...panels.spacing, controls: [by], compute: source(compute) });
+    await setProposals({
+      spacing: crooked((inputs) => (inputs.by === 0 ? [] : [{ op: 'update', path: 'elements/c1', patch: { x: 40 - inputs.by } }, { op: 'set', path: 'elements/link9', data: { type: 'arrow', from: 'c1' } }])),
+      layout: crooked((inputs) => (inputs.by === 0 ? [] : [{ op: 'update', path: 'elements/n1', patch: { turn: 725, h: 1 } }, { op: 'set', path: 'elements/new1', data: { type: 'note', x: 900, y: 480, text: '新加的' } }])),
+    });
+    const [start, troubles] = [await drawn(), net.troubles.length];
+    await open('spacing');
+    await slideTo(0.8);
+    const said = await until('写明算不出来', async () => (await note()).includes('放不进白板') && note());
+    if (!said.includes('新加的箭头')) throw new Error(`没说是哪个：${said}`);
+    equal('一点没画，也不能采纳', [await drawn(), await canAdopt()], [start, false]);
+    equal('报给模块一次', net.troubles.slice(troubles).map((one) => one.message.includes('elements/link9')), [true]);
+    const picture = await shot('21-unreadable');
+    await open('layout');
+    await slideTo(0.8);
+    await until('「采纳」亮了', canAdopt);
+    const effect = await drawn();
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    await settled();
+    equal('写进去的和看到的一样', await drawn(), effect);
+    const [n1, made] = [await h.moduleDoc('elements/n1'), await h.moduleDoc('elements/new1')];
+    return `「${said}」；歪的那张写成 turn ${n1.turn}、高 ${n1.h}，新的补成 ${made.w}×${made.h}；截图 ${picture}`;
+  });
+
+  await step('proposal-stale', '点「采纳」的当口白板变了：不写，重画，请人再看一眼；再点一次才写进去', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.2);
+    await until('「采纳」亮了', canAdopt);
+    const gap = await gapNow();
+    net.beforeCommit = async () => {
+      net.beforeCommit = null;
+      await h.agentWrite('elements/c1', { x: 30 });
+    };
+    await adopt();
+    await until('请人再看一眼', async () => (await note()).includes('白板刚变了，效果已经重画，再看一眼'));
+    equal('没有写进去', (await h.moduleDoc('elements/c2')).x, 288);
+    await until('效果按新的样子重画了', async () => (await drawn(['c2'])).c2.includes(`${230 + gap}px`));
+    const picture = await shot('6-stale');
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    equal('写进去的是重画后的', (await h.moduleDoc('elements/c2')).x, 230 + gap);
+    return `第一次回答 409，第二次写成；截图 ${picture}`;
+  });
+
+  await step('proposal-lost-answer', '提交写成了而回答丢了：用同一个编号重交，不写两遍', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await slideTo(0.9);
+    const [version, commits] = [await buffer.version(id), net.commits.length];
+    net.loseCommit = true;
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    const sent = net.commits.slice(commits);
+    equal('交了两次、同一个编号、只写了一版', [sent.length, new Set(sent.map((one) => one.body.operation)).size, (await buffer.version(id)) - version], [2, 1, 1]);
+    return '第二次交回的是原来的回执';
+  });
+
+  await step('proposal-reopen', '关掉气泡恢复原样；再打开，控件停在上次的位置，效果也还在', async () => {
+    await startOver();
+    await setProposals();
+    const start = await drawn();
+    await open('spacing');
+    await slideTo(0.85);
+    await until('「采纳」亮了', canAdopt);
+    const [effect, stood] = [await drawn(), await value()];
+    await close();
+    await until('关掉就恢复原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    await open('spacing');
+    equal('控件停在上次的位置', await value(), stood);
+    await until('效果也还在', async () => JSON.stringify(await drawn()) === JSON.stringify(effect));
+    await press('还原');
+    await until('还原', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    return `停在 ${stood}`;
+  });
+
+  await step('proposal-locked', '锁着的不动，写明有几个', async () => {
+    await startOver();
+    await setProposals();
+    await h.agentWrite('elements/c4', { locked: true });
+    await until('锁上了', () => h.deepHas('.wb-lock-mark, [data-wb-lock]').catch(() => true));
+    await open('spacing');
+    await sleep(400);
+    const at = (await drawn(['c4'])).c4;
+    await slideTo(0.2);
+    const said = await until('写明有锁着的', async () => (await note()).includes('有 1 个锁着的没动') && note());
+    equal('锁着的没动', (await drawn(['c4'])).c4, at);
+    await adopt();
+    await until('已采纳', async () => (await note()).includes('有 1 个锁着的没动') || (await note()).startsWith('已采纳'));
+    equal('写进去的也没动它', (await h.moduleDoc('elements/c4')).x, 784);
+    return `「${said}」；截图 ${await shot('7-locked')}`;
+  });
+
+  await step('proposal-linked-lock', '要连带删掉的箭头锁着：整批不写，照实说；解锁之后再点就写进去', async () => {
+    await startOver();
+    await setProposals({ spacing: {
+      title: '删掉灰度这一步', controls: [{ id: 'keep', kind: 'choice', label: '灰度', options: [{ value: 'keep', label: '留着', writes: [] }, { value: 'drop', label: '去掉', writes: [{ op: 'delete', path: 'elements/c3' }] }], value: 'keep' }],
+    } });
+    await h.agentWrite('elements/a3', { locked: true });
+    await open('spacing');
+    await sleep(300);
+    const [version, was] = [await buffer.version(id), await h.moduleElements()];
+    await h.clickDeep('.cds-tune-segment', '去掉');
+    await until('「采纳」亮了', canAdopt);
+    await adopt();
+    const said = await until('说明没写', async () => (await note()).startsWith('没能采纳') && note());
+    equal('回答是 locked', [net.commits.at(-1).status, net.commits.at(-1).answer.error.code], [409, 'locked']);
+    equal('什么都没写', [await buffer.version(id), await h.moduleElements()], [version, was]);
+    const missing = async () => {
+      const there = new Set((await h.moduleElements()).map((one) => one.path));
+      return ['c3', 'a2', 'a3'].filter((elem) => !there.has(`elements/${elem}`));
+    };
+    const picture = await shot('12-linked-lock');
+    await h.agentWrite('elements/a3', { locked: false });
+    await adopt();
+    await until('解锁之后写进去了', async () => (await note()).startsWith('已采纳'));
+    equal('卡片和连着的箭头都没了', await missing(), ['c3', 'a2', 'a3']);
+    await undo();
+    await until('撤销一次，卡片和箭头都回来', async () => (await missing()).length === 0);
+    await settled();
+    return `「${said}」；截图 ${picture}`;
+  });
+
+  await step('proposal-pad', '方块加滑块：拖方块两个感觉一起变，箭头键也能调', async () => {
+    await startOver();
+    await setProposals();
+    await open('feel');
+    await sleep(400);
+    const start = await drawn();
+    const area = await rectOf('[data-tune-pad]');
+    const seen = await drag({ x: area.left + area.width / 2, y: area.bottom - 2 }, { x: area.left + area.width * 0.85, y: area.top + area.height * 0.3 }, 6, () => leftOf('n4'));
+    if (new Set(seen).size < 4) throw new Error(`方块拖动时白板没跟着变：${seen}`);
+    await slideTo(0.8);
+    await until('「采纳」亮了', canAdopt);
+    const picture = await shot('8-pad');
+    const names = await evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]').map((node) => node.getAttribute('aria-label'))`);
+    equal('每个方向都有名字', names, ['版面，从紧凑到疏朗', '版面，从规整到随意', '主次，从一视同仁到突出第一个']);
+    await evaluate(view(), `${h.DEEP}('[data-tune-pad] [role="slider"]')[0].focus()`);
+    const now = () => evaluate(view(), `${h.DEEP}('[data-tune-pad] [role="slider"]').map((node) => Number(node.getAttribute('aria-valuenow')))`);
+    const [x, y] = await now();
+    await key('ArrowLeft', 'ArrowLeft', 37);
+    await key('ArrowDown', 'ArrowDown', 40);
+    await until('箭头键左右、上下各动一格', async () => JSON.stringify(await now()) === JSON.stringify([x - 2, y - 2]));
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    const said = await note();
+    await undo();
+    await until('一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    return `「${said}」；截图 ${picture}`;
+  });
+
+  await step('proposal-cards', '三选一的卡片：点哪个就看到哪个，回到「一行」就是原样', async () => {
+    await startOver();
+    await setProposals();
+    await open('layout');
+    await sleep(400);
+    const start = await drawn();
+    await h.clickDeep('.cds-tune-card', '两行');
+    await until('白板变了', async () => (await drawn(['c3'])).c3 !== start.c3);
+    await until('「采纳」亮了', canAdopt);
+    const picture = await shot('9-cards');
+    await evaluate(view(), `${h.DEEP}('.cds-tune-card input')[1].focus()`);
+    await key('ArrowUp', 'ArrowUp', 38);
+    await until('箭头键选回「一行」，就是原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    if (await canAdopt()) throw new Error('和现在一样还能采纳');
+    return `截图 ${picture}`;
+  });
+
+  await step('proposal-tone', '语气：在写好的几档之间换，白板上的字跟着换', async () => {
+    await startOver();
+    await setProposals();
+    await open('tone');
+    await sleep(400);
+    const start = await drawn();
+    await h.clickDeep('.cds-tune-segment', '轻松');
+    await until('字换成轻松的', async () => (await drawn(['t3'])).t3.includes('断网也能接着干活啦'));
+    const picture = await shot('13-tone');
+    await adopt();
+    await until('已采纳', async () => (await note()).startsWith('已采纳'));
+    equal('写进去了', (await h.moduleDoc('elements/t3')).text.includes('断网也能接着干活啦'), true);
+    await undo();
+    await until('一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    await settled();
+    return `「${await note() || '撤销后小字收了'}」；截图 ${picture}`;
+  });
+
+  await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {
+    await startOver();
+    await setProposals();
+    const start = await drawn();
+    await open('spacing');
+    await slideTo(0.9);
+    await until('「采纳」亮了', canAdopt);
+    await h.tool('propose', { file: FILE, thread: threads.spacing, say: '再给一块。', ...panels.spacing, title: '再宽一档的间距' });
+    await until('换成了新的', async () => (await panelText()).includes('再宽一档的间距'));
+    equal('只有一块', await evaluate(view(), `${h.DEEP}('[data-tune-panel]').length`), 1);
+    await until('效果恢复原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    equal('新的一块还没碰过', [await value(), await canAdopt()], ['48 px', false]);
+    await slideTo(0.2);
+    await until('新的能调', canAdopt);
+    return `截图 ${await shot('14-replaced')}`;
+  });
+
+  await step('proposal-agent-thread', '助手自己新开的批注（第一条就是助手写的）：标记、气泡、批注列表都画得对', async () => {
+    await startOver();
+    await setProposals();
+    const pin = await rectOf(`[data-comment-pin="${threads.tone}"]`);
+    if (!(pin.width > 10)) throw new Error('没有画标记');
+    const face = await evaluate(view(), `${h.DEEP}('[data-comment-pin="${threads.tone}"]')[0].outerHTML.replace(/<svg.*?<\\/svg>/gs, '[图]').slice(0, 400)`);
+    await open('tone');
+    const text = (await h.deepText('[data-comment-card]')).replace(/\s+/g, ' ');
+    if (!text.includes('公告的语气给你三档') || text.includes('占位')) throw new Error(`气泡里的话不对：${text}`);
+    if (text.indexOf('上线公告的语气') < text.indexOf('公告的语气给你三档')) throw new Error(`面板不在助手那句话下面：${text}`);
+    const card = await shot('15-agent-thread');
+    await close();
+    await commentList();
+    await until('打开批注列表', () => h.deepHas('[data-comments-panel]'));
+    const rows = (await h.deepText('[data-comments-panel]')).replace(/\s+/g, ' ');
+    if (!rows.includes('公告的语气给你三档') || rows.includes('占位')) throw new Error(`列表里那一条不对：${rows}`);
+    const count = () => evaluate(view(), `Number(${h.DEEP}('[data-comments-send-all]')[0]?.dataset.count ?? 0)`);
+    equal('最后一句是助手说的，没有要发的', await count(), 0);
+    const list = await shot('16-agent-thread-list');
+    /** 标着「已发给助手」的几条说的话。 */
+    const marked = () => evaluate(view(), `${h.DEEP}('[data-comments-panel] [role="img"][aria-label="已发给助手"]').map((node) => node.closest('[aria-labelledby]').textContent)`);
+    const sentMark = async () => {
+      const rows = await marked();
+      if (!rows.some((row) => row.includes('这几张卡片太挤了吧'))) throw new Error(`发过的那条没标「已发给助手」：${rows}`);
+      return rows.some((row) => row.includes('公告的语气给你三档'));
+    };
+    equal('助手自己开的没标「已发给助手」', await sentMark(), false);
+    const said = await h.comments.reply(id, threads.tone, '再正式一点');
+    await until('人回了一句，就能发了', async () => (await count()) === 1);
+    equal('回了还没发，也不标', await sentMark(), false);
+    await h.comments.remove(id, threads.tone, said.messages.at(-1).id);
+    await until('那句删了又没有要发的', async () => (await count()) === 0);
+    await commentList();
+    await until('关上批注列表', async () => !(await h.deepHas('[data-comments-panel]')));
+    // 从气泡里回一句、勾「发给助手」，照常送到会话。
+    await open('tone');
+    const letters = h.told.length;
+    if (h.IOS) { // 窄屏上回复框先收成「回复」，点了才展开，光标就在里面
+      equal('回复框收着', await h.deepHas('[data-comment-card] textarea'), false);
+      await press('回复');
+      await until('展开就能打字', () => evaluate(view(), `(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.matches('textarea'); })()`));
+    } else await h.clickDeep('[data-comment-card] textarea');
+    await h.cdp.send('Input.insertText', { text: '第三档再活泼一点' }, h.viewInput());
+    await h.clickDeep('[data-comment-card] [role="checkbox"]');
+    await key('Enter', 'Enter', 13);
+    await until('送到了会话', () => h.told.length === letters + 1 && h.told.at(-1).text.includes('第三档再活泼一点'));
+    return `标记 ${face}；气泡「${text.slice(0, 90)}」；截图 ${card}、${list}`;
+  });
+
+  await step('proposal-controls', '八种控件都在，键盘都能操作、都有名字；窄屏上点按区不小于 44px', async () => {
+    await startOver();
+    await setProposals();
+    await open('every');
+    await sleep(400);
+    const picture = await shot('10-controls');
+    const start = await drawn();
+    // 装不下：写一句「下面还有」，点了往下走，到底就收起来。
+    await until('写着「下面还有」', () => h.deepHas('.cds-tune-more'));
+    let taps = 0;
+    for (; taps < 8 && (await h.deepHas('.cds-tune-more')); taps++) {
+      await h.clickDeep('.cds-tune-more');
+      await sleep(450);
+    }
+    if (taps === 0 || taps === 8) throw new Error(`点了 ${taps} 下还没到底`);
+    equal('到底了，最后一个控件露出来', await evaluate(view(), `${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect().bottom <= ${DEEP}('.cds-tune-foot')[0].getBoundingClientRect().top + 8`), true);
+    // 按钮不可点的时候量不出来：都弄成可点的。
+    await press('紧凑');
+    await reveal(`${h.DEEP}('.cds-tune-segment')[0]`);
+    await h.clickDeep('.cds-tune-segment', '网格');
+    await press('换一版');
+    await until('「采纳」亮了', canAdopt);
+    const small = await evaluate(view(), `(async () => {
+      const all = ${h.DEEP};
+      const region = all('[data-comment-card] [role="group"][tabindex]')[0];
+      const hit = (x, y) => { let at = document.elementFromPoint(x, y); while (at?.shadowRoot) { const inner = at.shadowRoot.elementFromPoint(x, y); if (!inner || inner === at) break; at = inner; } return at; };
+      const bad = [];
+      // 「下面还有」滚到底就收了，趁还在最上面先量。
+      region.scrollTop = 0;
+      await new Promise((done) => setTimeout(done, 100));
+      for (const node of [...all('.cds-tune-more'), ...all('[data-tune-panel] .cds-tune-slider, [data-tune-pad], .cds-tune-segment, .cds-tune-row:has(.cds-tune-switch), .cds-tune-step, .cds-tune-swatch, .cds-tune-text, .cds-tune-presets button, .cds-tune-seed button, .cds-tune-card, .cds-tune-answer, .cds-tune-actions button')]) {
+        { const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); if (node.matches('.cds-tune-more')) region.scrollTop = 0; else if (!node.closest('.cds-tune-foot')) region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; }
+        for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
+        const box = node.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+        const reach = (dx, dy) => { let n = 0; while (n < 40) { const at = hit(x + dx * (n + 1), y + dy * (n + 1)); if (!at || !(node === at || node.contains(at))) break; n++; } return n; };
+        const size = [reach(-1, 0) + reach(1, 0) + 1, reach(0, -1) + reach(0, 1) + 1];
+        if (Math.min(...size) < 43.5) bad.push((node.textContent.trim() || node.className) + ' ' + size.join('×'));
+      }
+      return bad;
+    })()`);
+    if (h.IOS && small.length > 0) throw new Error(`点按区不到 44px：${small.join('、')}`);
+    const nameless = await evaluate(view(), `${h.DEEP}('[data-tune-panel] :is(button, input, [role="slider"], [role="spinbutton"])').filter((node) => !(node.getAttribute('aria-label') || node.textContent.trim() || node.closest('label')?.textContent.trim())).map((node) => node.outerHTML.slice(0, 120))`);
+    equal('没有名字的控件', nameless, []);
+    const focus = (selector, index = 0) => evaluate(view(), `${h.DEEP}(${JSON.stringify(selector)})[${index}].focus()`);
+    await press('还原');
+    await until('还原', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    /** 画面停下来的样子：隔一会儿读两次一样。上一步的余波（算得慢、机器忙）不算在这一步头上。 */
+    const steady = async () => {
+      let last = await drawn();
+      await until('画面停下来', async () => {
+        await sleep(150);
+        const [before, now] = [last, await drawn()];
+        last = now;
+        return JSON.stringify(before) === JSON.stringify(now);
+      });
+      return last;
+    };
+    const changes = async (what, run) => {
+      const was = await steady();
+      await run();
+      await until(`${what}后白板变了`, async () => JSON.stringify(await drawn()) !== JSON.stringify(was));
+      await steady();
+    };
+    await focus('.cds-tune-slider-thumb');
+    await changes('滑块按右箭头', () => key('ArrowRight', 'ArrowRight', 39));
+    const off = () => evaluate(view(), `${h.DEEP}('.cds-tune-count')[0].closest('[data-off]') !== null && ${h.DEEP}('.cds-tune-step').every((node) => node.disabled) && ${h.DEEP}('.cds-tune-count')[0].tabIndex === -1`);
+    const place = async () => { const [count, slider] = [await rectOf('.cds-tune-count'), await rectOf('.cds-tune-slider')]; return [count.left - slider.left, count.top - slider.top, count.width]; };
+    const [grey, stood] = [await off(), await place()];
+    equal('排成一行时「每行几个」置灰、点不动', grey, true);
+    await focus('.cds-tune-segment input');
+    await changes('分段按右箭头', () => key('ArrowRight', 'ArrowRight', 39));
+    equal('排成网格时能用了，位置没变', [await off(), await place()], [false, stood]);
+    await focus('.cds-tune-count');
+    await changes('个数按上箭头', () => key('ArrowUp', 'ArrowUp', 38));
+    await focus('.cds-tune-segment input', 1);
+    await changes('再按一次右箭头', () => key('ArrowRight', 'ArrowRight', 39));
+    equal('又用不上了：置灰，取值留着', [await off(), await h.deepText('.cds-tune-count')], [true, '3']);
+    await focus('.cds-tune-switch');
+    await h.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' }, h.viewInput());
+    await h.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, h.viewInput());
+    equal('空格拨动开关', await evaluate(view(), `${h.DEEP}('.cds-tune-switch')[0].checked`), true);
+    await focus('.cds-tune-swatch input');
+    await changes('颜色按右箭头', () => key('ArrowRight', 'ArrowRight', 39));
+    equal('「现在的颜色」画成文字，不是某个颜色', await evaluate(view(), `${h.DEEP}('.cds-tune-swatch[data-as-is] > span').map((node) => [node.textContent, node.style.backgroundColor])`), [['原样', '']]);
+    const hasBack = () => evaluate(view(), `${h.DEEP}('[data-tune-panel] button').some((node) => node.textContent === '上一版')`);
+    equal('一版都没换过，没有「上一版」', await hasBack(), false);
+    await changes('换一版', () => press('换一版'));
+    const first = await drawn();
+    await changes('再换一版', () => press('换一版'));
+    await changes('退回上一版', () => press('上一版'));
+    equal('退回的就是刚才那一版', await drawn(), first);
+    await changes('再退一次回到没换过', () => press('上一版'));
+    equal('退到头就没有「上一版」了，焦点在「换一版」', [await hasBack(), await evaluate(view(), `(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.textContent; })()`)], [false, '换一版']);
+    await changes('换一版', () => press('换一版'));
+    await focus('.cds-tune-text');
+    await changes('打字', () => h.cdp.send('Input.insertText', { text: '新' }, h.viewInput()));
+    const typed = () => evaluate(view(), `${h.DEEP}('.cds-tune-text')[0].value`);
+    equal('打字进了面板，没进白板', (await typed()).includes('新'), true);
+    // 输入法：没选定的字只在框里，选定了才算，而且只算一遍。
+    const [before, words] = [await steady(), await typed()];
+    for (const text of ['b', 'ban', 'ban shi']) {
+      await h.cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }, h.viewInput());
+      await sleep(250);
+      equal(`组字到「${text}」：框里看得到`, (await typed()).length, words.length + text.length);
+      equal(`组字到「${text}」：白板没动`, await drawn(), before);
+    }
+    await changes('选定', () => h.cdp.send('Input.insertText', { text: '版式' }, h.viewInput()));
+    equal('框里是选定的字', (await typed()).replace('版式', ''), words);
+    const again = await evaluate(view(), `${h.DEEP}('[data-tune-panel] button').find((node) => node.textContent.includes('换一版')).getAttribute('aria-label')`);
+    const later = await shot('11-controls-used');
+    await until('「采纳」亮了', canAdopt);
+    await press('还原');
+    await until('还原', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    return `「${again}」；${h.IOS ? '点按区都够 44px' : `Mac 上不到 44px 的 ${small.length} 处（鼠标用，不要求）`}；截图 ${picture}、${later}`;
+  });
+
+  // 平时的测试台用软件渲染，画得慢不算编辑器的：这时只看主线程每帧用掉多少。HARNESS_GPU=1 用显卡画，才看帧率。
+  await step('proposal-frames', '200 个元素、同时动 30 个：拖面板上的滑块，主线程赶得上每秒 60 帧；用显卡画时每秒不低于 30 帧', async () => {
+    await startOver();
+    const extra = [];
+    for (let i = 0; i < 160; i++) {
+      const type = ['note', 'shape', 'text', 'shape'][i % 4];
+      extra.push({ op: 'set', path: `elements/b${i}`, data: { type, ...(type === 'shape' ? { kind: i % 8 < 4 ? 'rounded' : 'diamond' } : {}), x: (i % 16) * 260, y: 900 + Math.floor(i / 16) * 260, ...(type === 'text' ? { size: 'body', color: 'ink' } : { w: 180, h: 140, color: 'yellow' }), text: `元素 ${i} 的说明文字` } });
+    }
+    for (let i = 0; i < 28; i++) extra.push({ op: 'set', path: `elements/link${i}`, data: { type: 'arrow', from: `b${i}`, to: `b${i + 1}`, head: 'end', dash: false, color: 'ink' } });
+    await personWrite(extra);
+    const total = fixture.length + extra.length;
+    await until('都画出来', async () => (await h.shownIds()).length === total);
+    await setProposals({ spacing: {
+      title: '三十个一起挪', controls: [{ id: 'by', kind: 'slider', label: '挪多远', min: 0, max: 200, step: 1, value: 0 }],
+      compute: `function (inputs, artifact) { return Array.from({ length: 30 }, (_, i) => ({ op: 'update', path: 'elements/b' + i, patch: { y: artifact.docs['elements/b' + i].y + inputs.by * (1 + i % 3) } })); }`,
+    } });
+    await fit();
+    await open('spacing');
+    await sleep(600);
+    const FRAMES = process.env.HARNESS_GPU ? 240 : 100;
+    await h.cdp.send('Performance.enable', { timeDomain: 'timeTicks' }, h.viewInput());
+    const spent = async () => Object.fromEntries((await h.cdp.send('Performance.getMetrics', {}, h.viewInput())).metrics.map((one) => [one.name, one.value]));
+    const from = await spent();
+    // 在页面里按帧拖：每帧一次指针移动，记下帧间隔，以及白板真的换了几种样子。
+    const seen = await evaluate(view(), `(async () => {
+      const area = ${h.DEEP}('[data-tune-panel] .cds-tune-slider')[0], box = area.getBoundingClientRect();
+      const node = document.querySelector('#root .wb-surface [data-wb-id="b1"]').closest('[data-wb-type]');
+      const fire = (type, part) => area.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, cancelable: true, pointerId: 7, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: box.left + box.width * part, clientY: box.top + box.height / 2 }));
+      const measure = async (frames, act) => {
+        const gaps = [], looks = new Set(); let last = performance.now();
+        for (let i = 0; i < frames; i++) {
+          act(i);
+          await new Promise(requestAnimationFrame);
+          const now = performance.now(); gaps.push(now - last); last = now;
+          looks.add(node.style.cssText);
+        }
+        const sorted = [...gaps].sort((a, b) => a - b), at = (p) => Math.round(sorted[Math.floor(sorted.length * p)] * 10) / 10;
+        return { fps: Math.round(10000 * frames / gaps.reduce((a, b) => a + b, 0)) / 10, middle: at(0.5), p95: at(0.95), p99: at(0.99), looks: looks.size };
+      };
+      const idle = await measure(60, () => {});
+      fire('pointerdown', 0);
+      const moving = await measure(${FRAMES}, (i) => fire('pointermove', Math.abs(Math.sin(i / 38)) * 0.95 + 0.02));
+      fire('pointerup', 0.5);
+      return { idle, moving };
+    })()`);
+    const to = await spent();
+    const each = (name) => Math.round(((to[name] - from[name]) * 10000) / (FRAMES + 60)) / 10;
+    const words = `${total} 个元素，空着 ${seen.idle.fps} 帧/秒；拖着（每帧动一次，30 个元素加 28 条箭头）${seen.moving.fps} 帧/秒，帧间隔中位 ${seen.moving.middle}、95% ${seen.moving.p95}、99% ${seen.moving.p99} 毫秒，${FRAMES} 帧里画出 ${seen.moving.looks} 种样子；主线程每帧脚本 ${each('ScriptDuration')}、排版和样式 ${Math.round((each('LayoutDuration') + each('RecalcStyleDuration')) * 10) / 10}、合计 ${each('TaskDuration')} 毫秒`;
+    if (each('TaskDuration') > 16 || seen.moving.looks < FRAMES / 2 || (process.env.HARNESS_GPU && seen.moving.fps < 30)) throw new Error(words);
+    return words;
+  });
+
+  await step('proposal-shapes', '挑形状：选「原样」时后面两个控件置灰、点不动，挑了形状才能用；位置和取值都不变', async () => {
+    for (const [name, thread] of Object.entries(threads)) {
+      await h.comments.remove(id, thread);
+      delete threads[name];
+    }
+    await startOver(await boardOf('camping'));
+    await fit();
+    threads.shapes = (await h.tool('propose', { file: FILE, at: 't2', say: '挑一种形状，再调松紧。', ...await example('shapes') })).thread;
+    await until('画出标记', () => h.deepHas(`[data-comment-pin="${threads.shapes}"]`));
+    await open('shapes');
+    await sleep(400);
+    const start = await drawn();
+    const sliders = () => evaluate(view(), `${h.DEEP}('.cds-tune-slider').map((node) => { const thumb = node.querySelector('[role="slider"]'); return [Boolean(node.closest('[data-off]')), thumb.getAttribute('aria-disabled'), thumb.tabIndex, thumb.getAttribute('aria-valuenow')]; })`);
+    equal('选「原样」时两根滑块都置灰', await sliders(), [[true, 'true', -1, '24'], [true, 'true', -1, '0.2']]);
+    await slideTo(0.9);
+    equal('置灰的拖不动', [(await sliders())[0][3], await drawn()], ['24', start]);
+    const card = await evaluate(view(), `(() => {
+      const region = ${DEEP}('[data-comment-card] [role="group"][tabindex]')[0], last = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect(), foot = ${DEEP}('.cds-tune-foot')[0].getBoundingClientRect();
+      const columns = new Set(${DEEP}('.cds-tune-card').map((node) => Math.round(node.getBoundingClientRect().left))).size;
+      return { scrolled: region.scrollTop, hidden: Math.max(0, Math.round(last.bottom - foot.top)), columns, tall: Math.min(...${DEEP}('.cds-tune-card').flatMap((node) => [node.getBoundingClientRect().height, node.getBoundingClientRect().width])) >= ${h.IOS ? 44 : 0} };
+    })()`);
+    equal('不用滚就看全，形状排成两列，点按区够高', card, { scrolled: 0, hidden: 0, columns: 2, tall: true });
+    equal('都看得见，就不写「下面还有」', await h.deepHas('.cds-tune-more'), false);
+    const grey = await shot('17-shapes-off');
+    await h.clickDeep('.cds-tune-card', '圆圈');
+    await until('便签围成圈', async () => (await drawn(['n4'])).n4 !== start.n4);
+    equal('挑了形状，两根都能用，取值还在', await sliders(), [[false, null, 0, '24'], [false, null, 0, '0.2']]);
+    await slideTo(0.6);
+    await until('「采纳」亮了', canAdopt);
+    const circle = await shot('18-shapes-circle');
+    await adopt();
+    const said = await until('已采纳', async () => (await note()).startsWith('已采纳') && note());
+    await undo();
+    await until('一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    await settled();
+    return `「${said}」；截图 ${grey}、${circle}`;
+  });
+
+  // ---- 真面板 ----
+
+  for (const name of REAL) await step(`proposal-real-${name}`, `真面板 ${name}：交出、打开、每个控件和预设都拨一遍、采纳、撤销`, async () => {
+    const { items, at, ask, say, panel, show } = JSON.parse(await readFile(join(process.env.HARNESS_PANELS, `${name}.json`), 'utf8'));
+    for (const [key, thread] of Object.entries(threads)) {
+      await h.comments.remove(id, thread);
+      delete threads[key];
+    }
+    await startOver(items);
+    await fit();
+    // 另外两条批注：看效果时该让开的。
+    for (const one of items.filter((item) => item.type === 'note' || item.type === 'shape').slice(-2)) threads[`other-${one.id}`] = (await h.comments.create(id, { anchor: `#wb-${one.id}`, label: one.id, location: { ids: [one.id] }, text: '另一条', session: h.SESSION })).id;
+    const thread = await h.comments.create(id, { anchor: `#wb-${at}`, label: at, location: { ids: [at] }, text: ask, session: h.SESSION });
+    threads.real = thread.id;
+    await h.comments.send(id, thread.id, { session: h.SESSION });
+    await h.tool('propose', { file: FILE, thread: thread.id, say, ...panel });
+    await until('画出标记', () => h.deepHas(`[data-comment-pin="${thread.id}"]`));
+    const troubles = net.troubles.length;
+    const begin = await drawn();
+    let home = await still();
+    const boxes = items.filter((item) => item.type !== 'arrow').map((item) => item.id);
+    const facts = [];
+    const zoomOf = (camera) => Math.round(Number(camera.match(/scale\(([\d.]+)/)?.[1] ?? 0) * 100);
+    await open('real');
+    const opened = await still();
+    equal('打开没动白板', await drawn(), begin);
+    const room = await evaluate(view(), `(() => { const region = ${DEEP}('[data-comment-card] [role="group"][tabindex]')[0], foot = ${DEEP}('.cds-tune-foot')[0].getBoundingClientRect(), last = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect(); return [Math.round(${DEEP}('[data-comment-card]')[0].getBoundingClientRect().height), region.scrollHeight - region.clientHeight, Math.round(last.bottom - foot.top)]; })()`);
+    facts.push(`视角 ${zoomOf(home)}% → 打开 ${zoomOf(opened)}%；气泡高 ${room[0]}，要滚 ${room[1]}，最后一个控件被盖 ${Math.max(0, room[2])}`);
+    const pic = [await shot(`real-${name}-open`)];
+    const looks = async (what) => {
+      await sleep(350);
+      await still();
+      const now = await drawn();
+      const moved = boxes.filter((one) => now[one] !== begin[one] && now[one]);
+      const hidden = await outOfSight(moved);
+      const said = await note();
+      facts.push(`${what}：动了 ${moved.length} 个，视角 ${zoomOf(await cameraNow())}%${hidden.length ? `，看不全 ${hidden.join(' ')}` : ''}${said ? `，「${said}」` : ''}`);
+      return moved.length;
+    };
+    const act = {
+      slide: async (index, part) => {
+        await reveal(`${DEEP}('[data-tune-panel] .cds-tune-slider')[${index}]`);
+        const [thumb, track] = [await h.deepCenter(`[data-tune-panel] [data-real-slider="${index}"] .cds-tune-slider-thumb`), await rectOf('[data-tune-panel] .cds-tune-slider', index)];
+        const cameras = new Set(await drag(thumb, { x: track.left + track.width * part, y: thumb.y }, 6, cameraNow));
+        if (cameras.size !== 1) throw new Error(`拖的时候视角动了：${[...cameras]}`);
+      },
+      pick: async (label) => {
+        const at = await evaluate(view(), `${DEEP}('.cds-tune-segment, .cds-tune-card, .cds-tune-swatch').findIndex((node) => (node.querySelector('.cds-tune-option')?.textContent ?? node.querySelector('input').getAttribute('aria-label') ?? node.textContent) === ${JSON.stringify(label)})`);
+        await reveal(`${DEEP}('.cds-tune-segment, .cds-tune-card, .cds-tune-swatch')[${at}]`);
+        await h.clickDeep('.cds-tune-segment, .cds-tune-card, .cds-tune-swatch', '', at);
+      },
+      flip: () => h.clickDeep('.cds-tune-switch'),
+      preset: (label) => press(label),
+      type: async (text) => {
+        await h.clickDeep('.cds-tune-text');
+        await key('a', 'KeyA', 65, MOD, ['selectAll']);
+        await h.cdp.send('Input.insertText', { text }, h.viewInput());
+      },
+    };
+    const mark = () => evaluate(view(), `${DEEP}('[data-tune-panel] .cds-tune-slider').forEach((node, index) => { node.dataset.realSlider = index; node.parentElement.dataset.realSlider = index; })`);
+    await mark();
+    // 每个控件单独拨一遍，再逐个点预设；拨完一个就还原。
+    let slider = 0;
+    for (const control of panel.controls) {
+      const off = await evaluate(view(), `${DEEP}('.cds-tune-control')[${panel.controls.indexOf(control)}].hasAttribute('data-off')`);
+      if (control.kind === 'slider') {
+        const index = slider++;
+        if (off) facts.push(`${control.label}：先是灰的`);
+        else for (const part of [0.5, 1]) {
+          await act.slide(index, part);
+          await looks(`${control.label} 拖到 ${part}`);
+        }
+      } else if (control.kind === 'choice' || control.kind === 'color') {
+        for (const option of control.options ?? control.swatches) {
+          if (option.value === control.value) continue;
+          await act.pick(option.asIs ? '原样' : option.label);
+          await looks(option.label);
+        }
+      } else if (control.kind === 'toggle') {
+        await act.flip();
+        await looks(control.label);
+      } else if (control.kind === 'text') {
+        await act.type('改过的标题');
+        await looks(control.label);
+      }
+      if (await evaluate(view(), `${DEEP}('[data-tune-panel] .cds-tune-actions button').some((node) => node.textContent.includes('还原') && !node.disabled)`)) await press('还原');
+      await until(`「${control.label}」还原`, async () => JSON.stringify(await drawn()) === JSON.stringify(begin)).catch(async (error) => {
+        const now = await drawn();
+        const odd = Object.keys(begin).find((one) => now[one] !== begin[one]);
+        throw new Error(`${error.message}；${odd} 原来 ${begin[odd]?.slice(0, 900)}；现在 ${now[odd]?.slice(0, 900)}`);
+      });
+    }
+    for (const { label } of panel.presets ?? []) {
+      await act.preset(label);
+      await looks(`预设 ${label}`);
+    }
+    if (await evaluate(view(), `${DEEP}('[data-tune-panel] .cds-tune-actions button').some((node) => node.textContent.includes('还原') && !node.disabled)`)) await press('还原');
+    await until('还原', async () => JSON.stringify(await drawn()) === JSON.stringify(begin));
+    // 关掉再打开：截图是第一次就这样拨的样子，视角没被前面拨到头的那几下缩小过。
+    await close();
+    await still();
+    await open('real');
+    await still();
+    await mark();
+    for (const [what, ...rest] of show) {
+      await act[what](...rest);
+      await sleep(300);
+    }
+    await until('「采纳」亮了', canAdopt);
+    await looks('截图时');
+    await evaluate(view(), `(${DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop, 0)`);
+    pic.push(await shot(`real-${name}`));
+    const effect = await drawn();
+    // 再拨开一点又拨回来，记下拨开时的样子：第一根滑块按五下箭头；没有滑块就换一个选项。
+    const picked = show.find(([what]) => what === 'pick')?.[1];
+    let toward = 1;
+    const nudge = async (way) => {
+      if (await h.deepHas('[data-tune-panel] [role="slider"]')) {
+        // 往有余地的那一边拨：顶到头就回不来了。
+        const [now, max] = await evaluate(view(), `(() => { const node = ${DEEP}('[data-tune-panel] [role="slider"]')[0]; node.focus(); return [node.ariaValueNow, node.ariaValueMax].map(Number); })()`);
+        const { step } = panel.controls.find((control) => control.kind === 'slider');
+        if (way > 0) toward = now + 5 * step <= max + step / 100 ? 1 : -1;
+        for (let n = 0; n < 5; n++) await key(...(way * toward > 0 ? ['ArrowRight', 'ArrowRight', 39] : ['ArrowLeft', 'ArrowLeft', 37]));
+      } else await act.pick(way > 0 ? panel.controls.find((control) => control.kind === 'choice').options.find((option) => option.label !== picked && option.value !== 'keep').label : picked);
+      await sleep(500);
+      await still();
+      return drawn();
+    };
+    const far = await nudge(1);
+    if (JSON.stringify(far) === JSON.stringify(effect)) throw new Error('拨开了却没变，下面的比对没有意义');
+    equal('拨回来就是刚才那样', await nudge(-1), effect);
+    await adopt();
+    const said = await until('已采纳', async () => (await note()).startsWith('已采纳') && note());
+    equal('写进去的和看到的一样', await drawn(), effect);
+    await undo();
+    await until('一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(begin));
+    await settled();
+    // 再照样拨一遍、采纳：这一次不撤销，直接重新载入。
+    for (const [what, ...rest] of show) {
+      await act[what](...rest);
+      await sleep(300);
+    }
+    await until('「采纳」亮了', canAdopt);
+    await until('和上次拨的一样', async () => JSON.stringify(await drawn()) === JSON.stringify(effect)).catch(async () => equal('和上次拨的一样', await drawn(), effect));
+    await adopt();
+    await until('又已采纳', async () => (await note()) === said);
+    // 重新载入再调：拨开、拨回来，和第一次调时一模一样，不叠加。
+    await settled();
+    await close();
+    await reload(thread.id);
+    await fit();
+    await open('real');
+    equal('重新载入后还是那样', await drawn(), effect);
+    equal('写着已采纳，没有可采纳的', [await note(), await canAdopt()], [said, false]);
+    const further = await nudge(1);
+    equal('重新载入后再拨，和第一次拨到那里一样', further, far);
+    equal('拨回来，和采纳的一样', await nudge(-1), effect);
+    await sleep(200);
+    equal('没有可采纳的', await canAdopt(), false);
+    facts.push(`重新载入再拨：不叠加`);
+    await press('还原').catch(() => {});
+    await close();
+    if (name === 'a4') {
+      const at = async () => { const [a, b] = await Promise.all(['k1', 'k2'].map((one) => h.moduleDoc(`elements/${one}`))); return b.x - a.x - a.w; };
+      facts.push(`文件里 k1、k2 间距 ${await at()}`);
+    }
+    // 载入后撤销记录没了：照原来的样子写回去。
+    await startOver(items);
+    await until('写回原样', async () => JSON.stringify(await drawn()) === JSON.stringify(begin));
+    await fit();
+    home = await still();
+    await open('real');
+    facts.push(`「${said}」；退回去后「${await note()}」`);
+    await close();
+    const back = await still();
+    facts.push(back === home ? '关掉回到原处' : `关掉没回原处：${home} → ${back}`);
+    if (net.troubles.length > troubles) facts.push(`报了问题：${JSON.stringify(net.troubles.slice(troubles))}`);
+    if (process.env.HARNESS_ONLY) console.log(`  ${facts.join('\n  ')}`);
+    return `${facts.join('；')}；截图 ${pic.join('、')}`;
+  });
+
+  // ---- 放回原来的样子 ----
+
+  await close().catch(() => {});
+  for (const thread of Object.values(threads)) await h.comments.remove(id, thread);
+  const now = new Map((await buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
+  await personWrite([...[...now.keys()].filter((path) => !before.has(path)).map((path) => ({ op: 'delete', path })), ...[...before].filter(([path, data]) => JSON.stringify(now.get(path)) !== JSON.stringify(data)).map(([path, data]) => ({ op: 'set', path, data }))]);
+  const ids = [...before.keys()].filter((path) => path.startsWith('elements/')).map((path) => path.slice('elements/'.length)).sort();
+  await until('放回原来的白板', async () => JSON.stringify(await h.shownIds()) === JSON.stringify(ids)).catch(() => {});
+  await settled().catch(() => {});
+}

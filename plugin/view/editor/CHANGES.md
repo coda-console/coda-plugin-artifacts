@@ -8,6 +8,52 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-23：助手的可调方案（批注气泡里的面板）
+
+助手在批注里给一块带控件的面板，人拖动时白板当场变样（只在这个窗口里，不写文件），点「采纳」才写进去、算一步。设计见仓库的 `docs/runtime.md` 第 4 节。路径相对 `packages/`。没有这项能力的宿主照旧，面板不出现。
+
+规则只有一条：**画的读「画出来的白板」，算写入的读真的白板**。
+
+### 看效果：盖一层再画，不动文档
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/state/shown-board.ts`（新增） | `useShownBoard`：平时就是 `useBoard` 的那一份（同一个引用，不多渲染）；看效果时在真的白板上盖「路径 → 文档或 null」，按写进去之后的样子算出来（同一套合并、规整、箭头跟随）。真的白板变了就在新内容上重新盖。不产生写入、不进撤销、不发出去；去掉就是原样。 |
+| `whiteboard-editor/src/services/sync.ts` | 把盖一层要用的算法交给上面那个文件；新增 `syncForProposals()`：取真的文档、等改动存完、采纳后记撤销的一步。`reserve()` 在提交之前占住撤销栈里的位置，回一个函数，写成之后把前后两份交给它（不看事件到时白板的样子）；重做用撤销时真正退掉的反向差别，再撤销用重做时真正放回的。没写成就交 `null`，位置归还。 |
+| `whiteboard-editor/src/elements/ElementsLayer.tsx`、`elements/hooks.ts`、`elements/LockMarks.tsx`、`elements/CardViews.tsx`、`selection/SelectionOverlay.tsx`、`collab/CommentPins.tsx` | 只管画的地方改读 `useShownBoard`：元素、箭头、锁、选中框、批注标记一起跟着效果走。 |
+| `whiteboard-editor/src/tools/gesture.ts` | 只在效果里存在、白板上还没有的元素点不中。 |
+| `whiteboard-core/src/settle.ts`（新增）、`index.ts` | `settleDocuments(文档, 改动)`：把算法交回的改动换成写出再读回之后的样子（用写回文件的同一套读写和规整），认不出的列出来并说得出是哪个（「新加的箭头」「便签「甲」」）。看到的、交出去的、写进去的因此是同一份。和模块的规整对得上，见仓库的 `test/view-settle.test.mjs`。 |
+| `whiteboard-editor/src/state/measures.ts`、`elements/ElementsLayer.tsx`、`elements/BlockViews.tsx`、`ui/SelectionBar.tsx`、`collab/claims.ts` | 量到的尺寸分两份：真的白板的（`currentMeasures`，算改动的只读它）和画出来的（`shownMeasures`、`useMeasures` 的 `measures`）。没有效果时是同一份；看效果时量到的归后一份，收起就扔掉，采纳了由真的接过去。见仓库的 `test/view-measures.test.mjs`。 |
+
+### 采纳后的撤销：只退这一步、之后没人动过的字段
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/history/board-diff.ts` | 新增 `withoutLaterChanges`：撤销或重做前，把之后又被改过的字段从这一步里去掉（按字段比；一起才有意义的字段算一组）。字段和层级分开判断，只有这一步新建、删除的元素层级才跟着元素走；`asLeft`：形状被文字撑高、文字换行后的高、贴纸跟着走，这些页面自己规整出来的不算改动；贴纸换了宿主就是有人动过，这时它的位置和宿主算一处；只是跟着宿主走的，退回宿主上原来的地方。只有采纳方案的那一步用它，人自己的其他步骤照旧。 |
+| `whiteboard-editor/src/services/sync.ts` | 采纳由宿主的模块写，写好的改动从事件流回来；这里据此往人的撤销栈里补一步，不再写一遍。 |
+| `whiteboard-core/src/history/board-diff.ts` | 新增 `diffAdoption`：只换叠放先后的改动在事件里一个元素编号都没有（先后是白板自己那份文档的一个字段），按范围取差别时把换了位置的元素算进来，这样采纳也记得下、撤得回；和改元素混在一起时仍是一步。换了位置的只算最少的那几个（先后不变的最长一串之外的），撤销、重做时把它们放回没被别人挪过的邻居旁边，后来又被别人挪过的不动；人自己的其他步骤照旧。算「最少的那几个」的 `movedIds` 导出给 `origin.ts` 用；`movedBack` 看现在的先后离这一步之前近还是离之后近，已经回去了的不再退一次。 |
+| `whiteboard-core/src/history/board-diff.ts`、`whiteboard-core/src/sync/live-board.ts`、`live-store/src/engine.ts` | 绘制顺序是一整份，别人换过之后不拿手里旧的一整份盖上去。编解码器多一个可选的 `order`（哪个字段是先后、怎么挪、什么时候不必写），不给就和从前一样；白板的给 `rebaseOrder`（在现在的先后上只挪自己动过的）和 `orderImplied`（只在最上面新建、只删掉的不写，存的那边自己会补、会去）。引擎记着每一笔改动是在哪份先后上做的，套到换过的先后上时重排；重读期间先后压着不发，读完再发，`flush()` 等它。等着的 `flush()` 在每次状态变化时都看一眼：待写的没经发送就没了（又改回来、别人删了、和别人的一样了）或这次没读成，也照样结束。 |
+| `whiteboard-core/src/history/command-history.ts` | 新增 `reserve()`：先占住一步的位置，晚些再放进去。中间什么都没做过就是平常的一步；做过别的就只插进原来的位置，后面的步骤和重做都不动。占着的位置就排在撤销栈里，几个之间保持占的先后，和哪个先填无关；填 `null` 是不要了。 |
+| `whiteboard-core/src/settle.ts` | 改动写出的箭头两端不是白板上的盒子时算放不进（原来当成删掉这条箭头；模块是整批拒收），面板删掉一端、连带走的箭头不变。改白板标题也算放不进：撤销步骤只装元素和先后，退不回来；模块侧同样拒收。 |
+
+### 面板
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 新增能力 `proposals`（`ProposalsCapability`）：`list`、`onChange`、`version`（手里的文档是第几版，变了也走 `onChange`）、`compute`（第四个参数可带 `settle`：看之前先规整一遍，认不出的由宿主说清楚并上报）、`isEnabled`、`release`、`basis`、`adoptionsOf`（一块面板的全部采纳）、`statesOf`（一次采纳前后的整份文档和取值，按操作编号；确实没有是 `null`，暂时没读到是失败）、`commit`。 |
+| `editor-kit/src/collab/TunePanel.tsx`（新增）、`react.ts` | 八种控件（滑块、方块、几选一、开关、步进、颜色、文字、随机）、预设、「采纳」「还原」和一行小字。批注层在 shadow root 里拦指针事件，上游的 `SliderInput` 在这里拖不动，所以拖动自己用指针捕获做。控件可以带 `when`（另一个控件不是那几个值时置灰、点不动，位置和取值不变）；颜色里的「保持现在的颜色」（`asIs`）画成「原样」两个字，不是某个颜色；换过版的随机可以退回上一版。没有说明、名字又短的选项排两列。预设和标题排一行。控件没露全时按钮上面有一道细线、旁边写「下面还有」，点了往下走。拖动开始和结束经 `onHold` 报给编辑器。文字控件里输入法组字期间只在框里显示，选定之后才算。 |
+| `editor-kit/src/collab/cds/comments.css`、`cds/comments-css.ts`、`scripts/build-comments-css.mjs` | 面板的样式（`cds-tune*`），颜色都用批注层现有的变量；生成脚本多扫一个文件。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`CommentList.tsx`、`comment-layout.ts` | 适配器多 `useThreadPanels`、`usePanelArea`、`onPanelPlaced`；有面板的气泡宽一点、避开面板要动的那一片，打开后位置不再跟着效果跑；窄屏停在底部，最高 60%，回复框先收成一个「回复」按钮。看效果时（适配器给的 `aside`）标记都淡出，开着的那条和它的选中框也是。 |
+| `editor-kit/src/collab/cds/comment-card.tsx`、`cds/comments.css`、`TunePanel.tsx`、`CommentViews.tsx` | 气泡的头（谁提的、「处理」「⋯」「关闭」那一行）停在顶上，下面的内容照旧滚，滚过去之后头下面才有一道细线（不用滚的气泡没有）；打开时让开前面的话、跟到新回复，都按头占掉的高度少滚一点（`headRoom`）。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts`、`collab/proposals.tsx`（新增）、`collab/comments.ts`、`collab/index.ts`、`collab/CollabBoardLayer.tsx`、`services/session.ts` | 控件的取值（关掉再开停在上次的位置）、看效果、白板变了重新算、采纳（依据的版本和手里那份文档成对：重连后还在重读时等它读完；写成之后等白板读到那一版再记撤销；没写成就归还占的位置）、从版本记录一路追到第一次采纳之前（白板每换一版都重新问，别的窗口采纳过的也算；暂时读不到就再试，不在采纳后的样子上算）、撤销后控件回到之前那一档。做事的在 `proposal-panel.ts`，气泡里的面板在 `proposals.tsx`。面板打开时先悄悄试算几档，知道会动哪一片，气泡好避开。焦点在面板里时 ⌘Z、⇧⌘Z 照样是白板的撤销、重做。气泡怎么放都会挡住要动的那一片时，视角平移（窄屏上也可能缩小）让开；关掉气泡，人没动过视角就回到原处。小字写「已采纳」还是「上次采纳」：看白板现在的版本号是不是采纳写成的那一版。接到一起的测试见仓库的 `test/view-adopt.test.mjs`、`test/view-adopt-cases.test.mjs`，随机的在 `test/view-adopt-random.test.mjs`。 |
+| `whiteboard-editor/src/lib/origin.ts`（新增） | 采纳之后再调从哪里算起：现在的白板，只把这块面板采纳时改到的那几处换回采纳前的样子；那几处自己又被改过就从现在的样子算、控件回默认。层级只看先后，别处加减元素不算改过；采纳改了元素的字段时，层级单独被动过也不算；只挪了层级的，先后已经离采纳前更近（或一样近）就算被动过；从版本记录里认的时候，只挪了层级的那次要连同它前面的一起看（`mayStand`）。页面自己撑高的大小不算改过，也不写出去。纯函数，见仓库的 `test/view-origin.test.mjs`。 |
+| `whiteboard-editor/src/elements/measure-unseen.tsx`（新增）、`elements/hooks.ts` | 重新载入之后，采纳前那几处的文字和便签没画在屏幕上、没有量过的尺寸：照画的样子在看不见的地方排一次量出来（中文按估算，宽度会差近一倍）。`hooks.ts` 只导出取整。 |
+| `whiteboard-editor/src/lib/room.ts`（新增） | 视角挪到哪：拖着时不动；松手、点选项或预设之后，改到的元素没露全才挪（面板管着的别的元素，原来看得见的一起留住），在气泡旁边的空地里挑看得最大、离得最近的一处，不比打开面板时更大。纯函数，见仓库的 `test/view-room.test.mjs`。 |
+
+批注列表里（`editor-kit/src/collab/CommentList.tsx`）「已发给助手」的小图标：助手自己新开的批注，在人回了话并发出去之前不画。
+
+原来的「想法」（`collab/ideas.ts`、`idea-edits.ts`、`IdeaMark.tsx`）没有动：一个「几选一」控件、每个选项带自己的改动，就是它的样子，以后可以去掉。
+
 ## 2026-12-17：视图侧的几处入口
 
 原则：不加新面板、新侧栏、新页面；不用它的时候看不见或几乎看不见。路径相对 `packages/`。
@@ -162,7 +208,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `packages/whiteboard-editor/src/ui/BoardPill.tsx` | 去掉右上角 pill 里的保存状态（`SaveStatus`：保存中、离线、出错、存不了的图标）。保存状态由外壳栏显示，见 `docs/design.md` 第 10 节。 |
-| `packages/live-store/src/engine.ts` | 快照加 `parked`：搁置、不再重试的文档（存储拒收或编码器挡下，且还有改动没写），按路径排序；不变时是同一个数组。判断和状态（`status: 'error'`）用的是同一条规则，所以撤销那处改动后它随之消失。 |
+| `packages/live-store/src/engine.ts` | 快照加 `parked`：搁置、不再重试的文档（存储拒收或编码器挡下，且还有改动没写），按路径排序；不变时是同一个数组。判断和状态（`status: 'error'`）用的是同一条规则，所以撤销那处改动后它随之消失。加 `caughtUp()`：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答（成功或失败）、从存着的副本重新载入的结果套上之前，先把还没记成文档的本地改动记下（原来这一瞬间，最多 16 毫秒里的改动会从视图里消失、也不发出去），见仓库的 `test/view-live-window.test.mjs`。 |
 | `packages/whiteboard-editor/src/services/host-sync.ts`（新增） | 把同步状态（`status`、`pending`、`parked`）交给宿主页面：变了就发 window 事件 `openartifacts:sync`，最新的一份也放在 `window.__openArtifactsSync`。 |
 | `packages/whiteboard-editor/src/services/sync.ts` | 每次发布快照时调 `reportHostSync`。 |
 

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of card-like elements: link cards (to an artifact or a web page),
  * tables and shared countdown timers.
@@ -58,7 +58,8 @@ import { TABLE_LINE_COLORS, TABLE_RADIUS, tableHeadColors, tableHeadWeight, tabl
 import { announce } from '../services/announce.ts';
 import { TABLE_EDITOR_HINT, flushTableCell, pasteTableCells, typeTableCell } from '../services/table-edits.ts';
 import { maybeSession } from '../services/session.ts';
-import { updateElements, useBoard } from '../state/board.ts';
+import { updateElements } from '../state/board.ts';
+import { useShownBoard } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useMeasureNode } from './hooks.ts';
 import { useItemProps } from './item.tsx';
@@ -97,7 +98,7 @@ const LINK_ICONS: Readonly<Record<LinkKind, LucideIcon>> = {
 export const LinkView = memo(function LinkView({ element }: { element: LinkElement }) {
   const item = useItemProps(element);
   const anchored = boardLinkElement(element.href);
-  const linked = useBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));
+  const linked = useShownBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));
   const { title, subtitle, gone } = linkCardFace(element, anchored === undefined || linked === undefined ? EMPTY_BY_ID : new Map([[anchored, linked]]), thisBoardId());
   const Icon = anchored !== undefined ? LocateFixed : ((element.kind !== undefined ? LINK_ICONS[element.kind] : undefined) ?? AppWindow);
   const Go = anchored !== undefined ? ArrowRight : ArrowUpRight;

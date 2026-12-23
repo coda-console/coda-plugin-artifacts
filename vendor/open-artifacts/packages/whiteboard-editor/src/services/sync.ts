@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Live sync and undo: binds the board store to the live board document
  * over the session's `db` capability, and records this person's edits as
@@ -29,18 +29,27 @@ import type { ChromeCommand } from '@openartifactsai/runtime';
 import {
   AGENT_STEP_LABEL,
   applyBoardDiff,
+  composeBoard,
   createBoardStepCommitter,
   createCommandHistory,
   createFontFitContent,
   createLiveBoardDocument,
   createStepSaysUndo,
   createTableEditor,
+  decomposeBoard,
+  diffAdoption,
   diffBoardContents,
+  followStickerHosts,
+  parseBoardContent,
   planSectionGrowth,
   sectionStillNeedsGrowth,
+  shareUnchangedBoard,
+  withoutLaterChanges,
   type Board,
   type BoardContent,
+  type BoardDiff,
   type BoardStepCommit,
+  type DocumentValue,
   type ElementId,
   type HistoryStep,
   type LiveBoardDocument,
@@ -56,6 +65,7 @@ import { shellSaved } from './save-state.ts';
 import { reportHostSync } from './host-sync.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';
 import { useHistory } from '../state/history.ts';
+import { setPreviewComposer } from '../state/shown-board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { isGestureKey } from '../tools/gesture.ts';
@@ -82,6 +92,41 @@ export interface SyncOptions {
 
 /** The running live board, for code that needs the document itself (exports, checks). */
 let live: LiveBoardDocument | null = null;
+
+/** An adopted proposal as an undo step. */
+export interface AdoptedStep {
+  label: string;
+  before: BoardContent;
+  after: BoardContent;
+  /** The elements it wrote; omitted, whatever differs. */
+  ids?: ReadonlySet<ElementId>;
+  /** The step was taken back (`false`) or put on again (`true`). */
+  onTurn?(on: boolean): void;
+}
+
+/** What a proposal needs of the running sync (see collab/proposal-panel.ts). */
+export interface ProposalSync {
+  /** The board's documents by path, as this page would save them (waiting edits included). */
+  documents(): Map<string, DocumentValue>;
+  /** Saves waiting edits; resolves with whether nothing is left to save. */
+  settle(): Promise<boolean>;
+  /** Whether {@link documents} are the store's as far as this page was told: not while it reads them again after a reconnect, nor with an edit unsaved. */
+  caughtUp(): boolean;
+  /**
+   * Keeps the place in this person's undo history for a change about to be written to the store; the function returned
+   * records it there once the board holds it (never, should it not go in). Writes nothing. Edits made meanwhile, and what
+   * they undid, stay as they are, and places kept one after another stay in that order. `null`: nothing was written, the
+   * place goes.
+   */
+  reserve(): (step: AdoptedStep | null) => void;
+}
+
+let proposalSync: ProposalSync | null = null;
+
+/** The running sync as proposals use it, or `null` while there is none. */
+export function syncForProposals(): ProposalSync | null {
+  return proposalSync;
+}
 
 /** The live board document, or `null` before sync started. */
 export function liveBoard(): LiveBoardDocument | null {
@@ -238,6 +283,33 @@ export function startSync(options: SyncOptions = {}): () => void {
   });
   live = doc;
 
+  // ---- previews ---------------------------------------------------------------------------------------------------
+
+  let previewFit = createFontFitContent();
+  /**
+   * The board with some documents written, as it would come back from the store: laid over the documents this page
+   * would save (waiting edits included), composed, normalized, stickers with their hosts, fitted to the fonts.
+   */
+  setPreviewComposer((changes) => {
+    const base = doc.value();
+    const documents = decomposeBoard(base);
+    for (const [path, value] of changes) {
+      if (value === null) documents.delete(path);
+      else documents.set(path, value);
+    }
+    const composed = composeBoard(documents);
+    const parsed = parseBoardContent(composed.content);
+    const elements = followStickerHosts(parsed.elements, currentMeasures());
+    let content: BoardContent = elements === parsed.elements ? parsed : { ...parsed, elements: [...elements] };
+    if (fontsReady) {
+      // Fitted after the board itself, so shapes the preview leaves alone keep their size.
+      previewFit(base.content);
+      content = previewFit(content);
+    }
+    return shareUnchangedBoard(shown(), { title: composed.title, content });
+  });
+  stops.push(() => setPreviewComposer(null));
+
   // ---- history ----------------------------------------------------------------------------------------------------
 
   const raw = createCommandHistory();
@@ -357,6 +429,44 @@ export function startSync(options: SyncOptions = {}): () => void {
     });
   };
   stops.push(history.subscribe(publishHistory));
+  proposalSync = {
+    documents: () => decomposeBoard(doc.value()),
+    async settle() {
+      flushTableCell();
+      await doc.flush();
+      return doc.getSnapshot().pending === 0;
+    },
+    caughtUp: () => doc.caughtUp() && doc.getSnapshot().pending === 0,
+    reserve() {
+      // What is typed from here on comes after it.
+      open = null;
+      closeAnswer();
+      const record = raw.reserve();
+      return (step) => {
+        const diff = step && diffAdoption(step.before, step.after, step.ids);
+        if (!step || !diff) return record(null);
+        /** Turns the step, on the board as stored (sizes fitted for showing are no part of it); what that came to. */
+        const turn = (part: BoardDiff, direction: 'forward' | 'back'): BoardDiff | null => {
+          const { content } = doc.value();
+          doc.setContent(applyBoardDiff(content, withoutLaterChanges(part, content, direction), direction));
+          step.onTurn?.(direction === 'forward');
+          const now = doc.value().content;
+          return direction === 'forward' ? diffAdoption(content, now) : diffAdoption(now, content);
+        };
+        // Each turn is the last one the other way: putting it on again is exactly what taking it back took.
+        let [on, off]: [BoardDiff, BoardDiff | null] = [diff, null];
+        record({
+          label: step.label,
+          do: () => void (on = turn(off ?? { touched: new Map() }, 'forward') ?? on),
+          undo: () => void (off = turn(on, 'back')),
+        });
+      };
+    },
+  };
+  stops.push(() => {
+    proposalSync = null;
+  });
+
   stops.push(
     installUndoHandler({
       undo() {
@@ -413,6 +523,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     fontsReady = true;
     lastRaw = undefined;
     fitContent = createFontFitContent();
+    previewFit = createFontFitContent();
     publish();
   }));
 

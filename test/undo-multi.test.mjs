@@ -18,6 +18,7 @@ const CORE = '../vendor/open-artifacts/packages/whiteboard-core/src/';
 const { createBoardStepCommitter } = await import(`${CORE}history/board-steps.ts`);
 const { createCommandHistory } = await import(`${CORE}history/command-history.ts`);
 const { parseBoardContent } = await import(`${CORE}normalize.ts`);
+const { applyBoardDiff, diffAdoption, withoutLaterChanges } = await import(`${CORE}history/board-diff.ts`);
 hooks.deregister();
 
 const note = (id, x, y, text, color = 'yellow') => ({ id, type: 'note', x, y, w: 160, h: 120, text, color });
@@ -164,4 +165,37 @@ test('人和助手改了同一个字段：人撤销仍把助手的值盖回去�
   b.agent('e2', { color: 'green' });
   b.history.undo();
   assert.deepEqual(b.fields('color'), [['e1', 'yellow'], ['e2', 'yellow'], ['e3', 'yellow']]);
+});
+
+// 采纳记成的一步：事件里只给得出改了哪些元素的编号，先后换了要从前后两份内容里认。
+const turn = (content, diff, direction) => applyBoardDiff(content, withoutLaterChanges(diff, content, direction), direction);
+const boardOf = (content) => content.elements.map((element) => [element.id, element.x]);
+
+test('采纳只换了叠放先后（一个元素编号都没有）：撤销回到原来的先后，重做回来', () => {
+  const before = parseBoardContent({ elements: three() });
+  const after = { ...before, elements: [before.elements[2], before.elements[0], before.elements[1]] };
+  const diff = diffAdoption(before, after, new Set());
+  assert.notEqual(diff, null);
+  const undone = turn(after, diff, 'back');
+  assert.deepEqual(boardOf(undone), boardOf(before));
+  assert.deepEqual(boardOf(turn(undone, diff, 'forward')), boardOf(after));
+});
+
+test('采纳又挪了元素又换了先后：一步全退；之后别人改的字留着', () => {
+  const before = parseBoardContent({ elements: three() });
+  const [e1, e2, e3] = before.elements;
+  const after = { ...before, elements: [e3, e1, { ...e2, x: 900 }] };
+  const diff = diffAdoption(before, after, new Set(['e2']));
+  const later = { ...after, elements: after.elements.map((element) => (element.id === 'e1' ? { ...element, text: '后来改的' } : element)) };
+  const undone = turn(later, diff, 'back');
+  assert.deepEqual(boardOf(undone), boardOf(before));
+  assert.equal(undone.elements[0].text, '后来改的');
+});
+
+test('采纳没换先后：范围照旧，别的元素后来的改动不进这一步', () => {
+  const before = parseBoardContent({ elements: three() });
+  const [e1, e2, e3] = before.elements;
+  const diff = diffAdoption(before, { ...before, elements: [{ ...e1, x: 50 }, { ...e2, x: 250 }, e3] }, new Set(['e1']));
+  assert.deepEqual([[...diff.touched.keys()], diff.order], [['e1'], undefined]);
+  assert.equal(diffAdoption(before, before, new Set()), null);
 });
