@@ -9,6 +9,7 @@
     "./react": "./src/react.ts",
     "./session": "./src/session.ts",
     "./proposals": "./src/proposals.ts",
+    "./chrome": "./src/chrome/index.ts",
     "./styles.css": "./src/styles.css"
   },
   "dependencies": {
