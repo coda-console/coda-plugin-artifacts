@@ -326,6 +326,8 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     const touched = new Map<string, Box>();
     let reach: Box | undefined;
     try {
+      // What opening tries by itself goes first: the sandbox works on one setting at a time.
+      await this.opening;
       await this.running;
       await this.learn();
       const artifact = artifactNow();

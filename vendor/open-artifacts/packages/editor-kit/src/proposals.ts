@@ -387,6 +387,10 @@ export class ProposalPanel<A extends AdoptionOf> {
   private learning: Promise<void> | null = null;
   /** The settings put forward on opening, while the person has not touched them. */
   private offered: ProposalInputs | null = null;
+  /** Working those out to see whether there is anything to put forward: nothing of the panel says so meanwhile. */
+  private trying = false;
+  /** Resolves once what opening does by itself is done. */
+  protected opening: Promise<void> | null = null;
   /** Computes once that is known, after having waited for it in vain. */
   private late: Promise<void> | null = null;
   /** The adoptions on record, as of a version of the artifact. */
@@ -415,7 +419,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.deps.book.opened(this, true);
     this.patch({ ready: false });
     if (this.state.dirty && !this.state.hidden) void this.compute();
-    else void this.settleRest().then(() => this.offer());
+    else this.opening = this.settleRest().then(() => this.offer());
   }
 
   /**
@@ -424,17 +428,14 @@ export class ProposalPanel<A extends AdoptionOf> {
    */
   private async offer(): Promise<void> {
     const version = this.deps.host()?.version();
-    const { dirty, hidden, last, unsure, busy, inputs } = this.state;
+    const { dirty, hidden, last, unsure, busy } = this.state;
     if (this.closed || this.adopting || dirty || hidden || last || unsure > 0 || busy) return;
     if (version === undefined || movedSince(this.proposal, version)) return;
-    this.offered = inputs;
-    this.patch({ dirty: true });
-    await this.compute();
-    // They change nothing after all: nothing was put forward.
-    if (!this.closed && this.state.inputs === inputs && this.shown?.inputs === inputs && Object.keys(this.shown.changes).length === 0) {
-      this.offered = null;
-      this.drop();
-      this.patch({ dirty: false, ready: false });
+    this.trying = true;
+    try {
+      await this.compute();
+    } finally {
+      this.trying = false;
     }
   }
 
@@ -641,17 +642,21 @@ export class ProposalPanel<A extends AdoptionOf> {
     const { inputs } = this.state;
     try {
       const effect = await host.compute(this.proposal.id, inputs, start.artifact, format.settle ? { settle: format.settle } : {});
-      if (this.closed || !this.state.dirty || this.state.hidden) return;
-      // The artifact changed while this ran: its result is about one that is gone.
+      const trial = !this.state.dirty;
+      if (this.closed || (trial && !this.trying) || this.state.hidden) return;
+      // The artifact changed while this ran: its result is about one that is gone (on trial: nothing to put forward).
       if (format.now() !== now) {
-        this.again = true;
+        this.again = !trial;
         return;
       }
       const changes = format.overNow(effect.changes, start, now);
+      // Tried on opening and nothing would change: as if it had not been.
+      if (trial && Object.keys(changes).length === 0) return;
+      if (trial) this.offered = this.state.inputs;
       this.seen(changes);
       this.shown = { changes, inputs, over: now };
       format.show(changes, now);
-      this.patch({ ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, problem: null });
+      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, problem: null });
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
       const { code } = (error ?? {}) as { code?: string };

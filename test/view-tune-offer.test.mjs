@@ -42,6 +42,21 @@ test('默认取值什么都不改：打开和以前一样，还原、采纳都�
   await nothing(page);
 });
 
+test('默认取值什么都不改：打开全程不算“正在调”，画面一下都不碰', async (t) => {
+  const { open } = await setup(t, 0.2);
+  const page = await open();
+  // 气泡给要调的那一片让位、批注标记藏不藏，都看“正在调”：一闪而过也不行。
+  const seen = [page.panel.state().dirty];
+  const stop = page.panel.subscribe(() => seen.push(page.panel.state().dirty));
+  page.reopen();
+  page.panel.subscribe(() => seen.push(page.panel.state().dirty));
+  const drawn = page.draws();
+  await sleep(300);
+  stop();
+  assert.deepEqual([...new Set(seen)], [false]);
+  assert.equal(page.draws(), drawn);
+});
+
 test('给了以后内容又变过：打开不画', async (t) => {
   const { open, person, stored } = await setup(t);
   const changed = `${DOC}\n第四段。\n`;
@@ -50,6 +65,20 @@ test('给了以后内容又变过：打开不画', async (t) => {
   await waitFor(() => page.value() === changed, '读到新的正文');
   await nothing(page);
   assert.equal(await stored(), changed);
+});
+
+test('打开试算还没算完正文就变了：这一次不画', async (t) => {
+  // 算法里拿不到时间，按次数空转（几百毫秒）。
+  const slow = `(inputs, artifact, kit) => { let x = 0; for (let i = 0; i < 2e8; i += 1) x = (x + i) % 7; return x < 0 ? [] : (${COMPUTE})(inputs, artifact, kit); }`;
+  const { open, person } = await tunePage(t, { content: DOC, compute: slow, anchor: '第一段。', controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.8 }] });
+  const page = await open();
+  // 先让试算开跑（这一步从外面看不见），再改正文。
+  await sleep(150);
+  const changed = `${DOC}\n第四段。\n`;
+  await person(changed);
+  await waitFor(() => page.value() === changed, '读到新的正文');
+  await sleep(2500);
+  assert.deepEqual([page.panel.state().dirty, page.painted()], [false, 0]);
 });
 
 test('以前存下的面板没记版本：打开不画，照原来的办法', async (t) => {
