@@ -1,0 +1,17 @@
+{
+  "title": "上线公告的语气",
+  "controls": [
+    {
+      "id": "tone",
+      "kind": "choice",
+      "label": "语气",
+      "value": "plain",
+      "options": [
+        { "value": "formal", "label": "正式" },
+        { "value": "plain", "label": "现在这样" },
+        { "value": "casual", "label": "轻松" }
+      ]
+    }
+  ],
+  "compute": "function (inputs, artifact, kit) {\n  // 语气算不出来：每一档的话先写好。现在的原文那一档什么都不改。\n  const words = {\n    formal: '离线模式定于 3 月 18 日发布。发布后，用户可在无网络环境下查看与编辑内容，网络恢复后系统将自动完成同步。',\n    casual: '3 月 18 日起，断网也能接着干活啦：照看照改，连上网自己就同步好了。',\n  };\n  return inputs.tone === 'plain' ? [] : kit.texts({ t3: words[inputs.tone] });\n}"
+}

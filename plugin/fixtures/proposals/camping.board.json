@@ -1,0 +1,19 @@
+{
+  "format": "open-artifacts-whiteboard",
+  "version": 1,
+  "title": "周末露营清单",
+  "outline": "周末露营清单\n要带什么\n帐篷和地钉\n睡袋，夜里只有 8 度\n营地灯和备用电池\n折叠椅两把\n卡式炉和气罐\n早饭：面包、鸡蛋、咖啡\n急救包和驱蚊水\n垃圾袋，走的时候带走\n周五晚上前在便签上写名字认领",
+  "items": [
+    {"type":"text","id":"t1","x":0,"y":-150,"text":"周末露营清单","size":"large","color":"ink"},
+    {"type":"container","id":"s1","x":-40,"y":-60,"w":860,"h":480,"color":"white","text":"要带什么"},
+    {"type":"note","id":"n1","x":0,"y":0,"w":180,"h":180,"color":"yellow","text":"帐篷和地钉","tilt":0},
+    {"type":"note","id":"n2","x":200,"y":0,"w":180,"h":180,"color":"yellow","text":"睡袋，夜里只有 8 度","tilt":0},
+    {"type":"note","id":"n3","x":400,"y":0,"w":180,"h":180,"color":"peach","text":"营地灯和备用电池","tilt":0},
+    {"type":"note","id":"n4","x":600,"y":0,"w":180,"h":180,"color":"peach","text":"折叠椅两把","tilt":0},
+    {"type":"note","id":"n5","x":0,"y":200,"w":180,"h":180,"color":"green","text":"卡式炉和气罐","tilt":0},
+    {"type":"note","id":"n6","x":200,"y":200,"w":180,"h":180,"color":"green","text":"早饭：面包、鸡蛋、咖啡","tilt":0},
+    {"type":"note","id":"n7","x":400,"y":200,"w":180,"h":180,"color":"blue","text":"急救包和驱蚊水","tilt":0},
+    {"type":"note","id":"n8","x":600,"y":200,"w":180,"h":180,"color":"blue","text":"垃圾袋，走的时候带走","tilt":0},
+    {"type":"text","id":"t2","x":-40,"y":450,"text":"周五晚上前在便签上写名字认领","size":"body","color":"ink"}
+  ]
+}

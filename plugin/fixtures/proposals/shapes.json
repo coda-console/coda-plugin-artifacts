@@ -1,0 +1,91 @@
+{
+  "title": "便签摆成什么形状",
+  "controls": [
+    {
+      "id": "shape",
+      "kind": "choice",
+      "label": "形状",
+      "look": "cards",
+      "value": "now",
+      "options": [
+        {
+          "value": "now",
+          "label": "原样"
+        },
+        {
+          "value": "circle",
+          "label": "圆圈"
+        },
+        {
+          "value": "arch",
+          "label": "拱形"
+        },
+        {
+          "value": "wave",
+          "label": "波浪"
+        }
+      ]
+    },
+    {
+      "id": "gap",
+      "kind": "slider",
+      "label": "松紧",
+      "ends": [
+        "紧凑",
+        "疏朗"
+      ],
+      "min": 8,
+      "max": 80,
+      "step": 4,
+      "value": 24,
+      "when": {
+        "id": "shape",
+        "is": [
+          "circle",
+          "arch",
+          "wave"
+        ]
+      }
+    },
+    {
+      "id": "bend",
+      "kind": "slider",
+      "label": "跟着弯",
+      "ends": [
+        "都摆正",
+        "顺着线"
+      ],
+      "min": 0,
+      "max": 1,
+      "step": 0.1,
+      "value": 0.2,
+      "when": {
+        "id": "shape",
+        "is": [
+          "circle",
+          "arch",
+          "wave"
+        ]
+      }
+    }
+  ],
+  "compute": "function (inputs, artifact, kit) {\n  if (inputs.shape === 'now') return [];\n  const notes = ['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8'];\n  const curves = { circle: kit.circle(), arch: kit.arch(0.35), wave: kit.wave(0.15, 1.5) };\n  // 曲线只管形状，多大由算法按便签的大小和间距定。左上角不动，免得长到上面的标题上去。\n  const placed = kit.along(notes, curves[inputs.shape], { gap: inputs.gap, turn: inputs.bend, anchor: 'top-left' });\n  // 分区贴着新的摆法收放，再把下面的说明推开。\n  return kit.makeRoom(kit.merge(placed, kit.refit('s1', placed)));\n}",
+  "presets": [
+    {
+      "label": "围一圈",
+      "inputs": {
+        "shape": "circle",
+        "gap": 16,
+        "bend": 0
+      }
+    },
+    {
+      "label": "彩虹",
+      "inputs": {
+        "shape": "arch",
+        "gap": 24,
+        "bend": 1
+      }
+    }
+  ]
+}
