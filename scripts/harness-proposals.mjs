@@ -139,11 +139,15 @@ export async function proposalChecks(h) {
     await until('气泡收了', async () => !(await cards()), 3000);
     await h.center('#root [data-wb-id]'); // 白板滑回去，停稳了再往下
   };
-  /** 重新载入这一页，等标记画出来、第一眼的视角定下来（之前上面盖着一层，点不到）。 */
+  /** 重新载入这一页，等第一眼的视角定下来（之前上面盖着一层，点不到）、标记画出来；标记在画面外（手机上打开从左上角看起）就先看全部。 */
   const reload = async (thread) => {
     await h.reload();
-    await until('画出标记', () => h.deepHas(`[data-comment-pin="${thread}"]`), 8000);
-    await until('白板可以交互', () => evaluate(view(), "!document.querySelector('#root [data-wb-veil]')"), 8000);
+    await until('白板可以交互', () => evaluate(view(), "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"), 8000);
+    const drawn = () => h.deepHas(`[data-comment-pin="${thread}"]`);
+    await until('画出标记', drawn, 1000).catch(async () => {
+      await fit();
+      await until('画出标记', drawn, 8000);
+    });
   };
   const open = async (n) => {
     await close();

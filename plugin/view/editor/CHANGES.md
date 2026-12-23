@@ -17,6 +17,18 @@
 | `editor-kit/src/chrome/index.ts`（新增） | 编辑器和宿主往外框交什么：底边、选中条、贴着出的框、临时的一块、看旧版本、名字那一层、让位后的尺寸。 |
 | `editor-kit/src/chrome/examples.ts`（新增） | 各项最短用法，只做类型检查。 |
 | `editor-kit/package.json` | 导出 `./chrome`。 |
+## 2026-12-24：白板打开就读得到，之后画面不自己动
+
+规矩见仓库的 `docs/design.md`「打开时的大小」。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/lib/opening.ts`（新增） | 打开时从哪看起：在 100% 和「正文 16 号画成 11px」（0.6875）之间放得下就居中；放不下就用 0.6875，从内容的左上角摆起。左上角那一屏什么都没有时（思维导图这类），从最上面一行摆起。空白板 100%，原点在内容会开始的地方。 |
+| `whiteboard-editor/src/services/opening-view.ts`（新增），`services/auto-fit.ts`（删除） | 只管打开那一下：幕布拿开之前，内容、量到的尺寸、窗口变了就重摆，拿开以后不再动画面。原来内容变大、窗口变了都会重新铺满。另记一份「打开时摆在哪」：记住的画面还是那一份的，不算人的，下次重新摆；没有这份记录、又缩到看不清的（以前的版本自动铺的），不恢复。 |
+| `whiteboard-editor/src/services/boot.ts`、`services/deep-links.ts` | 接上面两个。打开时指着的元素已经不在了，照平时打开的样子摆，不再铺满整块。 |
+| `editor-kit/src/follow.ts` | 跟随器加 `added(keys)`：只记助手加了哪几个，不动画面。这里的宿主说不出助手在不在忙，原来的提示从来不出现。没听说过助手在忙，就不算在跟随。 |
+| `whiteboard-editor/src/collab/activity.ts`、`services/follow-agent.ts` | 助手写进来的新元素交给跟随器：落在画面外就出现原有的「新增 N 项」，人点了才过去，过去时不缩到看不清（人原来就缩得更小的除外）。 |
+| `whiteboard-editor/src/lib/follow-agent.ts` | 提示里的方位补上中文；点了不会接着跟随，说明跟着改。 |
 
 ## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
 
