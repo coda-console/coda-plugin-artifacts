@@ -64,7 +64,6 @@ export async function readAll({ call, svc, boardsSvc, id }) {
   };
   out.comments = await svc('GET', `/files/${id}/comments`);
   out.deliveries = await svc('GET', `/files/${id}/deliveries`);
-  out.boardsList = await boardsSvc('/list', { session: SESSION });
   out.boardsLast = { s1: await boardsSvc('/last', { session: SESSION }), s2: await boardsSvc('/last', { session: 's2' }), s3: await boardsSvc('/last', { session: 's3' }) };
   out.boardsSessions = await boardsSvc('/sessions', { session: SESSION, id });
   return out;

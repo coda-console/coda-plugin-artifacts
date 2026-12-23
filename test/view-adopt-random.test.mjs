@@ -1,9 +1,9 @@
 // 随机地采纳、改动、撤销、再调，拿模型核对（怎么核对见 support/adopt-rounds.mjs；迟到的提交和别的动作混着来的见 support/adopt-late-rounds.mjs）。种子是固定的；挑出来的毛病另在 view-adopt-cases.test.mjs 里写成一条。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { quicken } from './support/adopt-page.mjs';
 import { lateRounds } from './support/adopt-late-rounds.mjs';
 import { rounds } from './support/adopt-rounds.mjs';
+import { quicken } from './support/rounds.mjs';
 
 test('随机 24 轮：撤销回到采纳前、重做回到撤销前，再调总从采纳前算，自己的步数不少', { timeout: 60_000 }, async () => {
   quicken(10);

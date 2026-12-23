@@ -2,8 +2,8 @@
 // 随机的「改动不重叠」用例里每一行、每个词都独一无二，差异的对齐没有歧义，才能事先算出应该得到什么；重复的行另用例子和不变式覆盖。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diff, lines, mapEnd, mapStart, textHunks, tokens } from '../plugin/lib/text/diff.mjs';
-import { merge3 } from '../plugin/lib/text/merge.mjs';
+import { diff, lineDiff, lines, mapEnd, mapStart, textHunks, tokens } from '../plugin/lib/text/diff.mjs';
+import { merge3, mergeInto } from '../plugin/lib/text/merge.mjs';
 import { random } from './support/random.mjs';
 
 const both = (base, mine, theirs, expected, message) => {
@@ -190,4 +190,63 @@ test('光标用 mapEnd 换算：别人正好插在光标处时光标留在前面
     ['前 甲乙 后', '前 丙丁戊 后', 3, 5],
     ['abc\ndef\n', '新行\nabc\ndef\n', 6, 9],
   ]) assert.equal(mapEnd(textHunks(local, merged), caret), expected, JSON.stringify({ local, merged }));
+});
+
+const applied = (text, changes) => [...changes].reverse().reduce((now, { from, to, insert }) => now.slice(0, from) + insert + now.slice(to), text);
+
+test('照着我的那份要做的改动是确切的：我刚打的字和别人写进来的一样时，只加别人的，不动我的', () => {
+  // 我在末尾打了「。」，别人在前面插进一句也带「。」的话。
+  const base = '甲乙\n';
+  const { text, changes } = mergeInto(base, '甲乙。\n', '别人的话。\n甲乙\n');
+  assert.equal(text, '别人的话。\n甲乙。\n');
+  assert.deepEqual(changes, [{ from: 0, to: 0, insert: '别人的话。\n' }]);
+  // 冲突处两份都在：我的那份原地不动，只插进对方那份。
+  const clash = mergeInto('周五发布。\n', '周六发布。\n', '下周二发布。\n');
+  assert.equal(clash.conflicts.length, 1);
+  assert.ok(clash.changes.every((one) => one.from === one.to), JSON.stringify(clash.changes));
+  assert.equal(applied('周六发布。\n', clash.changes), clash.text);
+});
+
+test('随机：照着做完正好是合并的结果，改动从前到后、不重叠', () => {
+  const r = random(11);
+  for (let round = 0; round < 600; round += 1) {
+    const base = noisy(r);
+    const [mine, theirs] = [scramble(r, base), scramble(r, base)];
+    for (const conflict of ['both', 'mine', 'theirs']) {
+      const { text, changes } = mergeInto(base, mine, theirs, { conflict });
+      assert.equal(applied(mine, changes), text, JSON.stringify({ round, base, mine, theirs, conflict }));
+      for (let i = 1; i < changes.length; i += 1) assert.ok(changes[i - 1].to <= changes[i].from);
+    }
+  }
+});
+
+test('空行不当对齐的地方：删掉一个空行、又改了后面几段，各段仍对着原来那一段', () => {
+  const base = lines('第一段的话。\n\n\n第二段说的事。\n\n第三段讲别的。\n');
+  const next = lines('第一段的话。\n\n第二段说的事，改了。\n\n第三段讲别的，我改的。\n');
+  const pairs = lineDiff(base, next).map((hunk) => [base.slice(hunk.as, hunk.ae).join('').trim(), next.slice(hunk.bs, hunk.be).join('').trim()]);
+  assert.deepEqual(pairs, [['第二段说的事。', '第二段说的事，改了。'], ['第三段讲别的。', '第三段讲别的，我改的。']]);
+  // 两边都改了第三段：标成冲突，不是悄悄留下两份。
+  const { conflicts } = merge3(base.join(''), next.join(''), base.join('').replace('第三段讲别的。', '第三段讲别的，别人改的。'));
+  assert.equal(conflicts.length, 1);
+});
+
+test('换掉的一段两头一样的字不算改；不停在表情中间', () => {
+  assert.deepEqual(textHunks('Check the log first\n', 'Check the long first\n'), [{ oldStart: 12, oldEnd: 12, newStart: 12, newEnd: 13 }]);
+  const [before, after] = ['甲😀乙', '甲😁乙'];
+  for (const hunk of textHunks(before, after)) assert.ok(before.slice(hunk.oldStart, hunk.oldEnd).isWellFormed() && after.slice(hunk.newStart, hunk.newEnd).isWellFormed());
+});
+
+test('列表里删掉一条、又改了下一条：删的是那一整行，不跨到下一行的「- 」上', () => {
+  const [before, after] = ['- 甲条。\n- 乙条。\n- 丙条。\n', '- 乙条，改。\n- 丙条。\n'];
+  assert.deepEqual(textHunks(before, after)[0], { oldStart: 0, oldEnd: 6, newStart: 0, newEnd: 0 });
+  assert.deepEqual(textHunks(after, before)[0], { oldStart: 0, oldEnd: 0, newStart: 0, newEnd: 6 });
+});
+
+test('一边删一节、前面插一段，另一边在中间那段末尾打字：字留在那一段，不并到新插的段上', async () => {
+  const { merge3 } = await import('../plugin/lib/text/merge.mjs');
+  const base = '段1：甲。\n\n段2：乙。\n\n段3：丙。\n\n段4：丁。\n';
+  const theirs = '段1：甲。\n\n新段：插进来的。\n\n段2：乙。\n\n段4：丁。\n';
+  const mine = base.replace('段2：乙。', '段2：乙。打的字。');
+  const wanted = '段1：甲。\n\n新段：插进来的。\n\n段2：乙。打的字。\n\n段4：丁。\n';
+  for (const [a, b] of [[mine, theirs], [theirs, mine]]) assert.deepEqual(merge3(base, a, b), { text: wanted, conflicts: [] });
 });

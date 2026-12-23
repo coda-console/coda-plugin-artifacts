@@ -176,20 +176,54 @@ test('写入编号：重复的编号交回原来的回执，不再执行（回�
   await assert.rejects(buffer.write(id, batch, { actor: 'person', writeId: '' }), { code: 'invalid' });
 });
 
-test('写入编号是重放时唯一的保护：新建的元素没有 ifMatch，重放不盖掉 agent 之后的改动；只记最近 200 个编号', async (t) => {
+test('写入编号是重放时唯一的保护：新建的元素没有 ifMatch，重放不盖掉 agent 之后的改动；回执只留最近 200 份，挤掉的靠版本记录认', async (t) => {
   const { buffer, id } = await start(t);
   const create = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 0, text: '人新建的' } }];
   const first = await buffer.write(id, create, { actor: 'person', writeId: 'new-1' });
   await buffer.write(id, [{ op: 'update', path: 'elements/n1', patch: { text: 'agent 改的' } }], { actor: 'agent' });
   assert.deepEqual(await buffer.write(id, create, { actor: 'person', writeId: 'new-1' }), first);
   assert.equal((await buffer.snapshot(id)).documents.find((doc) => doc.path === 'elements/n1').data.text, 'agent 改的');
-  // 再写 200 批：最早的 new-1 被挤出去，重放就照常执行；最近的还认得。
+  // 再写 200 批：最早的回执被挤出内存。版本记录里还有它的编号：交回现在的内容，不再执行。
   const receipts = [];
   for (let n = 0; n < 200; n += 1) receipts.push(await buffer.write(id, [{ op: 'update', path: 'elements/e4', patch: { text: `第 ${n} 批` } }], { actor: 'person', writeId: `fill-${n}` }));
   assert.deepEqual(await buffer.write(id, [{ op: 'update', path: 'elements/e4', patch: { text: '不该执行' } }], { actor: 'person', writeId: 'fill-199' }), receipts[199]);
   const replayed = await buffer.write(id, create, { actor: 'person', writeId: 'new-1' });
-  assert.ok(replayed.seq > receipts[199].seq);
-  assert.equal((await buffer.snapshot(id)).documents.find((doc) => doc.path === 'elements/n1').data.text, '人新建的');
+  assert.deepEqual([replayed.recorded, replayed.seq, replayed.version], [true, receipts[199].seq, first.version]);
+  assert.equal((await buffer.snapshot(id)).documents.find((doc) => doc.path === 'elements/n1').data.text, 'agent 改的');
+});
+
+test('写入编号记在版本记录里：重启后同号重发交回现在的内容和当初的版本号，不再执行；没改动的写不记，旧版本记的行没有编号、照常执行', async (t) => {
+  const { buffer, id, state, mock } = await start(t);
+  const set = (path, value) => [{ op: 'update', path, patch: { text: value } }];
+  const first = await buffer.write(id, set('elements/e3', '人改的'), { actor: 'person', session: 's1', writeId: 'w1' });
+  await buffer.write(id, [{ op: 'update', path: 'elements/e4', patch: {} }], { actor: 'person', session: 's1', writeId: 'noop' });
+  await buffer.write(id, set('elements/e3', '别人又改的'), { actor: 'agent', session: 's1' });
+  await buffer.close();
+  assert.deepEqual((await readOps(state, id)).filter((line) => line.writeId !== undefined).map((line) => [line.writeId, line.i]), [['w1', 0]]);
+  const restart = async () => {
+    const again = createBuffer({ host: mock.host, state, ...FAST });
+    t.after(() => again.close());
+    return again;
+  };
+  const again = await restart();
+  // 同号的重发，内容一样不一样都只认编号（和在内存里时一样）：第一次碰这个文件就是它，也认得。
+  for (const writes of [set('elements/e3', '人改的'), set('elements/e4', '不该执行')]) {
+    const replayed = await again.write(id, writes, { actor: 'person', session: 's1', writeId: 'w1' });
+    assert.deepEqual([replayed.recorded, replayed.version, replayed.documents['elements/e3'].text], [true, first.version, '别人又改的']);
+  }
+  assert.equal((await again.snapshot(id)).version, first.version + 1);
+  assert.equal((await again.write(id, set('elements/e4', '执行了'), { actor: 'person', session: 's1', writeId: 'noop' })).recorded, undefined);
+  // 这次新写的编号，下一次重启照认。
+  await again.close();
+  const third = await restart();
+  assert.equal((await third.write(id, set('elements/e4', '不该执行'), { actor: 'person', session: 's1', writeId: 'noop' })).recorded, true);
+  // 把编号从记录里抹掉（旧版本写的记录就是这样）：照常执行。
+  await third.close();
+  const log = join(state, 'files', id, 'ops.jsonl');
+  await writeFile(log, (await readFile(log, 'utf8')).replace(/,"writeId":"[^"]*"/g, ''));
+  const old = await restart();
+  const rerun = await old.write(id, set('elements/e3', '旧记录上照常写'), { actor: 'person', session: 's1', writeId: 'w1' });
+  assert.deepEqual([rerun.recorded, rerun.documents['elements/e3'].text], [undefined, '旧记录上照常写']);
 });
 
 test('写回：停手后才落盘，连续改动往后推；写出的文件可再读回，meta.json 记下新哈希', async (t) => {

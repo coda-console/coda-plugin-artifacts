@@ -6,9 +6,9 @@
 // 页面自己撑高的形状（只认这个元素按自己现在的文字算出来的高）、模块补上的先后不算差别；贴纸跟着宿主走，两边都先跟到位再比。
 // 采纳的回答有时一直丢到总时限（写成了的、没写成的都有），面板不确定，连上之后才查清：写成了的和平常一样，没写成的不留空步、不重交。
 // 哪些是采纳挪的，看算法里写着要挪谁，不问产品代码；几笔采纳谁先谁后，看发起的先后。
-import { fileURLToPath } from 'node:url';
-import { adoptPage, core, hurry, panel, quicken } from './adopt-page.mjs';
+import { adoptPage, core, panel } from './adopt-page.mjs';
 import { waitFor } from './mock-coda.mjs';
+import { hurry, rng, roundsCli, runRounds } from './rounds.mjs';
 
 const META = 'board/meta';
 const pathOf = (id) => `elements/${id}`;
@@ -141,10 +141,7 @@ function writesOf(step, docs) {
 
 /** 跑一轮；回答 { problems, tags }：差在哪，这一轮走到了什么。`always`：每次采纳都走这条路线。 */
 export async function round(t, seed, always) {
-  let state = (seed * 7919 + 17) % 2147483647;
-  const random = (n) => (state = (state * 48271) % 2147483647) % n;
-  const chance = (percent) => random(100) < percent;
-  const pick = (list) => list[random(list.length)];
+  const { random, chance, pick } = rng(seed);
   const log = [];
   const tags = new Set();
   const problems = [];
@@ -727,32 +724,7 @@ export async function round(t, seed, always) {
   return { problems, log, tags };
 }
 
-/** 从 `seed` 起跑到 `more(跑了几轮)` 说停；回答 { rounds, failed: [{ seed, problems, log }], tags }。`always` 见 round。 */
-export async function rounds(seed, more, always) {
-  const failed = [];
-  const tags = new Map();
-  let count = 0;
-  for (; more(count); count += 1) {
-    const cleanups = [];
-    let result;
-    try {
-      result = await round({ after: (run) => cleanups.unshift(run) }, seed + count, always);
-    } catch (error) {
-      result = { problems: [`出错：${error.stack}`], log: [], tags: [] };
-    }
-    for (const run of cleanups) await run();
-    for (const tag of result.tags) tags.set(tag, (tags.get(tag) ?? 0) + 1);
-    if (result.problems.length > 0) failed.push({ seed: seed + count, ...result });
-  }
-  return { rounds: count, failed, tags };
-}
+/** 从 `seed` 起跑到 `more(跑了几轮)` 说停；`always` 见 round。 */
+export const rounds = (seed, more, always) => runRounds((t, one) => round(t, one, always), seed, more);
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [seed, seconds, times = 10] = process.argv.slice(2, 5).map(Number);
-  quicken(times);
-  const until = performance.now() + seconds * 1000;
-  const { rounds: count, failed, tags } = await rounds(seed, () => performance.now() < until, process.argv[5]);
-  for (const { seed, problems, log } of failed) console.log(`✖ ${seed}\n  ${[...log, ...problems.map((one) => `→ ${one}`)].join('\n  ')}`);
-  console.log(`从 ${seed} 起 ${count} 轮，${failed.length} 轮不对；${[...tags].map(([tag, times]) => `${tag} ${times}`).join('，')}`);
-  process.exit(failed.length > 0 ? 1 : 0);
-}
+await roundsCli(import.meta.url, (t, seed) => round(t, seed, process.argv[5]));

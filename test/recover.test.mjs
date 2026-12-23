@@ -31,11 +31,11 @@ const lines = (ops) => readLines(ops);
 const marks = async (ops) => (await lines(ops)).filter((line) => line.type === 'written');
 
 // 一批记上了的改动（版本 v）：changes 是 路径 → 新值（null 删掉），before 取 `documents`。
-async function commit(env, v, changes, documents, actor = 'person') {
+async function commit(env, v, changes, documents, actor = 'person', writeId = undefined) {
   const b = randomBytes(6).toString('hex');
   const entries = Object.entries(changes).map(([path, after], i, all) => ({
     at: new Date().toISOString(), file: env.id, actor, session: 's1', op: after === null ? 'delete' : 'set', path,
-    id: path.startsWith('elements/') ? path.slice(9) : null, before: documents.get(path) ?? null, after, v, b, i, n: all.length, blobs: 1,
+    id: path.startsWith('elements/') ? path.slice(9) : null, before: documents.get(path) ?? null, after, v, b, i, n: all.length, blobs: 1, ...(i === 0 ? { writeId } : {}),
   }));
   await appendFile(env.ops, entries.map((entry) => JSON.stringify(entry) + '\n').join(''));
   const next = new Map(documents);
@@ -130,6 +130,44 @@ test('d：没写回期间文件又被外部改了：以最后写回的为底按�
   assert.deepEqual(new Map([...(await stateAt(env.state, env.id, 3))].sort()), new Map([...items].sort()), '最新版本和文件一致');
   assert.equal((await marks(env.ops)).at(-1).hash, sha256(await readFile(env.file, 'utf8')));
   await settled(t, env, buffer);
+});
+
+// 写入编号：恢复时没写进文件的那一批（和磁盘上的改动撞了、或放弃恢复）不能再当「写过了」交回，否则人的字就没了。
+const resend = (buffer, id, path, value) => buffer.write(id, [{ op: 'update', path, patch: { text: value }, ifMatch: '0'.repeat(64) }], { actor: 'person', session: 's1', writeId: 'w' });
+
+for (const [name, theirs, recognized] of [['磁盘上改的是别的元素', 'elements/e4', true], ['磁盘上改的是同一个元素', 'elements/e3', false]]) {
+  test(`写入编号与恢复：没写回期间${name}，重启后那个编号${recognized ? '照认' : '不再认'}`, async (t) => {
+    const env = await prepare();
+    const doc = (path, value) => ({ ...env.parsed.documents.get(path), text: value });
+    await commit(env, 2, { 'elements/e3': doc('elements/e3', '日志里改的') }, env.parsed.documents, 'person', 'w');
+    const external = new Map(env.parsed.documents);
+    external.set(theirs, doc(theirs, '文件里改的'));
+    await writeFile(env.file, boardFormat.serialize(external, env.parsed.context));
+    const { buffer, id } = await reopen(t, env);
+    const check = async (buffer) => {
+      if (!recognized) return assert.rejects(resend(buffer, id, 'elements/e3', '日志里改的'), { code: 'conflict' });
+      const replayed = await resend(buffer, id, 'elements/e3', '日志里改的');
+      assert.deepEqual([replayed.recorded, replayed.version, replayed.documents['elements/e3'].text], [true, 2, '日志里改的']);
+    };
+    await check(buffer);
+    await buffer.close(); // 写回标记记上之后再载入一次，结论不变（靠记下的 conflict 行）
+    await check((await reopen(t, env)).buffer);
+  });
+}
+
+test('写入编号与恢复：放弃恢复的那一批，编号不再认，这次和下次载入都一样', async (t) => {
+  const env = await prepare();
+  const e3 = { ...env.parsed.documents.get('elements/e3'), text: '没写回的' };
+  await commit(env, 2, { 'elements/e3': e3 }, env.parsed.documents, 'person', 'w');
+  // 让这一批补不回来：引用一个不在的 blob。
+  const rows = (await readFile(env.ops, 'utf8')).trimEnd().split('\n');
+  rows[rows.length - 1] = JSON.stringify({ ...JSON.parse(rows.at(-1)), after: { ...e3, text: { $blob: '0'.repeat(64) } } });
+  await writeFile(env.ops, `${rows.join('\n')}\n`);
+  const { buffer, id } = await reopen(t, env);
+  assert.equal((await lines(env.ops)).at(-1).type, 'recovery_skipped');
+  await assert.rejects(resend(buffer, id, 'elements/e3', '没写回的'), { code: 'conflict' });
+  await buffer.close();
+  await assert.rejects(resend((await reopen(t, env)).buffer, id, 'elements/e3', '没写回的'), { code: 'conflict' });
 });
 
 test('e：文件被外部删了：载入以 not_found 失败，不重新建文件；历史照样能读', async (t) => {

@@ -1,6 +1,8 @@
 // 假的文本适配器（只在测试里用，不进 plugin/）：一个文件一份整文本，在内核里包成 { text } 放进一个文档（路径 text/body）。
 // 实现适配器接口（plugin/lib/formats/index.mjs 开头的注释）的全部成员，用 registerFormat 登记后，缓冲层就能打开 .fake.txt 文件。
 // 它用来在整份文本（Markdown）接进来之前，试出内核哪些环节还只认白板（见 test/text-format.test.mjs）。
+import { splices } from '../../plugin/lib/text/splices.mjs';
+
 export const TEXT_PATH = 'text/body';
 
 export const textFormat = Object.freeze({
@@ -10,6 +12,7 @@ export const textFormat = Object.freeze({
   limits: { entities: 1000, documentBytes: 1_048_576 },
   isPath: (path) => path === TEXT_PATH,
   isPersisted: (path) => path === TEXT_PATH,
+  partialReads: true, // 写到一半的文件也是合法的文字
   // 整份文本是一个文档，没有按个数限额的实体。
   entityId: () => null,
   countEntities: () => 0,
@@ -19,6 +22,7 @@ export const textFormat = Object.freeze({
   // 整份文本没法按字段合并：外部和内存两边都改了，以文件为准并记冲突。
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,
+  diffText: splices,
   // 版本列表上一条只说改没改文本。
   summarize: (changes) => ({ changed: changes.length > 0 }),
   normalize: () => new Map(),

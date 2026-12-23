@@ -32,7 +32,11 @@ export function failAppend(path, type) {
 /** 读 `path` 失败（默认是打开的文件太多）。 */
 export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => file === path, code);
 
-export const failRename = (target) => patch('rename', (from, to) => to === target, 'EACCES');
+/** 改名到 `target` 失败；`skip`：头几次照常成。 */
+export const failRename = (target, skip = 0) => {
+  let seen = 0;
+  return patch('rename', (from, to) => to === target && seen++ >= skip, 'EACCES');
+};
 
 /**
  * 从头到尾看着一个进程写盘（随机测试用）。记下往 `log` 追加成了什么（accepted）、没成什么（rejected）、把临时文件改名到

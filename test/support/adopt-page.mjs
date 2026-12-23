@@ -4,6 +4,7 @@ import { setMaxListeners } from 'node:events';
 import { nodeSpawn } from '../../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectDb } from '../../plugin/view/host/capabilities/db.mjs';
 import { connectProposals } from '../../plugin/view/host/capabilities/proposals.mjs';
+import { board } from '../../plugin/view/host/formats/board.mjs';
 import { proposalsFor } from '../../plugin/lib/proposals.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
@@ -32,6 +33,7 @@ globalThis.window ??= new EventTarget();
 setMaxListeners(0, globalThis.window);
 globalThis.requestAnimationFrame ??= (run) => setTimeout(run, 0);
 export const panel = await load(`${EDITOR}collab/proposal-panel`);
+const format = await board.proposal();
 const { changeElements, useBoard } = await load(`${EDITOR}state/board`);
 const { useHistory } = await load(`${EDITOR}state/history`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
@@ -46,18 +48,6 @@ const withDocument = (run) => {
     delete globalThis.document;
   }
 };
-
-// 「最多等 10 秒」的那几处：平常等不到头，别让它们拖着进程不退；hurry 让它们只等这么久（毫秒），回答恢复的函数。
-const realTimeout = globalThis.setTimeout;
-let longest = 10_000;
-let pace = 1;
-globalThis.setTimeout = (run, wait, ...rest) => (wait === 10_000 ? realTimeout(run, longest, ...rest).unref() : realTimeout(run, (wait ?? 0) / pace, ...rest));
-/** 等的都按这个倍数缩短（攒一批、等停顿、过会儿再试），好多跑几轮。 */
-export const quicken = (times) => (pace = times);
-export function hurry(ms) {
-  longest = ms;
-  return () => (longest = 10_000);
-}
 
 /** 一份白板（`elements`：路径 → 文档；不给就用示例）、一块面板（`second`：再来一块，这是它的算法）。回答的 open() 打开一页（再开就是重新载入）。 */
 export async function adoptPage(t, { compute, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }] }) {
@@ -108,6 +98,7 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     }
     if (path.endsWith('/commit')) sent += 1;
     if (LOOKUP.test(path)) asked += 1;
+    if (lostFor?.test(path)) throw new TypeError('断开');
     if (holdOf(path)?.before) await holdOf(path).promise;
     if (out && /\/operations\/[^/]+$/.test(path)) {
       if (out.lookups === true) return lose(out);
@@ -125,8 +116,10 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
   let sent = 0;
   let asked = 0;
   let forgotten = false;
+  let lostFor = null;
   let close = async () => {};
   t.after(async () => {
+    for (const { resolve } of held.values()) resolve();
     held.clear();
     await close();
     globalThis.fetch = realFetch;
@@ -137,7 +130,7 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     let deaf = false;
     let tell;
     let relist = null;
-    const link = connectProposals({ id, session: 's1', spawn: nodeSpawn, limits });
+    const link = connectProposals({ id, session: 's1', format, spawn: nodeSpawn, limits });
     // deaf 是 'stream' 时只有事件流没到，请求（重读、这一页自己的写）照常有回答。
     const db = await connectDb({ id, session: 's1', report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
     page.session = {
@@ -170,12 +163,13 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     const sync = syncForProposals();
     const places = new Set();
     const taken = []; // 占过的，先占的在前
+    const landed = new Set(); // 放进了那一步的
     const { reserve } = sync;
     sync.reserve = (there) => {
       const fill = reserve(there);
       places.add(fill);
       taken.push(fill);
-      return (step) => (places.delete(fill), fill(step));
+      return (step) => (places.delete(fill), step && landed.add(fill), fill(step));
     };
     return {
       /** 撤销栈里占着、还没有着落的位置有几个。 */
@@ -185,10 +179,16 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
         const last = [...places].at(-1);
         return () => places.has(last);
       },
-      /** 接下来占的第一个位置还空着没有（还没占也算）：回答一个问它的函数。 */
+      /** 现在占着的几个里还有没有空着的：回答一个问它们的函数。 */
+      anyPlace() {
+        const now = [...places];
+        return () => now.some((one) => places.has(one));
+      },
+      /** 接下来占的第一个位置还空着没有（还没占也算）：回答一个问它的函数，`gone()` 问它是不是没放进东西就还掉了。 */
       nextPlace() {
         const index = taken.length;
-        return () => index >= taken.length || places.has(taken[index]);
+        const open = () => index >= taken.length || places.has(taken[index]);
+        return Object.assign(open, { gone: () => !open() && !landed.has(taken[index]) });
       },
       /** 换成开着另一块（`false`：换回来，`null`：都关掉）。 */
       swap: (on = true) => panel.setOpen(on === null ? null : found(on ? other : proposal)),
@@ -264,6 +264,8 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
         gate.resolve();
       };
     },
+    /** 地址配得上这个式子的请求都连不上（`null`：恢复）。 */
+    block: (end) => (lostFor = end),
     /** 删掉面板挂着的那条批注。 */
     async discard(one = thread) {
       const { status, body } = await env.svc('POST', `/files/${id}/comments/remove`, { thread: one });

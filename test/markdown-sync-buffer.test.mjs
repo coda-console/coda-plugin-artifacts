@@ -1,12 +1,14 @@
 // 同步核心接在真的缓冲层上：409、writeId 回执、change 事件、服务重启后的纪元，都照缓冲层现在的行为走。
 // 人经 POST /write 的同一条路写（actor: person），助手经 text-tools 的局部替换和整份重写，外部程序直接改文件。
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import test, { after } from 'node:test';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { createTextTools } from '../plugin/lib/text-tools.mjs';
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../plugin/lib/text/sync.mjs';
@@ -16,7 +18,6 @@ import { fakeEditor, tick, virtualClock } from './support/sync-world.mjs';
 
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const NAME = 'notes.md';
-after(registerFormat(markdownFormat));
 
 async function start(t, content, { rng = null, lost = 0 } = {}) {
   const env = await setup();
@@ -36,12 +37,29 @@ async function start(t, content, { rng = null, lost = 0 } = {}) {
     return promise;
   };
   const stats = { writes: 0, lost: 0, conflicts: 0, rejected: 0 };
+  let crash = null; // 下一次写交给一个会被掐掉的进程：{ mode, meanwhile }
+  const child = fileURLToPath(new URL('./support/crash-write-id.mjs', import.meta.url));
+  /** 模块换成子进程做这次写、在 `mode` 那一刻被掐；重起之后、视图重发之前，别人做 `meanwhile`。 */
+  const crashing = async (body, { mode, meanwhile }) => {
+    await shutdown();
+    const died = await promisify(execFile)(process.execPath, [child, env.state, env.workspace, mode, JSON.stringify(body)]).catch((error) => error);
+    assert.equal(died.signal, 'SIGKILL', died.stderr);
+    await boot();
+    await meanwhile();
+    await subscribe();
+    throw new Error('回执没回来');
+  };
   const transport = serviceTransport({
     path: TEXT_PATH,
     session: 's1',
     origin: 'page',
     post: (body) => track((async () => {
       stats.writes += 1;
+      if (crash) {
+        const now = crash;
+        crash = null;
+        return crashing(body, now);
+      }
       let receipt;
       try {
         receipt = await buffer.write(id, body.writes, { actor: 'person', session: body.session, origin: body.origin, writeId: body.writeId });
@@ -78,6 +96,15 @@ async function start(t, content, { rng = null, lost = 0 } = {}) {
       }
     }
   };
+  const shutdown = async () => {
+    disconnect();
+    await buffer.close();
+  };
+  const boot = async () => {
+    buffer = open();
+    tools = createTextTools({ host: env.mock.host, buffer, comments: comments() });
+    await buffer.open({ session: 's1', path: NAME });
+  };
   const drain = async () => {
     while (busy.size > 0) await Promise.allSettled([...busy]);
     await tick();
@@ -103,15 +130,13 @@ async function start(t, content, { rng = null, lost = 0 } = {}) {
     },
     read: () => tools.read({ file: NAME }, 's1'),
     flush: () => buffer.close(),
-    /** 服务重启：先写回文件，换一个缓冲层（新纪元，writeId 记录没了）。 */
+    /** 服务重启：先写回文件，换一个缓冲层（新纪元；内存里的回执没了，编号还在版本记录里）。 */
     async restart() {
-      disconnect();
-      await buffer.close();
-      buffer = open();
-      tools = createTextTools({ host: env.mock.host, buffer, comments: comments() });
-      await buffer.open({ session: 's1', path: NAME });
+      await shutdown();
+      await boot();
       await subscribe();
     },
+    crashNextWrite: (mode, meanwhile) => void (crash = { mode, meanwhile }),
   };
 }
 
@@ -152,11 +177,11 @@ test('真缓冲层：写进去了、回执丢了、服务重启、人又接着�
   assert.equal(await env.text(), '开头甲。\n');
   await env.restart();
   type(env, 3, '乙');
-  // 重启后仍然丢回执，重发的那次撞 409（新纪元不认得 writeId）。
+  // 重启后重发的那次：编号从版本记录里认得，不撞 409（回执照样丢，接着重发）。
   await env.run(20_000);
   await env.deliver();
   await env.run(20_000);
-  assert.equal(env.stats.rejected, 1, '重启后重发要撞上 409');
+  assert.equal(env.stats.rejected, 0, '编号认得，不用靠 409 再合一次');
   assert.equal(env.editor.text(), '开头甲乙。\n');
   assert.equal(await env.text(), '开头甲乙。\n');
   assert.deepEqual(env.sync.state().conflicts, []);
@@ -201,3 +226,51 @@ test('真缓冲层：随机交错，人改双数段，助手改单数段，回�
     assert.deepEqual(env.sync.state().conflicts, [], `种子 ${seed}`);
   }
 });
+
+// 掐进程：写进版本记录之前、写到一半、之后（回执发出之前）、随机时刻。模块重起后别人接着改，视图用原编号重发。
+// 两种「别人」：改了人改过的同一行；在别处写了和人一模一样的一整行。人的那一处、别人的那一处都不多不少正好一份。
+const BASE = '开头。\n\n中间的一段话。\n\n结尾。\n';
+const SAME = '一模一样的整行。';
+const CASES = [
+  {
+    name: '别人改了同一行',
+    person: (text) => [text.indexOf('话。') + 1, '（人）'],
+    other: { old: '中间的', new: '中间的那' },
+    expected: '开头。又\n\n中间的那一段话（人）。\n\n结尾。\n',
+  },
+  {
+    name: '别人在别处写了一模一样的整行',
+    person: (text) => [text.indexOf('中间'), `${SAME}\n\n`],
+    other: { old: '结尾。', new: `结尾。\n\n${SAME}` },
+    expected: `开头。又\n\n${SAME}\n\n中间的一段话。\n\n结尾。\n\n${SAME}\n`,
+  },
+];
+for (const mode of ['before', 'half', 'after', 'random']) {
+  for (const one of CASES) {
+    const when = { before: '写进版本记录之前掐掉', half: '版本记录写到一半掐掉', after: '写进记录之后、回执发出之前掐掉', random: '随机时刻掐掉' }[mode];
+    test(`${when}，${one.name}：两边都正好一份`, async (t) => {
+      const rng = random(mode === 'random' ? 41 : 1);
+      for (const kill of mode === 'random' ? Array.from({ length: 6 }, () => String(rng.int(60))) : [mode]) {
+        const env = await start(t, BASE);
+        env.crashNextWrite(kill, async () => {
+          assert.equal((await env.agent({ edits: [one.other] })).written, true);
+        });
+        type(env, ...one.person(env.editor.text()));
+        await env.run(850); // 发出去、进程被掐、重起、别人改完
+        type(env, env.editor.text().indexOf('开头。') + 3, '又'); // 重发之前人又接着打
+        for (let i = 0; i < 3; i += 1) {
+          await env.run(30_000);
+          await env.deliver();
+        }
+        await env.run(30_000);
+        assert.equal(env.sync.state().status, 'saved', `掐在 ${kill}`);
+        assert.equal(await env.text(), one.expected, `掐在 ${kill}`);
+        assert.equal(env.editor.text(), one.expected, `掐在 ${kill}`);
+        assert.deepEqual(env.sync.state().conflicts, [], `掐在 ${kill}`);
+        if (mode !== 'random') assert.equal(env.stats.rejected, mode === 'after' ? 0 : 1, '没记上的撞 409 重新合并，记上了的认编号');
+        await env.flush();
+        assert.equal(await readFile(env.file, 'utf8'), one.expected, `掐在 ${kill}`);
+      }
+    });
+  }
+}

@@ -4,9 +4,9 @@
 // 面板列表、查回执的回答有时扣着不放，撤销常常赶在改动刚到这一页的时候按。
 // 每个动作写的都是没出现过的值，而且各写各的字段（自己改 a 的字，采纳挪 b，别人改 c 的颜色和高），所以撤销退的是哪一步，看白板就知道。
 // 模型是一条撤销栈和一条重做栈。一次采纳在这一页的白板上看得见（或者这一页从头重读，版本跳过了它）起排进栈；迟到的写没写成问模块，不猜。
-import { fileURLToPath } from 'node:url';
-import { adoptPage, LOOKUP, panel, quicken } from './adopt-page.mjs';
+import { adoptPage, LOOKUP, panel } from './adopt-page.mjs';
 import { waitFor } from './mock-coda.mjs';
+import { rng, roundsCli, runRounds } from './rounds.mjs';
 
 const note = (x) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '起先', color: 'yellow' });
 const BOARD = { 'elements/a': note(0), 'elements/b': note(200), 'elements/c': note(400) };
@@ -15,9 +15,7 @@ const CONTROLS = [{ id: 'times', kind: 'slider', label: '挪到', min: 1, max: 9
 
 /** 跑一轮；回答 { problems, tags, log }。 */
 export async function round(t, seed) {
-  let state = (seed * 7919 + 17) % 2147483647;
-  const random = (n) => (state = (state * 48271) % 2147483647) % n;
-  const chance = (percent) => random(100) < percent;
+  const { random, chance } = rng(seed);
   const [log, problems, tags] = [[], [], new Set()];
   const env = await adoptPage(t, { compute: COMPUTE, elements: BOARD, controls: CONTROLS });
   const view = await env.open();
@@ -26,11 +24,11 @@ export async function round(t, seed) {
   let done = []; // 撤销栈，后做的在后：{ field, from, to }
   let redo = [];
   let waiting = 0; // 撤销里还没动手、等着查清的有几个（redo 末尾那几步）
-  let unknown = () => false; // 它们等的那个位置还空着没有
+  let unknown = () => false; // 它们等的那几个位置还有没有空着的：上面的还掉了，接着等下面一个
   let older = []; // 采纳到了、还没查清时，之前撤销过的几步还能重做；查清了才清掉
   let open = () => false; // 那个位置还空着没有
-  let late = null; // 堵在路上、说过没写进去的：{ deliver, to }
-  let coming = null; // 写成了、还没排进栈的一次采纳：{ to, place }，`place`：它的位置还空着没有（不给：最后占的那个）
+  let late = null; // 堵在路上、说过没写进去的：{ deliver, to, place }
+  let coming = null; // 写成了、还没排进栈的一次采纳：{ to, place }，`place`：它的位置还空着没有（不给，或者已经还掉了：补查时最后占的那个）
   let cut = false;
   let where = { proposal: env.proposal, thread: env.thread }; // 现在的面板；null：批注删了
   const holds = new Set();
@@ -64,7 +62,8 @@ export async function round(t, seed) {
   const join = () => {
     const undone = redo.slice(0, redo.length - (waits() ? waiting : 0));
     push({ field: 'b', to: coming.to });
-    [older, open] = [undone, coming.place ?? (view.places() > 0 ? view.lastPlace() : () => false)];
+    const kept = coming.place && !coming.place.gone();
+    [older, open] = [undone, kept ? coming.place : view.places() > 0 ? view.lastPlace() : () => false];
     coming = null;
   };
   /** 现在这块面板的状态。 */
@@ -104,7 +103,7 @@ export async function round(t, seed) {
     if (!step) return;
     // 没有当场退：结果还没查清，等着。
     if (view.history().redoDepth === depth) {
-      if (!waits()) unknown = view.lastPlace();
+      if (!waits()) unknown = view.anyPlace();
       waiting += 1;
       tags.add('撤销等着');
     }
@@ -174,13 +173,14 @@ export async function round(t, seed) {
       const to = 1000 + (fresh += 1);
       if (problems.length > 0 || !(await ready(to))) return;
       const outage = env.outage('late', { bridge: chance(50) });
+      const place = view.nextPlace();
       await view.adopt();
       outage.over();
       // 有时那次「没有」还在路上，提交就落进去了。
       if (chance(25)) {
-        const lookup = hold(LOOKUP);
+        hold(LOOKUP);
         await env.sleep(random(30));
-        late = { deliver: outage.deliver, to, lookup };
+        late = { deliver: outage.deliver, to, place }; // 位置多半还占着，更早那几次补查占的在它上面
         tags.add('「没有」还在路上');
         return ACTIONS.迟到();
       }
@@ -191,7 +191,7 @@ export async function round(t, seed) {
     },
     迟到: async () => {
       if (!late) return;
-      const { deliver, to } = late;
+      const { deliver, to, place } = late;
       late = null;
       if (own) await view.doc.flush();
       own = false;
@@ -200,7 +200,7 @@ export async function round(t, seed) {
       if (chance(40)) hold(LOOKUP);
       if (!(await deliver())) return void tags.add('迟到的没写进去');
       tags.add(`迟到的写进去了${cut ? '（断着）' : ''}`);
-      coming = { to };
+      coming = { to, place };
       if (!cut) await seen(true);
       if (list && chance(35)) {
         const what = chance(50) ? '删批注' : '换面板';
@@ -252,32 +252,7 @@ export async function round(t, seed) {
   return { problems, tags, log };
 }
 
-/** 从 `seed` 起跑到 `more(跑了几轮)` 说停；回答 { rounds, failed: [{ seed, problems, log }], tags }。 */
-export async function lateRounds(seed, more) {
-  const failed = [];
-  const tags = new Map();
-  let count = 0;
-  for (; more(count); count += 1) {
-    const cleanups = [];
-    let result;
-    try {
-      result = await round({ after: (run) => cleanups.unshift(run) }, seed + count);
-    } catch (error) {
-      result = { problems: [`出错：${error.stack}`], log: [], tags: [] };
-    }
-    for (const run of cleanups) await run();
-    for (const tag of result.tags) tags.set(tag, (tags.get(tag) ?? 0) + 1);
-    if (result.problems.length > 0) failed.push({ seed: seed + count, problems: result.problems, log: result.log });
-  }
-  return { rounds: count, failed, tags };
-}
+/** 从 `seed` 起跑到 `more(跑了几轮)` 说停。 */
+export const lateRounds = (seed, more) => runRounds(round, seed, more);
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [seed, seconds, times = 10] = process.argv.slice(2, 5).map(Number);
-  quicken(times);
-  const until = performance.now() + seconds * 1000;
-  const { rounds, failed, tags } = await lateRounds(seed, () => performance.now() < until);
-  for (const one of failed.slice(0, 5)) console.log(`✖ ${one.seed}\n  ${[one.log.join(' '), ...one.problems.map((problem) => `→ ${problem}`)].join('\n  ')}`);
-  console.log(`从 ${seed} 起 ${rounds} 轮，${failed.length} 轮不对；${[...tags].map(([tag, times]) => `${tag} ${times}`).join('，')}`);
-  process.exit(failed.length > 0 ? 1 : 0);
-}
+await roundsCli(import.meta.url, round);

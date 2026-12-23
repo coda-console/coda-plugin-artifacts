@@ -128,7 +128,28 @@ test('写进去了、回执丢了、服务重启过，人又接着打：已经�
   assert.deepEqual(w.sync.state().conflicts, []);
 });
 
-// 「写进去没有」猜错时只许多出一份，不许删掉人的字：别人新写的话里恰好有同样的字，不能当成自己那次写进去了。
+test('写进去了、回执丢了，重启后模块不认得那个编号（如旧版本写的记录）：撞 409 重新合并，只会多出、不会少字', async () => {
+  const w = world({ raw: '开头。\n' });
+  const write = w.server.write;
+  let first = true;
+  w.server.write = (request) => {
+    if (!first) return write(request);
+    first = false;
+    write(request);
+    w.server.restart({ forget: true });
+    serverEdit(w.server, 'agent', (text) => `${text}结尾。\n`);
+    throw new Error('回执没回来');
+  };
+  w.server.publish = () => {};
+  type(w, '开头', '甲');
+  await settled(w);
+  // 只会多出一份（两边改在挨着的行上，各留各的，标成冲突给人收拾），不会少字。
+  assert.equal(w.sync.state().conflicts.length, 1);
+  assert.equal(w.editor.text(), '开头甲。\n开头甲。\n结尾。\n');
+  assert.equal(w.server.now().text, w.editor.text());
+});
+
+// 请求压根没到模块：别人新写的话里恰好有同样的字，不能当成自己那次写进去了。编号没记过，重发撞 409 后合并。
 for (const [name, typed, theirs] of [
   ['别处加了含同样几个字的话', '好的', '今天很好，是的。'],
   ['同一行后面加了含同样几个字的话', '好的', null],
@@ -154,7 +175,7 @@ for (const [name, typed, theirs] of [
     await settled(w);
     const count = (text) => text.split(typed.trim()).length - 1;
     const wanted = count(raw) + 1 + (theirs?.includes(typed.trim()) ? 1 : 0);
-    assert.ok(count(w.editor.text()) >= wanted, `「${typed.trim()}」应有至少 ${wanted} 处：${JSON.stringify(w.editor.text())}`);
+    assert.equal(count(w.editor.text()), wanted, `「${typed.trim()}」应正好 ${wanted} 处：${JSON.stringify(w.editor.text())}`);
   });
 }
 
@@ -229,6 +250,44 @@ test('服务端拒收（太大之类）不反复重交，人再改了才再试',
   w.server.write = write;
   type(w, '甲乙', '丙');
   await settled(w);
+});
+
+test('拒收之后别处把它删短了：可能就收了，不等人再打字就再交一次', async () => {
+  const w = world({ raw: '甲\n丁丁丁\n' });
+  const write = w.server.write;
+  w.server.write = () => { throw Object.assign(new Error('太大'), { code: 'invalid' }); };
+  type(w, '甲', '乙');
+  await w.clock.run();
+  assert.equal(w.sync.state().status, 'error');
+  w.server.write = write;
+  serverEdit(w.server, 'agent', (text) => text.replace('丁丁丁\n', ''));
+  await w.clock.run();
+  assert.deepEqual([w.server.now().text, w.sync.state().status], ['甲乙\n', 'saved']);
+});
+
+test('拒收之后重连时再交一次，收下了就不再算没存下', async () => {
+  const w = world({ raw: '甲\n' });
+  const write = w.server.write;
+  w.server.write = () => { throw Object.assign(new Error('记不下来'), { code: 'log_failed' }); };
+  type(w, '甲', '乙');
+  await w.clock.run();
+  assert.equal(w.sync.state().status, 'error');
+  w.server.write = write;
+  w.sync.flush();
+  assert.equal(w.sync.state().status, 'saving');
+  await w.clock.run();
+  assert.deepEqual([w.server.now().text, w.sync.state().status], ['甲乙\n', 'saved']);
+});
+
+test('拒收之后别处的改动合完没有要交的了：不再算没存下', async () => {
+  const w = world({ raw: '甲\n' });
+  w.server.write = () => { throw Object.assign(new Error('太大'), { code: 'invalid' }); };
+  type(w, '甲', '乙');
+  await w.clock.run();
+  assert.equal(w.sync.state().status, 'error');
+  serverEdit(w.server, 'agent', () => '甲乙\n');
+  await w.clock.run();
+  assert.deepEqual([w.editor.text(), w.sync.state().status], ['甲乙\n', 'saved']);
 });
 
 test('文件删掉了：不把手上的字当空文件合并掉，也不再交', async () => {
@@ -378,7 +437,6 @@ async function scenario(seed, { paragraphs: count = 6, steps = 60, owner, chance
   }
   const at = { writes: w.stats.writes, published: w.stats.published };
   await w.clock.run(w.clock.now() + 600_000);
-  if (w.clock.size() && process.env.DBG) { console.log(seed, w.sync.state(), w.stats, JSON.stringify(w.sync.base()), JSON.stringify(w.server.now()), JSON.stringify(w.editor.text())); process.exit(1); }
   assert.equal(w.clock.size(), 0, '人停手以后定时器要清空');
   assert.equal(w.sync.state().status, 'saved', `种子 ${seed}`);
   assert.equal(w.editor.text(), toEditor(w.server.now().text), `种子 ${seed}：两边要一致`);
@@ -428,14 +486,116 @@ test('随机交错，随处改：每个记号都在；重复出现的落在标�
   assert.ok(conflicted > 30, `只有 ${conflicted} 个种子遇到冲突`);
 });
 
-test('随机交错，各方插的是同样几个字、服务常重启：每个字的个数只许多、不许少', async () => {
+test('随机交错，各方插的是同样几个字、服务常重启：编号认得，每个字的个数正好', async () => {
   const WORDS = ['好', '的', '是', '很'];
   const of = (text, word) => text.split(word).length - 1;
   for (let seed = 1; seed <= 150; seed += 1) {
     const { w, tokens } = await scenario(seed, { owner: APART, words: WORDS, restarts: 0.1, chance: { lostRequest: 0.25, lostResponse: 0.3 } });
     for (const word of WORDS) {
       const wanted = of(tokens.join(''), word);
-      assert.ok(of(w.editor.text(), word) >= wanted, `种子 ${seed}：「${word}」插了 ${wanted} 次，只剩 ${of(w.editor.text(), word)} 个`);
+      assert.equal(of(w.editor.text(), word), wanted, `种子 ${seed}：「${word}」插了 ${wanted} 次，现在 ${of(w.editor.text(), word)} 个`);
     }
   }
+});
+
+const clash = async () => {
+  const w = world({ raw: '# 题\n\n周五发布。\n\n结尾。\n' });
+  type(w, '周', '一或周');
+  serverEdit(w.server, 'agent', (text) => text.replace('周五发布。', '下周二发布。'));
+  await settled(w);
+  return w;
+};
+
+test('冲突里的两份都能接着改：选一份时留的是它现在的样子，另一份只是删掉', async () => {
+  for (const side of ['mine', 'theirs']) {
+    const w = await clash();
+    type(w, '一或周五', '下午');
+    type(w, '下周二', '上午');
+    const [one] = w.sync.conflicts();
+    assert.deepEqual([one.mine, one.theirs], ['周一或周五下午发布。\n', '下周二上午发布。\n']);
+    assert.deepEqual(one.parts.map((part) => w.editor.text().slice(part.from, part.to)).sort(), ['周一或周五下午发布。', '下周二上午发布。'].sort());
+    w.sync.resolve(one.id, side);
+    await settled(w);
+    assert.equal(w.editor.text(), `# 题\n\n${side === 'mine' ? '周一或周五下午发布。' : '下周二上午发布。'}\n\n结尾。\n`);
+  }
+});
+
+test('把整个冲突删掉就算处理完，说出去的处数当时就跟上', async () => {
+  const w = await clash();
+  assert.equal(w.sync.state().conflicts.length, 1);
+  const [one] = w.sync.conflicts();
+  w.editor.replace(one.from, one.to, '');
+  w.sync.edited();
+  assert.deepEqual(w.sync.state().conflicts, []);
+});
+
+test('冲突还没选，别处又把文字整份换回去：头尾不在行边上的标记去掉，字都在', async () => {
+  const w = await clash();
+  const [one] = w.sync.conflicts();
+  // 冲突末尾后面的空行删掉一个：标记还在，仍旧选得了。
+  serverEdit(w.server, 'agent', (text) => text.replace('\n\n结尾', '\n结尾'));
+  await settled(w);
+  const now = w.sync.conflicts().find((item) => item.id === one.id);
+  assert.ok(now);
+  w.sync.resolve(now.id, 'mine');
+  await settled(w);
+  assert.equal(w.editor.text(), '# 题\n\n周一或周五发布。\n结尾。\n');
+});
+
+test('整份删空、存下之后再打字：换行符还是这份文件原来的那种', async () => {
+  const w = world({ raw: '甲\r\n乙\r\n' });
+  w.editor.replace(0, w.editor.text().length, '');
+  w.sync.edited();
+  await settled(w);
+  w.editor.replace(0, 0, '新的\n第二行\n');
+  w.sync.edited();
+  await settled(w);
+  assert.equal(w.server.now().text, '新的\r\n第二行\r\n');
+});
+
+test('冲突还没选，别处的改动把它的边换到了一行中间：标记去掉、字都留着，不给一个会截断这行的「留这份」', async () => {
+  // 前一种停在头上，后一种停在两份的分界上。
+  for (const [raw, from, to, mine, first, then] of [['\n乙。\n', 3, 3, '丙\n', '\n', '- 甲。乙。\n'], ['- 甲。\n\n', 1, 5, '', '乙。\n', '- 甲。\n']]) {
+    const w = world({ raw });
+    w.editor.replace(from, to, mine);
+    w.sync.edited();
+    serverEdit(w.server, 'agent', () => first);
+    await settled(w);
+    assert.equal(w.sync.conflicts().length, 1);
+    serverEdit(w.server, 'agent', () => then);
+    await settled(w);
+    assert.equal(w.editor.text(), then);
+    assert.deepEqual(w.sync.state().conflicts, []);
+  }
+});
+
+test('冲突还没选，别处删掉它上面那条列表、又改了它第二份：标记还在', async () => {
+  const w = world({ raw: '- 甲：第一条。\n- 乙：第二条。\n- 丙：第三条。\n' });
+  type(w, '乙：第', '我');
+  serverEdit(w.server, 'agent', (text) => text.replace('第二条', '换掉'));
+  await settled(w);
+  const [one] = w.sync.conflicts();
+  assert.ok(one);
+  serverEdit(w.server, 'agent', (text) => text.replace('- 甲：第一条。\n', '').replace('换掉', '换掉了'));
+  await settled(w);
+  const [now] = w.sync.conflicts();
+  assert.deepEqual([now.id, now.mine, now.theirs], [one.id, one.mine, one.theirs.replace('换掉', '换掉了')]);
+});
+
+test('冲突的头被人改得停在一行末尾，别处再改又落进字中间：标记照样去掉', async () => {
+  const w = world({ raw: '乙。\n- 甲。\n' });
+  const edit = (from, to, insert) => {
+    w.editor.replace(from, to, insert);
+    w.sync.edited();
+  };
+  edit(5, 6, '\n');
+  serverEdit(w.server, 'agent', () => '乙。\n\n');
+  await settled(w);
+  edit(1, 4, '\n');
+  await settled(w);
+  assert.equal(w.editor.text()[w.sync.conflicts()[0].from], '\n');
+  serverEdit(w.server, 'agent', () => '乙。\n- 甲。\n');
+  await settled(w);
+  assert.equal(w.editor.text(), '乙。\n- 甲。\n');
+  assert.deepEqual(w.sync.state().conflicts, []);
 });

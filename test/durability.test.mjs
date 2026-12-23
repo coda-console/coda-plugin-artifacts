@@ -601,12 +601,14 @@ test('版本记录里任何一个字段丢了、换了类型：打开、快照�
   const { proposal } = await env.call('propose', { file: FILE, at: 'e3', ...panel });
   await commit(env, { basis: basis(1), operation: 'adopt', proposal, inputs: { gap: true }, writes: [update('e3', { x: 420 })] });
   await commit(env, { basis: basis(2), operation: 'empty', writes: [] }); // 没产生版本：单记一行
+  const resent = { session: 's1', writeId: 'from-view', writes: [update('e3', { y: 5 })] };
+  await env.svc('POST', `/files/${env.id}/write`, resent);
   await env.buffer.close();
   const log = logOf(env);
   const original = (await readFile(log, 'utf8')).trimEnd().split('\n');
-  const targets = [original.findIndex((line) => line.includes('"operation":"adopt"')), original.findIndex((line) => line.includes('"type":"operation"'))];
+  const targets = [original.findIndex((line) => line.includes('"operation":"adopt"')), original.findIndex((line) => line.includes('"type":"operation"')), original.findIndex((line) => line.includes('"writeId":"from-view"'))];
   assert.ok(targets.every((index) => index >= 0));
-  const extra = ['proposal', 'proposalSession', 'inputs', 'hashes', 'request', 'item', 'inferred', 'restoredFrom', 'note', 'normalized', 'blobs', 'load', 'type', 'changes'];
+  const extra = ['proposal', 'proposalSession', 'inputs', 'hashes', 'request', 'item', 'inferred', 'restoredFrom', 'note', 'normalized', 'blobs', 'load', 'type', 'changes', 'writeId'];
   const values = [undefined, 7, 'x', [], {}, null, [null], { id: 7 }];
   const failures = [];
   for (const index of targets) {
@@ -620,6 +622,7 @@ test('版本记录里任何一个字段丢了、换了类型：打开、快照�
           const opened = await again.svc('POST', '/open', { session: 's1', path: FILE });
           const replies = [opened, await again.svc('GET', `/files/${env.id}/snapshot`), await again.svc('POST', `/files/${env.id}/history`, { session: 's1', scope: 'all' })];
           for (const operation of ['adopt', 'empty']) replies.push(await again.svc('GET', `/files/${env.id}/operations/${operation}`));
+          replies.push(await again.svc('POST', `/files/${env.id}/write`, resent));
           const bad = replies.filter((reply) => reply.status !== 200 && reply.status !== 404);
           if (bad.length > 0) failures.push(`${index} ${field}=${JSON.stringify(value)}: ${bad.map((reply) => `${reply.status} ${reply.body.error?.message}`)}`);
           warnings.length = 0;
@@ -634,6 +637,63 @@ test('版本记录里任何一个字段丢了、换了类型：打开、快照�
     }
   }
   assert.deepEqual(failures, []);
+});
+
+// ---------- 写入编号和「打算写」 ----------
+
+const writeAs = (env, writeId, writes) => env.buffer.write(env.id, writes, { actor: 'person', writeId });
+/** 重启后同一编号重发（带一个对不上的 ifMatch，不认得的话会以 conflict 拒绝）：认得回 true。 */
+const recognized = (env, writeId, writes) => writeAs(env, writeId, writes.map((write) => ({ ...write, ifMatch: '0'.repeat(64) })))
+  .then((receipt) => receipt.recorded === true, (error) => (error.code === 'conflict' ? false : Promise.reject(error)));
+
+test('认定「打算写」那一版写成了、又记了冲突：那一版的写入编号照认', async (t) => {
+  const env = await crashable(t);
+  const writes = [update('e3', { text: '甲' }), update('e4', { text: '乙' })];
+  await writeAs(env, 'landed', writes);
+  await writeUnmarked(env);
+  const board = JSON.parse(await readFile(env.file, 'utf8'));
+  board.items.find((one) => one.id === 'e3').text = '外部后来改的';
+  await writeFile(env.file, JSON.stringify(board));
+  const after = await restart(t, env);
+  await after.buffer.flush(after.id);
+  assert.deepEqual((await conflictsIn(env)).map(([id]) => id), ['e3'], '靠值认的底：改过的那处记冲突');
+  assert.equal(await recognized(after, 'landed', writes), true);
+  await after.buffer.close();
+  const again = await restart(t, env);
+  assert.equal(await recognized(again, 'landed', writes), true, '读记录也一样认');
+});
+
+// 「打算写」没撤掉（改名没做、撤掉它的那行也没记上）、之后又记了一批，外部恰好做了打算写的改动：认定写成了的只是那一版。
+test('补记的标记只结清它那一版：之后记的那批被外部盖掉，编号不认', async (t) => {
+  const env = await crashable(t);
+  await post(env, 'v2', [update('e3', { text: '甲' }), update('e4', { text: '乙' })]);
+  const restore = [failRename(env.file), failAppend(logOf(env), 'disk')];
+  await env.buffer.flush(env.id);
+  restore.reverse().forEach((undo) => undo());
+  const later = [update('e5', { text: '丙' })];
+  await writeAs(env, 'later', later);
+  const board = JSON.parse(await readFile(env.file, 'utf8'));
+  board.items.find((one) => one.id === 'e3').text = '甲';
+  board.items.find((one) => one.id === 'e5').text = '外部的';
+  await writeFile(env.file, JSON.stringify(board));
+  const after = await restart(t, env);
+  await after.buffer.flush(after.id);
+  assert.equal((await item(env.file, 'e5')).text, '外部的');
+  assert.equal(await recognized(after, 'later', later), false, '没写进文件');
+  await after.buffer.close();
+  assert.equal(await recognized(await restart(t, env), 'later', later), false);
+});
+
+test('放弃恢复时文件正是打算写出的字节：那一批确实写进去了，编号照认', async (t) => {
+  const env = await crashable(t);
+  const writes = [update('e3', { text: '长'.repeat(3000) })];
+  await writeAs(env, 'landed', writes);
+  await writeUnmarked(env);
+  const blobs = join(fileDir(env.state, env.id), 'blobs');
+  for (const name of await readdir(blobs)) await rm(join(blobs, name));
+  const after = await restart(t, env);
+  assert.ok((await readLines(logOf(env))).some((line) => line.type === 'recovery_skipped'));
+  assert.equal(await recognized(after, 'landed', writes), true);
 });
 
 // ---------- 追加写了一半、文件的身份 ----------
@@ -891,6 +951,164 @@ test('停在改名之前、文件原封没动：照旧补写，不记冲突；�
     assert.equal((await item(env.file, 'e3')).text, '补写的');
     assert.deepEqual(await conflictsIn(env), []);
   }
+});
+
+// ---------- 追加写了一半、身份认出来的改名，碰上写入编号 ----------
+
+/** 一份 notes.md：open() 起一套新的缓冲层打开它（旧的不关，像进程没有关停的机会）。 */
+async function markdownNotes(t, content) {
+  t.after(registerFormat(markdownFormat));
+  const env = await setup();
+  const file = join(env.workspace, 'notes.md');
+  await writeFile(file, content);
+  const open = async () => {
+    const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs: 60_000, watchDelayMs: 1e9 });
+    t.after(() => buffer.close().catch(() => {}));
+    return { buffer, state: env.state, ...(await buffer.open({ session: 's1', path: 'notes.md' })) };
+  };
+  return { file, open };
+}
+const wholeText = (text) => [{ op: 'set', path: TEXT_PATH, data: { text } }];
+
+// 文件身份说「改名之后有人换过文件」，可能是没改名、外部用同样的字节重写过：分不清。编号照认（重发不再执行）——
+// 要是其实改过名、是外部换回去的，重发一遍就把换回去的内容悄悄盖掉了；没写进文件的内容在冲突记录里。
+test('停在改名之前、文件被换成同样的字节：那一批按外部改动处理、记冲突，写入编号照认，重发不盖掉文件', async (t) => {
+  const env = await crashable(t);
+  const bytes = await readFile(env.file, 'utf8');
+  const writes = [update('e3', { text: '打的字' })];
+  await writeAs(env, 'presumed', writes);
+  await dieBeforeRename(env);
+  await replaceFile(env.file, bytes);
+  const after = await restart(t, env);
+  assert.equal((await readFile(env.file, 'utf8')), bytes);
+  assert.deepEqual((await conflictsIn(env)).map(([id, mine]) => [id, mine]), [['e3', '打的字']]);
+  assert.equal(await recognized(after, 'presumed', writes), true);
+  await after.buffer.close();
+  assert.equal(await recognized(await restart(t, env), 'presumed', writes), true, '读记录也一样认');
+  assert.equal((await readFile(env.file, 'utf8')), bytes);
+});
+
+test('Markdown：停在改名之前、文件被换成同样的字节：记冲突，写入编号照认', async (t) => {
+  const { file, open } = await markdownNotes(t, '原来的\n');
+  const first = await open();
+  const writes = wholeText('打的字\n');
+  await writeAs(first, 'presumed', writes);
+  const restore = [failRename(file), failAppend(logOf(first), 'disk')];
+  await first.buffer.flush(first.id);
+  restore.reverse().forEach((undo) => undo());
+  await replaceFile(file, '原来的\n');
+  const second = await open();
+  assert.equal(await readFile(file, 'utf8'), '原来的\n');
+  assert.deepEqual((await readLines(logOf(second))).filter((line) => line.type === 'conflict').map((line) => line.mine.text), ['打的字\n']);
+  assert.equal(await recognized(second, 'presumed', writes), true);
+});
+
+// 只写进了一部分的追加整次不算，里面的冲突行也不能算「这个编号被顶掉了」：重启后照样补写进了文件。
+for (const name of ['白板', 'Markdown']) {
+  test(`${name}：合并的那次追加停在冲突行之后、外部又改回原样：打的字补写进文件，写入编号照认`, async (t) => {
+    const board = name === '白板';
+    let env; let file; let open; let writes; let edit; let typed;
+    if (board) {
+      env = await crashable(t);
+      file = env.file;
+      open = () => restart(t, env);
+      writes = [update('e3', { text: '打的字' })];
+      edit = () => editFile(env, (content) => { content.items.find((one) => one.id === 'e3').text = '外部改的'; });
+      typed = async () => assert.equal((await item(file, 'e3')).text, '打的字');
+    } else {
+      ({ file, open } = await markdownNotes(t, '原来的\n'));
+      env = await open();
+      writes = wholeText('打的字\n');
+      edit = () => writeFile(file, '外部改的\n');
+      typed = async () => assert.equal(await readFile(file, 'utf8'), '打的字\n');
+    }
+    const bytes = await readFile(file, 'utf8');
+    await writeAs(env, 'kept', writes);
+    await edit();
+    await env.buffer.snapshot(env.id, { checkDisk: true });
+    const rows = await rowsOf(logOf(env));
+    const at = rows.findLastIndex((row) => row.includes('"type":"conflict"'));
+    assert.ok(at > 0 && at < rows.length - 1);
+    await tear(logOf(env), rows, at + 1);
+    await writeFile(file, bytes);
+    const after = await open();
+    await after.buffer.flush(after.id);
+    await typed();
+    assert.equal(await recognized(after, 'kept', writes), true);
+  });
+}
+
+// ---------- 写入编号只看写的人点名的文档 ----------
+
+// 加、删元素会顺带改 board/meta 里的顺序。别人在标题上记了冲突，顶掉的是改标题的那一批，不是顺带动过 board/meta 的。
+const addNew = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 900, text: '新加的', size: 'medium', color: 'ink' } }];
+const retitle = [{ op: 'update', path: 'board/meta', patch: { title: '人改的标题' } }];
+const elsewhere = async (file) => {
+  const content = JSON.parse(await readFile(file, 'utf8'));
+  content.title = '别处改的标题';
+  await writeFile(file, JSON.stringify(content));
+};
+
+for (const [when, merge] of [
+  ['重启时合出来的', async (t, env) => { await elsewhere(env.file); return restart(t, env); }],
+  // 重启时写回没做成：编号从版本记录里读出来、还在内存里欠着，之后在这个进程里才合出冲突。
+  ['重启后在进程里合出来的', async (t, env) => {
+    const undo = failRename(env.file);
+    const after = await restart(t, env);
+    undo();
+    await elsewhere(env.file);
+    await after.buffer.snapshot(after.id, { checkDisk: true });
+    return after;
+  }],
+]) {
+  test(`标题冲突（${when}）：加元素的编号照认，改标题的不认`, async (t) => {
+    const env = await crashable(t);
+    await writeAs(env, 'add', addNew);
+    await writeAs(env, 'retitle', retitle);
+    const after = await merge(t, env);
+    await after.buffer.flush(after.id);
+    assert.equal((await item(env.file, 'n1')).text, '新加的');
+    assert.deepEqual((await conflictsIn(env)), ['meta']);
+    assert.equal(await recognized(after, 'retitle', retitle), false, '标题没写进去');
+    assert.equal(await recognized(after, 'add', addNew), true, '加的元素写进去了');
+    await after.buffer.close();
+    const again = await restart(t, env);
+    assert.equal(await recognized(again, 'add', addNew), true, '读版本记录也一样认');
+    assert.equal(await recognized(again, 'retitle', retitle), false);
+  });
+}
+
+test('删掉又加回来、之后标题冲突：原样重发那次删除不再执行，加回来的还在', async (t) => {
+  const env = await crashable(t);
+  await writeAs(env, 'first', addNew);
+  await env.buffer.flush(env.id);
+  const remove = [{ op: 'delete', path: 'elements/n1' }];
+  await writeAs(env, 'remove', remove);
+  await writeAs(env, 'again', addNew);
+  await writeAs(env, 'retitle', retitle);
+  await elsewhere(env.file);
+  const after = await restart(t, env);
+  await after.buffer.flush(after.id);
+  const written = await readFile(env.file, 'utf8');
+  const receipt = await writeAs(after, 'remove', remove);
+  assert.equal(receipt.recorded, true);
+  await after.buffer.flush(after.id);
+  assert.equal(await readFile(env.file, 'utf8'), written);
+  assert.equal((await item(env.file, 'n1')).text, '新加的');
+});
+
+// 一批写了两个文档、其中一个记了冲突：整批按没写进去（重发时两条都再执行一次）。
+test('一批写两个元素、其中一个被外部改动顶掉：这一批的编号不认', async (t) => {
+  const env = await crashable(t);
+  const writes = [update('e3', { text: '甲' }), update('e4', { text: '乙' })];
+  await writeAs(env, 'both', writes);
+  const content = JSON.parse(await readFile(env.file, 'utf8'));
+  content.items.find((one) => one.id === 'e3').text = '外部的';
+  await writeFile(env.file, JSON.stringify(content));
+  const after = await restart(t, env);
+  await after.buffer.flush(after.id);
+  assert.deepEqual([(await item(env.file, 'e3')).text, (await item(env.file, 'e4')).text], ['外部的', '乙']);
+  assert.equal(await recognized(after, 'both', writes), false);
 });
 
 // 停在改名之前，原文件只被动过时间戳或原样重写：还是那个文件（inode 没变、创建时间没变），内容就是写之前的，没改过名，

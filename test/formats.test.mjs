@@ -14,13 +14,13 @@ test('按扩展名找格式，不认识的扩展名报 not_board', () => {
 });
 
 test('登记入口：登记后按扩展名找得到，取消后恢复原样；生产的登记只有白板，报错文案不变', () => {
-  const refused = { code: 'not_board', message: '只能打开 .board.json 文件' };
+  const refused = { code: 'not_board', message: '只能打开 .board.json、.md 文件' };
   assert.throws(() => formatOf('a/b.fake.txt'), refused);
   assert.throws(() => formatOf(undefined), refused);
   const unregister = registerFormat(textFormat);
   assert.equal(formatOf('a/b.fake.txt'), textFormat);
   assert.equal(formatOf('a/b.board.json'), boardFormat, '白板照旧');
-  assert.throws(() => formatOf('a/b.json'), { code: 'not_board', message: '只能打开 .board.json、.fake.txt 文件' });
+  assert.throws(() => formatOf('a/b.json'), { code: 'not_board', message: '只能打开 .board.json、.md、.fake.txt 文件' });
   unregister();
   unregister(); // 重复取消不出错、不影响别的登记
   assert.throws(() => formatOf('a/b.fake.txt'), refused);

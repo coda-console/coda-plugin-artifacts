@@ -4,6 +4,9 @@ import test from 'node:test';
 import { oneLine } from '../plugin/lib/text.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
+import { board } from '../plugin/view/host/formats/board.mjs';
+
+const format = await board.proposal();
 
 const docs = { 'elements/a': { type: 'note', x: 0, y: 0 }, 'elements/b': { type: 'note', x: 100, y: 0, locked: true } };
 const panel = (compute) => ({
@@ -24,7 +27,7 @@ async function setup(t, { compute = '(inputs) => [{ op: "update", path: "element
     if (answer === 'hang') return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('中止', 'AbortError'))));
     return new Response(JSON.stringify(answer[1]), { status: answer[0] });
   };
-  const link = connectProposals({ id: 'f', session: 's', spawn: nodeSpawn, limits });
+  const link = connectProposals({ id: 'f', session: 's', format, spawn: nodeSpawn, limits });
   t.after(() => {
     link.close();
     globalThis.fetch = original;

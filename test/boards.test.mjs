@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { copyFile, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { boardsHandler, listBoards } from '../plugin/lib/boards.mjs';
+import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { registerFile, sha256 } from '../plugin/lib/files.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { boardName } from '../plugin/view/host/shell.mjs';
-import { pathOfInput, problemOfInput } from '../plugin/view/host/entry.mjs';
+import { boardName } from '../plugin/view/host/formats/board.mjs';
+import { pathOfInput, problemOfPath } from '../plugin/view/host/entry.mjs';
 import { mockCoda, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 async function start(options = {}) {
@@ -31,18 +31,8 @@ async function open(env, session, path) {
   return (await registerFile(env.mock.host, env.state, { session, path })).id;
 }
 
-test('列出工作目录里的 .board.json：逐层按名字排序，不进 node_modules 和点开头的目录', async () => {
-  const { workspace, handler } = await start();
-  for (const dir of ['a', 'node_modules', '.git']) await mkdir(join(workspace, dir));
-  for (const file of ['board.board.json', 'a/b.board.json', 'node_modules/x.board.json', '.git/y.board.json', 'other.json']) await writeFile(join(workspace, file), '{}');
-  const response = await request(handler, 'POST', '/list', { session: 's1' });
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { boards: [{ path: 'a/b.board.json' }, { path: 'board.board.json' }] });
-});
-
 test('新建示例白板：在工作目录下写 sample.board.json（示例原样），已有的不覆盖', async () => {
   const { workspace, handler } = await start();
-  assert.deepEqual(await (await request(handler, 'POST', '/list', { session: 's1' })).json(), { boards: [] });
   const response = await request(handler, 'POST', '/sample', { session: 's1' });
   assert.deepEqual(await response.json(), { path: 'sample.board.json' });
   const file = join(workspace, 'sample.board.json');
@@ -54,11 +44,11 @@ test('新建示例白板：在工作目录下写 sample.board.json（示例原�
 
 test('缺会话、查不到会话、不认识的地址', async () => {
   const { handler } = await start();
-  assert.equal((await request(handler, 'POST', '/list', {})).status, 400);
+  assert.equal((await request(handler, 'POST', '/files', {})).status, 400);
   const unknown = await request(handler, 'POST', '/sample', { session: 'nobody' });
   assert.equal(unknown.status, 503);
   assert.equal((await unknown.json()).error.code, 'unavailable');
-  assert.equal((await request(handler, 'GET', '/list')).status, 404);
+  assert.equal((await request(handler, 'GET', '/files')).status, 404);
 });
 
 test('上次打开的白板：按会话记在状态目录里，各会话分开；清掉后没有；会话编号散列后作文件名', async () => {
@@ -256,9 +246,9 @@ test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .b
   assert.equal(pathOfInput('"/home/me/My Board.board.json"'), '/home/me/My Board.board.json');
   assert.equal(pathOfInput("'b.board.json'"), 'b.board.json');
   assert.equal(pathOfInput('file:///home/me/My%20Board.board.json'), '/home/me/My Board.board.json');
-  assert.equal(problemOfInput(''), '先输入白板的路径');
-  assert.equal(problemOfInput('notes.json'), '只能打开 .board.json 文件');
-  assert.equal(problemOfInput('a.board.json'), null);
+  assert.equal(problemOfPath('notes.json'), '只能打开 .board.json、.md 文件');
+  assert.equal(problemOfPath('a.board.json'), null);
+  assert.equal(problemOfPath('docs/a.md'), null);
 
   const { workspace, state, mock } = await start();
   const buffer = createBuffer({ host: mock.host, state });
@@ -302,20 +292,6 @@ test('新建空白白板可直接打开，支持附带后缀，重名或非法�
   await writeFile(join(workspace, path), '保留原文');
   assert.equal((await create('空白画布')).status, 409);
   assert.equal(await readFile(join(workspace, path), 'utf8'), '保留原文');
-});
-
-test('只在确有第 201 块白板时标注截断，读取失败不报空目录', async () => {
-  const { workspace, handler } = await start();
-  const list = async () => (await post(handler, '/list', { session: 's1' })).body;
-  await Promise.all(Array.from({ length: 200 }, (_, i) => writeFile(join(workspace, `${i}.board.json`), '{}')));
-  await writeFile(join(workspace, 'z.txt'), '');
-  const exact = await list();
-  assert.equal(exact.boards.length, 200);
-  assert.equal(exact.truncated, undefined);
-  await mkdir(join(workspace, 'z'));
-  await writeFile(join(workspace, 'z/last.board.json'), '{}');
-  assert.deepEqual(await list(), { ...exact, truncated: true });
-  await assert.rejects(listBoards(join(workspace, 'z.txt')), { code: 'unavailable', message: /无法读取工作目录/ });
 });
 
 test('标题优先取白板名，缺失时仅保留文件名主体', () => {

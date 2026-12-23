@@ -124,7 +124,7 @@ test('落盘：同一毫秒里两次自动存的第一次各得一个文件，�
   assert.equal((await readdir(join(state, 'diagnostics'))).length, 3);
 });
 
-test('入口选定白板后：还悬着的列出白板不再等，过了上限不提示、不存报告，迟到的回答也不交给入口', async (t) => {
+test('首页选定文件后：还悬着的列出文件不再等，过了上限不提示、不存报告，迟到的回答也不交给首页', async (t) => {
   const { trace, posts, boot } = setup(t);
   let answerList;
   const list = boot.step('list', () => new Promise((resolve) => { answerList = resolve; }));
@@ -134,7 +134,7 @@ test('入口选定白板后：还悬着的列出白板不再等，过了上限�
   await flush();
   assert.deepEqual(posts, [], '不存报告');
   assert.equal(trace.steps[0].slow, undefined, '不告警');
-  assert.equal(trace.steps[0].error, '入口已选定白板，不再等');
+  assert.equal(trace.steps[0].error, '已选定文件，不再等');
   answerList({ boards: [] });
   let settledList = false;
   list.then(() => { settledList = true; }, () => { settledList = true; });

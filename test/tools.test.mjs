@@ -8,7 +8,7 @@ import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, registerTools } from '../plugin/lib/tools.mjs';
+import { ARTIFACT_KIND, BOARD_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { kindOf, PLUGIN, readEvents, readOps, request, setup, waitFor } from './support/mock-coda.mjs';
 
 async function start(t) {
@@ -168,11 +168,11 @@ test('批注：按状态列出、读一个、回复（agent 状态 replied）、
   await waitFor(() => stream.events.some((event) => event.type === 'comments' && event.rev === rev), '最后一条 comments 事件');
 });
 
-test('两个协议：模块登记的操作和流同清单一致，各登记恰好一条记录（会话省略 target 时用它）', async (t) => {
+test('三个协议：模块登记的操作和流同清单一致，各登记恰好一条记录（会话省略 target 时用它）', async (t) => {
   const { mock } = await start(t);
   const { contributes } = JSON.parse(await readFile(`${PLUGIN}package.json`, 'utf8'));
-  assert.deepEqual(contributes.protocols.map((protocol) => protocol.name), [BOARD_KIND, ARTIFACT_KIND]);
-  assert.deepEqual(contributes.protocolImplementations, [BOARD_KIND, ARTIFACT_KIND]);
+  assert.deepEqual(contributes.protocols.map((protocol) => protocol.name), [BOARD_KIND, ARTIFACT_KIND, TEXT_KIND]);
+  assert.deepEqual(contributes.protocolImplementations, [BOARD_KIND, ARTIFACT_KIND, TEXT_KIND]);
   const registered = (map, kind) => [...map.keys()].filter((key) => key.startsWith(`${kind} `)).map((key) => key.slice(kind.length + 1)).sort();
   for (const protocol of contributes.protocols) {
     assert.ok(protocol.resource, `${protocol.name} 要有资源声明`);
@@ -183,4 +183,5 @@ test('两个协议：模块登记的操作和流同清单一致，各登记恰�
   assert.deepEqual(registered(mock.operations, BOARD_KIND), ['read', 'write']);
   assert.deepEqual(mock.records.get(BOARD_KIND)[0].spec, { name: '白板' });
   assert.deepEqual(mock.records.get(ARTIFACT_KIND)[0].spec, { name: '批注与版本' });
+  assert.deepEqual(mock.records.get(TEXT_KIND)[0].spec, { name: '文档' });
 });

@@ -15,9 +15,10 @@ import { createCodaHost } from '../../plugin/lib/host/coda.mjs';
 export const PLUGIN = fileURLToPath(new URL('../../plugin/', import.meta.url));
 export const SAMPLE = join(PLUGIN, 'fixtures', 'sample.board.json');
 
-// 清单里每个操作在哪个协议：agent 工具分在白板（coda-artifacts/board@1）和批注与版本（coda-artifacts/artifact@1）两个协议上，测试按操作名去调。
+// 清单里每个操作在哪个协议：agent 工具分在白板（coda-artifacts/board@1）、批注与版本（coda-artifacts/artifact@1）和文档（coda-artifacts/text@1）上，测试按操作名去调。
+// 几个协议有同名的操作（read、write）时认清单里排在前面的（白板）；调别的协议的直接写协议名。
 const OPERATION_KINDS = new Map(JSON.parse(readFileSync(join(PLUGIN, 'package.json'), 'utf8')).contributes.protocols
-  .flatMap((protocol) => Object.keys(protocol.operations ?? {}).map((operation) => [operation, protocol.name])));
+  .flatMap((protocol) => Object.keys(protocol.operations ?? {}).map((operation) => [operation, protocol.name])).reverse());
 /** 操作 `operation` 所在的协议名。 */
 export const kindOf = (operation) => {
   const kind = OPERATION_KINDS.get(operation);
@@ -134,7 +135,9 @@ export function readEvents(response, controller) {
 
 // 临时目录在整个测试文件跑完后才删：各个测试自己的 t.after（关缓冲层）一定先跑完，不会和还在写回的缓冲层抢着删目录。
 const dirs = [];
-after(() => Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true }))));
+/** 删掉到现在为止建过的。命令行上批量跑不走上面那个收尾（`process.exit`），每轮结束自己调。 */
+export const removeTempDirs = () => Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5 })));
+after(removeTempDirs);
 
 export async function tempDir(prefix = 'coda-artifacts-') {
   const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
