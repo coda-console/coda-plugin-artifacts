@@ -8,6 +8,19 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：几样一起说、带上正看着哪里、发给谁、一个入口
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/comment-anchors.ts` | 一条批注可以锚在几样东西上（最多 50 样）：锚点串 `<第一样的选择器> > wg:<编号,…>:nth-of-type(1)`，`location` 是 `{ x, y, ids, picked: true }`。读的时候按“记着的编号里还在的”算范围；两份编号对不上时按锚点串的老规矩认。 |
+| `whiteboard-editor/src/collab/comment-places.ts`、`comments.ts`、`CollabBoardLayer.tsx` | 这种批注的图钉、范围框、点开后圈出的几样；`elementsCommentDraft` 开留话框。 |
+| `whiteboard-editor/src/collab/current-view-context.ts`、`comments.ts` | 发给助手的那一刻带上视野、缩放、选中（`describeView`），不存进批注。 |
+| `whiteboard-editor/src/collab/say.ts`、`main.tsx` | `codaBoard.say(target, message?)`：对一样、几样、一片、一处、整块说一句。 |
+| `whiteboard-editor/src/services/session.ts`、`runtime/src/capabilities.ts` | `recipients` 能力：有哪些会话、现在发给谁、换人、变了通知。 |
+| `editor-kit/src/collab/comments.ts` | 适配器可选的 `read(thread)`：读锚点时结合 `location`。 |
+
 ## 2026-12-23：看效果时抓错张、触屏竖滑改滑杆
 
 路径相对 `packages/`。
