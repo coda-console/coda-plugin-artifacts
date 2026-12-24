@@ -222,3 +222,56 @@ test('随机：别人同时改、事件晚到、断线、重启，最后两边�
     mod.page.close();
   }
 });
+
+test('随机：下一次撤销退的是谁的，说的和真退的一样；重做回来的也认得，等着的、人自己改的不认', () => {
+  const met = { panel: 0, hand: 0, redone: 0, waiting: 0 };
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const roll = dice(seed * 13);
+    const mod = fake({ a: 0, b: 0, c: 0, 'x/y': 0 });
+    const { capability: params } = mod.page;
+    const wrote = new Map(); // 值 → 谁写的：每次写的值都不同，退掉的是谁的一看便知
+    let value = 1;
+    let held = null;
+    const some = (by) => Object.fromEntries(NAMES.filter(() => roll(2)).map((name) => (wrote.set(value, by), [name, value++])));
+    for (let step = 0; step < 40; step += 1) {
+      const what = roll(8);
+      if (what < 2) params.set(some(null));
+      else if (what === 2 && !held) {
+        const by = `板 ${roll(3)}`;
+        held = { by, place: params.place(by) };
+      } else if (what === 3 && held) {
+        const before = params.docs();
+        const changes = some(held.by);
+        mod.commit(changes);
+        held.place.fill(before, params.docs());
+        held = null;
+      } else if (what === 4) mod.commit(some('别处'));
+      else if (what === 5) params.redo();
+      else {
+        const [by, can, before, redos] = [params.undoes(), params.canUndo(), mod.seen(), params.canRedo()];
+        const did = params.undo();
+        assert.equal(did, can);
+        if (did !== true) {
+          assert.equal(by, null, `种子 ${seed}`);
+          met.waiting += did === 'waiting';
+          continue;
+        }
+        const after = mod.seen();
+        const taken = NAMES.filter((name) => before[name] !== after[name]);
+        assert.ok(taken.length > 0);
+        for (const name of taken) {
+          assert.equal(by, wrote.get(before[name]), `种子 ${seed} 第 ${step} 步：退的是 ${name}=${before[name]}`);
+          wrote.set(after[name], wrote.get(after[name]) ?? null);
+        }
+        met[by === null ? 'hand' : 'panel'] += 1;
+        if (redos === false && roll(2)) {
+          params.redo();
+          assert.equal(params.undoes(), by, `种子 ${seed}：重做回来的`);
+          met.redone += 1;
+        }
+      }
+    }
+    mod.page.close();
+  }
+  for (const [what, times] of Object.entries(met)) assert.ok(times > 20, `${what} 只碰到 ${times} 次`);
+});

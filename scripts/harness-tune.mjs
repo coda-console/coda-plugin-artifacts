@@ -917,11 +917,63 @@ step('在浮窗里采纳：写进文件、成一版，参数页的清单跟上',
   assert.equal(await versions(), before + 1);
   await wordIs('gravity', '2400');
   await inFloat(() => until('写着已采纳', async () => (await each('.cds-tune-done')).length === 1));
-  if (!IOS) {
-    await floating.frame.key('z', { modifiers: 4 });
-    await until('⌘Z 撤了', async () => (await onDisk()).gravity === 1800);
-  } else await writeFile(join(WORKSPACE, FILE), `${JSON.stringify({ ...await onDisk(), gravity: 1800 }, null, 2)}\n`);
+  if (IOS) await inFloat(() => click('.cds-tune-actions button', '撤销'));
+  else await floating.frame.key('z', { modifiers: 4 });
+  await until('撤了', async () => (await onDisk()).gravity === 1800);
   await wordIs('gravity', '1800');
+  await seenIs('gravity', 1800);
+});
+
+step('采纳了就地退：「还原」那颗换成「撤销」，数、文件、画面都回去；动了滑杆、换了面板又是「还原」；别处改过的不动', async () => {
+  const foot = () => inFloat(() => each('.cds-tune-actions button, .cds-tune-done'));
+  const footIs = (...wanted) => until(`脚上是「${wanted.join('」「')}」`, async () => JSON.stringify(await foot()) === JSON.stringify(wanted) || Promise.reject(new Error((await foot()).join())));
+  const press = (name) => inFloat(() => click('.cds-tune-actions button', name));
+  await footIs('还原', '采纳');
+  await inFloat(() => gravityTo(2400));
+  await footIs('还原', '采纳');
+  await press('采纳');
+  await footIs('撤销', '已采纳');
+  await until('写进文件', async () => (await onDisk()).gravity === 2400);
+  await shotFloat('浮窗采纳了');
+  await press('撤销');
+  await until('文件回来了', async () => (await onDisk()).gravity === 1800);
+  await footIs('还原', '采纳');
+  assert.equal(await valueOf('重力'), '1800');
+  await seenIs('gravity', 1800);
+  await wordIs('gravity', '1800');
+
+  // 采纳了又动：退回的是采纳后的数。
+  await inFloat(() => gravityTo(2600));
+  await press('采纳');
+  await footIs('撤销', '已采纳');
+  await inFloat(() => gravityTo(2900));
+  await footIs('还原', '采纳');
+  await press('还原');
+  await footIs('撤销', '已采纳');
+  assert.equal(await valueOf('重力'), '2600');
+  await until('文件没动', async () => (await onDisk()).gravity === 2600);
+  await inFloat(() => click(`[role="tab"]:not([data-id="${proposal}"])`));
+  await footIs('还原', '采纳');
+  await inFloat(() => click(`[role="tab"][data-id="${proposal}"]`));
+  await footIs('撤销', '已采纳');
+  await press('撤销');
+  await until('文件回来了', async () => (await onDisk()).gravity === 1800);
+
+  // 一次采纳改了几个，别处又改了其中一个：退得了的照退，别处改的不动。
+  const before = await onDisk();
+  await inFloat(() => gravityTo(2600));
+  await inFloat(() => drag('爽快', [0, 1], [1]));
+  await press('采纳');
+  await footIs('撤销', '已采纳');
+  const adopted = await until('写进文件', async () => { const now = await onDisk(); return now.gravity === 2600 && now; });
+  assert.notEqual(adopted.shake, before.shake);
+  await writeFile(join(WORKSPACE, FILE), `${JSON.stringify({ ...adopted, gravity: 2222 }, null, 2)}\n`);
+  await footIs('撤销', '采纳');
+  await press('撤销');
+  await until('别的退了', async () => (await onDisk()).shake === before.shake);
+  assert.deepEqual(await onDisk(), { ...before, gravity: 2222 });
+  await footIs('还原', '采纳');
+  await writeFile(join(WORKSPACE, FILE), `${JSON.stringify(before, null, 2)}\n`);
   await seenIs('gravity', 1800);
 });
 
