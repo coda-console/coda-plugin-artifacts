@@ -168,6 +168,14 @@ test('试跑脚本：带 start 的面板，照取值写不算「写回旧的」�
   assert.equal(fine.code, 0, fine.stdout);
   assert.match(fine.stdout, /start 照现在的内容答：\{"on":"long"\}/);
   assert.doesNotMatch(fine.stdout, /写回|改了回去|改回去/);
+  // compute 把整份原文写死：控件全拨过时界面不过滤，照样盖掉人改的字，带 start 也要报。
+  const fixed = `function () { return [{ op: 'update', path: 'text/body', patch: { text: ${JSON.stringify(DOC.replace('脚本在网盘里。', '见网盘。'))} } }]; }`;
+  const frozen = await tried({ ...straight, compute: fixed, start });
+  assert.notEqual(frozen.code, 0, frozen.stdout);
+  assert.match(frozen.stdout, /人在「可以按计划发布。」后面加了几个字/);
+  // 只在某个取值下整份写的，不算写死。
+  const some = await tried({ ...straight, compute: `function (inputs) { return inputs.on === 'short' ? [] : (${fixed})(); }`, start });
+  assert.doesNotMatch(some.stdout, /后面加了几个字/);
   const broken = await tried({ ...straight, start: "function () { throw new Error('量不了'); }" });
   assert.notEqual(broken.code, 0, broken.stdout);
   assert.match(broken.stdout, /start 出错：[^\n]*量不了/);

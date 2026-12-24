@@ -325,6 +325,8 @@ test('试跑脚本：没动过的控件把人改过的字写回旧的，要报',
   const followed = await tried({ ...panel(`function (inputs, artifact, kit) { return kit.merge(kit.texts({ t1: inputs.name }), ${blue}); }`), controls, start });
   assert.equal(followed.code, 0, followed.stdout);
   assert.doesNotMatch(followed.stdout, /盖回去/);
+  const frozen = await tried({ ...panel(`function (inputs, artifact, kit) { return kit.merge(kit.texts({ t1: "离线模式发布计划" }), ${blue}); }`), controls, start });
+  assert.match(frozen.stdout, /人改过的字会被盖回去：把 t1 的 text 改过之后/);
 });
 
 test('试跑脚本：只换了写法的不当成写丢了，写错的照报', async () => {

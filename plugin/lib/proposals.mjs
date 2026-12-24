@@ -1,5 +1,5 @@
 // 方案（docs/runtime.md 第 4、5 节）的存储：每个文件一份 files/<编号>/proposals.json，{ v, rev, proposals }。
-// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, givenVersion?, title, controls, compute?, presets, seen? }，挂在一条批注上：
+// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, givenVersion?, title, controls, compute?, start?, presets, seen? }，挂在一条批注上：
 // - givenVersion 是助手完整读到的版本，没记录就取交出时的版本。列表从这里跳过连续的本会话写入，给视图判断内容是否又变了；
 // - seen 记人看过没有，记在这里，所以一台设备看过别的设备也算。新给的（换掉旧的那块也是新的）是 false，see 之后是 true；以前存下的没有这个键，按看过算；
 // - 一条批注只有一块当前的面板，同一条里再给一块，旧的去掉（采纳过的记录在版本记录里还查得到）；批注删了跟着没，关闭又打开还在；
@@ -13,7 +13,7 @@
 // - 面板在人那边算不出来时视图报上来（trouble），只留最近一次，之后采纳成功过就不算了；给面板的会话下一次读写时告知一次。
 //   报错原文出自那块面板的代码，可能带着文件里的文字：当数据存、当数据交出去。
 // - 每个文件最多 MAX_PROPOSALS 块，超了去掉最旧的。
-// 这里只存不认：面板的内容由调用方先用 proposal/schema.mjs 核对过，compute 从不在模块里执行。
+// 这里只存不认：面板的内容由调用方先用 proposal/schema.mjs 核对过，compute、start 从不在模块里执行。
 // 有增减、被采纳时在事件流里推 { type: 'proposals', rev }。这一层不调批注的函数（批注在自己的队列任务里调这里的 add，反过来调会互相等住）。
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';

@@ -659,6 +659,15 @@ test('start 坏了（抛错、超时、回答的不是对象、用了不许的�
   }
 });
 
+test('没经核对就装进来的 start 里有 import：沙箱自己也不装，compute 照常能用', async (t) => {
+  const { runner } = start(t, null);
+  runner.load({ proposal: { ...withStart(echo, 'function () { return {}; }'), start: "function () { import('x'); return { n: 1 }; }" }, artifact });
+  const got = await runner.measure();
+  assert.equal(got.ok, false);
+  assert.match(got.message, /不能用 import/);
+  assert.equal(patchOf(await runner.run({ n: 2 })).x, 2);
+});
+
 test('量取值和算改动各排各的：谁也不顶掉谁；换快照两个都顶掉', async (t) => {
   const { runner } = measured(t, echo, `function () { return { n: 3 }; }`);
   const [first, second, third] = [runner.run({ n: 1 }), runner.measure(), runner.run({ n: 2 })];

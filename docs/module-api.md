@@ -1442,7 +1442,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ## 15. 可调面板（方案）
 
-助手交给人的一块面板（设计见 `docs/runtime.md` 第 4 节）。协作层只存、只转交：面板怎么算改动在 `lib/proposal/`，由视图和技能里的脚本跑；**模块从不执行 `compute`**，只核对大小和语法。
+助手交给人的一块面板（设计见 `docs/runtime.md` 第 4 节）。协作层只存、只转交：面板怎么算改动在 `lib/proposal/`，由视图和技能里的脚本跑；**模块从不执行 `compute` 和 `start`**，只核对大小和语法。
 
 ### 存储（`lib/proposals.mjs`）
 

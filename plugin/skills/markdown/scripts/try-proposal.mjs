@@ -331,23 +331,30 @@ function marked(text) {
 
 /** 整份手写的改动：人在别处加的字，动一动控件就没了。 */
 async function overwritten(proposal, text, values) {
-  // 带 start 的面板，没拨过的控件由视图保证不写回去（lib/proposal/reach.mjs）。
-  if (proposal.start) return [];
   const edited = marked(text);
   const runner = runnerFor(proposal, edited.text);
   const sets = [defaultInputs(proposal), ...proposal.controls.flatMap((control) => values(control).map((value) => alone(proposal, control, value)))];
   const found = new Map();
+  // 带 start 的面板，没拨过的控件由视图保证不写回去（lib/proposal/reach.mjs）；控件全拨过时不过滤，所以写死的照报。
+  const times = new Map();
+  let runs = 0;
   try {
     for (const inputs of new Map(sets.map((one) => [json(one), one])).values()) {
       const tried = await attempt(runner, edited.text, inputs);
       if (tried.errors.length > 0) continue;
+      runs += 1;
       const rows = new Set(tried.text.split(/\r?\n/));
       // 原样的那一行回来了、加的字哪儿都没有了。只是在原句后面接了新话的，记号还在。
-      for (const { row, mark: added } of edited.originals) if (rows.has(row) && !tried.text.includes(added) && !found.has(row)) found.set(row, inputs);
+      for (const { row, mark: added } of edited.originals) {
+        if (!rows.has(row) || tried.text.includes(added)) continue;
+        times.set(row, (times.get(row) ?? 0) + 1);
+        if (!found.has(row)) found.set(row, inputs);
+      }
     }
   } finally {
     runner.close();
   }
+  if (proposal.start) for (const row of [...found.keys()]) if (times.get(row) < runs) found.delete(row);
   const shown = [...found].slice(0, 3).map(([row, inputs]) => `人改过的字会被写回旧的：人在${quote(row)}后面加了几个字，取值 ${json(inputs)} 又写回了原样。别在 compute 里写死整段原文，用 kit 按原文改`);
   return found.size > 3 ? [...shown, `同类的还有 ${found.size - 3} 行`] : shown;
 }
