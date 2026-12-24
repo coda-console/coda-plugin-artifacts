@@ -3981,7 +3981,15 @@ check('polish-early', '刚换上效果、下一帧还没到就滚：停在滚到
       seen.observe(document.querySelector('.md-source'), { childList: true, subtree: true, characterData: true, attributes: true });
     })()`);
     await click('button', preset);
-    await until(`「${preset}」换上时滚过了`, () => ev('window.__early'));
+    // 机器很忙时算法会超过它的时限（每次 250 毫秒），面板照实说停下了：人会再点一下，这里也只在它这么说时再点。
+    const slow = () => ev(`Boolean(${TUNE}?.textContent.includes('算得太久'))`);
+    for (let tries = 1; ; tries += 1) {
+      const done = await until(`「${preset}」换上时滚过了`, async () => (await ev('window.__early')) ? 'early' : (await slow()) && 'slow');
+      if (done === 'early') break;
+      assert.ok(tries < 5, `「${preset}」连着五次都算得太久`);
+      await click('button', preset);
+      await sleep(1000); // 比时限长：这句话要等新的一次有了结果才作数
+    }
     return (await rested(() => ev(`(() => {
       const box = document.querySelector('${GHOST} .cm-scroller');
       const line = [...box.querySelectorAll('.cm-line')].find((one) => one.textContent.startsWith(${JSON.stringify(first)}));
