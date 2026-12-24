@@ -16,6 +16,7 @@ import * as plugin from '../plugin/main.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
+import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
 
@@ -1875,6 +1876,33 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
   await frame.type('x');
   await diskIs(name, next.replace('周六', '周六x'));
   return `${rows.length} 条；${compared[0].join('，')}`;
+});
+
+check('version-bar', '看旧版本那一条：隔天、跨年的时间叠两行，两颗按钮不用滑就露全', async () => {
+  const name = await open(SAMPLE);
+  await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n\n图片以后再说。');
+  await until('画出助手改的', async () => (await text()).includes('图片以后再说'));
+  const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  const bad = [];
+  try {
+    for (const width of IOS ? [DEVICE.width] : [320, 1200]) {
+      if (!IOS) await size(width);
+      for (const [what, days] of [['today', 0], ['yesterday', 1], ['last-year', 400]]) {
+        await ev(laterToday(days));
+        await viewVersion(-1);
+        await sleep(200);
+        const seen = await ev(reviewBar(IOS));
+        if (reviewBarWrong(seen, days) || (width === 1200 && seen.lines !== 1)) bad.push(`${width} ${what} ${JSON.stringify(seen)}`);
+        await shot(`old-bar-${width}-${what}`);
+        await reviewing('leave');
+        await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+      }
+    }
+  } finally {
+    await ev(laterToday(0));
+    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  }
+  assert.deepEqual(bad, []);
 });
 
 check('version-part', '恢复这一段：点一段或选几个字，只有那几段写回现在的，撤销一次退掉；一样的不给点，认不准的不写、说一句', async () => {

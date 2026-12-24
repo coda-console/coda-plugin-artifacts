@@ -5,6 +5,37 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 
+/** 页面里的一句：让「今天」晚 `days` 天（0：拨回来）。只改不带参数的 `new Date()`，查旧版本的时间带上日期、年份时怎么摆。 */
+export const laterToday = (days) => `(() => { const real = window.__RealDate ??= Date, by = ${days} * 86400000; window.Date = by ? class extends real { constructor(...args) { if (args.length) super(...args); else super(real.now() + by); } } : real; })()`;
+
+/**
+ * 页面里的一句：看旧版本的那一条现在什么样。`out`：要滑才看得全的、出了视口的；`small`：不到 44 的（只在 `touch` 上查）；
+ * `lines`：时间那颗上的字占几行、是什么字，`cut`：它装不下。
+ */
+export const reviewBar = (touch) => `(() => {
+  const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect(), shown = [...bar.querySelectorAll('[data-id]')].filter((n) => n.getClientRects().length);
+  const when = bar.querySelector('[data-id="version"]'), tops = [];
+  const walker = document.createTreeWalker(when, NodeFilter.SHOW_TEXT);
+  for (let text; (text = walker.nextNode());) {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    for (const r of range.getClientRects()) if (r.width > 1 && !tops.some((top) => Math.abs(top - r.top) < 6)) tops.push(r.top);
+  }
+  return {
+    over: bar.scrollWidth - bar.clientWidth,
+    out: shown.filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id),
+    small: ${touch} ? shown.map((n) => ({ id: n.dataset.id, r: n.getBoundingClientRect() })).filter(({ r }) => r.width < 43.5 || r.height < 43.5).map(({ id, r }) => id + ' ' + Math.round(r.width) + '×' + Math.round(r.height)) : [],
+    lines: tops.length, when: when.innerText, cut: when.scrollWidth > when.clientWidth + 1 || when.getBoundingClientRect().height > box.height + 0.5,
+    kept: ['restore', 'leave'].filter((id) => shown.some((n) => n.dataset.id === id)).length,
+  };
+})()`;
+
+/** 那一条对不对：两颗按钮在、什么都不用滑、按钮够大、时间上该有的字都在。 */
+export function reviewBarWrong(seen, days) {
+  const day = days === 0 ? /^\d{1,2}:\d{2}/ : days < 300 ? /\d{1,2}月\d{1,2}日[\s\S]*\d{1,2}:\d{2}/ : /\d{4}年\d{1,2}月\d{1,2}日[\s\S]*\d{1,2}:\d{2}/;
+  return seen.over > 0 || seen.out.length > 0 || seen.small.length > 0 || seen.cut || seen.kept !== 2 || !day.test(seen.when);
+}
+
 /** 外框上点东西用的：两种摆法同一套名字。 */
 export function toolHands(h) {
   const ev = (code) => h.evaluate(h.view(), code);
