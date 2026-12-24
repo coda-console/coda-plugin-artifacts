@@ -5,6 +5,7 @@
 // - 听：不另开事件流，db.mjs 转交的快照、change 经 take 进来。断线重连上了就立刻把等着的那次重发。
 // - 保存状态：照 db.mjs 的说法报给外壳（write-start、write-end、write-failed、checked；write-end 也可能是事件流先确认的，见 poster），另报 editor-sync（还有没有没存下的字），外壳那一行字和白板同一套算法。
 //   conflict 带 merging：合并后马上重交，是打字时的常事，不算问题。
+// - 文件不在了（gone）：模块还收着字，只是写不进文件，同步核心那边仍是存好了；照快照、status 的 problem 另报给编辑器，新旧由 save-state.mjs 判断。
 // - 冲突两份都留（resolve 的 'both'）：两份本来就都在文字里，只是不再标出来，同步核心不用知道。
 // - settled：等到模块收下了编辑器里这份（这之后谁问模块都是它），不等写回磁盘；存不下、文件没了、等太久回答 false。凡是要「先存完再做」的，回答 false 就别做；caughtUp：此刻编辑器里是不是知道的最新一版（事件先让版本号走了，字可能还没换进去）。可调面板取依据、提交之前要用。
 // - tools：文字上的算法（比两份、锚的定位），格式说明给，原样交给编辑器。
@@ -12,6 +13,7 @@
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
 import { ArtifactError } from '../errors.mjs';
+import { saveState } from '../save-state.mjs';
 import { call } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
 import { recoverText } from './unsent-text.mjs';
@@ -48,7 +50,9 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
   const origin = `text-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let latest = null; // 从快照和事件流知道的现状，编辑器接上之前的改动也在里面
   let version; // 它是第几版；模块没说时不知道
-  let bound = null; // 正接着的那个编辑器的 { sync, quiet }
+  let bound = null; // 正接着的那个编辑器的 { sync, quiet, announce }
+  const file = saveState();
+  const gone = () => file.problem()?.code === 'missing';
   let bindings = 0;
   const halt = new AbortController();
 
@@ -104,7 +108,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     attach(editor, onChange = () => {}) {
       if (!latest) throw new Error('还没有取到这份文字');
       if (bound) throw new Error('这份文字已经接着一个编辑器了');
-      const mine = { sync: null, quiet: false, editor };
+      const mine = { sync: null, quiet: false, editor, announce: () => {} };
       const from = new Map(); // 冲突编号 → 是谁的改动撞上的
       const kept = new Set(); // 人说两份都留的冲突
       const waiters = new Set(); // 等着存完的：每次状态变了看一遍
@@ -152,13 +156,17 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
           const waiting = status !== 'saved' && status !== 'missing';
           tell({ type: 'editor-sync', pending: waiting ? 1 : 0, parked: error ? [{ path, message: error.message, refused: false, again: true }] : [] });
           if (held && (!waiting || error)) finished();
-          else if (!held) onChange({ status, conflicts: conflictsOf(conflicts) });
+          else if (!held) onChange({ status, conflicts: conflictsOf(conflicts), gone: gone() });
           for (const look of [...waiters]) look();
           draft.changed();
         },
       });
       bound = mine;
       const { sync } = mine;
+      mine.announce = () => {
+        if (!held) onChange({ status: sync.state().status, conflicts: conflictsOf(sync.conflicts()), gone: gone() });
+      };
+      if (gone()) queueMicrotask(mine.announce); // 接上以前就不在了
       const stopLeaving = unsent.onLeave(() => draft.dropped() || sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
@@ -172,7 +180,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
           if (side !== 'both') return sync.resolve(conflict, side);
           if (editor.composing() || !sync.conflicts().some((one) => one.id === conflict)) return false;
           kept.add(conflict);
-          onChange({ status: sync.state().status, conflicts: conflictsOf(sync.conflicts()) });
+          mine.announce();
           return true;
         },
         settled: () => new Promise((resolve) => {
@@ -250,6 +258,9 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
         if (event.connected) bound?.sync.flush();
         return;
       }
+      const was = gone();
+      file.take(event);
+      if (gone() !== was) bound?.announce();
       const remote = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
       if (Number.isInteger(event.version)) version = event.version;
       if (!remote) return;

@@ -11,9 +11,9 @@ const { OLD, WORDS } = await load('markdown-editor/src/choices');
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 一份文档：`old` 是第 1 版，`text` 是现在的。 */
-function world(old, text, { settles = true } = {}) {
+function world(old, text, { settles = true, missing = false } = {}) {
   const watchers = new Set();
-  const w = { text, log: [], said: [], page: null, writes: [], settles, restored: [] };
+  const w = { text, log: [], said: [], page: null, writes: [], settles, missing, restored: [] };
   const docs = createDocVersions();
   const versions = [{ n: 2 }, { n: 1 }].map(({ n }) => ({ n, at: '2026-12-24T00:00:00Z', first: '2026-12-24T00:00:00Z', author: { kind: 'agent', id: 'agent:s', name: '助手' }, files: [] }));
   const history = {
@@ -41,6 +41,7 @@ function world(old, text, { settles = true } = {}) {
     },
     leave: async () => void w.log.push('leave'),
     settle: async () => w.settles,
+    missing: () => w.missing,
     write(changes) {
       w.writes.push(changes);
       let [next, last] = ['', 0];
@@ -120,6 +121,26 @@ test('点的那一刻才认位置：点之前别处刚改过，照改过的写',
   assert.equal(w.text, '刚加的一段\n\n甲\n\n乙新话\n\n丙');
   await w.viewer.restorePart({ ...range, choice: 'replace' });
   assert.equal(w.text, '刚加的一段\n\n甲\n\n乙旧话\n\n丙');
+});
+
+test('文件不在了：恢复一段、换掉、两段都留都不写，说原因；放回来就能恢复', async () => {
+  const w = await opened('# 题\n\n第一段旧的话\n\n第二段', '# 题\n\n第一段新的话\n\n第二段');
+  const range = part(w, '第一段旧的话');
+  w.missing = true;
+  for (const choice of [undefined, 'replace', 'keep']) {
+    await w.viewer.restorePart({ ...range, choice });
+    assert.deepEqual([w.writes, w.said.at(-1)], [[], '文件不在了，放回来才能恢复'], choice ?? '直接恢复');
+  }
+  assert.equal(w.text, '# 题\n\n第一段新的话\n\n第二段');
+  w.missing = false;
+  await w.viewer.restorePart(range);
+  assert.deepEqual([w.text, w.said.at(-1)], ['# 题\n\n第一段旧的话\n\n第二段', OLD.done]);
+});
+
+test('文件不在了：整份恢复照样交给模块', async () => {
+  const w = await opened('旧的', '新的', { missing: true });
+  await w.viewer.restore();
+  assert.deepEqual(w.restored, [1]);
 });
 
 test('没存上的时候不整份恢复，说一句', async () => {

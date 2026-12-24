@@ -19,8 +19,8 @@ export interface Desk {
   rect(): Rect | null;
   /** 照着做；回答要说给人看的一句，或 `null`。 */
   send(wish: Wish): string | null;
-  /** 看旧版本时选中的那几段；`same`：和现在的一样，没有可恢复的。 */
-  picked(): { same: boolean; confirm?: string } | null;
+  /** 看旧版本时选中的那几段；`same`：和现在的一样，没有可恢复的；`missing`：文件不在了，恢复了也进不了文件。 */
+  picked(): { same: boolean; missing: boolean; confirm?: string } | null;
   /** 选中的那几段写回现在的文档。 */
   restore(choice?: RestoreChoice): void;
   /** 找字。`close`：收起，光标放到停着的那一处。 */

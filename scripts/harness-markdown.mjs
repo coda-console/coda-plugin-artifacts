@@ -2460,6 +2460,33 @@ check('version-choice', '同位置新段落要确认，Esc 不写，两段都留
   await diskIs(name, old);
 });
 
+check('version-missing', '看着旧版本时文件没了：摊开的确认收起来，「恢复这一段」灰着、写明原因；放回来就能恢复', async () => {
+  const old = '# 安排\n\n周五开会讨论计划\n\n结束\n';
+  const name = await open(old);
+  const next = old.replace('周五开会讨论计划', '采购已付款');
+  await agent(name, '周五开会讨论计划', '采购已付款');
+  await shownIs(next);
+  await mode('预览');
+  await viewVersion(-1);
+  const part = `${POP} [data-id="restore-part"]`;
+  const choices = async () => (await each(`${POP} :is([data-id="restore-replace"], [data-id="restore-keep"])`)).length;
+  const button = () => ev(`(() => { const one = document.querySelector('${part}'); return one && [one.disabled, one.title]; })()`);
+  await click('.md-old p', '周五开会');
+  await click(part);
+  await until('两个确认按钮', async () => (await choices()) === 2);
+  await rm(at(name));
+  await until('确认收起来，按钮灰着', async () => (await choices()) === 0 && (await button())?.[0] === true);
+  assert.deepEqual(await button(), [true, '文件不在了，放回来才能恢复']);
+  await shot('version-missing');
+  await writeFile(at(name), next);
+  await until('又能恢复', async () => (await button())?.[0] === false);
+  await click(part);
+  await until('两个确认按钮', async () => (await choices()) === 2);
+  await click(`${POP} [data-id="restore-replace"]`);
+  await diskIs(name, old);
+  await reviewing('leave');
+});
+
 check('version-place', '看旧版本：滚到哪认内容，翻几版、看完回来都停在同一段；看着时别处改了画面不动，回来是最新的；没存的先存下', async () => {
   const long = Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段，讲第 ${n + 1} 件事，${'写得长一点。'.repeat(n % 4 + 1)}`);
   const name = await open(`${long.join('\n\n')}\n`, { shown: null });
