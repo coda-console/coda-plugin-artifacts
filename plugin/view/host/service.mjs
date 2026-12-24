@@ -24,7 +24,7 @@ export class ServiceError extends Error {
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
   const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown });
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown, status: response.status });
 }
 
 // 浏览器自己的话（Failed to fetch、Load failed 之类）不写给人看，留在 cause 里。

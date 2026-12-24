@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；这之前不发新的批，之后的改动排在它后面。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；它等着再交时不发新的批，之后的改动排在它后面。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -1165,11 +1165,6 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     return Math.max(debounced, entry.notBefore);
   }
 
-  /** Whether a batch is still waiting to learn its fate: nothing new is sent past it. */
-  function inDoubt(): boolean {
-    return doubtful.length > 0 || [...flights].some((flight) => flight.again);
-  }
-
   function writing(): boolean {
     return loadState === 'live' && !readOnly && !stopped && !disposed;
   }
@@ -1179,8 +1174,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     if (disposed) return;
     let soonest = Infinity;
     if (writing()) {
-      // (While a batch is in doubt nothing new goes; with no room, the next answer pumps again.)
-      if (!inDoubt()) for (const entry of entries.values()) if (sendable(entry)) soonest = Math.min(soonest, dueAt(entry));
+      // (While a batch in doubt waits to be tried again nothing new goes; with no room, the next answer pumps again.)
+      if (doubtful.length === 0) for (const entry of entries.values()) if (sendable(entry)) soonest = Math.min(soonest, dueAt(entry));
       if (flights.size < MAX_CONCURRENT_LIVE_WRITES) for (const flight of doubtful) soonest = Math.min(soonest, flight.notBefore);
     }
     for (const entry of entries.values()) {
@@ -1224,9 +1219,10 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     const now = timers.now();
     pruneAcked(now);
     if (writing()) {
-      // Oldest first, and none before the one ahead of it.
+      // Oldest first. New batches only once none waits: behind one being tried they queue in the transport, which
+      // hands them back unsent (`held`) if that one does not get through.
       while (flights.size < MAX_CONCURRENT_LIVE_WRITES && doubtful[0] !== undefined && doubtful[0].notBefore <= now) dispatch(doubtful.shift()!);
-      const ready = inDoubt() ? [] : [...entries.values()].filter((entry) => sendable(entry) && dueAt(entry) <= now);
+      const ready = doubtful.length > 0 ? [] : [...entries.values()].filter((entry) => sendable(entry) && dueAt(entry) <= now);
       ready.sort(compareEntries);
       while (ready.length > 0 && flights.size < MAX_CONCURRENT_LIVE_WRITES) {
         const batch: Entry[] = [];
@@ -1523,14 +1519,10 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
 
   function flush(): Promise<void> {
     materialize();
-    // Something new waits behind a batch in doubt (the person is still here; the network may be back): try that
-    // batch now, without making this flush wait for it.
-    const idle = flushIdle();
-    if (doubtful.length > 0 && [...entries.values()].some(sendable)) {
-      doubtful[0]!.notBefore = 0;
-      pump();
-    }
-    if (idle) return Promise.resolve();
+    // Something new waits behind a batch in doubt (the person is still here, or the page is going; the network may
+    // be back): try that batch now, what waits goes right behind it.
+    if (doubtful.length > 0 && [...entries.values()].some(sendable)) doubtful[0]!.notBefore = 0;
+    if (flushIdle()) return Promise.resolve();
     urgent = true;
     for (const entry of entries.values()) if (sendable(entry)) entry.notBefore = 0;
     for (const flight of doubtful) flight.notBefore = 0;

@@ -96,7 +96,16 @@ for (const arrived of [true, false]) {
     const db = globalThis.__adoptPage.session.db;
     const real = db.write;
     let busy = 2;
-    db.write = (writes, again) => (again && busy > 0 ? (busy--, Promise.reject(Object.assign(new Error('太忙'), { code: 'resource_exhausted' }))) : real(writes, again));
+    let tripped = false; // 被说忙的那一批后面紧跟着交来的，照宿主的约定交回（held）
+    db.write = (writes, again) => {
+      if (again && busy > 0) {
+        busy--;
+        tripped = true;
+        queueMicrotask(() => (tripped = false));
+        return Promise.reject(Object.assign(new Error('太忙'), { code: 'resource_exhausted' }));
+      }
+      return tripped ? Promise.reject(Object.assign(new Error('前一批还没送到'), { code: 'unavailable', held: true })) : real(writes, again);
+    };
     await inDoubt(at, arrived);
     await waitFor(() => (wire.releaseAll(/snapshot|事件/), busy < 2), '再交时被说太忙');
     next(one, 'c3', { y: 300 });
@@ -106,23 +115,70 @@ for (const arrived of [true, false]) {
   });
 }
 
-// 断着的时候催（手势收尾、切到后台、保存按钮）：两批之间的催一下就再交一次，催的人不等它；
-// 路上已经有一次时，催多少下都不添。
-test('结果不明时反复催：同一时间只有一次再交在路上', { timeout: 90_000 }, async (t) => {
-  const at = await begin(t);
-  const { wire, one } = at;
+/** 记下交给视图的每一批：[again, 改了哪几个]。 */
+function watchWrites() {
   const db = globalThis.__adoptPage.session.db;
   const real = db.write;
   const sent = [];
-  db.write = (writes, again) => (sent.push(again), real(writes, again));
+  db.write = (writes, again) => (sent.push([again, writes.map(({ path }) => path.slice('elements/'.length)).join()]), real(writes, again));
+  return sent;
+}
+
+// 断着的时候催（手势收尾、切到后台、页面要走）：两批之间的催一下就再交一次，新改的当场排在它后面（页面马上没了也出得去）；
+// 路上已经有一次时，催多少下都不添。
+test('结果不明时催：当场再交一次、后面的跟着排上，路上有一次时不再添', { timeout: 90_000 }, async (t) => {
+  const at = await begin(t);
+  const { wire, one } = at;
+  const sent = watchWrites();
   await inDoubt(at, false);
   await waitFor(() => (wire.releaseAll(/snapshot|事件/), one.doc.getSnapshot().status === 'offline'), '页面知道没存上');
-  assert.deepEqual(sent, [false], '这时在两批之间');
+  assert.deepEqual(sent, [[false, 'c1']], '这时在两批之间');
   change(one, 'c3', { y: 300 });
-  const started = performance.now();
-  await one.doc.flush();
-  assert.ok(performance.now() - started < 50, '催的这一下不等网络');
-  assert.deepEqual(sent, [false, true], '催出一次再交');
   for (let n = 0; n < 50; n += 1) void one.doc.flush();
-  assert.deepEqual(sent, [false, true], '路上有一次时不再添');
+  assert.deepEqual(sent, [[false, 'c1'], [true, 'c1'], [false, 'c3']]);
 });
+
+// 模块一直回「忙」（平台 429，当场回）时人接着画：每次手势收尾恰好多一个请求，排在后面的一次也不发。
+test('队头被一直挡着时接着改：每催一次只多一个请求', { timeout: 90_000 }, async (t) => {
+  const at = await begin(t);
+  const { wire, one } = at;
+  wire.open();
+  wire.refuse(...Array(100).fill('平台忙'));
+  const used = () => 100 - wire.refusals();
+  change(one, 'c1', { color: 'blue' });
+  await one.doc.flush();
+  const first = used();
+  for (let n = 1; n <= 5; n += 1) {
+    change(one, 'c3', { y: 300 + n });
+    await one.doc.flush();
+    assert.equal(used(), first + n, `第 ${n} 次催完`);
+  }
+  assert.equal(wire.reached().length, 0);
+});
+
+// 平台嫌请求体太大（413，没有模块的错误码）：重发多少次都一样，不能让它堵住后面的改动。
+for (const lost of [false, true]) {
+  test(`一处改动太大被平台拒收${lost ? '（头一次回答还丢了）' : ''}：搁置它，别的改动照常存下`, { timeout: 90_000 }, async (t) => {
+    const at = await begin(t);
+    const { page, wire, one } = at;
+    wire.open();
+    const inner = globalThis.fetch;
+    let drop = lost;
+    globalThis.fetch = async (url, init = {}) => {
+      if (!String(url).endsWith('/write') || !String(init.body).includes('太大的字')) return inner(url, init);
+      if (drop) {
+        drop = false;
+        throw new TypeError('断开');
+      }
+      return new Response('Payload Too Large', { status: 413 });
+    };
+    t.after(() => (globalThis.fetch = inner));
+    change(one, 'c1', { text: '太大的字' });
+    change(one, 'c2', { y: 222 });
+    await waitFor(async () => (await page.docs())['elements/c2'].y === 222, '同一批里别的那处单独存下', 20_000);
+    change(one, 'c3', { y: 300 });
+    void one.doc.flush();
+    await waitFor(async () => (await page.docs())['elements/c3'].y === 300, '后面的改动照常存下', 20_000);
+    assert.deepEqual([(await page.docs())['elements/c1'].text, one.doc.getSnapshot().parked.length], ['', 1]);
+  });
+}

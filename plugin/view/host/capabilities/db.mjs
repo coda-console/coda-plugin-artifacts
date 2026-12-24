@@ -416,6 +416,9 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       try {
         return await call(`${base}/write`, body, { signal: abort.signal });
       } catch (error) {
+        // 请求体太大（平台挡下的）：同样的内容再发多少次都一样，之前没回答的那几次也进不去。当作没收下，
+        // 编辑器把一批拆开、单独还太大的搁置；当成结果不明的话会一直原样再交，后面的改动全等着它。
+        if (error.status === 413) throw Object.assign(new ServiceError('invalid', '这处改动太大，平台没收下（HTTP 413）'), { unknown: false });
         if (!error.unknown && unsure && error.code === 'unavailable') error.unknown = true;
         if (!error.unknown || closed) throw error;
         unsure = true;

@@ -141,15 +141,18 @@ test('桥接层拿自己的 502 换掉了回执：结果不明，原样重发同
   assert.equal(net.writes.length, 4);
 });
 
-test('不是模块的失败回答（平台拒收等）不重发：交给编辑器当 unavailable，之后的写照常发出', { timeout: 3000 }, async (t) => {
-  const { db, net } = await start(t);
-  net.answerWrite = () => new Response('请求体太大', { status: 413 });
-  const error = await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '太大' } }]).then(() => null, (failure) => failure);
-  assert.equal(error?.code, 'unavailable');
-  assert.equal(net.writes.length, 1);
-  const receipt = await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '下一批' } }]);
-  assert.equal(receipt.documents['elements/e4'].text, '下一批');
-});
+// 413（请求体太大）再发也一样，当没收下（invalid，编辑器搁置）；其余的过一会儿可能就好了（unavailable，编辑器稍后重试）。
+for (const [status, code] of [[429, 'unavailable'], [413, 'invalid']]) {
+  test(`不是模块的失败回答（平台拒收 ${status}）不重发：交给编辑器当 ${code}，之后的写照常发出`, { timeout: 3000 }, async (t) => {
+    const { db, net } = await start(t);
+    net.answerWrite = () => new Response('平台拒收', { status });
+    const error = await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '太大' } }]).then(() => null, (failure) => failure);
+    assert.equal(error?.code, code);
+    assert.equal(net.writes.length, 1);
+    const receipt = await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '下一批' } }]);
+    assert.equal(receipt.documents['elements/e4'].text, '下一批');
+  });
+}
 
 // 模块的版本记录里写到 `path` 的人的批（不含规整一并改的）。
 async function personVersions(id, path) {
