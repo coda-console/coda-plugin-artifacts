@@ -2711,7 +2711,7 @@ check('last-line', '最后一行滚得到底边那几颗上面；光标在底下
   for (const how of ['编辑', '预览']) {
     await mode(how);
     await ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight; })()`);
-    await sleep(100);
+    await frames(3);
     [seen[how]] = await gap(how);
     assert.ok(seen[how] >= 0, `${how}：最后一行被盖住 ${-seen[how]}`);
   }
