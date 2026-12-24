@@ -537,8 +537,11 @@ export async function b2Checks(h) {
     // 手机上右下的 ＋ 可能正盖着这颗图钉。人手指按上画布它就收起来，这里照样来。
     const hold = (on) => evaluate(view(), `window.__codaArtifacts?.chrome?.motion.hold(${on})`);
     if (h.IOS) { await hold(true); await sleep(250); }
+    const card = () => h.deepHas('[data-comment-card] [data-cds-part="more"]');
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
-    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]')).catch(async (error) => {
+    // 刚写过的线程图钉可能正重新排：三秒没开就照新位置再点一次。
+    if (!(await until('卡片打开', card, 3000).catch(() => false))) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+    await until(`线程 ${id} 的卡片打开`, card).catch(async (error) => {
       // 点下去的地方实际是什么：多半是被别的东西盖住了。
       const at = await h.deepCenter(`[data-comment-pin="${id}"]`);
       const hit = await evaluate(view(), `(() => { let hit = document.elementFromPoint(${at.x}, ${at.y}); while (hit?.shadowRoot?.elementFromPoint(${at.x}, ${at.y})) { const inner = hit.shadowRoot.elementFromPoint(${at.x}, ${at.y}); if (inner === hit) break; hit = inner; } return hit?.outerHTML.slice(0, 160) ?? null; })()`);

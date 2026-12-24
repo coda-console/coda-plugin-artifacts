@@ -1083,11 +1083,13 @@ try {
   const settledRect = (target) => evaluate(viewContext, `(async () => {
     const until = performance.now() + 10_000;
     for (let last = null, same = 0; ; ) {
-      const { x, y, width, height } = (${target}).getBoundingClientRect();
-      const now = [x, y, width, height];
-      same = last !== null && now.join() === last.join() ? same + 1 : 0;
+      // 正重画着、节点暂时不在：接着等。
+      const node = (${target});
+      const box = node?.getBoundingClientRect();
+      const now = box ? [box.x, box.y, box.width, box.height] : null;
+      same = now && last && now.join() === last.join() ? same + 1 : 0;
       if (same >= 3) return now;
-      if (performance.now() > until) throw new Error('10 秒还没停稳');
+      if (performance.now() > until) throw new Error('10 秒还没停稳：' + ${JSON.stringify(target.slice(-80))});
       last = now;
       await new Promise((done) => requestAnimationFrame(done));
     }
