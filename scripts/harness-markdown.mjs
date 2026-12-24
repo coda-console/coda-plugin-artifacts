@@ -1832,9 +1832,11 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await click('[data-cds-part=send]');
   await sleep(200);
   await go('after.md');
-  await shownIs('另一份\n');
+  await until('先存再换', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('正在存下刚写的')`));
+  assert.ok((await text()).includes('（再想）'), '正文还没存上就换走了');
   assert.equal((await threads(name)).length, 1);
   net.held.release();
+  await shownIs('另一份\n');
   await until('建在原来那份上', async () => (await threads(name)).length === 2);
   const { id } = (await threads(name)).find((one) => JSON.stringify(one).includes('换走了')) ?? {};
   await until('换走了也照样发给了助手', async () => (await threadOf(name, id)).agent);
