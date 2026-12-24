@@ -20,6 +20,9 @@ const ITEMS = [
   },
 ];
 
+/** 直接经模块建批注时照编辑器起的标题写，卡片头和真界面一样。 */
+const CELL_NAMES = { 'rows/r2/c2': '三月 · 收入', 'rows/r3/c1': '第 3 行 · 月份' };
+
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
 };
@@ -58,7 +61,7 @@ export async function wordsChecks(h) {
     const at = words === null ? -1 : whole.indexOf(words);
     const made = await h.comments.create(fileId, {
       anchor: encodeCommentAnchor({ kind: 'item', id, fx: 1, fy: 0 }),
-      label: words ?? part,
+      label: `${CELL_NAMES[part] ? `表格的「${CELL_NAMES[part]}」` : '便签「发版计划…」'}${words === null ? '' : `里的「${words}」`}`,
       location: { ids: [id], part, ...(words === null ? {} : { text: saying(makeAnchor(whole, at, at + words.length), words) }) },
       text,
     });
