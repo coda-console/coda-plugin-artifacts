@@ -715,3 +715,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/chrome/tools.ts` | 把挂在选中那几样上的图钉交给外框。 |
 | `editor-kit/src/chrome/swipe.ts` | 拖完滑杆 600 毫秒里又碰了一下，或松开滑杆时还有手指按着，抬手后四角照样回来；原来靠滚动的文档会一直藏着。 |
 | `editor-kit/src/chrome/mount.ts` | 手指正按在左上名字那一层里时，新到的版本、最近改过的单子先不换上，松手后再画：按着时整层换掉，这一下点按就丢了。 |
+
+## 2026-12-25：「回到这一版」写的时候看得出来
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts`、`chrome/mount.ts`、`collab/version-chrome.ts` | 看旧版本那一条多带 `restoring`：从点下去到写完（先存没存的、重读版本列表、写），那一颗写「正在恢复…」、点不动。原来这一段界面什么都不变，再点也不理。 |

@@ -2178,6 +2178,103 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
   return `${rows.length} 条；${compared[0].join('，')}`;
 });
 
+check('restore-wait', '「回到这一版」点下去总有下文：按着时来了改动、还没读完就点、写之前别处又改、断了事件流、回答很慢', async () => {
+  const name = await open(SAMPLE);
+  const first = SAMPLE.replace('周五发内测', '周六发内测');
+  await agent(name, '周五发内测', '周六发内测');
+  const BUTTON = '.ca-chrome .cc-bar[data-mode="review"] [data-id="restore"]';
+  const button = () => ev(`(() => { const node = document.querySelector('${BUTTON}'); if (!node) return null; const r = node.getBoundingClientRect(), bar = node.closest('.cc-bar'); return { text: node.textContent, disabled: node.disabled, x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, over: bar.scrollWidth - bar.clientWidth }; })()`);
+  /** 这句话在通知里，而且真的露着（没被旧版本那一层、底边盖住）。 */
+  const said = (words) => until(`看得见「${words}」`, () => ev(`[...document.querySelectorAll('[aria-label="通知"] *')].some((node) => { if (!node.textContent.includes(${JSON.stringify(words)})) return false; const r = node.getBoundingClientRect(); return r.width > 0 && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`));
+  const asked = () => net.paths.filter((path) => path.endsWith('/history/restore')).length;
+  const press = (type, { x, y }) => IOS
+    ? frame.call('Input.dispatchTouchEvent', { type: type === 'down' ? 'touchStart' : 'touchEnd', touchPoints: type === 'down' ? [{ x, y }] : [] })
+    : frame.call('Input.dispatchMouseEvent', { type: type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+
+  // 按下和松开之间来了新的一版、列表重读了一遍：这一下照样算数。
+  await viewVersion(-1);
+  await until('那一版的字', async () => (await oldText())?.includes('周五发内测'));
+  const spot = await button();
+  const lists = () => net.paths.filter((path) => /\/history$/.test(path)).length;
+  await press('down', spot);
+  const before = lists();
+  await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n\n图片以后再说。');
+  await until('列表重读了', () => lists() > before);
+  await sleep(500);
+  const under = await button();
+  assert.ok(under.left < spot.x && spot.x < under.right, `按着时按钮挪走了：${JSON.stringify([spot, under])}`);
+  await press('up', spot);
+  await diskIs(name, SAMPLE);
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+
+  // 那一版还没读到就点：说还在读。
+  await corners();
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
+  await until('版本列出来', () => ev(`document.querySelectorAll('${rows}').length >= 3`));
+  // 倒数第二版还没读过（读过的有缓存，拦不住）。
+  const unread = await ev(`[...document.querySelectorAll('${rows}')].at(-2).dataset.id`);
+  hold(`/history/${unread}`, { before: true });
+  await click(`${rows}[data-id="${unread}"]`);
+  await until('底边换了', () => button());
+  await reviewing('restore');
+  await said('这一版还在读');
+  assert.equal(await onDisk(name), SAMPLE);
+  net.held.release();
+  await until('读到了', async () => (await oldText())?.includes('周六发内测'));
+  await reviewing('leave');
+  await viewVersion(-1);
+
+  // 写的那一刻别处刚改过（模块回「版本变了」）：不写，说明白，留在这一版。
+  await agent(name, '周五发内测', '周四发内测');
+  await sleep(600);
+  hold('/history/restore', { before: true });
+  let sent = asked();
+  await reviewing('restore');
+  await until('问到模块了', () => asked() > sent);
+  await agent(name, '周四发内测', '周三发内测');
+  net.held.release();
+  await said('刚才又有新的改动');
+  await diskIs(name, SAMPLE.replace('周五发内测', '周三发内测'));
+  assert.equal((await button())?.text, '回到这一版');
+
+  // 事件流断开着：照样写得进去，或者说出为什么。
+  net.unheard = /\/events$/;
+  for (const stream of net.streams) stream.destroy();
+  await sleep(600);
+  await reviewing('restore');
+  await diskIs(name, SAMPLE);
+  net.unheard = null;
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+  await sleep(1500);
+
+  // 回答很慢：按钮一直说在恢复、点不动，不会像没点着；写完才回到现在。
+  await agent(name, '周五发内测', '周六发内测');
+  await viewVersion(-1);
+  await until('那一版的字', async () => (await oldText())?.includes('周五发内测'));
+  hold('/history/restore', { before: true });
+  sent = asked();
+  await reviewing('restore');
+  await until('按钮说在恢复', async () => (await button())?.text === '正在恢复…', 2000);
+  const busy = await button();
+  assert.equal(busy.disabled, true);
+  if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: 320, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  await sleep(300);
+  assert.ok((await button()).over <= 0, '最窄时正在恢复的那一条要滑才看得全');
+  await shot('restore-wait');
+  if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  await sleep(300);
+  const again = await button();
+  await frame.click(again.x, again.y);
+  await sleep(300);
+  assert.equal(asked(), sent + 1, '点了两下问了两次');
+  assert.equal(await onDisk(name), first);
+  net.held.release();
+  await diskIs(name, SAMPLE);
+  await said('已回到');
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+});
+
 check('version-bar', '看旧版本那一条：隔天、跨年的时间叠两行，两颗按钮不用滑就露全', async () => {
   const name = await open(SAMPLE);
   await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n\n图片以后再说。');
