@@ -520,6 +520,7 @@ test('回复、改完就发、全部发给助手，做到一半换了文件：�
   const elsewhere = { list: async () => [{ id: 't-B', anchor: '', status: 'open', messages: [] }], onChange: () => () => {} };
   const actions = {
     '/comments/reply': (one, thread) => one.reply(thread, '接着说', { send: true }),
+    '/comments/resolve': (one, thread) => one.reply(thread, '再说一句', { send: true }), // 回复关掉的那条，先存再重新打开
     '/comments/edit': (one, thread, message) => one.edit(thread, message, '改过的话', { send: true }),
     '/queue/add': (one) => one.sendAllToAgent(),
     '/queue/handout': (one) => one.sendAllToAgent(),
@@ -530,6 +531,7 @@ test('回复、改完就发、全部发给助手，做到一半换了文件：�
     takers.add(view.take);
     const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
     const thread = await view.capability.create({ anchor: '', label: '整块白板', text: `看看 ${part}` });
+    if (part === '/comments/resolve') await view.capability.setResolved(thread.id, true);
     await one.start(view.capability);
     await waitFor(() => one.store.getState().threads.some((row) => row.id === thread.id), '列出来');
     if (part.startsWith('/queue')) await waitFor(() => view.capability.handout.ready().includes(thread.id), '可以交');
@@ -549,4 +551,20 @@ test('回复、改完就发、全部发给助手，做到一半换了文件：�
     assert.deepEqual(one.store.getState().threads.map((row) => row.id), ['t-B'], `${part}：新的那份里混进了旧的`);
     one.stop();
   }
+});
+
+test('挪标记没成、重取列表时换了文件：旧文件的列表不放进新的', async () => {
+  const listed = Promise.withResolvers();
+  let asked = 0;
+  const row = (id) => ({ id, anchor: 'a', status: 'open', messages: [] });
+  const cap = (list) => ({ list, onChange: () => () => {}, move: async () => { throw new Error('已经不在那里'); } });
+  const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
+  await one.start(cap(() => ((asked += 1) === 1 ? Promise.resolve([row('t-A')]) : listed.promise)));
+  const moved = one.move('t-A', 'b', { checked: true });
+  await waitFor(() => asked === 2, '重取列表');
+  one.stop();
+  await one.start(cap(async () => [row('t-B')]));
+  listed.resolve([row('t-A')]);
+  await moved;
+  assert.deepEqual(one.store.getState().threads.map((thread) => thread.id), ['t-B']);
 });

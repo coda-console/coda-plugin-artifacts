@@ -442,7 +442,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 错误的形状和错误码同第 4 节。打开仍走 files 服务的 `/open`。
 
-- `order: { at, page }` 是视图发起动作时的毫秒时间（墙上的钟，电脑睡着时也走；同一页严格递增）和页面编号。同一页按 `at` 排；两页之间（可能是两台设备，钟不一样快）比的时候，超过模块收到时刻的部分不算，再一样就看 `page`。晚到的旧动作不改记录。清除也保留顺序，跨重新打开和模块重启。旧视图不带 `order` 时仍按请求到达的先后。
+- `order: { at, page }` 是视图发起动作时的毫秒时间（墙上的钟，电脑睡着时也走；同一页严格递增）和页面编号。同一页按 `at` 排；两页之间（可能是两台设备，钟不一样快）比的时候，比模块收到的时刻晚出 5 秒以上的部分不算，再一样就看 `page`：钟差几秒以内先后都对；一台快了很多，最多挡住别的设备 5 秒，它自己两页之间晚到的旧请求也就认不出；一台慢了很多，它选的可能记不上。晚到的旧动作不改记录。清除也保留顺序，跨重新打开和模块重启。旧视图不带 `order` 时仍按请求到达的先后。
 
 - **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式不列在这一页。
   - **`/files`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。

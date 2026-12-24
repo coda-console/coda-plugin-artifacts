@@ -83,6 +83,9 @@ export async function sessionsOf(host, { session, meta }) {
   return { sessions: [current, ...others.map((entry) => ({ id: entry.id, title: titleOf(entry), current: false }))], listed: true };
 }
 
+// 「上次打开」的先后：视图的钟比模块快出这么多毫秒以内，照它写的算。
+const AHEAD = 5000;
+
 /** `sample`：示例白板文件（插件的 fixtures/sample.board.json）；`state`：插件状态目录（上次打开的文件存在 last/ 下）。 */
 export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
   // 会话编号来自请求体，散列后作文件名。
@@ -104,15 +107,16 @@ export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
     }
     return order;
   };
-  // 同一页的动作按它自己的钟排（严格递增）。两页可能在两台设备上，钟快的那台不能把别人后来的动作都挡住：
-  // 隔着页比时，超过模块收到时刻的部分不算（heard）。
+  // 同一页的动作按它自己的钟排（严格递增）。两页可能在两台设备上：钟差几秒以内照各自写的比（同一台上换了页，晚到的旧请求才认得出）；
+  // 快得更多的，比模块收到时刻晚出 AHEAD 的部分不算（heard），不会把别人后来的动作一直挡住。
+  const heardAt = (order) => Math.min(order.at, now() + AHEAD);
   const behind = (order, saved) => {
     if (!order || !saved?.order) return false;
     if (order.page === saved.order.page) return order.at <= saved.order.at;
-    const [mine, theirs] = [Math.min(order.at, now()), saved.order.heard ?? saved.order.at];
+    const [mine, theirs] = [heardAt(order), saved.order.heard ?? saved.order.at];
     return mine < theirs || (mine === theirs && order.page < saved.order.page);
   };
-  const stamped = (order) => ({ at: order.at, page: order.page, heard: Math.min(order.at, now()) });
+  const stamped = (order) => ({ at: order.at, page: order.page, heard: heardAt(order) });
   const saveLast = async (session, value) => {
     await mkdir(join(state, 'last'), { recursive: true });
     await writeAtomic(lastPath(session), JSON.stringify({ session, ...value }) + '\n');

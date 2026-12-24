@@ -335,7 +335,7 @@ test('晚到的旧请求不能覆盖另一个页面的选择或清除记录，�
   assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: 'a.board.json' });
 });
 
-test('两台设备的钟不一样：快的那台不能把别人后来的选择挡住；同一页仍照它自己的先后，晚到的旧请求不算', async () => {
+test('「上次打开」的先后隔着页、隔着设备：钟差几秒，晚到的旧请求认得出；快了很多的，几秒以后就挡不住别人；同一页总照它自己的先后', async () => {
   const env = await start();
   const { state, mock } = env;
   const [a, b, c] = [await open(env, 's1', 'a.board.json'), await open(env, 's1', 'b.board.json'), await open(env, 's1', 'c.board.json')];
@@ -343,16 +343,23 @@ test('两台设备的钟不一样：快的那台不能把别人后来的选择�
   const handler = boardsHandler(mock.host, SAMPLE, state, { now: () => now });
   const remember = (id, at, page) => post(handler, '/remember', { session: 's1', id, order: { at, page } });
   const last = async () => (await post(handler, '/last', { session: 's1' })).body.path;
-  await remember(a, 70_002, 'fast'); // 快了一分钟
-  now = 10_500;
-  await remember(b, 70_001, 'fast');
+  // 这台快 2 秒。页面重新载入过：新页的先到，旧页那一次卡在路上，后到。
+  await remember(b, 12_500, 'new');
+  now = 10_600;
+  await remember(a, 12_000, 'old');
+  assert.equal(await last(), 'b.board.json');
+  // 这台快一分钟。
+  now = 20_000;
+  await remember(a, 80_002, 'fast');
+  now = 20_500;
+  await remember(b, 80_001, 'fast');
   assert.equal(await last(), 'a.board.json', '同一页晚到的旧动作');
-  now = 11_000;
-  await remember(c, 11_000, 'right');
+  now = 26_000;
+  await remember(c, 26_000, 'right');
   assert.equal(await last(), 'c.board.json', '别的设备后来选的');
-  now = 12_000;
-  await remember(b, 10_800, 'other');
+  await remember(b, 25_900, 'other');
   assert.equal(await last(), 'c.board.json', '别的页晚到的旧动作');
-  await remember(b, 72_000, 'fast');
+  now = 27_000;
+  await remember(b, 87_000, 'fast');
   assert.equal(await last(), 'b.board.json');
 });
