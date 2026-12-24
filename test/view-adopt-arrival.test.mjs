@@ -110,6 +110,7 @@ const move = (view) => view.panel().set({ ...view.state().inputs, times: 5 });
 
 for (const edit of [null, 'adopted']) {
   for (const moved of [false, true]) {
+    // 没拨的：面板不算效果，也就没有时限，回答只是晚到。
     const label = `${edit ? '那处后来被改了' : '内容没变'}、${moved ? '等的时候拨过' : '没拨'}`;
     test(`回执晚过面板肯等的时限才到（${label}）：到了照样改判`, async (t) => {
       const env = await left(t, edit);
@@ -120,7 +121,7 @@ for (const edit of [null, 'adopted']) {
         move(view);
         // 面板等够了、说还没读到：时限确实过了。
         await waitFor(() => view.state().problem !== null, '过了时限', 8000);
-      } else await sleep(1700); // 只要过了面板肯等的 1.5 秒：多睡不影响结果。
+      }
       release();
       await waitFor(() => !view.panel().learning, '都读到了');
       await view.quiet();
