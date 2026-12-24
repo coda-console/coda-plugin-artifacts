@@ -134,6 +134,7 @@ const gamePort = await listen(game);
 const loaded = new Map(); // 视图自己的文件：路径 → 字节数
 const read = async (req) => Buffer.concat(await Array.fromAsync(req));
 let view = null;
+let kept = null; // 视图最后存的那一格（window.coda.setState），换一页再给它
 /** 视图请 Coda 开的浮窗：最近一次的（{ view, args, presentation }）；`refuse`：客户端开不出来。`down`：模块不应声。`fast`：浮窗里长的等待快这么多倍。 */
 const floats = { target: null, refuse: false, down: false, fast: 1, said: new Set() };
 const streams = new Set();
@@ -157,6 +158,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/bridge') {
       const { method, params } = JSON.parse(await read(req));
       if (method === 'post') await view?.handlers.message?.(params.message);
+      if (method === 'state') kept = params.value;
       if (method === 'open' && params.target?.presentation === 'float') {
         if (floats.refuse) return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ error: '开不了浮窗' }));
         floats.target = params.target;
@@ -181,7 +183,7 @@ const server = createServer(async (req, res) => {
     loaded.set(file, body.length);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
     if (file === FLOAT_ENTRY) return res.end(entryHtml(body, { origin: ORIGIN, session: null, platform: IOS ? 'ios' : 'mac', args: floats.target.args, view: 'float', float: true, limits: true }).replace('<body>', () => `<body>${FASTER()}`));
-    res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: FILE }, limits: true }) : body);
+    res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: FILE }, limits: true, state: kept }) : body);
   } catch (error) {
     if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
     if (error.name !== 'AbortError') console.error('测试台服务出错：', error);
@@ -280,6 +282,17 @@ const blockOpen = () => ev(`Boolean(document.querySelector('.ca-chrome [data-blo
 const openPanel = async () => {
   await openTunePanel({ press: click, has: async (selector) => (await each(selector)).length > 0, until }, 'tune', thread, proposal);
   await until('面板里有滑杆', async () => (await each('[data-tune-panel] [role="slider"]')).length === 2);
+};
+/** 看着旧版本时没有标记，从右上开。 */
+const openPanelFromCorner = async () => {
+  await click('.ca-chrome [data-opens="tune"]');
+  await until('面板里有滑杆', async () => (await each('[data-tune-panel] [role="slider"]')).length === 2);
+};
+/** 把正在打字的框清空。 */
+const clear = async () => {
+  await frame.key('a', { modifiers: 4 });
+  await ev(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; at.select(); })()`);
+  await frame.key('Backspace');
 };
 /** 一帧一帧拖那根滑杆，路过 `stops` 这几个值，松手。 */
 async function drag(label, [min, max], stops) {
@@ -450,6 +463,79 @@ step('打开：清单照文件里的先后，画面那一行说还没有画面�
   const total = [...loaded.values()].reduce((sum, bytes) => sum + bytes, 0);
   const own = files.filter((file) => file.startsWith('view/editor-tune/')).reduce((sum, file) => sum + loaded.get(file), 0);
   return `编辑器 ${(own / 1000).toFixed(1)} KB，打开这一页一共 ${(total / 1000).toFixed(1)} KB、${files.length} 个文件（没压缩）`;
+});
+
+step('写到一半的话：「想怎么调」、一行上的批注，重新载入都还在；清空了就不再冒出来', async () => {
+  const wish = '[data-tune-panel] .cds-tune-wish';
+  await click('.ca-chrome [data-opens="tune"]');
+  await click(wish);
+  await frame.type('落地重一点');
+  await click('[data-id="close-block"]');
+  await click('[data-key="shake"] .tn-name');
+  await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+  await until('写字的框', async () => (await each('textarea', '(node) => node.getRootNode().activeElement === node')).includes(true));
+  await frame.type('抖得太久');
+  await until('存了底', () => JSON.stringify(kept ?? '').includes('抖得太久') && JSON.stringify(kept).includes('落地重一点'));
+  await visit();
+  await click('[data-key="shake"] .tn-mark.tn-draft');
+  await until('批注的字还在', async () => (await each('textarea', '(node) => node.value')).includes('抖得太久'));
+  await clear();
+  await escape();
+  await until('没有草稿了', () => ev(`!document.querySelector('.tn-mark.tn-draft')`));
+  await click('.ca-chrome [data-opens="tune"]');
+  await until('「想怎么调」的字还在', async () => (await each(wish, '(node) => node.value'))[0] === '落地重一点');
+  await shot('想怎么调还在');
+  await click(wish);
+  await clear();
+  await click('[data-id="close-block"]');
+  await until('那一格也清了', () => !kept?.words?.length);
+  await visit();
+  assert.equal(await ev(`Boolean(document.querySelector('.tn-mark'))`), false);
+  assert.deepEqual(await each(wish, '(node) => node.value'), []);
+});
+
+step('改了没写进去、页面就没了：再打开补上，左上说一句；外面已经改成别的就不盖，留一条「看一看」', async () => {
+  const jump = async (value) => {
+    floats.down = true;
+    for (const one of [...streams]) one.destroy();
+    await click('[data-value="jumpSpeed"]');
+    await frame.type(String(value));
+    await frame.key('Enter');
+    await until('留了底', () => JSON.stringify(kept?.unsent ?? '').includes(String(value)));
+    for (const said of page.problems) if (/ERR_EMPTY_RESPONSE|ERR_INCOMPLETE_CHUNKED/.test(said)) floats.said.add(said); // 故意断的
+    await page.close();
+    page = null;
+    await sleep(200); // 关页那一下还在路上的也不让它到：到了就是写进去过，不用补
+    floats.down = false;
+  };
+  // 补交先按编号问写进去过没有，没有就是 409（不会写）；别处的 409 照样算没处理的错误。
+  const asked = () => page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 409/.test(one)));
+  const start = await onDisk();
+  await jump(700);
+  assert.equal((await onDisk()).jumpSpeed, 620);
+  await visit();
+  await until('左上说补上了', async () => (await ev(`document.querySelector('.ca-chrome .cc-tl').innerText`)).includes('刚写的补上了'));
+  await until('写进文件', async () => (await onDisk()).jumpSpeed === 700);
+  await wordIs('jumpSpeed', '700');
+  await until('底清了', () => !kept);
+  asked();
+
+  await jump(800);
+  await writeFile(join(WORKSPACE, FILE), `${JSON.stringify({ ...start, jumpSpeed: 555 }, null, 2)}\n`);
+  await visit();
+  const bar = await until('留了一条', () => ev(`document.querySelector('#ca-unsent .ca-unsent-text')?.textContent`));
+  assert.equal(bar, '有一处没存上的改动，和现在的内容对不上');
+  await click('#ca-unsent [data-action="look"]');
+  assert.equal(await ev(`document.querySelector('.ca-unsent-words').textContent`), 'jumpSpeed：800');
+  assert.ok(await ev(`document.querySelector('.tn-live').getBoundingClientRect().top >= document.querySelector('#ca-unsent').getBoundingClientRect().bottom - 1`), '压住了画面那一行');
+  await wordIs('jumpSpeed', '555');
+  await shot('对不上的改动');
+  await click('#ca-unsent [data-action="drop"]');
+  await until('收了、清了', async () => !kept && !(await ev(`Boolean(document.querySelector('#ca-unsent'))`)));
+  assert.equal((await onDisk()).jumpSpeed, 555);
+  asked();
+  await writeFile(join(WORKSPACE, FILE), `${JSON.stringify(start, null, 2)}\n`);
+  await wordIs('jumpSpeed', '620');
 });
 
 step('人点了链接：清单上出来「允许」；画面那边先看不到游戏', async () => {
@@ -737,6 +823,46 @@ step('点到以后「说一句」：批注挂在管它的几个参数上，助�
   await until('卡片收了', async () => (await cards()).length === 0);
 });
 
+step('开着一条点另一条的标记：换成那一条，不会一起收掉；右上的眼睛藏起标记，再点回来', async () => {
+  const marks = () => ev(`document.querySelectorAll('.tn-mark').length`);
+  for (const [key, words] of [['music', '换一首'], ['offset', '往左一点']]) {
+    await click(`[data-key="${key}"] .tn-name`);
+    await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+    await until('写字的框', async () => (await each('textarea', '(node) => node.getRootNode().activeElement === node')).includes(true));
+    await frame.type(words);
+    await click('[data-cds-part=keep]');
+    await until('卡片是这一条', async () => (await cards()).some((one) => one.includes(words)));
+    await escape();
+    await until('卡片收了', async () => (await cards()).length === 0);
+  }
+  await click('[data-key="hitstop"] .tn-mark');
+  await until('开了头一条', async () => (await cards()).some((one) => one.includes('还没想好')));
+  await click('[data-key="shake"] .tn-name'); // 点旁边收掉，再连着点两条
+  await until('收了', async () => (await cards()).length === 0);
+  const lone = (words) => until(`只开着「${words}」`, async () => { const now = await cards(); return now.length === 1 && now[0].includes(words) || Promise.reject(new Error(now.join())); });
+  const press = (key) => ev(`document.querySelector('[data-key="${key}"] .tn-mark').click()`); // 卡片可能正盖着那一行
+  await press('music');
+  await lone('换一首');
+  await press('offset');
+  await lone('往左一点');
+  await press('music');
+  await sleep(200);
+  await lone('换一首');
+  await escape();
+  await until('卡片收了', async () => (await cards()).length === 0);
+  await chrome.closeAll();
+
+  const before = await marks();
+  assert.ok(before >= 3);
+  await click('.ca-chrome .cc-tr [data-id="marks"]');
+  await until('标记都收了', async () => (await marks()) === 0);
+  await shot('藏了标记');
+  await click('.ca-chrome .cc-tr [data-id="marks"]');
+  await until('标记回来了', async () => (await marks()) === before);
+  for (const { id } of (await agent('threads', { file: FILE })).threads) if (id !== thread) await agent('resolve', { file: FILE, thread: id });
+  await until('只剩面板那一颗', async () => (await marks()) === 1);
+});
+
 step('右上「批注」、名字那一层：和白板、文档一样', async () => {
   const said = await chrome.comments(WIDTH < 640);
   await chrome.nameLayer(FILE);
@@ -807,6 +933,15 @@ step('深色；助手新交来一块面板，打开就开着它', async () => {
   await liveIs('on');
   await until('一打开面板就在', async () => (await blockOpen()) && (await each('[data-tune-panel] [role="slider"]')).length === 2);
   assert.equal(await ev(`document.querySelector('[data-key="gravity"] .tn-mark').dataset.opens`), 'tune', '有没采纳的面板时，标记该是它，不是批注');
+  // 藏了标记，选中这一行照样有「调整」。
+  if (IOS || WIDTH < 640) await chrome.closeAll();
+  await click('.ca-chrome .cc-tr [data-id="marks"]');
+  await until('标记收了', () => ev(`!document.querySelector('.tn-mark')`));
+  await click('[data-key="gravity"] .tn-name');
+  await click('.ca-chrome .cc-pop:not([hidden]) [data-id="panel"]');
+  await until('开着它', async () => (await blockOpen()) && (await each('[data-tune-panel] [role="slider"]')).length === 2);
+  await click('.ca-chrome .cc-tr [data-id="marks"]');
+  await until('标记回来了', () => ev(`Boolean(document.querySelector('.tn-mark'))`));
   await gravityTo(3000);
   await wordIs('gravity', '1800 → 3000');
   await seenIs('gravity', 3000);
@@ -1052,6 +1187,50 @@ step(IOS ? '关掉浮窗：画面回到文件里的，参数页接着用刚才�
   await until('参数页的面板停在带回来的数上', async () => (await each('[data-tune-panel] [role="slider"]', '(node) => node.getAttribute("aria-valuenow")'))[0] === '2900');
   await seenIs('gravity', 2900);
   await wordIs('gravity', '1800 → 2900');
+});
+
+step('进旧版本：那一块收起、试着的收回、取值留着；浮窗说的是现在的，不跟着变，在浮窗里拖画面照样变', async () => {
+  const look = async () => {
+    await click('.ca-chrome [data-opens="name"]');
+    const old = await until('列表里有旧版本', () => ev(`(() => { const list = [...document.querySelectorAll('.ca-chrome .cc-versions [data-id]')]; return list.length > 2 && list.at(-1).dataset.id; })()`));
+    await ev(`document.querySelector('.ca-chrome .cc-versions').scrollTo(0, 9999)`);
+    await click(`.ca-chrome .cc-versions [data-id="${old}"]`);
+    await until('清单只能看了', () => ev(`Boolean(document.querySelector('.tn-page.tn-old'))`));
+  };
+  const reading = () => ev(`Boolean(document.querySelector('.tn-page.tn-old'))`);
+  const text = await onDisk();
+  await look();
+  assert.equal(await blockOpen(), false, '那一块没收');
+  await seenIs('gravity', 1800);
+  await click('.ca-chrome [data-id="leave"]');
+  await until('回到现在', async () => !(await reading()));
+  await openPanel();
+  await until('接着用刚才的数', async () => (await each('[data-tune-panel] [role="slider"]', '(node) => node.getAttribute("aria-valuenow")'))[0] === '2900');
+  await seenIs('gravity', 2900);
+
+  await popOut(screen);
+  await look();
+  if (IOS) await chrome.closeAll();
+  await seenIs('gravity', 2900);
+  assert.equal(await valueOf('重力'), '2900');
+  await inFloat(() => gravityTo(2500));
+  await seenIs('gravity', 2500);
+  assert.equal(await reading(), true, '在浮窗里拖，把旧版本收了');
+  await wordIs('gravity', '1800');
+  await shot('看旧版本时浮窗开着');
+  await inFloat(() => click(IOS ? '[data-id="close"]' : '[data-id="back"]'));
+  await floatClosed('浮窗收了');
+  if (IOS) {
+    await seenIs('gravity', 1800);
+    assert.equal(await reading(), true, '关掉浮窗，把旧版本收了');
+    await openPanelFromCorner();
+  }
+  await until('回到现在', async () => !(await reading()));
+  await until('那一块开着，是浮窗里的数', async () => (await each('[data-tune-panel] [role="slider"]', '(node) => node.getAttribute("aria-valuenow")'))[0] === '2500');
+  await seenIs('gravity', 2500);
+  await wordIs('gravity', '1800 → 2500');
+  assert.deepEqual(await onDisk(), text);
+  assert.deepEqual(await floating.on.evaluate(`__float.calls.filter(([method]) => method === 'state').length`), 0, '浮窗动了留底的那一格');
 });
 
 step(IOS ? '客户端开不出浮窗：底中说一句，面板还在' : WIDTH < 640 ? '客户端开不出浮窗：底中说一句，面板还在' : '客户端开不出浮窗：照旧弹成页内的小窗，能停回去', async () => {

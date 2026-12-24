@@ -254,6 +254,46 @@ test('拖滑杆：按着就藏，松开 600ms 后回来', () => {
   assert.equal(canvas([{ type: 'tick', t: 100 + BACK_MS }], freed).hidden, false);
 });
 
+test('拖完滑杆 600ms 里又碰了一下文档：抬手再等 600ms 照样回来；这一下是在往下滚的照滚的算', () => {
+  const freed = doc([{ type: 'hold', held: true, t: 0 }, { type: 'hold', held: false, t: 100 }]);
+  const touched = doc([{ type: 'down', id: '1', x: 0, y: 0, t: 200 }, { type: 'tick', t: 5000 }], freed);
+  assert.deepEqual([touched.hidden, touched.back], [true, null], '按着的时候不回来，也不留着计时');
+  const up = doc([{ type: 'up', id: '1', t: 5100 }], touched);
+  assert.equal(doc([{ type: 'tick', t: 5099 + BACK_MS }], up).hidden, true);
+  assert.equal(doc([{ type: 'tick', t: 5100 + BACK_MS }], up).hidden, false);
+  // 两根手指：抬起一根还算按着。
+  const two = doc([{ type: 'down', id: '2', x: 0, y: 0, t: 210 }, { type: 'up', id: '1', t: 220 }], touched);
+  assert.equal(two.back, null);
+  assert.equal(doc([{ type: 'up', id: '2', t: 230 }], two).back, 230 + BACK_MS);
+  // 碰的这一下往下滚了：是人滚着藏的，抬手不自己回来。
+  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
+  const read = doc([at(100, 1), { type: 'down', id: '1', x: 0, y: 0, t: 200 }, at(105, 210), at(140, 220), { type: 'up', id: '1', t: 230 }], freed);
+  assert.deepEqual([read.hidden, read.back], [true, null]);
+});
+
+test('随机：文档里没滚、没点，拖完滑杆以后不管怎么碰，全松开 600ms 就回来', () => {
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const rnd = random(seed * 6151);
+    let [s, t, held, loose] = [initialSwipe, 0, false, null];
+    const down = new Set();
+    let hidden = false; // 笨办法：按过滑杆就藏，全松开满 600ms 才回来
+    for (let i = 0; i < 80; i += 1) {
+      t += rnd(300);
+      if (hidden && loose !== null && t >= loose + BACK_MS) hidden = false;
+      const id = String(rnd(3));
+      const e = [{ type: 'down', id, x: 0, y: 0, t }, { type: 'up', id, t }, { type: 'hold', held: rnd(2) === 0, t }][rnd(3)];
+      const busy = held || down.size > 0;
+      s = swipe('scroll', swipe('scroll', s, { type: 'tick', t }), e);
+      if (e.type === 'down') down.add(id);
+      if (e.type === 'up') down.delete(id);
+      if (e.type === 'hold') { held = e.held; hidden ||= held; }
+      const now = held || down.size > 0;
+      loose = now ? null : busy ? t : loose;
+      assert.equal(s.hidden, hidden, `种子 ${seed * 6151} 第 ${i} 步 ${JSON.stringify(e)}`);
+    }
+  }
+});
+
 test('随机手指：和照着整段经过重算的笨办法一致', () => {
   for (let seed = 1; seed <= 300; seed += 1) {
     const rnd = random(seed * 104729);

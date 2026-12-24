@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { kindOf, request, sleep, waitFor } from './support/mock-coda.mjs';
 import { ask, targetOf } from './support/live.mjs';
-import { FEEL, tuneView } from './support/tune-view.mjs';
+import { editor, FEEL, tuneView } from './support/tune-view.mjs';
+
+const { createTuneVersions } = await editor('tune-editor/src/old-version');
 
 const panelOf = async (view, page) => {
   await view.propose();
@@ -386,4 +388,36 @@ test('弹成浮窗：要用的都带在 args 里，每次一张新票；浮窗�
 
   page.close();
   await waitFor(async () => (await home({ view: page.live.view, act: 'panel' })).there === false, '那一页关了，照实说');
+});
+
+test('回到旧的一版：没人动过就写成；点下去以后助手又改了，不盖它，说得出来，再点一次才写', async (t) => {
+  const view = await tuneView(t);
+  const page = await view.open();
+  await view.agent({ gravity: 900 });
+  await waitFor(() => page.values().gravity === 900, '助手改的到了');
+  const said = [];
+  const { viewer, open, close } = createTuneVersions();
+  t.after(close);
+  open({
+    now: (name) => page.values()[name], names: () => Object.keys(page.values()), onNow: (listener) => page.params.onChange(listener), settle: page.params.settled,
+    set: (name, value) => page.params.set({ [name]: value }), show() {}, hide() {}, say: (text) => said.push(text),
+  }, page.history);
+  await waitFor(() => viewer.store.getState().versions.length === 2, '列表读到了');
+  const first = viewer.store.getState().versions.at(-1).n;
+
+  await viewer.show(first);
+  const letGo = view.net.hold('/restore'); // 核对过了，正要写的时候
+  const going = viewer.restore();
+  await waitFor(() => view.net.calls.some(({ route }) => route.includes('/restore')), '恢复交出去了');
+  await view.agent({ shake: 7 });
+  letGo();
+  assert.equal(await going, false);
+  assert.deepEqual([(await view.now()).gravity, (await view.now()).shake], [900, 7], '助手后来改的没被盖掉');
+  assert.match(said.at(-1), /^没能回到这一版：刚才又有新的改动/);
+  assert.equal(viewer.store.getState().viewing.n, first, '还停在这一版');
+
+  await waitFor(() => viewer.store.getState().versions[0].n > 2, '列表跟上');
+  assert.equal(await viewer.restore(), true, said.at(-1));
+  assert.deepEqual([(await view.now()).gravity, (await view.now()).shake], [1800, 2]);
+  assert.equal(viewer.store.getState().viewing, null, '回到现在');
 });
