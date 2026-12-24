@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeClear, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -364,7 +364,7 @@ export const mountChrome: MountChrome = (options) => {
     return [
       [
         act('prev', '上一版', () => review?.prev?.(), { icon: { svg: '<path d="M14.5 6L8.5 12l6 6"/>' }, disabled: !r.prev }),
-        act('version', label, () => {}),
+        act('version', label, () => {}, { still: true }),
         act('next', '下一版', () => review?.next?.(), { icon: { svg: '<path d="M9.5 6l6 6-6 6"/>' }, disabled: !r.next }),
       ],
       [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled, ...(small ? { icon: COMPARE_ICON } : {}) })],
@@ -822,7 +822,7 @@ export const mountChrome: MountChrome = (options) => {
         const target = nearNow.anchor();
         const size = { width: near.offsetWidth, height: near.offsetHeight };
         const area = open();
-        const at = target ? placeNear(target, size, area, true, 8) : { x: area.x + area.w - size.width, y: area.y };
+        const at = target ? placeCard(target, size, rectOf(content), area, 8) : { x: area.x + area.w - size.width, y: area.y };
         near.style.visibility = at ? '' : 'hidden';
         if (at) move(near, at.x, at.y);
       }
@@ -1017,7 +1017,7 @@ export const mountChrome: MountChrome = (options) => {
     }, passive);
     const lift = (cancelled: boolean) => (event: TouchEvent): void => {
       each(event, (t) => {
-        swiped({ type: 'up', id: String(t.identifier), t: now() });
+        swiped({ type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, taken: cancelled, t: now() });
         if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) swiped({ type: 'tap', t: now() });
       });
       tap = null;
@@ -1246,7 +1246,7 @@ export const mountChrome: MountChrome = (options) => {
     motion: {
       finger(phase, x, y) {
         const t = now();
-        swiped(phase === 'up' ? { type: 'up', id: 'manual', t } : { type: phase, id: 'manual', x, y, t });
+        swiped({ type: phase, id: 'manual', x, y, t });
       },
       scrolled(top, max) { swiped({ type: 'scroll', top, max, t: now() }); },
       hold(held) { swiped({ type: 'hold', held, t: now() }); },

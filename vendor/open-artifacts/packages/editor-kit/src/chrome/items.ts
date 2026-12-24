@@ -75,8 +75,8 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
   });
 
   if (item.kind === 'act') {
-    const node = button(doc, 'cc-b');
-    node.addEventListener('click', () => host.act(current as Act));
+    const node = item.still ? el(doc, 'span', 'cc-b cc-still') : button(doc, 'cc-b');
+    if (!item.still) node.addEventListener('click', () => host.act(current as Act));
     return plain(node, (next) => {
       const a = next as Act;
       const text = a.icon === undefined || a.text || tile ? a.label : null;
@@ -85,7 +85,7 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
       node.classList.toggle('cc-on', a.on === true);
       attr(node, 'data-id', a.id);
       attr(node, 'aria-label', a.label);
-      grey(node, a.disabled, a.keys ? `${a.label} ${a.keys}` : a.label);
+      if (!a.still) grey(node as HTMLButtonElement, a.disabled, a.keys ? `${a.label} ${a.keys}` : a.label);
       attr(node, 'aria-pressed', a.on === undefined ? null : String(a.on));
       attr(node, 'data-goto', a.goto ? '' : null);
     });

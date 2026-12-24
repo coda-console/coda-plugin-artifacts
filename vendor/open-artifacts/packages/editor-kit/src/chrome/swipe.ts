@@ -4,7 +4,8 @@
  *
  * - 画布：有一根手指动了超过 8px 就藏；还有手指按着就一直藏；全抬起 600ms 后回来。原地点一下不动它。
  * - 滚动的文档：往下累计 12px 藏，往回累计 24px 出；到顶、到底出；点空白处切换。
- *   只算人滚的：手指按着，或抬手以后还在接着滚（两次滚动不超过 150ms）。回弹（超出两头）不算方向。
+ *   只算人滚的：手指按着，或拖过的手指抬起以后（浏览器接管了滚动的也算）还在接着滚（两次滚动不超过 150ms）。
+ *   原地点一下不算，所以点一下以后程序滚的不藏。回弹（超出两头）不算方向。
  *   藏着的时候内容变短、可滚的距离不够再滚出来，就自己回来；还能滚的不动。
  * - 拖滑杆：按着就藏，松开 600ms 后回来；这 600ms 里又碰了一下的，抬手再等 600ms。
  */
@@ -21,8 +22,8 @@ export interface SwipeState {
   back: number | null;
   /** 欠着一次回来：正等着时又按下了手指，或松开滑杆时还有手指按着，抬手再等。没有它，文档上碰一下就再也不回来（文档抬手不排）。 */
   owed: boolean;
-  /** 按着的手指，各自落下的地方。 */
-  fingers: Record<string, { x: number; y: number }>;
+  /** 按着的手指，各自落下的地方；`far` 是离开过落点超过 `MOVE`。 */
+  fingers: Record<string, { x: number; y: number; far?: boolean }>;
   held: boolean;
   /** 上一次的滚动位置（已夹在两头之内）；`null` 是还没见过。 */
   top: number | null;
@@ -38,7 +39,8 @@ export const initialSwipe: SwipeState = { hidden: false, back: null, owed: false
 
 export type SwipeEvent =
   | { type: 'down' | 'move'; id: string; x: number; y: number; t: number }
-  | { type: 'up'; id: string; t: number }
+  /** 抬起：`x`、`y` 是抬手的地方；`taken` 是浏览器接管了这根手指（那一刻走了多远说明不了什么）。 */
+  | { type: 'up'; id: string; x: number; y: number; taken?: boolean; t: number }
   | { type: 'scroll'; top: number; max: number; t: number }
   | { type: 'room'; max: number; t: number }
   | { type: 'tap'; t: number }
@@ -53,6 +55,7 @@ function roomNow(s: SwipeState, max: number): SwipeState {
 }
 
 const pressed = (s: SwipeState): boolean => s.held || Object.keys(s.fingers).length > 0;
+const moved = (from: { x: number; y: number }, x: number, y: number): boolean => Math.hypot(x - from.x, y - from.y) > MOVE;
 
 export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e: SwipeEvent): SwipeState {
   switch (e.type) {
@@ -60,15 +63,21 @@ export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e:
       return { ...s, fingers: { ...s.fingers, [e.id]: { x: e.x, y: e.y } }, back: null, owed: s.owed || s.back !== null };
     case 'move': {
       const from = s.fingers[e.id];
-      // 文档靠滚动决定，手指走多远不算。
-      if (!from || surface === 'scroll' || s.hidden) return s;
-      return Math.hypot(e.x - from.x, e.y - from.y) > MOVE ? { ...s, hidden: true } : s;
+      if (!from || !moved(from, e.x, e.y)) return s;
+      const next = from.far ? s : { ...s, fingers: { ...s.fingers, [e.id]: { ...from, far: true } } };
+      // 文档藏不藏靠滚动决定，手指走多远只用来认「拖过」。
+      return surface === 'scroll' || s.hidden ? next : { ...next, hidden: true };
     }
     case 'up': {
-      if (!s.fingers[e.id]) return s;
+      const from = s.fingers[e.id];
+      if (!from) return s;
       const fingers = { ...s.fingers };
       delete fingers[e.id];
-      const next = { ...s, fingers, coast: e.t + COAST_MS };
+      // 拖过的抬手以后才有惯性。没拖过、又是最后一根：接下来滚的不是这只手。
+      const flung = e.taken || from.far || moved(from, e.x, e.y);
+      const next = { ...s, fingers };
+      if (flung) next.coast = e.t + COAST_MS;
+      else if (!pressed(next)) next.coast = -1;
       if (pressed(next) || !next.hidden || (surface === 'scroll' && !next.owed)) return next;
       return { ...next, back: e.t + BACK_MS };
     }

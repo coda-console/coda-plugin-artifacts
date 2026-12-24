@@ -166,6 +166,15 @@ export function placeNear(target: Rect, size: Size, area: Rect, below: boolean, 
   };
 }
 
+/**
+ * 批注气泡摆在哪。`screen` 是内容那一整块：那样东西整个出了它才回答 `null`。只是压在浮着的那几条下面（在 `area` 外）的，
+ * 人还看得见它、点得到它的标记，按夹进 `area` 的位置摆。
+ */
+export function placeCard(target: Rect, size: Size, screen: Rect, area: Rect, gap: number): { x: number; y: number } | null {
+  if (target.y + target.h < screen.y || target.y > screen.y + screen.h || target.x + target.w < screen.x || target.x > screen.x + screen.w) return null;
+  return placeNear({ ...target, x: clamp(target.x, area.x - target.w, area.x + area.w), y: clamp(target.y, area.y - target.h, area.y + area.h) }, size, area, true, gap);
+}
+
 /** 贴着的那一条在那样东西的哪一边。 */
 export type Lie = 'up' | 'down';
 

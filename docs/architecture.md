@@ -299,7 +299,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
 4. 测试台默认跑法（Mac，含事件流里一次写出超过 32 KB 时压住末尾、等下一次单独写出的模拟）：要本机的 Google Chrome（`/Applications` 下，或 `CHROME_PATH`），所以这一步写 `coda:runsOn="darwin"`：在不是 macOS 的电脑上，运行到这一步一开始就失败并说明缺什么；是 macOS 但找不到 Chrome，测试台报错失败。都不会误判为通过；
 5. 测试台 iPhone 尺寸跑法（`--ios`）：同样写 `coda:runsOn="darwin"`，排在默认跑法之后串行跑，因为两次共用一个浏览器数据目录。
-6. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，合计约两分钟；状态目录和浏览器数据目录是它自己的。
+6. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，软件渲染合计约 22 分钟；状态目录和浏览器数据目录是它自己的。
 
 任何一步退出码不为 0，整个检查失败。
 

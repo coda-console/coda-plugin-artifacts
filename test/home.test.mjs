@@ -143,10 +143,12 @@ test('git 问提交时间慢、出错、没有提交：都用文件时间，列�
   await run('add', '-A');
   await run('commit', '-qm', '1');
   assert.deepEqual(await timesOf(workspace), { 'a.md': T0 });
-  const replaced = (log) => (cwd, args, options) => (args[0] === 'log' ? log() : runGit(cwd, args, options));
+  // 「现在是哪一次提交」当场回答：真去问的话，机器忙时 60 毫秒里问不完，就走不到翻提交记录那一步。
+  let head = (await run('rev-parse', 'HEAD')).stdout;
+  const replaced = (log) => async (cwd, args, options) => (args[0] === 'log' ? log() : args.join(' ') === 'rev-parse HEAD' ? { out: head } : runGit(cwd, args, options));
   const began = performance.now();
   assert.deepEqual(await timesOf(workspace, { git: replaced(() => new Promise(() => {})), commitTimesMs: 60 }), { 'a.md': T0 + 5 * DAY });
-  assert.ok(performance.now() - began < 2000);
+  assert.ok(performance.now() - began < 10_000); // 远没到 `timesOf` 平时肯等的 20 秒
   // 没赶上的在后面跑完：下一次列就有，不再翻一遍；又提交了才重翻。
   let logs = 0;
   let finish;
@@ -159,6 +161,7 @@ test('git 问提交时间慢、出错、没有提交：都用文件时间，列�
   for (let n = 0; n < 2; n++) assert.deepEqual(await timesOf(workspace, { git: slow }), { 'a.md': T0 });
   assert.equal(logs, 1);
   await git(workspace, T0 + DAY)('commit', '-q', '--allow-empty', '-m', '2');
+  head = (await run('rev-parse', 'HEAD')).stdout;
   await timesOf(workspace, { git: slow, commitTimesMs: 60 });
   assert.equal(logs, 2);
   assert.deepEqual(await timesOf(workspace, { git: replaced(() => Promise.reject(new Error('坏了'))) }), { 'a.md': T0 + 5 * DAY });
