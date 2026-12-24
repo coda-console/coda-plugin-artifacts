@@ -736,10 +736,12 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/chrome/index.ts`、`chrome/mount.ts`、`collab/version-chrome.ts` | 看旧版本那一条多带 `restoring`：从点下去到写完（先存没存的、重读版本列表、写），那一颗写「正在恢复…」、点不动。原来这一段界面什么都不变，再点也不理。 |
 
-## 2026-12-25：结果不明的那一批写过的字段，之后接着写
+## 2026-12-25：没收到回答的那一批，原样再交，不拆回待发
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时记下它写过哪些字段（或整份）。读到那份文档的现状之前，之后无论怎么重算要写什么，这些字段都按页面现在的值带上。原来是把在途的和攒着的并起来、只和上次确认过的那一版比：撤销在途时按了重做、或把颜色改了又改回来，算出来是「没有要写的」，而模块里停在前一批的样子，网络一回来页面自己退回去。元数据里的先后不在此列（它照旧只在所依据的那一版上写）。见仓库的 `test/view-adopt-wire-random.test.mjs`。 |
+| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。之后的改动照平时排在它后面。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
+| `live-store/src/transport.ts`、`runtime/src/capabilities.ts` | `write` 加第二个参数 `again`：这个数组交过、没有答复；能认出来的存储不能写两遍。 |
+| `whiteboard-editor/src/services/sync.ts` | 把 `again` 传给 `db.write`。 |

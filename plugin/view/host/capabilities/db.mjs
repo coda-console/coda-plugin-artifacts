@@ -14,7 +14,7 @@
 //   模块认出编号就交回原来的回执，不再执行，不会把这批的旧值盖到之后别人的改动上。别的失败（平台以 4xx 拒收等）照常交给编辑器。
 //   各批依次发：前一批有了回答（或放弃了），后一批才发（它的 ifMatch 按那时知道的哈希算）。
 // - 重试只归编辑器管：这里只负责在时限内把结果不明的同一批送到。每次请求最多等 WRITE_ATTEMPT_MS，不回答就中止、重发同一批，不堵住后面的写；
-//   一批从交到这里（排队的时间也算）起 WRITE_LIMIT_MS 还没送到，就中止在途的请求、不再重发，以 unavailable 失败，交给编辑器稍后重试（新的一批、新的编号）。
+//   一批从交到这里（排队的时间也算）起 WRITE_LIMIT_MS 还没送到，就中止在途的请求、不再重发，以 unavailable 失败，交给编辑器稍后重试。结果不明的那一批，编辑器原样再交（write 的 again），这里沿用原来的编号和内容。
 //   这个总时限短于编辑器自己等一批的 60 秒（OA 的 STUCK_WRITE_TIMEOUT_MS）：编辑器放弃之前这里已经停手，不会有两套重发叠在一起。
 //   模块在中止之前已经收到的请求照常执行（中止只是不再等它的回答）。
 // - 对账：一批写有一次请求发出了而没得到模块对这个编号的答复，最后也没有（总时限到了、连接断了、之后重发被平台拒收；
@@ -105,7 +105,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 没确认的改动，留底用（见文件头）：编辑器交来的几处，配上改之前的摘要。sent 是在途的那一批的号，攒着没发的没有。
   let steps = [];
   const sentAs = new Map(); // 路径 → 最近一批写到它的号
-  const unsure = new Map(); // 路径 → 结果不明的几批写了什么：[{ after, marks }]（编辑器会把它们并回攒着的那一处）
+  const given = new WeakMap(); // 交来的那个数组 → { number, body, doubted }：原样再交时还是这个编号、这份内容
+  const unsure = new Map(); // 路径 → 结果不明的几批写了什么：[{ after, marks }]
   const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: steps.map(({ sent, ...step }) => step) } : null));
   let sending = Promise.resolve(); // 排在最后的一批写
   // 对账（见文件头）：doubts 数结果不明的批，checked 是已经对过账的批数；doubted 是这些批写到的路径
@@ -426,14 +427,17 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     }
   }
 
-  async function send(writes, deadline, number) {
+  async function send(writes, deadline, batch) {
+    const { number } = batch;
     const seen = new Set();
-    const body = writes.map((write) => {
+    batch.body ??= writes.map((write) => {
       const known = hashes.get(write.path);
       const firstOfPath = !seen.has(write.path);
       seen.add(write.path);
       return firstOfPath && write.op !== 'update' && known !== undefined && !('ifMatch' in write) ? { ...write, ifMatch: known.hash } : write;
     });
+    for (const { path } of writes) seen.add(path);
+    const { body } = batch;
     report({ type: 'write-start' });
     let receipt;
     try {
@@ -449,7 +453,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       if (unknown) {
         doubts += 1;
         for (const path of seen) doubted.add(path);
-        for (const write of writes) unsure.set(write.path, [...(unsure.get(write.path) ?? []), { after: number - 1, marks: marksAfter(write) }]);
+        if (!batch.doubted) for (const write of writes) unsure.set(write.path, [...(unsure.get(write.path) ?? []), { after: number - 1, marks: marksAfter(write) }]);
+        batch.doubted = true;
         if (!reconciling) reconcile();
       }
       throw refusal;
@@ -497,14 +502,16 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     },
     list: async (collection) => (await listing(collection)).documents,
     listing,
-    write(writes) {
+    // `again`：同一个数组交过、没有确定的答复（可能已经写进去了）。沿用那一次的编号和内容，模块认得出，不会再写一遍。
+    write(writes, again = false) {
       if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
       // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
       if (draft.dropped()) return Promise.reject(new ArtifactError('unavailable', '改动已放弃'));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
-      const number = (batches += 1);
-      for (const { path } of writes) sentAs.set(path, number);
-      const turn = sending.then(() => send(writes, deadline, number));
+      const batch = (again && given.get(writes)) || { number: (batches += 1), body: undefined, doubted: false };
+      given.set(writes, batch);
+      for (const { path } of writes) sentAs.set(path, batch.number);
+      const turn = sending.then(() => send(writes, deadline, batch));
       sending = turn.catch(() => {});
       return turn;
     },
