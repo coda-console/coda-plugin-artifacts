@@ -322,6 +322,14 @@ test('看旧版本收起调节效果，从右上开批注先退出旧版本', ()
   assert.deepEqual(events, ['收调整', '回现在', '开批注']);
   chrome.destroy();
 });
+test('看旧版本那一条中间是一段字，不是按钮；两边的箭头和几颗动作还是按钮', () => {
+  const { chrome, page } = chromePage();
+  chrome.review({ label: '过去', prev: noop, compare: { on: false, toggle: noop }, restore: noop, leave: noop });
+  const item = (id) => page.all.find((e) => e.attributes['data-id'] === id);
+  assert.equal(item('version').tag, 'span');
+  for (const id of ['prev', 'next', 'compare', 'restore', 'leave']) assert.equal(item(id).tag, 'button', id);
+  chrome.destroy();
+});
 test('调整页签更新后，焦点留在同一页签', () => {
   const { chrome, page } = chromePage();
   const content = () => noop;
