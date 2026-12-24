@@ -1,7 +1,7 @@
 // 照规则把界面走一遍：每一步按种子从看得见、点得到的东西里挑一样做掉，查「最多两级」、四个地方、尺寸、只看不改、有反应这几条。
 //   node scripts/harness-walk.mjs --format=board|doc --size=320x800 [--ios] --seed=1 --seconds=60
 //   --steps=150     一个种子走几步；走满换下一个种子，直到时间到
-//   --look=<html>   对着设计样子走（整屏的那一份）
+//   --look=<html>   对着设计样子走（整屏的那一份）；不给就走产品（真的模块和视图）
 //   --selftest      往页面里种毛病，看每一条认不认得出
 //   --out=<目录>    红的每一条另存一张图和走到那里的那一串（默认 .cache/harness-walk/…）
 // 重放一条红：照它后面那行命令跑（起始尺寸、种子、步数都写在里面，不给 --seconds）；默认另开一个目录，不动原来那份。
@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { launch } from './cdp.mjs';
 import { walker, newReport } from './walk-core.mjs';
 import { openLook } from './walk-look.mjs';
+import { HOST } from './walk-host.mjs';
+import { productHost } from './walk-product.mjs';
 import { selftest } from './walk-selftest.mjs';
 
 const option = (name, otherwise) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? otherwise;
@@ -23,7 +25,6 @@ const seed = Number(option('seed', 1));
 const seconds = option('seconds', null);
 const steps = Number(option('steps', 150));
 const look = option('look', null);
-if (!look) throw new Error('现在只接了设计样子：给 --look=<整屏的那一份 html>');
 const out = resolve(option('out', join(fileURLToPath(new URL('..', import.meta.url)), '.cache', 'harness-walk', `${format}-${size.width}x${size.height}${touch ? '-ios' : ''}${seconds === null ? `-replay-${seed}-${steps}` : ''}`)));
 // 自检不写账，也就不动任何目录。
 if (!process.argv.includes('--selftest')) {
@@ -31,8 +32,13 @@ if (!process.argv.includes('--selftest')) {
   await mkdir(out, { recursive: true });
 }
 
-const browser = await launch();
-const open = () => openLook({ browser, path: resolve(look), format, touch, size, sizes: sizes.some((one) => one.width === size.width && one.height === size.height) ? sizes : [size, ...sizes] });
+// 产品页用不是安全上下文的假域名，和真机一样。
+const browser = await launch(look ? {} : { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`] });
+const product = look ? null : await productHost({ browser, format, touch });
+const open = () => {
+  const all = sizes.some((one) => one.width === size.width && one.height === size.height) ? sizes : [size, ...sizes];
+  return look ? openLook({ browser, path: resolve(look), format, touch, size, sizes: all }) : product.open({ size, sizes: all });
+};
 let failed = false;
 try {
   if (process.argv.includes('--selftest')) {
@@ -80,5 +86,6 @@ try {
   }
 } finally {
   await browser.close();
+  await product?.close();
 }
 process.exitCode = failed ? 1 : 0;

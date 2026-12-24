@@ -76,9 +76,9 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     const { page } = state;
     for (const [name, at] of Object.entries(state.places)) {
       if (!at || state.hidden.hidden > 0) continue;
-      // 各认贴着的那两条边：宽随名字、数字变，不算挪了。底边那条在内容让出来以后剩下的地方里居中。
+      // 各认贴着的那两条边：宽随名字、数字变，不算挪了。停右边的块开着时右边的几个贴着让出来以后的页面，底边那条在剩下的地方里居中。
       const left = at.x - page.x, right = page.x + page.w - at.x - at.w, top = at.y - page.y, bottom = page.y + page.h - at.y - at.h;
-      const edges = name === 'file' ? [left, top] : name === 'help' ? [right, top] : name === 'plus' ? [right, bottom] : [left + at.w / 2 - (page.w - state.dock) / 2, bottom];
+      const edges = name === 'file' ? [left, top] : name === 'help' ? [right - state.dock, top] : name === 'plus' ? [right - state.dock, bottom] : [left + at.w / 2 - (page.w - state.dock) / 2, bottom];
       const id = `${sizeName()} ${name}`;
       const before = places.get(id);
       if (!before) places.set(id, edges);
@@ -262,7 +262,9 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     if (config.touch && ['blank', 'item', 'menu'].includes(kind) && (await ev('window.__walk.scrolled()')) !== null) {
       if (kind !== 'menu' && !before.layers.length && !after.layers.length && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing())
         && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点正文没叫出来', `点了${kind === 'item' ? '正文' : '空白处'}，还藏着 ${after.hidden.hidden} 样`);
-      // 点收起的是人（长按松手带出点击也算上，规则没说），不算没回来。
+      // 按住超过半秒不算点：长按不许把藏着的叫出来，也不许把露着的收起。
+      if (kind === 'menu' && !before.layers.length && !after.layers.length && (before.hidden.hidden === 0) !== (after.hidden.hidden === 0)) await red('长按算成了点', before.hidden.hidden === 0 ? '长按之后藏起来了' : '长按之后叫出来了');
+      // 点收起的是人，不算没回来。
       if (before.hidden.hidden === 0 && after.hidden.hidden > 0) tapped = true;
     }
     if (kind === 'blank' && before.layers.length) {

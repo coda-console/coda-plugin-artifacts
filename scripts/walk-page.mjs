@@ -78,10 +78,11 @@ function install(config, rootOf) {
   };
   const overlap = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1;
   const words = (el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-  const label = (el) => el.getAttribute('data-act') || el.getAttribute('aria-label') || el.getAttribute('placeholder') || words(el).slice(0, 16) || el.getAttribute('title') || el.tagName.toLowerCase();
+  const label = (el) => el.getAttribute('data-act') || el.getAttribute('data-id') || el.getAttribute('aria-label') || el.getAttribute('placeholder') || words(el).slice(0, 16) || el.getAttribute('title') || el.tagName.toLowerCase();
   /** 去掉编号的名字：数情形、按名字分散着点用。 */
   const plain = (el) => label(el).replace(/:.*$/, '').replace(/\d+/g, 'N');
 
+  const PINS = config.pins ?? '[data-pin]';
   const CONTROLS = 'button, [role=button], [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], [role=slider], [role=switch], [role=checkbox], [role=option], input, textarea, select, summary, a[href], [data-act], [data-opens], [data-goto], [data-pin], [contenteditable=true]';
 
   const outermost = (selector) => every(rootOf()).filter((el) => el.matches(selector) && shown(el) && !closest(up(el), selector));
@@ -91,7 +92,7 @@ function install(config, rootOf) {
   }));
 
   function kindOf(el) {
-    if (el.hasAttribute('data-pin')) return 'pin';
+    if (el.matches(PINS)) return 'pin';
     if (el.hasAttribute('data-goto')) return 'goto';
     if (el.hasAttribute('data-opens')) return 'opens';
     if (el.getAttribute('role') === 'tab') return 'tab';
@@ -104,6 +105,8 @@ function install(config, rootOf) {
   function viewOnly(el, kind) {
     if (kind === 'opens' || kind === 'goto' || kind === 'tab' || kind === 'pin') return true;
     const act = el.getAttribute('data-act') ?? '';
+    const id = el.getAttribute('data-id') ?? el.getAttribute('data-value') ?? '';
+    if (config.viewIds && new RegExp(config.viewIds).test(id)) return true;
     const said = el.getAttribute('aria-label') || el.getAttribute('title') || words(el);
     return (config.viewActs ? new RegExp(config.viewActs).test(act) : false) || /^(关闭|收起|看全部|放大|缩小|停回右边|弹成小窗)$/.test(said);
   }
@@ -115,7 +118,7 @@ function install(config, rootOf) {
 
   /** 浮着的别的东西：贴身条、撤销条这类。不是层、块，也不在四个地方里，跟着内容走，但尺寸、压住照查。 */
   const floats = () => outermost(config.floats)
-    .filter((el) => !el.matches(config.layers) && !el.matches(config.blocks) && !Object.values(config.places).some((s) => el.matches(s)) && !closest(el, '[data-pin]'))
+    .filter((el) => !el.matches(config.layers) && !el.matches(config.blocks) && !Object.values(config.places).some((s) => el.matches(s)) && !closest(el, PINS))
     .map((el) => ({ el, key: `float:${el.getAttribute('data-place') || plain(el)}` }));
 
   function candidates(layers, blocks) {
@@ -123,7 +126,7 @@ function install(config, rootOf) {
     const held = picked(blocks);
     const loose = floats();
     for (const el of every(rootOf())) {
-      if (!el.matches(CONTROLS) || !shown(el)) continue;
+      if (!el.matches(CONTROLS) || !shown(el) || (config.skip && el.matches(config.skip))) continue;
       // 按钮里的图标、字也带着同样的记号时只算外面那一个。
       if (closest(up(el), 'button, [data-act]')) continue;
       const at = point(el);
@@ -139,10 +142,10 @@ function install(config, rootOf) {
         disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' || Boolean(closest(el, '[inert]')),
         selected: ['aria-selected', 'aria-checked', 'aria-pressed'].some((name) => el.getAttribute(name) === 'true') || el.classList.contains('on') || el.classList.contains('cur') || el.classList.contains('cc-on'),
         opens: el.getAttribute('data-opens'),
-        pin: el.getAttribute('data-pin'),
+        pin: el.getAttribute('data-pin') ?? el.getAttribute('data-comment-pin') ?? el.getAttribute('data-mark'),
         float: loose.some((one) => contains(one.el, el)),
         // 标记指的那一样，已经是开着的那一块里选中的。
-        shown: el.hasAttribute('data-pin') && held.has(el.getAttribute('data-act')?.split(':')[1]),
+        shown: el.matches(PINS) && held.has(el.getAttribute('data-act')?.split(':')[1]),
       });
     }
     return out;
@@ -205,14 +208,16 @@ function install(config, rootOf) {
     for (const one of cands) {
       if (one.disabled || one.zone === 'content' && one.kind !== 'pin' && !one.float) continue;
       const el = byId.get(one.id);
-      const { x, y, w, h } = one.rect;
+      // 滑杆整根都点得到，量整根。
+      const whole = one.kind === 'slider' && config.sliders ? closest(el, config.sliders) : null;
+      const { x, y, w, h } = whole ? box(whole) : one.rect;
       // 热区可以比看得见的大，也可以偏在一边（靠子元素撑出去的）：绕自己的中心、绕连子元素一起的中心，有一处够就算够。
       const around = [el, ...every(el)].map((one) => one.getBoundingClientRect()).filter((r) => r.width && r.height);
       const centres = [
         [x + w / 2, y + h / 2],
         [(Math.min(...around.map((r) => r.left)) + Math.max(...around.map((r) => r.right))) / 2, (Math.min(...around.map((r) => r.top)) + Math.max(...around.map((r) => r.bottom))) / 2],
       ];
-      const reaches = (dx, dy) => centres.some(([cx, cy]) => mine(el, deepHit(cx - dx, cy - dy)) && mine(el, deepHit(cx + dx, cy + dy)));
+      const reaches = (dx, dy) => centres.some(([cx, cy]) => mine(whole ?? el, deepHit(cx - dx, cy - dy)) && mine(whole ?? el, deepHit(cx + dx, cy + dy)));
       const tall = h >= min - 0.5 || reaches(0, min / 2 - 1);
       const wide = w >= min - 0.5 || reaches(min / 2 - 1, 0);
       // 被别的层、块盖掉一部分的不量（内容本来就在它们下面；层压住该露着的另有一条）。内容上的标记滚到四个地方下面也一样。
