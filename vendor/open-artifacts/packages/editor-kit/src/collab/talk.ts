@@ -66,6 +66,8 @@ export interface ListRow {
   unsent: boolean;
   /** The agent said something last. */
   answered: boolean;
+  /** Coda Artifacts: where it is ends in the words it is about, so it takes its own line (`wrapsTitle`). */
+  wrap?: boolean;
 }
 
 export interface ListFacts {
@@ -75,12 +77,14 @@ export interface ListFacts {
   isWhole(thread: CommentThread): boolean;
   /** A short remark after what it is about (原文已改动). */
   note?(thread: CommentThread): string | null;
+  /** Coda Artifacts: whether a thread's row gives where it is a line of its own. */
+  wraps?(thread: CommentThread): boolean;
 }
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** The list: open threads newest first, and the resolved ones (newest first too) to be shown under them. */
-export function listRows(threads: readonly CommentThread[], { unsent, whole, isWhole, note }: ListFacts): { open: ListRow[]; resolved: ListRow[] } {
+export function listRows(threads: readonly CommentThread[], { unsent, whole, isWhole, note, wraps }: ListFacts): { open: ListRow[]; resolved: ListRow[] } {
   const waiting = new Set(unsent.map((thread) => thread.id));
   const rows = threads
     .filter(shown)
@@ -94,6 +98,7 @@ export function listRows(threads: readonly CommentThread[], { unsent, whole, isW
         text: flat(last.text),
         unsent: waiting.has(thread.id),
         answered: last.author.kind === 'agent',
+        ...(wraps?.(thread) ? { wrap: true } : {}),
       };
     });
   return { open: rows.filter((row) => row.thread.status === 'open'), resolved: rows.filter((row) => row.thread.status !== 'open') };

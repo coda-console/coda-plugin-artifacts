@@ -596,6 +596,8 @@
 @media (hover: hover) { .cds-talk-row:hover { background: var(--cds-alpha-1); } }
 .cds-talk-row-where { flex: none; max-width: 7em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
 .cds-talk-row-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cds-talk-row[data-wrap] { flex-wrap: wrap; }
+.cds-talk-row[data-wrap] > .cds-talk-row-where { flex: 0 0 100%; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .cds-talk-row-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cds-fill-accent); }
 .cds-talk-resolved { display: flex; flex: none; align-items: center; gap: 4px; min-height: 32px; border: 0; padding: 4px 8px; background: none; font: inherit; font-size: 12px; color: var(--cds-text-muted); cursor: pointer; }
 .cds-talk-resolved[aria-expanded="false"] svg { transform: rotate(-90deg); }

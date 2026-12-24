@@ -185,7 +185,15 @@ export async function wordsChecks(h) {
     must(at.every(Boolean), '标记少了', at);
     must(at.every((one, i) => at.every((other, j) => i === j || Math.abs(one.left - other.left) >= 24 || Math.abs(one.top - other.top) >= 24)), '两颗叠得看不见', at);
     await shot(`words-crowd-${kind}`);
-    return `缩到 ${Math.round(at40 * 100)}%，三颗都看得见`;
+    // 「全部批注」的每一行也看得见说的是哪几个字。
+    await h.hands.comments();
+    await until('列表里三条', async () => (await ev(`${h.DEEP}('[data-comments-panel] .cds-talk-row-where').length`)) === 3);
+    await frames();
+    const clipped = await ev(`${h.DEEP}('[data-comments-panel] .cds-talk-row-where').filter((where) => where.scrollWidth > where.clientWidth || where.scrollHeight > where.clientHeight).map((where) => where.textContent)`);
+    must(clipped.length === 0, '列表行里引的字被截掉了', clipped);
+    await shot(`words-list-${kind}`);
+    await h.hands.comments();
+    return `缩到 ${Math.round(at40 * 100)}%，三颗都看得见；列表行写全了说的是哪`;
   });
 
   /** 双击进打字（手机上双击没进就回车）。 */
