@@ -133,7 +133,7 @@ flowchart TB
 | 地方 | 现在只认白板的部分 |
 | --- | --- |
 | `lib/files.mjs` | 导出 `BOARD_EXTENSION`，只给 `boards.mjs` 用 |
-| `lib/boards.mjs` | `/create`、`/sample` 只建白板；列文件和「上次打开」不分格式 |
+| `lib/boards.mjs` | `/create`、`/sample` 只建白板；列文件、「上次打开」和「全部文件」那几条（`lib/home.mjs`）不分格式 |
 | `view/host/entry.mjs` | 首页上的「新建白板」「新建示例白板」；列表、搜索、打开不分格式，图标和名字从格式说明问 |
 | `view/host/capabilities/proposals.mjs` | 算法、路径判断、提示文字写死白板；文档接面板时改由格式说明给 |
 
