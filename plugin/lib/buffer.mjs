@@ -1049,7 +1049,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     /**
-     * `operation`：{ id, request（内容指纹）, notice?, proposal?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
+     * `operation`：{ id, request（内容指纹）, notice?, proposal?, thread?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
      * `guard`：按 agent 写入的规则核对软锁和规整（采纳方案的提交：记为人，内容是助手写的）。
      */
     async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false, operation = null, check = null, guard = false, writeId = null }) {
