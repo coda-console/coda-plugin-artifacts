@@ -44,8 +44,8 @@ function squeeze(entry, room) {
   return build();
 }
 
-/** 从新到旧往里装，回答装得下的那些（顺序照原来的）。 */
-export function fit(entries, space = SPACE) {
+/** 从新到旧往里装，回答装得下的那些（顺序照原来的）和还剩多少地方。 */
+function pack(entries, space) {
   let room = space - size({ unsent: [] });
   const kept = new Map();
   for (const entry of entries.toSorted((a, b) => b.at - a.at).slice(0, MOST)) {
@@ -54,8 +54,10 @@ export function fit(entries, space = SPACE) {
     kept.set(entry, small);
     room -= size(small);
   }
-  return entries.flatMap((entry) => kept.get(entry) ?? []);
+  return { unsent: entries.flatMap((entry) => kept.get(entry) ?? []), room };
 }
+
+export const fit = (entries, space = SPACE) => pack(entries, space).unsent;
 
 /** 剩下的地方从新到旧留话：现在这一份装不下就留最后存下过的（kept），再不行就不留。 */
 export function fitWords(words, room) {
@@ -101,8 +103,8 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
     const started = tick();
-    const unsent = fit([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])]);
-    const said = words.size === 0 ? [] : fitWords([...words.values()], SPACE - JSON.stringify({ unsent, words: [] }).length);
+    const { unsent, room } = pack([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])], SPACE);
+    const said = fitWords([...words.values()], room - size({ words: [] }));
     const empty = unsent.length === 0 && said.length === 0;
     if (!empty || !blank) {
       try {

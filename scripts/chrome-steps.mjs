@@ -41,6 +41,18 @@ export function chromeTools(h) {
     throw new Error(`Esc 收不掉：${JSON.stringify(await open())}`);
   };
 
+  /** 只有图标的那几颗，图标在正中；右下那一颗连画出来的笔画也量。 */
+  async function centred() {
+    const off = await ev(`[...document.querySelectorAll('.ca-chrome .cc-float button')].filter((n) => n.getClientRects().length && n.children.length === 1 && n.firstElementChild.matches('svg')).flatMap((n) => {
+      const mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+      const drawn = [...n.querySelectorAll('svg *')].map((one) => one.getBoundingClientRect());
+      const ink = { left: Math.min(...drawn.map((r) => r.left)), right: Math.max(...drawn.map((r) => r.right)), top: Math.min(...drawn.map((r) => r.top)), bottom: Math.max(...drawn.map((r) => r.bottom)) };
+      const [x, y] = mid(n.getBoundingClientRect()), seen = [n.firstElementChild.getBoundingClientRect(), ...(n.closest('.cc-plus') ? [n.closest('.cc-plus').getBoundingClientRect(), ink] : [])].map(mid);
+      return seen.every(([a, b]) => Math.abs(a - x) <= 0.5 && Math.abs(b - y) <= 0.5) ? [] : [[n.getAttribute('aria-label'), [x, y], ...seen]];
+    })`);
+    must(off.length === 0, '图标不在按钮正中', off);
+  }
+
   /** 四个地方：都在页面里、互不压住、够大；旧的顶栏不见了。 */
   async function corners() {
     const b = await boxes();
@@ -60,15 +72,7 @@ export function chromeTools(h) {
       });
     })()`);
     must(small.length === 0, '能点的地方太小', small);
-    // 只有图标的那几颗，图标在正中；右下那一颗连画出来的笔画也量。
-    const off = await ev(`[...document.querySelectorAll('.ca-chrome .cc-float button')].filter((n) => n.getClientRects().length && n.children.length === 1 && n.firstElementChild.matches('svg')).flatMap((n) => {
-      const mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
-      const drawn = [...n.querySelectorAll('svg *')].map((one) => one.getBoundingClientRect());
-      const ink = { left: Math.min(...drawn.map((r) => r.left)), right: Math.max(...drawn.map((r) => r.right)), top: Math.min(...drawn.map((r) => r.top)), bottom: Math.max(...drawn.map((r) => r.bottom)) };
-      const [x, y] = mid(n.getBoundingClientRect()), seen = [n.firstElementChild.getBoundingClientRect(), ...(n.closest('.cc-plus') ? [n.closest('.cc-plus').getBoundingClientRect(), ink] : [])].map(mid);
-      return seen.every(([a, b]) => Math.abs(a - x) <= 0.5 && Math.abs(b - y) <= 0.5) ? [] : [[n.getAttribute('aria-label'), [x, y], ...seen]];
-    })`);
-    must(off.length === 0, '图标不在按钮正中', off);
+    await centred();
     return b;
   }
 
@@ -140,7 +144,7 @@ export function chromeTools(h) {
     return `「${path}」、全部文件，里面没有批注标记的开关，点旁边收掉`;
   }
 
-  return { boxes, has, wait, open, closeAll, corners, comments, nameLayer };
+  return { boxes, has, wait, open, closeAll, centred, corners, comments, nameLayer };
 }
 
 /** 用真实的 DOM 验证输入法的按键和调整草稿的来回开合。 */
@@ -408,6 +412,7 @@ export async function boardChromeSteps(harness) {
       if (IOS && !(await tools.has('.ca-chrome [data-layer="add"]'))) {
         await h.click('.ca-chrome .cc-plus [data-opens="add"]');
         await tools.wait('＋ 那一层开了', '.ca-chrome [data-layer="add"]');
+        await tools.centred(); // 这时右下那一颗是 ×
       }
       await h.click(`.ca-chrome ${IOS ? '[data-layer="add"]' : '.cc-bar'} [data-id="${id}"]`);
     };
