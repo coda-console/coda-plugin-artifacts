@@ -34,6 +34,7 @@
 - 文档挂外框处把外框留给测试台（`window.__codaArtifacts.chrome`），卸载时收掉。
 - 手机上点能编辑的正文只放光标，不再切换四角；点下去自己有用处的东西标 `data-ca-own`，预览里的勾选框标上了（`editor-kit/src/chrome/mount.ts`、`markdown-editor/src/preview.ts`）。
 - 外框让位时只收回自己在内容元素上写过的宽高，别处定的留着（`editor-kit/src/chrome/mount.ts`）。
+- 左上能写 `只能看`：`fileFacts(mayEdit)` 收编辑器报的「能不能改」，写在出事那一句的位置，宿主有话要说时让宿主的（`editor-kit/src/chrome/facts.ts`）。
 
 ## 2026-12-24：文档的底边、选中条各有什么，打开默认是预览，按自己的宽度分档
 
@@ -463,3 +464,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 ## 2026-12-10：复制进本仓库
 
 起点。复制的文件（根目录的 `LICENSE`、`NOTICE`、`tsconfig.json` 和 `packages/`，共 961 个）与上游逐字节一致，见 `SOURCE.md`。
+
+## 2026-12-24：左上名字那一层补齐
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`chrome/styles.ts` | 名字那一层列出最近改过的文件，点了直接换过去；名字太长时中间省略；出事的那句话点开在下面写全；底边和选中条横着能滑时两头渐隐；批注气泡开着时点正文只收气泡。 |
