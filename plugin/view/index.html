@@ -11,6 +11,7 @@
       const when = () => ({ step: __codaArtifacts.where?.() ?? '载入启动脚本', at: Math.round(performance.now()) });
       addEventListener('error', (event) => {
         // 浏览器在 ResizeObserver 的回调又改了布局时报这一条（没有错误对象，按规范只是下一帧再通知），不是脚本出错；编辑器的批注卡片会触发。
+        // 这一行只在来源不透明之外（测试台的 Chrome）挡得住：客户端里这句话也被抹成「Script error.」，和真出错分不开，只能别让它发生。
         if (!event.error && /^ResizeObserver loop/.test(event.message)) return;
         const target = event.target;
         const resource = target && target !== window && (target.src || target.href);
@@ -19,7 +20,16 @@
           : { kind: 'error', message: String(event.error?.stack || event.message), source: event.filename ? `${event.filename}:${event.lineno}` : '', ...when() });
       }, true);
       addEventListener('unhandledrejection', (event) => {
-        __codaArtifacts.errors.push({ kind: 'rejection', message: String(event.reason?.stack || event.reason), ...when() });
+        const reason = event.reason;
+        let message = String(reason?.stack || reason);
+        // WebKit 的堆栈只有位置，没有错误的名字和那句话：补在第一行、位置前面（诊断面板只显示第一行）。错误对象上别的东西不记。
+        const said = [reason?.name, reason?.message].filter(Boolean).join(': ');
+        if (reason?.stack && said && !message.includes(reason.message || reason.name)) {
+          const [head, ...tail] = said.split('\n');
+          const [place, ...frames] = message.split('\n');
+          message = [`${head} · ${place}`, ...tail, ...frames].join('\n');
+        }
+        __codaArtifacts.errors.push({ kind: 'rejection', message, ...when() });
       });
       addEventListener('securitypolicyviolation', (event) => {
         __codaArtifacts.csp.push({ directive: event.effectiveDirective, blocked: event.blockedURI });

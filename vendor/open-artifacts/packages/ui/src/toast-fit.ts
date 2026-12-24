@@ -35,3 +35,26 @@ export function toastBodyLimit(toasts: readonly ToastExtent[], room: number, bet
   }
   return null;
 }
+
+/** What {@link watchSizes} needs of a window. */
+export type SizeView = Pick<Window & typeof globalThis, 'ResizeObserver' | 'requestAnimationFrame' | 'cancelAnimationFrame'>;
+
+/**
+ * Calls `changed` when one of `nodes` changes size; answers the way to stop.
+ *
+ * Watching starts on the next frame. The toast library measures a toast inside its own resize callback and re-renders
+ * at once, which gets here from inside that callback. A card first observed there is shallower than what is being
+ * reported, so it cannot be reported in that frame, and the browser raises "ResizeObserver loop completed with
+ * undelivered notifications". In the app's opaque-origin frame that arrives as a bare "Script error.", which the
+ * page's error collector cannot tell apart from a real one.
+ */
+export function watchSizes(nodes: readonly Element[], changed: () => void, view: SizeView): () => void {
+  const observer = new view.ResizeObserver(changed);
+  const frame = view.requestAnimationFrame(() => {
+    for (const node of nodes) observer.observe(node);
+  });
+  return () => {
+    view.cancelAnimationFrame(frame);
+    observer.disconnect();
+  };
+}
