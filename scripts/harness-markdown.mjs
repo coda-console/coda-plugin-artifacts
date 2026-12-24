@@ -3035,7 +3035,8 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
     assert.ok(at.over > 0, `${what}：一排放得下，这一条查不到`);
     const where = await ev(`(() => { const tab = document.querySelector('${TAB}[aria-selected="true"]'), list = tab.parentElement; return [tab.offsetLeft, tab.offsetWidth, list.offsetLeft, list.clientWidth, list.scrollLeft, list.scrollWidth].join(' '); })()`);
     assert.deepEqual([at.left, at.right], [0, 0], `${what}：开着的名字没露全（${where}）`);
-    const fade = await ev(`(() => {
+    // 淡出的类名是下一帧的滚动事件里切的，切上后还要渐变 0.12 秒：等两头对上了再断言，停在错的样子上照样红。
+    const faded = () => ev(`(() => {
       const tab = document.querySelector('${TAB}[aria-selected="true"]'), list = tab.parentElement;
       const [own, seen] = [tab.getBoundingClientRect(), list.getBoundingClientRect()];
       const shown = (side) => Number(getComputedStyle(list, side).opacity) === 1 && parseFloat(getComputedStyle(list, side).width) > 0;
@@ -3045,6 +3046,11 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
         under: [list.classList.contains('cc-more-l') && own.left < seen.left + 27, list.classList.contains('cc-more-r') && own.right > seen.right - 27 && own.width < seen.width - 56],
       };
     })()`);
+    let fade;
+    await until(`${what}：两头的淡出对上`, async () => {
+      fade = await faded();
+      return fade.before[0] === fade.before[1] && fade.after[0] === fade.after[1];
+    }, 5000).catch(() => {});
     assert.equal(fade.before[1], fade.before[0], `${what}：左边还有名字时才该淡出（${where}）`);
     assert.equal(fade.after[1], fade.after[0], `${what}：右边还有名字时才该淡出（${where}）`);
     assert.deepEqual(fade.under, [false, false], `${what}：开着的名字压在淡出的那一截下面（${where}）`);
@@ -3063,18 +3069,21 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
       // 换到第一个（在左边缺着），再换回最后一个。
       for (const nth of [0, -1]) {
         await ev(`[...document.querySelectorAll('${TAB}')].at(${nth}).click()`);
+        await until('换过去了', () => ev(`[...document.querySelectorAll('${TAB}')].at(${nth}).getAttribute('aria-selected') === 'true'`));
         await seen(`${width} 换到第 ${nth === 0 ? 1 : threads.length} 个`);
       }
       // 人自己横着滑开的不抢回来。
       await ev(`document.querySelector('${TAB}').parentElement.scrollLeft = 0`);
       await sleep(400);
       assert.ok((await cut()).right > 0, `${width}：人横着滑开，又被拉回去了`);
-      assert.equal(await ev(`getComputedStyle(document.querySelector('${TAB}').parentElement, '::after').opacity`), '1', `${width}：右边切掉了名字却没淡出`);
+      await until(`${width}：右边切掉了名字要淡出`, () => ev(`getComputedStyle(document.querySelector('${TAB}').parentElement, '::after').opacity === '1'`), 5000);
       await fold();
     }
     await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', threads.at(-1));
     await take('最短');
     await until('采纳了', async () => (await real()).includes('改过的第 4 处'));
+    // 文件先变，名字后添「✓」：等它添上了再量。
+    await until('名字添上了「✓」', () => ev(`document.querySelector('${TAB}[aria-selected="true"]').textContent.includes('✓')`));
     await seen('采纳以后');
     await fold();
   } finally {
