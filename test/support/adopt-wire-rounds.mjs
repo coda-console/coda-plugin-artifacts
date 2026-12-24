@@ -35,7 +35,7 @@ export const keeping = () => {
 /** 停手以后不催（不调 flush），页面自己把攒着的发完、和模块一样。 */
 export const still = (page, one) => waitFor(async () => one.doc.getSnapshot().pending === 0 && core.canonicalValuesEqual(one.docs(), await page.docs()), '不催它，页面自己发完、和模块一样', 8000);
 /** 轮次里掺不掺「断到写放弃」。 */
-const OUTAGES = false;
+const OUTAGES = true;
 const gapOf = (docs) => docs['elements/c2'].x - docs['elements/c1'].x - docs['elements/c1'].w;
 
 export async function wireRound(t, seed) {
