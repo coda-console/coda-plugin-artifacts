@@ -752,3 +752,30 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `markdown-editor/src/visit.ts` | 把面板说的字带到眼前以后，隔两帧才量停在哪；原来正好在这两帧里收起就不回去了。现在这一会儿也算「只被我们自己挪过」，收起回到打开前看的地方。 |
 | `markdown-editor/src/steady.ts`（新增，从 `sheet.ts` 挪出来）、`document.tsx`、`old-view.ts` | 正文变宽变窄时，尺寸已经变了、浏览器的通知还没到的那一会儿不记「眼前是哪」。原来滚动停下的计时正好在这时到点，就把重折以后的位置记成人看的那一处，放回原处放错了地方，「调整」收起也不回去了。 |
+
+## 2026-12-25：可调面板的控件照现在的内容停、撤掉的采纳当没采纳过
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
+| `editor-kit/src/tune/body.ts`、`tune/dock.ts` | 停着的取值跟内容走；撤掉的采纳不写「上次采纳」。「内容变过」在拨过控件以后照样算，按着滑杆时等松手。 |
+| `runtime/src/capabilities.ts` | `Proposal.start`；`ProposalsCapability` 加 `measure`、`others`、`only`、`reverted`，`compute` 多可选的 `quiet`。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts`、`chrome/tune.tsx`、`markdown-editor/src/panel.ts` | 记下人拨的是哪个控件；内容变了看一遍哪些采纳撤掉了。 |
+
+## 2026-12-25：文档换到别的文件再回来，停在读到的地方
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/whereabouts.ts`（新增）、`markdown-editor/src/document.tsx`、`markdown-editor/src/main.ts` | 关掉一份时记下眼前头一行写着什么、在多高，再打开时摆回那里（原来每次都回到最顶上）；离开时上面多了少了几行，跟着那一行的字走。只记在这一页里，整页重新载入从头看起。 |
+
+## 2026-12-25：结果不明的那一批写过的字段，之后接着写
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时记下它写过哪些字段（或整份）。读到那份文档的现状之前，之后无论怎么重算要写什么，这些字段都按页面现在的值带上。原来是把在途的和攒着的并起来、只和上次确认过的那一版比：撤销在途时按了重做、或把颜色改了又改回来，算出来是「没有要写的」，而模块里停在前一批的样子，网络一回来页面自己退回去。元数据里的先后不在此列（它照旧只在所依据的那一版上写）。见仓库的 `test/view-adopt-wire-random.test.mjs`。 |
