@@ -42,7 +42,8 @@ export interface TalkHost {
 export interface Talk {
   readonly comments: CommentsController<string>;
   readonly layout: UseBoundStore<StoreApi<TalkLayout>>;
-  /** 每一行的标记：参数名 → 标记。 */
+  /** 每一行的标记：参数名 → 标记。`all` 连藏起来的也算上，`marks` 是要画的。 */
+  all(): ReadonlyMap<string, Mark>;
   marks(): ReadonlyMap<string, Mark>;
   press(mark: Mark): void;
   /** 对这几个参数说一句。 */
@@ -105,29 +106,31 @@ export function createTalk(host: TalkHost): Talk {
     }),
   ];
 
+  function all(): Map<string, Mark> {
+    const out = new Map<string, Mark>();
+    const { threads, active, draft, drafts, showResolved } = store.getState();
+    const put = (anchor: string, mark: Mark): void => {
+      const row = rowOf(anchor);
+      if (row !== undefined && !out.has(row)) out.set(row, mark);
+    };
+    // 一行一颗：先是还没采纳的面板，再是写了一半的，再是批注，新的在前。
+    for (const panel of host.shelf()?.panels ?? []) {
+      const thread = threads.find((one) => one.id === panel.thread);
+      if (!panel.adopted && thread?.status !== 'resolved') put(thread?.anchor ?? panel.anchor, { kind: 'tune', id: panel.id, thread: panel.thread, label: `调整 · ${panel.title}`, fresh: !panel.seen, done: false });
+    }
+    for (const one of drafts) if (one.anchor !== '' && one.anchor !== draft) put(one.anchor, { kind: 'draft', id: one.anchor, thread: '', label: '批注草稿', fresh: false, done: false });
+    for (const thread of threads.toReversed()) {
+      const done = thread.status === 'resolved';
+      if (thread.messages.length > 0 && (!done || showResolved || thread.id === active)) put(thread.anchor, { kind: 'talk', id: thread.id, thread: thread.id, label: `批注 · ${thread.label}${done ? '（已处理）' : ''}`, fresh: false, done });
+    }
+    return out;
+  }
+
   return {
     comments,
     layout,
-    marks() {
-      const out = new Map<string, Mark>();
-      if (layout.getState().hidden) return out;
-      const { threads, active, draft, drafts, showResolved } = store.getState();
-      const put = (anchor: string, mark: Mark): void => {
-        const row = rowOf(anchor);
-        if (row !== undefined && !out.has(row)) out.set(row, mark);
-      };
-      // 一行一颗：先是还没采纳的面板，再是写了一半的，再是批注，新的在前。
-      for (const panel of host.shelf()?.panels ?? []) {
-        const thread = threads.find((one) => one.id === panel.thread);
-        if (!panel.adopted && thread?.status !== 'resolved') put(thread?.anchor ?? panel.anchor, { kind: 'tune', id: panel.id, thread: panel.thread, label: `调整 · ${panel.title}`, fresh: !panel.seen, done: false });
-      }
-      for (const one of drafts) if (one.anchor !== '' && one.anchor !== draft) put(one.anchor, { kind: 'draft', id: one.anchor, thread: '', label: '批注草稿', fresh: false, done: false });
-      for (const thread of threads.toReversed()) {
-        const done = thread.status === 'resolved';
-        if (thread.messages.length > 0 && (!done || showResolved || thread.id === active)) put(thread.anchor, { kind: 'talk', id: thread.id, thread: thread.id, label: `批注 · ${thread.label}${done ? '（已处理）' : ''}`, fresh: false, done });
-      }
-      return out;
-    },
+    all,
+    marks: () => (layout.getState().hidden ? new Map() : all()),
     press({ kind, id }) {
       const { active, setActive, setDraft } = store.getState();
       if (kind === 'draft') return setDraft(id);

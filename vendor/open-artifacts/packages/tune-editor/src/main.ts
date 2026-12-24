@@ -39,7 +39,7 @@ const desk: Desk = {
 const talkWatchers = new Set<() => void>();
 const tellTalk = (): void => talkWatchers.forEach((watcher) => watcher());
 const talk: TalkDesk = {
-  state: () => current?.talk() ?? { available: false, open: false, count: 0, hidden: false },
+  state: () => current?.talk() ?? { available: false, open: false, count: 0, hidden: false, marked: false },
   subscribe(watcher) {
     talkWatchers.add(watcher);
     return () => talkWatchers.delete(watcher);

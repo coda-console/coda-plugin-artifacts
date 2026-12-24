@@ -16,6 +16,7 @@ import { TuneBlock } from '@openartifactsai/editor-kit/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { tuneDock, type TuneBody, type TuneDock } from '@openartifactsai/editor-kit/tune';
 import type { CarriedPanel, CommentThread, CommentsCapability, LiveCapability, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useReducer, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { keysOf } from './anchors.ts';
@@ -312,6 +313,10 @@ function Card({ of, phone }: { of: Model; phone: boolean }): ReactNode {
   const others = of.others();
   const line = of.said() ?? (status.quiet ? null : status.text);
   const { dock } = of;
+  const body = of.body();
+  const panel = body.kind === 'panel' ? body.id : null;
+  // 按着的时候换成了别的一块：手上那一下还是原来那块的，不写到新的上面。
+  const input = (id: string, value: unknown): void => { if (panel !== null && dock.current() === panel) dock.input(id, value); };
   return (
     <section className="tf-card" data-float-card="" data-kind={status.kind} data-asking={asking || undefined} aria-label="调整">
       {asking ? (
@@ -353,16 +358,17 @@ function Card({ of, phone }: { of: Model; phone: boolean }): ReactNode {
           </div>
         ) : null}
         <TuneBlock
-          body={of.body()}
+          body={body}
           lit={of.lit()}
           typing={!phone}
-          onInput={dock.input}
+          onInput={input}
           onPreset={dock.preset}
           onAdopt={dock.adopt}
           onReset={dock.reset}
           {...(of.undoable() ? { onUndo: of.undo } : {})}
           onRedo={dock.redo}
           onWish={dock.wish}
+          onWishText={dock.writeWish}
           onResend={dock.resend}
           {...(phone ? {} : { onThread: () => of.back('thread') })}
           onKeyDown={(event) => of.key(event.nativeEvent)}
@@ -390,7 +396,7 @@ export function mountFloat(container: HTMLElement, host: FloatHost): () => void 
     const waiting = of.watch(draw);
     draw();
     const onKey = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || isComposingKey(event)) return;
       if (event.key !== 'Escape') of.key(event);
       else if (of.escape()) event.preventDefault();
     };

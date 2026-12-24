@@ -4,6 +4,7 @@
  * 正在改的那个输入框归这里管，重画时不碰它。
  */
 import type { ParamValue } from '@openartifactsai/runtime';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { readField } from './field.ts';
 import type { Status, StatusAct } from './status.ts';
 import type { Mark } from './talk.ts';
@@ -143,7 +144,7 @@ export function createList(container: HTMLElement, host: ListHost): List {
     row.value.replaceWith(input);
     row.root.classList.add('tn-editing');
     input.onkeydown = (event) => {
-      if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+      if (isComposingKey(event) || (event.key !== 'Enter' && event.key !== 'Escape')) return;
       event.preventDefault();
       event.stopPropagation();
       finish(event.key === 'Enter');

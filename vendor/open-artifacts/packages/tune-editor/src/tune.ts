@@ -3,7 +3,7 @@
  * 参数文件的面板那一半交给界面外框的「调整」那一块（chrome/tune.tsx）：面板的状态和采纳在 panels.ts，这里把它们配成外框要的样子。
  * 外框先挂，文件后开：这里记着现在开着的那一份，换了就告诉等着的人（和文档的 tune-desk.ts 一样）。
  */
-import { WHOLE_ARTIFACT, type CommentsController } from '@openartifactsai/editor-kit';
+import { localDrafts, WHOLE_ARTIFACT, type CommentsController } from '@openartifactsai/editor-kit';
 import type { TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel, DockSource } from '@openartifactsai/editor-kit/tune';
 import type { CommentThread, CommentsCapability, PanelShelf, ProposalsCapability } from '@openartifactsai/runtime';
@@ -23,6 +23,8 @@ export interface TuneDesk {
 }
 
 export interface PanelsHost {
+  /** 这一页存草稿用的键。 */
+  scope: string;
   host: ProposalsCapability;
   panels: TunePanels;
   capability: CommentsCapability;
@@ -76,7 +78,7 @@ export function dockPanel(host: ProposalsCapability, panels: TunePanels, id: str
   };
 }
 
-export function offerPanels({ host, panels, capability, comments, shelf, picked, content, watch, leaveVersion, rectOf, unsure, key }: PanelsHost): OfferedPanels {
+export function offerPanels({ scope, host, panels, capability, comments, shelf, picked, content, watch, leaveVersion, rectOf, unsure, key }: PanelsHost): OfferedPanels {
   const changed = new Set<() => void>();
   const tell = (): void => {
     for (const listener of [...changed]) listener();
@@ -99,7 +101,7 @@ export function offerPanels({ host, panels, capability, comments, shelf, picked,
           host.onChange(listener),
           watch(listener),
           comments.store.subscribe((state, before) => {
-            if (state.threads !== before.threads || state.available !== before.available) listener();
+            if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) listener();
           }),
         ];
         return () => {
@@ -121,8 +123,12 @@ export function offerPanels({ host, panels, capability, comments, shelf, picked,
       open,
       see: (id) => void host.see(id),
       redo: (id) => host.askRedo(id),
+      recipient: () => comments.store.getState().recipients?.chosen,
       forget: panels.forget,
+      wishDraft: localDrafts(`tune:${scope}`),
       async wish(words) {
+        // 发给按下去那时选着的会话。
+        const send = comments.prepareSend();
         let thread: CommentThread;
         try {
           thread = await capability.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(''), location: {}, text: words, wants: 'panel' });
@@ -130,7 +136,7 @@ export function offerPanels({ host, panels, capability, comments, shelf, picked,
           return false;
         }
         // 没送到的批注上看得出来，那一行给「再发一次」。
-        if (comments.canSendToAgent()) await comments.sendToAgent(thread.id);
+        await send?.(thread.id);
         return true;
       },
       resend: (thread) => void comments.sendToAgent(thread),

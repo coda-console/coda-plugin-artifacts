@@ -4,6 +4,7 @@
  * 清单不经 React；批注的卡片和列表是 React 画的（TalkView.tsx），叠在清单上面。
  */
 import { showMarksForComments } from '@openartifactsai/editor-kit';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import type { AgentCapability, CarriedPanel, CommentsCapability, HistoryCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -31,7 +32,7 @@ export interface PageCaps {
 export interface OpenPage {
   desk: Omit<Desk, 'subscribe'>;
   /** 外框里全部批注、显示批注标记要的。变了会叫 `onTalk`。 */
-  talk(): { available: boolean; open: boolean; count: number; hidden: boolean };
+  talk(): { available: boolean; open: boolean; count: number; hidden: boolean; marked: boolean };
   toggleTalk(open?: boolean): void;
   hideMarks(hidden: boolean): void;
   close(): void;
@@ -65,6 +66,8 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   /** 带到眼前过的那个改动：同一处只管一次，不和人抢着滚。 */
   let revealed = '';
   let editing = false;
+  /** 边上有没有标记：行少了、面板采纳了都会变，外框的眼睛跟着。 */
+  let marked = false;
   const say = (text: string): void => tell({ say: text });
 
   const set = (name: string, value: ParamValue): void => {
@@ -187,6 +190,10 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     if (first && first !== revealed) list.reveal(first);
     revealed = first;
     follow();
+    const has = (talk?.all().size ?? 0) > 0;
+    if (has === marked) return;
+    marked = has;
+    onTalk();
   }
 
   let drawing = 0;
@@ -265,7 +272,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   // 面板挂在批注上：没有批注就没有面板。
   if (proposals && panels && comments && talk) {
     offered = offerPanels({
-      host: proposals, panels, capability: comments, comments: talk.comments,
+      scope, host: proposals, panels, capability: comments, comments: talk.comments,
       shelf: () => shelf,
       picked: () => (old ? [] : (talk!.about() ?? picked)),
       content: () => params.docs(),
@@ -351,7 +358,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   page.addEventListener('scroll', onScroll, { passive: true });
   function onKey(event: KeyboardEvent): void {
     // 看旧版本时：先放开选中的，再回到现在的。
-    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !isComposingKey(event)) {
       if (asking()) askPicture(false);
       else if (unfind() || picked.length > 0) select([]);
       else if (old) versions.viewer.now();
@@ -373,14 +380,14 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
 
   /** 选中的这几个上还没采纳的面板。 */
   const panelHere = (): string | null => {
-    const marks = talk?.marks();
+    const marks = talk?.all();
     return picked.map((name) => marks?.get(name)).find((mark) => mark?.kind === 'tune')?.id ?? null;
   };
   return {
     talk() {
-      if (!talk) return { available: false, open: false, count: 0, hidden: false };
+      if (!talk) return { available: false, open: false, count: 0, hidden: false, marked: false };
       const { available, listOpen, threads } = talk.comments.store.getState();
-      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: talk.layout.getState().hidden };
+      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: talk.layout.getState().hidden, marked: talk.all().size > 0 };
     },
     toggleTalk: (open) => talk?.comments.store.getState().setListOpen(open ?? !talk.comments.store.getState().listOpen),
     hideMarks: (hidden) => talk?.hide(hidden),
