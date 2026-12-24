@@ -170,8 +170,13 @@ export function connectTools(chrome: Chrome): () => void {
   const insets = ({ covered }: Layout): void => {
     const { top, right, bottom: under, left } = covered;
     useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + 24, left: left + 16 });
-    // 提示条在底边（iPhone 是 ＋）上面，不压着它。
-    page.style.setProperty('--toast-foot', `${under + 12}px`);
+    toastFoot();
+  };
+  /** 提示条在底边（iPhone 是 ＋）上面，不压着它。iPhone 上开着批注气泡时照原来的低处，正好在气泡下面，不压着它的按钮。 */
+  const toastFoot = (): void => {
+    const { active, draft } = useComments.getState();
+    if (touch && (active || draft)) page.style.removeProperty('--toast-foot');
+    else page.style.setProperty('--toast-foot', `${chrome.layout.get().covered.bottom + 12}px`);
   };
   let { dock } = chrome.layout.get();
   const yielded = (layout: Layout): void => {
@@ -236,6 +241,7 @@ export function connectTools(chrome: Chrome): () => void {
     useLookingBack.subscribe(refresh), boardVersions.store.subscribe(refresh), onWheelZoomsChange(refresh), onPanelsChanged(refresh),
     useComments.subscribe((state, before) => {
       if (state.available !== before.available) refresh();
+      if (state.active !== before.active || state.draft !== before.draft) toastFoot();
     }),
     chrome.layout.subscribe(yielded),
     openMenu,

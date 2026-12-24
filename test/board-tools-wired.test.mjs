@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { random } from './support/random.mjs';
-import { PAN_HINT, frame, hint, hintBoxSelect, hintQuietly, listenForMenu, mayEdit, openContextMenu, openContextMenuAt, pageStyle, redo, selectPress, setBoardSnapshot, surfaceRef, toolsPage, undo, useBoard, useCamera, useSelection, useTool } from './support/tools-page.mjs';
+import { PAN_HINT, frame, hint, hintBoxSelect, hintQuietly, listenForMenu, mayEdit, openContextMenu, openContextMenuAt, pageStyle, redo, selectPress, setBoardSnapshot, surfaceRef, toolsPage, undo, useBoard, useCamera, useComments, useSelection, useTool } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 200, h: 120, color: 'blue', text: '甲', ...more });
 const START = {
@@ -132,6 +132,21 @@ test('外框盖住多少：看全部让开它，提示条在底边上面', async
   assert.deepEqual(seen(), [{ top: 56, right: 16, bottom: 88, left: 16 }, '76px']);
   w.chrome.relayout({ dock: 'right', covered: { top: 60, right: 280, bottom: 0, left: 0 } });
   assert.deepEqual(seen(), [{ top: 68, right: 296, bottom: 24, left: 16 }, '12px']);
+});
+
+for (const [platform, open] of [['ios', undefined], ['mac', '76px']]) test(`批注气泡开着，提示条${open ? '不动' : '回到低处，不压着气泡的按钮；收了再抬上来'}（${platform}）`, async (t) => {
+  const w = await toolsPage(t, START, { platform });
+  t.after(() => useComments.setState({ active: null, draft: null }));
+  const foot = () => pageStyle['--toast-foot'];
+  assert.equal(foot(), '76px');
+  for (const one of [{ active: 'x' }, { draft: {} }]) {
+    useComments.setState(one);
+    assert.equal(foot(), open);
+    w.chrome.relayout({ covered: { top: 48, right: 0, bottom: 64, left: 0 } });
+    assert.equal(foot(), open, '让位以后也一样');
+    useComments.setState({ active: null, draft: null });
+    assert.equal(foot(), '76px');
+  }
 });
 
 /** 画面上的一个节点：在 `id` 那一样上，或者哪样都不在。 */

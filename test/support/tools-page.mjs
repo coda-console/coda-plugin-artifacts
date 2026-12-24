@@ -49,6 +49,7 @@ export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useHistory } = await load(`${EDITOR}state/history`);
 export const { undo, redo } = await load(`${EDITOR}services/commands`);
 export const { listenForMenu, openContextMenu, openContextMenuAt } = await load(`${EDITOR}services/context-menu`);
+export const { useComments } = await load(`${EDITOR}collab/comments`);
 export const { selectPress } = await load(`${EDITOR}tools/select`);
 export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { PAN_HINT, hintBoxSelect } = await load(`${EDITOR}services/pan-hint`);
