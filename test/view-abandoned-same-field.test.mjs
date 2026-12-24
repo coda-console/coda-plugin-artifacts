@@ -73,6 +73,12 @@ async function run(t, { action, arrived, theirsFirst, by, gives }) {
   };
   if (theirsFirst) await others(), second?.(one);
   else second?.(one), await others();
+  if (gives) {
+    // 对账的快照回来了、那一批还没有答复：不能算存下了。
+    await waitFor(() => (wire.releaseAll(/snapshot|事件/), !wire.waiting().some((label) => /snapshot|事件/.test(label))), '对账读到了');
+    const { pending, status } = one.doc.getSnapshot();
+    assert.ok(pending > 0 && status !== 'ready', `没有答复之前不能算存下：${status}，还差 ${pending}`);
+  }
   wire.open();
   await still(page, one);
   await one.quiet();

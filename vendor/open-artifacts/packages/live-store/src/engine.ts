@@ -1585,6 +1585,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       const entry = entries.get(path);
       if (entry !== undefined && sendable(entry)) entry.notBefore = 0;
     }
+    for (const flight of doubtful) if (flight.entries.some((entry) => paths.includes(entry.path))) flight.notBefore = 0;
     urgent = true;
     pump();
     await whenWritten(paths);
