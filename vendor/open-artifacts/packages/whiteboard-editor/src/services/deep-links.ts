@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：打开时指着的元素不在了，照平时打开的样子摆，不把整块缩到看不清。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：打开时指着的元素不在了，照平时打开的样子摆，不把整块缩到看不清。正在看旧版本时先回到现在的。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Links that open the board at an element: a page opened at
  * `#element=<id>` shows that element once the board is shown (instead of
@@ -12,6 +12,7 @@
 import { elementAnchorId, type ElementId } from '@openartifactsai/whiteboard-core';
 import type { ChromeCommand } from '@openartifactsai/runtime';
 import { useBoard } from '../state/board.ts';
+import { backToNow } from '../state/looking-back.ts';
 import { announce, notify } from './announce.ts';
 import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { showOpeningView } from './opening-view.ts';
@@ -45,6 +46,7 @@ export function startElementDeepLinks(): () => void {
     sayMissing();
   };
   const go = (id: ElementId): void => {
+    backToNow(); // The element is one of the board as it is now.
     pending = { id, first: pending?.first ?? false };
     show();
   };

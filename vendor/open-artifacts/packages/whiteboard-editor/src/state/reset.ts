@@ -26,6 +26,7 @@ import { useDrawingLooks } from './drawing-looks.ts';
 import { useHistory } from './history.ts';
 import { useJump } from './jump.ts';
 import { useLinkCard } from './link-card.ts';
+import { useLookingBack } from './looking-back.ts';
 import { useMeasures } from './measures.ts';
 import { useSelection } from './selection.ts';
 import { useTableHeat } from './table-heat.ts';
@@ -71,6 +72,7 @@ export function resetBoardState(): void {
   reset(useHistory);
   reset(useJump);
   reset(useLinkCard);
+  reset(useLookingBack);
   reset(useMeasures);
   reset(useSelection);
   reset(useTableHeat);

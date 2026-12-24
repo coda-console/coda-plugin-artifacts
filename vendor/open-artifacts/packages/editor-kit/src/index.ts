@@ -6,7 +6,6 @@
  */
 export * from './collab/comments.ts';
 export * from './collab/history.ts';
-export * from './collab/history-wiring.ts';
 export * from './collab/version-viewer.ts';
 export * from './collab/version-chrome.ts';
 export * from './collab/peer-colors.ts';

@@ -43,6 +43,7 @@ import { sameCamera, type Camera } from '../lib/camera.ts';
 import { adoptionOf, boxesOf, contentOf, mayStand, rebased, sameSize, standing, startOf, tidy, type Adoption, type Docs } from '../lib/origin.ts';
 import { bringIntoSight, crosses, inSight, onScreen, type Sides } from '../lib/room.ts';
 import { useBoard } from '../state/board.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { clearPreview, showPreview, useShownBoard } from '../state/shown-board.ts';
@@ -414,9 +415,9 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     super.close();
   }
 
-  /** Writes the effect shown. */
+  /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then). */
   override async adopt(): Promise<void> {
-    if (syncForProposals()) await super.adopt();
+    if (syncForProposals() && !lookingBack()) await super.adopt();
   }
 }
 

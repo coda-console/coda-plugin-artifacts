@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：看旧版本时收起。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The find bar (⌘F, Ctrl+F elsewhere): a small card under the board pill
  * that searches the words on the board as you type, counts the matches,
@@ -20,6 +21,7 @@ import { isApplePlatform } from '../lib/tools.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { isTypingTarget } from '../services/keyboard.ts';
 import { useBoard } from '../state/board.ts';
+import { lookingBack, useLookingBack } from '../state/looking-back.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { Card, TipGroup, ToolButton } from '../ui/chrome.tsx';
@@ -42,7 +44,7 @@ import {
 
 /** Whether a modal dialog or full screen is up (find stays shut). */
 function findBlocked(): boolean {
-  if (typeof document === 'undefined') return true;
+  if (typeof document === 'undefined' || lookingBack()) return true;
   return document.fullscreenElement != null || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]') !== null;
 }
 
@@ -85,6 +87,12 @@ export function FindBar() {
   };
   const closeRef = useRef(close);
   closeRef.current = close;
+
+  // It finds words of the board as it is now, which an old version covers.
+  const back = useLookingBack((state) => state.on);
+  useEffect(() => {
+    if (back && openRef.current) closeRef.current();
+  }, [back]);
 
   useEffect(() => {
     const apple = isApplePlatform();

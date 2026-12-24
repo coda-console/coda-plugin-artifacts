@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board surface: the viewport element. It measures itself, wires
  * wheel/trackpad/pinch gestures, applies the camera to the board layer and
@@ -13,6 +13,7 @@ import { installRightDragPan } from '@openartifactsai/editor-kit';
 import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { cameraLayerTransform, panBy } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
@@ -21,6 +22,7 @@ import { installFingerTaps } from '../services/finger-taps.ts';
 import { sampleOf, toolPress, type Gesture } from '../tools/gesture.ts';
 import { panGesture } from '../tools/hand.ts';
 import { eraserPress } from '../tools/eraser.ts';
+import { oldVersionPress } from '../tools/old-version.ts';
 import { isPenEraser } from '../tools/pen-input.ts';
 import { Grid } from './Grid.tsx';
 import { PlaceGhost } from './PlaceGhost.tsx';
@@ -125,7 +127,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const eraser = isPenEraser(event);
       if (event.button !== 0 && !middle && !eraser) return;
       const name = middle ? 'hand' : effectiveTool();
-      const gesture = eraser ? eraserPress(sample) : middle ? panGesture(sample) : (toolPress(name)?.(sample) ?? null);
+      const gesture = !middle && lookingBack() ? (eraser ? null : oldVersionPress(sample)) : eraser ? eraserPress(sample) : middle ? panGesture(sample) : (toolPress(name)?.(sample) ?? null);
       if (!gesture) return;
       event.preventDefault();
       // preventDefault keeps focus where it was; a press on the board still takes it from a field in a panel. After the
