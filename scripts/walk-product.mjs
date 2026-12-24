@@ -62,7 +62,7 @@ export async function productHost({ browser, format, touch }) {
     const frame = await until('视图的框', async () => top.frame());
     const ev = (code) => frame.evaluate(code);
     // 标记、外框都在，说明批注清单到了。
-    const ready = `(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('[data-mark], [data-comment-pin]')); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return document.querySelector('.ca-chrome .cc-tr [data-id="tune"]') !== null && all.length >= ${format === 'board' ? 2 : 1}; })()`;
+    const ready = `(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('[data-mark], [data-comment-pin], [data-comment-edge-pile]')); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return document.querySelector('.ca-chrome .cc-tr [data-id="tune"]') !== null && all.length >= ${format === 'board' && size.width >= 400 ? 2 : 1}; })()`;
     await until('页面备好', () => ev(ready));
     await ev(`(() => { const s = document.createElement('style'); s.textContent = '*{scrollbar-width:none!important;caret-color:transparent!important}'; document.head.append(s); })()`);
     await sleep(600);
@@ -83,13 +83,26 @@ export async function productHost({ browser, format, touch }) {
       floating: '.cc-dock-float',
       host: '.ca-chrome',
       content: '.wb-surface, .md-page',
-      marked: '.ca-chrome .cc-float, .ca-chrome .cc-block, .ca-chrome .cc-side, .ca-chrome .cc-probe, [data-comment-layer], [data-md-cards], [data-md-marks], [data-comment-target], [data-near-spot], [data-toast], [data-base-ui-portal], [data-ui], [data-pin], [data-layer], [data-block], [data-place]',
+      marked: '.ca-chrome .cc-float, .ca-chrome .cc-block, .ca-chrome .cc-side, .ca-chrome .cc-probe, [data-comment-layer], [data-md-cards], [data-md-marks], [data-comment-target], [data-near-spot], [data-toast], [data-base-ui-portal], [data-ui], [data-pin], [data-layer], [data-block], [data-place], .wb-handle, .wb-turn-zone',
       frame: '.ca-chrome, .wb-root, .md-page, #root',
       item: '[data-wb-id], h1, h2, h3, p, li, td, .cm-line',
       fades: '.cc-tl, .cc-tr, .cc-plus',
       gone: '[hidden]',
       viewIds: '^(close-block|pop|comments|tune|zoom-in|zoom-out|fit|marks|preview|edit)$',
       sliders: '.cds-tune-slider',
+      // 点了本来就可以什么都不变：正文里的链接在页面外面打开；确认框开着时再点删除。
+      // 底中那一句几秒就自己收，点下去时可能已经没了。
+      idle: '.ca-chrome .cc-hint button, .md-preview a[href], [data-cds="CommentCard"]:has([data-cds-part="delete-confirm"]) [aria-label="删除整条批注"]',
+      // 铺在 + 里的形状、贴纸点了就是往板上放一样，不是只看。
+      acting: '[data-layer="add"] [data-goto]',
+      lands: '.ca-chrome .cc-near',
+      // 贴纸格子里的字是那张贴纸的图样，不是界面上的字。
+      art: '[data-sticker-cell]',
+      pins: '[data-comment-pin], [data-comment-edge-pile], [data-mark]',
+      toast: '[data-toast]',
+      follows: '.ca-chrome .cc-pop',
+      // 这几圈的空白处按下去光标就进字框。
+      fields: '[data-cds-part="reply-field"], [data-cds-part="edit-field"], [data-cds="CommentComposer"]',
     };
     const deep = (selector) => `(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll(${JSON.stringify(selector)})); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return all.filter((one) => one.getClientRects().length); })()`;
     const tool = () => (format === 'board' ? ev(`!['wb-tool-select', 'wb-tool-hand'].some((one) => document.querySelector('.wb-surface')?.classList.contains(one))`) : Promise.resolve(false));
@@ -103,6 +116,8 @@ export async function productHost({ browser, format, touch }) {
       top,
       frame,
       config,
+      // 表情图是外链的，页面的安全规则不放行，贴纸那一栏退回系统表情字：浏览器照样记一条错。
+      ignore: /fonts\.gstatic\.com\/s\/e\/notoemoji.*Content Security Policy/,
       size,
       sizes,
       mutate: `() => { window.__planted = (window.__planted ?? 0) + 1; }`,
@@ -110,6 +125,7 @@ export async function productHost({ browser, format, touch }) {
       inplace,
       tool,
       writing: inplace,
+      selected: () => (format === 'board' ? ev(`document.querySelectorAll('.wb-surface .wb-handle, .wb-surface .wb-turn-zone, .wb-surface [data-selected]').length`) : Promise.resolve(0)),
       // 自检要摆出的几种样子。白板摆不出文档那几种，查它们的几样在白板上跳过。
       poses: format === 'board' ? { tool: () => frame.key('p') } : {
         editing: () => ev(`document.querySelector('.ca-chrome :is([data-value="edit"], [data-id="edit"])').click()`),
@@ -165,7 +181,8 @@ export async function productHost({ browser, format, touch }) {
         },
         resetFile: async () => {
           await host.put(name, original);
-          await sleep(700);
+          // 编辑器读完这一版还要些时候；读完之前下手，会把它到达算成这一下改的。
+          await sleep(1500);
           return true;
         },
       },

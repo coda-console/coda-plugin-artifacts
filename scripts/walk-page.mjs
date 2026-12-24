@@ -103,6 +103,7 @@ function install(config, rootOf) {
 
   /** 只是点开、收起、去看的：点了内容不许变。 */
   function viewOnly(el, kind) {
+    if (config.acting && el.matches(config.acting)) return false;
     if (kind === 'opens' || kind === 'goto' || kind === 'tab' || kind === 'pin') return true;
     const act = el.getAttribute('data-act') ?? '';
     const id = el.getAttribute('data-id') ?? el.getAttribute('data-value') ?? '';
@@ -140,12 +141,14 @@ function install(config, rootOf) {
         zone: layer ? 'layer' : block ? 'block' : place ? 'place' : 'content',
         x: at.x, y: at.y, rect: box(el), shadow: inShadow(el), view: viewOnly(el, kind),
         disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' || Boolean(closest(el, '[inert]')),
-        selected: ['aria-selected', 'aria-checked', 'aria-pressed'].some((name) => el.getAttribute(name) === 'true') || el.classList.contains('on') || el.classList.contains('cur') || el.classList.contains('cc-on'),
+        selected: ['aria-selected', 'aria-checked', 'aria-pressed'].some((name) => el.getAttribute(name) === 'true') || el.classList.contains('on') || el.classList.contains('cur') || el.classList.contains('cc-on') || Boolean(config.idle && el.matches(config.idle)),
         opens: el.getAttribute('data-opens'),
         pin: el.getAttribute('data-pin') ?? el.getAttribute('data-comment-pin') ?? el.getAttribute('data-mark'),
         float: loose.some((one) => contains(one.el, el)),
         // 标记指的那一样，已经是开着的那一块里选中的。
-        shown: el.matches(PINS) && held.has(el.getAttribute('data-act')?.split(':')[1]),
+        // 标记指的那一样已经开着：按记号认；产品上的调整图钉没有记号，按它说的面板名字和选中的那个名字认。
+        shown: el.matches(PINS) && (held.has(el.getAttribute('data-act')?.split(':')[1]) || (el.getAttribute('data-opens') === 'tune'
+          && blocks.flatMap((one) => every(one.el)).some((tab) => tab.matches('[role="tab"][aria-selected="true"]') && el.getAttribute('aria-label') === `调整 · ${tab.textContent.replace(/✓$/, '').trim()}`))),
       });
     }
     return out;
@@ -153,7 +156,7 @@ function install(config, rootOf) {
 
   function problems(layers, blocks, cands, hidden) {
     const found = [];
-    const say = (rule, what) => found.push({ rule, what: String(what).slice(0, 120) });
+    const say = (rule, what, more) => found.push({ rule, what: String(what).slice(0, 120), ...(more && { more }) });
     const min = config.touch ? 44 : 24;
     // 停在下面的那一块：调整最多占四成高，别的最多六成；整页让给它（画面不在这一页）的不算。
     const page = rootOf().getBoundingClientRect();
@@ -197,9 +200,10 @@ function install(config, rootOf) {
       const b = el.getBoundingClientRect();
       if (b.left < r.left - 1 || b.right > r.right + 1 || b.top < r.top - 1 || b.bottom > r.bottom + 1) say('横向溢出', `${key} 出了页面`);
     }
-    const solid = [...Object.entries(places()).filter(([, at]) => at).map(([name, at]) => ({ name, at })), ...blocks.filter((one) => !one.floating).map((one) => ({ name: `block:${one.key}`, at: box(one.el) })), ...loose.map((one) => ({ name: one.key, at: box(one.el) }))];
+    const passing = (a, b) => [[a, b], [b, a]].some(([x, y]) => config.toast && x.el?.matches(config.toast) && y.el && config.follows && y.el.matches(config.follows));
+    const solid = [...Object.entries(places()).filter(([, at]) => at).map(([name, at]) => ({ name, at })), ...blocks.filter((one) => !one.floating).map((one) => ({ name: `block:${one.key}`, at: box(one.el) })), ...loose.map((one) => ({ name: one.key, at: box(one.el), el: one.el }))];
     for (let i = 0; i < solid.length; i += 1) {
-      for (let j = 0; j < i; j += 1) if (overlap(solid[i].at, solid[j].at)) say('互相压住', `${solid[j].name} 和 ${solid[i].name}`);
+      for (let j = 0; j < i; j += 1) if (overlap(solid[i].at, solid[j].at) && !passing(solid[i], solid[j])) say('互相压住', `${solid[j].name} 和 ${solid[i].name}`);
     }
     for (const layer of layers) {
       for (const [name, at] of Object.entries(places())) if ((name === 'file' || name === 'help') && at && overlap(box(layer.el), at)) say('层压住名字或助手', `${layer.key} 压住 ${name}`);
@@ -208,8 +212,11 @@ function install(config, rootOf) {
     for (const one of cands) {
       if (one.disabled || one.zone === 'content' && one.kind !== 'pin' && !one.float) continue;
       const el = byId.get(one.id);
-      // 滑杆整根都点得到，量整根。
-      const whole = one.kind === 'slider' && config.sliders ? closest(el, config.sliders) : null;
+      // 点哪儿都算数的整个量：滑杆量整根，单选、复选量连字带框的标签，字框量点空白处也进字的那一圈。
+      const whole = one.kind === 'slider' && config.sliders ? closest(el, config.sliders)
+        : el.matches('input[type=radio], input[type=checkbox]') ? closest(el, 'label')
+        // 回复框外面还套着一圈，点它的空白也进字框：从外往里认。
+        : el.matches('textarea') && config.fields ? config.fields.split(', ').map((one) => closest(el, one)).find(Boolean) ?? null : null;
       const { x, y, w, h } = whole ? box(whole) : one.rect;
       // 热区可以比看得见的大，也可以偏在一边（靠子元素撑出去的）：绕自己的中心、绕连子元素一起的中心，有一处够就算够。
       const around = [el, ...every(el)].map((one) => one.getBoundingClientRect()).filter((r) => r.width && r.height);
@@ -218,11 +225,16 @@ function install(config, rootOf) {
         [(Math.min(...around.map((r) => r.left)) + Math.max(...around.map((r) => r.right))) / 2, (Math.min(...around.map((r) => r.top)) + Math.max(...around.map((r) => r.bottom))) / 2],
       ];
       const reaches = (dx, dy) => centres.some(([cx, cy]) => mine(whole ?? el, deepHit(cx - dx, cy - dy)) && mine(whole ?? el, deepHit(cx + dx, cy + dy)));
+      // 贴着页面左右缘的（页边的提示钮）那一侧在页外，绕中心对称地量永远不够：量从边往里够不够。
+      const fromEdge = () => [[1, x, x - page.left], [-1, x + w, page.right - x - w]].some(([inward, outer, gap]) => gap < (min - w) / 2 && [1, min - 2 - gap].every((d) => mine(whole ?? el, deepHit(outer + inward * d, y + h / 2))));
       const tall = h >= min - 0.5 || reaches(0, min / 2 - 1);
-      const wide = w >= min - 0.5 || reaches(min / 2 - 1, 0);
+      const wide = w >= min - 0.5 || reaches(min / 2 - 1, 0) || fromEdge();
       // 被别的层、块盖掉一部分的不量（内容本来就在它们下面；层压住该露着的另有一条）。内容上的标记滚到四个地方下面也一样。
       const fixed = one.zone === 'content' ? every(root).filter((node) => Object.values(config.places).some((s) => node.matches(s)) && shown(node)).map((node) => ({ el: node })) : [];
-      const above = [...layers, ...blocks, ...fixed].filter((holder) => !contains(holder.el, el));
+      const toasts = one.zone === 'content' && config.toast ? every(root).filter((node) => node.matches(config.toast) && shown(node)).map((node) => ({ el: node })) : [];
+      // 贴身条这类浮着的东西临时盖住内容上的标记，同层和块一样算。
+      const floating = one.zone === 'content' ? loose : [];
+      const above = [...layers, ...blocks, ...fixed, ...toasts, ...floating].filter((holder) => holder.el && !contains(holder.el, el));
       const covered = !(tall && wide) && centres.some(([cx, cy]) => [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([sx, sy]) => {
         const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
         return above.some((holder) => contains(holder.el, hit));
@@ -232,22 +244,41 @@ function install(config, rootOf) {
       // 在能滚的地方滚出去一半的不量；热区跟着滚出去一截的也一样。
       const roll = scroller(el);
       const view = roll && roll.scrollHeight > roll.clientHeight + 1 ? clip(roll) : null;
-      const cut = roll && (clip(el).h < h - 1 || clip(el).w < w - 1 || (view !== null && around.some((r) => r.top < view.y0 - 0.5 || r.bottom > view.y1 + 0.5)));
-      if ((!tall || !wide) && !cut && !covered && !off) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
+      const own = one.rect;
+      const cut = roll && (clip(el).h < own.h - 1 || clip(el).w < own.w - 1 || (view !== null && around.some((r) => r.top < view.y0 - 0.5 || r.bottom > view.y1 + 0.5)));
+      // 报红时说清哪一边不够、那里实际点到的是什么：查的人不用重放就能分清是页边、被别的盖着，还是热区本来就小。
+      const short = () => [['左', -1, 0], ['右', 1, 0], ['上', 0, -1], ['下', 0, 1]].flatMap(([side, sx, sy]) => {
+        const [cx, cy] = centres[0];
+        const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
+        if (mine(whole ?? el, hit)) return [];
+        return [`${side}=${hit ? `${hit.tagName.toLowerCase()}.${String(hit.className?.baseVal ?? hit.className).split(' ')[0]}` : '页外'}`];
+      }).join(' ');
+      // 内容上的标记钉在各自指的地方，两个挨得比热区近时中间那一条只能归一个：让出几像素的不算本身太小。
+      // 只放过这一种——少的那一侧点到的就是另一个标记，而自己露着的那部分仍够大半。
+      // 页边「更多批注」自己只有 24 厚，靠撑大的热区够数；图钉叠在它上面，挨着时同样让给图钉。
+      const marker = config.pins && closest(el, config.pins);
+      const shared = Boolean(marker) && (marker.matches('[data-comment-edge-pile]') || w >= min * 0.75 && h >= min * 0.75) && centres.some(([cx, cy]) => [[0, -1], [0, 1], [-1, 0], [1, 0]].every(([sx, sy]) => {
+        const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
+        const other = hit && closest(hit, config.pins);
+        return !hit || mine(el, hit) || Boolean(other) && !contains(el, other);
+      }));
+      if ((!tall || !wide) && !cut && !covered && !off && !shared) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`, short());
       // 内容上的标记跟着内容走，划出画面一半不算。
-      if ((one.zone !== 'content' || one.float) && !scroller(el) && (clip(el).w < w - 1 || clip(el).h < h - 1)) say('按钮被切', one.key);
+      if ((one.zone !== 'content' || one.float) && !scroller(el) && (clip(el).w < own.w - 1 || clip(el).h < own.h - 1)) say('按钮被切', one.key);
     }
     for (let i = 0; i < cands.length; i += 1) {
       for (let j = 0; j < i; j += 1) {
         const a = byId.get(cands[i].id), b = byId.get(cands[j].id);
         const group = (one) => (one.float ? 'float' : one.zone === 'content' ? null : one.zone);
         if (group(cands[i]) === null || group(cands[i]) !== group(cands[j]) || contains(a, b) || contains(b, a)) continue;
+        // 有一样按不着（指针事件关了）：叠着的那一截归另一样，不算抢。
+        if (getComputedStyle(a).pointerEvents === 'none' || getComputedStyle(b).pointerEvents === 'none') continue;
         const ca = clip(a), cb = clip(b);
         if (ca.w > 1 && cb.w > 1 && overlap({ x: ca.x0, y: ca.y0, w: ca.w, h: ca.h }, { x: cb.x0, y: cb.y0, w: cb.w, h: cb.h })) say('互相压住', `${cands[j].key} 和 ${cands[i].key}`);
       }
     }
     for (const el of every(root)) {
-      if (!closest(el, config.marked) || ![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || !shown(el)) continue;
+      if (!closest(el, config.marked) || (config.art && closest(el, config.art)) || ![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || !shown(el)) continue;
       const size = parseFloat(getComputedStyle(el).fontSize);
       if (size < 10.99) say('字太小', `${words(el).slice(0, 20)} ${size}px`);
     }
@@ -259,7 +290,7 @@ function install(config, rootOf) {
     blocks: outermost(config.blocks).map((el) => ({ el, key: el.getAttribute('data-block') || 'block', floating: el.matches(config.floating) })),
   });
   /** 一层、一块拿出去的样子。页面可能整个重画，认是不是「还是那一个」靠 `sig`（名字加开头的字），不靠节点。 */
-  const out = (list) => list.map((one) => ({ key: one.key, floating: one.floating, sig: `${one.key}|${words(one.el).slice(0, 60)}`, box: box(one.el) }));
+  const out = (list) => list.map((one) => ({ key: one.key, floating: one.floating, sig: `${one.key}|${words(one.el).slice(0, 60)}`, lands: Boolean(config.lands && one.el.matches(config.lands)), box: box(one.el) }));
   /** 停在右边的那一块占了多宽（底边那条在剩下的地方里居中）。 */
   const rightDock = (blocks) => {
     const page = rootOf().getBoundingClientRect();

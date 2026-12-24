@@ -76,7 +76,7 @@ try {
     await writeFile(join(out, 'report.json'), JSON.stringify({ format, touch, size, steps: report.steps, states: report.states.size, counts: report.counts, reds, paths }, null, 2));
     console.log(`种子 ${seed}–${last}，${report.steps} 步，${report.states.size} 种情形，${Math.round((Date.now() - started) / 1000)} 秒`);
     console.log(Object.entries(report.counts).sort().map(([name, n]) => `${name} ${n}`).join('　'));
-    for (const red of reds) console.log(`✗ ${red.rule}：${red.what}　×${red.count}　（红在 ${red.size}）${red.shot ? `　图 ${red.shot}` : ''}\n  重放：--format=${format} --size=${size.width}x${size.height}${touch ? ' --ios' : ''} --seed=${red.seed} --steps=${red.step}\n  ${red.path.join(' → ') || '（开页就是这样）'}`);
+    for (const red of reds) console.log(`✗ ${red.rule}：${red.what}${red.more ? `（${red.more}）` : ''}　×${red.count}　（红在 ${red.size}）${red.shot ? `　图 ${red.shot}` : ''}\n  重放：--format=${format} --size=${size.width}x${size.height}${touch ? ' --ios' : ''} --seed=${red.seed} --steps=${red.step}\n  ${red.path.join(' → ') || '（开页就是这样）'}`);
     console.log(`${reds.length} 条红；账在 ${join(out, 'report.json')}`);
     // 一样都没走到，多半是记号变了、没摸着东西：当作没过。
     const swipes = !touch ? [] : format === 'doc' ? ['滑动查·文档往下', '滑动查·文档往回'] : ['滑动查·白板'];
