@@ -2161,6 +2161,74 @@ try {
     }
   });
 
+  await step('adrift-comment', '指着的东西没了：那条批注从「全部批注」里照样点得开', async () => {
+    const lost = await comments.create(fileId, { anchor: '#wb-adrift-gone', label: '便签 “删掉了的”', location: { ids: ['adrift-gone'] }, text: '指着的东西没了' });
+    const narrow = await evaluate(viewContext, 'innerWidth < 640');
+    const listed = () => deepHas('[data-comments-panel]');
+    const row = `[data-comment-row="${lost.id}"]`;
+    try {
+      if (!await listed()) await mouseClick(await center('.ca-chrome .cc-tr [data-id="comments"]'));
+      await until('列表里有这一条', () => deepHas(row));
+      await sleep(300);
+      await evaluate(viewContext, `${DEEP}(${JSON.stringify(row)})[0].scrollIntoView({ block: 'nearest' })`);
+      await sleep(200);
+      await mouseClick(await deepCenter(row));
+      await until('卡片开出来了', () => deepHas('[data-comment-card]'));
+      if (narrow) await until('窄屏上列表收了', async () => !(await listed()));
+      const seen = await deepText('[data-comment-card]');
+      if (!seen.includes('指着的东西没了') || !seen.includes('批注指向的内容已删除')) throw new Error(`卡片上应有原话和「已删除」：${seen}`);
+      await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
+      await until('卡片收了', async () => !(await deepHas('[data-comment-card]')));
+      return `点得开，写着「已删除」${narrow ? '，窄屏上列表跟着收' : ''}`;
+    } finally {
+      await comments.remove(fileId, lost.id).catch(() => {});
+      await key('Escape', 'Escape', 27);
+      await key('Escape', 'Escape', 27);
+    }
+  });
+
+  await step('pin-escape', '焦点停在图钉上：Esc 一下收气泡，再一下收「全部批注」', async () => {
+    if (await evaluate(viewContext, 'innerWidth < 640')) return '窄屏上点图钉时列表自己收掉，没有这回事';
+    const made = await comments.create(fileId, { anchor: '#wb-e8', label: 'e8', location: { ids: ['e8'] }, text: '停在图钉上按 Esc' });
+    const pin = `[data-comment-pin="${made.id}"]`;
+    const listed = () => deepHas('[data-comments-panel]');
+    try {
+      await seeAll();
+      if (!await listed()) await mouseClick(await center('.ca-chrome .cc-tr [data-id="comments"]'));
+      await until('列表开了', listed);
+      await until('图钉出来了', () => deepHas(pin));
+      await sleep(300);
+      // 回复框里写着字按一下：只收气泡，列表不跟着收。
+      await mouseClick(await deepCenter(pin));
+      await until('气泡开了', () => deepHas('[data-comment-card] textarea'));
+      await sleep(300);
+      await mouseClick(await deepCenter('[data-comment-card] textarea'));
+      await cdp.send('Input.insertText', { text: '回一半' }, viewInput());
+      await until('字打进去了', () => evaluate(viewContext, `${DEEP}('[data-comment-card] textarea')[0]?.value === '回一半'`));
+      await key('Escape', 'Escape', 27);
+      await sleep(400);
+      if (!await listed()) throw new Error('回复框里一下 Esc 把列表也收了');
+      if (await deepHas('[data-comment-card]')) await key('Escape', 'Escape', 27);
+      await until('气泡收了', async () => !(await deepHas('[data-comment-card]')));
+      if (!await listed()) throw new Error('收气泡时把列表也收了');
+      await mouseClick(await deepCenter(pin));
+      await until('气泡又开了', () => deepHas('[data-comment-card]'));
+      await sleep(300);
+      await key('Escape', 'Escape', 27);
+      await until('气泡收了', async () => !(await deepHas('[data-comment-card]')));
+      await sleep(200);
+      if (!await listed()) throw new Error('一下 Esc 把列表也收了');
+      const held = await evaluate(viewContext, `(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el?.getAttribute('data-comment-pin'); })()`);
+      if (held !== made.id) throw new Error(`焦点应停在图钉上，这一步没摆成：${held}`);
+      await key('Escape', 'Escape', 27);
+      await until('列表收了', async () => !(await listed()));
+      return '回复框里按一下只收气泡；一下收气泡、列表还在；再一下收列表';
+    } finally {
+      await comments.remove(fileId, made.id).catch(() => {});
+      await key('Escape', 'Escape', 27);
+    }
+  });
+
   // 事件流一直连不上（503）时重新打开：白板上已有的批注（新加一条没处理的）、版本列表、保存状态都在，不靠任何实时事件；
   // 栏上保存状态照快照是「已保存」，同时看得出断开了；事件流连上后断开的提示消失。
   await step('reopen-no-live-events', '白板上已有批注时，事件流一直连不上也照样打开：批注、版本列表有内容，保存状态是已保存且看得出断开，不靠任何实时事件', async () => {

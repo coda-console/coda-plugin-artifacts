@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -584,10 +584,11 @@ export const mountChrome: MountChrome = (options) => {
       sheet: touch && !near.hidden ? near.offsetHeight : 0,
       lift: keyboardHeight(),
     });
-    // 底中那一句在原处时，提示条让到它上面（窄一点的页面上两个会碰着）。
-    const over = hint.hidden || hint.style.bottom ? 0 : view().height - rectOf(hint).y + 8;
+    // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
+    const floating = [hint, pop].filter((one) => !one.hidden).map(rectOf);
+    const foot = toastClear(at.foot, floating, view().height, topStrip());
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
-    doc.documentElement.style.setProperty('--ca-toast-foot', `${Math.max(at.foot, over)}px`);
+    doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
   }
 
   // ---- 层 ----
@@ -1007,11 +1008,14 @@ export const mountChrome: MountChrome = (options) => {
     if (back) name.focus();
   }, true);
   // 有的监听挂得比外框晚（气泡开着、焦点不在里面时收气泡的那个），所以等这一下传完、确实没人用掉，才收块。
-  listen(win, 'keydown', (event: KeyboardEvent) => {
+  const shutBlock = (event: KeyboardEvent): void => {
     const block = state.block;
     if (!escape(event) || block === null) return;
     timers.escape = win.setTimeout(() => { if (!event.defaultPrevented && state.block === block) apply({ type: 'close' }); });
-  });
+  };
+  listen(win, 'keydown', shutBlock);
+  // 焦点在批注层里（比如停在图钉上）而层里没人用这一下：页面收不到，由它转告。
+  listen(win, 'ca-escape-left', (event: CustomEvent<KeyboardEvent>) => shutBlock(event.detail));
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
   });

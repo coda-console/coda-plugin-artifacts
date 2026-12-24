@@ -633,6 +633,10 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   );
   const select = (id: string | null): void => comments.store.getState().setActive(id);
   const open = focus?.thread ? focus : undefined;
+  // Coda Artifacts: 线程指着的东西已经不在了，没有图钉可贴。从「全部批注」点进来照样开得出来。
+  // （没写完的话记着落笔的地方，东西删了也摆得出来，不用另管。）
+  const adrift = !focus && !lost && draft === null && active ? threads.find((t) => t.id === active && t.messages.length > 0 && !comments.isWhole(t)) : undefined;
+  const adriftCard = (maxHeight?: number): ReactNode => <ThreadCard comments={comments} agent={agent} thread={adrift!} state="orphaned" maxHeight={maxHeight} />;
   /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
   const spotAt = (screen: Point): NearSpot => {
     if (lit) return screenBox(camera, lit);
@@ -760,6 +764,16 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
               </CommentPopover>
             )}
           </>
+        ) : null}
+        {adrift && chrome ? (
+          <NearCard key={`adrift:${adrift.id}`} chrome={chrome} at={null} about={adrift.id} onClose={() => select(null)}>
+            {adriftCard}
+          </NearCard>
+        ) : null}
+        {adrift && !chrome ? (
+          <CommentPopover key={`adrift:${adrift.id}`} corner={{ x: cardViewport.width, y: 8 }} viewport={cardViewport} onEscape={() => select(null)}>
+            {adriftCard}
+          </CommentPopover>
         ) : null}
       </CommentsLayer>
     </>

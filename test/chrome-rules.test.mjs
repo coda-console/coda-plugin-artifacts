@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf,
+  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -298,9 +298,11 @@ test('平铺、贴着的、弹出的都留在页面里', () => {
   assert.equal(placeNear({ x: 100, y: 300, w: 50, h: 50 }, size, area, false, 8).y, 300 - 8 - 200);
   assert.equal(placeNear({ x: 100, y: 300, w: 50, h: 50 }, size, area, true, 8).y, 358);
   assert.equal(placeNear({ x: 100, y: 80, w: 50, h: 50 }, size, area, false, 8).y, 138);
-  // 能放的地方比它还矮（下面停着块）：底边不出这一块地方，往上让；再往上也不出页面。
+  // 能放的地方比它还矮（下面停着块）：往上让，不出页面。
   assert.equal(placeNear({ x: 100, y: 50, w: 50, h: 20 }, { width: 80, height: 44 }, { x: 8, y: 52, w: 374, h: 37 }, false, 8).y, 89 - 44);
   assert.equal(placeNear({ x: 100, y: 10, w: 50, h: 10 }, { width: 80, height: 44 }, { x: 8, y: 0, w: 374, h: 30 }, false, 8).y, 0);
+  // 让到顶上那一排下沿为止，再矮就压下面的块，不盖左上右上。
+  assert.equal(placeNear({ x: 100, y: 52, w: 50, h: 8 }, { width: 80, height: 44 }, { x: 8, y: 52, w: 374, h: 10 }, false, 8).y, 44);
   const free = placeFloat(size, view, null, 44, 60);
   assert.ok(free.x + size.width <= view.width && free.y + size.height <= view.height - 60);
   const moved = placeFloat(size, view, { x: 600, y: 400, w: 300, h: 300 }, 44, 60);
@@ -358,4 +360,29 @@ test('提示条让开底边上最高的那一样：停底下的块、浮着的�
   assert.equal(at({ covered: 52 }).foot, 64);
   assert.equal(at({ covered: 52, sheet: 400 }).foot, 412);
   assert.equal(at({ covered: 52, lift: 290 }).foot, 354);
+});
+
+test('提示条让开贴身条和底中那一句：撞上才让，一层层往上，上面放不下就留在原处', () => {
+  const clear = (boxes, foot = 64, height = 600) => toastClear(foot, boxes, height, 48);
+  assert.equal(clear([]), 64);
+  // 在提示条那一截的上面或下面的不管。
+  assert.equal(clear([{ y: 200, h: 44 }, { y: 560, h: 30 }]), 64);
+  assert.equal(clear([{ y: 500, h: 44 }]), 108);
+  // 让开靠下的那一样以后撞上更高的：接着让。传进来的次序不要紧。
+  assert.equal(clear([{ y: 440, h: 44 }, { y: 500, h: 44 }]), 168);
+  assert.equal(clear([{ y: 500, h: 44 }, { y: 440, h: 44 }]), 168);
+  // 让上去要盖到顶上那一排：不让。
+  assert.equal(clear([{ y: 90, h: 44 }], 64, 200), 64);
+  const next = random(91);
+  for (let n = 0; n < 2000; n += 1) {
+    const height = 300 + next(600);
+    const foot = 16 + next(200);
+    const boxes = Array.from({ length: next(3) }, () => ({ y: next(height), h: 20 + next(60) }));
+    const got = toastClear(foot, boxes, height, 48);
+    assert.ok(got >= foot);
+    // 让得开的时候，提示条那一截上什么都没有。
+    if (got > foot || boxes.every((b) => !(b.y < height - foot && b.y + b.h > height - foot - 56))) {
+      for (const b of boxes) assert.ok(!(b.y < height - got && b.y + b.h > height - got - 56), JSON.stringify({ foot, height, boxes, got }));
+    }
+  }
 });

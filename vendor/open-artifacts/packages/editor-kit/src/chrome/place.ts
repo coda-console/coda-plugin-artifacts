@@ -55,6 +55,22 @@ export function toastOf(o: { taken: { right: number; bottom: number }; covered: 
   return { right: o.taken.right, foot: Math.max(16, Math.max(under, o.sheet) + o.lift + 12) };
 }
 
+/** 提示条大约多高（两条叠着时）。 */
+const TOAST_BAND = 56;
+
+/**
+ * 提示条要出来的那一截上有浮着的小条（贴身条、底中那一句）：让到它上面；上面放不下就不让。
+ * `boxes` 是它们在窗口里的上沿和高，`height` 是窗口高，`top` 是顶上要留的一截。
+ */
+export function toastClear(foot: number, boxes: readonly { y: number; h: number }[], height: number, top: number): number {
+  let at = foot;
+  // 从最靠下的那一样起：让开它以后可能又撞上更高的那一样。
+  for (const box of [...boxes].sort((a, b) => b.y + b.h - a.y - a.h)) {
+    if (box.y < height - at && box.y + box.h > height - at - TOAST_BAND) at = height - box.y + 8;
+  }
+  return at + TOAST_BAND <= height - top ? at : foot;
+}
+
 /** 浮着的东西压住内容元素四边各多少。 */
 export function coveredOf(o: { dock: Dock; bar: boolean; plus: boolean; touch: boolean }): { top: number; right: number; bottom: number; left: number } {
   const top = o.touch ? TOP_STRIP_TOUCH : TOP_STRIP;
@@ -130,6 +146,9 @@ export function placeAt(at: { x: number; y: number }, size: Size, view: Size, to
   return { x, y, maxHeight: Math.max(0, view.height - EDGE - y) };
 }
 
+/** 能放的范围上沿比左上右上那一排的下沿低多少。 */
+const TOP_GAP = 8;
+
 /**
  * 贴着某样东西的那一条。`below`：放在下面优先（文档的线程），否则上面优先（白板的选中条）。
  * `area` 是能放的范围；那样东西整个在范围外回答 `null`。
@@ -142,8 +161,8 @@ export function placeNear(target: Rect, size: Size, area: Rect, below: boolean, 
   const y = below ? (down + size.height <= bottom || up < area.y ? down : up) : up >= area.y ? up : down;
   return {
     x: clamp(target.x + target.w / 2 - size.width / 2, area.x, Math.max(area.x, area.x + area.w - size.width)),
-    // 能放的范围比它还矮（屏矮、下面停着块）：往上让到顶上那一排里，不压下面的块。
-    y: area.h < size.height ? Math.max(0, bottom - size.height) : clamp(y, area.y, bottom - size.height),
+    // 能放的范围比它还矮（屏矮、下面停着块）：往上让一点，最多让到顶上那一排的控件下沿（它们和范围之间空着这么多），再不够才压下面的块。
+    y: area.h < size.height ? Math.max(0, area.y - TOP_GAP, bottom - size.height) : clamp(y, area.y, bottom - size.height),
   };
 }
 

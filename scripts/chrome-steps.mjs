@@ -500,4 +500,30 @@ export async function boardChromeSteps(harness) {
       return `「删除」弹在指尖下面（${Math.round(spot.x)}, ${Math.round(spot.y)}），东西还是 ${before} 样`;
     });
   }
+
+  await step('chrome-toast-bar', '贴身条落在提示条要出来的地方时，提示条让到它上面', async () => {
+    await tools.closeAll();
+    const ids = await shownIds();
+    const id = ids.includes('e4') ? 'e4' : ids[0];
+    const seen = () => ev(`(() => { const node = document.querySelector('.ca-chrome .cc-pop'); const r = node.getBoundingClientRect(); return { y: r.y, h: r.height, H: innerHeight, foot: parseFloat(document.documentElement.style.getPropertyValue('--ca-toast-foot')) }; })()`);
+    await mouseClick(await center(`#root [data-wb-id="${id}"]`));
+    await until('选中了', () => tools.has('.ca-chrome .cc-pop button'));
+    await sleep(400);
+    const first = await seen();
+    // 画布往下挪，让贴身条正好落进提示条那一截。
+    const move = Math.round(first.H - first.foot - 30 - first.y);
+    const wheel = (by) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 60, y: Math.round(first.H / 3), deltaX: 0, deltaY: by }, viewInput());
+    await wheel(-move);
+    await sleep(600);
+    try {
+      const now = await seen();
+      must(Math.abs(now.y - first.y - move) < 80 && now.y + now.h > now.H - first.foot - 56, '贴身条没挪进提示条那一截，这一步没摆成', { first, now });
+      must(now.H - now.foot <= now.y + 0.5, '提示条压着贴身条', now);
+      return `贴身条顶在 ${Math.round(now.y)}，提示条底边抬到 ${Math.round(now.H - now.foot)}（原来 ${Math.round(first.H - first.foot)}）`;
+    } finally {
+      await wheel(move);
+      await sleep(300);
+      await h.escape();
+    }
+  });
 }
