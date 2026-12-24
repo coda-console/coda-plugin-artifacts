@@ -13,8 +13,7 @@
  * view, side by side, and end up selected. Each file is sized first, so
  * while it uploads a placeholder shows where it will land (`collab/uploads.ts`).
  *
- * Other files (text files) are attached to the Ask panel instead, which
- * opens for them (`collab/attached-files.ts`); a mixed drop does both.
+ * Other files are not taken: a message says so.
  */
 
 import { toast } from '@openartifactsai/ui';

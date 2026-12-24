@@ -48,8 +48,3 @@ export function linkBlock(href: string, target: string | undefined): LinkBlock |
   if (hasLinkCredentials(href)) return 'credentials';
   return target === undefined ? 'unsupported' : undefined;
 }
-
-/** Told when the selected item holds several links (the controls offer one). */
-export function severalLinksMessage(touch: boolean): string {
-  return `有多个链接，${touch ? '点按' : '点击'}其中一个即可打开`;
-}

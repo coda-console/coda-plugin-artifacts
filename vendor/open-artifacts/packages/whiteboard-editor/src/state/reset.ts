@@ -10,7 +10,6 @@ import { useUploads } from '../collab/uploads.ts';
 import { useEmbedStops } from '../elements/embed-control.ts';
 import { useVideoPlayback, useVideoClock } from '../elements/video-playback.ts';
 import { useElementView } from '../elements/view-state.ts';
-import { useContextMenu } from '../selection/menu-store.ts';
 import { useNextOffer } from '../selection/next-offer.ts';
 import { drawInkPreview, useInteraction } from '../selection/store.ts';
 import { useSideDotHover } from '../selection/transform.ts';
@@ -30,7 +29,6 @@ import { useZoomTool } from './zoom-tool.ts';
 import { forgetTap } from '../tools/select.ts';
 import { useSectionHover } from '../tools/hover.ts';
 import { useLastInput } from '../tools/pen-input.ts';
-import { useGestureNotice } from '../ui/GestureNotice.tsx';
 
 function reset<T>(store: StoreApi<T>): void {
   store.setState(store.getInitialState(), true);
@@ -51,7 +49,6 @@ export function resetBoardState(): void {
   reset(useVideoPlayback);
   reset(useVideoClock);
   reset(useElementView);
-  reset(useContextMenu);
   reset(useNextOffer);
   reset(useInteraction);
   reset(useSideDotHover);
@@ -70,5 +67,4 @@ export function resetBoardState(): void {
   reset(useZoomTool);
   reset(useSectionHover);
   reset(useLastInput);
-  reset(useGestureNotice);
 }

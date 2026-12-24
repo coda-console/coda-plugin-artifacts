@@ -5,7 +5,7 @@
  * map toggle shows.
  */
 
-import { defaultTableHeatColor, tableHeatPaint, tableLineHasHeat, tableRowIds, type ColorScheme, type FillColor, type TableAxis, type TableElement, type TableHeat } from '@openartifactsai/whiteboard-core';
+import { defaultTableHeatColor, tableLineHasHeat, tableRowIds, type FillColor, type TableAxis, type TableElement, type TableHeat } from '@openartifactsai/whiteboard-core';
 
 /** What is said after a cell color or heat map change. */
 export const TABLE_TINT_MESSAGES = {
@@ -17,14 +17,7 @@ export const TABLE_TINT_MESSAGES = {
   switched: (axis: TableAxis): string => (axis === 'rows' ? '已切换为行热力图。' : '已切换为列热力图。'),
 } as const;
 
-/** Names of the heat map toggles and removals. */
-export const TABLE_HEAT_LABELS = {
-  toggle: (axis: TableAxis): string => (axis === 'rows' ? '创建行热力图' : '创建列热力图'),
-  remove: (axis: TableAxis): string => (axis === 'rows' ? '移除行热力图' : '移除列热力图'),
-} as const;
-
-/** Why a heat map cannot be turned on for a line. */
-export const HEAT_NEEDS_NUMBERS = '热力图需要两个同类型的数字';
+const HEAT_NEEDS_NUMBERS = '热力图需要两个同类型的数字';
 
 /** Why the heat map of one line cannot be turned on (absent when it can, or when it is on and may be turned off). */
 export function heatRefusal(table: Pick<TableElement, 'cols' | 'rows' | 'head' | 'heat'>, axis: TableAxis, line: string): string | undefined {
@@ -43,11 +36,6 @@ export function heatChangeMessage(before: TableHeat | undefined, axis: TableAxis
 /** The color a heat map turned on for a line takes: the one it has, else the last one picked, else the table's default. */
 export function heatColorFor(table: Pick<TableElement, 'color' | 'heat'>, axis: TableAxis, line: string, lastPicked: FillColor | undefined): FillColor {
   return table.heat?.[axis]?.[line] ?? lastPicked ?? defaultTableHeatColor(table);
-}
-
-/** A CSS gradient from a heat map's lowest shade to its highest. */
-export function heatRampGradient(color: FillColor, scheme: ColorScheme): string {
-  return `linear-gradient(90deg, ${tableHeatPaint(color, 0, scheme).fill}, ${tableHeatPaint(color, 1, scheme).fill})`;
 }
 
 /** Whether a row may take a heat map: any row of the table but its header row. */

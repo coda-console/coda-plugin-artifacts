@@ -3,7 +3,7 @@
  * 预览里看效果：效果渲染出来的内容和现在的样子逐块比出改过、多了的块（清单按条比）；块里按宿主给的源码位置只标改了的字，
  * 删掉的字、整行照编辑里的样子画记号和占位。对不上字的块（表格、代码块、原样的 HTML）整块上底色。比的是渲染结果，不碰净化的白名单。
  */
-import type { EffectMarks, TextTools } from '@openartifactsai/runtime';
+import type { EffectMarks, TextRange, TextTools } from '@openartifactsai/runtime';
 import { EFFECT } from './choices.ts';
 import { wordsIn, type Block, type Words } from './preview.ts';
 
@@ -88,14 +88,17 @@ function wrap({ nodes }: Words, wraps: Wrap[]): void {
   }
 }
 
+/** 一行占位写什么：没画出来的那几行的开头、一共几行。 */
+export type Say = (title: string, lines: number) => string;
+
 /** 整块标的：表格、代码块里按字标会对不齐，也看不出哪一格。 */
 const WHOLE = 'table, pre';
 const isWhole = (element: Element): boolean => Boolean(element.closest(WHOLE) ?? element.querySelector(WHOLE));
 
 /**
- * 在 `root` 里画记号。`blocks`：里面每一块在 `text` 里的哪一段（按文档里的先后）。
+ * 在 `root` 里画记号。`blocks`：里面每一块在 `text` 里的哪一段（按文档里的先后）。`say`：占位上写什么。
  */
-function detail(root: DocumentFragment, blocks: readonly Block[], text: string, { added, gaps, cuts, gone }: EffectMarks, tools: TextTools | null): void {
+function detail(root: DocumentFragment, blocks: readonly Block[], text: string, { added, gaps, cuts, gone }: EffectMarks, tools: TextTools | null, say: Say = EFFECT.gone): void {
   /** 这个位置的字画在哪一块：最里面的那块。 */
   const holding = (at: number): Block | undefined => blocks.findLast((block) => block.from <= at && at < block.to);
   const known = new Map<Block, Words>();
@@ -158,7 +161,7 @@ function detail(root: DocumentFragment, blocks: readonly Block[], text: string, 
     const next = below(at);
     const row = document.createElement(next?.tagName === 'LI' ? 'li' : 'div');
     row.className = 'md-gone';
-    row.textContent = EFFECT.gone(title, lines);
+    row.textContent = say(title, lines);
     if (next) next.before(row);
     else root.append(row);
   }
@@ -174,4 +177,14 @@ export function markPreview(body: HTMLElement, current: DocumentFragment, effect
   compare(effect.fragment, [...current.children], [...effect.fragment.children], deleted);
   if (deleted === 'gap') detail(effect.fragment, effect.blocks, text, marks, tools);
   body.replaceChildren(effect.fragment);
+}
+
+/** 旧的一版画成预览（还没放进页面）以后，标出和现在不一样的那几段（`places`，源码里的位置）；能对上字的只标那几个字。 */
+export function markDiffering({ fragment, blocks }: { fragment: DocumentFragment; blocks: readonly Block[] }, text: string, places: readonly TextRange[], marks: EffectMarks, tools: TextTools | null, say: Say): void {
+  for (const { from, to } of places) {
+    const inside = blocks.filter((block) => block.from < to && block.to > from);
+    // 最里面的那几块；表格、代码块标整块。
+    for (const { element } of inside) if (!inside.some((other) => other.element !== element && element.contains(other.element))) (element.closest(WHOLE) ?? element).classList.add('md-new');
+  }
+  detail(fragment, blocks, text, marks, tools, say);
 }

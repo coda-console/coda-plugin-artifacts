@@ -23,7 +23,7 @@ async function press(h, key, code, keyCode, text = undefined) {
 }
 
 export async function b2Checks(h) {
-  const { until, evaluate, view, sleep } = h;
+  const { until, evaluate, view, sleep, hands: ui } = h;
   // 不通过时留一张图（.cache/harness/b2-fail-<编号>.png），看得出当时画面是什么样。
   const step = (id, label, run) => h.step(id, label, async () => {
     try {
@@ -43,8 +43,8 @@ export async function b2Checks(h) {
     await clear?.();
     clear = null;
     await closeAllCards().catch(() => {});
-    if (await panelOpen()) await commentMenu('显示全部批注');
-    if (await evaluate(view(), "(() => { try { return localStorage.getItem('open-artifacts-whiteboard-hide-comment-marks') === '1'; } catch { return false; } })()")) await commentMenu('隐藏批注标记');
+    if (await panelOpen()) await ui.comments();
+    if (await evaluate(view(), "(() => { try { return localStorage.getItem('open-artifacts-whiteboard-hide-comment-marks') === '1'; } catch { return false; } })()")) await ui.marks();
   };
   /** 截图前先收掉提示条。 */
   const shot = async (name) => {
@@ -53,12 +53,12 @@ export async function b2Checks(h) {
     return shotOf(h, name);
   };
   const menuOpen = () => evaluate(view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
-  const historyOpen = () => h.deepHas('.wb-history-panel');
+  const historyOpen = ui.reviewing;
 
-  // 前面的版本面板可能还开着；手机上它盖着旧工具栏。
-  await h.closeHistoryPanel().catch(() => {});
+  // 前面可能还看着旧版本。
+  await ui.back().catch(() => {});
   await step('title-menu', '文件名是个下拉：里面有「版本历史」，缩放菜单里不再有；键盘可达，点按区不小于 44px', async () => {
-    await h.closeHistoryPanel().catch(() => {});
+    await ui.back().catch(() => {});
     await h.key('Escape', 'Escape', 27);
     // 平时的样子：名字没变，只多一个很小的箭头；按钮可点；名字的文字还是标题本身。
     const seen = await evaluate(view(), `(() => {
@@ -123,24 +123,19 @@ export async function b2Checks(h) {
   const panelOpen = () => h.deepHas('[data-comments-panel]');
   const NOTE_WORDS = /队列|信的|条目|轮次|ifMatch/;
   const toastText = () => evaluate(view(), `${DEEP}('[data-toast]').map((node) => node.innerText.replace(/\\s+/g, ' ')).join(' | ')`);
-  /** 点开批注按钮旁的小菜单（iPhone 尺寸的跑法里刚点过别的东西时第一下会被吞：没展开就再点一下）。 */
-  const openCommentMenu = async () => {
-    const expanded = () => evaluate(view(), `document.querySelector('button[aria-label="批注选项"]').getAttribute('aria-expanded') === 'true'`);
-    await dismissToasts(); // 窄屏上提示条盖在工具栏上
-    await sleep(200);
-    // 等到展开为止，真没展开才再点：只固定等一小会儿的话，机器忙时第二下正好把刚展开的又关上。
-    for (let left = 4; ; left -= 1) {
-      await h.mouseClick(await h.center('button[aria-label="批注选项"]'));
-      if (await until('小菜单展开', expanded, left ? 1500 : 10_000).catch((error) => { if (!left) throw error; return false; })) break;
-    }
-    await sleep(h.IOS ? 600 : 150);
+  /** 名字那一层里「显示批注标记」开着没有。 */
+  const marksOn = async () => {
+    await ui.open('name', '.cc-tl');
+    const on = await evaluate(view(), `document.querySelector('.ca-chrome [data-layer="name"] [data-id="marks"]')?.getAttribute('aria-checked') === 'true'`);
+    await ui.noLayer();
+    return on;
   };
-  /** 点工具栏批注按钮旁的小菜单，再点其中文字含 `text` 的一项。 */
-  const commentMenu = async (text) => {
-    await openCommentMenu();
-    await h.clickDeep('[role^="menuitem"]', text);
+  /** 对 e8 说一句：选中它，点条上的「说一句」。 */
+  const sayE8 = async () => {
+    await h.mouseClick(await h.center('#root [data-wb-id="e8"]'));
+    await ui.pop('say');
+    await until('批注的输入框出现', () => h.deepHas('textarea'));
   };
-  const menuItems = () => evaluate(view(), `${DEEP}('[role^="menuitem"]').filter((node) => node.getClientRects().length).map((node) => node.textContent.trim() + ':' + (node.querySelector('svg') ? 'true' : 'false'))`);
   const anchorOfE8 = async () => {
     const [one] = (await h.comments.list(h.fileId())).threads.filter((thread) => thread.location?.ids?.includes('e8'));
     return { anchor: one.anchor, label: one.label, location: one.location };
@@ -162,50 +157,33 @@ export async function b2Checks(h) {
   const closeAllCards = async () => {
     await h.key('Escape', 'Escape', 27);
     await h.key('Escape', 'Escape', 27);
-    await until('批注模式和卡片都收了', async () => (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed')`)) !== 'true' && !(await h.deepHas('[data-comment-card]')));
+    await until('卡片都收了', async () => !(await h.deepHas('[data-comment-card]')));
   };
-  // 之前的检查留下的：工具在批注、冲突提示条、批注卡片。回到选择，收卡片，关提示。
-  await h.mouseClick(await h.center('button[aria-label="选择"]')).catch(() => {});
+  // 之前的检查留下的：冲突提示条、批注卡片。收卡片，关提示。
   await evaluate(view(), "document.querySelector('#ca-notice [data-action=\"dismiss\"]')?.click()");
   await closeAllCards().catch(() => {});
   await dismissToasts();
 
-  await step('comments-overview', '批注总览：工具栏批注按钮旁的小菜单里「显示全部批注」打开列表，再点关闭；默认不展开；和版本面板互斥', async () => {
+  await step('comments-overview', '批注总览：右上「批注」打开列表，再点关闭；默认不展开；和名字那一层互不相干', async () => {
     if (await panelOpen()) throw new Error('默认就展开了批注列表');
     const a = await newThread('总览里的第一条');
     await newThread('总览里的第二条');
     await until('模块新建的线程出现在视图的图钉里', () => h.deepHas(`[data-comment-pin="${a.id}"]`));
-    await openCommentMenu();
-    const items = await until('小菜单列出两项', async () => { const list = await menuItems(); return list.length >= 2 && list; }).catch(async (error) => {
-      const seen = await evaluate(view(), `(() => {
-        const button = document.querySelector('button[aria-label="批注选项"]'), box = button.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-        return { box: [box.x, box.y, box.width, box.height].map(Math.round), expanded: button.getAttribute('aria-expanded'), hit: hit?.outerHTML.slice(0, 160), popups: ${DEEP}('[role="menu"]').length, vw: innerWidth };
-      })()`);
-      throw new Error(`${error.message}；${JSON.stringify(seen)}`);
-    });
-    if (!items.some((text) => text.startsWith('显示全部批注:false')) || !items.some((text) => text.startsWith('隐藏批注标记:false'))) throw new Error(`小菜单里的项不对：${items.join(' | ')}`);
-    await h.clickDeep('[role^="menuitem"]', '显示全部批注');
-    await until('点「显示全部批注」打开列表', panelOpen);
-    const rows = await deepText('[data-comments-panel]');
+    if (!(await marksOn())) throw new Error('默认就藏着批注标记');
+    await ui.comments();
+    await until('点右上「批注」打开列表', panelOpen);
+    const rows = await h.deepText('[data-comments-panel]');
     if (!rows.includes('总览里的第一条') || !rows.includes('总览里的第二条')) throw new Error(`列表里没有这两条批注：${rows}`);
     // 标题在外框那一块的页签上。
     if (!(await evaluate(view(), "document.querySelector('.ca-chrome [data-block=\"comments\"]')?.textContent.includes('全部批注')"))) throw new Error('那一块的页签上没写「全部批注」');
     const shotFile = await shot('2-comments-overview');
-    // 开着时和版本面板互斥：打开版本面板，列表收起；再打开列表，版本面板收起。
-    await h.openHistoryPanel();
-    await until('打开版本面板时列表收起', async () => !(await panelOpen()));
-    // 手机上版本面板盖着旧工具栏，从右上那颗「批注」开。
-    if (h.IOS) await h.mouseClick(await h.center('.ca-chrome .cc-tr [data-id="comments"]'));
-    else await commentMenu('显示全部批注');
-    await until('再打开列表时版本面板收起', async () => (await panelOpen()) && !(await h.deepHas('.wb-history-panel')));
-    // 再点一次关闭，菜单里这一项的勾也没了。
-    await commentMenu('显示全部批注');
+    // 开着时点开名字那一层：一层一块，列表不收。
+    await ui.versions();
+    if (!(await panelOpen())) throw new Error('看一眼版本列表把批注列表收了');
+    // 再点一次关闭。
+    await ui.comments();
     await until('再点一次关闭列表', async () => !(await panelOpen()));
-    return `默认没有列表；小菜单有「${items.join('」「')}」；点开后列出新建的两条；版本面板和列表互斥；再点关闭；截图 ${shotFile}`;
-
-    async function deepText(selector) {
-      return evaluate(view(), `${DEEP}(${JSON.stringify(selector)}).map((node) => node.innerText).join('\\n')`);
-    }
+    return `默认没有列表、标记显示着；点右上「批注」后列出新建的两条；再点关闭；截图 ${shotFile}`;
   });
 
   await step('send-all', '「全部发给助手」：把还没交出的批注合成一次交给选中的会话，按钮上写条数，已交出的不重复，没有可交的不可点，失败可再点', async () => {
@@ -219,7 +197,7 @@ export async function b2Checks(h) {
     };
     const expected = await expectedIds();
     if (expected.length < 2 || expected.includes(sent.id)) throw new Error(`准备的线程不对：应交 ${expected.join('、')}，已交出的 ${sent.id}`);
-    await commentMenu('显示全部批注');
+    await ui.comments();
     await until('列表打开', panelOpen);
     const button = `${DEEP}('[data-comments-send-all]')[0]`;
     const label = () => evaluate(view(), `(${button})?.innerText ?? null`);
@@ -259,7 +237,7 @@ export async function b2Checks(h) {
     await dismissToasts();
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until('再点一次送到了', async () => (await h.comments.thread(fileId, failing.id)).agent?.status === 'delivered');
-    await commentMenu('显示全部批注');
+    await ui.comments();
     await until('关闭列表', async () => !(await panelOpen()));
     return `按钮「${shown}」，一次点击 tell 一次到 ${letter.session}、信里共 ${expected.length} 条、没带已交出的；交出后行上的点没了、按钮收掉；失败提示「${text.slice(0, 60)}」，按钮仍可点，再点送到（试了 ${h.told.length - tellsBefore} 次 tell）；截图 ${shotFile}`;
   });
@@ -274,9 +252,9 @@ export async function b2Checks(h) {
     for (const count of [10, 20]) {
       for (let n = 0; n < count; n++) batch.push(await newThreadOn(['e1', 'e3', 'e4', 'e5', 'e8'][n % 5], `批量 ${count}`));
       await until(`${count} 条新线程都进了视图`, async () => (await deepCount('[data-comment-pin]')) >= count);
-      await commentMenu('显示全部批注');
+      await ui.comments();
       await until('列表打开', panelOpen).catch(async (error) => {
-        const seen = await evaluate(view(), `({ cards: ${DEEP}('[data-comment-card]').length, panel: ${DEEP}('[data-comments-panel]').length, comment: document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed'), pins: ${DEEP}('[data-comment-pin]').length })`);
+        const seen = await evaluate(view(), `({ cards: ${DEEP}('[data-comment-card]').length, panel: ${DEEP}('[data-comments-panel]').length, pins: ${DEEP}('[data-comment-pin]').length })`);
         throw new Error(`${error.message}；${JSON.stringify(seen)}`);
       });
       await until(`按钮写着（${count}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${count}）`));
@@ -288,16 +266,16 @@ export async function b2Checks(h) {
       if (!new RegExp(`共 ${count} 条`).test(h.told.at(-1).text)) throw new Error(`应一次交出 ${count} 条：${h.told.at(-1).text.split('\n').slice(0, 3).join(' / ')}`);
       if (await evaluate(view(), `Boolean(document.querySelector('[data-wb-region="ask-status"]'))`)) throw new Error('交出后出了状态条');
       seen.push(count);
-      // 长列表打开时工具栏整排仍然点得到：列表停在右侧或底下，和工具栏不相交；用原来的菜单项收起列表，过程中不开任何批注卡片。
+      // 长列表打开时右上「批注」仍然点得到，再点它收起列表，过程中不开任何批注卡片。
       await dismissToasts(); // 窄屏上提示条盖在工具栏上，和列表无关
       await sleep(300);
-      const geometry = await evaluate(view(), `(() => { const panel = ${DEEP}('[data-comments-panel]')[0].getBoundingClientRect(), bar = document.querySelector('.wb-fbar').getBoundingClientRect(), caret = document.querySelector('button[aria-label="批注选项"]').getBoundingClientRect(); const hit = document.elementFromPoint(caret.x + caret.width / 2, caret.y + caret.height / 2); const box = (r) => [r.left, r.top, r.right, r.bottom].map(Math.round); return { panel: box(panel), bar: box(bar), overlap: panel.left < bar.right - 1 && panel.right > bar.left + 1 && panel.top < bar.bottom - 1 && panel.bottom > bar.top + 1, caretFree: hit === document.querySelector('button[aria-label="批注选项"]') || document.querySelector('button[aria-label="批注选项"]').contains(hit), hit: hit?.outerHTML.slice(0, 120) }; })()`);
-      if (geometry.overlap || !geometry.caretFree) throw new Error(`${count} 条时列表盖住了工具栏：${JSON.stringify(geometry)}`);
+      const geometry = await evaluate(view(), `(() => { const panel = ${DEEP}('[data-comments-panel]')[0].getBoundingClientRect(), node = document.querySelector('.ca-chrome .cc-tr [data-id="comments"]'), at = node.getBoundingClientRect(); const hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2); return { panelTop: Math.round(panel.top), buttonBottom: Math.round(at.bottom), free: node.contains(hit), hit: hit?.outerHTML.slice(0, 120) }; })()`);
+      if (!geometry.free) throw new Error(`${count} 条时列表盖住了右上「批注」：${JSON.stringify(geometry)}`);
       if (count === 20) longShot = await shot('2-comments-long-list');
-      await commentMenu('显示全部批注');
+      await ui.comments();
       await until('列表关闭', async () => !(await panelOpen()));
-      const stray = await evaluate(view(), `({ cards: ${DEEP}('[data-comment-card]').length, comment: document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') })`);
-      if (stray.cards !== 0 || stray.comment === 'true') throw new Error(`收起列表时开出了批注卡片：${JSON.stringify(stray)}`);
+      const stray = await evaluate(view(), `({ cards: ${DEEP}('[data-comment-card]').length})`);
+      if (stray.cards !== 0) throw new Error(`收起列表时开出了批注卡片：${JSON.stringify(stray)}`);
     }
     await clear();
     clear = null;
@@ -311,22 +289,20 @@ export async function b2Checks(h) {
     const shownBefore = await until('有图钉', async () => (await pins()) > 0 && (await pins()));
     const threadsBefore = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
     const stored = () => evaluate(view(), "(() => { try { return localStorage.getItem('open-artifacts-whiteboard-hide-comment-marks'); } catch { return 'unreadable'; } })()");
-    await commentMenu('隐藏批注标记');
+    await ui.marks();
     await until('图钉全不见了', async () => (await pins()) === 0);
-    const items = await (async () => { await openCommentMenu(); return until('菜单打开', async () => { const list = await menuItems(); return list.length && list; }); })();
-    if (!items.some((text) => text.startsWith('隐藏批注标记') && text.endsWith(':true'))) throw new Error(`菜单里「隐藏批注标记」应是勾上的：${items.join(' | ')}`);
-    await h.key('Escape', 'Escape', 27);
+    if (await marksOn()) throw new Error('图钉藏了，名字那一层里的开关还开着');
     if ((await stored()) !== '1') throw new Error(`偏好没写进浏览器存储：${await stored()}`);
     const threadsHidden = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
     if (threadsHidden !== threadsBefore) throw new Error('隐藏标记改动了批注本身');
     const shotFile = await shot('3-hide-markers');
-    // 进入批注模式：标记自动回来，勾也没了。
-    await h.mouseClick(await h.center('button[aria-label="批注"]'));
-    await until('进批注模式后标记回来', async () => (await pins()) > 0);
+    // 对一样东西说一句：标记自动回来，开关也开了。
+    await sayE8();
+    await until('开始写以后标记回来', async () => (await pins()) > 0);
     if ((await stored()) !== '0') throw new Error(`标记回来后偏好应写成不隐藏：${await stored()}`);
     await closeAllCards();
     // 再隐藏；对整块说一句（开始写一条）：标记也回来。
-    await commentMenu('隐藏批注标记');
+    await ui.marks();
     await until('再次隐藏', async () => (await pins()) === 0);
     await evaluate(view(), `codaBoard.say({ kind: 'board' })`);
     await until('列表打开', panelOpen);
@@ -336,14 +312,7 @@ export async function b2Checks(h) {
     await h.key('Escape', 'Escape', 27);
     await until('列表关了', async () => !(await panelOpen()));
     await until('开始写批注后标记回来', async () => (await pins()) > 0);
-    // 批注模式开着时隐藏：批注模式同时结束（勾和画面一致）。
-    await h.mouseClick(await h.center('button[aria-label="批注"]'));
-    await until('批注模式开着', async () => (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed')`)) === 'true');
-    await commentMenu('隐藏批注标记');
-    await until('隐藏的同时结束了批注模式', async () => (await pins()) === 0 && (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed')`)) !== 'true');
-    await commentMenu('隐藏批注标记');
-    await until('恢复显示', async () => (await pins()) > 0);
-    if ((await stored()) !== '0') throw new Error(`恢复后偏好应是 0：${await stored()}`);
+    if (!(await marksOn())) throw new Error('标记回来了，名字那一层里的开关还关着');
     return `有 ${shownBefore} 个图钉；勾上后 0 个，批注本身没变；偏好写进了浏览器存储（'1'）；进批注模式、开始写批注都让标记回来；批注模式开着时隐藏会结束批注模式；再点恢复；截图 ${shotFile}`;
   });
 
@@ -458,21 +427,18 @@ export async function b2Checks(h) {
     })()`);
     const first = await measure();
     if (first.missing) throw new Error(`量不到：${JSON.stringify(first)}`);
-    // 缩放：用缩放菜单放大两次、缩小四次，图标始终约 12 屏幕像素（元素够大时），没有超过元素短边的四分之一。
+    // 缩放：用 ⌘+、⌘− 放大两次、缩小四次，图标始终约 12 屏幕像素（元素够大时），没有超过元素短边的四分之一。
     const sizes = [first.icon[0]];
-    const zoomMenu = async (...texts) => {
-      await h.mouseClick(await h.center('button[aria-label^="缩放 "]'));
-      if (h.IOS) await sleep(500);
-      for (const text of texts) {
-        await h.clickDeep('[role^="menuitem"]', text);
+    const MOD = process.platform === 'darwin' ? 4 : 2;
+    const zoomBy = async (count, ...one) => {
+      for (let n = 0; n < count; n += 1) {
+        await h.key(...one, MOD);
         await sleep(300);
-        if (text === '放大') sizes.push((await measure()).icon[0]);
+        if (one[0] === '=') sizes.push((await measure()).icon[0]);
       }
-      await h.key('Escape', 'Escape', 27);
-      await sleep(300);
     };
-    await zoomMenu('放大', '放大');
-    await zoomMenu('缩小', '缩小', '缩小', '缩小', '缩小');
+    await zoomBy(2, '=', 'Equal', 187);
+    await zoomBy(5, '-', 'Minus', 189);
     const small = await measure();
     sizes.push(small.icon[0]);
     // 屏幕上的大小 = min(12, 元素屏幕短边 / 3)：元素够大就是 12px，小就按比例缩，不会盖住元素。
@@ -482,7 +448,7 @@ export async function b2Checks(h) {
     }
     if (first.opacity > 0.5 || first.pointer !== 'none' || first.hidden !== 'true' || !first.inside || !first.passesThrough) throw new Error(`标记的样子不对：${JSON.stringify(first)}`);
     // 回到合适的大小再截图（适合窗口）。
-    await zoomMenu('适合窗口');
+    await zoomBy(1, '0', 'Digit0', 48);
     const shotFile = await shot('4-lock-badge');
     // 解锁后标记消失。
     await h.agentWrite(`elements/${id}`, { locked: false });
@@ -490,7 +456,7 @@ export async function b2Checks(h) {
     return `${id} 锁上后有标记（透明度 ${first.opacity}、不吃点击、在元素里右上角、屏幕上 ${sizes.map((size) => size.toFixed(1)).join('、')}px，不超过元素屏幕短边的三分之一、不超过 12px）；解锁后没有；截图 ${shotFile}`;
   });
 
-  // ---- 批注卡片里的「回到这条之前」、预览里的「之后还有…」、恢复时跳过锁着的元素 ----
+  // ---- 批注卡片里的「回到这条之前」、看旧版本时和现在比、恢复时跳过锁着的元素 ----
   // 下面带「真实」的检查都不经 before、skippedLocked 的桩：助手一侧真的经模块的工具入口写白板，模块真给出 before、真回 skippedLocked。
   // 只有真实模块造不出来的场景留桩，检查名里带「桩」：版本已经不在记录里、版本记录读不了（log_failed）。
   const fileId = h.fileId();
@@ -500,16 +466,6 @@ export async function b2Checks(h) {
   const allVersions = async () => (await h.files(`files/${fileId}/history`, { session: h.SESSION, scope: 'all' })).versions;
   const currentVersion = async () => (await h.files(`files/${fileId}/history`, { session: h.SESSION, scope: 'all' })).current;
   const itemRows = async () => (await h.files(`files/${fileId}/items`)).items;
-  /** 预览横幅里「之后还有」一行该是什么：和视图一样按身份分组数次数（助手、你在前，其余按出现的先后）。 */
-  const laterLine = (versions, after) => {
-    const counts = new Map();
-    for (const one of versions.filter((entry) => entry.version > after)) {
-      const name = one.actor === 'external' ? '外部改动' : one.actor === 'agent' ? (one.session === h.SESSION ? '助手' : '助手（别的会话）') : one.session === h.SESSION ? '你' : '我（别的会话）';
-      counts.set(name, (counts.get(name) ?? 0) + 1);
-    }
-    const rank = (name) => (name === '助手' ? 0 : name === '你' ? 1 : 2);
-    return counts.size ? `之后还有：${[...counts].sort(([a], [b]) => rank(a) - rank(b)).map(([name, count]) => `${name} ${count} 次改动`).join('、')}` : null;
-  };
   /** 助手一侧真写一次：先读 hash，经工具入口带条目编号和 ifMatch 写（`item` 不给就是不归属任何条目）。 */
   const assistantWrite = async (item, elem, patch) => {
     const { elements } = await h.tool('read', { file: FILE });
@@ -519,7 +475,7 @@ export async function b2Checks(h) {
   const personWrite = (elem, patch) => h.personWrite([{ op: 'update', path: `elements/${elem}`, patch }]);
   const openCard = async (id) => {
     await closeAllCards().catch(() => {});
-    await h.closeHistoryPanel().catch(() => {}); // 面板开着会盖住右边的图钉
+    await ui.back().catch(() => {}); // 看着旧版本时没有图钉
     await until(`线程 ${id} 的图钉`, () => h.deepHas(`[data-comment-pin="${id}"]`));
     // 手机上右下的 ＋ 可能正盖着这颗图钉。人手指按上画布它就收起来，这里照样来。
     const hold = (on) => evaluate(view(), `window.__codaArtifacts?.chrome?.motion.hold(${on})`);
@@ -542,24 +498,39 @@ export async function b2Checks(h) {
   const settledItems = async () => { await new Promise((done) => setTimeout(done, 600)); return cardItems(); };
   /** 等卡片里出现「回到这条之前」。 */
   const waitItem = (waiting = '卡片里有「回到这条之前」') => until(waiting, async () => { const list = await cardItems(); return list.includes('回到这条之前') ? list : null; });
-  const banner = () => deepText('.wb-history-banner');
-  const laterOnScreen = () => evaluate(view(), `${DEEP}('[data-wb-later-changes]')[0]?.innerText ?? null`);
+  /** 正看着的是版本 `n`：名字那一层里亮着的是包着它的那一行，画布上 e4 的字是它的。 */
+  const seeing = async (n, text) => {
+    const rows = await ui.versions();
+    const [want, on] = [rows.findLast((one) => one.n >= n), rows.find((one) => one.on)];
+    if (!on || on.n !== want?.n) throw new Error(`看的应是版本 ${n}（第 ${want?.n} 那一行），亮着的是 ${on?.n ?? '没有'}`);
+    const shown = () => evaluate(view(), `document.querySelector('#root .wb-surface [data-wb-id="e4"]')?.textContent ?? ''`);
+    await until(`画布上 e4 是版本 ${n} 的「${text}」`, async () => (await shown()).includes(text)).catch(async (error) => { throw new Error(`${error.message}：是「${await shown()}」`); });
+  };
+  /** 「和现在比」描出来改过的，按编号排好。 */
+  const differs = () => evaluate(view(), `[...document.querySelectorAll('.wb-old-marks [data-wb-old-mark="changed"]')].map((node) => node.dataset.id).sort().join()`);
+  const words = async (id) => (await h.moduleDoc(`elements/${id}`)).text;
   /** 开卡片、点「回到这条之前」，等预览打开；`name` 给了就在点之前截一张图。 */
   const goBefore = async (id, name) => {
     await openCard(id);
     await waitItem();
     const file = name ? await shot(name) : null;
     await h.clickDeep('[data-comment-item]', '回到这条之前');
-    await until('版本面板和预览打开', async () => (await h.deepHas('.wb-history-panel')) && (await h.deepHas('.wb-history-banner')));
+    await until('底边换成看旧版本的那一条', ui.reviewing);
     return file;
   };
   const restoreWhole = async () => {
     await dismissToasts();
     // 刚有人改过、列表还没重读时，控制器会不写：等列表列到最新再点。
     const head = await currentVersion();
-    await until('列表列到最新', () => evaluate(view(), `codaBoard.versions.store.getState().versions[0]?.n >= ${head}`));
-    await h.clickDeep('.wb-history-banner button', '恢复此版本');
-    await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', /^恢复$/);
+    await until('列表列到最新', async () => (await ui.versions())[0]?.n >= head);
+    // 这一版还在读的时候点了只说一句：收掉那句，再点一次。
+    await until('点了「回到这一版」，读到了才算', async () => {
+      await ui.review('restore');
+      const said = await until('有了结果', toastText);
+      if (!said.includes('还在读')) return true;
+      await dismissToasts();
+      return false;
+    });
   };
   const lastRestore = async () => {
     await until('模块回了一次恢复', () => h.net.restoreLog.length > 0);
@@ -567,7 +538,7 @@ export async function b2Checks(h) {
   };
   const retire = (...threads) => Promise.all(threads.map((one) => h.comments.setResolved(fileId, one.id, true)));
 
-  await step('restore-before', '回到这条之前（真实的模块）：助手真写过才有这一项，多轮用最近一轮，点了预览的正是模块给的 before，「之后还有」的次数等于实际发生的改动；恢复流程不变', async () => {
+  await step('restore-before', '回到这条之前（真实的模块）：助手真写过才有这一项，多轮用最近一轮，点了看的正是模块给的 before，「和现在比」描出来的正是之后改过的', async () => {
     await dismissToasts();
     const thread = await newThread('助手真写过的这条', { send: true });
     const unsent = await newThread('还没交给助手');
@@ -581,29 +552,19 @@ export async function b2Checks(h) {
     if (noneUnsent.includes('回到这条之前') || noneUnwritten.includes('回到这条之前')) throw new Error(`助手没写过不该有这一项：${noneUnsent.join('、')} / ${noneUnwritten.join('、')}`);
     // 助手真写两次（中间人改了一次）。
     const v0 = await currentVersion();
+    const was = await words('e4');
     await assistantWrite(round1, 'e4', { text: '助手第一次改的' });
     await personWrite('e5', { text: '人在中间改的' });
     await assistantWrite(round1, 'e4', { text: '助手第二次改的' });
     const real = (await itemRows()).find((one) => one.item === round1);
     if (real.before !== v0 || real.before === null) throw new Error(`模块给的 before 应是第一次写入之前的版本 ${v0}：${JSON.stringify(real)}`);
     const menuShot = await goBefore(thread.id, '5-restore-before-menu');
-    const text = await banner();
-    if (!text.includes(`正在预览版本 ${v0}`)) throw new Error(`预览的不是 before ${v0}：${text}`);
-    const shown = await until('预览里写着「之后还有」', async () => laterOnScreen());
-    const expected = '之后还有：助手 2 次改动、你 1 次改动';
-    if (shown !== expected || laterLine(await allVersions(), v0) !== expected) throw new Error(`「之后还有」不对：界面「${shown}」，实际发生的改动是助手 2 次、你 1 次，模块列表算出「${laterLine(await allVersions(), v0)}」`);
-    if (await h.deepHas('[data-comment-card]')) throw new Error('预览时批注卡片还开着');
+    await seeing(v0, was);
+    await ui.review('compare');
+    await until('和现在比，e4、e5 不一样', async () => (await differs()) === 'e4,e5');
+    if (await h.deepHas('[data-comment-card]')) throw new Error('看旧版本时批注卡片还开着');
     const previewShot = await shot('5-restore-before-preview');
-    // 恢复流程不变：确认框原样，取消后版本没变。
-    const head = await currentVersion();
-    await h.clickDeep('.wb-history-banner button', '恢复此版本');
-    const dialog = await until('确认框出现', async () => (await deepText('[role="dialog"], [role="alertdialog"]')) || null);
-    if (!dialog.includes(`恢复版本 ${v0}？`) || !dialog.includes('整块白板将恢复到此版本。所有人都能看到改动，当前版本保留在历史中。')) throw new Error(`确认框的文字变了：${dialog}`);
-    await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', '取消');
-    await until('确认框收起', async () => !(await deepText('[role="dialog"], [role="alertdialog"]')));
-    if ((await currentVersion()) !== head) throw new Error('取消之后版本变了');
-    await h.clickDeep('.wb-history-banner button', '返回当前版本');
-    await h.closeHistoryPanel();
+    await ui.back();
     // 多轮：助手报完成、人追问、再交出——新一轮助手还没写（before 为 null），不显示；写了之后用新一轮的 before。
     await h.tool('reply', { file: FILE, thread: round1, text: '做完了', result: 'done' });
     await h.comments.reply(fileId, thread.id, '再改一下');
@@ -620,13 +581,12 @@ export async function b2Checks(h) {
     const again = (await itemRows()).find((one) => one.item === round2);
     if (again.before !== v1 || v1 <= v0) throw new Error(`第二轮的 before 应是 ${v1}（比第一轮的 ${v0} 新）：${JSON.stringify(again)}`);
     await goBefore(thread.id);
-    if (!(await banner()).includes(`正在预览版本 ${v1}`)) throw new Error(`多轮应预览最近一轮的 ${v1}：${await banner()}`);
-    const laterTwo = await until('之后还有', async () => laterOnScreen());
-    if (laterTwo !== '之后还有：助手 1 次改动') throw new Error(`第二轮之后只有助手 1 次改动：${laterTwo}`);
-    await h.clickDeep('.wb-history-banner button', '返回当前版本');
-    await h.closeHistoryPanel();
+    await seeing(v1, '助手第二次改的');
+    await ui.review('compare');
+    await until('和现在比，只有 e4 不一样', async () => (await differs()) === 'e4');
+    await ui.back();
     await retire(thread, unsent);
-    return `助手没写时 before 为 null、没有这一项；助手真写（助手 2 次夹人 1 次）后模块给 before=${v0}，菜单有这一项，预览版本 ${v0}，横幅「${shown}」；确认框原样、取消后版本没变；多轮：新一轮没写时没有这一项，写了之后预览最近一轮的 ${v1}，横幅「${laterTwo}」；截图 ${menuShot}、${previewShot}`;
+    return `助手没写时 before 为 null、没有这一项；助手真写（助手 2 次夹人 1 次）后模块给 before=${v0}，菜单有这一项，看的是版本 ${v0}，和现在比描出 e4、e5；多轮：新一轮没写时没有这一项，写了之后看的是最近一轮的 ${v1}，只有 e4 不一样；截图 ${menuShot}、${previewShot}`;
   });
 
   await step('restore-before-repeat', '回到这条之前（真实的模块）连做 10 次：卡片开着时助手才写，这一项靠视图收到的白板变化出现，不靠定时器', async () => {
@@ -666,6 +626,11 @@ export async function b2Checks(h) {
       if (first.status !== 200 || !Number.isInteger(first.body.version) || JSON.stringify(skipped) !== JSON.stringify([locked])) throw new Error(`模块的回答不是「恢复了、跳过了锁着的」：${JSON.stringify(first)}`);
       if (!partial.includes(`有 ${skipped.length} 样锁着，没有恢复`) || !partial.includes('已回到这一版')) throw new Error(`提示和模块回的个数对不上：${partial}`);
       const partialShot = await shotOf(h, '5-restore-skipped-locked'); // 提示条在画面里，不先收掉
+      const over = await evaluate(view(), `(() => {
+        const toast = ${DEEP}('[data-toast]')[0].getBoundingClientRect(), bar = [...document.querySelectorAll('.ca-chrome :is(.cc-bar, .cc-plus)')].find((node) => node.getClientRects().length).getBoundingClientRect();
+        return toast.bottom > bar.top ? [toast.bottom, bar.top] : null;
+      })()`);
+      if (over) throw new Error(`提示条压着底边：${over}`);
       const nowFree = await h.moduleDoc(`elements/${free}`);
       const nowLocked = await h.moduleDoc(`elements/${locked}`);
       if (nowFree.text !== original[free]) throw new Error(`没锁的没恢复：${nowFree.text}`);
@@ -679,7 +644,7 @@ export async function b2Checks(h) {
       if (second.body.version !== null || second.body.changed.length !== 0 || JSON.stringify(second.body.skippedLocked) !== JSON.stringify([locked])) throw new Error(`只剩锁差异时模块该回 version:null 加 skippedLocked：${JSON.stringify(second)}`);
       if (none.includes('已回到') || !none.includes('差别只剩 1 样锁着的')) throw new Error(`只剩锁差异时的提示不对：${none}`);
       const onlyShot = await shotOf(h, '5-restore-only-locked');
-      await h.closeHistoryPanel().catch(() => {});
+      await ui.back().catch(() => {});
       // 没有锁着的：回答里没有 skippedLocked 这个键，提示和以前一样；再恢复一次已经一致。
       await assistantWrite(undefined, locked, { locked: false });
       await assistantWrite(undefined, locked, { text: original[locked] });
@@ -698,7 +663,7 @@ export async function b2Checks(h) {
       const fourth = await lastRestore();
       if ('skippedLocked' in fourth.body || fourth.body.version !== null || !same.includes('白板已经和这一版一样')) throw new Error(`已经一致时：${JSON.stringify(fourth)} ${same}`);
       await dismissToasts();
-      await h.closeHistoryPanel().catch(() => {});
+      await ui.back().catch(() => {});
       await retire(thread, plain);
       return `真锁 ${locked}、助手还改了 ${free}：恢复回了 {version:${first.body.version}, skippedLocked:${JSON.stringify(skipped)}}，提示「${partial.replace(/\s+/g, ' ')}」，${free} 恢复了、${locked} 没动；再恢复只剩锁差异：{version:null, skippedLocked:${JSON.stringify(second.body.skippedLocked)}}，提示「${none.replace(/\s+/g, ' ')}」；没有锁时没有 skippedLocked 这个键、提示照旧，再恢复一次提示「已经和这一版一样」；截图 ${partialShot}、${onlyShot}`;
     } finally {
@@ -726,7 +691,7 @@ export async function b2Checks(h) {
 
   /** 列表开着、按钮写着（n），返回点击发送的函数（点完收起列表）。 */
   const openAndArm = async (n) => {
-    await commentMenu('显示全部批注');
+    await ui.comments();
     await until('列表打开', panelOpen);
     await until(`按钮写着（${n}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${n}）`));
   };
@@ -772,7 +737,7 @@ export async function b2Checks(h) {
     h.net.releaseQueue();
     await until('说了「已发给助手」', async () => (await toastText()).includes('已发给助手'), 8000);
     if (h.told.length !== tells + 1 || !/共 2 条/.test(h.told.at(-1).text)) throw new Error(`应一次交出 2 条：${h.told.at(-1)?.text.split('\n').slice(0, 3).join(' / ')}`);
-    await commentMenu('显示全部批注');
+    await ui.comments();
     await until('列表打开', panelOpen);
     await until('两条都不算没发：按钮没了', async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]').length`)) === 0);
     await h.mouseClick(await h.center('.ca-chrome [data-id="close-block"]'));
@@ -780,24 +745,21 @@ export async function b2Checks(h) {
     return '预检放行前又来一条：一次交出 2 条，提示「已发给助手」，列表里没有还没发的';
   });
 
-  await step('restore-later-follows', '预览开着时又有新改动：横幅里的「之后还有」跟着更新，恢复前看到的是最新的', async () => {
+  await step('restore-later-follows', '看着旧版本时又有新改动：「和现在比」描出来的跟着变，恢复前看到的是最新的', async () => {
     const thread = await newThread('预览时又有改动', { send: true });
     const item = `${thread.id}#1`;
     const v0 = await currentVersion();
     await assistantWrite(item, 'e4', { text: '第一次' });
     await goBefore(thread.id);
-    const first = await until('「之后还有」', async () => laterOnScreen());
-    if (first !== '之后还有：助手 1 次改动') throw new Error(`起点不对：${first}`);
+    await ui.review('compare');
+    await until('和现在比，只有 e4 不一样', async () => (await differs()) === 'e4');
     await assistantWrite(item, 'e4', { text: '第二次' });
     await personWrite('e5', { text: '人又改了' });
     await assistantWrite(item, 'e4', { text: '第三次' });
-    const expected = laterLine(await allVersions(), v0);
-    if (expected !== '之后还有：助手 3 次改动、你 1 次改动') throw new Error(`实际发生的改动算出「${expected}」`);
-    const now = await until('横幅跟着更新', async () => (await laterOnScreen()) === expected && expected, 5000).catch(async (error) => { throw new Error(`${error.message}：横幅还是「${await laterOnScreen()}」，应为「${expected}」`); });
-    await h.clickDeep('.wb-history-banner button', '返回当前版本');
-    await h.closeHistoryPanel();
+    await until('多描出 e5', async () => (await differs()) === 'e4,e5', 5000).catch(async (error) => { throw new Error(`${error.message}：描出来的是 ${await differs()}`); });
+    await ui.back();
     await retire(thread);
-    return `预览版本 ${v0} 时横幅「${first}」，别处又写 3 次后更新为「${now}」`;
+    return `看着版本 ${v0} 时先描出 e4，别处又写 3 次后描出 e4、e5`;
   });
 
   // 以下两项用桩：真实模块造不出来（版本被清理、版本记录读不了）。
@@ -811,10 +773,10 @@ export async function b2Checks(h) {
       await dismissToasts();
       await h.clickDeep('[data-comment-item]', '回到这条之前');
       await until('说明版本找不到', async () => (await toastText()).includes('找不到这条批注之前的版本'));
-      if (await h.deepHas('.wb-history-panel')) throw new Error('版本找不到却打开了面板');
+      if (await ui.reviewing()) throw new Error('版本找不到却打开了旧版本');
       await dismissToasts();
       await retire(thread);
-      return '一行说明「找不到这条批注之前的版本」，没有打开面板';
+      return '一行说明「找不到这条批注之前的版本」，没有打开旧版本';
     } finally {
       h.net.itemsBefore = null;
     }
@@ -831,17 +793,15 @@ export async function b2Checks(h) {
       await h.clickDeep('[data-comment-item]', '回到这条之前');
       await until('说明暂时读不到', async () => (await toastText()).includes('暂时读不到这条批注之前的版本'));
       if ((await toastText()).includes('不在历史记录里')) throw new Error(`读不了却说版本没了：${await toastText()}`);
-      if (await h.deepHas('.wb-history-panel')) throw new Error('读不了却打开了面板');
+      if (await ui.reviewing()) throw new Error('读不了却打开了旧版本');
       await dismissToasts();
     } finally {
       h.net.versionFail = false;
     }
     await goBefore(thread.id);
-    await until('预览打开', async () => (await banner()).length > 0);
-    await h.clickDeep('.wb-history-banner button', '返回当前版本');
-    await h.closeHistoryPanel();
+    await ui.back();
     await retire(thread);
-    return '读不了时一行「暂时读不到这条批注之前的版本，请稍后再试一次」，没有打开面板；能读之后再点，预览打开';
+    return '读不了时一行「暂时读不到这条批注之前的版本，请稍后再试一次」，没有打开旧版本；能读之后再点，预览打开';
   });
 
   await step('restore-items-failed-stub', '（桩）回到这条之前：模块读不了版本记录（/items 回 log_failed）——这一项不出现，也不弹错误', async () => {

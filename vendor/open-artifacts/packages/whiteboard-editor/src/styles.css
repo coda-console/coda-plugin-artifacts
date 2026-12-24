@@ -303,83 +303,6 @@ body {
 
 /* ---- Floating chrome ------------------------------------------------------ */
 
-/* The bottom stack: a tray (pen colors, shapes) above the tool bar. */
-.wb-foot {
-  position: absolute;
-  z-index: 30;
-  left: 0;
-  right: 0;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  margin-inline: auto;
-  width: max-content;
-  max-width: calc(100% - 16px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.wb-foot > * {
-  pointer-events: auto;
-}
-
-.wb-fbar,
-.wb-pill,
-.wb-tray {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.wb-fbar {
-  padding: 4px;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.wb-tray {
-  padding: 4px;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-  animation: wb-tray-in 140ms ease-out;
-}
-
-@keyframes wb-tray-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-/* Back to the view a link to an element was followed from, above the tool bar. */
-.wb-jump-back {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  animation: wb-tray-in 140ms ease-out;
-}
-
-.wb-pill {
-  position: absolute;
-  z-index: 30;
-  right: 12px;
-  top: 12px;
-  padding: 4px;
-  gap: 2px;
-}
-
-@media (pointer: coarse) {
-  .wb-fbar,
-  .wb-pill,
-  .wb-tray {
-    padding: 5px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .wb-root * {
     animation-duration: 0.01ms !important;
@@ -429,7 +352,7 @@ body {
   letter-spacing: 0.01em;
 }
 
-/* ---- Formatted text editing (elements/TextEditor.tsx, ui/FormatBar.tsx) ---- */
+/* ---- Formatted text editing (elements/TextEditor.tsx) ---- */
 
 /* The editing surface keeps a nested list right after its item, not inside
    it: indent it as the drawn text indents items inside items. */
@@ -446,89 +369,31 @@ body {
   cursor: text;
 }
 
-/* What the format bar's link field is about to link. */
+/* What the link field is about to link. */
 ::highlight(wb-linking) {
   background-color: Highlight;
   color: HighlightText;
 }
 
-/* ---- Version history ------------------------------------------------------
- * The panel sits on the right under the pill; a previewed version covers the
- * board (the panel stays above it). Pick boxes outline elements of the
- * preview that can be restored on their own.
- */
-.wb-history-panel {
-  position: absolute;
-  z-index: 32;
-  right: 12px;
-  top: 60px;
-  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-  width: min(340px, calc(100% - 24px));
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--wbc-card);
-  box-shadow: var(--wbc-popup-shadow);
-}
+/* ---- Old versions --------------------------------------------------------- */
 
-/* (Coda Artifacts) An old version is drawn by the canvas itself; this only holds the bar over it, and lets presses through. */
-.wb-history-preview {
+/* Said in the middle of the canvas when the version cannot be read, or is empty. */
+.wb-old-note {
   position: absolute;
   z-index: 31;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  pointer-events: none;
-}
-
-.wb-history-banner {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin: 12px min(364px, 40%) 0 12px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: var(--wbc-card);
-  color: var(--wbc-fg);
-  box-shadow: var(--wbc-card-shadow);
-  pointer-events: auto;
-}
-
-.wb-history-note {
   margin: auto;
+  width: fit-content;
+  height: fit-content;
   max-width: 80%;
   text-align: center;
   font-size: 13px;
   color: var(--wbc-muted);
-}
-
-@media (max-width: 640px) {
-  /* The title on a row of its own, then the buttons in one row, without their pictures. */
-  .wb-history-banner {
-    margin-right: 12px;
-  }
-  .wb-history-banner > svg,
-  .wb-history-banner > button:not([title]) svg {
-    display: none;
-  }
-  .wb-history-banner > span {
-    flex-basis: 100%;
-    padding-left: 0;
-  }
-  .wb-history-panel {
-    top: auto;
-    height: 45%;
-  }
-  /* (Coda Artifacts) Looking at a version on a narrow screen: the panel becomes a low drawer. */
-  .wb-history-preview ~ .wb-history-panel {
-    height: 30dvh;
-  }
+  pointer-events: none;
 }
 
 /* (Coda Artifacts) While an old version is on the canvas: a drag moves the view, and what works on the board as it is
- * now is out of the way. The tool bar keeps its room, which the other corners are measured by. */
+ * now is out of the way. */
 .wb-root[data-wb-looking-back] .wb-surface,
 .wb-root[data-wb-looking-back] .wb-surface :is(.wb-el, .wb-text) {
   cursor: grab;
@@ -537,10 +402,6 @@ body {
 .wb-root[data-wb-looking-back] .wb-surface[data-wb-grabbing],
 .wb-root[data-wb-looking-back] .wb-surface[data-wb-grabbing] * {
   cursor: grabbing !important;
-}
-
-.wb-root[data-wb-looking-back] .wb-foot {
-  visibility: hidden;
 }
 
 .wb-old-marks {
@@ -584,8 +445,6 @@ body {
 }
 .wb-recovery button { margin-inline-start: 8px; text-decoration: underline; }
 .wb-paused-media { display: grid; place-items: center; border: 1px dashed currentColor; opacity: .7; }
-.wb-corner-zoom { position: absolute; z-index: 30; right: 12px; bottom: 12px; padding: 4px; }
-.wb-pill:empty { display: none; }
 .wb-veil {
   position: absolute;
   inset: 0;
@@ -599,26 +458,3 @@ body {
   font-size: 12px;
 }
 
-/* Coda Artifacts：顶端安全区由外壳留出。窄屏底栏单行，极窄时仍可左右滑动。 */
-@media (max-width: 600px) {
-  .wb-foot { max-width: calc(100% - 12px - var(--wb-side-l) - var(--wb-side-r)); }
-  .wb-foot .wb-fbar {
-    box-sizing: border-box;
-    gap: 1px;
-    padding: 3px;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    white-space: nowrap;
-  }
-  .wb-foot .wb-fbar > button {
-    flex: none;
-    min-width: 0;
-    width: clamp(28px, 8.5vw, 40px);
-    height: 40px;
-    padding-inline: 0;
-  }
-  .wb-foot .wb-fbar > button.wb-comment-caret { width: 14px !important; margin-left: -4px; }
-}

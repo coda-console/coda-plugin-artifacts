@@ -35,8 +35,6 @@ export interface RemarksLayout {
   quote: Box | null;
   /** 开着的那条已经试过把引文带到眼前（带没带成都算）：带面板的气泡只摆一次，要等这之后。 */
   brought: string | null;
-  /** 选中了字、可以新开一条：选区在哪。 */
-  picked: Box | null;
   /** 人不想看到标记。 */
   hidden: boolean;
   /** 面板那一半说正在看效果。 */
@@ -55,8 +53,10 @@ export interface Remarks {
   measure(): void;
   /** 文件里已经是编辑器里这份。 */
   saved(): void;
-  /** 选区变了；`busy`：还在拖、在组字，先不露按钮。 */
-  selected(busy: boolean): void;
+  /** 选区变了。 */
+  selected(range: TextRange | null): void;
+  /** 有气泡开着，或正在写一条。 */
+  busy(): boolean;
   /** 对选中的字说一句（那处写过一半的接着写）。没选字回答 `false`。 */
   begin(): boolean;
   /** 收起开着的气泡；写着的字留着，下次在同一处接着写。回答收了没有。 */
@@ -93,7 +93,7 @@ export interface RemarksHost {
   agent: AgentCapability | null;
   history(): HistoryCapability | null;
   useHistoryAvailable(): boolean;
-  /** 打开版本面板，停在这一版。 */
+  /** 去看这一版。 */
   preview(n: number): Promise<void> | void;
   panels(): Panels;
 }
@@ -112,7 +112,7 @@ const stored = (): boolean => {
 const same = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
 
 export function createRemarks({ scope, page, tools, text, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels }: RemarksHost): Remarks {
-  const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, brought: null, picked: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
+  const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, brought: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
 
@@ -163,7 +163,6 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
   let card = 0;
   let typing = false;
   let choosing: TextRange | null = null;
-  let selecting = false;
 
   const idOf = ({ draft, active }: ReturnType<typeof store.getState>): string | null => (draft !== null ? draftSlot(draft) : active);
   const openId = (): string | null => idOf(store.getState());
@@ -226,10 +225,9 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
       top: Math.round(area.top),
       rail: sheet.rail,
       quote: id ? within(boxOf(id)) : null,
-      picked: choosing && !selecting && !isOpen() ? within(sheet.box(choosing)) : null,
     };
     const samePins = pins.length === before.pins.length && pins.every((pin, n) => pin.id === before.pins[n]!.id && pin.top === before.pins[n]!.top);
-    if (samePins && next.width === before.width && next.height === before.height && next.top === before.top && next.rail === before.rail && same(next.quote, before.quote) && same(next.picked, before.picked)) return;
+    if (samePins && next.width === before.width && next.height === before.height && next.top === before.top && next.rail === before.rail && same(next.quote, before.quote)) return;
     layout.setState({ ...next, ...(samePins ? {} : { pins }) });
   };
 
@@ -379,12 +377,10 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     },
     measure,
     saved: keeper.saved,
-    selected(busy) {
-      selecting = busy;
-      const range = sheet?.selected() ?? null;
+    selected(range) {
       choosing = range;
-      measure();
     },
+    busy: isOpen,
     begin() {
       const range = choosing ?? sheet?.selected();
       if (!range) return false;

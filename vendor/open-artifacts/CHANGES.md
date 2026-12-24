@@ -60,6 +60,25 @@
 | `whiteboard-editor/src/collab/comments.ts`、`say.ts`、`CollabChrome.tsx` | 同一样东西再说一句接着写；东西删掉了，那段话在列表里接着写。 |
 | `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`keeper.ts`、`posting.ts`、`choices.ts`、`document.tsx`、`main.ts` | 同一段字再说一句接着写；每处写了一半的在正文边上有标记；点别处收起开着的气泡，字留着。「全部批注」开着时气泡都让到它左边。 |
 
+## 2026-12-24：文档的底边、选中条、旧版本接到外框上
+
+规矩见仓库的 `docs/design.md`。路径相对 `packages/markdown-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `chrome/tools.ts`、`chrome/versions.ts`、`chrome/editor.ts`、`main.ts` | 底边、选中条、手机上贴着键盘的一排、版本列表、看旧版本那一条都交给外框。文档没打开时也挂着，要什么现问（`Desk`）。换掉骨架里薄的那份。iPhone 上批注的气泡开着时底下那一排让开，不压着它。 |
+| `chrome/bar.ts` | 窄的时候链接、列表、粗体依次收进「标题」那一层；预览里选了字多一颗「复制」。 |
+| `paragraphs.ts`（新增） | 正文切成一段一段（列表每项、表格、代码块各算一段），新旧两份对起来；`putBack` 认旧的几段现在在哪、放回去改哪几处，认不准的不写。 |
+| `old-version.ts`（新增） | 交给公用控制器的那几样：先把打了一半的存一次再看；「恢复这一段」写进现在的正文，算普通的一步，能撤销。 |
+| `old-view.ts`（新增） | 那一版的正文，只读，盖在现在的上面；滚到哪认内容；点一段、选几个字就选中那几整段；「和现在比」用看效果的那套记号。 |
+| `effect.ts`、`preview-marks.ts`、`preview.ts` | 画记号的几个函数拿出来给旧版本用；占位上写什么由调用的一方给。 |
+| `sheet.ts` | 顶上留多少白按正文的内边距算，不再写死；加「滚到这么高」「这一点是哪一段」；旁边停了一块、变宽变窄时眼前头一段留在原处。 |
+| `document.tsx` | 预览、编辑的切换归文档自己；光标、键盘、选中的字都让开外框盖住的地方；切到编辑时光标放在眼前。看着旧版本时现在的那份照收，画面不动。 |
+| `remarks.ts`、`RemarksView.tsx` | 选了字以后的那颗「说一句」挪到选中条上。看旧版本时标记和气泡收起，列表留着，点一条就回到现在。 |
+| `find.ts`、`chrome/find.ts`（新增） | 找字：底边一颗「查找」，⌘F 也开；边打边数，前后走。预览里找画出来的字，编辑里找源码；`sheet.ts`、`preview.ts` 各自标出来、滚过去。 |
+| `styles.css` | 正文的头尾按 `--ca-covered-*`、键盘的高度留白，最后一行滚得到浮着的按钮上面。 |
+| `Versions.tsx`、`folded.ts`、`chrome/interim.css` | 删掉：旧版本面板、它的对比、过渡样式。 |
+
 ## 2026-12-24：刚给的面板不说变过；紧凑排法按这一块自己的高度
 
 路径相对 `packages/`。
@@ -71,6 +90,22 @@
 | `whiteboard-editor/src/collab/proposal-panel.ts` | 估「要让开哪儿」的那几次试算排在打开时的试算后面（沙盒一次只算一个）。打开时的试算画出来后视角跟过去；气泡这时才量好的，先停住自己还在走的滑动，关掉仍回到打开前。 |
 | `editor-kit/src/tune/body.ts` | 「内容变过」要停着的取值算得出改动、并且内容比给面板时新。 |
 | `editor-kit/src/tune/fit.ts`（新增）、`collab/TuneBlock.tsx`、`collab/cds/tune-block.css` | 紧凑排法不再看页面高度：先按完整的排，放不下才收紧（`data-compact`）。触屏或很窄时最后一根滑杆的点按区留在内容区里，不算进「放不下」。 |
+## 2026-12-24：白板的底边、选中条、右键、旧版本接到界面外框上
+
+规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。旧的底栏、缩放条、选中条、右键菜单、版本面板都删了，每样东西只在外框的一处。
+
+| 文件 | 改动 |
+| --- | --- |
+| `chrome/tools.ts` | 什么时候重算、交给外框；贴着选中的那一条在画面上的位置；外框盖住多少；停了一块以后把正在弄的那样挪回眼前。提示条放在底边上面，不压着它（`--toast-foot`，原来没有人设）；iPhone 上开着批注气泡时照原来的低处，正好在气泡下面。右键和「⋯」里办一件事就收，开关和几个里挑一个的留着。 |
+| `chrome/read.ts`、`chrome/act.ts`、`chrome/draws.tsx`、`chrome/hints.ts`、`chrome/panel-of.ts`、`chrome/layer-thumb.tsx`（新增） | 从各处状态拼出快照；每一条命令对着现成的一个动作；要自己画的几块挂进外框；底中一闪的几句（助手加了东西、跳过去了可以回来、缩放到多少）；元素有没有面板由「调整」那一路接；图层的小图。 |
+| `chrome/bottom.ts`、`chrome/facts.ts`、`chrome/rows.ts` | 画笔加细、中、粗三档和一块橡皮（整笔擦）。iPhone 的 ＋：常用五样带字，形状两排只有图标，贴纸一行横着滑。 |
+| `chrome/versions.ts` | 看旧版本的列表和底边那一条用公用的；选中变过的几样时，贴着它的条上是「恢复这一样」。 |
+| `tools/select.ts`、`tools/touch.ts`、`services/pan-hint.ts`（新增） | Mac 拖空白处平移，⇧ 拖框选，头两次平移时说一句；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。长按已经选中的几样里的一样，几样都还选着。 |
+| `state/tool.ts`、`tools/pen.ts`、`tools/eraser.ts` | 记住笔的粗细和是不是在擦；换颜色、换粗细就回到画。 |
+| `services/context-menu.ts`、`services/hint.ts`、`services/text-format.ts`（新增） | 从删掉的组件里拆出来的：右键在哪里、对着什么（点在选中的箭头那条线上也算点中它；长按打开以后，浏览器补来的那一下点击吞掉，不然会按到菜单里正好在手指底下的那一颗）；底中一闪的那一句；正在打的字的粗斜体、列表和链接。 |
+| `services/text-marks.ts`、`services/actions.ts`、`services/version-history.ts`、`services/follow-agent.ts`、`services/viewport.ts` | 整段文字的粗斜体、列表；换类型；去掉旧版本面板的开关；跟随和缩放变了告诉外框。 |
+| `ui/Toolbar.tsx`、`ui/BoardPill.tsx`、`ui/SelectionBar.tsx`、`ui/FormatBar.tsx`、`ui/LayerBar.tsx`、`ui/ContextMenu.tsx`、`ui/VersionHistory.tsx`、`ui/FollowAgentBanner.tsx`、`ui/GestureNotice.tsx`、`ui/icons.tsx`、`selection/menu-store.ts`、`chrome/interim.css`，`editor-kit` 的 `FoldToolbar.tsx`、`toolbar-fold.ts` | 删除。 |
+
 ## 2026-12-24：界面外框挂上两个编辑器
 
 - 新增 `editor-kit/src/chrome/`：按早先定下的接口写实的界面外框（状态规则、滑动隐藏、位置、样式、按钮和层）。接口本身没有改。怎么用见那里的 `README.md`。
@@ -78,7 +113,7 @@
 - `editor-kit/src/collab/`：批注列表可以画进外框给的地方（新增 `list-host.ts`；改 `CommentList.tsx`、`comment-layout.ts`）；事件盾拦下的按下和 Esc 转告外框（`cds/layer.tsx`）。
 - `whiteboard-editor/src/App.tsx` 不再画左上的名字牌（`BoardPill`），文件名和缩放由外框接手；缩放菜单里的其余几项、跳到分区、只读标记暂时没有入口。
 - `main.tsx`、`main.ts` 挂上和拆掉外框。
-- `chrome/interim.css`：旧底栏、正文的头尾给外框让位的过渡样式，工具搬进外框以后删。
+- `chrome/interim.css`：旧底栏、正文的头尾给外框让位的过渡样式，工具搬进外框以后删（文档的已删）。
 - 接口补的三处实现了（`chrome/items.ts`、`mount.ts`）：`disabled` 给一句原因的写进悬停提示和读屏说明；层开着时点过、填过就再问一次 `rows()`；`menu` 收 `() => Rows`。
 - 白板「看全部」和打开时让出的边，现在按外框盖住的地方算（顶上不小于原来的 56）。
 - Esc：开着的层最先收；卡片、输入框、选中的东西自己用掉的不再往下走；这一下传完没人用掉，才收那一块（`editor-kit/src/chrome/mount.ts`）。
@@ -160,12 +195,12 @@
 怎么接，写在两个文件的开头。
 ## 2026-12-24：白板的底边、选中条、右键各有什么
 
-规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。这里只算出「有什么」和画好要自己画的几块，还没接到外框上，界面还是原来的。
+规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。这里只算出「有什么」和画好要自己画的几块，接到外框见上一节。
 
 | 文件 | 改动 |
 | --- | --- |
 | `chrome/facts.ts`、`chrome/rows.ts`、`chrome/selection.ts`、`chrome/menus.ts`、`chrome/bottom.ts`、`chrome/icons.ts`（新增） | 从一份快照算出底边、选中条、右键和各自点开的一层，点了只交一条命令，不碰页面。最多两级，一层里不再开菜单。 |
-| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。 |
+| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。贴链接不用 `<form>`：视图的沙箱不让表单提交，回车和「好」直接办。挂上就画好，不会晚一拍变高、把同一层的按钮从手指底下顶走；触屏大小跟外框的 `cc-touch` 走。 |
 | `lib/free-spot.ts`（新增） | 手指点一下就放时放在哪：眼前离中间最近、不压着东西的空处；没有就往下找。 |
 | `elements/mark-across.ts` | 加整段文字贴链接、去链接（`linksInText`、`linkWholeText`），导出 `profileOf`。 |
 | `ui/StickerPicker.tsx`、`ui/LayerBar.tsx` | 贴纸目录和搜索、图层的小图拿出来给 `chrome/blocks.tsx` 用，样子和行为不变。 |

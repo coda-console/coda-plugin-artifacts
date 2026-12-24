@@ -35,9 +35,6 @@ export const WORDS = {
 /** 正文边上的标记：多大、手指点得到的范围（像素）；手机上打字时气泡最低到屏幕的哪里（比例），下面留给键盘。 */
 export const MARK = { size: 26, touch: 44, aboveKeyboard: 0.54 };
 
-/** 看旧版时的两种看法，和对比里两边怎么称呼。先看这一版的内容。 */
-export const COMPARE = { content: '内容', compare: '和现在比', old: '这一版里的', new: '现在的', same: '和现在一样。' };
-
 /** 助手刚改过的行上底色多久（毫秒），和样式表里 md-fresh 的时长一致。 */
 export const FRESH_MS = 3200;
 
@@ -59,4 +56,15 @@ export const EFFECT = {
   below: '↓ 改动在下面',
   /** 整行、整节删掉的地方留的一行占位。 */
   gone: (title: string, lines: number): string => (title === '' ? `去掉了 ${lines} 行` : `去掉了：${title}（${lines} 行）`),
+};
+
+/** 看旧版本时的话。 */
+export const OLD = {
+  /** 「和现在比」：这里现在多出来的几行，占一行。 */
+  added: (title: string, lines: number): string => (title === '' ? `现在这里多了 ${lines} 行` : `现在多了：${title}（${lines} 行）`),
+  empty: '这一版是空的',
+  same: '和现在一样',
+  moved: '这一段还在，只是挪了地方，没有写',
+  unsure: '这一段附近已经改过，没有写',
+  done: '恢复了这一段',
 };

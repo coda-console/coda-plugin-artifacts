@@ -7,7 +7,7 @@
 
 import type { Box } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
-import { isComposingKey } from '@openartifactsai/ui';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { isTypingTarget } from '../services/keyboard.ts';
 import { useCamera } from '../state/camera.ts';
 import { lookingBack } from '../state/looking-back.ts';

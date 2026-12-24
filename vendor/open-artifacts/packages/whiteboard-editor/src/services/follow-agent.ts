@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。宿主说不出助手在不在忙：助手加的东西在画面外就提示，人点了才过去，过去时不缩到看不清。看旧版本时不跟着走，助手加的东西回来再提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。宿主说不出助手在不在忙：助手加的东西在画面外就提示，人点了才过去，过去时不缩到看不清。底中那句话（界面外框的 `.cc-hint`）是它的提示，点它不算人接手。看旧版本时不跟着走，助手加的东西回来再提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Following the agent's work on the board: binds the shared follower
  * (`createFollower`) to the agent's status, edits arriving from elsewhere,
@@ -17,7 +17,6 @@
  *   lies out of view (at most every few seconds).
  */
 
-import { useSyncExternalStore } from 'react';
 import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
 import { onAgentAdded } from '../collab/activity.ts';
 import { useComments } from '../collab/comments.ts';
@@ -32,9 +31,6 @@ import { announce } from './announce.ts';
 import { isTypingTarget } from './keyboard.ts';
 import { glideCamera, stopCameraGlide } from './viewport.ts';
 
-/** Marks the banner: presses and keys on it never stop following. */
-export const FOLLOW_AGENT_ATTRIBUTE = 'data-wb-follow-agent';
-
 /** Out-of-view counts are said at most this often, ms. */
 const SAY_UNSEEN_EVERY_MS = 3000;
 
@@ -47,7 +43,7 @@ let follower: Follower | null = null;
 /** Banner subscribers; they outlive the follower, which starts once the board is shown. */
 const listeners = new Set<() => void>();
 
-const onBanner = (target: EventTarget | null): boolean => target instanceof Element && target.closest(`[${FOLLOW_AGENT_ATTRIBUTE}]`) !== null;
+const onBanner = (target: EventTarget | null): boolean => target instanceof Element && target.closest('.ca-chrome .cc-hint') !== null;
 
 const hasOpenOverlay = (): boolean =>
   document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [role="listbox"][data-open]') !== null;
@@ -214,20 +210,12 @@ export function stopFollowingAgent(): boolean {
   return stopped;
 }
 
-/** Hides the count of new work; the view stays where it is. */
-export function dismissAgentWork(): void {
-  follower?.dismiss();
-}
-
-const subscribe = (listener: () => void) => {
+/** Calls `listener` when {@link followState} changes; returns a function that stops. */
+export const onFollowChange = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 };
-const snapshot = (): FollowState => follower?.state() ?? IDLE_FOLLOW;
-
-/** What the banner shows. */
-export function useFollowAgent(): FollowState {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
-}
+/** Whether the view follows the agent, and how much of its new work is out of view. */
+export const followState = (): FollowState => follower?.state() ?? IDLE_FOLLOW;

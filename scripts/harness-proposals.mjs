@@ -3,6 +3,7 @@
 import { readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { READY } from './harness-look.mjs';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
 
@@ -99,7 +100,7 @@ export async function proposalChecks(h) {
   };
   /** 这些元素里没全露出来的（出了画面、压在工具栏或气泡下面）。 */
   const outOfSight = (ids) => evaluate(view(), `(() => {
-    const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(), card = ${DEEP}('[data-comment-card]')[0]?.getBoundingClientRect(), bar = document.querySelector('#root [role="toolbar"][aria-label="白板工具"]')?.getBoundingClientRect();
+    const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(), card = ${DEEP}('[data-comment-card]')[0]?.getBoundingClientRect(), bar = [...document.querySelectorAll('.ca-chrome :is(.cc-bar, .cc-plus)')].find((node) => node.getClientRects().length)?.getBoundingClientRect();
     const over = (a, b) => b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
     return ${JSON.stringify(ids)}.filter((id) => { const box = document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]')?.getBoundingClientRect(); return box && (box.left < surface.left - 1 || box.right > surface.right + 1 || box.top < surface.top - 1 || box.bottom > surface.bottom + 1 || over(box, card) || over(box, bar)); });
   })()`);
@@ -143,7 +144,7 @@ export async function proposalChecks(h) {
   /** 重新载入这一页，等第一眼的视角定下来（之前上面盖着一层，点不到）、标记画出来；标记在画面外（手机上打开从左上角看起）就先看全部。 */
   const reload = async (thread) => {
     await h.reload();
-    await until('白板可以交互', () => evaluate(view(), "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"), 8000);
+    await until('白板可以交互', () => evaluate(view(), READY), 8000);
     const drawn = () => h.deepHas(`[data-comment-pin="${thread}"]`);
     await until('画出标记', drawn, 1000).catch(async () => {
       await fit();
@@ -178,17 +179,8 @@ export async function proposalChecks(h) {
     const track = await rectOf('[data-tune-panel] .cds-tune-slider');
     return drag(thumb, { x: track.left + track.width * part, y: thumb.y }, steps, probe);
   };
-  /** 工具栏批注按钮旁的小菜单里点「显示全部批注」（iPhone 尺寸里刚点过别的东西时第一下会被吞：没展开就再点一下）。 */
-  const commentList = async () => {
-    const expanded = () => evaluate(view(), `document.querySelector('button[aria-label="批注选项"]').getAttribute('aria-expanded') === 'true'`);
-    await evaluate(view(), `${h.DEEP}('[data-toast] button').forEach((button) => button.click())`); // 窄屏上提示条盖在工具栏上
-    await sleep(200);
-    for (let i = 0; i < 3 && !(await expanded()); i++) {
-      await h.mouseClick(await h.center('button[aria-label="批注选项"]'));
-      await sleep(h.IOS ? 600 : 200);
-    }
-    await h.clickDeep('[role^="menuitem"]', '显示全部批注');
-  };
+  /** 右上「批注」：打开或收起全部批注。 */
+  const commentList = () => h.hands.comments();
   const settled = () => until('都存下了', async () => (await evaluate(view(), 'window.__openArtifactsSync?.pending ?? 0')) === 0 && (await h.statusText()) === '已保存');
 
   // 截图用：HARNESS_SCHEME=light 或 dark 指定白板的深浅色，不给就跟这台机器走。
@@ -1156,11 +1148,9 @@ export async function proposalChecks(h) {
     await h.clickDeep('.cds-tune-switch');
     await until('换了位置', async () => (await drawn(['c2'])).c2 !== start.c2);
     await still();
-    await h.mouseClick(await h.center('button[aria-label="批注"]'));
-    await until('批注按钮按下', () => evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') === 'true'`));
-    await still();
-    if ((await drawn(['c2'])).c2 === start.c2) return '进批注模式时效果已经收起：走不到';
     await h.mouseClick(await h.center('#root .wb-surface [data-wb-id="c2"]'));
+    if ((await drawn(['c2'])).c2 === start.c2) return '选中时效果已经收起：走不到';
+    await h.hands.pop('say');
     await until('批注的输入框出现', () => h.deepHas('textarea'));
     await h.clickDeep('textarea');
     await h.cdp.send('Input.insertText', { text: '看着效果放的批注' }, h.viewInput());
@@ -1172,8 +1162,6 @@ export async function proposalChecks(h) {
     // 新批注的气泡还开着，Esc 关不掉它：点「关闭」，不留给后面的项。
     if (await cards()) await h.clickDeep('[data-comment-card] button[aria-label="关闭"]');
     await until('气泡收了', async () => !(await cards()), 3000);
-    // 批注模式是这一项开的，关回去。
-    if (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') === 'true'`)) await h.mouseClick(await h.center('button[aria-label="批注"]'));
     equal('批注挂在看到的那张上', thread.anchor.split(' ')[0], '#wb-c2');
     return `挂在 ${thread.anchor}`;
   });

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。右键和长按的监听挂在这里（services/context-menu.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board surface: the viewport element. It measures itself, wires
  * wheel/trackpad/pinch gestures, applies the camera to the board layer and
@@ -18,6 +18,7 @@ import { usePreferences } from '../state/preferences.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
 import { installPalmRejection } from '../services/palm-rejection.ts';
+import { listenForMenu } from '../services/context-menu.ts';
 import { installFingerTaps } from '../services/finger-taps.ts';
 import { sampleOf, toolPress, type Gesture } from '../tools/gesture.ts';
 import { panGesture } from '../tools/hand.ts';
@@ -81,6 +82,9 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       if (state.camera !== previous.camera) apply();
     });
   }, []);
+
+  // Right-clicks and long presses, heard before the gestures below take the press.
+  useEffect(() => (surface.current ? listenForMenu(surface.current) : undefined), []);
 
   // Wheel, trackpad and pinch; a pinch cancels the one-finger gesture in progress.
   const active = useRef<{ pointerId: number; pointerType: string; gesture: Gesture } | null>(null);
@@ -178,6 +182,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const current = active.current;
       active.current = null;
       current.gesture.cancel?.();
+      event.preventDefault();
       event.stopPropagation();
     };
     element.addEventListener('pointerdown', onDown);

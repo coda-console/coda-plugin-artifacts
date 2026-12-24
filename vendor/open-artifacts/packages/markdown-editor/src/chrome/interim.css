@@ -1,6 +1,0 @@
-/* 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-   过渡：左上、右上和底边浮在正文上，正文的头尾让开它们（--ca-covered-* 由界面外框写在内容元素上）。
-   页面版式搬到按容器宽度时并进 styles.css。 */
-.md-page .md-preview { padding-top: calc(var(--ca-covered-top, 0px) + 8px); }
-.md-page .md-source .cm-content { padding-top: calc(var(--ca-covered-top, 0px) + 8px); }
-.md-page.md-page { --md-foot: calc(40px + var(--ca-covered-bottom, 0px) + var(--md-card, 0px)); }

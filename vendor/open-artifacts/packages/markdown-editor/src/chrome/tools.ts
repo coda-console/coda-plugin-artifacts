@@ -1,26 +1,69 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 底边和贴着选中的。现在只有走通接口的那几颗：预览｜编辑、撤销、重做。iPhone 上预览时右下是「编辑」，编辑时贴着键盘一排。
+ * 底边、贴着选中的、iPhone 上贴着键盘的那一排：现状变了就照 bar.ts 重交，点了什么交回文档去做，要说的话在底中闪一下。
+ * 看旧版本时选中几段，那一条换成「恢复这一段」。
  */
-import type { Act, Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { Mode } from '../document.tsx';
+import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { OLD } from '../choices.ts';
+import { bottomTools, selectionTools, typingTools, type Facts, type Send } from './bar.ts';
 import type { DocEditor } from './editor.ts';
+import { connectFind } from './find.ts';
 
-export function connectTools(chrome: Chrome, { modes, steps }: DocEditor): () => void {
+export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
+  const touch = touchLayout();
+  const apple = /Mac|iP(?:hone|ad|od)/.test(navigator.platform);
+  const find = connectFind(chrome, desk);
+  const send: Send = (wish) => {
+    if (wish.do === 'find') return find.open();
+    const said = desk.send(wish);
+    if (said) chrome.hint(said);
+  };
+  /** 上次照着画的现状：没变就不重交。点了要做什么都从 `send` 走，不看是哪次画的。 */
+  let [tools, over] = ['', ''];
   const draw = (): void => {
-    const { mode, modes: all } = modes.state();
-    const state = steps.state();
-    const pair: Act[] = [
-      { kind: 'act', id: 'undo', label: '撤销', icon: 'undo', disabled: !state.undo, run: () => steps.undo() },
-      { kind: 'act', id: 'redo', label: '重做', icon: 'redo', disabled: !state.redo, run: () => steps.redo() },
-    ];
-    chrome.bottom({
-      groups: [[{ kind: 'choice', id: 'mode', label: '看法', value: mode, options: [...all].reverse().map(({ id, label }) => ({ value: id, label })), pick: (next) => modes.set(next as Mode) }], pair],
-      phone: { kind: 'act', id: 'edit', label: '编辑', run: () => modes.set('edit') },
-    });
-    chrome.phoneMode(mode === 'edit' ? { groups: [pair], done: () => modes.set('preview') } : null);
+    const found = desk.facts();
+    const facts: Facts | null = found && { ...found, touch, apple };
+    const now = JSON.stringify(facts);
+    if (now !== tools) {
+      tools = now;
+      // iPhone 上气泡贴着底，底下就不再摆别的：一处一样东西。
+      const bar = touch && facts?.talking ? null : facts;
+      chrome.bottom(bar && bottomTools(bar, send));
+      chrome.phoneMode(bar && typingTools(bar, send));
+    }
+    const picked = desk.picked();
+    const above = picked ? JSON.stringify(picked) : facts?.picked ? now : '';
+    if (above === over) return;
+    over = above;
+    const rect = desk.rect;
+    if (picked) {
+      chrome.selection({ rect, tools: [[{ kind: 'act', id: 'restore-part', label: '恢复这一段', text: true, disabled: picked.same ? OLD.same : false, run: () => desk.restore() }]] });
+      return;
+    }
+    const bar = facts && selectionTools(facts, send);
+    chrome.selection(bar && { rect, ...bar });
   };
   draw();
-  const stops = [modes.subscribe(draw), steps.subscribe(draw)];
-  return () => { for (const stop of stops) stop(); };
+  let frame = 0;
+  const stops = [
+    desk.subscribe((event) => {
+      if (event === 'moved') chrome.moved();
+      else if (event === 'changed') chrome.changed();
+      else if (event === 'facts') draw();
+    }),
+    // 外框已经改完内容元素的大小；正文量过新的宽窄再挪，放到下一帧。
+    chrome.layout.subscribe(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        desk.settle();
+        chrome.moved();
+      });
+    }),
+  ];
+  return () => {
+    cancelAnimationFrame(frame);
+    for (const stop of stops) stop();
+    find.stop();
+  };
 }
