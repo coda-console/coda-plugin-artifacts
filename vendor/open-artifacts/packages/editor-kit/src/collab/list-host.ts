@@ -2,8 +2,11 @@
 /**
  * 「全部批注」画在哪：界面外框接手以后，列表画进它给的临时的一块里（让位由外框管，图钉和气泡不用再给列表留地方）；
  * 没接手时还是右边那个浮着的面板。
+ *
+ * 线程和留话框贴在哪也记在这里：外框接手以后交给它摆（`NearCard`），没接手时是画在内容上的气泡。
  */
 import { useSyncExternalStore } from 'react';
+import type { Chrome } from '../chrome/index.ts';
 import { setCommentListHosted } from './comment-layout.ts';
 
 export interface CommentListHost { hosted: boolean; host: HTMLElement | null }
@@ -23,3 +26,13 @@ const subscribe = (watcher: () => void): (() => void) => {
 };
 
 export const useCommentListHost = (): CommentListHost => useSyncExternalStore(subscribe, () => current);
+
+let cards: Chrome | null = null;
+
+/** 线程和留话框交给哪一个外框摆。 */
+export function hostNear(chrome: Chrome | null): void {
+  cards = chrome;
+  for (const watcher of [...watchers]) watcher();
+}
+
+export const useNearChrome = (): Chrome | null => useSyncExternalStore(subscribe, () => cards);

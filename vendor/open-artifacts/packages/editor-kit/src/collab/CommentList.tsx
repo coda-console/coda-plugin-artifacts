@@ -16,10 +16,11 @@ import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, cn, Icon, panelClass, panelVars, useCdsRoot } from './cds/cds.tsx';
 import { CommentsLayer } from './cds/layer.tsx';
+import { NearCard } from './NearCard.tsx';
 import type { CommentsController, Draft } from './comments.ts';
 import { CommentComposer, CommentPopover, GoneCard, ThreadCard, type AgentBadge } from './CommentViews.tsx';
 import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
-import { useCommentListHost } from './list-host.ts';
+import { useCommentListHost, useNearChrome } from './list-host.ts';
 import { listRows, recipientRows, unsentThreads, type ListRow } from './talk.ts';
 
 /** What the panel calls the artifact. */
@@ -61,6 +62,10 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
   const gone = comments.store((s) => (s.gone && comments.isWhole(s.gone) ? s.gone : null));
   const hosting = useCommentListHost();
+  const chrome = useNearChrome();
+  // 整份那条没有图钉：交给外框时它停在右上。带面板的照旧画气泡。
+  const holdsPanel = comments.adapter.usePanelArea?.(thread?.id ?? null) !== undefined;
+  const nearThread = chrome && thread && !holdsPanel ? thread : undefined;
   if (!available || (!open && !thread && !gone)) return null;
   const panel = { comments, agent, top, bottom, fill, words, note, lost };
   // 整份那条的卡片没有图钉：停在右上，列表浮在右边时让到它左边。
@@ -75,11 +80,25 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
             hosting.host,
           )
         : null}
-      {!hosting.hosted || thread || gone ? (
+      {chrome && nearThread ? (
+        <CommentsLayer mark="data-comments-whole-layer">
+          <NearCard key={nearThread.id} chrome={chrome} at={null} about={nearThread.id} onClose={() => comments.store.getState().setActive(null)}>
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={nearThread} state="ok" maxHeight={maxHeight} />}
+          </NearCard>
+        </CommentsLayer>
+      ) : null}
+      {chrome && gone ? (
+        <CommentsLayer mark="data-comments-whole-layer">
+          <NearCard key={`gone:${gone.id}`} chrome={chrome} at={null} about={gone.id} onClose={() => comments.store.getState().dismissGone()}>
+            {(maxHeight) => <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />}
+          </NearCard>
+        </CommentsLayer>
+      ) : null}
+      {!hosting.hosted || (thread && !nearThread) || (gone && !chrome) ? (
         <CommentsLayer mark={hosting.hosted ? 'data-comments-card-layer' : 'data-comments-panel-layer'}>
           {!hosting.hosted && room ? <Panel {...panel} /> : null}
-          {thread ? <WholeCard comments={comments} agent={agent} thread={thread} corner={corner} viewport={viewport} /> : null}
-          {gone ? (
+          {thread && !nearThread ? <WholeCard comments={comments} agent={agent} thread={thread} corner={corner} viewport={viewport} /> : null}
+          {gone && !chrome ? (
             <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
               <CommentPopover corner={corner} width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)} viewport={viewport} onEscape={() => comments.store.getState().dismissGone()}>
                 {(maxHeight) => <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />}
@@ -189,7 +208,7 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
 
 function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClick(): void }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-goto="" aria-current={current || undefined} onClick={onClick}>
+    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
       <span className="cds-talk-row-where">{row.where}</span>
       <span className="cds-talk-row-text">{row.text}</span>
       {row.unsent ? <span role="img" aria-label="还没发给助手" className="cds-talk-row-dot" /> : null}
@@ -199,7 +218,7 @@ function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClic
 
 function StrandedRow<A>({ comments, draft }: { comments: CommentsController<A>; draft: Draft<A> }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-draft="" data-goto="" onClick={() => comments.store.getState().setDraft(draft.anchor)}>
+    <button type="button" className="cds-talk-row" data-comment-draft="" data-goto="" data-ca-keep="" onClick={() => comments.store.getState().setDraft(draft.anchor)}>
       <span className="cds-talk-row-where">草稿 · {comments.labelOf(draft.anchor)}</span>
       <span className="cds-talk-row-text">{draft.text}</span>
     </button>

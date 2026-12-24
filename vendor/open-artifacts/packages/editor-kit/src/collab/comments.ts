@@ -473,6 +473,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       adapter.onModeChange?.(on);
     },
     setListOpen(listOpen) {
+      // Coda Artifacts: whom to send to is shown under the list: ask for it again as the list opens.
+      if (listOpen && !get().listOpen) void offered?.refresh().catch(() => {});
       set({ listOpen });
     },
     setActive(active) {

@@ -103,9 +103,11 @@ export function onHanded(listener: () => void): () => void {
   return () => void handedListeners.delete(listener);
 }
 
-/** Runs one hand-over of comments to the agent, counting it as a request from this page. */
+/**
+ * Runs one hand-over of comments to the agent and tells the listeners. It is not counted as a request
+ * ({@link askedRecently}): the agent's work on a comment is undone from its card, not with the person's undo key.
+ */
 export async function noteHanded<T>(send: () => Promise<T>): Promise<T> {
-  lastAskAt = Date.now();
   const result = await send();
   for (const listener of [...handedListeners]) listener();
   return result;

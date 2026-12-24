@@ -22,6 +22,8 @@ import { CommentComposer as CdsComposer } from './cds/comment-composer.tsx';
 import { type MentionsSpec } from './mentions/mention-list.tsx';
 import { EdgePiles, edgePiles, stackPins } from './cds/edge-piles.tsx';
 import { CommentsLayer, InLayer } from './cds/layer.tsx';
+import { useNearChrome } from './list-host.ts';
+import { NearCard, type NearSpot } from './NearCard.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
 import { openMessageCount, queuedNote, type CommentsController } from './comments.ts';
@@ -443,6 +445,8 @@ function PinButton({
     <button
       type="button"
       data-comment-pin={pinId}
+      // 按图钉不算“点旁边”：开着的那张卡片由图钉自己收、换。
+      data-ca-keep=""
       data-comment-parked={parked ? '' : undefined}
       aria-label={label}
       title={title}
@@ -536,6 +540,8 @@ export interface CommentPinsProps<A> {
   insets?: { top?: number; bottom?: number };
   /** Coda Artifacts: every pin, and the outline of what the open card is about, stands aside, so what is under them can be looked at. */
   aside?: boolean;
+  /** Coda Artifacts: a card the chrome brought up from the foot covers what it is about by this much (px): move the content up. */
+  lift?(by: number): void;
 }
 
 const screenRect = (camera: Camera, box: Box): Rect => {
@@ -556,7 +562,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -569,6 +575,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   const showResolved = comments.store((s) => s.showResolved);
   const listOpen = comments.store((s) => s.listOpen);
   const panelArea = comments.adapter.usePanelArea?.(active);
+  const chrome = useNearChrome();
   // A dragged pin's offset from its place.
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
 
@@ -634,6 +641,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   );
   const select = (id: string | null): void => comments.store.getState().setActive(id);
   const open = focus?.thread ? focus : undefined;
+  /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
+  const spotAt = (screen: Point): NearSpot => {
+    if (lit) return screenBox(camera, lit);
+    const box = pinBox(screen, viewport);
+    return { left: box.left, top: box.top, width: PIN, height: PIN };
+  };
+  // A card with a panel stays beside what the panel changes.
+  const nearby = panelArea === undefined ? chrome : null;
 
   return (
     <>
@@ -684,7 +699,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
           );
         })}
         {pileSet && !aside ? (
-          <div style={{ display: 'contents', pointerEvents: 'auto' }}>
+          <div data-ca-keep="" style={{ display: 'contents', pointerEvents: 'auto' }}>
             <EdgePiles
               piles={pileSet}
               onOpen={(id) => {
@@ -694,7 +709,12 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
             />
           </div>
         ) : null}
-        {open ? (
+        {open && nearby ? (
+          <NearCard key={open.key} chrome={nearby} at={spotAt(open.screen)} about={open.key} onClose={() => select(null)} reveal={lift}>
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
+          </NearCard>
+        ) : null}
+        {open && !nearby ? (
           <CommentPopover
             key={open.key}
             pin={pinBox(open.screen, viewport)}
@@ -717,7 +737,18 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
             onClick={() => comments.store.getState().setDraft(one.anchor)}
           />
         ))}
-        {lost ? (
+        {lost && chrome ? (
+          <NearCard
+            key={`gone:${lost.thread.id}`}
+            chrome={chrome}
+            at={lost.at ? spotAt(toScreenPoint(camera, lost.at.world)) : null}
+            about={lost.thread.id}
+            onClose={() => comments.store.getState().dismissGone()}
+          >
+            {(maxHeight) => <GoneCard comments={comments} thread={lost.thread} maxHeight={maxHeight} />}
+          </NearCard>
+        ) : null}
+        {lost && !chrome ? (
           <CommentPopover
             key={`gone:${lost.thread.id}`}
             viewport={cardViewport}
@@ -730,9 +761,15 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
         {focus && !focus.thread && draft !== null ? (
           <>
             <PinButton pin={pinBox(focus.screen, viewport)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
-            <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
-              {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
-            </CommentPopover>
+            {chrome ? (
+              <NearCard chrome={chrome} at={spotAt(focus.screen)} about={`${focus.world.x},${focus.world.y}`} onClose={() => comments.store.getState().setDraft(null)} reveal={lift}>
+                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              </NearCard>
+            ) : (
+              <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
+                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              </CommentPopover>
+            )}
           </>
         ) : null}
       </CommentsLayer>

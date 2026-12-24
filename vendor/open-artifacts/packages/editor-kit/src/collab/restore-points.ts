@@ -88,19 +88,21 @@ export function createRestorePoints(host: RestorePointsHost): RestorePoints {
       // The card opened, or the thread changed (the agent answered): read again. While the agent has the thread but no
       // restore point is known yet (it may not have written anything yet), the host says when the artifact changed: read then.
       const waiting = before === undefined && thread.agent !== undefined;
-      // The thread this card has read for: what the store still holds from last time is not shown before that.
+      // What this card has read for (the thread as it stood: a new message or round is read again): what the store
+      // still holds from before is not shown until then.
+      const stands = `${thread.id}:${thread.messages.length}:${thread.agent?.status}`;
       const [read, setRead] = useState<string | null>(null);
       useEffect(() => {
         let alive = true;
-        const load = (): void => void refresh().then(() => { if (alive) setRead(thread.id); });
+        const load = (): void => void refresh().then(() => { if (alive) setRead(stands); });
         load();
         const off = waiting ? host.comments()?.onRestorePointsChange?.(load) : undefined;
         return () => {
           alive = false;
           off?.();
         };
-      }, [thread.id, thread.agent?.status, thread.messages.length, waiting]);
-      if (before === undefined || !available || read !== thread.id) return NONE;
+      }, [stands, waiting]);
+      if (before === undefined || !available || read !== stands) return NONE;
       return [
         {
           label: '回到这条之前',

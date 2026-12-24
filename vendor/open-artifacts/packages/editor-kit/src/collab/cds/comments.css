@@ -635,3 +635,15 @@
   .cds-talk-link { padding-block: 6px; margin-block: -6px; }
 }
 
+/* 交给界面外框摆的线程和留话框：外框自己有底和影子，卡片不再叠一层。 */
+.cds-near {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+.cds-near > [data-cds="CommentCard"],
+.cds-near [data-cds="CommentCard"],
+.cds-near > [data-cds="CommentComposer"] {
+  box-shadow: none;
+  border-width: 0;
+}

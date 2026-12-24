@@ -53,6 +53,7 @@ function Grip({ box, label, resize }: { box: Box; label: string; resize: (rect: 
       <div
         className="wb-area-grip"
         data-wb-chrome=""
+        data-ca-keep=""
         aria-hidden="true"
         title={label}
         style={{ transform: `translate(${corner.x}px, ${corner.y}px)` }}
