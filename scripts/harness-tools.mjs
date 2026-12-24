@@ -308,10 +308,12 @@ export async function toolsChecks(h) {
       const seen = await ev(`(() => {
         const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
         const out = [...bar.querySelectorAll('[data-id]')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id);
-        return { out, over: bar.scrollWidth - bar.clientWidth, said: bar.innerText.replace(/\\s+/g, ' ') };
+        const small = [...bar.querySelectorAll('button')].filter((n) => n.getClientRects().length && (n.offsetWidth < 44 || n.offsetHeight < 44)).map((n) => n.dataset.id);
+        return { out, small, over: bar.scrollWidth - bar.clientWidth, said: bar.innerText.replace(/\\s+/g, ' ') };
       })()`);
       await shot(`旧版本条-${now.join('x')}`);
       must(seen.out.length === 0 && seen.over <= 0, `${now.join('x')}：要滑才看得全`, seen);
+      if (IOS) must(seen.small.length === 0, `${now.join('x')}：手指点的按钮缩小了`, seen);
       said.push(`${now.join('x')}「${seen.said}」`);
     }
     await ui.back();

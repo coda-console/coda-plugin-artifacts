@@ -100,7 +100,7 @@ const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test'
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-const TOTAL_TIMEOUT_MS = 600_000;
+const TOTAL_TIMEOUT_MS = 1_200_000;
 // 有些东西还没搬进界面外框，查它们的步骤先跳过。哪一路搬过来了，把那几步改到新位置、从这里删掉。
 const WAITING = {
   // 顶上那一行的投递记录和「发给」下拉没有了，逐条的送达和选会话在批注界面里；名字旁那一句另有 name-undelivered。

@@ -58,7 +58,9 @@ export const CHROME_CSS = `
 .cc-bar.cc-tight { padding: 0 3px; }
 .cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
 .cc-bar.cc-tight .cc-sep { margin: 0 1px; }
-.cc-touch .cc-bar.cc-tight .cc-b { min-width: 36px; }
+/* 手指点的按钮不缩小：两颗箭头往中间那行字上叠一点。 */
+.cc-touch .cc-bar.cc-tight [data-id="prev"] { margin-right: -8px; }
+.cc-touch .cc-bar.cc-tight [data-id="next"] { margin-left: -8px; }
 .cc-bar::-webkit-scrollbar { display: none; }
 .cc-bar > * { flex: none; }
 /* 渐隐是贴在两头的两块，不占地方；后面没有了就看不见。 */
