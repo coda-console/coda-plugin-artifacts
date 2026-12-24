@@ -14,7 +14,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `tune-editor/`（新增） | 参数文件的编辑器：一行画面状态、一张参数清单，点值就地改，正试着的写成 `1800 → 3000`。清单不用 React；界面外框、调整面板、批注、看旧版本用 `editor-kit` 的（`TalkView.tsx`、`tune.ts`、`talk.ts` 是接上它们的）。`pointing.ts` 是在画面里选。`float.tsx` 是弹出去的那块浮窗（`mountFloat`），和参数页用同一套面板、清单和画面状态，弹出、收起时两边带上能撤的步子；`steps.ts` 认撤销键，焦点在面板里也撤得了。没发出去的批注、「想怎么调」按会话和文件存草稿；发送认发起时选着的会话；右上的眼睛藏起行尾的标记。 |
+| `tune-editor/`（新增） | 参数文件的编辑器：一行画面状态、一张参数清单，点值就地改，正试着的写成 `1800 → 3000`。清单不用 React；界面外框、调整面板、批注、看旧版本用 `editor-kit` 的（`TalkView.tsx`、`tune.ts`、`talk.ts` 是接上它们的）。`pointing.ts` 是在画面里选。`float.tsx` 是弹出去的那块浮窗（`mountFloat`），和参数页用同一套面板、清单和画面状态，弹出、收起时两边带上能撤的步子，点了收起、停回去当场就不动了、只交一次；`steps.ts` 认撤销键，焦点在面板里也撤得了。没发出去的批注、「想怎么调」按会话和文件存草稿；发送认发起时选着的会话；右上的眼睛藏起行尾的标记。 |
 | `runtime/src/capabilities.ts` | 新增 `params`（现在的值、就地改、撤销重做，`steps`、`merge` 把撤销的步子带到同一份文件的另一页）和 `live`（画面的状态，允许、不接、重新载入，在画面里选，弹成浮窗的 `float`、`onHome`）两项能力；`ProposalsCapability` 加可选的 `drawn`、`cleared`：编辑器把效果画上了、收起了各叫一次，宿主据此往外发。 |
 | `editor-kit/src/collab/talk-chrome.ts`（新增）、`react.ts` | 右上「批注」的数、全部批注那一块接到外框上：原来是 `markdown-editor/src/chrome/talk.tsx`，参数页也要，挪过来共用，导出 `connectTalk`。下面几节里写在 `markdown-editor/src/chrome/talk.tsx` 名下的改动，现在都在这一份里。 |
 | `markdown-editor/src/chrome/mount.ts`、`chrome/talk.tsx`（删除） | 改用上面那份。 |
