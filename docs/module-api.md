@@ -1520,9 +1520,9 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ## 16. 参数文件接运行中的画面
 
-实现：格式适配器 `lib/formats/tune.mjs`，转发口 `lib/live/`（只认「编号 → 取值」），两者之间 `lib/tuning.mjs`。给助手的用法在技能 `tune`。
+实现：格式适配器 `lib/formats/tune.mjs`，转发口 `lib/live/`（只认「编号 → 取值」，`parts.mjs` 记每张画面自己报过什么），两者之间 `lib/tuning.mjs`。给助手的用法在技能 `tune`。
 
-**参数文件（`.tune`）**：一层 JSON 对象，值只有数（有限）、字、真假；键名非空、不含控制字符、不能是 `__proto__`、不能写两遍；最多 200 个键、64 KB。不合的文件读不了（`bad_file`）。一个键一个文档 `keys/<键名>` → `{ "value": … }`。两边改不同的键自动合，同一个键按文件里的算。写回保住键的顺序、缩进和没改的值的写法；新键接在最后。批注、版本、比较、恢复、面板（`kit`：`get`、`set`、`toward`；`at` 是参数名）和别的格式一样。
+**参数文件（`.tune`）**：一层 JSON 对象，值只有数（有限）、字、真假；键名非空、不含控制字符、不能是 `__proto__`、不能写两遍；最多 200 个键、64 KB。不合的文件读不了（`bad_file`）。一个键一个文档 `keys/<键名>` → `{ "value": … }`。两边改不同的键自动合，同一个键按文件里的算。写回保住键的顺序、缩进和没改的值的写法；新键接在最后。批注、版本、比较、恢复、面板（`kit`：`get`、`set`、`toward`；`at` 是参数名）和别的格式一样。批注的 `anchor` 是空串，指着哪几个参数写在 `location.keys`；人从画面里点过来的另有 `location.from`（那样东西的名字，可省），信里多一句「从画面里的「主角」点过来」。没有 `keys` 的是整份。
 
 ### 视图用的路由
 
@@ -1536,16 +1536,21 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `POST /files/<编号>/live/reload` | `{}` | `{ pages }`：让接着的页面重新载入，发给了几张 |
 | `POST /files/<编号>/live/values` | `{ view, values, version }` | `{ pages }`：看效果 |
 | `POST /files/<编号>/live/release` | `{ view }` | `{ released }`：收回这个视图试着的取值；不是它的（别的视图后来盖过了）为 `false` |
+| `POST /files/<编号>/live/pick` | `{ view }` | `{ live: 状态 }`：请人在画面里点一样东西。别的视图正等着的，归后按的 |
+| `POST /files/<编号>/live/unpick` | `{ view }` | `{ live: 状态 }`：不等了；不是这个视图按的不动 |
 
 `port` 是开发服务器的端口，1～65535 的整数，不能是转发口自己。
 
-**事件流**：`GET /files/<编号>/events?since=…&epoch=…&live=<view>`。参数文件的事件流另带 `{ "type": "live", "live": 状态 }`：连上时发一次现在的，之后一变就发。它**不带 `seq`、`epoch`**，不参与续传。`view` 是视图自己取的编号（`[A-Za-z0-9_.:-]`，最长 100），每个打开的视图一个。
+**事件流**：`GET /files/<编号>/events?since=…&epoch=…&live=<view>`。参数文件的事件流另带 `{ "type": "live", "live": 状态 }`：连上时发一次现在的，之后一变就发。点到了谁是另一种 `{ "type": "picked", "parts": [{ "name", "keys" }] }`，从上到下，只发给按了 `pick` 的那个视图；点在没登记的地方是空的。两种都**不带 `seq`、`epoch`**，不参与续传。`view` 是视图自己取的编号（`[A-Za-z0-9_.:-]`，最长 100），每个打开的视图一个。
 
 **状态**：
 
 ```json
 { "listening": true, "problem": null, "current": 5173, "elsewhere": false,
-  "pending": [], "allowed": [5173], "pages": 1, "trying": false }
+  "pending": [], "allowed": [5173], "pages": 1,
+  "trying": false, "tryingBy": null, "pickingBy": null,
+  "screens": [{ "late": false, "failed": null, "parts": [{ "name": "主角", "keys": ["gravity"] }] }],
+  "unread": [] }
 ```
 
 | 字段 | 意思 |
@@ -1556,19 +1561,26 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `pending` | 打开过链接、在等人点头的端口。每个给「允许」和「不再接」 |
 | `allowed` | 点过头的端口。可以「不再接」；不是 `current` 的可以再 `allow` 换过去 |
 | `pages` | 接上了几张画面 |
-| `trying` | 页面现在拿的是某个视图试着的取值，不是文件里的 |
+| `trying`、`tryingBy` | 页面现在拿的是某个视图试着的取值，不是文件里的；是哪个视图 |
+| `pickingBy` | 哪个视图正等人在画面里点，没有为 `null` |
+| `screens` | 接着的每张画面自己报的：`late` 推过去 2 秒还没用上（藏在后台的、从没报过的不算），`failed` 套用时抛的错，`parts` 登记的东西 |
+| `unread` | 没有一张画面认得的参数。画面没调过 `window.tune` 的不算；没有画面接着时是空的 |
 
 **看效果（`values`）**：`values` 是整份取值（`键名 → 值`），规则同文件；不写文件、不成版本。`version` 是算这份取值时快照的版本号（快照里是 `null` 时给 `null`）。
 
 - 版本对不上（比如刚采纳过、外部改过）回 409 `stale`，带 `current`：按新的快照重算再发。
 - 这个 `view` 没有开着的事件流回 503 `unavailable`。
 - 两个视图同时发，后到的算数。
-- 页面跟回文件里的值：这个视图 `release`、它的事件流全断了、文件里的值变了（采纳、撤销、恢复、外部改动）。事件流重连之后面板还开着的话，视图要再发一次。
+- 只记和文件不一样的那几个。试着的时候文件变了：别的参数用新的，试着的留着，合在一起推一次，画面不会跳回去再跳回来；被文件改了的那个参数不再试。
+- 页面跟回文件里的值：这个视图 `release`、它的事件流全断了、试着的都被文件改掉了。事件流重连之后面板还开着的话，视图要再发一次。
+
+**在画面里选（`pick`）**：30 秒没点、`unpick`、那个视图的事件流全断了、人在画面里按 Esc，都算取消。有几张画面时先点到的算数。画面断了线，重连后还在等的补问一次。
 
 ### 视图这一侧
 
 - **`params`**（`capabilities/params.mjs`）：现在的每个值、就地改、撤销重做。编辑器看到的是模块那一份盖上这一页还没从事件流回来的改动。写经 `db` 能力的 `write`（重发、对账、保存状态都在那里），一次一批，没送到就隔一会儿再送；一批里有被拒的拆开送，被拒的收回并说一句。撤销一步只放回还停在自己值上的参数，别人之后改过的不动；面板的采纳也是一步，结果没弄清之前撤销等着。
-- **`live`**（`capabilities/live.mjs`）：画面的状态跟着文件的那条事件流走；`allow`、`deny`、`reload` 只在人点的时候调。推取值一次只有一个请求在路上，回来后只发最新的，`release` 排在同一处。409 不重发，等面板按新快照重算；503 和断线隔一会儿再送；事件流重连后面板还开着就再发一次。
+- **`live`**（`capabilities/live.mjs`）：画面的状态跟着文件的那条事件流走；`allow`、`deny`、`reload`、`pick` 只在人点的时候调；点到的经 `onPicked` 交出。推取值一次只有一个请求在路上，回来后只发最新的，`release` 排在同一处。409 不重发，等面板按新快照重算；503 和断线隔一会儿再送；事件流重连后面板还开着就再发一次。
+- **批注**（`capabilities/param-comments.mjs`）：`location.keys`、`from` 和编辑器的锚字符串之间的换算；和文档共用外面那一层（`anchored-comments.mjs`）。
 - **效果往外发的口子**（`capabilities/proposals.mjs` 的 `outward`）：编辑器画上面板的效果时叫 `drawn`、收起时叫 `cleared`，各叫一次。它不认识参数文件，别的格式接上也能用；没接就什么都不做。
 - 格式的能力可以带 `stream`（事件流另带的查询参数），参数文件用它带上 `live=<view>`。
 
@@ -1581,18 +1593,33 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 地址 | 做什么 |
 | --- | --- |
 | `GET /__tune/open?file=<编号>&port=<端口>[&to=<路径>]` | 给人点的链接。点过头的：换成接它，302 到 `to`（默认 `/`）。没点过头的：记进 `pending`，回一页话，每 2 秒自己再看一次，点了头就接着打开 |
-| `GET /__tune/tune.js` | 页面引的脚本：`window.tune(params, apply)` |
-| `GET /__tune/events?for=<编号>:<端口>` | 给页面推取值（SSE）。`data: { seq, values }`；`event: reload`；不是现在接着的回 `event: gone` |
+| `GET /__tune/tune.js` | 页面引的脚本：`window.tune(params, apply)`、`window.tune.part(name, { params, on, box })` |
+| `GET /__tune/events?for=<编号>:<端口>` | 给页面推取值（SSE）。先发 `event: screen` `{ key }`（这一代的编号，每次接上换一个）；`data: { seq, values }`；`event: reload`；`event: pick`、`unpick` `{ n }`；不是现在接着的回 `event: gone` |
+| `POST /__tune/report?key=<这一代的编号>` | 页面往回报，见下。成了回 204 |
 | 别的 | 原样转给 `current` 那个端口（先试 127.0.0.1 再试 ::1）；没接着回 503 一页话，上游连不上回 502 一页自己会重试的话 |
 
 这个口上**没有**点头的路由，页面和助手都走不到 `allow`。
 
 - 进来的请求先核对 `Host`（只认 `127.0.0.1`、`localhost` 加本端口），带 `Origin` 的要是自己，`Sec-Fetch-Site` 说来自别处的只放行整页打开。
+- 除了 `report`，`/__tune/` 下只收 GET（别的 405）。
 - 转给上游时 `Host`、`Origin`、`Referer` 换成 `localhost:<端口>`；指向上游自己的绝对跳转改成相对地址；路径里带 `/__open-in-editor` 的不转。
 - 不转 WebSocket 升级，不听别的地址，不替不认 Range 的上游切片。
 
 点过的头、在等的、正接着哪一个记在状态目录的 `live.json` 里。
 
+**页面往回报**。这个口原来只收 GET、页面不往回写。改了是因为两件事只有页面自己知道：推过去的值用上了没有，人点到的是哪样东西。不走 GET：上面的核对放行别处点过来的整页 GET，会留下东西的请求不能走它。
+
+正文是 `{ applied, failed, tuned, hidden, missing, parts?, hit? }`：用上了第几次推送、套用时抛的错、调过 `window.tune` 没有、藏在后台没有、没认出的参数、登记的东西 `[{ name, keys }]`（变了才带）、点到了谁 `{ n, names }`（人按了 Esc 是 `{ n, stop: true }`）。
+
+- 先看类型和编号，再读正文：不是 `application/json` 回 415，编号不是正接着的回 404，超过 64 KB 回 413，不是对象回 400，一张画面一秒超过 20 次回 429。带 `Origin`、`Sec-Fetch-Site` 的照上面核对。
+- 编号是 128 位随机数，只在事件流里给，断线就作废，报过的一起忘掉。
+- 上限：100 样东西，名字 40 字，每样 20 个参数。名字压成一行、去掉控制字符，到哪都当纯文本。
+- 全在内存，不写文件、不进记录。都是页面自己说的，只当线索；它碰不到「允许」，也改不了取值和文件。
+
 ### `propose` 的回答
 
-`.tune` 的回答另带 `live: { link, note, problem? }`：`link` 形如 `http://127.0.0.1:47831/__tune/open?file=<编号>&port=PORT`，`PORT` 由助手填。
+`.tune` 的回答另带 `live: { link, note, problem? }`：`link` 形如 `http://127.0.0.1:47831/__tune/open?file=<编号>&port=PORT`，`PORT` 由助手填。有画面接着时另带下面 `versions` 那几样。
+
+### `versions` 的回答
+
+有画面接着的 `.tune` 另带 `live: { screens, unread?, unclaimed? }`：每张画面用上了第几版（`version`，和旁边 `current` 对得上就是跟上了；正试着的另有 `trying`）、`late`、`error`、登记的东西 `parts: [{ name, params, unknown? }]`（`unknown` 是登记时写了、文件里没有的键）；`unread` 是没有画面认得的参数，`unclaimed` 是登记的东西都没提到的参数。

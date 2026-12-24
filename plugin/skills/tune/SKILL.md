@@ -39,7 +39,30 @@ description: Coda Artifacts 的可调参数（.tune）用法：做小游戏、�
 ```
 
 - 推来的值**改在 `params` 这个对象上**，只改本来就有、类型一样的键。要每帧、每次动作现读 `params.gravity`，别开局抄一份。
+- **`tune.js` 放在页面所有脚本前面**。放后面，人「在画面里选」的时候游戏会先收到那一下。
 - 没装插件、不经转发口打开时这个脚本不存在，`window.tune?.` 什么都不做，页面照常跑。
+
+## 登记画面里的东西
+
+登记以后，人在参数页点「在画面里选」，再点画面里的角色，管它的那几个参数就亮出来，还能就着它说一句。
+
+```js
+// 画布里的：box 用画布自己的像素（canvas.width 那套）
+window.tune?.part?.('主角', { params: ['gravity', 'jumpSpeed'], on: canvas,
+  box: () => player.alive ? { x: player.x, y: player.y, w: player.w, h: player.h } : null });
+window.tune?.part?.('敌人', { params: ['enemySpeed'], on: canvas, box: () => enemies.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })) });
+// 普通网页：直接给元素；会重画的给函数
+window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.querySelector('h1') });
+```
+
+- 名字用人的话。`params` 写文件里的键名。一样东西登记一次就行；同名再登记是换成新的。
+- `box` 是一个元素，或一个函数，回答框、元素、它们的数组，看不见时 `null`。只在人点的那一刻调，写现在的位置。
+- 画布有镜头、缩放，或按屏幕像素比放大过的，框要照画的时候同样换算：`x: (player.x - camera.x) * scale * ratio`。
+- 同一张画布里后登记的在上；不是这个顺序时在框里加 `z`，大的在上。
+
+`coda-artifacts_artifact_versions({ file: "feel.tune" })` 在有画面接着时多一个 `live`，可以自己查接对了没有：`screens` 里每张画面用上了第几版、出没出错、登记了什么（`unknown` 是文件里没有的键名），`unread` 是页面没认出的参数（多半是名字或类型对不上），`unclaimed` 是没有哪样东西提到的参数。
+
+批注里写着「从画面里的「主角」点过来」的，说的就是那样东西。
 
 ## 交面板
 
