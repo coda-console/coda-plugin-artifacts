@@ -182,6 +182,24 @@ test('刚带过去、停在哪还没量好就换文件：记带过去之前', ()
   }
 });
 
+test('气泡刚带到、停在哪还没认好人就滚走：不拉回去', () => {
+  for (const settled of [true, false]) {
+    const it = world();
+    it.bubble(100, false);
+    it.scroll(2300);
+    if (settled) it.settle();
+    it.close('bubble');
+    assert.equal(it.scroller.scrollTop, 2300, `${settled}`);
+  }
+  // 这两帧里气泡让出地方、被夹回一点，不算人滚的。
+  const it = world();
+  it.bubble(100, false);
+  it.borrow.reflow(() => it.scroll(1950));
+  it.settle();
+  it.close('bubble');
+  assert.equal(it.scroller.scrollTop, 400);
+});
+
 test('两样都开着，不分先后：换文件记人停的那处', () => {
   for (const order of [['panel', 'bubble'], ['bubble', 'panel'], ['bubble', 'panel', 'bubble']]) {
     const it = world();

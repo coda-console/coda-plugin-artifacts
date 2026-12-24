@@ -793,4 +793,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `sheet.ts` | 记下的一处多答一句 `where`；正好在那一行头上插几行时认原来那几个字。`spot()` 没有用处了，删掉。 |
 | `preview.ts`、`block-mark.ts`（新增） | 记下的一块跟过正文改动的话，重画掉了按正文位置再认（原来别人一改就认不出、不回去）；没跟过改动的照旧。同样多答 `where`，删掉 `spot()`。 |
 | `steady.ts` | 「最顶上」那一处挪出来给 `borrow.ts` 共用。 |
-| `document.tsx`、`tune.tsx`、`tuning.ts` | 接线。预览重画前后跟账本说一声；气泡、面板里头的滚动不算人滚了正文。 |
+| `document.tsx`、`tune.tsx`、`tuning.ts` | 接线。预览重画前后跟账本说一声；批注卡片里头的滚动不算人滚了正文。 |

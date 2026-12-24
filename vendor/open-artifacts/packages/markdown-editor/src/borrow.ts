@@ -38,8 +38,13 @@ interface Loan {
   sheet: Pick<Sheet, 'scroller' | 'hold'>;
   /** 人停在哪。 */
   home: Spot;
-  /** 我们挪到了哪；刚挪完、字可能还没画出来的那两帧是 null，也算停在挪到的地方。 */
+  /** 我们挪到了哪；刚挪完、字可能还没画出来的那两帧是 null。 */
   landed: Spot | null;
+  /**
+   * 那两帧里认什么：气泡挪完当场记下滚动位置，这中间人滚走了就不拉回来；「调整」带过去以后正文还要自己排一下
+   * （null），滚轮和手指另由 `drop` 听着。
+   */
+  at: number | null;
   /** 最后一回是谁挪的。 */
   last: Holder | null;
 }
@@ -49,7 +54,11 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
   const held = new Map<Holder, Spot | null>();
   let loan: Loan | null = null;
   let turn = 0;
-  const standing = (): boolean => loan !== null && loan.sheet === sheet() && (loan.landed === null || loan.landed.still());
+  const standing = (): boolean => {
+    if (!loan || loan.sheet !== sheet()) return false;
+    if (loan.landed) return loan.landed.still();
+    return loan.at === null || Math.abs(loan.sheet.scroller.scrollTop - loan.at) < 2;
+  };
   const forget = (): void => {
     loan = null;
     for (const who of held.keys()) held.set(who, null);
@@ -58,7 +67,9 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
     const mine = ++turn;
     now.landed = null;
     later(2, () => {
-      if (loan === now && mine === turn) now.landed = sheet().hold(null);
+      if (loan !== now || mine !== turn) return;
+      if (standing()) now.landed = sheet().hold(null);
+      else forget();
     });
   };
   return {
@@ -74,9 +85,10 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
       if (!held.has(who)) held.set(who, null);
       run();
       if (page.scroller.scrollTop === from) return;
-      loan ??= { sheet: page, home: here, landed: null, last: null };
+      loan ??= { sheet: page, home: here, landed: null, at: null, last: null };
       if (loan.last !== who || !held.get(who)) held.set(who, here);
       loan.last = who;
+      loan.at = who === 'bubble' ? page.scroller.scrollTop : null;
       settle(loan);
     },
     close(who) {
@@ -94,15 +106,18 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
       // 面板还开着、收起的是后挪的气泡：退回面板那一处。别的情形不动，还开着的那一样正看着它那段字。
       if (who === 'bubble' && from && loan.last === who) {
         loan.last = null;
+        // 回去那一下下一帧才滚到，先不认位置。
+        loan.at = null;
         from();
         settle(loan);
       }
     },
     drop: forget,
     reflow(change) {
-      const ours = loan?.landed && standing() ? loan : null;
+      const ours = standing() ? loan : null;
       change();
-      if (ours) ours.landed = sheet().hold(null);
+      if (ours?.landed) ours.landed = sheet().hold(null);
+      else if (ours && ours.at !== null) ours.at = ours.sheet.scroller.scrollTop;
     },
     map(changes) {
       for (const spot of new Set([loan?.home, loan?.landed, ...held.values()])) spot?.map(changes);

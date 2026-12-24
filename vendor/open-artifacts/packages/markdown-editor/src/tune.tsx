@@ -218,9 +218,9 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     // 换了编辑、预览：等滚动停到原处了按现在的样子画。
     const modes = new MutationObserver(() => requestAnimationFrame(() => effect.redraw()));
     modes.observe(preview, { attributes: true, attributeFilter: ['hidden'] });
-    // 人在正文上滚轮、滑手指：之前记的原处作废（只比位置认不出滚开又滚回来的）。气泡、面板里头的滚动不算。
+    // 人在正文上（连同盖着效果的那一层）滚轮、滑手指：之前记的原处作废。批注卡片里头的滚动不算。
     const flicked = (event: Event): void => {
-      if (sheet().scroller.contains(event.target as Node)) visit.drop();
+      if (!(event.target as Element).closest?.('[data-md-cards]')) visit.drop();
     };
     for (const type of ['wheel', 'touchmove'] as const) page.addEventListener(type, flicked, { capture: true, passive: true });
 
