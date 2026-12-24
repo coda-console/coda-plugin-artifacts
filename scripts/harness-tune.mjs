@@ -437,6 +437,8 @@ async function escape(where = frame) {
   for (const type of ['rawKeyDown', 'keyUp']) await where.call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await where.evaluate('new Promise((done) => setTimeout(done, 50))'); // 外框等这一下传完了才收块
 }
+/** 输入法刚收尾时的那一下键（WebKit：键码 229，已经不算在组字）。按在有焦点的那一处。 */
+const composing = (key) => ev(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, keyCode: 229, bubbles: true, cancelable: true, composed: true }))`);
 const chrome = chromeTools({ ev, until, sleep, click, IOS, escape, press: (x, y) => frame.click(x, y), shot: async () => {} });
 
 step('端口被别的程序占着：照实说，清单照样能用', async () => {
@@ -649,8 +651,13 @@ step('就地改：点值、打字、回车，画面跟着变，能撤；不是�
   // 点到别处也算改完；Esc 不要了。
   await click('[data-value="offset"]');
   await frame.type('-3');
+  await composing('Enter');
+  await composing('Escape');
+  assert.equal(await ev(`document.activeElement.value`), '-3', '组字时的回车、Esc 把框收了');
   await click('[data-key="gravity"] .tn-name');
   await wordIs('offset', '-3');
+  await composing('Escape');
+  assert.deepEqual(await rowsWith('tn-picked'), ['gravity'], '组字时的 Esc 放开了选中的');
   await act('undo');
   await wordIs('offset', '-12');
 });
@@ -1018,6 +1025,9 @@ step('在浮窗里选：缩成一条让开画面，刚才被它盖着的也点�
   assert.ok(!(y > small.y && y < small.y + small.h), '缩了还盖着');
   assert.match(await inFloat(() => ev(`document.querySelector('.tf-ask').innerText`)), /在画面里点一下/);
   await shotFloat('浮窗等着点');
+  await inFloat(() => composing('Escape'));
+  await sleep(100);
+  assert.ok((await cardAt()).h < 60, '组字时的 Esc 把「在画面里点」取消了');
   await screen.evaluate('window.heard.length = 0');
   await screen.click(x, y);
   await until('展开了', async () => (await cardAt()).h > 100);
