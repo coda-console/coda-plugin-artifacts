@@ -5,6 +5,7 @@
  */
 import type { ChangeDesc } from '@codemirror/state';
 import type { Sheet, Spot } from './sheet.ts';
+import type { Loan } from './whereabouts.ts';
 
 export interface Visit {
   /** 「调整」开着没有（可以反复说）。 */
@@ -18,6 +19,8 @@ export interface Visit {
   drop(): void;
   /** 别人的改动、采纳进了正文：记着的地方跟着走。 */
   map(changes: ChangeDesc): void;
+  /** 这一趟现在还欠着的回去（换文件时问）。 */
+  loan(): Loan | null;
 }
 
 export interface VisitHost {
@@ -33,14 +36,28 @@ export interface VisitHost {
   later(frames: number, run: () => void): void;
 }
 
+/** `mine` 是我们挪完停在哪；刚挪完、还没量好的那两帧是 `'moving'`，这时收起也算只被我们挪过。 */
+interface Trip {
+  sheet: Pick<Sheet, 'hold'>;
+  before: Spot;
+  mine: Spot | 'moving' | null;
+  away: boolean;
+}
+
 /** 尺寸连着这么多帧一样算稳了；最多等这么多帧。 */
 const STEADY = 3;
 const PATIENCE = 30;
 
 export function createVisit({ sheet, resting, size, busy, later }: VisitHost): Visit {
-  /** `mine` 是我们挪完停在哪；刚挪完、还没量好的那两帧是 `'moving'`，这时收起也算只被我们挪过。 */
-  let trip: { sheet: Pick<Sheet, 'hold'>; before: Spot; mine: Spot | 'moving' | null; away: boolean } | null = null;
+  let trip: Trip | null = null;
   const still = (mine: Spot | 'moving'): boolean => mine === 'moving' || mine.still();
+  /** 要不要回、回哪：没放弃、挪过、还是那一种看法；`here` 是眼前还停在挪到的地方。收起和换文件问的是同一句。 */
+  const owed = (one: Trip | null): Loan | null => {
+    if (!one || one.away || !one.mine || sheet() !== one.sheet) return null;
+    const { before, mine } = one;
+    // 差在 8 像素里算没动，和 `Spot.still` 一样。
+    return { before, mine: mine === 'moving' ? null : mine, here: () => still(mine), near: (off) => Math.abs(off) <= 8 };
+  };
   /** 收起以后那一下回去排着队时又开了：不回了。 */
   let turn = 0;
   /** 连着叫了几回「带过来」：只办最后一回。 */
@@ -59,7 +76,8 @@ export function createVisit({ sheet, resting, size, busy, later }: VisitHost): V
       const mine = ++turn;
       // 正文这时刚变回原来的宽：等眼前头一段归位了再认。
       later(3, () => {
-        if (mine === turn && sheet() === done.sheet && still(done.mine!) && !busy()) done.before();
+        const loan = owed(done);
+        if (mine === turn && loan?.here() && !busy()) loan.before();
       });
     },
     bring(scroll) {
@@ -91,5 +109,6 @@ export function createVisit({ sheet, resting, size, busy, later }: VisitHost): V
       trip?.before.map(changes);
       if (trip?.mine && trip.mine !== 'moving') trip.mine.map(changes);
     },
+    loan: () => owed(trip),
   };
 }

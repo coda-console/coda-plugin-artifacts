@@ -54,7 +54,11 @@ export interface Spot {
   (): void;
   still(): boolean;
   map(changes: ChangeDesc): void;
+  /** 不滚回去，只说那一处在哪；认不出了是 null。 */
+  where(): Where | null;
 }
+/** 记下的时候停在顶上，或者：第 `at` 个字那一行打头，`height` 回答那时别处的字离 scroller 顶多高。 */
+export type Where = 'top' | { at: number; height(at: number): number | undefined };
 /** 差在这几个像素里算没动（行高重新量过会有零头）。 */
 const STILL = 8;
 
@@ -160,6 +164,7 @@ export function sourceSheet(view: EditorView): Sheet {
     sight: (y) => view.lineBlockAtHeight(y - view.documentTop).from,
     hold(range) {
       const { top, bottom } = scroller.getBoundingClientRect();
+      const atTop = scroller.scrollTop <= 1;
       const heightOf = (at: number): number | undefined => view.coordsAtPos(Math.min(at, view.state.doc.length), 1)?.top;
       let at = range?.from ?? -1;
       let was = at < 0 ? undefined : heightOf(at);
@@ -179,6 +184,14 @@ export function sourceSheet(view: EditorView): Sheet {
           return was !== undefined && now !== undefined && Math.abs(now - was) <= STILL;
         },
         map: (changes: ChangeDesc) => void (at = changes.mapPos(Math.min(at, changes.length))),
+        where: (): Where | null => {
+          if (atTop) return 'top';
+          if (was === undefined) return null;
+          const from = Math.min(at, view.state.doc.length);
+          // 按行块的顶算相对远近：没画出来的行也问得到。
+          const lineTop = (p: number): number => view.lineBlockAt(Math.min(p, view.state.doc.length)).top;
+          return { at: from, height: (p) => was - top + lineTop(p) - lineTop(from) };
+        },
       });
     },
     spot() {

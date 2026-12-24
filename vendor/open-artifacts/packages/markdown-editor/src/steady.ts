@@ -1,5 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件，原来在 sheet.ts 里。见 vendor/open-artifacts/CHANGES.md。
-import type { Sheet, Spot } from './sheet.ts';
+import type { Sheet, Spot, Where } from './sheet.ts';
 
 /** 滚动停下来这么久，记一次眼前是哪（毫秒）。 */
 const SETTLE_MS = 80;
@@ -31,7 +31,7 @@ export function steady(sheet: Sheet): { (): void; resting(): Spot } {
   observer.observe(scroller);
   scroller.addEventListener('scroll', later, { passive: true });
   /** 最顶上那一处：没有哪一行要对齐。 */
-  const top: Spot = Object.assign(() => void (scroller.scrollTop = 0), { still: () => scroller.scrollTop <= 1, map: () => {} });
+  const top: Spot = Object.assign(() => void (scroller.scrollTop = 0), { still: () => scroller.scrollTop <= 1, map: () => {}, where: (): Where => 'top' });
   const stop = (): void => {
     clearTimeout(timer);
     observer.disconnect();

@@ -8,12 +8,15 @@
 import { toast } from '@openartifactsai/ui';
 import { createComments, createRestorePoints, localDrafts, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
+import type { ChangeDesc } from '@codemirror/state';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
+import { createBorrow } from './borrow.ts';
 import type { Box, Sheet } from './sheet.ts';
 import { createKeeper, draftSlot } from './keeper.ts';
 import { post } from './posting.ts';
 import type { Panels } from './tuning.ts';
+import type { Loan } from './whereabouts.ts';
 
 /** 窄于它，气泡贴底。 */
 const NARROW = 600;
@@ -47,6 +50,10 @@ export interface Remarks {
   show(sheet: Sheet): void;
   /** 正文改了这几处。 */
   moved(hunks: readonly TextHunk[], byPerson: boolean, before: () => string): void;
+  /** 正文改了：气泡记着的原处跟着走。 */
+  map(changes: ChangeDesc): void;
+  /** 气泡带过正文的几段路（换文件时问）。 */
+  loans(): Loan[];
   /** 画面动了（重排、滚动、改大小）：下一帧重新量。 */
   measure(): void;
   /** 文件里已经是编辑器里这份。 */
@@ -220,13 +227,7 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
 
   /* ---- 引着的那段字：标出来、带进看得见的地方，关掉时回到原处 ---- */
 
-  let borrowed: { scroller: HTMLElement; back: () => void; at: number } | null = null;
-  const giveBack = (): void => {
-    const loan = borrowed;
-    borrowed = null;
-    // 人自己滚过就不动了。
-    if (loan && Math.abs(loan.scroller.scrollTop - loan.at) < 2) loan.back();
-  };
+  const borrowed = createBorrow((run) => void requestAnimationFrame(run));
   const light = (): void => {
     const id = openId();
     sheet?.light(id && !layout.getState().aside ? keeper.at(id) : null);
@@ -249,22 +250,19 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
       if (quote.top >= EDGE && quote.bottom <= bottom) return;
       const room = bottom - EDGE;
       const wanted = size >= room ? EDGE : EDGE + (room - size) * (docked() ? 0.5 : 0.3);
-      const { scroller } = sheet;
-      const from = scroller.scrollTop;
-      const back = borrowed?.scroller === scroller ? borrowed.back : sheet.spot();
+      const target = sheet;
       const y = page.getBoundingClientRect().top + wanted;
-      sheet.put(range.from, y);
-      // 预览里引着的字开头可能是没画出来的记号，认的是整块的顶：按这段字自己再对一下。
-      scroller.scrollTop += (sheet.box(range)?.top ?? y) - y;
-      if (scroller.scrollTop !== from) borrowed = { scroller, back, at: scroller.scrollTop };
+      borrowed.move(target, () => {
+        target.put(range.from, y);
+        // 预览里引着的字开头可能是没画出来的记号，认的是整块的顶：按这段字自己再对一下。
+        target.scroller.scrollTop += (target.box(range)?.top ?? y) - y;
+      });
     });
   };
   const makeRoom = (): void => {
     const height = isOpen() && docked() ? card + EDGE + Math.max(0, page.clientHeight - layout.getState().height) : 0;
-    const ours = borrowed && Math.abs(borrowed.scroller.scrollTop - borrowed.at) < 2 ? borrowed : null;
-    page.style.setProperty('--md-card', `${height}px`);
     // 让出的地方变少时浏览器把滚动位置往回夹，那不是人滚的：照夹完的记着。
-    if (ours) ours.at = ours.scroller.scrollTop;
+    borrowed.resize(() => page.style.setProperty('--md-card', `${height}px`));
   };
 
   /* ---- 锚跟着正文走，该存的存 ---- */
@@ -307,7 +305,7 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     if (held) hold();
     const [now, was] = [idOf(state), idOf(before)];
     if (now !== was) {
-      if (now === null) giveBack();
+      if (now === null) borrowed.giveBack();
       card = 0;
       makeRoom();
       light();
@@ -343,7 +341,7 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
       if (sheet === next) return;
       sheet?.light(null);
       sheet?.scroller.removeEventListener('scroll', measure);
-      borrowed = null;
+      borrowed.forget();
       choosing = null;
       sheet = next;
       sheet.scroller.addEventListener('scroll', measure, { passive: true });
@@ -351,6 +349,8 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
       if (isOpen()) bring();
       measure();
     },
+    map: (changes) => borrowed.map(changes),
+    loans: () => borrowed.loans(),
     moved(hunks, byPerson, before) {
       keeper.moved(hunks, byPerson, before);
       choosing &&= tools.follow(choosing, hunks);

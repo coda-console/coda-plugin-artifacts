@@ -32,7 +32,7 @@ import { quoted, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
-import { createWhereabouts } from './whereabouts.ts';
+import { arrive, createWhereabouts, depart } from './whereabouts.ts';
 
 export type Mode = 'edit' | 'preview';
 
@@ -180,6 +180,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         stepped();
         if (update.docChanged) {
           if (marked) mark();
+          remarks?.map(update.changes);
           // 只是挪撤销历史（退掉几步又原样放回）的那一批，字没变，批注不跟着挪。
           if (remarks && text.tools && !update.state.doc.eq(update.startState.doc)) {
             const mine = update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote));
@@ -410,8 +411,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     remarks?.show(sheets[mode]);
   };
   showMode();
-  const was = whereabouts.back(scope, now());
-  if (was) sheets[mode].put(was.at, sheets[mode].scroller.getBoundingClientRect().top + was.y);
+  arrive(whereabouts, scope, now(), sheets[mode]);
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -534,15 +534,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       settle: settleCaret,
     },
     leaving() {
-      // 收着的（没有高）问不出读到哪，不记。
-      const sheet = sheets[mode];
-      if (sheet.scroller.clientHeight > 0) {
-        const { top } = sheet.scroller.getBoundingClientRect();
-        whereabouts.leave(scope, now(), sheet.reading(), (at) => {
-          const box = sheet.box({ from: at, to: at + 1 });
-          return box ? box.top - top : undefined;
-        });
-      }
+      depart(whereabouts, scope, now(), sheets[mode], [panels.loan?.(), ...(remarks?.loans() ?? [])]);
     },
     close() {
       stopRestore();
