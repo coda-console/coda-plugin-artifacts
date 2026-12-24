@@ -3792,11 +3792,12 @@ check('polish-cuts', '看效果时看得出删了什么：句中删的记号在�
     await put('稍短');
     await scrollLineTo(first, 0, GHOST);
     const was = (await rested(() => lineAt(ref, GHOST))).top;
+    const at = (await lineAt(first, GHOST)).top - (await ev(`document.querySelector('${GHOST} .cm-scroller').getBoundingClientRect().top`));
     await put('最短');
     const gone = (await rested(() => lineAt(ref, GHOST))).top;
     await put('稍短');
     const back = (await rested(() => lineAt(ref, GHOST))).top;
-    return { first, ref, was, gone, back };
+    return { first, ref, at, was, gone, back };
   };
   await put('稍短');
   await scrollLineTo('访客进入', 60, GHOST);
@@ -3832,6 +3833,7 @@ check('polish-cuts', '看效果时看得出删了什么：句中删的记号在�
   near(gone[0].left, line.left, '占位没和正文对齐');
   assert.ok(marker && marker.short >= 0 && marker.short <= 8, `行级的短线不挨着正文：${JSON.stringify(marker)}`);
   for (const one of jumps) {
+    near(one.at, 0, `「${one.first}」没停在最上面`);
     near(one.was, one.gone, `最上面是「${one.first}」时，去掉那一节后「${one.ref}」跳了`);
     near(one.was, one.back, `最上面是「${one.first}」时，拉回来后「${one.ref}」跳了`);
   }
@@ -3936,8 +3938,45 @@ check('polish-tap', '看效果时拖着选字、选中文字都不算点回正�
     // 手机上面板停在下面时外框收起切「编辑」的那一颗：切模式前先收。
     if ((await cards()).length > 0 || (IOS && await blockOpen())) await fold();
   }
+  // 点正文的那一下，手机上有时算点空白（刚滚完不到 150 毫秒的不算），四角跟着藏起来。
+  await corners();
   await mode('编辑');
   if (!IOS) for (const { label, dragged } of seen) assert.deepEqual(dragged, { effect: true, selected: '在前台登记' }, `${label}里拖着选字`);
+});
+
+check('polish-early', '刚换上效果、下一帧还没到就滚：停在滚到的地方，不被拉回去', async () => {
+  const name = await open(POLISH_DOC, { shown: null });
+  const thread = await remark('引子在这里', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...LEAN });
+  await openPanel(thread);
+  // 点一个组合，等那一份盖上、换好的当场（同一帧里）就把 `first` 滚到离顶上 `y` 处，回答停稳以后它在哪。
+  const early = async (preset, first, y, there) => {
+    await ev(`(() => {
+      window.__early = false;
+      const seen = new MutationObserver(() => {
+        const box = document.querySelector('${GHOST} .cm-scroller');
+        if (!box || !(${there})(box.textContent)) return;
+        const line = [...box.querySelectorAll('.cm-line')].find((one) => one.textContent.startsWith(${JSON.stringify(first)}));
+        if (!line) return;
+        seen.disconnect();
+        box.scrollTop += line.getBoundingClientRect().top - box.getBoundingClientRect().top - ${y};
+        window.__early = true;
+      });
+      seen.observe(document.querySelector('.md-source'), { childList: true, subtree: true, characterData: true, attributes: true });
+    })()`);
+    await click('button', preset);
+    await until(`「${preset}」换上时滚过了`, () => ev('window.__early'));
+    return (await rested(() => ev(`(() => {
+      const box = document.querySelector('${GHOST} .cm-scroller');
+      const line = [...box.querySelectorAll('.cm-line')].find((one) => one.textContent.startsWith(${JSON.stringify(first)}));
+      return line ? { y: line.getBoundingClientRect().top - box.getBoundingClientRect().top } : null;
+    })()`))).y;
+  };
+  const drawn = await early('稍短', '访客进入', 60, `(text) => !text.includes('并佩戴访客证')`);
+  const swapped = await early('最短', '## 办理方式', 0, `(text) => text.includes('去掉了')`);
+  await fold();
+  near(60, drawn, '刚盖上效果就滚');
+  near(0, swapped, '刚换一份效果就滚');
 });
 
 check('polish-words', '采纳后那一行一眼读得懂', async () => {

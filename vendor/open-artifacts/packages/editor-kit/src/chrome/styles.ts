@@ -61,8 +61,6 @@ export const CHROME_CSS = `
 /* 手指点的按钮不缩小：两颗箭头往中间那行字上叠一点。 */
 .cc-touch .cc-bar.cc-tight [data-id="prev"] { margin-right: -8px; }
 .cc-touch .cc-bar.cc-tight [data-id="next"] { margin-left: -8px; }
-/* 中间那行字按了没事可做：叠着的那一截归箭头。 */
-.cc-touch .cc-bar.cc-tight [data-id="version"] { pointer-events: none; }
 .cc-bar .cc-b.cc-t.cc-two { flex-direction: column; gap: 0; padding: 0 1px; white-space: pre; font-size: 11px; line-height: 14px; }
 .cc-bar .cc-b.cc-t.cc-two.cc-many { line-height: 10px; }
 .cc-bar::-webkit-scrollbar { display: none; }
@@ -89,6 +87,8 @@ export const CHROME_CSS = `
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
 
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* 只是一段字：没有悬停底色和手形；点按落到它下面，两头的箭头往它上面叠的那一截归箭头。 */
+.cc-b.cc-still { cursor: default; pointer-events: none; }
 .cc-b.cc-t { padding: 0 8px; }
 /* 触屏上点完悬停不走，灰底看着像选中：悬停的样子只给真有指针的。 */
 @media (hover: hover) { .cc-b:hover:not(:disabled) { background: var(--cc-fill); } }

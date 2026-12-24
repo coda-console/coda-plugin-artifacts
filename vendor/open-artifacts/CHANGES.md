@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：换上效果当场滚到位
+## 2026-12-25：点一下以后程序滚的不藏四角；压在底边下面的批注气泡照样看得见；旧版本那条的时间不再像按钮
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/effect.ts` | 换上、换掉、收起效果时当场量好行高、滚到位，不等下一帧：机器慢时一帧能隔上一两百毫秒，这中间人滚过的会被拉回去。 |
+| `editor-kit/src/chrome/swipe.ts`、`chrome/mount.ts` | 手指抬起以后那 150 毫秒的滚动，只在这根手指拖过（离落点超过 8px）或浏览器接管了它时才算人滚的。原地点一下接着程序滚，四角不再藏。 |
+| `editor-kit/src/chrome/place.ts`、`chrome/mount.ts` | 批注气泡指的那段字压在底边条或顶上那排下面时照样摆出来（原来整张设成看不见，点图钉像没反应）；整个出了画面才收。 |
+| `editor-kit/src/chrome/index.ts`、`chrome/items.ts`、`chrome/mount.ts`、`chrome/styles.ts` | 看旧版本那一条中间的时间只是一段字：不画成按钮（原来有悬停底色和手形，点了没事）。 |
+
 ## 2026-12-24：白板上对几个字、对一格说一句
 
 路径相对 `packages/`。

@@ -280,6 +280,38 @@ export function docChromeChecks(h) {
       const name = await open(DOC);
       return wishDraft(h, () => h.reload(name));
     }],
+    // 手指下卡片停在底下，不贴着那段字。
+    ...(IOS ? [] : [['chrome-card-foot', '批注的那段字压在底边条下面时，点图钉照样看得见气泡', async () => {
+      await tools.closeAll();
+      await open(`# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`, { shown: null });
+      // 编辑器只画看得见的那几行：先滚到那一段。
+      await until('第 40 段画出来了', () => ev(`(() => { const lines = () => [...document.querySelectorAll('.cm-line')];
+        const line = lines().find((one) => one.textContent === '第 40 段。');
+        if (!line) { document.querySelector('.cm-scroller').scrollTop += 300; return false; }
+        line.scrollIntoView({ block: 'center' }); return true; })()`));
+      await sleep(200);
+      await remark('第 40 段', '压在底边下面');
+      await mode('预览');
+      await tools.closeAll();
+      const spot = () => ev(`(() => { const box = document.querySelector('[data-md-marks]')?.shadowRoot?.querySelector('[data-mark]')?.getBoundingClientRect();
+        return box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2, height: innerHeight } : null; })()`);
+      const before = await until('批注标记出来了', spot);
+      await ev(`document.querySelector('.md-preview').scrollTop += ${before.y - (before.height - 30)}`);
+      await sleep(400);
+      const mark = await until('批注标记挪到底边', spot);
+      must(mark.y > mark.height - 56, '标记没挪进底边那一条', mark);
+      await h.press(mark.x, mark.y);
+      const card = () => ev(`(() => { const node = document.querySelector('[data-comment-near-layer]')?.shadowRoot?.querySelector('[data-comment-card]');
+        if (!node) return null; const box = node.getBoundingClientRect(); return { shown: getComputedStyle(node).visibility, top: box.top, bottom: box.bottom, height: innerHeight }; })()`);
+      await until('气泡开了', async () => Boolean(await card()), 3000);
+      // 卡片先画出来、后摆位置。
+      await sleep(400);
+      const seen = await card();
+      must(seen.shown === 'visible', '气泡开了却看不见', seen);
+      must(seen.top >= 0 && seen.bottom <= seen.height - 56, '气泡没摆在底边条上面', seen);
+      await h.escape();
+      return `标记在 y=${Math.round(mark.y)}（页高 ${mark.height}），气泡到 ${Math.round(seen.bottom)}`;
+    }]]),
     ['chrome-fix-find', '查找开着时，点批注标记换到该条批注', async () => {
       await open(DOC);
       await remark('第一段', '打开这条批注');
@@ -326,6 +358,19 @@ export function docChromeChecks(h) {
       await sleep(300);
       await fingerTap(h, x, y);
       await until('再点换回来', async () => (await away(h)) === before, 2000);
+      // 点一下、程序接着滚（跳到某一段这类）：原地点的那一下没有惯性，四角不该跟着藏。
+      if (!(await away(h))) {
+        await sleep(300);
+        await fingerTap(h, x, y);
+        await until('先藏起来', () => away(h), 2000);
+      }
+      await sleep(300);
+      // 滚的时刻排在页面里：从这一头发过去会晚过那 150 毫秒，没改对也不红。
+      await ev(`document.addEventListener('touchend', () => setTimeout(() => { document.querySelector('.md-preview').scrollTop += 200; window.__scrolledAfterTap = true; }, 30), { once: true, capture: true })`);
+      await fingerTap(h, x, y);
+      await until('程序滚过了', () => ev(`window.__scrolledAfterTap === true`), 2000);
+      await sleep(300);
+      must(!(await away(h)), '点一下以后程序一滚，四角又藏起来了', null);
       await mode('编辑');
       return '滚下藏、滚上现、点空白来回换';
     }], ['chrome-tap-edit', '编辑时点正文只放光标：露着的四角还露着，藏着的还藏着', async () => {
