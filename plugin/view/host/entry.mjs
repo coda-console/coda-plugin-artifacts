@@ -90,15 +90,12 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
     }
 
     let listed = false; // 列出来过一次了
-    let broken = false; // 写着「列不出文件」，下次列出来就收掉
     async function load(body) {
       const run = () => patiently((stop) => ask('files', body, { signal: stop }));
       const answer = await (listed ? run() : step('list', run));
       // 插件刚更新、有活在跑时宿主会晚些才重启：新页面配着旧模块，回答还是旧的样子。
       if (!body.query && !Array.isArray(answer.groups)) throw new Error('插件刚更新，后台还是旧的一版，等一会儿再试');
       listed = true;
-      if (broken) page?.say('');
-      broken = false;
       return answer;
     }
 
@@ -114,10 +111,7 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
         adopt: (body) => (body.dry ? ask('adopt', body) : step('create', () => ask('adopt', body))),
         sample: () => step('sample', () => ask('sample', {})),
         open: openFile,
-        failed: (failure, retry) => {
-          broken = true;
-          page?.say(`列不出文件：${wordsOf(failure)}`, { label: '再试一次', run: retry });
-        },
+        failed: (failure, retry) => page?.say(`列不出文件：${wordsOf(failure)}`, { label: '再试一次', run: retry }),
       });
       if (fault) page.complain(fault);
       page.refresh();

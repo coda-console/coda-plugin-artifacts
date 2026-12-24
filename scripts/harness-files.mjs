@@ -262,6 +262,8 @@ async function steps() {
     await tab.evaluate(`document.querySelector('${FIND}').value = ''; page.refresh()`);
     assert.deepEqual([await tab.evaluate('did.failed'), await tab.all('.ca-files-note')], [['模块不在'], ['列不出文件：模块不在\n再试一次']]);
     net.fail.clear();
+    await tab.tap('.ca-files-note button');
+    await until('列出来了，那句原因收掉', () => tab.evaluate(`document.querySelector('.ca-files-note[role="status"]').hidden && Boolean(document.querySelector('[data-path]'))`));
     assert.deepEqual(tab.problems.filter((one) => !/503/.test(one)), []);
     await tab.close();
     net.fail.add('/thumbs');
@@ -351,6 +353,13 @@ async function shots() {
           await tab.pictures();
           await save(tab, `${size}-${name}`);
         }
+        // 写明的路径列表里没有，打开又没成：最上面一行「打开 …」，搜索框下写着原因。
+        await tab.evaluate("did.bad = 'node_modules/x/README.md'");
+        await tab.fill(FIND, 'node_modules/x/README.md');
+        await until('给「打开 …」', async () => ((await tab.all('.ca-files-body .ca-files-name'))[0] ?? '').startsWith('打开 '));
+        await tab.key('Enter');
+        await until('写明原因', async () => (await tab.all('.ca-files-fault')).length > 0);
+        await save(tab, `${size}-打不开`);
         await tab.tap('.ca-files-clear');
         await until('回到分段', async () => (await tab.all('h2')).length > 0);
         const height = await tab.evaluate(`document.querySelector('.ca-files-scroll').scrollHeight`);

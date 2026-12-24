@@ -370,6 +370,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   // 同时只有一次在问；问的时候字又变了，回来后按最新的再问一次，中间的不问。
   let looking = null;
   let drawn = null; // 现在画的是哪一次问的
+  let broken = false; // 调用方写着列不出来的原因，下次列出来就收掉
   const wants = () => JSON.stringify([input.value.trim(), input.value.trim() ? state.shown : null]);
   function look() {
     looking ??= (async () => {
@@ -380,6 +381,8 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         try {
           const answer = await load(query ? { query: pathOf(query), ...(state.shown && { format: state.shown }) } : { query: '' });
           if (ended.aborted) return;
+          if (broken) say('');
+          broken = false;
           if (query) await drawFound(query, answer);
           else if (!input.value.trim()) {
             const { groups, ...notes } = answer;
@@ -390,6 +393,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           if (asked === wants()) drawn = asked;
         } catch (error) {
           if (ended.aborted) return;
+          broken = true;
           failed(error, look);
           // 列不出来，写明了路径的照样能打开。
           if (query) body.replaceChildren(...direct(query, []));
