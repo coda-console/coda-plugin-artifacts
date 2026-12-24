@@ -1356,14 +1356,19 @@ export async function proposalChecks(h) {
     await startOver();
     await setProposals();
     const start = await drawn();
+    const home = await still();
     await open('spacing');
     await slideTo(0.9);
     await until('「采纳」亮了', canAdopt);
     const tried = await value();
     const effect = JSON.stringify(await drawn());
     if (effect === JSON.stringify(start)) throw new Error('没画出效果');
+    const sight = await still();
     await h.hands.look((await h.hands.versions()).at(-1).n);
     await until('面板收起了', async () => !(await blockOpen()));
+    // 进旧版本位置和缩放不变：以点进去那一刻眼前的为准，不先跳回开面板之前。
+    await sleep(600);
+    equal('进旧版本时画面停在原处', await still(), sight);
     await h.clickDeep('.ca-chrome .cc-tr [data-id="tune"]');
     await until('回到现在、面板开了', async () => !(await h.hands.reviewing()) && (await blockOpen()));
     // 一次给了好几块，先开的是没看过的那块（docs/design.md「右上」）：按名字切回刚才那块。
@@ -1378,7 +1383,7 @@ export async function proposalChecks(h) {
     await h.hands.back();
     equal('自己回来不带面板', await blockOpen(), false);
     await until('效果停掉了', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}`;
+    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}${sight === home ? '' : '；开面板时挪过的画面，进旧版本时没有跳回去'}`;
   });
 
   await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {

@@ -96,7 +96,11 @@ export interface Review {
   label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; leave(): void;
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
-export interface Selection { rect(): Rect | null; tools: Groups; panel?(): void; say?(): void }
+export interface Selection {
+  rect(): Rect | null; tools: Groups; panel?(): void; say?(): void;
+  /** 选中那样自己的批注标记（页面坐标，看得见的那一块）：贴身条不盖住它们。挪了要叫 `moved()`。 */
+  marks?(): Rect[];
+}
 /**
  * 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。
  * `anchor()` 回答 null（批注脱开了，或说的是整份）：Mac 停在内容右上、右上那块的下面。东西在屏外时，编辑器先带人过去再调。

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -419,8 +419,9 @@ function PinButton({
   onPointerCancel?(event: ReactPointerEvent<HTMLButtonElement>): void;
   onLostPointerCapture?(event: ReactPointerEvent<HTMLButtonElement>): void;
   pinId?: string;
+  parkedKey?: string;
 }): ReactNode {
-  const { pinId, ...events } = handlers;
+  const { pinId, parkedKey, ...events } = handlers;
   const style: CSSProperties = {
     ...(screenTransform
       ? { left: 0, top: 0, transform: `translate3d(${pin.left}px, ${pin.top}px, 0)` }
@@ -444,7 +445,7 @@ function PinButton({
       data-opens={opens}
       // 按图钉不算“点旁边”：开着的那张卡片由图钉自己收、换。
       data-ca-keep=""
-      data-comment-parked={parked ? '' : undefined}
+      data-comment-parked={parked ? parkedKey ?? '' : undefined}
       aria-label={label}
       title={title}
       aria-expanded={expanded}
@@ -611,6 +612,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     }
     if (next.size !== sides.size || [...next].some(([key, side]) => sides.get(key) !== side)) setSides(next);
   });
+  // Coda Artifacts: where the pins are drawn. The chrome keeps the selection bar off them, so it is told when they have moved (a dragged one is not chased).
+  const drawnAt = useRef('');
+  const toldAt = useRef('');
+  useLayoutEffect(() => {
+    if (drag || drawnAt.current === toldAt.current) return;
+    toldAt.current = drawnAt.current;
+    chrome?.moved();
+  });
   const boxOf = (key: string, screen: Point): PinBox => {
     const side = obstacles && sides.get(key);
     return side ? sidePinBox(screen, side, viewport) : pinBox(screen, viewport);
@@ -647,6 +656,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
   const cachedHighlight = useMemo(() => screenTransform && focusedAnchor !== undefined ? highlight?.(focusedAnchor) : null, [screenTransform, focusedAnchor, highlight, place, revision]);
 
   toPlace.current = [];
+  drawnAt.current = '';
   if (!available) return null;
   if (!on && !active && draft === null && !gone && anchored.length === 0) return null;
 
@@ -678,6 +688,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     viewport.width,
     PIN,
   );
+  drawnAt.current = JSON.stringify([aside, shown.map((p) => [p.box.left + (stacked.get(p.key) ?? 0), p.box.top]), kept.map((one) => boxOf(one.key, one.screen))]);
   const select = (id: string | null): void => comments.store.getState().setActive(id);
   const open = focus?.thread ? focus : undefined;
   // Coda Artifacts: 线程指着的东西已经不在了，没有图钉可贴。从「全部批注」点进来照样开得出来。
@@ -773,6 +784,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
             key={one.key}
             pin={boxOf(one.key, one.screen)}
             parked
+            parkedKey={one.key}
             aside={aside}
             screenTransform={screenTransform}
             label="批注草稿"

@@ -2241,6 +2241,52 @@ try {
     }
   });
 
+  await step('mark-clear', '选中一样东西：贴身条不盖住它自己的批注图钉，挪动时也不盖', async () => {
+    const made = await comments.create(fileId, { anchor: '#wb-e4 > wx50009999:nth-of-type(1)', label: 'e4', location: { ids: ['e4'] }, text: '图钉在下沿正中' });
+    const pin = `[data-comment-pin="${made.id}"]`;
+    const seen = () => evaluate(viewContext, `(() => {
+      const pin = ${DEEP}(${JSON.stringify(pin)})[0], pop = document.querySelector('.ca-chrome .cc-pop');
+      if (!pin || !pop || pop.hidden) return null;
+      const p = pin.getBoundingClientRect(), b = pop.getBoundingClientRect(), e = document.querySelector('#root [data-wb-id="e4"]').getBoundingClientRect();
+      const grow = matchMedia('(pointer: coarse)').matches ? 44 : p.width;
+      const hot = { x: p.x + p.width / 2 - grow / 2, y: p.y + p.height / 2 - grow / 2 };
+      let hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
+      while (hit?.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2); if (!inner || inner === hit) break; hit = inner; }
+      return {
+        tappable: hit === pin || pin.contains(hit), covered: Math.max(0, Math.min(hot.x + grow, b.right) - Math.max(hot.x, b.left)) * Math.max(0, Math.min(hot.y + grow, b.bottom) - Math.max(hot.y, b.top)),
+        below: b.top >= e.bottom, top: e.top, left: e.left, popTop: b.top, popLeft: b.left, pinTop: p.top, H: innerHeight,
+      };
+    })()`);
+    const wheel = (dx, dy) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 60, y: 560, deltaX: dx, deltaY: dy }, viewInput());
+    const clear = async (what) => {
+      await sleep(500);
+      const now = await seen();
+      if (!now || !now.tappable || now.covered > 0) { await shot('mark-clear-fail.png'); throw new Error(`${what}：贴身条盖着图钉：${JSON.stringify(now)}`); }
+      return now;
+    };
+    try {
+      await key('Escape', 'Escape', 27);
+      await seeAll();
+      await until('图钉出来了', () => deepHas(pin));
+      await mouseClick(await center('#root [data-wb-id="e4"]'));
+      await until('选中了', () => evaluate(viewContext, "Boolean(document.querySelector('.ca-chrome .cc-pop:not([hidden]) button'))"));
+      await sleep(400);
+      const first = await seen();
+      // 画布往上挪，让上面放不下、贴身条只能去下面，也就是图钉那一头。
+      await wheel(0, Math.round(first.top - 62));
+      const low = await clear('挪到顶上');
+      if (Math.abs(low.top - 62) > 30) throw new Error(`这一步没摆成：${JSON.stringify(low)}`);
+      await wheel(24, 0);
+      const beside = await clear('横着挪一下');
+      if (beside.below !== low.below) throw new Error(`横着挪一下，贴身条换了一边：${JSON.stringify([low, beside])}`);
+      return `图钉点得到，贴身条在${low.below ? '下面让开' : '上面'}：顶 ${Math.round(low.popTop)}，图钉顶 ${Math.round(low.pinTop)}`;
+    } finally {
+      await comments.remove(fileId, made.id).catch(() => {});
+      await key('Escape', 'Escape', 27);
+      await seeAll();
+    }
+  });
+
   // 事件流一直连不上（503）时重新打开：白板上已有的批注（新加一条没处理的）、版本列表、保存状态都在，不靠任何实时事件；
   // 栏上保存状态照快照是「已保存」，同时看得出断开了；事件流连上后断开的提示消失。
   await step('reopen-no-live-events', '白板上已有批注时，事件流一直连不上也照样打开：批注、版本列表有内容，保存状态是已保存且看得出断开，不靠任何实时事件', async () => {

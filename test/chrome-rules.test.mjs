@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
+  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeClear, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -487,5 +487,54 @@ test('悬停的样子只给真有指针的：触屏上点完不留灰底', async
     }
     assert.ok(hovers > 0, `${name}：一条悬停都没找到，认法不对`);
     assert.deepEqual(bare, [], `${name}：没放进 @media (hover: hover)`);
+  }
+});
+
+test('贴身条让开标记：上面放得下、下面放不下时照样横着让；没有标记时和原来摆在一处', () => {
+  const area = { x: 8, y: 44, w: 374, h: 780 };
+  const size = { width: 200, height: 44 };
+  const thing = { x: 140, y: 300, w: 100, h: 60 };
+  const base = placeNear(thing, size, area, false, 20);
+  assert.deepEqual(placeClear(thing, size, area, false, 20, []), { ...base, lie: 'up' });
+  // 上面那一行被图钉挡着：换到下面。
+  const above = { x: 170, y: 250, w: 44, h: 44 };
+  assert.deepEqual(placeClear(thing, size, area, false, 20, [above]), { x: base.x, y: 380, lie: 'down' });
+  // 换下去以后上面空出来了也不跳回去。
+  assert.equal(placeClear(thing, size, area, false, 20, [{ ...above, x: 900 }], 'down').y, 380);
+  // 两边都挡着：原来那一边横着让开，让得最少。
+  const below = { x: 170, y: 390, w: 44, h: 44 };
+  assert.deepEqual(placeClear(thing, { width: 100, height: 44 }, area, false, 20, [above, below]), { x: 70, y: 236, lie: 'up' });
+  // 太宽、横着让不开：越过标记再远一点。
+  assert.deepEqual(placeClear(thing, size, area, false, 20, [above, below]), { x: base.x, y: 206, lie: 'up' });
+});
+
+test('贴身条让开标记：和一格一格试出来的比', () => {
+  const lap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  for (let seed = 1; seed <= 1500; seed += 1) {
+    const rnd = random(seed * 6151);
+    const area = { x: 8, y: 44, w: 150 + rnd(120), h: 100 + rnd(260) };
+    const size = { width: 60 + rnd(80), height: 30 + rnd(20) };
+    const thing = { x: rnd(200), y: 40 + rnd(280), w: 10 + rnd(90), h: 10 + rnd(90) };
+    const keep = Array.from({ length: rnd(5) }, () => ({ x: thing.x - 44 + rnd(thing.w + 88), y: thing.y - 70 + rnd(thing.h + 140), w: 44, h: 44 }));
+    const below = rnd(2) === 1;
+    const had = [undefined, 'up', 'down'][rnd(3)];
+    const base = placeNear(thing, size, area, below, 8);
+    const got = placeClear(thing, size, area, below, 8, keep, had);
+    const why = `第 ${seed} 个：${JSON.stringify({ area, size, thing, keep, below, had, got })}`;
+    if (!base) { assert.equal(got, null, why); continue; }
+    if (keep.length === 0 || area.h < size.height) { assert.deepEqual([got.x, got.y], [base.x, base.y], why); continue; }
+    const right = Math.max(area.x, area.x + area.w - size.width);
+    assert.ok(got.x >= area.x && got.x <= right && got.y >= area.y && got.y <= area.y + area.h - size.height, `出了范围，${why}`);
+    const covered = (x, y) => keep.reduce((sum, r) => sum + lap({ x, y, w: size.width, h: size.height }, r), 0);
+    const rows = [thing.y - 8 - size.height, thing.y + thing.h + 8].filter((y) => y >= area.y && y + size.height <= area.y + area.h);
+    const free = [];
+    for (const y of [base.y, ...rows]) for (let x = area.x; x <= right; x += 1) if (covered(x, y) === 0) free.push({ x, y });
+    if (free.length > 0) assert.equal(covered(got.x, got.y), 0, `有空地方却盖住了，${why}`);
+    // 摆在上一回那一边、正对着就空着的，不换边。
+    const kept = [base.y, ...rows].find((y) => (y < thing.y ? 'up' : 'down') === had && covered(base.x, y) === 0);
+    if (kept !== undefined) assert.deepEqual([got.x, got.y], [base.x, kept], `白白换了地方，${why}`);
+    const hidden = (x, y) => keep.filter((r) => r.x + 22 >= x && r.x + 22 <= x + size.width && r.y + 22 >= y && r.y + 22 <= y + size.height).length;
+    const open = [base.y, ...rows].some((y) => Array.from({ length: Math.floor(right - area.x) + 1 }, (_, i) => area.x + i).some((x) => hidden(x, y) === 0));
+    if (open) assert.equal(hidden(got.x, got.y), 0, `标记中心能露着却盖住了，${why}`);
   }
 });

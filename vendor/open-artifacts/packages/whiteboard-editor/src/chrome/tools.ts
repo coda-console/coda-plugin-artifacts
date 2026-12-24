@@ -9,7 +9,7 @@ import type { BarItem, Chrome, Groups, Layout, Opener, Rect, Rows, Selection } f
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
-import { useComments } from '../collab/comments.ts';
+import { anchorPlace, boardComments, useComments } from '../collab/comments.ts';
 import { sayAbout } from '../collab/say.ts';
 import { LINK_CHORD_EVENT } from '../elements/rich-dom.ts';
 import { useVideoPlayback } from '../elements/video-playback.ts';
@@ -84,6 +84,33 @@ const rect = (): Rect | null => {
   return box === undefined ? null : onPage(box);
 };
 
+/** 挂在选中那几样上的批注，画出来的图钉（页面坐标）：贴身条不盖住它们。 */
+function marks(): Rect[] {
+  const chosen = new Set(useSelection.getState().ids);
+  if (chosen.size === 0 || lookingBack()) return [];
+  const { threads, drafts } = boardComments.store.getState();
+  const elements = seenBoard().elements;
+  const measures = shownMeasures();
+  const { zoom } = useCamera.getState().camera;
+  const on = (anchor: string): boolean => {
+    const at = anchorPlace(anchor, elements, measures, zoom);
+    return at !== undefined && (at.ids ?? (at.id === undefined ? [] : [at.id])).some((id) => chosen.has(id));
+  };
+  // 图钉的名字：线程是它自己的编号，没发出去的话是 `kept:` 加第几份。
+  const own = new Set([
+    ...threads.filter((thread) => on(boardComments.anchorOf(thread).anchor)).map((thread) => thread.id),
+    ...drafts.flatMap((draft, n) => (on(draft.anchor.anchor) ? [`kept:${n}`] : [])),
+  ]);
+  if (own.size === 0) return [];
+  return [...document.querySelectorAll('[data-comment-layer]')]
+    .flatMap((host) => [...(host.shadowRoot?.querySelectorAll<HTMLElement>('[data-comment-pin], [data-comment-parked]') ?? [])])
+    .filter((pin) => own.has(pin.dataset['commentPin'] ?? pin.dataset['commentParked'] ?? '') && pin.style.visibility !== 'hidden')
+    .map((pin) => {
+      const box = pin.getBoundingClientRect();
+      return { x: box.left, y: box.top, w: box.width, h: box.height };
+    });
+}
+
 /** 正在弄的那样现在（部分）看得见吗。 */
 function inSight(box: Box): boolean {
   const { camera, width, height, insets } = useCamera.getState();
@@ -152,7 +179,7 @@ export function connectTools(chrome: Chrome): () => void {
     }
     const now = selectionTools(facts, hands);
     // 选中的换了、链接换了，条上的字可能没变，点了办的事变了。
-    selection(now && { ...now, rect, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
+    selection(now && { ...now, rect, marks, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
   };
   let queued = false;
   const refresh = (): void => {

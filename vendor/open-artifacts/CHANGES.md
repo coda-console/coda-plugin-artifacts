@@ -674,3 +674,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/collab/pin-room.ts`（新增）、`collab/CommentPins.tsx` | 白板上要躲开的：画出来的每一行字，和左上、右上两块。 |
 | `editor-kit/src/chrome/place.ts`、`chrome/mount.ts`、`chrome/styles.ts` | 看旧版本那一条只留时间还放不下时，日期叠到几点上面，两行小字。 |
 | `whiteboard-editor/src/lib/opening.ts` | 打开时再缩不到 15% 就能全露出来的，缩一点居中；要缩得更多的照旧按 0.6875 从左上角摆起。 |
+
+## 2026-12-24：贴身条不盖住选中那样自己的标记
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts`、`chrome/place.ts`、`chrome/mount.ts` | 选中可以带 `marks()`。贴身条先在上下两边里挑不盖住它们的（手指下按 44 见方算），正摆着的那边没被挡就不换；两边都挡就横着让，再不行越过标记远一点；实在让不开，至少让标记中心露着。 |
+| `editor-kit/src/collab/CommentViews.tsx` | 图钉挪了告诉外框一声（拖着的不追）；没发出去的话的图钉带上是第几份。 |
+| `whiteboard-editor/src/chrome/tools.ts` | 把挂在选中那几样上的图钉交给外框。 |
+| `editor-kit/src/chrome/mount.ts` | 手指正按在左上名字那一层里时，新到的版本、最近改过的单子先不换上，松手后再画：按着时整层换掉，这一下点按就丢了。 |

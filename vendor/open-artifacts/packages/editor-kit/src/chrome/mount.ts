@@ -8,14 +8,18 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
-  type Dock,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeClear, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
 
+/** 手指点得到一样小东西至少要的见方。 */
+const HOT = 44;
+/** 手指抬起以后点按最晚隔多久到。 */
+const TAP_MS = 350;
 /** 左下的撤销留多久。 */
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
@@ -97,6 +101,8 @@ export const mountChrome: MountChrome = (options) => {
   let phone: PhoneMode | null = null;
   let review: Review | null = null;
   let selection: Selection | null = null;
+  /** 贴身条上次摆在选中那样的哪一边：躲着标记时不来回跳。 */
+  let popLie: Lie | undefined;
   let counts: Assistant | null = null;
   let versions: Versions | null = null;
   let marks: { on: boolean; toggle(): void } | null = null;
@@ -116,7 +122,7 @@ export const mountChrome: MountChrome = (options) => {
   let destroyed = false;
   let rendering = false;
   let dirty = false;
-  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape', number>> = {};
+  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
     layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden,
@@ -188,6 +194,8 @@ export const mountChrome: MountChrome = (options) => {
   const problemWords = el(doc, 'span', 'cc-text');
   problemText.append(problemWords);
   let spelled = false;
+  /** 手指（或鼠标键）正按在层里：这时不换层里的节点。 */
+  let pressing = false;
   problemText.addEventListener('click', () => {
     spelled = !spelled;
     drawName();
@@ -713,6 +721,8 @@ export const mountChrome: MountChrome = (options) => {
     // 内容没变就不重画：重画会丢掉列表滚到的地方和键盘焦点。
     const signature = parts.map((p) => p.outerHTML).join('');
     if (layer.dataset.face === signature) return;
+    // 手指正按在这一层里：现在换掉，这一下就点空了（或点到挪过来的别的行上）。松手以后再画。
+    if (pressing && layer.dataset.face !== undefined) return;
     layer.dataset.face = signature;
     // 最近改过的是点开以后才到的：重画时键盘焦点留在原来那一样上。
     const held = layer.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
@@ -775,12 +785,19 @@ export const mountChrome: MountChrome = (options) => {
     return { x: r.x + EDGE, y: r.y + c.top, w: Math.max(0, r.w - c.right - 2 * EDGE), h: Math.max(0, r.h - c.top - c.bottom) };
   }
 
+  /** 标记点得到的范围：手指下至少 44 见方。 */
+  const hot = (mark: Rect): Rect => {
+    const [w, h] = touch ? [Math.max(HOT, mark.w), Math.max(HOT, mark.h)] : [mark.w, mark.h];
+    return { x: mark.x + (mark.w - w) / 2, y: mark.y + (mark.h - h) / 2, w, h };
+  };
+
   function placeSelection(): void {
     const s = selection;
     const hide = !s || state.layer === 'near' || state.layer === 'menu' || state.layer === 'add';
     const rect = hide ? null : s.rect();
     if (!s || !rect) {
       pop.hidden = true;
+      popLie = undefined;
       return;
     }
     const groups: Groups = [
@@ -791,7 +808,9 @@ export const mountChrome: MountChrome = (options) => {
     pop.hidden = false;
     const nodes = drawGroups(pop, popDrawn, groups);
     groups.flat().forEach((item, i) => { nodes[i]!.hidden = Boolean((item as BarItem).wide) && !layout.wide; });
-    const at = placeNear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8);
+    const keep = (s.marks?.() ?? []).map(hot);
+    const at = placeClear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8, keep, popLie);
+    popLie = keep.length > 0 ? at?.lie : undefined;
     if (!at) pop.hidden = true;
     else move(pop, at.x, at.y);
   }
@@ -1039,6 +1058,8 @@ export const mountChrome: MountChrome = (options) => {
   let pressedOn: EventTarget[] = [];
   const pressed = (path: EventTarget[]): void => {
     pressedOn = path;
+    win.clearTimeout(timers.press);
+    pressing = path.includes(layer);
     swallow = false;
     bubbled = bubbleOpen();
     if (spelled && !path.includes(problemText) && !path.includes(whole)) {
@@ -1054,6 +1075,14 @@ export const mountChrome: MountChrome = (options) => {
     apply({ type: 'outside' });
   };
   listen(doc, 'pointerdown', (event: PointerEvent) => pressed(event.composedPath()), true);
+  // 松手以后点按才到（手指点的那一下隔一拍），等它办完再把欠着的画上。
+  const lifted = (wait: number): void => {
+    if (!pressing) return;
+    win.clearTimeout(timers.press);
+    timers.press = win.setTimeout(() => { pressing = false; if (state.layer === 'name') render(); }, wait);
+  };
+  for (const type of ['pointerup', 'pointercancel']) listen(doc, type, () => lifted(TAP_MS), true);
+  listen(doc, 'click', () => lifted(0), true);
   // 批注卡片的事件盾拦下的按下和 Esc 到不了页面，由它转告（collab/cds/layer.tsx）。
   listen(win, 'ca-press', (event: CustomEvent<EventTarget[]>) => pressed(event.detail));
   listen(win, 'ca-escape', (event: Event) => {
@@ -1146,6 +1175,7 @@ export const mountChrome: MountChrome = (options) => {
     },
     selection(next) {
       selection = next;
+      popLie = undefined;
       if (!next && anchor?.from === 'pop') apply({ type: 'drop-layer' });
       render();
     },
@@ -1233,6 +1263,7 @@ export const mountChrome: MountChrome = (options) => {
       win.clearTimeout(timers.undo);
       win.clearTimeout(timers.hint);
       win.clearTimeout(timers.escape);
+      win.clearTimeout(timers.press);
       if (timers.frame !== undefined) win.cancelAnimationFrame(timers.frame);
       nearNow = null;
       dropNear();

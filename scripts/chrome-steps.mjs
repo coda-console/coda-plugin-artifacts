@@ -651,14 +651,15 @@ export async function boardChromeSteps(harness) {
     await until('选中了', () => tools.has('.ca-chrome .cc-pop button'));
     await sleep(400);
     const first = await seen();
-    // 画布往下挪，让贴身条正好落进提示条那一截。
-    const move = Math.round(first.H - first.foot - 30 - first.y);
+    // 画布往下挪，让那样东西的上沿停在提示条那一截里：贴身条在它上面，正好落进去。按东西挪，不按贴身条现在的高低推（它可能在下面）。
+    const thing = await ev(`document.querySelector('#root [data-wb-id="${id}"]').getBoundingClientRect().top`);
+    const move = Math.round(first.H - first.foot - 8 - thing);
     const wheel = (by) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 60, y: Math.round(first.H / 3), deltaX: 0, deltaY: by }, viewInput());
     await wheel(-move);
     await sleep(600);
     try {
       const now = await seen();
-      must(Math.abs(now.y - first.y - move) < 80 && now.y + now.h > now.H - first.foot - 56, '贴身条没挪进提示条那一截，这一步没摆成', { first, now });
+      must(now.y < now.H - first.foot && now.y + now.h > now.H - first.foot - 56, '贴身条没挪进提示条那一截，这一步没摆成', { first, now, move });
       must(now.H - now.foot <= now.y + 0.5, '提示条压着贴身条', now);
       return `贴身条顶在 ${Math.round(now.y)}，提示条底边抬到 ${Math.round(now.H - now.foot)}（原来 ${Math.round(first.H - first.foot)}）`;
     } finally {
