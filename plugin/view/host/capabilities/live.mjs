@@ -122,9 +122,9 @@ export function connectLive({ id, floating = null, retryMs = RETRY_MS }) {
         return () => pickers.delete(listener);
       },
       ...(floating ? {
-        float: async ({ proposal, inputs }) => {
+        float: async ({ proposal, inputs, steps }) => {
           const { session, path } = floating;
-          await globalThis.coda.open({ view: 'float', args: { session, path, to: floating.to(), home: view, ticket: own('ticket'), at: Date.now(), proposal, inputs }, presentation: 'float' });
+          await globalThis.coda.open({ view: 'float', args: { session, path, to: floating.to(), home: view, ticket: own('ticket'), at: Date.now(), proposal, inputs, ...(steps ? { steps } : {}) }, presentation: 'float' });
         },
         onHome(listener) {
           homes.add(listener);
@@ -140,7 +140,7 @@ export function connectLive({ id, floating = null, retryMs = RETRY_MS }) {
     take(event) {
       if (event.type === 'connection') back = event.connected;
       if (event.type === 'picked') for (const listener of [...pickers]) listener(event.parts);
-      if (event.type === 'home') for (const listener of [...homes]) listener({ act: event.act, proposal: event.proposal, inputs: event.inputs });
+      if (event.type === 'home') for (const listener of [...homes]) listener({ act: event.act, proposal: event.proposal, inputs: event.inputs, ...(event.steps ? { steps: event.steps } : {}) });
       if (event.type !== 'live') return;
       if (back) {
         back = false;

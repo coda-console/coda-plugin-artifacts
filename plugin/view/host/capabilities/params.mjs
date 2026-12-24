@@ -5,6 +5,8 @@
 // - 撤销：一步是「哪几个参数从什么变成什么」。只把还停在这一步留下的值上的放回去，别人之后改过的不动；一个也放不回去的步子跳过。
 //   面板的采纳也是一步：提交前先占位（place），写成了填上。最上面是还没弄清的占位时撤销先等着，不会越过它去撤更早的。
 //   占位时留个名字（哪一块面板），跟着这一步走，撤了又重做也还是它：`undoes` 据此说下一次撤销退的是谁的。
+// - 步子能带到同一份文件的另一页去（弹成浮窗、停回来）：`steps` 交出来，那边 `merge`。每一步有编号、做的时刻（at）、最后一次
+//   撤销或重做的时刻（moved）。合的时候同一步照后动过的那份，按做的先后排；重做的只留比最近一步更晚撤的（又做了新的就不能重做更早撤的）。
 // - fits：一个文档写不写得进文件，和模块的适配器同一处判断。
 import { ArtifactError } from '../errors.mjs';
 
@@ -12,23 +14,41 @@ const PREFIX = 'keys/';
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // settled 最多等这么久。
 const SETTLE_MS = 10_000;
+// 带走步子时，还没弄清写进去没有的采纳最多等这么久；一次最多带这么多（JSON 的长度，和模块收的一样）。
+const STEPS_WAIT_MS = 1000;
+const STEPS_MAX = 16 * 1024;
 
 const nameOf = (path) => path.slice(PREFIX.length);
 const pathOf = (name) => PREFIX + name;
 
 /**
  * `write(writes)`：db 能力的 write；`report(event)`：报给外壳（editor-sync）；`isPath`、`validate`：模块适配器的同名成员；
- * `timing`：重送的等待、settled 的时限（测试给短的）。回答 { capability, take(event), close() }。
+ * `timing`：重送的等待、settled、steps 的时限（测试给短的），钟。回答 { capability, take(event), close() }。
  */
-export function connectParams({ write, report = () => {}, isPath, validate, timing: { retryMs = RETRY_MS, settleMs = SETTLE_MS } = {} }) {
+export function connectParams({ write, report = () => {}, isPath, validate, timing: { retryMs = RETRY_MS, settleMs = SETTLE_MS, stepsMs = STEPS_WAIT_MS, clock = Date.now } = {} }) {
   let base = new Map(); // 名字 → 值：模块那边的
   let position = null; // 它在事件流里的位置 { epoch, seq }
   let version = null;
   let ready = false;
   const own = new Map(); // 名字 → { value（undefined：删掉）, at（写成了的回执 { epoch, seq }，等事件流到那里） }
   let docs = Object.freeze({});
-  const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，可以带 by（谁占的位）；或占位 { place: true }
+  const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，带 { id, at, moved, by（谁占的位，可省） }；或占位 { place: true, … }
   const redos = [];
+  const page = Math.random().toString(36).slice(2, 12);
+  let made = 0;
+  let last = 0;
+  /** 现在的时刻，一次比一次大：同一毫秒做的、别处带来的都排得出先后。 */
+  const stamp = () => (last = Math.max(clock(), last + 1));
+  const mark = (by) => {
+    const at = stamp();
+    return { id: `${page}-${made += 1}`, at, moved: at, by };
+  };
+  const gone = []; // 撤了、也不能重做了的：只剩编号和时刻，带过去好让还留着它的那一页也放下
+  const bury = ({ id, at, moved }) => void gone.push(Object.assign(new Map(), { id, at, moved }));
+  /** 做了 `at` 这一步：在它之前撤的不能重做了。 */
+  const forgetRedos = (at) => {
+    for (const one of redos.splice(0)) one.moved > at ? redos.push(one) : bury(one);
+  };
   const listeners = new Set();
   const waiters = new Set();
   let sending = false;
@@ -142,10 +162,16 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
       if (from.at(-1).place) return 'waiting';
       const step = from.pop();
       const back = live(step, side);
-      if (back.length === 0) continue; // 之后都被别人改过了
+      if (back.length === 0) { // 之后都被别人改过了
+        if (from === redos) bury(step);
+        continue;
+      }
       const done = put(back.map(([name, pair]) => [name, pair[1 - side]]));
       const other = side === 1 ? new Map([...done].map(([name, [was, now]]) => [name, [now, was]])) : done;
-      to.push(Object.assign(other, { by: step.by }));
+      const next = Object.assign(other, { id: step.id, at: step.at, moved: stamp(), by: step.by });
+      // 重做回来的排回它做的时候：撤了以后别处又做过的（合进来的）仍在它上面。
+      if (to === undos) to.splice(to.findLastIndex((one) => one.at < next.at) + 1, 0, next);
+      else to.push(next);
       after();
       return true;
     }
@@ -185,8 +211,8 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
       }
       const step = put(Object.entries(values));
       if (step.size === 0) return false;
-      undos.push(step);
-      redos.length = 0;
+      undos.push(Object.assign(step, mark()));
+      forgetRedos(step.at);
       after();
       return true;
     },
@@ -197,18 +223,18 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
     /** 下一次撤销退的那一步是谁占的位；人自己改的、没得撤、还等着的是 null。 */
     undoes() {
       const step = undos.findLast((one) => one.place || live(one, 1).length > 0);
-      return step?.by ?? null;
+      return (!step?.place && step?.by) || null;
     },
     /** 占一个位置（`by`：谁的）：fill 把采纳改了的放进来（before、after 是两份文档），drop 不要了。各只算一次。 */
     place(by) {
-      const held = { place: true };
+      const held = { place: true, ...mark(by) };
       undos.push(held);
       tell();
       const take = (step) => {
         const at = undos.indexOf(held);
         if (at < 0) return;
         undos.splice(at, 1, ...step);
-        if (step.length > 0) redos.length = 0;
+        if (step.length > 0) forgetRedos(held.at);
         tell();
       };
       return {
@@ -218,10 +244,50 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
             const pair = [before[path]?.value, now[path]?.value];
             if (pair[0] !== pair[1]) step.set(nameOf(path), pair);
           }
-          take(step.size > 0 ? [Object.assign(step, { by })] : []);
+          take(step.size > 0 ? [Object.assign(step, { id: held.id, at: held.at, moved: held.at, by })] : []);
         },
         drop: () => take([]),
       };
+    },
+    /** 带到另一页去的步子，撤了还能重做的也在里面；从最近动过的往回装，装不下就到此为止。还没弄清的采纳等一小会儿，等不到就不带它。 */
+    async steps() {
+      await new Promise((resolve) => {
+        const check = () => {
+          if (!stopped && undos.some((one) => one.place)) return;
+          clearTimeout(late);
+          waiters.delete(check);
+          resolve();
+        };
+        const late = setTimeout(() => (waiters.delete(check), resolve()), stepsMs);
+        waiters.add(check);
+        check();
+      });
+      const all = [...undos.filter((one) => !one.place).map((step) => [step, false]), ...[...redos, ...gone].map((step) => [step, true])];
+      const out = [];
+      let size = 2;
+      for (const [step, undone] of all.sort(([a], [b]) => b.moved - a.moved)) {
+        const { id, at, moved, by } = step;
+        const one = { id, at, moved, undone, ...(by === undefined ? {} : { by }), pairs: [...step].map(([name, [was, now]]) => [name, was ?? null, now ?? null]) };
+        size += JSON.stringify(one).length + 1;
+        if (size > STEPS_MAX) break;
+        out.push(one);
+      }
+      return out;
+    },
+    /** 把另一页的步子合进来，见文件头。 */
+    merge(steps) {
+      const all = new Map([...undos.filter((one) => !one.place).map((step) => [step.id, { step, undone: false }]), ...[...redos, ...gone.splice(0)].map((step) => [step.id, { step, undone: true }])]);
+      for (const { id, at, moved, undone, by, pairs } of steps) {
+        last = Math.max(last, at, moved);
+        if (all.get(id)?.step.moved >= moved) continue;
+        const step = new Map(pairs.map(([name, was, now]) => [name, [was ?? undefined, now ?? undefined]]));
+        all.set(id, { step: Object.assign(step, { id, at, moved, by }), undone });
+      }
+      const of = (which) => [...all.values()].filter((one) => one.undone === which).map((one) => one.step);
+      undos.splice(0, undos.length, ...[...undos.filter((one) => one.place), ...of(false)].sort((a, b) => a.at - b.at));
+      redos.splice(0, redos.length, ...of(true).sort((a, b) => a.moved - b.moved));
+      forgetRedos(Math.max(0, ...[...all.values()].map((one) => one.step.at)));
+      tell();
     },
     fits,
     onChange(listener) {

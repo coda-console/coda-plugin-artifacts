@@ -80,6 +80,12 @@ interface Model {
 function model({ params, proposals, live, comments }: Caps, host: FloatHost): Model {
   const panels: TunePanels = tunePanels(proposals, params);
   panels.bring(host);
+  if (host.steps) params.merge(host.steps);
+  /** 带回去的：停着的取值，和撤销的步子。 */
+  const carried = async (): Promise<CarriedPanel> => {
+    const steps = await params.steps();
+    return { ...panels.carry(), steps };
+  };
   const watchers = new Set<() => void>();
   const panelChanged = new Set<() => void>();
   let queued = 0;
@@ -257,8 +263,8 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
       dock.open(id);
       changed();
     },
-    back: (act) => void host.back(act, panels.carry()).then((there) => there || say('参数页没开着，先在会话里打开它'), failed),
-    close: () => host.close(panels.carry()),
+    back: (act) => void carried().then((all) => host.back(act, all)).then((there) => there || say('参数页没开着，先在会话里打开它'), failed),
+    close: () => void carried().then(host.close),
     escape() {
       if (asking()) pick(false);
       else if (unfind()) changed();

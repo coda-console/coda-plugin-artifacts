@@ -307,8 +307,9 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     say,
   }, history);
 
-  /** 弹出去的浮窗收起了、停回来了：停着的取值接着用。 */
+  /** 弹出去的浮窗收起了、停回来了：停着的取值接着用，那边做的也撤得了。 */
   function fromFloat({ act, ...carried }: CarriedPanel & { act: 'keep' | 'panel' | 'thread' }): void {
+    if (carried.steps) params.merge(carried.steps);
     // 收起的时候这里正开着那一块：人正在这儿调，不动它。
     if (act !== 'keep' || panels?.carry().proposal !== carried.proposal) panels?.bring(carried);
     if (act === 'panel') offered?.show(carried.proposal ?? undefined);
@@ -414,7 +415,8 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       },
       async popOut() {
         if (!live?.float) return false;
-        return live.float(panels?.carry() ?? { proposal: null, inputs: null }).then(() => true, () => false);
+        const steps = await params.steps();
+        return live.float({ ...(panels?.carry() ?? { proposal: null, inputs: null }), steps }).then(() => true, () => false);
       },
       settle() {
         const at = list.editing() ?? revealed;

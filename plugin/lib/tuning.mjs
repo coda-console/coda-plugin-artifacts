@@ -20,7 +20,7 @@ const PREFIX = 'keys/';
 
 const PUSHES = 200; // 记着最近多少次推送各是文件的第几版
 const LISTED = 40; // 告诉助手时每张画面最多列几样东西
-const CARRIED = 16 * 1024; // 浮窗和参数页之间带的取值最多这么多
+const CARRIED = 16 * 1024; // 浮窗和参数页之间带的取值、撤销的步子各最多这么多
 const TICKETS = 500; // 记着最近多少张浮窗的票
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -214,11 +214,16 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     return value;
   };
 
-  /** 控件编号 → 取值，两边带着走的；给不出来的是 null。 */
-  const carriedFrom = ({ proposal = null, inputs = null }) => {
+  const isStep = (one) => isPlainObject(one) && typeof one.id === 'string' && Number.isFinite(one.at) && Number.isFinite(one.moved) && typeof one.undone === 'boolean'
+    && (one.by === undefined || typeof one.by === 'string')
+    && Array.isArray(one.pairs) && one.pairs.every((pair) => Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && pair.slice(1).every((value) => value === null || ['number', 'string', 'boolean'].includes(typeof value)));
+
+  /** 两边带着走的：哪一块面板、控件编号 → 取值（给不出来的是 null）、能撤的步子（可省，原样转交）。 */
+  const carriedFrom = ({ proposal = null, inputs = null, steps }) => {
     if (proposal !== null && (typeof proposal !== 'string' || proposal.length > 100)) throw new BufferError('invalid', 'proposal 应为面板的编号');
     if (inputs !== null && (!isPlainObject(inputs) || JSON.stringify(inputs).length > CARRIED)) throw new BufferError('invalid', `inputs 应为 控件编号 → 取值 的对象，不超过 ${CARRIED} 字节`);
-    return { proposal, inputs };
+    if (steps !== undefined && (!Array.isArray(steps) || !steps.every(isStep) || JSON.stringify(steps).length > CARRIED)) throw new BufferError('invalid', `steps 应为撤销的步子，不超过 ${CARRIED} 字节`);
+    return { proposal, inputs, ...(steps === undefined ? {} : { steps }) };
   };
 
   /** 视图交来的整份取值：和文件里能放的一样（键、值、个数、大小）。 */
@@ -368,7 +373,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     },
 
     /**
-     * 浮窗告诉弹出它的那一页（`view`）：收起了（keep）、停回去（panel）、去看那条批注（thread）；带上停着的取值，那一页接着用。
+     * 浮窗告诉弹出它的那一页（`view`）：收起了（keep）、停回去（panel）、去看那条批注（thread）；带上停着的取值和能撤的步子，那一页接着用。
      * 回答 { there }：那一页还开着没有。
      */
     async home(id, { view, act, ...carried }) {
@@ -415,7 +420,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     /**
      * 视图的事件流（参数文件的）：之后状态一变就调 `send(state)`，挂上时先发一次。回答取消的函数。
      * `picked([{ name, keys }])`：这个视图请人在画面里点的，点到了（从上到下，空的是点在没登记的地方）。
-     * `home({ act, proposal, inputs })`：从这个视图弹出去的浮窗回来的话（见 home）。
+     * `home({ act, proposal, inputs, steps? })`：从这个视图弹出去的浮窗回来的话（见 home）。
      * `view` 给了的话，这个视图的事件流全断了就收回它试着的取值、取消它正在选的。
      */
     watch(id, { view, send, picked = () => {}, home = () => {} }) {

@@ -1196,6 +1196,18 @@ export interface ParamsPlace {
   drop(): void;
 }
 
+/** One step of the undo history on its way between pages. Times are this device's. */
+export interface ParamsStep {
+  id: string;
+  /** When it was made; when it was last undone or redone. */
+  at: number;
+  moved: number;
+  undone: boolean;
+  by?: string;
+  /** `null`: there was no such parameter. */
+  pairs: [name: string, before: ParamValue | null, after: ParamValue | null][];
+}
+
 /** The values of a parameter file, and the person's own changes to them. */
 export interface ParamsCapability {
   /** Whether the file has been read. */
@@ -1221,6 +1233,10 @@ export interface ParamsCapability {
   place(by?: string): ParamsPlace;
   /** Whose place the step has that {@link undo} takes back next, a redone one too; `null`: the person's own, one still open, or none. */
   undoes(): string | null;
+  /** The steps to take along to another page on the same file, the latest first, as far as they fit; an adoption not known yet is waited for a moment. */
+  steps(): Promise<ParamsStep[]>;
+  /** Takes in another page's steps: in the order they were made, each as whichever page moved it last left it. */
+  merge(steps: readonly ParamsStep[]): void;
   /** Why the file cannot hold `data` at `path`; `undefined` when it can. */
   fits(path: string, data: unknown): string | undefined;
   /** `mine`: this page's person just changed something. `said`: words for the person (a change was refused). */
@@ -1264,10 +1280,11 @@ export interface LivePart {
   keys: string[];
 }
 
-/** What goes along when a panel moves between the page and its floating window: which one, and the values being tried (`null`: at rest). */
+/** What goes along when a panel moves between the page and its floating window: which one, the values being tried (`null`: at rest), and what can be undone. */
 export interface CarriedPanel {
   proposal: string | null;
   inputs: ProposalInputs | null;
+  steps?: ParamsStep[];
 }
 
 export interface LiveCapability {

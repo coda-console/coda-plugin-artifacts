@@ -1,5 +1,5 @@
 // 参数页弹出去的那块「调整」（view/float.html，Coda 的 presentation: 'float'）：自己另开这份文件、另连一条事件流，参数页关了它照样在。
-// 要用的都在 args 里（capabilities/live.mjs 的 float 给的）：session（弹出它的会话）、path、to（发给哪个会话）、home（那一页的编号）、ticket、at、proposal、inputs。
+// 要用的都在 args 里（capabilities/live.mjs 的 float 给的）：session（弹出它的会话）、path、to（发给哪个会话）、home（那一页的编号）、ticket、at、proposal、inputs、steps（能撤的步子）。
 //
 // 客户端会记着开过的浮窗，App 重开时照原样再开一遍；窗口又是浮在一切上面的。所以没好之前什么都不画、一处点按也不接，下面几种情况自己收掉
 // （coda.close 连客户端记着的一起去掉），不留一块坏的：
@@ -59,7 +59,7 @@ async function insist(run) {
 }
 
 async function start() {
-  const { session, path, to = session, home, ticket, at, proposal = null, inputs = null } = coda.args ?? {};
+  const { session, path, to = session, home, ticket, at, proposal = null, inputs = null, steps } = coda.args ?? {};
   if (![session, path, home, ticket].every((one) => typeof one === 'string' && one)) return leave('args 不全');
   const age = Date.now() - at;
   if (!(age >= -FRESH_MS && age <= FRESH_MS)) return leave('不是刚弹出来的');
@@ -112,7 +112,7 @@ async function start() {
   await new Promise((shown, failed) => {
     unmount = window[tune.editor.global].mountFloat(document.getElementById('root'), {
       phone: kind === 'phone',
-      proposal, inputs,
+      proposal, inputs, steps,
       shown, failed,
       /** 停回去、去看那条批注：那一页开着才收。回答收了没有。 */
       async back(act, carried) {
@@ -120,7 +120,7 @@ async function start() {
         if (there) leave('回参数页了');
         return there;
       },
-      /** 关掉。停着的取值先带回去；带不回去也关。 */
+      /** 关掉。停着的取值、能撤的步子先带回去；带不回去也关。 */
       close: (carried) => void Promise.race([tell('keep', carried).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]).then(() => leave('人关的')),
     });
   });
