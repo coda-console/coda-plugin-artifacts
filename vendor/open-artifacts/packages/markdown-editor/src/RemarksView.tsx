@@ -154,7 +154,8 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   }
   const place: Partial<CommentPopoverProps> = {
     ...(layout.quote && !beside ? { pin: near(layout.quote, { ...layout, width: free }) } : { corner: { x: free - EDGE - CARD_WIDTH, y: EDGE } }),
-    ...(area !== undefined ? { panel: { area: waiting ? 'pending' : area, onPlaced: (card: Box) => thread && panels.onPlaced?.(thread.id, card) } } : docked ? { panel: { area: null } } : {}),
+    // 外框接上以后右上浮着「批注」「调整」，带面板的气泡不摆到它们底下（关掉气泡的叉会被盖住）。
+    ...(area !== undefined ? { panel: { area: waiting ? 'pending' : area, top: chrome?.layout.get().covered.top, onPlaced: (card: Box) => thread && panels.onPlaced?.(thread.id, card) } } : docked ? { panel: { area: null } } : {}),
   };
   return (
     <CommentPopover key={key} viewport={low ? { ...viewport, docked: true } : viewport} onEscape={close} {...place}>

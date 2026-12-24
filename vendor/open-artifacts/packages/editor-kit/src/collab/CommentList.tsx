@@ -158,6 +158,9 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
         const inMenu = event.target instanceof Element && event.target.closest('[data-cds=Menu]');
         if (event.key === 'Escape' && !event.defaultPrevented && !inMenu && !isComposingKey(event.nativeEvent)) {
           event.preventDefault();
+          // Coda Artifacts：外框开着盖在内容上的那一层时，先收它（一下 Esc 只做一件事）。
+          const view = event.currentTarget.ownerDocument.defaultView;
+          if (view && !view.dispatchEvent(new view.CustomEvent('ca-escape', { cancelable: true }))) return;
           close();
         }
       }}
@@ -180,7 +183,8 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
           />
         </div>
       ) : null}
-      <div className={cn('flex min-h-0 flex-col overflow-y-auto', embedded ? 'flex-auto' : fill && 'flex-1')} style={{ padding: '0 8px 8px' }}>
+      {/* 矮的地方（手机上半屏、键盘上来）：列表至少露两行，挤不下的整块一起滚。 */}
+      <div className={cn('flex min-h-0 flex-col overflow-y-auto', embedded ? 'flex-auto' : fill && 'flex-1')} style={{ padding: '0 8px 8px', ...(rows.open.length + stranded.length > 0 ? { minHeight: rows.open.length + stranded.length > 1 ? 96 : 52 } : {}) }}>
         {stranded.map((one) => (
           <StrandedRow key={comments.adapter.serialize(one.anchor)} comments={comments} draft={one} />
         ))}

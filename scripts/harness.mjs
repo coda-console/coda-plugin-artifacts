@@ -112,7 +112,7 @@ const ELSEWHERE = 'harness-elsewhere';
 const NEWCOMER = 'harness-newcomer';
 // 端到端检查：每种跑法都做，都算关键项。
 const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'editor-chinese', 'interaction', 'edit-create', 'edit-text', 'file-written', 'reopen', 'startup-fast', 'leave-confirm', 'leave-discard', 'external-edit', 'agent-write', 'conflict-notice', 'reconnect-replay', 'reconnect-reset',
-  'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'history-identity', 'history-restore', 'history-panel',
+  'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'comment-near', 'history-identity', 'history-restore', 'history-panel',
   'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'comment-group', 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
@@ -1803,6 +1803,55 @@ try {
     const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text: '工具改的' }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
     if (!answer.written) throw new Error(`没写进去：${JSON.stringify(answer)}`);
   }, 'e5', '工具改的');
+
+  // 留话框和线程由外框贴着说的那样东西摆：Mac 在旁边、不盖住它；iPhone 从底下升起，那样东西让到卡片上面。
+  await step('comment-near', '留话框和线程贴着说的那样东西出现，不盖住它；收掉再开，写了一半的话还在', async () => {
+    const seen = () => evaluate(viewContext, `(() => {
+      const host = ${DEEP}('[data-comment-near-layer]')[0], card = host?.shadowRoot?.querySelector('[data-comment-card]');
+      let near = host; while (near && !near.classList?.contains('cc-near')) near = near.parentElement ?? near.getRootNode().host ?? null;
+      const rect = (node) => { const r = node.getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) }; };
+      return { inChrome: Boolean(near), card: card ? rect(card) : null, thing: rect(document.querySelector('#root [data-wb-id="e4"]')), height: innerHeight };
+    })()`);
+    const apart = (a, b) => a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1;
+    const placed = (what) => until(what, async () => {
+      const now = await seen();
+      const fits = now.inChrome && now.card && apart(now.card, now.thing) && (!IOS || (now.card.bottom >= now.height - 2 && now.thing.bottom <= now.card.top + 1));
+      return fits && now;
+    }).catch(async (error) => { await shot('near-fail.png'); throw new Error(`${error.message}；现在是 ${JSON.stringify(await seen())}；截图 near-fail.png`); });
+    const gone = () => until('那张卡收掉', async () => !(await deepHas('[data-comment-near-layer]')));
+    const box = '[data-comment-card] textarea';
+    const value = () => evaluate(viewContext, `${DEEP}(${JSON.stringify(box)})[0]?.value ?? null`);
+    const say = () => evaluate(viewContext, "codaBoard.say({ kind: 'elements', ids: ['e4'] })");
+    await key('Escape', 'Escape', 27);
+    await say();
+    const composer = await placed('留话框贴着那样东西');
+    await typeInto(box, '写到一半');
+    await shot('near-composer.png');
+    await key('Escape', 'Escape', 27);
+    await gone();
+    await say();
+    await until('收掉再开，话还在', async () => (await value()) === '写到一半');
+    // 清掉这半句，不留给后面的步骤。
+    await mouseClick(await deepCenter(box));
+    await key('a', 'KeyA', 65, process.platform === 'darwin' ? 4 : 2, ['selectAll']);
+    await key('Backspace', 'Backspace', 8);
+    await until('框清空', async () => (await value()) === '');
+    await key('Escape', 'Escape', 27);
+    await gone();
+    await evaluate(viewContext, "codaBoard.say({ kind: 'elements', ids: ['e4'] }, { text: '贴着看一下', send: false })");
+    const thread = await until('记下的那条', async () => (await comments.list(fileId)).threads.find((one) => one.messages[0]?.text === '贴着看一下'));
+    // 记下以后它可能已经自己开着：先收掉，再点图钉。
+    await deepCenter(`[data-comment-pin="${thread.id}"]`);
+    await sleep(600);
+    if (await deepHas('[data-comment-near-layer]')) { await key('Escape', 'Escape', 27); await gone(); }
+    await mouseClick(await deepCenter(`[data-comment-pin="${thread.id}"]`));
+    const card = await placed('点图钉，线程贴着那样东西');
+    await shot('near-thread.png');
+    await key('Escape', 'Escape', 27);
+    await gone();
+    await comments.setResolved(fileId, thread.id, true);
+    return `留话框 ${JSON.stringify(composer.card)}，线程 ${JSON.stringify(card.card)}，都在外框里、不盖住那样东西（${JSON.stringify(composer.thing)}）；收掉再开，半句话还在；截图 ${join(WORK, 'near-composer.png')}`;
+  });
 
   // 几样一起说（test/comment-group.test.mjs 是规则本身）：点选三个形状，经编辑器的入口（codaBoard.say）开留话框、直接发；助手读到这三样和发的时候看着哪里。
   // 打开那条批注，画布上的范围框是这几样现在围成的区域：删掉一样缩小，一起挪走跟着走，两份编号对不上时以 location.ids 为准。

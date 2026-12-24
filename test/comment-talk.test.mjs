@@ -309,6 +309,18 @@ async function round(seed, steps) {
       host.thread(`${pick(places)}/0`, AGENT, '你看看');
       host.heard();
     },
+    // 别处把一条交给了助手（或助手答过了），别处处理掉、重开一条。
+    theirHand: () => {
+      if (!host.threads.length) return;
+      pick(host.threads).agent = { status: pick(['pending', 'delivered', 'replied']) };
+      host.heard();
+    },
+    theirResolve: () => {
+      if (!host.threads.length) return;
+      const thread = pick(host.threads);
+      thread.status = thread.status === 'open' ? 'resolved' : 'open';
+      host.heard();
+    },
     // 发出去还没回来，接着在那个框里打。
     more: () => pick(flying)?.more?.(`接着写${int(3)}`),
     async answer() {
@@ -348,7 +360,11 @@ async function round(seed, steps) {
     const open = host.threads.filter((t) => t.status === 'open');
     assert.equal(commentCount(threads), open.length, where());
     const waiting = unsentThreads(threads, null, comments.canSendThread);
-    assert.equal(waiting.length, open.filter((t) => t.messages.at(-1).author.kind === 'person').length, where());
+    const owed = open.filter((t) => t.messages.at(-1).author.kind === 'person' && (!t.agent || t.agent.status === 'replied'));
+    assert.deepEqual(waiting.map((t) => t.id).sort(), owed.map((t) => t.id).sort(), `${where()}：还没发的那几条不对`);
+    const rows = listRows(threads, { unsent: waiting, whole: '整份', isWhole: () => false, note: () => null });
+    assert.deepEqual([rows.open.length, rows.resolved.length], [open.length, host.threads.length - open.length], where());
+    assert.deepEqual(rows.open.filter((row) => row.unsent).map((row) => row.thread.id).sort(), owed.map((t) => t.id).sort(), where());
   }
   comments.stop();
 }
