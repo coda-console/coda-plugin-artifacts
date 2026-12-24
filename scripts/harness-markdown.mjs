@@ -2795,7 +2795,7 @@ const wordsAt = (words, within) => ev(`(() => {
   return null;
 })()`);
 
-check('polish-aside', '「调整」开着时正文让开它，读着的那一行高度不变、不被盖住，关掉复原；普通批注不动', async () => {
+check('polish-aside', '「调整」开着时正文让开它、眼前头一行高度不变，关掉复原；重折把引着的字挤出屏时带回来；普通批注不动', async () => {
   const name = await open(WRAP_DOC, { shown: null });
   // 编辑器只画眼前的行：先滚到中间，要选的字才在页面上。
   const middle = async () => {
@@ -2823,31 +2823,35 @@ check('polish-aside', '「调整」开着时正文让开它，读着的那一行
     await scrollLineTo(QUOTE, lead - 4);
     await sleep(200);
   };
-  /** 打开、关上「调整」，量正文两边和引着的字。 */
+  /** 正文能滚动的那一片到哪为止。 */
+  const floor = () => ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').getBoundingClientRect().bottom`);
+  /** 打开、关上「调整」，量正文两边、滚动区的下沿和引着的字。 */
   const see = async (label, width, height) => {
     await inEdit();
     const quote = () => wordsAt(QUOTE, EDIT);
-    const before = { quote: await rested(quote), column: await rested(column) };
+    const before = { quote: await rested(quote), column: await rested(column), floor: await rested(floor) };
     await openPanel(thread);
     const block = await rested(tuneBox);
-    const beside = { quote: await rested(quote), column: await rested(column) };
+    const beside = { quote: await rested(quote), column: await rested(column), floor: await rested(floor) };
     await shot(`polish-aside-${label}`);
     await fold();
-    const after = { quote: await rested(quote), column: await rested(column) };
+    const after = { quote: await rested(quote), column: await rested(column), floor: await rested(floor) };
     const all = JSON.stringify({ before, block, beside, after });
     near(before.quote.top, beside.quote.top, `${label}：面板开着，引着的那一行挪了`);
     near(before.quote.top, after.quote.top, `${label}：关掉后那一行没回到原处`);
     near(before.column.left, after.column.left, `${label}：关掉后左边没复原`);
     near(before.column.right, after.column.right, `${label}：关掉后右边没复原`);
+    near(before.floor, after.floor, `${label}：关掉后下沿没复原`);
     assert.ok(beside.quote.bottom <= height, `${label}：引着的字出了屏：${all}`);
     // 窄于 640 那一块停在底下，宽的停在右边。
     if (width < 640) {
       near(before.column.left, beside.column.left, `${label}：面板停在底下，正文不该左右挪`);
       near(before.column.right, beside.column.right, `${label}：面板停在底下，正文不该左右挪`);
-      assert.ok(beside.quote.bottom <= block.top, `${label}：引着的字被面板盖着：${all}`);
+      assert.ok(beside.floor <= block.top + 1, `${label}：正文伸到面板底下去了：${all}`);
     } else {
       assert.ok(beside.column.right <= block.left, `${label}：面板盖着正文：${all}`);
       assert.ok(beside.column.right < before.column.right, `${label}：正文没让开：${all}`);
+      assert.ok(beside.column.right - beside.column.left >= 280, `${label}：正文收得太窄：${all}`);
     }
   };
   await see('wide', DEVICE.width, DEVICE.height);
@@ -2868,6 +2872,17 @@ check('polish-aside', '「调整」开着时正文让开它，读着的那一行
       try {
         await sleep(200);
         await see(String(width), width, DEVICE.height);
+        if (width === 640) {
+          // 这么窄时上面几段多折出许多行：引着的字原来在屏中下，会被挤出去。
+          await middle();
+          await scrollLineTo(QUOTE, 560);
+          await sleep(200);
+          await openPanel(thread);
+          await rested(tuneBox);
+          const pushed = await rested(() => wordsAt(QUOTE, EDIT));
+          assert.ok(pushed && pushed.top >= 0 && pushed.bottom <= DEVICE.height, `引着的字被挤出屏没带回来：${JSON.stringify(pushed)}`);
+          await fold();
+        }
       } finally {
         await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
       }
