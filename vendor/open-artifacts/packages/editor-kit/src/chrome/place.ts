@@ -174,7 +174,9 @@ export type Lie = 'up' | 'down';
  * 没被挡就不换，免得来回跳）、两边横着让开、越过标记再远一点；都不行就取盖住标记中心最少、其次盖住面积最小的。
  * 回答里的 `lie` 下次作 `had` 交回来。`keep` 空时和 `placeNear` 摆在一处。
  */
-export function placeClear(target: Rect, size: Size, area: Rect, below: boolean, gap: number, keep: readonly Rect[], had?: Lie): { x: number; y: number; lie: Lie } | null {
+export function placeClear(target: Rect, size: Size, area: Rect, below: boolean, gap: number, marks: readonly Rect[], had?: Lie): { x: number; y: number; lie: Lie } | null {
+  // 条摆上去时坐标取整：标记先向外取整，贴着它摆才不会叠进去半个像素。
+  const keep = marks.map((r) => ({ x: Math.floor(r.x), y: Math.floor(r.y), w: Math.ceil(r.x + r.w) - Math.floor(r.x), h: Math.ceil(r.y + r.h) - Math.floor(r.y) }));
   const base = placeNear(target, size, area, below, gap);
   if (!base) return null;
   const lie = (y: number): Lie => (y < target.y ? 'up' : 'down');

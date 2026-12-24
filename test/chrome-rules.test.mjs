@@ -555,11 +555,13 @@ test('贴身条让开标记：和一格一格试出来的比', () => {
     const area = { x: 8, y: 44, w: 150 + rnd(120), h: 100 + rnd(260) };
     const size = { width: 60 + rnd(80), height: 30 + rnd(20) };
     const thing = { x: rnd(200), y: 40 + rnd(280), w: 10 + rnd(90), h: 10 + rnd(90) };
-    const keep = Array.from({ length: rnd(5) }, () => ({ x: thing.x - 44 + rnd(thing.w + 88), y: thing.y - 70 + rnd(thing.h + 140), w: 44, h: 44 }));
+    // 图钉画在带小数的地方；让开按向外取整算，摆上去的坐标再取整也不许叠着。
+    const marks = Array.from({ length: rnd(5) }, () => ({ x: thing.x - 44 + rnd(thing.w + 88) + rnd(100) / 100, y: thing.y - 70 + rnd(thing.h + 140) + rnd(100) / 100, w: 44, h: 44 }));
+    const keep = marks.map((r) => ({ x: Math.floor(r.x), y: Math.floor(r.y), w: Math.ceil(r.x + r.w) - Math.floor(r.x), h: Math.ceil(r.y + r.h) - Math.floor(r.y) }));
     const below = rnd(2) === 1;
     const had = [undefined, 'up', 'down'][rnd(3)];
     const base = placeNear(thing, size, area, below, 8);
-    const got = placeClear(thing, size, area, below, 8, keep, had);
+    const got = placeClear(thing, size, area, below, 8, marks, had);
     const why = `第 ${seed} 个：${JSON.stringify({ area, size, thing, keep, below, had, got })}`;
     if (!base) { assert.equal(got, null, why); continue; }
     if (keep.length === 0 || area.h < size.height) { assert.deepEqual([got.x, got.y], [base.x, base.y], why); continue; }
@@ -570,10 +572,11 @@ test('贴身条让开标记：和一格一格试出来的比', () => {
     const free = [];
     for (const y of [base.y, ...rows]) for (let x = area.x; x <= right; x += 1) if (covered(x, y) === 0) free.push({ x, y });
     if (free.length > 0) assert.equal(covered(got.x, got.y), 0, `有空地方却盖住了，${why}`);
+    if (free.length > 0) assert.equal(marks.reduce((sum, r) => sum + lap({ x: Math.round(got.x), y: Math.round(got.y), w: size.width, h: size.height }, r), 0), 0, `取整以后叠着了，${why}`);
     // 摆在上一回那一边、正对着就空着的，不换边。
     const kept = [base.y, ...rows].find((y) => (y < thing.y ? 'up' : 'down') === had && covered(base.x, y) === 0);
     if (kept !== undefined) assert.deepEqual([got.x, got.y], [base.x, kept], `白白换了地方，${why}`);
-    const hidden = (x, y) => keep.filter((r) => r.x + 22 >= x && r.x + 22 <= x + size.width && r.y + 22 >= y && r.y + 22 <= y + size.height).length;
+    const hidden = (x, y) => keep.filter((r) => r.x + r.w / 2 >= x && r.x + r.w / 2 <= x + size.width && r.y + r.h / 2 >= y && r.y + r.h / 2 <= y + size.height).length;
     const open = [base.y, ...rows].some((y) => Array.from({ length: Math.floor(right - area.x) + 1 }, (_, i) => area.x + i).some((x) => hidden(x, y) === 0));
     if (open) assert.equal(hidden(got.x, got.y), 0, `标记中心能露着却盖住了，${why}`);
   }
