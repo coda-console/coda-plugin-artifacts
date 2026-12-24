@@ -3,11 +3,11 @@
 // 不认识任何一种格式：标题、缩略图、新文件的内容都问适配器的 home（formats/index.mjs）。
 // 文件是别人能写的：标题只当一行字、限长（names.mjs）；读之前先看大小；坏的、太大的照列，只是没有标题或缩略图。
 import { constants } from 'node:fs';
-import { open, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { link, open, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
-import { fileDir, fileIdOf, inside } from './files.mjs';
+import { fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
 import { allFormats, formatFor, formatNamed } from './formats/index.mjs';
 import { folded, planName, stemOf } from './names.mjs';
@@ -20,6 +20,8 @@ const THUMB_BYTES = 4 * 1024 * 1024; // 再大的白板不算缩略图
 const THUMBS_MS = 1500; // 一次请求算到这时候为止，剩下的留空
 const ADOPT_BYTES = 8 * 1024 * 1024;
 const REMEMBERED = 10_000;
+// 卷不支持硬链接时 link 的回答（exFAT、有的网络共享）。
+const NO_LINKS = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM']);
 
 const homes = () => allFormats().filter((format) => format.home);
 /** 新建时认扩展名要的那几样（planName）。 */
@@ -50,6 +52,40 @@ function remembering() {
     if (kept.size > REMEMBERED) kept.delete(kept.keys().next().value);
     return value;
   };
+}
+
+/** 独占建出 `path` 并写进整份；已经有的不碰（EEXIST）。没写完就删掉自己建的这个，报的是没写完的原因。 */
+async function writeNew(path, text) {
+  const file = await open(path, 'wx');
+  try {
+    try {
+      await file.writeFile(text);
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    await rm(path, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * 放一个新文件，不覆盖已有的（EEXIST）。先把整份写进同目录的临时文件再链接过去：写到一半失败、意外退出，`path` 上都不会有半份。
+ * 临时文件清不掉不影响结果，打开这个文件时会清（buffer.mjs）。没有硬链接的卷上只能直接写 `path`，那里写到一半意外退出会留下半份。
+ */
+async function placeNew(path, text) {
+  const temp = tempPathOf(path);
+  await writeNew(temp, text);
+  let linked = true;
+  try {
+    await link(temp, path);
+  } catch (error) {
+    if (!NO_LINKS.has(error.code)) throw error;
+    linked = false;
+  } finally {
+    await rm(temp, { force: true }).catch(() => {});
+  }
+  if (!linked) await writeNew(path, text);
 }
 
 /** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不跟随链接。 */
@@ -203,10 +239,10 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return { ...answer, stem: planned.stem, ...(await landing(checkout, parent, own, planned.stem)) };
   }
 
-  /** 独占写一个新文件；这一刻刚被别处建出来的不覆盖，回答 exists 让视图改成打开它。 */
+  /** 建一个新文件；这一刻刚被别处建出来的不覆盖，回答 exists 让视图改成打开它。 */
   async function put(checkout, path, text) {
     try {
-      await writeFile(join(checkout, path), text, { flag: 'wx' });
+      await placeNew(join(checkout, path), text);
       return { path, exists: false };
     } catch (error) {
       if (error.code === 'EEXIST') return { path, exists: true };
