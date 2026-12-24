@@ -14,7 +14,7 @@ const load = editorSource({
 const session = new Map();
 globalThis.sessionStorage = { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, String(value)) };
 globalThis.window ??= Object.assign(new EventTarget(), {});
-const { openingCamera, READABLE_ZOOM, SQUEEZE } = await load('whiteboard-editor/src/lib/opening');
+const { openingCamera, FOOT_ROOM, READABLE_ZOOM, SQUEEZE } = await load('whiteboard-editor/src/lib/opening');
 const { onScreen } = await load('whiteboard-editor/src/lib/room');
 const { startOpeningView, restoreOwnView } = await load('whiteboard-editor/src/services/opening-view');
 const { useCamera } = await load('whiteboard-editor/src/state/camera');
@@ -80,6 +80,29 @@ test('只差一点就缩一点全露出来：再缩不到 15% 装得下就居中
     const camera = openingCamera(over, [over], surface);
     assert.equal(camera.zoom, READABLE_ZOOM);
     cornerAt(camera, over);
+  }
+});
+
+test('横着放不下、竖着只被底边盖住一点：往上挪这么多让最底下露全；超过上面留的那点空就照旧从左上角摆', () => {
+  // 页面真交的那组数（chrome/tools.ts）：底边实际盖住 56，让位时再多留一截。
+  const foot = 56;
+  const surface = (height) => ({ width: 360, height, insets: { left: 16, top: 56, right: 16, bottom: foot + FOOT_ROOM } });
+  const top = 72; // 从左上角摆时内容上边在屏幕上的位置
+  // 预览里那块白板：360×620 时底边那一条盖住表格最后一行。
+  const sample = { x: 0, y: 0, w: 828, h: 737.5 };
+  const camera = openingCamera(sample, [sample], surface(620));
+  const at = onScreen(camera, sample);
+  near(camera.zoom, READABLE_ZOOM, '缩放不变');
+  near(at.left, 32, '左右不动');
+  near(at.bottom, 620 - foot, '最底下正好露全');
+  assert.ok(at.top >= 56 && at.top < top, `上边 ${at.top} 应该往上挪了、但还在让开的那一排以下`);
+  // 超出从 -8 到 40 像素，一个一个地过：只有 (0, 16] 往上挪。高 16k 的内容摆出来正好 11k 像素，边界上没有小数。
+  const box = { x: -700, y: 40, w: 4000, h: 736 };
+  for (let under = -8; under <= 40; under += 1) {
+    const height = top + 506 + foot - under;
+    const seen = onScreen(openingCamera(box, [box], surface(height)), box);
+    near(seen.left, 32, `超出 ${under}：左边`);
+    near(seen.top, under > 0 && under <= 16 ? top - under : top, `超出 ${under}：上边`);
   }
 });
 

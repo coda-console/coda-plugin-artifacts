@@ -29,6 +29,15 @@
 | `editor-kit/src/chrome/mount.ts`、`styles.ts` | 贴着选中的那一条放不下时收紧间距（按钮不缩小）。 |
 | `editor-kit/src/collab/composer-focus.ts`（新）、`CommentViews.tsx`、`index.ts` | `focusComposer`：按下那一刻里把焦点放进正在写的那一框。 |
 
+## 2026-12-25：打开时底边少盖一截；「全部批注」输入框的细线露全
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/lib/opening.ts`、`chrome/tools.ts` | 从左上角摆起时，内容只伸进底边那一条不超过上面留的那点空，就往上挪这么多。让位时多留的 24 提成 `FOOT_ROOM`，两处共用。 |
+| `editor-kit/src/collab/CommentList.tsx` | 画在外框那一块里时，最上面的输入框上面留 4px，细线和贴身那层影子不被裁掉。 |
+
 ## 2026-12-24：外框接线修复，没写过的文档打开就是编辑
 
 路径相对 `packages/`。
