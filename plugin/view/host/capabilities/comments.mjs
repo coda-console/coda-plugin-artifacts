@@ -247,12 +247,12 @@ export function connectComments({ id, session, target = () => session, recipient
       if (stale()) await refresh().catch(failed);
       return structuredClone(threads);
     },
-    // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。
+    // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, {}),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }, {}),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, {}),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }),
-    setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
+    setResolved: (thread, resolved) => act('resolve', { thread, resolved }, {}),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }),
     remove: async (thread, message) => {
       await act('remove', { thread, message });
@@ -291,8 +291,9 @@ export function connectComments({ id, session, target = () => session, recipient
         if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
         let answer;
         try {
-          await call(`${queueBase}/add`, { threads: picked, session }, { signal });
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { signal });
+          // 放进去和交出是两步：换了文件也做完，不停在一半。
+          await call(`${queueBase}/add`, { threads: picked, session });
+          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view });
         } catch (error) {
           refreshStations().catch(() => {});
           return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));

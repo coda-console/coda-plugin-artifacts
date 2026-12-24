@@ -501,3 +501,52 @@ test('新建并发送时切文件，回执返回后仍向原助手发原文件�
   assert.deepEqual(comments.store.getState().threads, []);
   comments.stop();
 });
+
+test('回复、改完就发、全部发给助手，做到一半换了文件：都做完，发给原来的助手，不碰新的那份', async (t) => {
+  const { id, mock, takers, workspace } = await start(t);
+  mock.threads.s2 = { path: workspace, state: 'ready', project: { id: 'project-1', name: '示例项目' } };
+  mock.threads.s3 = mock.threads.s2;
+  const plain = globalThis.fetch;
+  let held = null; // { part, gate }：扣住这一种请求；页面放掉它（signal 中止）就当没送到
+  globalThis.fetch = async (url, init = {}) => {
+    if (held && String(url).endsWith(held.part)) {
+      held.reached.resolve();
+      await Promise.race([held.gate.promise, new Promise((_, stop) => init.signal?.addEventListener('abort', () => stop(init.signal.reason)))]);
+      init.signal?.throwIfAborted();
+    }
+    return plain(url, init);
+  };
+  t.after(() => { globalThis.fetch = plain; });
+  const elsewhere = { list: async () => [{ id: 't-B', anchor: '', status: 'open', messages: [] }], onChange: () => () => {} };
+  const actions = {
+    '/comments/reply': (one, thread) => one.reply(thread, '接着说', { send: true }),
+    '/comments/edit': (one, thread, message) => one.edit(thread, message, '改过的话', { send: true }),
+    '/queue/add': (one) => one.sendAllToAgent(),
+    '/queue/handout': (one) => one.sendAllToAgent(),
+  };
+  for (const [part, act] of Object.entries(actions)) {
+    let target = 's2';
+    const view = connectComments({ id, session: 's1', target: () => target });
+    takers.add(view.take);
+    const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
+    const thread = await view.capability.create({ anchor: '', label: '整块白板', text: `看看 ${part}` });
+    await one.start(view.capability);
+    await waitFor(() => one.store.getState().threads.some((row) => row.id === thread.id), '列出来');
+    if (part.startsWith('/queue')) await waitFor(() => view.capability.handout.ready().includes(thread.id), '可以交');
+    const before = mock.told.length;
+    held = { part, gate: Promise.withResolvers(), reached: Promise.withResolvers() };
+    const done = act(one, thread.id, thread.messages[0].id);
+    await held.reached.promise;
+    one.stop();
+    view.close();
+    target = 's3';
+    await one.start(elsewhere);
+    held.gate.resolve();
+    held = null;
+    await done;
+    await waitFor(() => mock.told.length > before, `${part}：交给助手`);
+    assert.equal(mock.told.at(-1).session, 's2', part);
+    assert.deepEqual(one.store.getState().threads.map((row) => row.id), ['t-B'], `${part}：新的那份里混进了旧的`);
+    one.stop();
+  }
+});

@@ -873,13 +873,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     async move(id, anchor, options) {
       if (!capability) return;
       const cap = capability;
+      const started = generation;
       const from = options?.checked ? stored.find((t) => t.id === id)?.anchor : undefined;
       if (options?.checked && from === undefined) return;
       try {
         put(await cap.move(id, adapter.serialize(anchor), adapter.location?.(anchor), ...(from === undefined ? [] : [{ from }])));
       } catch (error) {
         failed(error);
-        if (from !== undefined) keep(await cap.list().catch(() => stored));
+        // Coda Artifacts: the editor may be on another file by now; the old one's list is not its own.
+        const listed = from === undefined ? null : await cap.list().catch(() => null);
+        if (listed && started === generation) keep(listed);
       }
     },
     prepareSend,
@@ -889,6 +892,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     async sendAllToAgent() {
       if (!capability || !canSendToAgent()) return;
       const handout = capability.handout;
+      const started = generation; // Coda Artifacts: the editor may be on another file by the time the answer is here
       if (handout) {
         // The host hands the ready threads over as one message.
         const ready = new Set(handout.ready());
@@ -896,13 +900,15 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (picked.length === 0) return;
         const send = async (): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }> => {
           const result = await handout.send();
-          keep(result.threads);
-          adapter.heard?.(result.threads);
+          if (started === generation) {
+            keep(result.threads);
+            adapter.heard?.(result.threads);
+          }
           return result;
         };
         try {
           const result = await writing('send', () => handing(send));
-          if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
+          if (result.sent > 0 && started === generation) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
           notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
         }

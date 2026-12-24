@@ -23,7 +23,7 @@
 
 - `runtime/src/capabilities.ts`、`editor-kit/src/collab/version-viewer.ts`、`whiteboard-editor/src/services/old-version.ts`：恢复使用同一份列表返回的版本和版本头。
 - `markdown-editor/src/{paragraphs,old-version,document,main}`、`markdown-editor/src/chrome/{editor,tools}.ts`：旧段与同位置的新段落不像时，在选中条确认替换或留两段。
-- `editor-kit/src/collab/comments.ts`、`editor-kit/src/tune/dock.ts`、两个编辑器的 `tune.tsx`：新建、回复、编辑后发送固定文件和收件人。请重做的状态按收件人显示。
+- `editor-kit/src/collab/comments.ts`、`editor-kit/src/tune/dock.ts`、两个编辑器的 `tune.tsx`：新建、回复、编辑后发送固定文件和收件人；全部发给助手、挪标记失败后重取的列表，换了文件就不再放进来。请重做的状态按收件人显示。
 - 方案采纳前后的等待、白板旧版本收尾与建议发送回执核对原来的文件，避免操作换页后新挂上的编辑器。图片选择器随白板卸下，迟到的系统选择事件不再导入。
 
 ## 2026-12-24：气泡里画面板的那套代码删掉
