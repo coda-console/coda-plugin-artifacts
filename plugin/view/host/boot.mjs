@@ -11,7 +11,7 @@
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { formatFor } from './formats/index.mjs';
-import { inTurn } from './reload.mjs';
+import { inTurn, pageOrder } from './reload.mjs';
 import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
@@ -95,10 +95,7 @@ const editorMounted = (signal) => new Promise((done) => {
 const runtime = {};
 const template = document.body.cloneNode(true);
 const recall = inTurn();
-const page = Math.random().toString(36).slice(2);
-let orderedAt = 0;
-// 用墙上的钟：performance.now() 在电脑睡着时不走，开久了的页面会落在后面，新打开的反被当成旧的。
-const nextOrder = () => ({ at: (orderedAt = Math.max(Date.now(), orderedAt + 0.001)), page });
+const nextOrder = pageOrder();
 const rememberIntent = (route, body, order = nextOrder()) => {
   return recall(() => call(`boards/${route}`, { ...body, order }));
 };

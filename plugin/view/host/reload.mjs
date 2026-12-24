@@ -278,3 +278,13 @@ export function inTurn({ limit = 3000, setTimer = setTimeout, clearTimer = clear
     return sent;
   };
 }
+
+/**
+ * 「上次打开」的先后：回答 next()，每次给 { at, page }，发起动作的那一刻取；模块按它挡住晚到的旧请求（lib/boards.mjs）。
+ * 用墙上的钟：performance.now() 在电脑睡着时不走，开久了的页面会落在后面，它的新动作反被当成旧的。同一页严格递增，钟往回拨也不倒退。
+ */
+export function pageOrder(now = () => Date.now()) {
+  const page = Math.random().toString(36).slice(2);
+  let at = 0;
+  return () => ({ at: (at = Math.max(now(), at + 0.001)), page });
+}

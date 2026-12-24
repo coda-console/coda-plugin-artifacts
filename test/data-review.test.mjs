@@ -16,20 +16,19 @@ test('并发刷新版本列表不能替换恢复动作已经核对的依据', as
   const viewer = createVersionViewer({ load: async () => '旧正文', show() {}, hide() {}, differences: () => [] });
   t.after(viewer.stop);
   const row = (version, actor = 'person') => ({ version, actor, session: 's1', changes: [], first: '', at: '' });
-  let head = 3, started = false, release, posted;
+  let posted;
+  const held = []; // 还没回答的列表：{ scope, answer(版本头) }
+  let started = false;
+  const listing = (head) => Response.json({ current: head, versions: [...(head === 4 ? [row(4, 'agent')] : []), row(3), row(2), row(1)] });
   t.mock.method(globalThis, 'fetch', async (url, { body }) => {
     const args = JSON.parse(body);
     if (url.endsWith('/restore')) {
       posted = args.current;
-      return args.current === head
+      return args.current === 4 // 助手刚写了第 4 版
         ? Response.json({ version: 5, changed: ['body/text'] })
         : Response.json({ error: { code: 'conflict', message: '版本变了' } }, { status: 409 });
     }
-    const answer = { current: head, versions: [...(head === 4 ? [row(4, 'agent')] : []), row(3), row(2), row(1)] };
-    if (started && !release && args.scope === 'all') {
-      return new Promise((resolve) => { release = () => resolve(Response.json(answer)); });
-    }
-    return Response.json(answer);
+    return started ? new Promise((resolve) => held.push({ scope: args.scope, answer: (head) => resolve(listing(head)) })) : listing(3);
   });
   viewer.start(history.capability);
   await tick();
@@ -37,12 +36,22 @@ test('并发刷新版本列表不能替换恢复动作已经核对的依据', as
   started = true;
   const restored = viewer.restore();
   await tick();
-  assert.ok(release);
-  head = 4;
-  await viewer.refresh();
-  release();
+  while (held[0].scope !== 'all') {
+    held.shift().answer(3);
+    await tick();
+  }
+  // 核对用的那一次还是助手写之前的；紧跟着，别处刷新的那一次也回来了，已经是写之后的。
+  const other = history.capability.list();
+  await tick();
+  const [own, theirs] = held.splice(0);
+  own.answer(3);
+  theirs.answer(4);
+  await other;
+  await tick();
+  started = false;
+  for (const one of held.splice(0)) one.answer(4);
   assert.equal(await restored, false);
-  assert.equal(posted, 3);
+  assert.equal(posted, 3, '恢复带的是核对过的那一版，不是后来刷新的');
 });
 
 test('重新打开失败后重试，核对新打的字', () => {
