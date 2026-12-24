@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：打字时外框不跟着重画
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/halves.ts` | 右上两颗的数没变就不再交给外框。原来每打一个字、每挪一下光标都重交一次，外框（名字、右上、底边）跟着整个重画、重量一遍尺寸。 |
+
 ## 2026-12-25：藏了批注标记以后，程序自己打开的卡片不把它们放出来
 ## 2026-12-25：打开批注时一次滚到引着的字
 
