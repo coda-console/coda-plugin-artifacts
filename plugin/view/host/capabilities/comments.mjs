@@ -241,6 +241,7 @@ export function connectComments({ id, session, target = () => session, recipient
     signal.addEventListener('abort', stop);
   });
 
+  const sendTo = (to, view) => (thread, options) => act('send', { thread, to, view, messageId: options?.messageId }, {});
   const capability = {
     async list() {
       if (stale()) await refresh().catch(failed);
@@ -257,7 +258,11 @@ export function connectComments({ id, session, target = () => session, recipient
       await act('remove', { thread, message });
     },
     // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
-    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }, {}),
+    sendToAgent: (thread, options) => sendTo(options?.to ?? target(), sight())(thread, options),
+    prepareSend() {
+      const to = target();
+      return { to, send: sendTo(to, sight()) };
+    },
     describeView(provide) {
       look = provide;
       return () => {
@@ -275,6 +280,8 @@ export function connectComments({ id, session, target = () => session, recipient
         return () => handoutListeners.delete(listener);
       },
       async send() {
+        const to = target();
+        const view = sight();
         try {
           await Promise.all([refresh(), refreshStations()]);
         } catch (error) {
@@ -285,7 +292,7 @@ export function connectComments({ id, session, target = () => session, recipient
         let answer;
         try {
           await call(`${queueBase}/add`, { threads: picked, session }, { signal });
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to: target(), view: sight() }, { signal });
+          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { signal });
         } catch (error) {
           refreshStations().catch(() => {});
           return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));

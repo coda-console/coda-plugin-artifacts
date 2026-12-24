@@ -8,6 +8,13 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：恢复和批注发送绑定发起时的内容
+
+- `runtime/src/capabilities.ts`、`editor-kit/src/collab/version-viewer.ts`、`whiteboard-editor/src/services/old-version.ts`：恢复使用同一份列表返回的版本和版本头。
+- `markdown-editor/src/{paragraphs,old-version,document,main}`、`markdown-editor/src/chrome/{editor,tools}.ts`：旧段与同位置的新段落不像时，在选中条确认替换或留两段。
+- `editor-kit/src/collab/comments.ts`、`editor-kit/src/tune/dock.ts`、两个编辑器的 `tune.tsx`：新建、回复、编辑后发送固定文件和收件人。请重做的状态按收件人显示。
+- 方案采纳前后的等待、白板旧版本收尾与建议发送回执核对原来的文件，避免操作换页后新挂上的编辑器。图片选择器随白板卸下，迟到的系统选择事件不再导入。
+
 ## 2026-12-24：气泡里画面板的那套代码删掉
 
 面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。

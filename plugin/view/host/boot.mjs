@@ -93,8 +93,14 @@ const editorMounted = (signal) => new Promise((done) => {
 const runtime = {};
 const template = document.body.cloneNode(true);
 const recall = inTurn();
+const page = Math.random().toString(36).slice(2);
+let orderedAt = 0;
+const nextOrder = () => ({ at: (orderedAt = Math.max(performance.timeOrigin + performance.now(), orderedAt + 0.001)), page });
+const rememberIntent = (route, body, order = nextOrder()) => {
+  return recall(() => call(`boards/${route}`, { ...body, order }));
+};
 
-bindContexts(window.coda, async ({ session, path, home, switched, go, generation, signal, current }) => {
+bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, generation, signal, current, setLeave }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -120,19 +126,22 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
     });
     if (!current()) return;
     // 换过去会卸掉正在处理这次点按的外框，所以等点按处理完再动。
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go: (target) => queueMicrotask(() => go(target)) }));
+    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go }));
     if (!current()) return;
-    const forget = () => recall(() => call('boards/forget', { session }));
+    setLeave(shell.switchTo);
+    const forgetOrder = nextOrder();
+    const forget = () => rememberIntent('forget', { session }, forgetOrder);
     // 回首页：清「上次打开」放到后台，清不掉也照样到首页（记进诊断）。
     if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: error?.message ?? String(error) }));
     const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let format, own, ready; // 现在打开的（或正在试的）这一种
     const { meta, ...parts } = await chooseFile({
-      session, path, signal, last, switched, diagnose: trace.diagnose,
+      session, path, signal, last, switched, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: () => boot.step('forget', forget),
       async open(path) {
+        const order = nextOrder();
         trace.format = format = formatFor(path);
         shell.setFormat(format);
         own = editorOf(format);
@@ -155,7 +164,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
-        boot.track('remember', recall(() => call('boards/remember', { session, id: meta.id })));
+        boot.track('remember', rememberIntent('remember', { session, id: meta.id }, order));
         return { meta, ...connected };
       },
     });

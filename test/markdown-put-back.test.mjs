@@ -214,7 +214,7 @@ function round(seed, plain) {
 const [FIRST, ROUNDS] = [Number(process.env.PUT_BACK_FIRST ?? 0), Number(process.env.PUT_BACK_ROUNDS ?? 4000)];
 
 test('随机：每段都不一样、没挪过的，写出来就是照来历该写成的样子，说得清的都写了', () => {
-  const seen = { write: 0, same: 0, moved: 0, unsure: 0 };
+  const seen = { write: 0, same: 0, moved: 0, unsure: 0, choose: 0 };
   for (let seed = FIRST; seed < FIRST + ROUNDS; seed += 1) {
     const done = round(seed, true);
     if (!done) continue;
@@ -226,10 +226,20 @@ test('随机：每段都不一样、没挪过的，写出来就是照来历该�
 });
 
 test('随机：有一模一样的、挪走的、整段重写的，不盖掉没选的，不多写一份', () => {
-  const seen = { write: 0, same: 0, moved: 0, unsure: 0 };
+  const seen = { write: 0, same: 0, moved: 0, unsure: 0, choose: 0 };
   for (let seed = FIRST; seed < FIRST + ROUNDS; seed += 1) {
     const done = round(seed, false);
     if (done) seen[done.how] += 1;
   }
-  assert.ok(seen.write > 800, JSON.stringify(seen));
+  assert.ok(seen.write + seen.choose > 800 && seen.choose > 0, JSON.stringify(seen));
+});
+
+test('原位置换成不相像的新段落，要确认才能替换，也可以两段都留', () => {
+  const old = '开始\n\n周五开会讨论计划\n\n结束\n';
+  const now = '开始\n\n采购已付款\n\n结束\n';
+  const from = old.indexOf('周五');
+  const range = { from, to: old.indexOf('\n', from) };
+  assert.equal(putBack(old, now, range).how, 'choose');
+  assert.equal(putBack(old, now, range, 'replace').text, old);
+  assert.equal(putBack(old, now, range, 'keep').text, '开始\n\n周五开会讨论计划\n\n采购已付款\n\n结束\n');
 });

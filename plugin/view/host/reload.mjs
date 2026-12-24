@@ -84,7 +84,7 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
     location.replace(entry);
     timer = setTimer(() => {
       timer = null;
-      show({ text: STUCK_TEXT, again: reopen });
+      show({ text: STUCK_TEXT, again: confirmReopen });
     }, STUCK_MS);
   };
   // 按保存状态现在的样子画确认；等保存的保存好了就跳。
@@ -105,15 +105,16 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
     // 被新的一次取代、已经收起的确认，按钮即使还被点到也什么都不做。
     ask({ text, choices: choices.map((choice) => ({ ...choice, run: () => (leaving === mine ? runs[choice.id]() : undefined) })) });
   };
+  function confirmReopen() {
+    cancel();
+    if (!unsaved()) return reopen();
+    leaving = { waiting: false, voided: false };
+    return render();
+  }
   return {
     reopen,
     cancel,
-    confirmReopen() {
-      cancel();
-      if (!unsaved()) return reopen();
-      leaving = { waiting: false, voided: false };
-      return render();
-    },
+    confirmReopen,
     refresh() {
       if (leaving) render();
     },
@@ -226,7 +227,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       say(`改动都保存好了，可以${verbOf()}。`, [stay, force(verbOf())]);
       return;
     }
-    if (job.target.home || job.checked) {
+    if (job.target.home || job.target.context || job.checked) {
       const { target } = job;
       clear();
       go(target);
@@ -253,17 +254,20 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
 
 /**
  * 「上次打开」的记和清：页面里按先后一个个发（模块按到达的先后处理），不随某一次挂载中止，界面从不等它。
- * 前一个过了 `limit` 还没回答就不再等它。回答 send(run)，run() 的结果照样交回。
+ * 前一个发出后过了 `limit` 还没回答就不再等它。回答 send(run)，run() 的结果照样交回。
  */
 export function inTurn({ limit = 3000, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let before = Promise.resolve();
   return (run) => {
-    const sent = before.then(run);
-    before = new Promise((done) => {
-      const timer = setTimer(done, limit);
-      const settle = () => { clearTimer(timer); done(); };
-      sent.then(settle, settle);
+    let advance;
+    const sent = before.then(() => {
+      const timer = setTimer(advance, limit);
+      return Promise.resolve().then(run).finally(() => {
+        clearTimer(timer);
+        advance();
+      });
     });
+    before = new Promise((done) => { advance = done; });
     return sent;
   };
 }

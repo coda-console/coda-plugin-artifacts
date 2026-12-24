@@ -481,15 +481,16 @@ export class OpenPanel extends ProposalPanel<Adoption> {
 
   /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then). */
   override async adopt(): Promise<void> {
-    if (!syncForProposals() || lookingBack()) return;
+    const sync = syncForProposals();
+    if (!sync || lookingBack()) return;
     const { id } = this.proposal;
     const arrangement = arrangements.get(id);
     const before = this.state.last;
     await super.adopt();
-    if (!arrangement || this.state.last === before) return;
+    if (syncForProposals() !== sync || !arrangement || this.state.last === before) return;
     // The adoption may have moved what was dragged: it is still the person's order, and undone, it is where it was dropped.
-    const docs = syncForProposals()?.documents();
-    const now = docs && placesIn(Object.keys(arrangement.places[0]!), Object.fromEntries(docs) as ProposalArtifact['docs']);
+    const docs = sync.documents();
+    const now = placesIn(Object.keys(arrangement.places[0]!), Object.fromEntries(docs) as ProposalArtifact['docs']);
     const next = now ? { ...arrangement, places: [arrangement.places[0]!, now] } : arrangement;
     arrangements.set(id, next);
     adoptedArrangements.set(id, next);

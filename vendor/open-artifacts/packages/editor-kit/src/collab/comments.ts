@@ -356,6 +356,7 @@ export interface CommentsController<A> {
    * Hands a thread to the agent; resolves whether it was sent. `parts`: the person's words in the newest message and
    * what it is on, for an app to show (the host checks them).
    */
+  prepareSend(): ((id: string) => Promise<boolean>) | null;
   sendToAgent(id: string, parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>): Promise<boolean>;
   sendAllToAgent(): Promise<void>;
   /** Whether a thread has something from a person the agent has not been handed (open, a person's message, not sent or answered since). */
@@ -570,6 +571,27 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   let learning = false;
 
+  const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
+    const cap = capability;
+    if (!cap || !canSendToAgent()) return null;
+    const started = generation;
+    const prepared = cap.prepareSend?.();
+    const send = prepared?.send ?? ((id: string) => parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id));
+    return async (id: string): Promise<boolean> => {
+      try {
+        const sent = await writing('send', () => handing(() => send(id, parts)));
+        if (started === generation) {
+          put(sent);
+          notify(handedNotice(sent));
+        }
+        return true;
+      } catch (error) {
+        if (started === generation) notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+        return false;
+      }
+    };
+  };
+
   const controller: CommentsController<A> = {
     store,
     adapter,
@@ -685,6 +707,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         return false;
       }
       const cap = capability;
+      const started = generation;
+      const send = options?.send ? prepareSend() : null;
       try {
         const detail = adapter.detail?.(anchor);
         const thread = await writing('new', () => cap.create({
@@ -695,7 +719,11 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           text: body,
           ...named,
         }));
-        const sends = Boolean(options?.send) && canSendToAgent();
+        if (started !== generation) {
+          await send?.(thread.id);
+          return true;
+        }
+        const sends = send !== null;
         const state = store.getState();
         const at = draftIndex(state.drafts, anchor);
         // Only the words that went: others typed there meanwhile (or waiting there all along) stay.
@@ -710,7 +738,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           ...(opens ? { active: thread.id } : {}),
         });
         adapter.heard?.([thread]);
-        if (sends) await controller.sendToAgent(thread.id);
+        await send?.(thread.id);
         return true;
       } catch (error) {
         failed(error);
@@ -724,15 +752,21 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const named = addressed(options, 'post');
       if (!named) return false;
       const cap = capability;
+      const started = generation;
+      const send = options?.send ? prepareSend() : null;
       try {
         const thread = await writing(`reply:${id}`, async () => {
           const posted = await (named.to ? cap.reply(id, body, named) : cap.reply(id, body));
           // A reply to a resolved thread reopens it.
           return posted.status === 'resolved' ? cap.setResolved(id, false) : posted;
         });
+        if (started !== generation) {
+          await send?.(id);
+          return true;
+        }
         put(thread);
         store.setState((state) => (state.replies[id]?.trim() === text.trim() ? { replies: without(state.replies, id) } : {}));
-        if (options?.send && canSendToAgent()) await controller.sendToAgent(id);
+        await send?.(id);
         return true;
       } catch (error) {
         failed(error);
@@ -746,13 +780,20 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const named = addressed(options, 'save');
       if (!named) return false;
       const cap = capability;
+      const started = generation;
+      const send = options?.send ? prepareSend() : null;
       try {
-        put(await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [] })));
+        const thread = await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [] }));
+        if (started !== generation) {
+          await send?.(id);
+          return true;
+        }
+        put(thread);
         store.setState((state) => ({
           ...(state.edits[messageId]?.text.trim() === text.trim() ? { edits: without(state.edits, messageId) } : {}),
           ...(state.editing?.message === messageId ? { editing: null } : {}),
         }));
-        if (options?.send && canSendToAgent()) await controller.sendToAgent(id);
+        await send?.(id);
         return true;
       } catch (error) {
         failed(error);
@@ -841,19 +882,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (from !== undefined) keep(await cap.list().catch(() => stored));
       }
     },
+    prepareSend,
     async sendToAgent(id, parts) {
-      if (!capability || !canSendToAgent()) return false;
-      const cap = capability;
-      try {
-        const sent = await writing('send', () => handing(() => (parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id))));
-        put(sent);
-        notify(handedNotice(sent));
-        return true;
-      } catch (error) {
-        // The words are saved; only the hand-over failed.
-        notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
-        return false;
-      }
+      return (await prepareSend(parts)?.(id)) ?? false;
     },
     async sendAllToAgent() {
       if (!capability || !canSendToAgent()) return;

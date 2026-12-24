@@ -317,3 +317,20 @@ test('最近改过的：一个都没登记过时是空的', async () => {
   const { handler } = await start();
   assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [] });
 });
+
+test('晚到的旧请求不能覆盖另一个页面的选择或清除记录，进程重启也一样', async () => {
+  const env = await start();
+  const { handler, state, mock } = env;
+  const a = await open(env, 's1', 'a.board.json');
+  const b = await open(env, 's1', 'b.board.json');
+  const stamp = (n) => ({ at: 1000 + n, page: n % 2 ? 'a' : 'b' });
+  await post(handler, '/remember', { session: 's1', id: b, order: stamp(3) });
+  await post(handler, '/forget', { session: 's1', order: stamp(2) });
+  assert.deepEqual((await post(handler, '/last', { session: 's1' })).body, { path: 'b.board.json' });
+  await post(handler, '/forget', { session: 's1', order: stamp(4) });
+  const restarted = boardsHandler(mock.host, SAMPLE, state);
+  await post(restarted, '/remember', { session: 's1', id: a, order: stamp(1) });
+  assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: null });
+  await post(restarted, '/remember', { session: 's1', id: a, order: stamp(5) });
+  assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: 'a.board.json' });
+});

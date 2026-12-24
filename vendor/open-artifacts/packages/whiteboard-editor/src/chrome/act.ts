@@ -125,12 +125,13 @@ export function picturePicker(host: HTMLElement): { open(): void; destroy(): voi
   input.setAttribute('data-wb-picture-input', '');
   host.append(input);
   let stop = (): void => undefined;
+  const life = new AbortController();
   input.addEventListener('change', () => {
     stop();
     const files = [...(input.files ?? [])];
     input.value = '';
     if (files.length > 0) void insertFiles(files);
-  });
+  }, { signal: life.signal });
   return {
     open() {
       stop();
@@ -139,6 +140,7 @@ export function picturePicker(host: HTMLElement): { open(): void; destroy(): voi
       stop = waitForFileChoice({ input, host: window, inPanel: () => false, tapsDismiss: CSS.supports('-webkit-touch-callout', 'none'), close: () => undefined, over: () => undefined });
     },
     destroy() {
+      life.abort();
       stop();
       input.remove();
     },

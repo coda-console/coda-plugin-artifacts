@@ -41,7 +41,7 @@ const desk = {
   rect: () => current?.desk.rect() ?? null,
   send: (wish) => current?.desk.send(wish) ?? null,
   picked: () => current?.desk.picked() ?? null,
-  restore: () => current?.desk.restore(),
+  restore: (choice) => current?.desk.restore(choice),
   find: {
     look: (words) => current?.desk.find.look(words) ?? NOTHING,
     step: (by) => current?.desk.find.step(by) ?? NOTHING,

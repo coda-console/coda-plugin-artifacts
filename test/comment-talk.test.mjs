@@ -451,3 +451,36 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   await view.capability.sendToAgent(created.id);
   await waitFor(() => notes[created.id]?.ok === true, '重试后送到');
 });
+
+test('新建并发送时切文件，回执返回后仍向原助手发原文件的批注', async () => {
+  const created = Promise.withResolvers();
+  const calls = [];
+  let recipient = '甲';
+  const cap = (file) => ({
+    list: async () => [],
+    onChange: () => () => {},
+    create: () => created.promise,
+    async sendToAgent(id, options) {
+      calls.push([file, options?.to ?? recipient, id]);
+      return { id, messages: [] };
+    },
+    prepareSend() {
+      const to = recipient;
+      return { to, send: (id) => this.sendToAgent(id, { to }) };
+    },
+  });
+  const comments = createComments({
+    parse: (anchor) => anchor, serialize: (anchor) => anchor,
+    label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true,
+  });
+  await comments.start(cap('A'));
+  const posted = comments.create('anchor', '请做面板', { send: true });
+  comments.stop();
+  recipient = '乙';
+  await comments.start(cap('B'));
+  created.resolve({ id: 't-A', anchor: 'anchor', messages: [] });
+  assert.equal(await posted, true);
+  assert.deepEqual(calls, [['A', '甲', 't-A']]);
+  assert.deepEqual(comments.store.getState().threads, []);
+  comments.stop();
+});

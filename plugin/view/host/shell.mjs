@@ -127,9 +127,12 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     (trace.actions ??= []).push({ at: Math.round(performance.now()), what });
     if (trace.actions.length > 40) trace.actions.shift();
   };
+  let switchOrder = 0;
   const switchTo = (target) => {
-    act(target.home ? '回首页' : `换到 ${target.path}`);
-    if (!target.home && target.path === filename) return;
+    switchOrder++;
+    if (!target) return switching.cancel();
+    act(target.context ? '换会话或文件' : target.home ? '回首页' : `换到 ${target.path}`);
+    if (!target.context && !target.home && target.path === filename) return switching.cancel();
     reload.cancel();
     switching.to(target);
   };
@@ -221,7 +224,13 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
       const meta = await call('files/open', { session, path, format: kind.name }, { signal: either });
       await call(`files/files/${meta.id}/snapshot`, undefined, { signal: either });
     },
-    go,
+    go(target) {
+      // 等点按处理完才卸下它所在的外框。期间来的新选择可以取代这次。
+      const order = switchOrder;
+      queueMicrotask(() => {
+        if (order === switchOrder && !signal.aborted) go(target.path && filename ? { ...target, fallback: filename } : target);
+      });
+    },
     note: (what) => note(what),
     nameOf: (path) => formatFor(path)?.nameOf(path) ?? path,
     status: () => status.textContent,
@@ -233,6 +242,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
   }, { once: true });
   stuckBar.querySelector('[data-action="dismiss"]').addEventListener('click', () => { stuckBar.hidden = true; });
   gone.querySelector('[data-action="reopen"]').addEventListener('click', () => {
+    switchOrder++;
     switching.cancel();
     reload.confirmReopen();
   });
@@ -428,6 +438,8 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
   panel.querySelector('[data-action="close"]').addEventListener('click', () => { panel.hidden = true; });
 
   return {
+    switchTo,
+    showNotice,
     setFormat(next) {
       format = next;
       title = titleEpoch = undefined; // 上一次没打开成的留下的

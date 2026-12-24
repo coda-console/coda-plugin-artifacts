@@ -2005,6 +2005,38 @@ check('version-part', '恢复这一段：点一段或选几个字，只有那几
   await reviewing('leave');
 });
 
+check('version-choice', '同位置新段落要确认，Esc 不写，两段都留或替换由人选', async () => {
+  const old = '# 安排\n\n周五开会讨论计划\n\n结束\n';
+  const name = await open(old);
+  const next = old.replace('周五开会讨论计划', '采购已付款');
+  await agent(name, '周五开会讨论计划', '采购已付款');
+  await shownIs(next);
+  await mode('预览');
+  await viewVersion(-1);
+  const openChoice = async () => {
+    await click('.md-old p', '周五开会');
+    await click(`${POP} [data-id="restore-part"]`);
+    await until('两个确认按钮', async () => (await each(`${POP} :is([data-id="restore-replace"], [data-id="restore-keep"])`)).length === 2);
+    assert.ok((await each(`${POP} [data-id="restore-now"]`))[0].includes('采购已付款'));
+  };
+  await openChoice();
+  await frame.key('Escape');
+  await until('退出确认', async () => (await each(`${POP} [data-id="restore-keep"]`)).length === 0);
+  await diskIs(name, next);
+  await click(`${POP} [data-id="restore-part"]`);
+  await click(`${POP} [data-id="restore-keep"]`);
+  await diskIs(name, old.replace('讨论计划', '讨论计划\n\n采购已付款'));
+  await reviewing('leave');
+  await mode('编辑');
+  await undo();
+  await diskIs(name, next);
+  await mode('预览');
+  await viewVersion(-1);
+  await openChoice();
+  await click(`${POP} [data-id="restore-replace"]`);
+  await diskIs(name, old);
+});
+
 check('version-place', '看旧版本：滚到哪认内容，翻几版、看完回来都停在同一段；看着时别处改了画面不动，回来是最新的；没存的先存下', async () => {
   const long = Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段，讲第 ${n + 1} 件事，${'写得长一点。'.repeat(n % 4 + 1)}`);
   const name = await open(`${long.join('\n\n')}\n`, { shown: null });
@@ -2416,6 +2448,26 @@ const effectShown = () => ev(`(() => {
   return node.matches('.md-preview') ? node.textContent : [...node.querySelectorAll('.cm-line')].map((line) => line.textContent).join('\\n');
 })()`);
 const effectIs = (wanted) => until(`效果是 ${JSON.stringify(wanted)}`, async () => (await effectShown()) === wanted || Promise.reject(new Error(JSON.stringify(await effectShown()))));
+
+check('redo-recipient', '文档请重做：更换助手后同一条消息交给新会话', async () => {
+  const { name, thread } = await offered(PANEL_DOC, '影响办公');
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  await ev(`(async () => {
+    const host = await openartifacts.use('proposals');
+    const recipients = await openartifacts.use('recipients');
+    await recipients.refresh();
+    const panel = host.list().find((p) => p.thread === ${JSON.stringify(thread)});
+    if (!await host.askRedo(panel.id)) throw Error('第一次没有送到');
+    if (!recipients.choose(${JSON.stringify(SIBLING)})) throw Error('选不到第二个会话');
+    if (!await host.askRedo(panel.id)) throw Error('第二次没有送到');
+  })()`);
+  const { threads } = await plugin.comments.list(id);
+  const messageId = threads.find((one) => one.id === thread).messages.at(-1).id;
+  for (const to of [SESSION, SIBLING]) {
+    const received = await plugin.comments.deliveries(id, { thread, to, messageId });
+    assert.equal(received.threads[thread]?.result, 'told');
+  }
+});
 
 check('panel', '可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘Z；删掉被批注的那一节再拉回来', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');

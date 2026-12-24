@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -819,6 +819,25 @@ export async function proposalChecks(h) {
       facts.push(moved ? '挪卡片加换先后是一步' : '只换先后是一步');
     }
     return facts.join('；');
+  });
+
+  await step('proposal-redo-recipient', '白板请重做：更换助手后同一条消息交给新会话', async () => {
+    await startOver();
+    await setProposals();
+    const thread = threads.spacing;
+    const before = h.told.length;
+    await evaluate(view(), `(async () => {
+      const host = await openartifacts.use('proposals');
+      const recipients = await openartifacts.use('recipients');
+      await recipients.refresh();
+      if (!recipients.choose(${JSON.stringify(h.SESSION)})) throw Error('选不到本会话');
+      const panel = host.list().find((p) => p.thread === ${JSON.stringify(thread)});
+      if (!await host.askRedo(panel.id)) throw Error('第一次没有送到');
+      if (!recipients.choose(${JSON.stringify(h.OTHER)})) throw Error('选不到第二个会话');
+      if (!await host.askRedo(panel.id)) throw Error('第二次没有送到');
+      recipients.choose(${JSON.stringify(h.SESSION)});
+    })()`);
+    equal('收件人', h.told.slice(before).map(({ session }) => session), [h.SESSION, h.OTHER]);
   });
 
   await step('proposal-outside', '看效果时助手改了白板：按现在的样子重算，写一行小字；人自己动了也一样', async () => {

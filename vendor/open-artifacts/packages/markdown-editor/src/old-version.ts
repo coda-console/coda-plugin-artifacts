@@ -12,7 +12,7 @@ import { createVersionViewer, type VersionViewer } from '@openartifactsai/editor
 import type { HistoryCapability, HistoryVersion, TextRange } from '@openartifactsai/runtime';
 import { describeVersion, type TextSummary } from './chrome/describe.ts';
 import { OLD, WORDS } from './choices.ts';
-import { differences, putBack, type Difference } from './paragraphs.ts';
+import { differences, putBack, type Difference, type RestoreChoice } from './paragraphs.ts';
 
 export interface DocVersionsHost {
   /** 现在的正文，没存的也算。 */
@@ -32,7 +32,7 @@ export interface DocVersionsHost {
   notify(message: { title: string; description?: string }): void;
 }
 
-export type DocViewer = VersionViewer<string, Difference, TextRange>;
+export type DocViewer = VersionViewer<string, Difference, TextRange & { choice?: RestoreChoice }>;
 
 export interface DocVersions {
   readonly viewer: DocViewer;
@@ -51,7 +51,7 @@ export async function readOldText(history: Pick<HistoryCapability, 'files' | 're
 
 export function createDocVersions(): DocVersions {
   let host: DocVersionsHost | null = null;
-  const viewer: DocViewer = createVersionViewer<string, Difference, TextRange>({
+  const viewer: DocViewer = createVersionViewer<string, Difference, TextRange & { choice?: RestoreChoice }>({
     noun: '文档',
     async load(history, n) {
       if (viewer.store.getState().content === null) await host?.leave();
@@ -73,7 +73,7 @@ export function createDocVersions(): DocVersions {
     },
     restorePart(range, { content }) {
       if (!host) return null;
-      const found = putBack(content, host.text(), range);
+      const found = putBack(content, host.text(), range, range.choice);
       if (found.how !== 'write') return found.how === 'same' ? OLD.same : found.how === 'moved' ? OLD.moved : OLD.unsure;
       host.write(found.changes);
       return OLD.done;

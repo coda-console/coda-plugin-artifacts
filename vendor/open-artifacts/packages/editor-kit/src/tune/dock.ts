@@ -51,6 +51,7 @@ export interface DockSource {
   see(id: string): void;
   /** 请助手照现在的重做；回有没有送到。 */
   redo(id: string): Promise<boolean>;
+  recipient?(): string | undefined;
   /** 批注处理掉的面板：停着的取值不要了。 */
   forget(ids: readonly string[]): void;
   /** 还没有面板时说的一句话（记成一条要面板的批注并发给助手）；没记成回 `false`。 */
@@ -96,6 +97,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
   /** 这一页已经告诉过宿主看过了的。 */
   const seen = new Set<string>();
   const redos = new Map<string, Redo>();
+  const redoKey = (id: string): string => JSON.stringify([id, source.recipient?.()]);
   /** 「内容变过没有」照哪份内容、算出来是什么。 */
   let rest: { id: string; content: unknown; value: boolean | null } | null = null;
   let sending = false;
@@ -237,7 +239,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
         stands: panel.stands(),
         restChanges: rest?.id === id ? rest.value : null,
         version: source.version(),
-        redo: redos.get(id) ?? 'idle',
+        redo: redos.get(redoKey(id)) ?? 'idle',
         canEdit: source.canEdit(),
         unsure: source.unsure,
         enabled: (control, inputs) => panel.enabled(control, inputs),
@@ -258,11 +260,13 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     reset: () => opened?.panel.reset(),
     redo() {
       const id = opened?.id;
-      if (!id || redos.get(id) === 'sending') return;
-      redos.set(id, 'sending');
+      if (!id) return;
+      const key = redoKey(id);
+      if (redos.get(key) === 'sending') return;
+      redos.set(key, 'sending');
       notify();
       void source.redo(id).catch(() => false).then((sent) => {
-        redos.set(id, sent ? 'sent' : 'failed');
+        redos.set(key, sent ? 'sent' : 'failed');
         notify();
       });
     },
