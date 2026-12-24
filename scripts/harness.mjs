@@ -1549,6 +1549,15 @@ try {
         await shot('comment-fail.png');
         throw new Error(`${error.message}；卡片：${(await deepText('[data-comment-card]')) || '没有卡片'}；截图在 ${join(WORK, 'comment-fail.png')}`);
       });
+    // 「发给」那一行是展开出来的，字先到、高度后到：等卡片长完再量。
+    let height = -1;
+    await until('卡片长完', async () => {
+      await sleep(200);
+      const now = await evaluate(viewContext, `${DEEP}('[data-comment-card]')[0].getBoundingClientRect().height`);
+      const same = now === height;
+      height = now;
+      return same;
+    });
     // 卡片由外框贴着那样东西摆。外框还不认过渡的旧底栏，卡片可以压住它一点，但要在屏内、并且压在上面点得到。
     const room = await evaluate(viewContext, `(() => {
       const el = ${DEEP}('[data-comment-card]')[0];

@@ -25,6 +25,7 @@ import type { DocVersions } from './old-version.ts';
 import { putBack } from './paragraphs.ts';
 import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
+import { draftSlot } from './keeper.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { quoted, sourceSheet, steady, type Sheet } from './sheet.ts';
 import { createTunePanels } from './tune.tsx';
@@ -42,8 +43,8 @@ export interface Capabilities {
 }
 
 export interface OpenDocument {
-  /** 外框里全部批注、显示批注标记要的。变了会叫 `onChange`。 */
-  remarks(): { available: boolean; open: boolean; count: number; hidden: boolean };
+  /** 外框里全部批注、右上那颗眼睛要的（`marked`：正文边上画着标记）。变了会叫 `onChange`。 */
+  remarks(): { available: boolean; open: boolean; count: number; hidden: boolean; marked: boolean };
   toggleRemarks(open?: boolean): void;
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
@@ -58,6 +59,12 @@ const LEAVE_MS = 800;
 /** 找字那一层有多高，连同上下的空（像素）。 */
 const FIND_ROOM = 56;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 正文边上画着标记没有（正在写的那一条不算）。 */
+function hasMarks(remarks: Remarks, pins = remarks.layout.getState().pins): boolean {
+  const { draft } = remarks.comments.store.getState();
+  return pins.some((pin) => draft === null || pin.id !== draftSlot(draft));
+}
 
 export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
@@ -325,13 +332,13 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const { comments: { store }, layout } = remarks;
     stops.push(showMarksForComments(store, () => layout.getState().hidden, () => remarks?.hide(false)));
     stops.push(store.subscribe((state, before) => {
-      if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available) onChange();
+      if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available || state.draft !== before.draft) onChange();
       if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available) select();
       // 看着旧版本时在列表里点了一条：说的是现在的字，回到现在的。
       if (state.active !== null && state.active !== before.active && away()) versions.viewer.now();
     }));
     stops.push(layout.subscribe((state, before) => {
-      if (state.hidden !== before.hidden) onChange();
+      if (state.hidden !== before.hidden || (state.pins !== before.pins && hasMarks(remarks!, state.pins) !== hasMarks(remarks!, before.pins))) onChange();
     }));
   }
   let focused = false;
@@ -453,9 +460,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   return {
     remarks() {
-      if (!remarks) return { available: false, open: false, count: 0, hidden: false };
+      if (!remarks) return { available: false, open: false, count: 0, hidden: false, marked: false };
       const { available, listOpen, threads } = remarks.comments.store.getState();
-      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: remarks.layout.getState().hidden };
+      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: remarks.layout.getState().hidden, marked: hasMarks(remarks) };
     },
     toggleRemarks(open) {
       const state = remarks?.comments.store.getState();

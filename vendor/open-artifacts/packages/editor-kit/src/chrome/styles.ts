@@ -99,14 +99,17 @@ export const CHROME_CSS = `
 .cc-swatches { display: flex; flex-wrap: wrap; }
 .cc-count { font-style: normal; font-variant-numeric: tabular-nums; }
 .cc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc-accent); flex: none; }
-.cc-name { min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
+.cc-name { flex: 0 1 auto; min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
 .cc-name .cc-text { display: flex; min-width: 0; }
+/* 先省中间；中间省完了还挤，尾巴也省。 */
 .cc-name .cc-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.cc-name .cc-tail { flex: none; white-space: pre; }
+.cc-name .cc-tail { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .cc-name .cc-icon { margin: 0 -4px 0 -4px; color: var(--cc-dim); }
 .cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
 /* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
 .cc-problem:has(> [hidden]) { padding-right: 6px; }
+/* 挤的时候那句话省略，「重试」总在框里。 */
+.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 36px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
