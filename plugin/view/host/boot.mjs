@@ -9,6 +9,7 @@
 // 每种格式的编辑器只载入一次，别的格式的一个字节都不取。每次打开调用它的 mount，切换前同步卸载；两种编辑器的样式表都管 html、body，只让正在用的那份生效；
 // 样式表插进来时，只有它的格式正用着才开，换走、退回首页都关掉，迟到的不会盖到别的上面。
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
+import { loadEditor as loadPage } from './editor-load.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { formatFor } from './formats/index.mjs';
 import { inTurn } from './reload.mjs';
@@ -23,33 +24,12 @@ const platform = window.__codaArtifacts;
 /** 相对 view/ 的路径 → 地址。 */
 const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 
-/** 按编辑器入口（`own.page`：它的 HTML，`editor`：格式说明的 editor）加载样式表和 <script type="module">，等脚本都载入完。样式表放进 `own.styles`。 */
+/** 载入 `own` 这种编辑器（`own.page`：它的入口页，`editor`：格式说明的 editor）。样式表放进 `own.styles`。 */
 async function loadEditor(own, editor) {
-  const entry = resolve(editor.page);
-  const html = await own.page;
-  const parsed = new DOMParser().parseFromString(html, 'text/html');
-  for (const link of parsed.querySelectorAll('link[rel="stylesheet"][href]')) {
-    const style = document.createElement('link');
-    style.rel = 'stylesheet';
-    style.crossOrigin = '';
-    style.href = new URL(link.getAttribute('href'), entry).href;
+  await loadPage(resolve(editor.page), await own.page, (style) => {
     style.media = mediaOf(own); // 等入口页的时候可能已经换走了
-    document.head.append(style);
     own.styles.push(style);
-  }
-  const loaded = [];
-  for (const script of parsed.querySelectorAll('script[type="module"][src]')) {
-    const module = document.createElement('script');
-    module.type = 'module';
-    module.crossOrigin = '';
-    module.src = new URL(script.getAttribute('src'), entry).href;
-    loaded.push(new Promise((done, failed) => {
-      module.onload = done;
-      module.onerror = () => failed(new Error(`编辑器脚本载入失败：${module.src}`));
-    }));
-    document.head.append(module);
-  }
-  await Promise.all(loaded);
+  });
   return window[editor.global];
 }
 
@@ -146,7 +126,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
           connected = await boot.step('snapshot', () => connectFile({
-            id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
+            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
           }));
           signal.throwIfAborted();
         } catch (error) {

@@ -31,14 +31,14 @@ export const tune = Object.freeze({
   nameOf: (path) => path.split('/').pop().replace(/\.tune$/, '') || '参数文件',
   titleOf: () => undefined,
   conflictNotice: (event) => `文件在别处被改了，${event.id ? `参数 ${event.id} ` : ''}留的是文件里的那份。你写的那份在版本历史里`,
-  async connect({ id, session, comments, write, reportAs }) {
+  async connect({ id, path, session, target, comments, write, reportAs }) {
     const [{ connectParams }, { connectLive }, { connectProposals }, { paramComments }, { tuneFormat }, { tuneKit }] = await Promise.all([
       import('../capabilities/params.mjs'), import('../capabilities/live.mjs'), import('../capabilities/proposals.mjs'), import('../capabilities/param-comments.mjs'),
       import('../../../lib/formats/tune.mjs'), import('../../../lib/proposal/kits/tune.mjs'),
     ]);
     const onParams = paramComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const { isPath, validate } = tuneFormat;
-    const live = connectLive({ id });
+    const live = connectLive({ id, floating: { session, path, to: () => target?.() ?? session } });
     const format = { kit: tuneKit, apply: { isPath }, isGone: () => false, words: PANEL_WORDS };
     const params = connectParams({ write, report: reportAs('params'), isPath, validate });
     const proposals = connectProposals({ id, session, format, comments: onParams, outward: live.outward });

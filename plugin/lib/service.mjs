@@ -120,7 +120,7 @@ function events(buffer, id, url, signal, tuning) {
       disconnect = await buffer.connect(id, { since, epoch }, client);
       if (stopped) return disconnect(); // 连接期间已取消、断开或结束：订阅没人再解除，这里解除
       // 画面的状态不占序号、不补发：每次连上先发一次现在的。
-      if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('live'), send: (live) => client.send({ type: 'live', live }), picked: (parts) => client.send({ type: 'picked', parts }) });
+      if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('live'), send: (live) => client.send({ type: 'live', live }), picked: (parts) => client.send({ type: 'picked', parts }), home: (message) => client.send({ type: 'home', ...message }) });
     },
     cancel: stop,
   });
@@ -136,6 +136,8 @@ const LIVE_ACTIONS = {
   release: (tuning, id, body) => tuning.release(id, body),
   pick: async (tuning, id, body) => ({ live: await tuning.pick(id, body) }),
   unpick: async (tuning, id, body) => ({ live: await tuning.unpick(id, body) }),
+  claim: (tuning, id, body) => tuning.claim(id, body),
+  home: (tuning, id, body) => tuning.home(id, body),
 };
 
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。

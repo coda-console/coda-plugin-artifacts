@@ -20,6 +20,8 @@ const PREFIX = 'keys/';
 
 const PUSHES = 200; // 记着最近多少次推送各是文件的第几版
 const LISTED = 40; // 告诉助手时每张画面最多列几样东西
+const CARRIED = 16 * 1024; // 浮窗和参数页之间带的取值最多这么多
+const TICKETS = 500; // 记着最近多少张浮窗的票
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const valuesOf = (documents) => Object.fromEntries(documents.filter((one) => one.path.startsWith(PREFIX)).map((one) => [one.path.slice(PREFIX.length), one.data.value]));
@@ -29,6 +31,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
   const tracked = new Map(); // 文件编号 → 正在跟着的状态
   const watchers = new Map(); // 文件编号 → Set<{ send, view }>（视图的事件流）
   const queues = new Map(); // 文件编号 → 这个文件排着的活的尾巴
+  const tickets = new Map(); // 浮窗的票 → 用掉它的那一页
   let closed = false;
 
   /** 这个编号是不是登记过的、能接画面的文件；是就回答它的格式。 */
@@ -211,6 +214,13 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     return value;
   };
 
+  /** 控件编号 → 取值，两边带着走的；给不出来的是 null。 */
+  const carriedFrom = ({ proposal = null, inputs = null }) => {
+    if (proposal !== null && (typeof proposal !== 'string' || proposal.length > 100)) throw new BufferError('invalid', 'proposal 应为面板的编号');
+    if (inputs !== null && (!isPlainObject(inputs) || JSON.stringify(inputs).length > CARRIED)) throw new BufferError('invalid', `inputs 应为 控件编号 → 取值 的对象，不超过 ${CARRIED} 字节`);
+    return { proposal, inputs };
+  };
+
   /** 视图交来的整份取值：和文件里能放的一样（键、值、个数、大小）。 */
   function checked(format, values) {
     if (!isPlainObject(values)) throw new BufferError('invalid', 'values 应为 键名 → 值 的对象');
@@ -344,6 +354,34 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     },
 
     /**
+     * 浮窗打开时交票：每次弹出去一张新的，只认头一页（`page`：那一页自己取的编号，没收到回答再交一次还是它）。
+     * App 重开时客户端会照原样再开一遍，那是另一页，回 { ok: false }，它自己收掉。
+     */
+    async claim(id, { ticket, page }) {
+      await requireLive(id);
+      const [mine, by] = [viewFrom(ticket), viewFrom(page)];
+      if (!tickets.has(mine)) {
+        tickets.set(mine, by);
+        if (tickets.size > TICKETS) tickets.delete(tickets.keys().next().value);
+      }
+      return { ok: tickets.get(mine) === by };
+    },
+
+    /**
+     * 浮窗告诉弹出它的那一页（`view`）：收起了（keep）、停回去（panel）、去看那条批注（thread）；带上停着的取值，那一页接着用。
+     * 回答 { there }：那一页还开着没有。
+     */
+    async home(id, { view, act, ...carried }) {
+      await requireLive(id);
+      const viewer = viewFrom(view);
+      if (!['keep', 'panel', 'thread'].includes(act)) throw new BufferError('invalid', 'act 应为 keep、panel 或 thread');
+      const message = { act, ...carriedFrom(carried) };
+      const there = [...(watchers.get(id) ?? [])].filter((one) => one.view === viewer);
+      for (const watcher of there) watcher.home(message);
+      return { there: there.length > 0 };
+    },
+
+    /**
      * 告诉助手画面那边怎么样：每张画面用上了文件的第几版（trying：上面还加着人正在试的）、出没出错、登记了哪些东西；
      * unread：没有画面认得的参数；unclaimed：登记的东西都没提到的参数。都是画面自己说的。没接着画面回答 null。
      */
@@ -377,12 +415,13 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     /**
      * 视图的事件流（参数文件的）：之后状态一变就调 `send(state)`，挂上时先发一次。回答取消的函数。
      * `picked([{ name, keys }])`：这个视图请人在画面里点的，点到了（从上到下，空的是点在没登记的地方）。
+     * `home({ act, proposal, inputs })`：从这个视图弹出去的浮窗回来的话（见 home）。
      * `view` 给了的话，这个视图的事件流全断了就收回它试着的取值、取消它正在选的。
      */
-    watch(id, { view, send, picked = () => {} }) {
+    watch(id, { view, send, picked = () => {}, home = () => {} }) {
       let list = watchers.get(id);
       if (!list) watchers.set(id, (list = new Set()));
-      const watcher = { send, picked, view: view && VIEW.test(view) ? view : null, last: null };
+      const watcher = { send, picked, home, view: view && VIEW.test(view) ? view : null, last: null };
       list.add(watcher);
       live.ensure().then(() => tell(id), (error) => console.warn(`画面的状态发不出来：${error.message}`));
       return () => {

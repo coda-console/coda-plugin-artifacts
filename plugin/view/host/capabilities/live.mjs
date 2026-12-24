@@ -2,6 +2,8 @@
 // - 状态：跟着文件的那条事件流走（{ type: 'live', live }，stream 让 db.mjs 连的时候带上这个视图的编号），自己不去问。
 // - 在画面里选：pick 之后点到的那一条（{ type: 'picked', parts }）只发给按的这一个视图，交给 onPicked。
 // - allow、deny、reload：只有人在界面上点的才走这里；助手的工具、画面自己的网页都没有这条路。
+// - float：把「调整」弹成 Coda 的浮窗（float.mjs，它自己另开一条事件流，这一页关了它照样在）。浮窗里没有会话，要用的都从 args 带过去；
+//   每次一张新的票，App 重开时照原样再开的那一页据此认出来、自己收掉。浮窗收起、停回来时说的话（{ type: 'home' }）交给 onHome。
 // - 看效果：outward 接 proposals.mjs 的「效果变了、收起了」。一次只有一个请求在路上，回来后只发最新的，拖得多快都不排长队；
 //   收回（release）也排在同一处，晚到的取值不会把已经收起的又放出来。
 //   对不上版本（409 stale）：不重发旧的，文件的改动会让面板重算，算出来再叫一次 drawn。没送到就隔一会儿再送；
@@ -18,15 +20,20 @@ export function valuesOf({ docs, changes }) {
   return Object.fromEntries(Object.entries(all).filter(([path, data]) => path.startsWith(PREFIX) && data !== null).map(([path, data]) => [path.slice(PREFIX.length), data.value]));
 }
 
-/** `id`：/open 回答的文件编号。回答 { capability, outward, stream, take(event), close() }。 */
-export function connectLive({ id, retryMs = RETRY_MS }) {
+/**
+ * `id`：/open 回答的文件编号。`floating`：{ session, path, to() }，弹浮窗时带过去的；不给就没有 float。
+ * 回答 { capability, outward, stream, take(event), close() }。
+ */
+export function connectLive({ id, floating = null, retryMs = RETRY_MS }) {
   const base = `files/files/${id}/live`;
   // 不是安全上下文，没有 crypto.randomUUID。
-  const view = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const own = (kind) => `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const view = own('view');
   const controller = new AbortController();
   const { signal } = controller;
   const listeners = new Set();
   const pickers = new Set();
+  const homes = new Set();
   let state = null;
   let back = true; // 事件流刚连上，还没收到这一次的状态
   let wanted = { hide: true }; // 要模块那边是什么样：{ values, version } 或收回
@@ -114,6 +121,16 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
         pickers.add(listener);
         return () => pickers.delete(listener);
       },
+      ...(floating ? {
+        float: async ({ proposal, inputs }) => {
+          const { session, path } = floating;
+          await globalThis.coda.open({ view: 'float', args: { session, path, to: floating.to(), home: view, ticket: own('ticket'), at: Date.now(), proposal, inputs }, presentation: 'float' });
+        },
+        onHome(listener) {
+          homes.add(listener);
+          return () => homes.delete(listener);
+        },
+      } : {}),
     },
     outward: {
       drawn: (effect) => want({ values: valuesOf(effect), version: effect.version }),
@@ -123,6 +140,7 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
     take(event) {
       if (event.type === 'connection') back = event.connected;
       if (event.type === 'picked') for (const listener of [...pickers]) listener(event.parts);
+      if (event.type === 'home') for (const listener of [...homes]) listener({ act: event.act, proposal: event.proposal, inputs: event.inputs });
       if (event.type !== 'live') return;
       if (back) {
         back = false;
@@ -137,6 +155,7 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
       wake?.();
       listeners.clear();
       pickers.clear();
+      homes.clear();
     },
   };
 }
