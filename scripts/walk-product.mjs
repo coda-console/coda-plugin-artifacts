@@ -74,7 +74,7 @@ export async function productHost({ browser, format, touch }) {
       opensBlock: '^(tune|comments|block:)',
       // 「全部文件」去的是首页那一页，不归这一份文件的界面，不点。
       skip: '[data-id=browse]',
-      pins: '[data-comment-pin], [data-mark], [data-pin]',
+      pins: '[data-comment-pin], [data-mark], [data-pin], [data-comment-edge-pile]',
       keeps: '[data-comment-pin], [data-mark], [data-pin], [data-layer], [data-block], .cc-kbd',
       scrolls: '.md-preview:not(.md-effect), .md-source > .cm-editor .cm-scroller',
       layers: '[data-layer], .ca-chrome .cc-near',
@@ -98,7 +98,8 @@ export async function productHost({ browser, format, touch }) {
       lands: '.ca-chrome .cc-near',
       // 贴纸格子里的字是那张贴纸的图样，不是界面上的字。
       art: '[data-sticker-cell]',
-      pins: '[data-comment-pin], [data-comment-edge-pile], [data-mark]',
+      // 钉在内容上、彼此可能挨着的那几种：挨着时各让几像素（见 walk-page 量点按大小那一段）。
+      neighbours: '[data-comment-pin], [data-comment-edge-pile], [data-mark]',
       toast: '[data-toast]',
       follows: '.ca-chrome .cc-pop',
       // 这几圈的空白处按下去光标就进字框。

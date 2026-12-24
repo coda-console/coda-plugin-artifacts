@@ -256,10 +256,10 @@ function install(config, rootOf) {
       // 内容上的标记钉在各自指的地方，两个挨得比热区近时中间那一条只能归一个：让出几像素的不算本身太小。
       // 只放过这一种——少的那一侧点到的就是另一个标记，而自己露着的那部分仍够大半。
       // 页边「更多批注」自己只有 24 厚，靠撑大的热区够数；图钉叠在它上面，挨着时同样让给图钉。
-      const marker = config.pins && closest(el, config.pins);
+      const marker = config.neighbours && closest(el, config.neighbours);
       const shared = Boolean(marker) && (marker.matches('[data-comment-edge-pile]') || w >= min * 0.75 && h >= min * 0.75) && centres.some(([cx, cy]) => [[0, -1], [0, 1], [-1, 0], [1, 0]].every(([sx, sy]) => {
         const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
-        const other = hit && closest(hit, config.pins);
+        const other = hit && closest(hit, config.neighbours);
         return !hit || mine(el, hit) || Boolean(other) && !contains(el, other);
       }));
       if ((!tall || !wide) && !cut && !covered && !off && !shared) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`, short());
