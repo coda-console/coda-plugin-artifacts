@@ -108,8 +108,14 @@ function install(config, rootOf) {
     return (config.viewActs ? new RegExp(config.viewActs).test(act) : false) || /^(关闭|收起|看全部|放大|缩小|停回右边|弹成小窗)$/.test(said);
   }
 
+  /** 开着的块里选中着的那几样指的是谁（记号里冒号后面那一段）。 */
+  const picked = (blocks) => new Set(blocks.flatMap((one) => every(one.el))
+    .filter((el) => el.getAttribute('aria-selected') === 'true' || el.classList.contains('cur'))
+    .map((el) => el.getAttribute('data-act')?.split(':')[1]).filter(Boolean));
+
   function candidates(layers, blocks) {
     const out = [];
+    const held = picked(blocks);
     for (const el of every(rootOf())) {
       if (!el.matches(CONTROLS) || !shown(el)) continue;
       // 按钮里的图标、字也带着同样的记号时只算外面那一个。
@@ -128,6 +134,8 @@ function install(config, rootOf) {
         selected: ['aria-selected', 'aria-checked', 'aria-pressed'].some((name) => el.getAttribute(name) === 'true') || el.classList.contains('on') || el.classList.contains('cur') || el.classList.contains('cc-on'),
         opens: el.getAttribute('data-opens'),
         pin: el.getAttribute('data-pin'),
+        // 标记指的那一样，已经是开着的那一块里选中的。
+        shown: el.hasAttribute('data-pin') && held.has(el.getAttribute('data-act')?.split(':')[1]),
       });
     }
     return out;
@@ -235,9 +243,9 @@ function install(config, rootOf) {
     }
     return { seen, gone };
   };
-  /** 文档正文滚到哪了；没有能滚的正文（白板）回 `null`。 */
+  /** 文档正文滚到哪了（放得下、滚不动的也算文档）；没有正文（白板）回 `null`。 */
   const scrolled = () => {
-    const el = every(rootOf()).find((one) => one.matches(config.scrolls) && one.scrollHeight > one.clientHeight + 40 && shown(one));
+    const el = every(rootOf()).find((one) => one.matches(config.scrolls) && shown(one));
     return el ? { y: el.scrollTop, max: el.scrollHeight - el.clientHeight } : null;
   };
   /** 随滑动藏起来的那些，现在藏着几个、一共几个。 */
@@ -272,6 +280,22 @@ function install(config, rootOf) {
         const x = r.left + r.width * random[i], y = r.top + r.height * random[i + 1];
         const hit = deepHit(x, y);
         if (!hit || !closest(hit, config.content) || closest(hit, config.marked) || closest(hit, CONTROLS)) continue;
+        // 压在滚动条上的点，浏览器不发 click。Mac 的覆盖式滚动条不占宽度，靠右那一条同样如此。
+        let bar = false;
+        for (let node = hit; !config.touch && node && !bar; node = up(node)) {
+          bar = node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY) && x > node.getBoundingClientRect().right - 18;
+        }
+        if (bar) continue;
+        if (hit.clientWidth) {
+          const b = hit.getBoundingClientRect();
+          if (x - b.left - hit.clientLeft >= hit.clientWidth || y - b.top - hit.clientTop >= hit.clientHeight) continue;
+        }
+        // 手指点下去会被吸到旁边能点的东西上：周围一圈都没有才算点在这里。
+        const beside = config.touch && [[-22, 0], [22, 0], [0, -22], [0, 22], [-16, -16], [16, -16], [-16, 16], [16, 16]].some(([dx, dy]) => {
+          const near = deepHit(x + dx, y + dy);
+          return near && (closest(near, config.marked) || closest(near, CONTROLS));
+        });
+        if (beside) continue;
         out.push({ x, y, item: Boolean(closest(hit, config.item)) });
       }
       return out;

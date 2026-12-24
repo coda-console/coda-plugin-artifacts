@@ -48,6 +48,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
   const opened = new Map(); // 标记 → 点它开出来过的层、块
   let size = session.size;
   let seenProblems = 0;
+  let tapped = false; // 文档里点正文把界面收起来过：那是人要的，不是没回来
   let step = 0;
 
   const ev = (code) => frame.evaluate(code);
@@ -83,7 +84,11 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       if (!before) places.set(id, edges);
       else if (edges.some((v, i) => Math.abs(v - before[i]) > (name === 'tools' && i === 0 ? 2 : 1))) await red('位置动了', `${name}：${before.map(Math.round)} → ${edges.map(Math.round)}`);
     }
-    if (config.touch && settled && state.hidden.hidden > 0) {
+    if (state.hidden.hidden === 0) tapped = false;
+    // 文档往下滚了就一直藏着（到顶、到底才出）；白板抬手就该回来。
+    const doc = config.touch && state.hidden.hidden > 0 ? await ev('window.__walk.scrolled()') : null;
+    const midway = doc !== null && doc.y > 4 && doc.y < doc.max - 4;
+    if (config.touch && settled && state.hidden.hidden > 0 && !midway && !tapped) {
       await sleep(900);
       const now = await ev('window.__walk.fading()');
       if (now.hidden > 0) await red('抬手没回来', `手没按着，还藏着 ${now.hidden} 样：${now.what}`);
@@ -204,12 +209,14 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
   async function act(action, before) {
     const { kind, target } = action;
     // Esc、滑动、长按平时只是看；手里拿着工具、正在改字时它们会动内容（画一笔、落下打的字）。
-    const viewing = target ? target.view : ['esc', 'swipe', 'menu', 'blank', 'item'].includes(kind) && !(await session.armed()) && !/TEXTAREA|INPUT/.test(action.focus);
+    // 就地改着一处字时，点别处会顺手把它落下（空的就收掉），不算「只是看」。文档的编辑模式照查。
+    const armed = await session.armed(), inplace = await session.inplace(), tool = await session.tool();
+    const viewing = target ? target.view && !inplace : ['esc', 'swipe', 'menu', 'blank', 'item'].includes(kind) && !armed && !/TEXTAREA|INPUT/.test(action.focus);
     const calm = target?.kind === 'goto' && (await hiddenNow()) === 0;
     // 有反应没有只对「点一颗按钮」查：停在原地的（选中着的页签、当前工具）和点进输入框的另算。
     // 这颗标记自己开出来的那一层、那一块还开着时，再点它可以什么都不变。
     const held = (state) => [...state.layers, ...state.blocks].map((one) => one.sig);
-    const already = target?.kind === 'pin' && (opened.get(target.pin) ?? []).some((sig) => held(before).includes(sig));
+    const already = target?.kind === 'pin' && (target.shown || (opened.get(target.pin) ?? []).some((sig) => held(before).includes(sig)));
     const expects = kind === 'click' && !target.selected && target.kind !== 'field' && !already;
     const printed = viewing || expects ? await session.fingerprint() : null;
     const picture = expects ? await top.screenshot() : null;
@@ -242,12 +249,24 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     }
     if (kind === 'esc' && !/TEXTAREA|INPUT/.test(action.focus)) {
       const topmost = before.layers.at(-1) ?? before.blocks.at(-1);
-      if (topmost && stays([...after.layers, ...after.blocks], [topmost]).length) await red('Esc 没收掉最上面的', topmost.key);
+      // 这一下用在了放下工具、落下就地改的字上（真的放下了才算），层、块留到下一下。
+      const spent = (inplace && !(await session.inplace())) || (tool && !before.layers.length && !(await session.tool()));
+      if (topmost && !spent && stays([...after.layers, ...after.blocks], [topmost]).length) await red('Esc 没收掉最上面的', topmost.key);
+    }
+    // 文档里点一下空白：藏着的要叫出来，再点收起。开着层时这一下先收层。
+    if (config.touch && ['blank', 'item', 'menu'].includes(kind) && (await ev('window.__walk.scrolled()')) !== null) {
+      if (kind === 'blank' && !before.layers.length && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing())
+        && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点空白没叫出来', `点了空白处，还藏着 ${after.hidden.hidden} 样`);
+      // 点正文、长按松手收不收规则没说：收了就当是人收的，不算没回来。
+      if (before.hidden.hidden === 0 && after.hidden.hidden > 0) tapped = true;
     }
     if (kind === 'blank' && before.layers.length) {
       for (const one of stays(after.layers, before.layers)) await red('点旁边没收层', one.key);
     }
-    if (expects) {
+    // 什么都没开着时点一枚标记，总得打开它那一层或那一块。
+    const dud = target?.kind === 'pin' && kind === 'click' && !before.layers.length && !before.blocks.length && !after.layers.length && !after.blocks.length;
+    if (dud) await red('点标记没打开', `${target.key}${armed ? '（手里拿着工具或正在改字）' : ''}`);
+    if (expects && !dud) {
       // 按钮自己拿到焦点不算反应；焦点进了能打字的地方才算。
       const focus = await ev('window.__walk.focus()');
       const moved = !(await top.screenshot()).equals(picture) || (focus !== action.focus && /TEXTAREA|INPUT/.test(focus)) || (await session.fingerprint()) !== printed;

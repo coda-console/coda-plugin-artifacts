@@ -4,7 +4,7 @@
 //   --look=<html>   对着设计样子走（整屏的那一份）
 //   --selftest      往页面里种毛病，看每一条认不认得出
 //   --out=<目录>    红的每一条另存一张图和走到那里的那一串（默认 .cache/harness-walk/…）
-// 重放一条红：同样的参数加 --seed=N --steps=K（不给 --seconds）。
+// 重放一条红：照它后面那行命令跑（起始尺寸、种子、步数都写在里面，不给 --seconds）；默认另开一个目录，不动原来那份。
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,7 @@ const seconds = option('seconds', null);
 const steps = Number(option('steps', 150));
 const look = option('look', null);
 if (!look) throw new Error('现在只接了设计样子：给 --look=<整屏的那一份 html>');
-const out = resolve(option('out', join(fileURLToPath(new URL('..', import.meta.url)), '.cache', 'harness-walk', `${format}-${size.width}x${size.height}${touch ? '-ios' : ''}`)));
+const out = resolve(option('out', join(fileURLToPath(new URL('..', import.meta.url)), '.cache', 'harness-walk', `${format}-${size.width}x${size.height}${touch ? '-ios' : ''}${seconds === null ? `-replay-${seed}-${steps}` : ''}`)));
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
@@ -67,7 +67,7 @@ try {
     await writeFile(join(out, 'report.json'), JSON.stringify({ format, touch, size, steps: report.steps, states: report.states.size, counts: report.counts, reds, paths }, null, 2));
     console.log(`种子 ${seed}–${last}，${report.steps} 步，${report.states.size} 种情形，${Math.round((Date.now() - started) / 1000)} 秒`);
     console.log(Object.entries(report.counts).sort().map(([name, n]) => `${name} ${n}`).join('　'));
-    for (const red of reds) console.log(`✗ ${red.rule}：${red.what}　×${red.count}　（--seed=${red.seed} --steps=${red.step}，${red.size}）${red.shot ? `　图 ${red.shot}` : ''}\n  ${red.path.join(' → ') || '（开页就是这样）'}`);
+    for (const red of reds) console.log(`✗ ${red.rule}：${red.what}　×${red.count}　（红在 ${red.size}）${red.shot ? `　图 ${red.shot}` : ''}\n  重放：--format=${format} --size=${size.width}x${size.height}${touch ? ' --ios' : ''} --seed=${red.seed} --steps=${red.step}\n  ${red.path.join(' → ') || '（开页就是这样）'}`);
     console.log(`${reds.length} 条红；账在 ${join(out, 'report.json')}`);
     // 一样都没走到，多半是记号变了、没摸着东西：当作没过。
     const missing = ['点 opens', '点 goto', '点在 layer', '点在 block'].filter((name) => !report.counts[name]);

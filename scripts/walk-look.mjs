@@ -44,8 +44,17 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
     size,
     sizes,
     mutate: `() => { ${app}.S.board.planted = (${app}.S.board.planted ?? 0) + 1; }`,
-    armed: () => ev(`Boolean(${app}.S.tool || ${app}.S.edit || ${app}.editing)`),
+    // armed：手里有工具或正在就地改字，点空白、长按会动内容；inplace：就地改着一处字，点别处会把它落下。
+    armed: () => ev(`Boolean(${app}.S.tool || ${app}.editing)`),
+    inplace: () => ev(`Boolean(${app}.editing)`),
+    tool: () => ev(`Boolean(${app}.S.tool)`),
     writing: () => ev(`Boolean(${app}.S.edit || ${app}.editing)`),
+    // 自检要摆出的几种样子。
+    poses: {
+      editing: () => ev(`${app}.set({ file: 'note', edit: true })`),
+      tool: () => ev(`${app}.set({ tool: 'pen' })`),
+      away: () => ev(`(() => { ${app}.set({ file: 'note' }); ${app}.page.classList.add('away'); })()`),
+    },
     fingerprint: () => ev(`JSON.stringify([${app}.S.board, ${app}.S.docs])`),
     async resize(next) {
       size = next;

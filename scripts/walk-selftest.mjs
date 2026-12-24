@@ -35,9 +35,15 @@ export const PLANTS = [
   { rule: '不该藏的藏了', touch: true, swipe: true, put: [{ attrs: { 'data-pin': '' }, style: 'left:20px;top:200px;width:44px;height:44px', html: '钉', apart: true }], then: (config) => `(() => { const pin = ${config.root}.querySelector(':scope > [data-pin]'); const tick = () => { pin.style.opacity = window.__walk.fading().hidden > 0 ? '0' : '1'; requestAnimationFrame(tick); }; tick(); })()` },
   // 种一条「去内容上」的按钮，点完把左上那一块藏掉。
   { rule: '程序动了就让开', touch: true, put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子', 'data-goto=""'), apart: true }], click: '种子', run: (config) => `(() => { ${config.root}.lastElementChild.addEventListener('click', () => { ${config.root}.querySelector(${JSON.stringify(config.fades)}).style.opacity = '0'; }); })()` },
+  { rule: '点标记没打开', put: [{ attrs: { 'data-pin': 'planted', 'aria-label': '钉' }, style: 'left:40px;top:200px;width:48px;height:48px', html: '钉', apart: true }], click: '钉' },
+  // 文档编辑模式里点「关闭」改了内容，照样要红。
+  { rule: '只是看却改了内容', about: /关闭/, as: '（编辑模式里）', pose: 'editing', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('关闭') }], click: '关闭', run: (config) => `(() => { ${config.root}.querySelector(${JSON.stringify(config.host)}).lastElementChild.addEventListener('click', ${config.mutate}); })()` },
+  // 手里拿着工具，Esc 既没放下工具也没收块。
+  { rule: 'Esc 没收掉最上面的', as: '（拿着工具）', pose: 'tool', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:20%', html: '不理 Esc', apart: true }], esc: true, run: () => `window.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopImmediatePropagation(); }, true)` },
+  { rule: '点空白没叫出来', touch: true, blank: true, pose: 'away', run: () => `window.addEventListener('click', (e) => e.stopImmediatePropagation(), true)` },
   { rule: '块超高', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:60%', html: '很高' }] },
   // 影子根里面的东西也要摸得到。
-  { rule: '点按太小', about: /影子/, put: [layer('<div class="holder"></div>')], run: (config) => `(() => { const root = ${config.root}.querySelector('.holder').attachShadow({ mode: 'open' }); root.innerHTML = '<button aria-label="影子" style="width:14px;height:14px;padding:0">影</button>'; })()` },
+  { rule: '点按太小', as: '（影子根里）', about: /影子/, put: [layer('<div class="holder"></div>')], run: (config) => `(() => { const root = ${config.root}.querySelector('.holder').attachShadow({ mode: 'open' }); root.innerHTML = '<button aria-label="影子" style="width:14px;height:14px;padding:0">影</button>'; })()` },
   { rule: '抬手没回来', touch: true, run: (config) => `(() => { const hide = () => { const n = ${config.root}.querySelector(${JSON.stringify(config.fades)}); if (n && n.style.opacity !== '0') n.style.opacity = '0'; }; hide(); new MutationObserver(hide).observe(${config.root}, { subtree: true, attributes: true, childList: true }); })()` },
 ];
 
@@ -51,6 +57,10 @@ export async function selftest({ open, start, touch }) {
     const session = await open();
     const { walker, report } = await start(session);
     const { frame, config } = session;
+    if (plant.pose) {
+      await session.poses[plant.pose]();
+      await frame.evaluate('window.__walk.quiet()');
+    }
     report.reds.clear(); // 页面本来就有的不算
     for (const one of plant.put ?? []) await frame.evaluate(make(config, one));
     if (plant.run) await frame.evaluate(plant.run(config));
@@ -66,7 +76,7 @@ export async function selftest({ open, start, touch }) {
     } else await walker.look(state);
     const reds = [...report.reds.values()];
     const caught = reds.some((one) => one.rule === plant.rule && (!plant.about || plant.about.test(one.what)));
-    results.push({ rule: plant.about ? `${plant.rule}（影子根里）` : plant.rule, caught, seen: [...new Set(reds.map((one) => one.rule))] });
+    results.push({ rule: `${plant.rule}${plant.as ?? ''}`, caught, seen: [...new Set(reds.map((one) => one.rule))] });
     await session.close();
   }
   return results;
