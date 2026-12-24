@@ -518,7 +518,7 @@ export async function connectDb({ id, session, report, signal, stream: extra = {
     unsent(changes) {
       steps = changes.map(({ write, base, sent }) => {
         const number = sent ? sentAs.get(write.path) : undefined;
-        const maybe = sent ? undefined : unsure.get(write.path);
+        const maybe = unsure.get(write.path); // 在途的也带：它要是没到，文件里可能停在那几批写的
         return { key: write.path, after: number === undefined ? batches : number - 1, write, was: marksOf(write, base), ...(maybe ? { maybe } : {}), ...(number === undefined ? {} : { sent: number }) };
       });
       draft.changed();

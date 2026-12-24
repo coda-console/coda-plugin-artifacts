@@ -177,15 +177,88 @@ for (const more of [false, true]) {
   });
 }
 
+/** 一处写进去了、回答一直没到，这一页放弃了等，人又撤回去。 */
+async function undoneInDoubt(view) {
+  const page = await view.open({ limits: { attemptMs: 50, limitMs: 200, readMs: 200 } });
+  view.net.refuse('/snapshot'); // 核对不了
+  view.net.refuse('/events');
+  view.net.drop();
+  view.net.lose('/write');
+  page.params.set({ gravity: 3000 });
+  await waitFor(() => page.events.some((event) => event.type === 'write-failed' && event.unknown), '放弃了等');
+  assert.equal((await view.now()).gravity, 3000, '其实写进去了');
+  page.params.undo();
+  assert.equal(page.values().gravity, FEEL.gravity);
+  return page;
+}
+/** 下次打开：人撤回去的算数。 */
+async function comesBack(view, page, release = () => {}) {
+  page.unsent.leave();
+  assert.equal(view.client.entries()[0]?.steps.length, 1, '底还在');
+  await page.die();
+  view.net.offline = true;
+  release();
+  await sleep(5);
+  view.net.offline = false;
+  view.net.allow();
+  const next = await view.open();
+  await recovered(next);
+  assert.deepEqual([(await view.now()).gravity, next.told[0].stuck], [FEEL.gravity, null]);
+}
+
+test('写进去了、没收到回执，人又撤回去，这时页面没了：下次打开退回去', async (t) => {
+  const view = await tuneView(t);
+  await comesBack(view, await undoneInDoubt(view));
+});
+
+test('又改回原来的那一下还在路上，页面没了：也退得回去', async (t) => {
+  const view = await tuneView(t);
+  const page = await undoneInDoubt(view);
+  const release = view.net.hold('/write'); // 之后送的一直没有回答
+  const sent = writes(view);
+  page.params.set({ gravity: 1801 });
+  page.params.set({ gravity: FEEL.gravity }); // 人自己填回去的，不用等核对
+  await waitFor(() => writes(view) > sent, '又送了');
+  assert.equal(view.net.calls.findLast(({ route }) => route.endsWith('/write')).body.writes[0].patch.value, FEEL.gravity, '送的是填回去的');
+  await comesBack(view, page, release);
+});
+
+test('核对完了、撤回去的那一下还没送到，页面没了：也退得回去', async (t) => {
+  const view = await tuneView(t);
+  const page = await undoneInDoubt(view);
+  view.net.allow();
+  view.net.refuse('/write');
+  await waitFor(() => page.events.some((event) => event.type === 'checked'), '核对完了', 10_000);
+  await comesBack(view, page);
+});
+
+test('那一处其实没写进去，人撤回去以后别处又改了：下次打开不动它，也不说对不上', async (t) => {
+  const view = await tuneView(t);
+  const page = await view.open({ limits: { attemptMs: 50, limitMs: 200, readMs: 200 } });
+  view.net.refuse('/snapshot');
+  view.net.refuse('/write');
+  page.params.set({ gravity: 3000 });
+  await waitFor(() => page.events.some((event) => event.type === 'write-failed' && event.unknown), '放弃了等');
+  page.params.undo();
+  page.unsent.leave();
+  await page.die();
+  view.net.allow();
+  await view.agent({ gravity: 1500 });
+  const next = await view.open();
+  await recovered(next);
+  assert.deepEqual([(await view.now()).gravity, next.told[0].stuck, next.told[0].restored], [1500, null, 0]);
+});
+
 test('随机：人改、撤、助手改、丢请求、丢回答、重启、随时换页：人最后要的在文件里，或者别人之后改过，或者说得出对不上', { timeout: 60_000 }, async (t) => {
-  const seen = { restored: 0, stuck: 0, landed: 0 };
+  const seen = { restored: 0, stuck: 0, landed: 0, unsure: 0 };
   {
     const view = await tuneView(t);
     const names = ['gravity', 'jumpSpeed', 'shake'];
     let next = 5000;
     for (let seed = 1; seed <= 60; seed += 1) {
       const { int, pick } = random(seed);
-      const page = await view.open();
+      // 一半的页很快就放弃等回答：结果不明、去核对的都碰得到。
+      const page = await view.open(seed % 2 ? { limits: { attemptMs: 15, limitMs: 30, readMs: 100 } } : {});
       const mine = new Map(); // 人最后要的
       const theirs = new Map(); // 助手在那以后写的
       for (let act = 0; act < 6; act += 1) {
@@ -197,7 +270,7 @@ test('随机：人改、撤、助手改、丢请求、丢回答、重启、随�
           theirs.delete(name);
         } else if (what === 4) {
           const was = page.values();
-          if (page.params.undo() === true) for (const [one, value] of Object.entries(page.values())) if (was[one] !== value) (mine.set(one, value), theirs.delete(one));
+          if (page.params.undo() === true) for (const [one, value] of Object.entries(page.values())) if (was[one] !== value) mine.set(one, value); // 撤销不盖助手写的，所以那还算数
         } else if (what === 5) {
           await view.agent({ [name]: (next += 1) });
           theirs.set(name, next);
@@ -222,6 +295,7 @@ test('随机：人改、撤、助手改、丢请求、丢回答、重启、随�
       }
       if (int(2) === 0) page.unsent.leave();
       else await sleep(60);
+      seen.unsure += page.events.some((event) => event.type === 'write-failed' && event.unknown) ? 1 : 0;
       const waiting = view.client.entries().length;
       const { kept } = view.client;
       await page.die();
@@ -255,5 +329,5 @@ test('随机：人改、撤、助手改、丢请求、丢回答、重启、随�
       view.client.kept = null;
     }
   }
-  assert.ok(seen.restored > 10 && seen.stuck > 2 && seen.landed > 2, JSON.stringify(seen));
+  assert.ok(seen.restored > 10 && seen.stuck > 2 && seen.landed > 2 && seen.unsure > 5, JSON.stringify(seen));
 });

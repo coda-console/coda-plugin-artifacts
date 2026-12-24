@@ -108,6 +108,8 @@ export function plan(entry, snapshot, landed) {
     const maybe = (step.maybe ?? []).filter((one) => landed({ key, after: one.after })).map((one) => one.marks);
     const verdict = compare(step, data, maybe);
     if (verdict === 'done') continue;
+    // 撤回到了原来的样子，只因那几批结果不明才留着：它们没写进去，就没有要补的。
+    if (step.maybe && maybe.length === 0 && JSON.stringify(marksAfter(step.write)) === JSON.stringify(step.was)) continue;
     if (verdict === 'clash' && !(untouched.has(key) && !(step.write.op === 'update' && data === undefined))) {
       clashed.add(key);
       continue;

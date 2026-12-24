@@ -3,32 +3,53 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { connectParams } from '../plugin/view/host/capabilities/params.mjs';
 import { tuneFormat } from '../plugin/lib/formats/tune.mjs';
+import { documentHash } from '../plugin/lib/buffer.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
 
 const fail = (code) => Object.assign(new Error(code), { code });
 const docsOf = (values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [`keys/${name}`, { value }]));
 
-/** 假模块。plan() 决定下一次写怎样：'ok'、'before'（没到）、'after'（写了，回答丢了）；事件攒在 queue 里，deliver() 交一条。 */
-function fake(values, { plan = () => 'ok', auto = true, clock } = {}) {
+/**
+ * 假模块。plan() 决定下一次写怎样：'ok'、'refused'（没发出去）、'before'（没到）、'after'（写了，回答丢了）；事件攒在 queue 里，deliver() 交一条。
+ * 回答丢了的（连同没到的）和真的 db 能力一样：先说一声结果不明，过一会儿（checkMs，null 是一直核对不了，等 check()）取一份快照，说核对完了。
+ * `landing({ batch, name, from, to })`：第几批里的一处写落下去之前叫。
+ */
+function fake(values, { plan = () => 'ok', auto = true, clock, checkMs = 1, landing = () => {}, unsent } = {}) {
   const store = new Map(Object.entries(values));
   const events = [];
   const at = { epoch: 'e1', seq: 0, version: 1 };
   const batches = [];
   const reports = [];
   let queue = [];
-  const connect = () => connectParams({
-    isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs: [1, 2], settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
+  const connect = () => {
+    const self = connectParams({
+      unsent, isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs: [1, 2], settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
     async write(writes) {
-      batches.push(writes);
+      const batch = batches.push(writes);
       await sleep(0);
       const how = plan();
-      if (how === 'before') throw fail('unavailable');
+      const lost = () => {
+        self.take({ type: 'write-failed', unknown: true, paths: writes.map((one) => one.path) });
+        if (checkMs !== null) setTimeout(check, checkMs, self);
+        return fail('unavailable');
+      };
+      if (how === 'refused') throw fail('unavailable');
+      if (how === 'before') throw lost();
+      const held = (path) => (store.has(path.slice(5)) ? { value: store.get(path.slice(5)) } : null);
+      if (writes.some(({ path, ifMatch }) => ifMatch !== undefined && ifMatch !== documentHash(held(path)))) throw fail('conflict');
       for (const { op, path } of writes) if (op === 'update' && !store.has(path.slice(5))) throw fail('not_found');
+      for (const { op, path, patch, data } of writes) landing({ batch, name: path.slice(5), from: store.get(path.slice(5)), to: op === 'delete' ? undefined : (patch ?? data).value });
       commit(Object.fromEntries(writes.map(({ op, path, patch, data }) => [path.slice(5), op === 'delete' ? undefined : (patch ?? data).value])));
-      if (how === 'after') throw fail('unavailable');
+      if (how === 'after') throw lost();
       return { epoch: at.epoch, seq: at.seq };
     },
-  });
+    });
+    return self;
+  };
+  function check(one = page) {
+    one.take(snapshot());
+    one.take({ type: 'checked' });
+  }
   const page = connect();
   const pages = [page];
   function commit(changes) {
@@ -40,7 +61,7 @@ function fake(values, { plan = () => 'ok', auto = true, clock } = {}) {
   }
   const snapshot = () => ({ type: 'snapshot', epoch: at.epoch, seq: at.seq, version: at.version, documents: [...store].map(([name, value]) => ({ path: `keys/${name}`, data: { value } })) });
   const mod = {
-    page, batches, reports, events, commit,
+    page, batches, reports, events, commit, check,
     values: () => Object.fromEntries(store),
     seen: () => Object.fromEntries(page.capability.entries()),
     deliver(count = 1) {
@@ -152,6 +173,145 @@ test('文件没了：不再送，等着的都有回答', async () => {
   assert.equal(mod.batches.length, count);
 });
 
+/** 说过的话。 */
+const talk = (params) => {
+  const said = [];
+  params.onChange((event) => event.said && said.push(event.said));
+  return said;
+};
+
+test('撤销、重做不盖别人刚改的：事件还没到，文件里已经是别的，就不写那一个，说一句；一起退的别的照退', async () => {
+  const mod = fake({ a: 1, b: 1 }, { auto: false });
+  const { capability: params } = mod.page;
+  const said = talk(params);
+  params.set({ a: 2, b: 2 });
+  await waitFor(() => mod.values().a === 2);
+  mod.deliver(Infinity);
+  mod.commit({ a: 3 }); // 这一页还不知道
+  assert.equal(params.undo(), true);
+  await waitFor(() => mod.values().b === 1 && said.length === 1);
+  assert.deepEqual(mod.values(), { a: 3, b: 1 });
+  assert.match(said[0], /刚才别处也改了/);
+  mod.deliver(Infinity);
+  assert.deepEqual(mod.seen(), { a: 3, b: 1 });
+  mod.commit({ b: 7 });
+  params.redo();
+  await waitFor(() => said.length === 2);
+  assert.deepEqual(mod.values(), { a: 3, b: 7 });
+});
+
+test('自己的改动还在路上就撤：等它落定再退回去，不当成别处改了；没送出去就撤的，文件里什么都不动', async () => {
+  const mod = fake({ a: 1, b: 1 }, { auto: false });
+  const { capability: params } = mod.page;
+  const said = talk(params);
+  params.set({ a: 2 });
+  params.undo();
+  await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));
+  assert.deepEqual([mod.values().a, mod.batches.length], [1, 2]);
+  params.set({ a: 5 });
+  params.set({ b: 6 }); // 排着
+  params.undo();
+  mod.commit({ b: 9 });
+  await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));
+  assert.deepEqual(mod.values(), { a: 5, b: 9 }, '没写过的那一处不盖');
+  assert.ok(said.length <= 1);
+});
+
+for (const how of ['after', 'before']) {
+  test(`结果不明（${how === 'after' ? '写进去了' : '没到'}）的时候撤：核对完再定，退得回去，也不说别处改了`, async () => {
+    const plans = [how];
+    const mod = fake({ a: 1 }, { auto: false, checkMs: null, plan: () => plans.shift() ?? 'ok' });
+    const { capability: params } = mod.page;
+    const said = talk(params);
+    params.set({ a: 2 });
+    params.undo();
+    await sleep(20);
+    assert.equal(mod.batches.length, 1, '没核对完之前不写');
+    assert.equal(mod.seen().a, 1);
+    mod.check();
+    await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));
+    assert.deepEqual([mod.values().a, mod.seen().a, said], [1, 1, []]);
+  });
+}
+
+test('核对出来已经是别人的：撤销不盖，说一句', async () => {
+  const plans = ['after'];
+  const mod = fake({ a: 1 }, { auto: false, checkMs: null, plan: () => plans.shift() ?? 'ok' });
+  const { capability: params } = mod.page;
+  const said = talk(params);
+  params.set({ a: 2 });
+  params.undo();
+  await waitFor(() => mod.values().a === 2);
+  mod.commit({ a: 3 });
+  mod.check();
+  await waitFor(() => said.length === 1);
+  await sleep(5);
+  assert.deepEqual([mod.values().a, mod.seen().a], [3, 3]);
+});
+
+test('要退回去的那个数，别处正好也改成了它：不写，也不说', async () => {
+  const plans = [];
+  const mod = fake({ a: 1 }, { auto: false, plan: () => plans.shift() ?? 'ok' });
+  const { capability: params } = mod.page;
+  const said = talk(params);
+  params.set({ a: 2 });
+  await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));
+  mod.commit({ a: 1 });
+  plans.push('refused');
+  params.undo();
+  mod.deliver(Infinity);
+  await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));
+  assert.deepEqual([mod.values().a, mod.seen().a, said], [1, 1, []]);
+});
+
+test('人直接改数照旧后写的赢：撤销之后接着改的也是', async () => {
+  const mod = fake({ a: 1 }, { auto: false });
+  const { capability: params } = mod.page;
+  mod.commit({ a: 3 });
+  params.set({ a: 4 });
+  await waitFor(() => mod.values().a === 4);
+  params.undo();
+  params.set({ a: 6 });
+  mod.commit({ a: 5 });
+  await waitFor(() => mod.values().a === 6);
+});
+
+test('改现有的参数，还没送到它就被删了：不又建出来，说一句；人撤掉「新加」「删掉」照样建、照样删', async () => {
+  const plans = ['before'];
+  const mod = fake({ a: 1, b: 2 }, { plan: () => plans.shift() ?? 'ok' });
+  const { capability: params } = mod.page;
+  const said = talk(params);
+  params.set({ a: 5 });
+  mod.commit({ a: undefined });
+  await waitFor(() => said.length === 1);
+  assert.match(said[0], /参数 a 已经不在文件里了/);
+  assert.deepEqual([mod.values(), mod.seen()], [{ b: 2 }, { b: 2 }]);
+  params.place('板').fill(docsOf({ b: 2 }), docsOf({ z: 1 }));
+  mod.commit({ b: undefined, z: 1 });
+  params.undo();
+  await params.settled();
+  assert.deepEqual(mod.values(), { b: 2 });
+  params.redo();
+  await params.settled();
+  assert.deepEqual(mod.values(), { z: 1 });
+});
+
+test('留底：结果不明的那一处撤回去了也一直带着；核对完，写进去了的照写进去的那份算，没写进去的就放下', async () => {
+  for (const how of ['after', 'before']) {
+    let kept = [];
+    const mod = fake({ a: 1 }, { auto: false, checkMs: null, plan: () => how, unsent: (changes) => { kept = changes.map(({ write, base, sent }) => [base.value, write.patch.value, sent]); } });
+    const { capability: params } = mod.page;
+    params.set({ a: 2 });
+    params.undo();
+    await sleep(5);
+    assert.deepEqual(kept, [[1, 1, false]], how);
+    mod.check();
+    if (how === 'after') assert.deepEqual(kept.at(-1).slice(0, 2), [2, 1]);
+    else assert.deepEqual(kept, []);
+    mod.page.close();
+  }
+});
+
 /** 定得住的随机数。 */
 const dice = (seed) => {
   let s = seed;
@@ -196,11 +356,32 @@ test('随机：没有别人时，撤销重做和「把每一步的整份都留�
   }
 });
 
-test('随机：别人同时改、事件晚到、断线、重启，最后两边一样；撤销不碰别人改过的', async () => {
+test('随机：别人同时改、事件晚到、断线、重启，最后两边一样；撤销不碰别人改过的，落下去那一刻也不盖没看见过的', async () => {
+  const met = { back: 0, set: 0, said: 0 };
   for (let seed = 1; seed <= 120; seed += 1) {
     const roll = dice(seed * 7);
-    const mod = fake({ a: 0, b: 0, c: 0, 'x/y': 0 }, { auto: false, plan: () => ['ok', 'ok', 'ok', 'before', 'after'][roll(5)] });
+    const shown = new Map(NAMES.map((name) => [name, new Set([0])])); // 这一页给人看过的
+    const wrong = [];
+    const last = new Map(); // 名字 → 最后那一下：{ back（撤销、重做）, value, had（动手时有没有它）, at（那时送过几批）, down（落下去过） }
+    const mod = fake({ a: 0, b: 0, c: 0, 'x/y': 0 }, {
+      auto: false, plan: () => ['ok', 'ok', 'ok', 'before', 'after'][roll(5)],
+      landing({ batch, name, from, to }) {
+        const act = last.get(name);
+        if (act.value !== to || batch <= act.at) return; // 那一下之前就送出去的不算它
+        if (act.back && !shown.get(name).has(from)) wrong.push(`撤销盖掉了没看见过的 ${name}=${from}`);
+        if (!act.back && from === undefined && act.had) wrong.push(`${name} 被删了又建出来`);
+        act.down = true;
+        met[act.back ? 'back' : 'set'] += 1;
+      },
+    });
     const { capability: params } = mod.page;
+    params.onChange((event) => {
+      const now = mod.seen();
+      for (const name of NAMES) shown.get(name).add(now[name]);
+      if (event.said) met.said += 1;
+    });
+    // 动手时有没有它。上一下还没落下去的跟它一样：新建到一半又改，还是新建。
+    const had = (name, now) => now[name] !== undefined && (!last.has(name) || last.get(name).down === true || last.get(name).had);
     let value = 1; // 每次写的值都不同：一个值是谁写的一看就知道
     const mine = new Set([0]);
     for (let step = 0; step < 50; step += 1) {
@@ -208,15 +389,17 @@ test('随机：别人同时改、事件晚到、断线、重启，最后两边�
       const name = NAMES[roll(NAMES.length)];
       if (what < 2) {
         mine.add(value);
+        last.set(name, { back: false, value, had: had(name, mod.seen()), at: mod.batches.length });
         params.set({ [name]: value++ });
       } else if (what === 2) mod.commit({ [name]: roll(6) === 0 ? undefined : value++ });
       else if (what < 5) {
-        const before = mod.seen();
+        const [before, sent] = [mod.seen(), mod.batches.length];
         const did = what === 3 ? params.undo() : params.redo();
         const after = mod.seen();
         for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
           if (before[key] === after[key]) continue;
           assert.equal(did, true);
+          last.set(key, { back: true, value: after[key], had: had(key, before), at: sent });
           assert.ok(before[key] === undefined || mine.has(before[key]) || did !== true, `种子 ${seed}：撤销动了别人写的 ${key}=${before[key]}`);
         }
         // 放回去的可能是别人写的值：从这里起它是这一页写的
@@ -227,9 +410,11 @@ test('随机：别人同时改、事件晚到、断线、重启，最后两边�
     }
     await waitFor(() => (mod.deliver(Infinity), params.caughtUp()), `种子 ${seed} 送完`);
     assert.deepEqual(mod.seen(), mod.values(), `种子 ${seed}`);
+    assert.deepEqual(wrong, [], `种子 ${seed}`);
     assert.ok(mod.batches.every((batch) => batch.length > 0));
     mod.page.close();
   }
+  for (const [what, times] of Object.entries(met)) assert.ok(times > 50, `${what} 只碰到 ${times} 次`);
 });
 
 test('随机：下一次撤销退的是谁的，说的和真退的一样；重做回来的也认得，等着的、人自己改的不认', () => {

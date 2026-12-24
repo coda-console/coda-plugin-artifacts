@@ -2,6 +2,10 @@
 // - 编辑器看到的 = 模块那边的（快照、事件流）盖上这一页改了、还没从事件流回来的。版本号跟着模块那一份走，面板拿它当依据。
 // - 写：经 db 能力的 write（重发、对账、保存状态都在那里）。一次只送一批，途中再改的合成下一批；没送到（unavailable）就隔一会儿再送，
 //   直到送到、关了或文件没了。改现有的键用 update：后写的赢，不拒绝人的改动。被拒的（参数已经不在了、放不下）收回这处改动，说一句。
+//   是改还是建看动手那一刻有没有它：改到一半被别处删了的，不又建出来。
+// - 撤销、重做的写带上「我以为现在是什么」（ifMatch）：文件里已经是别人的，就不写那一个，说一句；人直接改的不带，照旧后写的赢。
+// - 结果不明的（db 报 write-failed 带 unknown）：文件里可能是写之前的，也可能是写之后的，记着写过什么，等 db 核对完（checked）。
+//   没弄清之前，撤销先等着；留底一直带着这一处，撤回到原来的数也带。
 // - 留底：没确认的改动每次变了都交给 `unsent`（形状同编辑器交给 db 的，见 db.mjs），页面没了、宿主停了，下次打开时补交：文件里还是人动手那一刻的值才写，
 //   外面在那以后改成别的就不写，留一条给人看（unsent-board.mjs）。离开时选了放弃，写会被拒，这里等着，关掉就停。
 // - 撤销：一步是「哪几个参数从什么变成什么」。只把还停在这一步留下的值上的放回去，别人之后改过的不动；一个也放不回去的步子跳过。
@@ -11,6 +15,7 @@
 //   撤销或重做的时刻（moved）。合的时候同一步照后动过的那份，按做的先后排；重做的只留比最近一步更晚撤的（又做了新的就不能重做更早撤的）。
 // - fits：一个文档写不写得进文件，和模块的适配器同一处判断。
 import { ArtifactError } from '../errors.mjs';
+import { sha256 } from '../sha256.mjs';
 
 const PREFIX = 'keys/';
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -22,6 +27,8 @@ const STEPS_MAX = 16 * 1024;
 
 const nameOf = (path) => path.slice(PREFIX.length);
 const pathOf = (name) => PREFIX + name;
+/** 值是 `value` 的那份文档的哈希，和模块的 documentHash 一样；没有它为 null。 */
+const hashOf = (value) => (value === undefined ? null : sha256(JSON.stringify({ value })));
 
 /**
  * `write(writes)`：db 能力的 write；`report(event)`：报给外壳（editor-sync）；`isPath`、`validate`：模块适配器的同名成员；
@@ -33,7 +40,10 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
   let position = null; // 它在事件流里的位置 { epoch, seq }
   let version = null;
   let ready = false;
-  const own = new Map(); // 名字 → { value（undefined：删掉）, at（写成了的回执 { epoch, seq }，等事件流到那里）, was（人动手那一刻文件里是什么，留底用） }
+  // 还没确认的改动：名字 → { value（undefined：删掉）, was（动手那一刻文件里是什么；自己前一批写成了就是那一批的）, back（撤销、重做来的） }
+  const own = new Map();
+  const landed = new Map(); // 写成了、事件流还没到那里的：名字 → { value, epoch, seq }
+  const doubts = new Map(); // 结果不明的几批写的是什么：名字 → [值…]
   let docs = Object.freeze({});
   const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，带 { id, at, moved, by（谁占的位，可省） }；或占位 { place: true, … }
   const redos = [];
@@ -60,26 +70,27 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
   let wake = null;
   let stopped = false;
 
-  const current = (name) => (own.has(name) ? own.get(name).value : base.get(name));
+  /** 文件里现在的，就这一页知道的。 */
+  const known = (name) => (landed.has(name) ? landed.get(name).value : base.get(name));
+  const current = (name) => (own.has(name) ? own.get(name).value : known(name));
 
   /** 现在的整份，原来的先后；新加的在后面。一样时是同一个对象：面板据此知道有没有变。 */
   function rebuild() {
-    const names = [...new Set([...base.keys(), ...own.keys()])].filter((name) => current(name) !== undefined);
+    const names = [...new Set([...base.keys(), ...landed.keys(), ...own.keys()])].filter((name) => current(name) !== undefined);
     const same = names.length === Object.keys(docs).length && names.every((name) => docs[pathOf(name)]?.value === current(name));
     if (!same) docs = Object.freeze(Object.fromEntries(names.map((name) => [pathOf(name), Object.freeze({ value: current(name) })])));
   }
-  const pending = () => [...own.values()].filter((one) => !one.at).length;
   const tell = (event = {}) => {
     rebuild();
     stash();
     for (const check of [...waiters]) check();
     for (const listener of [...listeners]) listener(event);
   };
-  const synced = () => report({ type: 'editor-sync', pending: pending(), parked: [] });
+  const synced = () => report({ type: 'editor-sync', pending: own.size, parked: [] });
 
   /** 事件流到了的，不用再盖着。 */
   function settle() {
-    for (const [name, { at }] of own) if (at && position && (at.epoch !== position.epoch || at.seq <= position.seq)) own.delete(name);
+    for (const [name, at] of landed) if (position && (at.epoch !== position.epoch || at.seq <= position.seq)) landed.delete(name);
   }
 
   const writeOf = (name, was, value) => {
@@ -93,12 +104,11 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
     if (stopped) return;
     const changes = [];
     const values = new Map(); // 名字 → 走到这一处时是什么
-    const waiting = unsent().filter((one) => !flying.some(([, sent]) => sent === one[1]));
-    for (const [list, sent] of [[flying, true], [waiting, false]]) {
+    for (const [list, sent] of [[flying, true], [waiting(), false]]) {
       for (const [name, { value, was: from }] of list) {
         const was = values.has(name) ? values.get(name) : from;
         values.set(name, value);
-        if (was !== value) changes.push({ write: writeOf(name, was, value), base: was === undefined ? undefined : { value: was }, sent });
+        if (was !== value || doubts.has(name)) changes.push({ write: writeOf(name, was, value), base: was === undefined ? undefined : { value: was }, sent });
       }
     }
     if (changes.length > 0 || kept) keep(changes);
@@ -111,19 +121,43 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
     return `没有改成：${error.message}`;
   };
 
-  const unsent = () => [...own].filter(([, one]) => !one.at);
-  const writesOf = (batch) => batch.flatMap(([name, { value }]) => {
+  /** 还没送的。 */
+  const waiting = () => [...own].filter(([, one]) => !flying.some(([, sent]) => sent === one));
+  /** `was`：撤销、重做以为文件里现在是什么。 */
+  const writesOf = (batch) => batch.flatMap(([name, { value, was, back }]) => {
     const path = pathOf(name);
-    if (value === undefined) return base.has(name) ? [{ op: 'delete', path }] : [];
-    return [base.has(name) ? { op: 'update', path, patch: { value } } : { op: 'set', path, data: { value } }];
+    const there = known(name) !== undefined;
+    const match = back ? { ifMatch: hashOf(was) } : {};
+    if (value === undefined) return there || back ? [{ op: 'delete', path, ...match }] : [];
+    return [was === undefined && !there ? { op: 'set', path, data: { value }, ...match } : { op: 'update', path, patch: { value }, ...match }];
   });
+
+  /** 这会儿送得出去的。撤销、重做先和知道的比一遍：已经是那样的不用写，成了别人的放下（记进 `clashed`）；结果还没弄清的等着。 */
+  function sendable(clashed) {
+    const out = [];
+    for (const [name, one] of own) {
+      if (doubts.has(name) && (one.back || one.was === undefined)) continue;
+      if (one.back && known(name) !== one.was) {
+        own.delete(name);
+        if (known(name) !== one.value) clashed.push(name);
+      } else if (one.back && one.value === one.was) own.delete(name);
+      else out.push([name, one]);
+    }
+    return out;
+  }
 
   async function pump() {
     if (sending) return;
     sending = true;
     let single = false; // 一批被拒了：拆开一个一个送，别的不受牵连
     for (let failures = 0; !stopped;) {
-      const batch = unsent().slice(0, single ? 1 : undefined);
+      const clashed = [];
+      const before = own.size;
+      const batch = sendable(clashed).slice(0, single ? 1 : undefined);
+      if (own.size < before) {
+        synced();
+        tell(clashed.length > 0 ? { said: reasonOf({ code: 'conflict' }, clashed) } : {});
+      }
       if (batch.length === 0) break;
       const writes = writesOf(batch);
       flying = batch;
@@ -134,7 +168,9 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
         failures = 0;
         flying = [];
         for (const [name, one] of batch) {
-          if (own.get(name) === one) one.at = { epoch, seq };
+          landed.set(name, { value: one.value, epoch, seq });
+          doubts.delete(name);
+          if (own.get(name) === one) own.delete(name);
           else if (own.has(name)) own.get(name).was = one.value;
         }
         settle();
@@ -164,16 +200,15 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
     sending = false;
   }
 
-  /** 照 `values`（名字 → 值，undefined 是删掉）改，回答真的变了的：Map(名字 → [原来的, 改成的])。 */
-  function put(values) {
+  /** 照 `values`（名字 → 值，undefined 是删掉）改，回答真的变了的：Map(名字 → [原来的, 改成的])。`back`：是撤销、重做。 */
+  function put(values, back = false) {
     const step = new Map();
     for (const [name, given] of values) {
       const value = given === 0 ? 0 : given; // -0 写进文件就是 0
       const was = current(name);
       if (was === value) continue;
       step.set(name, [was, value]);
-      const before = own.get(name);
-      own.set(name, { value, was: !before ? base.get(name) : before.at ? before.value : before.was });
+      own.set(name, { value, was: own.has(name) ? own.get(name).was : known(name), back });
     }
     return step;
   }
@@ -201,7 +236,7 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
         if (from === redos) bury(step);
         continue;
       }
-      const done = put(back.map(([name, pair]) => [name, pair[1 - side]]));
+      const done = put(back.map(([name, pair]) => [name, pair[1 - side]]), true);
       const other = side === 1 ? new Map([...done].map(([name, [was, now]]) => [name, [now, was]])) : done;
       const next = Object.assign(other, { id: step.id, at: step.at, moved: stamp(), by: step.by });
       // 重做回来的排回它做的时候：撤了以后别处又做过的（合进来的）仍在它上面。
@@ -225,16 +260,16 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
     docs: () => docs,
     entries: () => Object.entries(docs).map(([path, { value }]) => [nameOf(path), value]),
     version: () => version,
-    caughtUp: () => ready && own.size === 0,
+    caughtUp: () => ready && own.size === 0 && landed.size === 0,
     settled: () => new Promise((resolve) => {
       if (stopped) return resolve(false);
-      if (own.size === 0) return resolve(true);
+      if (own.size === 0 && landed.size === 0) return resolve(true);
       const done = (ok) => {
         clearTimeout(late);
         waiters.delete(check);
         resolve(ok);
       };
-      const check = () => (stopped ? done(false) : own.size === 0 && done(true));
+      const check = () => (stopped ? done(false) : own.size === 0 && landed.size === 0 && done(true));
       const late = setTimeout(done, settleMs, false);
       waiters.add(check);
     }),
@@ -352,6 +387,17 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
         if (Number.isInteger(event.version)) version = event.version;
       } else {
         if (event.type === 'connection' && event.connected) wake?.(); // 连上了就马上再送
+        if (event.type === 'write-failed' && event.unknown) {
+          for (const [name, { value }] of flying) if (event.paths.includes(pathOf(name))) doubts.set(name, [...(doubts.get(name) ?? []), value]);
+        }
+        if (event.type === 'checked' && doubts.size > 0) {
+          // 刚取的快照里是我们写的那个：写进去了，之后的改动从它算起。
+          for (const [name, values] of doubts) if (own.has(name) && values.includes(known(name))) own.get(name).was = known(name);
+          doubts.clear();
+          tell();
+          wake?.();
+          pump();
+        }
         if (event.type === 'gone') {
           stopped = true;
           wake?.();
@@ -364,10 +410,16 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
     },
     // 还没送的交给 db 送一次：它关掉之前排好队的那一批送得出去。
     close() {
-      const rest = stopped ? [] : unsent().filter((one) => !flying.some(([, sent]) => sent === one[1]));
-      const writes = writesOf(rest);
-      if (writes.length > 0) {
-        Promise.resolve(write(writes)).catch(() => {});
+      // 撤销的等不到前一批的结果了：照它写成了算。对不上就不写，底还留着。
+      const sent = new Map([...doubts].map(([name, values]) => [name, values.at(-1)]).concat(flying.map(([name, { value }]) => [name, value])));
+      const batches = [[], []]; // 撤销的另送一批：它被拒了，人直接改的照样写进去
+      const rest = stopped ? [] : waiting().filter(([name, one]) => {
+        const was = !one.back ? one.was : sent.has(name) ? sent.get(name) : known(name);
+        if (one.back && (was === one.value || (!sent.has(name) && was !== one.was))) return false;
+        return batches[one.back ? 1 : 0].push(...writesOf([[name, { ...one, was }]])) > 0;
+      });
+      if (rest.length > 0) {
+        for (const writes of batches) if (writes.length > 0) Promise.resolve(write(writes)).catch(() => {});
         flying = [...flying, ...rest];
         stash();
       }

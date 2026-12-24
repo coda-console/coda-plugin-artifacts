@@ -32,7 +32,7 @@ export const PANEL = {
 };
 
 /**
- * open() 开一页（再开就是另一页），回答 { params, live, proposals, history, panels, events, unsent, told, close, die }。
+ * open({ limits? }) 开一页（再开就是另一页；limits 是写和读的时限），回答 { params, live, proposals, history, panels, events, unsent, told, close, die }。
  * client 是客户端留东西的那一格（kept.mjs），各页共用；die() 是页面被换掉：之后一个请求都发不出、一个字都存不下。
  * net：calls 收到的请求；refuse(part) 让这种请求回 503、lose(part) 做了不给回答、hold(part) 扣住请求，都回答撤掉的函数；drop() 断开全部事件流，offline 为真时连不上。
  */
@@ -84,6 +84,7 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
     if (net.offline) throw new TypeError('Failed to fetch');
     if (hit(rules.refuse, route)) return new Response(JSON.stringify({ error: { code: 'unavailable', message: '测试里不通' } }), { status: 503 });
     for (const [part, gate] of [...rules.hold]) if (route.includes(part)) await gate;
+    if (net.offline) throw new TypeError('Failed to fetch');
     const controller = new AbortController();
     if (init.signal?.aborted) controller.abort();
     init.signal?.addEventListener('abort', () => controller.abort(), { once: true });
@@ -104,12 +105,12 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
   const { id } = await (await request(mock.services.get('files'), 'POST', '/open', { session: 's1', path: 'feel.tune', format: 'tune' })).json();
   const propose = (more = {}) => mock.invoke(kindOf('propose'), 'propose', { file: 'feel.tune', at: ['gravity'], say: '拖着试试', ...panel, ...more }, 's1');
 
-  async function open() {
+  async function open({ limits } = {}) {
     const abort = new AbortController();
     const events = [];
     const { unsent, told, coda } = client.page();
     unsent.opened(id, { session: 's1', path: 'feel.tune' });
-    const parts = await connectFile({ unsent, id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
+    const parts = await connectFile({ unsent, limits, id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
     const caps = Object.fromEntries(tune.capabilities.map((name) => [name, parts[name].capability]));
     const panels = tunePanels(caps.proposals, caps.params);
     const page = {
