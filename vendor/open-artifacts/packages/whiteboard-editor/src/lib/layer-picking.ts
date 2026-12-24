@@ -128,11 +128,6 @@ export function layerSelectedMessage(name: string, n: number, of: number): strin
   return `已选择${spokenName(name)}，第 ${String(n)} 层，共 ${String(of)} 层`;
 }
 
-/** The picked layer's name on its button. */
-export function layerNameLabel(name: string): string {
-  return `图层 · ${spokenName(name)}`;
-}
-
 /** Said when a layer is hidden. */
 export function layerHiddenMessage(name: string): string {
   return `已隐藏${spokenName(name)}`;

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：画笔加粗细（penWidth）和橡皮（erasing）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The tool store: the active tool and the options new content gets (ink
  * color, shape kind, note color). Tools are per tab.
@@ -5,7 +6,7 @@
 
 import { create } from 'zustand';
 import type { FillColor, InkColor, NoteColor, ShapeKind } from '@openartifactsai/whiteboard-core';
-import { NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_STROKE_WIDTH, NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
 /** A random tilt for a new note, never exactly 0. */
@@ -29,6 +30,10 @@ export interface ToolState {
   drawPick: 'pen' | 'arrow';
   /** Pen color: a named ink or a custom `#rrggbb`. */
   ink: InkColor;
+  /** How thick the pen draws, board units (a stroke keeps its own). */
+  penWidth: number;
+  /** The pen sweeps strokes away instead of drawing (see `tools/eraser.ts`); picking a tool, a color or a width ends it. */
+  erasing: boolean;
   /** Color of new notes. */
   noteColor: NoteColor;
   /** Fill of new shapes. */
@@ -47,6 +52,8 @@ export interface ToolState {
   takeNoteTilt(): number;
   pick(pick: ToolPick, options?: { sticky?: boolean }): void;
   setInk(ink: ToolState['ink']): void;
+  setPenWidth(width: number): void;
+  setErasing(on: boolean): void;
   setNoteColor(color: NoteColor): void;
   setShapeColor(color: FillColor): void;
   setHandOverride(on: boolean): void;
@@ -63,6 +70,8 @@ export const useTool = create<ToolState>()((set, get) => ({
   shapesPick: { tool: 'shape', kind: 'rounded' },
   drawPick: 'pen',
   ink: 'ink',
+  penWidth: DEFAULT_STROKE_WIDTH,
+  erasing: false,
   noteColor: 'yellow',
   shapeColor: 'white',
   sticky: false,
@@ -76,7 +85,7 @@ export const useTool = create<ToolState>()((set, get) => ({
     return tilt;
   },
   pick(pick, options) {
-    const next: Partial<ToolState> = { tool: pick.tool, sticky: options?.sticky ?? false, commentMode: false };
+    const next: Partial<ToolState> = { tool: pick.tool, sticky: options?.sticky ?? false, commentMode: false, erasing: false };
     if (pick.tool === 'shape' && pick.kind) {
       next.shapeKind = pick.kind;
       next.shapesPick = pick;
@@ -85,7 +94,13 @@ export const useTool = create<ToolState>()((set, get) => ({
     set(next);
   },
   setInk(ink) {
-    set({ ink });
+    set({ ink, erasing: false });
+  },
+  setPenWidth(penWidth) {
+    set({ penWidth, erasing: false });
+  },
+  setErasing(erasing) {
+    set({ erasing });
   },
   setNoteColor(color) {
     set({ noteColor: color });

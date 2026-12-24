@@ -30,9 +30,6 @@ export const READ_ONLY_TOOLS: readonly ToolName[] = ['select', 'hand'];
 /** Tools that type text where the person clicks. */
 export const TEXT_BEARING_TOOLS: readonly ToolName[] = ['text', 'shape'];
 
-/** Tools in the Draw tray. */
-export const DRAW_TOOLS: readonly ToolName[] = ['pen', 'arrow'];
-
 /** Single-key shortcuts, first match wins (the first entry per tool is the one shown). */
 export const TOOL_SHORTCUTS: readonly ToolShortcut[] = [
   { key: 'V', tool: 'select', label: '选择' },
@@ -75,16 +72,6 @@ export const BASIC_SHAPE_KINDS: readonly ShapeKind[] = ['rounded', 'ellipse'];
 
 /** The rest of the Shapes tray. */
 export const MORE_SHAPE_KINDS: readonly ShapeKind[] = ['pill', 'diamond', 'rect', 'hexagon', 'parallelogram', 'database', 'queue', 'document', 'cloud', 'person'];
-
-/** Tools grouped under the Shapes button (the section moves there on touch). */
-export function shapesButtonTools(touch: boolean): readonly ToolName[] {
-  return touch ? ['shape', 'table', 'container'] : ['shape', 'table'];
-}
-
-/** The pick a shape-tray entry makes (`text` is the text tool). */
-export function toolPickForShapeKind(kind: ShapeKind | 'text'): ToolPick {
-  return kind === 'text' ? { tool: 'text' } : { tool: 'shape', kind };
-}
 
 /** Same pick. */
 export function samePick(a: ToolPick, b: ToolPick): boolean {

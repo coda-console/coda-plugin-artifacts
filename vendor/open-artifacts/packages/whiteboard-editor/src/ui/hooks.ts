@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：删掉没人用的 useNarrowTouch。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Small React hooks shared by the chrome.
  */
@@ -23,17 +24,6 @@ const coarse = mediaStore('(pointer: coarse)');
 /** True on a touch-first device: controls grow to finger size. */
 export function useCoarsePointer(): boolean {
   return useSyncExternalStore(coarse.subscribe, coarse.get, () => false);
-}
-
-const narrowTouch = mediaStore('(pointer: coarse) and (max-width: 599px)');
-
-/**
- * True on a touch-first phone-sized screen: the tool bar regroups tools
- * for it (the section moves into the Shapes tray). Larger tablets keep the
- * desktop grouping.
- */
-export function useNarrowTouch(): boolean {
-  return useSyncExternalStore(narrowTouch.subscribe, narrowTouch.get, () => false);
 }
 
 /** True while a media query matches. */

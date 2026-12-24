@@ -9,7 +9,6 @@ import { connectTalk } from './talk.tsx';
 import { connectTools } from './tools.ts';
 import { connectTune } from './tune.tsx';
 import { connectVersions } from './versions.ts';
-import './interim.css';
 
 export function mountBoardChrome(content: HTMLElement): () => void {
   const file = fileFacts();

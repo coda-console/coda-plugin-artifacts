@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：人自己缩放时告诉一声（onUserZoom），底中好说现在多大。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Viewport gestures and camera moves: wheel and trackpad (pan; zoom with
  * ⌘/Ctrl or a pinch, or without a key when "Scroll to zoom" is on), two-finger touch pinch, zoom steps, fitting the board
@@ -164,12 +165,23 @@ export function cameraGliding(): boolean {
   return glide !== null;
 }
 
+let userZoomed: () => void = () => {};
+
+/** Told when the viewer zooms by hand (wheel, pinch, keys, buttons), not when a jump, a fit or the agent does. */
+export function onUserZoom(listener: () => void): () => void {
+  userZoomed = listener;
+  return () => {
+    if (userZoomed === listener) userZoomed = () => {};
+  };
+}
+
 /** Zooms around a screen point (default: the viewport center). */
 export function zoomTo(zoom: number, anchor?: Point): void {
   const state = useCamera.getState();
   const { min, max } = zoomRange();
   const clamped = Math.min(max, Math.max(min, zoom));
   setCamera(zoomAround(state.camera, clamped, anchor ?? { x: state.width / 2, y: state.height / 2 }));
+  userZoomed();
 }
 
 /** Zooms one step in or out around the viewport center. */
@@ -277,6 +289,7 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
       const { min, max } = zoomRange();
       const zoom = Math.min(max, Math.max(min, state.camera.zoom * wheelZoomFactor(event.deltaY * lineY)));
       setCamera(zoomAround(state.camera, zoom, local(event.clientX, event.clientY)));
+      userZoomed();
     } else {
       setCamera(panBy(state.camera, -event.deltaX * lineX, -event.deltaY * lineY));
     }
@@ -329,6 +342,8 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
     const zoom = Math.min(max, Math.max(min, pinch.camera.zoom * (distance / pinch.distance)));
     const zoomed = zoomAround(pinch.camera, zoom, pinch.center);
     setCamera(panBy(zoomed, center.x - pinch.center.x, center.y - pinch.center.y));
+    // Two fingers that only pan always drift a little.
+    if (Math.abs(zoom / pinch.camera.zoom - 1) > 0.05) userZoomed();
   };
   const onPointerEnd = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
@@ -354,6 +369,7 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
     const zoom = Math.min(max, Math.max(min, next));
     if (zoom === state.camera.zoom) return;
     setCamera(zoomAround(state.camera, zoom, local(clientX, clientY)));
+    userZoomed();
   };
   const onGestureEnd = (event: Event): void => {
     event.preventDefault();

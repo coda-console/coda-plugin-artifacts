@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：底边、选中条、左上的名字现在由界面外框画，照它的节点认。见 vendor/open-artifacts/CHANGES.md。
 /**
  * F6 / ⇧F6 move focus between the page's regions (`lib/regions.ts` has the
  * order). Each region is marked `data-wb-region` in the page; the
@@ -28,6 +29,9 @@ import { announce, lastAnnouncedAt } from './announce.ts';
 /** The attribute that marks a region's root. */
 export const REGION_ATTRIBUTE = 'data-wb-region';
 
+/** The regions the page's outer chrome draws (editor-kit's `chrome/mount.ts`), by the class of their root. */
+const CHROME_REGIONS: Readonly<Partial<Record<BoardRegion, string>>> = { document: '.ca-chrome .cc-tl', toolbar: '.ca-chrome .cc-bar', selection: '.ca-chrome .cc-pop' };
+
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
 function isRegion(value: string | undefined): value is BoardRegion {
@@ -45,6 +49,10 @@ function regionRoots(doc: Document): Map<BoardRegion, HTMLElement> {
   for (const element of doc.querySelectorAll<HTMLElement>(`[${REGION_ATTRIBUTE}]`)) {
     const region = element.getAttribute(REGION_ATTRIBUTE) ?? undefined;
     if (isRegion(region) && !roots.has(region) && shown(element)) roots.set(region, element);
+  }
+  for (const [region, selector] of Object.entries(CHROME_REGIONS)) {
+    const element = doc.querySelector<HTMLElement>(selector);
+    if (element && shown(element)) roots.set(region as BoardRegion, element);
   }
   const toast = [...doc.querySelectorAll<HTMLElement>('[data-toast]')].find(shown);
   if (toast) roots.set('notifications', toast.parentElement ?? toast);
