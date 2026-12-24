@@ -8,6 +8,15 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：打开时底边少盖一截；「全部批注」输入框的细线露全
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/lib/opening.ts`、`chrome/tools.ts` | 从左上角摆起时，内容只伸进底边那一条不超过上面留的那点空，就往上挪这么多。让位时多留的 24 提成 `FOOT_ROOM`，两处共用。 |
+| `editor-kit/src/collab/CommentList.tsx` | 画在外框那一块里时，最上面的输入框上面留 4px，细线和贴身那层影子不被裁掉。 |
+
 ## 2026-12-24：外框接线修复，没写过的文档打开就是编辑
 
 路径相对 `packages/`。

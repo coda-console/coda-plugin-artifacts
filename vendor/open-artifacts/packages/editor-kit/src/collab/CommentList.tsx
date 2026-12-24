@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。外框那一块里最上面的输入框上面留 4px，细线不被标题栏下沿裁掉。见 vendor/open-artifacts/CHANGES.md。
 
 /**
  * "All comments": on top a box that is always there for a word on the whole artifact; one row per thread, newest
@@ -178,7 +178,8 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
         </div>
       )}
       {whole !== null && comments.canComment() ? (
-        <div data-comments-composer="" className="shrink-0" style={{ padding: '0 12px 8px' }}>
+        // Coda Artifacts: hosted in the shell's block the box would sit flush under the title bar, and what it draws outward (hairline, near shadow) would be clipped.
+        <div data-comments-composer="" className="shrink-0" style={{ padding: embedded ? '4px 12px 8px' : '0 12px 8px' }}>
           <CommentComposer
             comments={comments}
             agent={agent}
