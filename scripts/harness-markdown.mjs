@@ -504,6 +504,21 @@ check('edit', '打字落进文件，保存状态先「保存中」后「已保�
   await diskIs(name, `${raw}abc\nend`);
 });
 
+check('named', '左上角用标题：边改标题边跟着变，助手改的也跟着变；标题删光了用文件名', async () => {
+  const name = await open('# 发布\n\n正文。\n');
+  const shown = (title) => until(`左上角是「${title}」`, async () => (await ev(`document.querySelector('.ca-name').textContent`)) === title);
+  await shown('发布');
+  await caret('# 发布');
+  await frame.type('计划');
+  await shown('发布计划');
+  await diskIs(name, '# 发布计划\n\n正文。\n');
+  await saved();
+  await writeFile(at(name), '# 上线计划\n\n正文。\n');
+  await shown('上线计划');
+  await writeFile(at(name), '正文。\n');
+  await shown(basename(name, '.md'));
+});
+
 check('crlf', '换行是 CRLF、开头有 BOM 的文件：只动改到的那几个字', async () => {
   const name = await open('\uFEFF# 题\r\n\r\n第一段\r\n第二段\r\n', { shown: '# 题\n\n第一段\n第二段\n' });
   await caret('第一段');

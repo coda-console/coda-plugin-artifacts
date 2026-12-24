@@ -36,7 +36,7 @@ async function start() {
   return { ...env, ask, put: (...args) => put(env.workspace, ...args), read: (path) => readFile(join(env.workspace, path), 'utf8').catch(() => null) };
 }
 const git = (cwd, at) => (...args) => promisify(execFile)('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...process.env, ...(at && { GIT_AUTHOR_DATE: `${at / 1000} +0000`, GIT_COMMITTER_DATE: `${at / 1000} +0000` }) } });
-const timesOf = async (dir, options) => Object.fromEntries((await listFiles(dir, options)).files.map(({ path, at }) => [path, at]));
+const timesOf = async (dir, options) => Object.fromEntries((await listFiles(dir, { commitTimesMs: 20_000, ...options })).files.map(({ path, at }) => [path, at]));
 
 test('/home 按格式分段：标题、时间、收起来的另放；读不出标题的用文件名', async () => {
   const { ask, put: add } = await start();
@@ -136,6 +136,20 @@ test('git 问提交时间慢、出错、没有提交：都用文件时间，列�
   const began = performance.now();
   assert.deepEqual(await timesOf(workspace, { git: replaced(() => new Promise(() => {})), commitTimesMs: 60 }), { 'a.md': T0 + 5 * DAY });
   assert.ok(performance.now() - began < 2000);
+  // 没赶上的在后面跑完：下一次列就有，不再翻一遍；又提交了才重翻。
+  let logs = 0;
+  let finish;
+  const slow = replaced(() => {
+    logs += 1;
+    return new Promise((resolve) => { finish = () => resolve(runGit(workspace, ['log', '--format=%x01%ct', '--name-only', '-z'])); });
+  });
+  assert.deepEqual(await timesOf(workspace, { git: slow, commitTimesMs: 60 }), { 'a.md': T0 + 5 * DAY });
+  finish();
+  for (let n = 0; n < 2; n++) assert.deepEqual(await timesOf(workspace, { git: slow }), { 'a.md': T0 });
+  assert.equal(logs, 1);
+  await git(workspace, T0 + DAY)('commit', '-q', '--allow-empty', '-m', '2');
+  await timesOf(workspace, { git: slow, commitTimesMs: 60 });
+  assert.equal(logs, 2);
   assert.deepEqual(await timesOf(workspace, { git: replaced(() => Promise.reject(new Error('坏了'))) }), { 'a.md': T0 + 5 * DAY });
   assert.deepEqual(await timesOf(workspace, { git: () => Promise.reject(new Error('没有 git')) }), { 'a.md': T0 + 5 * DAY });
 });
@@ -190,7 +204,7 @@ test('随机造的仓库：列出来的和时间，与一个一个问出来的�
       }
     };
     await walk('');
-    const { files } = await listFiles(workspace, { commitTimesMs: 5000 });
+    const { files } = await listFiles(workspace, { commitTimesMs: 20_000 });
     assert.deepEqual(Object.fromEntries(files.map(({ path, at }) => [path, at]).sort()), Object.fromEntries(files.map(({ path, mtime }) => [path, expected[path] ?? mtime]).sort()), `第 ${round} 个`);
     assert.deepEqual(files.map((one) => one.path).sort(), Object.keys(expected).sort());
   }

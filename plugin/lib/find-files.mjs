@@ -16,7 +16,8 @@ const MAX_ENTRIES = 20_000;
 const MAX_STATS = 20_000; // 对得上的文件再多也只看这么多个的修改时间
 const MAX_COMMITS = 2000; // 提交时间只往回看这么多次
 const MAX_REPOSITORIES = 20; // 套着很多仓库时，只给先扫到的这么多个问提交时间
-const COMMIT_TIMES_MS = 500; // 从开始列算起，提交时间最多等这么久
+const MAX_LOGS = 50; // 记住这么多个仓库翻过的提交记录
+const COMMIT_TIMES_MS = 100; // 从开始列算起，提交时间最多等这么久；没赶上的在后面跑完，下次用
 const GIT_LIMITS = { timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
 /** 装依赖的目录：里面的文件不是这个项目的人写的。 */
 const DEPENDENCY_DIRS = new Set(['node_modules', 'vendor', 'bower_components', 'Pods', 'venv', '__pycache__']);
@@ -60,27 +61,49 @@ async function gitFiles(dir, git, ignored) {
   return { tracked, others, nested, skipped: untracked.err.split('could not open directory').length - 1 };
 }
 
-/**
- * `dir` 这个仓库里各文件最后一次提交的时间（毫秒）：回答 of(path, mtime)。有没提交的改动的用文件时间。
- * 只看最近 MAX_COMMITS 次碰过这些文件的提交；更早的只知道不晚于看到的最老一次，不能用文件时间：刚克隆下来的仓库里那是克隆的时候，老文件会全跑到最前面。
- */
-async function commitTimes(dir, git, signal) {
-  const mine = ['--', ...allFormats().flatMap((format) => format.extensions).map((extension) => `*${extension}`)];
-  const [log, changed] = await Promise.all([
-    git(dir, ['log', '-n', String(MAX_COMMITS), '--no-show-signature', '--format=%x01%ct', '--name-only', '--no-renames', '--relative', '-z', ...mine], { signal }),
-    git(dir, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--ignore-submodules', '--relative', '-z', 'HEAD', ...mine], { signal }),
-  ]);
+const patterns = () => allFormats().flatMap((format) => format.extensions).map((extension) => `*${extension}`);
+
+/** 最近 MAX_COMMITS 次碰过这些文件的提交：{ last（路径 → 最后一次的时间）, oldest（看到的最老一次） }，oldest 只在没看完时有。 */
+async function readLog(dir, git) {
+  const { out } = await git(dir, ['log', '-n', String(MAX_COMMITS), '--no-show-signature', '--format=%x01%ct', '--name-only', '--no-renames', '--relative', '-z', '--', ...patterns()]);
   const last = new Map();
   let at = 0, commits = 0;
-  for (const part of log.out.split('\0')) {
+  for (const part of out.split('\0')) {
     const path = part.replace(/^\n/, '');
     if (/^\x01\d+$/.test(path)) {
       at = Number(path.slice(1)) * 1000;
       commits++;
     } else if (path && !last.has(path)) last.set(path, at);
   }
+  return { last, oldest: commits < MAX_COMMITS ? null : at };
+}
+
+// 提交没变，翻提交记录的结果就不变：按仓库记住，没赶上这一次的，下一次就有。按 git 分开只是为了测试里换掉它时不串。
+const logs = new WeakMap();
+function logOf(dir, head, git) {
+  const kept = logs.get(git) ?? logs.set(git, new Map()).get(git);
+  const stamp = `${head} ${patterns()}`;
+  if (kept.get(dir)?.stamp !== stamp) {
+    const entry = { stamp, log: readLog(dir, git) };
+    entry.log.catch(() => kept.get(dir) === entry && kept.delete(dir));
+    kept.delete(dir);
+    kept.set(dir, entry);
+    if (kept.size > MAX_LOGS) kept.delete(kept.keys().next().value);
+  }
+  return kept.get(dir).log;
+}
+
+/**
+ * `dir` 这个仓库里各文件最后一次提交的时间（毫秒）：回答 of(path, mtime)。有没提交的改动的用文件时间。
+ * 看不到那么远的只知道不晚于看到的最老一次，不能用文件时间：刚克隆下来的仓库里那是克隆的时候，老文件会全跑到最前面。
+ */
+async function commitTimes(dir, git, signal) {
+  const [{ last, oldest }, changed] = await Promise.all([
+    git(dir, ['rev-parse', 'HEAD'], { signal }).then(({ out }) => logOf(dir, out.trim(), git)),
+    git(dir, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--ignore-submodules', '--relative', '-z', 'HEAD', '--', ...patterns()], { signal }),
+  ]);
   const dirty = new Set(changed.out.split('\0'));
-  return (path, mtime) => (dirty.has(path) ? mtime : last.get(path) ?? (commits < MAX_COMMITS ? mtime : Math.min(mtime, at)));
+  return (path, mtime) => (dirty.has(path) ? mtime : last.get(path) ?? (oldest === null ? mtime : Math.min(mtime, oldest)));
 }
 
 /**
@@ -157,7 +180,7 @@ export async function findFiles(checkout, { query = '', limit = MAX_FILES, maxEn
 
 /**
  * 「全部文件」这一页要的整份清单，不排序不截断：{ files: [{ path, mtime, size, at }], truncated?, skipped? }，时间都是毫秒。
- * `at`：没有未提交改动的文件是最后一次提交的时间，别的是文件时间。问提交时间到了 `commitTimesMs` 还没回答，那个仓库的整批用文件时间：列表不等它。
+ * `at`：没有未提交改动的文件是最后一次提交的时间，别的是文件时间。问提交时间到了 `commitTimesMs` 还没回答，那个仓库的整批用文件时间：列表不等它；翻提交记录的接着跑完，下一次列就有。
  */
 export async function listFiles(checkout, { maxEntries = MAX_ENTRIES, commitTimesMs = COMMIT_TIMES_MS, git = runGit } = {}) {
   const late = new AbortController();

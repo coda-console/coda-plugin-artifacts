@@ -37,7 +37,7 @@ const count = (list) => {
 
 /**
  * 给每个文件定收不收：`files` 是 [{ path, format, ... }]，`changed(path)` 回答在这里打开后改过没有。回答同样的一列，每个多带 aside（原因或 null）。
- * 两条例外：在这里改过的不收；一种格式里收走的超过一半时，占得最多的那一类不收（一样多取规则里靠前的），免得专写技能、写测试说明的目录看着是空的。
+ * 两条例外：在这里改过的不收；一种格式里收走一半以上（含刚好一半）时，占得最多的那一类不收（一样多取规则里靠前的），免得专写技能、写测试说明的目录看着是空的。
  */
 export function setAside(files, changed = () => false) {
   const why = files.map(({ path }) => {
@@ -48,7 +48,7 @@ export function setAside(files, changed = () => false) {
   for (const [format, total] of count(files.map((one) => one.format))) {
     const reasons = count(why.filter((reason, at) => reason && files[at].format === format));
     const hidden = [...reasons.values()].reduce((sum, n) => sum + n, 0);
-    if (hidden * 2 <= total) continue;
+    if (hidden === 0 || hidden * 2 < total) continue;
     const most = Math.max(...reasons.values());
     back.set(format, RULES.find((rule) => reasons.get(rule.why) === most).why);
   }

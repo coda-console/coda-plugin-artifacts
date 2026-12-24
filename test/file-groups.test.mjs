@@ -30,8 +30,9 @@ test('在这里改过的不收', () => {
   assert.deepEqual(asides(paths, (path) => path === 'test/y.md'), [null, null, null, '测试数据', null]);
 });
 
-test('一种格式里收走的超过一半时，占得最多的那一类不收；刚好一半照收；各种格式分开算', () => {
-  assert.deepEqual(asides(['a.md', 'test/x.md']), [null, '测试数据']);
+test('一种格式里收走的一半以上时，占得最多的那一类不收，刚好一半也算；各种格式分开算', () => {
+  assert.deepEqual(asides(['a.md', 'test/x.md']), [null, null]);
+  assert.deepEqual(asides(['a.md', 'b.md', 'test/x.md']), [null, null, '测试数据']);
   assert.deepEqual(asides(['a.md', 'skills/a/SKILL.md', 'skills/b/SKILL.md', 'LICENSE.md']), [null, null, null, '许可证']);
   assert.deepEqual(asides(['skills/a/SKILL.md', 'skills/b.md']), [null, null]);
   // 一样多：取规则里靠前的。
@@ -76,7 +77,7 @@ test('随机造的目录，和笨办法算的一样', () => {
       const mine = paths.filter((path) => path.endsWith(kind));
       const hidden = mine.filter((path) => plainly(path) !== null && !changed.has(path));
       let spared = null;
-      if (hidden.length > mine.length / 2) {
+      if (hidden.length > 0 && hidden.length >= mine.length / 2) {
         let best = 0;
         for (const why of order) {
           const n = hidden.filter((path) => plainly(path) === why).length;
