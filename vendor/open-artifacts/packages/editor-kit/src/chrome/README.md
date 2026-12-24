@@ -100,6 +100,8 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 ## 滑动
 
 挂的时候说 `surface`：`canvas` 看内容元素上的手指，`scroll` 看里面最大那个滚动框和点空白，`manual` 自己调 `chrome.motion`。只在 iPhone 生效。
+
+手机上点一下空白会藏和现来回换。能编辑的字（放光标）、按钮、链接、带 `data-opens`、`data-ca-keep` 的不算；别的点下去自己有用处的东西（勾选框、能点开的图、划了线的批注文字）带上 `data-ca-own`。只认得到元素：用 CSS 高亮画的线拦不住。
 拖块里的 `input[type=range]`、`[role=slider]` 时外框自己知道；别处的滑杆调 `chrome.motion.hold(true / false)`。
 画在批注层（shadow root）里的滑杆也算别处：事件盾不让触摸传出来，要自己调。
 

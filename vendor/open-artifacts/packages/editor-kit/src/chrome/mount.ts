@@ -20,7 +20,7 @@ const UNDO_MS = 4000;
 const HINT_MS = 2000;
 const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
 /** 点在这些上面不算点空白。 */
-const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep]';
+const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]';
 
 function watched<T>(read: () => T): Watched<T> & { emit(): void } {
   const watchers = new Set<(value: T) => void>();
@@ -446,14 +446,17 @@ export const mountChrome: MountChrome = (options) => {
     return { top: parseFloat(s.paddingTop) || 0, right: parseFloat(s.paddingRight) || 0, bottom: parseFloat(s.paddingBottom) || 0, left: parseFloat(s.paddingLeft) || 0 };
   };
 
+  /** 内容元素上的宽高里自己写过的那个值：没写过的不去动，别人定的宽高留着。 */
+  const wrote = { width: '', height: '' };
   function yieldContent(dock: Dock): void {
     const barBelow = !bar.hidden;
     const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
     const inset = safe();
     const width = taken.right ? `calc(100% - ${taken.right}px)` : '';
     const height = taken.bottom ? `calc(100% - var(--ca-header-height, 0px) - ${taken.bottom + (dock === 'bottom' ? inset.bottom : 0)}px)` : '';
-    if (content.style.width !== width) content.style.width = width;
-    if (content.style.height !== height) content.style.height = height;
+    for (const [axis, value] of [['width', width], ['height', height]] as const) {
+      if (value !== wrote[axis]) content.style[axis] = wrote[axis] = value;
+    }
     root.style.setProperty('--cc-right', `${taken.right}px`);
     root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
     const base = coveredOf({ dock, bar: barBelow, plus: !plus.hidden, touch });
@@ -763,7 +766,8 @@ export const mountChrome: MountChrome = (options) => {
       each(event, (t) => swiped({ type: 'down', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
       const t = event.changedTouches[0]!;
       const target = event.composedPath()[0];
-      const interactive = target instanceof win.Element && target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content;
+      // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不算点空白。
+      const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
       // 惯性滚着的时候按一下是刹车，不算点。
       tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
@@ -975,8 +979,8 @@ export const mountChrome: MountChrome = (options) => {
       shown?.unmount();
       sideShown?.unmount();
       for (const drawn of [barDrawn, plusDrawn, popDrawn, layerDrawn, undoDrawn]) dropItems(drawn);
-      content.style.width = '';
-      content.style.height = '';
+      if (wrote.width) content.style.width = '';
+      if (wrote.height) content.style.height = '';
       for (const edge of ['top', 'right', 'bottom', 'left']) content.style.removeProperty(`--ca-covered-${edge}`);
       root.remove();
     },
