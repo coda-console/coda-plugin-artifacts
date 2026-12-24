@@ -894,6 +894,8 @@ function ThreadPin<A>({
   const dragged = useRef(false);
   const resolved = thread.status === 'resolved';
   const panel = comments.adapter.usePinPanel?.(thread.id) ?? null;
+  const titles = comments.adapter.useTitles?.();
+  const heading = titles?.(thread) ?? thread.label;
   const dropUnmoved = (): void => {
     const p = press.current;
     press.current = null;
@@ -912,8 +914,8 @@ function ThreadPin<A>({
       expanded={panel ? false : expanded}
       faded={detached}
       aside={aside}
-      label={panel ? `调整 · ${panel.title}` : `批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
-      title={panel ? panel.title : detached ? '批注指向的内容已移除' : thread.label}
+      label={panel ? `调整 · ${panel.title}` : `批注 · ${heading}${resolved ? '（已处理）' : ''}`}
+      title={panel ? panel.title : detached ? '批注指向的内容已移除' : heading}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         press.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -1063,6 +1065,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   const resolved = thread.status === 'resolved';
   const note = comments.stateNote(state ?? comments.stateOf(comments.anchorOf(thread)));
   const saidLine = comments.adapter.useSaidNote?.(thread) ?? null;
+  const titles = comments.adapter.useTitles?.();
   const line = threadLine(thread, {
     unsent: unsentThreads([thread], handoutReady, comments.canSendThread).length > 0,
     delivery,
@@ -1149,7 +1152,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       className="min-h-0 flex-1"
       head={
         <>
-        <ThreadHead id={nameId} where={thread.label} wrap={comments.adapter.wrapsTitle?.(thread)}>
+        <ThreadHead id={nameId} where={titles?.(thread) ?? thread.label} wrap={comments.adapter.wrapsTitle?.(thread)}>
           {commenting ? (
             <Button variant="ghost" data-size="sm" data-comment-resolve="" disabled={change !== null} onClick={() => void comments.resolve(thread.id, !resolved)}>
               {resolved ? '重新打开' : '已处理'}

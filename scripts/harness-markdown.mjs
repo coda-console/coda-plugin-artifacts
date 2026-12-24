@@ -1943,8 +1943,9 @@ check('remark-follow', '批注跟着字走：人打字、助手改、两边撞�
   const row = await until('列表里还在', async () => (await each('[data-comments-panel] [data-comment-row]')).find((one) => one.includes('换个日子')));
   assert.ok(row.includes('原文已改动'), row);
   await click('[data-comments-panel] [data-comment-row]', '换个日子');
-  // 记着原话的那一条，卡片上写原话；列表那一行照旧是「原文已改动」。
-  await until('气泡写明原文没了', async () => (await each('[data-comment-said]')).join() === '原来说的是「周五发内测」，这几个字已经改掉了');
+  // 记着原话的那一条：标题照旧是当初那几个字，下面只说改掉了，不再引一遍；列表那一行照旧是「原文已改动」。
+  await until('气泡写明原文没了', async () => (await each('[data-comment-said]')).join() === '这几个字已经改掉了');
+  assert.deepEqual(await each('[data-comment-card] .cds-talk-where'), ['「周五发内测」']);
   await sleep(200);
   const apart = await ev(`(() => { const card = ${ALL}('[data-comment-card]')[0].getBoundingClientRect(), list = ${ALL}('[data-comments-panel]')[0]?.getBoundingClientRect(); return !list || !list.width || card.right <= list.left + 1 || card.left >= list.right - 1; })()`);
   assert.ok(apart, '气泡和「全部批注」叠在一起');
@@ -1962,8 +1963,17 @@ check('remark-said', '引着的字被改写后照样标着，气泡里写当初�
   await agent(name, '周五发内测', '下周二发内测');
   await until('跟到新字上', async () => (await lineOfMark(id)) === '我们下周二发内测。');
   await until('气泡里写着原话', async () => (await said()).join() === '原来说的是「周五发内测」');
+  await until('标题写现在的字', async () => (await each('[data-comment-card] .cds-talk-where')).join() === '「下周二发内测」');
+  await until('页边标记的名字也是现在的字', async () => (await ev(`${ALL}('[data-mark="${id}"]')[0].getAttribute('aria-label')`)) === '批注 · 「下周二发内测」');
+  await agent(name, '下周二发内测', '下周四发内测');
+  await until('开着的气泡标题跟着改', async () => (await each('[data-comment-card] .cds-talk-where')).join() === '「下周四发内测」');
+  await menu('全部批注');
+  const rows = () => each('[data-comments-panel] .cds-talk-row-where');
+  await until('列表那一行也写现在的字', async () => (await rows()).some((one) => one.startsWith('「下周四发内测」')));
+  await agent(name, '下周四发内测', '下周五发内测');
+  await until('开着的列表跟着改', async () => (await rows()).some((one) => one.startsWith('「下周五发内测」')));
   await shot('said');
-  return (await said()).join();
+  return '气泡标题和列表行跟着字走';
 });
 
 check('remark-undo', '把批注说的那句删掉再撤销：标记回来', async () => {
@@ -3407,7 +3417,8 @@ check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页
   await fold();
   await until('标记收掉', async () => !(await markIds()).includes(thread));
   await openFromList(thread);
-  await until('气泡写明原话改掉了', async () => /^原来说的是「[^」]*影响办公[^」]*」，这几个字已经改掉了$/.test((await each('[data-comment-said]')).join()));
+  await until('气泡写明原话改掉了', async () => (await each('[data-comment-said]')).join() === '这几个字已经改掉了');
+  assert.match((await each('[data-comment-card] .cds-talk-where')).join(), /影响办公/);
   await visit(name);
   await shownIs(shortest(PANEL_DOC));
   await mode('编辑');

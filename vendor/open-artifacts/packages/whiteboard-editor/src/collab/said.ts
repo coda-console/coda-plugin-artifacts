@@ -14,6 +14,7 @@ import { maybeSession } from '../services/session.ts';
 import { useLookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useShownBoard } from '../state/shown-board.ts';
+import { partLabel, quotedWords } from './part-label.ts';
 import { useProposals } from './proposal-panel.ts';
 
 /** A section's title, for find (comments are not on titles). */
@@ -49,6 +50,25 @@ export function saidRange(element: BoardElement | undefined, part: string, ancho
   return found && text !== null ? { ...wholeGraphemes(text, found.from, found.to), text } : null;
 }
 
+/**
+ * A comment's title as it is drawn: on a part of an element, written from what stands there now. The stored one when
+ * the words, the cell or the element are gone, and for every other comment. The stored label is never rewritten.
+ */
+export function boardTitle(thread: Pick<CommentThread, 'label' | 'location'>, elements: readonly BoardElement[], words: TextTools | null): string {
+  const place = saidPlace(thread.location);
+  const element = place && elements.find((one) => one.id === place.id);
+  if (!place || !element || partText(element, place.part) === null) return thread.label;
+  if (place.anchor === null) return partCell(place.part) ? partLabel(element, place.part, null) : thread.label;
+  const range = words && saidRange(element, place.part, place.anchor, words);
+  return range ? partLabel(element, place.part, range.text.slice(range.from, range.to)) : thread.label;
+}
+
+/** {@link boardTitle} for whoever draws titles: follows the board as it is shown. */
+export function useBoardTitles(): (thread: CommentThread) => string {
+  const elements = useShownBoard((state) => state.board.content.elements);
+  return (thread) => boardTitle(thread, elements, maybeSession()?.words ?? null);
+}
+
 /** The line a card adds when the words or the cell it was made on are not what stands there now. */
 export function useBoardSaidNote(thread: CommentThread): SaidNote | null {
   const elements = useShownBoard((state) => state.board.content.elements);
@@ -61,7 +81,7 @@ export function useBoardSaidNote(thread: CommentThread): SaidNote | null {
   if (element && text === null && partCell(place.part)) return { before: '原来说的那一格已经删掉了', said: '', after: '' };
   if (place.anchor === null) return null;
   const range = saidRange(element, place.part, place.anchor, words);
-  return saidNote(words, place.anchor, range && range.text.slice(range.from, range.to));
+  return saidNote(words, place.anchor, range && range.text.slice(range.from, range.to), { title: thread.label, quoted: quotedWords });
 }
 
 /** Keeps the previous map of an element that did not change, so its view is not drawn again. */

@@ -13,6 +13,7 @@ import { MARK, WORDS } from './choices.ts';
 import type { Box, Sheet } from './sheet.ts';
 import { createKeeper, draftSlot } from './keeper.ts';
 import { post } from './posting.ts';
+import { oneLine, remarkQuoted, remarkTitle } from './titles.ts';
 import type { Panels } from './tuning.ts';
 
 /** 窄于它，气泡贴底。 */
@@ -89,10 +90,6 @@ export interface RemarksHost {
   panels(): Panels;
 }
 
-const oneLine = (text: string, size: number): string => {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > size ? `${flat.slice(0, size)}…` : flat;
-};
 const stored = (): boolean => {
   try {
     return localStorage.getItem(HIDDEN_KEY) === '1';
@@ -120,16 +117,22 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     notify: (message) => message.description !== WORDS.dropped && toast.add(message),
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
-    label: (anchor) => (anchor === '' ? WORDS.whole : `「${oneLine(tools.quote(anchor), 60)}」`),
+    label: (anchor) => (anchor === '' ? WORDS.whole : remarkQuoted(tools.quote(anchor))),
     stateNote: (state) => {
       const { threads, active } = comments.store.getState();
       const thread = threads.find((one) => one.id === active);
       // 记着原话的那一条，卡片头下面那一行已经说了。
-      return state === 'orphaned' && thread && tools.said(thread.anchor, null) === null ? `${WORDS.detached}：「${oneLine(tools.quote(thread.anchor), 80)}」` : null;
+      if (state !== 'orphaned' || !thread || tools.said(thread.anchor, null) !== null) return null;
+      // 标题结尾就是这段引文的话，不再引一遍。
+      return thread.label.endsWith(remarkQuoted(tools.quote(thread.anchor))) ? WORDS.detached : `${WORDS.detached}：「${oneLine(tools.quote(thread.anchor), 80)}」`;
     },
     useSaidNote: (thread) => {
       written((state) => state.n);
-      return thread.anchor === '' ? null : saidNote(tools, thread.anchor, wordsNow(thread.id));
+      return thread.anchor === '' ? null : saidNote(tools, thread.anchor, wordsNow(thread.id), { title: thread.label, quoted: remarkQuoted });
+    },
+    useTitles: () => {
+      written((state) => state.n);
+      return (thread) => remarkTitle(thread, thread.anchor === '' ? null : wordsNow(thread.id));
     },
     canComment: () => true,
     canSendToAgent: () => layout.getState().agent.available,

@@ -13,9 +13,14 @@ export interface SaidNote {
   after: string;
 }
 
-/** `now`: the words the anchor points at as it stands, `null` when they are gone. No line for an anchor that kept none. */
-export function saidNote(words: Pick<TextTools, 'said'>, anchor: string, now: string | null): SaidNote | null {
+/**
+ * `now`: the words the anchor points at as it stands, `null` when they are gone. No line for an anchor that kept none.
+ * `head`: the card's title and how a title quotes words. Gone words that the title already ends with are not quoted
+ * a second time.
+ */
+export function saidNote(words: Pick<TextTools, 'said'>, anchor: string, now: string | null, head?: { title: string; quoted(said: string): string }): SaidNote | null {
   const said = words.said(anchor, now);
   if (said === null) return null;
+  if (now === null && head?.title.endsWith(head.quoted(said))) return { before: '这几个字已经改掉了', said: '', after: '' };
   return { before: '原来说的是「', said: said.replace(/\s+/g, ' ').trim(), after: now === null ? '」，这几个字已经改掉了' : '」' };
 }

@@ -121,7 +121,8 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
   // One object for as long as it says the same: the box is not told apart from itself on every draw.
   const whole = useMemo(() => comments.wholeArtifact(), [comments, wholeKey]);
   const unsent = unsentThreads(threads, ready, comments.canSendThread);
-  const rows = listRows(threads, { unsent, whole: words.whole, isWhole: comments.isWhole, note, wraps: comments.adapter.wrapsTitle });
+  const title = comments.adapter.useTitles?.();
+  const rows = listRows(threads, { unsent, whole: words.whole, isWhole: comments.isWhole, note, wraps: comments.adapter.wrapsTitle, title });
   const stranded = lost ? drafts.filter((one) => !comments.isWholeAnchor(one.anchor) && lost(one.anchor)) : [];
   const row = (one: ListRow): ReactNode => (
     <Row

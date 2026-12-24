@@ -42,6 +42,7 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
   const agent = remarks.layout((s) => s.agent);
   const panel = comments.adapter.usePinPanel?.(id) ?? null;
   const first = thread?.messages[0];
+  const titles = comments.adapter.useTitles?.();
   const byAgent = first?.author.kind === 'agent';
   const own = !thread;
   const press = (): void => {
@@ -57,7 +58,7 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
       data-mark={begun === null ? id : open ? 'draft' : 'parked'}
       data-ca-keep=""
       data-opens={panel ? 'tune' : undefined}
-      aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
+      aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${titles?.(thread) ?? thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
       aria-expanded={panel ? false : open}
       className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
       style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}

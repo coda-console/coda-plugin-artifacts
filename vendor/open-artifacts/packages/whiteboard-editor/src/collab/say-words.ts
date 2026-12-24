@@ -9,14 +9,9 @@
  */
 
 import {
-  ANCHOR_KIND_LABELS,
-  cellName,
   describeAnchorForAgent,
   elementBounds,
-  elementPlainText,
   encodeCommentAnchor,
-  normalizeCommentLabelText,
-  partCell,
   partText,
   type BoardElement,
 } from '@openartifactsai/whiteboard-core';
@@ -33,6 +28,7 @@ import { useCamera } from '../state/camera.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import type { CommentDraft } from './comment-places.ts';
+import { partLabel } from './part-label.ts';
 
 /** A stretch of a part's drawn words, and the words of that part when it was picked. */
 export interface PickedWords {
@@ -78,18 +74,6 @@ export function cellAtClient(x: number, y: number): { id: string; row: string; c
     return row !== undefined && column !== undefined ? { id, row, column } : null;
   }
   return null;
-}
-
-/** 便签「……」里的「下周三」; 表格「……」的「三月 · 收入」. */
-function partLabel(element: BoardElement, part: string, quote: string | null): string {
-  const kind = ANCHOR_KIND_LABELS[element.type];
-  const cell = partCell(part);
-  // 引着几个字时元素自己的摘要只留开头一点：标题只有一行，要紧的是后面引的那几个。
-  const name = normalizeCommentLabelText(cell ? elementPlainText(element) : partText(element, part) ?? '', quote === null ? 16 : 6);
-  const head = name ? `${kind}「${name}」` : kind;
-  const words = quote === null ? '' : `里的「${normalizeCommentLabelText(quote, 24)}」`;
-  if (cell && element.type === 'table') return `${head}的「${cellName(element, cell.row, cell.column)}」${words}`;
-  return `${head}${words}`;
 }
 
 /** The draft of a comment on a part: `picked` words of it, or (a table cell) all of it. */

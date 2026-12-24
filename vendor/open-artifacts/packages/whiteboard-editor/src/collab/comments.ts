@@ -42,7 +42,7 @@ import { cellPart } from '@openartifactsai/whiteboard-core';
 import { currentSight } from './current-view-context.ts';
 import { noteHanded } from '../services/agent.ts';
 import { openPanel, usePinPanel } from './proposal-panel.ts';
-import { startSaid, useBoardSaidNote } from './said.ts';
+import { startSaid, useBoardSaidNote, useBoardTitles } from './said.ts';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
@@ -124,6 +124,7 @@ const createBoardComments = () => createComments<BoardAnchor>({
   // A thread with a panel to adopt: its pin opens the panel, and so does the small card in the thread.
   usePinPanel: (threadId) => usePinPanel(threadId),
   useSaidNote: (thread) => useBoardSaidNote(thread),
+  useTitles: () => useBoardTitles(),
   // A comment on a part of an element ends its title with what it is about: two lines rather than cut off.
   wrapsTitle: (thread) => typeof thread.location?.part === 'string',
   openPanel: (id) => openPanel(id),

@@ -79,12 +79,14 @@ export interface ListFacts {
   note?(thread: CommentThread): string | null;
   /** Coda Artifacts: whether a thread's row gives where it is a line of its own. */
   wraps?(thread: CommentThread): boolean;
+  /** Coda Artifacts: a thread's title as it is drawn, in place of its stored label. */
+  title?(thread: CommentThread): string;
 }
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** The list: open threads newest first, and the resolved ones (newest first too) to be shown under them. */
-export function listRows(threads: readonly CommentThread[], { unsent, whole, isWhole, note, wraps }: ListFacts): { open: ListRow[]; resolved: ListRow[] } {
+export function listRows(threads: readonly CommentThread[], { unsent, whole, isWhole, note, wraps, title }: ListFacts): { open: ListRow[]; resolved: ListRow[] } {
   const waiting = new Set(unsent.map((thread) => thread.id));
   const rows = threads
     .filter(shown)
@@ -94,7 +96,7 @@ export function listRows(threads: readonly CommentThread[], { unsent, whole, isW
       const remark = note?.(thread);
       return {
         thread,
-        where: `${isWhole(thread) ? whole : thread.label}${remark ? ` · ${remark}` : ''}`,
+        where: `${isWhole(thread) ? whole : (title?.(thread) ?? thread.label)}${remark ? ` · ${remark}` : ''}`,
         text: flat(last.text),
         unsent: waiting.has(thread.id),
         answered: last.author.kind === 'agent',

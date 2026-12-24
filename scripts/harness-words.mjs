@@ -149,17 +149,21 @@ export async function wordsChecks(h) {
     const first = await note('n1', 'text', '下周三');
     const write = (text) => h.buffer.write(fileId, [{ op: 'update', path: 'elements/n1', patch: { text } }], { actor: 'agent', session: h.SESSION });
     const line = () => ev(`${h.DEEP}('[data-comment-said]')[0]?.textContent ?? null`);
+    const head = () => ev(`${h.DEEP}('[data-comment-card] .cds-talk-where')[0]?.textContent ?? null`);
+    const tip = () => ev(`${h.DEEP}('[data-comment-pin="${first}"]')[0]?.getAttribute('title') ?? null`);
     await write(NOTE.replace('下周三', '尽快'));
     await until('底色跟到新字上', async () => (await tinted()).some((one) => one.text === '尽快'));
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${first}"]`));
     await until('卡片上写着原话', async () => (await line()) === '原来说的是「下周三」');
+    await until('标题和标记上写现在的字', async () => (await head()) === '便签「发版计划…」里的「尽快」' && (await tip()) === '便签「发版计划…」里的「尽快」');
     const cut = await ev(`(() => { const where = ${h.DEEP}('.cds-talk-where')[0]; return Math.max(where.scrollWidth - where.clientWidth, where.scrollHeight - where.clientHeight); })()`);
     must(cut <= 0, '卡片标题里引的那几个字被截掉了', cut);
     await shot(`words-rewritten-${kind}`);
     // 删掉那一行。整条换成别的话算改写，会跟过去；卡片在账到之前也可能先写「改掉了」，所以先等账上记稳。
     await write(NOTE.replace('我们**下周三**发版，清单还差两项\n', ''));
     await until('账上记成改掉了', async () => (await h.comments.list(fileId)).threads[0].location.text.lost === true);
-    await until('卡片上说这几个字改掉了', async () => (await line()) === '原来说的是「下周三」，这几个字已经改掉了').catch(async (error) => {
+    // 字没了：标题回到存下的那句，当初那几个字只在标题里出现。
+    await until('卡片上说这几个字改掉了', async () => (await line()) === '这几个字已经改掉了' && (await head()) === '便签「发版计划…」里的「下周三」').catch(async (error) => {
       throw new Error(`${error.message}：卡片上 ${JSON.stringify(await line())}，账上 ${JSON.stringify((await h.comments.list(fileId)).threads.map((one) => one.location.text))}`);
     });
     must((await tinted()).length === 0, '字没了还亮着', await tinted());
@@ -191,7 +195,12 @@ export async function wordsChecks(h) {
     await frames();
     const clipped = await ev(`${h.DEEP}('[data-comments-panel] .cds-talk-row-where').filter((where) => where.scrollWidth > where.clientWidth || where.scrollHeight > where.clientHeight).map((where) => where.textContent)`);
     must(clipped.length === 0, '列表行里引的字被截掉了', clipped);
+    const rows = () => ev(`${h.DEEP}('[data-comments-panel] .cds-talk-row-where').map((where) => where.textContent).sort()`);
+    const stored = (await h.comments.list(fileId)).threads.map((one) => one.label).sort();
+    must(JSON.stringify(await rows()) === JSON.stringify(stored), '字没动时列表写的应和存下的一样', [await rows(), stored]);
     await shot(`words-list-${kind}`);
+    await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n1', patch: { text: NOTE.replace('下周三', '尽快') } }], { actor: 'agent', session: h.SESSION });
+    await until('开着的列表跟着写现在的字', async () => (await rows()).includes('便签「发版计划…」里的「尽快」'));
     await h.hands.comments();
     return `缩到 ${Math.round(at40 * 100)}%，三颗都看得见；列表行写全了说的是哪`;
   });
