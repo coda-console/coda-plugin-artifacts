@@ -10,7 +10,7 @@ Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个
 
 | 路径 | 内容 |
 | --- | --- |
-| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`）、技能 `skills/board/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
+| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`、`view/editor-tune/`）、技能 `skills/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
 | `vendor/open-artifacts/` | 我们维护的 Open Artifacts 源码（起点上游 0.26.3），编辑器和白板核心从这里构建，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md) |
 | `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`） |
 | `scripts/` | 构建脚本、测试台 |
@@ -31,7 +31,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 ## 构建
 
-- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建两个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`（依赖另锁在 `build/markdown/`）；后面加 `board` 或 `markdown` 只构建一个。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
+- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建三个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`（依赖另锁在 `build/markdown/`），参数页放进 `plugin/view/editor-tune/`（`build/tune/`）；后面加 `board`、`markdown` 或 `tune` 只构建一个。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
 - `node scripts/build-board-core.mjs`：把模块要用的 OA 白板代码（单文件格式、db 文档的拆分组合、规整、阅读顺序）从 `vendor/open-artifacts/` 打包成 `plugin/lib/oa/board-core.mjs`，构建依赖同上，产物可复现。
 
 改了 `vendor/open-artifacts/` 的代码，两个都重新跑，把产物一起提交。
@@ -43,6 +43,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - `node scripts/harness.mjs`：在无头 Chrome 里复刻 Coda 视图沙箱，加载真实的插件模块（mock 的 coda）和一个临时工作目录，跑平台检查和端到端检查（新建示例白板、编辑后写回文件、重新打开直接回到上次的白板且一秒内启动完、外部改文件和 agent 改动实时出现、冲突提示、断线重连（补发；纪元对不上时收 reset、经请求重取快照，不来回重取）、大白板照样在上限内打开、Mac 上大的实时改动的末尾被压住时（冲刷块放出，或冲刷块没起作用时由心跳放出）照样出现、事件流一直连不上时批注和版本面板照样有内容、加批注、发给 agent 和送达状态、用工具回复、标记已处理和改元素，版本的会话和身份、用工具恢复、编辑器的版本面板和面板里的「本会话 / 全部」，换一个文件、按路径打开、文件被删后不再重连，点开「发给」时重新取会话列表（模块列不出会话时留着已有的列表和选中的），模块请求过了上限才回答时先提示、给「重新载入」「关掉视图」、马上自动存一份诊断（白板相关项记为未到这一步），回答到了白板照常打开、提示收起，诊断报告带事件流的连接时序，诊断面板的「传输测试」只在点按钮时跑、五种情况都记全，以及编辑器改造：编辑器里没有重复的保存状态、拒收后撤销提示消失、恢复选中元素、粘贴图片路径和图片文件）。默认按 Mac 跑，照真机上传输测试的结果，事件流里一次写出超过 32 KB 时压住它的末尾，等这条流后面另有一次单独的写出才交给页面（同一个宏任务里紧跟着的写出不算），模块的心跳注入成 2 秒（[issue 草稿 7](docs/coda-issues/7-mac-stream-large-write-tail-held.md)）；加 `--ios` 按 iPhone 尺寸（390×844、像素比 3）跑，不压：像素比由 Chrome 的启动参数 `--force-device-scale-factor=3` 给，不用 `Emulation.setDeviceMetricsOverride` 模拟（Chrome 159 起，模拟 3 倍像素比会让跨进程的视图只有 130×281 的视口），视图加载后先自检它的尺寸和像素比，对不上就立刻失败退出；每次开头都打印 Chrome 的版本；加 `--webkit-limits` 复刻真机上 Chrome 没有的限制（Worker 只放行 blob 地址、非安全上下文），并检查没有 `navigator.clipboard` 时复制能用。
 - 入口测试覆盖已有文件时新建空白板、目录读取出错后重试、搜索和只列最近一批的提示。测试台还核对中文按钮、会话切换、送达面板刷新以及标题、目标选择、批注和底栏的可用空间。`--ios` 用 Chrome 模拟 iPhone 尺寸和视图桥，真机触控、系统键盘和安全区需另行验证。
 - `node scripts/harness-markdown.mjs`：文档界面的测试台，外框和上一个共用（`scripts/harness-host.mjs`）：首页（白板和文档一张列表、搜索、从一种格式换到另一种、上次打开）、打字时助手同时改、冲突、组字、断线、模块重启、换文件、预览净化、1 MB 文件的打字延迟。`--ios` 是 iPhone 尺寸，`--only=<名字>` 只跑几项。
+- `node scripts/harness-tune.mjs`：参数页（`.tune`）的测试台：旁边再开一页真的小网页当运行中的画面，经转发口接上，从「没有画面」走到「点头、拖动画面跟着变、采纳、撤销、就地改、重新载入、画面关了」，端口被占、不接、接着另一份也走。`--ios` 是 iPhone 尺寸，`--size=320x700` 换尺寸。
 - `coda plugin check plugin` 按真实宿主检查插件和会话工具大小。
 - 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、测试台默认跑法、测试台 iPhone 尺寸跑法（`--ios`，排在默认跑法之后，两次共用一个浏览器数据目录，不能并行）、文档测试台的两种尺寸。
 
@@ -65,4 +66,4 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 MIT，见 [LICENSE](LICENSE)（`plugin/LICENSE` 是同一份，随 npm 包分发）。
 
-Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。这几处原样保留 Open Artifacts 的 `LICENSE`、`NOTICE`，改动记在 `CHANGES.md`；编辑器产物里第三方包的许可原文在 `plugin/view/editor/licenses/`，随包分发。
+Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-tune/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。这几处原样保留 Open Artifacts 的 `LICENSE`、`NOTICE`，改动记在 `CHANGES.md`；编辑器产物里第三方包的许可原文在 `plugin/view/editor/licenses/`，随包分发。

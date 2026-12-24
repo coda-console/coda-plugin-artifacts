@@ -10,9 +10,9 @@
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
     shell["外壳 view/host/<br/>入口、栏、诊断、重新载入"]
-    formatsView["格式说明 view/host/formats/<br/>白板、文档各一份"]
-    caps["能力 view/host/capabilities/<br/>db、text、comments、history、agent"]
-    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）<br/>构建产物"]
+    formatsView["格式说明 view/host/formats/<br/>白板、文档、参数页各一份"]
+    caps["能力 view/host/capabilities/<br/>db、text、params、live、<br/>comments、history、agent"]
+    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-tune/（参数页）<br/>构建产物"]
   end
   bridge["桥 window.coda<br/>copy、close、paste"]
   svc["服务 coda-view://service/…<br/>files、boards、paste"]
@@ -66,7 +66,7 @@ flowchart TB
 
 | 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
+| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-tune/`（参数页），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
 | 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
 | 界面层 | 外壳 `plugin/view/host/` 其余文件 | 格式说明、能力、服务、桥 | 编辑器内部；是哪种格式（只问格式说明） |
@@ -94,7 +94,7 @@ flowchart TB
 
 缓冲层不认识白板的字段，所有和格式有关的事都经 `plugin/lib/formats/` 的适配器做。
 
-- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)；`.tune` 参数文件还没有界面，接运行中画面的那部分见 [module-api.md](module-api.md) 第 16 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
+- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)；`.tune` 参数文件和运行中的画面见 [module-api.md](module-api.md) 第 16 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
 - **接口**（`formats/index.mjs` 文件头）：
 
 | 成员 | 作用 |
@@ -269,12 +269,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **第三方许可**：
   - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。认不出许可来源、或找不到许可文件，构建失败。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制成编辑器产物的 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
-- **构建**：`node scripts/build-editor.mjs` 出两个编辑器（可加 `board` 或 `markdown` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`。
-  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/core-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
+- **构建**：`node scripts/build-editor.mjs` 出三个编辑器（可加 `board`、`markdown`、`tune` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`。
+  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`，参数页的在 `build/tune/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/editor-build-tune/`、`.cache/core-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可文件、`workers.json` 等），全部成功后才替换 `plugin/view/editor/`、`plugin/lib/oa/`；中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **裁掉的**：都是 Coda 里没有入口、或只为 OA 自己的外壳和服务存在的功能。从源头删掉，不用隐藏或开关，细节见 `vendor/open-artifacts/CHANGES.md`。插件目录从约 5.9 MiB（6082 KiB）降到约 3.9 MiB（4025 KiB，`coda plugin check` 的计法）。
