@@ -213,9 +213,11 @@ function install(config, rootOf) {
         const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
         return above.some((holder) => contains(holder.el, hit));
       }));
+      // 白板上划出画面一半的标记也不量（板能拖过来）。文档拖不了左右，照量。
+      const off = one.zone === 'content' && scrolled() === null && (x < page.left || y < page.top || x + w > page.right || y + h > page.bottom);
       // 在能滚的地方滚出去一半的不量。
       const cut = scroller(el) && (clip(el).h < h - 1 || clip(el).w < w - 1);
-      if ((!tall || !wide) && !cut && !covered) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
+      if ((!tall || !wide) && !cut && !covered && !off) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
       // 内容上的标记跟着内容走，划出画面一半不算。
       if (one.zone !== 'content' && !scroller(el) && (clip(el).w < w - 1 || clip(el).h < h - 1)) say('按钮被切', one.key);
     }

@@ -16,6 +16,8 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
   const app = `window.play.${which}`;
   if (!touch && which === 'phone') await top.call('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
   const reset = () => ev(`(() => { const a = ${app}; a.still = true; a.set({ file: '${file}', device: '${deviceOf(touch, size.width)}' }); a.count(2); })()`);
+  // 覆盖式滚动条滚过以后还亮着的那一会儿，会把贴着右缘的东西吃掉一条；真机上它很快就没了，走查时干脆不要。
+  await ev(`(() => { const s = document.createElement('style'); s.textContent = '*{scrollbar-width:none!important}'; document.head.append(s); })()`);
   await reset();
   await sleep(700); // 样子页开头有一下定时的收起
   const config = {

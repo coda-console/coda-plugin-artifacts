@@ -28,6 +28,8 @@ export const PLANTS = [
     { attrs: { 'data-pin': 'half', 'aria-label': '半盖' }, style: 'left:60px;top:300px;width:22px;height:22px', html: '钉<b style="position:absolute;left:-11px;top:-11px;width:44px;height:44px"></b>', apart: true },
     { attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;top:316px;width:100%;height:60px', html: '块', apart: true },
   ] },
+  // 白板上有一半划到画面外的标记，也不许红。
+  { rule: '点按太小', as: '（划出画面一半不算）', not: true, about: /出屏/, put: [{ attrs: { 'data-pin': 'off', 'aria-label': '出屏' }, style: 'right:-10px;top:300px;width:22px;height:22px', html: '钉', apart: true }] },
   { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
   { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
   { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },
