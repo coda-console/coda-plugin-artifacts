@@ -8,8 +8,9 @@ import * as main from '../../plugin/main.mjs';
 import { connectFile } from '../../plugin/view/host/capabilities/index.mjs';
 import { tune } from '../../plugin/view/host/formats/tune.mjs';
 import { editorSource } from './editor.mjs';
+import { slot } from './kept.mjs';
 import { freePort, listen, targetOf, upstream, ask } from './live.mjs';
-import { kindOf, request, setup, waitFor } from './mock-coda.mjs';
+import { kindOf, request, setup, sleep, waitFor } from './mock-coda.mjs';
 
 const SERVICE = 'coda-view://service/files/';
 export const editor = editorSource();
@@ -31,7 +32,8 @@ export const PANEL = {
 };
 
 /**
- * open() 开一页（再开就是另一页），回答 { params, live, proposals, history, panels, events, close }。
+ * open() 开一页（再开就是另一页），回答 { params, live, proposals, history, panels, events, unsent, told, close, die }。
+ * client 是客户端留东西的那一格（kept.mjs），各页共用；die() 是页面被换掉：之后一个请求都发不出、一个字都存不下。
  * net：calls 收到的请求；refuse(part) 让这种请求回 503、lose(part) 做了不给回答、hold(part) 扣住请求，都回答撤掉的函数；drop() 断开全部事件流，offline 为真时连不上。
  */
 export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\n`, panel = PANEL } = {}) {
@@ -61,6 +63,11 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
         rules.hold.delete(part);
         resolve();
       };
+    },
+    /** 上面定的都不算了。 */
+    allow() {
+      rules.refuse.clear();
+      rules.lose.clear();
     },
     drop() {
       for (const controller of [...streams]) controller.abort();
@@ -93,17 +100,20 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
     globalThis.fetch = realFetch;
   });
 
+  const client = slot();
   const { id } = await (await request(mock.services.get('files'), 'POST', '/open', { session: 's1', path: 'feel.tune', format: 'tune' })).json();
   const propose = (more = {}) => mock.invoke(kindOf('propose'), 'propose', { file: 'feel.tune', at: ['gravity'], say: '拖着试试', ...panel, ...more }, 's1');
 
   async function open() {
     const abort = new AbortController();
     const events = [];
-    const parts = await connectFile({ id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
+    const { unsent, told, coda } = client.page();
+    unsent.opened(id, { session: 's1', path: 'feel.tune' });
+    const parts = await connectFile({ unsent, id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
     const caps = Object.fromEntries(tune.capabilities.map((name) => [name, parts[name].capability]));
     const panels = tunePanels(caps.proposals, caps.params);
     const page = {
-      ...caps, panels, events, sync: parts.db.sync,
+      ...caps, panels, events, unsent, told, sync: parts.db.sync,
       /** 清单上：名字 → 值。 */
       values: () => Object.fromEntries(caps.params.entries()),
       /** 正试着的：名字 → 会变成的值。 */
@@ -113,6 +123,13 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
         panels.close();
         abort.abort();
       },
+      async die() {
+        coda.setState = () => {};
+        net.offline = true;
+        page.close();
+        await sleep(5);
+        net.offline = false;
+      },
     };
     pages.add(page);
     await waitFor(() => caps.live.state()?.listening, '收到画面的状态');
@@ -120,7 +137,10 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
   }
 
   return {
-    id, path, net, game, livePort, mock, propose, open,
+    id, path, net, client, game, livePort, mock, propose, open,
+    /** 模块里现在的，不等写回文件。 */
+    now: async () => Object.fromEntries((await main.buffer.snapshot(id)).documents.map(({ path: at, data }) => [at.slice(5), data.value])),
+    agent: (values) => main.buffer.write(id, Object.entries(values).map(([name, value]) => ({ op: 'update', path: `keys/${name}`, patch: { value } })), { actor: 'agent' }),
     onDisk: async () => JSON.parse(await readFile(path, 'utf8')),
     external: (values) => writeFile(path, `${JSON.stringify(values, null, 2)}\n`),
     async restart() {

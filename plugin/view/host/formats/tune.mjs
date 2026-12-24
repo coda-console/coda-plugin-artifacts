@@ -20,6 +20,12 @@ const PANEL_WORDS = Object.freeze({
   lostAtRest: '刚才那次没写进去',
 });
 
+/** 没存上、又和现在对不上的那几处：每个参数最后要改成什么。 */
+const unsaidOf = (steps) => [...new Map(steps.map(({ key, write }) => {
+  const { value } = write.data ?? write.patch ?? {};
+  return [key, `${key.slice('keys/'.length)}：${value === undefined ? '去掉' : value === true ? '开' : value === false ? '关' : value === '' ? '空着' : value}`];
+})).values()];
+
 export const tune = Object.freeze({
   name: 'tune',
   extensions: ['.tune'],
@@ -31,7 +37,7 @@ export const tune = Object.freeze({
   nameOf: (path) => path.split('/').pop().replace(/\.tune$/, '') || '参数文件',
   titleOf: () => undefined,
   conflictNotice: (event) => `文件在别处被改了，${event.id ? `参数 ${event.id} ` : ''}留的是文件里的那份。你写的那份在版本历史里`,
-  async connect({ id, path, session, target, comments, write, reportAs }) {
+  async connect({ id, path, session, target, comments, write, unsent, reportAs }) {
     const [{ connectParams }, { connectLive }, { connectProposals }, { paramComments }, { tuneFormat }, { tuneKit }] = await Promise.all([
       import('../capabilities/params.mjs'), import('../capabilities/live.mjs'), import('../capabilities/proposals.mjs'), import('../capabilities/param-comments.mjs'),
       import('../../../lib/formats/tune.mjs'), import('../../../lib/proposal/kits/tune.mjs'),
@@ -40,11 +46,11 @@ export const tune = Object.freeze({
     const { isPath, validate } = tuneFormat;
     const live = connectLive({ id, floating: { session, path, to: () => target?.() ?? session } });
     const format = { kit: tuneKit, apply: { isPath }, isGone: () => false, words: PANEL_WORDS };
-    const params = connectParams({ write, report: reportAs('params'), isPath, validate });
+    const params = connectParams({ write, unsent, report: reportAs('params'), isPath, validate });
     const proposals = connectProposals({ id, session, format, comments: onParams, outward: live.outward });
     // 参数在前：改动先进清单，面板才听说有了新的一版。
     return {
-      params: { ...params, capability: { ...params.capability, words: PANEL_WORDS } }, proposals, live,
+      params: { ...params, capability: { ...params.capability, words: PANEL_WORDS }, recovery: { probe: 'keys/unsent-probe', words: unsaidOf } }, proposals, live,
       comments: { ...comments, capability: onParams, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
     };
   },

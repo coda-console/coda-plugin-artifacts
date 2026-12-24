@@ -2,6 +2,8 @@
 // - 编辑器看到的 = 模块那边的（快照、事件流）盖上这一页改了、还没从事件流回来的。版本号跟着模块那一份走，面板拿它当依据。
 // - 写：经 db 能力的 write（重发、对账、保存状态都在那里）。一次只送一批，途中再改的合成下一批；没送到（unavailable）就隔一会儿再送，
 //   直到送到、关了或文件没了。改现有的键用 update：后写的赢，不拒绝人的改动。被拒的（参数已经不在了、放不下）收回这处改动，说一句。
+// - 留底：没确认的改动每次变了都交给 `unsent`（形状同编辑器交给 db 的，见 db.mjs），页面没了、宿主停了，下次打开时补交：文件里还是人动手那一刻的值才写，
+//   外面在那以后改成别的就不写，留一条给人看（unsent-board.mjs）。离开时选了放弃，写会被拒，这里等着，关掉就停。
 // - 撤销：一步是「哪几个参数从什么变成什么」。只把还停在这一步留下的值上的放回去，别人之后改过的不动；一个也放不回去的步子跳过。
 //   面板的采纳也是一步：提交前先占位（place），写成了填上。最上面是还没弄清的占位时撤销先等着，不会越过它去撤更早的。
 //   占位时留个名字（哪一块面板），跟着这一步走，撤了又重做也还是它：`undoes` 据此说下一次撤销退的是谁的。
@@ -23,14 +25,15 @@ const pathOf = (name) => PREFIX + name;
 
 /**
  * `write(writes)`：db 能力的 write；`report(event)`：报给外壳（editor-sync）；`isPath`、`validate`：模块适配器的同名成员；
+ * `unsent(changes)`：没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新；
  * `timing`：重送的等待、settled、steps 的时限（测试给短的），钟。回答 { capability, take(event), close() }。
  */
-export function connectParams({ write, report = () => {}, isPath, validate, timing: { retryMs = RETRY_MS, settleMs = SETTLE_MS, stepsMs = STEPS_WAIT_MS, clock = Date.now } = {} }) {
+export function connectParams({ write, report = () => {}, unsent: keep = () => {}, isPath, validate, timing: { retryMs = RETRY_MS, settleMs = SETTLE_MS, stepsMs = STEPS_WAIT_MS, clock = Date.now } = {} }) {
   let base = new Map(); // 名字 → 值：模块那边的
   let position = null; // 它在事件流里的位置 { epoch, seq }
   let version = null;
   let ready = false;
-  const own = new Map(); // 名字 → { value（undefined：删掉）, at（写成了的回执 { epoch, seq }，等事件流到那里） }
+  const own = new Map(); // 名字 → { value（undefined：删掉）, at（写成了的回执 { epoch, seq }，等事件流到那里）, was（人动手那一刻文件里是什么，留底用） }
   let docs = Object.freeze({});
   const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，带 { id, at, moved, by（谁占的位，可省） }；或占位 { place: true, … }
   const redos = [];
@@ -68,6 +71,7 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
   const pending = () => [...own.values()].filter((one) => !one.at).length;
   const tell = (event = {}) => {
     rebuild();
+    stash();
     for (const check of [...waiters]) check();
     for (const listener of [...listeners]) listener(event);
   };
@@ -76,6 +80,29 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
   /** 事件流到了的，不用再盖着。 */
   function settle() {
     for (const [name, { at }] of own) if (at && position && (at.epoch !== position.epoch || at.seq <= position.seq)) own.delete(name);
+  }
+
+  const writeOf = (name, was, value) => {
+    const path = pathOf(name);
+    if (value === undefined) return { op: 'delete', path };
+    return was === undefined ? { op: 'set', path, data: { value } } : { op: 'update', path, patch: { value } };
+  };
+  let kept = false; // 上次交出去的不是空的
+  /** 没确认的都交去留底：在途的在前，同一个名字后来又改的接在它后面。关了以后交出去的那几处由 db 自己收尾。 */
+  function stash() {
+    if (stopped) return;
+    const changes = [];
+    const values = new Map(); // 名字 → 走到这一处时是什么
+    const waiting = unsent().filter((one) => !flying.some(([, sent]) => sent === one[1]));
+    for (const [list, sent] of [[flying, true], [waiting, false]]) {
+      for (const [name, { value, was: from }] of list) {
+        const was = values.has(name) ? values.get(name) : from;
+        values.set(name, value);
+        if (was !== value) changes.push({ write: writeOf(name, was, value), base: was === undefined ? undefined : { value: was }, sent });
+      }
+    }
+    if (changes.length > 0 || kept) keep(changes);
+    kept = changes.length > 0;
   }
 
   const reasonOf = (error, names) => {
@@ -101,14 +128,22 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
       const writes = writesOf(batch);
       flying = batch;
       try {
-        const { epoch, seq } = writes.length > 0 ? await write(writes) : { epoch: position?.epoch, seq: position?.seq };
+        const going = writes.length > 0 ? write(writes) : { epoch: position?.epoch, seq: position?.seq };
+        stash(); // 交出去了才有写入编号
+        const { epoch, seq } = await going;
         failures = 0;
-        for (const [name, one] of batch) if (own.get(name) === one) one.at = { epoch, seq };
+        flying = [];
+        for (const [name, one] of batch) {
+          if (own.get(name) === one) one.at = { epoch, seq };
+          else if (own.has(name)) own.get(name).was = one.value;
+        }
         settle();
         tell();
       } catch (error) {
+        flying = [];
         if (stopped) break;
         if (error.code === 'unavailable') {
+          stash();
           await new Promise((resolve) => {
             wake = resolve;
             timer = setTimeout(resolve, retryMs[Math.min(failures++, retryMs.length - 1)]);
@@ -126,7 +161,6 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
       }
       synced();
     }
-    flying = [];
     sending = false;
   }
 
@@ -138,7 +172,8 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
       const was = current(name);
       if (was === value) continue;
       step.set(name, [was, value]);
-      own.set(name, { value });
+      const before = own.get(name);
+      own.set(name, { value, was: !before ? base.get(name) : before.at ? before.value : before.was });
     }
     return step;
   }
@@ -329,8 +364,13 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
     },
     // 还没送的交给 db 送一次：它关掉之前排好队的那一批送得出去。
     close() {
-      const rest = stopped ? [] : writesOf(unsent().filter((one) => !flying.some(([, sent]) => sent === one[1])));
-      if (rest.length > 0) Promise.resolve(write(rest)).catch(() => {});
+      const rest = stopped ? [] : unsent().filter((one) => !flying.some(([, sent]) => sent === one[1]));
+      const writes = writesOf(rest);
+      if (writes.length > 0) {
+        Promise.resolve(write(writes)).catch(() => {});
+        flying = [...flying, ...rest];
+        stash();
+      }
       stopped = true;
       clearTimeout(timer);
       wake?.();

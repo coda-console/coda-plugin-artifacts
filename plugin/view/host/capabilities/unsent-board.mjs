@@ -1,4 +1,4 @@
-// 白板没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
+// 白板（和参数文件）没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
 // 引擎（live-store）把没确认的写一处处交来，这里给每处配上「改之前是什么样」的摘要（was）：改字段的记那几个字段，整个换、删除的记整份，新建的记 null。
 // 补交时：写入编号说写进去过的不管；剩下的一处处和现在比，还是改之前的样子才写，已经是改之后的样子就不用写，都不是就不碰，留给人看。
 import { askLanded, recoveryId, untilAnswered } from '../unsent.mjs';
@@ -132,13 +132,14 @@ function wordsOf(steps) {
 
 /**
  * 补交上次留下的一条。`post(body)` 是 POST /files/<编号>/write，`read()` 是取快照。
+ * `probe`、`words(steps)`：格式自己的「问编号时点的文档」（要是合法的路径）和给人看的字，不给就照白板的。
  * 回答 { restored, lost, stuck }；连不上、一直抢不过别人的写就回答 null，留到下次。
  */
-export function recoverBoard(entry, { post, read, session, signal, retryMs }) {
+export function recoverBoard(entry, { post, read, session, signal, retryMs, probe = PROBE, words = wordsOf }) {
   const write = (writes, writeId) => post({ writes, session, origin: `unsent-${entry.id}`, writeId });
   const places = (steps) => new Set(steps.map((step) => step.key)).size;
   return untilAnswered(async () => {
-    const { landed, tried } = await askLanded(entry, { write, probe: PROBE });
+    const { landed, tried } = await askLanded(entry, { write, probe });
     const lost = places((entry.lost ?? []).filter((one) => !landed(one)));
     const { writes, paths, clashed } = plan(entry, await read(), landed);
     let restored = paths.length;
@@ -155,6 +156,6 @@ export function recoverBoard(entry, { post, read, session, signal, retryMs }) {
       }
     }
     const left = entry.steps.filter((step) => clashed.includes(step) || refused.includes(step));
-    return { restored, lost, stuck: left.length > 0 ? { ...entry, steps: left, lost: undefined, stuck: { count: places(left), words: wordsOf(left), ...(why ? { why } : {}) } } : null };
+    return { restored, lost, stuck: left.length > 0 ? { ...entry, steps: left, lost: undefined, stuck: { count: places(left), words: words(left), ...(why ? { why } : {}) } } : null };
   }, { signal, retryMs });
 }

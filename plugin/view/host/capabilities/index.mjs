@@ -31,11 +31,12 @@ const noop = () => () => {};
  * `ctx.comments` 是接好的批注，格式要换一种交法时回答自己的 `comments`（文档的锚在文字上）。
  * `ctx.path`、`ctx.target()`：这份文件的路径、发给助手时发到哪个会话（参数页弹浮窗时带过去）。
  * `ctx.write(writes)`：经缓冲层写（db 能力的 write，保存状态、重发、对账都在它那里）；接好之后才能用。
- * 格式的一项可以带 `stream`（事件流另带的查询参数），原样并进那一条流。
+ * `ctx.unsent(changes)`：没确认的改动交去留底（db 能力的 unsent）；`unsent` 参数是留底的那一格，不给就是这一页的。
+ * 格式的一项可以带 `stream`（事件流另带的查询参数），原样并进那一条流；带 `recovery`（补交上次留下的改动时自己的 { probe, words }）。
  * 一项能力报给外壳的（写有了结果等），别的几项也听得到：可调面板要等文字写完才有依据。
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
-export async function connectFile({ id, path, session, target, recipients, signal, report, connect, versionText }) {
+export async function connectFile({ id, path, session, target, recipients, signal, report, connect, versionText, unsent }) {
   const comments = connectComments({ id, session, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
   const tell = (event) => {
@@ -47,15 +48,16 @@ export async function connectFile({ id, path, session, target, recipients, signa
     tell(event);
   };
   let db;
-  own = connect ? await connect({ id, path, session, target, signal, comments, write: (writes) => db.capability.write(writes), reportAs: (name) => (event) => share(name, event) }) : {};
+  own = connect ? await connect({ id, path, session, target, signal, comments, write: (writes) => db.capability.write(writes), unsent: (changes) => db?.capability.unsent(changes), reportAs: (name) => (event) => share(name, event) }) : {};
   const closeOwn = () => {
     for (const part of Object.values(own)) part.close?.();
   };
   signal.addEventListener('abort', closeOwn, { once: true }); // 连到一半作废时也要停：它们有自己的重试
   if (signal.aborted) closeOwn();
   db = await connectDb({
-    id, session, signal,
+    id, session, signal, unsent,
     stream: Object.assign({}, ...Object.values(own).map((part) => part.stream)),
+    recovery: Object.assign({}, ...Object.values(own).map((part) => part.recovery)),
     report(event) {
       if (signal.aborted) return;
       comments.take(event);

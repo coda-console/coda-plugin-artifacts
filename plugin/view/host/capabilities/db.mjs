@@ -77,12 +77,12 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * snapshots 是经请求取到的快照份数，events 是事件流里收到的事件条数（不含 ping、reset），resets 是收到 reset 的次数，connections 是各条连接的时序；
  * `stallMs`：事件流这么久没有字节、后台重取快照这么久没回答就当断了（默认 STALL_MS，单元测试用短值）。
  * `readMs`：编辑器的读、对账取快照的时限（默认 READ_MS，单元测试用短值）。
- * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）。
+ * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）；`recovery`：格式补交时自己的 { probe, words }（unsent-board.mjs 的 recoverBoard）。
  * `attemptMs`、`limitMs`：写入每次请求的时限、一批的总时限（默认 WRITE_ATTEMPT_MS、WRITE_LIMIT_MS，单元测试用短值）。
  * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可送出一次。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
-export async function connectDb({ id, session, report, signal, stream: extra = {}, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, unsent = pageUnsent }) {
+export async function connectDb({ id, session, report, signal, stream: extra = {}, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, unsent = pageUnsent, recovery = {} }) {
   // 这一页的写的标记，重连后不变。视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const base = `files/files/${id}`; // files 服务里的 /files/<编号>
@@ -393,7 +393,7 @@ export async function connectDb({ id, session, report, signal, stream: extra = {
   // 上次留下没交上的：在后台补交，不耽误打开。写进去的由事件流交给编辑器，和别人的改动一样；不经保存状态，补没补上都不报错。
   async function recover() {
     for (const entry of unsent.leftovers(id, 'board')) {
-      const result = await recoverBoard(entry, { session, signal: halt.signal, post: (body) => call(`${base}/write`, body, { signal: halt.signal }), read: () => call(`${base}/snapshot`, undefined, { signal: halt.signal }) });
+      const result = await recoverBoard(entry, { ...recovery, session, signal: halt.signal, post: (body) => call(`${base}/write`, body, { signal: halt.signal }), read: () => call(`${base}/snapshot`, undefined, { signal: halt.signal }) });
       if (!result || closed) return;
       unsent.settle(entry, result.stuck);
       unsent.tell({ id, ...result });
