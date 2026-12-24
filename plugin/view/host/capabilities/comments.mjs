@@ -2,6 +2,8 @@
 // - 线程存在模块里（files 服务的 /files/<编号>/comments），这里只留最近一次列出的全部线程和它的版本号 rev。
 // - 每个操作 POST 给模块，回答改后的线程（编辑器拿它立即更新）；sendToAgent 由模块经 coda.tell 发给外壳选定的会话（默认是这一页的会话），
 //   发完（送没送到都算）告诉外壳，外壳据此刷新送达状态。
+// - describeView（OA 契约之外，我们加的）：编辑器登记一个「现在正看着哪里」的函数；每次交给 agent（单条、全部、重发）时现取一次随请求带去，
+//   模块写进那一封信，不存。没登记、取不出就不带。
 // - 别处（agent 工具、另一页）改了：模块在事件流里推 { type: 'comments', rev }（db.mjs 交给 take），rev 比手里的新就重新列出，
 //   把全部线程交给 onChange。db 交来快照时（启动、续不上后经请求重取）也重新列出（断线时可能漏了）。列出的结果按 rev 只往前走。
 // - 记住还没读到的版本（事件里的 rev），快照后、第一次列出前则是「不知道最新版本」：手里的已知过期。
@@ -83,7 +85,8 @@ export function connectComments({ id, session, target = () => session }) {
           again = false;
           const answer = await call(base, undefined, { signal });
           signal.throwIfAborted();
-          unsure = false;
+          // 问出去以后又来过快照、新版本的：这份可能是早先的，补问的那次答了才算知道。
+          if (!again) unsure = false;
           apply(answer);
         } while (again);
         failures = 0;
@@ -152,6 +155,16 @@ export function connectComments({ id, session, target = () => session }) {
   const ready = () => (stations === null ? [] : threads
     .filter((thread) => thread.status === 'open' && thread.messages.at(-1)?.author?.kind === 'person' && NOT_HANDED.has(stations.get(thread.id)))
     .map((thread) => thread.id));
+  let look = null;
+  // 取不出来不能挡住发送。
+  const sight = () => {
+    try {
+      return look?.() ?? undefined;
+    } catch (error) {
+      console.warn(`取不到正在看哪里，这次不带：${error.message}`);
+      return undefined;
+    }
+  };
   const act = (action, body, options = { signal }) => call(`${base}/${action}`, { ...body, session }, options).then(({ thread }) => thread, failed);
   // 等一会儿再试；页面关掉就不等了。
   const pause = (ms) => new Promise((done) => {
@@ -179,7 +192,13 @@ export function connectComments({ id, session, target = () => session }) {
     remove: async (thread, message) => {
       await act('remove', { thread, message });
     },
-    sendToAgent: (thread) => act('send', { thread, to: target() }),
+    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }),
+    describeView(provide) {
+      look = provide;
+      return () => {
+        if (look === provide) look = null;
+      };
+    },
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -201,7 +220,7 @@ export function connectComments({ id, session, target = () => session }) {
         let answer;
         try {
           await call(`${queueBase}/add`, { threads: picked, session }, { signal });
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to: target() }, { signal });
+          answer = await call(`${queueBase}/handout`, { threads: picked, session, to: target(), view: sight() }, { signal });
         } catch (error) {
           refreshStations().catch(() => {});
           return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));

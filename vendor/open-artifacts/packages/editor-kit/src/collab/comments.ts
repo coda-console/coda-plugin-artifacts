@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片「⋯」菜单里编辑器自己的项）、useThreadPanels（气泡里跟在某句话下面的面板）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片「⋯」菜单里编辑器自己的项）、useThreadPanels（气泡里跟在某句话下面的面板）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -46,6 +46,11 @@ export interface CommentsAdapter<A> {
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
   serialize(anchor: A): string;
+  /**
+   * Coda Artifacts: the stored string to read a thread's anchor from, when its `location` has a say in it (default: its
+   * `anchor`). A dragged pin is still checked against the stored `anchor`.
+   */
+  read?(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): string;
   /** A short label of what the anchor names ("Button “Sign up” in Home"). */
   label(anchor: A): string;
   /** Location details stored with the thread for the agent. */
@@ -235,7 +240,7 @@ export interface CommentsController<A> {
   canSendToAgent(): boolean;
   /** The viewer may delete threads. */
   canRemove(): boolean;
-  anchorOf(thread: Pick<CommentThread, 'anchor'>): A;
+  anchorOf(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A;
   /** The anchor of a new comment on the whole artifact, when the type has them (the panel's composer). */
   wholeArtifact(): A | null;
   /** The thread is on the whole artifact: no pin, nothing to bring into view. */
@@ -450,12 +455,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
 
   /** Anchors parsed once per stored string. */
   const parsed = new Map<string, A>();
-  const anchorOf = (thread: Pick<CommentThread, 'anchor'>): A => {
-    let anchor = parsed.get(thread.anchor);
+  const anchorOf = (thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A => {
+    const string = adapter.read?.(thread) ?? thread.anchor;
+    let anchor = parsed.get(string);
     if (anchor === undefined) {
-      anchor = adapter.parse(thread.anchor);
+      anchor = adapter.parse(string);
       if (parsed.size > 2000) parsed.clear();
-      parsed.set(thread.anchor, anchor);
+      parsed.set(string, anchor);
     }
     return anchor;
   };

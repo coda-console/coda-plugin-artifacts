@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -704,6 +704,11 @@ export interface CommentsCapability {
    */
   onRestorePointsChange?(listener: () => void): () => void;
   /**
+   * Coda Artifacts: the page says how to tell what the person has in sight and picked; the host asks at the moment it
+   * hands something to the agent, sends the answer along and keeps none of it. Returns a function that takes it back.
+   */
+  describeView?(provide: () => JsonRecord | undefined): () => void;
+  /**
    * Coda Artifacts: where the items of a hand-over stand ({@link CommentsHandout.send}'s `handed`): how many the agent
    * still owes an answer (`open`), how many it answered "could not do it" (`failed`). An item is one round of a
    * thread, and only that round counts: a late answer to an earlier round, or a later hand-over of the same thread,
@@ -734,6 +739,32 @@ export interface CommentsHandout {
 }
 
 /* -------------------------------------------------------------------------- */
+/* recipients: which session the page sends to (Coda Artifacts)                */
+/* -------------------------------------------------------------------------- */
+
+/** The sessions comments and requests can go to, and the one they go to now. */
+export interface Recipients {
+  /** This page's session first or wherever the host lists it; `label` is what to show. */
+  options: readonly { id: string; label: string; current: boolean }[];
+  /** The chosen session's id; it stays chosen until changed or gone. */
+  chosen: string;
+  /** Whether `options` is a real list (`false`: only this session, and `reason` says why); `null` before the first answer. */
+  listed: boolean | null;
+  reason?: string;
+}
+
+/** The `recipients` capability: the same choice as the host's own picker. */
+export interface RecipientsCapability {
+  get(): Recipients;
+  /** Sends to `id` from now on; `false` when it is not among the options. */
+  choose(id: string): boolean;
+  /** Asks for the list again (before showing the choice). */
+  refresh(): Promise<void>;
+  /** Calls `listener` when {@link RecipientsCapability.get} would answer differently; returns a function that stops it. */
+  onChange(listener: () => void): () => void;
+}
+
+/* -------------------------------------------------------------------------- */
 /* text: one text, edited here while others change it (Coda Artifacts)         */
 /* -------------------------------------------------------------------------- */
 
@@ -753,8 +784,13 @@ export interface TextTurns {
   forth(text: string): string | null;
   /** The changes that take `from` to `to`. */
   between(from: string, to: string): TextChange[];
-  /** When these answer for the places still standing: the ones that answer only while every place stands. */
-  whole?: TextTurns;
+  /**
+   * Whether `[from, to)` ends where numbers (sign and decimal point included) and words end, on both sides: what an
+   * adoption wrote has changed once others made it longer, though every character of it still stands.
+   */
+  whole(text: string, from: number, to: number): boolean;
+  /** For a step filled in late, which knows no positions of its own: takes back the places still standing, and leaves the rest. */
+  part?(text: string): string;
 }
 
 /** Who made a change that came from elsewhere, when the host knows. */
@@ -1517,6 +1553,8 @@ export interface CapabilityMap {
   history: HistoryCapability;
   /** Coda Artifacts: the agent's adjustable proposals. */
   proposals: ProposalsCapability;
+  /** Coda Artifacts: which session the page sends to. */
+  recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
   /** Coda Artifacts: web addresses open in the system's browser. */

@@ -1,6 +1,7 @@
 // 文字面板采纳之后再调从哪里算起（lib/text/origin.mjs）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { whole, wordwise } from '../plugin/lib/text/diff.mjs';
 import { adoptionOf, standing, stands, startOf, takeBack } from '../plugin/lib/text/origin.mjs';
 import { originRounds } from './support/origin-rounds.mjs';
 import { rng } from './support/rounds.mjs';
@@ -55,6 +56,39 @@ test('撤销过采纳的不会把删掉的句子再补一遍：只删的采纳�
   const sentence = adoptionOf({ version: 2, inputs: {} }, '甲句。乙句。丙句。\n', '甲句。丙句。\n');
   assert.equal(stands(sentence, '甲句。乙句。丙句。\n'), false);
   assert.equal(back('甲句改了。丙句。\n', sentence), '甲句改了。乙句。丙句。\n');
+});
+
+test('一个数、一个英文词是一个整体：别处接长了就不立了，添单位、汉字、句号还立着', () => {
+  const at = (was, now, other) => {
+    const adoption = adoptionOf({ version: 2, inputs: {} }, `数是 ${was} 吧。\n`, `数是 ${now} 吧。\n`);
+    const text = `数是 ${other} 吧。\n`;
+    return stands(adoption, text) ? /^数是 (.*) 吧。\n$/.exec(startOf(adoption, text))[1] : null;
+  };
+  for (const [was, now, other] of [['40', '9', '96'], ['0.5', '0.7', '0.75'], ['0.5', '0.7', '1.7'], ['12', '9', '9.5'], ['30', '40', '-40'], ['h1', 'h', 'h2'], ['red', 'blue', 'blues'], ['40', '-60', '1-60'], ['-', '-60', '1-60'], ['-xx', '-60', '1-60']]) {
+    assert.equal(at(was, now, other), null, `${was}→${now}→${other}`);
+  }
+  for (const [was, now, other, back] of [['40', '9', '9px', '40px'], ['40', '9', '9%', '40%'], ['0.5', '0.7', '0.7em', '0.5em'], ['红', '蓝', '深蓝', '深红'], ['col-40', 'col-60', 'col-60px', 'col-40px']]) {
+    assert.equal(at(was, now, other), back, `${was}→${now}→${other}`);
+  }
+});
+
+test('改了哪几处按整个数、整个词切：连负号、小数点；单位、连字符、日期里的横线不算进去', () => {
+  const cut = (text, from, to, insert) => wordwise(text, [{ from, to, insert }]).map((one) => `${text.slice(one.from, one.to)}→${one.insert}`).join();
+  assert.equal(cut('透明 0.5。', 5, 6, '7'), '0.5→0.7');
+  assert.equal(cut('偏 -40px', 3, 4, '6'), '-40→-60');
+  assert.equal(cut('col-40', 4, 5, '6'), '40→60');
+  assert.equal(cut('2026-12-24', 6, 7, '1'), '12→11');
+  assert.equal(cut('版 1.2.3', 4, 5, '9'), '1.2.3→1.9.3');
+  assert.equal(cut('the red one', 6, 7, 'n'), 'red→ren');
+  assert.equal(cut('深红色', 1, 2, '蓝'), '红→蓝');
+  assert.equal(cut('宽 40', 2, 2, '-'), '40→-40');
+  assert.equal(cut('宽 -40', 2, 2, '1'), '-40→1-40');
+  assert.equal(cut('col-40', 0, 3, ''), 'col-40→-40');
+  // 两头断不断得开：[文字, 那一段, 断得开]。
+  for (const [text, part, free] of [['96', '9', false], ['9px', '9', true], ['9%', '9', true], ['9.', '9', true], ['9.5', '9', false], ['-9', '9', false], ['x-9', '9', true], ['1-9', '-9', false], ['--9', '-9', false], ['h2', 'h', false], ['深蓝', '蓝', true], ['a.5', '.5', false], ['=.5', '.5', true]]) {
+    const from = text.indexOf(part);
+    assert.equal(whole(text, from, from + part.length), free, `${text} 里的 ${part}`);
+  }
 });
 
 test('连着采纳几次：每一处取第一次之前的样子；第二次被撤销就退回第一次', () => {
@@ -250,4 +284,18 @@ test('只换认得出的几处（后来补上的那一步撤销用）：被别�
   // 删掉的整段已经回到正文里：不再补一份。
   const cut = adoptionOf({ version: 2, inputs: {} }, doc(a, b, c), doc(a, c));
   assert.equal(takeBack(cut, doc(a, c, b)), doc(a, c, b));
+});
+
+test('按整个字符认：占两个位置的数字、字母接长了的就算动过；扩展区的汉字、单位不算', () => {
+  // [采纳前, 采纳后, 别处改成, 换回之后]
+  for (const [before, after, other, back] of [
+    ['40', '9', '9𝟞', '9𝟞'], ['40', '9', '𝟞9', '𝟞9'], ['40', '9𝟞', '9𝟟', '9𝟟'], ['red', 'blue', 'blue𝐱', 'blue𝐱'], ['-30', '-40', '𝟞-40', '𝟞-40'],
+    ['40', '9', '9𠮷', '40𠮷'], ['𠮷', '蓝', '深蓝', '深𠮷'], ['9𝐱', '40𝐱', '40𝐲', '9𝐲'],
+  ]) {
+    const line = (one) => `宽度是 ${one}。\n高度是 5。\n`;
+    const one = adoptionOf({ version: 1, inputs: {} }, line(before), line(after).replace('5', '7'));
+    assert.equal(startOf(one, line(other).replace('5', '7')), other === back ? line(other).replace('5', '7') : line(back), `${before}→${after}，${other}`);
+    assert.equal(takeBack(one, line(other).replace('5', '7')), line(back), `${before}→${after}，${other}`);
+    assert.equal(stands(one, line(other).replace('5', '7')), other !== back);
+  }
 });

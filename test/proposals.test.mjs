@@ -119,7 +119,9 @@ test('在元素上新开一条：助手写第一句，锚在这些元素上，�
   assert.equal(result.thread, thread.id);
   assert.deepEqual([thread.status, thread.agent.status, thread.messages.map((one) => [one.author.kind, one.text])], ['open', 'replied', [['agent', '这两块的间距可以调']]]);
   assert.deepEqual(thread.location.ids, ['e3', 'e4']);
-  assert.match(thread.anchor, /^#wb-e3 > wx99990000:nth-of-type\(1\)$/);
+  // 几个元素：和人选中几样说一句是同一个形状。
+  assert.match(thread.anchor, /^#wb-e3 > wg:e3,e4:nth-of-type\(1\)$/);
+  assert.equal(thread.location.picked, true);
   assert.match(thread.label, / 等 2 个$/);
   assert.deepEqual([(await env.list()).proposals[0].item, await roundsOf(env, thread)], [null, []]);
   assert.equal((await env.comments.queue(env.id)).threads[thread.id].writer, null);
