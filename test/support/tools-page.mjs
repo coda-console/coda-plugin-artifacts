@@ -40,21 +40,27 @@ export const frame = () => {
 export const { connectTools } = await load(`${EDITOR}chrome/tools`);
 export const { bottomTools } = await load(`${EDITOR}chrome/bottom`);
 export const { selectionTools } = await load(`${EDITOR}chrome/selection`);
-const { readFacts } = await load(`${EDITOR}chrome/read`);
+const { mayEdit, readFacts } = await load(`${EDITOR}chrome/read`);
 export const { useSelection } = await load(`${EDITOR}state/selection`);
 export const { useBoard, setBoardSnapshot, EMPTY_BOARD } = await load(`${EDITOR}state/board`);
+export { mayEdit };
 export const { useTool } = await load(`${EDITOR}state/tool`);
 export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useHistory } = await load(`${EDITOR}state/history`);
 export const { undo, redo } = await load(`${EDITOR}services/commands`);
 export const { openContextMenu } = await load(`${EDITOR}services/context-menu`);
+export const { PAN_HINT, hintBoxSelect } = await load(`${EDITOR}services/pan-hint`);
 export const { hint, hintQuietly } = await load(`${EDITOR}services/hint`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 
 const node = () => Object.assign(new EventTarget(), { style: {}, setAttribute() {}, append() {}, remove() {}, click() {} });
+const root = { style: { setProperty: (name, value) => { root.style[name] = value; }, removeProperty: (name) => { delete root.style[name]; } } };
+/** 页面根上的样式。 */
+export const pageStyle = root.style;
 const withDocument = (run) => {
   globalThis.document = Object.assign(new EventTarget(), { fonts: { status: 'loaded' }, visibilityState: 'visible', createElement: node });
   document.body = Object.assign(node(), { ownerDocument: document });
+  document.documentElement = root;
   try {
     return run();
   } finally {
@@ -65,7 +71,7 @@ const withDocument = (run) => {
 /** 只记下收到了什么的外框。 */
 function fakeChrome() {
   const layouts = new Set();
-  const layout = { covered: { top: 48, right: 0, bottom: 64, left: 0 }, dock: null };
+  let layout = { covered: { top: 48, right: 0, bottom: 64, left: 0 }, dock: null };
   const chrome = {
     now: { bottom: undefined, phone: undefined, selection: undefined, menu: null }, handed: { bottom: 0, phone: 0, selection: 0 }, hints: [], moves: 0, went: 0, closes: 0, layer: null,
     state: { get: () => ({ layer: chrome.layer }), subscribe: () => () => {} },
@@ -77,6 +83,8 @@ function fakeChrome() {
     hint: (text, run) => chrome.hints.push({ text, run }),
     close: () => { chrome.closes += 1; chrome.now.menu = null; return true; },
     moved: () => { chrome.moves += 1; },
+    /** 外框让位了。 */
+    relayout: (next) => { layout = { ...layout, ...next }; for (const watcher of [...layouts]) watcher(layout); },
   };
   chrome.went = () => {};
   chrome.changed = () => {};
@@ -92,8 +100,8 @@ const find = (groups, id, layer) => {
   return item;
 };
 
-/** 打开一份白板（编号 → 文档，照这个先后），底边和选中条接上假外框。`platform`：mac、ios。 */
-export async function toolsPage(t, elements, { platform = 'mac' } = {}) {
+/** 打开一份白板（编号 → 文档，照这个先后），底边和选中条接上假外框。`platform`：mac、ios；`canEdit`：能不能改。 */
+export async function toolsPage(t, elements, { platform = 'mac', canEdit = true } = {}) {
   globalThis.window.coda.platform = platform;
   const env = await baselineEnv(t);
   const { id } = env;
@@ -105,7 +113,7 @@ export async function toolsPage(t, elements, { platform = 'mac' } = {}) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => env.handler(new Request(`http://service/${String(input).slice('coda-view://service/files/'.length)}`, init), { caller: { local: true }, signal: init.signal ?? new AbortController().signal });
   const db = await connectDb({ id, session: 's1', report: () => {} });
-  page.session = { canEdit: true, viewer: { id: 'v', role: 'editor' }, db: db.capability };
+  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability };
   setBoardSnapshot(EMPTY_BOARD); // 上一份的不留着
   const stopSync = withDocument(() => startSync());
   const chrome = fakeChrome();
@@ -128,6 +136,13 @@ export async function toolsPage(t, elements, { platform = 'mac' } = {}) {
     pop: (one, layer) => find(chrome.now.selection?.tools, one, layer),
     bar: (one, layer) => find(chrome.now.bottom.groups, one, layer),
     popIds: () => (chrome.now.selection ? flat(chrome.now.selection.tools).map((one) => one.id) : null),
+    /** 能不能改变了：宿主重新报一次状态。 */
+    allow(can) {
+      page.session = { ...page.session, canEdit: can };
+      const { board, status } = useBoard.getState();
+      setBoardSnapshot(board, { status: 'offline' });
+      setBoardSnapshot(board, { status });
+    },
     /** 照现在的白板当场算一遍，和交出去的比。 */
     fresh: () => {
       const facts = readFacts(platform === 'ios');

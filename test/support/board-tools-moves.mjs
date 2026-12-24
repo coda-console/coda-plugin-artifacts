@@ -22,17 +22,17 @@ const SCENES = {
 };
 const MENU_CELL = { table: 'a', row: 'r2', col: 'c1' };
 
-/** 一个场面里所有点得到的：[经过哪几个名字, 点几下, 交出的命令]。选中、右键（长按）本身也算一下。 */
+/** 一个场面里所有点得到的：{ says: 经过哪几个名字, keys: 经过哪几颗的 id（最后一个是数组时：那颗里挑的值）, clicks: 点几下, what: 交出的命令 }。选中、右键（长按）本身也算一下。 */
 export function paths(where, touch) {
   const [place, name] = where.includes(':') ? where.split(':') : ['bar', where];
   const hand = hands();
   const found = [];
-  const walk = (rows, path, clicks) => {
+  const walk = (rows, path, clicks, through = []) => {
     for (const item of rows.flat()) {
       const says = [...path, item.label ?? BLOCKS[item.mount?.block[0]]];
       for (const what of pressAll([[item]], hand)) {
         const choice = item.options?.find(({ value }) => value === what.color || value === what.size || value === what.align || value === what.style || value === what.head || (value === 'none' && (what.color === null || what.do === 'no-border')));
-        found.push({ says: choice ? [...says, choice.label] : says, clicks, what });
+        found.push({ says: choice ? [...says, choice.label] : says, keys: [...through, choice ? [item.id, choice.value] : item.id], clicks, what });
       }
     }
   };
@@ -41,8 +41,8 @@ export function paths(where, touch) {
     for (const item of face) {
       if (item.kind !== 'open') walk([[item]], first, base + 1);
       else {
-        if (item.press) found.push({ says: [...first, item.label], clicks: base + 1, what: (item.press(), hand.sent.at(-1)) });
-        walk(layers.get(item.id), [...first, item.label], base + 2);
+        if (item.press) found.push({ says: [...first, item.label], keys: [item.id], clicks: base + 1, what: (item.press(), hand.sent.at(-1)) });
+        walk(layers.get(item.id), [...first, item.label], base + 2, [item.id]);
       }
     }
   };
@@ -52,7 +52,7 @@ export function paths(where, touch) {
     else if (name === 'pen') bar(penTools(facts, hand).groups, ['拿着笔时底下'], 0);
     else
       for (const item of bottomTools(facts, hand).groups.flat()) {
-        if (item.kind === 'open' && !item.unroll) found.push({ says: ['＋', item.label], clicks: 2, what: (item.press(), hand.sent.at(-1)) });
+        if (item.kind === 'open' && !item.unroll) found.push({ says: ['＋', item.label], keys: [item.id], clicks: 2, what: (item.press(), hand.sent.at(-1)) });
         else walk(item.kind === 'open' ? item.rows() : [[item]], ['＋'], 2);
       }
     return found;
@@ -74,6 +74,7 @@ const BLOCKS = { link: '贴链接', stickers: '贴纸', mix: '加一种颜色', 
 
 const has = (what, want) => Object.entries(want).every(([key, value]) => JSON.stringify(what[key]) === JSON.stringify(value));
 /** 点得最少的那条路；够不着是 undefined。 */
+export { SCENES };
 export const pathTo = (where, touch, want) => paths(where, touch).filter(({ what }) => has(what, want)).sort((a, b) => a.clicks - b.clicks)[0];
 
 const every = (kinds, was, want) => kinds.map((where) => ({ was, where, want }));

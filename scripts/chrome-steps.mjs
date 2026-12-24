@@ -340,7 +340,7 @@ export async function boardChromeSteps(harness) {
     const ids = await shownIds();
     const id = ids.includes('e4') ? 'e4' : ids[0];
     await mouseClick(await center(`#root [data-wb-id="${id}"]`));
-    const selected = () => tools.has('[aria-label="选区操作"]');
+    const selected = () => tools.has('.ca-chrome .cc-pop button');
     await until('选中了', selected);
     await h.escape();
     await until('先取消选中', async () => !(await selected()));

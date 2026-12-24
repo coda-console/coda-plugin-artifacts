@@ -118,6 +118,7 @@ function perFrame(run: () => void): { (): void; stop(): void } {
 
 export function connectTools(chrome: Chrome): () => void {
   const touch = touchLayout();
+  const page = document.documentElement;
   const picker = picturePicker(document.body);
   const hands: Hands = { send: createSend(chrome, picker.open), draw: createDraws(chrome, touch) };
   let stopped = false;
@@ -169,6 +170,8 @@ export function connectTools(chrome: Chrome): () => void {
   const insets = ({ covered }: Layout): void => {
     const { top, right, bottom: under, left } = covered;
     useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + 24, left: left + 16 });
+    // 提示条在底边（iPhone 是 ＋）上面，不压着它。
+    page.style.setProperty('--toast-foot', `${under + 12}px`);
   };
   let { dock } = chrome.layout.get();
   const yielded = (layout: Layout): void => {
@@ -238,7 +241,7 @@ export function connectTools(chrome: Chrome): () => void {
     openMenu,
     onAreaFramed((area) => void sayAbout({ kind: 'area', rect: area })),
     listen(LINK_CHORD_EVENT, linkChord), listen('selectionchange', typed), listen('input', typed),
-    moved.stop, picker.destroy,
+    moved.stop, picker.destroy, () => page.style.removeProperty('--toast-foot'),
   ];
   return () => {
     stopped = true;

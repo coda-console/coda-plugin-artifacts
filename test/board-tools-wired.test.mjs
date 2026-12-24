@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { random } from './support/random.mjs';
-import { bottomTools, frame, hint, hintQuietly, openContextMenu, redo, selectionTools, setBoardSnapshot, toolsPage, undo, useBoard, useCamera, useSelection, useTool } from './support/tools-page.mjs';
+import { PAN_HINT, frame, hint, hintBoxSelect, hintQuietly, mayEdit, openContextMenu, pageStyle, redo, setBoardSnapshot, toolsPage, undo, useBoard, useCamera, useSelection, useTool } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 200, h: 120, color: 'blue', text: '甲', ...more });
 const START = {
@@ -126,6 +126,14 @@ test('条贴着选中的：平移、缩放、变大小、让位都叫外框重�
   assert.ok(moves() > last);
 });
 
+test('外框盖住多少：看全部让开它，提示条在底边上面', async (t) => {
+  const w = await toolsPage(t, START);
+  const seen = () => [useCamera.getState().insets, pageStyle['--toast-foot']];
+  assert.deepEqual(seen(), [{ top: 56, right: 16, bottom: 88, left: 16 }, '76px']);
+  w.chrome.relayout({ dock: 'right', covered: { top: 60, right: 280, bottom: 0, left: 0 } });
+  assert.deepEqual(seen(), [{ top: 68, right: 296, bottom: 24, left: 16 }, '12px']);
+});
+
 test('右键和「⋯」：办一件事就收；开关和几个里挑一个的留着', async (t) => {
   const w = await toolsPage(t, START);
   openContextMenu({ at: { x: 5, y: 5 }, kind: 'board', board: { x: 700, y: 700 }, cell: null });
@@ -197,6 +205,32 @@ test('底中一闪：能点的那句还在时，缩放的百分比不顶掉它',
   hint('别的');
   hintQuietly('60%');
   assert.deepEqual(hints.map(({ text }) => text).slice(2), ['别的', '60%']);
+});
+
+test('只能看：底边只剩缩放和看全部，选中了也没有条，左上问得到；从只能看变成能改，跟着说', async (t) => {
+  const w = await toolsPage(t, START, { canEdit: false });
+  assert.deepEqual(w.chrome.now.bottom.groups.flat().map(({ id }) => id), ['zoom-out', 'fit', 'zoom-in']);
+  w.select('a');
+  await w.settle();
+  assert.equal(w.popIds(), null);
+  assert.equal(mayEdit.get(), false);
+  const heard = [];
+  const stop = mayEdit.subscribe((now) => heard.push(now));
+  w.allow(true);
+  assert.deepEqual([heard, mayEdit.get()], [[true], true]);
+  stop();
+  await w.settle();
+  assert.ok(w.popIds().includes('delete') && w.bar('note'));
+});
+
+test('拖空白处平移：头两次说一句，以后不说；记在这台机器上', async (t) => {
+  const kept = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) } });
+  t.after(() => delete globalThis.localStorage);
+  const w = await toolsPage(t, START);
+  for (let i = 0; i < 4; i += 1) hintBoxSelect();
+  assert.deepEqual(w.chrome.hints.map(({ text }) => text), [PAN_HINT, PAN_HINT]);
+  assert.deepEqual([...kept.values()], ['2']);
 });
 
 test('随机：随手选、改、删、撤销，助手同时在改在删在锁，交出去的条始终和现算的一样，点了只动选中的', async (t) => {
