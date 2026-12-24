@@ -31,6 +31,29 @@
 | `editor-kit/src/chrome/place.ts`、`chrome/mount.ts` | 批注气泡指的那段字压在底边条或顶上那排下面时照样摆出来（原来整张设成看不见，点图钉像没反应）；整个出了画面才收。 |
 | `editor-kit/src/chrome/index.ts`、`chrome/items.ts`、`chrome/mount.ts`、`chrome/styles.ts` | 看旧版本那一条中间的时间只是一段字：不画成按钮（原来有悬停底色和手形，点了没事）。 |
 
+## 2026-12-24：白板上对几个字、对一格说一句
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/text/part-text.ts`（新）、`index.ts` | 部件地址（便签、形状、文字的字；表格一格）换成画出来的字，模块和编辑器共用；一格叫「行 · 列」。 |
+| `runtime/src/capabilities.ts`、`markdown-editor/src/keeper.ts`、`tracker.ts` | 文字锚换新的时候带上当初说的原话。 |
+| `whiteboard-editor/src/elements/said-pieces.ts`、`surface-words.ts`、`drawn-words.ts`（新）、`markup.tsx`、`elements.css` | 画出来的第几个字和存着的字、屏上的节点互相换算；有批注、查找命中的字拆段上底色，格整格铺浅色。 |
+| `whiteboard-editor/src/elements/BlockViews.tsx`、`CardViews.tsx`、`TextEditor.tsx` | 便签、形状、文字、分区标题、表格的格接上底色；打字时用 CSS 高亮画。 |
+| `whiteboard-editor/src/collab/said.ts`、`row-spots.ts`（新）、`comments.ts`、`CommentPins.tsx`、`comment-places.ts` | 哪几个字、哪一格要上底色；标记站在元素边上、和那一行齐；「原来说的那一格已经删掉了」；标签引的字按画出来的算。 |
+| `whiteboard-editor/src/find/board-find.ts`、`find-dom.ts`、`find.css` | 查找命中走同一套拆段，不再用 CSS 高亮。 |
+| `whiteboard-editor/src/services/session.ts`、`runtime/src/capabilities.ts` | 多一项 words：部件里画出来的字，和模块同一份代码。 |
+| `editor-kit/src/collab/said-note.ts`（新）、`index.ts`、`comments.ts`、`CommentViews.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 卡片上「原来说的是「……」」那一行。 |
+| `editor-kit/src/collab/pins.ts`、`CommentViews.tsx` | 标记可以停在元素旁边（左右两侧），挤在一起往外叠。 |
+| `markdown-editor/src/remarks.ts` | 文档的卡片带同一行。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`cds/comments.css`（连同 `comments-css.ts`）、`whiteboard-editor/src/collab/comments.ts` | 指着部件的批注，卡片标题放不下时折成两行，引的字看得见。 |
+| `editor-kit/src/collab/talk.ts`、`CommentList.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 「全部批注」里这类批注的位置单占一行，不再挤在 7 个字宽的一列里。 |
+| `whiteboard-editor/src/collab/say-words.ts`（新）、`say.ts`、`comments.ts`、`CommentPins.tsx` | 对几个字、对一格起一条批注：打字时的选区换成部件里的字，格子按屏上位置认；发之前等模块收下正文、锚跟一步。留话框在按下那一刻画出来并拿到焦点，然后收掉打字。 |
+| `whiteboard-editor/src/chrome/selection.ts`、`act.ts`、`facts.ts`、`menus.ts` | 打字时选中条也出「说一句」；右键、长按一格有「在这里说一句」。 |
+| `editor-kit/src/chrome/mount.ts`、`styles.ts` | 贴着选中的那一条放不下时收紧间距（按钮不缩小）。 |
+| `editor-kit/src/collab/composer-focus.ts`（新）、`CommentViews.tsx`、`index.ts` | `focusComposer`：按下那一刻里把焦点放进正在写的那一框。 |
+
 ## 2026-12-25：打开时底边少盖一截；「全部批注」输入框的细线露全
 
 路径相对 `packages/`。
