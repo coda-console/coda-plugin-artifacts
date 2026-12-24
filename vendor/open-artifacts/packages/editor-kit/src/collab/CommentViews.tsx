@@ -358,6 +358,38 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     // Growing (a line of words), a card at the bottom grows upward; it never leaves the surface.
     if (spot) ({ left, top } = placePanelCard({ width, height }, surface, spot, null));
   }
+  // Coda Artifacts: what still draws here under the chrome (cards with a panel) closes like the chrome's own layer:
+  // one Escape, wherever the focus is, before the list or anything else.
+  const chrome = useNearChrome();
+  const dismiss = useRef(onEscape);
+  dismiss.current = onEscape;
+  useEffect(() => {
+    const view = ref.current?.ownerDocument.defaultView;
+    if (!chrome || !view) return;
+    // 窄的时候「全部批注」占着底下：先收掉，再去那一处（和贴着出的气泡一样）。
+    if (!chrome.layout.get().wide && chrome.state.get().block === 'comments') chrome.went();
+    const take = (event: Event): boolean => {
+      if (event.defaultPrevented) return false;
+      event.preventDefault();
+      dismiss.current();
+      return true;
+    };
+    // Keys pressed inside the comments' own layers never reach the page: those layers pass Escape on.
+    const relayed = (event: Event): void => {
+      take(event);
+    };
+    const pressed = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || isComposingKey(event)) return;
+      if (event.target instanceof view.Element && event.target.closest('[role="menu"], [role="listbox"]')) return;
+      if (take(event)) event.stopImmediatePropagation();
+    };
+    view.addEventListener('ca-escape', relayed);
+    view.addEventListener('keydown', pressed, true);
+    return () => {
+      view.removeEventListener('ca-escape', relayed);
+      view.removeEventListener('keydown', pressed, true);
+    };
+  }, [chrome]);
   useLayoutEffect(() => {
     if (!spot || held?.size === size) return;
     setHeld({ left: spot.left, top: spot.top, size });

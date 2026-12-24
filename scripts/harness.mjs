@@ -1847,8 +1847,50 @@ try {
     await mouseClick(await deepCenter(`[data-comment-pin="${thread.id}"]`));
     const card = await placed('点图钉，线程贴着那样东西');
     await shot('near-thread.png');
+    // 靠下的批注：气泡往上翻、还是那么高，回话的框不用滚就看得见。手机上本来就贴底。
+    if (!IOS) {
+      const shape = () => evaluate(viewContext, `(() => {
+        const card = ${DEEP}('[data-comment-near-layer]')[0]?.shadowRoot?.querySelector('[data-comment-card]'), pin = ${DEEP}('[data-comment-pin="${thread.id}"]')[0];
+        if (!card || !pin) return null;
+        const r = card.getBoundingClientRect(), box = card.querySelector('textarea').getBoundingClientRect();
+        return { pin: Math.round(pin.getBoundingClientRect().top), height: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), reply: box.top >= r.top && box.bottom <= r.bottom, page: innerHeight };
+      })()`);
+      const pan = (deltaY) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: 200, deltaX: 0, deltaY }, viewInput());
+      const before = await until('量到气泡', shape);
+      const by = before.page - 70 - before.pin;
+      await pan(-by);
+      const low = await until('图钉挪到靠下', async () => { const now = await shape(); return now && now.pin > now.page - 160 && now; });
+      await sleep(300);
+      const after = await shape();
+      if (!(Math.abs(after.height - before.height) <= 1 && after.reply && after.top >= 0 && after.bottom <= after.page)) throw new Error(`靠下时气泡变了样：原来 ${JSON.stringify(before)}，现在 ${JSON.stringify(after ?? low)}`);
+      await shot('near-low.png');
+      await pan(by);
+      await until('画面挪回去', async () => Math.abs((await shape())?.pin - before.pin) <= 2);
+    }
     await key('Escape', 'Escape', 27);
     await gone();
+    // 从「全部批注」点开的：焦点在列表哪儿，Esc 都先收气泡，列表留着；再一下才收列表。窄的时候点开时列表已经收了。
+    const fromList = async () => {
+      await openList();
+      await mouseClick(await deepCenter(`[data-comment-row="${thread.id}"]`));
+      await placed('从列表点开，气泡出现');
+    };
+    if (IOS) {
+      await fromList();
+      await key('Escape', 'Escape', 27);
+      await gone();
+    } else {
+      for (const focus of ['row', '[data-comments-composer] textarea']) {
+        await fromList();
+        if (focus !== 'row') await evaluate(viewContext, `(${DEEP}(${JSON.stringify(focus)})[0].focus(), true)`);
+        await key('Escape', 'Escape', 27);
+        await gone();
+        if (!(await listShown())) throw new Error(`焦点在 ${focus}：第一下 Esc 把列表收了`);
+        await key('Escape', 'Escape', 27);
+        await until('第二下 Esc 收列表', async () => !(await listShown()));
+      }
+    }
+    await closeList();
     await comments.setResolved(fileId, thread.id, true);
     return `留话框 ${JSON.stringify(composer.card)}，线程 ${JSON.stringify(card.card)}，都在外框里、不盖住那样东西（${JSON.stringify(composer.thing)}）；收掉再开，半句话还在；截图 ${join(WORK, 'near-composer.png')}`;
   });

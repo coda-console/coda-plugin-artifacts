@@ -15,12 +15,13 @@ import { createPortal } from 'react-dom';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, cn, Icon, panelClass, panelVars, useCdsRoot } from './cds/cds.tsx';
+import { RIGHT_WIDTH } from '../chrome/place.ts';
 import { CommentsLayer } from './cds/layer.tsx';
 import { NearCard } from './NearCard.tsx';
 import type { CommentsController, Draft } from './comments.ts';
 import { CommentComposer, CommentPopover, GoneCard, ThreadCard, type AgentBadge } from './CommentViews.tsx';
 import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
-import { useCommentListHost, useNearChrome } from './list-host.ts';
+import { useChromeRoom, useCommentListHost, useNearChrome } from './list-host.ts';
 import { listRows, recipientRows, unsentThreads, type ListRow } from './talk.ts';
 
 /** What the panel calls the artifact. */
@@ -153,14 +154,23 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
         pointerEvents: 'auto',
         ...panelVars(dark),
       }}
+      // Coda Artifacts：开着气泡时，焦点在列表里哪一处，Esc 都先收气泡，列表留着。赶在写字框前面问，框自己的 Esc 会收掉列表。
+      onKeyDownCapture={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
+        const target = event.target as Element;
+        // 菜单、点名的下拉开着时归它们。
+        if (target.closest('[data-cds=Menu], [aria-autocomplete][aria-expanded="true"]')) return;
+        const view = target.ownerDocument.defaultView;
+        if (view && !view.dispatchEvent(new view.CustomEvent('ca-escape', { cancelable: true }))) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onKeyDown={(event) => {
         // A menu's Escape (its popup is a portal, so React bubbles its keys here) closes only the menu.
         const inMenu = event.target instanceof Element && event.target.closest('[data-cds=Menu]');
         if (event.key === 'Escape' && !event.defaultPrevented && !inMenu && !isComposingKey(event.nativeEvent)) {
           event.preventDefault();
-          // Coda Artifacts：外框开着盖在内容上的那一层时，先收它（一下 Esc 只做一件事）。
-          const view = event.currentTarget.ownerDocument.defaultView;
-          if (view && !view.dispatchEvent(new view.CustomEvent('ca-escape', { cancelable: true }))) return;
           close();
         }
       }}
@@ -243,14 +253,18 @@ function useWindowSize(): { width: number; height: number } {
 function WholeCard<A>({ comments, agent, thread, corner, viewport }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; corner: { x: number; y: number }; viewport: ReturnType<typeof useWindowSize> }): ReactNode {
   const close = (): void => comments.store.getState().setActive(null);
   const holdsPanel = comments.adapter.usePanelArea?.(thread.id) !== undefined;
+  // Coda Artifacts：外框接上以后，右边停着一块时内容让出它那么宽，上下还浮着按钮和工具条。气泡摆在剩下的里面。
+  const chrome = useNearChrome();
+  const inset = useChromeRoom(chrome);
+  const width = viewport.width - (inset.beside ? RIGHT_WIDTH : 0);
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
         key={thread.id}
-        corner={corner}
-        width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)}
-        viewport={viewport}
-        {...(holdsPanel ? { panel: { area: null } } : {})}
+        corner={chrome ? { x: width - PANEL_GAP - CARD_WIDTH, y: corner.y } : corner}
+        width={Math.min(CARD_WIDTH, width - PANEL_GAP * 2)}
+        viewport={{ width, height: viewport.height - inset.bottom }}
+        {...(holdsPanel ? { panel: { area: null, ...(chrome ? { top: inset.top } : {}) } } : {})}
         onEscape={close}
       >
         {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={thread} state="ok" maxHeight={maxHeight} />}

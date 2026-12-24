@@ -1302,10 +1302,18 @@ async function fold() {
   await until('气泡收起', async () => (await cards()).length === 0);
 }
 const pressMark = (id) => click(`[data-mark="${id}"]`);
+/** 手机上点过正文会把左上、右上藏起来（点一下就切换）：先叫回来。叫回来以后正文自己又滚一下会再藏一次，所以看它真的还在。 */
+async function corners() {
+  if (!IOS) return;
+  await until('四角回来', async () => {
+    await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+    await sleep(200);
+    return ev(`!document.querySelector('.ca-chrome.cc-away')`);
+  });
+}
 /** 原来在标题菜单里的几项，现在各在哪。 */
 async function menu(label) {
-  // 手机上点过正文会把左上、右上藏起来（点一下就切换）：先叫回来。
-  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+  await corners();
   if (label === '全部批注') return click('.ca-chrome .cc-tr [data-id="comments"]');
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   const id = { 版本历史: 'panel', 换一个文件: 'browse', 隐藏批注标记: 'marks' }[label];
@@ -1392,7 +1400,7 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
 
   await menu('隐藏批注标记');
   await until('标记藏起来', () => ev(`getComputedStyle(${ALL}('[data-mark]')[0]).visibility === 'hidden'`));
-  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+  await corners();
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   assert.equal(await ev(`document.querySelector('.ca-chrome [data-layer="name"] [data-id="marks"]').getAttribute('aria-checked')`), 'false');
   await frame.key('Escape');
@@ -1940,6 +1948,102 @@ async function openFromList(thread) {
   await click(`[data-comments-panel] [data-comment-row="${thread}"]`);
   await until('气泡里有面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
 }
+
+check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从列表点开的，焦点在哪 Esc 都先收气泡、再收列表；点旁边只收气泡', async () => {
+  const wide = DEVICE.width >= 640;
+  const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  const listed = async () => (await each('[data-comments-panel]')).length;
+  const gone = () => until('气泡收掉', async () => (await cards()).length === 0);
+  const fromList = async (thread) => {
+    if (!(await listed())) await menu('全部批注');
+    await click(`[data-comments-panel] [data-comment-row="${thread}"]`);
+    await until('气泡开了', async () => (await cards()).length === 1);
+    await sleep(500);
+  };
+  /** 气泡里的按钮、写字框，和它上下两边，点下去落在它自己身上。 */
+  const clear = async (what) => {
+    const covered = await ev(`(() => {
+      const card = ${ALL}('[data-comment-card]')[0], box = card.getBoundingClientRect();
+      const at = (x, y) => { let hit = document.elementFromPoint(x, y); while (hit?.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(x, y); if (!inner || inner === hit) break; hit = inner; } return hit; };
+      const within = (node, home) => { for (let one = node; one; one = one.parentNode ?? one.host) if (one === home) return true; return false; };
+      const bad = [];
+      for (const share of [0.1, 0.3, 0.5, 0.7, 0.9]) for (const y of [box.top + 10, box.bottom - 6]) { const hit = at(box.left + box.width * share, y); if (!within(hit, card)) bad.push(Math.round(box.left + box.width * share) + ',' + Math.round(y) + ' 上面是 ' + (hit?.getAttribute?.('aria-label') ?? hit?.textContent ?? '').slice(0, 20)); }
+      for (const node of card.querySelectorAll('button[aria-label="关闭"], [data-comment-resolve], textarea')) {
+        const r = node.getBoundingClientRect();
+        if (r.width && r.top >= box.top && r.bottom <= box.bottom && !within(at(r.left + r.width / 2, r.top + r.height / 2), card)) bad.push((node.getAttribute('aria-label') ?? node.tagName) + ' 点不到');
+      }
+      return bad;
+    })()`);
+    assert.deepEqual(covered, [], what);
+  };
+  const blur = () => ev(`(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; node?.blur(); return true; })()`);
+  const places = {
+    列表里那一行: async () => {},
+    列表的写字框: () => ev(`(${ALL}('[data-comments-composer] textarea')[0].focus(), true)`),
+    正文: async () => {
+      await ev(`(document.querySelector('.md-source .cm-content').focus(), true)`);
+      await frame.key('ArrowRight'); // 正文里还选着字时，Esc 另有一下用处
+    },
+    '「批注」按钮': () => ev(`(document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').focus(), true)`),
+    哪儿都不在: blur,
+  };
+  /** 从列表点开，各处焦点按两下 Esc；再点旁边。 */
+  const closes = async (thread, kind) => {
+    if (!wide) { // 窄的时候列表先收掉，只有气泡
+      await fromList(thread);
+      await clear(kind);
+      await blur();
+      await frame.key('Escape');
+      return gone();
+    }
+    for (const [where, focus] of Object.entries(places)) {
+      await fromList(thread);
+      if (where === '列表里那一行') await clear(kind);
+      await focus();
+      await frame.key('Escape');
+      await gone().catch(() => { throw new Error(`${kind}，焦点在${where}：Esc 没收掉气泡`); });
+      assert.equal(await listed(), 1, `${kind}，焦点在${where}：第一下 Esc 把列表收了`);
+      await frame.key('Escape');
+      await until(`${kind}，焦点在${where}：第二下收列表`, async () => (await listed()) === 0);
+    }
+    await fromList(thread);
+    const spot = await ev(`(() => { const card = ${ALL}('[data-comment-card]')[0].getBoundingClientRect(); return { x: 40, y: card.top > 150 ? card.top - 40 : card.bottom + 40 }; })()`);
+    await frame.click(spot.x, spot.y);
+    await gone();
+    assert.equal(await listed(), 1, `${kind}：点旁边把列表收了`);
+    await closeList();
+  };
+  try {
+    if (wide) await size(760);
+    await open(PANEL_DOC);
+    await closes(await remark('影响办公', '能不能短一点'), '普通批注');
+
+    const { thread } = await offered(PANEL_DOC, '影响办公');
+    await fold();
+    await closes(thread, '带面板的批注');
+    await shot('bubble-panel');
+
+    const name = await open(PANEL_DOC);
+    await menu('全部批注');
+    await until('整份的框', async () => (await each('[data-comments-composer] textarea')).length === 1);
+    await ev(`(${ALL}('[data-comments-composer] textarea')[0].focus(), true)`);
+    await frame.type('整份短一点');
+    await click('[data-comments-composer] [data-cds-part=keep]');
+    const whole = await until('记下了', async () => (await threads(name))[0]?.id);
+    await artifact('propose', { file: name, thread: whole, say: '给你一块面板', ...PANEL });
+    await fromList(whole);
+    await until('气泡里有面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
+    await clear('整份带面板的批注');
+    await frame.key('Escape');
+    await gone();
+    if (wide) {
+      assert.equal(await listed(), 1, '整份带面板的批注：Esc 把列表收了');
+      await closeList();
+    }
+  } finally {
+    if (wide) await size(DEVICE.width);
+  }
+});
 
 check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页面后从「全部批注」点开接着调，节回来、标记回到原处', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');

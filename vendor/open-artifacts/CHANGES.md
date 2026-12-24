@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：带面板的气泡让开外框浮着的东西，Esc 先收气泡
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/CommentViews.tsx` | 外框下自己画的气泡（带面板的）：焦点在哪一下 Esc 都先收它（`ca-escape` 和按键两路都接）；窄的时候从「全部批注」点开的先收掉列表。 |
+| `editor-kit/src/collab/CommentList.tsx` | 列表在捕获阶段先把 Esc 交给开着的气泡，整份那个写字框不再抢先收掉列表。整份那条带面板的气泡摆在右边停着的那一块左边，让开上下浮着的按钮和工具条。 |
+| `editor-kit/src/collab/list-host.ts`（`useChromeRoom`）、`react.ts`、`markdown-editor/src/RemarksView.tsx` | 文档带面板的气泡让开底边的工具条；外框重排了跟着重画，贴底时正文多让出那一截。 |
+
 ## 2026-12-24：线程和留话框交给界面外框摆
 
 路径相对 `packages/`。

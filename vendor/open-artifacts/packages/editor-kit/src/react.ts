@@ -13,7 +13,7 @@ export { adoptedWords, tuneWords } from './collab/tune-words.ts';
 export { CommentsLayer, InLayer } from './collab/cds/layer.tsx';
 export { Avatar } from './collab/cds/cds.tsx';
 export { commentListRoom, panelDocked } from './collab/comment-layout.ts';
-export { hostCommentList, hostNear, useNearChrome } from './collab/list-host.ts';
+export { hostCommentList, hostNear, useChromeRoom, useNearChrome } from './collab/list-host.ts';
 export { NearCard, type NearCardProps, type NearSpot } from './collab/NearCard.tsx';
 export * from './collab/HistoryViews.tsx';
 export * from './Announcer.tsx';

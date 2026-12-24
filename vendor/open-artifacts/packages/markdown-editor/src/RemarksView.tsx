@@ -2,7 +2,7 @@
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、选中字后的「批注」、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, commentListRoom, panelDocked, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
+import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, commentListRoom, panelDocked, useChromeRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { BESIDE, GUTTER, MARK, WORDS } from './choices.ts';
 import { draftOf } from './keeper.ts';
@@ -67,16 +67,17 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
 }
 
 /** 卡片多高告诉正文（贴底时要让出来）；人在里面打字也说一声。 */
-function Measured({ remarks, children }: { remarks: Remarks; children: ReactNode }): ReactNode {
+/** 告诉正文气泡占了底下多高：`under` 是气泡下面还让出去的那一截（Coda Artifacts）。 */
+function Measured({ remarks, under, children }: { remarks: Remarks; under: number; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = ref.current!;
-    const tell = (): void => remarks.sized(element.offsetHeight);
+    const tell = (): void => remarks.sized(element.offsetHeight + under);
     tell();
     const observer = new ResizeObserver(tell);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [remarks]);
+  }, [remarks, under]);
   useEffect(() => () => remarks.typing(false), [remarks]);
   const inField = (target: EventTarget): boolean => target instanceof HTMLTextAreaElement;
   return (
@@ -105,9 +106,12 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   const listOpen = comments.store((s) => s.listOpen);
   const panelled = open && !writing && area !== undefined;
   const chrome = useNearChrome();
+  const inset = useChromeRoom(chrome);
   // 「全部批注」开着时气泡让到它左边（和白板一样）；窄屏放不下两个，列表那边先收起来。
   const room = open ? commentListRoom(layout.width, listOpen, true) : 0;
-  const viewport = { width: layout.width, height: layout.height };
+  // 带面板的气泡自己画在正文上：底边浮着工具条，让开它那么高。
+  const under = panelled ? inset.bottom : 0;
+  const viewport = { width: layout.width, height: layout.height - under };
   const docked = panelDocked(viewport);
   /** 气泡左边还排得下的宽度。 */
   const free = layout.width - room;
@@ -132,7 +136,7 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   const close = (): void => (writing ? store.getState().setDraft(null) : gone ? store.getState().dismissGone() : store.getState().setActive(null));
   const key = thread?.id ?? (gone ? gone.id : 'draft');
   const card = (maxHeight: number): ReactNode => (
-    <Measured remarks={remarks}>
+    <Measured remarks={remarks} under={under}>
       {gone ? (
         <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />
       ) : thread ? (
@@ -155,7 +159,7 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   const place: Partial<CommentPopoverProps> = {
     ...(layout.quote && !beside ? { pin: near(layout.quote, { ...layout, width: free }) } : { corner: { x: free - EDGE - CARD_WIDTH, y: EDGE } }),
     // 外框接上以后右上浮着「批注」「调整」，带面板的气泡不摆到它们底下（关掉气泡的叉会被盖住）。
-    ...(area !== undefined ? { panel: { area: waiting ? 'pending' : area, top: chrome?.layout.get().covered.top, onPlaced: (card: Box) => thread && panels.onPlaced?.(thread.id, card) } } : docked ? { panel: { area: null } } : {}),
+    ...(area !== undefined ? { panel: { area: waiting ? 'pending' : area, top: chrome ? inset.top : undefined, onPlaced: (card: Box) => thread && panels.onPlaced?.(thread.id, card) } } : docked ? { panel: { area: null } } : {}),
   };
   return (
     <CommentPopover key={key} viewport={low ? { ...viewport, docked: true } : viewport} onEscape={close} {...place}>
