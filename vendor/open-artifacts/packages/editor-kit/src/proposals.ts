@@ -60,12 +60,16 @@ export interface PanelState {
   standsOn?: unknown;
   /** The effect is put aside (the person went back to the document): the controls keep their place until moved again. */
   hidden?: boolean;
+  /** The controls the person moved since they were last at rest. */
+  touched?: readonly string[];
 }
 
 export const defaultsOf = (proposal: Proposal): ProposalInputs => Object.fromEntries(proposal.controls.map((control) => [control.id, control.value]));
 /** Where the controls stand when nothing is being tried: at what was adopted, else where the proposal put them. */
 export const restOf = (proposal: Proposal, adopted: ProposalInputs | null): ProposalInputs => ({ ...defaultsOf(proposal), ...adopted });
 export const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** `rest`, but for the controls the person moved. */
+const held = (rest: ProposalInputs, { inputs, touched = [] }: Pick<PanelState, 'inputs' | 'touched'>): ProposalInputs => ({ ...rest, ...Object.fromEntries(touched.filter((id) => id in inputs).map((id) => [id, inputs[id]!])) });
 
 /**
  * Where panels are kept, by proposal: the format's editor says how it is watched. `listed`: whether the host still has
@@ -81,8 +85,18 @@ export function panelStore(read: (id: string) => PanelState | undefined, write: 
   const patch = (proposal: Proposal, change: Partial<PanelState>): void => {
     if (listed(proposal.id)) write(proposal.id, { ...panelOf(proposal), ...change });
   };
-  /** The artifact now stands at what was adopted with `adopted` (`null`: at none of it); the controls follow unless they are being tried. */
-  const standAt = (proposal: Proposal, adopted: ProposalInputs | null): void => patch(proposal, { adopted, ...(panelOf(proposal).dirty ? {} : { inputs: restOf(proposal, adopted) }) });
+  /**
+   * The artifact now stands at what was adopted with `adopted` (`null`: at none of it). The controls follow, but for
+   * those the person moved. Until the record is read a page takes the last adoption to stand, so a control moved in that
+   * time must not leave the others where that guess put them: adopted, they would be applied once more.
+   */
+  const standAt = (proposal: Proposal, adopted: ProposalInputs | null): void => {
+    const state = panelOf(proposal);
+    const rest = restOf(proposal, adopted);
+    const inputs = state.dirty ? held(rest, state) : rest;
+    // (The same object while nothing moved: what was put forward on opening is told by it.)
+    patch(proposal, { adopted, ...(sameJson(inputs, state.inputs) ? {} : { inputs }) });
+  };
   return { panelOf, patch, standAt, listed };
 }
 export type PanelStore = ReturnType<typeof panelStore>;
@@ -299,7 +313,7 @@ function settlePanel<A extends AdoptionOf>({ deps, host, proposal, inputs }: Sen
   } else {
     panel?.drop();
     // 写进去了：提交途中「重算过」之类的话这时已经过时。
-    store.patch(proposal, { ...adopted, inputs, dirty: false, ready: false, news: null, problem: null });
+    store.patch(proposal, { ...adopted, inputs, touched: [], dirty: false, ready: false, news: null, problem: null });
   }
   book.rest(proposal);
 }
@@ -554,10 +568,17 @@ export class ProposalPanel<A extends AdoptionOf> {
     }
   }
 
+  /** The person moved these controls, if only to where they already were: from now on they stay where they are put. */
+  touch(ids: readonly string[]): void {
+    const { busy, touched = [] } = this.state;
+    if (!busy) this.patch({ touched: [...new Set([...touched, ...ids])] });
+  }
+
   /** Moves controls; the effect follows. */
   set(inputs: ProposalInputs): void {
     if (this.state.busy) return;
     this.trying = false;
+    this.touch(Object.keys(inputs).filter((id) => !sameJson(inputs[id], this.state.inputs[id])));
     this.patch({ inputs, dirty: true, hidden: false, news: null });
     void this.compute();
   }
@@ -570,7 +591,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.again = false;
     this.trying = false;
     this.deps.format.clear();
-    this.patch({ inputs: restOf(this.proposal, this.state.adopted), dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
+    this.patch({ inputs: restOf(this.proposal, this.state.adopted), touched: [], dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
   }
 
   /** The person went back to the document: the effect goes, the controls keep their place until one is moved again. */

@@ -64,8 +64,14 @@ function openPanel(id: string): DockPanel | null {
       return standsOn === undefined ? useProposals.getState().version === last.version : standsOn === useBoard.getState().board.content;
     },
     restChanges: async () => mine()?.restChanges() ?? null,
-    set: (control, value) => mine()?.set({ ...panels.panelOf(proposal).inputs, [control]: value }, pauseOf(proposal, control)),
-    preset: (inputs) => mine()?.set({ ...panels.panelOf(proposal).inputs, ...inputs }),
+    set(control, value) {
+      mine()?.touch([control]);
+      mine()?.set({ ...panels.panelOf(proposal).inputs, [control]: value }, pauseOf(proposal, control));
+    },
+    preset(inputs) {
+      mine()?.touch(Object.keys(inputs));
+      mine()?.set({ ...panels.panelOf(proposal).inputs, ...inputs });
+    },
     hold: (on) => mine()?.hold(on),
     adopt: () => void mine()?.adopt(),
     reset: () => mine()?.reset(),

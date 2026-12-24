@@ -321,7 +321,10 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
         stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
         restChanges: () => panel.restChanges(),
         unsure: text.words.unsure,
-        set: (inputs) => panel.set({ ...panel.state.inputs, ...inputs }),
+        set(inputs) {
+          panel.touch(Object.keys(inputs));
+          panel.set({ ...panel.state.inputs, ...inputs });
+        },
         reset() {
           if (!panel.state.busy) panel.reset();
         },
