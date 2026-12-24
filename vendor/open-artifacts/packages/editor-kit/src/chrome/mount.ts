@@ -418,8 +418,13 @@ export const mountChrome: MountChrome = (options) => {
 
   /** 横着放不下的一排，还有东西的那一边淡出多宽（和 `styles.ts` 一致）。 */
   const FADE = 28;
-  /** 名字那一排上一回对到哪一个：换了、挪了位置、这一排变宽变窄才再对，人自己横着滑过的不抢。 */
+  /**
+   * 名字那一排上一回对到哪一个、那个名字在哪、对完停在哪。换了一个、这一排变宽变窄就再对；只是那个名字挪了位置、变了宽窄
+   * （小点消掉、添上「✓」）时，人没横着滑过才再对：滑过的不抢。
+   */
   let aimed = '';
+  let aimedSpot = '';
+  let aimedAt = 0;
   function aimTab(current: string | undefined): void {
     const tab = blockHead.querySelector<HTMLElement>('.cc-tabs [aria-selected="true"]');
     const list = tab?.parentElement;
@@ -427,15 +432,18 @@ export const mountChrome: MountChrome = (options) => {
       aimed = '';
       return;
     }
-    const key = `${current} ${tab.offsetLeft} ${tab.offsetWidth} ${list.clientWidth}`;
-    if (key === aimed) return;
+    const key = `${current} ${list.clientWidth}`;
+    const spot = `${tab.offsetLeft} ${tab.offsetWidth}`;
+    if (key === aimed && (spot === aimedSpot || Math.abs(list.scrollLeft - aimedAt) > 1)) return;
     aimed = key;
+    aimedSpot = spot;
     // 只横着挪这一排（`scrollIntoView` 会连外面能滚的一起挪）。前后还有名字的那一边要让出淡出的那一截；放不下时先顾名字开头。
     const outer = list.getBoundingClientRect();
     const past = tab.getBoundingClientRect().right - (outer.right - (tab.nextElementSibling ? FADE : 0));
     if (past > 0) list.scrollLeft += past;
     const short = outer.left + (tab.previousElementSibling ? FADE : 0) - tab.getBoundingClientRect().left;
     if (short > 0) list.scrollLeft -= short;
+    aimedAt = list.scrollLeft;
   }
 
   function drawHead(id: BlockId, data: Block): void {
