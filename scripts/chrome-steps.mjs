@@ -375,6 +375,12 @@ export async function boardChromeSteps(harness) {
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, viewInput());
     },
     touch: (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }, viewInput()),
+    /** 往有焦点的框里打字；`key` 是按一下键（退格）。 */
+    type: (text) => cdp.send('Input.insertText', { text }, viewInput()),
+    key: async (key, code, keyCode) => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode }, viewInput());
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode }, viewInput());
+    },
   };
   const tools = chromeTools(h);
   const narrow = await ev('innerWidth < 640');
@@ -474,6 +480,37 @@ export async function boardChromeSteps(harness) {
   await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
 
   await step('chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', () => wishDraft(h, reloadView));
+
+  if (!IOS) await step('chrome-fix-area', '圈一片写批注：拖角上那一颗改大小，写着的字还在；重新载入以后也还在', async () => {
+    await tools.closeAll();
+    const near = "document.querySelector('.ca-chrome [data-comment-near-layer]')?.shadowRoot";
+    const words = () => ev(`${near}?.querySelector('textarea')?.value ?? null`);
+    const area = () => ev(`(() => { const grip = document.querySelector('.wb-area-grip')?.getBoundingClientRect(), dot = document.querySelector('.wb-area-origin')?.getBoundingClientRect(); return grip && dot && { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2, w: Math.round(grip.x - dot.x), h: Math.round(grip.y - dot.y) }; })()`);
+    const page = (await tools.boxes()).page;
+    const from = await until('空着的一块地方', () => ev(`(() => { for (let y = 90; y < ${page.h} - 260; y += 20) for (let x = 40; x < ${page.w} - 520; x += 20) {
+      const free = [[0, 0], [90, 60], [90, 0], [0, 60], [45, 30]].every(([dx, dy]) => { const node = document.elementFromPoint(x + dx, y + dy); return node?.closest('#root') && !node.closest('[data-wb-id], .ca-chrome'); });
+      if (free) return { x, y }; } return null; })()`));
+    await h.key('c', 'KeyC', 67);
+    await mouseDrag(from, 90, 60);
+    const before = await until('圈出来了', area);
+    await until('写字的框', async () => (await words()) !== null);
+    await h.type('圈着这一片写的');
+    await until('写上了', async () => (await words()) === '圈着这一片写的');
+    await mouseDrag(before, 70, 40);
+    const after = await until('圈大了', async () => { const now = await area(); return now && now.w > before.w + 40 && now; });
+    must((await words()) === '圈着这一片写的', '拉大以后字没了', await words());
+    await reloadView();
+    const PARKED = "document.querySelector('[data-comments-layer], [data-comment-layer]')?.shadowRoot?.querySelector('[data-comment-parked]')";
+    const pin = await until('没发的那条的标记', () => ev(`(() => { const r = ${PARKED}?.getBoundingClientRect(); return r?.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`), 5000);
+    await mouseClick(pin);
+    await until('重新载入以后字还在', async () => (await words()) === '圈着这一片写的');
+    await ev(`(() => { const field = ${near}.querySelector('textarea'); field.focus(); field.select(); })()`);
+    await h.key('Backspace', 'Backspace', 8);
+    await until('清空了', async () => (await words()) === '');
+    await h.escape();
+    await tools.wait('收起来了', '.ca-chrome [data-layer]', false);
+    return `从 ${before.w}×${before.h} 拉到 ${after.w}×${after.h}，字没丢`;
+  });
 
   if (!IOS) await step('chrome-fix-pen', '点画笔开层，Esc 收层，再点仍持笔，开着再点放下', async () => {
     const pen = '.ca-chrome .cc-bar [data-opens="pen"]';

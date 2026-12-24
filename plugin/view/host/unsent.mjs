@@ -102,7 +102,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     timer = null;
     const started = tick();
     const unsent = fit([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])]);
-    const said = fitWords([...words.values()], SPACE - JSON.stringify({ unsent, words: [] }).length);
+    const said = words.size === 0 ? [] : fitWords([...words.values()], SPACE - JSON.stringify({ unsent, words: [] }).length);
     const empty = unsent.length === 0 && said.length === 0;
     if (!empty || !blank) {
       try {

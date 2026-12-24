@@ -19,7 +19,8 @@ export function slot() {
           kept = structuredClone(value ?? null);
         },
       };
-      const unsent = createUnsent({ coda: () => coda, ...options });
+      // 钟不走：存底的间隔随存一次花多久放宽，用例不跟着机器快慢变。
+      const unsent = createUnsent({ coda: () => coda, tick: () => 0, ...options });
       const told = [];
       unsent.listen((result) => told.push(result));
       return { unsent, told, coda };

@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-old-version', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1303,6 +1303,30 @@ export async function proposalChecks(h) {
     await until('一步退回', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     await settled();
     return `「${await note() || '撤销后小字收了'}」；截图 ${picture}`;
+  });
+
+  await step('proposal-old-version', '开着面板去看旧版本：面板和效果都收起；点右上「调整」先回到现在再打开，拨到一半的还在', async () => {
+    await startOver();
+    await setProposals();
+    const start = await drawn();
+    await open('spacing');
+    await slideTo(0.9);
+    await until('「采纳」亮了', canAdopt);
+    const tried = await value();
+    const effect = JSON.stringify(await drawn());
+    if (effect === JSON.stringify(start)) throw new Error('没画出效果');
+    await h.hands.look((await h.hands.versions()).at(-1).n);
+    await until('面板收起了', async () => !(await blockOpen()));
+    await h.clickDeep('.ca-chrome .cc-tr [data-id="tune"]');
+    await until('回到现在、面板开了', async () => !(await h.hands.reviewing()) && (await blockOpen()));
+    await until('拨到一半的还在', async () => (await value()) === tried && (await canAdopt()));
+    await until('效果又画着', async () => JSON.stringify(await drawn()) === effect);
+    // 再去看一次，这回自己回来：面板没开，白板是原样的。
+    await h.hands.look((await h.hands.versions()).at(-1).n);
+    await h.hands.back();
+    equal('自己回来不带面板', await blockOpen(), false);
+    await until('效果停掉了', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}`;
   });
 
   await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {

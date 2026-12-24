@@ -1240,7 +1240,11 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
   useEffect(() => {
-    if (!standing || asked) field.current?.focus({ preventScroll: true });
+    const box = field.current;
+    if (!box || (standing && !asked)) return;
+    box.focus({ preventScroll: true });
+    // 上次写到一半的接着写：光标在最后，不在最前面。
+    box.setSelectionRange(box.value.length, box.value.length);
   }, [spot, standing, asked]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
   return (

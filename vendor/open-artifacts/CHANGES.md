@@ -15,7 +15,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 贴着出的那一层按谁放上去的来挂和收，换掉别人时先叫它收尾；切面板名字后焦点还在；进旧版本时收起开着的块，右上点开先回到现在；底边三颗再点的办法；组字时的键不当回车、Esc；程序滚的不算；按着的控件被换掉、触摸被取消都算松手；藏着的时候内容变短、滚不出来了就自己回来。 |
-| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片只收自己那一张；组字时的 Esc、回车留给输入法。 |
+| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片只收自己那一张；组字时的 Esc、回车留给输入法；写到一半的再打开，光标在最后。 |
 | `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 拉大圈起来的那一片，写着的字跟着走（`resizeDraft`）。 |
 | `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 「想怎么调」里没发的字和批注草稿一样按文件存（`localDrafts`），发出去只清发的那一段；控件拿掉时放开拖动，旧控件动不了新面板；组字时的键不当快捷键。 |
 | `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`chrome/bottom.ts`、`collab/EmptyBoard.tsx` | 画笔、形状、图片再点的办法；链接那一格、空白板的提示不认组字时的键；接上「想怎么调」的草稿。 |
