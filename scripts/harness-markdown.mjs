@@ -1809,12 +1809,27 @@ check('remark-follow', '批注跟着字走：人打字、助手改、两边撞�
   const row = await until('列表里还在', async () => (await each('[data-comments-panel] [data-comment-row]')).find((one) => one.includes('换个日子')));
   assert.ok(row.includes('原文已改动'), row);
   await click('[data-comments-panel] [data-comment-row]', '换个日子');
-  await until('气泡写明原文没了', async () => (await cards()).some((one) => one.includes('原文已改动')));
+  // 记着原话的那一条，卡片上写原话；列表那一行照旧是「原文已改动」。
+  await until('气泡写明原文没了', async () => (await each('[data-comment-said]')).join() === '原来说的是「周五发内测」，这几个字已经改掉了');
   await sleep(200);
   const apart = await ev(`(() => { const card = ${ALL}('[data-comment-card]')[0].getBoundingClientRect(), list = ${ALL}('[data-comments-panel]')[0]?.getBoundingClientRect(); return !list || !list.width || card.right <= list.left + 1 || card.left >= list.right - 1; })()`);
   assert.ok(apart, '气泡和「全部批注」叠在一起');
   await shot('detached');
   return row;
+});
+
+check('remark-said', '引着的字被改写后照样标着，气泡里写当初说的是什么；没改过的不写', async () => {
+  const name = await open('# 安排\n\n我们周五发内测。\n\n别的不动。\n');
+  const id = await remark('周五发内测', '换个日子？');
+  const said = () => each('[data-comment-said]');
+  await click(`[data-mark="${id}"]`);
+  await until('气泡开了', async () => (await cards()).some((one) => one.includes('换个日子')));
+  assert.deepEqual(await said(), []);
+  await agent(name, '周五发内测', '下周二发内测');
+  await until('跟到新字上', async () => (await lineOfMark(id)) === '我们下周二发内测。');
+  await until('气泡里写着原话', async () => (await said()).join() === '原来说的是「周五发内测」');
+  await shot('said');
+  return (await said()).join();
 });
 
 check('remark-undo', '把批注说的那句删掉再撤销：标记回来', async () => {
