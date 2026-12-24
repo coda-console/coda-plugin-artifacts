@@ -1,0 +1,55 @@
+// 参数文件（.tune）的格式说明（各成员见 index.mjs）。
+
+// 面板上参数文件自己的话（各项的用处见 markdown.mjs）。
+const PANEL_WORDS = Object.freeze({
+  gone: '要动的参数已经不在了',
+  unreadable: (list) => `参数文件收不下这些改动：${list.map(({ path, reason }) => `${path}（${reason}）`).join('、')}`,
+  unfit: () => '参数文件收不下这次改动，可以请助手改一改',
+  notReady: '现在还不能写进参数文件',
+  lagging: '参数文件的同步没跟上，请稍后再点一次',
+  stale: '参数刚变了，效果已经重算，再看一眼',
+  offline: '不确定写进去没有',
+  locked: '要动的内容锁着，这次什么都没写',
+  refused: '参数文件没收下这次改动，什么都没写',
+  recomputed: '参数变了，效果已按现在的重算',
+  unsaved: '还有没保存的改动',
+  unread: '采纳之前的样子还没读到，正在重试',
+  unsure: '还不确定写进去没有，连上就查',
+  landed: '刚才那次已经写进去了',
+  lost: '刚才那次没写进去，可以再点「采纳」',
+  lostAtRest: '刚才那次没写进去',
+});
+
+export const tune = Object.freeze({
+  name: 'tune',
+  extensions: ['.tune'],
+  editor: { page: './editor-tune/index.html', workers: null, global: 'codaTune' },
+  capabilities: ['params', 'live', 'comments', 'history', 'proposals'],
+  icon: 'M4 8h8M18 8h2M4 16h2M12 16h8M12 8a3 3 0 1 0 6 0a3 3 0 1 0-6 0M6 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+  words: { file: '参数文件', one: '这份参数文件' },
+  nameOf: (path) => path.split('/').pop().replace(/\.tune$/, '') || '参数文件',
+  titleOf: () => undefined,
+  conflictNotice: (event) => `文件在别处被改了，${event.id ? `参数 ${event.id} ` : ''}留的是文件里的那份。你写的那份在版本历史里`,
+  async connect({ id, session, comments, write, reportAs }) {
+    const [{ connectParams }, { connectLive }, { connectProposals }, { tuneFormat }, { tuneKit }] = await Promise.all([
+      import('../capabilities/params.mjs'), import('../capabilities/live.mjs'), import('../capabilities/proposals.mjs'),
+      import('../../../lib/formats/tune.mjs'), import('../../../lib/proposal/kits/tune.mjs'),
+    ]);
+    const { isPath, validate } = tuneFormat;
+    const live = connectLive({ id });
+    const format = { kit: tuneKit, apply: { isPath }, isGone: () => false, words: PANEL_WORDS };
+    const params = connectParams({ write, report: reportAs('params'), isPath, validate });
+    const proposals = connectProposals({ id, session, format, comments: comments.capability, outward: live.outward });
+    // 参数在前：改动先进清单，面板才听说有了新的一版。
+    return { params: { ...params, capability: { ...params.capability, words: PANEL_WORDS } }, proposals, live };
+  },
+  inspect: ({ path, documents }) => ({ params: { name: path, count: documents.filter((doc) => doc.path.startsWith('keys/')).length } }),
+  rendered: {
+    id: 'params-rendered', label: '参数清单', empty: '还没有打开参数文件',
+    look({ params: opened }) {
+      if (!opened) return null;
+      const rows = [...document.querySelectorAll('#root [data-key]')].filter((row) => row.getBoundingClientRect().height > 0).length;
+      return { ok: rows > 0 || opened.count === 0, detail: `${opened.name}：打开时 ${opened.count} 个参数，画出来 ${rows} 行` };
+    },
+  },
+});

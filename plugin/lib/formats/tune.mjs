@@ -158,8 +158,6 @@ function serialize(documents, context) {
 export const tuneFormat = Object.freeze({
   name: 'tune',
   extensions: ['.tune'],
-  // 首页、文件搜索不列它：视图还打不开。
-  unlisted: true,
   // 能把值推到运行中的画面上（lib/tuning.mjs）：propose 的回答带链接，服务多几条 live 路由。
   live: true,
   labels: { file: '参数文件', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },

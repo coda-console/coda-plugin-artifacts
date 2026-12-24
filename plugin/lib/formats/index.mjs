@@ -2,7 +2,7 @@
 //
 // 一个适配器（见 formats/board.mjs）：
 // - name、extensions（登记的扩展名）、labels（报错用的叫法：file、entity、persistedPaths）；
-// - unlisted（可选）：首页和文件搜索不列这种文件，报错里「能打开哪些」也不提它（视图还打不开的）；live（可选）：能把值推到运行中的画面上（tuning.mjs）；
+// - live（可选）：能把值推到运行中的画面上（tuning.mjs）；
 // - limits：{ entities（实体个数上限，超了不写回）, documentBytes（一个文档的 JSON 字节上限） }；
 // - isPath(path)：合法的文档路径；isPersisted(path)：进文件的文档（别的只在内存里，不算版本）；
 // - entityId(path)：计入限额的实体编号，别的路径为 null；countEntities(documents)；
@@ -68,13 +68,10 @@ export function registerFormat(format) {
 /** 适配器给知会的 editHint 这一行：函数就用适配层的 `toolName`（host.toolName）取，字符串照原样。 */
 export const editHintOf = (format, toolName) => (typeof format.editHint === 'function' ? format.editHint(toolName) : format.editHint);
 
-/** 报错里列给人看的格式：不含 unlisted 的。 */
-const offered = () => FORMATS.filter((one) => !one.unlisted);
-
 /** 名字（适配器的 name）对应的格式：打开入口的请求用名字说要哪一种。没有这个名字抛 invalid。 */
 export function formatNamed(name) {
   const format = FORMATS.find((one) => one.name === name);
-  if (!format) throw new BufferError('invalid', `format 应为 ${offered().map((one) => one.name).join('、')} 之一`);
+  if (!format) throw new BufferError('invalid', `format 应为 ${FORMATS.map((one) => one.name).join('、')} 之一`);
   return format;
 }
 
@@ -84,6 +81,6 @@ export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((ex
 /** 路径对应的格式；不是字符串或没有登记的扩展名抛 not_board。 */
 export function formatOf(path) {
   const format = typeof path === 'string' ? formatFor(path) : undefined;
-  if (!format) throw new BufferError('not_board', `只能打开 ${offered().flatMap((one) => one.extensions).join('、')} 文件`);
+  if (!format) throw new BufferError('not_board', `只能打开 ${FORMATS.flatMap((one) => one.extensions).join('、')} 文件`);
   return format;
 }

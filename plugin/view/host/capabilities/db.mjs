@@ -31,6 +31,7 @@
 //   再按 since=<seq>&epoch=<epoch> 连事件流。启动只等这份快照，不等事件流；事件流连不上照常退避重连。
 // - 订阅：模块的事件流（/files/<编号>/events），按行 JSON，先来一个 ping。别人的 change 交给 onChange（自己的按 origin 认出，不回声；碰到结果不明的路径的除外，见上），
 //   status、conflict、saved 等交给外壳（report）。
+// - 不带 seq 的事件（参数文件的 live：画面的状态）不参与续传：原样交给外壳，不碰位置。`stream`：格式要事件流另带的查询参数（{ live: 视图编号 }）。
 // - 断线自动重连：带上最后的位置（seq、epoch），模块补发缺的事件；续不上时模块发一条 reset，这里断开这条流、跑上面的例程。
 //   这时的重取有截止（STALL_MS），超时、关了就中止请求，当断线退避重试。断开（含第一次连就失败）都告诉外壳（connection: false）。
 //   刚取完快照又马上收到 reset（例如纪元一直在变）时按 RETRY_MS 退避，不来回重取。每条事件按 seq 只处理一次，不重复也不丢。
@@ -76,7 +77,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可送出一次。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
-export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS }) {
+export async function connectDb({ id, session, report, signal, stream: extra = {}, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS }) {
   // 这一页的写的标记，重连后不变。视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const base = `files/files/${id}`; // files 服务里的 /files/<编号>
@@ -226,6 +227,10 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       sync.resets += 1;
       return 'reset';
     }
+    if (event.seq === undefined) {
+      report(event);
+      return null;
+    }
     const position = sync.position;
     // 补发和已收到的重叠（不该发生）：同一条不处理第二次。
     if (position && event.epoch === position.epoch && event.seq <= position.seq) return null;
@@ -246,7 +251,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 连一次事件流，读到它结束、出错或收到 reset。回答 'reset' 或 null（流结束），出错时抛出。时序记进 sync.connections。
   async function listen() {
     const at = sync.position;
-    const query = at ? `?since=${at.seq}&epoch=${encodeURIComponent(at.epoch)}` : '';
+    const asked = new URLSearchParams({ ...(at ? { since: at.seq, epoch: at.epoch } : {}), ...extra }).toString();
+    const query = asked && `?${asked}`;
     const abort = (current = new AbortController());
     const trace = { start: Math.round(performance.now()), query, headers: null, status: null, chunks: [], count: 0, bytes: 0, end: null, reset: false, error: null };
     sync.connections.push(trace);

@@ -1,0 +1,13 @@
+{
+  "name": "coda-artifacts-tune-editor-build",
+  "private": true,
+  "description": "构建参数页（scripts/build-editor.mjs）用的第三方依赖。各编辑器分开锁，改一边不动另一边。不是插件清单，Coda 安装插件时不会装这些。",
+  "type": "module",
+  "dependencies": {
+    "zustand": "5.0.10",
+    "react": "19.2.4"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  }
+}

@@ -1,0 +1,130 @@
+// live 能力（OA 契约之外，我们加的）：参数文件接着的那个运行中的画面。形状见 runtime/src/capabilities.ts 的 LiveCapability，模块的路由见 docs/module-api.md 第 16 节。
+// - 状态：跟着文件的那条事件流走（{ type: 'live', live }，stream 让 db.mjs 连的时候带上这个视图的编号），自己不去问。
+// - allow、deny、reload：只有人在界面上点的才走这里；助手的工具、画面自己的网页都没有这条路。
+// - 看效果：outward 接 proposals.mjs 的「效果变了、收起了」。一次只有一个请求在路上，回来后只发最新的，拖得多快都不排长队；
+//   收回（release）也排在同一处，晚到的取值不会把已经收起的又放出来。
+//   对不上版本（409 stale）：不重发旧的，文件的改动会让面板重算，算出来再叫一次 drawn。没送到就隔一会儿再送；
+//   事件流断过，模块已经收回了这个视图试着的，连上后收到第一条状态（那时模块认得这个视图了）再发一次。
+import { ArtifactError } from '../errors.mjs';
+import { call } from '../service.mjs';
+
+const PREFIX = 'keys/';
+const RETRY_MS = [250, 500, 1000, 2000, 5000];
+
+/** 效果画着的整份取值：名字 → 值。 */
+export function valuesOf({ docs, changes }) {
+  const all = { ...docs, ...changes };
+  return Object.fromEntries(Object.entries(all).filter(([path, data]) => path.startsWith(PREFIX) && data !== null).map(([path, data]) => [path.slice(PREFIX.length), data.value]));
+}
+
+/** `id`：/open 回答的文件编号。回答 { capability, outward, stream, take(event), close() }。 */
+export function connectLive({ id, retryMs = RETRY_MS }) {
+  const base = `files/files/${id}/live`;
+  // 不是安全上下文，没有 crypto.randomUUID。
+  const view = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const listeners = new Set();
+  let state = null;
+  let back = true; // 事件流刚连上，还没收到这一次的状态
+  let wanted = { hide: true }; // 要模块那边是什么样：{ values, version } 或收回
+  let settled = wanted; // 已经送到的（或不用送了的）那一个
+  let shown = false; // 模块那边可能还放着这个视图试着的
+  let sending = false;
+  let wake = null;
+
+  const learn = (next) => {
+    state = next;
+    for (const listener of [...listeners]) listener();
+  };
+
+  async function pump() {
+    if (sending) return;
+    sending = true;
+    for (let failures = 0; wanted !== settled && !signal.aborted;) {
+      const one = wanted;
+      if (one.hide && !shown) {
+        settled = one;
+        break;
+      }
+      try {
+        if (one.hide) {
+          await call(`${base}/release`, { view }, { signal });
+          shown = false;
+        } else {
+          shown = true;
+          await call(`${base}/values`, { view, values: one.values, version: one.version }, { signal });
+        }
+        settled = one;
+        failures = 0;
+      } catch (error) {
+        if (signal.aborted) break;
+        // 版本对不上，等重算；取值本身不合的，再送也一样。
+        if (error.code !== 'unavailable' && !error.unknown) {
+          settled = one;
+          if (error.code !== 'stale') console.warn(`画面没有跟着变：${error.message}`);
+          continue;
+        }
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, retryMs[Math.min(failures++, retryMs.length - 1)]);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        wake = null;
+      }
+    }
+    sending = false;
+  }
+  const want = (next) => {
+    wanted = next;
+    pump();
+  };
+
+  const act = async (what, body) => {
+    try {
+      const answer = await call(`${base}/${what}`, body, { signal });
+      if (answer.live) learn(answer.live);
+      return answer;
+    } catch (error) {
+      throw new ArtifactError(error.code ?? 'unavailable', error.message);
+    }
+  };
+
+  return {
+    capability: {
+      /** 模块给的状态，还没到是 null。 */
+      state: () => state,
+      onChange(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      allow: async (port) => void (await act('allow', { port })),
+      deny: async (port) => void (await act('deny', { port })),
+      /** 让接着的画面重新载入；回答发给了几张。 */
+      reload: async () => (await act('reload', {})).pages,
+    },
+    outward: {
+      drawn: (effect) => want({ values: valuesOf(effect), version: effect.version }),
+      cleared: () => want({ hide: true }),
+    },
+    stream: { live: view },
+    take(event) {
+      if (event.type === 'connection') back = event.connected;
+      if (event.type !== 'live') return;
+      if (back) {
+        back = false;
+        // 断的时候模块已经收回了：画着的再送一次。
+        if (!wanted.hide) want({ ...wanted });
+        wake?.();
+      }
+      learn(event.live);
+    },
+    close() {
+      controller.abort();
+      wake?.();
+      listeners.clear();
+    },
+  };
+}

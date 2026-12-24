@@ -1,0 +1,146 @@
+// 参数页的测试页（tune-view.test.mjs）：真的模块（main.activate，转发口用空闲端口）、视图的整条接线（capabilities/index.mjs 的 connectFile
+// 按参数文件的格式说明接）、编辑器里的面板模型（tune-editor 的 panels.ts）。没有界面。
+import './blob-worker.mjs';
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import * as main from '../../plugin/main.mjs';
+import { connectFile } from '../../plugin/view/host/capabilities/index.mjs';
+import { tune } from '../../plugin/view/host/formats/tune.mjs';
+import { editorSource } from './editor.mjs';
+import { freePort, listen, targetOf, upstream, ask } from './live.mjs';
+import { kindOf, request, setup, waitFor } from './mock-coda.mjs';
+
+const SERVICE = 'coda-view://service/files/';
+export const editor = editorSource();
+const { tunePanels } = await editor('tune-editor/src/panels');
+
+export const FEEL = { gravity: 1800, jumpSpeed: 620, shake: 2, trail: true, title: '跳一跳' };
+
+/** 技能里的写法：两根滑杆，停在原处什么都不写。 */
+export const PANEL = {
+  title: '手感',
+  controls: [
+    { id: 'gravity', kind: 'slider', label: '重力', min: 600, max: 3600, step: 50, value: 1800 },
+    { id: 'crisp', kind: 'slider', label: '爽快', min: 0, max: 1, step: 0.01, value: 0 },
+  ],
+  compute: `(inputs, artifact, kit) => [
+    ...(inputs.gravity === 1800 ? [] : kit.set({ gravity: inputs.gravity })),
+    ...kit.toward({ shake: 12 }, inputs.crisp),
+  ]`,
+};
+
+/**
+ * open() 开一页（再开就是另一页），回答 { params, live, proposals, history, panels, events, close }。
+ * net：calls 收到的请求；refuse(part) 让这种请求回 503、lose(part) 做了不给回答、hold(part) 扣住请求，都回答撤掉的函数；drop() 断开全部事件流，offline 为真时连不上。
+ */
+export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\n`, panel = PANEL } = {}) {
+  const { workspace, state, mock } = await setup();
+  const path = join(workspace, 'feel.tune');
+  await writeFile(path, content);
+  const livePort = await freePort();
+  const game = await upstream();
+  const buffers = [];
+  const activate = async () => {
+    await main.activate(mock.coda, { livePort, heartbeatMs: 60_000 });
+    buffers.push(main.buffer);
+  };
+  await activate();
+  const pages = new Set();
+  const streams = new Set();
+  const rules = { refuse: new Set(), lose: new Set(), hold: new Map() };
+  const net = {
+    calls: [],
+    offline: false,
+    refuse: (part) => (rules.refuse.add(part), () => rules.refuse.delete(part)),
+    lose: (part) => (rules.lose.add(part), () => rules.lose.delete(part)),
+    hold(part) {
+      const { promise, resolve } = Promise.withResolvers();
+      rules.hold.set(part, promise);
+      return () => {
+        rules.hold.delete(part);
+        resolve();
+      };
+    },
+    drop() {
+      for (const controller of [...streams]) controller.abort();
+      streams.clear();
+    },
+  };
+  const hit = (set, route) => [...set].some((part) => route.includes(part));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const route = String(url).slice(SERVICE.length);
+    const method = init.method ?? 'GET';
+    const body = init.body === undefined ? undefined : JSON.parse(init.body);
+    net.calls.push({ method, route, body });
+    if (net.offline) throw new TypeError('Failed to fetch');
+    if (hit(rules.refuse, route)) return new Response(JSON.stringify({ error: { code: 'unavailable', message: '测试里不通' } }), { status: 503 });
+    for (const [part, gate] of [...rules.hold]) if (route.includes(part)) await gate;
+    const controller = new AbortController();
+    if (init.signal?.aborted) controller.abort();
+    init.signal?.addEventListener('abort', () => controller.abort(), { once: true });
+    if (/\/events(\?|$)/.test(route)) streams.add(controller);
+    const response = await request(mock.services.get('files'), method, `/${route}`, body, { signal: controller.signal });
+    if (hit(rules.lose, route)) throw new TypeError('Failed to fetch');
+    return response;
+  };
+  t.after(async () => {
+    for (const page of [...pages]) page.close();
+    await main.deactivate();
+    for (const buffer of buffers) await buffer.close().catch(() => {});
+    await game.close();
+    globalThis.fetch = realFetch;
+  });
+
+  const { id } = await (await request(mock.services.get('files'), 'POST', '/open', { session: 's1', path: 'feel.tune', format: 'tune' })).json();
+  const propose = (more = {}) => mock.invoke(kindOf('propose'), 'propose', { file: 'feel.tune', at: ['gravity'], say: '拖着试试', ...panel, ...more }, 's1');
+
+  async function open() {
+    const abort = new AbortController();
+    const events = [];
+    const parts = await connectFile({ id, session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
+    const caps = Object.fromEntries(tune.capabilities.map((name) => [name, parts[name].capability]));
+    const panels = tunePanels(caps.proposals, caps.params);
+    const page = {
+      ...caps, panels, events, sync: parts.db.sync,
+      /** 清单上：名字 → 值。 */
+      values: () => Object.fromEntries(caps.params.entries()),
+      /** 正试着的：名字 → 会变成的值。 */
+      trying: () => panels.effect() && Object.fromEntries(Object.entries(panels.effect()).map(([key, data]) => [key.slice(5), data?.value])),
+      close() {
+        if (!pages.delete(page)) return;
+        panels.close();
+        abort.abort();
+      },
+    };
+    pages.add(page);
+    await waitFor(() => caps.live.state()?.listening, '收到画面的状态');
+    return page;
+  }
+
+  return {
+    id, path, net, game, livePort, mock, propose, open,
+    onDisk: async () => JSON.parse(await readFile(path, 'utf8')),
+    external: (values) => writeFile(path, `${JSON.stringify(values, null, 2)}\n`),
+    async restart() {
+      await main.deactivate();
+      await main.buffer.close();
+      net.drop();
+      await activate();
+    },
+    /** 打开链接、点允许、接上一张画面。 */
+    async connectGame(page) {
+      await ask(livePort, `/__tune/open?file=${id}&port=${game.port}`);
+      await waitFor(() => page.live.state().pending.includes(game.port), '在等点头');
+      await page.live.allow(game.port);
+      assert.deepEqual(page.live.state().pending, []);
+      const target = await targetOf(livePort);
+      const screen = listen(livePort, target);
+      t.after(() => screen.close());
+      await waitFor(() => page.live.state().pages === 1, '画面接上');
+      return screen;
+    },
+    versions: async (page) => (await page.history.list()).versions,
+  };
+}

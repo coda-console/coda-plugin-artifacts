@@ -180,10 +180,10 @@ test('挂进缓冲层：不合规的值、超过个数和大小的写入整批�
   assert.equal(await read(), TEXT);
 });
 
-test('首页和文件搜索不列 .tune', async (t) => {
+test('首页和文件搜索列出 .tune', async (t) => {
   const { workspace } = await opened(t);
   await writeFile(join(workspace, 'notes.md'), '# 记\n');
   const { files } = await findFiles(workspace);
-  assert.deepEqual(files.map((one) => one.path).sort(), ['board.board.json', 'notes.md']);
-  assert.deepEqual((await findFiles(workspace, { query: 'tune' })).files, []);
+  assert.deepEqual(files.map((one) => one.path).sort(), ['board.board.json', 'feel.tune', 'notes.md']);
+  assert.deepEqual((await findFiles(workspace, { query: 'feel' })).files.map((one) => one.path), ['feel.tune']);
 });

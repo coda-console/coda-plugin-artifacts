@@ -29,6 +29,8 @@ const noop = () => () => {};
 /**
  * 接上一个文件：批注、版本、缓冲层（一条事件流），加上格式自己的那几项。`connect(ctx)`、`versionText` 是格式说明的同名成员，没有就只接公共的。
  * `ctx.comments` 是接好的批注，格式要换一种交法时回答自己的 `comments`（文档的锚在文字上）。
+ * `ctx.write(writes)`：经缓冲层写（db 能力的 write，保存状态、重发、对账都在它那里）；接好之后才能用。
+ * 格式的一项可以带 `stream`（事件流另带的查询参数），原样并进那一条流。
  * 一项能力报给外壳的（写有了结果等），别的几项也听得到：可调面板要等文字写完才有依据。
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
@@ -43,14 +45,16 @@ export async function connectFile({ id, session, target, signal, report, connect
     for (const [name, part] of Object.entries(own)) if (name !== from) part.take?.(event);
     tell(event);
   };
-  own = connect ? await connect({ id, session, signal, comments, reportAs: (name) => (event) => share(name, event) }) : {};
+  let db;
+  own = connect ? await connect({ id, session, signal, comments, write: (writes) => db.capability.write(writes), reportAs: (name) => (event) => share(name, event) }) : {};
   const closeOwn = () => {
     for (const part of Object.values(own)) part.close?.();
   };
   signal.addEventListener('abort', closeOwn, { once: true }); // 连到一半作废时也要停：它们有自己的重试
   if (signal.aborted) closeOwn();
-  const db = await connectDb({
+  db = await connectDb({
     id, session, signal,
+    stream: Object.assign({}, ...Object.values(own).map((part) => part.stream)),
     report(event) {
       if (signal.aborted) return;
       comments.take(event);

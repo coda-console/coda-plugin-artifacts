@@ -1,0 +1,190 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 参数文件上的可调面板（docs/runtime.md 第 4 节）：和格式无关的都在 editor-kit 的 proposals.ts，这里是参数文件自己的那几样。
+ *
+ * - 内容是一个参数一个文档；效果就是「哪几个参数会变成什么」，清单照着写 1800 → 3000，宿主拿去推给运行中的画面。
+ * - 采纳是这一页撤销里的一步：提交前占住位置，写成了填上（参数能力的 `place`）。
+ *
+ * 不碰页面。同时只开一块。
+ */
+import type { ParamsCapability, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability } from '@openartifactsai/runtime';
+import {
+  adoptedElsewhere, adoptionBook, goneFrom, overtake, panelStore, ProposalPanel, sameJson, writtenOver, type PanelState, type ProposalFormat,
+} from '@openartifactsai/editor-kit/proposals';
+import { adoptionOf, changesBetween, ownChange, stands, startOf, type TuneAdoption } from './changes.ts';
+
+export interface TunePanel {
+  proposal(): Proposal;
+  state(): PanelState;
+  subscribe(listener: () => void): () => void;
+  isEnabled(control: string): boolean;
+  /** 上次采纳改的还是那样。 */
+  stands(): boolean;
+  /** 不知道采纳写进去没有时说什么。 */
+  readonly unsure: string;
+  /** 动几个控件（预设是一次好几个），效果跟着变。 */
+  set(inputs: ProposalInputs): void;
+  reset(): void;
+  adopt(): Promise<void>;
+  /** 收起效果，取值留着。 */
+  dismiss(): void;
+  close(): void;
+}
+
+export interface TunePanels {
+  /** 打开这一块，原来开着的关掉；已经不在了是 `null`。 */
+  open(id: string): TunePanel | null;
+  /** 正试着的效果：路径 → 会变成的文档（`null`：没了）；没在试是 `null`。 */
+  effect(): ProposalChanges | null;
+  onEffect(listener: () => void): () => void;
+  /** 收起效果，取值留着；面板照样开着。 */
+  dismiss(): void;
+  close(): void;
+}
+
+class OpenPanel extends ProposalPanel<TuneAdoption> {
+  begin(): void {
+    this.start();
+  }
+}
+
+export function tunePanels(host: ProposalsCapability, params: ParamsCapability): TunePanels {
+  const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
+  const states = new Map<string, PanelState>();
+  const listeners = new Set<() => void>();
+  const watchers = new Set<() => void>();
+  const store = panelStore(
+    (id) => states.get(id),
+    (id, state) => {
+      states.set(id, state);
+      for (const listener of [...listeners]) listener();
+    },
+    (id) => listed(id) !== undefined,
+  );
+
+  let taken: ProposalArtifact | null = null;
+  const now = (): ProposalArtifact | null => {
+    if (!params.ready()) return null;
+    const docs = params.docs();
+    if (taken?.docs !== docs) taken = { docs, boxes: {} };
+    return taken;
+  };
+
+  let open: OpenPanel | null = null;
+  /** 画着的是哪一块的；关掉的面板晚来的「收起」不碰别的块的。 */
+  let shown: { by: string; changes: ProposalChanges } | null = null;
+  const draw = (next: typeof shown): void => {
+    if (!next && !shown) return;
+    shown = next;
+    for (const watcher of [...watchers]) watcher();
+  };
+  const clear = (by: string): void => {
+    if (shown?.by !== by) return;
+    host.cleared?.();
+    draw(null);
+  };
+
+  const words = params.words as unknown as ProposalFormat<TuneAdoption>['words'];
+  const formatOf = (id: string): ProposalFormat<TuneAdoption> => ({
+    now,
+    last: () => taken,
+    tidy: (docs) => docs,
+    ownChange,
+    adoptionOf,
+    standing: (adoptions, docs) => adoptions.findLast((one) => stands(one, docs)),
+    startOf,
+    overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
+    settle(_docs, changed) {
+      const unreadable = [...changed].flatMap(([path, data]) => {
+        const reason = data === null ? undefined : params.fits(path, data);
+        return reason === undefined ? [] : [{ path, what: path.slice(path.indexOf('/') + 1), reason }];
+      });
+      return { changes: changed, unreadable };
+    },
+    show(changes, at) {
+      if (open?.proposal.id !== id) return;
+      if (Object.keys(changes).length === 0) return clear(id);
+      host.drawn?.(id, { docs: at.docs, changes, version: params.version() });
+      draw({ by: id, changes });
+    },
+    clear: () => clear(id),
+    settleEdits: () => params.settled(),
+    caughtUp: () => params.caughtUp() && (params.version() ?? undefined) === host.version(),
+    begin(_proposal, at) {
+      const place = params.place();
+      return { adoption: adoptionOf, land: async ({ after }) => place.fill(at.docs, after), drop: () => place.drop() };
+    },
+    words,
+  });
+  const book = adoptionBook(formatOf(''), store);
+  let before = host.list();
+
+  const stops = [
+    params.onChange(() => open?.changed()),
+    host.onChange(() => {
+      const proposals = host.list();
+      const gone = goneFrom(before, proposals);
+      book.forget(gone);
+      for (const id of gone) states.delete(id);
+      adoptedElsewhere(store, Object.fromEntries(states), before, proposals, (proposal) => {
+        if (open?.proposal.id === proposal.id) void open.settleRest();
+      });
+      before = proposals;
+      overtake(book);
+      for (const listener of [...listeners]) listener();
+    }),
+  ];
+
+  const shut = (): void => {
+    const panel = open;
+    // 先收效果再换：它的「收起」要认得出是自己的。
+    panel?.close();
+    if (panel) clear(panel.proposal.id);
+    open = null;
+    listeners.clear();
+  };
+
+  return {
+    open(id) {
+      shut();
+      const proposal = listed(id);
+      if (!proposal) return null;
+      const panel = new OpenPanel(proposal, { format: formatOf(id), store, book, host: () => host });
+      open = panel;
+      panel.begin();
+      // 已经不在清单里的，关掉之前还是最后的样子。
+      let { state } = panel;
+      return {
+        proposal: () => listed(id) ?? proposal,
+        state: () => (listed(id) ? (state = panel.state) : state),
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        isEnabled: (control) => host.isEnabled(id, control, panel.state.inputs),
+        stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
+        unsure: words.unsure,
+        set: (inputs) => panel.set({ ...panel.state.inputs, ...inputs }),
+        reset() {
+          if (!panel.state.busy) panel.reset();
+        },
+        adopt: () => panel.adopt(),
+        dismiss: () => panel.putAside(null),
+        close() {
+          if (open === panel) shut();
+        },
+      };
+    },
+    effect: () => shown?.changes ?? null,
+    onEffect(listener) {
+      watchers.add(listener);
+      return () => watchers.delete(listener);
+    },
+    dismiss: () => open?.putAside(null),
+    close() {
+      shut();
+      for (const stop of stops) stop();
+      watchers.clear();
+    },
+  };
+}

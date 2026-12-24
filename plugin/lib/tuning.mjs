@@ -4,6 +4,8 @@
 // 页面拿到的 = 视图正在试的那份（有的话），否则文件里的。下面几种情况丢掉试的那份，页面跟回文件：
 // 视图 release（面板收起、还原）、那个视图的事件流全断了、文件里的值变了（采纳、撤销、恢复、外部改动）。
 // 两个视图同时拖，后到的算数。
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { formatFor } from './formats/index.mjs';
@@ -191,6 +193,24 @@ export function createTuning({ buffer, state, port, beatMs }) {
   return {
     /** 这个编号是不是能接画面的文件（事件流据此决定要不要带状态）。 */
     handles: async (id) => (await formatIfLive(id)) !== null,
+
+    /**
+     * 参数文件的快照按文件里的先后排（缓冲层按路径排，助手把相关的写在一起就看不出来了）；文件里还没有的接在最后，和写回时一样。
+     * 别的格式（看路径就知道，不为它们读盘）、读不出来时原样回答。
+     */
+    async arranged(id, snapshot) {
+      if (!snapshot.documents[0]?.path.startsWith(PREFIX)) return snapshot;
+      try {
+        const format = await formatIfLive(id);
+        if (!format) return snapshot;
+        const { checkout, path } = await readMeta(state, id);
+        const at = new Map([...format.parse(await readFile(join(checkout, path), 'utf8')).documents.keys()].map((one, i) => [one, i]));
+        const place = (one) => at.get(one.path) ?? Infinity;
+        return { ...snapshot, documents: snapshot.documents.toSorted((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b))) };
+      } catch {
+        return snapshot;
+      }
+    },
 
     /** 重启后把上次接着的画面开回来。开不成不影响别的。 */
     resume: () => live.resume().catch((error) => console.warn(`画面没能接回来：${error.message}`)),

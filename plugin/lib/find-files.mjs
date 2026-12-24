@@ -1,4 +1,4 @@
-// 工作目录里有哪些能打开的文件（boards 服务的 /files）：各种格式一起列（适配器标了 unlisted 的除外），最近改过的在前，能按名字和路径搜。
+// 工作目录里有哪些能打开的文件（boards 服务的 /files）：各种格式一起列，最近改过的在前，能按名字和路径搜。
 // - 目录在 git 仓库里时问 git（ls-files）：跟踪着的，加上没跟踪也没被忽略的；没有深度限制。里头套着的仓库、子模块各问各的。
 // - 不在仓库里、或 git 用不了时自己一层一层扫，最深 MAX_DEPTH 层，最多看 maxEntries 个目录项（大目录里列一次的开销有上限），浅的先扫。
 // - 两种办法都不进点开头的目录和装依赖的目录（仓库里跟踪着的 vendor/ 也不列），不跟随链接。
@@ -51,10 +51,7 @@ async function gitFiles(dir) {
 async function scan(checkout, maxEntries) {
   const paths = [];
   let truncated = false, skipped = 0, seen = 0;
-  const take = (path) => {
-    const format = formatFor(path);
-    if (format && !format.unlisted) paths.push(path);
-  };
+  const take = (path) => formatFor(path) && paths.push(path);
   let level = [{ rel: '', repository: await inRepository(checkout) }];
   for (let depth = 0; level.length > 0 && !truncated; depth++) {
     const below = [];

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -1159,6 +1159,79 @@ export interface ProposalsCapability {
   outcomeOf(operation: string): Promise<ProposalReceipt | null>;
   /** For a text artifact: what the host knows about texts that the panel needs. Absent for the board. */
   text?: TextProposals;
+  /**
+   * The editor shows the effect of proposal `id` now (again whenever that changes): `changes` over `docs`, which are
+   * version `version` (`null`: not known). A host that runs the artifact somewhere else shows it there too.
+   */
+  drawn?(id: string, effect: { docs: ProposalArtifact['docs']; changes: ProposalChanges; version: number | null }): void;
+  /** The effect was put away: adopted, put back, or its panel closed. */
+  cleared?(): void;
+}
+
+/* -------------------------------------------------------------------------- */
+/* params, live: a parameter file and the picture it drives (Coda Artifacts)   */
+/* -------------------------------------------------------------------------- */
+
+export type ParamValue = number | string | boolean;
+
+/** A place kept in the undo history for something written past {@link ParamsCapability.set} (an adopted proposal). */
+export interface ParamsPlace {
+  /** What was written: from `before` to `after`. */
+  fill(before: ProposalArtifact['docs'], after: ProposalArtifact['docs']): void;
+  drop(): void;
+}
+
+/** The values of a parameter file, and the person's own changes to them. */
+export interface ParamsCapability {
+  /** Whether the file has been read. */
+  ready(): boolean;
+  /** Every value by path (`keys/<name>` → `{ value }`), this page's own changes included; the same object while nothing changed. */
+  docs(): ProposalArtifact['docs'];
+  /** The same in the order of the file. */
+  entries(): [name: string, value: ParamValue][];
+  /** The version the values are as of, own changes that are still on their way aside. */
+  version(): number | null;
+  /** None of this page's changes is on its way. */
+  caughtUp(): boolean;
+  /** Resolves `true` once that is so, `false` when it takes too long or the page stops. */
+  settled(): Promise<boolean>;
+  /** Writes the person's change as one step; `false` when nothing differs. Throws, with words for the person, on a value the file cannot hold. */
+  set(values: Record<string, ParamValue>): boolean;
+  /** `waiting`: the latest step is an adoption of which it is not known yet whether it went in. */
+  canUndo(): boolean | 'waiting';
+  canRedo(): boolean | 'waiting';
+  undo(): boolean | 'waiting';
+  redo(): boolean | 'waiting';
+  place(): ParamsPlace;
+  /** Why the file cannot hold `data` at `path`; `undefined` when it can. */
+  fits(path: string, data: unknown): string | undefined;
+  /** `mine`: this page's person just changed something. `said`: words for the person (a change was refused). */
+  onChange(listener: (event: { mine?: boolean; said?: string }) => void): () => void;
+  /** What the panel says about a parameter file (the text's {@link TextProposals.words}, where they apply). */
+  words: Record<string, string>;
+}
+
+/** The running picture a parameter file drives (docs/module-api.md, section 16). */
+export interface LiveState {
+  listening: boolean;
+  problem: { code: string; message: string } | null;
+  current: number | null;
+  elsewhere: boolean;
+  pending: number[];
+  allowed: number[];
+  pages: number;
+  trying: boolean;
+}
+
+export interface LiveCapability {
+  /** `null` until the host has said. */
+  state(): LiveState | null;
+  onChange(listener: () => void): () => void;
+  /** Only ever on the person's own tap. */
+  allow(port: number): Promise<void>;
+  deny(port: number): Promise<void>;
+  /** Loads the picture again; resolves how many pages were told. */
+  reload(): Promise<number>;
 }
 
 /** What a page needs besides {@link ProposalsCapability} to run a proposal's panel on a text. Texts carry their own line breaks. */
@@ -1559,6 +1632,10 @@ export interface CapabilityMap {
   recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
+  /** Coda Artifacts: the values of a parameter file. */
+  params: ParamsCapability;
+  /** Coda Artifacts: the running picture they drive. */
+  live: LiveCapability;
   /** Coda Artifacts: web addresses open in the system's browser. */
   links: LinksCapability;
   doc: DocCapability;

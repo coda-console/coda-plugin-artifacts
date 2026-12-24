@@ -1,0 +1,101 @@
+// 参数页编辑器里不碰页面的几份：画面那一行怎么说、框里的字读成什么、采纳改了哪几个、旧版本怎么说。
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { editorSource } from './support/editor.mjs';
+
+const load = editorSource();
+const { statusOf } = await load('tune-editor/src/status');
+const { readField } = await load('tune-editor/src/field');
+const { adoptionOf, changesBetween, ownChange, stands, startOf } = await load('tune-editor/src/changes');
+const { createTuneVersions, describeVersion, readOld } = await load('tune-editor/src/old-version');
+
+const live = (more) => ({ listening: true, problem: null, current: null, elsewhere: false, pending: [], allowed: [], pages: 0, trying: false, ...more });
+
+test('画面那一行：六种情形，几样同时有时先说人现在最该知道的', () => {
+  const kinds = [
+    [null, 'wait', []],
+    [live({}), 'none', []],
+    [live({ pending: [5173] }), 'ask', ['allow', 'deny']],
+    [live({ current: 5173, allowed: [5173], pages: 1 }), 'on', []],
+    [live({ current: 5173, allowed: [5173] }), 'closed', []],
+    [live({ elsewhere: true, allowed: [5173] }), 'elsewhere', ['allow']],
+    [live({ elsewhere: true }), 'elsewhere', []],
+    [live({ problem: { code: 'port_busy', message: '本机的转发口被占用了' } }), 'problem', []],
+    // 同时
+    [live({ pending: [5173], current: 3000, allowed: [3000], pages: 1 }), 'ask', ['allow', 'deny']],
+    [live({ problem: { code: 'x', message: '坏了' }, pending: [5173] }), 'problem', []],
+    [live({ elsewhere: true, pending: [5173] }), 'ask', ['allow', 'deny']],
+  ];
+  for (const [state, kind, acts] of kinds) {
+    const status = statusOf(state);
+    assert.equal(status.kind, kind, JSON.stringify(state));
+    assert.deepEqual(status.acts.map((one) => one.do), acts);
+    if (kind !== 'wait') assert.ok(status.text);
+  }
+  assert.match(statusOf(live({ pending: [5173, 3000] })).text, /5173/);
+  assert.equal(statusOf(live({ elsewhere: true, allowed: [3000, 5173] })).acts[0].port, 5173, '换到最近点过头的那个');
+});
+
+test('框里的字：全角、逗号照认；不是数的说一句；没动过的不写', () => {
+  const read = (raw, was = 5, shown = String(was)) => readField(raw, was, shown);
+  for (const [raw, value] of [['12', 12], [' -3.5 ', -3.5], ['１２．５', 12.5], ['1,5', 1.5], ['−4', -4], ['.5', 0.5], ['1e3', 1000], ['+7', 7]]) assert.deepEqual(read(raw), { value }, raw);
+  for (const raw of ['5', '5.0', '', '  ']) assert.deepEqual(read(raw), { same: true }, raw);
+  for (const raw of ['abc', '1 2', '0x10', 'Infinity', '--1', '1e999']) assert.ok('problem' in read(raw), raw);
+  assert.deepEqual(read('5', 9, '5'), { same: true }, '打开以后别人改成了 9：没动过就不写回 5');
+  assert.deepEqual(readField('', '跳', '跳'), { value: '' });
+  assert.deepEqual(readField('12', '跳', '跳'), { value: '12' });
+});
+
+const docsOf = (values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [`keys/${name}`, { value }]));
+const own = { version: 2, inputs: {} };
+
+test('采纳改了哪几个：退回第一次之前；还停着的才算停着', () => {
+  const [a, b, c] = [{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 3, y: 5 }].map(docsOf);
+  const first = ownChange(own, a, b);
+  assert.deepEqual([...first.pairs], [['keys/x', [1, 2]]]);
+  const second = adoptionOf(own, b, c, first);
+  assert.deepEqual(Object.fromEntries(second.pairs), { 'keys/x': [1, 3], 'keys/y': [1, 5] });
+  assert.equal(stands(second, c), true);
+  assert.equal(stands(second, b), false);
+  assert.deepEqual(startOf(second, { docs: { ...c, 'keys/z': { value: 9 } }, boxes: {} }).docs, { ...a, 'keys/z': { value: 9 } });
+  assert.deepEqual(startOf(ownChange(own, {}, a), { docs: a, boxes: {} }).docs, {}, '采纳加的，退回去就没有');
+});
+
+test('随机：差异套回去就是后来那份；连着采纳几次，退回去就是第一次之前（期间别人动的留着）', () => {
+  let s = 7;
+  const roll = (n) => Math.floor(((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648) * n);
+  const some = () => Object.fromEntries(['a', 'b', 'c', 'd'].flatMap((name) => (roll(5) === 0 ? [] : [[name, roll(3)]])));
+  const over = (docs, changes) => {
+    const next = { ...docs };
+    for (const [path, data] of Object.entries(changes)) data === null ? delete next[path] : (next[path] = data);
+    return next;
+  };
+  for (let round = 0; round < 2000; round += 1) {
+    const steps = [some(), some(), some(), some()].map(docsOf);
+    let adoption;
+    for (let i = 1; i < steps.length; i += 1) {
+      assert.deepEqual(over(steps[i - 1], changesBetween(steps[i - 1], steps[i])), steps[i]);
+      adoption = adoptionOf(own, steps[i - 1], steps[i], adoption);
+    }
+    assert.equal(stands(adoption, steps.at(-1)), true);
+    const now = { ...steps.at(-1), 'keys/别人加的': { value: round } };
+    assert.deepEqual(startOf(adoption, { docs: now, boxes: {} }).docs, { ...steps[0], 'keys/别人加的': { value: round } });
+  }
+});
+
+test('版本列表那一行：改了哪几个，多了只说个数；恢复出来的由列表写', () => {
+  const files = (names, op = 'modified') => names.map((name) => ({ path: `db/keys/${name}`, op }));
+  assert.equal(describeVersion({ files: files(['gravity']) }), '改了 gravity');
+  assert.equal(describeVersion({ files: files(['a', 'b'], 'added') }), '加了 a、b');
+  assert.equal(describeVersion({ files: files(['a', 'b', 'c'], 'deleted') }), '去掉了 3 个参数');
+  assert.equal(describeVersion({ files: [...files(['a'], 'added'), ...files(['b'])] }), '改了 a、b');
+  assert.equal(describeVersion({ files: files(['a']), restoredFrom: 2 }), '');
+  assert.equal(describeVersion({ files: [] }), '');
+});
+
+test('读旧版本：只认参数，值照原来的类型；恢复一个走就地改那条路', async () => {
+  const old = { 'db/keys/gravity': { value: 900 }, 'db/keys/trail': { value: false }, 'db/other': {} };
+  const history = { files: async () => Object.fromEntries(Object.keys(old).map((path) => [path, 'h'])), read: async (_n, path) => JSON.stringify(old[path]) };
+  assert.deepEqual([...(await readOld(history, 3))], [['gravity', 900], ['trail', false]]);
+  assert.equal(typeof createTuneVersions().open, 'function');
+});

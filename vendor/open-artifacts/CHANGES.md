@@ -5,8 +5,18 @@
 - Open Artifacts 以 Apache-2.0 许可发布（见 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
 - 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向本清单。
 - 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
-- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
+
+## 2026-12-24：参数页（`.tune`）
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `tune-editor/`（新增） | 参数文件的编辑器：一行画面状态、一张参数清单，点值就地改，正试着的写成 `1800 → 3000`。不用 React，界面外框和看旧版本用 `editor-kit` 的。`panels.ts` 把公用面板接到参数上，还没有界面。 |
+| `runtime/src/capabilities.ts` | 新增 `params`（现在的值、就地改、撤销重做）和 `live`（画面的状态，允许、不接、重新载入）两项能力；`ProposalsCapability` 加可选的 `drawn`、`cleared`：编辑器把效果画上了、收起了各叫一次，宿主据此往外发。 |
+| `editor-kit/src/versions.ts`（新增）、`editor-kit/package.json` | 看旧版本的控制器单独一个出口 `@openartifactsai/editor-kit/versions`，只要它的编辑器不把整包带进来。 |
 
 ## 2026-12-24：文档的底边、选中条、旧版本接到外框上
 

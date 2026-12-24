@@ -256,7 +256,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && action === 'seen') return json(await viewSeen(seenFor(buffer, state), state, id, await readBody(request)));
       if (files === 'files' && rest.length === 0) {
-        if (request.method === 'GET' && action === 'snapshot') return json(await buffer.snapshot(id));
+        if (request.method === 'GET' && action === 'snapshot') {
+          const snapshot = await buffer.snapshot(id);
+          return json(tuning ? await tuning.arranged(id, snapshot) : snapshot);
+        }
         if (request.method === 'POST' && action === 'write') {
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
