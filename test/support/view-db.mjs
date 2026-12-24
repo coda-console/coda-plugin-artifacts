@@ -23,9 +23,10 @@ export const SERVICE = 'coda-view://service/';
  * net.answerSnapshot 是函数时，下一个请求不交给模块，回答它给的 Response（可以是 Promise），不管请求有没有被中止（回答已经在路上）；
  * net.holdSnapshot 为真时，请求一直不回答，直到被中止（中止了就失败，含到达前就已中止的）：net.abortedSnapshots 数被中止的，net.nextAbort() 下一次中止时兑现。
  * `stallMs` 交给 connectDb（事件流和后台重取快照的截止），`readMs` 也是（读和对账取快照的时限）。
+ * `unsent` 也是（留底的那一格，见 support/kept.mjs；要在 prepare 里先 opened）。
  * `prepare({ buffer, comments, id, net, takers })`：连上之前先做（准备批注、没写回的改动，挡住事件流，接上要收启动那份快照的）。
  */
-export async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs, attemptMs, limitMs, prepare = async () => {} } = {}) {
+export async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs, attemptMs, limitMs, unsent, prepare = async () => {} } = {}) {
   const env = await setup();
   const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   const comments = createComments({ host: env.mock.host, state: env.state, buffer });
@@ -127,7 +128,7 @@ export async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs,
     for (const take of takers) take(event);
   };
   await prepare({ buffer, comments, id, net, takers });
-  const db = await connectDb({ id, session: 's1', report, signal, stallMs, readMs, attemptMs, limitMs });
+  const db = await connectDb({ id, session: 's1', report, signal, stallMs, readMs, attemptMs, limitMs, unsent });
   t.after(async () => {
     db.close();
     globalThis.fetch = realFetch;

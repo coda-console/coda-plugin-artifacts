@@ -9,7 +9,7 @@
 import { isComposingKey } from '@openartifactsai/ui';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { ProposalInputs } from '@openartifactsai/runtime';
-import type { PanelBody, TuneBody, Wish } from '../tune/body.ts';
+import type { PanelBody, TuneBody } from '../tune/body.ts';
 import { watchFit } from '../tune/fit.ts';
 import { Button, cn, Icon } from './cds/cds.tsx';
 import { CommentsLayer } from './cds/layer.tsx';
@@ -32,6 +32,7 @@ export interface TuneBlockActions {
   onThread?(thread: string): void;
   /** 还没有面板时发出去一句话；没发成回 `false`，字留着。 */
   onWish(text: string): Promise<boolean>;
+  onWishText(text: string): void;
   /** 那句话写下了但没送到，再送一次。 */
   onResend(thread: string): void;
   /** 焦点在控件上时按的键（撤销键要退内容的）。 */
@@ -129,20 +130,11 @@ function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { bo
   );
 }
 
-function Empty({ wish, readOnly, onWish, onResend, onThread }: { wish: Wish | null; readOnly: boolean } & Pick<TuneBlockActions, 'onWish' | 'onResend' | 'onThread'>): ReactNode {
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const busy = sending || wish?.state === 'sending';
-  const send = async (): Promise<void> => {
-    const said = text.trim();
-    if (!said || busy) return;
-    setSending(true);
-    setFailed(false);
-    const sent = await onWish(said).catch(() => false);
-    setSending(false);
-    if (sent) setText('');
-    else setFailed(true);
+function Empty({ wish, readOnly, text, failed, onWishText, onWish, onResend, onThread }:
+  Extract<TuneBody, { kind: 'empty' }> & Pick<TuneBlockActions, 'onWishText' | 'onWish' | 'onResend' | 'onThread'>): ReactNode {
+  const busy = wish?.state === 'sending';
+  const send = (): void => {
+    if (text.trim() && !busy) void onWish(text);
   };
   return (
     <div className="cds-tune-block-scroll">
@@ -155,7 +147,7 @@ function Empty({ wish, readOnly, onWish, onResend, onThread }: { wish: Wish | nu
             placeholder="想怎么调？比如卡片疏一点还是密一点"
             rows={2}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => onWishText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || isComposingKey(event.nativeEvent)) return;
               event.preventDefault();
@@ -201,12 +193,12 @@ export function TuneBlockContent({ body, paint, lit, typing, ...actions }: TuneB
       data-tune-panel=""
       data-state={body.kind}
       aria-label="调整"
-      onKeyDown={(event) => !event.defaultPrevented && !(event.target as HTMLElement).matches('input[type="text"]') && actions.onKeyDown?.(event)}
+      onKeyDown={(event) => !event.defaultPrevented && !isComposingKey(event.nativeEvent) && !(event.target as HTMLElement).matches('input[type="text"], textarea') && actions.onKeyDown?.(event)}
     >
       {body.kind === 'panel' ? (
         <Panel key={body.id} body={body} paint={paint} lit={lit} typing={typing} {...actions} onPreset={stay(actions.onPreset)} onAdopt={stay(actions.onAdopt)} onReset={stay(actions.onReset)} {...(actions.onUndo ? { onUndo: stay(actions.onUndo) } : {})} onRedo={stay(actions.onRedo)} />
       ) : body.kind === 'empty' ? (
-        <Empty wish={body.wish} readOnly={body.readOnly} onWish={actions.onWish} onResend={actions.onResend} onThread={actions.onThread} />
+        <Empty {...body} onWishText={actions.onWishText} onWish={actions.onWish} onResend={actions.onResend} onThread={actions.onThread} />
       ) : null}
     </section>
   );

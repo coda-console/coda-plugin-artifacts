@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：传输层加可选的 unsent（没确认的改动，宿主留底用）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The document store the live sync engine talks to, and the clock it runs on.
  *
@@ -69,6 +69,13 @@ export interface SyncListing extends Partial<SyncOrder> {
   documents: SyncDocument[];
 }
 
+/** A change the store has not confirmed: as it would be written, on what (`undefined`: no such document), and whether it is being written now. */
+export interface SyncUnsent {
+  write: SyncWrite;
+  base: Record<string, unknown> | undefined;
+  sent: boolean;
+}
+
 /**
  * A document store with change notifications. Writes are all or nothing and
  * are never echoed back through {@link SyncTransport.onChange}.
@@ -82,6 +89,12 @@ export interface SyncTransport {
   listing?(collection: string): Promise<SyncListing>;
   /** Applies a batch in order, all or nothing; resolves with a {@link SyncReceipt} when the store keeps an order. */
   write(writes: SyncWrite[]): Promise<SyncReceipt | void>;
+  /**
+   * Told every change not confirmed yet (each document's: the one being
+   * written, then the one waiting; oldest edit first) whenever that changes,
+   * so a host can keep them should the page go away. Empty: all confirmed.
+   */
+  unsent?(changes: readonly SyncUnsent[]): void;
   /** Subscribes to changes made by anyone else; returns an unsubscribe function. */
   onChange(listener: (event: SyncChangeEvent) => void): () => void;
 }

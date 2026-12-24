@@ -149,9 +149,9 @@ export function LinkBox({ href, sections, focus, onSet }: LinkBoxProps) {
           }}
           // 拼音选字的回车不是提交。
           onKeyDown={(event) => {
-            if (event.key !== 'Enter') return;
+            if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
             event.preventDefault();
-            if (!isComposingKey(event.nativeEvent)) set(draft);
+            set(draft);
           }}
         />
         {draft.trim() !== now ? <button type="button" className="wb-tools-button" data-main="" onClick={() => set(draft)}>{draft.trim() === '' ? '移除' : '好'}</button> : now !== '' ? <button type="button" className="wb-tools-button" onClick={() => set(null)}>移除</button> : null}

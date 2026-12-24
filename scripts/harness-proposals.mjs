@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-old-version', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -821,6 +821,25 @@ export async function proposalChecks(h) {
     return facts.join('；');
   });
 
+  await step('proposal-redo-recipient', '白板请重做：更换助手后同一条消息交给新会话', async () => {
+    await startOver();
+    await setProposals();
+    const thread = threads.spacing;
+    const before = h.told.length;
+    await evaluate(view(), `(async () => {
+      const host = await openartifacts.use('proposals');
+      const recipients = await openartifacts.use('recipients');
+      await recipients.refresh();
+      if (!recipients.choose(${JSON.stringify(h.SESSION)})) throw Error('选不到本会话');
+      const panel = host.list().find((p) => p.thread === ${JSON.stringify(thread)});
+      if (!await host.askRedo(panel.id)) throw Error('第一次没有送到');
+      if (!recipients.choose(${JSON.stringify(h.OTHER)})) throw Error('选不到第二个会话');
+      if (!await host.askRedo(panel.id)) throw Error('第二次没有送到');
+      recipients.choose(${JSON.stringify(h.SESSION)});
+    })()`);
+    equal('收件人', h.told.slice(before).map(({ session }) => session), [h.SESSION, h.OTHER]);
+  });
+
   await step('proposal-outside', '看效果时助手改了白板：按现在的样子重算，写一行小字；人自己动了也一样', async () => {
     await startOver();
     await setProposals();
@@ -1305,6 +1324,35 @@ export async function proposalChecks(h) {
     return `「${await note() || '撤销后小字收了'}」；截图 ${picture}`;
   });
 
+  await step('proposal-old-version', '开着面板去看旧版本：面板和效果都收起；点右上「调整」先回到现在再打开，拨到一半的还在', async () => {
+    await startOver();
+    await setProposals();
+    const start = await drawn();
+    await open('spacing');
+    await slideTo(0.9);
+    await until('「采纳」亮了', canAdopt);
+    const tried = await value();
+    const effect = JSON.stringify(await drawn());
+    if (effect === JSON.stringify(start)) throw new Error('没画出效果');
+    await h.hands.look((await h.hands.versions()).at(-1).n);
+    await until('面板收起了', async () => !(await blockOpen()));
+    await h.clickDeep('.ca-chrome .cc-tr [data-id="tune"]');
+    await until('回到现在、面板开了', async () => !(await h.hands.reviewing()) && (await blockOpen()));
+    // 一次给了好几块，先开的是没看过的那块（docs/design.md「右上」）：按名字切回刚才那块。
+    const mine = (await h.proposals.list(id)).proposals.find((one) => one.thread === threads.spacing).id;
+    const tab = `.ca-chrome [data-block="tune"] [data-id="${mine}"]`;
+    await evaluate(view(), `document.querySelector(${JSON.stringify(tab)}).scrollIntoView({ block: 'nearest', inline: 'center' })`);
+    await h.clickDeep(tab);
+    await until('拨到一半的还在', async () => (await value()) === tried && (await canAdopt()));
+    await until('效果又画着', async () => JSON.stringify(await drawn()) === effect);
+    // 再去看一次，这回自己回来：面板没开，白板是原样的。
+    await h.hands.look((await h.hands.versions()).at(-1).n);
+    await h.hands.back();
+    equal('自己回来不带面板', await blockOpen(), false);
+    await until('效果停掉了', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}`;
+  });
+
   await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {
     await startOver();
     await setProposals();
@@ -1312,12 +1360,26 @@ export async function proposalChecks(h) {
     await open('spacing');
     await slideTo(0.9);
     await until('「采纳」亮了', canAdopt);
+    const cornersAway = () => evaluate(view(), 'window.__codaArtifacts.chrome.state.get().away');
+    if (h.IOS) {
+      await evaluate(view(), `(() => {
+        const track = ${DEEP}('[data-tune-panel] .cds-tune-slider')[0];
+        const { left, top, width, height } = track.getBoundingClientRect();
+        for (const [type, offset] of [['pointerdown', 0], ['pointermove', 12]]) {
+          track.dispatchEvent(new PointerEvent(type, { pointerId: 41, pointerType: 'touch',
+            clientX: left + width * 0.7 + offset, clientY: top + height / 2, button: 0,
+            bubbles: true, composed: true, cancelable: true }));
+        }
+      })()`);
+      await until('按住滑杆藏起四角', cornersAway);
+    }
     await h.tool('propose', { file: FILE, thread: threads.spacing, say: '再给一块。', ...panels.spacing, title: '再宽一档的间距' });
     // 名字在那一块的头上（几块时是一排名字里选中的那个）。
     await until('换成了新的', () => evaluate(view(), `(() => { const block = ${BLOCK}; return (block?.querySelector('[role="tab"][aria-selected="true"]') ?? block)?.textContent.includes('再宽一档的间距') ?? false; })()`));
     equal('只有一块', await evaluate(view(), `${h.DEEP}('[data-tune-panel]').length`), 1);
     await until('效果恢复原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     equal('新的一块还没碰过', [await value(), await canAdopt()], ['48 px', false]);
+    if (h.IOS) await until('旧控件没有松手事件，四角也能回来', async () => !(await cornersAway()));
     await slideTo(0.2);
     await until('新的能调', canAdopt);
     return `截图 ${await shot('14-replaced')}`;

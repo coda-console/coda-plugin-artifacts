@@ -3,7 +3,7 @@
  * 调整：右上的数和点、面板那一块（`docs/design.md`「调整」）。开哪一块、什么时候开关在 editor-kit 的 `tune/dock.ts`；
  * 面板对白板做什么在 `collab/proposal-panel.ts`；这里把两边接上。
  */
-import { WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
+import { localDrafts, WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel } from '@openartifactsai/editor-kit/tune';
@@ -19,6 +19,7 @@ import { boardToScreen } from '../lib/camera.ts';
 import { redo, undo } from '../services/commands.ts';
 import { undoKeyCommand } from '../services/keyboard.ts';
 import { maybeSession } from '../services/session.ts';
+import { boardScope } from '../services/storage-scope.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
@@ -111,7 +112,7 @@ export function connectTune(chrome: Chrome): () => void {
       const stops = [
         useProposals.subscribe(changed),
         useComments.subscribe((state, before) => {
-          if (state.threads !== before.threads || state.available !== before.available) changed();
+          if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) changed();
         }),
         useSelection.subscribe((state, before) => {
           if (state.ids !== before.ids) changed();
@@ -137,10 +138,13 @@ export function connectTune(chrome: Chrome): () => void {
     open: openPanel,
     see: panels.seePanel,
     redo: panels.redoPanel,
+    recipient: () => useComments.getState().recipients?.chosen,
     forget: panels.forgetPanels,
+    wishDraft: localDrafts(`tune:${boardScope()}`),
     async wish(text) {
       const comments = maybeSession()?.comments;
       if (!comments) return false;
+      const send = boardComments.prepareSend();
       let thread: CommentThread;
       try {
         thread = await comments.create({ anchor: WHOLE_ARTIFACT, label: boardComments.labelOf(boardComments.wholeArtifact()!), location: {}, text, wants: 'panel' });
@@ -148,7 +152,7 @@ export function connectTune(chrome: Chrome): () => void {
         return false;
       }
       // 没送到的批注上看得出来，那一行给「再发一次」。
-      if (boardComments.canSendToAgent()) await boardComments.sendToAgent(thread.id);
+      await send?.(thread.id);
       return true;
     },
     resend: (thread) => void boardComments.sendToAgent(thread),

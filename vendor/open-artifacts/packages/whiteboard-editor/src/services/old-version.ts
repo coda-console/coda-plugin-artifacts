@@ -183,5 +183,5 @@ export function createBoardVersions(host: OldVersionHost): BoardVersions {
 
 /** The history as this viewer may use it: one who may not edit restores nothing, whatever the host's listing says. */
 export function historyFor(history: HistoryCapability, mayRestore: boolean): HistoryCapability {
-  return mayRestore ? history : { ...history, list: async () => ({ ...(await history.list()), canRestore: false }) };
+  return mayRestore ? history : { ...history, list: async (options) => ({ ...(await history.list(options)), canRestore: false }) };
 }

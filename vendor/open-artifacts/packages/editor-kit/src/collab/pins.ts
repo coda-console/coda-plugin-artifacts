@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：图钉按压不压字挑摆在点的哪一边。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Pin geometry shared by every editor's comments. Pure.
  *
@@ -84,4 +85,19 @@ export function spreadPins(points: readonly Point[], gap = 20): Point[] {
 export function cardPosition(pin: Point, viewport: { width: number; height: number }, card = { w: 288, h: 320 }): Point {
   const right = pin.x + 18 + card.w <= viewport.width - 8;
   return { x: right ? pin.x + 18 : Math.max(8, pin.x - 14 - card.w), y: Math.max(8, Math.min(pin.y - 8, viewport.height - card.h)) };
+}
+
+/** Which way a pin lies from the point its corner is on. */
+export type PinSide = 'below' | 'above' | 'below-left' | 'above-left';
+
+/** The sides, in the order they are tried. */
+export const PIN_SIDES: readonly PinSide[] = ['below', 'above', 'below-left', 'above-left'];
+
+/**
+ * The side a pin takes: the one it has while that is still clear, so that it does not jump back and forth as the view
+ * moves; else the first clear one. With none clear it stays where it is (`preferred` for a pin not placed yet).
+ */
+export function choosePinSide(clear: (side: PinSide) => boolean, had: PinSide | undefined, preferred: PinSide): PinSide {
+  if (had !== undefined && clear(had)) return had;
+  return PIN_SIDES.find(clear) ?? had ?? preferred;
 }

@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { MOVES, SCENES, pathTo } from '../test/support/board-tools-moves.mjs';
 
-export const TOOLS_CHECKS = ['tools-bar', 'tools-put', 'tools-follow', 'tools-steps', 'tools-review-fits', ...(process.argv.includes('--ios') ? ['tools-undo-clear'] : []), 'tools-typing', 'tools-link', 'tools-others', 'tools-menu', 'tools-drag', 'tools-pen', 'tools-steady', 'tools-sticker', 'tools-moves'];
+export const TOOLS_CHECKS = ['tools-bar', 'tools-put', 'tools-follow', 'tools-steps', 'tools-review-fits', ...(process.argv.includes('--ios') ? ['tools-undo-clear'] : []), 'tools-typing', 'tools-link', 'tools-others', 'tools-menu', 'tools-drag', 'tools-pen', 'tools-steady', 'tools-sticker', 'tools-eye', 'tools-moves'];
 
 const BOARD = 'tools.board.json';
 const shape = (id, x, y, more = {}) => ({ type: 'shape', kind: 'rounded', id, x, y, w: 180, h: 100, color: 'blue', text: `形状 ${id}`, ...more });
@@ -601,6 +601,176 @@ export async function toolsChecks(h) {
   });
 
   // 对照表（test/support/board-tools-moves.mjs）逐行在真页面上走一遍：照它说的一颗颗点过去，最后那颗露在外面、点得到，几下和表里一样。最后一下不点，办得成办不成别的步骤和单测查。
+  await step('tools-eye', '右上的眼睛藏、显批注标记：有标记或正藏着才在；点了当场生效，气泡和正在打的字不动；不和左上叠', async () => {
+    const path = 'eye.board.json';
+    await writeFile(join(h.WORKSPACE, path), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '一块名字起得很长很长、用来看左上会不会和右上叠住的白板', items: ITEMS }, null, 2));
+    await go(path);
+    const id = (await h.buffer.open({ session: h.SESSION, path })).id;
+    const EYE = '.ca-chrome .cc-tr [data-id="marks"]';
+    const eye = () => ev(`(() => { const node = document.querySelector('${EYE}'); return node?.getClientRects().length ? node.getAttribute('aria-label') : null; })()`);
+    const pins = () => ev(`${h.DEEP}('[data-comment-pin]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length`);
+    const count = () => ev(`document.querySelector('.ca-chrome .cc-tr [data-id="comments"] .cc-count')?.textContent ?? ''`);
+    /** 「批注」那颗的右边缘和上边：它上面的数一出来按钮会变宽，这两样不该动。 */
+    const corner = () => ev(`((r) => Math.round(r.right) + ',' + Math.round(r.top))(document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').getBoundingClientRect())`);
+    const card = () => h.deepHas('[data-comment-near-layer]');
+    const fold = async () => { for (let i = 0; i < 3 && await card(); i += 1) await ui.escape(); await until('气泡收了', async () => !(await card())); };
+    const say = (ids, more = '') => ev(`codaBoard.say({ kind: 'elements', ids: ${JSON.stringify(ids)} }${more})`);
+    const note = (text) => `, { text: '${text}', send: false }`;
+    /** 正在打字的那个框（在影子树里也找得到）里是什么；焦点不在框里回答 null。 */
+    const typing = () => ev(`(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.matches('textarea') ? node.value : null; })()`);
+    const threads = async () => (await h.comments.list(id)).threads;
+    const rows = () => h.deepHas('[data-comment-row]');
+    const openFromList = async () => {
+      if (!(await rows())) await ui.comments();
+      await until('列表里有这一条', rows);
+      await h.mouseClick(await h.deepCenter('[data-comment-row]'));
+    };
+    const closeList = async () => {
+      if (await ui.has('.ca-chrome [data-id="close-block"]')) await ui.click('.ca-chrome [data-id="close-block"]');
+    };
+    try {
+      await until('右上出来了', () => ui.has('.ca-chrome .cc-tr [data-id="comments"]'));
+      // 一条批注都没有：没有眼睛。
+      must(await eye() === null, '没有批注也摆着眼睛', await eye());
+      const before = await corner();
+      // 正在写的第一条不算；记下以后才出，另两颗不挪位置。
+      await say(['s1']);
+      await until('开出留话框', async () => (await typing()) !== null);
+      await sleep(300);
+      must(await eye() === null, '第一条还在写，就摆出了眼睛');
+      await ui.escape();
+      await say(['s1'], note('第一条'));
+      await until('记下以后出了眼睛', async () => (await eye()) === '隐藏批注标记');
+      await fold();
+      await closeList();
+      must(await corner() === before, '眼睛出来以后「批注」挪了位置', [before, await corner()]);
+      const shape = await ev(`(() => {
+        const node = document.querySelector('${EYE}'), r = node.getBoundingClientRect(), next = document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').getBoundingClientRect();
+        const reach = [-21, 0, 21].map((dy) => node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy)));
+        return { text: node.textContent, pressed: node.hasAttribute('aria-pressed'), title: node.title, width: r.width, leftOfComments: r.right <= next.left + 1, reach };
+      })()`);
+      must(shape.text === '' && !shape.pressed && shape.title === '隐藏批注标记' && shape.leftOfComments, '眼睛的样子不对', shape);
+      if (IOS) must(shape.width >= 44 && shape.reach.every(Boolean), 'iPhone 上眼睛点得到的地方不够 44', shape);
+      await until('有图钉', async () => (await pins()) === 1);
+
+      // 藏掉，再从列表点开一条：标记和眼睛都回来。
+      await ui.click(EYE);
+      await until('图钉藏起来了', async () => (await pins()) === 0 && (await eye()) === '显示批注标记');
+      await openFromList();
+      await until('从列表点开一条，标记和眼睛都回来', async () => (await pins()) === 1 && (await eye()) === '隐藏批注标记');
+      // 气泡开着时点眼睛：只藏图钉，气泡还在；再从列表点同一条也回得来。
+      await until('气泡开着', card);
+      await ui.click(EYE);
+      await until('图钉藏了', async () => (await pins()) === 0);
+      await sleep(300);
+      must(await card(), '点眼睛把开着的气泡收掉了');
+      await openFromList();
+      await until('开着的那一条再点一次，标记回来', async () => (await pins()) === 1 && (await eye()) === '隐藏批注标记');
+      await fold();
+      await closeList();
+
+      // 正在打字时点眼睛：焦点和字都在。
+      await say(['s2']);
+      await until('开出留话框', async () => (await typing()) !== null);
+      await cdp.send('Input.insertText', { text: '写到一半' }, h.viewInput());
+      await ui.click(EYE);
+      await until('藏了', async () => (await eye()) === '显示批注标记');
+      await sleep(300);
+      must(await typing() === '写到一半', '点眼睛抢了正在打字的焦点', await typing());
+      must(await card(), '点眼睛把留话框收掉了');
+      // 收掉它，另起一条：标记回来。
+      await fold();
+      await say(['t1']);
+      await until('另起一条，标记和眼睛都回来', async () => (await eye()) === '隐藏批注标记');
+      await fold();
+
+      // 藏着的时候助手回话、来了新批注：不自己冒出来，数照样变。
+      const [first] = await threads();
+      await ui.click(EYE);
+      await until('又藏了', async () => (await eye()) === '显示批注标记');
+      await h.tool('reply', { file: path, thread: first.id, text: '助手回了一句' });
+      await h.comments.create(id, { anchor: first.anchor, label: first.label, location: first.location, text: '后来的一条', session: h.SESSION });
+      await until('数变了', async () => (await count()) === '2');
+      await sleep(600);
+      must(await eye() === '显示批注标记' && (await pins()) === 0, '藏着的标记自己冒出来了', [await eye(), await pins()]);
+      await ui.click(EYE);
+      await until('点回来', async () => (await pins()) > 0 && (await eye()) === '隐藏批注标记');
+      await shot(`眼睛-${kind}`);
+
+      // 看旧版本时本来就不画标记，也不摆眼睛。
+      await h.buffer.write(id, [{ op: 'update', path: 'elements/s1', patch: { text: '改过' } }], { actor: 'agent', session: h.SESSION });
+      await until('有两版可看', async () => (await ui.versions()).length >= 2);
+      await ui.look((await ui.versions()).at(-1).n);
+      await until('看旧版本时没有眼睛', async () => (await eye()) === null);
+      await ui.back();
+      await until('回来又有了', async () => (await eye()) === '隐藏批注标记');
+
+      // 左上右上挤在一起的最坏情形：名字长、出事那一句加重试、右上三颗、两位数。
+      await h.setTell({ told: false });
+      await h.comments.send(id, first.id, { session: h.SESSION }).catch(() => {});
+      await until('名字旁写明没送到', () => ev(`Boolean(document.querySelector('.ca-chrome .cc-problem')?.getClientRects().length)`), 15_000);
+      for (const now of IOS ? [[390, 760], [320, 640]] : [[320, 640], [760, 640]]) {
+        await size(now);
+        await settled();
+        await sleep(200);
+        await ev(`__codaArtifacts.chrome.assistant({ tune: { count: 12, fresh: true }, comments: { count: 34 } })`);
+        const seen = await ev(`(() => {
+          const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+          const tl = box('.ca-chrome .cc-tl'), tr = box('.ca-chrome .cc-tr'), name = box('.ca-chrome .cc-name');
+          return { tl: [tl.left, tl.right], tr: [tr.left, tr.right], name: name.width, retry: box('.ca-chrome .cc-problem .cc-b:not(.cc-what)').right, three: [...document.querySelectorAll('.ca-chrome .cc-tr [data-id]')].filter((n) => n.getClientRects().length).map((n) => n.dataset.id).join(' '), inner: innerWidth };
+        })()`);
+        must(seen.three === 'marks tune comments' && seen.tl[1] <= seen.tr[0] && seen.tr[1] <= seen.inner && seen.retry <= seen.tl[1] + 0.5 && seen.name >= 28, `${now.join('x')}：左上和右上叠住了`, seen);
+        await shot(`眼睛-挤-${now.join('x')}`);
+      }
+
+      // 只改窗口大小、别的什么都没动：左上让出来的宽度跟着重算，宽回去也不留着窄时的限制。
+      const corners = () => ev(`(() => { const a = document.querySelector('.ca-chrome .cc-tl').getBoundingClientRect(), b = document.querySelector('.ca-chrome .cc-tr').getBoundingClientRect(); return { width: a.width, right: a.right, left: b.left }; })()`);
+      const resized = async (now) => { await size(now); await settled(); await sleep(300); return corners(); };
+      const [wideSize, narrowSize] = IOS ? [[390, 760], [320, 640]] : [[760, 640], [320, 640]];
+      const wide = await resized(wideSize);
+      const narrow = await resized(narrowSize);
+      const again = await resized(wideSize);
+      must([wide, narrow, again].every((one) => one.right <= one.left) && narrow.width < wide.width && Math.abs(again.width - wide.width) < 1, '只改窗口大小时左上的宽度没跟着重算', { wide, narrow, again });
+
+      // 全处理完、又没藏着：眼睛不在；正藏着的话还在，点回来才走。
+      await ownSize();
+      await ui.click(EYE);
+      await until('藏了', async () => (await eye()) === '显示批注标记');
+      for (const thread of await threads()) await h.tool('resolve', { file: path, thread: thread.id });
+      await until('数没了', async () => (await count()) === '');
+      must(await eye() === '显示批注标记', '全处理完了，藏着时眼睛得还在', await eye());
+      // 留话框里写了没记下的两个字还搁着：它是个标记。
+      await ui.click(EYE);
+      await until('搁着的草稿也算标记', async () => (await eye()) === '隐藏批注标记');
+      await say(['s2']);
+      await until('搁着的话回来了', async () => (await typing()) === '写到一半');
+      await ev(`(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; node.select(); })()`);
+      await h.key('Backspace', 'Backspace', 8);
+      await until('删空了', async () => (await typing()) === '');
+      await ui.escape();
+      await fold();
+      await closeList();
+      await until('一个标记都没有了，眼睛收掉', async () => (await eye()) === null);
+
+      // 带面板的那种滑杆形标记也算：只有它一个，眼睛照样出、照样藏得住。
+      const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
+      await h.tool('propose', { file: path, at: 's2', say: '往下挪一点。', title: '挪一挪', controls: [gap], compute: '(inputs) => [{ op: "update", path: "elements/s2", patch: { y: 180 + inputs.gap } }]' });
+      const sliders = () => ev(`${h.DEEP}('[data-comment-pin][aria-label^="调整 ·"]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length`);
+      await until('滑杆形标记出来，眼睛也出来', async () => (await sliders()) === 1 && (await pins()) === 1 && (await eye()) === '隐藏批注标记');
+      await ui.click(EYE);
+      await until('滑杆形标记藏了', async () => (await pins()) === 0 && (await eye()) === '显示批注标记');
+      await ui.click(EYE);
+      await until('滑杆形标记回来', async () => (await sliders()) === 1 && (await eye()) === '隐藏批注标记');
+      return '没批注时没有；记下一条就出；藏、显、从列表点开回来；气泡和打字不受影响；看旧版本时收起；左上右上不叠';
+    } finally {
+      h.setTell({ told: true });
+      await ev(`localStorage.removeItem('open-artifacts-whiteboard-hide-comment-marks')`).catch(() => {});
+      await ui.noLayer().catch(() => {});
+      await ownSize();
+      await go(BOARD);
+    }
+  });
+
   await h.step('tools-moves', '旧界面里的每一样，照对照表在真页面上点得到，几下也一样', async () => {
     const LAYERED = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><g id="back"><rect width="200" height="120" fill="#cde"/></g><g id="front"><circle cx="100" cy="60" r="40" fill="#e54"/></g></svg>').toString('base64')}`;
     const rows = new Map();

@@ -17,7 +17,7 @@
   .cds-tune-block .cds-tune-button { flex-shrink: 0; font-size: inherit; }
   .cds-tune-from { flex: 1; min-width: 0; min-height: var(--tune-hit); overflow: hidden; margin: 0; padding: 0; border: 0; background: none; color: var(--cds-text-muted); font: inherit; font-size: var(--cds-font-size-caption); text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: var(--cds-cursor-interactive); border-radius: var(--cds-radius-chip); outline: none; }
   .cds-tune-from:focus-visible, .cds-tune-link:focus-visible { box-shadow: var(--cds-focus-shadow); }
-  .cds-tune-from:hover { color: var(--cds-text); }
+  @media (hover: hover) { .cds-tune-from:hover { color: var(--cds-text); } }
   .cds-tune-done { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; color: var(--cds-text-secondary); }
   .cds-tune-stale { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-pad-xs) var(--cds-gap-sm); }
   .cds-tune-none { margin: 0; color: var(--cds-text-secondary); }

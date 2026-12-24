@@ -245,6 +245,7 @@ const net = {
 const requests = [];
 const oaShellMessages = [];
 const bridgeCalls = {};
+let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
 const viewPosts = []; // 视图经桥发给模块的消息（诊断报告等）
@@ -354,7 +355,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -385,6 +386,7 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await readBody(req));
       bridgeCalls[method] = (bridgeCalls[method] ?? 0) + 1;
       if (method === 'copy') bridgeCopies.push(params?.text ?? null);
+      if (method === 'state') kept = params.value;
       if (method === 'post') {
         viewPosts.push(params.message);
         await view?.handlers.message?.(params.message);
@@ -1109,7 +1111,7 @@ try {
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, IOS });
-  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds });
+  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
@@ -1549,6 +1551,15 @@ try {
         await shot('comment-fail.png');
         throw new Error(`${error.message}；卡片：${(await deepText('[data-comment-card]')) || '没有卡片'}；截图在 ${join(WORK, 'comment-fail.png')}`);
       });
+    // 「发给」那一行是展开出来的，字先到、高度后到：等卡片长完再量。
+    let height = -1;
+    await until('卡片长完', async () => {
+      await sleep(200);
+      const now = await evaluate(viewContext, `${DEEP}('[data-comment-card]')[0].getBoundingClientRect().height`);
+      const same = now === height;
+      height = now;
+      return same;
+    });
     // 卡片由外框贴着那样东西摆。外框还不认过渡的旧底栏，卡片可以压住它一点，但要在屏内、并且压在上面点得到。
     const room = await evaluate(viewContext, `(() => {
       const el = ${DEEP}('[data-comment-card]')[0];
@@ -1558,7 +1569,8 @@ try {
       const bar = [...document.querySelectorAll('.ca-chrome :is(.cc-bar, .cc-plus)')].find((node) => node.getClientRects().length)?.getBoundingClientRect() ?? { top: innerHeight };
       return { left: card.left, right: innerWidth - card.right, top: card.top, below: bar.top - card.bottom, onTop: node === el ? 0 : -1 };
     })()`);
-    if (Object.values(room).some((margin) => margin < 0)) throw new Error(`批注卡片超出视口或被盖住：${JSON.stringify(room)}`);
+    // 点进回复框后卡片还在长高，量在半路上时底边会差出几万分之一像素：半像素以内不算。
+    if (Object.values(room).some((margin) => margin < -0.5)) throw new Error(`批注卡片超出视口或被盖住：${JSON.stringify(room)}`);
     if (IOS) await shot('comment-narrow.png');
     await typeInto('[data-comment-card] textarea', '请把它改成红色');
     await key('Enter', 'Enter', 13);

@@ -285,9 +285,9 @@ async function land<A extends AdoptionOf>(sent: Sent<A>, { operation, version, c
 }
 
 /** The panel after its adoption went in: at rest at it, unless the person has gone on to something else since. */
-function settlePanel<A extends AdoptionOf>({ deps, proposal, inputs }: Sent<A>, version: number): void {
+function settlePanel<A extends AdoptionOf>({ deps, host, proposal, inputs }: Sent<A>, version: number): void {
   const { store, book, format } = deps;
-  if (!store.listed(proposal.id)) return;
+  if (deps.host() !== host || !store.listed(proposal.id)) return;
   const panel = book.panel(proposal.id);
   const { dirty, inputs: at, last } = store.panelOf(proposal);
   // Adopted once more since.
@@ -709,9 +709,11 @@ export class ProposalPanel<A extends AdoptionOf> {
     for (;;) {
       // This page's own edits go first, then the version they made is what the commit stands on.
       if (!(await format.settleEdits())) throw new Error(format.words.unsaved);
+      if (this.deps.host() !== host) return null;
       if (this.running || this.shown?.over !== format.now()) await this.compute();
       if (!this.shown) return null;
       const basis = await host.basis();
+      if (this.deps.host() !== host) return null;
       // From here to the commit nothing waits.
       const now = format.now();
       if (now && format.caughtUp() && basis.version === host.version() && this.shown?.over === now) return { basis, now };
@@ -733,6 +735,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     try {
       const wanted = this.shown;
       const ground = await this.ground(host);
+      if (this.deps.host() !== host) return;
       const seen = this.shown;
       if (!ground || !wanted || !seen || !sameJson(wanted.changes, seen.changes)) {
         this.patch({ news: seen ? format.words.stale : null });
@@ -748,6 +751,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       step = null;
       settlePanel(sent, receipt.version);
     } catch (error) {
+      if (this.deps.host() !== host) return;
       const { code, operation } = (error ?? {}) as { code?: string; operation?: string };
       if (code === 'unsure' && sent && operation !== undefined) {
         // It may be in: the place is kept until that is known.
@@ -766,12 +770,14 @@ export class ProposalPanel<A extends AdoptionOf> {
     } finally {
       step?.drop();
       this.adopting = false;
-      this.patch({ busy: false });
-      if (this.closed) format.clear();
-      else if (!this.state.dirty) void this.settleRest();
-      else {
-        const last = this.shown?.over ?? format.last();
-        if (format.now() !== last) this.changed();
+      if (this.deps.host() === host) {
+        this.patch({ busy: false });
+        if (this.closed) format.clear();
+        else if (!this.state.dirty) void this.settleRest();
+        else {
+          const last = this.shown?.over ?? format.last();
+          if (format.now() !== last) this.changed();
+        }
       }
     }
   }

@@ -149,7 +149,7 @@ const COMMENT_ACTIONS = {
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
   move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
-  send: (comments, id, { thread, session, to, view }) => comments.send(id, thread, { session, to, view }),
+  send: (comments, id, { thread, session, to, view, messageId }) => comments.send(id, thread, { session, to, view, messageId }),
 };
 
 // 人（视图）的队列操作：请求体 → 批注接口（comments.mjs）的调用。回答见 docs/module-api.md 第 10 节「待交队列」。
@@ -274,7 +274,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));
         if (request.method === 'GET' && action === 'outcomes') return json(await comments.outcomes(id));
         if (request.method === 'GET' && action === 'queue') return json(await comments.queue(id));
-        if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id));
+        if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id, url.searchParams.has('messageId') ? Object.fromEntries(url.searchParams) : undefined));
         if (request.method === 'POST' && action === 'ask') {
           await comments.ask(id, await readBody(request));
           return json({});

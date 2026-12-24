@@ -14,6 +14,10 @@ export function anchoredComments(comments, { shown, stored }) {
     react: (...args) => one(comments.react(...args)),
     setResolved: (...args) => one(comments.setResolved(...args)),
     sendToAgent: (...args) => one(comments.sendToAgent(...args)),
+    ...(comments.prepareSend && { prepareSend() {
+      const { to, send } = comments.prepareSend();
+      return { to, send: (...args) => one(send(...args)) };
+    } }),
     /** `from`：锚还是它时才挪（助手写入、别的窗口可能先挪过了），对不上以 conflict 失败。 */
     async move(thread, anchor, location, { from } = {}) {
       const next = stored(anchor, location);

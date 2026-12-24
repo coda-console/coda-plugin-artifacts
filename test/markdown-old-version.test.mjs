@@ -117,6 +117,8 @@ test('点的那一刻才认位置：点之前别处刚改过，照改过的写',
   const range = part(w, '乙旧话');
   w.change('刚加的一段\n\n甲\n\n乙新话\n\n丙');
   await w.viewer.restorePart(range);
+  assert.equal(w.text, '刚加的一段\n\n甲\n\n乙新话\n\n丙');
+  await w.viewer.restorePart({ ...range, choice: 'replace' });
   assert.equal(w.text, '刚加的一段\n\n甲\n\n乙旧话\n\n丙');
 });
 

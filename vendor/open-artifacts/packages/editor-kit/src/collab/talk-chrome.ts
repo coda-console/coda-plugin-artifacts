@@ -1,13 +1,13 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 批注接到界面外框上：右上的数、全部批注、「显示批注标记」，和贴着出的线程、留话框。文档和参数页共用（原在 markdown-editor）；白板的开关记在它自己的两处，另有一份。
+ * 批注接到界面外框上：右上的数和眼睛（藏、显批注标记）、全部批注，和贴着出的线程、留话框。文档和参数页共用（原在 markdown-editor）；白板的开关记在它自己的两处，另有一份。
  */
 import type { Block, Chrome } from '../chrome/index.ts';
 import { hostCommentList, hostNear } from './list-host.ts';
 
-/** 接线要读、要调的。`open`：列表开没开；`count`：没处理完的几条；`hidden`：人不想看到标记。 */
+/** 接线要读、要调的。`open`：列表开没开；`count`：没处理完的几条；`hidden`：人不想看到标记；`marked`：内容边上画着标记。 */
 export interface TalkDesk {
-  state(): { available: boolean; open: boolean; count: number; hidden: boolean };
+  state(): { available: boolean; open: boolean; count: number; hidden: boolean; marked: boolean };
   subscribe(watcher: () => void): () => void;
   toggle(open?: boolean): void;
   hide(hidden: boolean): void;
@@ -25,7 +25,7 @@ export function connectTalk(chrome: Chrome, comments: TalkDesk): () => void {
   };
   let offered = false;
   const draw = (): void => {
-    const { available, open, count, hidden } = comments.state();
+    const { available, open, count, hidden, marked } = comments.state();
     chrome.assistant({ tune: null, comments: { count } });
     if (available !== offered) {
       offered = available;
@@ -38,7 +38,7 @@ export function connectTalk(chrome: Chrome, comments: TalkDesk): () => void {
       chrome.block('comments', null);
       chrome.block('comments', block);
     }
-    chrome.marks(available ? { on: !hidden, toggle: () => comments.hide(!comments.state().hidden) } : null);
+    chrome.marks(available && (marked || hidden) ? { on: !hidden, toggle: () => comments.hide(!comments.state().hidden) } : null);
   };
   draw();
   let last = chrome.state.get().block;

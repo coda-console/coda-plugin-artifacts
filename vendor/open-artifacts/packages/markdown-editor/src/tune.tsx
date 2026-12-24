@@ -6,7 +6,7 @@
 import { StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useSyncExternalStore } from 'react';
-import { WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
+import { localDrafts, WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel } from '@openartifactsai/editor-kit/tune';
 import type { CommentThread, Proposal, ProposalEffectView, ProposalsCapability, TextProposals, TextRange } from '@openartifactsai/runtime';
@@ -17,7 +17,7 @@ import { offerDesk } from './tune-desk.ts';
 import type { CreatePanels } from './tuning.ts';
 
 
-export function createTunePanels(host: ProposalsCapability & { text: TextProposals }): CreatePanels {
+export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string): CreatePanels {
   return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
@@ -95,7 +95,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         const stops = [
           host.onChange(watcher),
           comments.store.subscribe((state, before) => {
-            if (state.threads !== before.threads || state.available !== before.available) watcher();
+            if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) watcher();
           }),
         ];
         return () => {
@@ -122,9 +122,12 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       open,
       see: (id) => void host.see(id),
       redo: (id) => host.askRedo(id),
+      recipient: () => comments.store.getState().recipients?.chosen,
       forget: panels.forget,
+      wishDraft: localDrafts(`tune:${scope}`),
       async wish(words) {
         const whole = comments.wholeArtifact();
+        const send = comments.prepareSend();
         let thread: CommentThread;
         try {
           thread = await capability.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(whole!), location: {}, text: words, wants: 'panel' });
@@ -132,7 +135,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
           return false;
         }
         // 没送到的批注上看得出来，那一行给「再发一次」。
-        if (comments.canSendToAgent()) await comments.sendToAgent(thread.id);
+        await send?.(thread.id);
         return true;
       },
       resend: (thread) => void comments.sendToAgent(thread),

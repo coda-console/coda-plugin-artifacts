@@ -64,17 +64,10 @@ export function NearCard({ chrome, at, about, onClose, reveal, children }: NearC
   useLayoutEffect(() => {
     // 窄的时候「全部批注」占着底下：先收掉，再去那一处。
     if (!chrome.layout.get().wide && chrome.state.get().block === 'comments') chrome.went();
-    return () => {
-      // 外框自己收掉的不用再收；那时开着的可能已经是别的层了。
-      if (chrome.state.get().layer === 'near') chrome.near(null);
-    };
-  }, [chrome]);
+    return chrome.near(near);
+  }, [chrome, near]);
 
-  // 每画一遍：还没开着（刚出现，或刚被收掉又接着要说）就交出去，开着就让它跟着挪。
-  useLayoutEffect(() => {
-    if (chrome.state.get().layer !== 'near') chrome.near(near);
-    else chrome.moved();
-  });
+  useLayoutEffect(() => chrome.moved());
 
   useEffect(() => {
     if (!host || !host.closest('.cc-touch')) return;

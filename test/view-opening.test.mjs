@@ -14,7 +14,7 @@ const load = editorSource({
 const session = new Map();
 globalThis.sessionStorage = { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, String(value)) };
 globalThis.window ??= Object.assign(new EventTarget(), {});
-const { openingCamera, READABLE_ZOOM } = await load('whiteboard-editor/src/lib/opening');
+const { openingCamera, READABLE_ZOOM, SQUEEZE } = await load('whiteboard-editor/src/lib/opening');
 const { onScreen } = await load('whiteboard-editor/src/lib/room');
 const { startOpeningView, restoreOwnView } = await load('whiteboard-editor/src/services/opening-view');
 const { useCamera } = await load('whiteboard-editor/src/state/camera');
@@ -64,14 +64,23 @@ test('装不下：极宽、极高、又宽又高，都从左上角、按下限�
   }
 });
 
-test('缩到下限刚好装得下就居中，再大一点就从左上角摆', () => {
+test('只差一点就缩一点全露出来：再缩不到 15% 装得下就居中，要缩得更多就按看得清的大小从左上角摆', () => {
   const surface = surfaces[1];
-  const [across, down] = [(390 - 32) / READABLE_ZOOM, (760 - 144) / READABLE_ZOOM];
-  const fits = { x: 0, y: 0, w: across - 1, h: down - 1 };
-  const at = onScreen(openingCamera(fits, [fits], surface), fits);
-  near(at.left - 16, 390 - 16 - at.right, '两边留的一样');
-  const over = { ...fits, w: across + 1 };
-  cornerAt(openingCamera(over, [over], surface), over);
+  assert.equal(SQUEEZE, 0.15);
+  const floor = READABLE_ZOOM * 0.85;
+  const [across, down] = [(390 - 32) / floor, (760 - 144) / floor];
+  for (const fits of [{ x: 0, y: 0, w: across - 1, h: 100 }, { x: 0, y: 0, w: 100, h: down - 1 }]) {
+    const camera = openingCamera(fits, [fits], surface);
+    assert.ok(camera.zoom < READABLE_ZOOM && camera.zoom >= floor - 1e-9, `缩放 ${camera.zoom}`);
+    const at = onScreen(camera, fits);
+    assert.ok(at.left >= 16 - 1e-6 && at.right <= 390 - 16 + 1e-6 && at.top >= 56 - 1e-6 && at.bottom <= 760 - 88 + 1e-6, `没全露出来：${JSON.stringify(at)}`);
+    near(at.left - 16, 390 - 16 - at.right, '两边留的一样');
+  }
+  for (const over of [{ x: 0, y: 0, w: across + 1, h: 100 }, { x: 0, y: 0, w: 100, h: down + 1 }]) {
+    const camera = openingCamera(over, [over], surface);
+    assert.equal(camera.zoom, READABLE_ZOOM);
+    cornerAt(camera, over);
+  }
 });
 
 test('空白板：100%，原点在内容会开始的地方', () => {
@@ -89,7 +98,7 @@ test('左上角什么都没有：从最上面一行开始', () => {
   cornerAt(camera, { x: 2600, y: 0, w: 1, h: 1 });
 });
 
-test('随机：字总够大；装得下的看得全；装不下的，开头总有东西看得见', () => {
+test('随机：和笨办法算的缩放一样；装得下的看得全；装不下的，开头总有东西看得见', () => {
   const { next } = random(20_261_224);
   const int = (low, high) => low + Math.floor(next() * (high - low + 1));
   for (let round = 0; round < 4000; round += 1) {
@@ -99,10 +108,12 @@ test('随机：字总够大；装得下的看得全；装不下的，开头总�
     const [x, y] = [Math.min(...items.map((one) => one.x)), Math.min(...items.map((one) => one.y))];
     const content = { x, y, w: Math.max(...items.map((one) => one.x + one.w)) - x, h: Math.max(...items.map((one) => one.y + one.h)) - y };
     const camera = openingCamera(content, items, surface);
-    assert.ok(camera.zoom >= READABLE_ZOOM && camera.zoom <= 1);
     const clear = { left: 16, top: 56, right: surface.width - 16, bottom: surface.height - 88 };
     const whole = (at) => at.left >= clear.left - 1e-6 && at.top >= clear.top - 1e-6 && at.right <= clear.right + 1e-6 && at.bottom <= clear.bottom + 1e-6;
-    const could = content.w * READABLE_ZOOM <= clear.right - clear.left && content.h * READABLE_ZOOM <= clear.bottom - clear.top;
+    const floor = READABLE_ZOOM * 0.85;
+    const could = content.w * floor <= clear.right - clear.left && content.h * floor <= clear.bottom - clear.top;
+    const roomy = Math.min((clear.right - clear.left - 32) / content.w, (clear.bottom - clear.top - 32) / content.h);
+    near(camera.zoom, could ? Math.min(1, Math.max(floor, roomy)) : READABLE_ZOOM, `第 ${round} 轮缩放`);
     assert.equal(whole(onScreen(camera, content)), could, `第 ${round} 轮`);
     assert.ok(items.some((item) => {
       const at = onScreen(camera, item);

@@ -116,3 +116,42 @@ test('切换时快照还在路上，即使旧请求忽略中止并成功返回�
   assert.deepEqual(requests, ['coda-view://service/files/files/a/snapshot']);
   assert.deepEqual(reports, []);
 });
+
+test('context 和页内换文件共用离开检查，等待中的目标以后到的为准', () => {
+  let receive, accept;
+  const views = [];
+  const bridge = { session: 'A', args: { path: 'a.md' }, on: (_, callback) => { receive = callback; } };
+  bindContexts(bridge, (view) => {
+    views.push(view);
+    view.setLeave?.((target) => { accept = () => view.go(target); });
+  });
+  receive({ session: 'B', args: { path: 'b.md' } });
+  receive({ session: 'C', args: { path: 'c.md' } });
+  assert.equal(views.length, 1);
+  assert.equal(views[0].signal.aborted, false);
+  accept();
+  assert.deepEqual(views.map(({ session, path }) => [session, path]), [['A', 'a.md'], ['C', 'c.md']]);
+  assert.equal(views[0].signal.aborted, true);
+});
+
+test('第二次打开目标失败，回到原文件并保留失败原因', async (t) => {
+  const { chooseFile } = await import('../plugin/view/host/entry.mjs');
+  const hint = {};
+  const entry = { querySelector: () => hint };
+  globalThis.document = { getElementById: () => entry, createElement() { assert.fail('意外退回首页'); } };
+  t.after(() => { delete globalThis.document; });
+  const opened = [];
+  let notice;
+  const result = await chooseFile({
+    session: 'A', path: 'next.md', switched: true, fallback: 'old.md',
+    fallbackNotice: (message) => { notice = message; },
+    async open(path) {
+      opened.push(path);
+      if (path === 'next.md') throw Error('连接断了');
+      return path;
+    },
+  });
+  assert.deepEqual(opened, ['next.md', 'old.md']);
+  assert.equal(result, 'old.md');
+  assert.equal(notice, '没能换到 next.md：连接断了');
+});

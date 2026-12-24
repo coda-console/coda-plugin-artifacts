@@ -170,3 +170,13 @@ export function shorterLabels(label: string): string[] {
   const time = /^.*?\d{1,2}:\d{2}/.exec(title)?.[0];
   return [...new Set([title, title.replace(/改的$/, ''), time ?? title])].map((one) => one + tail);
 }
+
+/**
+ * 只剩时间还放不下：日期和几点叠成两行；还放不下（窄处的跨年日期），年和「读不出来」也各占一行。
+ * 回答比 `label` 多折了的几种，从少到多；当天的只有几点，没什么可折的。
+ */
+export function stackedLabels(label: string): string[] {
+  const two = label.replace(/日 (?=\d{1,2}:\d{2})/, '日\n');
+  const more = two.replace(/年(?=\d{1,2}月)/, '年\n').replace(/，(?=读不出来$)/, '\n');
+  return [...new Set([two, more])].filter((one) => one !== label);
+}

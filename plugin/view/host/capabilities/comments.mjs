@@ -241,23 +241,28 @@ export function connectComments({ id, session, target = () => session, recipient
     signal.addEventListener('abort', stop);
   });
 
+  const sendTo = (to, view) => (thread, options) => act('send', { thread, to, view, messageId: options?.messageId }, {});
   const capability = {
     async list() {
       if (stale()) await refresh().catch(failed);
       return structuredClone(threads);
     },
-    // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。
+    // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, {}),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }, {}),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, {}),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }),
-    setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
+    setResolved: (thread, resolved) => act('resolve', { thread, resolved }, {}),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }),
     remove: async (thread, message) => {
       await act('remove', { thread, message });
     },
     // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
-    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }, {}),
+    sendToAgent: (thread, options) => sendTo(options?.to ?? target(), sight())(thread, options),
+    prepareSend() {
+      const to = target();
+      return { to, send: sendTo(to, sight()) };
+    },
     describeView(provide) {
       look = provide;
       return () => {
@@ -275,6 +280,8 @@ export function connectComments({ id, session, target = () => session, recipient
         return () => handoutListeners.delete(listener);
       },
       async send() {
+        const to = target();
+        const view = sight();
         try {
           await Promise.all([refresh(), refreshStations()]);
         } catch (error) {
@@ -284,8 +291,9 @@ export function connectComments({ id, session, target = () => session, recipient
         if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
         let answer;
         try {
-          await call(`${queueBase}/add`, { threads: picked, session }, { signal });
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to: target(), view: sight() }, { signal });
+          // 放进去和交出是两步：换了文件也做完，不停在一半。
+          await call(`${queueBase}/add`, { threads: picked, session });
+          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view });
         } catch (error) {
           refreshStations().catch(() => {});
           return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));

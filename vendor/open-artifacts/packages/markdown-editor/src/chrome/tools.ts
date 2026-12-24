@@ -37,6 +37,16 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
     if (above === over) return;
     over = above;
     const rect = desk.rect;
+    if (picked?.confirm !== undefined) {
+      chrome.selection({ rect, tools: [
+        [{ kind: 'act', id: 'restore-now', label: picked.confirm, text: true, disabled: true, run() {} }],
+        [
+          { kind: 'act', id: 'restore-replace', label: '换掉现在这一段', text: true, run: () => desk.restore('replace') },
+          { kind: 'act', id: 'restore-keep', label: '两段都留', text: true, run: () => desk.restore('keep') },
+        ],
+      ] });
+      return;
+    }
     if (picked) {
       chrome.selection({ rect, tools: [[{ kind: 'act', id: 'restore-part', label: '恢复这一段', text: true, disabled: picked.same ? OLD.same : false, run: () => desk.restore() }]] });
       return;
