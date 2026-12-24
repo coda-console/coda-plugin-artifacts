@@ -3749,16 +3749,27 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
   };
   /** 正文能滚动的那一片到哪为止。 */
   const floor = () => ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').getBoundingClientRect().bottom`);
+  /** 正文能滚动的那一片多大。「调整」一开一收，它隔几帧才跟着变，字跟着重折：量之前先等它变完。 */
+  const room = () => ev(`(() => { const { clientWidth, clientHeight } = document.querySelector('.md-source > .cm-editor .cm-scroller'); return clientWidth + '×' + clientHeight; })()`);
+  const openBeside = async (size) => {
+    await openPanel(thread);
+    await until('正文给「调整」让开', async () => (await room()) !== size);
+  };
+  const foldBack = async (size) => {
+    await fold();
+    await until(`正文回到原来的大小（${size}）`, async () => (await room()) === size);
+  };
   /** 打开、关上「调整」，量正文两边、滚动区的下沿和引着的字。 */
   const see = async (label, width, height) => {
     await inEdit();
     const quote = () => wordsAt(QUOTE, EDIT);
+    const size = await rested(room);
     const before = { quote: await rested(quote), column: await rested(column), floor: await rested(floor) };
-    await openPanel(thread);
+    await openBeside(size);
     const block = await rested(tuneBox);
     const beside = { quote: await rested(quote), column: await rested(column), floor: await rested(floor) };
     await shot(`polish-aside-${label}`);
-    await fold();
+    await foldBack(size);
     const after = { quote: await rested(quote), column: await rested(column), floor: await rested(floor) };
     const all = JSON.stringify({ before, block, beside, after });
     near(before.quote.top, beside.quote.top, `${label}：面板开着，引着的那一行挪了`);
@@ -3789,16 +3800,18 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
       await sleep(300);
       return rested(quote);
     };
+    const size = await rested(room);
     // 带过去、放回来都要等正文的尺寸停稳几帧才办：等它真的挪了，再等停稳。
+    // 光看挪没挪不够：变窄重折也会把它推走，推到屏外；带过去的才在露着的那一截里。
     const opened = async (from) => {
-      await openPanel(thread);
+      await openBeside(size);
       await rested(tuneBox);
-      await until(`${label}：打开时把引着的字带过去（原来在 ${from.top}）`, async () => { const at = await quote(); return at && Math.abs(at.top - from.top) > 40; });
+      await until(`${label}：打开时把引着的字带过去（原来在 ${from.top}）`, async () => { const at = await quote(); return at && Math.abs(at.top - from.top) > 40 && at.top >= 0 && at.bottom <= (await floor()); });
       return rested(quote);
     };
     let before = await lower();
     await opened(before);
-    await fold();
+    await foldBack(size);
     await until(`${label}：收起后回到打开前的地方（${before.top}）`, async () => { const at = await quote(); return at && Math.abs(at.top - before.top) <= 2; });
     near(before.top, (await rested(quote)).top, `${label}：收起后没停在打开前的地方`);
     before = await lower();
@@ -3806,7 +3819,7 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
     await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop += 90`);
     await frames(8);
     const scrolled = await rested(quote);
-    await fold();
+    await foldBack(size);
     await frames(8);
     const stayed = await rested(quote);
     assert.ok(Math.abs(stayed.top - before.top) > 40, `${label}：人自己滚过，收起还是跳回去了：打开前 ${before.top}，滚到 ${scrolled.top}，收起后 ${stayed.top}`);
@@ -3816,17 +3829,19 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
   if (!IOS) {
     // 折行变了之后点下面一段里的字，光标落在点的地方。
     await inEdit();
-    await openPanel(thread);
+    const size = await rested(room);
+    await openBeside(size);
     await rested(tuneBox);
     const target = await rested(() => wordsAt('第 9 段', EDIT));
     await frame.click(target.right, (target.top + target.bottom) / 2);
     await sleep(100);
     assert.equal(await around(5), '第 9 段|：按现有办', '折行变了之后点字，光标落错了地方');
-    await fold();
+    await foldBack(size);
     // 停在右边最窄的宽度、和再窄一个像素停到底下。
     for (const width of [640, 639]) {
       await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
       try {
+        await until(`窗口宽 ${width}`, () => ev(`innerWidth === ${width}`));
         await sleep(200);
         await see(String(width), width, DEVICE.height);
         if (width === 640) {
@@ -3834,11 +3849,12 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
           await middle();
           await scrollLineTo(QUOTE, 560);
           await sleep(200);
-          await openPanel(thread);
+          const size = await rested(room);
+          await openBeside(size);
           await rested(tuneBox);
           // 正文的宽停稳几帧以后才带：等它回到眼前。
           await until('引着的字被挤出屏后带回来', async () => { const at = await wordsAt(QUOTE, EDIT); return at && at.top >= 0 && at.bottom <= DEVICE.height; });
-          await fold();
+          await foldBack(size);
           await comeBack('右停最窄', 560);
         }
       } finally {

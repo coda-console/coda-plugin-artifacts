@@ -38,7 +38,9 @@ const STEADY = 3;
 const PATIENCE = 30;
 
 export function createVisit({ sheet, resting, size, busy, later }: VisitHost): Visit {
-  let trip: { sheet: Pick<Sheet, 'hold'>; before: Spot; mine: Spot | null; away: boolean } | null = null;
+  /** `mine` 是我们挪完停在哪；刚挪完、还没量好的那两帧是 `'moving'`，这时收起也算只被我们挪过。 */
+  let trip: { sheet: Pick<Sheet, 'hold'>; before: Spot; mine: Spot | 'moving' | null; away: boolean } | null = null;
+  const still = (mine: Spot | 'moving'): boolean => mine === 'moving' || mine.still();
   /** 收起以后那一下回去排着队时又开了：不回了。 */
   let turn = 0;
   /** 连着叫了几回「带过来」：只办最后一回。 */
@@ -57,7 +59,7 @@ export function createVisit({ sheet, resting, size, busy, later }: VisitHost): V
       const mine = ++turn;
       // 正文这时刚变回原来的宽：等眼前头一段归位了再认。
       later(3, () => {
-        if (mine === turn && sheet() === done.sheet && done.mine!.still() && !busy()) done.before();
+        if (mine === turn && sheet() === done.sheet && still(done.mine!) && !busy()) done.before();
       });
     },
     bring(scroll) {
@@ -66,8 +68,9 @@ export function createVisit({ sheet, resting, size, busy, later }: VisitHost): V
       const go = (): void => {
         // 这中间又叫了一回，或者已经收起了：不挪。
         if (latest !== asked || trip !== now) return;
-        if (now?.mine && !now.mine.still()) now.away = true;
+        if (now?.mine && !still(now.mine)) now.away = true;
         scroll();
+        if (now) now.mine = 'moving';
         later(2, () => {
           if (now && trip === now) now.mine = sheet().hold(null);
         });
@@ -86,7 +89,7 @@ export function createVisit({ sheet, resting, size, busy, later }: VisitHost): V
     },
     map(changes) {
       trip?.before.map(changes);
-      trip?.mine?.map(changes);
+      if (trip?.mine && trip.mine !== 'moving') trip.mine.map(changes);
     },
   };
 }
