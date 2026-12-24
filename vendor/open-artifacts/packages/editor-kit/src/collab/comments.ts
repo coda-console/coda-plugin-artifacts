@@ -154,6 +154,11 @@ export interface CommentsState<A> {
   handoutReady: readonly string[] | null;
   /** The thread shown in a card. */
   active: string | null;
+  /**
+   * Coda Artifacts: that card opened on an answer from the host (a comment saved, a resolve refused), not because the person asked for it
+   * just now: they may have hidden the marks meanwhile, and those stay hidden (see showMarksForComments).
+   */
+  activeByItself: boolean;
   /** A thread being written (its anchor chosen, no message yet). */
   draft: A | null;
   /** Show resolved threads (pins and list). */
@@ -449,6 +454,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     listOpen: false,
     handoutReady: null,
     active: null,
+    activeByItself: false,
     draft: null,
     showResolved: false,
     drafts: [],
@@ -473,7 +479,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     setActive(active) {
       const { editing } = get();
-      set({ active, draft: null, gone: null, editing: editing && editing.thread === active ? editing : null });
+      set({ active, activeByItself: false, draft: null, gone: null, editing: editing && editing.thread === active ? editing : null });
     },
     resizeDraft(anchor) {
       const { draft, drafts } = get();
@@ -748,7 +754,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         keep(stored.some((t) => t.id === thread.id) ? stored : [...stored, thread], {
           ...(sent ? { drafts: state.drafts.filter((_, n) => n !== at) } : {}),
           draft: open,
-          ...(opens ? { active: thread.id } : {}),
+          ...(opens ? { active: thread.id, activeByItself: true } : {}),
         });
         adapter.heard?.([thread]);
         await send?.(thread.id);
@@ -861,7 +867,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           description: error instanceof Error ? error.message : String(error),
         });
         const now = store.getState();
-        if (closes && now.active === null && now.draft === null && stored.some((t) => t.id === id)) store.setState({ active: id });
+        if (closes && now.active === null && now.draft === null && stored.some((t) => t.id === id)) store.setState({ active: id, activeByItself: true });
       }
     },
     async remove(id, messageId) {

@@ -610,6 +610,8 @@ export async function toolsChecks(h) {
     const eye = () => ev(`(() => { const node = document.querySelector('${EYE}'); return node?.getClientRects().length ? node.getAttribute('aria-label') : null; })()`);
     const pins = () => ev(`${h.DEEP}('[data-comment-pin]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length`);
     const count = () => ev(`document.querySelector('.ca-chrome .cc-tr [data-id="comments"] .cc-count')?.textContent ?? ''`);
+    /** 又画过两帧：左上让多宽是下一帧才重算的；要是有图钉正要冒出来，这时算出来的样子也已经不是藏着了。 */
+    const drawnTwice = () => ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
     /** 「批注」那颗的右边缘和上边：它上面的数一出来按钮会变宽，这两样不该动。 */
     const corner = () => ev(`((r) => Math.round(r.right) + ',' + Math.round(r.top))(document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').getBoundingClientRect())`);
     const card = () => h.deepHas('[data-comment-near-layer]');
@@ -687,11 +689,13 @@ export async function toolsChecks(h) {
       // 藏着的时候助手回话、来了新批注：不自己冒出来，数照样变。
       const [first] = await threads();
       await ui.click(EYE);
-      await until('又藏了', async () => (await eye()) === '显示批注标记');
+      // 眼睛当场就变，图钉要等淡出走完才算藏好；机器忙时那一下可能大半秒才画出来。藏好以后再来新的，冒没冒出来才说得准。
+      await until('又藏了', async () => (await pins()) === 0 && (await eye()) === '显示批注标记');
       await h.tool('reply', { file: path, thread: first.id, text: '助手回了一句' });
       await h.comments.create(id, { anchor: first.anchor, label: first.label, location: first.location, text: '后来的一条', session: h.SESSION });
       await until('数变了', async () => (await count()) === '2');
       await sleep(600);
+      await drawnTwice();
       must(await eye() === '显示批注标记' && (await pins()) === 0, '藏着的标记自己冒出来了', [await eye(), await pins()]);
       await ui.click(EYE);
       await until('点回来', async () => (await pins()) > 0 && (await eye()) === '隐藏批注标记');
@@ -714,6 +718,7 @@ export async function toolsChecks(h) {
         await settled();
         await sleep(200);
         await ev(`__codaArtifacts.chrome.assistant({ tune: { count: 12, fresh: true }, comments: { count: 34 } })`);
+        await drawnTwice();
         const seen = await ev(`(() => {
           const box = (selector) => document.querySelector(selector).getBoundingClientRect();
           const tl = box('.ca-chrome .cc-tl'), tr = box('.ca-chrome .cc-tr'), name = box('.ca-chrome .cc-name');
@@ -725,7 +730,7 @@ export async function toolsChecks(h) {
 
       // 只改窗口大小、别的什么都没动：左上让出来的宽度跟着重算，宽回去也不留着窄时的限制。
       const corners = () => ev(`(() => { const a = document.querySelector('.ca-chrome .cc-tl').getBoundingClientRect(), b = document.querySelector('.ca-chrome .cc-tr').getBoundingClientRect(); return { width: a.width, right: a.right, left: b.left }; })()`);
-      const resized = async (now) => { await size(now); await settled(); await sleep(300); return corners(); };
+      const resized = async (now) => { await size(now); await settled(); await drawnTwice(); return corners(); };
       const [wideSize, narrowSize] = IOS ? [[390, 760], [320, 640]] : [[760, 640], [320, 640]];
       const wide = await resized(wideSize);
       const narrow = await resized(narrowSize);

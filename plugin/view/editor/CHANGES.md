@@ -8,6 +8,15 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：藏了批注标记以后，程序自己打开的卡片不把它们放出来
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 存完一条、标成已处理没办成时，卡片是程序自己打开的：记一笔 `activeByItself`；人点开的不带。 |
+| `editor-kit/src/collab/side-panels.ts` | 藏着的标记只在人动手的那一下回来：开始写、发出去、点开一条。发出去以后、存完以前藏的，存完时卡片照样打开，标记还藏着（原来会跟着冒出来，网络越慢越容易碰上）。 |
+
 ## 2026-12-25：换上效果当场滚到位
 ## 2026-12-25：点一下以后程序滚的不藏四角；压在底边下面的批注气泡照样看得见；旧版本那条的时间不再像按钮
 
