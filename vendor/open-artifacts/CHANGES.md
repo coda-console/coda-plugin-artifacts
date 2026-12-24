@@ -599,7 +599,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 - 文档：「调整」收起时，正文回到打开前看的地方，前提是这中间人没自己滚过（正文上的滚轮、手指滑动，或位置变了）、没打字、没从面板去别处（`markdown-editor/src/visit.ts`，新增；`sheet.ts` 的位置多了「还在不在原处」「跟着改动走」；`preview.ts`、`tuning.ts`、`document.tsx`、`tune.tsx`、`tune-desk.ts`、`chrome/tune.tsx` 接上）。和白板一致。
 - 文档：打开面板时把引着的字带过来，改成等正文尺寸稳了再量。手机上块停在底边时，原来量早了，字会留在块后面。
-- 外框：几块面板时，开着的那一块的名字滚到看得见；重画名字那一排时，横向位置等右边的钮装上以后再放回去（`editor-kit/src/chrome/mount.ts`）。
+- 外框：几块面板时，开着的那一块的名字滚到看得见；重画名字那一排时，横向位置等右边的钮装上以后再放回去；放不下时还有名字的一边淡出，和底边那条一样（`editor-kit/src/chrome/mount.ts`）。
 - 提示条让开停在底下的块、浮着的条和升起的框：位置由外框给（`--ca-toast-foot`、`--ca-toast-right`，`place.ts` 的 `toastOf`），`ui/src/layout.tsx` 读这两个值；批注列表里另算右边的那一套删掉（`CommentList.tsx`、`list-host.ts`）。iPhone 上开着批注气泡时回到低处的规矩不变，底下停着块时除外（`--ca-toast-low`，`whiteboard-editor/src/chrome/tools.ts`）。
 
 ## 2026-12-24：左上名字那一层补齐
