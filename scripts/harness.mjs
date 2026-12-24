@@ -245,6 +245,7 @@ const net = {
 const requests = [];
 const oaShellMessages = [];
 const bridgeCalls = {};
+let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
 const viewPosts = []; // 视图经桥发给模块的消息（诊断报告等）
@@ -354,7 +355,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -385,6 +386,7 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await readBody(req));
       bridgeCalls[method] = (bridgeCalls[method] ?? 0) + 1;
       if (method === 'copy') bridgeCopies.push(params?.text ?? null);
+      if (method === 'state') kept = params.value;
       if (method === 'post') {
         viewPosts.push(params.message);
         await view?.handlers.message?.(params.message);

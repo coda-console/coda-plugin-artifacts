@@ -8,7 +8,7 @@ import { EditorView } from '@codemirror/view';
 import { useSyncExternalStore } from 'react';
 import { localDrafts, WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { TuneDockSource } from '@openartifactsai/editor-kit/react';
-import type { DockPanel, TuneDraftStore } from '@openartifactsai/editor-kit/tune';
+import type { DockPanel } from '@openartifactsai/editor-kit/tune';
 import type { CommentThread, Proposal, ProposalEffectView, ProposalsCapability, TextProposals, TextRange } from '@openartifactsai/runtime';
 import { Adopted, Remote, steps } from './changes.ts';
 import { createEffectView } from './effect.ts';
@@ -17,7 +17,7 @@ import { offerDesk } from './tune-desk.ts';
 import type { CreatePanels } from './tuning.ts';
 
 
-export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string, wishDraft?: TuneDraftStore): CreatePanels {
+export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string): CreatePanels {
   return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
@@ -123,7 +123,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       see: (id) => void host.see(id),
       redo: (id) => host.askRedo(id),
       forget: panels.forget,
-      wishDraft: wishDraft ?? localDrafts(`tune:${scope}`),
+      wishDraft: localDrafts(`tune:${scope}`),
       async wish(words) {
         const whole = comments.wholeArtifact();
         let thread: CommentThread;

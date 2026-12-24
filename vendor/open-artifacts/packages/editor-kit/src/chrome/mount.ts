@@ -157,7 +157,8 @@ export const mountChrome: MountChrome = (options) => {
     },
     open(item: Opener, from: HTMLElement) {
       // 层里的按钮不会再开一层（类型上就写不出），这里只会是底边和贴着选中的那一条。
-      if (item.toggleOff || items.isOpen(item, from)) {
+      const open = items.isOpen(item, from);
+      if (item.toggleOff || (open && !(item.press && item.on === false))) {
         apply({ type: 'drop-layer' });
         (item.toggleOff ?? item.dismiss)?.();
         return;
@@ -852,6 +853,7 @@ export const mountChrome: MountChrome = (options) => {
     if (finger.back !== null) timers.swipe = win.setTimeout(() => swiped({ type: 'tick', t: now() }), Math.max(0, finger.back - now()) + 1);
     if (before === finger.hidden) return;
     root.classList.toggle('cc-away', finger.hidden);
+    watchRoom();
     chromeState.emit();
   }
 
@@ -874,6 +876,22 @@ export const mountChrome: MountChrome = (options) => {
     .some((host) => host.shadowRoot?.querySelector('[data-comment-card]'));
   let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
   let scrolledAt = -Infinity;
+  /** 正文那一个滚动框。藏着的时候看着它和它里面的高：变短了、框变高了，滚不出来时四角自己回来（swipe.ts 的 `room`）。 */
+  let scroller: HTMLElement | null = null;
+  const roomLeft = (): void => { if (scroller) swiped({ type: 'room', max: scroller.isConnected && scroller.clientHeight > 0 ? scroller.scrollHeight - scroller.clientHeight : 0, t: now() }); };
+  const roomObserver = new win.ResizeObserver(() => {
+    watchRoom();
+    roomLeft();
+  });
+  const roomWatched = new Set<Element>();
+  /** 看着的换成现在里面的这几样：拿掉的不再看，新来的也看上；没藏着就都不看。 */
+  function watchRoom(): void {
+    const nodes = new Set<Element>(scroller && finger.hidden ? [scroller, ...Array.from(scroller.children)] : []);
+    for (const node of roomWatched) if (!nodes.has(node)) { roomWatched.delete(node); roomObserver.unobserve(node); }
+    for (const node of nodes) if (!roomWatched.has(node)) { roomWatched.add(node); roomObserver.observe(node); }
+  }
+  /** 只看正文那一个，里面横着滚的代码块之类不算。 */
+  const mainScroller = (target: EventTarget | null): target is HTMLElement => target instanceof win.HTMLElement && target.clientHeight >= content.clientHeight * 0.6;
   if (touch) {
     const passive = { capture: true, passive: true };
     const each = (event: TouchEvent, fn: (t: Touch) => void): void => { for (const t of Array.from(event.changedTouches)) fn(t); };
@@ -883,6 +901,8 @@ export const mountChrome: MountChrome = (options) => {
       const target = event.composedPath()[0];
       // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不算点空白。
       const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
+      // 没滚过就点一下藏起来的，也要知道看着哪个滚动框。
+      if (surface === 'scroll') scroller = event.composedPath().find((node): node is HTMLElement => mainScroller(node) && ['auto', 'scroll'].includes(win.getComputedStyle(node).overflowY)) ?? scroller;
       // 惯性滚着的时候按一下是刹车，不算点。
       tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !bubbled && !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
@@ -904,15 +924,25 @@ export const mountChrome: MountChrome = (options) => {
     if (surface === 'scroll') {
       listen(content, 'scroll', (event: Event) => {
         const target = event.target;
-        // 只看正文那一个滚动框，里面横着滚的代码块之类不算。
-        if (!(target instanceof win.HTMLElement) || target.clientHeight < content.clientHeight * 0.6) return;
+        if (!mainScroller(target)) return;
         scrolledAt = now();
+        scroller = target;
         swiped({ type: 'scroll', top: target.scrollTop, max: target.scrollHeight - target.clientHeight, t: now() });
       }, passive);
     }
     // 拖滑杆时左上、右上也让开。
     const slider = (event: Event): boolean => event.composedPath()[0] instanceof win.Element && (event.composedPath()[0] as Element).closest('input[type="range"], [role="slider"]') !== null;
-    listen(block, 'touchstart', (event: TouchEvent) => { if (slider(event)) swiped({ type: 'hold', held: true, t: now() }); }, passive);
+    listen(block, 'touchstart', (event: TouchEvent) => {
+      if (!slider(event)) return;
+      swiped({ type: 'hold', held: true, t: now() });
+      // 按着的控件被换掉以后，松手的事件只发给它自己，不再往上传。
+      const on = event.composedPath()[0]!;
+      const lifted = (): void => {
+        for (const type of ['touchend', 'touchcancel']) on.removeEventListener(type, lifted);
+        releaseHold();
+      };
+      for (const type of ['touchend', 'touchcancel']) on.addEventListener(type, lifted, { passive: true });
+    }, passive);
     for (const type of ['touchend', 'touchcancel']) listen(win, type, (event: TouchEvent) => {
       if (event.type === 'touchcancel' || event.touches.length === 0) releaseHold();
     }, passive);
@@ -1030,13 +1060,15 @@ export const mountChrome: MountChrome = (options) => {
       if (previous !== next) {
         dropNear();
         nearNow = next;
+        // 先叫前一个收尾（清高亮、还焦点），再放这一个：焦点最后在新的里。
+        previous?.closed();
+        if (nearNow !== next) return () => {};
         const body = el(doc, 'div', 'cc-block-body');
         near.append(body);
         nearShown = { body, unmount: next.content(body) };
         observer.observe(body);
         if (state.layer !== 'near') apply({ type: 'layer', layer: 'near' });
         else render();
-        previous?.closed();
       }
       return () => {
         if (nearNow !== next) return;
@@ -1094,6 +1126,7 @@ export const mountChrome: MountChrome = (options) => {
       destroyed = true;
       for (const undoListen of off) undoListen();
       observer.disconnect();
+      roomObserver.disconnect();
       win.clearTimeout(timers.swipe);
       win.clearTimeout(timers.undo);
       win.clearTimeout(timers.hint);

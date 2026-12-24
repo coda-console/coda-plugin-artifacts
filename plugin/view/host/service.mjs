@@ -32,10 +32,10 @@ const because = (error) => (/[\u4e00-\u9fff]/.test(error?.message ?? '') ? `：$
 const unknown = (said, error) => Object.assign(new ServiceError('unavailable', `${said}${because(error)}`), { unknown: true, cause: error });
 
 /** `path`：服务名开头的路径，如 `files/open`。给了 `body` 就 POST。`signal`：中止这次请求（中止后以 unavailable 失败）。 */
-export async function call(path, body, { signal, keepalive } = {}) {
+export async function call(path, body, { signal } = {}) {
   let response;
   try {
-    response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), signal, ...(keepalive ? { keepalive } : {}) });
+    response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), signal });
   } catch (error) {
     throw unknown('连不上插件模块', error);
   }

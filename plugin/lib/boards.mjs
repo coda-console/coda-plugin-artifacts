@@ -135,33 +135,12 @@ export function boardsHandler(host, sample, state) {
       await rm(lastPath(session), { force: true });
       return {};
     }),
-    // 私人的调整提问草稿独立于文件正文、批注和版本。较晚到达的旧请求不能覆盖新字。
-    '/tune-draft': ({ session, id, text, revision }, checkout) => inOrder(JSON.stringify([session, id]), async () => {
-      const meta = await readMeta(state, id);
-      if (meta.checkout !== checkout) throw new BufferError('outside_workspace', '调整草稿不在当前工作目录');
-      const dir = join(fileDir(state, id), 'tune-drafts');
-      const path = join(dir, `${sha256(session)}.json`);
-      const saved = await readFile(path, 'utf8').then(JSON.parse, (error) => {
-        if (error.code === 'ENOENT') return { text: null, revision: 0 };
-        throw error;
-      });
-      if (text === undefined) return saved;
-      if (text !== null && (typeof text !== 'string' || Buffer.byteLength(text) > 64 * 1024)) {
-        throw new BufferError('invalid', '调整草稿应为不超过 64 KiB 的文字');
-      }
-      if (!Number.isFinite(revision) || revision <= 0) throw new BufferError('invalid', '调整草稿缺少有效的修改编号');
-      if (revision <= saved.revision) return saved;
-      const next = { text, revision };
-      await mkdir(dir, { recursive: true });
-      await writeAtomic(path, JSON.stringify(next));
-      return next;
-    }),
     async '/sessions'({ session, id }) {
       return sessionsOf(host, { session, meta: await readMeta(state, id) });
     },
   };
   // 这些要先查会话的工作目录。
-  const inWorkspace = new Set(['/files', '/thumbs', '/new', '/adopt', '/recent', '/sample', '/tune-draft']);
+  const inWorkspace = new Set(['/files', '/thumbs', '/new', '/adopt', '/recent', '/sample']);
   return async (request) => {
     const url = new URL(request.url);
     try {

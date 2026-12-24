@@ -464,7 +464,6 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
       evidence.late(step);
     },
     note,
-    notice: showNotice,
     stop(stopped) {
       // 编辑器可能已经载入一半（出错在编辑器那两步时），事件流也断了：画布收起来，免得在上面改了却同步不出去。
       document.getElementById('root').hidden = true;

@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applied, compare, digest, marksOf } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { showUnsent } from '../plugin/view/host/unsent-bar.mjs';
-import { SPACE, fit, watchLeaving } from '../plugin/view/host/unsent.mjs';
+import { draftStorage } from '../plugin/view/host/shims.mjs';
+import { SPACE, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
 import { slot } from './support/kept.mjs';
 import { random } from './support/random.mjs';
+import { editorSource } from './support/editor.mjs';
 import { virtualClock } from './support/sync-world.mjs';
 
 const step = (key, words, after = 0) => ({ key, after, write: { op: 'update', path: key, patch: { text: words } }, was: [] });
@@ -296,4 +298,123 @@ test('存一次要几毫秒的长文档：不在按键那一下里存，隔开�
   typed('四');
   unsent.leave();
   assert.equal(client.entries()[0].steps[0].write.patch.text, '四');
+});
+
+// ---- 没发出去的话：写到一半的批注、「想怎么调」，和没交上的改动存在同一格 ----
+
+const { localDrafts } = await editorSource()('editor-kit/src/collab/comments');
+/** 新载入一页，按编辑器的写法存取草稿（localDrafts 经 localStorage）。 */
+const reload = (client, options) => {
+  const page = client.page(options);
+  const storage = draftStorage(page.unsent.words);
+  const use = (run) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
+    try {
+      return run();
+    } finally {
+      if (before) Object.defineProperty(globalThis, 'localStorage', before);
+      else delete globalThis.localStorage;
+    }
+  };
+  return {
+    ...page, storage,
+    read: (scope) => use(() => localDrafts(scope).read()),
+    write: (scope, text) => { use(() => localDrafts(scope).write(text)); page.unsent.leave(); },
+  };
+};
+
+test('没发出去的话：重新载入还在，按会话和文件分开；清空、发出去以后不再冒出来；别的键只活在这一页', () => {
+  const client = slot();
+  const [comments, tune, other] = ['["s1","f"]', 'tune:["s1","f"]', '["s1","g"]'];
+  const one = reload(client);
+  one.write(comments, '{"drafts":[{"anchor":"a","text":"写到一半"}]}');
+  one.write(tune, '疏一点');
+  one.storage.setItem('coda-artifacts-markdown-hide-marks', '1');
+  one.unsent.opened('f', { session: 's1', path: 'a.md' });
+  one.unsent.keep('f', 'text', () => body([step('t', '没交上的')])).changed();
+  one.unsent.leave();
+  const two = reload(client);
+  assert.equal(two.read(comments), '{"drafts":[{"anchor":"a","text":"写到一半"}]}');
+  assert.equal(two.read(tune), '疏一点');
+  assert.equal(two.read(other), null, '别的文件的看不到');
+  assert.equal(two.storage.getItem('coda-artifacts-markdown-hide-marks'), null);
+  assert.equal(client.entries()[0].steps[0].write.patch.text, '没交上的', '两样互不挤掉');
+  two.write(tune, null);
+  assert.equal(reload(client).read(tune), null);
+  assert.equal(reload(client).read(comments), '{"drafts":[{"anchor":"a","text":"写到一半"}]}');
+  two.storage.clear();
+  two.unsent.leave();
+  assert.equal(reload(client).read(comments), null);
+  assert.equal(client.kept.words, undefined);
+});
+
+test('装不下：先舍话，没交上的改动都在；地方腾出来话又存上；一条太长就留它最后存得下的那一份', () => {
+  const client = slot();
+  const page = reload(client);
+  page.write('a', '短的一句');
+  page.write('b', '后写的一句');
+  page.unsent.opened('f', { session: 's1', path: 'a.md' });
+  let steps = [step('t', 'x'.repeat(SPACE - 300))];
+  const draft = page.unsent.keep('f', 'text', () => body(steps));
+  draft.changed();
+  page.unsent.leave();
+  assert.equal(client.entries()[0].steps.length, 1, '改动留着');
+  assert.deepEqual((client.kept.words ?? []).map(({ text }) => text), ['后写的一句'], '剩下的地方先留新的');
+  steps = [];
+  draft.changed();
+  page.unsent.leave();
+  assert.deepEqual(client.kept.words.map(({ text }) => text), ['短的一句', '后写的一句']);
+  page.write('a', '短的一句'.repeat(SPACE));
+  assert.equal(page.read('a').length, 4 * SPACE, '这一页里是全的');
+  assert.equal(reload(client).read('a'), '短的一句', '不截半句');
+  page.write('a', '改短了');
+  assert.equal(reload(client).read('a'), '改短了');
+});
+
+test('随机：几页先后写、删、重新载入，存得下时和一张普通的表一样；装不下时留下的都是真写过的整句，改动一处不少', () => {
+  for (let seed = 1; seed <= 80; seed += 1) {
+    const { int } = random(seed);
+    const small = seed % 2 === 0;
+    const client = slot();
+    const truth = new Map();
+    const wrote = new Map();
+    let page = reload(client);
+    for (let i = 0; i < 40; i += 1) {
+      const key = `k${int(4)}`;
+      if (int(6) === 0) page = reload(client);
+      else {
+        const text = int(4) === 0 ? null : `${i}`.repeat(small ? 1 + int(9) : 1 + int(60_000));
+        page.write(key, text);
+        if (text === null) truth.delete(key);
+        else truth.set(key, text);
+        if (text !== null) wrote.set(key, (wrote.get(key) ?? new Set()).add(text));
+      }
+      const kept = reload(client);
+      for (let n = 0; n < 4; n += 1) {
+        const got = kept.read(`k${n}`);
+        if (small) assert.equal(got, truth.get(`k${n}`) ?? null, `种子 ${seed} 第 ${i} 步`);
+        else assert.ok(got === null || wrote.get(`k${n}`).has(got), `种子 ${seed} 第 ${i} 步：存了没写过的`);
+        if (!truth.has(`k${n}`)) assert.equal(got, null, `种子 ${seed} 第 ${i} 步：删掉的又冒出来`);
+      }
+    }
+  }
+  // 挑哪几条：和一条条试的笨办法比。
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const { int } = random(seed);
+    const words = Array.from({ length: int(7) }, (_, n) => ({ key: `k${n}`, text: 'x'.repeat(int(80)), at: n * 7 % 5 + n / 10, ...(int(2) ? { kept: { text: 'y'.repeat(int(20)), at: 0 } } : {}) }));
+    const room = int(400);
+    let left = room;
+    const want = new Map();
+    for (const one of [...words].reverse().sort((a, b) => b.at - a.at)) {
+      for (const [text, at] of [[one.text, one.at], one.kept && [one.kept.text, one.kept.at]].filter(Boolean)) {
+        const cost = JSON.stringify({ key: one.key, text, at }).length + 1;
+        if (cost > left) continue;
+        left -= cost;
+        want.set(one.key, { key: one.key, text, at });
+        break;
+      }
+    }
+    assert.deepEqual(fitWords(words, room), words.flatMap(({ key }) => want.get(key) ?? []), `种子 ${seed}`);
+  }
 });

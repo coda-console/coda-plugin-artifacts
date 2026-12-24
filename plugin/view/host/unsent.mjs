@@ -10,6 +10,9 @@
 // 一条 = { id, session, path, kind, prefix, last, at, steps, lost?, stuck?, … }：
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
 //   lost：没保住的 [{ key, after }]；stuck：补交时对不上，留给人看的原因。其余由各自的补交去认。
+// 同一格里另有一份 words：没发出去的话（写到一半的批注、「想怎么调」），一条 = { key, text, at }，key 是编辑器存草稿用的键（已按会话和文件分好）。
+//   经 shims.mjs 的 localStorage 交来、载入时取回去；清空、发出去就删掉。装不下时先保没交上的改动，剩下的地方从新到旧留话；
+//   一条太长就留它最后存得下的那一份，不截半句。
 
 // 客户端按 JSON 的字符数限 128 KiB（含外面包的一层），超了抛错。
 export const SPACE = 128 * 1024 - 64;
@@ -54,12 +57,27 @@ export function fit(entries, space = SPACE) {
   return entries.flatMap((entry) => kept.get(entry) ?? []);
 }
 
+/** 剩下的地方从新到旧留话：现在这一份装不下就留最后存下过的（kept），再不行就不留。 */
+export function fitWords(words, room) {
+  const chosen = new Map();
+  for (const one of words.toReversed().toSorted((a, b) => b.at - a.at).slice(0, MOST)) {
+    const { key, text, at, kept } = one;
+    const small = [{ key, text, at }, kept && { key, ...kept }].find((each) => each && size(each) <= room);
+    if (!small) continue;
+    chosen.set(one, small);
+    room -= size(small);
+  }
+  return words.flatMap((one) => chosen.get(one) ?? []);
+}
+
 const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.path === 'string' && typeof entry.prefix === 'string'
   && Number.isInteger(entry.last) && Array.isArray(entry.steps) && Number.isFinite(entry.at);
+const isWords = (one) => typeof one?.key === 'string' && typeof one.text === 'string' && Number.isFinite(one.at);
 
 /** `coda()`：平台的桥（没有就只记在这一页里）；`clock`：测试用的钟；`tick()`：量存一次花多久。 */
 export function createUnsent({ coda = () => globalThis.window?.coda, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (timer) => clearTimeout(timer) }, tick = () => performance.now() } = {}) {
   let others = null; // 载入时看到的（别的会话、别的文件、上一页留下的），还没补交完的
+  const words = new Map(); // 没发出去的话：键 → { key, text, at, kept }，kept 是最后存下的那一份 { text, at }
   const mine = new Map(); // 这一页自己的：编号 → { entry() }
   const places = new Map(); // 文件编号 → { session, path }
   const leaving = new Set();
@@ -72,9 +90,11 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
 
   const load = () => {
     if (others) return;
-    const kept = coda()?.getState?.()?.unsent;
-    others = (Array.isArray(kept) ? kept : []).filter(wellFormed);
-    blank = others.length === 0;
+    const state = coda()?.getState?.();
+    const list = (kept, fine) => (Array.isArray(kept) ? kept : []).filter(fine);
+    others = list(state?.unsent, wellFormed);
+    for (const { key, text, at } of list(state?.words, isWords)) words.set(key, { key, text, at, kept: { text, at } });
+    blank = others.length === 0 && words.size === 0;
   };
   function save() {
     load();
@@ -82,10 +102,13 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     timer = null;
     const started = tick();
     const unsent = fit([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])]);
-    if (unsent.length > 0 || !blank) {
+    const said = fitWords([...words.values()], SPACE - JSON.stringify({ unsent, words: [] }).length);
+    const empty = unsent.length === 0 && said.length === 0;
+    if (!empty || !blank) {
       try {
-        coda()?.setState?.(unsent.length > 0 ? { unsent } : null);
-        blank = unsent.length === 0;
+        coda()?.setState?.(empty ? null : { unsent, ...(said.length > 0 ? { words: said } : {}) });
+        blank = empty;
+        for (const { key, text, at } of said) words.get(key).kept = { text, at };
       } catch {
         // 存不进去只是少了这份底，写照常进行
       }
@@ -150,6 +173,21 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       load();
       others = others.flatMap((one) => (one.id !== entry.id ? [one] : rest ? [rest] : []));
       save();
+    },
+    /** 没发出去的话。`all()`：上次留下的和这一页写的，[键, 文字]；`write(key, text)`：这个键现在写着什么，null 是清空了、发出去了。 */
+    words: {
+      all() {
+        load();
+        return [...words.values()].map(({ key, text }) => [key, text]);
+      },
+      write(key, text) {
+        load();
+        const before = words.get(key);
+        if ((before?.text ?? null) === text) return;
+        words.delete(key); // 重新放到最后：同一毫秒里写的，后写的算新
+        if (text !== null) words.set(key, { key, text, at: clock.now(), kept: before?.kept });
+        touch();
+      },
     },
     /** 补交的结果：{ id（文件编号）, restored（补上几处）, lost（几处太大没保住）, stuck（对不上的那条，带 shown：给人看的字） }。 */
     tell(result) {

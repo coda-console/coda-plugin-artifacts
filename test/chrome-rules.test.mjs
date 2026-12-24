@@ -173,6 +173,74 @@ test('滚动：抬手以后接着滚仍算人滚的，停过了就不算', () =>
   assert.equal(later.hidden, false);
 });
 
+test('藏着的时候滚不出来了就自己回来；还能滚的、本来就短又自己点着藏的不动', () => {
+  const room = (max, t = 10) => ({ type: 'room', max, t });
+  const hidden = doc([{ type: 'scroll', top: 100, max: 1000, t: 0 }, { type: 'down', id: '1', x: 0, y: 0, t: 1 }, { type: 'scroll', top: 150, max: 1000, t: 2 }, { type: 'up', id: '1', t: 3 }]);
+  assert.equal(hidden.hidden, true);
+  assert.equal(doc([room(24)], hidden).hidden, true, '还够滚回来');
+  assert.equal(doc([room(23)], hidden).hidden, false);
+  assert.equal(doc([room(0)], hidden).hidden, false);
+  assert.equal(doc([room(500), room(10), room(500)], hidden).hidden, false, '回来以后不再藏');
+  // 浏览器自己把滚动位置夹回来的那一下，说的也是短了。
+  assert.equal(doc([{ type: 'scroll', top: 0, max: 0, t: 1000 }], hidden).hidden, false);
+  const short = doc([room(5), { type: 'tap', t: 20 }]);
+  assert.equal(short.hidden, true);
+  assert.equal(doc([room(5), room(9)], short).hidden, true);
+  assert.equal(canvas([{ type: 'hold', held: true, t: 0 }, room(100), room(0)]).hidden, true, '画布没有滚动');
+});
+
+test('随机滚动：和从头翻一遍经过的笨办法一致；藏着又滚不出来的一次都没有', () => {
+  for (let seed = 1; seed <= 400; seed += 1) {
+    const rnd = random(seed * 7907);
+    let [s, t, max, top] = [initialSwipe, 0, 300, 100];
+    const past = [];
+    const replay = () => {
+      let hidden = false;
+      let tapped = false; // 短文档里自己点着藏的
+      let room = null;
+      const down = new Set();
+      let hand = -1; // 人的手管到什么时候
+      let last = null;
+      let walk = []; // 这个方向上接连滚的几步
+      for (const e of past) {
+        const was = room;
+        if (e.type === 'room' || e.type === 'scroll') room = e.max;
+        if (hidden && was !== null && room < was && room < 24) [hidden, tapped, walk] = [false, false, []];
+        if (e.type === 'down') down.add(e.id);
+        if (e.type === 'up' && down.delete(e.id)) hand = e.t + 150;
+        if (e.type === 'tap') [hidden, tapped, walk] = [!hidden, !hidden, []];
+        if (e.type !== 'scroll') continue;
+        const by = last === null ? 0 : e.top - last;
+        last = e.top;
+        if (down.size === 0 && e.t > hand) { walk = []; continue; }
+        hand = e.t + 150;
+        if (e.top === 0 || e.top === e.max) { [hidden, tapped, walk] = [false, false, []]; continue; }
+        if (by === 0) continue;
+        if (walk.length && Math.sign(walk[0]) !== Math.sign(by)) walk = [];
+        walk.push(by);
+        const far = walk.reduce((a, b) => a + b, 0);
+        if (far >= 12) hidden = true;
+        if (far <= -24) [hidden, tapped] = [false, false];
+      }
+      return { hidden, tapped, room };
+    };
+    for (let i = 0; i < 60; i += 1) {
+      t += rnd(120);
+      const id = String(rnd(2));
+      const kind = rnd(10);
+      if (kind === 0) max = rnd(3) === 0 ? rnd(30) : 100 + rnd(400);
+      if (kind > 3) top = Math.max(0, top + rnd(41) - 20);
+      top = Math.min(top, max);
+      const e = kind === 0 ? { type: 'room', max, t } : kind === 1 ? { type: 'down', id, x: 0, y: 0, t } : kind === 2 ? { type: 'up', id, t } : kind === 3 ? { type: 'tap', t } : { type: 'scroll', top, max, t };
+      past.push(e);
+      s = swipe('scroll', s, e);
+      const want = replay();
+      assert.equal(s.hidden, want.hidden, `种子 ${seed * 7907} 第 ${i} 步 ${JSON.stringify(e)}`);
+      assert.ok(!s.hidden || want.tapped || want.room === null || want.room >= 12, `种子 ${seed * 7907} 第 ${i} 步：藏着又滚不出来`);
+    }
+  }
+});
+
 test('点空白：文档里切换，画布上不管', () => {
   assert.equal(doc([{ type: 'tap', t: 0 }]).hidden, true);
   assert.equal(doc([{ type: 'tap', t: 0 }, { type: 'tap', t: 500 }]).hidden, false);

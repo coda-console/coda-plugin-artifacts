@@ -55,12 +55,17 @@ class Element extends EventTarget {
   click() { this.dispatchEvent(new Event('click')); }
 
   matches(selector) {
-    if (selector.startsWith('[data-')) return selector.slice(6, -1) in this.dataset;
+    const data = /^\[data-([\w]+)(?:="(.*)")?\]$/.exec(selector);
+    if (data) return data[2] === undefined ? data[1] in this.dataset : this.dataset[data[1]] === data[2];
     if (selector.startsWith('.')) return this.className?.split(' ').includes(selector.slice(1));
     return selector === this.tag;
   }
   querySelectorAll(query) {
     return this.all.filter((node) => query.split(', ').some((selector) => node.matches(selector)));
+  }
+  closest(query) {
+    for (let node = this; node; node = node.parent) if (query.split(', ').some((selector) => selector === `[role="${node.attributes.role}"]`)) return node;
+    return null;
   }
   querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
 }
@@ -69,11 +74,16 @@ globalThis.document = {
   createElementNS: (_, tag) => new Element(tag),
   createTextNode: () => new Element('#text'),
 };
+const observers = new Set();
 globalThis.ResizeObserver = class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  nodes = new Set();
+  constructor(run) { this.run = run; observers.add(this); }
+  observe(node) { this.nodes.add(node); }
+  unobserve(node) { this.nodes.delete(node); }
+  disconnect() { this.nodes.clear(); }
 };
+/** `node` 的尺寸变了。 */
+const resized = (node) => { for (const one of [...observers]) if (one.nodes.has(node)) one.run([]); };
 const event = (node, type, props) => node.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), props));
 const type = (node, value) => {
   node.value = value;
@@ -155,17 +165,44 @@ test('输入法的 Escape 保留搜索词', () => {
   app.close();
   assert.equal(field.value, '候选');
 });
+test('输入法的回车、Escape 不提交名字，也不收新建那张表', async () => {
+  const made = [];
+  const { app, host, add } = page({ load: async () => ({ groups: [] }), create: async (what) => { made.push(what); return { path: 'x.md' }; } });
+  add.click();
+  const name = () => host.all.find((node) => node.attributes['aria-label'] === '名字');
+  type(name(), '候选');
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    event(name(), 'keydown', { key: 'Enter', ...composing });
+    event(host.children[0], 'keydown', { key: 'Escape', ...composing });
+  }
+  await turn();
+  assert.deepEqual([made, name()?.value], [[], '候选']);
+  event(host.children[0], 'keydown', { key: 'Escape' });
+  assert.equal(name(), undefined);
+  app.close();
+});
+test('外框的层、块：组字时的 Escape 都不收', () => {
+  const { chrome, win } = chromePage();
+  chrome.block('tune', { content: () => () => {} });
+  chrome.open('tune');
+  chrome.near({ anchor: () => null, content: () => () => {}, closed() {} });
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) event(win, 'keydown', { key: 'Escape', ...composing });
+  assert.deepEqual([chrome.state.get().layer, chrome.state.get().block], ['near', 'tune']);
+  event(win, 'keydown', { key: 'Escape' });
+  assert.equal(chrome.state.get().layer, null);
+  chrome.destroy();
+});
 test('程序滚到开头保持滑动隐藏', () => {
   let state = {...initialSwipe, hidden:true, top:50};
   state = swipe('scroll', state, {type:'scroll',top:0,max:900,t:1000});
   assert.equal(state.hidden, true);
 });
 const { mountChrome } = await editorSource()('editor-kit/src/chrome/mount');
-function chromePage(touch = false) {
+function chromePage(touch = false, surface = 'canvas') {
   const doc = new EventTarget();
   const win = new EventTarget();
   doc.defaultView = win;
-  Object.assign(win, { performance, ResizeObserver, Element, HTMLElement: Element, getComputedStyle: () => ({}), clearTimeout, setTimeout });
+  Object.assign(win, { performance, ResizeObserver, Element, HTMLElement: Element, requestAnimationFrame: () => 0, getComputedStyle: () => ({ overflowY: 'auto' }), clearTimeout, setTimeout });
   const make = tag => {
     const e = new Element(tag);
     Object.assign(e, { ownerDocument: doc, clientWidth: 800, clientHeight: 650, offsetWidth: 35, offsetHeight: 30, scrollWidth: 35, scrollLeft: 0 });
@@ -176,8 +213,8 @@ function chromePage(touch = false) {
   doc.createElementNS = (_, tag) => make(tag);
   const page = make('body'), content = make('article');
   page.append(content);
-  const chrome = mountChrome({ page, content, surface:'canvas', file:{get:()=>({name:'',recent:[]}), subscribe:()=>()=>{}}, touch });
-  return { chrome, page, win };
+  const chrome = mountChrome({ page, content, surface, file:{get:()=>({name:'',recent:[]}), subscribe:()=>()=>{}}, touch });
+  return { chrome, page, win, content, make };
 }
 test('画笔开层时再点放下笔，收层后再点仍拿着笔', () => {
   const { chrome, page } = chromePage();
@@ -200,6 +237,33 @@ test('画笔开层时再点放下笔，收层后再点仍拿着笔', () => {
   assert.equal(chrome.state.get().layer, null);
   chrome.destroy();
   assert.equal(tool, 'select');
+});
+test('画笔的层还开着、笔已经用单键换走：再点是拿起来，不是放下', () => {
+  const { chrome, page } = chromePage();
+  let tool = 'select';
+  const take = (next) => {
+    tool = next;
+    chrome.bottom(bar());
+  };
+  const bar = () => ({ phone: 'add', groups: [[{
+    kind: 'open', id: 'pen', label: '画笔', on: tool === 'pen', rows: () => [], dismiss: () => take('select'), ...(tool === 'pen' ? {} : { press: () => take('pen') }),
+  }]] });
+  chrome.bottom(bar());
+  const pen = page.all.find((e) => e.attributes['data-opens'] === 'pen');
+  pen.click();
+  take('select');
+  pen.click();
+  assert.equal(tool, 'pen');
+  assert.deepEqual(chrome.state.get().layer, { tool: 'pen' });
+  chrome.destroy();
+});
+test('拿着形状时再点就是放下，不开层', () => {
+  const { chrome, page } = chromePage();
+  const done = [];
+  chrome.bottom({ phone: 'add', groups: [[{ kind: 'open', id: 'shape', label: '形状', on: true, rows: () => [], toggleOff: () => done.push('放下') }]] });
+  page.all.find((e) => e.attributes['data-opens'] === 'shape').click();
+  assert.deepEqual([done, chrome.state.get().layer], [['放下'], null]);
+  chrome.destroy();
 });
 test('框选区域尺寸改后，草稿跟到新锚', async () => {
   const load = editorSource();
@@ -224,17 +288,20 @@ test('近处卡片更换持有者，旧的清理不能关掉新的', () => {
   const events = [];
   const show = name => chrome.near({
     anchor: () => null,
-    content: () => () => events.push('卸载 ' + name),
+    content: () => {
+      if (name === '批注') events.push('挂上 批注');
+      return () => events.push('卸载 ' + name);
+    },
     closed: () => events.push('关闭 ' + name),
   });
   const removeFind = show('查找');
   const removeComment = show('批注');
-  assert.deepEqual(events, ['卸载 查找', '关闭 查找']);
+  assert.deepEqual(events, ['卸载 查找', '关闭 查找', '挂上 批注'], '前一个收完尾（还焦点、清高亮）才放新的');
   removeFind();
   assert.equal(chrome.state.get().layer, 'near');
   removeComment();
   assert.equal(chrome.state.get().layer, null);
-  assert.deepEqual(events, ['卸载 查找', '关闭 查找', '卸载 批注']);
+  assert.deepEqual(events, ['卸载 查找', '关闭 查找', '挂上 批注', '卸载 批注']);
   chrome.destroy();
 });
 const noop = () => {};
@@ -266,6 +333,59 @@ test('调整页签更新后，焦点留在同一页签', () => {
   tab().click();
   assert.ok(page.ownerDocument.activeElement === tab());
   chrome.destroy();
+});
+test('按着的滑杆被换掉：松手只发给它自己，四角也回来', async () => {
+  const { chrome, page, make } = chromePage(true);
+  chrome.block('tune', { content: () => noop });
+  chrome.open('tune');
+  const block = page.all.find((e) => e.dataset.block === 'tune');
+  const slider = make('div');
+  slider.setAttribute('role', 'slider');
+  event(block, 'touchstart', { composedPath: () => [slider], touches: [1] });
+  assert.equal(chrome.state.get().away, true);
+  slider.dispatchEvent(new Event('touchend')); // 已经不在页面里，不往上传
+  await new Promise((resolve) => setTimeout(resolve, 630));
+  assert.equal(chrome.state.get().away, false);
+  chrome.destroy();
+});
+test('四角藏着时内容变短、框变高、字被拿掉一截：滚不出来就自己回来，还能滚就不动', () => {
+  for (const how of ['内容变短', '框变高', '换了里面的']) {
+    const { chrome, content, make } = chromePage(true, 'scroll');
+    const [scroller, body] = [make('article'), make('div')];
+    scroller.append(body);
+    content.append(scroller);
+    Object.assign(scroller, { clientHeight: 600, scrollHeight: 2000, scrollTop: 100 });
+    const finger = (kind) => event(content, kind, { composedPath: () => [body, scroller, content], touches: [1], changedTouches: [{ identifier: 1, clientX: 5, clientY: 5 }] });
+    const scroll = (top) => {
+      scroller.scrollTop = top;
+      const moved = new Event('scroll');
+      Object.defineProperty(moved, 'target', { value: scroller });
+      content.dispatchEvent(moved);
+    };
+    scroll(100);
+    finger('touchstart');
+    scroll(140);
+    assert.equal(chrome.state.get().away, true);
+    scroller.scrollHeight = 900;
+    resized(body);
+    assert.equal(chrome.state.get().away, true, `${how}：还能滚，不动`);
+    if (how === '框变高') {
+      scroller.clientHeight = 890;
+      resized(scroller);
+    } else if (how === '内容变短') {
+      scroller.scrollHeight = 600;
+      resized(body);
+    } else {
+      const next = make('div');
+      scroller.replaceChildren(next);
+      resized(body); // 拿掉的那个说一声
+      scroller.scrollHeight = 600;
+      resized(next);
+    }
+    assert.equal(chrome.state.get().away, false, how);
+    assert.ok([...observers].every((one) => !one.nodes.has(body)), '回来以后不再看着');
+    chrome.destroy();
+  }
 });
 test('触摸取消和卸载面板都释放滑杆', async () => {
   const { chrome, win } = chromePage(true);

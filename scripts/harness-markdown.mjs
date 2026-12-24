@@ -154,6 +154,7 @@ const server = createServer(async (req, res) => {
         await view?.handlers.message?.(params.message);
       }
       if (method === 'open') net.opened.push(params.url);
+      if (method === 'state') kept = params.value;
       return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ value: null }));
     }
     if (url.pathname.startsWith('/service/')) return await serveService(req, res, url);
@@ -163,7 +164,7 @@ const server = createServer(async (req, res) => {
       const body = await readFile(join(PLUGIN, file)).catch(() => null);
       if (body) {
         res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
-        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true }) : body);
+        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept }) : body);
       }
     }
     res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
@@ -174,6 +175,7 @@ const server = createServer(async (req, res) => {
 });
 let ORIGIN = 'http://localhost';
 let opening = null; // 整页打开时给视图的参数
+let kept = null; // 视图最后存的那一格（window.coda.setState），换一页再给它
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 ORIGIN = `http://${HOST}:${server.address().port}`;
 

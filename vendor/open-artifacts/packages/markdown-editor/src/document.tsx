@@ -23,11 +23,11 @@ import { marks, showConflicts } from './marks.ts';
 import { createOldView } from './old-view.ts';
 import type { DocVersions } from './old-version.ts';
 import { putBack } from './paragraphs.ts';
+import { openingMode, rememberMode } from './opening.ts';
 import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { quoted, sourceSheet, steady, type Sheet } from './sheet.ts';
-import type { TuneDraftStore } from '@openartifactsai/editor-kit/tune';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
 
@@ -60,7 +60,7 @@ const LEAVE_MS = 800;
 const FIND_ROOM = 56;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void, wishDraft?: TuneDraftStore): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -77,8 +77,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const preview = createPreview(page, text.tools, openLink);
   page.append(over);
 
-  /** 打开默认看排好的，要改再点「编辑」。 */
-  let mode: Mode = 'preview';
+  /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
+  let mode: Mode = openingMode(scope, text.current());
   let redraw: ReturnType<typeof setTimeout> | undefined;
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
@@ -239,7 +239,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const send = (wish: Wish): string | null => {
     if (away()) return null;
     switch (wish.do) {
-      case 'view': setMode(wish.mode); return null;
+      case 'view':
+        rememberMode(scope, wish.mode);
+        setMode(wish.mode);
+        return null;
       case 'say': remarks?.begin(); return null;
       case 'panel': if (chosen) panels.panelAt?.(chosen)?.(); return null;
       case 'open': openLink(wish.url); return null;
@@ -312,7 +315,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const host = proposals?.text;
   // 面板挂在批注上：没有批注就没有面板。
   if (host && remarks && comments) {
-    panels = createTunePanels({ ...proposals, text: host }, scope, wishDraft)({
+    panels = createTunePanels({ ...proposals, text: host }, scope)({
       page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
       sheet: () => sheets[mode],
       leaveVersion: () => {

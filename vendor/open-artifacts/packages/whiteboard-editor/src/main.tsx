@@ -5,7 +5,6 @@
 import '@openartifactsai/runtime/legacy-storage';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { TuneDraftStore } from '@openartifactsai/editor-kit/tune';
 import { Toaster, TooltipProvider } from '@openartifactsai/ui';
 import { App } from './App.tsx';
 import { mountBoardChrome } from './chrome/mount.ts';
@@ -19,12 +18,12 @@ import './styles.css';
 
 dropLegacyKeys();
 
-function mount(container: HTMLElement, scope: string, wishDraft?: TuneDraftStore): () => void {
+function mount(container: HTMLElement, scope: string): () => void {
   setBoardScope(scope);
   holdShellCover();
   const removeGuard = guardComposingKeys(window, (target) => target instanceof Element && target.closest('.wb-edit') !== null);
   // 外框在编辑器之前挂上：它要先听到 Esc。
-  const removeChrome = mountBoardChrome(container, wishDraft);
+  const removeChrome = mountBoardChrome(container);
   const root = createRoot(container);
   let mounted = true;
   void prepareBoardLoad().then(() => {

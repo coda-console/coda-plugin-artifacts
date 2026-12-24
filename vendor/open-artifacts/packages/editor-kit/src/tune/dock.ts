@@ -31,10 +31,6 @@ export interface DockPanel {
   close(): void;
 }
 
-export interface TuneDraftStore extends DraftStore {
-  subscribe?(changed: () => void): () => void;
-}
-
 /** 格式交给接线的东西。 */
 export interface DockSource {
   /** 面板清单、面板的取值、批注、选中、能不能改，任何一样变了就叫。 */
@@ -60,7 +56,8 @@ export interface DockSource {
   forget(ids: readonly string[]): void;
   /** 还没有面板时说的一句话（记成一条要面板的批注并发给助手）；没记成回 `false`。 */
   wish(text: string): Promise<boolean>;
-  wishDraft?: TuneDraftStore;
+  /** 还没发的那句话存在哪。 */
+  wishDraft?: DraftStore;
   resend(thread: string): void;
   /** 去那条批注。 */
   goThread(thread: string): void;
@@ -232,11 +229,6 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
   }
 
   const stops = [source.subscribe(update), chrome.state.subscribe(update)];
-  const stopDraft = source.wishDraft?.subscribe?.(() => {
-    wishText = source.wishDraft?.read() ?? '';
-    notify();
-  });
-  if (stopDraft) stops.push(stopDraft);
   update();
 
   return {
