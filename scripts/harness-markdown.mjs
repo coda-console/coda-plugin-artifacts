@@ -2668,38 +2668,45 @@ check('last-line', '最后一行滚得到底边那几颗上面；光标在底下
   return `离底边：编辑 ${seen.编辑}、预览 ${seen.预览}，光标 ${under}`;
 });
 
+const LONG = Array.from({ length: 60 }, (_, n) => `## 第 ${n + 1} 节\n\n${'这一节的正文，写得长一点好让它折行。'.repeat(n % 5 + 1)}\n\n- 甲${n + 1}\n- 乙${n + 1}\n\n| 列 | 值 |\n| --- | --- |\n| ${n + 1} | x |\n`).join('\n');
+/** 眼前读到第几节，和画出来的每个节标题离顶上多远。编辑里按字认标题：标题的样式要等空闲时分析到那里才有，机器慢时比画面晚。 */
+const readingAt = () => ev(`(() => {
+  const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
+  const edge = scroller.getBoundingClientRect().top;
+  const tops = Object.fromEntries([...scroller.querySelectorAll('.cm-line, h2')].flatMap((one) => { const n = one.textContent.match(/^(?:## )?第 (\\d+) 节$/)?.[1]; return n ? [[n, one.getBoundingClientRect().top - edge]] : []; }));
+  const above = Object.entries(tops).filter(([, top]) => top <= 60).at(-1);
+  return { section: above ? Number(above[0]) : Number(Object.keys(tops)[0]) - 1, tops };
+})()`);
+const scrollTo = (share) => ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * ${share}; })()`);
+
 check('place', '编辑、预览来回切，停在读到的地方', async () => {
-  const long = Array.from({ length: 60 }, (_, n) => `## 第 ${n + 1} 节\n\n${'这一节的正文，写得长一点好让它折行。'.repeat(n % 5 + 1)}\n\n- 甲${n + 1}\n- 乙${n + 1}\n\n| 列 | 值 |\n| --- | --- |\n| ${n + 1} | x |\n`).join('\n');
-  await open(long, { shown: null, editing: false });
-  /** 眼前读到第几节，和画出来的每个节标题离顶上多远。 */
-  const spot = () => ev(`(() => {
-    const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
-    const edge = scroller.getBoundingClientRect().top;
-    const tops = Object.fromEntries([...scroller.querySelectorAll('.md-h2, h2')].flatMap((one) => { const n = one.textContent.match(/第 (\\d+) 节/)?.[1]; return n ? [[n, (one.closest('.cm-line') ?? one).getBoundingClientRect().top - edge]] : []; }));
-    const above = Object.entries(tops).filter(([, top]) => top <= 60).at(-1);
-    return { section: above ? Number(above[0]) : Number(Object.keys(tops)[0]) - 1, tops };
-  })()`);
-  const scroll = (share) => ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * ${share}; })()`);
+  await open(LONG, { shown: null, editing: false });
   const seen = [];
   // 打开后在预览里往下读，第一次切到编辑：编辑那边还从没画过。
-  await scroll(0.5);
-  await sleep(150);
-  const first = await spot();
+  await scrollTo(0.5);
+  await frames(3);
+  const first = await readingAt();
   await mode('编辑');
-  await sleep(150);
-  const landed = await spot();
+  await frames(3);
+  const landed = await readingAt();
   seen.push(`第一次 ${first.section}→${landed.section}`);
   assert.ok(first.section > 5 && Math.abs(first.section - landed.section) <= 1, `第几节：${seen.at(-1)}`);
+  // 标题的样式晚到也好、早就有也好，补上以后眼前那一节还在原处。
+  await until('眼前的标题有了样式', () => ev(`(() => { const box = document.querySelector('.md-source .cm-scroller').getBoundingClientRect(); const rows = [...document.querySelectorAll('.md-source .cm-line')].filter((one) => { const { top, bottom } = one.getBoundingClientRect(); return one.textContent.startsWith('## ') && bottom > box.top && top < box.bottom; }); return rows.length > 0 && rows.every((one) => one.querySelector('.md-h2')); })()`));
+  await frames(3);
+  const styled = await readingAt();
+  const jumped = Math.round(Math.abs(styled.tops[landed.section] - landed.tops[landed.section]));
+  assert.ok(jumped < 28, `标题的样式补上时画面跳了 ${jumped}`);
   for (const share of [0.3, 0.75]) {
-    await scroll(share);
-    await sleep(150);
-    const here = await spot();
+    await scrollTo(share);
+    await frames(3);
+    const here = await readingAt();
     await mode('预览');
-    await sleep(150);
-    const there = await spot();
+    await frames(3);
+    const there = await readingAt();
     await mode('编辑');
-    await sleep(150);
-    const back = await spot();
+    await frames(3);
+    const back = await readingAt();
     // 行高有的是估的，来回一趟差不到一行；按同一个标题量，不按「第几节」比（标题正好在线上时会差一节）。
     const moved = Math.round(Math.abs(back.tops[here.section] - here.tops[here.section]));
     seen.push(`${here.section}→${there.section}→${back.section}（挪了 ${moved}）`);
