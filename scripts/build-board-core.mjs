@@ -46,6 +46,7 @@ export { orderElementsForReading } from './${CORE}/reading-order.ts';
 export { MAX_ANCHOR_ITEMS, commentAnchorMembers, encodeCommentAnchor, encodeItemsAnchor, normalizeCommentLabelText } from './${CORE}/comment-anchors.ts';
 export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
+export { cellName, partCell, partText } from './${CORE}/text/part-text.ts';
 `);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），

@@ -3,7 +3,7 @@
 //   编辑器的批注组件只认 anchor 一个字符串、空串就是整份。这里换算：交给编辑器时 anchor 是锚的 JSON（整份、认不出的是空串），收回来时拆回去。
 //   编辑器因此不知道 location 里有什么，模块的账也不变。
 // - 文字上的算法（比两份文字、锚的建立、定位）也从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-import { isAnchor, locate, makeAnchor, realign } from '../../../lib/text/anchor.mjs';
+import { carry, isAnchor, locate, makeAnchor, realign, saidBefore, saying } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 
@@ -25,7 +25,11 @@ export const textTools = Object.freeze({
     const [start, end] = [mapStart(hunks, from), mapEnd(hunks, to)];
     return end > start ? { from: start, to: end } : null;
   },
-  anchor: (text, { from, to }) => JSON.stringify(makeAnchor(text, from, to)),
+  /** 给一段字建锚。`prior`：同一条换锚时原来的那个，当初说的原话带过去（从前没记的不补）；不给就是新说的，记下这几个字。 */
+  anchor(text, { from, to }, prior) {
+    const made = makeAnchor(text, from, to);
+    return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carry(read(prior), made));
+  },
   /** 锚在这份文字的哪里：{ from, to, sure }；`sure` 为 false 是凭相近的字猜的。定不了回答 null。`hint` 是照改动换算过来的位置。 */
   locate(text, anchor, hint = null) {
     const value = read(anchor);
@@ -39,6 +43,12 @@ export const textTools = Object.freeze({
   },
   /** 锚记着的原话；太长的只有开头一截。 */
   quote: (anchor) => read(anchor)?.quote ?? '',
+  /** 现在指着的字是 `words`（认不出给 null）：卡片上要写「原来说的是」时回答原话，不用写回答 null。 */
+  said(anchor, words) {
+    const value = read(anchor);
+    if (words === null) return value?.said ?? null;
+    return saidBefore(value, words);
+  },
 });
 
 const shown = (thread) => ({ ...thread, anchor: isAnchor(thread.location?.text) ? JSON.stringify(thread.location.text) : '' });

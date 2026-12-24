@@ -107,7 +107,7 @@ export function createKeeper({ tools, text, threads, move, onSettled, clock = { 
     anchorOf(id) {
       const range = tracker.certain(id, text());
       if (!range) return null;
-      const anchor = tools.anchor(text(), range);
+      const anchor = tools.anchor(text(), range, held[id]);
       sent.set(anchor, { id, from: held[id] ?? null });
       return anchor;
     },

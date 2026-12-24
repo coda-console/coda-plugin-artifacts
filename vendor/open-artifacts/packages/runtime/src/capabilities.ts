@@ -958,7 +958,10 @@ export interface TextTools {
   compare(before: string, after: string): ComparedLine[];
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
-  anchor(text: string, range: TextRange): string;
+  /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
+  anchor(text: string, range: TextRange, prior?: string): string;
+  /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
+  said(anchor: string, words: string | null): string | null;
   /**
    * Where an anchor is in a text (`sure: false`: guessed from similar words); `null` when it cannot be told.
    * `hint`: where {@link follow} took it; weighed against other places with the same words.

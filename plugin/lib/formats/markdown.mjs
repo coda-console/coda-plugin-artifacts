@@ -8,7 +8,7 @@
 import { BufferError } from '../errors.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
-import { follow, isAnchor, locate, makeAnchor, touches } from '../text/anchor.mjs';
+import { follow, isAnchor, locate, makeAnchor, saidBefore, saying, touches } from '../text/anchor.mjs';
 import { bare, diff, lines, textHunks } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
@@ -92,10 +92,11 @@ function brief(anchor) {
 function where(text, anchor) {
   const found = locate(text, anchor);
   const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
-  if (!found) return `原文已经改过或删掉，定不到位置；原引文「${quote}」`;
+  if (!found) return `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
   const first = lineAt(text, found.start);
   const last = lineAt(text, found.end - 1);
-  return `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」`;
+  const said = saidBefore(anchor, text.slice(found.start, found.end));
+  return `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}`;
 }
 
 export const markdownFormat = Object.freeze({
@@ -286,7 +287,7 @@ export const markdownFormat = Object.freeze({
     });
     const [{ start, end }] = places;
     const label = `「${oneLine(text.slice(start, end), 32)}」${places.length > 1 ? ` 等 ${places.length} 处` : ''}`;
-    return { anchor: '', label, location: { text: makeAnchor(text, start, end) } };
+    return { anchor: '', label, location: { text: saying(makeAnchor(text, start, end), text.slice(start, end)) } };
   },
   proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 按原文改（写法见技能 markdown 的 references/tweak-panel.md）。`,
   editHint: (toolName) => `要改文档：先用 ${toolName(TEXT_KIND, 'read')} 读，再用 ${toolName(TEXT_KIND, 'write')} 改；不要直接改文件，那样归不到条目上。`,
