@@ -15,7 +15,8 @@ import { TAP, decorate, markField, setMarks } from './effect.ts';
 import { match, piecesAt, type Difference } from './paragraphs.ts';
 import { markDiffering } from './preview-marks.ts';
 import { createPreview, type Preview } from './preview.ts';
-import { quoted, sourceSheet, steady, type Box, type Sheet } from './sheet.ts';
+import { quoted, sourceSheet, type Box, type Sheet } from './sheet.ts';
+import { steady } from './steady.ts';
 
 export interface OldView {
   /** 换成这份字；`null` 是读不出来，正文的位置上写 `note`。 */
