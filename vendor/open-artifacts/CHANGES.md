@@ -38,6 +38,14 @@
 | `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
 | `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
 | `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
+## 2026-12-24：没确认的改动交给宿主留底
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `live-store/src/engine.ts`、`transport.ts`，`runtime/src/capabilities.ts` | 传输层（`db` 能力）加可选的 `unsent(changes)`：没确认的改动（在途的、攒着没发的，各在哪份文档上改的）变了就说一遍，空的表示都确认了。 |
+| `whiteboard-editor/src/services/sync.ts` | 接上；宿主说页面要走了（window 事件 `openartifacts:leaving`）就马上交攒着的改动。 |
 
 ## 2026-12-24：和底边、选中条合到一起以后补的几处
 
