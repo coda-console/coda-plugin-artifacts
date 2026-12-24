@@ -1,10 +1,10 @@
 // 把模块算好的白板几何（lib/formats/board-thumb.mjs 的 boardThumb）画成小图。数据只有数和编号，认不出的编号按白色、按方块画。
-import { LIGHT } from '../../../lib/formats/board-thumb.mjs';
 import { svg } from './draw.mjs';
 
 // 按颜色编号：便签的颜色、形状的颜色（深一档）。和 whiteboard-core 的 BLOCK_COLORS、SHAPE_FILL_COLORS 同值（测试核对）。
 export const NOTES = ['#EFEFEF', '#F9E56F', '#F9BD85', '#F7ABC9', '#AEE2AB', '#9DC8F7', '#C6BDFA'];
 export const FILLS = ['#D1D1D1', '#F5D515', '#ED953D', '#EE7FAC', '#72D071', '#6AABF1', '#A89AF0'];
+export const LIGHT = 10; // 编号从它起的用便签那一套浅的，和模块的同值（测试核对）
 const MARGIN = 8;
 const dimmed = (color) => `light-dark(${color}, color-mix(in oklab, ${color} 48%, #1b1b1b))`;
 

@@ -7,7 +7,7 @@ import { planName, stemOf, tidyTitle } from '../plugin/lib/names.mjs';
 import { headingFor, titleOfText } from '../plugin/lib/text/title.mjs';
 import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { board } from '../plugin/view/host/formats/board.mjs';
-import { markdown } from '../plugin/view/host/formats/markdown.mjs';
+import { loadTitle, markdown } from '../plugin/view/host/formats/markdown.mjs';
 
 const random = (seed) => (n) => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -76,7 +76,8 @@ test('白板的标题：只看开头一截；没有、不是字符串、坏文�
   assert.equal(boardHeadTitle(file('两种接口.json')), '两种接口');
 });
 
-test('左上角的名字和列表里的是同一个；没有标题用文件名，多打的扩展名不显示', () => {
+test('左上角的名字和列表里的是同一个；没有标题用文件名，多打的扩展名不显示', async () => {
+  await loadTitle();
   const snapshot = (path, data) => ({ type: 'snapshot', documents: [{ path, data }] });
   assert.equal(markdown.nameOf('docs/a.md', markdown.titleOf(snapshot('text/body', { text: '# 计划 **二**\n' }))), '计划 二');
   assert.equal(markdown.nameOf('docs/a.md', markdown.titleOf(snapshot('text/body', { text: '没有标题' }))), 'a');

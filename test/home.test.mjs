@@ -12,7 +12,7 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { listFiles, runGit } from '../plugin/lib/find-files.mjs';
 import { COLORS, LIGHT, boardThumb } from '../plugin/lib/formats/board-thumb.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { FILLS, NOTES } from '../plugin/view/host/formats/board-thumb.mjs';
+import { FILLS, LIGHT as DRAWN_LIGHT, NOTES } from '../plugin/view/host/formats/board-thumb.mjs';
 import { SAMPLE, request, setup } from './support/mock-coda.mjs';
 
 const DAY = 86_400_000;
@@ -245,6 +245,7 @@ test('缩略图的颜色和白板用的是同一套', async () => {
   const table = (name) => Object.fromEntries([...new RegExp(`export const ${name}[^{]*\\{([^}]*)\\}`).exec(theme)[1].matchAll(/(\w+): '(#\w+)'/g)].map(([, key, hex]) => [key, hex]));
   assert.deepEqual(table('BLOCK_COLORS'), { ...COLORS });
   assert.deepEqual(NOTES, Object.values(COLORS));
+  assert.equal(DRAWN_LIGHT, LIGHT);
   const fills = table('SHAPE_FILL_COLORS');
   assert.deepEqual(FILLS, [/WHITE_SHAPE_FILL = '(#\w+)'/.exec(theme)[1], ...Object.keys(COLORS).slice(1).map((name) => fills[name])]);
 });

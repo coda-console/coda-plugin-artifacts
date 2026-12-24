@@ -1,10 +1,15 @@
 // 文档（Markdown）的格式说明（各成员见 index.mjs）。
 import { stemOf } from '../../../lib/names.mjs';
-import { titleOfText } from '../../../lib/text/title.mjs';
 import { sheet } from './draw.mjs';
 
 const TYPED = ['.md', '.markdown']; // 人会打的扩展名，和适配器的一致（测试核对）
 const TEXT_PATH = 'text/body'; // 模块的适配器里整份文字所在的文档路径（lib/formats/markdown.mjs，测试核对）
+
+// 标题的规则（和列表里的同一份）只有文档要：connect 里载入，早于第一份快照；打开白板时不载入。
+let titleOfText = null;
+export async function loadTitle() {
+  ({ titleOfText } = await import('../../../lib/text/title.mjs'));
+}
 
 // 面板上文档自己的话。gone…refused 是 capabilities/proposals.mjs 要的，其余是面板（编辑器的 panel.ts）要的。
 const PANEL_WORDS = Object.freeze({
@@ -61,7 +66,7 @@ export const markdown = Object.freeze({
   async connect({ id, session, comments, reportAs }) {
     const [{ connectText }, { textComments, textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
       import('../capabilities/text.mjs'), import('../capabilities/text-comments.mjs'),
-      import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(),
+      import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
     const onText = textComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const proposals = connectProposals({ id, session, format, comments: onText });
