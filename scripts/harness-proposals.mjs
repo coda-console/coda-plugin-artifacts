@@ -10,7 +10,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -698,6 +698,39 @@ export async function proposalChecks(h) {
     await close();
     equal('视角又回到原处', await still(), home);
     return `${Math.round(zoom(home) * 100)}% → 松手后 ${Math.round(zoom(after) * 100)}%，关掉回到 ${Math.round(zoom(home) * 100)}%；${all} 个标记让开又回来；截图 ${picture}、${both}`;
+  });
+
+  await step('proposal-offer', '默认取值就改白板的面板：打开直接看到效果、不写，「还原」「采纳」可点，改到的不压在气泡下面；关掉白板和视角回原样', async () => {
+    await startOver();
+    await fit();
+    await setProposals({ spacing: { ...panels.spacing, controls: panels.spacing.controls.map((control) => ({ ...control, value: 112 })) } });
+    const [was, counts, home] = [await drawn(), await written(), await still()];
+    // 打开就画着效果时批注标记让开、焦点落空，Esc 收不掉气泡（拨过再打开的面板也一样）：像人一样点「关闭」。
+    const shut = async () => {
+      await h.clickDeep('[data-comment-card] [data-cds-part="close"]');
+      await until('气泡收了', async () => !(await cards()), 3000);
+      await h.center('#root [data-wb-id]');
+    };
+    await open('spacing');
+    await until('没碰控件就画出效果', canAdopt);
+    await sleep(500);
+    await still();
+    equal('「还原」「采纳」可点', await evaluate(view(), `${h.DEEP}('[data-tune-panel] .cds-tune-actions button').map((node) => node.disabled)`), [false, false]);
+    if (JSON.stringify(await drawn(['c4'])) === JSON.stringify({ c4: was.c4 })) throw new Error('白板没有变');
+    equal('改到的都看得全', await outOfSight(['c1', 'c2', 'c3', 'c4', 's1']), []);
+    equal('只是看，没有写入', await written(), counts);
+    const picture = await shot('21-offer');
+    await press('还原');
+    await until('还原之后白板回原样', async () => JSON.stringify(await drawn()) === JSON.stringify(was));
+    await shut();
+    await open('spacing');
+    await until('重开又画出来', canAdopt);
+    await shut();
+    equal('关掉白板回原样', await drawn(), was);
+    equal('视角回到打开前', await still(), home);
+    equal('一直没有写入', await written(), counts);
+    await setProposals();
+    return `打开就看到间距 112 的效果，四张卡片和分区都露着；截图 ${picture}`;
   });
 
   await step('proposal-undo-kept', '采纳之后别人又改了其中一处：撤销只退没再被改过的，别人的留着；重做也不盖掉', async () => {

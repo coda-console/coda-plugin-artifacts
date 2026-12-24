@@ -308,6 +308,10 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     return this.pressed;
   }
 
+  protected override putForward(): void {
+    this.follow();
+  }
+
   protected override seen(changes: ProposalChanges): void {
     for (const path of Object.keys(changes)) this.touched.add(path);
   }
@@ -327,6 +331,8 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     const touched = new Map<string, Box>();
     let reach: Box | undefined;
     try {
+      // What opening tries by itself goes first: the sandbox works on one setting at a time.
+      await this.opening;
       await this.running;
       await this.learn();
       const artifact = artifactNow();
@@ -488,7 +494,12 @@ export function makeRoom(threadId: string, card: Sides): void {
   moved = null;
   // Opened where it was left, its effect showing: that is what has to be in sight.
   if (open?.state.dirty) {
-    if (before) moved = { from: before, base: before, to: camera };
+    if (before) {
+      // A glide of ours may still be on its way (the effect was drawn before the card was in place): stopped here, or it
+      // would carry on to where the view no longer counts as ours, and closing would leave it there.
+      stopCameraGlide();
+      moved = { from: before, base: before, to: useCamera.getState().camera };
+    }
     open.follow();
     return;
   }
