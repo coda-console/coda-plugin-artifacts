@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -19,6 +19,7 @@ import type { CommentMessage, CommentThread } from '@openartifactsai/runtime';
 import { Avatar, Button, cn, Icon, Menu, MenuItems, MenuPopup, Tooltip, type MenuItemSpec } from './cds/cds.tsx';
 import { CommentCard, DeleteConfirm, EditField, ReplyField, useLayerMenu } from './cds/comment-card.tsx';
 import { CommentComposer as CdsComposer } from './cds/comment-composer.tsx';
+import { holdComposer } from './composer-focus.ts';
 import { type MentionsSpec } from './mentions/mention-list.tsx';
 import { EdgePiles, edgePiles, stackPins } from './cds/edge-piles.tsx';
 import { CommentsLayer, InLayer } from './cds/layer.tsx';
@@ -1269,6 +1270,9 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   const sendable = comments.canSendToAgent() && agent.available;
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
+  useLayoutEffect(() => {
+    if (!standing) return holdComposer(field.current);
+  }, [standing]);
   useEffect(() => {
     if (!standing || asked) field.current?.focus({ preventScroll: true });
   }, [spot, standing, asked]);

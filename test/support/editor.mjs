@@ -24,12 +24,16 @@ const ZUSTAND = `data:text/javascript,${encodeURIComponent(`export const create 
 const REACT = `data:text/javascript,${encodeURIComponent('const none = () => undefined; export const useEffect = none, useLayoutEffect = none, useState = none, useRef = none, useMemo = none, useCallback = none, useSyncExternalStore = none, createElement = none; export default {};')}`;
 
 /** `stubs`：{ 编辑器里的文件（相对 packages/，不带扩展名）: 模块的源码 }，在这次载入里顶替它。回答 load(文件)。 */
+/** 同上：Node 里没有要画的东西，当场跑完就是。 */
+const REACT_DOM = `data:text/javascript,${encodeURIComponent('export const flushSync = (run) => run(); export default {};')}`;
+
 export function editorSource(stubs = {}) {
   const at = new Map(Object.entries(stubs).map(([file, source]) => [file, `data:text/javascript,${encodeURIComponent(source)}`]));
   const load = async (file) => {
     const hooks = registerHooks({
       resolve(name, context, next) {
         if (name === 'react') return { url: REACT, format: 'module', shortCircuit: true };
+        if (name === 'react-dom') return { url: REACT_DOM, format: 'module', shortCircuit: true };
         if (name === 'zustand') return { url: ZUSTAND, format: 'module', shortCircuit: true };
         const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
         const inside = match && `${match[1]}/src/${match[2] ?? 'index'}`;

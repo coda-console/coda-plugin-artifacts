@@ -3,7 +3,7 @@
 //   编辑器的批注组件只认 anchor 一个字符串、空串就是整份。这里换算：交给编辑器时 anchor 是锚的 JSON（整份、认不出的是空串），收回来时拆回去。
 //   编辑器因此不知道 location 里有什么，模块的账也不变。
 // - 文字上的算法（比两份文字、锚的建立、定位）也从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-import { carry, isAnchor, locate, makeAnchor, realign, saidBefore, saying } from '../../../lib/text/anchor.mjs';
+import { carry, isAnchor, locate, makeAnchor, realign, saidBefore, saying, step } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 
@@ -40,6 +40,11 @@ export const textTools = Object.freeze({
   realign(before, after, was, now) {
     const found = realign(before, after, { start: was.from, end: was.to }, { start: now.from, end: now.to });
     return found && { from: found.start, to: found.end };
+  },
+  /** 指着的那段文字从 `before` 改成了 `after`：这个锚往后该记成什么样（挪了、记下改掉了）；照原样就回答 null。和模块落版时同一步。 */
+  step(anchor, before, after) {
+    const next = step(read(anchor), before, after);
+    return next && JSON.stringify(next);
   },
   /** 锚记着的原话；太长的只有开头一截。 */
   quote: (anchor) => read(anchor)?.quote ?? '',

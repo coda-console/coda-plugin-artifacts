@@ -24,6 +24,10 @@
 | `editor-kit/src/collab/said-note.ts`（新）、`index.ts`、`comments.ts`、`CommentViews.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 卡片上「原来说的是「……」」那一行。 |
 | `editor-kit/src/collab/pins.ts`、`CommentViews.tsx` | 标记可以停在元素旁边（左右两侧），挤在一起往外叠。 |
 | `markdown-editor/src/remarks.ts` | 文档的卡片带同一行。 |
+| `whiteboard-editor/src/collab/say-words.ts`（新）、`say.ts`、`comments.ts`、`CommentPins.tsx` | 对几个字、对一格起一条批注：打字时的选区换成部件里的字，格子按屏上位置认；发之前等模块收下正文、锚跟一步。留话框在按下那一刻画出来并拿到焦点，然后收掉打字。 |
+| `whiteboard-editor/src/chrome/selection.ts`、`act.ts`、`facts.ts`、`menus.ts` | 打字时选中条也出「说一句」；右键、长按一格有「在这里说一句」。 |
+| `editor-kit/src/chrome/mount.ts`、`styles.ts` | 贴着选中的那一条放不下时收紧间距（按钮不缩小）。 |
+| `editor-kit/src/collab/composer-focus.ts`（新）、`CommentViews.tsx`、`index.ts` | `focusComposer`：按下那一刻里把焦点放进正在写的那一框。 |
 
 ## 2026-12-24：「显示批注标记」搬到右上，一颗眼睛
 

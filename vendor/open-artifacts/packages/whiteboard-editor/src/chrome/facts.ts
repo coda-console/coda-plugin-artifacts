@@ -106,7 +106,8 @@ export type Do =
   | { do: 'paste'; at: Point | null }
   | { do: 'select-all' }
   | { do: 'go'; id: ElementId }
-  | { do: 'say'; at: Point | null }
+  /** `cell`: that table cell; otherwise what is at `at`, what is typed in or picked, or the board. */
+  | { do: 'say'; at: Point | null; cell?: Cell }
   | { do: 'set'; what: 'letterKeys' | 'wheelZooms' | 'animateLines'; on: boolean };
 
 /** 要自己画的几块（`blocks.tsx`）。 */

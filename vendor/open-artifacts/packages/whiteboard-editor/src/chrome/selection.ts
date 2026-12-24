@@ -19,11 +19,10 @@ export function selectionTools(facts: Facts, hands: Hands): Omit<Selection, 'rec
   const { send } = hands;
   const groups = toolsOf(facts, look, hands).filter((group) => group.length > 0);
   if (groups.length === 0) return null;
-  const typing = look.mode === 'typing' || look.mode === 'cell';
   return {
     tools: groups,
     ...(facts.panel && look.mode === 'one' ? { panel: () => send({ do: 'panel' }) } : {}),
-    ...(facts.say && facts.editable && !typing ? { say: () => send({ do: 'say', at: null }) } : {}),
+    ...(facts.say && facts.editable ? { say: () => send({ do: 'say', at: null }) } : {}),
   };
 }
 

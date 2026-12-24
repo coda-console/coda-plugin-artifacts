@@ -61,7 +61,8 @@ const turned = (point: Point, about: Point, degrees: number): Point => {
 function measure(locations: readonly (JsonRecord | undefined)[], elements: readonly BoardElement[], measures: ElementMeasures): Map<string, RowSpot> {
   const spots = new Map<string, RowSpot>();
   const words = maybeSession()?.words;
-  const surface = surfaceRef.current?.getBoundingClientRect();
+  // Read nothing off the page (it forces a layout, on every frame of a drag) when no comment points into an element.
+  const surface = locations.some(saidPlace) ? surfaceRef.current?.getBoundingClientRect() : undefined;
   if (!words || !surface) return spots;
   const byId = new Map(elements.map((element) => [element.id as string, element]));
   const picked = useSelection.getState();

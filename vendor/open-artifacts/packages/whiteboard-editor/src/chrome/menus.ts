@@ -104,6 +104,7 @@ export function itemMenu(facts: Facts, hands: Hands, at: Point | null, cell: Cel
   const inCell = cell !== null && one?.id === cell.table;
   return rowsOf(
     ...openRows(facts, look, hands),
+    [inCell && facts.say && { kind: 'act', id: 'say', label: '在这里说一句', goto: true, run: () => send({ do: 'say', at: null, cell }) }],
     [one?.type === 'container' && { kind: 'act', id: 'rename', label: one.text.trim() === '' ? '加标题' : '改名', goto: true, run: () => send({ do: 'edit', id: one.id }) }],
     kindRow(look, hands),
     ...(inCell ? [...cellRows(cell, hands), heatSwitches(facts, cell, hands)] : []),

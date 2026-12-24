@@ -703,6 +703,8 @@ export const mountChrome: MountChrome = (options) => {
     pop.hidden = false;
     const nodes = drawGroups(pop, popDrawn, groups);
     groups.flat().forEach((item, i) => { nodes[i]!.hidden = Boolean((item as BarItem).wide) && !layout.wide; });
+    pop.classList.remove('cc-tight');
+    if (pop.scrollWidth > pop.clientWidth) pop.classList.add('cc-tight');
     const at = placeNear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8);
     if (!at) pop.hidden = true;
     else move(pop, at.x, at.y);

@@ -7,7 +7,7 @@ import { encodeCommentAnchor, partText } from '../plugin/lib/oa/board-core.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find'];
+export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-cell', 'words-drag'];
 
 const BOARD = 'words.board.json';
 const NOTE = '发版计划\n我们**下周三**发版，清单还差两项\n见 [清单](https://example.com/list)';
@@ -152,7 +152,9 @@ export async function wordsChecks(h) {
     await until('卡片上写着原话', async () => (await line()) === '原来说的是「下周三」');
     await shot(`words-rewritten-${kind}`);
     await write('整段都换了');
-    await until('卡片上说这几个字改掉了', async () => (await line()) === '原来说的是「下周三」，这几个字已经改掉了');
+    await until('卡片上说这几个字改掉了', async () => (await line()) === '原来说的是「下周三」，这几个字已经改掉了').catch(async (error) => {
+      throw new Error(`${error.message}：卡片上 ${JSON.stringify(await line())}，账上 ${JSON.stringify((await h.comments.list(fileId)).threads.map((one) => one.location.text))}`);
+    });
     must((await tinted()).length === 0, '字没了还亮着', await tinted());
     await shot(`words-gone-${kind}`);
     return '改写、删掉两种话都对';
@@ -179,9 +181,183 @@ export async function wordsChecks(h) {
     return `缩到 ${Math.round(at40 * 100)}%，三颗都看得见`;
   });
 
+  /** 双击进打字（手机上双击没进就回车）。 */
+  const typeIn = async (selector) => {
+    await h.mouseClick(await h.center(selector), 2);
+    if (!(await ev("Boolean(document.querySelector('#root .wb-edit'))"))) await h.key('Enter', 'Enter', 13);
+    await until('进了打字', () => ev("Boolean(document.querySelector('#root .wb-edit'))"));
+  };
+  /** 在编辑面上选中这几个字。 */
+  const pick = (words) => ev(`(() => {
+    const walker = document.createTreeWalker(document.querySelector('#root .wb-edit'), NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      const at = node.data.indexOf(${JSON.stringify(words)});
+      if (at >= 0) { getSelection().setBaseAndExtent(node, at, node, at + ${words.length}); return true; }
+    }
+    return false;
+  })()`);
+  const sayButton = '.ca-chrome .cc-pop [data-id="say"]';
+  /**
+   * 按选中条上的「说一句」，同一下里看焦点在哪。用脚本按（`click()`）是为了在任何副作用跑之前就读：
+   * iPhone 只认按下那一刻里给的焦点。
+   */
+  const pressSay = () => ev(`(() => {
+    document.querySelector('${sayButton}').click();
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    return { tag: at?.tagName ?? null, composer: Boolean(at?.closest('[data-cds="CommentComposer"]')) };
+  })()`);
+  const composer = `${h.DEEP}('[data-cds="CommentComposer"]')[0]`;
+  const composing = () => ev(`${composer}?.innerText ?? null`);
+  /** 在开着的留话框里写一句、回车发出去，回答新的那条。 */
+  const send = async (words) => {
+    const before = new Set((await h.comments.list(fileId)).threads.map((one) => one.id));
+    await cdp.send('Input.insertText', { text: words }, h.viewInput());
+    await h.key('Enter', 'Enter', 13);
+    return until(`「${words}」发出去了`, async () => (await h.comments.list(fileId)).threads.find((one) => !before.has(one.id)));
+  };
+  const threadNow = async (id) => (await h.comments.list(fileId)).threads.find((one) => one.id === id);
+  const cell = (row, col) => `#root td[data-wb-row="${row}"][data-wb-col="${col}"]`;
+  const finger = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] }, h.viewInput());
+  const mouse = (type, at, more = {}) => cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...more }, h.viewInput());
+  /** 右键；手机上长按。 */
+  const menuAt = async (at) => {
+    if (IOS) {
+      await finger('touchStart', at);
+      await sleep(700);
+      await finger('touchEnd');
+    } else {
+      await mouse('mousePressed', at, { button: 'right', buttons: 2 });
+      await mouse('mouseReleased', at, { button: 'right' });
+    }
+    await until('菜单开了', () => ui.has(ui.layer('menu')));
+  };
+
+  await step('words-say', '打字时选几个字，选中条上「说一句」：按下那一刻焦点就在留话框里，引着这几个字，发给助手', async () => {
+    await typeIn('#root .wb-surface [data-wb-id="n1"]');
+    await until('选中条上有「说一句」', async () => (await ui.popIds())?.split(' ').includes('say'));
+    must(await pick('下周三'), '没选上');
+    await frames();
+    await shot(`words-say-选字-${kind}`);
+    const focus = await pressSay();
+    must(focus.composer && focus.tag === 'TEXTAREA', '按下那一刻焦点不在留话框里', focus);
+    const context = await composing();
+    must(context.includes('里的「下周三」'), '留话框上引的不对', context);
+    await until('引着的字亮着', async () => (await tinted()).some((one) => one.text === '下周三' && one.kind === 'open'));
+    await shot(`words-say-${kind}`);
+    const told = h.told.length;
+    const made = await send('改到周四');
+    const { location } = made;
+    must(location.part === 'text' && location.text?.quote === '下周三' && location.text.said === '下周三' && !('seen' in location), '记下的位置不对', location);
+    await until('发给助手了', () => h.told.length > told);
+    const letter = h.told.at(-1).text;
+    must(letter.includes('「下周三」') && letter.includes('改到周四'), '助手收到的信里没有这几个字', letter);
+    return made.label;
+  });
+
+  await step('words-meanwhile', '写着的时候那几个字被别处改了、删了：记下的还是当初那几个字，跟到新字上或记成改掉了', async () => {
+    const open = async () => {
+      await typeIn('#root .wb-surface [data-wb-id="n1"]');
+      must(await pick('下周三'), '没选上');
+      const focus = await pressSay();
+      must(focus.composer, '焦点不在留话框里', focus);
+    };
+    const write = async (text) => {
+      await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n1', patch: { text } }], { actor: 'agent', session: h.SESSION });
+      await until('视图上换了字', () => ev(`document.querySelector('#root [data-wb-id="n1"]').innerText.includes('下周三') === false`));
+    };
+    await open();
+    await write(NOTE.replace('下周三', '尽快'));
+    const moved = await send('定个日子');
+    must(moved.location.text.quote === '尽快' && moved.location.text.said === '下周三' && !moved.location.text.lost, '没跟到新字上', moved.location);
+    await until('卡片上写着原话', async () => (await ev(`${h.DEEP}('[data-comment-said]')[0]?.textContent ?? null`)) === '原来说的是「下周三」');
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await h.comments.remove(fileId, moved.id);
+    await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n1', patch: { text: NOTE } }], { actor: 'agent', session: h.SESSION });
+    await until('字回来了', () => ev(`document.querySelector('#root [data-wb-id="n1"]').innerText.includes('下周三')`));
+    await open();
+    await write(NOTE.replace('我们**下周三**发版，清单还差两项\n', ''));
+    const lost = await send('还发吗');
+    must(lost.location.text.lost === true && lost.location.text.said === '下周三', '没记成改掉了', lost.location);
+    return '改写跟过去，删掉记成改掉了';
+  });
+
+  await step('words-cell', `表格的一格：${IOS ? '长按' : '右键'}「在这里说一句」、${IOS ? '' : '批注模式点一下、'}格里打字选几个字`, async () => {
+    await menuAt(await h.center(cell('r2', 'c2')));
+    await ui.menu('say');
+    await until('留话框开了', composing);
+    must((await composing()).includes('的「三月 · 收入」'), '留话框上写的不对', await composing());
+    await shot(`words-cell-${kind}`);
+    const first = await send('这个数对吗');
+    must(first.location.part === 'rows/r2/c2' && !first.location.text, '整格的位置不对', first.location);
+    await until('格子整格亮着', () => ev(`Boolean(document.querySelector('#root td[data-wb-row="r2"][data-wb-col="c2"][data-wb-said]'))`));
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+
+    // 批注模式只有一条进法：打开「单键快捷键」以后按 C，手机上没有。
+    let second = null;
+    if (!IOS) {
+      // 右下角有「已发给助手」的提示叠着，从左下找空处。
+      const blank = await ev("(({ left, bottom }) => ({ x: left + 60, y: bottom - 130 }))(document.getElementById('root').getBoundingClientRect())");
+      const letters = async () => {
+        await menuAt(blank);
+        await click(`${ui.layer('menu')} [data-id="letterKeys"]`);
+        await ui.noLayer();
+      };
+      await letters();
+      try {
+        await h.key('c', 'KeyC', 67);
+        await sleep(200);
+        await h.mouseClick(await h.center(cell('r3', 'c1')));
+        await until('点格子开了留话框', composing);
+        must((await composing()).includes('的「第 3 行 · 月份」'), '点的格子不对', await composing());
+        second = await send('四月呢');
+        must(second.location.part === 'rows/r3/c1' && !second.location.text, '批注模式点格子记得不对', second.location);
+        for (let i = 0; i < 4; i += 1) await ui.escape();
+      } finally {
+        await letters();
+      }
+    }
+    await typeIn(cell('r3', 'c2'));
+    await until('选中条上有「说一句」', async () => (await ui.popIds())?.split(' ').includes('say'));
+    must(await pick('15'), '格里没选上');
+    await shot(`words-cell-选字-${kind}`);
+    const room = await ev(`(() => { const pop = document.querySelector('.ca-chrome .cc-pop'), r = pop.getBoundingClientRect(), say = pop.querySelector('[data-id="say"]').getBoundingClientRect(); return { over: pop.scrollWidth - pop.clientWidth, left: say.left - r.left, right: r.right - say.right }; })()`);
+    must(room.left >= 0 && room.right >= 0, '「说一句」没整颗露在那一条里', room);
+    const focus = await pressSay();
+    must(focus.composer, '焦点不在留话框里', focus);
+    const third = await send('多了还是少了');
+    must(third.location.part === 'rows/r3/c2' && third.location.text?.quote === '15', '格里几个字记得不对', third.location);
+    return [first, second, third].filter(Boolean).map((one) => one.label).join('；');
+  });
+
+  await step('words-drag', '标记拖到一格上就改说那一格，再拖到便签上就改说整张便签', async () => {
+    const id = await note('n1', 'text', '下周三');
+    const dragTo = async (selector) => {
+      const from = await h.deepCenter(`[data-comment-pin="${id}"]`);
+      const to = await h.center(selector);
+      await h.mouseDrag(from, to.x - from.x, to.y - from.y);
+    };
+    await dragTo(cell('r3', 'c2'));
+    const onCell = await until('记到那一格上', async () => {
+      const { location } = await threadNow(id);
+      return location.part === 'rows/r3/c2' && location;
+    }).catch(async (error) => {
+      const at = await h.deepCenter(`[data-comment-pin="${id}"]`);
+      throw new Error(`${error.message}：${JSON.stringify((await threadNow(id)).location)}；标记在 ${JSON.stringify(at)}，那一点上 ${await ev(`document.elementsFromPoint(${at.x}, ${at.y}).map((node) => node.tagName + (node.dataset.wbId ?? '') + (node.dataset.wbRow ?? '') + '.' + node.className).join(' ')`)}`);
+    });
+    must(!onCell.text, '还带着原来的字', onCell);
+    await dragTo('#root .wb-surface [data-wb-id="n1"]');
+    const onNote = await until('记到便签上', async () => {
+      const { location } = await threadNow(id);
+      return location.ids?.[0] === 'n1' && location;
+    });
+    must(!onNote.part && !onNote.text, '挪到便签上还带着原来的部位', onNote);
+    return '格子、便签各一次';
+  });
+
   await step('words-find', '查找的命中用同一套底色，当前这一处另一种颜色', async () => {
     await h.key('f', 'KeyF', 70, MOD);
-    await until('查找框出来了', () => ev("Boolean(document.querySelector('[data-wb-find] input'))"));
+    await until('查找框出来了、拿到焦点', () => ev("Boolean(document.activeElement?.closest('[data-wb-find]'))"));
     await cdp.send('Input.insertText', { text: '清单' }, h.viewInput());
     await until('两处命中亮着', async () => {
       const found = (await tinted()).filter((one) => one.text === '清单');
@@ -192,4 +368,6 @@ export async function wordsChecks(h) {
     await until('关掉就没了', async () => (await tinted()).length === 0);
     return '2 处命中';
   });
+  // 后面的步骤接着用示例白板。
+  await go('sample.board.json');
 }
