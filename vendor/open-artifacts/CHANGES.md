@@ -17,7 +17,6 @@
 - `main.tsx`、`main.ts` 挂上和拆掉外框。
 - `chrome/interim.css`：旧底栏、正文的头尾给外框让位的过渡样式，工具搬进外框以后删。
 - 接口补的三处实现了（`chrome/items.ts`、`mount.ts`）：`disabled` 给一句原因的写进悬停提示和读屏说明；层开着时点过、填过就再问一次 `rows()`；`menu` 收 `() => Rows`。
-- `markdown-editor/src/sheet.ts`、`preview.ts`：读到哪、滚到哪原来按固定的 14 像素顶部留白算，改成读正文实际的留白（现在要多让出左上、右上那一条）。
 - 白板「看全部」和打开时让出的边，现在按外框盖住的地方算（顶上不小于原来的 56）。
 - Esc：开着的层最先收；卡片、输入框、选中的东西自己用掉的不再往下走；这一下传完没人用掉，才收那一块（`editor-kit/src/chrome/mount.ts`）。
 - 手机上撤销那一条和提示条回到下方：胶囊样式带的 `top` 压过了 `bottom`（`editor-kit/src/chrome/styles.ts`）。

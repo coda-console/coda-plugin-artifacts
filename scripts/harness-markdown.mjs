@@ -1667,10 +1667,7 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
     await ev(`(() => { const box = document.querySelector('.cm-scroller'); box.scrollTop = box.scrollHeight * ${share}; })()`);
     await sleep(150);
     // 滚动条停在哪和首行是谁：两边比第几节。
-    const section = () => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + parseFloat(getComputedStyle(scroller.querySelector('.cm-content') ?? scroller).paddingTop) + 46; const heads = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => { const box = (one.closest('.cm-line') ?? one).getBoundingClientRect(); return [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), box.top]; }); const above = heads.filter(([, at]) => at <= edge).at(-1); return above ? above[0] : heads[0][0] - 1; })()`);
-    // 同一个标题来回一趟挪了多少像素：节号只在标题正好压线时才看得出差别。两边都按行取整，容两行。
-    const heading = (n) => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + parseFloat(getComputedStyle(scroller.querySelector('.cm-content') ?? scroller).paddingTop); const all = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), Math.round((one.closest('.cm-line') ?? one).getBoundingClientRect().top - edge)]); return ${n ?? null} === null ? all.sort((a, b) => Math.abs(a[1]) - Math.abs(b[1]))[0] : all.find(([at]) => at === ${n ?? null}) ?? null; })()`);
-    const [near, offset] = await heading();
+    const section = () => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + 60; const heads = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => { const box = (one.closest('.cm-line') ?? one).getBoundingClientRect(); return [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), box.top]; }); const above = heads.filter(([, at]) => at <= edge).at(-1); return above ? above[0] : heads[0][0] - 1; })()`);
     const here = await section();
     await mode('预览');
     await sleep(150);
@@ -1678,9 +1675,8 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
     await mode('编辑');
     await sleep(150);
     const back = await section();
-    const moved = ((await heading(near))?.[1] ?? Infinity) - offset;
-    seen.push(`${[here, there, back].join('→')}（挪 ${moved}px）`);
-    assert.ok(here > 5 && Math.abs(here - there) <= 1 && Math.abs(moved) <= 60, `第几节：${seen.at(-1)}`);
+    seen.push([here, there, back].join('→'));
+    assert.ok(here > 5 && Math.abs(here - there) <= 1 && here === back, `第几节：${seen.at(-1)}`);
   }
   await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
   await mode('预览');
@@ -1690,11 +1686,11 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
   return seen.join('，');
 });
 
-if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；看旧版时灰着', async () => {
+if (IOS) check('steps', '手机顶栏的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；顶栏还是一行；看旧版时灰着', async () => {
   const name = await open(DOC, { name: '一份名字很长的发布计划.md' });
-  const off = () => ev(`['undo', 'redo'].map((id) => document.querySelector('.ca-chrome .cc-bar [data-id="' + id + '"]')?.disabled ?? null)`);
+  const off = () => ev(`[...document.querySelectorAll('.ca-steps button')].map((one) => one.disabled)`);
   assert.deepEqual(await off(), [true, true]);
-  assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
+  assert.deepEqual(await tooSmall('.ca-steps button'), []);
   await caret('第一段');
   await frame.type('mine');
   await until('能撤了', async () => (await off()).join() === 'false,true');
@@ -1702,12 +1698,17 @@ if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退�
   await shownIs('# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
   await saved();
   await shot('steps');
-  await click('.ca-chrome .cc-bar [data-id="undo"]');
+  await click('.ca-steps [data-step=undo]');
   await shownIs('# 发布计划\n\n第一段。\n\n第二段（助手）。\n');
   assert.equal(await ev(`document.activeElement.classList.contains('cm-content')`), true, '正文丢了焦点，键盘会收');
   await until('撤完灰掉，能重做', async () => (await off()).join() === 'true,false');
-  await click('.ca-chrome .cc-bar [data-id="redo"]');
+  await click('.ca-steps [data-step=redo]');
   await diskIs(name, '# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
+  // 顶栏一行：几样东西互不重叠，都在栏里，栏高没变。
+  const boxes = await ev(`['.ca-title-btn', '.ca-steps', '.ca-target select', '.ca-modes', '.ca-more'].map((one) => { const { left, right, top, bottom } = document.querySelector('#ca-shell ' + one).getBoundingClientRect(); return [Math.round(left), Math.round(right), Math.round(top), Math.round(bottom)]; })`);
+  boxes.reduce((before, now) => { assert.ok(now[0] >= before[1] - 4, `重叠了：${JSON.stringify(boxes)}`); return now; });
+  assert.ok(boxes.at(-1)[1] <= DEVICE.width && await ev(`document.getElementById('ca-shell').offsetHeight`) === 54, JSON.stringify(boxes));
+  assert.ok(boxes[0][1] - boxes[0][0] >= 70, `标题只剩 ${boxes[0][1] - boxes[0][0]}`);
   await menu('版本历史');
   await click('.md-versions [data-scope=all]');
   await until('有旧版本', () => ev(`document.querySelectorAll('.md-versions button[aria-expanded]').length > 1`));
@@ -1715,7 +1716,7 @@ if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退�
   await click('.md-versions [data-pick]');
   await click('.md-versions button', '预览');
   await until('看旧版时灰着', async () => (await off()).join() === 'true,true');
-  return '打字后撤销、重做只动自己打的；看旧版时两颗灰着';
+  return JSON.stringify(boxes);
 });
 
 check('lists', '列表里回车接着下一项，空项回车退出，一次撤销退干净；组字时不插手', async () => {
