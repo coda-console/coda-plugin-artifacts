@@ -404,10 +404,6 @@ body {
   cursor: grabbing !important;
 }
 
-.wb-root[data-wb-looking-back] .wb-collab-foot {
-  visibility: hidden;
-}
-
 .wb-old-marks {
   position: absolute;
   left: 0;

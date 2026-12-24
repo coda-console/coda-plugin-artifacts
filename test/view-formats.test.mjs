@@ -255,17 +255,17 @@ async function over(t) {
   await env.buffer.write(env.id, [{ op: 'set', path: TEXT_PATH, data: { text: `${X}\nB\n` } }], { actor: 'person', session: 's1' });
   writeFileSync(join(env.workspace, 'a.md'), `A\n${Y}\n`); // 还没写回，外部先改了
   await until('停在超限上', () => env.status.problem()?.code === 'unwritable' && env.editor.value === OVER);
-  const leave = () => leaveNotice({ kind: 'switch', info: env.status.unsaved(), status: env.status.text(), waiting: false, file: '文档' });
+  const leave = () => leaveNotice({ info: env.status.unsaved(), status: env.status.text(), waiting: false, file: '文档' });
   return { ...env, leave, set: (value) => ((env.editor.value = value), env.binding.edited()) };
 }
 const HELD = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
 
-test('合起来超过 2 MB：栏上、换文件前的确认都说清没写进文件、删短就好，离开不丢；删短后自己写回', async (t) => {
+test('合起来超过 2 MB：名字旁、重新打开前的确认都说清没写进文件、删短就好，离开不丢；删短后自己写回', async (t) => {
   const env = await over(t);
   assert.equal(env.status.text(), HELD);
   assert.deepEqual(env.leave(), {
-    text: `改动已由插件收下，还没写进文档文件。现在换一个文件不会丢它们（栏上：${HELD}）。`,
-    choices: [{ id: 'discard', label: '切换' }, { id: 'cancel', label: '取消' }],
+    text: `改动已由插件收下，还没写进文档文件。现在重新打开不会丢它们（${HELD}）。`,
+    choices: [{ id: 'discard', label: '重新打开' }, { id: 'cancel', label: '取消' }],
   });
   // 模块收下了，批注照样能建。
   assert.equal(await env.binding.settled(), true);
@@ -285,8 +285,8 @@ for (const late of [false, true]) {
       const note = `${HELD} · 刚写的还没存下，接着改会再试：文档超过 2 MB`;
       await until('说没存下', () => env.status.text() === note);
       assert.deepEqual(env.leave(), {
-        text: `刚写的还没存下。现在换一个文件，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（栏上：${note}）。`,
-        choices: [{ id: 'discard', label: '放弃改动，现在切换' }, { id: 'cancel', label: '取消' }],
+        text: `刚写的还没存下。现在重新打开，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（${note}）。`,
+        choices: [{ id: 'discard', label: '放弃改动，现在重新打开' }, { id: 'cancel', label: '取消' }],
       });
       assert.equal(await env.binding.settled(), false);
     }

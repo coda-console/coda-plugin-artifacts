@@ -1,5 +1,6 @@
 // 界面外框的规矩（editor-kit/src/chrome 里不碰界面的三个文件）：开合、滑动隐藏、摆在哪。
 // 开合和滑动各带一段随机操作，和一份笨办法算出来的结果比。种子固定，失败时打印是第几个。
+import { editorSource } from './support/editor.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assistantHalves } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/halves.ts';
@@ -7,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf,
+  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -22,6 +23,8 @@ const random = (seed) => {
 };
 const run = (events, from = initialState) => events.reduce(step, from);
 const offered = run([{ type: 'offer', block: 'comments' }, { type: 'offer', block: 'tune' }]);
+
+const { versionTitle } = await editorSource()('editor-kit/src/collab/version-viewer');
 
 test('同时最多一层：开新的顶掉旧的，再开同一层原样不动', () => {
   const s = run([{ type: 'layer', layer: 'name' }, { type: 'layer', layer: { tool: 'shape' } }]);
@@ -317,4 +320,19 @@ test('滑动隐藏：自己调 motion 的（跨框的网页）交来的滚动都
   const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
   const s = [at(100, 0), at(200, 5000)].reduce((state, e) => swipe('manual', state, e), initialSwipe);
   assert.equal(s.hidden, true);
+});
+
+test('看旧版本那一条上的字一级级收短：先去「改的」，再只留时间；「读不出来」一直留着', () => {
+  const at = new Date(2026, 11, 24, 9, 5).toISOString();
+  for (const [who, expected] of [
+    ['你', ['9:05 你改的', '9:05 你', '9:05']],
+    ['助手（别的会话）', ['9:05 助手（别的会话）改的', '9:05 助手（别的会话）', '9:05']],
+    ['外部改动', ['9:05 外部改动', '9:05']],
+  ]) {
+    const title = versionTitle({ n: 2, at, who }, new Date(2026, 11, 24));
+    assert.deepEqual(shorterLabels(title), expected);
+    assert.deepEqual(shorterLabels(`${title}，读不出来`), expected.map((one) => `${one}，读不出来`));
+  }
+  assert.deepEqual(shorterLabels(versionTitle({ n: 2, at, who: '你' }, new Date(2027, 0, 1))), ['2026年12月24日 9:05 你改的', '2026年12月24日 9:05 你', '2026年12月24日 9:05']);
+  assert.deepEqual(shorterLabels('第 7 版'), ['第 7 版']);
 });

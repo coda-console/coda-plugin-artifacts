@@ -64,6 +64,8 @@ export interface TextPanel {
   isEnabled(control: string): boolean;
   /** Whether what the last adoption changed is still as it left it. */
   stands(): boolean;
+  /** Whether the settings the controls rest at change the text as it is now; `null`: cannot be told just now. */
+  restChanges(): Promise<boolean | null>;
   /** What to say while it is not known whether an adoption was written. */
   readonly unsure: string;
   /** Moves some controls (a preset is several at once); the effect follows. */
@@ -84,6 +86,8 @@ export interface TextPanels {
   remote(): void;
   /** The input method finished composing. */
   composed(): void;
+  /** Lets go of where the controls of these panels stood (their threads were settled). */
+  forget(ids: readonly string[]): void;
   close(): void;
 }
 
@@ -315,6 +319,7 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
         },
         isEnabled: (control) => host.isEnabled(id, control, panel.state.inputs),
         stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
+        restChanges: () => panel.restChanges(),
         unsure: text.words.unsure,
         set: (inputs) => panel.set({ ...panel.state.inputs, ...inputs }),
         reset() {
@@ -340,6 +345,9 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
     },
     composed() {
       open?.composed();
+    },
+    forget(ids) {
+      for (const id of ids) states.delete(id);
     },
     close() {
       stopped = true;

@@ -18,6 +18,99 @@
 | `runtime/src/capabilities.ts` | 新增 `params`（现在的值、就地改、撤销重做）和 `live`（画面的状态，允许、不接、重新载入）两项能力；`ProposalsCapability` 加可选的 `drawn`、`cleared`：编辑器把效果画上了、收起了各叫一次，宿主据此往外发。 |
 | `editor-kit/src/versions.ts`（新增）、`editor-kit/package.json` | 看旧版本的控制器单独一个出口 `@openartifactsai/editor-kit/versions`，只要它的编辑器不把整包带进来。 |
 
+## 2026-12-24：气泡里画面板的那套代码删掉
+
+面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 适配器去掉 `useThreadPanels`、`usePanelArea`、`onPanelPlaced`。 |
+| `editor-kit/src/collab/CommentViews.tsx` | 去掉气泡里画面板、按面板要改的那片挪气泡、收起回复框、气泡自己接 Esc。 |
+| `editor-kit/src/collab/CommentList.tsx`、`list-host.ts`、`react.ts` | 整份那条一律交给外框。提示让位还要知道右边停没停着一块，钩子只剩这一半（`useDockedBeside`）。 |
+| `editor-kit/src/collab/comment-layout.ts` | 去掉带面板气泡的尺寸和摆位（`panelCardSize`、`placePanelCard`、`panelDocked`）。 |
+| `editor-kit/src/collab/TunePanel.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 只留那组控件（`TuneControls`）和它们的样式；气泡里的整块面板和它的标题、底栏删掉。 |
+| `markdown-editor/src/RemarksView.tsx`、`remarks.ts`、`tuning.ts`、`tune.tsx`、`choices.ts`、`document.tsx`、`styles.css` | 去掉给带面板气泡让地方的那一套：右边一列、正文往左让、宽屏也贴底、等引文带到眼前再摆。 |
+
+## 2026-12-24：调整面板搬出气泡
+
+右上「调整」、滑杆形的标记点一下直接开界面外框的那一块（`docs/design.md`「调整」），批注气泡里不再放面板。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/tune/dock.ts`、`pick.ts`（新增）、`collab/TuneDock.tsx`（新增） | 和格式无关的接线：开哪一块、块开着才开面板、收起就收效果、来新的只改数和点；从标记打开时焦点跟到面板上（Esc 到得了外框）。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`collab/cds/tune-block.css`（连同 `comments-css.ts`） | 按过的按钮做完灰掉或换掉时焦点留在这一块上，撤销键和 Esc 还到得了。 |
+| `editor-kit/src/proposals.ts` | `restChanges`：停着的取值在现在的内容上有没有改动，只算不画。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器多 `usePinPanel`：有没采纳的面板的那条批注，图钉换成滑杆形（`TuneMark`），按它开面板。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`collab/proposal-panel.ts`、`comments.ts`、`index.ts` | 面板接到外框上；视角按那一块让出来的地方挪，不再按气泡。删掉气泡里的面板 `collab/proposals.tsx`。 |
+| `markdown-editor/src/chrome/tune.tsx`、`tune.tsx`、`tune-desk.ts`（新增）、`tuning.ts`、`panel.ts`、`document.tsx`、`remarks.ts`、`RemarksView.tsx` | 同上；面板要读、要做的经 `tune-desk.ts` 交给外框那一侧。 |
+| `markdown-editor/src/effect.ts` | 指路的按钮避开浮着的左上右上和底边（`--ca-covered-*`）。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`markdown-editor/src/chrome/bar.ts`、`document.tsx`、`tune.tsx`、`tuning.ts` | 选中归某块面板管的东西时，贴着的那一条最前面多一颗滑杆，点了开那一块。 |
+| `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
+| `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
+| `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
+
+## 2026-12-24：和底边、选中条合到一起以后补的几处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts`、`side-panels.ts`、`CommentList.tsx` | 从列表点开一条不再打开批注模式（那个模式里改不了板，底边也没有退出的地方）；藏着的标记照样回来。 |
+| `whiteboard-editor/src/collab/comments.ts` | 打开一条批注时先放下手里的画笔、贴纸。 |
+| `editor-kit/src/collab/CommentList.tsx`、`ui/src/layout.tsx` | 列表停在右边一列时提示让到它左边，不盖住「全部发给助手」。 |
+
+## 2026-12-24：带面板的气泡让开外框浮着的东西，Esc 先收气泡
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/CommentViews.tsx` | 外框下自己画的气泡（带面板的）：焦点在哪一下 Esc 都先收它（`ca-escape` 和按键两路都接）；窄的时候从「全部批注」点开的先收掉列表。 |
+| `editor-kit/src/collab/CommentList.tsx` | 列表在捕获阶段先把 Esc 交给开着的气泡，整份那个写字框不再抢先收掉列表。整份那条带面板的气泡摆在右边停着的那一块左边，让开上下浮着的按钮和工具条。 |
+| `editor-kit/src/collab/list-host.ts`（`useChromeRoom`）、`react.ts`、`markdown-editor/src/RemarksView.tsx` | 文档带面板的气泡让开底边的工具条；外框重排了跟着重画，贴底时正文多让出那一截。 |
+
+## 2026-12-24：线程和留话框交给界面外框摆
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx`（新增）、`list-host.ts`（`hostNear`）、`react.ts` | 线程、留话框、删掉了的提示交给 `chrome.near`：贴着说的那样东西，整份的停在右上，触屏从底下升起并让到键盘上面，盖住了就把内容往上挪。带面板的气泡照旧画在内容上（面板搬出气泡以前）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx`、`cds/comments.css` | 图钉、整份批注按这个画；按图钉、列表里的行不算“点旁边”；卡片在外框的框里不再叠一层影子。 |
+| `editor-kit/src/collab/comments.ts` | 「全部批注」打开时重新取「发给」的清单。 |
+| `editor-kit/src/collab/cds/layer.tsx` | 卡片里自己用掉的 Esc 不再转告外框。 |
+| `whiteboard-editor/src/chrome/talk.tsx`、`collab/CommentPins.tsx`、`AreaGrip.tsx`，`markdown-editor/src/chrome/talk.tsx`、`RemarksView.tsx` | 接上。 |
+| `editor-kit/src/collab/restore-points.ts` | 「回到这条之前」按卡片现在的样子读：多了一句、助手开始新一轮时，上一轮读到的版本不先露出来。 |
+| `editor-kit/src/collab/CommentList.tsx`、`cds/comments.css` | 焦点在列表里时 Esc 先收外框开着的那一层，再收列表；矮的地方列表至少露两行，挤不下整块滚；线程卡顶上那一行 36px。 |
+| `markdown-editor/src/RemarksView.tsx` | 带面板的气泡不摆到右上那几颗底下。 |
+| `whiteboard-editor/src/services/agent.ts` | 批注交给助手不记成一次提问：之后助手的改动不进人的撤销栈，要退回从卡片上回到之前。 |
+
+## 2026-12-24：去掉「向助手提问」
+
+对助手说话只剩批注这一个入口。路径相对 `packages/whiteboard-editor/src/`，另注明的除外。
+
+| 文件 | 改动 |
+| --- | --- |
+| `collab/AskPanel.tsx`、`asks.ts`、`ask-status.ts`、`ask-group.ts`、`ask-marks.ts`、`ask-snapshot.ts`、`area-pick.ts`、`attached-files.ts`、`state/ask.ts`（删除） | 提问面板、框选提问、范围框和请求标记、底部状态条、随提问带的文字附件。 |
+| `collab/view-context.ts`、`board-issues.ts`、`moving.ts`（删除）、`current-view-context.ts` | 随提问交出去的视图上下文没有别的用处；只留批注发给助手时带的那一点（看着哪里、选中什么）。 |
+| `collab/claim-frames.ts`、`claims.ts`、`hooks.ts`、`activity-labels.ts` | 认领框一律用助手的颜色：「这一页的请求」不再存在，连同它的认领、按提问第一个动词起的标签。 |
+| `collab/say.ts`、`ui/ContextMenu.tsx`、`ui/Toolbar.tsx`、`tools/select.ts`、`collab/empty-tips.ts`、`tip-scenes.ts` | ⌘K 对选中的说一句，没选中就对整块说；右键「询问助手」换成「说一句」；底栏的提问按钮、⌘ 框选提问去掉；空白板的提示改说批注。 |
+| `services/files.ts` | 放不进白板的文件只提示「这种文件放不进白板」。 |
+| `services/agent.ts`、`collab/ideas.ts`、`editor-kit/src/collab/comments.ts` | 编辑器不再自己接管「发给助手」（`sendToAgent`、`sendAll` 两个适配项去掉），只在交出时记一笔（`handing`），助手随后的改动仍能整个撤回；只放进了会话输入框的，提示照实说。 |
+| `lib/regions.ts`、`services/regions.ts`、`styles.css`、`collab/collab.css`、`chrome/interim.css`、`editor-kit/src/agent.ts` | 跟着删掉的分区、样式和措辞。 |
+
+## 2026-12-24：批注界面——全部批注、线程、留话框，写到一半的话不丢
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 写了一半的话按处记：新批注一处一份（`drafts`）、回复框一条线程一份、改了一半的话一句一份，经适配器的 `draftStore` 记着，刷新页面还在；只有打字和发成功能改它们。适配器加 `same`、`draftStore`、`openPanel`。开着的那条在别处删掉了记在 `gone`。跟着 `recipients`、面板清单和送达状态走。 |
+| `editor-kit/src/collab/talk.ts`（新增） | 数字、线程底下那一行、全部批注的两段、发给谁。 |
+| `editor-kit/src/collab/CommentList.tsx`、`CommentViews.tsx`、`cds/comment-card.tsx`、`cds/comment-composer.tsx`、`cds/comments.css`、`cds/comments-css.ts`、`cds/cds.tsx`、`TunePanel.tsx` | 全部批注：整块的框常开、列表、已处理收在最下面、全部发给助手、发给谁的单选。线程卡片：已处理、删除、关闭直接摆着，没有 ⋯；带面板的是一张小卡片。留话框：箭头发给助手，「先记下」只记下。没人用的旧卡片部件和样式删掉。 |
+| `editor-kit/src/collab/restore-points.ts` | 「回到这条之前」现在直接摆在卡片上，等这次打开读回来才露出，不拿上一轮记着的版本。 |
+| `runtime/src/capabilities.ts` | `comments.delivery`：每条交出去以后送到没有。 |
+| `whiteboard-editor/src/collab/comments.ts`、`say.ts`、`CollabChrome.tsx` | 同一样东西再说一句接着写；东西删掉了，那段话在列表里接着写。 |
+| `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`keeper.ts`、`posting.ts`、`choices.ts`、`document.tsx`、`main.ts` | 同一段字再说一句接着写；每处写了一半的在正文边上有标记；点别处收起开着的气泡，字留着。「全部批注」开着时气泡都让到它左边。 |
+
 ## 2026-12-24：文档的底边、选中条、旧版本接到外框上
 
 规矩见仓库的 `docs/design.md`。路径相对 `packages/markdown-editor/src/`。
@@ -79,6 +172,9 @@
 - 文档挂外框处把外框留给测试台（`window.__codaArtifacts.chrome`），卸载时收掉。
 - 手机上点能编辑的正文只放光标，不再切换四角；点下去自己有用处的东西标 `data-ca-own`，预览里的勾选框标上了（`editor-kit/src/chrome/mount.ts`、`markdown-editor/src/preview.ts`）。
 - 外框让位时只收回自己在内容元素上写过的宽高，别处定的留着（`editor-kit/src/chrome/mount.ts`）。
+- 左上能写 `只能看`：白板把 `mayEdit` 交给 `fileFacts`，写在出事那一句的位置（同样的颜色，手机上滑动时不藏），宿主有话要说时让宿主的（`editor-kit/src/chrome/facts.ts`、`whiteboard-editor/src/chrome/mount.ts`）。
+- 看旧版本那一条放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间，「回到这一版」「看现在的」不用滑就看得到（`editor-kit/src/chrome/mount.ts`、`place.ts`）。手指点的按钮仍不小于 44：两颗箭头往中间那行字上叠一点（`chrome/styles.ts`）。
+- 名字那一层重画时，焦点所在的那一版没了（自动保存把最新一版换了编号），焦点落在原来的位置上，不掉出层（`editor-kit/src/chrome/mount.ts`）。
 
 ## 2026-12-24：文档的底边、选中条各有什么，打开默认是预览，按自己的宽度分档
 
@@ -508,3 +604,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 ## 2026-12-10：复制进本仓库
 
 起点。复制的文件（根目录的 `LICENSE`、`NOTICE`、`tsconfig.json` 和 `packages/`，共 961 个）与上游逐字节一致，见 `SOURCE.md`。
+
+## 2026-12-24：左上名字那一层补齐
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`chrome/styles.ts` | 名字那一层列出最近改过的文件，点了直接换过去；名字太长时中间省略；出事的那句话点开在下面写全；底边和选中条横着能滑时两头渐隐；批注气泡开着时点正文只收气泡。 |

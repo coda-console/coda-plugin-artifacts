@@ -279,7 +279,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const format = formatOf(meta.path);
       if (!format.kit || !format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。要改就直接改，拿不准的在回复里问人`);
       const text = say ?? panel.title;
-      const add = (where) => proposals.add(meta.id, { ...where, session, panel, hold: true });
+      const readVersion = await runtime.wholeVersionOf(meta.id, session);
+      const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, hold: true });
       let result;
       if (thread !== undefined) {
         const { thread: threadId, round } = parseItem(thread);

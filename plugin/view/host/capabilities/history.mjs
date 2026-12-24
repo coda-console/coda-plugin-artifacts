@@ -4,6 +4,8 @@
 //   每条的 n 是模块列表上的 version（这一条最后一批的版本号），读它就是这一条之后的白板；最新的一条带 current。
 // - 作者：OA 只有 person、agent、system（system 显示成「初始版本」）。这一页的会话里的人是 owner（面板显示「你」），
 //   别的会话的人、agent 名字里注明；外部改动（直接改文件）照 OA 的说法算 agent（「磁盘上的改动」），名字是「外部改动」。
+// - 改了什么：模块按格式给每一条算了摘要（白板 elements、meta；文档 changed、lines、headings、moreHeadings），原样放在 summary 里（OA 契约之外），
+//   编辑器拿它说成一句话。
 // - 路径照 OA 的版本历史写成 db/<集合>/<文档>（db/elements/<id>、db/board/meta）。
 // - 读某一版（files、read）：一次取整版（GET /files/<编号>/history/<版本>），按版本缓存最近几版，预览逐个文档 read 时不再请求。
 // - diff：列表上包含这一版的那一条之前、这一版之后的同一文档（POST …/history/diff），JSON 缩进两格，面板按行比较。
@@ -20,6 +22,7 @@ const PREFIX = 'db/';
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
 const KEEP_VERSIONS = 4; // 缓存最近几版的内容
 const NOTIFY_MS = 250; // 停手多久后通知面板重新列出（模块每次列出都要读一遍 ops.jsonl）
+const SUMMARY = ['elements', 'meta', 'changed', 'lines', 'headings', 'moreHeadings']; // 列表条目里格式适配器给的那几项
 
 const failed = (error) => Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths));
 const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : path);
@@ -67,8 +70,11 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
     return versions.get(n).catch(failed);
   };
 
+  const summaryOf = (one) => Object.fromEntries(SUMMARY.filter((key) => one[key] !== undefined).map((key) => [key, one[key]]));
+
   const versionOf = (one) => ({
     n: one.version,
+    summary: summaryOf(one),
     first: one.first,
     at: one.at,
     author: authorOf(one, session),

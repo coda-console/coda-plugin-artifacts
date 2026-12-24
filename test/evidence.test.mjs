@@ -144,3 +144,31 @@ test('首页选定文件后：还悬着的列出文件不再等，过了上限�
   await flush();
   assert.deepEqual(posts, []);
 });
+
+test('启动之外的事（换文件失败）：存启动记录和最近点过什么，不跑探针；之后某一步过了上限，探针照跑，这件事还在', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const trace = { errors: [], shims: [], workers: [], actions: [{ at: 5, what: '回首页' }] };
+  const posts = [];
+  let probed = 0;
+  let answer;
+  const evidence = autoEvidence({ trace, post: async (message) => posts.push(structuredClone(message)), probe: () => (probed++, new Promise((resolve) => { answer = resolve; })), now: () => Date.now() });
+  const failed = { step: 'switch-open', label: '换文件：打开 b.md', error: '文件不存在：b.md' };
+  evidence.note(failed);
+  await flush();
+  assert.equal(probed, 0);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].report.meta.actions, [{ at: 5, what: '回首页' }]);
+  assert.deepEqual(posts[0].report.meta.auto, { boot: posts[0].boot, reason: 'note', ...failed, notes: [failed] });
+  evidence.note({ step: 'switch-save', label: '换文件：等改动存下', waitedMs: 10_000 });
+  await flush();
+  assert.equal(posts.at(-1).report.meta.auto.notes.length, 2);
+  assert.equal(posts.at(-1).boot, posts[0].boot, '同一份');
+  evidence.slow({ id: 'open', label: '打开文件', start: Date.now() });
+  await flush();
+  assert.equal(probed, 1);
+  answer({ checks: [{ id: 'editor-started', status: 'skipped' }] });
+  await flush();
+  const last = posts.at(-1).report;
+  assert.equal(last.meta.auto.notes.length, 2);
+  assert.ok(last.checks.some((one) => one.id === 'editor-started'));
+});

@@ -698,7 +698,7 @@ for (const [what, gone] of [
   ['批注删了', (env) => env.discard()],
   ['面板换成了新的', (env) => env.renew()],
 ]) {
-  test(`采纳过的面板，${what}：它的采纳不再留着；迟到的试算也不把它碰哪里写回来`, async (t) => {
+  test(`采纳过的面板，${what}：它的采纳不再留着；迟到的试算也不给它写回任何东西`, async (t) => {
     const env = await adoptPage(t, { compute: GAP, elements: BOARD });
     const view = await env.open();
     await view.turn(2);
@@ -724,12 +724,13 @@ for (const [what, gone] of [
     await waitFor(() => !view.listed().includes(env.proposal), '列表刷新了');
     assert.equal(book.of(env.proposal).length, 0);
     view.swap(null);
-    const areas = () => Object.keys(panel.useProposals.getState().areas);
+    const kept = () => panel.useProposals.getState().panels[env.proposal];
     await env.sleep(500); // 等试算的时限过了
-    assert.deepEqual(areas(), []);
+    const before = kept();
     gate.resolve();
     await env.sleep(100);
-    assert.deepEqual(areas(), []);
+    assert.equal(kept(), before);
+    assert.equal(book.of(env.proposal).length, 0);
   });
 }
 

@@ -1,14 +1,15 @@
-// 已修改（Coda Artifacts）：新增文件（原在 whiteboard-editor，文档也要用）。批注卡片「⋯」菜单里的「回到这条之前」：助手为这条批注写过东西时，打开版本面板、预览助手开始写之前的版本。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件（原在 whiteboard-editor，文档也要用）。批注卡片上的「回到这条之前」：助手为这条批注写过东西时，打开版本面板、预览助手开始写之前的版本。见 vendor/open-artifacts/CHANGES.md。
 /**
- * "Back to before this comment" on a thread card's ⋯ menu, for any editor.
+ * "Back to before this comment" on a thread card, for any editor.
  *
  * The host knows, for each thread the agent has written for, the version just before its latest round of work began
- * (`comments.restorePoints()`). The menu row shows only for such threads. Choosing it opens the version panel on that
+ * (`comments.restorePoints()`). The link shows only for such threads, and only once the card now open has read them:
+ * what was read for an earlier round would take the person back to the wrong version. Choosing it opens the version panel on that
  * version, read-only; restoring it is the panel's own, unchanged flow, and the preview says who made the changes after
  * it. A version the host no longer keeps, or cannot read just now, is told in one line.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { isArtifactError, type CommentThread, type CommentsCapability, type HistoryCapability } from '@openartifactsai/runtime';
 import { createCoalescedReader } from './coalesce.ts';
@@ -27,7 +28,7 @@ export interface RestorePointsHost {
 }
 
 export interface RestorePoints {
-  /** The extra rows of a thread card's ⋯ menu: "回到这条之前" when the agent has written for the thread. A hook. */
+  /** The extra links of a thread card: "回到这条之前" when the agent has written for the thread. A hook. */
   useItems(thread: CommentThread, closeCard: () => void): readonly { label: string; onSelect(): void }[];
   /** Forgets what was read (the artifact was closed). */
   reset(): void;
@@ -87,12 +88,21 @@ export function createRestorePoints(host: RestorePointsHost): RestorePoints {
       // The card opened, or the thread changed (the agent answered): read again. While the agent has the thread but no
       // restore point is known yet (it may not have written anything yet), the host says when the artifact changed: read then.
       const waiting = before === undefined && thread.agent !== undefined;
+      // What this card has read for (the thread as it stood: a new message or round is read again): what the store
+      // still holds from before is not shown until then.
+      const stands = `${thread.id}:${thread.messages.length}:${thread.agent?.status}`;
+      const [read, setRead] = useState<string | null>(null);
       useEffect(() => {
-        void refresh();
-        if (!waiting) return;
-        return host.comments()?.onRestorePointsChange?.(() => void refresh());
-      }, [thread.id, thread.agent?.status, thread.messages.length, waiting]);
-      if (before === undefined || !available) return NONE;
+        let alive = true;
+        const load = (): void => void refresh().then(() => { if (alive) setRead(stands); });
+        load();
+        const off = waiting ? host.comments()?.onRestorePointsChange?.(load) : undefined;
+        return () => {
+          alive = false;
+          off?.();
+        };
+      }, [stands, waiting]);
+      if (before === undefined || !available || read !== stands) return NONE;
       return [
         {
           label: '回到这条之前',

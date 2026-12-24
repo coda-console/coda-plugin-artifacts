@@ -54,8 +54,20 @@ export const CHROME_CSS = `
 .cc-tr { right: calc(8px + var(--cc-right) + env(safe-area-inset-right, 0px)); }
 .cc-bar { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .cc-touch .cc-bar { height: 44px; padding: 0 4px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+/* 看旧版本而地方不够：间距收紧，「回到这一版」「看现在的」不用滑就看得到。 */
+.cc-bar.cc-tight { padding: 0 3px; }
+.cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
+.cc-bar.cc-tight .cc-sep { margin: 0 1px; }
+/* 手指点的按钮不缩小：两颗箭头往中间那行字上叠一点。 */
+.cc-touch .cc-bar.cc-tight [data-id="prev"] { margin-right: -8px; }
+.cc-touch .cc-bar.cc-tight [data-id="next"] { margin-left: -8px; }
 .cc-bar::-webkit-scrollbar { display: none; }
 .cc-bar > * { flex: none; }
+/* 渐隐是贴在两头的两块，不占地方；后面没有了就看不见。 */
+.cc-bar::before, .cc-bar::after, .cc-pop::before, .cc-pop::after { content: ''; position: sticky; z-index: 1; flex: none; align-self: stretch; width: 28px; margin: 0; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.cc-bar::before, .cc-pop::before { left: -6px; margin-right: -28px; background: linear-gradient(to right, var(--cc-raised) 25%, transparent); }
+.cc-bar::after, .cc-pop::after { right: -6px; margin-left: -28px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); }
+.cc-bar.cc-more-l::before, .cc-bar.cc-more-r::after, .cc-pop.cc-more-l::before, .cc-pop.cc-more-r::after { opacity: 1; }
 .cc-plus { right: calc(16px + var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; transition: opacity 0.15s; }
 .cc-plus .cc-b { border-radius: 22px; }
 .cc-plus .cc-b.cc-t { padding: 0 16px; font-weight: 600; }
@@ -86,11 +98,20 @@ export const CHROME_CSS = `
 .cc-count { font-style: normal; font-variant-numeric: tabular-nums; }
 .cc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc-accent); flex: none; }
 .cc-name { min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
-.cc-name .cc-text { overflow: hidden; text-overflow: ellipsis; }
+.cc-name .cc-text { display: flex; min-width: 0; }
+.cc-name .cc-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cc-name .cc-tail { flex: none; white-space: pre; }
 .cc-name .cc-icon { margin: 0 -4px 0 -4px; color: var(--cc-dim); }
 .cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
+/* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
+.cc-problem:has(> [hidden]) { padding-right: 6px; }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
+.cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
+.ca-chrome .cc-chip.cc-whole { top: calc(14px + var(--cc-h) + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); height: auto; max-width: min(360px, calc(100% - var(--cc-right) - 16px)); padding: 8px 10px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.cc-recent { justify-content: flex-start; gap: 8px; padding: 0 10px; }
+.cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }
+.cc-recent small { color: var(--cc-dim); overflow: hidden; text-overflow: ellipsis; }
 
 .cc-layer { flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; min-width: 176px; max-width: min(320px, calc(100% - 16px)); overflow: auto; overscroll-behavior: contain; z-index: 2; }
 .cc-layer > * { flex: none; }

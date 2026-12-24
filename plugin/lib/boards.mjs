@@ -1,4 +1,5 @@
 // 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
+//   POST /recent    { session, id? } → { files: [{ path }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的
 //   POST /files     { session, query? } → { files: [{ path, modifiedAt }], truncated?, skipped? }   会话工作目录里能打开的文件（各种格式），最近改过的在前；query 按名字和路径搜（find-files.mjs）
 //   POST /create    { session, title } → { path }          工作目录根下独占新建空白白板
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
@@ -8,16 +9,48 @@
 //   这三个按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
 //   POST /sessions  { session, id } → { sessions, listed, reason? }   检出目录和文件 id 一样的会话（批注发给谁）
 // 打开、读写仍走 files 服务的 /open，由它按缓冲层的规则校验和登记。
-import { copyFile, constants, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { boardText } from './board-format.mjs';
 import { BufferError } from './errors.mjs';
-import { BOARD_EXTENSION, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
+import { BOARD_EXTENSION, confine, fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { findFiles } from './find-files.mjs';
+import { formatOf } from './formats/index.mjs';
 import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
 const MAX_SESSIONS = 50;
+const RECENT = 3;
+
+/**
+ * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
+ * 每次打开、每次写回都重写它。不含 `except`（现在开着的那个）、已经不在的、格式认不得的。
+ */
+export async function recentFiles(state, checkout, { except, limit = RECENT } = {}) {
+  const ids = await readdir(join(state, 'files')).catch(() => []);
+  const seen = await Promise.all(ids.filter((id) => id !== except).map(async (id) => {
+    try {
+      const meta = await readMeta(state, id);
+      if (meta.checkout !== checkout) return null;
+      return { meta, at: (await stat(join(fileDir(state, id), 'meta.json'))).mtimeMs };
+    } catch {
+      return null; // 不是登记目录、或记录读不出来
+    }
+  }));
+  const files = [];
+  for (const { meta } of seen.filter(Boolean).sort((a, b) => b.at - a.at)) {
+    try {
+      formatOf(meta.path);
+      await confine(meta);
+      if (!(await stat(join(checkout, meta.path))).isFile()) continue;
+    } catch {
+      continue;
+    }
+    files.push({ path: meta.path });
+    if (files.length === limit) break;
+  }
+  return { files };
+}
 
 /**
  * 能把这份文件的批注发过去的会话：检出目录（realpath）和文件登记时的一样。文件身份是「检出目录 + 路径」，别的工作树里的会话按自己的目录找文件，读不到这条批注。
@@ -66,6 +99,9 @@ export function boardsHandler(host, sample, state) {
     return result;
   };
   const routes = {
+    async '/recent'({ id }, checkout) {
+      return recentFiles(state, checkout, { except: id });
+    },
     async '/files'({ query = '' }, checkout) {
       if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
       return findFiles(checkout, { query });
@@ -119,7 +155,7 @@ export function boardsHandler(host, sample, state) {
     },
   };
   // 这些要先查会话的工作目录。
-  const inWorkspace = new Set(['/files', '/create', '/sample']);
+  const inWorkspace = new Set(['/recent', '/files', '/create', '/sample']);
   return async (request) => {
     const url = new URL(request.url);
     try {

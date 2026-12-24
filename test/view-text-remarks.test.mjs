@@ -13,7 +13,7 @@ import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { WORDS } from '../vendor/open-artifacts/packages/markdown-editor/src/choices.ts';
-import { DRAFT, createKeeper } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
+import { createKeeper, draftSlot } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
 import { post } from '../vendor/open-artifacts/packages/markdown-editor/src/posting.ts';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { SERVICE } from './support/view-db.mjs';
@@ -126,7 +126,7 @@ async function writing(t, timing) {
   keeper.moved([{ oldStart: 0, oldEnd: DOC.length, newStart: 0, newEnd: editor.text().length }], true, () => DOC);
   binding.edited();
   draft = tools.anchor(editor.text(), range(editor.text(), '（待定）'));
-  keeper.hold({ draft, parked: null });
+  keeper.hold([draft]);
   return {
     ...env, editor, binding, made,
     leave(to) {
@@ -188,7 +188,7 @@ test('正文一直交不上：批注不建、说明原因；连上了再点一�
 });
 
 test('等的时候人取消了、搁下了：不再建，后来连上了也不会冒出来', async (t) => {
-  for (const [to, message] of [['gone', WORDS.dropped], ['parked', WORDS.untaken]]) {
+  for (const [to, message] of [['gone', WORDS.dropped], ['put away', WORDS.untaken]]) {
     const env = await writing(t);
     env.net.how = () => 'request';
     const sending = env.send();

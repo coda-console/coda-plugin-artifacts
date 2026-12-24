@@ -7,9 +7,10 @@ import { createTracker, type Entry } from './tracker.ts';
 export const SETTLE_MS = 600;
 /** 没连上模块、锚没存上，过这么久再试（毫秒），连着没连上就越等越久：重新连上时批注和正文都可能没有新的变化，不能等它们来提醒。 */
 const RETRY_MS = [1_000, 2_000, 5_000, 15_000];
-/** 草稿在标记里的名字；线程用自己的编号。 */
-export const DRAFT = 'draft';
-export const PARKED = 'parked';
+/** 没发出去的草稿在标记和锚跟踪里的名字（按它起笔时的锚）；线程用自己的编号。 */
+export const draftSlot = (anchor: string): string => `draft:${anchor}`;
+/** 名字是草稿的：它的锚；是线程的回答 `null`。 */
+export const draftOf = (id: string): string | null => (id.startsWith('draft:') ? id.slice('draft:'.length) : null);
 
 export interface KeeperHost {
   tools: TextTools;
@@ -23,8 +24,8 @@ export interface KeeperHost {
 }
 
 export interface Keeper {
-  /** 现在有哪几条：线程，和还没发出去的草稿。 */
-  hold(drafts: { draft: string | null; parked: string | null }): void;
+  /** 现在有哪几条：线程，和还没发出去的草稿（它们起笔时的锚）。 */
+  hold(drafts: readonly string[]): void;
   /** 正文改了这几处；`before` 取改之前的正文。 */
   moved(hunks: readonly TextHunk[], byPerson: boolean, before: () => string): void;
   /** 文件里已经是编辑器里这份。 */
@@ -39,7 +40,7 @@ export interface Keeper {
 
 export function createKeeper({ tools, text, threads, move, onSettled, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (handle) => clearTimeout(handle) } }: KeeperHost): Keeper {
   const tracker = createTracker(tools);
-  let held: Record<string, string | null> = {}; // 现在的草稿
+  let held: Record<string, string> = {}; // 现在的草稿
   const sent = new Map<string, { id: string; from: string | null }>(); // 按草稿现在的位置建的锚 → 哪份草稿
   const born = new Map<string, { id: string; from: string | null }>(); // 线程编号 → 它原来是哪份草稿
   let settling: unknown = null;
@@ -71,17 +72,18 @@ export function createKeeper({ tools, text, threads, move, onSettled, clock = { 
     }, ms);
   };
   return {
-    hold({ draft, parked }) {
+    hold(drafts) {
       const entries = threads().filter((one) => one.anchor !== '').map(({ id, anchor }): Entry => {
         const one = tracker.has(id) ? undefined : sent.get(anchor) ?? born.get(id);
         // 草稿的位子可能已经换成了下一条。
         return { id, anchor, was: one && held[one.id] === one.from ? one.id : null };
       });
       if (entries.some((one) => one.was)) again = true;
-      if (draft) entries.push({ id: DRAFT, anchor: draft, slot: true });
-      if (parked) entries.push({ id: PARKED, anchor: parked, slot: true });
+      // 整份的草稿（空串）不指着哪段字。
+      const begun = drafts.filter((anchor) => anchor !== '');
+      for (const anchor of begun) entries.push({ id: draftSlot(anchor), anchor, slot: true });
       if (tracker.hold(entries, text())) again = true;
-      held = { [DRAFT]: draft, [PARKED]: parked };
+      held = Object.fromEntries(begun.map((anchor) => [draftSlot(anchor), anchor]));
       if (again && clean) {
         again = false;
         settle();

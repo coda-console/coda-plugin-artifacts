@@ -6,16 +6,16 @@
  * 锚在编辑器里就是宿主给的一个字符串，空串是整份文档；里面有什么只有宿主的算法知道。
  */
 import { toast } from '@openartifactsai/ui';
-import { createComments, createRestorePoints, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, localDrafts, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
 import type { Box, Sheet } from './sheet.ts';
-import { DRAFT, PARKED, createKeeper } from './keeper.ts';
+import { createKeeper, draftSlot } from './keeper.ts';
 import { post } from './posting.ts';
 import type { Panels } from './tuning.ts';
 
-/** 窄于它，气泡贴底（editor-kit 的 `panelDocked` 用的是同一个数）。 */
+/** 窄于它，气泡贴底。 */
 const NARROW = 600;
 /** 气泡、正文边缘之间留的白（像素）。 */
 const EDGE = 8;
@@ -33,8 +33,6 @@ export interface RemarksLayout {
   pins: readonly { id: string; top: number }[];
   /** 气泡贴着的那段字；`null`：没有这样一段（整份的、原文没了的）。 */
   quote: Box | null;
-  /** 开着的那条已经试过把引文带到眼前（带没带成都算）：带面板的气泡只摆一次，要等这之后。 */
-  brought: string | null;
   /** 人不想看到标记。 */
   hidden: boolean;
   /** 面板那一半说正在看效果。 */
@@ -57,29 +55,26 @@ export interface Remarks {
   selected(range: TextRange | null): void;
   /** 有气泡开着，或正在写一条。 */
   busy(): boolean;
-  /** 对选中的字新开一条。没选字回答 `false`。 */
+  /** 对选中的字说一句（那处写过一半的接着写）。没选字回答 `false`。 */
   begin(): boolean;
-  /** 收起开着的气泡；写着字的不收。回答收了没有。 */
+  /** 收起开着的气泡；写着的字留着，下次在同一处接着写。回答收了没有。 */
   dismiss(): boolean;
   /** 卡片画出来多高（贴底时正文要让出这么多）。 */
   sized(height: number): void;
-  /** 带面板的气泡在宽屏上也贴底了（正文没地方让）：按手机那样在底下留出它的高度、把引着的字带到它上面。 */
-  dock(on: boolean): void;
   /** 人在气泡里打字：键盘上来了。 */
   typing(on: boolean): void;
   hide(on: boolean): void;
   setAside(on: boolean): void;
-  /**
-   * 带面板的气泡在宽屏上开着：正文往左让开那一列（样式表认页面上的属性），读着的那几行高度不变；`null` 放回来。
-   * `list`：气泡右边还开着批注列表，它占多宽。
-   */
-  makeWay(list: number | null): void;
   /** 这条批注的原文没了。 */
   detached(thread: CommentThread): boolean;
+  /** 写了一半的那处在正文里找不着了（正文上没有它的标记，要从列表里接着写）。 */
+  lost(anchor: string): boolean;
   stop(): void;
 }
 
 export interface RemarksHost {
+  /** 哪一份文档：写了一半的话按它记着。 */
+  scope: string;
   page: HTMLElement;
   tools: TextTools;
   text(): string;
@@ -107,8 +102,8 @@ const stored = (): boolean => {
 };
 const same = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
 
-export function createRemarks({ page, tools, text, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels }: RemarksHost): Remarks {
-  const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, brought: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
+export function createRemarks({ scope, page, tools, text, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels }: RemarksHost): Remarks {
+  const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
 
@@ -128,16 +123,28 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     agentName: () => layout.getState().agent.name,
     agentWakesIdle: () => layout.getState().agent.wakesIdle,
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
-    useThreadPanels: (thread) => panels().useThreadPanels(thread),
-    usePanelArea: (thread) => {
-      const area = panels().usePanelArea(thread);
-      return area && area !== 'pending' ? { x: area.left, y: area.top, w: area.right - area.left, h: area.bottom - area.top } : area as null | 'pending' | undefined;
-    },
+    // 有面板的批注：图钉直接打开面板。
+    usePinPanel: (thread) => panels().usePinPanel?.(thread) ?? null,
+    openPanel: (id) => panels().openPanel?.(id),
     noun: '文档',
     wholeArtifact: () => '',
-    parksDrafts: true,
+    // 同一段字又选了一次，锚可能是另一个字符串：按指着哪几个字认。
+    same(a, b) {
+      const [x, y] = [a, b].map(spanOf);
+      return Boolean(x && y && x.from === y.from && x.to === y.to);
+    },
+    draftStore: () => localDrafts(scope),
   });
   const { store } = comments;
+  /** 写着的、写了一半搁着的，各在哪（起笔时的锚）。 */
+  const begun = ({ drafts, draft }: ReturnType<typeof store.getState>): string[] => [...new Set([...drafts.map((one) => one.anchor), ...(draft === null ? [] : [draft])])].filter((anchor) => anchor !== '');
+  function spanOf(anchor: string): TextRange | null {
+    if (anchor === '') return null;
+    const kept = keeper.at(draftSlot(anchor));
+    if (kept) return kept;
+    const found = tools.locate(text(), anchor);
+    return found?.sure ? { from: found.from, to: found.to } : null;
+  }
 
   let sheet: Sheet | null = null;
   let stopped = false;
@@ -146,16 +153,12 @@ export function createRemarks({ page, tools, text, settled, comments: capability
   let typing = false;
   let choosing: TextRange | null = null;
 
-  const openId = (): string | null => (store.getState().draft !== null ? DRAFT : store.getState().active);
-  const isOpen = (): boolean => openId() !== null && !(store.getState().draft === '');
-  /** 不到手机宽度、气泡却贴底。 */
-  let low = false;
-  const docked = (): boolean => low || layout.getState().width < NARROW;
+  const idOf = ({ draft, active }: ReturnType<typeof store.getState>): string | null => (draft !== null ? draftSlot(draft) : active);
+  const openId = (): string | null => idOf(store.getState());
+  const isOpen = (): boolean => openId() !== null && store.getState().draft !== '';
+  const docked = (): boolean => layout.getState().width < NARROW;
 
-  const hold = (): void => {
-    const { draft, parked } = store.getState();
-    keeper.hold({ draft, parked: parked?.anchor ?? null });
-  };
+  const hold = (): void => keeper.hold(begun(store.getState()));
 
   /* ---- 量 ---- */
 
@@ -178,7 +181,7 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     if (!sheet) return;
     const area = page.getBoundingClientRect();
     if (area.width === 0) return;
-    const { threads, active, showResolved, parked, draft } = store.getState();
+    const { threads, active, showResolved } = store.getState();
     const origin = sheet.rail.getBoundingClientRect().top;
     const boxOf = (id: string): Box | null => {
       const range = keeper.at(id);
@@ -187,8 +190,7 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     const within = (box: Box | null): Box | null =>
       box && { left: Math.round(box.left - area.left), top: Math.round(box.top - area.top), right: Math.round(box.right - area.left), bottom: Math.round(box.bottom - area.top) };
     const shown = threads.filter((one) => one.messages.length > 0 && (one.status === 'open' || showResolved || one.id === active)).map((one) => one.id);
-    if (parked) shown.push(PARKED);
-    if (draft) shown.push(DRAFT);
+    shown.push(...begun(store.getState()).map(draftSlot));
     // 挨着的往下错开，手指点得准。
     const gap = coarse.matches ? MARK.touch : MARK.size + 4;
     let last = -Infinity;
@@ -238,25 +240,23 @@ export function createRemarks({ page, tools, text, settled, comments: capability
       const id = openId();
       const range = id && keeper.at(id);
       if (turn !== bringing || stopped) return;
-      const done = (): void => layout.setState({ brought: id });
-      if (!sheet || !range) return done();
+      if (!sheet || !range) return;
       place();
       const { height } = layout.getState();
       const { quote } = layout.getState();
-      if (!quote) return done();
+      if (!quote) return;
       const bottom = docked() ? height - card - 2 * EDGE : height - EDGE;
       const size = quote.bottom - quote.top;
-      if (quote.top >= EDGE && quote.bottom <= bottom) return done();
+      if (quote.top >= EDGE && quote.bottom <= bottom) return;
       const room = bottom - EDGE;
       const wanted = size >= room ? EDGE : EDGE + (room - size) * (docked() ? 0.5 : 0.3);
       const { scroller } = sheet;
       const from = scroller.scrollTop;
       const back = borrowed?.scroller === scroller ? borrowed.back : sheet.spot();
       scroller.scrollTop = from + quote.top - wanted;
-      if (scroller.scrollTop === from) return done();
+      if (scroller.scrollTop === from) return;
       borrowed = { scroller, back, at: scroller.scrollTop };
       if ((tries -= 1) > 0) requestAnimationFrame(step);
-      else done();
     };
     requestAnimationFrame(step);
   };
@@ -264,10 +264,6 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     const height = isOpen() && docked() ? card + EDGE + Math.max(0, page.clientHeight - layout.getState().height) : 0;
     page.style.setProperty('--md-card', `${height}px`);
   };
-
-  /** 让开时读着的是哪几个字：放回来时还按它对齐。 */
-  let reading: TextRange | null = null;
-  let shifting = 0;
 
   /* ---- 锚跟着正文走，该存的存 ---- */
 
@@ -287,7 +283,13 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     create: (input) => post(input, {
       settled,
       // 换文件时编辑器先停，草稿不算取消。
-      draft: () => (stopped || store.getState().draft === input.anchor ? 'open' : store.getState().parked ? 'parked' : 'gone'),
+      draft() {
+        const { draft, drafts } = store.getState();
+        const written = drafts.some((one) => one.anchor === input.anchor);
+        // 整份的那个框长在列表上，列表收不收都不算收回。
+        if (stopped || draft === input.anchor || (input.anchor === '' && written)) return 'open';
+        return written ? 'put away' : 'gone';
+      },
       subscribe: (listener) => store.subscribe(listener),
       keeper,
       create: capability.create,
@@ -297,12 +299,13 @@ export function createRemarks({ page, tools, text, settled, comments: capability
   stops.push(watchAgentStatus(agent, ({ available, name, wakesIdle }) => layout.setState({ agent: { available, name, ...(wakesIdle === undefined ? {} : { wakesIdle }) } })));
 
   stops.push(store.subscribe((state, before) => {
-    const held = state.threads !== before.threads || state.draft !== before.draft || state.parked !== before.parked;
+    // 打字只改草稿里的字，不必重新认位置。
+    const moved = state.draft !== before.draft || (state.drafts !== before.drafts && begun(state).join('\n') !== begun(before).join('\n'));
+    const held = state.threads !== before.threads || moved;
     if (held) hold();
-    const [now, was] = [state.draft !== null ? DRAFT : state.active, before.draft !== null ? DRAFT : before.active];
+    const [now, was] = [idOf(state), idOf(before)];
     if (now !== was) {
       if (now === null) giveBack();
-      layout.setState({ brought: null });
       card = 0;
       makeRoom();
       light();
@@ -311,6 +314,8 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     if (state.draft !== null && before.draft === null) choosing = null;
     measure();
   }));
+  // 上次写了一半的话可能在订阅之前就读回来了。
+  hold();
 
   const resized = new ResizeObserver(measure);
   resized.observe(page);
@@ -359,28 +364,18 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     begin() {
       const range = choosing ?? sheet?.selected();
       if (!range) return false;
-      const { parked, setDraft } = store.getState();
-      // 先前搁下的那条还没写完：先接着写它。
-      setDraft(parked ? parked.anchor : tools.anchor(text(), range));
+      store.getState().setDraft(tools.anchor(text(), range));
       return true;
     },
     dismiss() {
-      const { draft, draftText, active, editing, setDraft, setActive } = store.getState();
+      const { draft, active, gone, setDraft, setActive, dismissGone } = store.getState();
       if (layout.getState().aside) return false;
-      if (draft !== null && draft !== '') {
-        if (draftText.trim() !== '') return false;
-        setDraft(null);
-        return true;
-      }
-      if (active === null || editing?.changed) return false;
-      setActive(null);
+      // 整份的那个框长在列表上，不在这里收。
+      if (draft !== null && draft !== '') setDraft(null);
+      else if (active !== null) setActive(null);
+      else if (gone && !comments.isWhole(gone)) dismissGone();
+      else return false;
       return true;
-    },
-    dock(on) {
-      if (low === on) return;
-      low = on;
-      makeRoom();
-      if (on) bring();
     },
     sized(height) {
       if (height === card) return;
@@ -407,24 +402,8 @@ export function createRemarks({ page, tools, text, settled, comments: capability
       layout.setState({ aside: on });
       light();
     },
-    makeWay(list) {
-      const on = list !== null;
-      const turn = ++shifting;
-      const id = openId();
-      if (on) reading = id ? keeper.at(id) : null;
-      const keep = sheet?.hold(reading);
-      page.toggleAttribute('data-card-beside', on);
-      page.style.setProperty('--md-list', `${list ?? 0}px`);
-      keep?.();
-      // 编辑器下一帧量过行高后可能自己挪一下：再对一次；引着的字这时不在眼前的照常带过来。
-      requestAnimationFrame(() => {
-        if (stopped || turn !== shifting) return;
-        keep?.();
-        if (on) bring();
-        measure();
-      });
-    },
     detached: (thread) => thread.anchor !== '' && keeper.at(thread.id) === null,
+    lost: (anchor) => anchor !== '' && keeper.at(draftSlot(anchor)) === null,
     stop() {
       stopped = true;
       cancelAnimationFrame(frame);

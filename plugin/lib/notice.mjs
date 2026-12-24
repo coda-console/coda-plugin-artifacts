@@ -33,7 +33,7 @@ export function changeMessage(body, toolName) {
 
 /** 采纳告知的说明文字。`adopted`：列出的几次（{ proposal, inputs, version, changed（改了哪些文档） }），`total`：一共几次。 */
 export function adoptMessage(adopted, total) {
-  const lines = adopted.map(({ proposal, inputs, inputsUnreadable, version, changed }) => `人采纳了你的方案${titleOf(proposal)}：${inputsUnreadable ? '取值读不出来了' : `取值 ${cut(JSON.stringify(inputs ?? {}), 300)}`}，${changed.length > 0 ? `成了版本 ${version}。` : `取值和现在一样，文件没有变（仍是版本 ${version}）。`}`);
+  const lines = adopted.map(({ proposal, thread, inputs, inputsUnreadable, version, changed }) => `人采纳了你的方案${titleOf(proposal)}：${inputsUnreadable ? '取值读不出来了' : `取值 ${cut(JSON.stringify(inputs ?? {}), 300)}`}，${changed.length > 0 ? `成了版本 ${version}。` : `取值和现在一样，文件没有变（仍是版本 ${version}）。`}${thread ? `批注 ${thread}。` : ''}`);
   if (total > adopted.length) lines.push(`更早还有 ${total - adopted.length} 次，没有列出。`);
   lines.push('接着改之前先重新读取文件。');
   return lines.join('');
@@ -81,7 +81,7 @@ export function createNotices({ state, buffer, comments, toolName }) {
     try {
       const all = await runtime.adoptions(id, session);
       if (all.length > 0) {
-        const adopted = all.slice(-ADOPTIONS_LISTED).map(({ operation, version, at, proposal, inputs, inputsUnreadable, item: of, changed }) => ({ proposal, inputs, ...(inputsUnreadable ? { inputsUnreadable } : {}), version, at, operation, changed, ...(of ? { item: of } : {}) }));
+        const adopted = all.slice(-ADOPTIONS_LISTED).map(({ operation, version, at, proposal, thread, inputs, inputsUnreadable, item: of, changed }) => ({ proposal, ...(thread ? { thread } : {}), inputs, ...(inputsUnreadable ? { inputsUnreadable } : {}), version, at, operation, changed, ...(of ? { item: of } : {}) }));
         found.adoptNotice = { message: adoptMessage(adopted, all.length), adopted, total: all.length };
       }
     } catch (error) {

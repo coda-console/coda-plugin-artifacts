@@ -708,6 +708,13 @@ export interface CommentsCapability {
    * hands something to the agent, sends the answer along and keeps none of it. Returns a function that takes it back.
    */
   describeView?(provide: () => JsonRecord | undefined): () => void;
+  /** Coda Artifacts: how each thread's last hand-over went. */
+  delivery?: {
+    /** By thread id; a thread never handed over is not in it. */
+    get(): Readonly<Record<string, CommentDelivery>>;
+    /** Calls `listener` when {@link get} would answer differently; returns a function that stops it. */
+    onChange(listener: () => void): () => void;
+  };
   /**
    * Coda Artifacts: where the items of a hand-over stand ({@link CommentsHandout.send}'s `handed`): how many the agent
    * still owes an answer (`open`), how many it answered "could not do it" (`failed`). An item is one round of a
@@ -716,6 +723,14 @@ export interface CommentsCapability {
    * While the record cannot be read this keeps trying; `null`: the page is gone. Never rejects.
    */
   itemOutcomes?(items: readonly string[]): Promise<{ open: number; failed: number } | null>;
+}
+
+/** Coda Artifacts: a thread's last hand-over to a session. */
+export interface CommentDelivery {
+  /** `false`: it did not reach the session, and can be tried again. */
+  ok: boolean;
+  /** One line that says where it went, or why it did not. */
+  text: string;
 }
 
 /** One thread as it was handed over: `item` names the round of it the host recorded. */

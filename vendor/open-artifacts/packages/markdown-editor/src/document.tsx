@@ -10,7 +10,7 @@ import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapab
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BESIDE, GUTTER, OLD } from './choices.ts';
+import { GUTTER, OLD } from './choices.ts';
 import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
 import type { Facts, Wish } from './chrome/bar.ts';
 import type { Desk, DeskEvent } from './chrome/editor.ts';
@@ -59,12 +59,11 @@ const LEAVE_MS = 800;
 const FIND_ROOM = 56;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
   page.style.setProperty('--md-gutter-wide', `${GUTTER.wide}px`);
-  page.style.setProperty('--md-card-lane', `${BESIDE.lane}px`);
   const source = document.createElement('div');
   source.className = 'md-source';
   const over = document.createElement('div');
@@ -241,6 +240,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     switch (wish.do) {
       case 'view': setMode(wish.mode); return null;
       case 'say': remarks?.begin(); return null;
+      case 'panel': if (chosen) panels.panelAt?.(chosen)?.(); return null;
       case 'open': openLink(wish.url); return null;
       case 'copy': return copy();
       case 'find': return null;
@@ -295,6 +295,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   if (comments && text.tools) {
     remarks = createRemarks({
+      scope,
       page,
       tools: text.tools,
       text: now,
@@ -308,9 +309,16 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     });
   }
   const host = proposals?.text;
-  // 面板挂在批注的气泡里：没有批注就没有放它的地方。
-  if (host && remarks) {
-    panels = createTunePanels({ ...proposals, text: host })({ page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside });
+  // 面板挂在批注上：没有批注就没有面板。
+  if (host && remarks && comments) {
+    panels = createTunePanels({ ...proposals, text: host })({
+      page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
+      sheet: () => sheets[mode],
+      leaveVersion: () => {
+        if (away()) versions.viewer.now();
+      },
+      listed: tellDesk,
+    });
   }
   const stops: (() => void)[] = [];
   if (remarks) {
@@ -435,7 +443,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const looking = versions.viewer.store((state) => state.viewing !== null);
     return (
       <TooltipProvider>
-        {remarks ? <RemarksView remarks={remarks} panels={panels} away={looking} /> : null}
+        {remarks ? <RemarksView remarks={remarks} away={looking} /> : null}
         <Toaster />
       </TooltipProvider>
     );
@@ -462,6 +470,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         picked: chosen !== null,
         talking: remarks?.busy() ?? false,
         say: remarks?.comments.store.getState().available ?? false,
+        panel: chosen !== null && panels.panelAt?.(chosen) != null,
       }),
       rect() {
         const box = away() ? old.box() : chosen && sheets[mode].box(chosen);

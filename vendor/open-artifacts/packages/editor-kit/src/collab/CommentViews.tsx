@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片的「⋯」菜单里加编辑器自己的项（适配器的 useThreadItems）；某句话下面可以放编辑器自己的面板（适配器的 useThreadPanels），窄屏上这时回复框收成一个按钮；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -17,18 +17,20 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentMessage, CommentThread } from '@openartifactsai/runtime';
 import { Avatar, Button, cn, Icon, Menu, MenuItems, MenuPopup, Tooltip, type MenuItemSpec } from './cds/cds.tsx';
-import { Actions, Comment, CommentCard, DeleteConfirm, EditField, MoreMenu, Replies, ReplyField, ResolveAction, headRoom, useLayerMenu, type WorkingState } from './cds/comment-card.tsx';
+import { CommentCard, DeleteConfirm, EditField, ReplyField, useLayerMenu } from './cds/comment-card.tsx';
 import { CommentComposer as CdsComposer } from './cds/comment-composer.tsx';
 import { type MentionsSpec } from './mentions/mention-list.tsx';
 import { EdgePiles, edgePiles, stackPins } from './cds/edge-piles.tsx';
 import { CommentsLayer, InLayer } from './cds/layer.tsx';
+import { useNearChrome } from './list-host.ts';
+import { NearCard, type NearSpot } from './NearCard.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
-import { openMessageCount, queuedNote, WAIT_FOR_STATUS_CHANGE, type CommentsController } from './comments.ts';
-import { PanelAnswer } from './TunePanel.tsx';
-import { flushSync } from 'react-dom';
-import { CARD_WIDTH, commentListRoom, panelCardSize, panelDocked, placePanelCard, type Rect } from './comment-layout.ts';
+import { openMessageCount, queuedNote, type CommentsController } from './comments.ts';
+import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
+import { writeClipboardText } from '../clipboard.ts';
+import { sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
 import { screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type Point } from './pins.ts';
 
@@ -298,26 +300,19 @@ export interface CommentPopoverProps {
   pin?: PinBox;
   /** …or with its top-left corner here (a page that marks its threads itself). */
   corner?: Point;
-  /** The surface it is kept inside (px, from the layer's top-left corner). `docked`: see comment-layout.ts. */
-  viewport: Size & { docked?: boolean };
+  /** The surface it is kept inside (px, from the layer's top-left corner). */
+  viewport: Size;
   /** Its width (px; default 330). */
   width?: number;
-  /**
-   * Coda Artifacts: the card holds a panel that changes what is under it. The card then takes more room, keeps off `area`
-   * (`null`: not known; `'pending'`: about to be, the card waits unseen) and stays where it opened while things move.
-   */
-  panel?: { area: Rect | null | 'pending'; /** Kept clear above it (px). */ top?: number; onPlaced?(card: Rect): void };
   onEscape(): void;
   /** A function gets the height the card may take, and the popover keeps to it. */
   children: ReactNode | ((maxHeight: number) => ReactNode);
 }
 
 
-export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WIDTH, panel, onEscape, children }: CommentPopoverProps): ReactNode {
+export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WIDTH, onEscape, children }: CommentPopoverProps): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
-  /** Where a card with a panel was put, for this size of the surface. */
-  const [held, setHeld] = useState<{ left: number; top: number; size: string } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -326,9 +321,7 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const surface = { ...viewport, ...(panel?.top !== undefined ? { top: panel.top } : {}) };
-  const roomy = panel ? panelCardSize(surface) : null;
-  const width = roomy?.width ?? Math.max(0, Math.min(wanted, viewport.width - 2 * EDGE));
+  const width = Math.max(0, Math.min(wanted, viewport.width - 2 * EDGE));
   let left: number;
   let top: number;
   let maxHeight: number | undefined;
@@ -347,18 +340,6 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     top = Math.max(EDGE, Math.min(top, viewport.height - EDGE - height));
     if (typeof children === 'function') maxHeight = cardMaxHeight(pin, viewport);
   }
-  const size = `${viewport.width}x${viewport.height}${panelDocked(surface) ? 'd' : ''}`;
-  const spot = panel && roomy && height > 0 ? (held?.size === size ? held : panel.area === 'pending' ? null : placePanelCard({ width, height }, surface, { left, top }, panel.area)) : null;
-  if (roomy) {
-    maxHeight = roomy.maxHeight;
-    // Growing (a line of words), a card at the bottom grows upward; it never leaves the surface.
-    if (spot) ({ left, top } = placePanelCard({ width, height }, surface, spot, null));
-  }
-  useLayoutEffect(() => {
-    if (!spot || held?.size === size) return;
-    setHeld({ left: spot.left, top: spot.top, size });
-    if (!held) panel?.onPlaced?.({ left, top, right: left + width, bottom: top + height });
-  });
   // Unmeasured, it is see-through rather than hidden: a hidden textarea can't take focus.
   const style: CSSProperties & { '--comment-card-room'?: string } = {
     position: 'absolute',
@@ -367,7 +348,7 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     width,
     pointerEvents: 'auto',
     ...(maxHeight === undefined ? {} : { maxHeight, '--comment-card-room': `${maxHeight}px`, display: 'flex', flexDirection: 'column' }),
-    ...(height && (!panel || spot) ? {} : { opacity: 0, pointerEvents: 'none' }),
+    ...(height ? {} : { opacity: 0, pointerEvents: 'none' }),
   };
   return (
     <div
@@ -400,6 +381,7 @@ function PinButton({
   faded = false,
   aside = false,
   screenTransform = false,
+  opens,
   ...handlers
 }: {
   pin: PinBox;
@@ -414,6 +396,8 @@ function PinButton({
   /** Out of the way for now (see {@link CommentPinsProps.aside}). */
   aside?: boolean;
   screenTransform?: boolean;
+  /** Coda Artifacts: what pressing it opens, when not the card (marked for scripts: `data-opens`). */
+  opens?: string;
   onClick?(event: ReactMouseEvent<HTMLButtonElement>): void;
   onPointerDown?(event: ReactPointerEvent<HTMLButtonElement>): void;
   onPointerMove?(event: ReactPointerEvent<HTMLButtonElement>): void;
@@ -441,6 +425,9 @@ function PinButton({
     <button
       type="button"
       data-comment-pin={pinId}
+      data-opens={opens}
+      // 按图钉不算“点旁边”：开着的那张卡片由图钉自己收、换。
+      data-ca-keep=""
       data-comment-parked={parked ? '' : undefined}
       aria-label={label}
       title={title}
@@ -453,6 +440,20 @@ function PinButton({
       {/* A surface-colored backing makes the translucent avatar opaque, so it reads the same on the accent (draft) pin as on a plain one. */}
       <span className="flex rounded-full bg-surface-1">{avatar}</span>
     </button>
+  );
+}
+
+/** Coda Artifacts: the mark on the pin of a thread whose panel is to be adopted; a dot while nobody has looked. */
+export function TuneMark({ fresh }: { fresh: boolean }): ReactNode {
+  return (
+    <>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden className="m-[3px]">
+        <path d="M2.5 5h5.7M12.3 5h1.2M2.5 11h1.2M7.8 11h5.7" />
+        <circle cx="10.2" cy="5" r="1.9" />
+        <circle cx="5.7" cy="11" r="1.9" />
+      </svg>
+      {fresh ? <span aria-hidden data-tune-fresh="" className="absolute -top-px -right-px size-[7px] rounded-full bg-fill-accent" /> : null}
+    </>
   );
 }
 
@@ -534,12 +535,10 @@ export interface CommentPinsProps<A> {
   insets?: { top?: number; bottom?: number };
   /** Coda Artifacts: every pin, and the outline of what the open card is about, stands aside, so what is under them can be looked at. */
   aside?: boolean;
+  /** Coda Artifacts: a card the chrome brought up from the foot covers what it is about by this much (px): move the content up. */
+  lift?(by: number): void;
 }
 
-const screenRect = (camera: Camera, box: Box): Rect => {
-  const { left, top, width, height } = screenBox(camera, box);
-  return { left, top, right: left + width, bottom: top + height };
-};
 
 interface Anchored<A> {
   key: string;
@@ -554,18 +553,19 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
   const threads = comments.store((s) => s.threads);
   const active = comments.store((s) => s.active);
   const draft = comments.store((s) => s.draft);
-  const parked = comments.store((s) => s.parked);
+  const drafts = comments.store((s) => s.drafts);
+  const gone = comments.store((s) => s.gone);
   const on = comments.store((s) => s.on);
   const showResolved = comments.store((s) => s.showResolved);
   const listOpen = comments.store((s) => s.listOpen);
-  const panelArea = comments.adapter.usePanelArea?.(active);
+  const chrome = useNearChrome();
   // A dragged pin's offset from its place.
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
 
@@ -586,23 +586,26 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
       const at = place(draft);
       if (at) out.push({ key: 'draft', thread: null, anchor: draft, state: at.state, world: at.world });
     }
-    if (parked !== null) {
-      const at = place(parked.anchor);
-      if (at) out.push({ key: 'parked', thread: null, anchor: parked.anchor, state: at.state, world: at.world });
-    }
+    // Words begun elsewhere and not sent wait where they were written.
+    drafts.forEach((one, n) => {
+      if (comments.isWholeAnchor(one.anchor) || (draft !== null && comments.draftIndex([one], draft) === 0)) return;
+      const at = place(one.anchor);
+      if (at) out.push({ key: `kept:${n}`, thread: null, anchor: one.anchor, state: at.state, world: at.world });
+    });
     return out;
-  }, [available, threads, active, draft, parked, showResolved, place, revision, comments, placementCamera]);
+  }, [available, threads, active, draft, drafts, showResolved, place, revision, comments, placementCamera]);
 
   const focusKey = draft !== null ? 'draft' : active;
   const focusedAnchor = anchored.find((p) => p.key === focusKey)?.anchor;
   const cachedHighlight = useMemo(() => screenTransform && focusedAnchor !== undefined ? highlight?.(focusedAnchor) : null, [screenTransform, focusedAnchor, highlight, place, revision]);
 
   if (!available) return null;
-  if (!on && !active && draft === null && anchored.length === 0) return null;
+  if (!on && !active && draft === null && !gone && anchored.length === 0) return null;
 
   const placed = anchored.map((p) => ({ ...p, screen: toScreenPoint(camera, p.world) }));
   const focus = placed.find((p) => p.key === focusKey);
-  const waiting = placed.find((p) => p.key === 'parked');
+  const kept = placed.filter((p) => p.key.startsWith('kept:'));
+  const lost = gone && !comments.isWhole(gone) ? { thread: gone, at: place(comments.anchorOf(gone)) } : null;
   const lit = screenTransform ? cachedHighlight : focus && highlight ? highlight(focus.anchor) : null;
   const pinned = placed.filter((p) => p.thread);
 
@@ -628,6 +631,12 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   );
   const select = (id: string | null): void => comments.store.getState().setActive(id);
   const open = focus?.thread ? focus : undefined;
+  /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
+  const spotAt = (screen: Point): NearSpot => {
+    if (lit) return screenBox(camera, lit);
+    const box = pinBox(screen, viewport);
+    return { left: box.left, top: box.top, width: PIN, height: PIN };
+  };
 
   return (
     <>
@@ -644,7 +653,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
         mark="data-comment-layer"
         onEscape={() => {
           const state = comments.store.getState();
-          if (state.draft !== null || state.active) {
+          if (state.draft !== null || state.active || state.gone) {
             state.setDraft(null);
             state.setActive(null);
             return true;
@@ -678,7 +687,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
           );
         })}
         {pileSet && !aside ? (
-          <div style={{ display: 'contents', pointerEvents: 'auto' }}>
+          <div data-ca-keep="" style={{ display: 'contents', pointerEvents: 'auto' }}>
             <EdgePiles
               piles={pileSet}
               onOpen={(id) => {
@@ -688,34 +697,66 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
             />
           </div>
         ) : null}
-        {open ? (
+        {open && chrome ? (
+          <NearCard key={open.key} chrome={chrome} at={spotAt(open.screen)} about={open.key} onClose={() => select(null)} reveal={lift}>
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
+          </NearCard>
+        ) : null}
+        {open && !chrome ? (
           <CommentPopover
             key={open.key}
             pin={pinBox(open.screen, viewport)}
             viewport={cardViewport}
-            panel={panelArea === undefined ? undefined : { area: panelArea === null || panelArea === 'pending' ? panelArea : screenRect(camera, panelArea), top: insets?.top, onPlaced: (card) => comments.adapter.onPanelPlaced?.(open.key, card) }}
             onEscape={() => select(null)}
           >
-            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} foldReply={panelArea !== undefined && panelDocked(cardViewport)} />}
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
           </CommentPopover>
         ) : null}
-        {waiting && parked ? (
+        {kept.map((one) => (
           <PinButton
-            pin={pinBox(waiting.screen, viewport)}
+            key={one.key}
+            pin={pinBox(one.screen, viewport)}
             parked
             aside={aside}
             screenTransform={screenTransform}
             label="批注草稿"
             avatar={<Avatar name={comments.viewerName()} size="sm" />}
-            onClick={() => comments.store.getState().setDraft(parked.anchor)}
+            onClick={() => comments.store.getState().setDraft(one.anchor)}
           />
+        ))}
+        {lost && chrome ? (
+          <NearCard
+            key={`gone:${lost.thread.id}`}
+            chrome={chrome}
+            at={lost.at ? spotAt(toScreenPoint(camera, lost.at.world)) : null}
+            about={lost.thread.id}
+            onClose={() => comments.store.getState().dismissGone()}
+          >
+            {(maxHeight) => <GoneCard comments={comments} thread={lost.thread} maxHeight={maxHeight} />}
+          </NearCard>
+        ) : null}
+        {lost && !chrome ? (
+          <CommentPopover
+            key={`gone:${lost.thread.id}`}
+            viewport={cardViewport}
+            {...(lost.at ? { pin: pinBox(toScreenPoint(camera, lost.at.world), viewport) } : { corner: { x: cardViewport.width, y: 8 } })}
+            onEscape={() => comments.store.getState().dismissGone()}
+          >
+            {(maxHeight) => <GoneCard comments={comments} thread={lost.thread} maxHeight={maxHeight} />}
+          </CommentPopover>
         ) : null}
         {focus && !focus.thread && draft !== null ? (
           <>
             <PinButton pin={pinBox(focus.screen, viewport)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
-            <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
-              {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
-            </CommentPopover>
+            {chrome ? (
+              <NearCard chrome={chrome} at={spotAt(focus.screen)} about={`${focus.world.x},${focus.world.y}`} onClose={() => comments.store.getState().setDraft(null)} reveal={lift}>
+                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              </NearCard>
+            ) : (
+              <CommentPopover pin={pinBox(focus.screen, viewport)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
+                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              </CommentPopover>
+            )}
           </>
         ) : null}
       </CommentsLayer>
@@ -753,6 +794,7 @@ function ThreadPin<A>({
   /** The last press was a drag: the click that follows it does nothing. */
   const dragged = useRef(false);
   const resolved = thread.status === 'resolved';
+  const panel = comments.adapter.usePinPanel?.(thread.id) ?? null;
   const dropUnmoved = (): void => {
     const p = press.current;
     press.current = null;
@@ -766,12 +808,13 @@ function ThreadPin<A>({
       pinId={thread.id}
       pin={box}
       screenTransform={screenTransform}
-      avatar={avatar}
-      expanded={expanded}
+      avatar={panel ? <TuneMark fresh={panel.fresh} /> : avatar}
+      opens={panel ? 'tune' : undefined}
+      expanded={panel ? false : expanded}
       faded={detached}
       aside={aside}
-      label={`批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
-      title={detached ? '批注指向的内容已移除' : thread.label}
+      label={panel ? `调整 · ${panel.title}` : `批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
+      title={panel ? panel.title : detached ? '批注指向的内容已移除' : thread.label}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         press.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -808,6 +851,8 @@ function ThreadPin<A>({
         // Only the click that ends a drag is the drag's: Enter or Space on the pin (no pointer, `detail` 0) opens it.
         if (wasDrag && event.detail !== 0) return;
         const state = comments.store.getState();
+        // 开着的气泡先收（图钉带 `data-ca-keep`，外框不替它收）：和气泡里那张小卡片一样。
+        if (panel) return state.setActive(null), panel.open();
         state.setActive(state.active === thread.id ? null : thread.id);
       }}
     />
@@ -829,7 +874,7 @@ function useFollowReplies(region: RefObject<HTMLDivElement | null>, thread: Comm
     const newest = thread.messages.at(-1);
     if (newest && newest.id !== f.after && newest.author.kind === 'agent') {
       const item = [...el.querySelectorAll('[data-cds-part="comment"]')].at(-1);
-      const over = item ? el.getBoundingClientRect().top + headRoom(el) - item.getBoundingClientRect().top : 0;
+      const over = item ? el.getBoundingClientRect().top - item.getBoundingClientRect().top : 0;
       if (over > 0) {
         el.scrollTop -= over;
         follow.current = null;
@@ -867,8 +912,6 @@ export interface ThreadCardProps<A> {
   state?: AnchorState;
   /** The comments scroll past this height; the reply box stays under them. */
   maxHeight?: number;
-  /** Coda Artifacts: the reply box starts as a button in the panel's own row (a small screen has better use for its height). */
-  foldReply?: boolean;
   /** The close button (default: closes the card). */
   onClose?(): void;
 }
@@ -881,104 +924,150 @@ export function ThreadCard<A>(props: ThreadCardProps<A>): ReactNode {
   );
 }
 
-function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldReply = false, onClose }: ThreadCardProps<A>): ReactNode {
-  const [confirming, setConfirming] = useState(false);
-  /** The folded reply box was opened. */
-  const [answering, setAnswering] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
-  // What is being edited and what is on its way live in the store: the panel's composer waits for them.
-  const editing = comments.store((s) => (s.editing?.thread === thread.id ? s.editing : null));
-  const deleting = comments.store((s) => s.writing.includes(`delete:${thread.id}`));
-  const replying = comments.store((s) => s.writing.includes(`reply:${thread.id}`));
-  const saving = comments.store((s) => editing !== null && s.writing.includes(`edit:${editing.message}`));
-  const setEditing = (next: { id: string; send: boolean; changed?: boolean } | null): void =>
-    comments.store.getState().setEditing(next && { thread: thread.id, message: next.id, send: next.send, changed: next.changed ?? false });
-  // An edit ends with its card.
-  useEffect(
-    () => () => {
-      const state = comments.store.getState();
-      if (state.editing?.thread === thread.id) state.setEditing(null);
-    },
-    [comments, thread.id],
+/** What a card's first line says: what it is about, and what can be done with the whole thread. */
+function ThreadHead({ id, where, children }: { id: string; where: string; children: ReactNode }): ReactNode {
+  return (
+    <div className="cds-talk-head" data-cds-part="thread-head">
+      <span id={id} className="cds-talk-where">
+        {where}
+      </span>
+      {children}
+    </div>
   );
+}
+
+const CloseButton = ({ onClick }: { onClick(): void }): ReactNode => <Button variant="ghost" iconOnly aria-label="关闭" data-cds-part="close" icon={<Icon name="X" size="sm" />} onClick={onClick} />;
+
+function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose }: ThreadCardProps<A>): ReactNode {
+  const [confirming, setConfirming] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Words and what is on its way live in the store: they outlast the card.
+  const opened = comments.store((s) => (s.editing?.thread === thread.id ? s.editing.message : null));
+  const edits = comments.store((s) => s.edits);
+  const writing = comments.store((s) => s.writing);
+  const deleting = writing.includes(`delete:${thread.id}`);
+  const replying = writing.includes(`reply:${thread.id}`);
   const change = comments.store((s) => s.statusChange);
+  const delivery = comments.store((s) => s.delivery[thread.id]);
+  const handoutReady = comments.store((s) => s.handoutReady);
+  const recipients = comments.store((s) => s.recipients);
+  const panelCards = comments.store((s) => s.panels);
   const nameId = useId();
   const region = useRef<HTMLDivElement>(null);
   const follow = useFollowReplies(region, thread);
-  const draft = comments.store((s) => s.replies[thread.id]) ?? { text: '', send: false };
+  const reply = comments.store((s) => s.replies[thread.id]) ?? '';
   const sendable = comments.canSendToAgent() && agent.available;
   const commenting = comments.canComment();
-  const [top, ...replies] = thread.messages;
   const mentions = useMentionsSpec(comments, agent, sendable);
-  const editMentions = useMentionsSpec(comments, agent, sendable, thread.messages.find((m) => m.id === editing?.message)?.to);
-  if (!top) return null;
+  const editMentions = useMentionsSpec(comments, agent, sendable, thread.messages.find((m) => m.id === opened)?.to);
   const close = onClose ?? (() => comments.store.getState().setActive(null));
+  const resolved = thread.status === 'resolved';
   const note = comments.stateNote(state ?? comments.stateOf(comments.anchorOf(thread)));
-  const sendLabel = `发给${agent.name}`;
-  const status = thread.status === 'open' ? thread.agent?.status : undefined;
-  const working: WorkingState | undefined = status === 'pending' ? 'queued' : status === 'delivered' ? 'working' : undefined;
-  const setDraft = (next: { text: string; send: boolean }): void => comments.store.getState().setReply(thread.id, next);
-  const editItem = (message: CommentMessage): MenuItemSpec[] =>
-    comments.canEdit(message.author) ? [{ label: '编辑', icon: 'Edit', onSelect: () => setEditing({ id: message.id, send: false }) }] : [];
+  const line = threadLine(thread, {
+    unsent: unsentThreads([thread], handoutReady, comments.canSendThread).length > 0,
+    delivery,
+    sendable,
+    queued: queuedNote(agent),
+    drafted: draftedText(agent.name).label,
+  });
+  /** The line goes under the last thing a person said. */
+  const lined = line ? thread.messages.findLast((m) => m.author.kind === 'person')?.id : undefined;
   const extraItems = comments.adapter.useThreadItems?.(thread) ?? [];
-  const panels = comments.adapter.useThreadPanels?.(thread) ?? [];
-  const folded = foldReply && commenting && panels.length > 0 && !answering && draft.text === '' && !replying;
-  const answer = useMemo(() => (folded ? () => {
-    // In the same press: a phone raises its keyboard only for a focus the finger asked for.
-    flushSync(() => setAnswering(true));
-    field.current?.focus({ preventScroll: true });
-  } : null), [folded]);
-  const under = (id: string | null): ReactNode =>
-    panels.filter((panel) => (id === null ? !thread.messages.some((message) => message.id === panel.after) : panel.after === id)).map((panel) => <PanelAnswer.Provider key={panel.key} value={answer}>{panel.node}</PanelAnswer.Provider>);
-  const topItems: MenuItemSpec[] = [
-    ...editItem(top),
-    ...extraItems.map((item): MenuItemSpec => ({ label: item.label, icon: 'Undo', onSelect: item.onSelect })),
-    ...(comments.canRemove() ? [{ label: '删除整条批注', icon: 'Trash' as const, variant: 'danger' as const, onSelect: () => setConfirming(true) }] : []),
-  ];
-  /** The edit box in place of a message's text, while it is the one being edited. */
-  const editor = (message: CommentMessage): ReactNode =>
-    editing?.message === message.id ? (
+  const openPanel = comments.adapter.openPanel;
+  const cards = openPanel ? panelCards.filter((panel) => panel.thread === thread.id) : [];
+
+  /** The edit box in place of a message's words, while it is open or holds changed ones. */
+  const editor = (message: CommentMessage): ReactNode => {
+    const changed = edits[message.id];
+    if (opened !== message.id && changed === undefined) return undefined;
+    const done = (): void => {
+      comments.store.getState().writeEdit(thread.id, message.id, null);
+      comments.store.getState().setEditing(null);
+    };
+    return (
       <EditField
         key={message.id}
+        value={changed?.text ?? message.text}
         savedValue={message.text}
-        busy={saving}
+        onChange={(text) => comments.store.getState().writeEdit(thread.id, message.id, text === message.text ? null : text)}
+        // Only the box that was asked for takes the focus: one that came back with the card does not.
+        focus={opened === message.id}
+        busy={writing.includes(`edit:${message.id}`)}
         mentions={editMentions}
-        sendBox={sendable ? { label: sendLabel, checked: editing.send, onCheckedChange: (send) => setEditing({ id: editing.message, send, changed: editing.changed }) } : undefined}
-        onChanged={(changed) => {
-          const now = comments.store.getState().editing;
-          if (now?.message === message.id && now.changed !== changed) comments.store.getState().setEditing({ ...now, changed });
-        }}
-        onCancel={() => setEditing(null)}
+        onCancel={done}
         onSave={(text, { send, to }) => {
           // A message that went to the agent keeps saying so.
           const named = message.to?.includes(AGENT_KEY) && !to.includes(AGENT_KEY) ? [AGENT_KEY, ...to] : to;
-          void comments.edit(thread.id, message.id, text, { send: sendable && send, to: named }).then((saved) => {
-            if (saved && comments.store.getState().editing?.message === message.id) setEditing(null);
-          });
+          void comments.edit(thread.id, message.id, text, { send: sendable && send, to: named });
         }}
       />
-    ) : undefined;
+    );
+  };
 
+  const row = (message: CommentMessage, first: boolean): ReactNode => {
+    const editing = editor(message);
+    const byAgent = message.author.kind === 'agent';
+    return (
+      <Fragment key={message.id}>
+        <div data-cds-part="comment" data-by-agent={byAgent || undefined} className="cds-talk-message">
+          <span className="cds-talk-who">{authorName(message, agent)}</span>
+          <div className="min-w-0">
+            {editing ?? <div className="cds-talk-text">{messageText(message, agent)}</div>}
+            <div className="cds-talk-meta">
+              <span data-cds-part="timestamp">{commentTime(message.at)}</span>
+              {first && note ? <span data-cds-part="footnote">{note}</span> : null}
+              {!editing && comments.canEdit(message.author) ? (
+                <button type="button" className="cds-talk-link" data-comment-edit="" onClick={() => comments.store.getState().setEditing({ thread: thread.id, message: message.id })}>
+                  编辑
+                </button>
+              ) : null}
+            </div>
+            {line && lined === message.id ? (
+              <div className="cds-talk-meta" data-comment-status="">
+                <span>{line.text}</span>
+                {line.action ? (
+                  <button type="button" className="cds-talk-link" data-comment-send="" disabled={writing.includes('send')} onClick={() => void comments.sendToAgent(thread.id)}>
+                    {line.action === 'retry' ? '重试' : `发给${agent.name}`}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </Fragment>
+    );
+  };
+
+  if (thread.messages.length === 0) return null;
   return (
     <CommentCard
-      expanded
       active
-      onClose={close}
       labelledBy={nameId}
       maxHeight={maxHeight}
       scrollRef={region}
       scrollProps={follow.regionProps}
       className="min-h-0 flex-1"
+      head={
+        <ThreadHead id={nameId} where={thread.label}>
+          {commenting ? (
+            <Button variant="ghost" data-size="sm" data-comment-resolve="" disabled={change !== null} onClick={() => void comments.resolve(thread.id, !resolved)}>
+              {resolved ? '重新打开' : '已处理'}
+            </Button>
+          ) : null}
+          {comments.canRemove() ? <Button variant="ghost" iconOnly aria-label="删除整条批注" icon={<Icon name="Trash" size="sm" />} onClick={() => setConfirming(true)} /> : null}
+          <CloseButton onClick={close} />
+        </ThreadHead>
+      }
       reply={
-        commenting && !folded && (
+        commenting && (
           <ReplyField>
             <CdsComposer
               textareaRef={field}
               label="回复"
-              placeholder={thread.status === 'resolved' ? '回复并重新打开…' : sendable && draft.send ? '想要修改什么？' : undefined}
-              value={draft.text}
-              onChange={(text) => setDraft({ ...draft, text })}
-              sendBox={sendable ? { label: sendLabel, checked: draft.send, onCheckedChange: (send) => setDraft({ ...draft, send }) } : undefined}
+              placeholder={resolved ? '回复并重新打开…' : '说一句'}
+              value={reply}
+              onChange={(text) => comments.store.getState().setReply(thread.id, text)}
+              agent={sendable ? { name: agent.name, line: sendingTo(recipients) } : undefined}
               mentions={mentions}
               busy={replying}
               onSubmit={(text, { send, to }) => {
@@ -991,70 +1080,80 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
         )
       }
     >
-      <Comment
-        nameId={nameId}
-        authorName={authorName(top, agent)}
-        agent={top.author.kind === 'agent'}
-        timestamp={commentTime(top.at)}
-        footnote={note ?? undefined}
-        editor={editor(top)}
-        confirm={
-          confirming ? (
-            <DeleteConfirm
-              busy={deleting}
-              onCancel={() => setConfirming(false)}
-              onDelete={() => void comments.remove(thread.id)}
-            />
-          ) : undefined
-        }
-        actions={
-          commenting || topItems.length > 0 ? (
-            <Actions>
-              {commenting ? (
-                <ResolveAction
-                  resolved={thread.status === 'resolved'}
-                  disabled={change !== null}
-                  onResolve={() => void comments.resolve(thread.id, true)}
-                />
-              ) : null}
-              <MoreMenu
-                items={topItems}
-                disabled={change !== null && change.id !== thread.id}
-                waitReason={change?.id === thread.id ? WAIT_FOR_STATUS_CHANGE : undefined}
-              />
-            </Actions>
-          ) : undefined
-        }
-      >
-        {messageText(top, agent)}
-      </Comment>
-      {under(top.id)}
-      {replies.length > 0 || working ? (
-        <Replies>
-          {replies.map((message) => (
-            <Fragment key={message.id}>
-            <Comment
-              authorName={authorName(message, agent)}
-              agent={message.author.kind === 'agent'}
-              timestamp={commentTime(message.at)}
-              editor={editor(message)}
-              actions={
-                comments.canEdit(message.author) ? (
-                  <Actions>
-                    <MoreMenu items={editItem(message)} />
-                  </Actions>
-                ) : undefined
-              }
-            >
-              {messageText(message, agent)}
-            </Comment>
-            {under(message.id)}
-            </Fragment>
-          ))}
-          {working ? <Comment authorName={agent.name} agent working={working} footnote={working === 'queued' ? queuedNote(agent) : thread.agent?.drafted ? draftedText(agent.name).label : '处理中…'} /> : null}
-        </Replies>
-      ) : null}
-      {under(null)}
+      <div className="cds-talk-messages">
+        {thread.messages.map((message, n) => row(message, n === 0))}
+        {resolved ? (
+          <span className="cds-talk-meta" data-cds-part="resolved-mark">
+            这条批注已处理。
+          </span>
+        ) : null}
+        {cards.map((panel) => (
+          <button
+            key={panel.id}
+            type="button"
+            className="cds-talk-panel"
+            data-comment-panel={panel.id}
+            data-opens="block:tune"
+            onClick={() => {
+              comments.store.getState().setActive(null);
+              openPanel!(panel.id);
+            }}
+          >
+            <Icon name="Sliders" size="sm" />
+            <span className="min-w-0 flex-1 truncate">{panel.title}</span>
+            {panel.adopted ? <span className="shrink-0 text-muted">已采纳</span> : null}
+          </button>
+        ))}
+        {extraItems.map((item) => (
+          <button key={item.label} type="button" className="cds-talk-link cds-talk-item" data-comment-item="" onClick={item.onSelect}>
+            {item.label}
+          </button>
+        ))}
+        {confirming ? <DeleteConfirm busy={deleting} onCancel={() => setConfirming(false)} onDelete={() => void comments.remove(thread.id)} /> : null}
+      </div>
+    </CommentCard>
+  );
+}
+
+/** In place of the card of a thread deleted somewhere else: says so, and keeps what was half written there. */
+export function GoneCard<A>({ comments, thread, maxHeight }: { comments: CommentsController<A>; thread: CommentThread; maxHeight?: number }): ReactNode {
+  return (
+    <InLayer>
+      <GoneCardBody comments={comments} thread={thread} maxHeight={maxHeight} />
+    </InLayer>
+  );
+}
+
+function GoneCardBody<A>({ comments, thread, maxHeight }: { comments: CommentsController<A>; thread: CommentThread; maxHeight?: number }): ReactNode {
+  const reply = comments.store((s) => s.replies[thread.id]);
+  const edits = comments.store((s) => s.edits);
+  const [copied, setCopied] = useState(false);
+  const nameId = useId();
+  const words = [reply, ...Object.values(edits).flatMap((edit) => (edit.thread === thread.id ? edit.text : []))].filter(Boolean).join('\n');
+  return (
+    <CommentCard
+      active
+      labelledBy={nameId}
+      maxHeight={maxHeight}
+      className="min-h-0 flex-1"
+      head={
+        <ThreadHead id={nameId} where={thread.label}>
+          <CloseButton onClick={() => comments.store.getState().dismissGone()} />
+        </ThreadHead>
+      }
+    >
+      <div className="cds-talk-messages" data-comment-gone="">
+        <span>这条批注在别处删掉了。</span>
+        {words ? (
+          <>
+            <span className="cds-talk-meta">你写到一半的话：</span>
+            <div className="cds-talk-text select-text">{words}</div>
+            <button type="button" className="cds-talk-link cds-talk-item" onClick={() => void writeClipboardText(words).then(() => setCopied(true), () => {})}>
+              {copied ? '已复制' : '复制'}
+            </button>
+          </>
+        ) : null}
+      </div>
     </CommentCard>
   );
 }
@@ -1063,18 +1162,20 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
 /* The new comment's composer                                                  */
 /* -------------------------------------------------------------------------- */
 
-/** The panel composer's prompt and name. */
-const WHOLE_PLACEHOLDER = '添加批注';
-
 export interface CommentComposerProps<A> {
   comments: CommentsController<A>;
   agent: AgentBadge;
   /** What the new thread is on. */
   anchor: A;
-  /** Escape and Cancel (default: drops the draft). */
+  /** Escape (default: closes the composer; the words stay). */
   onCancel?(): void;
+  placeholder?: string;
+  /**
+   * The box that is always there on top of the list: no line saying what it is on, its buttons show once it is in
+   * use, it takes the focus only when asked for, and a saved comment does not open its card.
+   */
+  standing?: boolean;
 }
-
 
 export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
   return (
@@ -1084,32 +1185,35 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
   );
 }
 
-function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerProps<A>): ReactNode {
-  const text = comments.store((s) => s.draftText);
-  const send = comments.store((s) => s.sendNew);
+function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false }: CommentComposerProps<A>): ReactNode {
+  const text = comments.store((s) => s.drafts[comments.draftIndex(s.drafts, anchor)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
+  const recipients = comments.store((s) => s.recipients);
+  const asked = comments.store((s) => s.draft !== null && comments.isWholeAnchor(s.draft));
   const field = useRef<HTMLTextAreaElement>(null);
   const sendable = comments.canSendToAgent() && agent.available;
   const mentions = useMentionsSpec(comments, agent, sendable);
+  const spot = comments.adapter.serialize(anchor);
   useEffect(() => {
-    field.current?.focus({ preventScroll: true });
-  }, [anchor]);
+    if (!standing || asked) field.current?.focus({ preventScroll: true });
+  }, [spot, standing, asked]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
-  // On the whole artifact (the panel's composer): no line saying what it is on.
-  const whole = comments.isWholeAnchor(anchor);
   return (
     <CdsComposer
       textareaRef={field}
-      context={whole ? undefined : comments.labelOf(anchor)}
-      {...(whole ? { placeholder: WHOLE_PLACEHOLDER, label: WHOLE_PLACEHOLDER } : {})}
+      context={standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
+      placeholder={placeholder}
+      label={placeholder === '说一句' ? '批注' : placeholder}
+      quiet={standing}
       value={text}
-      onChange={(next) => comments.store.getState().setDraftText(next)}
-      sendBox={sendable ? { label: `发给${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on) } : undefined}
+      onChange={(next) => comments.store.getState().writeDraft(anchor, next)}
+      // The standing box says whom it goes to in the list's own radio row.
+      agent={sendable ? { name: agent.name, ...(standing ? {} : { line: sendingTo(recipients) }) } : undefined}
       mentions={mentions}
       busy={busy}
       onSubmit={(body, how) => {
         if (busy) return;
-        void comments.create(anchor, body, { send: sendable && how.send, to: how.to });
+        void comments.create(anchor, body, { send: sendable && how.send, to: how.to, ...(standing ? { open: false } : {}) });
       }}
       onCancel={cancel}
     />

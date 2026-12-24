@@ -1,6 +1,6 @@
 // 方案（docs/runtime.md 第 4、5 节）的存储：每个文件一份 files/<编号>/proposals.json，{ v, rev, proposals }。
 // 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, givenVersion?, title, controls, compute?, presets, seen? }，挂在一条批注上：
-// - givenVersion 是给它那一刻内容是第几版：视图靠它分「给完以后内容又变了」和「默认取值本来就会改内容」。版本记录读不了时不记，以前存下的也没有；
+// - givenVersion 是助手完整读到的版本，没记录就取交出时的版本。列表从这里跳过连续的本会话写入，给视图判断内容是否又变了；
 // - seen 记人看过没有，记在这里，所以一台设备看过别的设备也算。新给的（换掉旧的那块也是新的）是 false，see 之后是 true；以前存下的没有这个键，按看过算；
 // - 一条批注只有一块当前的面板，同一条里再给一块，旧的去掉（采纳过的记录在版本记录里还查得到）；批注删了跟着没，关闭又打开还在；
 // - 采纳只有版本记录里那一份（带面板的提交记下的回执），这里不存：读的时候现推，面板上的 adopted 是其中最近 MAX_ADOPTIONS 次（取值可能很大；
@@ -18,9 +18,10 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isMine } from './changes.mjs';
 import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, writeAtomic } from './files.mjs';
-import { inputsOf, readHistory, receiptsOf } from './history.mjs';
+import { EMPTY_LOG_SINCE, inputsOf, readHistory, receiptsOf } from './history.mjs';
 import { coerceInputs, troubleWords } from './proposal/schema.mjs';
 
 export const PROPOSALS_FILE = 'proposals.json';
@@ -94,12 +95,16 @@ export function createProposals({ state, buffer }) {
     return { rev: stored.rev, proposals: stored.proposals.filter((one) => isStored(one) && stands(one)) };
   };
 
-  // 面板编号 → 它的采纳（版本记录里的回执，按先后）。版本记录读不了抛 log_failed。不进方案的队列，见文件头。
-  const adoptionsBy = async (id) => {
+  // { by: 面板编号 → 它的采纳（版本记录里的回执，按先后）, since: 这本版本记录从什么时候记起（说不上为 null） }。
+  // 版本记录读不了抛 log_failed。不进方案的队列，见文件头。
+  const adoptionsBy = async (id, history) => {
     let records = await buffer.submissions?.(id);
+    let since = records ? await buffer.logSince?.(id) : null;
     if (!records) {
       try {
-        records = receiptsOf(await readHistory(state, id));
+        const log = history ? await history() : await readHistory(state, id);
+        records = receiptsOf(log);
+        since = log.versions[0]?.at ?? EMPTY_LOG_SINCE;
       } catch (error) {
         throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
       }
@@ -110,15 +115,17 @@ export function createProposals({ state, buffer }) {
       if (!by.has(record.proposal.id)) by.set(record.proposal.id, []);
       by.get(record.proposal.id).push(record);
     }
-    return by;
+    return { by, since: since ?? null };
   };
   // 回执 → 面板上的一次采纳。取值读不出来的照样是一次采纳：{ inputs: null, inputsUnreadable: true }。
   const entryOf = async (id, { operation, version, at, inputs }) => ({ operation, version, at, ...await inputsOf(state, id, inputs) });
-  // 交给读的人的样子。pending 只是记「批注账写成了没有」的，不交出去。
-  const shown = async (id, { trouble, pending: _pending, ...panel }, adoptions) => {
+  // 交给读的人的样子。pending 只是记「批注账写成了没有」的，不交出去。版本记录清空过的话版本号从头数了，
+  // 比现在这本早给的面板记的第几版比不得，不交出去（读的人照「给完以后内容变过」看）。
+  const shown = async (id, { trouble, pending: _pending, givenVersion, ...panel }, adoptions, since) => {
     const left = standing(trouble, adoptions);
     return {
       ...panel,
+      ...(givenVersion === undefined || since > panel.at ? {} : { givenVersion }),
       adopted: await Promise.all(adoptions.slice(-MAX_ADOPTIONS).map((one) => entryOf(id, one))),
       ...(left ? { trouble: said(left) } : {}),
     };
@@ -165,15 +172,28 @@ export function createProposals({ state, buffer }) {
         return { rev: data.rev, panels: current(data.proposals) };
       });
       if (panels.length === 0) return { rev, proposals: [] };
-      const by = await adoptionsBy(id);
-      return structuredClone({ rev, proposals: await Promise.all(panels.map((one) => shown(id, one, by.get(one.id) ?? []))) });
+      let reading;
+      const history = () => (reading ??= readHistory(state, id));
+      const { by, since } = await adoptionsBy(id, history);
+      const versions = panels.some((one) => Number.isInteger(one.givenVersion))
+        ? await history().then((log) => new Map(log.versions.map((one) => [one.v, one])), () => new Map())
+        : new Map();
+      const forView = (panel) => {
+        if (!Number.isInteger(panel.givenVersion)) return panel;
+        // 只越过连续的本会话写入；中间有别人的版本或缺一版，就停在它之前。
+        const who = { actor: 'agent', session: panel.session };
+        let { givenVersion } = panel;
+        for (let next; (next = versions.get(givenVersion + 1)) && isMine(next, who); ) givenVersion += 1;
+        return { ...panel, givenVersion };
+      };
+      return structuredClone({ rev, proposals: await Promise.all(panels.map((one) => shown(id, forView(one), by.get(one.id) ?? [], since))) });
     },
     /** 有面板的批注线程编号（批注列表标记用，不读版本记录）。 */
     threads: (id) => enqueue(id, async () => new Set((await load(id)).proposals.map((one) => one.thread))),
-    /** 提交要的几样：{ id, title, session, item }；没有这块（没给过、换掉了、批注删了）为 null。 */
+    /** 提交要的几样：{ id, title, thread, session, item }；没有这块（没给过、换掉了、批注删了）为 null。 */
     get: (id, proposalId) => enqueue(id, async () => {
       const found = current((await load(id)).proposals).find((one) => one.id === proposalId);
-      return found ? { id: found.id, title: found.title, session: found.session, item: found.item } : null;
+      return found ? { id: found.id, title: found.title, thread: found.thread, session: found.session, item: found.item } : null;
     }),
     /**
      * 在批注 `thread` 上放一块面板 `panel`（checkProposal 的结果），换掉这条上原来的。`item`：这次登记了结果的条目，没有为 null；
@@ -182,11 +202,11 @@ export function createProposals({ state, buffer }) {
      * `hold`：调用方还要写批注账（两份记录不是一起写的）。原来那块先留着，回答里多两个函数：账写成了调 keep() 收掉原来的，没写成调 drop() 撤掉新的。
      * 两次调用要在同一个批注队列任务里做完；账里那条线程要记下回答的 id（panelId），进程死在两次写之间时靠它认。
      */
-    add: async (id, { thread, item, latest = null, session, panel, hold = false }) => {
+    add: async (id, { thread, item, latest = null, session, panel, readVersion = null, hold = false }) => {
       // 在方案的队列外面读（加锁顺序：缓冲层在方案之前）。
-      let givenVersion = null;
+      let givenVersion = readVersion;
       try {
-        givenVersion = await buffer.version?.(id);
+        givenVersion ??= await buffer.version?.(id);
       } catch {
         // 内容这会儿读不了：面板照样收，只是不记是第几版。
       }
@@ -242,6 +262,13 @@ export function createProposals({ state, buffer }) {
         return { rev: data.rev };
       });
     },
+    /** 给面板的助手写出了新版本，通知开着的视图重取比较位置。 */
+    authorWrote: (id, session) => enqueue(id, async () => {
+      const data = await load(id);
+      if (data.proposals.some((one) => one.session === session && Number.isInteger(one.givenVersion))) {
+        await apply(id, data, data.proposals, '面板的版本号没写进去');
+      }
+    }),
     /**
      * 这块被采纳了（提交已经记进版本记录）：版本号加一、推事件，让开着的页面重取。采纳本身不记在这里；这块已经没了什么都不做。
      */
@@ -259,7 +286,7 @@ export function createProposals({ state, buffer }) {
       if (typeof message !== 'string') throw new BufferError('invalid', 'message 应为字符串');
       if (inputs !== undefined && !isObject(inputs)) throw new BufferError('invalid', 'inputs 应为对象');
       await readMeta(state, id);
-      const adoptions = (await adoptionsBy(id)).get(proposalId) ?? [];
+      const adoptions = (await adoptionsBy(id)).by.get(proposalId) ?? [];
       return enqueue(id, async () => {
         const data = await load(id);
         const found = current(data.proposals).find((one) => one.id === proposalId);
@@ -285,7 +312,7 @@ export function createProposals({ state, buffer }) {
         return [];
       }
       // 版本记录读不了就抛出：这次不说，也不记为听过。
-      const by = await adoptionsBy(id);
+      const { by } = await adoptionsBy(id);
       return enqueue(id, async () => {
         const data = await load(id);
         const told = telling.get(key);
@@ -307,7 +334,7 @@ export function createProposals({ state, buffer }) {
     async panelOf(id, thread) {
       const found = await enqueue(id, async () => (await load(id)).proposals.findLast((one) => one.thread === thread));
       if (!found) return null;
-      const adoptions = await adoptionsBy(id).then((by) => by.get(found.id) ?? [], (error) => {
+      const adoptions = await adoptionsBy(id).then(({ by }) => by.get(found.id) ?? [], (error) => {
         console.warn(`面板的采纳记录读不出来：${error.message}`);
         return null;
       });

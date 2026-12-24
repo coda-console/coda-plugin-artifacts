@@ -1,7 +1,7 @@
 // 视图入口和外壳的 boards 服务：列出工作目录里的白板、新建示例白板、按会话记住上次打开的白板、列出能发批注的会话；
 // 以及入口的按路径打开（输入的整理，和交给 /open 后的核对）。
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
@@ -299,4 +299,33 @@ test('标题优先取白板名，缺失时仅保留文件名主体', () => {
   assert.equal(boardName('notes/第 1.2 版.board.json', '  '), '第 1.2 版');
   assert.equal(boardName('资料/空白.board.json'), '空白');
   assert.equal(boardName(''), '白板');
+});
+
+test('最近改过的三个：只算这个工作目录里登记过的，最后动过的在前；不含现在这个、已经不在的、别的目录的；最多三个', async () => {
+  const env = await start();
+  const { handler, state, workspace, mock } = env;
+  const other = await tempDir('coda-artifacts-ws-');
+  mock.threads.s2 = workspaceOf(other);
+  const ids = {};
+  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md']) ids[name] = await open(env, 's1', name);
+  await open(env, 's2', 'elsewhere.md');
+  // 只在工作目录里、没在这里打开过的不算。
+  await writeFile(join(workspace, 'never.md'), '');
+  // 登记时间按名单的先后错开。
+  let at = Date.now() / 1000 - 100;
+  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md']) await utimes(join(state, 'files', ids[name], 'meta.json'), at, ++at);
+  const recent = async (body) => (await post(handler, '/recent', body)).body.files.map((one) => one.path);
+  assert.deepEqual(await recent({ session: 's1' }), ['e.md', 'd.md', 'c.board.json']);
+  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['e.md', 'c.board.json', 'docs/b.md']);
+  await rm(join(workspace, 'e.md'));
+  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['c.board.json', 'docs/b.md', 'a.board.json']);
+  // 再打开一次就排到前面。
+  await registerFile(mock.host, state, { session: 's1', path: 'a.board.json' });
+  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['a.board.json', 'c.board.json', 'docs/b.md']);
+  assert.deepEqual(await recent({ session: 's2' }), ['elsewhere.md']);
+});
+
+test('最近改过的：一个都没登记过时是空的', async () => {
+  const { handler } = await start();
+  assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [] });
 });

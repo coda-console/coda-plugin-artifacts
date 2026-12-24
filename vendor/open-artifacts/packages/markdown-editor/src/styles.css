@@ -174,19 +174,6 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 
 /* 可调面板看效果（effect.ts）：只读的那一份盖在真的上面；改过的字、删掉的接缝。 */
 .md-page, .md-source { position: relative; }
-/* 带面板的气泡开着（宽屏，remarks.ts 给属性）：气泡占右边一列（330 像素加两边各 8），正文往左让；左边让不开了再收窄。 */
-@container md-paper (width >= 600px) {
-  .md-page[data-card-beside] { --md-lane: calc(var(--md-card-lane) + var(--md-list, 0px)); --md-right: calc(var(--md-lane) + var(--md-gutter-narrow)); --md-mark-right: calc(var(--md-lane) + 4px); }
-  .md-page[data-card-beside] .md-elsewhere { left: calc((100% - var(--md-lane)) / 2); }
-}
-@container md-paper (width >= 900px) {
-  .md-page[data-card-beside] {
-    --md-right: max(calc(var(--md-lane) + var(--md-gutter-narrow)), calc((100% - 760px) / 2));
-    --md-left: max(40px, min(calc((100% - 760px) / 2), calc(100% - 760px - var(--md-right))));
-    --md-mark-right: max(calc(var(--md-lane) + 4px), calc((100% - 760px) / 2 - 41px));
-  }
-}
-
 .md-effect { position: absolute; inset: 0; z-index: 2; background: var(--md-page); }
 .md-effect .cm-content { caret-color: transparent; }
 .md-new { background: var(--md-effect); border-radius: 2px; }
