@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：打开批注时一次滚到引着的字
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/remarks.ts` | 把引着的字带到眼前时一次量准、滚到位（`sheet.put`），不再隔几帧反复量、反复滚：机器慢时这中间人已经滚走了，会被拉回来，收起时还跳回打开前的地方。 |
+
 ## 2026-12-25：换上效果当场滚到位
 ## 2026-12-25：点一下以后程序滚的不藏四角；压在底边下面的批注气泡照样看得见；旧版本那条的时间不再像按钮
 
