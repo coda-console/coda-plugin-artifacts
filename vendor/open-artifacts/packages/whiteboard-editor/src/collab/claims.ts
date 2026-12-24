@@ -1,30 +1,25 @@
-// 已修改（Coda Artifacts）：量到的尺寸用真的白板的（state/measures.ts）。看旧版本时照样收拾过期的。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：量到的尺寸用真的白板的（state/measures.ts）。看旧版本时照样收拾过期的。这一页不再单独发请求，「这一页的认领」去掉。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent's claims on the board: where it is working right now.
  *
- * The agent writes `content.claimed` (one entry per request, keyed by the
- * claim key the asker's view context offered) while it works and removes
- * it when done. The board frames each claim in the asker's color with what
- * the agent is doing, so everyone sees where not to edit.
+ * The agent writes `content.claimed` (one entry per request) while it works
+ * and removes it when done. The board frames each claim in the agent's color
+ * with what the agent is doing, so everyone sees where not to edit.
  *
  * This module keeps the track (`claim-frames.ts` holds the rules): it
  * hears the board after every change (telling remote changes after load
- * apart, as only those frame claims and grow them), settles idle and
- * expired claims on a timer, and, on an editor's page with a claim of its
- * own, drops that claim {@link OUTSIDE_CLAIM_BESIDE_MS} after the agent
- * stops working (an agent that lost its connection never removes it).
+ * apart, as only those frame claims and grow them) and settles idle and
+ * expired claims on a timer.
  */
 
 import { create } from 'zustand';
-import { OUTSIDE_CLAIM_BESIDE_MS, WORKING_QUIET_MS, withClaimed } from '@openartifactsai/whiteboard-core';
-import { useAgent } from '../services/agent.ts';
+import { withClaimed } from '@openartifactsai/whiteboard-core';
 import { maybeSession } from '../services/session.ts';
 import { changeBoard, onRemoteChange, useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
-import { noteExpiredClaims, useAsks } from './asks.ts';
-import { EMPTY_CLAIM_TRACK, besideDrops, hearClaims, markBeside, nextClaimDue, settleClaims, type ClaimTrack } from './claim-frames.ts';
+import { EMPTY_CLAIM_TRACK, hearClaims, nextClaimDue, settleClaims, type ClaimTrack } from './claim-frames.ts';
 
-export { AGENT_COLOR, claimFrame, claimOwner, isClaimIdle, trackedClaimFrame, type ClaimOwner, type ClaimTrack, type TrackedClaim } from './claim-frames.ts';
+export { AGENT_COLOR, claimFrame, isClaimIdle, trackedClaimFrame, type ClaimTrack, type TrackedClaim } from './claim-frames.ts';
 
 interface ClaimsState {
   /** The shared claims as this page tracks them. */
@@ -34,24 +29,9 @@ interface ClaimsState {
 /** The tracked claims (which are framed, what joined them). */
 export const useClaims = create<ClaimsState>()(() => ({ track: EMPTY_CLAIM_TRACK }));
 
-/** What the agent is doing for this page, as far as it can tell. */
-type AgentActivity = 'working' | 'idle' | 'unknown';
-
-/** The agent's activity; unknown while the page is hidden or the agent out of reach. */
-function agentActivity(): AgentActivity {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return 'unknown';
-  const { available, busy } = useAgent.getState();
-  return !available ? 'unknown' : busy ? 'working' : 'idle';
-}
-
-/**
- * Drops claims from the board (editors only). Expired ones note their
- * requests as stopped; this page's own claims, dropped once the agent is
- * done, do not.
- */
-function dropClaims(keys: readonly string[], expired: boolean): void {
+/** Drops expired claims from the board (editors only). */
+function dropClaims(keys: readonly string[]): void {
   if (keys.length === 0) return;
-  if (expired) noteExpiredClaims(keys);
   const gone = new Set(keys);
   changeBoard(
     (board) => {
@@ -69,86 +49,29 @@ export function startClaims(): () => void {
   let stopped = false;
   let lastElements = useBoard.getState().board.content.elements;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  let besideTimer: ReturnType<typeof setTimeout> | undefined;
-  let stopWatching: (() => void) | undefined;
-  let activity: AgentActivity = 'unknown';
-  /** When the agent last stopped working for this page (epoch ms). */
-  let stoppedAt = -Infinity;
-
-  const own = (key: string): boolean => {
-    const { asks, tabKey } = useAsks.getState();
-    return asks.has(key) || key === tabKey;
-  };
 
   const settle = (): void => {
     settleTimer = undefined;
     const { elements } = useBoard.getState().board.content;
     const { track, expired } = settleClaims(useClaims.getState().track, Date.now(), canEdit, elements, currentMeasures());
     update(track);
-    if (canEdit) dropClaims(expired, true);
+    if (canEdit) dropClaims(expired);
   };
 
-  const besideDue = (): void => {
-    besideTimer = undefined;
-    const { track, drops } = besideDrops(useClaims.getState().track, stoppedAt);
-    update(track);
-    dropClaims(drops, false);
-  };
-
-  // While this page has a claim of its own (editors only), watch the agent stop working.
-  const onActivity = (): void => {
-    const previous = activity;
-    activity = agentActivity();
-    if (besideTimer !== undefined) clearTimeout(besideTimer);
-    besideTimer = undefined;
-    if (activity === 'unknown') return;
-    if (activity === 'working') {
-      update(markBeside(useClaims.getState().track));
-      return;
-    }
-    if (previous === 'working') stoppedAt = Date.now();
-    else if (![...useClaims.getState().track.claims.values()].some((tracked) => tracked.own && tracked.beside)) return;
-    besideTimer = setTimeout(besideDue, OUTSIDE_CLAIM_BESIDE_MS);
-  };
-  const watch = (): void => {
-    const want = canEdit && !stopped && [...useClaims.getState().track.claims.values()].some((tracked) => tracked.own);
-    if (want && stopWatching === undefined) {
-      const changed = (): void => {
-        if (agentActivity() !== activity) onActivity();
-      };
-      const offAgent = useAgent.subscribe(changed);
-      document.addEventListener('visibilitychange', changed);
-      stopWatching = () => {
-        offAgent();
-        document.removeEventListener('visibilitychange', changed);
-      };
-      onActivity();
-    } else if (!want && stopWatching !== undefined) {
-      stopWatching();
-      stopWatching = undefined;
-      activity = 'unknown';
-      if (besideTimer !== undefined) clearTimeout(besideTimer);
-      besideTimer = undefined;
-    }
-  };
-
-  /** Stores the track, then re-times the settle and the activity watch. */
+  /** Stores the track, then re-times the settle. */
   function update(track: ClaimTrack): void {
     if (stopped) return;
     if (track !== useClaims.getState().track) useClaims.setState({ track });
     if (settleTimer !== undefined) clearTimeout(settleTimer);
     const due = nextClaimDue(track, canEdit);
     settleTimer = due === undefined ? undefined : setTimeout(settle, Math.max(0, due - Date.now()) + 1);
-    watch();
   }
 
   const hear = (changed: boolean): void => {
     const { elements, claimed } = useBoard.getState().board.content;
     const previous = lastElements;
     lastElements = elements;
-    const now = Date.now();
-    const working = agentActivity() === 'working' || now - stoppedAt <= WORKING_QUIET_MS;
-    update(hearClaims(useClaims.getState().track, { claimed, elements, previous, changed, now, measures: currentMeasures(), own, working }));
+    update(hearClaims(useClaims.getState().track, { claimed, elements, previous, changed, now: Date.now(), measures: currentMeasures() }));
   };
 
   // Hear once per change, after the sync engine said whether it was remote.
@@ -175,10 +98,7 @@ export function startClaims(): () => void {
     stopped = true;
     offBoard();
     offRemote();
-    stopWatching?.();
-    stopWatching = undefined;
     if (settleTimer !== undefined) clearTimeout(settleTimer);
-    if (besideTimer !== undefined) clearTimeout(besideTimer);
     useClaims.setState({ track: EMPTY_CLAIM_TRACK });
   };
 }

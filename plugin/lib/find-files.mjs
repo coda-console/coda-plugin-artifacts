@@ -1,16 +1,13 @@
-// 工作目录里有哪些能打开的文件（boards 服务的 /files）：各种格式一起列，最近改过的在前，能按名字和路径搜。
-// - 目录在 git 仓库里时问 git（ls-files）：跟踪着的，加上没跟踪也没被忽略的；没有深度限制。里头套着的仓库、子模块各问各的。
+// 工作目录里有哪些能打开的文件：各种格式一起列，标题、搜索、分段在 home.mjs。
+// - 目录在 git 仓库里时问 git（ls-files）：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看）；没有深度限制。时间用最后一次提交的。里头套着的仓库、子模块各问各的。
 // - 不在仓库里、或 git 用不了时自己一层一层扫，最深 MAX_DEPTH 层，最多看 maxEntries 个目录项（大目录里列一次的开销有上限），浅的先扫。
-// 「全部文件」这一页用 listFiles：同一套扫法，另加忽略清单里单独写的文件（整个被忽略的目录不进去看），时间用最后一次提交的。
 // - 两种办法都不进点开头的目录和装依赖的目录（仓库里跟踪着的 vendor/ 也不列），不跟随链接。
 import { execFile } from 'node:child_process';
 import { access, lstat, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { allFormats, formatFor } from './formats/index.mjs';
-import { folded } from './names.mjs';
 
-const MAX_FILES = 50; // 一次最多回答这么多个：首页只列最近的一批，其余靠搜
 const MAX_DEPTH = 6;
 const MAX_ENTRIES = 20_000;
 const MAX_STATS = 20_000; // 对得上的文件再多也只看这么多个的修改时间
@@ -41,13 +38,13 @@ async function inRepository(checkout, git) {
 
 /**
  * `dir` 里归 git 管的：{ tracked, others（没跟踪的）, nested（套着的仓库、子模块）, skipped（读不了的目录有几个） }，路径都相对 `dir`。
- * `ignored`：others 里另加单独被忽略的文件。`--directory` 让整个被忽略的目录只报一个目录名（末尾带 /），不进去看。
+ * others 里另加单独被忽略的文件。`--directory` 让整个被忽略的目录只报一个目录名（末尾带 /），不进去看。
  */
-async function gitFiles(dir, git, ignored) {
+async function gitFiles(dir, git) {
   const [cached, untracked, kept] = await Promise.all([
     git(dir, ['ls-files', '-z', '--stage']),
     git(dir, ['ls-files', '-z', '--others', '--exclude-standard']),
-    ignored ? git(dir, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).catch(() => ({ out: '' })) : { out: '' },
+    git(dir, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).catch(() => ({ out: '' })),
   ]);
   const [tracked, others, nested] = [new Set(), new Set(), new Set()]; // 合并到一半时同一个文件有好几行
   for (const line of cached.out.split('\0')) {
@@ -108,9 +105,9 @@ async function commitTimes(dir, git, signal) {
 
 /**
  * 工作目录里全部能打开的文件：{ paths, truncated, skipped, times }。
- * `ignored`：连单独被忽略的文件一起列；`signal` 给了就同时去问提交时间，times 是每个仓库一个 { rel, tracked, of（Promise，问不到为 null） }。
+ * `signal`：中止就不再等提交时间；times 是每个仓库一个 { rel, tracked, of（Promise，问不到为 null） }。
  */
-async function scan(checkout, { maxEntries, ignored = false, signal, git }) {
+async function scan(checkout, { maxEntries, signal, git }) {
   const paths = [];
   const times = [];
   let truncated = false, skipped = 0, seen = 0;
@@ -131,8 +128,8 @@ async function scan(checkout, { maxEntries, ignored = false, signal, git }) {
       let listed = null;
       if (repository || entries.some((entry) => entry.name === '.git')) {
         const dir = join(checkout, rel);
-        const asked = signal && times.length < MAX_REPOSITORIES ? commitTimes(dir, git, signal).catch(() => null) : null;
-        listed = await gitFiles(dir, git, ignored).catch(() => null);
+        const asked = times.length < MAX_REPOSITORIES ? commitTimes(dir, git, signal).catch(() => null) : null;
+        listed = await gitFiles(dir, git).catch(() => null);
         if (listed && asked) times.push({ rel, tracked: listed.tracked, of: asked });
       }
       if (listed) {
@@ -163,23 +160,7 @@ async function scan(checkout, { maxEntries, ignored = false, signal, git }) {
 const statAll = async (checkout, paths) => (await Promise.all(paths.slice(0, MAX_STATS).map((path) => lstat(join(checkout, path)).then((one) => one.isFile() && { path, mtime: one.mtimeMs, size: one.size }, () => null)))).filter(Boolean);
 
 /**
- * 工作目录里能打开的文件，最近改过的在前，最多 `limit` 个：{ files: [{ path, modifiedAt }], truncated?, skipped? }。
- * `query`：空格隔开的几个词都要在路径里（不分大小写），文件名里就全有的排在前面。
- * 对得上的比 `limit` 多、或没扫完，带 truncated；有读不了的子目录，skipped 是几个。
- */
-export async function findFiles(checkout, { query = '', limit = MAX_FILES, maxEntries = MAX_ENTRIES } = {}) {
-  const { paths, truncated, skipped } = await scan(checkout, { maxEntries, git: runGit });
-  const words = folded(query).split(/\s+/).filter(Boolean);
-  const has = (text) => words.every((word) => folded(text).includes(word));
-  const matches = paths.filter(has);
-  const found = (await statAll(checkout, matches)).map((one) => ({ ...one, named: has(one.path.split('/').at(-1)) }))
-    .sort((a, b) => b.named - a.named || b.mtime - a.mtime || a.path.localeCompare(b.path));
-  const files = found.slice(0, limit).map(({ path, mtime }) => ({ path, modifiedAt: new Date(mtime).toISOString() }));
-  return { files, ...((truncated || matches.length > MAX_STATS || found.length > limit) && { truncated: true }), ...(skipped && { skipped }) };
-}
-
-/**
- * 「全部文件」这一页要的整份清单，不排序不截断：{ files: [{ path, mtime, size, at }], truncated?, skipped? }，时间都是毫秒。
+ * 工作目录里能打开的文件，整份，不排序不截断：{ files: [{ path, mtime, size, at }], truncated?, skipped? }，时间都是毫秒。
  * `at`：没有未提交改动的文件是最后一次提交的时间，别的是文件时间。问提交时间到了 `commitTimesMs` 还没回答，那个仓库的整批用文件时间：列表不等它；翻提交记录的接着跑完，下一次列就有。
  */
 export async function listFiles(checkout, { maxEntries = MAX_ENTRIES, commitTimesMs = COMMIT_TIMES_MS, git = runGit } = {}) {
@@ -192,7 +173,7 @@ export async function listFiles(checkout, { maxEntries = MAX_ENTRIES, commitTime
     }, commitTimesMs);
   });
   try {
-    const { paths, truncated, skipped, times } = await scan(checkout, { maxEntries, ignored: true, signal: late.signal, git });
+    const { paths, truncated, skipped, times } = await scan(checkout, { maxEntries, signal: late.signal, git });
     const [files, ...known] = await Promise.all([statAll(checkout, paths), ...times.map(async ({ rel, tracked, of }) => ({ prefix: rel && `${rel}/`, tracked, of: await Promise.race([of, deadline]) }))]);
     const atOf = ({ path, mtime }) => {
       // 套着的仓库在后面，取最里面的那一个。

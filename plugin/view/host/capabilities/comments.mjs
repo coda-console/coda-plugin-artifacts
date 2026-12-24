@@ -14,7 +14,10 @@
 // - itemOutcomes（同样是我们加的）：交出去的那几个条目结束了没有（GET /outcomes：只读账，版本记录读不了也能答；不看线程的状态），请求列表里那一行据此收尾。
 // - onRestorePointsChange（同样是我们加的）：事件流里来了白板的改动（助手可能刚写过某个线程）就通知一次（停手 RESTORE_NOTIFY_MS 后，一阵改动只通知一次），
 //   卡片开着时据此重读 restorePoints，不靠定时器。
+// - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（送到了、没送到和原因、助手处理中）。取自 GET /deliveries 和上面的站点；
+//   事件流里来了 deliveries、快照就重新取。批注卡片上那行小字用它。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
+import { sessionName } from '../delivery-state.mjs';
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
 
@@ -26,6 +29,19 @@ const RETRY_MS = [250, 500, 1000, 2000, 5000];
 const NOT_HANDED = new Set(['draft', 'queued']);
 // 白板改动之后过多久通知「回到这条之前」的数据可能变了（一阵连着的改动只通知一次）。
 const RESTORE_NOTIFY_MS = 300;
+
+/**
+ * 一条线程的送达结果，给批注卡片上那行小字。`entry`：deliveries.jsonl 里它最近的一行（没有交出过是 undefined）；`station`：它在流程的哪一站；
+ * `session`：这一页的会话；`label(id)`：别的会话叫什么。没什么可说的回答 null。
+ */
+export function deliveryNote(entry, station, { session, label }) {
+  if (station === 'processing') return { ok: true, text: '处理中…' };
+  if (!entry) return null;
+  const elsewhere = entry.to === session ? '' : `「${label(entry.to)}」`;
+  if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}发下一句时助手会看到` };
+  const reason = entry.result === 'not_told' ? '会话已归档' : entry.message || '原因不明';
+  return { ok: false, text: `没送到${elsewhere}：${reason}` };
+}
 
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
@@ -50,7 +66,7 @@ export function handoutFailure(error) {
  * agents 是最近一次列出的线程里有 agent 状态的 [{ thread, status }]（送达状态在投递记录里找不到线程时的提示用）；
  * close 停掉排着的重试、之后不再重试。
  */
-export function connectComments({ id, session, target = () => session }) {
+export function connectComments({ id, session, target = () => session, recipients }) {
   const base = `files/files/${id}/comments`;
   const listeners = new Set();
   let rev = -1;
@@ -136,6 +152,7 @@ export function connectComments({ id, session, target = () => session }) {
           signal.throwIfAborted();
           stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state]));
           stationsChanged();
+          noteDeliveries();
         } while (stationsAgain);
         stationsFailures = 0;
       } catch (error) {
@@ -151,6 +168,53 @@ export function connectComments({ id, session, target = () => session }) {
       }
     })();
     return stationsLoading;
+  };
+  // 每条线程的送达结果（delivery 能力）：最近一次投递的那一行，加上它在哪一站。
+  let entries = {};
+  let notes = {};
+  let told = '{}';
+  const deliveryListeners = new Set();
+  const nameOf = (to) => recipients?.get().options.find((one) => one.id === to)?.label ?? sessionName(to);
+  const noteDeliveries = () => {
+    const next = {};
+    for (const thread of new Set([...Object.keys(entries), ...(stations?.keys() ?? [])])) {
+      const note = deliveryNote(entries[thread], stations?.get(thread), { session, label: nameOf });
+      if (note) next[thread] = note;
+    }
+    const now = JSON.stringify(next);
+    if (now === told) return;
+    told = now;
+    notes = next;
+    for (const listener of deliveryListeners) listener();
+  };
+  let deliveriesLoading = null;
+  let deliveriesAgain = false;
+  let deliveriesFailures = 0;
+  let deliveriesRetry = null;
+  const refreshDeliveries = () => {
+    if (deliveriesLoading) {
+      deliveriesAgain = true;
+      return deliveriesLoading;
+    }
+    clearTimeout(deliveriesRetry);
+    deliveriesLoading = (async () => {
+      try {
+        do {
+          deliveriesAgain = false;
+          const answer = await call(`files/files/${id}/deliveries`, undefined, { signal });
+          signal.throwIfAborted();
+          entries = answer.threads ?? {};
+          noteDeliveries();
+        } while (deliveriesAgain);
+        deliveriesFailures = 0;
+      } catch {
+        if (!signal.aborted) deliveriesRetry = setTimeout(refreshDeliveries, RETRY_MS[Math.min(deliveriesFailures, RETRY_MS.length - 1)]);
+        deliveriesFailures += 1;
+      } finally {
+        deliveriesLoading = null;
+      }
+    })();
+    return deliveriesLoading;
   };
   const ready = () => (stations === null ? [] : threads
     .filter((thread) => thread.status === 'open' && thread.messages.at(-1)?.author?.kind === 'person' && NOT_HANDED.has(stations.get(thread.id)))
@@ -192,7 +256,8 @@ export function connectComments({ id, session, target = () => session }) {
     remove: async (thread, message) => {
       await act('remove', { thread, message });
     },
-    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }),
+    // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
+    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }, {}),
     describeView(provide) {
       look = provide;
       return () => {
@@ -230,6 +295,13 @@ export function connectComments({ id, session, target = () => session }) {
         // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
         const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
         return { threads: structuredClone(threads), sent: handed.length, handed };
+      },
+    },
+    delivery: {
+      get: () => notes,
+      onChange(listener) {
+        deliveryListeners.add(listener);
+        return () => deliveryListeners.delete(listener);
       },
     },
     onRestorePointsChange(listener) {
@@ -272,6 +344,7 @@ export function connectComments({ id, session, target = () => session }) {
     if (signal.aborted) return;
     // 白板有改动，或重连后经快照补回了（断线期间助手写的改动不会再当 change 推来）：「回到这条之前」的数据可能变了。
     if (event.type === 'change' || event.type === 'snapshot') restoreMaybeChanged();
+    if (event.type === 'deliveries' || event.type === 'snapshot') refreshDeliveries();
     if (event.type === 'comments') wanted = Math.max(wanted, event.rev);
     else if (event.type === 'snapshot') unsure = true;
     else if (event.type !== 'queue') return;
@@ -282,7 +355,9 @@ export function connectComments({ id, session, target = () => session }) {
     controller.abort();
     listeners.clear();
     restoreListeners.clear();
+    deliveryListeners.clear();
     clearTimeout(retry);
+    clearTimeout(deliveriesRetry);
     clearTimeout(stationsRetry);
     clearTimeout(restoreTimer);
   };

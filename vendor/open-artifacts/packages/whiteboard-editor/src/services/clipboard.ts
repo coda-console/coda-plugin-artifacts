@@ -156,9 +156,9 @@ let lastCopy: BoardClipboardCopy | undefined;
 /** The ids last cut, so pasting them back is a move (locks and groups kept). */
 let cutIds: Set<ElementId> | undefined;
 
-/** True when the menu's Paste has something to paste. */
-export function canPasteFromMenu(): boolean {
-  return lastCopy !== undefined && lastCopy.data.length > 0;
+/** 右键的粘贴现在为什么用不了；用得了是 null。 */
+export function menuPasteRefusal(): string | null {
+  return lastCopy !== undefined && lastCopy.data.length > 0 ? null : INTERNAL_PASTE_ONLY_MESSAGE;
 }
 
 /* ------------------------------------------------------------------------ */

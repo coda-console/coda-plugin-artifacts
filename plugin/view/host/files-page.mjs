@@ -1,4 +1,4 @@
-// 「全部文件」这一页：按格式分段列文件、搜索、新建。样子见 docs/design.md 的「全部文件」，样式在 files-page.css。
+// 「全部文件」这一页：按格式分段列文件、搜索、新建。样子见 docs/design.md 的「全部文件」，样式在 files-page.css，由放它的那一页挂好。
 //
 // 只管画和点。怎么进来、怎么打开、连不上怎么办都由调用方经 filesPage 的参数给；和模块来往的四条路由（docs/module-api.md 第 9 节）也由它代问。
 // 不写死任何一种格式：叫什么、一段里怎么摆、小图怎么画都从格式说明的 home 问（formats/index.mjs）。
@@ -98,24 +98,15 @@ function el(tag, { class: names, text, data = {}, ...rest } = {}, ...children) {
   return node;
 }
 
-let styled = null;
-/** 样式表只挂一次；载好（或载不了）才画，免得闪一下没样式的。 */
-const style = () => (styled ??= new Promise((resolve) => {
-  const link = el('link', { rel: 'stylesheet', href: new URL('./files-page.css', import.meta.url).href });
-  link.addEventListener('load', resolve, { once: true });
-  link.addEventListener('error', resolve, { once: true });
-  document.head.append(link);
-}));
-
 const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : matchMedia('(hover: none) and (pointer: coarse)').matches);
 
 /**
  * 在 `container` 里画这一页。调用方给：
- * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /home、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
- * - open(path)：打开一个文件，打不开自己告诉人；diagnose()：打开诊断；
+ * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
+ * - open(path)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
- * 回答 { refresh(), say(text, action?), close() }：say 在搜索框下面写一句，action 是 { label, run }，text 为空收起。
+ * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
 export function filesPage({ container, load, thumbs, plan, create, adopt, sample, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
@@ -135,27 +126,40 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const clear = el('button', { class: 'ca-files-clear', 'aria-label': '清掉', hidden: true }, icon('close'));
   const add = el('button', { class: 'ca-files-b ca-files-new', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, icon('plus'), el('span', { text: '新建' }));
   const tabs = el('div', { class: 'ca-files-seg ca-files-kinds', role: 'group', 'aria-label': '看哪一种', hidden: true });
+  const fault = el('p', { class: 'ca-files-note ca-files-fault', role: 'alert', hidden: true });
   const note = el('p', { class: 'ca-files-note', role: 'status', hidden: true });
   const bar = el('div', { class: 'ca-files-bar' }, el('div', { class: 'ca-files-line' }, el('label', { class: 'ca-files-find' }, icon('search'), input, clear), add), tabs);
   const body = el('div', { class: 'ca-files-body' });
-  const scroller = el('div', { class: 'ca-files-scroll' }, bar, note, body);
+  const scroller = el('div', { class: 'ca-files-scroll' }, bar, fault, note, body);
   const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
 
+  const complain = (text) => {
+    fault.hidden = !text;
+    fault.textContent = text ?? '';
+  };
+  // 话每秒会换一次（等了几秒）：按钮留着不重画，免得正点着的那一下落空。
+  const said = el('span');
+  const again = el('button', { class: 'ca-files-b ca-files-soft', hidden: true });
+  let acting = null;
+  on(again, 'click', () => acting?.());
+  note.append(said, again);
   const say = (text, action) => {
     note.hidden = !text;
-    note.replaceChildren(...(text ? [text] : []));
-    if (!text || !action) return;
-    const button = el('button', { class: 'ca-files-b ca-files-soft', text: action.label });
-    button.addEventListener('click', action.run);
-    note.append(button);
+    said.textContent = text ?? '';
+    again.hidden = !text || !action;
+    acting = action?.run ?? null;
+    if (action) again.textContent = action.label;
   };
 
   /** 一次只做一件：打开、新建。 */
   async function attempt(run) {
     if (state.busy || ended.aborted) return;
     state.busy = true;
+    complain('');
     try {
       await run();
+    } catch (error) {
+      if (!ended.aborted) complain(error?.message ?? String(error));
     } finally {
       state.busy = false;
     }
@@ -312,7 +316,14 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     button.addEventListener('click', () => attempt(run));
     return button;
   }
-  const failure = (error) => say(error?.message ?? String(error));
+
+  const openable = (path) => known.some((format) => format.extensions.some((end) => path.endsWith(end)));
+  const opening = (path) => doing(`打开 ${path}`, '', () => open(path), { path });
+  /** 写明了目录的路径，搜到的里头却没有它（装依赖的目录、整个被忽略的目录不列）：最上面给一行直接打开。 */
+  const direct = (query, files) => {
+    const path = pathOf(query).replace(/^(?:\.\/)+/, '');
+    return /[\\/]/.test(path) && openable(path) && !files.some((file) => folded(file.path) === folded(path) || path.endsWith(`/${file.path}`)) ? [opening(path)] : [];
+  };
 
   /** 没搜到时能做什么：指着的文件存在就打开它；新建成这个名字；不能建的路径照样让人打开试试。 */
   async function offers(query) {
@@ -326,7 +337,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       return doing(`新建${words.file}「${one.stem}」`, `存成 ${one.path}`, () => make(query, one.format), { make: one.path });
     });
     const path = pathOf(query);
-    if (parts.length === 0 && known.some((format) => format.extensions.some((end) => path.endsWith(end)))) parts.push(doing(`打开 ${path}`, '', () => open(path), { path }));
+    if (parts.length === 0 && openable(path)) parts.push(opening(path));
     return parts;
   }
 
@@ -351,7 +362,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     if (ended.aborted || input.value.trim() !== query) return;
     root.classList.remove('ca-files-empty');
     if (state.groups) drawTabs(layoutOf(state.groups, { formats }).kinds, formatOf(state.shown));
-    body.replaceChildren(...special.parts, ...files.map((file) => row(file, query)), ...rest,
+    body.replaceChildren(...special.parts, ...(files.length > 0 ? direct(query, files) : []), ...files.map((file) => row(file, query)), ...rest,
       ...(answer.total > answer.files.length ? [hint(`找到 ${answer.total} 个，先列 ${answer.files.length} 个，再多打几个字。`)] : []), ...incomplete(answer));
     fetchPictures();
   }
@@ -367,7 +378,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         asked = wants();
         const [query] = JSON.parse(asked);
         try {
-          const answer = await load(query ? { query, ...(state.shown && { format: state.shown }) } : { query: '' });
+          const answer = await load(query ? { query: pathOf(query), ...(state.shown && { format: state.shown }) } : { query: '' });
           if (ended.aborted) return;
           if (query) await drawFound(query, answer);
           else if (!input.value.trim()) {
@@ -380,6 +391,8 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         } catch (error) {
           if (ended.aborted) return;
           failed(error, look);
+          // 列不出来，写明了路径的照样能打开。
+          if (query) body.replaceChildren(...direct(query, []));
           return;
         }
       } while (wants() !== asked);
@@ -389,13 +402,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
 
   // —— 新建 ——
   async function make(name, format) {
-    let made;
-    try {
-      made = await create({ name, format });
-    } catch (error) {
-      if (!ended.aborted) failure(error);
-      return;
-    }
+    const made = await create({ name, format });
     if (!ended.aborted) await open(made.path);
   }
 
@@ -492,6 +499,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   let timer = null;
   const typing = () => {
     clear.hidden = !input.value;
+    complain('');
     say('');
     clearTimeout(timer);
     if (input.value.trim()) return void (timer = setTimeout(look, SEARCH_DELAY_MS));
@@ -558,8 +566,6 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   };
   ended.addEventListener('abort', close, { once: true });
 
-  root.hidden = true;
   container.append(root);
-  style().then(() => { root.hidden = false; });
-  return { refresh: look, say, close: () => stop.abort() };
+  return { refresh: look, say, complain, close: () => stop.abort() };
 }

@@ -16,6 +16,8 @@ import type { CommentThread } from '@openartifactsai/runtime';
 import { elementBounds } from '@openartifactsai/whiteboard-core';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import type { Box, Camera, PinPlace, Point } from '@openartifactsai/editor-kit';
+import { panBy } from '../lib/camera.ts';
+import { setCamera } from '../services/viewport.ts';
 import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -25,6 +27,11 @@ import { useLookingBack } from '../state/looking-back.ts';
 import { shownMeasures, useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
 import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
+
+/** A card brought up from the foot covers what it is about: the board moves up by that much. */
+function liftCards(by: number): void {
+  setCamera(panBy(useCamera.getState().camera, 0, -by));
+}
 
 /** What the agent has done with a thread, in words. */
 export function agentStateLabel(thread: CommentThread): string | undefined {
@@ -93,7 +100,7 @@ export function CommentPins() {
   if (hidden || previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} aside={tuning} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} aside={tuning} lift={liftCards} />
     </div>
   );
 }

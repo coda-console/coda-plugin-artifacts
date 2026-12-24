@@ -1,4 +1,4 @@
-// 「全部文件」这一页的模块侧（boards 服务的 /home、/thumbs、/new、/adopt，形状见 docs/module-api.md 第 9 节）：
+// 「全部文件」这一页的模块侧（boards 服务的 /files、/thumbs、/new、/adopt，形状见 docs/module-api.md 第 9 节）：
 // 按格式分段列文件、搜索、缩略图、新建、把普通 .json 里的内容另存一份。
 // 不认识任何一种格式：标题、缩略图、新文件的内容都问适配器的 home（formats/index.mjs）。
 // 文件是别人能写的：标题只当一行字、限长（names.mjs）；读之前先看大小；坏的、太大的照列，只是没有标题或缩略图。
@@ -122,24 +122,25 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return { files: setAside(mine, (path) => changed.has(path)).sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1)), more: { ...(truncated && { truncated }), ...(skipped && { skipped }) } };
   }
 
-  /** 粘贴来的绝对路径在工作目录里时，按里面的相对路径搜。 */
-  async function wordsOf(checkout, query) {
-    const text = query.trim();
-    if (!isAbsolute(text)) return folded(text).split(/\s+/).filter(Boolean);
+  /** 打的字 → { words（都要有）, whole（整个当作一个路径）}。粘贴来的绝对路径在工作目录里时，按里面的相对路径搜。 */
+  async function wantedOf(checkout, query) {
+    const text = query.trim().replace(/^(?:\.\/)+/, '');
+    if (!isAbsolute(text)) return { words: folded(text).split(/\s+/).filter(Boolean), whole: folded(text) };
     const real = await realpath(text).catch(() => text);
-    return [folded(inside(checkout, real) ? relative(checkout, real) : text)].filter(Boolean);
+    const whole = folded(inside(checkout, real) ? relative(checkout, real) : text);
+    return { words: [whole], whole };
   }
 
   async function search(checkout, { query, format }) {
     const { files, more } = await all(checkout);
-    const words = await wordsOf(checkout, query);
+    const { words, whole } = await wantedOf(checkout, query);
     const has = (text) => words.every((word) => folded(text).includes(word));
     const wanted = files.filter((file) => !format || file.format.name === format);
     const found = await each(wanted.slice(0, MAX_TITLES), READS, (file) => titleOf(checkout, file));
     const hits = wanted.map((file, at) => ({ file, title: found[at] ?? null }))
       .filter(({ file, title }) => has(`${title ?? ''} ${file.path}`))
-      // 收起来的在后；标题或文件名里就全有的在前；其余照时间。
-      .map((hit) => ({ ...hit, rank: (hit.file.aside ? 2 : 0) + (has(hit.title ?? '') || has(basename(hit.file.path)) ? 0 : 1) }))
+      // 打的正好是它的路径，排第一；收起来的在后；标题或文件名里就全有的在前；其余照时间。
+      .map((hit) => ({ ...hit, rank: folded(hit.file.path) === whole ? -1 : (hit.file.aside ? 2 : 0) + (has(hit.title ?? '') || has(basename(hit.file.path)) ? 0 : 1) }))
       .sort((a, b) => a.rank - b.rank);
     return { files: hits.slice(0, SHOWN).map(({ file, title }) => rowOf(file, title)), total: hits.length, ...more };
   }
@@ -214,6 +215,14 @@ export function createHome({ state, list = listFiles, now = () => performance.no
   }
 
   return {
+    /** 几个已知的文件（{ path, mtime, size }）各叫什么：{ path, title }，和 files 里的同一个标题。 */
+    async named(checkout, files) {
+      return Promise.all(files.map(async (file) => {
+        const known = { ...file, format: formatFor(file.path) };
+        return { path: file.path, title: known.format.home ? await titleOf(checkout, known) ?? nameOf(known) : basename(file.path) };
+      }));
+    },
+
     async files(checkout, { query = '', format }) {
       if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
       if (format !== undefined) formatNamed(format);

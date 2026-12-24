@@ -138,6 +138,7 @@
 .ca-files .ca-files-quiet { display: block; height: 28px; margin-top: 4px; padding: 0 8px; border-radius: var(--r); color: var(--f-faint); font-size: var(--small); }
 .ca-files-phone .ca-files-quiet { height: 44px; }
 .ca-files-hint { padding: 8px; color: var(--f-dim); font-size: var(--small); overflow-wrap: anywhere; }
+.ca-files-fault { color: var(--f-bad); white-space: pre-wrap; }
 .ca-files-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px 10px; color: var(--f-dim); overflow-wrap: anywhere; }
 .ca-files .ca-files-no { padding: 16px 8px 10px; color: var(--f-dim); line-height: 20px; overflow-wrap: anywhere; }
 .ca-files .ca-files-do { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 8px; border-radius: var(--r); }

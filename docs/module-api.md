@@ -38,7 +38,7 @@ files/<文件编号>/
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
 last/<散列>.json   每个会话上次打开的文件（只记一个，不分格式）{ session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
-diagnostics/       视图诊断结果（「平台诊断」手动存的；启动有一步过了上限或出错时自动存的，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
+diagnostics/       视图诊断结果（首页「连接和诊断」手动存的；启动有一步过了上限或出错时自动存的，换文件慢了或失败了也记，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
 ```
 
 ## 2. 数据：db 文档
@@ -429,13 +429,12 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /create` | `{ session, title }` | `{ path }`。名称去掉首尾空格和可选的 `.board.json` 后缀后作为标题，文件在工作目录根下。名称不能为空、以点开头、含路径分隔符、冒号或控制字符。含后缀的文件名最多 255 字节。名称非法报 `invalid`，同名报 `conflict`，不会覆盖 |
 | `POST /sample` | `{ session }` | `{ path: "sample.board.json" }`：把示例白板（插件的 `fixtures/sample.board.json`）写到工作目录下；已经有这个文件就不覆盖 |
-| `POST /files` | `{ session, query? }` | `{ files: [{ path, modifiedAt }], truncated?, skipped? }`：工作目录里能打开的文件，各种格式一起列，最近改过的在前，最多 50 个。`query`：空格隔开的几个词都要在路径里，不分大小写，文件名里就全有的排在前面；搜的是整个工作目录，不只是列出来的那批。目录在 git 仓库里时问 git：跟踪着的，加上没跟踪也没被忽略的，不限深度，套着的仓库和子模块各问各的；不在仓库里、或 git 用不了时一层一层扫，最深 6 层，最多看 2 万个目录项。两种办法都不进点开头的目录和装依赖的目录（`node_modules`、`vendor`、`bower_components`、`Pods`、`venv`、`__pycache__`），不跟随链接。没列全带 `truncated: true`；有子目录读不了时 `skipped` 给出数量。大于 2 MB 的 `.md` 照列，打开时报错。根目录读失败报 `unavailable`，`query` 不是字符串报 `invalid` |
-| `POST /home` | `{ session, query?, format? }` | 「全部文件」这一页，见下 |
+| `POST /files` | `{ session, query?, format? }` | 「全部文件」这一页列的，见下 |
 | `POST /thumbs` | `{ session, paths }` | `{ thumbs }`：和 `paths` 一一对应的缩略图，见下 |
 | `POST /new` | `{ session, name, format, dry? }` | 新建哪种格式都行，见下 |
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
+| `POST /recent` | `{ session, id? }` | `{ files: [{ path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、已经不在的和打不开的格式 |
 | `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的文件（相对工作目录），没有为 null；记录里没有工作目录、或会话现在的工作目录（realpath）和记下时的不一样也是 null |
 | `POST /remember` | `{ session, id }` | `{}`：记下这个会话上次打开的文件；`id` 是 `/open` 回答的文件编号，路径和检出目录取这个编号登记的（视图打开成功后调）。没给 `id` 回 `invalid`，没登记过回 `not_found`，都不写记录 |
 | `POST /forget` | `{ session }` | `{}`：清掉这个会话的「上次打开」 |
@@ -444,9 +443,9 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 错误的形状和错误码同第 4 节。打开仍走 files 服务的 `/open`。
 
 - **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式不列在这一页。
-  - **`/home`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。
-  - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。文件多于 5000 个时，再多的只按路径搜。
-  - **列哪些**（`find-files.mjs` 的 `listFiles`）：和 `/files` 同一套扫法，另加忽略清单里单独写的文件；整个被忽略的目录不进去看。
+  - **`/files`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。
+  - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。文件多于 5000 个时，再多的只按路径搜。
+  - **列哪些**（`find-files.mjs` 的 `listFiles`）：目录在 git 仓库里时问 git：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看），不限深度，套着的仓库和子模块各问各的；不在仓库里、或 git 用不了时一层一层扫，最深 6 层，最多看 2 万个目录项。两种办法都不进点开头的目录和装依赖的目录（`node_modules`、`vendor`、`bower_components`、`Pods`、`venv`、`__pycache__`），不跟随链接。没列全带 `truncated: true`；有子目录读不了时 `skipped` 给出数量。大于 2 MB 的 `.md` 照列，打开时报错。根目录读失败报 `unavailable`。
   - **时间**：没有未提交改动的文件是最后一次提交的时间，改了的、暂存了的、没进 git 的是文件时间。提交时间从开始列算起最多等 100 毫秒，到点、出错、没有提交过就整个仓库用文件时间；翻提交记录的那条命令在后面跑完，结果按 HEAD 记住，下一次列就有。往回看 2000 次碰过这些文件的提交，更早的按看到的最老一次算；套着很多仓库时只问先扫到的 20 个。
   - **收起来**（`file-groups.mjs`）：测试数据、许可证、改动清单、助手的技能，只看路径，几条都对得上按这个先后算。两条例外：在这里打开后改过的（版本记录里有人或助手写的一行，只打开看过不算）不收；一种格式里收走一半以上（含刚好一半）时，占得最多的那一类不收。
   - **标题**：白板取内容里的标题，去掉末尾多带的 `.json`；文档取第一个一级标题，没有一级的取第一个标题，跳过文件头和代码块，去掉强调、链接这些记号，只在开头 4096 个字里找。没有就用去掉扩展名的文件名。标题是别人能写的：折成一行，去掉控制字符和改变文字方向的字符，最多 200 字；左上角的名字和这里是同一份代码（`lib/names.mjs`、`lib/text/title.mjs`、`lib/formats/board-names.mjs`，都不引 `node:`）。
@@ -465,22 +464,30 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 首页和外壳
 
-- 视图收到新的 `context` 后卸载旧编辑器，终止原会话的请求和订阅，按新的会话和路径重新打开。相同会话、相同路径的重复通知不触发重挂。顶栏的名字跟随内容里的标题更新（白板是 `board/meta.title`，文档是第一个标题），没有时显示去掉后缀的文件名。窄屏下，顶栏由外壳统一处理顶部安全区，工具栏保持一行，批注详情与列表宽度不足时只显示详情。
+- 视图收到新的 `context` 后卸载旧编辑器，终止原会话的请求和订阅，按新的会话和路径重新打开。相同会话、相同路径的重复通知不触发重挂。没有顶栏：文件叫什么、在哪、出没出事、最近改过的、换文件和去首页由外壳交给界面外框，画在左上的名字上。名字跟随 `board/meta.title` 更新，缺失时仅显示去掉后缀的文件名。
 - **打开**：这个会话有「上次打开」就直接 `/open` 它；打不开就显示首页，写明「上次打开的 X 打不开：原因」。原因不是暂时的（不是 `unavailable`、`no_workspace`）就清掉「上次打开」。
-- **首页**：按名称新建空白板；一个输入框兼搜索和按路径打开；下面一张列表，图标分类型，只列最近的一批。打字停 150 毫秒就搜，同时只有一次在问，字又变了就按最新的再问。输入的是能打开的路径时，它排在列表最上面（列出来的里头有就提到最前，没有就多一行「打开 <路径>」），别的文件再新也不排到它前面；去掉两端空白和成对的引号，`file://` 地址取出路径，扩展名没登记的先挡下，其余（相对、绝对、在不在工作目录内、解开链接后是不是那种文件）由 `/open` 核对，原因照样写出来。回车打开第一行。只列了一部分时不另写说明；目录太大没搜全、又一个都没找到时才写明，可以粘贴路径。读取失败时可重试；白板和文档都没有、且没有读错时可新建示例。沙箱没有 `allow-forms`，所以不用 `<form>`。
-- **全部文件**（`view/host/files-page.mjs`，样式在 `files-page.css`）：按格式分段的列表、搜索、新建。只管画和点：怎么进来、怎么打开、列不出来怎么说都由调用方经参数给。先画列表，缩略图一批一批后补，要不到就留着占位。叫什么、一段里用缩略图还是文字行、小图怎么画从格式说明的 `home` 问（`view/host/formats/index.mjs` 文件头）。单独的测试台是 `scripts/harness-files.mjs`。首页还没换成它。
-- **换一个文件**：标题下拉里，换到哪种格式都行。先 `/forget`（成功了才往下；失败就不跳，栏下写明原因），再用 `location.replace(入口地址)` 跳回入口（Coda 会取消整页重载，见 `docs/spike/platform-findings.md` 第 3.7 节）。约 2 秒后页面还在，栏下写明「关掉视图再打开」，有 `window.coda.close` 时给「关掉视图」。原因和退路用栏下同一处提示；再点「重新打开」「换一个文件」时先收起上一次的提示、停掉它的计时器。
-- **换文件、重新打开前的确认**：点「换一个文件」或「连不上这块白板」里的「重新打开」时，编辑器里还有没保存的改动（`save-state.mjs` 的 `unsaved()`）就不立刻跳，先在栏下（`#ca-leave`）页内确认；栏下的几条提示（连不上这块白板、确认、跳转被挡）在 `#ca-bars` 里自上而下排开，同时出现也互不遮挡：视图的框没有 `allow-modals`，`confirm()`、`alert()` 会被拦掉。没有没保存的改动时行为不变，不出现确认。
-  - 算没保存的（`unsaved()`，「存下了」只认它这一个来源，「编辑器没有待发的了」不等于存下了）：`settling`：「保存中」（编辑器攒着没发的、这一页的写没回执的、模块收下了还没写回文件的）、「还没保存，正在重试」、「正在和模块核对」，等得到；`lost`：编辑器搁置、不再重试的改动（栏上「有 N 处改动存不了」），改的文档已被删掉而编辑器丢掉的那批（`dropped`，下一次写成功才清），事件流不再重连（`gone`）后编辑器里所有没写完的；`held`：模块收下了改动却报着写不进文件的问题（`write_failed`、`missing` 等），改动只在模块里、没进白板文件。确认里分开说：还在保存的（`settling`）和存不了的（`lost`）离开时真会丢，写「会丢掉」、按钮叫「放弃改动，现在切换」；`held` 离开不会丢（重新打开会从模块读回来，换文件只清「上次打开」），单独写「改动已由插件收下，还没写进白板文件」，不说会丢；只有 `held` 时按钮就叫「切换」「重新打开」，两类并存时各说各的。`lost`、`held` 不提供「等」（等不到）。
-  - 三个选择：「等保存完再切换」（只在有 `settling` 时给）、「放弃改动，现在切换」、「取消」。选了等，保存状态一变（外壳每次更新栏上的保存状态时调 `refresh`）就重新看：没有没保存的了（`unsaved()` 为 null）才跳（「换一个文件」这时才 `/forget`，确认之前不清「上次打开」）；等的时候只要出现存不了的（`lost`、`held`，含 `dropped` 把待发清零的，哪怕同时还有别的在保存）就作废这次等待、退回确认，不再等；作废后别的改动写成功、保存状态清干净也不会再自动跳，确认里补一句「等保存的时候有改动没存下」（作废是等待自己的状态，不复制保存状态）；`/forget` 回来后、真正跳走前再核对一次，用户这期间又改了东西就不跳、回到确认（选「放弃」的不再核对）；一直在重试时确认一直开着，写着栏上现在的状态，随时可以放弃或取消。
-  - 再点一次（或点别的动作）以最后一次为准：旧的确认收起、旧的等待作废，保存好后只跳一次。启动停住时栏下的「重新载入」和启动出错的那一栏不问：编辑器还没起来，没有改动可丢。
-  - 编辑器的改动发生后外壳马上知道：live-store 的 `commit` 同步发快照，`pending` 把还没拆成文档的改动也算一个，`openartifacts:sync` 同步派发，早于攒批后的写（约 350 毫秒）；所以只等保存状态就够，不需要编辑器再提供「立刻发出」（测试台 `leave-confirm` 量了这个间隔）。
-- **发给哪个会话**：栏上的「发给」列出 `/sessions` 的回答，默认是这一页的会话。批注卡片的「发给助手」和工具栏的「提问」都发给它（第 10 节的 `to`）。视图开着时会话会增减：点开「发给」、视图重新可见时重新取一次；选中的会话还在就保持。没刷新（请求失败、回答 `listed: false`、过了上限）时留着上一次取到的列表和选中的会话，提示条写明原因，不把发给谁改回本会话。
-- **启动慢了、出错了**：启动的每一步（上次打开、列出文件、新建空白板或示例白板、清掉上次打开、打开文件、取快照（请求 `/snapshot`；事件流不在启动链上）、Worker 脚本、编辑器载入和起来等）由 `view/host/startup.mjs` 记录、限时。某一步过了上限只提示、不中止：栏下写明「「某一步」已等 N 秒还没回答」，给「重新载入」和「关掉视图」，马上往 `diagnostics/` 存一份启动记录，随后在限定时间内补上探针的结果（`view/host/evidence.mjs`）；这一步照常等，回答到了就接着把白板装完、收起提示，同一份报告补上完成时间。只有启动真的出错才停下：栏下写明停在哪一步、什么错，画布收起，同样存一份。自动存的报告带启动编号（`boot`），模块按编号覆盖同一个文件。「记下上次打开」（`/remember`）不挡打开。
-- **送达状态**：栏上的小标签是最近一次投递的结果。每次打开面板都重新请求记录，失败时提示原因。面板列出每个线程最近一次投递和最近一次 Ask（第 10 节的 `/deliveries`）：送到的写「已送进「会话」：会话闲着时不会自己处理，到那个会话里发一句话，它就会读到 · 时间」（`coda.tell` 不唤醒会话），没送到的写原因和「重发」。重发发给栏上现在选的会话，不一定是那一行原来的会话。事件流里来了 `deliveries` 事件（任何一页发的、送没送到都推）或取到快照（启动、续不上时）时重新取。批注按线程重发；Ask 按那一行的投递编号经模块重发（`/ask` 带 `delivery`），发的就是那一行存下的请求，重开视图、在另一页点都一样。没存请求原文的 Ask 记录（老的记录、请求太大没发）不显示「重发」，那一行写明不能重发和原因，栏上写「没送到 · 不能重发：没存请求原文」（`delivery-state.mjs` 的 `deliverySummary`）。线程的投递记录滑出了模块读的最近 200 行、或 agent 直接回复了一个没投递过的线程时，列表末尾按线程自己的 `agent.status`（`delivered`、`replied`）加一条只说线程状态的提示（`deliveryRows` 的 `agents`，来自 comments 连接的 `agents()`）：不带时间、不参与排序、不进栏上的汇总、不能重发，不写「已送进会话」；排序、汇总和重发只依据真实的投递记录（`/deliveries` 的回答不为此补记录）。提示只在送达状态本来就会重画的时机（收到 `deliveries` 事件、取到快照）按那时线程的状态算，线程状态变了不另外触发重取、重画（重画会重建正在重发的行，让「重发」变回可点而重复投递）。
+- **首页**就是「全部文件」（`view/host/files-page.mjs`，样式在 `files-page.css`，由 `index.html` 挂好；样子见 [design.md](design.md)）：按格式分段的列表、搜索、新建。它只管画和点；怎么进来、怎么打开、后台不回应怎么说在 `view/host/entry.mjs`。先画列表，缩略图一批一批后补，要不到就留着占位。叫什么、一段里用缩略图还是文字行、小图怎么画从格式说明的 `home` 问（`view/host/formats/index.mjs` 文件头）。单独的测试台是 `scripts/harness-files.mjs`。
+  - 打字停 150 毫秒就搜，同时只有一次在问，字又变了就按最新的再问。粘贴的路径先去掉两端空白和成对的引号，`file://` 地址取出路径。写明了目录、搜到的里头又没有它（装依赖的目录里的），最上面多一行「打开 <路径>」；在不在工作目录内、解开链接后是不是那种文件由 `/open` 核对，原因照样写出来。
+  - 回车打开第一个文件，字还没搜完先等它；新建、另存要人看见了再按，刚搜出来的那一下不算。沙箱没有 `allow-forms`，所以不用 `<form>`。
+  - 搜索框下面分两句：刚才那一下为什么没成（再打字、再点就收起）；现在在等什么、列不出来的原因，给「再试一次」。插件刚更新、宿主还没重启时是新页面配旧模块，也写在这里。
+- **换文件、去首页**：名字点开的那一层里，「最近改过的」点了直接换过去，「全部文件」到首页。两条都在页内做（收起当前文件、按新的目标重新挂载），不整页重载，也不等后台。
+  - 有没存下的先存。去首页不问模块：没有没保存的改动就当场换，清「上次打开」放到后台，清不掉也照样到首页（记一份诊断）。换到另一个文件时先问打不打得开（`/open` 和取快照）；打不开就留在原来的文件，说一句原因，给「知道了」「再试一次」。
+  - 等着的时候栏下写明在做什么，过 3 秒写已经等了多久，过 10 秒自动记一份诊断；换失败也记一份。一直给「留在这里」。
+  - 首页上文件列表过 3 秒没回来，写明「后台还没回应，已经等了 N 秒」，给「再试一次」。
+  - `/remember`、`/forget` 按先后一个个发（`inTurn`），前一个过 3 秒没回答就不再等它；界面从不等它们。
+- **重新打开**：只剩「连不上这块白板」「已停止同步」和启动停住时用。跳回入口地址（`location.replace`，Coda 会取消整页重载，见 `docs/spike/platform-findings.md` 第 3.7 节）；约 2 秒后页面还在，栏下写明「再试一次；还不行就退出 Coda 重开」。
+- **换文件、重新打开前的确认**：编辑器里还有没保存的改动（`save-state.mjs` 的 `unsaved()`）就先在栏下（`#ca-leave`）页内确认：视图的框没有 `allow-modals`，`confirm()`、`alert()` 会被拦掉。没有没保存的改动时不出现。栏下的几条提示在 `#ca-bars` 里自上而下排开，互不遮挡。
+  - 算没保存的（`unsaved()`，「存下了」只认它这一个来源，「编辑器没有待发的了」不等于存下了）：`settling`：「保存中」（编辑器攒着没发的、这一页的写没回执的、模块收下了还没写回文件的）、「还没保存，正在重试」、「正在和模块核对」，等得到；`lost`：编辑器搁置、不再重试的改动（「有 N 处改动存不了」），改的文档已被删掉而编辑器丢掉的那批（`dropped`，下一次写成功才清），事件流不再重连（`gone`）后编辑器里所有没写完的；`held`：模块收下了改动却报着写不进文件的问题（`write_failed`、`missing` 等），改动只在模块里、没进文件。
+  - 换文件时只在等得到（`settling`，且没有 `lost`、`held`）时写「正在存下刚写的，存好就换过去」，存好自动换；给「留在这里」「放弃改动，照样换」。出现存不了的就停下不再自动换，写清会丢什么；`held` 离开不会丢，单独说，只有它时按钮叫「照样换」。之后改动又都存好了也不自动换，改成让人点。
+  - 重新打开时的三个选择照旧：「等保存完」（只在有 `settling` 时给）、「放弃改动」、「取消」。
+  - 再点一次以最后一次为准。启动停住时的「重新载入」和启动出错那一栏不问：编辑器还没起来，没有改动可丢。
+  - 编辑器的改动发生后外壳马上知道：live-store 的 `commit` 同步发快照，`pending` 把还没拆成文档的改动也算一个，`openartifacts:sync` 同步派发，早于攒批后的写（约 350 毫秒）；所以只等保存状态就够，不需要编辑器再提供「立刻发出」。
+- **发给哪个会话**：清单是 `/sessions` 的回答，默认是这一页的会话；选的控件由批注界面画。批注的「发给助手」和「提问」都发给选中的（第 10 节的 `to`）。视图开着时会话会增减：视图重新可见、选择控件打开时重新取；选中的会话还在就保持。没刷新（请求失败、回答 `listed: false`、过了上限）时留着上一次取到的列表和选中的会话，提示条写明原因，不把发给谁改回本会话。
+- **启动慢了、出错了**：启动的每一步（上次打开、列出文件、新建文件或示例、清掉上次打开、打开文件、取快照（请求 `/snapshot`；事件流不在启动链上）、Worker 脚本、编辑器载入和起来等）由 `view/host/startup.mjs` 记录、限时。某一步过了上限只提示、不中止：栏下写明「「某一步」已等 N 秒还没回答」，给「重新载入」和「换一个文件」，马上往 `diagnostics/` 存一份启动记录，随后在限定时间内补上探针的结果（`view/host/evidence.mjs`）；这一步照常等，回答到了就接着把白板装完、收起提示，同一份报告补上完成时间。只有启动真的出错才停下：栏下写明停在哪一步、什么错，画布收起，同样存一份。自动存的报告带启动编号（`boot`），模块按编号覆盖同一个文件。「记下上次打开」（`/remember`）不挡打开。
+- **送达状态**：没送到的，名字旁写「没送到 N 条」，能重试（重发给现在选的会话）；记录取不到时写「送达状态取不到」，能重试。逐条送没送到、什么时候送到的在批注里看。事件流里来了 `deliveries` 事件（任何一页发的、送没送到都推）或取到快照（启动、续不上时）时重新取。批注按线程重发；Ask 按那一行的投递编号经模块重发（`/ask` 带 `delivery`），发的就是那一行存下的请求，重开视图、在另一页点都一样。没存请求原文的 Ask 记录（老的记录、请求太大没发）不显示「重发」，那一行写明不能重发和原因，汇总写「没送到 · 不能重发：没存请求原文」（`delivery-state.mjs` 的 `deliverySummary`）。线程的投递记录滑出了模块读的最近 200 行、或 agent 直接回复了一个没投递过的线程时，列表末尾按线程自己的 `agent.status`（`delivered`、`replied`）加一条只说线程状态的提示（`deliveryRows` 的 `agents`，来自 comments 连接的 `agents()`）：不带时间、不参与排序、不进汇总、不能重发，不写「已送进会话」；排序、汇总和重发只依据真实的投递记录（`/deliveries` 的回答不为此补记录）。提示只在送达状态本来就会重画的时机（收到 `deliveries` 事件、取到快照）按那时线程的状态算，线程状态变了不另外触发重取、重画（重画会重建正在重发的行，让「重发」变回可点而重复投递）。
 - **连不上这块白板**：栏下一条提示，写明原因，给「重新打开」（跳回入口地址，按「上次打开」再试；被挡时同上）和「换一个文件」，两个按钮都先按上一条确认。两种情况：
   - 文件不在了：`status` 或快照的 `problem.code` 为 `missing`。问题解除（文件回来了）就收起；
-  - 事件流不再重连（下面「db 能力怎么接」的 `gone`）：一直显示，栏上的保存状态换成「已停止同步：原因」。
+  - 事件流不再重连（下面「db 能力怎么接」的 `gone`）：一直显示，名字旁写「已停止同步」。
 
 ### paste 服务
 
@@ -923,7 +930,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - `close()` 停掉排着的重试（单元测试用）。
 - `sendToAgent` 发给外壳里选定的会话（`to`），模块记下投递结果后推送 `deliveries` 事件，外壳据此重新取送达状态。
 - `describeView(provide)`（OA 契约之外）：编辑器登记一个「现在正看着哪里」的函数，回答注销函数。单条发送和一次交出（含投递面板里的重发）都现取一次，作为 `view` 带上；取的时候抛错就这次不带，照常发。
-- `recipients` 能力（OA 契约之外，`plugin/view/host/recipients.mjs`）：发给哪个会话。外壳栏的「发给」下拉框和编辑器用的是同一份。
+- `recipients` 能力（OA 契约之外，`plugin/view/host/recipients.mjs`）：发给哪个会话。外壳和编辑器用的是同一份。
   - `get()` → `{ options: [{ id, label, current }], chosen, listed, reason? }`（`listed` 在第一次回答前是 null）；`choose(id)`（清单里没有回答 false）；`refresh()`；`onChange(listener)` 回答注销函数。
   - 清单是检出目录和这份文件一样的会话。选中的一直生效，只记在打开着的这一页（两台设备各记各的，重新打开回到本会话）。
 - 说一句的入口（白板编辑器页）：`codaBoard.say(target, message?)`。`target` 是 `{ kind: 'elements', ids }`、`{ kind: 'area', rect }`、`{ kind: 'point', point }` 或 `{ kind: 'board' }`（白板坐标）。不给 `message` 是在那里打开留话框（整块白板的在批注列表里）；给 `{ text, send? }` 直接写下批注，`send` 默认为真。回答 `open`、`saved`、`posting`、`editing`、`writing`、`parked`、`nothing`、`unavailable`、`failed`（含义见 `collab/say.ts`）。别处写到一半的话不会被它冲掉。
@@ -1109,6 +1116,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - 切换用能力上的 `scope()`、`setScope('session' | 'all')`（OA 契约之外，我们加的可选成员）。
   - `n` 是上面列表的 `version`，`first`、`at` 照搬，最新一条带 `current`，`files` 的路径写成 OA 版本历史的 `db/elements/<id>`、`db/board/meta`。
   - 作者：OA 只有 `person`、`agent`、`system`，`system` 会显示成「初始版本」。这一页的会话里的人是 `{ kind: 'person', id: 'owner', name: '我' }`（面板显示「你」）；别的会话的人名字是「我（别的会话）」；agent 是「助手」或「助手（别的会话）」；外部改动照 OA 的说法（agent 是「磁盘上的改动」）记为 `{ kind: 'agent', id: 'external', name: '外部改动' }`。
+  - 改了什么：列表条目里格式适配器给的摘要（白板 `elements`、`meta`；文档 `changed`、`lines`、`headings`、`moreHeadings`）原样放在 `summary` 里（OA 契约之外），编辑器拿它说成一句话。
   - `notices` 为空，`canRestore` 为真。
 - `files(n)`、`read(n, path)`：一次取整版，按版本缓存最近 4 版；预览逐个文档读时不再请求。`read` 回答文档的 JSON（缩进两格）。
 - `diff(n, path)`：转交 `/history/diff`，前后都是缩进两格的 JSON，面板按行比较。
@@ -1123,8 +1131,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 操作 | 输入 | 回答 |
 | --- | --- | --- |
-| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, operation?, proposal?, inputs?, elements, meta }` |
-| `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。这一版带操作编号、是采纳方案的，另带 `operation`、`proposal`、`inputs`。没有这一版报 `not_found` |
+| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, operation?, proposal?, thread?, inputs?, elements, meta }` |
+| `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。这一版带操作编号、是采纳方案的，另带 `operation`、`proposal`、`inputs`，有记录时带批注编号 `thread`。没有这一版报 `not_found` |
 | `compare` | `{ file, from, to }` | `{ file, from, to, added, removed, changed, meta }`：`added`、`removed` 是元素摘要；`changed` 是 `[{ id, type, fields: [{ field, before, after }] }]`；`meta` 是 `board/meta` 的 `{ fields }`（没改为 null）。字段值的 JSON 超过 300 字时只写长度 |
 | `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。当前锁着的元素被跳过时另带 `skippedLocked`（元素编号的数组，见第 12 节；没有被跳过的就没有这个键）。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
 
@@ -1271,7 +1279,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 助手侧：采纳告知
 
-这个会话给的方案被人采纳（第 14 节，记录里的 `proposalSession` 是它），它下一次读、写的结果里带 `adoptNotice`：`{ message, adopted: [{ proposal: { id, title }, inputs, version, at, operation, changed, item? }], total }`，列最近 5 次，`total` 是还没听过的总数。和读取位置一样，下一次调用到达才算听过（记在 `runtime.json` 的 `heard`），中途退出只会重复告知；内容没取到的那一次不算说过。取值读不出的那一项是 `inputs: null, inputsUnreadable: true`，`message` 里写「取值读不出来了」。
+这个会话给的方案被人采纳（第 14 节，记录里的 `proposalSession` 是它），它下一次读、写的结果里带 `adoptNotice`：`{ message, adopted: [{ proposal: { id, title }, thread?, inputs, version, at, operation, changed, item? }], total }`，列最近 5 次，`total` 是还没听过的总数。`thread` 是采纳时记下的批注编号，旧记录没有时省略。和读取位置一样，下一次调用到达才算听过（记在 `runtime.json` 的 `heard`），中途退出只会重复告知；内容没取到的那一次不算说过。取值读不出的那一项是 `inputs: null, inputsUnreadable: true`，`message` 里写「取值读不出来了」。
 
 别的会话从 `changeNotice` 里看到：采纳的版本单独成组，组上带 `proposal`，`message` 里写「人采纳了方案「标题」」。超过 5 组时，采纳的组另外保留（最近 5 个），不被挤掉。
 
@@ -1384,7 +1392,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `operation`、`basis`、`writes` 必给；`proposal`、`inputs` 可不给（`inputs` 只能和 `proposal` 一起给）。`writes` 写法同第 3 节，只能写进文件的文档。
 - 记为 `person` 和 `session`。依据要和现在的版本**完全相等**（先把磁盘上的外部改动并进来再比）：不等回 409 `stale`，带 `current`，什么都不写；同一编号可以拿新依据重算后再交。
 - `basis.log` 是快照里的 `log`（第 3 节），可不给。给了且和现在这本版本记录的编号不一样（记录换过、版本号又对上了）同样回 `stale`，这时 `current` 可能等于 `basis.version`；不给就只比版本号。
-- 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
+- 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, thread, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
 - 写成后调 `proposals.adopted(文件编号, 方案编号)`，让方案的存储通知开着的页面；采纳本身只在版本记录里（第 15 节）。它出错只留警告，不让提交失败。事后认出来的重交不再调。
 - 同一编号、同样内容（`writes`、`proposal`、`inputs`、`session`；不含依据）再交：回原来的回执，不重复写。内容不同回 409 `operation_reused`。文件已经被移走、载入不了时，只凭版本记录认重交，照样回原来的回执。
 
@@ -1392,10 +1400,10 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ```json
 { "operation": "c-5f1a…", "version": 8, "at": "2026-12-23T08:00:00.000Z", "actor": "person", "session": "<会话>",
-  "changed": ["elements/e3"], "proposal": { "id": "pr-1", "title": "间距" }, "inputs": { "gap": 24 } }
+  "changed": ["elements/e3"], "proposal": { "id": "pr-1", "title": "间距" }, "thread": "t-1", "inputs": { "gap": 24 } }
 ```
 
-`inputs` 读不出来时（大字段丢了或坏了）是 `inputs: null, inputsUnreadable: true`。`changed` 是整批前后不一样的进文件的文档：一批里改了又改回、新建又删掉、删掉又原样建回的不列。`version` 是写成后的版本号；取值和现在一样时没有新版本，`changed` 为空、`version` 是原来的号。归到条目时另带 `item`。
+`inputs` 读不出来时（大字段丢了或坏了）是 `inputs: null, inputsUnreadable: true`。`changed` 是整批前后不一样的进文件的文档：一批里改了又改回、新建又删掉、删掉又原样建回的不列。`version` 是写成后的版本号；取值和现在一样时没有新版本，`changed` 为空、`version` 是原来的号。采纳时记下的 `thread` 是批注编号，批注或方案删掉后仍可从回执和版本记录查到。旧记录缺少 `thread` 时省略。归到交办条目时另带 `item`。
 
 ### `GET /files/<编号>/operations/<操作编号>`
 
@@ -1415,7 +1423,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 是给的那一刻内容是第几版（版本记录读不了时、以前存下的没有这个键）；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 记助手最近一次完整读到的版本，缺少完整读取记录时取交出时的版本（这时版本记录读不了就省略，旧方案也可能没有这个键）；没给算法的没有 `compute` 这个键。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
@@ -1438,8 +1446,8 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 | 函数 | 回答 |
 | --- | --- |
 | `list(id)` | `{ rev, proposals }`，先给的在前；文件没登记过抛 `not_found` |
-| `get(id, 方案编号)` | `{ id, title, session, item }`；没有这块为 `null`（提交用） |
-| `add(id, { thread, item, latest, session, panel, hold? })` | `{ id, item }`；`panel` 是 `checkProposal` 的结果。`hold` 为真另带 `keep()`、`drop()` |
+| `get(id, 方案编号)` | `{ id, title, thread, session, item }`；没有这块为 `null`（提交用） |
+| `add(id, { thread, item, latest, session, panel, readVersion?, hold? })` | `{ id, item }`；`panel` 是 `checkProposal` 的结果，`readVersion` 是协作层记下的完整读取版本。`hold` 为真另带 `keep()`、`drop()` |
 | `adopted(id, 方案编号)` | 这块被采纳了（提交已经写进版本记录）：`rev` 加一、推事件。写不进盘照样推；这块已经没了什么都不做 |
 | `see(id, 方案编号)` | `{ rev }`：人看过了。头一次才写、`rev` 加一、推事件；看过的、已经换掉或删掉的什么都不做 |
 | `threads(id)` | 有面板的批注线程编号（批注列表标记用，不读版本记录） |
@@ -1453,7 +1461,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
 - `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
-- 有增减、被采纳、被看过或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
+- 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
   - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`；版本记录读不了 `log_failed`，没记上。
@@ -1472,7 +1480,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
   - `pending` 是还没采纳的块数，`unseen` 是没看过的块数，都只数列出来的。
   - `onChange` 在清单变了时通知：面板有增减、被采纳、被看过，或批注关了、重开了、挪了。只回一句话不通知。
 - 看过没有记在面板记录上：新给的（含在原批注上换掉旧的）写 `seen: false`，`see(编号)` 记成看过；以前存下的记录没有这一项，按看过算。`see` 不抛错，没记上的蓝点还在。
-- 交出去的每块面板带着 `givenVersion`。界面说「内容变过了」要两样都成立：停着的取值在现在的内容上算得出改动，并且现在的版本比 `givenVersion` 新；没记版本的只看前一样。给了以后版本没变、默认取值就会改内容的面板，打开时直接画出效果（不写进文件）。版本记录清掉重来以后版本号从头数，这种面板要到号数超过原来的才会再说变过。
+- 面板列表的 `givenVersion` 用于比较：从盘上记着的版本起，越过连续的本会话助手写入，遇到别人写的版本或版本缺失就停下。界面说「内容变过了」要两样都成立：停着的取值在现在的内容上算得出改动，并且现在的版本比 `givenVersion` 新；没记版本的只看前一样。给了以后版本没变、默认取值就会改内容的面板，打开时直接画出效果（不写进文件）。版本记录清掉重来以后版本号从头数，这种面板要到号数超过原来的才会再说变过。
 - `askRedo(编号)` → `Promise<boolean>`，送没送到。不开新的通道：在那条批注里回一句「内容变过了，请照现在的样子重做这块面板」（`REDO_WORDS`），再走「发给助手」。
   - 进行中的再点是同一次。那句话已经是这条批注最后一句：送到过（投递记录里有它之后的 `told`）就直接回 `true`，没送到过只补送，不重发那句话。
   - 面板已经不在、批注关了，回 `false`，什么都不写。

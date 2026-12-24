@@ -160,3 +160,13 @@ export const clampFloat = (at: { x: number; y: number }, size: Size, view: Size)
   x: clamp(at.x, EDGE, Math.max(EDGE, view.width - EDGE - size.width)),
   y: clamp(at.y, EDGE, Math.max(EDGE, view.height - EDGE - size.height)),
 });
+
+/**
+ * 看旧版本那一条上的字（「10:31 你改的」），放不下时一级级收短：去掉「改的」，再收掉是谁、只留时间。后面的「，读不出来」一直留着。
+ * 回答从长到短的几种写法，第一个是原样。接口只交一个字符串，所以照 version-viewer.ts 的 versionTitle 的写法认。
+ */
+export function shorterLabels(label: string): string[] {
+  const [, title = label, tail = ''] = /^(.*?)(，读不出来)?$/.exec(label) ?? [];
+  const time = /^.*?\d{1,2}:\d{2}/.exec(title)?.[0];
+  return [...new Set([title, title.replace(/改的$/, ''), time ?? title])].map((one) => one + tail);
+}

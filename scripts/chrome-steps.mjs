@@ -13,8 +13,6 @@ const BOXES = `(() => {
     page: { w: innerWidth, h: innerHeight }, root: box('#root'), shell: box('#ca-shell'),
     tl: box('.ca-chrome .cc-tl'), tr: box('.ca-chrome .cc-tr'), bar: box('.ca-chrome .cc-bar'), plus: box('.ca-chrome .cc-plus'),
     block: box('.ca-chrome .cc-block'), layer: box('.ca-chrome .cc-layer'), undo: box('.ca-chrome .cc-undo'),
-    // 还没搬进外框的旧底栏。
-    foot: box('.wb-foot'),
   };
 })()`;
 
@@ -49,7 +47,7 @@ export function chromeTools(h) {
     must(!b.shell, '顶上那一行还在', b.shell);
     must(b.tl && b.tr, '左上、右上没画出来', b);
     for (const name of ['tl', 'tr', 'bar', 'plus']) if (b[name]) must(inside(b[name], b.page), `${name} 出了页面`, b);
-    for (const [one, other] of [['tl', 'tr'], ['tl', 'bar'], ['tr', 'bar'], ['tl', 'plus'], ['tr', 'plus'], ['foot', 'bar'], ['foot', 'plus'], ['foot', 'tl'], ['foot', 'tr']]) must(!overlap(b[one], b[other]), `${one} 和 ${other} 压在一起`, b);
+    for (const [one, other] of [['tl', 'tr'], ['tl', 'bar'], ['tr', 'bar'], ['tl', 'plus'], ['tr', 'plus']]) must(!overlap(b[one], b[other]), `${one} 和 ${other} 压在一起`, b);
     must(IOS ? b.plus && !b.bar : b.bar && !b.plus, IOS ? 'iPhone 应该只有右下一颗' : 'Mac 应该有底边那一条', b);
     const small = await ev(`(() => {
       const min = ${IOS ? 44 : 24};
@@ -87,7 +85,6 @@ export function chromeTools(h) {
       must(!overlap(opened.tr, opened.block), '右上那块压在面板上', opened);
       if (opened.bar) must(!overlap(opened.bar, opened.block), '底边那条压在面板上', opened);
     }
-    must(!overlap(opened.foot, opened.block) && !overlap(opened.foot, opened.bar), '旧底栏压在那一块或底边上', opened);
     // 名字那一层和这一块同时开：一层一块。点块里面收层、不收块。
     await click('.ca-chrome .cc-tl [data-opens="name"]');
     await wait('名字那一层开了', '.ca-chrome [data-layer="name"]');
@@ -291,12 +288,13 @@ export function docChromeChecks(h) {
         must(!(await tap(selector)), `点${what}把四角切换了`, null);
       }
       await spot('[data-comment-card]');
-      await h.escape();
+      // 气泡开着时点正文：这一下只收气泡，四角不动。
+      must(!(await tap('.md-preview h1')), '气泡开着时点正文把四角也切了', null);
       await until('批注气泡收起', () => ev(`(() => { const has = (root) => Boolean(root.querySelector('[data-comment-card]')) || [...root.querySelectorAll('*')].some((one) => one.shadowRoot && has(one.shadowRoot)); return !has(document); })()`), 3000);
-      // 对照：同样一下点在正文上是要切的。
+      // 对照：收了以后同样一下点在正文上是要切的。
       must(await tap('.md-preview h1'), '点正文没有切换', null);
       must(await tap('.md-preview h1'), '再点正文没有切回来', null);
-      return '勾选框、链接、批注标记点了不切；正文点一下换一次';
+      return '勾选框、链接、批注标记点了不切；气泡开着时点正文只收气泡；正文点一下换一次';
     }]] : []),
   ];
 }
@@ -361,6 +359,30 @@ export async function boardChromeSteps(harness) {
     return `拖动后撤销、重做、撤销都写进了模块；看全部后元素宽 ${Math.round(await zoom())}（之前 ${Math.round(fitted)}）`;
   });
 
+  if (!IOS) {
+    await step('chrome-fade', '底边那一条放不下、能横着滑时，还能滑的那一头渐隐', async () => {
+      await tools.closeAll();
+      const read = () => ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); return { left: bar.classList.contains('cc-more-l'), right: bar.classList.contains('cc-more-r'),
+        fade: [getComputedStyle(bar, '::before').opacity, getComputedStyle(bar, '::after').opacity].join(), over: bar.scrollWidth - bar.clientWidth }; })()`);
+      const set = (width, at) => ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); bar.style.maxWidth = ${JSON.stringify(width)}; bar.scrollLeft = ${at}; bar.dispatchEvent(new Event('scroll')); })()`);
+      const settle = async (what, want) => until(what, async () => {
+        const now = await read();
+        return now.fade === want && now;
+      }, 3000);
+      try {
+        must((await read()).fade === '0,0', '放得下时不该有渐隐', await read());
+        await set('60px', 0);
+        const start = await settle('在开头：只有右边渐隐', '0,1');
+        must(start.over > 0 && !start.left && start.right, '开头的样子不对', start);
+        await set('60px', 10000);
+        await settle('滑到头：只有左边渐隐', '1,0');
+      } finally {
+        await set('', 0);
+      }
+      await settle('放得下了就没有', '0,0');
+      return '放得下时没有；放不下时开头只有右边、滑到头只有左边';
+    });
+  }
   await step('chrome-layer', '层开着时办完一件事照新的画；变灰的写明原因', async () => {
     await tools.closeAll();
     const low = await ev(`(() => { window.__codaArtifacts.chrome.hint('试一句'); const r = document.querySelector('.ca-chrome .cc-hint').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; })()`);
@@ -396,7 +418,7 @@ export async function boardChromeSteps(harness) {
     const ids = await shownIds();
     const id = ids.includes('e4') ? 'e4' : ids[0];
     await mouseClick(await center(`#root [data-wb-id="${id}"]`));
-    const selected = () => tools.has('[aria-label="选区操作"]');
+    const selected = () => tools.has('.ca-chrome .cc-pop button');
     await until('选中了', selected);
     await h.escape();
     await until('先取消选中', async () => !(await selected()));

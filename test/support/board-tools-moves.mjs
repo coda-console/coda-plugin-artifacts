@@ -22,17 +22,17 @@ const SCENES = {
 };
 const MENU_CELL = { table: 'a', row: 'r2', col: 'c1' };
 
-/** 一个场面里所有点得到的：[经过哪几个名字, 点几下, 交出的命令]。选中、右键（长按）本身也算一下。 */
+/** 一个场面里所有点得到的：{ says: 经过哪几个名字, keys: 经过哪几颗的 id（最后一个是数组时：那颗里挑的值）, clicks: 点几下, what: 交出的命令 }。选中、右键（长按）本身也算一下。 */
 export function paths(where, touch) {
   const [place, name] = where.includes(':') ? where.split(':') : ['bar', where];
   const hand = hands();
   const found = [];
-  const walk = (rows, path, clicks) => {
+  const walk = (rows, path, clicks, through = []) => {
     for (const item of rows.flat()) {
       const says = [...path, item.label ?? BLOCKS[item.mount?.block[0]]];
       for (const what of pressAll([[item]], hand)) {
         const choice = item.options?.find(({ value }) => value === what.color || value === what.size || value === what.align || value === what.style || value === what.head || (value === 'none' && (what.color === null || what.do === 'no-border')));
-        found.push({ says: choice ? [...says, choice.label] : says, clicks, what });
+        found.push({ says: choice ? [...says, choice.label] : says, keys: [...through, choice ? [item.id, choice.value] : item.id], clicks, what });
       }
     }
   };
@@ -41,8 +41,8 @@ export function paths(where, touch) {
     for (const item of face) {
       if (item.kind !== 'open') walk([[item]], first, base + 1);
       else {
-        if (item.press) found.push({ says: [...first, item.label], clicks: base + 1, what: (item.press(), hand.sent.at(-1)) });
-        walk(layers.get(item.id), [...first, item.label], base + 2);
+        if (item.press) found.push({ says: [...first, item.label], keys: [item.id], clicks: base + 1, what: (item.press(), hand.sent.at(-1)) });
+        walk(layers.get(item.id), [...first, item.label], base + 2, [item.id]);
       }
     }
   };
@@ -52,7 +52,7 @@ export function paths(where, touch) {
     else if (name === 'pen') bar(penTools(facts, hand).groups, ['拿着笔时底下'], 0);
     else
       for (const item of bottomTools(facts, hand).groups.flat()) {
-        if (item.kind === 'open' && !item.unroll) found.push({ says: ['＋', item.label], clicks: 2, what: (item.press(), hand.sent.at(-1)) });
+        if (item.kind === 'open' && !item.unroll) found.push({ says: ['＋', item.label], keys: [item.id], clicks: 2, what: (item.press(), hand.sent.at(-1)) });
         else walk(item.kind === 'open' ? item.rows() : [[item]], ['＋'], 2);
       }
     return found;
@@ -74,6 +74,7 @@ const BLOCKS = { link: '贴链接', stickers: '贴纸', mix: '加一种颜色', 
 
 const has = (what, want) => Object.entries(want).every(([key, value]) => JSON.stringify(what[key]) === JSON.stringify(value));
 /** 点得最少的那条路；够不着是 undefined。 */
+export { SCENES };
 export const pathTo = (where, touch, want) => paths(where, touch).filter(({ what }) => has(what, want)).sort((a, b) => a.clicks - b.clicks)[0];
 
 const every = (kinds, was, want) => kinds.map((where) => ({ was, where, want }));
@@ -151,16 +152,18 @@ export const MOVES = {
     ...[['文字', { tool: 'text' }], ['便签', { tool: 'note' }], ['箭头', { tool: 'arrow' }], ['表格', { tool: 'table' }], ['分区', { tool: 'container' }], ['画笔', { tool: 'pen' }]].map(([was, pick]) => ({ was, where: 'bottom:', want: { pick } })),
     ...['rounded', 'ellipse', 'pill', 'diamond', 'rect', 'hexagon', 'parallelogram', 'database', 'queue', 'document', 'cloud', 'person'].map((kind) => ({ was: '形状（12 种）', where: 'bottom:', want: { pick: { tool: 'shape', kind } } })),
     ...every(['bottom:pen'], '笔迹颜色', { do: 'ink', color: 'blue' }),
+    ...every(['bottom:pen'], '新加：笔的粗细', { do: 'pen-width', width: 8 }),
+    ...every(['bottom:pen'], '新加：橡皮（整笔擦）', { do: 'erase', on: true }),
     ...every(['bottom:pen'], '添加共享颜色', { do: 'block', block: ['mix'] }),
     ...every(['bottom:pen'], '移除共享颜色', { do: 'forget-ink' }),
     ...every(['bottom:'], '贴纸（搜索、两套、最近用过、头像投票）', { do: 'block', block: ['stickers'] }),
     ...every(['bottom:'], '上传图片、视频', { do: 'upload' }),
     { was: '选择', gone: '不拿工具就是选择；再点一下当前的工具或按 Esc 放下它，V 照旧' },
-    { was: '抓手', gone: '拖空白处就是平移（Mac 现在拖空白处是框选，接线时一起改），空格、中键、两指、H 照旧' },
-    { was: '拖空白处框选（Mac）', elsewhere: '按住 ⇧ 拖（现在 ⇧ 拖是加选，还是这一下）；iPhone 照旧按住再拖' },
+    { was: '抓手', gone: '拖空白处就是平移，空格、中键、两指、H 照旧' },
+    { was: '拖空白处框选（Mac）', elsewhere: '按住 ⇧ 拖；iPhone 照旧按住再拖' },
     { was: '批注', elsewhere: '「说一句」（选中条、空白处右键）；看全部在右上「批注」' },
     { was: '批注选项（显示、隐藏标记）', elsewhere: '点文件名那一层里的「显示批注标记」' },
-    { was: '提问', elsewhere: '「说一句」；提问面板的代码先留着，没有入口' },
+    { was: '提问', elsewhere: '「说一句」' },
     { was: '回到刚才的地方（跳转以后）', elsewhere: '底中一闪的一句，点了回去' },
   ],
   '缩放条': [
@@ -180,7 +183,7 @@ export const MOVES = {
   ],
   '贴着东西的': [
     { was: '表格边上加行列、拖列宽', elsewhere: '不动' },
-    { was: '链接卡、提及列表、箭头标签', elsewhere: '不动，接线时改成夹在内容元素里' },
+    { was: '链接卡、提及列表、箭头标签', elsewhere: '不动，夹在内容元素里' },
     { was: '两指、三指轻点撤销重做的一句', elsewhere: '底中一闪的一句' },
     { was: '助手加了东西', elsewhere: '底中一闪的一句，点了过去' },
   ],

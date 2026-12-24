@@ -20,7 +20,6 @@
 
 import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
 import { writeClipboardText } from '@openartifactsai/editor-kit';
-import { useAreaPick } from '../collab/area-pick.ts';
 import { boardLinkElement, boardLinkTarget, elementPageUrl, openBoardLink } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
 import {
@@ -45,6 +44,7 @@ import { canEditBoard } from './actions.ts';
 import { announce, notify } from './announce.ts';
 import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { maybeSession } from './session.ts';
+import { typingRoot } from './text-format.ts';
 
 /** The same link opening twice within this long (ms) is one open (a ghost click). */
 const SAME_OPEN_MS = 700;
@@ -88,7 +88,7 @@ function wordsLinkEditable(node: HTMLElement, id: ElementId | null): boolean {
 
 /** Overlays and tools that own the pointer keep links from opening. */
 function pointerTaken(): boolean {
-  return useTool.getState().commentMode || effectiveTool() !== 'select' || useAreaPick.getState().rect !== null;
+  return useTool.getState().commentMode || effectiveTool() !== 'select';
 }
 
 /* ------------------------------------------------------------------------ */
@@ -345,7 +345,7 @@ function whenFound<T>(find: () => T | null, then: (found: T) => void, frames = 3
   if (frames > 0) requestAnimationFrame(() => whenFound(find, then, frames - 1));
 }
 
-/** Edit link: opens the typing bar's link field on the card's link (starting to type into its words first). */
+/** Edit link: opens the link field on the card's link (starting to type into its words first). */
 export function editCardLink(): void {
   const card = useLinkCard.getState().card;
   const chip = anchor;
@@ -353,7 +353,7 @@ export function editCardLink(): void {
   hideLinkCard();
   const openField = (): void => {
     whenFound(
-      () => document.querySelector('[data-wb-format-bar]'),
+      typingRoot,
       () => document.dispatchEvent(new CustomEvent(LINK_CHORD_EVENT)),
     );
   };

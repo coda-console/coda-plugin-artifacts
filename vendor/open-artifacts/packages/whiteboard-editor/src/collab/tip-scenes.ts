@@ -26,7 +26,6 @@ export const TIP_SCENE_HEIGHT = 76;
 export const TIP_SCENE_WORDS = {
   keys: { cmd: '⌘', ctrl: 'Ctrl', k: 'K' },
   cmdk: { ask: '发布计划', blocks: ['规划', '开发', '上线'] },
-  drag: { ask: '组织架构图', top: '团队', kids: ['设计', '开发', '销售'] },
   prototype: { title: '人数', counts: ['2', '3', '4'], button: '预订' },
   flowchart: { start: '想法', step: '初稿', test: '通过？', yes: '是', no: '否', done: '上线', redo: '修改' },
   brainstorm: ['徒步', '卷饼', '答题', '音乐', '瑜伽', '电影'],
@@ -266,7 +265,7 @@ class SceneDrawing {
   }
 
   /**
-   * The Ask panel in miniature, centered on `y`: it shows at `show`, types
+   * A writing box in miniature, centered on `y`: it shows at `show`, types
    * `words` from `typeAt` and goes at `gone`.
    */
   askBar(words: string, show: number, typeAt: number, y: number, gone: number): void {
@@ -300,45 +299,6 @@ const SCENES: Readonly<Record<TipSceneKey, (d: SceneDrawing) => void>> = {
       d.appear(d.node(x + size / 2, y, size, size, fill, TIP_SCENE_WORDS.cmdk.blocks[index] ?? '', NOTE_INK, 2.4), 2000 + index * 300, 340, 3);
       if (index < 2) d.link(`M${x + size + 1.8} ${y} H${x + pitch - 1.8}`, [x + pitch - 1.6, y, 0], 2170 + index * 300, 2330 + index * 300);
     });
-  },
-
-  drag(d) {
-    const [x, y, w, h] = [10, 4, 100, 46];
-    // The drag draws the area itself (the rubber band is an area frame), so it stays once let go.
-    const area = d.rect(d.root, [x, y, 0, 0, 5.5], COLORS.agentFill, COLORS.agent, 1.1);
-    d.move(area, [
-      [320, { width: '0px', height: '0px' }],
-      [1080, { width: `${w}px`, height: `${h}px` }],
-    ]);
-    d.fade(area, [
-      [300, 0],
-      [340, 1],
-      [2700, 1],
-      [3000, 0.45],
-    ]);
-    d.askBar(TIP_SCENE_WORDS.drag.ask, 1240, 1500, 46, 2110);
-    d.appear(d.node(60, y + 12.25, 30, 12.5, COLORS.agent, TIP_SCENE_WORDS.drag.top, '#fff'), 2280, 300, 2);
-    const [stem, bar, kids] = [y + 18.5, y + 23, y + 27.5];
-    d.fade(d.path(d.root, `M60 ${stem} V${kids} M28 ${kids} V${bar + 2} Q28 ${bar} 30 ${bar} H90 Q92 ${bar} 92 ${bar + 2} V${kids}`, COLORS.wire, 0.7), [
-      [2420, 0],
-      [2640, 1],
-    ]);
-    [SHAPE_FILL_COLORS.blue, SHAPE_FILL_COLORS.green, SHAPE_FILL_COLORS.yellow].forEach((fill, index) => {
-      d.appear(d.node(28 + index * 32, kids + 6.25, 29, 12.5, fill, TIP_SCENE_WORDS.drag.kids[index] ?? ''), 2500 + index * 90, 300, 2);
-    });
-    const hand = d.pointer();
-    d.move(hand, [
-      [0, { transform: `translate(${x - 3}px, ${y + 3}px)` }],
-      [300, { transform: `translate(${x}px, ${y}px)` }],
-      [320, { transform: `translate(${x}px, ${y}px)` }],
-      [1080, { transform: `translate(${x + w}px, ${y + h}px)` }],
-    ]);
-    d.fade(hand, [
-      [0, 0],
-      [220, 1],
-      [1240, 1],
-      [1480, 0],
-    ]);
   },
 
   prototype(d) {

@@ -19,11 +19,10 @@ import { create } from 'zustand';
 import { agentResultMessage } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { createIdeaStore, watchSavedIdea, type Idea, type SyncTransport } from '@openartifactsai/whiteboard-core';
-import { sendToAgent, useAgent } from '../services/agent.ts';
+import { onHanded, sendToAgent, useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { changeElements, useBoard } from '../state/board.ts';
 import { lookingBack } from '../state/looking-back.ts';
-import { onAskSent } from './asks.ts';
 import { applyIdeaVersion, conflictingIdeaOptions, restoreIdeaVersion, type IdeaRestore } from './idea-edits.ts';
 
 interface IdeaState {
@@ -179,7 +178,7 @@ export function startIdeas(): () => void {
   const offBoard = useBoard.subscribe((state, previous) => {
     if (state.status === 'ready' && previous.status !== 'ready') watch.look();
   });
-  const offAsk = onAskSent(() => watch.reread());
+  const offHanded = onHanded(() => watch.reread());
   const onVisibility = (): void => {
     if (document.visibilityState === 'visible') watch.shown();
   };
@@ -189,7 +188,7 @@ export function startIdeas(): () => void {
     offAgent();
     offMenu();
     offBoard();
-    offAsk();
+    offHanded();
     document.removeEventListener('visibilitychange', onVisibility);
     watch.dispose();
     if (store === ideas) store = null;

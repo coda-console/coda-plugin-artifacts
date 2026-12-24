@@ -51,7 +51,7 @@ async function fill(files) {
 const net = { fail: new Set(), wait: null };
 const handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
+<meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./host/files-page.css"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
 import { filesPage } from './host/files-page.mjs';
 import { FORMATS } from './host/formats/index.mjs';
 import { pathOfInput } from './host/entry.mjs';
@@ -67,9 +67,9 @@ const ask = async (route, body) => {
 const plain = { ...FORMATS[1], name: 'plain', extensions: ['.note'], words: { file: '便笺', one: '这张便笺' }, home: { typed: ['.note'], look: 'rows', create: true } };
 window.page = filesPage({
   container: document.getElementById('here'), phone: location.hash.includes('phone'), formats: three ? [...FORMATS, plain] : FORMATS,
-  load: (body) => ask('home', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
+  load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
   adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), pathOf: pathOfInput,
-  open: async (path) => did.opened.push(path), diagnose: () => did.opened.push('诊断'),
+  open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
   failed: (error, retry) => { did.failed.push(error.message); page.say('列不出文件：' + error.message, { label: '再试一次', run: retry }); },
 });
 await page.refresh();
@@ -109,7 +109,7 @@ async function until(what, probe, ms = 8000) {
 async function start({ hash = '', ...view }) {
   const tab = await chrome.page(view);
   await tab.goto(`${url}#${hash}`);
-  await until('画出来', () => tab.evaluate('Boolean(window.ready) && !document.querySelector(".ca-files").hidden'));
+  await until('画出来', () => tab.evaluate('Boolean(window.ready)'));
   const { evaluate } = tab;
   const text = JSON.stringify;
   return Object.assign(tab, {
@@ -238,8 +238,27 @@ async function steps() {
     await tab.fill(FIND, '没有这个.json');
     await until('照常给新建', async () => (await tab.all('.ca-files-do .ca-files-sub')).join() === '存成 没有这个.board.json');
   });
+  await step('写明路径：正好是它的排第一，回车打开；列表里没有的在最上面给「打开 …」；打不开写明原因，再打字收起', async () => {
+    await writeFile(join(workspace, 'docs/README.md'), '# 新的\n');
+    for (const [n, typed] of ['README.md', `"${workspace}/README.md"`, `file://${workspace}/README.md`].entries()) {
+      await tab.fill(FIND, typed);
+      await tab.key('Enter');
+      assert.equal(await tab.opened(7 + n), 'README.md', typed);
+    }
+    await mkdir(join(workspace, 'a/x/docs'), { recursive: true });
+    await writeFile(join(workspace, 'a/x/docs/计划.md'), '# 深的\n');
+    await tab.evaluate("did.bad = 'x/docs/计划.md'");
+    await tab.fill(FIND, 'x/docs/计划.md');
+    await until('两行', async () => (await tab.all('.ca-files-body .ca-files-name')).join() === '打开 x/docs/计划.md,深的');
+    await tab.key('Enter');
+    await until('写明原因', async () => (await tab.all('.ca-files-fault')).join() === '打不开：坏了');
+    await tab.fill(FIND, '计划');
+    await until('收起', async () => (await tab.all('.ca-files-fault')).length === 0);
+    await rm(join(workspace, 'a'), { recursive: true });
+    await rm(join(workspace, 'docs/README.md'));
+  });
   await step('列不出来交给调用方，再试一次就好；缩略图要不到不报错', async () => {
-    net.fail.add('/home').add('/thumbs');
+    net.fail.add('/files').add('/thumbs');
     await tab.evaluate(`document.querySelector('${FIND}').value = ''; page.refresh()`);
     assert.deepEqual([await tab.evaluate('did.failed'), await tab.all('.ca-files-note')], [['模块不在'], ['列不出文件：模块不在\n再试一次']]);
     net.fail.clear();

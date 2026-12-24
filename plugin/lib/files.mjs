@@ -7,11 +7,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { boardFormat } from './formats/board.mjs';
 import { formatOf } from './formats/index.mjs';
 
-// 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。BOARD_EXTENSION 只给还按扩展名找白板的 boards.mjs 用。
-export const BOARD_EXTENSION = boardFormat.extensions[0];
+// 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。
 const FILE_ID = /^[0-9a-f]{24}$/;
 
 export const inside = (root, path) => {

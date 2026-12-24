@@ -1,4 +1,4 @@
-// 「全部文件」这一页的模块侧（plugin/lib/home.mjs，经 boards 服务的 /home、/thumbs、/new、/adopt）。归类的规则在 file-groups.test.mjs，名字的在 names.test.mjs。
+// 「全部文件」这一页的模块侧（plugin/lib/home.mjs，经 boards 服务的 /files、/thumbs、/new、/adopt）。归类的规则在 file-groups.test.mjs，名字的在 names.test.mjs。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
@@ -38,7 +38,7 @@ async function start() {
 const git = (cwd, at) => (...args) => promisify(execFile)('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...process.env, ...(at && { GIT_AUTHOR_DATE: `${at / 1000} +0000`, GIT_COMMITTER_DATE: `${at / 1000} +0000` }) } });
 const timesOf = async (dir, options) => Object.fromEntries((await listFiles(dir, { commitTimesMs: 20_000, ...options })).files.map(({ path, at }) => [path, at]));
 
-test('/home 按格式分段：标题、时间、收起来的另放；读不出标题的用文件名', async () => {
+test('/files 按格式分段：标题、时间、收起来的另放；读不出标题的用文件名', async () => {
   const { ask, put: add } = await start();
   await add('图.board.json', board('  架构图.json '), T0 + 3 * DAY);
   await add('坏.json.board.json', '{"title": 3', T0 + 2 * DAY);
@@ -47,15 +47,26 @@ test('/home 按格式分段：标题、时间、收起来的另放；读不出�
   await add('二进制.md', Buffer.from([0xff, 0xfe, 0x23, 0]), T0);
   await add('test/x.md', '# 样本\n', T0);
   const iso = (days) => new Date(T0 + days * DAY).toISOString();
-  assert.deepEqual((await ask('/home')).body, { groups: [
+  assert.deepEqual((await ask('/files')).body, { groups: [
     { format: 'board', total: 2, files: [{ path: '图.board.json', format: 'board', title: '架构图', modifiedAt: iso(3) }, { path: '坏.json.board.json', format: 'board', title: '坏', modifiedAt: iso(2) }], aside: { total: 0, why: [], files: [] } },
     { format: 'markdown', total: 3, files: [{ path: 'docs/b.md', format: 'markdown', title: 'b', modifiedAt: iso(2) }, { path: 'docs/a.md', format: 'markdown', title: '甲 一', modifiedAt: iso(1) }, { path: '二进制.md', format: 'markdown', title: '二进制', modifiedAt: iso(0) }],
       aside: { total: 1, why: ['测试数据'], files: [{ path: 'test/x.md', format: 'markdown', title: '样本', modifiedAt: iso(0), aside: '测试数据' }] } },
   ] });
   // 改了标题马上看得到。
   await add('docs/a.md', '# 换了\n', T0 + 5 * DAY);
-  assert.equal((await ask('/home')).body.groups[1].files[0].title, '换了');
-  for (const body of [{ query: 3 }, { format: 'pdf' }]) assert.equal((await ask('/home', body)).body.error.code, 'invalid');
+  assert.equal((await ask('/files')).body.groups[1].files[0].title, '换了');
+  for (const body of [{ query: 3 }, { format: 'pdf' }]) assert.equal((await ask('/files', body)).body.error.code, 'invalid');
+});
+
+test('打的正好是一个文件的路径：它排第一，别的再新、标题更像也不排到它前面；引号、file:// 由视图先去掉', async () => {
+  const { ask, workspace, put: add } = await start();
+  await Promise.all(Array.from({ length: 60 }, (_, n) => add(`many/${n}/README.md`, 'x\n', T0 + n * DAY)));
+  for (const [day, path] of ['test/README.md', 'README.md', 'docs/README.md', 'old/docs/README.md', '说 明.md', 'b/说 明.md'].entries()) await add(path, 'x\n', T0 + (day - 100) * DAY);
+  const first = async (query) => (await ask('/files', { query })).body.files[0].path;
+  for (const [query, path] of [['README.md', 'README.md'], [' ./README.md ', 'README.md'], ['readme.md', 'README.md'], ['docs/README.md', 'docs/README.md'], ['说 明.md', '说 明.md'], ['test/README.md', 'test/README.md'], [join(workspace, 'README.md'), 'README.md']]) {
+    assert.equal(await first(query), path, query);
+  }
+  assert.equal(await first('README'), 'many/59/README.md', '不带扩展名不是路径');
 });
 
 test('每种先给 50 个，个数是真的；搜索搜得到全部，标题和路径都搜，收起来的在最后；绝对路径按里面的搜', async () => {
@@ -64,9 +75,9 @@ test('每种先给 50 个，个数是真的；搜索搜得到全部，标题和�
   await add('old/plan.md', '# 旧的 Café 计划\n', T0 - DAY);
   await add('test/plan.md', '# 样本\n', T0 + 99 * DAY);
   await add('café.board.json', board('画'), T0);
-  const { groups } = (await ask('/home')).body;
+  const { groups } = (await ask('/files')).body;
   assert.deepEqual(groups.map(({ format, total, files, aside }) => [format, total, files.length, aside.total]), [['board', 1, 1, 0], ['markdown', 71, 50, 1]]);
-  const search = async (query, format) => (await ask('/home', { query, ...(format && { format }) })).body;
+  const search = async (query, format) => (await ask('/files', { query, ...(format && { format }) })).body;
   const paths = async (...args) => (await search(...args)).files.map((one) => one.path);
   assert.deepEqual(await paths('PLAN'), ['old/plan.md', 'test/plan.md']);
   assert.deepEqual(await paths('计划 旧'), ['old/plan.md']);
@@ -90,7 +101,7 @@ test('在这里改过的收起文件照列：人改、助手改都算，只打�
     if (actor) await buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: `# ${name}了，"actor":"person"\n` } }], { actor, session: 's1' });
   }
   await buffer.close();
-  const [{ files, aside }] = (await ask('/home')).body.groups;
+  const [{ files, aside }] = (await ask('/files')).body.groups;
   assert.deepEqual(files.map((one) => one.path).filter((path) => path.startsWith('test/')).sort(), ['test/人改.md', 'test/助手改.md'].sort());
   assert.deepEqual(aside.files.map((one) => one.path).sort(), ['test/没碰.md', 'test/看过.md'].sort());
 });
@@ -154,14 +165,13 @@ test('git 问提交时间慢、出错、没有提交：都用文件时间，列�
   assert.deepEqual(await timesOf(workspace, { git: () => Promise.reject(new Error('没有 git')) }), { 'a.md': T0 + 5 * DAY });
 });
 
-test('忽略清单里单独写的文件照列，整个被忽略的目录不进去；依赖目录、点开头的目录照旧不列；/files 不变', async () => {
+test('忽略清单里单独写的文件照列，整个被忽略的目录不进去；依赖目录、点开头的目录照旧不列', async () => {
   const { workspace, ask, put: add } = await start();
   await add('.gitignore', 'build/\n*.draft.md\n/keep/solo.board.json\n');
   for (const path of ['a.md', 'b.draft.md', 'only/c.draft.md', 'only/deep/d.draft.md', 'build/e.md', 'build/x/f.draft.md', 'node_modules/p/g.draft.md', '.cache/h.draft.md']) await add(path);
   await add('keep/solo.board.json', board('独'));
   await git(workspace, T0)('init', '-q');
   assert.deepEqual(Object.keys(await timesOf(workspace)).sort(), ['a.md', 'b.draft.md', 'keep/solo.board.json', 'only/c.draft.md', 'only/deep/d.draft.md']);
-  assert.deepEqual((await ask('/files')).body.files.map((one) => one.path), ['a.md']);
 });
 
 test('随机造的仓库：列出来的和时间，与一个一个问出来的一样', async (t) => {
@@ -264,7 +274,7 @@ test('/thumbs 逐个算，坏的、太大的、指到外面的、不该给的回
   const { body } = await ask('/thumbs', { paths: ['好.board.json', '坏.board.json', '太大.board.json', '空.board.json', 'a.md', '没有.board.json', '链.board.json', '目录链/外面.board.json', join(workspace, '好.board.json'), '../好.board.json', 3, '好.board.json'] });
   assert.deepEqual(body.thumbs, [ok, null, null, { blank: true }, null, null, null, null, null, null, null, ok]);
   // 太大的照样列着，标题也有。
-  assert.ok((await ask('/home')).body.groups[0].files.some((one) => one.title === '大'));
+  assert.ok((await ask('/files')).body.groups[0].files.some((one) => one.title === '大'));
   for (const paths of [undefined, 'x', Array(25).fill('a')]) assert.equal((await ask('/thumbs', { paths })).body.error.code, 'invalid');
 });
 

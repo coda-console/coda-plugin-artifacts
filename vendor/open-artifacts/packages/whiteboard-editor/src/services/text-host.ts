@@ -41,9 +41,9 @@ import { useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
 import { placeElement, randomNoteTilt } from '../tools/place.ts';
-import { openContextMenuAt } from '../ui/ContextMenu.tsx';
 import { boardElements, canEditBoard, editContent, patchElements, runTableCellCommand, viewerAuthor } from './actions.ts';
 import { announce, ELEMENT_TYPE_LABELS, emptyBlockRemovedMessage } from './announce.ts';
+import { openContextMenuAt } from './context-menu.ts';
 import { focusItem } from './keyboard.ts';
 import { finishTextPush } from './text-push.ts';
 

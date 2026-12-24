@@ -1,22 +1,17 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；「返回」改成底中一闪的那句话（chrome/hints.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
- * What going to an element of the board shows (`services/navigation.ts`):
- *
- * - {@link JumpFlash}: a ring around the element the view arrived at,
- *   fading out after a moment, so the eye finds it;
- * - {@link JumpBack}: a small pill above the tool bar while there is a view
- *   to return to. Back glides there; × forgets it and stays.
+ * What going to an element of the board shows (`services/navigation.ts`): a
+ * ring around the element the view arrived at, fading out after a moment, so
+ * the eye finds it. The way back is said at the foot (`chrome/hints.ts`).
  */
 
-import { ArrowLeft, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { boardToScreen } from '../lib/camera.ts';
-import { clearJumpBack, contentBounds, JUMP_FLASH_MS, jumpBack } from '../services/navigation.ts';
+import { contentBounds, JUMP_FLASH_MS } from '../services/navigation.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useJump } from '../state/jump.ts';
 import { useMeasures } from '../state/measures.ts';
-import { Card, ChromeButton, Tip } from './chrome.tsx';
 
 /** Room between the element and its ring, screen pixels. */
 const FLASH_GAP_PX = 6;
@@ -52,26 +47,5 @@ export function JumpFlash() {
         boxShadow: '0 0 0 4px color-mix(in srgb, var(--color-chrome-accent) 22%, transparent)',
       }}
     />
-  );
-}
-
-/** Back to the view the viewer went from, while there is one. */
-export function JumpBack() {
-  const count = useJump((state) => state.back.length);
-  if (count === 0) return null;
-  return (
-    <Card role="group" aria-label="回到之前的视图" data-wb-jump-back="" className="wb-jump-back">
-      <Tip label="返回原位置" side="top">
-        <ChromeButton size="lg" className="gap-1.5 px-2.5" onClick={() => jumpBack()}>
-          <ArrowLeft aria-hidden="true" />
-          返回
-        </ChromeButton>
-      </Tip>
-      <Tip label="留在这里" side="top">
-        <ChromeButton size="lg" square aria-label="留在这里" onClick={() => clearJumpBack()}>
-          <X aria-hidden="true" />
-        </ChromeButton>
-      </Tip>
-    </Card>
   );
 }

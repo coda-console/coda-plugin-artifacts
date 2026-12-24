@@ -3,7 +3,8 @@
 // autoEvidence：某一步过了上限（或启动出错）时，自动往插件的 diagnostics/ 存一份报告，同一次启动只有一个文件：
 // - 一过上限就存启动记录（只有「启动的各步」「未捕获的错误」两项和 meta），不等别的；
 // - 然后在 LIMITS_MS.probes 内跑可选的探针（runChecks），跑完了把结果补进同一份；没跑完写明；
-// - 之后每有一步迟到完成、启动完成或出错，都把最新的启动记录补进同一份。
+// - 之后每有一步迟到完成、启动完成或出错，都把最新的启动记录补进同一份；
+// - 启动之外的事（note：换文件慢了、失败了）也进同一份，meta.actions 是最近点过什么。
 // 每次都发整份报告，带上这次启动的编号（boot）：模块按编号认出是同一份，覆盖同一个文件（lib/diagnostics.mjs）。各次依次发。
 import { LIMITS_MS, deadline, waiting, whereNow } from './startup.mjs';
 
@@ -62,6 +63,7 @@ export function reportMeta(trace) {
     workers: trace.workers.map(({ url, name, via, messages, error }) => ({ url, name, via, messages, ...(error ? { error } : {}) })),
     boot: trace.boot ?? null,
     steps: trace.steps ?? [],
+    actions: trace.actions ?? [],
     stream: streamOf(trace.sync),
   };
 }
@@ -93,10 +95,16 @@ export function autoEvidence({ trace, post, probe, probeMs = LIMITS_MS.probes, n
       else report.checks.push(item);
     }
   };
-  const begin = (auto) => {
+  let probing = false; // 探针跑过（或正在跑）没有
+  const create = (auto) => {
     report = { meta: { auto: { boot, ...auto } }, checks: [] };
     refresh();
     save();
+  };
+  const begin = (auto) => {
+    if (report) refresh(auto);
+    else create(auto);
+    probing = true;
     const started = now();
     deadline(probe(), probeMs).then((full) => {
       report.checks = full.checks;
@@ -108,7 +116,7 @@ export function autoEvidence({ trace, post, probe, probeMs = LIMITS_MS.probes, n
 
   return {
     slow(step) {
-      if (!report) return begin({ reason: 'slow', step: step.id, label: step.label, waitedMs: Math.round(now() - step.start) });
+      if (!probing) return begin({ reason: 'slow', step: step.id, label: step.label, waitedMs: Math.round(now() - step.start) });
       refresh();
       save();
     },
@@ -118,13 +126,22 @@ export function autoEvidence({ trace, post, probe, probeMs = LIMITS_MS.probes, n
       save();
     },
     stop(stopped) {
-      if (!report) return begin({ reason: 'failed', step: stopped.id, label: stopped.label, error: stopped.error });
+      if (!probing) return begin({ reason: 'failed', step: stopped.id, label: stopped.label, error: stopped.error });
       refresh({ stopped });
       save();
     },
     done() {
       if (!report) return;
       refresh({ doneMs: Math.round(now()) });
+      save();
+    },
+    /**
+     * 启动之外要留据的事（换文件慢了、失败了）：{ step, label, waitedMs?, error? }。记在 meta.auto.notes 里。
+     * 只存记录、不跑探针：探针会另起 Worker、写存储去试平台，不该在人正用着的时候做。
+     */
+    note(what) {
+      if (!report) return create({ reason: 'note', ...what, notes: [what] });
+      refresh({ notes: [...(report.meta.auto.notes ?? []), what] });
       save();
     },
   };
