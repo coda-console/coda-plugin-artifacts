@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { Mount } from '@openartifactsai/editor-kit/chrome';
 import { FACE_STICKER_ART, type DrawingLayer, type ElementId, type HexColor } from '@openartifactsai/whiteboard-core';
@@ -21,10 +22,14 @@ import { VideoControls } from '../ui/VideoControls.tsx';
 import { thumbFor } from './layer-thumb.tsx';
 import './tools.css';
 
-/** 把一块变成外框要的 `Mount`。 */
-export const block = (draw: () => ReactNode): Mount => (host) => {
+/**
+ * 把一块变成外框要的 `Mount`。挂上就画好：晚一拍才变高，会把那一层里别的按钮从手指底下顶走。
+ * `later`：外框先挂再放进页面，要拿焦点的那一块得等放进去以后再画。
+ */
+export const block = (draw: () => ReactNode, later = false): Mount => (host) => {
   const root = createRoot(host);
-  root.render(draw());
+  if (later) root.render(draw());
+  else flushSync(() => root.render(draw()));
   return () => root.unmount();
 };
 
@@ -132,13 +137,8 @@ export function LinkBox({ href, sections, focus, onSet }: LinkBoxProps) {
     }
   };
   return (
-    <form
-      className="wb-tools-link"
-      onSubmit={(event) => {
-        event.preventDefault();
-        set(draft);
-      }}
-    >
+    // 不用 <form>：视图的沙箱不让表单提交，提交的事件根本不来。
+    <div className="wb-tools-link" role="group" aria-label="链接">
       <div className="wb-tools-row">
         <input
           ref={field} className="wb-tools-field" type="text" inputMode="url" enterKeyHint="done" autoComplete="off" autoCapitalize="off" spellCheck={false}
@@ -149,10 +149,12 @@ export function LinkBox({ href, sections, focus, onSet }: LinkBoxProps) {
           }}
           // 拼音选字的回车不是提交。
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && isComposingKey(event.nativeEvent)) event.preventDefault();
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            if (!isComposingKey(event.nativeEvent)) set(draft);
           }}
         />
-        {draft.trim() !== now ? <button type="submit" className="wb-tools-button" data-main="">{draft.trim() === '' ? '移除' : '好'}</button> : now !== '' ? <button type="button" className="wb-tools-button" onClick={() => set(null)}>移除</button> : null}
+        {draft.trim() !== now ? <button type="button" className="wb-tools-button" data-main="" onClick={() => set(draft)}>{draft.trim() === '' ? '移除' : '好'}</button> : now !== '' ? <button type="button" className="wb-tools-button" onClick={() => set(null)}>移除</button> : null}
       </div>
       {bad !== '' ? <p className="wb-tools-note" id={why} role="status">{bad}</p> : null}
       {sections.length > 0 ? (
@@ -165,7 +167,7 @@ export function LinkBox({ href, sections, focus, onSet }: LinkBoxProps) {
           ))}
         </div>
       ) : null}
-    </form>
+    </div>
   );
 }
 

@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { MOVES, SCENES, pathTo } from '../test/support/board-tools-moves.mjs';
 
-export const TOOLS_CHECKS = ['tools-bar', 'tools-put', 'tools-follow', 'tools-steps', 'tools-typing', 'tools-link', 'tools-others', 'tools-menu', 'tools-drag', 'tools-pen', 'tools-sticker', 'tools-moves'];
+export const TOOLS_CHECKS = ['tools-bar', 'tools-put', 'tools-follow', 'tools-steps', 'tools-typing', 'tools-link', 'tools-others', 'tools-menu', 'tools-drag', 'tools-pen', 'tools-steady', 'tools-sticker', 'tools-moves'];
 
 const BOARD = 'tools.board.json';
 const shape = (id, x, y, more = {}) => ({ type: 'shape', kind: 'rounded', id, x, y, w: 180, h: 100, color: 'blue', text: `形状 ${id}`, ...more });
@@ -347,6 +347,15 @@ export async function toolsChecks(h) {
     await ui.escape();
     await until('文件里有链接', async () => (await docs()).t1.text.includes('example.com/a?b=1'));
     const linked = (await docs()).t1.text;
+    await edit('s2');
+    await h.key('a', 'KeyA', 65, MOD, ['selectAll']);
+    await ui.open('link', '.cc-pop');
+    await until('地址那一格又拿着焦点', () => ev(`document.activeElement?.closest('.ca-chrome [data-layer="link"]') != null && document.activeElement.tagName === 'INPUT'`));
+    await cdp.send('Input.insertText', { text: 'example.com/ok' }, input());
+    await ui.click('.ca-chrome [data-layer="link"] .wb-tools-button[data-main]');
+    await until('点「好」以后层收了', async () => !(await ui.has('.ca-chrome [data-layer]')));
+    await ui.escape();
+    await until('点「好」也连上了', async () => (await docs()).s2.text.includes('example.com/ok'));
     if (!IOS) {
       await edit('s1');
       await h.key('a', 'KeyA', 65, MOD, ['selectAll']);
@@ -476,11 +485,34 @@ export async function toolsChecks(h) {
     return `细的宽 ${thin.width}、粗的宽 ${thick[1].width}；橡皮擦掉一笔，撤销回来`;
   });
 
+  await step('tools-steady', '点开一层以后，里面的按钮不挪地方：贴纸、加颜色这些自己画的块一次画好', async () => {
+    const watch = (button, layer, inside) => ev(`new Promise((done) => {
+      document.querySelector(${JSON.stringify('.ca-chrome ')} + ${JSON.stringify(button)}).click();
+      const seen = [], start = performance.now();
+      const look = () => {
+        const b = document.querySelector(${JSON.stringify(`.ca-chrome [data-layer="${layer}"] ${inside}`)})?.getBoundingClientRect();
+        if (b) seen.push([Math.round(b.x), Math.round(b.y)].join());
+        if (performance.now() - start < 500) requestAnimationFrame(look); else done(seen);
+      };
+      requestAnimationFrame(look);
+    })`);
+    const still = async (what, ...where) => {
+      const seen = await watch(...where);
+      must(seen.length > 3 && new Set(seen).size === 1, `${what}：打开以后挪了`, [...new Set(seen)]);
+      await ui.noLayer();
+    };
+    if (IOS) await still('＋', '.cc-plus button', 'add', '[data-id="pen"]');
+    else await still('图片', '.cc-bar [data-opens="image"]', 'image', '[data-id="upload"]');
+    await select('s1');
+    await still('颜色', '.cc-pop [data-opens="color"]', 'color', '[data-value]');
+    return '半秒里每一帧都在原处';
+  });
+
   await step('tools-sticker', '贴纸：搜一下、点一个，放到白板上，撤销一步', async () => {
     const before = await docs();
     if (IOS) await ui.open('add', '.cc-plus');
     else await ui.open('image', '.cc-bar');
-    const cell = `.ca-chrome [data-layer] [data-sticker-cell]`;
+    const cell = `.ca-chrome [data-layer] ${IOS ? '.wb-tools-strip [aria-label="贴纸 · 点赞"]' : '[data-sticker-cell]'}`;
     await until('有贴纸可挑', () => ui.has(cell));
     await shot(`贴纸-${kind}`);
     await ui.click(cell);

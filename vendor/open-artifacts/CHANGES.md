@@ -129,7 +129,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `chrome/facts.ts`、`chrome/rows.ts`、`chrome/selection.ts`、`chrome/menus.ts`、`chrome/bottom.ts`、`chrome/icons.ts`（新增） | 从一份快照算出底边、选中条、右键和各自点开的一层，点了只交一条命令，不碰页面。最多两级，一层里不再开菜单。 |
-| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。 |
+| `chrome/blocks.tsx`、`chrome/tools.css`（新增） | 要自己画的几块：贴纸（iPhone 是横滑一行）、贴链接、加一种颜色、视频的进度和声音、图层列表。加颜色改成选定了才加，不把拖动时经过的颜色都加进去。贴链接不用 `<form>`：视图的沙箱不让表单提交，回车和「好」直接办。挂上就画好，不会晚一拍变高、把同一层的按钮从手指底下顶走；触屏大小跟外框的 `cc-touch` 走。 |
 | `lib/free-spot.ts`（新增） | 手指点一下就放时放在哪：眼前离中间最近、不压着东西的空处；没有就往下找。 |
 | `elements/mark-across.ts` | 加整段文字贴链接、去链接（`linksInText`、`linkWholeText`），导出 `profileOf`。 |
 | `ui/StickerPicker.tsx`、`ui/LayerBar.tsx` | 贴纸目录和搜索、图层的小图拿出来给 `chrome/blocks.tsx` 用，样子和行为不变。 |

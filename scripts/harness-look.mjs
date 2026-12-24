@@ -162,7 +162,8 @@ export async function lookChecks(h) {
       const there = await settled();
       if (there === before) throw new Error('点了提示没有过去');
       if (zoomOf(there) < READABLE - 1e-6) throw new Error(`过去以后看不清：${there}`);
-      if (!inside(await seen('far2'))) throw new Error(`过去以后没看到 far2：${JSON.stringify(await seen('far2'))}`);
+      // 一屏放不下全部时去最新的那一样：手机上只有 far4，Mac 上都在。
+      for (const one of h.IOS ? ['far4'] : ['far2', 'far4']) if (!inside(await seen(one))) throw new Error(`过去以后没看到 ${one}：${JSON.stringify(await seen(one))}`);
       if ((await said())?.includes('跟随')) throw new Error(`说成了在跟随：${await said()}`);
       return `${before}；加 2 个后仍在原处并提示「助手加了 2 样 · 去看」，两秒后没了；又加一样再提示，点了到 ${there}`;
     } finally {

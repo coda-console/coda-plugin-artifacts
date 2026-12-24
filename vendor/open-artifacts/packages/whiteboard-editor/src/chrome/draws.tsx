@@ -68,7 +68,7 @@ function typedLink(done: () => void): Mount {
           return problem;
         }}
       />
-    ))(host);
+    ), true)(host);
     return () => {
       // 焦点还在这一格里才放回去；点了别处的，照点的走。
       grab.drop(host.contains(document.activeElement) || document.activeElement === document.body);

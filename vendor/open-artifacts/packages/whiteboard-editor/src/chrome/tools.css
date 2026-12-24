@@ -33,12 +33,10 @@
 @media (hover: hover) {
   :is(.wb-tools-line:not([aria-pressed='true']), .wb-tools-button:not([data-main]), .wb-tools-cell):hover { background: var(--wbc-hover); }
 }
-/* 手指：每一颗都 44；输入框 16px 起，不然 iPhone 一点进去就放大整页。 */
-@media (pointer: coarse) {
-  .wb-tools-field { height: 44px; font-size: 16px; }
-  .wb-tools-button { min-width: 44px; height: 44px; }
-  .wb-tools-line { min-height: 44px; }
-  .wb-tools-cell { width: 44px; height: 44px; }
-  .wb-tools-video button { min-width: 44px; min-height: 44px; }
-  .wb-tools-video > span > div, .wb-tools-video > span > div > div { height: 44px; }
-}
+/* 手指：每一颗都 44；输入框 16px 起，不然 iPhone 一点进去就放大整页。是不是手指由外框说了算，不看浏览器报的指针。 */
+.cc-touch .wb-tools-field { height: 44px; font-size: 16px; }
+.cc-touch .wb-tools-button { min-width: 44px; height: 44px; }
+.cc-touch .wb-tools-line { min-height: 44px; }
+.cc-touch .wb-tools-cell { width: 44px; height: 44px; }
+.cc-touch .wb-tools-video button { min-width: 44px; min-height: 44px; }
+.cc-touch .wb-tools-video > span > div, .cc-touch .wb-tools-video > span > div > div { height: 44px; }
