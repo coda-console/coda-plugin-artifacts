@@ -2,9 +2,9 @@
 //
 // - 原文要恰好出现一次（重叠着出现两次也算两次）；几条都对着同一份旧文字找，不能重叠；有一条不行整批不做。
 // - 换行符不挑：原文、新文写 \n 就行（读出来给人看的行本来就不带 \r）。对上了以后，没改到的行一个字节不动，
-//   改了的行沿用原来那一行的换行符，多出来的行用周围用的那种。
+//   改了的行沿用原来那一行的换行符，多出来的行用周围用的那种。单独的 \r 后面接上了 \n 的，那个 \n 写成 \r（diff.mjs 的 abut）。
 // - 回答里的 hunks 是实际改到的段（diff.mjs 的形状），原文里为了唯一而多带的上下文不算改到。
-import { bare, diff, dominantEol, lines, textHunks } from './diff.mjs';
+import { abut, diff, dominantEol, lines, textHunks } from './diff.mjs';
 import { fuzzyFind } from './fuzzy.mjs';
 
 export const BOM = '\uFEFF';
@@ -37,14 +37,16 @@ export function keepEols(original, replacement, eol) {
   let out = '';
   let at = 0;
   for (const hunk of hunks) {
-    out += before.slice(at, hunk.as).join('');
+    out += abut(out, before.slice(at, hunk.as).join(''));
     after.slice(hunk.bs, hunk.be).forEach((line, k) => {
       const old = hunk.as + k < hunk.ae ? eolOf(before[hunk.as + k]) : null;
-      out += line.endsWith('\n') ? bare(line) + (old ?? eol) : line;
+      if (!line.endsWith('\n')) return void (out += line);
+      out += line.slice(0, -1);
+      out += abut(out, old ?? eol);
     });
     at = hunk.ae;
   }
-  return out + before.slice(at).join('');
+  return out + abut(out, before.slice(at).join(''));
 }
 
 /** 位置在第几行（从 1 起）。 */
@@ -95,10 +97,10 @@ export function findOnce(text, snippet) {
 }
 
 /**
- * `changes`：[{ old, new }]。成功回答 { ok: true, text, hunks }；
+ * `changes`：[{ old, new }]。`usual`：文字里一个换行也没有时，多出来的行用的换行符。成功回答 { ok: true, text, hunks }；
  * 失败回答 { ok: false, failures: [{ index（从 1 起）, reason: empty | same | not_found | ambiguous | overlap, count?, lines?, nearest?, with? }] }。
  */
-export function applyEdits(text, changes) {
+export function applyEdits(text, changes, usual = '\n') {
   const { view, at } = unify(text);
   const failures = [];
   const found = [];
@@ -123,26 +125,26 @@ export function applyEdits(text, changes) {
   for (const { start, end, replacement } of found) {
     const segment = text.slice(start, end);
     const lineEnd = text.indexOf('\n', start);
-    const eol = dominantEol(segment) ?? (lineEnd > 0 && text[lineEnd - 1] === '\r' ? '\r\n' : null) ?? dominantEol(text) ?? '\n';
-    const next = keepEols(segment, replacement, eol);
-    out += text.slice(copied, start);
+    const eol = dominantEol(segment) ?? (lineEnd > 0 && text[lineEnd - 1] === '\r' ? '\r\n' : null) ?? dominantEol(text) ?? usual;
+    out += abut(out, text.slice(copied, start));
+    const next = abut(out, keepEols(segment, replacement, eol));
     for (const hunk of textHunks(segment, next)) {
       hunks.push({ oldStart: start + hunk.oldStart, oldEnd: start + hunk.oldEnd, newStart: out.length + hunk.newStart, newEnd: out.length + hunk.newEnd });
     }
     out += next;
     copied = end;
   }
-  return { ok: true, text: out + text.slice(copied), hunks };
+  return { ok: true, text: out + abut(out, text.slice(copied)), hunks };
 }
 
 /**
- * 整份重写成 `content`：开头的 BOM 照原样（有就留着、没有不添），原来末尾有换行而 `content` 没写的补上，没改到的行连换行符一个字节不动。
+ * 整份重写成 `content`：开头的 BOM 照原样（有就留着、没有不添），原来末尾有换行而 `content` 没写的补上，没改到的行连换行符一个字节不动；`usual` 同上。
  * 回答 { text, hunks }。
  */
-export function rewrite(text, content) {
+export function rewrite(text, content, usual = '\n') {
   const body = text.startsWith(BOM) ? text.slice(1) : text;
   let next = normalized(content.startsWith(BOM) ? content.slice(1) : content);
-  if (body.endsWith('\n') && next !== '' && !next.endsWith('\n')) next += '\n';
-  const out = (text.startsWith(BOM) ? BOM : '') + keepEols(body, next, dominantEol(body) ?? '\n');
+  if (body.endsWith('\n') && next !== '' && !/[\r\n]$/.test(next)) next += '\n';
+  const out = (text.startsWith(BOM) ? BOM : '') + keepEols(body, next, dominantEol(body) ?? usual);
   return { text: out, hunks: textHunks(text, out) };
 }

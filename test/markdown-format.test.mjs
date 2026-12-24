@@ -1,12 +1,10 @@
 // Markdown 适配器（plugin/lib/formats/markdown.mjs）经缓冲层、版本和批注：逐字节保真、拒绝非 UTF-8、外部改动的三方合并、版本摘要和比较。
-// 生产里还没登记 .md，这里经 registerFormat 登记。
 import assert from 'node:assert/strict';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import test, { after } from 'node:test';
+import test from 'node:test';
 import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { MAX_FILE_BYTES, TEXT_PATH, headings, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { groupVersions, readHistory, stateAt } from '../plugin/lib/history.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
@@ -16,7 +14,6 @@ import { random } from './support/random.mjs';
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const NAME = 'notes.md';
 const ORIGINAL = '# 方案\n\n## 现状\n第一句。\n\n## 做法\n第二句。\n';
-after(registerFormat(markdownFormat));
 
 async function textEnv(content = ORIGINAL) {
   const workspace = await tempDir('coda-artifacts-ws-');
@@ -201,7 +198,7 @@ test('读某一版和两版比较：摘要给大纲，full 给原文；比较给
   assert.equal(markdownFormat.compareForAgent(of('a\nb\n'), of('a\r\nb')).note, '只有换行符或末尾换行不同');
 });
 
-test('批注：锚在一段文字上的，知会里写行号和引文；改掉了写原引文；锚点提示只看整份的批注', async (t) => {
+test('批注：锚在一段文字上的，知会里写行号和引文；改掉了写原引文；锚点提示认整份和文字两种锚', async (t) => {
   const env = await start(t);
   const comments = createComments({ host: env.mock.host, state: env.state, buffer: env.buffer });
   const at = ORIGINAL.indexOf('第二句');
@@ -213,6 +210,6 @@ test('批注：锚在一段文字上的，知会里写行号和引文；改掉�
   const documents = new Map([[TEXT_PATH, { text: '全换了\n' }]]);
   assert.equal(markdownFormat.describeAnchor(thread, documents), '原文已经改过或删掉，定不到位置；原引文「第二句」');
   assert.equal(markdownFormat.describeAnchor({ location: { whole: true } }, documents), '整份文档（共 1 行）');
-  assert.deepEqual([markdownFormat.anchorPaths(thread), markdownFormat.anchorPaths({ location: { whole: true } })], [[], [TEXT_PATH]]);
+  assert.deepEqual([markdownFormat.anchorPaths(thread), markdownFormat.anchorPaths({ location: { whole: true } }), markdownFormat.anchorPaths({ location: {} })], [[TEXT_PATH], [TEXT_PATH], []]);
   assert.equal((await doc(env)).sha256, documentHash({ text: ORIGINAL }));
 });

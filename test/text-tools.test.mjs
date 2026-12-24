@@ -119,7 +119,8 @@ test('文本文件上的批注线程：创建、回复、标记已处理（人�
   const thread = await env.comments.create(env.id, { anchor: '', label: '第二行', location: {}, text: '这行改一下' });
   await env.comments.reply(env.id, thread.id, '再补一句');
   const listed = await env.call('threads', { file: NAME });
-  assert.deepEqual(listed.threads.map(({ id, label, ids, messages }) => [id, label, ids, messages]), [[thread.id, '第二行', [], 2]]);
+  assert.deepEqual(listed.threads.map(({ id, label, messages }) => [id, label, messages]), [[thread.id, '第二行', 2]]);
+  assert.equal('ids' in listed.threads[0], false); // 元素编号是白板的事
   const replied = await env.call('reply', { file: NAME, thread: thread.id, text: '改好了' });
   assert.deepEqual([replied.thread.agent.status, replied.thread.messages.length], ['replied', 3]);
   assert.equal((await env.call('resolve', { file: NAME, thread: thread.id })).thread.status, 'resolved');

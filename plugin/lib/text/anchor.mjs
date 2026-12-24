@@ -1,6 +1,7 @@
 // 文字片段的锚：引文 + 前后文 + 位置提示。纯函数，视图里也能用。
 //
 // 锚：{ quote, prefix, suffix, start }；引文很长时不整段存：quote 是开头一截，另带 tail（结尾一截）和 length。
+// 建的时候别处还有同样的字，另带 twins（别处有几份）：以后才知道该多要几分把握，不把批注挂到长得一样的另一句上。
 // 存进批注线程的 location.text（location 整个的 JSON 不超过 4096 字，见 comments.mjs）。
 //
 // 重新定位（locate）：先精确，再看前后文，再模糊；拿不准就回答 null（脱锚），原引文留着，不猜。
@@ -13,7 +14,9 @@ const QUOTE = 1200; // 引文超过它只存两头
 const HALF = 500;
 const MAX_JSON = 3600; // 给 location 里别的东西留余地
 const DISTINCT = 12; // 引文不短于它、且只出现一次时，前后文全变了也认（整段被挪走）
+const CLEAR = 8; // 别处的比换算过来的位置多对上这么多字，才信别处的
 const SIDE = 16; // 只有一边的前后文对得上时，至少这么长才算数
+const SPANS = 500; // 一样的话从头数这么多处；记下的位置排在更后面的，另加它附近的
 
 const slice = (text, start, end) => {
   const from = Math.max(0, start);
@@ -33,7 +36,9 @@ export function makeAnchor(text, start, end) {
     const anchor = length <= QUOTE && half === HALF
       ? { quote: text.slice(start, end), ...around }
       : { quote: slice(text, start, start + Math.min(half, length)), tail: slice(text, end - Math.min(half, length), end), length, ...around };
-    if (JSON.stringify(anchor).length <= MAX_JSON || half <= 16) return anchor;
+    if (JSON.stringify(anchor).length > MAX_JSON && half > 16) continue;
+    const twins = Math.min(exactSpans(text, anchor).length, SPANS) - 1;
+    return twins > 0 ? { ...anchor, twins } : anchor;
   }
 }
 
@@ -50,19 +55,43 @@ const sameStart = (a, b) => {
   while (n < a.length && n < b.length && a[n] === b[n]) n += 1;
   return n;
 };
-/** 一段前后的文字和锚记的前后文对得上多少个字。 */
-const around = (text, anchor, start, end) => sameEnd(text.slice(Math.max(0, start - CONTEXT), start), anchor.prefix) + sameStart(text.slice(end, end + CONTEXT), anchor.suffix);
+/** 一段前后的文字和锚记的前后文各对得上多少个字。 */
+const sides = (text, anchor, { start, end }) => [
+  sameEnd(text.slice(Math.max(0, start - CONTEXT), start), anchor.prefix),
+  sameStart(text.slice(end, end + CONTEXT), anchor.suffix),
+];
+/** 两边各有几分像。锚的前文不满 CONTEXT（它挨着开头），这一处也正好从开头对起，就是整段对上，不因为短就输给别处；后文一样。 */
+function likeness(text, anchor, span) {
+  const [before, after] = sides(text, anchor, span);
+  return [
+    before === anchor.prefix.length && before === span.start ? CONTEXT : before,
+    after === anchor.suffix.length && span.end + after === text.length ? CONTEXT : after,
+  ];
+}
+const around = (text, anchor, span) => {
+  const [before, after] = likeness(text, anchor, span);
+  return before + after;
+};
 
-function allOf(text, needle, limit = 500) {
+// 超过 `limit` 处时，`near` 里各个位置前后的那些也在里面：记下的那一处排在很后面时，不能因为没数到它就认到别的句子上。
+function allOf(text, needle, limit = SPANS, near = []) {
   const found = [];
-  for (let at = text.indexOf(needle); at >= 0 && found.length < limit; at = text.indexOf(needle, at + 1)) found.push(at);
-  return found;
+  let at = text.indexOf(needle);
+  for (; at >= 0 && found.length < limit; at = text.indexOf(needle, at + 1)) found.push(at);
+  if (at < 0 || near.length === 0) return found;
+  const more = new Set();
+  for (const from of near) {
+    for (let one = text.indexOf(needle, Math.max(from, at)), n = 0; one >= 0 && n < limit / 2; one = text.indexOf(needle, one + 1), n += 1) more.add(one);
+    for (let one = text.lastIndexOf(needle, from), n = 0; one >= at && n < limit / 2; one = text.lastIndexOf(needle, one - 1), n += 1) more.add(one);
+  }
+  return [...found, ...[...more].sort((a, b) => a - b)];
 }
 
 // 引文原样还在的地方。长引文：开头找到之后，结尾要在差不多 length 处。
-function exactSpans(text, anchor) {
-  if (anchor.tail === undefined) return allOf(text, anchor.quote).map((start) => ({ start, end: start + anchor.quote.length }));
-  return allOf(text, anchor.quote).flatMap((start) => {
+function exactSpans(text, anchor, hint = null) {
+  const found = allOf(text, anchor.quote, SPANS, hint ? [anchor.start, hint.start] : [anchor.start]);
+  if (anchor.tail === undefined) return found.map((start) => ({ start, end: start + anchor.quote.length }));
+  return found.flatMap((start) => {
     const end = start + anchor.length;
     return text.slice(end - anchor.tail.length, end) === anchor.tail ? [{ start, end }] : [];
   });
@@ -70,22 +99,39 @@ function exactSpans(text, anchor) {
 
 // 这一处前后两边都还认得（各对上至少两个字），或有一边对上很长一截。只有一边碰巧对上不算：
 // 引文删掉之后，隔壁那一行往往有同样的字、同样的后文。
-function agrees(text, anchor, { start, end }) {
-  const before = sameEnd(text.slice(Math.max(0, start - CONTEXT), start), anchor.prefix);
-  const after = sameStart(text.slice(end, end + CONTEXT), anchor.suffix);
+function agrees(text, anchor, span) {
+  const [before, after] = sides(text, anchor, span);
   return (before >= Math.min(2, anchor.prefix.length) && after >= Math.min(2, anchor.suffix.length)) || before >= SIDE || after >= SIDE;
 }
 
-function exact(text, anchor) {
-  const spans = exactSpans(text, anchor).map((span) => ({ ...span, score: around(text, anchor, span.start, span.end) }));
+// `hint`：照改动换算过来的位置（引文原样还在那里时才有用）。一大片改动里重复的句子容易对错行，所以也看看别处；
+// 别处的要两边都对得上几个字、加起来又明显比它更像（多 CLEAR 个字），才算对错了行。
+function exact(text, anchor, hint = null) {
+  const kept = hint && text.startsWith(anchor.quote, hint.start) && hint.end - hint.start === (anchor.length ?? anchor.quote.length) ? hint : null;
+  const sure = kept && likeness(text, anchor, kept);
+  if (sure && Math.min(...sure) >= SIDE) return { ...kept, how: 'exact' };
+  const clearer = (span) => Math.min(...likeness(text, anchor, span)) >= 4 && around(text, anchor, span) >= sure[0] + sure[1] + CLEAR;
+  const spans = exactSpans(text, anchor, hint).map((span) => ({ ...span, score: around(text, anchor, span) }));
   if (spans.length === 0) return null;
-  let candidates = spans.filter((span) => agrees(text, anchor, span));
+  const isKept = (span) => kept !== null && span.start === kept.start;
+  let candidates = spans.filter((span) => isKept(span) || (kept ? clearer(span) : agrees(text, anchor, span)));
   // 长引文只出现一次：整段挪到了别处，前后文全变了也是它。
-  if (candidates.length === 0 && spans.length === 1 && (anchor.length ?? anchor.quote.length) >= DISTINCT) candidates = spans;
+  if (candidates.length === 0 && spans.length === 1 && !anchor.twins && (anchor.length ?? anchor.quote.length) >= DISTINCT) candidates = spans;
+  // 本来就不止一处：没了的、旁边改过几个字的可能正是这一处，要有一边对得上一长截、或两边都整段对上才认。
+  if (anchor.twins > 0) {
+    candidates = candidates.filter((span) => {
+      const [before, after] = sides(text, anchor, span);
+      const whole = before === anchor.prefix.length && after === anchor.suffix.length;
+      // 又多出来几处的：新插的一行可能正接着老的下文，只有一边对得上还不够，另一边也要对上半截。
+      const enough = Math.min(spans.length, SPANS) > anchor.twins + 1 ? Math.min(before, after) >= CLEAR : true;
+      return isKept(span) || whole || (enough && Math.max(before, after) >= SIDE);
+    });
+  }
   if (candidates.length === 0) return null;
   const best = Math.max(...candidates.map((span) => span.score));
   // 前后文一样好（重复的段落）：取离原来位置最近的。
-  const pick = candidates.filter((span) => span.score === best).reduce((a, b) => (Math.abs(b.start - anchor.start) < Math.abs(a.start - anchor.start) ? b : a));
+  const from = kept?.start ?? anchor.start;
+  const pick = candidates.filter((span) => span.score === best).reduce((a, b) => (Math.abs(b.start - from) < Math.abs(a.start - from) ? b : a));
   return { start: pick.start, end: pick.end, how: spans.length === 1 ? 'exact' : 'context' };
 }
 
@@ -110,11 +156,13 @@ function fuzzy(text, anchor) {
   const { quote } = anchor;
   if (quote.length < 8) return null;
   const spans = fuzzyFind(text, quote, { maxRatio: 0.3, hints: [anchor.start] })
-    .map((span) => ({ ...span, score: around(text, anchor, span.start, span.end) }))
+    .map((span) => ({ ...span, score: around(text, anchor, span) }))
     .filter((span) => span.score >= 8 || (quote.length >= 24 && span.distance <= quote.length * 0.15))
     .sort((a, b) => b.score - a.score || a.distance - b.distance);
   const [best, second] = spans;
   if (!best || (second && second.score === best.score && second.distance - best.distance < 2)) return null;
+  // 建的时候别处就有一模一样的话，精确找时说不准是哪句：最像的还是这样一句，那就是说不准，也不退而挑一个更不像的。
+  if (anchor.twins > 0 && best.distance === 0) return null;
   return { start: best.start, end: best.end, how: 'fuzzy' };
 }
 
@@ -129,10 +177,73 @@ function ends(text, anchor) {
   return found.length === 1 ? found[0] : null;
 }
 
-/** 回答 { start, end, how: exact | context | fuzzy }；定不了回答 null。 */
-export function locate(text, anchor) {
+/** 回答 { start, end, how: exact | context | fuzzy }；定不了回答 null。`hint`：知道改了哪几处时，照改动换算过来的 { start, end }。 */
+export function locate(text, anchor, hint = null) {
   if (!isAnchor(anchor)) return null;
-  return exact(text, anchor) ?? between(text, anchor) ?? fuzzy(text, anchor) ?? ends(text, anchor);
+  return exact(text, anchor, hint) ?? between(text, anchor) ?? fuzzy(text, anchor) ?? ends(text, anchor);
+}
+
+const MOST = 50; // 最多比这么多种不一样的行（长引文每比一种都不便宜，视图里也在算）；还有没比到的就当说不准
+const ROW = 128; // 比两行像不像时，引文前后最多各看这么多字。比前后文长：只截几十个字，中间删掉几个字窗口就错开半句
+/** 引文所在的那一行（引文跨几行的，从第一行开头到最后一行末尾）。 */
+const rowAt = (text, { start, end }) => {
+  const from = text.lastIndexOf('\n', start - 1) + 1;
+  const to = text.indexOf('\n', Math.max(start, end - 1));
+  return { row: text.slice(from, to < 0 ? text.length : to), at: start - from };
+};
+/** 和 `row` 一字不差的整行里、同一个位置上的引文起点，一处不漏：按「第几处」认，少数一处就认错。 */
+function sameRows(text, { row, at }) {
+  const found = [];
+  for (let from = 0; from >= 0;) {
+    const to = from + row.length;
+    if (text.startsWith(row, from) && (to === text.length || text[to] === '\n')) found.push(from + at);
+    const next = text.indexOf('\n', from);
+    from = next < 0 ? -1 : next + 1;
+  }
+  return found;
+}
+const nearby = ({ row, at }, length) => row.slice(Math.max(0, at - ROW), at + length + ROW);
+
+// 这次新写出来的另一行里有同样的话，而且那一行和原来那一行至少一样像。比不完的也算有：说不准。
+function rivalled(before, after, quote, now, old, mine) {
+  const known = new Set(before.split('\n'));
+  const target = nearby(old, quote.length);
+  const compared = new Set();
+  const single = !quote.includes('\n'); // 单行引文：同一行里的几处只切一次
+  let [from, to, written] = [0, -1, false];
+  for (let start = after.indexOf(quote); start >= 0; start = after.indexOf(quote, start + 1)) {
+    if (!single || start > to) {
+      const { row, at } = rowAt(after, { start, end: start + quote.length });
+      [from, to] = [start - at, start - at + row.length];
+      written = !row.split('\n').every((line) => known.has(line));
+    }
+    if (!written || start === now.start) continue;
+    const near = nearby({ row: after.slice(from, to), at: start - from }, quote.length);
+    if (compared.has(near)) continue;
+    if (compared.size >= MOST || similarity(near, target) >= mine) return true;
+    compared.add(near);
+  }
+  return false;
+}
+
+/**
+ * 比两份文字换算出来的位置有没有对错行（整份重写、恢复旧版时，好几行一起变，重复的句子会对到别的行上）。
+ * `was` 是引文在 `before` 里的位置，`now` 是换算到 `after` 里的；那一行变了才看：
+ * 原来那一行一字不差还在，就是那里；这次新写出来的另一行里有同样的话，而且那一行更像（或一样像）原来的，说不准是哪处，回答 null。
+ * 引文自己被改写掉了也这样看：换算到的可能是不相干的另一行。
+ */
+export function realign(before, after, was, now) {
+  const quote = before.slice(was.start, was.end);
+  const [old, here] = [rowAt(before, was), rowAt(after, now)];
+  if (old.row === here.row && old.at === here.at) return now;
+  const first = after.indexOf(quote);
+  if (first < 0 || (first === now.start && after.indexOf(quote, first + 1) < 0)) return now;
+  const kin = sameRows(before, old);
+  const kept = sameRows(after, old).filter((start) => start !== now.start);
+  const index = kin.indexOf(was.start);
+  if (index >= 0 && kept.length === kin.length) return { start: kept[index], end: kept[index] + quote.length };
+  const mine = similarity(nearby(here, quote.length), nearby(old, quote.length));
+  return rivalled(before, after, quote, now, old, mine) ? null : now;
 }
 
 /** 改动段有没有碰到这一段（插在里面也算，紧挨着不算）。 */
@@ -147,10 +258,15 @@ export function follow(anchor, before, after, hunks = textHunks(before, after)) 
   if (!found) return null;
   let start = mapStart(hunks, found.start);
   let end = mapEnd(hunks, found.end);
-  if (end <= start) {
+  // 只剩下空白也是没了：不把批注挂在一个空行上。
+  if (end <= start || (after.slice(start, end).trim() === '' && before.slice(found.start, found.end).trim() !== '')) {
     const moved = exact(after, anchor);
     if (!moved) return null;
     ({ start, end } = moved);
+  } else {
+    // 引文原样还在（可能对错了行）；或者原处换成了别的字，而那一行整个挪走了：看看前后文认得出的那处。
+    const same = exact(after, makeAnchor(before, found.start, found.end), { start, end });
+    if (same) ({ start, end } = same);
   }
   const span = wholeSpan(after, start, end);
   return { anchor: makeAnchor(after, span.start, span.end), ...span };

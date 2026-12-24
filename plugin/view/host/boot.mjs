@@ -1,11 +1,14 @@
-// 视图的启动顺序：记下平台原本的表现并垫上（shims）→ 外壳 → 入口：这个会话上次打开过白板就直接打开它，否则（或打不开）选一个，
-// 交给模块打开（files 服务的 /open），经请求取它的快照（事件流随后在后台连，启动不等它），记下「上次打开」（不等它）；Worker 脚本和编辑器入口一开始就去取，和这些并行
-// → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，db 接模块的缓冲层，comments 接模块里的批注，history 接模块的版本，proposals 接助手的可调方案）→ 加载 OA 编辑器。
+// 视图的启动顺序：记下平台原本的表现并垫上（shims）→ 外壳 → 首页（entry.mjs）：这个会话上次打开过文件就直接打开它，否则（或打不开）选一个。
+// 定了打开哪个，才按路径取格式说明（formats/），下面用哪个编辑器、接哪些能力、怎么称呼都从它问：
+// 交给模块打开（files 服务的 /open），经请求取它的快照（事件流随后在后台连，启动不等它），记下「上次打开」（不等它）；Worker 脚本和编辑器入口这时就去取，和这些并行
+// → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，给哪几项由格式说明定）→ 加载这种格式的编辑器。
 // 每一步（含入口的列出、新建示例、清掉上次打开）经 startup.mjs 记录、限时：某一步过了上限，外壳写明它已等多久、给「重新载入」「关掉视图」，
 // 自动存一份诊断，这一步照常等，回答到了就接着装完；启动出错才停下。
-// 编辑器模块只载入一次。每次打开调用它的 mount，切换前同步卸载。
-import { connectBoard, createCapabilities, resendAsk } from './capabilities/index.mjs';
-import { bindContexts, chooseBoard } from './entry.mjs';
+// 每种格式的编辑器只载入一次，别的格式的一个字节都不取。每次打开调用它的 mount，切换前同步卸载；两种编辑器的样式表都管 html、body，只让正在用的那份生效；
+// 样式表插进来时，只有它的格式正用着才开，换走、退回首页都关掉，迟到的不会盖到别的上面。
+import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
+import { bindContexts, chooseFile } from './entry.mjs';
+import { formatFor } from './formats/index.mjs';
 import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
@@ -13,23 +16,23 @@ import { installShims, installWorkers } from './shims.mjs';
 import { startup } from './startup.mjs';
 
 const platform = window.__codaArtifacts;
-const EDITOR = './editor/index.html';
-const WORKERS = './editor/workers.json';
 
 /** 相对 view/ 的路径 → 地址。 */
 const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 
-/** 按编辑器入口（`page`：它的 HTML）加载样式表和 <script type="module">，等脚本都载入完。 */
-async function loadEditor(page) {
-  const entry = resolve(EDITOR);
-  const html = await page;
+/** 按编辑器入口（`own.page`：它的 HTML，`editor`：格式说明的 editor）加载样式表和 <script type="module">，等脚本都载入完。样式表放进 `own.styles`。 */
+async function loadEditor(own, editor) {
+  const entry = resolve(editor.page);
+  const html = await own.page;
   const parsed = new DOMParser().parseFromString(html, 'text/html');
   for (const link of parsed.querySelectorAll('link[rel="stylesheet"][href]')) {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
     style.crossOrigin = '';
     style.href = new URL(link.getAttribute('href'), entry).href;
+    style.media = mediaOf(own); // 等入口页的时候可能已经换走了
     document.head.append(style);
+    own.styles.push(style);
   }
   const loaded = [];
   for (const script of parsed.querySelectorAll('script[type="module"][src]')) {
@@ -44,7 +47,29 @@ async function loadEditor(page) {
     document.head.append(module);
   }
   await Promise.all(loaded);
-  return window.codaBoard;
+  return window[editor.global];
+}
+
+const editors = new Map(); // 格式名 → { page, workers, styles, loaded }，取过的留着
+let using = null; // 正用着的那一个；首页上、换文件的途中没有
+
+/** 这种格式的编辑器；第一次用到时开始取它的入口页。 */
+function editorOf(format) {
+  let own = editors.get(format.name);
+  if (!own) {
+    const page = fetch(resolve(format.editor.page)).then((response) => response.text());
+    page.catch(() => {});
+    editors.set(format.name, (own = { page, workers: null, styles: [], loaded: null }));
+  }
+  return own;
+}
+
+const mediaOf = (own) => (own === using ? 'all' : 'not all');
+
+/** 只让 `own` 的样式表生效（null：都关掉），之后才插进来的也照这个。用 media 开关，不重新取。 */
+function useStyles(own) {
+  using = own;
+  for (const one of editors.values()) for (const style of one.styles) style.media = mediaOf(one);
 }
 
 /** 编辑器挂上了：#root 里有了子元素。 */
@@ -64,13 +89,10 @@ const editorMounted = (signal) => new Promise((done) => {
 // 冻结的运行时只安装一次。use() 每次取当前命名空间，旧编辑器拿到的对象始终绑定旧文件。
 const runtime = {};
 const template = document.body.cloneNode(true);
-let workers;
-let editorPage;
-let editor;
 
 bindContexts(window.coda, async ({ session, path, generation, signal, current }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
-  const trace = { ...platform, marks: { start: performance.now() } };
+  const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
   let shell;
   let unmount;
@@ -83,6 +105,7 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
   });
   signal.addEventListener('abort', () => {
     unmount?.();
+    useStyles(null);
     for (const name of Object.keys(runtime)) delete runtime[name];
     document.body.replaceChildren(...template.cloneNode(true).childNodes);
   }, { once: true });
@@ -94,42 +117,53 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     if (!current()) return;
     shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation }));
     if (!current()) return;
-    editorPage ??= fetch(resolve(EDITOR)).then((response) => response.text());
-    editorPage.catch(() => {});
-    const ready = boot.step('workers', async () => {
-      await (workers ??= installWorkers(platform, resolve(WORKERS)));
-      trace.workerScripts = platform.workerScripts;
-    });
-    ready.catch(() => {});
     const last = session && !path ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let remembered = Promise.resolve();
-    const { meta, db, comments, history, proposals } = await chooseBoard({
+    let format, own, ready; // 现在打开的（或正在试的）这一种
+    const { meta, ...parts } = await chooseFile({
       session, path, signal, last,
       step: boot.step,
       forget: () => boot.step('forget', () => call('boards/forget', { session }, { signal })),
       async open(path) {
-        const meta = await boot.step('open', () => call('files/open', { session, path }, { signal }));
-        signal.throwIfAborted();
-        const board = await boot.step('snapshot', () => connectBoard({
-          id: meta.id, session, target: shell.target, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
-        }));
-        signal.throwIfAborted();
-        // 记不下只是下次要从入口选，所以不等它；「换一个白板」等它落定再清（外壳的 setFile）。
+        trace.format = format = formatFor(path);
+        shell.setFormat(format);
+        own = editorOf(format);
+        ready = format.editor.workers ? boot.step('workers', async () => {
+          await (own.workers ??= installWorkers(platform, resolve(format.editor.workers)));
+          trace.workerScripts = platform.workerScripts;
+        }) : Promise.resolve();
+        ready.catch(() => {});
+        let meta, connected;
+        try {
+          meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
+          signal.throwIfAborted();
+          connected = await boot.step('snapshot', () => connectFile({
+            id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
+          }));
+          signal.throwIfAborted();
+        } catch (error) {
+          // 退回首页：栏上不留这个文件的叫法。
+          if (current()) shell.setFormat(trace.format = null);
+          throw error;
+        }
+        // 记不下只是下次要从首页选，所以不等它；「换一个文件」等它落定再清（外壳的 setFile）。
         remembered = boot.track('remember', call('boards/remember', { session, id: meta.id }));
-        return { meta, ...board };
+        return { meta, ...connected };
       },
     });
     if (!current()) return;
-    boot.chosen(); // 入口里还没回答的列出白板等不再等
+    const { db, comments } = parts;
+    boot.chosen(); // 首页里还没回答的列出文件等不再等
     shell.setFile(meta.path, remembered);
     shell.setSessions(() => call('boards/sessions', { session, id: meta.id }, { signal }));
     trace.sync = db.sync;
-    trace.board = { name: meta.path, ids: db.initial.documents.filter((doc) => doc.path.startsWith('elements/')).map((doc) => doc.path.slice('elements/'.length)) };
+    Object.assign(trace, format.inspect({ path: meta.path, documents: db.initial.documents }));
     await ready;
     if (!current()) return;
     await boot.step('runtime', () => {
-      const capabilities = createCapabilities({ db: db.capability, comments: comments.capability, history: history.capability, proposals: proposals.capability, id: meta.id, session, signal, target: shell.target });
+      const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target });
       shell.setDeliveries({
         load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
         resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),
@@ -140,11 +174,15 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();
-    const board = await boot.step('editor-load', () => (editor ??= loadEditor(editorPage)));
+    useStyles(own);
+    const editor = await boot.step('editor-load', () => (own.loaded ??= loadEditor(own, format.editor)));
     if (!current()) return;
     await boot.step('editor', () => {
-      unmount = board.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
-      shell.setHistory(board.history);
+      unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
+      shell.setHistory(editor.history);
+      shell.setComments(editor.comments);
+      shell.setModes(editor.modes);
+      shell.setSteps(editor.steps);
       return editorMounted(signal);
     });
     if (current()) boot.done();

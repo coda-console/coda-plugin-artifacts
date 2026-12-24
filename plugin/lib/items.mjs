@@ -24,8 +24,8 @@ export const isEnded = (round) => (round.end !== undefined ? round.end !== null 
 export const isWithdrawn = (round) => round.state === STATES.withdrawn;
 
 /** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at }], end: null | { state, at, reason, inferred } }。 */
-export function newRound({ round, base, letter }) {
-  return { round, base, letters: [letter], end: null };
+export function newRound({ round, base, letter, location }) {
+  return { round, base, letters: [letter], end: null, ...(location === undefined ? {} : { location }) };
 }
 
 /**
@@ -110,12 +110,13 @@ export function planRound(records = [], floor = 0) {
  * 投递返回后落账：这封信（`letter`）写的是 `planned.round` 那一轮。
  * - 那一轮已经在账上（重发；或同一线程同时交给两个会话，别的交出先落了账；原收件人已经报了结果）：把这封信记在它的信里，别的都不动——
  *   信里写的就是这个编号，agent 会按它写入、回报，账上要查得到每一封送达的信；
- * - 否则新开这一轮（编号要正好是账上最大轮次和 `floor`——版本记录里出现过的最大轮次——里较大的加一，对不上就不记）：基准版本取这一刻的文件版本 `base`，同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
+ * - 否则新开这一轮（编号要正好是账上最大轮次和 `floor`——版本记录里出现过的最大轮次——里较大的加一，对不上就不记）：基准版本取这一刻的文件版本 `base`
+ *   （`location` 给了就一起记：这一刻锚在哪，锚点提示从基准版本起跟着它走），同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
  *   这样每个线程任何时候最多只有一轮没结束，而且就是最后一轮。
  * 回答：true（记上了）、false（落账时账上的轮次已经对不上，比如线程被删又重建，不记）、WITHDRAWN（信里写的那一轮已被撤回，不记）。`list`：这个线程在账上的数组（会被改）。
  */
 export const WITHDRAWN = 'withdrawn';
-export function bookLetter(list, planned, { letter, from, to, at, base, floor = 0 }) {
+export function bookLetter(list, planned, { letter, from, to, at, base, floor = 0, location }) {
   const existing = list.find((one) => one.round === planned.round);
   if (existing) {
     // 信里写的那一轮在投递期间被人撤回了：撤回算数，这封信不记（线程已经回到待交队列，要交就重新交出，新开一轮）。信已经送到会话，收件人带这个编号写入会被拒绝（attribute）。
@@ -125,7 +126,7 @@ export function bookLetter(list, planned, { letter, from, to, at, base, floor = 
   }
   if (planned.round !== Math.max(0, ...list.map((one) => one.round), floor) + 1) return false;
   for (const open of list.filter((one) => !isEnded(one))) endRound(open, STATES.done, { at, reason: null, inferred: true });
-  list.push(newRound({ round: planned.round, base, letter: { letter, from, to, at } }));
+  list.push(newRound({ round: planned.round, base, location, letter: { letter, from, to, at } }));
   return true;
 }
 

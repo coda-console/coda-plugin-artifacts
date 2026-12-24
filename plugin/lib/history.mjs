@@ -14,6 +14,8 @@
 // - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。
 // - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、inputs）；
 //   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
+// - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
+//   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -46,6 +48,8 @@ const itemOf = ({ item, inferred }) => (typeof item === 'string' && item ? { ite
 
 /** 没产生版本的提交单记一行的 type。 */
 export const OPERATION = 'operation';
+
+const isWriteId = (value) => typeof value === 'string' && value !== '' && value.length <= 128;
 
 // 版本带的提交信息：没有操作编号的什么都不带，输出和以前一样。
 // 方案信息不全的（记录被改过）当没有：这一版照常算，只是不当采纳方案看。
@@ -118,6 +122,7 @@ async function readBatches(state, id) {
   let written = null;
   const notes = [];
   let disk = [];
+  const unsettled = new Map(); // 批编号 → 批：还没有写回标记结清的、带写入编号的批
   let intent = null;
   // jsonl.mjs 只交回以换行结尾、读得成 JSON 的行（追加时中断留下的半行、残行、「#」分隔都不算）。
   // 带 blobs: 1 的行解开引用，旧格式的行把大字符串换成带原文的 BlobRef：之后都在内存里的样子上比较（blobs.mjs）。
@@ -131,7 +136,16 @@ async function readBatches(state, id) {
     if (entry.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) {
       written = { hash: entry.hash, v: entry.v };
       disk = [];
+      // 标记只结清它那一版和之前的批：补记的标记（buffer.mjs 的 record）排得再靠后，也不说明比它新的批写进去了。
+      for (const [id, batch] of unsettled) if (batch.lines.get(0).v <= entry.v) unsettled.delete(id);
       intent = null;
+    }
+    if (entry.type === 'conflict') {
+      // 只看写的人点名的文档：规整顺带改的那些（normalized，如加删元素带出来的顺序）记了冲突，点名的内容照样写进去了。
+      for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => !one.normalized && one.path === entry.path)) batch.superseded = true;
+    }
+    if (entry.type === 'recovery_skipped') {
+      for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => one.v > entry.written && one.v <= entry.head)) batch.superseded = true;
     }
     if (entry.type === WRITING && typeof entry.hash === 'string' && isCount(entry.v)) {
       // temp、was 是文件身份（旧记录、平台给不出可靠 inode 时没有）：要写出去的临时文件，和那时的正式文件。
@@ -151,14 +165,15 @@ async function readBatches(state, id) {
     if (!batches.has(entry.b)) batches.set(entry.b, { n: entry.n, lines: new Map() });
     const batch = batches.get(entry.b);
     if (!batch.lines.has(entry.i)) batch.lines.set(entry.i, entry); // 补记时同一行可能写了两次
+    if (entry.i === 0 && isWriteId(entry.writeId)) unsettled.set(entry.b, batch);
   }
   const versions = new Map();
-  for (const { n, lines } of batches.values()) {
+  for (const { n, lines, superseded } of batches.values()) {
     if (lines.size !== n || ![...lines.keys()].every((i) => i >= 0 && i < n)) continue; // 只写了一半
     const entries = [...lines.values()].sort((a, b) => a.i - b.i);
     const [first] = entries;
     versions.delete(first.v);
-    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), entries });
+    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
   }
   const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent };
   logs.delete(path);

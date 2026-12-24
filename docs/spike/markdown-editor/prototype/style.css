@@ -24,6 +24,8 @@ button { cursor: pointer; }
 .demo span { color: var(--dim); margin-right: 2px; }
 .demo button { min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; }
 .demo button:active { background: var(--line); }
+.demo button[aria-pressed="true"] { border-color: var(--dim); background: var(--line); }
+.demo .group { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 
 .app { max-width: 760px; margin: 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 header { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
@@ -119,6 +121,12 @@ blockquote { margin: 4px 0 6px; padding-left: 8px; border-left: 2px solid var(--
 /* 删掉东西的接缝：左边缘一小截短线，不横过整行。 */
 .cm-line.tune-gap, .cm-line.tune-gap-end { background-image: linear-gradient(var(--tune-line), var(--tune-line)); background-repeat: no-repeat; background-size: 22px 2px; background-position: left top; }
 .cm-line.tune-gap-end { background-position: left bottom; }
+/* 另一种画法：原文划掉，留在原处。 */
+.tune-struck, .tune-struck-in { color: var(--dim); }
+.tune-struck { padding: 0 34px 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tune-struck > div { min-height: 1.75em; }
+.tune-struck-in { margin-right: 2px; }
+@media (min-width: 620px) { .tune-struck { padding: 0 56px 0 40px; } }
 .tuning .pins { visibility: hidden; }
 .tune-host { margin: 6px 0 0; }
 .card.with-panel { max-height: 64%; }

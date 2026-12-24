@@ -1,6 +1,6 @@
 // 重新载入视图（plugin/view/host/reload.mjs）：跳回入口用 location.replace(入口地址)，不用 location.reload()（Coda 客户端会取消它）；
-// 约 2 秒后页面还在就交出说明，有 coda.close 才给关掉视图的函数；「换一个白板」清不掉上次打开就不跳；新的一次开始时收起上一次的提示和计时器；
-// 有没保存的改动时「换一个白板」「重新打开」先页内确认（不跳、不清上次打开；等保存完只跳一次；存不了不无声地等；取消什么都不发生；再点以最后一次为准）。
+// 约 2 秒后页面还在就交出说明，有 coda.close 才给关掉视图的函数；「换一个文件」清不掉上次打开就不跳；新的一次开始时收起上一次的提示和计时器；
+// 有没保存的改动时「换一个文件」「重新打开」先页内确认（不跳、不清上次打开；等保存完只跳一次；存不了不无声地等；取消什么都不发生；再点以最后一次为准）。
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -39,51 +39,51 @@ test('跳转没发生：约 2 秒后交出说明，之前不交', (t) => {
   t.mock.timers.tick(STUCK_MS - 1);
   assert.equal(now(), null);
   t.mock.timers.tick(1);
-  assert.equal(now().text, '没能重新载入视图。关掉白板视图再打开就行。');
+  assert.equal(now().text, '没能重新载入视图。关掉视图再打开就行。');
   assert.equal(STUCK_MS, 2000);
 });
 
 test('说明：有 coda.close 才有关掉视图的函数；「上次打开已经清掉」只在清掉之后写', () => {
   let closed = 0;
   const withClose = stuckNotice({ forgotten: true, coda: { close: () => { closed += 1; } } });
-  assert.equal(withClose.text, '上次打开的白板已经清掉。没能重新载入视图。关掉白板视图再打开就行。');
+  assert.equal(withClose.text, '「上次打开」已经清掉。没能重新载入视图。关掉视图再打开就行。');
   withClose.close();
   assert.equal(closed, 1);
   const reopenOnly = stuckNotice({ forgotten: false, coda: {} });
-  assert.equal(reopenOnly.text, '没能重新载入视图。关掉白板视图再打开就行。');
+  assert.equal(reopenOnly.text, '没能重新载入视图。关掉视图再打开就行。');
   assert.equal(reopenOnly.close, null);
   assert.equal(stuckNotice({ forgotten: false, coda: undefined }).close, null);
 });
 
-test('换一个白板：清掉了才跳，被挡时说明写上已经清掉；清不掉不跳，写明原因', async (t) => {
+test('换一个文件：清掉了才跳，被挡时说明写上已经清掉；清不掉不跳，写明原因', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const ok = setup();
-  await ok.control.switchBoard(async () => {});
+  await ok.control.switchFile(async () => {});
   assert.deepEqual(ok.location.calls, [['replace', ENTRY]]);
   t.mock.timers.tick(STUCK_MS);
-  assert.match(ok.now().text, /^上次打开的白板已经清掉。/);
+  assert.match(ok.now().text, /^「上次打开」已经清掉。/);
   const bad = setup();
-  await bad.control.switchBoard(failing);
+  await bad.control.switchFile(failing);
   assert.deepEqual(bad.location.calls, []);
-  assert.deepEqual(bad.now(), { text: '没能清掉上次打开的白板，没有换：连不上插件模块', close: null });
+  assert.deepEqual(bad.now(), { text: '没能清掉「上次打开」，没有换：连不上插件模块', close: null });
   t.mock.timers.tick(STUCK_MS);
-  assert.equal(bad.now().text, '没能清掉上次打开的白板，没有换：连不上插件模块');
+  assert.equal(bad.now().text, '没能清掉「上次打开」，没有换：连不上插件模块');
 });
 
-test('先出现退路，再换一个白板且清不掉：看到的是失败原因，旧的退路不会再盖上来', async (t) => {
+test('先出现退路，再换一个文件且清不掉：看到的是失败原因，旧的退路不会再盖上来', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { control, now } = setup({ close() {} });
   control.reopen();
   t.mock.timers.tick(STUCK_MS);
   assert.match(now().text, /没能重新载入视图/);
-  await control.switchBoard(failing);
-  assert.deepEqual(now(), { text: '没能清掉上次打开的白板，没有换：连不上插件模块', close: null });
+  await control.switchFile(failing);
+  assert.deepEqual(now(), { text: '没能清掉「上次打开」，没有换：连不上插件模块', close: null });
   // 上一次的计时器还没到点时就开始新的一次：它被停掉，不会盖住失败原因。
   control.reopen();
   t.mock.timers.tick(STUCK_MS - 1);
-  await control.switchBoard(failing);
+  await control.switchFile(failing);
   t.mock.timers.tick(STUCK_MS);
-  assert.deepEqual(now(), { text: '没能清掉上次打开的白板，没有换：连不上插件模块', close: null });
+  assert.deepEqual(now(), { text: '没能清掉「上次打开」，没有换：连不上插件模块', close: null });
 });
 
 test('两次清除重叠、第一次比第二次晚返回：看到的是第二次的结果', async (t) => {
@@ -99,23 +99,23 @@ test('两次清除重叠、第一次比第二次晚返回：看到的是第二�
     const { location, control, now } = setup({ close() {} });
     const first = deferred();
     const second = deferred();
-    const one = control.switchBoard(() => first.promise);
-    const two = control.switchBoard(() => second.promise);
+    const one = control.switchFile(() => first.promise);
+    const two = control.switchFile(() => second.promise);
     second.reject(new Error('第二次清不掉'));
     await two;
     first.resolve();
     await one;
     assert.deepEqual(location.calls, []);
     t.mock.timers.tick(STUCK_MS);
-    assert.deepEqual(now(), { text: '没能清掉上次打开的白板，没有换：第二次清不掉', close: null });
+    assert.deepEqual(now(), { text: '没能清掉「上次打开」，没有换：第二次清不掉', close: null });
   }
   // 第一次清不掉（晚到），第二次清掉了：只跳一次，到点出第二次的退路，不出第一次的失败原因。
   {
     const { location, control, now } = setup({ close() {} });
     const first = deferred();
     const second = deferred();
-    const one = control.switchBoard(() => first.promise);
-    const two = control.switchBoard(() => second.promise);
+    const one = control.switchFile(() => first.promise);
+    const two = control.switchFile(() => second.promise);
     second.resolve();
     await two;
     first.reject(new Error('第一次清不掉'));
@@ -123,7 +123,7 @@ test('两次清除重叠、第一次比第二次晚返回：看到的是第二�
     assert.deepEqual(location.calls, [['replace', ENTRY]]);
     assert.equal(now(), null);
     t.mock.timers.tick(STUCK_MS);
-    assert.equal(now().text, '上次打开的白板已经清掉。没能重新载入视图。关掉白板视图再打开就行。');
+    assert.equal(now().text, '「上次打开」已经清掉。没能重新载入视图。关掉视图再打开就行。');
   }
 });
 
@@ -137,7 +137,7 @@ test('视图代码里没有 location.reload(', async () => {
   for (const name of files) assert.ok(!(await readFile(join(view, name), 'utf8')).includes('location.reload('), name);
 });
 
-// 0.1.2 第 4 块：换一个白板、重新打开前，编辑器里还有没保存的改动就先页内确认（不用 confirm()：视图的框没有 allow-modals）。
+// 0.1.2 第 4 块：换一个文件、重新打开前，编辑器里还有没保存的改动就先页内确认（不用 confirm()：视图的框没有 allow-modals）。
 // 保存状态用可控的 `unsaved`、`status`，不靠固定等待：改它之后调 refresh()，就像外壳在保存状态变了时做的。
 const settling = { settling: true, lost: 0 };
 const confirming = (initial = null, coda = {}) => {
@@ -159,7 +159,7 @@ const confirming = (initial = null, coda = {}) => {
 
 test('确认的文字：写明会丢、栏上现在的状态；存不了的也说；没有「等保存完」可选时不给这一项', () => {
   const both = leaveNotice({ kind: 'switch', info: { settling: true, lost: 2 }, status: '保存中 · 有 2 处改动存不了，不再重试：太长', waiting: false });
-  assert.equal(both.text, '还有改动没保存完，有 2 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉（栏上：保存中 · 有 2 处改动存不了，不再重试：太长）。');
+  assert.equal(both.text, '还有改动没保存完，有 2 处改动存不了、不会再重试。现在换一个文件，没保存的改动会丢掉（栏上：保存中 · 有 2 处改动存不了，不再重试：太长）。');
   assert.deepEqual(both.choices.map((choice) => choice.label), ['放弃改动，现在切换', '取消'], '有存不了的：等不到，不提供「等」');
   const plain = leaveNotice({ kind: 'switch', info: settling, status: '保存中', waiting: false });
   assert.deepEqual(plain.choices.map((choice) => choice.label), ['等保存完再切换', '放弃改动，现在切换', '取消']);
@@ -171,7 +171,7 @@ test('确认的文字：写明会丢、栏上现在的状态；存不了的也�
   assert.deepEqual(waiting.choices.map((choice) => choice.label), ['放弃改动，现在重新打开', '取消']);
 });
 
-test('没有没保存的改动：直接跳，不出现确认；「换一个白板」照常清掉上次打开再跳；重新打开直接跳', async (t) => {
+test('没有没保存的改动：直接跳，不出现确认；「换一个文件」照常清掉上次打开再跳；重新打开直接跳', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const one = confirming(null);
   await one.control.confirmSwitch(one.forget);
@@ -190,7 +190,7 @@ test('有没保存的改动：不跳、不清「上次打开」，出现确认�
   await control.confirmSwitch(forget);
   assert.deepEqual(location.calls, []);
   assert.deepEqual(forgets, []);
-  assert.match(open().text, /^还有改动没保存完。现在换一个白板，没保存的改动会丢掉/);
+  assert.match(open().text, /^还有改动没保存完。现在换一个文件，没保存的改动会丢掉/);
   choose('cancel');
   assert.equal(asked.at(-1), null);
   model.unsaved = null; // 保存好了
@@ -223,7 +223,7 @@ test('选「等保存完」：保存好才跳，只跳一次，之后的状态�
   const { location, forgets, model, control, forget, open, choose, ids } = confirming(settling);
   await control.confirmSwitch(forget);
   choose('wait');
-  assert.match(open().text, /^正在等改动保存完，保存好就换一个白板（栏上：保存中）/);
+  assert.match(open().text, /^正在等改动保存完，保存好就换一个文件（栏上：保存中）/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   model.status = '保存中（还有一处）';
   control.refresh();
@@ -258,7 +258,7 @@ test('等的过程中变成存不了：不无声地等，退回确认（不再�
   model.unsaved = { settling: false, lost: 1 };
   model.status = '已保存 · 有 1 处改动存不了，不再重试：太长';
   control.refresh();
-  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个文件，没保存的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   assert.deepEqual(location.calls, []);
   // 之后又有改动在送，存不了的还在：不提供「等」（等不到），仍不跳。
@@ -276,7 +276,7 @@ test('等的过程中变成存不了：不无声地等，退回确认（不再�
 
 test('确认开着时又点一次：以最后一次为准；旧的等待作废，保存好后只跳一次、清「上次打开」不落空', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  // 先等「换一个白板」，又点「重新打开」：保存好后只重新打开，不清「上次打开」。
+  // 先等「换一个文件」，又点「重新打开」：保存好后只重新打开，不清「上次打开」。
   const one = confirming(settling);
   await one.control.confirmSwitch(one.forget);
   one.choose('wait');
@@ -291,12 +291,12 @@ test('确认开着时又点一次：以最后一次为准；旧的等待作废�
   await Promise.resolve();
   assert.deepEqual(one.location.calls, [['replace', ENTRY]]);
   assert.deepEqual(one.forgets, [], '后一次是「重新打开」，没有清「上次打开」');
-  // 先等「重新打开」，又点「换一个白板」：保存好后清一次再跳一次。
+  // 先等「重新打开」，又点「换一个文件」：保存好后清一次再跳一次。
   const two = confirming(settling);
   two.control.confirmReopen();
   two.choose('wait');
   await two.control.confirmSwitch(two.forget);
-  assert.match(two.open().text, /现在换一个白板/);
+  assert.match(two.open().text, /现在换一个文件/);
   two.choose('wait');
   two.model.unsaved = null;
   two.control.refresh();
@@ -313,7 +313,7 @@ test('确认开着时又点一次：以最后一次为准；旧的等待作废�
   three.model.unsaved = null;
   three.control.refresh(); // 第二次还没选「等」：保存好了也不自己跳
   assert.deepEqual(three.location.calls, []);
-  assert.match(three.open().text, /^改动都保存好了，可以换一个白板。/);
+  assert.match(three.open().text, /^改动都保存好了，可以换一个文件。/);
   assert.deepEqual(three.ids(), ['discard', 'cancel']);
   assert.equal(three.open().choices[0].label, '切换');
   three.choose('discard');
@@ -366,7 +366,7 @@ test('等保存时改的元素被别处删掉（编辑器报 dropped、把待发
   // 这一批被模块认作文档已被删掉：编辑器丢掉这处改动，待发清零，保存状态里是「有改动没存下，不再重试」。
   const dropped = { type: 'write-failed', error: { code: 'missing_document', message: '要改的文档已经不在了：elements/e8' }, paths: ['elements/e8'], dropped: true };
   send(dropped, { type: 'editor-sync', pending: 0, parked: [] });
-  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉（栏上：已保存 · 有改动没存下，不再重试/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个文件，没保存的改动会丢掉（栏上：已保存 · 有改动没存下，不再重试/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   assert.deepEqual(location.calls, []);
   assert.deepEqual(forgets, [], '没有清「上次打开」');
@@ -419,7 +419,7 @@ test('等保存结束后清「上次打开」的这一段里用户又改了东�
   await slow[0].promise;
   await Promise.resolve();
   assert.deepEqual(location.calls, [], '有没保存的改动，不跳');
-  assert.match(open().text, /^还有改动没保存完。现在换一个白板/);
+  assert.match(open().text, /^还有改动没保存完。现在换一个文件/);
   assert.deepEqual(ids(), ['wait', 'discard', 'cancel']);
   choose('wait');
   send({ type: 'editor-sync', pending: 0, parked: [] });
@@ -431,7 +431,7 @@ test('等保存结束后清「上次打开」的这一段里用户又改了东�
   assert.equal(open(), null);
 });
 
-test('没有没保存的改动时点「换一个白板」，清「上次打开」的这一段里又改了东西：同样不跳；选「放弃」的不再核对', async (t) => {
+test('没有没保存的改动时点「换一个文件」，清「上次打开」的这一段里又改了东西：同样不跳；选「放弃」的不再核对', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { location, control, send, open, choose } = withSaveState();
   let finish;
@@ -459,14 +459,14 @@ test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认
   // A 被模块认作文档已被删掉、编辑器丢掉它；B 还在待发（pending 1）。
   const dropped = { type: 'write-failed', error: { code: 'missing_document', message: '要改的文档已经不在了：elements/a' }, paths: ['elements/a'], dropped: true };
   send(dropped, { type: 'editor-sync', pending: 1, parked: [] });
-  assert.match(open().text, /^还有改动没保存完，有 1 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉/);
+  assert.match(open().text, /^还有改动没保存完，有 1 处改动存不了、不会再重试。现在换一个文件，没保存的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel'], '作废了，不再提供「等」');
   assert.deepEqual(location.calls, []);
   // B 写回成功，A 的丢失提示仍在。
   send({ type: 'write-start' }, receipt(2, 'elements/b'), { type: 'saved', seq: 2 }, { type: 'editor-sync', pending: 0, parked: [] });
   assert.deepEqual(location.calls, []);
   assert.deepEqual(forgets, []);
-  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个白板，没保存的改动会丢掉/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在换一个文件，没保存的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   t.mock.timers.tick(STUCK_MS);
   assert.deepEqual(location.calls, []);
@@ -479,17 +479,17 @@ test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认
 
 test('确认的说法和后果一致：只有 held（模块已收下、没写进文件）不说会丢、不叫「放弃改动」；会丢的和 held 并存时各说各的', () => {
   const heldOnly = leaveNotice({ kind: 'switch', info: { settling: false, lost: 0, held: true }, status: '写回失败：没有权限', waiting: false });
-  assert.equal(heldOnly.text, '改动已由插件收下，还没写进白板文件。现在换一个白板不会丢它们（栏上：写回失败：没有权限）。');
+  assert.equal(heldOnly.text, '改动已由插件收下，还没写进白板文件。现在换一个文件不会丢它们（栏上：写回失败：没有权限）。');
   assert.doesNotMatch(heldOnly.text, /会丢掉/);
   assert.deepEqual(heldOnly.choices.map((choice) => choice.label), ['切换', '取消']);
   const reopen = leaveNotice({ kind: 'reopen', info: { settling: false, lost: 0, held: true }, status: '写回失败', waiting: false });
   assert.deepEqual(reopen.choices.map((choice) => choice.label), ['重新打开', '取消']);
   assert.match(reopen.text, /现在重新打开不会丢它们/);
   const mixed = leaveNotice({ kind: 'switch', info: { settling: true, lost: 1, held: true }, status: '保存中', waiting: false });
-  assert.equal(mixed.text, '还有改动没保存完，有 1 处改动存不了、不会再重试。现在换一个白板，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢（栏上：保存中）。');
+  assert.equal(mixed.text, '还有改动没保存完，有 1 处改动存不了、不会再重试。现在换一个文件，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢（栏上：保存中）。');
   assert.deepEqual(mixed.choices.map((choice) => choice.label), ['放弃改动，现在切换', '取消']);
   const settlingHeld = leaveNotice({ kind: 'switch', info: { settling: true, lost: 0, held: true }, status: '保存中', waiting: false });
-  assert.match(settlingHeld.text, /^还有改动没保存完。现在换一个白板，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢/);
+  assert.match(settlingHeld.text, /^还有改动没保存完。现在换一个文件，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢/);
   assert.deepEqual(settlingHeld.choices.map((choice) => choice.id), ['discard', 'cancel']);
 });
 

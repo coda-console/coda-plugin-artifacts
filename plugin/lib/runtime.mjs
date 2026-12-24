@@ -1,7 +1,7 @@
 // 协作层的动作（docs/runtime.md 第 2 节）：snapshot、commit、receipt，和它们用到的依据、操作编号、采纳告知。和文件格式无关。
 // - 依据（第 3 节）按文件和会话记：最近一次完整读到的版本，或自己最近一次写成的版本，取较新的。存在状态目录的 files/<编号>/runtime.json：
-//   { v: 1, sessions: { <会话>: { basis?, tag?, heard?, at } } }（tag：那一版那一批的编号，版本记录换过、版本号又对上时靠它认出不是同一版；
-//   没有 tag 的旧记录只比版本号。heard：这个会话已确认听过的最后一次采纳的操作编号）。
+//   { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（tag：那一版那一批的编号，版本记录换过、版本号又对上时靠它认出不是同一版；
+//   没有 tag 的旧记录只比版本号。whole：最近一次把整份看全时的版本，见 hasSeenWhole。heard：这个会话已确认听过的最后一次采纳的操作编号）。
 //   写不进只留一条警告。没有这个文件、内容坏了、读不出来、这个会话被挤掉了，全都当没有记录：没有记录的会话只能新建，改、删已有内容要先读
 //   （带着 ifMatch 却没有记录，说明读过而记录没了，或哈希不是整份读来的），所以丢记录最多多读一遍。
 // - 依据只由读和核对过依据的写入往前走：没读过就新建成了的、同一编号重交的，不算读过。
@@ -91,7 +91,7 @@ export const unchangedSince = (given, session) => async ({ version, history }) =
 };
 
 export function createRuntime({ state, buffer }) {
-  const files = new Map(); // 文件编号 → Promise<Map(会话 → { basis?, tag?, heard?, at })>
+  const files = new Map(); // 文件编号 → Promise<Map(会话 → { basis?, tag?, whole?, heard?, at })>
   const queues = new Map();
   const streaks = new Map(); // 文件编号 + 会话 → 连着几次 stale（只在内存里）
   const telling = new Map(); // 文件编号 + 会话 → 已经告知、还没确认的最后一次采纳的操作编号
@@ -167,16 +167,21 @@ export function createRuntime({ state, buffer }) {
     }
   });
   // 依据只往新的走；记下的比现在的版本还新（换过状态目录）就以这次的为准。
-  const advance = async (id, session, version) => {
+  // `full`：这次是读，看全了（true）还是读到末尾但有读不出来的部分（false）；写成之后和只管依据的读不给。
+  // 依据和看全在一笔里写下：盘上不会出现依据前进了、旧的「看全过」还留着。
+  const advance = async (id, session, version, full) => {
     if (!isVersion(version)) return;
     const head = await buffer.version(id);
     const log = await readHistory(state, id).catch(() => null);
     const tagAt = (v) => (log ? tagOf(log, v) : undefined);
-    await update(id, session, ({ basis, tag }) => {
+    await update(id, session, ({ basis, tag, whole }) => {
       // 记下的依据还算数：不比现在的版本新，记录里那一版还是当时那一批。
       const valid = isVersion(basis) && basis <= head && (tag === undefined || tagAt(basis) === tag);
       const next = valid ? Math.max(basis, version) : version;
-      return next === basis && tagAt(next) === tag ? null : { basis: next, tag: tagAt(next) };
+      // 读到的比记下的依据旧（并发的读）：看全没有以新的那次为准。
+      const kept = valid ? whole : undefined;
+      const seen = full === undefined || next !== version ? kept : full ? version : undefined;
+      return next === basis && tagAt(next) === tag && seen === whole ? null : { basis: next, tag: tagAt(next), whole: seen };
     });
   };
 
@@ -199,8 +204,8 @@ export function createRuntime({ state, buffer }) {
   };
 
   return {
-    /** 这个会话完整读到了版本 `version`（读取的一方自己取了快照时用）。 */
-    read: (id, session, version) => advance(id, session, version),
+    /** 这个会话完整读到了版本 `version`（读取的一方自己取了快照时用）。`whole`：有整份覆盖写法的格式给，看全了没有。 */
+    read: (id, session, version, { whole } = {}) => advance(id, session, version, whole),
     /** 读一份（先核对磁盘），这个会话的依据记到读到的这一版。回答缓冲层的快照。 */
     async snapshot(id, { session }) {
       const snapshot = await buffer.snapshot(id, { checkDisk: true });
@@ -211,6 +216,17 @@ export function createRuntime({ state, buffer }) {
     basisOf: async (id, session) => {
       const { basis, tag } = await entryOf(id, session);
       return isVersion(basis) ? { version: basis, ...(tag === undefined ? {} : { tag }) } : null;
+    },
+    /**
+     * 看全过：这个会话把这份东西完整读到过（没有读不出来的部分）。整份覆盖的写法只给看全过的会话用（docs/runtime.md 第 3 节「没看过的内容不能覆盖」）。
+     * 记的是看全那一次的版本（`whole`，和依据在读的同一笔里写下）。之后别人改过由依据拦；自己的写入让依据往前走，但不算看过。
+     * 自己恢复出来的内容没看过：那一版之后版本记录里有恢复就不算数（取自版本记录，不靠另写一笔）。
+     */
+    async hasSeenWhole(id, session) {
+      const { whole } = await entryOf(id, session);
+      if (!isVersion(whole)) return false;
+      const log = await readHistory(state, id).catch(() => null);
+      return log !== null && !log.versions.some((one) => one.v > whole && one.restoredFrom);
     },
     /** 写成了：连着 stale 的次数清零。`version` 不为 null 就记为依据——只给核对过依据、产生了版本的写入传，没核对过的不算读过。 */
     async wrote(id, session, version) {

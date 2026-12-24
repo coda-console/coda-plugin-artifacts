@@ -1,0 +1,10 @@
+{
+  "id": "a3d5da264bbf25b21efbcf7b",
+  "project": {
+    "id": "project-1",
+    "name": "示例项目"
+  },
+  "checkout": "<WORKSPACE>",
+  "path": "notes.md",
+  "hash": "d5de03014c7d7e8193707c73647bfcb155a68bf0d08a5a847426ef6356a6f61a"
+}

@@ -1,59 +1,65 @@
-// 助手读、写 Markdown 的函数。和白板的工具（tools.mjs）一样经缓冲层、批注条目和改动告知，但现在还没进清单、没登记成工具
-// （没有界面时 .md 也还没登记）；TEXT_PROTOCOL 是以后要加进清单的声明，登记时照 tools.mjs 的写法接：
-// host.tools.handle(TEXT_KIND, 'read' | 'write', …) 里调 createTextTools 回答的两个函数。
+// 助手读、写 Markdown：协议 coda-artifacts/text@1（清单里的那一项和这里的 TEXT_PROTOCOL 一字不差，测试核对），由 tools.mjs 登记成工具。
+// 和白板的工具一样经缓冲层、批注条目和改动告知。
 //
 // - 写法一，局部替换（edits）：原文恰好出现一次才换，全成或全不成（text/edits.mjs）。
 // - 写法二，整份重写（content）：必须带读到的 hash，对不上不写。
-// - 两种写法都核对整份依据（docs/runtime.md 第 3 节）：这个会话读全（分段的合起来读全）或写成之后别人改过，回 stale、不写。
-//   没有依据记录（没读全过，或记录丢了）也回 stale（basis 为 null）、不写：两种写法都是改已有内容。
+// - 两种写法都是改已有内容：这个会话要把整份读过一遍（分段的接着读到底），并核对整份依据（docs/runtime.md 第 3 节）。读过或写成之后别人改过，
+//   回 stale、不写；没有依据记录（没读到底过，或记录丢了）也回 stale（basis 为 null）、不写。别人没改过就不用再读。
+// - 整份重写另要每一行都看到过（有一行太长读不出来的不算）；不够就不写，说清是哪几行。
 // - 写进缓冲层时总带现在的 hash 作 ifMatch：同一会话同时的另一次调用让内容变了（自己的版本不算别人改过），就照新的内容重来。
 // - 带操作编号重交：回答原来的结果（指纹按入参算，写出的整份每次不同）。
 // - 这批改动碰到别的批注锚着的文字不拒绝，在结果里列出（touchedAnchors）；处理自己这一条批注时，它的锚跟到新文字上。
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from './errors.mjs';
 import { registeredFile } from './files.mjs';
-import { readHistory } from './history.mjs';
+import { documentAt, readHistory } from './history.mjs';
 import { TEXT_PATH, markdownFormat } from './formats/markdown.mjs';
 import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
+import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
-import { follow, isAnchor, locate, touches } from './text/anchor.mjs';
-import { bare, lines } from './text/diff.mjs';
+import { follow, isAnchor, locate, realign, touches } from './text/anchor.mjs';
+import { bare, dominantEol, lines } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { cut, oneLine } from './text.mjs';
 
-export const TEXT_KIND = 'coda-artifacts/text@1';
+export { TEXT_KIND };
 export const MAX_EDITS = 50;
 const READ_LINES = 2000;
 const READ_CHARS = 60_000;
 const MAX_PAGED = 200; // 同时记着几个没读全的分段读
 const ATTEMPTS = 3;
+const LOOK_BACK = 20; // 找以前的换行写法时最多往回看几个版本
 const UNREADABLE = { missing: 'not_found', bad_file: 'bad_file', read_failed: 'unavailable', outside_workspace: 'outside_workspace' };
 
-const file = { type: 'string', minLength: 1 };
-const line = { type: 'integer', minimum: 1 };
+// 入参的长度、条数、行号范围由下面的函数核对，声明里不重复写（工具定义算字节）。
+const file = { type: 'string' };
+const line = { type: 'integer' };
 
-/** 以后加进清单 contributes.protocols 的那一项（另需 spec、status、resource，照白板的写法）。 */
+/** 清单 contributes.protocols 里的那一项（测试核对两处一字不差）。 */
 export const TEXT_PROTOCOL = Object.freeze({
   name: TEXT_KIND,
   title: '文档',
-  description: '会话工作目录里的 .md 文档。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。',
+  description: '会话工作目录里的 .md 文档。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。先读技能 markdown。',
+  spec: { type: 'object', properties: { name: { type: 'string', minLength: 1, title: '名称' } }, required: ['name'], additionalProperties: false },
+  status: { type: 'object', properties: {}, additionalProperties: false },
+  resource: { columns: ['name'], symbol: 'doc.text' },
   permissions: { use: { title: '读写会话工作目录里的 Markdown 文档', sessions: true, operations: ['read', 'write'] } },
   operations: {
     read: {
-      description: '读 Markdown：带行号的原文和整份的 hash。from、to 只读一段（行号，含两端）。行号和它后面的制表符不是原文。',
+      description: '读 .md：带行号的原文和整份 hash；行号和制表符不是原文。from、to 读一段。',
       input: { type: 'object', properties: { file, from: line, to: line }, required: ['file'], additionalProperties: false },
       result: { type: 'object' },
       safe: true,
     },
     write: {
-      description: '改 Markdown，全成或全不成。edits：几条 old→new，old 在文件里恰好出现一次、互不重叠；或用 content 整份重写，要带 read 的 hash。读后别人改过回 stale，读全再写。item：条目编号。operation：同号重交不重写。',
+      description: '改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号；operation 同号重交不重写。',
       input: {
         type: 'object',
         properties: {
           file,
-          item: { type: 'string', minLength: 1 },
-          edits: { type: 'array', minItems: 1, maxItems: MAX_EDITS, items: { type: 'object', properties: { old: { type: 'string', minLength: 1 }, new: { type: 'string' } }, required: ['old', 'new'], additionalProperties: false } },
+          item: { type: 'string' },
+          edits: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old', 'new'] } },
           content: { type: 'string' },
           hash: { type: 'string' },
           operation: { type: 'string' },
@@ -75,22 +81,36 @@ function numbered(text, from = 1, to = undefined) {
   const all = lines(text).map(bare);
   const end = Math.min(to ?? all.length, all.length);
   const out = [];
+  const long = []; // 太长、只给了开头的行号
   let chars = 0;
   let last = from - 1;
-  let clipped = false;
   for (let n = from; n <= end && out.length < READ_LINES; n += 1) {
     let row = all[n - 1];
     if (row.length > READ_CHARS) {
       row = `${cut(row, READ_CHARS)}…（这一行太长，截断了）`;
-      clipped = true;
+      long.push(n);
     }
     if (out.length > 0 && chars + row.length > READ_CHARS) break;
     chars += row.length;
     out.push(`${n}\t${row}`);
     last = n;
   }
-  return { totalLines: all.length, from, to: last, text: out.join('\n'), ...(clipped || last < end ? { truncated: true, ...(last < end ? { next: last + 1 } : {}) } : {}) };
+  return { part: { totalLines: all.length, from, to: last, text: out.join('\n'), ...(long.length > 0 || last < end ? { truncated: true, ...(last < end ? { next: last + 1 } : {}) } : {}) }, long };
 }
+
+// 读过的几段（按起始行排好）之外，1～total 里还有哪些行没读：[[起, 止]…]。
+function unread(ranges, total) {
+  const gaps = [];
+  let next = 1;
+  for (const [from, to] of ranges) {
+    if (from > next) gaps.push([next, Math.min(from - 1, total)]);
+    next = Math.max(next, to + 1);
+  }
+  gaps.push([next, total]);
+  return gaps.filter(([from, to]) => from <= to);
+}
+
+const spans = (gaps) => `${gaps.slice(0, 5).map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`)).join('、')}${gaps.length > 5 ? ' 等' : ''}`;
 
 const eolOf = (text) => {
   const crlf = text.split('\r\n').length - 1;
@@ -111,18 +131,28 @@ export function createTextTools({ host, buffer, comments }) {
   const state = host.stateDir;
   const notices = createNotices({ state, buffer, comments, toolName: host.toolName });
   const runtime = runtimeFor(buffer, state);
-  const paged = new Map(); // 文件编号 + 会话 → { version, ranges }：这一版分段读过哪些行
-  // 这次读完之后，版本 version 是不是整份都读过了：各段合起来从第 1 行连到末行才算。
-  function readWhole(key, version, { from, to, totalLines }) {
-    const before = paged.get(key);
-    const ranges = [...(before?.version === version ? before.ranges : []), [from, to]].sort((a, b) => a[0] - b[0]);
-    let end = 0;
-    for (const [start, last] of ranges) if (start <= end + 1) end = Math.max(end, last);
+  const paged = new Map(); // 文件编号 + 会话 → { version, ranges, long }：这一版分段读过哪些行、哪些行太长没读出来
+  const keyOf = (id, session) => `${id}\0${session}`;
+  // 记下这次读到的一段。回答 { all（各段合起来从第 1 行连到末行）, whole（而且没有读不出来的行） }。
+  function readPart(key, version, { from, to, totalLines }, long) {
+    const before = paged.get(key)?.version === version ? paged.get(key) : null;
+    const ranges = [...(before?.ranges ?? []), [from, to]].sort((a, b) => a[0] - b[0]);
+    const unreadable = new Set([...(before?.long ?? []), ...long]);
+    const all = unread(ranges, totalLines).length === 0;
     paged.delete(key);
-    if (end >= totalLines) return true;
-    paged.set(key, { version, ranges });
+    if (!all || unreadable.size > 0) paged.set(key, { version, ranges, long: unreadable });
     while (paged.size > MAX_PAGED) paged.delete(paged.keys().next().value);
-    return false;
+    return { all, whole: all && unreadable.size === 0 };
+  }
+  // 没看全却要整份重写时的回答：还差哪几行，或哪一行读不出来。
+  // `since`：依据记录。没有记录时两种写法都写不成；有记录、只是没看全时拦的只是整份重写。
+  function notSeen(key, version, text, since) {
+    const read = paged.get(key)?.version === version ? paged.get(key) : null;
+    if (read?.long.size > 0) return `整份没写：第 ${[...read.long].slice(0, 5).join('、')} 行太长，读不全，这份文档不能整份重写。用 edits 改要改的地方（同样要先读到末尾）。`;
+    const gaps = unread(read?.ranges ?? [], lines(text).length);
+    const missing = gaps.length > 0 ? `还差第 ${spans(gaps)} 行没读` : '这个会话还没读过它';
+    const need = since === null ? '改已有内容前要把整份读过一遍（edits 和 content 一样）' : '整份重写要先看全现在这一版';
+    return `整份没写：${need}，${missing}（用 from、to 接着读到底再写）。`;
   }
   const open = (input, session) => buffer.open({ session, path: input.file, only: markdownFormat });
   // 现在的整份文字（先以磁盘为准）：{ text, hash, version, problem }。
@@ -132,57 +162,87 @@ export function createTextTools({ host, buffer, comments }) {
     return { text: doc?.data.text ?? '', hash: doc?.sha256 ?? null, version, problem };
   };
 
-  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。改不成不影响已经写成的内容，回答 false。
-  async function saveAnchor(id, threadId, before, next) {
+  // 现在的文字里一个换行也没有（删到只剩一行）时，新写的行用这份文件以前的换行写法：往回找最近一个有换行的版本。
+  async function usualEol(id, text) {
+    if (dominantEol(text) !== null) return undefined;
     try {
-      const thread = await comments.thread(id, threadId);
-      if (isDeepStrictEqual(thread.location?.text, before)) await comments.move(id, threadId, thread.anchor, { ...thread.location, text: next });
-      return true;
+      const history = await readHistory(state, id, markdownFormat);
+      for (const { v } of history.versions.slice(-LOOK_BACK).reverse()) {
+        const eol = dominantEol((await documentAt(state, id, v, TEXT_PATH, history))?.text ?? '');
+        if (eol !== null) return eol;
+      }
     } catch (error) {
-      console.warn(`批注 ${threadId} 的锚没更新：${error.message}`);
-      return false;
+      console.warn(`查不到这份文档以前的换行写法：${error.message}`);
     }
+    return undefined;
+  }
+
+  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。存不上就抛错。
+  async function saveAnchor(id, threadId, before, next) {
+    const thread = await comments.thread(id, threadId);
+    if (isDeepStrictEqual(thread.location?.text, before)) await comments.move(id, threadId, thread.anchor, { ...thread.location, text: next });
   }
 
   // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
+  // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
   async function moveAnchors(id, threads, before, { text: after, hunks }, own) {
     const touched = [];
+    const failures = [];
     let mine = null;
-    for (const thread of threads) {
+    const move = async (thread) => {
       const anchor = thread.location?.text;
       const isOwn = thread.id === own;
       // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
-      if (!isAnchor(anchor) || (!isOwn && thread.status !== 'open')) continue;
+      if (!isAnchor(anchor) || (!isOwn && thread.status !== 'open')) return;
       const found = locate(before, anchor);
-      if (!found) continue;
+      if (!found) return;
       const hit = touches(hunks, found);
       const quote = oneLine(before.slice(found.start, found.end), 80);
       if (!isOwn && hit) {
         const now = locate(after, anchor);
         touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: lineAt(after, now.start) } : { status: 'detached' }) });
-        continue;
+        return;
       }
       // 别人的锚本来就只是凭前后文、模糊匹配找到的：不把这个猜测存下来。
-      if (!isOwn && found.how === 'fuzzy') continue;
+      if (!isOwn && found.how === 'fuzzy') return;
       const moved = follow(anchor, before, after, hunks);
       if (isOwn) mine = moved ? { status: hit ? 'followed' : 'kept', line: lineAt(after, moved.start), quote: oneLine(after.slice(moved.start, moved.end), 80) } : { status: 'detached', quote };
+      // 整份重写时重复的句子可能对错了行：拿不准就不替别人挪，锚照旧。
+      if (!isOwn && moved && realign(before, after, found, moved)?.start !== moved.start) return;
       // 别人的锚只是位置提示变了（前面插了几行）就不写：引文和前后文还认得出，省得每条批注都改一次账。
       const same = moved && ['quote', 'tail', 'prefix', 'suffix'].every((key) => moved.anchor[key] === anchor[key]);
-      if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) continue;
-      if ((await saveAnchor(id, thread.id, anchor, moved.anchor)) || !isOwn) continue;
-      // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
-      const now = locate(after, anchor);
-      mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
+      if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) return;
+      try {
+        await saveAnchor(id, thread.id, anchor, moved.anchor);
+      } catch (error) {
+        if (isOwn) {
+          // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
+          const now = locate(after, anchor);
+          mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
+        }
+        throw error;
+      }
+    };
+    for (const thread of threads) {
+      try {
+        await move(thread);
+      } catch (error) {
+        console.warn(`正文写成了，批注 ${thread.id} 的锚没处理成：${error.stack ?? error.message}`);
+        failures.push({ thread: thread.id, message: error.message });
+      }
     }
-    return { ...(mine ? { anchor: mine } : {}), ...(touched.length > 0 ? { touchedAnchors: touched } : {}) };
+    return { ...(mine ? { anchor: mine } : {}), ...(touched.length > 0 ? { touchedAnchors: touched } : {}), ...(failures.length > 0 ? { anchorFailures: failures } : {}) };
   }
 
   return {
     async read(input, session) {
       const meta = await open(input, session);
       const { text, hash, version, problem } = await current(meta.id);
-      const part = numbered(text, input.from, input.to);
-      if (readWhole(`${meta.id}\0${session}`, version, part)) await runtime.read(meta.id, session, version);
+      const { part, long } = numbered(text, input.from, input.to);
+      // 各段读全了就记依据；还要每一行都读得出来，才算看全过（整份重写用）。
+      // 读到末尾却有读不出来的行：依据前进到了这一版，以前的「看全过」对它不算数了。两样一笔记下。
+      const { all, whole } = readPart(keyOf(meta.id, session), version, part, long);
+      if (all) await runtime.read(meta.id, session, version, { whole });
       return {
         file: meta.path,
         hash,
@@ -248,16 +308,22 @@ export function createTextTools({ host, buffer, comments }) {
         if (UNREADABLE[problem?.code]) throw new BufferError(UNREADABLE[problem.code], `文件现在读不了，什么也没写：${problem.message}`);
         // 写过的编号：现在的内容已经带着那次改动，不能再按它对原文，直接回原来的结果。
         if (await recorded()) return written(await comments.agentWrite(meta.id, [], options));
+        // 整份重写而没看全过。连依据记录都没有时先说它：还差哪几行比「没有记录」说得清。
+        const unseen = content !== undefined && !(await runtime.hasSeenWhole(meta.id, session));
+        const since = await runtime.basisOf(meta.id, session);
+        if (unseen && since === null) return refuse(hash, notSeen(keyOf(meta.id, session), version, text, since));
         // 依据不成立（或没有记录：文本的写都是改已有内容）的先按 stale 回（原文对不上多半也是因为它）。真正的判定在 agentWrite 里和写入一起做。
         try {
-          await unchangedSince(await runtime.basisOf(meta.id, session), session)({ version, history: () => readHistory(state, meta.id, markdownFormat) });
+          await unchangedSince(since, session)({ version, history: () => readHistory(state, meta.id, markdownFormat) });
         } catch (error) {
           if (error.code !== 'stale') throw error;
           error.streak = runtime.staleAgain(meta.id, session);
           return staled(error);
         }
+        if (unseen) return refuse(hash, notSeen(keyOf(meta.id, session), version, text, since));
         if (content !== undefined && input.hash !== hash) return refuse(hash, '文件和你读到的不一样，整份没写。重新读，在现在的内容上改。');
-        const next = content !== undefined ? rewrite(text, content) : applyEdits(text, edits);
+        const usual = await usualEol(meta.id, text);
+        const next = content !== undefined ? rewrite(text, content, usual) : applyEdits(text, edits, usual);
         if (next.failures) return refuse(hash, `整批没写。${next.failures.map(describeFailure).join('；')}。`, { failures: next.failures });
         if (next.text === text) return refuse(hash, '改完和现在一样，没有写。');
         // 批注账读不了时照常写（和白板一样），只是没有锚可处理。

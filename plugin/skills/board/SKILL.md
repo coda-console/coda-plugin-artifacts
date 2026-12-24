@@ -5,13 +5,13 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 # 白板
 
-工作目录里的 `.board.json` 是 Open Artifacts 的白板单文件格式。人在会话侧栏的「白板」视图里编辑和批注；你用插件工具读写。两边的改动都经插件的缓冲层，一秒内出现在对方那里，停手约 300 毫秒后写回文件。
+工作目录里的 `.board.json` 是 Open Artifacts 的白板单文件格式。人在会话侧栏的「Artifacts」视图里编辑和批注；你用插件工具读写。两边的改动都经插件的缓冲层，一秒内出现在对方那里，停手约 300 毫秒后写回文件。
 
 **改白板用工具，不要直接编辑 `.board.json` 文件**：直接改文件会和人没写回的修改撞上，以文件为准，人的修改会被盖掉并弹提示。
 
 ## 工具
 
-`coda-artifacts_board_write` 修改已有白板，不能创建白板文件。要从空白开始，在会话侧栏打开「白板」，已有白板打开时先点「⋯」里的「换一个白板」。输入名称，点「新建白板」，再用 `<名称>.board.json` 作为 `file`。同名文件不会被覆盖。
+`coda-artifacts_board_write` 修改已有白板，不能创建白板文件。要从空白开始，在会话侧栏打开「Artifacts」，已经开着文件时先点标题，选「换一个文件」。输入名称，点「新建白板」，再用 `<名称>.board.json` 作为 `file`。同名文件不会被覆盖。
 
 工具分两组：`coda-artifacts_board_*` 读写白板（按白板格式）；`coda-artifacts_artifact_*` 管批注和版本，与文件格式无关，以后别的格式也用它们。入参和结果两组一样写。
 
@@ -228,7 +228,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 1. **什么时候给**：人说不准数值、想看着定（「太挤了」「给我看看」「我想自己调」），或者有几种都合理的做法要挑。要求说得清楚（「间距改成 32」「标题改蓝色」）、改错字、补内容，直接改，不给面板。
 2. **读说明书**：本技能目录的 `references/tweak-panel.md`——控件的写法、`compute` 能用什么、例子。动手写之前先读。
 3. **先试跑**：把面板写成一个 JSON 文件（`title`、`controls`、`compute`、`presets`），跑 `node <本技能目录>/scripts/try-proposal.mjs <面板.json> <某.board.json>`（可加 `--inputs '<JSON>'` 换取值）。它核对写法、按取值算一遍、打印改了哪些元素，不写任何东西。
-4. **交给人**：用 `coda-artifacts_artifact_propose`，`file` 是白板，`title`、`controls`、`compute`、`presets` 照那个 JSON 填。`thread` 和 `at` 只给一个：
+4. **交给人**：用 `coda-artifacts_artifact_propose`，`file` 是白板，`proposalFile` 填试过的那个 JSON（`compute` 单独写的，`computeFile` 填那个 `.js`），不用抄一遍；两个文件要在工作目录里，交完可以删。`thread` 和 `at` 只给一个：
    - **回一条批注**：`thread` 填信里的条目编号。这等于回复并报「已处理」，不用再调 `reply`；`say` 是说给人听的一句话，不给就用标题。
    - **没有批注、由你提**：`at` 填元素编号（一个或一组），插件在这些元素上替你开一条批注。
 

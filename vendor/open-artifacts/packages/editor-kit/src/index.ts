@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉 downloads.ts（只给整板导出用，导出已裁掉）和 collab/presence.ts（经 room 的在线状态，多人协作界面已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉 downloads.ts（只给整板导出用，导出已裁掉）和 collab/presence.ts（经 room 的在线状态，多人协作界面已裁掉）；加上从白板挪来的 coalesce.ts、restore-points.ts、side-panels.ts。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@openartifactsai/editor-kit`: the logic every artifact editor shares. This
  * entry is pure TypeScript (no JSX), so node's test runner loads it; the
@@ -10,6 +10,9 @@ export * from './collab/history-wiring.ts';
 export * from './collab/peer-colors.ts';
 export * from './collab/collab.ts';
 export * from './collab/pins.ts';
+export * from './collab/coalesce.ts';
+export * from './collab/restore-points.ts';
+export * from './collab/side-panels.ts';
 export * from './announce.ts';
 export * from './page-link.ts';
 export * from './stash.ts';

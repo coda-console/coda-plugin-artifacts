@@ -431,7 +431,7 @@ export async function proposalChecks(h) {
     equal('白板也回到采纳后的样子', await drawn(), start);
     await slideTo((88 - 16) / 104);
     await adopt();
-    await until('写着新的取值', async () => (await note()) === `已采纳 · 间距 ${wanted}`);
+    await until('写着新的取值', async () => (await note()) === `已采纳 · 间距：${wanted} px`);
     const { 'elements/c1': c1, 'elements/c4': c4 } = await docs();
     equal('间距正好是滑块上的数', c4.x - c1.x - 3 * 200, wanted * 3);
     await undo();
@@ -516,7 +516,7 @@ export async function proposalChecks(h) {
     await turn(-1);
     await shows('拨到 2 倍', 2 * one);
     await adopt();
-    await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍 2');
+    await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍：2');
     equal('写进去的是 2 倍', await gap(), 2 * one);
     // 第二次是从最早那一版算的：再重新载入，还是从那里算。
     await again();
@@ -524,7 +524,7 @@ export async function proposalChecks(h) {
     await turn(3);
     await shows('拨到 5 倍', 5 * one);
     await adopt();
-    await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍 5');
+    await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍：5');
     // 撤销、重做：白板回到哪一次采纳的样子，就从那一次的起点算。
     await undo();
     await until('撤销回到 2 倍', async () => (await gap()) === 2 * one);

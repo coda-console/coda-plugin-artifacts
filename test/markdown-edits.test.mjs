@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyEdits, rewrite } from '../plugin/lib/text/edits.mjs';
+import { toEditor } from '../plugin/lib/text/sync.mjs';
 import { random } from './support/random.mjs';
 
 const TEXT = '# 标题\n\n第一段说明现状。\n第二段说明做法。\n\n- 列表项 😀\n';
@@ -74,4 +75,47 @@ test('随机：原样重写不改一个字节；换掉唯一的一行，别的�
     const changed = apply(text, [{ old, new: `改过${at}` }]);
     assert.equal(changed.text, text.replace(old, `改过${at}`), JSON.stringify({ text, at }));
   }
+});
+
+// 文件里有单独的 \r（人看到的也是一行）时，换过的地方和前后拼起来不能凑出一个 \r\n，把两行并成一行。
+test('把单独的 \\r 后面那一行的字删光、插空行：不和它并成一个 \\r\\n', () => {
+  const edit = (text, old, next) => applyEdits(text, [{ old, new: next }]).text;
+  assert.equal(edit('a\rb\nc\n', 'b', ''), 'a\r\rc\n');
+  assert.equal(edit('a\rb\n\nc\n', 'b', ''), 'a\r\r\rc\n');
+  assert.equal(edit('a\rb\nc\n', 'b', '\nb'), 'a\r\rb\nc\n');
+  assert.equal(edit('a\rb\r\nc\r\n', 'b', ''), 'a\r\r\nc\r\n');
+  assert.equal(edit('ab\nc\n', 'b', '\r'), 'a\r\rc\n');
+});
+
+test('随机：三种换行混着，局部替换、整份重写之后，人看到的正好是改了的样子', () => {
+  const r = random(41);
+  const pieces = ['甲', '乙', '丙丁', '\r', '\n', '\r\n', '\r', '\n'];
+  // 一项一个换行：不让 \r、\n 两项挨着凑成一个。
+  const some = (n) => {
+    const parts = [];
+    while (parts.length < n) {
+      const part = r.pick(pieces);
+      if (part !== '\n' || parts.at(-1) !== '\r') parts.push(part);
+    }
+    return parts;
+  };
+  let seen = 0;
+  for (let round = 0; round < 4000; round += 1) {
+    const parts = some(2 + r.int(10));
+    const text = parts.join('');
+    const at = r.int(parts.length);
+    const to = at + 1 + r.int(parts.length - at);
+    const [before, old, after] = [parts.slice(0, at), parts.slice(at, to), parts.slice(to)].map((one) => one.join(''));
+    const next = some(r.int(4)).join('');
+    const context = JSON.stringify({ round, text, old, next });
+    const result = applyEdits(text, [{ old, new: next }]);
+    if (result.ok) {
+      seen += 1;
+      assert.equal(toEditor(result.text), toEditor(before) + toEditor(next) + toEditor(after), context);
+    }
+    const content = some(r.int(8)).join('');
+    const closed = /[\r\n]$/.test(content) || content === '' || !text.endsWith('\n') ? content : `${content}\n`;
+    assert.equal(toEditor(rewrite(text, content).text), toEditor(closed), context + JSON.stringify(content));
+  }
+  assert.ok(seen > 500, `${seen}`);
 });

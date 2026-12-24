@@ -22,13 +22,16 @@ const AWAY = 12;
 /** Narrower than this, a card with a panel sits along the bottom, the artifact above it. */
 const DOCK_WIDTH = 600;
 
-/** The surface: its size, and from where down a card may go (a bar at the top; default: its edge). */
-type Surface = { width: number; height: number; top?: number };
+/**
+ * The surface: its size, and from where down a card may go (a bar at the top; default: its edge). `docked`: the
+ * artifact beside has no room to give up, so a card with a panel sits along the bottom however wide the surface is.
+ */
+type Surface = { width: number; height: number; top?: number; docked?: boolean };
 
 const overlap = (a: Rect, b: Rect): number => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 
 /** Whether a card with a panel sits along the bottom edge here. */
-export const panelDocked = (viewport: Surface): boolean => viewport.width < DOCK_WIDTH;
+export const panelDocked = (viewport: Surface): boolean => viewport.docked === true || viewport.width < DOCK_WIDTH;
 
 /** The size a card with a panel may take: more than a plain card, yet on a phone never much more than half the surface. */
 export function panelCardSize(viewport: Surface): { width: number; maxHeight: number } {

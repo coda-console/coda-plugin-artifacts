@@ -13,7 +13,7 @@ import { createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locate } from '../plugin/lib/text/anchor.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import { baselineEnv, failure } from './support/baseline.mjs';
-import { ALL, BRIEF, LEAD, TONE, TONES, WEEKLY } from './support/markdown-examples.mjs';
+import { ADVICE, ALL, BRIEF, LEAD, PLAN, TONE, TONES, WEEKLY } from './support/markdown-examples.mjs';
 
 after(registerFormat(markdownFormat));
 
@@ -56,15 +56,15 @@ test('例子收得下，默认取值一点不变（LF 和 CRLF）', async (t) =>
   }
 });
 
-test('语气：换过去只换写好的那几句，换回来和原来一样', async (t) => {
+test('语气：换过去只换写好的那几句；在改过的文字上停在默认值什么都不写', async (t) => {
   const proposal = checkProposal(TONE);
   const casual = (await (await view(t, proposal, WEEKLY))({ tone: 'casual' })).text;
   let expected = WEEKLY;
   for (const set of TONES) expected = expected.replace(set.official, set.casual);
   assert.equal(casual, expected);
+  // 采纳之后页面重开：停在打开时的值不把字写回旧的，再选同一档也不动。
   const back = await view(t, proposal, casual);
-  assert.equal((await back({ tone: 'official' })).text, WEEKLY);
-  // 采纳之后页面重开：在改过的文字上算同一组取值，不再动。
+  assert.deepEqual((await back({ tone: 'official' })).writes, []);
   assert.deepEqual((await back({ tone: 'casual' })).writes, []);
 });
 
@@ -115,7 +115,22 @@ test('先说结论还是背景：只换两节的先后，一行不多一行不�
   assert.ok(text.indexOf('## 背景') < text.indexOf('## 本周结论'));
   assert.deepEqual([...linesOf(text)].sort(), [...linesOf(WEEKLY)].sort());
   assert.equal(text.split('\n').length, WEEKLY.split('\n').length);
-  assert.equal((await (await view(t, proposal, text))({ lead: 'result' })).text, WEEKLY);
+  const back = await view(t, proposal, text);
+  for (const lead of ['result', 'context']) assert.deepEqual((await back({ lead })).writes, [], lead);
+});
+
+test('建议先行：补全那一句、整节提到最前，附录不动；采纳后重开不再改，人改过那句也只换顺序', async (t) => {
+  const proposal = checkProposal(ADVICE);
+  const { text } = await (await view(t, proposal, PLAN))({ lead: 'advice' });
+  const heads = (of) => [...of.matchAll(/^## (.+?)\r?$/gm)].map(([, head]) => head);
+  assert.deepEqual(heads(text), ['建议', '背景', '可选的方案', '附录']);
+  assert.match(text, /## 建议\n\n建议采用方案三：客户端把图片分片直传到对象存储。\n原接口保留三个月/);
+  assert.equal(text.split('\n').length, PLAN.split('\n').length);
+  assert.deepEqual((await (await view(t, proposal, text))({ lead: 'advice' })).writes, []);
+  const edited = PLAN.replace('建议采用方案三。', '建议走第三条路。');
+  const kept = (await (await view(t, proposal, edited))({ lead: 'advice' })).text;
+  assert.deepEqual(heads(kept), ['建议', '背景', '可选的方案', '附录']);
+  assert.match(kept, /建议走第三条路。/);
 });
 
 test('三个一起：任意组合都算得出、结果稳定，在自己的结果上接着调也不出错', async (t) => {
@@ -186,7 +201,7 @@ for (const [example, inputs] of [
   assert.deepEqual(read.adoptNotice.adopted.map((one) => one.inputs), [inputs]);
 });
 
-test('at 指不到时说清是哪一种，什么都不记；面板写错时不指向白板的说明', async (t) => {
+test('at 指不到时说清是哪一种，什么都不记；面板写错时指向文档的说明', async (t) => {
   const env = await baselineEnv(t);
   await writeFile(join(env.workspace, FILE), WEEKLY);
   const { id } = await env.buffer.open({ session: 's1', path: FILE });
@@ -198,7 +213,7 @@ test('at 指不到时说清是哪一种，什么都不记；面板写错时不�
   await refused({ at: '回滚脚本还没有演练过。' }, 'not_found', /at 里的原文找不到.*最像的是第 21 行「回滚脚本/);
   await refused({ at: ['附录', '没有这句话呀'] }, 'not_found', /没有这句话呀/);
   await refused({ at: [] }, 'invalid', /^at 应为一个原文片段或 1～50 个片段$/);
-  await refused({ at: '附录', controls: [] }, 'invalid', /^controls[^。]*$/);
+  await refused({ at: '附录', controls: [] }, 'invalid', /^controls.*写法见技能 markdown 的 references\/tweak-panel\.md$/);
   assert.deepEqual([(await env.comments.list(id)).threads, (await env.svc('GET', `/files/${id}/proposals`)).body], [[], { rev: 0, proposals: [] }]);
   // 几处：批注锚在第一处，标签写明一共几处。
   await env.call('propose', { file: FILE, at: ['## 风险', '## 附录'], ...ALL });

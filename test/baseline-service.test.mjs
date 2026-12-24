@@ -212,13 +212,11 @@ test('files /history：版本列表（全部、只看一个会话）、读某一
   }, env.exact);
 });
 
-test('boards 服务：白板列表、示例白板、上次打开（记下、读回、清掉、换了工作目录）、能发批注的会话；失败的回答', async (t) => {
+test('boards 服务：示例白板、上次打开（记下、读回、清掉、换了工作目录）、能发批注的会话；失败的回答', async (t) => {
   const env = await baselineEnv(t, { open: false });
   await writeFile(`${env.workspace}/sub.txt`, 'x');
-  await golden.check('boards.list', await env.boardsSvc('/list', { session: 's1' }), env.exact);
   await golden.check('boards.sample', await env.boardsSvc('/sample', { session: 's1' }), env.exact);
   await golden.check('boards.sample.again', await env.boardsSvc('/sample', { session: 's1' }), env.exact);
-  await golden.check('boards.list.afterSample', await env.boardsSvc('/list', { session: 's1' }), env.exact);
   await golden.check('boards.last.none', await env.boardsSvc('/last', { session: 's1' }), env.exact);
   const { id } = await env.buffer.open({ session: 's1', path: 'sample.board.json' });
   await golden.check('boards.remember', await env.boardsSvc('/remember', { session: 's1', id }), env.exact);
@@ -234,12 +232,12 @@ test('boards 服务：白板列表、示例白板、上次打开（记下、读�
   env.mock.coda.list = async () => { throw new Error('平台不支持'); };
   await golden.check('boards.sessions.unlisted', await env.boardsSvc('/sessions', { session: 's1', id }), exact);
   await golden.check('boards.errors', {
-    noSession: await env.boardsSvc('/list', {}),
-    unknownSession: await env.boardsSvc('/list', { session: 'nobody' }),
+    noSession: await env.boardsSvc('/files', {}),
+    unknownSession: await env.boardsSvc('/files', { session: 'nobody' }),
     rememberNoId: await env.boardsSvc('/remember', { session: 's1' }),
     sessionsUnknownFile: await env.boardsSvc('/sessions', { session: 's1', id: '0'.repeat(24) }),
     unknownRoute: await env.boardsSvc('/nowhere', { session: 's1' }),
-    notObject: await env.boardsSvc('/list', undefined),
+    notObject: await env.boardsSvc('/files', undefined),
   }, exact);
-  assert.equal((await request(env.boards, 'GET', '/list')).status, 404, 'GET 一律 404');
+  assert.equal((await request(env.boards, 'GET', '/files')).status, 404, 'GET 一律 404');
 });

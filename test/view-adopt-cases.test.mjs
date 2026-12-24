@@ -1,8 +1,9 @@
 // 采纳之后的撤销和再调，连同步和撤销栈都是真的（support/adopt-page.mjs）：边上的几种情况逐条写明，随机的见 view-adopt-random.test.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adoptPage, core, hurry, LOOKUP, panel } from './support/adopt-page.mjs';
+import { adoptPage, core, LOOKUP, panel } from './support/adopt-page.mjs';
 import { waitFor } from './support/mock-coda.mjs';
+import { hurry } from './support/rounds.mjs';
 
 const note = (x, more = {}) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '便签', color: 'yellow', ...more });
 const LONG = '长长的一行\n'.repeat(30);
@@ -693,6 +694,45 @@ for (const [what, gone] of [
   });
 }
 
+for (const [what, gone] of [
+  ['批注删了', (env) => env.discard()],
+  ['面板换成了新的', (env) => env.renew()],
+]) {
+  test(`采纳过的面板，${what}：它的采纳不再留着；迟到的试算也不把它碰哪里写回来`, async (t) => {
+    const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+    const view = await env.open();
+    await view.turn(2);
+    await view.adopt();
+    await view.quiet();
+    const { book } = panel.open.deps;
+    assert.equal(book.of(env.proposal).length, 1);
+    // 重新打开：试算压着，到面板没了之后才有回答。
+    view.swap(null);
+    const { proposals } = globalThis.__adoptPage.session;
+    const { compute } = proposals;
+    const gate = Promise.withResolvers();
+    let tried = 0;
+    proposals.compute = async (...given) => {
+      const effect = await compute(...given);
+      tried += 1;
+      await gate.promise;
+      return effect;
+    };
+    view.swap(false);
+    await waitFor(() => tried > 0, '开始试算');
+    await gone(env);
+    await waitFor(() => !view.listed().includes(env.proposal), '列表刷新了');
+    assert.equal(book.of(env.proposal).length, 0);
+    view.swap(null);
+    const areas = () => Object.keys(panel.useProposals.getState().areas);
+    await env.sleep(500); // 等试算的时限过了
+    assert.deepEqual(areas(), []);
+    gate.resolve();
+    await env.sleep(100);
+    assert.deepEqual(areas(), []);
+  });
+}
+
 for (const [when, answered] of [['查回执还没有回答', false], ['查清之后', true]]) {
   test(`说没写进去之后提交才落进去，改动到了、面板列表还没刷新，${when}按一次撤销：退的是采纳，更早的编辑不动`, async (t) => {
     const { env, view, deliver, arrived, inOrder } = await lateCommit(t);
@@ -950,6 +990,49 @@ for (const [name, edit, during, settled] of [
     assert.deepEqual(await order(env), ['a', 'b', 'c']);
   });
 }
+
+/** 删掉 e3 的采纳：白板连带删掉箭头 e6，模块再改绘制顺序，面板交的改动里没有那一处；版本详情一直读不到，顺序只能由编辑器自己规整出来。 */
+async function removal(t) {
+  const env = await adoptPage(t, { compute: '(inputs) => (inputs.times > 1 ? [{ op: "delete", path: "elements/e3" }] : [])' });
+  const view = await env.open();
+  const before = await order(env);
+  await view.turn(2);
+  assert.deepEqual(Object.keys(view.effect()).sort(), ['elements/e3', 'elements/e6']);
+  env.block(/\/history\/\d+$/);
+  return { env, view, before, after: before.filter((id) => id !== 'e3' && id !== 'e6') };
+}
+
+test('采纳连带改了绘制顺序、版本详情读不到：拨回默认再采纳，回到原来的层级', async (t) => {
+  const { env, view, before, after } = await removal(t);
+  await view.adopt();
+  await view.quiet();
+  assert.deepEqual(await order(env), after);
+  await view.turn(1);
+  await view.adopt();
+  await view.quiet();
+  assert.deepEqual(await order(env), before);
+});
+
+test('采纳连带改了绘制顺序、版本详情读不到，回执到时还有一笔无关的编辑没存完：撤销那一步不等它', async (t) => {
+  const { env, view, before, after } = await removal(t);
+  const receipt = env.hold('/commit');
+  const adopting = view.adopt();
+  await waitFor(() => !view.docs()['elements/e3'], '采纳到了这一页');
+  const save = env.hold('/write', { before: true });
+  view.edit(change('e4', { x: 700 }));
+  receipt();
+  await waitFor(() => view.places() === 0, '撤销那一步放进去', 3000);
+  assert.ok(view.doc.getSnapshot().pending > 0, '那笔编辑还没存完');
+  save();
+  await adopting;
+  await view.quiet();
+  assert.deepEqual(await order(env), after);
+  view.undo();
+  view.undo();
+  await view.quiet();
+  assert.deepEqual(await order(env), before);
+  assert.ok((await env.docs())['elements/e3']);
+});
 
 test('别人换了先后、这一页还没听到，人在最上面新建：不把先后盖回去', async (t) => {
   const env = await adoptPage(t, { compute: LAYER, elements: BOARD });

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：「恢复选中元素」改走 history.restore(n, paths)（模块的局部恢复，版本里记上 restoredFrom），不再是本页的一步改动；停止后丢弃在途版本预览并重置面板。恢复时宿主跳过了锁着的元素（skippedLocked）就用一行说明；加「之后还有谁的改动」的摘要（laterChanges）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：「恢复选中元素」改走 history.restore(n, paths)（模块的局部恢复，版本里记上 restoredFrom），不再是本页的一步改动；停止后丢弃在途版本预览并重置面板。恢复时宿主跳过了锁着的元素（skippedLocked）就用一行说明。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Version history of the board: the host's `history` capability, the
  * panel's open state, a read-only preview of a past version, and restores.
@@ -19,7 +19,7 @@
 
 import { toast } from '@openartifactsai/ui';
 import { HISTORY_DOC_PREFIX, boardFromHistoryFiles, boardHistoryPaths, elementPath, type Board, type ElementId } from '@openartifactsai/whiteboard-core';
-import type { HistoryCapability, HistoryRestoreResult, HistoryVersion } from '@openartifactsai/runtime';
+import type { HistoryCapability, HistoryRestoreResult } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 import { maybeSession } from './session.ts';
 import { liveBoard } from './sync.ts';
@@ -194,32 +194,4 @@ export function startVersionHistory(): () => void {
     stop();
     useVersionHistory.setState(useVersionHistory.getInitialState(), true);
   };
-}
-
-/** Who made the changes after the version being previewed, in words: "助手 3 次改动、你 2 次改动"; `null` when there are none. */
-export function laterChangesText(versions: readonly Pick<HistoryVersion, 'author'>[]): string | null {
-  const counts = new Map<string, number>();
-  for (const { author } of versions) {
-    // This session's person is "你"; the rest keep the names the host gave them (the agent, other sessions, changes on disk).
-    const name = author.id === 'owner' ? '你' : author.name;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  if (counts.size === 0) return null;
-  const rank = (name: string): number => (name === '助手' ? 0 : name === '你' ? 1 : 2);
-  const parts = [...counts].sort(([a], [b]) => rank(a) - rank(b)).map(([name, count]) => `${name} ${count} 次改动`);
-  return `之后还有：${parts.join('、')}`;
-}
-
-/**
- * Reads who made the changes after version `n` (everyone's, whatever the panel lists) and sets the preview's line;
- * a later preview or an unreadable list leaves it empty.
- */
-export async function loadLaterChanges(n: number): Promise<string | null> {
-  const history = historyCapability();
-  if (!history?.versionsAfter) return null;
-  try {
-    return laterChangesText(await history.versionsAfter(n));
-  } catch {
-    return null;
-  }
 }

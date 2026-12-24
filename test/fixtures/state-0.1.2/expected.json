@@ -13686,20 +13686,6 @@
         }
       }
     },
-    "boardsList": {
-      "status": 200,
-      "headers": {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store"
-      },
-      "body": {
-        "boards": [
-          {
-            "path": "board.board.json"
-          }
-        ]
-      }
-    },
     "boardsLast": {
       "s1": {
         "status": 200,

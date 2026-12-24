@@ -22,7 +22,7 @@
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { COMMENT_TEXT_BYTES, createComments, openMessageCount } from '@openartifactsai/editor-kit';
+import { COMMENT_TEXT_BYTES, createComments, openMessageCount, shareRightEdge, showMarksForComments } from '@openartifactsai/editor-kit';
 import { boardPointTarget, elementBounds, type Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { screenToBoard, type Point } from '../lib/camera.ts';
@@ -339,24 +339,8 @@ export function startComments(): () => void {
       if (state.threads !== previous.threads || state.listOpen !== previous.listOpen || state.available !== previous.available) reportToShell();
     }),
   );
-  // Hidden pins come back when comment mode starts or a comment is begun (otherwise the person could not find what they just wrote).
-  stops.push(
-    useComments.subscribe((state, previous) => {
-      const started = (state.on && !previous.on) || (state.draft !== null && previous.draft === null);
-      if (started && usePreferences.getState().hideCommentMarks) usePreferences.getState().setHideCommentMarks(false);
-    }),
-  );
-  // The comment list and the version panel share the right edge: opening one closes the other.
-  stops.push(
-    useComments.subscribe((state, previous) => {
-      if (state.listOpen && !previous.listOpen && useVersionHistory.getState().open) toggleVersionHistory(false);
-    }),
-  );
-  stops.push(
-    useVersionHistory.subscribe((state, previous) => {
-      if (state.open && !previous.open && useComments.getState().listOpen) useComments.getState().setListOpen(false);
-    }),
-  );
+  stops.push(showMarksForComments(useComments, () => usePreferences.getState().hideCommentMarks, () => usePreferences.getState().setHideCommentMarks(false)));
+  stops.push(shareRightEdge(useComments, useVersionHistory, () => toggleVersionHistory(false)));
   stops.push(
     onShellCommand((command) => {
       if (command.cmd === 'comments_mode') {

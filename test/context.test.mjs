@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindContexts } from '../plugin/view/host/entry.mjs';
-import { connectBoard } from '../plugin/view/host/capabilities/index.mjs';
+import { connectFile } from '../plugin/view/host/capabilities/index.mjs';
+import { board } from '../plugin/view/host/formats/board.mjs';
 
 test('复用视图：A → B → A，各自恢复白板和目标，旧订阅和迟到的回答失效', async (t) => {
   let context;
@@ -39,7 +40,7 @@ test('复用视图：A → B → A，各自恢复白板和目标，旧订阅和�
   const mounts = [];
   bindContexts(bridge, ({ session, path, current, signal }) => {
     const id = path || remembers[session];
-    const ready = connectBoard({ id, session, signal, report: (event) => events.push([session, event.type]) });
+    const ready = connectFile({ id, session, signal, connect: board.connect, report: (event) => events.push([session, event.type]) });
     view = { id, ready, current };
     mounts.push(view);
   });
@@ -107,7 +108,7 @@ test('切换时快照还在路上，即使旧请求忽略中止并成功返回�
   let first;
   const reports = [];
   bindContexts({ session: 'A', on: (_, bind) => { switchTo = bind; } }, ({ session, signal }) => {
-    if (session === 'A') first = connectBoard({ id: 'a', session, signal, report: (event) => reports.push(event) });
+    if (session === 'A') first = connectFile({ id: 'a', session, signal, report: (event) => reports.push(event) });
   });
   switchTo({ session: 'B' });
   late.resolve(Response.json({ documents: [], seq: 1, epoch: 'one' }));

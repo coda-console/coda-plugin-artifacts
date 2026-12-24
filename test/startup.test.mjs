@@ -40,7 +40,7 @@ const settled = async (promise) => {
 
 test('每步记开始、结束；完成后在「启动完成后」，走完的步骤 reached，onDone 一次', async (t) => {
   const { trace, calls, boot } = setup(t);
-  assert.equal(whereNow(trace), '入口（等选白板）');
+  assert.equal(whereNow(trace), '首页（等选文件）');
   const answer = pending();
   const last = boot.step('last', () => answer.promise);
   assert.equal(whereNow(trace), '上次打开');
@@ -85,7 +85,7 @@ test('被拒的步骤照常抛出、记下原因，不算停下；过了上限�
   await assert.rejects(boot.step('open', async () => { throw Object.assign(new Error('文件不存在'), { code: 'not_found' }); }), { code: 'not_found' });
   assert.equal(trace.steps[0].error, '文件不存在');
   assert.ok(!boot.signal.aborted);
-  assert.equal(whereNow(trace), '入口（等选白板）');
+  assert.equal(whereNow(trace), '首页（等选文件）');
   const answer = pending();
   const list = boot.step('list', () => answer.promise);
   t.mock.timers.tick(LIMITS_MS.list);
@@ -102,7 +102,7 @@ test('remember 只记录：不挡后面，失败了记下原因；不算正在�
   const { trace, calls, boot } = setup(t);
   const answer = pending();
   const remembered = boot.track('remember', answer.promise);
-  assert.equal(whereNow(trace), '入口（等选白板）');
+  assert.equal(whereNow(trace), '首页（等选文件）');
   answer.reject(new Error('写不进'));
   await remembered;
   assert.equal(trace.steps[0].error, '写不进');
@@ -147,7 +147,7 @@ test('完成之后任何步骤都不再触发 onSlow', async (t) => {
   assert.deepEqual(calls, [['done']]);
 });
 
-test('入口选定白板后，已经告警过的入口步骤记为不再等，交给 onLate 收起提示；入口之外的步骤照旧', async (t) => {
+test('首页选定文件后，已经告警过的首页步骤记为不再等，交给 onLate 收起提示；首页之外的步骤照旧', async (t) => {
   const { trace, calls, boot } = setup(t);
   boot.step('list', () => new Promise(() => {}));
   const open = boot.step('open', () => new Promise(() => {}));

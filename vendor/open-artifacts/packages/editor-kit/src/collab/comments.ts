@@ -555,7 +555,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     isWholeAnchor,
     composeWhole() {
       const whole = adapter.wholeArtifact?.();
-      if (!whole) return null;
+      if (whole === null || whole === undefined) return null;
       const refusal = controller.composeRefusal();
       if (refusal) return refusal;
       store.getState().setDraft(whole);

@@ -5,11 +5,17 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { askText, deliveryText } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { anchorMessage, changeMessage, troubleMessage } from '../plugin/lib/notice.mjs';
 import { normalizeElement } from '../plugin/lib/oa/board-core.mjs';
 import { toolName } from './support/mock-coda.mjs';
 
 const SKILL = new URL('../plugin/skills/board/SKILL.md', import.meta.url);
+/** 清单里带的全部技能的全文。 */
+async function skillTexts() {
+  const { contributes } = JSON.parse(await readFile(new URL('../plugin/package.json', import.meta.url), 'utf8'));
+  return Promise.all(contributes.skills.map((dir) => readFile(new URL(`../plugin/${dir}/SKILL.md`, import.meta.url), 'utf8')));
+}
 
 test('SKILL 的元素模板（note、shape、text、arrow、container 各一份）都是 OA 规整后原样不变的写法', async () => {
   const text = await readFile(SKILL, 'utf8');
@@ -40,7 +46,7 @@ async function sessionTools() {
 // 以 _ 结尾的是通配的写法（如 coda-artifacts_board_*），不算工具名。
 const mentioned = (text) => new Set([...text.matchAll(/coda-artifacts_[A-Za-z0-9_-]+/g)].map(([name]) => name).filter((name) => !name.endsWith('_')));
 
-test('SKILL 和发给会话的知会里提到的工具名都在清单里；会话的每个工具 SKILL 都讲到；工具名不超过 53 个字符', async () => {
+test('技能和发给会话的知会里提到的工具名都在清单里；会话的每个工具都有技能讲到；工具名不超过 53 个字符', async () => {
   const tools = await sessionTools();
   assert.ok(tools.size >= 11);
   const { contributes } = JSON.parse(await readFile(MANIFEST, 'utf8'));
@@ -50,13 +56,20 @@ test('SKILL 和发给会话的知会里提到的工具名都在清单里；会�
   }
   for (const name of tools) assert.ok(name.length <= 53, `${name} 超过 53 个字符`);
   const skill = await readFile(SKILL, 'utf8');
-  for (const name of mentioned(skill)) assert.ok(tools.has(name), `SKILL 提到的 ${name} 不是会话的工具`);
-  for (const name of tools) assert.ok(mentioned(skill).has(name), `SKILL 没讲到 ${name}`);
+  const skills = await skillTexts();
+  for (const text of skills) for (const name of mentioned(text)) assert.ok(tools.has(name), `技能提到的 ${name} 不是会话的工具`);
+  // 各讲各的：白板和批注版本的工具在技能 board 里齐全，文档的读写在技能 markdown 里齐全。
+  const documentSkill = await readFile(new URL('../plugin/skills/markdown/SKILL.md', import.meta.url), 'utf8');
+  for (const name of tools) {
+    const [text, owner] = name.startsWith('coda-artifacts_text_') ? [documentSkill, 'markdown'] : [skill, 'board'];
+    assert.ok(mentioned(text).has(name), `技能 ${owner} 没讲到 ${name}`);
+  }
   const thread = { id: 't-1', anchor: '', label: 'Whole board', location: {}, messages: [{ author: { kind: 'person' }, text: 'x'.repeat(5000) }] };
   const letter = deliveryText({ letter: 'l-0123456789ab', items: [{ item: 't-1#1', path: 'a.board.json', thread, documents: new Map(), format: boardFormat }], toolName });
   // 改动告知、锚点提示的说明文字里的工具名也要是会话的工具。
   const body = { since: 1, version: 5, others: [{}], truncated: true, earlierGone: { oldest: 3 } };
-  const texts = [letter, askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName }), changeMessage(body, toolName), anchorMessage({ item: 't-1#1', base: 1, total: 2 }, toolName), troubleMessage([{ proposal: 'p-1', thread: 't-1', title: '间距', reason: 'error' }], 2, toolName)];
+  const document = { letter: 'l-0123456789ab', items: [{ item: 't-1#1', path: 'a.md', thread, documents: null, format: markdownFormat }], toolName };
+  const texts = [letter, deliveryText(document), askText({ path: 'a.md', request: { text: '做点什么' }, format: markdownFormat, toolName }), askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName }), changeMessage(body, toolName), anchorMessage({ item: 't-1#1', base: 1, total: 2 }, toolName), troubleMessage([{ proposal: 'p-1', thread: 't-1', title: '间距', reason: 'error' }], 2, toolName)];
   for (const text of texts) {
     assert.ok(mentioned(text).size > 0);
     for (const name of mentioned(text)) assert.ok(tools.has(name), `知会里的 ${name} 不是会话的工具`);

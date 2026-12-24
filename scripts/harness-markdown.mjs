@@ -1,0 +1,2641 @@
+// 文档（Markdown）界面的测试台：真的插件模块、真的视图、本机无头 Chrome，外框和白板的测试台共用一份（harness-host.mjs）。
+//   node scripts/harness-markdown.mjs            Mac 的尺寸
+//   node scripts/harness-markdown.mjs --ios      iPhone 的尺寸
+//   node scripts/harness-markdown.mjs --only=preview,big   只跑名字以这些开头的
+// 每项检查用自己的一份文件，经「换文件」（桥的 context 事件）打开，所以每项都顺带走了一次切换。截图在 .cache/harness-markdown/<mac|phone>/shots/。
+// 助手的改动走它自己的工具（coda-artifacts/text@1 的 write）；外部改动直接写文件；断网、丢回答、慢由下面的 net 造。
+// 测不到的：WebKit、真机的输入法。组字用 CDP 的接口模拟。
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, dirname, extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as plugin from '../plugin/main.mjs';
+import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
+import { launch } from './cdp.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const PLUGIN = join(ROOT, 'plugin');
+const IOS = process.argv.includes('--ios');
+const NAME = IOS ? 'phone' : 'mac';
+const WORK = join(ROOT, '.cache', 'harness-markdown', NAME); // 两种尺寸各用各的，截图不互相盖掉
+const SHOTS = join(WORK, 'shots');
+const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7).split(',') ?? null;
+const DEVICE = IOS ? { width: 390, height: 844, mobile: true } : { width: 980, height: 720 };
+const SESSION = 'harness-session';
+const SIBLING = 'harness-sibling'; // 同一个目录的另一个会话
+const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样
+const HOLD_OVER = IOS ? null : 32 * 1024;
+const TOTAL_MS = 420_000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---- 模块 ----
+
+const services = new Map();
+const providers = new Map();
+const operations = new Map();
+await rm(WORK, { recursive: true, force: true });
+await mkdir(join(WORK, 'state'), { recursive: true });
+await mkdir(SHOTS, { recursive: true });
+const WORKSPACE = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-markdown-')));
+const register = (map, key, value) => {
+  map.set(key, value);
+  return { dispose: () => map.delete(key) };
+};
+const coda = {
+  plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
+  views: { register: (id, provider) => register(providers, id, provider) },
+  serve: async (id, handler) => register(services, id, handler),
+  query: async () => ({ state: 'ready', path: WORKSPACE, project: null }),
+  list: async () => [SESSION, SIBLING].map((id) => ({ id, spec: { project: 'harness', parent: null }, status: { title: id === SESSION ? '改文档的会话' : '另一个会话', archived: false } })),
+  handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
+  stream: async () => ({ dispose: () => {} }),
+  replace: async () => {},
+  error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
+  tell: async () => ({ told: true }),
+};
+const start = () => plugin.activate(coda, { heartbeatMs: 2000 });
+await start();
+const restart = async () => {
+  await plugin.buffer.close();
+  await start();
+};
+
+const at = (name) => join(WORKSPACE, name);
+const onDisk = (name) => readFile(at(name), 'utf8');
+const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } };
+const tool = (operation, input) => operations.get(`${TEXT_KIND} ${operation}`)(input, asAgent);
+/** 助手的批注和版本工具。 */
+const artifact = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, asAgent);
+/** 助手把 `old` 换成 `next`：和真的助手一样先读再写，人刚好又改了就照工具说的重新读。 */
+async function agent(name, old, next, item) {
+  for (let tries = 0; tries < 20; tries += 1) {
+    for (let from = 1; from;) from = (await tool('read', { file: name, from })).next; // 长文件分段给，要读到底才能改
+    const { written, stale, message } = await tool('write', { file: name, edits: [{ old, new: next }], ...(item ? { item } : {}) });
+    if (written) return;
+    if (!stale) throw new Error(`助手没写进去：${message}`);
+  }
+  throw new Error('助手一直没写进去');
+}
+
+// ---- HTTP ----
+
+// offline：视图连不上模块（写、快照、事件流都断）；lose：下一次写 'request' 没送到、'answer' 送到了但没有回答；delay：每个请求多等多久。
+// held：扣住路径里有 part 的请求的回答（模块照办，事件照发）；before 时请求先别交给模块；part 以 /view/ 开头时扣的是视图自己的文件。release() 放行。
+// arrived、writes、refused 记到了几次写、交给模块几次、几次对不上依据（409）。
+// opened 记下交给系统浏览器开的网页。
+const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null };
+let view = null; // { push(event) }：给宿主页的事件
+const read = async (req) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks);
+};
+
+async function serveService(req, res, url) {
+  const [, , id, ...rest] = url.pathname.split('/');
+  const route = rest.join('/');
+  const events = /^files\/[^/]+\/events$/.test(route);
+  const writing = /^files\/[^/]+\/write$/.test(route);
+  const body = req.method === 'GET' ? null : await read(req);
+  if (writing) net.arrived += 1;
+  if (net.delay) await sleep(net.delay);
+  if (net.offline) return res.destroy();
+  if (writing) net.writes += 1;
+  const lose = writing ? net.lose : null;
+  if (lose) net.lose = null;
+  if (lose === 'request') return res.destroy();
+  const aborted = new AbortController();
+  res.on('close', () => aborted.abort());
+  if (events) {
+    net.streams.add(res);
+    res.on('close', () => net.streams.delete(res));
+  }
+  if (net.held?.before && route.includes(net.held.part)) await net.held.gate;
+  const response = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
+  if (net.held && !net.held.before && route.includes(net.held.part)) await net.held.gate;
+  if (writing && response.status === 409) net.refused += 1;
+  // 做了，回答换成模块自己出错（`broken`：哪些路由）。
+  if (net.broken?.test(route)) return res.writeHead(500, { 'content-type': TYPES['.json'], 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'internal', message: '测试台造的出错' } }));
+  // 做了，回答不给（`unheard`：哪些路由）。
+  if (lose === 'answer' || net.unheard?.test(route)) return res.destroy();
+  res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
+  if (!response.body) return res.end();
+  await relay(response.body, res, { holdOver: events ? HOLD_OVER : null });
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, ORIGIN);
+  net.paths.push(url.pathname);
+  try {
+    if (url.pathname === '/') return res.writeHead(200, { 'content-type': TYPES['.html'] }).end(hostPage(ORIGIN));
+    if (url.pathname === '/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      res.write(': open\n\n');
+      const handlers = {};
+      const mine = { postMessage: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`), onMessage: (fn) => { handlers.message = fn; }, onContext() {}, onClose(fn) { handlers.close = fn; } };
+      providers.get('board').open({ id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, ...mine });
+      view = { handlers };
+      req.on('close', () => handlers.close?.());
+      return;
+    }
+    if (url.pathname === '/bridge') {
+      const { method, params } = JSON.parse(await read(req));
+      if (method === 'post') await view?.handlers.message?.(params.message);
+      if (method === 'open') net.opened.push(params.url);
+      return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ value: null }));
+    }
+    if (url.pathname.startsWith('/service/')) return await serveService(req, res, url);
+    const file = normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
+    if (url.pathname.startsWith('/view/') && !file.startsWith('..')) {
+      if (net.held?.part.startsWith('/view/') && url.pathname.includes(net.held.part)) await net.held.gate;
+      const body = await readFile(join(PLUGIN, file)).catch(() => null);
+      if (body) {
+        res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true }) : body);
+      }
+    }
+    res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
+  } catch (error) {
+    if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
+    if (!net.offline) console.error('测试台服务出错：', error);
+  }
+});
+let ORIGIN = 'http://localhost';
+let opening = null; // 整页打开时给视图的参数
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+ORIGIN = `http://${HOST}:${server.address().port}`;
+
+// ---- 浏览器 ----
+
+const browser = await launch({ args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`], scale: IOS ? 3 : null });
+let page; // 宿主页
+const pages = []; // 开过的每一页，最后一起核对有没有没处理的错误
+let frame; // 视图
+const ev = (code) => frame.evaluate(code);
+
+async function until(what, probe, ms = 10_000) {
+  const end = Date.now() + ms;
+  let last;
+  for (;;) {
+    try {
+      last = await probe();
+      if (last) return last;
+    } catch (error) {
+      last = error.message;
+    }
+    if (Date.now() > end) throw new Error(`${ms / 1000} 秒内没有等到：${what}（最后是 ${JSON.stringify(last)?.slice(0, 4000)}；栏上：${await status().catch(() => '?')}）`);
+    await sleep(40);
+  }
+}
+
+/** 整页打开宿主页，视图直接打开 `path`。 */
+async function visit(path, { dark = false } = {}) {
+  opening = path && { path };
+  net.paths.length = 0;
+  if (page) await page.close();
+  page = await browser.page({ ...DEVICE, dark });
+  pages.push(page);
+  await page.goto(`${ORIGIN}/`);
+  frame = await until('视图的框', () => page.frame());
+  await until('视图载入', () => ev('document.readyState === "complete"'));
+}
+/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。 */
+const go = (path, session = SESSION) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path } })} }, '*')`);
+
+const status = () => ev(`document.querySelector('.ca-status').textContent`);
+const text = () => ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
+const shownIs = (wanted) => until(`正文是 ${JSON.stringify(wanted)}`, async () => (await text()) === wanted || Promise.reject(new Error(await text())));
+const saved = (ms) => until('已保存', async () => (await status()) === '已保存', ms);
+const diskIs = (name, wanted) => until(`文件是 ${JSON.stringify(wanted)}`, async () => (await onDisk(name)) === wanted || Promise.reject(new Error(await onDisk(name))));
+
+/** 光标放到正文里 `found` 这几个字的后面（经浏览器的选区，和点一下一样）。 */
+async function caret(found) {
+  // 框还没有焦点时先真的点一下正文：框里的脚本自己要不来焦点。
+  if (!(await ev('document.hasFocus()'))) {
+    await click('.cm-line');
+    await until('框有焦点', () => ev('document.hasFocus()'));
+  }
+  await ev(`(() => {
+    const content = document.querySelector('.cm-content');
+    content.focus();
+    const walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walk.nextNode()) nodes.push(walk.currentNode);
+    let all = '';
+    const starts = nodes.map((node) => { const at = all.length; all += node.data; return at; });
+    const wanted = ${JSON.stringify(found)};
+    const end = all.indexOf(wanted) + wanted.length;
+    if (end < wanted.length) throw new Error('正文里没有「' + wanted + '」');
+    const n = starts.findLastIndex((from) => from < end);
+    getSelection().collapse(nodes[n], end - starts[n]);
+  })()`);
+  await sleep(30);
+}
+/** 光标前后各几个字。 */
+const around = (n = 4) => ev(`(() => { const s = getSelection(); const line = s.focusNode.parentElement.closest('.cm-line'); const r = document.createRange(); r.setStart(line, 0); r.setEnd(s.focusNode, s.focusOffset); const before = r.toString(); return before.slice(-${n}) + '|' + line.textContent.slice(before.length, before.length + ${n}); })()`);
+const undo = () => frame.key('z', { modifiers: process.platform === 'darwin' ? 4 : 2 });
+const redo = () => frame.key('z', { modifiers: (process.platform === 'darwin' ? 4 : 2) | 8 });
+
+// 连 shadow root 里的一起找（批注的卡片、列表画在里面）。
+const ALL = `((selector) => { const out = []; const walk = (root) => { out.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return out; })`;
+/** 每个 `selector` 用 `look`（一个函数的源码）看一眼。 */
+const each = (selector, look = '(node) => node.textContent') => ev(`${ALL}(${JSON.stringify(selector)}).filter((one) => one.getClientRects().length > 0).map(${look})`);
+
+/**
+ * `look`（页面里的一个函数，回答位置）连着四帧量出来一样才算停稳，回答它；没有可量的回答 null。气泡弹出、内容长高、正文滚过去都有动画，
+ * 途中量的位置点下去会点到别处；隔固定的时间量两次不够，机器忙的时候那段时间里可能一帧都没画。
+ */
+const settled = (look) => ev(`(async () => {
+  const look = ${look};
+  const until = performance.now() + 10_000;
+  for (let last = null, same = 0; ; ) {
+    const now = look();
+    if (!now) return null;
+    const seen = JSON.stringify(now);
+    same = seen === last ? same + 1 : 0;
+    if (same >= 3) return now;
+    if (performance.now() > until) throw new Error('10 秒还没停稳');
+    last = seen;
+    await new Promise((done) => requestAnimationFrame(done));
+  }
+})()`);
+
+/** 和 `settled` 一个标准，用在要问页面好几次才量得出来的 `probe` 上：连着四帧一样才算停稳，没有可量的就接着等。 */
+async function rested(probe) {
+  let [last, same] = [null, 0];
+  return until('停稳', async () => {
+    for (;;) {
+      const now = await probe();
+      if (!now) return null;
+      const seen = JSON.stringify(now);
+      same = seen === last ? same + 1 : 0;
+      last = seen;
+      if (same >= 3) return now;
+      if (same === 0) return null;
+      await ev('new Promise((done) => requestAnimationFrame(() => done(true)))');
+    }
+  });
+}
+
+/** 真的点一下 `selector`（文字含 `label` 的那个），先确认停稳了、没被盖住。 */
+async function click(selector, label = '') {
+  const spot = await until(`能点「${label || selector}」`, () => settled(`() => {
+    const node = ${ALL}(${JSON.stringify(selector)}).find((one) => one.textContent.includes(${JSON.stringify(label)}) && one.getClientRects().length > 0);
+    if (!node) return null;
+    node.scrollIntoView({ block: 'nearest' });
+    const { x, y, width, height } = node.getBoundingClientRect();
+    const spot = { x: x + width / 2, y: y + height / 2 };
+    let hit = document.elementFromPoint(spot.x, spot.y);
+    while (hit?.shadowRoot?.elementFromPoint(spot.x, spot.y)) { const inner = hit.shadowRoot.elementFromPoint(spot.x, spot.y); if (inner === hit) break; hit = inner; }
+    if (!node.contains(hit)) throw new Error('被盖住了：' + hit?.outerHTML.slice(0, 120));
+    return spot;
+  }`));
+  await frame.click(spot.x, spot.y);
+}
+
+/** 选中 `within` 里的 `found` 这几个字，像人选的一样：Mac 上真的拖，手机上直接给选区（长按弹的系统菜单模拟不了）。 */
+async function pick(found, within = '.cm-content') {
+  if (!(await ev('document.hasFocus()'))) {
+    await click(`${within} > *`);
+    await until('框有焦点', () => ev('document.hasFocus()'));
+  }
+  const [a, b] = await settled(`() => {
+    const root = [...document.querySelectorAll(${JSON.stringify(within)})].find((one) => one.getClientRects().length > 0);
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walk.nextNode()) nodes.push(walk.currentNode);
+    let all = '';
+    const starts = nodes.map((node) => { const at = all.length; all += node.data; return at; });
+    const wanted = ${JSON.stringify(found)};
+    const from = all.indexOf(wanted);
+    if (from < 0) throw new Error('没有「' + wanted + '」');
+    const to = from + wanted.length;
+    const [n, m] = [starts.findLastIndex((at) => at <= from), starts.findLastIndex((at) => at < to)];
+    const range = document.createRange();
+    range.setStart(nodes[n], from - starts[n]);
+    range.setEnd(nodes[m], to - starts[m]);
+    range.startContainer.parentElement.scrollIntoView({ block: 'nearest' });
+    ${IOS ? `if (root.isContentEditable) root.focus(); getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);` : ''}
+    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+    const [first, last] = [rects[0], rects.at(-1)];
+    return [{ x: first.left + 0.5, y: first.top + first.height / 2 }, { x: last.right - 0.5, y: last.top + last.height / 2 }];
+  }`);
+  if (IOS) return sleep(60);
+  const mouse = (type, spot, more = {}) => frame.call('Input.dispatchMouseEvent', { type, ...spot, ...more });
+  await mouse('mousePressed', a, { button: 'left', clickCount: 1 });
+  await mouse('mouseMoved', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, { buttons: 1, button: 'left' });
+  await mouse('mouseMoved', b, { buttons: 1, button: 'left' });
+  await mouse('mouseReleased', b, { button: 'left', clickCount: 1 });
+  await sleep(60);
+}
+
+/** 扣住路径里有 `part` 的请求：默认扣回答（模块照办），`before` 时请求先别交给模块。 */
+function hold(part, { before = false } = {}) {
+  const gate = Promise.withResolvers();
+  net.held = { part, before, gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
+}
+const holdCommit = (options) => hold('/commit', options);
+
+async function shot(name) {
+  const file = join(SHOTS, `${NAME}-${name}.png`);
+  await writeFile(file, await page.screenshot());
+  return file;
+}
+
+// ---- 检查 ----
+
+let files = 0;
+/** 写一份新文件、打开、等正文出来。回答文件名。 */
+async function open(content, { name = `doc-${++files}.md`, shown = content } = {}) {
+  await writeFile(at(name), content);
+  await go(name);
+  await until(`打开 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content'))`));
+  if (shown !== null) await shownIs(shown);
+  await saved();
+  return name;
+}
+
+const checks = [];
+const check = (id, title, run) => checks.push({ id, title, run });
+const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const DOC = '# 发布计划\n\n第一段。\n\n第二段。\n';
+/** 文档界面的样子：几个节点的算出来的样式。预览里放齐各种节点，先切过去再切回来。 */
+async function lookOfDocument() {
+  const styles = (selectors) => ev(`Object.fromEntries(${JSON.stringify(selectors)}.map((selector) => {
+    const node = document.querySelector(selector);
+    const style = node && getComputedStyle(node);
+    return [selector, style && ['display', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'margin', 'padding', 'listStyleType', 'borderTopWidth', 'boxSizing', 'textDecorationLine', 'verticalAlign', 'overflow'].map((name) => style[name]).join(' / ')];
+  }))`);
+  const source = await styles(['html', 'body', '#root', '.md-page', '.cm-scroller', '.cm-content', '.cm-line', '.md-h1', '.ca-modes button', '#ca-shell']);
+  await click('.ca-modes button', '预览');
+  await until('预览', () => ev(`Boolean(document.querySelector('.md-preview:not([hidden]) table'))`));
+  const preview = await styles(['h1', 'h2', 'p', 'a', 'ul', 'ol', 'li', 'blockquote', 'table', 'th', 'td', 'pre', 'code', 'strong', 'em', 'hr', 'img'].map((tag) => `.md-preview ${tag}`));
+  await click('.ca-modes button', '编辑');
+  await until('回到编辑', () => ev(`!document.querySelector('.md-source').hidden`));
+  for (const [selector, style] of Object.entries({ ...source, ...preview })) assert.ok(style, `没有 ${selector}，比不了`);
+  return { ...source, ...preview };
+}
+const requested = (part) => net.paths.filter((path) => path.includes(part)).length;
+
+check('isolated', '打开文档不载入白板的编辑器，打开白板不载入文档的；来回换，样式互不串', async () => {
+  await writeFile(at('first.md'), DOC);
+  await writeFile(at('looks.md'), `${SAMPLE}\n---\n\n- 项\n\n![图](${PIXEL})\n`);
+  await writeFile(at('demo.board.json'), await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
+  await visit('first.md');
+  await shownIs(DOC);
+  await saved();
+  assert.deepEqual([requested('/view/editor/'), requested('/view/lib/proposal/kits/board'), requested('board-paths')], [0, 0, 0], '打开文档时取了白板的东西');
+  assert.ok(requested('/view/editor-markdown/') > 0);
+  const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
+  assert.deepEqual(shared, ['errors.mjs', 'merge-patch.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
+    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/sync.mjs'], '视图多载入了模块的文件');
+  await until('按钮', () => ev(`document.querySelectorAll('.ca-modes button').length === 2`));
+  await go('looks.md');
+  await until('打开', async () => (await text()).includes('三季度发布计划'));
+  const fresh = await lookOfDocument();
+
+  await visit('demo.board.json');
+  await until('白板画出来', () => ev(`Boolean(document.querySelector('[data-element-id], .wb-element, #root canvas, #root svg'))`), 20_000);
+  await saved();
+  assert.equal(requested('/view/editor-markdown/') + requested('capabilities/text') + requested('/view/lib/text/'), 0, '打开白板时取了文档的东西');
+  const look = () => ev(`JSON.stringify([getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).overflow, getComputedStyle(document.getElementById('root')).overflow])`);
+  const board = await look();
+  const titleMenu = () => ev(`[...document.querySelectorAll('.ca-file-menu button')].map((one) => one.textContent)`);
+  assert.deepEqual(await titleMenu(), ['版本历史', '换一个文件'], '白板的标题菜单里多了别的');
+  await go('looks.md');
+  await until('打开', async () => (await text()).includes('三季度发布计划'));
+  assert.deepEqual(await lookOfDocument(), fresh, '从白板换过来的文档，和直接打开的样子不一样');
+  await go('first.md');
+  await shownIs(DOC);
+  assert.equal(await ev(`document.querySelector('.ca-modes').hidden`), false);
+  await caret('第一段');
+  await frame.type('X');
+  await go('demo.board.json');
+  await until('白板回来', () => ev(`document.querySelector('.ca-path').textContent === 'demo.board.json' && Boolean(document.querySelector('[data-element-id], .wb-element, #root canvas, #root svg'))`), 20_000);
+  assert.equal(await look(), board, '换回白板后样式不一样了');
+  assert.deepEqual(await titleMenu(), ['版本历史', '换一个文件'], '换回白板后标题菜单里还留着文档的');
+  assert.equal(await ev(`document.querySelector('.ca-modes').hidden`), true, '白板上不该有编辑、预览');
+  assert.deepEqual(await ev(`[document.getElementById('ca-shell').hasAttribute('data-steps'), document.querySelector('.ca-steps').getClientRects().length, document.querySelectorAll('.ca-steps button').length]`), [false, 0, 0], '换回白板后顶栏还留着撤销、重做');
+  await diskIs('first.md', DOC.replace('第一段', '第一段X'));
+  return `文档比了 ${Object.keys(fresh).length} 种节点的样式`;
+});
+
+check('late-styles', '文档的编辑器还没取回来就换走：迟到的样式表不生效，白板、首页的样子不变；再打开文档照常', async () => {
+  await writeFile(at('late.md'), SAMPLE);
+  await writeFile(at('late.board.json'), await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
+  // 每种编辑器的样式表：载入了没有、开着没有。
+  const sheets = (editor) => ev(`[...document.querySelectorAll('link[rel="stylesheet"]')].filter((one) => one.href.includes(${JSON.stringify(`/view/${editor}/`)})).map((one) => [Boolean(one.sheet), matchMedia(one.media || 'all').matches])`);
+  const onBoard = () => until('白板画出来', () => ev(`document.querySelector('.ca-path').textContent === 'late.board.json' && Boolean(document.querySelector('[data-element-id], .wb-element, #root canvas, #root svg'))`), 20_000);
+  const look = () => ev(`(() => { const [body, root] = [document.body, document.getElementById('root')].map((one) => getComputedStyle(one)); return [body.backgroundColor, body.color, body.fontFamily, body.fontSize, body.overflow, root.overflow, root.position].join(' | '); })()`);
+  const PAGE = '/view/editor-markdown/index.html';
+  const release = async () => {
+    net.held.release();
+    await until('迟到的样式表到了', async () => { const all = await sheets('editor-markdown'); return all.length > 0 && all.every(([loaded]) => loaded); });
+    await sleep(100);
+  };
+
+  await visit('late.board.json');
+  await onBoard();
+  await saved();
+  const board = await look();
+  hold(PAGE);
+  await go('late.md');
+  await until('去取文档的编辑器', () => requested(PAGE) > 0);
+  await until('停在载入编辑器', () => ev(`document.querySelector('.ca-path').textContent === 'late.md'`));
+  await sleep(200);
+  await go('late.board.json');
+  await onBoard();
+  await saved();
+  assert.equal(await look(), board);
+  await release();
+  assert.deepEqual([await look(), await sheets('editor-markdown'), await sheets('editor')], [board, [[true, false]], [[true, true]]], '白板上，迟到的文档样式表生效了');
+  await go('late.md');
+  await until('打开文档', async () => (await text()).includes('三季度发布计划'));
+  assert.deepEqual([await sheets('editor-markdown'), await sheets('editor')], [[[true, true]], [[true, false]]]);
+
+  // 打不开的文件：退回首页，前一个编辑器的样式也关掉。
+  await go('没有这一份.md');
+  await atHome();
+  assert.deepEqual([await sheets('editor-markdown'), await sheets('editor')], [[[true, false]], [[true, false]]], '退回首页，编辑器的样式还开着');
+  await visit('没有这一份.md');
+  await atHome();
+  const home = await look();
+  hold(PAGE);
+  await go('late.md');
+  await until('停在载入编辑器', () => ev(`document.querySelector('.ca-path').textContent === 'late.md'`));
+  await sleep(200);
+  await go('没有这一份.md');
+  await atHome();
+  await release();
+  assert.deepEqual([await look(), await sheets('editor-markdown')], [home, [[true, false]]], '首页上，迟到的文档样式表生效了');
+});
+
+check('edit', '打字落进文件，保存状态先「保存中」后「已保存」；行尾、空行原样', async () => {
+  const raw = '# 题\t\n\n行尾两个空格  \n\n\n- 项\n\t- 缩进\n没有末尾换行';
+  const name = await open(raw);
+  await caret('没有末尾换行');
+  await frame.type('abc');
+  await until('保存中', async () => (await status()) === '保存中', 2000);
+  await diskIs(name, `${raw}abc`);
+  await saved();
+  await frame.type('\nend');
+  await diskIs(name, `${raw}abc\nend`);
+});
+
+check('crlf', '换行是 CRLF、开头有 BOM 的文件：只动改到的那几个字', async () => {
+  const name = await open('\uFEFF# 题\r\n\r\n第一段\r\n第二段\r\n', { shown: '# 题\n\n第一段\n第二段\n' });
+  await caret('第一段');
+  await frame.type('Z\ny');
+  await diskIs(name, '\uFEFF# 题\r\n\r\n第一段Z\r\ny\r\n第二段\r\n');
+});
+
+check('typing', '人一直打字，助手同时改别处二十次：两边都不丢字，光标不跳', async () => {
+  const name = await open('甲段：\n\n乙段：\n\n丙段：');
+  await caret('甲段：');
+  net.delay = 60;
+  let typed = '';
+  let other = '';
+  const writes = net.writes;
+  const refused = net.refused;
+  const speak = async (n) => {
+    const next = `${other}助${n};`;
+    await agent(name, `丙段：${other}`, `丙段：${next}`);
+    other = next;
+  };
+  for (let n = 0; n < 160; n += 1) {
+    const char = 'abcdefghij'[n % 10];
+    typed += char;
+    await frame.type(char);
+    if (n % 8 === 5) await speak(n);
+    await sleep(12);
+    // 停一下，等这份交出去、还在路上时助手又改了：依据对不上，要合并重交。
+    if (n % 40 === 39) {
+      const { arrived } = net;
+      net.delay = 200;
+      await until('交了一次', () => net.arrived > arrived, 3000);
+      await speak(n);
+      net.delay = 60;
+    }
+  }
+  assert.equal(await around(3), `${typed.slice(-3)}|`);
+  net.delay = 0;
+  const wanted = `甲段：${typed}\n\n乙段：\n\n丙段：${other}`;
+  await shownIs(wanted);
+  await diskIs(name, wanted);
+  assert.equal(await ev(`document.querySelectorAll('.md-version').length`), 0);
+  assert.ok(net.refused > refused, '一次依据对不上都没有，没测到合并重交');
+  return `打了 ${typed.length} 个字，交了 ${net.writes - writes} 次，其中 ${net.refused - refused} 次对不上依据、合并后重交`;
+});
+
+check('undo', '撤销只退自己打的，助手的留着；重做回来', async () => {
+  const name = await open(DOC);
+  await caret('第一段');
+  await frame.type('mine');
+  await agent(name, '第二段', '第二段（助手）');
+  await shownIs('# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
+  await undo();
+  await shownIs('# 发布计划\n\n第一段。\n\n第二段（助手）。\n');
+  await undo();
+  await undo();
+  await shownIs('# 发布计划\n\n第一段。\n\n第二段（助手）。\n');
+  await redo();
+  await diskIs(name, '# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
+});
+
+/** 我把「周五」改成「周四」的同时助手改成「下周二」：两份都在，等人选。 */
+async function clash() {
+  const name = await open('# 安排\n\n我们周五发布。\n\n别的不动。\n');
+  await caret('我们周五');
+  await frame.key('Backspace');
+  await frame.type('4');
+  await agent(name, '我们周五发布。', '我们下周二发布。');
+  await until('标出冲突', async () => (await ev(`document.querySelectorAll('.md-version').length`)) === 2);
+  const both = await text();
+  assert.ok(both.includes('我们周4发布。') && both.includes('我们下周二发布。') && both.endsWith('别的不动。\n'), both);
+  // 只有助手写的那一份亮一下：我的那份、紧挨着的别的行没人改。
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.md-fresh')].map((line) => line.textContent)`), ['我们下周二发布。']);
+  await diskIs(name, both);
+  return name;
+}
+check('fresh', '「刚改过」只亮助手真改过的行：整行插进来、整行删掉、改几个字，挨着的行都不亮', async () => {
+  let now = '一\n\n二二\n三三\n四四\n';
+  const name = await open('一\n\n二二\n三三\n四四\n');
+  const lit = () => ev(`[...document.querySelectorAll('.md-fresh')].map((line) => line.textContent)`);
+  const quiet = () => until('暗下去', async () => (await lit()).length === 0);
+  for (const [old, next, wanted] of [['三三', '新的\n三三', ['新的']], ['三三\n四四', '三三\n尾巴\n四四', ['尾巴']], ['尾巴\n', '', []], ['二二', '二二改', ['二二改']], ['四四', '四\n四', ['四', '四']]]) {
+    await agent(name, old, next);
+    now = now.replace(old, next);
+    await shownIs(now);
+    await sleep(50);
+    assert.deepEqual(await lit(), wanted, `${JSON.stringify(old)} → ${JSON.stringify(next)}`);
+    await quiet();
+  }
+});
+/** 界面上（正文以外）的英文：看得见的字、提示、读屏念的字，连自定义元素里面的。键名、文件名不算。 */
+const english = () => ev(`(() => {
+  const found = new Set();
+  const look = (text) => { if (/[A-Za-z]{3,}/.test((text ?? '').replace(/doc-\\d+(\\.md)?|\\S+\\.board\\.json|[\\w-]+\\.md|\\bArtifacts\\b|\\bEsc\\b|\\bMarkdown\\b/g, ''))) found.add(text.trim().slice(0, 80)); };
+  const walk = (node) => {
+    if (node.nodeType === 3) return look(node.data);
+    if (node.nodeType === 1) {
+      if (node.matches('script, style, .ca-entry-list, .cm-line, .md-preview, .md-row-text, [data-cds-part="body"], [data-cds-part="author"]')) return;
+      for (const name of ['aria-label', 'aria-description', 'aria-roledescription', 'title', 'placeholder', 'alt']) look(node.getAttribute(name));
+      if (node.shadowRoot) walk(node.shadowRoot);
+    }
+    node.childNodes.forEach(walk);
+  };
+  walk(document.body);
+  return [...found];
+})()`);
+/** 每一份上面写的字和按钮。 */
+const bars = () => ev(`[...document.querySelectorAll('.md-version')].map((bar) => [...bar.children].map((one) => one.textContent).join(' ')).join('｜')`);
+check('conflict', '同一句两边都改：两份都留并写明谁改的；只留一份、都留，能撤销回来', async () => {
+  let name = await clash();
+  const labels = (await bars()).split('｜').sort().join('｜');
+  assert.equal(labels, '助手改的 只留这份｜我改的 都留 只留这份');
+  const small = await ev(`[...document.querySelectorAll('.md-version button')].map((button) => { const box = button.getBoundingClientRect(); const before = getComputedStyle(button, '::before'); return box.height - (parseFloat(before.top) || 0) - (parseFloat(before.bottom) || 0); }).filter((height) => height < 44)`);
+  assert.deepEqual(small, [], '按钮的点按区不够 44');
+  assert.deepEqual(await english(), []);
+  await shot('conflict');
+  await click('.md-version.mine button', '只留这份');
+  await diskIs(name, '# 安排\n\n我们周4发布。\n\n别的不动。\n');
+  assert.equal(await ev(`document.querySelectorAll('.md-version, .md-conflict').length`), 0);
+  await undo();
+  await until('撤回选择', async () => (await text()).includes('我们下周二发布。'));
+  name = await clash();
+  await click('.md-version.theirs button');
+  await diskIs(name, '# 安排\n\n我们下周二发布。\n\n别的不动。\n');
+  await saved();
+  // 都留：两份本来就在文件里，只收掉标记，文件不动。
+  name = await clash();
+  const both = await onDisk(name);
+  await click('.md-version button', '都留');
+  await until('标记收掉', async () => (await ev(`document.querySelectorAll('.md-version, .md-conflict').length`)) === 0);
+  await sleep(300);
+  assert.equal(await onDisk(name), both);
+  assert.equal(await text(), both);
+  await caret('别的不动');
+  await frame.type('了');
+  await diskIs(name, both.replace('别的不动', '别的不动了'));
+  assert.equal(await ev(`document.querySelectorAll('.md-version').length`), 0);
+  return labels;
+});
+
+check('conflict-shapes', '冲突的别的样子：我的那份排在前面；一边删了一边改了', async () => {
+  const other = '# 安排\n\n我们下周二发布。\n\n别的不动。\n';
+  const start = async (backs, typed) => {
+    const name = await open('# 安排\n\n我们周五发布。\n\n别的不动。\n');
+    await caret(typed ? '我们周五' : '我们周五发布。');
+    for (let n = 0; n < backs; n += 1) await frame.key('Backspace');
+    if (typed) await frame.type(typed);
+    await agent(name, '我们周五发布。', '我们下周二发布。');
+    await until('标出冲突', async () => (await ev(`document.querySelectorAll('.md-version').length`)) === 2);
+    return name;
+  };
+  // 两份按字典序挨着放，「三」在「下」前面。
+  let name = await start(2, '三号');
+  assert.equal(await bars(), '我改的 只留这份｜助手改的 都留 只留这份');
+  await click('.md-version.mine button', '只留这份');
+  await diskIs(name, other.replace('下周二', '三号'));
+  const seen = [];
+  for (const [side, does, wanted] of [['theirs', '留下', other], ['mine', '删掉', null]]) {
+    name = await start(7, '');
+    seen.push(await bars());
+    assert.equal(seen.at(-1), '我删掉了下面这段 删掉｜助手改的 留下');
+    await click(`.md-version.${side} button`, does);
+    await until('选完', async () => (await ev(`document.querySelectorAll('.md-version').length`)) === 0);
+    if (wanted) await diskIs(name, wanted);
+    else await until('那句没了', async () => { const now = await onDisk(name); return !now.includes('发布') && now.startsWith('# 安排\n') && now.endsWith('别的不动。\n'); });
+  }
+  return seen[0];
+});
+
+check('composing', '组字中助手改了别处和同一行：组字不断、拼音不进文件，上屏后都在', async () => {
+  const name = await open(DOC);
+  await ev(`window.__composition = []; for (const type of ['compositionstart', 'compositionend']) document.addEventListener(type, () => __composition.push(type), true)`);
+  await caret('第一段');
+  await frame.compose('n');
+  await frame.compose('ni');
+  assert.deepEqual(await ev('__composition'), ['compositionstart'], '组字没有开始，这项是空的');
+  await agent(name, '第二段', '第二段（助手）');
+  await agent(name, '第一段。', '第一段，助手接着写。');
+  await sleep(1500);
+  assert.deepEqual(await ev('__composition'), ['compositionstart'], '组字被打断了');
+  assert.ok((await text()).includes('第一段ni。') && !(await text()).includes('助手'), await text());
+  assert.ok(!(await onDisk(name)).includes('ni'), '拼音进了文件');
+  await frame.compose('nihao');
+  await frame.insert('你好');
+  await until('两边都在', async () => {
+    const now = await onDisk(name);
+    return ['你好', '第二段（助手）', '助手接着写'].every((part) => now.includes(part)) && now === await text() && !/ni|hao/.test(now);
+  });
+  await saved();
+  return JSON.stringify((await onDisk(name)).split('\n').filter((line) => line.includes('第一段')));
+});
+
+// 上屏把拼音换成字，历史里怎么分步由浏览器和编辑器说了算：这里走浏览器真的组字。
+check('ime-undo', '输入法打的一句，上屏前停得久，别处改了一个字：撤销不抽字', async () => {
+  const name = await open('', { shown: null });
+  await click('.cm-content');
+  await until('正文有焦点', () => ev(`document.hasFocus() && document.activeElement === document.querySelector('.cm-content')`));
+  await ev(`window.__imeUndo = []; for (const type of ['compositionstart', 'compositionend']) document.addEventListener(type, () => __imeUndo.push(type), true)`);
+  // 撤销历史里有几步：认历史那个状态的样子（done、undone 两摞），每一步带着它的改动。
+  const steps = () => ev(`(() => {
+    const content = document.querySelector('.cm-content');
+    const { state } = (content.cmTile ?? content.cmView).view;
+    const history = state.values.find((one) => Array.isArray(one?.done) && Array.isArray(one?.undone));
+    return history.done.filter((one) => one.changes).length;
+  })()`);
+  const seen = [];
+  for (const [pinyin, word] of [['jintian', '今天'], ['wancheng', '完成'], ['chugao', '初稿。']]) {
+    for (let n = 1; n <= pinyin.length; n += 1) await frame.compose(pinyin.slice(0, n));
+    assert.ok((await text()).endsWith(pinyin), await text());
+    await sleep(750); // 超过撤销历史归拢的间隔（500 毫秒）
+    await frame.insert(word);
+    seen.push(await steps());
+  }
+  assert.deepEqual(await ev('__imeUndo'), Array(3).fill(['compositionstart', 'compositionend']).flat(), '没有真的组字');
+  await diskIs(name, '今天完成初稿。');
+  await agent(name, '初', '终');
+  await shownIs('今天完成终稿。');
+  const after = await steps();
+  const texts = [];
+  for (let n = 0; n < 3; n += 1) {
+    await undo();
+    await sleep(60);
+    texts.push(await text());
+  }
+  const said = `上屏三次后历史各有 ${seen.join('、')} 步，别处改过后 ${after} 步；撤销三次依次是 ${JSON.stringify(texts)}`;
+  assert.deepEqual(texts, Array(3).fill('今天完成终稿。'), said);
+  await sleep(1200);
+  assert.equal(await onDisk(name), '今天完成终稿。');
+  return said;
+});
+
+check('offline', '断线：接着打字，助手也在改；连上后自己补齐，写了两遍的事没有', async () => {
+  const name = await open(DOC);
+  await caret('第一段');
+  net.offline = true;
+  for (const stream of net.streams) stream.destroy();
+  await frame.type('offline');
+  await agent(name, '第二段', '第二段（助手）');
+  await until('写明断开了', async () => /断开|重试|核对/.test(await status()));
+  const said = await status();
+  assert.deepEqual(await english(), []);
+  await sleep(1200);
+  await frame.type('-more');
+  net.offline = false;
+  const wanted = '# 发布计划\n\n第一段offline-more。\n\n第二段（助手）。\n';
+  await diskIs(name, wanted);
+  await shownIs(wanted);
+  await saved(20_000);
+  return `断开时栏上：${said}`;
+});
+
+check('restart', '写在途时模块重启：没送到的、送到了没回答的都不丢，也不多一份', async () => {
+  const seen = [];
+  for (const lose of ['request', 'answer']) {
+    const name = await open(DOC);
+    await caret('第一段');
+    net.lose = lose;
+    await frame.type('first');
+    await until('那次写丢了', () => net.lose === null);
+    await restart();
+    await frame.type('-second');
+    const wanted = DOC.replace('第一段', '第一段first-second');
+    await diskIs(name, wanted);
+    await shownIs(wanted);
+    await saved(20_000);
+    await agent(name, '第二段', '第二段（重启后）');
+    await shownIs(wanted.replace('第二段', '第二段（重启后）'));
+    seen.push(lose);
+  }
+  return seen.join('、');
+});
+
+check('external', '别的程序改了文件：没在打字时直接进来，正在打字时合起来', async () => {
+  const name = await open(DOC);
+  await writeFile(at(name), DOC.replace('第二段', '第二段（外部）'));
+  await shownIs(DOC.replace('第二段', '第二段（外部）'));
+  await caret('第一段');
+  await frame.type('me');
+  await writeFile(at(name), DOC.replace('第二段', '第二段（外部又改）'));
+  const wanted = DOC.replace('第一段', '第一段me').replace('第二段', '第二段（外部又改）');
+  await shownIs(wanted);
+  await diskIs(name, wanted);
+  await saved();
+});
+
+check('missing', '文件没了：字还在、写明暂停写回；放回来就接着存', async () => {
+  const name = await open(DOC);
+  await rm(at(name));
+  await until('写明文件不在了', async () => (await status()).includes('文件不在了'));
+  const said = await status();
+  assert.equal(await text(), DOC);
+  await caret('第一段');
+  await frame.type('kept');
+  await sleep(1200);
+  assert.ok(!/已保存/.test(await status()), await status());
+  assert.ok((await text()).includes('第一段kept'));
+  assert.deepEqual(await english(), []);
+  await shot('missing');
+  await writeFile(at(name), DOC);
+  await until('接着存下', async () => (await onDisk(name)).includes('kept'), 15_000);
+  await saved(15_000);
+  return said;
+});
+
+check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存下，换文件先问；助手删短之后都自己存上', async () => {
+  const name = await open('A\nB\n');
+  const many = (word) => `${word.repeat(50)}\n`.repeat(22_000).trimEnd(); // 各自没超，合起来超了
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  await plugin.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: `${many('x')}\nB\n` } }], { actor: 'person', session: SESSION });
+  await writeFile(at(name), `A\n${many('y')}\n`); // 还没写回，外部先改了
+  const held = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+  await until('写明没写进文件', async () => (await status()) === held, 20_000);
+  await until('两边都在', async () => (await text()).startsWith('xxxx'));
+  const note = () => ev(`document.getElementById('ca-notice').hidden ? '' : document.querySelector('.ca-notice-text').textContent`);
+  assert.equal(await note(), IOS ? held : '', '手机的栏上放不下，栏下写全；放得下就不重复');
+  await shot('over-limit');
+  await caret('xxxx');
+  await frame.type('刚打的');
+  await until('写明没存下', async () => (await status()) === `${held} · 刚写的还没存下，接着改会再试：文档超过 2 MB`, 20_000);
+  await switchFile();
+  await until('先问', () => ev(`!document.getElementById('ca-leave').hidden`));
+  const asked = await ev(`document.querySelector('.ca-leave-text').textContent`);
+  assert.match(asked, /^刚写的还没存下。现在换一个文件，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢/);
+  assert.deepEqual(await english(), []);
+  await shot('over-limit-leave');
+  await click('#ca-leave button', '取消');
+  const now = (await plugin.buffer.snapshot(id)).documents[0].data.text;
+  await plugin.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: now.slice(0, now.indexOf('\ny')) + '\n' } }], { actor: 'agent', session: SESSION });
+  await saved(20_000);
+  assert.equal(await note(), '');
+  assert.match(await onDisk(name), /^xxxx刚打的x+\n/);
+  return asked;
+});
+
+check('reopen', '文件没了时点「重新打开」：回到首页、写明原因；放回来再开，字都在', async () => {
+  await writeFile(at('gone.md'), DOC);
+  await visit('gone.md');
+  await shownIs(DOC);
+  await rm(at('gone.md'));
+  await click('button', '重新打开');
+  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelector('.ca-entry-error').textContent.includes('gone.md')`));
+  await writeFile(at('gone.md'), DOC);
+  await search('gone.md');
+  await click('.ca-entry-list button', 'gone');
+  await shownIs(DOC);
+  await saved();
+});
+
+check('switch', '最后几个字没存就换文件、换会话：都落进原来那份，不串到新开的那份', async () => {
+  const first = await open(DOC);
+  await writeFile(at('other.md'), '另一份\n');
+  await caret('第一段');
+  await frame.type('tail');
+  await go('other.md');
+  await shownIs('另一份\n');
+  await diskIs(first, DOC.replace('第一段', '第一段tail'));
+  await caret('另一份');
+  await frame.type('two');
+  await go(first, SIBLING);
+  await shownIs(DOC.replace('第一段', '第一段tail'));
+  await diskIs('other.md', '另一份two\n');
+  assert.equal(await onDisk(first), DOC.replace('第一段', '第一段tail'));
+  // 换走的那一刻网络也断着：回来之前一直在后台重试。
+  await caret('第二段');
+  net.offline = true;
+  await frame.type('late');
+  await sleep(100);
+  await go('other.md');
+  await sleep(600);
+  net.offline = false;
+  await diskIs(first, DOC.replace('第一段', '第一段tail').replace('第二段', '第二段late'));
+});
+
+check('refused', '打不开的文件：写明原因，留在首页，可以换一个', async () => {
+  await go('没有这份.md');
+  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelector('.ca-entry-error').textContent.length > 0`));
+  const said = await ev(`document.querySelector('.ca-entry-error').innerText`);
+  const name = () => ev(`document.querySelector('.ca-name').textContent`);
+  assert.equal(await name(), 'Artifacts', '退回首页，栏上还是上一个文件的叫法');
+  assert.deepEqual(await english(), []);
+  await shot('refused');
+  await writeFile(at('没有这份.md'), '来了\n');
+  await search('没有这份');
+  // 首页上点了打不开的，也一样。
+  await rm(at('没有这份.md'));
+  await click('.ca-entry-list button', '没有这份');
+  await until('又写明原因', () => ev(`document.querySelector('.ca-entry-error').textContent.length > 0`));
+  assert.equal(await name(), 'Artifacts', '首页上点了打不开的，栏上停在它的叫法');
+  await writeFile(at('没有这份.md'), '来了\n');
+  await click('.ca-entry-path');
+  await frame.type(' '); // 列表这时是空的，字变了才再找一次
+  await click('.ca-entry-list button', '没有这份');
+  await shownIs('来了\n');
+  assert.equal(await name(), '没有这份');
+  return said;
+});
+
+// ---- 首页：白板和文档都从这里进 ----
+
+const rows = () => ev(`[...document.querySelectorAll('.ca-entry-list button')].map((one) => one.dataset.path)`);
+const atHome = () => until('首页', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-entry-list button').length > 0`));
+/** 首页的搜索框里换成 `query`，等列表是它的。 */
+async function search(query) {
+  await atHome();
+  await click('.ca-entry-path');
+  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await frame.type(query);
+  const words = query.toLowerCase().split(/\s+/);
+  await until(`搜「${query}」`, async () => {
+    const [found, hint] = [await rows(), await ev(`document.querySelector('.ca-entry-hint').textContent`)];
+    return found.length > 0 ? found.every((path) => words.every((word) => path.toLowerCase().includes(word))) : hint.includes('没有找到');
+  });
+}
+const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
+const forgetLast = () => services.get('boards')(new Request('http://service/forget', { method: 'POST', body: JSON.stringify({ session: SESSION }) }));
+const boardShown = (path) => until(`白板 ${path}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(path)} && document.querySelectorAll('#root [data-wb-id]').length > 0 && !document.querySelector('#root [data-wb-veil]')`), 20_000);
+/** 标题下拉里点「换一个文件」；没存完时会先问，不问就等回到首页。 */
+async function switchFile() {
+  await click('.ca-title-btn');
+  await click('.ca-file-menu button', '换一个文件');
+}
+/** 跳回入口之后视图的框换了一页。 */
+async function homeAgain() {
+  await until('回到首页', async () => {
+    frame = await page.frame();
+    return frame && ev(`!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-entry-list button').length > 0`);
+  });
+}
+/** 首页要用的一批文件：两种格式混着，时间各不同，一份比一份旧。 */
+const HOME_FILES = ['发布计划.md', '产品/首页改版.board.json', '产品/访谈记录 2026-12.md', 'docs/architecture.md', 'docs/会议/12-18 周会.md', 'docs/用户旅程.board.json', 'README.md', 'packages/editor/README.md', 'packages/runtime/README.md', '一个名字特别特别长、长到一行怎么也放不下的季度复盘和下一季度安排草稿第三版.md', 'notes/想法.md', 'notes/竞品.board.json'];
+async function homeFiles() {
+  await rm(at('home'), { recursive: true, force: true });
+  const now = Date.now() + 3_600_000; // 比别的检查留下的都新
+  for (const [n, path] of HOME_FILES.entries()) {
+    const file = at(`home/${path}`);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, path.endsWith('.md') ? `# ${basename(path, '.md')}\n\n正文。\n` : await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
+    await utimes(file, new Date(now - n * 60_000), new Date(now - n * 60_000));
+  }
+}
+
+check('home', '首页：白板和文档一张列表，最近改过的在前，图标分得出；行够高、不横着溢出；点了就开', async () => {
+  await homeFiles();
+  await forgetLast();
+  await visit(null);
+  await atHome();
+  assert.deepEqual((await rows()).slice(0, HOME_FILES.length), HOME_FILES.map((path) => `home/${path}`));
+  assert.equal(await ev(`document.querySelector('.ca-name').textContent`), 'Artifacts');
+  assert.equal(await ev(`document.querySelector('.ca-title-btn').disabled`), true);
+  assert.deepEqual([requested('/view/editor/'), requested('/view/editor-markdown/')], [0, 0], '还没选文件就取了编辑器');
+  const seen = await ev(`[...document.querySelectorAll('.ca-entry-list button')].slice(0, 2).map((one) => [one.dataset.format, one.querySelector('svg').getAttribute('aria-label'), one.querySelector('.ca-entry-name').textContent, one.querySelector('.ca-entry-dir').textContent])`);
+  assert.deepEqual(seen, [['markdown', '文档', '发布计划', 'home'], ['board', '白板', '首页改版', 'home/产品']]);
+  const size = await ev(`({ row: Math.min(...[...document.querySelectorAll('.ca-entry-list button')].map((one) => one.getBoundingClientRect().height)), input: parseFloat(getComputedStyle(document.querySelector('.ca-entry-path')).fontSize),
+    wide: document.getElementById('ca-entry').scrollWidth - document.getElementById('ca-entry').clientWidth, focus: document.activeElement === document.querySelector('.ca-entry-path'),
+    cut: [...document.querySelectorAll('.ca-entry-list button')].filter((one) => one.getBoundingClientRect().right > innerWidth + 8).length })`);
+  assert.ok(size.row >= (IOS ? 44 : 32), `行高 ${size.row}`);
+  if (IOS) assert.ok(size.input >= 16, `输入框字号 ${size.input}，点进去会放大页面`);
+  assert.deepEqual([size.wide > 0, size.cut, size.focus], [false, 0, false], JSON.stringify(size));
+  assert.deepEqual(await english(), []);
+  await shot('home');
+  await click('.ca-entry-list button', '首页改版');
+  await boardShown('home/产品/首页改版.board.json');
+  assert.equal(requested('/view/editor-markdown/'), 0, '开白板时取了文档的编辑器');
+});
+
+check('home-search', '首页的搜索：边打边列，整个工作目录都搜；没有就说没有；贴路径能直接开；没动键盘时回车开第一个', async () => {
+  await homeFiles();
+  await forgetLast();
+  await visit(null);
+  await search('readme pack');
+  assert.deepEqual(await rows(), ['home/packages/editor/README.md', 'home/packages/runtime/README.md']);
+  await shot('home-search');
+  if (IOS) {
+    // 键盘弹出来时可视的只剩上面一截：搜索框和头几个结果要在里面；手指一拖，键盘收起。
+    const spots = await ev(`[document.querySelector('.ca-entry-path'), ...document.querySelectorAll('.ca-entry-list button')].map((one) => one.getBoundingClientRect().bottom)`);
+    assert.ok(Math.max(...spots) < DEVICE.height - 340, `被键盘挡住：${spots}`);
+    assert.equal(await ev(`document.activeElement === document.querySelector('.ca-entry-path')`), true);
+    await ev(`document.querySelector('.ca-entry-list button').dispatchEvent(new Event('touchmove', { bubbles: true }))`);
+    assert.equal(await ev(`document.activeElement === document.querySelector('.ca-entry-path')`), false, '拖列表时键盘没收起');
+  }
+  await search('绝不会有的名字');
+  assert.deepEqual(await rows(), []);
+  assert.match(await ev(`document.querySelector('.ca-entry-hint').textContent`), /没有找到「绝不会有的名字」/);
+  // 目录太大、没搜全时，找不到不等于没有：写明，并指出还能粘贴路径。
+  await ev(`window.realFetch = window.fetch; window.fetch = (url, init) => (String(url).endsWith('boards/files') ? Promise.resolve(new Response('{"files":[],"truncated":true}')) : window.realFetch(url, init))`);
+  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await frame.type('没搜全的');
+  await until('写明没搜全', () => ev(`document.querySelector('.ca-entry-hint').textContent === '没有找到「没搜全的」。工作目录太大，没有搜全，可以粘贴路径。'`));
+  await ev(`window.fetch = window.realFetch`);
+  // 模块答得慢时接着打字：最后列的是最后那几个字的。
+  net.delay = 200;
+  await click('.ca-entry-path');
+  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await frame.type('竞');
+  await sleep(200);
+  await frame.type('品');
+  await until('最后的字', async () => JSON.stringify(await rows()) === JSON.stringify(['home/notes/竞品.board.json']));
+  await sleep(500);
+  net.delay = 0;
+  assert.deepEqual(await rows(), ['home/notes/竞品.board.json']);
+  const absolute = `"${at('home/notes/想法.md')}"`;
+  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await frame.type(absolute);
+  await until('给一行「打开」', async () => (await each('.ca-entry-list button')).some((one) => one.includes('打开') && one.includes('想法.md')));
+  await frame.key('Enter');
+  await shownIs('# 想法\n\n正文。\n');
+  assert.equal(await ev(`document.querySelector('.ca-path').textContent`), 'home/notes/想法.md');
+});
+
+check('home-switch', '标题下拉里「换一个文件」：没存完先问，存好才换；从文档换到白板，再换回文档', async () => {
+  await homeFiles();
+  await forgetLast();
+  await visit(null);
+  await search('发布计划');
+  await click('.ca-entry-list button', '发布计划');
+  const plan = '# 发布计划\n\n正文。\n';
+  await shownIs(plan);
+  await saved();
+  // 刚打的字还没交出去（停手不到 0.8 秒）就点「换一个」：先问，不悄悄丢。
+  await caret('正文');
+  hold('/write', { before: true });
+  await frame.type('补');
+  await switchFile();
+  await until('先问', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.includes('现在换一个文件')`));
+  await shot('home-leave');
+  await click('#ca-leave button', '等保存完再切换');
+  await sleep(300);
+  assert.equal(await lastOpened(), 'home/发布计划.md', '还没存完就清掉了「上次打开」');
+  net.held.release();
+  await homeAgain();
+  await diskIs('home/发布计划.md', plan.replace('正文', '正文补'));
+  assert.equal(await lastOpened(), null);
+
+  await click('.ca-entry-list button', '用户旅程');
+  await boardShown('home/docs/用户旅程.board.json');
+  await saved();
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-file-menu button')].filter((one) => !one.hidden).map((one) => one.textContent)`), ['版本历史', '换一个文件']);
+  await click('.ca-title-btn');
+  await shot('switch-1-board');
+  await click('.ca-file-menu button', '换一个文件');
+  await homeAgain();
+  await shot('switch-2-home');
+  await click('.ca-entry-list button', '访谈记录');
+  await shownIs('# 访谈记录 2026-12\n\n正文。\n');
+  await saved();
+  await shot('switch-3-document');
+});
+
+check('home-last', '上次打开：哪种格式都直接回到那一份；文件不在了就到首页，写明原因', async () => {
+  await homeFiles();
+  await forgetLast();
+  for (const [name, path] of [['想法', 'home/notes/想法.md'], ['竞品', 'home/notes/竞品.board.json']]) {
+    await forgetLast();
+    await visit(null);
+    await search(name);
+    await click('.ca-entry-list button', name);
+    await until('记下了', async () => (await lastOpened()) === path);
+    await visit(null);
+    await until(`直接回到 ${path}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(path)} && document.getElementById('ca-entry').hidden && window.__codaArtifacts.boot?.done`), 20_000);
+    assert.equal(requested(path.endsWith('.md') ? '/view/editor/' : '/view/editor-markdown/'), 0, '取了另一种编辑器');
+    assert.equal(requested('boards/files'), 0, '直接打开时不用列文件');
+  }
+  await rm(at('home/notes/竞品.board.json'));
+  await visit(null);
+  await atHome();
+  assert.match(await ev(`document.querySelector('.ca-entry-reason').textContent`), /上次打开的 home\/notes\/竞品\.board\.json 打不开/);
+  await until('不再记着', async () => (await lastOpened()) === null);
+  assert.deepEqual(await english(), []);
+});
+
+const HOSTILE = [
+  '---', 'title: 元数据不显示', '---', '# 标题', '',
+  '<script>window.__hacked = 1</script>', '',
+  '<img src=x onerror="window.__hacked = 2">', '',
+  '![外面的图](https://evil.example/a.png) ![内嵌](' + PIXEL + ')', '',
+  '[点我](javascript:window.__hacked=3) [正常](https://example.com/a) [数据](data:text/html,<script>1</script>)', '',
+  '<iframe src="https://evil.example/"></iframe><object data="https://evil.example/"></object><embed src="https://evil.example/">', '',
+  '<form action="https://evil.example/"><input name=a><button formaction="https://evil.example/">交</button></form>', '',
+  '<style>body { background: url(https://evil.example/b.png) }</style><link rel=stylesheet href="https://evil.example/c.css">', '',
+  '<div style="position:fixed;inset:0;background:url(https://evil.example/d.png)" class="ca-more" id="ca-shell" data-x=1 onclick="window.__hacked=4">盖住界面</div>', '',
+  '<svg><script>window.__hacked=5</script><image href="https://evil.example/e.png"/></svg><math><mtext><style><img src=x onerror=window.__hacked=6></style></mtext></math>', '',
+  '<video poster="https://evil.example/f.png"><source src="https://evil.example/g.mp4"></video><a href="https://example.com" ping="https://evil.example/p" target=_top>跳</a>', '',
+  '<meta http-equiv=refresh content="0;url=https://evil.example/"><base href="https://evil.example/">', '',
+  '- [ ] 没做', '- [x] 做了', '', '| 列 | 值 |', '| --- | --- |', '| a | **b** |', '',
+].join('\n');
+
+check('preview', '预览：排版出来，脚本不跑，不发一个外部请求，界面不能被冒充', async () => {
+  const name = await open(HOSTILE, { shown: null }); // 视口外的行不画，正文靠文件核对
+  const before = page.requests.length;
+  await click('.ca-modes button', '预览');
+  await until('预览出来', () => ev(`Boolean(document.querySelector('.md-preview:not([hidden]) h1'))`));
+  await sleep(300);
+  // 视图的策略本来就拦外部请求，只看「没请求」分不出是谁挡的，所以逐个核对净化后的节点。
+  const left = await ev(`(() => {
+    const allowed = new Set(['href', 'src', 'alt', 'title', 'align', 'colspan', 'rowspan', 'start', 'open', 'width', 'height', 'role', 'aria-label', 'class']);
+    const out = [];
+    for (const node of document.querySelectorAll('.md-body *')) {
+      if (/^(script|style|iframe|object|embed|form|input|button|link|meta|base|svg|math|video|source)$/i.test(node.nodeName)) out.push(node.nodeName);
+      for (const { name, value } of node.attributes) {
+        if (!allowed.has(name) || (name === 'class' && !/^md-[a-z]+$/.test(value))) out.push(node.nodeName + '[' + name + '=' + value + ']');
+        if (name === 'src' && !value.startsWith('data:image/')) out.push('src ' + value);
+        if (name === 'href' && !/^(https?:|mailto:|#)/.test(value)) out.push('href ' + value);
+      }
+    }
+    return out;
+  })()`);
+  assert.deepEqual(left, []);
+  assert.equal(await ev('window.__hacked ?? null'), null);
+  assert.deepEqual(page.requests.slice(before).filter((one) => /evil|example\.com/.test(one)), []);
+  assert.deepEqual(await ev(`(window.__codaArtifacts.csp ?? []).map((one) => JSON.stringify(one))`), [], '净化漏了，靠平台的策略才挡住');
+  const shown = await ev(`document.querySelector('.md-preview').innerText`);
+  assert.ok(!shown.includes('元数据不显示') && shown.includes('外面的图') && shown.includes('盖住界面'), shown);
+  assert.equal(await ev(`document.querySelectorAll('.md-preview img').length`), 1, '内嵌的图该留着');
+  assert.equal(await ev(`[...document.querySelectorAll('.md-check')].map((one) => one.textContent).join('')`), '☐☑');
+  // 网页链接交给系统的浏览器，视图自己不跳；别的点了不动。
+  net.opened.length = 0;
+  await click('.md-preview a', '正常');
+  await until('交给了浏览器', () => net.opened.length > 0);
+  assert.deepEqual(net.opened, ['https://example.com/a']);
+  assert.equal(await ev(`document.querySelector('.ca-path').textContent`), name);
+  // 预览开着时助手改了，跟着变；切回编辑还是同一份。
+  await agent(name, '# 标题', '# 改过的标题');
+  await until('预览跟着变', () => ev(`document.querySelector('.md-preview h1').textContent === '改过的标题'`));
+  await diskIs(name, HOSTILE.replace('# 标题', '# 改过的标题'));
+  await click('.ca-modes button', '编辑');
+  await until('回到编辑', async () => (await text()).includes('# 改过的标题'));
+  await saved();
+  await diskIs(name, HOSTILE.replace('# 标题', '# 改过的标题'));
+});
+
+/** 不经界面，直接在 `at` 起的 `length` 个字上记一条批注（走视图用的同一条路由）。 */
+async function comment(content, at, length) {
+  const route = net.paths.findLast((path) => /\/files\/[^/]+\/events$/.test(path)).replace(/^\/service\/files\//, '').replace(/events$/, 'comments/create');
+  const text = makeAnchor(content, at, at + length);
+  const answer = await services.get('files')(new Request(`http://service/${route}`, { method: 'POST', body: JSON.stringify({ anchor: JSON.stringify(text), label: text.quote, location: { text }, text: '看看这里' }) }), { caller: { local: true } });
+  if (!answer.ok) throw new Error(`批注没记下：${answer.status} ${await answer.text()}`);
+}
+
+const SECTION = '## 小节标题 heading\n\n这是一段中文正文，夹着 **粗体**、*斜体*、`代码` 和 [链接](https://example.com)。The quick brown fox jumps over the lazy dog.\n\n- 列表项一\n- 列表项二\n\n```js\nconst a = 1;\n```\n\n';
+// 打字要跨过两次整份保存（最长 5 秒交一次），才看得到保存那一下卡不卡。
+check('big', '1 MB 的文件：打字跟手，跨过几次保存和助手的改动也不卡', async () => {
+  const big = `开头一行\n\n${SECTION.repeat(Math.ceil(1_048_576 / Buffer.byteLength(SECTION)))}末尾一行\n`;
+  const began = Date.now();
+  const name = await open(big, { shown: null });
+  const opened = Date.now() - began;
+  // 带着二十条批注量：每次按键都要把它们跟着挪。
+  for (let n = 0; n < 20; n += 1) await comment(big, big.indexOf('夹着', Math.floor((big.length * n) / 21)), 2);
+  await until('批注都到了', async () => (await ev(`document.querySelector('.ca-count').textContent`)) === '20');
+  await caret('开头一行');
+  await ev(`(() => {
+    const keys = window.__keys = [];
+    const long = window.__long = [];
+    new PerformanceObserver((list) => { for (const one of list.getEntries()) long.push(Math.round(one.duration)); }).observe({ type: 'longtask' });
+    const channel = new MessageChannel();
+    let waiting = [];
+    channel.port1.onmessage = () => { const now = performance.now(); for (const at of waiting) keys.push(now - at); waiting = []; };
+    document.addEventListener('keydown', (event) => { const at = event.timeStamp; requestAnimationFrame(() => { waiting.push(at); channel.port2.postMessage(0); }); }, true);
+  })()`);
+  // iPhone 的尺寸另把 CPU 限到四分之一：大约是手机上的样子，不等于真机。
+  await frame.call('Emulation.setCPUThrottlingRate', { rate: IOS ? 4 : 1 });
+  const writes = net.writes;
+  let typed = '';
+  const end = Date.now() + 11_000;
+  for (let n = 0; Date.now() < end; n += 1) {
+    typed += 'x';
+    await frame.type('x');
+    if (n === 60) await agent(name, '末尾一行', '末尾一行（助手）');
+    await sleep(50);
+  }
+  await sleep(300);
+  const { keys, long } = await ev('({ keys: __keys, long: __long })');
+  await frame.call('Emulation.setCPUThrottlingRate', { rate: 1 });
+  const sorted = keys.toSorted((a, b) => a - b);
+  const pick = (share) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]);
+  await until('存下', async () => (await onDisk(name)) === big.replace('开头一行', `开头一行${typed}`).replace('末尾一行', '末尾一行（助手）') || Promise.reject(new Error('还不一样')), 20_000);
+  await saved(20_000);
+  const said = `${(Buffer.byteLength(big) / 1048576).toFixed(2)} MB，打开 ${opened} ms；${keys.length} 次按键到画出来：中位 ${pick(0.5)}、p95 ${pick(0.95)}、最长 ${Math.round(sorted.at(-1))} ms；交了 ${net.writes - writes} 次；长任务 ${JSON.stringify(long)}`;
+  assert.ok(net.writes - writes >= 2, `保存太少，量不到：${said}`);
+  assert.ok(pick(0.5) <= 50 && pick(0.95) <= 150 && sorted.at(-1) <= 600, said);
+  return said;
+});
+
+const SAMPLE = '# 三季度发布计划\n\n这一版只做两件事：**导出**和*搜索*，别的往后放。\n\n## 时间\n\n1. 周三冻结接口，之后只修问题\n2. 周五发内测\n3. 下周二全量\n\n## 还没定的\n\n- [ ] 旧格式要不要兼容，见[讨论](https://example.com)\n- [x] 文案过一遍\n\n> 导出先支持 `.md`，PDF 看反馈再说。\n\n| 平台 | 状态 |\n| --- | --- |\n| Mac | 可以内测 |\n| iPhone | 还差手势 |\n\n```js\nconst format = pick(file);\n```\n';
+check('diagnostics', '文档上的平台诊断：能跑完，「文档显示」通过；看得见的字里没有「白板」', async () => {
+  await open(SAMPLE, { shown: null });
+  await click('.ca-more');
+  await until('菜单', () => ev(`Boolean([...document.querySelectorAll('.ca-menu [role=menuitem]')].find((one) => one.textContent.includes('平台诊断') && one.getClientRects().length > 0))`));
+  assert.ok(!(await ev('document.body.innerText')).includes('白板'), await ev('document.body.innerText'));
+  await click('.ca-menu [role=menuitem]', '平台诊断');
+  const shown = await until('文档显示这一项', () => ev(`(() => { const row = [...document.querySelectorAll('.ca-diag-body > .ca-diag-list > li')].find((one) => one.textContent.includes('文档显示')); return row?.textContent; })()`), 40_000);
+  await until('跑完', () => ev(`document.querySelector('.ca-diag-saved').textContent.length > 0`), 40_000);
+  assert.match(shown, /正文画在/);
+  const rows = await ev(`[...document.querySelectorAll('.ca-diag-body > .ca-diag-list > li')].map((row) => row.innerText.replace(/\\s+/g, ' ').slice(0, 90))`);
+  const bad = rows.filter((row) => /✗|不通过/.test(row));
+  await click('#ca-diagnostics [data-action=close]');
+  assert.deepEqual(bad, []);
+  return `${rows.length} 项；${shown.replace(/\s+/g, ' ')}`;
+});
+
+check('looks', '样子：编辑和预览，深浅色；点按区够大，没有横向溢出', async () => {
+  const name = await open(SAMPLE);
+  await agent(name, '周五发内测', '周四下午发内测');
+  await until('助手改的那行有底色', () => ev(`Boolean(document.querySelector('.md-fresh'))`));
+  await shot('edit');
+  await click('.ca-modes button', '预览');
+  await until('预览', () => ev(`Boolean(document.querySelector('.md-preview:not([hidden]) table'))`));
+  await shot('preview');
+  const wide = await ev(`[document.documentElement.scrollWidth - innerWidth, document.querySelector('.md-preview').scrollWidth - document.querySelector('.md-preview').clientWidth]`);
+  assert.deepEqual(wide, [0, 0]);
+  const cramped = await ev(`[...document.querySelectorAll('.ca-modes button')].filter((one) => one.getClientRects().length > 0).map((one) => { const box = one.getBoundingClientRect(); const before = getComputedStyle(one, '::before'); return [one.textContent, box.width, box.height - (parseFloat(before.top) || 0) - (parseFloat(before.bottom) || 0)]; }).filter(([, width, height]) => width < 44 || height < 44)`);
+  assert.deepEqual(cramped, []);
+  // Coda 客户端给视图的颜色（外壳的栏只认它们），深色时换一套。
+  await ev(`for (const [name, value] of Object.entries({ background: '#1c1c1e', card: '#242426', foreground: '#f2f2f7', secondary: '#a1a1a6', separator: 'rgba(255,255,255,.14)', hover: 'rgba(255,255,255,.09)' })) document.documentElement.style.setProperty('--coda-' + name, value)`);
+  await frame.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await sleep(200);
+  await shot('preview-dark');
+  await click('.ca-modes button', '编辑');
+  await sleep(200);
+  await shot('edit-dark');
+  await remark('旧格式要不要兼容', '要，至少留一版');
+  await pressMark((await markIds())[0]);
+  await until('气泡', async () => (await cards()).length === 1);
+  await sleep(300);
+  await shot('bubble-dark');
+  await fold();
+  await mode('预览');
+  await until('预览里的标记', async () => (await markIds()).length === 1);
+  await pressMark((await markIds())[0]);
+  await sleep(300);
+  await shot('preview-mark-dark');
+  await mode('编辑');
+  // 后面的检查照浅色跑。
+  await ev(`for (const name of ['background', 'card', 'foreground', 'secondary', 'separator', 'hover']) document.documentElement.style.removeProperty('--coda-' + name)`);
+  await frame.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+});
+
+/** 标记有哪几个。 */
+const markIds = () => each('[data-mark]', '(node) => node.dataset.mark');
+const cards = () => each('[data-comment-card]', '(node) => node.innerText.replace(/\\s+/g, " ")');
+const press = (name) => click(`button[aria-label="${name}"]`);
+/** 开着的写字框里打字。 */
+async function write(words) {
+  await until('写字的框', () => each('textarea', '(node) => node.getRootNode().activeElement === node').then((all) => all.includes(true)));
+  await frame.type(words);
+}
+/** 选中 `found`，写一条批注发出去，收起气泡。回答线程编号。 */
+async function remark(found, words, within) {
+  const had = new Set(await markIds());
+  await pick(found, within);
+  await click('.md-begin');
+  await write(words);
+  await click('[data-cds-part=send]');
+  const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes(words)));
+  await fold();
+  return id;
+}
+/** 收起气泡：点一下正文的空白处。 */
+async function fold() {
+  await frame.key('Escape');
+  await until('气泡收起', async () => (await cards()).length === 0);
+}
+const pressMark = (id) => click(`[data-mark="${id}"]`);
+/** 标题菜单里的一项。 */
+async function menu(label) {
+  await click('.ca-title-btn');
+  await until('标题菜单', () => ev(`!document.querySelector('.ca-file-menu').hidden`));
+  await click('.ca-file-menu button', label);
+}
+const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
+const threadOf = async (file, thread) => (await artifact('thread', { file, thread })).thread;
+/** 存着的锚说的是哪几个字。 */
+const quoteOf = async (file, id) => (await threadOf(file, id)).location.text?.quote;
+/** 标记画在哪一行上：行的文字。 */
+const lineOfMark = (id) => ev(`(() => { const mark = document.querySelector('[data-md-marks]') && ${ALL}('[data-mark="${id}"]')[0]; if (!mark) return null; const top = mark.getBoundingClientRect().top + 6; return [...document.querySelectorAll('.cm-line')].find((line) => { const box = line.getBoundingClientRect(); return box.top <= top && box.bottom > top; })?.textContent ?? null; })()`);
+/** 引着的字：源码里是一段底色。 */
+const lit = () => ev(`[...document.querySelectorAll('.md-quoted')].map((node) => node.textContent).join('')`);
+const mode = async (label) => {
+  await click('.ca-modes button', label);
+  await until(label, () => ev(label === '预览' ? `!document.querySelector('.md-preview').hidden` : `!document.querySelector('.md-source').hidden`));
+};
+const tooSmall = (selector) => each(selector, `(node) => { const box = node.getBoundingClientRect(); let { width, height } = box; for (const more of [getComputedStyle(node, '::before'), node.firstElementChild && getComputedStyle(node.firstElementChild)]) if (more?.position === 'absolute' && more.content !== 'none') { width = Math.max(width, box.width - parseFloat(more.left) - parseFloat(more.right)); height = Math.max(height, box.height - parseFloat(more.top) - parseFloat(more.bottom)); } return [node.className + ' ' + node.textContent, width, height]; }`).then((all) => all.filter(([, width, height]) => width < 44 || height < 44));
+
+check('remarks', '批注：选中字新开一条，边上一个标记，点开是气泡；引着的字开着时才标出来；回复、处理、隐藏', async () => {
+  const name = await open(SAMPLE);
+  const layout = () => ev(`JSON.stringify([...document.querySelectorAll('.cm-line')].map((line) => { const { x, y, width, height } = line.getBoundingClientRect(); return [x, y, width, height]; }))`);
+  const before = await layout();
+  await pick('周五发内测');
+  await until('批注按钮', () => ev(`Boolean(document.querySelector('.md-begin'))`));
+  if (IOS) assert.deepEqual(await tooSmall('.md-begin'), []);
+  await shot('select');
+  await click('.md-begin');
+  await write('改成下周一行不行？');
+  assert.equal(await lit(), '周五发内测');
+  await sleep(200);
+  await shot('draft');
+  if (IOS) {
+    const [quote, card] = await ev(`[document.querySelector('.md-quoted').getBoundingClientRect().bottom, ${ALL}('[data-comment-card]')[0].getBoundingClientRect().bottom]`);
+    assert.ok(card <= DEVICE.height * 0.55 && quote < card, `键盘会挡住：引着的字到 ${quote}，气泡到 ${card}`);
+  }
+  await click('[data-cds-part=send]');
+  const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft'));
+  await until('气泡', async () => (await cards()).some((one) => one.includes('改成下周一行不行')));
+  assert.equal(await quoteOf(name, id), '周五发内测');
+  assert.equal(await onDisk(name), SAMPLE, '写批注动了正文');
+  await fold();
+  assert.equal(await lit(), '', '气泡收起了，字还标着');
+  assert.equal(await layout(), before, '有了批注，正文挪了');
+  assert.deepEqual(await tooSmall('[data-mark]'), []);
+
+  await artifact('reply', { file: name, thread: id, text: '可以，我改成下周一。' });
+  await pressMark(id);
+  await until('看到助手的回复', async () => (await cards()).some((one) => one.includes('可以，我改成下周一')));
+  assert.equal(await lit(), '周五发内测');
+  await sleep(300);
+  assert.deepEqual(await english(), []);
+  await shot('bubble');
+  await click('[data-comment-card] textarea');
+  await write('那就下周一');
+  await sleep(200);
+  if (IOS) {
+    const [quote, card] = await ev(`[document.querySelector('.md-quoted').getBoundingClientRect().bottom, ${ALL}('[data-comment-card]')[0].getBoundingClientRect().bottom]`);
+    assert.ok(card <= DEVICE.height * 0.55 && quote > 0 && quote < card, `回复时键盘会挡住：引着的字到 ${quote}，气泡到 ${card}`);
+    await shot('reply');
+  }
+  await click('[data-cds-part=send]');
+  await until('回复存下', async () => (await threadOf(name, id)).messages.at(-1)?.text === '那就下周一');
+  await until('气泡里有我的回复', async () => (await cards()).some((one) => one.includes('那就下周一')));
+  // 点正文别处就收起。
+  await click('.cm-line', '三季度发布计划');
+  await until('点别处收起', async () => (await cards()).length === 0);
+
+  await menu('隐藏批注标记');
+  await until('标记藏起来', () => ev(`getComputedStyle(${ALL}('[data-mark]')[0]).visibility === 'hidden'`));
+  assert.equal(await ev(`document.querySelector('[data-action="marks"]').getAttribute('aria-checked')`), 'true');
+  await menu('隐藏批注标记');
+  await until('标记回来', () => ev(`getComputedStyle(${ALL}('[data-mark]')[0]).visibility === 'visible'`));
+
+  assert.equal(await ev(`document.querySelector('.ca-count').textContent`), '1');
+  await pressMark(id);
+  await press('标记为已处理');
+  await until('已处理', async () => (await threadOf(name, id)).status === 'resolved');
+  await until('标记收走', async () => (await cards()).length === 0 && (await markIds()).length === 0);
+  assert.equal(await ev(`document.querySelector('.ca-count').textContent`), '');
+  await menu('全部批注');
+  await until('列表', async () => (await each('[data-comments-panel]')).length === 1);
+  assert.ok((await each('[data-comments-panel]'))[0].includes('显示 1 条已处理批注'));
+});
+
+if (IOS) check('gutter', '手机右边的留白：有、没有各拍一张，给人挑', async () => {
+  await open(`# 发布说明\n\n${'这次更新修好了登录页在小屏幕上的错位，还加了把整份文档导出去的按钮。'.repeat(2)}\n\n${'升级之前请先备份，备份大约要十分钟，期间可以照常使用，只是不要关掉电脑。'.repeat(3)}\n\n${'遇到问题请联系值班的同事，说清楚用的是哪一版、点了哪里。'.repeat(3)}\n`);
+  await remark('这次更新修好了', '写具体点');
+  await remark('备份大约要十分钟', '有数据吗');
+  await remark('值班的同事', '怎么联系');
+  await shot('gutter-on');
+  const kept = await ev(`document.querySelector('.md-page').style.getPropertyValue('--md-gutter-narrow')`);
+  await ev(`document.querySelector('.md-page').style.setProperty('--md-gutter-narrow', '16px')`);
+  await sleep(200);
+  await shot('gutter-off');
+  return `现在留 ${kept}`;
+});
+
+check('untaken', '正文交不上去时：批注不建、旧版本不恢复，各写一句为什么，字留着；连上了再点一次就成；等的时候换了文件也不丢', async () => {
+  const name = await open(DOC);
+  const notices = async () => (await each('[aria-label="通知"]')).join(' ');
+  const typing = () => each('textarea', '(node) => node.value');
+  // 刚打的字还没交上去，就选中它写批注。
+  hold('/write', { before: true });
+  await caret('第一段');
+  await frame.type('（待定）');
+  await pick('（待定）');
+  await click('.md-begin');
+  await write('定了吗');
+  await click('[data-cds-part=send]');
+  await sleep(2500);
+  assert.deepEqual([await threads(name), await typing()], [[], ['定了吗']], '正文还没交上，批注先建了');
+  await until('说明为什么', async () => /无法保存批注.*批注先留在这里/s.test(await notices()), 12_000);
+  assert.deepEqual([await threads(name), await typing()], [[], ['定了吗']]);
+  await shot('untaken');
+  net.held.release();
+  await saved();
+  await click('[data-cds-part=send]');
+  await until('建好了', async () => (await threads(name)).length === 1);
+  assert.equal(await quoteOf(name, (await threads(name))[0].id), '（待定）');
+  await fold();
+  await diskIs(name, DOC.replace('第一段', '第一段（待定）'));
+
+  // 恢复旧版本前也等：等不到不恢复，刚打的字不会过后又盖到旧版上。
+  hold('/write', { before: true });
+  await caret('（待定）');
+  await frame.type('甲');
+  await menu('版本历史');
+  await click('.md-versions [data-scope=all]');
+  await ev(`(async () => { for (;;) { const rows = [...document.querySelectorAll('.md-versions button[aria-expanded]')]; if (rows.length > 1) { rows.at(-1).dataset.pick = ''; return; } await new Promise((done) => setTimeout(done, 40)); } })()`);
+  await click('.md-versions [data-pick]');
+  await click('.md-versions button', '预览');
+  const restore = async () => {
+    await click('.md-old-bar button', '恢复此版本');
+    await click('[role=alertdialog] button, [role=dialog] button', '恢复');
+  };
+  await restore();
+  await until('说明为什么', async () => /无法恢复.*先不恢复/s.test(await notices()), 14_000);
+  assert.equal(await onDisk(name), DOC.replace('第一段', '第一段（待定）'));
+  net.held.release();
+  await saved();
+  await restore();
+  await diskIs(name, DOC);
+  await shownIs(DOC);
+  await menu('版本历史');
+
+  // 等的时候换了文件：正文收尾交上了，批注跟着建在原来那份上，新开的那份上不冒提示。
+  await writeFile(at('after.md'), '另一份\n');
+  hold('/write', { before: true });
+  await caret('第二段');
+  await frame.type('（再想）');
+  await pick('（再想）');
+  await click('.md-begin');
+  await write('换走了');
+  await click('[data-cds-part=send]');
+  await sleep(200);
+  await go('after.md');
+  await shownIs('另一份\n');
+  assert.equal((await threads(name)).length, 1);
+  net.held.release();
+  await until('建在原来那份上', async () => (await threads(name)).length === 2);
+  const { id } = (await threads(name)).find((one) => JSON.stringify(one).includes('换走了')) ?? {};
+  assert.equal(await quoteOf(name, id), '（再想）');
+  await diskIs(name, DOC.replace('第二段', '第二段（再想）'));
+  assert.doesNotMatch(await notices(), /无法/);
+});
+
+check('remark-follow', '批注跟着字走：人打字、助手改、两边撞了都跟得上；字删光了就脱锚，列表里还在，不挂到别处', async () => {
+  const name = await open('# 安排\n\n周三冻结接口。\n\n我们周五发内测。\n\n别的不动。\n');
+  const id = await remark('周五发内测', '换个日子？');
+  await caret('冻结');
+  await frame.type('\n多一行\n');
+  await until('标记跟着挪', async () => (await lineOfMark(id)) === '我们周五发内测。');
+  await caret('我们周五');
+  await frame.type('下午');
+  await until('存下新的锚', async () => (await quoteOf(name, id)) === '周五下午发内测');
+  await agent(name, '周五下午发内测', '周六一早发内测');
+  await until('助手改写了还跟着', async () => (await quoteOf(name, id)).includes('发内测') && (await lineOfMark(id)) === '我们周六一早发内测。');
+  // 两边同时改这句：标记还在两份中的一份上。
+  await caret('我们周六');
+  await frame.key('Backspace');
+  await frame.type('日');
+  await agent(name, '我们周六一早发内测。', '我们下周二发内测。');
+  await until('标出冲突', async () => (await ev(`document.querySelectorAll('.md-version').length`)) === 2);
+  await until('冲突之后标记还在', async () => /发内测/.test(await lineOfMark(id)));
+  await click('.md-version.mine button', '只留这份');
+  await until('选完', async () => (await ev(`document.querySelectorAll('.md-version').length`)) === 0);
+  const kept = await until('选完还在那句上', async () => { const line = await lineOfMark(id); return /发内测/.test(line) && line; });
+  await saved();
+  // 整句删光。
+  await agent(name, kept, '');
+  await until('标记没了', async () => (await markIds()).length === 0);
+  await menu('全部批注');
+  const row = await until('列表里还在', async () => (await each('[data-comments-panel] [data-cds-part="comment"]')).find((one) => one.includes('换个日子')));
+  assert.ok(row.includes('原文已改动'), row);
+  await click('[data-comments-panel] [data-cds-part="comment"]', '换个日子');
+  await until('气泡写明原文没了', async () => (await cards()).some((one) => one.includes('原文已改动')));
+  await sleep(200);
+  await shot('detached');
+  return row;
+});
+
+check('remark-undo', '把批注说的那句删掉再撤销：标记回来', async () => {
+  const name = await open(DOC);
+  const id = await remark('第二段', '这句留不留');
+  await pick('第二段。');
+  await frame.key('Backspace');
+  await until('标记没了', async () => (await markIds()).length === 0);
+  await saved();
+  await undo();
+  await until('标记回来', async () => (await lineOfMark(id)) === '第二段。');
+  await diskIs(name, DOC);
+});
+
+check('remark-scroll', '长文档：从列表里点一条，滚到那里、引着的字没被气泡盖住；收起后回到原处；人滚过就不动', async () => {
+  const name = await open(Array.from({ length: 200 }, (_, n) => `第 ${n + 1} 段的正文。\n`).join('\n'), { shown: null });
+  const id = await remark('第 3 段的正文', '开头那条');
+  const top = () => ev(`document.querySelector('.cm-scroller').scrollTop`);
+  // 直接滚到后半截，从列表里点回去。
+  await ev(`document.querySelector('.cm-scroller').scrollTop = 6000`);
+  await sleep(150);
+  const from = await top();
+  // 焦点在列表里时 Esc 先关列表，所以这里点气泡自己的叉。
+  const shut = async () => {
+    await click('[data-comment-card] [data-cds-part=close]');
+    await until('气泡收起', async () => (await cards()).length === 0);
+  };
+  const jump = async () => {
+    await menu('全部批注');
+    await click('[data-comments-panel] [data-cds-part="comment"]', '开头那条');
+    await until('滚到了那条', async () => (await lit()) === '第 3 段的正文');
+    await sleep(200);
+    const [quote, card] = await ev(`[document.querySelector('.md-quoted').getBoundingClientRect(), ${ALL}('[data-comment-card]')[0].getBoundingClientRect()].map(({ top, bottom, left, right }) => ({ top, bottom, left, right }))`);
+    assert.ok(quote.top >= 40 && quote.bottom <= DEVICE.height, JSON.stringify(quote));
+    assert.ok(quote.bottom <= card.top || quote.top >= card.bottom || quote.right <= card.left || quote.left >= card.right, `气泡盖住了引着的字：${JSON.stringify([quote, card])}`);
+  };
+  await jump();
+  await shut();
+  await until('回到原处', async () => Math.abs((await top()) - from) < 40);
+  await until('列表收着', async () => { if ((await each('[data-comments-panel]')).length > 0) await click('[data-comments-panel] button[aria-label="关闭"]'); return (await each('[data-comments-panel]')).length === 0; });
+  await jump();
+  await ev(`document.querySelector('.cm-scroller').scrollTop += 300`);
+  await sleep(100);
+  const there = await top();
+  await shut();
+  await sleep(200);
+  assert.ok(Math.abs((await top()) - there) < 40, '人滚过了还被拉走');
+  assert.equal((await markIds()).filter((one) => one === id).length, 1);
+  return name;
+});
+
+check('remark-agent', '交给助手：TA 改了、回了，气泡里能「回到这条之前」，打开那一版', async () => {
+  const name = await open(SAMPLE);
+  await pick('周五发内测');
+  await click('.md-begin');
+  await write('改成下周一');
+  await click('[data-cds=Checkbox]');
+  await click('[data-cds-part=send]');
+  const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft'));
+  const item = await until('交给了会话', async () => (await threadOf(name, id)).agent && `${id}#1`);
+  await agent(name, '周五发内测', '下周一发内测', item);
+  await artifact('reply', { file: name, thread: item, text: '改好了。', result: 'done' });
+  await until('气泡里有回复', async () => (await cards()).some((one) => one.includes('改好了')));
+  await shownIs(SAMPLE.replace('周五发内测', '下周一发内测'));
+  await press('更多选项');
+  await click('[role=menuitem]', '回到这条之前');
+  await until('打开那一版', () => ev(`document.querySelector('.md-old-bar')?.textContent.includes('正在预览版本') && document.querySelector('.md-old .cm-content')?.textContent.includes('周五发内测')`));
+  assert.equal(await ev(`document.querySelectorAll('.md-versions').length`), 1, '版本面板没开');
+  await click('.md-old-bar button', '返回当前版本');
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+});
+
+check('remark-whole', '对整份文档说的：从标题菜单进，列表里开，没有标记；列表关着时也看得到气泡', async () => {
+  const name = await open(DOC);
+  await menu('全部批注');
+  await until('列表是空的', async () => (await each('[data-comments-panel]'))[0]?.includes('暂无批注'));
+  assert.deepEqual(await english(), []);
+  await shot('list-empty');
+  await click('[data-comments-compose]');
+  await write('整份太长了');
+  await click('[data-cds-part=send]');
+  const [one] = await until('存下', async () => { const all = await threads(name); return all.length === 1 && all; });
+  assert.deepEqual((await threadOf(name, one.id)).location, { whole: true });
+  await shot('whole');
+  // 手机上放不下两样：气泡开着时列表让开，收起就回来。
+  if (IOS) await fold();
+  await until('列表里写明整份', async () => (await each('[data-comments-panel] [data-cds-part="comment"]'))[0]?.includes('整份文档'));
+  assert.deepEqual(await markIds(), []);
+  await sleep(200);
+  await shot('list');
+  assert.ok(!(await ev('document.body.innerText')).includes('白板') && !(await each('[data-comments-panel]'))[0].includes('白板'));
+  await click('[data-comments-panel] [data-cds-part="comment"]', '整份太长了');
+  await click('[data-comments-panel] button[aria-label="关闭"]').catch(() => {}); // 手机上气泡开着时列表已经让开了
+  await until('列表关了，气泡还在', async () => (await each('[data-comments-panel]')).length === 0 && (await cards()).some((one) => one.includes('整份太长了')));
+});
+
+check('remark-preview', '预览里也有标记、能点开；选中的字能对回源码就对准，对不上退到那一段', async () => {
+  const name = await open(SAMPLE);
+  const id = await remark('**导出**和*搜索*', '先做导出');
+  await mode('预览');
+  await until('预览里有标记', async () => (await markIds()).includes(id));
+  await pressMark(id);
+  await until('气泡', async () => (await cards()).length === 1);
+  const marked = () => ev(`(() => { const range = [...(CSS.highlights.get('md-quoted') ?? [])][0]; return range ? document.createRange() && (() => { const live = document.createRange(); live.setStart(range.startContainer, range.startOffset); live.setEnd(range.endContainer, range.endOffset); return live.toString(); })() : null; })()`);
+  assert.equal(await marked(), '导出和搜索');
+  await sleep(200);
+  assert.deepEqual(await english(), []);
+  await shot('preview-mark');
+  await fold();
+  assert.equal(await marked(), null);
+  const seen = [];
+  // 选的字 → 存下的引文。
+  for (const [picked, wanted] of [['周五发内测', '周五发内测'], ['件事：导出和', '件事：**导出**和'], ['可以内测', '可以内测'], ['见讨论', '见[讨论'], ['format = pick', 'format = pick'], ['文案过一遍', '文案过一遍']]) {
+    const made = await remark(picked, `说 ${picked}`, '.md-body');
+    const quote = await quoteOf(name, made);
+    seen.push(quote);
+    assert.equal(quote, wanted);
+  }
+  await agent(name, '# 三季度发布计划', '# 四季度发布计划');
+  await until('重画', () => ev(`document.querySelector('.md-body h1').textContent === '四季度发布计划'`));
+  assert.equal((await markIds()).length, 7);
+  await diskIs(name, SAMPLE.replace('三季度', '四季度'));
+  await mode('编辑');
+  await until('编辑里也在', async () => (await lineOfMark(id))?.includes('导出'));
+  return seen.join('｜');
+});
+
+check('versions', '版本：标题菜单里打开，看某一版、和现在比（改了哪几个词看得出来）、恢复，还能再恢复回去；看旧版时打不了字', async () => {
+  const name = await open(SAMPLE);
+  const next = SAMPLE.replace('周五发内测', '周六发内测').replace('- [x] 文案过一遍\n', '').replace('PDF 看反馈再说。', 'PDF 看反馈再说。\n> 图片以后再说。');
+  await agent(name, '周五发内测', '周六发内测');
+  await agent(name, '- [x] 文案过一遍\n', '');
+  await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n> 图片以后再说。');
+  await shownIs(next);
+  await menu('版本历史');
+  await until('版本面板', () => ev(`Boolean(document.querySelector('.md-versions'))`));
+  await click('.md-versions [data-scope=all]');
+  // 点开一行，再点里面的「预览」。
+  const rows = () => ev(`document.querySelectorAll('.md-versions button[aria-expanded]').length`);
+  const look = async (nth) => {
+    await ev(`(() => { const rows = [...document.querySelectorAll('.md-versions button[aria-expanded]')]; rows.at(${nth}).dataset.pick = ''; rows.at(${nth}).scrollIntoView({ block: 'center' }); })()`);
+    await click('.md-versions [data-pick]');
+    await ev(`delete document.querySelector('.md-versions [data-pick]').dataset.pick`);
+    await click('.md-versions button', '预览');
+  };
+  // 打开时的那一版，加上助手的三次。
+  const had = 4;
+  await until('版本列出来', async () => (await rows()) === had);
+  assert.deepEqual(await english(), []);
+  await shot('versions');
+  await look(-1);
+  await until('那一版的字', () => ev(`document.querySelector('.md-old .cm-content')?.textContent.includes('周五发内测')`));
+  await sleep(200);
+  await shot('version');
+  if (IOS) assert.deepEqual(await tooSmall('.md-old-bar button, .md-old-modes button, .md-versions button'), []);
+  // 每一行写着改了什么，是中文。
+  assert.match(await ev(`document.querySelector('.md-versions').textContent`), /修改 ?正文/);
+  await click('.md-old .cm-content');
+  await frame.type('打不进去');
+  await sleep(300);
+  assert.equal(await onDisk(name), next);
+  await click('.md-old-modes button', '和现在比');
+  await until('对比', () => ev(`document.querySelectorAll('.md-row.old, .md-row.new').length > 0`));
+  const compared = await ev(`[...document.querySelectorAll('.md-row.old, .md-row.new')].map((row) => (row.classList.contains('old') ? '-' : '+') + row.querySelector('.md-row-text').lastChild.parentElement.textContent.replace(/^(这一版|现在)：/, '') + '【' + [...row.querySelectorAll('mark')].map((one) => one.textContent).join('，') + '】')`);
+  assert.deepEqual(compared, ['-2. 周五发内测【五】', '+2. 周六发内测【六】', '-- [x] 文案过一遍【】', '+> 图片以后再说。【】']);
+  await sleep(200);
+  assert.deepEqual(await english(), []);
+  await shot('compare');
+  await click('.md-old-bar button', '恢复此版本');
+  await until('先问一句', () => ev(`Boolean(document.querySelector('[role=alertdialog], [role=dialog]'))`));
+  assert.deepEqual(await english(), []);
+  await click('[role=alertdialog] button, [role=dialog] button', '恢复');
+  await diskIs(name, SAMPLE);
+  await until('回到正文', () => ev(`!document.querySelector('.md-old')`));
+  await shownIs(SAMPLE);
+  // 恢复是新的一次改动：再恢复回去。
+  const again = await until('多了一版', async () => (await rows()) > had && rows());
+  await look(-had);
+  await click('.md-old-bar button', '恢复此版本');
+  await click('[role=alertdialog] button, [role=dialog] button', '恢复');
+  await diskIs(name, next);
+  await caret('周六');
+  await frame.type('x');
+  await diskIs(name, next.replace('周六', '周六x'));
+  return `${had} 版，恢复后 ${again} 版；${compared.join(' ')}`;
+});
+
+check('place', '编辑、预览来回切，停在读到的地方', async () => {
+  const long = Array.from({ length: 60 }, (_, n) => `## 第 ${n + 1} 节\n\n${'这一节的正文，写得长一点好让它折行。'.repeat(n % 5 + 1)}\n\n- 甲${n + 1}\n- 乙${n + 1}\n\n| 列 | 值 |\n| --- | --- |\n| ${n + 1} | x |\n`).join('\n');
+  await open(long, { shown: null });
+  const top = (body, item) => ev(`(() => { const edge = document.querySelector('${body}').getBoundingClientRect().top; return [...document.querySelectorAll('${item}')].find((one) => one.getBoundingClientRect().bottom > edge + 20)?.textContent; })()`);
+  const seen = [];
+  for (const share of [0.3, 0.75]) {
+    await ev(`(() => { const box = document.querySelector('.cm-scroller'); box.scrollTop = box.scrollHeight * ${share}; })()`);
+    await sleep(150);
+    // 滚动条停在哪和首行是谁：两边比第几节。
+    const section = () => ev(`(() => { const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); const edge = scroller.getBoundingClientRect().top + 60; const heads = [...scroller.querySelectorAll('.md-h2, h2')].map((one) => { const box = (one.closest('.cm-line') ?? one).getBoundingClientRect(); return [parseInt(one.textContent.match(/第 (\\d+) 节/)?.[1]), box.top]; }); const above = heads.filter(([, at]) => at <= edge).at(-1); return above ? above[0] : heads[0][0] - 1; })()`);
+    const here = await section();
+    await mode('预览');
+    await sleep(150);
+    const there = await section();
+    await mode('编辑');
+    await sleep(150);
+    const back = await section();
+    seen.push([here, there, back].join('→'));
+    assert.ok(here > 5 && Math.abs(here - there) <= 1 && here === back, `第几节：${seen.at(-1)}`);
+  }
+  await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
+  await mode('预览');
+  assert.equal(await ev(`document.querySelector('.md-preview').scrollTop`), 0);
+  await mode('编辑');
+  void top;
+  return seen.join('，');
+});
+
+if (IOS) check('steps', '手机顶栏的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；顶栏还是一行；看旧版时灰着', async () => {
+  const name = await open(DOC, { name: '一份名字很长的发布计划.md' });
+  const off = () => ev(`[...document.querySelectorAll('.ca-steps button')].map((one) => one.disabled)`);
+  assert.deepEqual(await off(), [true, true]);
+  assert.deepEqual(await tooSmall('.ca-steps button'), []);
+  await caret('第一段');
+  await frame.type('mine');
+  await until('能撤了', async () => (await off()).join() === 'false,true');
+  await agent(name, '第二段', '第二段（助手）');
+  await shownIs('# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
+  await saved();
+  await shot('steps');
+  await click('.ca-steps [data-step=undo]');
+  await shownIs('# 发布计划\n\n第一段。\n\n第二段（助手）。\n');
+  assert.equal(await ev(`document.activeElement.classList.contains('cm-content')`), true, '正文丢了焦点，键盘会收');
+  await until('撤完灰掉，能重做', async () => (await off()).join() === 'true,false');
+  await click('.ca-steps [data-step=redo]');
+  await diskIs(name, '# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
+  // 顶栏一行：几样东西互不重叠，都在栏里，栏高没变。
+  const boxes = await ev(`['.ca-title-btn', '.ca-steps', '.ca-target select', '.ca-modes', '.ca-more'].map((one) => { const { left, right, top, bottom } = document.querySelector('#ca-shell ' + one).getBoundingClientRect(); return [Math.round(left), Math.round(right), Math.round(top), Math.round(bottom)]; })`);
+  boxes.reduce((before, now) => { assert.ok(now[0] >= before[1] - 4, `重叠了：${JSON.stringify(boxes)}`); return now; });
+  assert.ok(boxes.at(-1)[1] <= DEVICE.width && await ev(`document.getElementById('ca-shell').offsetHeight`) === 54, JSON.stringify(boxes));
+  assert.ok(boxes[0][1] - boxes[0][0] >= 70, `标题只剩 ${boxes[0][1] - boxes[0][0]}`);
+  await menu('版本历史');
+  await click('.md-versions [data-scope=all]');
+  await until('有旧版本', () => ev(`document.querySelectorAll('.md-versions button[aria-expanded]').length > 1`));
+  await ev(`[...document.querySelectorAll('.md-versions button[aria-expanded]')].at(-1).dataset.pick = ''`);
+  await click('.md-versions [data-pick]');
+  await click('.md-versions button', '预览');
+  await until('看旧版时灰着', async () => (await off()).join() === 'true,true');
+  return JSON.stringify(boxes);
+});
+
+check('lists', '列表里回车接着下一项，空项回车退出，一次撤销退干净；组字时不插手', async () => {
+  const name = await open('- 甲\n\n9. 九\n\n- [x] 做了\n\n> 引\n\n- 外\n  - 缩进\n');
+  const steps = [['- 甲', '- 甲\n- 乙'], ['9. 九', '9. 九\n10. 乙'], ['- [x] 做了', '- [x] 做了\n- [ ] 乙'], ['  - 缩进', '  - 缩进\n  - 乙']];
+  let wanted = '- 甲\n\n9. 九\n\n- [x] 做了\n\n> 引\n\n- 外\n  - 缩进\n';
+  for (const [line, becomes] of steps) {
+    await caret(line);
+    await frame.key('Enter');
+    await frame.type('乙');
+    wanted = wanted.replace(line, becomes);
+    await shownIs(wanted);
+  }
+  await caret('- 乙');
+  await frame.key('Enter');
+  await shownIs(wanted.replace('- 乙', '- 乙\n- '));
+  await undo();
+  await shownIs(wanted);
+  await frame.key('Enter');
+  await frame.key('Enter');
+  await shownIs(wanted.replace('- 乙', '- 乙\n'));
+  wanted = wanted.replace('- 乙', '- 乙\n');
+  await diskIs(name, wanted);
+  // 组字时的回车是上屏用的。
+  await caret('9. 九');
+  await frame.compose('hao');
+  await frame.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229 }); // 输入法收走的键都是 229
+  await frame.insert('好');
+  await diskIs(name, wanted.replace('9. 九', '9. 九好'));
+});
+
+// ---- 可调面板 ----
+
+const WHY = '## 调整原因\n\n以往访客可以直接上楼，影响办公。\n\n';
+const PANEL_DOC = `# 通知\n\n访客进入办公区需要先在前台登记，并佩戴访客证。\n\n${WHY}## 办理方式\n\n前台确认身份后发放访客证。\n`;
+const shorter = (content) => content.replace('，并佩戴访客证', '');
+const shortest = (content) => shorter(content).replace(WHY, '');
+const PANEL = {
+  title: '长短',
+  controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0 }],
+  presets: [{ label: '稍短', inputs: { brief: 0.6 } }, { label: '最短', inputs: { brief: 1 } }],
+  compute: `(inputs, artifact, kit) => kit.merge(
+    ...(inputs.brief > 0.5 ? [kit.replace('，并佩戴访客证', '')] : []),
+    ...(inputs.brief > 0.8 ? [kit.drop('调整原因')] : []),
+  )`,
+};
+/** 写一份文件，批注一处、让助手在那一条上给一块面板，点开气泡。 */
+async function offered(content, quote, within) {
+  const name = await open(content, within ? { shown: null } : {});
+  if (within) await mode(within);
+  const thread = await remark(quote, '能不能短一点', within ? '.md-preview:not(.md-effect) .md-body' : undefined);
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL });
+  await openPanel(thread);
+  return { name, thread };
+}
+async function openPanel(thread) {
+  await pressMark(thread);
+  await until('气泡里有面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
+}
+const adoptable = () => until('可以采纳', async () => (await each('button', '(node) => node.textContent.trim() === "采纳" && !node.disabled')).includes(true));
+/** 点一个现成组合、等能采纳了、采纳。 */
+async function take(preset) {
+  await click('button', preset);
+  await adoptable();
+  await click('button', '采纳');
+}
+/** 真正文（不算看效果时盖在上面的那一份）。 */
+const real = () => ev(`[...document.querySelector('.md-source > .cm-editor').querySelectorAll('.cm-line')].map((line) => line.textContent).join('\\n')`);
+/** 看效果时盖着的那一份：源码里是逐行的文字，预览里是画出来的字。没盖着回答 null。 */
+const effectShown = () => ev(`(() => {
+  const node = [...document.querySelectorAll('.md-effect')].find((one) => !one.hidden && one.getClientRects().length > 0);
+  if (!node) return null;
+  return node.matches('.md-preview') ? node.textContent : [...node.querySelectorAll('.cm-line')].map((line) => line.textContent).join('\\n');
+})()`);
+const effectIs = (wanted) => until(`效果是 ${JSON.stringify(wanted)}`, async () => (await effectShown()) === wanted || Promise.reject(new Error(JSON.stringify(await effectShown()))));
+
+check('panel', '气泡里的可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘Z；删掉被批注的那一节再拉回来', async () => {
+  const { name, thread } = await offered(PANEL_DOC, '影响办公');
+  if (IOS) {
+    assert.ok((await each('.cds-tune button')).length > 2, '没量到面板的按钮');
+    assert.deepEqual(await tooSmall('.cds-tune button'), []);
+  }
+  await click('button', '最短');
+  await effectIs(shortest(PANEL_DOC));
+  assert.equal(await real(), PANEL_DOC, '看效果时正文变了');
+  assert.equal(await onDisk(name), PANEL_DOC, '看效果时文件变了');
+  await shot('panel-effect');
+  const writes = net.arrived;
+  await adoptable();
+  await click('button', '采纳');
+  await diskIs(name, shortest(PANEL_DOC));
+  await shownIs(shortest(PANEL_DOC));
+  await saved();
+  await sleep(200);
+  assert.equal(net.arrived, writes, '套进编辑器的采纳又写了一次');
+  await shot('panel-adopted');
+  // 采纳后焦点不在正文里也退得掉。
+  await undo();
+  await shownIs(PANEL_DOC);
+  await diskIs(name, PANEL_DOC);
+  await redo();
+  await shownIs(shortest(PANEL_DOC));
+  await diskIs(name, shortest(PANEL_DOC));
+  // 引着的那一节删掉了：从头再调少一点，节回来，标记回到原处。
+  if ((await cards()).length === 0) await openPanel(thread);
+  await take('稍短');
+  await diskIs(name, shorter(PANEL_DOC));
+  await shownIs(shorter(PANEL_DOC));
+  await saved();
+  await until('标记回到引着的那一行', async () => (await lineOfMark(thread))?.includes('影响办公'));
+});
+
+/** 滑块点到 part（0～1）处；气泡装进面板还在长，停稳了再点。 */
+async function dragTo(part) {
+  const track = await until('滑块停稳', () => settled(`() => {
+    const node = ${ALL}('.cds-tune-slider-track').find((one) => one.getClientRects().length > 0);
+    if (!node) return null;
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return { x, y: y + height / 2, width };
+  }`));
+  await frame.click(track.x + 1 + (track.width - 2) * part, track.y);
+}
+/** 人点一下盖着效果的那一层，回到真正文。 */
+async function intoBody() {
+  await click('.md-effect:not(.md-preview) .cm-line', '发放访客证');
+  await until('回到真正文', async () => (await effectShown()) === null);
+}
+/** 一直按撤销（或重做）到字不再变：回答一路经过的字。 */
+async function allTheWay(key) {
+  const seen = [await real()];
+  for (let tries = 0; tries < 40; tries += 1) {
+    await key();
+    const now = await real();
+    if (now === seen.at(-1)) return seen;
+    seen.push(now);
+  }
+  throw new Error('按不到头');
+}
+
+/** 标记收掉的批注只能从列表里点开。 */
+async function openFromList() {
+  await menu('全部批注');
+  await click('[data-comments-panel] [data-cds-part="comment"]', '能不能短一点');
+  await until('气泡里有面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
+}
+
+check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页面后从「全部批注」点开接着调，节回来、标记回到原处', async () => {
+  const { name, thread } = await offered(PANEL_DOC, '影响办公');
+  await take('最短');
+  await diskIs(name, shortest(PANEL_DOC));
+  await shownIs(shortest(PANEL_DOC));
+  await saved();
+  await fold();
+  await until('标记收掉', async () => !(await markIds()).includes(thread));
+  await openFromList();
+  assert.ok((await cards()).some((card) => card.includes('原文已改动')), '没说原文改过了');
+  await visit(name);
+  await shownIs(shortest(PANEL_DOC));
+  await saved();
+  await openFromList();
+  // 拉回「详细」：删掉的节和那半句都回来，一字不差。
+  await dragTo(0);
+  await adoptable();
+  await click('button', '采纳');
+  await diskIs(name, PANEL_DOC);
+  await shownIs(PANEL_DOC);
+  await saved();
+  await until('标记回到引着的那一行', async () => (await lineOfMark(thread))?.includes('影响办公'));
+});
+
+check('panel-typing', '提交还没回来时人接着打字：两边都在，⌘Z 先退打的字、再退采纳', async () => {
+  const { name } = await offered(PANEL_DOC, '影响办公');
+  await click('button', '最短');
+  await adoptable();
+  holdCommit();
+  await click('button', '采纳');
+  await diskIs(name, shortest(PANEL_DOC));
+  assert.equal(await real(), PANEL_DOC, '回执没到编辑器就套上了');
+  // 人要打字得先点正文：盖着的那一层点一下就收起，不会打在看不见的地方。
+  await click('.md-effect:not(.md-preview) .cm-line', '发放访客证');
+  await until('回到真正文', async () => (await effectShown()) === null);
+  await caret('发放访客证。');
+  await frame.type('请带证件。');
+  const typed = (content) => content.replace('发放访客证。', '发放访客证。请带证件。');
+  await shownIs(typed(PANEL_DOC));
+  net.held.release();
+  const both = typed(shortest(PANEL_DOC));
+  await diskIs(name, both);
+  await shownIs(both);
+  await saved();
+  await undo();
+  await shownIs(shortest(PANEL_DOC));
+  await diskIs(name, shortest(PANEL_DOC));
+  await undo();
+  await shownIs(PANEL_DOC);
+  await diskIs(name, PANEL_DOC);
+  await redo();
+  await redo();
+  await shownIs(both);
+  await diskIs(name, both);
+});
+
+// 写成了而回执拿不到：正文先到、那一步还没记下。真页面上的撤销键（Mac）、顶栏的两个按钮（手机）跟着这件事走。
+check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字；改动到了正文时撤销先等着，记下那一步后退掉采纳，不退更早打的字', async () => {
+  const name = await open(PANEL_DOC);
+  const off = () => ev(`[...document.querySelectorAll('.ca-steps button')].map((one) => one.disabled)`);
+  const offIs = async (wanted) => {
+    if (IOS) await until(`按钮是 ${wanted}`, async () => (await off()).join() === wanted || Promise.reject(new Error((await off()).join())));
+  };
+  const press = () => (IOS ? click('.ca-steps [data-step=undo]') : undo());
+  const typed = PANEL_DOC.replace('发放访客证。', '发放访客证。先打的。');
+  await caret('发放访客证。');
+  await frame.type('先打的。');
+  await diskIs(name, typed);
+  await saved();
+  const thread = await remark('影响办公', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL });
+  await openPanel(thread);
+  const realIs = (wanted) => until(`真正文是 ${JSON.stringify(wanted)}`, async () => (await real()) === wanted || Promise.reject(new Error(await real())));
+  await click('button', '最短');
+  await adoptable();
+  try {
+    holdCommit();
+    net.broken = /\/commit/;
+    net.unheard = /\/operations/;
+    await click('button', '采纳');
+    await diskIs(name, shortest(typed));
+    await offIs('true,true');
+    await undo();
+    assert.equal(await real(), typed, '提交途中撤销动了字');
+    net.held.release();
+    await realIs(shortest(typed));
+    await offIs('false,true');
+    await press();
+    assert.equal(await real(), shortest(typed), '那一步还没记下，撤销却动了字');
+    await offIs('false,false'); // 能按重做：取消这次等待
+    net.unheard = null;
+    await realIs(typed);
+    await diskIs(name, typed);
+    await saved();
+    await offIs('false,false');
+    await press();
+    await realIs(PANEL_DOC);
+    await diskIs(name, PANEL_DOC);
+    await redo();
+    await redo();
+    await realIs(shortest(typed));
+    await diskIs(name, shortest(typed));
+  } finally {
+    net.broken = net.unheard = null;
+    net.held?.release();
+  }
+});
+
+// 采纳提交扣着的时候人在采纳改到的几处前后乱改。固定种子，每轮一份新文件。
+const ROUNDS_DOC = `# 通知\n\n开头一段。\n\n访客进入办公区需要先在前台登记，并佩戴访客证。\n\n中间一段。\n\n${WHY}## 办理方式\n\n前台确认身份后发放访客证。\n`;
+/** 打字的地方：光标放到这几个字后面。前三处和采纳改的行隔着；后两处压在采纳改的行或删的节上。 */
+const APART = ['开头一段。', '中间一段。', '发放访客证。'];
+const ACROSS = ['访客进入办公区', '以往访客'];
+const seeded = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) >>> 0;
+  let x = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+};
+
+check('panel-rounds', '提交扣着时乱改一通（固定种子）：放行后屏上和文件一致，撤销到头回到原文，重做到头回到合并后的', async () => {
+  const counted = { apart: 0, across: 0 };
+  for (let seed = 1; seed <= 10; seed += 1) {
+    const random = seeded(seed);
+    const pick_ = (list) => list[Math.floor(random() * list.length)];
+    const apart = seed % 5 !== 0; // 每五轮有一轮压在采纳改的地方上
+    const log = [];
+    try {
+      const { name } = await offered(ROUNDS_DOC, '影响办公');
+      await click('button', '最短');
+      await adoptable();
+      holdCommit();
+      await click('button', '采纳');
+      await diskIs(name, shortest(ROUNDS_DOC));
+      await intoBody();
+      const count = 1 + Math.floor(random() * 4);
+      for (let at = 0; at < count; at += 1) {
+        const place = apart ? pick_(APART) : pick_([...ACROSS, ...APART]);
+        const word = pick_(['甲', '乙丙', '，丁', '戊己庚']);
+        const kind = pick_(['type', 'type', 'delete', 'back']);
+        if (random() < 0.4) {
+          log.push('隔一会');
+          await sleep(650); // 超过撤销历史归拢的间隔：另起一步
+        }
+        if (!(await real()).includes(place)) continue;
+        await caret(place);
+        log.push(`${kind} ${place} ${word}`);
+        if (kind === 'delete') await frame.key('Backspace');
+        else {
+          await frame.type(word);
+          if (kind === 'back') for (let k = 0; k < [...word].length; k += 1) await frame.key('Backspace');
+        }
+        if (random() < 0.25) {
+          const before = await real();
+          await undo();
+          log.push('⌘Z');
+          assert.equal(await real(), before, '提交途中撤销动了字');
+        }
+      }
+      const typed = await real();
+      net.held.release();
+      await until('采纳套进来', async () => !(await real()).includes('并佩戴访客证'));
+      await saved();
+      const merged = await real();
+      await diskIs(name, merged);
+      const down = await allTheWay(undo);
+      assert.equal(down.at(-1), ROUNDS_DOC, '撤销到头不是原文');
+      // 打的字和采纳不挨着：撤销一路上经过「只有采纳」的样子（字先退、采纳后退）。
+      if (apart) assert.ok(down.includes(shortest(ROUNDS_DOC)) || typed === ROUNDS_DOC, '撤销一路没经过只有采纳的样子');
+      await diskIs(name, ROUNDS_DOC);
+      const up = await allTheWay(redo);
+      assert.equal(up.at(-1), merged, '重做到头不是合并后的');
+      await diskIs(name, merged);
+      counted[apart ? 'apart' : 'across'] += 1;
+    } catch (error) {
+      net.held?.release();
+      throw new Error(`第 ${seed} 轮（${log.join('；')}）：${error.message}`);
+    }
+  }
+  return `隔开的 ${counted.apart} 轮、压在一起的 ${counted.across} 轮`;
+});
+
+check('panel-refused', '提交被拒（文件已被别人改过）：打的字留着、撤销照常，效果不盖到正在打字的正文上', async () => {
+  const { name } = await offered(PANEL_DOC, '影响办公');
+  await click('button', '最短');
+  await adoptable();
+  holdCommit({ before: true });
+  await click('button', '采纳');
+  await intoBody();
+  await caret('发放访客证。');
+  await frame.type('请带证件。');
+  const typed = (content) => content.replace('发放访客证。', '发放访客证。请带证件。');
+  const theirs = (content) => content.replace('## 办理方式', '## 办理办法');
+  await agent(name, '## 办理方式', '## 办理办法');
+  net.held.release();
+  await until('两边的都在', async () => (await real()) === theirs(typed(PANEL_DOC)));
+  await saved();
+  await diskIs(name, theirs(typed(PANEL_DOC)));
+  await sleep(600); // 被拒之后会再算一遍：算完也不该盖上来
+  assert.equal(await effectShown(), null, '效果盖在了正在打字的正文上');
+  await undo();
+  await shownIs(theirs(PANEL_DOC));
+  await diskIs(name, theirs(PANEL_DOC));
+});
+
+check('panel-preview', '预览里也能看效果和采纳', async () => {
+  const { name } = await offered(PANEL_DOC, '影响办公', '预览');
+  await click('button', '最短');
+  await until('预览里盖着效果', async () => {
+    const seen = await effectShown();
+    return seen?.includes('前台确认身份后发放访客证') && !seen.includes('并佩戴访客证');
+  });
+  assert.equal(await onDisk(name), PANEL_DOC);
+  await shot('panel-preview');
+  await adoptable();
+  await click('button', '采纳');
+  await diskIs(name, shortest(PANEL_DOC));
+  await until('预览是采纳后的', () => ev(`(() => { const body = document.querySelector('.md-preview:not(.md-effect) .md-body'); return !body.textContent.includes('并佩戴访客证') && !body.textContent.includes('调整原因'); })()`));
+  await until('盖的那一层收起', async () => (await effectShown()) === null);
+  await mode('编辑');
+});
+
+check('panel-scroll', '长文：看效果时不跳；改在屏幕外时指出在哪边', async () => {
+  const filler = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 条：按现有办法办理。`).join('\n\n');
+  const content = `# 长文\n\n引子在这里。\n\n${filler(1, 40)}\n\n访客进入办公区需要先在前台登记，并佩戴访客证。\n\n${filler(41, 10)}\n`;
+  const name = await open(content, { shown: null });
+  const thread = await remark('引子在这里', '后面那句能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL, compute: `(inputs, artifact, kit) => inputs.brief > 0.5 ? kit.replace('，并佩戴访客证', '') : []` });
+  await openPanel(thread);
+  const top = () => ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop`);
+  const before = await top();
+  await click('button', '最短');
+  await until('指出改在下面', () => ev(`document.querySelector('.md-elsewhere:not([hidden])')?.textContent`));
+  const place = () => ev(`[...document.querySelectorAll('.md-effect:not(.md-preview) .cm-line')].find((line) => line.textContent.includes('引子在这里'))?.getBoundingClientRect().top`);
+  const was = await ev(`[...document.querySelector('.md-source > .cm-editor').querySelectorAll('.cm-line')].find((line) => line.textContent.includes('引子在这里')).getBoundingClientRect().top`);
+  assert.ok(Math.abs((await place()) - was) <= 2, `效果一出来正文挪了：${was} → ${await place()}`);
+  await shot('panel-elsewhere');
+  const clear = await ev(`(() => { const chip = document.querySelector('.md-elsewhere').getBoundingClientRect(); const card = ${ALL}('[data-comment-card]')[0].getBoundingClientRect(); return chip.right <= card.left || chip.left >= card.right || chip.bottom <= card.top || chip.top >= card.bottom; })()`);
+  assert.ok(clear, '指路的按钮盖在气泡上');
+  await click('.md-elsewhere');
+  await until('改的地方到眼前', () => ev(`!document.querySelector('.md-elsewhere:not([hidden])') && Boolean(document.querySelector('.md-effect:not([hidden]) .md-cut, .md-effect:not([hidden]) .md-new'))`));
+  assert.equal(await top(), before, '真正文跟着滚了');
+});
+
+check('panel-unsure', '采纳的回答丢到总时限：打字照常存；查到后撤销历史换成平常的一步，页面不跳', async () => {
+  const filler = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 条：按现有办法办理。`).join('\n\n');
+  const content = `# 长文\n\n引子在这里。\n\n${filler(1, 40)}\n\n访客进入办公区需要先在前台登记，并佩戴访客证。\n\n${filler(41, 30)}\n`;
+  const adopted = content.replace('，并佩戴访客证', '');
+  const typed = adopted.replace('引子在这里。', '引子在这里。补一句');
+  const name = await open(content, { shown: null });
+  const thread = await remark('引子在这里', '后面那句能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL, compute: `(inputs, artifact, kit) => inputs.brief > 0.5 ? kit.replace('，并佩戴访客证', '') : []` });
+  await openPanel(thread);
+  net.unheard = /\/(commit|operations\/[^/]+)$/;
+  try {
+    await take('最短');
+    await diskIs(name, adopted);
+    await until('说还不确定', async () => (await each('.cds-tune, .cds-tune *')).some((words) => words.includes('还不确定写进去没有')), 45_000);
+    await caret('引子在这里。');
+    await frame.type('补一句');
+    await diskIs(name, typed);
+    // 人翻到别处看着：收掉气泡，滚到中间。
+    await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop = 600`);
+    await sleep(200);
+    const top = () => ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop`);
+    const before = await top();
+    net.unheard = null;
+    await until('查清了', async () => !(await each('.cds-tune, .cds-tune *')).some((words) => words.includes('还不确定')), 20_000);
+    await sleep(600);
+    assert.ok(Math.abs((await top()) - before) <= 2, `查清时页面跳了：${before} → ${await top()}`);
+  } finally {
+    net.unheard = null;
+  }
+  // 先退查清之前打的字，再退采纳。
+  await undo();
+  await diskIs(name, adopted);
+  await undo();
+  await diskIs(name, content);
+});
+
+// ---- 看效果时的界面 ----
+
+const filler = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 条：按现有办法办理。`).join('\n\n');
+const POLISH_DOC = `# 通知\n\n引子在这里。\n\n${filler(1, 8)}\n\n访客进入办公区需要先在前台登记，并佩戴访客证。\n\n${WHY}## 办理方式\n\n前台确认身份后发放访客证。\n\n甲甲甲甲甲甲。\n乙乙乙乙乙乙。\n丙丙丙丙丙丙。\n\n${filler(20, 30)}\n`;
+const LEAN = {
+  title: '长短',
+  controls: PANEL.controls,
+  presets: PANEL.presets,
+  compute: `(inputs, artifact, kit) => kit.merge(
+    ...(inputs.brief > 0.5 ? [kit.replace('，并佩戴访客证', '')] : []),
+    ...(inputs.brief > 0.8 ? [kit.drop('调整原因'), kit.replace('甲甲甲甲甲甲。\\n乙乙乙乙乙乙。\\n丙丙丙丙丙丙。', 'xyz')] : []),
+  )`,
+};
+/** 页面上 `text` 开头的那一行（`within` 里的）：上边、正文左右两边。 */
+const lineAt = (text, within = '.md-source > .cm-editor') => ev(`(() => {
+  const line = [...document.querySelector(${JSON.stringify(within)}).querySelectorAll('.cm-line')].find((one) => one.textContent.startsWith(${JSON.stringify(text)}));
+  if (!line) return null;
+  const box = line.getBoundingClientRect(), style = getComputedStyle(line);
+  return { top: box.top, left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) };
+})()`);
+const GHOST = '.md-effect:not(.md-preview) > .cm-editor';
+const cardBox = () => ev(`(() => { const box = ${ALL}('[data-comment-card]')[0]?.getBoundingClientRect(); return box && { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; })()`);
+const near = (a, b, what, by = 2) => assert.ok(Math.abs(a - b) <= by, `${what}：${a} → ${b}`);
+const scrollLineTo = (text, y, within = '.md-source > .cm-editor') => ev(`(() => {
+  const root = document.querySelector(${JSON.stringify(within)});
+  const line = [...root.querySelectorAll('.cm-line')].find((one) => one.textContent.startsWith(${JSON.stringify(text)}));
+  root.querySelector('.cm-scroller').scrollTop += line.getBoundingClientRect().top - root.querySelector('.cm-scroller').getBoundingClientRect().top - ${y};
+})()`);
+
+/** 一列变窄就要多折几行的长段落。 */
+const long = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 段：${'按现有办法办理，遇到例外先问前台。'.repeat(6)}`).join('\n\n');
+const WRAP_DOC = `# 长段\n\n${long(1, 8)}\n\n引子在这里。\n\n${long(9, 8)}\n\n收尾。\n`;
+/** 正文（`within` 里的）里这几个字现在画在哪。 */
+const wordsAt = (words, within) => ev(`(() => {
+  const walk = document.createTreeWalker(document.querySelector(${JSON.stringify(within)}), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const at = walk.currentNode.data.indexOf(${JSON.stringify(words)});
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(walk.currentNode, at);
+    range.setEnd(walk.currentNode, at + ${JSON.stringify(words)}.length);
+    const box = range.getClientRects()[0];
+    return { top: box.top, left: box.left, right: box.right, bottom: box.bottom };
+  }
+  return null;
+})()`);
+
+check('polish-aside', '带面板的气泡开着时正文往左让开，读着的那几行高度不变，关掉复原；普通批注不动', async () => {
+  const name = await open(WRAP_DOC, { shown: null });
+  // 编辑器只画眼前的行：先滚到中间，要选的字才在页面上。
+  const middle = async () => {
+    // 编辑器只画眼前的行，行高又是估的：从头一屏一屏往下翻到引子画出来。
+    await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop = 0`);
+    await until('引子画出来了', async () => {
+      await sleep(100);
+      if ((await lineAt('引子')) !== null) return true;
+      await ev(`(() => { const box = document.querySelector('.md-source > .cm-editor .cm-scroller'); box.scrollTop += box.clientHeight * 0.8; })()`);
+      return false;
+    });
+  };
+  // 先让框有焦点：不然选字那一步会点第一行，滚回顶上。
+  await click('.md-source > .cm-editor .cm-content > *');
+  await middle();
+  const thread = await remark('引子在这里', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL, compute: `() => []` });
+  const QUOTE = '引子在这里';
+  // 手机上气泡占着下面六成，读着的那一行放高一些。
+  const HIGH = IOS ? 120 : 300;
+  const EDIT = '.md-source > .cm-editor .cm-content';
+  const column = () => lineAt('引子');
+  /** 打开、关上，量正文两边和引着的字。`place`：把引着的字滚到屏幕上 `HIGH` 处。 */
+  const see = async (label, within, place) => {
+    await place();
+    const quote = () => wordsAt(QUOTE, within);
+    const box = () => (within === EDIT ? column() : ev(`(() => { const node = document.querySelector(${JSON.stringify(within)}), box = node.getBoundingClientRect(); return { left: box.left, right: box.right }; })()`));
+    const before = { quote: await rested(quote), box: await rested(box) };
+    await openPanel(thread);
+    const card = await rested(cardBox);
+    const beside = { quote: await rested(quote), box: await rested(box) };
+    await shot(`polish-aside-${label}`);
+    await fold();
+    const after = { quote: await rested(quote), box: await rested(box) };
+    return { label, before, card, beside, after };
+  };
+  const inEdit = async () => {
+    await middle();
+    await scrollLineTo(QUOTE, HIGH);
+  };
+  const seen = [await see('wide', EDIT, inEdit)];
+
+  let landed = null;
+  // 折行变了之后点下面一段里的字，光标落在点的地方（手机上气泡贴底，正文不动，也就没有这一步）。
+  if (!IOS) {
+    await inEdit();
+    await openPanel(thread);
+    await rested(cardBox);
+    const target = await rested(() => wordsAt('第 9 段', EDIT));
+    await frame.click(target.right, (target.top + target.bottom) / 2);
+    await sleep(100);
+    landed = await around(5);
+    await frame.key('Escape');
+    await until('气泡收起', async () => (await cards()).length === 0);
+  }
+
+  // 普通批注：正文不动。
+  const plain = await remark('第 9 段', '这句要不要改');
+  await inEdit();
+  const unmoved = await rested(column);
+  await pressMark(plain);
+  await until('普通批注开着', async () => (await cards()).length === 1);
+  const still = await rested(column);
+  await fold();
+
+  // 引着的字在屏外：从列表里点过去，再关掉，回到原来读着的地方。
+  const fromList = async (label) => {
+    await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop = 1e6`);
+    const tail = await rested(() => lineAt('第 14 段'));
+    await menu('全部批注');
+    await click('[data-comments-panel] [data-cds-part="comment"]', '能不能短一点');
+    await until('带到眼前', async () => (await cards()).length === 1 && (await lit()) === QUOTE);
+    const listed = () => ev(`${ALL}('[data-comments-panel]').map((node) => node.getBoundingClientRect()).filter((box) => box.width > 0).map((box) => ({ left: box.left, right: box.right }))[0]`);
+    const jumped = { card: await rested(cardBox), quote: await rested(() => wordsAt(QUOTE, EDIT)), column: await rested(column), list: await listed() };
+    await shot(`polish-aside-${label}`);
+    await click('[data-comment-card] [data-cds-part=close]');
+    await until('气泡收起', async () => (await cards()).length === 0);
+    await until('列表收着', async () => { if ((await each('[data-comments-panel]')).length > 0) await click('[data-comments-panel] button[aria-label="关闭"]'); return (await each('[data-comments-panel]')).length === 0; });
+    return { tail, jumped, returned: await rested(() => lineAt('第 14 段')) };
+  };
+  const lists = [await fromList('list')];
+  // 窄一些的窗口：两列一起让不开，气泡仍要在列表左边、关得掉。
+  const resized = async (width, run) => {
+    await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    try {
+      await sleep(200);
+      return await run();
+    } finally {
+      await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    }
+  };
+  // 让开后正文还剩 280 像素（窗口 700）照样让开；少一个像素就贴底、正文不挪。
+  const low = new Set(IOS ? seen.map((one) => one.label) : []);
+  if (!IOS) {
+    seen.push(await resized(700, () => see('700', EDIT, inEdit)));
+    for (const width of [699, 620]) {
+      low.add(String(width));
+      seen.push(await resized(width, async () => {
+        const one = await see(String(width), EDIT, inEdit);
+        assert.ok(one.card.right - one.card.left >= width - 40, `${width}：贴底的气泡没占满宽度：${JSON.stringify(one.card)}`);
+        return one;
+      }));
+    }
+  }
+
+  for (const { label, before, card, beside, after } of seen) {
+    near(before.quote.top, beside.quote.top, `${label}：气泡开着，引着的那一行挪了`);
+    near(before.quote.top, after.quote.top, `${label}：关掉后那一行没回到原处`);
+    near(before.box.left, after.box.left, `${label}：关掉后左边没复原`);
+    near(before.box.right, after.box.right, `${label}：关掉后右边没复原`);
+    if (IOS || low.has(label)) {
+      near(before.box.left, beside.box.left, `${label}：气泡贴底，正文不该挪`);
+      near(before.box.right, beside.box.right, `${label}：气泡贴底，正文不该挪`);
+      assert.ok(beside.quote.bottom <= card.top, `${label}：引着的字被贴底的气泡盖着：${JSON.stringify({ quote: beside.quote, card })}`);
+    } else {
+      assert.ok(beside.box.right <= card.left, `${label}：气泡盖着正文：正文右边 ${beside.box.right}，气泡左边 ${card.left}`);
+      assert.ok(beside.box.right - beside.box.left >= 280, `${label}：正文收得太窄：${beside.box.right - beside.box.left}`);
+    }
+  }
+  if (!IOS) assert.equal(landed, '第 9 段|：按现有办', '折行变了之后点字，光标落错了地方');
+  near(unmoved.left, still.left, '普通批注开着时正文挪了');
+  near(unmoved.right, still.right, '普通批注开着时正文挪了');
+  for (const [at, { tail, jumped, returned }] of lists.entries()) {
+    const seenAt = JSON.stringify(jumped);
+    assert.ok(jumped.quote.bottom <= jumped.card.top || jumped.quote.top >= jumped.card.bottom || jumped.quote.right <= jumped.card.left, `从列表跳过去，引着的字被气泡盖着：${seenAt}`);
+    if (IOS) near(tail.top, returned.top, '从列表看完关掉，没回到原来读着的地方', 4);
+    if (IOS) continue;
+    assert.ok(jumped.list && jumped.card.right <= jumped.list.left, `列表开着时气泡被它盖着：${seenAt}`);
+    if (at === 0) assert.ok(jumped.column.right <= jumped.card.left, `列表开着时正文没让到气泡左边：${seenAt}`);
+    near(tail.top, returned.top, '从列表看完关掉，没回到原来读着的地方', 4);
+  }
+});
+
+/**
+ * 从占位上面那一块选到下面那一块：选中的字、复制出去的字（预览里走浏览器默认的复制，页面读不到，是空串）。
+ */
+async function across(within) {
+  await ev(`(() => {
+    const gone = document.querySelector(${JSON.stringify(within)}).querySelector('.md-gone');
+    const range = document.createRange();
+    let [above, under] = [gone.previousElementSibling, gone.nextElementSibling];
+    while (!above.textContent.trim()) above = above.previousElementSibling;
+    while (!under.textContent.trim()) under = under.nextElementSibling;
+    range.setStartBefore(above);
+    range.setEndAfter(under);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  })()`);
+  await sleep(100);
+  const read = await ev(`(() => {
+    let copied = '';
+    const on = (event) => { copied = event.clipboardData.getData('text/plain'); };
+    window.addEventListener('copy', on);
+    document.execCommand('copy');
+    window.removeEventListener('copy', on);
+    const loose = document.querySelector(${JSON.stringify(within)}).querySelector('.md-gone');
+    loose.style.userSelect = 'text';
+    const would = getSelection().toString().includes('去掉了');
+    loose.style.userSelect = '';
+    return { selected: getSelection().toString(), copied, would };
+  })()`);
+  await ev('getSelection().removeAllRanges()');
+  return read;
+}
+
+check('polish-cuts', '看效果时看得出删了什么：句中删的记号在删处，整节删掉留一行占位，记号挨着正文，拖来拖去不乱跳', async () => {
+  const name = await open(POLISH_DOC, { shown: null });
+  const thread = await remark('引子在这里', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...LEAN });
+  await openPanel(thread);
+  const put = async (preset) => {
+    await click('button', preset);
+    await until(`效果是「${preset}」`, async () => {
+      const seen = await effectShown();
+      return seen !== null && !seen.includes('并佩戴访客证') && seen.includes('以往访客') === (preset === '稍短');
+    });
+    await sleep(150);
+  };
+  // 要量的那一行放到屏幕上边：手机上气泡占着下面六成。
+  const measure = async (first, ref) => {
+    await put('稍短');
+    await scrollLineTo(first, 0, GHOST);
+    const was = (await rested(() => lineAt(ref, GHOST))).top;
+    await put('最短');
+    const gone = (await rested(() => lineAt(ref, GHOST))).top;
+    await put('稍短');
+    const back = (await rested(() => lineAt(ref, GHOST))).top;
+    return { first, ref, was, gone, back };
+  };
+  await put('稍短');
+  await scrollLineTo('访客进入', 60, GHOST);
+  await sleep(150);
+  await shot('polish-cuts-inline');
+  const cut = await each('.md-effect .md-cut');
+  const inlineGaps = await each('.md-effect .md-gap, .md-effect .md-gap-end');
+  await put('最短');
+  await shot('polish-cuts-section');
+  const gone = await ev(`[...document.querySelectorAll('${GHOST} .md-gone')].map((node) => ({ text: node.textContent, height: node.getBoundingClientRect().height, select: getComputedStyle(node).userSelect, left: node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft) }))`);
+  const line = await lineAt('## 办理方式', GHOST);
+  const marker = await ev(`(() => { const line = document.querySelector('${GHOST} .md-gap, ${GHOST} .md-gap-end'); if (!line) return null; const mark = getComputedStyle(line, line.matches('.md-gap') ? '::before' : '::after'); return { short: parseFloat(getComputedStyle(line).paddingLeft) - parseFloat(mark.left) - parseFloat(mark.width) }; })()`);
+  const editable = await ev(`document.querySelector('${GHOST} .cm-content').getAttribute('contenteditable')`);
+  const jumps = [await measure('访客进入', '访客进入'), await measure('## 办理方式', '前台确认'), await measure('以往访客', '## 办理方式')];
+  await put('最短');
+  await scrollLineTo('访客进入', 60, GHOST);
+  await sleep(150);
+  const chosen = await across(`${GHOST} .cm-content`);
+  await adoptable();
+  await click('button', '采纳');
+  await diskIs(name, shortest(POLISH_DOC).replace('甲甲甲甲甲甲。\n乙乙乙乙乙乙。\n丙丙丙丙丙丙。', 'xyz'));
+  await until('采纳后没有占位和记号', async () => (await each('.md-gone, .md-cut, .md-gap')).length === 0);
+  assert.deepEqual(cut, ['。'], '句中删字的记号');
+  assert.equal(inlineGaps.length, 0, '句中删字不该再在行边画短线');
+  assert.deepEqual(gone.map((one) => one.text), ['去掉了：调整原因（3 行）']);
+  assert.ok(gone[0].height < 40, `占位不止一行：${gone[0].height}`);
+  assert.equal(gone[0].select, 'none');
+  assert.equal(editable, 'false');
+  assert.ok(chosen.would, '占位可选时选区会带上它，下面的断言才有分量');
+  for (const words of [chosen.selected, chosen.copied]) {
+    assert.ok(words.includes('登记。') && words.includes('办理方式') && !words.includes('去掉了'), `选区没跨过占位，或占位进了选区、复制的字：${JSON.stringify(chosen)}`);
+  }
+  near(gone[0].left, line.left, '占位没和正文对齐');
+  assert.ok(marker && marker.short >= 0 && marker.short <= 8, `行级的短线不挨着正文：${JSON.stringify(marker)}`);
+  for (const one of jumps) {
+    near(one.was, one.gone, `最上面是「${one.first}」时，去掉那一节后「${one.ref}」跳了`);
+    near(one.was, one.back, `最上面是「${one.first}」时，拉回来后「${one.ref}」跳了`);
+  }
+});
+
+const PREVIEW_DOC = `${PANEL_DOC}\n| 时段 | 地点 |\n| --- | --- |\n| 上午 | 一楼 |\n\n\`\`\`js\nconst floor = 1;\n\`\`\`\n\n1. 带证件\n2. 填表格\n3. 领卡片\n\n${filler(1, 30)}\n`;
+/** 浏览器在 `within` 里实际画出来的列表序号（列表项的记号只有无障碍树里读得到）。 */
+async function numbers(within) {
+  const { result } = await frame.call('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(within)})` });
+  const { nodes } = await frame.call('Accessibility.queryAXTree', { objectId: result.objectId, role: 'ListMarker' });
+  return nodes.map((node) => node.name?.value?.trim()).filter((name) => /^\d/.test(name));
+}
+check('polish-preview', '预览里只标改了的字；删掉的有记号和占位；表格、代码块退回整块', async () => {
+  const name = await open(PREVIEW_DOC, { shown: null });
+  await mode('预览');
+  const thread = await remark('影响办公', '能不能短一点', '.md-preview:not(.md-effect) .md-body');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL, compute: `(inputs, artifact, kit) => kit.merge(
+    ...(inputs.brief > 0.5 ? [kit.replace('，并佩戴访客证', ''), kit.replace('确认身份后发放访客证', '核对身份后发放访客卡')] : []),
+    ...(inputs.brief > 0.8 ? [kit.drop('调整原因'), kit.replace('| 一楼 |', '| 二楼 |'), kit.replace('floor = 1', 'floor = 2'), kit.replace('2. 填表格\\n', '')] : []),
+  )` });
+  await openPanel(thread);
+  const look = () => ev(`(() => {
+    const body = document.querySelector('.md-preview.md-effect:not([hidden]) .md-body');
+    if (!body) return null;
+    const all = (selector) => [...body.querySelectorAll(selector)];
+    return {
+      marked: all('.md-new').map((node) => node.tagName + ':' + node.textContent.replace(/\\s+/g, ' ').trim()),
+      cuts: all('.md-cut').map((node) => node.textContent),
+      gone: all('.md-gone').map((node) => [node.textContent, getComputedStyle(node).userSelect]),
+      table: Boolean(body.querySelector('table')?.closest('.md-new')),
+      code: Boolean(body.querySelector('pre')?.matches('.md-new')),
+    };
+  })()`);
+  await click('button', '稍短');
+  await until('盖着稍短', async () => (await effectShown())?.includes('访客卡'));
+  await shot('polish-preview-words');
+  const some = await look();
+  await click('button', '最短');
+  await until('盖着最短', async () => { const seen = await effectShown(); return seen?.includes('二楼') && !seen.includes('以往访客'); });
+  await shot('polish-preview-section');
+  const most = await look();
+  const counted = await numbers('.md-preview.md-effect:not([hidden]) .md-body');
+  const chosen = await across('.md-preview.md-effect:not([hidden]) .md-body');
+  // 换来换去页面不跳：最上面分别是要删掉的那一段、删掉那一节下面的标题。
+  const OVER = '.md-preview.md-effect';
+  const yOf = (text) => ev(`[...document.querySelectorAll('${OVER} .md-body > *')].find((node) => node.textContent.startsWith(${JSON.stringify(text)}))?.getBoundingClientRect().top ?? null`);
+  const jumps = [];
+  for (const [first, ref] of [['调整原因', '办理方式'], ['以往访客', '办理方式'], ['办理方式', '前台']]) {
+    await click('button', '稍短');
+    await until('盖着稍短', async () => (await effectShown())?.includes('以往访客'));
+    await ev(`(() => { const box = document.querySelector('${OVER}'); box.scrollTop += [...box.querySelectorAll('.md-body > *')].find((node) => node.textContent.startsWith(${JSON.stringify(first)})).getBoundingClientRect().top - box.getBoundingClientRect().top; })()`);
+    const was = (await rested(async () => [await yOf(ref)]))[0];
+    await click('button', '最短');
+    await until('盖着最短', async () => !(await effectShown())?.includes('以往访客'));
+    const gone = (await rested(async () => [await yOf(ref)]))[0];
+    await click('button', '稍短');
+    await until('盖着稍短', async () => (await effectShown())?.includes('以往访客'));
+    const back = (await rested(async () => [await yOf(ref)]))[0];
+    jumps.push({ first, ref, was, gone, back });
+  }
+  await fold();
+  await mode('编辑');
+  assert.deepEqual(some.marked, ['SPAN:核对身份后发放访客卡'], '只标改了的字');
+  assert.deepEqual(some.cuts, ['。']);
+  assert.deepEqual(most.gone, [['去掉了：调整原因（3 行）', 'none'], ['去掉了：填表格（1 行）', 'none']]);
+  assert.deepEqual(counted, ['1.', '2.'], '占位占掉了一个序号');
+  // `would`：同一段选区在占位可选时会带上它，这条断言才有分量。
+  assert.ok(chosen.would && chosen.selected.includes('访客进入') && chosen.selected.includes('办理方式') && !chosen.selected.includes('去掉了'), `预览里占位进了选区：${JSON.stringify(chosen)}`);
+  assert.ok(most.table, '表格整块标出来');
+  assert.ok(most.code, '代码块整块标出来');
+  assert.ok(most.marked.includes('SPAN:核对身份后发放访客卡'), JSON.stringify(most.marked));
+  for (const one of jumps) {
+    near(one.was, one.gone, `预览最上面是「${one.first}」时，去掉那一节后「${one.ref}」跳了`);
+    near(one.was, one.back, `预览最上面是「${one.first}」时，拉回来后「${one.ref}」跳了`);
+  }
+});
+
+check('polish-tap', '看效果时拖着选字、选中文字都不算点回正文；没拖动的点击才算', async () => {
+  const name = await open(POLISH_DOC, { shown: null });
+  const thread = await remark('引子在这里', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...LEAN });
+  const seen = [];
+  for (const [label, within] of [['编辑', `${GHOST} .cm-content`], ['预览', '.md-preview.md-effect:not([hidden]) .md-body']]) {
+    if (label === '预览') await mode('预览');
+    await openPanel(thread);
+    await click('button', '稍短');
+    await until('盖着效果', async () => { const text = await effectShown(); return text !== null && !text.includes('并佩戴访客证'); });
+    if (label === '编辑') await scrollLineTo('访客进入', 60, GHOST);
+    else await ev(`(() => { const box = document.querySelector('.md-preview.md-effect'); box.scrollTop += [...box.querySelectorAll('p')].find((node) => node.textContent.startsWith('访客进入')).getBoundingClientRect().top - box.getBoundingClientRect().top - 60; })()`);
+    // 手机上拖是滚动，长按选字不发点击：没有「拖着选」这一步。
+    let dragged = null;
+    if (!IOS) {
+      await pick('在前台登记', within);
+      await sleep(100);
+      dragged = { effect: (await effectShown()) !== null, selected: await ev('getSelection().toString()') };
+      await ev('getSelection().removeAllRanges()');
+    }
+    const spot = await rested(() => wordsAt('需要先', within));
+    await frame.click(spot.left + 2, (spot.top + spot.bottom) / 2);
+    await until('点一下回到正文', async () => (await effectShown()) === null);
+    seen.push({ label, dragged });
+    if ((await cards()).length > 0) await fold();
+  }
+  await mode('编辑');
+  if (!IOS) for (const { label, dragged } of seen) assert.deepEqual(dragged, { effect: true, selected: '在前台登记' }, `${label}里拖着选字`);
+});
+
+check('polish-words', '采纳后那一行一眼读得懂', async () => {
+  const name = await open(PANEL_DOC);
+  const thread = await remark('影响办公', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', title: '写法', controls: [
+    { id: 'tone', kind: 'choice', label: '语气', options: [{ value: 'formal', label: '正式' }, { value: 'plain', label: '平实' }], value: 'formal' },
+    { id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.5, ends: ['精简', '展开'] },
+    { id: 'keep', kind: 'toggle', label: '保留“调整原因”一节', value: true },
+  ], presets: [{ label: '收一收', inputs: { tone: 'plain', brief: 0.2, keep: false } }], compute: `(inputs, artifact, kit) => kit.merge(
+    ...(inputs.tone === 'plain' ? [kit.replace('需要先在', '先到')] : []),
+    ...(inputs.keep ? [] : [kit.drop('调整原因')]),
+  )` });
+  await pressMark(thread);
+  await click('button', '收一收');
+  await adoptable();
+  await click('button', '采纳');
+  const note = await until('写着已采纳', async () => (await each('.cds-tune-note'))[0]?.startsWith('已采纳') && (await each('.cds-tune-note'))[0]);
+  await shot('polish-words');
+  await fold();
+  assert.equal(note, '已采纳 · 语气：平实 · 详略：偏精简 · 保留“调整原因”一节：关');
+});
+
+const TALL = {
+  title: '版式',
+  controls: [
+    ...['语气', '称呼', '开头'].map((label, at) => ({ id: `c${at}`, kind: 'choice', label, look: 'cards', options: [{ value: 'a', label: '照旧', note: '现在的写法' }, { value: 'b', label: '换一种', note: '短一些的写法' }], value: 'a' })),
+    { id: 'size', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.5, ends: ['精简', '展开'] },
+    { id: 'keep', kind: 'toggle', label: '保留原因', value: true },
+    { id: 'count', kind: 'stepper', label: '几条', min: 1, max: 9, value: 3 },
+    { id: 'head', kind: 'text', label: '标题', maxLength: 20, value: '通知' },
+    { id: 'last', kind: 'choice', label: '落款', options: [{ value: 'a', label: '有' }, { value: 'b', label: '无' }], value: 'a' },
+  ],
+  presets: [{ label: '收一收', inputs: { keep: false } }],
+  compute: `(inputs, artifact, kit) => inputs.keep ? [] : [kit.drop('调整原因')]`,
+};
+check('polish-foot', '点到的、聚焦的控件都在按钮栏上面', async () => {
+  const name = await open(PANEL_DOC);
+  const thread = await remark('影响办公', '能不能换个版式');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...TALL });
+  await pressMark(thread);
+  await until('面板', async () => (await each('button')).some((label) => label.trim() === '收一收'));
+  await rested(cardBox);
+  const card = `${ALL}('[data-comment-card]')[0]`;
+  /** 第 `at` 个控件滚到只露出一截：底边压在按钮栏下面 `under` 像素。 */
+  const tuck = (at, under) => ev(`(() => {
+    const region = ${card}.querySelector('[role="group"][tabindex]');
+    const control = ${card}.querySelectorAll('.cds-tune-control')[${at}];
+    const foot = ${card}.querySelector('.cds-tune-foot');
+    region.scrollTop += control.getBoundingClientRect().bottom - foot.getBoundingClientRect().top - ${under};
+    return control.getBoundingClientRect().bottom - foot.getBoundingClientRect().top;
+  })()`);
+  const over = (at) => ev(`${card}.querySelectorAll('.cds-tune-control')[${at}].getBoundingClientRect().bottom - ${card}.querySelector('.cds-tune-foot').getBoundingClientRect().top`);
+  const seen = [];
+  // 点：选项卡片、滑块、开关、步进、文本框、分段。
+  const touched = [[1, '.cds-tune-card:last-child'], [3, '.cds-tune-slider'], [4, '.cds-tune-switch'], [5, '.cds-tune-step:last-child'], [6, 'input']];
+  for (const [at, part] of touched) {
+    const under = await tuck(at, 14);
+    if (under < 4) continue; // 在最底下，露得全
+    const spot = await settled(`() => {
+      const control = ${card}.querySelectorAll('.cds-tune-control')[${at}];
+      const node = control.querySelector(${JSON.stringify(part)}) ?? control;
+      const box = node.getBoundingClientRect(), foot = ${card}.querySelector('.cds-tune-foot').getBoundingClientRect().top;
+      return { x: box.left + box.width / 2, y: Math.min(box.top + box.height / 2, foot - 3) };
+    }`);
+    if (at === 3) await shot('polish-foot-before-tap');
+    await frame.click(spot.x, spot.y);
+    await sleep(250);
+    if (at === 3) await shot('polish-foot');
+    seen.push({ how: '点', at, over: await over(at) });
+  }
+  for (const [at, part] of [[2, 'input'], [4, 'input'], [7, 'input']]) {
+    await ev(`document.activeElement?.blur()`);
+    await tuck(at, 40);
+    await ev(`${card}.querySelectorAll('.cds-tune-control')[${at}].querySelector(${JSON.stringify(part)}).focus({ preventScroll: true })`);
+    await sleep(250);
+    seen.push({ how: '聚焦', at, over: await over(at) });
+  }
+  // 走到按钮栏里的按钮：它们本来就露着，面板不该自己滚。
+  const scrolled = () => ev(`${card}.querySelector('[role="group"][tabindex]').scrollTop`);
+  await ev(`(() => { document.activeElement?.blur(); ${card}.querySelector('[role="group"][tabindex]').scrollTop = 0; })()`);
+  await sleep(100);
+  await ev(`${card}.querySelector('.cds-tune-foot button:not([disabled])').focus()`);
+  await sleep(250);
+  const moved = await scrolled();
+  await fold();
+  assert.equal(moved, 0, '走到按钮栏里的按钮，面板自己滚了');
+  assert.ok(seen.length >= 6, `量到的太少：${seen.length}`);
+  assert.deepEqual(seen.filter((one) => one.over > 1), [], '还压在按钮栏下面');
+});
+
+// ---- 跑 ----
+
+const watchdog = setTimeout(() => {
+  console.error(`测试台超过 ${TOTAL_MS / 1000} 秒，停止`);
+  finish(1);
+}, TOTAL_MS);
+async function finish(code) {
+  clearTimeout(watchdog);
+  await browser.close();
+  server.closeAllConnections();
+  server.close();
+  await plugin.buffer.close().catch((error) => console.error(`缓冲层关闭时出错：${error.message}`));
+  await rm(WORKSPACE, { recursive: true, force: true });
+  process.exit(code);
+}
+
+let failed = 0;
+try {
+  console.log(`${(await browser.version()).product}，${IOS ? 'iPhone' : 'Mac'} ${DEVICE.width}×${DEVICE.height}`);
+  const wanted = checks.filter(({ id }) => !ONLY || ONLY.some((one) => id.startsWith(one)));
+  if (!wanted.some(({ id }) => id === 'isolated')) {
+    await writeFile(at('first.md'), DOC);
+    await visit('first.md');
+    await shownIs(DOC);
+  }
+  for (const { id, title, run } of wanted) {
+    const began = Date.now();
+    try {
+      const seen = await run();
+      console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
+    } catch (error) {
+      failed += 1;
+      console.log(`✗ ${id}  ${title}\n    ${String(error.message ?? error).split('\n').slice(0, 12).join('\n    ')}`);
+      await shot(`failed-${id}`).catch(() => {});
+    }
+    net.held?.release();
+    Object.assign(net, { offline: false, lose: null, delay: 0 });
+  }
+  // 断线、没有回答时浏览器自己会记一条载入失败，不算。
+  const problems = pages.flatMap((one) => one.problems).filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation/.test(one));
+  if (problems.length > 0) {
+    failed += 1;
+    console.log(`✗ console  页面里有没处理的错误\n    ${problems.slice(0, 8).join('\n    ')}`);
+  } else console.log('✓ console  页面里没有没处理的错误');
+  console.log(`\n${wanted.length + 1 - failed} 项通过，${failed} 项不通过；截图在 ${SHOTS}`);
+} catch (error) {
+  failed += 1;
+  console.error('测试台没跑完：', error);
+}
+await finish(failed ? 1 : 0);

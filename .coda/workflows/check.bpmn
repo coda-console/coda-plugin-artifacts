@@ -39,7 +39,13 @@ fi</script>
     <scriptTask id="harness-ios" name="测试台（iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="20">
       <script>node scripts/harness.mjs --ios</script>
     </scriptTask>
-    <sequenceFlow id="to-end" sourceRef="harness-ios" targetRef="end" />
+    <sequenceFlow id="to-harness-markdown" sourceRef="harness-ios" targetRef="harness-markdown" />
+    <scriptTask id="harness-markdown" name="文档测试台（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="10">
+      <script>set -e
+node scripts/harness-markdown.mjs
+node scripts/harness-markdown.mjs --ios</script>
+    </scriptTask>
+    <sequenceFlow id="to-end" sourceRef="harness-markdown" targetRef="end" />
     <endEvent id="end" />
   </process>
 </definitions>

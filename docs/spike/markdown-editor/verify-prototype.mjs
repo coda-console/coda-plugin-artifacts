@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { launch } from './cdp.mjs';
+import { launch } from '../../../scripts/cdp.mjs';
 
 const file = join(process.argv[2], 'prototype.html');
 const browser = await launch();
@@ -218,6 +218,61 @@ await check('渲染预览里也看得到效果', async () => {
   await press('.cds-tune-actions button', '还原');
   assert.ok(await ev('document.querySelector(".preview").textContent.includes("离线模式可以按原计划")'));
   await ev('demo.closeCards(); demo.setPreview(false)');
+});
+
+const struck = () => ev('[...document.querySelectorAll(".tune-view .tune-struck, .tune-view .tune-struck-in")].map((one) => one.textContent)');
+/** 盖着的那份里某一行离它顶上多远。 */
+const lineTop = (text, root = '.tune-view') => ev(`(() => { const line = [...document.querySelectorAll('${root} .cm-line')].find((one) => one.textContent === ${JSON.stringify(text)}); return line ? Math.round(line.getBoundingClientRect().top - line.closest('.cm-scroller').getBoundingClientRect().top) + 0 : null; })()`); // 加 0：-0 传不回来
+await check('删掉的内容两种画法能当场换：划线保留原文；看到的和采纳的文字不变', async () => {
+  await ev('demo.closeCards(); demo.showThread("p1")');
+  await press('button', '给老板看');
+  const text = await overlayText();
+  assert.ok((await ev('document.querySelectorAll(".tune-view .tune-gap, .tune-view .tune-gap-end").length')) > 0);
+  assert.deepEqual(await struck(), []);
+  await tap('.demo button', '划线');
+  assert.equal(await overlayText(), text);
+  const gone = (await struck()).join('\n');
+  assert.ok(gone.includes('## 附录') && gone.includes('订单查询补了联合索引。'), gone);
+  assert.equal(await ev('document.querySelectorAll(".tune-view .tune-gap, .tune-view .tune-gap-end").length'), 0);
+  // 换掉的旧说法也划着。
+  await press('label', '口语');
+  assert.ok((await struck()).some((one) => one.includes('可以按原计划')));
+  await tap('.demo button', '短线');
+  assert.deepEqual(await struck(), []);
+  await press('.cds-tune-actions button', '还原');
+});
+await check('划线画法下：进出看效果、拖滑块，看着的那一行不跳', async () => {
+  await ev('demo.closeCards(); demo.view.scrollDOM.scrollTop = 0');
+  await tap('.demo button', '划线');
+  await ev('demo.showThread("p1")');
+  await wait(400);
+  await ev(`demo.view.dispatch({ effects: [] }); demo.view.scrollDOM.scrollTop = demo.view.lineBlockAt(demo.view.state.doc.toString().indexOf('## 风险')).top + demo.view.documentPadding.top`);
+  await wait(300);
+  const was = await lineTop('## 风险', '.editor > .cm-editor');
+  await press('.cds-tune-slider', '', 0.5);
+  const first = await lineTop('## 风险');
+  assert.ok(Math.abs(first - was) <= 2, `进看效果：${was} → ${first}`);
+  await press('.cds-tune-slider', '', 1);
+  const second = await lineTop('## 风险');
+  assert.ok(Math.abs(second - was) <= 2, `拖到底：${was} → ${second}`);
+  await tap('.demo button', '短线');
+  const third = await lineTop('## 风险');
+  assert.ok(Math.abs(third - was) <= 2, `换画法：${was} → ${third}`);
+  await press('.cds-tune-actions button', '还原');
+  await ev('demo.closeCards(); demo.view.scrollDOM.scrollTop = 0');
+});
+await check('段落里只删一句：短线画在那一行上，划线把那句划在原处', async () => {
+  await ev(`demo.server.edit((text) => text.replace('超时率到了百分之三。\\n排查下来', '超时率到了百分之三。排查下来'))`);
+  for (let i = 0; i < 100 && !(await doc()).includes('百分之三。排查'); i += 1) await wait(50);
+  await ev('demo.showThread("p1")');
+  await press('.cds-tune-slider', '', 1);
+  const marked = await ev('[...document.querySelectorAll(".tune-view .tune-gap")].map((one) => one.textContent)');
+  assert.ok(marked.some((one) => one.startsWith('上周压测时')), JSON.stringify(marked));
+  await tap('.demo button', '划线');
+  const inline = await ev('[...document.querySelectorAll(".tune-view .tune-struck-in")].map((one) => [one.textContent, one.closest(".cm-line").textContent])');
+  assert.ok(inline.some(([gone, line]) => gone.includes('连接池太小') && line.startsWith('上周压测时')), JSON.stringify(inline));
+  await tap('.demo button', '短线');
+  await press('.cds-tune-actions button', '还原');
 });
 
 await check('开场的那处冲突还在，三处底色、三枚图钉', async () => {

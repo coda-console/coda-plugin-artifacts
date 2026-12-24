@@ -36,7 +36,7 @@
 //   刚取完快照又马上收到 reset（例如纪元一直在变）时按 RETRY_MS 退避，不来回重取。每条事件按 seq 只处理一次，不重复也不丢。
 // - 每条事件流连接记下时序（sync.connections：fetch 开始、回答头、前 20 块各自的到达时间和累计字节数），诊断报告带上。
 // - 模块自己回答 not_found（文件被删了、模块重启后不认这个编号；重连或重取快照时）：再试也一样，就不再重连，交给外壳一条 gone（带原因），
-//   由人选「重新打开」或「换一个白板」。不给编辑器发任何事件，它手里的元素照旧；之后的写不再发给模块，在这里就以 unavailable 失败，不会被当成删了。
+//   由人选「重新打开」或「换一个文件」。不给编辑器发任何事件，它手里的元素照旧；之后的写不再发给模块，在这里就以 unavailable 失败，不会被当成删了。
 import { ArtifactError } from '../errors.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
 

@@ -3,7 +3,7 @@
 //
 // 复刻的部分（照 Coda 客户端 origin/main 76b13ffb 的 Sources/CodaCore/PluginViewDocument.swift）：
 // - 外层宿主页里一个 <iframe sandbox="allow-scripts" allow="autoplay; fullscreen">，来源不透明；
-// - 只给入口 HTML 在 <head> 最前注入 CSP（meta）和桥脚本；CSP 原文见 VIEW_POLICY，coda-view: 换成测试台的本地地址；
+// - 只给入口 HTML 在 <head> 最前注入 CSP（meta）和桥脚本；CSP 原文见 harness-host.mjs 的 VIEW_POLICY，coda-view: 换成测试台的本地地址；
 // - 桥：页面 postMessage({codaView:'call'}) 给宿主页，宿主页转给模块，回答 {codaView:'reply'}；模块的消息以 {codaView:'event', name:'message'} 送进来，
 //   页面里作为 window 的 message 事件派发；所有文件响应带 Access-Control-Allow-Origin: *。
 // 不同于真实客户端的地方：宿主页经 HTTP（/bridge、/events）而不是 WKWebView 的 messageHandlers 找模块，所以它的 CSP 多一条 connect-src；
@@ -11,7 +11,7 @@
 // （真机上 coda-view: 不是安全上下文；--insecure、--webkit-limits 用一个映射到回环的假域名跑非安全上下文）。
 // Mac 跑法（不加 --ios）照真机上传输测试的结果（docs/coda-issues/7-mac-stream-large-write-tail-held.md）：事件流里一次写出（模块的一次 enqueue）
 // 超过 32 KB 时，先交出前 32 KB，压住其余的（末尾一段），等这条流后面另有一次单独的写出才一起交给页面；同一个宏任务里紧跟着的写出不算，
-// 接在压着的后面一起压住（见 serveService）。模块的冲刷块另排 setTimeout(0)，是单独的写出，所以平时它把末尾放出来；
+// 接在压着的后面一起压住（见 harness-host.mjs 的 relay）。模块的冲刷块另排 setTimeout(0)，是单独的写出，所以平时它把末尾放出来；
 // 检查「冲刷块没起作用」（large-change-held）时另开一个比这更严的开关（net.flushIgnored）：压住的只由心跳放出，冲刷块和之后的事件都不放出它
 // （像旧版 17:10:09 那次）。规则是确定的，不随机。iPhone 跑法不压。
 // 模块的心跳注入成 HEARTBEAT_MS（2 秒），免得等真实的 10 秒。
@@ -28,10 +28,10 @@
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
 // 编辑器的版本面板（外壳栏文件名下拉里的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
 // 入口和外壳（每种跑法都做）：重新载入视图直接回到上次的白板；发给会话后栏上显示送达和「闲着时发一句话它才读到」，「发给」只列工作目录相同的会话，
-// 没送到的显示原因、能重发；「⋯」里「换一个白板」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
+// 没送到的显示原因、能重发；标题下拉里「换一个文件」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
 // 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「关掉视图」；
 // 视图开着时多了一个同目录的会话，点开「发给」就重新取（菜单开着时不换选项），再点开时列出它、选的不变，模块列不出会话（listed: false）时列表照旧并提示；
-// 有没保存的改动时点「换一个白板」（leave-confirm、leave-discard）：写请求压在测试台里，页内出现确认（用鼠标点，iPhone 尺寸也点得到），取消什么都不发生，
+// 有没保存的改动时点「换一个文件」（leave-confirm、leave-discard）：写请求压在测试台里，页内出现确认（用鼠标点，iPhone 尺寸也点得到），取消什么都不发生，
 // 选「等保存完再切换」放开写请求后才切换、文件里有这处改动，选「放弃改动」立刻切换、这处改动没进文件；外壳在写请求到测试台之前就已经知道有改动；
 // 启动慢了（扣住 files/open，过了上限才放开）：栏下先写明「「打开文件」已等 N 秒还没回答」、给「重新载入」「关掉视图」，马上自动存一份启动记录，
 // 探针跑完补进同一份（白板相关项记为未到这一步）；放开后白板照常打开、提示收起，同一份报告补上完成时间；之前的各次正常启动都不自动存诊断。
@@ -46,7 +46,7 @@
 //           视图加载后先自检视图量到的尺寸和像素比，对不上就立刻失败退出（退出码 1）。
 //   开头都会打印 Chrome 的版本。
 //   --insecure  视图从 http://coda-harness.test（映射到 127.0.0.1）加载，不是安全上下文
-//   --webkit-limits  复刻真机（Mac、iPhone 的 WKWebView）上 Chrome 没有的限制，见 WEBKIT_LIMITS：
+//   --webkit-limits  复刻真机（Mac、iPhone 的 WKWebView）上 Chrome 没有的限制，见 harness-host.mjs 的 WEBKIT_LIMITS：
 //           非 blob 地址的 Worker 构造照常返回、随后报 error 事件（真机就是这样，不同步抛错）；
 //           视图不是安全上下文（含 --insecure 的假域名），没有 crypto.randomUUID、crypto.subtle。
 //           编辑器的 Worker 要真的回过消息。
@@ -58,7 +58,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
@@ -68,6 +68,7 @@ import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { b2Checks } from './harness-b2.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -79,7 +80,6 @@ const PROFILE = join(WORK, 'chrome-profile');
 const SYSTEM_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const HEADLESS_SHELL = join(homedir(), 'Library', 'Caches', 'coda-plugin-artifacts', 'chrome-headless-shell', 'chrome-headless-shell');
 const CHROME = process.env.CHROME_PATH ?? (existsSync(SYSTEM_CHROME) ? SYSTEM_CHROME : HEADLESS_SHELL);
-const ENTRY = 'view/index.html';
 const IOS = process.argv.includes('--ios');
 const IOS_WIDTH = 390;
 const IOS_HEIGHT = 844;
@@ -90,12 +90,10 @@ const ONLY = process.env.HARNESS_ONLY?.split(',') ?? null;
 class OnlyDone extends Error {}
 const LIMITS = process.argv.includes('--webkit-limits');
 const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test' : '127.0.0.1';
-// Mac 跑法（不是 --ios）：事件流里一次写出超过这么多字节时，交出这么多，压住其余的（见 serveService）。
+// Mac 跑法（不是 --ios）：事件流里一次写出超过这么多字节时，交出这么多，压住其余的（见 harness-host.mjs 的 relay）。
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-// 模块的 ping（心跳、冲刷块）一行。
-const PING = `${JSON.stringify({ type: 'ping' })}\n`;
 const TOTAL_TIMEOUT_MS = 420_000;
 const SESSION = 'harness-session';
 // 别的会话：OTHER 的工作目录和测试台的会话相同（「发给」里应列出），ELSEWHERE 是另一个目录（不应列出）。
@@ -117,15 +115,6 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
   ...(LIMITS ? ['webkit-limits'] : [])];
-
-// Coda 客户端的视图策略，原文（PluginViewDocument.policy）。
-const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' coda-view: blob:; style-src 'unsafe-inline' coda-view:; img-src coda-view: data: blob:; media-src coda-view: data: blob:; font-src coda-view: data:; connect-src coda-view: data: blob:; worker-src coda-view: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
-
-const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
-  '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png',
-};
 
 const log = (...args) => console.log(...args);
 
@@ -197,55 +186,6 @@ await activate(coda, { heartbeatMs: HEARTBEAT_MS });
 // 白板的读写在 coda-artifacts/board@1，批注和版本在 coda-artifacts/artifact@1：按操作登记在哪个协议上选。
 const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } });
 
-
-// ---- 宿主页与桥 ----
-
-const hostPage = (origin) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src ${origin}; connect-src ${origin}"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe id="view" title="插件视图" sandbox="allow-scripts" allow="autoplay; fullscreen"></iframe><script>
-const frame = document.getElementById('view');
-const report = (body) => fetch('/log', { method: 'POST', body: JSON.stringify(body) });
-window.addEventListener('message', async (event) => {
-  if (event.source !== frame.contentWindow) return;
-  const data = event.data;
-  // OA 外壳协议的消息（编辑器以为自己在 OA 外壳里时才会发）：记下来，应为零条。
-  if (data && typeof data === 'object' && ('openArtifacts' in data || 'openArtifact' in data)) return report({ kind: 'oa-shell', data });
-  if (!data || data.codaView !== 'call' || !Number.isSafeInteger(data.id)) return;
-  let reply;
-  try {
-    if (JSON.stringify(data.params ?? null).length > 128 * 1024) throw new Error('调用的内容过大');
-    const answer = await (await fetch('/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json();
-    reply = 'error' in answer ? { codaView: 'reply', id: data.id, error: answer.error } : { codaView: 'reply', id: data.id, value: answer.value };
-  } catch (error) {
-    reply = { codaView: 'reply', id: data.id, error: String(error && error.message || error) };
-  }
-  frame.contentWindow.postMessage(reply, '*');
-});
-const events = new EventSource('/events');
-events.addEventListener('message', (event) => frame.contentWindow.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
-events.addEventListener('open', () => { if (!frame.getAttribute('src')) frame.src = ${JSON.stringify(`${origin}/view/${ENTRY}`)}; });
-</script></body></html>`;
-
-// 注入入口 <head> 最前的桥（真实客户端的 PluginViewDocument.runtime 的子集：call、reply、模块消息、window.coda）。
-const bridge = (origin) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state;
-const call=(method,params)=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});host.postMessage({codaView:'call',id,method,params:params??null},'*');});
-window.addEventListener('message',event=>{const data=event.data;if(event.source!==host||!data||typeof data.codaView!=='string')return;event.stopImmediatePropagation();
-if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.delete(data.id);'error' in data?p.reject(new Error(data.error)):p.resolve(data.value);return;}
-if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new MessageEvent('message',{data:data.value.message}));return;}for(const f of listeners.get(data.name)??[])f(data.value);}},true);
-document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
-const realFetch=window.fetch.bind(window),service='coda-view://service/';
-window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
-window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:'board',args:null,session:${JSON.stringify(SESSION)},project:null,platform:${JSON.stringify(IOS ? 'ios' : 'mac')},
-postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
-getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;
-
-// --webkit-limits：在入口 <head> 最前（桥之后、编辑器和宿主代码之前）装上真机的限制。
-// Worker：只放行 blob: 地址；别的地址照常构造出 Worker，但它随即以 error 事件失败（换成一个立刻抛错的 blob 脚本），与真机一致。
-// 真机上是加载失败，不会冒到页面成为未捕获的错误；脚本里抛的错默认会冒上来，所以在 Worker 上把它的 error 事件标为已处理（preventDefault）。
-// 安全上下文：假域名本来就不是安全上下文；这里再确认一遍，万一 crypto.randomUUID、crypto.subtle 还在就删掉。
-const WEBKIT_LIMITS = `(()=>{const Native=window.Worker,refused=URL.createObjectURL(new Blob(['throw new Error("harness --webkit-limits: Worker 只放行 blob: 地址")'],{type:'text/javascript'}));
-function Worker(url,options){if(String(url).startsWith('blob:'))return new Native(url,options);const worker=new Native(refused);worker.addEventListener('error',(event)=>event.preventDefault());return worker;}
-Worker.prototype=Native.prototype;window.Worker=Worker;
-const proto=Object.getPrototypeOf(crypto);for(const key of ['randomUUID','subtle'])if(key in crypto)delete proto[key];
-if(window.isSecureContext)Object.defineProperty(window,'isSecureContext',{value:false});})();`;
 
 // ---- HTTP ----
 
@@ -319,7 +259,7 @@ async function serveService(req, res, url) {
       return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台丢掉了这一笔写' } }));
     }
   }
-  if (id === 'boards' && rest.join('/') === 'list' && net.refuseList) {
+  if (id === 'boards' && rest.join('/') === 'files' && net.refuseList) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台无法读取目录' } }));
   }
   if (id === 'boards' && rest.join('/') === 'forget' && net.refuseForget) {
@@ -378,64 +318,14 @@ async function serveService(req, res, url) {
   }
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
   if (!response.body) return res.end();
-  // 调用方断开时取消读取，下面的循环随即结束，不靠处理函数自己收尾。
-  // Mac 跑法的事件流压末尾：读到的一块就是模块的一次写出（enqueue）。超过 HOLD_OVER 字节的，交出前 HOLD_OVER 字节，其余的压住；
-  // 压住时排一个 setImmediate，在它之前读到的块是同一个宏任务里紧跟着写的（模块同步写的、之后微任务里写的都在这之前读到），接在压着的后面；
-  // 之后读到的第一块是单独的写出（冲刷块、心跳、下一条事件：模块的计时器回调都在 setImmediate 之后），先把压着的交给页面，再照常处理这一块。
-  // net.flushIgnored（压住那一刻为真）时，压着的只由心跳放出：冲刷块和别的事件都接着压住（每接一块又开一个同样的宏任务窗口）。
-  // 心跳是不紧跟在事件后面的 ping（紧跟在事件后的 ping 是冲刷块）。流结束时压着的照常交出。
-  const reader = response.body.getReader();
-  const over = events ? HOLD_OVER : null;
-  let held = null; // 压着的块
-  let sameTask = false; // 压住（或接住）的那次写出所在的宏任务还没过去
-  let onlyHeartbeat = false; // 这次压住的只由心跳放出
-  let afterPing = true; // 上一块是 ping
-  let pingsInTask = 0; // 这次压住时当作同一个宏任务接住的 ping（应为 0：冲刷块、心跳都是单独的写出）
-  const take = (chunk) => {
-    held.push(chunk);
-    sameTask = true;
-    setImmediate(() => { sameTask = false; });
-  };
-  const release = (by) => {
-    for (const chunk of held) res.write(chunk);
-    held = null;
-    net.releasedTails.push({ at: Date.now(), by, pingsInTask });
-  };
-  res.on('close', () => reader.cancel().catch(() => {}));
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const ping = Buffer.from(value).toString('utf8') === PING;
-      const heartbeat = ping && afterPing;
-      afterPing = ping;
-      if (held && sameTask) {
-        held.push(value);
-        if (ping) pingsInTask += 1;
-        continue;
-      }
-      if (held && onlyHeartbeat && !heartbeat) {
-        net.swallowed += 1;
-        take(value);
-        continue;
-      }
-      if (held) release(onlyHeartbeat ? 'heartbeat' : ping ? 'ping' : 'event');
-      if (over !== null && value.byteLength > over) {
-        res.write(value.subarray(0, over));
-        held = [];
-        pingsInTask = 0;
-        take(value.subarray(over));
-        onlyHeartbeat = net.flushIgnored;
-        net.heldTails += 1;
-      } else {
-        res.write(value);
-      }
-    }
-  } catch {
-    // 处理函数以出错终止了响应体（调用方断开）。
-  }
-  if (held && !res.destroyed) release('end');
-  res.end();
+  // Mac 跑法的事件流压末尾，规则见 harness-host.mjs 的 relay。
+  await relay(response.body, res, {
+    holdOver: events ? HOLD_OVER : null,
+    flushIgnored: () => net.flushIgnored,
+    onHeld: () => { net.heldTails += 1; },
+    onSwallowed: () => { net.swallowed += 1; },
+    onReleased: (one) => net.releasedTails.push(one),
+  });
 }
 
 async function serveFile(res, origin, path) {
@@ -451,10 +341,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) {
-    const policy = VIEW_POLICY.replaceAll('coda-view:', origin);
-    body = body.toString('utf8').replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge(origin)}</script>${LIMITS ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
-  }
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -535,8 +422,16 @@ async function cleanup() {
   await buffer.close().catch((error) => console.error('缓冲层关闭时出错：', error.message));
   if (!KEEP) await rm(WORKSPACE, { recursive: true, force: true });
 }
+const results = [];
+/** 正在跑的那一项（{ id, started }）。 */
+let doing = null;
 const watchdog = setTimeout(async () => {
   console.error(`测试台超过 ${TOTAL_TIMEOUT_MS / 1000} 秒，停止`);
+  // 停在哪一项、前面的有没有不通过、哪几项最慢：超时没有别的现场可看。
+  const failed = results.filter((one) => one.status === 'fail');
+  const slowest = results.filter((one) => one.ms).sort((x, y) => y.ms - x.ms).slice(0, 8);
+  console.error(`跑完 ${results.length} 项，${doing ? `停在 ${doing.id}（已经 ${Date.now() - doing.started} 毫秒）` : '停在两项之间'}；最慢的：${slowest.map((one) => `${one.id} ${one.ms}`).join('、')}`);
+  for (const one of failed) console.error(`× ${one.id}：${one.detail}`);
   await cleanup();
   process.exit(1);
 }, TOTAL_TIMEOUT_MS);
@@ -1032,7 +927,6 @@ async function pasteInView(h, { text = '', png = null, webp = true }) {
   })()`);
 }
 
-const results = [];
 let exitCode = 0;
 try {
   if (!existsSync(CHROME)) throw new Error(`找不到 Chrome：${CHROME}（可设 CHROME_PATH）`);
@@ -1210,8 +1104,10 @@ try {
   const step = async (id, label, run) => {
     if (ONLY && id !== 'entry-empty' && !ONLY.some((one) => id.startsWith(one))) return;
     const started = Date.now();
+    doing = { id, started };
     const result = await run().then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
-    results.push({ id, label, ...result });
+    doing = null;
+    results.push({ id, label, ms: Date.now() - started, ...result });
     if (ONLY) console.log(`${result.status === 'pass' ? '·' : '×'} ${id} ${Date.now() - started} 毫秒${result.status === 'pass' ? '' : `：${result.detail}`}`);
   };
 
@@ -1441,15 +1337,15 @@ try {
   });
   const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
   const entryText = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '（隐藏）' : '') + innerText)(document.getElementById('ca-entry'))");
-  // 换一个白板前还有没保存的改动（0.1.2 第 4 块）。放在启动检查之后、别的检查改白板之前：后面的检查会在白板上留一张图盖住别的元素，点不到形状。改一处，写请求压在测试台里（栏上一直是「保存中」），点「⋯」里的「换一个白板」，
+  // 换一个文件前还有没保存的改动（0.1.2 第 4 块）。放在启动检查之后、别的检查改白板之前：后面的检查会在白板上留一张图盖住别的元素，点不到形状。改一处，写请求压在测试台里（栏上一直是「保存中」），点标题下拉里的「换一个文件」，
   // 页内出现确认（视图的框没有 allow-modals，不能用 confirm()）。用真实的鼠标点，iPhone 尺寸下也要点得到。
   // 之前先确认编辑器改动发生时外壳已经知道：openartifacts:sync 带 pending 的第一个事件，比写请求到测试台早，那时栏上已经是「保存中」。
-  // 点了「换一个白板」之后页面已经换掉（旧实现不问就跳）时，旧的页面里取不到东西：当作没有先确认。
+  // 点了「换一个文件」之后页面已经换掉（旧实现不问就跳）时，旧的页面里取不到东西：当作没有先确认。
   const leaveText = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-leave'))")
     .catch(() => { throw new Error('没有先出现确认，页面已经换掉了'); });
   const leaveButtons = () => evaluate(viewContext, "[...document.querySelectorAll('#ca-leave button')].map((b) => b.textContent)");
   const openSwitch = async () => {
-    await mouseClick(await center('#ca-shell .ca-more'));
+    await mouseClick(await center('#ca-shell .ca-title-btn'));
     await mouseClick(await center('#ca-shell [data-action="switch"]'));
   };
   // 画面上点得到的一个形状（前面的检查可能留着选中的图片，它的裁剪层会盖住别的元素）。
@@ -1515,7 +1411,7 @@ try {
     await until('页面回到入口', () => evaluate(viewContext, "!document.getElementById('ca-entry').hidden").catch(() => false));
     await openSampleFromEntry();
   };
-  await step('leave-confirm', '还有没保存的改动时「换一个白板」：页内确认，取消什么都不发生，选「等保存完再切换」保存好才切换', async () => {
+  await step('leave-confirm', '还有没保存的改动时「换一个文件」：页内确认，取消什么都不发生，选「等保存完再切换」保存好才切换', async () => {
     const proof = await editUnsaved('离开前的改动');
     const origin = viewContext;
     try {
@@ -2111,12 +2007,12 @@ try {
     }
   });
 
-  // 换一个白板：「⋯」里的「换一个白板」先清掉这个会话的「上次打开」再跳回入口地址，回到入口（列出 sample.board.json）。
-  await step('switch-board', '「⋯」里的「换一个白板」：清掉上次打开，跳回入口', async () => {
+  // 换一个文件：标题下拉里的「换一个文件」先清掉这个会话的「上次打开」再跳回入口地址，回到入口（列出 sample.board.json）。
+  await step('switch-board', '标题下拉里的「换一个文件」：清掉上次打开，跳回入口', async () => {
     if ((await lastOpened()) !== 'sample.board.json') throw new Error(`换之前「上次打开」应是 sample.board.json：${await lastOpened()}`);
     const stale = viewContext;
     await evaluate(viewContext, `(() => {
-      document.querySelector('#ca-shell .ca-more').click();
+      document.querySelector('#ca-shell .ca-title-btn').click();
       document.querySelector('#ca-shell [data-action="switch"]').click();
     })()`);
     viewContext = await findView(stale);
@@ -2134,7 +2030,7 @@ try {
     await mouseClick(await center('#ca-entry .ca-entry-path'));
     await cdp.send('Input.insertText', { text }, page);
     await until(`输入框里是「${text}」`, () => evaluate(viewContext, `document.querySelector('#ca-entry .ca-entry-path').value === ${JSON.stringify(text)}`));
-    await mouseClick(await center('#ca-entry .ca-entry-go'));
+    await key('Enter', 'Enter', 13);
   };
   const entryError = (word) => until(`入口写明「${word}」`, async () => {
     const text = await evaluate(viewContext, "document.querySelector('#ca-entry .ca-entry-error').textContent");
@@ -2152,7 +2048,7 @@ try {
     await typePath(outsideFile);
     const outside = await entryError('不在会话的工作目录之内').finally(() => rm(outsideFile, { force: true }));
     await typePath('notes/todo.txt');
-    const notBoard = await entryError('只能打开 .board.json 文件');
+    const notBoard = await entryError('只能打开 .board.json、.md 文件');
     await typePath(`"${SECOND}"`);
     await until('编辑器打开了 notes/second.board.json', () => evaluate(viewContext, "document.getElementById('ca-entry').hidden && document.querySelector('#ca-shell .ca-path').textContent === 'notes/second.board.json'"))
       .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
@@ -2189,7 +2085,7 @@ try {
     await checkSecond();
     let pastedId;
     try {
-      await step('entry-retry', '目录读取失败可重试，超过 200 块白板时提示按路径打开', async () => {
+      await step('entry-retry', '目录读取失败可重试，文件多时只列最近的 50 个', async () => {
         net.refuseList = true;
         try {
           await switchContext(OTHER);
@@ -2201,15 +2097,18 @@ try {
         }
         const dir = await mkdtemp(join(WORKSPACE, 'zz-'));
         try {
-          await Promise.all(Array.from({ length: 201 }, (_, i) => writeFile(join(dir, `${i}.board.json`), '{}')));
+          // 时间写得很旧：不把本来就在的几块挤出「最近的」，后面还要从列表里找它们。
+          await Promise.all(Array.from({ length: 60 }, async (_, i) => {
+            await writeFile(join(dir, `${i}.board.json`), '{}');
+            await utimes(join(dir, `${i}.board.json`), new Date(0), new Date(0));
+          }));
           await mouseClick(await center('#ca-entry .ca-entry-retry'));
-          await until('重试后列出 200 块，提示可按路径打开其余白板', () => evaluate(viewContext, `
-            document.querySelectorAll('.ca-entry-list button').length === 200 &&
-            /前 200 .*按路径打开/.test(document.querySelector('.ca-entry-hint').innerText)`));
+          await until('重试后列出最近的 50 个', () => evaluate(viewContext, `
+            document.querySelectorAll('.ca-entry-list button').length === 50 && document.querySelector('.ca-entry-hint').hidden`));
         } finally {
           await rm(dir, { recursive: true, force: true });
         }
-        return '目录出错时列出原因，可重试。重试后列出前 200 块并提示按路径打开';
+        return '目录出错时列出原因，可重试。重试后只列最近的 50 个';
       });
       await until('新会话回到入口，旧画布和目标已清空', () => evaluate(viewContext, `
         !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
@@ -2273,7 +2172,7 @@ try {
     return '原页面切到同目录会话，打开 sample.board.json，写入记在该会话，切回恢复 notes/second.board.json';
   });
   // 文件被删：栏下写明原因（模块的 missing）。再重启模块（缓冲层关掉、重新 activate，同一个状态目录）：视图重连时模块不认这个文件了（not_found），
-  // 视图停止重连，栏上写明原因，给「重新打开」「换一个白板」；编辑器里的元素还在。
+  // 视图停止重连，栏上写明原因，给「重新打开」「换一个文件」；编辑器里的元素还在。
   await step('file-gone', '文件被删后栏下写明原因；模块不认这个文件后不再重连，元素还在', async () => {
     if (!secondId) throw new Error('前面没按路径打开 notes/second.board.json');
     const goneText = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-gone'))");
@@ -2291,13 +2190,13 @@ try {
     const buttons = await evaluate(viewContext, "[...document.querySelectorAll('#ca-gone button')].map((b) => b.textContent).join('、')");
     const shown = (await shownIds()).length;
     if (shown < fixtureItems) throw new Error(`编辑器里的元素少了：${shown} 个`);
-    if (!/重新打开/.test(buttons) || !/换一个白板/.test(buttons)) throw new Error(`栏下的按钮不对：${buttons}`);
+    if (!/重新打开/.test(buttons) || !/换一个文件/.test(buttons)) throw new Error(`栏下的按钮不对：${buttons}`);
     return `删文件后：「${missing.replace(/\s+/g, ' ')}」\n模块重启后：「${stopped.replace(/\s+/g, ' ')}」；栏上「${status}」；之后 6 秒没有再请求事件流（共 ${before} 次）；编辑器里还有 ${shown} 个元素`;
   });
 
-  // 同步已停（上一项）、编辑器里还有送不出去的改动时点「换一个白板」：栏下「连不上这块白板」和确认同时出现，上下排开、文字和按钮都看得全、点得到
+  // 同步已停（上一项）、编辑器里还有送不出去的改动时点「换一个文件」：栏下「连不上这块白板」和确认同时出现，上下排开、文字和按钮都看得全、点得到
   // （用真实的鼠标点，iPhone 尺寸也一样）；确认开着时点「重新打开」，换成对「重新打开」的确认（以最后一次为准）。收尾撤销这处改动，后面的检查照常。
-  await step('leave-over-gone', '同步已停、有送不出去的改动时点「换一个白板」：断连提示和确认并排，都看得全、点得到；点「重新打开」换成对它的确认', async () => {
+  await step('leave-over-gone', '同步已停、有送不出去的改动时点「换一个文件」：断连提示和确认并排，都看得全、点得到；点「重新打开」换成对它的确认', async () => {
     const hits = (selectors) => evaluate(viewContext, `${JSON.stringify(selectors)}.map((selector) => {
       const node = document.querySelector(selector);
       const { x, y, width, height } = node.getBoundingClientRect();
@@ -2310,7 +2209,7 @@ try {
       await until('编辑器里有送不出去的改动', async () => (await evaluate(viewContext, 'window.__openArtifactsSync?.pending ?? 0')) > 0);
       await openSwitch();
       const asked = await until('页内出现确认', async () => (await leaveText()) && leaveText());
-      if (!asked.includes('存不了') || !asked.includes('换一个白板')) throw new Error(`确认写得不对：${asked}`);
+      if (!asked.includes('存不了') || !asked.includes('换一个文件')) throw new Error(`确认写得不对：${asked}`);
       const goneText = await evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-gone'))");
       if (!goneText.includes('已停止同步')) throw new Error(`断连提示不见了：${goneText}`);
       const rects = await evaluate(viewContext, "['ca-gone', 'ca-leave'].map((id) => document.getElementById(id).getBoundingClientRect().toJSON())");
@@ -2332,14 +2231,14 @@ try {
     }
   });
 
-  // 文件不在时「换一个白板」清不掉（boards/forget 失败）：提示栏写明原因，带「收起」、不带「关掉视图」；用鼠标点「收起」后，
-  // 下面「连不上这块白板」的「重新打开」「换一个白板」可见，且各自在自己的位置上是最上层（点得到）。「上次打开」没变，下一项照常。
-  await step('reload-dismiss', '文件不在时清除失败：提示写明原因，收起后「重新打开」「换一个白板」可见、可点', async () => {
+  // 文件不在时「换一个文件」清不掉（boards/forget 失败）：提示栏写明原因，带「收起」、不带「关掉视图」；用鼠标点「收起」后，
+  // 下面「连不上这块白板」的「重新打开」「换一个文件」可见，且各自在自己的位置上是最上层（点得到）。「上次打开」没变，下一项照常。
+  await step('reload-dismiss', '文件不在时清除失败：提示写明原因，收起后「重新打开」「换一个文件」可见、可点', async () => {
     const reloadBar = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-reload'))");
     net.refuseForget = true;
     try {
       await evaluate(viewContext, "document.querySelector('#ca-gone [data-action=\"switch\"]').click()");
-      await until('提示栏写明清不掉', async () => (await reloadBar()).includes('没能清掉上次打开的白板') && reloadBar());
+      await until('提示栏写明清不掉', async () => (await reloadBar()).includes('没能清掉「上次打开」') && reloadBar());
     } finally {
       net.refuseForget = false;
     }
@@ -2353,10 +2252,10 @@ try {
       const { x, y, width, height } = button.getBoundingClientRect();
       return !document.getElementById('ca-gone').hidden && width > 0 && document.elementFromPoint(x + width / 2, y + height / 2) === button;
     })`);
-    if (!reachable.every(Boolean)) throw new Error(`收起后「重新打开」「换一个白板」点不到：${JSON.stringify(reachable)}`);
+    if (!reachable.every(Boolean)) throw new Error(`收起后「重新打开」「换一个文件」点不到：${JSON.stringify(reachable)}`);
     const last = await lastOpened();
     if (last !== 'notes/second.board.json') throw new Error(`清除失败后「上次打开」应不变：${last}`);
-    return `提示栏：「${text.replace(/\s+/g, ' ')}」；点「收起」后「重新打开」「换一个白板」可见、在最上层；「上次打开」仍是 ${last}`;
+    return `提示栏：「${text.replace(/\s+/g, ' ')}」；点「收起」后「重新打开」「换一个文件」可见、在最上层；「上次打开」仍是 ${last}`;
   });
 
   // 点栏下的「重新打开」：上次的白板（notes/second.board.json）不在了，回到入口并写明原因，清掉「上次打开」；再从列表里打开 sample.board.json，后面的诊断照常。
@@ -2377,9 +2276,9 @@ try {
     return `入口：「${reason}」，「上次打开」已清掉；从列表打开 sample.board.json，${await consistent()}`;
   });
 
-  // 跳回入口被挡：入口地址回答 204，页面留在原处（像 Coda 客户端取消了导航）。「换一个白板」清掉上次打开、发出跳转，之后栏下写明退路，
+  // 跳回入口被挡：入口地址回答 204，页面留在原处（像 Coda 客户端取消了导航）。「换一个文件」清掉上次打开、发出跳转，之后栏下写明退路，
   // 有 window.coda.close 时给「关掉视图」，点了经桥调 close。之后放开入口、收起这条说明，后面的检查照常用这一页。
-  await step('reload-stuck', '跳回入口被挡：页面留在原处，栏下写明「关掉白板视图再打开」，给「关掉视图」', async () => {
+  await step('reload-stuck', '跳回入口被挡：页面留在原处，栏下写明「关掉视图再打开」，给「关掉视图」', async () => {
     if ((await lastOpened()) !== 'sample.board.json') throw new Error(`之前「上次打开」应是 sample.board.json：${await lastOpened()}`);
     const reloadBar = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-reload'))");
     net.holdEntry = true;
@@ -2388,14 +2287,14 @@ try {
     try {
       await evaluate(viewContext, `(() => {
         window.__harnessStayed = true;
-        document.querySelector('#ca-shell .ca-more').click();
+        document.querySelector('#ca-shell .ca-title-btn').click();
         document.querySelector('#ca-shell [data-action="switch"]').click();
       })()`);
       // 等多久才显示由单测（假时钟）核对；这里不按真实时长断言，机器忙时会偶发失败。
       await until('入口地址被请求了一次', () => net.heldEntries > held);
       const text = await until('栏下写明没能重新载入', async () => (await reloadBar()).includes('没能重新载入视图') && reloadBar(), 5000, 20);
       if (!(await evaluate(viewContext, 'window.__harnessStayed === true'))) throw new Error('页面换掉了，没有留在原处');
-      if (!text.includes('上次打开的白板已经清掉') || !text.includes('关掉白板视图再打开就行')) throw new Error(`说明不对：${text}`);
+      if (!text.includes('「上次打开」已经清掉') || !text.includes('关掉视图再打开就行')) throw new Error(`说明不对：${text}`);
       const last = await lastOpened();
       if (last !== null) throw new Error(`「上次打开」没清掉：${last}`);
       const button = await evaluate(viewContext, "(({ hidden, textContent }) => (hidden ? '' : textContent))(document.querySelector('#ca-reload [data-action=\"close-view\"]'))");

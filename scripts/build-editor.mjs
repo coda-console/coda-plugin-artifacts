@@ -1,5 +1,7 @@
-// 从 vendor/open-artifacts/ 的 OA 源码构建白板编辑器，输出替换 plugin/view/editor/。
-// 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json。
+// 从 vendor/open-artifacts/ 的源码构建两个编辑器：白板（输出替换 plugin/view/editor/）和文档（plugin/view/editor-markdown/）。
+// 用法：node scripts/build-editor.mjs [board|markdown]，不给就都构建（两份互不相干，同时跑）。下面的步骤每个编辑器各走一遍，差别都在 EDITORS 里；
+// 路径以白板为例。
+// 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json（文档的是 build/markdown/，各锁各的）。
 //    vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 vendor/open-artifacts/CHANGES.md），直接构建，不打补丁。
 // 2. 安装构建依赖（npm ci --ignore-scripts，版本见 build/package-lock.json），把 @openartifactsai/* 链接到工作副本的 packages/。
 // 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，附上 OA 的 LICENSE、NOTICE 和改动清单 CHANGES.md，写 SOURCE.md。
@@ -12,20 +14,57 @@
 // 4. 写 workers.json：产物里 `new Worker(new URL(...))` 起的 Worker 脚本。插件视图里只有 blob 地址的 Worker 起得来，
 //    宿主代码（view/host/shims.mjs）在编辑器加载前按这份清单取到脚本内容，改用 blob 地址起。
 //    所以每个脚本必须是不依赖其他文件的经典脚本（Vite 的 Worker 默认打成 IIFE，wasm 内联）；不是就构建失败。
-// 可重复运行：每次先清空工作副本；产物在工作副本里做完整后才替换 plugin/view/editor/，中途失败旧产物不动。用法：node scripts/build-editor.mjs
-import { execFileSync } from 'node:child_process';
+// 5. 文档的另抄几个 CodeMirror 的文件给单测（test/support/codemirror/，见 FIXTURES）。
+// 可重复运行：每次先清空工作副本；产物在工作副本里做完整后才替换 plugin/view/editor/，中途失败旧产物不动。
+import { spawn } from 'node:child_process';
 import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const SOURCE_COMMIT = 'd1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954';
-const EDITOR = 'packages/whiteboard-editor';
-const OUT = 'dist/server/editors/whiteboard'; // 来自 EDITOR/vite.config.ts 的 outDir
-
 const root = fileURLToPath(new URL('..', import.meta.url));
 const vendor = join(root, 'vendor', 'open-artifacts');
-const work = join(root, '.cache', 'editor-build');
-const target = join(root, 'plugin', 'view', 'editor');
+
+// source：编辑器的包；out：它的 vite.config.ts 的 outDir；build：依赖清单和锁文件所在；view：产物放在 plugin/view/ 下的哪里；其余是写进产物的话。
+const EDITORS = {
+  board: {
+    source: 'packages/whiteboard-editor', out: 'dist/server/editors/whiteboard', cache: 'editor-build', build: 'build', view: 'editor',
+    about: '本目录是 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）白板编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。源码在上游之上改过，改动见 `CHANGES.md`。',
+    locked: '（按上游 package-lock.json 锁版本）', like: '，与上游 `scripts/build.mjs` 构建编辑器的方式相同', again: '',
+    extras: '第三方代码和字体的许可原文（含 Inter 字体的 OFL-1.1、Vite 注入的代码、预编译 WASM 里的 Rust 标准库和 wasm-bindgen）',
+    carried: '第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。',
+  },
+  markdown: {
+    source: 'packages/markdown-editor', out: 'dist/server/editors/markdown', cache: 'editor-build-markdown', build: 'build/markdown', view: 'editor-markdown',
+    about: '本目录是文档（Markdown）编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `CHANGES.md`。',
+    locked: '', like: '', again: ' markdown',
+    extras: '第三方代码的许可原文',
+    carried: '第三方包的代码，包括 Vite 注入的代码。',
+    fixtures: 'test/support/codemirror',
+  },
+};
+
+// 单测不装依赖：撤销历史用的几个文件从同一份锁定的依赖里原样抄一份给它（markdown 的 fixtures）。
+const FIXTURES = [['@codemirror/state', 'dist/index.js', 'state.mjs'], ['@codemirror/commands', 'dist/index.js', 'commands.mjs'], ['@marijn/find-cluster-break', 'src/index.js', 'find-cluster-break.mjs']];
+async function copyFixtures(work, dir) {
+  const rows = [];
+  await mkdir(dir, { recursive: true });
+  for (const [name, file, copy] of FIXTURES) {
+    const from = join(work, 'node_modules', name);
+    const { version, license } = JSON.parse(await readFile(join(from, 'package.json'), 'utf8'));
+    await cp(join(from, file), join(dir, copy));
+    await cp(join(from, 'LICENSE'), join(dir, copy.replace('.mjs', '.LICENSE')));
+    rows.push(`| \`${copy}\` | \`${name}\` ${version} 的 \`${file}\` | ${license} |`);
+  }
+  await writeFile(join(dir, 'README.md'), `# 单测用的 CodeMirror
+
+由 \`scripts/build-editor.mjs markdown\` 从文档编辑器锁定的依赖里原样抄来，不要手改。只给单测用（\`test/support/headless-markdown.mjs\`），不进插件。
+
+| 文件 | 出处 | 许可（同名的 .LICENSE） |
+| --- | --- | --- |
+${rows.join('\n')}
+`);
+}
 
 // 产物每个 .js、.css 开头的许可证注释。
 const LICENSE_BANNER = `/*! Open Artifacts (https://github.com/openartifactsai/open-artifacts), Copyright 2026 Jim Liu 宝玉, Apache-2.0.
@@ -63,7 +102,7 @@ Note: Vite's modulepreload polyfill (vite/modulepreload-polyfill.js) is adapted 
 // oa：OA 自己的包（packages/ 下的目录名）；polyfill：产物里有 Vite 的 modulepreload polyfill；unknown：认不出来源的模块。
 const LICENSES_CONFIG = 'vite.licenses.config.mjs';
 const BUNDLED_PACKAGES = 'bundled-packages.json';
-const licensesConfig = `import { readFileSync, writeFileSync } from 'node:fs';
+const licensesConfig = (EDITOR, work) => `import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import base from './${EDITOR}/vite.config.ts';
@@ -97,65 +136,71 @@ const worker = base.worker ?? {};
 export default { ...base, plugins: [...(base.plugins ?? []), record()], worker: { ...worker, plugins: () => [...(typeof worker.plugins === 'function' ? worker.plugins() : worker.plugins ?? []), record()] } };
 `;
 
-const run = (command, args) => execFileSync(command, args, { cwd: work, stdio: 'inherit' });
+async function buildEditor({ source: EDITOR, out, cache, build, view, about, locked, like, again, extras, carried, fixtures }) {
+  const work = join(root, '.cache', cache);
+  const target = join(root, 'plugin', 'view', view);
+  const run = (command, args) => new Promise((resolve, reject) => {
+    spawn(command, args, { cwd: work, stdio: 'inherit' }).once('error', reject)
+      .once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${command} ${args.join(' ')} 的退出码是 ${code}`))));
+  });
 
-await rm(work, { recursive: true, force: true });
-await mkdir(work, { recursive: true });
-await cp(join(vendor, 'packages'), join(work, 'packages'), { recursive: true });
-await cp(join(vendor, 'tsconfig.json'), join(work, 'tsconfig.json'));
-await cp(join(root, 'build', 'package.json'), join(work, 'package.json'));
-await cp(join(root, 'build', 'package-lock.json'), join(work, 'package-lock.json'));
+  await rm(work, { recursive: true, force: true });
+  await mkdir(work, { recursive: true });
+  await cp(join(vendor, 'packages'), join(work, 'packages'), { recursive: true });
+  await cp(join(vendor, 'tsconfig.json'), join(work, 'tsconfig.json'));
+  await cp(join(root, build, 'package.json'), join(work, 'package.json'));
+  await cp(join(root, build, 'package-lock.json'), join(work, 'package-lock.json'));
 
-
-run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
-await mkdir(join(work, 'node_modules', '@openartifactsai'), { recursive: true });
-for (const dir of await readdir(join(work, 'packages'))) {
-  const { name } = JSON.parse(await readFile(join(work, 'packages', dir, 'package.json'), 'utf8'));
-  await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
-}
-
-await writeFile(join(work, LICENSES_CONFIG), licensesConfig);
-run(process.execPath, [join(work, 'node_modules/vite/bin/vite.js'), 'build', '--config', LICENSES_CONFIG, '--logLevel', 'warn']);
-
-// 产物先在 Vite 的输出目录里做完整（加许可注释、许可文件、workers.json、SOURCE.md 等），全部成功后再替换 plugin/view/editor/。
-const stage = join(work, OUT);
-const assets = join(stage, 'assets');
-for (const name of await readdir(assets)) {
-  if (!name.endsWith('.js') && !name.endsWith('.css')) continue;
-  await writeFile(join(assets, name), LICENSE_BANNER + (await readFile(join(assets, name), 'utf8')));
-}
-// 第三方许可（见文件头第 3 步）。Tailwind 生成的样式不是模块（在 CSS 里，或作为字符串在 JS 里），从产物里它自带的许可注释认出来。
-const { packages: bundled, oa, polyfill, unknown } = JSON.parse(await readFile(join(work, BUNDLED_PACKAGES), 'utf8'));
-if (unknown.length > 0) throw new Error(`产物里有认不出许可来源的模块：${unknown.join('、')}`);
-for (const name of await readdir(assets)) {
-  if (/\.(css|js)$/.test(name) && (await readFile(join(assets, name), 'utf8')).includes('tailwindcss v')) bundled.tailwindcss = join(work, 'node_modules', 'tailwindcss');
-}
-const licenseRows = [];
-await mkdir(join(stage, 'licenses'), { recursive: true });
-for (const name of Object.keys(bundled).sort()) {
-  const dir = bundled[name];
-  const meta = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-  const file = (await readdir(dir)).find((entry) => /^licen[cs]e(\.(md|txt))?$/i.test(entry));
-  if (!file) throw new Error(`产物里有 ${name} 的代码或资源，但找不到它的许可文件`);
-  const copy = `${name.replace(/^@/, '').replace('/', '__')}.txt`;
-  let text = await readFile(join(dir, file), 'utf8');
-  let note = '';
-  // Vite 的 modulepreload polyfill 改编自 es-module-shims，Vite 的许可文件里没有它的声明，补在后面。
-  if (name === 'vite' && polyfill && !text.includes('es-module-shims')) {
-    text += ES_MODULE_SHIMS_NOTICE;
-    note = '（末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明）';
+  await run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
+  await mkdir(join(work, 'node_modules', '@openartifactsai'), { recursive: true });
+  for (const dir of await readdir(join(work, 'packages'))) {
+    const { name } = JSON.parse(await readFile(join(work, 'packages', dir, 'package.json'), 'utf8'));
+    await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
   }
-  await writeFile(join(stage, 'licenses', copy), text);
-  licenseRows.push(`| \`${name}\` | ${meta.version} | ${meta.license}${note} | [${copy}](${copy}) |`);
-}
-// OA 自己的包里只有 wasm-wb-geom 带着第三方代码（预编译的 WASM），声明见它旁边的 THIRD-PARTY-NOTICES.md。
-if (oa.includes('wasm-wb-geom')) {
-  await cp(join(vendor, WASM_NOTICES), join(stage, 'licenses', 'wasm-wb-geom__THIRD-PARTY-NOTICES.md'));
-  licenseRows.push('| `@openartifactsai/wasm-wb-geom` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | [wasm-wb-geom__THIRD-PARTY-NOTICES.md](wasm-wb-geom__THIRD-PARTY-NOTICES.md) |');
-}
-await writeFile(join(stage, 'licenses', 'README.md'), `# 第三方许可
 
-编辑器产物（\`plugin/view/editor/assets/\`）里带着下面这些第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。每个包的许可原文在同目录的文件里，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制。
+  await writeFile(join(work, LICENSES_CONFIG), licensesConfig(EDITOR, work));
+  await run(process.execPath, [join(work, 'node_modules/vite/bin/vite.js'), 'build', '--config', LICENSES_CONFIG, '--logLevel', 'warn']);
+
+  // 产物先在 Vite 的输出目录里做完整（加许可注释、许可文件、workers.json、SOURCE.md 等），全部成功后再替换 plugin/view/editor/。
+  const stage = join(work, out);
+  const assets = join(stage, 'assets');
+  for (const name of await readdir(assets)) {
+    if (!name.endsWith('.js') && !name.endsWith('.css')) continue;
+    await writeFile(join(assets, name), LICENSE_BANNER + (await readFile(join(assets, name), 'utf8')));
+  }
+  // 第三方许可（见文件头第 3 步）。Tailwind 生成的样式不是模块（在 CSS 里，或作为字符串在 JS 里），从产物里它自带的许可注释认出来。
+  const { packages: bundled, oa, polyfill, unknown } = JSON.parse(await readFile(join(work, BUNDLED_PACKAGES), 'utf8'));
+  if (unknown.length > 0) throw new Error(`产物里有认不出许可来源的模块：${unknown.join('、')}`);
+  for (const name of await readdir(assets)) {
+    if (/\.(css|js)$/.test(name) && (await readFile(join(assets, name), 'utf8')).includes('tailwindcss v')) bundled.tailwindcss = join(work, 'node_modules', 'tailwindcss');
+  }
+  const licenseRows = [];
+  await mkdir(join(stage, 'licenses'), { recursive: true });
+  for (const name of Object.keys(bundled).sort()) {
+    const dir = bundled[name];
+    const meta = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+    const entries = await readdir(dir);
+    const file = entries.find((entry) => /^licen[cs]e(\.(md|txt))?$/i.test(entry)) ?? entries.find((entry) => /^licen[cs]e-mit(\.(md|txt))?$/i.test(entry));
+    if (!file) throw new Error(`产物里有 ${name} 的代码或资源，但找不到它的许可文件`);
+    const copy = `${name.replace(/^@/, '').replace('/', '__')}.txt`;
+    let text = await readFile(join(dir, file), 'utf8');
+    let note = '';
+    // Vite 的 modulepreload polyfill 改编自 es-module-shims，Vite 的许可文件里没有它的声明，补在后面。
+    if (name === 'vite' && polyfill && !text.includes('es-module-shims')) {
+      text += ES_MODULE_SHIMS_NOTICE;
+      note = '（末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明）';
+    }
+    await writeFile(join(stage, 'licenses', copy), text);
+    licenseRows.push(`| \`${name}\` | ${meta.version} | ${meta.license}${note} | [${copy}](${copy}) |`);
+  }
+  // OA 自己的包里只有 wasm-wb-geom 带着第三方代码（预编译的 WASM），声明见它旁边的 THIRD-PARTY-NOTICES.md。
+  if (oa.includes('wasm-wb-geom')) {
+    await cp(join(vendor, WASM_NOTICES), join(stage, 'licenses', 'wasm-wb-geom__THIRD-PARTY-NOTICES.md'));
+    licenseRows.push('| `@openartifactsai/wasm-wb-geom` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | [wasm-wb-geom__THIRD-PARTY-NOTICES.md](wasm-wb-geom__THIRD-PARTY-NOTICES.md) |');
+  }
+  await writeFile(join(stage, 'licenses', 'README.md'), `# 第三方许可
+
+编辑器产物（\`plugin/view/${view}/assets/\`）里带着下面这些${carried}每个包的许可原文在同目录的文件里，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制。
 
 Open Artifacts 本身的许可见上一级的 \`LICENSE\`、\`NOTICE\`，改动见 \`CHANGES.md\`。
 
@@ -163,48 +208,55 @@ Open Artifacts 本身的许可见上一级的 \`LICENSE\`、\`NOTICE\`，改动�
 | --- | --- | --- | --- |
 ${licenseRows.join('\n')}
 `);
-const workers = new Set();
-for (const name of await readdir(assets)) {
-  if (!name.endsWith('.js')) continue;
-  for (const [, file] of (await readFile(join(assets, name), 'utf8')).matchAll(/new Worker\(new URL\(""\+new URL\("([^"]+)",import\.meta\.url\)/g)) workers.add(file);
-}
-for (const file of workers) {
-  const source = (await readFile(join(assets, file), 'utf8')).slice(LICENSE_BANNER.length);
-  if (!source.startsWith('(function(){') || source.includes('import.meta')) throw new Error(`Worker 脚本 assets/${file} 不是单文件经典脚本，不能用 blob 地址起`);
-}
-await writeFile(join(stage, 'workers.json'), JSON.stringify([...workers].sort().map((file) => `assets/${file}`), null, 2) + '\n');
-await cp(join(vendor, 'LICENSE'), join(stage, 'LICENSE'));
-await cp(join(vendor, 'NOTICE'), join(stage, 'NOTICE'));
-await cp(join(vendor, 'CHANGES.md'), join(stage, 'CHANGES.md'));
-await writeFile(join(stage, 'SOURCE.md'), `# 来源
+  const workers = new Set();
+  for (const name of await readdir(assets)) {
+    if (!name.endsWith('.js')) continue;
+    for (const [, file] of (await readFile(join(assets, name), 'utf8')).matchAll(/new Worker\(new URL\(""\+new URL\("([^"]+)",import\.meta\.url\)/g)) workers.add(file);
+  }
+  for (const file of workers) {
+    const source = (await readFile(join(assets, file), 'utf8')).slice(LICENSE_BANNER.length);
+    if (!source.startsWith('(function(){') || source.includes('import.meta')) throw new Error(`Worker 脚本 assets/${file} 不是单文件经典脚本，不能用 blob 地址起`);
+  }
+  if (workers.size > 0) await writeFile(join(stage, 'workers.json'), JSON.stringify([...workers].sort().map((file) => `assets/${file}`), null, 2) + '\n');
+  await cp(join(vendor, 'LICENSE'), join(stage, 'LICENSE'));
+  await cp(join(vendor, 'NOTICE'), join(stage, 'NOTICE'));
+  await cp(join(vendor, 'CHANGES.md'), join(stage, 'CHANGES.md'));
+  await writeFile(join(stage, 'SOURCE.md'), `# 来源
 
-本目录是 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）白板编辑器的构建产物，由 \`scripts/build-editor.mjs\` 从本仓库的源码构建，不要手改。源码在上游之上改过，改动见 \`CHANGES.md\`。
+${about}
 
 | 项 | 值 |
 | --- | --- |
 | 源码 | \`vendor/open-artifacts/\`：起点是上游 Release 0.26.3（提交 \`${SOURCE_COMMIT}\`），之后由本仓库直接修改，见 \`vendor/open-artifacts/SOURCE.md\` |
 | 改动 | \`CHANGES.md\`（即 \`vendor/open-artifacts/CHANGES.md\`） |
-| 构建依赖 | \`build/package.json\`、\`build/package-lock.json\`（按上游 package-lock.json 锁版本） |
-| 构建 | \`${EDITOR}/vite.config.ts\`，与上游 \`scripts/build.mjs\` 构建编辑器的方式相同 |
+| 构建依赖 | \`${build}/package.json\`、\`${build}/package-lock.json\`${locked} |
+| 构建 | \`${EDITOR}/vite.config.ts\`${like} |
 
-- \`workers.json\` 是构建脚本列出的 Worker 脚本，宿主代码据此改用 blob 地址起 Worker。
-- \`LICENSE\`、\`NOTICE\` 取自 OA 根目录，\`CHANGES.md\` 是改动清单；\`licenses/\` 是产物里第三方代码和字体的许可原文（含 Inter 字体的 OFL-1.1、Vite 注入的代码、预编译 WASM 里的 Rust 标准库和 wasm-bindgen），清单见 \`licenses/README.md\`；\`assets/\` 下每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
-- 重新生成：\`node scripts/build-editor.mjs\`。
+${workers.size > 0 ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本，宿主代码据此改用 blob 地址起 Worker。
+` : ''}- \`LICENSE\`、\`NOTICE\` 取自 OA 根目录，\`CHANGES.md\` 是改动清单；\`licenses/\` 是产物里${extras}，清单见 \`licenses/README.md\`；\`assets/\` 下每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
+- 重新生成：\`node scripts/build-editor.mjs${again}\`。
 `);
-// 全部做完才替换旧产物：上面任何一步失败，plugin/view/editor/ 保持原样。
-const backup = `${target}.bak-${process.pid}`;
-let backedUp = false;
-try {
-  await rename(target, backup);
-  backedUp = true;
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
+  // 全部做完才替换旧产物：上面任何一步失败，plugin/view/editor/ 保持原样。
+  const backup = `${target}.bak-${process.pid}`;
+  let backedUp = false;
+  try {
+    await rename(target, backup);
+    backedUp = true;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  try {
+    await rename(stage, target);
+  } catch (error) {
+    if (backedUp) await rename(backup, target);
+    throw error;
+  }
+  if (backedUp) await rm(backup, { recursive: true });
+  if (fixtures) await copyFixtures(work, join(root, fixtures));
+  console.log(`已构建到 ${target}（起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md，Worker ${workers.size} 个）`);
 }
-try {
-  await rename(stage, target);
-} catch (error) {
-  if (backedUp) await rename(backup, target);
-  throw error;
-}
-if (backedUp) await rm(backup, { recursive: true });
-console.log(`已构建到 ${target}（起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md，Worker ${workers.size} 个）`);
+
+const wanted = process.argv[2];
+if (wanted && !Object.hasOwn(EDITORS, wanted)) throw new Error(`没有这个编辑器：${wanted}（${Object.keys(EDITORS).join('、')}）`);
+const done = await Promise.allSettled((wanted ? [wanted] : Object.keys(EDITORS)).map((name) => buildEditor(EDITORS[name])));
+for (const one of done) if (one.status === 'rejected') throw one.reason;

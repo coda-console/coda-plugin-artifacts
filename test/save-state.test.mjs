@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { saveState } from '../plugin/view/host/save-state.mjs';
+import { call } from '../plugin/view/host/service.mjs';
 
 const receipt = (seq, ...paths) => ({ type: 'write-end', receipt: { seq, documents: Object.fromEntries(paths.map((path) => [path, {}])) } });
 const failed = (code, message, parked, ...paths) => ({ type: 'write-failed', error: { code, message }, paths, parked });
@@ -314,4 +315,33 @@ test('旧纪元的成功和失败回执不结束现在的写、不改拒收原�
   assert.equal(step(receiptAt(E1, 10, 'elements/b')), before);
   assert.equal(step({ ...failed('conflict', '旧失败'), epoch: E1 }), before);
   assert.match(step(receiptAt(E2, 1, 'elements/c')), /^已保存 · 有改动没存下.*当前原因/);
+});
+
+test('文字的写对不上依据（merging）：合并后会马上重交，仍是「保存中」，不写成撞上了、正在重试', () => {
+  const step = stepper();
+  step({ type: 'snapshot', seq: 0, epoch: 'E1', saved: true, problem: null }, waiting(1), { type: 'write-start' });
+  assert.equal(step({ ...failed('conflict', '有 1 个文档已被改动', false, 'text/body'), merging: true }), '保存中');
+  assert.equal(step({ type: 'write-start' }, { type: 'write-end', receipt: { seq: 2, epoch: 'E1', documents: { 'text/body': {} } } }, { type: 'saved', seq: 2, epoch: 'E1' }, editor()), '已保存');
+});
+
+test('原因已经是同样的话开头时不说两遍；浏览器自己的英文不写给人看，留在 cause 里', async (t) => {
+  const step = stepper();
+  step({ type: 'snapshot', seq: 0, saved: true, problem: null }, { type: 'write-start' });
+  assert.equal(step(failed('unavailable', '连不上插件模块', false, 'elements/a')), '还没保存，正在重试：改动没送到模块（连不上插件模块）');
+
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(call('files/open'), (error) => error.message === '连不上插件模块' && error.unknown === true && error.cause.message === 'Failed to fetch');
+  globalThis.fetch = async () => { throw new Error('45 秒内没送到'); };
+  await assert.rejects(call('files/open'), { message: '连不上插件模块：45 秒内没送到' });
+  globalThis.fetch = async () => ({ ok: true, json: async () => JSON.parse('<html>') });
+  await assert.rejects(call('files/open'), { message: '读不出插件模块的回答' });
+});
+
+test('合并后超过上限、写回停着：栏上说原因，不说已保存，人接着删的字算「模块收下了还没进文件」', () => {
+  const step = stepper();
+  const message = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+  assert.equal(step({ type: 'snapshot', seq: 0, saved: false, problem: { code: 'unwritable', message } }), message);
+  assert.equal(step({ type: 'write-start' }, receipt(1, 'text/body')), message);
 });

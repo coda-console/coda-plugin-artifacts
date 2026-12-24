@@ -13,7 +13,7 @@ const describe = (error) => `${error?.name ?? 'Error'}: ${error?.message ?? erro
 
 /**
  * 启动的各步：用了多久、在等哪一步（trace.steps，startup.mjs 记的）。
- * 完成了通过（有过了上限的记录）；出错停下了、或还有过了上限还在等的不通过；还在走（或在入口等选白板）记录。
+ * 完成了通过（有过了上限的记录）；出错停下了、或还有过了上限还在等的不通过；还在走（或在首页等选文件）记录。
  */
 export function startupCheck(trace, now = performance.now()) {
   const steps = trace.steps ?? [];

@@ -6,14 +6,18 @@
 // - isPath(path)：合法的文档路径；isPersisted(path)：进文件的文档（别的只在内存里，不算版本）；
 // - entityId(path)：计入限额的实体编号，别的路径为 null；countEntities(documents)；
 // - parse(text) → { documents: Map, context }（读不了抛 bad_file），serialize(documents, context) → text；
-// - validate(path, data) → 不能收时的原因（字符串），能收为 undefined；
+// - validate(path, data, before) → 不能收时的原因（字符串），能收为 undefined。`before` 是改之前的那一份（没有为 null）：大小上限只卡变大的改动，
+//   已经超了的（外部改动合进来超限）还能一步步删短；
 // - refusesProposal(path, before, after)（可选）→ 采纳面板的提交不收这个改动时的原因；别的写入不问它；
 // - merge(path, base, mine, theirs) → { value, conflict }，合不了为 null（外部改动与内存两边都改了时）；
 // - mergeIncoming(path, current, incoming, exists) → 人（视图）写进来的文档和模块现在的合并后的值；
 // - summarize(changes) → 版本列表上一条的摘要：changes 是这一条的 [{ path, op: added | edited | deleted }]（只含进文件的文档），
-//   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后）；改动告知只传 changes；
+//   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后，只含 changes 里那些文档的）；改动告知用同一个；
 // - annotate(path, before, after)（可选）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
 //   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
+// - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
+//   给了它的格式，版本记录把改过的大字符串存成和上一版的差异、隔一段存一份全文（blobs.mjs）；不给的照旧存全文；
+// - partialReads（可选）：写到一半的文件也解析得过（任何前缀都是合法内容）。缓冲层对这样的格式，读外部改动、写回之前要确认文件静下来了（buffer.mjs）；
 // - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
 // - isLocked(path, data)、withoutLock(data)、unlockHint（可选）：软锁。isLocked 回答这个文档现在锁着吗，withoutLock 去掉锁的标记（两个值只差锁就是纯粹的加锁、解锁），
 //   unlockHint 写进 locked 错误里教 agent 怎么解锁。缓冲层据此让 agent 的写入和恢复不改锁着的文档（buffer.mjs 的 checkLocks、restore）；没有 isLocked 的适配器没有锁；
@@ -24,7 +28,12 @@
 //   full 为真给整块的原文，否则给摘要（白板：full 是 { meta, elements: [{ id, data }] }，否则 { title, elements: [摘要] }）；
 // - compareForAgent(before, after) → 两版比较的唯一入口（artifact@1 的 compare，并进 { file, from, to, … }）：before、after 是两版（路径 → 文档，只含进文件的文档），
 //   形状由格式定（白板：{ added, removed, changed, meta }，在交给 agent 的样子上比；差异计算是白板适配器内部的函数）；
-// - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示；
+// - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示。
+//   对整份说的批注可以回答整份所在的那个文档（任何改动都算）；
+// - anchorTouched(location, before, after)（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
+//   碰没碰到 location 锚着的地方。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
+//   没有这个成员的适配器按文档判断。有它的格式，交出时把当时的锚记在那一轮上（comments.mjs）；
+// - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
@@ -40,10 +49,11 @@
 // labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「有人在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
 import { BufferError } from '../errors.mjs';
 import { boardFormat } from './board.mjs';
+import { markdownFormat } from './markdown.mjs';
 
-const FORMATS = [boardFormat];
+const FORMATS = [boardFormat, markdownFormat];
 
-/** 测试用的登记入口：多登记一个适配器，回答取消登记的函数。生产里只登记白板，不调它。 */
+/** 测试用的登记入口：多登记一个适配器，回答取消登记的函数。生产里登记的是 FORMATS 里那几个，不调它。 */
 export function registerFormat(format) {
   FORMATS.push(format);
   return () => {
@@ -55,9 +65,19 @@ export function registerFormat(format) {
 /** 适配器给知会的 editHint 这一行：函数就用适配层的 `toolName`（host.toolName）取，字符串照原样。 */
 export const editHintOf = (format, toolName) => (typeof format.editHint === 'function' ? format.editHint(toolName) : format.editHint);
 
+/** 名字（适配器的 name）对应的格式：打开入口的请求用名字说要哪一种。没有这个名字抛 invalid。 */
+export function formatNamed(name) {
+  const format = FORMATS.find((one) => one.name === name);
+  if (!format) throw new BufferError('invalid', `format 应为 ${FORMATS.map((one) => one.name).join('、')} 之一`);
+  return format;
+}
+
+/** 路径对应的格式；没有登记的扩展名回答 undefined。 */
+export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.endsWith(extension)));
+
 /** 路径对应的格式；不是字符串或没有登记的扩展名抛 not_board。 */
 export function formatOf(path) {
-  const format = typeof path === 'string' ? FORMATS.find((one) => one.extensions.some((extension) => path.endsWith(extension))) : undefined;
+  const format = typeof path === 'string' ? formatFor(path) : undefined;
   if (!format) throw new BufferError('not_board', `只能打开 ${FORMATS.flatMap((one) => one.extensions).join('、')} 文件`);
   return format;
 }

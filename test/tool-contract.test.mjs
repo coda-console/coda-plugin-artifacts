@@ -3,32 +3,38 @@ import test from 'node:test';
 import manifest from '../plugin/package.json' with { type: 'json' };
 
 // 字节预算由项目检查的 coda plugin check 按真实宿主补全后的定义计算。
-test('两个协议向会话开放的 12 个工具都有中文用法，并说明写入和恢复的并发条件', () => {
+test('三个协议向会话开放的 14 个工具都有中文用法，并说明写入和恢复的并发条件', () => {
   const tools = {};
   const required = {
-    read: ['file'], write: ['file', 'writes'], image: ['file', 'id'],
-    threads: ['file'], thread: ['file', 'thread'], reply: ['file', 'thread', 'text'], resolve: ['file', 'thread'],
-    versions: [], version: ['file', 'version'], compare: ['file', 'from', 'to'], restore: ['file', 'version', 'current'],
-    propose: ['file', 'title', 'controls'],
+    board_read: ['file'], board_write: ['file', 'writes'], board_image: ['file', 'id'],
+    artifact_threads: ['file'], artifact_thread: ['file', 'thread'], artifact_reply: ['file', 'thread', 'text'], artifact_resolve: ['file', 'thread'],
+    artifact_versions: [], artifact_version: ['file', 'version'], artifact_compare: ['file', 'from', 'to'], artifact_restore: ['file', 'version', 'current'],
+    artifact_propose: ['file'],
+    text_read: ['file'], text_write: ['file'],
   };
+  const writers = ['board_write', 'artifact_reply', 'artifact_resolve', 'artifact_restore', 'artifact_propose', 'text_write'];
   for (const protocol of manifest.contributes.protocols) {
     const { use } = protocol.permissions;
+    const short = protocol.name.slice(protocol.name.indexOf('/') + 1, protocol.name.indexOf('@'));
     assert.equal(use.sessions, true);
     for (const group of ['operations', 'streams']) {
       for (const name of use[group] ?? []) {
         const tool = protocol[group][name];
+        const key = `${short}_${name}`;
         assert.match(tool.description, /[\p{Script=Han}]/u);
-        assert.ok(!Object.hasOwn(tools, name), name);
-        assert.deepEqual(tool.input.required ?? [], required[name], name);
-        assert.equal(group === 'streams', name === 'image', name);
-        if (group === 'operations') assert.equal(!!tool.safe, !['write', 'reply', 'resolve', 'restore', 'propose'].includes(name), name);
-        tools[name] = tool;
+        assert.deepEqual(tool.input.required ?? [], required[key], key);
+        assert.equal(group === 'streams', key === 'board_image', key);
+        if (group === 'operations') assert.equal(!!tool.safe, !writers.includes(key), key);
+        tools[key] = tool;
       }
     }
   }
   assert.deepEqual(Object.keys(tools).sort(), Object.keys(required).sort());
-  assert.match(tools.read.description, /hash.*ifMatch/);
-  assert.match(tools.write.description, /set.*data.*update.*patch.*delete.*ifMatch.*conflicts/);
-  assert.match(tools.restore.description, /current.*versions/);
-  assert.deepEqual(tools.write.input.properties.writes.items.properties.op.enum, ['set', 'update', 'delete']);
+  assert.match(tools.board_read.description, /hash.*ifMatch/);
+  assert.match(tools.board_write.description, /set.*data.*update.*patch.*delete.*ifMatch.*conflicts/);
+  assert.match(tools.artifact_restore.description, /current.*versions/);
+  assert.deepEqual(tools.board_write.input.properties.writes.items.properties.op.enum, ['set', 'update', 'delete']);
+  // 会让助手用错的几句：行号不是原文、两种写法都先把整份读过、原文恰好一次、整份重写要带 hash、stale 之后读全。
+  assert.match(tools.text_read.description, /行号和制表符不是原文/);
+  assert.match(tools.text_write.description, /先把整份读过一遍.*old.*恰好出现一次.*content.*hash.*stale.*读全/);
 });

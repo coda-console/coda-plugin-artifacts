@@ -676,6 +676,9 @@
   /* More controls under the buttons: a line they go under, and a word beside the buttons. */
   .cds-tune-foot::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--cds-border-strong); opacity: 0; transition: opacity var(--cds-dur-fast); }
   .cds-tune-foot[data-more]::before { opacity: 1; }
+  /* The buttons stay over the bottom of the region: a control scrolled or tabbed to stops short of them (TunePanel.tsx
+     measures them). On the controls only, so the buttons themselves are never taken for hidden. */
+  .cds-tune-control, .cds-tune-control * { scroll-margin-bottom: var(--cds-tune-foot, 0px); }
   .cds-tune-more { position: relative; display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; background: none; color: var(--cds-text-secondary); font: inherit; font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); cursor: var(--cds-cursor-interactive); outline: none; }
   .cds-tune-more::before { content: ""; position: absolute; inset: -14px -8px; border-radius: var(--cds-radius); }
   .cds-tune-more:focus-visible::before { box-shadow: var(--cds-focus-shadow); }

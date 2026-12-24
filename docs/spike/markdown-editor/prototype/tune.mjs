@@ -4,7 +4,7 @@
 // - 看效果画在另一份只读的编辑器上，盖在真的那份上面：真的那份一个字不动，撤销、同步、光标都不受影响。
 import { isolateHistory, redo, undo } from '@codemirror/commands';
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
-import { Decoration, EditorView } from '@codemirror/view';
+import { BlockType, Decoration, EditorView, WidgetType } from '@codemirror/view';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applyWrites } from '../../../../plugin/lib/proposal/apply.mjs';
@@ -45,8 +45,37 @@ const shownMarks = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** 改过的地方：换了、多了的字上底色；只删了东西的地方在接缝那一行画一道细线。 */
-function changeMarks(state, before, after, comments, conflicts) {
+/** 划掉的原文：`block` 时自己占几行，否则夹在行里。只画，不进只读那一份的文字（采纳的还是算出来的那份）。 */
+class Struck extends WidgetType {
+  constructor(text, block) {
+    super();
+    Object.assign(this, { text, block });
+  }
+  eq(other) {
+    return other.text === this.text && other.block === this.block;
+  }
+  // 还没画出来时按行数估个高度，滚动位置不至于先偏一下。
+  get estimatedHeight() {
+    return this.block ? this.text.split('\n').length * 28 : -1;
+  }
+  toDOM() {
+    const node = document.createElement(this.block ? 'div' : 'del');
+    node.className = this.block ? 'tune-struck' : 'tune-struck-in';
+    if (!this.block) node.textContent = this.text;
+    else for (const line of this.text.split('\n')) {
+      const row = node.appendChild(document.createElement('div'));
+      if (/^#{1,6} /.test(line)) row.className = 'md-h';
+      row.appendChild(document.createElement('del')).textContent = line;
+    }
+    return node;
+  }
+}
+
+/**
+ * 改过的地方：换了、多了的字上底色。删掉的两种画法（`deleted`）：
+ * `'gap'` 在接缝那一行的左边画一小截短线；`'struck'` 把原文划掉留在原处（换掉的旧说法也一样）。
+ */
+function changeMarks(state, before, after, comments, conflicts, deleted) {
   const out = [];
   const { doc } = state;
   const a = lines(before);
@@ -54,21 +83,47 @@ function changeMarks(state, before, after, comments, conflicts) {
   const starts = [0];
   for (const line of b) starts.push(starts.at(-1) + line.length);
   const mark = (from, to) => to > from && out.push(Decoration.mark({ class: 'tune-new' }).range(from, to));
+  const struck = deleted === 'struck';
+  /** 短线画在 `at` 那一行上边；`at` 在文末时画在最后一行下边。 */
+  const seam = (at) => {
+    const below = at < doc.length || doc.length === 0;
+    out.push(Decoration.line({ class: below ? 'tune-gap' : 'tune-gap-end' }).range(doc.lineAt(at).from));
+  };
+  /** 整行删掉的原文，插在第 `bs` 行前面；两头的空行不画。 */
+  const strike = (from, to, bs) => {
+    const text = a.slice(from, to).join('').replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, '').replace(/\r/g, '');
+    if (text === '') return false;
+    const at = Math.min(starts[bs], doc.length);
+    const side = at < doc.length || doc.length === 0 ? -1 : 1;
+    out.push(Decoration.widget({ widget: new Struck(text, true), block: true, side }).range(at));
+    return true;
+  };
+  const inline = (at, text) => text !== '' && out.push(Decoration.widget({ widget: new Struck(text, false), side: -1 }).range(at));
   for (const hunk of diff(a, b)) {
     if (hunk.bs === hunk.be) {
-      const at = Math.min(starts[hunk.bs], doc.length);
-      const below = at < doc.length || doc.length === 0;
-      out.push(Decoration.line({ class: below ? 'tune-gap' : 'tune-gap-end' }).range(doc.lineAt(at).from));
+      if (!struck || !strike(hunk.as, hunk.ae, hunk.bs)) seam(Math.min(starts[hunk.bs], doc.length));
       continue;
     }
     // 一行对一行的标换掉的那一截（从第一处到最后一处连成一段：按字比出来的零碎标记看着花）；整段进来的整行标。
     const paired = hunk.ae - hunk.as === hunk.be - hunk.bs;
+    if (struck && !paired) strike(hunk.as, hunk.ae, hunk.bs);
     for (let k = 0; k < hunk.be - hunk.bs; k += 1) {
       const start = starts[hunk.bs + k];
       const line = b[hunk.bs + k].replace(/\n$/, '');
-      const changed = paired ? textHunks(a[hunk.as + k].replace(/\n$/, ''), line) : null;
-      if (!changed) mark(start, start + line.length);
-      else if (changed.length > 0) mark(start + changed[0].newStart, start + changed.at(-1).newEnd);
+      const old = paired ? a[hunk.as + k].replace(/\n$/, '') : null;
+      const changed = paired ? textHunks(old, line) : null;
+      if (!changed) {
+        if (struck && paired) strike(hunk.as + k, hunk.as + k + 1, hunk.bs + k);
+        mark(start, start + line.length);
+      } else if (changed.every((one) => one.newStart === one.newEnd)) {
+        // 行里只删了字（删一段里的几句）：新的那份上没有可上底色的地方。
+        if (!struck) {
+          if (changed.length > 0) seam(start);
+        } else for (const one of changed) inline(start + one.newStart, old.slice(one.oldStart, one.oldEnd));
+      } else {
+        if (struck) inline(start + changed[0].newStart, old.slice(changed[0].oldStart, changed.at(-1).oldEnd));
+        mark(start + changed[0].newStart, start + changed.at(-1).newEnd);
+      }
     }
   }
   for (const { at, id } of comments) out.push(Decoration.mark({ class: 'mark-comment', attributes: { 'data-thread': id } }).range(at.start, at.end));
@@ -103,29 +158,60 @@ export function createTune({ view, host, comments, conflicts, onShown, onLeave }
   host.append(overlay);
   let ghost = null; // 只读的那一份
   let shown = null; // 画着的效果 { base, text, inputs }
+  let deleted = 'gap'; // 删掉的内容怎么画，见 changeMarks
   let scrolled = false; // 看效果时人自己滚过
   const panels = new Map(); // 批注线程 → 面板
   let active = null;
 
-  // ---- 读位置：按内容对，不按像素 ----
+  // ---- 读位置：认住一行两边都有的字，让它留在屏幕上原来的高度，不按像素 ----
+  // 一行的字本身在哪：划掉的原文是挂在行前行后的块，不算进这一行的位置。
+  const textTop = (editor, at) => {
+    const block = editor.lineBlockAt(at);
+    return (Array.isArray(block.type) ? block.type.find((part) => part.type === BlockType.Text) ?? block : block).top;
+  };
   const topOf = (editor) => {
     const top = editor.scrollDOM.scrollTop;
     if (top < 4) return null;
-    const block = editor.lineBlockAtHeight(top - editor.documentPadding.top);
-    return { at: block.from, offset: top - block.top };
+    const { doc } = editor.state;
+    return { top, line: doc.lineAt(editor.lineBlockAtHeight(top - editor.documentPadding.top).from).number };
   };
-  const scrollTo = (editor, spot, from, to) => {
-    if (!spot) return void (editor.scrollDOM.scrollTop = 0);
-    const at = Math.min(mapStart(textHunks(from, to), spot.at), editor.state.doc.length);
-    editor.requestMeasure({
-      read: () => editor.lineBlockAt(at).top + spot.offset,
-      write: (top) => (editor.scrollDOM.scrollTop = top),
+  /** 要在改动之前叫（量的是现在的版面）；回答改完之后把滚动摆回去的函数。 */
+  const keep = (editor, spot, to) => {
+    if (!spot) return (target) => void (target.scrollDOM.scrollTop = 0);
+    const { doc } = editor.state;
+    const hunks = diff(lines(doc.toString()), lines(to));
+    // 第 i 行（从 0 数）改完是第几行；改掉、删掉的回答 null。
+    const moved = (i) => {
+      let shift = 0;
+      for (const hunk of hunks) {
+        if (i < hunk.as) break;
+        if (i < hunk.ae) return null;
+        shift = hunk.be - hunk.ae;
+      }
+      return i + shift;
+    };
+    // 从最上面那一行往下找第一行留得下来的字，往下没有再往上找。
+    const order = [];
+    for (let n = spot.line; n <= doc.lines; n += 1) order.push(n);
+    for (let n = spot.line - 1; n >= 1; n -= 1) order.push(n);
+    const number = order.find((n) => doc.line(n).text.trim() !== '' && moved(n - 1) !== null);
+    if (number === undefined) return () => {};
+    const rel = textTop(editor, doc.line(number).from) + editor.documentPadding.top - spot.top;
+    const after = moved(number - 1) + 1;
+    // 编辑器量完版面后会照它自己记的那一行再挪一次滚动，所以等它这一轮做完（微任务，还没画到屏幕上）再摆。
+    return (target) => target.requestMeasure({
+      write: () => queueMicrotask(() => {
+        const at = target.state.doc.line(Math.min(after, target.state.doc.lines)).from;
+        target.scrollDOM.scrollTop = textTop(target, at) + target.documentPadding.top - rel;
+      }),
+      read: () => {},
     });
   };
 
   function draw(base, text, inputs) {
-    const spot = ghost ? topOf(ghost) : topOf(view);
-    const was = ghost ? ghost.state.doc.toString() : view.state.doc.toString();
+    const from = ghost ?? view;
+    const restore = keep(from, topOf(from), text);
+    const was = from.state.doc.toString();
     if (!ghost) {
       ghost = new EditorView({
         parent: overlay,
@@ -155,8 +241,8 @@ export function createTune({ view, host, comments, conflicts, onShown, onLeave }
         return at < 0 ? [] : [{ side, at, length: wanted.length }];
       });
     });
-    ghost.dispatch({ effects: setShown.of(changeMarks(ghost.state, base, text, marked, clashing)) });
-    scrollTo(ghost, spot, was, text);
+    ghost.dispatch({ effects: setShown.of(changeMarks(ghost.state, base, text, marked, clashing, deleted)) });
+    restore(ghost);
     shown = { base, text, inputs };
     onShown();
   }
@@ -164,7 +250,7 @@ export function createTune({ view, host, comments, conflicts, onShown, onLeave }
   function hide() {
     if (!ghost) return;
     // 看效果时人滚过，回来时停在同一处内容上；没滚过就不碰真的那份的滚动位置。
-    if (scrolled) scrollTo(view, topOf(ghost), ghost.state.doc.toString(), view.state.doc.toString());
+    if (scrolled) keep(ghost, topOf(ghost), view.state.doc.toString())(view);
     ghost.destroy();
     ghost = null;
     shown = null;
@@ -381,6 +467,11 @@ export function createTune({ view, host, comments, conflicts, onShown, onLeave }
         active.inputs = rest(active);
       }
       render(active);
+    },
+    /** 样子里比两种画法用：换一种，正在看的效果当场重画。 */
+    showDeleted(mode) {
+      deleted = mode;
+      if (shown) draw(shown.base, shown.text, shown.inputs);
     },
     /** 看效果时的文字（没在看为 null）：渲染预览用。 */
     shownText: () => shown?.text ?? null,

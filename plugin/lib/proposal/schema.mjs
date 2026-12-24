@@ -6,7 +6,7 @@ import { sourceProblem } from './source.mjs';
 import { isPlainObject, utf8Bytes } from './values.mjs';
 
 export const LIMITS = Object.freeze({
-  computeBytes: 16 * 1024, // compute 的大小
+  computeBytes: 48 * 1024, // compute 的大小：文字面板里大半是预先写好的话
   proposalBytes: 64 * 1024, // 整个方案的大小
   writes: 200, // 一次交出的改动条数
   controls: 8,
@@ -242,6 +242,9 @@ const CONTROLS = {
     coerce: (control, input) => (isNumber(input) ? clamp(Math.round(input), 0, MAX_SEED) : control.value),
   },
 };
+
+/** 现有的控件种类（两份面板说明书的表要列全，测试拿它核对）。 */
+export const CONTROL_KINDS = Object.freeze(Object.keys(CONTROLS));
 
 function checkControl(input, index, ids) {
   const where = `controls[${index}]`;

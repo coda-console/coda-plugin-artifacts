@@ -1,0 +1,184 @@
+// 试跑脚本的命令行一层，两种格式共用：读方案和文件、按取值组合调 Worker、归并毛病、打印、给退出码。
+// 各技能的 scripts/try-proposal.mjs 只给一个 `format`，写自己的检查：
+//   fileHint            用法里第二个参数叫什么
+//   kit、spawn           Worker 里的现成算法和起 Worker 的方法
+//   open(文件内容)        → opened（自定，至少能交给下面几个）
+//   artifact(opened)     → 装进 Worker 的快照
+//   attempt(runner, opened, inputs) → { errors: [] , changed: Map, count, ms, … }；算不出来时只要 errors
+//   defaultChanged(opened, tried)   → 默认取值就有改动时的那一条
+//   values?({ proposal, runner, opened })  → (控件) => 要试的值
+//   collector(opened)    → { add(tried, inputs), early?(where), todo(where), notes(where), show(tried) }
+//                          early 是排在「时间到了」「缺 when」这些提示前面的那几条
+//   panel                { room, wide }：手机上一屏能放的面板高和面板里一行的宽，估放不放得下用
+//   after?({ proposal, opened, inputs, single, values }) → { todo?, notes? }（默认取值算得出来之后另做的检查）
+//   unit                 「单独动某控件改了几什么」的单位
+//   switches?            本格式另认的开关（如 ['--full']），只和 --inputs 一起用；交给 collector.show 的第三个参数
+import { readFile } from 'node:fs/promises';
+import { readProposalFiles } from './proposal/file.mjs';
+import { tooTall } from './proposal/panel-height.mjs';
+import { createRunner } from './proposal/sandbox.mjs';
+import { checkProposal, coerceInputs, defaultInputs } from './proposal/schema.mjs';
+import { brief, effect, enable, gather, inputSets, json, presetProblems, same, valuesOf, whenFor } from './proposal/tryout.mjs';
+
+const TIME_BUDGET_MS = 8000;
+const WHEN_BUDGET_MS = 2000; // 找 when 要补算几组，过了就只提一句
+
+export async function tryProposal(args, format) {
+  const extra = (format.switches ?? []).map((name) => ` [${name}]`).join('');
+  const USAGE = `用法：node try-proposal.mjs <方案.json> <${format.fileHint}> [--compute <函数.js>] [--inputs '<JSON>']${extra}`;
+  const stop = (message) => {
+    console.error(message);
+    process.exit(1);
+  };
+  const option = (name) => {
+    const at = args.indexOf(name);
+    if (at < 0) return undefined;
+    const [, value] = args.splice(at, 2);
+    if (value === undefined) stop(`${name} 后面要跟一个值\n${USAGE}`);
+    return value;
+  };
+  const inputsText = option('--inputs');
+  const computeFile = option('--compute');
+  const switches = {};
+  for (const name of format.switches ?? []) {
+    const at = args.indexOf(name);
+    if (at < 0) continue;
+    args.splice(at, 1);
+    if (inputsText === undefined) stop(`${name} 要和 --inputs 一起给\n${USAGE}`);
+    switches[name.slice(2)] = true;
+  }
+  let given;
+  if (inputsText !== undefined) {
+    try {
+      given = JSON.parse(inputsText);
+    } catch (error) {
+      stop(`--inputs 不是合法的 JSON：${error.message}`);
+    }
+  }
+  if (args.length !== 2 || args.some((one) => one.startsWith('--'))) stop(USAGE);
+
+  let proposal;
+  let opened;
+  let rawPresets;
+  try {
+    // 和 propose 读那两份文件是同一个读法。
+    const input = await readProposalFiles({ proposal: args[0], compute: computeFile }, (path) => readFile(path), { proposal: '方案 JSON', compute: '--compute' });
+    rawPresets = input.presets;
+    proposal = checkProposal(input);
+    opened = format.open(await readFile(args[1], 'utf8'));
+  } catch (error) {
+    stop(`出错：${error.message}`);
+  }
+
+  console.log(`方案核对通过：「${proposal.title}」`);
+  for (const control of proposal.controls) console.log(`  ${control.id}（${control.kind}，${control.label}）现在：${json(control.value)}`);
+  const single = given !== undefined;
+  if (single) {
+    const used = coerceInputs(proposal, given);
+    for (const [key, value] of Object.entries(given)) {
+      if (!(key in used)) console.log(`注意：没有叫 ${key} 的控件，这个取值丢掉了`);
+      else if (!same(used[key], value)) console.log(`注意：${key} 的取值 ${json(value)} 收成了 ${json(used[key])}`);
+    }
+  }
+
+  const collector = format.collector(opened);
+  const runner = createRunner({ spawn: format.spawn, kit: format.kit });
+  runner.load({ proposal, artifact: format.artifact(opened) });
+  const todo = presetProblems(proposal, rawPresets);
+  const tall = tooTall(proposal, format.panel);
+  const notes = tall ? [tall] : [];
+
+  try {
+    const initial = await format.attempt(runner, opened, defaultInputs(proposal));
+    if (initial.errors.length > 0) throw new Error(`默认取值就出错了：${initial.errors.join('；')}`);
+    if (initial.changed.size === 0) console.log('默认取值下没有任何改动。');
+    else todo.push(format.defaultChanged(opened, initial));
+
+    const values = (await format.values?.({ proposal, runner, opened })) ?? valuesOf;
+    const { sets, skipped } = single ? { sets: [coerceInputs(proposal, given)], skipped: 0 } : inputSets(proposal, values);
+    const started = performance.now();
+    const results = [];
+    const errors = new Map();
+    let slowest = 0;
+    for (const inputs of sets) {
+      if (performance.now() - started > TIME_BUDGET_MS) break;
+      const tried = await format.attempt(runner, opened, inputs);
+      results.push({ inputs, tried });
+      if (tried.errors.length > 0) {
+        gather(errors, tried.errors.join('；'), 1, inputs);
+        continue;
+      }
+      slowest = Math.max(slowest, tried.ms);
+      collector.add(tried, inputs);
+    }
+
+    const where = ({ count, inputs }) => `${single ? '' : `${count} 组取值下，如 `}${json(inputs)}`;
+    notes.push(...(collector.early?.(where) ?? []));
+    for (const [message, entry] of errors) todo.push(`算出错：${message}（${where(entry)}）`);
+    todo.push(...collector.todo(where));
+
+    if (single) {
+      const [{ inputs, tried }] = results;
+      if (tried.errors.length === 0) collector.show(tried, inputs, switches);
+    } else {
+      const left = sets.length - results.length;
+      console.log(`试了 ${results.length} 组取值（默认、各控件两端和中间、控件组合、预设），用时 ${((performance.now() - started) / 1000).toFixed(1)} 秒，最慢的一次计算 ${slowest.toFixed(0)} 毫秒。`);
+      if (left > 0) notes.push(`时间到了，还有 ${left} 组没试`);
+      if (skipped > 0) notes.push(`组合太多，跳过了 ${skipped} 种（两两组合和单独的两端都试了）`);
+      // 每个控件单独动：改了多少。全程没有任何效果的要指出来。
+      const defaults = defaultInputs(proposal);
+      const idle = []; // 只动它没效果的
+      const gates = []; // 只动它就有效果的
+      for (const control of proposal.controls) {
+        const alone = values(control).flatMap((value) => {
+          const key = json(coerceInputs(proposal, enable(proposal, control, { ...defaults, [control.id]: value })));
+          const found = results.find((one) => json(one.inputs) === key);
+          return found && found.tried.errors.length === 0 ? [{ value, effect: effect(found.tried.changed), count: found.tried.count }] : [];
+        });
+        const groups = new Map();
+        for (const { inputs, tried } of results) {
+          if (tried.errors.length > 0) continue;
+          const { [control.id]: _value, ...others } = inputs;
+          const group = groups.get(json(others)) ?? new Set();
+          groups.set(json(others), group.add(effect(tried.changed)));
+        }
+        if (alone.length === 0) continue;
+        // 挑一个的每一项都列，别的列头、中、尾。
+        const picked = ['choice', 'toggle', 'color'].includes(control.kind) ? alone.keys() : new Set([0, alone.length >> 1, alone.length - 1]);
+        const shown = [...picked].map((index) => `${brief(alone[index].value)} 改 ${alone[index].count} ${format.unit}`);
+        console.log(`  单独动「${control.label}」：${shown.join('，')}`);
+        if ([...groups.values()].every((group) => group.size === 1)) todo.push(`控件「${control.label}」（${control.id}）怎么调都没有效果`);
+        else if (new Set(alone.map((one) => one.effect)).size === 1) idle.push(control);
+        else gates.push(control);
+      }
+      const known = new Map(results.map(({ inputs, tried }) => [json(inputs), tried]));
+      const effectOf = async (inputs) => {
+        const tried = known.get(json(inputs)) ?? (await format.attempt(runner, opened, inputs));
+        known.set(json(inputs), tried);
+        return tried.errors.length > 0 ? tried.errors.join('；') : effect(tried.changed);
+      };
+      const deadline = performance.now() + WHEN_BUDGET_MS;
+      for (const control of idle) {
+        const when = control.when ? null : await whenFor(proposal, control, { gates, effectOf, deadline, values });
+        const gate = when && proposal.controls.find((one) => one.id === JSON.parse(when).id);
+        if (when) notes.push(`只动「${control.label}」没有效果，要「${gate.label}」先动过：给它写上 "when": ${when}，界面会置灰`);
+        else notes.push(`只动「${control.label}」没有效果，要别的控件先动过（${control.when ? '它的 when 没说全' : '给它写上 when，界面会置灰'}）`);
+      }
+    }
+    const more = await format.after?.({ proposal, opened, inputs: results.map((one) => one.inputs), single, values });
+    todo.push(...(more?.todo ?? []));
+    notes.push(...(more?.notes ?? []), ...collector.notes(where));
+  } catch (error) {
+    console.error(`出错：${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    runner.close();
+  }
+
+  for (const note of notes) console.log(`注意：${note}`);
+  if (todo.length > 0) {
+    console.log(`要改的地方（${todo.length}）：`);
+    for (const one of todo) console.log(`- ${one}`);
+    process.exitCode = 1;
+  } else if (!process.exitCode) console.log('没发现要改的地方。');
+}

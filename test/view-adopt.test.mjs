@@ -5,10 +5,13 @@ import test from 'node:test';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
+import { board } from '../plugin/view/host/formats/board.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
+
+const format = await board.proposal();
 
 const page = (globalThis.__proposalPage = { sync: null, session: null });
 const load = editorSource({
@@ -82,7 +85,7 @@ async function setup(t, compute = GAP) {
     const steps = [];
     let deaf = false;
     let tell;
-    const link = connectProposals({ id: env.id, session: 's1', spawn: nodeSpawn });
+    const link = connectProposals({ id: env.id, session: 's1', format, spawn: nodeSpawn });
     const db = await connectDb({ id: env.id, session: 's1', report: (event) => deaf || link.take(event) });
     let loaded = false;
     const doc = createLiveBoardDocument({ transport: {
@@ -190,6 +193,20 @@ test('回执晚到，路上别处改过：再调从采纳前的间距算，改�
   assert.deepEqual(view.effect(), { 'elements/e3': at(2) });
   await view.adopt();
   assert.deepEqual([(await docs())['elements/e3'].x, (await docs())['elements/e4'].text], [at(2), '后来的改动']);
+});
+
+test('刚拨控件就关掉面板：不再去算（不然起的 Worker 没人停）', async (t) => {
+  const { open } = await setup(t);
+  await open();
+  // 面板拿着的就是这个对象：换掉它的 compute 数一数。
+  const real = page.session.proposals.compute;
+  let computed = 0;
+  page.session.proposals.compute = (...args) => ((computed += 1), real(...args));
+  panel.open.set({ times: 3 });
+  const closing = panel.open;
+  panel.setOpen(null);
+  await waitFor(() => !closing.running, '收尾');
+  assert.equal(computed, 0);
 });
 
 test('回执晚到，路上改的正是那一处：从现在的样子算，控件回默认', async (t) => {

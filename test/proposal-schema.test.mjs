@@ -103,7 +103,7 @@ test('compute 的语法错、async、大小；末尾分号照收', () => {
   checkProposal(make({ compute: sized(LIMITS.computeBytes) }));
   refused(make({ compute: sized(LIMITS.computeBytes + 1) }), /^compute：最大/);
   // 按字节算，不按字符。
-  refused(make({ compute: `function () {/*${'汉'.repeat(6000)}*/}` }), /^compute：最大/);
+  refused(make({ compute: `function () {/*${'汉'.repeat(17000)}*/}` }), /^compute：最大/);
 });
 
 test('整个方案不超过 64 KB', () => {

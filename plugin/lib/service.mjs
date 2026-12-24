@@ -1,7 +1,7 @@
 // 缓冲层的流式服务（coda.serve 的 files 服务，视图里是 coda-view://service/files/…），路由、事件和错误码见 docs/module-api.md：
 //   POST /open                    { session, path } → 登记信息
 //   GET  /files/<编号>/snapshot    当前快照
-//   POST /files/<编号>/write       { writes, session?, origin?, writeId? } → 回执（操作者记为 person；writeId 重复时交回原来的回执）
+//   POST /files/<编号>/write       { writes, session?, origin?, writeId? } → 回执（操作者记为 person；writeId 重复时不再执行，交回原来的回执，见 docs/module-api.md 第 3 节）
 //   POST /files/<编号>/commit      { session, basis, operation, proposal?, inputs?, writes } → 提交的回执（记为 person；依据对不上 409 stale，带 current）
 //   GET  /files/<编号>/operations/<操作编号>   那次提交的回执，没有为 404
 //   GET  /files/<编号>/events?since=<序号>&epoch=<纪元>   事件流，按行输出 JSON：不带快照，先发 ping，续不上发 reset
@@ -25,7 +25,9 @@
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
-import { changesSince, withSummary } from './changes.mjs';
+import { boardFormat } from './formats/board.mjs';
+import { formatNamed } from './formats/index.mjs';
+import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { runtimeFor } from './runtime.mjs';
@@ -125,7 +127,7 @@ const COMMENT_ACTIONS = {
   edit: (comments, id, { thread, message, text, to }) => comments.edit(id, thread, message, text, { to }),
   react: (comments, id, { thread, message, emoji, on }) => comments.react(id, thread, message, emoji, on === true),
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
-  move: (comments, id, { thread, anchor, location, from }) => comments.move(id, thread, anchor, location, from),
+  move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
   send: (comments, id, { thread, session, to }) => comments.send(id, thread, { session, to }),
 };
@@ -188,7 +190,7 @@ async function viewChanges(seen, state, id, session) {
   return {
     since,
     current: log.head,
-    others: report.others.map(({ changes, ...group }) => withSummary({ ...group, paths: changes.length, changes }, log.format.summarize(changes))),
+    others: report.others.map(({ changes, notes, ...group }) => withSummary({ ...group, paths: changes.length, changes }, log.format.summarize(changes, notesOf(notes, changes)))),
     ...(report.earlierGone ? { earlierGone: { oldest: report.oldest } } : {}),
   };
 }
@@ -215,7 +217,11 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
     const url = new URL(request.url);
     const [, files, id, action, ...rest] = url.pathname.split('/');
     try {
-      if (request.method === 'POST' && url.pathname === '/open') return json(await buffer.open(await readBody(request)));
+      if (request.method === 'POST' && url.pathname === '/open') {
+        // 不给 format 只收白板：白板视图不带它，拿到别的格式的路径照旧被拒绝，不会把一份文字装进画布。
+        const body = await readBody(request);
+        return json(await buffer.open({ session: body.session, path: body.path, only: formatNamed(body.format ?? boardFormat.name) }));
+      }
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
         return json({ thread: await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request)) });
       }

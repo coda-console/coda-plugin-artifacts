@@ -5,9 +5,11 @@
 // - 算不出来的面板（troubleNotice）：这个会话给的面板在人那边算不出来（proposals.mjs 的 troubles）。
 // 没有要说的就什么都不附：调用方只在有告知时才往结果里加这个键，所以没有别人的改动时结果和没有这个功能时逐字节一样。
 // 告知是附带的：算不出来（版本记录读不了、状态目录写不了、缓冲层已关闭……）一律当没有，只留一条警告，绝不让读、写本身失败，也不前移位置。
-// 格式无关：改了哪些的描述来自文件的格式适配器（summarize）；锚点指向哪些文档由适配器的 anchorPaths 给（没有这个成员的适配器没有锚点提示）；
+// 格式无关：改了哪些的描述来自文件的格式适配器（summarize）；锚点指向哪些文档由适配器的 anchorPaths 给（没有这个成员的适配器没有锚点提示），
+// 改动碰没碰到锚着的地方由 anchorTouched 答（没有这个成员的按文档判断）；
 // 指路用的工具名取适配层的 toolName，不自己写死。
-import { anchorChanges, changesSince, noticeBody } from './changes.mjs';
+import { blobStore } from './blobs.mjs';
+import { anchorChanges, changesSince, documentChanges, noticeBody } from './changes.mjs';
 import { readHistory } from './history.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
@@ -123,13 +125,32 @@ export function createNotices({ state, buffer, comments, toolName }) {
     return found;
   }
 
+  // 锚比整个文档细时（适配器有 anchorTouched）：从基准版本起一版一版地走，问这一版碰没碰到，同时把锚跟到这一版之后的样子
+  // （自己的改动也要走，锚才跟得上）。回答 (版本号, 路径) → 算不算碰到；按文档判断时为 undefined。
+  async function touchedBy(id, history, { base, paths, location }) {
+    const { format } = history;
+    if (!format.anchorTouched) return undefined;
+    const store = blobStore(state, id);
+    const places = new Map(paths.map((path) => [path, location]));
+    const hit = new Set();
+    for (const { version, path, before, after } of documentChanges(history, { since: base, paths })) {
+      const answer = format.anchorTouched(places.get(path), await store.resolve(before), await store.resolve(after));
+      if (answer === undefined) return undefined;
+      places.set(path, answer.location);
+      if (answer.touched) hit.add(`${version.v}\0${path}`);
+    }
+    return (v, path) => hit.has(`${v}\0${path}`);
+  }
+
   /** 条目 `item`（条目编号，或只给线程编号：线程当前的一轮）的锚点提示：{ anchorNotice? }；不抛错。`log`：读版本记录的函数（可以共用）。 */
   async function anchorNotice(id, { session, item, log = () => readHistory(state, id) }) {
     try {
       const anchor = await comments.anchorOf(id, item);
       if (!anchor || anchor.base === null || anchor.paths.length === 0) return {};
       const history = await log();
-      const { changed, total } = anchorChanges(history, { base: anchor.base, paths: anchor.paths, who: { actor: 'agent', session } });
+      // 某一版的内容读不出来（大段内容的文件丢了或坏了）时退回按文档判断：宁可多提示一次。
+      const touched = await touchedBy(id, history, anchor).catch((error) => void warn('锚点碰没碰到算不出来', error));
+      const { changed, total } = anchorChanges(history, { base: anchor.base, paths: anchor.paths, who: { actor: 'agent', session }, touched });
       if (total === 0) return {};
       const oldest = history.versions[0]?.v ?? null;
       return {

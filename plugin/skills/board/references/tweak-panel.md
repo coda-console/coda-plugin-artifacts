@@ -23,8 +23,8 @@
 | `text` | `maxLength` `placeholder?` `value` | 字符串 |
 | `seed` | `value` | 整数，每按「换一版」加一 |
 
-- 有名字的几档（语气、风格）用 `choice`，每一档的文字预先写好；滑块给不了每一档起名。
-- `"when": { "id": "shape", "is": ["circle", "arch"] }`：另一个 `choice` 或 `toggle` 是这些值时这个控件才有用，否则置灰（取值照样传给 `compute`）。靠着滑块或步进器时用 `above`：`"when": { "id": "tidy", "above": 0 }` 是整齐程度大于 0 才有用。`is`、`above` 给一个。
+- 有名字的几档（语气、风格）用 `choice`，每一档的文字预先写好；滑块给不了每一档起名。`options` 里的 `writes` 只在不写 `compute` 时用（整块面板就一个 `choice`，每项自带改动）。
+- `"when": { "id": "kind", "is": ["a", "b"] }`：另一个 `choice` 或 `toggle` 是这些值时这个控件才有用，否则置灰（取值照样传给 `compute`）。要看的另一个控件是滑块或步进器时用 `above`：`"when": { "id": "amount", "above": 0 }` 是它的值大于 0 才有用。`is`、`above` 给一个。
 - 颜色现状不止一种时，给一项 `{ "value": "keep", "label": "原样", "asIs": true }`，`compute` 里见到 `keep` 就不改色。
 - 只在几组现成改动里挑一个时可以不写 `compute`：一个 `choice`，每项带 `writes`（原样那项写 `[]`）。坐标是写死的，人改过内容就可能压住，能用 `compute` 就用。
 
@@ -32,7 +32,7 @@
 
 - 回答一组改动，同写工具（`set`、`update`、`delete`，不带 `ifMatch`），可以删元素、加新元素、改 `board/meta` 的 `order`；里面的 `title`（白板标题）改不了，采纳后撤销退不回来。
 - `artifact.docs`：路径 → 文档，只读；`artifact.boxes`：元素编号 → 量出来的 `{ x, y, w, h }`（便签、文字的高度随字数长）。
-- 要同步返回；没有网络、页面、存储。限额：源码 16 KB、整个方案 64 KB、200 条改动、每次 250 毫秒。
+- 要同步返回；没有网络、页面、存储。限额：源码 48 KB、整个方案 64 KB、200 条改动、每次 250 毫秒。
 - 源码里不能出现 `import` 这个词（注释里也不行）；没有 `console`、计时器，也没有「现在」：`new Date()`、`Date.now()` 会报错，给定日期（`new Date('2027-03-18')`）照常能算。
 - 人没动过的控件什么都别写。`text` 控件和打开时的 `value` 比，一样就跳过：`inputs.title === '原标题' ? [] : kit.texts({ t1: inputs.title })`。不然人后来改过的标题，调别的控件时会被旧字盖回去。
 - 元素的取值（文字 `size`、`textAlign`、`turn`、`tilt`、颜色）见 SKILL.md「常用元素的模板」。
@@ -100,16 +100,16 @@ return [
 
 ## 先自己试一遍
 
-在本技能目录下。`compute` 可以单独写在 `.js` 文件里（就一个函数），不用塞进 JSON；交给人时把文件内容填给 `compute`。
+在会话工作目录里跑，脚本写本技能目录下的全路径。`compute` 可以单独写在 `.js` 文件里（就一个函数），不用塞进 JSON。交给人时不用抄内容：`propose` 的 `proposalFile`、`computeFile` 直接填这两个文件（要在会话工作目录里，路径和试跑时一样写）。
 
 ```bash
-node scripts/try-proposal.mjs 方案.json 白板.board.json --compute 函数.js
-node scripts/try-proposal.mjs 方案.json 白板.board.json --inputs '{"gap":120}'   # 看某一组逐字段改了什么
+node <本技能目录>/scripts/try-proposal.mjs 方案.json 白板.board.json --compute 函数.js
+node <本技能目录>/scripts/try-proposal.mjs 方案.json 白板.board.json --inputs '{"gap":120}'   # 看某一组逐字段改了什么
 ```
 
 不带 `--inputs` 会把默认值、每个控件的两端和中间、组合、预设都试一遍。「要改的地方」退出码非 0：默认取值就有改动、新出现的重叠和出分区、会被格式丢掉的字段、预设写错、控件怎么调都没效果、人改过的字被写回旧的。故意压的（贴角的装饰）看清楚就行。
 
-「注意」只是提醒，退出码 0：缺 `when`、摊得太开、手机上放不下，照它说的改。脚本里的大小是估算的，画面长什么样它看不到。
+「注意」退出码 0：缺 `when` 要改（抄它给的）；摊得太开、手机上放不下看情况，大小是估的，只超出一点、又是人要的可以不改。画面长什么样脚本看不到。
 
 ## 例子一：一个滑块
 

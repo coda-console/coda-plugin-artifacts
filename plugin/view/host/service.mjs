@@ -27,18 +27,22 @@ export async function failureOf(response) {
   return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown });
 }
 
+// 浏览器自己的话（Failed to fetch、Load failed 之类）不写给人看，留在 cause 里。
+const because = (error) => (/[\u4e00-\u9fff]/.test(error?.message ?? '') ? `：${error.message}` : '');
+const unknown = (said, error) => Object.assign(new ServiceError('unavailable', `${said}${because(error)}`), { unknown: true, cause: error });
+
 /** `path`：服务名开头的路径，如 `files/open`。给了 `body` 就 POST。`signal`：中止这次请求（中止后以 unavailable 失败）。 */
 export async function call(path, body, { signal } = {}) {
   let response;
   try {
     response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), signal });
   } catch (error) {
-    throw Object.assign(new ServiceError('unavailable', `连不上插件模块：${error?.message ?? error}`), { unknown: true });
+    throw unknown('连不上插件模块', error);
   }
   if (!response.ok) throw await failureOf(response);
   try {
     return await response.json();
   } catch (error) {
-    throw Object.assign(new ServiceError('unavailable', `读不出插件模块的回答：${error?.message ?? error}`), { unknown: true });
+    throw unknown('读不出插件模块的回答', error);
   }
 }

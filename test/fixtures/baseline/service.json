@@ -3451,20 +3451,6 @@
       }
     }
   },
-  "boards.list": {
-    "status": 200,
-    "headers": {
-      "cache-control": "no-store",
-      "content-type": "application/json; charset=utf-8"
-    },
-    "body": {
-      "boards": [
-        {
-          "path": "board.board.json"
-        }
-      ]
-    }
-  },
   "boards.sample": {
     "status": 200,
     "headers": {
@@ -3483,23 +3469,6 @@
     },
     "body": {
       "path": "sample.board.json"
-    }
-  },
-  "boards.list.afterSample": {
-    "status": 200,
-    "headers": {
-      "cache-control": "no-store",
-      "content-type": "application/json; charset=utf-8"
-    },
-    "body": {
-      "boards": [
-        {
-          "path": "board.board.json"
-        },
-        {
-          "path": "sample.board.json"
-        }
-      ]
     }
   },
   "boards.last.none": {

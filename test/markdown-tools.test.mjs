@@ -1,13 +1,13 @@
 // 助手读写 Markdown 的函数（plugin/lib/text-tools.mjs）：带行号的读、两种写法、批注条目和告知、锚。
-// 函数还没登记成工具，这里直接调；.md 经 registerFormat 登记。
+// 这里直接调函数；经清单和工具登记走整条路的在 markdown-flow.test.mjs。
 import assert from 'node:assert/strict';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import test, { after } from 'node:test';
+import test from 'node:test';
+import manifest from '../plugin/package.json' with { type: 'json' };
 import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { registerFormat } from '../plugin/lib/formats/index.mjs';
-import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
+import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failRename } from './support/faults.mjs';
@@ -16,7 +16,6 @@ import { setup, tempDir } from './support/mock-coda.mjs';
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const NAME = 'notes.md';
 const ORIGINAL = '# 方案\n\n## 现状\n整份覆盖会丢字。\n\n## 做法\n写之前核对版本。\n';
-after(registerFormat(markdownFormat));
 
 async function start(t, content = ORIGINAL) {
   const env = await setup();
@@ -83,6 +82,22 @@ test('局部替换：几条一起成；有一条对不上整批不写、说清�
   assert.equal(failed.hash, done.hash);
   assert.equal((await env.buffer.snapshot(env.id)).version, 2);
   assert.deepEqual([(await env.write({ edits: [{ old: '版本', new: '版本' }] })).written, (await textNow(env)).includes('核对版本')], [false, true]);
+});
+
+test('CRLF 的文档被删到只剩一行、一个换行也没有：再写几行，用的还是这份文件以前的换行写法；从来没有过换行的用 \\n', async (t) => {
+  for (const [first, eol] of [['一。\r\n二。\r\n三。\r\n', '\r\n'], ['一。\n二。\n', '\n'], ['二。', '\n']]) {
+    const env = await start(t, first);
+    await writeFile(env.file, '二。');
+    const { hash } = await env.read();
+    assert.equal((await env.write({ edits: [{ old: '二。', new: '二。\n三。\n' }] })).written, true);
+    await env.buffer.flush(env.id);
+    assert.equal(await readFile(env.file, 'utf8'), `二。${eol}三。${eol}`);
+    await writeFile(env.file, '二。');
+    assert.equal((await env.read()).hash, hash);
+    assert.equal((await env.write({ content: '甲。\n乙。\n', hash })).written, true);
+    await env.buffer.flush(env.id);
+    assert.equal(await readFile(env.file, 'utf8'), `甲。${eol}乙。${eol}`);
+  }
 });
 
 test('整份重写：必须带现在的哈希，读过之后别人改了就不写；改完一样也不写', async (t) => {
@@ -210,6 +225,18 @@ test('锚：整份重写同样处理', async (t) => {
   assert.equal(await anchorText(env, own), '写之前先核对读到的版本。');
 });
 
+test('锚：整份重写删掉了批注那一行，别的行里有同样的话：不把别人的锚挪到那一行上', async (t) => {
+  const env = await start(t, '1 先看日（12）志。\n2 先看日志。\n3 先看（27）日志。\n');
+  const text = await textNow(env);
+  const at = text.indexOf('2 先看日志') + 3;
+  const anchor = makeAnchor(text, at, at + 2);
+  const other = await env.comments.create(env.id, { anchor: '', label: '看日', location: { text: anchor }, text: '改一下' });
+  const { hash } = await env.read();
+  assert.equal((await env.write({ content: '1 先看日志。\n3 先看日志（75）。\n', hash })).written, true);
+  assert.deepEqual((await env.comments.thread(env.id, other.id)).location.text, anchor, '锚照旧');
+  assert.equal(await anchorText(env, other), null, '显示脱开');
+});
+
 test('写入途中同一会话的另一次写插进来：照新内容重来，两边的字都在；一直在变就放弃；人插进来的回 stale', async (t) => {
   const env = await start(t);
   await env.read();
@@ -278,7 +305,9 @@ test('别的格式、工作目录之外的文件照样拒绝', async (t) => {
   await assert.rejects(env.tools.read({ file: join(other, 'x.md') }, 's1'), { code: 'outside_workspace' });
 });
 
-test('以后进清单的两个工具：结构齐全、说明是中文', () => {
+test('清单里的文档协议和 TEXT_PROTOCOL 一字不差；两个工具结构齐全、说明是中文', () => {
+  assert.deepEqual(manifest.contributes.protocols.find((one) => one.name === TEXT_PROTOCOL.name), TEXT_PROTOCOL);
+  assert.ok(manifest.contributes.protocolImplementations.includes(TEXT_PROTOCOL.name));
   assert.deepEqual(TEXT_PROTOCOL.permissions.use.operations, Object.keys(TEXT_PROTOCOL.operations));
   for (const operation of Object.values(TEXT_PROTOCOL.operations)) {
     assert.match(operation.description, /[\p{Script=Han}]/u);

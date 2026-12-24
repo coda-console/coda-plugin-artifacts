@@ -55,12 +55,14 @@ export function fakeEditor(raw) {
   };
 }
 
-/** 服务端：整份文字、哈希（直接拿文字当哈希）、序号、纪元、writeId 回执。`publish` 把变化推给事件流。 */
+/** 服务端：整份文字、哈希（直接拿文字当哈希）、序号、纪元、writeId 回执。`publish` 把变化推给事件流。
+ * 和缓冲层一样：改了文字的写把编号记进版本记录，重启后同一编号回现在的样子并带 recorded；`forget` 为真时记录也丢了。 */
 export function fakeServer(initial) {
   let text = initial;
   let seq = 0;
   let epochs = 1;
   const receipts = new Map();
+  const logged = new Set(); // 版本记录里的写入编号
   const server = {
     publish: () => {},
     now: () => ({ text, hash: text, seq, epoch: `e${epochs}` }),
@@ -72,29 +74,32 @@ export function fakeServer(initial) {
     },
     write({ text: next, ifMatch, writeId, origin }) {
       if (receipts.has(writeId)) return receipts.get(writeId);
+      if (logged.has(writeId)) return { ...server.now(), recorded: true };
       if (ifMatch !== text) throw Object.assign(new Error('conflict'), { code: 'conflict' });
+      if (next !== text) logged.add(writeId);
       server.commit(next, 'person', origin);
       const receipt = server.now();
       receipts.set(writeId, receipt);
       return receipt;
     },
-    restart() {
+    restart({ forget = false } = {}) {
       epochs += 1;
       seq = 0;
       receipts.clear();
+      if (forget) logged.clear();
     },
   };
   return server;
 }
 
 /**
- * 一页视图和一个服务端之间的网络。`chance`：{ lostRequest, lostResponse }。事件按发出顺序到，断线期间的丢掉，重连后交一份快照。
+ * 一页视图和一个服务端之间的网络。`makeEditor(raw, clock)`：换掉假编辑器。`chance`：{ lostRequest, lostResponse }。事件按发出顺序到，断线期间的丢掉，重连后交一份快照。
  * 回答 { sync, editor, clock, server, stats, disconnect(ms), restart() }。
  */
-export function world({ raw, rng, chance = {}, delay = 300, options = {} }) {
+export function world({ raw, rng, chance = {}, delay = 300, options = {}, makeEditor = fakeEditor }) {
   const clock = virtualClock();
   const server = fakeServer(raw);
-  const editor = fakeEditor(raw);
+  const editor = makeEditor(raw, clock);
   const stats = { writes: 0, snapshots: 0, published: 0, conflicts: new Map() };
   const origin = 'page';
   let online = true;

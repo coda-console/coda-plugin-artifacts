@@ -4,10 +4,10 @@
 //   给「重新载入」「关掉视图」，自动存一份诊断）；这一步照常等下去，回答到了就接着往下走，交给 onLate（外壳收起提示，诊断记下迟到完成的时间）。
 //   真机上「载入变慢」多半是慢、不是死：过了上限就判失败只会把慢变成卡死。
 // - 只有启动真的出错（fail）才停下：中止整次启动的 signal（事件流随之断开），交给 onStop 一次。启动完成（done）后不再停。
-// - 步骤被拒（如打开失败）照常抛给调用方：入口写明原因、可以换一个再试，不算启动停下。
-// - 入口选定了白板（chosen）：入口那几步（ENTRY_STEPS）还没回答的就不再等——计时作废、不告警，记为「不再等」，迟到的回答也不交给入口
+// - 步骤被拒（如打开失败）照常抛给调用方：首页写明原因、可以换一个再试，不算启动停下。
+// - 首页选定了文件（chosen）：首页那几步（ENTRY_STEPS）还没回答的就不再等——计时作废、不告警，记为「不再等」，迟到的回答也不交给首页
 //   （回答一个永远不落定的 Promise）。启动完成（done）后，任何步骤都不再触发 onSlow。
-// - 记下上次打开（remember）用 track：只记录、不挡打开、不提示；过了上限就当它落定了（「换一个白板」等它落定再清上次打开，不会一直等）。
+// - 记下上次打开（remember）用 track：只记录、不挡打开、不提示；过了上限就当它落定了（「换一个文件」等它落定再清上次打开，不会一直等）。
 // - 不属于启动的请求（外壳取会话列表）用 deadline() 限时：过了上限以失败落定，请求本身不中止。
 // 不碰页面，单元测试直接用（test/startup.test.mjs）。
 
@@ -15,7 +15,7 @@ export const STEPS = {
   shims: '垫片',
   shell: '外壳',
   last: '上次打开',
-  list: '列出白板',
+  list: '列出文件',
   create: '新建白板',
   sample: '新建示例白板',
   forget: '清掉上次打开',
@@ -40,21 +40,21 @@ export const LIMITS_MS = {
   workers: 15_000, 'editor-load': 30_000, editor: 30_000, sessions: 10_000, probes: 20_000,
 };
 
-/** 入口阶段的步骤：选定白板后还没回答的就不再等。 */
+/** 首页阶段的步骤：选定文件后还没回答的就不再等。 */
 const ENTRY_STEPS = new Set(['list', 'create', 'sample', 'forget']);
-const DROPPED = '入口已选定白板，不再等';
+const DROPPED = '已选定文件，不再等';
 
 const describe = (error) => String(error?.message ?? error);
 const never = () => new Promise(() => {});
 
-/** 启动现在在哪：停下的、正在跑的那一步；都没有时在入口等选白板；完成了是「启动完成后」。 */
+/** 启动现在在哪：停下的、正在跑的那一步；都没有时在首页等选文件；完成了是「启动完成后」。 */
 export function whereNow(trace) {
   const boot = trace.boot;
   if (!boot) return '载入启动脚本';
   if (boot.done) return '启动完成后';
   if (boot.stopped) return boot.stopped.label;
   const running = trace.steps.findLast((step) => step.end === null && step.id !== 'remember');
-  return running?.label ?? '入口（等选白板）';
+  return running?.label ?? '首页（等选文件）';
 }
 
 /** 这一步走完了（结束了、没出错）。 */
@@ -89,7 +89,7 @@ export function deadline(promise, ms, { setTimer = setTimeout, clearTimer = clea
  * - step(id, run)：跑一步，回答 run() 的结果；
  * - track(id, promise)：只记录（不挡后面、不提示），回答一个总会兑现的 Promise：promise 落定或过了上限时兑现；
  * - fail(error)：启动出错，停在抛出它的那一步（不是步骤抛的就是正在跑的那一步，都没有是「启动」）；
- * - chosen()：入口选定了白板，入口那几步还没回答的不再等；
+ * - chosen()：首页选定了文件，首页那几步还没回答的不再等；
  * - done()：启动完成。
  */
 export function startup({ trace, onSlow = () => {}, onLate = () => {}, onStop = () => {}, onDone = () => {}, now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {

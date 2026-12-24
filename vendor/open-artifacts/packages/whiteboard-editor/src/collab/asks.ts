@@ -32,7 +32,7 @@ import {
 } from './ask-status.ts';
 import { askActivity } from './activity-labels.ts';
 import { outcomeLabel } from './ask-group.ts';
-import { createCoalescedReader } from './coalesce.ts';
+import { createCoalescedReader } from '@openartifactsai/editor-kit';
 import { currentViewContext } from './current-view-context.ts';
 import { viewContextItem } from './view-context.ts';
 import { askScopeSnapshot } from './ask-snapshot.ts';

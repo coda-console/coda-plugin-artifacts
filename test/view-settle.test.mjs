@@ -9,7 +9,10 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
+import { board } from '../plugin/view/host/formats/board.mjs';
 import { setup } from './support/mock-coda.mjs';
+
+const format = await board.proposal();
 
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -121,7 +124,7 @@ test('面板改标题：原因要传到助手那里（视图拼上报的话在�
     if (url.endsWith('/trouble')) troubles.push(JSON.parse(init.body));
     return new Response(JSON.stringify(url.endsWith('/proposals') ? { rev: 1, proposals: [panel] } : {}), { status: 200 });
   };
-  const link = connectProposals({ id: 'f', session: 's', spawn: nodeSpawn });
+  const link = connectProposals({ id: 'f', session: 's', format, spawn: nodeSpawn });
   t.after(() => {
     link.close();
     globalThis.fetch = original;
