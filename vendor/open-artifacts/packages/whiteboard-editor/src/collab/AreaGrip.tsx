@@ -78,7 +78,7 @@ export function AreaGrips() {
       resize={(rect) => {
         const { elements } = seenBoard();
         const zoom = useCamera.getState().camera.zoom;
-        useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, shownMeasures(), zoom));
+        useComments.getState().resizeDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, shownMeasures(), zoom));
       }}
     />
   );

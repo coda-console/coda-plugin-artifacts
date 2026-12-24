@@ -63,6 +63,8 @@ export const CHROME_CSS = `
 .cc-touch .cc-bar.cc-tight [data-id="next"] { margin-left: -8px; }
 /* 中间那行字按了没事可做：叠着的那一截归箭头。 */
 .cc-touch .cc-bar.cc-tight [data-id="version"] { pointer-events: none; }
+.cc-bar .cc-b.cc-t.cc-two { flex-direction: column; gap: 0; padding: 0 1px; white-space: pre; font-size: 11px; line-height: 14px; }
+.cc-bar .cc-b.cc-t.cc-two.cc-many { line-height: 10px; }
 .cc-bar::-webkit-scrollbar { display: none; }
 .cc-bar > * { flex: none; }
 /* 渐隐是贴在两头的两块，不占地方；后面没有了就看不见。 */
@@ -83,7 +85,8 @@ export const CHROME_CSS = `
 
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .cc-b.cc-t { padding: 0 8px; }
-.cc-b:hover:not(:disabled) { background: var(--cc-fill); }
+/* 触屏上点完悬停不走，灰底看着像选中：悬停的样子只给真有指针的。 */
+@media (hover: hover) { .cc-b:hover:not(:disabled) { background: var(--cc-fill); } }
 .cc-b.cc-on { background: color-mix(in srgb, var(--cc-accent) 14%, transparent); color: var(--cc-accent); }
 .cc-b:disabled { opacity: 0.4; cursor: default; }
 .cc-b:focus-visible, .cc-field input:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
@@ -99,14 +102,17 @@ export const CHROME_CSS = `
 .cc-swatches { display: flex; flex-wrap: wrap; }
 .cc-count { font-style: normal; font-variant-numeric: tabular-nums; }
 .cc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc-accent); flex: none; }
-.cc-name { min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
+.cc-name { flex: 0 1 auto; min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
 .cc-name .cc-text { display: flex; min-width: 0; }
+/* 先省中间；中间省完了还挤，尾巴也省。 */
 .cc-name .cc-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.cc-name .cc-tail { flex: none; white-space: pre; }
+.cc-name .cc-tail { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .cc-name .cc-icon { margin: 0 -4px 0 -4px; color: var(--cc-dim); }
 .cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
 /* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
 .cc-problem:has(> [hidden]) { padding-right: 6px; }
+/* 挤的时候那句话省略，「重试」总在框里。 */
+.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 36px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
@@ -118,7 +124,7 @@ export const CHROME_CSS = `
 .cc-layer { flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; min-width: 176px; max-width: min(320px, calc(100% - 16px)); overflow: auto; overscroll-behavior: contain; z-index: 2; }
 .cc-layer > * { flex: none; }
 .cc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-.cc-row.cc-one > .cc-b { flex: 1; justify-content: flex-start; padding: 0 10px; }
+.cc-layer .cc-row.cc-one > .cc-b { flex: 1; justify-content: flex-start; padding: 0 10px; }
 .cc-row > .cc-seg, .cc-row > .cc-field, .cc-row > .cc-custom { flex: 1; }
 .cc-layer[data-layer="add"] .cc-b.cc-t { flex-direction: column; gap: 0; min-width: 56px; font-size: 12px; }
 .cc-switch { justify-content: space-between; gap: 12px; }

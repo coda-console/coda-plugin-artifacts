@@ -152,20 +152,27 @@ export function createVersionViewer<P, D = unknown, Part = unknown>(editor: Vers
   /** 列表读到第几次、用上了第几次的：晚到的旧答案不用。 */
   let asked = 0;
   let used = 0;
-  const read = async (from: NonNullable<typeof open>): Promise<readonly HistoryVersion[]> => {
+  const read = async (from: NonNullable<typeof open>) => {
     const { history } = from;
     const order = ++asked;
-    // 先 list：宿主拿它回答的那一刻当「看到的最新」，恢复时据此核对。它可能只列一个会话的，全部的另取；
-    // 两次之间又有新版本，只会让恢复对不上、不写。
-    const listing = await history.list();
-    const versions = history.versionsAfter && history.scope?.() === 'session' ? await history.versionsAfter(0) : listing.versions;
+    let listing = await history.list();
+    let versions = listing.versions;
+    if (history.scope?.() === 'session') {
+      // 版本和它的头从同一次全量读取拿，刷新列表不能替换这次恢复的依据。
+      if (listing.current !== undefined) {
+        listing = await history.list({ scope: 'all' });
+        versions = listing.versions;
+      } else if (history.versionsAfter) {
+        versions = await history.versionsAfter(0);
+      }
+    }
     if (from !== open) throw new Closed();
     if (order > used) {
       used = order;
       from.mayRestore = listing.canRestore;
       listed(versions);
     }
-    return versions;
+    return { versions, current: listing.current };
   };
 
   const listed = (found: readonly HistoryVersion[]): void => {
@@ -300,10 +307,10 @@ export function createVersionViewer<P, D = unknown, Part = unknown>(editor: Vers
     const seen = get().versions[0]?.n ?? 0;
     await editor.settle?.();
     if (from !== open) throw new Closed();
-    const versions = await read(from);
+    const { versions, current } = await read(from);
     if (versions.some((version) => version.n > seen && !mine(version))) throw new Error(MOVED);
     try {
-      return await from.history.restore(n, paths);
+      return await from.history.restore(n, paths, current);
     } catch (error) {
       if (!isArtifactError(error, 'conflict')) throw error;
       void refresh();

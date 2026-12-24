@@ -481,15 +481,16 @@ export class OpenPanel extends ProposalPanel<Adoption> {
 
   /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then). */
   override async adopt(): Promise<void> {
-    if (!syncForProposals() || lookingBack()) return;
+    const sync = syncForProposals();
+    if (!sync || lookingBack()) return;
     const { id } = this.proposal;
     const arrangement = arrangements.get(id);
     const before = this.state.last;
     await super.adopt();
-    if (!arrangement || this.state.last === before) return;
+    if (syncForProposals() !== sync || !arrangement || this.state.last === before) return;
     // The adoption may have moved what was dragged: it is still the person's order, and undone, it is where it was dropped.
-    const docs = syncForProposals()?.documents();
-    const now = docs && placesIn(Object.keys(arrangement.places[0]!), Object.fromEntries(docs) as ProposalArtifact['docs']);
+    const docs = sync.documents();
+    const now = placesIn(Object.keys(arrangement.places[0]!), Object.fromEntries(docs) as ProposalArtifact['docs']);
     const next = now ? { ...arrangement, places: [arrangement.places[0]!, now] } : arrangement;
     arrangements.set(id, next);
     adoptedArrangements.set(id, next);
@@ -561,9 +562,17 @@ function pauseView(): void {
   moved.to = useCamera.getState().camera;
 }
 
+/** Whether the view is to stay where it is when a panel closes (an old version is being opened); told by the chrome's side. */
+let stays: () => boolean = () => false;
+export function setStay(next: () => boolean): void {
+  stays = next;
+}
+
 /** The panel closed: the view goes back to where it was, unless the person moved it meanwhile. */
 export function giveRoomBack(): void {
-  const back = viewBefore();
+  // Coda Artifacts: an old version is seen where the person stood when asking for it, not back where the panel found them.
+  if (stays()) pauseView();
+  const back = stays() ? null : viewBefore();
   moved = null;
   if (back) glideCamera(back);
 }

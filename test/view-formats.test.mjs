@@ -15,6 +15,7 @@ import { FORMATS, formatFor } from '../plugin/view/host/formats/index.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
+import { slot } from './support/kept.mjs';
 import { PLUGIN, setup } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
@@ -41,7 +42,7 @@ const until = async (what, probe, ms = 4000) => {
  * 真的缓冲层和服务，加一个只有字符串的编辑器；`net.fail` 给了就由它决定这次请求怎么坏：'request' 没送到，'answer' 做了没回答，
  * 'late' 做了、回答扣着，放进 `net.late`（一个函数，给它 Response 或错误就照它回答）。`live()`：接上真的事件流。
  */
-async function start(t, { content = DOC, timing = {}, writeDelayMs = 5 } = {}) {
+async function start(t, { content = DOC, timing = {}, writeDelayMs = 5, client = slot() } = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, 'a.md'), content);
   const options = { host: env.mock.host, state: env.state, writeDelayMs, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
@@ -73,7 +74,9 @@ async function start(t, { content = DOC, timing = {}, writeDelayMs = 5 } = {}) {
     reports.push(event);
     status.take(event);
   };
-  const text = connectText({ id, session: 's1', path: TEXT_PATH, report, timing: { idleMs: 10, maxMs: 50, retryMs: 10, ...timing } });
+  const page = client.page();
+  page.unsent.opened(id, { session: 's1', path: 'a.md' });
+  const text = connectText({ id, session: 's1', path: TEXT_PATH, report, unsent: page.unsent, timing: { idleMs: 10, maxMs: 50, retryMs: 10, ...timing } });
   const take = (event) => {
     status.take(event);
     text.take(event);
@@ -93,7 +96,7 @@ async function start(t, { content = DOC, timing = {}, writeDelayMs = 5 } = {}) {
   const seen = [];
   const binding = text.capability.attach(editor, (state) => seen.push(state));
   return {
-    ...env, id, net, text, take, subscribe, editor, binding, seen, reports, status,
+    ...env, id, net, client, page, text, take, subscribe, editor, binding, seen, reports, status,
     live: async () => {
       const stop = await env.buffer.connect(id, {}, { send: take, end: () => {} });
       t.after(stop);
@@ -373,4 +376,73 @@ test('放弃的期限到了：不再重试', async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.ok(then > 0);
   assert.equal(tries, then);
+});
+
+/** 同一台设备上又载入一页，打开同一份文档：`session` 的会话。回答补交的结果。 */
+async function reopen(env, session = 's1') {
+  const page = env.client.page();
+  page.unsent.opened(env.id, { session, path: 'a.md' });
+  const text = connectText({ id: env.id, session, path: TEXT_PATH, report: () => {}, unsent: page.unsent });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  text.close();
+  return page.told;
+}
+
+test('刚打的字在客户端留一份底：一改就存，只有打的字；交上了就清；没交上页面就没了，下次打开补上，别的会话不拿', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 20 } });
+  t.after(() => env.binding.detach()); // 那一页早就没了：停掉它
+  env.edit('第一段', '第一段（我）');
+  const [entry] = env.client.entries();
+  assert.deepEqual([entry.session, entry.path, entry.steps.map(({ changes }) => changes.map(({ insert }) => insert))], ['s1', 'a.md', [['（我）']]]);
+  assert.ok(!JSON.stringify(env.client.kept).includes('第二段'), '没改的字不在');
+  await env.agent('第二段', '第二段（助手）');
+  await env.restart();
+  const others = await reopen(env, 's2');
+  assert.deepEqual(others, []);
+  assert.equal(await env.now(), DOC.replace('第二段', '第二段（助手）'));
+  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）').replace('第二段', '第二段（助手）'));
+  assert.equal(env.client.kept, null);
+});
+
+test('页面要走时不等停手，先发出去；到了就不留底，没到（断网）底子还在；换文件交完了也不留', async (t) => {
+  const env = await start(t, { timing: { idleMs: 1500, maxMs: 1500, retryMs: 1500 } });
+  env.edit('第一段', '第一段（我）');
+  env.page.unsent.leave();
+  await until('写进去了', async () => (await env.now()).includes('（我）'));
+  await until('底子清掉', () => env.client.kept === null);
+  env.net.fail = () => 'request';
+  env.edit('第二段', '第二段（断网）');
+  env.page.unsent.leave();
+  await until('没送到', () => env.status.text().includes('重试') || env.status.text().includes('核对'));
+  assert.equal(env.client.entries()[0].steps[0].changes[0].insert, '（断网）');
+  env.net.fail = null;
+  env.binding.detach(); // 换文件：接过去接着交，重发
+  await until('写进去了', async () => (await env.now()).includes('（断网）'));
+  await until('底子清掉', () => env.client.kept === null);
+});
+
+test('选了放弃、还没跳走：停手到点了也不送；没走成就接着送', async (t) => {
+  const env = await start(t, { timing: { idleMs: 20, maxMs: 40, retryMs: 20 } });
+  env.edit('第一段', '第一段（还是要的）');
+  const undo = env.page.unsent.discard(env.id);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(await env.now(), DOC);
+  undo();
+  await until('接着送', async () => (await env.now()).includes('还是要的'));
+  await until('底子清掉', () => env.client.kept === null);
+});
+
+test('人选了放弃再换文件：攒着的字不再送出去，底也清了，下次打开不会补回来；没选放弃的照旧接着交', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 200 } });
+  env.edit('第一段', '第一段（不要了）');
+  assert.equal(env.client.entries().length, 1);
+  env.page.unsent.discard(env.id);
+  env.page.unsent.leave();
+  env.binding.detach();
+  assert.equal(env.client.kept, null);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await env.now(), DOC);
+  assert.deepEqual(await reopen(env), []);
+  assert.equal(await env.now(), DOC);
 });

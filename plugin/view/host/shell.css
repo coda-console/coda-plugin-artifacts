@@ -24,10 +24,12 @@ html body #root[hidden] {
   display: none;
 }
 
-/* --ca-gone-bottom：「连不上…了」那一条开着时它的下沿（收着是 0）。 */
+/* 要一直挂着的两条开着时各自的下沿（收着是 0），内容让到更低的那个下面：
+   --ca-gone-bottom「连不上…了」；--ca-unsent-bottom「有没存上的改动，对不上」。 */
 html body #root {
-  height: calc(100% - var(--ca-header-height) - var(--ca-gone-bottom, 0px));
-  margin-top: var(--ca-gone-bottom, 0px);
+  --ca-stay-bottom: max(var(--ca-gone-bottom, 0px), var(--ca-unsent-bottom, 0px));
+  height: calc(100% - var(--ca-header-height) - var(--ca-stay-bottom));
+  margin-top: var(--ca-stay-bottom);
 }
 
 #ca-shell {
@@ -37,6 +39,7 @@ html body #root {
 #ca-diagnostics button,
 #ca-gone button,
 #ca-leave button,
+#ca-unsent button,
 #ca-reload button {
   border: 0;
   border-radius: 6px;
@@ -46,11 +49,15 @@ html body #root {
   cursor: pointer;
 }
 
-#ca-diagnostics button:hover,
-#ca-gone button:hover,
-#ca-leave button:hover,
-#ca-reload button:hover {
-  background: var(--ca-hover);
+/* 触屏上点完悬停不走，灰底看着像选中：只给真有指针的。 */
+@media (hover: hover) {
+  #ca-diagnostics button:hover,
+  #ca-gone button:hover,
+  #ca-leave button:hover,
+  #ca-unsent button:hover,
+  #ca-reload button:hover {
+    background: var(--ca-hover);
+  }
 }
 
 #ca-diagnostics[hidden],
@@ -215,176 +222,26 @@ html body #root {
   cursor: pointer;
 }
 
-/* 首页：新建白板、搜索（也收路径）、最近改过的文件。整页自己滚。 */
+/* 首页：里面是「全部文件」（files-page.css，铺满、自己滚）；没画它的时候写一句话。 */
 #ca-entry {
+  position: relative;
   box-sizing: border-box;
   height: calc(100dvh - var(--ca-header-height));
-  overflow-y: auto;
-  padding: calc(16px + var(--ca-top-inset)) max(16px, calc((100% - 640px) / 2)) 16px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: calc(16px + var(--ca-top-inset)) 16px 16px;
   background: var(--ca-card);
   color: var(--ca-fg);
   font: var(--ca-font) / 1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-#ca-entry p {
-  margin: 12px 0;
-  overflow-wrap: anywhere;
-}
-
-#ca-entry .ca-entry-error:empty {
-  display: none;
-}
-
-#ca-entry .ca-entry-reason,
-#ca-entry .ca-entry-error {
-  color: var(--ca-red);
-  white-space: pre-wrap;
-}
-
 #ca-entry .ca-entry-hint {
+  margin: 12px 0;
   color: var(--ca-secondary);
-}
-
-/* 从另一个文件换过来、还没打开：只写正在打开什么（打不开时去掉，照常显示首页）。 */
-#ca-entry[data-opening] > :not(.ca-entry-hint) {
-  display: none;
-}
-
-#ca-entry .ca-entry-create {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-#ca-entry input,
-#ca-entry .ca-entry-new,
-#ca-entry .ca-entry-retry,
-#ca-entry .ca-entry-sample {
-  box-sizing: border-box;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--ca-line);
-  border-radius: 8px;
-  background: var(--ca-card);
-  color: inherit;
-  font: inherit;
-}
-
-#ca-entry input {
-  width: 100%;
-  min-width: 0;
-}
-
-#ca-entry .ca-entry-new,
-#ca-entry .ca-entry-retry,
-#ca-entry .ca-entry-sample {
-  flex: none;
-  cursor: pointer;
-}
-
-#ca-entry .ca-entry-new {
-  color: white;
-  background: #245bc7;
-  border-color: transparent;
-}
-
-#ca-entry .ca-entry-list {
-  margin: 8px -8px 0;
-  padding: 0;
-  list-style: none;
-}
-
-#ca-entry .ca-entry-list button {
-  display: flex;
-  width: 100%;
-  min-height: 36px;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-#ca-entry .ca-entry-list button:hover {
-  background: var(--ca-hover);
-}
-
-#ca-entry .ca-entry-list svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--ca-secondary);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-#ca-entry .ca-entry-name,
-#ca-entry .ca-entry-dir {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 名字先占地方，放不下时先截目录。 */
-#ca-entry .ca-entry-name {
-  flex: 0 1 auto;
-}
-
-#ca-entry .ca-entry-dir {
-  flex: 1 1000 0;
-  min-width: 0;
-  color: var(--ca-secondary);
-  text-align: right;
-}
-
-/* 手机：一行够手指点（44px），目录放到名字下面；输入框 16px，免得 iOS 点进去时放大页面。 */
-@media (max-width: 600px) {
-  #ca-entry input {
-    min-height: 44px;
-    font-size: 16px;
-  }
-  #ca-entry .ca-entry-new,
-  #ca-entry .ca-entry-retry,
-  #ca-entry .ca-entry-sample {
-    min-height: 44px;
-  }
-  #ca-entry .ca-entry-list button {
-    display: grid;
-    min-height: 52px;
-    grid-template-columns: 22px 1fr;
-    align-content: center;
-    gap: 0 10px;
-    font-size: 15px;
-  }
-  #ca-entry .ca-entry-list svg {
-    width: 22px;
-    height: 22px;
-    grid-row: 1 / span 2;
-  }
-  #ca-entry .ca-entry-name:has(+ .ca-entry-dir:empty) {
-    grid-row: 1 / span 2;
-  }
-  #ca-entry .ca-entry-dir {
-    grid-column: 2;
-    font-size: 12px;
-    text-align: left;
-  }
-  #ca-entry .ca-entry-dir:empty {
-    display: none;
-  }
+  overflow-wrap: anywhere;
 }
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：
    连不上这块白板（#ca-gone：文件不在了、模块不认这个文件）写明原因，给两个出路；
-   换文件、重新打开时的话和确认（#ca-leave）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
+   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加在 #ca-gone 后面）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
 #ca-bars {
   position: fixed;
   z-index: 999;
@@ -395,6 +252,7 @@ html body #root {
 
 #ca-gone,
 #ca-leave,
+#ca-unsent,
 #ca-reload {
   display: flex;
   flex-wrap: wrap;
@@ -407,8 +265,9 @@ html body #root {
   font: var(--ca-font) / 1.3 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-/* 换文件、重新打开时的话：不是出错，文字用平常的颜色。 */
-#ca-leave {
+/* 换文件、重新打开时的话，上次没存上的：不是出错，文字用平常的颜色。 */
+#ca-leave,
+#ca-unsent {
   color: var(--ca-fg);
 }
 
@@ -420,6 +279,7 @@ html body #root {
 
 #ca-gone .ca-gone-text,
 #ca-leave .ca-leave-text,
+#ca-unsent .ca-unsent-text,
 #ca-reload .ca-reload-text {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
@@ -427,10 +287,35 @@ html body #root {
 
 #ca-gone button,
 #ca-leave button,
+#ca-unsent button,
 #ca-reload button {
   padding: 4px 10px;
   border: 1px solid var(--ca-line);
   color: var(--ca-fg);
+}
+
+/* 名字旁边那一格平时是出错的颜色；「刚写的补上了」是好消息，用平常的（unsent-bar.mjs 说话时标上）。 */
+html[data-ca-restored] .ca-chrome .cc-problem {
+  color: var(--ca-secondary);
+}
+
+/* 点了「看一看」：没存上的那几处原话，就在这一条里展开，能选能拷。 */
+#ca-unsent .ca-unsent-words {
+  flex: 1 1 100%;
+  max-height: 30vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--ca-hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#ca-unsent [hidden] {
+  display: none;
 }
 
 #ca-entry .ca-entry-diagnose {

@@ -12,6 +12,7 @@ import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { placesOf } from './find.ts';
+import { FRONT_MATTER } from './opening.ts';
 import { FOUND_AT, railIn, type Box, type Sheet } from './sheet.ts';
 
 const TAGS = [
@@ -43,9 +44,6 @@ purifier.addHook('afterSanitizeAttributes', (node) => {
   if (node.nodeName !== 'IMG' || !INLINE_IMAGE.test(node.getAttribute('src') ?? '')) node.removeAttribute('src');
   if (node.hasAttribute('href') && (node.nodeName !== 'A' || !LINK.test(node.getAttribute('href') ?? ''))) node.removeAttribute('href');
 });
-
-/** 开头的元数据块（`---` 围起来的）不是正文。 */
-const FRONT_MATTER = /^---\n(?:.*\n)*?(?:---|\.\.\.)(?:\n|$)/;
 
 /** 清单项开头的 [ ]、[x] 换成方框。 */
 function checkboxes(root: DocumentFragment): void {

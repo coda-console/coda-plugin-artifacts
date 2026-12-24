@@ -36,6 +36,8 @@ export interface PanelDesk {
   resting(): Spot;
   /** 正看着旧版本就回到现在的。 */
   leaveVersion(): void;
+  /** 在看旧版本（或正要换过去）：画面停在人点进去那一刻，面板收起时不回原处。 */
+  looking(): boolean;
   /** 面板清单换了：选中条要重画。 */
   listed(): void;
 }

@@ -26,6 +26,7 @@
       });
     </script>
     <link rel="stylesheet" href="./host/shell.css" />
+    <link rel="stylesheet" href="./host/files-page.css" />
     <script type="module" src="./host/boot.mjs"></script>
   </head>
   <body>
@@ -50,21 +51,10 @@
       <footer class="ca-diag-saved"></footer>
     </section>
     <div id="ca-notice" hidden><span class="ca-notice-text"></span><button type="button" data-action="dismiss" aria-label="关闭">✕</button></div>
+    <!-- 首页：entry.mjs 在里面画「全部文件」（files-page.mjs）；没画的时候只有这一句话。 -->
     <section id="ca-entry" hidden>
-      <p class="ca-entry-reason" hidden></p>
-      <div class="ca-entry-home">
-        <div class="ca-entry-create">
-          <input class="ca-entry-title" type="text" aria-label="新白板名称" placeholder="新白板名称" autocomplete="off" />
-          <button type="button" class="ca-entry-new">新建白板</button>
-        </div>
-        <input class="ca-entry-path" type="text" aria-label="搜索文件，或输入路径" placeholder="搜索，或粘贴路径" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
-      </div>
-      <p class="ca-entry-error" role="alert"></p>
-      <p class="ca-entry-hint" role="status" hidden></p>
-      <button type="button" class="ca-entry-retry" hidden>重新读取目录</button>
-      <button type="button" class="ca-entry-sample" hidden>新建示例白板</button>
-      <ul class="ca-entry-list" aria-label="文件"></ul>
-      <button type="button" class="ca-entry-diagnose">连接和诊断</button>
+      <p class="ca-entry-hint" role="status"></p>
+      <button type="button" class="ca-entry-diagnose" hidden>连接和诊断</button>
     </section>
     <div id="root"></div>
   </body>

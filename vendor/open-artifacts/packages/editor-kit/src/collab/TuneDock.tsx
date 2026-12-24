@@ -2,7 +2,7 @@
 /**
  * 把调整那一块画进界面外框给的格子：`tune/dock.ts` 管开哪一块、什么时候开关，`TuneBlock` 画里头。
  */
-import { useEffect, useReducer, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useReducer, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Chrome } from '../chrome/index.ts';
 import { tuneDock, type DockSource, type TuneDock } from '../tune/dock.ts';
@@ -23,18 +23,22 @@ function View({ dock, source, chrome }: { dock: TuneDock; source: TuneDockSource
     redraw();
     return stop;
   }, [dock]);
+  const body = dock.body();
+  const panel = body.kind === 'panel' ? body.id : null;
+  const hold = useCallback((on: boolean) => { if (panel !== null && dock.current() === panel) dock.hold(on); }, [dock, panel]);
   return (
     <TuneBlock
-      body={dock.body()}
+      body={body}
       paint={source.paint}
-      onInput={dock.input}
+      onInput={(id, value) => { if (panel !== null && dock.current() === panel) dock.input(id, value); }}
       onPreset={dock.preset}
-      onHold={dock.hold}
+      onHold={hold}
       onAdopt={dock.adopt}
       onReset={dock.reset}
       onRedo={dock.redo}
       onThread={dock.thread}
       onWish={dock.wish}
+      onWishText={dock.writeWish}
       onResend={dock.resend}
       onKeyDown={source.onKeyDown}
       onEscape={() => chrome.close()}

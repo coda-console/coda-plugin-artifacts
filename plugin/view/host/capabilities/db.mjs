@@ -37,8 +37,12 @@
 // - 每条事件流连接记下时序（sync.connections：fetch 开始、回答头、前 20 块各自的到达时间和累计字节数），诊断报告带上。
 // - 模块自己回答 not_found（文件被删了、模块重启后不认这个编号；重连或重取快照时）：再试也一样，就不再重连，交给外壳一条 gone（带原因），
 //   由人选「重新打开」或「换一个文件」。不给编辑器发任何事件，它手里的元素照旧；之后的写不再发给模块，在这里就以 unavailable 失败，不会被当成删了。
+// - 没交上的改动留一份底（../unsent.mjs）：编辑器每次攒了、发了、有了结果都经 unsent(changes) 说一遍还有哪几处没确认，确认了就清。
+//   连上时把上次留下的补交（unsent-board.mjs），另用一个 origin，事件流照别人的改动交给编辑器；不经保存状态。
 import { ArtifactError } from '../errors.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
+import { unsent as pageUnsent } from '../unsent.mjs';
+import { marksAfter, marksOf, recoverBoard } from './unsent-board.mjs';
 
 // 重连、重发的等待（毫秒），连续失败时逐次加长。
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -72,11 +76,12 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * snapshots 是经请求取到的快照份数，events 是事件流里收到的事件条数（不含 ping、reset），resets 是收到 reset 的次数，connections 是各条连接的时序；
  * `stallMs`：事件流这么久没有字节、后台重取快照这么久没回答就当断了（默认 STALL_MS，单元测试用短值）。
  * `readMs`：编辑器的读、对账取快照的时限（默认 READ_MS，单元测试用短值）。
+ * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）。
  * `attemptMs`、`limitMs`：写入每次请求的时限、一批的总时限（默认 WRITE_ATTEMPT_MS、WRITE_LIMIT_MS，单元测试用短值）。
  * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可送出一次。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
-export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS }) {
+export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, unsent = pageUnsent }) {
   // 这一页的写的标记，重连后不变。视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const base = `files/files/${id}`; // files 服务里的 /files/<编号>
@@ -96,7 +101,12 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   });
   let hashEpoch = null;
   const hashes = new Map(); // 路径 → { hash, seq }：模块里这个文档的哈希（null：不存在）
-  let batches = 0; // 这一页发过的批数，写入编号是 `${origin}-${batches}`
+  let batches = 0; // 这一页交来过的批数，写入编号是 `${origin}-${第几批}`
+  // 没确认的改动，留底用（见文件头）：编辑器交来的几处，配上改之前的摘要。sent 是在途的那一批的号，攒着没发的没有。
+  let steps = [];
+  const sentAs = new Map(); // 路径 → 最近一批写到它的号
+  const unsure = new Map(); // 路径 → 结果不明的几批写了什么：[{ after, marks }]（编辑器会把它们并回攒着的那一处）
+  const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: steps.map(({ sent, ...step }) => step) } : null));
   let sending = Promise.resolve(); // 排在最后的一批写
   // 对账（见文件头）：doubts 数结果不明的批，checked 是已经对过账的批数；doubted 是这些批写到的路径
   // （不清掉：那批可能晚些才在模块里执行，它的 change 要交给编辑器）。
@@ -209,7 +219,10 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         report(event); // 快照比已知的旧时怎么算，由保存状态按序号判断（save-state.mjs）
         if (from > checked) {
           checked = from;
-          if (checked === doubts) report({ type: 'checked' });
+          if (checked === doubts) {
+            unsure.clear();
+            report({ type: 'checked' });
+          }
         }
       } finally {
         if (resyncing === mine) resyncing = null;
@@ -362,11 +375,24 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     }
     current?.abort();
     halt.abort();
+    // 卸下编辑器时最后那几处还会送一次；送完还剩的留给下次打开。
+    setTimeout(() => sending.then(() => draft.release()), 0);
   };
   signal?.addEventListener('abort', close, { once: true });
   if (signal?.aborted) close();
   await resync();
   stream();
+  recover();
+
+  // 上次留下没交上的：在后台补交，不耽误打开。写进去的由事件流交给编辑器，和别人的改动一样；不经保存状态，补没补上都不报错。
+  async function recover() {
+    for (const entry of unsent.leftovers(id, 'board')) {
+      const result = await recoverBoard(entry, { session, signal: halt.signal, post: (body) => call(`${base}/write`, body, { signal: halt.signal }), read: () => call(`${base}/snapshot`, undefined, { signal: halt.signal }) });
+      if (!result || closed) return;
+      unsent.settle(entry, result.stuck);
+      unsent.tell({ id, ...result });
+    }
+  }
 
   // 发一批写；结果不明就原样重发，直到模块回答，或过了 `deadline`（页面时钟）：那时中止在途的请求、不再重发，以 unavailable 失败。
   // 每次请求最多等 attemptMs。不再同步（gone）就不发，关了就不重试。
@@ -400,7 +426,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     }
   }
 
-  async function send(writes, deadline) {
+  async function send(writes, deadline, number) {
     const seen = new Set();
     const body = writes.map((write) => {
       const known = hashes.get(write.path);
@@ -408,11 +434,10 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       seen.add(write.path);
       return firstOfPath && write.op !== 'update' && known !== undefined && !('ifMatch' in write) ? { ...write, ifMatch: known.hash } : write;
     });
-    batches += 1;
     report({ type: 'write-start' });
     let receipt;
     try {
-      receipt = await deliver({ writes: body, session, origin, writeId: `${origin}-${batches}` }, deadline);
+      receipt = await deliver({ writes: body, session, origin, writeId: `${origin}-${number}` }, deadline);
     } catch (error) {
       // ifMatch 不符：记下模块现在的哈希（事件随后也会到），编辑器重试时就对得上。
       if (error.code === 'conflict') for (const { path, actual } of error.paths ?? []) hashes.set(path, { hash: actual, seq: hashes.get(path)?.seq ?? -1 });
@@ -424,11 +449,15 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       if (unknown) {
         doubts += 1;
         for (const path of seen) doubted.add(path);
+        for (const write of writes) unsure.set(write.path, [...(unsure.get(write.path) ?? []), { after: number - 1, marks: marksAfter(write) }]);
         if (!reconciling) reconcile();
       }
       throw refusal;
     }
     remember(receipt.epoch, receipt.seq, Object.entries(receipt.hashes));
+    for (const path of seen) unsure.delete(path);
+    steps = steps.filter((step) => step.sent !== number); // 编辑器已经卸下时没有人再来说，这里自己清
+    draft.changed();
     report({ type: 'write-end', receipt });
     return { epoch: receipt.epoch, seq: receipt.seq, documents: receipt.documents };
   }
@@ -470,10 +499,23 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     listing,
     write(writes) {
       if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
+      // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
+      if (draft.dropped()) return Promise.reject(new ArtifactError('unavailable', '改动已放弃'));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
-      const turn = sending.then(() => send(writes, deadline));
+      const number = (batches += 1);
+      for (const { path } of writes) sentAs.set(path, number);
+      const turn = sending.then(() => send(writes, deadline, number));
       sending = turn.catch(() => {});
       return turn;
+    },
+    /** 编辑器每次攒了、发了、有了结果都来说：现在没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新。 */
+    unsent(changes) {
+      steps = changes.map(({ write, base, sent }) => {
+        const number = sent ? sentAs.get(write.path) : undefined;
+        const maybe = sent ? undefined : unsure.get(write.path);
+        return { key: write.path, after: number === undefined ? batches : number - 1, write, was: marksOf(write, base), ...(maybe ? { maybe } : {}), ...(number === undefined ? {} : { sent: number }) };
+      });
+      draft.changed();
     },
     onChange(listener) {
       listeners.add(listener);

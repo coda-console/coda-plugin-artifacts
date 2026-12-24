@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。从列表再点开着的那一条也算点开。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -190,6 +190,8 @@ export interface CommentsState<A> {
   setListOpen(open: boolean): void;
   setActive(id: string | null): void;
   setDraft(draft: A | null): void;
+  /** Changes the anchor of the comment being written, keeping its words. */
+  resizeDraft(anchor: A): void;
   setShowResolved(show: boolean): void;
   /** Keeps the words of the new comment at `anchor`, open or not. */
   writeDraft(anchor: A, text: string): void;
@@ -356,6 +358,7 @@ export interface CommentsController<A> {
    * Hands a thread to the agent; resolves whether it was sent. `parts`: the person's words in the newest message and
    * what it is on, for an app to show (the host checks them).
    */
+  prepareSend(): ((id: string) => Promise<boolean>) | null;
   sendToAgent(id: string, parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>): Promise<boolean>;
   sendAllToAgent(): Promise<void>;
   /** Whether a thread has something from a person the agent has not been handed (open, a person's message, not sent or answered since). */
@@ -472,6 +475,17 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const { editing } = get();
       set({ active, draft: null, gone: null, editing: editing && editing.thread === active ? editing : null });
     },
+    resizeDraft(anchor) {
+      const { draft, drafts } = get();
+      if (draft === null) return;
+      const from = draftIndex(drafts, draft);
+      const to = draftIndex(drafts, anchor);
+      const words = drafts[from]?.text;
+      if (words === undefined) return get().setDraft(anchor);
+      // Keep any separate draft already at the destination, as well as the words being moved.
+      const text = to < 0 || to === from ? words : `${drafts[to]!.text}\n${words}`;
+      set({ draft: anchor, drafts: [...drafts.filter((_, n) => n !== from && n !== to), { anchor, text }] });
+    },
     setDraft(draft) {
       if (draft === null) return set({ draft, active: null, editing: null });
       const { drafts } = get();
@@ -569,6 +583,27 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     return to.length ? { to } : {};
   };
   let learning = false;
+
+  const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
+    const cap = capability;
+    if (!cap || !canSendToAgent()) return null;
+    const started = generation;
+    const prepared = cap.prepareSend?.();
+    const send = prepared?.send ?? ((id: string) => parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id));
+    return async (id: string): Promise<boolean> => {
+      try {
+        const sent = await writing('send', () => handing(() => send(id, parts)));
+        if (started === generation) {
+          put(sent);
+          notify(handedNotice(sent));
+        }
+        return true;
+      } catch (error) {
+        if (started === generation) notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+        return false;
+      }
+    };
+  };
 
   const controller: CommentsController<A> = {
     store,
@@ -685,6 +720,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         return false;
       }
       const cap = capability;
+      const started = generation;
+      const send = options?.send ? prepareSend() : null;
       try {
         const detail = adapter.detail?.(anchor);
         const thread = await writing('new', () => cap.create({
@@ -695,7 +732,11 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           text: body,
           ...named,
         }));
-        const sends = Boolean(options?.send) && canSendToAgent();
+        if (started !== generation) {
+          await send?.(thread.id);
+          return true;
+        }
+        const sends = send !== null;
         const state = store.getState();
         const at = draftIndex(state.drafts, anchor);
         // Only the words that went: others typed there meanwhile (or waiting there all along) stay.
@@ -710,7 +751,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           ...(opens ? { active: thread.id } : {}),
         });
         adapter.heard?.([thread]);
-        if (sends) await controller.sendToAgent(thread.id);
+        await send?.(thread.id);
         return true;
       } catch (error) {
         failed(error);
@@ -724,15 +765,21 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const named = addressed(options, 'post');
       if (!named) return false;
       const cap = capability;
+      const started = generation;
+      const send = options?.send ? prepareSend() : null;
       try {
         const thread = await writing(`reply:${id}`, async () => {
           const posted = await (named.to ? cap.reply(id, body, named) : cap.reply(id, body));
           // A reply to a resolved thread reopens it.
           return posted.status === 'resolved' ? cap.setResolved(id, false) : posted;
         });
+        if (started !== generation) {
+          await send?.(id);
+          return true;
+        }
         put(thread);
         store.setState((state) => (state.replies[id]?.trim() === text.trim() ? { replies: without(state.replies, id) } : {}));
-        if (options?.send && canSendToAgent()) await controller.sendToAgent(id);
+        await send?.(id);
         return true;
       } catch (error) {
         failed(error);
@@ -746,13 +793,20 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const named = addressed(options, 'save');
       if (!named) return false;
       const cap = capability;
+      const started = generation;
+      const send = options?.send ? prepareSend() : null;
       try {
-        put(await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [] })));
+        const thread = await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [] }));
+        if (started !== generation) {
+          await send?.(id);
+          return true;
+        }
+        put(thread);
         store.setState((state) => ({
           ...(state.edits[messageId]?.text.trim() === text.trim() ? { edits: without(state.edits, messageId) } : {}),
           ...(state.editing?.message === messageId ? { editing: null } : {}),
         }));
-        if (options?.send && canSendToAgent()) await controller.sendToAgent(id);
+        await send?.(id);
         return true;
       } catch (error) {
         failed(error);
@@ -832,32 +886,26 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     async move(id, anchor, options) {
       if (!capability) return;
       const cap = capability;
+      const started = generation;
       const from = options?.checked ? stored.find((t) => t.id === id)?.anchor : undefined;
       if (options?.checked && from === undefined) return;
       try {
         put(await cap.move(id, adapter.serialize(anchor), adapter.location?.(anchor), ...(from === undefined ? [] : [{ from }])));
       } catch (error) {
         failed(error);
-        if (from !== undefined) keep(await cap.list().catch(() => stored));
+        // Coda Artifacts: the editor may be on another file by now; the old one's list is not its own.
+        const listed = from === undefined ? null : await cap.list().catch(() => null);
+        if (listed && started === generation) keep(listed);
       }
     },
+    prepareSend,
     async sendToAgent(id, parts) {
-      if (!capability || !canSendToAgent()) return false;
-      const cap = capability;
-      try {
-        const sent = await writing('send', () => handing(() => (parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id))));
-        put(sent);
-        notify(handedNotice(sent));
-        return true;
-      } catch (error) {
-        // The words are saved; only the hand-over failed.
-        notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
-        return false;
-      }
+      return (await prepareSend(parts)?.(id)) ?? false;
     },
     async sendAllToAgent() {
       if (!capability || !canSendToAgent()) return;
       const handout = capability.handout;
+      const started = generation; // Coda Artifacts: the editor may be on another file by the time the answer is here
       if (handout) {
         // The host hands the ready threads over as one message.
         const ready = new Set(handout.ready());
@@ -865,13 +913,15 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (picked.length === 0) return;
         const send = async (): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }> => {
           const result = await handout.send();
-          keep(result.threads);
-          adapter.heard?.(result.threads);
+          if (started === generation) {
+            keep(result.threads);
+            adapter.heard?.(result.threads);
+          }
           return result;
         };
         try {
           const result = await writing('send', () => handing(send));
-          if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
+          if (result.sent > 0 && started === generation) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
           notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
         }
@@ -909,6 +959,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       // Coda Artifacts: opening a thread does not turn comment mode on: a board in that mode cannot be worked on, and
       // the frame's bottom row has nothing to leave it with.
       if (thread.status === 'resolved' && !store.getState().showResolved) store.getState().setShowResolved(true);
+      // Coda Artifacts: asking for the thread that is already open still counts as opening it (hidden marks come back on that, see
+      // showMarksForComments).
+      if (store.getState().active === thread.id) store.setState({ active: null });
       controller.reveal(thread);
     },
     viewerName: () => adapter.viewerName?.() || '你',

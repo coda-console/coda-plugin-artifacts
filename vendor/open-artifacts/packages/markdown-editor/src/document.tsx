@@ -22,9 +22,11 @@ import { isolateHistory } from './history.ts';
 import { marks, showConflicts } from './marks.ts';
 import { createOldView } from './old-view.ts';
 import type { DocVersions } from './old-version.ts';
-import { putBack } from './paragraphs.ts';
+import { putBack, type RestoreChoice } from './paragraphs.ts';
+import { openingMode, rememberMode } from './opening.ts';
 import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
+import { draftSlot } from './keeper.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { quoted, sourceSheet, steady, type Sheet } from './sheet.ts';
 import { createTunePanels } from './tune.tsx';
@@ -42,8 +44,8 @@ export interface Capabilities {
 }
 
 export interface OpenDocument {
-  /** 外框里全部批注、显示批注标记要的。变了会叫 `onChange`。 */
-  remarks(): { available: boolean; open: boolean; count: number; hidden: boolean };
+  /** 外框里全部批注、右上那颗眼睛要的（`marked`：正文边上画着标记）。变了会叫 `onChange`。 */
+  remarks(): { available: boolean; open: boolean; count: number; hidden: boolean; marked: boolean };
   toggleRemarks(open?: boolean): void;
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
@@ -58,6 +60,12 @@ const LEAVE_MS = 800;
 /** 找字那一层有多高，连同上下的空（像素）。 */
 const FIND_ROOM = 56;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 正文边上画着标记没有（正在写的那一条不算）。 */
+function hasMarks(remarks: Remarks, pins = remarks.layout.getState().pins): boolean {
+  const { draft } = remarks.comments.store.getState();
+  return pins.some((pin) => draft === null || pin.id !== draftSlot(draft));
+}
 
 export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
@@ -76,8 +84,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const preview = createPreview(page, text.tools, openLink);
   page.append(over);
 
-  /** 打开默认看排好的，要改再点「编辑」。 */
-  let mode: Mode = 'preview';
+  /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
+  let mode: Mode = openingMode(scope, text.current());
   let redraw: ReturnType<typeof setTimeout> | undefined;
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
@@ -239,7 +247,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const send = (wish: Wish): string | null => {
     if (away()) return null;
     switch (wish.do) {
-      case 'view': setMode(wish.mode); return null;
+      case 'view':
+        rememberMode(scope, wish.mode);
+        setMode(wish.mode);
+        return null;
       case 'say': remarks?.begin(); return null;
       case 'panel': if (chosen) panels.panelAt?.(chosen)?.(); return null;
       case 'open': openLink(wish.url); return null;
@@ -283,6 +294,15 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   });
   const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
 
+  let restoreConfirm: { text: string; current: string } | null = null;
+  const cancelRestore = (): boolean => {
+    if (!restoreConfirm) return false;
+    restoreConfirm = null;
+    tellDesk();
+    return true;
+  };
+  const stopRestore = onText(cancelRestore);
+
   const old = createOldView({
     page,
     tools: text.tools,
@@ -290,7 +310,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     now: () => ({ reading: mode === 'preview', sheet: sheets[mode], text: now() }),
     onPick(moved) {
       if (moved) onDesk('moved');
-      else tellDesk();
+      else { cancelRestore(); tellDesk(); }
     },
   });
 
@@ -312,13 +332,14 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const host = proposals?.text;
   // 面板挂在批注上：没有批注就没有面板。
   if (host && remarks && comments) {
-    panels = createTunePanels({ ...proposals, text: host })({
+    panels = createTunePanels({ ...proposals, text: host }, scope)({
       page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
       sheet: () => sheets[mode],
       resting: () => rests[mode].resting(),
       leaveVersion: () => {
         if (away()) versions.viewer.now();
       },
+      looking: away,
       listed: tellDesk,
     });
   }
@@ -327,13 +348,13 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const { comments: { store }, layout } = remarks;
     stops.push(showMarksForComments(store, () => layout.getState().hidden, () => remarks?.hide(false)));
     stops.push(store.subscribe((state, before) => {
-      if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available) onChange();
+      if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available || state.draft !== before.draft) onChange();
       if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available) select();
       // 看着旧版本时在列表里点了一条：说的是现在的字，回到现在的。
       if (state.active !== null && state.active !== before.active && away()) versions.viewer.now();
     }));
     stops.push(layout.subscribe((state, before) => {
-      if (state.hidden !== before.hidden) onChange();
+      if (state.hidden !== before.hidden || (state.pins !== before.pins && hasMarks(remarks!, state.pins) !== hasMarks(remarks!, before.pins))) onChange();
     }));
   }
   let focused = false;
@@ -399,6 +420,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   // 选字：按着的时候先不露按钮。预览里的选区只能从页面上听。
   const down = (event: PointerEvent): void => {
+    if (!(event.target instanceof Element && event.target.closest('.cc-pop'))) cancelRestore();
     pressed = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
   };
   const up = (): void => {
@@ -416,7 +438,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const escape = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
     if (away()) {
-      if (!old.drop()) versions.viewer.now();
+      if (!cancelRestore() && !old.drop()) versions.viewer.now();
     } else if (!remarks?.dismiss()) return;
     event.preventDefault();
   };
@@ -455,9 +477,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   return {
     remarks() {
-      if (!remarks) return { available: false, open: false, count: 0, hidden: false };
+      if (!remarks) return { available: false, open: false, count: 0, hidden: false, marked: false };
       const { available, listOpen, threads } = remarks.comments.store.getState();
-      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: remarks.layout.getState().hidden };
+      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: remarks.layout.getState().hidden, marked: hasMarks(remarks) };
     },
     toggleRemarks(open) {
       const state = remarks?.comments.store.getState();
@@ -482,16 +504,29 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       picked() {
         const { viewing, content } = versions.viewer.store.getState();
         const range = old.picked();
-        return viewing && content !== null && range ? { same: putBack(content, now(), range).how === 'same' } : null;
+        if (!viewing || content === null || !range) return null;
+        return { same: putBack(content, now(), range).how === 'same', confirm: restoreConfirm?.current };
       },
-      restore() {
+      restore(choice?: RestoreChoice) {
         const range = old.picked();
-        if (range) void versions.viewer.restorePart(range);
+        const { content, canRestore } = versions.viewer.store.getState();
+        if (!range || content === null || !canRestore) return;
+        const current = now();
+        if (choice && restoreConfirm?.text !== current) return;
+        const found = putBack(content, current, range, choice);
+        if (found.how === 'choose') {
+          restoreConfirm = { text: current, current: found.current };
+          tellDesk();
+          return;
+        }
+        cancelRestore();
+        void versions.viewer.restorePart({ ...range, choice });
       },
       find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
       settle: settleCaret,
     },
     close() {
+      stopRestore();
       window.removeEventListener('keydown', escape);
       document.removeEventListener('pointerdown', down, true);
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);

@@ -209,10 +209,10 @@ test('底边：窄了先收图片，表格和分区收进形状；没有选择�
 });
 
 test('点一下拿起，再点当前的放下；手指点一下直接放，只有笔是拿起来', () => {
-  const press = (tool, touch, id) => {
+  const press = (tool, touch, id, layerOpen = false) => {
     const hand = hands();
     const item = bottomTools(snapshot([], [], { touch, tool: { ...tool, ink: 'ink' } }), hand).groups.flat().flatMap((one) => (one.kind === 'open' && one.id === 'shape' ? [one, ...one.rows().flat()] : [one])).find((one) => one.id === id);
-    (item.press ?? item.run)?.();
+    (item.toggleOff ?? (layerOpen ? item.dismiss : item.press ?? item.run))?.();
     return [item.on, hand.sent[0]];
   };
   assert.deepEqual(press({ tool: 'select' }, false, 'note'), [false, { do: 'take', pick: { tool: 'note' } }]);
@@ -220,6 +220,9 @@ test('点一下拿起，再点当前的放下；手指点一下直接放，只�
   assert.deepEqual(press({ tool: 'shape', kind: 'diamond' }, false, 'shape-diamond'), [true, { do: 'take', pick: { tool: 'select' } }]);
   assert.deepEqual(press({ tool: 'shape', kind: 'diamond' }, false, 'shape-cloud'), [false, { do: 'take', pick: { tool: 'shape', kind: 'cloud' } }]);
   assert.deepEqual(press({ tool: 'arrow' }, false, 'shape'), [true, { do: 'take', pick: { tool: 'select' } }]);
+  assert.deepEqual(press({ tool: 'sticker' }, false, 'image'), [true, { do: 'take', pick: { tool: 'select' } }]);
+  assert.deepEqual(press({ tool: 'pen' }, false, 'pen'), [true, undefined]);
+  assert.deepEqual(press({ tool: 'pen' }, false, 'pen', true), [true, { do: 'take', pick: { tool: 'select' } }]);
   assert.deepEqual(press({ tool: 'select' }, true, 'note'), [false, { do: 'put', pick: { tool: 'note' } }]);
   assert.deepEqual(press({ tool: 'select' }, true, 'pen'), [false, { do: 'take', pick: { tool: 'pen' } }]);
 });

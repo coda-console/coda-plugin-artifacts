@@ -70,7 +70,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, session, signal, generation, go = () => {} }) {
+export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {} }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -127,9 +127,12 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     (trace.actions ??= []).push({ at: Math.round(performance.now()), what });
     if (trace.actions.length > 40) trace.actions.shift();
   };
+  let switchOrder = 0;
   const switchTo = (target) => {
-    act(target.home ? '回首页' : `换到 ${target.path}`);
-    if (!target.home && target.path === filename) return;
+    switchOrder++;
+    if (!target) return switching.cancel();
+    act(target.context ? '换会话或文件' : target.home ? '回首页' : `换到 ${target.path}`);
+    if (!target.context && !target.home && target.path === filename) return switching.cancel();
     reload.cancel();
     switching.to(target);
   };
@@ -154,9 +157,9 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     try {
       const { files } = await call('boards/recent', { session, id: fileId }, { signal });
       if (mine !== asking || signal.aborted) return;
-      recent = files.flatMap(({ path }) => {
+      recent = files.flatMap(({ path, title }) => {
         const kind = formatFor(path);
-        return kind ? [{ path, name: kind.nameOf(path) }] : [];
+        return kind ? [{ path, name: kind.nameOf(path, title) }] : [];
       });
       publish();
     } catch {
@@ -209,7 +212,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     }
     state.choices.forEach((choice, n) => { box.children[n].onclick = choice.run; });
   };
-  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file });
+  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file, discard: () => discard(fileId) });
   const switching = switcher({
     ask: showLeave,
     unsaved: () => save.unsaved(),
@@ -221,7 +224,15 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
       const meta = await call('files/open', { session, path, format: kind.name }, { signal: either });
       await call(`files/files/${meta.id}/snapshot`, undefined, { signal: either });
     },
-    go,
+    go(target, loses) {
+      // 等点按处理完才卸下它所在的外框。期间来的新选择可以取代这次。
+      const order = switchOrder;
+      queueMicrotask(() => {
+        if (order !== switchOrder || signal.aborted) return;
+        if (loses) discard(fileId); // 真要卸下了才清：预检没过、还留在原来的文件时，底要在
+        go(target.path && filename ? { ...target, fallback: filename } : target);
+      });
+    },
     note: (what) => note(what),
     nameOf: (path) => formatFor(path)?.nameOf(path) ?? path,
     status: () => status.textContent,
@@ -233,6 +244,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
   }, { once: true });
   stuckBar.querySelector('[data-action="dismiss"]').addEventListener('click', () => { stuckBar.hidden = true; });
   gone.querySelector('[data-action="reopen"]').addEventListener('click', () => {
+    switchOrder++;
     switching.cancel();
     reload.confirmReopen();
   });
@@ -422,13 +434,14 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     panel.hidden = false;
     diagnose();
   };
-  document.querySelector('#ca-entry .ca-entry-diagnose')?.addEventListener('click', openDiagnostics, { signal });
   trace.diagnose = openDiagnostics; // 测试台用：打开着文件时页面上没有诊断的按钮
   panel.querySelector('[data-action="rerun"]').addEventListener('click', diagnose);
   panel.querySelector('[data-action="transport"]').addEventListener('click', measureTransport);
   panel.querySelector('[data-action="close"]').addEventListener('click', () => { panel.hidden = true; });
 
   return {
+    switchTo,
+    showNotice,
     setFormat(next) {
       format = next;
       title = titleEpoch = undefined; // 上一次没打开成的留下的

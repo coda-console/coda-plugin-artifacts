@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
+  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -122,7 +122,7 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
       if (e.type === 'pop') popped = e.popped && e.wide && of('block')?.value === 'tune';
       if (e.type === 'close') { if (stack.length) drop(stack.at(-1).kind); }
       if (e.type === 'went') { drop('layer'); if (!e.wide) drop('block'); }
-      if (e.type === 'review') { if (e.on && !reviewing) drop('layer'); reviewing = e.on; }
+      if (e.type === 'review') { if (e.on && !reviewing) { drop('layer'); drop('block'); popped = false; } reviewing = e.on; }
       const why = `种子 ${seed * 7919} 第 ${i} 步 ${JSON.stringify(e)}`;
       assert.deepEqual([s.layer, s.block, s.popped, s.reviewing], [of('layer')?.value ?? null, of('block')?.value ?? null, popped, reviewing], why);
       assert.ok(s.block === null || s.has.includes(s.block), why);
@@ -178,6 +178,74 @@ test('滚动：抬手以后接着滚仍算人滚的，停过了就不算', () =>
   assert.equal(flick.hidden, true);
   const later = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, { type: 'up', id: '1', t: 3 }, at(400, 500)]);
   assert.equal(later.hidden, false);
+});
+
+test('藏着的时候滚不出来了就自己回来；还能滚的、本来就短又自己点着藏的不动', () => {
+  const room = (max, t = 10) => ({ type: 'room', max, t });
+  const hidden = doc([{ type: 'scroll', top: 100, max: 1000, t: 0 }, { type: 'down', id: '1', x: 0, y: 0, t: 1 }, { type: 'scroll', top: 150, max: 1000, t: 2 }, { type: 'up', id: '1', t: 3 }]);
+  assert.equal(hidden.hidden, true);
+  assert.equal(doc([room(24)], hidden).hidden, true, '还够滚回来');
+  assert.equal(doc([room(23)], hidden).hidden, false);
+  assert.equal(doc([room(0)], hidden).hidden, false);
+  assert.equal(doc([room(500), room(10), room(500)], hidden).hidden, false, '回来以后不再藏');
+  // 浏览器自己把滚动位置夹回来的那一下，说的也是短了。
+  assert.equal(doc([{ type: 'scroll', top: 0, max: 0, t: 1000 }], hidden).hidden, false);
+  const short = doc([room(5), { type: 'tap', t: 20 }]);
+  assert.equal(short.hidden, true);
+  assert.equal(doc([room(5), room(9)], short).hidden, true);
+  assert.equal(canvas([{ type: 'hold', held: true, t: 0 }, room(100), room(0)]).hidden, true, '画布没有滚动');
+});
+
+test('随机滚动：和从头翻一遍经过的笨办法一致；藏着又滚不出来的一次都没有', () => {
+  for (let seed = 1; seed <= 400; seed += 1) {
+    const rnd = random(seed * 7907);
+    let [s, t, max, top] = [initialSwipe, 0, 300, 100];
+    const past = [];
+    const replay = () => {
+      let hidden = false;
+      let tapped = false; // 短文档里自己点着藏的
+      let room = null;
+      const down = new Set();
+      let hand = -1; // 人的手管到什么时候
+      let last = null;
+      let walk = []; // 这个方向上接连滚的几步
+      for (const e of past) {
+        const was = room;
+        if (e.type === 'room' || e.type === 'scroll') room = e.max;
+        if (hidden && was !== null && room < was && room < 24) [hidden, tapped, walk] = [false, false, []];
+        if (e.type === 'down') down.add(e.id);
+        if (e.type === 'up' && down.delete(e.id)) hand = e.t + 150;
+        if (e.type === 'tap') [hidden, tapped, walk] = [!hidden, !hidden, []];
+        if (e.type !== 'scroll') continue;
+        const by = last === null ? 0 : e.top - last;
+        last = e.top;
+        if (down.size === 0 && e.t > hand) { walk = []; continue; }
+        hand = e.t + 150;
+        if (e.top === 0 || e.top === e.max) { [hidden, tapped, walk] = [false, false, []]; continue; }
+        if (by === 0) continue;
+        if (walk.length && Math.sign(walk[0]) !== Math.sign(by)) walk = [];
+        walk.push(by);
+        const far = walk.reduce((a, b) => a + b, 0);
+        if (far >= 12) hidden = true;
+        if (far <= -24) [hidden, tapped] = [false, false];
+      }
+      return { hidden, tapped, room };
+    };
+    for (let i = 0; i < 60; i += 1) {
+      t += rnd(120);
+      const id = String(rnd(2));
+      const kind = rnd(10);
+      if (kind === 0) max = rnd(3) === 0 ? rnd(30) : 100 + rnd(400);
+      if (kind > 3) top = Math.max(0, top + rnd(41) - 20);
+      top = Math.min(top, max);
+      const e = kind === 0 ? { type: 'room', max, t } : kind === 1 ? { type: 'down', id, x: 0, y: 0, t } : kind === 2 ? { type: 'up', id, t } : kind === 3 ? { type: 'tap', t } : { type: 'scroll', top, max, t };
+      past.push(e);
+      s = swipe('scroll', s, e);
+      const want = replay();
+      assert.equal(s.hidden, want.hidden, `种子 ${seed * 7907} 第 ${i} 步 ${JSON.stringify(e)}`);
+      assert.ok(!s.hidden || want.tapped || want.room === null || want.room >= 12, `种子 ${seed * 7907} 第 ${i} 步：藏着又滚不出来`);
+    }
+  }
 });
 
 test('点空白：文档里切换，画布上不管', () => {
@@ -384,5 +452,40 @@ test('提示条让开贴身条和底中那一句：撞上才让，一层层往�
     if (got > foot || boxes.every((b) => !(b.y < height - foot && b.y + b.h > height - foot - 56))) {
       for (const b of boxes) assert.ok(!(b.y < height - got && b.y + b.h > height - got - 56), JSON.stringify({ foot, height, boxes, got }));
     }
+  }
+});
+
+test('只剩时间还放不下：日期叠到几点上面，再不行年份和「读不出来」各占一行；当天的、没有时间的不折', () => {
+  const at = new Date(2026, 11, 23, 16, 53).toISOString();
+  const last = (today) => stackedLabels(shorterLabels(versionTitle({ n: 2, at, who: '你' }, today)).at(-1));
+  assert.deepEqual(last(new Date(2026, 11, 23)), []);
+  assert.deepEqual(last(new Date(2026, 11, 24)), ['12月23日\n16:53']);
+  assert.deepEqual(last(new Date(2027, 0, 1)), ['2026年12月23日\n16:53', '2026年\n12月23日\n16:53']);
+  assert.deepEqual(stackedLabels('16:53，读不出来'), ['16:53\n读不出来']);
+  assert.deepEqual(stackedLabels('2026年12月23日 16:53，读不出来'), ['2026年12月23日\n16:53，读不出来', '2026年\n12月23日\n16:53\n读不出来']);
+  assert.deepEqual(stackedLabels('第 7 版'), []);
+});
+
+test('悬停的样子只给真有指针的：触屏上点完不留灰底', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { CHROME_CSS } = await import('../vendor/open-artifacts/packages/editor-kit/src/chrome/styles.ts');
+  const { COMMENTS_CSS } = await import('../vendor/open-artifacts/packages/editor-kit/src/collab/cds/comments-css.ts');
+  const file = (name) => readFile(new URL(`../plugin/view/host/${name}`, import.meta.url), 'utf8');
+  const sheets = { 外框: CHROME_CSS, 批注和面板: COMMENTS_CSS, 外壳: await file('shell.css'), 首页: await file('files-page.css'),
+    查找条: await file('../../../vendor/open-artifacts/packages/markdown-editor/src/styles.css'), 工具: await file('../../../vendor/open-artifacts/packages/whiteboard-editor/src/chrome/tools.css') };
+  for (const [name, css] of Object.entries(sheets)) {
+    const open = [];
+    const bare = [];
+    let hovers = 0;
+    for (const [, head, mark] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]*)([{};])/g)) {
+      if (mark === '}') open.pop();
+      if (mark !== '{') continue;
+      open.push(head.trim());
+      if (!/:hover/.test(head)) continue;
+      hovers += 1;
+      if (!open.some((one) => /^@media.*\(hover: ?hover\)/.test(one))) bare.push(head.trim());
+    }
+    assert.ok(hovers > 0, `${name}：一条悬停都没找到，认法不对`);
+    assert.deepEqual(bare, [], `${name}：没放进 @media (hover: hover)`);
   }
 });

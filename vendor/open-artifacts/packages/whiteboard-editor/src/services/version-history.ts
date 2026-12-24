@@ -19,6 +19,7 @@ import { flushTableCell } from './table-edits.ts';
 
 /** Ends typing, a gesture or a crop, and puts what it leaves on the board. */
 async function leaveEditing(): Promise<void> {
+  const session = maybeSession();
   cancelBoardGesture();
   const selection = useSelection.getState();
   selection.edit(null);
@@ -28,6 +29,7 @@ async function leaveEditing(): Promise<void> {
   if (!['select', 'hand'].includes(useTool.getState().tool)) useTool.setState({ tool: 'select', sticky: false });
   // The views write what they still hold as they close.
   await new Promise((resolve) => setTimeout(resolve, 0));
+  if (session !== maybeSession()) return;
   flushTableCell();
   flushEmbedStates();
 }

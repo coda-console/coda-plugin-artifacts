@@ -15,6 +15,7 @@ function elsewhere(): HTMLElement | null {
 
 export function connectFind(chrome: Chrome, desk: Desk): { open(): void; stop(): void } {
   let input: HTMLInputElement | null = null;
+  let unmount: (() => void) | undefined;
   let draw = (): void => {};
   const content = (host: HTMLElement): (() => void) => {
     const row = host.appendChild(document.createElement('div'));
@@ -72,7 +73,7 @@ export function connectFind(chrome: Chrome, desk: Desk): { open(): void; stop():
         desk.find.close();
         if (from?.isConnected) from.focus({ preventScroll: true });
       };
-      chrome.near({ anchor: () => null, content, closed });
+      unmount = chrome.near({ anchor: () => null, content, closed });
     }
     input?.focus({ preventScroll: true });
     input?.select();
@@ -92,6 +93,7 @@ export function connectFind(chrome: Chrome, desk: Desk): { open(): void; stop():
   return {
     open,
     stop() {
+      unmount?.();
       off();
       window.removeEventListener('keydown', keys, true);
     },

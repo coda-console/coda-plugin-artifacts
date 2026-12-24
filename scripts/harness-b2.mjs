@@ -135,13 +135,8 @@ export async function b2Checks(h) {
   const panelOpen = () => h.deepHas('[data-comments-panel]');
   const NOTE_WORDS = /队列|信的|条目|轮次|ifMatch/;
   const toastText = () => evaluate(view(), `${DEEP}('[data-toast]').map((node) => node.innerText.replace(/\\s+/g, ' ')).join(' | ')`);
-  /** 名字那一层里「显示批注标记」开着没有。 */
-  const marksOn = async () => {
-    await ui.open('name', '.cc-tl');
-    const on = await evaluate(view(), `document.querySelector('.ca-chrome [data-layer="name"] [data-id="marks"]')?.getAttribute('aria-checked') === 'true'`);
-    await ui.noLayer();
-    return on;
-  };
+  /** 批注标记没藏着：右上那颗眼睛不是斜线的（没有可藏的标记时它不在，也算没藏）。 */
+  const marksOn = () => evaluate(view(), `document.querySelector('.ca-chrome .cc-tr [data-id="marks"]')?.getAttribute('aria-label') !== '显示批注标记'`);
   /** 对 e8 说一句：选中它，点条上的「说一句」。 */
   const sayE8 = async () => {
     await h.mouseClick(await h.center('#root [data-wb-id="e8"]'));
@@ -294,16 +289,16 @@ export async function b2Checks(h) {
     return `一次交出 ${seen.join(' 条、')} 条，各是一封信、一句「已发给助手」，没有状态条，按钮随后收掉；长列表打开时不盖住工具栏，用原来的菜单项收起、没开出卡片；截图 ${longShot}`;
   });
 
-  await step('hide-markers', '隐藏批注标记：勾上后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
+  await step('hide-markers', '隐藏批注标记：点右上的眼睛后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
     await closeAllCards().catch(() => {});
     await evaluate(view(), `openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(h.SESSION)}))`);
-    const pins = () => deepCount('[data-comment-pin]');
+    const pins = () => evaluate(view(), `${DEEP}('[data-comment-pin]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length`);
     const shownBefore = await until('有图钉', async () => (await pins()) > 0 && (await pins()));
     const threadsBefore = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
     const stored = () => evaluate(view(), "(() => { try { return localStorage.getItem('open-artifacts-whiteboard-hide-comment-marks'); } catch { return 'unreadable'; } })()");
     await ui.marks();
     await until('图钉全不见了', async () => (await pins()) === 0);
-    if (await marksOn()) throw new Error('图钉藏了，名字那一层里的开关还开着');
+    if (await marksOn()) throw new Error('图钉藏了，右上的眼睛还睁着');
     if ((await stored()) !== '1') throw new Error(`偏好没写进浏览器存储：${await stored()}`);
     const threadsHidden = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
     if (threadsHidden !== threadsBefore) throw new Error('隐藏标记改动了批注本身');
@@ -324,7 +319,7 @@ export async function b2Checks(h) {
     await h.key('Escape', 'Escape', 27);
     await until('列表关了', async () => !(await panelOpen()));
     await until('开始写批注后标记回来', async () => (await pins()) > 0);
-    if (!(await marksOn())) throw new Error('标记回来了，名字那一层里的开关还关着');
+    if (!(await marksOn())) throw new Error('标记回来了，右上的眼睛还带着斜线');
     return `有 ${shownBefore} 个图钉；勾上后 0 个，批注本身没变；偏好写进了浏览器存储（'1'）；进批注模式、开始写批注都让标记回来；批注模式开着时隐藏会结束批注模式；再点恢复；截图 ${shotFile}`;
   });
 

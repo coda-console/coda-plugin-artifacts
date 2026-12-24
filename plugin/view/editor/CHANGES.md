@@ -8,6 +8,40 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：外框接线修复，没写过的文档打开就是编辑
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts`、`collab/cds/{comments,tune-block}.css`（连同 `comments-css.ts`）、`cds/cds.tsx`，`markdown-editor/src/styles.css` | 悬停的样子只给真有指针的，触屏上点完不留灰底；iPhone 右下那一颗的图标摆正（「层」里每行一颗的样式不再用到它身上）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`whiteboard-editor/src/collab/CommentPins.tsx` | 圈起来的一片，批注卡片贴着整片摆，不盖住角上拉大小的那一颗（`drawnArea`）。 |
+| `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 贴着出的那一层按谁放上去的来挂和收，换掉别人时先叫它收尾；切面板名字后焦点还在；进旧版本时收起开着的块，右上点开先回到现在；底边三颗再点的办法；组字时的键不当回车、Esc；程序滚的不算；按着的控件被换掉、触摸被取消都算松手；藏着的时候内容变短、滚不出来了就自己回来。 |
+| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片只收自己那一张；组字时的 Esc、回车留给输入法；写到一半的再打开，光标在最后。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 拉大圈起来的那一片，写着的字跟着走（`resizeDraft`）。 |
+| `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 「想怎么调」里没发的字和批注草稿一样按文件存（`localDrafts`），发出去只清发的那一段；控件拿掉时放开拖动，旧控件动不了新面板；组字时的键不当快捷键。 |
+| `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`chrome/bottom.ts`、`collab/EmptyBoard.tsx` | 画笔、形状、图片再点的办法；链接那一格、空白板的提示不认组字时的键；接上「想怎么调」的草稿。 |
+| `markdown-editor/src/chrome/find.ts`、`tune.tsx` | 查找只收自己那一层；接上「想怎么调」的草稿。 |
+| `markdown-editor/src/opening.ts`（新）、`document.tsx`、`preview.ts` | 除了标题什么都没写的文档打开就是编辑；人切过预览、编辑的照人的来（只记在这一页里）。 |
+
+## 2026-12-24：「显示批注标记」搬到右上，一颗眼睛
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`icons.ts`、`styles.ts`、`index.ts`、`README.md` | 右上最左加眼睛按钮（睁开／带斜线），名字那一层去掉开关。左上不压右上：名字和那句话挤的时候省略，「重试」留在框里。 |
+| `editor-kit/src/collab/comments.ts` | 从列表点开已经开着的那一条也算点开，藏着的标记回来。 |
+| `markdown-editor/src/chrome/talk.tsx`、`chrome/editor.ts`、`document.tsx`、`main.ts` | 有可藏的标记或正藏着时才交开关。 |
+| `whiteboard-editor/src/chrome/talk.tsx`、`collab/CommentPins.tsx` | 同上；藏起来时只藏标记，开着的气泡留着。 |
+
+## 2026-12-24：恢复和批注发送绑定发起时的内容
+
+- `runtime/src/capabilities.ts`、`editor-kit/src/collab/version-viewer.ts`、`whiteboard-editor/src/services/old-version.ts`：恢复使用同一份列表返回的版本和版本头。
+- `markdown-editor/src/{paragraphs,old-version,document,main}`、`markdown-editor/src/chrome/{editor,tools}.ts`：旧段与同位置的新段落不像时，在选中条确认替换或留两段。
+- `editor-kit/src/collab/comments.ts`、`editor-kit/src/tune/dock.ts`、两个编辑器的 `tune.tsx`：新建、回复、编辑后发送固定文件和收件人；全部发给助手、挪标记失败后重取的列表，换了文件就不再放进来。请重做的状态按收件人显示。
+- 方案采纳前后的等待、白板旧版本收尾与建议发送回执核对原来的文件，避免操作换页后新挂上的编辑器。图片选择器随白板卸下，迟到的系统选择事件不再导入。
+
 ## 2026-12-24：气泡里画面板的那套代码删掉
 
 面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。
@@ -38,6 +72,14 @@
 | `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
 | `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
 | `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
+## 2026-12-24：没确认的改动交给宿主留底
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `live-store/src/engine.ts`、`transport.ts`，`runtime/src/capabilities.ts` | 传输层（`db` 能力）加可选的 `unsent(changes)`：没确认的改动（在途的、攒着没发的，各在哪份文档上改的）变了就说一遍，空的表示都确认了。 |
+| `whiteboard-editor/src/services/sync.ts` | 接上；宿主说页面要走了（window 事件 `openartifacts:leaving`）就马上交攒着的改动。 |
 
 ## 2026-12-24：和底边、选中条合到一起以后补的几处
 
@@ -595,25 +637,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 起点。复制的文件（根目录的 `LICENSE`、`NOTICE`、`tsconfig.json` 和 `packages/`，共 961 个）与上游逐字节一致，见 `SOURCE.md`。
 
-## 2026-12-24：调整面板的三处收尾
-
-- 文档：「调整」收起时，正文回到打开前看的地方，前提是这中间人没自己滚过（正文上的滚轮、手指滑动，或位置变了）、没打字、没从面板去别处（`markdown-editor/src/visit.ts`，新增；`sheet.ts` 的位置多了「还在不在原处」「跟着改动走」；`preview.ts`、`tuning.ts`、`document.tsx`、`tune.tsx`、`tune-desk.ts`、`chrome/tune.tsx` 接上）。和白板一致。
-- 文档：打开面板时把引着的字带过来，改成等正文尺寸稳了再量。手机上块停在底边时，原来量早了，字会留在块后面。
-- 外框：几块面板时，开着的那一块的名字滚到看得见；重画名字那一排时，横向位置等右边的钮装上以后再放回去；放不下时还有名字的一边淡出，和底边那条一样（`editor-kit/src/chrome/mount.ts`）。
-- 提示条让开停在底下的块、浮着的条和升起的框：位置由外框给（`--ca-toast-foot`、`--ca-toast-right`，`place.ts` 的 `toastOf`），`ui/src/layout.tsx` 读这两个值；批注列表里另算右边的那一套删掉（`CommentList.tsx`、`list-host.ts`）。iPhone 上开着批注气泡时原来放回低处，气泡改成从底下升起的框以后会盖住它的回复框，那条规矩删掉（`whiteboard-editor/src/chrome/tools.ts`）。
-- 点的地方和字号补到规矩上（手指 44、鼠标 24、字不小于 11）：手机上批注气泡和清单里的按钮、「发给助手」那个链接（`cds/comments.css`，连同 `comments-css.ts`）；正文旁标记的热区在窄屏往左挪，不让页边切掉（`markdown-editor/src/RemarksView.tsx`）；白板图钉手指点的范围从 36 放到 44，鼠标上不放（`cds/comments.css`）；头像里的字、版本和最近文件那一行的小字提到 11 以上（`cds/cds.tsx`、`CommentViews.tsx`、`chrome/styles.ts`）；看旧版本那一条上中间的时间不接指针，叠着的那一截归左右箭头（`chrome/styles.ts`）。
-- 线程指着的东西删掉以后，从「全部批注」里点那一行照样开得出卡片（写明内容已删除）；原来只标成当前行，什么都不出（`editor-kit/src/collab/CommentViews.tsx`）。
-- 焦点停在图钉上时按 Esc 收得掉开着的那一块（原来批注层把这一下拦在里面，外框收不到）；提示条让开手上的贴身条（`editor-kit/src/collab/cds/layer.tsx`、`chrome/mount.ts`、`chrome/place.ts`）。
-- 提示条在比它窄的页面里收窄，关闭钮加大到点得着（`ui/src/layout.tsx`）。
-- 手机上 `+` 那一层开着时从标记打开一块，那一层跟着收（原来没处摆，盖到左上右上，`chrome/state.ts`）；底中那一句（「看全部」「回到刚才的地方」）让到停在底下的块上面（`chrome/mount.ts`、`styles.ts`）；滑杆整根至少 24 高，手指上的预设钮 44（`cds/comments.css`）。
-- `chrome/mount.ts`：底中那一句遇上贴身条时挪到它上面；提示条让开底中那一句。
-- `chrome/place.ts`：能放的地方比贴身条还矮时，贴身条往上让一点（不盖左上右上那一排），尽量不压停在下面的块。
-- `chrome/mount.ts`：按下不在浮层里、抬手才落到它上面的点按不算数（手机上点一下大件，贴身条弹到指尖下面，会点到「删除」）。
-- `chrome/mount.ts`：面板名字那一排，人横着滑过以后，开着的那个名字只是变了宽窄时不再拉回去。
-- `markdown-editor/src/remarks.ts`：气泡让出的地方变少、浏览器把滚动位置往回夹时，照样算没人滚过，收起后回原处。
-- `collab/CommentViews.tsx`：图钉叠在页边「更多批注」撑大的热区上面。
-- `collab/cds/comments.css`：页边「更多批注」的热区，手指点时往外撑 20（原来 8），够到 44。
-
 ## 2026-12-24：左上名字那一层补齐
 
 路径相对 `packages/`。
@@ -621,3 +644,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/mount.ts`、`chrome/styles.ts` | 名字那一层列出最近改过的文件，点了直接换过去；名字太长时中间省略；出事的那句话点开在下面写全；底边和选中条横着能滑时两头渐隐；批注气泡开着时点正文只收气泡。 |
+
+## 2026-12-24：新布局预览里看着不对的三处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/pins.ts`、`collab/CommentViews.tsx` | 批注标记和面板标记先挑不压字的一边：右下、右上、左下、左上。现在那一边还空着就不换，挪、缩时不来回跳；四边都占着才压。原来只按屏幕高度决定放上放下。给了 `obstacles` 的编辑器才这样，别的照旧。 |
+| `whiteboard-editor/src/collab/pin-room.ts`（新增）、`collab/CommentPins.tsx` | 白板上要躲开的：画出来的每一行字，和左上、右上两块。 |
+| `editor-kit/src/chrome/place.ts`、`chrome/mount.ts`、`chrome/styles.ts` | 看旧版本那一条只留时间还放不下时，日期叠到几点上面，两行小字。 |
+| `whiteboard-editor/src/lib/opening.ts` | 打开时再缩不到 15% 就能全露出来的，缩一点居中；要缩得更多的照旧按 0.6875 从左上角摆起。 |
