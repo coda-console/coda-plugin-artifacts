@@ -56,6 +56,8 @@ export const CHROME_CSS = `
 .cc-touch .cc-bar { height: 44px; padding: 0 4px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
 /* 看旧版本而地方不够：间距收紧，「回到这一版」「看现在的」不用滑就看得到。 */
 .cc-bar.cc-tight { padding: 0 3px; }
+.cc-bar .cc-b.cc-two { flex-direction: column; gap: 0; white-space: pre; font-size: 12px; line-height: 14px; }
+.cc-bar .cc-b.cc-two.cc-many { font-size: 11px; line-height: 10px; }
 .cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
 .cc-bar.cc-tight .cc-sep { margin: 0 1px; }
 /* 手指点的按钮不缩小：两颗箭头往中间那行字上叠一点。 */

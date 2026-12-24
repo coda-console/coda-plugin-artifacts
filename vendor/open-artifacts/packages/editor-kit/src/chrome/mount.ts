@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -339,17 +339,22 @@ export const mountChrome: MountChrome = (options) => {
   }
 
   /**
-   * 放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间。「回到这一版」「看现在的」要不用滑就看得到。
+   * 放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间、日期叠到几点上面、年份再单占一行。「回到这一版」「看现在的」要不用滑就看得到。
    * 窄的时候一开始就用图标。
    */
   function drawReview(available: number): void {
     const labels = shorterLabels(review!.label);
+    labels.push(...stackedLabels(labels.at(-1)!));
     const steps: [number, boolean][] = [[0, false], ...labels.map((_, i): [number, boolean] => [i, true])];
     if (!layout.wide) steps.shift();
     for (const [i, small] of steps) {
       const groups = reviewGroups(review!, labels[i]!, small);
       const nodes = drawGroups(bar, barDrawn, groups);
       bar.classList.toggle('cc-tight', small);
+      const lines = labels[i]!.split('\n').length;
+      const when = bar.querySelector('[data-id="version"]')!;
+      when.classList.toggle('cc-two', lines > 1);
+      when.classList.toggle('cc-many', lines > 2);
       fitInto(available, nodes, groups);
       if (bar.scrollWidth <= bar.clientWidth) return;
     }
