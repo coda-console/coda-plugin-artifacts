@@ -742,6 +742,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。之后的改动照平时排在它后面。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
+| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。在它有答复之前不发新的批，之后的改动排在它后面（`flush` 有新改动在等时催它再交一次、不等结果，`retry` 也催）；传输层以带 `held` 的错误交回的批（排在它后面、一次没发）并回待发。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
 | `live-store/src/transport.ts`、`runtime/src/capabilities.ts` | `write` 加第二个参数 `again`：这个数组交过、没有答复；能认出来的存储不能写两遍。 |
 | `whiteboard-editor/src/services/sync.ts` | 把 `again` 传给 `db.write`。 |

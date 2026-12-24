@@ -8,6 +8,8 @@ export function wireGate() {
   const streams = new Set(); // 现在开着的事件流，cut() 掐断它们
   let gating = false;
   let lose = 0;
+  const refusals = []; // 接下来几个写请求的下场，先到先得
+  const reached = []; // 到了模块、模块收下的写请求体
   const wait = (label, signal) => {
     if (!gating) return Promise.resolve();
     return new Promise((resolve, reject) => {
@@ -56,7 +58,13 @@ export function wireGate() {
     }
     const name = url.slice(url.lastIndexOf('/') + 1).split('?')[0];
     await wait(`发 ${name}`, init.signal);
+    const how = name === 'write' ? refusals.shift() : undefined;
+    if (how === '断') throw new TypeError('断开');
+    // 平台挡下的（没有模块的错误码）和模块自己说现在不行，页面的认法不一样。
+    if (how === '平台忙') return new Response('忙', { status: 429 });
+    if (how === '模块忙') return Response.json({ error: { code: 'unavailable', message: '忙' } }, { status: 503 });
     const response = await inner(input, init);
+    if (name === 'write' && response.ok) reached.push(JSON.parse(init.body));
     if (lose > 0 && name === 'write') {
       lose -= 1;
       throw new TypeError('回执丢了');
@@ -86,6 +94,9 @@ export function wireGate() {
       for (const one of gone) queue.splice(queue.indexOf(one), 1), one.go();
       return gone.length;
     },
+    refuse: (...hows) => refusals.push(...hows),
+    refusals: () => refusals.length,
+    reached: () => reached,
     /** 下一个写请求交给了模块，回执丢掉。 */
     loseNextReceipt: () => (lose += 1),
     /** 掐断事件流（页面按位置接着连）；回答掐了几条。 */
