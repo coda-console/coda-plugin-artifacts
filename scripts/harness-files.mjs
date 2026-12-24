@@ -110,6 +110,8 @@ async function start({ hash = '', ...view }) {
   const tab = await chrome.page(view);
   await tab.goto(`${url}#${hash}`);
   await until('画出来', () => tab.evaluate('Boolean(window.ready)'));
+  // 等第一帧画完：宽屏还是窄屏在那一帧里才量出来，之前点，按下和松开之间会重排，落在两样东西上。
+  await tab.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
   const { evaluate } = tab;
   const text = JSON.stringify;
   return Object.assign(tab, {
