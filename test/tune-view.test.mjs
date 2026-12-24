@@ -361,6 +361,29 @@ test('弹成浮窗：要用的都带在 args 里，每次一张新票；浮窗�
   assert.deepEqual(page.panels.open(proposal).state().inputs, { gravity: 1800, crisp: 0 }, '浮窗里还原了，这里也停回原处');
   await waitFor(() => page.trying() === null, '效果没了');
 
+  // 撤销的步子跟着来回：页内改的带得出去，浮窗里采纳的回来退得了。
+  page.params.set({ jumpSpeed: 700 });
+  const taken = [];
+  globalThis.coda.open = async (to) => void taken.push(to);
+  await page.live.float({ ...page.panels.carry(), steps: await page.params.steps() });
+  const float = await view.open();
+  float.params.merge(structuredClone(taken[0].args.steps));
+  const there = float.panels.open(proposal);
+  there.set({ gravity: 3000 });
+  await waitFor(() => there.state().ready, '算好了');
+  await there.adopt();
+  assert.equal(float.params.undoes(), proposal);
+  await home({ view: page.live.view, act: 'keep', proposal, inputs: null, steps: await float.params.steps() });
+  await waitFor(() => heard.page.length === 2, '带回来了');
+  page.params.merge(heard.page[1].steps);
+  assert.equal(page.params.undoes(), proposal);
+  const value = (name) => Object.fromEntries(page.params.entries())[name];
+  await waitFor(() => value('gravity') === 3000, '采纳的到了');
+  page.params.undo();
+  assert.deepEqual([value('gravity'), value('jumpSpeed'), page.params.undoes()], [1800, 700, null]);
+  page.params.undo();
+  assert.deepEqual([value('jumpSpeed'), page.params.canUndo()], [620, false]);
+
   page.close();
   await waitFor(async () => (await home({ view: page.live.view, act: 'panel' })).there === false, '那一页关了，照实说');
 });

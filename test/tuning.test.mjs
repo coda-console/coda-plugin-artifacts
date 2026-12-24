@@ -426,4 +426,9 @@ test('浮窗的票只认头一页：没收到回答再交一次还是它，别�
     assert.equal((await act('home', body)).body.error.code, 'invalid', JSON.stringify(body).slice(0, 80));
   }
   assert.deepEqual((await act('home', { view: 'v', act: 'keep' })).body, { there: false });
+  const step = { id: 's1', at: 1, moved: 1, undone: false, by: 'p', pairs: [['gravity', 1800, null]] };
+  assert.deepEqual((await act('home', { view: 'v', act: 'keep', steps: [step] })).body, { there: false });
+  for (const steps of [{}, [null], [{ ...step, id: 1 }], [{ ...step, at: '1' }], [{ ...step, undone: 1 }], [{ ...step, by: 1 }], [{ ...step, pairs: [['a', 1]] }], [{ ...step, pairs: [['a', {}, 1]] }], [{ ...step, pairs: [['a', 'x'.repeat(17_000), 1]] }]]) {
+    assert.equal((await act('home', { view: 'v', act: 'keep', steps })).body.error.code, 'invalid', JSON.stringify(steps).slice(0, 80));
+  }
 });

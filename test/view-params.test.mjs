@@ -9,15 +9,15 @@ const fail = (code) => Object.assign(new Error(code), { code });
 const docsOf = (values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [`keys/${name}`, { value }]));
 
 /** 假模块。plan() 决定下一次写怎样：'ok'、'before'（没到）、'after'（写了，回答丢了）；事件攒在 queue 里，deliver() 交一条。 */
-function fake(values, { plan = () => 'ok', auto = true } = {}) {
+function fake(values, { plan = () => 'ok', auto = true, clock } = {}) {
   const store = new Map(Object.entries(values));
   const events = [];
   const at = { epoch: 'e1', seq: 0, version: 1 };
   const batches = [];
   const reports = [];
   let queue = [];
-  const page = connectParams({
-    isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs: [1, 2], settleMs: 200 }, report: (event) => reports.push(event),
+  const connect = () => connectParams({
+    isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs: [1, 2], settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
     async write(writes) {
       batches.push(writes);
       await sleep(0);
@@ -29,6 +29,8 @@ function fake(values, { plan = () => 'ok', auto = true } = {}) {
       return { epoch: at.epoch, seq: at.seq };
     },
   });
+  const page = connect();
+  const pages = [page];
   function commit(changes) {
     for (const [name, value] of Object.entries(changes)) value === undefined ? store.delete(name) : store.set(name, value);
     at.seq += 1;
@@ -42,9 +44,16 @@ function fake(values, { plan = () => 'ok', auto = true } = {}) {
     values: () => Object.fromEntries(store),
     seen: () => Object.fromEntries(page.capability.entries()),
     deliver(count = 1) {
-      for (const event of queue.splice(0, count)) page.take(event);
+      for (const event of queue.splice(0, count)) for (const one of pages) one.take(event);
     },
     late: (event) => page.take(event),
+    /** 同一份文件的另一页（弹出去的浮窗）。 */
+    join() {
+      const other = connect();
+      other.take(snapshot());
+      pages.push(other);
+      return other;
+    },
     snapshot,
     /** 断开再连：没到的事件不要了，重取快照。restart 为真换一个进程。 */
     reconnect(restart = false) {
@@ -274,4 +283,218 @@ test('随机：下一次撤销退的是谁的，说的和真退的一样；重�
     mod.page.close();
   }
   for (const [what, times] of Object.entries(met)) assert.ok(times > 20, `${what} 只碰到 ${times} 次`);
+});
+
+/** 带过去：和真的一样经过一次 JSON。 */
+const carry = async (from, to) => to.merge(JSON.parse(JSON.stringify(await from.steps())));
+const counter = () => {
+  let now = 0;
+  return () => (now += 1);
+};
+
+test('步子带来带去：同一步以后动过的那份为准，带两遍也只算一步；又做了新的，更早撤的就不能重做', async () => {
+  const mod = fake({ a: 1, b: 1 }, { clock: counter() });
+  const { capability: page } = mod.page;
+  const { capability: float } = mod.join();
+  page.place('板').fill(docsOf({ a: 1 }), docsOf({ a: 2 }));
+  mod.commit({ a: 2 });
+  await carry(page, float);
+  assert.equal(float.undoes(), '板', '页内采纳的，弹出去也认得是谁的');
+  float.undo();
+  await float.settled();
+  assert.deepEqual(mod.values(), { a: 1, b: 1 });
+  await carry(float, page);
+  assert.deepEqual([page.canUndo(), page.canRedo()], [false, true], '那边退掉了，这边不再有得退');
+  page.redo();
+  await page.settled();
+  await carry(float, page); // 晚到的旧样子
+  await carry(float, page);
+  assert.deepEqual([page.canUndo(), page.canRedo(), page.undoes()], [true, false, '板']);
+  assert.equal((await page.steps()).length, 1);
+  page.undo();
+  await page.settled();
+  float.set({ b: 9 });
+  await float.settled();
+  await carry(float, page);
+  assert.equal(page.canRedo(), false);
+  assert.equal(page.undo(), true);
+  await page.settled();
+  assert.deepEqual([mod.values(), page.canUndo()], [{ a: 1, b: 1 }, false]);
+});
+
+test('带走的时候：没弄清的采纳等一下，等不到就不带；新加的参数退得掉；装不下的从最早的不带起', async () => {
+  const mod = fake({ a: 1 });
+  const { capability: page } = mod.page;
+  page.set({ a: 2 });
+  const place = page.place('板');
+  const waiting = page.steps();
+  await new Promise((resolve) => setTimeout(resolve, 10)); // 真的隔一会儿才知道写进去了
+  mod.commit({ a: 2, z: 5 });
+  place.fill(docsOf({ a: 2 }), docsOf({ a: 2, z: 5 }));
+  assert.deepEqual((await waiting).map((one) => [one.by, one.undone, one.pairs]), [['板', false, [['z', null, 5]]], [undefined, false, [['a', 1, 2]]]]);
+  const { capability: float } = mod.join();
+  await carry(page, float);
+  float.undo();
+  await float.settled();
+  assert.deepEqual(mod.values(), { a: 2 });
+  const open = page.place('板');
+  assert.equal((await page.steps()).length, 2, '一直没弄清的不带，别的照带');
+  // 占着位的时候那边的步子合进来：位子还在，先后不乱。
+  float.set({ a: 3 });
+  await float.settled();
+  await carry(float, page);
+  assert.equal(page.undo(), true);
+  await page.settled();
+  assert.equal(mod.values().a, 2, '那边后做的先退');
+  assert.equal(page.undo(), 'waiting');
+  assert.equal(page.canRedo(), true);
+  // 填上了：它排在撤掉的那一步之前，那一步照样能重做；之后再采纳一次，就不能了。
+  mod.commit({ a: 2, y: 1 });
+  open.fill(docsOf({ a: 2 }), docsOf({ a: 2, y: 1 }));
+  assert.deepEqual([page.canRedo(), page.undoes()], [true, '板']);
+  const again = page.place('板');
+  mod.commit({ a: 2, y: 2 });
+  again.fill(docsOf({ a: 2, y: 1 }), docsOf({ a: 2, y: 2 }));
+  assert.equal(page.canRedo(), false);
+
+  const long = fake({ a: '', b: '' });
+  for (let n = 0; n < 9; n += 1) long.page.capability.set({ a: `${n}`.repeat(4000) });
+  const steps = await long.page.capability.steps();
+  assert.ok(JSON.stringify(steps).length <= 16 * 1024);
+  assert.deepEqual(steps.map((one) => one.pairs[0][2][0]), ['8', '7']);
+});
+
+/** 照这些步子一路退到底，每退一步哪一步、剩下什么。 */
+function trail(steps, values) {
+  const out = [];
+  let now = { ...values };
+  for (const { id, pairs } of steps.filter((one) => !one.undone).sort((a, b) => b.at - a.at)) {
+    const back = pairs.filter(([name, , after]) => (now[name] ?? null) === after);
+    if (back.length === 0) continue;
+    now = { ...now, ...Object.fromEntries(back.map(([name, before]) => [name, before])) };
+    out.push([id, now]);
+  }
+  return out;
+}
+
+test('随机：两页同时做、采纳、撤、重做，随便带来带去：撤的总是还撤得了的里面最后做的；带齐了两页一样，全退掉再全重做回到原样', async () => {
+  const drive = async (seed) => {
+    const roll = dice(seed * 53);
+    const mod = fake({ a: 0, b: 0, c: 0, 'x/y': 0 }, { clock: counter() });
+    const pages = [mod.page.capability, mod.join().capability];
+    let late = 0; // 重做回来的上面还有别处做的
+    const back = async (page, what) => {
+      if (!page[what]()) return false;
+      await page.settled();
+      const [moved, ...rest] = await page.steps();
+      const over = rest.filter((one) => !one.undone && one.at > moved.at);
+      if (what === 'undo') assert.deepEqual([moved.undone, over], [true, []], `种子 ${seed}：退的不是最后做的`);
+      else late += over.length > 0 ? 1 : 0;
+      return true;
+    };
+    for (let step = 0; step < 30; step += 1) {
+      const at = roll(2);
+      const page = pages[at];
+      const what = roll(8);
+      const next = Object.fromEntries(NAMES.filter(() => roll(2)).map((name) => [name, roll(4)]));
+      if (what < 2) page.set(next);
+      else if (what === 2) {
+        const place = page.place('板');
+        const before = page.docs();
+        mod.commit(next);
+        place.fill(before, page.docs());
+      } else if (what < 5) await back(page, 'undo');
+      else if (what < 7) await back(page, 'redo');
+      else await carry(page, pages[1 - at]);
+      await page.settled();
+    }
+    await carry(pages[0], pages[1]);
+    await carry(pages[1], pages[0]);
+    const all = await pages[0].steps();
+    assert.deepEqual(trail(all, mod.values()), trail(await pages[1].steps(), mod.values()), `种子 ${seed}：带齐了两页不一样`);
+    await carry(pages[1], pages[0]);
+    assert.deepEqual(await pages[0].steps(), all, `种子 ${seed}：再带一遍变了`);
+    const start = mod.values();
+    let count = 0;
+    while (await back(pages[0], 'undo')) count += 1;
+    for (let n = 0; n < count; n += 1) assert.equal(await back(pages[0], 'redo'), true, `种子 ${seed}：重做不回来`);
+    assert.deepEqual(mod.values(), start, `种子 ${seed}：没回到原样`);
+    return late;
+  };
+  const late = (await Promise.all(Array.from({ length: 400 }, (_, seed) => drive(seed + 1)))).reduce((sum, one) => sum + one, 0);
+  assert.ok(late > 10, `碰上「重做的上面还有别处做的」${late} 次`);
+});
+
+test('随机：在两页之间来回带着做、撤、重做，和一直在一页里一样', async () => {
+  let moved = 0;
+  for (let seed = 1; seed <= 60; seed += 1) {
+    const roll = dice(seed * 31);
+    const mod = fake({ a: 0, b: 0, c: 0, 'x/y': 0 });
+    const pages = [mod.page.capability, mod.join().capability];
+    let here = 0;
+    const kept = [mod.seen()];
+    let at = 0;
+    for (let step = 0; step < 40; step += 1) {
+      const params = pages[here];
+      const what = roll(7);
+      if (what < 3) {
+        const next = Object.fromEntries(NAMES.filter(() => roll(2)).map((name) => [name, roll(4)]));
+        if (params.set(next)) kept.splice(at += 1, Infinity, { ...kept[at - 1], ...next });
+      } else if (what === 3) {
+        const can = at < kept.length - 1;
+        assert.equal(params.redo(), can, `种子 ${seed} 第 ${step} 步：重做`);
+        if (can) at += 1;
+      } else if (what < 6) {
+        const can = at > 0;
+        assert.equal(params.undo(), can, `种子 ${seed} 第 ${step} 步：撤销`);
+        if (can) at -= 1;
+      } else {
+        await params.settled();
+        await carry(params, pages[1 - here]);
+        here = 1 - here;
+        moved += 1;
+      }
+      assert.deepEqual(Object.fromEntries(pages[here].entries()), kept[at], `种子 ${seed} 第 ${step} 步`);
+    }
+    await pages[here].settled();
+    assert.deepEqual(mod.values(), kept[at], `种子 ${seed} 文件里`);
+  }
+  assert.ok(moved > 200);
+});
+
+test('随机：两页同时各做各的，合到一起按做的先后一步步退回最初，再一步步重做回来', async () => {
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const roll = dice(seed * 17);
+    const mod = fake({ a: 0, b: 0, c: 0, 'x/y': 0 }, { clock: counter() });
+    const pages = [mod.page.capability, mod.join().capability];
+    const kept = [mod.seen()];
+    let value = 1;
+    for (let step = 0; step < 12; step += 1) {
+      const from = roll(2);
+      const next = Object.fromEntries(NAMES.filter(() => roll(2)).map((name) => [name, value++]));
+      if (roll(2)) pages[from].set(next);
+      else if (Object.keys(next).length > 0) {
+        const place = pages[from].place('板');
+        const before = pages[from].docs();
+        mod.commit(next);
+        place.fill(before, pages[from].docs());
+      }
+      await pages[from].settled();
+      if (Object.keys(next).length > 0) kept.push(mod.seen());
+      if (roll(4) === 0) await carry(pages[from], pages[1 - from]);
+    }
+    const last = roll(2);
+    await carry(pages[1 - last], pages[last]);
+    const params = pages[last];
+    for (let at = kept.length - 2; at >= 0; at -= 1) {
+      assert.equal(params.undo(), true, `种子 ${seed}`);
+      assert.deepEqual(Object.fromEntries(params.entries()), kept[at], `种子 ${seed}：退到第 ${at} 步`);
+    }
+    assert.equal(params.undo(), false);
+    for (const one of kept.slice(1)) {
+      assert.equal(params.redo(), true);
+      assert.deepEqual(Object.fromEntries(params.entries()), one, `种子 ${seed}：重做`);
+    }
+    await params.settled();
+  }
 });

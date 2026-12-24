@@ -977,6 +977,69 @@ step('采纳了就地退：「还原」那颗换成「撤销」，数、文件�
   await seenIs('gravity', 1800);
 });
 
+step(`撤销跟着浮窗来回：浮窗里采纳的，${IOS ? '关掉' : '停回'}以后页内退得了；页内采纳的，弹出去浮窗里退得了；两边都改过，按做的先后一步步退`, async () => {
+  const start = await onDisk();
+  const press = (name) => inFloat(() => click('.cds-tune-actions button', name));
+  const canPress = (name) => inFloat(() => until(`脚上有「${name}」`, async () => (await each('.cds-tune-actions button')).includes(name)));
+  const home = async () => {
+    await inFloat(() => click(IOS ? '[data-id="close"]' : '[data-id="back"]'));
+    await floatClosed('浮窗收了');
+  };
+  const jumpTo = async (value) => {
+    await click('[data-value="jumpSpeed"]');
+    await frame.type(String(value));
+    await frame.key('Enter');
+    await until('写进文件', async () => (await onDisk()).jumpSpeed === value);
+  };
+  /** 文件、清单、画面都是这两个数，别的没动。 */
+  const all = async (gravity, jumpSpeed) => {
+    const now = JSON.stringify({ ...start, gravity, jumpSpeed });
+    await until(`文件是 ${gravity}、${jumpSpeed}`, async () => { const text = JSON.stringify(await onDisk()); return text === now || Promise.reject(new Error(text)); });
+    await wordIs('gravity', String(gravity));
+    await wordIs('jumpSpeed', String(jumpSpeed));
+    await seenIs('gravity', gravity);
+    await seenIs('jumpSpeed', jumpSpeed);
+  };
+
+  await inFloat(() => gravityTo(2400));
+  await press('采纳');
+  await all(2400, 620);
+  await home();
+  await shot('浮窗里采纳的带回来了');
+  await act('undo');
+  await all(1800, 620);
+  await act('redo');
+  await all(2400, 620);
+  await act('undo');
+  await all(1800, 620);
+
+  await openPanel();
+  await gravityTo(2600);
+  await click('.cds-tune-block button', '采纳');
+  await all(2600, 620);
+  await popOut(screen);
+  await canPress('撤销');
+  await shotFloat('页内采纳的带出去了');
+  await press('撤销');
+  await all(1800, 620);
+
+  // 页内、浮窗、页内各改一步，再合到一起。
+  await jumpTo(700);
+  await inFloat(() => gravityTo(2400));
+  await press('采纳');
+  await all(2400, 700);
+  await jumpTo(800);
+  await home();
+  await all(2400, 800);
+  for (const now of [[2400, 700], [1800, 700], [1800, 620]]) {
+    await act('undo');
+    await all(...now);
+  }
+  await openPanel();
+  await popOut(screen);
+  await canPress('还原');
+});
+
 step(IOS ? '关掉浮窗：画面回到文件里的，参数页接着用刚才的数' : '停回右边：参数页上那一块开了，接着用刚才的数；浮窗收了', async () => {
   await inFloat(() => gravityTo(2900));
   await seenIs('gravity', 2900);
