@@ -12,7 +12,6 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
 import { Button, cn, Icon } from './cds/cds.tsx';
-import { headRoom } from './cds/comment-card.tsx';
 
 /** Opens the card's folded reply box (`null`: it is not folded): the panel then has the button for it beside its own. */
 export const PanelAnswer = createContext<(() => void) | null>(null);
@@ -430,7 +429,7 @@ function useClearOfFoot(root: { current: HTMLElement | null }): void {
       if (held || !(target instanceof Element) || !el.contains(target)) return;
       const control = target.closest('.cds-tune-control');
       if (!control) return;
-      const top = region.getBoundingClientRect().top + Math.max(EDGE, headRoom(region));
+      const top = region.getBoundingClientRect().top + EDGE;
       const line = foot.getBoundingClientRect().top;
       const piece = control.getBoundingClientRect().height <= line - top ? control : (target.closest('label') ?? target);
       const box = piece.getBoundingClientRect();
@@ -492,7 +491,7 @@ export function TunePanel({ paint = (value) => value, rootRef, ...props }: TuneP
     const region = regionOf(el);
     if (!el || !region) return;
     const view = region.getBoundingClientRect();
-    const top = view.top + Math.max(EDGE, headRoom(region));
+    const top = view.top + EDGE;
     const from = (node: Element | null | undefined): number => (node ? node.getBoundingClientRect().top - top : 0);
     const missing = el.getBoundingClientRect().bottom - view.bottom;
     if (missing <= LITTLE) return;

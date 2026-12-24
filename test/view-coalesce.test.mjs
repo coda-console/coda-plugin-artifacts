@@ -1,18 +1,10 @@
-// 一次交出多条批注合成一行、收尾时说的话（vendor/…/whiteboard-editor/src/collab/ask-group.ts）和按会话分开的在途读取（editor-kit 的 coalesce.ts）：
-// 两个都是不引别的包的纯模块，这里直接载入 .ts 源码跑。这一行什么时候收尾看条目（test/view-restore.test.mjs 的 itemOutcomes，整条路在测试台里走）。
+// 按会话分开的在途读取（editor-kit 的 coalesce.ts）：不引别的包的纯模块，这里直接载入 .ts 源码跑。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const dir = fileURLToPath(new URL('../vendor/open-artifacts/packages/whiteboard-editor/src/collab/', import.meta.url));
-const { outcomeLabel } = await import(`${dir}ask-group.ts`);
-const { createCoalescedReader } = await import(`${dir}../../../editor-kit/src/collab/coalesce.ts`);
-
-test('收尾的话：只有「未处理 / 已处理」两种；有几条没处理成就写出来', () => {
-  assert.equal(outcomeLabel(0), '已处理');
-  assert.equal(outcomeLabel(1), '已处理，其中 1 条没处理成');
-  assert.equal(outcomeLabel(3), '已处理，其中 3 条没处理成');
-});
+const dir = fileURLToPath(new URL('../vendor/open-artifacts/packages/editor-kit/src/collab/', import.meta.url));
+const { createCoalescedReader } = await import(`${dir}coalesce.ts`);
 
 test('在途标记跟着会话走：旧会话的读取结束不影响新会话；同一会话读的当中又来请求，读完再读一次', async () => {
   const read = createCoalescedReader();
