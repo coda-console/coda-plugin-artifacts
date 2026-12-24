@@ -2015,6 +2015,17 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
   };
   try {
     if (wide) await size(760);
+    // 引文贴着顶上、靠右：点标记打开，关闭键不在右上「批注」底下。
+    await open('# 访客进入办公区需要先在前台登记并佩戴访客证\n\n正文。\n');
+    const top = await remark('佩戴访客证', '标题太长');
+    await corners();
+    await pressMark(top);
+    await until('气泡开了', async () => (await cards()).length === 1);
+    await sleep(500);
+    await clear('引文贴着顶上的批注');
+    await shot('bubble-top');
+    await fold();
+
     await open(PANEL_DOC);
     await closes(await remark('影响办公', '能不能短一点'), '普通批注');
 
