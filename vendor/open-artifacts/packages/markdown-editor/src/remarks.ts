@@ -232,11 +232,10 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     sheet?.light(id && !layout.getState().aside ? keeper.at(id) : null);
   };
   let bringing = 0;
-  /** 让开着的那条说的字露在气泡没盖住的地方。没画出来的行高是估的，所以滚完再量一两次。 */
+  /** 让开着的那条说的字露在气泡没盖住的地方。一次滚到位，不隔几帧再量再滚：这中间人自己滚走了，会又被拉回来。 */
   const bring = (): void => {
     const turn = ++bringing;
-    let tries = 4;
-    const step = (): void => {
+    requestAnimationFrame(() => {
       const id = openId();
       const range = id && keeper.at(id);
       if (turn !== bringing || stopped) return;
@@ -253,12 +252,12 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
       const { scroller } = sheet;
       const from = scroller.scrollTop;
       const back = borrowed?.scroller === scroller ? borrowed.back : sheet.spot();
-      scroller.scrollTop = from + quote.top - wanted;
-      if (scroller.scrollTop === from) return;
-      borrowed = { scroller, back, at: scroller.scrollTop };
-      if ((tries -= 1) > 0) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+      const y = page.getBoundingClientRect().top + wanted;
+      sheet.put(range.from, y);
+      // 预览里引着的字开头可能是没画出来的记号，认的是整块的顶：按这段字自己再对一下。
+      scroller.scrollTop += (sheet.box(range)?.top ?? y) - y;
+      if (scroller.scrollTop !== from) borrowed = { scroller, back, at: scroller.scrollTop };
+    });
   };
   const makeRoom = (): void => {
     const height = isOpen() && docked() ? card + EDGE + Math.max(0, page.clientHeight - layout.getState().height) : 0;
