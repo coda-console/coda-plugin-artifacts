@@ -387,6 +387,9 @@ export function putBack(before: string, after: string, range: TextRange): PutBac
     if (at === 0) return { from: now[0]!.from, to: now[0]!.from, insert: words + below };
     const from = now[at - 1]!.to;
     if (at === now.length) return { from, to: from, insert: above + words };
+    // 剩下的那截空是原来它上面的：放在空的下面，自己带上原来下面的。
+    const [gap, next] = [after.slice(from, now[at]!.from), now[at]!.from];
+    if (!own && gap === above && gap !== below) return { from: next, to: next, insert: words + below };
     return { from, to: own ? now[at]!.from : from, insert: above + words + (own ? below : '') };
   }
 }

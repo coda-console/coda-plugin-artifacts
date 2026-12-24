@@ -8,6 +8,24 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：文档的底边、选中条、旧版本接到外框上
+
+规矩见仓库的 `docs/design.md`。路径相对 `packages/markdown-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `chrome/tools.ts`、`chrome/versions.ts`、`chrome/editor.ts`、`main.ts` | 底边、选中条、手机上贴着键盘的一排、版本列表、看旧版本那一条都交给外框。文档没打开时也挂着，要什么现问（`Desk`）。换掉骨架里薄的那份。 |
+| `chrome/bar.ts` | 窄的时候链接、列表、粗体依次收进「标题」那一层；预览里选了字多一颗「复制」。 |
+| `paragraphs.ts`（新增） | 正文切成一段一段（列表每项、表格、代码块各算一段），新旧两份对起来；`putBack` 认旧的几段现在在哪、放回去改哪几处，认不准的不写。 |
+| `old-version.ts`（新增） | 交给公用控制器的那几样：先把打了一半的存一次再看；「恢复这一段」写进现在的正文，算普通的一步，能撤销。 |
+| `old-view.ts`（新增） | 那一版的正文，只读，盖在现在的上面；滚到哪认内容；点一段、选几个字就选中那几整段；「和现在比」用看效果的那套记号。 |
+| `effect.ts`、`preview-marks.ts`、`preview.ts` | 画记号的几个函数拿出来给旧版本用；占位上写什么由调用的一方给。 |
+| `sheet.ts` | 顶上留多少白按正文的内边距算，不再写死；加「滚到这么高」「这一点是哪一段」；旁边停了一块、变宽变窄时眼前头一段留在原处。 |
+| `document.tsx` | 预览、编辑的切换归文档自己；光标、键盘、选中的字都让开外框盖住的地方；切到编辑时光标放在眼前。看着旧版本时现在的那份照收，画面不动。 |
+| `remarks.ts`、`RemarksView.tsx` | 选了字以后的那颗「说一句」挪到选中条上。看旧版本时标记和气泡收起，列表留着，点一条就回到现在。 |
+| `styles.css` | 正文的头尾按 `--ca-covered-*`、键盘的高度留白，最后一行滚得到浮着的按钮上面。 |
+| `Versions.tsx`、`folded.ts`、`chrome/interim.css` | 删掉：旧版本面板、它的对比、过渡样式。 |
+
 ## 2026-12-24：刚给的面板不说变过；紧凑排法按这一块自己的高度
 
 路径相对 `packages/`。
@@ -26,7 +44,7 @@
 - `editor-kit/src/collab/`：批注列表可以画进外框给的地方（新增 `list-host.ts`；改 `CommentList.tsx`、`comment-layout.ts`）；事件盾拦下的按下和 Esc 转告外框（`cds/layer.tsx`）。
 - `whiteboard-editor/src/App.tsx` 不再画左上的名字牌（`BoardPill`），文件名和缩放由外框接手；缩放菜单里的其余几项、跳到分区、只读标记暂时没有入口。
 - `main.tsx`、`main.ts` 挂上和拆掉外框。
-- `chrome/interim.css`：旧底栏、正文的头尾给外框让位的过渡样式，工具搬进外框以后删。
+- `chrome/interim.css`：旧底栏、正文的头尾给外框让位的过渡样式，工具搬进外框以后删（文档的已删）。
 - 接口补的三处实现了（`chrome/items.ts`、`mount.ts`）：`disabled` 给一句原因的写进悬停提示和读屏说明；层开着时点过、填过就再问一次 `rows()`；`menu` 收 `() => Rows`。
 - 白板「看全部」和打开时让出的边，现在按外框盖住的地方算（顶上不小于原来的 56）。
 - Esc：开着的层最先收；卡片、输入框、选中的东西自己用掉的不再往下走；这一下传完没人用掉，才收那一块（`editor-kit/src/chrome/mount.ts`）。

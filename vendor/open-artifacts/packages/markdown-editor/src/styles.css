@@ -1,5 +1,5 @@
 /* 文档编辑器的样式。颜色先用客户端给的（--coda-*），没有时按系统的深浅色取自己的。
- * 前两份是 ui、editor-kit 的（版本面板、确认框、提示；批注的卡片在 shadow root 里，自带样式）。Tailwind 会把标题、列表、链接还原成素的，预览要的样子下面都写明。 */
+ * 前两份是 ui、editor-kit 的（确认框、提示；批注的卡片在 shadow root 里，自带样式）。Tailwind 会把标题、列表、链接还原成素的，预览要的样子下面都写明。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 @source "./";
@@ -24,10 +24,6 @@
   --md-effect: rgba(234, 179, 8, 0.26);
   --md-effect-line: #ca8a04;
   --md-quoted: rgba(174, 115, 3, 0.16);
-  --md-old-mark: rgba(215, 0, 21, 0.2);
-  --md-old-line: rgba(215, 0, 21, 0.07);
-  --md-new-mark: rgba(26, 127, 55, 0.24);
-  --md-new-line: rgba(26, 127, 55, 0.09);
   --md-float: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 @media (prefers-color-scheme: dark) {
@@ -44,10 +40,6 @@
     --md-theirs-line: #c084fc;
     --md-fresh: rgba(192, 132, 252, 0.26);
     --md-quoted: rgba(234, 170, 40, 0.22);
-    --md-old-mark: rgba(255, 105, 97, 0.34);
-    --md-old-line: rgba(255, 105, 97, 0.12);
-    --md-new-mark: rgba(60, 200, 110, 0.32);
-    --md-new-line: rgba(60, 200, 110, 0.11);
     --md-float: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
   }
 }
@@ -62,8 +54,10 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
   --md-left: 16px;
   --md-right: var(--md-gutter-narrow);
   --md-mark-right: 5px;
-  /* 正文底下留的白：贴底的气泡开着时再让出它那么高（--md-card，remarks.ts 给）。 */
-  --md-foot: calc(40px + env(safe-area-inset-bottom, 0px) + var(--md-card, 0px));
+  /* 左上、右上和底边浮在正文上，正文的头尾让开它们（--ca-covered-* 由界面外框写在内容元素上）；
+     底下再让出键盘（--md-keys）和贴底的气泡（--md-card，remarks.ts 给）那么高，最后一行滚得到它们上面。 */
+  --md-head: calc(var(--ca-covered-top, 0px) + 8px);
+  --md-foot: calc(40px + var(--ca-covered-bottom, 0px) + var(--md-keys, 0px) + var(--md-card, 0px));
   position: relative;
   height: 100%;
   background: var(--md-page);
@@ -75,7 +69,7 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-source .cm-editor { height: 100%; background: transparent; }
 .md-source .cm-editor.cm-focused { outline: none; }
 .md-source .cm-scroller { overflow: auto; font-family: inherit; line-height: inherit; }
-.md-source .cm-content { padding: 14px 0 var(--md-foot); caret-color: var(--md-text); }
+.md-source .cm-content { padding: var(--md-head) 0 var(--md-foot); caret-color: var(--md-text); }
 .md-source .cm-line { padding: 0 max(var(--md-right), env(safe-area-inset-right, 0px)) 0 max(var(--md-left), env(safe-area-inset-left, 0px)); }
 .md-source .cm-content ::selection { background: color-mix(in srgb, var(--md-accent) 24%, transparent); }
 
@@ -104,7 +98,7 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-version button { flex: none; position: relative; min-height: 28px; padding: 0 12px; border: 1px solid currentColor; border-radius: 999px; background: var(--md-page); color: inherit; font: inherit; cursor: pointer; }
 .md-version button::before { content: ''; position: absolute; inset: -9px -2px; }
 
-.md-preview { position: relative; box-sizing: border-box; height: 100%; overflow: auto; padding: 14px var(--md-right) var(--md-foot) var(--md-left); overflow-wrap: anywhere; outline: none; }
+.md-preview { position: relative; box-sizing: border-box; height: 100%; overflow: auto; padding: var(--md-head) var(--md-right) var(--md-foot) var(--md-left); overflow-wrap: anywhere; outline: none; }
 .md-body > :first-child { margin-top: 0; }
 .md-preview :is(h1, h2, h3, h4, h5, h6, th, strong, b) { font-weight: 700; }
 .md-preview h1 { margin: 0 0 12px; font-size: 1.45em; line-height: 1.4; }
@@ -141,59 +135,13 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-over > .md-cards { pointer-events: none; }
 .md-quoted { background: var(--md-quoted); border-radius: 2px; }
 ::highlight(md-quoted) { background-color: var(--md-quoted); }
-.md-begin { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--md-page); box-shadow: var(--md-float); color: var(--md-text); font-size: 15px; cursor: pointer; }
-.md-begin svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.md-begin.small { width: 26px; height: 26px; padding: 0; border-radius: 8px; color: var(--md-dim); }
-.md-begin.small svg { width: 15px; height: 15px; }
-.md-begin.small::before { content: ''; position: absolute; inset: -9px; }
-.md-begin.small:hover { color: var(--md-text); }
 
-/* 版本：列表在右边，旧版本盖住正文。 */
-.md-versions { position: absolute; z-index: 5; top: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); width: 320px; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; background: var(--md-page); box-shadow: var(--md-float); }
-.md-old { position: absolute; z-index: 4; inset: 0; display: flex; flex-direction: column; background: var(--md-page); }
-.md-old:has(~ .md-versions) { padding-right: 336px; }
-.md-old-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--md-line); background: var(--md-soft); }
-.md-old-modes { flex: none; align-self: flex-start; display: flex; margin: 8px 12px 0; padding: 2px; border-radius: 8px; background: var(--md-soft); }
-.md-old-modes button { position: relative; min-height: 28px; padding: 0 12px; border-radius: 6px; color: var(--md-dim); font-size: 13px; cursor: pointer; }
-.md-old-modes button[aria-pressed="true"] { background: var(--md-page); color: var(--md-text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); }
-.md-old-modes button::before { content: ''; position: absolute; inset: -9px 0; }
-.md-old-text { flex: 1; min-height: 0; }
-.md-old-text > .cm-editor { height: 100%; }
-.md-old-text .cm-editor.cm-focused { outline: none; }
-.md-old-text .cm-scroller { overflow: auto; font-family: inherit; line-height: inherit; }
-.md-old-text .cm-content { padding: 14px 0 40px; }
-.md-old-text .cm-line { padding: 0 16px; }
-.md-old-text .md-preview { padding: 14px 16px 40px; }
-.md-old-note { padding: 20px 16px; color: var(--md-dim); font-size: 14px; }
-.md-compare { flex: 1; min-height: 0; overflow: auto; padding: 0 0 40px; outline: none; }
-.md-legend { display: flex; gap: 16px; padding: 10px 16px; color: var(--md-dim); font-size: 12px; }
-.md-legend .old, .md-row.old .md-sign { color: var(--ca-red, #d70015); }
-.md-legend .new, .md-row.new .md-sign { color: var(--ca-green, #1a7f37); }
-.md-rows { content-visibility: auto; contain-intrinsic-size: auto 5600px; }
-.md-row { display: flex; min-height: 1.75em; padding-right: 16px; }
-.md-row.old { background: var(--md-old-line); }
-.md-row.new { background: var(--md-new-line); }
-.md-sign { flex: none; width: 28px; padding-left: 12px; user-select: none; }
-.md-row-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.md-row mark { border-radius: 2px; background: transparent; color: inherit; }
-.md-row.old mark { background: var(--md-old-mark); }
-.md-row.new mark { background: var(--md-new-mark); }
-.md-fold { display: block; width: 100%; min-height: 44px; color: var(--md-dim); font-size: 13px; text-align: center; cursor: pointer; }
-.md-fold:hover { background: var(--md-soft); }
-@container md-paper (width < 760px) {
-  .md-versions { top: auto; left: 8px; width: auto; height: 45%; }
-  /* 看着某一版时，列表收成一条矮抽屉，不盖住正在看的。 */
-  .md-old ~ .md-versions { height: 30%; }
-  .md-old:has(~ .md-versions) { padding-right: 0; padding-bottom: calc(30% + 16px + env(safe-area-inset-bottom, 0px)); }
-}
-
-/* 手指点的：版本那边的按钮照 editor-kit、ui 的样子，点得到的范围放大到 44。 */
-@media (pointer: coarse) {
-  .md-versions button, .md-old-bar button { position: relative; }
-  .md-versions button { min-width: 44px; min-height: 44px; }
-  .md-old-bar { row-gap: 14px; padding-top: 12px; }
-  .md-old-bar button::before { content: ''; position: absolute; inset: -11px -2px; }
-}
+/* 看旧版本（old-view.ts）：那一版盖在现在的上面，排法和现在的一样。 */
+.md-old { position: absolute; z-index: 2; inset: 0; background: var(--md-page); }
+.md-old .cm-content { caret-color: transparent; outline: none; }
+.md-old .md-rail { display: none; }
+.md-old-note { position: absolute; z-index: 1; top: 0; margin: 0; padding: calc(var(--ca-covered-top, 0px) + 8px) var(--md-right) 0 var(--md-left); color: var(--md-dim); }
+.md-old[data-unread] > :is(.md-preview, .md-source) { visibility: hidden; }
 
 @container md-paper (width >= 620px) {
   .md-page { --md-left: 40px; --md-right: var(--md-gutter-wide); --md-mark-right: 15px; }

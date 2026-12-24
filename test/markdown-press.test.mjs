@@ -14,13 +14,15 @@ const find = (groups, id) => groups.flat().find((item) => item.id === id);
 const opened = (groups, id) => find(groups, id).rows();
 
 test('底边：预览时只有看法和撤销重做，编辑时中间多一组；手机上平时一颗「编辑」，编辑时换成一排', () => {
-  assert.deepEqual(ids(made(facts(null)).bottom.groups), [['view'], ['undo', 'redo']]);
+  assert.deepEqual(ids(made(facts(null)).bottom.groups), [['mode'], ['undo', 'redo']]);
   const { bottom, typing, sent } = made(facts('甲¦'));
-  assert.deepEqual(ids(bottom.groups), [['view'], ['heading', 'bold', 'list', 'link'], ['undo', 'redo']]);
+  assert.deepEqual(ids(bottom.groups), [['mode'], ['heading', 'bold', 'list', 'link'], ['undo', 'redo']]);
   assert.equal(typing, null, 'Mac 上没有键盘上那一排');
   assert.deepEqual([find(bottom.groups, 'undo').disabled, find(bottom.groups, 'redo').disabled, find(bottom.groups, 'undo').keys], [false, true, '⌘Z']);
-  assert.equal(find(bottom.groups, 'view').value, 'edit');
-  find(bottom.groups, 'view').pick('preview');
+  assert.equal(find(bottom.groups, 'mode').value, 'edit');
+  // 窄的时候都收进标题那一层：先链接，再列表、粗体。
+  assert.deepEqual(bottom.groups[1].map(({ id, fold }) => [id, fold?.into, fold?.rank]), [['heading', undefined, undefined], ['bold', 'heading', 3], ['list', 'heading', 2], ['link', 'heading', 1]]);
+  find(bottom.groups, 'mode').pick('preview');
   bottom.phone.run();
   assert.deepEqual(sent, [{ do: 'view', mode: 'preview' }, { do: 'view', mode: 'edit' }]);
   const phone = made(facts('甲¦', { touch: true }));
@@ -30,9 +32,10 @@ test('底边：预览时只有看法和撤销重做，编辑时中间多一组�
   assert.equal(made(facts(null, { touch: true })).typing, null);
 });
 
-test('选中条：没选字没有；预览里只说一句，编辑时加粗体、链接；手机上不重复摆', () => {
+test('选中条：没选字没有；预览里说一句、复制，编辑时是粗体、链接；手机上不重复摆', () => {
   assert.equal(made(facts('甲¦')).selection, null);
-  assert.deepEqual(made(facts(null, { picked: true })).selection.tools, []);
+  assert.deepEqual(ids(made(facts(null, { picked: true })).selection.tools), [['copy']]);
+  assert.equal(made(facts(null, { picked: true, say: false })).selection.say, undefined, '不能批注时照样能复制');
   assert.deepEqual(ids(made(facts('‹甲›')).selection.tools), [['bold', 'link']]);
   assert.deepEqual(made(facts('‹甲›', { touch: true })).selection.tools, []);
   assert.equal(made(facts('‹甲›', { touch: true, say: false })).selection, null);

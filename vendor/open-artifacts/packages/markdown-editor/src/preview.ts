@@ -11,7 +11,7 @@
 import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
-import { TOP, railIn, type Box, type Sheet } from './sheet.ts';
+import { railIn, type Box, type Sheet } from './sheet.ts';
 
 const TAGS = [
   'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre',
@@ -122,7 +122,8 @@ const HIDDEN = /(?<=\]\()[^()\n]*(?=\))|(?<=\]:\s?)\S+/g;
 const textsIn = (root: Node): Text[] => {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const found: Text[] = [];
-  while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest('.md-check')) found.push(walker.currentNode as Text);
+  // 清单的方框、「和现在比」插进去的占位，都不是源码里的字。
+  while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest('.md-check, .md-gone')) found.push(walker.currentNode as Text);
   return found;
 };
 
@@ -143,11 +144,10 @@ export function wordsIn(element: Element, source: string, hunks: TextTools['hunk
 
 export interface Preview extends Sheet {
   readonly element: HTMLElement;
-  /** 画这份文字；和画着的一样就不动。 */
-  draw(text: string): void;
+  /** 画这份文字；和画着的一样就不动。`mark`：放进页面以前在上面画记号，每次都重画。 */
+  draw(text: string, mark?: (drawn: { fragment: DocumentFragment; blocks: readonly Block[] }) => void): void;
 }
 
-/** 预览那一块。`open(地址)`：人点了网页链接。 */
 /** 两处记号之间只夹着一两个字时，比出来是连着一整处（`**和*` 换成了「和」）。画出来的字在源码那一段里只有一处的，拆成前后两处删掉的记号，中间那几个字就对得上。 */
 function apart(hunks: readonly TextHunk[], source: string, shown: string): TextHunk[] {
   return hunks.flatMap((hunk) => {
@@ -162,6 +162,7 @@ function apart(hunks: readonly TextHunk[], source: string, shown: string): TextH
   });
 }
 
+/** 预览那一块。`open(地址)`：人点了网页链接。 */
 export function createPreview(parent: HTMLElement, tools: TextTools | null, open: (url: string) => void): Preview {
   const scroller = document.createElement('article');
   scroller.className = 'md-preview';
@@ -174,6 +175,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
   parent.append(scroller);
 
   let drawn: string | null = null;
+  let marked = false;
   let blocks: Block[] = [];
   let lines: number[] = [];
   let words = new Map<Block, Words>();
@@ -243,7 +245,9 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
     return exact ? { from: start.exact!, to: end.exact! } : { from: start.block.from, to: end.block.to };
   };
 
-  const edge = (): number => scroller.getBoundingClientRect().top + TOP;
+  /** 顶上留的白：左上、右上浮着的那两块占着它，看得见的从它下面算起。 */
+  const lead = (): number => parseFloat(getComputedStyle(scroller).paddingTop) || 0;
+  const edge = (): number => scroller.getBoundingClientRect().top + lead();
   const lineOf = (at: number): number => {
     let [low, high] = [0, lines.length];
     while (high - low > 1) {
@@ -269,9 +273,11 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
     element: scroller,
     scroller,
     rail,
-    draw(text) {
-      if (text === drawn) return;
+    draw(text, mark) {
+      if (text === drawn && !mark && !marked) return;
       const { fragment, blocks: next } = renderMarkdown(text);
+      mark?.({ fragment, blocks: next });
+      marked = Boolean(mark);
       drawn = text;
       blocks = next;
       words = new Map();
@@ -310,12 +316,21 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
       const [first, last] = [lineOf(block.from), lineOf(block.to) + 1];
       scroller.scrollTop += rect.top + rect.height * Math.min(1, Math.max(0, (line - first) / (last - first))) - edge();
     },
+    put(at, y) {
+      const box = this.box({ from: at, to: at + 1 });
+      if (box) scroller.scrollTop += box.top - y;
+    },
+    under(x, y) {
+      const node = document.elementFromPoint(x, y);
+      const block = node && body.contains(node) ? blocks.findLast((one) => one.element.contains(node)) : undefined;
+      return block ? { from: block.from, to: Math.min(block.to, block.from + 1) } : null;
+    },
     hold(range) {
       const { top, bottom } = scroller.getBoundingClientRect();
       let height = (): number | undefined => (range ? this.box(range)?.top : undefined);
       let was = height();
       if (was === undefined || was < top || was > bottom) {
-        const element = blocks.find((block) => block.element.getBoundingClientRect().bottom > top + TOP)?.element;
+        const element = blocks.find((block) => block.element.getBoundingClientRect().bottom > top + lead())?.element;
         height = () => (element?.isConnected ? element.getBoundingClientRect().top : undefined);
         was = height();
       }

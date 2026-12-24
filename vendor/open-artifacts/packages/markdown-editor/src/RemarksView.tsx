@@ -1,5 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、选中字后的「批注」、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
+/** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, commentListRoom, panelDocked, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
@@ -139,43 +139,14 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   );
 }
 
-/** 选中了字：宽屏上是正文边上的小图标，和标记同一列；手机上在选区下面，写着「批注」（系统的菜单在选区上面）。 */
-function Begin({ remarks }: { remarks: Remarks }): ReactNode {
-  const { picked, width, height } = remarks.layout();
-  if (!picked || picked.bottom < 0 || picked.top > height) return null;
-  const narrow = panelDocked({ width, height });
-  // 选区贴着顶上时，系统的菜单会翻到下面来：再往下让一截。
-  const below = picked.bottom + (picked.top < 64 ? 64 : 18);
-  const style = narrow
-    ? { top: Math.min(below, height - MARK.touch - EDGE), left: Math.min(Math.max(EDGE, (picked.left + picked.right) / 2 - 42), width - 92) }
-    : { top: Math.max(EDGE, picked.top), right: 'var(--md-mark-right)' };
-  return (
-    <button
-      type="button"
-      className={narrow ? 'md-begin' : 'md-begin small'}
-      style={style}
-      aria-label="批注选中的字"
-      title={WORDS.comment}
-      // 不抢走选区和焦点。
-      onPointerDown={(event) => event.preventDefault()}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => remarks.begin()}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 20.5l1.6-4.6A8.4 8.4 0 1 1 21 11.5Z" /></svg>
-      {narrow ? WORDS.comment : null}
-    </button>
-  );
-}
-
-export function RemarksView({ remarks, panels, away }: { remarks: Remarks; panels: Panels; /** 正在看旧版本：都收起来。 */ away: boolean }): ReactNode {
+export function RemarksView({ remarks, panels, away }: { remarks: Remarks; panels: Panels; /** 正在看旧版本：标记和气泡说的是现在的字，收起来；列表留着，点一条就回到现在的。 */ away: boolean }): ReactNode {
   const { comments } = remarks;
   const { rail, pins, hidden, aside, agent, top } = remarks.layout();
   const known = comments.store((s) => s.threads);
-  if (away) return null;
   const note = (thread: CommentThread): string | null => (remarks.detached(thread) ? WORDS.detached : null);
   return (
     <>
-      {rail
+      {rail && !away
         ? createPortal(
             <CommentsLayer className="md-marks" mark="data-md-marks" onEscape={() => remarks.dismiss()}>
               <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: hidden || aside ? 0 : 1, visibility: hidden || aside ? 'hidden' : 'visible', transition: 'opacity 160ms, visibility 160ms' }}>
@@ -187,10 +158,11 @@ export function RemarksView({ remarks, panels, away }: { remarks: Remarks; panel
             rail,
           )
         : null}
-      <Begin remarks={remarks} />
-      <CommentsLayer className="md-cards" mark="data-md-cards" onEscape={() => remarks.dismiss()}>
-        <OpenCard remarks={remarks} panels={panels} />
-      </CommentsLayer>
+      {away ? null : (
+        <CommentsLayer className="md-cards" mark="data-md-cards" onEscape={() => remarks.dismiss()}>
+          <OpenCard remarks={remarks} panels={panels} />
+        </CommentsLayer>
+      )}
       {/* 列表的每一行要看原文还在不在，跟着线程和位置重画。 */}
       <AllComments key="list" comments={comments} agent={agent} top={top + EDGE} bottom="calc(12px + env(safe-area-inset-bottom, 0px))" words={WORDS} note={known.length > 0 ? note : undefined} />
     </>

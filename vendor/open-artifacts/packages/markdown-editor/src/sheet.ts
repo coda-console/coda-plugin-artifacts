@@ -25,6 +25,10 @@ export interface Sheet {
   reading(): number;
   /** 滚到那里。 */
   read(line: number): void;
+  /** 滚到第 `at` 个字那一处的顶在屏幕上 `y` 那么高（视口坐标）。 */
+  put(at: number, y: number): void;
+  /** 屏幕上这一点是源码的哪里：编辑里是那一行，预览里是画出来的那一块的开头。不在正文上回答 `null`。 */
+  under(x: number, y: number): TextRange | null;
   /** 引着的那段字轻轻标出来；`null` 收起。 */
   light(range: TextRange | null): void;
   /** 人选中的那段字（源码里的）。没选、选的不在这里回答 `null`。 */
@@ -38,8 +42,36 @@ export interface Sheet {
   spot(): () => void;
 }
 
-/** 正文顶上留的白（像素），和样式表里的一致。 */
-export const TOP = 14;
+/** 滚动停下来这么久，记一次眼前是哪（毫秒）。 */
+const SETTLE_MS = 80;
+/** 正文变宽变窄（旁边停了一块、转了屏）时，眼前头一段留在原来的高度。回答怎么停。 */
+export function steady(sheet: Sheet): () => void {
+  const { scroller } = sheet;
+  let back: (() => void) | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let { clientWidth: width, clientHeight: height } = scroller;
+  const remember = (): void => {
+    back = width > 0 && scroller.scrollTop > 1 ? sheet.hold(null) : null;
+  };
+  const later = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(remember, SETTLE_MS);
+  };
+  const observer = new ResizeObserver(() => {
+    const was = width;
+    if (scroller.clientWidth === width && scroller.clientHeight === height) return;
+    ({ clientWidth: width, clientHeight: height } = scroller);
+    if (was > 0 && width > 0 && was !== width) back?.();
+    later();
+  });
+  observer.observe(scroller);
+  scroller.addEventListener('scroll', later, { passive: true });
+  return () => {
+    clearTimeout(timer);
+    observer.disconnect();
+    scroller.removeEventListener('scroll', later);
+  };
+}
 
 export function railIn(scroller: HTMLElement): HTMLElement {
   const rail = document.createElement('div');
@@ -66,7 +98,9 @@ export const quoted: Extension = lit;
 
 export function sourceSheet(view: EditorView): Sheet {
   const scroller = view.scrollDOM;
-  const edge = (): number => scroller.getBoundingClientRect().top + TOP;
+  /** 正文顶上留的白：左上、右上浮着的那两块占着它，看得见的从它下面算起。 */
+  const lead = (): number => view.documentPadding.top;
+  const edge = (): number => scroller.getBoundingClientRect().top + lead();
   return {
     scroller,
     rail: railIn(scroller),
@@ -96,7 +130,19 @@ export function sourceSheet(view: EditorView): Sheet {
       }
       const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(at)));
       const position = line.from + Math.floor(line.length * (at % 1));
-      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: TOP }) });
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: lead() }) });
+    },
+    put(at, y) {
+      const position = Math.max(0, Math.min(at, view.state.doc.length));
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: y - scroller.getBoundingClientRect().top }) });
+      // 问一声位置，编辑器就当场量好、滚过去，不等下一帧。
+      view.coordsAtPos(position);
+    },
+    under(x, y) {
+      // 行尾空着的地方也算那一行，正文下面空着的不算。
+      if (y > view.documentTop + view.lineBlockAt(view.state.doc.length).bottom) return null;
+      const { from, to } = view.state.doc.lineAt(view.posAtCoords({ x, y }, false));
+      return { from, to };
     },
     light: (range) => view.dispatch({ effects: setLit.of(range) }),
     hold(range) {
