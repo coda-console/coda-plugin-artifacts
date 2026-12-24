@@ -7,8 +7,8 @@
 
 import type { Box } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
-import { useVersionHistory } from '../services/version-history.ts';
 import { useCamera } from '../state/camera.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { areaCommentDraft, elementsCommentDraft, pointCommentDraft, type CommentDraft } from './comment-places.ts';
@@ -55,7 +55,7 @@ function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): CommentDraft |
 
 export async function sayAbout(target: SayTarget, message?: SayMessage): Promise<SayOutcome> {
   // An old version on screen is looked at, not commented on.
-  if (!boardComments.canComment() || useVersionHistory.getState().previewing !== null) return 'unavailable';
+  if (!boardComments.canComment() || lookingBack()) return 'unavailable';
   const anchor = target.kind === 'board' ? boardComments.wholeArtifact() : draftFor(target);
   if (!anchor) return 'nothing';
   if (message) {

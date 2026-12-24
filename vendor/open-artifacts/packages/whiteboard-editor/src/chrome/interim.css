@@ -1,0 +1,4 @@
+/* 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+   过渡：工具还没搬进外框以前，旧底栏抬到外框底边那一条（iPhone 上是右下的 ＋）上面。旧底栏搬走时删掉这个文件。 */
+body .wb-foot { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+body .wb-collab-foot { margin-bottom: 56px; }

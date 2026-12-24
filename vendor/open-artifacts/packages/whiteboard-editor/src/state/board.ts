@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：注释：改掉提到实时手势（多人协作已裁掉）的例子。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：注释：改掉提到实时手势（多人协作已裁掉）的例子。看旧版本时不收改动（`regardless` 的除外）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board store: the board as this page knows it (the live sync engine's
  * snapshot, normalized) plus a by-id index. Edits go through
@@ -8,6 +8,7 @@
 
 import { create } from 'zustand';
 import type { Board, BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
+import { lookingBack } from './looking-back.ts';
 
 /**
  * Where the board stands with its store: `cached` while the store is out of
@@ -84,6 +85,11 @@ export interface ChangeOptions {
    * measured it): joins that change's undo step, keeping its label.
    */
   follows?: boolean;
+  /**
+   * Goes through while an old version is looked at: the board's own upkeep,
+   * or the end of what the person did before looking (a file that has loaded).
+   */
+  regardless?: boolean;
 }
 
 /** Receives local changes: the sync engine plus history (wired by `services/sync.ts`). */
@@ -127,9 +133,11 @@ export function tellRemoteChange(next: Board, previous: Board): void {
 /**
  * Applies a local change. `recipe` returns the next board (or the same
  * board for "nothing to do"). The store updates at once (optimistic); the
- * sync engine saves it and may later merge remote edits.
+ * sync engine saves it and may later merge remote edits. Nothing is applied
+ * while an old version is looked at (see {@link ChangeOptions.regardless}).
  */
 export function changeBoard(recipe: (board: Board) => Board, options: ChangeOptions = {}): boolean {
+  if (lookingBack() && options.regardless !== true) return false;
   const previous = useBoard.getState().board;
   const next = recipe(previous);
   if (next === previous) return false;

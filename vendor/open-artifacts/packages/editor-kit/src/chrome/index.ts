@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 界面外框的接口（草稿，只有类型）：四个地方、盖在内容上的一层、临时的一块、滑动隐藏。规矩见 docs/design.md。
+ * 界面外框的接口（只有类型）：四个地方、盖在内容上的一层、临时的一块、滑动隐藏。规矩见 docs/design.md。
  * 编辑器只交「有什么」，放哪、盖住谁、怎么藏都由外框定。交进来的是数据，变了就把那一项整个重交，`null` 是没有了。
  * 坐标一律是页面坐标（getBoundingClientRect 那一套）。最短用法见 examples.ts。
  *

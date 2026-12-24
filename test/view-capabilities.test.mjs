@@ -110,6 +110,32 @@ test('批注刷新失败后补上：记住还没读到的版本，失败了过�
   assert.deepEqual((await view.capability.list()).map((thread) => thread.id), [created.id, second.id]);
 });
 
+test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的', async (t) => {
+  const asked = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (input) => {
+    if (!String(input).endsWith('/comments')) return Promise.resolve(Response.json({ threads: {} }));
+    return new Promise((resolve, reject) => asked.push({ answer: (rev) => resolve(Response.json({ rev, threads: [{ id: `第 ${rev} 版`, messages: [] }] })), lose: () => reject(new TypeError('Failed to fetch')) }));
+  };
+  const view = connectComments({ id: 'f1', session: 's1' });
+  t.after(() => {
+    view.close();
+    globalThis.fetch = real;
+  });
+  let shown = null;
+  view.capability.onChange((threads) => { shown = threads[0].id; });
+  view.take({ type: 'comments', rev: 1 });
+  // 问出去以后断过：这中间到了第 2 版，没有事件说起。
+  view.take({ type: 'snapshot' });
+  asked[0].answer(1);
+  await waitFor(() => asked.length === 2, '补问一次');
+  assert.equal(shown, '第 1 版');
+  asked[1].lose();
+  await waitFor(() => asked.length === 3, '没成，接着再问');
+  asked[2].answer(2);
+  await waitFor(() => shown === '第 2 版', '列出最新的');
+});
+
 test('history 能力：默认只列这一页会话的版本（OA 的形状），切到全部；读一版、diff、恢复都经模块，改动后通知重新列出', async (t) => {
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。看旧版本时不提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The empty board's guidance: one tip about asking the agent, with a small
  * scene acting it out, shown once for the scene's length (plus a moment)
@@ -14,6 +14,7 @@ import { isApplePlatform } from '../lib/tools.ts';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
+import { useLookingBack } from '../state/looking-back.ts';
 import { useCoarsePointer, useMediaQuery } from '../ui/hooks.ts';
 import {
   WORKING_HINT_FIRST_DELAY_MS,
@@ -225,6 +226,7 @@ export function EmptyBoard() {
   useEffect(() => {
     if (filled) setPhase('over');
   }, [filled]);
-  if (!empty || !canEdit) return null;
+  const back = useLookingBack((state) => state.on);
+  if (!empty || !canEdit || back) return null;
   return <EmptyBoardState fresh={phase === 'new'} begun={phase === 'up'} gone={acted || phase === 'over'} chance={chance} onUp={markUp} onShown={markOver} />;
 }

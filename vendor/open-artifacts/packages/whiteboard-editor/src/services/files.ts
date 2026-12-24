@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉超限视频的压缩队列（editor-kit 的 video-shrink，用 mediabunny）；超过上限的视频直接不收；上传占位只给这一页自己画（多人协作已裁掉）；切换后丢弃在途图片和视频导入结果。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉超限视频的压缩队列（editor-kit 的 video-shrink，用 mediabunny）；超过上限的视频直接不收；上传占位只给这一页自己画（多人协作已裁掉）；切换后丢弃在途图片和视频导入结果。将白板编辑器文案改为中文。看旧版本时不收新的，之前传着的照样加上。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Adding pictures and videos to the board, from the toolbar's file picker,
  * a drop or a paste.
@@ -40,6 +40,8 @@ import { offerFilesToAsk } from '../collab/AskPanel.tsx';
 import { unsupportedDropMessage } from '../collab/attached-files.ts';
 import { endUpload, showUpload } from '../collab/uploads.ts';
 import { changeElements, useBoard } from '../state/board.ts';
+import { lookingBack } from '../state/looking-back.ts';
+import { ensureEditable } from './actions.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { revealElements, viewCenter } from './navigation.ts';
@@ -153,7 +155,7 @@ export function unsupportedFilesMessage(): string {
  */
 export async function insertFiles(files: readonly File[], at?: Point): Promise<void> {
   const session = maybeSession();
-  if (!session?.canEdit) return;
+  if (!session?.canEdit || !ensureEditable()) return;
   const media = files.filter(isBoardMediaFile);
   if (media.length < files.length) offerFilesToAsk(files.filter((file) => !isBoardMediaFile(file)));
   if (media.length === 0) return;
@@ -198,12 +200,13 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
   }
   const added =
     elements.length > 0 &&
-    changeElements((current) => [...current, ...elements], { label: elements.length === 1 ? (elements[0]!.video ? '添加视频' : '添加图片') : '添加图片' });
+    changeElements((current) => [...current, ...elements], { label: elements.length === 1 ? (elements[0]!.video ? '添加视频' : '添加图片') : '添加图片', regardless: true });
   for (const item of placed) {
     endUpload(item.element.id);
     URL.revokeObjectURL(item.preview);
   }
-  if (added) {
+  // It lands also while an old version is looked at; it is not on screen then.
+  if (added && !lookingBack()) {
     useSelection.getState().select(elements.map((element) => element.id));
     revealElements(elements);
   }

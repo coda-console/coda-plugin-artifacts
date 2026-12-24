@@ -902,7 +902,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - db 取到快照（启动、事件流续不上后经请求重取；断线时可能漏了）。
 
   列出的结果按 `rev` 只往前走。正在列时又有改动，列完再列一次。
-- 刷新失败要能补上：视图记住事件里见过的最新 `rev`。取到快照后、第一次列出前，不知道最新版本，也算过期。
+- 刷新失败要能补上：视图记住事件里见过的最新 `rev`。取到快照后、第一次列出前，不知道最新版本，也算过期。取到快照时已经在路上的那次列出不算数（它可能是早先问的），要等补问的那次。
   - 手里的比它旧（已知过期）时，取失败就过 0.25～5 秒（逐次加长）再取，直到取到这个版本或更新的为止。
   - 过期时 `list()` 也先重新列出，不交旧的。
   - `close()` 停掉排着的重试（单元测试用）。
@@ -1400,7 +1400,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 是给的那一刻内容是第几版（版本记录读不了时、以前存下的没有这个键）；没给算法的没有 `compute` 这个键。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
@@ -1457,6 +1457,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
   - `pending` 是还没采纳的块数，`unseen` 是没看过的块数，都只数列出来的。
   - `onChange` 在清单变了时通知：面板有增减、被采纳、被看过，或批注关了、重开了、挪了。只回一句话不通知。
 - 看过没有记在面板记录上：新给的（含在原批注上换掉旧的）写 `seen: false`，`see(编号)` 记成看过；以前存下的记录没有这一项，按看过算。`see` 不抛错，没记上的蓝点还在。
+- 交出去的每块面板带着 `givenVersion`。界面说「内容变过了」要两样都成立：停着的取值在现在的内容上算得出改动，并且现在的版本比 `givenVersion` 新；没记版本的只看前一样。给了以后版本没变、默认取值就会改内容的面板，打开时直接画出效果（不写进文件）。版本记录清掉重来以后版本号从头数，这种面板要到号数超过原来的才会再说变过。
 - `askRedo(编号)` → `Promise<boolean>`，送没送到。不开新的通道：在那条批注里回一句「内容变过了，请照现在的样子重做这块面板」（`REDO_WORDS`），再走「发给助手」。
   - 进行中的再点是同一次。那句话已经是这条批注最后一句：送到过（投递记录里有它之后的 `told`）就直接回 `true`，没送到过只补送，不重发那句话。
   - 面板已经不在、批注关了，回 `false`，什么都不写。

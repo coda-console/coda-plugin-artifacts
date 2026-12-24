@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。见 vendor/open-artifacts/CHANGES.md。
 
 /**
  * "All comments": on top a box that is always there for a word on the whole artifact; one row per thread, newest
@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, cn, Icon, panelClass, panelVars, useCdsRoot } from './cds/cds.tsx';
@@ -18,6 +19,7 @@ import { CommentsLayer } from './cds/layer.tsx';
 import type { CommentsController, Draft } from './comments.ts';
 import { CommentComposer, CommentPopover, GoneCard, ThreadCard, type AgentBadge } from './CommentViews.tsx';
 import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
+import { useCommentListHost } from './list-host.ts';
 import { listRows, recipientRows, unsentThreads, type ListRow } from './talk.ts';
 
 /** What the panel calls the artifact. */
@@ -58,23 +60,39 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   const room = commentListRoom(viewport.width, open, card);
   const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
   const gone = comments.store((s) => (s.gone && comments.isWhole(s.gone) ? s.gone : null));
+  const hosting = useCommentListHost();
   if (!available || (!open && !thread && !gone)) return null;
+  const panel = { comments, agent, top, bottom, fill, words, note, lost };
+  // 整份那条的卡片没有图钉：停在右上，列表浮在右边时让到它左边。
+  const corner = { x: viewport.width - (room || PANEL_GAP) - CARD_WIDTH, y: top };
   return (
-    <CommentsLayer mark="data-comments-panel-layer">
-      {room ? <Panel comments={comments} agent={agent} top={top} bottom={bottom} fill={fill} words={words} note={note} lost={lost} /> : null}
-      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} room={room} viewport={viewport} /> : null}
-      {gone ? (
-        <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
-          <CommentPopover corner={{ x: viewport.width - (room || PANEL_GAP) - CARD_WIDTH, y: top }} width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)} viewport={viewport} onEscape={() => comments.store.getState().dismissGone()}>
-            {(maxHeight) => <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />}
-          </CommentPopover>
-        </div>
+    <>
+      {open && hosting.host
+        ? createPortal(
+            <CommentsLayer mark="data-comments-panel-layer" style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+              <Panel {...panel} embedded />
+            </CommentsLayer>,
+            hosting.host,
+          )
+        : null}
+      {!hosting.hosted || thread || gone ? (
+        <CommentsLayer mark={hosting.hosted ? 'data-comments-card-layer' : 'data-comments-panel-layer'}>
+          {!hosting.hosted && room ? <Panel {...panel} /> : null}
+          {thread ? <WholeCard comments={comments} agent={agent} thread={thread} corner={corner} viewport={viewport} /> : null}
+          {gone ? (
+            <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
+              <CommentPopover corner={corner} width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)} viewport={viewport} onEscape={() => comments.store.getState().dismissGone()}>
+                {(maxHeight) => <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />}
+              </CommentPopover>
+            </div>
+          ) : null}
+        </CommentsLayer>
       ) : null}
-    </CommentsLayer>
+    </>
   );
 }
 
-function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost }: AllCommentsProps<A> & { top: number; bottom: string; fill: boolean; words: CommentListWords }): ReactNode {
+function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embedded = false }: AllCommentsProps<A> & { top: number; bottom: string; fill: boolean; words: CommentListWords; embedded?: boolean }): ReactNode {
   const { dark } = useCdsRoot();
   const threads = comments.store((s) => s.threads);
   const drafts = comments.store((s) => s.drafts);
@@ -103,8 +121,9 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost }: All
     <section
       aria-label="全部批注"
       data-comments-panel=""
-      className={cn(panelClass(true), 'cds-talk-list fixed flex flex-col text-body text-primary')}
-      style={{
+      className={embedded ? 'cds-talk-list flex min-h-0 flex-1 flex-col text-body text-primary' : cn(panelClass(true), 'cds-talk-list fixed flex flex-col text-body text-primary')}
+      // 画进外框给的格子里时：标题和关闭是那一格的。
+      style={embedded ? { ...panelVars(dark) } : {
         top,
         right: PANEL_GAP,
         width: PANEL_WIDTH,
@@ -124,10 +143,12 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost }: All
         }
       }}
     >
-      <div className="flex shrink-0 items-center gap-xs" style={{ padding: '10px 10px 6px 16px' }}>
-        <span className="min-w-0 flex-1 truncate font-medium">全部批注</span>
-        <Button variant="ghost" iconOnly aria-label="关闭" icon={<Icon name="X" size="sm" />} onClick={close} />
-      </div>
+      {embedded ? null : (
+        <div className="flex shrink-0 items-center gap-xs" style={{ padding: '10px 10px 6px 16px' }}>
+          <span className="min-w-0 flex-1 truncate font-medium">全部批注</span>
+          <Button variant="ghost" iconOnly aria-label="关闭" icon={<Icon name="X" size="sm" />} onClick={close} />
+        </div>
+      )}
       {whole !== null && comments.canComment() ? (
         <div data-comments-composer="" className="shrink-0" style={{ padding: '0 12px 8px' }}>
           <CommentComposer
@@ -140,7 +161,7 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost }: All
           />
         </div>
       ) : null}
-      <div className={cn('flex min-h-0 flex-col overflow-y-auto', fill && 'flex-1')} style={{ padding: '0 8px 8px' }}>
+      <div className={cn('flex min-h-0 flex-col overflow-y-auto', embedded ? 'flex-auto' : fill && 'flex-1')} style={{ padding: '0 8px 8px' }}>
         {stranded.map((one) => (
           <StrandedRow key={comments.adapter.serialize(one.anchor)} comments={comments} draft={one} />
         ))}
@@ -196,14 +217,14 @@ function useWindowSize(): { width: number; height: number } {
 }
 
 /** The open card of a thread on the whole artifact: at the top, just left of the open panel, or at the right edge. */
-function WholeCard<A>({ comments, agent, thread, top, room, viewport }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; room: number; viewport: ReturnType<typeof useWindowSize> }): ReactNode {
+function WholeCard<A>({ comments, agent, thread, corner, viewport }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; corner: { x: number; y: number }; viewport: ReturnType<typeof useWindowSize> }): ReactNode {
   const close = (): void => comments.store.getState().setActive(null);
   const holdsPanel = comments.adapter.usePanelArea?.(thread.id) !== undefined;
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
         key={thread.id}
-        corner={{ x: viewport.width - (room || PANEL_GAP) - CARD_WIDTH, y: top }}
+        corner={corner}
         width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)}
         viewport={viewport}
         {...(holdsPanel ? { panel: { area: null } } : {})}

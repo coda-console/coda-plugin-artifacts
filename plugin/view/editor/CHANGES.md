@@ -8,19 +8,30 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-24：批注界面——全部批注、线程、留话框，写到一半的话不丢
+## 2026-12-24：刚给的面板不说变过；紧凑排法按这一块自己的高度
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/collab/comments.ts` | 写了一半的话按处记：新批注一处一份（`drafts`）、回复框一条线程一份、改了一半的话一句一份，经适配器的 `draftStore` 记着，刷新页面还在；只有打字和发成功能改它们。适配器加 `same`、`draftStore`、`openPanel`。开着的那条在别处删掉了记在 `gone`。跟着 `recipients`、面板清单和送达状态走。 |
-| `editor-kit/src/collab/talk.ts`（新增） | 数字、线程底下那一行、全部批注的两段、发给谁。 |
-| `editor-kit/src/collab/CommentList.tsx`、`CommentViews.tsx`、`cds/comment-card.tsx`、`cds/comment-composer.tsx`、`cds/comments.css`、`cds/comments-css.ts`、`cds/cds.tsx`、`TunePanel.tsx` | 全部批注：整块的框常开、列表、已处理收在最下面、全部发给助手、发给谁的单选。线程卡片：已处理、删除、关闭直接摆着，没有 ⋯；带面板的是一张小卡片。留话框：箭头发给助手，「先记下」只记下。没人用的旧卡片部件和样式删掉。 |
-| `editor-kit/src/collab/restore-points.ts` | 「回到这条之前」现在直接摆在卡片上，等这次打开读回来才露出，不拿上一轮记着的版本。 |
-| `runtime/src/capabilities.ts` | `comments.delivery`：每条交出去以后送到没有。 |
-| `whiteboard-editor/src/collab/comments.ts`、`say.ts`、`CollabChrome.tsx` | 同一样东西再说一句接着写；东西删掉了，那段话在列表里接着写。 |
-| `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`keeper.ts`、`posting.ts`、`choices.ts`、`document.tsx`、`main.ts` | 同一段字再说一句接着写；每处写了一半的在正文边上有标记；点别处收起开着的气泡，字留着。「全部批注」开着时气泡都让到它左边。 |
+| `runtime/src/capabilities.ts` | `Proposal` 多一个 `givenVersion`：给它那一刻内容是第几版（以前存下的没有）。 |
+| `editor-kit/src/proposals.ts` | `movedSince`：给了以后内容变过没有（没记版本的算变过）。默认取值就会改内容的面板，打开时直接画出效果（不写）：给了以后内容又变过、采纳过的不画；没动控件就关掉的不当成人拨过。先在旁边试算，改得出东西才算数：改不出时面板、画面、批注标记和视角都和以前一样；试算的工夫人拨过、还原了，这次结果丢掉。气泡里的面板也走这一段。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts` | 估「要让开哪儿」的那几次试算排在打开时的试算后面（沙盒一次只算一个）。打开时的试算画出来后视角跟过去；气泡这时才量好的，先停住自己还在走的滑动，关掉仍回到打开前。 |
+| `editor-kit/src/tune/body.ts` | 「内容变过」要停着的取值算得出改动、并且内容比给面板时新。 |
+| `editor-kit/src/tune/fit.ts`（新增）、`collab/TuneBlock.tsx`、`collab/cds/tune-block.css` | 紧凑排法不再看页面高度：先按完整的排，放不下才收紧（`data-compact`）。触屏或很窄时最后一根滑杆的点按区留在内容区里，不算进「放不下」。 |
+## 2026-12-24：界面外框挂上两个编辑器
+
+- 新增 `editor-kit/src/chrome/`：按早先定下的接口写实的界面外框（状态规则、滑动隐藏、位置、样式、按钮和层）。接口本身没有改。怎么用见那里的 `README.md`。
+- 白板、文档各新增 `src/chrome/`：`mount.ts` 挂外框，工具、批注、调整、旧版本一路一个文件。走通的线：撤销、重做、看全部（文档是预览｜编辑）进底边，批注列表停进外框的一块，左上是名字。
+- `editor-kit/src/collab/`：批注列表可以画进外框给的地方（新增 `list-host.ts`；改 `CommentList.tsx`、`comment-layout.ts`）；事件盾拦下的按下和 Esc 转告外框（`cds/layer.tsx`）。
+- `whiteboard-editor/src/App.tsx` 不再画左上的名字牌（`BoardPill`），文件名和缩放由外框接手；缩放菜单里的其余几项、跳到分区、只读标记暂时没有入口。
+- `main.tsx`、`main.ts` 挂上和拆掉外框。
+- `chrome/interim.css`：旧底栏、正文的头尾给外框让位的过渡样式，工具搬进外框以后删。
+- 接口补的三处实现了（`chrome/items.ts`、`mount.ts`）：`disabled` 给一句原因的写进悬停提示和读屏说明；层开着时点过、填过就再问一次 `rows()`；`menu` 收 `() => Rows`。
+- 白板「看全部」和打开时让出的边，现在按外框盖住的地方算（顶上不小于原来的 56）。
+- Esc：开着的层最先收；卡片、输入框、选中的东西自己用掉的不再往下走；这一下传完没人用掉，才收那一块（`editor-kit/src/chrome/mount.ts`）。
+- 手机上撤销那一条和提示条回到下方：胶囊样式带的 `top` 压过了 `bottom`（`editor-kit/src/chrome/styles.ts`）。
+- 文档挂外框处把外框留给测试台（`window.__codaArtifacts.chrome`），卸载时收掉。
 
 ## 2026-12-24：文档的底边、选中条各有什么，打开默认是预览，按自己的宽度分档
 
@@ -34,6 +45,7 @@
 | `chrome/describe.ts`（新增） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
 | `main.ts` | 打开默认是预览，不再是编辑。 |
 | `styles.css` | 宽窄几档从按窗口的 `@media` 改成按文档自己多宽（容器查询）：旁边停着东西、把它挤窄了，就照窄的排。 |
+
 ## 2026-12-24：几样一起说、带上正看着哪里、发给谁、一个入口
 
 路径相对 `packages/`。
@@ -58,10 +70,32 @@
 | `editor-kit/src/collab/TunePanel.tsx` | 那组控件单独导出成 `TuneControls`，气泡里的面板和新的一块画同一组。 |
 | `editor-kit/src/collab/cds/comments.css`（连同生成的 `comments-css.ts`）、`scripts/build-comments-css.mjs` | 引进 `tune-block.css`；藏单选圆点的那条规则对新的一块也算；生成脚本多扫 `TuneBlock.tsx`。 |
 | `editor-kit/src/react.ts`、`editor-kit/package.json` | 导出 `TuneBlock` 和 `./tune`。 |
+## 2026-12-24：看旧版本时，画布就是那一版
+
+规矩见仓库的 `docs/design.md`「看旧版本」。路径相对 `packages/whiteboard-editor/src/`。原来是盖一张大图，现在画布自己换成那一版：位置和缩放不变，能平移缩放，不能改；底边那一条和名字里的列表等外框接上，旧的版本面板先留着。
+
+| 文件 | 改动 |
+| --- | --- |
+| `services/old-version.ts`（新增） | 白板交给公用控制器（`version-viewer.ts`）的那几样：怎么读成白板（有一份读不到就整版算读不出来）、怎么换上去和收掉、哪些和现在不一样（改过的、现在没有的、后来加的）、恢复一样或几样。不一样按存着的文档比，画出来一样的不算。 |
+| `state/looking-back.ts`（新增） | 在不在看旧版本、那时点中了哪几样。点中的另存一份，不用平时的选中：平时的选中指的是现在的元素。 |
+| `state/shown-board.ts` | 「画出来的白板」多一种：整块换成某一版，白板怎么变都不动它。没变的元素和现在的共用一个对象，不重画、不重量；量出来的大小单独存，不混进现在的。 |
+| `services/sync.ts` | 旧版本和白板一样画：贴纸跟着贴着的东西、文字撑高；字体后到就再画一次。 |
+| `state/board.ts`、`services/actions.ts`、`services/commands.ts` | 看着时不收改动、不撤销不重做，说一句为什么。白板自己的收拾和先前开始的（传图、认领到时、量出来的图层、转过的锚点）带 `regardless`，照样落下。 |
+| `services/version-history.ts` | 只留把控制器接到这个页面，和旧面板开没开着。看之前先把打字、手势、裁剪、网页存的状态收尾。原来的 `previewVersion`、`togglePicked`、`restorePickedElements`、`restoreVersion`、`readVersionBoard`、`elementHistoryPaths` 去掉。 |
+| `tools/old-version.ts`（新增）、`canvas/BoardSurface.tsx`、`services/keyboard.ts` | 看着时按下只做两件事：拖是平移，点是点中（先整组，再点进去；⇧、⌘ 加减）。键盘只留缩放、平移和 Esc（先放开点中的，再回到现在的）。 |
+| `selection/OldVersionMarks.tsx`（新增） | 点中的框；开着「和现在比」时，改过的和现在没有的描橙色，后来加的在它现在的位置描虚线。 |
+| `ui/VersionHistory.tsx` | 去掉大图。面板里点一版就在画布上看；顶上那一条加上一版、下一版、和现在比、恢复这一样。外框接上后连面板一起删。 |
+| `App.tsx`、`styles.css` | 看着时收起跟着现在的白板走的：批注标记、认领框、选中条、链接卡、跟随提示、上传占位；底边只藏不卸，别的角按它量位置。 |
+| `collab/`（`comments.ts`、`CommentPins.tsx`、`restore-points.ts`、`EmptyBoard.tsx`、`ideas.ts`、`proposal-panel.ts`）、`services/deep-links.ts`、`services/follow-agent.ts` | 打开一条批注、点元素链接：先回到现在的。批注上的「看那一版」也走控制器。助手在改时画面不跟，回来再提示。看着时不能采纳、不能换选项。 |
+| `services/navigation.ts` | 「看全部」按画面上看到的算（`fitBoard` 一行）。 |
+| `elements/HtmlView.tsx`、`elements/CardViews.tsx`、`find/FindBar.tsx`、`selection/SelectionOverlay.tsx`、`services/`（`files.ts`、`drop.ts`、`finger-taps.ts`）、`tools/hover.ts`、`ui/`（`ContextMenu.tsx`、`StickerPicker.tsx`、`sticker-drag.ts`） | 看着时不能改、不出右键菜单、不出查找；嵌入的网页存不了状态。 |
+| `main.tsx` | `window.codaBoard.versions` 就是控制器：外框接上之前，测试台直接叫它。 |
+| `export/`（`paint.ts`、`images.ts`、`frame.ts`、`raster-text.ts`、`text-layout.ts`）、`services/face-names.ts` | 删掉：只给那张大图用。 |
+| `../../editor-kit/src/collab/history-wiring.ts` | 删掉：没有人用了。 |
 
 ## 2026-12-24：看旧版本，两个编辑器共用的控制器
 
-路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧。
+路径相对 `packages/`。只有逻辑，不带界面；两个编辑器还没接上，原来的版本面板照旧（白板后来接上了，见上一节）。
 
 | 文件 | 改动 |
 | --- | --- |
@@ -187,7 +221,8 @@
 | 文件 | 改动 |
 | --- | --- |
 | `markdown-editor/src/panel.ts`（新增） | 文字怎么回答 `ProposalFormat`：整份文字是一个文档（按文件自己的换行写法，正文里一个换行也不剩时用原来的那种）；改过哪几处按差异认（宿主给的纯函数）；写好的改动当人的一步套进编辑器，提交期间同步核心压住；打字、点正文时效果收起、取值留着。不确定写没写成时放开同步、留着撤销的位置，查到写成了等字到了再填。回执到了而字还没到时先占住位置，等满 10 秒不再占着面板，字到了照样补上。没有画面代码。 |
-| `markdown-editor/src/placing.ts`（新增）、`runtime/src/capabilities.ts`（`holding`、`step`） | 采纳这一步放在它发生的位置：提交期间人打的字在撤销历史里仍排在采纳之后（先退字、再退采纳），重做不丢。提交的那一下里撤销、重做不响应（按键、`historyUndo`、外壳按钮三处都拦）；打的字和采纳改到同一处时做不到，采纳记在最上面。回答丢到了总时限、不知道写没写成时不再按着：提交开始处先占一步什么也不改的（`keep`），查到写成了，没有等着重做的步子就把它换成平常的一步（撤到它、套上采纳、撤掉的原样放回；整批字没变，`document.tsx` 不让批注跟着挪，滚动位置照旧），还有的话先按字认、重做那一摞空了再换；正文越过依据起（改动可能已经在里面），撤销停在占的那一步上等它了结：写成了退它，没写成照常退更早的，等的时候按重做是取消，又打了字不再等；在那之前撤销越过它。撤销、重做的按钮按此刻按下去有没有用亮灭。占位置不丢掉能重做的步子。提交期间打了又删掉的字，不再让同一步在历史里记两遍。提交途中人回到正文，画面让开，没写成也不再盖回去（`panel.ts`）。采纳那一步另带记号，记着它把哪几处换成了什么、哪几处还在生效、哪几处是上次撤销退掉的：撤销只看生效的，重做只看退掉的；重做放回了的又算生效，没放回的从此两边都没有；别处改字不改这笔账。每一处要么整处换掉、要么原样不动：位置上现在的字正是要换掉的，照位置换（一个数、一个英文词是一个整体：别处把它接长了算变了，换回去会和旁边别处写的字拼成一个的也不换，切法经 `TextTurns.whole` 问宿主）；认哪几处还在时只看差的那几处，不按处数的平方填表（`intact`），一次采纳几百处时按钮照样跟得上；有哪处不是，而该动的正好是这次采纳的全部几处，按整份的字认得出这一次（`TextTurns`）就整次换；不是全部或认不出，只换位置上还是的那几处；回执迟到、只认得出一部分的，从一开始就不算整次（经 `history.ts` 的 `deciding`，一笔做完）。一个字也不会变的步子，撤销越过它接着退更早的，按钮不为它亮。按钮和按键问同一个判断（`outcome`），还等着重做的从历史现读（`history.ts` 的 `popping`），不另记账。 |
+| `markdown-editor/src/placing.ts`（新增）、`runtime/src/capabilities.ts`（`holding`、`step`） | 采纳这一步放在它发生的位置：提交期间人打的字在撤销历史里仍排在采纳之后（先退字、再退采纳），重做不丢。提交的那一下里撤销、重做不响应（按键、`historyUndo`、外壳按钮三处都拦）；打的字和采纳改到同一处时做不到，采纳记在最上面。回答丢到了总时限、不知道写没写成时不再按着：提交开始处先占一步什么也不改的（`keep`），查到写成了，没有等着重做的步子就把它换成平常的一步（撤到它、套上采纳、撤掉的原样放回；整批字没变，`document.tsx` 不让批注跟着挪，滚动位置照旧），还有的话先按字认、重做那一摞空了再换；正文越过依据起（改动可能已经在里面），撤销停在占的那一步上等它了结：写成了退它，没写成照常退更早的，等的时候按重做是取消，又打了字不再等；在那之前撤销越过它。撤销、重做的按钮按此刻按下去有没有用亮灭。占位置不丢掉能重做的步子。提交期间打了又删掉的字，不再让同一步在历史里记两遍。提交途中人回到正文，画面让开，没写成也不再盖回去（`panel.ts`）。采纳那一步另带记号，记着它把哪几处换成了什么、哪几处还在生效、哪几处是上次撤销退掉的：撤销只看生效的，重做只看退掉的；重做放回了的又算生效，没放回的从此两边都没有；别处改字不改这笔账。每一处要么整处换掉、要么原样不动：位置上现在的字正是要换掉的，照位置换（一个数、一个英文词是一个整体：别处把它接长了算变了，换回去会和旁边别处写的字拼成一个的也不换，切法经 `TextTurns.whole` 问宿主）；认哪几处还在时，和谁都配不上的先放一边，剩下的只看差的那几处，不按处数的平方填表（`intact`）；有一处不能换时只重看挨着它的，一处带倒一处也不从头看（`placed`）；一次采纳几千处、全被别处改掉时按钮照样跟得上；有哪处不是，而该动的正好是这次采纳的全部几处，按整份的字认得出这一次（`TextTurns`）就整次换，换的几段和原来记的几处对不上时（改了一处又加了一行，中间写进了别处的字），账也照这几段重记，接着重做、再撤销都对得上；不是全部或认不出，只换位置上还是的那几处；回执迟到、只认得出一部分的，从一开始就不算整次（经 `history.ts` 的 `deciding`，一笔做完）。一个字也不会变的步子，撤销越过它接着退更早的，按钮不为它亮。按钮和按键问同一个判断（`outcome`），还等着重做的从历史现读（`history.ts` 的 `popping`），不另记账。 |
+| `markdown-editor/src/placing.ts`（新增）、`runtime/src/capabilities.ts`（`holding`、`step`） | 采纳这一步放在它发生的位置：提交期间人打的字在撤销历史里仍排在采纳之后（先退字、再退采纳），重做不丢。提交的那一下里撤销、重做不响应（按键、`historyUndo`、外壳按钮三处都拦）；打的字和采纳改到同一处时做不到，采纳记在最上面。回答丢到了总时限、不知道写没写成时不再按着：提交开始处先占一步什么也不改的（`keep`），查到写成了，没有等着重做的步子就把它换成平常的一步（撤到它、套上采纳、撤掉的原样放回；整批字没变，`document.tsx` 不让批注跟着挪，滚动位置照旧），还有的话先按字认、重做那一摞空了再换；正文越过依据起（改动可能已经在里面），撤销停在占的那一步上等它了结：写成了退它，没写成照常退更早的，等的时候按重做是取消，又打了字不再等；在那之前撤销越过它。撤销、重做的按钮按此刻按下去有没有用亮灭。占位置不丢掉能重做的步子。提交期间打了又删掉的字，不再让同一步在历史里记两遍。提交途中人回到正文，画面让开，没写成也不再盖回去（`panel.ts`）。采纳那一步另带记号，记着它把哪几处换成了什么、哪几处还在生效、哪几处是上次撤销退掉的：撤销只看生效的，重做只看退掉的；重做放回了的又算生效，没放回的从此两边都没有；别处改字不改这笔账。每一处要么整处换掉、要么原样不动：位置上现在的字正是要换掉的，照位置换（一个数、一个英文词是一个整体：别处把它接长了算变了，换回去会和旁边别处写的字拼成一个的也不换，切法经 `TextTurns.whole` 问宿主）；认哪几处还在时，和谁都配不上的先放一边，剩下的只看差的那几处，不按处数的平方填表（`intact`）；有一处不能换时只重看挨着它的，一处带倒一处也不从头看（`placed`）；一次采纳几千处、全被别处改掉时按钮照样跟得上；有哪处不是，而该动的正好是这次采纳的全部几处，按整份的字认得出这一次（`TextTurns`）就整次换；不是全部或认不出，只换位置上还是的那几处；回执迟到、只认得出一部分的，从一开始就不算整次（经 `history.ts` 的 `deciding`，一笔做完）。一个字也不会变的步子，撤销越过它接着退更早的，按钮不为它亮。按钮和按键问同一个判断（`outcome`），还等着重做的从历史现读（`history.ts` 的 `popping`），不另记账。 |
 | `markdown-editor/src/effect.ts`、`preview-marks.ts`（新增） | 画效果：编辑里盖一份只读的正文，预览里逐块比出改过的块、块里只标改了的字（表格、代码块整块）。行里删的字画竖线，整行整节删掉留一行占位（只画，选不中）。换内容时按最上面起第一个换完还在的行对齐，人没滚过就一直按它。点效果回到正文只认没拖动、也没选中文字的点击。真的那份一个字不动。 |
 | `runtime/src/capabilities.ts` | `EffectMarks` 多 `cuts`（行里删字的位置）、`gone`（整行删掉的地方：几行、第一行的字）；`gaps` 只剩「换成了更少的几行」。只有类型。 |
 | `editor-kit/src/collab/tune-words.ts`（新增）、`react.ts`、`markdown-editor/src/tune.tsx`、`whiteboard-editor/src/collab/proposals.tsx` | 采纳后那一行里的取值两边共用一份，每项写成「名字：值」，用「 · 」隔开。 |
@@ -324,7 +359,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 只能由 OA 外壳的「导出」发起（`onShellCommand('export_format')`），Coda 里没有这个入口。
 
 - 删掉 `whiteboard-editor/src/services/export.ts`、`services/export-formats.ts`、`services/bench.ts`（OA 的基准测试钩子，也调导出），以及 `export/png.ts`、`gif.ts`、`mp4.ts`、`board-file.ts`、`flow-frames.ts`、`file-budget.ts`。`services/boot.ts` 不再启动它们。
-- 版本预览要用的 `faceNameResolver` 挪到新文件 `services/face-names.ts`。版本预览画图用的 `export/paint.ts`、`frame.ts`、`images.ts`、`drawn-svg.ts`、`look.ts` 等留着。
+- 版本预览要用的 `faceNameResolver` 挪到新文件 `services/face-names.ts`。版本预览画图用的 `export/paint.ts`、`frame.ts`、`images.ts`、`drawn-svg.ts`、`look.ts` 等留着。（2026-12-24 去掉了那张大图，只留 `drawn-svg.ts`、`look.ts`。）
 - 删掉 7 个包：`motion-export`、`motion-core`、`motion-audio`、`motion-stage`、`server-sdk`、`wasm-motion`、`wasm-export`。`whiteboard-editor/package.json` 去掉对它们的依赖。
 - 删掉 `editor-kit/src/downloads.ts`（`saveFile`，只给导出用）。编辑器的会话不再要 `downloads` 能力。
 - `editor-kit/src/session.ts` 删掉 `hostAbilities`、`mayExportHere`（按 `downloads` 能力推导谁能导出），`connectHost` 的权限直接取 `roleAbilities`；`roles.ts` 去掉只给它们用的 `canSaveToHost`。

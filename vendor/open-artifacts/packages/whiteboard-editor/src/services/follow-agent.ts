@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。宿主说不出助手在不在忙：助手加的东西在画面外就提示，人点了才过去，过去时不缩到看不清。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。宿主说不出助手在不在忙：助手加的东西在画面外就提示，人点了才过去，过去时不缩到看不清。看旧版本时不跟着走，助手加的东西回来再提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Following the agent's work on the board: binds the shared follower
  * (`createFollower`) to the agent's status, edits arriving from elsewhere,
@@ -25,6 +25,7 @@ import { followBoxes, followKey, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, f
 import { READABLE_ZOOM } from '../lib/opening.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
+import { lookingBack, useLookingBack } from '../state/looking-back.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useAgent } from './agent.ts';
 import { announce } from './announce.ts';
@@ -71,7 +72,9 @@ export function startFollowAgent(): () => void {
       return followScreen(width, height, insets());
     },
     camera: () => toFollowCamera(useCamera.getState().camera, insets()),
-    go: (camera) => glideCamera(fromFollowCamera(camera, insets())),
+    go: (camera) => {
+      if (!lookingBack()) glideCamera(fromFollowCamera(camera, insets()));
+    },
     halt: stopCameraGlide,
     // Going to new work never leaves it too small to read, unless the viewer had it smaller.
     get minZoom() {
@@ -118,12 +121,34 @@ export function startFollowAgent(): () => void {
     if (state.busy) beganThisRun = false;
     instance.working(state.busy);
   });
-  const offRemote = onRemoteChange(() => queueMicrotask(() => follower === instance && instance.remoteChanged()));
-  const offAdded = onAgentAdded((ids) => {
+  // While an old version is looked at none of this is on screen: it is told afterwards, when what is in view can be seen.
+  let missed = false;
+  const missedIds = new Set<string>();
+  const remote = (): void => {
+    if (follower === instance) instance.remoteChanged();
+  };
+  const added = (ids: Iterable<string>): void => {
     const { byId } = useBoard.getState();
-    instance.added(ids.flatMap((id) => (byId.has(id) ? [followKey(byId.get(id)!)] : [])));
+    instance.added([...ids].flatMap((id) => (byId.has(id) ? [followKey(byId.get(id)!)] : [])));
+  };
+  const offRemote = onRemoteChange(() => {
+    if (lookingBack()) missed = true;
+    else queueMicrotask(remote);
+  });
+  const offAdded = onAgentAdded((ids) => {
+    if (lookingBack()) for (const id of ids) missedIds.add(id);
+    else added(ids);
+  });
+  const offBack = useLookingBack.subscribe((state, previous) => {
+    if (state.on || !previous.on) return;
+    if (missed) remote();
+    if (missedIds.size > 0) added(missedIds);
+    missed = false;
+    missedIds.clear();
+    instance.viewChanged();
   });
   const offCamera = useCamera.subscribe((state, previous) => {
+    if (lookingBack()) return;
     if (state.camera !== previous.camera || state.width !== previous.width || state.height !== previous.height) instance.viewChanged();
   });
   const offComments = useComments.subscribe((state, previous) => {
@@ -156,6 +181,7 @@ export function startFollowAgent(): () => void {
     offAgent();
     offRemote();
     offAdded();
+    offBack();
     offCamera();
     offComments();
     if (sayLater !== undefined) clearTimeout(sayLater);
