@@ -84,7 +84,7 @@ export async function sessionsOf(host, { session, meta }) {
 }
 
 /** `sample`：示例白板文件（插件的 fixtures/sample.board.json）；`state`：插件状态目录（上次打开的文件存在 last/ 下）。 */
-export function boardsHandler(host, sample, state) {
+export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
   // 会话编号来自请求体，散列后作文件名。
   const lastPath = (session) => join(state, 'last', `${sha256(session).slice(0, 24)}.json`);
   // 同一个会话的 last、remember、forget 排队；顺序标记处理桥把旧请求送晚了的情形。
@@ -104,8 +104,15 @@ export function boardsHandler(host, sample, state) {
     }
     return order;
   };
-  const behind = (order, saved) => order && saved?.order &&
-    (order.at < saved.order.at || (order.at === saved.order.at && order.page <= saved.order.page));
+  // 同一页的动作按它自己的钟排（严格递增）。两页可能在两台设备上，钟快的那台不能把别人后来的动作都挡住：
+  // 隔着页比时，超过模块收到时刻的部分不算（heard）。
+  const behind = (order, saved) => {
+    if (!order || !saved?.order) return false;
+    if (order.page === saved.order.page) return order.at <= saved.order.at;
+    const [mine, theirs] = [Math.min(order.at, now()), saved.order.heard ?? saved.order.at];
+    return mine < theirs || (mine === theirs && order.page < saved.order.page);
+  };
+  const stamped = (order) => ({ at: order.at, page: order.page, heard: Math.min(order.at, now()) });
   const saveLast = async (session, value) => {
     await mkdir(join(state, 'last'), { recursive: true });
     await writeAtomic(lastPath(session), JSON.stringify({ session, ...value }) + '\n');
@@ -142,7 +149,7 @@ export function boardsHandler(host, sample, state) {
       return inOrder(session, async () => {
         if (behind(order, await readLast(session))) return {};
         const { checkout, path } = await readMeta(state, id);
-        await saveLast(session, { path, checkout, at: new Date().toISOString(), ...(order ? { order } : {}) });
+        await saveLast(session, { path, checkout, at: new Date().toISOString(), ...(order ? { order: stamped(order) } : {}) });
         return {};
       });
     },
@@ -150,7 +157,7 @@ export function boardsHandler(host, sample, state) {
       const order = checkedOrder(given);
       return inOrder(session, async () => {
         if (order) {
-          if (!behind(order, await readLast(session))) await saveLast(session, { path: null, order });
+          if (!behind(order, await readLast(session))) await saveLast(session, { path: null, order: stamped(order) });
         } else await rm(lastPath(session), { force: true });
         return {};
       });

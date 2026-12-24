@@ -149,6 +149,37 @@ function vacant(old, now, id, n) {
   return gone(old, now, id) && (!before || before.some((k) => k < n)) && (!after || after.some((k) => k > n));
 }
 
+const UNLIKE = 0.3; // 按字的先后算，比这还低的就是一点也不像
+
+/** 要人选的那几回：换掉的话，只换那几段；都留的话，现在的每一段都在、先后不变，旧的插在它前面。写完再放一次就没有可改的。 */
+function chosen(before, after, range, where) {
+  const spots = piecesOf(after).map((one) => one.text);
+  const wanted = piecesOf(before).filter((one) => one.from < range.to && one.to > range.from).map((one) => one.text);
+  const [replaced, both] = ['replace', 'keep'].map((choice) => putBack(before, after, range, choice));
+  for (const [choice, done] of Object.entries({ replaced, both })) {
+    assert.equal(done.how, 'write', `${choice} ${where()}`);
+    const result = piecesOf(done.text).map((one) => one.text);
+    for (const text of wanted) assert.ok(result.includes(text), `${choice}：没放回去。${where()}`);
+    let [text, end] = ['', 0];
+    for (const change of done.changes) {
+      text += after.slice(end, change.from) + change.insert;
+      end = change.to;
+    }
+    assert.equal(text + after.slice(end), done.text, where());
+  }
+  // 都留：被换掉的只能是像的那几段（改过的字换回去），别的一段不少、先后不变。
+  const lost = both.changes.filter((one) => one.to > one.from);
+  for (const one of lost) assert.ok(shared(after.slice(one.from, one.to), one.insert) >= UNLIKE, `说好都留，却换掉了一段。${where()}`);
+  const result = piecesOf(both.text).map((one) => one.text);
+  let at = 0;
+  for (const text of spots) {
+    if (lost.some((one) => after.slice(one.from, one.to) === text)) continue;
+    at = result.indexOf(text, at) + 1;
+    assert.ok(at > 0, `说好都留，少了「${text}」。${where()}`);
+  }
+  assert.ok(replaced.changes.filter((one) => one.to > one.from).length > lost.length, `要人选，两样却没有差别。${where()}`);
+}
+
 function round(seed, plain) {
   const rng = random(seed);
   const count = 2 + rng.int(8);
@@ -173,6 +204,7 @@ function round(seed, plain) {
   const where = () => `种子 ${seed}：${JSON.stringify({ before, after, picked, found, now }, null, 1)}`;
   const truth = honest(old, now, picked);
   const same = picked.every((id) => now.some((one) => one.id === id && one.text === old[id].text));
+  if (found.how === 'choose') chosen(before, after, range, where);
   if (found.how !== 'write') {
     if (found.how === 'same') for (const id of picked) assert.ok(now.some((one) => one.text === old[id].text), `说和现在一样，其实没有这一段。${where()}`);
     return { how: found.how, same, truth, where, now, old, picked };
@@ -185,6 +217,8 @@ function round(seed, plain) {
     end = change.to;
   }
   assert.equal(text + after.slice(end), found.text, where());
+  // 没问过人就换掉的，新旧两段一定有几分像；一点也不像的要先问（choose）。
+  for (const change of found.changes) if (change.to > change.from) assert.ok(shared(after.slice(change.from, change.to), change.insert) >= UNLIKE, `没问就盖掉了不像的一段。${where()}`);
   // 换掉的只能是选中的那几段自己；它们没有了的话，可以是原处新写的一段。别的哪一段都不许动。
   const spots = piecesOf(after);
   const hit = new Set(found.changes.flatMap((change) => spots.flatMap((one, n) => (change.from < one.to && change.to > one.from ? [n] : []))));

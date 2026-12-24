@@ -157,7 +157,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       });
       bound = mine;
       const { sync } = mine;
-      const stopLeaving = unsent.onLeave(() => sync.flush());
+      const stopLeaving = unsent.onLeave(() => draft.dropped() || sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
         edited() {
@@ -218,6 +218,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
             clearTimeout(limit);
             end();
           };
+          if (draft.dropped()) return finished(); // 人选了放弃：攒着的不再送出去
           sync.flush();
           if (sync.state().status === 'saved') finished();
         },

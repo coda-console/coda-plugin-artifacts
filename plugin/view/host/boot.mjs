@@ -97,7 +97,8 @@ const template = document.body.cloneNode(true);
 const recall = inTurn();
 const page = Math.random().toString(36).slice(2);
 let orderedAt = 0;
-const nextOrder = () => ({ at: (orderedAt = Math.max(performance.timeOrigin + performance.now(), orderedAt + 0.001)), page });
+// 用墙上的钟：performance.now() 在电脑睡着时不走，开久了的页面会落在后面，新打开的反被当成旧的。
+const nextOrder = () => ({ at: (orderedAt = Math.max(Date.now(), orderedAt + 0.001)), page });
 const rememberIntent = (route, body, order = nextOrder()) => {
   return recall(() => call(`boards/${route}`, { ...body, order }));
 };
@@ -129,7 +130,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     });
     if (!current()) return;
     // 换过去会卸掉正在处理这次点按的外框，所以等点按处理完再动。
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go }));
+    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id) => unsent.discard(id) }));
     if (!current()) return;
     setLeave(shell.switchTo);
     const forgetOrder = nextOrder();

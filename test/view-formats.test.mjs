@@ -421,3 +421,17 @@ test('页面要走时不等停手，先发出去；到了就不留底，没到�
   await until('写进去了', async () => (await env.now()).includes('（断网）'));
   await until('底子清掉', () => env.client.kept === null);
 });
+
+test('人选了放弃再换文件：攒着的字不再送出去，底也清了，下次打开不会补回来；没选放弃的照旧接着交', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 200 } });
+  env.edit('第一段', '第一段（不要了）');
+  assert.equal(env.client.entries().length, 1);
+  env.page.unsent.discard(env.id);
+  env.page.unsent.leave();
+  env.binding.detach();
+  assert.equal(env.client.kept, null);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await env.now(), DOC);
+  assert.deepEqual(await reopen(env), []);
+  assert.equal(await env.now(), DOC);
+});

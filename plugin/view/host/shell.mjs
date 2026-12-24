@@ -70,7 +70,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, session, signal, generation, go = () => {} }) {
+export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {} }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -212,7 +212,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     }
     state.choices.forEach((choice, n) => { box.children[n].onclick = choice.run; });
   };
-  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file });
+  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file, discard: () => discard(fileId) });
   const switching = switcher({
     ask: showLeave,
     unsaved: () => save.unsaved(),
@@ -224,11 +224,13 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
       const meta = await call('files/open', { session, path, format: kind.name }, { signal: either });
       await call(`files/files/${meta.id}/snapshot`, undefined, { signal: either });
     },
-    go(target) {
+    go(target, loses) {
       // 等点按处理完才卸下它所在的外框。期间来的新选择可以取代这次。
       const order = switchOrder;
       queueMicrotask(() => {
-        if (order === switchOrder && !signal.aborted) go(target.path && filename ? { ...target, fallback: filename } : target);
+        if (order !== switchOrder || signal.aborted) return;
+        if (loses) discard(fileId); // 真要卸下了才清：预检没过、还留在原来的文件时，底要在
+        go(target.path && filename ? { ...target, fallback: filename } : target);
       });
     },
     note: (what) => note(what),
