@@ -22,6 +22,8 @@
 .wb-tools-wheel { flex: none; width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(#e5484d, #f76b15, #e2a336, #30a46c, #0090ff, #8e4ec6, #e5484d); }
 .wb-tools-thumb { flex: none; width: 16px; height: 16px; }
 
+/* 几十颗贴纸不把那一层撑宽。 */
+.wb-tools-stickers:has(> .wb-tools-strip) { width: 0; min-width: 100%; }
 .wb-tools-strip { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .wb-tools-strip::-webkit-scrollbar { display: none; }
 .wb-tools-cell { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; }

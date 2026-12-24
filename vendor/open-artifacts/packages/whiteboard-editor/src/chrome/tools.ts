@@ -5,7 +5,7 @@
  */
 
 import { onWheelZoomsChange } from '@openartifactsai/editor-kit';
-import type { BarItem, Chrome, Groups, Layout, Opener, Rect, Selection } from '@openartifactsai/editor-kit/chrome';
+import type { BarItem, Chrome, Groups, Layout, Opener, Rect, Rows, Selection } from '@openartifactsai/editor-kit/chrome';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
@@ -47,10 +47,23 @@ const TOP = 56;
 const faceOf = (value: unknown): string => JSON.stringify(value, (key, one: unknown) => (typeof one === 'function' ? key : one));
 
 /** 一层里有什么，打开、重画的时候照那一刻的白板算，不照交这一条时的。 */
-function live(groups: Groups, again: () => Groups | undefined): Groups {
-  const rows = (id: string) => () => again()?.flat().find((item): item is BarItem & Opener => item.kind === 'open' && item.id === id)?.rows() ?? [];
+function live(groups: Groups, again: () => Groups | undefined, close: () => void): Groups {
+  const rows = (id: string) => () => {
+    const now = again()?.flat().find((item): item is BarItem & Opener => item.kind === 'open' && item.id === id)?.rows() ?? [];
+    return id === 'more' ? closing(now, close) : now;
+  };
   return groups.map((group) => group.map((item) => (item.kind === 'open' ? { ...item, rows: rows(item.id) } : item)));
 }
+
+/** 右键那一层、「⋯」那一层：办一件事就收。开关、几个里挑一个的留着，好接着看效果。 */
+const closing = (rows: Rows, close: () => void): Rows =>
+  rows.map((row) => row.map((item) => (item.kind !== 'act' || item.goto ? item : {
+    ...item,
+    run() {
+      close();
+      item.run();
+    },
+  })));
 
 /** 选中的（看旧版本时是点中的）在白板上占多大。 */
 function chosenBox(): Box | undefined {
@@ -108,6 +121,7 @@ export function connectTools(chrome: Chrome): () => void {
   const picker = picturePicker(document.body);
   const hands: Hands = { send: createSend(chrome, picker.open), draw: createDraws(chrome, touch) };
   let stopped = false;
+  const close = (): void => void chrome.close();
 
   // ---- 三条 ----
   /** 和上次交的一样、又没有层开着（层里的要重画），就不再交。 */
@@ -128,9 +142,9 @@ export function connectTools(chrome: Chrome): () => void {
     if (stopped) return;
     const facts = readFacts(touch);
     const bar = bottomTools(facts, hands);
-    bottom({ ...bar, groups: live(bar.groups, () => bottomTools(readFacts(touch), hands).groups) });
+    bottom({ ...bar, groups: live(bar.groups, () => bottomTools(readFacts(touch), hands).groups, close) });
     const pen = penTools(facts, hands);
-    phone(pen && { ...pen, groups: live(pen.groups, () => penTools(readFacts(touch), hands)?.groups) });
+    phone(pen && { ...pen, groups: live(pen.groups, () => penTools(readFacts(touch), hands)?.groups, close) });
     if (lookingBack()) {
       const tools = oldVersionTools();
       selection(tools && { rect, tools }, useLookingBack.getState().picked);
@@ -138,7 +152,7 @@ export function connectTools(chrome: Chrome): () => void {
     }
     const now = selectionTools(facts, hands);
     // 选中的换了、链接换了，条上的字可能没变，点了办的事变了。
-    selection(now && { ...now, rect, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools) }, [facts.ids, facts.editing, facts.links]);
+    selection(now && { ...now, rect, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
   };
   let queued = false;
   const refresh = (): void => {
@@ -172,7 +186,7 @@ export function connectTools(chrome: Chrome): () => void {
 
   // ---- 右键、从键盘和链接卡开的贴链接 ----
   const openMenu = onContextMenu(({ at, kind, board, cell, keyboard }) => {
-    chrome.menu(at, () => (kind === 'items' ? itemMenu(readFacts(touch), hands, board, cell) : boardMenu(readFacts(touch), hands, board)));
+    chrome.menu(at, () => closing(kind === 'items' ? itemMenu(readFacts(touch), hands, board, cell) : boardMenu(readFacts(touch), hands, board), close));
     if (keyboard) document.querySelector<HTMLElement>('.ca-chrome [data-layer="menu"] button:not(:disabled)')?.focus();
   });
   const linkChord = (): void => {

@@ -11,6 +11,7 @@ import { linksInText, isRichTextItem, profileOf } from '../elements/mark-across.
 import { useVideoPlayback } from '../elements/video-playback.ts';
 import { useInteraction } from '../selection/store.ts';
 import { canEditBoard } from '../services/actions.ts';
+import { menuPasteRefusal } from '../services/clipboard.ts';
 import { layerActionRefusals, layeredDrawing, pickedDrawingLayer } from '../services/drawing-layers.ts';
 import { titledSections } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
@@ -63,6 +64,9 @@ export function readFacts(touch: boolean): Facts {
     get sections() {
       sections ??= titledSections(elements).map((section) => ({ id: section.id, title: section.text.trim() }));
       return sections;
+    },
+    get noPaste() {
+      return menuPasteRefusal();
     },
     playing: playingNow(),
     undo: canUndo, redo: canRedo, editable: canEditBoard() && !lookingBack(),

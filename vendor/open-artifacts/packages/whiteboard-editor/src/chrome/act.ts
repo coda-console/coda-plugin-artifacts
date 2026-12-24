@@ -98,7 +98,6 @@ export function putOnBoard(pick: ToolPick): void {
   const box = spotFor(what.size);
   const element = what.at(box);
   if (!placeElement(element, { label: element.type === 'arrow' ? '绘制箭头' : '添加' })) return;
-  if (useSelection.getState().editing?.id !== element.id) useSelection.getState().select([element.id]);
   if (!box.seen) revealBox(box);
 }
 
@@ -151,7 +150,9 @@ export function createSend(chrome: Chrome, upload: () => void): (what: Do) => vo
     const typing = useSelection.getState().editing !== null;
     switch (what.do) {
       case 'take': return useTool.getState().pick(what.pick);
-      case 'put': return putOnBoard(what.pick);
+      case 'put':
+        chrome.went();
+        return putOnBoard(what.pick);
       case 'ink':
         holdPen();
         return useTool.getState().setInk(what.color);

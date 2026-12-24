@@ -6,7 +6,7 @@
  */
 
 import { SHAPE_KIND_LABELS, themedInkColor, type HexColor, type InkColor, type ShapeKind } from '@openartifactsai/whiteboard-core';
-import type { Act, BarItem, Bottom, Groups, Opener, Rows } from '@openartifactsai/editor-kit/chrome';
+import type { Act, BarItem, Bottom, Choice, Groups, Opener, Rows } from '@openartifactsai/editor-kit/chrome';
 import { BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, samePick, toolShortcutKey, type ToolPick } from '../lib/tools.ts';
 import type { Facts, Hands } from './facts.ts';
 import { ERASER, shapeIcon } from './icons.ts';
@@ -70,6 +70,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
     rows: () => [[{ kind: 'act', id: 'upload', label: '上传图片', icon: 'image', text: true, run: () => send({ do: 'upload' }) }], [{ kind: 'custom', id: 'stickers', mount: draw.stickers() }]],
   };
   const into = (rank: number): Pick<BarItem, 'fold'> => ({ fold: { into: 'shape', rank } });
+  if (facts.touch) return { groups: phoneAdds(facts, hands, { add, pen, image, fit }), phone: 'add' };
   const groups: Groups = [
     [
       add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), shapes, pen, { ...image, ...into(1) },
@@ -79,6 +80,31 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
     views,
   ];
   return { groups, phone: 'add' };
+}
+
+/**
+ * iPhone 的 ＋：最上一排是常用的，带字；形状两排只有图标；贴纸一行横着滑；最下面撤销、重做、看全部。
+ * 一排五颗、一排七个，照那一层最宽 320、每颗至少 44 排的。
+ */
+function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, fit }: { add(id: string, label: string, icon: Act['icon'], pick: ToolPick): Act; pen: Opener; image: Opener; fit: Act }): Groups {
+  const { send } = hands;
+  const kinds = [...BASIC_SHAPE_KINDS, ...MORE_SHAPE_KINDS];
+  const shapes = kinds.map((kind) => ({ value: kind as string, label: SHAPE_KIND_LABELS[kind], icon: shapeIcon(kind), pick: { tool: 'shape', kind } as ToolPick }));
+  const all = [...shapes, { value: 'arrow', label: '箭头', icon: 'arrow' as const, pick: { tool: 'arrow' } as ToolPick }, { value: 'frame', label: '分区', icon: 'frame' as const, pick: { tool: 'container' } as ToolPick }];
+  const put = (value: string): void => {
+    const found = all.find((one) => one.value === value);
+    if (found) send({ do: 'put', pick: found.pick });
+  };
+  const row = (id: string, from: number, to: number): Choice => ({ kind: 'choice', id, label: '形状', value: null, options: all.slice(from, to).map(({ value, label, icon }) => ({ value, label, icon })), pick: put });
+  return [
+    [
+      add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), pen,
+      { kind: 'act', id: 'upload', label: '图片', icon: 'image', run: () => send({ do: 'upload' }) }, add('table', '表格', 'table', { tool: 'table' }),
+      { kind: 'open', id: 'shape', label: '形状', icon: 'shape', unroll: true, rows: () => [[row('shapes', 0, 7)], [row('shapes-more', 7, all.length)]] },
+      { ...image, rows: () => [[{ kind: 'custom', id: 'stickers', mount: hands.draw.stickers() }]] },
+    ],
+    [...historyActs(facts, hands), fit],
+  ];
 }
 
 function historyActs(facts: Facts, { send }: Pick<Hands, 'send'>): Act[] {

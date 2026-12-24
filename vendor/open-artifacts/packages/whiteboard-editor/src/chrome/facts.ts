@@ -59,6 +59,8 @@ export interface Facts {
   panel: boolean;
   /** 能不能跟助手说。 */
   say: boolean;
+  /** 右键的粘贴为什么用不了；用得了是 null。 */
+  noPaste: string | null;
 }
 
 /** 点了要办的一件事。 */

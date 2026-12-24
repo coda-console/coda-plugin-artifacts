@@ -294,11 +294,6 @@ function isRefusal(plan: Map<ElementId, string[]> | GroupingRefusal): plan is Gr
   return 'refused' in plan;
 }
 
-/** The refusal of a grouping plan, if any. */
-export function groupingRefusal(plan: Map<ElementId, string[]> | GroupingRefusal): string | undefined {
-  return isRefusal(plan) ? plan.refused : undefined;
-}
-
 /** Groups the selection. */
 export function groupSelection(): boolean {
   if (!ensureEditable()) return false;

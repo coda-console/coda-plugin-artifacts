@@ -96,18 +96,28 @@ function Layers({ id, at, went }: { id: ElementId; at: Point | null; went(): voi
 
 export function createDraws(chrome: Chrome, touch: boolean): Draws {
   const went = (): void => chrome.went();
-  const typed = typedLink(() => chrome.close());
+  
   const mounts = new Map<string, Mount>();
+  /** 里面晚一步才画出来、又变高了的，那一层照新的大小重新摆。 */
+  const sized = (mount: Mount): Mount => (host) => {
+    const unmount = mount(host);
+    const observer = new ResizeObserver(() => chrome.moved());
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      unmount();
+    };
+  };
   /** 同一块每次给同一个函数。 */
   const once = (key: string, make: () => Mount): Mount => {
     const kept = mounts.get(key);
     if (kept) return kept;
-    const made = make();
+    const made = sized(make());
     mounts.set(key, made);
     return made;
   };
   return {
-    link: (on) => (on === 'typed' ? typed : on === 'image' ? imageLink : wholeText),
+    link: (on) => once(`link-${on}`, () => (on === 'typed' ? typedLink(() => chrome.close()) : on === 'image' ? imageLink : wholeText)),
     stickers: () =>
       once('stickers', () => (host) => {
         const viewer = maybeSession()?.viewer;
@@ -128,9 +138,9 @@ export function createDraws(chrome: Chrome, touch: boolean): Draws {
       }),
     mix: () => once('mix', () => block(() => <MixBox onAdd={mixInk} />)),
     scrub: (id) => once(`scrub-${id}`, () => block(() => <ScrubBox id={id} />)),
-    layers: (at) => (host) => {
+    layers: (at) => sized((host) => {
       const id = only();
       return id === undefined ? () => undefined : block(() => <Layers id={id} at={at} went={went} />)(host);
-    },
+    }),
   };
 }
