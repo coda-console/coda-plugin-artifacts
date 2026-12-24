@@ -332,19 +332,24 @@ export async function lookChecks(h) {
           hit: [...new Set(words.filter(({ r }) => r.left < p.right - 1 && r.right > p.left + 1 && r.top < p.bottom - 1 && r.bottom > p.top + 1).map((w) => w.id))].join(''), at: [Math.round(p.left), Math.round(p.top)] };
       });
     })()`);
+    /** 一块新白板，连同 a、e 上的批注和 c 上的面板标记。 */
+    const make = async (name) => {
+      const path = await fresh(name, items);
+      await go(path);
+      const { id } = await h.buffer.open({ session: h.SESSION, path });
+      const threads = {};
+      const anchor = (on) => ({ anchor: encodeCommentAnchor({ kind: 'item', id: on, fx: 1, fy: 0 }), label: on, location: { ids: [on] } });
+      for (const on of ['a', 'e']) threads[on] = (await h.comments.create(id, { ...anchor(on), text: `说说 ${on}`, session: h.SESSION })).id;
+      const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
+      threads.c = (await h.tool('propose', { file: path, at: 'c', say: '往下挪一点。', title: '间距', controls: [gap], compute: '(inputs) => [{ op: "update", path: "elements/e", patch: { y: 690 + inputs.gap } }]' })).thread;
+      await until('三个标记都画出来', () => evaluate(view(), `${h.DEEP}('[data-comment-pin]').length === 3`));
+      return { id, threads };
+    };
     try {
       // 每个尺寸一块新的：同一块会照上一个尺寸里缩放过的样子恢复。
       for (const now of h.IOS ? [[390, 844]] : [[760, 900], [760, 760]]) {
         await size(now);
-        const path = await fresh(`标记-${now.join('x')}`, items);
-        await go(path);
-        const { id } = await h.buffer.open({ session: h.SESSION, path });
-        const threads = {};
-        const anchor = (on) => ({ anchor: encodeCommentAnchor({ kind: 'item', id: on, fx: 1, fy: 0 }), label: on, location: { ids: [on] } });
-        for (const on of ['a', 'e']) threads[on] = (await h.comments.create(id, { ...anchor(on), text: `说说 ${on}`, session: h.SESSION })).id;
-        const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
-        threads.c = (await h.tool('propose', { file: path, at: 'c', say: '往下挪一点。', title: '间距', controls: [gap], compute: '(inputs) => [{ op: "update", path: "elements/e", patch: { y: 690 + inputs.gap } }]' })).thread;
-        await until('三个标记都画出来', () => evaluate(view(), `${h.DEEP}('[data-comment-pin]').length === 3`));
+        const { id, threads } = await make(`标记-${now.join('x')}`);
         const check = async (what) => {
           await settled();
           await sleep(150);
@@ -379,6 +384,28 @@ export async function lookChecks(h) {
         if (big.a.side !== '上' || big.a.hit !== '') throw new Error(`${now.join('×')} 放大到 ${near}：a 的标记该还在上面：${JSON.stringify(big.a)}`);
         said.push(`放大到 ${Math.round(near * 100)}% a 仍在上`);
       }
+      // 拖面板的滑杆时标记让开；这时 b 的字挪到了 a 的标记那里，收掉面板后 a 的要换地方。
+      const { id, threads } = await make('标记-让开');
+      const one = async () => (await marks({ a: threads.a }))[0];
+      const shown = (yes) => evaluate(view(), `(getComputedStyle(${h.DEEP}('[data-comment-pin="${threads.a}"]')[0]).visibility === 'visible') === ${yes}`);
+      await settled();
+      await sleep(150);
+      const was = await one();
+      await h.mouseClick(await h.deepCenter(`[data-comment-pin="${threads.c}"]`));
+      await until('面板上有滑杆', () => evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]').length === 1`));
+      await evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]')[0].focus()`);
+      await h.key('ArrowRight', 'ArrowRight', 39);
+      await until('标记让开', () => shown(false));
+      await h.buffer.write(id, [{ op: 'update', path: 'elements/b', patch: { x: 262, y: 100 } }], { actor: 'person', session: h.SESSION });
+      await until('画出挪过的 b', () => evaluate(view(), `document.querySelector('#root .wb-surface [data-wb-id="b"]').getBoundingClientRect().top < document.querySelector('#root .wb-surface [data-wb-id="a"]').getBoundingClientRect().top`));
+      await h.clickDeep('[data-tune-panel] button', '还原');
+      await until('标记回来', () => shown(true));
+      await h.clickDeep('.ca-chrome [data-block="tune"] [data-id="close-block"]');
+      await settled();
+      await sleep(150);
+      const moved = await one();
+      if (was.side !== '上' || moved.side !== '下' || moved.hit !== '') throw new Error(`面板收掉后 a 的标记该从角的上面换到下面、不压字：之前 ${JSON.stringify(was)}，之后 ${JSON.stringify(moved)}`);
+      said.push('面板让开时字挪过来，a 换到下');
       return said.join('；');
     } finally {
       await ownSize();
