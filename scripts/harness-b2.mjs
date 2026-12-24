@@ -55,6 +55,8 @@ export async function b2Checks(h) {
   const menuOpen = () => evaluate(view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
   const historyOpen = () => h.deepHas('.wb-history-panel');
 
+  // 前面的版本面板可能还开着；手机上它盖着旧工具栏。
+  await h.closeHistoryPanel().catch(() => {});
   await step('title-menu', '文件名是个下拉：里面有「版本历史」，缩放菜单里不再有；键盘可达，点按区不小于 44px', async () => {
     await h.closeHistoryPanel().catch(() => {});
     await h.key('Escape', 'Escape', 27);
@@ -185,12 +187,16 @@ export async function b2Checks(h) {
     await h.clickDeep('[role^="menuitem"]', '显示全部批注');
     await until('点「显示全部批注」打开列表', panelOpen);
     const rows = await deepText('[data-comments-panel]');
-    if (!rows.includes('总览里的第一条') || !rows.includes('总览里的第二条') || !rows.includes('全部批注')) throw new Error(`列表里没有这两条批注：${rows}`);
+    if (!rows.includes('总览里的第一条') || !rows.includes('总览里的第二条')) throw new Error(`列表里没有这两条批注：${rows}`);
+    // 标题在外框那一块的页签上。
+    if (!(await evaluate(view(), "document.querySelector('.ca-chrome [data-block=\"comments\"]')?.textContent.includes('全部批注')"))) throw new Error('那一块的页签上没写「全部批注」');
     const shotFile = await shot('2-comments-overview');
     // 开着时和版本面板互斥：打开版本面板，列表收起；再打开列表，版本面板收起。
     await h.openHistoryPanel();
     await until('打开版本面板时列表收起', async () => !(await panelOpen()));
-    await commentMenu('显示全部批注');
+    // 手机上版本面板盖着旧工具栏，从右上那颗「批注」开。
+    if (h.IOS) await h.mouseClick(await h.center('.ca-chrome .cc-tr [data-id="comments"]'));
+    else await commentMenu('显示全部批注');
     await until('再打开列表时版本面板收起', async () => (await panelOpen()) && !(await h.deepHas('.wb-history-panel')));
     // 再点一次关闭，菜单里这一项的勾也没了。
     await commentMenu('显示全部批注');
@@ -335,12 +341,14 @@ export async function b2Checks(h) {
     await commentMenu('显示全部批注');
     await until('列表打开', panelOpen);
     await h.clickDeep('[data-comments-compose]', '添加批注');
-    await until('开始写批注时标记回来', async () => (await pins()) > 0);
+    // 手机上列表占着下半屏，图钉可能在画面外：这里看偏好，收了列表再数图钉。
+    await until('开始写批注时不再隐藏', async () => (await stored()) === '0');
     await h.key('Escape', 'Escape', 27);
     await commentMenu('显示全部批注').catch(() => {});
     await closeAllCards().catch(() => {});
     if (await panelOpen()) await commentMenu('显示全部批注');
     await until('列表关了', async () => !(await panelOpen()));
+    await until('开始写批注后标记回来', async () => (await pins()) > 0);
     // 批注模式开着时隐藏：批注模式同时结束（勾和画面一致）。
     await h.mouseClick(await h.center('button[aria-label="批注"]'));
     await until('批注模式开着', async () => (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed')`)) === 'true');
@@ -526,8 +534,20 @@ export async function b2Checks(h) {
     await closeAllCards().catch(() => {});
     await h.closeHistoryPanel().catch(() => {}); // 面板开着会盖住右边的图钉
     await until(`线程 ${id} 的图钉`, () => h.deepHas(`[data-comment-pin="${id}"]`));
+    // 手机上右下的 ＋ 可能正盖着这颗图钉。人手指按上画布它就收起来，这里照样来。
+    const hold = (on) => evaluate(view(), `window.__codaArtifacts?.chrome?.motion.hold(${on})`);
+    if (h.IOS) { await hold(true); await sleep(250); }
+    const card = () => h.deepHas('[data-comment-card] [data-cds-part="more"]');
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
-    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]'));
+    // 刚写过的线程图钉可能正重新排：三秒没开就照新位置再点一次。
+    if (!(await until('卡片打开', card, 3000).catch(() => false))) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+    await until(`线程 ${id} 的卡片打开`, card).catch(async (error) => {
+      // 点下去的地方实际是什么：多半是被别的东西盖住了。
+      const at = await h.deepCenter(`[data-comment-pin="${id}"]`);
+      const hit = await evaluate(view(), `(() => { let hit = document.elementFromPoint(${at.x}, ${at.y}); while (hit?.shadowRoot?.elementFromPoint(${at.x}, ${at.y})) { const inner = hit.shadowRoot.elementFromPoint(${at.x}, ${at.y}); if (inner === hit) break; hit = inner; } return hit?.outerHTML.slice(0, 160) ?? null; })()`);
+      throw new Error(`${error.message}；图钉在 (${Math.round(at.x)}, ${Math.round(at.y)})，那里是 ${hit}`);
+    });
+    if (h.IOS) await hold(false);
   };
   const cardMenu = async () => {
     await h.mouseClick(await h.deepCenter('[data-comment-card] [data-cds-part="more"]'));
@@ -726,7 +746,7 @@ export async function b2Checks(h) {
     await until(`按钮写着（${threads.length}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${threads.length}）`));
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until(`有「${threads.length} 条批注」一行`, async () => (await askRows()).some((row) => row.startsWith(`${threads.length} 条批注`)));
-    await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+    await h.mouseClick(await h.center('.ca-chrome [data-id="close-block"]')); // 列表停在外框的一块里
   };
   const tellDone = (thread, result) => h.tool('reply', { file: FILE, thread: `${thread.id}#1`, text: `结果 ${result}`, result });
 
@@ -776,7 +796,7 @@ export async function b2Checks(h) {
   };
   const clickSend = async () => {
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
-    await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+    await h.mouseClick(await h.center('.ca-chrome [data-id="close-block"]')); // 列表停在外框的一块里
   };
 
   await step('send-all-row-actual-none', '点的时候是 1 条，投递期间这条被删、模块实际一条没交出：请求列表里不留这一行', async () => {

@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
+import { openTunePanel } from './chrome-steps.mjs';
 
 // 拿一批真面板走一遍（验收用，平时不跑）：HARNESS_PANELS=<目录>，每个 <名字>.json 是一张白板和一块面板：
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
@@ -151,8 +152,7 @@ export async function proposalChecks(h) {
   };
   const open = async (n) => {
     await close();
-    await h.clickDeep(`[data-comment-pin="${threads[n]}"]`);
-    await until('气泡里出现面板', () => h.deepHas('[data-tune-panel]'));
+    await openTunePanel({ press: (selector) => h.clickDeep(selector), has: (selector) => h.deepHas(selector), until }, 'board', threads[n]);
     await until('气泡显出来', () => evaluate(view(), `${h.DEEP}('[data-comment-card]')[0]?.style.opacity !== '0'`));
     await h.deepCenter('[data-comment-card]');
   };

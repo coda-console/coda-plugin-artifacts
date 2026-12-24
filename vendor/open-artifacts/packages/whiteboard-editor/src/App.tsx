@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。看旧版本时，跟着现在的白板走的那些不挂，换成旧版本上的框。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。看旧版本时，跟着现在的白板走的那些不挂，换成旧版本上的框。将白板编辑器文案改为中文；不画左上的名字牌，归界面外框。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Whiteboard editor: connects to the host, starts live sync, and lays
  * out the board surface with its floating chrome.
@@ -9,7 +9,7 @@
  *     BoardSurface
  *       camera layer (board units)   ElementsLayer, UploadPlaceholders, CollabBoardLayer, NextItemOffer
  *       overlay (screen units)       SelectionOverlay, CollabOverlay
- *   BoardPill, BoardFoot, SelectionBar, LinkCard, CollabChrome,
+ *   BoardFoot, SelectionBar, LinkCard, CollabChrome,
  *   FollowAgentBanner, FindBar, GestureNotice,
  *   VersionHistory                   the history panel and the bar over an old version
  * An old version (state/looking-back.ts) is drawn by the same surface; then OldVersionMarks stands in for what marks the
@@ -35,7 +35,6 @@ import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
 import { useLookingBack } from './state/looking-back.ts';
-import { BoardPill } from './ui/BoardPill.tsx';
 import { FollowAgentBanner } from './ui/FollowAgentBanner.tsx';
 import { GestureNotice } from './ui/GestureNotice.tsx';
 import { BoardContextMenu } from './ui/ContextMenu.tsx';
@@ -106,7 +105,6 @@ export function App() {
               上次加载中断，已暂停显示图片和嵌入内容。
               <button type="button" onClick={() => void showBoardMedia()}>显示图片和嵌入内容</button>
             </div>}
-            <BoardPill />
             <BoardFoot />
             {live && <SelectionBar />}
             {live && <LinkCard />}
