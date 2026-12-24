@@ -237,17 +237,20 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   const runtime = runtimeFor(buffer, state);
   const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
   const queues = new Map(); // 文件编号 → 排在最后的改动
+  const following = new Map(); // 文件编号 → 排着的最后一次「批注跟着改动挪」；读线程的先等它（不会失败）
   const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
+
+  const readLedger = (id) => readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
+    (text) => checkLedger(JSON.parse(text)),
+    (error) => (error.code === 'ENOENT' ? { rev: 0, threads: [] } : Promise.reject(error)),
+  );
 
   // 读出来的账先校验结构：合法 JSON 但结构不对（缺 threads、rounds 不是对象……）和解析失败走同一套规则，都当作读不了。
   // 没有 rounds 的文件（已发布的版本写的 comments.json 就是这样）是合法的，读到时当作没有条目。
   function load(id) {
     if (!files.has(id)) {
-      const loading = readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
-        (text) => checkLedger(JSON.parse(text)),
-        (error) => (error.code === 'ENOENT' ? { rev: 0, threads: [] } : Promise.reject(error)),
-      );
+      const loading = readLedger(id);
       files.set(id, loading);
       loading.catch(() => files.get(id) === loading && files.delete(id));
     }
@@ -329,6 +332,25 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     }
   };
 
+  // 文件的内容变了：指着里面几个字的批注跟着挪（格式适配器的 followAnchor）。按改动的先后排进这个文件的队列，已经关掉的也跟（打开时照锚找）。
+  // 正在处理某一条的人自己改的，那一条照改动跟（item）。
+  buffer.onCommit?.(({ id, format, changes, item }) => {
+    if (!format.followAnchor) return;
+    const own = item === null ? null : parseItem(item).thread;
+    const moved = (thread) => format.followAnchor(thread.location, changes, { own: thread.id === own });
+    following.set(id, enqueue(id, async () => {
+      // 账不在内存里就只从盘上看一眼、不留着：没有要挪的时候，跟没有这回事一样。
+      if (!(await (files.get(id) ?? readLedger(id))).threads.some(moved)) return;
+      await mutate(id, (threads) => {
+        for (const thread of threads) {
+          const next = moved(thread);
+          if (next) thread.location = next;
+        }
+        return {};
+      }, { idempotent: true });
+    }).catch((error) => console.warn(`批注没跟上这次改动（${id}）：${error.message}`)));
+  });
+
   // 缓冲层释放这个文件（空闲、写回之后）时一起丢掉线程的缓存，再用时重新读。排在这个文件已有的改动之后：
   // 改动都写盘了才丢，之后的读和改动从磁盘读到的就是最新的。
   buffer.onRelease((id) => {
@@ -337,7 +359,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     drop.then(() => queues.get(id) === drop && queues.delete(id));
   });
 
-  const thread = async (id, threadId) => structuredClone(shownThread(find((await load(id)).threads, threadId)));
+  const thread = async (id, threadId) => {
+    await following.get(id);
+    return structuredClone(shownThread(find((await load(id)).threads, threadId)));
+  };
   // 文件现在的样子：{ documents（路径 → 文档）, version（版本号，版本记录读不了时为 null） }。
   const snapshotOf = async (id) => {
     const { documents, version } = await buffer.snapshot(id);
@@ -512,7 +537,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           const was = before[ids.indexOf(one.thread)];
           const list = (ledgerRounds[one.thread] ??= []);
           // 适配器能跟着锚走的格式（anchorTouched），把这一刻的锚记在这一轮上：之后的锚会挪，从基准版本起算要用当时的。
-          const location = formatOf(meta.path).anchorTouched ? structuredClone(target.location) : undefined;
+          const format = formatOf(meta.path);
+          // 适配器说这一条没什么可跟的（白板上指着整样元素的）就不记。
+          const location = format.anchorTouched && format.tracksAnchor?.(target.location) !== false ? structuredClone(target.location) : undefined;
           const booked = bookLetter(list, one, { letter, from: session, to, at, base, location, floor: highestRound(versions, one.thread) });
           if (list.length === 0) delete ledgerRounds[one.thread];
           if (booked === WITHDRAWN) {
@@ -561,6 +588,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   return {
     /** 这个文件的全部线程：{ rev, threads }。 */
     async list(id) {
+      await following.get(id);
       const { rev, threads } = await load(id);
       return structuredClone({ rev, threads: threads.map(shownThread) });
     },

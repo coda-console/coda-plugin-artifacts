@@ -45,11 +45,12 @@ export function richTextLines(tree: RichTextTree): (readonly InlineToken[])[] {
 /** One token's words as a part counts them. */
 export const tokenWords = (token: InlineToken): string => dropArrowJoiners(token.text);
 
-/** The words a stored text is drawn as. */
+/** The words a stored text is drawn as. Empty lines at the end hold no words and are left out. */
 export function drawnText(stored: string, profile: TextProfile): string {
   return richTextLines(parseRichText(stored, profile))
     .map((line) => line.map(tokenWords).join(''))
-    .join('\n');
+    .join('\n')
+    .replace(/\n+$/, '');
 }
 
 const PROFILE_OF: Readonly<Partial<Record<BoardElement['type'], TextProfile>>> = {

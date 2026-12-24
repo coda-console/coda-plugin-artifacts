@@ -83,3 +83,17 @@ test('两行对调不认错行；整段没了不记改掉了', () => {
 test('多出来的字段不碍旧算法认它是锚', () => {
   assert.equal(isAnchor({ quote: 'a', prefix: '', suffix: '', start: 0, said: 'a', lost: true, saidMore: '1:x' }), true);
 });
+
+test('同一行里有两处一样的字：改这一行别的地方，不算改掉了', () => {
+  const before = '同意方案，不同意预算';
+  const after = '同意方案，不同意这次的预算';
+  const next = step(make(before, '同意'), before, after) ?? make(before, '同意');
+  assert.equal(next.lost, undefined);
+  assert.equal(locate(after, next).start, 0);
+});
+
+test('记的锚在改前的字里就认不出、改后也没有：记成改掉了，原话带着', () => {
+  const next = step(make('下周三交', '下周三'), '完全换过', '又换了一版');
+  assert.equal(next.lost, true);
+  assert.equal(next.said, '下周三');
+});

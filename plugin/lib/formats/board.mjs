@@ -210,6 +210,9 @@ export const boardFormat = Object.freeze({
     return { ids, part, quote: oneLine(anchor.quote, 80), ...(said === null ? {} : { said: oneLine(said, 80) }), ...(anchor.lost ? { lost: true } : {}) };
   },
 
+  /** 这一条批注指着的东西会不会挪：指着几个字、一格的才会。 */
+  tracksAnchor: (location) => partOf(location) !== null,
+
   /**
    * 这一版改动（`before`、`after` 是那个元素文档改前改后，没有为 null）碰没碰到批注指着的那几个字或那一格，以及跟到这一版之后的位置。
    * 指着整样元素的回答 undefined：按文档判断。
@@ -225,6 +228,17 @@ export const boardFormat = Object.freeze({
     const touched = found ? now === null || touches(textHunks(old, now), found) : now !== null && locate(now, anchor) !== null;
     const next = step(anchor, old, now);
     return { touched, location: next ? { ...location, text: next } : location };
+  },
+
+  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after }]）；不用动回答 null。 */
+  followAnchor(location, changes, { own = false } = {}) {
+    const pointed = partOf(location);
+    if (!pointed?.anchor) return null;
+    const change = changes.find((one) => one.path === `${ELEMENTS}${pointed.id}`);
+    if (!change) return null;
+    const words = (data) => (data ? partText(normalizedElement(pointed.id, data), pointed.part) : null);
+    const text = step(pointed.anchor, words(change.before), words(change.after), { own });
+    return text && { ...location, text };
   },
 
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */

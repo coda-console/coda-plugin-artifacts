@@ -200,6 +200,13 @@ function ends(text, anchor) {
   return found.length === 1 ? found[0] : null;
 }
 
+// 引文原样在记的位置上，紧挨着的字和记的前后文一字不差。
+function fits(text, anchor) {
+  const end = anchor.start + (anchor.length ?? anchor.quote.length);
+  return text.startsWith(anchor.quote, anchor.start) && (anchor.tail === undefined || text.slice(end - anchor.tail.length, end) === anchor.tail)
+    && text.slice(0, anchor.start).endsWith(anchor.prefix) && text.startsWith(anchor.suffix, end);
+}
+
 // 认回「改掉了」的那几个字：原样在，而且紧挨着的字和记的前后文一字不差（前后文是空的就得顶着开头、末尾）。
 // 记的引文可能已经跟过一次改写，撤销回到最初时认原话。
 function back(text, anchor) {
@@ -247,13 +254,16 @@ function rivalled(before, after, quote, now, old, mine) {
   const compared = new Set();
   const single = !quote.includes('\n'); // 单行引文：同一行里的几处只切一次
   let [from, to, written] = [0, -1, false];
+  // 换算到的那一行里的另几处不算对手：说不准的是「哪一行」，一行里的先后照改动换算。
+  const here = rowAt(after, now);
+  const mineFrom = now.start - here.at;
   for (let start = after.indexOf(quote); start >= 0; start = after.indexOf(quote, start + 1)) {
     if (!single || start > to) {
       const { row, at } = rowAt(after, { start, end: start + quote.length });
       [from, to] = [start - at, start - at + row.length];
       written = !row.split('\n').every((line) => known.has(line));
     }
-    if (!written || start === now.start) continue;
+    if (!written || (start >= mineFrom && start < mineFrom + here.row.length)) continue;
     const near = nearby({ row: after.slice(from, to), at: start - from }, quote.length);
     if (compared.has(near)) continue;
     if (compared.size >= MOST || similarity(near, target) >= mine) return true;
@@ -322,8 +332,11 @@ export function step(anchor, before, after, { own = false } = {}) {
   }
   const lost = { ...anchor, lost: true };
   if (before === null) return locate(after, anchor) ? null : lost; // 删掉的又回来了
+  // 账上的锚已经是这一版的（重启补写时同一版会走两遍）：和改后的字严丝合缝、和改前的不合，不再挪一次。
+  if (!fits(before, anchor) && fits(after, anchor)) return null;
   const was = locate(before, anchor);
-  const moved = was && follow(anchor, before, after);
+  if (!was) return locate(after, anchor) ? null : lost;
+  const moved = follow(anchor, before, after);
   const now = moved && (own ? moved : realign(before, after, was, moved));
   if (!now) return lost;
   const next = at(now);
