@@ -1,34 +1,29 @@
 // 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
 /**
- * The corner grip of an area drawn to ask or comment about, in screen
- * units: a small dot marks the area's origin (its top-left corner), and the
- * grip on the corner across from it resizes the area from that origin.
- * Shown on the area the open Ask panel is about and on the area of a
- * comment being written.
+ * The corner grip of an area drawn to comment about, in screen units: a
+ * small dot marks the area's origin (its top-left corner), and the grip on
+ * the corner across from it resizes the area from that origin. Shown on the
+ * area of a comment being written.
  */
 
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { boardToScreen, screenToBoard, type Point } from '../lib/camera.ts';
-import { useAsk } from '../state/ask.ts';
 import { useCamera } from '../state/camera.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { shownMeasures } from '../state/measures.ts';
-import { AREA_PICK_MIN_PX } from './area-pick.ts';
-import { areaCornerPoint, areaFromCorners, oppositeCorner, type AreaCorner } from './ask-marks.ts';
+import { AREA_MIN_PX, areaCornerPoint, areaFromCorners, oppositeCorner, type AreaCorner } from './area-corners.ts';
 import { areaCommentDraft, isCommentDraft, useComments } from './comments.ts';
-import { useMyColor } from './hooks.ts';
 
 /** The corner the dot marks; the grip sits across from it. */
 const ORIGIN: AreaCorner = 'top-left';
 
 /** One area's dot and grip. */
-function Grip({ box, label, color, resize }: { box: Box; label: string; color?: string; resize: (rect: Box) => void }) {
+function Grip({ box, label, resize }: { box: Box; label: string; resize: (rect: Box) => void }) {
   const camera = useCamera((state) => state.camera);
   const drag = useRef<{ pointerId: number; origin: Point; overlay: Element } | null>(null);
   const origin = boardToScreen(camera, areaCornerPoint(box, ORIGIN));
   const corner = boardToScreen(camera, areaCornerPoint(box, oppositeCorner(ORIGIN)));
-  const paint = color ? { ['--wb-area-color' as string]: color } : {};
 
   const boardPoint = (event: ReactPointerEvent, overlay: Element): Point => {
     const rect = overlay.getBoundingClientRect();
@@ -45,7 +40,7 @@ function Grip({ box, label, color, resize }: { box: Box; label: string; color?: 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const current = drag.current;
     if (current === null || event.pointerId !== current.pointerId) return;
-    const min = AREA_PICK_MIN_PX / useCamera.getState().camera.zoom;
+    const min = AREA_MIN_PX / useCamera.getState().camera.zoom;
     resize(areaFromCorners(current.origin, boardPoint(event, current.overlay), min));
   };
   const onPointerEnd = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -54,13 +49,14 @@ function Grip({ box, label, color, resize }: { box: Box; label: string; color?: 
 
   return (
     <>
-      <div className="wb-area-origin" aria-hidden="true" style={{ transform: `translate(${origin.x}px, ${origin.y}px)`, ...paint }} />
+      <div className="wb-area-origin" aria-hidden="true" style={{ transform: `translate(${origin.x}px, ${origin.y}px)` }} />
       <div
         className="wb-area-grip"
         data-wb-chrome=""
+        data-ca-keep=""
         aria-hidden="true"
         title={label}
-        style={{ transform: `translate(${corner.x}px, ${corner.y}px)`, ...paint }}
+        style={{ transform: `translate(${corner.x}px, ${corner.y}px)` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
@@ -70,28 +66,20 @@ function Grip({ box, label, color, resize }: { box: Box; label: string; color?: 
   );
 }
 
-/** The grips of the area the Ask panel is about and of the area of a comment being written. */
+/** The grip of the area of a comment being written. */
 export function AreaGrips() {
-  const askOpen = useAsk((state) => state.open);
-  const scope = useAsk((state) => state.scope);
   const draft = useComments((state) => state.draft);
-  const myColor = useMyColor();
-  const askArea = askOpen && scope.kind === 'area' ? scope.rect : undefined;
   const commentArea = draft && isCommentDraft(draft) && 'w' in draft.at ? draft.at : undefined;
+  if (!commentArea) return null;
   return (
-    <>
-      {askArea ? <Grip box={askArea} label="拖动调整区域大小" color={myColor} resize={(rect) => useAsk.getState().show({ kind: 'area', rect })} /> : null}
-      {commentArea ? (
-        <Grip
-          box={commentArea}
-          label="拖动调整区域大小"
-          resize={(rect) => {
-            const { elements } = seenBoard();
-            const zoom = useCamera.getState().camera.zoom;
-            useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, shownMeasures(), zoom));
-          }}
-        />
-      ) : null}
-    </>
+    <Grip
+      box={commentArea}
+      label="拖动调整区域大小"
+      resize={(rect) => {
+        const { elements } = seenBoard();
+        const zoom = useCamera.getState().camera.zoom;
+        useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, shownMeasures(), zoom));
+      }}
+    />
   );
 }

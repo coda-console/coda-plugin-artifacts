@@ -167,7 +167,7 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
         }
         // Coda Artifacts: what the chrome has open over the content closes before anything in here.
         const view = (event.target as Element).ownerDocument.defaultView;
-        if (view && !view.dispatchEvent(new view.CustomEvent('ca-escape', { cancelable: true }))) {
+        if (view && !event.defaultPrevented && !view.dispatchEvent(new view.CustomEvent('ca-escape', { cancelable: true }))) {
           event.preventDefault();
           return;
         }

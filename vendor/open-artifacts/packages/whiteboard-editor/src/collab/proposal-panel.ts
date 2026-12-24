@@ -586,6 +586,7 @@ let opener: (id: string) => void = () => {};
 export function setOpener(next: (id: string) => void): void {
   opener = next;
 }
+export const openPanel = (id: string): void => opener(id);
 
 /** A thread's panel still to be adopted, for its pin: pressing the pin opens it (`fresh`: nobody has looked). */
 export function usePinPanel(thread: string): { title: string; fresh: boolean; open(): void } | null {

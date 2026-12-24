@@ -58,6 +58,8 @@ export interface Panels {
   usePanelArea(thread: string | null): Area | null | 'pending' | undefined;
   /** 这条批注有还没采纳的面板时：图钉换成滑杆形的标记，按它直接开面板（`fresh`：还没人看过）。当 hook 调。 */
   usePinPanel?(thread: string): { title: string; fresh: boolean; open(): void } | null;
+  /** 气泡里那张小卡片：开这一块面板。 */
+  openPanel?(id: string): void;
   /** 这段字有面板可调就回答怎么打开它（选中条最前面那一颗）。 */
   panelAt?(range: TextRange): (() => void) | null;
   /** 气泡带着面板落了位：盖在哪一块上。 */

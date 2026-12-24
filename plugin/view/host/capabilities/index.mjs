@@ -32,8 +32,8 @@ const noop = () => () => {};
  * 一项能力报给外壳的（写有了结果等），别的几项也听得到：可调面板要等文字写完才有依据。
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
-export async function connectFile({ id, session, target, signal, report, connect, versionText }) {
-  const comments = connectComments({ id, session, target });
+export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
+  const comments = connectComments({ id, session, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
   const tell = (event) => {
     if (!signal.aborted) report(event);

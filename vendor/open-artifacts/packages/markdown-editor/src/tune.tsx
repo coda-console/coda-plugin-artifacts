@@ -204,6 +204,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     return {
       useThreadPanels: () => NONE,
       usePanelArea: () => undefined,
+      openPanel: (id) => openPanel(id),
       usePinPanel(thread) {
         const seen = useSyncExternalStore((listener) => {
           shelved.add(listener);

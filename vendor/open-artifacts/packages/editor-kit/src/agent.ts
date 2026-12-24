@@ -75,11 +75,11 @@ export function agentResultMessage(
         const name = agent.name || '助手';
         return { title: `已为${name}排队`, description: `${name} 会在下一轮读到。若会话空闲，请到该会话发条消息。` };
       }
-      return { title: '已加入助手的队列', description: `助手下次查看${subject}时会读到提问。` };
+      return { title: '已加入助手的队列', description: `助手下次查看${subject}时会读到。` };
     case 'staged':
-      return { title: '提问已准备好', description: '助手会在操作前请你确认。' };
+      return { title: '请求已准备好', description: '助手会在操作前请你确认。' };
     default:
-      return { title: '无法连接助手', description: result.reason ?? '请重试，或将提问复制到会话中。' };
+      return { title: '无法连接助手', description: result.reason ?? '请重试，或将内容复制到会话中。' };
   }
 }
 

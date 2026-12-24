@@ -14,7 +14,7 @@ import {
   Info,
   MessageCircle,
   Pencil,
-  Trash2,
+  SlidersHorizontal, Trash2,
   Undo2,
   X,
   type LucideIcon,
@@ -104,6 +104,7 @@ const ICONS = {
   WarningCircle: { icon: CircleAlert },
   CommentFilled: { icon: MessageCircle, filled: true },
   CaretDown: { icon: ChevronDown },
+  Sliders: { icon: SlidersHorizontal },
 } satisfies Record<string, { icon: LucideIcon; filled?: boolean }>;
 export type IconName = keyof typeof ICONS;
 export type IconSize = 'xs' | 'sm' | 'md' | 'auto';

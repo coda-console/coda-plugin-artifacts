@@ -59,7 +59,7 @@ const LEAVE_MS = 800;
 const FIND_ROOM = 56;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -296,6 +296,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   if (comments && text.tools) {
     remarks = createRemarks({
+      scope,
       page,
       tools: text.tools,
       text: now,
