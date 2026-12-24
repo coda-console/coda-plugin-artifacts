@@ -1,13 +1,14 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 批注：右上的数、全部批注、「显示批注标记」。线程和留话框还照原来的画。
+ * 批注：右上的数、全部批注、「显示批注标记」，和贴着出的线程、留话框。
  */
 import type { Block, Chrome } from '@openartifactsai/editor-kit/chrome';
-import { hostCommentList } from '@openartifactsai/editor-kit/react';
+import { hostCommentList, hostNear } from '@openartifactsai/editor-kit/react';
 import type { DocEditor } from './editor.ts';
 
 export function connectTalk(chrome: Chrome, { comments }: DocEditor): () => void {
   hostCommentList({ hosted: true, host: null });
+  hostNear(chrome);
   const block: Block = {
     tabs: [{ id: 'all', label: '全部批注' }],
     content: (host) => {
@@ -47,5 +48,6 @@ export function connectTalk(chrome: Chrome, { comments }: DocEditor): () => void
   return () => {
     for (const stop of stops) stop();
     hostCommentList({ hosted: false, host: null });
+    hostNear(null);
   };
 }

@@ -13,8 +13,7 @@
  * view, side by side, and end up selected. Each file is sized first, so
  * while it uploads a placeholder shows where it will land (`collab/uploads.ts`).
  *
- * Other files (text files) are attached to the Ask panel instead, which
- * opens for them (`collab/attached-files.ts`); a mixed drop does both.
+ * Other files are not taken: a message says so.
  */
 
 import { toast } from '@openartifactsai/ui';
@@ -36,8 +35,6 @@ import {
   type PixelSize,
   type VideoProbe,
 } from '../lib/media.ts';
-import { offerFilesToAsk } from '../collab/AskPanel.tsx';
-import { unsupportedDropMessage } from '../collab/attached-files.ts';
 import { endUpload, showUpload } from '../collab/uploads.ts';
 import { changeElements, useBoard } from '../state/board.ts';
 import { lookingBack } from '../state/looking-back.ts';
@@ -143,21 +140,17 @@ function placeMedia(sizes: readonly PixelSize[], center: Point): Array<Pick<Imag
   });
 }
 
-/** Message for files the board does not take (when they cannot be attached to a request either). */
+/** Message for files the board does not take. */
 export function unsupportedFilesMessage(): string {
-  return unsupportedDropMessage(false);
+  return '这种文件放不进白板';
 }
 
-/**
- * Adds pictures and videos to the board. Other files are offered to the Ask
- * panel as attachments (or, when this viewer cannot ask, refused with a
- * notice).
- */
+/** Adds pictures and videos to the board; other files are refused with a notice. */
 export async function insertFiles(files: readonly File[], at?: Point): Promise<void> {
   const session = maybeSession();
   if (!session?.canEdit || !ensureEditable()) return;
   const media = files.filter(isBoardMediaFile);
-  if (media.length < files.length) offerFilesToAsk(files.filter((file) => !isBoardMediaFile(file)));
+  if (media.length < files.length) toast.add({ title: unsupportedFilesMessage() });
   if (media.length === 0) return;
   const room = !wouldExceedElementLimit(useBoard.getState().board.content, media.length);
   if (!room) {

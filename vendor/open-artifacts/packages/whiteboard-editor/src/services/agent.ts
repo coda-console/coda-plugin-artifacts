@@ -95,6 +95,24 @@ export function askedRecently(withinMs: number): boolean {
   return lastAskAt > 0 && Date.now() - lastAskAt <= withinMs;
 }
 
+const handedListeners = new Set<() => void>();
+
+/** Calls `listener` after each comment is handed to the agent; returns an unsubscribe function. */
+export function onHanded(listener: () => void): () => void {
+  handedListeners.add(listener);
+  return () => void handedListeners.delete(listener);
+}
+
+/**
+ * Runs one hand-over of comments to the agent and tells the listeners. It is not counted as a request
+ * ({@link askedRecently}): the agent's work on a comment is undone from its card, not with the person's undo key.
+ */
+export async function noteHanded<T>(send: () => Promise<T>): Promise<T> {
+  const result = await send();
+  for (const listener of [...handedListeners]) listener();
+  return result;
+}
+
 /** Sends a request to the agent (a turn now, or queued while it is away). */
 export async function sendToAgent(request: AgentRequest): Promise<AgentSendResult> {
   const agent = maybeSession()?.agent;

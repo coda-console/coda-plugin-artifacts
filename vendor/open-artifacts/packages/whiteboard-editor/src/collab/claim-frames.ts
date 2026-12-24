@@ -1,11 +1,11 @@
-// 已修改（Coda Artifacts）：认领框只分「这一页的请求」和「别处的」，去掉别人的请求（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：认领框一律用助手的颜色：这一页不再单独发请求（「向助手提问」去掉了），「这一页的认领」和助手停下后代它收掉的那条规则一并去掉。见 vendor/open-artifacts/CHANGES.md。
 /**
  * How the agent's shared claims are tracked and drawn, without side
  * effects (unit-tested): which claims are framed, how a frame grows around
- * what the agent adds near it, when a claim goes idle or expires, its frame
- * on the board, and whose request it answers (which sets its color).
+ * what the agent adds near it, when a claim goes idle or expires, and its
+ * frame on the board.
  *
- * The rules ({@link hearClaims}, {@link settleClaims}, {@link besideDrops}):
+ * The rules ({@link hearClaims}, {@link settleClaims}):
  * - a claim seen when the board loads (or changed by this page) is noted
  *   but not framed; one the agent writes afterwards is framed;
  * - while framed, items the agent adds within {@link OUTSIDE_CLAIM_JOIN_PX}
@@ -14,16 +14,13 @@
  * - a write, a join or a change to its items keeps it busy; one that saw
  *   no work for {@link OUTSIDE_CLAIM_IDLE_MS} stops being framed (a later
  *   write or join frames it again);
- * - editors drop a claim nobody wrote for {@link OUTSIDE_CLAIM_EXPIRE_MS};
- * - this page's own claim, written while the agent worked for it, is
- *   dropped {@link OUTSIDE_CLAIM_BESIDE_MS} after the agent stops.
+ * - editors drop a claim nobody wrote for {@link OUTSIDE_CLAIM_EXPIRE_MS}.
  */
 
 import {
   OUTSIDE_CLAIM_EXPIRE_MS,
   OUTSIDE_CLAIM_IDLE_MS,
   OUTSIDE_CLAIM_JOIN_PX,
-  WORKING_QUIET_MS,
   arrowBoundsBox,
   claimItemsBounds,
   claimRectGap,
@@ -40,13 +37,7 @@ import {
   type ElementMeasures,
 } from '@openartifactsai/whiteboard-core';
 
-/** What {@link claimOwner} needs of a request made on this page. */
-export interface ClaimAsk {
-  /** What the request said it was about ("Adding"). */
-  activity?: string;
-}
-
-/** The agent's own color, for claims nobody here asked for. */
+/** The agent's own color. */
 export const AGENT_COLOR = '#6e56cf';
 
 /* ------------------------------------------------------------------------ */
@@ -102,10 +93,6 @@ export interface TrackedClaim {
   joined: readonly ElementId[];
   /** Its frame when last worked out, kept for when its items are gone. */
   last?: Box;
-  /** It answers this page's request. */
-  own: boolean;
-  /** This page's claim written while the agent worked: it goes soon after the agent stops. */
-  beside: boolean;
 }
 
 /** The shared claims as this page tracks them. */
@@ -135,10 +122,6 @@ export interface ClaimHearing {
   /** Epoch ms. */
   now: number;
   measures?: ElementMeasures;
-  /** Whether a claim key answers a request made on this page. */
-  own(key: string): boolean;
-  /** The agent is working for this page now, or stopped within {@link WORKING_QUIET_MS}. */
-  working: boolean;
 }
 
 /** True when a claim has an area or items (else it is a key alone). */
@@ -180,7 +163,7 @@ export function hearClaims(track: ClaimTrack, heard: ClaimHearing): ClaimTrack {
       claims.set(claim.key, known);
       continue;
     }
-    const base: TrackedClaim = known ?? { claim, json, wrote: now, at: now, framed: false, joined: [], own: heard.own(claim.key), beside: false };
+    const base: TrackedClaim = known ?? { claim, json, wrote: now, at: now, framed: false, joined: [] };
     if (!changed && !base.framed) {
       const last = claimFrame(claim, elements, measures) ?? base.last;
       claims.set(claim.key, { ...base, claim, json, ...(last !== undefined ? { last } : {}) });
@@ -195,7 +178,6 @@ export function hearClaims(track: ClaimTrack, heard: ClaimHearing): ClaimTrack {
       at: now,
       framed: true,
       joined: sameTarget ? base.joined : [],
-      beside: base.beside || (base.own && heard.working),
     });
   }
   if (!changed) return { claims, keyedSince };
@@ -300,67 +282,4 @@ export function nextClaimDue(track: ClaimTrack, drop: boolean): number | undefin
   }
   if (drop) for (const since of track.keyedSince.values()) due.push(since + OUTSIDE_CLAIM_EXPIRE_MS);
   return due.length > 0 ? Math.min(...due) : undefined;
-}
-
-/** The track with this page's claims marked `beside` (the agent is working for it). */
-export function markBeside(track: ClaimTrack): ClaimTrack {
-  let claims: Map<string, TrackedClaim> | undefined;
-  for (const [key, tracked] of track.claims) {
-    if (!tracked.own || tracked.beside) continue;
-    claims ??= new Map(track.claims);
-    claims.set(key, { ...tracked, beside: true });
-  }
-  return claims === undefined ? track : { ...track, claims };
-}
-
-/** {@link besideDrops}'s result. */
-export interface BesideDrops {
-  /** The track without the dropped claims (and with `beside` cleared on those written again). */
-  track: ClaimTrack;
-  /** Keys of the claims to drop from the board. */
-  drops: string[];
-}
-
-/**
- * This page's claims to drop once the agent stopped working at `stoppedAt`
- * (called {@link OUTSIDE_CLAIM_BESIDE_MS} later): those written while it
- * worked. One written again after it stopped (a new turn) stays, no longer
- * `beside`.
- */
-export function besideDrops(track: ClaimTrack, stoppedAt: number): BesideDrops {
-  const drops: string[] = [];
-  let claims: Map<string, TrackedClaim> | undefined;
-  for (const [key, tracked] of track.claims) {
-    if (!tracked.own || !tracked.beside) continue;
-    claims ??= new Map(track.claims);
-    if (tracked.wrote <= stoppedAt + WORKING_QUIET_MS) {
-      drops.push(key);
-      claims.delete(key);
-    } else {
-      claims.set(key, { ...tracked, beside: false });
-    }
-  }
-  return { track: claims === undefined ? track : { ...track, claims }, drops };
-}
-
-/* ------------------------------------------------------------------------ */
-/* Owners                                                                   */
-/* ------------------------------------------------------------------------ */
-
-/** Who a claim belongs to, as the board shows it. */
-export interface ClaimOwner {
-  /** Frame color. */
-  color: string;
-  /** The request was made on this page. */
-  mine: boolean;
-  /** What the request said it was about ("Adding"), when known. */
-  activity?: string;
-}
-
-/** Works out whose request a claim answers: this page's, or nobody's here. */
-export function claimOwner(key: string, asks: ReadonlyMap<string, ClaimAsk>, tabKey: string, myColor: string): ClaimOwner {
-  const mine = asks.get(key);
-  if (mine) return { color: myColor, mine: true, ...(mine.activity ? { activity: mine.activity } : {}) };
-  if (key === tabKey) return { color: myColor, mine: true };
-  return { color: AGENT_COLOR, mine: false };
 }

@@ -163,7 +163,7 @@ export const MOVES = {
     { was: '拖空白处框选（Mac）', elsewhere: '按住 ⇧ 拖；iPhone 照旧按住再拖' },
     { was: '批注', elsewhere: '「说一句」（选中条、空白处右键）；看全部在右上「批注」' },
     { was: '批注选项（显示、隐藏标记）', elsewhere: '点文件名那一层里的「显示批注标记」' },
-    { was: '提问', elsewhere: '「说一句」；提问面板的代码先留着，没有入口' },
+    { was: '提问', elsewhere: '「说一句」' },
     { was: '回到刚才的地方（跳转以后）', elsewhere: '底中一闪的一句，点了回去' },
   ],
   '缩放条': [
