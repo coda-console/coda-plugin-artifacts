@@ -610,6 +610,8 @@ export async function toolsChecks(h) {
     const eye = () => ev(`(() => { const node = document.querySelector('${EYE}'); return node?.getClientRects().length ? node.getAttribute('aria-label') : null; })()`);
     const pins = () => ev(`${h.DEEP}('[data-comment-pin]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length`);
     const count = () => ev(`document.querySelector('.ca-chrome .cc-tr [data-id="comments"] .cc-count')?.textContent ?? ''`);
+    /** 又画过两帧：要是有图钉正要冒出来，这时算出来的样子已经不是藏着了。 */
+    const drawnTwice = () => ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
     /** 「批注」那颗的右边缘和上边：它上面的数一出来按钮会变宽，这两样不该动。 */
     const corner = () => ev(`((r) => Math.round(r.right) + ',' + Math.round(r.top))(document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').getBoundingClientRect())`);
     const card = () => h.deepHas('[data-comment-near-layer]');
@@ -687,11 +689,13 @@ export async function toolsChecks(h) {
       // 藏着的时候助手回话、来了新批注：不自己冒出来，数照样变。
       const [first] = await threads();
       await ui.click(EYE);
-      await until('又藏了', async () => (await eye()) === '显示批注标记');
+      // 眼睛当场就变，图钉要等淡出走完才算藏好；机器忙时那一下可能大半秒才画出来。藏好以后再来新的，冒没冒出来才说得准。
+      await until('又藏了', async () => (await pins()) === 0 && (await eye()) === '显示批注标记');
       await h.tool('reply', { file: path, thread: first.id, text: '助手回了一句' });
       await h.comments.create(id, { anchor: first.anchor, label: first.label, location: first.location, text: '后来的一条', session: h.SESSION });
       await until('数变了', async () => (await count()) === '2');
       await sleep(600);
+      await drawnTwice();
       must(await eye() === '显示批注标记' && (await pins()) === 0, '藏着的标记自己冒出来了', [await eye(), await pins()]);
       await ui.click(EYE);
       await until('点回来', async () => (await pins()) > 0 && (await eye()) === '隐藏批注标记');
