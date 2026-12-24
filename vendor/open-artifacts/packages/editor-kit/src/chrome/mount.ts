@@ -233,6 +233,12 @@ export const mountChrome: MountChrome = (options) => {
     tr.append(node);
     return node;
   };
+  // 批注标记的眼睛：放最左，出现、消失时另两颗不挪位置。点了当场生效，开着的层、卡片和正在打的字都不动（`data-ca-keep`）。
+  const marksButton = button(doc, 'cc-b');
+  marksButton.setAttribute('data-id', 'marks');
+  marksButton.setAttribute('data-ca-keep', '');
+  marksButton.addEventListener('click', () => marks?.toggle());
+  tr.append(marksButton);
   const tuneButton = corner('tune');
   const commentsButton = corner('comments');
 
@@ -260,6 +266,14 @@ export const mountChrome: MountChrome = (options) => {
     tuneButton.hidden = counts.tune === null;
     if (counts.tune) drawCorner(tuneButton, 'tune', counts.tune.count, counts.tune.fresh);
     drawCorner(commentsButton, 'comments', counts.comments.count, false);
+    // 看旧版本时本来就不画标记。
+    marksButton.hidden = marks === null || review !== null;
+    if (marks) {
+      const label = marks.on ? '隐藏批注标记' : '显示批注标记';
+      face(marksButton, marks.on ? 'eye' : 'eye-off', null);
+      attr(marksButton, 'aria-label', label);
+      attr(marksButton, 'title', label);
+    }
   }
 
   // ---- 底边 ----
@@ -603,17 +617,6 @@ export const mountChrome: MountChrome = (options) => {
     });
     rows.append(all);
     parts.push(rows);
-    if (marks) {
-      const line = el(doc, 'div', 'cc-row cc-one');
-      const node = button(doc, 'cc-b cc-t cc-switch');
-      node.setAttribute('role', 'switch');
-      attr(node, 'aria-checked', String(marks.on));
-      attr(node, 'data-id', 'marks');
-      node.append(el(doc, 'span', 'cc-text', '显示批注标记'), el(doc, 'span', 'cc-track'));
-      node.addEventListener('click', () => marks?.toggle());
-      line.append(node);
-      parts.push(line);
-    }
     // 内容没变就不重画：重画会丢掉列表滚到的地方和键盘焦点。
     const signature = parts.map((p) => p.outerHTML).join('');
     if (layer.dataset.face === signature) return;
@@ -780,6 +783,8 @@ export const mountChrome: MountChrome = (options) => {
     layout = { ...layout, dock };
     drawBlock(dock);
     yieldContent(dock);
+    // 左上给右边那几颗让位：名字中间省略，不叠上。
+    tl.style.maxWidth = tr.hidden ? '' : `${Math.max(0, tr.offsetLeft - tl.offsetLeft - 8)}px`;
     if (!plus.hidden && (dock === 'bottom' || state.layer === 'near')) plus.hidden = true;
     drawLayer();
     placeSelection();

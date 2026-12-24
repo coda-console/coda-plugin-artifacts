@@ -172,6 +172,23 @@ test('从列表点开一条不进批注模式（进了就改不了板，底边�
   comments.stop();
 });
 
+test('开着的那一条再从列表点一次也算点开：气泡开着时藏了标记，靠这一下回来；写着的修改框留着', async () => {
+  const host = fakeHost();
+  const thread = host.thread('z/0', AGENT, '看过了');
+  const comments = await page(host, memory());
+  let hidden = false;
+  const stop = showMarksForComments(comments.store, () => hidden, () => (hidden = false));
+  comments.show(comments.store.getState().threads[0]);
+  const editing = { thread: thread.id, message: thread.messages[0].id };
+  comments.store.getState().setEditing(editing);
+  hidden = true;
+  comments.show(comments.store.getState().threads[0]);
+  const state = comments.store.getState();
+  assert.deepEqual([state.active, state.editing, hidden], [thread.id, editing, false]);
+  stop();
+  comments.stop();
+});
+
 test('发的时候又接着打字：发出去的那句清掉，后打的留着；没发成一个字不少；别处删掉开着的那条说一声', async () => {
   const host = fakeHost();
   const comments = await page(host, memory());
