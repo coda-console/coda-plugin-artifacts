@@ -51,6 +51,8 @@
 - Esc：开着的层最先收；卡片、输入框、选中的东西自己用掉的不再往下走；这一下传完没人用掉，才收那一块（`editor-kit/src/chrome/mount.ts`）。
 - 手机上撤销那一条和提示条回到下方：胶囊样式带的 `top` 压过了 `bottom`（`editor-kit/src/chrome/styles.ts`）。
 - 文档挂外框处把外框留给测试台（`window.__codaArtifacts.chrome`），卸载时收掉。
+- 手机上点能编辑的正文只放光标，不再切换四角；点下去自己有用处的东西标 `data-ca-own`，预览里的勾选框标上了（`editor-kit/src/chrome/mount.ts`、`markdown-editor/src/preview.ts`）。
+- 外框让位时只收回自己在内容元素上写过的宽高，别处定的留着（`editor-kit/src/chrome/mount.ts`）。
 
 ## 2026-12-24：文档的底边、选中条各有什么，打开默认是预览，按自己的宽度分档
 

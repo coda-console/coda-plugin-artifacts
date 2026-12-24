@@ -1103,6 +1103,8 @@ check('preview', '预览：排版出来，脚本不跑，不发一个外部请�
     for (const node of document.querySelectorAll('.md-body *')) {
       if (/^(script|style|iframe|object|embed|form|input|button|link|meta|base|svg|math|video|source)$/i.test(node.nodeName)) out.push(node.nodeName);
       for (const { name, value } of node.attributes) {
+        // 勾选框上给外框认的记号（手机上点它不算点空白）；别处出现算冒充。
+        if (name === 'data-ca-own' && value === '' && node.matches('span.md-check[role="img"]')) continue;
         if (!allowed.has(name) || (name === 'class' && !/^md-[a-z]+$/.test(value))) out.push(node.nodeName + '[' + name + '=' + value + ']');
         if (name === 'src' && !value.startsWith('data:image/')) out.push('src ' + value);
         if (name === 'href' && !/^(https?:|mailto:|#)/.test(value)) out.push('href ' + value);
@@ -1344,8 +1346,6 @@ const lit = () => ev(`[...document.querySelectorAll('.md-quoted')].map((node) =>
 const mode = async (label) => {
   const there = () => ev(label === '预览' ? `!document.querySelector('.md-preview').hidden` : `!document.querySelector('.md-source').hidden`);
   if (!(await there())) {
-    // 手机上点过正文，四角跟着藏起来（看旧版本时点一段也算）：先叫回来。
-    if (IOS && label === '编辑') await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
     // 手机上：预览时右下是「编辑」，编辑时贴着键盘那一排的末尾是「完成」。
     await click(IOS ? (label === '编辑' ? '.ca-chrome .cc-plus [data-id="edit"]' : '.ca-chrome .cc-bar [data-id="done"]')
       : `.ca-chrome .cc-bar [data-id="mode"] [data-value="${label === '预览' ? 'preview' : 'edit'}"]`);
@@ -1732,7 +1732,10 @@ check('version-part', '恢复这一段：点一段或选几个字，只有那几
   await until('灰着', async () => (await off()) === true);
   await click('.md-old p', '周五发内测');
   await until('能恢复', async () => (await off()) === false);
-  if (IOS) assert.deepEqual(await tooSmall(part), []);
+  if (IOS) {
+    assert.deepEqual(await tooSmall(part), []);
+    assert.equal(await ev('window.__codaArtifacts.chrome.state.get().away'), false, '点一段把四角藏起来了');
+  }
   await sleep(150);
   await shot('part');
   await click(part);
@@ -3005,7 +3008,7 @@ check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横�
 
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。
 checks.unshift(...docChromeChecks({
-  ev, until, sleep, IOS, open, mode, caret, click, text,
+  ev, until, sleep, IOS, open, mode, caret, click, text, remark,
   type: (words) => frame.type(words),
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),

@@ -171,6 +171,8 @@ export function createOldView({ page, tools, openLink, now, onPick }: OldViewOpt
   const lay = (reading: boolean): NonNullable<typeof open> => {
     const layer = document.createElement('div');
     layer.className = 'md-old';
+    // 手机上点一下是选中一段，不算点空白（外框的规矩）。
+    layer.setAttribute('data-ca-own', '');
     const words = layer.appendChild(document.createElement('p'));
     words.className = 'md-old-note';
     words.hidden = true;
