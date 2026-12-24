@@ -21,6 +21,10 @@
 | `whiteboard-editor/src/chrome/tune.tsx`、`collab/proposal-panel.ts`、`comments.ts`、`index.ts` | 面板接到外框上；视角按那一块让出来的地方挪，不再按气泡。删掉气泡里的面板 `collab/proposals.tsx`。 |
 | `markdown-editor/src/chrome/tune.tsx`、`tune.tsx`、`tune-desk.ts`（新增）、`tuning.ts`、`panel.ts`、`document.tsx`、`remarks.ts`、`RemarksView.tsx` | 同上；面板要读、要做的经 `tune-desk.ts` 交给外框那一侧。 |
 | `markdown-editor/src/effect.ts` | 指路的按钮避开浮着的左上右上和底边（`--ca-covered-*`）。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`markdown-editor/src/chrome/bar.ts`、`document.tsx`、`tune.tsx`、`tuning.ts` | 选中归某块面板管的东西时，贴着的那一条最前面多一颗滑杆，点了开那一块。 |
+| `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
+| `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
+| `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
 
 ## 2026-12-24：文档的底边、选中条、旧版本接到外框上
 
