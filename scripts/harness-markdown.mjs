@@ -1743,6 +1743,7 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await click('[data-cds-part=send]');
   await until('建好了', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '（待定）');
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('定了吗') && !one.includes('先记下')));
   await fold();
   await diskIs(name, DOC.replace('第一段', '第一段（待定）'));
 
@@ -2235,6 +2236,7 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   await click('[data-cds-part=send]');
   await until('存下', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '第一段');
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('说这一段') && !one.includes('先记下')));
   await fold();
   return over.join('、');
 });

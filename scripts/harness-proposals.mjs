@@ -1319,6 +1319,11 @@ export async function proposalChecks(h) {
     await until('面板收起了', async () => !(await blockOpen()));
     await h.clickDeep('.ca-chrome .cc-tr [data-id="tune"]');
     await until('回到现在、面板开了', async () => !(await h.hands.reviewing()) && (await blockOpen()));
+    // 一次给了好几块，先开的是没看过的那块（docs/design.md「右上」）：按名字切回刚才那块。
+    const mine = (await h.proposals.list(id)).proposals.find((one) => one.thread === threads.spacing).id;
+    const tab = `.ca-chrome [data-block="tune"] [data-id="${mine}"]`;
+    await evaluate(view(), `document.querySelector(${JSON.stringify(tab)}).scrollIntoView({ block: 'nearest', inline: 'center' })`);
+    await h.clickDeep(tab);
     await until('拨到一半的还在', async () => (await value()) === tried && (await canAdopt()));
     await until('效果又画着', async () => JSON.stringify(await drawn()) === effect);
     // 再去看一次，这回自己回来：面板没开，白板是原样的。
