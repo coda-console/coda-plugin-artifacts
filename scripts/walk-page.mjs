@@ -207,9 +207,15 @@ function install(config, rootOf) {
       const reaches = (dx, dy) => centres.some(([cx, cy]) => mine(el, deepHit(cx - dx, cy - dy)) && mine(el, deepHit(cx + dx, cy + dy)));
       const tall = h >= min - 0.5 || reaches(0, min / 2 - 1);
       const wide = w >= min - 0.5 || reaches(min / 2 - 1, 0);
+      // 被别的层、块盖掉一部分的不量（内容本来就在它们下面；层压住该露着的另有一条）。
+      const above = [...layers, ...blocks].filter((holder) => !contains(holder.el, el));
+      const covered = !(tall && wide) && centres.some(([cx, cy]) => [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([sx, sy]) => {
+        const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
+        return above.some((holder) => contains(holder.el, hit));
+      }));
       // 在能滚的地方滚出去一半的不量。
       const cut = scroller(el) && (clip(el).h < h - 1 || clip(el).w < w - 1);
-      if ((!tall || !wide) && !cut) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
+      if ((!tall || !wide) && !cut && !covered) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
       // 内容上的标记跟着内容走，划出画面一半不算。
       if (one.zone !== 'content' && !scroller(el) && (clip(el).w < w - 1 || clip(el).h < h - 1)) say('按钮被切', one.key);
     }

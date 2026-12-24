@@ -23,6 +23,11 @@ export const PLANTS = [
   { rule: '点按太小', put: [layer(button('小', '', 'width:14px;height:14px;padding:0'))] },
   // 反过来：看得见的小、热区靠子元素偏着撑够了的，不许红。
   { rule: '点按太小', as: '（偏着的热区不算）', not: true, about: /偏/, put: [layer(button('偏', '', 'position:absolute;left:30px;top:60px;width:22px;height:22px;padding:0').replace('>偏</button>', '>偏<b style="position:absolute;left:-11px;top:-28px;width:44px;height:44px"></b></button>'))] },
+  // 热区够大、只是被开着的块盖掉一部分的，也不许红。
+  { rule: '点按太小', as: '（被盖住一部分不算）', not: true, about: /半盖/, put: [
+    { attrs: { 'data-pin': 'half', 'aria-label': '半盖' }, style: 'left:60px;top:300px;width:22px;height:22px', html: '钉<b style="position:absolute;left:-11px;top:-11px;width:44px;height:44px"></b>', apart: true },
+    { attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;top:316px;width:100%;height:60px', html: '块', apart: true },
+  ] },
   { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
   { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
   { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },
