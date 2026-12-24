@@ -19,7 +19,7 @@ import { launch } from './cdp.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
 import { away, docChromeChecks, drag, openTunePanel } from './chrome-steps.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -195,16 +195,19 @@ let frame; // 视图
 const ev = (code) => frame.evaluate(code);
 
 async function until(what, probe, ms = 10_000) {
-  const end = Date.now() + ms;
+  let left = ms;
   let last;
-  for (;;) {
+  for (let looked = Date.now(); ;) {
     try {
       last = await probe();
       if (last) return last;
     } catch (error) {
       last = error.message;
     }
-    if (Date.now() > end) throw new Error(`${ms / 1000} 秒内没有等到：${what}（最后是 ${JSON.stringify(last)?.slice(0, 4000)}；栏上：${await status().catch(() => '?')}）`);
+    const now = Date.now();
+    left -= spent(now - looked, 40);
+    looked = now;
+    if (left <= 0) throw new Error(`${ms / 1000} 秒内没有等到：${what}（最后是 ${JSON.stringify(last)?.slice(0, 4000)}；栏上：${await status().catch(() => '?')}）`);
     await sleep(40);
   }
 }

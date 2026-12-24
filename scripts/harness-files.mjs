@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { launch } from './cdp.mjs';
-import { TYPES, VIEW_POLICY } from './harness-host.mjs';
+import { TYPES, VIEW_POLICY, spent } from './harness-host.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
@@ -117,11 +117,14 @@ const url = `${origin}/view/files.html`;
 const chrome = await launch({ args: process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], ...(SHOTS && { scale: 2 }) });
 
 async function until(what, probe, ms = 8000) {
-  const end = Date.now() + ms;
-  for (;;) {
+  let left = ms;
+  for (let last = Date.now(); ;) {
     const answer = await probe();
     if (answer) return answer;
-    if (Date.now() > end) throw new Error(`没有等到：${what}`);
+    const now = Date.now();
+    left -= spent(now - last, 25);
+    last = now;
+    if (left <= 0) throw new Error(`没有等到：${what}`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }

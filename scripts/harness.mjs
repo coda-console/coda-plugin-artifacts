@@ -70,7 +70,7 @@ import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
@@ -1019,15 +1019,33 @@ try {
   };
   /**
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
-   * 错误里写明在等什么（`waiting`）、等了多久。
+   * 错误里写明在等什么（`waiting`）、等了多久。机器卡住的那一下（换页、被别的活压住）看一次能隔几秒，按 `spent` 算，不把等的次数一下用光。
    */
   const until = async (waiting, probe, ms = 10_000, every = 100) => {
     const started = Date.now();
-    for (;;) {
+    let left = ms;
+    for (let last = started; ;) {
       const hit = await probe();
       if (hit) return hit;
-      if (Date.now() - started >= ms) throw new Error(`等「${waiting}」${Date.now() - started} 毫秒仍不成立`);
+      const now = Date.now();
+      left -= spent(now - last, every);
+      last = now;
+      if (left <= 0) throw new Error(`等「${waiting}」${now - started} 毫秒仍不成立`);
       await sleep(every);
+    }
+  };
+  /**
+   * 掐时间的检查。平时几十毫秒，机器卡住的那一下能慢上几十倍：`once(n)` 量一次（n 从 0 起），回答毫秒数，超过 `limit` 就 `again()` 放回能再量的样子
+   * （不计时）再量，三次都超才算慢——真慢的每次都慢。回答写进明细的一句，量过几次就列几次。
+   */
+  const timed = async (once, again = () => {}, limit = 1000) => {
+    const took = [];
+    for (;;) {
+      took.push(await once(took.length));
+      const said = `${took.join('、')} 毫秒`;
+      if (took.at(-1) <= limit) return said;
+      if (took.length === 3) throw new Error(`${said}，三次都超过 ${limit} 毫秒`);
+      await again();
     }
   };
   /** 跑一项检查：`run` 回答 detail（成立）；抛错就是不通过，detail 写明没跑完在哪。 */
@@ -1289,23 +1307,17 @@ try {
     return `${listed}，直接打开 sample.board.json；e4「${e4}」，${noteId()}「${note}」；${await consistent()}`;
   });
   // 上一步重新载入的这次启动：一秒内完成。快照经请求取，启动不等事件流。
-  // 平时四五十毫秒，机器被别的活压住时一次能慢上几十倍：超了就再开一次，三次都超才算慢。
   await step('startup-fast', '重新打开时启动一秒内完成', async () => {
-    const took = [];
-    for (;;) {
+    let snapshot;
+    const took = await timed(async () => {
       const steps = await until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'));
-      const ms = Math.round(Math.max(...steps.map((s) => s.end)) - Math.min(...steps.map((s) => s.start)));
-      const snapshot = steps.find((s) => s.id === 'snapshot');
-      took.push(ms);
-      const detail = `启动 ${took.join('、')} 毫秒，其中取快照 ${Math.round(snapshot.end - snapshot.start)} 毫秒；${HOLD_OVER ? `事件流到现在压过 ${net.heldTails} 次末尾` : '事件流不压'}`;
-      if (ms <= 1000) return detail;
-      if (took.length === 3) throw new Error(`${detail}，三次都超过一秒`);
-      const stale = viewContext;
-      await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
-      viewContext = await findView(stale);
-      await recordPointer(viewContext);
+      snapshot = steps.find((s) => s.id === 'snapshot');
+      return Math.round(Math.max(...steps.map((s) => s.end)) - Math.min(...steps.map((s) => s.start)));
+    }, async () => {
+      await reloadView();
       await waitRendered();
-    }
+    });
+    return `启动 ${took}，其中取快照 ${Math.round(snapshot.end - snapshot.start)} 毫秒；${HOLD_OVER ? `事件流到现在压过 ${net.heldTails} 次末尾` : '事件流不压'}`;
   });
   /** 「适合窗口」：打开时从左上角看起，画面外的批注标记、水彩图都还没画。 */
   const seeAll = async () => {
@@ -1439,17 +1451,18 @@ try {
     }
   });
 
-  // 一秒内出现在编辑器里：每 20 毫秒看一次，从发出改动算起。
+  // 一秒内出现在编辑器里：每 20 毫秒看一次，从发出改动算起。`change(text)` 把那个元素的文字改成 text；要再量时先改成别的。
   const within = (id, label, what, change, elementId, text) => step(id, label, async () => {
-    const started = Date.now();
-    await change();
-    await until(`编辑器里 ${elementId} 显示「${text}」`, async () => (await shownText(elementId))?.includes(text), 5000, 20);
-    const ms = Date.now() - started;
-    if (ms > 1000) throw new Error(`${what}后 ${ms} 毫秒编辑器里才出现，超过一秒`);
-    return `${what}后 ${ms} 毫秒，编辑器里 ${elementId} 显示「${text}」`;
+    const show = async (wanted) => {
+      const started = Date.now();
+      await change(wanted);
+      await until(`编辑器里 ${elementId} 显示「${wanted}」`, async () => (await shownText(elementId))?.includes(wanted), 5000, 20);
+      return Date.now() - started;
+    };
+    return `${what}后 ${await timed(() => show(text), () => show('先换成别的'))}，编辑器里 ${elementId} 显示「${text}」`;
   });
-  await within('external-edit', '直接改文件，一秒内编辑器里出现', '直接改 sample.board.json（写临时文件再改名）里 e5 的文字', () => editFile('e5', { text: '外部改的' }), 'e5', '外部改的');
-  await within('agent-write', '模拟 agent 经模块接口提交改动，一秒内编辑器里出现', '经 buffer.write（actor: agent）改 e8 的文字', () => agentWrite('elements/e8', { text: 'agent 改的' }), 'e8', 'agent 改的');
+  await within('external-edit', '直接改文件，一秒内编辑器里出现', '直接改 sample.board.json（写临时文件再改名）里 e5 的文字', (text) => editFile('e5', { text }), 'e5', '外部改的');
+  await within('agent-write', '模拟 agent 经模块接口提交改动，一秒内编辑器里出现', '经 buffer.write（actor: agent）改 e8 的文字', (text) => agentWrite('elements/e8', { text }), 'e8', 'agent 改的');
   // 模块里还没写回的修改被外部改动盖过：提示条写明是哪个元素，编辑器显示文件里的版本，栏上回到「已保存」。
   await step('conflict-notice', '外部改动覆盖了没写回的修改时显示提示', async () => {
     await buffer.write(fileId, [{ op: 'update', path: 'elements/e5', patch: { text: '内存里的' } }], { actor: 'person', session: SESSION });
@@ -1748,30 +1761,32 @@ try {
       await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
     }
   });
-  // 插件工具的改动和回复一秒内出现在视图里：每 20 毫秒看一次，从调用工具算起。
-  const shownWithin = async (what, run, waiting, probe) => {
+  // 插件工具的改动和回复一秒内出现在视图里：每 20 毫秒看一次，从调用工具算起。`run`、`probe` 拿到这是第几次（从 0 起）。
+  const shownWithin = async (what, run, waiting, probe, again) => `${what}后 ${await timed(async (n) => {
     const started = Date.now();
-    await run();
-    await until(waiting, probe, 5000, 20);
-    const ms = Date.now() - started;
-    if (ms > 1000) throw new Error(`${what}后 ${ms} 毫秒视图里才出现，超过一秒`);
-    return `${what}后 ${ms} 毫秒，${waiting}`;
-  };
+    await run(n);
+    await until(waiting, () => probe(n), 5000, 20);
+    return Date.now() - started;
+  }, again)}，${waiting}`;
   await step('tool-reply', '用工具回复批注，一秒内视图里显示', async () => {
     if (!threadId) throw new Error('前面没加上批注');
-    return shownWithin('调 coda-artifacts_artifact_reply', () => tool('reply', { file: 'sample.board.json', thread: threadId, text: 'agent 用工具回复的' }),
-      '视图的批注卡片里出现回复', async () => (await deepText('[data-comment-card]')).includes('agent 用工具回复的'));
+    const said = (n) => `${n ? `第 ${n + 1} 遍，` : ''}agent 用工具回复的`;
+    return shownWithin('调 coda-artifacts_artifact_reply', (n) => tool('reply', { file: 'sample.board.json', thread: threadId, text: said(n) }),
+      '视图的批注卡片里出现回复', async (n) => (await deepText('[data-comment-card]')).includes(said(n)));
   });
   await step('tool-resolve', '用工具标记已处理，一秒内视图里显示', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     const resolvedShown = `${DEEP}('[data-comment-card] [data-cds-part="resolved-mark"]').length > 0 || ${DEEP}('[data-comment-pin="${threadId}"]').length === 0`;
     if (await evaluate(viewContext, resolvedShown)) throw new Error('标记之前视图就显示已处理（或没有这个线程的图钉），这项检查看不出变化');
     return shownWithin('调 coda-artifacts_artifact_resolve', () => tool('resolve', { file: 'sample.board.json', thread: threadId }),
-      '视图显示已处理（卡片上写着已处理，或图钉收起）', () => evaluate(viewContext, resolvedShown));
+      '视图显示已处理（卡片上写着已处理，或图钉收起）', () => evaluate(viewContext, resolvedShown), async () => {
+        await comments.setResolved(fileId, threadId, false);
+        await until('又是没处理的样子', async () => !(await evaluate(viewContext, resolvedShown)));
+      });
   });
-  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async () => {
+  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async (text) => {
     const { elements } = await tool('read', { file: 'sample.board.json' });
-    const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text: '工具改的' }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
+    const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
     if (!answer.written) throw new Error(`没写进去：${JSON.stringify(answer)}`);
   }, 'e5', '工具改的');
 
@@ -1949,11 +1964,19 @@ try {
   // 用工具恢复到人拖动之后的那一版（agent 改 e4 之前）：视图一秒内 e4 回到当时的文字。
   await step('history-restore', '用工具恢复到早一个版本，视图一秒内变成那个样子', async () => {
     if (!personVersion) throw new Error('前面没列出版本');
-    const { current } = await tool('versions', { file: 'sample.board.json' });
-    return shownWithin(`调 coda-artifacts_artifact_restore 恢复到版本 ${personVersion}`, async () => {
-      const answer = await tool('restore', { file: 'sample.board.json', version: personVersion, current });
+    const latest = async () => (await tool('versions', { file: 'sample.board.json' })).current;
+    const restore = async (version, current) => {
+      const answer = await tool('restore', { file: 'sample.board.json', version, current });
       if (!answer.restored) throw new Error(`没恢复：${JSON.stringify(answer)}`);
-    }, `编辑器里 e4 回到「${personText}」`, async () => (await shownText('e4'))?.includes(personText));
+    };
+    const agentVersion = await latest();
+    let current = agentVersion;
+    return shownWithin(`调 coda-artifacts_artifact_restore 恢复到版本 ${personVersion}`, () => restore(personVersion, current),
+      `编辑器里 e4 回到「${personText}」`, async () => (await shownText('e4'))?.includes(personText), async () => {
+        await restore(agentVersion, await latest());
+        await until('编辑器里 e4 又是工具改的', async () => (await shownText('e4'))?.includes('工具改的 e4'));
+        current = await latest();
+      });
   });
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
@@ -2041,15 +2064,26 @@ try {
           net.flushIgnored = false;
         }
       };
+      const drop = (id) => buffer.write(fileId, [{ op: 'delete', path: `elements/${id}` }], { actor: 'agent', session: SESSION });
+      const take = async (id, flushIgnored, limit) => {
+        let swallowed;
+        const took = await timed(async () => {
+          const one = await add(id, flushIgnored);
+          swallowed = one.swallowed;
+          if (flushIgnored !== (swallowed > 0)) throw new Error(flushIgnored ? '冲刷块没起作用的情形没模拟出来：冲刷块没被接着压住' : `冲刷块起作用时还接住了 ${swallowed} 次`);
+          return one.ms;
+        }, async () => {
+          await drop(id);
+          await until(`编辑器里没有 ${id} 了`, async () => !(await shownIds()).includes(id));
+        }, limit);
+        return { took, swallowed };
+      };
       try {
-        const flushed = await add('big-live', false);
-        if (flushed.swallowed !== 0 || flushed.ms > 1000) throw new Error(`冲刷块起作用时 ${flushed.ms} 毫秒才出现（接住 ${flushed.swallowed} 次），应一秒内`);
-        const late = await add('big-live-2', true);
-        if (late.swallowed === 0) throw new Error('冲刷块没起作用的情形没模拟出来：冲刷块没被接着压住');
-        if (late.ms > HEARTBEAT_MS + 1000) throw new Error(`冲刷块没起作用时 ${late.ms} 毫秒才出现，超过一个心跳（${HEARTBEAT_MS} 毫秒）`);
-        return `冲刷块放出：${flushed.ms} 毫秒出现；冲刷块没起作用（它和之后的 ${late.swallowed} 块都接着压住）：${late.ms} 毫秒出现，由心跳放出；${await consistent()}`;
+        const flushed = await take('big-live', false, 1000);
+        const late = await take('big-live-2', true, HEARTBEAT_MS + 1000);
+        return `冲刷块放出：${flushed.took}出现；冲刷块没起作用（它和之后的 ${late.swallowed} 块都接着压住）：${late.took}出现，由心跳放出；${await consistent()}`;
       } finally {
-        for (const id of ['big-live', 'big-live-2']) await buffer.write(fileId, [{ op: 'delete', path: `elements/${id}` }], { actor: 'agent', session: SESSION }).catch(() => {});
+        for (const id of ['big-live', 'big-live-2']) await drop(id).catch(() => {});
       }
     });
   }

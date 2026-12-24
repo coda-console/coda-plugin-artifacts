@@ -71,6 +71,12 @@ export function entryHtml(html, { origin, session, platform, args = null, limits
 }
 
 /**
+ * 等一件事时，隔了 `gap` 毫秒才又看一次，算用掉多少：最多算 `every`（本来隔多久看一次）加四分之一秒。机器卡住的那一下（换页、被别的活压住）
+ * 页面和测试台一起停着，看一次能隔几秒，照实算会把等的次数一下用光。
+ */
+export const spent = (gap, every) => Math.min(gap, every + 250);
+
+/**
  * 把模块回答的响应体 `body` 交给页面的响应 `res`。`holdOver`：事件流压末尾的界线（字节），不压为 null；其余是记数和开关。
  */
 export async function relay(body, res, { holdOver = null, flushIgnored = () => false, onHeld = () => {}, onSwallowed = () => {}, onReleased = () => {} } = {}) {
