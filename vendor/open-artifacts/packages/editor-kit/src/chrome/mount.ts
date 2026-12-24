@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -49,6 +49,9 @@ const move = (node: HTMLElement, x: number, y: number): void => {
   node.style.left = `${Math.round(x)}px`;
   node.style.top = `${Math.round(y)}px`;
 };
+
+/** 窄的时候「和现在比」只画这个图标。 */
+const COMPARE_ICON = { svg: '<rect x="3.75" y="4.5" width="16.5" height="15" rx="2.25"/><path d="M12 2.25v19.5M7.2 12h1.5M15.3 12h1.5"/>' };
 
 export const mountChrome: MountChrome = (options) => {
   const { page, content, surface, file, touch } = options;
@@ -323,16 +326,33 @@ export const mountChrome: MountChrome = (options) => {
     return touch ? 'plus' : 'bar';
   };
 
-  function reviewGroups(r: Review): Groups {
+  function reviewGroups(r: Review, label: string, small: boolean): Groups {
     return [
       [
         act('prev', '上一版', () => review?.prev?.(), { icon: { svg: '<path d="M14.5 6L8.5 12l6 6"/>' }, disabled: !r.prev }),
-        act('version', r.label, () => {}),
+        act('version', label, () => {}),
         act('next', '下一版', () => review?.next?.(), { icon: { svg: '<path d="M9.5 6l6 6-6 6"/>' }, disabled: !r.next }),
       ],
-      [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled })],
+      [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled, ...(small ? { icon: COMPARE_ICON } : {}) })],
       [act('restore', '回到这一版', () => review?.restore()), act('leave', '看现在的', () => review?.leave())],
     ];
+  }
+
+  /**
+   * 放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间。「回到这一版」「看现在的」要不用滑就看得到。
+   * 窄的时候一开始就用图标。
+   */
+  function drawReview(available: number): void {
+    const labels = shorterLabels(review!.label);
+    const steps: [number, boolean][] = [[0, false], ...labels.map((_, i): [number, boolean] => [i, true])];
+    if (!layout.wide) steps.shift();
+    for (const [i, small] of steps) {
+      const groups = reviewGroups(review!, labels[i]!, small);
+      const nodes = drawGroups(bar, barDrawn, groups);
+      bar.classList.toggle('cc-tight', small);
+      fitInto(available, nodes, groups);
+      if (bar.scrollWidth <= bar.clientWidth) return;
+    }
   }
 
   function drawBottom(): void {
@@ -346,12 +366,16 @@ export const mountChrome: MountChrome = (options) => {
         clear(bar, barDrawn);
         bar.dataset.mode = mode;
       }
-      let groups: Groups = mode === 'review' ? reviewGroups(review!) : mode === 'phone' ? phone!.groups : bottom!.groups;
-      if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
-      const nodes = drawGroups(bar, barDrawn, groups);
       const available = root.clientWidth - contentTaken().right - 16 - 14;
-      fitInto(available, nodes, groups);
-      if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
+      if (mode === 'review') drawReview(available);
+      else {
+        bar.classList.remove('cc-tight');
+        let groups: Groups = mode === 'phone' ? phone!.groups : bottom!.groups;
+        if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
+        const nodes = drawGroups(bar, barDrawn, groups);
+        fitInto(available, nodes, groups);
+        if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
+      }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
 
     if (mode === 'plus') {

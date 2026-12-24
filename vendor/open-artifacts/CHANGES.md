@@ -69,7 +69,8 @@
 - 文档挂外框处把外框留给测试台（`window.__codaArtifacts.chrome`），卸载时收掉。
 - 手机上点能编辑的正文只放光标，不再切换四角；点下去自己有用处的东西标 `data-ca-own`，预览里的勾选框标上了（`editor-kit/src/chrome/mount.ts`、`markdown-editor/src/preview.ts`）。
 - 外框让位时只收回自己在内容元素上写过的宽高，别处定的留着（`editor-kit/src/chrome/mount.ts`）。
-- 左上能写 `只能看`：`fileFacts(mayEdit)` 收编辑器报的「能不能改」，写在出事那一句的位置，宿主有话要说时让宿主的（`editor-kit/src/chrome/facts.ts`）。
+- 左上能写 `只能看`：白板把 `mayEdit` 交给 `fileFacts`，写在出事那一句的位置（同样的颜色，手机上滑动时不藏），宿主有话要说时让宿主的（`editor-kit/src/chrome/facts.ts`、`whiteboard-editor/src/chrome/mount.ts`）。
+- 看旧版本那一条放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间，「回到这一版」「看现在的」不用滑就看得到（`editor-kit/src/chrome/mount.ts`、`place.ts`）。
 
 ## 2026-12-24：文档的底边、选中条各有什么，打开默认是预览，按自己的宽度分档
 

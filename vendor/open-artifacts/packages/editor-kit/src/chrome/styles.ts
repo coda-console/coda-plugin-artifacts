@@ -54,6 +54,11 @@ export const CHROME_CSS = `
 .cc-tr { right: calc(8px + var(--cc-right) + env(safe-area-inset-right, 0px)); }
 .cc-bar { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .cc-touch .cc-bar { height: 44px; padding: 0 4px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+/* 看旧版本而地方不够：间距收紧，「回到这一版」「看现在的」不用滑就看得到。 */
+.cc-bar.cc-tight { padding: 0 3px; }
+.cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
+.cc-bar.cc-tight .cc-sep { margin: 0 1px; }
+.cc-touch .cc-bar.cc-tight .cc-b { min-width: 36px; }
 .cc-bar::-webkit-scrollbar { display: none; }
 .cc-bar > * { flex: none; }
 /* 渐隐是贴在两头的两块，不占地方；后面没有了就看不见。 */
@@ -96,6 +101,8 @@ export const CHROME_CSS = `
 .cc-name .cc-tail { flex: none; white-space: pre; }
 .cc-name .cc-icon { margin: 0 -4px 0 -4px; color: var(--cc-dim); }
 .cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
+/* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
+.cc-problem:has(> [hidden]) { padding-right: 6px; }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }

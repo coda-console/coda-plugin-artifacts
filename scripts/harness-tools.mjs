@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { MOVES, SCENES, pathTo } from '../test/support/board-tools-moves.mjs';
 
-export const TOOLS_CHECKS = ['tools-bar', 'tools-put', 'tools-follow', 'tools-steps', 'tools-typing', 'tools-link', 'tools-others', 'tools-menu', 'tools-drag', 'tools-pen', 'tools-steady', 'tools-sticker', 'tools-moves'];
+export const TOOLS_CHECKS = ['tools-bar', 'tools-put', 'tools-follow', 'tools-steps', 'tools-review-fits', ...(process.argv.includes('--ios') ? ['tools-undo-clear'] : []), 'tools-typing', 'tools-link', 'tools-others', 'tools-menu', 'tools-drag', 'tools-pen', 'tools-steady', 'tools-sticker', 'tools-moves'];
 
 const BOARD = 'tools.board.json';
 const shape = (id, x, y, more = {}) => ({ type: 'shape', kind: 'rounded', id, x, y, w: 180, h: 100, color: 'blue', text: `形状 ${id}`, ...more });
@@ -293,6 +293,77 @@ export async function toolsChecks(h) {
     await ui.noLayer();
     await once('几样一起换颜色', () => ui.pop('color', 'color').catch(() => ui.click(`${ui.layer('color')} [data-value="pink"]`)), (now) => now.s1.color === 'pink' && now.n1.color === 'pink');
     return `${said.join('、')}：都是一步`;
+  });
+
+  await step('tools-review-fits', '看旧版本那一条：宽窄各种尺寸下「回到这一版」「看现在的」不用滑就看得到', async () => {
+    // 不经 ui.click：它会先把按钮滚进来，滑得出的那种放不下就看不出了。
+    await agent({ op: 'update', path: 'elements/s1', patch: { text: '旧版本' } });
+    await until('有两版可看', async () => (await ui.versions()).length >= 2);
+    await ui.look((await ui.versions()).at(-1).n);
+    const said = [];
+    for (const now of IOS ? [[390, 760], [390, 380]] : [[320, 640], [480, 640], [760, 640], [1200, 760]]) {
+      await size(now);
+      await settled();
+      await sleep(200);
+      const seen = await ev(`(() => {
+        const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
+        const out = [...bar.querySelectorAll('[data-id]')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id);
+        return { out, over: bar.scrollWidth - bar.clientWidth, said: bar.innerText.replace(/\\s+/g, ' ') };
+      })()`);
+      await shot(`旧版本条-${now.join('x')}`);
+      must(seen.out.length === 0 && seen.over <= 0, `${now.join('x')}：要滑才看得全`, seen);
+      said.push(`${now.join('x')}「${seen.said}」`);
+    }
+    await ui.back();
+    return said.join('；');
+  });
+
+  if (IOS) await step('tools-undo-clear', '撤销那一条和贴着选中的那一条不相压：贴身条落到最低处、底部有安全区时也是', async () => {
+    await size([390, 380]);
+    await settled();
+    await select('s1');
+    await ui.open('color', '.cc-pop');
+    await ui.click(`${ui.layer('color')} [data-value="pink"]`);
+    await ui.noLayer();
+    await until('出了撤销那一条', () => ui.has('.ca-chrome .cc-undo'));
+    const rect = (selector) => ev(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n || !n.getClientRects().length) return null; const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })()`);
+    const sheet = `[...document.querySelectorAll('style')].find((one) => one.textContent.includes('.cc-chip {'))`;
+    const written = await ev(`${sheet}.textContent`);
+    const said = [];
+    try {
+      // 视图在内嵌页面里，env() 改不动：把外框样式里的那个值换掉来当底部安全区。
+      for (const inset of [0, 34]) {
+        await ev(`${sheet}.textContent = ${JSON.stringify(written)}.replaceAll('env(safe-area-inset-bottom, 0px)', '${inset}px')`);
+        await size([390, 381]);
+        await size([390, 380]);
+        await settled();
+        let gap = Infinity;
+        // 离底几个高度，再加一种又高又大、贴身条只能压在最低处的。
+        for (const [up, tall] of [[90, false], [120, false], [150, false], [180, false], [300, true]]) {
+          const doc = (await docs()).s1;
+          const seen = await rect('#root .wb-surface [data-wb-id="s1"]');
+          const scale = (seen.r - seen.l) / doc.w;
+          const height = tall ? Math.round(700 / scale) : doc.h;
+          await agent({ op: 'update', path: 'elements/s1', patch: { x: doc.x + (20 - seen.l) / scale, y: doc.y + (380 - up - seen.t) / scale, h: height } });
+          await until('东西挪好了', async () => Math.abs((await rect('#root .wb-surface [data-wb-id="s1"]')).t - (380 - up)) < 3);
+          await sleep(200);
+          await ev('window.__codaArtifacts.chrome.changed()');
+          await sleep(200);
+          const [undoAt, popAt] = [await rect('.ca-chrome .cc-undo'), await rect('.ca-chrome .cc-pop')];
+          must(undoAt, `离底 ${up}：撤销那一条没出来`, { popAt });
+          await shot(`撤销和贴身条-${inset}-${up}`);
+          await agent({ op: 'update', path: 'elements/s1', patch: { h: doc.h } });
+          if (!popAt) continue;
+          must(popAt.b <= undoAt.t || popAt.t >= undoAt.b || popAt.l >= undoAt.r || popAt.r <= undoAt.l, `安全区 ${inset}、离底 ${up}：两条压在一起`, { undoAt, popAt });
+          gap = Math.min(gap, undoAt.t - popAt.b);
+        }
+        must(gap < 60, `安全区 ${inset}：贴身条没落到靠近撤销条的地方，这一步没查到东西`, { gap });
+        said.push(`安全区 ${inset}：最近时还隔 ${Math.round(gap)}px`);
+      }
+    } finally {
+      await ev(`${sheet}.textContent = ${JSON.stringify(written)}`);
+    }
+    return said.join('；');
   });
 
   await step('tools-typing', '打字时点条上的粗体、列表、颜色：还在打字，选中的字不丢；接着打还在原处', async () => {

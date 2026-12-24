@@ -1795,6 +1795,15 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
     await mode(how);
     await viewVersion(-1);
     await until('那一版的字', async () => (await oldText())?.includes('周五发内测'));
+    // 底边那一条不用滑就看得到「回到这一版」「看现在的」：最窄的宽度上查。
+    const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await size(320);
+    await sleep(300);
+    const fit = await ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
+      return { over: bar.scrollWidth - bar.clientWidth, out: [...bar.querySelectorAll('[data-id]')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id) }; })()`);
+    await shot(`versions-bar-${how === '编辑' ? 'edit' : 'preview'}`);
+    assert.ok(fit.over <= 0 && fit.out.length === 0, `旧版本那一条要滑才看得全：${JSON.stringify(fit)}`);
+    if (!IOS) await size(DEVICE.width);
     assert.equal(await ev(`document.querySelectorAll('.md-old .md-new, .md-old .md-gone, .md-old .md-cut').length`), 0, '没点「和现在比」就标上了');
     if (IOS) assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
     await click(`${OLD_TEXT} ${how === '编辑' ? '.cm-line' : 'h1'}`);
