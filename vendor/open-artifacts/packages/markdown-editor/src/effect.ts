@@ -124,11 +124,16 @@ function topOf(view: EditorView): { line: number; offset: number } {
   return { line: view.state.doc.lineAt(block.from).number - 1, offset: Math.max(0, top - block.top) };
 }
 
+/**
+ * 问一声位置，编辑器就当场量好行高、滚到位。不问要等下一帧：机器慢时那一帧可能隔上一两百毫秒，这中间人滚过的会被拉回来。
+ */
+const settle = (view: EditorView): void => void view.coordsAtPos(0);
+
 function scrollTo(view: EditorView, { line, offset }: { line: number; offset: number }): void {
   const { doc } = view.state;
-  if (line <= 0 && offset === 0) return void (view.scrollDOM.scrollTop = 0);
-  const at = doc.line(Math.max(1, Math.min(doc.lines, line + 1))).from;
-  view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: -offset }) });
+  if (line <= 0 && offset === 0) view.scrollDOM.scrollTop = 0;
+  else view.dispatch({ effects: EditorView.scrollIntoView(doc.line(Math.max(1, Math.min(doc.lines, line + 1))).from, { y: 'start', yMargin: -offset }) });
+  settle(view);
 }
 
 /** 第 `line` 行（原文里的，从 0 数）在另一份里是不是整个没了。 */
@@ -169,7 +174,10 @@ function stillThere(view: EditorView, { line, y }: Anchor, old: Hunks, next: Hun
 }
 
 /** 把原文那一行放回那个高度；`next` 是原文到现在画着的改动。 */
-const holdAt = (view: EditorView, { line, y }: Anchor, next: Hunks): void => view.dispatch({ effects: EditorView.scrollIntoView(lineAt(view, across(line, next, false)), { y: 'start', yMargin: y }) });
+function holdAt(view: EditorView, { line, y }: Anchor, next: Hunks): void {
+  view.dispatch({ effects: EditorView.scrollIntoView(lineAt(view, across(line, next, false)), { y: 'start', yMargin: y }) });
+  settle(view);
+}
 
 export interface EffectView {
   show(effect: ProposalEffectView | null): void;
