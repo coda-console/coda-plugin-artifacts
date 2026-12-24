@@ -84,7 +84,8 @@ export function cellAtClient(x: number, y: number): { id: string; row: string; c
 function partLabel(element: BoardElement, part: string, quote: string | null): string {
   const kind = ANCHOR_KIND_LABELS[element.type];
   const cell = partCell(part);
-  const name = normalizeCommentLabelText(cell ? elementPlainText(element) : partText(element, part) ?? '', 16);
+  // 引着几个字时元素自己的摘要只留开头一点：标题只有一行，要紧的是后面引的那几个。
+  const name = normalizeCommentLabelText(cell ? elementPlainText(element) : partText(element, part) ?? '', quote === null ? 16 : 6);
   const head = name ? `${kind}「${name}」` : kind;
   const words = quote === null ? '' : `里的「${normalizeCommentLabelText(quote, 24)}」`;
   if (cell && element.type === 'table') return `${head}的「${cellName(element, cell.row, cell.column)}」${words}`;
