@@ -58,6 +58,13 @@ test('close 先收层再收块；点旁边只收层', () => {
   assert.equal(step(one, { type: 'outside' }), one);
 });
 
+test('开一块时 + 那一层收掉，别的层留着', () => {
+  const add = run([{ type: 'layer', layer: 'add' }, { type: 'open', block: 'tune' }], offered);
+  assert.deepEqual([add.layer, add.block], [null, 'tune']);
+  const name = run([{ type: 'layer', layer: 'name' }, { type: 'open', block: 'tune' }], offered);
+  assert.deepEqual([name.layer, name.block], ['name', 'tune']);
+});
+
 test('去了内容上：收层，窄的连块也收', () => {
   const both = run([{ type: 'open', block: 'comments' }, { type: 'layer', layer: 'near' }], offered);
   assert.deepEqual([step(both, { type: 'went', wide: true }).layer, step(both, { type: 'went', wide: true }).block], [null, 'comments']);
@@ -92,7 +99,7 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
     const of = (kind) => stack.find((x) => x.kind === kind);
     const drop = (kind) => { stack = stack.filter((x) => x.kind !== kind); if (kind === 'block') popped = false; };
     const put = (kind, value) => {
-      if (kind === 'block') { drop('block'); stack.unshift({ kind, value }); } else { drop('layer'); stack.push({ kind, value }); }
+      if (kind === 'block') { drop('block'); if (of('layer')?.value === 'add') drop('layer'); stack.unshift({ kind, value }); } else { drop('layer'); stack.push({ kind, value }); }
     };
     for (let i = 0; i < 60; i += 1) {
       if (rnd(8) === 0) wide = !wide;
@@ -291,6 +298,9 @@ test('平铺、贴着的、弹出的都留在页面里', () => {
   assert.equal(placeNear({ x: 100, y: 300, w: 50, h: 50 }, size, area, false, 8).y, 300 - 8 - 200);
   assert.equal(placeNear({ x: 100, y: 300, w: 50, h: 50 }, size, area, true, 8).y, 358);
   assert.equal(placeNear({ x: 100, y: 80, w: 50, h: 50 }, size, area, false, 8).y, 138);
+  // 能放的地方比它还矮（下面停着块）：底边不出这一块地方，往上让；再往上也不出页面。
+  assert.equal(placeNear({ x: 100, y: 50, w: 50, h: 20 }, { width: 80, height: 44 }, { x: 8, y: 52, w: 374, h: 37 }, false, 8).y, 89 - 44);
+  assert.equal(placeNear({ x: 100, y: 10, w: 50, h: 10 }, { width: 80, height: 44 }, { x: 8, y: 0, w: 374, h: 30 }, false, 8).y, 0);
   const free = placeFloat(size, view, null, 44, 60);
   assert.ok(free.x + size.width <= view.width && free.y + size.height <= view.height - 60);
   const moved = placeFloat(size, view, { x: 600, y: 400, w: 300, h: 300 }, 44, 60);

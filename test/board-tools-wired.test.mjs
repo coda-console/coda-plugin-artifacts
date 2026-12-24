@@ -134,26 +134,6 @@ test('外框盖住多少：看全部让开它', async (t) => {
   assert.deepEqual(seen(), { top: 68, right: 296, bottom: 24, left: 16 });
 });
 
-for (const [platform, low] of [['ios', '1rem'], ['mac', undefined]]) test(`批注气泡开着，提示条${low ? '回到低处，不压着气泡的按钮；收了交回外框' : '照外框给的'}（${platform}）`, async (t) => {
-  const w = await toolsPage(t, START, { platform });
-  t.after(() => useComments.setState({ active: null, draft: null }));
-  const seen = () => pageStyle['--ca-toast-low'];
-  assert.equal(seen(), undefined);
-  for (const one of [{ active: 'x' }, { draft: {} }]) {
-    useComments.setState(one);
-    assert.equal(seen(), low);
-    w.chrome.relayout({ covered: { top: 48, right: 0, bottom: 64, left: 0 } });
-    assert.equal(seen(), low, '让位以后也一样');
-    // 底下停着一块时放低就压在块上了。
-    w.chrome.relayout({ dock: 'bottom' });
-    assert.equal(seen(), undefined);
-    w.chrome.relayout({ dock: 'none' });
-    assert.equal(seen(), low);
-    useComments.setState({ active: null, draft: null });
-    assert.equal(seen(), undefined);
-  }
-});
-
 /** 画面上的一个节点：在 `id` 那一样上，或者哪样都不在。 */
 const nodeOn = (id) => {
   globalThis.Element ??= class Element extends EventTarget {};

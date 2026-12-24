@@ -413,6 +413,8 @@ function PinButton({
       : { left: pin.left, top: pin.top }),
     width: PIN,
     height: PIN,
+    // Coda Artifacts：页边「更多批注」撑大的热区不抢图钉的点击。
+    zIndex: 1,
     pointerEvents: draft ? 'none' : 'auto',
     touchAction: 'none',
     ...(pin.flip ? { borderRadius: '9999px 9999px 9999px 0' } : {}),
@@ -439,6 +441,8 @@ function PinButton({
     >
       {/* A surface-colored backing makes the translucent avatar opaque, so it reads the same on the accent (draft) pin as on a plain one. */}
       <span className="flex rounded-full bg-surface-1">{avatar}</span>
+      {/* Coda Artifacts：点得到的范围比看到的大一圈（36 → 44）。 */}
+      <span aria-hidden style={{ position: 'absolute', inset: -4 }} />
     </button>
   );
 }
@@ -478,7 +482,7 @@ export function useMentionsSpec<A>(comments: CommentsController<A>, agent: Agent
     self: self ?? { name: comments.viewerName() },
     onFirstUse: () => comments.learnViewer(),
     avatar: (option) =>
-      option.kind === 'agent' ? <Avatar name={option.label} variant="agent" className="size-[14px]" /> : <Avatar name={option.label} className="size-[14px] text-[7px]" />,
+      option.kind === 'agent' ? <Avatar name={option.label} variant="agent" className="size-[16px]" /> : <Avatar name={option.label} className="size-[16px] text-[11px]" />,
     ...(picked ? { picked: picked.filter((key) => key !== AGENT_KEY).map((key) => ({ key, name: mentionName(key) })) } : {}),
   };
 }

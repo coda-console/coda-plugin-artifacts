@@ -3,7 +3,7 @@
  * 开合的规矩（docs/design.md「最多两级」），不碰界面：同时最多一层、一块。外框的画法只照这里的结果画。
  *
  * - 开一层顶掉上一层；再点同一颗收掉。
- * - 开一块顶掉上一块；开别的块时，弹出去的面板一起收回。
+ * - 开一块顶掉上一块；开别的块时，弹出去的面板一起收回。`+` 那一层随着收：块停在底边时 `+` 不在了，那一层没处摆。
  * - Esc、点旁边：先收层，再收块（点旁边只收层）。
  * - 去了内容上：收层；窄的时候连块也收。
  * - 看旧版本：进去那一下收层。
@@ -44,7 +44,7 @@ export function step(s: RuleState, e: RuleEvent): RuleState {
       return s.layer === null ? s : { ...s, layer: null };
     case 'open':
       if (!s.has.includes(e.block) || s.block === e.block) return s;
-      return { ...s, block: e.block, popped: false };
+      return { ...s, block: e.block, popped: false, layer: s.layer === 'add' ? null : s.layer };
     case 'toggle':
       if (s.block === e.block) return { ...s, block: null, popped: false };
       return step(s, { type: 'open', block: e.block });

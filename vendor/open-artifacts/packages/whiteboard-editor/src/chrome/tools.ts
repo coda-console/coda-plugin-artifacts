@@ -118,7 +118,6 @@ function perFrame(run: () => void): { (): void; stop(): void } {
 
 export function connectTools(chrome: Chrome): () => void {
   const touch = touchLayout();
-  const page = document.documentElement;
   const picker = picturePicker(document.body);
   const hands: Hands = { send: createSend(chrome, picker.open), draw: createDraws(chrome, touch) };
   let stopped = false;
@@ -170,13 +169,6 @@ export function connectTools(chrome: Chrome): () => void {
   const insets = ({ covered }: Layout): void => {
     const { top, right, bottom: under, left } = covered;
     useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + 24, left: left + 16 });
-    toastLow();
-  };
-  /** 提示条的位置由外框给。iPhone 上开着批注气泡时回到低处，正好在气泡下面，不压着它的按钮；底下停着一块时不放低（会压在块上）。 */
-  const toastLow = (): void => {
-    const { active, draft } = useComments.getState();
-    if (touch && (active || draft) && chrome.layout.get().dock !== 'bottom') page.style.setProperty('--ca-toast-low', '1rem');
-    else page.style.removeProperty('--ca-toast-low');
   };
   let { dock } = chrome.layout.get();
   const yielded = (layout: Layout): void => {
@@ -241,13 +233,12 @@ export function connectTools(chrome: Chrome): () => void {
     useLookingBack.subscribe(refresh), boardVersions.store.subscribe(refresh), onWheelZoomsChange(refresh), onPanelsChanged(refresh),
     useComments.subscribe((state, before) => {
       if (state.available !== before.available) refresh();
-      if (state.active !== before.active || state.draft !== before.draft) toastLow();
     }),
     chrome.layout.subscribe(yielded),
     openMenu,
     onAreaFramed((area) => void sayAbout({ kind: 'area', rect: area })),
     listen(LINK_CHORD_EVENT, linkChord), listen('selectionchange', typed), listen('input', typed),
-    moved.stop, picker.destroy, () => page.style.removeProperty('--ca-toast-low'),
+    moved.stop, picker.destroy,
   ];
   return () => {
     stopped = true;

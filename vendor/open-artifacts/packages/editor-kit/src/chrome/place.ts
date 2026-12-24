@@ -142,7 +142,8 @@ export function placeNear(target: Rect, size: Size, area: Rect, below: boolean, 
   const y = below ? (down + size.height <= bottom || up < area.y ? down : up) : up >= area.y ? up : down;
   return {
     x: clamp(target.x + target.w / 2 - size.width / 2, area.x, Math.max(area.x, area.x + area.w - size.width)),
-    y: clamp(y, area.y, Math.max(area.y, bottom - size.height)),
+    // 能放的范围比它还矮（屏矮、下面停着块）：往上让到顶上那一排里，不压下面的块。
+    y: area.h < size.height ? Math.max(0, bottom - size.height) : clamp(y, area.y, bottom - size.height),
   };
 }
 

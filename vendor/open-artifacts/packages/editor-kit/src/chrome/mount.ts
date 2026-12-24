@@ -539,6 +539,8 @@ export const mountChrome: MountChrome = (options) => {
     }
     root.style.setProperty('--cc-right', `${taken.right}px`);
     root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
+    // 底下停着块时，底中那一句让到块上面。
+    root.style.setProperty('--cc-under', `${dock === 'bottom' ? taken.bottom : 0}px`);
     const base = coveredOf({ dock, bar: barBelow, plus: !plus.hidden, touch });
     const covered = {
       top: base.top + inset.top,
@@ -554,6 +556,14 @@ export const mountChrome: MountChrome = (options) => {
    * 提示条归页面上的提示组件画，固定在窗口上：让开多少由这里说一个数（`--ca-toast-right`、`--ca-toast-foot`），
    * 不管是哪一种格式、停着的是哪一块。
    */
+  /** 底中那一句：贴身条落到它那儿时，它挪到条上面。 */
+  function placeHint(): void {
+    hint.style.bottom = '';
+    if (hint.hidden || pop.hidden) return;
+    const [h, p] = [rectOf(hint), rectOf(pop)];
+    if (h.x < p.x + p.w && p.x < h.x + h.w && h.y < p.y + p.h && p.y < h.y + h.h) hint.style.bottom = `${Math.round(view().height - p.y + 8)}px`;
+  }
+
   function placeToasts(): void {
     const barBelow = !bar.hidden;
     const dock = layout.dock;
@@ -566,8 +576,10 @@ export const mountChrome: MountChrome = (options) => {
       sheet: touch && !near.hidden ? near.offsetHeight : 0,
       lift: keyboardHeight(),
     });
+    // 底中那一句在原处时，提示条让到它上面（窄一点的页面上两个会碰着）。
+    const over = hint.hidden || hint.style.bottom ? 0 : view().height - rectOf(hint).y + 8;
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
-    doc.documentElement.style.setProperty('--ca-toast-foot', `${at.foot}px`);
+    doc.documentElement.style.setProperty('--ca-toast-foot', `${Math.max(at.foot, over)}px`);
   }
 
   // ---- 层 ----
@@ -840,6 +852,7 @@ export const mountChrome: MountChrome = (options) => {
     placeFloating();
     drawUndo();
     keyboard();
+    placeHint();
     placeToasts();
     fades(bar);
     fades(pop);
@@ -1064,6 +1077,8 @@ export const mountChrome: MountChrome = (options) => {
       if (destroyed || rendering) return;
       placeSelection();
       placeFloating();
+      placeHint();
+      placeToasts();
     },
     near(next) {
       if (!next) {
@@ -1114,11 +1129,12 @@ export const mountChrome: MountChrome = (options) => {
     hint(text, run) {
       const node = button(doc, 'cc-b cc-t');
       node.textContent = text;
-      if (run) node.addEventListener('click', () => { hint.hidden = true; run(); });
+      const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
+      if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
-      hint.hidden = false;
+      show(true);
       win.clearTimeout(timers.hint);
-      timers.hint = win.setTimeout(() => { hint.hidden = true; }, HINT_MS);
+      timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },
     motion: {
       finger(phase, x, y) {

@@ -2604,7 +2604,8 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
     assert.equal(fade.after[1], fade.after[0], `${what}：右边还有名字时才该淡出（${where}）`);
     assert.deepEqual(fade.under, [false, false], `${what}：开着的名字压在淡出的那一截下面（${where}）`);
   };
-  const sizes = IOS ? [DEVICE.width] : [280, 320];
+  // 760：块停在右边，第二个名字正好顶着那两颗钮。
+  const sizes = IOS ? [DEVICE.width] : [280, 320, 760];
   try {
     for (const width of sizes) {
       if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
@@ -2613,6 +2614,7 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
       await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', threads.at(-1));
       await seen(`${width} 从标记打开`);
       await shot(`panel-tabs-${width}`);
+      if (width === 760) assert.equal(await ev(`document.querySelector('.ca-chrome [data-block="tune"]').classList.contains('cc-dock-right')`), true, '760 宽时块没停在右边，这一档查的不是那个地方');
       // 换到第一个（在左边缺着），再换回最后一个。
       for (const nth of [0, -1]) {
         await ev(`[...document.querySelectorAll('${TAB}')].at(${nth}).click()`);
@@ -2670,6 +2672,89 @@ check('panel-toast', '提示条不盖住面板上的「采纳」：块停在底�
       await until('提示条收了', async () => (await each('[data-toast]')).length === 0);
       await fold();
     }
+  } finally {
+    await ev('window.__open && (window.coda = window.__open)');
+    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  }
+});
+
+check('touch-targets', '点的地方够大、字够大：正文旁的标记、批注气泡和清单里的按钮，手机上 44、电脑上 24；窄屏的提示条不出页面', async () => {
+  const min = IOS ? 44 : 24;
+  await open('# 通知\n\n[办理须知](https://example.com/notice)\n\n第一处要改的地方。\n');
+  await remark('第一处要改', '能不能短一点');
+  // 预览里点链接才会打开它（打不开就出提示条）。
+  await mode('预览');
+  /** `selector` 里绕着自己的中心点不满 `min`×`min` 的那些（热区可以比看得见的大，页边切掉的不算数）。 */
+  const small = (selector) => ev(`(() => {
+    const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el?.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; } return el; };
+    const mine = (node, hit) => { for (let at = hit; at; at = at.parentNode ?? at.host) if (at === node) return true; return false; };
+    return ${ALL}(${JSON.stringify(selector)}).filter((node) => node.getClientRects().length && !node.disabled && getComputedStyle(node).visibility !== 'hidden' && node.getBoundingClientRect().height > 1).flatMap((node) => {
+      const all = [node, ...node.querySelectorAll('*')].map((one) => one.getBoundingClientRect()).filter((r) => r.width && r.height);
+      const [x, y] = [(Math.min(...all.map((r) => r.left)) + Math.max(...all.map((r) => r.right))) / 2, (Math.min(...all.map((r) => r.top)) + Math.max(...all.map((r) => r.bottom))) / 2];
+      const half = ${min} / 2 - 1;
+      const own = node.getBoundingClientRect();
+      const ok = [[-1, 0], [1, 0], [0, -1], [0, 1]].every(([sx, sy]) => mine(node, deep(x + sx * half, y + sy * half)));
+      if (ok) return [];
+      // 报红时说清哪一边点到了别的。
+      const missed = [['左', -1, 0], ['右', 1, 0], ['上', 0, -1], ['下', 0, 1]].flatMap(([side, sx, sy]) => { const hit = deep(x + sx * half, y + sy * half); return mine(node, hit) ? [] : [side + '=' + (hit ? hit.tagName + '.' + String(hit.className).split(' ')[0] : '页外')]; });
+      return [(node.getAttribute('aria-label') || node.textContent.trim()) + ' ' + Math.round(own.width) + '×' + Math.round(own.height) + ' ' + missed.join(' ')];
+    });
+  })()`);
+  /** 看得见的字里小于 11 号的。 */
+  const tiny = (selector) => ev(`(() => {
+    const out = [];
+    const walk = (root) => { for (const node of root.querySelectorAll('*')) { if (node.shadowRoot) walk(node.shadowRoot); if (!node.getClientRects().length || ![...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())) continue; const size = parseFloat(getComputedStyle(node).fontSize); if (size < 11) out.push(node.textContent.trim().slice(0, 12) + ' ' + size); } };
+    for (const root of ${ALL}(${JSON.stringify(selector)})) { walk(root); if (root.shadowRoot) walk(root.shadowRoot); }
+    return out;
+  })()`);
+  try {
+    await rested(() => ev(`(() => { const node = ${ALL}('[data-mark]')[0]; if (!node) return null; const { x, y } = node.getBoundingClientRect(); return { x, y }; })()`));
+    assert.deepEqual(await small('[data-mark]'), [], '正文旁的标记');
+    assert.deepEqual(await tiny('[data-mark]'), [], '标记里的字');
+    await click('[data-mark]');
+    // 气泡里的东西在自己的影子根里，选择器跨不过去：从它那个根里找。
+    await until('气泡开了', async () => (await each('[data-comment-card] button')).length > 0);
+    await sleep(300);
+    assert.deepEqual(await small('[data-comment-card] button'), [], '批注气泡里的按钮');
+    assert.deepEqual(await tiny('.ca-chrome .cc-near'), [], '批注气泡里的字');
+    // 提示条在气泡开着的时候也不盖住它（手机上气泡是从底下升起的框）。气泡开着时点链接只是收气泡，所以先出提示条再开气泡。
+    await fold();
+    await ev(`(() => {
+      window.__open ??= window.coda;
+      window.coda = { ...window.__open, open: () => Promise.reject(new Error('系统没有接这个地址')) };
+      document.querySelector('.md-preview:not(.md-effect) .md-body a').click();
+    })()`);
+    await until('提示条出来了', async () => (await each('[data-toast]')).length > 0);
+    await click('[data-mark]');
+    const both = await until('气泡和提示条都在', async () => rested(() => ev(`(() => {
+      const of = (selector) => ${ALL}(selector).find((one) => one.getClientRects().length)?.getBoundingClientRect().toJSON();
+      const [toast, near] = [of('[data-toast]'), of('.ca-chrome .cc-near')];
+      return toast && near ? { toast, near } : null;
+    })()`)));
+    const { toast: over, near } = both;
+    assert.ok(over.bottom <= near.top + 1 || over.top >= near.bottom - 1 || over.right <= near.left + 1 || over.left >= near.right - 1, `提示条盖着批注气泡：${JSON.stringify(both)}`);
+    await ev(`${ALL}('[data-toast] button').forEach((one) => one.click())`);
+    await until('提示条收了', async () => (await each('[data-toast]')).length === 0);
+    await click('.ca-chrome .cc-tr [data-id="comments"]');
+    await until('清单开了', async () => (await each('[data-comments-panel]')).length > 0);
+    await sleep(300);
+    // 清单里一条一行的那几行不是按钮大小的事（手机上本来就 44，电脑上 32）。
+    assert.deepEqual(await small('[data-comments-panel] button'), [], '全部批注里的按钮');
+    assert.deepEqual(await tiny('.ca-chrome'), [], '外框里的字');
+    await ev(`document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').click()`);
+    await sleep(300);
+    // 提示条：最窄的侧栏里整条在页面里，关闭钮点得到。
+    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: 320, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    await sleep(300);
+    await ev(`(() => {
+      window.__open ??= window.coda;
+      window.coda = { ...window.__open, open: () => Promise.reject(new Error('系统没有接这个地址')) };
+      document.querySelector('.md-preview:not(.md-effect) .md-body a').click();
+    })()`);
+    const toast = await until('提示条出来了', async () => rested(() => ev(`(() => { const node = ${ALL}('[data-toast]').find((one) => one.getClientRects().length); if (!node) return null; const { left, right } = node.getBoundingClientRect(); return { left, right, width: innerWidth }; })()`)));
+    assert.ok(toast.left >= 0 && toast.right <= toast.width, `提示条出了页面：${JSON.stringify(toast)}`);
+    assert.deepEqual(await small('[data-toast] button'), [], '提示条上的按钮');
+    await ev(`${ALL}('[data-toast] button').forEach((one) => one.click())`);
   } finally {
     await ev('window.__open && (window.coda = window.__open)');
     if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
