@@ -120,7 +120,7 @@ async function serveService(req, res, url) {
     net.streams.add(res);
     res.on('close', () => net.streams.delete(res));
   }
-  if (net.held?.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
+  if (net.held?.before && `${id}/${route}`.includes(net.held.part) && (await net.held.gate)) return res.writeHead(503, { 'access-control-allow-origin': '*' }).end(); // 放行时说了丢掉。掐连接的话浏览器会自己重发一遍
   const response = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
   if (net.held && !net.held.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
   // 每一次「最近改过的」回了什么：点开名字以后手上的是上一次的单子，要等这一次的换上。
@@ -362,10 +362,10 @@ async function pick(found, within = '.cm-content') {
   await sleep(60);
 }
 
-/** 扣住路径里有 `part` 的请求：默认扣回答（模块照办），`before` 时请求先别交给模块。 */
+/** 扣住路径里有 `part` 的请求：默认扣回答（模块照办），`before` 时请求先别交给模块，这时 release(true) 是丢掉、不再交。 */
 function hold(part, { before = false } = {}) {
   const gate = Promise.withResolvers();
-  net.held = { part, before, gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
+  net.held = { part, before, gate: gate.promise, release: (drop = false) => ((net.held = null), gate.resolve(drop)) };
 }
 const holdCommit = (options) => hold('/commit', options);
 
@@ -1334,6 +1334,39 @@ check('leave-kept', '选了放弃的改动不会又补回来；换过去第二�
   await shot('leave-kept');
   await click('#ca-unsent [data-action="drop"]');
   await until('不要了就清掉', async () => (await keptNow()).length === 0);
+});
+
+check('leave-recent', '有没存下的字时从「最近改过的」换到另一份：打得开以后写明在存；点「放弃改动，照样换」当场换过去，丢掉的字不补回来', async () => {
+  const other = await open('另一份的正文\n', { name: 'leave-recent-other.md', editing: false }); // 打开过才进「最近改过的」
+  const name = await open('原来的正文\n', { name: 'leave-recent.md' });
+  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.path === ${JSON.stringify(name)}).length`);
+  const bar = () => ev(`document.getElementById('ca-leave').hidden ? '' : document.querySelector('.ca-leave-text').textContent`);
+  await caret('原来的正文');
+  hold('/write', { before: true });
+  await frame.type('丢掉的');
+  await until('留了底', async () => (await keptNow()) === 1);
+  await corners();
+  await openNames();
+  net.delay = 1500; // 问打不打得开要一会儿：这时没得放弃，不然点完还要等，接着写的字会跟着丢
+  await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${other}"]`);
+  await until('写着正在打开', async () => (await bar()).startsWith('正在打开 '), 1000);
+  assert.deepEqual(await ev(`[...document.querySelectorAll('#ca-leave button')].map((one) => one.textContent)`), ['留在这里']);
+  net.delay = 0;
+  await until('写着正在存下', async () => (await bar()).startsWith('正在存下刚写的，存好就换过去。'));
+  assert.equal(await ev(`document.querySelector('.ca-path').textContent`), name, '还没点放弃就换走了');
+  await shot('leave-recent');
+  await click('#ca-leave button', '放弃改动，照样换');
+  await shownIs('另一份的正文\n'); // 写请求还扣着就过来了
+  assert.equal(await keptNow(), 0, '底要清掉');
+  net.held.release(true); // 扣着的那一批没到模块
+  await corners();
+  await openNames();
+  await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${name}"]`);
+  await shownIs('原来的正文\n');
+  await saved();
+  await sleep(1500); // 底还在的话这时已经补回来了
+  assert.equal(await text(), '原来的正文\n');
+  assert.equal(await onDisk(name), '原来的正文\n');
 });
 
 check('long-name', '名字太长：左上中间省略、末尾几个字留着，点开那层里写全', async () => {

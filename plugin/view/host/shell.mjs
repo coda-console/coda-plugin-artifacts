@@ -5,7 +5,7 @@
 // 面板上的「传输测试」：点了才载入、跑 transport.mjs（自动诊断不跑），结果列在面板里，同样交给模块存进 diagnostics/（文件名带 -transport）。
 // 保存状态按 db.mjs 交来的事件算（saveState），是一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
-// 换文件、回首页在页内做（reload.mjs 的 switcher）：有没保存的改动先存，存不下在栏下（#ca-leave）说清楚；换之前先让模块打开一次，打不开就留在原处。
+// 换文件、回首页在页内做（reload.mjs 的 switcher）：换到另一个文件先让模块打开一次，打不开就留在原处；有没保存的改动先存，存不下在栏下（#ca-leave）说清楚。
 // 「重新打开」跳回入口地址（reload.mjs 的 reloader），有没保存的改动时先在同一处确认；启动停住时的「重新载入」不问。
 // 最近改过的几个文件问 boards 服务的 /recent：打开文件时、点开名字时、视图重新可见时各问一次。
 // 点过什么记进 trace.actions（诊断报告带上），换文件慢了、失败了也存一份诊断，下次「点了没反应」有据可查。
@@ -229,7 +229,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       const order = switchOrder;
       queueMicrotask(() => {
         if (order !== switchOrder || signal.aborted) return;
-        if (loses) discard(fileId); // 真要卸下了才清：预检没过、还留在原来的文件时，底要在
+        if (loses) discard(fileId); // 真要卸下了才清：这一下被新的选择取代、还留在原来的文件时，底要在
         go(target.path && filename ? { ...target, fallback: filename } : target);
       });
     },
