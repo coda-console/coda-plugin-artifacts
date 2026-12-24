@@ -193,8 +193,10 @@ export const mountChrome: MountChrome = (options) => {
   retry.textContent = '重试';
   problem.append(problemText, retry);
   tl.append(name, problem);
-  name.addEventListener('click', () => {
+  name.addEventListener('click', (event: MouseEvent) => {
     apply(state.layer === 'name' ? { type: 'drop-layer' } : { type: 'layer', layer: 'name' });
+    // 键盘按开的（没有点击次数）：焦点进到层里第一样能用的，Esc 收起时再还回来。
+    if (event.detail === 0 && state.layer === 'name') layer.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
   });
   retry.addEventListener('click', () => file.get().problem?.retry?.());
 
@@ -592,9 +594,12 @@ export const mountChrome: MountChrome = (options) => {
     const signature = parts.map((p) => p.outerHTML).join('');
     if (layer.dataset.face === signature) return;
     layer.dataset.face = signature;
+    // 最近改过的是点开以后才到的：重画时键盘焦点留在原来那一样上。
+    const held = layer.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
     layer.replaceChildren(...parts);
     const list = layer.querySelector('.cc-versions');
     if (list) list.scrollTop = at;
+    if (held) [...layer.querySelectorAll<HTMLElement>('button')].find((n) => n.dataset.id === held.dataset.id && n.dataset.path === held.dataset.path)?.focus();
   }
 
   function drawLayer(): void {
@@ -809,7 +814,8 @@ export const mountChrome: MountChrome = (options) => {
   let swallow = false;
   /** 刚才按下时批注气泡开着：这一下只用来收它。按下时就看，抬手时它多半已经收掉了。 */
   let bubbled = false;
-  const bubbleOpen = (): boolean => Array.from(page.querySelectorAll('[data-comment-layer], [data-comments-layer]'))
+  // 气泡画在批注层的影子树里：白板是 data-comment(s)-layer，文档是 data-md-cards。
+  const bubbleOpen = (): boolean => Array.from(page.querySelectorAll('[data-comment-layer], [data-comments-layer], [data-md-cards]'))
     .some((host) => host.shadowRoot?.querySelector('[data-comment-card]'));
   let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
   let scrolledAt = -Infinity;
@@ -887,7 +893,9 @@ export const mountChrome: MountChrome = (options) => {
     if (!escape(event) || state.layer === null) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    const back = state.layer === 'name' && layer.contains(doc.activeElement);
     apply({ type: 'close' });
+    if (back) name.focus();
   }, true);
   // 有的监听挂得比外框晚（气泡开着、焦点不在里面时收气泡的那个），所以等这一下传完、确实没人用掉，才收块。
   listen(win, 'keydown', (event: KeyboardEvent) => {

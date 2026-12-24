@@ -1133,6 +1133,41 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await homeAgain();
 });
 
+check('long-name', '名字太长：左上中间省略、末尾几个字留着，点开那层里写全', async () => {
+  const name = `${'很长的发布计划与复盘记录'.repeat(5)}第三稿`;
+  await mkdir(at('home'), { recursive: true });
+  await writeFile(at(`home/${name}.md`), '正文。\n');
+  await visit(`home/${name}.md`);
+  await shownIs('正文。\n');
+  const seen = await ev(`(() => {
+    const button = document.querySelector('.ca-chrome .cc-tl .cc-name'), lead = button.querySelector('.cc-lead'), tail = button.querySelector('.cc-tail');
+    return { lead: lead.textContent, tail: tail.textContent, cut: lead.scrollWidth > lead.clientWidth, inside: tail.getBoundingClientRect().right <= button.getBoundingClientRect().right + 0.5,
+      width: button.getBoundingClientRect().width, page: innerWidth };
+  })()`);
+  assert.equal(seen.lead + seen.tail, name);
+  assert.equal(seen.tail, name.slice(-4));
+  assert.ok(seen.cut && seen.inside && seen.width <= seen.page * 0.45, JSON.stringify(seen));
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('层里写全', () => ev(`(() => { const head = document.querySelector('.ca-chrome [data-layer="name"] .cc-head b'); return head.textContent === ${JSON.stringify(name)} && head.scrollWidth <= head.clientWidth; })()`));
+  await shot('long-name');
+});
+
+check('open-stuck', '打开文件一直没回答：栏下给「换一个文件」，点了当场到首页', async () => {
+  await homeFiles();
+  await writeFile(at('home/停住.md'), '正文。\n');
+  hold('files/open', { before: true });
+  try {
+    await visit('home/停住.md');
+    await until('栏下写明在等', () => ev(`document.querySelector('#ca-reload')?.hidden === false && document.querySelector('.ca-reload-text').textContent.includes('「打开文件」已等')`), 20_000);
+    assert.equal(await ev(`[...document.querySelectorAll('#ca-reload button')].filter((one) => !one.hidden).map((one) => one.textContent).join()`), '重新载入,换一个文件,收起');
+    await click('#ca-reload [data-action="switch"]');
+    await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && document.getElementById('ca-reload').hidden`), 1000);
+  } finally {
+    net.held.release();
+  }
+  await homeAgain();
+});
+
 check('home-last', '上次打开：哪种格式都直接回到那一份；文件不在了就到首页，写明原因', async () => {
   await homeFiles();
   await forgetLast();

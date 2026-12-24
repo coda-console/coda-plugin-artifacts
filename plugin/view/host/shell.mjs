@@ -177,12 +177,12 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     gone.hidden = text === null;
   };
   // 栏下的一条：`state` 为 { text, again }，again 为 null 时不给「重新载入」；null 收起。
-  // `other`：编辑器载不进来、一直没载完时外框还不在，这一条给「换一个文件」，并写明是哪个文件。
+  // `other`：启动停住了，外框还不在，这一条给「换一个文件」；知道是哪个文件的一并写明。
   const showBar = (state) => {
     stuckBar.hidden = !state;
     if (!state) return;
     stuckBar.querySelector('.ca-reload-text').textContent = state.other && filename ? `${filename}：${state.text}` : state.text;
-    stuckBar.querySelector('[data-action="switch"]').hidden = !(state.other && filename);
+    stuckBar.querySelector('[data-action="switch"]').hidden = !state.other;
     const button = stuckBar.querySelector('[data-action="reload"]');
     button.hidden = !state.again;
     button.textContent = state.other ? '重新载入' : '再试一次';
@@ -237,6 +237,13 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     reload.confirmReopen();
   });
   gone.querySelector('[data-action="switch"]').addEventListener('click', browse);
+  // 「连不上…了」要一直挂到问题解除：内容让到它下面，开头几行才看得到、点得到。
+  const room = new ResizeObserver(() => document.documentElement.style.setProperty('--ca-gone-bottom', `${Math.round(gone.getBoundingClientRect().bottom)}px`));
+  room.observe(gone);
+  signal.addEventListener('abort', () => {
+    room.disconnect();
+    document.documentElement.style.removeProperty('--ca-gone-bottom');
+  }, { once: true });
   stuckBar.querySelector('[data-action="switch"]').addEventListener('click', browse);
 
   let loading = null;
@@ -265,10 +272,18 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     })();
     return loading;
   }
+  // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。
+  const resending = new Set();
+  function resend(row) {
+    const key = row.thread ?? row.delivery;
+    if (resending.has(key)) return;
+    resending.add(key);
+    deliveries.resend(row).catch(() => {}).finally(() => resending.delete(key));
+  }
   function takeDeliveries(answer) {
     const rows = deliveryRows(answer, { labelOf: deliveries.labelOf, agents: deliveries.agents?.() ?? [], sessions: recipients.sessions() });
     const unsent = rows.filter((row) => row.retry);
-    failed = unsent.length ? { text: `没送到 ${unsent.length} 条`, retry: () => { for (const row of unsent) deliveries.resend(row).catch(() => {}); } } : null;
+    failed = unsent.length ? { text: `没送到 ${unsent.length} 条`, retry: () => { for (const row of unsent) resend(row); } } : null;
     publish();
   }
   window.addEventListener('openartifacts:sync', (event) => {

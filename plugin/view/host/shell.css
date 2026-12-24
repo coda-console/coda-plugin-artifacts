@@ -24,8 +24,10 @@ html body #root[hidden] {
   display: none;
 }
 
+/* --ca-gone-bottom：「连不上…了」那一条开着时它的下沿（收着是 0）。 */
 html body #root {
-  height: calc(100% - var(--ca-header-height));
+  height: calc(100% - var(--ca-header-height) - var(--ca-gone-bottom, 0px));
+  margin-top: var(--ca-gone-bottom, 0px);
 }
 
 #ca-shell {
