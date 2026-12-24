@@ -135,8 +135,8 @@ const loaded = new Map(); // 视图自己的文件：路径 → 字节数
 const read = async (req) => Buffer.concat(await Array.fromAsync(req));
 let view = null;
 let kept = null; // 视图最后存的那一格（window.coda.setState），换一页再给它
-/** 视图请 Coda 开的浮窗：最近一次的（{ view, args, presentation }）；`refuse`：客户端开不出来。`down`：模块不应声。`fast`：浮窗里长的等待快这么多倍。 */
-const floats = { target: null, refuse: false, down: false, fast: 1, said: new Set() };
+/** 视图请 Coda 开的浮窗：最近一次的（{ view, args, presentation }）；`refuse`：客户端开不出来。`down`：模块不应声。`fast`：浮窗里长的等待快这么多倍。`homes`：浮窗说要走的话，一条一条；`hold`：这句话先扣着；`away`：回说参数页没开着。 */
+const floats = { target: null, refuse: false, down: false, fast: 1, said: new Set(), homes: [], hold: null, away: false };
 const streams = new Set();
 const FASTER = () => `<script>(() => { const { setInterval: every, setTimeout: after } = window; window.setInterval = (run, ms, ...rest) => every(run, ms >= 1000 ? ms / ${floats.fast} : ms, ...rest); window.setTimeout = (run, ms, ...rest) => after(run, ms >= 15000 ? ms / ${floats.fast} : ms, ...rest); })();</script>`;
 const server = createServer(async (req, res) => {
@@ -173,6 +173,11 @@ const server = createServer(async (req, res) => {
       const body = req.method === 'GET' ? null : await read(req);
       const aborted = new AbortController();
       res.on('close', () => aborted.abort());
+      if (url.pathname.endsWith('/live/home')) {
+        floats.homes.push(JSON.parse(body));
+        await floats.hold;
+        if (floats.away) return res.writeHead(200, { 'content-type': TYPES['.json'], 'access-control-allow-origin': '*' }).end(JSON.stringify({ there: false }));
+      }
       const response = await services.get(id)(new Request(`http://service/${rest.join('/')}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
       res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
       return response.body ? await relay(response.body, res, { holdOver: !IOS && rest.at(-1) === 'events' ? 32 * 1024 : null }) : res.end();
@@ -1137,7 +1142,8 @@ step(`撤销跟着浮窗来回：浮窗里采纳的，${IOS ? '关掉' : '停回
   const press = (name) => inFloat(() => click('.cds-tune-actions button', name));
   const canPress = (name) => inFloat(() => until(`脚上有「${name}」`, async () => (await each('.cds-tune-actions button')).includes(name)));
   const home = async () => {
-    await inFloat(() => click(IOS ? '[data-id="close"]' : '[data-id="back"]'));
+    // 点了要走，紧跟着的撤销键不算。
+    await inFloat(() => ev(`(() => { document.querySelector('${IOS ? '[data-id="close"]' : '[data-id="back"]'}').click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })); })()`));
     await floatClosed('浮窗收了');
   };
   const jumpTo = async (value) => {
@@ -1198,8 +1204,50 @@ step(`撤销跟着浮窗来回：浮窗里采纳的，${IOS ? '关掉' : '停回
 step(IOS ? '关掉浮窗：画面回到文件里的，参数页接着用刚才的数' : '停回右边：参数页上那一块开了，接着用刚才的数；浮窗收了', async () => {
   await inFloat(() => gravityTo(2900));
   await seenIs('gravity', 2900);
-  await inFloat(() => click(IOS ? '[data-id="close"]' : '[data-id="back"]'));
+  const text = await onDisk();
+  const go = IOS ? '[data-id="close"]' : '[data-id="back"]';
+  const { promise, resolve } = Promise.withResolvers();
+  floats.homes.length = 0;
+  if (!IOS) {
+    // 参数页没开着：浮窗留着，说一句，接着能用。
+    floats.away = true;
+    await inFloat(() => click(go));
+    await until('说参数页没开着', async () => (await line())?.text.includes('参数页没开着'));
+    floats.away = false;
+    await inFloat(() => gravityTo(2800));
+    await seenIs('gravity', 2800);
+    await inFloat(() => gravityTo(2900));
+    await seenIs('gravity', 2900);
+  }
+  // 点了要走，话还在路上：再点、再拖、按键、采纳、换面板都不算，也只说一遍。
+  floats.homes.length = 0;
+  floats.hold = promise;
+  await inFloat(() => ev(`(() => {
+    const go = document.querySelector(${JSON.stringify(go)});
+    const thumb = ${DEEP}('[data-tune-panel] [role="slider"]')[0];
+    const key = (on, more) => on.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, ...more }));
+    window.__meddle = () => {
+      go.click();
+      document.querySelector('[data-id="close"]').click();
+      key(thumb, { key: 'ArrowRight' });
+      key(window, { key: 'z', metaKey: true });
+      const buttons = (of) => ${DEEP}('button').filter((one) => one.matches(of));
+      if (buttons('.cds-tune-actions button').length === 0) throw new Error('脚上没有按钮');
+      for (const one of [...buttons('.cds-tune-actions button').reverse(), ...buttons('[role="tab"]')]) one.click();
+    };
+    go.click();
+    __meddle(); // 还没重画的那一下
+  })()`));
+  await until('话送出去了', () => floats.homes.length === 1);
+  await inFloat(() => ev('__meddle()'));
+  await sleep(150);
+  assert.equal(await valueOf('重力'), '2900', '要走了还动得了');
+  assert.equal((await windowed()).closed, false, '话没送到就关了');
+  resolve();
+  floats.hold = null;
   await floatClosed('浮窗收了');
+  assert.deepEqual([floats.homes.length, floats.homes[0].act, floats.homes[0].inputs.gravity], [1, IOS ? 'keep' : 'panel', 2900]);
+  assert.deepEqual(await onDisk(), text, '要走了还采纳了');
   if (IOS) {
     await seenIs('gravity', 1800);
     await openPanel();

@@ -6,6 +6,7 @@
  * - 在画面里选：按了以后卡片缩成一条「在画面里点一下」，让开画面；点到了再展开，写着点到的是什么，管它的控件描出来，
  *   这一块没有控件的参数列成「名字 值」。这一块一个都不管、别的一块管，就换到那一块。
  * - iPhone 的浮窗没有键盘：要打字的控件只写着值。
+ * - 点了关、停回去、去看批注，那一刻起就不动了：带走的是那时候的数，交接完才收；那一页没开着（或没说成）才接着能用。
  * - 刚采纳的能就地退掉：没有要还原的时候，「还原」那颗的位置是「撤销」，和 ⌘Z 同一条路。这里没有底边那一条。
  *
  * 窗口放哪、哪里接点按、怎么跟着手挪归宿主（plugin/view/host/float-window.mjs），它认卡片上的 data-float-card 和 data-float-grip。
@@ -51,6 +52,10 @@ interface Model {
   ready(): boolean;
   body(): TuneBody;
   dock: TuneDock;
+  /** 人在面板上能做的几样；正在走的时候都不算。 */
+  hands: Pick<TuneDock, 'input' | 'preset' | 'adopt' | 'reset' | 'redo' | 'resend'>;
+  /** 点了要走，还在交接。 */
+  leaving(): boolean;
   face(): { tabs: NonNullable<Block['tabs']>; current: string | undefined };
   status(): Status & { quiet: boolean };
   act(act: StatusAct): void;
@@ -192,6 +197,29 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
     void (on ? live?.pick() : live?.unpick())?.catch(failed);
   };
 
+  let leaving = false;
+  /** 正在走的时候不算。 */
+  const free = <A extends unknown[]>(run: (...args: A) => void) => (...args: A): void => {
+    if (!leaving) run(...args);
+  };
+  /** 走：先停手，再看带走什么。`hand` 回答 false 是没走成。 */
+  const go = (hand: (all: CarriedPanel) => unknown): void => {
+    const stay = (): void => {
+      leaving = false;
+      changed();
+    };
+    leaving = true;
+    changed();
+    void carried().then(hand).then((gone) => {
+      if (gone !== false) return;
+      stay();
+      say('参数页没开着，先在会话里打开它');
+    }, (error: unknown) => {
+      stay();
+      failed(error);
+    });
+  };
+
   const step = (which: 'undo' | 'redo'): void => {
     if (params[which]() === 'waiting') say('刚才采纳的还没弄清写进去没有，稍等再撤');
   };
@@ -216,6 +244,7 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
       changed();
     }),
     live?.onPicked((parts) => {
+      if (leaving) return;
       found = { parts, at: 0 };
       if (parts.length > 0) return choose(0);
       later();
@@ -226,6 +255,10 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
   return {
     ready: () => params.ready() && proposals.shelf() !== null,
     dock,
+    hands: {
+      input: free(dock.input), preset: free(dock.preset), adopt: free(dock.adopt), reset: free(dock.reset), redo: free(dock.redo), resend: free(dock.resend),
+    },
+    leaving: () => leaving,
     body() {
       const body = dock.body();
       return body.kind === 'empty' ? { ...body, wish: null, readOnly: true } : body;
@@ -236,20 +269,20 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
       const status = statusOf(now, { ...(live ? { view: live.view } : {}), found: found?.parts.length === 0 ? found : null });
       return { ...status, quiet: status.kind === 'wait' || (status.kind === 'on' && found?.parts.length !== 0 && !(now?.trying && now.tryingBy !== live?.view)) };
     },
-    act(act) {
+    act: free((act) => {
       if (act.do === 'unpick') return pick(false);
       void (act.do === 'allow' ? live?.allow(act.port) : live?.deny(act.port))?.catch(failed);
-    },
+    }),
     asking,
     pickable: () => canPick(live?.state() ?? null),
-    pick,
+    pick: free(pick),
     parts: () => (found && found.parts.length > 0 ? { names: found.parts.map((one) => one.name), at: found.at } : null),
-    choose(at) {
+    choose: free((at) => {
       // 再点一次亮着的那个：不看了。
       if (found?.at === at) unfind();
       else choose(at);
       changed();
-    },
+    }),
     lit: () => lit,
     others() {
       const controls = new Set(proposals.list().find((one) => one.id === dock.current())?.controls.map((one) => one.id));
@@ -259,27 +292,28 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
       });
     },
     said: () => note,
-    tab: (id) => {
+    tab: free((id) => {
       unfind();
       dock.open(id);
       changed();
-    },
-    back: (act) => void carried().then((all) => host.back(act, all)).then((there) => there || say('参数页没开着，先在会话里打开它'), failed),
-    close: () => void carried().then(host.close),
+    }),
+    back: free((act) => go((all) => host.back(act, all))),
+    close: free(() => go(host.close)),
     escape() {
+      if (leaving) return false;
       if (asking()) pick(false);
       else if (unfind()) changed();
       else return false;
       return true;
     },
     undoable,
-    undo: () => step('undo'),
-    key(event) {
+    undo: free(() => step('undo')),
+    key: free((event) => {
       const which = stepOf(event);
       if (!which) return;
       event.preventDefault();
       step(which);
-    },
+    }),
     watch(watcher) {
       watchers.add(watcher);
       return () => watchers.delete(watcher);
@@ -312,13 +346,13 @@ function Card({ of, phone }: { of: Model; phone: boolean }): ReactNode {
   const parts = of.parts();
   const others = of.others();
   const line = of.said() ?? (status.quiet ? null : status.text);
-  const { dock } = of;
+  const { dock, hands } = of;
   const body = of.body();
   const panel = body.kind === 'panel' ? body.id : null;
   // 按着的时候换成了别的一块：手上那一下还是原来那块的，不写到新的上面。
-  const input = (id: string, value: unknown): void => { if (panel !== null && dock.current() === panel) dock.input(id, value); };
+  const input = (id: string, value: unknown): void => { if (panel !== null && dock.current() === panel) hands.input(id, value); };
   return (
-    <section className="tf-card" data-float-card="" data-kind={status.kind} data-asking={asking || undefined} aria-label="调整">
+    <section className="tf-card" data-float-card="" data-kind={status.kind} data-asking={asking || undefined} aria-label="调整" inert={of.leaving()}>
       {asking ? (
         <div className="tf-ask" data-float-grip="" role="status">
           <i className="tf-lamp" />
@@ -362,14 +396,14 @@ function Card({ of, phone }: { of: Model; phone: boolean }): ReactNode {
           lit={of.lit()}
           typing={!phone}
           onInput={input}
-          onPreset={dock.preset}
-          onAdopt={dock.adopt}
-          onReset={dock.reset}
+          onPreset={hands.preset}
+          onAdopt={hands.adopt}
+          onReset={hands.reset}
           {...(of.undoable() ? { onUndo: of.undo } : {})}
-          onRedo={dock.redo}
+          onRedo={hands.redo}
           onWish={dock.wish}
           onWishText={dock.writeWish}
-          onResend={dock.resend}
+          onResend={hands.resend}
           {...(phone ? {} : { onThread: () => of.back('thread') })}
           onKeyDown={(event) => of.key(event.nativeEvent)}
           onEscape={of.escape}

@@ -20,6 +20,7 @@ const START_MS = 20_000;
 const LOST_TICKS = 15;
 const GONE_MS = 2000;
 const RETRY_MS = 500;
+const HAND_MS = 3000; // 关掉时，等带回去的话送到最多这么久
 
 const coda = window.coda;
 const trace = window.__codaArtifacts;
@@ -121,7 +122,7 @@ async function start() {
         return there;
       },
       /** 关掉。停着的取值、能撤的步子先带回去；带不回去也关。 */
-      close: (carried) => void Promise.race([tell('keep', carried).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]).then(() => leave('人关的')),
+      close: (carried) => void Promise.race([tell('keep', carried).catch(() => {}), new Promise((resolve) => setTimeout(resolve, HAND_MS))]).then(() => leave('人关的')),
     });
   });
 }
