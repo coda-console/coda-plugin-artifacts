@@ -1614,7 +1614,8 @@ export async function proposalChecks(h) {
     return `「${again}」；${h.IOS ? '点按区都够 44px' : `Mac 上不到 44px 的 ${small.length} 处（鼠标用，不要求）`}；截图 ${picture}、${later}`;
   });
 
-  // 平时的测试台用软件渲染，画得慢不算编辑器的：这时只看主线程每帧用掉多少。HARNESS_GPU=1 用显卡画，才看帧率。
+  // 平时的测试台用软件渲染，画得慢不算编辑器的：这时只看主线程每帧用掉多少（线程时间，被别的活挤掉的、换页等着的不算）。
+  // HARNESS_GPU=1 用显卡画，才看帧率；空着也不到 45 帧时是屏幕没给够帧（熄屏、机器忙），看不出是不是编辑器慢。
   await step('proposal-frames', '200 个元素、同时动 30 个：拖面板上的滑块，主线程赶得上每秒 60 帧；用显卡画时每秒不低于 30 帧', async () => {
     await startOver();
     const extra = [];
@@ -1634,7 +1635,7 @@ export async function proposalChecks(h) {
     await open('spacing');
     await sleep(600);
     const FRAMES = process.env.HARNESS_GPU ? 240 : 100;
-    await h.cdp.send('Performance.enable', { timeDomain: 'timeTicks' }, h.viewInput());
+    await h.cdp.send('Performance.enable', { timeDomain: 'threadTicks' }, h.viewInput());
     const spent = async () => Object.fromEntries((await h.cdp.send('Performance.getMetrics', {}, h.viewInput())).metrics.map((one) => [one.name, one.value]));
     const from = await spent();
     // 在页面里按帧拖：每帧一次指针移动，记下帧间隔，以及白板真的换了几种样子。
@@ -1662,7 +1663,7 @@ export async function proposalChecks(h) {
     const to = await spent();
     const each = (name) => Math.round(((to[name] - from[name]) * 10000) / (FRAMES + 60)) / 10;
     const words = `${total} 个元素，空着 ${seen.idle.fps} 帧/秒；拖着（每帧动一次，30 个元素加 28 条箭头）${seen.moving.fps} 帧/秒，帧间隔中位 ${seen.moving.middle}、95% ${seen.moving.p95}、99% ${seen.moving.p99} 毫秒，${FRAMES} 帧里画出 ${seen.moving.looks} 种样子；主线程每帧脚本 ${each('ScriptDuration')}、排版和样式 ${Math.round((each('LayoutDuration') + each('RecalcStyleDuration')) * 10) / 10}、合计 ${each('TaskDuration')} 毫秒`;
-    if (each('TaskDuration') > 16 || seen.moving.looks < FRAMES / 2 || (process.env.HARNESS_GPU && seen.moving.fps < 30)) throw new Error(words);
+    if (each('TaskDuration') > 16 || seen.moving.looks < FRAMES / 2 || (process.env.HARNESS_GPU && seen.idle.fps >= 45 && seen.moving.fps < 30)) throw new Error(words);
     return words;
   });
 
