@@ -99,7 +99,7 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
   async function open() {
     const abort = new AbortController();
     const events = [];
-    const parts = await connectFile({ id, session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
+    const parts = await connectFile({ id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
     const caps = Object.fromEntries(tune.capabilities.map((name) => [name, parts[name].capability]));
     const panels = tunePanels(caps.proposals, caps.params);
     const page = {

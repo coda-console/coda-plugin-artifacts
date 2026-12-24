@@ -1,7 +1,7 @@
 // 参数页接真的模块和转发口（没有界面）：从点头到画面跟着变、采纳、撤销重做、就地改、断线、重启。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { kindOf, sleep, waitFor } from './support/mock-coda.mjs';
+import { kindOf, request, sleep, waitFor } from './support/mock-coda.mjs';
 import { ask, targetOf } from './support/live.mjs';
 import { FEEL, tuneView } from './support/tune-view.mjs';
 
@@ -318,4 +318,49 @@ test('在画面里选：点到的只告诉按的那一页；关掉那一页就�
   one.close();
   await waitFor(() => two.live.state().pickingBy === null, '关掉就不等了');
   assert.equal(got.one.length, 1);
+});
+
+test('弹成浮窗：要用的都带在 args 里，每次一张新票；浮窗说的话只有弹出它的那一页听得到，停着的取值接着用', async (t) => {
+  const view = await tuneView(t);
+  const [page, other] = [await view.open(), await view.open()];
+  const panel = await panelOf(view, page);
+  assert.deepEqual(page.panels.carry(), { proposal: panel.proposal().id, inputs: null }, '没动过就不带取值');
+  panel.set({ gravity: 3000 });
+  const asked = [];
+  t.after(() => { delete globalThis.coda; });
+  globalThis.coda = { open: async (target) => void asked.push(target) };
+  await page.live.float(page.panels.carry());
+  await page.live.float(page.panels.carry());
+  const { args, ...target } = asked[0];
+  assert.deepEqual(target, { view: 'float', presentation: 'float' });
+  assert.ok(Math.abs(Date.now() - args.at) < 5000);
+  assert.deepEqual({ ...args, at: 0, ticket: '' }, { session: 's1', path: 'feel.tune', to: 's1', home: page.live.view, ticket: '', at: 0, proposal: panel.proposal().id, inputs: { gravity: 3000, crisp: 0 } });
+  assert.notEqual(asked[0].args.ticket, asked[1].args.ticket);
+  globalThis.coda.open = async () => Promise.reject(new Error('不认得 float'));
+  await assert.rejects(page.live.float(page.panels.carry()));
+
+  const heard = { page: [], other: [] };
+  page.live.onHome((message) => heard.page.push(message));
+  other.live.onHome((message) => heard.other.push(message));
+  const home = async (body) => (await request(view.mock.services.get('files'), 'POST', `/files/${view.id}/live/home`, body)).json();
+  const { proposal } = args;
+  assert.deepEqual(await home({ view: page.live.view, act: 'keep', proposal, inputs: { gravity: 2500, crisp: 0.5, 别的: 1 } }), { there: true });
+  await waitFor(() => heard.page.length === 1, '那一页听到了');
+  assert.deepEqual(heard, { page: [{ act: 'keep', proposal, inputs: { gravity: 2500, crisp: 0.5, 别的: 1 } }], other: [] });
+
+  // 正开着：照着摆；没开：下次打开时摆，只认自己有的控件。
+  page.panels.bring({ proposal, inputs: { gravity: 2600 } });
+  assert.deepEqual(panel.state().inputs, { gravity: 2600, crisp: 0 });
+  panel.close();
+  page.panels.bring(heard.page[0]);
+  const again = page.panels.open(proposal);
+  assert.deepEqual(again.state().inputs, { gravity: 2500, crisp: 0.5 });
+  await waitFor(() => page.trying()?.gravity === 2500, '效果跟着算出来');
+  again.close();
+  page.panels.bring({ proposal, inputs: null });
+  assert.deepEqual(page.panels.open(proposal).state().inputs, { gravity: 1800, crisp: 0 }, '浮窗里还原了，这里也停回原处');
+  await waitFor(() => page.trying() === null, '效果没了');
+
+  page.close();
+  await waitFor(async () => (await home({ view: page.live.view, act: 'panel' })).there === false, '那一页关了，照实说');
 });

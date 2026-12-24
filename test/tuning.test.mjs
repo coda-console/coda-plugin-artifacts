@@ -412,3 +412,18 @@ test('模块重启：旧编号不收，画面按名字重新登记才又有', as
   await waitFor(() => a.live().screens[0]?.parts.length === 1, '重新登记了');
   assert.deepEqual(a.live().screens, [{ late: false, failed: null, parts: [HERO] }]);
 });
+
+test('浮窗的票只认头一页：没收到回答再交一次还是它，别的页一概不认；话不合规的不收', async (t) => {
+  const { act } = await live(t);
+  const claim = async (ticket, page) => (await act('claim', { ticket, page })).body.ok;
+  assert.equal(await claim('t1', 'a'), true);
+  assert.equal(await claim('t1', 'a'), true);
+  assert.equal(await claim('t1', 'b'), false);
+  assert.equal(await claim('t2', 'b'), true);
+  assert.equal(await claim('t1', 'a'), true);
+  for (const body of [{}, { ticket: 't1' }, { page: 'a' }, { ticket: 'x'.repeat(101), page: 'a' }]) assert.equal((await act('claim', body)).body.error.code, 'invalid');
+  for (const body of [{ view: 'v' }, { view: 'v', act: 'allow' }, { act: 'keep' }, { view: 'v', act: 'keep', proposal: 1 }, { view: 'v', act: 'keep', inputs: [] }, { view: 'v', act: 'keep', inputs: { text: 'x'.repeat(17_000) } }]) {
+    assert.equal((await act('home', body)).body.error.code, 'invalid', JSON.stringify(body).slice(0, 80));
+  }
+  assert.deepEqual((await act('home', { view: 'v', act: 'keep' })).body, { there: false });
+});

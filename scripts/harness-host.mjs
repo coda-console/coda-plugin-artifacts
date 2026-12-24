@@ -2,6 +2,7 @@
 // 白板的（harness.mjs）和文档的（harness-markdown.mjs）都从这里取，保证两边跑的是同一个外框。复刻的依据见 harness.mjs 开头。
 
 export const ENTRY = 'view/index.html';
+export const FLOAT_ENTRY = 'view/float.html';
 
 // Coda 客户端的视图策略，原文（PluginViewDocument.policy）。
 export const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' coda-view: blob:; style-src 'unsafe-inline' coda-view:; img-src coda-view: data: blob:; media-src coda-view: data: blob:; font-src coda-view: data:; connect-src coda-view: data: blob:; worker-src coda-view: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -41,7 +42,8 @@ events.addEventListener('open', () => { if (!frame.getAttribute('src')) frame.sr
 </script></body></html>`;
 
 // 注入入口 <head> 最前的桥（真实客户端的 PluginViewDocument.runtime 的子集：call、reply、模块消息、window.coda）。
-const bridge = ({ origin, session, platform, args }) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state;
+// `float`：Coda 的浮窗，桥上多几样（place、screens；layout 哪种都有）。`open` 给字符串是地址，给对象是开一个视图，原样交出去。
+const bridge = ({ origin, session, platform, args, view = 'board', float = false }) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state;
 const call=(method,params)=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});host.postMessage({codaView:'call',id,method,params:params??null},'*');});
 window.addEventListener('message',event=>{const data=event.data;if(event.source!==host||!data||typeof data.codaView!=='string')return;event.stopImmediatePropagation();
 if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.delete(data.id);'error' in data?p.reject(new Error(data.error)):p.resolve(data.value);return;}
@@ -49,8 +51,8 @@ if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new M
 document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
 const realFetch=window.fetch.bind(window),service='coda-view://service/';
 window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
-window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:'board',args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},
-postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),open:url=>call('open',{url:String(url)}),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
+window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},
+postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),open:target=>call('open',target&&typeof target==='object'?{target}:{url:String(target)}),layout:value=>call('layout',value),place:rect=>call('place',{rect:rect??null}),screens:()=>call('screens'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
 getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;
 
 // --webkit-limits：在入口 <head> 最前（桥之后、编辑器和宿主代码之前）装上真机的限制。
@@ -64,10 +66,74 @@ const proto=Object.getPrototypeOf(crypto);for(const key of ['randomUUID','subtle
 if(window.isSecureContext)Object.defineProperty(window,'isSecureContext',{value:false});})();`;
 
 /** 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制）。`args` 是视图的打开参数（{ path } 等）。 */
-export function entryHtml(html, { origin, session, platform, args = null, limits = false }) {
+export function entryHtml(html, { origin, session, platform, args = null, limits = false, view, float }) {
   const policy = VIEW_POLICY.replaceAll('coda-view:', origin);
-  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args })}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
+  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args, view, float })}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
 }
+
+/**
+ * 在一页里（真机上是网页预览）摆一个 Coda 的浮窗：一个盖在上面的沙箱 iframe，替它回桥。照客户端的规矩（PluginViewFloats、PluginViewFloatPlacement）：
+ * 一开始 160×200；只有报过的那几块（surfaces）接点按，别处落到底下这一页上，没报过时整个窗口都接；`layout`、`place`、`close` 记在 window.__float 里。
+ * `follows` 为真是新客户端：page 请它跟手，它答应并自己跟（测试台把指针的位置经 __float.pointer 告诉它）；为假是老客户端，不认 drag。
+ * 截图时 `__float.bare(true)`：不照 surfaces 裁，影子看得全。
+ */
+export const floatScript = ({ src, follows, inset = { top: 0, bottom: 0 } }) => `(() => {
+  window.__float?.frame.remove();
+  const frame = document.createElement('iframe');
+  frame.sandbox = 'allow-scripts';
+  frame.popover = 'manual';
+  frame.style.cssText = 'position:fixed;inset:auto;margin:0;padding:0;border:0;background:transparent;overflow:hidden';
+  const mine = window.__float = { frame, rect: { x: innerWidth - 176, y: innerHeight - 216, width: 160, height: 200 }, surfaces: null, calls: [], closed: false, drag: null, at: null, released: null };
+  const visible = () => ({ x: 0, y: ${inset.top}, width: innerWidth, height: innerHeight - ${inset.top + inset.bottom} });
+  const screens = () => [{ frame: { x: 0, y: 0, width: innerWidth, height: innerHeight }, visible: visible(), main: true }];
+  const draw = () => {
+    const { x, y, width, height } = mine.rect;
+    Object.assign(frame.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' });
+    const [one] = mine.surfaces ?? [{ x: 0, y: 0, width, height }];
+    // 一处都没报时不裁（真机也不裁）：整个裁掉的话，浏览器会停掉框里的画图。
+    frame.style.clipPath = mine.showAll || !one ? 'none' : 'inset(' + [one.y, width - one.x - one.width, height - one.y - one.height, one.x].map((n) => n + 'px').join(' ') + ')';
+    frame.style.pointerEvents = one ? 'auto' : 'none';
+  };
+  mine.bare = (on) => { mine.showAll = on; draw(); };
+  mine.turned = () => frame.contentWindow.postMessage({ codaView: 'event', name: 'screens', value: { screens: screens(), frame: mine.rect } }, '*');
+  // 客户端自己跟着手指走：窗口可以出去的只有透明边（insets）。
+  mine.pointer = (x, y) => {
+    mine.at = { x, y };
+    const d = mine.drag;
+    if (!d) return;
+    const v = visible(), i = d.insets ?? {}, n = (k) => i[k] ?? 0;
+    mine.rect = { ...mine.rect, x: Math.max(v.x - n('left'), Math.min(x - d.x, v.x + v.width - d.width + n('right'))), y: Math.max(v.y - n('top'), Math.min(y - d.y, v.y + v.height - d.height + n('bottom'))) };
+    draw();
+  };
+  mine.lift = () => { if (mine.drag) mine.released = mine.drag.id; mine.drag = null; mine.at = null; };
+  const answer = (method, params) => {
+    if (method === 'screens') return screens();
+    if (method === 'layout') { mine.surfaces = params.surfaces; draw(); return null; }
+    if (method === 'close') { mine.closed = true; frame.remove(); return null; }
+    if (method !== 'place') return null;
+    const { drag, ...rect } = params.rect ?? {};
+    if (drag && ${Boolean(follows)}) {
+      if (drag.end && drag.end === mine.released) { mine.released = null; return { ...mine.rect, drag: drag.end, cancelled: false }; }
+      if (!drag.end && mine.at) { mine.drag = drag; mine.pointer(mine.at.x, mine.at.y); return { ...mine.rect, drag: drag.id, cancelled: false }; }
+      return mine.rect;
+    }
+    if (mine.drag || mine.released) return mine.rect;
+    mine.rect = { ...mine.rect, ...rect };
+    draw();
+    return mine.rect;
+  };
+  addEventListener('message', (event) => {
+    const data = event.data;
+    if (event.source !== frame.contentWindow || data?.codaView !== 'call') return;
+    mine.calls.push([data.method, data.params]);
+    const value = answer(data.method, data.params);
+    if (!mine.closed) event.source.postMessage({ codaView: 'reply', id: data.id, value }, '*');
+  });
+  frame.src = ${JSON.stringify(src)};
+  document.documentElement.append(frame);
+  draw();
+  frame.showPopover();
+})()`;
 
 /**
  * 把模块回答的响应体 `body` 交给页面的响应 `res`。`holdOver`：事件流压末尾的界线（字节），不压为 null；其余是记数和开关。

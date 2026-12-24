@@ -8,7 +8,7 @@ const { statusOf } = await load('tune-editor/src/status');
 const { readField } = await load('tune-editor/src/field');
 const { adoptionOf, changesBetween, ownChange, stands, startOf } = await load('tune-editor/src/changes');
 const { createTuneVersions, describeVersion, readOld } = await load('tune-editor/src/old-version');
-const { canPick, chosenPart, picking, stillThere } = await load('tune-editor/src/pointing');
+const { canPick, chosenPart, panelFor, picking, stillThere } = await load('tune-editor/src/pointing');
 const { anchorOf, keysOf, labelOf, readAnchor, sameKeys } = await load('tune-editor/src/anchors');
 
 const live = (more) => ({ listening: true, problem: null, current: null, elsewhere: false, pending: [], allowed: [], pages: 0, trying: false, tryingBy: null, pickingBy: null, screens: [], unread: [], ...more });
@@ -166,4 +166,15 @@ test('读旧版本：只认参数，值照原来的类型；恢复一个走就�
   const history = { files: async () => Object.fromEntries(Object.keys(old).map((path) => [path, 'h'])), read: async (_n, path) => JSON.stringify(old[path]) };
   assert.deepEqual([...(await readOld(history, 3))], [['gravity', 900], ['trail', false]]);
   assert.equal(typeof createTuneVersions().open, 'function');
+});
+
+test('点到的归哪一块面板调：有同名控件的先，挂在那几个参数上的后；现在这块管得着就不换，谁都不管也不换', () => {
+  const panels = [{ id: '新', controls: ['shake'], about: ['gravity'] }, { id: '旧', controls: ['gravity', 'crisp'], about: ['shake'] }];
+  assert.equal(panelFor(['gravity'], panels, '新'), '旧', '有滑杆的比只提到的合适');
+  assert.equal(panelFor(['gravity', 'shake'], panels, '旧'), '旧');
+  assert.equal(panelFor(['gravity', 'shake'], panels, null), '新');
+  assert.equal(panelFor(['hitstop'], panels, '旧'), '旧');
+  assert.equal(panelFor([], panels, '新'), '新');
+  assert.equal(panelFor(['hitstop'], [], null), null);
+  assert.equal(panelFor(['music'], [...panels, { id: '曲', controls: ['x'], about: ['music'] }], '新'), '曲');
 });
