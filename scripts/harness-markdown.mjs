@@ -2944,7 +2944,8 @@ check('polish-tap', '看效果时拖着选字、选中文字都不算点回正�
     await frame.click(spot.left + 2, (spot.top + spot.bottom) / 2);
     await until('点一下回到正文', async () => (await effectShown()) === null);
     seen.push({ label, dragged });
-    if ((await cards()).length > 0) await fold();
+    // 手机上面板停在下面时外框收起切「编辑」的那一颗：切模式前先收。
+    if ((await cards()).length > 0 || (IOS && await blockOpen())) await fold();
   }
   await mode('编辑');
   if (!IOS) for (const { label, dragged } of seen) assert.deepEqual(dragged, { effect: true, selected: '在前台登记' }, `${label}里拖着选字`);
