@@ -1217,7 +1217,10 @@ export interface ParamsCapability {
   canRedo(): boolean | 'waiting';
   undo(): boolean | 'waiting';
   redo(): boolean | 'waiting';
-  place(): ParamsPlace;
+  /** Keeps the place of a step to come; `by` names whose it is. */
+  place(by?: string): ParamsPlace;
+  /** Whose place the step has that {@link undo} takes back next, a redone one too; `null`: the person's own, one still open, or none. */
+  undoes(): string | null;
   /** Why the file cannot hold `data` at `path`; `undefined` when it can. */
   fits(path: string, data: unknown): string | undefined;
   /** `mine`: this page's person just changed something. `said`: words for the person (a change was refused). */

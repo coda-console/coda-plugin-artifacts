@@ -4,6 +4,7 @@
 //   直到送到、关了或文件没了。改现有的键用 update：后写的赢，不拒绝人的改动。被拒的（参数已经不在了、放不下）收回这处改动，说一句。
 // - 撤销：一步是「哪几个参数从什么变成什么」。只把还停在这一步留下的值上的放回去，别人之后改过的不动；一个也放不回去的步子跳过。
 //   面板的采纳也是一步：提交前先占位（place），写成了填上。最上面是还没弄清的占位时撤销先等着，不会越过它去撤更早的。
+//   占位时留个名字（哪一块面板），跟着这一步走，撤了又重做也还是它：`undoes` 据此说下一次撤销退的是谁的。
 // - fits：一个文档写不写得进文件，和模块的适配器同一处判断。
 import { ArtifactError } from '../errors.mjs';
 
@@ -26,7 +27,7 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
   let ready = false;
   const own = new Map(); // 名字 → { value（undefined：删掉）, at（写成了的回执 { epoch, seq }，等事件流到那里） }
   let docs = Object.freeze({});
-  const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，或占位 { place: true }
+  const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，可以带 by（谁占的位）；或占位 { place: true }
   const redos = [];
   const listeners = new Set();
   const waiters = new Set();
@@ -143,7 +144,8 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
       const back = live(step, side);
       if (back.length === 0) continue; // 之后都被别人改过了
       const done = put(back.map(([name, pair]) => [name, pair[1 - side]]));
-      to.push(side === 1 ? new Map([...done].map(([name, [was, now]]) => [name, [now, was]])) : done);
+      const other = side === 1 ? new Map([...done].map(([name, [was, now]]) => [name, [now, was]])) : done;
+      to.push(Object.assign(other, { by: step.by }));
       after();
       return true;
     }
@@ -192,8 +194,13 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
     canRedo: () => usable(redos, 0),
     undo: () => move(undos, redos, 1),
     redo: () => move(redos, undos, 0),
-    /** 占一个位置：fill 把采纳改了的放进来（before、after 是两份文档），drop 不要了。各只算一次。 */
-    place() {
+    /** 下一次撤销退的那一步是谁占的位；人自己改的、没得撤、还等着的是 null。 */
+    undoes() {
+      const step = undos.findLast((one) => one.place || live(one, 1).length > 0);
+      return step?.by ?? null;
+    },
+    /** 占一个位置（`by`：谁的）：fill 把采纳改了的放进来（before、after 是两份文档），drop 不要了。各只算一次。 */
+    place(by) {
       const held = { place: true };
       undos.push(held);
       tell();
@@ -211,7 +218,7 @@ export function connectParams({ write, report = () => {}, isPath, validate, timi
             const pair = [before[path]?.value, now[path]?.value];
             if (pair[0] !== pair[1]) step.set(nameOf(path), pair);
           }
-          take(step.size > 0 ? [step] : []);
+          take(step.size > 0 ? [Object.assign(step, { by })] : []);
         },
         drop: () => take([]),
       };

@@ -126,8 +126,8 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
     clear: () => clear(id),
     settleEdits: () => params.settled(),
     caughtUp: () => params.caughtUp() && (params.version() ?? undefined) === host.version(),
-    begin(_proposal, at) {
-      const place = params.place();
+    begin(proposal, at) {
+      const place = params.place(proposal.id);
       return { adoption: adoptionOf, land: async ({ after }) => place.fill(at.docs, after), drop: () => place.drop() };
     },
     words,

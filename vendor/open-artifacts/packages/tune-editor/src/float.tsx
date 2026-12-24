@@ -6,6 +6,7 @@
  * - 在画面里选：按了以后卡片缩成一条「在画面里点一下」，让开画面；点到了再展开，写着点到的是什么，管它的控件描出来，
  *   这一块没有控件的参数列成「名字 值」。这一块一个都不管、别的一块管，就换到那一块。
  * - iPhone 的浮窗没有键盘：要打字的控件只写着值。
+ * - 刚采纳的能就地退掉：没有要还原的时候，「还原」那颗的位置是「撤销」，和 ⌘Z 同一条路。这里没有底边那一条。
  *
  * 窗口放哪、哪里接点按、怎么跟着手挪归宿主（plugin/view/host/float-window.mjs），它认卡片上的 data-float-card 和 data-float-grip。
  * 同一份面板、同一套规矩：开哪一块在 editor-kit 的 tune/dock.ts，取值和采纳在 panels.ts，画面那一行在 status.ts。
@@ -67,6 +68,9 @@ interface Model {
   close(): void;
   /** Esc：先收在选的、点到的。 */
   escape(): boolean;
+  /** 下一次撤销退的就是这一块的采纳，控件也都停着没动：给「撤销」。 */
+  undoable(): boolean;
+  undo(): void;
   /** 撤销、重做的键。 */
   key(event: KeyboardEvent): void;
   watch(changed: () => void): () => void;
@@ -181,6 +185,14 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
     void (on ? live?.pick() : live?.unpick())?.catch(failed);
   };
 
+  const step = (which: 'undo' | 'redo'): void => {
+    if (params[which]() === 'waiting') say('刚才采纳的还没弄清写进去没有，稍等再撤');
+  };
+  const undoable = (): boolean => {
+    const body = dock.body();
+    return body.kind === 'panel' && !body.busy && !body.canReset && params.undoes() === body.id;
+  };
+
   const readThreads = (next: readonly CommentThread[]): void => {
     threads = next;
     changed();
@@ -188,6 +200,7 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
   void comments?.list().then(readThreads, () => {});
   const stops = [
     dock.watch(changed),
+    params.onChange(({ said }) => said && say(said)),
     panels.onEffect(changed),
     comments?.onChange(readThreads),
     live?.onChange(() => {
@@ -252,11 +265,13 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
       else return false;
       return true;
     },
+    undoable,
+    undo: () => step('undo'),
     key(event) {
       const which = stepOf(event);
       if (!which) return;
       event.preventDefault();
-      if (params[which]() === 'waiting') say('刚才采纳的还没弄清写进去没有，稍等再撤');
+      step(which);
     },
     watch(watcher) {
       watchers.add(watcher);
@@ -339,6 +354,7 @@ function Card({ of, phone }: { of: Model; phone: boolean }): ReactNode {
           onPreset={dock.preset}
           onAdopt={dock.adopt}
           onReset={dock.reset}
+          {...(of.undoable() ? { onUndo: of.undo } : {})}
           onRedo={dock.redo}
           onWish={dock.wish}
           onResend={dock.resend}
