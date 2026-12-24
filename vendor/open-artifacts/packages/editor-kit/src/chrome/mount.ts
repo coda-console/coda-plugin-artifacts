@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeClear, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -822,7 +822,7 @@ export const mountChrome: MountChrome = (options) => {
         const target = nearNow.anchor();
         const size = { width: near.offsetWidth, height: near.offsetHeight };
         const area = open();
-        const at = target ? placeNear(target, size, area, true, 8) : { x: area.x + area.w - size.width, y: area.y };
+        const at = target ? placeCard(target, size, rectOf(content), area, 8) : { x: area.x + area.w - size.width, y: area.y };
         near.style.visibility = at ? '' : 'hidden';
         if (at) move(near, at.x, at.y);
       }

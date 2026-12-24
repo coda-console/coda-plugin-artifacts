@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeClear, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
+  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -425,6 +425,29 @@ test('开的层不压左上右上两块：上面的往下放，下面的往上�
   const tall = placeLayer({ from: { x: 300, y: 652, w: 32, h: 32 }, host: bar, size: { width: 216, height: 900 }, view, top: 44 });
   assert.equal(tall.y, 44);
   assert.equal(tall.maxHeight, 648 - 6 - 44);
+});
+
+test('批注气泡：那段字压在浮着的条下面照样摆，整个出了画面才收', () => {
+  const screen = { x: 0, y: 0, w: 760, h: 800 }, area = { x: 8, y: 44, w: 744, h: 700 }, size = { width: 288, height: 168 };
+  const card = (y, x = 40) => placeCard({ x, y, w: 59, h: 18 }, size, screen, area, 8);
+  // 压在底边那一条下面（y 在 744 到 800）：摆在它上面，不越过可摆范围。
+  assert.deepEqual(card(750), { x: 8, y: 744 - 8 - 168 });
+  assert.equal(card(799).y + size.height <= 744, true);
+  assert.equal(card(801), null);
+  assert.equal(card(-19), null);
+  assert.notEqual(card(-18), null);
+  assert.equal(card(300, 761), null);
+  // 随便摆：露着一点就有位置、整个在可摆范围里；本来就在范围里的和 placeNear 一样。
+  for (let seed = 1; seed <= 2000; seed += 1) {
+    const rnd = random(seed * 4241);
+    const t = { x: rnd(1000) - 120, y: rnd(1100) - 150, w: 1 + rnd(200), h: 1 + rnd(120) };
+    const at = placeCard(t, size, screen, area, 8);
+    const seen = t.x + t.w >= 0 && t.x <= 760 && t.y + t.h >= 0 && t.y <= 800;
+    assert.equal(at !== null, seen, `种子 ${seed * 4241} ${JSON.stringify(t)}`);
+    if (!at) continue;
+    assert.ok(at.x >= area.x && at.x + size.width <= area.x + area.w && at.y >= area.y && at.y + size.height <= area.y + area.h, `种子 ${seed * 4241} ${JSON.stringify([t, at])}`);
+    if (t.x >= area.x && t.x + t.w <= area.x + area.w && t.y >= area.y && t.y + t.h <= area.y + area.h) assert.deepEqual(at, placeNear(t, size, area, true, 8));
+  }
 });
 
 test('平铺、贴着的、弹出的都留在页面里', () => {
