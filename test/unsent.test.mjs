@@ -159,7 +159,7 @@ test('补上了在名字旁说一句、几秒就收；外壳自己有话时让�
   fresh.tell({ id: 'f', restored: 1, lost: 0, stuck: null });
   fresh.tell({ id: '别的', restored: 0, lost: 3, stuck: null });
   await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.equal(wrapped.get().problem.text, '刚才没存上的，补上了', '外框还没画出来，不数时间');
+  assert.equal(wrapped.get().problem.text, '刚写的补上了', '外框还没画出来，不数时间');
   const seen = [];
   const stop = wrapped.subscribe((next) => seen.push(next.problem?.text));
   assert.equal(wrapped.get(), wrapped.get());
@@ -176,6 +176,7 @@ test('补上了在名字旁说一句、几秒就收；外壳自己有话时让�
 function smallPage() {
   const style = new Map();
   const sizes = [];
+  const marks = new Set();
   const make = (tag) => ({
     tag, children: [], dataset: {}, listeners: {}, hidden: false, bottom: 0,
     append(...more) { for (const one of more) { one.parent = this; this.children.push(one); } },
@@ -193,9 +194,9 @@ function smallPage() {
     disconnect() { this.seen.clear(); }
   }
   return {
-    bars, gone, leave, style,
+    bars, gone, leave, style, marks,
     resized: (one) => sizes.filter((size) => size.seen.has(one)).forEach((size) => size.run()),
-    page: { createElement: make, getElementById: (id) => ({ 'ca-gone': gone, 'ca-bars': bars })[id], defaultView: { ResizeObserver }, documentElement: { style: { setProperty: (name, value) => style.set(name, value), removeProperty: (name) => style.delete(name) } } },
+    page: { createElement: make, getElementById: (id) => ({ 'ca-gone': gone, 'ca-bars': bars })[id], defaultView: { ResizeObserver }, documentElement: { toggleAttribute: (name, on) => (on ? marks.add(name) : marks.delete(name)), style: { setProperty: (name, value) => style.set(name, value), removeProperty: (name) => style.delete(name) } } },
   };
 }
 
@@ -229,4 +230,35 @@ test('对不上的那一条：内容让到它下面，「不要了」就收回�
   assert.deepEqual(bars.children, [gone, leave], '换走以后不挂在别的文件上');
   assert.equal(style.has('--ca-unsent-bottom'), false);
   assert.deepEqual(settled, ['甲'], '没点「不要了」，底还留着');
+});
+
+test('那一句：要紧的放在最前面；补上了不用出错的颜色，没保住、外壳自己出错时照用；收了、换走了都不留记号', async () => {
+  const { unsent } = slot().page();
+  const { page, marks } = smallPage();
+  let facts = {};
+  let changed = () => {};
+  const file = { get: () => facts, subscribe: (one) => { changed = one; return () => {}; } };
+  const opened = new AbortController();
+  const wrapped = showUnsent({ id: 'f', file, unsent, page, flashMs: 20, signal: opened.signal });
+  wrapped.subscribe(() => {});
+  const told = (restored, lost) => { unsent.tell({ id: 'f', restored, lost, stuck: null }); return wrapped.get().problem.text; };
+
+  assert.equal(told(2, 0), '刚写的补上了');
+  assert.ok(marks.has('data-ca-restored'));
+  facts = { problem: { text: '写回失败' } };
+  changed();
+  assert.equal(marks.size, 0, '外壳自己出错：照用出错的颜色');
+  facts = {};
+  changed();
+  assert.ok(marks.has('data-ca-restored'));
+  assert.equal(told(0, 3), '3 处没保住：改动太大');
+  assert.equal(marks.size, 0);
+  assert.equal(told(1, 3), '3 处没保住：改动太大；别的补上了');
+  assert.equal(marks.size, 0);
+  told(1, 0);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(marks.size, 0, '几秒后收了');
+  told(1, 0);
+  opened.abort();
+  assert.equal(marks.size, 0, '换走了');
 });

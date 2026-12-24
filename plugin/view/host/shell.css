@@ -441,6 +441,11 @@ html body #root {
   color: var(--ca-fg);
 }
 
+/* 名字旁边那一格平时是出错的颜色；「刚写的补上了」是好消息，用平常的（unsent-bar.mjs 说话时标上）。 */
+html[data-ca-restored] .ca-chrome .cc-problem {
+  color: var(--ca-secondary);
+}
+
 /* 点了「看一看」：没存上的那几处原话，就在这一条里展开，能选能拷。 */
 #ca-unsent .ca-unsent-words {
   flex: 1 1 100%;
