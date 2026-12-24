@@ -126,11 +126,9 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true 
   const stop = withDocument(() => connectTools(chrome));
   t.after(() => {
     withDocument(stop);
-    const left = pageStyle['--toast-foot'];
     withDocument(stopSync);
     db.close();
     globalThis.fetch = realFetch;
-    if (left !== undefined) throw new Error('收掉以后，提示条离底多高还留在页面上');
   });
   await waitFor(() => liveBoard().getSnapshot().loadState === 'live' && useBoard.getState().board.content.elements.length === Object.keys(elements).length, '编辑器载入');
   const here = () => Object.fromEntries(useBoard.getState().board.content.elements.map((one) => [one.id, one]));

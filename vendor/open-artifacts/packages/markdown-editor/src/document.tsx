@@ -199,6 +199,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     ],
   });
   const sheets: Record<Mode, Sheet> = { edit: sourceSheet(view), preview };
+  const rests = { edit: steady(sheets.edit), preview: steady(sheets.preview) };
   for (const sheet of Object.values(sheets)) sheet.scroller.addEventListener('scroll', () => chosen && onDesk('moved'), { passive: true });
 
   /* ---- 找字 ---- */
@@ -334,9 +335,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     panels = createTunePanels({ ...proposals, text: host }, scope)({
       page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
       sheet: () => sheets[mode],
+      resting: () => rests[mode].resting(),
       leaveVersion: () => {
         if (away()) versions.viewer.now();
       },
+      looking: away,
       listed: tellDesk,
     });
   }
@@ -413,7 +416,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     // 底边当场跟着换，不等下一帧：手机上换的是整条。
     onDesk('facts');
   }
-  for (const sheet of Object.values(sheets)) stops.push(steady(sheet));
+  stops.push(...Object.values(rests));
 
   // 选字：按着的时候先不露按钮。预览里的选区只能从页面上听。
   const down = (event: PointerEvent): void => {

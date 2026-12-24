@@ -46,6 +46,31 @@ export function yieldOf(o: { dock: Dock; blockHeight: number; bar: boolean; side
   return { right, bottom };
 }
 
+/**
+ * 提示条（固定在窗口上）离右边、底边各让开多少。`taken` 是内容让出的，`covered` 是底下浮着的那一条或那颗压住的高，
+ * `inset` 是底边安全区，`sheet` 是触屏上从底下升起的框有多高，`lift` 是键盘把贴底的东西顶起来多少。
+ */
+export function toastOf(o: { taken: { right: number; bottom: number }; covered: number; inset: number; sheet: number; lift: number }): { right: number; foot: number } {
+  const under = o.taken.bottom ? o.taken.bottom + o.inset : o.covered;
+  return { right: o.taken.right, foot: Math.max(16, Math.max(under, o.sheet) + o.lift + 12) };
+}
+
+/** 提示条大约多高（两条叠着时）。 */
+const TOAST_BAND = 56;
+
+/**
+ * 提示条要出来的那一截上有浮着的小条（贴身条、底中那一句）：让到它上面；上面放不下就不让。
+ * `boxes` 是它们在窗口里的上沿和高，`height` 是窗口高，`top` 是顶上要留的一截。
+ */
+export function toastClear(foot: number, boxes: readonly { y: number; h: number }[], height: number, top: number): number {
+  let at = foot;
+  // 从最靠下的那一样起：让开它以后可能又撞上更高的那一样。
+  for (const box of [...boxes].sort((a, b) => b.y + b.h - a.y - a.h)) {
+    if (box.y < height - at && box.y + box.h > height - at - TOAST_BAND) at = height - box.y + 8;
+  }
+  return at + TOAST_BAND <= height - top ? at : foot;
+}
+
 /** 浮着的东西压住内容元素四边各多少。 */
 export function coveredOf(o: { dock: Dock; bar: boolean; plus: boolean; touch: boolean }): { top: number; right: number; bottom: number; left: number } {
   const top = o.touch ? TOP_STRIP_TOUCH : TOP_STRIP;
@@ -121,6 +146,9 @@ export function placeAt(at: { x: number; y: number }, size: Size, view: Size, to
   return { x, y, maxHeight: Math.max(0, view.height - EDGE - y) };
 }
 
+/** 能放的范围上沿比左上右上那一排的下沿低多少。 */
+const TOP_GAP = 8;
+
 /**
  * 贴着某样东西的那一条。`below`：放在下面优先（文档的线程），否则上面优先（白板的选中条）。
  * `area` 是能放的范围；那样东西整个在范围外回答 `null`。
@@ -133,8 +161,51 @@ export function placeNear(target: Rect, size: Size, area: Rect, below: boolean, 
   const y = below ? (down + size.height <= bottom || up < area.y ? down : up) : up >= area.y ? up : down;
   return {
     x: clamp(target.x + target.w / 2 - size.width / 2, area.x, Math.max(area.x, area.x + area.w - size.width)),
-    y: clamp(y, area.y, Math.max(area.y, bottom - size.height)),
+    // 能放的范围比它还矮（屏矮、下面停着块）：往上让一点，最多让到顶上那一排的控件下沿（它们和范围之间空着这么多），再不够才压下面的块。
+    y: area.h < size.height ? Math.max(0, area.y - TOP_GAP, bottom - size.height) : clamp(y, area.y, bottom - size.height),
   };
+}
+
+/** 贴着的那一条在那样东西的哪一边。 */
+export type Lie = 'up' | 'down';
+
+/**
+ * 同 `placeNear`，另外不盖住 `keep`（那样东西自己的批注标记，手指的热区算在内）。依次找：上下两边（正摆着的那边
+ * 没被挡就不换，免得来回跳）、两边横着让开、越过标记再远一点；都不行就取盖住标记中心最少、其次盖住面积最小的。
+ * 回答里的 `lie` 下次作 `had` 交回来。`keep` 空时和 `placeNear` 摆在一处。
+ */
+export function placeClear(target: Rect, size: Size, area: Rect, below: boolean, gap: number, marks: readonly Rect[], had?: Lie): { x: number; y: number; lie: Lie } | null {
+  // 条摆上去时坐标取整：标记先向外取整，贴着它摆才不会叠进去半个像素。
+  const keep = marks.map((r) => ({ x: Math.floor(r.x), y: Math.floor(r.y), w: Math.ceil(r.x + r.w) - Math.floor(r.x), h: Math.ceil(r.y + r.h) - Math.floor(r.y) }));
+  const base = placeNear(target, size, area, below, gap);
+  if (!base) return null;
+  const lie = (y: number): Lie => (y < target.y ? 'up' : 'down');
+  const done = (x: number, y: number): { x: number; y: number; lie: Lie } => ({ x, y, lie: lie(y) });
+  // 能放的范围比它还矮：没有别处可去。
+  if (keep.length === 0 || area.h < size.height) return done(base.x, base.y);
+  const right = Math.max(area.x, area.x + area.w - size.width);
+  const bottom = area.y + area.h - size.height;
+  const fits = (y: number): boolean => y >= area.y && y <= bottom;
+  const covered = (x: number, y: number): number => keep.reduce((sum, r) => sum + overlap({ x, y, w: size.width, h: size.height }, r), 0);
+  const sides = [target.y - gap - size.height, target.y + target.h + gap].filter(fits);
+  const rows = [base.y, ...sides.filter((y) => y !== base.y)].sort((a, b) => Number(lie(b) === had) - Number(lie(a) === had));
+  const nearest = (values: number[], to: number): number[] => values.sort((a, b) => Math.abs(a - to) - Math.abs(b - to));
+  const beside = (y: number): number | undefined => nearest([base.x, ...keep.flatMap((r) => [r.x - size.width, r.x + r.w])].filter((x) => x >= area.x && x <= right && covered(x, y) === 0), base.x)[0];
+  const past = nearest(keep.flatMap((r) => [r.y - size.height, r.y + r.h]).filter(fits), base.y);
+  for (const y of rows) if (covered(base.x, y) === 0) return done(base.x, y);
+  for (const y of [...rows, ...past]) {
+    const x = beside(y);
+    if (x !== undefined) return done(x, y);
+  }
+  // 哪儿都要盖住一点：先让标记的中心露着（那里点得到），再挑盖得少的。
+  const hidden = (x: number, y: number): number => keep.filter((r) => { const cx = r.x + r.w / 2; const cy = r.y + r.h / 2; return cx >= x && cx <= x + size.width && cy >= y && cy <= y + size.height; }).length;
+  const spots = [...rows, ...past].flatMap((y) => [base.x, area.x, right, ...keep.flatMap((r) => [r.x + r.w / 2 - size.width - 1, r.x + r.w / 2 + 1])].filter((x) => x >= area.x && x <= right).map((x) => ({ x, y })));
+  let best = { x: base.x, y: base.y };
+  for (const spot of spots) {
+    const [a, b] = [hidden(spot.x, spot.y), hidden(best.x, best.y)];
+    if (a < b || (a === b && covered(spot.x, spot.y) < covered(best.x, best.y))) best = spot;
+  }
+  return done(best.x, best.y);
 }
 
 /** 弹出去的面板落在哪：四个角里压住 `avoid` 最少的一个，先试右下。 */

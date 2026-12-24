@@ -275,7 +275,10 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
   };
   const makeRoom = (): void => {
     const height = isOpen() && docked() ? card + EDGE + Math.max(0, page.clientHeight - layout.getState().height) : 0;
+    const ours = borrowed && Math.abs(borrowed.scroller.scrollTop - borrowed.at) < 2 ? borrowed : null;
     page.style.setProperty('--md-card', `${height}px`);
+    // 让出的地方变少时浏览器把滚动位置往回夹，那不是人滚的：照夹完的记着。
+    if (ours) ours.at = ours.scroller.scrollTop;
   };
 
   /* ---- 锚跟着正文走，该存的存 ---- */

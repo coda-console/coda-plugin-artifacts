@@ -2,7 +2,7 @@
 // 白板一处处怎么比、怎么补（capabilities/unsent-board.mjs）的纯函数也在这里。接着真的缓冲层跑的在 view-db-write、markdown-sync。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applied, compare, digest, marksOf } from '../plugin/view/host/capabilities/unsent-board.mjs';
+import { applied, compare, digest, marksOf, plan } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { showUnsent } from '../plugin/view/host/unsent-bar.mjs';
 import { draftStorage } from '../plugin/view/host/shims.mjs';
 import { SPACE, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
@@ -149,6 +149,21 @@ test('一处改动和现在比：还是改之前的样子才写，已经是改�
   assert.equal(compare(gone, { ...base, text: '别人刚改的' }), 'clash');
   assert.notEqual(digest('ab'), digest('ba'));
   assert.equal(digest(undefined), null);
+});
+
+test('自己写进去以后没人再动过，才接着往上写：回执要和快照对得上，内容变了、版本变了都照平常比', () => {
+  const key = 'elements/a';
+  const write = (text) => ({ op: 'update', path: key, patch: { text } });
+  // 第一笔落了地，第二笔留着底；第二笔记的「改之前」对不上现在的，只有「没人再动过」时才写。
+  const entry = { steps: [{ key, after: 0, write: write('2'), was: marksOf(write('2'), { text: '1' }) }, { key, after: 1, write: write('4'), was: marksOf(write('4'), { text: '别的' }) }] };
+  const run = (receipt, { version = 8, sha256 = 'two' } = {}) => plan(entry, { version, documents: [{ path: key, sha256, data: { text: '2' } }] }, (step) => (step.after === 0 ? { hashes: { [key]: 'two' }, ...receipt } : null)).writes.length;
+  const recorded = { recorded: true, version: 8, current: 8 };
+  assert.equal(run(recorded), 1);
+  assert.equal(run({ ...recorded, current: 9 }, { version: 9 }), 0, '问的时候就有人改过了');
+  assert.equal(run(recorded, { version: 9 }), 0, '问完以后又有了新的一版');
+  assert.equal(run(recorded, { sha256: 'three' }), 0, '外部改动还没记完：版本号没动，内容已经变了');
+  assert.equal(run({ version: 8 }, { version: 12 }), 1, '内存里的回执只看那一处的内容');
+  assert.equal(run({ version: 8 }, { sha256: 'three' }), 0);
 });
 
 test('补上了在名字旁说一句、几秒就收；外壳自己有话时让给它；界面没好之前的话留到好了再说', async () => {

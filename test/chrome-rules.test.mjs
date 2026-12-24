@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf,
+  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeClear, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -58,6 +58,13 @@ test('close 先收层再收块；点旁边只收层', () => {
   assert.equal(step(one, { type: 'outside' }), one);
 });
 
+test('开一块时 + 那一层收掉，别的层留着', () => {
+  const add = run([{ type: 'layer', layer: 'add' }, { type: 'open', block: 'tune' }], offered);
+  assert.deepEqual([add.layer, add.block], [null, 'tune']);
+  const name = run([{ type: 'layer', layer: 'name' }, { type: 'open', block: 'tune' }], offered);
+  assert.deepEqual([name.layer, name.block], ['name', 'tune']);
+});
+
 test('去了内容上：收层，窄的连块也收', () => {
   const both = run([{ type: 'open', block: 'comments' }, { type: 'layer', layer: 'near' }], offered);
   assert.deepEqual([step(both, { type: 'went', wide: true }).layer, step(both, { type: 'went', wide: true }).block], [null, 'comments']);
@@ -92,7 +99,7 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
     const of = (kind) => stack.find((x) => x.kind === kind);
     const drop = (kind) => { stack = stack.filter((x) => x.kind !== kind); if (kind === 'block') popped = false; };
     const put = (kind, value) => {
-      if (kind === 'block') { drop('block'); stack.unshift({ kind, value }); } else { drop('layer'); stack.push({ kind, value }); }
+      if (kind === 'block') { drop('block'); if (of('layer')?.value === 'add') drop('layer'); stack.unshift({ kind, value }); } else { drop('layer'); stack.push({ kind, value }); }
     };
     for (let i = 0; i < 60; i += 1) {
       if (rnd(8) === 0) wide = !wide;
@@ -254,6 +261,46 @@ test('拖滑杆：按着就藏，松开 600ms 后回来', () => {
   assert.equal(canvas([{ type: 'tick', t: 100 + BACK_MS }], freed).hidden, false);
 });
 
+test('拖完滑杆 600ms 里又碰了一下文档：抬手再等 600ms 照样回来；这一下是在往下滚的照滚的算', () => {
+  const freed = doc([{ type: 'hold', held: true, t: 0 }, { type: 'hold', held: false, t: 100 }]);
+  const touched = doc([{ type: 'down', id: '1', x: 0, y: 0, t: 200 }, { type: 'tick', t: 5000 }], freed);
+  assert.deepEqual([touched.hidden, touched.back], [true, null], '按着的时候不回来，也不留着计时');
+  const up = doc([{ type: 'up', id: '1', t: 5100 }], touched);
+  assert.equal(doc([{ type: 'tick', t: 5099 + BACK_MS }], up).hidden, true);
+  assert.equal(doc([{ type: 'tick', t: 5100 + BACK_MS }], up).hidden, false);
+  // 两根手指：抬起一根还算按着。
+  const two = doc([{ type: 'down', id: '2', x: 0, y: 0, t: 210 }, { type: 'up', id: '1', t: 220 }], touched);
+  assert.equal(two.back, null);
+  assert.equal(doc([{ type: 'up', id: '2', t: 230 }], two).back, 230 + BACK_MS);
+  // 碰的这一下往下滚了：是人滚着藏的，抬手不自己回来。
+  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
+  const read = doc([at(100, 1), { type: 'down', id: '1', x: 0, y: 0, t: 200 }, at(105, 210), at(140, 220), { type: 'up', id: '1', t: 230 }], freed);
+  assert.deepEqual([read.hidden, read.back], [true, null]);
+});
+
+test('随机：文档里没滚、没点，拖完滑杆以后不管怎么碰，全松开 600ms 就回来', () => {
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const rnd = random(seed * 6151);
+    let [s, t, held, loose] = [initialSwipe, 0, false, null];
+    const down = new Set();
+    let hidden = false; // 笨办法：按过滑杆就藏，全松开满 600ms 才回来
+    for (let i = 0; i < 80; i += 1) {
+      t += rnd(300);
+      if (hidden && loose !== null && t >= loose + BACK_MS) hidden = false;
+      const id = String(rnd(3));
+      const e = [{ type: 'down', id, x: 0, y: 0, t }, { type: 'up', id, t }, { type: 'hold', held: rnd(2) === 0, t }][rnd(3)];
+      const busy = held || down.size > 0;
+      s = swipe('scroll', swipe('scroll', s, { type: 'tick', t }), e);
+      if (e.type === 'down') down.add(id);
+      if (e.type === 'up') down.delete(id);
+      if (e.type === 'hold') { held = e.held; hidden ||= held; }
+      const now = held || down.size > 0;
+      loose = now ? null : busy ? t : loose;
+      assert.equal(s.hidden, hidden, `种子 ${seed * 6151} 第 ${i} 步 ${JSON.stringify(e)}`);
+    }
+  }
+});
+
 test('随机手指：和照着整段经过重算的笨办法一致', () => {
   for (let seed = 1; seed <= 300; seed += 1) {
     const rnd = random(seed * 104729);
@@ -359,6 +406,11 @@ test('平铺、贴着的、弹出的都留在页面里', () => {
   assert.equal(placeNear({ x: 100, y: 300, w: 50, h: 50 }, size, area, false, 8).y, 300 - 8 - 200);
   assert.equal(placeNear({ x: 100, y: 300, w: 50, h: 50 }, size, area, true, 8).y, 358);
   assert.equal(placeNear({ x: 100, y: 80, w: 50, h: 50 }, size, area, false, 8).y, 138);
+  // 能放的地方比它还矮（下面停着块）：往上让，不出页面。
+  assert.equal(placeNear({ x: 100, y: 50, w: 50, h: 20 }, { width: 80, height: 44 }, { x: 8, y: 52, w: 374, h: 37 }, false, 8).y, 89 - 44);
+  assert.equal(placeNear({ x: 100, y: 10, w: 50, h: 10 }, { width: 80, height: 44 }, { x: 8, y: 0, w: 374, h: 30 }, false, 8).y, 0);
+  // 让到顶上那一排下沿为止，再矮就压下面的块，不盖左上右上。
+  assert.equal(placeNear({ x: 100, y: 52, w: 50, h: 8 }, { width: 80, height: 44 }, { x: 8, y: 52, w: 374, h: 10 }, false, 8).y, 44);
   const free = placeFloat(size, view, null, 44, 60);
   assert.ok(free.x + size.width <= view.width && free.y + size.height <= view.height - 60);
   const moved = placeFloat(size, view, { x: 600, y: 400, w: 300, h: 300 }, 44, 60);
@@ -405,6 +457,44 @@ test('看旧版本那一条上的字一级级收短：先去「改的」，再�
   assert.deepEqual(shorterLabels('第 7 版'), ['第 7 版']);
 });
 
+test('提示条让开底边上最高的那一样：停底下的块、浮着的条、升起的框，键盘再往上顶', () => {
+  const none = { right: 0, bottom: 0 };
+  const at = (more) => toastOf({ taken: none, covered: 0, inset: 0, sheet: 0, lift: 0, ...more });
+  assert.deepEqual(at({}), { right: 0, foot: 16 });
+  assert.deepEqual(at({ taken: { right: RIGHT_WIDTH, bottom: 0 } }), { right: RIGHT_WIDTH, foot: 16 });
+  assert.equal(at({ taken: { right: 0, bottom: 300 }, inset: 34 }).foot, 300 + 34 + 12);
+  // 块停在底下时浮着的条在它下面，算过了的不再加一次。
+  assert.equal(at({ taken: { right: 0, bottom: 300 }, covered: 52 }).foot, 312);
+  assert.equal(at({ covered: 52 }).foot, 64);
+  assert.equal(at({ covered: 52, sheet: 400 }).foot, 412);
+  assert.equal(at({ covered: 52, lift: 290 }).foot, 354);
+});
+
+test('提示条让开贴身条和底中那一句：撞上才让，一层层往上，上面放不下就留在原处', () => {
+  const clear = (boxes, foot = 64, height = 600) => toastClear(foot, boxes, height, 48);
+  assert.equal(clear([]), 64);
+  // 在提示条那一截的上面或下面的不管。
+  assert.equal(clear([{ y: 200, h: 44 }, { y: 560, h: 30 }]), 64);
+  assert.equal(clear([{ y: 500, h: 44 }]), 108);
+  // 让开靠下的那一样以后撞上更高的：接着让。传进来的次序不要紧。
+  assert.equal(clear([{ y: 440, h: 44 }, { y: 500, h: 44 }]), 168);
+  assert.equal(clear([{ y: 500, h: 44 }, { y: 440, h: 44 }]), 168);
+  // 让上去要盖到顶上那一排：不让。
+  assert.equal(clear([{ y: 90, h: 44 }], 64, 200), 64);
+  const next = random(91);
+  for (let n = 0; n < 2000; n += 1) {
+    const height = 300 + next(600);
+    const foot = 16 + next(200);
+    const boxes = Array.from({ length: next(3) }, () => ({ y: next(height), h: 20 + next(60) }));
+    const got = toastClear(foot, boxes, height, 48);
+    assert.ok(got >= foot);
+    // 让得开的时候，提示条那一截上什么都没有。
+    if (got > foot || boxes.every((b) => !(b.y < height - foot && b.y + b.h > height - foot - 56))) {
+      for (const b of boxes) assert.ok(!(b.y < height - got && b.y + b.h > height - got - 56), JSON.stringify({ foot, height, boxes, got }));
+    }
+  }
+});
+
 test('只剩时间还放不下：日期叠到几点上面，再不行年份和「读不出来」各占一行；当天的、没有时间的不折', () => {
   const at = new Date(2026, 11, 23, 16, 53).toISOString();
   const last = (today) => stackedLabels(shorterLabels(versionTitle({ n: 2, at, who: '你' }, today)).at(-1));
@@ -437,5 +527,57 @@ test('悬停的样子只给真有指针的：触屏上点完不留灰底', async
     }
     assert.ok(hovers > 0, `${name}：一条悬停都没找到，认法不对`);
     assert.deepEqual(bare, [], `${name}：没放进 @media (hover: hover)`);
+  }
+});
+
+test('贴身条让开标记：上面放得下、下面放不下时照样横着让；没有标记时和原来摆在一处', () => {
+  const area = { x: 8, y: 44, w: 374, h: 780 };
+  const size = { width: 200, height: 44 };
+  const thing = { x: 140, y: 300, w: 100, h: 60 };
+  const base = placeNear(thing, size, area, false, 20);
+  assert.deepEqual(placeClear(thing, size, area, false, 20, []), { ...base, lie: 'up' });
+  // 上面那一行被图钉挡着：换到下面。
+  const above = { x: 170, y: 250, w: 44, h: 44 };
+  assert.deepEqual(placeClear(thing, size, area, false, 20, [above]), { x: base.x, y: 380, lie: 'down' });
+  // 换下去以后上面空出来了也不跳回去。
+  assert.equal(placeClear(thing, size, area, false, 20, [{ ...above, x: 900 }], 'down').y, 380);
+  // 两边都挡着：原来那一边横着让开，让得最少。
+  const below = { x: 170, y: 390, w: 44, h: 44 };
+  assert.deepEqual(placeClear(thing, { width: 100, height: 44 }, area, false, 20, [above, below]), { x: 70, y: 236, lie: 'up' });
+  // 太宽、横着让不开：越过标记再远一点。
+  assert.deepEqual(placeClear(thing, size, area, false, 20, [above, below]), { x: base.x, y: 206, lie: 'up' });
+});
+
+test('贴身条让开标记：和一格一格试出来的比', () => {
+  const lap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  for (let seed = 1; seed <= 1500; seed += 1) {
+    const rnd = random(seed * 6151);
+    const area = { x: 8, y: 44, w: 150 + rnd(120), h: 100 + rnd(260) };
+    const size = { width: 60 + rnd(80), height: 30 + rnd(20) };
+    const thing = { x: rnd(200), y: 40 + rnd(280), w: 10 + rnd(90), h: 10 + rnd(90) };
+    // 图钉画在带小数的地方；让开按向外取整算，摆上去的坐标再取整也不许叠着。
+    const marks = Array.from({ length: rnd(5) }, () => ({ x: thing.x - 44 + rnd(thing.w + 88) + rnd(100) / 100, y: thing.y - 70 + rnd(thing.h + 140) + rnd(100) / 100, w: 44, h: 44 }));
+    const keep = marks.map((r) => ({ x: Math.floor(r.x), y: Math.floor(r.y), w: Math.ceil(r.x + r.w) - Math.floor(r.x), h: Math.ceil(r.y + r.h) - Math.floor(r.y) }));
+    const below = rnd(2) === 1;
+    const had = [undefined, 'up', 'down'][rnd(3)];
+    const base = placeNear(thing, size, area, below, 8);
+    const got = placeClear(thing, size, area, below, 8, marks, had);
+    const why = `第 ${seed} 个：${JSON.stringify({ area, size, thing, keep, below, had, got })}`;
+    if (!base) { assert.equal(got, null, why); continue; }
+    if (keep.length === 0 || area.h < size.height) { assert.deepEqual([got.x, got.y], [base.x, base.y], why); continue; }
+    const right = Math.max(area.x, area.x + area.w - size.width);
+    assert.ok(got.x >= area.x && got.x <= right && got.y >= area.y && got.y <= area.y + area.h - size.height, `出了范围，${why}`);
+    const covered = (x, y) => keep.reduce((sum, r) => sum + lap({ x, y, w: size.width, h: size.height }, r), 0);
+    const rows = [thing.y - 8 - size.height, thing.y + thing.h + 8].filter((y) => y >= area.y && y + size.height <= area.y + area.h);
+    const free = [];
+    for (const y of [base.y, ...rows]) for (let x = area.x; x <= right; x += 1) if (covered(x, y) === 0) free.push({ x, y });
+    if (free.length > 0) assert.equal(covered(got.x, got.y), 0, `有空地方却盖住了，${why}`);
+    if (free.length > 0) assert.equal(marks.reduce((sum, r) => sum + lap({ x: Math.round(got.x), y: Math.round(got.y), w: size.width, h: size.height }, r), 0), 0, `取整以后叠着了，${why}`);
+    // 摆在上一回那一边、正对着就空着的，不换边。
+    const kept = [base.y, ...rows].find((y) => (y < thing.y ? 'up' : 'down') === had && covered(base.x, y) === 0);
+    if (kept !== undefined) assert.deepEqual([got.x, got.y], [base.x, kept], `白白换了地方，${why}`);
+    const hidden = (x, y) => keep.filter((r) => r.x + r.w / 2 >= x && r.x + r.w / 2 <= x + size.width && r.y + r.h / 2 >= y && r.y + r.h / 2 <= y + size.height).length;
+    const open = [base.y, ...rows].some((y) => Array.from({ length: Math.floor(right - area.x) + 1 }, (_, i) => area.x + i).some((x) => hidden(x, y) === 0));
+    if (open) assert.equal(hidden(got.x, got.y), 0, `标记中心能露着却盖住了，${why}`);
   }
 });

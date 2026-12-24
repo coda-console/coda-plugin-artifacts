@@ -389,7 +389,7 @@ export { BaseMenu as Menu };
 
 const AVATAR_BASE = 'inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-sans font-medium leading-none';
 const AVATAR_SIZE = {
-  sm: 'size-[var(--cds-avatar-sm)] text-[calc(0.5625rem*var(--cds-rem-scale,1))]',
+  sm: 'size-[var(--cds-avatar-sm)] text-[calc(0.6875rem*var(--cds-rem-scale,1))]',
   md: 'size-[var(--cds-avatar-md)] text-footnote',
 } as const;
 

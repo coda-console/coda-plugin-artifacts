@@ -413,6 +413,22 @@
     inset: -8px;
   }
 
+  /* Coda Artifacts：手指点图钉的范围比看到的大一圈（36 → 44）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
+  @media (pointer: coarse) {
+    [data-comment-pin]::before {
+      content: "";
+      position: absolute;
+      inset: -4px;
+    }
+  }
+
+  /* Coda Artifacts：手指点的地方往页面里够到 44（页边那一侧在页外）。 */
+  @media (pointer: coarse) {
+    [data-comment-edge-pile]::before {
+      inset: -20px;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .btn-squish,
     .group\/btn:not([disabled]):is(:active, :has(:active)) .btn-squish {
@@ -456,7 +472,7 @@
   .cds-tune-ends { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
 
   /* The whole height of a slider takes the press; dragging it never scrolls the card or the page. */
-  .cds-tune-slider { position: relative; display: flex; height: var(--cds-h-control-nested); align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .cds-tune-slider { position: relative; display: flex; height: max(24px, var(--cds-h-control-nested)); margin-block: -2px; align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
   .cds-tune-slider[data-disabled], .cds-tune-pad[data-disabled] { opacity: 0.45; }
   .cds-tune-slider-track { width: calc(100% + 14px); height: 4px; margin-inline: -7px; padding-inline: 7px; border-radius: 999px; background: linear-gradient(90deg, var(--cds-fill-accent) 7px, var(--cds-border-strong) 7px); }
   .cds-tune-slider-fill { display: block; height: 100%; background: var(--cds-fill-accent); }
@@ -537,6 +553,7 @@
   /* Fingers: every control takes a press at least 44 px tall. */
   @media (pointer: coarse), (max-width: 480px) {
     .cds-tune-presets { gap: var(--cds-pad-sm); }
+    .cds-tune-presets [data-cds="Button"] { min-height: 44px; }
     .cds-tune-slider { height: 44px; margin-block: -10px; }
     /* What a slider runs between is told beside its name: a line saved for the board. */
     .cds-tune-field:has(> .cds-tune-ends) { display: grid; grid-template: "name ends" "track track" / auto minmax(0, 1fr); column-gap: var(--cds-gap-sm); align-items: baseline; }
@@ -566,7 +583,7 @@
 .cds-talk-who { max-width: 6em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
 .cds-talk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cds-talk-meta { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 11px; line-height: 16px; color: var(--cds-text-muted); }
-.cds-talk-link { flex: none; border: 0; padding: 0; background: none; font: inherit; color: var(--cds-text-accent); cursor: pointer; }
+.cds-talk-link { position: relative; z-index: 1; flex: none; border: 0; padding: 4px 0; margin-block: -4px; background: none; font: inherit; color: var(--cds-text-accent); cursor: pointer; }
 .cds-talk-link:disabled { opacity: 0.5; cursor: default; }
 .cds-talk-item { align-self: flex-start; font-size: 12px; }
 .cds-talk-panel { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 0; border-radius: var(--cds-radius); padding: 4px 10px; background: var(--cds-alpha-1); font: inherit; font-size: 13px; text-align: start; color: inherit; cursor: pointer; }
@@ -588,7 +605,10 @@
 .cds-talk-to-reason { flex-basis: 100%; }
 @media (pointer: coarse) {
   .cds-talk-row, .cds-talk-resolved, .cds-talk-panel, .cds-talk-to label { min-height: 44px; }
-  .cds-talk-link { padding-block: 6px; margin-block: -6px; }
+  /* 往下不借地方：下面紧挨着回复框，借了也点不到，这一行自己让高。 */
+  .cds-talk-link { padding-block: 14px; margin-block: -14px 0; }
+  /* 线程卡片和清单里的按钮：手指点的地方至少 44。 */
+  :is(.cds-talk-head, .cds-talk-list, [data-cds="CommentCard"], [data-cds="CommentComposer"]) [data-cds="Button"] { min-height: 44px; min-width: 44px; }
 }
 
 /* 交给界面外框摆的线程和留话框：外框自己有底和影子，卡片不再叠一层。 */

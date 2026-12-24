@@ -8,14 +8,18 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
-  type Dock,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeClear, placeFloat, placeLayer, placeNear, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
 
+/** 手指点得到一样小东西至少要的见方。 */
+const HOT = 44;
+/** 手指抬起以后点按最晚隔多久到。 */
+const TAP_MS = 350;
 /** 左下的撤销留多久。 */
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
@@ -97,6 +101,8 @@ export const mountChrome: MountChrome = (options) => {
   let phone: PhoneMode | null = null;
   let review: Review | null = null;
   let selection: Selection | null = null;
+  /** 贴身条上次摆在选中那样的哪一边：躲着标记时不来回跳。 */
+  let popLie: Lie | undefined;
   let counts: Assistant | null = null;
   let versions: Versions | null = null;
   let marks: { on: boolean; toggle(): void } | null = null;
@@ -116,7 +122,7 @@ export const mountChrome: MountChrome = (options) => {
   let destroyed = false;
   let rendering = false;
   let dirty = false;
-  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape', number>> = {};
+  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
     layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden,
@@ -188,6 +194,8 @@ export const mountChrome: MountChrome = (options) => {
   const problemWords = el(doc, 'span', 'cc-text');
   problemText.append(problemWords);
   let spelled = false;
+  /** 手指（或鼠标键）正按在层里：这时不换层里的节点。 */
+  let pressing = false;
   problemText.addEventListener('click', () => {
     spelled = !spelled;
     drawName();
@@ -447,6 +455,36 @@ export const mountChrome: MountChrome = (options) => {
     }
   }
 
+  /** 横着放不下的一排，还有东西的那一边淡出多宽（和 `styles.ts` 一致）。 */
+  const FADE = 28;
+  /**
+   * 名字那一排上一回对到哪一个、那个名字在哪、对完停在哪。换了一个、这一排变宽变窄就再对；只是那个名字挪了位置、变了宽窄
+   * （小点消掉、添上「✓」）时，人没横着滑过才再对：滑过的不抢。
+   */
+  let aimed = '';
+  let aimedSpot = '';
+  let aimedAt = 0;
+  function aimTab(current: string | undefined): void {
+    const tab = blockHead.querySelector<HTMLElement>('.cc-tabs [aria-selected="true"]');
+    const list = tab?.parentElement;
+    if (!tab || !list) {
+      aimed = '';
+      return;
+    }
+    const key = `${current} ${list.clientWidth}`;
+    const spot = `${tab.offsetLeft} ${tab.offsetWidth}`;
+    if (key === aimed && (spot === aimedSpot || Math.abs(list.scrollLeft - aimedAt) > 1)) return;
+    aimed = key;
+    aimedSpot = spot;
+    // 只横着挪这一排（`scrollIntoView` 会连外面能滚的一起挪）。前后还有名字的那一边要让出淡出的那一截；放不下时先顾名字开头。
+    const outer = list.getBoundingClientRect();
+    const past = tab.getBoundingClientRect().right - (outer.right - (tab.nextElementSibling ? FADE : 0));
+    if (past > 0) list.scrollLeft += past;
+    const short = outer.left + (tab.previousElementSibling ? FADE : 0) - tab.getBoundingClientRect().left;
+    if (short > 0) list.scrollLeft -= short;
+    aimedAt = list.scrollLeft;
+  }
+
   function drawHead(id: BlockId, data: Block): void {
     const tabs = data.tabs ?? [];
     const canPop = id === 'tune' && layout.wide;
@@ -460,6 +498,7 @@ export const mountChrome: MountChrome = (options) => {
     if (tabs.length > 1) {
       const list = el(doc, 'div', 'cc-tabs');
       list.setAttribute('role', 'tablist');
+      list.addEventListener('scroll', () => fades(list), { passive: true });
       for (const tab of tabs) {
         const node = button(doc, 'cc-b cc-t');
         node.setAttribute('role', 'tab');
@@ -471,7 +510,6 @@ export const mountChrome: MountChrome = (options) => {
         list.append(node);
       }
       blockHead.append(list);
-      list.scrollLeft = scrolled;
     } else blockHead.append(el(doc, 'span', 'cc-title', tabs[0]?.label ?? BLOCK_TITLE[id]));
     if (canPop) {
       const node = button(doc, 'cc-b');
@@ -496,6 +534,9 @@ export const mountChrome: MountChrome = (options) => {
       const replacement = Array.from(blockHead.querySelectorAll<HTMLButtonElement>('button')).find((node) => node.dataset.id === focused.dataset.id && node.getAttribute('role') === focused.getAttribute('role'));
       (replacement ?? shut).focus({ preventScroll: true });
     }
+    // 右边的钮都装上了这一排才是它的宽：早放回去会被按更宽的那一下截短。
+    const list = blockHead.querySelector('.cc-tabs');
+    if (list) list.scrollLeft = scrolled;
   }
 
   function drawBlock(dock: Dock): void {
@@ -510,6 +551,8 @@ export const mountChrome: MountChrome = (options) => {
     block.hidden = !data;
     if (!id || !data) {
       delete block.dataset.block;
+      // 收起来的时候这一排的滚动会丢：下回打开重新对。
+      aimed = '';
       return;
     }
     block.dataset.block = id;
@@ -524,6 +567,7 @@ export const mountChrome: MountChrome = (options) => {
     block.style.bottom = dock === 'bottom' ? `calc(${barBelow ? BAR_STRIP : 0}px + env(safe-area-inset-bottom, 0px))` : '';
     block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight)}px` : '';
     drawHead(id, data);
+    aimTab(data.current);
     if (!shown) {
       const body = el(doc, 'div', 'cc-block-body');
       blockHost.append(body);
@@ -549,6 +593,8 @@ export const mountChrome: MountChrome = (options) => {
     }
     root.style.setProperty('--cc-right', `${taken.right}px`);
     root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
+    // 底下停着块时，底中那一句让到块上面。
+    root.style.setProperty('--cc-under', `${dock === 'bottom' ? taken.bottom : 0}px`);
     const base = coveredOf({ dock, bar: barBelow, plus: !plus.hidden, touch });
     const covered = {
       top: base.top + inset.top,
@@ -558,6 +604,37 @@ export const mountChrome: MountChrome = (options) => {
     };
     layout = { wide: layout.wide, dock, covered };
     for (const [edge, value] of Object.entries(covered)) content.style.setProperty(`--ca-covered-${edge}`, `${value}px`);
+  }
+
+  /**
+   * 提示条归页面上的提示组件画，固定在窗口上：让开多少由这里说一个数（`--ca-toast-right`、`--ca-toast-foot`），
+   * 不管是哪一种格式、停着的是哪一块。
+   */
+  /** 底中那一句：贴身条落到它那儿时，它挪到条上面。 */
+  function placeHint(): void {
+    hint.style.bottom = '';
+    if (hint.hidden || pop.hidden) return;
+    const [h, p] = [rectOf(hint), rectOf(pop)];
+    if (h.x < p.x + p.w && p.x < h.x + h.w && h.y < p.y + p.h && p.y < h.y + h.h) hint.style.bottom = `${Math.round(view().height - p.y + 8)}px`;
+  }
+
+  function placeToasts(): void {
+    const barBelow = !bar.hidden;
+    const dock = layout.dock;
+    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
+    const inset = safe();
+    const at = toastOf({
+      taken,
+      covered: layout.covered.bottom,
+      inset: inset.bottom,
+      sheet: touch && !near.hidden ? near.offsetHeight : 0,
+      lift: keyboardHeight(),
+    });
+    // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
+    const floating = [hint, pop].filter((one) => !one.hidden).map(rectOf);
+    const foot = toastClear(at.foot, floating, view().height, topStrip());
+    doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
+    doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
   }
 
   // ---- 层 ----
@@ -644,6 +721,8 @@ export const mountChrome: MountChrome = (options) => {
     // 内容没变就不重画：重画会丢掉列表滚到的地方和键盘焦点。
     const signature = parts.map((p) => p.outerHTML).join('');
     if (layer.dataset.face === signature) return;
+    // 手指正按在这一层里：现在换掉，这一下就点空了（或点到挪过来的别的行上）。松手以后再画。
+    if (pressing && layer.dataset.face !== undefined) return;
     layer.dataset.face = signature;
     // 最近改过的是点开以后才到的：重画时键盘焦点留在原来那一样上。
     const held = layer.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
@@ -706,12 +785,19 @@ export const mountChrome: MountChrome = (options) => {
     return { x: r.x + EDGE, y: r.y + c.top, w: Math.max(0, r.w - c.right - 2 * EDGE), h: Math.max(0, r.h - c.top - c.bottom) };
   }
 
+  /** 标记点得到的范围：手指下至少 44 见方。 */
+  const hot = (mark: Rect): Rect => {
+    const [w, h] = touch ? [Math.max(HOT, mark.w), Math.max(HOT, mark.h)] : [mark.w, mark.h];
+    return { x: mark.x + (mark.w - w) / 2, y: mark.y + (mark.h - h) / 2, w, h };
+  };
+
   function placeSelection(): void {
     const s = selection;
     const hide = !s || state.layer === 'near' || state.layer === 'menu' || state.layer === 'add';
     const rect = hide ? null : s.rect();
     if (!s || !rect) {
       pop.hidden = true;
+      popLie = undefined;
       return;
     }
     const groups: Groups = [
@@ -724,7 +810,9 @@ export const mountChrome: MountChrome = (options) => {
     groups.flat().forEach((item, i) => { nodes[i]!.hidden = Boolean((item as BarItem).wide) && !layout.wide; });
     pop.classList.remove('cc-tight');
     if (pop.scrollWidth > pop.clientWidth) pop.classList.add('cc-tight');
-    const at = placeNear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8);
+    const keep = (s.marks?.() ?? []).map(hot);
+    const at = placeClear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8, keep, popLie);
+    popLie = keep.length > 0 ? at?.lie : undefined;
     if (!at) pop.hidden = true;
     else move(pop, at.x, at.y);
   }
@@ -782,11 +870,17 @@ export const mountChrome: MountChrome = (options) => {
     undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + 6px)`;
   }
 
-  /** 弹出键盘时，贴着键盘的那一排和从底下升起的框让到键盘上面。 */
-  function keyboard(): void {
+  /** 键盘盖住了页面底下多高（没弹出是 0）。 */
+  function keyboardHeight(): number {
     const vv = win.visualViewport;
     const covered = touch && vv ? Math.max(0, win.innerHeight - vv.height - vv.offsetTop) : 0;
-    const lift = covered > 80 ? `${Math.round(covered)}px` : '';
+    return covered > 80 ? Math.round(covered) : 0;
+  }
+
+  /** 弹出键盘时，贴着键盘的那一排和从底下升起的框让到键盘上面。 */
+  function keyboard(): void {
+    const covered = keyboardHeight();
+    const lift = covered ? `${covered}px` : '';
     near.style.bottom = touch ? lift : '';
     bar.style.bottom = lift && barMode() === 'phone' ? `calc(${lift} + 6px)` : '';
   }
@@ -817,8 +911,12 @@ export const mountChrome: MountChrome = (options) => {
     placeFloating();
     drawUndo();
     keyboard();
+    placeHint();
+    placeToasts();
     fades(bar);
     fades(pop);
+    const names = blockHead.querySelector<HTMLElement>('.cc-tabs');
+    if (names) fades(names);
   }
 
   function render(): void {
@@ -958,7 +1056,12 @@ export const mountChrome: MountChrome = (options) => {
   for (const node of [bar, pop]) listen(node, 'scroll', () => fades(node), { passive: true });
 
   // ---- 点旁边、Esc、不抢焦点 ----
+  /** 刚才那一下按在哪。 */
+  let pressedOn: EventTarget[] = [];
   const pressed = (path: EventTarget[]): void => {
+    pressedOn = path;
+    win.clearTimeout(timers.press);
+    pressing = path.includes(layer);
     swallow = false;
     bubbled = bubbleOpen();
     if (spelled && !path.includes(problemText) && !path.includes(whole)) {
@@ -974,6 +1077,14 @@ export const mountChrome: MountChrome = (options) => {
     apply({ type: 'outside' });
   };
   listen(doc, 'pointerdown', (event: PointerEvent) => pressed(event.composedPath()), true);
+  // 松手以后点按才到（手指点的那一下隔一拍），等它办完再把欠着的画上。
+  const lifted = (wait: number): void => {
+    if (!pressing) return;
+    win.clearTimeout(timers.press);
+    timers.press = win.setTimeout(() => { pressing = false; if (state.layer === 'name') render(); }, wait);
+  };
+  for (const type of ['pointerup', 'pointercancel']) listen(doc, type, () => lifted(TAP_MS), true);
+  listen(doc, 'click', () => lifted(0), true);
   // 批注卡片的事件盾拦下的按下和 Esc 到不了页面，由它转告（collab/cds/layer.tsx）。
   listen(win, 'ca-press', (event: CustomEvent<EventTarget[]>) => pressed(event.detail));
   listen(win, 'ca-escape', (event: Event) => {
@@ -992,14 +1103,26 @@ export const mountChrome: MountChrome = (options) => {
     if (back) name.focus();
   }, true);
   // 有的监听挂得比外框晚（气泡开着、焦点不在里面时收气泡的那个），所以等这一下传完、确实没人用掉，才收块。
-  listen(win, 'keydown', (event: KeyboardEvent) => {
+  const shutBlock = (event: KeyboardEvent): void => {
     const block = state.block;
     if (!escape(event) || block === null) return;
     timers.escape = win.setTimeout(() => { if (!event.defaultPrevented && state.block === block) apply({ type: 'close' }); });
-  });
+  };
+  listen(win, 'keydown', shutBlock);
+  // 焦点在批注层里（比如停在图钉上）而层里没人用这一下：页面收不到，由它转告。
+  listen(win, 'ca-escape-left', (event: CustomEvent<KeyboardEvent>) => shutBlock(event.detail));
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
   });
+  // 手指按在内容上、选中以后贴身条或那一块才弹到指尖下面：抬手那一下的点按会落在上面的钮上（点一下分区就删了它）。
+  // 按下不在这一块浮层里的不算数；键盘、程序触发的（detail 是 0）照旧。
+  listen(root, 'click', (event: MouseEvent) => {
+    if (!event.detail) return;
+    const float = event.composedPath().find((node) => node instanceof win.Node && node.parentNode === root);
+    if (!float || !pressedOn.length || pressedOn.includes(float)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
   // 外框上的按下、右键不往下传：编辑器听整页的那些（点旁边取消选中之类）不该当它是点在内容上。
   for (const type of ['pointerdown', 'dblclick', 'contextmenu']) {
     listen(root, type, (event: Event) => {
@@ -1054,6 +1177,7 @@ export const mountChrome: MountChrome = (options) => {
     },
     selection(next) {
       selection = next;
+      popLie = undefined;
       if (!next && anchor?.from === 'pop') apply({ type: 'drop-layer' });
       render();
     },
@@ -1061,6 +1185,8 @@ export const mountChrome: MountChrome = (options) => {
       if (destroyed || rendering) return;
       placeSelection();
       placeFloating();
+      placeHint();
+      placeToasts();
     },
     near(next) {
       const previous = nearNow;
@@ -1112,11 +1238,12 @@ export const mountChrome: MountChrome = (options) => {
     hint(text, run) {
       const node = button(doc, 'cc-b cc-t');
       node.textContent = text;
-      if (run) node.addEventListener('click', () => { hint.hidden = true; run(); });
+      const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
+      if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
-      hint.hidden = false;
+      show(true);
       win.clearTimeout(timers.hint);
-      timers.hint = win.setTimeout(() => { hint.hidden = true; }, HINT_MS);
+      timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },
     motion: {
       finger(phase, x, y) {
@@ -1138,6 +1265,7 @@ export const mountChrome: MountChrome = (options) => {
       win.clearTimeout(timers.undo);
       win.clearTimeout(timers.hint);
       win.clearTimeout(timers.escape);
+      win.clearTimeout(timers.press);
       if (timers.frame !== undefined) win.cancelAnimationFrame(timers.frame);
       nearNow = null;
       dropNear();
@@ -1147,6 +1275,7 @@ export const mountChrome: MountChrome = (options) => {
       if (wrote.width) content.style.width = '';
       if (wrote.height) content.style.height = '';
       for (const edge of ['top', 'right', 'bottom', 'left']) content.style.removeProperty(`--ca-covered-${edge}`);
+      for (const name of ['--ca-toast-right', '--ca-toast-foot']) doc.documentElement.style.removeProperty(name);
       root.remove();
     },
   };

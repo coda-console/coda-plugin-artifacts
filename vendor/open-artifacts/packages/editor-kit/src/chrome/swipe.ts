@@ -6,7 +6,7 @@
  * - 滚动的文档：往下累计 12px 藏，往回累计 24px 出；到顶、到底出；点空白处切换。
  *   只算人滚的：手指按着，或抬手以后还在接着滚（两次滚动不超过 150ms）。回弹（超出两头）不算方向。
  *   藏着的时候内容变短、可滚的距离不够再滚出来，就自己回来；还能滚的不动。
- * - 拖滑杆：按着就藏，松开 600ms 后回来。
+ * - 拖滑杆：按着就藏，松开 600ms 后回来；这 600ms 里又碰了一下的，抬手再等 600ms。
  */
 
 export const MOVE = 8;
@@ -19,6 +19,8 @@ export interface SwipeState {
   hidden: boolean;
   /** 到这个时刻回来；`null` 是没在等。 */
   back: number | null;
+  /** 欠着一次回来：正等着时又按下了手指，或松开滑杆时还有手指按着，抬手再等。没有它，文档上碰一下就再也不回来（文档抬手不排）。 */
+  owed: boolean;
   /** 按着的手指，各自落下的地方。 */
   fingers: Record<string, { x: number; y: number }>;
   held: boolean;
@@ -32,7 +34,7 @@ export interface SwipeState {
   coast: number;
 }
 
-export const initialSwipe: SwipeState = { hidden: false, back: null, fingers: {}, held: false, top: null, max: null, run: 0, coast: -1 };
+export const initialSwipe: SwipeState = { hidden: false, back: null, owed: false, fingers: {}, held: false, top: null, max: null, run: 0, coast: -1 };
 
 export type SwipeEvent =
   | { type: 'down' | 'move'; id: string; x: number; y: number; t: number }
@@ -47,7 +49,7 @@ export type SwipeEvent =
 function roomNow(s: SwipeState, max: number): SwipeState {
   const stuck = s.hidden && s.max !== null && max < s.max && max < UP;
   if (!stuck) return s.max === max ? s : { ...s, max };
-  return { ...s, max, hidden: false, back: null, run: 0 };
+  return { ...s, max, hidden: false, back: null, owed: false, run: 0 };
 }
 
 const pressed = (s: SwipeState): boolean => s.held || Object.keys(s.fingers).length > 0;
@@ -55,7 +57,7 @@ const pressed = (s: SwipeState): boolean => s.held || Object.keys(s.fingers).len
 export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e: SwipeEvent): SwipeState {
   switch (e.type) {
     case 'down':
-      return { ...s, fingers: { ...s.fingers, [e.id]: { x: e.x, y: e.y } }, back: null };
+      return { ...s, fingers: { ...s.fingers, [e.id]: { x: e.x, y: e.y } }, back: null, owed: s.owed || s.back !== null };
     case 'move': {
       const from = s.fingers[e.id];
       // 文档靠滚动决定，手指走多远不算。
@@ -67,7 +69,7 @@ export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e:
       const fingers = { ...s.fingers };
       delete fingers[e.id];
       const next = { ...s, fingers, coast: e.t + COAST_MS };
-      if (pressed(next) || !next.hidden || surface === 'scroll') return next;
+      if (pressed(next) || !next.hidden || (surface === 'scroll' && !next.owed)) return next;
       return { ...next, back: e.t + BACK_MS };
     }
     case 'scroll': {
@@ -78,24 +80,24 @@ export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e:
       const delta = s.top === null ? 0 : top - s.top;
       const next: SwipeState = { ...(surface === 'canvas' ? s : roomNow(s, max)), top, coast: byHand ? e.t + COAST_MS : s.coast };
       if (!byHand) return { ...next, run: 0 };
-      if (top <= 0 || top >= max) return { ...next, hidden: false, back: null, run: 0 };
+      if (top <= 0 || top >= max) return { ...next, hidden: false, back: null, owed: false, run: 0 };
       if (e.top !== top || delta === 0) return next;
       const run = Math.sign(delta) === Math.sign(s.run) ? s.run + delta : delta;
-      if (run >= DOWN) return { ...next, hidden: true, back: null, run };
-      if (run <= -UP) return { ...next, hidden: false, back: null, run };
+      if (run >= DOWN) return { ...next, hidden: true, back: null, owed: false, run };
+      if (run <= -UP) return { ...next, hidden: false, back: null, owed: false, run };
       return { ...next, run };
     }
     case 'room':
       return surface === 'canvas' ? s : roomNow(s, Math.max(0, e.max));
     case 'tap':
-      return surface === 'canvas' ? s : { ...s, hidden: !s.hidden, back: null, run: 0 };
+      return surface === 'canvas' ? s : { ...s, hidden: !s.hidden, back: null, owed: false, run: 0 };
     case 'hold': {
       if (s.held === e.held) return s;
-      if (e.held) return { ...s, held: true, hidden: true, back: null };
+      if (e.held) return { ...s, held: true, hidden: true, back: null, owed: false };
       const next = { ...s, held: false };
-      return pressed(next) ? next : { ...next, back: e.t + BACK_MS };
+      return pressed(next) ? { ...next, owed: true } : { ...next, back: e.t + BACK_MS };
     }
     case 'tick':
-      return s.back !== null && e.t >= s.back && !pressed(s) ? { ...s, hidden: false, back: null, run: 0 } : s;
+      return s.back !== null && e.t >= s.back && !pressed(s) ? { ...s, hidden: false, back: null, owed: false, run: 0 } : s;
   }
 }

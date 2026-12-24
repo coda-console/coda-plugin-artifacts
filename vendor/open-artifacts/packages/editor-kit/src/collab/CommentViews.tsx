@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -429,14 +429,17 @@ function PinButton({
   onPointerCancel?(event: ReactPointerEvent<HTMLButtonElement>): void;
   onLostPointerCapture?(event: ReactPointerEvent<HTMLButtonElement>): void;
   pinId?: string;
+  parkedKey?: string;
 }): ReactNode {
-  const { pinId, ...events } = handlers;
+  const { pinId, parkedKey, ...events } = handlers;
   const style: CSSProperties = {
     ...(screenTransform
       ? { left: 0, top: 0, transform: `translate3d(${pin.left}px, ${pin.top}px, 0)` }
       : { left: pin.left, top: pin.top }),
     width: PIN,
     height: PIN,
+    // Coda Artifacts：页边「更多批注」撑大的热区不抢图钉的点击。
+    zIndex: 1,
     pointerEvents: draft ? 'none' : 'auto',
     touchAction: 'none',
     ...pinCorners(pin),
@@ -452,7 +455,7 @@ function PinButton({
       data-opens={opens}
       // 按图钉不算“点旁边”：开着的那张卡片由图钉自己收、换。
       data-ca-keep=""
-      data-comment-parked={parked ? '' : undefined}
+      data-comment-parked={parked ? parkedKey ?? '' : undefined}
       aria-label={label}
       title={title}
       aria-expanded={expanded}
@@ -502,7 +505,7 @@ export function useMentionsSpec<A>(comments: CommentsController<A>, agent: Agent
     self: self ?? { name: comments.viewerName() },
     onFirstUse: () => comments.learnViewer(),
     avatar: (option) =>
-      option.kind === 'agent' ? <Avatar name={option.label} variant="agent" className="size-[14px]" /> : <Avatar name={option.label} className="size-[14px] text-[7px]" />,
+      option.kind === 'agent' ? <Avatar name={option.label} variant="agent" className="size-[16px]" /> : <Avatar name={option.label} className="size-[16px] text-[11px]" />,
     ...(picked ? { picked: picked.filter((key) => key !== AGENT_KEY).map((key) => ({ key, name: mentionName(key) })) } : {}),
   };
 }
@@ -622,6 +625,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     }
     if (next.size !== sides.size || [...next].some(([key, side]) => sides.get(key) !== side)) setSides(next);
   });
+  // Coda Artifacts: where the pins are drawn. The chrome keeps the selection bar off them, so it is told when they have moved (a dragged one is not chased).
+  const drawnAt = useRef('');
+  const toldAt = useRef('');
+  useLayoutEffect(() => {
+    if (drag || drawnAt.current === toldAt.current) return;
+    toldAt.current = drawnAt.current;
+    chrome?.moved();
+  });
   const boxOf = (key: string, screen: Point, beside?: { other: Point; gap: number }): PinBox => {
     const side = obstacles && sides.get(key);
     if (beside) return besidePinBox(screen, beside.other, beside.gap, side || 'right', viewport);
@@ -659,6 +670,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
   const cachedHighlight = useMemo(() => screenTransform && focusedAnchor !== undefined ? highlight?.(focusedAnchor) : null, [screenTransform, focusedAnchor, highlight, place, revision]);
 
   toPlace.current = [];
+  drawnAt.current = '';
   if (!available) return null;
   if (!on && !active && draft === null && !gone && anchored.length === 0) return null;
 
@@ -695,8 +707,13 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     ...stackPins(shown.filter((p) => !outward.includes(p)).map((p) => ({ id: p.key, x: p.box.left, y: p.box.top, w: PIN })), viewport.width, PIN),
     ...[...stackPins(outward.map((p) => ({ id: p.key, x: -p.box.left, y: p.box.top, w: PIN })), Infinity, PIN)].map(([id, dx]) => [id, -dx] as const),
   ]);
+  drawnAt.current = JSON.stringify([aside, shown.map((p) => [p.box.left + (stacked.get(p.key) ?? 0), p.box.top]), kept.map((one) => boxOf(one.key, one.screen, one.beside))]);
   const select = (id: string | null): void => comments.store.getState().setActive(id);
   const open = focus?.thread ? focus : undefined;
+  // Coda Artifacts: 线程指着的东西已经不在了，没有图钉可贴。从「全部批注」点进来照样开得出来。
+  // （没写完的话记着落笔的地方，东西删了也摆得出来，不用另管。）
+  const adrift = !focus && !lost && draft === null && active ? threads.find((t) => t.id === active && t.messages.length > 0 && !comments.isWhole(t)) : undefined;
+  const adriftCard = (maxHeight?: number): ReactNode => <ThreadCard comments={comments} agent={agent} thread={adrift!} state="orphaned" maxHeight={maxHeight} />;
   /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
   const spotAt = (key: string, screen: Point, beside?: PinPlace['beside']): NearSpot => {
     if (lit) return screenBox(camera, lit);
@@ -788,6 +805,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
             key={one.key}
             pin={boxOf(one.key, one.screen, one.beside)}
             parked
+            parkedKey={one.key}
             aside={aside}
             screenTransform={screenTransform}
             label="批注草稿"
@@ -829,6 +847,16 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
               </CommentPopover>
             )}
           </>
+        ) : null}
+        {adrift && chrome ? (
+          <NearCard key={`adrift:${adrift.id}`} chrome={chrome} at={null} about={adrift.id} onClose={() => select(null)}>
+            {adriftCard}
+          </NearCard>
+        ) : null}
+        {adrift && !chrome ? (
+          <CommentPopover key={`adrift:${adrift.id}`} corner={{ x: cardViewport.width, y: 8 }} viewport={cardViewport} onEscape={() => select(null)}>
+            {adriftCard}
+          </CommentPopover>
         ) : null}
       </CommentsLayer>
     </>
