@@ -186,7 +186,9 @@ ORIGIN = `http://${HOST}:${server.address().port}`;
 
 // ---- 浏览器 ----
 
-const browser = await launch({ args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`], scale: IOS ? 3 : null });
+// 平时用软件渲染，哪台机器都一样；HARNESS_GPU=1 用这台机器的显卡。和白板、首页的测试台一致。
+const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+const browser = await launch({ args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, ...DRAW], scale: IOS ? 3 : null });
 let page; // 宿主页
 const pages = []; // 开过的每一页，最后一起核对有没有没处理的错误
 let frame; // 视图
@@ -1458,6 +1460,35 @@ async function comment(content, at, length) {
 }
 
 const SECTION = '## 小节标题 heading\n\n这是一段中文正文，夹着 **粗体**、*斜体*、`代码` 和 [链接](https://example.com)。The quick brown fox jumps over the lazy dog.\n\n- 列表项一\n- 列表项二\n\n```js\nconst a = 1;\n```\n\n';
+check('type-quiet', '打字时浮在正文上的几条不跟着重画：外框里写着的没变就一处不动', async () => {
+  await open(DOC, { shown: null });
+  await caret('第一段');
+  await frame.type('a'); // 头一个字让「撤销」亮起来，外框该画一次
+  await until('能撤了', () => ev(`document.querySelector('.ca-chrome .cc-bar [data-id="undo"]')?.disabled === false`));
+  await saved();
+  await frames(5);
+  // 名字那几个字每重画一遍就换一次节点。
+  await ev(`(() => { window.__redrawn = 0; new MutationObserver((list) => { window.__redrawn += list.length; }).observe(document.querySelector('.ca-chrome .cc-lead'), { childList: true }); })()`);
+  const KEYS = 30;
+  for (let n = 0; n < KEYS; n += 1) await frame.type('x');
+  await until('字都进去了', async () => (await text()).includes('x'.repeat(KEYS)));
+  await frames(5);
+  // 存一次多一版，那时该画；一次打字的工夫里只有几回。
+  const redrawn = await ev('window.__redrawn');
+  assert.ok(redrawn <= KEYS / 3, `打了 ${KEYS} 个字，外框整个重画了 ${redrawn} 遍`);
+  return `打 ${KEYS} 个字，外框重画 ${redrawn} 遍`;
+});
+
+/**
+ * `big` 守的是我们自己没把打字弄慢：看主线程每键真正用掉多少（线程时间，排队、等屏幕刷新都不算）。同样的活在慢核上还是更费时间，
+ * 所以按「尺子」折算：一把是一段固定的活，快核上约 0.6 毫秒。不开 CPU 降速：降速靠空转，等着的时间会算成用掉的。
+ * 2026-12-25 量的，Mac、iPhone 尺寸各四遍，机器负载 7 到 54，每键几把：旧布局 4.0～4.6，新布局 4.2～7.6，打字时外框不再重画以后 4.7～6.5；
+ * 最长一下 27～115 把。每键的门槛比现在量到的最高高三成：故意让每键多做一倍的活，量到 8.9、10.3，都红；故意卡一下，300 把，也红。
+ * 每键多重画一遍外框（4.2～7.6）不到翻倍，这里拦不住，由 type-quiet 守。
+ */
+const [COST, LONGEST] = [8.5, 250];
+/** 按键到画出来要等屏幕给下一帧，空白页也可能几十毫秒，只拦彻底卡死（毫秒）。 */
+const STUCK = 2000;
 // 打字要跨过两次整份保存（最长 5 秒交一次），才看得到保存那一下卡不卡。
 check('big', '1 MB 的文件：打字跟手，跨过几次保存和助手的改动也不卡', async () => {
   const big = `开头一行\n\n${SECTION.repeat(Math.ceil(1_048_576 / Buffer.byteLength(SECTION)))}末尾一行\n`;
@@ -1477,27 +1508,55 @@ check('big', '1 MB 的文件：打字跟手，跨过几次保存和助手的改�
     channel.port1.onmessage = () => { const now = performance.now(); for (const at of waiting) keys.push(now - at); waiting = []; };
     document.addEventListener('keydown', (event) => { const at = event.timeStamp; requestAnimationFrame(() => { waiting.push(at); channel.port2.postMessage(0); }); }, true);
   })()`);
-  // iPhone 的尺寸另把 CPU 限到四分之一：大约是手机上的样子，不等于真机。
-  await frame.call('Emulation.setCPUThrottlingRate', { rate: IOS ? 4 : 1 });
+  await frame.call('Performance.enable', { timeDomain: 'threadTicks' });
+  const spent = async () => (await frame.call('Performance.getMetrics')).metrics.find(({ name }) => name === 'TaskDuration').value * 1000;
+  // 尺子：一段固定的活，隔几个字量一次。同样的活在慢核上、降了频的时候更费时间，拿它把核的快慢折掉。
+  const ruler = async () => {
+    const was = await spent();
+    await ev(`(() => { const words = window.__ruler ??= Array.from({ length: 4000 }, (_, n) => 'w' + (n * 7919) % 4001); return words.toSorted().map((one) => one.length).join('').length; })()`);
+    return (await spent()) - was;
+  };
+  for (let n = 0; n < 20; n += 1) await ruler(); // 先跑热
+  const rulers = [];
   const writes = net.writes;
+  const costs = [];
   let typed = '';
+  let before = await spent();
   const end = Date.now() + 11_000;
   for (let n = 0; Date.now() < end; n += 1) {
     typed += 'x';
     await frame.type('x');
     if (n === 60) await agent(name, '末尾一行', '末尾一行（助手）');
     await sleep(50);
+    const now = await spent();
+    costs.push(now - before);
+    if (n % 5 === 0) rulers.push(await ruler());
+    before = await spent();
   }
   await sleep(300);
   const { keys, long } = await ev('({ keys: __keys, long: __long })');
-  await frame.call('Emulation.setCPUThrottlingRate', { rate: 1 });
-  const sorted = keys.toSorted((a, b) => a - b);
-  const pick = (share) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]);
-  await until('存下', async () => (await onDisk(name)) === big.replace('开头一行', `开头一行${typed}`).replace('末尾一行', '末尾一行（助手）') || Promise.reject(new Error('还不一样')), 20_000);
+  await frame.call('Performance.disable');
+  const pick = (list, share) => list.toSorted((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * share))];
+  const unit = pick(rulers, 0.5);
+  const cost = costs.reduce((sum, one) => sum + one, 0) / costs.length;
+  const wanted = big.replace('开头一行', `开头一行${typed}`).replace('末尾一行', '末尾一行（助手）');
+  try {
+    await until('存下', async () => (await onDisk(name)) === wanted, 20_000);
+  } catch (error) {
+    // 哪一处不一样：打的字在页面上、磁盘上各有几个，助手改的那一处在不在。编辑区只画眼前的，末尾那句要滚过去才看得到。
+    const count = (words) => words.match(/开头一行(x*)/)?.[1].length ?? null;
+    const disk = await onDisk(name);
+    const shown = count(await text());
+    await ev(`(() => { const box = document.querySelector('.cm-scroller'); box.scrollTop = box.scrollHeight; })()`);
+    await frames(5);
+    const [last, on] = [(await text()).includes('末尾一行（助手）'), disk.includes('末尾一行（助手）')];
+    const at = [...wanted].findIndex((one, n) => one !== disk[n]);
+    throw new Error(`${error.message}；打了 ${typed.length} 个字，页面上 ${shown} 个，磁盘上 ${count(disk)} 个；助手那一处页面上${last ? '在' : '不在'}、磁盘上${on ? '在' : '不在'}；磁盘上 ${disk.length} 字，该是 ${wanted.length} 字${at < 0 ? '' : `，从第 ${at} 个字起不同：${JSON.stringify(disk.slice(Math.max(0, at - 10), at + 20))}`}`);
+  }
   await saved(20_000);
-  const said = `${(Buffer.byteLength(big) / 1048576).toFixed(2)} MB，打开 ${opened} ms；${keys.length} 次按键到画出来：中位 ${pick(0.5)}、p95 ${pick(0.95)}、最长 ${Math.round(sorted.at(-1))} ms；交了 ${net.writes - writes} 次；长任务 ${JSON.stringify(long)}`;
+  const said = `${(Buffer.byteLength(big) / 1048576).toFixed(2)} MB，打开 ${opened} ms；打了 ${costs.length} 个字，主线程每键 ${(cost / unit).toFixed(1)} 把尺子（${cost.toFixed(1)} ms，一把 ${unit.toFixed(2)} ms）、最长一下 ${Math.round(Math.max(...costs) / unit)} 把（${Math.round(Math.max(...costs))} ms）；按键到画出来：中位 ${Math.round(pick(keys, 0.5))}、p95 ${Math.round(pick(keys, 0.95))}、最长 ${Math.round(Math.max(...keys))} ms；交了 ${net.writes - writes} 次；长任务 ${JSON.stringify(long)}`;
   assert.ok(net.writes - writes >= 2, `保存太少，量不到：${said}`);
-  assert.ok(pick(0.5) <= 50 && pick(0.95) <= 150 && sorted.at(-1) <= 600, said);
+  assert.ok(cost <= COST * unit && Math.max(...costs) <= LONGEST * unit && Math.max(...keys) <= STUCK, said);
   return said;
 });
 
@@ -2652,7 +2711,7 @@ check('last-line', '最后一行滚得到底边那几颗上面；光标在底下
   for (const how of ['编辑', '预览']) {
     await mode(how);
     await ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight; })()`);
-    await sleep(100);
+    await frames(3);
     [seen[how]] = await gap(how);
     assert.ok(seen[how] >= 0, `${how}：最后一行被盖住 ${-seen[how]}`);
   }

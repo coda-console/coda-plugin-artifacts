@@ -634,3 +634,25 @@ test('贴身条让开标记：和一格一格试出来的比', () => {
     if (open) assert.equal(hidden(got.x, got.y), 0, `标记中心能露着却盖住了，${why}`);
   }
 });
+
+test('右上两颗的数没变就不再交给外框：每打一个字都会来报一次数，交一次外框就整个重画一遍', () => {
+  const given = [];
+  const { talk, tune } = assistantHalves({ assistant: (next) => given.push(structuredClone(next)) });
+  const count = (n, fresh = false) => tune.assistant({ tune: { count: n, fresh }, comments: { count: 0 } });
+  talk.assistant({ tune: null, comments: { count: 0 } });
+  assert.equal(given.length, 1, '头一次一定要交');
+  count(0);
+  for (let n = 0; n < 20; n += 1) count(0);
+  for (let n = 0; n < 20; n += 1) talk.assistant({ tune: null, comments: { count: 0 } });
+  assert.equal(given.length, 2);
+  count(1, true);
+  count(1, false);
+  talk.assistant({ tune: null, comments: { count: 3 } });
+  tune.assistant({ tune: null, comments: { count: 0 } });
+  assert.deepEqual(given.slice(2), [
+    { tune: { count: 1, fresh: true }, comments: { count: 0 } },
+    { tune: { count: 1, fresh: false }, comments: { count: 0 } },
+    { tune: { count: 1, fresh: false }, comments: { count: 3 } },
+    { tune: null, comments: { count: 3 } },
+  ]);
+});
