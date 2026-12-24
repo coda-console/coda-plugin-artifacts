@@ -441,8 +441,6 @@ function PinButton({
     >
       {/* A surface-colored backing makes the translucent avatar opaque, so it reads the same on the accent (draft) pin as on a plain one. */}
       <span className="flex rounded-full bg-surface-1">{avatar}</span>
-      {/* Coda Artifacts：点得到的范围比看到的大一圈（36 → 44）。 */}
-      <span aria-hidden style={{ position: 'absolute', inset: -4 }} />
     </button>
   );
 }

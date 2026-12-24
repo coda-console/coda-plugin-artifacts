@@ -601,12 +601,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 - 文档：打开面板时把引着的字带过来，改成等正文尺寸稳了再量。手机上块停在底边时，原来量早了，字会留在块后面。
 - 外框：几块面板时，开着的那一块的名字滚到看得见；重画名字那一排时，横向位置等右边的钮装上以后再放回去；放不下时还有名字的一边淡出，和底边那条一样（`editor-kit/src/chrome/mount.ts`）。
 - 提示条让开停在底下的块、浮着的条和升起的框：位置由外框给（`--ca-toast-foot`、`--ca-toast-right`，`place.ts` 的 `toastOf`），`ui/src/layout.tsx` 读这两个值；批注列表里另算右边的那一套删掉（`CommentList.tsx`、`list-host.ts`）。iPhone 上开着批注气泡时原来放回低处，气泡改成从底下升起的框以后会盖住它的回复框，那条规矩删掉（`whiteboard-editor/src/chrome/tools.ts`）。
-- 点的地方和字号补到规矩上（手指 44、鼠标 24、字不小于 11）：手机上批注气泡和清单里的按钮、「发给助手」那个链接（`cds/comments.css`，连同 `comments-css.ts`）；正文旁标记的热区在窄屏往左挪，不让页边切掉（`markdown-editor/src/RemarksView.tsx`）；白板图钉的热区从 36 放到 44（`CommentViews.tsx`）；头像里的字、版本和最近文件那一行的小字提到 11 以上（`cds/cds.tsx`、`CommentViews.tsx`、`chrome/styles.ts`）；看旧版本那一条上中间的时间不接指针，叠着的那一截归左右箭头（`chrome/styles.ts`）。
+- 点的地方和字号补到规矩上（手指 44、鼠标 24、字不小于 11）：手机上批注气泡和清单里的按钮、「发给助手」那个链接（`cds/comments.css`，连同 `comments-css.ts`）；正文旁标记的热区在窄屏往左挪，不让页边切掉（`markdown-editor/src/RemarksView.tsx`）；白板图钉手指点的范围从 36 放到 44，鼠标上不放（`cds/comments.css`）；头像里的字、版本和最近文件那一行的小字提到 11 以上（`cds/cds.tsx`、`CommentViews.tsx`、`chrome/styles.ts`）；看旧版本那一条上中间的时间不接指针，叠着的那一截归左右箭头（`chrome/styles.ts`）。
 - 提示条在比它窄的页面里收窄，关闭钮加大到点得着（`ui/src/layout.tsx`）。
 - 手机上 `+` 那一层开着时从标记打开一块，那一层跟着收（原来没处摆，盖到左上右上，`chrome/state.ts`）；底中那一句（「看全部」「回到刚才的地方」）让到停在底下的块上面（`chrome/mount.ts`、`styles.ts`）；滑杆整根至少 24 高，手指上的预设钮 44（`cds/comments.css`）。
 - `chrome/mount.ts`：底中那一句遇上贴身条时挪到它上面；提示条让开底中那一句。
 - `chrome/place.ts`：能放的地方比贴身条还矮时，贴身条往上让，不压停在下面的块。
 - `chrome/mount.ts`：按下不在浮层里、抬手才落到它上面的点按不算数（手机上点一下大件，贴身条弹到指尖下面，会点到「删除」）。
+- `chrome/mount.ts`：面板名字那一排，人横着滑过以后，开着的那个名字只是变了宽窄时不再拉回去。
+- `markdown-editor/src/remarks.ts`：气泡让出的地方变少、浏览器把滚动位置往回夹时，照样算没人滚过，收起后回原处。
 - `collab/CommentViews.tsx`：图钉叠在页边「更多批注」撑大的热区上面。
 - `collab/cds/comments.css`：页边「更多批注」的热区，手指点时往外撑 20（原来 8），够到 44。
 

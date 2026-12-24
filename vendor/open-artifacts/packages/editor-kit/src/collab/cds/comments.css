@@ -410,6 +410,15 @@
     inset: -8px;
   }
 
+  /* Coda Artifacts：手指点图钉的范围比看到的大一圈（36 → 44）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
+  @media (pointer: coarse) {
+    [data-comment-pin]::before {
+      content: "";
+      position: absolute;
+      inset: -4px;
+    }
+  }
+
   /* Coda Artifacts：手指点的地方往页面里够到 44（页边那一侧在页外）。 */
   @media (pointer: coarse) {
     [data-comment-edge-pile]::before {
