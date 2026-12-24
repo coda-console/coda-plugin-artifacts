@@ -2,7 +2,7 @@
 // 以及图片摘要（工具不把 data URL 原样交给 agent，换成 { mime, bytes, sha256 }，原图按需经流 image 取）。
 // 白板的格式适配器（board.mjs）和 board@1 的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
-import { normalizeElement, normalizeImageSource } from '../oa/board-core.mjs';
+import { commentAnchorMembers, normalizeElement, normalizeImageSource } from '../oa/board-core.mjs';
 import { oneLine } from '../text.mjs';
 
 // ---- 文字 ----
@@ -47,8 +47,22 @@ export function describeElement(id, element) {
   return `${id}（${element.type}${words ? `：“${words}”` : ''}）`;
 }
 
+/** 一次点名里带类型和文字的元素个数上限；几样一起说的，其余只列编号。 */
+export const NAMED_ELEMENTS = 10;
+
+/** 几样一起说的线程锚着哪几样（含已删掉的）；别的线程回答 null。location.ids 和锚点串里各记一份，认法见 commentAnchorMembers。 */
+export const anchorMembers = (thread) => (typeof thread.anchor === 'string' ? commentAnchorMembers(thread.anchor, thread.location) : null);
+
 /** 锚点指向哪里：线程指着的元素（location.ids，加简短描述），没有元素时是白板上的位置或整块白板。`elements`：元素 id → 元素。 */
 export function anchorWhere(thread, elements) {
+  // 几样一起说：就是这几样，还在的排前面；超过 NAMED_ELEMENTS 的也把编号写全。
+  const members = anchorMembers(thread);
+  if (members) {
+    const ordered = [...members.filter((id) => elements.has(id)), ...members.filter((id) => !elements.has(id))];
+    const named = ordered.slice(0, NAMED_ELEMENTS).map((id) => describeElement(id, elements.get(id))).join('、');
+    const rest = ordered.slice(NAMED_ELEMENTS).map((id) => (elements.has(id) ? id : `${id}（已删除）`));
+    return `元素 ${named}${rest.length ? ` 等 ${ordered.length} 个，其余编号 ${rest.join('、')}` : ''}`;
+  }
   const { x, y, w, h, ids: stored } = thread.location ?? {};
   const area = [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
   let ids = Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];

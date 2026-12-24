@@ -65,7 +65,7 @@ import { shellSaved } from './save-state.ts';
 import { reportHostSync } from './host-sync.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';
 import { useHistory } from '../state/history.ts';
-import { setPreviewComposer } from '../state/shown-board.ts';
+import { redrawVersion, setPreviewComposer, setVersionComposer } from '../state/shown-board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { isGestureKey } from '../tools/gesture.ts';
@@ -312,6 +312,20 @@ export function startSync(options: SyncOptions = {}): () => void {
   });
   stops.push(() => setPreviewComposer(null));
 
+  // An old version, drawn as the board itself would be if its documents were these.
+  setVersionComposer(({ title, content: old }) => {
+    const elements = followStickerHosts(old.elements, currentMeasures());
+    let content: BoardContent = elements === old.elements ? old : { ...old, elements: [...elements] };
+    if (fontsReady) {
+      const fit = createFontFitContent();
+      // Fitted after the board itself, so shapes that are as they were keep their size.
+      fit(doc.value().content);
+      content = fit(content);
+    }
+    return shareUnchangedBoard(shown(), { title, content });
+  });
+  stops.push(() => setVersionComposer(null));
+
   // ---- history ----------------------------------------------------------------------------------------------------
 
   const raw = createCommandHistory();
@@ -531,6 +545,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     fitContent = createFontFitContent();
     previewFit = createFontFitContent();
     publish();
+    redrawVersion();
   }));
 
   setBoardSink((next, previous, change) => {

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时不能换选项。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Ideas: suggestions the agent leaves for one person.
  *
@@ -22,6 +22,7 @@ import { createIdeaStore, watchSavedIdea, type Idea, type SyncTransport } from '
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { changeElements, useBoard } from '../state/board.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { onAskSent } from './asks.ts';
 import { applyIdeaVersion, conflictingIdeaOptions, restoreIdeaVersion, type IdeaRestore } from './idea-edits.ts';
 
@@ -81,7 +82,7 @@ function unapply(index: number): boolean {
 export function toggleIdeaOption(index: number): void {
   const { idea, applied } = useIdea.getState();
   const option = idea?.options[index];
-  if (!idea || !option?.version || !(maybeSession()?.canEdit ?? false)) return;
+  if (!idea || !option?.version || !(maybeSession()?.canEdit ?? false) || lookingBack()) return;
   if (applied.has(index)) {
     unapply(index);
     return;

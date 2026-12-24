@@ -4351,6 +4351,22 @@ function encodeCommentAnchor(anchor) {
   if (anchor.kind === "item") return anchorElementSelector(anchor.id) + " > wx" + encodeAnchorFraction(anchor.fx) + encodeAnchorFraction(anchor.fy) + suffix;
   return (anchor.kind === "area" ? "wa" + encodeAnchorCoordinate(anchor.x) + encodeAnchorCoordinate(anchor.y) : anchorElementSelector(anchor.id) + " > wo" + encodeAnchorCoordinate(anchor.dx) + encodeAnchorCoordinate(anchor.dy)) + ":nth-of-type(1) > wz" + encodeAnchorSize(anchor.w) + encodeAnchorSize(anchor.h) + String(anchor.corner) + suffix;
 }
+const MAX_ANCHOR_ITEMS = 50;
+const ITEMS_TAIL_PATTERN = /^wg:(.+):nth-of-type\(1\)$/;
+function namedItems(ids) {
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_ANCHOR_ITEMS && ids.every((id) => typeof id === "string" && ELEMENT_ID_PATTERN.test(id)) && new Set(ids).size === ids.length;
+}
+function encodeItemsAnchor(ids) {
+  return anchorElementSelector(ids[0]) + " > wg:" + ids.join(",") + ":nth-of-type(1)";
+}
+function commentAnchorMembers(anchor, location) {
+  const parts = anchor.split(" > ");
+  const tail = parts.length === 2 ? ITEMS_TAIL_PATTERN.exec(parts[1]) : null;
+  const written = tail ? tail[1].split(",") : null;
+  if (!namedItems(written)) return null;
+  const recorded = location;
+  return recorded?.picked === true && namedItems(recorded.ids) ? [...recorded.ids] : written;
+}
 const ANCHOR_KIND_LABELS = {
   note: "便签",
   shape: "形状",
@@ -4372,13 +4388,16 @@ export {
   BOARD_META_PATH,
   ELEMENT_ID_PATTERN,
   ELEMENT_TYPES,
+  MAX_ANCHOR_ITEMS,
   MAX_BOARD_ELEMENTS,
   MAX_SYNC_RECORD_BYTES,
   boardFileJsonReplacer,
   buildBoardFile,
+  commentAnchorMembers,
   composeBoard,
   decomposeBoard,
   encodeCommentAnchor,
+  encodeItemsAnchor,
   isBoxElement,
   normalizeCommentLabelText,
   normalizeElement,

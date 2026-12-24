@@ -1,9 +1,9 @@
-// 白板的画面（harness.mjs 的一部分，两种跑法都做）：打开时从哪看起、多大，之后画面不自己动，助手在画面外加了东西有提示。
+// 白板的画面（harness.mjs 的一部分，两种跑法都做）：打开时从哪看起、多大，之后画面不自己动，助手在画面外加了东西有提示；看旧版本时画布换成那一版。
 // 单独跑：HARNESS_ONLY=look node scripts/harness.mjs [--ios]。给了 HARNESS_SHOTS_DIR 才逐张截图。
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export const LOOK_CHECKS = ['look-open', 'look-still', 'look-remember'];
+export const LOOK_CHECKS = ['look-open', 'look-still', 'look-remember', 'look-old'];
 
 /** 正文 16 号画成 11px 的缩放。 */
 const READABLE = 11 / 16;
@@ -175,6 +175,118 @@ export async function lookChecks(h) {
       const back = await go(wide);
       if (back !== all) throw new Error(`人缩过的没恢复：${all} → ${back}`);
       return `适合窗口后 ${all}，换走再回来仍是它；没动过的仍从头 ${untouched}`;
+    } finally {
+      await go(SAMPLE);
+    }
+  });
+
+  await h.step('look-old', '看旧版本：画布换成那一版，位置和缩放不变，不能改；助手在改也不动；恢复一样、回到那一版', async () => {
+    const path = board('旧版本');
+    const kind = h.IOS ? '手机' : '电脑';
+    const [k1, k2, k3] = [box('k1', 0, 0, { text: '原来的话' }), box('k2', 0, 160, { text: '后来删掉的' }), box('k3', 0, 320, { text: '一直没变' })];
+    await writeFile(join(h.WORKSPACE, path), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '旧版本', items: [k1, k2, k3] }, null, 2));
+    const versions = (code) => evaluate(view(), `(() => { const versions = codaBoard.versions, state = versions.store.getState(); return ${code}; })()`);
+    const text = (id) => evaluate(view(), `document.querySelector('#root .wb-surface [data-wb-id="${id}"]')?.textContent ?? null`);
+    const marks = (mark) => evaluate(view(), `[...document.querySelectorAll('.wb-old-marks [data-wb-old-mark="${mark}"]')].map((node) => node.dataset.id).sort().join()`);
+    const same = (what, now, want) => {
+      if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}：应是 ${JSON.stringify(want)}，是 ${JSON.stringify(now)}`);
+    };
+    try {
+      await go(path);
+      const { id } = await h.buffer.open({ session: h.SESSION, path });
+      const docs = async () => Object.fromEntries((await h.buffer.snapshot(id)).documents.filter((one) => one.path.startsWith('elements/')).map((one) => [one.path.slice('elements/'.length), one.data]));
+      const agent = (...writes) => h.buffer.write(id, writes, { actor: 'agent', session: h.SESSION });
+      const first = await docs();
+      const { version: from } = await h.buffer.snapshot(id);
+      await agent({ op: 'update', path: 'elements/k1', patch: { text: '助手改过', x: 60 } }, { op: 'delete', path: 'elements/k2' }, { op: 'set', path: 'elements/k4', data: (({ id: _, ...data }) => data)(box('k4', 0, 480, { text: '后来加的' })) });
+      await until('画出助手改的', async () => (await text('k1')) === '助手改过' && (await text('k4')) !== null);
+      // 换一个自己挑的位置和大小：看旧版本、回来都该照着它。
+      await h.key('-', 'Minus', 189, process.platform === 'darwin' ? 4 : 2);
+      const at = await settled();
+      const head = async () => (await h.buffer.snapshot(id)).version;
+      const listed = async (n) => until(`列表列到版本 ${n}`, () => versions(`state.versions[0]?.n === ${n}`));
+      await listed(await head());
+      // 换版本之前已经提示着几样（窗口矮的时候 k4 有一截在底边工具下面，也算画面外的）。
+      const pill = () => evaluate(view(), "document.querySelector('[data-wb-follow-agent][data-heading]')?.innerText.trim() ?? null");
+      const told = Number(/\d+/.exec((await pill()) ?? '')?.[0] ?? 0);
+
+      // 正在往 k3 里打字：点了看旧版本，打的字先存进文件，再换。
+      const k3 = await h.center('#root [data-wb-id="k3"]');
+      await h.mouseClick(k3);
+      await h.key('Enter', 'Enter', 13);
+      await until('k3 在打字', () => evaluate(view(), "Boolean(document.querySelector('#root .wb-edit'))"));
+      await cdp.send('Input.insertText', { text: '刚打的' }, h.viewInput());
+      await versions(`void versions.show(${from})`);
+      await until('画布换成那一版', () => versions('state.content !== null'));
+      await until('打的字存进了文件', async () => (await docs()).k3.text.includes('刚打的'));
+      await agent({ op: 'update', path: 'elements/k3', patch: { text: first.k3.text } });
+      await until('k3 改回来了', () => versions("!state.differences.some(({ id }) => id === 'k3')"));
+      same('那一版的画面', [await text('k1'), await text('k2'), await text('k4')], ['原来的话', '后来删掉的', null]);
+      await still(at, '换成旧版本');
+      if (await evaluate(view(), "getComputedStyle(document.querySelector('.wb-foot')).visibility !== 'hidden' || Boolean(document.querySelector('.wb-sel-frame'))")) throw new Error('底边工具或选中框还在');
+      await versions('versions.compare()');
+      await until('描出不一样的', async () => (await marks('changed')) === 'k1,k2' && (await marks('added')) === 'k4');
+      await h.mouseClick(await h.center('#root [data-wb-id="k2"]'));
+      await until('点中 k2', async () => (await marks('picked')) === 'k2');
+      await shot(`看旧版本-${kind}`);
+
+      // 按删除、撤销、双击、拖：文件一个字不变，拖是挪画面。
+      const before = await head();
+      await h.key('Delete', 'Delete', 46);
+      await h.key('z', 'KeyZ', 90, process.platform === 'darwin' ? 4 : 2, ['undo']);
+      const middle = await h.center('#root [data-wb-id="k3"]');
+      await h.mouseClick(middle);
+      await h.mouseClick(middle);
+      await h.mouseDrag(middle, 0, 40, 4);
+      const moved = await settled();
+      if (moved === at) throw new Error('拖了一下，画面没有平移');
+      await h.mouseDrag({ x: middle.x, y: middle.y + 40 }, 0, -40, 4);
+      same('拖回来', await settled(), at);
+      await sleep(500);
+      same('看着旧版本时按了删除、撤销，拖了 k3，文件的版本', await head(), before);
+
+      await agent({ op: 'update', path: 'elements/k1', patch: { text: '又改了一次' } }, { op: 'update', path: 'elements/k3', patch: { color: 'pink' } });
+      await agent({ op: 'set', path: 'elements/far', data: (({ id: _, ...data }) => data)(box('far', 0, 6000)) });
+      await until('不一样的多了 k3', async () => (await marks('changed')) === 'k1,k2,k3');
+      same('助手在改时的画面', [await text('k1'), await text('k2'), await text('k4')], ['原来的话', '后来删掉的', null]);
+      await still(at, '看着旧版本时助手在改');
+      await shot(`看旧版本-助手在改-${kind}`);
+      if (await pill()) throw new Error(`看着旧版本时就提示了：${await pill()}`);
+      // Esc 先放开点中的，再回到现在的；助手在画面外加的，这时才提示。
+      await h.mouseClick(await h.center('#root [data-wb-id="k2"]'));
+      await until('点中 k2', async () => (await marks('picked')) === 'k2');
+      await h.key('Escape', 'Escape', 27);
+      await until('放开了', async () => (await marks('picked')) === '');
+      await h.key('Escape', 'Escape', 27);
+      await until('回到现在的', () => versions('state.viewing === null'));
+      await until(`提示助手新加的（原来提示着 ${told} 项，多一项）`, async () => (await pill()) === `新增 ${told + 1} 项`);
+      await still(at, 'Esc 回到现在的');
+      await listed(await head());
+      await versions(`void versions.show(${from}).then(() => versions.compare(true))`);
+      await until('又看那一版', async () => (await marks('changed')) === 'k1,k2,k3');
+
+      await listed(await head());
+      await h.mouseClick(await h.center('#root [data-wb-id="k2"]'));
+      await until('点中 k2', async () => (await marks('picked')) === 'k2');
+      await h.mouseClick(await until('按钮「恢复这一样」', () => evaluate(view(), `(() => {
+        const node = ${h.DEEP}('.wb-history-banner button').find((one) => one.textContent.trim() === '恢复这一样' && !one.disabled);
+        if (!node) return null;
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`)));
+      await until('文件里有了 k2', async () => 'k2' in (await docs()));
+      const now = await docs();
+      same('只恢复了 k2', [now.k2, now.k1.text, now.k3.color, 'k4' in now], [first.k2, '又改了一次', 'pink', true]);
+      await until('k2 不再标成不一样', async () => (await marks('changed')) === 'k1,k3');
+      await shot(`恢复一样-${kind}`);
+
+      await listed(await head());
+      await versions('void versions.restore()');
+      await until('回到现在的', () => versions('state.viewing === null'));
+      same('整版恢复之后的文件', await docs(), first);
+      await until('画布是现在的', async () => (await text('k1')) === '原来的话' && (await text('k4')) === null);
+      await still(at, '回到现在的');
+      return `版本 ${from}：k1、k2 是原来的，k4 不在；视角一直是 ${at}；画面外新加的回来才提示，从 ${told} 项变 ${told + 1} 项；只恢复 k2 别处没动，整版恢复后文件和那一版一样`;
     } finally {
       await go(SAMPLE);
     }

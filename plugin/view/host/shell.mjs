@@ -1,14 +1,11 @@
-// 外壳栏：文件名和路径、保存状态、批注发给哪个会话、送达状态、「⋯」菜单；栏下的提示条。菜单里的「平台诊断」打开诊断面板（默认收起）：
+// 外壳：名字和路径、保存状态、批注发给哪个会话、送达状态，加上盖在画布上的几条提示和诊断面板。页面上没有顶栏：左上那一块由编辑器里的外框画
+// （editor-kit 的 chrome/），这里经 file 能力交给它名字、路径和要紧的话（没存上、没送到、停止同步），别的几样只记在隐藏的节点里。
+// 首页底下的「平台诊断」打开诊断面板（默认收起）：
 // 跑 probes.mjs 的检查（打开诊断时才载入它，平时不载入），把结果列在屏幕上，同时经桥发给模块，由模块写进插件状态目录的 diagnostics/。
 // 面板上的「传输测试」：点了才载入、跑 transport.mjs（自动诊断不跑），结果列在面板里，同样交给模块存进 diagnostics/（文件名带 -transport）。
-// 保存状态按 db.mjs 交来的事件算（saveState），显示成一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
+// 保存状态按 db.mjs 交来的事件算（saveState），是一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
-// 版本面板列哪些版本（本会话 / 全部）在面板里切换，不在这里。
-// 文件名是个按钮（.ca-title-btn）：点开文件菜单，里面是「版本历史」，开关编辑器的版本面板（编辑器的 history，经 setHistory 接上），和「换一个文件」；
-// 文档还有「全部批注」（带未处理的条数）和「隐藏批注标记」（编辑器的 comments，经 setComments 接上；白板自己有地方放，不给）。
-// 窄屏的文档在标题右边有撤销、重做（编辑器的 steps，经 setSteps 接上）。
-// 还没打开文件（在首页）时按钮不可点、也不画箭头；编辑器还没起来时只有「换一个文件」。Esc、点菜单外面、选了一项都会收起；用键盘打开时焦点落在第一项上。
-// 「换一个文件」：先清掉这个会话的「上次打开」，清掉了再跳回入口地址（reload.mjs）；清不掉就不跳。
+// 「换一个文件」（外框的「全部文件」、提示条上的按钮）：先清掉这个会话的「上次打开」，清掉了再跳回入口地址（reload.mjs）；清不掉就不跳。
 // 「换一个文件」和「重新打开」时编辑器里还有没保存的改动（save-state.mjs 的 unsaved()），先在栏下（#ca-leave）页内确认，选「等保存完再切换」就等到保存好自动跳；
 // 栏下「重新载入」（启动停住时）不问。
 // 跳回入口被挡（约 2 秒后页面还在）：栏下写明「关掉视图再打开」，有 window.coda.close 时给「关掉视图」。清不掉的原因也写在这一栏。
@@ -16,6 +13,7 @@
 // 启动出错停下：同一栏写明停在哪一步、什么错，同样给两个按钮，收起画布。两种情况都自动存一份诊断（evidence.mjs，报告里 meta.auto 写明）。
 // 这一栏总有「收起」：收起后，下面「连不上…了」的按钮照常能点。
 // 发给哪个会话：只列检出目录和这个文件一样的会话（boards 服务的 /sessions），默认是这一页的会话；批注卡片的「Send to Agent」和工具栏的「Ask」都发给它。
+// 清单和选中的在 recipients.mjs，也给编辑器用；这里只管下拉框。
 // 视图开着时会话会增减：点开「发给」、视图重新可见时重新取一次。选中的会话还在就保持；没变就不动选项；正在点选时取到的新列表等选完、离开或下次点开时再换上。
 // 没刷新（请求失败、模块回答 listed: false、过了上限）：留着上一次取到的列表和选中的会话，提示条写明原因，不把发给谁悄悄改回本会话；
 // 过了上限的那次放掉，下一次点开或回到可见时重新取。每次取完（不论成败）把 .ca-target 的 data-refreshes 加一（测试台等它）。
@@ -24,14 +22,11 @@
 import { deliveryRows, deliverySummary } from './delivery-state.mjs';
 import { closeOf, entryOf, reloader } from './reload.mjs';
 import { call } from './service.mjs';
+import { createRecipients } from './recipients.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
-import { LIMITS_MS, deadline, slowText, stopText, waiting } from './startup.mjs';
+import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
 
-const STEPS = [
-  { id: 'undo', label: '撤销', path: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
-  { id: 'redo', label: '重做', path: 'm15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13' },
-];
 const MARKS = { pass: '✓', fail: '✗', info: 'ℹ', unverified: '?', skipped: '–' };
 
 /** 面板顶部的总结，只按各项的结论写：有不通过、未验证、启动还没走到的就照实写出项数，都没有才是「全部可用」。 */
@@ -66,10 +61,11 @@ function renderChecks(list, checks) {
 /**
  * 装上外壳。`session`：这一页的会话。回答：
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
- * - setFile(path, remembered)：打开文件后写上路径，文件名可以点、菜单里能「换一个文件」；remembered 是「记下上次打开」落定的 Promise，换文件时等它落定再清，
+ * - setFile(path, remembered)：打开文件后记下路径，经 file 能力交给外框；remembered 是「记下上次打开」落定的 Promise，换文件时等它落定再清，
  *   免得迟到的记下把刚清掉的又写回去；
  * - setSessions(load)：load() 取 /sessions 的回答 { sessions, listed, reason }，现在取一次，之后点开「发给」、视图重新可见时再取；
- *   栏上出现「发给」；target() 是选定的会话；
+ *   target() 是选定的会话；recipients 是同一份清单和选择，给编辑器的能力（recipients.mjs）；
+ * - file：给编辑器的 file 能力（{ get, subscribe }），回答 chrome/index.ts 的 FileFacts；
  * - slow(step)、late(step)、stop(stopped)、done()：startup.mjs 的 onSlow、onLate、onStop、onDone：写明在等哪一步或停在哪、给两个按钮，自动留证据；
  * - setDeliveries({ load, resend, labelOf, agents })：送达状态。load() 取模块的 { threads, ask }；resend(row) 重发那一行（delivery-state.mjs 的 deliveryRows）；
  *   labelOf(thread) 是线程的标签。送达状态在事件流来了 deliveries 事件或取到快照时重新取（report），不靠发的一方另外通知；
@@ -79,8 +75,6 @@ function renderChecks(list, checks) {
 export function mountShell({ trace, session, signal, generation }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
-  const menu = shell.querySelector('.ca-menu');
-  const more = shell.querySelector('.ca-more');
   const state = panel.querySelector('.ca-diag-state');
   const list = panel.querySelector('.ca-diag-body > .ca-diag-list');
   const transportBox = panel.querySelector('.ca-transport');
@@ -97,10 +91,6 @@ export function mountShell({ trace, session, signal, generation }) {
   const leaveBar = document.getElementById('ca-leave');
   const entry = entryOf(location.href); // 编辑器加载前记下：重新载入就跳回这里
   const name = shell.querySelector('.ca-name');
-  const fileButton = shell.querySelector('.ca-title-btn');
-  const fileMenu = shell.querySelector('.ca-file-menu');
-  const historyItem = fileMenu.querySelector('[data-action="history"]');
-  const switchItem = fileMenu.querySelector('[data-action="switch"]');
   let format = null; // setFormat 给的，停在首页时没有
   let filename = '', title, titleEpoch, titleSeq = -1;
   const HOME = 'Artifacts'; // 停在首页时的名字
@@ -113,30 +103,54 @@ export function mountShell({ trace, session, signal, generation }) {
     titleSeq = event.seq;
     title = next;
     name.textContent = format.nameOf(filename, title);
+    publish();
   }
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
   const save = saveState();
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
-  let sessions = [{ id: session, title: '当前会话', current: true }];
   let deliveries = null; // setDeliveries 给的 { load, resend, labelOf, agents }
-  let loadSessions = null; // setSessions 给的 load
-  let sessionsListed = false; // 取到过会话列表
   let remembered = Promise.resolve(); // setFile 给的「记下上次打开」
 
   const showStatus = () => {
     status.textContent = stopped ? `已停止同步：${stopped}` : save.text();
     reload.refresh();
+    publish();
   };
+
+  // 给外框的：文件和要紧的话。平时没有 problem；没存上、没送到时才有一句，能重试的带 retry。
+  let failed = null; // 没送到、还能重发的：{ text, retry }
+  const watchers = new Set();
+  const problemNow = () => {
+    if (!filename) return undefined;
+    if (stopped) return { text: '已停止同步' };
+    const text = save.text();
+    if (save.problem() || !['已保存', '保存中'].includes(text)) return { text };
+    return failed ?? undefined;
+  };
+  let facts = { name: '', path: '', recent: [], open: () => {}, browse: () => {} };
+  let published = '';
+  function publish() {
+    const problem = problemNow();
+    const next = { name: filename ? format?.nameOf(filename, title) ?? filename : '', path: filename };
+    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry)]);
+    if (key === published) return;
+    published = key;
+    // open：最近改过的还没给，先和 browse 一样回首页。
+    facts = { ...next, ...(problem ? { problem } : {}), recent: [], open: () => switchTo(), browse: () => switchTo() };
+    for (const watcher of [...watchers]) watcher(facts);
+  }
   // 栏下的「连不上…了」：原因和两个按钮。`text` 为 null 时收起（问题解除了，且没有停止同步）。
   const showGone = (text) => {
     gone.querySelector('.ca-gone-text').textContent = text ?? '';
     gone.hidden = text === null;
   };
   // 栏下的一条：`state` 为 { text, close, again }，close、again 为 null 时不给那个按钮（again 是「重新载入」）；null 收起。
+  // `other`：编辑器载不进来、一直没载完时外框还不在，这一条给「换一个文件」，并写明是哪个文件。
   const showBar = (state) => {
     stuckBar.hidden = !state;
     if (!state) return;
-    stuckBar.querySelector('.ca-reload-text').textContent = state.text;
+    stuckBar.querySelector('.ca-reload-text').textContent = state.other && filename ? `${filename}：${state.text}` : state.text;
+    stuckBar.querySelector('[data-action="switch"]').hidden = !(state.other && filename);
     for (const [action, run] of [['close-view', state.close], ['reload', state.again ?? null]]) {
       const button = stuckBar.querySelector(`[data-action="${action}"]`);
       button.hidden = !run;
@@ -170,10 +184,7 @@ export function mountShell({ trace, session, signal, generation }) {
   const switchTo = () => reload.confirmSwitch(() => remembered.then(() => !signal.aborted && call('boards/forget', { session }, { signal })));
   gone.querySelector('[data-action="reopen"]').addEventListener('click', () => reload.confirmReopen());
   gone.querySelector('[data-action="switch"]').addEventListener('click', switchTo);
-  switchItem.addEventListener('click', () => {
-    closeFileMenu();
-    switchTo();
-  });
+  stuckBar.querySelector('[data-action="switch"]').addEventListener('click', switchTo);
 
   let loading = null;
   let again = false;
@@ -199,6 +210,8 @@ export function mountShell({ trace, session, signal, generation }) {
           delivery.dataset.state = 'fail';
           delivery.title = error?.message ?? String(error);
           if (!deliveriesPanel.hidden) deliveryList.textContent = `无法刷新送达状态：${delivery.title}`;
+          failed = { text: '送达状态取不到', retry: () => refreshDeliveries() };
+          publish();
         }
       } while (again);
       loading = null;
@@ -206,8 +219,11 @@ export function mountShell({ trace, session, signal, generation }) {
     return loading;
   }
   function renderDeliveries(answer) {
-    const rows = deliveryRows(answer, { labelOf: deliveries.labelOf, agents: deliveries.agents?.() ?? [], sessions });
+    const rows = deliveryRows(answer, { labelOf: deliveries.labelOf, agents: deliveries.agents?.() ?? [], sessions: recipients.sessions() });
     const summary = deliverySummary(rows);
+    const again = rows.filter((row) => row.retry);
+    failed = again.length ? { text: `没送到 ${again.length} 条`, retry: () => { for (const row of again) deliveries.resend(row).catch(() => {}); } } : null;
+    publish();
     delivery.hidden = summary === null;
     if (summary) {
       delivery.dataset.state = summary.state;
@@ -267,7 +283,7 @@ export function mountShell({ trace, session, signal, generation }) {
     notice.querySelector('.ca-notice-text').textContent = text;
     notice.hidden = false;
   };
-  // 超过上限、没写进文件：人要知道删短就好。栏上放不下这一句时（手机）在栏下写全，能关掉；写回去了就收起。
+  // 超过上限、没写进文件：人要知道删短就好。左上那一句放不全，所以另在提示条写全，能关掉；写回去了就收起。
   let told = null;
   const tellOverLimit = () => {
     const problem = save.problem();
@@ -275,70 +291,59 @@ export function mountShell({ trace, session, signal, generation }) {
     if (over === told) return;
     if (told !== null && notice.querySelector('.ca-notice-text').textContent === told) notice.hidden = true;
     told = over;
-    if (over !== null && notice.hidden && status.scrollWidth > status.clientWidth) showNotice(over);
+    if (over !== null && notice.hidden) showNotice(over);
   };
 
-  // 发给哪个会话：按 load() 的回答重画选项，选中的还在就保持，不在了回到本会话（会话真的不在了）。列表没变就不动。
+  // 发给哪个会话：清单和选中的归 recipients.mjs（编辑器里选的是同一份），这里只画下拉框。列表没变就不动选项。
   // 列表变了而人正在点选（「发给」有焦点，菜单可能开着）：先不换，选完（change）、离开（blur）或下次点开（菜单打开之前）再换上。WebKit 的菜单是打开时的快照，
   // 按序号回报选了哪一项，选项中途换掉会选错。
-  const optionLabel = (one) => {
-    if (!one.current) return one.title;
-    return one.title === '当前会话' ? '本会话' : `本会话 · ${one.title}`;
-  };
-  let pending = null; // 点选时取到、还没换上的回答
-  function renderSessions(answer, { now = false } = {}) {
+  let pending = false; // 点选时清单变了、还没换上
+  let refreshes = 0;
+  const recipients = createRecipients({
+    session,
+    signal,
+    limit: LIMITS_MS.sessions,
+    failed: (reason, kept) => {
+      if (kept) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
+    },
+    settled: () => {
+      targetBox.dataset.refreshes = String(++refreshes);
+    },
+  });
+  function renderSessions({ now = false } = {}) {
+    const { options: wanted, chosen, listed, reason } = recipients.capability.get();
+    if (listed === null) return;
     const options = [...targetSelect.options];
-    const same = options.length === answer.sessions.length && answer.sessions.every((one, n) => options[n].value === one.id && options[n].textContent === optionLabel(one));
+    const same = options.length === wanted.length && wanted.every((one, n) => options[n].value === one.id && options[n].textContent === one.label);
     if (!same && !now && document.activeElement === targetSelect) {
-      pending = answer;
+      pending = true;
       return;
     }
-    pending = null;
-    const chosen = targetSelect.value || session;
-    sessions = answer.sessions;
+    pending = false;
     if (!same) {
-      targetSelect.replaceChildren(...sessions.map((one) => {
+      targetSelect.replaceChildren(...wanted.map((one) => {
         const option = document.createElement('option');
         option.value = one.id;
-        option.textContent = optionLabel(one);
+        option.textContent = one.label;
         return option;
       }));
     }
-    targetSelect.value = sessions.some((one) => one.id === chosen) ? chosen : session;
-    targetBox.title = answer.listed ? `批注和提问发给这个会话。只列工作目录和这份${format.words.file}相同的会话` : `只能发给本会话：${answer.reason}`;
+    targetSelect.value = chosen;
+    targetBox.title = listed ? `批注和提问发给这个会话。只列工作目录和这份${format.words.file}相同的会话` : `只能发给本会话：${reason}`;
     targetBox.hidden = false;
     if (deliveries && !same) refreshDeliveries(); // 送达状态里写会话的名字
   }
+  recipients.capability.onChange(() => renderSessions());
   const applyWaiting = () => {
-    if (pending) renderSessions(pending, { now: true });
+    if (pending) renderSessions({ now: true });
   };
-  targetSelect.addEventListener('change', applyWaiting);
+  targetSelect.addEventListener('change', () => {
+    // 菜单是打开时的快照：选中的那个在这期间从清单里没了，就回到本会话。
+    if (!recipients.capability.choose(targetSelect.value)) recipients.capability.choose(session);
+    applyWaiting();
+  });
   targetSelect.addEventListener('blur', applyWaiting);
-  // 重新取会话列表；正在取时再要取，就等这一次（点开时 pointerdown、focus 都会来），过了上限就放掉这一次。
-  // 没刷新：取到过就留着已有的列表和选中的、提示条写明；一次都没取到过就只列本会话（本来也没得选）。
-  let sessionsLoading = null;
-  let refreshes = 0;
-  function refreshSessions() {
-    if (!loadSessions) return null;
-    sessionsLoading ??= (async () => {
-      try {
-        const answer = await deadline(loadSessions(), LIMITS_MS.sessions);
-        if (signal.aborted) return;
-        if (!answer.listed) throw new Error(answer.reason);
-        renderSessions(answer);
-        sessionsListed = true;
-      } catch (error) {
-        if (signal.aborted) return;
-        const reason = error?.message ?? String(error);
-        if (sessionsListed) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
-        else renderSessions({ sessions: [{ id: session, title: '当前会话', current: true }], listed: false, reason });
-      } finally {
-        sessionsLoading = null;
-        if (!signal.aborted) targetBox.dataset.refreshes = String(++refreshes);
-      }
-    })();
-    return sessionsLoading;
-  }
+  const refreshSessions = () => recipients.capability.refresh();
   // 点开之前先换上上次点选时取到的列表（菜单还没打开），再去取新的。
   const opening = () => {
     applyWaiting();
@@ -368,7 +373,7 @@ export function mountShell({ trace, session, signal, generation }) {
     const [first] = waiting(trace);
     if (first) {
       slowShown = true;
-      showBar({ text: slowText(first, performance.now()), close: closeOf(window.coda), again: reloadAgain });
+      showBar({ text: slowText(first, performance.now()), close: closeOf(window.coda), again: reloadAgain, other: true });
     } else if (slowShown) {
       slowShown = false;
       showBar(null);
@@ -444,88 +449,12 @@ export function mountShell({ trace, session, signal, generation }) {
     if (data?.type === 'diagnostics-failed') saved.textContent = `没有保存：${data.message}`;
   }, { signal });
 
-  // 文件菜单：和「⋯」菜单不同时开着。
-  const closeFileMenu = ({ focus = false } = {}) => {
-    if (fileMenu.hidden) return;
-    fileMenu.hidden = true;
-    fileButton.setAttribute('aria-expanded', 'false');
-    if (focus) fileButton.focus();
-  };
-  fileButton.addEventListener('click', (event) => {
-    const open = fileMenu.hidden;
-    if (!open) return closeFileMenu();
-    menu.hidden = true;
-    fileMenu.hidden = false;
-    fileButton.setAttribute('aria-expanded', 'true');
-    if (event.detail === 0) fileMenu.querySelector('button:not([hidden])').focus(); // 键盘（Enter、空格）打开：焦点进菜单
-  });
-  historyItem.addEventListener('click', () => {
-    closeFileMenu({ focus: true });
-    historyApi?.toggle();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !fileMenu.hidden) {
-      event.preventDefault();
-      event.stopPropagation();
-      closeFileMenu({ focus: true });
-    }
-  }, { signal, capture: true });
-  document.addEventListener('pointerdown', (event) => {
-    if (!fileMenu.hidden && !fileMenu.contains(event.target) && !fileButton.contains(event.target)) closeFileMenu();
-  }, { signal, capture: true });
-  let historyApi = null; // 编辑器的版本面板开关
-  let stopHistory = () => {};
-  let commentsApi = null; // 编辑器的「全部批注」「隐藏批注标记」，编辑器自己有地方放的（白板）不给，页面里也就没有这两项
-  let commentItems = null;
-  let stopComments = () => {};
-  let stopModes = () => {};
-  let stopSteps = () => {};
-  const stepsBox = shell.querySelector('.ca-steps');
-  const modesBox = shell.querySelector('.ca-modes');
-  signal.addEventListener('abort', () => {
-    stopHistory();
-    stopComments();
-    stopModes();
-    stopSteps();
-  }, { once: true });
-  const menuItem = (action, text, run) => {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.setAttribute('role', 'menuitemcheckbox');
-    item.dataset.action = action;
-    item.textContent = text;
-    item.addEventListener('click', () => {
-      closeFileMenu({ focus: true });
-      run();
-    });
-    switchItem.before(item);
-    return item;
-  };
-  // 打开了文件，文件名就可点：至少能换一个。用不了的项藏起来。
-  const showFileMenu = () => {
-    const history = historyApi?.state() ?? { available: false, open: false };
-    const comments = commentsApi?.state() ?? { available: false, open: false, count: 0, hidden: false };
-    fileButton.disabled = !filename;
-    historyItem.hidden = !history.available;
-    historyItem.setAttribute('aria-checked', String(history.open));
-    if (commentItems) {
-      const { all, marks, count } = commentItems;
-      all.hidden = marks.hidden = !comments.available;
-      all.setAttribute('aria-checked', String(comments.open));
-      count.textContent = comments.count > 0 ? String(comments.count) : '';
-      marks.setAttribute('aria-checked', String(comments.hidden));
-    }
-  };
-
-  more.addEventListener('click', () => {
-    closeFileMenu();
-    menu.hidden = !menu.hidden;
-  });
-  menu.querySelector('[data-action="diagnostics"]').addEventListener('click', () => {
-    menu.hidden = true;
+  const openDiagnostics = () => {
     panel.hidden = false;
     diagnose();
-  });
+  };
+  document.querySelector('#ca-entry .ca-entry-diagnose')?.addEventListener('click', openDiagnostics, { signal });
+  trace.diagnose = openDiagnostics; // 测试台用：打开着文件时页面上没有诊断的按钮
   panel.querySelector('[data-action="rerun"]').addEventListener('click', diagnose);
   panel.querySelector('[data-action="transport"]').addEventListener('click', measureTransport);
   panel.querySelector('[data-action="close"]').addEventListener('click', () => { panel.hidden = true; });
@@ -543,93 +472,20 @@ export function mountShell({ trace, session, signal, generation }) {
       name.textContent = format.nameOf(filename, title);
       name.title = path;
       shell.querySelector('.ca-path').textContent = path;
-      showFileMenu();
+      publish();
     },
-    /** 编辑器挂上后接上它的版本面板开关：有版本记录时菜单里有「版本历史」，勾跟着面板开合。编辑器没有版本面板时不给，菜单里没有这一项。 */
-    setHistory(api) {
-      stopHistory();
-      historyApi = api ?? null;
-      if (!api) return;
-      stopHistory = api.subscribe(showFileMenu);
-      showFileMenu();
-    },
-    /**
-     * 编辑器把批注的总开关交给标题菜单时：api 为 { state() → { available, open, count（未处理几条）, hidden }, toggle(open?), hide(hidden), subscribe(f) → 停 }。
-     * 不给就没有这两项。
-     */
-    setComments(api) {
-      stopComments();
-      stopComments = () => {};
-      commentsApi = api ?? null;
-      commentItems?.all.remove();
-      commentItems?.marks.remove();
-      commentItems = null;
-      if (api) {
-        const all = menuItem('comments', '全部批注', () => api.toggle());
-        const count = document.createElement('span');
-        count.className = 'ca-count';
-        all.append(count);
-        commentItems = { all, count, marks: menuItem('marks', '隐藏批注标记', () => api.hide(!api.state().hidden)) };
-        stopComments = api.subscribe(showFileMenu);
-      }
-      showFileMenu();
-    },
-    /**
-     * 编辑器有几种看法（编辑、预览）时，栏上画一组切换按钮：api 为 { state() → { mode, modes: [{ id, label }] }, set(id), subscribe(f) → 停 }。
-     * 手机上只留没选中的那个（shell.css）。没有就不画。
-     */
-    setModes(api) {
-      stopModes();
-      modesBox.hidden = !api;
-      shell.toggleAttribute('data-modes', Boolean(api));
-      if (!api) return;
-      modesBox.replaceChildren(...api.state().modes.map(({ id, label }) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.mode = id;
-        button.textContent = label;
-        button.addEventListener('click', () => api.set(id));
-        return button;
-      }));
-      const show = ({ mode }) => {
-        for (const button of modesBox.children) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
-      };
-      stopModes = api.subscribe(show);
-      show(api.state());
-    },
-    /**
-     * 手机上的撤销、重做（样式只在窄屏画，宽屏有快捷键）：api 为 { state() → { undo, redo }, undo(), redo(), subscribe(f) → 停 }，没有可退的就灰掉。
-     * 编辑器自己有地方放的（白板）不给。
-     */
-    setSteps(api) {
-      stopSteps();
-      stopSteps = () => {};
-      stepsBox.hidden = !api;
-      shell.toggleAttribute('data-steps', Boolean(api));
-      stepsBox.replaceChildren();
-      if (!api) return;
-      const buttons = STEPS.map(({ id, label, path }) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.step = id;
-        button.setAttribute('aria-label', label);
-        button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
-        // 不抢正文的焦点：键盘开着就还开着。
-        for (const type of ['pointerdown', 'mousedown']) button.addEventListener(type, (event) => event.preventDefault());
-        button.addEventListener('click', () => api[id]());
-        return button;
-      });
-      stepsBox.append(...buttons);
-      const show = (state) => {
-        for (const button of buttons) button.disabled = !state[button.dataset.step];
-      };
-      stopSteps = api.subscribe(show);
-      show(api.state());
+    /** file 能力：给编辑器里的外框画左上那一块。 */
+    file: {
+      get: () => facts,
+      subscribe(watcher) {
+        watchers.add(watcher);
+        return () => watchers.delete(watcher);
+      },
     },
     setSessions(load) {
-      loadSessions = load;
-      refreshSessions();
+      recipients.source(load);
     },
+    recipients: recipients.capability,
     slow(step) {
       showWaiting();
       evidence.slow(step);
@@ -642,13 +498,13 @@ export function mountShell({ trace, session, signal, generation }) {
       // 编辑器可能已经载入一半（出错在编辑器那两步时），事件流也断了：画布收起来，免得在上面改了却同步不出去。
       document.getElementById('root').hidden = true;
       slowShown = false;
-      showBar({ text: stopText(stopped), close: closeOf(window.coda), again: reloadAgain });
+      showBar({ text: stopText(stopped), close: closeOf(window.coda), again: reloadAgain, other: true });
       evidence.stop(stopped);
     },
     done() {
       evidence.done();
     },
-    target: () => targetSelect.value || session,
+    target: () => recipients.capability.get().chosen,
     setDeliveries(value) {
       deliveries = value;
       refreshDeliveries();

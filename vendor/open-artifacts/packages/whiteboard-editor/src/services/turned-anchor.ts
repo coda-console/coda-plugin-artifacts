@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：量好时正在看旧版本，也照样补上。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Keeps a turned note's or text's anchor corner in place when a format
  * change (size, alignment, marks across items) makes it bigger or smaller
@@ -65,7 +66,7 @@ function settle(): void {
     const dx = at.x - box.x;
     const dy = at.y - box.y;
     if (dx === 0 && dy === 0) continue;
-    const options: ChangeOptions = wait.options.history === false ? { history: false } : { follows: true };
+    const options: ChangeOptions = { ...(wait.options.history === false ? { history: false } : { follows: true }), regardless: true };
     patchElements([id], (next) => (next.type === 'note' || next.type === 'text' ? { ...next, x: next.x + dx, y: next.y + dy } : next), options);
   }
 }

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：看旧版本时不描现在的元素。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Hover: which element the pointer is over while nothing is pressed, for
  * the hover outline and the hovered item's side dots (Select tool only).
@@ -19,6 +20,7 @@ import { screenToBoard } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -46,7 +48,7 @@ export function installHover(surface: HTMLElement): () => void {
     frame = 0;
     const at = last;
     const selection = useSelection.getState();
-    if (!at || effectiveTool() !== 'select' || useTool.getState().commentMode || useInteraction.getState().transform !== null) {
+    if (!at || lookingBack() || effectiveTool() !== 'select' || useTool.getState().commentMode || useInteraction.getState().transform !== null) {
       selection.setHover(null);
       setSectionHover(null);
       return;

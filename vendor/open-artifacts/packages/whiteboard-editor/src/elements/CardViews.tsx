@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。看旧版本时没有计时器的按钮。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of card-like elements: link cards (to an artifact or a web page),
  * tables and shared countdown timers.
@@ -57,7 +57,7 @@ import {
 import { TABLE_LINE_COLORS, TABLE_RADIUS, tableHeadColors, tableHeadWeight, tableTintDividers, type TableCellDividers } from '../export/look.ts';
 import { announce } from '../services/announce.ts';
 import { TABLE_EDITOR_HINT, flushTableCell, pasteTableCells, typeTableCell } from '../services/table-edits.ts';
-import { maybeSession } from '../services/session.ts';
+import { useCanEditBoard } from '../services/actions.ts';
 import { updateElements } from '../state/board.ts';
 import { useShownBoard } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -277,7 +277,7 @@ export const TimerView = memo(function TimerView({ element }: { element: TimerEl
     if (wasRunning.current && ended) announce('时间到');
     wasRunning.current = running && !ended;
   }, [running, ended]);
-  const canEdit = maybeSession()?.canEdit ?? false;
+  const canEdit = useCanEditBoard();
   const status = ended ? '时间到' : running ? '共享倒计时' : isTimerUnstarted(element) ? `${formatTimerDuration(element.durationMs)} 倒计时` : `已暂停 · 剩余 ${formatTimerDuration(remaining)}`;
   const style: ViewStyle = { left: element.x, top: element.y, width: TIMER_WIDTH, height: TIMER_HEIGHT, ...rotationStyle(element) };
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation();

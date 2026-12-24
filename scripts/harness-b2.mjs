@@ -55,6 +55,8 @@ export async function b2Checks(h) {
   const menuOpen = () => evaluate(view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
   const historyOpen = () => h.deepHas('.wb-history-panel');
 
+  // 前面的版本面板可能还开着；手机上它盖着旧工具栏。
+  await h.closeHistoryPanel().catch(() => {});
   await step('title-menu', '文件名是个下拉：里面有「版本历史」，缩放菜单里不再有；键盘可达，点按区不小于 44px', async () => {
     await h.closeHistoryPanel().catch(() => {});
     await h.key('Escape', 'Escape', 27);
@@ -185,12 +187,16 @@ export async function b2Checks(h) {
     await h.clickDeep('[role^="menuitem"]', '显示全部批注');
     await until('点「显示全部批注」打开列表', panelOpen);
     const rows = await deepText('[data-comments-panel]');
-    if (!rows.includes('总览里的第一条') || !rows.includes('总览里的第二条') || !rows.includes('全部批注')) throw new Error(`列表里没有这两条批注：${rows}`);
+    if (!rows.includes('总览里的第一条') || !rows.includes('总览里的第二条')) throw new Error(`列表里没有这两条批注：${rows}`);
+    // 标题在外框那一块的页签上。
+    if (!(await evaluate(view(), "document.querySelector('.ca-chrome [data-block=\"comments\"]')?.textContent.includes('全部批注')"))) throw new Error('那一块的页签上没写「全部批注」');
     const shotFile = await shot('2-comments-overview');
     // 开着时和版本面板互斥：打开版本面板，列表收起；再打开列表，版本面板收起。
     await h.openHistoryPanel();
     await until('打开版本面板时列表收起', async () => !(await panelOpen()));
-    await commentMenu('显示全部批注');
+    // 手机上版本面板盖着旧工具栏，从右上那颗「批注」开。
+    if (h.IOS) await h.mouseClick(await h.center('.ca-chrome .cc-tr [data-id="comments"]'));
+    else await commentMenu('显示全部批注');
     await until('再打开列表时版本面板收起', async () => (await panelOpen()) && !(await h.deepHas('.wb-history-panel')));
     // 再点一次关闭，菜单里这一项的勾也没了。
     await commentMenu('显示全部批注');
@@ -221,7 +227,7 @@ export async function b2Checks(h) {
     const disabled = () => evaluate(view(), `(${button}).getAttribute('aria-disabled') === 'true'`);
     if (await disabled()) throw new Error(`有 ${expected.length} 条可交，按钮却不可点`);
     // 目标会话选「同目录的会话」，一次点击：tell 恰好多一次，发到那个会话，信里是这几条。
-    await evaluate(view(), `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(h.OTHER)}`);
+    await evaluate(view(), `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(h.OTHER)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const before = h.told.length;
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until('tell 多了一次', () => h.told.length === before + 1);
@@ -310,7 +316,7 @@ export async function b2Checks(h) {
 
   await step('hide-markers', '隐藏批注标记：勾上后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
     await closeAllCards().catch(() => {});
-    await evaluate(view(), `document.querySelector('#ca-shell .ca-target select').value = ${JSON.stringify(h.SESSION)}`);
+    await evaluate(view(), `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(h.SESSION)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     const pins = () => deepCount('[data-comment-pin]');
     const shownBefore = await until('有图钉', async () => (await pins()) > 0 && (await pins()));
     const threadsBefore = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
@@ -335,12 +341,14 @@ export async function b2Checks(h) {
     await commentMenu('显示全部批注');
     await until('列表打开', panelOpen);
     await h.clickDeep('[data-comments-compose]', '添加批注');
-    await until('开始写批注时标记回来', async () => (await pins()) > 0);
+    // 手机上列表占着下半屏，图钉可能在画面外：这里看偏好，收了列表再数图钉。
+    await until('开始写批注时不再隐藏', async () => (await stored()) === '0');
     await h.key('Escape', 'Escape', 27);
     await commentMenu('显示全部批注').catch(() => {});
     await closeAllCards().catch(() => {});
     if (await panelOpen()) await commentMenu('显示全部批注');
     await until('列表关了', async () => !(await panelOpen()));
+    await until('开始写批注后标记回来', async () => (await pins()) > 0);
     // 批注模式开着时隐藏：批注模式同时结束（勾和画面一致）。
     await h.mouseClick(await h.center('button[aria-label="批注"]'));
     await until('批注模式开着', async () => (await evaluate(view(), `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed')`)) === 'true');
@@ -526,8 +534,20 @@ export async function b2Checks(h) {
     await closeAllCards().catch(() => {});
     await h.closeHistoryPanel().catch(() => {}); // 面板开着会盖住右边的图钉
     await until(`线程 ${id} 的图钉`, () => h.deepHas(`[data-comment-pin="${id}"]`));
+    // 手机上右下的 ＋ 可能正盖着这颗图钉。人手指按上画布它就收起来，这里照样来。
+    const hold = (on) => evaluate(view(), `window.__codaArtifacts?.chrome?.motion.hold(${on})`);
+    if (h.IOS) { await hold(true); await sleep(250); }
+    const card = () => h.deepHas('[data-comment-card] [data-cds-part="more"]');
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
-    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]'));
+    // 刚写过的线程图钉可能正重新排：三秒没开就照新位置再点一次。
+    if (!(await until('卡片打开', card, 3000).catch(() => false))) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+    await until(`线程 ${id} 的卡片打开`, card).catch(async (error) => {
+      // 点下去的地方实际是什么：多半是被别的东西盖住了。
+      const at = await h.deepCenter(`[data-comment-pin="${id}"]`);
+      const hit = await evaluate(view(), `(() => { let hit = document.elementFromPoint(${at.x}, ${at.y}); while (hit?.shadowRoot?.elementFromPoint(${at.x}, ${at.y})) { const inner = hit.shadowRoot.elementFromPoint(${at.x}, ${at.y}); if (inner === hit) break; hit = inner; } return hit?.outerHTML.slice(0, 160) ?? null; })()`);
+      throw new Error(`${error.message}；图钉在 (${Math.round(at.x)}, ${Math.round(at.y)})，那里是 ${hit}`);
+    });
+    if (h.IOS) await hold(false);
   };
   const cardMenu = async () => {
     await h.mouseClick(await h.deepCenter('[data-comment-card] [data-cds-part="more"]'));
@@ -550,6 +570,9 @@ export async function b2Checks(h) {
   };
   const restoreWhole = async () => {
     await dismissToasts();
+    // 刚有人改过、列表还没重读时，控制器会不写：等列表列到最新再点。
+    const head = await currentVersion();
+    await until('列表列到最新', () => evaluate(view(), `codaBoard.versions.store.getState().versions[0]?.n >= ${head}`));
     await h.clickDeep('.wb-history-banner button', '恢复此版本');
     await h.clickDeep('[role="dialog"] button, [role="alertdialog"] button', /^恢复$/);
   };
@@ -651,11 +674,11 @@ export async function b2Checks(h) {
     try {
       await goBefore(thread.id);
       await restoreWhole();
-      const partial = await until('提示出现', async () => { const now = await toastText(); return now.includes('锁着的元素') && now; });
+      const partial = await until('提示出现', async () => { const now = await toastText(); return now.includes('锁着') && now; });
       const first = await lastRestore();
       const skipped = first.body.skippedLocked;
       if (first.status !== 200 || !Number.isInteger(first.body.version) || JSON.stringify(skipped) !== JSON.stringify([locked])) throw new Error(`模块的回答不是「恢复了、跳过了锁着的」：${JSON.stringify(first)}`);
-      if (!partial.includes(`有 ${skipped.length} 个锁着的元素没有恢复`) || !partial.includes(`已恢复版本`)) throw new Error(`提示和模块回的个数对不上：${partial}`);
+      if (!partial.includes(`有 ${skipped.length} 样锁着，没有恢复`) || !partial.includes('已回到这一版')) throw new Error(`提示和模块回的个数对不上：${partial}`);
       const partialShot = await shotOf(h, '5-restore-skipped-locked'); // 提示条在画面里，不先收掉
       const nowFree = await h.moduleDoc(`elements/${free}`);
       const nowLocked = await h.moduleDoc(`elements/${locked}`);
@@ -668,7 +691,7 @@ export async function b2Checks(h) {
       const none = await until('提示出现', async () => { const now = await toastText(); return now.includes('没有恢复') && now; });
       const second = await lastRestore();
       if (second.body.version !== null || second.body.changed.length !== 0 || JSON.stringify(second.body.skippedLocked) !== JSON.stringify([locked])) throw new Error(`只剩锁差异时模块该回 version:null 加 skippedLocked：${JSON.stringify(second)}`);
-      if (none.includes('已恢复') || !none.includes('差别只剩 1 个锁着的元素')) throw new Error(`只剩锁差异时的提示不对：${none}`);
+      if (none.includes('已回到') || !none.includes('差别只剩 1 样锁着的')) throw new Error(`只剩锁差异时的提示不对：${none}`);
       const onlyShot = await shotOf(h, '5-restore-only-locked');
       await h.closeHistoryPanel().catch(() => {});
       // 没有锁着的：回答里没有 skippedLocked 这个键，提示和以前一样；再恢复一次已经一致。
@@ -679,19 +702,19 @@ export async function b2Checks(h) {
       await dismissToasts();
       await goBefore(plain.id);
       await restoreWhole();
-      const done = await until('提示出现', async () => { const now = await toastText(); return now.includes('已恢复版本') && now; });
+      const done = await until('提示出现', async () => { const now = await toastText(); return now.includes('已回到') && now; });
       const third = await lastRestore();
       if ('skippedLocked' in third.body || !Number.isInteger(third.body.version) || done.includes('锁着')) throw new Error(`没有锁时回答和提示应和以前一样：${JSON.stringify(third)} ${done}`);
       await dismissToasts();
       await goBefore(plain.id);
       await restoreWhole();
-      const same = await until('提示出现', async () => { const now = await toastText(); return now.includes('一致') && now; });
+      const same = await until('提示出现', async () => { const now = await toastText(); return now.includes('一样') && now; });
       const fourth = await lastRestore();
-      if ('skippedLocked' in fourth.body || fourth.body.version !== null || !same.includes('白板已与版本')) throw new Error(`已经一致时：${JSON.stringify(fourth)} ${same}`);
+      if ('skippedLocked' in fourth.body || fourth.body.version !== null || !same.includes('白板已经和这一版一样')) throw new Error(`已经一致时：${JSON.stringify(fourth)} ${same}`);
       await dismissToasts();
       await h.closeHistoryPanel().catch(() => {});
       await retire(thread, plain);
-      return `真锁 ${locked}、助手还改了 ${free}：恢复回了 {version:${first.body.version}, skippedLocked:${JSON.stringify(skipped)}}，提示「${partial.replace(/\s+/g, ' ')}」，${free} 恢复了、${locked} 没动；再恢复只剩锁差异：{version:null, skippedLocked:${JSON.stringify(second.body.skippedLocked)}}，提示「${none.replace(/\s+/g, ' ')}」；没有锁时没有 skippedLocked 这个键、提示照旧，再恢复一次提示「已与版本一致」；截图 ${partialShot}、${onlyShot}`;
+      return `真锁 ${locked}、助手还改了 ${free}：恢复回了 {version:${first.body.version}, skippedLocked:${JSON.stringify(skipped)}}，提示「${partial.replace(/\s+/g, ' ')}」，${free} 恢复了、${locked} 没动；再恢复只剩锁差异：{version:null, skippedLocked:${JSON.stringify(second.body.skippedLocked)}}，提示「${none.replace(/\s+/g, ' ')}」；没有锁时没有 skippedLocked 这个键、提示照旧，再恢复一次提示「已经和这一版一样」；截图 ${partialShot}、${onlyShot}`;
     } finally {
       h.net.restoreLog.length = 0;
     }
@@ -723,7 +746,7 @@ export async function b2Checks(h) {
     await until(`按钮写着（${threads.length}）`, async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes(`（${threads.length}）`));
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until(`有「${threads.length} 条批注」一行`, async () => (await askRows()).some((row) => row.startsWith(`${threads.length} 条批注`)));
-    await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+    await h.mouseClick(await h.center('.ca-chrome [data-id="close-block"]')); // 列表停在外框的一块里
   };
   const tellDone = (thread, result) => h.tool('reply', { file: FILE, thread: `${thread.id}#1`, text: `结果 ${result}`, result });
 
@@ -773,7 +796,7 @@ export async function b2Checks(h) {
   };
   const clickSend = async () => {
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
-    await h.clickDeep('[data-comments-panel] button[aria-label="关闭"]');
+    await h.mouseClick(await h.center('.ca-chrome [data-id="close-block"]')); // 列表停在外框的一块里
   };
 
   await step('send-all-row-actual-none', '点的时候是 1 条，投递期间这条被删、模块实际一条没交出：请求列表里不留这一行', async () => {

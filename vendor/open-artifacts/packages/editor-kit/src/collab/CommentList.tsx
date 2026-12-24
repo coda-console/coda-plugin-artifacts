@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话；列表可以画进界面外框给的地方。见 vendor/open-artifacts/CHANGES.md。
 /**
  * fixed under the bar the comments button is in, at the right edge; every thread newest first, open ones unless
  * "Show resolved" is ticked in its filter menu; "Send all to {agent}" for whoever may send; a click on a row shows the
@@ -14,6 +14,8 @@
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useCommentListHost } from './list-host.ts';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, CheckboxMark, cn, Icon, MENU_ITEM, Menu, MenuPopup, panelClass, panelVars, RobotGlyph, Tooltip, useCdsRoot, type MenuItemSpec } from './cds/cds.tsx';
@@ -71,18 +73,32 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   const card = comments.store((s) => !!s.active || (s.draft !== null && !comments.isWholeAnchor(s.draft)));
   const room = commentListRoom(viewport.width, open, card);
   const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
+  const hosting = useCommentListHost();
   if (!available || (!open && !thread)) return null;
+  const panel = { comments, agent, top, bottom, hint, fill, words, note };
   return (
-    <CommentsLayer mark="data-comments-panel-layer">
-      {room ? <Panel comments={comments} agent={agent} top={top} bottom={bottom} hint={hint} fill={fill} words={words} note={note} /> : null}
-      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} room={room} viewport={viewport} /> : null}
-    </CommentsLayer>
+    <>
+      {open && hosting.host
+        ? createPortal(
+            <CommentsLayer mark="data-comments-panel-layer" style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+              <Panel {...panel} embedded />
+            </CommentsLayer>,
+            hosting.host,
+          )
+        : null}
+      {!hosting.hosted || thread ? (
+        <CommentsLayer mark={hosting.hosted ? 'data-comments-card-layer' : 'data-comments-panel-layer'}>
+          {room ? <Panel {...panel} /> : null}
+          {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} room={room} viewport={viewport} /> : null}
+        </CommentsLayer>
+      ) : null}
+    </>
   );
 }
 
 const firstAt = (thread: CommentThread): string => thread.messages[0]?.at ?? '';
 
-function Panel<A>({ comments, agent, top, bottom, hint, fill, words, note }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
+function Panel<A>({ comments, agent, top, bottom, hint, fill, words, note, embedded = false }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string; embedded?: boolean }): ReactNode {
   const { dark } = useCdsRoot();
   const threads = comments.store((s) => s.threads);
   const showResolved = comments.store((s) => s.showResolved);
@@ -106,8 +122,9 @@ function Panel<A>({ comments, agent, top, bottom, hint, fill, words, note }: Req
     <section
       aria-label="全部批注"
       data-comments-panel=""
-      className={cn(panelClass(true), 'fixed flex flex-col text-body text-primary')}
-      style={{
+      className={embedded ? 'flex min-h-0 flex-1 flex-col text-body text-primary' : cn(panelClass(true), 'fixed flex flex-col text-body text-primary')}
+      // 画进外框给的格子里时：标题和关闭是那一格的，这里只剩筛选。
+      style={embedded ? { ...panelVars(dark) } : {
         top,
         right: PANEL_GAP,
         width: PANEL_WIDTH,
@@ -127,10 +144,10 @@ function Panel<A>({ comments, agent, top, bottom, hint, fill, words, note }: Req
         }
       }}
     >
-      <div className="flex shrink-0 items-center gap-xs" style={{ padding: '10px 10px 6px 16px' }}>
-        <span className="min-w-0 flex-1 truncate font-medium">全部批注</span>
+      <div className="flex shrink-0 items-center gap-xs" style={{ padding: embedded ? '0 10px 4px 16px' : '10px 10px 6px 16px' }}>
+        <span className="min-w-0 flex-1 truncate font-medium">{embedded ? null : '全部批注'}</span>
         <FilterMenu showResolved={showResolved} onShowResolved={(next) => comments.store.getState().setShowResolved(next)} />
-        <Button variant="ghost" iconOnly aria-label="关闭" icon={<Icon name="X" size="sm" />} onClick={close} />
+        {embedded ? null : <Button variant="ghost" iconOnly aria-label="关闭" icon={<Icon name="X" size="sm" />} onClick={close} />}
       </div>
       {compose ? (
         composing ? (

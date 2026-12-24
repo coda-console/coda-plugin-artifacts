@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；看方案的效果时，开着的那条批注的范围框先收起。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；看方案的效果时，开着的那条批注的范围框先收起。几样一起说的批注，范围框按还在的几样画。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Collaboration drawings in board units, inside the camera layer: the
  * agent's claim frames, outlines previewing an idea's option, the area being picked to ask about, areas of comments, the
@@ -16,7 +16,7 @@ import { useMeasures } from '../state/measures.ts';
 import { visibleAskMarks, type AskMark } from './ask-marks.ts';
 import { isAskPending } from './ask-status.ts';
 import { useAsks } from './asks.ts';
-import { anchorPlace, isCommentDraft, useCommentDrag, useComments } from './comments.ts';
+import { anchorPlace, isCommentDraft, threadAnchor, useCommentDrag, useComments } from './comments.ts';
 import { useClaimViews, useFading, useMyColor } from './hooks.ts';
 import { useTuning } from './proposal-panel.ts';
 import { previewIdeaVersion } from './idea-edits.ts';
@@ -137,7 +137,7 @@ function CommentAreas() {
   const elements = useBoard((state) => state.board.content.elements);
   const measures = useMeasures((state) => state.measures);
   const thread = active ? threads.find((other) => other.id === active) : undefined;
-  const activeRect = thread ? anchorPlace(thread.anchor, elements, measures)?.rect : undefined;
+  const activeRect = thread ? anchorPlace(threadAnchor(thread), elements, measures)?.rect : undefined;
   const draftRect = draft && isCommentDraft(draft) && 'w' in draft.at ? draft.at : undefined;
   // While an effect is looked at the open comment's own area stands aside, as its pin does.
   const tuning = useTuning();

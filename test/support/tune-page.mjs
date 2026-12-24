@@ -203,7 +203,17 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
       replace: (from, to, insert) => record([{ from, to, insert }]),
     };
     const binding = text.capability.attach(editor, () => {});
-    panels = textPanels({ host: { ...proposals.capability, text: textProposals(format.words) }, binding, composing: () => false, timing: { typedMs: 10 } });
+    // 沙盒里开算、算完各几次：测时序的用例靠它卡点，不靠等时间。
+    const sandbox = { started: 0, finished: 0 };
+    const compute = async (...args) => {
+      sandbox.started += 1;
+      try {
+        return await proposals.capability.compute(...args);
+      } finally {
+        sandbox.finished += 1;
+      }
+    };
+    panels = textPanels({ host: { ...proposals.capability, compute, text: textProposals(format.words) }, binding, composing: () => false, timing: { typedMs: 10 } });
     await waitFor(() => proposals.capability.list().length > 0, '取到方案');
     const shown = [];
     const panel = panels.open(made.proposal, { show: (effect) => shown.push(effect?.text ?? null) });
@@ -214,6 +224,7 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
     Object.assign(page, {
       panel,
       binding,
+      sandbox,
       /** 外壳手里的文档是第几版。 */
       version: () => proposals.capability.version(),
       /** 气泡关掉又打开。 */

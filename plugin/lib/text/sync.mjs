@@ -14,9 +14,9 @@
 //   清空了，或写进去后没来得及写回就被外部改动顶掉）也走这条，合并只会偏向多出一份，不删字。
 //
 // 换行符：编辑器里只有 \n，原文件的 \r\n、\r 在这里进出时换算，没改到的行原样。哈希只用服务端给的，这里不算。
-import { abut, diff, dominantEol, mapEnd, mapStart, textHunks } from './diff.mjs';
+import { abut, diff, dominantEol, mapEnd, mapStart, textHunks, whole, wordwise } from './diff.mjs';
 import { mergeInto } from './merge.mjs';
-import { stands, startOf, takeBack } from './origin.mjs';
+import { takeBack, undone } from './origin.mjs';
 
 /** 原文 → 编辑器里的样子。和 CodeMirror、textarea 的切法一致（\r\n、\r、\n 都算换行）。 */
 export const toEditor = (raw) => (raw.includes('\r') ? raw.replace(/\r\n?/g, '\n') : raw);
@@ -52,11 +52,13 @@ export function fromEditor(raw, text, usual = '\n') {
 export const changesBetween = (before, after) => textHunks(before, after).map((hunk) => ({ from: hunk.oldStart, to: hunk.oldEnd, insert: after.slice(hunk.newStart, hunk.newEnd) }));
 
 /** 上面那种改动 → 对照用的段（diff.mjs 的 hunks）。 */
-// 采纳那一步按字怎么退、怎么放回（撤销历史按位置记，别处改过那几处之后不作数，见 editor.step）。
-// `some`：后来才补上的那一步（不知道写没写成的）自己没有记下位置，只换还认得出的几处。
-const turnsOf = (before, after, some = false) => {
-  const by = (adoption) => (now) => (some ? takeBack(adoption, now) : stands(adoption, now) ? startOf(adoption, now) : null);
-  return { back: by({ before, after }), forth: by({ before: after, after: before }), between: changesBetween };
+// 采纳那一步按字怎么退、怎么放回（撤销历史按位置记，别处改过那几处之后不作数，见 editor.step）。它改的几处都按整个数、整个词算：
+// `30` 改成 `60` 之后别处又动了其中一个字、或把它接长了，这个数就不是采纳写的那个了，不能只把 `6` 换回 `3`。`whole`：照位置认时用的
+// 同一个切法。
+// `part`：后来才补上的那一步（不知道写没写成的）自己没有记下位置，整次认不出时只换还认得出的几处。
+export const turnsOf = (before, after) => {
+  const [on, off] = [{ before, after }, { before: after, after: before }];
+  return { back: (now) => undone(on, now), forth: (now) => undone(off, now), between: (from, to) => wordwise(from, changesBetween(from, to)), part: (now) => takeBack(on, now), whole };
 };
 
 const hunksOf = (changes) => {
@@ -416,7 +418,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   // `there`、`top` 见 port.keep。
   function reserve(before, there, top) {
     const place = editor.keep?.(there, top);
-    return { fill: (written) => place?.fill({ ...turnsOf(before, toEditor(written), true), whole: turnsOf(before, toEditor(written)) }), drop: () => place?.drop() };
+    return { fill: (written) => place?.fill(turnsOf(before, toEditor(written))), drop: () => place?.drop() };
   }
 
   // 攒着的远端现状按到达的先后放进来。
@@ -459,7 +461,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
             return false;
           }
           const turns = turnsOf(base.view, toEditor(written));
-          absorb(list[at], (changes, own, result) => editor.step(changes, own, result, turns));
+          absorb(list[at], (changes, own, result) => editor.step(wordwise(editor.text(), changes), wordwise(base.view, own), result, turns));
           editor.holding?.(false);
           resume(list.slice(at + 1));
           return true;

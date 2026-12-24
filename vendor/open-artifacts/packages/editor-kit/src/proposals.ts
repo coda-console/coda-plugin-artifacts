@@ -367,6 +367,13 @@ async function lookAgain<A extends AdoptionOf>(sent: Sent<A>, operation: string)
   if (await free(sent)) settlePanel(sent, receipt.version);
 }
 
+/**
+ * Whether the artifact changed since the panel was given. One kept from before that was recorded counts as changed:
+ * all there is to go by then is whether its settings still work out to something.
+ */
+export const movedSince = (proposal: Proposal, version: number | undefined): boolean =>
+  proposal.givenVersion === undefined || (version !== undefined && version > proposal.givenVersion);
+
 /** The panel whose effect the artifact shows. */
 export class ProposalPanel<A extends AdoptionOf> {
   protected closed = false;
@@ -378,6 +385,12 @@ export class ProposalPanel<A extends AdoptionOf> {
   protected adopting = false;
   /** Under way: finding out what adoptions this page did not make changed. */
   private learning: Promise<void> | null = null;
+  /** The settings put forward on opening, while the person has not touched them. */
+  private offered: ProposalInputs | null = null;
+  /** Working those out to see whether there is anything to put forward: nothing of the panel says so meanwhile. */
+  private trying = false;
+  /** Resolves once what opening does by itself is done. */
+  protected opening: Promise<void> | null = null;
   /** Computes once that is known, after having waited for it in vain. */
   private late: Promise<void> | null = null;
   /** The adoptions on record, as of a version of the artifact. */
@@ -406,7 +419,24 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.deps.book.opened(this, true);
     this.patch({ ready: false });
     if (this.state.dirty && !this.state.hidden) void this.compute();
-    else void this.settleRest();
+    else this.opening = this.settleRest().then(() => this.offer());
+  }
+
+  /**
+   * A panel whose own settings already change the artifact shows that as soon as it is opened: not once the artifact
+   * has changed since it was given (they were chosen over something else), nor once it was adopted.
+   */
+  private async offer(): Promise<void> {
+    const version = this.deps.host()?.version();
+    const { dirty, hidden, last, unsure, busy } = this.state;
+    if (this.closed || this.adopting || dirty || hidden || last || unsure > 0 || busy) return;
+    if (version === undefined || movedSince(this.proposal, version)) return;
+    this.trying = true;
+    try {
+      await this.compute();
+    } finally {
+      this.trying = false;
+    }
   }
 
   /** Where the controls rest, once it is known what was adopted before; again whenever that may have changed. */
@@ -504,6 +534,7 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** Moves controls; the effect follows. */
   set(inputs: ProposalInputs): void {
     if (this.state.busy) return;
+    this.trying = false;
     this.patch({ inputs, dirty: true, hidden: false, news: null });
     void this.compute();
   }
@@ -514,6 +545,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.timer = undefined;
     this.shown = null;
     this.again = false;
+    this.trying = false;
     this.deps.format.clear();
     this.patch({ inputs: restOf(this.proposal, this.state.adopted), dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
   }
@@ -535,6 +567,8 @@ export class ProposalPanel<A extends AdoptionOf> {
     clearTimeout(this.timer);
     // What is said while the panel is closed is still news when it opens.
     this.patch({ news: null });
+    // Put forward and left alone: nothing of the person's to keep, and the next opening looks again.
+    if (!this.adopting && this.offered !== null && this.state.inputs === this.offered) this.patch({ dirty: false, hidden: false, ready: false });
     this.deps.host()?.release(this.proposal.id);
     // An adoption on its way keeps the effect drawn until it is in.
     if (!this.adopting) this.deps.format.clear();
@@ -583,6 +617,9 @@ export class ProposalPanel<A extends AdoptionOf> {
     return this.running;
   }
 
+  /** What opening tried did change something and is now drawn. */
+  protected putForward(): void {}
+
   /** Every place an effect was seen to change. */
   protected seen(_changes: ProposalChanges): void {}
 
@@ -608,19 +645,26 @@ export class ProposalPanel<A extends AdoptionOf> {
     // Changed again since it was adopted: putting the controls back means the proposal's own settings.
     book.rest(this.proposal);
     const { inputs } = this.state;
+    const trial = !this.state.dirty;
+    // Moved, or put back, while it ran: what comes out is about neither.
+    const overtaken = (): boolean => this.closed || this.state.hidden || this.state.dirty === trial || (trial && !this.trying);
     try {
       const effect = await host.compute(this.proposal.id, inputs, start.artifact, format.settle ? { settle: format.settle } : {});
-      if (this.closed || !this.state.dirty || this.state.hidden) return;
-      // The artifact changed while this ran: its result is about one that is gone.
+      if (overtaken()) return;
+      // The artifact changed while this ran: its result is about one that is gone (on trial: nothing to put forward).
       if (format.now() !== now) {
-        this.again = true;
+        this.again = !trial;
         return;
       }
       const changes = format.overNow(effect.changes, start, now);
+      // Tried on opening and nothing would change: as if it had not been.
+      if (trial && Object.keys(changes).length === 0) return;
+      if (trial) this.offered = this.state.inputs;
       this.seen(changes);
       this.shown = { changes, inputs, over: now };
       format.show(changes, now);
-      this.patch({ ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, problem: null });
+      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, problem: null });
+      if (trial) this.putForward();
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
       const { code } = (error ?? {}) as { code?: string };
