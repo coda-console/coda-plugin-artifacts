@@ -397,8 +397,9 @@ export async function proposalChecks(h) {
     return `右边的卡片 ${lefts[0]} → ${lefts.at(-1)}，中间 ${new Set(lefts).size} 个位置；写请求、版本号、文件、没存下的都没动；截图 ${picture}`;
   });
 
-  await step('proposal-adopt', '采纳：和看到的一样地写进去，成一个版本，画面不闪；撤销一次全退，重做一次全回', async () => {
+  await step('proposal-adopt', '采纳：和看到的一样地写进去，成一个版本，画面不闪；撤销一次全退、当没采纳过，重做一次全回', async () => {
     await open('spacing');
+    const unadopted = await note();
     const start = await drawn();
     const counts = await written();
     await slideTo(0.2);
@@ -424,7 +425,7 @@ export async function proposalChecks(h) {
     // 焦点留在点过的地方，直接按撤销。
     await undo();
     await until('撤销一次就全退回去', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    await until('改写「上次采纳」，滑块回到采纳之前', async () => (await note()) === said.replace('已采纳', '上次采纳') && (await value()) === '48 px');
+    await until('撤掉了当没采纳过：小字回到采纳前，滑块回到采纳之前', async () => (await note()) === unadopted && (await value()) === '48 px');
     await settled();
     await redo();
     await until('重做一次就全回来', async () => JSON.stringify(await drawn()) === JSON.stringify(effect));
@@ -461,10 +462,11 @@ export async function proposalChecks(h) {
     return `${now} → ${wanted}，四张卡片的间距就是 ${wanted}；两次采纳是两步撤销`;
   });
 
-  await step('proposal-reload', '重新载入之后：文件还是采纳后的那一版写「已采纳」，撤销过或又变过写「上次采纳」', async () => {
+  await step('proposal-reload', '重新载入之后：文件还是采纳后的那一版写「已采纳」，又变过写「上次采纳」，退回去了当没采纳过', async () => {
     await startOver();
     await setProposals();
     await open('spacing');
+    const unadopted = await note();
     await slideTo(0.2);
     await adopt();
     const said = await until('写着已采纳', async () => (await note()).startsWith('已采纳') && note());
@@ -490,8 +492,8 @@ export async function proposalChecks(h) {
     // 采纳被退回去了（重新载入之后撤销记录没了，照着原来的样子写回去，和撤销写的一样）。
     await startOver();
     await again();
-    await until('退回去了：写「上次采纳」，控件回到原来的 48', async () => (await note()) === before && (await value()) === '48 px');
-    return `「${said}」→「${before}」；退回去之后控件在 ${await value()}`;
+    await until('退回去了：当没采纳过，控件回到原来的 48', async () => (await note()) === unadopted && (await value()) === '48 px');
+    return `「${said}」→「${before}」；退回去之后控件在 ${await value()}，不再提采纳`;
   });
 
   await step('proposal-readopt', '按比例算的面板：采纳后重新载入再调，从采纳之前算，不叠加；连着采纳、撤销重做、别处改过之后也一样；那几处自己被改过才从现在的样子算', async () => {

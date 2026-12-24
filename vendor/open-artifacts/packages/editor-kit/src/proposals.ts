@@ -846,7 +846,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       // What it has a say in cannot be told: better no effect than a part of one.
       if (worked === 0 && failed !== undefined) throw failed;
     }
-    const kept = host.only(now.docs, changes, probes);
+    const kept = await host.only(now.docs, changes, probes);
     if (!format.settle) return kept;
     const { changes: settled } = format.settle(new Map(Object.entries(now.docs)), new Map(Object.entries(kept)));
     return Object.fromEntries(settled) as ProposalChanges;

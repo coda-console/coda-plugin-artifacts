@@ -1167,7 +1167,7 @@ export interface ProposalsCapability {
    * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
    * settings): key by key, and in a text passage by passage.
    */
-  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): ProposalChanges;
+  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<ProposalChanges>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

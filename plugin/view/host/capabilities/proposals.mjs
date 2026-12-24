@@ -36,7 +36,6 @@
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
 import { isEnabled, otherValues, troubleWords } from '../../../lib/proposal/schema.mjs';
-import { onlyReached, reverted } from '../../../lib/proposal/reach.mjs';
 import { equal } from '../../../lib/proposal/values.mjs';
 import { REDO_WORDS, panelShelf } from '../../../lib/proposal/shelf.mjs';
 import { ArtifactError } from '../errors.mjs';
@@ -52,6 +51,9 @@ const EVENT_LIMIT_MS = 10_000;
 
 // 规整连带改的那条事件在回执之后最多再等这么久。
 const REST_LIMIT_MS = 500;
+
+// 认字段和文字的那两个判断用到时才取：它们带着文字差异那一套，打开白板不该顺带载入。
+const reach = () => import('../../../lib/proposal/reach.mjs');
 
 // 版本记录里确实没有、再问也一样的：编号认不出（记录换过）、那一版引用的内容丢了。
 const isMissing = ({ code }) => code === 'not_found' || code === 'bad_file' || code === 'invalid';
@@ -429,7 +431,7 @@ export function connectProposals({ id, session, format, comments = null, target 
       const proposal = proposals.find((one) => one.id === proposalId);
       return proposal ? otherValues(proposal, control, inputs, rest) : [];
     },
-    only: (now, own, probes) => onlyReached(now, own, probes),
+    only: async (now, own, probes) => (await reach()).onlyReached(now, own, probes),
     async reverted(proposalId, docs, tidy = (stored) => stored) {
       const latest = proposals.find((one) => one.id === proposalId)?.adopted.at(-1)?.operation;
       let known = judged.get(proposalId);
@@ -442,7 +444,7 @@ export function connectProposals({ id, session, format, comments = null, target 
         // 内容还没到那一版：没什么可比的。
         if (newest && newest.version <= head) {
           const found = await Promise.all(known.made.map(({ operation }) => spanOf(operation, tidy)));
-          is = found.every(Boolean) && reverted(found, docs);
+          is = found.every(Boolean) && (await reach()).reverted(found, docs);
         }
       }
       // 问着的时候内容又变了：以后问的那次为准。
