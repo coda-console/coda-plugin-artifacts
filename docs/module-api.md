@@ -436,6 +436,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
 | `POST /recent` | `{ session, id? }` | `{ files: [{ path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、已经不在的和打不开的格式 |
 | `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的文件（相对工作目录），没有为 null；记录里没有工作目录、或会话现在的工作目录（realpath）和记下时的不一样也是 null |
+| `POST /tune-draft` | `{ session, id, text?, revision? }` | `{ text, revision }`：按会话和已登记文件保存调整提问的草稿。省略 `text` 读取，`null` 清除。写入时按修改编号取新的，拒绝访问其他工作目录的文件。草稿不进正文、批注、版本或助手请求 |
 | `POST /remember` | `{ session, id }` | `{}`：记下这个会话上次打开的文件；`id` 是 `/open` 回答的文件编号，路径和检出目录取这个编号登记的（视图打开成功后调）。没给 `id` 回 `invalid`，没登记过回 `not_found`，都不写记录 |
 | `POST /forget` | `{ session }` | `{}`：清掉这个会话的「上次打开」 |
 | `POST /sessions` | `{ session, id }` | `{ sessions: [{ id, title, current }], listed, reason? }`：批注能发给哪些会话，见下 |

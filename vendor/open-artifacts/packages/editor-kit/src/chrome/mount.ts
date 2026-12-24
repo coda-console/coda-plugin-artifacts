@@ -13,6 +13,7 @@ import {
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
 import { CHROME_CSS } from './styles.ts';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
 
 /** 左下的撤销留多久。 */
@@ -103,7 +104,7 @@ export const mountChrome: MountChrome = (options) => {
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
   let floating: { x: number; y: number } | null = null;
   let nearNow: Near | null = null;
-  let nearShown: { content: Near['content']; unmount: () => void } | null = null;
+  let nearShown: { body: HTMLElement; unmount: () => void } | null = null;
   let menu: { at: { x: number; y: number }; rows: () => Rows } | null = null;
   let side: { width: number; content: (host: HTMLElement) => () => void } | null = null;
   let sideShown: { content: (host: HTMLElement) => () => void; unmount: () => void } | null = null;
@@ -124,7 +125,10 @@ export const mountChrome: MountChrome = (options) => {
 
   // ---- 开合 ----
   function dropNear(): void {
-    nearShown?.unmount();
+    if (nearShown) {
+      observer.unobserve(nearShown.body);
+      nearShown.unmount();
+    }
     nearShown = null;
     near.textContent = '';
   }
@@ -153,8 +157,9 @@ export const mountChrome: MountChrome = (options) => {
     },
     open(item: Opener, from: HTMLElement) {
       // 层里的按钮不会再开一层（类型上就写不出），这里只会是底边和贴着选中的那一条。
-      if (items.isOpen(item, from)) {
+      if (item.toggleOff || items.isOpen(item, from)) {
         apply({ type: 'drop-layer' });
+        (item.toggleOff ?? item.dismiss)?.();
         return;
       }
       anchor = { button: from, from: pop.contains(from) ? 'pop' : 'bar' };
@@ -225,11 +230,17 @@ export const mountChrome: MountChrome = (options) => {
     tl.classList.toggle('cc-stay', Boolean(facts.problem));
   }
 
+  function openBlock(id: BlockId, toggle = false): void {
+    if (!blocks.has(id)) return;
+    if (review) review.leave();
+    if (!review) apply({ type: toggle ? 'toggle' : 'open', block: id });
+  }
+
   const corner = (id: BlockId): HTMLButtonElement => {
     const node = button(doc, 'cc-b cc-t');
     node.setAttribute('data-opens', id);
     node.setAttribute('data-id', id);
-    node.addEventListener('click', () => apply({ type: 'toggle', block: id }));
+    node.addEventListener('click', () => openBlock(id, true));
     tr.append(node);
     return node;
   };
@@ -423,6 +434,8 @@ export const mountChrome: MountChrome = (options) => {
     if (blockHead.dataset.face === signature) return;
     blockHead.dataset.face = signature;
     const scrolled = blockHead.querySelector('.cc-tabs')?.scrollLeft ?? 0;
+    const active = doc.activeElement;
+    const focused = active instanceof win.HTMLElement && blockHead.contains(active) ? active : null;
     blockHead.textContent = '';
     if (tabs.length > 1) {
       const list = el(doc, 'div', 'cc-tabs');
@@ -459,12 +472,17 @@ export const mountChrome: MountChrome = (options) => {
       apply({ type: 'toggle', block: id });
     });
     blockHead.append(shut);
+    if (focused) {
+      const replacement = Array.from(blockHead.querySelectorAll<HTMLButtonElement>('button')).find((node) => node.dataset.id === focused.dataset.id && node.getAttribute('role') === focused.getAttribute('role'));
+      (replacement ?? shut).focus({ preventScroll: true });
+    }
   }
 
   function drawBlock(dock: Dock): void {
     const id = state.block;
     const data = id ? blocks.get(id) : undefined;
     if (shown && (!data || shown.id !== id || shown.content !== data.content)) {
+      releaseHold();
       shown.unmount();
       shown.body.remove();
       shown = null;
@@ -832,6 +850,10 @@ export const mountChrome: MountChrome = (options) => {
     chromeState.emit();
   }
 
+  function releaseHold(): void {
+    if (finger.held) swiped({ type: 'hold', held: false, t: now() });
+  }
+
   const off: (() => void)[] = [];
   const listen = (target: EventTarget, type: string, listener: (event: never) => void, opts?: AddEventListenerOptions | boolean): void => {
     target.addEventListener(type, listener as EventListener, opts);
@@ -886,7 +908,9 @@ export const mountChrome: MountChrome = (options) => {
     // 拖滑杆时左上、右上也让开。
     const slider = (event: Event): boolean => event.composedPath()[0] instanceof win.Element && (event.composedPath()[0] as Element).closest('input[type="range"], [role="slider"]') !== null;
     listen(block, 'touchstart', (event: TouchEvent) => { if (slider(event)) swiped({ type: 'hold', held: true, t: now() }); }, passive);
-    for (const type of ['touchend', 'touchcancel']) listen(block, type, () => { if (finger.held) swiped({ type: 'hold', held: false, t: now() }); }, passive);
+    for (const type of ['touchend', 'touchcancel']) listen(win, type, (event: TouchEvent) => {
+      if (event.type === 'touchcancel' || event.touches.length === 0) releaseHold();
+    }, passive);
   }
 
   for (const node of [bar, pop]) listen(node, 'scroll', () => fades(node), { passive: true });
@@ -916,7 +940,7 @@ export const mountChrome: MountChrome = (options) => {
     apply({ type: 'drop-layer' });
   });
   // 层盖在内容上，先收它；块排在最后：卡片、菜单、输入框、选中的东西自己用得上 Esc 时归它们。
-  const escape = (event: KeyboardEvent): boolean => event.key === 'Escape' && !event.isComposing && event.keyCode !== 229;
+  const escape = (event: KeyboardEvent): boolean => !isComposingKey(event) && event.key === 'Escape';
   listen(win, 'keydown', (event: KeyboardEvent) => {
     if (!escape(event) || state.layer === null) return;
     event.preventDefault();
@@ -977,7 +1001,7 @@ export const mountChrome: MountChrome = (options) => {
   // 层里办完一件事还开着的：再问一次 `rows()` 照新的画（选中的颜色不停在旧的）。那颗按钮自己的处理先跑。
   listen(layer, 'click', () => render());
   listen(layer, 'change', () => render());
-  listen(layer, 'keydown', (event: KeyboardEvent) => { if (event.key === 'Enter' && !event.isComposing) render(); });
+  listen(layer, 'keydown', (event: KeyboardEvent) => { if (!isComposingKey(event) && event.key === 'Enter') render(); });
 
   const chrome: Chrome = {
     bottom(next) { bottom = next; render(); },
@@ -997,23 +1021,22 @@ export const mountChrome: MountChrome = (options) => {
       placeFloating();
     },
     near(next) {
-      if (!next) {
-        nearNow = null;
-        if (!apply({ type: 'drop-layer' }, true)) render();
-        return;
-      }
-      // 再交一次是换内容，是编辑器自己换的：不调上一个的 `closed()`。
-      if (nearShown && nearShown.content !== next.content) dropNear();
-      nearNow = next;
-      if (!nearShown) {
+      const previous = nearNow;
+      if (previous !== next) {
+        dropNear();
+        nearNow = next;
         const body = el(doc, 'div', 'cc-block-body');
         near.append(body);
-        nearShown = { content: next.content, unmount: () => {} };
-        nearShown.unmount = next.content(body);
+        nearShown = { body, unmount: next.content(body) };
         observer.observe(body);
+        if (state.layer !== 'near') apply({ type: 'layer', layer: 'near' });
+        else render();
+        previous?.closed();
       }
-      if (state.layer !== 'near') apply({ type: 'layer', layer: 'near' });
-      else render();
+      return () => {
+        if (nearNow !== next) return;
+        apply({ type: 'drop-layer' }, true);
+      };
     },
     menu(at, rows) {
       menu = { at, rows };
@@ -1030,7 +1053,7 @@ export const mountChrome: MountChrome = (options) => {
     versions(next) { versions = next; render(); },
     marks(next) { marks = next; render(); },
     open(id, tab) {
-      apply({ type: 'open', block: id });
+      openBlock(id);
       if (tab !== undefined && state.block === id) blocks.get(id)?.pick?.(tab);
     },
     close: () => apply({ type: 'close' }),

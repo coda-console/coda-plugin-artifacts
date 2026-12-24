@@ -62,6 +62,10 @@ export interface Opener {
   rows(): Rows;
   /** 摆在面上：开层的同时办。iPhone 的 ＋ 里、被收进别的层时：只办这件，不开层。 */
   press?(): void;
+  /** Releasing a tool by pressing its open button again. */
+  dismiss?(): void;
+  /** An already active tool that must be released instead of opening its layer. */
+  toggleOff?(): void;
   /** ＋ 里、被收进别的层时不办 `press`，把各行直接铺开。没有 `press` 又不 `unroll` 的，在那两处就用不了。 */
   unroll?: boolean;
 }
@@ -155,7 +159,8 @@ export interface Chrome {
   selection(bar: Selection | null): void;
   /** 选中条、贴着出的框所指的东西在画面上动了。可以每帧调。 */
   moved(): void;
-  near(float: Near | null): void;
+  /** Mount a near card; the returned cleanup only removes this card. */
+  near(float: Near): () => void;
   /** 右键、长按：在那一点平铺一层。里面办完一件事还开着的，再问一次 `rows()`。 */
   menu(at: { x: number; y: number }, rows: () => Rows): void;
   assistant(counts: Assistant): void;

@@ -16,6 +16,7 @@ import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
+import { connectTuneDraft } from './tune-draft.mjs';
 import { startup } from './startup.mjs';
 
 const platform = window.__codaArtifacts;
@@ -186,7 +187,8 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
     const editor = await boot.step('editor-load', () => (own.loaded ??= loadEditor(own, format.editor)));
     if (!current()) return;
     await boot.step('editor', () => {
-      unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
+      const wishDraft = connectTuneDraft({ id: meta.id, session, signal, failed: (text) => { if (current()) shell.notice(text); } });
+      unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]), wishDraft);
       return editorMounted(signal);
     });
     if (current()) boot.done();

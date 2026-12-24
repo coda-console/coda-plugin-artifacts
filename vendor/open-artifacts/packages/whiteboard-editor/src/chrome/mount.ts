@@ -2,6 +2,7 @@
 /**
  * 白板挂界面外框的地方。每一路一个文件、只导出一个 `connect…(chrome)`，回答拆掉它的函数；这里各叫一行。
  */
+import type { TuneDraftStore } from '@openartifactsai/editor-kit/tune';
 import { fileFacts, touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
@@ -11,7 +12,7 @@ import { connectTools } from './tools.ts';
 import { connectTune } from './tune.tsx';
 import { connectVersions } from './versions.ts';
 
-export function mountBoardChrome(content: HTMLElement): () => void {
+export function mountBoardChrome(content: HTMLElement, wishDraft?: TuneDraftStore): () => void {
   const file = fileFacts(mayEdit);
   const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'canvas', file, touch: touchLayout() });
   // 测试台用：往外框里交东西，看层怎么重画。
@@ -21,7 +22,7 @@ export function mountBoardChrome(content: HTMLElement): () => void {
   const stops = [
     connectTools(chrome),
     connectTalk(halves.talk),
-    connectTune(halves.tune),
+    connectTune(halves.tune, wishDraft),
     connectVersions(chrome),
   ];
   return () => {

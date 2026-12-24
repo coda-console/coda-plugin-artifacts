@@ -5,6 +5,7 @@
  * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。文字怎么存、别人同时改怎么合，都在宿主的 `text` 能力里。
  * 对宿主的约定和白板编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。按钮都在界面外框里（chrome/），保存没存上也由它说。
  */
+import type { TuneDraftStore } from '@openartifactsai/editor-kit/tune';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import type { Desk, DeskEvent, Watched } from './chrome/editor.ts';
 import { mountDocChrome } from './chrome/mount.ts';
@@ -60,7 +61,7 @@ const tell = (): void => {
   tellDesk('facts');
 };
 
-function mount(container: HTMLElement, scope: string): () => void {
+function mount(container: HTMLElement, scope: string, wishDraft?: TuneDraftStore): () => void {
   let mounted = true;
   const versions = createDocVersions();
   // 外框在编辑器之前挂上：它要先听到 Esc。
@@ -68,7 +69,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
-    current = openDocument(container, { ...caps, text: caps.text }, scope, versions, tell, tellDesk);
+    current = openDocument(container, { ...caps, text: caps.text }, scope, versions, tell, tellDesk, wishDraft);
     tell();
   });
   return () => {

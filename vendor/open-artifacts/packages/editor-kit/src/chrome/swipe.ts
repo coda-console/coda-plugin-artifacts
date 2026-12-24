@@ -66,8 +66,9 @@ export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e:
       const byHand = surface === 'manual' || pressed(s) || e.t <= s.coast;
       const delta = s.top === null ? 0 : top - s.top;
       const next: SwipeState = { ...s, top, coast: byHand ? e.t + COAST_MS : s.coast };
+      if (!byHand) return { ...next, run: 0 };
       if (top <= 0 || top >= max) return { ...next, hidden: false, back: null, run: 0 };
-      if (!byHand || delta === 0) return { ...next, run: byHand ? next.run : 0 };
+      if (e.top !== top || delta === 0) return next;
       const run = Math.sign(delta) === Math.sign(s.run) ? s.run + delta : delta;
       if (run >= DOWN) return { ...next, hidden: true, back: null, run };
       if (run <= -UP) return { ...next, hidden: false, back: null, run };

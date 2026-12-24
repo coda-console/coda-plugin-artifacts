@@ -116,7 +116,7 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
   useEffect(() => {
     if (!area) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || isComposingKey(event) || event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       press.current = null;

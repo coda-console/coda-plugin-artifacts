@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：外框接线修复
+
+| 文件（相对 `packages/`） | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 按持有者替换浮层，恢复页签焦点；进旧版收块，右上点开先回现在；修正工具开合、输入法按键、程序滚动与触摸释放。 |
+| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片按自己的挂载注销；组字时 Esc 和输入框的按键留给输入法。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 批注草稿跟随手柄更新的框选区域。 |
+| `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 调整提问草稿和发送状态由接线层保存；卸载控件释放拖动，旧控件不操作新面板；方向键和外层快捷键避开组字。 |
+| `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`bottom.ts`、`src/collab/EmptyBoard.tsx` | 链接框与空板提示避开组字键，按当前工具状态开合画笔、形状和图片，接入当前文件的调整草稿。 |
+| `markdown-editor/src/chrome/find.ts`、`markdown-editor/src/main.ts`、`src/{document,tune}.tsx`、`whiteboard-editor/src/main.tsx`、`src/chrome/mount.ts` | 查找按自身挂载清理；两个编辑器接入宿主按文件和会话存储的调整草稿。 |
+
 ## 2026-12-24：气泡里画面板的那套代码删掉
 
 面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。

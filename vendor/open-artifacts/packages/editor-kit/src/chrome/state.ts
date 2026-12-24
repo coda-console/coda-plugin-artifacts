@@ -70,6 +70,6 @@ export function step(s: RuleState, e: RuleEvent): RuleState {
     }
     case 'review':
       if (s.reviewing === e.on) return s;
-      return { ...s, reviewing: e.on, layer: e.on ? null : s.layer };
+      return e.on ? { ...s, reviewing: true, layer: null, block: null, popped: false } : { ...s, reviewing: false };
   }
 }

@@ -3410,7 +3410,7 @@ check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横�
 
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。
 checks.unshift(...docChromeChecks({
-  ev, until, sleep, IOS, open, mode, caret, click, text, remark,
+  ev, until, sleep, IOS, open, mode, caret, click, text, remark, reload: visit,
   type: (words) => frame.type(words),
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),

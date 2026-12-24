@@ -519,10 +519,10 @@ export function PlainEditor({ ref, value, onChange, onSubmit, onKeyDown, rows = 
     el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`;
   }, [value]);
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposingKey(event.nativeEvent)) return;
     onKeyDown?.(event);
     if (event.defaultPrevented || event.currentTarget.readOnly || !onSubmit || event.key !== 'Enter') return;
-    const native = event.nativeEvent;
-    if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !isComposingKey(native)) {
+    if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       const el = event.currentTarget;
       const doc = el.ownerDocument;
@@ -532,7 +532,7 @@ export function PlainEditor({ ref, value, onChange, onSubmit, onKeyDown, rows = 
       }
       return;
     }
-    if (event.shiftKey || event.altKey || native.isComposing || native.keyCode === 229) return;
+    if (event.shiftKey || event.altKey) return;
     event.preventDefault();
     onSubmit(event.currentTarget.value, { modifierKey: event.metaKey || event.ctrlKey });
   };

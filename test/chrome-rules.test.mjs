@@ -115,7 +115,7 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
       if (e.type === 'pop') popped = e.popped && e.wide && of('block')?.value === 'tune';
       if (e.type === 'close') { if (stack.length) drop(stack.at(-1).kind); }
       if (e.type === 'went') { drop('layer'); if (!e.wide) drop('block'); }
-      if (e.type === 'review') { if (e.on && !reviewing) drop('layer'); reviewing = e.on; }
+      if (e.type === 'review') { if (e.on && !reviewing) { drop('layer'); drop('block'); popped = false; } reviewing = e.on; }
       const why = `种子 ${seed * 7919} 第 ${i} 步 ${JSON.stringify(e)}`;
       assert.deepEqual([s.layer, s.block, s.popped, s.reviewing], [of('layer')?.value ?? null, of('block')?.value ?? null, popped, reviewing], why);
       assert.ok(s.block === null || s.has.includes(s.block), why);

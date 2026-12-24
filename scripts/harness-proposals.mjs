@@ -1312,12 +1312,26 @@ export async function proposalChecks(h) {
     await open('spacing');
     await slideTo(0.9);
     await until('「采纳」亮了', canAdopt);
+    const cornersAway = () => evaluate(view(), 'window.__codaArtifacts.chrome.state.get().away');
+    if (h.IOS) {
+      await evaluate(view(), `(() => {
+        const track = ${DEEP}('[data-tune-panel] .cds-tune-slider')[0];
+        const { left, top, width, height } = track.getBoundingClientRect();
+        for (const [type, offset] of [['pointerdown', 0], ['pointermove', 12]]) {
+          track.dispatchEvent(new PointerEvent(type, { pointerId: 41, pointerType: 'touch',
+            clientX: left + width * 0.7 + offset, clientY: top + height / 2, button: 0,
+            bubbles: true, composed: true, cancelable: true }));
+        }
+      })()`);
+      await until('按住滑杆藏起四角', cornersAway);
+    }
     await h.tool('propose', { file: FILE, thread: threads.spacing, say: '再给一块。', ...panels.spacing, title: '再宽一档的间距' });
     // 名字在那一块的头上（几块时是一排名字里选中的那个）。
     await until('换成了新的', () => evaluate(view(), `(() => { const block = ${BLOCK}; return (block?.querySelector('[role="tab"][aria-selected="true"]') ?? block)?.textContent.includes('再宽一档的间距') ?? false; })()`));
     equal('只有一块', await evaluate(view(), `${h.DEEP}('[data-tune-panel]').length`), 1);
     await until('效果恢复原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     equal('新的一块还没碰过', [await value(), await canAdopt()], ['48 px', false]);
+    if (h.IOS) await until('旧控件没有松手事件，四角也能回来', async () => !(await cornersAway()));
     await slideTo(0.2);
     await until('新的能调', canAdopt);
     return `截图 ${await shot('14-replaced')}`;

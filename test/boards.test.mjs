@@ -317,3 +317,22 @@ test('最近改过的：一个都没登记过时是空的', async () => {
   const { handler } = await start();
   assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [] });
 });
+
+test('调整草稿重启后仍在，按文件和会话分开，旧请求不会覆盖新字或恢复已清除的字', async () => {
+  const env = await start();
+  const { handler, mock, state, workspace } = env;
+  mock.threads.s2 = workspaceOf(workspace);
+  mock.threads.outside = workspaceOf(await tempDir('coda-artifacts-ws-'));
+  const id = await open(env, 's1', 'a.board.json');
+  const other = await open(env, 's1', 'b.board.json');
+  const draft = (body, from = handler) => post(from, '/tune-draft', { session: 's1', id, ...body });
+  assert.deepEqual(await draft({ text: '还没发', revision: 2 }), { status: 200, body: { text: '还没发', revision: 2 } });
+  const restarted = boardsHandler(mock.host, SAMPLE, state);
+  assert.equal((await draft({}, restarted)).body.text, '还没发');
+  assert.equal((await draft({ id: other })).body.text, null);
+  assert.equal((await draft({ session: 's2' })).body.text, null);
+  assert.equal((await draft({ session: 'outside' })).body.error.code, 'outside_workspace');
+  assert.equal((await draft({ text: '旧字', revision: 1 })).body.text, '还没发');
+  assert.equal((await draft({ text: null, revision: 3 })).body.text, null);
+  assert.equal((await draft({ text: '旧字', revision: 2 })).body.text, null);
+});

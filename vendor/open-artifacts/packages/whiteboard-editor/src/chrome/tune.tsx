@@ -5,6 +5,8 @@
  */
 import { WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
+import type { TuneDraftStore } from '@openartifactsai/editor-kit/tune';
+import { localDrafts } from '@openartifactsai/editor-kit';
 import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel } from '@openartifactsai/editor-kit/tune';
 import type { CommentThread, Proposal } from '@openartifactsai/runtime';
@@ -21,6 +23,7 @@ import { undoKeyCommand } from '../services/keyboard.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
+import { boardScope } from '../services/storage-scope.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
@@ -97,7 +100,7 @@ function avoid(id: string): Rect | null {
   return { x: surface.x + at.x, y: surface.y + at.y, w: box.w * camera.zoom, h: box.h * camera.zoom };
 }
 
-export function connectTune(chrome: Chrome): () => void {
+export function connectTune(chrome: Chrome, wishDraft?: TuneDraftStore): () => void {
   const page = surfaceRef.current?.ownerDocument ?? document;
   /** 弹成小窗时它盖在白板的哪一块上。 */
   panels.setCover(() => {
@@ -138,6 +141,7 @@ export function connectTune(chrome: Chrome): () => void {
     see: panels.seePanel,
     redo: panels.redoPanel,
     forget: panels.forgetPanels,
+    wishDraft: wishDraft ?? localDrafts(`tune:${boardScope()}`),
     async wish(text) {
       const comments = maybeSession()?.comments;
       if (!comments) return false;
