@@ -252,6 +252,11 @@ async function caret(found) {
 }
 /** 光标前后各几个字。 */
 const around = (n = 4) => ev(`(() => { const s = getSelection(); const line = s.focusNode.parentElement.closest('.cm-line'); const r = document.createRange(); r.setStart(line, 0); r.setEnd(s.focusNode, s.focusOffset); const before = r.toString(); return before.slice(-${n}) + '|' + line.textContent.slice(before.length, before.length + ${n}); })()`);
+/**
+ * 一次把几个字放进正文（和输入法上屏一样）。后面要撤销一次退掉它们的都用这个，不用 `frame.type`：
+ * 编辑器把隔了 500 毫秒以上的两次输入记成两步，一个字一个字打，机器慢时撤一次就只退掉最后几个。
+ */
+const enter = (words) => frame.insert(words);
 const undo = () => frame.key('z', { modifiers: process.platform === 'darwin' ? 4 : 2 });
 const redo = () => frame.key('z', { modifiers: (process.platform === 'darwin' ? 4 : 2) | 8 });
 
@@ -577,7 +582,7 @@ check('typing', '人一直打字，助手同时改别处二十次：两边都不
 check('undo', '撤销只退自己打的，助手的留着；重做回来', async () => {
   const name = await open(DOC);
   await caret('第一段');
-  await frame.type('mine');
+  await enter('mine');
   await agent(name, '第二段', '第二段（助手）');
   await shownIs('# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
   await undo();
@@ -2713,7 +2718,7 @@ if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退�
   assert.deepEqual(await off(), [true, true]);
   assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
   await caret('第一段');
-  await frame.type('mine');
+  await enter('mine');
   await until('能撤了', async () => (await off()).join() === 'false,true');
   await agent(name, '第二段', '第二段（助手）');
   await shownIs('# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
@@ -3397,7 +3402,7 @@ check('panel-typing', '提交还没回来时人接着打字：两边都在，⌘
   await click('.md-effect:not(.md-preview) .cm-line', '发放访客证');
   await until('回到真正文', async () => (await effectShown()) === null);
   await caret('发放访客证。');
-  await frame.type('请带证件。');
+  await enter('请带证件。');
   const typed = (content) => content.replace('发放访客证。', '发放访客证。请带证件。');
   await shownIs(typed(PANEL_DOC));
   net.held.release();
@@ -3428,7 +3433,7 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
   const again = () => (IOS ? click('.ca-chrome .cc-bar [data-id="redo"]') : redo());
   const typed = PANEL_DOC.replace('发放访客证。', '发放访客证。先打的。');
   await caret('发放访客证。');
-  await frame.type('先打的。');
+  await enter('先打的。');
   await diskIs(name, typed);
   await saved();
   const thread = await remark('影响办公', '能不能短一点');
@@ -3553,7 +3558,7 @@ check('panel-refused', '提交被拒（文件已被别人改过）：打的字�
   await click('button', '采纳');
   await intoBody();
   await caret('发放访客证。');
-  await frame.type('请带证件。');
+  await enter('请带证件。');
   const typed = (content) => content.replace('发放访客证。', '发放访客证。请带证件。');
   const theirs = (content) => content.replace('## 办理方式', '## 办理办法');
   await agent(name, '## 办理方式', '## 办理办法');
@@ -3647,7 +3652,7 @@ check('panel-unsure', '采纳的回答丢到总时限：打字照常存；查到
     await diskIs(name, adopted);
     await until('说还不确定', async () => (await each('.cds-tune-block, .cds-tune-block *')).some((words) => words.includes('还不确定写进去没有')), 45_000);
     await caret('引子在这里。');
-    await frame.type('补一句');
+    await enter('补一句');
     await diskIs(name, typed);
     // 人翻到别处看着：收掉气泡，滚到中间。
     await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop = 600`);
@@ -4305,7 +4310,7 @@ if (IOS) check('swipe-room', '往下滚藏起四角以后内容变短、不能�
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。
 checks.unshift(...docChromeChecks({
   ev, until, sleep, IOS, open, mode, caret, click, text, remark, reload: visit,
-  type: (words) => frame.type(words),
+  type: enter,
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),
   touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }),
