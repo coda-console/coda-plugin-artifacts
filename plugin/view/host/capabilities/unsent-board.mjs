@@ -85,6 +85,13 @@ export function compare({ write, was }, data, also = []) {
 }
 
 /**
+ * 自己写进去以后没人再动过那个元素。回执里的「现在」是问编号时的（同一编号再问，模块交回的还是头一次的回答），快照是后取的，
+ * 之间别人可能改过，所以都要和快照对得上：那一处的内容一样；从版本记录里认出来的，写成的那一版还得就是快照的版本。
+ */
+const stillMine = (receipt, key, snapshot, held) => receipt.hashes[key] === (held.get(key)?.sha256 ?? null)
+  && (!receipt.recorded || (receipt.version === receipt.current && receipt.current === snapshot.version));
+
+/**
  * 算出该怎么补：`snapshot` 是现在的文档，`landed(step)` 是写进去过的那一批的回执（没有为 null）。
  * 回答 { writes, paths, clashed（对不上的那几步） }。
  */
@@ -99,8 +106,7 @@ export function plan(entry, snapshot, landed) {
     const { key } = step;
     const receipt = landed(step);
     if (receipt) {
-      const current = receipt.recorded ? receipt.version === receipt.current : receipt.hashes[key] === (held.get(key)?.sha256 ?? null);
-      if (current) untouched.add(key);
+      if (stillMine(receipt, key, snapshot, held)) untouched.add(key);
       continue;
     }
     if (clashed.has(key)) continue;
