@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
+import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
 import { draftOf } from './keeper.ts';
 import type { Remarks, RemarksLayout } from './remarks.ts';
@@ -75,14 +76,7 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
 /** 卡片多高告诉正文（贴底时要让出来）；人在里面打字也说一声。 */
 function Measured({ remarks, children }: { remarks: Remarks; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current!;
-    const tell = (): void => remarks.sized(element.offsetHeight);
-    tell();
-    const observer = new ResizeObserver(tell);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [remarks]);
+  useLayoutEffect(() => followHeight(ref.current!, (height) => remarks.sized(height), window), [remarks]);
   useEffect(() => () => remarks.typing(false), [remarks]);
   const inField = (target: EventTarget): boolean => target instanceof HTMLTextAreaElement;
   return (

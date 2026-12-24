@@ -11,6 +11,7 @@
       const when = () => ({ step: __codaArtifacts.where?.() ?? '载入启动脚本', at: Math.round(performance.now()) });
       addEventListener('error', (event) => {
         // 浏览器在 ResizeObserver 的回调又改了布局时报这一条（没有错误对象，按规范只是下一帧再通知），不是脚本出错；编辑器的批注卡片会触发。
+        // 这一行只在来源不透明之外（测试台的 Chrome）挡得住：客户端里这句话也被抹成「Script error.」，和真出错分不开，只能别让它发生。
         if (!event.error && /^ResizeObserver loop/.test(event.message)) return;
         const target = event.target;
         const resource = target && target !== window && (target.src || target.href);
