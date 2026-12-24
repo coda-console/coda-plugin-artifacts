@@ -8,8 +8,10 @@ const { statusOf } = await load('tune-editor/src/status');
 const { readField } = await load('tune-editor/src/field');
 const { adoptionOf, changesBetween, ownChange, stands, startOf } = await load('tune-editor/src/changes');
 const { createTuneVersions, describeVersion, readOld } = await load('tune-editor/src/old-version');
+const { canPick, chosenPart, picking, stillThere } = await load('tune-editor/src/pointing');
+const { anchorOf, keysOf, labelOf, readAnchor, sameKeys } = await load('tune-editor/src/anchors');
 
-const live = (more) => ({ listening: true, problem: null, current: null, elsewhere: false, pending: [], allowed: [], pages: 0, trying: false, ...more });
+const live = (more) => ({ listening: true, problem: null, current: null, elsewhere: false, pending: [], allowed: [], pages: 0, trying: false, tryingBy: null, pickingBy: null, screens: [], unread: [], ...more });
 
 test('画面那一行：六种情形，几样同时有时先说人现在最该知道的', () => {
   const kinds = [
@@ -34,6 +36,72 @@ test('画面那一行：六种情形，几样同时有时先说人现在最该�
   }
   assert.match(statusOf(live({ pending: [5173, 3000] })).text, /5173/);
   assert.equal(statusOf(live({ elsewhere: true, allowed: [3000, 5173] })).acts[0].port, 5173, '换到最近点过头的那个');
+});
+
+const screenOf = (more) => ({ late: false, failed: null, parts: [], ...more });
+const on = (more) => live({ current: 5173, allowed: [5173], pages: 1, screens: [screenOf()], ...more });
+const [HERO, CRATE] = [{ name: '主角', keys: ['gravity', 'jumpSpeed'] }, { name: '箱子', keys: ['shake'] }];
+
+test('画面那一行：没跟上、别人在试、在画面里选，正常时一个字不加', () => {
+  const said = (state, more) => { const { kind, text, acts, names } = statusOf(state, more); return [kind, text, acts.map((one) => one.do), names ?? null]; };
+  assert.deepEqual(said(on(), { view: 'a' }), ['on', '画面接上了', [], null]);
+  assert.deepEqual(said(on({ screens: [screenOf(), screenOf({ late: true })] }), { view: 'a' }), ['behind', '画面没跟上', [], null]);
+  assert.deepEqual(said(on({ screens: [screenOf({ failed: '不行' })] }), { view: 'a' }), ['behind', '画面没跟上', [], null]);
+  assert.deepEqual(said(on({ trying: true, tryingBy: 'a' }), { view: 'a' })[1], '画面接上了', '自己在试的不说');
+  assert.deepEqual(said(on({ trying: true, tryingBy: 'b' }), { view: 'a' })[1], '另一处正在试');
+  assert.deepEqual(said(on(), { view: 'a', picking: { cancel: false } }), ['on', '在画面里点一下', [], null]);
+  assert.deepEqual(said(on(), { view: 'a', picking: { cancel: true } }), ['on', '在画面里点一下', ['unpick'], null]);
+  assert.deepEqual(said(on(), { view: 'a', found: { parts: [HERO, CRATE], at: 1 } }), ['on', '', [], { list: ['主角', '箱子'], at: 1 }]);
+  assert.deepEqual(said(on(), { view: 'a', found: { parts: [], at: 0 } }), ['on', '这里没有登记过的东西', [], null]);
+  // 又有画面来问，先说要人点头的。
+  assert.equal(said(on({ pending: [3000] }), { view: 'a', picking: { cancel: true } })[0], 'ask');
+});
+
+test('在画面里选：登记过才能选；点到的东西还登记着才算，由谁管照新的；画面走了就不算', () => {
+  assert.equal(canPick(null), false);
+  assert.equal(canPick(on()), false);
+  assert.equal(canPick(on({ screens: [screenOf(), screenOf({ parts: [HERO] })] })), true);
+  assert.deepEqual([picking(null, 'a'), picking(on({ pickingBy: 'b' }), 'a'), picking(on({ pickingBy: 'a' }), 'a')], [false, false, true]);
+  const found = { parts: [HERO, CRATE], at: 1 };
+  assert.equal(chosenPart(null), null);
+  assert.equal(chosenPart(found), CRATE);
+  const both = on({ screens: [screenOf({ parts: [HERO] }), screenOf({ parts: [CRATE] })] });
+  assert.equal(stillThere(found, both), found);
+  assert.equal(stillThere(found, on({ screens: [screenOf({ parts: [HERO] })] })), null, '箱子没了');
+  assert.equal(stillThere(found, live({})), null);
+  const nothing = { parts: [], at: 0 };
+  assert.equal(stillThere(nothing, on()), nothing);
+  assert.equal(stillThere(nothing, live({})), null);
+});
+
+test('批注的锚：来回一样，认不出的当整份；指着同样几个参数就是同一处，不看先后和从哪点来', () => {
+  assert.equal(anchorOf({ keys: [] }), '');
+  assert.equal(anchorOf({ keys: [], from: '云' }), '', '没有参数归它管：说的是整份');
+  for (const one of [{ keys: ['a'] }, { keys: ['a', '名字 "带引号"'], from: '主角' }]) assert.deepEqual(readAnchor(anchorOf(one)), one);
+  for (const bad of ['', '{', 'null', '3', '{"keys":3}']) assert.deepEqual(keysOf(bad), [], bad);
+  assert.equal(sameKeys(anchorOf({ keys: ['a', 'b'], from: '主角' }), anchorOf({ keys: ['b', 'a'] })), true);
+  assert.equal(sameKeys(anchorOf({ keys: ['b', 'a'] }), anchorOf({ keys: ['a', 'b'] })), true);
+  assert.equal(sameKeys(anchorOf({ keys: ['a'] }), ''), false);
+  assert.equal(labelOf(''), '整份参数');
+  assert.equal(labelOf(anchorOf({ keys: ['a', 'b', 'c', 'd'] })), 'a、b、c 等 4 个');
+});
+
+test('旧版本和现在比：值不一样的、现在没有了的、那以后才有的', async () => {
+  const now = new Map(Object.entries({ same: 1, moved: 2, added: 3 }));
+  const old = { same: 1, moved: 9, gone: 4 };
+  const { viewer, open, close } = createTuneVersions();
+  const listeners = new Set();
+  const history = {
+    list: async () => ({ versions: [{ n: 2, at: '2026-01-01T00:00:00Z', actor: 'person', files: [] }, { n: 1, at: '2026-01-01T00:00:00Z', actor: 'person', files: [] }], entries: [] }),
+    files: async () => Object.fromEntries(Object.keys(old).map((name) => [`db/keys/${name}`, 'h'])), read: async (_n, path) => JSON.stringify({ value: old[path.slice(8)] }), onChange: () => () => {},
+  };
+  open({ now: (name) => now.get(name), names: () => [...now.keys()], onNow: (listener) => (listeners.add(listener), () => listeners.delete(listener)), settle: async () => true, set: (name, value) => now.set(name, value), show() {}, hide() {}, say() {} }, history);
+  await viewer.show(1);
+  assert.deepEqual([...viewer.store.getState().differences].sort(), ['added', 'gone', 'moved']);
+  now.set('moved', 9);
+  for (const listener of listeners) listener();
+  assert.deepEqual([...viewer.store.getState().differences].sort(), ['added', 'gone'], '现在的变了要跟上');
+  close();
 });
 
 test('框里的字：全角、逗号照认；不是数的说一句；没动过的不写', () => {

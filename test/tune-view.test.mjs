@@ -1,7 +1,7 @@
 // 参数页接真的模块和转发口（没有界面）：从点头到画面跟着变、采纳、撤销重做、就地改、断线、重启。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sleep, waitFor } from './support/mock-coda.mjs';
+import { kindOf, sleep, waitFor } from './support/mock-coda.mjs';
 import { ask, targetOf } from './support/live.mjs';
 import { FEEL, tuneView } from './support/tune-view.mjs';
 
@@ -273,4 +273,49 @@ test('清单照文件里的先后；助手新加的接在最后，重开照文�
   assert.deepEqual(page.params.entries().map(([name]) => name), [...Object.keys(FEEL), 'first']);
   const again = await view.open();
   assert.deepEqual(again.params.entries().map(([name]) => name), ['first', ...Object.keys(FEEL)]);
+});
+
+const last = (screen, event) => screen.events.filter((one) => one.event === event).at(-1)?.data;
+const post = (view, key, body) => ask(view.livePort, `/__tune/report?key=${key}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applied: null, failed: null, tuned: true, hidden: false, missing: [], ...body }) });
+
+test('批注挂在参数上：编辑器拿到一个字符串，模块里存在 location 的 keys、from；整份的两边都是空的；信里念得出从哪点来', async (t) => {
+  const view = await tuneView(t);
+  const [one, two] = [await view.open(), await view.open()];
+  const anchor = JSON.stringify({ keys: ['gravity', 'shake'], from: '主角' });
+  const made = await one.comments.create({ anchor, label: 'gravity、shake', location: {}, text: '太重' });
+  assert.equal(made.anchor, anchor);
+  const whole = await one.comments.create({ anchor: '', label: '整份参数', location: {}, text: '都看看' });
+  assert.equal(whole.anchor, '');
+  const stored = async (thread) => (await view.mock.invoke(kindOf('thread'), 'thread', { file: 'feel.tune', thread }, 's1')).thread;
+  assert.deepEqual((({ anchor: at, location }) => ({ at, location }))(await stored(made.id)), { at: '', location: { keys: ['gravity', 'shake'], from: '主角' } });
+  assert.deepEqual((await stored(whole.id)).location, {});
+  assert.deepEqual((await two.comments.list()).map((thread) => thread.anchor).sort(), ['', anchor].sort(), '另一页读到的一样');
+  const plain = await one.comments.reply(made.id, '再说一句');
+  assert.equal(plain.anchor, anchor, '回了一句，锚还在');
+});
+
+test('在画面里选：点到的只告诉按的那一页；关掉那一页就不等了', async (t) => {
+  const view = await tuneView(t);
+  const [one, two] = [await view.open(), await view.open()];
+  const screen = await view.connectGame(one);
+  await waitFor(() => last(screen, 'screen'), '画面拿到编号');
+  const { key } = last(screen, 'screen');
+  assert.equal((await post(view, key, { parts: [{ name: '主角', keys: ['gravity', '不存在的'] }] })).status, 204);
+  await waitFor(() => two.live.state().screens[0]?.parts.length === 1, '两页都看到登记的');
+  const got = { one: [], two: [] };
+  one.live.onPicked((parts) => got.one.push(parts));
+  two.live.onPicked((parts) => got.two.push(parts));
+  await one.live.pick();
+  assert.equal(one.live.state().pickingBy, one.live.view);
+  await waitFor(() => last(screen, 'pick'), '画面收到要选了');
+  const { n } = last(screen, 'pick');
+  assert.equal((await post(view, key, { hit: { n, names: ['主角'] } })).status, 204);
+  await waitFor(() => got.one.length === 1, '按的那页收到');
+  assert.deepEqual(got.one[0].map((part) => part.name), ['主角']);
+  await waitFor(() => one.live.state().pickingBy === null && two.live.state().pickingBy === null, '不等了');
+  assert.deepEqual(got.two, []);
+  await one.live.pick();
+  one.close();
+  await waitFor(() => two.live.state().pickingBy === null, '关掉就不等了');
+  assert.equal(got.one.length, 1);
 });

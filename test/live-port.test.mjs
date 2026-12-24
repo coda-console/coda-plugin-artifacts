@@ -346,6 +346,7 @@ test('往回报只收冲着这个口来的、带着接着的编号的 applicatio
   assert.equal((await send(port, key, '{')).status, 400);
   assert.equal((await send(port, key, '[]')).status, 400);
   assert.equal((await send(port, key, `"${'x'.repeat(64 * 1024)}"`)).status, 413);
+  assert.equal((await send(port, 'f'.repeat(32), `"${'x'.repeat(64 * 1024)}"`)).status, 404, '编号不对的，正文读都不读');
   // 不先说多长的也一样，读到上限就停。
   await new Promise((resolve) => {
     const request = http.request({ host: '127.0.0.1', port, path: `/__tune/report?key=${key}`, method: 'POST', headers: { 'content-type': 'application/json' }, agent: false }, (response) => {

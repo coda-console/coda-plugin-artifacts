@@ -16,7 +16,7 @@ const skill = await readFile(new URL('../plugin/skills/tune/SKILL.md', import.me
 const blocks = (language) => [...skill.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\\n\`\`\``, 'g'))].map(([, body]) => body);
 // 技能里的例子就是这里走的那一个：参数文件、面板、compute。
 const [PARAMS, PANEL] = blocks('json');
-const [COMPUTE] = blocks('js');
+const COMPUTE = blocks('js').find((one) => one.startsWith('(inputs'));
 
 /** 起模块、写参数文件、打开它；回答视图和助手这两头能做的事。 */
 async function start(t) {

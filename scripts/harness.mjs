@@ -2233,7 +2233,7 @@ try {
     await typePath(outsideFile);
     const outside = await entryError('不在会话的工作目录之内').finally(() => rm(outsideFile, { force: true }));
     await typePath('notes/todo.txt');
-    const notBoard = await entryError('只能打开 .board.json、.md 文件');
+    const notBoard = await entryError('只能打开 .board.json、.md、');
     await typePath(`"${SECOND}"`);
     await until('编辑器打开了 notes/second.board.json', () => evaluate(viewContext, "document.getElementById('ca-entry').hidden && document.querySelector('#ca-shell .ca-path').textContent === 'notes/second.board.json'"))
       .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
