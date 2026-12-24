@@ -34,7 +34,7 @@ const SESSION = 'harness-session';
 const SIBLING = 'harness-sibling'; // 同一个目录的另一个会话
 const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样
 const HOLD_OVER = IOS ? null : 32 * 1024;
-const TOTAL_MS = 900_000;
+const TOTAL_MS = 1_800_000; // 软件渲染一遍要十分钟上下，机器忙时更久；流程那一步两遍一共给 60 分钟
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
