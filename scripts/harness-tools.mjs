@@ -574,10 +574,11 @@ export async function toolsChecks(h) {
       const start = async () => {
         await ui.noLayer();
         if (place === 'menu') {
-          // 嵌着的网页选中以后，右键归网页自己，所以从没选中的开始；箭头特意先选中，点在盖着它的那条线上。
+          // 嵌着的网页选中以后，右键归网页自己，所以从没选中的开始；箭头特意先选中，右键点在盖着它的那条线上。
           for (let i = 0; i < 3 && (await ui.popIds()) !== null; i += 1) await ui.escape();
           if (name === 'arrow') {
-            await h.mouseClick(await at('a'));
+            // 不用点的：接连点两下是改箭头上的字。
+            await h.key('a', 'KeyA', 65, MOD, ['selectAll']);
             await until('选中了', async () => (await ui.popIds()) !== null);
           }
           await right(name === 'board' ? await blank() : name === 'many' ? (await h.key('a', 'KeyA', 65, MOD, ['selectAll']), await at('a')) : name === 'table' ? await h.center('#root [data-wb-id="a"] [data-wb-row="r2"][data-wb-col="c1"]') : await at('a'));
