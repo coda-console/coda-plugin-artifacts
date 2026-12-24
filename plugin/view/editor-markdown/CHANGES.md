@@ -20,7 +20,7 @@
 | `markdown-editor/src/chrome/mount.ts`、`chrome/talk.tsx`（删除） | 改用上面那份。 |
 | `editor-kit/src/chrome/index.ts`、`mount.ts`、`place.ts` | `ChromeOptions` 加可省的 `share`：某一块停下面时最多占几成高，不写照原来的。参数页的「调整」用六成。 |
 | `editor-kit/src/chrome/index.ts`、`mount.ts` | iPhone 右下那颗多一种 `'more'`（⋯「更多」，铺开的和 ＋ 一样）；`ChromeOptions` 加可省的 `popOut`：「调整」弹到页面外面去，没弹成时宽的退回页内小窗。 |
-| `editor-kit/src/collab/TuneBlock.tsx`、`TunePanel.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 可省的 `lit`（亮着的控件）、`typing`（不能打字时文字控件只写着值）；`onThread` 不给就不出「来自批注」。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`TunePanel.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 可省的 `lit`（亮着的控件）、`typing`（不能打字时文字控件只写着值）；`onThread` 不给就不出「来自批注」；给了 `onUndo`，「还原」那颗的位置换成「撤销」。 |
 | `editor-kit/src/versions.ts`（新增）、`editor-kit/package.json` | 看旧版本的控制器单独一个出口 `@openartifactsai/editor-kit/versions`，只要它的编辑器不把整包带进来。 |
 
 ## 2026-12-24：气泡里画面板的那套代码删掉
