@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画；看方案效果时画得太小的不出把手。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection overlay, drawn over the board in screen units: the
  * selection's outline (a turned frame for one item; the union plus a
@@ -16,6 +16,7 @@
  * the root's `data-transform`.
  */
 
+import { useTuning } from '../collab/proposal-panel.ts';
 import { useEffect, useMemo, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Check, RotateCcw, RotateCw, Type } from 'lucide-react';
@@ -806,12 +807,15 @@ export function SelectionOverlay(): ReactNode {
 
   // Handles: only for an editable, unlocked selection with the Select tool, outside text editing, crop mode and a picked layer.
   const pickedLayer = usePickedLayer();
-  const active = editable && selecting && !locked && !typing && croppingImage === undefined && pickedLayer === undefined;
+  // While an effect is looked at, a card seen smaller than this is all handles: they would take the drag that moves it.
+  const tight = useTuning() && boxes.some((box) => (elementBounds(box, measures)?.w ?? Infinity) * camera.zoom < 80);
+  const active = editable && selecting && !locked && !typing && croppingImage === undefined && pickedLayer === undefined && !tight;
   const handles = active ? resizeHandlesFor(boxes) : [];
   const turnable = active && boxes.length > 0 && canTurnSelection(elements, new Set(ids));
   const lastInput = useLastInput((state) => state.kind);
   const view = useCamera(useShallow((state) => ({ width: state.width, height: state.height, bottom: state.insets.bottom })));
   const dotsFor =
+    !tight &&
     editable &&
     selecting &&
     !locked &&

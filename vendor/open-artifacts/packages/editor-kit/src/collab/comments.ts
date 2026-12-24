@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、useThreadPanels（气泡里跟在某句话下面的面板）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -27,8 +27,7 @@ import {
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { draftedText } from '../agent.ts';
 import { AGENT_KEY, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type MentionPerson } from './mentions.ts';
-import type { ReactNode } from 'react';
-import type { AnchorState, Box } from './pins.ts';
+import type { AnchorState } from './pins.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -117,18 +116,10 @@ export interface CommentsAdapter<A> {
    */
   useThreadItems?(thread: CommentThread): readonly { label: string; onSelect(): void }[];
   /**
-   * Coda Artifacts: panels drawn in a thread's card, each under one message (`after`: its id; a message that is gone:
-   * at the end). Called as a React hook on every render of the card, so it may use hooks.
+   * Coda Artifacts: the panel of a thread still to be adopted, shown outside the cards: its pin carries the sliders
+   * mark and pressing it opens the panel instead of the card (`fresh`: nobody has looked at it). Called as a hook.
    */
-  useThreadPanels?(thread: CommentThread): readonly { key: string; after: string | null; node: ReactNode }[];
-  /**
-   * Coda Artifacts: whether the open thread's card holds such a panel, and what the panel changes (world units), so the
-   * card keeps off it: `undefined` no panel; `'pending'` about to be known (the card waits unseen); `null` not known.
-   * Called as a React hook.
-   */
-  usePanelArea?(threadId: string | null): Box | null | 'pending' | undefined;
-  /** Coda Artifacts: where on the surface (px) such a card went when it opened. */
-  onPanelPlaced?(threadId: string, card: { left: number; top: number; right: number; bottom: number }): void;
+  usePinPanel?(threadId: string): { title: string; fresh: boolean; open(): void } | null;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**
@@ -145,8 +136,8 @@ export interface CommentsAdapter<A> {
   /** Coda Artifacts: where half-written words are kept across page loads (read once, when comments start). */
   draftStore?(): DraftStore | null;
   /**
-   * Coda Artifacts: shows one of the agent's panels. With it a thread's card names its panels and opens them here;
-   * without it the card draws them itself ({@link CommentsAdapter.useThreadPanels}).
+   * Coda Artifacts: shows one of the agent's panels. With it a thread's card names its panels (a small card each) and
+   * opens them here; the card never draws one itself.
    */
   openPanel?(id: string): void;
 }

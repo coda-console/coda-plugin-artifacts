@@ -37,19 +37,9 @@ export function hostNear(chrome: Chrome | null): void {
 
 export const useNearChrome = (): Chrome | null => useSyncExternalStore(subscribe, () => cards);
 
-/**
- * 气泡自己画在内容上时（带面板的那种）要让开的：上下浮着的按钮和工具条各多高，右边停没停着一块。
- * 外框重排了跟着重画：从列表点开的那一下列表还停着，收掉以后底边才轮到工具条。
- */
-export function useChromeRoom(chrome: Chrome | null): { top: number; bottom: number; beside: boolean } {
-  const key = useSyncExternalStore(
+/** 外框右边停没停着一块。外框重排了跟着重画。 */
+export const useDockedBeside = (chrome: Chrome | null): boolean =>
+  useSyncExternalStore(
     (told) => chrome?.layout.subscribe(told) ?? (() => {}),
-    () => {
-      if (!chrome) return '0 0 0';
-      const { covered, dock } = chrome.layout.get();
-      return `${covered.top} ${covered.bottom} ${dock === 'right' ? 1 : 0}`;
-    },
+    () => chrome?.layout.get().dock === 'right',
   );
-  const [top, bottom, beside] = key.split(' ').map(Number);
-  return { top: top!, bottom: bottom!, beside: beside === 1 };
-}

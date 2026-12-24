@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bar, pressing, SAID, stateOf } from './support/markdown-tools.mjs';
 
-const facts = (source, more = {}) => ({ editing: source !== null, format: source === null ? null : stateOf(source), undo: true, redo: false, picked: source?.includes('‹') ?? false, say: true, talking: false, touch: false, apple: true, ...more });
+const facts = (source, more = {}) => ({ editing: source !== null, format: source === null ? null : stateOf(source), undo: true, redo: false, picked: source?.includes('‹') ?? false, say: true, panel: false, talking: false, touch: false, apple: true, ...more });
 const made = (now) => {
   const sent = [];
   const send = (wish) => sent.push(wish);
@@ -44,6 +44,14 @@ test('选中条：没选字没有；预览里说一句、复制，编辑时是�
   selection.say();
   find(selection.tools, 'bold').run();
   assert.deepEqual(sent, [{ do: 'say' }, { do: 'bold' }]);
+});
+
+test('选中条：这段字有面板才给外框「打开面板」那一下；别的都没有时它也撑得起这一条', () => {
+  assert.equal(made(facts('‹甲›')).selection.panel, undefined);
+  const { selection, sent } = made(facts('‹甲›', { panel: true, say: false, touch: true }));
+  assert.deepEqual(selection.tools, []);
+  selection.panel();
+  assert.deepEqual(sent, [{ do: 'panel' }]);
 });
 
 test('按下的样子、变灰和原因；点开的一层里也写原因', () => {

@@ -1,100 +1,36 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 批注气泡里的可调面板：接缝（`tuning.ts`）的这一半。面板的状态在 `panel.ts`，效果的画法在 `effect.ts`，这里把它们接到气泡和正文上。
- * 取值、算、采纳、再调都不在这里。
+ * 文档的可调面板：接缝（`tuning.ts`）的这一半。面板的状态在 `panel.ts`，效果的画法在 `effect.ts`，这里把它们接到正文上，
+ * 再整个交给界面外框的「调整」那一块（`tune-desk.ts` → `chrome/tune.tsx`）。取值、算、采纳、再调都不在这里。
  */
 import { StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { CommentThread, Proposal, ProposalEffectView, ProposalsCapability, TextProposals } from '@openartifactsai/runtime';
-import { adoptedWords, TunePanel } from '@openartifactsai/editor-kit/react';
-import type { PanelState } from '@openartifactsai/editor-kit/proposals';
+import { useSyncExternalStore } from 'react';
+import { WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
+import type { TuneDockSource } from '@openartifactsai/editor-kit/react';
+import type { DockPanel } from '@openartifactsai/editor-kit/tune';
+import type { CommentThread, Proposal, ProposalEffectView, ProposalsCapability, TextProposals, TextRange } from '@openartifactsai/runtime';
 import { Adopted, Remote, steps } from './changes.ts';
 import { createEffectView } from './effect.ts';
 import { textPanels, type TextPanel } from './panel.ts';
+import { offerDesk } from './tune-desk.ts';
 import type { CreatePanels } from './tuning.ts';
 
-function noteOf(proposal: Proposal, state: PanelState, stands: boolean, enabled: (id: string) => boolean, unsure: string): { text: string; tone?: 'plain' | 'problem' } | null {
-  if (state.problem) return { text: state.problem, tone: 'problem' };
-  if (state.unsure > 0) return { text: unsure };
-  if (state.news) return { text: state.news };
-  if (!state.last || state.dirty) return null;
-  const { inputs } = state.last;
-  // Nothing in it: it was adopted, but at what is not on record any more.
-  const words = Object.keys(inputs).length === 0 ? '' : adoptedWords(proposal.controls.filter((control) => enabled(control.id)), inputs);
-  return { text: [stands ? '已采纳' : '上次采纳', words].filter(Boolean).join(' · ') };
-}
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-type Key = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; preventDefault(): void };
-
-function Panel({ panel, onKey }: { panel: TextPanel; onKey(event: Key): void }) {
-  const state = useSyncExternalStore(panel.subscribe, panel.state);
-  const proposal = panel.proposal();
-  const atRest = proposal.controls.every((control) => same(state.inputs[control.id], (state.adopted ?? {})[control.id] ?? control.value));
-  return (
-    <TunePanel
-      title={proposal.title}
-      controls={proposal.controls}
-      inputs={state.inputs}
-      presets={proposal.presets}
-      note={noteOf(proposal, state, panel.stands(), panel.isEnabled, panel.unsure)}
-      busy={state.busy}
-      isEnabled={panel.isEnabled}
-      canAdopt={state.ready && !state.busy}
-      canReset={state.dirty || !atRest}
-      onInput={(id, value) => panel.set({ [id]: value })}
-      onPreset={panel.set}
-      onAdopt={() => void panel.adopt()}
-      onReset={panel.reset}
-      onKeyDown={onKey}
-    />
-  );
-}
-
-interface OpenProps {
-  id: string;
-  open(id: string): { panel: TextPanel | null; close(): void };
-  onKey(event: Key): void;
-  /** 面板所在的气泡换了位置或大小。 */
-  covering(card: Element | null): void;
-}
-
-/** 画在屏幕上的时候开着它那一块；离开屏幕就关掉、收起效果。 */
-function Open({ id, open, onKey, covering }: OpenProps) {
-  const [panel, setPanel] = useState<TextPanel | null>(null);
-  const node = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const opened = open(id);
-    setPanel(opened.panel);
-    return opened.close;
-  }, [id, open]);
-  // 气泡装进面板以后还会长高（手机上是往上长）：跟着它量，不只认第一次摆好的位置。
-  useEffect(() => {
-    const card = node.current?.closest('[data-comment-card]');
-    if (!card) return;
-    const observer = new ResizeObserver(() => covering(card));
-    observer.observe(card);
-    return () => {
-      observer.disconnect();
-      covering(null);
-    };
-  }, [panel, covering]);
-  return <div ref={node}>{panel ? <Panel panel={panel} onKey={onKey} /> : null}</div>;
-}
-
-const NONE: readonly never[] = [];
 
 export function createTunePanels(host: ProposalsCapability & { text: TextProposals }): CreatePanels {
-  const subscribe = (listener: () => void): (() => void) => host.onChange(listener);
-  const useList = (): readonly Proposal[] => useSyncExternalStore(subscribe, host.list);
-
-  return ({ page, view, preview, text, tools, setAside }) => {
+  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
     /** 开着的那一块。 */
     let current: TextPanel | null = null;
+    /** 面板清单：宿主每问一次给一份新的，这里留着同一份到它变了为止（标记照它画）。 */
+    let shelf = host.shelf();
+    const shelved = new Set<() => void>();
+    const unshelve = host.onChange(() => {
+      shelf = host.shelf();
+      for (const listener of [...shelved]) listener();
+      listed();
+    });
     const effect = createEffectView({
       page,
       source: view.dom.parentElement!,
@@ -109,25 +45,138 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         view.focus();
       },
     });
-    const covering = (card: Element | null): void => effect.setCover(card && (() => card.getBoundingClientRect()));
     /** 画上效果的同一刻让批注的标记让开，收起的同一刻放回来。 */
     const draw = (next: ProposalEffectView | null): void => {
       effect.show(next);
       setAside(next !== null);
     };
-    const open = (id: string): { panel: TextPanel | null; close(): void } => {
+    const watchers = new Set<() => void>();
+    const changed = (): void => {
+      for (const watcher of [...watchers]) watcher();
+    };
+    const proposalOf = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
+    const threads = (): readonly CommentThread[] => comments.store.getState().threads;
+    /** 一条批注现在指着哪段字。 */
+    const rangeOf = (thread: string): TextRange | null => {
+      const anchor = threads().find((one) => one.id === thread)?.anchor ?? shelf?.panels.find((one) => one.thread === thread)?.anchor;
+      return anchor ? (tools?.locate(view.state.doc.toString(), anchor) ?? null) : null;
+    };
+
+    const open = (id: string): DockPanel | null => {
+      // 看着旧版本时效果画不出来：先回到现在。
+      leaveVersion();
       const panel = panels.open(id, { show: draw });
+      if (!panel) return null;
       current = panel;
+      const stop = panel.subscribe(changed);
       return {
-        panel,
+        state: panel.state,
+        enabled: (control, inputs) => host.isEnabled(id, control, inputs),
+        stands: panel.stands,
+        restChanges: panel.restChanges,
+        set: (control, value) => panel.set({ [control]: value }),
+        preset: panel.set,
+        hold: () => {},
+        adopt: () => void panel.adopt(),
+        reset: panel.reset,
         close() {
+          stop();
           if (current !== panel) return;
           current = null;
-          panel?.close();
+          panel.close();
           draw(null);
         },
       };
     };
+
+    const source: TuneDockSource = {
+      subscribe(watcher) {
+        watchers.add(watcher);
+        const stops = [
+          host.onChange(watcher),
+          comments.store.subscribe((state, before) => {
+            if (state.threads !== before.threads || state.available !== before.available) watcher();
+          }),
+        ];
+        return () => {
+          watchers.delete(watcher);
+          for (const stop of stops) stop();
+        };
+      },
+      shelf: () => shelf,
+      selected() {
+        // 预览里没有自己的光标：编辑框里剩下的那个说明不了什么。
+        if (!preview.hidden) return new Set();
+        const { from, to } = view.state.selection.main;
+        return new Set((shelf?.panels ?? []).filter((panel) => {
+          const range = rangeOf(panel.thread);
+          return range !== null && range.from <= to && range.to >= from;
+        }).map((panel) => panel.thread));
+      },
+      proposal: proposalOf,
+      threads,
+      canEdit: () => true,
+      canComment: () => comments.canComment(),
+      version: () => host.version(),
+      content: () => text.raw(),
+      open,
+      see: (id) => void host.see(id),
+      redo: (id) => host.askRedo(id),
+      forget: panels.forget,
+      async wish(words) {
+        const whole = comments.wholeArtifact();
+        let thread: CommentThread;
+        try {
+          thread = await capability.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(whole!), location: {}, text: words, wants: 'panel' });
+        } catch {
+          return false;
+        }
+        // 没送到的批注上看得出来，那一行给「再发一次」。
+        if (comments.canSendToAgent()) await comments.sendToAgent(thread.id);
+        return true;
+      },
+      resend: (thread) => void comments.sendToAgent(thread),
+      goThread(id) {
+        const thread = threads().find((one) => one.id === id);
+        if (thread) comments.show(thread);
+      },
+      avoid(id) {
+        const panel = proposalOf(id);
+        const range = panel && preview.hidden ? rangeOf(panel.thread) : null;
+        if (!range) return null;
+        const [from, to] = [view.coordsAtPos(range.from), view.coordsAtPos(range.to)];
+        const around = view.contentDOM.getBoundingClientRect();
+        return from && to ? { x: around.left, y: from.top, w: around.width, h: to.bottom - from.top } : null;
+      },
+      unsure: host.text.words.unsure,
+      /** 焦点在面板上时撤销键也退正文的。 */
+      onKeyDown(event) {
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
+        event.preventDefault();
+        if (!composing()) steps[event.shiftKey ? 'redo' : 'undo'](view);
+      },
+    };
+
+    /** 让打开某一块面板的那个办法（外框接上时给）。 */
+    let openPanel: (id: string) => void = () => {};
+    /** 面板说的那段字露不出来就滚过去；露着的不动。 */
+    const reveal = (id: string): void => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const panel = proposalOf(id);
+        const range = panel && rangeOf(panel.thread);
+        if (!range) return;
+        const now = sheet();
+        const [box, around] = [now.box(range), now.scroller.getBoundingClientRect()];
+        if (!box || (box.top >= around.top && box.bottom <= around.bottom)) return;
+        now.scroller.scrollTop += box.top - around.top - around.height * 0.3;
+      }));
+    };
+    const withdraw = offerDesk({
+      source,
+      cover: (cover) => effect.setCover(cover),
+      reveal,
+      opener: (next) => void (openPanel = next),
+    });
 
     // 人打字、别人的改动进来：从正文的更新里认。套别人改动的那一下里同步核心还没记完账，排到它后面。
     view.dispatch({
@@ -136,6 +185,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
           const changes = update.transactions.filter((tr) => tr.docChanged);
           if (changes.some((tr) => tr.annotation(Remote))) queueMicrotask(() => panels.remote());
           if (changes.some((tr) => !tr.annotation(Remote) && !tr.annotation(Adopted))) panels.typed();
+          if (update.docChanged || update.selectionSet) queueMicrotask(changed);
         }),
       ),
     });
@@ -149,27 +199,24 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     // 换了编辑、预览：等滚动停到原处了按现在的样子画。
     const modes = new MutationObserver(() => requestAnimationFrame(() => effect.redraw()));
     modes.observe(preview, { attributes: true, attributeFilter: ['hidden'] });
-    /** 焦点在面板上时撤销键也退正文的。 */
-    const onKey = (event: Key): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
-      event.preventDefault();
-      if (!composing()) steps[event.shiftKey ? 'redo' : 'undo'](view);
-    };
 
     return {
-      useThreadPanels(thread: CommentThread) {
-        const proposal = useList().findLast((one) => one.thread === thread.id);
-        if (!proposal) return NONE;
-        // 跟在时间上最近的那条助手消息下面：方案和它说的话是一起存的。
-        const at = Date.parse(proposal.at);
-        const near = thread.messages
-          .filter((message) => message.author.kind === 'agent')
-          .reduce<CommentThread['messages'][number] | null>((best, message) => (best && Math.abs(Date.parse(best.at) - at) <= Math.abs(Date.parse(message.at) - at) ? best : message), null);
-        return [{ key: proposal.id, after: near?.id ?? null, node: <Open id={proposal.id} open={open} onKey={onKey} covering={covering} /> }];
+      openPanel: (id) => openPanel(id),
+      usePinPanel(thread) {
+        const seen = useSyncExternalStore((listener) => {
+          shelved.add(listener);
+          return () => shelved.delete(listener);
+        }, () => shelf);
+        const panel = seen?.panels.find((one) => one.thread === thread && !one.adopted);
+        return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
       },
-      usePanelArea(thread) {
-        const list = useList();
-        return thread !== null && list.some((one) => one.thread === thread) ? null : undefined;
+      panelAt(range) {
+        // 没采纳的排在前面，先认它。
+        const found = shelf?.panels.find((panel) => {
+          const about = rangeOf(panel.thread);
+          return about !== null && about.from <= range.to && about.to >= range.from;
+        });
+        return found ? () => openPanel(found.id) : null;
       },
       collapse() {
         current?.dismiss();
@@ -178,6 +225,8 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         modes.disconnect();
         view.contentDOM.removeEventListener('compositionend', composed);
         clearTimeout(composedSoon);
+        withdraw();
+        unshelve();
         current = null;
         panels.close();
         effect.destroy();

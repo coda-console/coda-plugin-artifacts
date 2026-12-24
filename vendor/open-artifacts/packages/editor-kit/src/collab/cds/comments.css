@@ -436,26 +436,9 @@
     --cds-fade-bottom: 0px;
   }
 }
-/* ---------- a proposal's panel (TunePanel.tsx) ---------- */
+/* ---------- a proposal's controls (TunePanel.tsx), drawn in the Adjust block (tune-block.css) ---------- */
 
 @layer components {
-  .cds-tune {
-    --tune-hit: var(--cds-h-control);
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: calc(0.75rem * var(--cds-rem-scale, 1));
-    padding: calc(0.625rem * var(--cds-rem-scale, 1)) var(--cds-pad-lg) 0;
-    border-radius: var(--cds-radius);
-    background: var(--cds-alpha-1);
-    font-size: var(--cds-font-size-footnote);
-    line-height: var(--cds-leading-footnote);
-    color: var(--cds-text-primary);
-  }
-  .cds-tune:focus { outline: none; }
-  /* The title and the presets share a row where they fit. */
-  .cds-tune-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cds-pad-sm) var(--cds-gap-sm); }
-  .cds-tune-title { font-weight: 600; overflow-wrap: anywhere; }
   /* Of no use the way another control stands: greyed out where it is. */
   .cds-tune-control { min-width: 0; }
   .cds-tune-control[data-off] { opacity: 0.4; }
@@ -505,7 +488,7 @@
   .cds-tune-pad-axis { position: absolute; top: -8px; left: -8px; width: 16px; height: 16px; border-radius: 999px; outline: none; }
   .cds-tune-pad-axis:first-child { background: var(--cds-fill-accent); box-shadow: 0 0 0 2px #fff, 0 1px 4px 2px rgb(0 0 0 / 0.2); }
 
-  :is(.cds-tune, .cds-tune-block) input[type="radio"] { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+  .cds-tune-block input[type="radio"] { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
   .cds-tune-segments { display: flex; padding: 2px; border-radius: var(--cds-radius); background: var(--cds-fill-control); }
   .cds-tune-segment { position: relative; display: flex; flex: 1; min-width: 0; min-height: calc(var(--tune-hit) - 4px); align-items: center; justify-content: center; padding: 0 var(--cds-pad-sm); border-radius: calc(var(--cds-radius) - 2px); text-align: center; cursor: var(--cds-cursor-interactive); }
   .cds-tune-segment[data-on] { background: var(--cds-surface-3); box-shadow: 0 0 0 1px var(--cds-border), 0 1px 2px rgb(0 0 0 / 0.08); }
@@ -544,48 +527,13 @@
   .cds-tune-text:focus { box-shadow: var(--cds-focus-shadow); }
 
   .cds-tune-presets { display: flex; flex-wrap: wrap; gap: var(--cds-pad-xs); }
-  .cds-tune .cds-tune-button { font-size: inherit; }
 
-  /* The buttons stay in sight while a tall panel scrolls in its card. */
-  .cds-tune-foot {
-    display: flex;
-    min-height: 2.5rem;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cds-gap-sm);
-    position: sticky;
-    /* Down over the scrolling region's own padding, or what scrolls shows under the buttons. */
-    bottom: calc(-1 * max(8px, var(--cds-pad-md)));
-    margin: 0 calc(-1 * var(--cds-pad-lg));
-    /* Below: the depth of the region's fade (`scroll-fade-size-4`), so it does not reach the buttons. */
-    padding: var(--cds-pad-xs) var(--cds-pad-lg) calc(var(--spacing) * 4);
-    border-radius: 0 0 var(--cds-radius) var(--cds-radius);
-    background: linear-gradient(var(--cds-alpha-1), var(--cds-alpha-1)), var(--cds-comment-card-bg, var(--cds-surface-2));
-  }
-  /* More controls under the buttons: a line they go under, and a word beside the buttons. */
-  .cds-tune-foot::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--cds-border-strong); opacity: 0; transition: opacity var(--cds-dur-fast); }
-  .cds-tune-foot[data-more]::before { opacity: 1; }
-  /* The buttons stay over the bottom of the region: a control scrolled or tabbed to stops short of them (TunePanel.tsx
-     measures them). On the controls only, so the buttons themselves are never taken for hidden. */
-  .cds-tune-control, .cds-tune-control * { scroll-margin-bottom: var(--cds-tune-foot, 0px); }
-  .cds-tune-more { position: relative; display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; background: none; color: var(--cds-text-secondary); font: inherit; font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); cursor: var(--cds-cursor-interactive); outline: none; }
-  .cds-tune-more::before { content: ""; position: absolute; inset: -14px -8px; border-radius: var(--cds-radius); }
-  .cds-tune-more:focus-visible::before { box-shadow: var(--cds-focus-shadow); }
-  .cds-tune-answer { flex-shrink: 0; margin-inline-start: calc(-1 * var(--cds-pad-sm)); }
-  /* Beside the buttons, so a line that comes and goes does not move the controls under a finger. */
-  .cds-tune-note { flex: 1; min-width: 0; font-size: var(--cds-font-size-caption); line-height: 1.35; color: var(--cds-text-muted); overflow-wrap: anywhere; }
   .cds-tune-problem { color: var(--cds-text-danger); }
   .cds-tune-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: var(--cds-pad-xs); }
 
   /* Fingers: every control takes a press at least 44 px tall. */
   @media (pointer: coarse), (max-width: 480px) {
-    .cds-tune { --tune-hit: 44px; gap: 10px; }
-    /* The buttons keep their size; the press reaches past them. */
-    .cds-tune .cds-tune-button { position: relative; min-height: 32px; min-width: 44px; }
-    .cds-tune .cds-tune-button::before { content: ""; position: absolute; inset: -6px -3px; }
     .cds-tune-presets { gap: var(--cds-pad-sm); }
-    .cds-tune-top { row-gap: var(--cds-pad-md); min-height: 32px; }
-    .cds-tune-foot { min-height: 52px; }
     .cds-tune-slider { height: 44px; margin-block: -10px; }
     /* What a slider runs between is told beside its name: a line saved for the board. */
     .cds-tune-field:has(> .cds-tune-ends) { display: grid; grid-template: "name ends" "track track" / auto minmax(0, 1fr); column-gap: var(--cds-gap-sm); align-items: baseline; }

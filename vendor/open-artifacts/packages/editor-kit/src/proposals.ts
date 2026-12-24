@@ -531,6 +531,29 @@ export class ProposalPanel<A extends AdoptionOf> {
     return undefined;
   }
 
+  /**
+   * Whether the settings the controls rest at change the artifact as it is now, over what stands adopted taken back.
+   * Worked out, never drawn. `null`: cannot be told just now.
+   */
+  async restChanges(): Promise<boolean | null> {
+    await this.opening;
+    await this.running;
+    await this.learn();
+    const { format, book } = this.deps;
+    const host = this.deps.host();
+    const now = format.now();
+    if (!host || !now || this.closed || this.state.dirty) return null;
+    const start = book.startFor(this.proposal.id, now);
+    try {
+      const effect = await host.compute(this.proposal.id, restOf(this.proposal, this.state.adopted), start.artifact, format.settle ? { settle: format.settle } : {});
+      if (this.closed || format.now() !== now) return null;
+      return Object.keys(format.overNow(effect.changes, start, now)).length > 0;
+    } catch {
+      // Whatever is wrong with it shows once a control is moved.
+      return null;
+    }
+  }
+
   /** Moves controls; the effect follows. */
   set(inputs: ProposalInputs): void {
     if (this.state.busy) return;
