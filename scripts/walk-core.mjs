@@ -188,6 +188,11 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
         // 开着层、块时滑的是它们下面的内容，藏不藏不在这一条里查。
         if (before.layers.length || before.blocks.length || !now.all) return;
         if (typing) return;
+        // 每一支走到过几次记下来：一次都没走到的检查等于没查。
+        const down = from && to ? to.y - from.y : 0;
+        if (!from) count(report, '滑动查·白板');
+        else if (down >= 16) count(report, '滑动查·文档往下');
+        else if (down <= -32) count(report, '滑动查·文档往回');
         if (from && to) {
           // 文档看正文往哪边滚了多少：往下才藏，往回就出；到顶、到底也出。
           const d = to.y - from.y, end = to.y <= 0 || to.y >= to.max - 1;
@@ -253,11 +258,11 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       const spent = (inplace && !(await session.inplace())) || (tool && !before.layers.length && !(await session.tool()));
       if (topmost && !spent && stays([...after.layers, ...after.blocks], [topmost]).length) await red('Esc 没收掉最上面的', topmost.key);
     }
-    // 文档里点一下空白：藏着的要叫出来，再点收起。开着层时这一下先收层。
+    // 文档预览时点一下正文或空白：藏着的要叫出来，再点收起。开着层时这一下先收层。
     if (config.touch && ['blank', 'item', 'menu'].includes(kind) && (await ev('window.__walk.scrolled()')) !== null) {
-      if (kind === 'blank' && !before.layers.length && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing())
-        && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点空白没叫出来', `点了空白处，还藏着 ${after.hidden.hidden} 样`);
-      // 点正文、长按松手收不收规则没说：收了就当是人收的，不算没回来。
+      if (kind !== 'menu' && !before.layers.length && !after.layers.length && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing())
+        && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点正文没叫出来', `点了${kind === 'item' ? '正文' : '空白处'}，还藏着 ${after.hidden.hidden} 样`);
+      // 点收起的是人（长按松手带出点击也算上，规则没说），不算没回来。
       if (before.hidden.hidden === 0 && after.hidden.hidden > 0) tapped = true;
     }
     if (kind === 'blank' && before.layers.length) {

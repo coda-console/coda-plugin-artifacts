@@ -39,6 +39,23 @@ export const PLANTS = [
     pin.innerHTML += '<b style="position:absolute;left:-11px;top:-11px;width:44px;height:44px"></b>';
     ${config.root}.append(pin);
   })()` },
+  // 正文滚出去一截的标记，也不许红。
+  { rule: '点按太小', as: '（滚出去一截不算）', not: true, about: /滚出/, pose: 'long', run: (config) => `(() => {
+    const box = [...${config.root}.querySelectorAll(${JSON.stringify(config.scrolls)})].find((one) => one.scrollHeight > one.clientHeight + 40);
+    const pin = document.createElement('div');
+    pin.setAttribute('data-pin', 'edge'); pin.setAttribute('aria-label', '滚出'); pin.textContent = '钉';
+    pin.style.cssText = 'position:absolute;width:22px;height:22px;font-size:13px;z-index:9;left:60px;top:' + (box.scrollTop + box.clientHeight - 24) + 'px';
+    pin.innerHTML += '<b style="position:absolute;left:-11px;top:-11px;width:44px;height:44px"></b>';
+    box.firstElementChild.style.position = 'relative';
+    box.firstElementChild.append(pin);
+    pin.style.top = (pin.offsetTop - (pin.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) - 2) + 'px';
+  })()` },
+  { rule: '点了没反应', as: '（编辑模式里）', pose: 'editing', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子') }], click: '种子' },
+  // 文档那一支的滑动检查。
+  { rule: '手指按着没藏', as: '（文档）', touch: true, swipe: true, pose: 'long', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:1!important;visibility:visible!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
+  { rule: '往回滑了没回来', touch: true, swipe: true, dy: 80, pose: 'middle', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:0!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
+  { rule: '抬手没回来', as: '（文档到顶）', touch: true, pose: 'away' },
+  { rule: '抬手没回来', as: '（文档滚到中间不算）', touch: true, not: true, pose: 'middle', run: (config) => `${config.root}.classList.add('away')` },
   { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
   { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
   { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },
@@ -58,7 +75,7 @@ export const PLANTS = [
   { rule: '只是看却改了内容', about: /关闭/, as: '（编辑模式里）', pose: 'editing', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('关闭') }], click: '关闭', run: (config) => `(() => { ${config.root}.querySelector(${JSON.stringify(config.host)}).lastElementChild.addEventListener('click', ${config.mutate}); })()` },
   // 手里拿着工具，Esc 既没放下工具也没收块。
   { rule: 'Esc 没收掉最上面的', as: '（拿着工具）', pose: 'tool', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:20%', html: '不理 Esc', apart: true }], esc: true, run: () => `window.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopImmediatePropagation(); }, true)` },
-  { rule: '点空白没叫出来', touch: true, blank: true, pose: 'away', run: () => `window.addEventListener('click', (e) => e.stopImmediatePropagation(), true)` },
+  { rule: '点正文没叫出来', touch: true, blank: true, pose: 'away', run: () => `window.addEventListener('click', (e) => e.stopImmediatePropagation(), true)` },
   { rule: '块超高', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:60%', html: '很高' }] },
   // 影子根里面的东西也要摸得到。
   { rule: '点按太小', as: '（影子根里）', about: /影子/, put: [layer('<div class="holder"></div>')], run: (config) => `(() => { const root = ${config.root}.querySelector('.holder').attachShadow({ mode: 'open' }); root.innerHTML = '<button aria-label="影子" style="width:14px;height:14px;padding:0">影</button>'; })()` },
@@ -90,7 +107,7 @@ export async function selftest({ open, start, touch }) {
       const at = points.find((one) => !one.item);
       const target = plant.click && state.cands.find((one) => one.name === plant.click);
       if (plant.click && !target) report.reds.set('?', { rule: '自检：种下的按钮没枚举到', what: plant.click });
-      else await walker.act(target ? { kind: 'click', target, focus: '' } : plant.esc ? { kind: 'esc', focus: '' } : plant.blank ? { kind: 'blank', at, focus: '' } : { kind: 'swipe', at, dy: -80, focus: '' }, state);
+      else await walker.act(target ? { kind: 'click', target, focus: '' } : plant.esc ? { kind: 'esc', focus: '' } : plant.blank ? { kind: 'blank', at, focus: '' } : { kind: 'swipe', at, dy: plant.dy ?? -80, focus: '' }, state);
     } else await walker.look(state);
     const reds = [...report.reds.values()];
     // `not`：这一样本来没毛病，认出来反而是查法错了。

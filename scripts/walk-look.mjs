@@ -17,7 +17,7 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
   if (!touch && which === 'phone') await top.call('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false });
   const reset = () => ev(`(() => { const a = ${app}; a.still = true; a.set({ file: '${file}', device: '${deviceOf(touch, size.width)}' }); a.count(2); })()`);
   // 两样不算产品的东西先去掉：样子页自带的切换条（会盖在页面上）；覆盖式滚动条滚过以后还亮着的那一会儿（会吃掉右缘一条）。
-  await ev(`(() => { const s = document.createElement('style'); s.textContent = '*{scrollbar-width:none!important}.pv{display:none!important}'; document.head.append(s); })()`);
+  await ev(`(() => { const s = document.createElement('style'); s.textContent = '*{scrollbar-width:none!important;caret-color:transparent!important}.pv{display:none!important}'; document.head.append(s); })()`);
   await reset();
   await sleep(700); // 样子页开头有一下定时的收起
   const config = {
@@ -56,6 +56,9 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
       editing: () => ev(`${app}.set({ file: 'note', edit: true })`),
       tool: () => ev(`${app}.set({ tool: 'pen' })`),
       away: () => ev(`(() => { ${app}.set({ file: 'note' }); ${app}.page.classList.add('away'); })()`),
+      // 够长、滚得动的一篇：停在顶上，或滚到中间。
+      long: () => ev(`(() => { const a = ${app}; a.set({ file: 'note', docs: { ...a.S.docs, note: a.S.docs.note + '\\n\\n又一段。'.repeat(60) } }); })()`),
+      middle: () => ev(`(() => { const a = ${app}; a.set({ file: 'note', docs: { ...a.S.docs, note: a.S.docs.note + '\\n\\n又一段。'.repeat(60) } }); const box = a.page.querySelector('.docbox'); box.scrollTop = 300; })()`),
     },
     fingerprint: () => ev(`JSON.stringify([${app}.S.board, ${app}.S.docs])`),
     async resize(next) {
@@ -66,7 +69,7 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
     },
     events: {
       newPanel: () => ev(`(${app}.arrive(), true)`),
-      agentEdit: () => ev(`(() => { const a = ${app}, S = a.S; if (S.file !== 'note') return false; a.set({ docs: { ...S.docs, note: S.docs.note + '\\n\\n助手补了一句。' } }); })()`),
+      agentEdit: () => ev(`(() => { const a = ${app}, S = a.S; if (S.file === 'note') return void a.set({ docs: { ...S.docs, note: S.docs.note + '\\n\\n助手补了一句。' } }); const moved = S.board.items.find((x) => x.k !== 'ink' && !x.lock); if (S.file !== 'plan' || !moved) return false; a.set({ board: { ...S.board, items: S.board.items.map((x) => (x === moved ? { ...x, x: x.x + 24 } : x)) } }); })()`),
       deleteThread: () => ev(`(() => { const a = ${app}, S = a.S, gone = S.threads[0]; if (!gone) return false; a.set({ threads: S.threads.filter((t) => t !== gone), blocks: S.blocks.filter((b) => b.id !== gone.block), layer: null }); })()`),
       resetFile: reset,
     },

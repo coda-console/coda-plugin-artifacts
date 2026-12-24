@@ -216,8 +216,10 @@ function install(config, rootOf) {
       }));
       // 白板上连热区划出画面一截的标记也不量（板能拖过来）。文档拖不了左右，照量。
       const off = one.zone === 'content' && scrolled() === null && around.some((r) => r.left < page.left || r.top < page.top || r.right > page.right || r.bottom > page.bottom);
-      // 在能滚的地方滚出去一半的不量。
-      const cut = scroller(el) && (clip(el).h < h - 1 || clip(el).w < w - 1);
+      // 在能滚的地方滚出去一半的不量；热区跟着滚出去一截的也一样。
+      const roll = scroller(el);
+      const view = roll && roll.scrollHeight > roll.clientHeight + 1 ? clip(roll) : null;
+      const cut = roll && (clip(el).h < h - 1 || clip(el).w < w - 1 || (view !== null && around.some((r) => r.top < view.y0 - 1 || r.bottom > view.y1 + 1)));
       if ((!tall || !wide) && !cut && !covered && !off) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
       // 内容上的标记跟着内容走，划出画面一半不算。
       if (one.zone !== 'content' && !scroller(el) && (clip(el).w < w - 1 || clip(el).h < h - 1)) say('按钮被切', one.key);

@@ -73,7 +73,8 @@ try {
     for (const red of reds) console.log(`✗ ${red.rule}：${red.what}　×${red.count}　（红在 ${red.size}）${red.shot ? `　图 ${red.shot}` : ''}\n  重放：--format=${format} --size=${size.width}x${size.height}${touch ? ' --ios' : ''} --seed=${red.seed} --steps=${red.step}\n  ${red.path.join(' → ') || '（开页就是这样）'}`);
     console.log(`${reds.length} 条红；账在 ${join(out, 'report.json')}`);
     // 一样都没走到，多半是记号变了、没摸着东西：当作没过。
-    const missing = ['点 opens', '点 goto', '点在 layer', '点在 block'].filter((name) => !report.counts[name]);
+    const swipes = !touch ? [] : format === 'doc' ? ['滑动查·文档往下', '滑动查·文档往回'] : ['滑动查·白板'];
+    const missing = ['点 opens', '点 goto', '点在 layer', '点在 block', ...swipes].filter((name) => !report.counts[name]);
     if (missing.length && report.steps >= 100) console.log(`✗ 一次都没走到：${missing.join('、')}`);
     failed = reds.length > 0 || (missing.length > 0 && report.steps >= 100);
   }
