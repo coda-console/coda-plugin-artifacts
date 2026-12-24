@@ -1108,8 +1108,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 操作 | 输入 | 回答 |
 | --- | --- | --- |
-| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, operation?, proposal?, inputs?, elements, meta }` |
-| `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。这一版带操作编号、是采纳方案的，另带 `operation`、`proposal`、`inputs`。没有这一版报 `not_found` |
+| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, operation?, proposal?, thread?, inputs?, elements, meta }` |
+| `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。这一版带操作编号、是采纳方案的，另带 `operation`、`proposal`、`inputs`，有记录时带批注编号 `thread`。没有这一版报 `not_found` |
 | `compare` | `{ file, from, to }` | `{ file, from, to, added, removed, changed, meta }`：`added`、`removed` 是元素摘要；`changed` 是 `[{ id, type, fields: [{ field, before, after }] }]`；`meta` 是 `board/meta` 的 `{ fields }`（没改为 null）。字段值的 JSON 超过 300 字时只写长度 |
 | `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。当前锁着的元素被跳过时另带 `skippedLocked`（元素编号的数组，见第 12 节；没有被跳过的就没有这个键）。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
 
@@ -1256,7 +1256,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 助手侧：采纳告知
 
-这个会话给的方案被人采纳（第 14 节，记录里的 `proposalSession` 是它），它下一次读、写的结果里带 `adoptNotice`：`{ message, adopted: [{ proposal: { id, title }, inputs, version, at, operation, changed, item? }], total }`，列最近 5 次，`total` 是还没听过的总数。和读取位置一样，下一次调用到达才算听过（记在 `runtime.json` 的 `heard`），中途退出只会重复告知；内容没取到的那一次不算说过。取值读不出的那一项是 `inputs: null, inputsUnreadable: true`，`message` 里写「取值读不出来了」。
+这个会话给的方案被人采纳（第 14 节，记录里的 `proposalSession` 是它），它下一次读、写的结果里带 `adoptNotice`：`{ message, adopted: [{ proposal: { id, title }, thread?, inputs, version, at, operation, changed, item? }], total }`，列最近 5 次，`total` 是还没听过的总数。`thread` 是采纳时记下的批注编号，旧记录没有时省略。和读取位置一样，下一次调用到达才算听过（记在 `runtime.json` 的 `heard`），中途退出只会重复告知；内容没取到的那一次不算说过。取值读不出的那一项是 `inputs: null, inputsUnreadable: true`，`message` 里写「取值读不出来了」。
 
 别的会话从 `changeNotice` 里看到：采纳的版本单独成组，组上带 `proposal`，`message` 里写「人采纳了方案「标题」」。超过 5 组时，采纳的组另外保留（最近 5 个），不被挤掉。
 
@@ -1369,7 +1369,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `operation`、`basis`、`writes` 必给；`proposal`、`inputs` 可不给（`inputs` 只能和 `proposal` 一起给）。`writes` 写法同第 3 节，只能写进文件的文档。
 - 记为 `person` 和 `session`。依据要和现在的版本**完全相等**（先把磁盘上的外部改动并进来再比）：不等回 409 `stale`，带 `current`，什么都不写；同一编号可以拿新依据重算后再交。
 - `basis.log` 是快照里的 `log`（第 3 节），可不给。给了且和现在这本版本记录的编号不一样（记录换过、版本号又对上了）同样回 `stale`，这时 `current` 可能等于 `basis.version`；不给就只比版本号。
-- 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
+- 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, thread, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
 - 写成后调 `proposals.adopted(文件编号, 方案编号)`，让方案的存储通知开着的页面；采纳本身只在版本记录里（第 15 节）。它出错只留警告，不让提交失败。事后认出来的重交不再调。
 - 同一编号、同样内容（`writes`、`proposal`、`inputs`、`session`；不含依据）再交：回原来的回执，不重复写。内容不同回 409 `operation_reused`。文件已经被移走、载入不了时，只凭版本记录认重交，照样回原来的回执。
 
@@ -1377,10 +1377,10 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ```json
 { "operation": "c-5f1a…", "version": 8, "at": "2026-12-23T08:00:00.000Z", "actor": "person", "session": "<会话>",
-  "changed": ["elements/e3"], "proposal": { "id": "pr-1", "title": "间距" }, "inputs": { "gap": 24 } }
+  "changed": ["elements/e3"], "proposal": { "id": "pr-1", "title": "间距" }, "thread": "t-1", "inputs": { "gap": 24 } }
 ```
 
-`inputs` 读不出来时（大字段丢了或坏了）是 `inputs: null, inputsUnreadable: true`。`changed` 是整批前后不一样的进文件的文档：一批里改了又改回、新建又删掉、删掉又原样建回的不列。`version` 是写成后的版本号；取值和现在一样时没有新版本，`changed` 为空、`version` 是原来的号。归到条目时另带 `item`。
+`inputs` 读不出来时（大字段丢了或坏了）是 `inputs: null, inputsUnreadable: true`。`changed` 是整批前后不一样的进文件的文档：一批里改了又改回、新建又删掉、删掉又原样建回的不列。`version` 是写成后的版本号；取值和现在一样时没有新版本，`changed` 为空、`version` 是原来的号。采纳时记下的 `thread` 是批注编号，批注或方案删掉后仍可从回执和版本记录查到。旧记录缺少 `thread` 时省略。归到交办条目时另带 `item`。
 
 ### `GET /files/<编号>/operations/<操作编号>`
 
@@ -1400,7 +1400,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 是给的那一刻内容是第几版（版本记录读不了时、以前存下的没有这个键）；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 记助手最近一次完整读到的版本，缺少完整读取记录时取交出时的版本（这时版本记录读不了就省略，旧方案也可能没有这个键）；没给算法的没有 `compute` 这个键。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
@@ -1423,8 +1423,8 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 | 函数 | 回答 |
 | --- | --- |
 | `list(id)` | `{ rev, proposals }`，先给的在前；文件没登记过抛 `not_found` |
-| `get(id, 方案编号)` | `{ id, title, session, item }`；没有这块为 `null`（提交用） |
-| `add(id, { thread, item, latest, session, panel, hold? })` | `{ id, item }`；`panel` 是 `checkProposal` 的结果。`hold` 为真另带 `keep()`、`drop()` |
+| `get(id, 方案编号)` | `{ id, title, thread, session, item }`；没有这块为 `null`（提交用） |
+| `add(id, { thread, item, latest, session, panel, readVersion?, hold? })` | `{ id, item }`；`panel` 是 `checkProposal` 的结果，`readVersion` 是协作层记下的完整读取版本。`hold` 为真另带 `keep()`、`drop()` |
 | `adopted(id, 方案编号)` | 这块被采纳了（提交已经写进版本记录）：`rev` 加一、推事件。写不进盘照样推；这块已经没了什么都不做 |
 | `see(id, 方案编号)` | `{ rev }`：人看过了。头一次才写、`rev` 加一、推事件；看过的、已经换掉或删掉的什么都不做 |
 | `threads(id)` | 有面板的批注线程编号（批注列表标记用，不读版本记录） |
@@ -1438,7 +1438,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
 - `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
-- 有增减、被采纳、被看过或报了问题时事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
+- 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
   - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`；版本记录读不了 `log_failed`，没记上。
@@ -1457,7 +1457,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
   - `pending` 是还没采纳的块数，`unseen` 是没看过的块数，都只数列出来的。
   - `onChange` 在清单变了时通知：面板有增减、被采纳、被看过，或批注关了、重开了、挪了。只回一句话不通知。
 - 看过没有记在面板记录上：新给的（含在原批注上换掉旧的）写 `seen: false`，`see(编号)` 记成看过；以前存下的记录没有这一项，按看过算。`see` 不抛错，没记上的蓝点还在。
-- 交出去的每块面板带着 `givenVersion`。界面说「内容变过了」要两样都成立：停着的取值在现在的内容上算得出改动，并且现在的版本比 `givenVersion` 新；没记版本的只看前一样。给了以后版本没变、默认取值就会改内容的面板，打开时直接画出效果（不写进文件）。版本记录清掉重来以后版本号从头数，这种面板要到号数超过原来的才会再说变过。
+- 面板列表的 `givenVersion` 用于比较：从盘上记着的版本起，越过连续的本会话助手写入，遇到别人写的版本或版本缺失就停下。界面说「内容变过了」要两样都成立：停着的取值在现在的内容上算得出改动，并且现在的版本比 `givenVersion` 新；没记版本的只看前一样。给了以后版本没变、默认取值就会改内容的面板，打开时直接画出效果（不写进文件）。版本记录清掉重来以后版本号从头数，这种面板要到号数超过原来的才会再说变过。
 - `askRedo(编号)` → `Promise<boolean>`，送没送到。不开新的通道：在那条批注里回一句「内容变过了，请照现在的样子重做这块面板」（`REDO_WORDS`），再走「发给助手」。
   - 进行中的再点是同一次。那句话已经是这条批注最后一句：送到过（投递记录里有它之后的 `told`）就直接回 `true`，没送到过只补送，不重发那句话。
   - 面板已经不在、批注关了，回 `false`，什么都不写。

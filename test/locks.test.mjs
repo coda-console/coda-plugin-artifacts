@@ -38,10 +38,11 @@ test('错误码 locked 登记在表里：409、不是 problem', () => {
 test('锁着的元素被助手 update、set、delete：各自整批拒绝（locked），同批别的合法写入也没写进去，版本号和状态文件都不变', async (t) => {
   const env = await baselineEnv(t);
   await setLock(env, 'e3', true);
-  const before = { version: await version(env), documents: (await env.buffer.snapshot(env.id)).documents, files: await stateFiles(env.state) };
   const e3 = await hashOf(env, 'e3');
   const e4 = await hashOf(env, 'e4');
   const data = (await env.call('read', { file: FILE, ids: ['e3'] })).full[0].data;
+  // 读取会更新完整读取版本；从备齐写入所需的读取之后核对状态。
+  const before = { version: await version(env), documents: (await env.buffer.snapshot(env.id)).documents, files: await stateFiles(env.state) };
   const attempts = {
     update: update('elements/e3', { text: '改锁着的' }, e3),
     set: { op: 'set', path: 'elements/e3', data: { ...data, text: '换锁着的' }, ifMatch: e3 },
