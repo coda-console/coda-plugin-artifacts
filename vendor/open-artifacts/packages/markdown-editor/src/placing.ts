@@ -18,7 +18,7 @@
  * - 历史里的位置上，现在的字正是要换掉的那几个，就照位置换。一个数、一个英文词是一个整体：别处把它接长了，就算它变了；换过去会和旁边
  *   别处写的接成一个的，也不换。记下改了哪几处时用的是同一个切法。
  * - 有哪处不是（别处改过、删掉过一截，连带冻住了），该动的又正好是这次采纳原来的全部几处，看整份正文认不认得出这一次采纳
- *   （{@link TextTurns}）：认得出，差的那几处按字补，整次换掉。
+ *   （{@link TextTurns}）：认得出，差的那几处按字补，整次换掉。这样换的几段切得和原来的几处不一样时，从此照这几段记。
  * - 不是全部，或认不出，只换位置上还是的那几处，别的不动。
  * 弹出的那一下就只动该动的（{@link deciding}），历史记下的正是真动过的几处；没照位置动的地方，更早的几步在那儿的位置也不作数了，一样冻住。
  *
@@ -49,7 +49,7 @@ interface Swap {
   put: string;
 }
 interface Memo {
-  /** 这次采纳改的全部几处，按先后；`cut` 是写进去的字，`put` 是原来的。先占位置的，换成平常的一步、或撤销时按字认过才有。 */
+  /** 这次采纳改的全部几处，按先后；`cut` 是写进去的字，`put` 是原来的。先占位置的，换成平常的一步、或撤销时按字认过才有；按字换过的可能重新切过。 */
   wrote: Swap[] | null;
   /** 还在生效的：`wrote` 里采纳或重做写进去、还没被撤销退掉的几处。 */
   live: readonly Swap[];
@@ -102,77 +102,156 @@ interface Picked {
   swap: Swap;
   hunks: Hunk[];
 }
+/** 排好的 `list` 里第 [low, high) 个前 `at` 个字都一样；接下去是 `piece` 的又是哪几个。 */
+const narrowed = (list: readonly string[], low: number, high: number, at: number, piece: string): [number, number] => {
+  if (piece === '') return [low, high];
+  const first = (from: number, fits: (one: string) => boolean): number => {
+    for (let to = high; from < to; ) {
+      const middle = (from + to) >> 1;
+      if (fits(list[middle]!.slice(at, at + piece.length))) to = middle;
+      else from = middle + 1;
+    }
+    return from;
+  };
+  const from = first(low, (one) => one >= piece);
+  return [from, first(from, (one) => one > piece)];
+};
+/**
+ * `found` 的 [from, to) 里，从每一段起往后凑，正好凑成 `aims` 的哪几个：第几个 → 凑到哪一段为止（两头断不开的是 0）。没有哪一个是这样开头的就停。
+ * `aims` 各不相同；`sound(start, end)`：这几段的两头是不是都断得开。
+ */
+const fitting = (found: readonly Swap[], from: number, to: number, aims: readonly Swap[], sound: (start: number, end: number) => boolean): Map<number, number>[] => {
+  /** 按换掉的、换上的字各排一遍；`rank`：第几个排在哪。 */
+  const sorted = (side: keyof Swap): { order: number[]; words: string[]; rank: Uint32Array } => {
+    const order = aims.map((_, n) => n).sort((a, b) => (aims[a]![side] < aims[b]![side] ? -1 : aims[a]![side] > aims[b]![side] ? 1 : 0));
+    const rank = new Uint32Array(aims.length);
+    order.forEach((n, at) => void (rank[n] = at));
+    return { order, words: order.map((n) => aims[n]![side]), rank };
+  };
+  const [cuts, puts] = [sorted('cut'), sorted('put')];
+  const out: Map<number, number>[] = [];
+  for (let start = from; start < to; start += 1) {
+    const mine = new Map<number, number>();
+    let [low, high, least, most, off, on] = [0, aims.length, 0, aims.length, 0, 0];
+    for (let end = start, more = true; more && end < to; ) {
+      const { cut, put } = found[end++]!;
+      [low, high] = narrowed(cuts.words, low, high, off, cut);
+      [least, most] = narrowed(puts.words, least, most, on, put);
+      [off, on, more] = [off + cut.length, on + put.length, false];
+      // 两边都是这样开头的：从少的那边一个一个看。还有更长的才接着凑。
+      const fewer = high - low < most - least;
+      const [order, first, last] = fewer ? [cuts.order, low, high] : [puts.order, least, most];
+      let exact = cuts.words[low]?.length === off && puts.words[least]?.length === on;
+      for (let at = first; at < last && (exact || !more); at += 1) {
+        const n = order[at]!;
+        if (fewer ? puts.rank[n]! < least || puts.rank[n]! >= most : cuts.rank[n]! < low || cuts.rank[n]! >= high) continue;
+        if (aims[n]!.cut.length > off || aims[n]!.put.length > on) more = true;
+        else {
+          exact = false;
+          // 头一次凑齐就算数：断不开的也不再往后凑。
+          if (!mine.has(n)) mine.set(n, sound(start, end) ? end : 0);
+        }
+      }
+    }
+    out.push(mine);
+  }
+  return out;
+};
 /**
  * `found` 里哪些正好是 `wanted` 的整处：位置上现在的字，就是要换掉的那几个字（重做时反过来看 `wanted`）。别处删掉了一半的、
  * 删光了又写上别的，都不是；别处在两截中间写了字（没碰掉一个字）的，几截合起来算一处。有几处换的是一样的字时，按先后配得最多的算。
  * `whole(start, end)`：这几段的两头是不是都断得开。
  */
 export const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing: boolean, whole: (start: number, end: number) => boolean): Picked[] => {
-  /** 同一截断不断得开只问一次：要翻正文。 */
-  const known = new Map<number, boolean>();
-  const sound = (start: number, end: number): boolean => {
-    const key = start * (found.length + 1) + end;
-    let answer = known.get(key);
-    if (answer === undefined) known.set(key, (answer = whole(start, end)));
-    return answer;
-  };
-  /** 从 `found` 的第 `start` 段起，正好凑成 `one` 的到哪一段为止；凑不成是 0。 */
-  const until = ({ cut, put }: Swap, start: number): number => {
-    if (!undoing) [cut, put] = [put, cut];
-    let [end, off, on] = [start, '', ''];
-    do [off, on] = [off + found[end]!.cut, on + found[end++]!.put];
-    while (end < found.length && (off !== cut || on !== put) && cut.startsWith(off) && put.startsWith(on));
-    return off === cut && on === put && sound(start, end) ? end : 0;
-  };
   const picked: Picked[] = [];
   const take = (swap: Swap, start: number, end: number): void => void picked.push({ swap, hunks: found.slice(start, end) });
+  /** `found` 的第 `at` 段自己就是 `wanted` 的第 `n` 处。 */
+  const is = (n: number, at: number): boolean => {
+    const [{ cut, put }, one] = [wanted[n]!, found[at]!];
+    return (undoing ? one.cut === cut && one.put === put : one.cut === put && one.put === cut) && whole(at, at + 1);
+  };
   // 多半只有一两处对不上：两头一处对一段的先配掉，中间剩下的才要挑。
   let [n, k, last, end] = [0, 0, wanted.length, found.length];
-  for (; n < last && k < end && until(wanted[n]!, k) === k + 1; [n, k] = [n + 1, k + 1]) take(wanted[n]!, k, k + 1);
-  while (last > n && end > k && until(wanted[last - 1]!, end - 1) === end) [last, end] = [last - 1, end - 1];
-  // 不挨着别的段、自己两头又断不开的，和谁合起来都配不上：先放一边。`open` 是中间剩下的那几段。
-  const alone = (at: number): boolean => found[at - 1]?.to !== found[at]!.from && found[at + 1]?.from !== found[at]!.to;
-  const open: number[] = [];
-  for (let at = k; at < end; at += 1) if (!alone(at) || sound(at, at + 1)) open.push(at);
-  const rows = last - n;
-  /** 中间的第 `i` 处从 `open` 的第 `j` 段起配掉几段；配不上是 0。 */
+  for (; n < last && k < end && is(n, k); [n, k] = [n + 1, k + 1]) take(wanted[n]!, k, k + 1);
+  while (last > n && end > k && is(last - 1, end - 1)) [last, end] = [last - 1, end - 1];
+
+  // 换的是一样的字的几处算一种：每一处是第几种。
+  const kinds = new Map<string, Map<string, number>>();
+  const aims: Swap[] = [];
+  const kind = wanted.slice(n, last).map((one) => {
+    const aim = undoing ? one : { cut: one.put, put: one.cut };
+    const same = kinds.get(aim.cut) ?? new Map<string, number>();
+    kinds.set(aim.cut, same);
+    if (!same.has(aim.put)) same.set(aim.put, aims.push(aim) - 1);
+    return same.get(aim.put)!;
+  });
+  const fits = fitting(found, k, end, aims, whole);
+  // 和谁都配不上的段、一个能配的也没有的处，先放一边：`open`、`asked` 是剩下的。
+  const [used, able] = [new Uint8Array(end - k), new Uint8Array(aims.length)];
+  fits.forEach((mine, at) => {
+    for (const [one, to] of mine) {
+      if (to === 0) continue;
+      able[one] = 1;
+      used.fill(1, at, to - k);
+    }
+  });
+  const open = [...used.keys()].filter((at) => used[at]);
+  const asked = [...kind.keys()].filter((at) => able[kind[at]!]);
+  const [rows, columns] = [asked.length, open.length];
+  /** 剩下的第 `i` 处从剩下的第 `j` 段起配掉几段；配不上是 0。 */
   const size = (i: number, j: number): number => {
-    const to = until(wanted[n + i]!, open[j]!);
-    return to > end ? 0 : Math.max(0, to - open[j]!);
+    const to = fits[open[j]!]!.get(kind[asked[i]!]!);
+    return to ? to - k - open[j]! : 0;
   };
   /**
-   * 从第 `i` 处、第 `j` 段往后配得最多时，剩下几处、几段没配上，叫它的差。几百处里通常只有几处对不上，所以不填整张表，从末尾起按差
-   * 一层一层往前找：`reach[d]` 记着每条斜线（`i - j` 不变）上，差不超过 `d` 的最靠前到哪个 `i`。同一条斜线上越靠前差越大，记一个就够；
-   * 差和离末尾那条斜线多远同奇偶，隔一条记一条。
+   * 从第 `i` 处、第 `j` 段往后配得最多时，剩下几处、几段没配上，叫它的差。同一条斜线（`i - j` 不变）上越靠前差越大。差至少是这条斜线
+   * 离末尾那条（`base`）多远，多出来的总是双数，叫它绕了几个来回：`reach[q]` 记着每条斜线上，绕不过 `q` 个来回的最靠前到哪个 `i`。
+   * 剩下的段通常照先后全配得上，一个来回也不用绕。先当最多绕 `most` 个来回来算，不够再加倍；绕不到的斜线不看。
    */
-  const base = rows - open.length;
-  const reach: Int32Array[] = [];
+  const base = rows - columns;
   const far = rows + 1;
-  /** 第 `d` 层从哪条斜线记起：出了界的不记。 */
-  const lowest = (d: number): number => base - d + 2 * Math.max(0, Math.ceil((d - rows) / 2));
-  const nearest = (d: number, diagonal: number): number => reach[d]?.[(diagonal - lowest(d)) / 2] ?? far;
+  const [left, right] = [Math.min(0, base), Math.max(0, base)];
+  let most = 0;
+  let reach: Int32Array[] = [];
+  /** 斜线 `diagonal` 上，差不超过 `d` 的最靠前到哪个 `i`。 */
+  const nearest = (d: number, diagonal: number): number => {
+    const q = (d - Math.abs(diagonal - base)) / 2;
+    return reach[q]?.[diagonal - left + most - q] ?? far;
+  };
   const within = (d: number, i: number, j: number): boolean => i >= nearest(d, i - j);
-  for (let d = 0; rows > 0 && open.length > 0 && !within(d - 1, 0, 0); d += 1) {
-    const low = lowest(d);
-    const layer = new Int32Array((Math.min(rows, base + d) - low >> 1) + 1);
-    for (let slot = 0; slot < layer.length; slot += 1) {
-      const diagonal = low + 2 * slot;
-      const least = Math.max(0, diagonal);
-      let i = d === 0 ? rows : Math.max(least, Math.min(nearest(d - 1, diagonal + 1) - 1, nearest(d - 1, diagonal - 1)));
-      for (; i > least; i -= 1) {
-        const many = size(i - 1, i - 1 - diagonal);
-        if (many === 0 || (many > 1 && !within(d - many + 1, i, i - 1 - diagonal + many))) break;
-      }
-      layer[slot] = i;
+  const measure = (): void => {
+    reach = [];
+    for (let q = 0; q <= most; q += 1) {
+      const layer = new Int32Array(right - left + 1 + 2 * (most - q)).fill(far);
+      reach.push(layer);
+      const from = left - most + q;
+      const fill = (diagonal: number): void => {
+        const d = Math.abs(diagonal - base) + 2 * q;
+        const least = Math.max(0, diagonal);
+        let i = d === 0 ? rows : Math.max(least, Math.min(nearest(d - 1, diagonal + 1) - 1, nearest(d - 1, diagonal - 1)));
+        for (; i > least; i -= 1) {
+          const many = size(i - 1, i - 1 - diagonal);
+          if (many === 0 || (many > 1 && !within(d - many + 1, i, i - 1 - diagonal + many))) break;
+        }
+        layer[diagonal - from] = i;
+      };
+      // 离末尾那条斜线近的先算。
+      for (let diagonal = base; diagonal >= from; diagonal -= 1) fill(diagonal);
+      for (let diagonal = base + 1; diagonal <= right + most - q; diagonal += 1) fill(diagonal);
     }
-    reach.push(layer);
+  };
+  let d = 0;
+  if (rows > 0 && columns > 0) {
+    const limit = Math.min(rows, columns);
+    for (measure(); !within(Math.abs(base) + 2 * most, 0, 0); measure()) most = Math.min(limit, most * 2 || 1);
+    for (d = Math.abs(base); !within(d, 0, 0); ) d += 2;
   }
-  // 照先后走一遍：能配、配了又不少配的就配，不然跳过一处，再不然跳过一段。
-  for (let [i, j, at, d] = [0, 0, k, reach.length - 1]; i < rows && j < open.length; ) {
+  // 照先后走一遍：能配、配了又不少配的就配，不然跳过一处，再不然跳过一段。放在一边的处当场跳过。
+  for (let [i, j, at] = [0, 0, 0]; i < rows && j < columns; ) {
     const usable = open[j] === at;
     const many = usable ? size(i, j) : 0;
     if (many > 0 && within(d - many + 1, i + 1, j + many)) {
-      take(wanted[n + i]!, at, at + many);
+      take(wanted[n + asked[i]!]!, k + at, k + at + many);
       [i, j, at, d] = [i + 1, j + many, at + many, d - many + 1];
     } else if (within(d - 1, i + 1, j)) [i, d] = [i + 1, d - 1];
     else {
@@ -184,46 +263,91 @@ export const intact = (found: readonly Hunk[], wanted: readonly Swap[], undoing:
   return picked;
 };
 
-/** 这几段（按先后，挨着的合起来看）两头是不是都断得开，没和旁边的字连成一个数、一个词。前后只看几十个字：没有更长的数。 */
-const apart = (doc: Text, whole: TextTurns['whole'], spans: readonly TextRange[]): boolean => {
+const NEAR = 64; // 看两头断不断得开时，前后只看这么多字：平常没有更长的数、更长的词
+/** 这几段（按先后，挨着的合起来看）两头是不是都断得开，没和旁边的字连成一个数、一个词。 */
+const apart = (text: string, whole: TextTurns['whole'], spans: readonly TextRange[]): boolean => {
   for (let n = 0; n < spans.length; n += 1) {
     const { from } = spans[n]!;
     while (spans[n + 1]?.from === spans[n]!.to) n += 1;
     const { to } = spans[n]!;
-    const low = Math.max(0, from - 64);
-    if (!whole(doc.sliceString(low, Math.min(doc.length, to + 64)), from - low, to - low)) return false;
+    const low = Math.max(0, from - NEAR);
+    if (!whole(text.slice(low, to + NEAR), from - low, to - low)) return false;
   }
   return true;
 };
 /** 从 `at` 起往后的字，和前面是断开的；一横紧跟在字母、数字后面不算负号，那个数和前面断不开。 */
-const starts = (doc: Text, whole: TextTurns['whole'], at: number): boolean => {
-  const low = Math.max(0, at - 64);
-  const text = doc.sliceString(low, Math.min(doc.length, at + 64));
-  return whole(text, at - low, text.length);
+const starts = (text: string, whole: TextTurns['whole'], at: number): boolean => {
+  const low = Math.max(0, at - NEAR);
+  const near = text.slice(low, at + NEAR);
+  return whole(near, at - low, near.length);
 };
 /** 照位置能换的几处：别处把现在的字接长了的不算；换过去会和旁边别处写的字接成一个数、一个词的也不算。 */
 const placed = (doc: Text, found: readonly Hunk[], { live, off, whole }: Memo, undoing: boolean): { kept: Hunk[]; swaps: Swap[] } => {
-  let picked = intact(found, undoing ? live : off, undoing, (start, end) => !whole || apart(doc, whole, found.slice(start, end)));
-  for (let before = -1; whole && before !== picked.length; ) {
-    before = picked.length;
-    const next = changing(picked.flatMap((one) => one.hunks), doc.length).apply(doc);
-    let shift = 0;
-    picked = picked.filter((one) => {
-      const spans = one.hunks.map(({ from, to, put }) => {
-        const start = from + shift;
-        shift += put.length - (to - from);
-        return { from: start, to: start + put.length };
+  const text = doc.toString();
+  const picked = intact(found, undoing ? live : off, undoing, (start, end) => !whole || apart(text, whole, found.slice(start, end)));
+  const on = picked.map(() => true);
+  if (whole) {
+    /** 挑出来的每一段，和它是哪一处的；每一处从第几段起。 */
+    const list = picked.flatMap(({ hunks }, of) => hunks.map((one) => ({ ...one, of })));
+    const heads: number[] = [];
+    list.forEach(({ of }, at) => void (heads[of] ??= at));
+    /** 从第 `at` 段旁边的 `pos` 起，换过之后往前（`step` 是 -1）或往后的几十个字，和这中间碰到的是哪几处。 */
+    const beside = (at: number, pos: number, step: 1 | -1): { words: string; met: number[] } => {
+      const met: number[] = [];
+      let words = '';
+      for (let next = at + step; words.length < NEAR; next += step) {
+        const one = list[next];
+        // 中间原样的字，和那一段换过（没换）之后的字。
+        const far = one ? (step < 0 ? one.to : one.from) : step < 0 ? 0 : text.length;
+        const plain = step < 0 ? text.slice(Math.max(far, pos - NEAR), pos) : text.slice(pos, Math.min(far, pos + NEAR));
+        words = step < 0 ? plain + words : words + plain;
+        if (!one || words.length > NEAR) break;
+        met.push(one.of);
+        const now = on[one.of] ? one.put : text.slice(one.from, one.to);
+        words = step < 0 ? now + words : words + now;
+        pos = step < 0 ? one.from : one.to;
+      }
+      return { words, met };
+    };
+    const around = (of: number): number[] => {
+      const [first, last] = [heads[of]!, (heads[of + 1] ?? list.length) - 1];
+      return [...beside(first, list[first]!.from, -1).met, ...beside(last, list[last]!.to, 1).met];
+    };
+    const clear = (of: number): boolean => {
+      const { hunks } = picked[of]!;
+      const [first, last] = [heads[of]!, heads[of]! + hunks.length - 1];
+      let near = beside(first, hunks[0]!.from, -1).words;
+      const spans = hunks.map(({ from, put }, n) => {
+        if (n > 0) near += text.slice(hunks[n - 1]!.to, from);
+        const start = near.length;
+        near += put;
+        return { from: start, to: near.length };
       });
+      const { to } = hunks.at(-1)!;
+      near += beside(last, to, 1).words;
       // 紧跟在后面的那个数也不能变：`-5` 前面放回 `10-`，那一横就不是负号了。
-      return apart(next, whole, spans) && (starts(next, whole, spans.at(-1)!.to) || !starts(doc, whole, one.hunks.at(-1)!.to));
-    });
+      return apart(near, whole, spans) && (starts(near, whole, spans.at(-1)!.to) || !starts(text, whole, to));
+    };
+    // 有一处不换了，挨着它的可能跟着接上：只重看它前后的，一处带倒一处也不用每次从头看。
+    for (let ask = [...picked.keys()]; ask.length > 0; ) {
+      const bad = ask.filter((of) => !clear(of));
+      const next = new Set(bad.flatMap(around));
+      for (const of of bad) on[of] = false;
+      for (const of of bad.flatMap(around)) next.add(of);
+      ask = [...next].filter((of) => on[of]).sort((a, b) => a - b);
+    }
   }
-  return { kept: picked.flatMap((one) => one.hunks), swaps: picked.map((one) => one.swap) };
+  const kept = picked.filter((_, of) => on[of]);
+  return { kept: kept.flatMap((one) => one.hunks), swaps: kept.map((one) => one.swap) };
 };
 
-/** 撤销（重做）采纳这一步实际动哪几处。`swaps`：是 `wrote` 里的哪几处（撤销先占位置的那种，是刚认出来的全部）；`whole`：整次按字认出来的。 */
+/**
+ * 撤销（重做）采纳这一步实际动哪几处。`swaps`：是 `wrote` 里的哪几处；`recut`：不是，是按字换过之后重新切出来的全部几处。`whole`：整次按
+ * 字认出来的。
+ */
 interface Outcome extends Popped {
   swaps: Swap[];
+  recut: boolean;
   whole: boolean;
 }
 /** 该动的几处里，每一处要么整处换掉，要么原样不动：位置上都还是那几个字，就照位置；不然该动的是全部几处，按字认整次；再不然只换位置上还是的。 */
@@ -233,7 +357,7 @@ const swapped = (doc: Text, step: Step, memo: Memo, undoing: boolean): Outcome =
   const wanted = undoing ? memo.live : memo.off;
   const found = hunks(doc, step.changes);
   const { kept, swaps } = placed(doc, found, memo, undoing);
-  let outcome: Outcome = { ...acting(doc, step, found, kept), swaps, whole: false };
+  let outcome: Outcome = { ...acting(doc, step, found, kept), swaps, recut: false, whole: false };
   // 自己没记下改了哪几处的（先占位置的那种）只有撤销时认。
   if (turns && (wrote ? swaps.length < wanted.length && wanted.length === wrote.length : undoing)) {
     const was = doc.toString();
@@ -243,16 +367,21 @@ const swapped = (doc: Text, step: Step, memo: Memo, undoing: boolean): Outcome =
     if (want !== null) {
       // 位置上对的那几处照样照位置动：更早的步子在那儿还有位置。
       const words = acting(doc, step, found, kept, (now) => ChangeSet.of(turns.between(now.toString(), want), now.length));
-      outcome = { ...words, swaps: wrote ? [...wanted] : hunks(doc, words.changes), whole: strict !== null };
+      // 历史里这一步从此是换的这几段。和原来的几处对不上的（改了一处又加了一行，中间写进了别处的字，原来的一处就成了两段），账也照它记，
+      // 不然下一次一处也认不出。
+      const cut = hunks(doc, words.changes);
+      const same = wrote ? intact(cut, wanted, undoing, () => true) : [];
+      const recut = same.length < wanted.length || same.flatMap((one) => one.hunks).length < cut.length || !wrote;
+      outcome = { ...words, swaps: !recut ? [...wanted] : undoing ? cut : flipped(cut), recut, whole: strict !== null };
     }
   }
   memo.read = { doc, undoing, outcome };
   return outcome;
 };
 /** 照 `popped` 撤销（重做）过了：哪几处还在生效、哪几处是这次退掉的。 */
-const turnedTo = (memo: Memo, { swaps, whole }: Outcome, undoing: boolean): void => {
+const turnedTo = (memo: Memo, { swaps, recut, whole }: Outcome, undoing: boolean): void => {
   memo.read = null;
-  if (undoing && !memo.wrote && swaps.length > 0) {
+  if (recut && swaps.length > 0) {
     remember(memo, swaps, whole);
     memo.late = null;
   }

@@ -122,11 +122,23 @@ export function applyEdits(text, changes, usual = '\n') {
   let out = '';
   let copied = 0;
   const hunks = [];
+  // 没改到的一截照抄。开头的 \n 为了不和前面的 \r 凑成一行写成了 \r 的，也是改到了，接在前一段后面记上。
+  const copy = (piece) => {
+    const written = abut(out, piece);
+    let turned = 0;
+    while (written[turned] !== piece[turned]) turned += 1;
+    if (turned > 0) {
+      const [old, now, last] = [copied, out.length, hunks.at(-1)];
+      if (last?.oldEnd === old && last.newEnd === now) [last.oldEnd, last.newEnd] = [old + turned, now + turned];
+      else hunks.push({ oldStart: old, oldEnd: old + turned, newStart: now, newEnd: now + turned });
+    }
+    out += written;
+  };
   for (const { start, end, replacement } of found) {
     const segment = text.slice(start, end);
     const lineEnd = text.indexOf('\n', start);
     const eol = dominantEol(segment) ?? (lineEnd > 0 && text[lineEnd - 1] === '\r' ? '\r\n' : null) ?? dominantEol(text) ?? usual;
-    out += abut(out, text.slice(copied, start));
+    copy(text.slice(copied, start));
     const next = abut(out, keepEols(segment, replacement, eol));
     for (const hunk of textHunks(segment, next)) {
       hunks.push({ oldStart: start + hunk.oldStart, oldEnd: start + hunk.oldEnd, newStart: out.length + hunk.newStart, newEnd: out.length + hunk.newEnd });
@@ -134,7 +146,8 @@ export function applyEdits(text, changes, usual = '\n') {
     out += next;
     copied = end;
   }
-  return { ok: true, text: out + abut(out, text.slice(copied)), hunks };
+  copy(text.slice(copied));
+  return { ok: true, text: out, hunks };
 }
 
 /**

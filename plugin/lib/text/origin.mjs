@@ -207,17 +207,43 @@ function twin(full, spot, taken) {
   return undefined;
 }
 
+// 一次采纳改到的几处：正文每变一次都要问，采纳本身不变，只算一回。
+const known = new WeakMap();
+function spotsOf(adoption) {
+  if (!known.has(adoption)) {
+    const { before, after, over } = adoption;
+    const full = padded(after);
+    known.set(adoption, { before, after, over, full, spots: editsOf(full, padded(before)), own: over === undefined ? [] : editsOf(full, padded(over)) });
+  }
+  const kept = known.get(adoption);
+  if (kept.before === adoption.before && kept.after === adoption.after && kept.over === adoption.over) return kept;
+  known.delete(adoption);
+  return spotsOf(adoption);
+}
+
 // `some`：只换还认得出的几处，被别处动过的留着。
-function restored({ before, after, over }, text, some = false) {
+function restored(adoption, text, some = false) {
+  const { before, after } = adoption;
   if (text === after) return before;
-  const full = padded(after);
-  const spots = editsOf(full, padded(before));
+  const { full, spots, own } = spotsOf(adoption);
   const later = editsOf(full, padded(text));
-  const own = over === undefined ? [] : editsOf(full, padded(over));
-  const hit = (spot) => later.some((change) => touches(spot, change) && !appended(spot, change, full.length));
+  // 两边都从前到后：从头一处够得着的看起，过了就停。
+  const hit = (spot) => {
+    let [low, high] = [0, later.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (later[middle].end < spot.start) low = middle + 1;
+      else high = middle;
+    }
+    for (; low < later.length && later[low].start <= spot.end; low += 1) if (touches(spot, later[low]) && !appended(spot, later[low], full.length)) return true;
+    return false;
+  };
   if (!some && own.some((spot) => hit(spot) && !twin(full, spot, hit))) return null;
-  const free = spots.map((spot) => (hit(spot) ? twin(full, spot, (one) => hit(one) || spots.some((two) => two !== spot && one.start <= two.end && two.start <= one.end)) : spot));
-  if (!some && free.includes(undefined)) return null;
+  const free = [];
+  for (const spot of spots) {
+    free.push(hit(spot) ? twin(full, spot, (one) => hit(one) || spots.some((two) => two !== spot && one.start <= two.end && two.start <= one.end)) : spot);
+    if (!some && free.at(-1) === undefined) return null;
+  }
   // 删掉的整行又回到了正文里（撤销、贴回来），再换回一次就成了两份。看整份的字，不看改动段：挪过一个换行、按字比成改了
   // 别的行，插进来的那一段就认不出是它。
   const back = (words) => words !== '' && text.includes(words) && !after.includes(words);
@@ -245,6 +271,9 @@ function restored({ before, after, over }, text, some = false) {
     mine = mine.filter((spot) => !glued.has(spot));
   }
 }
+
+/** `text` 里把 `adoption` 改到的几处换回采纳前；已经不立了的回答 null。 */
+export const undone = (adoption, text) => restored(adoption, text);
 
 /** `text` 里这次采纳改到的几处是不是都还是它留下的样子。 */
 export const stands = (adoption, text) => restored(adoption, text) !== null;
