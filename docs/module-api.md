@@ -1442,11 +1442,11 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ## 15. 可调面板（方案）
 
-助手交给人的一块面板（设计见 `docs/runtime.md` 第 4 节）。协作层只存、只转交：面板怎么算改动在 `lib/proposal/`，由视图和技能里的脚本跑；**模块从不执行 `compute`**，只核对大小和语法。
+助手交给人的一块面板（设计见 `docs/runtime.md` 第 4 节）。协作层只存、只转交：面板怎么算改动在 `lib/proposal/`，由视图和技能里的脚本跑；**模块从不执行 `compute` 和 `start`**，只核对大小和语法。
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 记助手最近一次完整读到的版本，缺少完整读取记录时取交出时的版本（这时版本记录读不了就省略，旧方案也可能没有这个键）；没给算法的没有 `compute` 这个键。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, start?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 记助手最近一次完整读到的版本，缺少完整读取记录时取交出时的版本（这时版本记录读不了就省略，旧方案也可能没有这个键）；没给算法的没有 `compute` 这个键，没给起点函数的没有 `start`。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
@@ -1510,6 +1510,12 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 拖动前后的样子
 
+面板的控件照现在的内容停（`docs/runtime.md` 4.2 节末、4.5 节），这个能力另给四样，编辑器共用的面板（`editor-kit/src/proposals.ts`）在用：
+
+- `measure(编号, artifact)` → `{ 控件编号: 取值 }`：这块面板的 `start` 照这份内容答什么（只有认下的那几个）。被顶掉、关掉了回 `null`；`start` 抛错或超时记成这块的问题、回 `{}`，到释放这块之前不再问。没有 `start` 的不要调。
+- `others(编号, 控件编号, inputs, rest)` → 一组取值的列表：把这个控件换一两个别的值；`only(now, own, probes)` 只留下 `own` 里在某一组试算中和它不一样的那些处（`lib/proposal/reach.mjs`）。试算用 `compute` 的 `quiet` 选项：失败不记问题。
+- `reverted(编号, docs, tidy)`：这块的采纳在这份内容上是不是都撤掉了；是的话 `shelf()` 里它按没采纳过算，回 `true`。
+
 交给 `compute` 的 `artifact` 可以带 `arranged`：`{ before, after }`（`docs/runtime.md` 4.2）。编辑器在算之前放进去，视图能力原样交给沙箱，沙箱用 `checkArranged` 核对后放进 `artifact`；模块不经手。
 
 ### 告诉助手：`troubleNotice`
@@ -1518,15 +1524,15 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 读批注时看到面板
 
-`artifact@1` 的 `thread` 结果多一个 `panel`：`{ proposal, title, controls, compute?, presets, adopted?: { version, at, inputs }, trouble? }`（`adopted` 是最近一次；版本记录读不了时换成 `adoptedUnreadable: true`），没有面板不带这个键；`threads` 列表上有面板的带 `panel: true`，不带内容。谁读都看得到。读它不算听过告知。方案记录（`proposals.json`）读不了时这两处只是不带面板，读批注照常。工具声明没有变。
+`artifact@1` 的 `thread` 结果多一个 `panel`：`{ proposal, title, controls, compute?, start?, presets, adopted?: { version, at, inputs }, undone?, trouble? }`（`adopted` 是最近一次；它们改过的地方全部回到了采纳之前时另带 `undone: true`；版本记录读不了时换成 `adoptedUnreadable: true`），没有面板不带这个键；`threads` 列表上有面板的带 `panel: true`，不带内容。谁读都看得到。读它不算听过告知。方案记录（`proposals.json`）读不了时这两处只是不带面板，读批注照常。工具声明没有变。
 
 ### `artifact@1` 的 `propose`
 
 入参 `{ file, thread?, at?, say? }` 加一份方案，结果 `{ proposal, thread }`（`thread` 是线程编号），另按第 13 节附告知（`adoptNotice`、`changeNotice`、`anchorNotice`），读到的版本旧了也收。
 
 - 方案二选一，两样都给、都没给是 `invalid`：
-  - 直接给 `title`、`controls`、`compute?`、`presets?`。
-  - 给文件：`proposalFile`（试跑脚本的 `方案.json`），`compute` 单独写的另给 `computeFile`（脚本的 `--compute`，要和 `proposalFile` 一起给；JSON 里已经有 `compute` 就不能再给）。读法和脚本一样：JSON 里的 `file`、`thread`、`at`、`say` 不读，`compute` 文件开头的 BOM 和 `export default` 去掉。
+  - 直接给 `title`、`controls`、`compute?`、`start?`、`presets?`。
+  - 给文件：`proposalFile`（试跑脚本的 `方案.json`），`compute`、`start` 单独写的另给 `computeFile`、`startFile`（脚本的 `--compute`、`--start`，要和 `proposalFile` 一起给；JSON 里已经有同名的一项就不能再给）。读法和脚本一样：JSON 里的 `file`、`thread`、`at`、`say` 不读，单独的函数文件开头的 BOM 和 `export default` 去掉。
   - 两个路径相对会话工作目录或为绝对路径，解开链接后要在工作目录之内（`outside_workspace`）。先看大小（超过整个方案上限的 4 倍是 `too_large`）再读；没有、不是文件是 `not_found`；不是 UTF-8、JSON 坏了是 `invalid`。
   - 读进来之后和直接给走同一套核对和存储：存的是内容，之后文件改了、删了都不影响面板。
 - `thread` 和 `at` 恰好给一个。面板写法由 `checkProposal` 核对；格式给了 `panelGuide` 的，报错末尾带上它（白板指向技能 board 的 `references/tweak-panel.md`）。

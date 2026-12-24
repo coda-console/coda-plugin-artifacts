@@ -29,12 +29,14 @@ export const FILE = 'a.md';
  * 查回执也断着，over() 接上；lose(片段) 让下一个这种请求的回答丢在路上，丢了之后兑现；answers 是写请求的回答。
  * restart()：模块写回、关掉，在同一个状态目录上重新起一份，这一页自己重连。
  */
-export async function tunePage(t, { content, compute, anchor, controls, real = false }) {
+export async function tunePage(t, { content, compute, start, anchor, controls, real = false }) {
   const env = await baselineEnv(t, { open: false });
   const at = join(env.workspace, FILE);
   await writeFile(at, content);
   const { id } = await env.buffer.open({ session: 's1', path: FILE });
-  const made = await env.call('propose', { file: FILE, at: anchor, title: '长短', controls, compute });
+  const made = await env.call('propose', { file: FILE, at: anchor, title: '长短', controls, compute, ...(start ? { start } : {}) });
+  // 面板清单（shelf）要批注清单：这里只有放面板的那一条，一直开着。
+  const comments = { list: async () => [{ id: made.thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} };
   const held = new Map();
   const early = new Map();
   const refused = new Set();
@@ -114,7 +116,7 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
   const open = async () => {
     await close();
     const stop = new AbortController();
-    const proposals = connectProposals({ id, session: 's1', format, spawn: nodeSpawn, limits });
+    const proposals = connectProposals({ id, session: 's1', format, comments, spawn: nodeSpawn, limits });
     // 和 capabilities/index.mjs 的 share 一样：文字能力报的（写的回执、编辑器读到的快照）方案能力也听得到。这是请求的回答，不走事件流，装聋挡不住。
     const text = connectText({ id, session: 's1', path: 'text/body', report: (event) => proposals.take(event), timing: { idleMs: 20, maxMs: 60, retryMs: 10 } });
     const take = (event) => {
@@ -225,6 +227,8 @@ export async function tunePage(t, { content, compute, anchor, controls, real = f
       panel,
       binding,
       sandbox,
+      /** 清单里这块算不算采纳过。 */
+      adopted: () => proposals.capability.shelf()?.panels.find((one) => one.id === made.proposal)?.adopted ?? null,
       /** 外壳手里的文档是第几版。 */
       version: () => proposals.capability.version(),
       /** 气泡关掉又打开。 */

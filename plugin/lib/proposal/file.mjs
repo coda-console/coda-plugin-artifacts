@@ -14,9 +14,9 @@ function decode(bytes, path, name) {
 }
 
 /**
- * 读出一份还没核对的方案 { title, controls, compute?, presets? }。
- * `paths`：{ proposal, compute? }；`read(path, name)` 回答文件的字节；`names`：两个文件在出错话里怎么称呼。
- * JSON 里的 file、thread、at、say 是交方案时的参数，不属于方案；compute 文件开头的 export default 去掉。
+ * 读出一份还没核对的方案 { title, controls, compute?, start?, presets? }。
+ * `paths`：{ proposal, compute?, start? }；`read(path, name)` 回答文件的字节；`names`：这几个文件在出错话里怎么称呼。
+ * JSON 里的 file、thread、at、say 是交方案时的参数，不属于方案；compute、start 文件开头的 export default 去掉。
  */
 export async function readProposalFiles(paths, read, names) {
   const text = decode(await read(paths.proposal, names.proposal), paths.proposal, names.proposal);
@@ -26,12 +26,13 @@ export async function readProposalFiles(paths, read, names) {
   } catch (error) {
     throw new BufferError('invalid', `${names.proposal} ${paths.proposal} 不是合法的 JSON：${error.message}。改好、试跑过再交`);
   }
-  if (!isPlainObject(given)) throw new BufferError('invalid', `${names.proposal} ${paths.proposal} 应是一个 JSON 对象 { title, controls, compute?, presets? }`);
+  if (!isPlainObject(given)) throw new BufferError('invalid', `${names.proposal} ${paths.proposal} 应是一个 JSON 对象 { title, controls, compute?, start?, presets? }`);
   const { file: _file, thread: _thread, at: _at, say: _say, ...proposal } = given;
-  if (paths.compute !== undefined) {
-    if (proposal.compute !== undefined) throw new BufferError('invalid', `${names.proposal} 里已经有 compute，${names.compute} 就不要再给了`);
-    const source = decode(await read(paths.compute, names.compute), paths.compute, names.compute);
-    proposal.compute = source.replace(/^[ \t]*export[ \t]+default[ \t]+/m, '');
+  for (const part of ['compute', 'start']) {
+    if (paths[part] === undefined) continue;
+    if (proposal[part] !== undefined) throw new BufferError('invalid', `${names.proposal} 里已经有 ${part}，${names[part]} 就不要再给了`);
+    const source = decode(await read(paths[part], names[part]), paths[part], names[part]);
+    proposal[part] = source.replace(/^[ \t]*export[ \t]+default[ \t]+/m, '');
   }
   return proposal;
 }
