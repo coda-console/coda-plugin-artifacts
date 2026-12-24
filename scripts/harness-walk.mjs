@@ -25,8 +25,11 @@ const steps = Number(option('steps', 150));
 const look = option('look', null);
 if (!look) throw new Error('现在只接了设计样子：给 --look=<整屏的那一份 html>');
 const out = resolve(option('out', join(fileURLToPath(new URL('..', import.meta.url)), '.cache', 'harness-walk', `${format}-${size.width}x${size.height}${touch ? '-ios' : ''}${seconds === null ? `-replay-${seed}-${steps}` : ''}`)));
-await rm(out, { recursive: true, force: true });
-await mkdir(out, { recursive: true });
+// 自检不写账，也就不动任何目录。
+if (!process.argv.includes('--selftest')) {
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+}
 
 const browser = await launch();
 const open = () => openLook({ browser, path: resolve(look), format, touch, size, sizes: sizes.some((one) => one.width === size.width && one.height === size.height) ? sizes : [size, ...sizes] });
