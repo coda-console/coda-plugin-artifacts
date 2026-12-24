@@ -75,6 +75,18 @@ window.page = filesPage({
 await page.refresh();
 window.ready = true;
 </script></body></html>`;
+// 首页原样：视图的 index.html 里那段正文和两张样式表，加上真的 chooseFile（entry.mjs）。
+const HOME = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="POLICY"><title>Coda Artifacts</title><link rel="icon" href="data:,">LINKS<style>html,body{height:100%}</style></head><body>BODY<script type="module">
+import { chooseFile } from './host/entry.mjs';
+import { SERVICE } from './host/service.mjs';
+const real = window.fetch.bind(window);
+window.fetch = (input, init) => real(String(input).replace(SERVICE, '/service/'), init);
+window.did = { opened: [] };
+// 打开一直不回答：首页留在原地，点过的看得出点过。
+chooseFile({ session: location.hash.includes('nosession') ? null : 's', open: (path) => (did.opened.push(path), new Promise(() => {})), diagnose: () => did.opened.push('诊断') });
+window.ready = true;
+</script></body></html>`;
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
   const origin = `http://${req.headers.host}`;
@@ -88,13 +100,20 @@ const server = createServer(async (req, res) => {
     const response = await handler(new Request(`http://x${route}`, { method: 'POST', body: Buffer.concat(chunks) }));
     return send(response.status, TYPES['.json'], await response.text());
   }
+  if (pathname === '/view/home.html') {
+    const real = await readFile(join(PLUGIN, 'view/index.html'), 'utf8');
+    const links = real.match(/<link rel="stylesheet"[^>]*>/g).join('').replaceAll('./host/', '../view/host/');
+    const markup = real.slice(real.indexOf('<body>') + 6, real.indexOf('</body>'));
+    return send(200, TYPES['.html'], HOME.replace('POLICY', VIEW_POLICY.replaceAll('coda-view:', origin)).replace('LINKS', () => links).replace('BODY', () => markup));
+  }
   if (pathname === '/view/files.html') return send(200, TYPES['.html'], PAGE.replace('POLICY', VIEW_POLICY.replaceAll('coda-view:', origin)));
   const file = join(PLUGIN, normalize(decodeURIComponent(pathname)));
   const body = file.startsWith(PLUGIN) ? await readFile(file).catch(() => null) : null;
   return body ? send(200, TYPES[extname(file)] ?? 'application/octet-stream', body) : send(404, 'text/plain', '');
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const url = `http://127.0.0.1:${server.address().port}/view/files.html`;
+const origin = `http://127.0.0.1:${server.address().port}`;
+const url = `${origin}/view/files.html`;
 const chrome = await launch({ args: process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], ...(SHOTS && { scale: 2 }) });
 
 async function until(what, probe, ms = 8000) {
@@ -106,9 +125,9 @@ async function until(what, probe, ms = 8000) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-async function start({ hash = '', ...view }) {
+async function start({ hash = '', at = url, ...view }) {
   const tab = await chrome.page(view);
-  await tab.goto(`${url}#${hash}`);
+  await tab.goto(`${at}#${hash}`);
   await until('画出来', () => tab.evaluate('Boolean(window.ready)'));
   // 等第一帧画完：宽屏还是窄屏在那一帧里才量出来，之前点，按下和松开之间会重排，落在两样东西上。
   await tab.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
@@ -315,6 +334,57 @@ async function steps() {
     } finally {
       off();
       await tab.close();
+    }
+  });
+  await step('首页按 Tab 走一圈：停到的每一颗都看得见、点了有反应', async () => {
+    await fill(FILES);
+    const at = `${origin}/view/home.html`;
+    const WHAT = `((one) => one.getAttribute('aria-label') || one.textContent.trim() || one.tagName + '.' + one.className)`;
+    for (const view of [{ width: 320, height: 680 }, { width: 760, height: 680 }, { width: 390, height: 720, mobile: true }, { width: 390, height: 720, hash: 'nosession' }]) {
+      const open = async () => {
+        const home = await start({ ...view, at });
+        if (!view.hash) {
+          await until('列出来', () => home.evaluate(`Boolean(document.querySelector('#ca-entry [data-path]'))`));
+          await home.pictures();
+        }
+        return home;
+      };
+      const size = `${view.width}${view.mobile ? ' 手机' : ''}${view.hash ? ' 没有会话' : ''}`;
+      const walk = await open();
+      assert.deepEqual(await walk.evaluate(`[...document.querySelectorAll('[hidden]')].filter((one) => getComputedStyle(one).display !== 'none').map(${WHAT})`), [], `${size}：藏着的却画出来了`);
+      const stops = [];
+      for (;;) {
+        await walk.key('Tab');
+        const stop = await walk.evaluate(`(() => {
+          const one = document.activeElement;
+          if (!one || one === document.body || one.dataset.walked) return null;
+          one.dataset.walked = '1';
+          const box = one.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return { nth: [...document.querySelectorAll('*')].indexOf(one), what: ${WHAT}(one), seen: box.width > 0 && box.height > 0 && one.contains(hit) };
+        })()`);
+        if (!stop) break;
+        stops.push(stop);
+        assert.ok(stops.length < 100, `${size}：Tab 走不完一圈`);
+      }
+      await walk.close();
+      assert.ok(stops.length >= (view.hash ? 1 : 5), `${size}：只停到 ${stops.map((one) => one.what)}`);
+      assert.deepEqual(stops.filter((one) => !one.seen).map((one) => one.what), [], `${size}：Tab 停到了看不见的`);
+      for (const { nth, what } of stops) {
+        const home = await open();
+        const spot = await home.evaluate(`(() => {
+          const one = document.querySelectorAll('*')[${nth}];
+          one.scrollIntoView({ block: 'center' });
+          window.changed = 0;
+          new MutationObserver((all) => { window.changed += all.length; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+          const box = one.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        })()`);
+        await home.click(spot.x, spot.y);
+        await until(`${size}：点「${what}」有反应`, () => home.evaluate(`window.changed > 0 || did.opened.length > 0 || document.activeElement.tagName === 'INPUT'`), 2000);
+        assert.deepEqual(home.problems, []);
+        await home.close();
+      }
     }
   });
   await step('一个文件都没有：两个新建、看一块示例', async () => {

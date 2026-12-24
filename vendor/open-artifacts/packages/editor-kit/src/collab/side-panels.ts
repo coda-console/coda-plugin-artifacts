@@ -21,14 +21,19 @@ export function shareRightEdge<A>(comments: CommentsController<A>['store'], vers
   return () => stops.forEach((stop) => stop());
 }
 
+/** New comments on their way to the host. */
+const sends = (writing: readonly string[]): number => writing.filter((one) => one === 'new').length;
+
 /**
- * Hidden marks come back when comment mode starts, a comment is begun or a thread is opened: otherwise the person could
- * not find what they just wrote or asked for. Returns a stop function.
+ * Hidden marks come back when comment mode starts, a comment is begun or sent, or a thread is opened: otherwise the person could
+ * not find what they just wrote or asked for. Only what the person does counts, as they do it: a card that opens later on the
+ * host's answer leaves marks hidden meanwhile alone, however long that took. Returns a stop function.
  */
 export function showMarksForComments<A>(comments: CommentsController<A>['store'], hidden: () => boolean, show: () => void): () => void {
   return comments.subscribe((state, previous) => {
-    const opened = state.active !== null && state.active !== previous.active;
-    const started = (state.on && !previous.on) || (state.draft !== null && previous.draft === null) || opened;
+    const opened = state.active !== null && state.active !== previous.active && !state.activeByItself;
+    const sending = state.writing !== previous.writing && sends(state.writing) > sends(previous.writing);
+    const started = (state.on && !previous.on) || (state.draft !== null && previous.draft === null) || sending || opened;
     if (started && hidden()) show();
   });
 }

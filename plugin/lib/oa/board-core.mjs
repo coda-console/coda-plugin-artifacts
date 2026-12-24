@@ -3690,7 +3690,6 @@ function decodePoints$1(values, start = 0, count = values.length - start >> 1) {
   for (let index = 0; index < count; index++) points[index] = [values[start + index * 2], values[start + index * 2 + 1]];
   return points;
 }
-const TEXT_RUN_SEPARATOR = "﷕";
 const ARROW_JOINER = "‌";
 const ARROW_TEXT_TRANSFORM = {
   find: "(?<!<)<?(?<![-\\u2013\\u2014])[-\\u2013\\u2014]+(?:>(?!>)|(?![-\\u2013\\u2014\\d>]))",
@@ -3699,27 +3698,10 @@ const ARROW_TEXT_TRANSFORM = {
   never: /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/
 };
 const TEXT_TRANSFORMS = [ARROW_TEXT_TRANSFORM];
-const MARKDOWN_ARROW_PATTERN = new RegExp(
+new RegExp(
   "(?<!`)(`+)(?!`)[^]*?(?<!`)\\1(?!`)|`[^]*|\\]\\([^)\\s]*\\)?|https?:\\/\\/\\S+|<!--[^]*?(?:-->|$)" + TEXT_TRANSFORMS.map((transform) => `|(${transform.find})`).join(""),
   "g"
 );
-function drawTextArrows(text, onDraw, context = text) {
-  const allowed = TEXT_TRANSFORMS.map((transform) => transform.never?.test(context) !== true);
-  return text.replace(MARKDOWN_ARROW_PATTERN, (token, ...groups) => {
-    const ruleIndex = TEXT_TRANSFORMS.findIndex((_, index) => groups[index + 1] !== void 0);
-    const rule = allowed[ruleIndex] === true ? TEXT_TRANSFORMS[ruleIndex] : void 0;
-    const drawn = rule?.draw(token) ?? "";
-    const offset = groups[TEXT_TRANSFORMS.length + 1];
-    if (rule === void 0 || drawn === "" || typeof offset !== "number") return token;
-    return drawn;
-  });
-}
-function drawArrowsInLines(text, context) {
-  return text.split("\n").map((line) => drawTextArrows(line, void 0, context ?? line)).join("\n");
-}
-function dropArrowJoiners(text) {
-  return text.replace(/(.)\u200C(?=(.))/gu, (whole, before, after) => drawTextArrows(before + after) === before + after ? whole : before);
-}
 const SIDES = ["top", "bottom", "left", "right"];
 const SHAPES = ["level", "Z", "U", "loop", "corner", "four"];
 const NO_SIDE = 255;
@@ -4053,265 +4035,7 @@ function arrowGeometry(arrow, board, layoutBox) {
   const { record, bends } = encodeArrowOn(geom, arrow, plan.sides);
   return decodeGeometry(geom.handle.geometry(record, bends, plan.exits[0], plan.exits[1], plan.stagger), 0);
 }
-const TEXT_LINK_PATTERN = /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
-const INLINE_MARKDOWN_PATTERN = /(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(\[([^\][]+)\]\(([^)\s[]+)\))/g;
-const MARKDOWN_ESCAPABLE_CHARACTERS = "*`[]\\";
-const MARKDOWN_ESCAPE_SENTINEL_PATTERN = /[\uFDD0-\uFDD4]/g;
-const FIRST_ESCAPE_SENTINEL = 64976;
-const MARKDOWN_LINK_PATTERN = /\[[^\][]+\]\(([^)\s[]+)\)/g;
-function encodeMarkdownEscapes(text) {
-  return text.replace(MARKDOWN_ESCAPE_SENTINEL_PATTERN, "").replace(/\\([*`[\]\\])/g, (_, char) => String.fromCharCode(FIRST_ESCAPE_SENTINEL + MARKDOWN_ESCAPABLE_CHARACTERS.indexOf(char)));
-}
-function decodeMarkdownEscapes(text, keepBackslash = false) {
-  return text.replace(MARKDOWN_ESCAPE_SENTINEL_PATTERN, (sentinel) => (keepBackslash ? "\\" : "") + (MARKDOWN_ESCAPABLE_CHARACTERS[sentinel.charCodeAt(0) - FIRST_ESCAPE_SENTINEL] ?? ""));
-}
-function escapeInlineMarkdown(text) {
-  return text.replace(/[*`[\]\\]/g, "\\$&");
-}
-function markdownLinkUrls(text) {
-  const urls = /* @__PURE__ */ new Set();
-  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== void 0 && TEXT_LINK_PATTERN.test(match[1])) urls.add(match[1]);
-  return urls;
-}
-function codeSpanText(text, span) {
-  if (span.to - span.from > 2 && text.charCodeAt(span.from) === 32 && text.charCodeAt(span.to - 1) === 32) {
-    let from = span.from;
-    while (from < span.to && text.charCodeAt(from) === 32) from++;
-    let to = span.to - 1;
-    while (to > from && text.charCodeAt(to) === 32) to--;
-    if (from < span.to && (text.charCodeAt(from) === 96 || text.charCodeAt(to) === 96)) return text.slice(span.from + 1, span.to - 1);
-  }
-  return text.slice(span.from, span.to);
-}
-function createCodeSpanScanner(text) {
-  const runStarts = [];
-  const runLengths = [];
-  for (let index = 0; index < text.length; ) {
-    if (text.charCodeAt(index) !== 96) {
-      index++;
-      continue;
-    }
-    let end = index;
-    while (end < text.length && text.charCodeAt(end) === 96) end++;
-    runStarts.push(index);
-    runLengths.push(end - index);
-    index = end;
-  }
-  const closers = Array(runStarts.length).fill(-1);
-  const nextOfLength = /* @__PURE__ */ new Map();
-  for (let run2 = runStarts.length - 1; run2 >= 0; run2--) {
-    closers[run2] = nextOfLength.get(runLengths[run2]) ?? -1;
-    nextOfLength.set(runLengths[run2], run2);
-  }
-  let run = 0;
-  return (from) => {
-    for (; run < runStarts.length; run++) {
-      const start = runStarts[run];
-      if (start < from) continue;
-      const closer = closers[run];
-      if (closer < 0) continue;
-      const length = runLengths[run];
-      return { start, end: runStarts[closer] + length, from: start + length, to: runStarts[closer] };
-    }
-    return void 0;
-  };
-}
-function tokenizeInlineMarkdown(input, options) {
-  const tokens = [];
-  const text = encodeMarkdownEscapes(input);
-  const nextCodeSpan = createCodeSpanScanner(text);
-  let match;
-  let index = 0;
-  while (index < text.length) {
-    const code = nextCodeSpan(index);
-    if (match === void 0 || match !== null && match.index < index) {
-      INLINE_MARKDOWN_PATTERN.lastIndex = index;
-      match = INLINE_MARKDOWN_PATTERN.exec(text);
-    }
-    if (match === null && code === void 0) {
-      tokens.push({ kind: "text", text: text.slice(index) });
-      break;
-    }
-    if (code !== void 0 && (match === null || code.start < match.index)) {
-      if (code.start > index) tokens.push({ kind: "text", text: text.slice(index, code.start) });
-      tokens.push({ kind: "code", text: codeSpanText(text, code) });
-      index = code.end;
-      continue;
-    }
-    const found = match;
-    if (found.index > index) tokens.push({ kind: "text", text: text.slice(index, found.index) });
-    if (found[2] !== void 0) tokens.push({ kind: "bolditalic", text: found[2] });
-    else if (found[4] !== void 0) tokens.push({ kind: "bold", text: found[4] });
-    else if (found[6] !== void 0) tokens.push({ kind: "italic", text: found[6] });
-    else if (found[8] !== void 0 && found[9] !== void 0)
-      if (TEXT_LINK_PATTERN.test(found[9]) && (options?.linksTo === void 0 || options.linksTo.has(text === input ? found[9] : decodeMarkdownEscapes(found[9]))))
-        tokens.push({ kind: "link", text: found[8], href: found[9] });
-      else tokens.push({ kind: "text", text: found[0] });
-    index = found.index + found[0].length;
-  }
-  const merged = [];
-  for (const token of tokens) {
-    const last = merged[merged.length - 1];
-    if (token.kind === "text" && last?.kind === "text") last.text += token.text;
-    else merged.push(token);
-  }
-  if (text !== input)
-    for (const token of merged) {
-      token.text = decodeMarkdownEscapes(token.text, token.kind === "code");
-      if (token.kind === "link") token.href = decodeMarkdownEscapes(token.href);
-    }
-  {
-    const parts = drawArrowsInLines(merged.map((token) => token.kind === "code" ? "" : token.text).join(TEXT_RUN_SEPARATOR), input).split(TEXT_RUN_SEPARATOR);
-    if (parts.length === merged.length) merged.forEach((token, at) => void (token.kind !== "code" && (token.text = parts[at] ?? token.text)));
-  }
-  return merged;
-}
-const BULLET_LINE_PATTERN = /^ *[-•*] (.*)$/;
-const NUMBERED_LINE_PATTERN = /^ *(\d{1,3})\. (.*)$/;
-const ESCAPED_LIST_MARKER_PATTERN = /^( *(?:\d{1,3})?)\\([-•.](?= ))/;
-function parseNoteBlocks(text, options) {
-  const blocks = [];
-  const listsEnabled = options?.lists !== false;
-  for (const line of text.replace(/\u00A0/g, " ").replace(/[\uFDD0-\uFDD4]/g, "").replace(/\n$/, "").split("\n")) {
-    const lastBlock = blocks[blocks.length - 1];
-    const bulletMatch = listsEnabled ? BULLET_LINE_PATTERN.exec(line) : null;
-    const numberMatch = bulletMatch !== null || !listsEnabled ? null : NUMBERED_LINE_PATTERN.exec(line);
-    if (bulletMatch !== null) {
-      if (lastBlock?.kind === "ul") lastBlock.items.push(bulletMatch[1] ?? "");
-      else blocks.push({ kind: "ul", items: [bulletMatch[1] ?? ""] });
-    } else if (numberMatch !== null) {
-      if (lastBlock?.kind === "ol") lastBlock.items.push(numberMatch[2] ?? "");
-      else blocks.push({ kind: "ol", start: Number(numberMatch[1]), items: [numberMatch[2] ?? ""] });
-    } else blocks.push({ kind: "p", text: listsEnabled ? line.replace(ESCAPED_LIST_MARKER_PATTERN, "$1$2") : line });
-  }
-  return blocks;
-}
-const BASE_TEXT_PROFILE = { marks: "on", lists: true, lines: "many", cap: MAX_TEXT_CHARS };
-const BLOCK_TEXT_PROFILE = {
-  ...BASE_TEXT_PROFILE,
-  keys: { Return: "line", "Shift+Return": "line", "Alt+Return": "line", "Mod+Return": "next", Tab: "indent", Escape: "end" }
-};
-const TEXT_PROFILES = {
-  note: BLOCK_TEXT_PROFILE,
-  block: BLOCK_TEXT_PROFILE,
-  text: BLOCK_TEXT_PROFILE,
-  cell: {
-    ...BASE_TEXT_PROFILE,
-    keys: { Return: "host", "Shift+Return": "line", "Alt+Return": "line", "Mod+Return": "host", Tab: "host", Escape: "host", Menu: "host" }
-  },
-  title: { marks: "kept", lists: false }
-};
-const DEFAULT_TEXT_PROFILE = TEXT_PROFILES.block;
 const MAX_LIST_INDENT_LEVEL = 4;
-function pushListIndent(stack, indent) {
-  while (stack.length > 0 && stack[stack.length - 1] > indent) stack.pop();
-  if (stack.length === 0 || stack[stack.length - 1] < indent && stack.length <= MAX_LIST_INDENT_LEVEL) stack.push(indent);
-  return stack.length - 1;
-}
-function flattenListIndents(text) {
-  const stack = [];
-  const levels = [];
-  const flat = text.replace(/\r\n?/g, "\n").split("\n").map((line) => {
-    const indent = /^([ \u00A0]*)(?:[-•*]|\d{1,3}\.)[ \u00A0]/.exec(line)?.[1]?.length;
-    if (indent === void 0 || indent > 0 && stack.length === 0) {
-      stack.length = 0;
-      levels.push(0);
-      return line;
-    }
-    levels.push(pushListIndent(stack, indent));
-    return line.slice(indent);
-  }).join("\n");
-  return { flat, levels };
-}
-function linkTargetsInText(text) {
-  return new Set([...markdownLinkUrls(text)].flatMap((href) => [href, unescapeMarkdownChars(href)]));
-}
-function normalizeTextForProfile(text, profile) {
-  const normalized = text.replace(/\r\n?/g, "\n").replace(/\u00A0/g, " ").replace(/[\uFDD0-\uFDD4]/g, "");
-  const unmarked = profile.marks === "off" ? escapeInlineMarkdown(normalized) : normalized;
-  return !profile.lists ? unmarked : unmarked.replace(/(?<=^|\n)( +)(?:([-•*])|(\d{1,3})\.)(?= )/g, (_, indent, bullet, number) => indent + (bullet !== void 0 ? "\\" + bullet : String(number) + "\\."));
-}
-function parseTextRows(text, profile) {
-  const { flat, levels } = !profile.lists ? { flat: text, levels: [] } : flattenListIndents(text);
-  const normalized = normalizeTextForProfile(flat, profile);
-  const lines = normalized.split("\n");
-  let rowIndex = 0;
-  const makeRow = (kind, rowText) => ({
-    kind,
-    n: kind === "ol" ? Number.parseInt(lines[rowIndex] ?? "", 10) : 0,
-    level: levels[rowIndex++] ?? 0,
-    text: rowText
-  });
-  return {
-    given: normalized,
-    rows: parseNoteBlocks(normalized, profile).flatMap((block) => block.kind === "p" ? [makeRow("p", block.text)] : block.items.map((item) => makeRow(block.kind, item)))
-  };
-}
-function nestListRows(rows) {
-  const blocks = [];
-  const openLists = [];
-  rows.forEach((row, index) => {
-    if (row.kind === "p") {
-      openLists.length = 0;
-      blocks.push({ kind: "p", row: index, text: row.text });
-      return;
-    }
-    openLists.length = Math.min(openLists.length, row.level + 1);
-    let list = openLists[row.level];
-    if (list === void 0 || list.kind !== row.kind || row.kind === "ol" && row.n !== list.start + list.items.length) {
-      list = { kind: row.kind, start: row.n, items: [] };
-      (openLists[row.level - 1]?.items.at(-1)?.lists ?? blocks).push(list);
-      openLists[row.level] = list;
-    }
-    list.items.push({ row: index, text: row.text, lists: [] });
-  });
-  return blocks;
-}
-const BULLET_MARKS = ["•", "◦", "▪︎"];
-function rowsWithMarks(rows) {
-  return rows.map((row) => ({
-    mark: row.kind === "p" ? "" : row.kind === "ul" ? BULLET_MARKS[row.level] ?? BULLET_MARKS[2] : String(row.n) + ".",
-    level: row.level,
-    text: row.text
-  }));
-}
-function trailingNewlineOf(text) {
-  return normalizeTextForProfile(text, TEXT_PROFILES.title).endsWith("\n") ? "\n" : "";
-}
-function unescapeMarkdownChars(text) {
-  return text.replace(/\\([*`[\]\\])/g, "$1");
-}
-function zeroDigits(mark) {
-  return mark.replace(/\d/g, "0");
-}
-function listMarkMeasureSample(mark) {
-  return zeroDigits(mark) + (/\d/.test(mark) ? " " : "  ");
-}
-function widestListMark(marks, measure) {
-  return marks.reduce((widest, mark) => Math.max(widest, measure(listMarkMeasureSample(mark))), 0);
-}
-function topLevelListMarks(rows) {
-  return rows.flatMap((row) => row.mark !== "" && row.level === 0 ? [row.mark] : []);
-}
-function parseRichText(text, profile = DEFAULT_TEXT_PROFILE, measureMark) {
-  const linksTo = linkTargetsInText(text);
-  const spansOf = (line) => tokenizeInlineMarkdown(line, { linksTo });
-  const { rows } = parseTextRows(text, profile);
-  if (rows.some((row) => row.kind !== "p")) {
-    const blankOr = (line) => line === "" ? [] : spansOf(line);
-    const mapList = (list) => ({
-      kind: list.kind,
-      start: list.start,
-      items: list.items.map((item) => ({ row: item.row, text: blankOr(item.text), lists: item.lists.map(mapList) }))
-    });
-    const blocks = nestListRows(rows).map((block) => block.kind === "p" ? { kind: "p", row: block.row, text: blankOr(block.text) } : mapList(block));
-    return measureMark === void 0 ? { kind: "blocks", blocks } : { kind: "blocks", blocks, hang: widestListMark(topLevelListMarks(rowsWithMarks(rows)), measureMark) };
-  }
-  const lines = rows.map((row) => row.text);
-  const trailingNewline = trailingNewlineOf(text) !== "";
-  if (lines.length === 1 && !trailingNewline) return { kind: "inline", spans: spansOf(lines[0] ?? "") };
-  return { kind: "lines", lines: lines.map(spansOf), trailingNewline };
-}
 const resolverByMeasures = /* @__PURE__ */ new WeakMap();
 const unmeasuredResolver = (element) => elementLayoutBox(element);
 function layoutBoxResolver(measures) {
@@ -4657,60 +4381,6 @@ const ANCHOR_KIND_LABELS = {
   link: "链接卡片",
   table: "表格"
 };
-const TEXT_PART = "text";
-function partCell(part) {
-  const match = /^rows\/([^/]+)\/([^/]+)$/.exec(part);
-  return match ? { row: match[1], column: match[2] } : null;
-}
-function richTextLines(tree) {
-  if (tree.kind === "inline") return [tree.spans];
-  if (tree.kind === "lines") return tree.lines;
-  const lines = [];
-  const walk = (list) => {
-    for (const item of list.items) {
-      lines.push(item.text);
-      item.lists.forEach(walk);
-    }
-  };
-  for (const block of tree.blocks) {
-    if (block.kind === "p") lines.push(block.text);
-    else walk(block);
-  }
-  return lines;
-}
-const tokenWords = (token) => dropArrowJoiners(token.text);
-function drawnText(stored, profile) {
-  return richTextLines(parseRichText(stored, profile)).map((line) => line.map(tokenWords).join("")).join("\n").replace(/\n+$/, "");
-}
-const PROFILE_OF = {
-  note: TEXT_PROFILES.note,
-  shape: TEXT_PROFILES.block,
-  text: TEXT_PROFILES.text
-};
-function partSource(element, part) {
-  if (!element) return null;
-  if (element.type === "table") {
-    const cell = partCell(part);
-    if (!cell || !Object.hasOwn(element.rows, cell.row) || !Object.hasOwn(element.cols, cell.column)) return null;
-    return { stored: tableCellValue(element, cell.row, cell.column), profile: TEXT_PROFILES.cell };
-  }
-  const profile = PROFILE_OF[element.type];
-  if (!profile || part !== TEXT_PART) return null;
-  return { stored: element.text ?? "", profile };
-}
-function partText(element, part) {
-  const source = partSource(element, part);
-  return source && drawnText(source.stored, source.profile);
-}
-function cellName(table, row, column) {
-  const rows = tableRowIds(table);
-  const columns = tableColumnIds(table);
-  const words = (r, c) => drawnText(tableCellValue(table, r, c), TEXT_PROFILES.cell).replace(/\s+/g, " ").trim();
-  const rowName = columns[0] !== void 0 && column !== columns[0] ? words(row, columns[0]) : "";
-  const columnName = table.head && rows[0] !== void 0 && row !== rows[0] ? words(rows[0], column) : "";
-  const short = (name) => name.length > 16 ? `${[...name].slice(0, 15).join("")}…` : name;
-  return `${rowName ? short(rowName) : `第 ${rows.indexOf(row) + 1} 行`} · ${columnName ? short(columnName) : `第 ${columns.indexOf(column) + 1} 列`}`;
-}
 export {
   ANCHOR_KIND_LABELS,
   BOARD_FILE_FORMAT,
@@ -4723,7 +4393,6 @@ export {
   MAX_SYNC_RECORD_BYTES,
   boardFileJsonReplacer,
   buildBoardFile,
-  cellName,
   commentAnchorMembers,
   composeBoard,
   decomposeBoard,
@@ -4736,7 +4405,5 @@ export {
   orderElementsForReading,
   parseBoardContent,
   parseBoardFile,
-  partCell,
-  partText,
   toStoredElement
 };

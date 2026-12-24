@@ -93,9 +93,9 @@ export type Groups = BarItem[][];
 export interface Bottom { groups: Groups; phone: 'add' | Act }
 /** 只在 iPhone：正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。 */
 export interface PhoneMode { groups: Groups; done(): void }
-/** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。 */
+/** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
-  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; leave(): void;
+  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
 export interface Selection {
