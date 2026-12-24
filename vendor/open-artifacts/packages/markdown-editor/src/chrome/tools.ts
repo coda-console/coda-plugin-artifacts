@@ -48,7 +48,7 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
       return;
     }
     if (picked) {
-      chrome.selection({ rect, tools: [[{ kind: 'act', id: 'restore-part', label: '恢复这一段', text: true, disabled: picked.same ? OLD.same : false, run: () => desk.restore() }]] });
+      chrome.selection({ rect, tools: [[{ kind: 'act', id: 'restore-part', label: '恢复这一段', text: true, disabled: picked.missing ? OLD.missing : picked.same ? OLD.same : false, run: () => desk.restore() }]] });
       return;
     }
     const bar = facts && selectionTools(facts, send);

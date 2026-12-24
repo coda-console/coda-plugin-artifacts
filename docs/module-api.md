@@ -510,7 +510,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 成员 | 作用 |
 | --- | --- |
 | `current()` | 现在的文字，换行都是 `\n`（写回时按原文件的换行换算，没改到的行不动） |
-| `attach(port, onChange)` | 接上一个编辑器。`port` 是 `{ text(), composing(), apply(changes, { actor }), replace(from, to, insert) }`；`onChange({ status, conflicts })` 在状态或冲突变了时调。同时只能接一个 |
+| `attach(port, onChange)` | 接上一个编辑器。`port` 是 `{ text(), composing(), apply(changes, { actor }), replace(from, to, insert) }`；`onChange({ status, conflicts, gone })` 在其中一项变了时调；`gone`：文件不在了，模块还收着字，但写不进文件。同时只能接一个 |
 | 接上后回答的 | `edited()`（人改了字）、`composed()`（组字结束）、`flush()`（现在就交）、`conflicts()`、`resolve(冲突编号, 'mine' \| 'theirs' \| 'both')`、`settled()`、`caughtUp()`、`detach()` |
 | `tools` | 文字上的算法，见下 |
 

@@ -60,5 +60,6 @@ export const OLD = {
   same: '和现在一样',
   moved: '这一段还在，只是挪了地方，没有写',
   unsure: '这一段附近已经改过，没有写',
+  missing: '文件不在了，放回来才能恢复',
   done: '恢复了这一段',
 };
