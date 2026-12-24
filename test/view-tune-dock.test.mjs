@@ -329,3 +329,25 @@ test('开哪一块、数和名字：纯函数', () => {
   assert.deepEqual(keptPanel({ id: 'gone', thread: 't2' }, panels), { id: 'b', thread: 't2' });
   assert.equal(keptPanel({ id: 'gone', thread: 'no' }, panels), null);
 });
+
+test('调整草稿跨开合和重载，发送只移除提交的文字', async () => {
+  let kept = null;
+  let finish;
+  const draft = {read: () => kept, write: (next) => { kept = next; }};
+  const source = fakeSource();
+  source.wishDraft = draft;
+  source.wish = () => new Promise((resolve) => { finish = resolve; });
+  const make = () => tuneDock(fakeChrome(), source, () => () => {});
+  const first = make();
+  first.writeWish('原来写的');
+  first.destroy();
+  const second = make();
+  assert.equal(second.body().text, '原来写的');
+  const result = second.wish('原来写的');
+  second.writeWish('原来写的，再补一句');
+  finish(true);
+  assert.equal(await result, true);
+  assert.equal(second.body().text, '，再补一句');
+  assert.equal(kept, '，再补一句');
+  second.destroy();
+});

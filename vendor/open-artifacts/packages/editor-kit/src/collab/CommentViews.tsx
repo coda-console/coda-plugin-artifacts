@@ -116,7 +116,7 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
   useEffect(() => {
     if (!area) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || isComposingKey(event) || event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       press.current = null;
@@ -531,6 +531,8 @@ export interface CommentPinsProps<A> {
   place(anchor: A): PinPlace | null;
   /** The world box an open thread highlights, optionally rotated about its center. */
   highlight?(anchor: A): (Box & { rotate?: number }) | null;
+  /** The world box of an area drawn to comment about, when the host draws it itself: its card sticks to the whole of it. */
+  drawnArea?(anchor: A): Box | null;
   /** What lies under a world point (where a dragged pin lands); without it (and {@link onMove}) pins are not dragged. */
   anchorAt?(world: Point): A;
   /** Pins can be dragged to move their thread (default: when {@link anchorAt} or {@link onMove} is given); a function
@@ -574,7 +576,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -679,6 +681,9 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
   const spotAt = (key: string, screen: Point): NearSpot => {
     if (lit) return screenBox(camera, lit);
+    // 贴着整片，不贴标记：圈得小的时候也不盖住角上拉大小的那一颗。
+    const area = focus?.key === key ? drawnArea?.(focus.anchor) : null;
+    if (area) return screenBox(camera, area);
     const box = boxOf(key, screen);
     return { left: box.left, top: box.top, width: PIN, height: PIN };
   };
@@ -1240,7 +1245,11 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
   useEffect(() => {
-    if (!standing || asked) field.current?.focus({ preventScroll: true });
+    const box = field.current;
+    if (!box || (standing && !asked)) return;
+    box.focus({ preventScroll: true });
+    // 上次写到一半的接着写：光标在最后，不在最前面。
+    box.setSelectionRange(box.value.length, box.value.length);
   }, [spot, standing, asked]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
   return (

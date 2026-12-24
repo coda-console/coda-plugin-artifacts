@@ -3,7 +3,7 @@
  * 调整：右上的数和点、面板那一块（`docs/design.md`「调整」）。开哪一块、什么时候开关在 editor-kit 的 `tune/dock.ts`；
  * 面板对白板做什么在 `collab/proposal-panel.ts`；这里把两边接上。
  */
-import { WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
+import { localDrafts, WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel } from '@openartifactsai/editor-kit/tune';
@@ -19,6 +19,7 @@ import { boardToScreen } from '../lib/camera.ts';
 import { redo, undo } from '../services/commands.ts';
 import { undoKeyCommand } from '../services/keyboard.ts';
 import { maybeSession } from '../services/session.ts';
+import { boardScope } from '../services/storage-scope.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
@@ -139,6 +140,7 @@ export function connectTune(chrome: Chrome): () => void {
     redo: panels.redoPanel,
     recipient: () => useComments.getState().recipients?.chosen,
     forget: panels.forgetPanels,
+    wishDraft: localDrafts(`tune:${boardScope()}`),
     async wish(text) {
       const comments = maybeSession()?.comments;
       if (!comments) return false;

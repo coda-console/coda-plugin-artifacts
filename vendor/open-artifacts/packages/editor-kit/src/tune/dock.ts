@@ -9,6 +9,7 @@
  */
 import type { CommentThread, PanelShelf, Proposal, ProposalInputs } from '@openartifactsai/runtime';
 import type { Block, Chrome, Mount, Rect } from '../chrome/index.ts';
+import type { DraftStore } from '../collab/comments.ts';
 import { movedSince, type PanelState } from '../proposals.ts';
 import { panelBody, wishOf, type Redo, type TuneBody } from './body.ts';
 import { firstPanel, keptPanel, pickedOf, tabsOf, tuneCount, type Picked } from './pick.ts';
@@ -56,6 +57,8 @@ export interface DockSource {
   forget(ids: readonly string[]): void;
   /** 还没有面板时说的一句话（记成一条要面板的批注并发给助手）；没记成回 `false`。 */
   wish(text: string): Promise<boolean>;
+  /** 还没发的那句话存在哪。 */
+  wishDraft?: DraftStore;
   resend(thread: string): void;
   /** 去那条批注。 */
   goThread(thread: string): void;
@@ -79,6 +82,7 @@ export interface TuneDock {
   redo(): void;
   thread(thread: string): void;
   wish(text: string): Promise<boolean>;
+  writeWish(text: string): void;
   resend(thread: string): void;
   /** 打开「调整」这一块，停在 `id` 上。 */
   open(id?: string): void;
@@ -101,6 +105,9 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
   /** 「内容变过没有」照哪份内容、算出来是什么。 */
   let rest: { id: string; content: unknown; value: boolean | null } | null = null;
   let sending = false;
+  let wishText = source.wishDraft?.read() ?? '';
+  let wishFailed = false;
+  let held = false;
   let updating = false;
   let again = false;
   let gone = false;
@@ -132,6 +139,10 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
   const close = (): void => {
     const was = opened;
     opened = null;
+    if (held) {
+      held = false;
+      chrome.motion.hold(false);
+    }
     was?.panel.close();
   };
 
@@ -227,7 +238,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
       const shelf = source.shelf();
       if (!shelf) return { kind: 'loading' };
       if (shelf.panels.length === 0) {
-        return { kind: 'empty', wish: sending ? { thread: null, state: 'sending' } : wishOf(source.threads(), shelf), readOnly: !source.canComment() };
+        return { kind: 'empty', wish: sending ? { thread: null, state: 'sending' } : wishOf(source.threads(), shelf), readOnly: !source.canComment(), text: wishText, failed: wishFailed };
       }
       const proposal = opened && source.proposal(opened.id);
       if (!opened || !proposal) return { kind: 'loading' };
@@ -253,6 +264,8 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     input: (control, value) => opened?.panel.set(control, value),
     preset: (inputs) => opened?.panel.preset(inputs),
     hold(on) {
+      if (!opened || held === on) return;
+      held = on;
       chrome.motion.hold(on);
       opened?.panel.hold(on);
     },
@@ -275,11 +288,27 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
       chrome.went();
       source.goThread(thread);
     },
+    writeWish(text) {
+      wishText = text;
+      source.wishDraft?.write(text || null);
+      notify();
+    },
     async wish(text) {
+      const message = text.trim();
+      if (!message || sending || !source.canComment()) return false;
       sending = true;
+      wishFailed = false;
       notify();
       try {
-        return await source.wish(text);
+        const sent = await source.wish(message).catch(() => false);
+        if (sent && wishText.startsWith(text)) {
+          const previous = wishText;
+          wishText = previous.slice(text.length);
+          // Another editor may have reopened the file while this request was in flight.
+          if (!gone || source.wishDraft?.read() === previous) source.wishDraft?.write(wishText || null);
+        }
+        wishFailed = !sent;
+        return sent;
       } finally {
         sending = false;
         update();

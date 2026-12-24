@@ -6,7 +6,7 @@
 import { StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useSyncExternalStore } from 'react';
-import { WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
+import { localDrafts, WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel } from '@openartifactsai/editor-kit/tune';
 import type { CommentThread, Proposal, ProposalEffectView, ProposalsCapability, TextProposals, TextRange } from '@openartifactsai/runtime';
@@ -17,7 +17,7 @@ import { offerDesk } from './tune-desk.ts';
 import type { CreatePanels } from './tuning.ts';
 
 
-export function createTunePanels(host: ProposalsCapability & { text: TextProposals }): CreatePanels {
+export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string): CreatePanels {
   return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
@@ -124,6 +124,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       redo: (id) => host.askRedo(id),
       recipient: () => comments.store.getState().recipients?.chosen,
       forget: panels.forget,
+      wishDraft: localDrafts(`tune:${scope}`),
       async wish(words) {
         const whole = comments.wholeArtifact();
         const send = comments.prepareSend();

@@ -116,6 +116,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const formatOf = (name) => known.find((format) => format.name === name);
   const stop = new AbortController();
   const ended = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const composingKey = (event) => event.isComposing || event.keyCode === 229;
   const on = (target, type, run, options = {}) => target.addEventListener(type, run, { signal: ended, ...options });
 
   const state = { shown: null, more: false, groups: null, notes: {}, busy: false };
@@ -241,7 +242,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const incomplete = ({ truncated, skipped }) => [truncated && '工作目录太大，没有列全，可以粘贴路径打开。', skipped && `有 ${skipped} 个文件夹读不了，里面的没有列。`].filter(Boolean).map(hint);
   const wide = () => (root.clientWidth || container.clientWidth) >= WIDE;
 
+  let inputRevision = 0;
   function choose(name) {
+    if (name !== state.shown) inputRevision += 1;
     Object.assign(state, { shown: name, more: false });
     if (input.value.trim()) look();
     else draw();
@@ -357,10 +360,10 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     return { parts: [el('p', { class: 'ca-files-no', text: `${path.split('/').pop()} 里是${words.file}「${found.title}」` }), act], settled: true };
   }
 
-  async function drawFound(query, answer) {
+  async function drawFound(query, answer, asked) {
     const [files, special] = [many(answer.files), await strange(query)];
     const rest = files.length > 0 || special.settled ? [] : [el('p', { class: 'ca-files-no', text: `没有找到「${query}」` }), ...await offers(query)];
-    if (ended.aborted || input.value.trim() !== query) return;
+    if (ended.aborted || wants() !== asked) return;
     root.classList.remove('ca-files-empty');
     if (state.groups) drawTabs(layoutOf(state.groups, { formats }).kinds, formatOf(state.shown));
     body.replaceChildren(...special.parts, ...(files.length > 0 ? direct(query, files) : []), ...files.map((file) => row(file, query)), ...rest,
@@ -384,7 +387,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           if (ended.aborted) return;
           if (broken) say('');
           broken = false;
-          if (query) await drawFound(query, answer);
+          if (query) await drawFound(query, answer, asked);
           else if (!input.value.trim()) {
             const { groups, ...notes } = answer;
             for (const [key, got] of pictures) if (got === null) pictures.delete(key); // 上次没要到的再要一次
@@ -394,6 +397,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           if (asked === wants()) drawn = asked;
         } catch (error) {
           if (ended.aborted) return;
+          if (asked !== wants()) continue;
           broken = true;
           failed(error, look);
           // 列不出来，写明了路径的照样能打开。
@@ -448,7 +452,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     };
     // 字面上看得出来的当场写；文件夹在不在、有没有同名的停手再问，问不到就等按下去时由模块核对。
     let timer = null;
+    let revision = 0;
     const update = () => {
+      const version = ++revision;
       const text = name.value;
       const literal = planName(text, mine.format, typed);
       show(literal);
@@ -456,7 +462,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       if (!literal.path) return;
       timer = setTimeout(async () => {
         const answer = await plan({ name: text, format: mine.format }).catch(() => null);
-        if (answer && layer === mine && name.value === text && mine.plan.format === answer.format) show({ ...literal, ...answer });
+        if (answer && layer === mine && revision === version && mine.plan.format === answer.format) show({ ...literal, ...answer });
       }, PLAN_DELAY_MS);
     };
     const submit = () => attempt(async () => {
@@ -467,23 +473,29 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         return open(planned.path);
       }
       go.disabled = true;
+      const version = revision;
       let made;
       try {
         made = await create({ name: name.value, format: mine.format });
       } catch (error) {
-        if (layer === mine) show({ ...planned, reason: error?.message ?? String(error) });
+        if (layer === mine && revision === version) show({ ...planned, reason: error?.message ?? String(error) });
         return;
       }
       if (ended.aborted) return;
+      if (layer !== mine || revision !== version) {
+        await looking;
+        if (!ended.aborted) await look();
+        return;
+      }
       // 刚好被别处建出来了：没有覆盖，改成打开它。
-      if (made.exists && layer === mine) return show({ ...planned, ...made });
+      if (made.exists) return show({ ...planned, ...made });
       closeLayer();
       await open(made.path);
     });
     const local = { signal: mine.gone.signal };
     name.addEventListener('input', update, local);
     name.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.isComposing) submit();
+      if (event.key === 'Enter' && !composingKey(event)) submit();
     }, local);
     go.addEventListener('click', submit, local);
     for (const button of kinds) {
@@ -514,27 +526,34 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   };
   let before = '';
   on(input, 'input', (event) => {
+    inputRevision += 1;
     if (!before && input.value.trim()) state.shown = null; // 开始搜就搜全部，再按种类收窄
     before = input.value.trim();
     if (event.isComposing) clearTimeout(timer);
     else typing();
   });
+  on(input, 'compositionstart', () => { inputRevision += 1; });
   on(input, 'compositionend', typing);
   // 回车打开第一个文件；字还没搜完先等它。新建、另存要人看见了再按，刚搜出来的那一下不算。
   on(input, 'keydown', async (event) => {
+    if (event.defaultPrevented || composingKey(event)) return;
     if (event.key === 'Escape' && input.value) {
       event.stopPropagation();
+      inputRevision += 1;
       input.value = before = '';
       typing();
     }
-    if (event.key !== 'Enter' || event.isComposing || !input.value.trim()) return;
+    if (event.key !== 'Enter' || !input.value.trim()) return;
     clearTimeout(timer);
-    const seen = drawn === wants();
+    const asked = wants();
+    const revision = inputRevision;
+    const seen = drawn === asked;
     if (!seen) await look();
-    if (ended.aborted || drawn !== wants()) return;
+    if (ended.aborted || inputRevision !== revision || wants() !== asked || drawn !== asked) return;
     body.querySelector(seen ? '[data-path], [data-make], [data-adopt]' : '[data-path]')?.click();
   });
   on(clear, 'click', () => {
+    inputRevision += 1;
     input.value = before = '';
     typing();
     input.focus();
@@ -542,7 +561,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   on(add, 'click', () => (layer ? closeLayer() : openLayer(creatable.find((format) => format.name === state.shown)?.name ?? creatable[0].name)));
   add.hidden = creatable.length === 0;
   on(root, 'keydown', (event) => {
-    if (event.key !== 'Escape' || !layer) return;
+    if (event.key !== 'Escape' || composingKey(event) || !layer) return;
     event.stopPropagation();
     closeLayer(true);
   });

@@ -41,6 +41,18 @@ export function chromeTools(h) {
     throw new Error(`Esc 收不掉：${JSON.stringify(await open())}`);
   };
 
+  /** 只有图标的那几颗，图标在正中；右下那一颗连画出来的笔画也量。 */
+  async function centred() {
+    const off = await ev(`[...document.querySelectorAll('.ca-chrome .cc-float button')].filter((n) => n.getClientRects().length && n.children.length === 1 && n.firstElementChild.matches('svg')).flatMap((n) => {
+      const mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+      const drawn = [...n.querySelectorAll('svg *')].map((one) => one.getBoundingClientRect());
+      const ink = { left: Math.min(...drawn.map((r) => r.left)), right: Math.max(...drawn.map((r) => r.right)), top: Math.min(...drawn.map((r) => r.top)), bottom: Math.max(...drawn.map((r) => r.bottom)) };
+      const [x, y] = mid(n.getBoundingClientRect()), seen = [n.firstElementChild.getBoundingClientRect(), ...(n.closest('.cc-plus') ? [n.closest('.cc-plus').getBoundingClientRect(), ink] : [])].map(mid);
+      return seen.every(([a, b]) => Math.abs(a - x) <= 0.5 && Math.abs(b - y) <= 0.5) ? [] : [[n.getAttribute('aria-label'), [x, y], ...seen]];
+    })`);
+    must(off.length === 0, '图标不在按钮正中', off);
+  }
+
   /** 四个地方：都在页面里、互不压住、够大；旧的顶栏不见了。 */
   async function corners() {
     const b = await boxes();
@@ -60,6 +72,7 @@ export function chromeTools(h) {
       });
     })()`);
     must(small.length === 0, '能点的地方太小', small);
+    await centred();
     return b;
   }
 
@@ -131,7 +144,38 @@ export function chromeTools(h) {
     return `「${path}」、全部文件，里面没有批注标记的开关，点旁边收掉`;
   }
 
-  return { boxes, has, wait, open, closeAll, corners, comments, nameLayer };
+  return { boxes, has, wait, open, closeAll, centred, corners, comments, nameLayer };
+}
+
+/** 用真实的 DOM 验证输入法的按键和调整草稿的来回开合。 */
+async function wishDraft(h, reload) {
+  const tools = chromeTools(h);
+  await tools.closeAll();
+  await h.click('.ca-chrome .cc-tr [data-id="tune"]');
+  const field = "document.querySelector('[data-tune-layer]')?.shadowRoot?.querySelector('.cds-tune-wish')";
+  await h.until('调整草稿框', () => h.ev(`Boolean(${field})`));
+  await h.ev(`(() => {
+    const field = ${field};
+    field.focus();
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    set.call(field, '留着的调整草稿');
+    field.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true}));
+    field.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', keyCode:229, bubbles:true, composed:true, cancelable:true}));
+    field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, composed:true, cancelable:true}));
+  })()`);
+  must(await h.ev(`(${field})?.value === '留着的调整草稿'`), '组字按键收了输入框或提交了草稿', null);
+  await h.click('.ca-chrome .cc-tr [data-id="comments"]');
+  await tools.wait('收到批注列表', '.ca-chrome [data-block="comments"]');
+  await h.click('.ca-chrome .cc-tr [data-id="tune"]');
+  await h.until('重新打开留着草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`));
+  await h.click('.ca-chrome [data-id="close-block"]');
+  await reload();
+  // 载入的幕布撤了才点得到。
+  await h.until('重载后的调整按钮点得到', () => h.ev(`(() => { const n = document.querySelector('.ca-chrome .cc-tr [data-id="tune"]'), r = n?.getBoundingClientRect(); return Boolean(r?.width) && n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`));
+  await h.click('.ca-chrome .cc-tr [data-id="tune"]');
+  await h.until('重载后仍有调整草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`), 3500);
+  await h.click('.ca-chrome [data-id="close-block"]');
+  return '组字键留给输入法，切去批注和重载后草稿都还在';
 }
 
 /**
@@ -219,6 +263,29 @@ export function docChromeChecks(h) {
       await shot('chrome-comments-after');
       return seen;
     }],
+    ['chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', async () => {
+      const name = await open(DOC);
+      return wishDraft(h, () => h.reload(name));
+    }],
+    ['chrome-fix-find', '查找开着时，点批注标记换到该条批注', async () => {
+      await open(DOC);
+      await remark('第一段', '打开这条批注');
+      await mode('预览');
+      await tools.closeAll();
+      const command = `dispatchEvent(new KeyboardEvent('keydown', { key:'f', ctrlKey:true, bubbles:true, cancelable:true }))`;
+      await ev(command);
+      await tools.wait('查找框开了', '.md-find input');
+      const mark = await until('批注标记的位置', () => ev(`(() => {
+        const rail = document.querySelector('[data-md-marks]');
+        const box = rail?.shadowRoot?.querySelector('[data-mark]')?.getBoundingClientRect();
+        return box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+      })()`));
+      await h.press(mark.x, mark.y);
+      await tools.wait('查找框已收起', '.md-find input', false);
+      await until('批注卡已打开', () => ev(`Boolean(document.querySelector('[data-comment-near-layer]')?.shadowRoot?.querySelector('[data-comment-card]'))`));
+      await h.escape();
+      return '查找框关闭，贴边位置换成指定的批注卡';
+    }],
     ...(IOS ? [['chrome-swipe', '往下滚左上、右上、右下让开，往上滚回来；点空白处藏和现来回换', async () => {
       await tools.closeAll();
       await open(`# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`, { shown: null });
@@ -230,6 +297,11 @@ export function docChromeChecks(h) {
       await until('往下滚藏起来了', () => away(h), 3000);
       await sleep(400);
       must(await away(h), '停下来又回来了', null);
+      const programTop = await ev(`(() => { const view = document.querySelector('.md-preview'); const was = view.scrollTop; view.scrollTop = 0; return was; })()`);
+      await sleep(250);
+      must(await away(h), '程序滚到顶把外框叫出来了', null);
+      await ev(`document.querySelector('.md-preview').scrollTop = ${programTop}`);
+      await sleep(250);
       await drag(h, x, y, 0, 120);
       await until('往上滚回来了', async () => !(await away(h)), 3000);
       // 手指甩出去的惯性还在滚时，按一下是刹车不算点：等正文停稳了再点。
@@ -306,7 +378,7 @@ export function docChromeChecks(h) {
 
 /** 白板。`harness.mjs` 给的那套工具。 */
 export async function boardChromeSteps(harness) {
-  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds } = harness;
+  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView } = harness;
   const ev = (code) => evaluate(view(), code);
   const h = {
     ev, until, sleep, IOS, shot,
@@ -317,6 +389,12 @@ export async function boardChromeSteps(harness) {
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, viewInput());
     },
     touch: (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }, viewInput()),
+    /** 往有焦点的框里打字；`key` 是按一下键（退格）。 */
+    type: (text) => cdp.send('Input.insertText', { text }, viewInput()),
+    key: async (key, code, keyCode) => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode }, viewInput());
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode }, viewInput());
+    },
   };
   const tools = chromeTools(h);
   const narrow = await ev('innerWidth < 640');
@@ -334,6 +412,7 @@ export async function boardChromeSteps(harness) {
       if (IOS && !(await tools.has('.ca-chrome [data-layer="add"]'))) {
         await h.click('.ca-chrome .cc-plus [data-opens="add"]');
         await tools.wait('＋ 那一层开了', '.ca-chrome [data-layer="add"]');
+        await tools.centred(); // 这时右下那一颗是 ×
       }
       await h.click(`.ca-chrome ${IOS ? '[data-layer="add"]' : '.cc-bar'} [data-id="${id}"]`);
     };
@@ -414,6 +493,72 @@ export async function boardChromeSteps(harness) {
 
   await step('chrome-name', '左上名字：点开是文件名、位置、全部文件', () => tools.nameLayer('sample.board.json'));
   await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
+
+  await step('chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', () => wishDraft(h, reloadView));
+
+  if (!IOS) await step('chrome-fix-area', '圈一片写批注：拖角上那一颗改大小，写着的字还在；重新载入以后也还在', async () => {
+    await tools.closeAll();
+    const near = "document.querySelector('.ca-chrome [data-comment-near-layer]')?.shadowRoot";
+    const words = () => ev(`${near}?.querySelector('textarea')?.value ?? null`);
+    const area = () => ev(`(() => { const grip = document.querySelector('.wb-area-grip')?.getBoundingClientRect(), dot = document.querySelector('.wb-area-origin')?.getBoundingClientRect(); return grip && dot && { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2, w: Math.round(grip.x - dot.x), h: Math.round(grip.y - dot.y) }; })()`);
+    const page = (await tools.boxes()).page;
+    const from = await until('空着的一块地方', () => ev(`(() => { for (let y = 90; y < ${page.h} - 260; y += 20) for (let x = 40; x < ${page.w} - 520; x += 20) {
+      const free = [[0, 0], [90, 60], [90, 0], [0, 60], [45, 30]].every(([dx, dy]) => { const node = document.elementFromPoint(x + dx, y + dy); return node?.closest('#root') && !node.closest('[data-wb-id], .ca-chrome'); });
+      if (free) return { x, y }; } return null; })()`));
+    // 单键快捷键平时关着：照人的走法，右键空白处打开。
+    const right = (type, buttons) => cdp.send('Input.dispatchMouseEvent', { type, ...from, button: 'right', buttons, clickCount: 1 }, viewInput());
+    await right('mousePressed', 2);
+    await right('mouseReleased', 0);
+    const letters = '.ca-chrome [data-layer] [data-id="letterKeys"]';
+    await tools.wait('右键空白处那一层', letters);
+    await h.click(letters);
+    await until('单键快捷键开了', () => ev(`document.querySelector('${letters}')?.getAttribute('aria-checked') === 'true'`));
+    await h.escape();
+    await tools.wait('那一层收了', letters, false);
+    await h.key('c', 'KeyC', 67);
+    await mouseDrag(from, 90, 60);
+    const before = await until('圈出来了', area);
+    await until('写字的框', async () => (await words()) !== null);
+    await h.type('圈着这一片写的');
+    await until('写上了', async () => (await words()) === '圈着这一片写的');
+    // 写字的框开了以后画布可能挪过：照现在的位置去抓角。
+    const corner = await area();
+    const hit = await ev(`document.elementFromPoint(${corner.x}, ${corner.y})?.className`);
+    must(hit === 'wb-area-grip', '那一颗被盖住了', [before, corner, hit]);
+    await mouseDrag(corner, 70, 40);
+    const after = await until('圈大了', async () => { const now = await area(); return now && now.w > before.w + 40 && now; });
+    must((await words()) === '圈着这一片写的', '拉大以后字没了', await words());
+    await reloadView();
+    await tools.wait('载入的幕布撤了', '.wb-veil', false);
+    const PARKED = "document.querySelector('[data-comments-layer], [data-comment-layer]')?.shadowRoot?.querySelector('[data-comment-parked]')";
+    const pin = await until('没发的那条的标记', () => ev(`(() => { const r = ${PARKED}?.getBoundingClientRect(); return r?.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`), 5000);
+    await mouseClick(pin);
+    await until('重新载入以后字还在', async () => (await words()) === '圈着这一片写的');
+    await ev(`(() => { const field = ${near}.querySelector('textarea'); field.focus(); field.select(); })()`);
+    await h.key('Backspace', 'Backspace', 8);
+    await until('清空了', async () => (await words()) === '');
+    await h.escape();
+    await tools.wait('收起来了', '.ca-chrome [data-layer]', false);
+    return `从 ${before.w}×${before.h} 拉到 ${after.w}×${after.h}，字没丢`;
+  });
+
+  if (!IOS) await step('chrome-fix-pen', '点画笔开层，Esc 收层，再点仍持笔，开着再点放下', async () => {
+    const pen = '.ca-chrome .cc-bar [data-opens="pen"]';
+    const drawn = '.ca-chrome [data-layer="pen"]';
+    await tools.closeAll();
+    await h.click(pen);
+    await tools.wait('画笔层出现', drawn);
+    await h.escape();
+    await tools.wait('只收层', drawn, false);
+    const active = () => ev(`document.querySelector('${pen}')?.classList.contains('cc-on')`);
+    must(await active(), 'Esc 连笔也放下了', null);
+    await h.click(pen);
+    await tools.wait('换色层出现', drawn);
+    await h.click(pen);
+    await tools.wait('画笔层收起', drawn, false);
+    await until('画笔放下了', async () => !(await active()));
+    return 'Esc 只收层；收着再点可换色；开着再点放下画笔';
+  });
 
   await step('chrome-escape', '列表开着又选着东西：Esc 一下只做一件事', async () => {
     await tools.closeAll();

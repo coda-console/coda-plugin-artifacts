@@ -5,6 +5,7 @@
  * - 画布：有一根手指动了超过 8px 就藏；还有手指按着就一直藏；全抬起 600ms 后回来。原地点一下不动它。
  * - 滚动的文档：往下累计 12px 藏，往回累计 24px 出；到顶、到底出；点空白处切换。
  *   只算人滚的：手指按着，或抬手以后还在接着滚（两次滚动不超过 150ms）。回弹（超出两头）不算方向。
+ *   藏着的时候内容变短、可滚的距离不够再滚出来，就自己回来；还能滚的不动。
  * - 拖滑杆：按着就藏，松开 600ms 后回来。
  */
 
@@ -23,21 +24,31 @@ export interface SwipeState {
   held: boolean;
   /** 上一次的滚动位置（已夹在两头之内）；`null` 是还没见过。 */
   top: number | null;
+  /** 上一次看到时一共能滚多远；`null` 是还没见过。 */
+  max: number | null;
   /** 往一个方向累计走了多远（往下为正）。 */
   run: number;
   /** 人滚的这一下还能接到什么时候。 */
   coast: number;
 }
 
-export const initialSwipe: SwipeState = { hidden: false, back: null, fingers: {}, held: false, top: null, run: 0, coast: -1 };
+export const initialSwipe: SwipeState = { hidden: false, back: null, fingers: {}, held: false, top: null, max: null, run: 0, coast: -1 };
 
 export type SwipeEvent =
   | { type: 'down' | 'move'; id: string; x: number; y: number; t: number }
   | { type: 'up'; id: string; t: number }
   | { type: 'scroll'; top: number; max: number; t: number }
+  | { type: 'room'; max: number; t: number }
   | { type: 'tap'; t: number }
   | { type: 'hold'; held: boolean; t: number }
   | { type: 'tick'; t: number };
+
+/** 记下能滚多远；变短、短到不够往回滚出来的那一下，藏着的回来。没变短的不动：本来就短的，是人自己点着藏的。 */
+function roomNow(s: SwipeState, max: number): SwipeState {
+  const stuck = s.hidden && s.max !== null && max < s.max && max < UP;
+  if (!stuck) return s.max === max ? s : { ...s, max };
+  return { ...s, max, hidden: false, back: null, run: 0 };
+}
 
 const pressed = (s: SwipeState): boolean => s.held || Object.keys(s.fingers).length > 0;
 
@@ -65,14 +76,17 @@ export function swipe(surface: 'canvas' | 'scroll' | 'manual', s: SwipeState, e:
       // 自己调 `motion` 的（跨框的网页）交来的都当是人滚的。
       const byHand = surface === 'manual' || pressed(s) || e.t <= s.coast;
       const delta = s.top === null ? 0 : top - s.top;
-      const next: SwipeState = { ...s, top, coast: byHand ? e.t + COAST_MS : s.coast };
+      const next: SwipeState = { ...(surface === 'canvas' ? s : roomNow(s, max)), top, coast: byHand ? e.t + COAST_MS : s.coast };
+      if (!byHand) return { ...next, run: 0 };
       if (top <= 0 || top >= max) return { ...next, hidden: false, back: null, run: 0 };
-      if (!byHand || delta === 0) return { ...next, run: byHand ? next.run : 0 };
+      if (e.top !== top || delta === 0) return next;
       const run = Math.sign(delta) === Math.sign(s.run) ? s.run + delta : delta;
       if (run >= DOWN) return { ...next, hidden: true, back: null, run };
       if (run <= -UP) return { ...next, hidden: false, back: null, run };
       return { ...next, run };
     }
+    case 'room':
+      return surface === 'canvas' ? s : roomNow(s, Math.max(0, e.max));
     case 'tap':
       return surface === 'canvas' ? s : { ...s, hidden: !s.hidden, back: null, run: 0 };
     case 'hold': {

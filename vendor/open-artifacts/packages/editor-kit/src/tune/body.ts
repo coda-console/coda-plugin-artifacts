@@ -38,7 +38,7 @@ export interface Wish {
   state: 'sending' | 'sent' | 'unsent' | 'replied';
 }
 
-export type TuneBody = { kind: 'loading' } | { kind: 'empty'; wish: Wish | null; readOnly: boolean } | PanelBody;
+export type TuneBody = { kind: 'loading' } | { kind: 'empty'; wish: Wish | null; readOnly: boolean; text: string; failed: boolean } | PanelBody;
 
 export interface PanelBodyInput {
   proposal: Proposal;

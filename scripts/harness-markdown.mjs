@@ -17,7 +17,8 @@ import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
-import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
+import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
+import { away, docChromeChecks, drag, openTunePanel } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -156,6 +157,7 @@ const server = createServer(async (req, res) => {
         await view?.handlers.message?.(params.message);
       }
       if (method === 'open') net.opened.push(params.url);
+      if (method === 'state') kept = params.value;
       return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ value: null }));
     }
     if (url.pathname.startsWith('/service/')) return await serveService(req, res, url);
@@ -165,7 +167,7 @@ const server = createServer(async (req, res) => {
       const body = await readFile(join(PLUGIN, file)).catch(() => null);
       if (body) {
         res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
-        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, kept: keptBefore, limits: true }) : body);
+        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept }) : body);
       }
     }
     res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
@@ -176,7 +178,7 @@ const server = createServer(async (req, res) => {
 });
 let ORIGIN = 'http://localhost';
 let opening = null; // 整页打开时给视图的参数
-let keptBefore = null; // 客户端里上一页留下的，visit 的 kept 给
+let kept = null; // 视图最后存的那一格（window.coda.setState），换一页再给它
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 ORIGIN = `http://${HOST}:${server.address().port}`;
 
@@ -204,8 +206,7 @@ async function until(what, probe, ms = 10_000) {
 }
 
 /** 整页打开宿主页，视图直接打开 `path`。 */
-async function visit(path, { dark = false, kept = null } = {}) {
-  keptBefore = kept;
+async function visit(path, { dark = false } = {}) {
   opening = path && { path };
   net.paths.length = 0;
   if (page) await page.close();
@@ -366,7 +367,8 @@ async function open(content, { name = `doc-${++files}.md`, shown = content, edit
   await writeFile(at(name), content);
   await go(name);
   await until(`打开 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content'))`));
-  assert.equal(await looking(), '预览', '打开默认该是预览');
+  const start = unwritten(content) ? '编辑' : '预览';
+  assert.equal(await looking(), start, `打开该是${start}`);
   if (editing) await mode('编辑');
   if (shown !== null) await shownIs(shown);
   await saved();
@@ -1207,8 +1209,8 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
 });
 
 check('leave-kept', '选了放弃的改动不会又补回来；换过去第二次打开失败，退回原来的文件，以前没补完的照样补', async () => {
-  const keptNow = () => ev('window.coda.getState()?.unsent ?? []');
   const name = await open('第一段\n\n第二段\n', { name: 'leave-kept.md' });
+  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.path === ${JSON.stringify(name)})`); // 前面的步骤留下的不算
   await writeFile(at('leave-other.md'), '另一份\n');
   // 断着网打的字，选放弃：底当场清掉；网好了、再打开，都没有这几个字。
   await caret('第一段');
@@ -1239,11 +1241,10 @@ check('leave-kept', '选了放弃的改动不会又补回来；换过去第二�
   net.offline = true;
   await frame.type('mine');
   await until('又留了底', async () => (await keptNow()).length === 1);
-  const kept = await ev('window.coda.getState()');
-  await visit(null); // 那一页没了
+  await visit(null); // 那一页没了，它留的底还在客户端里
   net.offline = false;
   await agent(name, '第一段', '完全另写的一句');
-  await visit(name, { kept });
+  await visit(name);
   const bars = () => each('#ca-unsent', '(node) => node.querySelector(".ca-unsent-text").textContent');
   await until('说对不上', async () => (await bars()).length === 1);
   await ev(`document.querySelector('#ca-unsent').dataset.first = '1'`);
@@ -1802,6 +1803,7 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await click('[data-cds-part=send]');
   await until('建好了', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '（待定）');
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('定了吗') && !one.includes('先记下')));
   await fold();
   await diskIs(name, DOC.replace('第一段', '第一段（待定）'));
 
@@ -2328,6 +2330,7 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   await click('[data-cds-part=send]');
   await until('存下', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '第一段');
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('说这一段') && !one.includes('先记下')));
   await fold();
   return over.join('、');
 });
@@ -3626,9 +3629,100 @@ check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横�
   return seen;
 });
 
+check('draft-reload', '写到一半的批注：重新载入还在，换到别的文件看不到；发出去以后重新载入不再冒出来', async () => {
+  const name = await open(DOC);
+  await pick('第一段');
+  await say();
+  await write('写到一半');
+  // 存底隔几十毫秒一次，关页面是硬关（不走 pagehide）：等存全了再关
+  const saved = (text) => ev(`(window.coda.getState()?.words ?? []).some((one) => one.text.includes(${JSON.stringify(text)}))`);
+  await until('存下了', () => saved('写到一半'));
+  const words = () => each('[data-comment-card] textarea', '(node) => node.value');
+  const parked = async () => (await markIds()).includes('parked');
+  await visit(name);
+  await until('没发的那条的标记', parked);
+  const other = await open('# 另一份\n\n第一段。\n');
+  assert.equal(await parked(), false, '别的文件上冒出来了');
+  await visit(name);
+  await until('没发的那条的标记', parked);
+  await click('[data-mark="parked"]');
+  await until('字还在', async () => (await words())[0] === '写到一半');
+  await write('，写完了');
+  await click('[data-cds-part=keep]');
+  await until('记下了', async () => (await cards()).some((one) => one.includes('写到一半，写完了')));
+  await until('底也清了', async () => !await saved('写到一半'));
+  await visit(name);
+  await until('发出去的那条', async () => (await markIds()).length > 0);
+  await sleep(300);
+  assert.deepEqual([await parked(), (await markIds()).length], [false, 1], '发出去的又冒出来了');
+  return `${name} 的草稿在 ${other} 上看不到；发出去以后只有那一条批注`;
+});
+
+check('opening', '除了标题什么都没写的文档，打开就是编辑；人切过的照人的来', async () => {
+  const to = async (name) => {
+    await go(name);
+    await until(`打开 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content'))`));
+    return looking();
+  };
+  const names = { 'blank.md': '', 'title.md': '# 只有标题\n', 'written.md': DOC };
+  for (const [name, content] of Object.entries(names)) await writeFile(at(name), content);
+  assert.deepEqual([await to('blank.md'), await to('title.md'), await to('written.md')], ['编辑', '编辑', '预览']);
+  await shot('opening-written');
+  await to('title.md');
+  await shot('opening-title');
+  await mode('预览');
+  await to('written.md');
+  assert.deepEqual([await to('title.md'), await to('blank.md')], ['预览', '编辑']);
+  await click('.md-source .cm-content');
+  await until('正文有焦点', () => ev(`document.activeElement?.classList.contains('cm-content')`));
+  await frame.type('直接写');
+  await diskIs('blank.md', '直接写');
+  return '空白的、只有标题的开在编辑，写了的开在预览；在只有标题的那份上切到预览，回来还是预览';
+});
+
+check('panel-old-version', '开着面板去看旧版本：面板和效果都收起；点右上「调整」先回到现在再打开，拨到一半的还在', async () => {
+  const { name } = await offered(PANEL_DOC, '影响办公', '预览');
+  await agent(name, '调整原因', '改这一条的原因');
+  await until('多了一版', async () => (await onDisk(name)).includes('改这一条的原因'));
+  await click('button', '最短');
+  const short = async () => { const seen = await effectShown(); return Boolean(seen) && !seen.includes('并佩戴访客证'); };
+  await until('看着效果', short);
+  if (IOS) await fold();
+  await viewVersion(-1);
+  await until('旧版本', async () => (await oldText())?.includes('调整原因'));
+  assert.equal(await blockOpen(), false, '面板还开着');
+  assert.equal(await effectShown(), null, '效果还画着');
+  await click('.ca-chrome .cc-tr [data-id="tune"]');
+  await until('回到现在、面板开了', async () => (await oldText()) === null && blockOpen());
+  await until('拨到一半的还在', short);
+  await adoptable();
+  await fold();
+});
+
+if (IOS) check('swipe-room', '往下滚藏起四角以后内容变短、不能再滚：按钮自己回来；还能滚就不动', async () => {
+  const long = (n) => `# 长文\n\n${Array.from({ length: n }, (_, i) => `第 ${i + 1} 段。`).join('\n\n')}\n`;
+  const kit = { ev, until, touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }) };
+  const said = [];
+  for (const how of ['预览', '编辑']) {
+    const name = await open(long(80), { shown: null });
+    await mode(how);
+    await drag(kit, DEVICE.width / 2, DEVICE.height / 2, 0, -200);
+    await until('往下滚藏起来了', () => away(kit), 3000);
+    await writeFile(at(name), long(60));
+    await until('短了一截', async () => !(await text()).includes('第 61 段'));
+    await sleep(500);
+    assert.equal(await away(kit), true, `${how}：还能滚就出来了`);
+    await writeFile(at(name), long(3));
+    await until('短得不能滚了', async () => !(await text()).includes('第 4 段'));
+    await until('按钮自己回来', async () => !(await away(kit)), 3000);
+    said.push(how);
+  }
+  return `${said.join('、')}都回来了`;
+});
+
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。
 checks.unshift(...docChromeChecks({
-  ev, until, sleep, IOS, open, mode, caret, click, text, remark,
+  ev, until, sleep, IOS, open, mode, caret, click, text, remark, reload: visit,
   type: (words) => frame.type(words),
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),

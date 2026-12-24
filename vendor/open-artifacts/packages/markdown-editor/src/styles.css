@@ -147,7 +147,7 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-find input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; outline: none; }
 .md-find span { padding: 0 6px; color: var(--md-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .md-find button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: inherit; }
-.md-find button:hover:not(:disabled) { background: var(--md-soft); }
+@media (hover: hover) { .md-find button:hover:not(:disabled) { background: var(--md-soft); } }
 .md-find button:disabled { opacity: 0.35; }
 @media (pointer: coarse) {
   .md-find input { height: 44px; font-size: 16px; }

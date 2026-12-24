@@ -190,6 +190,8 @@ export interface CommentsState<A> {
   setListOpen(open: boolean): void;
   setActive(id: string | null): void;
   setDraft(draft: A | null): void;
+  /** Changes the anchor of the comment being written, keeping its words. */
+  resizeDraft(anchor: A): void;
   setShowResolved(show: boolean): void;
   /** Keeps the words of the new comment at `anchor`, open or not. */
   writeDraft(anchor: A, text: string): void;
@@ -472,6 +474,17 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     setActive(active) {
       const { editing } = get();
       set({ active, draft: null, gone: null, editing: editing && editing.thread === active ? editing : null });
+    },
+    resizeDraft(anchor) {
+      const { draft, drafts } = get();
+      if (draft === null) return;
+      const from = draftIndex(drafts, draft);
+      const to = draftIndex(drafts, anchor);
+      const words = drafts[from]?.text;
+      if (words === undefined) return get().setDraft(anchor);
+      // Keep any separate draft already at the destination, as well as the words being moved.
+      const text = to < 0 || to === from ? words : `${drafts[to]!.text}\n${words}`;
+      set({ draft: anchor, drafts: [...drafts.filter((_, n) => n !== from && n !== to), { anchor, text }] });
     },
     setDraft(draft) {
       if (draft === null) return set({ draft, active: null, editing: null });
