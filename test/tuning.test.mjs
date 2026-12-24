@@ -250,6 +250,39 @@ test('停模块断干净；重启后还认得，页面自己连得回来', async
   assert.equal((await ask(env.livePort, `/__tune/open?file=${id}&port=${env.game.port}`)).status, 302);
 });
 
+test('同一个视图按先后号认：迟到的取值不把收回了的又放出来，迟到的收回不碰后来的；重发同一个号照收', async (t) => {
+  const env = await start(t);
+  const id = await env.open();
+  const view = await env.watch(id, 'a');
+  await env.watch(id, 'b');
+  await env.ok('POST', `/files/${id}/live/allow`, { port: env.game.port });
+  const page = listen(env.livePort, await targetOf(env.livePort));
+  t.after(() => page.close());
+  const { version } = await env.snapshot(id);
+  const send = (who, turn, gravity) => env.ok('POST', `/files/${id}/live/values`, { view: who, turn, version, values: { ...JSON.parse(PARAMS), gravity } });
+  const release = (who, turn) => env.ok('POST', `/files/${id}/live/release`, { view: who, turn });
+
+  // 收回先到，没东西可收也记着。
+  assert.deepEqual(await release('a', 2), { released: false });
+  assert.deepEqual(await send('a', 1, 100), { pages: 1, late: true });
+  assert.equal(view.live().trying, false);
+  await send('a', 3, 300);
+  await page.until((values) => values?.gravity === 300, '新的照推');
+  assert.deepEqual(await release('a', 2), { released: false });
+  assert.equal(view.live().trying, true, '迟到的收回不算');
+  await send('a', 3, 300);
+  await send('b', 1, 111); // 各数各的
+  await page.until((values) => values?.gravity === 111, '别的视图从头数');
+  await send('a', 4, 400);
+  await page.until((values) => values?.gravity === 400, '又归它');
+  assert.deepEqual(await release('a', 5), { released: true });
+  await page.until((values) => values?.gravity === 1800, '回去');
+  assert.equal((await send('a', 4, 400)).late, true);
+  await sleep(20);
+  assert.equal(page.values().gravity, 1800);
+  for (const turn of [-1, 1.5, '1', null]) assert.equal((await env.service('POST', `/files/${id}/live/release`, { view: 'a', turn })).body.error?.code, 'invalid', String(turn));
+});
+
 test('正试着的时候不再接、停模块：画面走之前先回到文件里的数', async (t) => {
   const env = await start(t);
   const id = await env.open();

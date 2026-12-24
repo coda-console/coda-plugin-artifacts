@@ -34,7 +34,7 @@ export const PANEL = {
 /**
  * open({ limits? }) 开一页（再开就是另一页；limits 是写和读的时限），回答 { params, live, proposals, history, panels, events, unsent, told, close, die }。
  * client 是客户端留东西的那一格（kept.mjs），各页共用；die() 是页面被换掉：之后一个请求都发不出、一个字都存不下。
- * net：calls 收到的请求；refuse(part) 让这种请求回 503、lose(part) 做了不给回答、hold(part) 扣住请求，都回答撤掉的函数；drop() 断开全部事件流，offline 为真时连不上。
+ * net：calls 收到的请求；refuse(part) 让这种请求回 503、lose(part) 做了不给回答、hold(part) 扣住请求（那边中止了照样会晚些到模块），都回答撤掉的函数；delay(route) 换成回答一个 Promise 的函数就等它；drop() 断开全部事件流，offline 为真时连不上。
  */
 export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\n`, panel = PANEL } = {}) {
   const { workspace, state, mock } = await setup();
@@ -54,6 +54,7 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
   const net = {
     calls: [],
     offline: false,
+    delay: () => null,
     refuse: (part) => (rules.refuse.add(part), () => rules.refuse.delete(part)),
     lose: (part) => (rules.lose.add(part), () => rules.lose.delete(part)),
     hold(part) {
@@ -83,15 +84,23 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
     net.calls.push({ method, route, body });
     if (net.offline) throw new TypeError('Failed to fetch');
     if (hit(rules.refuse, route)) return new Response(JSON.stringify({ error: { code: 'unavailable', message: '测试里不通' } }), { status: 503 });
-    for (const [part, gate] of [...rules.hold]) if (route.includes(part)) await gate;
-    if (net.offline) throw new TypeError('Failed to fetch');
-    const controller = new AbortController();
-    if (init.signal?.aborted) controller.abort();
-    init.signal?.addEventListener('abort', () => controller.abort(), { once: true });
-    if (/\/events(\?|$)/.test(route)) streams.add(controller);
-    const response = await request(mock.services.get('files'), method, `/${route}`, body, { signal: controller.signal });
-    if (hit(rules.lose, route)) throw new TypeError('Failed to fetch');
-    return response;
+    const go = async () => {
+      if (net.offline) throw new TypeError('Failed to fetch');
+      const controller = new AbortController();
+      if (init.signal?.aborted) controller.abort();
+      init.signal?.addEventListener('abort', () => controller.abort(), { once: true });
+      if (/\/events(\?|$)/.test(route)) streams.add(controller);
+      const response = await request(mock.services.get('files'), method, `/${route}`, body, { signal: controller.signal });
+      if (hit(rules.lose, route)) throw new TypeError('Failed to fetch');
+      return response;
+    };
+    const gates = [...[...rules.hold].filter(([part]) => route.includes(part)).map(([, gate]) => gate), ...[net.delay(route)].filter(Boolean)];
+    if (gates.length === 0) return go();
+    // 扣住的：那边不等了就当场失败，请求照样会晚些到模块。
+    const late = Promise.all(gates).then(go);
+    late.catch(() => {});
+    if (init.signal?.aborted) throw init.signal.reason;
+    return Promise.race([late, new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true }))]);
   };
   t.after(async () => {
     for (const page of [...pages]) page.close();

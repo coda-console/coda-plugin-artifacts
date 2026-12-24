@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { kindOf, request, sleep, waitFor } from './support/mock-coda.mjs';
 import { ask, targetOf } from './support/live.mjs';
+import { random } from './support/random.mjs';
 import { editor, FEEL, tuneView } from './support/tune-view.mjs';
 
 const { createTuneVersions } = await editor('tune-editor/src/old-version');
@@ -127,17 +128,17 @@ test('拖得快：一次只有一个在路上，回来后只发最新的', async
   release();
   await waitFor(() => screen.values().gravity === 2300, '最新的到了');
   assert.deepEqual(sent(), [2000, 2300]);
-  // 收起也排在同一处：晚到的取值不会把收起了的又放出来
+  // 取值还挂在路上就收起：不等它，画面当场回去；它晚到了也不会把收起了的又放出来
   const again = view.net.hold('/live/values');
   panel.set({ gravity: 2500 });
   await waitFor(() => page.trying()?.gravity === 2500, '算出来');
+  await waitFor(() => sent().at(-1) === 2500, '发出去了，挂着');
   panel.dismiss();
-  await sleep(30);
-  assert.equal(view.net.calls.filter(({ route }) => route.endsWith('/live/release')).length, 0, '取值还在路上，先不收');
+  await waitFor(() => screen.values().gravity === 1800, '画面回到文件里的');
   again();
-  await waitFor(() => screen.values().gravity === 1800, '最后停在文件里的');
   await sleep(50);
   assert.equal(screen.values().gravity, 1800);
+  assert.equal(page.live.state().trying, false);
 });
 
 test('文件变了：效果按新的重算再推，别的参数跟着新的走', async (t) => {
@@ -420,4 +421,41 @@ test('回到旧的一版：没人动过就写成；点下去以后助手又改�
   assert.equal(await viewer.restore(), true, said.at(-1));
   assert.deepEqual([(await view.now()).gravity, (await view.now()).shake], [1800, 2]);
   assert.equal(viewer.store.getState().viewing, null, '回到现在');
+});
+
+test('随机：请求有快有慢、有的早不等了才到，拖动和收起随便来：最后画面上就是面板现在的样子', { timeout: 60_000 }, async (t) => {
+  const view = await tuneView(t);
+  const page = await view.open();
+  const screen = await view.connectGame(page);
+  const panel = await panelOf(view, page);
+  let overtaken = 0;
+  for (let seed = 1; seed <= 25; seed += 1) {
+    const { int } = random(seed);
+    const going = new Set();
+    view.net.delay = (route) => {
+      if (!/live\/(values|release)$/.test(route)) return null;
+      const one = sleep(int(3) === 0 ? 20 + int(40) : int(4));
+      going.add(one);
+      one.then(() => going.delete(one));
+      return one;
+    };
+    let want = null;
+    for (let act = 0; act < 14; act += 1) {
+      if (int(3) > 0) {
+        want = 700 + 50 * int(50);
+        panel.set({ gravity: want });
+      } else {
+        want = null;
+        panel.dismiss();
+      }
+      await sleep(int(8));
+    }
+    overtaken += going.size;
+    await waitFor(() => going.size === 0, '都到了');
+    await waitFor(() => screen.values().gravity === (want ?? FEEL.gravity), `种子 ${seed}：画面停在 ${want}`);
+    await sleep(15);
+    assert.equal(screen.values().gravity, want ?? FEEL.gravity, `种子 ${seed}`);
+    assert.equal(page.live.state().trying, want !== null && want !== FEEL.gravity, `种子 ${seed}`);
+  }
+  assert.ok(overtaken > 5);
 });

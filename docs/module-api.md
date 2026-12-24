@@ -1573,8 +1573,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `POST /files/<编号>/live/allow` | `{ port }` | `{ live: 状态 }`：人点了「允许」，记住这一对并换成接它 |
 | `POST /files/<编号>/live/deny` | `{ port }` | `{ live: 状态 }`：「不再接」，忘掉点过的头和还在等的；正接着就断开 |
 | `POST /files/<编号>/live/reload` | `{}` | `{ pages }`：让接着的页面重新载入，发给了几张 |
-| `POST /files/<编号>/live/values` | `{ view, values, version }` | `{ pages }`：看效果 |
-| `POST /files/<编号>/live/release` | `{ view }` | `{ released }`：收回这个视图试着的取值；不是它的（别的视图后来盖过了）为 `false` |
+| `POST /files/<编号>/live/values` | `{ view, values, version, turn? }` | `{ pages, late? }`：看效果 |
+| `POST /files/<编号>/live/release` | `{ view, turn? }` | `{ released }`：收回这个视图试着的取值；不是它的（别的视图后来盖过了）为 `false` |
 | `POST /files/<编号>/live/pick` | `{ view }` | `{ live: 状态 }`：请人在画面里点一样东西。别的视图正等着的，归后按的 |
 | `POST /files/<编号>/live/unpick` | `{ view }` | `{ live: 状态 }`：不等了；不是这个视图按的不动 |
 | `POST /files/<编号>/live/claim` | `{ ticket, page }` | `{ ok }`：浮窗打开时交票。一张票只认头一个 `page`，同一页再交还是 `true` |
@@ -1610,6 +1610,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 **看效果（`values`）**：`values` 是整份取值（`键名 → 值`），规则同文件；不写文件、不成版本。`version` 是算这份取值时快照的版本号（快照里是 `null` 时给 `null`）。
 
 - 版本对不上（比如刚采纳过、外部改过）回 409 `stale`，带 `current`：按新的快照重算再发。
+- `turn` 是这个视图第几次发（`values`、`release` 一起往上数，非负整数）。比见过的小就是迟到的：`values` 不推，回答带 `late: true`；`release` 回 `released: false`。没东西可收的 `release` 也记着号；事件流断了不清。不带就都算数。
 - 这个 `view` 没有开着的事件流回 503 `unavailable`。
 - 两个视图同时发，后到的算数。
 - 只记和文件不一样的那几个。试着的时候文件变了：别的参数用新的，试着的留着，合在一起推一次，画面不会跳回去再跳回来；被文件改了的那个参数不再试。
@@ -1620,7 +1621,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ### 视图这一侧
 
 - **`params`**（`capabilities/params.mjs`）：现在的每个值、就地改、撤销重做。编辑器看到的是模块那一份盖上这一页还没从事件流回来的改动。写经 `db` 能力的 `write`（重发、对账、保存状态都在那里），一次一批，没送到就隔一会儿再送；一批里有被拒的拆开送，被拒的收回并说一句。是改还是建看动手那一刻有没有它：改到一半被删了的，不又建出来。撤销一步只放回还停在自己值上的参数，别人之后改过的不动：送出去时带 `ifMatch`，事件还没到、文件里已经是别人的，就不写那一个，说一句「刚才别处也改了」。人直接改的不带，照旧后写的赢。一批的结果不明时，撤销等 `db` 核对完再送；面板的采纳也是一步，结果没弄清之前撤销等着。`steps()` 把步子交出来（撤了还能重做的也在里面），同一份文件的另一页 `merge(steps)` 合进去。
-- **`live`**（`capabilities/live.mjs`）：画面的状态跟着文件的那条事件流走；`allow`、`deny`、`reload`、`pick` 只在人点的时候调；点到的经 `onPicked` 交出。推取值一次只有一个请求在路上，回来后只发最新的，`release` 排在同一处。409 不重发，等面板按新快照重算；503 和断线隔一会儿再送；事件流重连后面板还开着就再发一次。
+- **`live`**（`capabilities/live.mjs`）：画面的状态跟着文件的那条事件流走；`allow`、`deny`、`reload`、`pick` 只在人点的时候调；点到的经 `onPicked` 交出。推取值一次只有一个请求在路上，回来后只发最新的，`release` 排在同一处，但不等前面的：在途的取值当场放弃，马上发。每次最多等 10 秒，都带 `turn`，放弃了的晚到也盖不回来。409 不重发，等面板按新快照重算；503 和断线隔一会儿再送；事件流重连后面板还开着就再发一次。
 - **批注**（`capabilities/param-comments.mjs`）：`location.keys`、`from` 和编辑器的锚字符串之间的换算；和文档共用外面那一层（`anchored-comments.mjs`）。
 - **效果往外发的口子**（`capabilities/proposals.mjs` 的 `outward`）：编辑器画上面板的效果时叫 `drawn`、收起时叫 `cleared`，各叫一次。它不认识参数文件，别的格式接上也能用；没接就什么都不做。
 - 格式的能力可以带 `stream`（事件流另带的查询参数），参数文件用它带上 `live=<view>`。

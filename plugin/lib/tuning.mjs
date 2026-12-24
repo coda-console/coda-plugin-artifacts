@@ -22,6 +22,7 @@ const PUSHES = 200; // 记着最近多少次推送各是文件的第几版
 const LISTED = 40; // 告诉助手时每张画面最多列几样东西
 const CARRIED = 16 * 1024; // 浮窗和参数页之间带的取值、撤销的步子各最多这么多
 const TICKETS = 500; // 记着最近多少张浮窗的票
+const VIEWS = 500; // 记着最近多少个视图的先后号
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const valuesOf = (documents) => Object.fromEntries(documents.filter((one) => one.path.startsWith(PREFIX)).map((one) => [one.path.slice(PREFIX.length), one.data.value]));
@@ -32,6 +33,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
   const watchers = new Map(); // 文件编号 → Set<{ send, view }>（视图的事件流）
   const queues = new Map(); // 文件编号 → 这个文件排着的活的尾巴
   const tickets = new Map(); // 浮窗的票 → 用掉它的那一页
+  const turns = new Map(); // `文件编号 视图` → 见过的最大的先后号（视图的事件流断了也留着：断之前发的可能更晚才到）
   let closed = false;
 
   /** 这个编号是不是登记过的、能接画面的文件；是就回答它的格式。 */
@@ -214,6 +216,21 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     return value;
   };
 
+  const turnFrom = (value) => {
+    if (value !== undefined && !(Number.isSafeInteger(value) && value >= 0)) throw new BufferError('invalid', 'turn 应为往上数的非负整数');
+    return value;
+  };
+  /** 这个视图后发的已经到过了：这一条是迟到的，不算数。没带号的都算。 */
+  const isLate = (id, view, turn) => {
+    if (turn === undefined) return false;
+    const key = `${id} ${view}`;
+    if (turn < (turns.get(key) ?? 0)) return true;
+    turns.delete(key);
+    turns.set(key, turn);
+    if (turns.size > VIEWS) turns.delete(turns.keys().next().value);
+    return false;
+  };
+
   const isStep = (one) => isPlainObject(one) && typeof one.id === 'string' && Number.isFinite(one.at) && Number.isFinite(one.moved) && typeof one.undone === 'boolean'
     && (one.by === undefined || typeof one.by === 'string')
     && Array.isArray(one.pairs) && one.pairs.every((pair) => Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && pair.slice(1).every((value) => value === null || ['number', 'string', 'boolean'].includes(typeof value)));
@@ -301,14 +318,17 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
 
     /**
      * 看效果：整份取值推给页面。`view` 要有一条开着的事件流（断了好收回）；`version` 是算这份取值时看到的版本，
-     * 之后文件又成了新版本的（比如刚采纳），回 stale，不让晚到的旧值盖上去。
+     * 之后文件又成了新版本的（比如刚采纳），回 stale，不让晚到的旧值盖上去。`turn`：这个视图第几次发（和 release 一起数，可省），
+     * 比见过的小就是迟到的，不推，回答带 late。
      */
-    async values(id, { view, values, version }) {
+    async values(id, { view, values, version, turn }) {
       const format = await requireLive(id);
       const viewer = viewFrom(view);
+      const order = turnFrom(turn);
       const given = checked(format, values);
       if (version !== null && !Number.isInteger(version)) throw new BufferError('invalid', 'version 应为快照里的版本号');
       return inTurn(id, async () => {
+        if (isLate(id, viewer, order)) return { pages: live.state(id).pages, late: true };
         const one = entry(id);
         const snapshot = await read(id, one);
         if (!viewOpen(id, viewer)) throw new BufferError('unavailable', '这个视图的事件流没连着（events 要带 live=<view>），连上后再发');
@@ -328,11 +348,12 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
       }).finally(() => refreshed(id));
     },
 
-    /** 面板收起、还原：这个视图试着的那份丢掉，页面回到文件里的值。不是它的（别的视图后来盖过了）就不动。 */
-    async release(id, { view }) {
+    /** 面板收起、还原：这个视图试着的那份丢掉，页面回到文件里的值。不是它的（别的视图后来盖过了）、迟到的（`turn`）就不动。 */
+    async release(id, { view, turn }) {
       await requireLive(id);
       const viewer = viewFrom(view);
-      return { released: await inTurn(id, () => dropPreview(id, viewer)) };
+      const order = turnFrom(turn);
+      return { released: await inTurn(id, () => !isLate(id, viewer, order) && dropPreview(id, viewer)) };
     },
 
     /**
