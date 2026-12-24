@@ -866,7 +866,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           if (error.code === 'stale') error.streak = runtime.staleAgain(id, session);
           throw error;
         }
-        await runtime.wrote(id, session, since !== null && receipt.record.changed.length > 0 ? receipt.version : null);
+        const versioned = receipt.record.changed.length > 0;
+        await runtime.wrote(id, session, since !== null && versioned ? receipt.version : null);
+        if (versioned) {
+          await proposalsFor(buffer, state).authorWrote(id, session)
+            .catch((error) => console.warn(`助手写成了，页面没得到面板更新通知：${error.message}`));
+        }
         return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
       });
     },

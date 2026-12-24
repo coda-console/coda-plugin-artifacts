@@ -257,7 +257,7 @@ test('每个文件最多留 40 块，去掉最旧的；没有这块就什么都�
   for (let index = 0; index <= MAX_PROPOSALS; index++) ids.push((await add(`t-${index}`)).id);
   assert.deepEqual((await env.list()).proposals.map((one) => one.id), ids.slice(1));
   assert.equal(await env.store.get(env.id, ids[0]), null);
-  assert.deepEqual(await env.store.get(env.id, ids[1]), { id: ids[1], title: '松紧', session: 's1', item: null });
+  assert.deepEqual(await env.store.get(env.id, ids[1]), { id: ids[1], title: '松紧', thread: 't-1', session: 's1', item: null });
   env.events.length = 0;
   await env.store.adopted(env.id, ids[0]);
   assert.deepEqual(env.pushed(), []);
@@ -273,7 +273,7 @@ test('交方案 → 人采纳 → 版本记录里有标题和取值、归到那�
   const { proposal } = await propose(env, { thread: `${thread.id}#1` });
   env.events.length = 0;
   const { status, body: receipt } = await adopt(env, proposal, 'c-1', [update('elements/e3', { x: 123 })]);
-  assert.deepEqual([status, receipt.item, receipt.proposal], [200, `${thread.id}#1`, { id: proposal, title: '松紧' }]);
+  assert.deepEqual([status, receipt.thread, receipt.item, receipt.proposal], [200, thread.id, `${thread.id}#1`, { id: proposal, title: '松紧' }]);
   assert.deepEqual((await roundsOf(env, thread)).map((one) => one.state), ['done'], '采纳不改这一条的状态');
   const [line] = (await env.call('versions', { file: FILE })).versions;
   assert.deepEqual([line.version, line.actor, line.item, line.proposal.title, line.inputs], [receipt.version, 'person', `${thread.id}#1`, '松紧', { gap: 32 }]);
@@ -995,4 +995,104 @@ test('版本记录读不了：列表报 log_failed，读批注给面板并标明
 test('设计文档写的两档计算时限和代码一致', async () => {
   const text = await readFile(new URL('../docs/runtime.md', import.meta.url), 'utf8');
   assert.ok(text.includes(`${LIMITS.computeMs} 毫秒`) && text.includes(`${LIMITS.firstComputeMs / 1000} 秒`));
+});
+
+test('采纳记住批注编号：没有交办、换方案、删批注、重启和重交之后都能查到', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  const writes = [update('elements/e3', { x: 123 })];
+  const { status, body: receipt } = await adopt(env, proposal, 'linked', writes);
+  assert.deepEqual([status, receipt.thread, receipt.item], [200, thread, undefined]);
+  assert.equal((await adopt(env, proposal, 'same-value', writes)).body.thread, thread);
+  const outcome = (one, operation = 'linked') => one.svc('GET', `/files/${one.id}/operations/${operation}`);
+  const versions = async (one) => (await one.call('versions', { file: FILE })).versions.find((entry) => entry.operation === 'linked');
+  assert.deepEqual((await outcome(env)).body, receipt);
+  assert.deepEqual([(await versions(env)).thread, (await versions(env)).item], [thread, undefined]);
+
+  await propose(env, { thread }, 's2');
+  assert.deepEqual((await outcome(env)).body, receipt);
+  await env.comments.remove(env.id, thread);
+  assert.deepEqual((await env.list()).proposals, []);
+  const again = await restart(t, env);
+  assert.deepEqual((await outcome(again)).body, receipt);
+  assert.equal((await outcome(again, 'same-value')).body.thread, thread);
+  assert.equal((await versions(again)).thread, thread);
+  assert.deepEqual((await adopt(again, proposal, 'linked', writes)).body, receipt);
+  const { adoptNotice } = await again.call('read', { file: FILE });
+  assert.deepEqual(adoptNotice.adopted.map((one) => [one.thread, one.item]), [[thread, undefined], [thread, undefined]]);
+  assert.ok(adoptNotice.message.includes(thread));
+});
+
+test('老的采纳记录缺批注编号：重启后版本、回执、告知照读', async (t) => {
+  const env = await setup(t);
+  const { proposal, thread } = await propose(env, { at: 'e3' });
+  const { body: receipt } = await adopt(env, proposal, 'legacy', [update('elements/e3', { x: 123 })]);
+  await env.comments.remove(env.id, thread);
+  await env.buffer.close();
+  const log = join(env.state, 'files', env.id, 'ops.jsonl');
+  const lines = (await readFile(log, 'utf8')).trimEnd().split('\n').map(JSON.parse);
+  for (const line of lines) if (line.operation === 'legacy') delete line.thread;
+  await writeFile(log, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
+  const again = await restart(t, env);
+  const { thread: _thread, ...legacy } = receipt;
+  assert.deepEqual((await again.svc('GET', `/files/${again.id}/operations/legacy`)).body, legacy);
+  assert.equal((await again.call('versions', { file: FILE })).versions.find((one) => one.operation === 'legacy').thread, undefined);
+  const { adoptNotice } = await again.call('read', { file: FILE });
+  assert.equal(adoptNotice.adopted[0].thread, undefined);
+});
+
+test('给方案记读到的版本：别人写过仍收，换方案、重启照记，删掉批注后新方案仍用已读版本', async (t) => {
+  const env = await setup(t);
+  await env.call('read', { file: FILE });
+  const version = await env.buffer.version(env.id);
+  await person(env, [update('elements/e3', { x: 123 })]);
+  const { thread } = await propose(env, { at: 'e3' });
+  const given = async (one) => (await one.list()).proposals[0]?.givenVersion;
+  assert.equal(await given(env), version);
+  await propose(env, { thread });
+  assert.equal(await given(env), version);
+  const again = await restart(t, env);
+  assert.equal(await given(again), version);
+  await again.comments.remove(again.id, thread);
+  assert.deepEqual((await again.list()).proposals, []);
+  await propose(again, { at: 'e3' });
+  assert.equal(await given(again), version);
+});
+
+test('给方案保留真正读到的版本，只有助手自己的版本时面板沿用现在的比较位置', async (t) => {
+  const env = await setup(t);
+  const { elements } = await env.call('read', { file: FILE });
+  const version = await env.buffer.version(env.id);
+  const own = await env.call('write', { file: FILE, writes: [{
+    ...update('elements/e3', { x: 123 }), ifMatch: elements.find((one) => one.id === 'e3').hash,
+  }] });
+  assert.ok(own.version > version);
+  await propose(env, { at: 'e3' });
+  const saved = JSON.parse(await readFile(proposalsPath(env), 'utf8'));
+  assert.equal(saved.proposals[0].givenVersion, version);
+  assert.equal((await env.list()).proposals[0].givenVersion, own.version);
+  const [{ sha256 }] = (await env.buffer.snapshot(env.id)).documents.filter((one) => one.path === 'elements/e3');
+  const later = await env.call('write', { file: FILE, writes: [{
+    ...update('elements/e3', { x: 124 }), ifMatch: sha256,
+  }] });
+  const afterOwn = await env.list();
+  assert.equal(afterOwn.proposals[0].givenVersion, later.version);
+  assert.ok(afterOwn.rev > saved.rev);
+  assert.equal(env.pushed().at(-1), afterOwn.rev);
+
+  await person(env, [update('elements/e3', { x: 125 })]);
+  const again = await restart(t, env);
+  assert.equal((await again.list()).proposals[0].givenVersion, later.version);
+  assert.ok(later.version < await again.buffer.version(again.id));
+});
+
+test('没读过时方案记交出时的版本，老方案没有版本字段时重启也照读', async (t) => {
+  const env = await setup(t);
+  await propose(env, { at: 'e3' });
+  const saved = JSON.parse(await readFile(proposalsPath(env), 'utf8'));
+  assert.equal(saved.proposals[0].givenVersion, await env.buffer.version(env.id));
+  delete saved.proposals[0].givenVersion;
+  await writeFile(proposalsPath(env), JSON.stringify(saved));
+  const again = await restart(t, env);
+  assert.equal(Object.hasOwn((await again.list()).proposals[0], 'givenVersion'), false);
 });
