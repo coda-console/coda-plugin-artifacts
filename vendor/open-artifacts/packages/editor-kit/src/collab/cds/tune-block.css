@@ -34,6 +34,10 @@
     .cds-tune-block .cds-tune-button::before { content: ""; position: absolute; inset: -6px -3px; }
     .cds-tune-block-scroll { gap: 10px; }
     .cds-tune-block .cds-tune-presets { gap: var(--cds-pad-sm); }
+    /* A scrollbar laid over the block would take presses at its edge; a finger scrolls without one, and the fade says there is more. */
+    .cds-tune-block-scroll { scrollbar-width: none; }
+    /* The press reaches 6 px past a preset: the region clips what sticks out above its top. */
+    .cds-tune-block[data-compact] .cds-tune-presets { padding-top: 6px; }
     /* A slider's press reaches past its line: the last one keeps that room, else the block counts as too short. */
     .cds-tune-block-scroll > .cds-tune-control:last-child .cds-tune-slider { margin-bottom: 0; }
   }

@@ -2486,11 +2486,32 @@ check('panel-preview', '预览里也能看效果和采纳', async () => {
   await diskIs(name, shortest(PANEL_DOC));
   await until('预览是采纳后的', () => ev(`(() => { const body = document.querySelector('.md-preview:not(.md-effect) .md-body'); return !body.textContent.includes('并佩戴访客证') && !body.textContent.includes('调整原因'); })()`));
   await until('盖的那一层收起', async () => (await effectShown()) === null);
+  // 手机上面板停在下面时外框收起右下的「编辑」：收起面板它才回来。
   if (IOS) {
-    assert.equal(await ev(`Boolean(document.querySelector('.ca-chrome .cc-plus [data-id="edit"]'))`), false, '气泡开着时「编辑」压在它上面');
-    await frame.key('Escape');
+    assert.equal(await ev(`Boolean(document.querySelector('.ca-chrome .cc-plus [data-id="edit"]')?.getClientRects().length)`), false, '面板开着时「编辑」压在它上面');
+    await fold();
   }
   await mode('编辑');
+});
+
+check('panel-entry', '选中归面板管的那段字：贴着的那一条最前面是滑杆，点了开那一块', async () => {
+  const name = await open(PANEL_DOC, { shown: null });
+  const thread = await remark('访客证', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL });
+  await until('有了面板', async () => (await ev(`document.querySelector('.ca-chrome .cc-tr [data-id="tune"] .cc-count')?.textContent`)) === '1' || !IOS);
+  const slider = '.ca-chrome .cc-pop [data-id="panel"]';
+  const shown = () => ev(`Boolean(document.querySelector('${slider}')?.getClientRects().length)`);
+  await pick('前台确认');
+  await sleep(300);
+  assert.equal(await shown(), false, '不归面板管的没有滑杆');
+  await ev(`getSelection().removeAllRanges()`);
+  await pick('访客证');
+  await until('贴着的那一条上有滑杆', shown);
+  assert.equal(await ev(`document.querySelector('${slider}') === [...document.querySelector('.ca-chrome .cc-pop').querySelectorAll('button')].find((node) => node.getClientRects().length)`), true, '它排在最前面');
+  await click(slider);
+  await until('开了那一块', blockOpen);
+  await until('开的是它的面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
+  await fold();
 });
 
 check('panel-scroll', '长文：看效果时不跳；改在屏幕外时指出在哪边', async () => {

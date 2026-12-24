@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1160,6 +1160,66 @@ export async function proposalChecks(h) {
     return `${said}；⌥ 复制落在看到的位置，方向键从看到的位置挪`;
   });
 
+  await step('proposal-entry', '选中归面板管的那样：贴着的那一条最前面是滑杆，点了开那一块；看着效果拖开它，算法按放下处排', async () => {
+    await startOver();
+    await fit();
+    // 拖过就带着放下处：c1 排在 c2 放下处往下一截；没拖过排在原地往下一截。
+    const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
+    const { thread } = await h.tool('propose', { file: FILE, at: 'c2', say: '往下挪一点。', title: '跟着走', controls: [gap], compute: '(inputs, artifact) => [{ op: "update", path: "elements/c1", patch: { y: (artifact.arranged ? artifact.arranged.after.c2.y : 200) + inputs.gap } }]' });
+    const slider = `document.querySelector('.ca-chrome .cc-pop [data-id="panel"]')`;
+    const rectIn = (card) => evaluate(view(), `(() => { const node = document.querySelector('#root .wb-surface [data-wb-id="${card}"]'); const { left, top, width, height } = (node.closest('[data-wb-type]') ?? node).getBoundingClientRect(); return { left, top, width, x: left + width / 2, y: top + height / 2 }; })()`);
+    const middle = (node) => evaluate(view(), `(() => { const { left, top, width, height } = (${node}).getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+    await until('页面拿到这块面板', () => h.deepHas(`[data-comment-pin="${thread}"]`));
+    await h.mouseClick(await rectIn('n1'));
+    await sleep(300);
+    equal('不归面板管的没有滑杆', await evaluate(view(), `Boolean(${slider})`), false);
+    await evaluate(view(), "document.querySelector('.wb-surface')?.focus()");
+    await key('Escape', 'Escape', 27);
+    const handles = () => evaluate(view(), "[...document.querySelectorAll('.wb-handle')].filter((node) => node.getClientRects().length).length");
+    await h.mouseClick(await rectIn('c2'));
+    await until('贴着的那一条上有滑杆', () => evaluate(view(), `Boolean(${slider}?.getClientRects().length)`));
+    equal('没在看效果时有把手', (await handles()) > 0, true);
+    equal('它排在最前面', await evaluate(view(), `${slider} === [...document.querySelector('.ca-chrome .cc-pop').querySelectorAll('button')].find((node) => node.getClientRects().length)`), true);
+    await h.mouseClick(await middle(slider));
+    await until('开了那一块', blockOpen);
+    await until('开的是它的面板', async () => (await panelText()).includes('往下'));
+    await slideTo(1);
+    /** c1 画在比 c2 低多少（白板单位）。 */
+    const lower = async () => {
+      const [one, two] = [await rectIn('c1'), await rectIn('c2')];
+      return Math.round((one.top - two.top) / (two.width / 200));
+    };
+    await until('效果画着', async () => Math.abs((await lower()) - 40) <= 2);
+    await still();
+    const from = await rectIn('c2');
+    const by = 90;
+    const frame = () => evaluate(view(), 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    if (h.IOS) {
+      const touch = (type, at) => h.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [] }, h.viewInput());
+      await touch('touchStart', from);
+      await sleep(700); // 按住拿起来
+      for (let n = 1; n <= 6; n++) await touch('touchMove', { x: from.x, y: from.y + (by * n) / 6 }), await frame();
+      await touch('touchEnd');
+    } else {
+      const mouse = (type, at) => h.cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers: type === 'mousePressed' ? 0 : MOD }, h.viewInput());
+      await mouse('mousePressed', from);
+      for (let n = 1; n <= 6; n++) await mouse('mouseMoved', { x: from.x, y: from.y + (by * n) / 6 }), await frame();
+      await mouse('mouseReleased', { x: from.x, y: from.y + by });
+    }
+    await sleep(300);
+    await settled();
+    const dropped = (await buffer.snapshot(id)).documents.find((doc) => doc.path === 'elements/c2').data.y;
+    if (dropped <= 220) throw new Error(`c2 没拖下去：${dropped}`);
+    await until('按放下处重排，c1 还在它下面那么多', async () => Math.abs((await lower()) - 40) <= 2);
+    // 看着效果时画得小的卡片不出把手（免得拖成改大小）。
+    const narrow = (await rectIn('c2')).width < 80;
+    equal('画得窄于 80 的不出把手', (await handles()) === 0, narrow);
+    await close();
+    const said = `c2 放在 y=${Math.round(dropped)}，预览里 c1 跟着排；看着效果时卡片宽 ${Math.round(from.width)}${narrow ? '，没有把手' : ''}`;
+    await h.comments.remove(id, thread);
+    return said;
+  });
+
   await step('proposal-grab-comment', '看着效果放批注：落在看到的那张上', async () => {
     await startOver();
     await setProposals({ layout: { title: '换个位置', controls: [{ id: 'swap', kind: 'toggle', label: '二四对调', value: false }], compute: "(inputs, artifact, kit) => inputs.swap ? kit.moveTo({ c2: { x: 784, y: 200 }, c4: { x: 288, y: 200 } }) : []" } });
@@ -1493,8 +1553,18 @@ export async function proposalChecks(h) {
       const columns = new Set(${DEEP}('.cds-tune-card').map((node) => Math.round(node.getBoundingClientRect().left))).size;
       return { scrolled: region.scrollTop, hidden: Math.max(0, Math.round(last.bottom - foot.top)), columns, tall: Math.min(...${DEEP}('.cds-tune-card').flatMap((node) => [node.getBoundingClientRect().height, node.getBoundingClientRect().width])) >= ${h.IOS ? 44 : 0} };
     })()`);
-    equal('不用滚就看全，形状排成两列，点按区够高', card, { scrolled: 0, hidden: 0, columns: 2, tall: true });
-    equal('都看得见，就不说下面还有', await h.deepHas('.cds-tune-block-foot[data-more]'), false);
+    // 停在下面的那一块最多四成高，装不下就滚：打开时停在顶上、说下面还有，滚到底最后一个控件在按钮栏上面。
+    const { hidden, ...rest } = card;
+    equal('打开时停在顶上，形状排成两列，点按区够高', rest, { scrolled: 0, columns: 2, tall: true });
+    if (!h.IOS) equal('停右边时不用滚就看全', hidden, 0);
+    equal('装不下才说下面还有', await h.deepHas('.cds-tune-block-foot[data-more]'), hidden > 8);
+    equal('滚到底，最后一个控件露在按钮栏上面', await evaluate(view(), `(() => {
+      const region = ${REGION};
+      region.scrollTop = 1e6;
+      const open = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect().bottom <= ${DEEP}('.cds-tune-block-foot')[0].getBoundingClientRect().top + 8;
+      region.scrollTop = 0;
+      return open;
+    })()`), true);
     const grey = await shot('17-shapes-off');
     await h.clickDeep('.cds-tune-card', '圆圈');
     await until('便签围成圈', async () => (await drawn(['n4'])).n4 !== start.n4);

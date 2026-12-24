@@ -47,10 +47,12 @@ import { sameCamera, type Camera } from '../lib/camera.ts';
 import { adoptionOf, boxesOf, contentOf, mayStand, rebased, sameSize, standing, startOf, tidy, type Adoption, type Docs } from '../lib/origin.ts';
 import { bringIntoSight, inSight, onScreen, type Sides, type Surface } from '../lib/room.ts';
 import { useBoard } from '../state/board.ts';
+import { useSelection } from '../state/selection.ts';
 import { lookingBack } from '../state/looking-back.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { clearPreview, showPreview, useShownBoard } from '../state/shown-board.ts';
+import { arrangedOn, droppedOf, placesIn, type Arrangement, type Boxes } from './arranged.ts';
 
 export { defaultsOf, sameJson, type PanelState };
 
@@ -137,6 +139,10 @@ function artifactNow(): ProposalArtifact | null {
   return artifact;
 }
 
+/** What the person dragged while looking at a proposal's effect, by proposal; and what it was when that was last adopted. */
+const arrangements = new Map<string, Arrangement>();
+const adoptedArrangements = new Map<string, Arrangement>();
+
 /** The effect as changes over the board now. Worked out from an earlier state, it is settled once more: others may have built on what it takes away. */
 function overNow(changes: ProposalChanges, { artifact, adoption }: Start<Adoption>, now: ProposalArtifact): ProposalChanges {
   if (!adoption) return changes;
@@ -220,7 +226,10 @@ function boardFormat(owner: object): ProposalFormat<Adoption> {
     },
     standing: (adoptions, docs) => standing(adoptions, docs),
     mayStand,
-    startOf: (adoption, now) => startOf(adoption, now.docs, currentMeasures()) as ProposalArtifact,
+    startOf(adoption, now) {
+      const start = startOf(adoption, now.docs, currentMeasures()) as ProposalArtifact;
+      return now.arranged ? { ...start, arranged: now.arranged } : start;
+    },
     overNow,
     settle,
     show: (changes) => showPreview(owner, new Map(Object.entries(changes)) as ReadonlyMap<string, DocumentValue | null>),
@@ -263,6 +272,18 @@ function probesOf({ controls, presets = [] }: Proposal): ProposalInputs[] {
 /* The open panel                                                           */
 /* ------------------------------------------------------------------------ */
 
+/** The board as one proposal's panel works from it: with what was dragged while looking at it. */
+function panelFormat(id: string): ProposalFormat<Adoption> {
+  const format = boardFormat({});
+  const seen = (artifact: ProposalArtifact | null): ProposalArtifact | null => artifact && arrangedOn(artifact, arrangements.get(id));
+  return { ...format, now: () => seen(format.now()), last: () => seen(format.last()) };
+}
+
+/** What a drag starts from: the board as drawn then, and as it really was. */
+export function grabbed(): { drawn: Boxes; real: ReturnType<typeof useBoard.getState>['byId'] } {
+  return { drawn: boxesOf(useShownBoard.getState().board.content.elements, shownMeasures()), real: useBoard.getState().byId };
+}
+
 /** The panel whose effect the board shows. At most one is open. */
 export class OpenPanel extends ProposalPanel<Adoption> {
   private pressed = false;
@@ -275,7 +296,7 @@ export class OpenPanel extends ProposalPanel<Adoption> {
 
   constructor(proposal: Proposal) {
     super(proposal, {
-      format: boardFormat({}),
+      format: panelFormat(proposal.id),
       store,
       book,
       host: () => capability,
@@ -285,12 +306,21 @@ export class OpenPanel extends ProposalPanel<Adoption> {
         if (state.board !== previous.board) this.changed();
       }),
     );
+    /** Taken when a press starts on the board while the effect shows. */
+    let grab: ReturnType<typeof grabbed> | null = null;
     const down = (event: PointerEvent): void => {
-      if (event.target instanceof Node && surfaceRef.current?.contains(event.target)) this.pressed = true;
+      if (!(event.target instanceof Node && surfaceRef.current?.contains(event.target))) return;
+      this.pressed = true;
+      grab = this.state.dirty && this.shown ? grabbed() : null;
     };
-    const up = (): void => {
-      if (!this.pressed) return;
+    const up = (event: Event): void => {
+      // Captured on the window, `blur` is also every control losing focus to the press itself; only the window's own ends it.
+      if (!this.pressed || (event.type === 'blur' && event.target !== window)) return;
       this.pressed = false;
+      const held = grab;
+      grab = null;
+      // The tool writes where it was dropped in this same event, after us.
+      if (held) setTimeout(() => this.dropped(held));
       if (this.timer !== undefined) this.changed();
     };
     window.addEventListener('pointerdown', down, true);
@@ -303,6 +333,15 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     this.start();
     // What it is about comes into sight once that is known, or without it after a moment.
     void Promise.race([this.survey(), delay(AREA_MS)]).then(() => this.fit());
+  }
+
+  /** A press on the board ended: what it dragged, if anything, is arranged as dropped. */
+  private dropped({ drawn, real }: ReturnType<typeof grabbed>): void {
+    if (this.closed || this.adopting) return;
+    const places = droppedOf(real, useBoard.getState().byId, useSelection.getState().ids);
+    if (!places) return;
+    arrangements.set(this.proposal.id, { before: drawn, after: grabbed().drawn, places: [places] });
+    this.changed();
   }
 
   protected override busyHand(): boolean {
@@ -328,7 +367,7 @@ export class OpenPanel extends ProposalPanel<Adoption> {
       await this.opening;
       await this.running;
       await this.learn();
-      const artifact = artifactNow();
+      const artifact = this.deps.format.now();
       if (!artifact || !capability) return;
       const start = book.startFor(id, artifact);
       for (const inputs of probesOf(this.proposal)) {
@@ -426,6 +465,10 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   /** Puts the controls and the board back where they were (after an adoption: to what was adopted). */
   override reset(): void {
     clearTimeout(this.following);
+    const { id } = this.proposal;
+    const kept = this.state.adopted && adoptedArrangements.get(id);
+    if (kept) arrangements.set(id, kept);
+    else arrangements.delete(id);
     super.reset();
     moveView(viewBase());
   }
@@ -438,7 +481,18 @@ export class OpenPanel extends ProposalPanel<Adoption> {
 
   /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then). */
   override async adopt(): Promise<void> {
-    if (syncForProposals() && !lookingBack()) await super.adopt();
+    if (!syncForProposals() || lookingBack()) return;
+    const { id } = this.proposal;
+    const arrangement = arrangements.get(id);
+    const before = this.state.last;
+    await super.adopt();
+    if (!arrangement || this.state.last === before) return;
+    // The adoption may have moved what was dragged: it is still the person's order, and undone, it is where it was dropped.
+    const docs = syncForProposals()?.documents();
+    const now = docs && placesIn(Object.keys(arrangement.places[0]!), Object.fromEntries(docs) as ProposalArtifact['docs']);
+    const next = now ? { ...arrangement, places: [arrangement.places[0]!, now] } : arrangement;
+    arrangements.set(id, next);
+    adoptedArrangements.set(id, next);
   }
 }
 
@@ -520,6 +574,10 @@ export const seePanel = (id: string): void => void capability?.see(id);
 export const redoPanel = (id: string): Promise<boolean> => capability?.askRedo(id) ?? Promise.resolve(false);
 /** The stored settings of panels whose thread was settled are let go. */
 export function forgetPanels(ids: readonly string[]): void {
+  for (const id of ids) {
+    arrangements.delete(id);
+    adoptedArrangements.delete(id);
+  }
   useProposals.setState(({ panels }) => ({ panels: Object.fromEntries(Object.entries(panels).filter(([id]) => !ids.includes(id))) }));
 }
 
@@ -562,6 +620,8 @@ export function startProposals(): () => void {
     capability = null;
     taken = null;
     book.clear();
+    arrangements.clear();
+    adoptedArrangements.clear();
     moved = null;
     useProposals.setState({ proposals: [], panels: {}, shelf: undefined, version: undefined, open: null });
   };
