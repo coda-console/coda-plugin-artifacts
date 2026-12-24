@@ -255,7 +255,8 @@ export function connectComments({ id, session, target = () => session, recipient
     remove: async (thread, message) => {
       await act('remove', { thread, message });
     },
-    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }),
+    // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
+    sendToAgent: (thread) => act('send', { thread, to: target(), view: sight() }, {}),
     describeView(provide) {
       look = provide;
       return () => {

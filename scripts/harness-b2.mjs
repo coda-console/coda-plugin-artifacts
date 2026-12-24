@@ -234,13 +234,9 @@ export async function b2Checks(h) {
     const now = await h.comments.list(fileId);
     const states = Object.fromEntries(now.threads.map((thread) => [thread.id, thread.agent?.status ?? null]));
     for (const id of expected) if (states[id] !== 'delivered') throw new Error(`线程 ${id} 交出后状态是 ${states[id]}`);
-    // 界面上：每条交出的批注和单条「发给助手」之后一样，列表里的行带「已发给助手」的小标记。
-    await until('列表里交出的每一行都带「已发给助手」', async () => (await deepCount('[data-comments-panel] [role="img"][aria-label^="已发给"]')) >= expected.length + 1);
-    await until('按钮变成不可点、不再写条数', async () => (await disabled()) && !(await label()).includes('（'));
-    const after = h.told.length;
-    await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
-    await sleep(500);
-    if (h.told.length !== after) throw new Error('没有可交的时候点了按钮，仍然发了');
+    // 界面上：交出的行不再带「还没发给助手」的点，没有可交的了，按钮也收掉。
+    await until('列表里没有一行还写着没发', async () => (await deepCount('[data-comments-panel] [data-comment-row]')) >= expected.length + 1 && (await deepCount('[data-comments-panel] [aria-label="还没发给助手"]')) === 0);
+    await until('没有可交的，按钮收掉', async () => (await label()) === null);
     const shotFile = await shot('2-send-all');
     // 失败：会话收不到。给一行人看得懂的提示，线程仍待交，按钮还可点，再点一次送到。
     const failing = await newThread('这次送不到的');
@@ -259,7 +255,7 @@ export async function b2Checks(h) {
     await until('再点一次送到了', async () => (await h.comments.thread(fileId, failing.id)).agent?.status === 'delivered');
     await commentMenu('显示全部批注');
     await until('关闭列表', async () => !(await panelOpen()));
-    return `按钮「${shown}」，一次点击 tell 一次到 ${letter.session}、信里共 ${expected.length} 条、没带已交出的；交出后每行带「已发给助手」、按钮不可点；失败提示「${text.slice(0, 60)}」，按钮仍可点，再点送到（试了 ${h.told.length - tellsBefore} 次 tell）；截图 ${shotFile}`;
+    return `按钮「${shown}」，一次点击 tell 一次到 ${letter.session}、信里共 ${expected.length} 条、没带已交出的；交出后行上的点没了、按钮收掉；失败提示「${text.slice(0, 60)}」，按钮仍可点，再点送到（试了 ${h.told.length - tellsBefore} 次 tell）；截图 ${shotFile}`;
   });
 
   await step('send-all-many', '一次交出很多条：工具栏上方的请求列表只多一行（「N 条批注 · 已发送」），不随条数变高，也不盖住画布', async () => {
@@ -329,12 +325,11 @@ export async function b2Checks(h) {
     await until('进批注模式后标记回来', async () => (await pins()) > 0);
     if ((await stored()) !== '0') throw new Error(`标记回来后偏好应写成不隐藏：${await stored()}`);
     await closeAllCards();
-    // 再隐藏；打开列表点「添加批注」（开始写一条）：标记也回来。
+    // 再隐藏；对整块说一句（开始写一条）：标记也回来。
     await commentMenu('隐藏批注标记');
     await until('再次隐藏', async () => (await pins()) === 0);
-    await commentMenu('显示全部批注');
+    await evaluate(view(), `codaBoard.say({ kind: 'board' })`);
     await until('列表打开', panelOpen);
-    await h.clickDeep('[data-comments-compose]', '添加批注');
     await until('开始写批注时标记回来', async () => (await pins()) > 0);
     await h.key('Escape', 'Escape', 27);
     await commentMenu('显示全部批注').catch(() => {});
@@ -527,24 +522,22 @@ export async function b2Checks(h) {
     await h.closeHistoryPanel().catch(() => {}); // 面板开着会盖住右边的图钉
     await until(`线程 ${id} 的图钉`, () => h.deepHas(`[data-comment-pin="${id}"]`));
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
-    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-cds-part="more"]'));
+    await until(`线程 ${id} 的卡片打开`, () => h.deepHas('[data-comment-card] [data-comment-resolve]'));
   };
-  const cardMenu = async () => {
-    await h.mouseClick(await h.deepCenter('[data-comment-card] [data-cds-part="more"]'));
-    if (h.IOS) await sleep(500);
-    await sleep(300);
-    return evaluate(view(), `${DEEP}('[role="menuitem"]').filter((node) => node.getClientRects().length).map((node) => node.textContent.trim())`);
-  };
-  /** 等卡片菜单里出现「回到这条之前」（每次重新点开菜单看一眼）。 */
-  const waitItem = (waiting = '菜单里有「回到这条之前」') => until(waiting, async () => { const list = await cardMenu(); return list.includes('回到这条之前') ? list : (await h.key('Escape', 'Escape', 27), null); });
+  /** 线程卡片下面的几个链接（原来在 ⋯ 菜单里的项）。 */
+  const cardItems = () => evaluate(view(), `${DEEP}('[data-comment-card] [data-comment-item]').filter((node) => node.getClientRects().length).map((node) => node.textContent.trim())`);
+  /** 卡片打开后等它把还原点读回来，再看有哪些链接（查「不该有」时用）。 */
+  const settledItems = async () => { await new Promise((done) => setTimeout(done, 600)); return cardItems(); };
+  /** 等卡片里出现「回到这条之前」。 */
+  const waitItem = (waiting = '卡片里有「回到这条之前」') => until(waiting, async () => { const list = await cardItems(); return list.includes('回到这条之前') ? list : null; });
   const banner = () => deepText('.wb-history-banner');
   const laterOnScreen = () => evaluate(view(), `${DEEP}('[data-wb-later-changes]')[0]?.innerText ?? null`);
-  /** 开卡片、点「回到这条之前」，等预览打开；`name` 给了就在菜单开着时截一张图。 */
+  /** 开卡片、点「回到这条之前」，等预览打开；`name` 给了就在点之前截一张图。 */
   const goBefore = async (id, name) => {
     await openCard(id);
     await waitItem();
     const file = name ? await shot(name) : null;
-    await h.clickDeep('[role="menuitem"]', '回到这条之前');
+    await h.clickDeep('[data-comment-item]', '回到这条之前');
     await until('版本面板和预览打开', async () => (await h.deepHas('.wb-history-panel')) && (await h.deepHas('.wb-history-banner')));
     return file;
   };
@@ -567,9 +560,9 @@ export async function b2Checks(h) {
     const fresh = (await itemRows()).find((one) => one.item === round1);
     if (!fresh || fresh.before !== null) throw new Error(`助手还没写时模块给的 before 应是 null：${JSON.stringify(fresh)}`);
     await openCard(unsent.id);
-    const noneUnsent = await cardMenu();
+    const noneUnsent = await settledItems();
     await openCard(thread.id);
-    const noneUnwritten = await cardMenu();
+    const noneUnwritten = await settledItems();
     if (noneUnsent.includes('回到这条之前') || noneUnwritten.includes('回到这条之前')) throw new Error(`助手没写过不该有这一项：${noneUnsent.join('、')} / ${noneUnwritten.join('、')}`);
     // 助手真写两次（中间人改了一次）。
     const v0 = await currentVersion();
@@ -604,7 +597,8 @@ export async function b2Checks(h) {
     const second = (await itemRows()).find((one) => one.item === round2);
     if (!second || second.before !== null) throw new Error(`第二轮助手还没写时 before 应是 null：${JSON.stringify(second)}`);
     await openCard(thread.id);
-    const noneRound2 = await cardMenu();
+    // 刚打开就看一次（上一轮读到的不能先露出来），读回来再看一次。
+    const noneRound2 = [...(await cardItems()), ...(await settledItems())];
     if (noneRound2.includes('回到这条之前')) throw new Error('最近一轮 before 为 null，却退回第一轮的版本显示了这一项');
     const v1 = await currentVersion();
     await assistantWrite(round2, 'e4', { text: '助手第三次改的' });
@@ -629,14 +623,14 @@ export async function b2Checks(h) {
       await openCard(thread.id);
       await assistantWrite(`${thread.id}#1`, 'e4', { text: `重复写 ${n}` });
       const wrote = Date.now();
-      await waitItem(`第 ${n + 1} 次：菜单里有「回到这条之前」`);
+      await waitItem(`第 ${n + 1} 次：卡片里有「回到这条之前」`);
       waits.push(Date.now() - wrote);
       await h.key('Escape', 'Escape', 27);
       await retire(thread);
     }
     waits.sort((a, b) => a - b);
     if (waits.at(-1) > 5000) throw new Error(`有一次等了 ${waits.at(-1)} 毫秒：${waits.join('、')}`);
-    return `10/10 次出现；助手写完到菜单里有这一项（含点开菜单的时间）：最短 ${waits[0]}、中位 ${waits[5]}、最长 ${waits.at(-1)} 毫秒`;
+    return `10/10 次出现；助手写完到卡片里有这一项：最短 ${waits[0]}、中位 ${waits[5]}、最长 ${waits.at(-1)} 毫秒`;
   });
 
   await step('restore-skipped-locked', '恢复时有锁着的元素（真实的模块）：真锁一个、真恢复，模块真回 skippedLocked，界面提示的个数一致、没锁的恢复了、锁着的没动；之后只剩锁差异时说「没有恢复」', async () => {
@@ -712,7 +706,7 @@ export async function b2Checks(h) {
     const list = await waitItem('开着的卡片里出现「回到这条之前」');
     await h.key('Escape', 'Escape', 27);
     await retire(thread);
-    return `重连走 reset（reset ${before.resets} 之后更多），卡片没重开，菜单里有：${list.join('、')}`;
+    return `重连走 reset（reset ${before.resets} 之后更多），卡片没重开，卡片里有：${list.join('、')}`;
   });
 
   const askRows = () => evaluate(view(), `[...document.querySelectorAll('[data-wb-region="ask-status"] li')].map((li) => li.innerText.replace(/\\s+/g, ' '))`);
@@ -897,7 +891,7 @@ export async function b2Checks(h) {
       await openCard(thread.id);
       await waitItem();
       await dismissToasts();
-      await h.clickDeep('[role="menuitem"]', '回到这条之前');
+      await h.clickDeep('[data-comment-item]', '回到这条之前');
       await until('说明版本找不到', async () => (await toastText()).includes('找不到这条批注之前的版本'));
       if (await h.deepHas('.wb-history-panel')) throw new Error('版本找不到却打开了面板');
       await dismissToasts();
@@ -916,7 +910,7 @@ export async function b2Checks(h) {
       await openCard(thread.id);
       await waitItem();
       await dismissToasts();
-      await h.clickDeep('[role="menuitem"]', '回到这条之前');
+      await h.clickDeep('[data-comment-item]', '回到这条之前');
       await until('说明暂时读不到', async () => (await toastText()).includes('暂时读不到这条批注之前的版本'));
       if ((await toastText()).includes('不在历史记录里')) throw new Error(`读不了却说版本没了：${await toastText()}`);
       if (await h.deepHas('.wb-history-panel')) throw new Error('读不了却打开了面板');
@@ -939,11 +933,11 @@ export async function b2Checks(h) {
     try {
       await dismissToasts();
       await openCard(thread.id);
-      const list = await cardMenu();
+      const list = await settledItems();
       const toasts = await toastText();
-      if (list.includes('回到这条之前') || /读不了|log_failed|失败|错误/.test(toasts)) throw new Error(`记录读不了时：菜单 ${list.join('、')}，提示 ${toasts}`);
+      if (list.includes('回到这条之前') || /读不了|log_failed|失败|错误/.test(toasts)) throw new Error(`记录读不了时：链接 ${list.join('、')}，提示 ${toasts}`);
       await retire(thread);
-      return `菜单里没有这一项（${list.join('、')}），没有提示`;
+      return `卡片里没有这一项（${list.join('、')}），没有提示`;
     } finally {
       h.net.itemsFail = false;
     }

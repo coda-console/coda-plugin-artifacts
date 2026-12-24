@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片的「⋯」菜单里加编辑器自己的项（适配器的 useThreadItems）；某句话下面可以放编辑器自己的面板（适配器的 useThreadPanels），窄屏上这时回复框收成一个按钮；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；某句话下面可以放编辑器自己的面板（适配器的 useThreadPanels），窄屏上这时回复框收成一个按钮；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -1070,6 +1070,11 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
       <div className="cds-talk-messages">
         {thread.messages.map((message, n) => row(message, n === 0))}
         {under(null)}
+        {resolved ? (
+          <span className="cds-talk-meta" data-cds-part="resolved-mark">
+            这条批注已处理。
+          </span>
+        ) : null}
         {cards.map((panel) => (
           <button
             key={panel.id}
@@ -1088,7 +1093,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
           </button>
         ))}
         {extraItems.map((item) => (
-          <button key={item.label} type="button" className="cds-talk-link cds-talk-item" onClick={item.onSelect}>
+          <button key={item.label} type="button" className="cds-talk-link cds-talk-item" data-comment-item="" onClick={item.onSelect}>
             {item.label}
           </button>
         ))}

@@ -23,7 +23,7 @@
 // 断开事件流再重连（补发一次；纪元对不上时模块发 reset，视图经请求重取快照、编辑器重读，纪元一直对不上时按退避重取），编辑器和模块一致。
 // 启动不等事件流（每种跑法都做）：白板快照超过 64 KB 时照样在上限内打开；事件流一直连不上时，
 // 已有的批注、版本面板和保存状态也都有，不靠任何实时事件。
-// 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；勾「发给助手」回复，模块调用 tell（替身记下发出的文字，逐项核对）；
+// 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；回复按回车（发给助手），模块调用 tell（替身记下发出的文字，逐项核对）；
 // 用插件工具回复、标记已处理、改元素（经登记的处理函数，当会话去调），一秒内出现在视图里。
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
 // 编辑器的版本面板（外壳栏文件名下拉里的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
@@ -1586,18 +1586,22 @@ try {
       throw new Error(`${error.message}；截图在 ${join(WORK, 'comment-fail.png')}`);
     });
     await typeInto('textarea', '测试台的批注');
-    await key('Enter', 'Enter', 13);
+    // 回车是发给助手（下一步发信时核对整封信），这里只记下。
+    await mouseClick(await deepCenter('[data-cds-part=keep]'));
     const thread = await until('模块里有这条批注', async () => (await comments.list(fileId)).threads.find((one) => one.messages[0]?.text === '测试台的批注'));
     threadId = thread.id;
     if (!thread.location?.ids?.includes('e8')) throw new Error(`批注没锚在 e8：${JSON.stringify(thread)}`);
     const saved = JSON.parse(await readFile(join(STATE, 'files', fileId, 'comments.json'), 'utf8'));
     if (!saved.threads.some((one) => one.id === threadId)) throw new Error('comments.json 里没有这个线程');
-    return `点「批注」、点 e8、输入后回车：模块存下线程 ${threadId}（锚在 ${thread.location.ids.join('、')}，标签 ${thread.label}），files/${fileId}/comments.json 第 ${saved.rev} 版`;
+    return `点「批注」、点 e8、输入后点「先记下」：模块存下线程 ${threadId}（锚在 ${thread.location.ids.join('、')}，标签 ${thread.label}），files/${fileId}/comments.json 第 ${saved.rev} 版`;
   });
-  // 发给 agent：卡片的回复框勾「发给助手」，写一句后回车。模块调用 tell，逐项核对发出的文字。
+  // 发给 agent：卡片的回复框写一句后回车（有助手时回车就是发给助手）。模块调用 tell，逐项核对发出的文字。
   await step('comment-send', '发给 agent：模块调用 tell，发出的文字逐项核对', async () => {
     if (!threadId) throw new Error('前面没加上批注');
-    await until('卡片里有回复框和「发给助手」', async () => (await deepHas('[data-comment-card] textarea')) && deepHas('[data-comment-card] [role="checkbox"]'))
+    // 回复框下面那行点进去才显出来（窄屏上打开卡片不自动聚焦）。
+    await until('卡片里有回复框', () => deepHas('[data-comment-card] textarea'));
+    await mouseClick(await deepCenter('[data-comment-card] textarea'));
+    await until('回复框下面写着发给谁', async () => (await deepText('[data-comment-card]')).includes('发给 '))
       .catch(async (error) => {
         await shot('comment-fail.png');
         throw new Error(`${error.message}；卡片：${(await deepText('[data-comment-card]')) || '没有卡片'}；截图在 ${join(WORK, 'comment-fail.png')}`);
@@ -1609,33 +1613,7 @@ try {
     })()`);
     if (Object.values(room).some((margin) => margin < 0)) throw new Error(`批注卡片超出视口或盖住底栏：${JSON.stringify(room)}`);
     if (IOS) await shot('comment-narrow.png');
-    // 回复框写一句，勾「发给助手」（勾选不抢回复框的焦点），回车发出。
     await typeInto('[data-comment-card] textarea', '请把它改成红色');
-    const box = `${DEEP}('[data-comment-card] [role="checkbox"]')[0]`;
-    // 点进回复框时底下那一行展开（90 毫秒），翻到标记上方的卡片跟着往上挪。机器忙得一直没画新的一帧时，过渡停在起点，隔 100 毫秒量两次也一样；
-    // 所以等过渡走完、又画过两帧再量。还是点空了（没勾上、点的位置上也不是它），就重量一次。
-    const checked = () => evaluate(viewContext, `${box}.getAttribute('aria-checked') === 'true'`);
-    let boxAt = null;
-    for (let tries = 0; tries < 2; tries++) {
-      await until('卡片展开完', () => evaluate(viewContext, `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() =>
-        done(!${DEEP}('[data-comment-card]')[0].getAnimations({ subtree: true }).some((one) => one instanceof CSSTransition && one.playState !== 'finished')))))`));
-      boxAt = await deepCenter('[data-comment-card] [role="checkbox"]');
-      await mouseClick(boxAt);
-      if (await until('勾上', checked, 2000).catch(() => false)) break;
-      if (await evaluate(viewContext, `${box}.contains(${HIT}(${boxAt.x}, ${boxAt.y}))`)) break;
-    }
-    await until('「发给助手」勾上', checked).catch(async (error) => {
-      await shot('comment-fail.png');
-      // 没勾上时记下分得清原因的状态：点的位置上现在是什么、勾选框现在在哪、卡片几张、还在跑的动画、焦点在哪。
-      const state = await evaluate(viewContext, `(() => {
-        const node = ${box}, hit = ${HIT}(${boxAt.x}, ${boxAt.y});
-        const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
-        const { x, y, width, height } = node.getBoundingClientRect();
-        return { clickedAt: [${Math.round(boxAt.x)}, ${Math.round(boxAt.y)}], rect: [x, y, width, height].map(Math.round), hitIsBox: node.contains(hit), hit: hit?.outerHTML.slice(0, 160),
-          cards: ${DEEP}('[data-comment-card]').length, animations: document.getAnimations().length, active: deep(document)?.outerHTML.slice(0, 120) };
-      })()`).catch((reason) => `取不到：${reason.message}`);
-      throw new Error(`${error.message}；勾选框 ${await evaluate(viewContext, `${box}.outerHTML.slice(0, 300)`)}；状态 ${JSON.stringify(state)}；截图在 ${join(WORK, 'comment-fail.png')}`);
-    });
     await key('Enter', 'Enter', 13);
     const sent = await until('模块调用了 tell', () => told.at(-1));
     await until('线程的 agent 状态是 delivered', async () => (await comments.thread(fileId, threadId)).agent?.status === 'delivered');
@@ -1807,7 +1785,7 @@ try {
     const resolvedShown = `${DEEP}('[data-comment-card] [data-cds-part="resolved-mark"]').length > 0 || ${DEEP}('[data-comment-pin="${threadId}"]').length === 0`;
     if (await evaluate(viewContext, resolvedShown)) throw new Error('标记之前视图就显示已处理（或没有这个线程的图钉），这项检查看不出变化');
     return shownWithin('调 coda-artifacts_artifact_resolve', () => tool('resolve', { file: 'sample.board.json', thread: threadId }),
-      '视图显示已处理（卡片上的「Resolved」，或图钉收起）', () => evaluate(viewContext, resolvedShown));
+      '视图显示已处理（卡片上写着已处理，或图钉收起）', () => evaluate(viewContext, resolvedShown));
   });
   await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async () => {
     const { elements } = await tool('read', { file: 'sample.board.json' });
@@ -2106,6 +2084,9 @@ try {
     } finally {
       for (const one of (await comments.list(fileId)).threads.filter((each) => each.messages[0]?.text === '这三个对齐一下')) await comments.remove(fileId, one.id);
       await buffer.write(fileId, ids.map((one) => ({ op: 'delete', path: `elements/${one}` })), { actor: 'agent', session: SESSION });
+      // 卡片开着时别处删掉了这条：卡片上说清楚，人关掉它。
+      await until('开着的卡片写明删掉了', async () => (await deepText('[data-comment-gone]')).includes('这条批注在别处删掉了'));
+      await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
       await until('这条批注的图钉和卡片收起', async () => !(await deepHas('[data-comment-card]')));
       await key('Escape', 'Escape', 27);
     }

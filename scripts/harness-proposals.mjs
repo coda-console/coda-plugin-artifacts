@@ -300,7 +300,7 @@ export async function proposalChecks(h) {
       if (${scroll} !== null) region.scrollTop = ${scroll};
       const box = button.getBoundingClientRect(), seen = region.getBoundingClientRect(), x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
       const hit = card.getRootNode().elementFromPoint(x, y);
-      return { scrolled: Math.round(region.scrollTop), top: Math.round(box.top), shows: box.top >= seen.top - 1 && box.bottom <= seen.bottom + 1 && box.top >= 0 && box.bottom <= innerHeight, hit: button.contains(hit) };
+      return { scrolled: Math.round(region.scrollTop), top: Math.round(box.top), shows: box.bottom <= seen.top + 1 && box.top >= card.getBoundingClientRect().top - 1 && box.top >= 0 && box.bottom <= innerHeight, hit: button.contains(hit) };
     })()`);
     const opened = await at(null);
     const picture = await shot('1-head');
@@ -313,14 +313,17 @@ export async function proposalChecks(h) {
     return `打开时内容往下滚了 ${opened.scrolled}，能滚 ${end.scrolled}；「关闭」一直离顶 ${opened.top}，点了就收；截图 ${picture}`;
   });
 
-  await step('proposal-head-line', '气泡的头下面那条线：不用滚的短气泡没有；长气泡滚动前没有，滚过去才有，滚回来又没有', async () => {
-    // 滚到 `scroll`（null：不动），画过两帧后那条线有多明显（没有这条线算 0），还能滚多少。
+  await step('proposal-head-line', '气泡的头下面：滚过去的内容在顶上淡出；不用滚的短气泡没有，长气泡滚动前没有，滚回来又没有', async () => {
+    // 滚到 `scroll`（null：不动），画过两帧后顶上淡出多高（像素），还能滚多少。
     const line = (scroll) => evaluate(view(), `(async () => {
       const region = ${h.DEEP}('[data-comment-card] [data-cds-part="conversation"]')[0];
       if (${scroll} !== null) region.scrollTop = ${scroll};
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const style = getComputedStyle(region.querySelector('[data-cds-part="comment-head"]'), '::after');
-      return { opacity: style.content === 'none' ? 0 : Number(style.opacity), room: region.scrollHeight - region.clientHeight };
+      // 看真正画出来的遮罩：第一个不透明的色标离顶上多远。
+      const mask = getComputedStyle(region).maskImage;
+      const stop = /rgb\\(0, 0, 0\\) ([0-9.]+)(?:px|%)?/.exec(mask);
+      // 滚不动时滚动时间线不起作用，整条遮罩不成立（none）：就是没有淡出。
+      return { fade: mask === 'none' ? 0 : stop ? Number(stop[1]) : -1, room: region.scrollHeight - region.clientHeight, mask };
     })()`);
     const { id: thread } = await h.comments.create(id, { anchor: '#wb-n1', label: 'n1', location: { ids: ['n1'] }, text: '这张先留着', session: h.SESSION });
     const pictures = [];
@@ -333,7 +336,7 @@ export async function proposalChecks(h) {
       const short = await line(null);
       pictures.push(await shot('1-head-line-short'));
       if (short.room > 0) throw new Error(`这条短批注的气泡也要滚，量不出来：${JSON.stringify(short)}`);
-      if (short.opacity !== 0) throw new Error(`短气泡不用滚，头下面却有线：${JSON.stringify(short)}`);
+      if (short.fade !== 0) throw new Error(`短气泡不用滚，顶上却淡出了一截：${JSON.stringify(short)}`);
     } finally {
       await close().catch(() => {});
       await h.comments.remove(id, thread);
@@ -343,8 +346,8 @@ export async function proposalChecks(h) {
     pictures.push(await shot('1-head-line-long'));
     const back = await line(0);
     if (under.room < 60) throw new Error(`长气泡没有滚的余地，量不出来：${JSON.stringify(under)}`);
-    equal('长气泡滚动前、滚过去、滚回来，线的不透明度', [top, under, back].map(({ opacity }) => opacity), [0, 1, 0]);
-    return `短气泡没有线；长气泡滚动前 ${top.opacity}、滚过 60 后 ${under.opacity}、滚回来 ${back.opacity}；截图 ${pictures.join('、')}`;
+    if (top.fade !== 0 || under.fade <= 0 || back.fade !== 0) throw new Error(`长气泡顶上的淡出应该只在滚过去时有：${JSON.stringify([top, under, back])}`);
+    return `短气泡没有淡出；长气泡滚动前 ${top.fade}、滚过 60 后 ${under.fade}px、滚回来 ${back.fade}；截图 ${pictures.join('、')}`;
   });
 
   await step('proposal-preview', '拖滑块：白板跟着变（箭头也走），没有写入、不进撤销；「还原」后一点不差', async () => {
@@ -1129,7 +1132,8 @@ export async function proposalChecks(h) {
     await h.clickDeep('textarea');
     await h.cdp.send('Input.insertText', { text: '看着效果放的批注' }, h.viewInput());
     await sleep(150);
-    await key('Enter', 'Enter', 13);
+    // 只记下（回车是发给助手，发出去会在底下多一行进行中的请求，后面的项量不准高度）。
+    await h.clickDeep('[data-cds-part=keep]');
     const thread = await until('模块里有这条批注', async () => (await h.comments.list(id)).threads.find((one) => one.messages[0]?.text === '看着效果放的批注'));
     await h.comments.setResolved(id, thread.id, true);
     // 新批注的气泡还开着，Esc 关不掉它：点「关闭」，不留给后面的项。
@@ -1232,22 +1236,19 @@ export async function proposalChecks(h) {
     const count = () => evaluate(view(), `Number(${h.DEEP}('[data-comments-send-all]')[0]?.dataset.count ?? 0)`);
     equal('最后一句是助手说的，没有要发的', await count(), 0);
     const list = await shot('16-agent-thread-list');
-    /** 标着「已发给助手」的几条说的话。 */
-    const marked = () => evaluate(view(), `${h.DEEP}('[data-comments-panel] [role="img"][aria-label="已发给助手"]').map((node) => node.closest('[aria-labelledby]').textContent)`);
-    const sentMark = async () => {
-      const rows = await marked();
-      if (!rows.some((row) => row.includes('这几张卡片太挤了吧'))) throw new Error(`发过的那条没标「已发给助手」：${rows}`);
-      return rows.some((row) => row.includes('公告的语气给你三档'));
-    };
-    equal('助手自己开的没标「已发给助手」', await sentMark(), false);
+    /** 标着「还没发给助手」的几条说的话。 */
+    const marked = () => evaluate(view(), `${h.DEEP}('[data-comments-panel] [aria-label="还没发给助手"]').map((node) => node.closest('[data-comment-row]').textContent)`);
+    // 行上写的是最后一句。
+    const unsentMark = async () => (await marked()).some((row) => row.includes('再正式一点'));
+    equal('助手自己开的、发过的都没标「还没发」', await marked(), []);
     const said = await h.comments.reply(id, threads.tone, '再正式一点');
     await until('人回了一句，就能发了', async () => (await count()) === 1);
-    equal('回了还没发，也不标', await sentMark(), false);
+    equal('回了还没发，行上有点', await unsentMark(), true);
     await h.comments.remove(id, threads.tone, said.messages.at(-1).id);
     await until('那句删了又没有要发的', async () => (await count()) === 0);
     await commentList();
     await until('关上批注列表', async () => !(await h.deepHas('[data-comments-panel]')));
-    // 从气泡里回一句、勾「发给助手」，照常送到会话。
+    // 从气泡里回一句、回车，照常送到会话。
     await open('tone');
     const letters = h.told.length;
     if (h.IOS) { // 窄屏上回复框先收成「回复」，点了才展开，光标就在里面
@@ -1256,7 +1257,6 @@ export async function proposalChecks(h) {
       await until('展开就能打字', () => evaluate(view(), `(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.matches('textarea'); })()`));
     } else await h.clickDeep('[data-comment-card] textarea');
     await h.cdp.send('Input.insertText', { text: '第三档再活泼一点' }, h.viewInput());
-    await h.clickDeep('[data-comment-card] [role="checkbox"]');
     await key('Enter', 'Enter', 13);
     await until('送到了会话', () => h.told.length === letters + 1 && h.told.at(-1).text.includes('第三档再活泼一点'));
     return `标记 ${face}；气泡「${text.slice(0, 90)}」；截图 ${card}、${list}`;

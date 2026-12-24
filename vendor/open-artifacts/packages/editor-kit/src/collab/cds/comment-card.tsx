@@ -41,7 +41,7 @@ const SCROLL_BOX =
   'relative flex min-h-0 flex-col mt-[calc(var(--cds-pad-lg)-8px)] mb-pad-xs has-[>:focus-visible]:after:pointer-events-none has-[>:focus-visible]:after:absolute has-[>:focus-visible]:after:inset-0 has-[>:focus-visible]:after:shadow-focus has-[>:focus-visible]:after:outline-hidden';
 /** …and the region: the comments scroll in it, the reply box stays under it. */
 const SCROLL_REGION =
-  'flex min-h-0 flex-col gap-sm overflow-y-auto overscroll-contain px-lg pt-[8px] pb-[max(8px,var(--cds-pad-md))] outline-none scroll-fade-y scroll-fade-hide-top scroll-fade-size-4';
+  'flex min-h-0 flex-col gap-sm overflow-y-auto overscroll-contain px-lg pb-[max(8px,var(--cds-pad-md))] outline-none scroll-fade-y scroll-fade-size-4';
 export function CommentCard({
   active = false,
   labelledBy,
@@ -84,7 +84,7 @@ export function CommentCard({
         <div className="flex min-h-0 flex-col gap-sm p-lg">{children}</div>
       ) : (
         <div className={SCROLL_BOX}>
-          <div {...scrollProps} ref={scrollRef} data-cds-part="conversation" role="group" tabIndex={0} aria-label={scrollRegionLabel} className={SCROLL_REGION} style={{ maxHeight }}>
+          <div {...scrollProps} ref={scrollRef} data-cds-part="conversation" role="group" tabIndex={0} aria-label={scrollRegionLabel} className={cn(SCROLL_REGION, head ? 'pt-[2px]' : 'pt-[8px]')} style={{ maxHeight }}>
             {children}
           </div>
         </div>

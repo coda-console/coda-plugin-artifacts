@@ -99,8 +99,8 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
   const open = writing || gone !== null || Boolean(thread && !comments.isWhole(thread));
   const listOpen = comments.store((s) => s.listOpen);
   const panelled = open && !writing && area !== undefined;
-  // 「全部批注」开着时带面板的气泡让到它左边（和白板一样）；手机上两个放不下，照旧叠着。
-  const room = panelled ? commentListRoom(layout.width, listOpen, true) : 0;
+  // 「全部批注」开着时气泡让到它左边（和白板一样）；窄屏放不下两个，列表那边先收起来。
+  const room = open ? commentListRoom(layout.width, listOpen, true) : 0;
   const viewport = { width: layout.width, height: layout.height };
   const docked = panelDocked(viewport);
   /** 气泡左边还排得下的宽度。 */
