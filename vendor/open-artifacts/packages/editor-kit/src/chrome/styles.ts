@@ -64,10 +64,10 @@ export const CHROME_CSS = `
 .cc-bar::-webkit-scrollbar { display: none; }
 .cc-bar > * { flex: none; }
 /* 渐隐是贴在两头的两块，不占地方；后面没有了就看不见。 */
-.cc-bar::before, .cc-bar::after, .cc-pop::before, .cc-pop::after { content: ''; position: sticky; z-index: 1; flex: none; align-self: stretch; width: 28px; margin: 0; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.cc-bar::before, .cc-bar::after, .cc-pop::before, .cc-pop::after, .cc-tabs::before, .cc-tabs::after { content: ''; position: sticky; z-index: 1; flex: none; align-self: stretch; width: 28px; margin: 0; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
 .cc-bar::before, .cc-pop::before { left: -6px; margin-right: -28px; background: linear-gradient(to right, var(--cc-raised) 25%, transparent); }
 .cc-bar::after, .cc-pop::after { right: -6px; margin-left: -28px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); }
-.cc-bar.cc-more-l::before, .cc-bar.cc-more-r::after, .cc-pop.cc-more-l::before, .cc-pop.cc-more-r::after { opacity: 1; }
+.cc-bar.cc-more-l::before, .cc-bar.cc-more-r::after, .cc-pop.cc-more-l::before, .cc-pop.cc-more-r::after, .cc-tabs.cc-more-l::before, .cc-tabs.cc-more-r::after { opacity: 1; }
 .cc-plus { right: calc(16px + var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; transition: opacity 0.15s; }
 .cc-plus .cc-b { border-radius: 22px; }
 .cc-plus .cc-b.cc-t { padding: 0 16px; font-weight: 600; }
@@ -148,6 +148,8 @@ export const CHROME_CSS = `
 .cc-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-left: -8px; }
 .cc-tabs .cc-b { color: var(--cc-dim); }
 .cc-tabs .cc-b[aria-selected="true"] { color: var(--cc-fg); background: var(--cc-fill); }
+.cc-tabs::before { left: 0; margin-right: -28px; background: linear-gradient(to right, var(--cc-raised) 25%, transparent); }
+.cc-tabs::after { right: 0; margin-left: -28px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); }
 .cc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cc-block-host { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .cc-block-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
