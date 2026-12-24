@@ -2770,7 +2770,6 @@ const lineAt = (text, within = '.md-source > .cm-editor') => ev(`(() => {
   return { top: box.top, left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) };
 })()`);
 const GHOST = '.md-effect:not(.md-preview) > .cm-editor';
-const cardBox = () => ev(`(() => { const box = ${ALL}('[data-comment-card]')[0]?.getBoundingClientRect(); return box && { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; })()`);
 const near = (a, b, what, by = 2) => assert.ok(Math.abs(a - b) <= by, `${what}：${a} → ${b}`);
 const scrollLineTo = (text, y, within = '.md-source > .cm-editor') => ev(`(() => {
   const root = document.querySelector(${JSON.stringify(within)});
@@ -2796,7 +2795,7 @@ const wordsAt = (words, within) => ev(`(() => {
   return null;
 })()`);
 
-check('polish-aside', '带面板的气泡开着时正文往左让开，读着的那几行高度不变，关掉复原；普通批注不动', async () => {
+check('polish-aside', '「调整」开着时正文让开它，读着的那一行高度不变、不被盖住，关掉复原；普通批注不动', async () => {
   const name = await open(WRAP_DOC, { shown: null });
   // 编辑器只画眼前的行：先滚到中间，要选的字才在页面上。
   const middle = async () => {
@@ -2815,42 +2814,65 @@ check('polish-aside', '带面板的气泡开着时正文往左让开，读着的
   const thread = await remark('引子在这里', '能不能短一点');
   await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL, compute: `() => []` });
   const QUOTE = '引子在这里';
-  // 手机上气泡占着下面六成，读着的那一行放高一些。
-  const HIGH = IOS ? 120 : 300;
   const EDIT = '.md-source > .cm-editor .cm-content';
   const column = () => lineAt('引子');
-  /** 打开、关上，量正文两边和引着的字。`place`：把引着的字滚到屏幕上 `HIGH` 处。 */
-  const see = async (label, within, place) => {
-    await place();
-    const quote = () => wordsAt(QUOTE, within);
-    const box = () => (within === EDIT ? column() : ev(`(() => { const node = document.querySelector(${JSON.stringify(within)}), box = node.getBoundingClientRect(); return { left: box.left, right: box.right }; })()`));
-    const before = { quote: await rested(quote), box: await rested(box) };
-    await openPanel(thread);
-    const card = await rested(cardBox);
-    const beside = { quote: await rested(quote), box: await rested(box) };
-    await shot(`polish-aside-${label}`);
-    await fold();
-    const after = { quote: await rested(quote), box: await rested(box) };
-    return { label, before, card, beside, after };
-  };
+  // 引着的那一行滚成眼前头一行（顶上留白下面）：让开时留在原地的是它。
   const inEdit = async () => {
     await middle();
-    await scrollLineTo(QUOTE, HIGH);
+    const lead = await ev(`parseFloat(getComputedStyle(document.querySelector('${EDIT}')).paddingTop)`);
+    await scrollLineTo(QUOTE, lead - 4);
+    await sleep(200);
   };
-  const seen = [await see('wide', EDIT, inEdit)];
+  /** 打开、关上「调整」，量正文两边和引着的字。 */
+  const see = async (label, width, height) => {
+    await inEdit();
+    const quote = () => wordsAt(QUOTE, EDIT);
+    const before = { quote: await rested(quote), column: await rested(column) };
+    await openPanel(thread);
+    const block = await rested(tuneBox);
+    const beside = { quote: await rested(quote), column: await rested(column) };
+    await shot(`polish-aside-${label}`);
+    await fold();
+    const after = { quote: await rested(quote), column: await rested(column) };
+    const all = JSON.stringify({ before, block, beside, after });
+    near(before.quote.top, beside.quote.top, `${label}：面板开着，引着的那一行挪了`);
+    near(before.quote.top, after.quote.top, `${label}：关掉后那一行没回到原处`);
+    near(before.column.left, after.column.left, `${label}：关掉后左边没复原`);
+    near(before.column.right, after.column.right, `${label}：关掉后右边没复原`);
+    assert.ok(beside.quote.bottom <= height, `${label}：引着的字出了屏：${all}`);
+    // 窄于 640 那一块停在底下，宽的停在右边。
+    if (width < 640) {
+      near(before.column.left, beside.column.left, `${label}：面板停在底下，正文不该左右挪`);
+      near(before.column.right, beside.column.right, `${label}：面板停在底下，正文不该左右挪`);
+      assert.ok(beside.quote.bottom <= block.top, `${label}：引着的字被面板盖着：${all}`);
+    } else {
+      assert.ok(beside.column.right <= block.left, `${label}：面板盖着正文：${all}`);
+      assert.ok(beside.column.right < before.column.right, `${label}：正文没让开：${all}`);
+    }
+  };
+  await see('wide', DEVICE.width, DEVICE.height);
 
-  let landed = null;
-  // 折行变了之后点下面一段里的字，光标落在点的地方（手机上气泡贴底，正文不动，也就没有这一步）。
   if (!IOS) {
+    // 折行变了之后点下面一段里的字，光标落在点的地方。
     await inEdit();
     await openPanel(thread);
-    await rested(cardBox);
+    await rested(tuneBox);
     const target = await rested(() => wordsAt('第 9 段', EDIT));
     await frame.click(target.right, (target.top + target.bottom) / 2);
     await sleep(100);
-    landed = await around(5);
-    await frame.key('Escape');
-    await until('气泡收起', async () => (await cards()).length === 0);
+    assert.equal(await around(5), '第 9 段|：按现有办', '折行变了之后点字，光标落错了地方');
+    await fold();
+    // 停在右边最窄的宽度、和再窄一个像素停到底下。
+    for (const width of [640, 639]) {
+      await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+      try {
+        await sleep(200);
+        await see(String(width), width, DEVICE.height);
+      } finally {
+        await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+      }
+    }
+    await sleep(200);
   }
 
   // 普通批注：正文不动。
@@ -2861,75 +2883,8 @@ check('polish-aside', '带面板的气泡开着时正文往左让开，读着的
   await until('普通批注开着', async () => (await cards()).length === 1);
   const still = await rested(column);
   await fold();
-
-  // 引着的字在屏外：从列表里点过去，再关掉，回到原来读着的地方。
-  const fromList = async (label) => {
-    await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop = 1e6`);
-    const tail = await rested(() => lineAt('第 14 段'));
-    await menu('全部批注');
-    await click(`[data-comments-panel] [data-comment-row="${thread}"]`);
-    await until('带到眼前', async () => (await cards()).length === 1 && (await lit()) === QUOTE);
-    const listed = () => ev(`${ALL}('[data-comments-panel]').map((node) => node.getBoundingClientRect()).filter((box) => box.width > 0).map((box) => ({ left: box.left, right: box.right }))[0]`);
-    const jumped = { card: await rested(cardBox), quote: await rested(() => wordsAt(QUOTE, EDIT)), column: await rested(column), list: await listed() };
-    await shot(`polish-aside-${label}`);
-    await click('[data-comment-card] [data-cds-part=close]');
-    await until('气泡收起', async () => (await cards()).length === 0);
-    // 气泡一收就滚回原处；正文记着「读到哪」要等滚动停下（80 毫秒），人的手没快到这中间就收得了列表。
-    await sleep(200);
-    await until('列表收着', async () => { if ((await each('[data-comments-panel]')).length > 0) await closeList(); return (await each('[data-comments-panel]')).length === 0; });
-    return { tail, jumped, returned: await rested(() => lineAt('第 14 段')) };
-  };
-  const lists = [await fromList('list')];
-  // 窄一些的窗口：两列一起让不开，气泡仍要在列表左边、关得掉。
-  const resized = async (width, run) => {
-    await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
-    try {
-      await sleep(200);
-      return await run();
-    } finally {
-      await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
-    }
-  };
-  // 让开后正文还剩 280 像素（窗口 700）照样让开；少一个像素就贴底、正文不挪。
-  const low = new Set(IOS ? seen.map((one) => one.label) : []);
-  if (!IOS) {
-    seen.push(await resized(700, () => see('700', EDIT, inEdit)));
-    for (const width of [699, 620]) {
-      low.add(String(width));
-      seen.push(await resized(width, async () => {
-        const one = await see(String(width), EDIT, inEdit);
-        assert.ok(one.card.right - one.card.left >= width - 40, `${width}：贴底的气泡没占满宽度：${JSON.stringify(one.card)}`);
-        return one;
-      }));
-    }
-  }
-
-  for (const { label, before, card, beside, after } of seen) {
-    near(before.quote.top, beside.quote.top, `${label}：气泡开着，引着的那一行挪了`);
-    near(before.quote.top, after.quote.top, `${label}：关掉后那一行没回到原处`);
-    near(before.box.left, after.box.left, `${label}：关掉后左边没复原`);
-    near(before.box.right, after.box.right, `${label}：关掉后右边没复原`);
-    if (IOS || low.has(label)) {
-      near(before.box.left, beside.box.left, `${label}：气泡贴底，正文不该挪`);
-      near(before.box.right, beside.box.right, `${label}：气泡贴底，正文不该挪`);
-      assert.ok(beside.quote.bottom <= card.top, `${label}：引着的字被贴底的气泡盖着：${JSON.stringify({ quote: beside.quote, card })}`);
-    } else {
-      assert.ok(beside.box.right <= card.left, `${label}：气泡盖着正文：正文右边 ${beside.box.right}，气泡左边 ${card.left}`);
-      assert.ok(beside.box.right - beside.box.left >= 280, `${label}：正文收得太窄：${beside.box.right - beside.box.left}`);
-    }
-  }
-  if (!IOS) assert.equal(landed, '第 9 段|：按现有办', '折行变了之后点字，光标落错了地方');
   near(unmoved.left, still.left, '普通批注开着时正文挪了');
   near(unmoved.right, still.right, '普通批注开着时正文挪了');
-  for (const [at, { tail, jumped, returned }] of lists.entries()) {
-    const seenAt = JSON.stringify(jumped);
-    assert.ok(jumped.quote.bottom <= jumped.card.top || jumped.quote.top >= jumped.card.bottom || jumped.quote.right <= jumped.card.left, `从列表跳过去，引着的字被气泡盖着：${seenAt}`);
-    if (IOS) near(tail.top, returned.top, '从列表看完关掉，没回到原来读着的地方', 4);
-    if (IOS) continue;
-    assert.ok(jumped.list && jumped.card.right <= jumped.list.left, `列表开着时气泡被它盖着：${seenAt}`);
-    if (at === 0) assert.ok(jumped.column.right <= jumped.card.left, `列表开着时正文没让到气泡左边：${seenAt}`);
-    near(tail.top, returned.top, '从列表看完关掉，没回到原来读着的地方', 4);
-  }
 });
 
 /**

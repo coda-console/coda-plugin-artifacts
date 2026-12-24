@@ -16,7 +16,6 @@ import { textPanels, type TextPanel } from './panel.ts';
 import { offerDesk } from './tune-desk.ts';
 import type { CreatePanels } from './tuning.ts';
 
-const NONE: readonly never[] = [];
 
 export function createTunePanels(host: ProposalsCapability & { text: TextProposals }): CreatePanels {
   return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
@@ -202,8 +201,6 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     modes.observe(preview, { attributes: true, attributeFilter: ['hidden'] });
 
     return {
-      useThreadPanels: () => NONE,
-      usePanelArea: () => undefined,
       openPanel: (id) => openPanel(id),
       usePinPanel(thread) {
         const seen = useSyncExternalStore((listener) => {

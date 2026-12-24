@@ -8,6 +8,19 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：气泡里画面板的那套代码删掉
+
+面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 适配器去掉 `useThreadPanels`、`usePanelArea`、`onPanelPlaced`。 |
+| `editor-kit/src/collab/CommentViews.tsx` | 去掉气泡里画面板、按面板要改的那片挪气泡、收起回复框、气泡自己接 Esc。 |
+| `editor-kit/src/collab/CommentList.tsx`、`list-host.ts`、`react.ts` | 整份那条一律交给外框。提示让位还要知道右边停没停着一块，钩子只剩这一半（`useDockedBeside`）。 |
+| `editor-kit/src/collab/comment-layout.ts` | 去掉带面板气泡的尺寸和摆位（`panelCardSize`、`placePanelCard`、`panelDocked`）。 |
+| `editor-kit/src/collab/TunePanel.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 只留那组控件（`TuneControls`）和它们的样式；气泡里的整块面板和它的标题、底栏删掉。 |
+| `markdown-editor/src/RemarksView.tsx`、`remarks.ts`、`tuning.ts`、`tune.tsx`、`choices.ts`、`document.tsx`、`styles.css` | 去掉给带面板气泡让地方的那一套：右边一列、正文往左让、宽屏也贴底、等引文带到眼前再摆。 |
+
 ## 2026-12-24：调整面板搬出气泡
 
 右上「调整」、滑杆形的标记点一下直接开界面外框的那一块（`docs/design.md`「调整」），批注气泡里不再放面板。路径相对 `packages/`。

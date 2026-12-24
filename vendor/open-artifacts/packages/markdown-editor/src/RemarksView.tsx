@@ -2,13 +2,12 @@
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, panelDocked, useChromeRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
+import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { BESIDE, GUTTER, MARK, WORDS } from './choices.ts';
+import { MARK, WORDS } from './choices.ts';
 import { draftOf } from './keeper.ts';
 import type { Remarks, RemarksLayout } from './remarks.ts';
 import type { Box } from './sheet.ts';
-import type { Panels } from './tuning.ts';
 
 const CARD_WIDTH = 330;
 const EDGE = 8;
@@ -71,17 +70,16 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
 }
 
 /** 卡片多高告诉正文（贴底时要让出来）；人在里面打字也说一声。 */
-/** 告诉正文气泡占了底下多高：`under` 是气泡下面还让出去的那一截（Coda Artifacts）。 */
-function Measured({ remarks, under, children }: { remarks: Remarks; under: number; children: ReactNode }): ReactNode {
+function Measured({ remarks, children }: { remarks: Remarks; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = ref.current!;
-    const tell = (): void => remarks.sized(element.offsetHeight + under);
+    const tell = (): void => remarks.sized(element.offsetHeight);
     tell();
     const observer = new ResizeObserver(tell);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [remarks, under]);
+  }, [remarks]);
   useEffect(() => () => remarks.typing(false), [remarks]);
   const inField = (target: EventTarget): boolean => target instanceof HTMLTextAreaElement;
   return (
@@ -96,62 +94,40 @@ function Measured({ remarks, under, children }: { remarks: Remarks; under: numbe
   );
 }
 
-function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): ReactNode {
+function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
   const { comments } = remarks;
   const layout = remarks.layout();
   const draft = comments.store((s) => s.draft);
   const thread = comments.store((s) => (s.draft === null && s.active ? s.threads.find((one) => one.id === s.active) : undefined));
-  const area = panels.usePanelArea(thread?.id ?? null);
   // 整份的批注由列表那边画。
   const writing = draft !== null && draft !== '';
   // 开着的那条在别处删掉了：说一声，写了一半的话还看得见。
   const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
   const open = writing || gone !== null || Boolean(thread && !comments.isWhole(thread));
   const listOpen = comments.store((s) => s.listOpen);
-  const panelled = open && !writing && area !== undefined;
   const chrome = useNearChrome();
-  const inset = useChromeRoom(chrome);
   // 「全部批注」开着时气泡让到它左边（和白板一样）；窄屏放不下两个，列表那边先收起来。
   const room = open ? commentListRoom(layout.width, listOpen, true) : 0;
-  // 带面板的气泡自己画在正文上：底边浮着工具条，让开它那么高。
-  const under = panelled ? inset.bottom : 0;
-  const viewport = { width: layout.width, height: layout.height - under };
-  const docked = panelDocked(viewport);
+  const viewport = { width: layout.width, height: layout.height };
   /** 气泡左边还排得下的宽度。 */
   const free = layout.width - room;
-  // 只有气泡一列、让开后正文太窄：气泡贴底，和手机上一样。
-  const low = panelled && !docked && room === 0 && layout.width - BESIDE.lane - GUTTER.narrow - BESIDE.left < BESIDE.text;
-  useLayoutEffect(() => {
-    if (!low) return;
-    remarks.dock(true);
-    return () => remarks.dock(false);
-  }, [remarks, low]);
-  /** 带面板的气泡放在右边一列，正文让开它；和列表两列一起让不开时正文不动，气泡照普通批注贴着引文。 */
-  const beside = panelled && !docked && !low && !panelDocked({ width: free, height: layout.height });
-  useLayoutEffect(() => {
-    if (!beside) return;
-    remarks.makeWay(room);
-    return () => remarks.makeWay(null);
-  }, [remarks, beside, room]);
-  // 气泡要贴着引文时，等引着的字带到眼前再摆：带面板的气泡摆一次就不挪了。
-  const waiting = panelled && !beside && room > 0 && layout.brought !== (thread?.id ?? null);
   if (!open) return null;
   const { store } = comments;
   const close = (): void => (writing ? store.getState().setDraft(null) : gone ? store.getState().dismissGone() : store.getState().setActive(null));
   const key = thread?.id ?? (gone ? gone.id : 'draft');
   const card = (maxHeight: number): ReactNode => (
-    <Measured remarks={remarks} under={under}>
+    <Measured remarks={remarks}>
       {gone ? (
         <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />
       ) : thread ? (
-        <ThreadCard comments={comments} agent={layout.agent} thread={thread} state={remarks.detached(thread) ? 'orphaned' : 'ok'} maxHeight={maxHeight} foldReply={(docked || low) && area !== undefined} />
+        <ThreadCard comments={comments} agent={layout.agent} thread={thread} state={remarks.detached(thread) ? 'orphaned' : 'ok'} maxHeight={maxHeight} />
       ) : (
         <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />
       )}
     </Measured>
   );
-  // 带面板的气泡要让着面板改的那一段，照旧画在正文上；别的交给外框贴着引文摆。
-  if (chrome && !panelled) {
+  // 外框接上以后贴着引文摆归它；没接上时自己画在正文上。
+  if (chrome) {
     const quote = layout.quote;
     const at = quote ? { left: quote.left, top: shown(quote, layout.height).top, width: quote.right - quote.left, height: shown(quote, layout.height).bottom - shown(quote, layout.height).top } : null;
     return (
@@ -160,19 +136,15 @@ function OpenCard({ remarks, panels }: { remarks: Remarks; panels: Panels }): Re
       </NearCard>
     );
   }
-  const place: Partial<CommentPopoverProps> = {
-    ...(layout.quote && !beside ? { pin: near(layout.quote, { ...layout, width: free }) } : { corner: { x: free - EDGE - CARD_WIDTH, y: EDGE } }),
-    // 外框接上以后右上浮着「批注」「调整」，带面板的气泡不摆到它们底下（关掉气泡的叉会被盖住）。
-    ...(area !== undefined ? { panel: { area: waiting ? 'pending' : area, top: chrome ? inset.top : undefined, onPlaced: (card: Box) => thread && panels.onPlaced?.(thread.id, card) } } : docked ? { panel: { area: null } } : {}),
-  };
+  const place: Partial<CommentPopoverProps> = layout.quote ? { pin: near(layout.quote, { ...layout, width: free }) } : { corner: { x: free - EDGE - CARD_WIDTH, y: EDGE } };
   return (
-    <CommentPopover key={key} viewport={low ? { ...viewport, docked: true } : viewport} onEscape={close} {...place}>
+    <CommentPopover key={key} viewport={viewport} onEscape={close} {...place}>
       {card}
     </CommentPopover>
   );
 }
 
-export function RemarksView({ remarks, panels, away }: { remarks: Remarks; panels: Panels; /** 正在看旧版本：标记和气泡说的是现在的字，收起来；列表留着，点一条就回到现在的。 */ away: boolean }): ReactNode {
+export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看旧版本：标记和气泡说的是现在的字，收起来；列表留着，点一条就回到现在的。 */ away: boolean }): ReactNode {
   const { comments } = remarks;
   const { rail, pins, hidden, aside, agent, top } = remarks.layout();
   const known = comments.store((s) => s.threads);
@@ -193,7 +165,7 @@ export function RemarksView({ remarks, panels, away }: { remarks: Remarks; panel
         : null}
       {away ? null : (
         <CommentsLayer className="md-cards" mark="data-md-cards" onEscape={() => remarks.dismiss()}>
-          <OpenCard remarks={remarks} panels={panels} />
+          <OpenCard remarks={remarks} />
         </CommentsLayer>
       )}
       {/* 列表的每一行要看原文还在不在，跟着线程和位置重画。 */}

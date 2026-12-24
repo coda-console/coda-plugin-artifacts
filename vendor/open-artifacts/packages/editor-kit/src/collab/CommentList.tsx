@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。放着面板的整块白板批注卡片用面板的尺寸。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。见 vendor/open-artifacts/CHANGES.md。
 
 /**
  * "All comments": on top a box that is always there for a word on the whole artifact; one row per thread, newest
@@ -21,7 +21,7 @@ import { NearCard } from './NearCard.tsx';
 import type { CommentsController, Draft } from './comments.ts';
 import { CommentComposer, CommentPopover, GoneCard, ThreadCard, type AgentBadge } from './CommentViews.tsx';
 import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
-import { useChromeRoom, useCommentListHost, useNearChrome } from './list-host.ts';
+import { useDockedBeside, useCommentListHost, useNearChrome } from './list-host.ts';
 import { listRows, recipientRows, unsentThreads, type ListRow } from './talk.ts';
 
 /** What the panel calls the artifact. */
@@ -64,12 +64,10 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   const gone = comments.store((s) => (s.gone && comments.isWhole(s.gone) ? s.gone : null));
   const hosting = useCommentListHost();
   const chrome = useNearChrome();
-  // 整份那条没有图钉：交给外框时它停在右上。带面板的照旧画气泡。
-  const holdsPanel = comments.adapter.usePanelArea?.(thread?.id ?? null) !== undefined;
-  const nearThread = chrome && thread && !holdsPanel ? thread : undefined;
-  const inset = useChromeRoom(chrome);
+  // 整份那条没有图钉：交给外框时它停在右上。
+  const dockedBeside = useDockedBeside(chrome);
   // 列表停在右边一列时，提示条让到它左边：不然正好盖住列表底下的「全部发给助手」（没送到时提示还叫人再点一次）。
-  const beside = open && inset.beside && Boolean(hosting.host);
+  const beside = open && dockedBeside && Boolean(hosting.host);
   useEffect(() => {
     if (!beside) return;
     const root = document.documentElement.style;
@@ -90,10 +88,10 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
             hosting.host,
           )
         : null}
-      {chrome && nearThread ? (
+      {chrome && thread ? (
         <CommentsLayer mark="data-comments-whole-layer">
-          <NearCard key={nearThread.id} chrome={chrome} at={null} about={nearThread.id} onClose={() => comments.store.getState().setActive(null)}>
-            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={nearThread} state="ok" maxHeight={maxHeight} />}
+          <NearCard key={thread.id} chrome={chrome} at={null} about={thread.id} onClose={() => comments.store.getState().setActive(null)}>
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={thread} state="ok" maxHeight={maxHeight} />}
           </NearCard>
         </CommentsLayer>
       ) : null}
@@ -104,10 +102,10 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
           </NearCard>
         </CommentsLayer>
       ) : null}
-      {!hosting.hosted || (thread && !nearThread) || (gone && !chrome) ? (
+      {!hosting.hosted || (!chrome && (thread || gone)) ? (
         <CommentsLayer mark={hosting.hosted ? 'data-comments-card-layer' : 'data-comments-panel-layer'}>
           {!hosting.hosted && room ? <Panel {...panel} /> : null}
-          {thread && !nearThread ? <WholeCard comments={comments} agent={agent} thread={thread} corner={corner} viewport={viewport} /> : null}
+          {thread && !chrome ? <WholeCard comments={comments} agent={agent} thread={thread} corner={corner} viewport={viewport} /> : null}
           {gone && !chrome ? (
             <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
               <CommentPopover corner={corner} width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)} viewport={viewport} onEscape={() => comments.store.getState().dismissGone()}>
@@ -260,19 +258,13 @@ function useWindowSize(): { width: number; height: number } {
 /** The open card of a thread on the whole artifact: at the top, just left of the open panel, or at the right edge. */
 function WholeCard<A>({ comments, agent, thread, corner, viewport }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; corner: { x: number; y: number }; viewport: ReturnType<typeof useWindowSize> }): ReactNode {
   const close = (): void => comments.store.getState().setActive(null);
-  const holdsPanel = comments.adapter.usePanelArea?.(thread.id) !== undefined;
-  // Coda Artifacts：外框接上以后，右边停着一块时内容让出它那么宽，上下还浮着按钮和工具条。气泡摆在剩下的里面。
-  const chrome = useNearChrome();
-  const inset = useChromeRoom(chrome);
-  const width = viewport.width - (inset.beside ? RIGHT_WIDTH : 0);
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
         key={thread.id}
-        corner={chrome ? { x: width - PANEL_GAP - CARD_WIDTH, y: corner.y } : corner}
-        width={Math.min(CARD_WIDTH, width - PANEL_GAP * 2)}
-        viewport={{ width, height: viewport.height - inset.bottom }}
-        {...(holdsPanel ? { panel: { area: null, ...(chrome ? { top: inset.top } : {}) } } : {})}
+        corner={corner}
+        width={Math.min(CARD_WIDTH, viewport.width - PANEL_GAP * 2)}
+        viewport={viewport}
         onEscape={close}
       >
         {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={thread} state="ok" maxHeight={maxHeight} />}

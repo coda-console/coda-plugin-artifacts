@@ -10,7 +10,7 @@ import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapab
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BESIDE, GUTTER, OLD } from './choices.ts';
+import { GUTTER, OLD } from './choices.ts';
 import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
 import type { Facts, Wish } from './chrome/bar.ts';
 import type { Desk, DeskEvent } from './chrome/editor.ts';
@@ -64,7 +64,6 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
   page.style.setProperty('--md-gutter-wide', `${GUTTER.wide}px`);
-  page.style.setProperty('--md-card-lane', `${BESIDE.lane}px`);
   const source = document.createElement('div');
   source.className = 'md-source';
   const over = document.createElement('div');
@@ -444,7 +443,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const looking = versions.viewer.store((state) => state.viewing !== null);
     return (
       <TooltipProvider>
-        {remarks ? <RemarksView remarks={remarks} panels={panels} away={looking} /> : null}
+        {remarks ? <RemarksView remarks={remarks} away={looking} /> : null}
         <Toaster />
       </TooltipProvider>
     );

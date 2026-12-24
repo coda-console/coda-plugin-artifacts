@@ -1359,6 +1359,15 @@ export async function proposalChecks(h) {
     await commentList();
     await h.clickDeep(`[data-comments-panel] [data-comment-row="${threads.tone}"]`);
     await until('点开了那一条', cards);
+    // 气泡里不画面板，只有一张指过去的小卡片：点了开「调整」、气泡收起。
+    equal('气泡里没有面板', await h.deepHas('[data-comment-card] [data-tune-panel]'), false);
+    await until('气泡里有小卡片', () => h.deepHas(`[data-comment-card] [data-comment-panel]`));
+    await h.clickDeep('[data-comment-card] [data-comment-panel]');
+    await until('「调整」开了、气泡收起', async () => (await blockOpen()) && !(await cards()));
+    await close();
+    await commentList();
+    await h.clickDeep(`[data-comments-panel] [data-comment-row="${threads.tone}"]`);
+    await until('又点开了那一条', cards);
     const letters = h.told.length;
     await h.clickDeep('[data-comment-card] textarea');
     await h.cdp.send('Input.insertText', { text: '第三档再活泼一点' }, h.viewInput());
@@ -1394,7 +1403,7 @@ export async function proposalChecks(h) {
       const bad = [];
       region.scrollTop = 0;
       await new Promise((done) => setTimeout(done, 100));
-      for (const node of [...all('.cds-tune-from'), ...all('[data-tune-panel] .cds-tune-slider, [data-tune-pad], .cds-tune-segment, .cds-tune-row:has(.cds-tune-switch), .cds-tune-step, .cds-tune-swatch, .cds-tune-text, .cds-tune-presets button, .cds-tune-seed button, .cds-tune-card, .cds-tune-answer, .cds-tune-actions button')]) {
+      for (const node of [...all('.cds-tune-from'), ...all('[data-tune-panel] .cds-tune-slider, [data-tune-pad], .cds-tune-segment, .cds-tune-row:has(.cds-tune-switch), .cds-tune-step, .cds-tune-swatch, .cds-tune-text, .cds-tune-presets button, .cds-tune-seed button, .cds-tune-card, .cds-tune-actions button')]) {
         { const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); if (!node.closest('.cds-tune-block-foot')) region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; }
         for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
         const box = node.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
