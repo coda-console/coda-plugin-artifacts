@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：点一下以后程序滚的不藏四角
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/swipe.ts`、`chrome/mount.ts` | 手指抬起以后那 150 毫秒的滚动，只在这根手指拖过（离落点超过 8px）或浏览器接管了它时才算人滚的。原地点一下接着程序滚，四角不再藏。 |
+
 ## 2026-12-25：打开时底边少盖一截；「全部批注」输入框的细线露全
 
 路径相对 `packages/`。

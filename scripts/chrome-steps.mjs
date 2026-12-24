@@ -326,6 +326,19 @@ export function docChromeChecks(h) {
       await sleep(300);
       await fingerTap(h, x, y);
       await until('再点换回来', async () => (await away(h)) === before, 2000);
+      // 点一下、程序接着滚（跳到某一段这类）：原地点的那一下没有惯性，四角不该跟着藏。
+      if (!(await away(h))) {
+        await sleep(300);
+        await fingerTap(h, x, y);
+        await until('先藏起来', () => away(h), 2000);
+      }
+      await sleep(300);
+      // 滚的时刻排在页面里：从这一头发过去会晚过那 150 毫秒，没改对也不红。
+      await ev(`document.addEventListener('touchend', () => setTimeout(() => { document.querySelector('.md-preview').scrollTop += 200; window.__scrolledAfterTap = true; }, 30), { once: true, capture: true })`);
+      await fingerTap(h, x, y);
+      await until('程序滚过了', () => ev(`window.__scrolledAfterTap === true`), 2000);
+      await sleep(300);
+      must(!(await away(h)), '点一下以后程序一滚，四角又藏起来了', null);
       await mode('编辑');
       return '滚下藏、滚上现、点空白来回换';
     }], ['chrome-tap-edit', '编辑时点正文只放光标：露着的四角还露着，藏着的还藏着', async () => {

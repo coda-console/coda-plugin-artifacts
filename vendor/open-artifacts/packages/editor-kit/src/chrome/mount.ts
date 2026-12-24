@@ -1017,7 +1017,7 @@ export const mountChrome: MountChrome = (options) => {
     }, passive);
     const lift = (cancelled: boolean) => (event: TouchEvent): void => {
       each(event, (t) => {
-        swiped({ type: 'up', id: String(t.identifier), t: now() });
+        swiped({ type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, taken: cancelled, t: now() });
         if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) swiped({ type: 'tap', t: now() });
       });
       tap = null;
@@ -1246,7 +1246,7 @@ export const mountChrome: MountChrome = (options) => {
     motion: {
       finger(phase, x, y) {
         const t = now();
-        swiped(phase === 'up' ? { type: 'up', id: 'manual', t } : { type: phase, id: 'manual', x, y, t });
+        swiped({ type: phase, id: 'manual', x, y, t });
       },
       scrolled(top, max) { swiped({ type: 'scroll', top, max, t: now() }); },
       hold(held) { swiped({ type: 'hold', held, t: now() }); },

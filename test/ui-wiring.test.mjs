@@ -388,6 +388,30 @@ test('四角藏着时内容变短、框变高、字被拿掉一截：滚不出�
     chrome.destroy();
   }
 });
+test('点一下以后程序滚不藏四角；拖过再抬手、浏览器取消掉的那一下以后照样藏', () => {
+  for (const [how, lift, y, hides] of [['原地点一下', 'touchend', 5, false], ['拖过再抬手', 'touchend', -60, true], ['浏览器接管', 'touchcancel', 5, true]]) {
+    const { chrome, content, make } = chromePage(true, 'scroll');
+    const [scroller, body] = [make('article'), make('div')];
+    scroller.append(body);
+    content.append(scroller);
+    Object.assign(scroller, { clientHeight: 600, scrollHeight: 2000, scrollTop: 100 });
+    const finger = (kind, clientY) => event(content, kind, { composedPath: () => [body, scroller, content], touches: [1], changedTouches: [{ identifier: 1, clientX: 5, clientY }] });
+    const scroll = (top) => {
+      scroller.scrollTop = top;
+      const moved = new Event('scroll');
+      Object.defineProperty(moved, 'target', { value: scroller });
+      content.dispatchEvent(moved);
+    };
+    // 不让那一下算成「点空白」来回换：按在按钮上。
+    body.closest = () => body;
+    scroll(100);
+    finger('touchstart', 5);
+    finger(lift, y);
+    scroll(300);
+    assert.equal(chrome.state.get().away, hides, how);
+    chrome.destroy();
+  }
+});
 test('触摸取消和卸载面板都释放滑杆', async () => {
   const { chrome, win } = chromePage(true);
   chrome.block('tune', {content: () => noop});

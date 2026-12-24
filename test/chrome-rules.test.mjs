@@ -174,10 +174,32 @@ test('滚动：往下 12 藏，往回 24 出，两头出；程序滚的和回弹
 
 test('滚动：抬手以后接着滚仍算人滚的，停过了就不算', () => {
   const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
-  const flick = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, at(105, 2), { type: 'up', id: '1', t: 3 }, at(140, 100), at(200, 200)]);
+  const flick = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, at(105, 2), { type: 'up', id: '1', x: 0, y: -40, t: 3 }, at(140, 100), at(200, 200)]);
   assert.equal(flick.hidden, true);
   const later = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, { type: 'up', id: '1', t: 3 }, at(400, 500)]);
   assert.equal(later.hidden, false);
+});
+
+test('滚动：原地点一下以后程序滚的不算人滚；拖过再抬手、浏览器接管的照算', () => {
+  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
+  const down = (t, id = '1') => ({ type: 'down', id, x: 0, y: 0, t });
+  const up = (t, y = 0, id = '1') => ({ type: 'up', id, x: 0, y, t });
+  // 点一下 100ms 后程序滚 200。
+  assert.equal(doc([at(100, 0), down(1), up(50), at(300, 150)]).hidden, false);
+  // 手指抖了几像素也还是点。
+  assert.equal(doc([at(100, 0), down(1), { type: 'move', id: '1', x: 0, y: 8, t: 2 }, up(50, 8), at(300, 150)]).hidden, false);
+  // 甩出去：中间一次都没报过移动，只有抬手的位置。
+  assert.equal(doc([at(100, 0), down(1), up(50, -9), at(140, 100), at(200, 200)]).hidden, true);
+  // 拖出去又拖回原处：拖过就是拖过。
+  assert.equal(doc([at(100, 0), down(1), { type: 'move', id: '1', x: 0, y: 30, t: 2 }, up(50), at(140, 100)]).hidden, true);
+  // 浏览器接管了滚动：那一刻手指可能只走了几个像素。
+  assert.equal(doc([at(100, 0), down(1), { type: 'up', id: '1', x: 0, y: 3, taken: true, t: 50 }, at(140, 100)]).hidden, true);
+  // 惯性滚着时按一下刹车，再之后程序滚的不算。
+  const coasting = doc([at(100, 0), down(1), up(20, -40), at(105, 60)]);
+  assert.equal(doc([down(80), up(120), at(300, 180)], coasting).hidden, false);
+  // 两根手指：拖的那根先抬、停着的后抬，没有惯性；停着的先抬、拖的后抬，有。
+  assert.equal(doc([at(100, 0), down(1), down(2, '2'), up(20, -40), up(30, 0, '2'), at(300, 100)]).hidden, false);
+  assert.equal(doc([at(100, 0), down(1), down(2, '2'), up(20, 0, '2'), up(30, -40), at(300, 100)]).hidden, true);
 });
 
 test('藏着的时候滚不出来了就自己回来；还能滚的、本来就短又自己点着藏的不动', () => {
@@ -205,7 +227,7 @@ test('随机滚动：和从头翻一遍经过的笨办法一致；藏着又滚�
       let hidden = false;
       let tapped = false; // 短文档里自己点着藏的
       let room = null;
-      const down = new Set();
+      const down = new Map(); // 按着的手指：落在哪、拖过没有
       let hand = -1; // 人的手管到什么时候
       let last = null;
       let walk = []; // 这个方向上接连滚的几步
@@ -213,8 +235,14 @@ test('随机滚动：和从头翻一遍经过的笨办法一致；藏着又滚�
         const was = room;
         if (e.type === 'room' || e.type === 'scroll') room = e.max;
         if (hidden && was !== null && room < was && room < 24) [hidden, tapped, walk] = [false, false, []];
-        if (e.type === 'down') down.add(e.id);
-        if (e.type === 'up' && down.delete(e.id)) hand = e.t + 150;
+        if (e.type === 'down') down.set(e.id, { x: e.x, y: e.y, dragged: false });
+        if (e.type === 'move' && down.has(e.id)) { const f = down.get(e.id); f.dragged ||= Math.hypot(e.x - f.x, e.y - f.y) > 8; }
+        if (e.type === 'up' && down.has(e.id)) {
+          const f = down.get(e.id);
+          down.delete(e.id);
+          if (e.taken || f.dragged || Math.hypot(e.x - f.x, e.y - f.y) > 8) hand = e.t + 150;
+          else if (down.size === 0) hand = -1;
+        }
         if (e.type === 'tap') [hidden, tapped, walk] = [!hidden, !hidden, []];
         if (e.type !== 'scroll') continue;
         const by = last === null ? 0 : e.top - last;
@@ -234,11 +262,13 @@ test('随机滚动：和从头翻一遍经过的笨办法一致；藏着又滚�
     for (let i = 0; i < 60; i += 1) {
       t += rnd(120);
       const id = String(rnd(2));
-      const kind = rnd(10);
+      const kind = rnd(11);
+      const [x, y] = [rnd(13), rnd(13)]; // 落点、抬手处都在 8 这条线两边
       if (kind === 0) max = rnd(3) === 0 ? rnd(30) : 100 + rnd(400);
-      if (kind > 3) top = Math.max(0, top + rnd(41) - 20);
+      if (kind > 4) top = Math.max(0, top + rnd(41) - 20);
       top = Math.min(top, max);
-      const e = kind === 0 ? { type: 'room', max, t } : kind === 1 ? { type: 'down', id, x: 0, y: 0, t } : kind === 2 ? { type: 'up', id, t } : kind === 3 ? { type: 'tap', t } : { type: 'scroll', top, max, t };
+      const e = kind === 0 ? { type: 'room', max, t } : kind === 1 ? { type: 'down', id, x: 0, y: 0, t } : kind === 2 ? { type: 'up', id, x, y, taken: rnd(5) === 0, t }
+        : kind === 3 ? { type: 'tap', t } : kind === 4 ? { type: 'move', id, x, y, t } : { type: 'scroll', top, max, t };
       past.push(e);
       s = swipe('scroll', s, e);
       const want = replay();
