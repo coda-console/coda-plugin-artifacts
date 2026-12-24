@@ -3,6 +3,8 @@
 //
 // - 端口用到时才开，只听 127.0.0.1。开不成只影响这一项：state().problem 写明原因，下一次用到再试。
 // - 一次接一个画面：（编号，上游端口）。人点过头的记在 live.json 里，重启后还认得。
+// - 推取值时可以另给「安稳的那份」（文件里的）：换接、不再接、停下之前，先让正试着的画面回到它。
+// - 页面卡住不读，攒着没发出去的超过 BACKLOG 就断开那一条：它自己会重连，连上拿最新的。
 // - 这里没有「允许」的路由：允许、不再接只能经调用方（视图的服务）来。
 // - 页面往回只有一条 POST /__tune/report：用上了哪次推送、登记了什么、点到了谁（parts.mjs）。都是页面自己说的，只当线索，碰不到「允许」和文件。
 import { readFile } from 'node:fs/promises';
@@ -16,6 +18,8 @@ import { badPortPage, deniedPage, downPage, nothingPage, unknownPage, waitingPag
 
 export const LIVE_PORT = 47831;
 const HOST = '127.0.0.1';
+const BACKLOG = 1024 * 1024; // 一条连接最多攒这么多字节
+const DRAIN_MS = 500; // 停下时最多等这么久让最后一份取值送出去（宿主一共只给两秒）
 const MAX_PENDING = 20;
 const MAX_APPROVED = 200;
 const ID = /^[\w-]{1,64}$/;
@@ -41,7 +45,7 @@ function pathOf(to) {
  * `stateDir`：记录放哪；`port`：听哪个端口（测试给 0 用随机端口）；`known(编号)`：这个编号接不接画面（异步）；
  * `changed(编号)`：这个编号的 state() 变了（编号为 undefined：都变了，端口开没开成）。
  */
-export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000, lateMs, pickMs }) {
+export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000, backlog = BACKLOG, lateMs, pickMs }) {
   const record = join(stateDir, 'live.json');
   let approved = []; // [{ file, port }]，按先后
   let pending = []; // 打开过链接、还没点头的
@@ -52,11 +56,11 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
   let closed = false;
   let seq = 0;
   let saving = Promise.resolve();
-  const values = new Map(); // 编号 → { seq, values }：现在该给页面的取值，和它是第几次推送
+  const values = new Map(); // 编号 → { seq, values, calm }：现在该给页面的取值，它是第几次推送，试着的时候文件里的是什么（没在试就没有）
   const streams = new Map(); // res → { target, key }：它要的哪一个、这一代的编号
   const parts = createParts({ changed, lateMs, pickMs });
   const beat = setInterval(() => {
-    for (const res of streams.keys()) res.write(': beat\n\n');
+    for (const res of streams.keys()) say(res, ': beat\n\n');
   }, beatMs);
   beat.unref();
 
@@ -78,7 +82,20 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
   const boundPort = () => server?.address()?.port ?? port;
   const isOwn = (one) => one === port || one === boundPort();
 
-  const event = (file) => `data: ${JSON.stringify(values.get(file))}\n\n`;
+  const eventOf = (seq, now) => `data: ${JSON.stringify({ seq, values: now })}\n\n`;
+  const event = (file) => eventOf(values.get(file).seq, values.get(file).values);
+  /** 告别时先说的：正试着的，回到文件里的那份。 */
+  const calmed = ({ target }) => {
+    const held = values.get(target.slice(0, target.lastIndexOf(':')));
+    return held?.calm ? eventOf(held.seq, held.calm) : '';
+  };
+
+  /** 往一条事件流里写。它不读、攒得太多了就断开。 */
+  function say(res, text) {
+    if (res.destroyed) return;
+    if (res.writableLength > backlog) res.destroy();
+    else res.write(text);
+  }
 
   /** 一张画面走了，它报过的跟着忘掉。早就走了的回答 false。 */
   function part(res) {
@@ -89,13 +106,13 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     return true;
   }
 
-  /** 换接（或不接）之后：原来那一个的页面收 gone。 */
+  /** 换接（或不接）之后：原来那一个的页面先回到文件里的数，再收 gone。 */
   function retarget(next) {
     current = next;
-    for (const [res, { target }] of streams) {
-      if (target === targetOf(current)) continue;
+    for (const [res, one] of streams) {
+      if (one.target === targetOf(current)) continue;
       part(res);
-      res.end('event: gone\ndata: {}\n\n');
+      res.end(`${calmed(one)}event: gone\ndata: {}\n\n`);
     }
     changed(undefined); // 别的编号的 elsewhere 也变了
   }
@@ -144,13 +161,13 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     if (target === null || target !== targetOf(current)) return res.end('event: gone\ndata: {}\n\n');
     const { file } = current;
     res.write(': hello\n\n'); // 应用内预览要有第一块才把响应交给页面
-    const key = parts.join(file, (name, data) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
+    const key = parts.join(file, (name, data) => say(res, `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
     streams.set(res, { target, key });
     res.on('close', () => {
       if (part(res)) changed(file);
     });
     if (values.has(file)) {
-      res.write(event(file));
+      say(res, event(file));
       parts.pushed(file, values.get(file).seq, key);
     }
     parts.welcome(key);
@@ -273,12 +290,12 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
       await save();
       changed(file);
     },
-    /** 这个编号现在该给页面的取值。回答这是第几次推送。 */
-    set(file, next) {
+    /** 这个编号现在该给页面的取值；`calm`：它是试着的，这是安稳的那份。回答这是第几次推送。 */
+    set(file, next, calm) {
       seq += 1;
-      values.set(file, { seq, values: next });
+      values.set(file, { seq, values: next, calm });
       if (current?.file === file) {
-        for (const res of streams.keys()) res.write(event(file));
+        for (const res of streams.keys()) say(res, event(file));
         parts.pushed(file, seq);
       }
       return seq;
@@ -290,7 +307,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     /** 让接着的页面重新载入。回答发给了几张。 */
     reload(file) {
       if (current?.file !== file) return 0;
-      for (const res of streams.keys()) res.write('event: reload\ndata: {}\n\n');
+      for (const res of streams.keys()) say(res, 'event: reload\ndata: {}\n\n');
       return streams.size;
     },
     state(file) {
@@ -316,13 +333,19 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     unpick: (file, by) => parts.unpick(file, by),
     /** 给人点开的链接，端口号那一处由助手填。 */
     link: (file) => `http://${HOST}:${boundPort()}/__tune/open?file=${file}&port=PORT`,
-    /** 断干净：结束事件流，关监听，掐掉还开着的连接（转发中的上游请求跟着断）。 */
+    /** 断干净：正试着的画面先回到文件里的数，结束事件流，关监听，掐掉还开着的连接（转发中的上游请求跟着断）。 */
     async close() {
       closed = true;
       clearInterval(beat);
       await opening;
-      for (const res of streams.keys()) res.end();
+      let late;
+      const said = [...streams].map(([res, one]) => new Promise((resolve) => {
+        res.on('close', resolve);
+        res.end(calmed(one), resolve);
+      }));
       streams.clear();
+      await Promise.race([Promise.all(said), new Promise((resolve) => { late = setTimeout(resolve, DRAIN_MS); })]);
+      clearTimeout(late);
       parts.close();
       if (server) {
         const stopping = server;

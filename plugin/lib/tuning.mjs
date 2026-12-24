@@ -123,7 +123,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     if (!one.file) return;
     const values = { ...one.file, ...one.preview?.changed };
     for (const [name, value] of Object.entries(values)) if (value === undefined) delete values[name];
-    one.pushes.set(live.set(id, values), { version: one.version, trying: one.preview !== null });
+    one.pushes.set(live.set(id, values, one.preview ? one.file : undefined), { version: one.version, trying: one.preview !== null });
     if (one.pushes.size > PUSHES) one.pushes.delete(one.pushes.keys().next().value);
   };
 
@@ -441,9 +441,9 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     /** 停模块：放开订阅，关端口。 */
     async close() {
       closed = true;
+      await live.close(); // 正试着的画面在这里回到文件里的数，先于放开
       for (const [id, one] of [...tracked]) unfollow(id, one);
       watchers.clear();
-      await live.close();
     },
   };
 }

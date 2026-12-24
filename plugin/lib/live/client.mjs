@@ -76,13 +76,30 @@ function pageClient(target) {
 
   // ---- 取值 ----
 
+  function has(object, name) { return Object.prototype.hasOwnProperty.call(object, name); }
   /** 只改页面本来就有、类型也一样的。 */
   function takes(params, name) {
-    return Object.prototype.hasOwnProperty.call(params, name) && typeof params[name] === typeof latest[name];
+    return has(latest, name) && has(params, name) && typeof params[name] === typeof latest[name];
+  }
+  /** 文件里没有了、类型对不上了的，还成页面原来的数；还停在我们套上去的那个数上才还，页面自己改过的不碰。 */
+  function restore(listener) {
+    var params = listener.params;
+    for (var name in listener.held) {
+      if (takes(params, name)) continue;
+      var held = listener.held[name];
+      delete listener.held[name];
+      if (has(params, name) && Object.is(params[name], held.put)) params[name] = held.own;
+    }
   }
   function give(listener) {
     var params = listener.params;
-    for (var name in latest) if (takes(params, name)) params[name] = latest[name];
+    restore(listener);
+    for (var name in latest) {
+      if (!takes(params, name)) continue;
+      var held = listener.held[name] || (listener.held[name] = { own: params[name] });
+      params[name] = latest[name];
+      held.put = params[name]; // 读回来：页面的 set 可能取整
+    }
     if (!listener.apply) return;
     try {
       listener.apply(params);
@@ -330,7 +347,7 @@ function pageClient(target) {
   // ---- 给页面用的 ----
 
   window.tune = function (params, apply) {
-    var listener = { params: params, apply: apply };
+    var listener = { params: params, apply: apply, held: Object.create(null) }; // held：套过的键 → { own: 页面原来的数, put: 上次套上去的 }
     listeners.push(listener);
     if (latest) give(listener);
     soon();

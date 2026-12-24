@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { clientScript } from '../plugin/lib/live/client.mjs';
+import { random } from './support/random.mjs';
 
 /**
  * 假页面。`stackAt(x, y)`：那一点底下的元素，从上到下。`reply()`：下一次往回报得到的状态。
@@ -91,6 +92,83 @@ test('只改页面本来就有、类型一样的键；后来接上的参数对�
   window.tune(more);
   assert.equal(more.gravity, 900);
   assert.equal(sources.length, 1, '再接一个对象不另开连接');
+});
+
+test('文件里没有了、类型变了的，页面回到它自己原来的数；没套过的、页面自己后来改的不碰', () => {
+  const { window, sources } = page('abc:5173');
+  const params = { gravity: 1800, speed: 5, name: '甲', on: false, left: 1 };
+  const seen = [];
+  window.tune(params, (now) => seen.push({ ...now }));
+  const [source] = sources;
+  source.give({ gravity: 900, speed: 7, name: '乙', on: true });
+  source.give({ speed: 7, name: '乙', on: true });
+  assert.deepEqual(params, { gravity: 1800, speed: 7, name: '乙', on: true, left: 1 });
+  assert.equal(seen.at(-1).gravity, 1800, '还回去以后也叫 apply');
+  source.give({ speed: 'quick', name: 3, on: true });
+  assert.deepEqual(params, { gravity: 1800, speed: 5, name: '甲', on: true, left: 1 });
+  // 又有了：照样跟着，原来的数还是头一回的。
+  source.give({ gravity: 700, speed: 8, on: true });
+  source.give({ gravity: 600, speed: 8, on: true });
+  params.speed = 40; // 页面自己在改
+  params.left = 9;
+  source.give({ on: true });
+  assert.deepEqual(params, { gravity: 1800, speed: 40, name: '甲', on: true, left: 9 });
+  // 断线、换接时手里没有文件：什么都不还。
+  source.give({ gravity: 700, on: true });
+  source.listeners.gone();
+  assert.equal(params.gravity, 700);
+});
+
+test('页面把自己的字段删了、换了类型、写了取整的 set：还的时候不添乱；同一个对象接两次也还得对', () => {
+  const { window, sources } = page('abc:5173');
+  let held = 10;
+  const params = { a: 1, b: 2, get c() { return held; }, set c(value) { held = Math.round(value); } };
+  window.tune(params);
+  sources[0].give({ a: 5, b: 6, c: 3.4 });
+  window.tune(params);
+  assert.deepEqual([params.a, params.b, params.c], [5, 6, 3]);
+  delete params.a;
+  params.b = '字';
+  sources[0].give({});
+  assert.deepEqual([Object.hasOwn(params, 'a'), params.b, params.c], [false, '字', 10]);
+  const twice = { a: 1 };
+  window.tune(twice);
+  sources[0].give({ a: 5 });
+  window.tune(twice);
+  sources[0].give({ a: 6 });
+  sources[0].give({});
+  assert.equal(twice.a, 1);
+});
+
+test('随机：套、删、换类型、页面自己改，和「每个字段记着自己那份、盖着文件那份」的笨办法一样', () => {
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const { int, pick } = random(seed);
+    const { window, sources } = page('abc:5173');
+    const params = { a: 1, b: 2, c: '三' };
+    const own = { ...params }; // 页面自己的那份
+    const over = {}; // 盖在上面的
+    window.tune(params);
+    for (let act = 0; act < 25; act += 1) {
+      if (int(4) === 0) {
+        const name = pick(['a', 'b', 'c']);
+        const value = pick([1000 + act, `页${act}`]);
+        params[name] = value;
+        own[name] = value;
+        delete over[name];
+        // 原来的数：同一类型时还是头一回的那个，页面改过的只在它停着时不碰。这里只查它停着的。
+        sources[0].give(Object.fromEntries(['a', 'b', 'c'].filter((one) => one !== name && one in over).map((one) => [one, over[one]])));
+        assert.equal(params[name], value, `种子 ${seed}`);
+      } else {
+        const file = Object.fromEntries(['a', 'b', 'c', 'd'].filter(() => int(3) > 0).map((name) => [name, pick([act, `字${act}`])]));
+        sources[0].give(file);
+        for (const name of ['a', 'b', 'c']) {
+          if (typeof file[name] === typeof own[name]) over[name] = file[name];
+          else delete over[name];
+        }
+      }
+      assert.deepEqual(params, { ...own, ...over }, `种子 ${seed} 第 ${act} 步`);
+    }
+  }
 });
 
 test('重新载入、换接别的、断线之后再连', async () => {

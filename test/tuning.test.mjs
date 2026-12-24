@@ -250,6 +250,29 @@ test('停模块断干净；重启后还认得，页面自己连得回来', async
   assert.equal((await ask(env.livePort, `/__tune/open?file=${id}&port=${env.game.port}`)).status, 302);
 });
 
+test('正试着的时候不再接、停模块：画面走之前先回到文件里的数', async (t) => {
+  const env = await start(t);
+  const id = await env.open();
+  const view = await env.watch(id, 'a');
+  const { version } = await env.snapshot(id);
+  const tried = async () => {
+    await env.ok('POST', `/files/${id}/live/allow`, { port: env.game.port });
+    const page = listen(env.livePort, await targetOf(env.livePort));
+    await env.ok('POST', `/files/${id}/live/values`, { view: 'a', values: { ...JSON.parse(PARAMS), gravity: 2600 }, version });
+    await page.until((values) => values?.gravity === 2600, '试上了');
+    return page;
+  };
+  const denied = await tried();
+  await env.ok('POST', `/files/${id}/live/deny`, { port: env.game.port });
+  await waitFor(() => denied.ended, '断开');
+  assert.deepEqual(denied.values(), JSON.parse(PARAMS));
+  assert.equal(view.live().trying, true, '面板还开着，还在试');
+  const stopped = await tried();
+  await main.deactivate();
+  await waitFor(() => stopped.ended, '停了');
+  assert.deepEqual(stopped.values(), JSON.parse(PARAMS));
+});
+
 test('端口被占：参数文件别的照常，回答里写明原因', async (t) => {
   const env = await start(t);
   await main.deactivate();

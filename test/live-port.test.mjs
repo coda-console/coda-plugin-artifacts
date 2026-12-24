@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import test from 'node:test';
+import { rewriteLocation } from '../plugin/lib/live/forward.mjs';
 import { createParts } from '../plugin/lib/live/parts.mjs';
 import { createLivePort } from '../plugin/lib/live/port.mjs';
 import { ask, freePort, listen, targetOf, upstream } from './support/live.mjs';
@@ -88,6 +89,78 @@ test('按（文件, 端口）记：换端口要再点一次；另一份文件点
   // 点过头的链接直接换回来。
   assert.equal((await ask(port, openPath(FILE, game.port))).status, 302);
   assert.equal(live.state(FILE).current, game.port);
+});
+
+test('换接、不再接、停模块之前，正试着的那张画面先回到文件里的数；同一份文件换端口，新画面照样拿试着的', async (t) => {
+  const { live, game, port } = await start(t);
+  const second = await upstream();
+  t.after(() => second.close());
+  const [file, tried] = [{ gravity: 1800 }, { gravity: 2600 }];
+  const join = async (upstreamPort) => {
+    const page = listen(port, `${FILE}:${upstreamPort}`);
+    await page.until((values) => values?.gravity === 2600, '拿到试着的');
+    return page;
+  };
+  const last = (page) => page.events.slice(-2).map(({ event, data }) => [event, data.values]);
+  await live.allow(FILE, game.port);
+  live.set(FILE, tried, file);
+
+  const first = await join(game.port);
+  await live.allow(FILE, second.port);
+  await waitFor(() => first.ended, '旧画面断开');
+  assert.deepEqual(last(first), [['message', file], ['gone', undefined]]);
+  const next = await join(second.port);
+  await live.allow(OTHER, second.port);
+  await waitFor(() => next.ended, '换成别的文件');
+  assert.deepEqual(last(next), [['message', file], ['gone', undefined]]);
+
+  await live.allow(FILE, game.port);
+  const third = await join(game.port);
+  await live.deny(FILE, game.port);
+  await waitFor(() => third.ended, '不再接');
+  assert.deepEqual(last(third), [['message', file], ['gone', undefined]]);
+
+  await live.allow(FILE, game.port);
+  const fourth = await join(game.port);
+  await live.close();
+  await waitFor(() => fourth.ended, '停了');
+  assert.deepEqual(last(fourth).at(-1), ['message', file]);
+});
+
+test('页面卡住不读：积压超过一个数就断开那一条，不越攒越多，别的画面照常', async (t) => {
+  const { live, game, port } = await start(t, { backlog: 300_000 });
+  await live.allow(FILE, game.port);
+  const target = `${FILE}:${game.port}`;
+  const stuck = net.connect({ host: '127.0.0.1', port }, () => stuck.write(`GET /__tune/events?for=${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`));
+  stuck.pause();
+  stuck.on('error', () => {});
+  t.after(() => stuck.destroy());
+  const good = listen(port, target);
+  t.after(() => good.close());
+  await waitFor(() => live.state(FILE).pages === 2, '两张都接上');
+  const long = 'x'.repeat(50_000);
+  let pushed = 0;
+  for (; pushed < 400 && live.state(FILE).pages === 2; pushed += 1) {
+    live.set(FILE, { long, n: pushed });
+    await good.until((values) => values?.n === pushed, '好的那张跟得上');
+  }
+  assert.equal(live.state(FILE).pages, 1, '卡住的断开了');
+  live.set(FILE, { n: 'last' });
+  await good.until((values) => values?.n === 'last', '好的那张照常');
+});
+
+test('停的时候不等卡住不读的画面', async (t) => {
+  const { live, game, port } = await start(t, { backlog: Infinity });
+  await live.allow(FILE, game.port);
+  const stuck = net.connect({ host: '127.0.0.1', port }, () => stuck.write(`GET /__tune/events?for=${FILE}:${game.port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`));
+  stuck.pause();
+  stuck.on('error', () => {});
+  t.after(() => stuck.destroy());
+  await waitFor(() => live.state(FILE).pages === 1, '接上');
+  for (let i = 0; i < 100; i += 1) live.set(FILE, { long: 'x'.repeat(50_000), i });
+  const began = Date.now();
+  await live.close();
+  assert.ok(Date.now() - began < 1500, `停了 ${Date.now() - began} 毫秒`);
 });
 
 test('取值推给接着的页面，重新载入也推得到；页面走了计数跟着减', async (t) => {
@@ -261,6 +334,16 @@ test('转给上游时换 Host、Origin、Referer，上游自己的绝对跳转�
   assert.deepEqual([seen.host, seen.origin, seen.referer], [`localhost:${game.port}`, `http://localhost:${game.port}`, `http://localhost:${game.port}/play.html`]);
   assert.equal((await ask(port, '/go')).headers.location, '/there?x=1');
   assert.equal((await ask(port, '/away')).headers.location, 'http://example.com/there');
+});
+
+test('上游的绝对跳转改成相对地址以后，浏览器解出来还在自己这个口上、还是那个路径', () => {
+  const mine = 'http://127.0.0.1:47831';
+  for (const path of ['/there?x=1#h', '//evil.example/x', '///evil.example/x?a=1', '/\\evil.example/x', '//', '/a//b', '/\t/evil.example/x', '/.//evil.example/x', '/%2F/evil.example']) {
+    const theirs = `http://localhost:5173${path}`;
+    const seen = new URL(rewriteLocation(theirs, 5173), `${mine}/deep/page.html`);
+    const meant = new URL(theirs);
+    assert.deepEqual([seen.origin, seen.pathname + seen.search + seen.hash], [mine, meant.pathname + meant.search + meant.hash], path);
+  }
 });
 
 test('上游没在跑回一页自己会重试的话，起来之后照常', async (t) => {
