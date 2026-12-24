@@ -298,7 +298,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       }
       const { item, ...answer } = result;
       // 能接画面的文件：回答里带现成的链接，助手填上开发服务器端口就能给人（不为这个另写工具说明）。
-      const live = format.live && tuning ? await tuning.link(meta.id) : null;
+      const live = format.live && tuning ? { ...await tuning.link(meta.id), ...await tuning.report(meta.id) } : null;
       return { ...answer, ...(live ? { live: { ...live, note: LINK_NOTE } } : {}), ...(await notices.afterCall(meta.id, { session, item })) };
     },
     async versions(input, session) {
@@ -306,7 +306,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const meta = await recordedFile(input, session);
         const history = await readHistory(state, meta.id);
         const groups = groupVersions(history).filter((group) => !input.mine || group.session === session);
-        return { file: meta.path, current: history.head, versions: await linesOf(meta.id, groups, session) };
+        // 接着画面的文件：存到第几版，和画面用上了第几版并排看（tuning.mjs 的 report）。
+        const live = await tuning?.report(meta.id);
+        return { file: meta.path, current: history.head, versions: await linesOf(meta.id, groups, session), ...(live ? { live } : {}) };
       }
       // 不给文件：调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录）。
       const { checkout } = await workspaceOf(host, session);

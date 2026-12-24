@@ -120,20 +120,22 @@ function events(buffer, id, url, signal, tuning) {
       disconnect = await buffer.connect(id, { since, epoch }, client);
       if (stopped) return disconnect(); // 连接期间已取消、断开或结束：订阅没人再解除，这里解除
       // 画面的状态不占序号、不补发：每次连上先发一次现在的。
-      if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('live'), send: (live) => client.send({ type: 'live', live }) });
+      if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('live'), send: (live) => client.send({ type: 'live', live }), picked: (parts) => client.send({ type: 'picked', parts }) });
     },
     cancel: stop,
   });
   return new Response(stream, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-// 参数文件接画面的动作（tuning.mjs）：请求体 → 调用。allow、deny 回答 { live: 状态 }。
+// 参数文件接画面的动作（tuning.mjs）：请求体 → 调用。allow、deny、pick、unpick 回答 { live: 状态 }。
 const LIVE_ACTIONS = {
   allow: async (tuning, id, { port }) => ({ live: await tuning.allow(id, port) }),
   deny: async (tuning, id, { port }) => ({ live: await tuning.deny(id, port) }),
   reload: (tuning, id) => tuning.reload(id),
   values: (tuning, id, body) => tuning.values(id, body),
   release: (tuning, id, body) => tuning.release(id, body),
+  pick: async (tuning, id, body) => ({ live: await tuning.pick(id, body) }),
+  unpick: async (tuning, id, body) => ({ live: await tuning.unpick(id, body) }),
 };
 
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。

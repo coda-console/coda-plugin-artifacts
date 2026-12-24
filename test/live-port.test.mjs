@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import test from 'node:test';
+import { createParts } from '../plugin/lib/live/parts.mjs';
 import { createLivePort } from '../plugin/lib/live/port.mjs';
 import { ask, freePort, listen, targetOf, upstream } from './support/live.mjs';
 import { tempDir, waitFor } from './support/mock-coda.mjs';
@@ -11,10 +12,10 @@ const FILE = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 
 /** 起一个转发口（随机端口）和它用的状态目录。 */
-async function start(t, { state, handle, port = 0 } = {}) {
+async function start(t, { state, handle, port = 0, ...more } = {}) {
   const stateDir = state ?? await tempDir('coda-artifacts-live-');
   const changes = [];
-  const live = createLivePort({ stateDir, port, known: async (id) => id === FILE || id === OTHER, changed: (id) => changes.push(id) });
+  const live = createLivePort({ stateDir, port, known: async (id) => id === FILE || id === OTHER, changed: (id) => changes.push(id), ...more });
   t.after(() => live.close());
   await live.ensure();
   const own = () => Number(new URL(live.link(FILE)).port);
@@ -309,4 +310,214 @@ test('关掉时断干净：事件流结束，转发中的上游请求跟着断�
   await assert.rejects(ask(port, '/'), { code: 'ECONNREFUSED' });
   await live.ensure();
   assert.equal(live.state(FILE).listening, false);
+});
+
+// ---- 页面往回报（parts.mjs） ----
+
+const keyOf = async (page) => {
+  await waitFor(() => page.events.some((one) => one.event === 'screen'), '拿到这一代的编号');
+  return page.events.findLast((one) => one.event === 'screen').data.key;
+};
+const send = (port, key, body, headers = {}) => ask(port, `/__tune/report?key=${key}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+const said = (more = {}) => ({ applied: null, failed: null, tuned: true, hidden: false, missing: [], ...more });
+const HERO = { name: '主角', keys: ['gravity', 'jumpSpeed'] };
+const FOE = { name: '敌人', keys: ['speed'] };
+
+test('往回报只收冲着这个口来的、带着接着的编号的 application/json；别的一律不收，也不碰现有的', async (t) => {
+  const { live, game, port } = await start(t);
+  await live.allow(FILE, game.port);
+  live.set(FILE, { gravity: 1 });
+  const page = listen(port, await targetOf(port));
+  t.after(() => page.close());
+  const key = await keyOf(page);
+  assert.match(key, /^[0-9a-f]{32}$/);
+  assert.equal((await send(port, key, said({ applied: 1, parts: [HERO] }))).status, 204);
+  const before = live.screens(FILE);
+  assert.deepEqual(before, [{ applied: 1, late: false, failed: null, tuned: true, missing: [], parts: [HERO] }]);
+
+  const other = said({ parts: [FOE] });
+  assert.equal((await send(port, key, other, { 'content-type': 'text/plain' })).status, 415);
+  assert.equal((await send(port, key, other, { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
+  assert.equal((await send(port, key, other, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await send(port, key, other, { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' })).status, 403);
+  assert.equal((await send(port, key, other, { host: 'evil.example' })).status, 403);
+  assert.equal((await send(port, 'f'.repeat(32), other)).status, 404);
+  assert.equal((await send(port, '', other)).status, 404);
+  assert.equal((await send(port, key, '{')).status, 400);
+  assert.equal((await send(port, key, '[]')).status, 400);
+  assert.equal((await send(port, key, `"${'x'.repeat(64 * 1024)}"`)).status, 413);
+  // 不先说多长的也一样，读到上限就停。
+  await new Promise((resolve) => {
+    const request = http.request({ host: '127.0.0.1', port, path: `/__tune/report?key=${key}`, method: 'POST', headers: { 'content-type': 'application/json' }, agent: false }, (response) => {
+      assert.equal(response.statusCode, 413);
+      response.resume();
+      resolve();
+    });
+    request.on('error', resolve);
+    for (let i = 0; i < 5; i += 1) request.write('x'.repeat(20_000));
+  });
+  assert.equal((await ask(port, `/__tune/report?key=${key}`)).status, 404);
+  assert.equal((await ask(port, '/__tune/events', { method: 'POST' })).status, 405);
+  assert.equal((await ask(port, '/__tune/report', { method: 'OPTIONS', headers: { origin: 'http://evil.example' } })).status, 403);
+  assert.deepEqual(live.screens(FILE), before);
+  assert.equal(game.requests.length, 0, '一条都没转给上游');
+  // 取值照常推。
+  live.set(FILE, { gravity: 2 });
+  await page.until((values) => values?.gravity === 2, '取值照常');
+});
+
+test('页面走不到「允许」：往回报里写什么、去问哪个地址都不会点头', async (t) => {
+  const { live, game, port } = await start(t);
+  await live.allow(FILE, game.port);
+  const page = listen(port, await targetOf(port));
+  t.after(() => page.close());
+  const key = await keyOf(page);
+  const second = await upstream();
+  t.after(() => second.close());
+  await ask(port, openPath(FILE, second.port));
+  await send(port, key, { ...said(), allow: second.port, port: second.port, approved: [second.port], hit: { n: 1, names: [], allow: second.port } });
+  for (const path of ['allow', 'deny', 'live/allow', 'pick', 'values', 'commit']) for (const method of ['GET', 'POST']) {
+    const { status } = await ask(port, `/__tune/${path}?file=${FILE}&port=${second.port}&key=${key}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? JSON.stringify({ port: second.port }) : undefined });
+    assert.ok([404, 405].includes(status), `${method} ${path}：${status}`);
+  }
+  assert.deepEqual([live.state(FILE).allowed, live.state(FILE).pending, live.state(FILE).current], [[game.port], [second.port], game.port]);
+});
+
+test('一秒收 20 次，多的回 429；过了这一秒又收。乱写的、超过上限的压到上限里，名字压成一行', () => {
+  let clock = 1000;
+  const parts = createParts({ now: () => clock });
+  const key = parts.join(FILE, () => {});
+  const answers = Array.from({ length: 25 }, () => parts.report(key, said()));
+  assert.deepEqual([answers.filter((one) => one === 204).length, answers.filter((one) => one === 429).length], [20, 5]);
+  clock += 1000;
+  const names = Array.from({ length: 150 }, (_, i) => ({ name: `东西${i}`, keys: Array.from({ length: 50 }, (__, n) => `键${n}`) }));
+  parts.report(key, said({ parts: [{ name: '甲\n\u202e乙\u0000 丙'.padEnd(80, '长'), keys: ['a', 'a', 5, '', 'x'.repeat(201)] }, null, { name: 5 }, { name: ' ' }, ...names], failed: '错'.repeat(500), missing: ['b', 7, {}] }));
+  const [one] = parts.of(FILE);
+  assert.deepEqual([one.parts.length, one.parts[1].keys.length, one.parts[0].keys, one.parts[0].name.length, one.failed.length, one.missing], [100, 20, ['a'], 40, 200, ['b']]);
+  assert.match(one.parts[0].name, /^甲 乙 丙长+…$/);
+  for (const wrong of [{ parts: 'x' }, { parts: { length: 5 } }, { applied: 'x', missing: {}, hit: 5 }, { hit: { n: 1, names: 'x' } }]) assert.equal(parts.report(key, wrong), 204);
+  parts.close();
+});
+
+test('重新接上是新的一代：旧编号不收，没重新登记的不留；关一张，另一张报过的逐字不变', async (t) => {
+  const { live, game, port, changes } = await start(t);
+  await live.allow(FILE, game.port);
+  live.set(FILE, { gravity: 1 });
+  const target = await targetOf(port);
+  const [first, second] = [listen(port, target), listen(port, target)];
+  t.after(() => second.close());
+  const keys = [await keyOf(first), await keyOf(second)];
+  assert.notEqual(keys[0], keys[1]);
+  await send(port, keys[0], said({ applied: 1, parts: [HERO, FOE] }));
+  await send(port, keys[1], said({ applied: 1, parts: [FOE], missing: ['gravity'], failed: '坏了' }));
+  const other = live.screens(FILE).find((one) => one.failed);
+  changes.length = 0;
+  first.close();
+  await waitFor(() => live.state(FILE).pages === 1, '走了一张');
+  assert.deepEqual(live.screens(FILE), [other]);
+  assert.ok(changes.includes(FILE));
+  assert.equal((await send(port, keys[0], said({ parts: [HERO] }))).status, 404);
+
+  const again = listen(port, target);
+  t.after(() => again.close());
+  const key = await keyOf(again);
+  assert.equal(live.screens(FILE).length, 2);
+  await send(port, key, said({ applied: 1, parts: [FOE] }));
+  assert.deepEqual(live.screens(FILE).map((one) => one.parts), [[FOE], [FOE]], '主角没重新登记，不留');
+  // 换接别的文件：报过的全忘掉。
+  await live.allow(OTHER, game.port);
+  assert.deepEqual([live.screens(FILE), live.screens(OTHER)], [[], []]);
+  assert.equal((await send(port, key, said())).status, 404);
+});
+
+test('在画面里选：每张都等，先点到的算数，别的不用再等；旧的第几次不收；关一张还能在另一张上点；新接上的补发', async (t) => {
+  const { live, game, port } = await start(t);
+  await live.allow(FILE, game.port);
+  const target = await targetOf(port);
+  assert.equal(live.pick(FILE, 'v1', () => {}), false, '没有画面接着');
+  const pages = [listen(port, target), listen(port, target)];
+  const keys = [await keyOf(pages[0]), await keyOf(pages[1])];
+  for (const key of keys) await send(port, key, said({ parts: [HERO, FOE] }));
+  const got = [];
+  const ask1 = (who) => live.pick(FILE, who, (parts) => got.push([who, parts]));
+  const asks = (page) => page.events.filter((one) => one.event === 'pick' || one.event === 'unpick').map((one) => [one.event, one.data.n]);
+
+  assert.equal(ask1('v1'), true);
+  assert.equal(live.picking(FILE), 'v1');
+  await waitFor(() => asks(pages[0]).length === 1 && asks(pages[1]).length === 1, '两张都收到');
+  // 答的名字对回登记过的；没登记过的名字、自己带来的参数不算。
+  await send(port, keys[1], said({ hit: { n: 1, names: ['敌人', '没有这个', '主角', '敌人'], keys: ['title'] } }));
+  assert.deepEqual(got, [['v1', [FOE, HERO]]]);
+  assert.equal(live.picking(FILE), null);
+  await waitFor(() => asks(pages[0]).length === 2, '另一张不用再等');
+  assert.deepEqual([asks(pages[0]), asks(pages[1])], [[['pick', 1], ['unpick', 1]], [['pick', 1]]]);
+  await send(port, keys[0], said({ hit: { n: 1, names: ['主角'] } }));
+  assert.equal(got.length, 1, '晚到的不算');
+
+  // 别处后来又选：归后来的，先选的取消不掉它。
+  ask1('v1');
+  ask1('v2');
+  assert.equal(live.picking(FILE), 'v2');
+  assert.equal(live.unpick(FILE, 'v1'), false);
+  await send(port, keys[0], said({ hit: { n: 2, names: ['主角'] } }));
+  assert.equal(got.length, 1, '旧的第几次不收');
+  pages[0].close();
+  await waitFor(() => live.state(FILE).pages === 1, '关一张');
+  const late = listen(port, target);
+  t.after(() => late.close());
+  await waitFor(() => asks(late).length === 1, '新接上的补发');
+  assert.deepEqual(asks(late), [['pick', 3]]);
+  await send(port, keys[1], said({ hit: { n: 3, names: [] } }));
+  assert.deepEqual(got.at(-1), ['v2', []]);
+
+  // 画面里按 Esc；取消。
+  ask1('v1');
+  await send(port, keys[1], said({ hit: { n: 4, stop: true } }));
+  assert.equal(live.picking(FILE), null);
+  ask1('v1');
+  assert.equal(live.unpick(FILE, 'v1'), true);
+  assert.equal(got.length, 2);
+  pages[1].close();
+});
+
+test('没人点，过了时限自己取消', async (t) => {
+  const { live, game, port } = await start(t, { pickMs: 60 });
+  await live.allow(FILE, game.port);
+  const page = listen(port, await targetOf(port));
+  t.after(() => page.close());
+  await keyOf(page);
+  live.pick(FILE, 'v1', () => assert.fail('没人点'));
+  await waitFor(() => live.picking(FILE) === null, '到时限');
+  await waitFor(() => page.events.at(-1).event === 'unpick', '画面也放开');
+});
+
+test('跟没跟上：推了没用上过一会儿算没跟上，用上就好；一直有进展的不算；没报过的、藏在后台的不判断', async () => {
+  const changes = [];
+  const parts = createParts({ lateMs: 60, changed: (id) => changes.push(id) });
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const key = parts.join(FILE, () => {});
+  const late = () => parts.of(FILE)[0].late;
+  parts.pushed(FILE, 1);
+  await wait(120);
+  assert.equal(late(), false, '老页面从来不报，不判断');
+  parts.report(key, said({ applied: 1 }));
+  for (let seq = 2; seq < 12; seq += 1) {
+    parts.pushed(FILE, seq);
+    await wait(20);
+    parts.report(key, said({ applied: seq - 1 }));
+    assert.equal(late(), false, '拖着的时候总差一次，不算');
+  }
+  changes.length = 0;
+  await wait(120);
+  assert.equal(late(), true);
+  assert.deepEqual(changes, [FILE], '只在变了那一下说');
+  parts.report(key, said({ applied: 99 }));
+  assert.deepEqual([late(), parts.of(FILE)[0].applied], [true, 10], '没发过的第几次不算数');
+  parts.report(key, said({ applied: 11 }));
+  assert.equal(late(), false);
+  parts.report(key, said({ applied: 11, hidden: true }));
+  parts.pushed(FILE, 12);
+  await wait(120);
+  assert.equal(late(), false);
+  parts.close();
 });

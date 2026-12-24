@@ -1235,7 +1235,30 @@ export interface LiveState {
   pending: number[];
   allowed: number[];
   pages: number;
+  /** Somebody is trying values out on the picture; `tryingBy` says which view ({@link LiveCapability.view}). */
   trying: boolean;
+  tryingBy: string | null;
+  /** The view whose person is about to point at something in the picture. */
+  pickingBy: string | null;
+  /** The pages connected now, in the order they came. */
+  screens: LiveScreen[];
+  /** Parameters no page knows; empty while no page can say. */
+  unread: string[];
+}
+
+/** What one page showing the picture says about itself. */
+export interface LiveScreen {
+  /** Values were sent and it has not used them for a while. */
+  late: boolean;
+  /** What went wrong using them. */
+  failed: string | null;
+  parts: LivePart[];
+}
+
+/** A thing in the picture its page has named, with the parameters it says decide it. */
+export interface LivePart {
+  name: string;
+  keys: string[];
 }
 
 export interface LiveCapability {
@@ -1247,6 +1270,13 @@ export interface LiveCapability {
   deny(port: number): Promise<void>;
   /** Loads the picture again; resolves how many pages were told. */
   reload(): Promise<number>;
+  /** This view, as {@link LiveState.tryingBy} and `pickingBy` name it. */
+  view: string;
+  /** Asks the person to tap a thing in the picture; the state's `pickingBy` is this view until they do. */
+  pick(): Promise<void>;
+  unpick(): Promise<void>;
+  /** What was tapped, topmost first; empty when nothing there was named. */
+  onPicked(listener: (parts: LivePart[]) => void): () => void;
 }
 
 /** What a page needs besides {@link ProposalsCapability} to run a proposal's panel on a text. Texts carry their own line breaks. */

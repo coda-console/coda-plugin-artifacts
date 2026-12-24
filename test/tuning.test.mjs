@@ -265,3 +265,150 @@ test('端口被占：参数文件别的照常，回答里写明原因', async (t
   assert.deepEqual([live.listening, live.problem.code], [false, 'port_in_use']);
   assert.equal((await env.snapshot(id)).documents.length, 5);
 });
+
+// ---- 画面往回报 ----
+
+/** 接着的一张画面：看它收到的，替它往回报。 */
+async function screen(env, more) {
+  const page = listen(env.livePort, await targetOf(env.livePort));
+  await waitFor(() => page.events.some((one) => one.event === 'screen'), '接上');
+  await page.until((values) => values !== undefined, '拿到值');
+  const { key } = page.events.find((one) => one.event === 'screen').data;
+  const applied = () => page.events.filter((one) => one.event === 'message').at(-1).data.seq;
+  page.key = key;
+  page.say = async (body = {}) => {
+    const answer = await ask(env.livePort, `/__tune/report?key=${key}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applied: applied(), failed: null, tuned: true, hidden: false, missing: [], ...body }) });
+    return answer.status;
+  };
+  if (more) assert.equal(await page.say(more), 204);
+  return page;
+}
+const HERO = { name: '主角', keys: ['gravity', 'jumpSpeed'] };
+
+async function live(t) {
+  const env = await start(t);
+  const id = await env.open();
+  await env.ok('POST', `/files/${id}/live/allow`, { port: env.game.port });
+  return { env, id, act: (what, body) => env.service('POST', `/files/${id}/live/${what}`, body) };
+}
+
+test('试着的时候改别的参数：画面收到的每一次都还是试着的那个数，不先回去一下；改到正在试的那几个，才回到文件里的', async (t) => {
+  const { env, id, act } = await live(t);
+  await env.watch(id, 'a');
+  const page = await screen(env);
+  t.after(() => page.close());
+  const { version } = await env.snapshot(id);
+  assert.equal((await act('values', { view: 'a', values: { ...JSON.parse(PARAMS), gravity: 2600, jumpSpeed: 700 }, version })).status, 200);
+  await page.until((values) => values.gravity === 2600, '试上');
+
+  const from = page.events.length;
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/shake', patch: { value: 9 } }] });
+  await page.until((values) => values.shake === 9, '新写的也到了');
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'delete', path: 'keys/hitstop' }] });
+  await page.until((values) => values.hitstop === undefined, '删掉的也到了');
+  const seen = page.events.slice(from).filter((one) => one.event === 'message').map((one) => [one.data.values.gravity, one.data.values.jumpSpeed]);
+  assert.ok(seen.length >= 2 && seen.every(([gravity, jump]) => gravity === 2600 && jump === 700), JSON.stringify(seen));
+
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/gravity', patch: { value: 1500 } }] });
+  await page.until((values) => values.gravity === 1500 && values.jumpSpeed === 620, '试的那份作废');
+});
+
+test('状态写明是哪个视图在试、在选；试的不是自己时别的视图也看得到', async (t) => {
+  const { env, id, act } = await live(t);
+  const [a, b] = [await env.watch(id, 'a'), await env.watch(id, 'b')];
+  assert.deepEqual([a.live().tryingBy, a.live().pickingBy, a.live().screens, a.live().unread], [null, null, [], []]);
+  const { version } = await env.snapshot(id);
+  await act('values', { view: 'a', values: { ...JSON.parse(PARAMS), gravity: 2600 }, version });
+  await waitFor(() => b.live().tryingBy === 'a' && b.live().trying, '另一处看得到');
+  await act('release', { view: 'a' });
+  await waitFor(() => b.live().tryingBy === null, '收起了');
+});
+
+test('在画面里选：点到的只告诉按的那一个视图，参数是文件里真有的；视图断了就取消；页面和助手都走不到「允许」', async (t) => {
+  const { env, id, act } = await live(t);
+  const [a, b] = [await env.watch(id, 'a'), await env.watch(id, 'b')];
+  assert.equal((await act('pick', { view: 'a' })).body.error.code, 'unavailable', '没有画面接着');
+  const page = await screen(env, { parts: [{ ...HERO, keys: ['gravity', '没有的'] }, { name: '光', keys: [] }] });
+  t.after(() => page.close());
+  await waitFor(() => a.live().screens[0]?.parts.length === 2, '看得到登记的');
+  assert.equal((await act('pick', { view: 'nobody' })).body.error.code, 'unavailable');
+  assert.equal((await act('pick', {})).body.error.code, 'invalid');
+
+  const picked = (stream) => stream.events.filter((event) => event.type === 'picked').map((event) => event.parts);
+  assert.equal((await act('pick', { view: 'a' })).body.live.pickingBy, 'a');
+  await waitFor(() => page.events.at(-1).event === 'pick', '画面在等');
+  await waitFor(() => b.live().pickingBy === 'a', '另一处知道');
+  await page.say({ hit: { n: page.events.at(-1).data.n, names: ['光', '主角'] } });
+  await waitFor(() => picked(a).length === 1, '点到了');
+  assert.deepEqual(picked(a), [[{ name: '光', keys: [] }, { name: '主角', keys: ['gravity'] }]]);
+  assert.equal(a.live().pickingBy, null);
+  assert.deepEqual(picked(b), []);
+
+  await act('pick', { view: 'a' });
+  await act('unpick', { view: 'b' });
+  assert.equal(b.live().pickingBy, 'a', '别人取消不掉');
+  a.close();
+  await waitFor(() => b.live().pickingBy === null, '按的那个视图断了');
+  assert.equal(page.events.at(-1).event, 'unpick');
+
+  const second = await upstream();
+  t.after(() => second.close());
+  await ask(env.livePort, `/__tune/open?file=${id}&port=${second.port}`);
+  const tools = [...await env.call('versions', { file: 'feel.tune' }).then((answer) => JSON.stringify(answer))].join('');
+  assert.ok(!tools.includes('allow'));
+  for (const operation of ['allow', 'deny', 'live', 'pick']) await assert.rejects(async () => env.call(operation, { file: 'feel.tune', port: second.port }));
+  assert.deepEqual(b.live().allowed, [env.game.port]);
+});
+
+test('助手问得到画面用上了第几版、登记了什么、哪些参数没人认、没人管；没接着画面时一句不多', async (t) => {
+  const { env, id, act } = await live(t);
+  assert.equal((await env.call('versions', { file: 'feel.tune' })).live, undefined);
+  await env.watch(id, 'a');
+  const page = await screen(env, { tuned: false, missing: ['shake'] });
+  t.after(() => page.close());
+  const report = async () => (await env.call('versions', { file: 'feel.tune' })).live;
+  const { version } = await env.snapshot(id);
+  // 还没调过 window.tune、什么都没登记：不说哪些没认出、没人管。
+  assert.deepEqual(await report(), { screens: [{ version, parts: [] }] });
+
+  await page.say({ missing: ['shake', 'hitstop', '早就没有的'], parts: [{ ...HERO, keys: ['gravity', 'jumpSped'] }] });
+  assert.deepEqual(await report(), {
+    screens: [{ version, parts: [{ name: '主角', params: ['gravity'], unknown: ['jumpSped'] }] }],
+    unread: ['shake', 'hitstop'], unclaimed: ['coyote', 'hitstop', 'jumpSpeed', 'shake'],
+  });
+  // 几张画面都没认出才算。
+  const other = await screen(env, { missing: ['hitstop'] });
+  assert.deepEqual((await report()).unread, ['hitstop']);
+  other.close();
+  await waitFor(async () => (await report()).screens.length === 1, '走了一张');
+
+  // 试着的：第几版加试着的；改了文件，第几版跟着走。
+  await act('values', { view: 'a', values: { ...JSON.parse(PARAMS), gravity: 2600 }, version });
+  await page.until((values) => values.gravity === 2600, '试上');
+  await page.say({ failed: '没有\n这张图' });
+  assert.deepEqual((await report()).screens.map(({ version: at, trying, error }) => [at, trying, error]), [[version, true, '没有 这张图']]);
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/shake', patch: { value: 9 } }] });
+  await page.until((values) => values.shake === 9, '改了别的');
+  assert.equal((await report()).screens[0].version, version, '还没报用上新的');
+  await page.say();
+  assert.deepEqual((await report()).screens.map(({ version: at, trying }) => [at, trying]), [[version + 1, true]]);
+
+  const panel = await propose(env);
+  assert.match(panel.live.link, /PORT$/);
+  assert.equal(panel.live.screens.length, 1);
+});
+
+test('模块重启：旧编号不收，画面按名字重新登记才又有', async (t) => {
+  const { env, id } = await live(t);
+  const page = await screen(env, { parts: [HERO] });
+  await main.deactivate();
+  await main.buffer.close();
+  await env.activate();
+  assert.equal(await page.say({ parts: [HERO] }), 404);
+  const a = await env.watch(id, 'a');
+  assert.deepEqual(a.live().screens, []);
+  const again = await screen(env, { parts: [HERO] });
+  t.after(() => again.close());
+  await waitFor(() => a.live().screens[0]?.parts.length === 1, '重新登记了');
+  assert.deepEqual(a.live().screens, [{ late: false, failed: null, parts: [HERO] }]);
+});

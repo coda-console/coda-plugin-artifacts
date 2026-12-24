@@ -8,7 +8,7 @@
 import { BufferError } from '../errors.mjs';
 import { tuneKit } from '../proposal/kits/tune.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
-import { cut, oneLine } from '../text.mjs';
+import { cut, oneLine, plain } from '../text.mjs';
 
 export const TUNE_BYTES = 64 * 1024;
 export const TUNE_KEYS = 200;
@@ -211,12 +211,15 @@ export const tuneFormat = Object.freeze({
   anchorSummary: (thread) => (thread.location?.keys?.length ? { keys: thread.location.keys } : {}),
   describeAnchor(thread, documents) {
     const names = thread.location?.keys ?? [];
-    if (names.length === 0) return '整份参数文件';
+    // from：人是在画面里点了哪样东西过来的，名字是画面自己起的。
+    const { from } = thread.location ?? {};
+    const origin = typeof from === 'string' && from !== '' ? `，从画面里的「${plain(from, 40)}」点过来` : '';
+    if (names.length === 0) return `整份参数文件${origin}`;
     const one = (name) => {
       const data = documents.get(PREFIX + name);
       return `${oneLine(name, 40)}（${data ? `现在是 ${oneLine(JSON.stringify(data.value), 40)}` : '已经删了'}）`;
     };
-    return `参数 ${cut(names.map(one).join('、'), 400)}`;
+    return `参数 ${cut(names.map(one).join('、'), 400)}${origin}`;
   },
 
   kit: tuneKit,

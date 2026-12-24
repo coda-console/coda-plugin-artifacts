@@ -4,12 +4,14 @@
 // - 端口用到时才开，只听 127.0.0.1。开不成只影响这一项：state().problem 写明原因，下一次用到再试。
 // - 一次接一个画面：（编号，上游端口）。人点过头的记在 live.json 里，重启后还认得。
 // - 这里没有「允许」的路由：允许、不再接只能经调用方（视图的服务）来。
+// - 页面往回只有一条 POST /__tune/report：用上了哪次推送、登记了什么、点到了谁（parts.mjs）。都是页面自己说的，只当线索，碰不到「允许」和文件。
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { join } from 'node:path';
 import { writeAtomic } from '../files.mjs';
 import { clientScript } from './client.mjs';
 import { BLOCKED, forward, ownsOf, refusal } from './forward.mjs';
+import { REPORT_BYTES, createParts } from './parts.mjs';
 import { badPortPage, deniedPage, downPage, nothingPage, unknownPage, waitingPage } from './pages.mjs';
 
 export const LIVE_PORT = 47831;
@@ -39,7 +41,7 @@ function pathOf(to) {
  * `stateDir`：记录放哪；`port`：听哪个端口（测试给 0 用随机端口）；`known(编号)`：这个编号接不接画面（异步）；
  * `changed(编号)`：这个编号的 state() 变了（编号为 undefined：都变了，端口开没开成）。
  */
-export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000 }) {
+export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000, lateMs, pickMs }) {
   const record = join(stateDir, 'live.json');
   let approved = []; // [{ file, port }]，按先后
   let pending = []; // 打开过链接、还没点头的
@@ -50,8 +52,9 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
   let closed = false;
   let seq = 0;
   let saving = Promise.resolve();
-  const values = new Map(); // 编号 → 现在该给页面的取值
-  const streams = new Map(); // res → 它要的 target
+  const values = new Map(); // 编号 → { seq, values }：现在该给页面的取值，和它是第几次推送
+  const streams = new Map(); // res → { target, key }：它要的哪一个、这一代的编号
+  const parts = createParts({ changed, lateMs, pickMs });
   const beat = setInterval(() => {
     for (const res of streams.keys()) res.write(': beat\n\n');
   }, beatMs);
@@ -75,14 +78,23 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
   const boundPort = () => server?.address()?.port ?? port;
   const isOwn = (one) => one === port || one === boundPort();
 
-  const event = (file) => `data: ${JSON.stringify({ seq, values: values.get(file) })}\n\n`;
+  const event = (file) => `data: ${JSON.stringify(values.get(file))}\n\n`;
+
+  /** 一张画面走了，它报过的跟着忘掉。早就走了的回答 false。 */
+  function part(res) {
+    const one = streams.get(res);
+    if (!one) return false;
+    streams.delete(res);
+    parts.leave(one.key);
+    return true;
+  }
 
   /** 换接（或不接）之后：原来那一个的页面收 gone。 */
   function retarget(next) {
     current = next;
-    for (const [res, target] of streams) {
+    for (const [res, { target }] of streams) {
       if (target === targetOf(current)) continue;
-      streams.delete(res);
+      part(res);
       res.end('event: gone\ndata: {}\n\n');
     }
     changed(undefined); // 别的编号的 elsewhere 也变了
@@ -132,12 +144,46 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     if (target === null || target !== targetOf(current)) return res.end('event: gone\ndata: {}\n\n');
     const { file } = current;
     res.write(': hello\n\n'); // 应用内预览要有第一块才把响应交给页面
-    streams.set(res, target);
+    const key = parts.join(file, (name, data) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
+    streams.set(res, { target, key });
     res.on('close', () => {
-      if (streams.delete(res)) changed(file);
+      if (part(res)) changed(file);
     });
-    if (values.has(file)) res.write(event(file));
+    if (values.has(file)) {
+      res.write(event(file));
+      parts.pushed(file, values.get(file).seq, key);
+    }
+    parts.welcome(key);
     changed(file);
+  }
+
+  /** 正文，超过上限当场停下回答 null。 */
+  async function bodyOf(req) {
+    if (Number(req.headers['content-length']) > REPORT_BYTES) return null;
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > REPORT_BYTES) return null;
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  // 页面往回报。要 application/json：别的网站不先问一声就发不出这种请求，而这里从不答应它们问的那一声。
+  async function report(req, res, key) {
+    const refuse = (status) => res.writeHead(status, { connection: 'close' }).end();
+    if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return refuse(415);
+    if (!parts.has(key)) return refuse(404);
+    const text = await bodyOf(req);
+    if (text === null) return refuse(413);
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return refuse(400);
+    }
+    return res.writeHead(parts.report(key, body), { 'cache-control': 'no-store' }).end();
   }
 
   async function answer(req, res) {
@@ -147,8 +193,9 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     const path = at < 0 ? req.url : req.url.slice(0, at);
     if (BLOCKED.test(path)) return res.writeHead(403).end();
     if (path === '/__tune' || path.startsWith('/__tune/')) {
-      if (req.method !== 'GET') return res.writeHead(405, { allow: 'GET' }).end();
       const params = new URLSearchParams(at < 0 ? '' : req.url.slice(at + 1));
+      if (path === '/__tune/report' && req.method === 'POST') return report(req, res, params.get('key'));
+      if (req.method !== 'GET') return res.writeHead(405, { allow: path === '/__tune/report' ? 'POST' : 'GET' }).end();
       if (path === '/__tune/open') return open(res, params);
       if (path === '/__tune/tune.js') return res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(clientScript(targetOf(current)));
       if (path === '/__tune/events') return events(res, params.get('for'));
@@ -226,12 +273,15 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
       await save();
       changed(file);
     },
-    /** 这个编号现在该给页面的取值。 */
+    /** 这个编号现在该给页面的取值。回答这是第几次推送。 */
     set(file, next) {
-      values.set(file, next);
       seq += 1;
-      if (current?.file !== file) return;
-      for (const res of streams.keys()) res.write(event(file));
+      values.set(file, { seq, values: next });
+      if (current?.file === file) {
+        for (const res of streams.keys()) res.write(event(file));
+        parts.pushed(file, seq);
+      }
+      return seq;
     },
     /** 不再跟着这个编号的取值了（没有页面接着时）。 */
     clear(file) {
@@ -254,6 +304,16 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
         pages: current?.file === file ? streams.size : 0,
       };
     },
+    /** 接着的每张画面报过什么（parts.mjs 的 of）。 */
+    screens: (file) => parts.of(file),
+    picking: (file) => parts.picking(file),
+    /** 请人在画面里点一样东西。没有画面接着回答 false。 */
+    pick(file, by, answer) {
+      if (current?.file !== file || streams.size === 0) return false;
+      parts.pick(file, by, answer);
+      return true;
+    },
+    unpick: (file, by) => parts.unpick(file, by),
     /** 给人点开的链接，端口号那一处由助手填。 */
     link: (file) => `http://${HOST}:${boundPort()}/__tune/open?file=${file}&port=PORT`,
     /** 断干净：结束事件流，关监听，掐掉还开着的连接（转发中的上游请求跟着断）。 */
@@ -263,6 +323,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
       await opening;
       for (const res of streams.keys()) res.end();
       streams.clear();
+      parts.close();
       if (server) {
         const stopping = server;
         server = null;

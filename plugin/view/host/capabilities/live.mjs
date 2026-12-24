@@ -1,5 +1,6 @@
 // live 能力（OA 契约之外，我们加的）：参数文件接着的那个运行中的画面。形状见 runtime/src/capabilities.ts 的 LiveCapability，模块的路由见 docs/module-api.md 第 16 节。
 // - 状态：跟着文件的那条事件流走（{ type: 'live', live }，stream 让 db.mjs 连的时候带上这个视图的编号），自己不去问。
+// - 在画面里选：pick 之后点到的那一条（{ type: 'picked', parts }）只发给按的这一个视图，交给 onPicked。
 // - allow、deny、reload：只有人在界面上点的才走这里；助手的工具、画面自己的网页都没有这条路。
 // - 看效果：outward 接 proposals.mjs 的「效果变了、收起了」。一次只有一个请求在路上，回来后只发最新的，拖得多快都不排长队；
 //   收回（release）也排在同一处，晚到的取值不会把已经收起的又放出来。
@@ -25,6 +26,7 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
   const controller = new AbortController();
   const { signal } = controller;
   const listeners = new Set();
+  const pickers = new Set();
   let state = null;
   let back = true; // 事件流刚连上，还没收到这一次的状态
   let wanted = { hide: true }; // 要模块那边是什么样：{ values, version } 或收回
@@ -104,6 +106,14 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
       deny: async (port) => void (await act('deny', { port })),
       /** 让接着的画面重新载入；回答发给了几张。 */
       reload: async () => (await act('reload', {})).pages,
+      /** 状态里 tryingBy、pickingBy 是这个就是自己。 */
+      view,
+      pick: async () => void (await act('pick', { view })),
+      unpick: async () => void (await act('unpick', { view })),
+      onPicked(listener) {
+        pickers.add(listener);
+        return () => pickers.delete(listener);
+      },
     },
     outward: {
       drawn: (effect) => want({ values: valuesOf(effect), version: effect.version }),
@@ -112,6 +122,7 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
     stream: { live: view },
     take(event) {
       if (event.type === 'connection') back = event.connected;
+      if (event.type === 'picked') for (const listener of [...pickers]) listener(event.parts);
       if (event.type !== 'live') return;
       if (back) {
         back = false;
@@ -125,6 +136,7 @@ export function connectLive({ id, retryMs = RETRY_MS }) {
       controller.abort();
       wake?.();
       listeners.clear();
+      pickers.clear();
     },
   };
 }

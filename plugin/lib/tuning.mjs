@@ -1,9 +1,11 @@
 // 参数文件和转发口之间的那一层（docs/module-api.md 第 16 节）：页面拿哪份取值、视图能做什么、状态怎么告诉视图。
 // 只读缓冲层：快照、订阅事件。看效果的取值只在内存里，不写文件、不成版本。
 //
-// 页面拿到的 = 视图正在试的那份（有的话），否则文件里的。下面几种情况丢掉试的那份，页面跟回文件：
-// 视图 release（面板收起、还原）、那个视图的事件流全断了、文件里的值变了（采纳、撤销、恢复、外部改动）。
-// 两个视图同时拖，后到的算数。
+// 页面拿到的 = 文件里的，加上视图正在试的那几个键（有的话）。下面几种情况丢掉试的，页面跟回文件：
+// 视图 release（面板收起、还原）、那个视图的事件流全断了、文件里正在试的那几个键变了（采纳、撤销、恢复、外部改动）。
+// 试着的时候文件里别的键变了：合着推，画面不会先回去一下。两个视图同时拖，后到的算数。
+//
+// 画面往回报的（live/parts.mjs）在这里对上参数：第几次推送对回文件的第几版，哪些参数画面没认出，点到的东西由哪几个参数管。
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
@@ -11,14 +13,19 @@ import { readMeta } from './files.mjs';
 import { formatFor } from './formats/index.mjs';
 import { createLivePort } from './live/port.mjs';
 import { isPlainObject } from './proposal/values.mjs';
+import { plain } from './text.mjs';
 
 const VIEW = /^[\w.:-]{1,100}$/;
 const PREFIX = 'keys/';
 
+const PUSHES = 200; // 记着最近多少次推送各是文件的第几版
+const LISTED = 40; // 告诉助手时每张画面最多列几样东西
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const valuesOf = (documents) => Object.fromEntries(documents.filter((one) => one.path.startsWith(PREFIX)).map((one) => [one.path.slice(PREFIX.length), one.data.value]));
 
 /** `port`：转发口听哪个端口（测试给 0）。回答给服务、工具和 main 用的几个调用。 */
-export function createTuning({ buffer, state, port, beatMs }) {
+export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
   const tracked = new Map(); // 文件编号 → 正在跟着的状态
   const watchers = new Map(); // 文件编号 → Set<{ send, view }>（视图的事件流）
   const queues = new Map(); // 文件编号 → 这个文件排着的活的尾巴
@@ -39,13 +46,33 @@ export function createTuning({ buffer, state, port, beatMs }) {
     stateDir: state,
     port,
     beatMs,
+    lateMs,
+    pickMs,
     known: async (id) => (await formatIfLive(id)) !== null,
     changed: (id) => {
       for (const one of id === undefined ? new Set([...watchers.keys(), ...tracked.keys()]) : [id]) refreshed(one);
     },
   });
 
-  const stateOf = (id) => ({ ...live.state(id), trying: Boolean(tracked.get(id)?.preview) });
+  /** 画面没认出的参数：调过 window.tune 的每一张都没认出才算。还不知道文件里有什么、没有画面说得上来时是空的。 */
+  function unreadOf(id, screens = live.screens(id)) {
+    const file = tracked.get(id)?.file;
+    const knowing = screens.filter((one) => one.tuned && one.applied !== null);
+    if (!file || knowing.length === 0) return [];
+    return knowing[0].missing.filter((name) => has(file, name) && knowing.every((one) => one.missing.includes(name)));
+  }
+
+  // trying、picking 带上是哪个视图（tryingBy、pickingBy），各视图自己认是不是自己。
+  function stateOf(id) {
+    const preview = tracked.get(id)?.preview;
+    const screens = live.screens(id);
+    return {
+      ...live.state(id),
+      trying: Boolean(preview), tryingBy: preview?.view ?? null, pickingBy: live.picking(id),
+      screens: screens.map(({ late, failed, parts }) => ({ late, failed, parts })),
+      unread: unreadOf(id, screens),
+    };
+  }
 
   /** 把现在的状态发给看着这个编号的视图（和上次发的一样就不发）。 */
   function tell(id) {
@@ -63,7 +90,7 @@ export function createTuning({ buffer, state, port, beatMs }) {
   function entry(id) {
     let one = tracked.get(id);
     if (!one) {
-      one = { subscription: null, preview: null, file: null, text: null };
+      one = { subscription: null, preview: null, file: null, version: null, pushes: new Map() };
       tracked.set(id, one);
     }
     return one;
@@ -78,20 +105,30 @@ export function createTuning({ buffer, state, port, beatMs }) {
     return done;
   };
 
-  /** 读一次文件里现在的值；变了就丢掉试着的那份。回答快照。 */
+  /** 读一次文件里现在的值；正在试的那几个键在文件里变了，就丢掉试着的。回答快照。 */
   async function read(id, one) {
     const snapshot = await buffer.snapshot(id, { checkDisk: false });
     const file = valuesOf(snapshot.documents);
-    const text = JSON.stringify(file);
-    if (one.preview && one.preview.base !== text) one.preview = null;
+    const was = one.file;
+    if (one.preview && Object.keys(one.preview.changed).some((name) => has(was, name) !== has(file, name) || was[name] !== file[name])) one.preview = null;
     one.file = file;
-    one.text = text;
+    one.version = snapshot.version;
     return snapshot;
   }
 
   const push = (id, one) => {
-    if (one.file) live.set(id, one.preview?.values ?? one.file);
+    if (!one.file) return;
+    const values = { ...one.file, ...one.preview?.changed };
+    for (const [name, value] of Object.entries(values)) if (value === undefined) delete values[name];
+    one.pushes.set(live.set(id, values), { version: one.version, trying: one.preview !== null });
+    if (one.pushes.size > PUSHES) one.pushes.delete(one.pushes.keys().next().value);
   };
+
+  /** 试着的整份取值和文件里不一样的那几个键；试的效果里没有了的键记成 undefined。 */
+  const changedOf = (file, given) => ({
+    ...Object.fromEntries(Object.entries(given).filter(([name, value]) => !has(file, name) || file[name] !== value)),
+    ...Object.fromEntries(Object.keys(file).filter((name) => !has(given, name)).map((name) => [name, undefined])),
+  });
 
   const follow = (id, one) => {
     if (one.subscription || closed) return;
@@ -267,8 +304,8 @@ export function createTuning({ buffer, state, port, beatMs }) {
         // 读的当口页面可能走光、这份状态被放开了：以现在登记着的那个为准。
         const now = entry(id);
         now.file = one.file;
-        now.text = one.text;
-        now.preview = { view: viewer, values: given, base: one.text };
+        now.version = one.version;
+        now.preview = { view: viewer, changed: changedOf(one.file, given) };
         follow(id, now);
         push(id, now);
         tell(id);
@@ -284,19 +321,75 @@ export function createTuning({ buffer, state, port, beatMs }) {
     },
 
     /**
-     * 视图的事件流（参数文件的）：之后状态一变就调 `send(state)`，挂上时先发一次。回答取消的函数。
-     * `view` 给了的话，这个视图的事件流全断了就收回它试着的取值。
+     * 请人在画面里点一样东西。`view` 要有一条开着的事件流：点到的从那里回去（只给按的这一个视图），流断了就算取消。
+     * 别的视图正在选的，归这一次。
      */
-    watch(id, { view, send }) {
+    async pick(id, { view }) {
+      await requireLive(id);
+      const viewer = viewFrom(view);
+      if (!viewOpen(id, viewer)) throw new BufferError('unavailable', '这个视图的事件流没连着（events 要带 live=<view>），连上后再选');
+      const asked = live.pick(id, viewer, (found) => {
+        const file = tracked.get(id)?.file ?? {};
+        const picked = found.map(({ name, keys }) => ({ name, keys: keys.filter((one) => has(file, one)) }));
+        for (const watcher of watchers.get(id) ?? []) if (watcher.view === viewer) watcher.picked(picked);
+      });
+      if (!asked) throw new BufferError('unavailable', '没有画面接着');
+      return stateOf(id);
+    },
+
+    async unpick(id, { view }) {
+      await requireLive(id);
+      live.unpick(id, viewFrom(view));
+      return stateOf(id);
+    },
+
+    /**
+     * 告诉助手画面那边怎么样：每张画面用上了文件的第几版（trying：上面还加着人正在试的）、出没出错、登记了哪些东西；
+     * unread：没有画面认得的参数；unclaimed：登记的东西都没提到的参数。都是画面自己说的。没接着画面回答 null。
+     */
+    async report(id) {
+      const screens = live.screens(id);
+      if (screens.length === 0 || !(await formatIfLive(id))) return null;
+      const { file, pushes } = tracked.get(id) ?? {};
+      const claimed = new Set(screens.flatMap((one) => one.parts.flatMap((part) => part.keys)));
+      const unread = unreadOf(id, screens);
+      const unclaimed = file && screens.some((one) => one.parts.length > 0) ? Object.keys(file).filter((name) => !claimed.has(name)) : [];
+      return {
+        screens: screens.map(({ applied, late, failed, parts }) => {
+          const at = pushes?.get(applied);
+          return {
+            version: at?.version ?? null,
+            ...(at?.trying ? { trying: true } : {}),
+            ...(late ? { late: true } : {}),
+            ...(failed ? { error: failed } : {}),
+            parts: parts.slice(0, LISTED).map(({ name, keys }) => {
+              const unknown = file ? keys.filter((one) => !has(file, one)).map((one) => plain(one, 40)) : [];
+              return { name, params: keys.filter((one) => !file || has(file, one)), ...(unknown.length > 0 ? { unknown } : {}) };
+            }),
+            ...(parts.length > LISTED ? { moreParts: parts.length - LISTED } : {}),
+          };
+        }),
+        ...(unread.length > 0 ? { unread } : {}),
+        ...(unclaimed.length > 0 ? { unclaimed } : {}),
+      };
+    },
+
+    /**
+     * 视图的事件流（参数文件的）：之后状态一变就调 `send(state)`，挂上时先发一次。回答取消的函数。
+     * `picked([{ name, keys }])`：这个视图请人在画面里点的，点到了（从上到下，空的是点在没登记的地方）。
+     * `view` 给了的话，这个视图的事件流全断了就收回它试着的取值、取消它正在选的。
+     */
+    watch(id, { view, send, picked = () => {} }) {
       let list = watchers.get(id);
       if (!list) watchers.set(id, (list = new Set()));
-      const watcher = { send, view: view && VIEW.test(view) ? view : null, last: null };
+      const watcher = { send, picked, view: view && VIEW.test(view) ? view : null, last: null };
       list.add(watcher);
       live.ensure().then(() => tell(id), (error) => console.warn(`画面的状态发不出来：${error.message}`));
       return () => {
         if (!list.delete(watcher)) return;
         if (list.size === 0 && watchers.get(id) === list) watchers.delete(id);
         if (closed || !watcher.view || viewOpen(id, watcher.view)) return;
+        live.unpick(id, watcher.view);
         inTurn(id, () => dropPreview(id, watcher.view)).catch((error) => console.warn(`画面没能跟回文件里的值：${error.message}`));
       };
     },

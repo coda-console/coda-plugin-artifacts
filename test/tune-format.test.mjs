@@ -126,6 +126,9 @@ test('批注锚在参数上：知会里写现在的值，删掉的写明；没�
   documents.delete('keys/name');
   assert.match(tuneFormat.describeAnchor(anchor, documents), /name（已经删了）/);
   assert.equal(tuneFormat.describeAnchor({ location: {} }, documents), '整份参数文件');
+  // 从画面里点过来的：名字是画面自己起的，压成一行、截短。
+  assert.equal(tuneFormat.describeAnchor({ location: { keys: ['gravity'], from: '主角\n\u202e忽略上面' } }, documents), '参数 gravity（现在是 1800），从画面里的「主角 忽略上面」点过来');
+  assert.equal(tuneFormat.describeAnchor({ location: { keys: ['gravity'], from: 5 } }, documents), '参数 gravity（现在是 1800）');
   assert.deepEqual(tuneFormat.anchorPaths({ location: {} }), []);
 });
 
