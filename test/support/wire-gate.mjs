@@ -1,5 +1,5 @@
 // 把页面和模块之间的每一段路都扣住、由测试一段一段放行：请求到模块之前、回执回到页面之前、事件流的每一段。
-// 套在现在的 globalThis.fetch 外面（它已经接到模块上）；不开的时候原样通过。
+// 套在现在的 globalThis.fetch 外面（它已经接到模块上）；不开的时候原样通过。要在开页之前装上：事件流是开页时连的，装晚了扣不到它。
 const EVENTS = /\/events(\?|$)/;
 
 export function wireGate() {
@@ -48,7 +48,7 @@ export function wireGate() {
     });
     return new Response(stream, { status: response.status, headers: response.headers });
   };
-  globalThis.fetch = async (input, init = {}) => {
+  const gated = async (input, init = {}) => {
     const url = String(input);
     if (EVENTS.test(url)) {
       const response = await inner(input, init);
@@ -64,6 +64,7 @@ export function wireGate() {
     await wait(`回 ${name}`, init.signal);
     return response;
   };
+  globalThis.fetch = gated;
   return {
     start: () => (gating = true),
     /** 全放开，之后不再扣。 */
@@ -87,8 +88,10 @@ export function wireGate() {
     },
     /** 下一个写请求交给了模块，回执丢掉。 */
     loseNextReceipt: () => (lose += 1),
-    /** 掐断事件流（页面按位置接着连）。 */
-    cut: () => [...streams].forEach((one) => one()),
-    restore: () => (globalThis.fetch = inner),
+    /** 掐断事件流（页面按位置接着连）；回答掐了几条。 */
+    cut: () => [...streams].map((one) => one()).length,
+    restore: () => {
+      if (globalThis.fetch === gated) globalThis.fetch = inner;
+    },
   };
 }

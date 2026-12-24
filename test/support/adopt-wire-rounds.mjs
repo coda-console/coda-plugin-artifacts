@@ -5,6 +5,9 @@
 // 2. 撤销、重做时手上没有还没做完的采纳的话，四张卡片的间距就是按撤销栈算出来的那一个（两边一起错在这里露出来）。
 // 多跑：node test/support/adopt-wire-rounds.mjs <起始种子> <秒数> [等待缩短几倍]
 import { readFile } from 'node:fs/promises';
+// 不被 quicken 缩短的睡：攒批的时限按真实时钟算（live-store 记的是时刻），缩短了的睡到不了它。
+import { setTimeout as real } from 'node:timers/promises';
+import { parseBoardText } from '../../plugin/lib/board-format.mjs';
 import { adoptPage, core } from './adopt-page.mjs';
 import { waitFor, sleep } from './mock-coda.mjs';
 import { hurry, rng, roundsCli, runRounds } from './rounds.mjs';
@@ -19,14 +22,30 @@ const elements = Object.fromEntries([
   ...[0, 1, 2, 3].map((n) => [`elements/c${n + 1}`, { type: 'shape', kind: 'rect', text: '', x: 40 + n * (200 + BASE), y: 100, w: 200, h: 120 }]),
   ['elements/t', { type: 'note', text: '别处', color: 'yellow', x: 40, y: 600, w: 160, h: 120 }],
 ]);
+// 每一页给一份真的留底（客户端那一格照 kept.mjs）；主分支上还没有这个场地，那时不给。
+const { slot } = await import('./kept.mjs').catch(() => ({}));
+export const keeping = () => {
+  const kept = slot?.();
+  return kept && ((id) => {
+    const { unsent } = kept.page();
+    unsent.opened(id, { session: 's1', path: 'board.board.json' });
+    return unsent;
+  });
+};
+/** 停手以后不催（不调 flush），页面自己把攒着的发完、和模块一样。 */
+export const still = (page, one) => waitFor(async () => one.doc.getSnapshot().pending === 0 && core.canonicalValuesEqual(one.docs(), await page.docs()), '不催它，页面自己发完、和模块一样', 8000);
+/** 轮次里掺不掺「断到写放弃」。 */
+const OUTAGES = false;
 const gapOf = (docs) => docs['elements/c2'].x - docs['elements/c1'].x - docs['elements/c1'].w;
 
 export async function wireRound(t, seed) {
   const { random, chance, pick } = rng(seed);
-  const page = await adoptPage(t, { compute: COMPUTE, elements });
-  let one = await page.open();
+  // 一部分轮次里写很快就放弃（断得久一点就是结果不明地失败）。
+  const short = OUTAGES && seed % 4 === 2;
+  const page = await adoptPage(t, { compute: COMPUTE, elements, unsent: keeping(), writing: short ? { attemptMs: 2000, limitMs: 500 } : {} });
   const wire = wireGate();
   t.after(() => (wire.open(), wire.restore()));
+  let one = await page.open();
   wire.start();
 
   const log = [];
@@ -37,6 +56,7 @@ export async function wireRound(t, seed) {
   let cursor = 0;
   let exact = true; // 还能按撤销栈核对
   let adopting = null;
+  let painted = null; // 最后改的颜色（之后撤销、重做过就不核对了）
   let elsewhere = 0;
   // 一半的轮次每次采纳都先放到底（撤销栈算得准），另一半让采纳也挂在路上。
   const calm = seed % 2 === 0;
@@ -50,7 +70,18 @@ export async function wireRound(t, seed) {
 
   let relisting = null; // 重连后续不上、从头重读着：放它读到
   const read = () => (relisting?.(), (relisting = null));
-  const say = (words) => log.push(`${words}　扣着 [${wire.waiting().join(', ')}]`);
+  /** 按撤销栈、按最后改的颜色，页面上该是什么。 */
+  const intended = (when) => {
+    const mine = one.docs();
+    if (painted && mine['elements/c1'].color !== painted) problems.push(`${when}最后改的颜色丢了：应为 ${painted}，页面 ${mine['elements/c1'].color}`);
+    if (!exact) return;
+    tags.push('按撤销栈核对过');
+    if (gapOf(mine) !== BASE * stack[cursor]) problems.push(`${when}间距应为 ${BASE * stack[cursor]}（撤销栈 ${JSON.stringify(stack)} 第 ${cursor} 个），页面 ${gapOf(mine)}`);
+  };
+  const say = (words) => {
+    if (wire.waiting().includes('事件')) tags.push('扣住过事件');
+    log.push(`${words}　扣着 [${wire.waiting().join(', ')}]`);
+  };
   const actions = {
     async adopt() {
       if (adopting) return;
@@ -85,6 +116,7 @@ export async function wireRound(t, seed) {
       const before = gapOf(await page.docs());
       const held = chance(50) ? /^发/ : /./;
       say(`撤销，模块写进去了就重做（放 ${held.source}）`);
+      painted = null;
       one.undo();
       for (let n = 0; n < 60 && gapOf(await page.docs()) === before; n += 1) {
         wire.releaseAll(held);
@@ -97,15 +129,17 @@ export async function wireRound(t, seed) {
     },
     async undo() {
       if (adopting) (exact = false), tags.push('采纳没完就撤销');
-      if (!one.history().canUndo) return;
+      if (!one.history().canUndo) return void (exact && !adopting && cursor > 0 && problems.push(`撤销栈该有上一步（第 ${cursor} 个），撤销键却灰着`));
       say('撤销');
+      painted = null;
       one.undo();
       if (!adopting && cursor > 0) cursor -= 1;
     },
     async redo() {
       if (adopting) exact = false;
-      if (!one.history().canRedo) return;
+      if (!one.history().canRedo) return void (exact && !adopting && cursor < stack.length - 1 && problems.push(`撤销栈该有下一步（第 ${cursor} 个，共 ${stack.length}），重做键却灰着`));
       say('重做');
+      painted = null;
       if (wire.waiting().some((label) => label.endsWith('write'))) tags.push('写还在路上就重做');
       one.redo();
       if (!adopting && cursor < stack.length - 1) cursor += 1;
@@ -124,10 +158,53 @@ export async function wireRound(t, seed) {
       wire.releaseAll(kind);
       await flush(random(30));
     },
+    /** 做一步，它的写到了模块之后什么都过不去，直到页面放弃这一批；期间多半做反过来的那一步（撤销了又重做、改了色又改回来）。 */
+    async outage() {
+      if (!short) return;
+      // 先让手上的采纳和写都落定。
+      if (adopting) await drain(() => !adopting);
+      wire.releaseAll(/./);
+      await flush(30);
+      wire.releaseAll(/./);
+      const first = pick([...(one.history().canUndo ? ['undo', 'undo'] : []), ...(one.history().canRedo ? ['redo'] : []), 'paint']);
+      read();
+      await actions[first]();
+      for (let n = 0; n < 200 && !wire.waiting().includes('发 write'); n += 1) await real(5);
+      if (!wire.waiting().includes('发 write')) return;
+      say('写到了模块，然后断到放弃');
+      tags.push('写放弃过');
+      wire.releaseAll(/^发 write$/);
+      await flush(10);
+      const back = async () => chance(80) && actions[{ undo: 'redo', redo: 'undo', paint: 'paint' }[first]]();
+      // 放弃之前做，或者放弃之后、读到现状之前做。
+      const early = chance(60);
+      if (early) await back();
+      // 放弃了的话页面会去读快照。
+      for (let n = 0; n < 300 && !wire.waiting().includes('发 snapshot'); n += 1) await real(10);
+      if (!early) await back();
+      await flush(random(20));
+      // 当场核对一次：拖到最后，后面的采纳、改动会把丢掉的那一步盖过去。
+      say('网络回来，核对');
+      read();
+      wire.open();
+      await still(page, one);
+      intended('网络回来以后');
+      wire.start();
+    },
+    /** 自己改一张卡片的颜色（在两种之间来回）：之后没再撤销、重做的话，最后改成什么，停手后就该是什么。 */
+    async paint() {
+      if (adopting) return;
+      const color = one.docs()['elements/c1'].color === 'blue' ? 'green' : 'blue';
+      say(`改颜色 ${color}`);
+      one.edit((list) => list.map((element) => (element.id === 'c1' ? { ...element, color } : element)));
+      painted = color;
+      exact = false;
+      await flush(random(20));
+    },
     async pause() {
-      const ms = pick([1, 20, 45, 80, 200]);
+      const ms = pick([1, 5, 20, 60, 400]);
       say(`停 ${ms}`);
-      await flush(ms);
+      await real(ms);
     },
     async elsewhere() {
       elsewhere += 1;
@@ -142,7 +219,7 @@ export async function wireRound(t, seed) {
     },
     async cutStream() {
       say('掐断事件流');
-      wire.cut();
+      if (wire.cut() > 0) tags.push('断过事件流');
       await flush(random(20));
     },
     async resync() {
@@ -157,6 +234,7 @@ export async function wireRound(t, seed) {
       say('放完、重新载入');
       read();
       wire.open();
+      await still(page, one);
       await one.quiet();
       one = await page.open();
       wire.start();
@@ -166,7 +244,7 @@ export async function wireRound(t, seed) {
   };
   const deck = [
     ...Array(5).fill('adopt'), ...Array(5).fill('undoRedo'), ...Array(6).fill('undo'), ...Array(6).fill('redo'), ...Array(9).fill('release'), ...Array(3).fill('releaseKind'),
-    ...Array(5).fill('pause'), ...Array(2).fill('elsewhere'), 'loseReceipt', 'cutStream', 'reload',
+    ...Array(5).fill('pause'), ...Array(2).fill('elsewhere'), 'loseReceipt', 'cutStream', 'reload', 'resync', 'resync', ...(short ? [...Array(6).fill('outage'), ...Array(3).fill('paint')] : []),
   ];
   let step = '开头';
   try {
@@ -179,21 +257,17 @@ export async function wireRound(t, seed) {
     read();
     wire.open();
     if (adopting) await adopting.promise;
-    await sleep(50);
+    await still(page, one);
+    const { version } = await page.env.buffer.snapshot(page.id);
     await one.quiet();
+    if ((await page.env.buffer.snapshot(page.id)).version !== version) problems.push('催了一下（flush）模块又变了：有攒着没发的');
     const module = await page.docs();
     const mine = one.docs();
     if (!core.canonicalValuesEqual(mine, module)) problems.push(`页面和模块不一样：${JSON.stringify({ mine, module })}`);
     await page.env.buffer.flush(page.id);
-    const disk = JSON.parse(await readFile(page.env.file, 'utf8'));
-    for (const element of disk.elements ?? []) {
-      const held = mine[`elements/${element.id}`];
-      if (!held || held.x !== element.x) problems.push(`文件和页面不一样：${element.id} 文件 ${element.x}，页面 ${held?.x}`);
-    }
-    if (exact) {
-      tags.push('按撤销栈核对过');
-      if (gapOf(mine) !== BASE * stack[cursor]) problems.push(`间距应为 ${BASE * stack[cursor]}（撤销栈 ${JSON.stringify(stack)} 第 ${cursor} 个），页面 ${gapOf(mine)}，模块 ${gapOf(module)}`);
-    }
+    const stored = Object.fromEntries(parseBoardText(await readFile(page.env.file, 'utf8')).documents);
+    if (!core.canonicalValuesEqual(stored, mine)) problems.push(`文件和页面不一样：${JSON.stringify({ stored, mine })}`);
+    intended('');
   } catch (error) {
     const module = await page.docs().catch(() => null);
     problems.push(`${step}：${error.message}；页面间距 ${module && gapOf(one.docs())}，模块间距 ${module && gapOf(module)}；页面状态 ${JSON.stringify(one.doc.getSnapshot())}`);
