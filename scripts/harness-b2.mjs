@@ -62,6 +62,9 @@ export async function b2Checks(h) {
   await step('title-menu', '左上的名字点开一层，里面列着版本；键盘能开能关、焦点跟着走，点得到的地方够大', async () => {
     await ui.back().catch(() => {});
     await h.key('Escape', 'Escape', 27);
+    // 单跑这一项时也得有旧版本可点。
+    await h.agentWrite('elements/e8', { locked: true });
+    await h.agentWrite('elements/e8', { locked: false });
     const min = h.IOS ? 44 : 24;
     // 平时：名字是一颗按钮，带一个小箭头，层没开着。上下各 min/2 处点到的都是它。
     const seen = await evaluate(view(), `(() => {
@@ -110,6 +113,20 @@ export async function b2Checks(h) {
     const width = await evaluate(view(), 'innerWidth'), height = await evaluate(view(), 'innerHeight');
     await h.mouseClick({ x: width - 20, y: Math.round(height / 2) });
     await until('点层外面收起', async () => !(await menuOpen()));
+    // 焦点所在的那一版没了（自动保存把最新一版换了编号）：焦点还在层里。直接换一份版本列表来造，查完让助手改一下把真的列表换回来。
+    const swap = (id) => evaluate(view(), `__codaArtifacts.chrome.versions({ rows: [{ id: '${id}', time: '刚刚', who: '助手' }], current: null, view() {} })`);
+    await h.mouseClick(await h.center(NAME));
+    await until('打开层', menuOpen);
+    await swap('before');
+    await evaluate(view(), `document.querySelector('.ca-chrome [data-layer="name"] .cc-versions [data-id="before"]').focus()`);
+    await swap('after');
+    const kept = await evaluate(view(), `document.activeElement?.dataset.id ?? document.activeElement?.tagName`);
+    await h.agentWrite('elements/e8', { locked: true });
+    await h.agentWrite('elements/e8', { locked: false });
+    await until('真的版本列表回来了', () => evaluate(view(), `!document.querySelector('.ca-chrome [data-layer="name"] [data-id="after"]')`));
+    await h.key('Escape', 'Escape', 27);
+    await until('收起', async () => !(await menuOpen()));
+    if (kept !== 'after') throw new Error(`焦点那一版换了编号，焦点没有落在原位置上：${kept}`);
     return `名字可点、点得到的高度够 ${min}px；Enter、空格打开，焦点进层、Esc 收起并还给名字；层里直接点版本进旧版本、点外面收起；截图 ${shotFile}`;
   });
 

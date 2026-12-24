@@ -620,10 +620,14 @@ export const mountChrome: MountChrome = (options) => {
     layer.dataset.face = signature;
     // 最近改过的是点开以后才到的：重画时键盘焦点留在原来那一样上。
     const held = layer.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
+    const index = held ? [...layer.querySelectorAll('button')].indexOf(held as HTMLButtonElement) : -1;
     layer.replaceChildren(...parts);
     const list = layer.querySelector('.cc-versions');
     if (list) list.scrollTop = at;
-    if (held) [...layer.querySelectorAll<HTMLElement>('button')].find((n) => n.dataset.id === held.dataset.id && n.dataset.path === held.dataset.path)?.focus();
+    if (!held) return;
+    // 那一行没了（自动保存把最新一版换了编号）：焦点落在原来那个位置上，不掉出这一层。
+    const buttons = [...layer.querySelectorAll<HTMLElement>('button')];
+    (buttons.find((n) => n.dataset.id === held.dataset.id && n.dataset.path === held.dataset.path) ?? buttons[Math.min(Math.max(index, 0), buttons.length - 1)])?.focus();
   }
 
   function drawLayer(): void {
