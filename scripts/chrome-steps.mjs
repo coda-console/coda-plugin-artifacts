@@ -458,5 +458,46 @@ export async function boardChromeSteps(harness) {
       must(waited >= 450, `回来得太早（${waited} 毫秒）`, null);
       return `按着时一直藏，抬手约 ${waited} 毫秒后回来`;
     });
+
+    await step('chrome-ghost', '点铺满画面的元素：贴身条弹到指尖下面，抬手那一下不算点上面的「删除」', async () => {
+      await tools.closeAll();
+      const count = () => ev(`document.querySelectorAll('#root [data-wb-id]').length`);
+      const note = () => ev(`(() => { const node = document.querySelector('#root .wb-el.wb-shape') ?? [...document.querySelectorAll('#root .wb-el')].find((one) => !/wb-(container|frame|connector|arrow|text)/.test(one.className)); const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, W: innerWidth, H: innerHeight }; })()`);
+      // 绕着它的中心放大到四边都出画面。
+      let zoomed = 0;
+      for (; zoomed < 40; zoomed += 1) {
+        const r = await note();
+        if (r.x < -20 && r.y < 20 && r.x + r.w > r.W + 20 && r.y + r.h > r.H - 20) break;
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.min(Math.max(r.x + r.w / 2, 1), r.W - 1), y: Math.min(Math.max(r.y + r.h / 2, 1), r.H - 1), deltaX: 0, deltaY: -60, modifiers: 2 }, viewInput());
+        await sleep(60);
+      }
+      // 放到最大它也可能偏在一边：平移到正中。
+      const off = await note();
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: off.W / 2, y: off.H / 2, deltaX: off.x + off.w / 2 - off.W / 2, deltaY: off.y + off.h / 2 - off.H / 2 }, viewInput());
+      await sleep(400);
+      const full = await note();
+      must(full.x < 0 && full.y < 0 && full.x + full.w > full.W && full.y + full.h > full.H, '元素没铺满画面，这一步没摆成', full);
+      // 放大后底中那一句「看全部」占着下面那一点，等它自己收掉。
+      await until('底中那一句收了', () => ev(`!document.querySelector('.ca-chrome .cc-hint:not([hidden])')`), 10000);
+      const before = await count();
+      const r = await note();
+      await fingerTap(h, r.W / 2, Math.round(r.H / 3));
+      await until('贴身条出来了', () => tools.has('.ca-chrome .cc-pop [data-id="delete"]'));
+      await sleep(300);
+      const spot = await ev(`(() => { const r = document.querySelector('.ca-chrome .cc-pop [data-id="delete"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await h.escape();
+      await until('不选了', async () => !(await tools.has('.ca-chrome .cc-pop button')));
+      await sleep(400);
+      await until('底中那一句又收了', () => ev(`!document.querySelector('.ca-chrome .cc-hint:not([hidden])')`), 10000);
+      must(await ev(`Boolean(document.elementFromPoint(${spot.x}, ${spot.y})?.closest('.wb-el'))`), '「删除」那个点不在那个元素上，这一步没摆成', spot);
+      await fingerTap(h, spot.x, spot.y);
+      await sleep(800);
+      must((await count()) === before, `点一下就少了东西（原来 ${before} 样）`, await count());
+      await until('又选中了', () => tools.has('.ca-chrome .cc-pop [data-id="delete"]'));
+      await h.escape();
+      for (let n = 0; n < zoomed; n += 1) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: r.W / 2, y: r.H / 2, deltaX: 0, deltaY: 60, modifiers: 2 }, viewInput());
+      await sleep(300);
+      return `「删除」弹在指尖下面（${Math.round(spot.x)}, ${Math.round(spot.y)}），东西还是 ${before} 样`;
+    });
   }
 }

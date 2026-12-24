@@ -949,7 +949,10 @@ export const mountChrome: MountChrome = (options) => {
   for (const node of [bar, pop]) listen(node, 'scroll', () => fades(node), { passive: true });
 
   // ---- 点旁边、Esc、不抢焦点 ----
+  /** 刚才那一下按在哪。 */
+  let pressedOn: EventTarget[] = [];
   const pressed = (path: EventTarget[]): void => {
+    pressedOn = path;
     swallow = false;
     bubbled = bubbleOpen();
     if (spelled && !path.includes(problemText) && !path.includes(whole)) {
@@ -991,6 +994,15 @@ export const mountChrome: MountChrome = (options) => {
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
   });
+  // 手指按在内容上、选中以后贴身条或那一块才弹到指尖下面：抬手那一下的点按会落在上面的钮上（点一下分区就删了它）。
+  // 按下不在这一块浮层里的不算数；键盘、程序触发的（detail 是 0）照旧。
+  listen(root, 'click', (event: MouseEvent) => {
+    if (!event.detail) return;
+    const float = event.composedPath().find((node) => node instanceof win.Node && node.parentNode === root);
+    if (!float || !pressedOn.length || pressedOn.includes(float)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
   // 外框上的按下、右键不往下传：编辑器听整页的那些（点旁边取消选中之类）不该当它是点在内容上。
   for (const type of ['pointerdown', 'dblclick', 'contextmenu']) {
     listen(root, type, (event: Event) => {
