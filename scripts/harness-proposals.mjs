@@ -194,6 +194,15 @@ export async function proposalChecks(h) {
   };
   /** 右上「批注」：打开或收起全部批注。 */
   const commentList = () => h.hands.comments();
+  /**
+   * 等模块里也成了 `probe` 说的样子，`seen()` 是页面画出来的。没等到时把两边各自的样子和最近的写打出来，再多等一分钟，分清是晚到还是丢了。
+   */
+  const stored = (what, probe, seen) => until(what, probe).catch(async (error) => {
+    const both = async () => JSON.stringify({ 页面: await seen(), 没写完: await evaluate(view(), 'window.__openArtifactsSync?.pending ?? null'), 栏上: await h.statusText() });
+    const then = await both();
+    const late = await until(what, probe, 60_000).then(() => '后来自己到了', () => '再等一分钟也没到');
+    throw new Error(`${error.message}；当时 ${then}；${late}，${await both()}；最近的写 ${JSON.stringify(net.sent)}`);
+  });
   const settled = () => until('都存下了', async () => (await evaluate(view(), 'window.__openArtifactsSync?.pending ?? 0')) === 0 && (await h.statusText()) === '已保存');
 
   // 截图用：HARNESS_SCHEME=light 或 dark 指定白板的深浅色，不给就跟这台机器走。
@@ -546,9 +555,9 @@ export async function proposalChecks(h) {
     await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍：5');
     // 撤销、重做：白板回到哪一次采纳的样子，就从那一次的起点算。
     await undo();
-    await until('撤销回到 2 倍', async () => (await gap()) === 2 * one);
+    await stored('撤销回到 2 倍', async () => (await gap()) === 2 * one, seen);
     await redo();
-    await until('重做回到 5 倍', async () => (await gap()) === 5 * one);
+    await stored('重做回到 5 倍', async () => (await gap()) === 5 * one, seen);
     await settled();
     await turn(-1);
     await shows('重做之后拨到 4 倍', 4 * one);

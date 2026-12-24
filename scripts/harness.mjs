@@ -216,6 +216,8 @@ const net = {
   streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 最近 12 次写和采纳：{ to（write、commit）, at（到测试台）, answered（回答出去的时间，没回答为 null）, status, body（截到 400 字） }。检查失败时打印。
+  sent: [],
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
   // itemsFail 让 /items 回答 log_failed；versionFail 让读某一版（history/<版本>）回答 unavailable；restoreStub 直接回答 history/restore（不真的恢复）。
   itemsBefore: null, itemsFail: false, versionFail: false, restoreStub: null,
@@ -304,10 +306,13 @@ async function serveService(req, res, url) {
   }
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readBody(req);
   const commit = id === 'files' && /^files\/[^/]+\/commit$/.test(rest.join('/'));
+  const sent = (commit || (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/')))) && { to: rest.at(-1), at: Date.now(), answered: null, status: null, body: body.toString('utf8').slice(0, 400) };
+  if (sent) net.sent.splice(0, Math.max(0, net.sent.push(sent) - 12));
   if (commit) await net.beforeCommit?.();
   if (id === 'files' && /^files\/[^/]+\/proposals\/[^/]+\/trouble$/.test(rest.join('/'))) net.troubles.push(JSON.parse(body.toString('utf8')));
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
   let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  if (sent) Object.assign(sent, { answered: Date.now(), status: response.status });
   if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
     const copy = response.clone();
     net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
