@@ -2662,6 +2662,108 @@ check('panel-toast', '提示条不盖住面板上的「采纳」：块停在底�
   }
 });
 
+check('panel-return', '「调整」收起时回到打开前的地方：预览里也是；看着效果时人滚过就停在滚到的地方，没滚过照样回去', async () => {
+  const many = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 段：按现有办法办理，遇到例外先问前台。`).join('\n\n');
+  const DOC = `# 长段\n\n${many(1, 20)}\n\n引子在这里。\n\n${many(30, 30)}\n\n收尾。\n`;
+  const name = await open(DOC, { shown: null });
+  const SOURCE = '.md-source > .cm-editor';
+  await click(`${SOURCE} .cm-content > *`);
+  await ev(`document.querySelector('${SOURCE} .cm-scroller').scrollTop = 0`);
+  await until('引子画出来了', async () => {
+    await sleep(100);
+    if ((await lineAt('引子')) !== null) return true;
+    await ev(`(() => { const box = document.querySelector('${SOURCE} .cm-scroller'); box.scrollTop += box.clientHeight * 0.8; })()`);
+    return false;
+  });
+  await scrollLineTo('引子', 200);
+  await sleep(300);
+  const thread = await remark('引子在这里', '能不能短一点');
+  await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL, compute: `(inputs, artifact, kit) => inputs.brief > 0.5 ? kit.replace('收尾。', '完。') : []` });
+  const PREVIEW = '.md-preview:not(.md-effect)';
+  const views = {
+    预览: { words: `${PREVIEW} .md-body`, scroller: PREVIEW, over: '.md-preview.md-effect' },
+    编辑: { words: `${SOURCE} .cm-content`, scroller: `${SOURCE} .cm-scroller`, over: `${GHOST} .cm-scroller` },
+  };
+  /** 人用滚轮（手机上用手指）往下翻看效果那一层。 */
+  const flick = async () => {
+    const [x, from] = [120, IOS ? 420 : 400];
+    if (!IOS) await frame.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: from, deltaX: 0, deltaY: 220 });
+    else {
+      const touch = (type, y) => frame.call('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x, y }] });
+      await touch('touchStart', from);
+      for (let n = 1; n <= 8; n++) await touch('touchMove', from - (220 * n) / 8), await sleep(16);
+      await sleep(200);
+      await touch('touchEnd');
+    }
+    await sleep(700);
+  };
+  const seen = [];
+  if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: 600, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  try {
+  for (const [look, at] of Object.entries(views)) {
+    await corners();
+    await mode(look);
+    const quote = () => wordsAt('引子在这里', at.words);
+    const lower = async () => {
+      await ev(`document.querySelector('${at.scroller}').scrollTop = 0`);
+      // 编辑器只画眼前的行：一屏一屏翻到引子出来，再把它放到靠下的地方。
+      await until('引子画出来了', async () => {
+        await sleep(100);
+        if ((await quote()) !== null) return true;
+        await ev(`(() => { const box = document.querySelector('${at.scroller}'); box.scrollTop += box.clientHeight * 0.8; })()`);
+        return false;
+      });
+      for (let n = 0; n < 3; n++) {
+        await ev(`(() => { const box = document.querySelector('${at.scroller}'); box.scrollTop += ${(await quote()).top} - box.getBoundingClientRect().top - 620; })()`);
+        await sleep(200);
+      }
+      return rested(quote);
+    };
+    const opened = async () => {
+      await corners();
+      await openPanel(thread);
+      await rested(tuneBox);
+      await sleep(300);
+      return rested(quote);
+    };
+    const closed = async () => {
+      await fold();
+      await sleep(400);
+      return rested(quote);
+    };
+    // 窄窗口（块停底下）才一定把字带过去。
+    let before = await lower();
+    let brought = await opened();
+    assert.ok(brought && Math.abs(brought.top - before.top) > 40, `${look}：打开时没带过去，这一条查不到：${before.top} → ${brought?.top}`);
+    near(before.top, (await closed()).top, `${look}：收起后没回到打开前的地方`);
+    // 看着效果、没滚。
+    before = await lower();
+    await opened();
+    await click('button', '最短');
+    await until('效果盖上了', () => ev(`[...document.querySelectorAll('${at.over}')].some((one) => one.getClientRects().length > 0)`));
+    await sleep(300);
+    near(before.top, (await closed()).top, `${look}：看过效果、没滚，收起后没回到打开前的地方`);
+    // 看着效果时人滚过。
+    before = await lower();
+    await opened();
+    await click('button', '最短');
+    await until('效果盖上了', () => ev(`[...document.querySelectorAll('${at.over}')].some((one) => one.getClientRects().length > 0)`));
+    await sleep(300);
+    const top = () => ev(`[...document.querySelectorAll('${at.over}')].find((one) => one.getClientRects().length > 0).scrollTop`);
+    const was = await top();
+    await flick();
+    assert.ok((await top()) > was + 60, `${look}：效果那一层没滚动：${was} → ${await top()}`);
+    await shot(`panel-return-${look}`);
+    const stayed = await closed();
+    assert.ok(!stayed || Math.abs(stayed.top - before.top) > 60, `${look}：看效果时滚过，收起又跳回去了：${before.top} → ${stayed?.top}`);
+    seen.push(`${look}：打开前 ${Math.round(before.top)}，滚过以后 ${stayed ? Math.round(stayed.top) : '出了屏'}`);
+  }
+  } finally {
+    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  }
+  return seen.join('；');
+});
+
 check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页面后从右上「调整」接着调，节回来、标记回到原处', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');
   await take('最短');
