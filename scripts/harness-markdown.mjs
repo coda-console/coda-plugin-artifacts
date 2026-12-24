@@ -2736,6 +2736,11 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     let brought = await opened();
     assert.ok(brought && Math.abs(brought.top - before.top) > 40, `${look}：打开时没带过去，这一条查不到：${before.top} → ${brought?.top}`);
     near(before.top, (await closed()).top, `${look}：收起后没回到打开前的地方`);
+    // 动过滚轮（手指），哪怕正文一点没挪：也不回去。
+    before = await lower();
+    brought = await opened();
+    await ev(`document.querySelector('${at.scroller}').dispatchEvent(new ${IOS ? 'TouchEvent' : 'WheelEvent'}(${IOS ? "'touchmove'" : "'wheel'"}, { bubbles: true }))`);
+    near(brought.top, (await closed()).top, `${look}：滚轮动过，收起还是跳回去了`);
     // 看着效果、没滚。
     before = await lower();
     await opened();

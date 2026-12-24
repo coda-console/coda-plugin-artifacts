@@ -216,6 +216,9 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     // 换了编辑、预览：等滚动停到原处了按现在的样子画。
     const modes = new MutationObserver(() => requestAnimationFrame(() => effect.redraw()));
     modes.observe(preview, { attributes: true, attributeFilter: ['hidden'] });
+    // 人在正文上滚轮、滑手指：这一趟收起时不回去。只比位置认不出打开后、带过去之前那一下。
+    const flicked = (): void => visit.drop();
+    for (const type of ['wheel', 'touchmove'] as const) page.addEventListener(type, flicked, { capture: true, passive: true });
 
     return {
       openPanel: (id) => openPanel(id),
@@ -240,6 +243,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       },
       stop() {
         modes.disconnect();
+        for (const type of ['wheel', 'touchmove'] as const) page.removeEventListener(type, flicked, { capture: true });
         view.contentDOM.removeEventListener('compositionend', composed);
         clearTimeout(composedSoon);
         withdraw();
