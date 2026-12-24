@@ -170,7 +170,7 @@ export const away = (h) => h.ev(`Boolean(document.querySelector('.ca-chrome.cc-a
  * `text()` 是编辑区里的字，`type`、`caret` 同白板测试台的意思，`onDisk(文件名)` 读盘。回答 [名字, 标题, 做什么] 的清单。
  */
 export function docChromeChecks(h) {
-  const { ev, until, sleep, IOS, open, mode, caret, type, text, shot } = h;
+  const { ev, until, sleep, IOS, open, mode, caret, type, text, shot, remark } = h;
   const tools = chromeTools(h);
   const narrow = () => ev('innerWidth < 640');
   const DOC = '# 发布计划\n\n第一段。\n\n第二段。\n';
@@ -241,6 +241,62 @@ export function docChromeChecks(h) {
       await until('再点换回来', async () => (await away(h)) === before, 2000);
       await mode('编辑');
       return '滚下藏、滚上现、点空白来回换';
+    }], ['chrome-tap-edit', '编辑时点正文只放光标：露着的四角还露着，藏着的还藏着', async () => {
+      await tools.closeAll();
+      await open(`# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`, { shown: null });
+      const { w, h: height } = (await tools.boxes()).page;
+      const x = w / 2;
+      const y = Math.round(height / 2);
+      const caretLine = () => ev(`(() => { const node = getSelection().anchorNode; return (node?.nodeType === 3 ? node.parentElement : node)?.closest('.cm-line')?.textContent ?? ''; })()`);
+      /** 点中间往下的第一行字，等光标落到那一行。 */
+      const tapLine = async () => {
+        const spot = await ev(`(() => { const line = [...document.querySelectorAll('.cm-line')].find((one) => one.textContent && one.getBoundingClientRect().top >= innerHeight / 2);
+          const box = line.getBoundingClientRect(); return { x: Math.round(box.x + 30), y: Math.round(box.y + box.height / 2), text: line.textContent }; })()`);
+        await fingerTap(h, spot.x, spot.y);
+        await until('光标放到点的那一行', async () => (await caretLine()) === spot.text, 3000);
+        await sleep(300);
+      };
+      must(!(await away(h)), '一打开四角就藏着', null);
+      await tapLine();
+      must(!(await away(h)), '编辑时点正文把四角收起来了', null);
+      await drag(h, x, y, 0, -200);
+      await until('往下滚藏起来了', () => away(h), 3000);
+      const top = () => ev(`document.querySelector('.cm-scroller').scrollTop`);
+      await until('正文滚停了', async () => { const was = await top(); await sleep(400); return (await top()) === was; });
+      await tapLine();
+      must(await away(h), '编辑时点正文把四角叫出来了', null);
+      await drag(h, x, y, 0, 120);
+      await until('往上滚回来了', async () => !(await away(h)), 3000);
+      return '露着点一下还露着，藏着点一下还藏着，光标跟着走';
+    }], ['chrome-tap-own', '预览时点勾选框、链接、批注标记不算点空白，点正文才切', async () => {
+      await tools.closeAll();
+      await open(`# 清单\n\n引子在这里。\n\n- [ ] 买纸\n\n[跳到清单](#list)\n\n收尾一段。\n`, { shown: null });
+      await remark('引子在这里', '能不能短一点');
+      await mode('预览');
+      /** 画面上第一个 `selector`（影子树里的也找）的中心。 */
+      const spot = (selector) => until(`画面上有 ${selector}`, () => ev(`(() => {
+        const find = (root) => [...root.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.getClientRects().length)
+          ?? [...root.querySelectorAll('*')].reduce((found, one) => found ?? (one.shadowRoot ? find(one.shadowRoot) : null), null);
+        const box = find(document)?.getBoundingClientRect();
+        return box ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } : null;
+      })()`), 3000);
+      const tap = async (selector) => {
+        const at = await spot(selector);
+        const before = await away(h);
+        await fingerTap(h, at.x, at.y);
+        await sleep(600);
+        return (await away(h)) !== before;
+      };
+      for (const [what, selector] of [['勾选框', '.md-preview .md-check'], ['链接', '.md-preview a'], ['批注标记', '[data-mark]']]) {
+        must(!(await tap(selector)), `点${what}把四角切换了`, null);
+      }
+      await spot('[data-comment-card]');
+      await h.escape();
+      await until('批注气泡收起', () => ev(`(() => { const has = (root) => Boolean(root.querySelector('[data-comment-card]')) || [...root.querySelectorAll('*')].some((one) => one.shadowRoot && has(one.shadowRoot)); return !has(document); })()`), 3000);
+      // 对照：同样一下点在正文上是要切的。
+      must(await tap('.md-preview h1'), '点正文没有切换', null);
+      must(await tap('.md-preview h1'), '再点正文没有切回来', null);
+      return '勾选框、链接、批注标记点了不切；正文点一下换一次';
     }]] : []),
   ];
 }

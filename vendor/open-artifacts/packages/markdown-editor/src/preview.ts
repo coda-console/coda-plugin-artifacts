@@ -57,6 +57,8 @@ function checkboxes(root: DocumentFragment): void {
     first.nodeValue = first.nodeValue!.slice(found[0].length);
     const box = document.createElement('span');
     box.className = 'md-check';
+    // 手机上点它不算点空白（外框的规矩）。
+    box.setAttribute('data-ca-own', '');
     box.setAttribute('role', 'img');
     box.setAttribute('aria-label', found[1] === ' ' ? '未完成' : '已完成');
     box.textContent = found[1] === ' ' ? '☐' : '☑';
