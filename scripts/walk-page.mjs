@@ -198,9 +198,15 @@ function install(config, rootOf) {
       if (one.disabled || one.zone === 'content' && one.kind !== 'pin') continue;
       const el = byId.get(one.id);
       const { x, y, w, h } = one.rect;
-      const reach = (dx, dy) => mine(el, deepHit(x + w / 2 + dx, y + h / 2 + dy));
-      const tall = h >= min - 0.5 || (reach(0, -min / 2 + 1) && reach(0, min / 2 - 1));
-      const wide = w >= min - 0.5 || (reach(-min / 2 + 1, 0) && reach(min / 2 - 1, 0));
+      // 热区可以比看得见的大，也可以偏在一边（靠子元素撑出去的）：绕自己的中心、绕连子元素一起的中心，有一处够就算够。
+      const around = [el, ...every(el)].map((one) => one.getBoundingClientRect()).filter((r) => r.width && r.height);
+      const centres = [
+        [x + w / 2, y + h / 2],
+        [(Math.min(...around.map((r) => r.left)) + Math.max(...around.map((r) => r.right))) / 2, (Math.min(...around.map((r) => r.top)) + Math.max(...around.map((r) => r.bottom))) / 2],
+      ];
+      const reaches = (dx, dy) => centres.some(([cx, cy]) => mine(el, deepHit(cx - dx, cy - dy)) && mine(el, deepHit(cx + dx, cy + dy)));
+      const tall = h >= min - 0.5 || reaches(0, min / 2 - 1);
+      const wide = w >= min - 0.5 || reaches(min / 2 - 1, 0);
       // 在能滚的地方滚出去一半的不量。
       const cut = scroller(el) && (clip(el).h < h - 1 || clip(el).w < w - 1);
       if ((!tall || !wide) && !cut) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);

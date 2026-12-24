@@ -21,6 +21,8 @@ export const PLANTS = [
   { rule: '横向溢出', put: [layer('<div style="width:400px;height:20px">很宽</div>', 'left:40px;top:120px;width:120px;height:60px')] },
   { rule: '互相压住', put: [layer(button('甲', '', 'position:absolute;left:0;top:0;width:80px;height:48px') + button('乙', '', 'position:absolute;left:30px;top:10px;width:80px;height:48px'))] },
   { rule: '点按太小', put: [layer(button('小', '', 'width:14px;height:14px;padding:0'))] },
+  // 反过来：看得见的小、热区靠子元素偏着撑够了的，不许红。
+  { rule: '点按太小', as: '（偏着的热区不算）', not: true, about: /偏/, put: [layer(button('偏', '', 'position:absolute;left:30px;top:60px;width:22px;height:22px;padding:0').replace('>偏</button>', '>偏<b style="position:absolute;left:-11px;top:-28px;width:44px;height:44px"></b></button>'))] },
   { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
   { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
   { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },
@@ -75,7 +77,8 @@ export async function selftest({ open, start, touch }) {
       else await walker.act(target ? { kind: 'click', target, focus: '' } : plant.esc ? { kind: 'esc', focus: '' } : plant.blank ? { kind: 'blank', at, focus: '' } : { kind: 'swipe', at, dy: -80, focus: '' }, state);
     } else await walker.look(state);
     const reds = [...report.reds.values()];
-    const caught = reds.some((one) => one.rule === plant.rule && (!plant.about || plant.about.test(one.what)));
+    // `not`：这一样本来没毛病，认出来反而是查法错了。
+    const caught = reds.some((one) => one.rule === plant.rule && (!plant.about || plant.about.test(one.what))) !== Boolean(plant.not);
     results.push({ rule: `${plant.rule}${plant.as ?? ''}`, caught, seen: [...new Set(reds.map((one) => one.rule))] });
     await session.close();
   }
