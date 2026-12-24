@@ -1077,7 +1077,8 @@ try {
     }).catch(async (error) => { throw new Error(`${error.message}：模块 ${expected.join(' ')}；编辑器 ${(await shownIds()).join(' ')}`); });
     return `编辑器和模块都是这 ${shown.length} 个元素`;
   };
-  const waitRendered = () => until(`编辑器画出 ${fixtureItems} 个元素`, async () => (await evaluate(viewContext, "document.querySelectorAll('#root [data-wb-id]').length").catch(() => 0)) >= fixtureItems, 20_000);
+  // 画出来了：元素都在，「正在打开白板…」的罩子也撤了。罩子不透明、盖着整个画面（最多 1.5 秒），元素进了 DOM 就去点，点到的是罩子。
+  const waitRendered = () => until(`编辑器画出 ${fixtureItems} 个元素`, async () => (await evaluate(viewContext, "document.querySelector('#root [data-wb-veil]') ? 0 : document.querySelectorAll('#root [data-wb-id]').length").catch(() => 0)) >= fixtureItems, 20_000);
   const waitSaved = () => until('栏上显示「已保存」', async () => (await statusText()) === '已保存' && '已保存', 5000)
     .catch(async (error) => { throw new Error(`${error.message}（现在是「${await statusText()}」）`); });
 
@@ -2382,8 +2383,6 @@ try {
         __codaArtifacts.sync?.connected`));
       await until('默认发给本会话', () => evaluate(viewContext, `openartifacts.use('recipients').then((one) => one.get().chosen === ${JSON.stringify(session)})`));
       await waitRendered();
-      // 元素已在 DOM 里时，首屏遮罩仍可能挡住缩放菜单，编辑器也还处于 inert 状态。
-      await until('白板可以交互', () => evaluate(viewContext, "!document.querySelector('#root [data-wb-veil]')"));
       await until('只留一条事件流', () => net.streams.size === 1);
     };
     const checkSecond = async () => {
@@ -2615,7 +2614,7 @@ try {
       return `首页照常打开，页面没有重新载入；诊断里记了清不掉；「上次打开」仍是 ${last}`;
     } finally {
       net.refuseForget = false;
-      await openSampleFromEntry();
+      await backToBoard();
     }
   });
 
