@@ -1,7 +1,7 @@
 // 编辑器要的全部能力（OA 能力契约 1.8.0，runtime/src/capabilities.ts）。createCapabilities 回答「能力名 → 命名空间」，交给 runtime.mjs 的 installRuntime。
 // - db：接插件模块的缓冲层（db.mjs）。整份文字的格式不给，用 text。
 // - text（OA 契约之外，我们加的）：一份文字怎么在人打字、别人同时改时不丢字（text.mjs）。
-// - words（OA 契约之外，我们加的）：指着几个字的算法（text-comments.mjs 的 textTools）。白板用。
+// - words（OA 契约之外，我们加的）：指着几个字的算法（words.mjs 的 textTools）。白板用。
 // 编辑器拿到哪几项由格式说明定（formats/ 的 capabilities）；只有一种格式要的（proposals、text、words）由它的 connect 接上，这里不引。
 // - comments：接模块里的批注（comments.mjs）；发给 agent 由模块经 coda.tell 发到外壳选定的会话。
 // - agent：外壳选定的会话（默认是这一页的会话）。可用（available），不唤醒（wakesIdle 为 false：coda.tell 是知会，会话下一轮才读到），不跟踪请求。

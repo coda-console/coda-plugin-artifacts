@@ -422,7 +422,9 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   await visit('demo.board.json');
   await until('白板画出来', () => ev(`Boolean(document.querySelector('[data-element-id], .wb-element, #root canvas, #root svg'))`), 20_000);
   await saved();
-  assert.equal(requested('/view/editor-markdown/') + requested('capabilities/text') + requested('/view/lib/text/'), 0, '打开白板时取了文档的东西');
+  assert.equal(requested('/view/editor-markdown/') + requested('capabilities/text'), 0, '打开白板时取了文档的东西');
+  // 指着几个字的算法两边共用（capabilities/words.mjs 引的那几份）。
+  assert.deepEqual(net.paths.filter((path) => path.startsWith('/view/lib/text/') && !/\/(anchor|compare|diff|fuzzy)\.mjs$/.test(path)), [], '打开白板时取了文档的东西');
   const look = () => ev(`JSON.stringify([getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).overflow, getComputedStyle(document.getElementById('root')).overflow])`);
   const board = await look();
   const chromes = () => ev(`document.querySelectorAll('.ca-chrome').length`);
@@ -2883,7 +2885,7 @@ check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页
   await fold();
   await until('标记收掉', async () => !(await markIds()).includes(thread));
   await openFromList(thread);
-  assert.ok((await cards()).some((card) => card.includes('原文已改动')), '没说原文改过了');
+  await until('气泡写明原话改掉了', async () => /^原来说的是「[^」]*影响办公[^」]*」，这几个字已经改掉了$/.test((await each('[data-comment-said]')).join()));
   await visit(name);
   await shownIs(shortest(PANEL_DOC));
   await mode('编辑');

@@ -57,7 +57,7 @@ export const board = Object.freeze({
   conflictNotice: (event) => `外部改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`,
   proposal,
   async connect({ id, session, comments }) {
-    const [{ connectProposals }, { textTools }, format] = await Promise.all([import('../capabilities/proposals.mjs'), import('../capabilities/text-comments.mjs'), proposal()]);
+    const [{ connectProposals }, { textTools }, format] = await Promise.all([import('../capabilities/proposals.mjs'), import('../capabilities/words.mjs'), proposal()]);
     // words：指着便签里几个字、表格一格时的那套算法，和文档的批注是同一份。
     return { proposals: connectProposals({ id, session, format, comments: comments.capability }), words: { capability: textTools } };
   },

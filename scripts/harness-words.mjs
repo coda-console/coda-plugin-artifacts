@@ -216,6 +216,14 @@ export async function wordsChecks(h) {
     await h.key('Enter', 'Enter', 13);
     return until(`「${words}」发出去了`, async () => (await h.comments.list(fileId)).threads.find((one) => !before.has(one.id)));
   };
+  /** 发完气泡随后自己开：等它来了再按 Esc 收掉，不然收早了它过后盖在画布上。 */
+  const closeSent = async (words) => {
+    await until('发完气泡开了', () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.innerText.includes(${JSON.stringify(words)}))`));
+    await until('气泡收掉', async () => {
+      await ui.escape();
+      return !(await h.deepHas('[data-comment-card]'));
+    });
+  };
   const threadNow = async (id) => (await h.comments.list(fileId)).threads.find((one) => one.id === id);
   const cell = (row, col) => `#root td[data-wb-row="${row}"][data-wb-col="${col}"]`;
   const finger = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] }, h.viewInput());
@@ -291,7 +299,7 @@ export async function wordsChecks(h) {
     const first = await send('这个数对吗');
     must(first.location.part === 'rows/r2/c2' && !first.location.text, '整格的位置不对', first.location);
     await until('格子整格亮着', () => ev(`Boolean(document.querySelector('#root td[data-wb-row="r2"][data-wb-col="c2"][data-wb-said]'))`));
-    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await closeSent('这个数对吗');
 
     // 批注模式只有一条进法：打开「单键快捷键」以后按 C，手机上没有。
     let second = null;
@@ -312,7 +320,9 @@ export async function wordsChecks(h) {
         must((await composing()).includes('的「第 3 行 · 月份」'), '点的格子不对', await composing());
         second = await send('四月呢');
         must(second.location.part === 'rows/r3/c1' && !second.location.text, '批注模式点格子记得不对', second.location);
-        for (let i = 0; i < 4; i += 1) await ui.escape();
+        await closeSent('四月呢');
+        // 再按才出批注模式。
+        for (let i = 0; i < 3; i += 1) await ui.escape();
       } finally {
         await letters();
       }
