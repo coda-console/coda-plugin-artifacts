@@ -632,9 +632,10 @@ step('在画面里选：登记了才有这一颗；点中叠着的两样，游�
   await screen.click(...SPOTS.both);
   await until('游戏照常收到', async () => { const heard = await screen.evaluate('window.heard'); return ['stage pointerdown', 'window pointerup', 'document click'].every((one) => heard.includes(one)); });
   assert.deepEqual(await rowsWith('tn-picked'), ['shake', 'hitstop'], '没在选的时候点画面，参数页跟着动了');
-  await click('[data-key="trail"] .tn-name');
+  // 「说一句」贴在点到的几行下面，压着紧挨着的那一行：点远一点的。
+  await click('[data-key="offset"] .tn-name');
   await until('点了别的行，名字收了', async () => (await names()).length === 0);
-  await click('[data-key="trail"] .tn-name');
+  await click('[data-key="offset"] .tn-name');
 });
 
 step('链接、子页、对话框上也点得到，它们自己一下都没收到；下一次照常', async () => {
