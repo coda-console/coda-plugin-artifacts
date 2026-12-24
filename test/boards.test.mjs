@@ -317,3 +317,49 @@ test('最近改过的：一个都没登记过时是空的', async () => {
   const { handler } = await start();
   assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [] });
 });
+
+test('晚到的旧请求不能覆盖另一个页面的选择或清除记录，进程重启也一样', async () => {
+  const env = await start();
+  const { handler, state, mock } = env;
+  const a = await open(env, 's1', 'a.board.json');
+  const b = await open(env, 's1', 'b.board.json');
+  const stamp = (n) => ({ at: 1000 + n, page: n % 2 ? 'a' : 'b' });
+  await post(handler, '/remember', { session: 's1', id: b, order: stamp(3) });
+  await post(handler, '/forget', { session: 's1', order: stamp(2) });
+  assert.deepEqual((await post(handler, '/last', { session: 's1' })).body, { path: 'b.board.json' });
+  await post(handler, '/forget', { session: 's1', order: stamp(4) });
+  const restarted = boardsHandler(mock.host, SAMPLE, state);
+  await post(restarted, '/remember', { session: 's1', id: a, order: stamp(1) });
+  assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: null });
+  await post(restarted, '/remember', { session: 's1', id: a, order: stamp(5) });
+  assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: 'a.board.json' });
+});
+
+test('「上次打开」的先后隔着页、隔着设备：钟差几秒，晚到的旧请求认得出；快了很多的，几秒以后就挡不住别人；同一页总照它自己的先后', async () => {
+  const env = await start();
+  const { state, mock } = env;
+  const [a, b, c] = [await open(env, 's1', 'a.board.json'), await open(env, 's1', 'b.board.json'), await open(env, 's1', 'c.board.json')];
+  let now = 10_000;
+  const handler = boardsHandler(mock.host, SAMPLE, state, { now: () => now });
+  const remember = (id, at, page) => post(handler, '/remember', { session: 's1', id, order: { at, page } });
+  const last = async () => (await post(handler, '/last', { session: 's1' })).body.path;
+  // 这台快 2 秒。页面重新载入过：新页的先到，旧页那一次卡在路上，后到。
+  await remember(b, 12_500, 'new');
+  now = 10_600;
+  await remember(a, 12_000, 'old');
+  assert.equal(await last(), 'b.board.json');
+  // 这台快一分钟。
+  now = 20_000;
+  await remember(a, 80_002, 'fast');
+  now = 20_500;
+  await remember(b, 80_001, 'fast');
+  assert.equal(await last(), 'a.board.json', '同一页晚到的旧动作');
+  now = 26_000;
+  await remember(c, 26_000, 'right');
+  assert.equal(await last(), 'c.board.json', '别的设备后来选的');
+  await remember(b, 25_900, 'other');
+  assert.equal(await last(), 'c.board.json', '别的页晚到的旧动作');
+  now = 27_000;
+  await remember(b, 87_000, 'fast');
+  assert.equal(await last(), 'b.board.json');
+});

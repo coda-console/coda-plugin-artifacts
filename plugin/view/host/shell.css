@@ -49,12 +49,15 @@ html body #root {
   cursor: pointer;
 }
 
-#ca-diagnostics button:hover,
-#ca-gone button:hover,
-#ca-leave button:hover,
-#ca-unsent button:hover,
-#ca-reload button:hover {
-  background: var(--ca-hover);
+/* 触屏上点完悬停不走，灰底看着像选中：只给真有指针的。 */
+@media (hover: hover) {
+  #ca-diagnostics button:hover,
+  #ca-gone button:hover,
+  #ca-leave button:hover,
+  #ca-unsent button:hover,
+  #ca-reload button:hover {
+    background: var(--ca-hover);
+  }
 }
 
 #ca-diagnostics[hidden],

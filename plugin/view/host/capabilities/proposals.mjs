@@ -29,7 +29,7 @@
 //   批注那一份从 comments 能力来（格式换过锚的给换过的那一个），关了、重开了批注清单变了，清单也跟着变、通知 onChange。
 // - see：人看过一块面板了，记到模块里。没记上不打扰人，蓝点还在，下次打开再记。
 // - askRedo：在面板那条批注里替人发一句请助手重做，再发给助手（现成的回复和「发给助手」）。回答送没送到；进行中的再点是同一次，
-//   那句话已经在最后、也送到过的不再发；话记下了没送到的，再点只补送。
+//   按消息编号和收件人认送达；话记下了但没送给这次收件人的，再点只补送。
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
 import { isEnabled, troubleWords } from '../../../lib/proposal/schema.mjs';
@@ -96,7 +96,7 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
  *   notReady、lagging、stale、offline、locked、refused）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
-export function connectProposals({ id, session, format, comments = null, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+export function connectProposals({ id, session, format, comments = null, target = () => session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
   const base = `files/files/${id}`;
   const { words } = format;
   const controller = new AbortController();
@@ -290,20 +290,23 @@ export function connectProposals({ id, session, format, comments = null, spawn =
       .finally(() => telling.delete(key));
   }
 
-  async function redo(proposalId) {
+  async function redo(proposalId, to, send) {
     const thread = proposals.find((one) => one.id === proposalId)?.thread;
     if (!thread || !comments) return false;
     try {
       // 现问模块，不用手里那份：上一次记下的那句话可能还没经事件流回来。
       const found = (await read('comments')).threads.find((one) => one.id === thread);
       if (found?.status !== 'open') return false;
-      const last = found.messages.at(-1);
-      if (last?.author?.kind !== 'person' || last.text !== REDO_WORDS) await comments.reply(thread, REDO_WORDS);
-      else {
-        const sent = (await read('deliveries')).threads[thread];
-        if (sent?.result === 'told' && sent.at >= last.at) return true;
+      let last = found.messages.at(-1);
+      if (last?.author?.kind !== 'person' || last.text !== REDO_WORDS) {
+        const posted = await comments.reply(thread, REDO_WORDS);
+        last = posted.messages.at(-1);
+      } else if (last.id) {
+        const filter = new URLSearchParams({ thread, to, messageId: last.id });
+        const sent = (await read(`deliveries?${filter}`)).threads[thread];
+        if (sent?.result === 'told' && sent.to === to && sent.messageId === last.id) return true;
       }
-      await comments.sendToAgent(thread);
+      await send(thread, { to, messageId: last?.id });
       return true;
     } catch {
       return false;
@@ -329,8 +332,14 @@ export function connectProposals({ id, session, format, comments = null, spawn =
       await within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposalId)}/seen`, {}, { signal })).catch(() => {});
     },
     askRedo(proposalId) {
-      let going = redoing.get(proposalId);
-      if (!going) redoing.set(proposalId, (going = redo(proposalId).finally(() => redoing.delete(proposalId))));
+      const prepared = comments?.prepareSend?.();
+      const to = prepared?.to ?? target();
+      const key = JSON.stringify([proposalId, to]);
+      let going = redoing.get(key);
+      if (!going) {
+        const send = prepared?.send ?? ((thread, options) => comments.sendToAgent(thread, options));
+        redoing.set(key, (going = redo(proposalId, to, send).finally(() => redoing.delete(key))));
+      }
       return going;
     },
     version: () => head,

@@ -8,8 +8,9 @@
  * come from the agent: untrusted, rendered as text.
  */
 
-import { createContext, useContext, useId, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { Button } from './cds/cds.tsx';
 
 /** The panel's drags: whoever listens is told when one starts and ends. */
@@ -38,6 +39,11 @@ function useDragOver(disabled: boolean, onAt: (x: number, y: number) => void, sc
   // A finger on something the panel scrolls past: where it landed, until it has gone far enough to tell which way.
   const landed = useRef<{ x: number; y: number } | null>(null);
   const hold = useContext(Holding);
+  useLayoutEffect(() => () => {
+    if (pointer.current !== null && landed.current === null) hold(false);
+    pointer.current = null;
+    landed.current = null;
+  }, [disabled, hold]);
   const take = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
     onAt(clamp((event.clientX - box.left) / box.width, 0, 1), clamp((event.clientY - box.top) / box.height, 0, 1));
@@ -103,6 +109,7 @@ function Slider({ control, value, disabled, onChange }: ControlProps<'slider', n
   // Fine steps are for dragging: an arrow key moves at least a hundredth of the range.
   const keyStep = Math.max(1, Math.round((max - min) / 100 / step)) * step;
   const key = (event: ReactKeyboardEvent): void => {
+    if (isComposingKey(event.nativeEvent)) return;
     const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[event.key];
     const next = by !== undefined ? value + by * keyStep * (event.shiftKey ? 10 : 1) : { Home: min, End: max }[event.key];
     if (next === undefined || disabled) return;
@@ -144,6 +151,7 @@ function Pad({ control, value, disabled, onChange }: ControlProps<'pad', { x: nu
   // Up is more: `y` runs from the bottom end to the top end.
   const drag = useDragOver(disabled, (left, top) => onChange({ x: round(left), y: round(1 - top) }));
   const key = (axis: 'x' | 'y') => (event: ReactKeyboardEvent): void => {
+    if (isComposingKey(event.nativeEvent)) return;
     const by = event.shiftKey || event.key.startsWith('Page') ? 0.1 : 0.02;
     const horizontal = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     const vertical = { ArrowDown: -1, ArrowUp: 1, PageDown: -1, PageUp: 1 }[event.key];
@@ -243,6 +251,7 @@ function Stepper({ control, value, disabled, onChange }: ControlProps<'stepper',
           aria-valuemax={max}
           aria-valuenow={value}
           onKeyDown={(event) => {
+            if (isComposingKey(event.nativeEvent)) return;
             const by = { ArrowUp: step, ArrowRight: step, ArrowDown: -step, ArrowLeft: -step }[event.key];
             const next = by !== undefined ? value + by : event.key === 'Home' ? min : event.key === 'End' ? max : undefined;
             if (next === undefined || disabled) return;

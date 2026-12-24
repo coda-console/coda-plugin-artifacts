@@ -8,6 +8,22 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：外框接线修复，没写过的文档打开就是编辑
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts`、`collab/cds/{comments,tune-block}.css`（连同 `comments-css.ts`）、`cds/cds.tsx`，`markdown-editor/src/styles.css` | 悬停的样子只给真有指针的，触屏上点完不留灰底；iPhone 右下那一颗的图标摆正（「层」里每行一颗的样式不再用到它身上）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`whiteboard-editor/src/collab/CommentPins.tsx` | 圈起来的一片，批注卡片贴着整片摆，不盖住角上拉大小的那一颗（`drawnArea`）。 |
+| `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 贴着出的那一层按谁放上去的来挂和收，换掉别人时先叫它收尾；切面板名字后焦点还在；进旧版本时收起开着的块，右上点开先回到现在；底边三颗再点的办法；组字时的键不当回车、Esc；程序滚的不算；按着的控件被换掉、触摸被取消都算松手；藏着的时候内容变短、滚不出来了就自己回来。 |
+| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片只收自己那一张；组字时的 Esc、回车留给输入法；写到一半的再打开，光标在最后。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 拉大圈起来的那一片，写着的字跟着走（`resizeDraft`）。 |
+| `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 「想怎么调」里没发的字和批注草稿一样按文件存（`localDrafts`），发出去只清发的那一段；控件拿掉时放开拖动，旧控件动不了新面板；组字时的键不当快捷键。 |
+| `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`chrome/bottom.ts`、`collab/EmptyBoard.tsx` | 画笔、形状、图片再点的办法；链接那一格、空白板的提示不认组字时的键；接上「想怎么调」的草稿。 |
+| `markdown-editor/src/chrome/find.ts`、`tune.tsx` | 查找只收自己那一层；接上「想怎么调」的草稿。 |
+| `markdown-editor/src/opening.ts`（新）、`document.tsx`、`preview.ts` | 除了标题什么都没写的文档打开就是编辑；人切过预览、编辑的照人的来（只记在这一页里）。 |
+
 ## 2026-12-24：「显示批注标记」搬到右上，一颗眼睛
 
 路径相对 `packages/`。
@@ -18,6 +34,13 @@
 | `editor-kit/src/collab/comments.ts` | 从列表点开已经开着的那一条也算点开，藏着的标记回来。 |
 | `markdown-editor/src/chrome/talk.tsx`、`chrome/editor.ts`、`document.tsx`、`main.ts` | 有可藏的标记或正藏着时才交开关。 |
 | `whiteboard-editor/src/chrome/talk.tsx`、`collab/CommentPins.tsx` | 同上；藏起来时只藏标记，开着的气泡留着。 |
+
+## 2026-12-24：恢复和批注发送绑定发起时的内容
+
+- `runtime/src/capabilities.ts`、`editor-kit/src/collab/version-viewer.ts`、`whiteboard-editor/src/services/old-version.ts`：恢复使用同一份列表返回的版本和版本头。
+- `markdown-editor/src/{paragraphs,old-version,document,main}`、`markdown-editor/src/chrome/{editor,tools}.ts`：旧段与同位置的新段落不像时，在选中条确认替换或留两段。
+- `editor-kit/src/collab/comments.ts`、`editor-kit/src/tune/dock.ts`、两个编辑器的 `tune.tsx`：新建、回复、编辑后发送固定文件和收件人；全部发给助手、挪标记失败后重取的列表，换了文件就不再放进来。请重做的状态按收件人显示。
+- 方案采纳前后的等待、白板旧版本收尾与建议发送回执核对原来的文件，避免操作换页后新挂上的编辑器。图片选择器随白板卸下，迟到的系统选择事件不再导入。
 
 ## 2026-12-24：气泡里画面板的那套代码删掉
 

@@ -160,7 +160,7 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
       onKeyUp={stop}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key !== 'Escape') return;
+        if (isComposingKey(event.nativeEvent) || event.key !== 'Escape') return;
         if (closeMenus()) {
           event.preventDefault();
           return;
@@ -171,7 +171,7 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
           event.preventDefault();
           return;
         }
-        if (!event.defaultPrevented && !isComposingKey(event.nativeEvent) && onEscape?.()) event.preventDefault();
+        if (!event.defaultPrevented && onEscape?.()) event.preventDefault();
       }}
     >
       <CdsRootContext.Provider value={{ container: portal, dark }}>

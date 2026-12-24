@@ -112,12 +112,20 @@ export function CommentPins() {
     },
     [drawn, measures, board.zoom],
   );
+  const drawnArea = useCallback(
+    (anchor: BoardAnchor): Box | null => {
+      if (isCommentDraft(anchor)) return 'w' in anchor.at ? anchor.at : null;
+      const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom);
+      return at?.rect && !at.ids ? at.rect : null;
+    },
+    [drawn, measures, board.zoom],
+  );
   // A dragged pin lands on the element under its tip, at that point.
 
   if (previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAtBoard} agent={agent} aside={tuning || hidden} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} drawnArea={drawnArea} anchorAt={anchorAtBoard} agent={agent} aside={tuning || hidden} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
     </div>
   );
 }

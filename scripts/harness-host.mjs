@@ -41,7 +41,8 @@ events.addEventListener('open', () => { if (!frame.getAttribute('src')) frame.sr
 </script></body></html>`;
 
 // 注入入口 <head> 最前的桥（真实客户端的 PluginViewDocument.runtime 的子集：call、reply、模块消息、window.coda）。
-const bridge = ({ origin, session, platform, args }) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state;
+// `state`：上一页最后存的那一格（真实客户端留在 App 的内存里，换一页还取得回来）。
+const bridge = ({ origin, session, platform, args, state }) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state=${JSON.stringify(state ?? undefined)};
 const call=(method,params)=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});host.postMessage({codaView:'call',id,method,params:params??null},'*');});
 window.addEventListener('message',event=>{const data=event.data;if(event.source!==host||!data||typeof data.codaView!=='string')return;event.stopImmediatePropagation();
 if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.delete(data.id);'error' in data?p.reject(new Error(data.error)):p.resolve(data.value);return;}
@@ -64,9 +65,9 @@ const proto=Object.getPrototypeOf(crypto);for(const key of ['randomUUID','subtle
 if(window.isSecureContext)Object.defineProperty(window,'isSecureContext',{value:false});})();`;
 
 /** 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制）。`args` 是视图的打开参数（{ path } 等）。 */
-export function entryHtml(html, { origin, session, platform, args = null, limits = false }) {
+export function entryHtml(html, { origin, session, platform, args = null, limits = false, state = null }) {
   const policy = VIEW_POLICY.replaceAll('coda-view:', origin);
-  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args })}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
+  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args, state }).replaceAll('</', '<\\/')}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
 }
 
 /**

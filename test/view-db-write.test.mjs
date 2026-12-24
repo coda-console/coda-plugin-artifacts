@@ -386,6 +386,37 @@ test('攒着还没发，页面就没了：下次打开补上，别人看得到�
   assert.equal(d.client.kept, null);
 });
 
+test('人选了放弃再换文件：卸下时最后那几处不再送出去，底也清了，下次打开不会补回来', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open();
+  page.type('e3', { text: '不要了' });
+  await waitFor(() => d.client.entries()[0]?.steps.length >= 1, '留了底');
+  page.unsent.discard(d.id);
+  page.leave();
+  await page.live.flush().catch(() => {});
+  page.db.close();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(d.net.writes.length, 0);
+  assert.equal(d.client.kept, null);
+  const next = await d.open();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(next.told, []);
+  assert.notEqual((await d.now('e3')).text, '不要了');
+});
+
+test('放弃了却没走成（重新打开被挡）：改动还在编辑器里，接着存、接着留底', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open();
+  page.type('e3', { text: '还是要的' });
+  const undo = page.unsent.discard(d.id);
+  await page.live.flush().catch(() => {});
+  assert.equal(d.client.kept, null);
+  undo();
+  assert.equal(d.client.entries().length, 1);
+  await waitFor(async () => (await d.now('e3')).text === '还是要的', '自己再试，写进去了');
+  await waitFor(() => d.client.kept === null, '底清掉');
+});
+
 test('写着的时候底里只有改动：别的元素、没改的字段都不在；交上了就清', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);
   const page = await d.open();

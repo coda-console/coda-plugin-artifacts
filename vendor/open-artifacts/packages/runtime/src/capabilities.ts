@@ -591,6 +591,10 @@ export interface CommentMessage {
 
 /** What {@link CommentsCapability.sendToAgent} takes besides the thread. */
 export interface CommentSendOptions {
+  /** Coda Artifacts: override the recipient using the choice captured when the action started. */
+  to?: string;
+  /** Coda Artifacts: the exact redo message this delivery is checking. */
+  messageId?: string;
   /**
    * The newest message does not ask the agent (no `@agent`) but goes to it because it took part in the thread: it
    * decides whether to answer, and the thread keeps its status.
@@ -690,6 +694,8 @@ export interface CommentsCapability {
   remove(threadId: string, messageId?: string): Promise<void>;
   /** Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). */
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
+  /** Coda Artifacts: capture this file, the recipient and view before an action awaits another request. */
+  prepareSend?(): { to: string; send(threadId: string, options?: CommentSendOptions): Promise<CommentThread> };
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
   /**
@@ -1280,6 +1286,8 @@ export interface HistoryNotice {
 
 /** What {@link HistoryCapability.list} answers. */
 export interface HistoryListing {
+  /** Coda Artifacts: head from the same snapshot as versions. */
+  current?: number;
   /** Newest first. */
   versions: HistoryVersion[];
   /** The viewer's notices, newest first. */
@@ -1325,7 +1333,7 @@ export interface HistoryChangeEvent {
  */
 export interface HistoryCapability {
   /** Every kept version (newest first) and the viewer's notices. */
-  list(): Promise<HistoryListing>;
+  list(options?: { scope?: 'all' | 'session' }): Promise<HistoryListing>;
   /** Every path as it was right after version `n`, with its hash and size. */
   files(n: number): Promise<FileListing>;
   /** A text file (or a document's JSON) as it was right after version `n`; rejects `not_found`. */
@@ -1338,7 +1346,7 @@ export interface HistoryCapability {
    * Brings version `n` back: every path (default) or only `paths`. Rejects
    * `not_writer` for readers, `not_found` for a version no longer kept.
    */
-  restore(n: number, paths?: string[]): Promise<HistoryRestoreResult>;
+  restore(n: number, paths?: string[], current?: number): Promise<HistoryRestoreResult>;
   /**
    * Coda Artifacts: the versions after `n` from everyone (the list's scope does not narrow it), newest first, so a
    * preview can say who made the changes a restore of `n` would undo.

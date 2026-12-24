@@ -67,26 +67,32 @@ export function leaveNotice({ info, status, waiting, voided = false, file = '白
  *   `ask({ text, choices: [{ id, label, run }] })` 交给外壳画，选定之前不跳；`ask(null)` 收起；
  * - refresh()：保存状态变了，确认还开着（或在等保存）就重新看一遍；
  * - cancel()：收起确认和提示，作废在等的。
+ * 人选了「放弃改动，现在重新打开」，跳之前调 `discard()`（把给这些改动留的底清掉，不然新的一页又补回来）；它回答的函数在没走成时调，改动还在，接着留底。
  * `status()` 是现在的保存状态文字，写进确认里；`file()` 是打开的这种文件怎么叫。
  */
-export function reloader({ location, entry, show, ask = () => {}, unsaved = () => null, status = () => '', file = () => '白板', setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function reloader({ location, entry, show, ask = () => {}, unsaved = () => null, status = () => '', file = () => '白板', discard = () => () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let timer = null;
+  let undiscard = null; // 放弃了改动、还没走成
   let leaving = null; // 确认还开着（或在等保存）时：{ waiting, voided }；新的一次开始、跳了、取消都清掉
   const cancel = () => {
     clearTimer(timer);
     timer = null;
     if (leaving) ask(null);
     leaving = null;
+    undiscard?.();
+    undiscard = null;
     show(null);
   };
-  const reopen = () => {
+  const go = (loses) => {
     cancel();
+    if (loses) undiscard = discard();
     location.replace(entry);
     timer = setTimer(() => {
-      timer = null;
-      show({ text: STUCK_TEXT, again: reopen });
+      cancel();
+      show({ text: STUCK_TEXT, again: confirmReopen });
     }, STUCK_MS);
   };
+  const reopen = () => go(false);
   // 按保存状态现在的样子画确认；等保存的保存好了就跳。
   const render = () => {
     const info = unsaved();
@@ -97,23 +103,25 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
       mine.voided = true;
     }
     const { text, choices } = leaveNotice({ info, status: status(), waiting: mine.waiting, voided: mine.voided, file: file() });
+    const loses = mine.waiting || (info !== null && losingOf(info).length > 0); // 和 leaveNotice 的「放弃改动」是同一个条件
     const runs = {
       wait: () => { mine.waiting = true; mine.voided = false; render(); },
-      discard: reopen,
+      discard: () => go(loses),
       cancel,
     };
     // 被新的一次取代、已经收起的确认，按钮即使还被点到也什么都不做。
     ask({ text, choices: choices.map((choice) => ({ ...choice, run: () => (leaving === mine ? runs[choice.id]() : undefined) })) });
   };
+  function confirmReopen() {
+    cancel();
+    if (!unsaved()) return reopen();
+    leaving = { waiting: false, voided: false };
+    return render();
+  }
   return {
     reopen,
     cancel,
-    confirmReopen() {
-      cancel();
-      if (!unsaved()) return reopen();
-      leaving = { waiting: false, voided: false };
-      return render();
-    },
+    confirmReopen,
     refresh() {
       if (leaving) render();
     },
@@ -125,13 +133,13 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
  * - ask(state|null)：{ text, choices: [{ id, label, run }] }，选项没变时只换文字（外壳的确认条）；
  * - unsaved()、status()：同 reloader，存不下时把现在的保存状态（含原因）写进话里；
  * - check(path, signal)：让模块打开一次、取一次快照，打不开就抛错；
- * - go(target)：当场换过去（卸掉现在的、在同一页挂新的）；
+ * - go(target, loses)：当场换过去（卸掉现在的、在同一页挂新的）；loses 为真是人选了「放弃改动，照样换」；
  * - note({ step, label, waitedMs?, error? })：存进诊断。一次换文件每种只记一次；
  * - nameOf(path)、file()：怎么称呼。
  * 回答 { to, refresh, cancel, busy }。
  */
 export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (path) => path, status = () => '', file = () => '白板', now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let job = null; // { target, since, phase, forced, blocked, checked, noted, controller, timer }
+  let job = null; // { target, since, phase, forced（不再看保存状态）, loses（选了放弃改动）, blocked, checked, noted, controller, timer }
   const stopTick = () => {
     clearTimer(job.timer);
     job.timer = null;
@@ -151,7 +159,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
     ask({ text, choices: choices.map((choice) => ({ ...choice, run: () => (job === mine ? choice.run() : undefined) })) });
   };
   const stay = { id: 'stay', label: '留在这里', run: () => clear() };
-  const force = (label) => ({ id: 'discard', label, run: () => { job.forced = true; job.blocked = false; advance(); } });
+  const force = (label, loses = false) => ({ id: 'discard', label, run: () => { job.forced = true; job.loses = loses; job.blocked = false; advance(); } });
   // 等着的时候每秒重画一次（保存状态不停在变时计时器照样走）；过了上限记一份诊断。
   const tick = (step, label) => {
     const waiting = now() - job.since;
@@ -210,7 +218,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       if (!job.blocked && info.settling && !info.lost && !info.held) {
         enter('saving');
         const seconds = waited();
-        say(`正在存下刚写的，存好就${verbOf()}。${seconds ? `后台还没回应，已经等了 ${seconds} 秒。` : ''}`, [stay, force('放弃改动，照样换')]);
+        say(`正在存下刚写的，存好就${verbOf()}。${seconds ? `后台还没回应，已经等了 ${seconds} 秒。` : ''}`, [stay, force('放弃改动，照样换', true)]);
         tick('switch-save', '换文件：等改动存下');
         return;
       }
@@ -218,7 +226,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       enter('blocked');
       const losing = losingOf(info);
       const why = status() ? `（${status()}）` : '';
-      if (losing.length) say(`没能先存下：${losing.join('，')}。现在${verbOf()}，没保存的改动会丢掉${info.held ? `；另有${held}，不会丢` : ''}${why}。`, [stay, force('放弃改动，照样换')]);
+      if (losing.length) say(`没能先存下：${losing.join('，')}。现在${verbOf()}，没保存的改动会丢掉${info.held ? `；另有${held}，不会丢` : ''}${why}。`, [stay, force('放弃改动，照样换', true)]);
       else say(`${held}。现在${verbOf()}不会丢它们${why}。`, [stay, force('照样换')]);
       return;
     }
@@ -226,10 +234,10 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       say(`改动都保存好了，可以${verbOf()}。`, [stay, force(verbOf())]);
       return;
     }
-    if (job.target.home || job.checked) {
-      const { target } = job;
+    if (job.target.home || job.target.context || job.checked) {
+      const { target, loses } = job;
       clear();
-      go(target);
+      go(target, loses);
       return;
     }
     if (job.phase === 'opening') return;
@@ -239,7 +247,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
   return {
     to(target) {
       clear();
-      job = { target, since: now(), phase: null, forced: false, blocked: false, checked: false, noted: new Set(), controller: null, timer: null };
+      job = { target, since: now(), phase: null, forced: false, loses: false, blocked: false, checked: false, noted: new Set(), controller: null, timer: null };
       advance();
     },
     /** 保存状态变了。正在问打不打得开的不用管：回来以后会再看一次。 */
@@ -253,17 +261,30 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
 
 /**
  * 「上次打开」的记和清：页面里按先后一个个发（模块按到达的先后处理），不随某一次挂载中止，界面从不等它。
- * 前一个过了 `limit` 还没回答就不再等它。回答 send(run)，run() 的结果照样交回。
+ * 前一个发出后过了 `limit` 还没回答就不再等它。回答 send(run)，run() 的结果照样交回。
  */
 export function inTurn({ limit = 3000, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let before = Promise.resolve();
   return (run) => {
-    const sent = before.then(run);
-    before = new Promise((done) => {
-      const timer = setTimer(done, limit);
-      const settle = () => { clearTimer(timer); done(); };
-      sent.then(settle, settle);
+    let advance;
+    const sent = before.then(() => {
+      const timer = setTimer(advance, limit);
+      return Promise.resolve().then(run).finally(() => {
+        clearTimer(timer);
+        advance();
+      });
     });
+    before = new Promise((done) => { advance = done; });
     return sent;
   };
+}
+
+/**
+ * 「上次打开」的先后：回答 next()，每次给 { at, page }，发起动作的那一刻取；模块按它挡住晚到的旧请求（lib/boards.mjs）。
+ * 用墙上的钟：performance.now() 在电脑睡着时不走，开久了的页面会落在后面，它的新动作反被当成旧的。同一页严格递增，钟往回拨也不倒退。
+ */
+export function pageOrder(now = () => Date.now()) {
+  const page = Math.random().toString(36).slice(2);
+  let at = 0;
+  return () => ({ at: (at = Math.max(now(), at + 0.001)), page });
 }

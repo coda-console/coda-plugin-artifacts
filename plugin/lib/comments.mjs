@@ -397,12 +397,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 先核对 `to` 的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
    */
-  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request }) {
+  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request, messageId }) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
     const lines = many ?? [threadId];
-    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}) };
+    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}) };
     try {
       if ((await workspaceOf(host, to)).checkout !== meta.checkout) throw invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`);
     } catch (error) {
@@ -464,7 +464,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 第二段（投递返回、送到了）：在批注队列里一次改动落账，每条各自按那一刻的账记（bookLetter），线程移出待交队列。投递失败什么都不落账，队列原样。
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（没记上的：线程在投递期间被删、信里写的那一轮被撤回）, rev, queue }。
    */
-  async function handOut(id, { session, to = session, legacy = false, threads: asked, view }) {
+  async function handOut(id, { session, to = session, legacy = false, threads: asked, view, messageId }) {
     const meta = await readMeta(state, id);
     let ids;
     let before;
@@ -472,6 +472,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     if (legacy) {
       ids = asked;
       before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板
+      if (messageId !== undefined && before[0].messages.at(-1)?.id !== messageId) throw new BufferError('conflict', '这条批注又有新消息，请重新发送');
       departing = new Map([[asked[0], ((await load(id)).queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
     } else {
       need(session, '视图所在的会话');
@@ -511,11 +512,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       throw tooLong(error, ids.length, render);
     }
     // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号，也不含正在看哪里（两次点击之间画面可能动了一下）。
-    const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), probe]));
+    const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), probe, messageId]));
     const first = !sending.has(key);
     if (first) {
       const letter = newId('l');
-      const sent = tell(id, meta, { session, to, kind: 'comment', threads: ids, text: render(ids.length, sight)(letter) });
+      const sent = tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) });
       sending.set(key, { letter, sent });
       sent.catch(() => sending.delete(key));
     }
@@ -701,7 +702,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
      * 区别只有：不要求线程已经在队列里，也不要求线程是开着的；回答是线程。
      */
-    send: (id, threadId, { session, to = session, view }) => handOut(id, { session, to, legacy: true, threads: [threadId], view }),
+    send: (id, threadId, { session, to = session, view, messageId }) => handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId }),
 
 
     // ---- 待交队列（人这一侧；草稿和队列是这个文件的，不归会话，谁都可以放、交、撤，由 permit 判断）----
@@ -813,9 +814,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 每个线程最近一次投递和最近一次「问 agent」（只看 deliveries.jsonl 的最近 RECENT_DELIVERIES 行）：{ threads: { 线程 → 记录 }, ask: 记录 | null }。
      * 记录不带请求原文；Ask 的记录存了请求的另带 resendable: true（按它的 id 重发）。
      */
-    async deliveries(id) {
+    async deliveries(id, { thread, to, messageId } = {}) {
       const latest = { threads: {}, ask: null };
       for (const { request, ...entry } of await readDeliveries(id)) {
+        if (messageId !== undefined && (entry.thread !== thread || entry.to !== to || entry.messageId !== messageId)) continue;
         if (entry.kind === 'ask') latest.ask = { ...entry, ...(request && entry.id ? { resendable: true } : {}) };
         else if (entry.kind === 'comment' && typeof entry.thread === 'string') latest.threads[entry.thread] = entry;
       }

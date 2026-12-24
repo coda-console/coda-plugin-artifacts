@@ -9,6 +9,7 @@
  * scenes are drawn by `tip-scenes.ts`. Viewers and commenters see neither.
  */
 
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isApplePlatform } from '../lib/tools.ts';
 import { useAgent } from '../services/agent.ts';
@@ -40,7 +41,7 @@ function useFirstInput(enabled: boolean): boolean {
     if (!enabled || acted) return;
     const markActed = (): void => setActed(true);
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (dismissesTip(event.key)) markActed();
+      if (!isComposingKey(event) && dismissesTip(event.key)) markActed();
     };
     window.addEventListener('pointerdown', markActed, true);
     window.addEventListener('keydown', onKeyDown, true);

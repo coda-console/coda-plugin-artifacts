@@ -3,6 +3,7 @@
  * 条和层里的东西怎么画。同一个地方再画一次：键一样的沿用原来的节点（打着字的输入框、挂着的自定义内容都不动），
  * 只改上面的字和状态。
  */
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import type { Act, Icon, Item, Mount, Opener, Rows } from './index.ts';
 import { iconElement, type OwnIcon } from './icons.ts';
 
@@ -166,7 +167,7 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
     };
     input.addEventListener('change', commit);
     input.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.isComposing) return;
+      if (isComposingKey(event) || event.key !== 'Enter') return;
       event.preventDefault();
       commit();
     });
