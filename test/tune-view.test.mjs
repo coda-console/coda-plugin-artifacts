@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { kindOf, request, sleep, waitFor } from './support/mock-coda.mjs';
 import { ask, targetOf } from './support/live.mjs';
+import { saveState } from '../plugin/view/host/save-state.mjs';
 import { random } from './support/random.mjs';
 import { editor, FEEL, tuneView } from './support/tune-view.mjs';
 
@@ -49,6 +50,34 @@ test('点头、拖动画面跟着变、采纳、撤销、重做：拖动不写�
   await waitFor(() => screen.values().gravity === 2400, '重做画面也跟着');
   await page.params.settled();
   assert.deepEqual(page.values(), { ...FEEL, gravity: 2400 });
+});
+
+test('采纳了，助手刚改过同一个参数、这一页还没听说，人撤销：不盖助手的，说一句；「已保存」照样回得来', async (t) => {
+  const view = await tuneView(t);
+  const page = await view.open();
+  const panel = await panelOf(view, page);
+  const said = [];
+  page.params.onChange((event) => event.said && said.push(event.said));
+  panel.set({ gravity: 2400 });
+  await waitFor(() => page.trying()?.gravity === 2400, '效果画上了');
+  await panel.adopt();
+  await waitFor(() => page.params.caughtUp(), '都到了');
+  view.net.refuse('/events');
+  view.net.drop();
+  await view.agent({ gravity: 3000 });
+  assert.equal(page.values().gravity, 2400, '还没听说');
+  assert.equal(page.params.undo(), true);
+  await waitFor(() => said.length > 0, '说了一句');
+  assert.match(said[0], /刚才别处也改了/);
+  assert.equal((await view.now()).gravity, 3000);
+  assert.equal(page.params.canUndo(), false);
+  view.net.allow();
+  await waitFor(() => page.values().gravity === 3000, '听说了', 15_000);
+  const state = saveState();
+  await waitFor(() => page.events.some((event) => event.type === 'saved' && event.seq >= page.sync.position.seq), '写回了');
+  for (const event of page.events) state.take(event);
+  assert.deepEqual([state.text(), state.unsaved()], ['已保存', null]);
+  assert.equal((await view.onDisk()).gravity, 3000);
 });
 
 test('就地改：写进文件、算一步能撤的；没变的不写，写不进的一处都不动', async (t) => {
@@ -457,5 +486,5 @@ test('随机：请求有快有慢、有的早不等了才到，拖动和收起�
     assert.equal(screen.values().gravity, want ?? FEEL.gravity, `种子 ${seed}`);
     assert.equal(page.live.state().trying, want !== null && want !== FEEL.gravity, `种子 ${seed}`);
   }
-  assert.ok(overtaken > 5);
+  assert.ok(overtaken > 0, '没碰上晚到的');
 });

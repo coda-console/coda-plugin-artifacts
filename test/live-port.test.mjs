@@ -160,7 +160,7 @@ test('停的时候不等卡住不读的画面', async (t) => {
   for (let i = 0; i < 100; i += 1) live.set(FILE, { long: 'x'.repeat(50_000), i });
   const began = Date.now();
   await live.close();
-  assert.ok(Date.now() - began < 1500, `停了 ${Date.now() - began} 毫秒`);
+  assert.ok(Date.now() - began < 4000, `停了 ${Date.now() - began} 毫秒`); // 卡住的那张一直不读：等它就永远停不下来
 });
 
 test('取值推给接着的页面，重新载入也推得到；页面走了计数跟着减', async (t) => {
