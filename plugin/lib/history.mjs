@@ -12,7 +12,7 @@
 //   等于停在那次追加之前，外部的改动重启后再认一次、重新合。旧记录没有这两个字段，照旧逐行看。
 // - 形状不对的行（缺必需的字段、类型不对）和读不成 JSON 的行一样当它不存在：少了一行的批整批不算版本。
 // - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。
-// - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、inputs）；
+// - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、thread、inputs）；
 //   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
 // - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
 //   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
@@ -54,8 +54,8 @@ const isWriteId = (value) => typeof value === 'string' && value !== '' && value.
 // 版本带的提交信息：没有操作编号的什么都不带，输出和以前一样。
 // 方案信息不全的（记录被改过）当没有：这一版照常算，只是不当采纳方案看。
 const isProposal = (value) => typeof value?.id === 'string' && typeof value.title === 'string';
-const submissionOf = ({ operation, proposal, inputs }) => (typeof operation === 'string' && operation
-  ? { operation, ...(isProposal(proposal) ? { proposal } : {}), ...(inputs !== undefined ? { inputs } : {}) }
+const submissionOf = ({ operation, proposal, thread, inputs }) => (typeof operation === 'string' && operation
+  ? { operation, ...(isProposal(proposal) ? { proposal, ...(typeof thread === 'string' && thread ? { thread } : {}) } : {}), ...(inputs !== undefined ? { inputs } : {}) }
   : {});
 
 /** 一次带操作编号的提交记下的回执：`first` 是这一批的第一行（或那一行说明），`entries` 是这一批的行。 */
@@ -279,7 +279,7 @@ export function checkVersion(history, v) {
 /**
  * 合成列表上的条目（新的在前）：同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条，agent 的每批、恢复、带操作编号的提交各自一条。
  * 每条：{ version（最后一批的 v，读它就是这条之后的内容）, from（第一批的 v）, first, at, actor, session, restoredFrom?, item?（agent 的这一批归属的条目）, inferred?（归属是推断的）,
- * operation?（这一批的操作编号）, proposal?、inputs?（采纳的方案和取值）, changes: [{ path, op: added | edited | deleted }], ...格式适配器的 summarize(changes)（白板：elements: { count, ids }, meta） }。
+ * operation?（这一批的操作编号）, proposal?、thread?、inputs?（采纳的方案、批注和取值）, changes: [{ path, op: added | edited | deleted }], ...格式适配器的 summarize(changes)（白板：elements: { count, ids }, meta） }。
  */
 export function groupVersions(history) {
   const groups = [];
@@ -293,7 +293,7 @@ export function groupVersions(history) {
   return groups.map((group) => describe(group, history.format)).reverse();
 }
 
-function describe({ actor, session, restoredFrom, item, inferred, operation, proposal, inputs, members }, format) {
+function describe({ actor, session, restoredFrom, item, inferred, operation, proposal, thread, inputs, members }, format) {
   // 每个路径：这一条之前的和之后的文档；改了又改回的不算。
   const paths = new Map();
   for (const entry of members.flatMap((version) => version.entries)) {
@@ -314,7 +314,7 @@ function describe({ actor, session, restoredFrom, item, inferred, operation, pro
     session,
     ...(restoredFrom ? { restoredFrom } : {}),
     ...itemOf({ item, inferred }),
-    ...submissionOf({ operation, proposal, inputs }),
+    ...submissionOf({ operation, proposal, thread, inputs }),
     changes,
     ...summaryOf(format, changes, members),
   };
