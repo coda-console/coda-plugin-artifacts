@@ -1,0 +1,250 @@
+// 刚写的字先兜住：没交上的改动在客户端里留一份底（window.coda.setState），下次打开同一个文件时补交（capabilities/unsent-board.mjs、unsent-text.mjs）。
+// 客户端的那一格在 App 的内存里，不经插件宿主：宿主停下、页面被换掉都还在，退出 App 就没有了。
+// - 一格是这台设备上同一个插件视图的所有页共用的，存是整份盖过去，页面又读不到别页后来存的。所以一格里按「会话 + 文件路径」分条，
+//   每次存都把载入时看到的别的条目原样带上。两页同时有没交上的字时只保得住后存的那页（docs/module-api.md 第 9 节「没交上的改动」）。
+//   原样带着的条目可能早就交上了：补交的一方先按写入编号问模块，写进去过的悄悄清掉。
+// - 只留改动，不留整份内容；内容不进诊断。
+// - 上限 SPACE：装不下时先保最近的，装不下的只记下「有几处没保住」（lost），下次打开说得出来。
+// - 平时一改就存，最多隔 GAP 毫秒一次；页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
+// 一条 = { id, session, path, kind, prefix, last, at, steps, lost?, stuck?, … }：
+//   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
+//   lost：没保住的 [{ key, after }]；stuck：补交时对不上，留给人看的原因。其余由各自的补交去认。
+
+// 客户端按 JSON 的字符数限 128 KiB（含外面包的一层），超了抛错。
+export const SPACE = 128 * 1024 - 64;
+const GAP = 50;
+const MOST = 40; // 最多留几条（只剩「没保住」几个字的也算）
+
+const size = (value) => JSON.stringify(value).length + 1;
+
+/** 把一条压到 `room` 以内：同一个文档的几步要么都留要么都不留，先留最近改的；装不下的记进 lost。连空壳都装不下回答 null。 */
+function squeeze(entry, room) {
+  if (size(entry) <= room) return entry;
+  const keys = [...new Set(entry.steps.map((step) => step.key).toReversed())];
+  const stub = (key) => ({ key, after: Math.min(...entry.steps.filter((step) => step.key === key).map((step) => step.after)) });
+  const kept = new Set();
+  const build = () => {
+    const lost = [...(entry.lost ?? []), ...keys.filter((key) => !kept.has(key)).map(stub)];
+    return { ...entry, steps: entry.steps.filter((step) => kept.has(step.key)), ...(lost.length ? { lost } : {}) };
+  };
+  let left = room - size(build());
+  if (left < 0) return null;
+  for (const key of keys) {
+    const cost = entry.steps.filter((step) => step.key === key).reduce((sum, step) => sum + size(step), 0);
+    if (cost > left) continue;
+    kept.add(key);
+    left -= cost;
+  }
+  return build();
+}
+
+/** 从新到旧往里装，回答装得下的那些（顺序照原来的）。 */
+export function fit(entries, space = SPACE) {
+  let room = space - size({ unsent: [] });
+  const kept = new Map();
+  for (const entry of entries.toSorted((a, b) => b.at - a.at).slice(0, MOST)) {
+    const small = squeeze(entry, room);
+    if (!small) continue;
+    kept.set(entry, small);
+    room -= size(small);
+  }
+  return entries.flatMap((entry) => kept.get(entry) ?? []);
+}
+
+const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.path === 'string' && typeof entry.prefix === 'string'
+  && Number.isInteger(entry.last) && Array.isArray(entry.steps) && Number.isFinite(entry.at);
+
+/** `coda()`：平台的桥（没有就只记在这一页里）；`clock`：测试用的钟。 */
+export function createUnsent({ coda = () => globalThis.window?.coda, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (timer) => clearTimeout(timer) } } = {}) {
+  let others = null; // 载入时看到的（别的会话、别的文件、上一页留下的），还没补交完的
+  const mine = new Map(); // 这一页自己的：编号 → { entry() }
+  const places = new Map(); // 文件编号 → { session, path }
+  const leaving = new Set();
+  const listeners = new Set();
+  const untold = [];
+  let timer = null;
+  let savedAt = -Infinity;
+  let gap = GAP;
+  let blank = true; // 格子里现在是不是空的
+
+  const load = () => {
+    if (others) return;
+    const kept = coda()?.getState?.()?.unsent;
+    others = (Array.isArray(kept) ? kept : []).filter(wellFormed);
+    blank = others.length === 0;
+  };
+  function save() {
+    load();
+    if (timer !== null) clock.clearTimeout(timer);
+    timer = null;
+    const started = performance.now();
+    const unsent = fit([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])]);
+    if (unsent.length > 0 || !blank) {
+      try {
+        coda()?.setState?.(unsent.length > 0 ? { unsent } : null);
+        blank = unsent.length === 0;
+      } catch {
+        // 存不进去只是少了这份底，写照常进行
+      }
+    }
+    savedAt = clock.now();
+    gap = Math.max(GAP, (performance.now() - started) * 10); // 很长的文字比一次要久，隔得开一点
+  }
+  function touch() {
+    if (timer !== null) return;
+    const wait = savedAt + gap - clock.now();
+    if (wait <= 0) save();
+    else timer = clock.setTimeout(save, wait);
+  }
+
+  return {
+    /** 打开了文件 `id`：它的会话和路径。各项能力接上之前调。 */
+    opened(id, place) {
+      places.set(id, place);
+    },
+    /**
+     * 给文件 `id` 的一种写法（kind：'board' 或 'text'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
+     * 回答 { changed(), release() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开。
+     */
+    keep(id, kind, body) {
+      load();
+      const place = places.get(id);
+      if (!place) return { changed() {}, release() {} };
+      const { path } = place;
+      const session = place.session ?? '';
+      const own = `${clock.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      let last = '';
+      let at = 0;
+      mine.set(own, {
+        entry() {
+          const now = body();
+          if (!now || now.steps.length === 0) return null;
+          const key = JSON.stringify(now.steps);
+          if (key !== last) {
+            last = key;
+            at = clock.now();
+          }
+          return { id: own, session, path, kind, at, ...now };
+        },
+      });
+      const release = () => {
+        const left = mine.get(own)?.entry();
+        mine.delete(own);
+        if (left) others.push(left);
+        save();
+      };
+      return { changed: touch, release };
+    },
+    /** 上次留下、要补交的几条。 */
+    leftovers(id, kind) {
+      load();
+      const place = places.get(id);
+      return place ? others.filter((entry) => entry.session === (place.session ?? '') && entry.path === place.path && entry.kind === kind) : [];
+    },
+    /** 一条补交完了：`rest` 是对不上、要留着给人看的（没有就清掉）。 */
+    settle(entry, rest = null) {
+      load();
+      others = others.flatMap((one) => (one.id !== entry.id ? [one] : rest ? [rest] : []));
+      save();
+    },
+    /** 补交的结果：{ id（文件编号）, restored（补上几处）, lost（几处太大没保住）, stuck（对不上的那条，带 shown：给人看的字） }。 */
+    tell(result) {
+      if (listeners.size === 0) untold.push(result); // 界面还没好：攒着，接上再说
+      for (const listener of [...listeners]) listener(result);
+    },
+    listen(listener, signal) {
+      listeners.add(listener);
+      for (const result of untold.splice(0)) listener(result);
+      signal?.addEventListener('abort', () => listeners.delete(listener), { once: true });
+    },
+    /** 页面要走时先调 `flush`（让攒着的马上发出去），再存底。 */
+    onLeave(flush) {
+      leaving.add(flush);
+      return () => leaving.delete(flush);
+    },
+    leave() {
+      for (const flush of [...leaving]) {
+        try {
+          flush();
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      save();
+    },
+  };
+}
+
+/** 这一页的那一份。 */
+export const unsent = createUnsent();
+
+/** 白板编辑器听它：页面要走了，马上把攒着的交出来（vendor/…/whiteboard-editor/src/services/sync.ts）。 */
+export const LEAVING = 'openartifacts:leaving';
+
+/** 接上页面要走的几种信号：关页面、换掉页面（pagehide），宿主停下、页面被收起来（客户端的 visibility 事件）。只接一次。 */
+export function watchLeaving(coda, page = window, own = unsent) {
+  own.onLeave(() => page.dispatchEvent(new Event(LEAVING)));
+  page.addEventListener('pagehide', () => own.leave());
+  coda?.on?.('visibility', (visible) => {
+    if (visible === false || visible?.visible === false) own.leave();
+  });
+}
+
+// ---- 补交时共用的 ----
+
+const NEVER = '0'.repeat(64); // 对不上任何文档的哈希：带着它的请求只有编号认得时才成功，什么都不会写
+const AHEAD = 3; // 存下这一步之后，它最多可能是往后第几批发出去的
+const RETRY_MS = [500, 1000, 2000, 4000, 8000];
+
+/** 这一条的补交用的写入编号：固定的，同一条不管补几次、哪一页来补，都只写进去一次。 */
+export const recoveryId = (entry, more = 0) => `${entry.prefix}r${entry.last}${more ? `.${more}` : ''}`;
+
+/**
+ * 按编号问模块：这一条的哪些批写进去过。`write(writes, writeId)` 发一次写，`probe` 是问的时候点的文档路径（什么都不写）。
+ * 回答 { landed(step) → 那一批的回执或 null, tried（补交用过几个编号了） }。
+ */
+export async function askLanded(entry, { write, probe }) {
+  const ask = async (writeId) => {
+    try {
+      const receipt = await write([{ op: 'delete', path: probe, ifMatch: NEVER }], writeId);
+      return receipt;
+    } catch (error) {
+      if (error.code === 'conflict') return null;
+      throw error;
+    }
+  };
+  const numbers = new Set();
+  for (const step of [...entry.steps, ...entry.steps.flatMap((one) => one.maybe ?? []), ...(entry.lost ?? [])]) for (let n = 1; n <= AHEAD; n += 1) numbers.add(step.after + n);
+  const later = Array.from({ length: AHEAD + 1 }, (_, n) => entry.last + n);
+  const [sent, recovered] = await Promise.all([
+    Promise.all([...numbers].map(async (n) => [n, await ask(`${entry.prefix}${n}`)])),
+    Promise.all(later.map((last) => ask(recoveryId({ ...entry, last })))),
+  ]);
+  let tried = 0;
+  const receipts = recovered.filter(Boolean);
+  if (recovered[0]) {
+    for (tried = 1; tried < 5; tried += 1) {
+      const more = await ask(recoveryId(entry, tried));
+      if (!more) break;
+      receipts.push(more);
+    }
+  }
+  const wrote = (receipt, key) => key === probe || key in receipt.documents;
+  return {
+    tried,
+    landed: (step) => sent.find(([n, receipt]) => receipt && n > step.after && wrote(receipt, step.key))?.[1] ?? receipts.find((receipt) => wrote(receipt, step.key)) ?? null,
+  };
+}
+
+/** 一直试到有结果；连不上就隔一会儿再来，试完几次还不行就留到下次打开。`signal` 中止就停。 */
+export async function untilAnswered(run, { signal, retryMs = RETRY_MS } = {}) {
+  for (let failures = 0; ; failures += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (signal?.aborted || failures >= retryMs.length || (error.code !== 'unavailable' && error.code !== 'conflict')) return null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryMs[failures]));
+    if (signal?.aborted) return null;
+  }
+}

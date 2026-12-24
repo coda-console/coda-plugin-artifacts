@@ -17,6 +17,8 @@ import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { startup } from './startup.mjs';
+import { showUnsent } from './unsent-bar.mjs';
+import { unsent, watchLeaving } from './unsent.mjs';
 
 const platform = window.__codaArtifacts;
 
@@ -93,6 +95,7 @@ const editorMounted = (signal) => new Promise((done) => {
 const runtime = {};
 const template = document.body.cloneNode(true);
 const recall = inTurn();
+watchLeaving(window.coda);
 
 bindContexts(window.coda, async ({ session, path, home, switched, go, generation, signal, current }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
@@ -145,6 +148,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
         try {
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
+          unsent.opened(meta.id, { session, path: meta.path }); // 上次没交上的改动按会话和路径找
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
           }));
@@ -177,8 +181,8 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
         labelOf: (thread) => comments.label(thread),
         agents: () => comments.agents(),
       });
-      // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。
-      Object.assign(runtime, capabilities, { file: shell.file });
+      // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }) });
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();

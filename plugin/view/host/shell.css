@@ -37,6 +37,7 @@ html body #root {
 #ca-diagnostics button,
 #ca-gone button,
 #ca-leave button,
+#ca-unsent button,
 #ca-reload button {
   border: 0;
   border-radius: 6px;
@@ -49,6 +50,7 @@ html body #root {
 #ca-diagnostics button:hover,
 #ca-gone button:hover,
 #ca-leave button:hover,
+#ca-unsent button:hover,
 #ca-reload button:hover {
   background: var(--ca-hover);
 }
@@ -384,7 +386,7 @@ html body #root {
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：
    连不上这块白板（#ca-gone：文件不在了、模块不认这个文件）写明原因，给两个出路；
-   换文件、重新打开时的话和确认（#ca-leave）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
+   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加进来）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
 #ca-bars {
   position: fixed;
   z-index: 999;
@@ -395,6 +397,7 @@ html body #root {
 
 #ca-gone,
 #ca-leave,
+#ca-unsent,
 #ca-reload {
   display: flex;
   flex-wrap: wrap;
@@ -407,8 +410,9 @@ html body #root {
   font: var(--ca-font) / 1.3 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-/* 换文件、重新打开时的话：不是出错，文字用平常的颜色。 */
-#ca-leave {
+/* 换文件、重新打开时的话，上次没存上的：不是出错，文字用平常的颜色。 */
+#ca-leave,
+#ca-unsent {
   color: var(--ca-fg);
 }
 
@@ -420,6 +424,7 @@ html body #root {
 
 #ca-gone .ca-gone-text,
 #ca-leave .ca-leave-text,
+#ca-unsent .ca-unsent-text,
 #ca-reload .ca-reload-text {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
@@ -427,10 +432,30 @@ html body #root {
 
 #ca-gone button,
 #ca-leave button,
+#ca-unsent button,
 #ca-reload button {
   padding: 4px 10px;
   border: 1px solid var(--ca-line);
   color: var(--ca-fg);
+}
+
+/* 点了「看一看」：没存上的那几处原话，就在这一条里展开，能选能拷。 */
+#ca-unsent .ca-unsent-words {
+  flex: 1 1 100%;
+  max-height: 30vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--ca-hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#ca-unsent [hidden] {
+  display: none;
 }
 
 #ca-entry .ca-entry-diagnose {

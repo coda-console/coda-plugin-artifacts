@@ -51,6 +51,25 @@ export function fromEditor(raw, text, usual = '\n') {
 /** 两份文字之间要做的改动：[{ from, to, insert }]，坐标都是旧文字的，从前到后、互不重叠。 */
 export const changesBetween = (before, after) => textHunks(before, after).map((hunk) => ({ from: hunk.oldStart, to: hunk.oldEnd, insert: after.slice(hunk.newStart, hunk.newEnd) }));
 
+// 和 changesBetween 一样，但只比头尾相同的部分去掉之后剩下的那一截：每打一个字都要算，文字可能很长。剩下的还很长就整截算一处。
+const isLow = (code) => code >= 0xdc00 && code <= 0xdfff;
+const WINDOW = 20_000;
+export function spliceBetween(before, after) {
+  const most = Math.min(before.length, after.length);
+  let from = 0;
+  while (from < most && before.charCodeAt(from) === after.charCodeAt(from)) from += 1;
+  if (from > 0 && (isLow(before.charCodeAt(from)) || isLow(after.charCodeAt(from)))) from -= 1; // 不从一个字中间切开
+  let tail = 0;
+  while (tail < most - from && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1;
+  if (tail > 0 && isLow(before.charCodeAt(before.length - tail))) tail -= 1;
+  const [old, now] = [before.slice(from, before.length - tail), after.slice(from, after.length - tail)];
+  if (old === '' && now === '') return [];
+  if (old === '' || now === '' || old.length + now.length > WINDOW) return [{ from, to: from + old.length, insert: now }];
+  return changesBetween(old, now).map((one) => ({ from: from + one.from, to: from + one.to, insert: one.insert }));
+}
+/** 把上面那种改动套上去。 */
+export const applyChanges = (text, changes) => changes.toReversed().reduce((now, { from, to, insert }) => now.slice(0, from) + insert + now.slice(to), text);
+
 /** 上面那种改动 → 对照用的段（diff.mjs 的 hunks）。 */
 // 采纳那一步按字怎么退、怎么放回（撤销历史按位置记，别处改过那几处之后不作数，见 editor.step）。它改的几处都按整个数、整个词算：
 // `30` 改成 `60` 之后别处又动了其中一个字、或把它接长了，这个数就不是采纳写的那个了，不能只把 `6` 换回 `3`。`whole`：照位置认时用的
@@ -118,7 +137,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   const baseOf = (remote) => ({ text: remote.text, view: toEditor(remote.text), hash: remote.hash, seq: remote.seq, epoch: remote.epoch, ...versioned(remote) });
   let base = baseOf(initial);
   let flight = null; // 在途的写：{ writeId, text, ifMatch, tries }
-  const nonce = Math.random().toString(36).slice(2, 8); // 写入编号里的随机段
+  const prefix = `${origin}:${Math.random().toString(36).slice(2, 8)}:`; // 写入编号的前半：这一页的记号加一段随机字
   let pending = null; // 还没套进编辑器的远端版本
   let dirty = false; // 编辑器里的字可能比底稿新
   let dirtySince = null;
@@ -128,7 +147,8 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   let retryTimer = null;
   let error = null; // 没收下的那次：{ code, message, length（那份有多长） }
   let stuck = 0; // 服务端没变却一直 409 的次数
-  let count = 0;
+  let count = 0; // 冲突的编号
+  let writes = 0; // 写入编号用到几号了
   let disposed = false;
   let missing = false; // 文件没有了：不再交
   let checking = false; // 正在现取快照
@@ -406,8 +426,8 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
     dirty = false;
     dirtySince = null;
     if (text === base.text) return;
-    count += 1;
-    flight = { writeId: `${origin}:${nonce}:${count}`, text, ifMatch: base.hash, tries: 0 };
+    writes += 1;
+    flight = { writeId: `${prefix}${writes}`, text, ifMatch: base.hash, tries: 0 };
     send(flight);
   }
 
@@ -548,6 +568,24 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       return conflicts.map(shown);
     },
     state,
+    /**
+     * 还没确认写进去的改动，留底用（没有就是 null）：{ prefix, last, hash, version?, steps }。hash、version 是底稿的；
+     * steps 从底稿起一步接一步：在途的那次、之后打的字，各是 { after, changes }，changes 对着上一步的字（只有 \n）；
+     * 这一步的写入编号是 `${prefix}${n}`，n 大于 after。
+     */
+    unsent() {
+      const now = editor.text();
+      const steps = [];
+      let view = base.view;
+      if (flight) {
+        const sent = toEditor(flight.text);
+        flight.changes ??= spliceBetween(view, sent);
+        steps.push({ after: writes - 1, changes: flight.changes });
+        view = sent;
+      }
+      if (now !== view) steps.push({ after: writes, changes: spliceBetween(view, now) });
+      return steps.length > 0 ? { prefix, last: writes, hash: base.hash, ...versioned(base), steps } : null;
+    },
     /** 底稿（服务端确认过的原文）。 */
     base: () => ({ text: base.text, hash: base.hash, seq: base.seq, epoch: base.epoch, ...versioned(base) }),
     dispose() {

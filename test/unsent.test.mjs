@@ -1,0 +1,173 @@
+// 没交上的改动存在客户端的那一格里（plugin/view/host/unsent.mjs）：分条、原样带着别的条目、装不下时先保最近的、页面要走时先发再存。
+// 白板一处处怎么比、怎么补（capabilities/unsent-board.mjs）的纯函数也在这里。接着真的缓冲层跑的在 view-db-write、markdown-sync。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { applied, compare, digest, marksOf } from '../plugin/view/host/capabilities/unsent-board.mjs';
+import { showUnsent } from '../plugin/view/host/unsent-bar.mjs';
+import { SPACE, fit, watchLeaving } from '../plugin/view/host/unsent.mjs';
+import { slot } from './support/kept.mjs';
+import { random } from './support/random.mjs';
+import { virtualClock } from './support/sync-world.mjs';
+
+const step = (key, words, after = 0) => ({ key, after, write: { op: 'update', path: key, patch: { text: words } }, was: [] });
+const body = (steps, last = 0) => ({ prefix: 'p-', last, steps });
+
+test('按会话和文件路径分条；存的时候原样带着载入时看到的别的条目；确认了只清自己的', () => {
+  const client = slot();
+  const one = client.page();
+  one.unsent.opened('f', { session: 's1', path: 'a.md' });
+  let mine = body([step('t', '甲')]);
+  const draft = one.unsent.keep('f', 'text', () => mine);
+  draft.changed();
+  const two = client.page(); // 另一个会话，后载入的
+  two.unsent.opened('f', { session: 's2', path: 'a.md' });
+  assert.deepEqual(two.unsent.leftovers('f', 'text'), [], '别的会话的不拿来补交');
+  two.unsent.keep('f', 'text', () => body([step('t', '乙')])).changed();
+  assert.deepEqual(client.entries().map((entry) => [entry.session, entry.steps[0].write.patch.text]), [['s1', '甲'], ['s2', '乙']]);
+  const three = client.page();
+  three.unsent.opened('g', { session: 's1', path: 'b.md' });
+  assert.deepEqual(three.unsent.leftovers('g', 'text'), [], '别的文件的也不拿');
+  three.unsent.opened('f', { session: 's1', path: 'a.md' });
+  assert.deepEqual(three.unsent.leftovers('f', 'board'), []);
+  const [left] = three.unsent.leftovers('f', 'text');
+  assert.equal(left.steps[0].write.patch.text, '甲');
+  three.unsent.settle(left);
+  assert.deepEqual(client.entries().map((entry) => entry.session), ['s2']);
+  // 第一页还开着，它不知道别人存过什么：它清掉自己的，把格子整份盖过去。
+  mine = null;
+  draft.release();
+  assert.equal(client.kept, null);
+});
+
+test('平时一改就存、最多隔 50 毫秒一次；没有改动就不碰那一格；页面要走时先让编辑器发、再马上存', async () => {
+  const client = slot();
+  const clock = virtualClock();
+  let saves = 0;
+  const { unsent, coda } = client.page({ clock });
+  const real = coda.setState;
+  coda.setState = (value) => { saves += 1; real(value); };
+  unsent.opened('f', { session: 's1', path: 'a.md' });
+  let steps = [];
+  const draft = unsent.keep('f', 'text', () => body(steps));
+  draft.changed();
+  assert.equal(saves, 0);
+  await clock.run(1000);
+  steps = [step('t', '一')];
+  draft.changed();
+  assert.equal(saves, 1, '第一下马上存');
+  for (const words of ['二', '三', '四']) {
+    steps = [step('t', words)];
+    draft.changed();
+  }
+  assert.equal(saves, 1);
+  await clock.run(1100);
+  assert.equal(saves, 2);
+  assert.equal(client.entries()[0].steps[0].write.patch.text, '四');
+  // 要走时：编辑器先把刚写的交出来，存下的才是最后的样子。
+  const page = new EventTarget();
+  page.addEventListener('openartifacts:leaving', () => { steps = [step('t', '五')]; });
+  const handlers = {};
+  watchLeaving({ on: (name, run) => { handlers[name] = run; } }, page, unsent);
+  handlers.visibility(true);
+  assert.equal(client.entries()[0].steps[0].write.patch.text, '四');
+  handlers.visibility(false);
+  assert.equal(client.entries()[0].steps[0].write.patch.text, '五', '宿主停下时客户端给的信号');
+  page.addEventListener('openartifacts:leaving', () => { steps = [step('t', '六')]; });
+  page.dispatchEvent(new Event('pagehide'));
+  assert.equal(client.entries()[0].steps[0].write.patch.text, '六');
+});
+
+test('存不进去（没有桥、平台不收）不影响别的', () => {
+  const client = slot();
+  const { unsent, coda } = client.page();
+  coda.setState = () => { throw new Error('不收'); };
+  unsent.opened('f', { session: 's1', path: 'a.md' });
+  unsent.keep('f', 'text', () => body([step('t', '一')])).changed();
+  unsent.leave();
+  client.kept = { unsent: [{ 乱: 1 }, null, 3] };
+  const next = client.page().unsent;
+  next.opened('f', { session: 's1', path: 'a.md' });
+  assert.deepEqual(next.leftovers('f', 'text'), [], '看不懂的条目不要');
+});
+
+test('装不下：先保最近的，同一个文档的几步一起留、一起丢，丢了的记得下来', () => {
+  const big = 'x'.repeat(SPACE);
+  const old = { id: '旧', session: 's', path: 'a', kind: 'board', prefix: 'o-', last: 1, at: 1, steps: [step('elements/a', 'y'.repeat(SPACE / 2))] };
+  const now = { id: '新', session: 's', path: 'b', kind: 'board', prefix: 'n-', last: 9, at: 2, steps: [step('elements/pic', '一', 7), step('elements/note', '小', 8), step('elements/pic', big, 8)] };
+  const [first, second] = fit([old, now]);
+  assert.equal(first.id, '旧');
+  assert.equal(first.steps.length, 1);
+  assert.deepEqual(second.steps.map(({ key }) => key), ['elements/note']);
+  assert.deepEqual(second.lost, [{ key: 'elements/pic', after: 7 }]);
+  // 两条都大：留新的。
+  const both = fit([old, { ...now, steps: [step('elements/n', 'z'.repeat(SPACE / 2))] }]);
+  assert.deepEqual(both.map(({ id, steps, lost }) => [id, steps.length, lost?.length ?? 0]), [['旧', 0, 1], ['新', 1, 0]]);
+});
+
+test('随机：装得下就原样；装不下时总数不超、每一处不是留着就是记成没保住', () => {
+  for (let seed = 1; seed <= 400; seed += 1) {
+    const { int } = random(seed);
+    const entries = Array.from({ length: 1 + int(5) }, (_, n) => ({
+      id: `e${n}`, session: 's', path: `p${int(3)}`, kind: 'board', prefix: 'p-', last: 9, at: int(1000),
+      steps: Array.from({ length: 1 + int(6) }, (_, k) => step(`k${int(4)}`, 'x'.repeat(int(300)), k)),
+    }));
+    const space = 200 + int(2500);
+    const kept = fit(entries, space);
+    assert.ok(JSON.stringify({ unsent: kept }).length <= space, `种子 ${seed}`);
+    if (JSON.stringify({ unsent: entries }).length + entries.length + 2 <= space) assert.deepEqual(kept, entries, `种子 ${seed}`);
+    for (const entry of kept) {
+      const whole = entries.find(({ id }) => id === entry.id);
+      const lost = new Set((entry.lost ?? []).map(({ key }) => key));
+      for (const key of new Set(whole.steps.map((one) => one.key))) {
+        const [was, now] = [whole, entry].map((one) => one.steps.filter((each) => each.key === key));
+        assert.deepEqual(now, lost.has(key) ? [] : was, `种子 ${seed}`);
+      }
+    }
+  }
+});
+
+test('一处改动和现在比：还是改之前的样子才写，已经是改之后的样子不用写，都不是就不碰；键的先后不算', () => {
+  const base = { type: 'shape', x: 1, text: '原', style: { a: 1, b: 2 } };
+  const update = { op: 'update', path: 'elements/a', patch: { text: '新', style: { b: 3 }, w: 5, x: null } };
+  const change = { write: update, was: marksOf(update, base) };
+  assert.equal(compare(change, { style: { b: 2, a: 1 }, text: '原', x: 1, type: 'shape' }), 'write');
+  assert.equal(compare(change, { ...base, type: '别的' }), 'write', '别的字段变了不碍事');
+  assert.equal(compare(change, { ...base, text: '别人写的' }), 'clash');
+  assert.equal(compare(change, { ...base, w: 9 }), 'clash');
+  assert.equal(compare(change, applied(update, base)), 'done');
+  assert.equal(compare(change, { ...base, text: '新' }), 'write', '一半已经是了');
+  assert.equal(compare(change, undefined), 'clash');
+  const made = { write: { op: 'set', path: 'elements/n', data: { text: '新的' } }, was: marksOf({ op: 'set' }, undefined) };
+  assert.equal(compare(made, undefined), 'write');
+  assert.equal(compare(made, { text: '新的' }), 'done');
+  assert.equal(compare(made, { text: '别的' }), 'clash');
+  const gone = { write: { op: 'delete', path: 'elements/a' }, was: marksOf({ op: 'delete' }, base) };
+  assert.equal(compare(gone, base), 'write');
+  assert.equal(compare(gone, undefined), 'done');
+  assert.equal(compare(gone, { ...base, text: '别人刚改的' }), 'clash');
+  assert.notEqual(digest('ab'), digest('ba'));
+  assert.equal(digest(undefined), null);
+});
+
+test('补上了在名字旁说一句、几秒就收；外壳自己有话时让给它；界面没好之前的话留到好了再说', async () => {
+  const { unsent } = slot().page();
+  const { unsent: fresh } = { unsent };
+  let facts = { name: '甲', path: 'a.md' };
+  const file = { watchers: new Set(), get: () => facts, subscribe: (one) => { file.watchers.add(one); return () => file.watchers.delete(one); } };
+  const wrapped = showUnsent({ id: 'f', file, unsent: fresh, flashMs: 20, page: null });
+  assert.equal(wrapped.get(), facts, '平时就是外壳给的那份');
+  fresh.tell({ id: 'f', restored: 1, lost: 0, stuck: null });
+  fresh.tell({ id: '别的', restored: 0, lost: 3, stuck: null });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(wrapped.get().problem.text, '刚才没存上的，补上了', '外框还没画出来，不数时间');
+  const seen = [];
+  const stop = wrapped.subscribe((next) => seen.push(next.problem?.text));
+  assert.equal(wrapped.get(), wrapped.get());
+  facts = { ...facts, problem: { text: '写回失败' } };
+  assert.equal(wrapped.get().problem.text, '写回失败');
+  facts = { name: '甲', path: 'a.md' };
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(seen, [undefined]);
+  stop();
+  assert.equal(file.watchers.size, 0);
+});

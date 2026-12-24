@@ -8,9 +8,12 @@
 // - 冲突两份都留（resolve 的 'both'）：两份本来就都在文字里，只是不再标出来，同步核心不用知道。
 // - settled：等到模块收下了编辑器里这份（这之后谁问模块都是它），不等写回磁盘；存不下、文件没了、等太久回答 false。凡是要「先存完再做」的，回答 false 就别做；caughtUp：此刻编辑器里是不是知道的最新一版（事件先让版本号走了，字可能还没换进去）。可调面板取依据、提交之前要用。
 // - tools：文字上的算法（比两份、锚的定位），格式说明给，原样交给编辑器。
+// - 没交上的改动留一份底（../unsent.mjs）：一改就存，写进去了就清；接上时把上次留下的补交（unsent-text.mjs），事件流照别人的改动交回来。
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
 import { call } from '../service.mjs';
+import { unsent as pageUnsent } from '../unsent.mjs';
+import { recoverText } from './unsent-text.mjs';
 
 // 一次写、一次取快照最多等这么久没回答（毫秒）；取快照要长于大文件在慢网上正常取完的时间。
 const WRITE_MS = 10_000;
@@ -38,7 +41,7 @@ function heldText(text) {
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
  */
-export function connectText({ id, session, path, report, tools = null, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
+export function connectText({ id, session, path, report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
   const base = `files/files/${id}`;
   // 视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `text-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -46,6 +49,7 @@ export function connectText({ id, session, path, report, tools = null, timing: {
   let version; // 它是第几版；模块没说时不知道
   let bound = null; // 正接着的那个编辑器的 { sync, quiet }
   let bindings = 0;
+  const halt = new AbortController();
 
   const within = async (ms, run) => {
     const abort = new AbortController();
@@ -124,6 +128,7 @@ export function connectText({ id, session, path, report, tools = null, timing: {
       };
       const { post, landed } = poster(tell);
       let finished = () => {};
+      const draft = unsent.keep(id, 'text', () => mine.sync?.unsent() ?? null);
       const conflictsOf = (list) => list.filter((one) => !kept.has(one.id)).map((one) => {
         if (!from.has(one.id)) from.set(one.id, by);
         return { ...one, by: from.get(one.id) };
@@ -147,13 +152,18 @@ export function connectText({ id, session, path, report, tools = null, timing: {
           if (held && (!waiting || error)) finished();
           else if (!held) onChange({ status, conflicts: conflictsOf(conflicts) });
           for (const look of [...waiters]) look();
+          draft.changed();
         },
       });
       bound = mine;
       const { sync } = mine;
+      const stopLeaving = unsent.onLeave(() => sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
-        edited: () => sync.edited(),
+        edited() {
+          sync.edited();
+          draft.changed();
+        },
         composed: () => sync.composed(),
         flush: () => sync.flush(),
         resolve(conflict, side) {
@@ -198,10 +208,15 @@ export function connectText({ id, session, path, report, tools = null, timing: {
           held = heldText(editor.text());
           mine.quiet = true;
           if (bound === mine) bound = null;
-          const limit = setTimeout(() => sync.dispose(), closeMs);
+          const end = () => {
+            stopLeaving();
+            draft.release(); // 没交完的留给下次打开
+            sync.dispose();
+          };
+          const limit = setTimeout(end, closeMs);
           finished = () => {
             clearTimeout(limit);
-            sync.dispose();
+            end();
           };
           sync.flush();
           if (sync.state().status === 'saved') finished();
@@ -209,6 +224,21 @@ export function connectText({ id, session, path, report, tools = null, timing: {
       };
     },
   };
+
+  // 上次留下没交上的：在后台补交，不耽误打开。
+  (async () => {
+    for (const entry of unsent.leftovers(id, 'text')) {
+      const result = await recoverText(entry, {
+        path, session, signal: halt.signal,
+        post: (body) => within(writeMs, (signal) => call(`${base}/write`, body, { signal })),
+        read: () => within(readMs, (signal) => call(`${base}/snapshot`, undefined, { signal })),
+        at: (n) => within(readMs, (signal) => call(`${base}/history/${n}`, undefined, { signal })),
+      });
+      if (!result || halt.signal.aborted) return;
+      unsent.settle(entry, result.stuck);
+      unsent.tell({ id, ...result });
+    }
+  })();
 
   return {
     capability,
@@ -223,6 +253,6 @@ export function connectText({ id, session, path, report, tools = null, timing: {
       latest = remote;
       bound?.sync.remote(remote);
     },
-    close() {},
+    close: () => halt.abort(),
   };
 }
