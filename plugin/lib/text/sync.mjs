@@ -16,7 +16,7 @@
 // 换行符：编辑器里只有 \n，原文件的 \r\n、\r 在这里进出时换算，没改到的行原样。哈希只用服务端给的，这里不算。
 import { abut, diff, dominantEol, mapEnd, mapStart, textHunks, whole, wordwise } from './diff.mjs';
 import { mergeInto } from './merge.mjs';
-import { stands, startOf, takeBack } from './origin.mjs';
+import { takeBack, undone } from './origin.mjs';
 
 /** 原文 → 编辑器里的样子。和 CodeMirror、textarea 的切法一致（\r\n、\r、\n 都算换行）。 */
 export const toEditor = (raw) => (raw.includes('\r') ? raw.replace(/\r\n?/g, '\n') : raw);
@@ -57,8 +57,8 @@ export const changesBetween = (before, after) => textHunks(before, after).map((h
 // 同一个切法。
 // `part`：后来才补上的那一步（不知道写没写成的）自己没有记下位置，整次认不出时只换还认得出的几处。
 export const turnsOf = (before, after) => {
-  const by = (adoption) => (now) => (stands(adoption, now) ? startOf(adoption, now) : null);
-  return { back: by({ before, after }), forth: by({ before: after, after: before }), between: (from, to) => wordwise(from, changesBetween(from, to)), part: (now) => takeBack({ before, after }, now), whole };
+  const [on, off] = [{ before, after }, { before: after, after: before }];
+  return { back: (now) => undone(on, now), forth: (now) => undone(off, now), between: (from, to) => wordwise(from, changesBetween(from, to)), part: (now) => takeBack(on, now), whole };
 };
 
 const hunksOf = (changes) => {

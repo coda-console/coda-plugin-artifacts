@@ -18,6 +18,15 @@ test('切分：行带着换行符，拼回去一字不差；词不拆代理对�
   assert.deepEqual(tokens('看 the_cat 2 次👨‍👩‍👧é。\r\n'), ['看', ' ', 'the_cat', ' ', '2', ' ', '次', '👨‍👩‍👧', 'é', '。', '\r\n']);
 });
 
+test('切词：整段都是常用字时不问 Intl.Segmenter，切出来的和问了的一样', () => {
+  // 后面带一个表情就得问；切出来的除了它，应当一样。
+  const same = (text) => assert.deepEqual([...tokens(text), '😀'], tokens(`${text}😀`), JSON.stringify(text));
+  const marks = ['\n', '\r', '\t', '〆', '〇', '々', '〡', '０', 'Ａ', '｡', '\u0301', '\u200d', 'é', 'か', '한'];
+  const chars = [...Array.from({ length: 0x5f }, (_, n) => String.fromCharCode(0x20 + n)), ...'、。《》「」『』【】〜！，：；？（）～甲一鿿', ...marks];
+  for (const one of chars) for (const two of chars) same(`${one}${two}${one}`);
+  same('宽度 40px，a_b1  c。\n\n第二行 -5%\n');
+});
+
 test('不重叠的改动两边都在：不同的行、挨着的行、同一行的不同词、中文同一行的两处、一边插一边删', () => {
   both('一\n二\n三\n', '壹\n二\n三\n', '一\n二\n叁\n', '壹\n二\n叁\n');
   both('a\nb\n', 'A\nb\n', 'a\nB\n', 'A\nB\n');

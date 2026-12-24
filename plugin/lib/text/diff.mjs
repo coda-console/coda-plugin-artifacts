@@ -31,7 +31,12 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
 const WORD = /^[\p{L}\p{N}_]/u;
 const SPACE = /^[^\S\r\n]+$/;
 
+// 每个字自己就是一个字形的：英文、数字、常用汉字和标点（全角的字母、数字和「〆」「〇」算词，不在里面）。整段都是这些的，不用问 Intl.Segmenter（它慢得多），结果一样。
+const PLAIN = /^[\n\x20-\x7e\u3001-\u3003\u3008-\u3020\u4e00-\u9fff\uff01-\uff0f\uff1a-\uff20]*$/;
+const PLAIN_WORD = /[A-Za-z0-9_]+| +|[^]/g;
+
 export function tokens(text) {
+  if (PLAIN.test(text)) return text.match(PLAIN_WORD) ?? [];
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const out = [];
   let run = null; // 正在连着的一类：'word'、'space' 或 null
