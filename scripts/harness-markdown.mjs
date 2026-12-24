@@ -34,7 +34,7 @@ const SESSION = 'harness-session';
 const SIBLING = 'harness-sibling'; // 同一个目录的另一个会话
 const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样
 const HOLD_OVER = IOS ? null : 32 * 1024;
-const TOTAL_MS = 900_000;
+const TOTAL_MS = 1_800_000; // 软件渲染一遍要十分钟上下，机器忙时更久；流程那一步两遍一共给 60 分钟
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -2687,38 +2687,45 @@ check('last-line', '最后一行滚得到底边那几颗上面；光标在底下
   return `离底边：编辑 ${seen.编辑}、预览 ${seen.预览}，光标 ${under}`;
 });
 
+const LONG = Array.from({ length: 60 }, (_, n) => `## 第 ${n + 1} 节\n\n${'这一节的正文，写得长一点好让它折行。'.repeat(n % 5 + 1)}\n\n- 甲${n + 1}\n- 乙${n + 1}\n\n| 列 | 值 |\n| --- | --- |\n| ${n + 1} | x |\n`).join('\n');
+/** 眼前读到第几节，和画出来的每个节标题离顶上多远。编辑里按字认标题：标题的样式要等空闲时分析到那里才有，机器慢时比画面晚。 */
+const readingAt = () => ev(`(() => {
+  const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
+  const edge = scroller.getBoundingClientRect().top;
+  const tops = Object.fromEntries([...scroller.querySelectorAll('.cm-line, h2')].flatMap((one) => { const n = one.textContent.match(/^(?:## )?第 (\\d+) 节$/)?.[1]; return n ? [[n, one.getBoundingClientRect().top - edge]] : []; }));
+  const above = Object.entries(tops).filter(([, top]) => top <= 60).at(-1);
+  return { section: above ? Number(above[0]) : Number(Object.keys(tops)[0]) - 1, tops };
+})()`);
+const scrollTo = (share) => ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * ${share}; })()`);
+
 check('place', '编辑、预览来回切，停在读到的地方', async () => {
-  const long = Array.from({ length: 60 }, (_, n) => `## 第 ${n + 1} 节\n\n${'这一节的正文，写得长一点好让它折行。'.repeat(n % 5 + 1)}\n\n- 甲${n + 1}\n- 乙${n + 1}\n\n| 列 | 值 |\n| --- | --- |\n| ${n + 1} | x |\n`).join('\n');
-  await open(long, { shown: null, editing: false });
-  /** 眼前读到第几节，和画出来的每个节标题离顶上多远。 */
-  const spot = () => ev(`(() => {
-    const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
-    const edge = scroller.getBoundingClientRect().top;
-    const tops = Object.fromEntries([...scroller.querySelectorAll('.md-h2, h2')].flatMap((one) => { const n = one.textContent.match(/第 (\\d+) 节/)?.[1]; return n ? [[n, (one.closest('.cm-line') ?? one).getBoundingClientRect().top - edge]] : []; }));
-    const above = Object.entries(tops).filter(([, top]) => top <= 60).at(-1);
-    return { section: above ? Number(above[0]) : Number(Object.keys(tops)[0]) - 1, tops };
-  })()`);
-  const scroll = (share) => ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * ${share}; })()`);
+  await open(LONG, { shown: null, editing: false });
   const seen = [];
   // 打开后在预览里往下读，第一次切到编辑：编辑那边还从没画过。
-  await scroll(0.5);
-  await sleep(150);
-  const first = await spot();
+  await scrollTo(0.5);
+  await frames(3);
+  const first = await readingAt();
   await mode('编辑');
-  await sleep(150);
-  const landed = await spot();
+  await frames(3);
+  const landed = await readingAt();
   seen.push(`第一次 ${first.section}→${landed.section}`);
   assert.ok(first.section > 5 && Math.abs(first.section - landed.section) <= 1, `第几节：${seen.at(-1)}`);
+  // 标题的样式晚到也好、早就有也好，补上以后眼前那一节还在原处。
+  await until('眼前的标题有了样式', () => ev(`(() => { const box = document.querySelector('.md-source .cm-scroller').getBoundingClientRect(); const rows = [...document.querySelectorAll('.md-source .cm-line')].filter((one) => { const { top, bottom } = one.getBoundingClientRect(); return one.textContent.startsWith('## ') && bottom > box.top && top < box.bottom; }); return rows.length > 0 && rows.every((one) => one.querySelector('.md-h2')); })()`));
+  await frames(3);
+  const styled = await readingAt();
+  const jumped = Math.round(Math.abs(styled.tops[landed.section] - landed.tops[landed.section]));
+  assert.ok(jumped < 28, `标题的样式补上时画面跳了 ${jumped}`);
   for (const share of [0.3, 0.75]) {
-    await scroll(share);
-    await sleep(150);
-    const here = await spot();
+    await scrollTo(share);
+    await frames(3);
+    const here = await readingAt();
     await mode('预览');
-    await sleep(150);
-    const there = await spot();
+    await frames(3);
+    const there = await readingAt();
     await mode('编辑');
-    await sleep(150);
-    const back = await spot();
+    await frames(3);
+    const back = await readingAt();
     // 行高有的是估的，来回一趟差不到一行；按同一个标题量，不按「第几节」比（标题正好在线上时会差一节）。
     const moved = Math.round(Math.abs(back.tops[here.section] - here.tops[here.section]));
     seen.push(`${here.section}→${there.section}→${back.section}（挪了 ${moved}）`);
@@ -3092,7 +3099,8 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
     assert.ok(at.over > 0, `${what}：一排放得下，这一条查不到`);
     const where = await ev(`(() => { const tab = document.querySelector('${TAB}[aria-selected="true"]'), list = tab.parentElement; return [tab.offsetLeft, tab.offsetWidth, list.offsetLeft, list.clientWidth, list.scrollLeft, list.scrollWidth].join(' '); })()`);
     assert.deepEqual([at.left, at.right], [0, 0], `${what}：开着的名字没露全（${where}）`);
-    const fade = await ev(`(() => {
+    // 淡出的类名是下一帧的滚动事件里切的，切上后还要渐变 0.12 秒：等两头对上了再断言，停在错的样子上照样红。
+    const faded = () => ev(`(() => {
       const tab = document.querySelector('${TAB}[aria-selected="true"]'), list = tab.parentElement;
       const [own, seen] = [tab.getBoundingClientRect(), list.getBoundingClientRect()];
       const shown = (side) => Number(getComputedStyle(list, side).opacity) === 1 && parseFloat(getComputedStyle(list, side).width) > 0;
@@ -3102,6 +3110,11 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
         under: [list.classList.contains('cc-more-l') && own.left < seen.left + 27, list.classList.contains('cc-more-r') && own.right > seen.right - 27 && own.width < seen.width - 56],
       };
     })()`);
+    let fade;
+    await until(`${what}：两头的淡出对上`, async () => {
+      fade = await faded();
+      return fade.before[0] === fade.before[1] && fade.after[0] === fade.after[1];
+    }, 5000).catch(() => {});
     assert.equal(fade.before[1], fade.before[0], `${what}：左边还有名字时才该淡出（${where}）`);
     assert.equal(fade.after[1], fade.after[0], `${what}：右边还有名字时才该淡出（${where}）`);
     assert.deepEqual(fade.under, [false, false], `${what}：开着的名字压在淡出的那一截下面（${where}）`);
@@ -3120,18 +3133,21 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
       // 换到第一个（在左边缺着），再换回最后一个。
       for (const nth of [0, -1]) {
         await ev(`[...document.querySelectorAll('${TAB}')].at(${nth}).click()`);
+        await until('换过去了', () => ev(`[...document.querySelectorAll('${TAB}')].at(${nth}).getAttribute('aria-selected') === 'true'`));
         await seen(`${width} 换到第 ${nth === 0 ? 1 : threads.length} 个`);
       }
       // 人自己横着滑开的不抢回来。
       await ev(`document.querySelector('${TAB}').parentElement.scrollLeft = 0`);
       await sleep(400);
       assert.ok((await cut()).right > 0, `${width}：人横着滑开，又被拉回去了`);
-      assert.equal(await ev(`getComputedStyle(document.querySelector('${TAB}').parentElement, '::after').opacity`), '1', `${width}：右边切掉了名字却没淡出`);
+      await until(`${width}：右边切掉了名字要淡出`, () => ev(`getComputedStyle(document.querySelector('${TAB}').parentElement, '::after').opacity === '1'`), 5000);
       await fold();
     }
     await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', threads.at(-1));
     await take('最短');
     await until('采纳了', async () => (await real()).includes('改过的第 4 处'));
+    // 文件先变，名字后添「✓」：等它添上了再量。
+    await until('名字添上了「✓」', () => ev(`document.querySelector('${TAB}[aria-selected="true"]').textContent.includes('✓')`));
     await seen('采纳以后');
     await fold();
   } finally {

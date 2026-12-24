@@ -574,7 +574,8 @@ export async function proposalChecks(h) {
     await press('还原');
     equal('还原到默认', await at(), '1');
     await again();
-    equal('重新载入后也在默认', await at(), '1');
+    // 重新载入后，采纳记录和那几版内容读回来之前，控件先停在上次采纳的取值上（5）；读齐了才看得出它不立着了。
+    await until('重新载入后也在默认', async () => (await at()) === '1', 8000);
     return `间距 ${one}：3 倍采纳 → 重新载入 → 4、3、2 倍都从 ${one} 算；连着采纳两次、撤销重做、别处改过之后也是；那几处自己被改过才从现在的样子算`;
   });
 

@@ -8,14 +8,6 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-25：打字时外框不跟着重画
-
-路径相对 `packages/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `editor-kit/src/chrome/halves.ts` | 右上两颗的数没变就不再交给外框。原来每打一个字、每挪一下光标都重交一次，外框（名字、右上、底边）跟着整个重画、重量一遍尺寸。 |
-
 ## 2026-12-25：藏了批注标记以后，程序自己打开的卡片不把它们放出来
 ## 2026-12-25：打开批注时一次滚到引着的字
 
@@ -726,6 +718,15 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/chrome/tools.ts` | 把挂在选中那几样上的图钉交给外框。 |
 | `editor-kit/src/chrome/swipe.ts` | 拖完滑杆 600 毫秒里又碰了一下，或松开滑杆时还有手指按着，抬手后四角照样回来；原来靠滚动的文档会一直藏着。 |
 | `editor-kit/src/chrome/mount.ts` | 手指正按在左上名字那一层里时，新到的版本、最近改过的单子先不换上，松手后再画：按着时整层换掉，这一下点按就丢了。 |
+
+## 2026-12-25：读回记录之前拨了一个控件，别的控件不留在猜的取值上
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 重新载入后、采纳记录读回来之前，控件先按上次采纳还立着停着。面板记下人拨过哪几个（`touched`，`set`、`touch`；还原、写进去时清掉）；改判立着哪一次时，拨过的不动，别的跟过去。原来人一拨，整组取值都留着，没碰过的停在旧取值上，再采纳就又来一遍。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`markdown-editor/src/panel.ts` | 单个控件和预设经 `touch` 报上点到了哪几个（和停着的数一样也算）。 |
 
 ## 2026-12-25：「回到这一版」写的时候看得出来
 
