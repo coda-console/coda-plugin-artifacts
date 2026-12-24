@@ -428,6 +428,25 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     }
   }
 
+  // 「改之前是什么样」照这处改动头一回报上来时的：编辑器给的 base 跟着听到的别人改动走，照它记的话，
+  // 重开后的补交会以为没人动过，拿旧值盖掉别人的。`previous` 是上一回报的几步；交上去了的那批在这之前已经从里面去掉。
+  function firstMarks(marks, previous, path, { sent, number, behind }) {
+    const same = previous.filter((step) => step.key === path);
+    const flying = same.find((step) => step.sent !== undefined);
+    const waiting = same.find((step) => step.sent === undefined);
+    // 在途的：同一批的那一步，或它发出前排着的那一步。排在在途后面的：只认上一回排着的。
+    // 这条路径现在没有在途的：先前在途的那一步没写成、并回来了，它比排着的早。
+    const from = sent ? [flying?.sent === number ? flying : waiting] : behind ? [waiting] : [flying, waiting];
+    return marks.map(([keys, mark]) => {
+      const name = JSON.stringify(keys);
+      for (const step of from) {
+        const first = step?.was.find(([others]) => JSON.stringify(others) === name);
+        if (first) return first;
+      }
+      return [keys, mark];
+    });
+  }
+
   async function send(writes, deadline, batch) {
     const { number } = batch;
     const seen = new Set();
@@ -525,10 +544,13 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     },
     /** 编辑器每次攒了、发了、有了结果都来说：现在没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新。 */
     unsent(changes) {
+      const before = steps;
+      const sending = new Set(changes.filter((change) => change.sent).map((change) => change.write.path));
       steps = changes.map(({ write, base, sent }) => {
         const number = sent ? sentAs.get(write.path) : undefined;
         const maybe = sent ? undefined : unsure.get(write.path);
-        return { key: write.path, after: number === undefined ? batches : number - 1, write, was: marksOf(write, base), ...(maybe ? { maybe } : {}), ...(number === undefined ? {} : { sent: number }) };
+        const was = firstMarks(marksOf(write, base), before, write.path, { sent, number, behind: sending.has(write.path) });
+        return { key: write.path, after: number === undefined ? batches : number - 1, write, was, ...(maybe ? { maybe } : {}), ...(number === undefined ? {} : { sent: number }) };
       });
       draft.changed();
     },
