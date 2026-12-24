@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：文档换到别的文件再回来，停在读到的地方
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/whereabouts.ts`（新增）、`markdown-editor/src/document.tsx` | 关掉一份时记下读到哪一行、那里写着什么，再打开时回到那里（原来每次都回到最顶上）；离开时上面多了少了几行，跟着那一行的字走。只记在这一页里，整页重新载入从头看起。 |
+
 ## 2026-12-25：藏了批注标记以后，程序自己打开的卡片不把它们放出来
 ## 2026-12-25：打开批注时一次滚到引着的字
 
