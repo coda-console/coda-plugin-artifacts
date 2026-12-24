@@ -610,7 +610,7 @@ export async function toolsChecks(h) {
     const eye = () => ev(`(() => { const node = document.querySelector('${EYE}'); return node?.getClientRects().length ? node.getAttribute('aria-label') : null; })()`);
     const pins = () => ev(`${h.DEEP}('[data-comment-pin]').filter((node) => getComputedStyle(node).visibility !== 'hidden').length`);
     const count = () => ev(`document.querySelector('.ca-chrome .cc-tr [data-id="comments"] .cc-count')?.textContent ?? ''`);
-    /** 又画过两帧：要是有图钉正要冒出来，这时算出来的样子已经不是藏着了。 */
+    /** 又画过两帧：左上让多宽是下一帧才重算的；要是有图钉正要冒出来，这时算出来的样子也已经不是藏着了。 */
     const drawnTwice = () => ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
     /** 「批注」那颗的右边缘和上边：它上面的数一出来按钮会变宽，这两样不该动。 */
     const corner = () => ev(`((r) => Math.round(r.right) + ',' + Math.round(r.top))(document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').getBoundingClientRect())`);
@@ -718,6 +718,7 @@ export async function toolsChecks(h) {
         await settled();
         await sleep(200);
         await ev(`__codaArtifacts.chrome.assistant({ tune: { count: 12, fresh: true }, comments: { count: 34 } })`);
+        await drawnTwice();
         const seen = await ev(`(() => {
           const box = (selector) => document.querySelector(selector).getBoundingClientRect();
           const tl = box('.ca-chrome .cc-tl'), tr = box('.ca-chrome .cc-tr'), name = box('.ca-chrome .cc-name');
@@ -729,7 +730,7 @@ export async function toolsChecks(h) {
 
       // 只改窗口大小、别的什么都没动：左上让出来的宽度跟着重算，宽回去也不留着窄时的限制。
       const corners = () => ev(`(() => { const a = document.querySelector('.ca-chrome .cc-tl').getBoundingClientRect(), b = document.querySelector('.ca-chrome .cc-tr').getBoundingClientRect(); return { width: a.width, right: a.right, left: b.left }; })()`);
-      const resized = async (now) => { await size(now); await settled(); await sleep(300); return corners(); };
+      const resized = async (now) => { await size(now); await settled(); await drawnTwice(); return corners(); };
       const [wideSize, narrowSize] = IOS ? [[390, 760], [320, 640]] : [[760, 640], [320, 640]];
       const wide = await resized(wideSize);
       const narrow = await resized(narrowSize);
