@@ -2,7 +2,7 @@
 // - 补上了：左上名字旁边说一句，几秒就收（借 file 能力里出错的那一格；外壳自己有话要说时让给它）；
 // - 太大没保住：同一处说有几处；
 // - 和现在的内容对不上：没有写，在画布顶上那一栏（#ca-bars）留一条，「看一看」就地展开没存上的那几处原话，「不要了」清掉。
-//   不点就一直留着，下次打开还在。
+//   不点就一直留着，下次打开还在。要一直挂着，所以内容让到它下面（--ca-unsent-bottom）；换到别的文件时撤掉。
 import { unsent as pageUnsent } from './unsent.mjs';
 
 const FLASH_MS = 4000;
@@ -40,8 +40,29 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
   };
 
   const bars = new Map(); // 条目编号 → 那一条
+  // 内容让到最下面那一条的下沿；上面「连不上…了」那一条变高变矮时它跟着挪，一起看着。
+  let room = null;
+  const makeRoom = () => {
+    const bottom = Math.max(0, ...[...bars.values()].map((bar) => Math.round(bar.getBoundingClientRect().bottom)));
+    page.documentElement.style.setProperty('--ca-unsent-bottom', `${bottom}px`);
+  };
+  const watchRoom = (bar) => {
+    if (!room) {
+      room = new page.defaultView.ResizeObserver(makeRoom);
+      room.observe(page.getElementById('ca-gone'));
+    }
+    room.observe(bar);
+  };
+  const takeDown = (entryId) => {
+    const bar = bars.get(entryId);
+    if (!bar) return;
+    bars.delete(entryId);
+    room.unobserve(bar);
+    bar.remove();
+    makeRoom();
+  };
   function showStuck(entry) {
-    bars.get(entry.id)?.remove();
+    takeDown(entry.id);
     const { count, words, why } = entry.stuck;
     const bar = page.createElement('div');
     bar.id = 'ca-unsent';
@@ -66,11 +87,11 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
     });
     bar.append(text, look, button('drop', '不要了', () => {
       unsent.settle(entry);
-      bars.delete(entry.id);
-      bar.remove();
+      takeDown(entry.id);
     }), said);
     bars.set(entry.id, bar);
-    page.getElementById('ca-bars').append(bar);
+    page.getElementById('ca-gone').after(bar); // 挨着「连不上…了」：下面几条一会儿就收的出现时，内容不跟着跳
+    watchRoom(bar);
   }
 
   unsent.listen((result) => {
@@ -79,7 +100,12 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
     if (text) say(text);
     if (result.stuck) showStuck(result.stuck);
   }, signal);
-  signal?.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  signal?.addEventListener('abort', () => {
+    clearTimeout(timer);
+    for (const entryId of [...bars.keys()]) takeDown(entryId);
+    room?.disconnect();
+    page.documentElement?.style.removeProperty('--ca-unsent-bottom');
+  }, { once: true });
   return {
     get,
     subscribe(watcher) {

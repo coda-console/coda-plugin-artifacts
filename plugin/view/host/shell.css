@@ -24,10 +24,12 @@ html body #root[hidden] {
   display: none;
 }
 
-/* --ca-gone-bottom：「连不上…了」那一条开着时它的下沿（收着是 0）。 */
+/* 要一直挂着的两条开着时各自的下沿（收着是 0），内容让到更低的那个下面：
+   --ca-gone-bottom「连不上…了」；--ca-unsent-bottom「有没存上的改动，对不上」。 */
 html body #root {
-  height: calc(100% - var(--ca-header-height) - var(--ca-gone-bottom, 0px));
-  margin-top: var(--ca-gone-bottom, 0px);
+  --ca-stay-bottom: max(var(--ca-gone-bottom, 0px), var(--ca-unsent-bottom, 0px));
+  height: calc(100% - var(--ca-header-height) - var(--ca-stay-bottom));
+  margin-top: var(--ca-stay-bottom);
 }
 
 #ca-shell {
@@ -386,7 +388,7 @@ html body #root {
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：
    连不上这块白板（#ca-gone：文件不在了、模块不认这个文件）写明原因，给两个出路；
-   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加进来）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
+   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加在 #ca-gone 后面）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
 #ca-bars {
   position: fixed;
   z-index: 999;

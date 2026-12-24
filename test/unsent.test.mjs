@@ -171,3 +171,62 @@ test('补上了在名字旁说一句、几秒就收；外壳自己有话时让�
   stop();
   assert.equal(file.watchers.size, 0);
 });
+
+/** 只有那一条用得到的几样 DOM。每个元素的下沿由 `bottoms` 给。 */
+function smallPage() {
+  const style = new Map();
+  const sizes = [];
+  const make = (tag) => ({
+    tag, children: [], dataset: {}, listeners: {}, hidden: false, bottom: 0,
+    append(...more) { for (const one of more) { one.parent = this; this.children.push(one); } },
+    after(one) { one.parent = this.parent; this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, one); },
+    remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); },
+    addEventListener(name, run) { this.listeners[name] = run; },
+    getBoundingClientRect() { return { bottom: this.bottom }; },
+  });
+  const bars = make('div'), gone = make('div'), leave = make('div');
+  bars.append(gone, leave);
+  class ResizeObserver {
+    constructor(run) { this.run = run; this.seen = new Set(); sizes.push(this); }
+    observe(one) { this.seen.add(one); }
+    unobserve(one) { this.seen.delete(one); }
+    disconnect() { this.seen.clear(); }
+  }
+  return {
+    bars, gone, leave, style,
+    resized: (one) => sizes.filter((size) => size.seen.has(one)).forEach((size) => size.run()),
+    page: { createElement: make, getElementById: (id) => ({ 'ca-gone': gone, 'ca-bars': bars })[id], defaultView: { ResizeObserver }, documentElement: { style: { setProperty: (name, value) => style.set(name, value), removeProperty: (name) => style.delete(name) } } },
+  };
+}
+
+test('对不上的那一条：内容让到它下面，「不要了」就收回去；换到别的文件时撤掉，那份底还在', () => {
+  const { unsent } = slot().page();
+  const settled = [];
+  const listening = { ...unsent, settle: (entry) => settled.push(entry.id) };
+  const { bars, gone, leave, style, resized, page } = smallPage();
+  const file = { get: () => ({}), subscribe: () => () => {} };
+  const stuck = (id) => ({ id: 'f', restored: 0, lost: 0, stuck: { id, stuck: { count: 1, words: ['我写的'], why: null } } });
+
+  const first = new AbortController();
+  showUnsent({ id: 'f', file, unsent: listening, page, signal: first.signal });
+  unsent.tell(stuck('甲'));
+  const [, bar] = bars.children;
+  assert.deepEqual(bars.children, [gone, bar, leave], '挨着「连不上…了」，在一会儿就收的那几条上面');
+  bar.bottom = 86.4;
+  resized(bar);
+  assert.equal(style.get('--ca-unsent-bottom'), '86px');
+  bar.bottom = 120;
+  resized(gone);
+  assert.equal(style.get('--ca-unsent-bottom'), '120px', '上面那条变高，它跟着挪了');
+  bar.children.find((one) => one.dataset.action === 'drop').listeners.click();
+  assert.deepEqual(settled, ['甲']);
+  assert.deepEqual(bars.children, [gone, leave]);
+  assert.equal(style.get('--ca-unsent-bottom'), '0px');
+
+  unsent.tell(stuck('乙'));
+  assert.equal(bars.children.length, 3);
+  first.abort();
+  assert.deepEqual(bars.children, [gone, leave], '换走以后不挂在别的文件上');
+  assert.equal(style.has('--ca-unsent-bottom'), false);
+  assert.deepEqual(settled, ['甲'], '没点「不要了」，底还留着');
+});
