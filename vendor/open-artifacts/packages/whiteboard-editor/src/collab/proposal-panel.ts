@@ -562,9 +562,17 @@ function pauseView(): void {
   moved.to = useCamera.getState().camera;
 }
 
+/** Whether the view is to stay where it is when a panel closes (an old version is being opened); told by the chrome's side. */
+let stays: () => boolean = () => false;
+export function setStay(next: () => boolean): void {
+  stays = next;
+}
+
 /** The panel closed: the view goes back to where it was, unless the person moved it meanwhile. */
 export function giveRoomBack(): void {
-  const back = viewBefore();
+  // Coda Artifacts: an old version is seen where the person stood when asking for it, not back where the panel found them.
+  if (stays()) pauseView();
+  const back = stays() ? null : viewBefore();
   moved = null;
   if (back) glideCamera(back);
 }

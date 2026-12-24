@@ -211,6 +211,7 @@ function chromePage(touch = false, surface = 'canvas') {
   };
   doc.createElement = make;
   doc.createElementNS = (_, tag) => make(tag);
+  doc.documentElement = make('html');
   const page = make('body'), content = make('article');
   page.append(content);
   const chrome = mountChrome({ page, content, surface, file:{get:()=>({name:'',recent:[]}), subscribe:()=>()=>{}}, touch });

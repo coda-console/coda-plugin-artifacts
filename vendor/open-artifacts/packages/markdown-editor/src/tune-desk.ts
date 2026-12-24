@@ -11,6 +11,8 @@ export interface TuneDesk {
   cover(cover: (() => DOMRect | null) | null): void;
   /** 面板说的那段字不在眼前就带到眼前（下一帧量，那一块让位以后）。 */
   reveal(id: string): void;
+  /** 「调整」开着没有：收起时正文回到打开前看的地方（`visit.ts`）。 */
+  visit(open: boolean): void;
   /** 打开某一块面板的办法：图钉上点的。 */
   opener(open: (id: string) => void): void;
 }

@@ -355,10 +355,18 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
         height = () => (element?.isConnected ? element.getBoundingClientRect().top : undefined);
         was = height();
       }
-      return () => {
+      const go = (): void => {
         const now = height();
         if (was !== undefined && now !== undefined) scroller.scrollTop += now - was;
       };
+      // 预览按画出来的元素认：正文改了重画，原来那一个不在了，`still` 就答不是。
+      return Object.assign(go, {
+        still: () => {
+          const now = height();
+          return was !== undefined && now !== undefined && Math.abs(now - was) <= 8;
+        },
+        map: () => {},
+      });
     },
     spot() {
       return this.hold(null);

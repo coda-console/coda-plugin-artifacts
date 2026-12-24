@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-old-version', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1269,6 +1269,34 @@ export async function proposalChecks(h) {
     return `挂在 ${thread.anchor}`;
   });
 
+  await step('proposal-toast', '提示条不盖住面板上的「采纳」，也不盖住那一块：停在右边、停在底边都是', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await press('紧凑');
+    await until('「采纳」可点', canAdopt);
+    await sleep(400);
+    // 弄一条提示条出来：拖进来一个放不下的文件。
+    await evaluate(view(), `(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], '资料.zip', { type: 'application/zip' }));
+      const surface = document.querySelector('#root .wb-surface'), at = surface.getBoundingClientRect();
+      surface.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: at.left + 40, clientY: at.top + 120 }));
+    })()`);
+    await until('提示条出来了', () => h.deepHas('[data-toast]'));
+    await sleep(600);
+    const toast = await rectOf('[data-toast]');
+    const block = await rectOf('.ca-chrome [data-block="tune"]');
+    const adoptAt = await evaluate(view(), `(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${h.DEEP}('[data-tune-panel] .cds-tune-actions button').find((node) => node.textContent.includes('采纳')).getBoundingClientRect())`);
+    const all = JSON.stringify({ toast, block, adopt: adoptAt });
+    const picture = await shot('toast');
+    if (!(toast.bottom <= adoptAt.top || toast.top >= adoptAt.bottom || toast.right <= adoptAt.left || toast.left >= adoptAt.right)) throw new Error(`提示条压着「采纳」：${all}`);
+    if (!(toast.bottom <= block.top + 1 || toast.right <= block.left + 1)) throw new Error(`提示条压着那一块：${all}`);
+    if (toast.top < 0 || toast.left < 0) throw new Error(`提示条出了屏：${all}`);
+    await evaluate(view(), `${h.DEEP}('[data-toast] button').forEach((button) => button.click())`);
+    return `提示条 ${Math.round(toast.top)}–${Math.round(toast.bottom)}，「采纳」${Math.round(adoptAt.top)}–${Math.round(adoptAt.bottom)}；截图 ${picture}`;
+  });
+
   await step('proposal-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横着拖、点一下照常取值', async () => {
     if (!h.IOS) return '只在 iPhone 尺寸查';
     await startOver();
@@ -1328,14 +1356,19 @@ export async function proposalChecks(h) {
     await startOver();
     await setProposals();
     const start = await drawn();
+    const home = await still();
     await open('spacing');
     await slideTo(0.9);
     await until('「采纳」亮了', canAdopt);
     const tried = await value();
     const effect = JSON.stringify(await drawn());
     if (effect === JSON.stringify(start)) throw new Error('没画出效果');
+    const sight = await still();
     await h.hands.look((await h.hands.versions()).at(-1).n);
     await until('面板收起了', async () => !(await blockOpen()));
+    // 进旧版本位置和缩放不变：以点进去那一刻眼前的为准，不先跳回开面板之前。
+    await sleep(600);
+    equal('进旧版本时画面停在原处', await still(), sight);
     await h.clickDeep('.ca-chrome .cc-tr [data-id="tune"]');
     await until('回到现在、面板开了', async () => !(await h.hands.reviewing()) && (await blockOpen()));
     // 一次给了好几块，先开的是没看过的那块（docs/design.md「右上」）：按名字切回刚才那块。
@@ -1350,7 +1383,27 @@ export async function proposalChecks(h) {
     await h.hands.back();
     equal('自己回来不带面板', await blockOpen(), false);
     await until('效果停掉了', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}`;
+    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}${sight === home ? '' : '；开面板时挪过的画面，进旧版本时没有跳回去'}`;
+  });
+
+  await step('proposal-version-stays', '窄屏上开着面板、画面被带过去了，从名字里点一版：画面停在点的那一刻眼前的地方', async () => {
+    if (await evaluate(view(), 'innerWidth >= 640')) return '宽屏上块停右边，点版本不先收它';
+    await startOver();
+    await setProposals();
+    // 卡片挪到下半屏：停在底下的块要盖住它们，打开面板就得把画面带过去。
+    const low = await evaluate(view(), "({ bottom: document.querySelector('#root .wb-surface [data-wb-id=\"c1\"]').getBoundingClientRect().bottom, height: innerHeight })");
+    await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: Math.round(low.height / 2), deltaX: 0, deltaY: Math.round(low.bottom - (low.height - 130)) }, h.viewInput());
+    const home = await still();
+    await open('spacing');
+    await sleep(600);
+    const sight = await still();
+    if (sight === home) throw new Error(`开面板时画面没挪，这一步没摆成：${sight}`);
+    await h.hands.look((await h.hands.versions()).at(-1).n);
+    await until('面板收起了', async () => !(await blockOpen()));
+    await sleep(600);
+    equal('进旧版本时画面停在原处', await still(), sight);
+    await h.hands.back();
+    return `开面板把画面带过去了（${home} → ${sight}），进旧版本没有跳回去`;
   });
 
   await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {

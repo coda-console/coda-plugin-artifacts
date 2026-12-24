@@ -177,6 +177,7 @@ export function connectTune(chrome: Chrome): () => void {
     dock.open(id);
   };
   panels.setOpener(openAt);
+  panels.setStay(() => chrome.state.get().reviewing);
   // 选中的那样东西归哪块面板管：贴着它的那一条最前面出滑杆。没采纳的排在前面，先认它。
   const unset = setPanels((thing) => {
     const threads = useComments.getState().threads;
@@ -208,5 +209,6 @@ export function connectTune(chrome: Chrome): () => void {
     dock.destroy();
     panels.setOpener(() => {});
     panels.setCover(() => null);
+    panels.setStay(() => false);
   };
 }

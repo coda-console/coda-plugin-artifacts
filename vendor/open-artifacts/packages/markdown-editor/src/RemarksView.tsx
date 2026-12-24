@@ -30,6 +30,9 @@ function near(quote: Box, { width, height }: RemarksLayout): NonNullable<Comment
   return { left: left - KIT.beside, top: flip ? top - KIT.over : bottom + KIT.under, flip };
 }
 
+/** 热区比看得见的标记每边多出多少。 */
+const SPARE = (MARK.touch - MARK.size) / 2;
+
 function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number }): ReactNode {
   const { comments } = remarks;
   const thread = comments.store((s) => s.threads.find((one) => one.id === id));
@@ -60,8 +63,8 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
       style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
       onClick={press}
     >
-      {/* 点得到的范围比看到的大。 */}
-      <span aria-hidden style={{ position: 'absolute', inset: `${(MARK.size - MARK.touch) / 2}px` }} />
+      {/* 点得到的范围比看到的大。标记离页边近（窄屏）时往左挪，不让页边切掉一截。 */}
+      <span aria-hidden style={{ position: 'absolute', top: -SPARE, bottom: -SPARE, right: `calc(-1 * min(${SPARE}px, var(--md-mark-right)))`, left: `calc(min(${SPARE}px, var(--md-mark-right)) - ${2 * SPARE}px)` }} />
       <span className="flex rounded-full bg-surface-1">
         {panel ? <TuneMark fresh={panel.fresh} /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
       </span>

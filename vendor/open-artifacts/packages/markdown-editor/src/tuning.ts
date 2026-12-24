@@ -8,7 +8,7 @@
 import type { EditorView } from '@codemirror/view';
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { CommentsCapability, TextBinding, TextRange, TextTools } from '@openartifactsai/runtime';
-import type { Sheet } from './sheet.ts';
+import type { Sheet, Spot } from './sheet.ts';
 
 /** 面板那一半拿得到的东西。 */
 export interface PanelDesk {
@@ -32,8 +32,12 @@ export interface PanelDesk {
   readonly capability: CommentsCapability;
   /** 现在这一种看法的画法（量一段字在哪、滚到哪）。 */
   sheet(): Sheet;
+  /** 停稳时看的是哪儿；外框刚给「调整」让出地方的那一下里问，答的是让之前。 */
+  resting(): Spot;
   /** 正看着旧版本就回到现在的。 */
   leaveVersion(): void;
+  /** 在看旧版本（或正要换过去）：画面停在人点进去那一刻，面板收起时不回原处。 */
+  looking(): boolean;
   /** 面板清单换了：选中条要重画。 */
   listed(): void;
 }

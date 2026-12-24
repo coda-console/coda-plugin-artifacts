@@ -57,11 +57,11 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
   const scan = () => ev('window.__walk.scan()');
   const sizeName = () => `${size.width}×${size.height}`;
 
-  async function red(rule, what) {
+  async function red(rule, what, more) {
     const key = `${rule}｜${what.replace(/\d+(\.\d+)?/g, 'N')}`;
     const found = report.reds.get(key);
     if (found) return void (found.count += 1);
-    const one = { rule, what, count: 1, seed, step, size: sizeName(), path: [...path], shot: null };
+    const one = { rule, what, ...(more && { more }), count: 1, seed, step, size: sizeName(), path: [...path], shot: null };
     report.reds.set(key, one);
     if (out) {
       one.shot = join(out, `red-${report.reds.size}.png`);
@@ -72,13 +72,13 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
 
   /** 这一刻本身对不对。`settled`：手没按着、也不在打字。 */
   async function look(state, settled = true) {
-    for (const { rule, what } of state.problems) await red(rule, what);
+    for (const { rule, what, more } of state.problems) await red(rule, what, more);
     const { page } = state;
     for (const [name, at] of Object.entries(state.places)) {
       if (!at || state.hidden.hidden > 0) continue;
-      // 各认贴着的那两条边：宽随名字、数字变，不算挪了。底边那条在内容让出来以后剩下的地方里居中。
+      // 各认贴着的那两条边：宽随名字、数字变，不算挪了。停右边的块开着时右边的几个贴着让出来以后的页面，底边那条在剩下的地方里居中。
       const left = at.x - page.x, right = page.x + page.w - at.x - at.w, top = at.y - page.y, bottom = page.y + page.h - at.y - at.h;
-      const edges = name === 'file' ? [left, top] : name === 'help' ? [right, top] : name === 'plus' ? [right, bottom] : [left + at.w / 2 - (page.w - state.dock) / 2, bottom];
+      const edges = name === 'file' ? [left, top] : name === 'help' ? [right - state.dock, top] : name === 'plus' ? [right - state.dock, bottom] : [left + at.w / 2 - (page.w - state.dock) / 2, bottom];
       const id = `${sizeName()} ${name}`;
       const before = places.get(id);
       if (!before) places.set(id, edges);
@@ -93,7 +93,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       const now = await ev('window.__walk.fading()');
       if (now.hidden > 0) await red('抬手没回来', `手没按着，还藏着 ${now.hidden} 样：${now.what}`);
     }
-    for (const problem of top.problems.slice(seenProblems)) await red('页面报错', problem.split('\n')[0].slice(0, 120));
+    for (const problem of top.problems.slice(seenProblems).filter((one) => !session.ignore?.test(one))) await red('页面报错', problem.split('\n')[0].slice(0, 120));
     seenProblems = top.problems.length;
     report.states.add(JSON.stringify([state.width < NARROW, config.touch, state.layers.map((one) => one.key), state.blocks.map((one) => one.key), [...new Set(state.cands.map((one) => `${one.key}${one.disabled ? '-' : ''}`))].sort()]));
   }
@@ -218,6 +218,7 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     const armed = await session.armed(), inplace = await session.inplace(), tool = await session.tool();
     const viewing = target ? target.view && !inplace : ['esc', 'swipe', 'menu', 'blank', 'item'].includes(kind) && !armed && !/TEXTAREA|INPUT/.test(action.focus);
     const calm = target?.kind === 'goto' && (await hiddenNow()) === 0;
+    const selected = kind === 'esc' ? ((await session.selected?.()) ?? 0) : 0;
     // 有反应没有只对「点一颗按钮」查：停在原地的（选中着的页签、当前工具）和点进输入框的另算。
     // 这颗标记自己开出来的那一层、那一块还开着时，再点它可以什么都不变。
     const held = (state) => [...state.layers, ...state.blocks].map((one) => one.sig);
@@ -247,7 +248,8 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       for (const one of after.layers.filter((now) => !before.layers.some((was) => was.key === now.key))) await red('再开一层', `点 ${target.key} 冒出 ${one.key} 这一层`);
     }
     if (target?.kind === 'goto') {
-      for (const one of stays(after.layers, before.layers)) await red('去内容上没收层', `${target.key} 之后 ${one.key} 那一层还开着`);
+      // 气泡是去到那一条批注的落脚处，开着是对的。
+      for (const one of stays(after.layers, before.layers).filter((layer) => !layer.lands)) await red('去内容上没收层', `${target.key} 之后 ${one.key} 那一层还开着`);
       if (before.width < NARROW && !target.opens) {
         for (const one of before.blocks.filter((b) => after.blocks.some((now) => now.key === b.key))) await red('窄的时候没收块', `${target.key} 之后 ${one.key} 那一块还开着`);
       }
@@ -255,14 +257,17 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
     if (kind === 'esc' && !/TEXTAREA|INPUT/.test(action.focus)) {
       const topmost = before.layers.at(-1) ?? before.blocks.at(-1);
       // 这一下用在了放下工具、落下就地改的字上（真的放下了才算），层、块留到下一下。
-      const spent = (inplace && !(await session.inplace())) || (tool && !before.layers.length && !(await session.tool()));
+      // 画布上选中的东西自己先用掉这一下（它可能正被底下的块盖着，看不见）。
+      const spent = (inplace && !(await session.inplace())) || (tool && !before.layers.length && !(await session.tool())) || (selected > 0 && (await session.selected?.()) === 0);
       if (topmost && !spent && stays([...after.layers, ...after.blocks], [topmost]).length) await red('Esc 没收掉最上面的', topmost.key);
     }
     // 文档预览时点一下正文或空白：藏着的要叫出来，再点收起。开着层时这一下先收层。
     if (config.touch && ['blank', 'item', 'menu'].includes(kind) && (await ev('window.__walk.scrolled()')) !== null) {
       if (kind !== 'menu' && !before.layers.length && !after.layers.length && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing())
         && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点正文没叫出来', `点了${kind === 'item' ? '正文' : '空白处'}，还藏着 ${after.hidden.hidden} 样`);
-      // 点收起的是人（长按松手带出点击也算上，规则没说），不算没回来。
+      // 按住超过半秒不算点：长按不许把藏着的叫出来，也不许把露着的收起。
+      if (kind === 'menu' && !before.layers.length && !after.layers.length && (before.hidden.hidden === 0) !== (after.hidden.hidden === 0)) await red('长按算成了点', before.hidden.hidden === 0 ? '长按之后藏起来了' : '长按之后叫出来了');
+      // 点收起的是人，不算没回来。
       if (before.hidden.hidden === 0 && after.hidden.hidden > 0) tapped = true;
     }
     if (kind === 'blank' && before.layers.length) {

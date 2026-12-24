@@ -15,13 +15,12 @@ import { createPortal } from 'react-dom';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, cn, Icon, panelClass, panelVars, useCdsRoot } from './cds/cds.tsx';
-import { RIGHT_WIDTH } from '../chrome/place.ts';
 import { CommentsLayer } from './cds/layer.tsx';
 import { NearCard } from './NearCard.tsx';
 import type { CommentsController, Draft } from './comments.ts';
 import { CommentComposer, CommentPopover, GoneCard, ThreadCard, type AgentBadge } from './CommentViews.tsx';
 import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
-import { useDockedBeside, useCommentListHost, useNearChrome } from './list-host.ts';
+import { useCommentListHost, useNearChrome } from './list-host.ts';
 import { listRows, recipientRows, unsentThreads, type ListRow } from './talk.ts';
 
 /** What the panel calls the artifact. */
@@ -65,15 +64,6 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   const hosting = useCommentListHost();
   const chrome = useNearChrome();
   // 整份那条没有图钉：交给外框时它停在右上。
-  const dockedBeside = useDockedBeside(chrome);
-  // 列表停在右边一列时，提示条让到它左边：不然正好盖住列表底下的「全部发给助手」（没送到时提示还叫人再点一次）。
-  const beside = open && dockedBeside && Boolean(hosting.host);
-  useEffect(() => {
-    if (!beside) return;
-    const root = document.documentElement.style;
-    root.setProperty('--toast-side', `${RIGHT_WIDTH}px`);
-    return () => void root.removeProperty('--toast-side');
-  }, [beside]);
   if (!available || (!open && !thread && !gone)) return null;
   const panel = { comments, agent, top, bottom, fill, words, note, lost };
   // 整份那条的卡片没有图钉：停在右上，列表浮在右边时让到它左边。
