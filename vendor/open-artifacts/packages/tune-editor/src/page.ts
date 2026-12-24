@@ -4,7 +4,7 @@
  * 清单不经 React；批注的卡片和列表是 React 画的（TalkView.tsx），叠在清单上面。
  */
 import { showMarksForComments } from '@openartifactsai/editor-kit';
-import type { AgentCapability, CommentsCapability, HistoryCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CarriedPanel, CommentsCapability, HistoryCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { anchorOf } from './anchors.ts';
@@ -14,6 +14,7 @@ import type { OldParams, TuneVersions } from './old-version.ts';
 import { tunePanels } from './panels.ts';
 import { canPick, chosenPart, picking, stillThere, type Found } from './pointing.ts';
 import { statusOf } from './status.ts';
+import { stepOf } from './steps.ts';
 import { createTalk, type Talk } from './talk.ts';
 import { TalkView } from './TalkView.tsx';
 import { offerPanels, type OfferedPanels } from './tune.ts';
@@ -222,6 +223,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       draw();
     }),
     panels?.onEffect(later),
+    live?.onHome?.((message) => fromFloat(message)),
     proposals?.onChange(() => {
       shelf = proposals.shelf();
       later();
@@ -273,6 +275,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       },
       rectOf: list.rectOf,
       unsure: params.words.unsure!,
+      key: onKey,
     });
   }
   frame.append(over);
@@ -304,6 +307,17 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     say,
   }, history);
 
+  /** 弹出去的浮窗收起了、停回来了：停着的取值接着用。 */
+  function fromFloat({ act, ...carried }: CarriedPanel & { act: 'keep' | 'panel' | 'thread' }): void {
+    // 收起的时候这里正开着那一块：人正在这儿调，不动它。
+    if (act !== 'keep' || panels?.carry().proposal !== carried.proposal) panels?.bring(carried);
+    if (act === 'panel') offered?.show(carried.proposal ?? undefined);
+    if (act !== 'thread') return;
+    const about = proposals?.list().find((one) => one.id === carried.proposal)?.thread;
+    const thread = talk?.comments.store.getState().threads.find((one) => one.id === about);
+    if (thread) talk!.comments.show(thread);
+  }
+
   const step = (which: 'undo' | 'redo'): void => {
     if (params[which]() === 'waiting') say(WAITING);
   };
@@ -334,7 +348,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     if (picked.length > 0) tell('moved');
   };
   page.addEventListener('scroll', onScroll, { passive: true });
-  const onKey = (event: KeyboardEvent): void => {
+  function onKey(event: KeyboardEvent): void {
     // 看旧版本时：先放开选中的，再回到现在的。
     if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
       if (asking()) askPicture(false);
@@ -344,16 +358,11 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       event.preventDefault();
       return;
     }
-    if (event.defaultPrevented || event.altKey || !(event.metaKey || event.ctrlKey) || old) return;
-    // 正在打字的那一格有它自己的撤销；面板里的控件不算打字。
-    const at = event.composedPath()[0];
-    if (at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && at.type === 'text')) return;
-    const key = event.key.toLowerCase();
-    const which = key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' && event.ctrlKey ? 'redo' : null;
+    const which = old ? null : stepOf(event);
     if (!which) return;
     event.preventDefault();
     step(which);
-  };
+  }
   window.addEventListener('keydown', onKey);
   stops.push(versions.viewer.store.subscribe((state, before) => {
     if (state.comparing !== before.comparing || state.differences !== before.differences) later();
@@ -402,6 +411,10 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       panel() {
         const id = panelHere();
         if (id !== null) offered?.show(id);
+      },
+      async popOut() {
+        if (!live?.float) return false;
+        return live.float(panels?.carry() ?? { proposal: null, inputs: null }).then(() => true, () => false);
       },
       settle() {
         const at = list.editing() ?? revealed;

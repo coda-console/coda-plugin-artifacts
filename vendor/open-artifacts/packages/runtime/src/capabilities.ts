@@ -1261,6 +1261,12 @@ export interface LivePart {
   keys: string[];
 }
 
+/** What goes along when a panel moves between the page and its floating window: which one, and the values being tried (`null`: at rest). */
+export interface CarriedPanel {
+  proposal: string | null;
+  inputs: ProposalInputs | null;
+}
+
 export interface LiveCapability {
   /** `null` until the host has said. */
   state(): LiveState | null;
@@ -1277,6 +1283,10 @@ export interface LiveCapability {
   unpick(): Promise<void>;
   /** What was tapped, topmost first; empty when nothing there was named. */
   onPicked(listener: (parts: LivePart[]) => void): () => void;
+  /** Opens the panel as a window of its own over everything; rejects when the client cannot. Left out where there is none. */
+  float?(carried: CarriedPanel): Promise<void>;
+  /** The window this page opened: put away (`keep`), to be shown here again (`panel`), or its comment asked for (`thread`). */
+  onHome?(listener: (message: CarriedPanel & { act: 'keep' | 'panel' | 'thread' }) => void): () => void;
 }
 
 /** What a page needs besides {@link ProposalsCapability} to run a proposal's panel on a text. Texts carry their own line breaks. */

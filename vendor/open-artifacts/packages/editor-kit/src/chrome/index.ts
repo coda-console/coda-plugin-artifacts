@@ -83,8 +83,11 @@ export type Groups = BarItem[][];
 
 // ---- 各处要交的 ----
 
-/** 底边。`phone`：iPhone 没有这一条，右下放什么：`'add'` 是 ＋（点开是把各组铺成一层），或单独一颗（文档的「编辑」）。 */
-export interface Bottom { groups: Groups; phone: 'add' | Act }
+/**
+ * 底边。`phone`：iPhone 没有这一条，右下放什么：`'add'` 是 ＋（点开是把各组铺成一层），`'more'` 是 ⋯（一样铺开；里面不是往内容上加东西时用），
+ * 或单独一颗（文档的「编辑」）。
+ */
+export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
 /** 只在 iPhone：正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。 */
 export interface PhoneMode { groups: Groups; done(): void }
 /** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。 */
@@ -133,6 +136,11 @@ export interface ChromeOptions {
   share?: Partial<Record<BlockId, number>>;
   /** 是不是 iPhone 的摆法（手指、没有底边、会滑动隐藏）。 */
   touch: boolean;
+  /**
+   * 「调整」头上那颗改成弹到页面外面去（参数页的浮窗），窄的、iPhone 上也有。回答弹出去没有：弹出去了这一块就收起；
+   * 没有，宽的时候照旧弹成页内的小窗，窄的时候底中说一句。
+   */
+  popOut?(): Promise<boolean>;
 }
 
 export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };

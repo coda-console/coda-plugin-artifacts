@@ -7,7 +7,7 @@
  *
  * 不碰页面。同时只开一块。
  */
-import type { ParamsCapability, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability } from '@openartifactsai/runtime';
+import type { CarriedPanel, ParamsCapability, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability } from '@openartifactsai/runtime';
 import {
   adoptedElsewhere, adoptionBook, goneFrom, overtake, panelStore, ProposalPanel, sameJson, writtenOver, type PanelState, type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
@@ -41,6 +41,10 @@ export interface TunePanels {
   onEffect(listener: () => void): () => void;
   /** 收起效果，取值留着；面板照样开着。 */
   dismiss(): void;
+  /** 开着的这一块，连正在试的取值：弹成浮窗、从浮窗回来时带过去。 */
+  carry(): CarriedPanel;
+  /** 别处带来的：正开着就照着摆，没开就下次打开时照着摆。取值是 `null` 就是停回原处。 */
+  bring(carried: CarriedPanel): void;
   /** 这几块停在哪不用记了（它们的批注处理掉了）。 */
   forget(ids: readonly string[]): void;
   close(): void;
@@ -75,6 +79,14 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
   };
 
   let open: OpenPanel | null = null;
+  const brought = new Map<string, ProposalInputs | null>();
+  /** 只认这一块有的控件。 */
+  const settleIn = (panel: OpenPanel, inputs: ProposalInputs | null): void => {
+    if (inputs) {
+      const mine = Object.fromEntries(panel.proposal.controls.flatMap(({ id }) => (Object.hasOwn(inputs, id) ? [[id, inputs[id]]] : [])));
+      panel.set({ ...panel.state.inputs, ...mine });
+    } else if (panel.state.dirty && !panel.state.busy) panel.reset();
+  };
   /** 画着的是哪一块的；关掉的面板晚来的「收起」不碰别的块的。 */
   let shown: { by: string; changes: ProposalChanges } | null = null;
   const draw = (next: typeof shown): void => {
@@ -156,6 +168,8 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       const panel = new OpenPanel(proposal, { format: formatOf(id), store, book, host: () => host });
       open = panel;
       panel.begin();
+      if (brought.has(id)) settleIn(panel, brought.get(id)!);
+      brought.delete(id);
       // 已经不在清单里的，关掉之前还是最后的样子。
       let { state } = panel;
       return {
@@ -186,6 +200,12 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       return () => watchers.delete(listener);
     },
     dismiss: () => open?.putAside(null),
+    carry: () => ({ proposal: open?.proposal.id ?? null, inputs: open?.state.dirty && !open.state.hidden ? open.state.inputs : null }),
+    bring({ proposal, inputs }) {
+      if (proposal === null) return;
+      if (open?.proposal.id === proposal) settleIn(open, inputs);
+      else brought.set(proposal, inputs);
+    },
     forget(ids) {
       for (const id of ids) states.delete(id);
     },

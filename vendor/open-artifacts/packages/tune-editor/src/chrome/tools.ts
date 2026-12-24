@@ -41,7 +41,7 @@ export function connectTools(chrome: Chrome, { desk }: TuneEditor): () => void {
     if (now !== tools) {
       tools = now;
       const made = facts && acts(facts, desk, touch, wide);
-      chrome.bottom(made && { groups: [made.steps, made.picture], phone: 'add' });
+      chrome.bottom(made && { groups: [made.steps, made.picture], phone: 'more' });
       // 数字键盘上没有回车：给一颗「完成」。
       chrome.phoneMode(touch && facts?.editing ? { groups: [], done: () => desk.send({ do: 'done' }) } : null);
     }

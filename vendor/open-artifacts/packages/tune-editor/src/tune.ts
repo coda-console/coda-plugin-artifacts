@@ -4,21 +4,22 @@
  * 外框先挂，文件后开：这里记着现在开着的那一份，换了就告诉等着的人（和文档的 tune-desk.ts 一样）。
  */
 import { WHOLE_ARTIFACT, type CommentsController } from '@openartifactsai/editor-kit';
+import type { TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { DockPanel, DockSource } from '@openartifactsai/editor-kit/tune';
 import type { CommentThread, CommentsCapability, PanelShelf, ProposalsCapability } from '@openartifactsai/runtime';
 import { keysOf } from './anchors.ts';
 import type { TunePanels } from './panels.ts';
 
 export interface OfferedPanels {
-  /** 打开「调整」，停在这一块。 */
-  show(id: string): void;
+  /** 打开「调整」，停在这一块（不给就停在它自己挑的那一块）。 */
+  show(id?: string): void;
   stop(): void;
 }
 
 export interface TuneDesk {
-  source: DockSource;
+  source: TuneDockSource;
   /** 打开某一块的办法，外框接上时给。 */
-  opener(open: (id: string) => void): void;
+  opener(open: (id?: string) => void): void;
 }
 
 export interface PanelsHost {
@@ -35,6 +36,8 @@ export interface PanelsHost {
   rectOf(name: string): DOMRect | null;
   /** 不知道采纳写进去没有时说什么。 */
   unsure: string;
+  /** 焦点在面板里时按的键：批注层不往外放，这里转给这一页。 */
+  key(event: KeyboardEvent): void;
 }
 
 let desk: TuneDesk | null = null;
@@ -51,7 +54,29 @@ export function watchDesk(watcher: (desk: TuneDesk | null) => void): () => void 
   return () => watchers.delete(watcher);
 }
 
-export function offerPanels({ host, panels, capability, comments, shelf, picked, content, watch, leaveVersion, rectOf, unsure }: PanelsHost): OfferedPanels {
+/** 打开一块面板，配成外框要的样子；已经不在了是 `null`。`changed`：它的取值、说的话变了。浮窗也用这一份。 */
+export function dockPanel(host: ProposalsCapability, panels: TunePanels, id: string, changed: () => void): DockPanel | null {
+  const panel = panels.open(id);
+  if (!panel) return null;
+  const stop = panel.subscribe(changed);
+  return {
+    state: panel.state,
+    enabled: (control, inputs) => host.isEnabled(id, control, inputs),
+    stands: panel.stands,
+    restChanges: panel.restChanges,
+    set: (control, value) => panel.set({ [control]: value }),
+    preset: panel.set,
+    hold: () => {},
+    adopt: () => void panel.adopt(),
+    reset: panel.reset,
+    close() {
+      stop();
+      panel.close();
+    },
+  };
+}
+
+export function offerPanels({ host, panels, capability, comments, shelf, picked, content, watch, leaveVersion, rectOf, unsure, key }: PanelsHost): OfferedPanels {
   const changed = new Set<() => void>();
   const tell = (): void => {
     for (const listener of [...changed]) listener();
@@ -63,24 +88,7 @@ export function offerPanels({ host, panels, capability, comments, shelf, picked,
   const open = (id: string): DockPanel | null => {
     // 看着旧版本时效果画不出来：先回到现在。
     leaveVersion();
-    const panel = panels.open(id);
-    if (!panel) return null;
-    const stop = panel.subscribe(tell);
-    return {
-      state: panel.state,
-      enabled: (control, inputs) => host.isEnabled(id, control, inputs),
-      stands: panel.stands,
-      restChanges: panel.restChanges,
-      set: (control, value) => panel.set({ [control]: value }),
-      preset: panel.set,
-      hold: () => {},
-      adopt: () => void panel.adopt(),
-      reset: panel.reset,
-      close() {
-        stop();
-        panel.close();
-      },
-    };
+    return dockPanel(host, panels, id, tell);
   };
 
   const mine: TuneDesk = {
@@ -135,10 +143,11 @@ export function offerPanels({ host, panels, capability, comments, shelf, picked,
         return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null;
       },
       unsure,
+      onKeyDown: (event) => void (event.key !== 'Escape' && key(event.nativeEvent)),
     },
     opener: (next) => void (show = next),
   };
-  let show: (id: string) => void = () => {};
+  let show: (id?: string) => void = () => {};
   put(mine);
   return {
     show: (id) => show(id),

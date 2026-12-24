@@ -13,7 +13,7 @@ import { connectVersions } from './versions.ts';
 
 export function mountTuneChrome(content: HTMLElement, editor: TuneEditor): () => void {
   const file = fileFacts();
-  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'scroll', file, touch: touchLayout(), share: { tune: 0.6 } });
+  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'scroll', file, touch: touchLayout(), share: { tune: 0.6 }, popOut: () => editor.desk.popOut() });
   // 测试台用：手机上把藏起来的左上、右上叫回来。
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome;

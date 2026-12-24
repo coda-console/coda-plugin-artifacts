@@ -3,13 +3,14 @@
  * 参数页的入口（.tune）。画面在别处跑，这一页是它的遥控器：一行画面状态、一张参数清单，批注和可调面板叠在外框里。
  *
  * 只认宿主给的能力（`window.openartifacts`）。值怎么存、怎么合、怎么撤销在 `params`，画面在 `live`，都在宿主里。
- * 对宿主的约定和别的编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。
+ * 对宿主的约定和别的编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。`mountFloat` 是弹出去的那块「调整」（float.tsx），在它自己的一页里。
  */
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import type { Desk, DeskEvent } from './chrome/editor.ts';
 import { mountTuneChrome } from './chrome/mount.ts';
+import { mountFloat } from './float.tsx';
 import { createTuneVersions } from './old-version.ts';
 import { openPage, type OpenPage } from './page.ts';
 import './styles.css';
@@ -26,6 +27,7 @@ const desk: Desk = {
   picked: () => current?.desk.picked() ?? null,
   rect: () => current?.desk.rect() ?? null,
   restore: () => current?.desk.restore(),
+  popOut: () => current?.desk.popOut() ?? Promise.resolve(false),
   settle: () => current?.desk.settle(),
   scrolls: () => current?.desk.scrolls() ?? false,
   subscribe(watcher) {
@@ -69,8 +71,8 @@ function mount(container: HTMLElement, scope: string): () => void {
 
 declare global {
   interface Window {
-    codaTune: { mount: typeof mount };
+    codaTune: { mount: typeof mount; mountFloat: typeof mountFloat };
   }
 }
 
-window.codaTune = { mount };
+window.codaTune = { mount, mountFloat };

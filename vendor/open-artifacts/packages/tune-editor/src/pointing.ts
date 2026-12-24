@@ -22,3 +22,10 @@ export function stillThere(found: Found, live: LiveState | null): Found | null {
 }
 
 export const chosenPart = (found: Found | null): LivePart | null => found?.parts[found.at] ?? null;
+
+/** 点到的归哪几个参数管，在哪一块面板上能调。`panels`：每块有哪些控件、挂在哪几个参数上。 */
+export function panelFor(keys: readonly string[], panels: readonly { id: string; controls: readonly string[]; about: readonly string[] }[], current: string | null): string | null {
+  const here = panels.find((one) => one.id === current);
+  const by = (of: 'controls' | 'about') => [...(here ? [here] : []), ...panels].find((one) => one[of].some((name) => keys.includes(name)))?.id;
+  return by('controls') ?? by('about') ?? current;
+}

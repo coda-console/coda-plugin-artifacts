@@ -1,0 +1,386 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 弹出去的那块「调整」：Coda 的浮窗，在它自己的一页里，浮在画面上面。人看着画面拖，参数页关了它照样在。
+ *
+ * - 一张卡片：头上是画面的灯、面板的名字（几块就是一排）、「在画面里选」、停回去（Mac）、关；画面有话要说时多一行；底下是那一块面板。
+ * - 在画面里选：按了以后卡片缩成一条「在画面里点一下」，让开画面；点到了再展开，写着点到的是什么，管它的控件描出来，
+ *   这一块没有控件的参数列成「名字 值」。这一块一个都不管、别的一块管，就换到那一块。
+ * - iPhone 的浮窗没有键盘：要打字的控件只写着值。
+ *
+ * 窗口放哪、哪里接点按、怎么跟着手挪归宿主（plugin/view/host/float-window.mjs），它认卡片上的 data-float-card 和 data-float-grip。
+ * 同一份面板、同一套规矩：开哪一块在 editor-kit 的 tune/dock.ts，取值和采纳在 panels.ts，画面那一行在 status.ts。
+ */
+import type { Block, ChromeState } from '@openartifactsai/editor-kit/chrome';
+import { TuneBlock } from '@openartifactsai/editor-kit/react';
+import { connectHost } from '@openartifactsai/editor-kit/session';
+import { tuneDock, type TuneBody, type TuneDock } from '@openartifactsai/editor-kit/tune';
+import type { CarriedPanel, CommentThread, CommentsCapability, LiveCapability, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
+import { useReducer, useEffect, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { keysOf } from './anchors.ts';
+import { tunePanels, type TunePanels } from './panels.ts';
+import { canPick, chosenPart, panelFor, picking, stillThere, type Found } from './pointing.ts';
+import { statusOf, type Status, type StatusAct } from './status.ts';
+import { stepOf } from './steps.ts';
+import { dockPanel } from './tune.ts';
+
+/** 宿主给的：带来的面板和取值，和怎么走。 */
+export interface FloatHost extends CarriedPanel {
+  phone: boolean;
+  /** 画出来了；开不成。 */
+  shown(): void;
+  failed(error: unknown): void;
+  /** 回参数页（停回去、去看那条批注）；那一页没开着回 `false`，浮窗留着。 */
+  back(act: 'panel' | 'thread', carried: CarriedPanel): Promise<boolean>;
+  close(carried: CarriedPanel): void;
+}
+
+interface Caps {
+  params: ParamsCapability;
+  proposals: ProposalsCapability;
+  live: LiveCapability | null;
+  comments: CommentsCapability | null;
+}
+
+const SAID_MS = 4000;
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+interface Model {
+  ready(): boolean;
+  body(): TuneBody;
+  dock: TuneDock;
+  face(): { tabs: NonNullable<Block['tabs']>; current: string | undefined };
+  status(): Status & { quiet: boolean };
+  act(act: StatusAct): void;
+  asking(): boolean;
+  /** 在画面里选：能不能选、按了。 */
+  pickable(): boolean;
+  pick(on: boolean): void;
+  parts(): { names: readonly string[]; at: number } | null;
+  choose(at: number): void;
+  lit(): ReadonlySet<string>;
+  /** 点到的里面，这一块没有控件的参数。 */
+  others(): { name: string; value: ParamValue }[];
+  said(): string | null;
+  tab(id: string): void;
+  back(act: 'panel' | 'thread'): void;
+  close(): void;
+  /** Esc：先收在选的、点到的。 */
+  escape(): boolean;
+  /** 撤销、重做的键。 */
+  key(event: KeyboardEvent): void;
+  watch(changed: () => void): () => void;
+  stop(): void;
+}
+
+function model({ params, proposals, live, comments }: Caps, host: FloatHost): Model {
+  const panels: TunePanels = tunePanels(proposals, params);
+  panels.bring(host);
+  const watchers = new Set<() => void>();
+  const panelChanged = new Set<() => void>();
+  let queued = 0;
+  const changed = (): void => {
+    queued ||= requestAnimationFrame(() => {
+      queued = 0;
+      for (const watcher of [...watchers]) watcher();
+    });
+  };
+
+  // 外框在这里只剩「调整」这一块，一直开着。
+  let block: Block | null = null;
+  const state: ChromeState = { layer: null, block: 'tune', popped: true, reviewing: false, away: false };
+  const never = (): (() => void) => () => {};
+  let threads: readonly CommentThread[] = [];
+  const dock = tuneDock({
+    assistant() {},
+    block(_id, next) {
+      block = next;
+      changed();
+    },
+    open: (_id, tab) => void (tab !== undefined && block?.pick?.(tab)),
+    went() {},
+    motion: { finger() {}, scrolled() {}, hold() {} },
+    state: { get: () => state, subscribe: never },
+  }, {
+    subscribe(listener) {
+      panelChanged.add(listener);
+      const stops = [proposals.onChange(listener), params.onChange(listener)];
+      return () => {
+        panelChanged.delete(listener);
+        for (const stop of stops) stop();
+      };
+    },
+    shelf: () => proposals.shelf(),
+    selected: () => new Set(proposals.list().filter((one) => one.id === host.proposal).map((one) => one.thread)),
+    proposal: (id) => proposals.list().find((one) => one.id === id),
+    threads: () => threads,
+    canEdit: () => true,
+    canComment: () => false,
+    version: () => proposals.version(),
+    content: () => params.docs(),
+    open: (id) => dockPanel(proposals, panels, id, () => {
+      for (const listener of [...panelChanged]) listener();
+    }),
+    see: (id) => void proposals.see(id),
+    redo: (id) => proposals.askRedo(id),
+    forget: panels.forget,
+    wish: async () => false,
+    resend() {},
+    goThread() {},
+    unsure: params.words.unsure!,
+  }, never);
+
+  let found: Found | null = null;
+  let lit: ReadonlySet<string> = new Set();
+  let note: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 说一句、点在没登记的地方：过一会儿自己收。 */
+  const later = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      note = null;
+      if (found?.parts.length === 0) found = null;
+      changed();
+    }, SAID_MS);
+  };
+  const say = (text: string): void => {
+    note = text;
+    later();
+    changed();
+  };
+  const failed = (error: unknown): void => say(words(error));
+  const nowOf = (name: string): ParamValue | undefined => {
+    const changes = panels.effect();
+    const doc = changes && Object.hasOwn(changes, `keys/${name}`) ? changes[`keys/${name}`] : params.docs()[`keys/${name}`];
+    return (doc as { value: ParamValue } | null | undefined)?.value;
+  };
+  const unfind = (): boolean => {
+    const had = found !== null;
+    found = null;
+    lit = new Set();
+    return had;
+  };
+  const choose = (at: number): void => {
+    if (!found) return;
+    found = { ...found, at };
+    const keys = chosenPart(found)?.keys ?? [];
+    lit = new Set(keys);
+    const listed = proposals.list();
+    const all = (proposals.shelf()?.panels ?? []).map(({ id, thread }) => ({
+      id, controls: listed.find((one) => one.id === id)?.controls.map((one) => one.id) ?? [], about: keysOf(threads.find((one) => one.id === thread)?.anchor ?? ''),
+    }));
+    const to = panelFor(keys, all, dock.current());
+    if (to !== null && to !== dock.current()) dock.open(to);
+    changed();
+  };
+  const asking = (): boolean => live !== null && picking(live.state(), live.view);
+  const pick = (on: boolean): void => {
+    if (on) unfind();
+    note = null;
+    changed();
+    void (on ? live?.pick() : live?.unpick())?.catch(failed);
+  };
+
+  const readThreads = (next: readonly CommentThread[]): void => {
+    threads = next;
+    changed();
+  };
+  void comments?.list().then(readThreads, () => {});
+  const stops = [
+    dock.watch(changed),
+    panels.onEffect(changed),
+    comments?.onChange(readThreads),
+    live?.onChange(() => {
+      if (found) found = stillThere(found, live.state());
+      if (!found) unfind();
+      changed();
+    }),
+    live?.onPicked((parts) => {
+      found = { parts, at: 0 };
+      if (parts.length > 0) return choose(0);
+      later();
+      changed();
+    }),
+  ];
+
+  return {
+    ready: () => params.ready() && proposals.shelf() !== null,
+    dock,
+    body() {
+      const body = dock.body();
+      return body.kind === 'empty' ? { ...body, wish: null, readOnly: true } : body;
+    },
+    face: () => ({ tabs: block?.tabs ?? [], current: block?.current }),
+    status() {
+      const now = live?.state() ?? null;
+      const status = statusOf(now, { ...(live ? { view: live.view } : {}), found: found?.parts.length === 0 ? found : null });
+      return { ...status, quiet: status.kind === 'wait' || (status.kind === 'on' && found?.parts.length !== 0 && !(now?.trying && now.tryingBy !== live?.view)) };
+    },
+    act(act) {
+      if (act.do === 'unpick') return pick(false);
+      void (act.do === 'allow' ? live?.allow(act.port) : live?.deny(act.port))?.catch(failed);
+    },
+    asking,
+    pickable: () => canPick(live?.state() ?? null),
+    pick,
+    parts: () => (found && found.parts.length > 0 ? { names: found.parts.map((one) => one.name), at: found.at } : null),
+    choose(at) {
+      // 再点一次亮着的那个：不看了。
+      if (found?.at === at) unfind();
+      else choose(at);
+      changed();
+    },
+    lit: () => lit,
+    others() {
+      const controls = new Set(proposals.list().find((one) => one.id === dock.current())?.controls.map((one) => one.id));
+      return [...lit].filter((name) => !controls.has(name)).flatMap((name) => {
+        const value = nowOf(name);
+        return value === undefined ? [] : [{ name, value }];
+      });
+    },
+    said: () => note,
+    tab: (id) => {
+      unfind();
+      dock.open(id);
+      changed();
+    },
+    back: (act) => void host.back(act, panels.carry()).then((there) => there || say('参数页没开着，先在会话里打开它'), failed),
+    close: () => host.close(panels.carry()),
+    escape() {
+      if (asking()) pick(false);
+      else if (unfind()) changed();
+      else return false;
+      return true;
+    },
+    key(event) {
+      const which = stepOf(event);
+      if (!which) return;
+      event.preventDefault();
+      if (params[which]() === 'waiting') say('刚才采纳的还没弄清写进去没有，稍等再撤');
+    },
+    watch(watcher) {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
+    stop() {
+      cancelAnimationFrame(queued);
+      clearTimeout(timer);
+      watchers.clear();
+      for (const stop of stops) stop?.();
+      if (asking()) void live?.unpick().catch(() => {});
+      dock.destroy();
+      panels.close();
+    },
+  };
+}
+
+const icon = (inner: ReactNode): ReactNode => <svg viewBox="0 0 24 24" aria-hidden="true">{inner}</svg>;
+const PICK = icon(<><circle cx="12" cy="12" r="5.5" /><path d="M12 3v5M12 16v5M3 12h5M16 12h5" /></>);
+const DOCK = icon(<><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M14.5 4.5v15" /></>);
+const CLOSE = icon(<path d="M6 6l12 12M18 6L6 18" />);
+
+const shownAs = (value: ParamValue): string => (value === true ? '开' : value === false ? '关' : value === '' ? '空着' : String(value));
+
+function Card({ of, phone }: { of: Model; phone: boolean }): ReactNode {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => of.watch(redraw), [of]);
+  const status = of.status();
+  const asking = of.asking();
+  const { tabs, current } = of.face();
+  const parts = of.parts();
+  const others = of.others();
+  const line = of.said() ?? (status.quiet ? null : status.text);
+  const { dock } = of;
+  return (
+    <section className="tf-card" data-float-card="" data-kind={status.kind} data-asking={asking || undefined} aria-label="调整">
+      {asking ? (
+        <div className="tf-ask" data-float-grip="" role="status">
+          <i className="tf-lamp" />
+          <span className="tf-text">在画面里点一下</span>
+          <button type="button" className="tf-act tf-soft" data-id="unpick" onClick={() => of.pick(false)}>取消</button>
+        </div>
+      ) : null}
+      {/* 在选的时候只是藏着：滚到哪、正拖到哪都还在。 */}
+      <div className="tf-all" hidden={asking}>
+        <header className="tf-head" data-float-grip="">
+          <i className="tf-lamp" role="img" aria-label={status.kind === 'on' ? '画面接上了' : status.text || '画面还没接上'} />
+          {tabs.length > 1 ? (
+            <div className="tf-tabs" role="tablist">
+              {tabs.map((tab) => (
+                <button key={tab.id} type="button" role="tab" data-id={tab.id} aria-selected={tab.id === current} onClick={() => of.tab(tab.id)}>{tab.done ? `${tab.label} ✓` : tab.label}</button>
+              ))}
+            </div>
+          ) : <span className="tf-title">{tabs[0]?.label ?? '调整'}</span>}
+          {of.pickable() ? <button type="button" className="tf-icon" data-id="pick" aria-label="在画面里选" title="在画面里选" onClick={() => of.pick(true)}>{PICK}</button> : null}
+          {phone ? null : <button type="button" className="tf-icon" data-id="back" aria-label="停回右边" title="停回右边" onClick={() => of.back('panel')}>{DOCK}</button>}
+          <button type="button" className="tf-icon" data-id="close" aria-label="关掉" title="关掉" onClick={of.close}>{CLOSE}</button>
+        </header>
+        <div className="tf-line" role="status" hidden={!line}>
+          <span className="tf-text">{line}</span>
+          {of.said() ? null : status.acts.map((act) => (
+            <button key={act.do} type="button" className={`tf-act tf-${act.look}`} data-live={act.do} onClick={() => of.act(act)}>{act.label}</button>
+          ))}
+        </div>
+        {parts ? (
+          <div className="tf-found">
+            <div className="tf-parts" role="group" aria-label="在画面里点到的">
+              {parts.names.map((name, at) => <button key={name} type="button" className="tf-part" aria-pressed={at === parts.at} onClick={() => of.choose(at)}>{name}</button>)}
+            </div>
+            {others.length > 0 ? (
+              <dl className="tf-others">{others.map(({ name, value }) => <div key={name}><dt>{name}</dt><dd>{shownAs(value)}</dd></div>)}</dl>
+            ) : null}
+          </div>
+        ) : null}
+        <TuneBlock
+          body={of.body()}
+          lit={of.lit()}
+          typing={!phone}
+          onInput={dock.input}
+          onPreset={dock.preset}
+          onAdopt={dock.adopt}
+          onReset={dock.reset}
+          onRedo={dock.redo}
+          onWish={dock.wish}
+          onResend={dock.resend}
+          {...(phone ? {} : { onThread: () => of.back('thread') })}
+          onKeyDown={(event) => of.key(event.nativeEvent)}
+          onEscape={of.escape}
+        />
+      </div>
+    </section>
+  );
+}
+
+export function mountFloat(container: HTMLElement, host: FloatHost): () => void {
+  let mounted = true;
+  let stop = (): void => {};
+  void connectHost(['params', 'live', 'proposals', 'comments'], null).then(({ caps: { params, live, proposals, comments } }) => {
+    if (!mounted) return;
+    if (!params || !proposals) throw new Error('宿主没有给这份参数文件。');
+    const of = model({ params, live, proposals, comments }, host);
+    const root = createRoot(container);
+    const draw = (): void => {
+      if (!of.ready()) return;
+      waiting();
+      root.render(<Card of={of} phone={host.phone} />);
+      host.shown();
+    };
+    const waiting = of.watch(draw);
+    draw();
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key !== 'Escape') of.key(event);
+      else if (of.escape()) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    stop = () => {
+      window.removeEventListener('keydown', onKey);
+      of.stop();
+      queueMicrotask(() => root.unmount());
+    };
+  }).catch(host.failed);
+  return () => {
+    mounted = false;
+    stop();
+  };
+}

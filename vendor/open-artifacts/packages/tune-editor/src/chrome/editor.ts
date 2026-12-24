@@ -33,6 +33,8 @@ export interface Desk {
   restore(): void;
   say(): void;
   panel(): void;
+  /** 把「调整」弹成浮窗；回答弹出去没有。 */
+  popOut(): Promise<boolean>;
   /** 让位变了：正在弄的那一行挪进看得见的地方。 */
   settle(): void;
   /** 清单长得要滚。 */
