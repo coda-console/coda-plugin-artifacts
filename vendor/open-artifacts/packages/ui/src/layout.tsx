@@ -300,7 +300,7 @@ export function Toaster({ children }: { children?: ReactNode }) {
     <Toast.Provider toastManager={toast} timeout={4000}>
       {children}
       <Toast.Portal>
-        <Toast.Viewport ref={setViewport} aria-label="通知" className="pointer-events-none fixed bottom-[var(--ca-toast-foot,1rem)] right-[calc(1rem_+_var(--ca-toast-right,0px))] z-[950] flex flex-col gap-2">
+        <Toast.Viewport ref={setViewport} aria-label="通知" className="pointer-events-none fixed bottom-[var(--ca-toast-low,var(--ca-toast-foot,1rem))] right-[calc(1rem_+_var(--ca-toast-right,0px))] z-[950] flex flex-col gap-2">
           <ToastList viewport={viewport} />
         </Toast.Viewport>
       </Toast.Portal>

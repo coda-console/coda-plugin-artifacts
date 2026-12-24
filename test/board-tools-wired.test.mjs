@@ -126,26 +126,31 @@ test('条贴着选中的：平移、缩放、变大小、让位都叫外框重�
   assert.ok(moves() > last);
 });
 
-test('外框盖住多少：看全部让开它，提示条在底边上面', async (t) => {
+test('外框盖住多少：看全部让开它', async (t) => {
   const w = await toolsPage(t, START);
-  const seen = () => [useCamera.getState().insets, pageStyle['--toast-foot']];
-  assert.deepEqual(seen(), [{ top: 56, right: 16, bottom: 88, left: 16 }, '76px']);
+  const seen = () => useCamera.getState().insets;
+  assert.deepEqual(seen(), { top: 56, right: 16, bottom: 88, left: 16 });
   w.chrome.relayout({ dock: 'right', covered: { top: 60, right: 280, bottom: 0, left: 0 } });
-  assert.deepEqual(seen(), [{ top: 68, right: 296, bottom: 24, left: 16 }, '12px']);
+  assert.deepEqual(seen(), { top: 68, right: 296, bottom: 24, left: 16 });
 });
 
-for (const [platform, open] of [['ios', undefined], ['mac', '76px']]) test(`批注气泡开着，提示条${open ? '不动' : '回到低处，不压着气泡的按钮；收了再抬上来'}（${platform}）`, async (t) => {
+for (const [platform, low] of [['ios', '1rem'], ['mac', undefined]]) test(`批注气泡开着，提示条${low ? '回到低处，不压着气泡的按钮；收了交回外框' : '照外框给的'}（${platform}）`, async (t) => {
   const w = await toolsPage(t, START, { platform });
   t.after(() => useComments.setState({ active: null, draft: null }));
-  const foot = () => pageStyle['--toast-foot'];
-  assert.equal(foot(), '76px');
+  const seen = () => pageStyle['--ca-toast-low'];
+  assert.equal(seen(), undefined);
   for (const one of [{ active: 'x' }, { draft: {} }]) {
     useComments.setState(one);
-    assert.equal(foot(), open);
+    assert.equal(seen(), low);
     w.chrome.relayout({ covered: { top: 48, right: 0, bottom: 64, left: 0 } });
-    assert.equal(foot(), open, '让位以后也一样');
+    assert.equal(seen(), low, '让位以后也一样');
+    // 底下停着一块时放低就压在块上了。
+    w.chrome.relayout({ dock: 'bottom' });
+    assert.equal(seen(), undefined);
+    w.chrome.relayout({ dock: 'none' });
+    assert.equal(seen(), low);
     useComments.setState({ active: null, draft: null });
-    assert.equal(foot(), '76px');
+    assert.equal(seen(), undefined);
   }
 });
 
