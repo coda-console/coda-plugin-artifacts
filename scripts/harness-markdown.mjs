@@ -1686,11 +1686,11 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
   return seen.join('，');
 });
 
-if (IOS) check('steps', '手机顶栏的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；顶栏还是一行；看旧版时灰着', async () => {
+if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；看旧版时灰着', async () => {
   const name = await open(DOC, { name: '一份名字很长的发布计划.md' });
-  const off = () => ev(`[...document.querySelectorAll('.ca-steps button')].map((one) => one.disabled)`);
+  const off = () => ev(`['undo', 'redo'].map((id) => document.querySelector('.ca-chrome .cc-bar [data-id="' + id + '"]')?.disabled ?? null)`);
   assert.deepEqual(await off(), [true, true]);
-  assert.deepEqual(await tooSmall('.ca-steps button'), []);
+  assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
   await caret('第一段');
   await frame.type('mine');
   await until('能撤了', async () => (await off()).join() === 'false,true');
@@ -1698,17 +1698,12 @@ if (IOS) check('steps', '手机顶栏的撤销、重做：没有可退的灰着�
   await shownIs('# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
   await saved();
   await shot('steps');
-  await click('.ca-steps [data-step=undo]');
+  await click('.ca-chrome .cc-bar [data-id="undo"]');
   await shownIs('# 发布计划\n\n第一段。\n\n第二段（助手）。\n');
   assert.equal(await ev(`document.activeElement.classList.contains('cm-content')`), true, '正文丢了焦点，键盘会收');
   await until('撤完灰掉，能重做', async () => (await off()).join() === 'true,false');
-  await click('.ca-steps [data-step=redo]');
+  await click('.ca-chrome .cc-bar [data-id="redo"]');
   await diskIs(name, '# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
-  // 顶栏一行：几样东西互不重叠，都在栏里，栏高没变。
-  const boxes = await ev(`['.ca-title-btn', '.ca-steps', '.ca-target select', '.ca-modes', '.ca-more'].map((one) => { const { left, right, top, bottom } = document.querySelector('#ca-shell ' + one).getBoundingClientRect(); return [Math.round(left), Math.round(right), Math.round(top), Math.round(bottom)]; })`);
-  boxes.reduce((before, now) => { assert.ok(now[0] >= before[1] - 4, `重叠了：${JSON.stringify(boxes)}`); return now; });
-  assert.ok(boxes.at(-1)[1] <= DEVICE.width && await ev(`document.getElementById('ca-shell').offsetHeight`) === 54, JSON.stringify(boxes));
-  assert.ok(boxes[0][1] - boxes[0][0] >= 70, `标题只剩 ${boxes[0][1] - boxes[0][0]}`);
   await menu('版本历史');
   await click('.md-versions [data-scope=all]');
   await until('有旧版本', () => ev(`document.querySelectorAll('.md-versions button[aria-expanded]').length > 1`));
@@ -1716,7 +1711,7 @@ if (IOS) check('steps', '手机顶栏的撤销、重做：没有可退的灰着�
   await click('.md-versions [data-pick]');
   await click('.md-versions button', '预览');
   await until('看旧版时灰着', async () => (await off()).join() === 'true,true');
-  return JSON.stringify(boxes);
+  return '打字后撤销、重做只动自己打的；看旧版时两颗灰着';
 });
 
 check('lists', '列表里回车接着下一项，空项回车退出，一次撤销退干净；组字时不插手', async () => {
