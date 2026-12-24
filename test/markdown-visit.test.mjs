@@ -105,6 +105,31 @@ test('尺寸一直在变也会办', () => {
   assert.equal(state.scroll, 150);
 });
 
+test('刚带过去、停在哪还没量好就收起：照样回到打开前', () => {
+  const { state, visit, frame, settle, bring } = world();
+  visit.show(true);
+  bring();
+  while (state.scroll === 100) frame();
+  visit.show(false);
+  settle();
+  assert.equal(state.scroll, 100);
+});
+
+test('带第二回以后马上收起：前一回停的地方不作数，照样回去；人滚过的不回', () => {
+  for (const person of [0, 7]) {
+    const { state, visit, frame, settle, bring } = world();
+    visit.show(true);
+    bring();
+    settle();
+    state.scroll += person;
+    bring(30);
+    while (state.scroll === 150 + person) frame();
+    visit.show(false);
+    settle();
+    assert.equal(state.scroll, person ? 187 : 100);
+  }
+});
+
 test('还没带过去就收起了：不再挪', () => {
   const { state, visit, settle, bring } = world();
   visit.show(true);

@@ -28,7 +28,8 @@ import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { draftSlot } from './keeper.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
-import { quoted, sourceSheet, steady, type Sheet } from './sheet.ts';
+import { quoted, sourceSheet, type Sheet } from './sheet.ts';
+import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
 

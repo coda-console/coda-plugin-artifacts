@@ -58,43 +58,6 @@ export interface Spot {
 /** 差在这几个像素里算没动（行高重新量过会有零头）。 */
 const STILL = 8;
 
-/** 滚动停下来这么久，记一次眼前是哪（毫秒）。 */
-const SETTLE_MS = 80;
-/**
- * 正文变宽变窄（旁边停了一块、转了屏）时，眼前头一段留在原来的高度。回答怎么停；`resting` 回答停稳时看的是哪儿
- * （外框刚把正文改窄、这一处还没重记的那一下里问，答的是改之前）。
- */
-export function steady(sheet: Sheet): { (): void; resting(): Spot } {
-  const { scroller } = sheet;
-  let back: Spot | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let { clientWidth: width, clientHeight: height } = scroller;
-  const remember = (): void => {
-    back = width > 0 && scroller.scrollTop > 1 ? sheet.hold(null) : null;
-  };
-  const later = (): void => {
-    clearTimeout(timer);
-    timer = setTimeout(remember, SETTLE_MS);
-  };
-  const observer = new ResizeObserver(() => {
-    const was = width;
-    if (scroller.clientWidth === width && scroller.clientHeight === height) return;
-    ({ clientWidth: width, clientHeight: height } = scroller);
-    if (was > 0 && width > 0 && was !== width) back?.();
-    later();
-  });
-  observer.observe(scroller);
-  scroller.addEventListener('scroll', later, { passive: true });
-  /** 最顶上那一处：没有哪一行要对齐。 */
-  const top: Spot = Object.assign(() => void (scroller.scrollTop = 0), { still: () => scroller.scrollTop <= 1, map: () => {} });
-  const stop = (): void => {
-    clearTimeout(timer);
-    observer.disconnect();
-    scroller.removeEventListener('scroll', later);
-  };
-  return Object.assign(stop, { resting: (): Spot => back ?? (scroller.scrollTop <= 1 ? top : sheet.hold(null)) });
-}
-
 export function railIn(scroller: HTMLElement): HTMLElement {
   const rail = document.createElement('div');
   rail.className = 'md-rail';
