@@ -113,9 +113,15 @@ function install(config, rootOf) {
     .filter((el) => el.getAttribute('aria-selected') === 'true' || el.classList.contains('cur'))
     .map((el) => el.getAttribute('data-act')?.split(':')[1]).filter(Boolean));
 
+  /** 浮着的别的东西：贴身条、撤销条这类。不是层、块，也不在四个地方里，跟着内容走，但尺寸、压住照查。 */
+  const floats = () => outermost(config.floats)
+    .filter((el) => !el.matches(config.layers) && !el.matches(config.blocks) && !Object.values(config.places).some((s) => el.matches(s)) && !closest(el, '[data-pin]'))
+    .map((el) => ({ el, key: `float:${el.getAttribute('data-place') || plain(el)}` }));
+
   function candidates(layers, blocks) {
     const out = [];
     const held = picked(blocks);
+    const loose = floats();
     for (const el of every(rootOf())) {
       if (!el.matches(CONTROLS) || !shown(el)) continue;
       // 按钮里的图标、字也带着同样的记号时只算外面那一个。
@@ -134,6 +140,7 @@ function install(config, rootOf) {
         selected: ['aria-selected', 'aria-checked', 'aria-pressed'].some((name) => el.getAttribute(name) === 'true') || el.classList.contains('on') || el.classList.contains('cur') || el.classList.contains('cc-on'),
         opens: el.getAttribute('data-opens'),
         pin: el.getAttribute('data-pin'),
+        float: loose.some((one) => contains(one.el, el)),
         // 标记指的那一样，已经是开着的那一块里选中的。
         shown: el.hasAttribute('data-pin') && held.has(el.getAttribute('data-act')?.split(':')[1]),
       });
@@ -180,13 +187,14 @@ function install(config, rootOf) {
       }
     }
     if (document.documentElement.scrollWidth > innerWidth + 1) say('横向溢出', `整页 ${document.documentElement.scrollWidth} > ${innerWidth}`);
-    const held = [...layers, ...blocks, ...every(root).filter((el) => Object.values(config.places).some((s) => el.matches(s)) && shown(el)).map((el) => ({ el, key: plain(el) }))];
+    const loose = floats();
+    const held = [...layers, ...blocks, ...loose, ...every(root).filter((el) => Object.values(config.places).some((s) => el.matches(s)) && shown(el)).map((el) => ({ el, key: plain(el) }))];
     for (const { el, key } of held) {
       if (el.scrollWidth > el.clientWidth + 1 && !/auto|scroll/.test(getComputedStyle(el).overflowX)) say('横向溢出', `${key} ${el.scrollWidth} > ${el.clientWidth}`);
       const b = el.getBoundingClientRect();
       if (b.left < r.left - 1 || b.right > r.right + 1 || b.top < r.top - 1 || b.bottom > r.bottom + 1) say('横向溢出', `${key} 出了页面`);
     }
-    const solid = [...Object.entries(places()).filter(([, at]) => at).map(([name, at]) => ({ name, at })), ...blocks.filter((one) => !one.floating).map((one) => ({ name: `block:${one.key}`, at: box(one.el) }))];
+    const solid = [...Object.entries(places()).filter(([, at]) => at).map(([name, at]) => ({ name, at })), ...blocks.filter((one) => !one.floating).map((one) => ({ name: `block:${one.key}`, at: box(one.el) })), ...loose.map((one) => ({ name: one.key, at: box(one.el) }))];
     for (let i = 0; i < solid.length; i += 1) {
       for (let j = 0; j < i; j += 1) if (overlap(solid[i].at, solid[j].at)) say('互相压住', `${solid[j].name} 和 ${solid[i].name}`);
     }
@@ -195,7 +203,7 @@ function install(config, rootOf) {
     }
     const byId = new Map(every(root).filter((el) => ids.has(el)).map((el) => [ids.get(el), el]));
     for (const one of cands) {
-      if (one.disabled || one.zone === 'content' && one.kind !== 'pin') continue;
+      if (one.disabled || one.zone === 'content' && one.kind !== 'pin' && !one.float) continue;
       const el = byId.get(one.id);
       const { x, y, w, h } = one.rect;
       // 热区可以比看得见的大，也可以偏在一边（靠子元素撑出去的）：绕自己的中心、绕连子元素一起的中心，有一处够就算够。
@@ -215,19 +223,20 @@ function install(config, rootOf) {
         return above.some((holder) => contains(holder.el, hit));
       }));
       // 白板上连热区划出画面一截的标记也不量（板能拖过来）。文档拖不了左右，照量。
-      const off = one.zone === 'content' && scrolled() === null && around.some((r) => r.left < page.left || r.top < page.top || r.right > page.right || r.bottom > page.bottom);
+      const off = one.kind === 'pin' && scrolled() === null && around.some((r) => r.left < page.left || r.top < page.top || r.right > page.right || r.bottom > page.bottom);
       // 在能滚的地方滚出去一半的不量；热区跟着滚出去一截的也一样。
       const roll = scroller(el);
       const view = roll && roll.scrollHeight > roll.clientHeight + 1 ? clip(roll) : null;
-      const cut = roll && (clip(el).h < h - 1 || clip(el).w < w - 1 || (view !== null && around.some((r) => r.top < view.y0 - 1 || r.bottom > view.y1 + 1)));
+      const cut = roll && (clip(el).h < h - 1 || clip(el).w < w - 1 || (view !== null && around.some((r) => r.top < view.y0 - 0.5 || r.bottom > view.y1 + 0.5)));
       if ((!tall || !wide) && !cut && !covered && !off) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
       // 内容上的标记跟着内容走，划出画面一半不算。
-      if (one.zone !== 'content' && !scroller(el) && (clip(el).w < w - 1 || clip(el).h < h - 1)) say('按钮被切', one.key);
+      if ((one.zone !== 'content' || one.float) && !scroller(el) && (clip(el).w < w - 1 || clip(el).h < h - 1)) say('按钮被切', one.key);
     }
     for (let i = 0; i < cands.length; i += 1) {
       for (let j = 0; j < i; j += 1) {
         const a = byId.get(cands[i].id), b = byId.get(cands[j].id);
-        if (cands[i].zone === 'content' || cands[i].zone !== cands[j].zone || contains(a, b) || contains(b, a)) continue;
+        const group = (one) => (one.float ? 'float' : one.zone === 'content' ? null : one.zone);
+        if (group(cands[i]) === null || group(cands[i]) !== group(cands[j]) || contains(a, b) || contains(b, a)) continue;
         const ca = clip(a), cb = clip(b);
         if (ca.w > 1 && cb.w > 1 && overlap({ x: ca.x0, y: ca.y0, w: ca.w, h: ca.h }, { x: cb.x0, y: cb.y0, w: cb.w, h: cb.h })) say('互相压住', `${cands[j].key} 和 ${cands[i].key}`);
       }

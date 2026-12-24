@@ -28,6 +28,7 @@ export async function openLook({ browser, path, format, touch, size, sizes }) {
     keeps: '[data-pin], [data-layer], [data-block], .bar:not([data-fade]), .kbd',
     scrolls: '.docbox',
     layers: '[data-layer]',
+    floats: '[data-ui], [data-place]',
     blocks: '[data-block]',
     floating: '.win',
     host: '.ui',

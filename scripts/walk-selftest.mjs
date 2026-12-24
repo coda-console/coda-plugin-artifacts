@@ -48,7 +48,8 @@ export const PLANTS = [
     pin.innerHTML += '<b style="position:absolute;left:-11px;top:-11px;width:44px;height:44px"></b>';
     box.firstElementChild.style.position = 'relative';
     box.firstElementChild.append(pin);
-    pin.style.top = (pin.offsetTop - (pin.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) - 2) + 'px';
+    // 热区只露出去 1 点。
+    pin.style.top = (pin.offsetTop - (pin.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) - 10) + 'px';
   })()` },
   { rule: '点了没反应', as: '（编辑模式里）', pose: 'editing', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子') }], click: '种子' },
   // 文档那一支的滑动检查。
@@ -56,6 +57,9 @@ export const PLANTS = [
   { rule: '往回滑了没回来', touch: true, swipe: true, dy: 80, pose: 'middle', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:0!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
   { rule: '抬手没回来', as: '（文档到顶）', touch: true, pose: 'away' },
   { rule: '抬手没回来', as: '（文档滚到中间不算）', touch: true, not: true, pose: 'middle', run: (config) => `${config.root}.classList.add('away')` },
+  // 浮着的条（贴身条、撤销条那种）：里面的按钮太小、整条压住名字，都要红。
+  { rule: '点按太小', as: '（浮着的条里）', about: /浮里/, put: [{ attrs: { 'data-ui': '', 'data-place': 'near' }, style: 'left:40px;top:200px;width:120px;height:60px', html: button('浮里', '', 'width:14px;height:14px;padding:0') }] },
+  { rule: '互相压住', as: '（浮着的条压住名字）', about: /float/, put: [{ attrs: { 'data-ui': '', 'data-place': 'undo' }, style: 'left:0;top:0;width:200px;height:60px', html: '撤销条' }] },
   { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
   { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
   { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },
