@@ -20,7 +20,7 @@ const UNDO_MS = 4000;
 const HINT_MS = 2000;
 const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
 /** 点在这些上面不算点空白。 */
-const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep]';
+const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]';
 
 function watched<T>(read: () => T): Watched<T> & { emit(): void } {
   const watchers = new Set<(value: T) => void>();
@@ -763,7 +763,8 @@ export const mountChrome: MountChrome = (options) => {
       each(event, (t) => swiped({ type: 'down', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
       const t = event.changedTouches[0]!;
       const target = event.composedPath()[0];
-      const interactive = target instanceof win.Element && target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content;
+      // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不算点空白。
+      const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
       // 惯性滚着的时候按一下是刹车，不算点。
       tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
