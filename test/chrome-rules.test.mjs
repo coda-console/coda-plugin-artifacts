@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf,
+  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -335,4 +335,17 @@ test('看旧版本那一条上的字一级级收短：先去「改的」，再�
   }
   assert.deepEqual(shorterLabels(versionTitle({ n: 2, at, who: '你' }, new Date(2027, 0, 1))), ['2026年12月24日 9:05 你改的', '2026年12月24日 9:05 你', '2026年12月24日 9:05']);
   assert.deepEqual(shorterLabels('第 7 版'), ['第 7 版']);
+});
+
+test('提示条让开底边上最高的那一样：停底下的块、浮着的条、升起的框，键盘再往上顶', () => {
+  const none = { right: 0, bottom: 0 };
+  const at = (more) => toastOf({ taken: none, covered: 0, inset: 0, sheet: 0, lift: 0, ...more });
+  assert.deepEqual(at({}), { right: 0, foot: 16 });
+  assert.deepEqual(at({ taken: { right: RIGHT_WIDTH, bottom: 0 } }), { right: RIGHT_WIDTH, foot: 16 });
+  assert.equal(at({ taken: { right: 0, bottom: 300 }, inset: 34 }).foot, 300 + 34 + 12);
+  // 块停在底下时浮着的条在它下面，算过了的不再加一次。
+  assert.equal(at({ taken: { right: 0, bottom: 300 }, covered: 52 }).foot, 312);
+  assert.equal(at({ covered: 52 }).foot, 64);
+  assert.equal(at({ covered: 52, sheet: 400 }).foot, 412);
+  assert.equal(at({ covered: 52, lift: 290 }).foot, 354);
 });

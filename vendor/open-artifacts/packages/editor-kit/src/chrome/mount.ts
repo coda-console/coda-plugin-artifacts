@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -416,6 +416,24 @@ export const mountChrome: MountChrome = (options) => {
     }
   }
 
+  /** 名字那一排上一回对到哪一个：换了、挪了位置、这一排变宽变窄才再对，人自己横着滑过的不抢。 */
+  let aimed = '';
+  function aimTab(current: string | undefined): void {
+    const tab = blockHead.querySelector<HTMLElement>('.cc-tabs [aria-selected="true"]');
+    const list = tab?.parentElement;
+    if (!tab || !list) {
+      aimed = '';
+      return;
+    }
+    const key = `${current} ${tab.offsetLeft} ${tab.offsetWidth} ${list.clientWidth}`;
+    if (key === aimed) return;
+    aimed = key;
+    // 只横着挪这一排（`scrollIntoView` 会连外面能滚的一起挪）。
+    const [outer, own] = [list.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (own.left < outer.left) list.scrollLeft -= outer.left - own.left;
+    else if (own.right > outer.right) list.scrollLeft += own.right - outer.right;
+  }
+
   function drawHead(id: BlockId, data: Block): void {
     const tabs = data.tabs ?? [];
     const canPop = id === 'tune' && layout.wide;
@@ -438,7 +456,6 @@ export const mountChrome: MountChrome = (options) => {
         list.append(node);
       }
       blockHead.append(list);
-      list.scrollLeft = scrolled;
     } else blockHead.append(el(doc, 'span', 'cc-title', tabs[0]?.label ?? BLOCK_TITLE[id]));
     if (canPop) {
       const node = button(doc, 'cc-b');
@@ -459,6 +476,9 @@ export const mountChrome: MountChrome = (options) => {
       apply({ type: 'toggle', block: id });
     });
     blockHead.append(shut);
+    // 右边的钮都装上了这一排才是它的宽：早放回去会被按更宽的那一下截短。
+    const list = blockHead.querySelector('.cc-tabs');
+    if (list) list.scrollLeft = scrolled;
   }
 
   function drawBlock(dock: Dock): void {
@@ -472,6 +492,8 @@ export const mountChrome: MountChrome = (options) => {
     block.hidden = !data;
     if (!id || !data) {
       delete block.dataset.block;
+      // 收起来的时候这一排的滚动会丢：下回打开重新对。
+      aimed = '';
       return;
     }
     block.dataset.block = id;
@@ -486,6 +508,7 @@ export const mountChrome: MountChrome = (options) => {
     block.style.bottom = dock === 'bottom' ? `calc(${barBelow ? BAR_STRIP : 0}px + env(safe-area-inset-bottom, 0px))` : '';
     block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight)}px` : '';
     drawHead(id, data);
+    aimTab(data.current);
     if (!shown) {
       const body = el(doc, 'div', 'cc-block-body');
       blockHost.append(body);
@@ -520,6 +543,26 @@ export const mountChrome: MountChrome = (options) => {
     };
     layout = { wide: layout.wide, dock, covered };
     for (const [edge, value] of Object.entries(covered)) content.style.setProperty(`--ca-covered-${edge}`, `${value}px`);
+  }
+
+  /**
+   * 提示条归页面上的提示组件画，固定在窗口上：让开多少由这里说一个数（`--ca-toast-right`、`--ca-toast-foot`），
+   * 不管是哪一种格式、停着的是哪一块。
+   */
+  function placeToasts(): void {
+    const barBelow = !bar.hidden;
+    const dock = layout.dock;
+    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
+    const inset = safe();
+    const at = toastOf({
+      taken,
+      covered: layout.covered.bottom,
+      inset: inset.bottom,
+      sheet: touch && !near.hidden ? near.offsetHeight : 0,
+      lift: keyboardHeight(),
+    });
+    doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
+    doc.documentElement.style.setProperty('--ca-toast-foot', `${at.foot}px`);
   }
 
   // ---- 层 ----
@@ -753,11 +796,17 @@ export const mountChrome: MountChrome = (options) => {
     undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + 6px)`;
   }
 
-  /** 弹出键盘时，贴着键盘的那一排和从底下升起的框让到键盘上面。 */
-  function keyboard(): void {
+  /** 键盘盖住了页面底下多高（没弹出是 0）。 */
+  function keyboardHeight(): number {
     const vv = win.visualViewport;
     const covered = touch && vv ? Math.max(0, win.innerHeight - vv.height - vv.offsetTop) : 0;
-    const lift = covered > 80 ? `${Math.round(covered)}px` : '';
+    return covered > 80 ? Math.round(covered) : 0;
+  }
+
+  /** 弹出键盘时，贴着键盘的那一排和从底下升起的框让到键盘上面。 */
+  function keyboard(): void {
+    const covered = keyboardHeight();
+    const lift = covered ? `${covered}px` : '';
     near.style.bottom = touch ? lift : '';
     bar.style.bottom = lift && barMode() === 'phone' ? `calc(${lift} + 6px)` : '';
   }
@@ -786,6 +835,7 @@ export const mountChrome: MountChrome = (options) => {
     placeFloating();
     drawUndo();
     keyboard();
+    placeToasts();
     fades(bar);
     fades(pop);
   }
@@ -1079,6 +1129,7 @@ export const mountChrome: MountChrome = (options) => {
       if (wrote.width) content.style.width = '';
       if (wrote.height) content.style.height = '';
       for (const edge of ['top', 'right', 'bottom', 'left']) content.style.removeProperty(`--ca-covered-${edge}`);
+      for (const name of ['--ca-toast-right', '--ca-toast-foot']) doc.documentElement.style.removeProperty(name);
       root.remove();
     },
   };

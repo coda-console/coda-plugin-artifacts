@@ -46,6 +46,15 @@ export function yieldOf(o: { dock: Dock; blockHeight: number; bar: boolean; side
   return { right, bottom };
 }
 
+/**
+ * 提示条（固定在窗口上）离右边、底边各让开多少。`taken` 是内容让出的，`covered` 是底下浮着的那一条或那颗压住的高，
+ * `inset` 是底边安全区，`sheet` 是触屏上从底下升起的框有多高，`lift` 是键盘把贴底的东西顶起来多少。
+ */
+export function toastOf(o: { taken: { right: number; bottom: number }; covered: number; inset: number; sheet: number; lift: number }): { right: number; foot: number } {
+  const under = o.taken.bottom ? o.taken.bottom + o.inset : o.covered;
+  return { right: o.taken.right, foot: Math.max(16, Math.max(under, o.sheet) + o.lift + 12) };
+}
+
 /** 浮着的东西压住内容元素四边各多少。 */
 export function coveredOf(o: { dock: Dock; bar: boolean; plus: boolean; touch: boolean }): { top: number; right: number; bottom: number; left: number } {
   const top = o.touch ? TOP_STRIP_TOUCH : TOP_STRIP;

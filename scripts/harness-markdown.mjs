@@ -2568,6 +2568,100 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
   }
 });
 
+check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得见的地方：点图钉打开、点名字换、采纳以后', async () => {
+  const lines = ['第一处要改的地方。', '第二处要改的地方。', '第三处要改的地方。', '第四处要改的地方。'];
+  const name = await open(`# 通知\n\n${lines.join('\n\n')}\n`);
+  const threads = [];
+  for (const [at, line] of lines.entries()) {
+    const thread = await remark(line.slice(0, 7), '能不能短一点');
+    await artifact('propose', { file: name, thread, say: '给你一块面板', title: `第 ${at + 1} 处的详略与语气`, controls: PANEL.controls, compute: `(inputs, artifact, kit) => inputs.brief > 0.5 ? kit.replace('${line}', '改过的第 ${at + 1} 处。') : []`, presets: PANEL.presets });
+    threads.push(thread);
+  }
+  const TAB = '.ca-chrome [data-block="tune"] .cc-tabs [role="tab"]';
+  /** 开着的那个名字在那一排里露出多少：左边、右边各缺多少。 */
+  const cut = () => ev(`(() => {
+    const tab = document.querySelector('${TAB}[aria-selected="true"]');
+    const [own, list] = [tab.getBoundingClientRect(), tab.parentElement.getBoundingClientRect()];
+    return { left: Math.max(0, Math.round(list.left - own.left)), right: Math.max(0, Math.round(own.right - list.right)), over: tab.parentElement.scrollWidth - tab.parentElement.clientWidth };
+  })()`);
+  const seen = async (what) => {
+    await sleep(300);
+    const at = await rested(cut);
+    assert.ok(at.over > 0, `${what}：一排放得下，这一条查不到`);
+    const where = await ev(`(() => { const tab = document.querySelector('${TAB}[aria-selected="true"]'), list = tab.parentElement; return [tab.offsetLeft, tab.offsetWidth, list.offsetLeft, list.clientWidth, list.scrollLeft, list.scrollWidth].join(' '); })()`);
+    assert.deepEqual([at.left, at.right], [0, 0], `${what}：开着的名字没露全（${where}）`);
+  };
+  const sizes = IOS ? [DEVICE.width] : [280, 320];
+  try {
+    for (const width of sizes) {
+      if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+      await sleep(300);
+      // 从最后一处的标记打开：它的名字排在最右。
+      await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', threads.at(-1));
+      await seen(`${width} 从标记打开`);
+      await shot(`panel-tabs-${width}`);
+      // 换到第一个（在左边缺着），再换回最后一个。
+      for (const nth of [0, -1]) {
+        await ev(`[...document.querySelectorAll('${TAB}')].at(${nth}).click()`);
+        await seen(`${width} 换到第 ${nth === 0 ? 1 : threads.length} 个`);
+      }
+      // 人自己横着滑开的不抢回来。
+      await ev(`document.querySelector('${TAB}').parentElement.scrollLeft = 0`);
+      await sleep(400);
+      assert.ok((await cut()).right > 0, `${width}：人横着滑开，又被拉回去了`);
+      await fold();
+    }
+    await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', threads.at(-1));
+    await take('最短');
+    await until('采纳了', async () => (await real()).includes('改过的第 4 处'));
+    await seen('采纳以后');
+    await fold();
+  } finally {
+    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  }
+});
+
+check('panel-toast', '提示条不盖住面板上的「采纳」：块停在底边、停在右边都是', async () => {
+  const linked = PANEL_DOC.replace('# 通知\n\n', '# 通知\n\n[办理须知](https://example.com/notice)\n\n');
+  const { thread } = await offered(linked, '影响办公');
+  await mode('预览');
+  /** 页面上的提示条和「采纳」各占哪。 */
+  const boxes = () => ev(`(() => {
+    const seen = (selector) => ${ALL}(selector).filter((one) => one.getClientRects().length);
+    const of = (node) => node ? (({ left, top, right, bottom }) => ({ left, top, right, bottom }))(node.getBoundingClientRect()) : null;
+    return { toast: of(seen('[data-toast]')[0]), adopt: of(seen('button').find((one) => one.textContent.trim() === '采纳')), block: of(seen('.ca-chrome [data-block="tune"]')[0]) };
+  })()`);
+  const sizes = IOS ? [DEVICE.width] : [DEVICE.width, 390];
+  try {
+    for (const width of sizes) {
+      if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+      await sleep(300);
+      await openPanel(thread);
+      await rested(tuneBox);
+      await click('button', '最短');
+      await adoptable();
+      // 弄一条提示条出来：链接打不开。
+      await ev(`(() => {
+        window.__open ??= window.coda;
+        window.coda = { ...window.__open, open: () => Promise.reject(new Error('系统没有接这个地址')) };
+        document.querySelector('.md-preview:not(.md-effect) .md-body a').click();
+      })()`);
+      const at = await until('提示条出来了', async () => { const now = await rested(boxes); return now && now.toast && now.adopt && now; });
+      await shot(`panel-toast-${width}`);
+      const { toast, adopt, block } = at;
+      assert.ok(toast.bottom <= adopt.top || toast.top >= adopt.bottom || toast.right <= adopt.left || toast.left >= adopt.right, `${width}：提示条压着「采纳」：${JSON.stringify(at)}`);
+      assert.ok(toast.bottom <= block.top + 1 || toast.right <= block.left + 1, `${width}：提示条压着那一块：${JSON.stringify(at)}`);
+      assert.ok(toast.top >= 0 && toast.left >= 0 && toast.right <= width && toast.bottom <= DEVICE.height, `${width}：提示条出了屏：${JSON.stringify(at)}`);
+      await ev(`${ALL}('[data-toast] button').forEach((one) => one.click())`);
+      await until('提示条收了', async () => (await each('[data-toast]')).length === 0);
+      await fold();
+    }
+  } finally {
+    await ev('window.__open && (window.coda = window.__open)');
+    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  }
+});
+
 check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页面后从右上「调整」接着调，节回来、标记回到原处', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');
   await take('最短');
@@ -2983,6 +3077,39 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
   };
   await see('wide', DEVICE.width, DEVICE.height);
 
+  /** 引着的字原来在屏中下：打开「调整」时正文带过去；收起回到原处，人中间自己滚过就停在人滚到的地方。 */
+  const comeBack = async (label, y) => {
+    const quote = () => wordsAt(QUOTE, EDIT);
+    const lower = async () => {
+      await middle();
+      await scrollLineTo(QUOTE, y);
+      await sleep(300);
+      return rested(quote);
+    };
+    const opened = async () => {
+      await openPanel(thread);
+      await rested(tuneBox);
+      await sleep(200);
+      return rested(quote);
+    };
+    let before = await lower();
+    const brought = await opened();
+    assert.ok(Math.abs(brought.top - before.top) > 40, `${label}：打开时没带过去，这一条查不到回原处：${before.top} → ${brought.top}`);
+    await fold();
+    await sleep(200);
+    near(before.top, (await rested(quote)).top, `${label}：收起后没回到打开前的地方`);
+    before = await lower();
+    await opened();
+    await ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop += 90`);
+    await sleep(300);
+    const scrolled = await rested(quote);
+    await fold();
+    await sleep(200);
+    const stayed = await rested(quote);
+    assert.ok(Math.abs(stayed.top - before.top) > 40, `${label}：人自己滚过，收起还是跳回去了：打开前 ${before.top}，滚到 ${scrolled.top}，收起后 ${stayed.top}`);
+  };
+  if (IOS) await comeBack('底下那一块', 640);
+
   if (!IOS) {
     // 折行变了之后点下面一段里的字，光标落在点的地方。
     await inEdit();
@@ -3009,6 +3136,7 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
           const pushed = await rested(() => wordsAt(QUOTE, EDIT));
           assert.ok(pushed && pushed.top >= 0 && pushed.bottom <= DEVICE.height, `引着的字被挤出屏没带回来：${JSON.stringify(pushed)}`);
           await fold();
+          await comeBack('右停最窄', 560);
         }
       } finally {
         await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });

@@ -15,6 +15,7 @@ function connect(chrome: Chrome, desk: TuneDesk): () => void {
   const place = (): void => {
     const { block, popped } = chrome.state.get();
     const { dock: where } = chrome.layout.get();
+    desk.visit(block === 'tune');
     desk.cover(block === 'tune' && popped ? () => document.querySelector('.ca-chrome [data-block="tune"]')?.getBoundingClientRect() ?? null : null);
     const id = dock.current();
     const next = id ? `${id} ${where}` : '';

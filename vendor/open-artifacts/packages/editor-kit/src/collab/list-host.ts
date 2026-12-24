@@ -36,10 +36,3 @@ export function hostNear(chrome: Chrome | null): void {
 }
 
 export const useNearChrome = (): Chrome | null => useSyncExternalStore(subscribe, () => cards);
-
-/** 外框右边停没停着一块。外框重排了跟着重画。 */
-export const useDockedBeside = (chrome: Chrome | null): boolean =>
-  useSyncExternalStore(
-    (told) => chrome?.layout.subscribe(told) ?? (() => {}),
-    () => chrome?.layout.get().dock === 'right',
-  );
