@@ -310,7 +310,6 @@ export async function lookChecks(h) {
     // 两两挨着：a、c 右上角右下方就是旁边那张开头的字。e 四周没有别的。
     const note = (id, x, y) => ({ type: 'note', id, x, y, w: 260, h: 170, color: 'yellow', text: `旧版客户端不认新字段 ${id}，迁移脚本在大账号上超时，冲突提示还没做完` });
     const items = [{ type: 'text', id: 'head', x: 0, y: 0, size: 'heading', color: 'ink', text: '标记' }, note('a', 0, 170), note('b', 276, 170), note('c', 0, 430), note('d', 276, 430), note('e', 0, 690)];
-    const path = await fresh('标记', items);
     const kind = h.IOS ? '手机' : '电脑';
     const said = [];
     /** 每个标记：压着哪些字，在它说的那一样右上角的上面还是下面。 */
@@ -334,18 +333,18 @@ export async function lookChecks(h) {
       });
     })()`);
     try {
-      await go(path);
-      const { id } = await h.buffer.open({ session: h.SESSION, path });
-      const threads = {};
-      const anchor = (on) => ({ anchor: encodeCommentAnchor({ kind: 'item', id: on, fx: 1, fy: 0 }), label: on, location: { ids: [on] } });
-      for (const on of ['a', 'e']) threads[on] = (await h.comments.create(id, { ...anchor(on), text: `说说 ${on}`, session: h.SESSION })).id;
-      const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
-      threads.c = (await h.tool('propose', { file: path, at: 'c', say: '往下挪一点。', title: '间距', controls: [gap], compute: '(inputs) => [{ op: "update", path: "elements/e", patch: { y: 690 + inputs.gap } }]' })).thread;
+      // 每个尺寸一块新的：同一块会照上一个尺寸里缩放过的样子恢复。
       for (const now of h.IOS ? [[390, 844]] : [[760, 900], [760, 760]]) {
         await size(now);
-        await go(SAMPLE);
-        await evaluate(view(), "Object.keys(sessionStorage).filter((key) => key.includes('camera:')).forEach((key) => sessionStorage.removeItem(key))");
+        const path = await fresh(`标记-${now.join('x')}`, items);
         await go(path);
+        const { id } = await h.buffer.open({ session: h.SESSION, path });
+        const threads = {};
+        const anchor = (on) => ({ anchor: encodeCommentAnchor({ kind: 'item', id: on, fx: 1, fy: 0 }), label: on, location: { ids: [on] } });
+        for (const on of ['a', 'e']) threads[on] = (await h.comments.create(id, { ...anchor(on), text: `说说 ${on}`, session: h.SESSION })).id;
+        const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
+        threads.c = (await h.tool('propose', { file: path, at: 'c', say: '往下挪一点。', title: '间距', controls: [gap], compute: '(inputs) => [{ op: "update", path: "elements/e", patch: { y: 690 + inputs.gap } }]' })).thread;
+        await until('三个标记都画出来', () => evaluate(view(), `${h.DEEP}('[data-comment-pin]').length === 3`));
         const check = async (what) => {
           await settled();
           await sleep(150);
@@ -355,9 +354,11 @@ export async function lookChecks(h) {
           if (bad.length || of.a.side !== '上' || of.c.side !== '上' || of.e.side !== '下') throw new Error(`${now.join('×')} ${what}：a、c 的标记该在右上角上面，e 的在下面，都不压字：${JSON.stringify(seen)}`);
           return seen.map((one) => `${one.id}${one.side}`).join(' ');
         };
+        await settled();
+        await sleep(150);
+        await shot(`标记-${now.join('x')}-${kind}`);
         said.push(`${now.join('×')} 打开 ${await check('打开')}`);
         if (!(await evaluate(view(), `Boolean(${h.DEEP}('[data-comment-pin="${threads.c}"] [data-tune-fresh]').length)`))) throw new Error('c 上的不是面板标记');
-        await shot(`标记-${now.join('x')}-${kind}`);
         // 挪画面：来回几下，各在各的一边。
         const at = await h.center('#root [data-wb-id="b"]');
         for (const [dx, dy] of [[30, 0], [0, 40], [-30, 0], [0, -40]]) {
@@ -398,7 +399,9 @@ export async function lookChecks(h) {
       await until(`名字那一层列到版本 ${head}`, async () => (await ui.versions())[0]?.n === head);
       for (const now of h.IOS ? [[390, 844]] : [[320, 640], [1200, 760]]) {
         await size(now);
-        for (const [what, days, lost] of [['当天', 0], ['隔天', 1], ['跨年', 400], ['跨年读不出来', 400, true]]) {
+        // 「读不出来」只在头一个尺寸、头一回看这一版时做得出来（读到过就记住了），放最前。
+        const cases = [...(said.length ? [] : [['跨年读不出来', 400, true]]), ['当天', 0], ['隔天', 1], ['跨年', 400]];
+        for (const [what, days, lost] of cases) {
           await evaluate(view(), laterToday(days));
           h.net.versionFail = Boolean(lost);
           await ui.look(from);
@@ -443,9 +446,9 @@ export async function lookChecks(h) {
         const near = await column(`差一点-${now[0]}`, (tall + 10) / READABLE);
         const zoom = zoomOf(await go(near));
         const [top, bottom] = [await seen('top'), await seen('end')];
+        await shot(`全露出来-${now.join('x')}-${kind}`);
         if (!(zoom < READABLE - 0.005 && zoom >= READABLE * 0.85 - 1e-6)) throw new Error(`${where} 差一点的：缩放应略小于 ${READABLE}，是 ${zoom}`);
         if (top.top < room.top - 0.5 || bottom.bottom > room.bottom + 0.5) throw new Error(`${where} 差一点的：没有全露在没盖住的地方 ${JSON.stringify(room)}：顶 ${Math.round(top.top)}，底 ${Math.round(bottom.bottom)}`);
-        await shot(`全露出来-${now.join('x')}-${kind}`);
         // 人缩过的不动。
         await h.key('-', 'Minus', 189, process.platform === 'darwin' ? 4 : 2);
         const mine = await settled();

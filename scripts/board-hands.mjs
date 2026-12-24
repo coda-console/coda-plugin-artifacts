@@ -32,7 +32,7 @@ export const reviewBar = (touch) => `(() => {
 
 /** 那一条对不对：两颗按钮在、什么都不用滑、按钮够大、时间上该有的字都在。 */
 export function reviewBarWrong(seen, days) {
-  const day = days === 0 ? /^\d{1,2}:\d{2}/ : days < 300 ? /\d{1,2}月\d{1,2}日[\s\S]*\d{1,2}:\d{2}/ : /\d{4}年\d{1,2}月\d{1,2}日[\s\S]*\d{1,2}:\d{2}/;
+  const day = days === 0 ? /^\d{1,2}:\d{2}/ : days < 300 ? /\d{1,2}月\d{1,2}日[\s\S]*\d{1,2}:\d{2}/ : /\d{4}年\s*\d{1,2}月\d{1,2}日[\s\S]*\d{1,2}:\d{2}/;
   return seen.over > 0 || seen.out.length > 0 || seen.small.length > 0 || seen.cut || seen.kept !== 2 || !day.test(seen.when);
 }
 
