@@ -22,11 +22,11 @@
 // 重新载入视图再打开，改动还在，这次启动一秒内完成；直接改文件、模拟 agent 经模块的函数接口改，一秒内编辑器里出现；外部改动盖过没写回的修改时显示提示；
 // 断开事件流再重连（补发一次；纪元对不上时模块发 reset，视图经请求重取快照、编辑器重读，纪元一直对不上时按退避重取），编辑器和模块一致。
 // 启动不等事件流（每种跑法都做）：白板快照超过 64 KB 时照样在上限内打开；事件流一直连不上时，
-// 已有的批注、版本面板和保存状态也都有，不靠任何实时事件。
+// 已有的批注、版本列表和保存状态也都有，不靠任何实时事件。
 // 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；勾「发给助手」回复，模块调用 tell（替身记下发出的文字，逐项核对）；
 // 用插件工具回复、标记已处理、改元素（经登记的处理函数，当会话去调），一秒内出现在视图里。
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
-// 编辑器的版本面板（外壳栏文件名下拉里的「版本历史」，用鼠标点）默认列出这个会话的版本，面板里的「本会话 / 全部」切到全部后也列出外部改动。
+// 左上名字那一层里（用鼠标点开）列着各个版本，你、助手、外部改动都在。
 // 入口和外壳（每种跑法都做）：重新载入视图直接回到上次的白板；发给会话后栏上显示送达和「闲着时发一句话它才读到」，「发给」只列工作目录相同的会话，
 // 没送到的显示原因、能重发；标题下拉里「换一个文件」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
 // 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「再试一次」；
@@ -36,7 +36,7 @@
 // 启动慢了（扣住 files/open，过了上限才放开）：栏下先写明「「打开文件」已等 N 秒还没回答」、给「重新载入」「换一个文件」，马上自动存一份启动记录，
 // 探针跑完补进同一份（白板相关项记为未到这一步）；放开后白板照常打开、提示收起，同一份报告补上完成时间；之前的各次正常启动都不自动存诊断。
 // 编辑器改造（每种跑法都做，见 editorChecks）：编辑器里没有和外壳重复的保存状态；模块拒收一次写，外壳栏提示「模块没收下」，撤销后提示消失；
-// 版本面板里恢复选中元素，版本列表多出一条带 restoredFrom 的恢复；粘贴工作目录里图片的路径插入成图片；（--webkit-limits）没有 navigator.clipboard 时复制能用；
+// 看旧版本时恢复点中的一样，版本列表多出一条带 restoredFrom 的恢复；粘贴工作目录里图片的路径插入成图片；（--webkit-limits）没有 navigator.clipboard 时复制能用；
 // 记录粘贴一张大图后 OA 把它压成多大。
 // 传输测试（每种跑法都做）：正常启动、手动诊断、自动诊断都不发传输测试的请求；点诊断面板的「传输测试」，五种情况都记下回答头、各块和到齐时间，面板列出、存进 diagnostics/。
 // 诊断报告（手动、自动）都带事件流每条连接的时序。
@@ -67,10 +67,12 @@ import { activate, buffer, comments } from '../plugin/main.mjs';
 import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
+import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
-import { LOOK_CHECKS, lookChecks } from './harness-look.mjs';
+import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
+import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -123,6 +125,7 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...PROPOSAL_CHECKS,
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
+  ...TOOLS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -500,37 +503,6 @@ async function clickDeep(h, selector, text = '', index = 0) {
   return at;
 }
 
-/** 打开编辑器的版本面板：左上名字里的「版本历史」，用鼠标点（不再用键盘绕开右下角的提示）。 */
-async function openHistoryPanel(h) {
-  if (await h.deepHas('.wb-history-panel')) return;
-  await h.key('Escape', 'Escape', 27);
-  const layerOpen = () => h.evaluate(h.view(), `Boolean(document.querySelector('.ca-chrome [data-layer="name"]'))`);
-  if (!(await layerOpen())) await h.mouseClick(await h.center('.ca-chrome .cc-tl [data-opens="name"]'));
-  await h.until('名字那一层打开', layerOpen).catch(async (error) => {
-    const seen = await h.evaluate(h.view(), `(() => { const button = document.querySelector('.ca-chrome .cc-tl [data-opens="name"]'); const box = button.getBoundingClientRect(); const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return JSON.stringify([document.querySelector('.ca-chrome').className, hit?.outerHTML.slice(0, 160)]); })()`);
-    throw new Error(`${error.message}；${seen}`);
-  });
-  await h.mouseClick(await h.center('.ca-chrome [data-layer="name"] [data-id="panel"]'));
-  await h.until('版本面板打开', () => h.deepHas('.wb-history-panel')).catch(async (error) => {
-    await h.shot('history-open-fail.png');
-    throw new Error(`${error.message}；截图在 ${join(WORK, 'history-open-fail.png')}`);
-  });
-}
-
-/** 在版本面板里点「本会话」或「全部」，等它按下。 */
-async function setHistoryScope(h, scope) {
-  const label = scope === 'all' ? '全部' : '本会话';
-  await clickDeep(h, `.wb-history-panel [data-history-scope] [data-scope="${scope}"]`, label);
-  await h.until(`「${label}」按下`, () => h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel [data-scope="${scope}"]')[0]?.getAttribute('aria-pressed') === 'true'`));
-}
-
-/** 关掉版本面板和预览，回到白板。 */
-async function closeHistoryPanel(h) {
-  if (await h.deepHas('.wb-history-preview')) await clickDeep(h, '.wb-history-banner button', '返回当前版本');
-  if (await h.deepHas('.wb-history-panel')) await clickDeep(h, '.wb-history-panel button[aria-label="关闭"]');
-  await h.until('版本面板关了', async () => !(await h.deepHas('.wb-history-panel')));
-}
-
 /** 白板上中心露在外面、没被别的东西盖住的元素：从 `ids` 里挑第一个。 */
 const visibleElement = (h, ids) => h.evaluate(h.view(), `${JSON.stringify(ids)}.find((id) => {
   const node = document.querySelector('#root [data-wb-id="' + id + '"]');
@@ -546,13 +518,14 @@ const editorSync = (h) => h.evaluate(h.view(), 'window.__openArtifactsSync ?? nu
  * 编辑器改造的端到端检查：
  * - editor-save-status：编辑器里没有和外壳重复的保存状态（在编辑器确实处于搁置、出错的状态下看，不是空闲时看）；
  * - parked-undo：模块拒收一次写，外壳栏提示「模块没收下」；撤销后编辑器的搁置列表变空，提示消失；
- * - history-restore-picked：版本面板里点一个旧版本，在画布上点中一个元素，点「恢复这一样」，版本列表多一条带 restoredFrom 的恢复；
- * - copy-bridge：编辑器的「复制元素链接」经桥的 window.coda.copy 复制（不走复制命令）；
- * - copy-fallback（只在 --webkit-limits）：桥的 copy 失败、又没有 navigator.clipboard 时，「复制元素链接」经复制命令写进剪贴板，⌘C 照常；
+ * - history-restore-picked：名字那一层里点一个旧版本，在画布上点中一个元素，点贴着它的「恢复这一样」，版本列表多一条带 restoredFrom 的恢复；
+ * - copy-bridge：编辑器的「复制链接」经桥的 window.coda.copy 复制（不走复制命令）；
+ * - copy-fallback（只在 --webkit-limits）：桥的 copy 失败、又没有 navigator.clipboard 时，「复制链接」经复制命令写进剪贴板，⌘C 照常；
  * - paste-path：粘贴工作目录里图片的路径，模块读出图片、编辑器插入成图片元素；paste-image（记录）：粘贴一张大图，记下压成多大。
  */
 async function editorChecks(h) {
-  await closeHistoryPanel(h).catch(() => {});
+  const ui = toolHands(h);
+  await ui.back().catch(() => {});
   await h.key('Escape', 'Escape', 27);
 
   let duplicate = null;
@@ -569,7 +542,7 @@ async function editorChecks(h) {
     // 编辑器正处于搁置、出错的状态：这时看它自己有没有画保存状态（OA 原来在右上角的 pill 里画一个图标）。
     duplicate = await h.evaluate(h.view(), `(() => {
       const said = [...document.querySelectorAll('.ca-chrome .cc-problem')].filter((node) => node.getClientRects().length).map((node) => node.textContent);
-      return { pill: Boolean(document.querySelector('.wb-pill')), said, sync: window.__openArtifactsSync?.status };
+      return { said, sync: window.__openArtifactsSync?.status };
     })()`);
     await h.key('z', 'KeyZ', 90, process.platform === 'darwin' ? 4 : 2, ['undo']);
     const after = await h.until('撤销后提示消失', async () => !(await h.statusText()).includes('没收下') && h.statusText(), 5000)
@@ -580,7 +553,7 @@ async function editorChecks(h) {
     if (now.y !== before.y) throw new Error(`模块里 ${id} 的位置变了：${before.y} → ${now.y}`);
     return `拖动 ${id}，测试台拒收那次写：栏上「${shown}」，编辑器报搁置 ${JSON.stringify(parked.parked)}；按 ⌘Z 撤销：栏上「${after}」，编辑器的搁置列表空了，模块里 ${id} 没动`;
   });
-  h.results.push(duplicate && !duplicate.pill && duplicate.sync === 'error' && duplicate.said.length === 1
+  h.results.push(duplicate && duplicate.sync === 'error' && duplicate.said.length === 1
     ? { id: 'editor-save-status', label: '保存出错只在左上说一次', status: 'pass', detail: `编辑器处于 ${duplicate.sync}（有搁置）时，左上写着「${duplicate.said[0]}」，编辑器里没有另一处保存状态` }
     : { id: 'editor-save-status', label: '保存出错只在左上说一次', status: 'fail', detail: `应只在左上说一次：${JSON.stringify(duplicate)}` });
 
@@ -626,11 +599,11 @@ async function editorChecks(h) {
     for (const [index, id] of shapes.entries()) await press(await h.center(`#root [data-wb-id="${id}"]`), index === 0 ? 0 : 8);
     const start = await h.moduleElements();
     const startFields = withoutText(start);
-    await clickDeep(h, 'button[aria-label^="填充颜色"]').catch(async (error) => {
+    await ui.open('color', '.cc-pop').catch(async (error) => {
       await h.shot('undo-multi-fail.png');
-      throw new Error(`${error.message}；按钮 ${await h.evaluate(h.view(), `JSON.stringify(${h.DEEP}('button[aria-label^="填充颜色"]').map((n) => { const r = n.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; }))`)}；点选了 ${shapes.join('、')}；窗口 ${await h.evaluate(h.view(), 'innerWidth + "x" + innerHeight')}`);
+      throw new Error(`${error.message}；选中条 ${await ui.popIds()}；点选了 ${shapes.join('、')}；窗口 ${await h.evaluate(h.view(), 'innerWidth + "x" + innerHeight')}`);
     });
-    await clickDeep(h, '[role="radio"][aria-label="紫色"]');
+    await ui.click(`${ui.layer('color')} [data-id="fill"] [aria-label="紫色"]`);
     const moved = await h.until('模块里多个元素改了颜色', async () => {
       const now = withoutText(await h.moduleElements());
       const changed = [...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path);
@@ -638,7 +611,7 @@ async function editorChecks(h) {
     }, 8000).catch(async (error) => {
       await h.shot('undo-multi-fail.png');
       const now = withoutText(await h.moduleElements());
-      throw new Error(`${error.message}；点选了 ${shapes.join('、')}；改了的 ${[...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path).join('、') || '没有'}；选区栏 ${await h.evaluate(h.view(), `JSON.stringify(${h.DEEP}('[aria-label="选区操作"] button').map((n) => n.getAttribute('aria-label')))`)}；编辑器报的 ${JSON.stringify(await editorSync(h))}`);
+      throw new Error(`${error.message}；点选了 ${shapes.join('、')}；改了的 ${[...startFields].filter(([path, fields]) => now.get(path) !== fields).map(([path]) => path).join('、') || '没有'}；选中条 ${await ui.popIds()}；编辑器报的 ${JSON.stringify(await editorSync(h))}`);
     });
     const doneDocs = await h.moduleElements();
     const doneFields = withoutText(doneDocs);
@@ -658,8 +631,8 @@ async function editorChecks(h) {
       const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
       const active = deep(document);
       return { focus: active ? active.tagName + '.' + String(active.className).slice(0, 40) : null, typing: !!active?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active?.tagName),
-        keys: window.__undoKeys, preview: ${h.DEEP}('.wb-history-preview').length, panel: ${h.DEEP}('.wb-history-panel').length, cards: ${h.DEEP}('[data-comment-card]').length,
-        overview: ${h.DEEP}('[data-comments-panel]').length, commentMode: document.querySelector('button[aria-label="批注"]')?.getAttribute('aria-pressed'), selection: ${h.DEEP}('.wb-sel-frame').length, hasFocus: document.hasFocus() };
+        keys: window.__undoKeys, chrome: window.__codaArtifacts.chrome.state.get(), cards: ${h.DEEP}('[data-comment-card]').length,
+        overview: ${h.DEEP}('[data-comments-panel]').length, selection: ${h.DEEP}('.wb-sel-frame').length, hasFocus: document.hasFocus() };
     })()`));
     const fieldsAre = (want) => h.until(want === 'start' ? '被改的元素都回到改之前' : '被改的元素又都是改之后的样子', async () => {
       const now = withoutText(await h.moduleElements());
@@ -683,51 +656,42 @@ async function editorChecks(h) {
     return `点选加 ⇧ 加选 ${shapes.join('、')}，把填充颜色改成紫色：${moved.length} 个元素一起改（${moved.map((path) => path.slice(9)).join('、')}；这一步改了的字段：${changedFields.join('、')}）；助手把 ${target} 的文字改成「${wording}」；⌘Z：${moved.length} 个元素都回到原样、${target} 的文字仍是助手改的；⇧⌘Z：又都改回紫色、文字仍是助手改的`;
   });
 
-  // iPhone 宽度：版本面板打开、看旧版本时，画布还露着一大块，露着的那块点得到。
+  // iPhone 宽度：看旧版本时画布还露着一大块，露着的那块点得到。
   if (IOS) {
-    await h.step('history-panel-narrow', 'iPhone 宽度下看旧版本：版本面板不把画布盖没', async () => {
+    await h.step('history-panel-narrow', 'iPhone 宽度下看旧版本：底边那一条不把画布盖没', async () => {
       const from = h.personVersion();
       if (!from) throw new Error('前面没列出版本');
-      await openHistoryPanel(h);
-      await previewVersion(h, from);
-      const seen = await h.until('画布换成了那一版', () => h.evaluate(h.view(), `(() => {
-        const [bar] = ${h.DEEP}('.wb-history-banner'), [panel] = ${h.DEEP}('.wb-history-panel');
-        if (!bar || !panel || codaBoard.versions.store.getState().content === null) return null;
-        const [top, bottom] = [bar.getBoundingClientRect().bottom, panel.getBoundingClientRect().top];
-        return { top, bottom, viewport: innerHeight, canvas: Boolean(${HIT}(innerWidth / 2, (top + bottom) / 2)?.closest('.wb-surface')) };
+      await ui.look(from);
+      const seen = await h.until('那一条停在底边', () => h.evaluate(h.view(), `(() => {
+        const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]')?.getBoundingClientRect(), top = document.querySelector('.ca-chrome .cc-tl').getBoundingClientRect().bottom;
+        return bar && { left: bar.left, right: bar.right, top, bottom: bar.top, viewport: innerHeight, width: innerWidth, canvas: Boolean(${HIT}(innerWidth / 2, (top + bar.top) / 2)?.closest('.wb-surface')) };
       })()`), 15_000);
       const shown = (seen.bottom - seen.top) / seen.viewport;
       await h.shot('history-narrow.png');
-      if (shown < 0.4 || !seen.canvas) throw new Error(`露着的画布占视口 ${Math.round(shown * 100)}%（至少 40%）；${JSON.stringify(seen)}；截图 history-narrow.png`);
-      await closeHistoryPanel(h);
-      return `视口高 ${seen.viewport}：上面那条到 ${Math.round(seen.top)}，面板从 ${Math.round(seen.bottom)} 起，中间露着的画布占 ${Math.round(shown * 100)}%；截图 history-narrow.png`;
+      if (shown < 0.7 || !seen.canvas || seen.left < 0 || seen.right > seen.width) throw new Error(`露着的画布占视口 ${Math.round(shown * 100)}%（至少 70%）；${JSON.stringify(seen)}；截图 history-narrow.png`);
+      await ui.back();
+      return `视口高 ${seen.viewport}：左上名字到 ${Math.round(seen.top)}，底边那一条从 ${Math.round(seen.bottom)} 起，中间露着的画布占 ${Math.round(shown * 100)}%；截图 history-narrow.png`;
     });
   }
 
   await h.step('history-restore-picked', '看旧版本时恢复点中的一样：版本列表多出一条带 restoredFrom 的恢复', async () => {
     const from = h.personVersion();
     if (!from) throw new Error('前面没列出版本');
-    await openHistoryPanel(h);
-    await previewVersion(h, from);
-    await h.until('画布换成了那一版', () => h.evaluate(h.view(), 'codaBoard.versions.store.getState().content !== null'), 15_000);
+    await ui.look(from);
     // 中心露在外面的元素（iPhone 宽度下面板占着下面）。
     const id = await h.until('那一版上有露在外面的元素', () => visibleElement(h, ['e3', 'e1', 'e5', 'e4', 'e8', 'e2']));
     // 在版本 from 之后改动它（agent 挪一下），再从预览里恢复它。
     const old = await h.moduleDoc(`elements/${id}`);
     await h.agentWrite(`elements/${id}`, { x: old.x + 37 });
     await h.until(`模块里 ${id} 挪了`, async () => (await h.moduleDoc(`elements/${id}`)).x === old.x + 37);
-    // 版本面板在停止改动后才刷新。等它把这次改动列为「当前」，否则恢复会带上旧版本号，被并发保护拒绝。
-    await h.until(`面板显示刚修改的 ${id} 是当前版本`, async () =>
-      (await h.deepText('.wb-history-panel button[aria-expanded]')).replace(/\s+/g, ' ').includes(`修改 元素 ${id} 当前`));
-    // 面板里「已恢复版本 <from>」现有几条（前面用工具恢复到同一版时已有一条），恢复后要多一条。
-    const restoredRows = async () => (await h.deepText('.wb-history-panel')).split(`已恢复版本 ${from}`).length - 1;
-    const rowsBefore = await restoredRows();
-    // 控制器自己的列表也要读到这次改动，才算「看到了」。
+    // 列表在停止改动后才刷新。等它把这次改动列为最新的，否则恢复会带上旧版本号，被并发保护拒绝。
     const { version: head } = (await h.tool('versions', { file: 'sample.board.json' })).versions[0];
-    await h.until(`列表列到版本 ${head}`, () => h.evaluate(h.view(), `codaBoard.versions.store.getState().versions[0]?.n === ${head}`));
+    await h.until(`列表列到版本 ${head}`, async () => (await ui.versions())[0]?.n === head);
+    const restoredRows = async () => (await ui.versions()).filter(({ text }) => text.includes('回到')).length;
+    const rowsBefore = await restoredRows();
     await h.mouseClick(await h.center(`#root [data-wb-id="${id}"]`));
-    await h.until('「恢复这一样」点得了', () => h.evaluate(h.view(), `${h.DEEP}('.wb-history-banner button').some((node) => node.textContent.trim() === '恢复这一样' && !node.disabled)`));
-    await clickDeep(h, '.wb-history-banner button', '恢复这一样');
+    await h.until('贴着点中的只有「恢复这一样」', async () => (await ui.popIds()) === 'restore-part');
+    await ui.pop('restore-part');
     const { versions } = await h.until('模块的版本多了一条恢复', async () => {
       const listed = await h.tool('versions', { file: 'sample.board.json' });
       return listed.versions[0].restoredFrom === from && listed;
@@ -736,37 +700,18 @@ async function editorChecks(h) {
     if (latest.actor !== 'person' || latest.elements.ids.join() !== id) throw new Error(`那条恢复不对：${JSON.stringify(latest)}`);
     const now = await h.moduleDoc(`elements/${id}`);
     if (now.x !== old.x) throw new Error(`${id} 没回到版本 ${from} 的位置：${old.x} → ${now.x}`);
-    const rowsAfter = await h.until('面板多列出一条这次的恢复', async () => (await restoredRows()) > rowsBefore && restoredRows())
+    const rowsAfter = await h.until('列表多列出一条这次的恢复', async () => (await restoredRows()) > rowsBefore && restoredRows())
       .catch(async (error) => { throw new Error(`${error.message}；之前 ${rowsBefore} 条，现在 ${await restoredRows()} 条`); });
-    await closeHistoryPanel(h);
-    return `预览版本 ${from}，agent 把 ${id} 挪开后，在画布上点中 ${id}，点「恢复这一样」：模块最新一条是版本 ${latest.version}（person ${latest.session}，改了 ${latest.elements.ids.join('、')}，restoredFrom ${latest.restoredFrom}），${id} 回到 x=${now.x}；面板里「已恢复版本 ${from}」从 ${rowsBefore} 条变成 ${rowsAfter} 条`;
+    await ui.back();
+    return `看版本 ${from}，agent 把 ${id} 挪开后，在画布上点中 ${id}，点「恢复这一样」：模块最新一条是版本 ${latest.version}（person ${latest.session}，改了 ${latest.elements.ids.join('、')}，restoredFrom ${latest.restoredFrom}），${id} 回到 x=${now.x}；列表里「回到……那一版」从 ${rowsBefore} 条变成 ${rowsAfter} 条`;
   });
 
-  // 右键菜单：先点一下选中元素，再在同一处按右键，点菜单里的 `label`。
-  const contextMenu = async (at, label) => {
+  // 右键：先点一下选中元素，再在同一处按右键，点那一层里的 `id`。
+  const contextMenu = async (at, id) => {
     await h.mouseClick(at);
     await h.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'right', buttons: 2, clickCount: 1 }, h.viewInput());
     await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'right', buttons: 0, clickCount: 1 }, h.viewInput());
-    if (IOS) {
-      // 只在 iPhone 跑法这样做：Chrome 159 下的 --ios，菜单刚弹出的一小段时间里会忽略点击（点早了，菜单一直开着，复制走桥就超时）。
-      // 所以先等 0.7 秒再点；点完菜单项还在就再点，最多 3 次。其他跑法没复现过，照原样点一次。
-      const menuItemShown = () => h.evaluate(h.view(), `${h.DEEP}('[role^="menuitem"]').some((node) => ${label instanceof RegExp ? `new RegExp(${JSON.stringify(label.source)}).test(node.textContent.trim())` : `node.textContent.includes(${JSON.stringify(label)})`})`);
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        await sleep(attempt === 1 ? 700 : 0);
-        await clickDeep(h, '[role^="menuitem"]', label);
-        const closed = await h.until('点完菜单项，菜单项消失', async () => !(await menuItemShown()), 1500).then(() => true, () => false);
-        if (closed) break;
-      }
-    } else {
-      await clickDeep(h, '[role^="menuitem"]', label);
-    }
-    // 点了菜单项，菜单项马上就没了，弹出层却还在收起、焦点也还在它上面：这时的按键落在菜单里，白板不接（OA 的键盘处理不管菜单里的按键）。
-    // 所以等焦点离开菜单，后面的按键才落到白板上。
-    await h.until('右键菜单关了、焦点离开了它', () => h.evaluate(h.view(), `(() => {
-      const deep = (root) => (root.activeElement?.shadowRoot ? deep(root.activeElement.shadowRoot) : root.activeElement);
-      return !${h.DEEP}('[role^="menuitem"]').some((node) => ${label instanceof RegExp ? `new RegExp(${JSON.stringify(label.source)}).test(node.textContent.trim())` : `node.textContent.includes(${JSON.stringify(label)})`})
-        && !deep(document)?.closest('[role="menu"]');
-    })()`));
+    await ui.menu(id);
   };
   // 视图里记下每次 copy 事件写进剪贴板的内容（经复制命令或 ⌘C 时才有）。
   const recordCopies = () => h.evaluate(h.view(), `(() => {
@@ -779,18 +724,18 @@ async function editorChecks(h) {
   })()`);
 
   let bridgedId = null;
-  await h.step('copy-bridge', '复制走桥：「复制元素链接」经 window.coda.copy 放进剪贴板', async () => {
+  await h.step('copy-bridge', '复制走桥：「复制链接」经 window.coda.copy 放进剪贴板', async () => {
     await recordCopies();
     const id = bridgedId = await visibleElement(h, ['e1', 'e5', 'e4', 'e3', 'e8']);
     if (!id) throw new Error('找不到中心露在外面的元素');
     const before = h.bridgeCopies.length;
-    await contextMenu(await h.center(`#root [data-wb-id="${id}"]`), '复制元素链接');
+    await contextMenu(await h.center(`#root [data-wb-id="${id}"]`), 'copy-link');
     const text = await h.until('桥收到 copy', async () => h.bridgeCopies.length > before && h.bridgeCopies.at(-1));
     if (!text.includes(id)) throw new Error(`经桥复制的文字里没有 ${id}：${text}`);
     const events = await h.evaluate(h.view(), '__harnessCopied.length');
     if (events) throw new Error(`有桥时还走了复制命令（copy 事件 ${events} 次）`);
     await h.key('Escape', 'Escape', 27);
-    return `选中 ${id}，右键菜单「复制元素链接」：桥收到 copy「${text}」，没有走复制命令`;
+    return `选中 ${id}，右键菜单「复制链接」：桥收到 copy「${text}」，没有走复制命令`;
   });
 
   if (LIMITS) {
@@ -802,8 +747,8 @@ async function editorChecks(h) {
         // 换一个元素：再点一下刚选中的文字元素会进入打字，右键就不是白板的菜单了。
         const id = await visibleElement(h, ['e5', 'e4', 'e3', 'e8', 'e1'].filter((one) => one !== bridgedId));
         if (!id) throw new Error('找不到中心露在外面的元素');
-        await contextMenu(await h.center(`#root [data-wb-id="${id}"]`), '复制元素链接');
-        const link = await h.until('「复制元素链接」经复制命令写进了剪贴板', async () => (await h.evaluate(h.view(), '__harnessCopied'))[0]);
+        await contextMenu(await h.center(`#root [data-wb-id="${id}"]`), 'copy-link');
+        const link = await h.until('「复制链接」经复制命令写进了剪贴板', async () => (await h.evaluate(h.view(), '__harnessCopied'))[0]);
         if (!link.text.includes(id)) throw new Error(`复制的链接里没有 ${id}：${JSON.stringify(link)}`);
         // 白板的复制：⌘A 选中全部元素，按 ⌘C（浏览器的 copy 事件，不经剪贴板接口，也不经桥）。不再点元素：点已选中的文字元素会进入打字。
         await h.key('Escape', 'Escape', 27);
@@ -815,13 +760,13 @@ async function editorChecks(h) {
         await h.key('Escape', 'Escape', 27);
         const other = await visibleElement(h, ['e8', 'e3', 'e5', 'e1', 'e4'].filter((one) => one !== bridgedId && one !== id));
         if (!other) throw new Error('找不到第三个中心露在外面的元素');
-        await contextMenu(await h.center(`#root [data-wb-id="${other}"]`), /^复制(?!元素链接)/);
+        await contextMenu(await h.center(`#root [data-wb-id="${other}"]`), 'copy');
         const menuCopy = await h.until('右键菜单的「复制」写进了剪贴板', async () => (await h.evaluate(h.view(), '__harnessCopied'))[2]);
         if (!menuCopy.html || !menuCopy.html.includes('data-')) throw new Error(`菜单的「复制」没写带元素的 HTML：${JSON.stringify(menuCopy).slice(0, 200)}`);
         const toast = await h.deepText('[aria-label="通知"]');
         if (/无法复制|复制失败|Could not copy|couldn’t copy|cannot copy/i.test(toast)) throw new Error(`编辑器说复制失败：${toast}`);
         await h.key('Escape', 'Escape', 27);
-        return `navigator.clipboard 为 undefined，桥的 copy 失败：「复制元素链接」经复制命令写进 text/plain「${link.text}」；⌘A、⌘C 写进 text/plain ${board.text.length} 字、text/html ${board.html.length} 字；选中 ${other} 后右键菜单「复制」写进 text/html ${menuCopy.html.length} 字`;
+        return `navigator.clipboard 为 undefined，桥的 copy 失败：「复制链接」经复制命令写进 text/plain「${link.text}」；⌘A、⌘C 写进 text/plain ${board.text.length} 字、text/html ${board.html.length} 字；选中 ${other} 后右键菜单「复制」写进 text/html ${menuCopy.html.length} 字`;
       } finally {
         await h.evaluate(h.view(), 'window.__harnessBridgeCopyFails = false');
       }
@@ -875,26 +820,6 @@ async function editorChecks(h) {
 
 // 粘贴路径用的 1×1 PNG。
 const PASTE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-
-/** 版本面板里某一条展开后的文字（找不到为 null）。 */
-async function historyText(h, n) {
-  return h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel [aria-expanded]').map((node) => node.parentElement.innerText).find((text) => text.includes('版本 ${n} ·')) ?? null`);
-}
-
-/** 在版本面板里展开版本 `n` 那一条，点它的「预览」。各条只有展开后才写版本号，所以逐条展开找。 */
-async function previewVersion(h, n) {
-  await h.until('版本面板列出版本', () => h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel button[aria-expanded]').length > 0`));
-  const rows = await h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel button[aria-expanded]').length`);
-  for (let i = 0; i < rows; i++) {
-    const expanded = await h.evaluate(h.view(), `${h.DEEP}('.wb-history-panel button[aria-expanded]')[${i}].getAttribute('aria-expanded') === 'true'`);
-    if (!expanded) await clickDeep(h, '.wb-history-panel button[aria-expanded]', '', i);
-    if (await historyText(h, n)) {
-      await clickDeep(h, '.wb-history-panel button', '预览');
-      return;
-    }
-  }
-  throw new Error(`版本面板里找不到版本 ${n}：${(await h.deepText('.wb-history-panel')).replace(/\s+/g, ' ').slice(0, 300)}`);
-}
 
 /**
  * 在视图里发一次粘贴：`text` 放进 text/plain；`png`（base64）作为图片文件 image.png 放进去（像从「预览」或浏览器复制的图片）。
@@ -1117,7 +1042,7 @@ try {
     const result = await run().then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
     doing = null;
     results.push({ id, label, ms: Date.now() - started, ...result });
-    if (ONLY) console.log(`${result.status === 'pass' ? '·' : '×'} ${id} ${Date.now() - started} 毫秒${result.status === 'pass' ? '' : `：${result.detail}`}`);
+    if (ONLY || result.status !== 'pass') console.log(`${result.status === 'pass' ? '·' : '×'} ${id} ${Date.now() - started} 毫秒${result.status === 'pass' ? '' : `：${result.detail}`}`);
   };
 
   // 模块和文件里的白板：模块用它的函数接口读（buffer.snapshot），文件直接读盘。
@@ -1184,25 +1109,31 @@ try {
     await recordPointer(viewContext);
     return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
   };
+  /** 在界面外框上点东西用的。 */
+  const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, IOS });
   await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
-  await until('白板可以交互', () => evaluate(viewContext, "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"));
-  await step('board-chrome', '名字在左上、写着白板标题，顶上没有整行的栏，内容顶到页面最上沿；工具栏是中文、在视口内、按钮同排可点', async () => {
+  await until('白板可以交互', () => evaluate(viewContext, READY));
+  await step('board-chrome', '名字在左上、写着白板标题，顶上没有整行的栏，内容顶到页面最上沿；工具在底边（iPhone 在 ＋ 里），中文、在视口内、点得到', async () => {
+    // Mac 看底边那一条，iPhone 点开 ＋ 看那一层：每颗都有中文名字、整颗在视口里、中心点到的是它自己。
+    if (IOS) await hands.open('add', '.cc-plus');
     const seen = await evaluate(viewContext, `(() => {
-      const bar = document.querySelector('.wb-fbar'), rect = bar.getBoundingClientRect();
-      const buttons = [...bar.querySelectorAll('button')].map((button) => {
-        const { left, right, top, bottom, width, height } = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(left + width / 2, top + height / 2);
-        return { label: button.getAttribute('aria-label'), top, visible: left >= rect.left && right <= rect.right && bottom <= innerHeight && button.contains(hit) };
+      const box = document.querySelector(${JSON.stringify(IOS ? '.ca-chrome [data-layer="add"]' : '.ca-chrome .cc-bar')});
+      const buttons = [...box.querySelectorAll('button')].filter((node) => node.getClientRects().length).map((node) => {
+        const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+        node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const at = node.getBoundingClientRect(), hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+        return { id: node.dataset.id, label: node.getAttribute('aria-label') || node.textContent, inside: left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight, hit: node.contains(hit), width, height };
       });
       return { title: document.querySelector('.ca-chrome .cc-tl .cc-name').textContent, row: Boolean(document.querySelector('#ca-shell')?.getClientRects().length),
-        top: document.querySelector('#root').getBoundingClientRect().top, label: bar.getAttribute('aria-label'),
-        buttons, overflows: bar.scrollWidth > bar.clientWidth || rect.left < 0 || rect.right > innerWidth, widths: [bar.scrollWidth, bar.clientWidth, Math.round(rect.left), Math.round(rect.right), innerWidth] };
+        top: document.querySelector('#root').getBoundingClientRect().top, buttons };
     })()`);
-    if (seen.title !== JSON.parse(fixtureText).title || seen.row || seen.top !== 0 || seen.label !== '白板工具' || seen.overflows || seen.buttons.length < 9 ||
-      seen.buttons.some(({ label, top, visible }) => !visible || !/[一-龥]/.test(label) || Math.abs(top - seen.buttons[0].top) > 1)) {
+    await hands.noLayer();
+    // 灰着的撤销、重做中心也点得到它自己（禁用不影响命中）。
+    if (seen.title !== JSON.parse(fixtureText).title || seen.row || seen.top !== 0 || seen.buttons.length < 8 ||
+      seen.buttons.some(({ label, inside, hit, width, height }) => !inside || !hit || !/[一-龥]/.test(label ?? '') || Math.min(width, height) < (IOS ? 30 : 24))) {
       throw new Error(JSON.stringify(seen));
     }
     let inset = '';
@@ -1222,7 +1153,7 @@ try {
       if (Math.abs(offsets[0] - 24) > 1 || Math.abs(offsets[1] - 24) > 1 || offsets[2] !== 0) throw new Error(`顶部安全区应用次数不对：${offsets}`);
       inset = `；顶部安全区 24 时左上右上下移 ${offsets.slice(0, 2).join('、')}`;
     }
-    return `「${seen.title}」，同排按钮 ${seen.buttons.map((b) => b.label).join('、')}${inset}`;
+    return `「${seen.title}」，${IOS ? '＋ 里' : '底边'} ${seen.buttons.map((b) => b.label).join('、')}${inset}`;
   });
 
   if (LIMITS) {
@@ -1282,19 +1213,23 @@ try {
   let created = null;
   await step('edit-create', '基本编辑：新建便签并写字', async () => {
     const before = new Set((await moduleElements()).map((d) => d.path));
-    await mouseClick(await center('button[aria-label="便签"]'));
-    await until('工具栏的 Note 按下', () => evaluate(viewContext, `document.querySelector('button[aria-label="便签"]').getAttribute('aria-pressed') === 'true'`));
-    // 画布上一块空白：网格上第一个落在 #root 里、不压着元素和界面控件的点。
-    const spot = await evaluate(viewContext, `(() => {
-      const root = document.getElementById('root').getBoundingClientRect();
-      for (let fy = 0.15; fy < 0.8; fy += 0.05) for (let fx = 0.1; fx < 0.9; fx += 0.05) {
-        const x = root.x + root.width * fx, y = root.y + root.height * fy, hit = document.elementFromPoint(x, y);
-        if (hit && document.getElementById('root').contains(hit) && !hit.closest('[data-wb-id], button, [role=toolbar], input, textarea, [contenteditable]')) return { x, y };
-      }
-      return null;
-    })()`);
-    if (!spot) throw new Error('画布上找不到空白处');
-    await mouseClick(spot);
+    await hands.bar('note');
+    // iPhone 上点一下就放在眼前的空处；Mac 是拿起来，再点画布。
+    let spot = null;
+    if (!IOS) {
+      await until('底边的便签拿起来了', () => hands.has('.ca-chrome .cc-bar [data-id="note"][aria-pressed="true"]'));
+      // 画布上一块空白：网格上第一个落在 #root 里、不压着元素和界面控件的点。
+      spot = await evaluate(viewContext, `(() => {
+        const root = document.getElementById('root').getBoundingClientRect();
+        for (let fy = 0.15; fy < 0.8; fy += 0.05) for (let fx = 0.1; fx < 0.9; fx += 0.05) {
+          const x = root.x + root.width * fx, y = root.y + root.height * fy, hit = document.elementFromPoint(x, y);
+          if (hit && document.getElementById('root').contains(hit) && !hit.closest('[data-wb-id], button, [role=toolbar], input, textarea, [contenteditable]')) return { x, y };
+        }
+        return null;
+      })()`);
+      if (!spot) throw new Error('画布上找不到空白处');
+      await mouseClick(spot);
+    }
     await until('新便签进入打字状态（可编辑元素获得焦点）', async () => (await typingText()) !== null);
     await cdp.send('Input.insertText', { text: '测试台便签' }, page);
     await until('打字处出现「测试台便签」', async () => (await typingText())?.includes('测试台便签'));
@@ -1302,7 +1237,7 @@ try {
     created = await until('模块里新增一个文字含「测试台便签」的元素',
       async () => (await moduleElements()).find((d) => !before.has(d.path) && textOf(d.data).includes('测试台便签')))
       .catch(async (error) => { throw new Error(`${error.message}；新增的元素：${(await moduleElements()).filter((d) => !before.has(d.path)).map((d) => `${d.path} ${textOf(d.data).slice(0, 120)}`).join('；') || '没有'}`); });
-    return `点工具栏「Note」，在 (${Math.round(spot.x)}, ${Math.round(spot.y)}) 点一下，输入文字后按 Esc：模块里新增 ${created.path}（${created.data.type}）${textOf(created.data).slice(0, 160)}`;
+    return `点底边的便签${spot ? `，在 (${Math.round(spot.x)}, ${Math.round(spot.y)}) 点一下` : '，它落在眼前的空处'}，输入文字后按 Esc：模块里新增 ${created.path}（${created.data.type}）${textOf(created.data).slice(0, 160)}`;
   });
   await step('edit-text', '基本编辑：改已有形状的文字', async () => {
     const before = await moduleDoc('elements/e4');
@@ -1362,7 +1297,7 @@ try {
   });
   /** 「适合窗口」：打开时从左上角看起，画面外的批注标记、水彩图都还没画。 */
   const seeAll = async () => {
-    await until('白板可以交互', () => evaluate(viewContext, "Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')"));
+    await until('白板可以交互', () => evaluate(viewContext, READY));
     await key('0', 'Digit0', 48, process.platform === 'darwin' ? 4 : 2);
   };
   const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
@@ -1588,9 +1523,8 @@ try {
     await key('Escape', 'Escape', 27);
     const e8Center = await center('#root [data-wb-id="e8"]');
     await until('e8 的中心没被别的东西盖住', () => evaluate(viewContext, `Boolean(document.elementFromPoint(${e8Center.x}, ${e8Center.y})?.closest('[data-wb-id="e8"]'))`));
-    await mouseClick(await center('button[aria-label="批注"]'));
-    await until('工具栏的批注按钮按下', () => evaluate(viewContext, `document.querySelector('button[aria-label="批注"]').getAttribute('aria-pressed') === 'true'`));
     await mouseClick(e8Center);
+    await hands.pop('say');
     await until('批注的输入框出现', () => deepHas('textarea')).catch(async (error) => {
       await shot('comment-fail.png');
       throw new Error(`${error.message}；截图在 ${join(WORK, 'comment-fail.png')}`);
@@ -1614,7 +1548,7 @@ try {
       });
     const room = await evaluate(viewContext, `(() => {
       const card = ${DEEP}('[data-comment-card]')[0].getBoundingClientRect();
-      const bar = document.querySelector('.wb-fbar').getBoundingClientRect();
+      const bar = [...document.querySelectorAll('.ca-chrome :is(.cc-bar, .cc-plus)')].find((node) => node.getClientRects().length)?.getBoundingClientRect() ?? { top: innerHeight };
       return { left: card.left, right: innerWidth - card.right, top: card.top, below: bar.top - card.bottom };
     })()`);
     if (Object.values(room).some((margin) => margin < 0)) throw new Error(`批注卡片超出视口或盖住底栏：${JSON.stringify(room)}`);
@@ -1857,7 +1791,6 @@ try {
   let personText = null;
   await step('history-identity', '人在视图里改、agent 用工具改之后，列出的版本带对了会话和身份', async () => {
     // 批注那几步留下的：工具还在 Comment（拖不动），冲突提示条盖着画布顶上。换回 Select、关掉提示条。
-    await mouseClick(await center('button[aria-label="选择"]'));
     await evaluate(viewContext, "document.querySelector('#ca-notice [data-action=\"dismiss\"]').click()");
     await key('Escape', 'Escape', 27);
     // iPhone 尺寸下有的元素在视口外，或被批注卡片盖着：挑中心点露在外面的那个。
@@ -1900,37 +1833,25 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
-    WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args), closeHistoryPanel: () => closeHistoryPanel(harness()), openHistoryPanel: () => openHistoryPanel(harness()),
+    hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
-  // 编辑器的版本面板：外壳栏文件名下拉里的「版本历史」（真实的鼠标点击）。默认只列这个会话的
-  // （人是「你」，助手是「助手」，恢复那条写「已恢复版本」），切到「全部」后，外部改动（直接改文件的那几次）也列出来。
-  await step('history-panel', '编辑器的版本面板里能看到这些版本，面板里切到「全部」后列出外部改动', async () => {
-    await openHistoryPanel(harness());
-    const panel = () => deepText('.wb-history-panel');
-    const mine = await until('面板列出这个会话的版本', async () => {
-      const text = await panel();
-      return /你/.test(text) && /助手/.test(text) && text.includes(`已恢复版本 ${personVersion}`) && text;
-    }).catch(async (error) => {
-      await shot('history-fail.png');
-      throw new Error(`${error.message}；面板：${(await panel()) || '没有面板'}；截图在 ${join(WORK, 'history-fail.png')}`);
-    });
-    if (mine.includes('外部改动')) throw new Error(`默认只看本会话，却列出了外部改动：${mine}`);
-    if (await evaluate(viewContext, "Boolean(document.querySelector('#ca-shell [data-action=\"history-scope\"]'))")) throw new Error('外壳「⋯」菜单里还有版本范围的切换');
-    await setHistoryScope(harness(), 'all');
-    const all = await until('切到全部后面板列出外部改动', async () => (await panel()).includes('外部改动') && panel());
+  // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
+  await step('history-panel', '左上名字那一层里列着各个版本：你、助手、外部改动都在，恢复的写着回到哪一版', async () => {
+    const rows = await until('列出你、助手和外部改动', async () => {
+      const all = await hands.versions();
+      return ['你', '助手', '外部改动', '回到'].every((word) => all.some(({ text }) => text.includes(word))) && all;
+    }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await hands.versions())}`); });
+    if (rows.some(({ n }, i) => i > 0 && n >= rows[i - 1].n)) throw new Error(`不是新的在前：${rows.map(({ n }) => n).join('、')}`);
+    await hands.open('name', '.cc-tl');
     await shot('history.png');
-    // 切回默认，后面的检查照常。
-    await setHistoryScope(harness(), 'session');
-    await until('切回本会话后不列外部改动', async () => !(await panel()).includes('外部改动'));
-    const brief = (text) => text.replace(/\s+/g, ' ').slice(0, 300);
-    return `本会话：${brief(mine)}\n全部：${brief(all)}\n截图 ${join(WORK, 'history.png')}`;
+    await hands.noLayer();
+    return `${rows.length} 条：${rows.slice(0, 6).map(({ text }) => text).join('；')}；截图 ${join(WORK, 'history.png')}`;
   });
-  if (!ONLY) {
-    await editorChecks(harness());
-    await b2Checks(harness());
-  }
+  if (!ONLY) await editorChecks(harness());
+  if (!ONLY || ONLY.some((one) => /^(comments-overview|send-all|hide-markers|lock-badge|restore-)/.test(one))) await b2Checks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();
@@ -2015,7 +1936,6 @@ try {
     const inView = (expression) => evaluate(viewContext, expression);
     const ids = [...made.keys()];
     const say = (target, message) => inView(`codaBoard.say(${JSON.stringify(target)}${message ? `, ${JSON.stringify(message)}` : ''})`);
-    await mouseClick(await center('button[aria-label="选择"]'));
     await key('Escape', 'Escape', 27);
     if (await deepHas('[data-comment-card]')) {
       await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
@@ -2135,9 +2055,9 @@ try {
     }
   });
 
-  // 事件流一直连不上（503）时重新打开：白板上已有的批注（新加一条没处理的）、版本面板、保存状态都在，不靠任何实时事件；
+  // 事件流一直连不上（503）时重新打开：白板上已有的批注（新加一条没处理的）、版本列表、保存状态都在，不靠任何实时事件；
   // 栏上保存状态照快照是「已保存」，同时看得出断开了；事件流连上后断开的提示消失。
-  await step('reopen-no-live-events', '白板上已有批注时，事件流一直连不上也照样打开：批注、版本面板有内容，保存状态是已保存且看得出断开，不靠任何实时事件', async () => {
+  await step('reopen-no-live-events', '白板上已有批注时，事件流一直连不上也照样打开：批注、版本列表有内容，保存状态是已保存且看得出断开，不靠任何实时事件', async () => {
     const { threads } = await comments.list(fileId);
     const like = threads.find((one) => one.id === threadId) ?? threads[0];
     if (!like) throw new Error('前面没加上批注');
@@ -2156,24 +2076,16 @@ try {
         const writes = requests.slice(fromRequest).filter((path) => path.endsWith('/write'));
         throw new Error(`${error.message}：栏上是「${await statusText()}」；重新载入前模块 saved=${savedBefore}，这次启动的页面发了 ${writes.length} 个写请求`);
       });
-      // 刚载入的编辑器还在安顿（缩放适配、批注图钉出来），第一次点缩放菜单可能被吞：稍等，点不开再试一次。
+      // 刚载入的编辑器还在安顿（批注图钉出来），第一次点可能落空：稍等，点不开再试一次。
       await sleep(500);
-      await openHistoryPanel(harness()).catch(() => openHistoryPanel(harness())).catch(async (error) => {
-        await shot('reopen-no-live-events-fail.png');
-        const menu = await evaluate(viewContext, `${DEEP}('[role^="menuitem"], [role="menu"]').map((node) => node.textContent.trim()).join(' | ')`);
-        throw new Error(`${error.message}；菜单：${menu || '没有'}；截图在 ${join(WORK, 'reopen-no-live-events-fail.png')}`);
-      });
-      const panel = await until('版本面板列出版本', async () => {
-        const text = await deepText('.wb-history-panel');
-        return /你/.test(text) && /助手/.test(text) && text;
-      });
-      await closeHistoryPanel(harness());
+      const listed = (await hands.versions().catch(() => hands.versions())).map(({ text }) => text).join('；');
+      if (!/你/.test(listed) || !/助手/.test(listed)) throw new Error(`名字那一层里没列全：${listed}`);
       const seen = await sync();
       if (seen.events !== 0 || seen.connected) throw new Error(`事件流应一直没连上、没收到事件：连着 ${seen.connected}，事件 ${seen.events} 条`);
       net.blocked = false;
       await until('事件流恢复后连上', async () => (await sync()).connected, 10_000);
       const after = await until('连上后栏上回到「已保存」', async () => (await statusText()) === '已保存' && '已保存');
-      return `连上后栏上「${after}」；事件流回答 503（试了 ${seen.connections.length} 次），页面收到事件 0 条；批注 ${opened.id} 的图钉在画面上；栏上「${status}」；版本面板：${panel.replace(/\s+/g, ' ').slice(0, 160)}`;
+      return `连上后栏上「${after}」；事件流回答 503（试了 ${seen.connections.length} 次），页面收到事件 0 条；批注 ${opened.id} 的图钉在画面上；栏上「${status}」；版本：${listed.slice(0, 160)}`;
     } finally {
       net.blocked = false;
       await comments.setResolved(fileId, opened.id, true).catch(() => {});
@@ -2292,22 +2204,22 @@ try {
       });
       await step('editor-chinese', '新白板标题跟随更新，中文提问和贴纸搜索可用', async () => {
         await until('空白板可以交互', () => evaluate(viewContext, `
-          __codaArtifacts.boot?.done && document.querySelector('.wb-fbar') && !document.querySelector('#root [data-wb-veil]')`));
+          __codaArtifacts.boot?.done && ${READY}`));
         const { id } = await buffer.open({ session: OTHER, path: '新项目.board.json' });
         await buffer.write(id, [{ op: 'update', path: 'board/meta', patch: { title: '方案讨论' } }], { actor: 'agent', session: OTHER });
         await until('左上名字收到标题改动', () => evaluate(viewContext, "document.querySelector('.ca-chrome .cc-tl .cc-name').textContent === '方案讨论'"));
-        await mouseClick(await center('.wb-ask-button'));
+        await key('k', 'KeyK', 75, process.platform === 'darwin' ? 4 : 2);
         await until('提问面板显示中文输入提示和发送按钮', () => evaluate(viewContext, `
           document.querySelector('.wb-ask-panel textarea')?.placeholder.includes('助手') &&
           !!document.querySelector('.wb-ask-panel [aria-label="发送"]')`));
         if (IOS) await shot('ask-narrow.png');
         await mouseClick(await center('.wb-ask-panel [aria-label="关闭"]'));
         await until('提问面板关闭', async () => !await deepHas('.wb-ask-panel'));
-        await mouseClick(await center('.wb-fbar [aria-label="贴纸"]'));
+        await hands.open(...(IOS ? ['add', '.cc-plus'] : ['image', '.cc-bar']));
         const search = '[role="searchbox"][aria-label="搜索贴纸"]';
         await until('出现贴纸搜索', () => deepHas(search));
         await typeInto(search, '点赞');
-        await until('中文搜索命中点赞贴纸', () => deepHas('[data-sticker-cell][aria-label="选择贴纸 · 点赞"]'));
+        await until('中文搜索命中点赞贴纸', () => deepHas(IOS ? '.wb-tools-strip [aria-label="贴纸 · 点赞"]' : '[data-sticker-cell][aria-label="选择贴纸 · 点赞"]'));
         if (IOS) await shot('sticker-narrow.png');
         return '白板标题从「新项目」变成「方案讨论」，打开中文提问面板，搜索「点赞」命中贴纸';
       });
@@ -2327,14 +2239,15 @@ try {
       if (versions[0].session !== OTHER || versions[0].actor !== 'person') throw new Error('写入归属错误');
       await waitSaved();
       if ((await moduleElements()).filter((item) => item.data.text === text).length !== 1) throw new Error('切换后一次粘贴新增了多个元素');
-      await openHistoryPanel(harness());
+      // 正看着它的旧版本时切走：回来不该还停在旧版本上。
+      await hands.look(versions[1].version);
     } finally {
       // 后面的删文件检查需要视图回到原会话的第二块白板。
       await switchContext(SESSION);
       await checkBoard(SESSION, 'notes/second.board.json');
     }
     await checkSecond();
-    if ((await shownIds()).includes(pastedId) || await deepHas('.wb-history-panel')) throw new Error('切回后仍显示另一会话的编辑或版本面板');
+    if ((await shownIds()).includes(pastedId) || await hands.reviewing()) throw new Error('切回后仍显示另一会话的编辑，或还在看它的旧版本');
     return '原页面切到同目录会话，打开 sample.board.json，写入记在该会话，切回恢复 notes/second.board.json';
   });
   // 文件被删：栏下写明原因（模块的 missing）。再重启模块（缓冲层关掉、重新 activate，同一个状态目录）：视图重连时模块不认这个文件了（not_found），
@@ -2660,7 +2573,9 @@ try {
     id: 'oa-shell-messages', label: '没有发 OA 外壳协议的消息', status: oaShellMessages.length ? 'fail' : 'pass',
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
-  const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
+  // 对照表那一步的样本里有一段视频，编号是假的（这里没有真的视频可放），页面会去取它。
+  const SAMPLE_VIDEO = `/_blob/${'0'.repeat(32)}`;
+  const foreign = requests.filter((p) => !(p === '/' || p === SAMPLE_VIDEO || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
   // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引）。
   const SHARED = ['errors.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p));
@@ -2696,6 +2611,8 @@ const skipped = results.filter((r) => r.status === 'skipped' && SKIPPED.has(r.id
 if (skipped.length) log(`\n先跳过的 ${skipped.length} 步：\n${Object.entries(WAITING).map(([lane, ids]) => `    等「${lane}」：${ids.filter((id) => skipped.some((r) => r.id === id)).join('、') || '（这种跑法里没有）'}`).join('\n')}`);
 const failedCritical = CRITICAL.filter((id) => !SKIPPED.has(id)).filter((id) => !ONLY || id === 'entry-empty' || ONLY.some((one) => id.startsWith(one))).filter((id) => results.find((r) => r.id === id)?.status !== 'pass');
 const failed = results.filter((r) => r.status === 'fail').map((r) => r.id);
+const notRun = failedCritical.filter((id) => !results.some((r) => r.id === id));
+if (notRun.length) log(`\n没跑到：${notRun.join('、')}`);
 if (failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
 log(`\n结果：${results.filter((r) => r.status === 'pass').length} 通过，${failed.length} 不通过${failed.length ? `（${failed.join('、')}）` : ''}，${results.filter((r) => r.status === 'unverified').length} 未验证，${results.filter((r) => r.status === 'info').length} 记录`);
 process.exit(exitCode);

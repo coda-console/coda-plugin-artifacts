@@ -331,7 +331,7 @@
   z-index: 31;
   left: 0;
   right: 0;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--ca-covered-bottom, 56px) + 12px);
   margin-inline: auto;
   width: min(560px, calc(100% - 24px));
   display: flex;

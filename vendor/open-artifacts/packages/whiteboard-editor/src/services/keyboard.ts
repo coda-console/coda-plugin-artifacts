@@ -40,7 +40,6 @@
  * commit (`data-wb-committed`) lets it reach the board.
  */
 
-import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
 import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
@@ -50,7 +49,6 @@ import { toggleVideo } from '../elements/video-playback.ts';
 import { openLink } from './link-card.ts';
 import { describeElement } from '../elements/describe.ts';
 import { markShortcutOf } from '../elements/mark-across.ts';
-import { useContextMenu } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -77,6 +75,7 @@ import {
 } from './actions.ts';
 import { NOTHING_SELECTED_MESSAGE, announce, groupSelectedMessage, selectionCountMessage, toolNameMessage } from './announce.ts';
 import { redo, undo } from './commands.ts';
+import { openContextMenu } from './context-menu.ts';
 import { cancelCrop } from './crop.ts';
 import { deleteAfterHide, enterFirstLayer, holdWholeDrawing, leaveLayer, pickedDrawingLayer, runLayerAction, sayPickedLayer } from './drawing-layers.ts';
 import { toggleSelectionMark } from './text-marks.ts';
@@ -253,17 +252,17 @@ function fieldFactsOf(target: EventTarget | null): FieldFacts | undefined {
   };
 }
 
-/** Whether Escape on a DOM node belongs to it: an expanded control (its menu is open), a toast, or the selection bar's open "More tools" card. */
+/** Whether Escape on a DOM node belongs to it: an expanded control (its menu is open) or a toast. */
 export function keepsOwnEscape(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false;
-  return target.closest(`[aria-expanded="true"], [data-toast], ${FOLD_OWNS_ESCAPE}`) !== null;
+  return target.closest('[aria-expanded="true"], [data-toast]') !== null;
 }
 
 /** Whether a DOM node is in one of the page's bars (an F6 region other than the board). */
 function inPageBar(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false;
   const region = target.closest('[data-wb-region]');
-  return region !== null && region.getAttribute('data-wb-region') !== 'canvas';
+  return target.closest('.ca-chrome') !== null || (region !== null && region.getAttribute('data-wb-region') !== 'canvas');
 }
 
 /** True when a DOM node is inside a chrome popup (a menu, popover or dialog that handles its own keys). */
@@ -517,6 +516,12 @@ function escapeStep(): boolean {
   return false;
 }
 
+/** Presses the button the stickers are under: its own, or the one it was folded into. */
+function openStickers(): void {
+  const button = ['.cc-bar [data-opens="image"]', '.cc-bar [data-opens="shape"]', '[data-opens="add"]'].map((path) => document.querySelector<HTMLElement>(`.ca-chrome ${path}`)).find((node) => node !== null && node.offsetWidth > 0);
+  button?.click();
+}
+
 /** Opens the context menu from the keyboard: at the selection, else in the middle of the view. */
 export function openContextMenuFromKeyboard(): void {
   const camera = useCamera.getState();
@@ -530,7 +535,7 @@ export function openContextMenuFromKeyboard(): void {
   const screen = { x: (boardPoint.x - camera.camera.x) * camera.camera.zoom, y: (boardPoint.y - camera.camera.y) * camera.camera.zoom };
   const clamp = (value: number, size: number): number => Math.min(Math.max(value, 8), Math.max(8, size - 8));
   const at = { x: left + clamp(screen.x, camera.width), y: top + clamp(screen.y, camera.height) };
-  useContextMenu.getState().show({ at, kind: selected.length > 0 ? 'items' : 'board', board: boardPoint, keyboard: true });
+  openContextMenu({ at, kind: selected.length > 0 ? 'items' : 'board', board: boardPoint, cell: null, keyboard: true });
 }
 
 /** ⌘A and the menu's Select all: every unlocked item (every item on a read-only board). */
@@ -733,6 +738,11 @@ export function installKeyboard(): () => void {
       if (same && shortcut.tool !== 'select') {
         tool.pick({ tool: 'select' });
         announce(toolNameMessage('选择'));
+        return;
+      }
+      // No sticker picked yet: the key opens the layer they are picked from.
+      if (shortcut.tool === 'sticker' && tool.sticker === undefined) {
+        openStickers();
         return;
       }
       if (shortcut.tool === 'sticker') tool.armSticker(tool.sticker);

@@ -2,6 +2,7 @@
 // 单独跑：HARNESS_ONLY=look node scripts/harness.mjs [--ios]。给了 HARNESS_SHOTS_DIR 才逐张截图。
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { toolHands } from './board-hands.mjs';
 
 export const LOOK_CHECKS = ['look-open', 'look-still', 'look-remember', 'look-old'];
 
@@ -21,9 +22,12 @@ const BOARDS = {
   左上角是空的: { items: [box('k1', 3000, 0), box('k2', 0, 2000), box('k3', 3000, 4000)], first: 'k1', corner: 'k1' },
 };
 
-export async function lookChecks(h) {
+/** 页面里的一句：外框画出了底边或右下那颗、首屏的幕布拿开了，可以动手了。 */
+export const READY = "(Boolean(document.querySelector('.ca-chrome :is(.cc-bar, .cc-plus):not([hidden]) button')) && !document.querySelector('#root [data-wb-veil]'))";
+
+/** 截图、换大小、量画面、换白板。 */
+export function boardPages(h) {
   const { evaluate, view, until, sleep, cdp, page } = h;
-  const sizes = h.IOS ? [[390, 760], [390, 380]] : [[320, 640], [1200, 760]];
 
   const shot = async (name) => {
     const dir = process.env.HARNESS_SHOTS_DIR;
@@ -43,7 +47,6 @@ export async function lookChecks(h) {
   };
   /** 视角：画白板那一层的位移和缩放。 */
   const camera = () => evaluate(view(), "[...document.querySelectorAll('#root .wb-surface *')].find((node) => node.style?.transform?.includes('scale'))?.style.transform ?? ''");
-  const zoomOf = (transform) => Number(/scale\(([\d.]+)\)/.exec(transform)?.[1]);
   const settled = async () => {
     for (let last = await camera(), same = 0; ;) {
       await sleep(60);
@@ -53,20 +56,29 @@ export async function lookChecks(h) {
       last = now;
     }
   };
-  const still = async (before, what) => {
-    await sleep(400);
-    const now = await settled();
-    if (now !== before) throw new Error(`${what}，画面动了：${before} → ${now}`);
-  };
   /** 打开 `path`（同一页里换，或 `reload` 重新载入），等首屏的幕布拿开。 */
   const opened = async (path) => {
-    await until(`打开 ${path}`, () => evaluate(view(), `document.querySelector('#ca-shell .ca-path')?.textContent === ${JSON.stringify(path)} && window.__codaArtifacts.boot?.done && Boolean(document.querySelector('.wb-fbar')) && !document.querySelector('#root [data-wb-veil]')`), 15_000);
+    await until(`打开 ${path}`, () => evaluate(view(), `document.querySelector('#ca-shell .ca-path')?.textContent === ${JSON.stringify(path)} && window.__codaArtifacts.boot?.done && ${READY}`), 15_000);
     return settled();
   };
   const go = async (path) => {
     const event = { codaView: 'event', name: 'context', value: { session: h.SESSION, args: { path } } };
     await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);
     return opened(path);
+  };
+  return { shot, size, ownSize, camera, settled, go };
+}
+
+export async function lookChecks(h) {
+  const { evaluate, view, until, sleep, cdp } = h;
+  const sizes = h.IOS ? [[390, 760], [390, 380]] : [[320, 640], [1200, 760]];
+  const { shot, size, ownSize, settled, go } = boardPages(h);
+  const ui = toolHands(h);
+  const zoomOf = (transform) => Number(/scale\(([\d.]+)\)/.exec(transform)?.[1]);
+  const still = async (before, what) => {
+    await sleep(400);
+    const now = await settled();
+    if (now !== before) throw new Error(`${what}，画面动了：${before} → ${now}`);
   };
   /** 画布露在外面的那一片（避开上下的工具），和元素 `id` 在哪、正文画出来多大。 */
   const seen = (id) => evaluate(view(), `(() => {
@@ -120,41 +132,40 @@ export async function lookChecks(h) {
       const before = await go(path);
       const { id } = await h.buffer.open({ session: h.SESSION, path });
       const add = (element) => h.buffer.write(id, [{ op: 'set', path: `elements/${element.id}`, data: (({ id: _, ...data }) => data)(element) }], { actor: 'agent', session: h.SESSION });
-      const pill = () => evaluate(view(), "document.querySelector('[data-wb-follow-agent][data-heading]')?.innerText.trim() ?? null");
-      const banner = () => evaluate(view(), "document.querySelector('[data-wb-follow-agent-banner]')?.innerText ?? ''");
+      /** 底中一闪的那句；没在说是 null。 */
+      const said = ui.hint;
+      const quiet = () => until('那句话自己没了', async () => (await said()) === null, 4000);
       await add(box('near', 100, -200));
       await until('画出 near', async () => (await h.shownIds()).includes('near'));
       await still(before, '助手在看得见的地方加了一个');
-      if (await pill()) throw new Error(`看得见的也提示了：${await pill()}`);
+      if (await said()) throw new Error(`看得见的也提示了：${await said()}`);
       await add(box('far1', 100, 6000));
       await add(box('far2', 400, 6000));
-      await until('提示「新增 2 项」', async () => (await pill()) === '新增 2 项');
+      await until('提示「助手加了 2 样」', async () => (await said()) === '助手加了 2 样 · 去看');
       await still(before, '助手在画面外加了两个');
       await shot(`提示-${h.IOS ? '手机' : '电脑'}`);
+      await quiet();
       // 人在画面外加的（别的设备上）不算助手的。
       await h.buffer.write(id, [{ op: 'set', path: 'elements/far3', data: { type: 'shape', kind: 'rounded', x: 900, y: 6000, w: 220, h: 110, color: 'pink', text: '人加的' } }], { actor: 'person', session: h.OTHER });
       await until('画出 far3', async () => (await h.shownIds()).includes('far3'));
       await still(before, '人在画面外加了一个');
-      if ((await pill()) !== '新增 2 项') throw new Error(`人加的也算进去了：${await pill()}`);
+      if (await said()) throw new Error(`人加的也提示了：${await said()}`);
       const wide = h.IOS ? [390, 500] : [760, 500];
       await size(wide);
       await still(before, '窗口变了');
       await ownSize();
       await still(before, '窗口变回来');
-      await h.mouseClick(await h.center('[data-wb-follow-agent][data-heading] button'));
+      // 那句话两秒就没了：助手又加一样，再说一次，这回点它。
+      await add(box('far4', 100, 6200));
+      await until('提示「助手加了 3 样」', async () => (await said()) === '助手加了 3 样 · 去看');
+      await ui.click('.ca-chrome .cc-hint button');
       const there = await settled();
       if (there === before) throw new Error('点了提示没有过去');
       if (zoomOf(there) < READABLE - 1e-6) throw new Error(`过去以后看不清：${there}`);
-      if (!inside(await seen('far2'))) throw new Error(`过去以后没看到 far2：${JSON.stringify(await seen('far2'))}`);
-      if ((await banner()).includes('跟随')) throw new Error(`说成了在跟随：${await banner()}`);
-      // 窄的一次放不下两个：再点一下去看另一个。
-      await sleep(2200);
-      if (await pill()) {
-        await h.mouseClick(await h.center('[data-wb-follow-agent][data-heading] button'));
-        await settled();
-      }
-      await until('看过的不再提示', async () => (await pill()) === null);
-      return `${before}；加 2 个后仍在原处并提示「新增 2 项」；点了到 ${there}`;
+      // 一屏放不下全部时去最新的那一样：手机上只有 far4，Mac 上都在。
+      for (const one of h.IOS ? ['far4'] : ['far2', 'far4']) if (!inside(await seen(one))) throw new Error(`过去以后没看到 ${one}：${JSON.stringify(await seen(one))}`);
+      if ((await said())?.includes('跟随')) throw new Error(`说成了在跟随：${await said()}`);
+      return `${before}；加 2 个后仍在原处并提示「助手加了 2 样 · 去看」，两秒后没了；又加一样再提示，点了到 ${there}`;
     } finally {
       await ownSize();
       await go(SAMPLE);
@@ -185,7 +196,6 @@ export async function lookChecks(h) {
     const kind = h.IOS ? '手机' : '电脑';
     const [k1, k2, k3] = [box('k1', 0, 0, { text: '原来的话' }), box('k2', 0, 160, { text: '后来删掉的' }), box('k3', 0, 320, { text: '一直没变' })];
     await writeFile(join(h.WORKSPACE, path), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '旧版本', items: [k1, k2, k3] }, null, 2));
-    const versions = (code) => evaluate(view(), `(() => { const versions = codaBoard.versions, state = versions.store.getState(); return ${code}; })()`);
     const text = (id) => evaluate(view(), `document.querySelector('#root .wb-surface [data-wb-id="${id}"]')?.textContent ?? null`);
     const marks = (mark) => evaluate(view(), `[...document.querySelectorAll('.wb-old-marks [data-wb-old-mark="${mark}"]')].map((node) => node.dataset.id).sort().join()`);
     const same = (what, now, want) => {
@@ -204,11 +214,9 @@ export async function lookChecks(h) {
       await h.key('-', 'Minus', 189, process.platform === 'darwin' ? 4 : 2);
       const at = await settled();
       const head = async () => (await h.buffer.snapshot(id)).version;
-      const listed = async (n) => until(`列表列到版本 ${n}`, () => versions(`state.versions[0]?.n === ${n}`));
+      const listed = async (n) => until(`名字那一层列到版本 ${n}`, async () => (await ui.versions())[0]?.n === n);
       await listed(await head());
-      // 换版本之前已经提示着几样（窗口矮的时候 k4 有一截在底边工具下面，也算画面外的）。
-      const pill = () => evaluate(view(), "document.querySelector('[data-wb-follow-agent][data-heading]')?.innerText.trim() ?? null");
-      const told = Number(/\d+/.exec((await pill()) ?? '')?.[0] ?? 0);
+      await until('先前的提示没了', async () => (await ui.hint()) === null, 4000);
 
       // 正在往 k3 里打字：点了看旧版本，打的字先存进文件，再换。
       const k3 = await h.center('#root [data-wb-id="k3"]');
@@ -216,15 +224,15 @@ export async function lookChecks(h) {
       await h.key('Enter', 'Enter', 13);
       await until('k3 在打字', () => evaluate(view(), "Boolean(document.querySelector('#root .wb-edit'))"));
       await cdp.send('Input.insertText', { text: '刚打的' }, h.viewInput());
-      await versions(`void versions.show(${from})`);
-      await until('画布换成那一版', () => versions('state.content !== null'));
+      await ui.look(from);
+      await until('画布换成那一版', async () => (await text('k1')) === '原来的话');
       await until('打的字存进了文件', async () => (await docs()).k3.text.includes('刚打的'));
       await agent({ op: 'update', path: 'elements/k3', patch: { text: first.k3.text } });
-      await until('k3 改回来了', () => versions("!state.differences.some(({ id }) => id === 'k3')"));
       same('那一版的画面', [await text('k1'), await text('k2'), await text('k4')], ['原来的话', '后来删掉的', null]);
       await still(at, '换成旧版本');
-      if (await evaluate(view(), "getComputedStyle(document.querySelector('.wb-foot')).visibility !== 'hidden' || Boolean(document.querySelector('.wb-sel-frame'))")) throw new Error('底边工具或选中框还在');
-      await versions('versions.compare()');
+      if ((await ui.has('.ca-chrome [data-id="note"]')) || (await ui.has('.ca-chrome .cc-plus button')) || (await ui.popIds()) !== null || (await evaluate(view(), "Boolean(document.querySelector('.wb-sel-frame'))"))) throw new Error('底边工具或选中的还在');
+      await until('有得比了', () => evaluate(view(), `document.querySelector('.ca-chrome .cc-bar [data-id="compare"]')?.disabled === false`));
+      await ui.review('compare');
       await until('描出不一样的', async () => (await marks('changed')) === 'k1,k2' && (await marks('added')) === 'k4');
       await h.mouseClick(await h.center('#root [data-wb-id="k2"]'));
       await until('点中 k2', async () => (await marks('picked')) === 'k2');
@@ -251,29 +259,27 @@ export async function lookChecks(h) {
       same('助手在改时的画面', [await text('k1'), await text('k2'), await text('k4')], ['原来的话', '后来删掉的', null]);
       await still(at, '看着旧版本时助手在改');
       await shot(`看旧版本-助手在改-${kind}`);
-      if (await pill()) throw new Error(`看着旧版本时就提示了：${await pill()}`);
+      if (await ui.hint()) throw new Error(`看着旧版本时就提示了：${await ui.hint()}`);
       // Esc 先放开点中的，再回到现在的；助手在画面外加的，这时才提示。
       await h.mouseClick(await h.center('#root [data-wb-id="k2"]'));
       await until('点中 k2', async () => (await marks('picked')) === 'k2');
       await h.key('Escape', 'Escape', 27);
       await until('放开了', async () => (await marks('picked')) === '');
       await h.key('Escape', 'Escape', 27);
-      await until('回到现在的', () => versions('state.viewing === null'));
-      await until(`提示助手新加的（原来提示着 ${told} 项，多一项）`, async () => (await pill()) === `新增 ${told + 1} 项`);
+      await until('回到现在的', async () => !(await ui.reviewing()));
+      const news = await until('提示助手新加的', async () => { const one = await ui.hint(); return one?.startsWith('助手加了') && one; });
       await still(at, 'Esc 回到现在的');
       await listed(await head());
-      await versions(`void versions.show(${from}).then(() => versions.compare(true))`);
+      await ui.look(from);
+      await ui.review('compare');
       await until('又看那一版', async () => (await marks('changed')) === 'k1,k2,k3');
 
       await listed(await head());
       await h.mouseClick(await h.center('#root [data-wb-id="k2"]'));
       await until('点中 k2', async () => (await marks('picked')) === 'k2');
-      await h.mouseClick(await until('按钮「恢复这一样」', () => evaluate(view(), `(() => {
-        const node = ${h.DEEP}('.wb-history-banner button').find((one) => one.textContent.trim() === '恢复这一样' && !one.disabled);
-        if (!node) return null;
-        const { x, y, width, height } = node.getBoundingClientRect();
-        return { x: x + width / 2, y: y + height / 2 };
-      })()`)));
+      if ((await ui.popIds()) !== 'restore-part') throw new Error(`贴着点中的那一条应只有「恢复这一样」：${await ui.popIds()}`);
+      await shot(`点中一样-${kind}`);
+      await ui.pop('restore-part');
       await until('文件里有了 k2', async () => 'k2' in (await docs()));
       const now = await docs();
       same('只恢复了 k2', [now.k2, now.k1.text, now.k3.color, 'k4' in now], [first.k2, '又改了一次', 'pink', true]);
@@ -281,12 +287,12 @@ export async function lookChecks(h) {
       await shot(`恢复一样-${kind}`);
 
       await listed(await head());
-      await versions('void versions.restore()');
-      await until('回到现在的', () => versions('state.viewing === null'));
+      await ui.review('restore');
+      await until('回到现在的', async () => !(await ui.reviewing()));
       same('整版恢复之后的文件', await docs(), first);
       await until('画布是现在的', async () => (await text('k1')) === '原来的话' && (await text('k4')) === null);
       await still(at, '回到现在的');
-      return `版本 ${from}：k1、k2 是原来的，k4 不在；视角一直是 ${at}；画面外新加的回来才提示，从 ${told} 项变 ${told + 1} 项；只恢复 k2 别处没动，整版恢复后文件和那一版一样`;
+      return `版本 ${from}：k1、k2 是原来的，k4 不在；视角一直是 ${at}；画面外新加的回来才提示「${news}」；只恢复 k2 别处没动，整版恢复后文件和那一版一样`;
     } finally {
       await go(SAMPLE);
     }
