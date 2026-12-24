@@ -1,0 +1,361 @@
+// 「全部文件」这一页的模块侧（plugin/lib/home.mjs，经 boards 服务的 /home、/thumbs、/new、/adopt）。归类的规则在 file-groups.test.mjs，名字的在 names.test.mjs。
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { boardText } from '../plugin/lib/board-format.mjs';
+import { boardsHandler } from '../plugin/lib/boards.mjs';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
+import { listFiles, runGit } from '../plugin/lib/find-files.mjs';
+import { COLORS, LIGHT, boardThumb } from '../plugin/lib/formats/board-thumb.mjs';
+import { filesHandler } from '../plugin/lib/service.mjs';
+import { FILLS, NOTES } from '../plugin/view/host/formats/board-thumb.mjs';
+import { SAMPLE, request, setup } from './support/mock-coda.mjs';
+
+const DAY = 86_400_000;
+const T0 = Date.UTC(2026, 0, 1);
+async function put(workspace, path, text = 'x\n', at = T0) {
+  await mkdir(dirname(join(workspace, path)), { recursive: true });
+  await writeFile(join(workspace, path), text);
+  await utimes(join(workspace, path), at / 1000, at / 1000);
+}
+const board = (title, items = [], format = 'open-artifacts-whiteboard') => JSON.stringify({ format, version: 1, title, items });
+const note = (id, more = {}) => ({ type: 'note', id, x: 0, y: 0, w: 100, h: 100, text: '一', color: 'yellow', ...more });
+
+async function start() {
+  const env = await setup();
+  await rm(join(env.workspace, 'board.board.json'));
+  const handler = boardsHandler(env.mock.host, SAMPLE, env.state);
+  const ask = async (route, body = {}) => {
+    const response = await request(handler, 'POST', route, { session: 's1', ...body });
+    return { status: response.status, body: await response.json() };
+  };
+  return { ...env, ask, put: (...args) => put(env.workspace, ...args), read: (path) => readFile(join(env.workspace, path), 'utf8').catch(() => null) };
+}
+const git = (cwd, at) => (...args) => promisify(execFile)('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...process.env, ...(at && { GIT_AUTHOR_DATE: `${at / 1000} +0000`, GIT_COMMITTER_DATE: `${at / 1000} +0000` }) } });
+const timesOf = async (dir, options) => Object.fromEntries((await listFiles(dir, options)).files.map(({ path, at }) => [path, at]));
+
+test('/home 按格式分段：标题、时间、收起来的另放；读不出标题的用文件名', async () => {
+  const { ask, put: add } = await start();
+  await add('图.board.json', board('  架构图.json '), T0 + 3 * DAY);
+  await add('坏.json.board.json', '{"title": 3', T0 + 2 * DAY);
+  await add('docs/a.md', '# 甲 **一**\n', T0 + DAY);
+  await add('docs/b.md', '没有标题\n', T0 + 2 * DAY);
+  await add('二进制.md', Buffer.from([0xff, 0xfe, 0x23, 0]), T0);
+  await add('test/x.md', '# 样本\n', T0);
+  const iso = (days) => new Date(T0 + days * DAY).toISOString();
+  assert.deepEqual((await ask('/home')).body, { groups: [
+    { format: 'board', total: 2, files: [{ path: '图.board.json', format: 'board', title: '架构图', modifiedAt: iso(3) }, { path: '坏.json.board.json', format: 'board', title: '坏', modifiedAt: iso(2) }], aside: { total: 0, why: [], files: [] } },
+    { format: 'markdown', total: 3, files: [{ path: 'docs/b.md', format: 'markdown', title: 'b', modifiedAt: iso(2) }, { path: 'docs/a.md', format: 'markdown', title: '甲 一', modifiedAt: iso(1) }, { path: '二进制.md', format: 'markdown', title: '二进制', modifiedAt: iso(0) }],
+      aside: { total: 1, why: ['测试数据'], files: [{ path: 'test/x.md', format: 'markdown', title: '样本', modifiedAt: iso(0), aside: '测试数据' }] } },
+  ] });
+  // 改了标题马上看得到。
+  await add('docs/a.md', '# 换了\n', T0 + 5 * DAY);
+  assert.equal((await ask('/home')).body.groups[1].files[0].title, '换了');
+  for (const body of [{ query: 3 }, { format: 'pdf' }]) assert.equal((await ask('/home', body)).body.error.code, 'invalid');
+});
+
+test('每种先给 50 个，个数是真的；搜索搜得到全部，标题和路径都搜，收起来的在最后；绝对路径按里面的搜', async () => {
+  const { ask, workspace, put: add } = await start();
+  await Promise.all(Array.from({ length: 70 }, (_, n) => add(`many/${n}.md`, `# 第 ${n} 篇\n`, T0 + n * DAY)));
+  await add('old/plan.md', '# 旧的 Café 计划\n', T0 - DAY);
+  await add('test/plan.md', '# 样本\n', T0 + 99 * DAY);
+  await add('café.board.json', board('画'), T0);
+  const { groups } = (await ask('/home')).body;
+  assert.deepEqual(groups.map(({ format, total, files, aside }) => [format, total, files.length, aside.total]), [['board', 1, 1, 0], ['markdown', 71, 50, 1]]);
+  const search = async (query, format) => (await ask('/home', { query, ...(format && { format }) })).body;
+  const paths = async (...args) => (await search(...args)).files.map((one) => one.path);
+  assert.deepEqual(await paths('PLAN'), ['old/plan.md', 'test/plan.md']);
+  assert.deepEqual(await paths('计划 旧'), ['old/plan.md']);
+  assert.deepEqual((await paths('cafe\u0301')).sort(), ['café.board.json', 'old/plan.md'].sort());
+  assert.deepEqual(await paths('café', 'board'), ['café.board.json']);
+  assert.deepEqual(await paths('篇 many/13.md'), ['many/13.md']);
+  assert.deepEqual(await paths(join(workspace, 'old/plan.md')), ['old/plan.md']);
+  assert.deepEqual([(await search('many')).files.length, (await search('many')).total], [50, 70]);
+  assert.deepEqual(await search('没有的'), { files: [], total: 0 });
+});
+
+test('在这里改过的收起文件照列：人改、助手改都算，只打开看过不算', async (t) => {
+  const { ask, mock, state, put: add } = await start();
+  const buffer = createBuffer({ host: mock.host, state, writeDelayMs: 1, idleMs: 60_000, heartbeatMs: 60_000 });
+  t.after(() => buffer.close().catch(() => {}));
+  for (const name of ['人改', '助手改', '看过', '没碰']) await add(`test/${name}.md`, `# ${name}\n`);
+  for (const name of ['a', 'b', 'c', 'd', 'e']) await add(`${name}.md`);
+  for (const [name, actor] of [['人改', 'person'], ['助手改', 'agent'], ['看过', null]]) {
+    const { id } = await buffer.open({ session: 's1', path: `test/${name}.md` });
+    await buffer.snapshot(id);
+    if (actor) await buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: `# ${name}了，"actor":"person"\n` } }], { actor, session: 's1' });
+  }
+  await buffer.close();
+  const [{ files, aside }] = (await ask('/home')).body.groups;
+  assert.deepEqual(files.map((one) => one.path).filter((path) => path.startsWith('test/')).sort(), ['test/人改.md', 'test/助手改.md'].sort());
+  assert.deepEqual(aside.files.map((one) => one.path).sort(), ['test/没碰.md', 'test/看过.md'].sort());
+});
+
+test('时间：没有未提交改动的用最后一次提交的，改了的、暂存了的、没进 git 的用文件时间；子目录、套着的仓库都一样', async () => {
+  const { workspace, put: add } = await start();
+  const at = (days) => git(workspace, T0 + days * DAY);
+  await at(1)('init', '-q');
+  for (const path of ['一.md', 'sub/二 号.md', 'sub/改了.md', 'sub/暂存.md', 'sub/旧名.md']) await add(path, 'v1\n');
+  await at(1)('add', '-A');
+  await at(1)('commit', '-qm', '1');
+  await add('sub/二 号.md', '第二版\n');
+  await at(2)('commit', '-qam', '2');
+  const now = T0 + 9 * DAY;
+  for (const path of ['一.md', 'sub/二 号.md']) await utimes(join(workspace, path), now / 1000, now / 1000); // 像刚克隆下来
+  await add('sub/改了.md', '第二版\n', now);
+  await add('sub/暂存.md', '第二版\n', now);
+  await at(3)('add', 'sub/暂存.md');
+  await rename(join(workspace, 'sub/旧名.md'), join(workspace, 'sub/新名.md'));
+  await at(3)('add', '-A', 'sub/旧名.md', 'sub/新名.md');
+  await add('sub/没进.md', 'v1\n', now + 1000);
+  await add('inner/里.md', 'v1\n', now);
+  const inner = git(join(workspace, 'inner'), T0 + 4 * DAY);
+  await inner('init', '-q');
+  await inner('add', '-A');
+  await inner('commit', '-qm', '1');
+  const sub = { '二 号.md': T0 + 2 * DAY, '改了.md': now, '暂存.md': now, '新名.md': T0, '没进.md': now + 1000 };
+  const prefixed = Object.fromEntries(Object.entries(sub).map(([path, time]) => [`sub/${path}`, time]));
+  assert.deepEqual(await timesOf(workspace), { '一.md': T0 + DAY, ...prefixed, 'inner/里.md': T0 + 4 * DAY });
+  assert.deepEqual(await timesOf(join(workspace, 'sub')), sub);
+});
+
+test('git 问提交时间慢、出错、没有提交：都用文件时间，列表不等它', async () => {
+  const { workspace, put: add } = await start();
+  await add('a.md', 'x\n', T0 + 5 * DAY);
+  const run = git(workspace, T0);
+  await run('init', '-q');
+  assert.deepEqual(await timesOf(workspace), { 'a.md': T0 + 5 * DAY }); // 一次都没提交过
+  await run('add', '-A');
+  await run('commit', '-qm', '1');
+  assert.deepEqual(await timesOf(workspace), { 'a.md': T0 });
+  const replaced = (log) => (cwd, args, options) => (args[0] === 'log' ? log() : runGit(cwd, args, options));
+  const began = performance.now();
+  assert.deepEqual(await timesOf(workspace, { git: replaced(() => new Promise(() => {})), commitTimesMs: 60 }), { 'a.md': T0 + 5 * DAY });
+  assert.ok(performance.now() - began < 2000);
+  assert.deepEqual(await timesOf(workspace, { git: replaced(() => Promise.reject(new Error('坏了'))) }), { 'a.md': T0 + 5 * DAY });
+  assert.deepEqual(await timesOf(workspace, { git: () => Promise.reject(new Error('没有 git')) }), { 'a.md': T0 + 5 * DAY });
+});
+
+test('忽略清单里单独写的文件照列，整个被忽略的目录不进去；依赖目录、点开头的目录照旧不列；/files 不变', async () => {
+  const { workspace, ask, put: add } = await start();
+  await add('.gitignore', 'build/\n*.draft.md\n/keep/solo.board.json\n');
+  for (const path of ['a.md', 'b.draft.md', 'only/c.draft.md', 'only/deep/d.draft.md', 'build/e.md', 'build/x/f.draft.md', 'node_modules/p/g.draft.md', '.cache/h.draft.md']) await add(path);
+  await add('keep/solo.board.json', board('独'));
+  await git(workspace, T0)('init', '-q');
+  assert.deepEqual(Object.keys(await timesOf(workspace)).sort(), ['a.md', 'b.draft.md', 'keep/solo.board.json', 'only/c.draft.md', 'only/deep/d.draft.md']);
+  assert.deepEqual((await ask('/files')).body.files.map((one) => one.path), ['a.md']);
+});
+
+test('随机造的仓库：列出来的和时间，与一个一个问出来的一样', async (t) => {
+  let seed = 5;
+  const next = (n) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  for (let round = 0; round < 4; round++) {
+    const { workspace } = await start();
+    const dirs = ['', 'docs/', 'docs/a b/', 'out/', 'test/'];
+    const names = ['一.md', 'b.md', 'c.draft.md', 'd.board.json', 'e.txt'];
+    const pick = () => dirs[next(dirs.length)] + names[next(names.length)];
+    await writeFile(join(workspace, '.gitignore'), 'out/\n*.draft.md\n');
+    await git(workspace)('init', '-q');
+    const committed = new Map();
+    for (let commit = 1; commit <= 6; commit++) {
+      const at = T0 + commit * DAY;
+      for (let n = next(5) + 1; n > 0; n--) {
+        const path = pick();
+        if (next(5) === 0) await rm(join(workspace, path), { force: true });
+        else await put(workspace, path, `${round} ${commit} ${n}\n`, at + 500_000);
+      }
+      if (commit === 6) break; // 最后一批不提交
+      await git(workspace, at)('add', '-A');
+      await git(workspace, at)('commit', '-q', '--allow-empty', '-m', String(commit));
+    }
+    // 笨办法：自己走一遍目录，每个文件各问一次。
+    const expected = {};
+    const walk = async (dir) => {
+      for (const entry of await readdir(join(workspace, dir), { withFileTypes: true })) {
+        const path = dir + entry.name;
+        if (entry.isDirectory()) {
+          if (!['.git', 'out'].includes(entry.name)) await walk(`${path}/`);
+        } else if (/\.md$|\.board\.json$/.test(path)) {
+          const [{ stdout: status }, { stdout: last }] = await Promise.all([git(workspace)('status', '--porcelain', '--ignored', '--', path), git(workspace)('log', '-1', '--format=%ct', '--', path)]);
+          committed.set(path, last.trim());
+          expected[path] = status || !last ? null : Number(last) * 1000;
+        }
+      }
+    };
+    await walk('');
+    const { files } = await listFiles(workspace, { commitTimesMs: 5000 });
+    assert.deepEqual(Object.fromEntries(files.map(({ path, at }) => [path, at]).sort()), Object.fromEntries(files.map(({ path, mtime }) => [path, expected[path] ?? mtime]).sort()), `第 ${round} 个`);
+    assert.deepEqual(files.map((one) => one.path).sort(), Object.keys(expected).sort());
+  }
+});
+
+test('缩略图：位置和大小是整数，颜色只有编号，太多的先丢小的，太长的只取开头', () => {
+  const picture = (items) => boardThumb(board('x', items));
+  assert.deepEqual(picture([{ type: 'container', id: 'z', x: 0, y: 0, w: 480, h: 200 }, note('a', { x: 20, y: 20 }), { type: 'shape', id: 'b', x: 300, y: 20, w: 100, h: 60, color: 'blue' }, { type: 'arrow', id: 'c', from: 'a', to: 'b' }]),
+    { size: [240, 100], shapes: [[0, 0, 0, 0, 240, 100], [6, 0, 35, 35, 175, 25], [2, 1, 10, 10, 50, 50], [1, 5, 150, 10, 50, 30]] });
+  assert.deepEqual([picture([]), picture([{ type: 'stroke', id: 'a', x: 1, y: 1 }]), boardThumb('坏的'), boardThumb('null'), boardThumb('{"items":3}')], [{ blank: true }, null, null, null, null]);
+  const many = picture([...Array.from({ length: 6000 }, (_, n) => note(`n${n}`, { x: (n % 80) * 10, y: n, w: 5, h: 5 })), note('big', { x: 0, y: 0 })]);
+  assert.ok(many.shapes.length <= 160);
+  assert.equal(picture([note('a'), note('b', { y: 90_000 })]).size[1], 192);
+  const color = (value) => picture([note('a', { color: value })]).shapes[0][1];
+  assert.deepEqual(['pink', '#ff0000', '#fff3bf', '#123', 'url(x)', '"><script>', 3, null, '#808080'].map(color), [3, 3, 1 + LIGHT, 0, 0, 0, 0, 0, 0]);
+});
+
+test('缩略图：乱写的元素不出错，出来的只有封了顶的整数', () => {
+  let seed = 3;
+  const next = (n) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  const odd = [0, -5, 1e308, -1e308, 'x', null, {}, [], '120', 1e-9, 7, 300, true, '__proto__', 'constructor', '长'.repeat(5000)];
+  const any = () => odd[next(odd.length)];
+  const types = ['container', 'shape', 'note', 'text', 'table', 'image', 'arrow', 'stroke', 'constructor', any()];
+  for (let round = 0; round < 1500; round++) {
+    const items = Array.from({ length: 1 + next(6) }, (_, n) => (next(9) === 0 ? any() : { type: types[next(types.length)], id: next(5) ? `n${n}` : any(), x: next(3) ? next(900) : any(), y: next(3) ? next(900) : any(), w: any(), h: any(), color: any(), size: any(), text: any(), cols: next(2) ? { a: any(), b: { w: any() } } : any(), rows: any(), from: `n${next(6)}`, to: `n${next(6)}` }));
+    const found = boardThumb(JSON.stringify({ items }));
+    if (!found) continue;
+    assert.ok(found.size[0] === 240 && found.size[1] >= 1 && found.size[1] <= 192);
+    for (const shape of found.shapes) assert.ok(shape.length === 6 && shape.every((one) => Number.isSafeInteger(one)) && shape[0] <= 6 && shape[1] <= 16 && shape.every((one) => Math.abs(one) <= 1920), JSON.stringify([shape, items]));
+  }
+});
+
+test('缩略图的颜色和白板用的是同一套', async () => {
+  const theme = await readFile(new URL('../vendor/open-artifacts/packages/whiteboard-core/src/theme.ts', import.meta.url), 'utf8');
+  const table = (name) => Object.fromEntries([...new RegExp(`export const ${name}[^{]*\\{([^}]*)\\}`).exec(theme)[1].matchAll(/(\w+): '(#\w+)'/g)].map(([, key, hex]) => [key, hex]));
+  assert.deepEqual(table('BLOCK_COLORS'), { ...COLORS });
+  assert.deepEqual(NOTES, Object.values(COLORS));
+  const fills = table('SHAPE_FILL_COLORS');
+  assert.deepEqual(FILLS, [/WHITE_SHAPE_FILL = '(#\w+)'/.exec(theme)[1], ...Object.keys(COLORS).slice(1).map((name) => fills[name])]);
+});
+
+test('/thumbs 逐个算，坏的、太大的、指到外面的、不该给的回答 null，不影响别的', async () => {
+  const { ask, workspace, state, put: add } = await start();
+  await add('好.board.json', board('好', [note('a')]));
+  await add('空.board.json', board('空'));
+  await add('坏.board.json', '{');
+  await add('太大.board.json', board('大', [note('a', { text: 'x'.repeat(5 * 1024 * 1024) })]));
+  await add('a.md');
+  await writeFile(join(state, '外面.board.json'), board('外', [note('a')]));
+  await symlink(join(state, '外面.board.json'), join(workspace, '链.board.json'));
+  await symlink(state, join(workspace, '目录链'));
+  const ok = { size: [240, 192], shapes: [[2, 1, 0, 0, 240, 240]] };
+  const { body } = await ask('/thumbs', { paths: ['好.board.json', '坏.board.json', '太大.board.json', '空.board.json', 'a.md', '没有.board.json', '链.board.json', '目录链/外面.board.json', join(workspace, '好.board.json'), '../好.board.json', 3, '好.board.json'] });
+  assert.deepEqual(body.thumbs, [ok, null, null, { blank: true }, null, null, null, null, null, null, null, ok]);
+  // 太大的照样列着，标题也有。
+  assert.ok((await ask('/home')).body.groups[0].files.some((one) => one.title === '大'));
+  for (const paths of [undefined, 'x', Array(25).fill('a')]) assert.equal((await ask('/thumbs', { paths })).body.error.code, 'invalid');
+});
+
+test('/new：先问会存成什么，再建；多打的扩展名去掉；新文档第一行是标题', async () => {
+  const { ask, read, workspace, put: add } = await start();
+  await mkdir(join(workspace, 'docs'));
+  const plan = async (name, format = 'board') => (await ask('/new', { name, format, dry: true })).body;
+  assert.deepEqual(await plan('登录流程.json'), { format: 'board', forced: true, path: '登录流程.board.json', exists: false });
+  assert.deepEqual(await plan('docs/会议.md'), { format: 'markdown', forced: true, path: 'docs/会议.md', exists: false });
+  assert.deepEqual(await plan(''), { format: 'board', forced: false, path: null, exists: false });
+  assert.deepEqual(await readdir(workspace), ['docs']);
+
+  assert.deepEqual((await ask('/new', { name: '登录流程.json', format: 'board' })).body, { format: 'board', path: '登录流程.board.json', exists: false });
+  assert.equal(await read('登录流程.board.json'), boardText(new Map([['board/meta', { v: 1, title: '登录流程', order: [] }]])));
+  assert.deepEqual((await ask('/new', { name: 'docs/会议.md', format: 'board' })).body, { format: 'markdown', path: 'docs/会议.md', exists: false });
+  assert.equal(await read('docs/会议.md'), '# 会议\n');
+
+  // 同名：不分大小写、多打的扩展名、拆开写的重音都算；回答已有的那个，不动它。
+  await add('Fetch.json.board.json', board('F'));
+  await add('cafe\u0301.md', '原文');
+  for (const [name, format, path] of [['fetch', 'board', 'Fetch.json.board.json'], ['FETCH.board.json', 'board', 'Fetch.json.board.json'], ['caf\u00e9', 'markdown', 'cafe\u0301.md']]) {
+    for (const dry of [true, false]) {
+      const { status, body } = await ask('/new', { name, format, dry });
+      assert.deepEqual([status, body.exists, body.path.normalize('NFC')], [200, true, path.normalize('NFC')], name);
+    }
+  }
+  assert.deepEqual([await read('Fetch.json.board.json'), await read('cafe\u0301.md')], [board('F'), '原文']);
+  assert.equal((await plan('Fetch', 'markdown')).exists, false); // 别的格式不算同名
+  await mkdir(join(workspace, '夹.md'));
+  assert.equal((await plan('夹', 'markdown')).reason, '已经有叫 夹.md 的文件夹');
+  // 两个一起建同一个：只建一次。
+  const both = await Promise.all([1, 2].map(() => ask('/new', { name: '抢', format: 'markdown' })));
+  assert.deepEqual(both.map(({ status, body }) => [status, body.path, body.exists]).sort((a, b) => a[2] - b[2]), [[200, '抢.md', false], [200, '抢.md', true]]);
+  for (const body of [{ format: 'board' }, { name: 'x' }, { name: 'x', format: 'pdf' }]) assert.equal((await ask('/new', body)).body.error.code, 'invalid');
+});
+
+test('/new：没有的文件夹说没有，不替人建；指到工作目录外面的不收，经链接出去的也不收', async () => {
+  const { ask, workspace, state, put: add } = await start();
+  await add('docs/a.md');
+  await symlink(state, join(workspace, '出去'));
+  await symlink(join(workspace, 'docs'), join(workspace, '里面'));
+  const before = await readdir(state);
+  for (const [name, reason] of [['设计/首页', '没有 设计 这个文件夹'], ['docs/a.md/x', '没有 docs/a.md 这个文件夹'], ['出去/x', '只能建在这个工作目录里'], ['../x', '只能建在这个工作目录里'], [join(state, 'x'), '只能建在这个工作目录里'], ['a:b', /名字不能/], ['.x', /名字不能/]]) {
+    const dry = (await ask('/new', { name, format: 'board', dry: true })).body;
+    const real = await ask('/new', { name, format: 'board' });
+    assert.match(dry.reason, new RegExp(reason), name);
+    assert.deepEqual([dry.path, real.status, real.body.error.code, real.body.error.message], [null, 400, 'invalid', dry.reason]);
+  }
+  assert.deepEqual(await readdir(state), before);
+  assert.deepEqual((await readdir(workspace)).sort(), ['docs', '出去', '里面'].sort());
+  assert.equal((await ask('/new', { name: '里面/b', format: 'markdown' })).body.path, 'docs/b.md'); // 链到里面的，建在真正的地方
+});
+
+test('/adopt：两种标记的白板都能另存，原文件不动，存出来的打得开；已经有同名的是打开它', async (t) => {
+  const { ask, read, mock, state, workspace, put: add } = await start();
+  const buffer = createBuffer({ host: mock.host, state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000 });
+  t.after(() => buffer.close().catch(() => {}));
+  const files = filesHandler(buffer, createComments({ host: mock.host, state, buffer }), state);
+  for (const [name, format, title] of [['新的', 'open-artifacts-whiteboard', '标题'], ['旧的', 'open-artifact-whiteboard', undefined]]) {
+    const text = JSON.stringify({ format, version: 1, title, url: 'https://a.b/c', items: [note('a'), note('b', { x: 200 })] });
+    await add(`存/${name}.json`, `\ufeff${text}`);
+    const given = name === '新的' ? join(workspace, `存/${name}.json`) : `存/${name}.json`;
+    const path = `存/${name}.board.json`;
+    assert.deepEqual((await ask('/adopt', { path: given, dry: true })).body, { state: 'ready', format: 'board', title: title ?? name, path, exists: false });
+    assert.equal(await read(path), null);
+    assert.deepEqual((await ask('/adopt', { path: given })).body, { path, exists: false });
+    const saved = JSON.parse(await read(path));
+    assert.deepEqual([saved.format, saved.title, saved.url, saved.items.map((one) => one.id)], ['open-artifacts-whiteboard', title ?? name, 'https://a.b/c', ['a', 'b']]);
+    assert.equal(await read(`存/${name}.json`), `\ufeff${text}`);
+    const opened = await request(files, 'POST', '/open', { session: 's1', path });
+    assert.equal(opened.status, 200);
+    const snapshot = await (await request(files, 'GET', `/files/${(await opened.json()).id}/snapshot`)).json();
+    assert.equal(snapshot.documents.filter((doc) => doc.path.startsWith('elements/')).length, 2);
+    const kept = await read(path);
+    assert.deepEqual([(await ask('/adopt', { path: given, dry: true })).body.exists, (await ask('/adopt', { path: given })).body, await read(path)], [true, { path, exists: true }, kept]);
+  }
+});
+
+test('/adopt：不是白板的、读不完整的、太大的、在外面的说清楚；没有这个文件是 missing', async () => {
+  const { ask, workspace, state, put: add, read } = await start();
+  await writeFile(join(state, '外.json'), board('外'));
+  await symlink(join(state, '外.json'), join(workspace, '链.json'));
+  const cases = {
+    'package.json': ['{"name":"x"}', 'package.json 不是白板，打不开'],
+    '数组.json': ['[]', '数组.json 不是白板，打不开'],
+    '空值.json': ['null', '空值.json 不是白板，打不开'],
+    '坏.json': ['{', '坏.json 不是合法的 JSON，打不开'],
+    '编码.json': [Buffer.from([0xff, 0xfe, 0x7b, 0]), '编码.json 读不出来'],
+    '以后的.json': [JSON.stringify({ format: 'open-artifacts-whiteboard', version: 9, items: [] }), /以后的\.json 是白板，但读不完整，没有另存：只认 version 1/],
+    '少了的.json': [board('x', [note('a'), { type: '不认识', id: 'q' }]), /没有另存：.*q$/],
+    '太大.json': [`${board('x')}${' '.repeat(9 * 1024 * 1024)}`, '太大.json 太大了，打不开'],
+  };
+  for (const [path, [text, reason]] of Object.entries(cases)) {
+    await add(path, text);
+    const { body } = await ask('/adopt', { path, dry: true });
+    assert.equal(body.state, 'refused', path);
+    if (typeof reason === 'string') assert.equal(body.reason, reason);
+    else assert.match(body.reason, reason);
+    const real = await ask('/adopt', { path });
+    assert.deepEqual([real.status, real.body.error.message, await read(path.replace('.json', '.board.json'))], [422, body.reason, null]);
+  }
+  for (const path of ['链.json', join(state, '外.json'), relative(workspace, join(state, '外.json'))]) assert.equal((await ask('/adopt', { path, dry: true })).body.reason, '外.json 不在这个工作目录里', path);
+  await add('a.md');
+  await add('b.board.json', board('b'));
+  await mkdir(join(workspace, '夹.json'));
+  for (const path of ['没有.json', 'a.md', 'b.board.json', '夹.json']) assert.deepEqual((await ask('/adopt', { path, dry: true })).body, { state: 'missing' }, path);
+  assert.equal((await ask('/adopt', { path: '没有.json' })).status, 404);
+  assert.equal((await ask('/adopt', { path: ' ' })).body.error.code, 'invalid');
+});

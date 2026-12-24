@@ -14,6 +14,7 @@ import { boardText } from './board-format.mjs';
 import { BufferError } from './errors.mjs';
 import { BOARD_EXTENSION, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { findFiles } from './find-files.mjs';
+import { createHome } from './home.mjs';
 import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
@@ -65,7 +66,13 @@ export function boardsHandler(host, sample, state) {
     tail.then(() => tails.get(session) === tail && tails.delete(session));
     return result;
   };
+  const home = createHome({ state });
   const routes = {
+    // 「全部文件」这一页的四条，见 home.mjs。
+    '/home': (body, checkout) => home.files(checkout, body),
+    '/thumbs': (body, checkout) => home.thumbs(checkout, body),
+    '/new': (body, checkout) => home.create(checkout, body),
+    '/adopt': (body, checkout) => home.adopt(checkout, body),
     async '/files'({ query = '' }, checkout) {
       if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
       return findFiles(checkout, { query });
@@ -119,7 +126,7 @@ export function boardsHandler(host, sample, state) {
     },
   };
   // 这些要先查会话的工作目录。
-  const inWorkspace = new Set(['/files', '/create', '/sample']);
+  const inWorkspace = new Set(['/files', '/create', '/sample', '/home', '/thumbs', '/new', '/adopt']);
   return async (request) => {
     const url = new URL(request.url);
     try {

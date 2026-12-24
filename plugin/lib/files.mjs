@@ -94,7 +94,8 @@ export async function registerFile(host, state, { session, path, only }) {
   return meta;
 }
 
-const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
+/** 文件编号：`checkout` 是真实路径，`rel` 相对它。 */
+export const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
 
 /**
  * 只读历史用：按调用会话的工作目录和路径找登记过的文件，不要求文件还在（删掉了也能读它的版本）。
