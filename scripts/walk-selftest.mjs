@@ -29,7 +29,16 @@ export const PLANTS = [
     { attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;top:316px;width:100%;height:60px', html: '块', apart: true },
   ] },
   // 白板上有一半划到画面外的标记，也不许红。
-  { rule: '点按太小', as: '（划出画面一半不算）', not: true, about: /出屏/, put: [{ attrs: { 'data-pin': 'off', 'aria-label': '出屏' }, style: 'right:-10px;top:300px;width:22px;height:22px', html: '钉', apart: true }] },
+  { rule: '点按太小', as: '（划出画面一半不算）', not: true, about: /出屏/, put: [{ attrs: { 'data-pin': 'off', 'aria-label': '出屏' }, style: 'right:4px;top:300px;width:22px;height:22px', html: '钉<b style="position:absolute;left:-14px;top:-11px;width:44px;height:44px"></b>', apart: true }] },
+  // 内容上的标记有一截在左上、右上那种固定块下面，也不许红。
+  { rule: '点按太小', as: '（在固定块下面不算）', not: true, about: /块下/, run: (config) => `(() => {
+    const at = ${config.root}.querySelector(${JSON.stringify(config.places.help)}).getBoundingClientRect(), page = ${config.root}.getBoundingClientRect();
+    const pin = document.createElement('div');
+    pin.setAttribute('data-pin', 'under'); pin.setAttribute('aria-label', '块下'); pin.textContent = '钉';
+    pin.style.cssText = 'position:absolute;width:22px;height:22px;font-size:13px;z-index:1;left:' + (at.x - page.x + at.width / 2 - 11) + 'px;top:' + (at.bottom - page.y - 4) + 'px';
+    pin.innerHTML += '<b style="position:absolute;left:-11px;top:-11px;width:44px;height:44px"></b>';
+    ${config.root}.append(pin);
+  })()` },
   { rule: '字太小', put: [layer('<span style="font-size:9px">看不清</span>')] },
   { rule: '层压住名字或助手', put: [layer('盖住左上', 'left:0;top:0;width:200px;height:100px')] },
   { rule: '页面报错', run: () => `setTimeout(() => { throw new Error('种下的错') }, 0)` },

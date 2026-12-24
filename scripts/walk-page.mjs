@@ -207,14 +207,15 @@ function install(config, rootOf) {
       const reaches = (dx, dy) => centres.some(([cx, cy]) => mine(el, deepHit(cx - dx, cy - dy)) && mine(el, deepHit(cx + dx, cy + dy)));
       const tall = h >= min - 0.5 || reaches(0, min / 2 - 1);
       const wide = w >= min - 0.5 || reaches(min / 2 - 1, 0);
-      // 被别的层、块盖掉一部分的不量（内容本来就在它们下面；层压住该露着的另有一条）。
-      const above = [...layers, ...blocks].filter((holder) => !contains(holder.el, el));
+      // 被别的层、块盖掉一部分的不量（内容本来就在它们下面；层压住该露着的另有一条）。内容上的标记滚到四个地方下面也一样。
+      const fixed = one.zone === 'content' ? every(root).filter((node) => Object.values(config.places).some((s) => node.matches(s)) && shown(node)).map((node) => ({ el: node })) : [];
+      const above = [...layers, ...blocks, ...fixed].filter((holder) => !contains(holder.el, el));
       const covered = !(tall && wide) && centres.some(([cx, cy]) => [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([sx, sy]) => {
         const hit = deepHit(cx + sx * (min / 2 - 1), cy + sy * (min / 2 - 1));
         return above.some((holder) => contains(holder.el, hit));
       }));
-      // 白板上划出画面一半的标记也不量（板能拖过来）。文档拖不了左右，照量。
-      const off = one.zone === 'content' && scrolled() === null && (x < page.left || y < page.top || x + w > page.right || y + h > page.bottom);
+      // 白板上连热区划出画面一截的标记也不量（板能拖过来）。文档拖不了左右，照量。
+      const off = one.zone === 'content' && scrolled() === null && around.some((r) => r.left < page.left || r.top < page.top || r.right > page.right || r.bottom > page.bottom);
       // 在能滚的地方滚出去一半的不量。
       const cut = scroller(el) && (clip(el).h < h - 1 || clip(el).w < w - 1);
       if ((!tall || !wide) && !cut && !covered && !off) say('点按太小', `${one.key} ${Math.round(w)}×${Math.round(h)}`);
