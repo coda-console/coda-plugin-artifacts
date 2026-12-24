@@ -13,8 +13,10 @@ import { bare, diff, lines, textHunks } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
 import { splices } from '../text/splices.mjs';
+import { HEAD_BYTES, headingFor, headings, titleOfText } from '../text/title.mjs';
 import { cut, oneLine } from '../text.mjs';
 
+export { headings };
 export const TEXT_PATH = 'text/body';
 /** 整份文件最多多少字节（UTF-8）。每个版本按内容哈希存一整份，再大就不划算了。 */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -31,31 +33,6 @@ const QUOTE_TAIL = 20;
 const textOf = (data) => (typeof data?.text === 'string' ? data.text : null);
 const body = (documents) => textOf(documents.get(TEXT_PATH));
 const rows = (text) => lines(text).map(bare);
-
-/** 每一行属于哪个标题下：回答 { at: [标题下标或 -1], titles: [{ line, level, text }] }。代码块和开头的元数据块里的 # 不算。 */
-export function headings(text) {
-  const all = rows(text);
-  const titles = [];
-  const at = [];
-  let fence = null;
-  let front = all[0] === '---';
-  all.forEach((row, n) => {
-    if (front) {
-      if (n > 0 && (row === '---' || row === '...')) front = false;
-    } else if (fence) {
-      if (row.trimStart().startsWith(fence) && row.trim().replace(/^(`+|~+)/, '') === '') fence = null;
-    } else {
-      const open = /^ {0,3}(`{3,}|~{3,})/.exec(row);
-      const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(row);
-      const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(all[n + 1] ?? '');
-      if (open) fence = open[1];
-      else if (atx) titles.push({ line: n + 1, level: atx[1].length, text: (atx[2] ?? '').trim() });
-      else if (under && /^ {0,3}[^\s#>\-*+|`~\d]/.test(row)) titles.push({ line: n + 1, level: under[1][0] === '=' ? 1 : 2, text: row.trim() });
-    }
-    at.push(titles.length - 1);
-  });
-  return { at, titles };
-}
 
 const nameOf = (outline, row) => (outline.at[row] >= 0 ? oneLine(outline.titles[outline.at[row]].text, 60) : '');
 
@@ -124,6 +101,12 @@ function where(text, anchor) {
 export const markdownFormat = Object.freeze({
   name: 'markdown',
   extensions: ['.md'],
+  home: {
+    typed: ['.md', '.markdown'],
+    headBytes: HEAD_BYTES,
+    titleOf: titleOfText,
+    blank: headingFor,
+  },
   labels: { file: '文档', entity: '段落', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   // documentBytes 按 { text } 的 JSON 算：控制字符转义后最多长 6 倍。文字本身的上限在 validate、parse 里。
   limits: { entities: 1, documentBytes: 6 * MAX_FILE_BYTES + 64 },

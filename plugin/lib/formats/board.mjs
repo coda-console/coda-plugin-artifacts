@@ -1,13 +1,15 @@
 // 白板（.board.json）的格式适配器：缓冲层只经这里的接口处理格式（接口见 formats/index.mjs），不认识白板的字段。
 // 文件与 db 文档的互转在 board-format.mjs（用 OA 的 board-core）；这里另管路径、校验、限额、合并和规整。
 import { isDeepStrictEqual } from 'node:util';
-import { boardText, parseBoardText } from '../board-format.mjs';
+import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-format.mjs';
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
 import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds } from './board-elements.mjs';
+import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
+import { boardThumb } from './board-thumb.mjs';
 
 const META = 'board/meta';
 const ELEMENTS = 'elements/';
@@ -124,6 +126,14 @@ function diffBoards(before, after) {
 export const boardFormat = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
+  home: {
+    typed: BOARD_TYPED,
+    headBytes: 64 * 1024,
+    titleOf: boardHeadTitle,
+    thumb: boardThumb,
+    blank: (title) => boardText(new Map([[META, { v: 1, title, order: [] }]])),
+    adopt: { extensions: ['.json'], read: adoptBoard },
+  },
   labels: { file: '白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号', atMany: '编号' },
   limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: MAX_SYNC_RECORD_BYTES },
   /** 给方案的现成算法（docs/runtime.md 第 4.2 节）：一个自成一体的函数，视图把它的源码送进跑方案的 Worker。 */

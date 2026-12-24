@@ -16,6 +16,7 @@ import {
   parseBoardFile,
 } from './oa/board-core.mjs';
 import { BufferError } from './errors.mjs';
+import { boardTitle } from './formats/board-names.mjs';
 
 const badFile = (message) => new BufferError('bad_file', message);
 
@@ -53,4 +54,48 @@ export function boardText(documents, url) {
   const fields = Object.entries(head).map(([key, value]) => `  ${line(key)}: ${line(value)},`);
   const rows = content.elements.map((item) => `    ${line(item)}`).join(',\n');
   return `{\n${fields.join('\n')}\n  "items": [${rows ? `\n${rows}\n  ` : ''}]\n}\n`;
+}
+
+/**
+ * 白板文件开头一截里的标题，没有为 null。标题写在 items 之前，不用把整块白板（里面可能嵌着图片）读进来：
+ * 只认第一个括号之前的 "title"，字符串里的引号都带反斜线，不会认到别处去；一截里就是整份时照 JSON 读。
+ */
+export function boardHeadTitle(head) {
+  const found = /^\s*\{[^{}[\]]*?"title"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(head)?.[1];
+  try {
+    return boardTitle(found ? JSON.parse(found) : JSON.parse(head).title);
+  } catch {
+    return null;
+  }
+}
+
+// 早先导出的文件用的标记（OA 的 parseBoardFile 两种都认）；这里的文件只写新的。
+const LEGACY_FORMAT = 'open-artifact-whiteboard';
+
+/**
+ * 普通 .json 里是不是一块白板：是就回答 { title（没有为 null）, text(title) → 存成 .board.json 的全文 }，不是抛 bad_file（message 接在文件名后面读）。
+ * 有读不了的元素时不另存：存下来就少了东西，人不一定看得出来。
+ */
+export function adoptBoard(text) {
+  let value;
+  try {
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    throw badFile('不是合法的 JSON，打不开');
+  }
+  if (typeof value !== 'object' || value === null || (value.format !== BOARD_FILE_FORMAT && value.format !== LEGACY_FORMAT)) throw badFile('不是白板，打不开');
+  let parsed;
+  try {
+    parsed = parseBoardText(JSON.stringify({ ...value, format: BOARD_FILE_FORMAT }));
+  } catch (error) {
+    throw badFile(`是白板，但读不完整，没有另存：${error.message}`);
+  }
+  return {
+    title: boardTitle(value.title),
+    text(title) {
+      const documents = new Map(parsed.documents);
+      documents.set('board/meta', { ...documents.get('board/meta'), title });
+      return boardText(documents, parsed.url);
+    },
+  };
 }

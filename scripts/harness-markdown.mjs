@@ -405,8 +405,8 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.deepEqual([requested('/view/editor/'), requested('/view/lib/proposal/kits/board'), requested('board-paths')], [0, 0, 0], '打开文档时取了白板的东西');
   assert.ok(requested('/view/editor-markdown/') > 0);
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
-  assert.deepEqual(shared, ['errors.mjs', 'merge-patch.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
-    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/sync.mjs'], '视图多载入了模块的文件');
+  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'merge-patch.mjs', 'names.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
+    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
   await until('打开', async () => (await text()).includes('三季度发布计划'));
@@ -500,6 +500,21 @@ check('edit', '打字落进文件，保存状态先「保存中」后「已保�
   await saved();
   await frame.type('\nend');
   await diskIs(name, `${raw}abc\nend`);
+});
+
+check('named', '左上角用标题：边改标题边跟着变，助手改的也跟着变；标题删光了用文件名', async () => {
+  const name = await open('# 发布\n\n正文。\n');
+  const shown = (title) => until(`左上角是「${title}」`, async () => (await ev(`document.querySelector('.ca-name').textContent`)) === title);
+  await shown('发布');
+  await caret('# 发布');
+  await frame.type('计划');
+  await shown('发布计划');
+  await diskIs(name, '# 发布计划\n\n正文。\n');
+  await saved();
+  await writeFile(at(name), '# 上线计划\n\n正文。\n');
+  await shown('上线计划');
+  await writeFile(at(name), '正文。\n');
+  await shown(basename(name, '.md'));
 });
 
 check('crlf', '换行是 CRLF、开头有 BOM 的文件：只动改到的那几个字', async () => {
@@ -598,7 +613,7 @@ const english = () => ev(`(() => {
   const walk = (node) => {
     if (node.nodeType === 3) return look(node.data);
     if (node.nodeType === 1) {
-      if (node.matches('script, style, .ca-entry-list, .cm-line, .md-preview, .md-row-text, [data-cds-part="body"], [data-cds-part="author"]')) return;
+      if (node.matches('script, style, .ca-files-body, .cm-line, .md-preview, .md-row-text, [data-cds-part="body"], [data-cds-part="author"]')) return;
       for (const name of ['aria-label', 'aria-description', 'aria-roledescription', 'title', 'placeholder', 'alt']) look(node.getAttribute(name));
       if (node.shadowRoot) walk(node.shadowRoot);
     }
@@ -852,10 +867,10 @@ check('reopen', '文件没了时点「重新打开」：回到首页、写明原
   await shownIs(DOC);
   await rm(at('gone.md'));
   await click('button', '重新打开');
-  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelector('.ca-entry-error').textContent.includes('gone.md')`));
+  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelector('.ca-files-fault')?.textContent.includes('gone.md')`));
   await writeFile(at('gone.md'), DOC);
   await search('gone.md');
-  await click('.ca-entry-list button', 'gone');
+  await click('.ca-files-body [data-path]', 'gone');
   await shownIs(DOC);
   await saved();
 });
@@ -889,8 +904,8 @@ check('switch', '最后几个字没存就换文件、换会话：都落进原来
 
 check('refused', '打不开的文件：写明原因，留在首页，可以换一个', async () => {
   await go('没有这份.md');
-  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelector('.ca-entry-error').textContent.length > 0`));
-  const said = await ev(`document.querySelector('.ca-entry-error').innerText`);
+  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('.ca-files-fault')?.textContent)`));
+  const said = await ev(`document.querySelector('.ca-files-fault').innerText`);
   const name = () => ev(`document.querySelector('.ca-name').textContent`);
   assert.equal(await name(), 'Artifacts', '退回首页，栏上还是上一个文件的叫法');
   assert.deepEqual(await english(), []);
@@ -899,13 +914,14 @@ check('refused', '打不开的文件：写明原因，留在首页，可以换�
   await search('没有这份');
   // 首页上点了打不开的，也一样。
   await rm(at('没有这份.md'));
-  await click('.ca-entry-list button', '没有这份');
-  await until('又写明原因', () => ev(`document.querySelector('.ca-entry-error').textContent.length > 0`));
+  await click('.ca-files-body [data-path]', '没有这份');
+  await until('又写明原因', () => ev(`Boolean(document.querySelector('.ca-files-fault')?.textContent)`));
   assert.equal(await name(), 'Artifacts', '首页上点了打不开的，栏上停在它的叫法');
   await writeFile(at('没有这份.md'), '来了\n');
-  await click('.ca-entry-path');
-  await frame.type(' '); // 列表这时是空的，字变了才再找一次
-  await click('.ca-entry-list button', '没有这份');
+  await click('.ca-files-find input');
+  await ev(`document.querySelector('.ca-files-find input').select()`);
+  await frame.type('没有'); // 刚才没找到它，字变了才再找一次
+  await click('.ca-files-body [data-path]', '没有这份');
   await shownIs('来了\n');
   assert.equal(await name(), '没有这份');
   return said;
@@ -913,18 +929,18 @@ check('refused', '打不开的文件：写明原因，留在首页，可以换�
 
 // ---- 首页：白板和文档都从这里进 ----
 
-const rows = () => ev(`[...document.querySelectorAll('.ca-entry-list button')].map((one) => one.dataset.path)`);
-const atHome = () => until('首页', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-entry-list button').length > 0`));
+const rows = () => ev(`[...document.querySelectorAll('.ca-files-body [data-path]')].map((one) => one.dataset.path)`);
+const atHome = () => until('首页', () => ev(`!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-files-body [data-path]').length > 0`));
 /** 首页的搜索框里换成 `query`，等列表是它的。 */
 async function search(query) {
   await atHome();
-  await click('.ca-entry-path');
-  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await click('.ca-files-find input');
+  await ev(`document.querySelector('.ca-files-find input').select()`);
   await frame.type(query);
   const words = query.toLowerCase().split(/\s+/);
   await until(`搜「${query}」`, async () => {
-    const [found, hint] = [await rows(), await ev(`document.querySelector('.ca-entry-hint').textContent`)];
-    return found.length > 0 ? found.every((path) => words.every((word) => path.toLowerCase().includes(word))) : hint.includes('没有找到');
+    const [found, hint] = [await each('.ca-files-body [data-path]', '(node) => node.innerText'), await ev(`document.querySelector('.ca-files-no')?.textContent ?? ''`)];
+    return found.length > 0 ? found.every((row) => words.every((word) => row.toLowerCase().includes(word))) : hint.includes('没有找到');
   });
 }
 const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
@@ -938,7 +954,7 @@ async function switchFile() {
 async function homeAgain() {
   await until('回到首页', async () => {
     frame = await page.frame();
-    return frame && ev(`!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-entry-list button').length > 0`);
+    return frame && ev(`!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-files-body [data-path]').length > 0`);
   });
 }
 /** 首页要用的一批文件：两种格式混着，时间各不同，一份比一份旧。 */
@@ -954,28 +970,80 @@ async function homeFiles() {
   }
 }
 
-check('home', '首页：白板和文档一张列表，最近改过的在前，图标分得出；行够高、不横着溢出；点了就开', async () => {
+const kinds = () => each('.ca-files-kinds button', '(node) => node.textContent');
+/** 首页的一段里列着哪些：section 是格式名。 */
+const listed = (section) => each(`.ca-files [data-section="${section}"] [data-path]`, '(node) => node.dataset.path');
+check('home', '首页：按种类分段，标题当名字，最近改过的在前；行够高、不横着溢出；点了就开', async () => {
   await homeFiles();
   await forgetLast();
   await visit(null);
   await atHome();
-  assert.deepEqual((await rows()).slice(0, HOME_FILES.length), HOME_FILES.map((path) => `home/${path}`));
+  assert.deepEqual(await kinds(), ['全部', '白板', '文档']);
+  const [boards, documents] = [HOME_FILES.filter((path) => path.endsWith('.json')), HOME_FILES.filter((path) => path.endsWith('.md'))].map((paths) => paths.map((path) => `home/${path}`));
+  assert.deepEqual((await listed('board')).slice(0, boards.length), boards);
+  const few = IOS ? 6 : 8;
+  assert.deepEqual(await listed('markdown'), documents.slice(0, few));
   assert.equal(await ev(`document.querySelector('.ca-name').textContent`), 'Artifacts');
   assert.equal(await ev(`document.querySelectorAll('.ca-chrome').length`), 0, '首页上不该有编辑器的外框');
   assert.deepEqual([requested('/view/editor/'), requested('/view/editor-markdown/')], [0, 0], '还没选文件就取了编辑器');
-  const seen = await ev(`[...document.querySelectorAll('.ca-entry-list button')].slice(0, 2).map((one) => [one.dataset.format, one.querySelector('svg').getAttribute('aria-label'), one.querySelector('.ca-entry-name').textContent, one.querySelector('.ca-entry-dir').textContent])`);
-  assert.deepEqual(seen, [['markdown', '文档', '发布计划', 'home'], ['board', '白板', '首页改版', 'home/产品']]);
-  const size = await ev(`({ row: Math.min(...[...document.querySelectorAll('.ca-entry-list button')].map((one) => one.getBoundingClientRect().height)), input: parseFloat(getComputedStyle(document.querySelector('.ca-entry-path')).fontSize),
-    wide: document.getElementById('ca-entry').scrollWidth - document.getElementById('ca-entry').clientWidth, focus: document.activeElement === document.querySelector('.ca-entry-path'),
-    cut: [...document.querySelectorAll('.ca-entry-list button')].filter((one) => one.getBoundingClientRect().right > innerWidth + 8).length })`);
+  assert.match(await ev(`document.querySelector('[data-section="markdown"] [data-path]').getAttribute('aria-label')`), /^文档，发布计划，/);
+  const size = await ev(`({ row: Math.min(...[...document.querySelectorAll('.ca-files-body [data-path]')].map((one) => one.getBoundingClientRect().height)), input: parseFloat(getComputedStyle(document.querySelector('.ca-files-find input')).fontSize),
+    wide: document.querySelector('.ca-files-scroll').scrollWidth - document.querySelector('.ca-files-scroll').clientWidth, page: document.documentElement.scrollHeight - innerHeight, focus: document.activeElement === document.querySelector('.ca-files-find input'),
+    cut: [...document.querySelectorAll('.ca-files-body [data-path]')].filter((one) => one.getBoundingClientRect().right > innerWidth).length })`);
   assert.ok(size.row >= (IOS ? 44 : 32), `行高 ${size.row}`);
   if (IOS) assert.ok(size.input >= 16, `输入框字号 ${size.input}，点进去会放大页面`);
-  assert.deepEqual([size.wide > 0, size.cut, size.focus], [false, 0, false], JSON.stringify(size));
+  assert.deepEqual([size.wide > 0, size.page > 0, size.cut, size.focus], [false, false, 0, false], JSON.stringify(size));
+  await until('缩略图补上', () => ev(`Boolean(document.querySelector('.ca-files-card .ca-files-pic svg rect'))`));
   assert.deepEqual(await english(), []);
   await shot('home');
-  await click('.ca-entry-list button', '首页改版');
+  await click('.ca-files-body [data-path]', '首页改版');
   await boardShown('home/产品/首页改版.board.json');
   assert.equal(requested('/view/editor-markdown/'), 0, '开白板时取了文档的编辑器');
+});
+
+check('home-kinds', '首页：开着白板 → 全部文件 → 换到「文档」点一篇；搜索里打开收起来的一篇；新建白板、文档各一个；最近里的名字和列表里一样', async () => {
+  await homeFiles();
+  await writeFile(at('home/会议.md'), '# 十二月 **周会**\n\n正文。\n');
+  await mkdir(at('home/test'), { recursive: true });
+  await writeFile(at('home/test/样本.md'), '# 收起来的样本\n');
+  await Promise.all(['新的画.board.json', '新的记录.md'].map((name) => rm(at(name), { force: true })));
+  await visit('home/docs/用户旅程.board.json');
+  await boardShown('home/docs/用户旅程.board.json');
+  await saved();
+  await switchFile();
+  await homeAgain();
+  await click('.ca-files-kinds button', '文档');
+  assert.deepEqual([(await listed('board')).length, (await each('.ca-files h2')).length], [0, 0]);
+  const name = () => ev(`document.querySelector('.ca-chrome .cc-tl .cc-name')?.textContent`);
+  await click('.ca-files-body [data-path]', '十二月 周会');
+  await shownIs('# 十二月 **周会**\n\n正文。\n');
+  await until('左上是标题', async () => (await name()) === '十二月 周会');
+
+  await switchFile();
+  await homeAgain();
+  await search('收起来的');
+  assert.deepEqual(await rows(), ['home/test/样本.md']);
+  await click('.ca-files-body [data-path]', '收起来的样本');
+  await shownIs('# 收起来的样本\n');
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('最近里也是标题', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.innerText')).some((one) => one.includes('十二月 周会')));
+  await shot('home-recent-title');
+  await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
+  await homeAgain();
+
+  for (const [kind, title, file, opened] of [['白板', '新的画', '新的画.board.json', () => until('空白板', () => ev(`document.querySelector('.ca-path').textContent === '新的画.board.json' && Boolean(document.querySelector('.ca-chrome'))`), 20_000)], ['文档', '新的记录', '新的记录.md', () => shownIs('# 新的记录\n')]]) {
+    await click('.ca-files-new');
+    await click('.ca-files-layer .ca-files-seg button', kind);
+    await frame.type(title);
+    await until('写明存成什么', () => ev(`document.querySelector('.ca-files-foot small').textContent === ${JSON.stringify(`存成 ${file}`)}`));
+    await shot(`home-new-${file.endsWith('.md') ? 'document' : 'board'}`);
+    await click('.ca-files-foot button', '新建');
+    await opened();
+    await until('左上是名字', async () => (await name()) === title);
+    await saved();
+    await switchFile();
+    await homeAgain();
+  }
 });
 
 check('home-search', '首页的搜索：边打边列，整个工作目录都搜；没有就说没有；贴路径能直接开；没动键盘时回车开第一个', async () => {
@@ -987,25 +1055,26 @@ check('home-search', '首页的搜索：边打边列，整个工作目录都搜�
   await shot('home-search');
   if (IOS) {
     // 键盘弹出来时可视的只剩上面一截：搜索框和头几个结果要在里面；手指一拖，键盘收起。
-    const spots = await ev(`[document.querySelector('.ca-entry-path'), ...document.querySelectorAll('.ca-entry-list button')].map((one) => one.getBoundingClientRect().bottom)`);
+    const spots = await ev(`[document.querySelector('.ca-files-find input'), ...document.querySelectorAll('.ca-files-body [data-path]')].map((one) => one.getBoundingClientRect().bottom)`);
     assert.ok(Math.max(...spots) < DEVICE.height - 340, `被键盘挡住：${spots}`);
-    assert.equal(await ev(`document.activeElement === document.querySelector('.ca-entry-path')`), true);
-    await ev(`document.querySelector('.ca-entry-list button').dispatchEvent(new Event('touchmove', { bubbles: true }))`);
-    assert.equal(await ev(`document.activeElement === document.querySelector('.ca-entry-path')`), false, '拖列表时键盘没收起');
+    assert.equal(await ev(`document.activeElement === document.querySelector('.ca-files-find input')`), true);
+    await ev(`document.querySelector('.ca-files-body [data-path]').dispatchEvent(new Event('touchmove', { bubbles: true }))`);
+    assert.equal(await ev(`document.activeElement === document.querySelector('.ca-files-find input')`), false, '拖列表时键盘没收起');
   }
   await search('绝不会有的名字');
   assert.deepEqual(await rows(), []);
-  assert.match(await ev(`document.querySelector('.ca-entry-hint').textContent`), /没有找到「绝不会有的名字」/);
+  assert.equal(await ev(`document.querySelector('.ca-files-no').textContent`), '没有找到「绝不会有的名字」');
+  assert.deepEqual(await each('.ca-files-body [data-make]', '(node) => node.dataset.make'), ['绝不会有的名字.board.json', '绝不会有的名字.md']);
   // 目录太大、没搜全时，找不到不等于没有：写明，并指出还能粘贴路径。
-  await ev(`window.realFetch = window.fetch; window.fetch = (url, init) => (String(url).endsWith('boards/files') ? Promise.resolve(new Response('{"files":[],"truncated":true}')) : window.realFetch(url, init))`);
-  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await ev(`window.realFetch = window.fetch; window.fetch = (url, init) => (String(url).endsWith('boards/files') ? Promise.resolve(new Response('{"files":[],"total":0,"truncated":true}')) : window.realFetch(url, init))`);
+  await ev(`document.querySelector('.ca-files-find input').select()`);
   await frame.type('没搜全的');
-  await until('写明没搜全', () => ev(`document.querySelector('.ca-entry-hint').textContent === '没有找到「没搜全的」。工作目录太大，没有搜全，可以粘贴路径。'`));
+  await until('写明没搜全', () => ev(`document.querySelector('.ca-files-no')?.textContent === '没有找到「没搜全的」' && [...document.querySelectorAll('.ca-files-hint')].some((one) => one.textContent === '工作目录太大，没有列全，可以粘贴路径打开。')`));
   await ev(`window.fetch = window.realFetch`);
   // 模块答得慢时接着打字：最后列的是最后那几个字的。
   net.delay = 200;
-  await click('.ca-entry-path');
-  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await click('.ca-files-find input');
+  await ev(`document.querySelector('.ca-files-find input').select()`);
   await frame.type('竞');
   await sleep(200);
   await frame.type('品');
@@ -1014,9 +1083,9 @@ check('home-search', '首页的搜索：边打边列，整个工作目录都搜�
   net.delay = 0;
   assert.deepEqual(await rows(), ['home/notes/竞品.board.json']);
   const absolute = `"${at('home/notes/想法.md')}"`;
-  await ev(`document.querySelector('.ca-entry-path').select()`);
+  await ev(`document.querySelector('.ca-files-find input').select()`);
   await frame.type(absolute);
-  await until('给一行「打开」', async () => (await each('.ca-entry-list button')).some((one) => one.includes('打开') && one.includes('想法.md')));
+  await until('排在第一的是它', async () => (await rows()).join() === 'home/notes/想法.md');
   await frame.key('Enter');
   await shownIs('# 想法\n\n正文。\n');
   assert.equal(await ev(`document.querySelector('.ca-path').textContent`), 'home/notes/想法.md');
@@ -1027,7 +1096,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await forgetLast();
   await visit(null);
   await search('发布计划');
-  await click('.ca-entry-list button', '发布计划');
+  await click('.ca-files-body [data-path]', '发布计划');
   const plan = '# 发布计划\n\n正文。\n';
   await shownIs(plan);
   await saved();
@@ -1050,7 +1119,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await until('清掉了上次打开', async () => (await lastOpened()) === null);
   await samePage();
 
-  await click('.ca-entry-list button', '用户旅程');
+  await click('.ca-files-body [data-path]', '用户旅程');
   await boardShown('home/docs/用户旅程.board.json');
   await saved();
   await click('.ca-chrome .cc-tl [data-opens="name"]');
@@ -1064,7 +1133,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
   await homeAgain();
   await shot('switch-2-home');
-  await click('.ca-entry-list button', '访谈记录');
+  await click('.ca-files-body [data-path]', '访谈记录');
   await shownIs('# 访谈记录 2026-12\n\n正文。\n');
   await saved();
   await shot('switch-3-document');
@@ -1103,15 +1172,16 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   hold('', { before: true });
   await switchFile();
   await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
-  await until('写明在等', () => ev(`document.querySelector('.ca-entry-hint').textContent.startsWith('后台还没回应，已经等了')`), 6000);
-  assert.equal(await ev(`document.querySelector('.ca-entry-retry').textContent`), '再试一次');
+  await until('写明在等', () => ev(`document.querySelector('.ca-files-note[role="status"]')?.textContent.startsWith('后台还没回应，已经等了')`), 6000);
+  assert.equal(await ev(`document.querySelector('.ca-files-note button').textContent`), '再试一次');
   await shot('switch-6-slow-home');
   net.held.release();
   await homeAgain();
   await samePage();
 
   // 有刚打的字、后台又整个不回：当场写明在存，过 3 秒写已经等了多久，过 10 秒自己记一份诊断；放弃改动照样能到首页。
-  await click('.ca-entry-list button', '发布计划');
+  await search('发布计划'); // 刚改过的那篇时间比造出来的都早，分段里不一定摆得到
+  await click('.ca-files-body [data-path]', '发布计划');
   await until('打开了发布计划', async () => (await text()).includes('正文补了'));
   await saved();
   await mode('编辑');
@@ -1173,7 +1243,7 @@ check('home-last', '上次打开：哪种格式都直接回到那一份；文件
     await forgetLast();
     await visit(null);
     await search(name);
-    await click('.ca-entry-list button', name);
+    await click('.ca-files-body [data-path]', name);
     await until('记下了', async () => (await lastOpened()) === path);
     await visit(null);
     await until(`直接回到 ${path}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(path)} && document.getElementById('ca-entry').hidden && window.__codaArtifacts.boot?.done`), 20_000);
@@ -1183,7 +1253,7 @@ check('home-last', '上次打开：哪种格式都直接回到那一份；文件
   await rm(at('home/notes/竞品.board.json'));
   await visit(null);
   await atHome();
-  assert.match(await ev(`document.querySelector('.ca-entry-reason').textContent`), /上次打开的 home\/notes\/竞品\.board\.json 打不开/);
+  assert.match(await ev(`document.querySelector('.ca-files-fault').textContent`), /上次打开的 home\/notes\/竞品\.board\.json 打不开/);
   await until('不再记着', async () => (await lastOpened()) === null);
   assert.deepEqual(await english(), []);
 });
