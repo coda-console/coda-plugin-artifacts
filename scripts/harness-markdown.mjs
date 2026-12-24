@@ -1042,7 +1042,9 @@ check('home-switch', '标题下拉里「换一个文件」：没存完先问，�
   await boardShown('home/docs/用户旅程.board.json');
   await saved();
   await click('.ca-chrome .cc-tl [data-opens="name"]');
-  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].map((one) => one.dataset.id)`), ['panel', 'browse', 'marks']);
+  // 白板的名字那一层：上面列着版本，下面是两条动作。
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions')).map((one) => one.dataset.id)`), ['browse', 'marks']);
+  await until('列着这块白板的版本', () => ev(`document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-versions [data-id]').length > 0`));
   await shot('switch-1-board');
   await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
   await homeAgain();
