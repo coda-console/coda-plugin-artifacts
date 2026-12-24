@@ -280,6 +280,8 @@ const format = {
   async after({ proposal, opened: { documents }, single }) {
     if (single) return {};
     const back = await rewritten(proposal, documents);
+    // 带 start 的面板，没拨过的控件由视图保证不写回去（lib/proposal/reach.mjs），只留「改过之后算出错」。
+    if (proposal.start) back.found.clear();
     const todo = [...back.found].slice(0, 6).map(([name, { old, inputs }]) => `人改过的字会被盖回去：把 ${name} 改过之后，取值 ${json(inputs)} 又写回了旧的 ${brief(old)}。没动过的控件别写东西`);
     if (back.found.size > 6) todo.push(`同类的还有 ${back.found.size - 6} 处`);
     for (const { message, inputs } of back.errors) todo.push(`把板上的字改过之后算出错：${message}（取值 ${json(inputs)}）`);

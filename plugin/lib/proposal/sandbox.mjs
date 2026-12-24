@@ -1,4 +1,4 @@
-// 跑助手写的 compute 和 start（docs/runtime.md 第 4.3 节）：一个专用的 Worker，只收取值、只交改动（compute）和各控件停在哪（start）。
+// 跑助手写的 compute 和 start（docs/runtime.md 第 4.2、4.3 节）：一个专用的 Worker，只收取值、只交改动（compute）和各控件停在哪（start）。
 // - Worker 一起来就把全局清到只剩 ALLOWED 里这些，之后才编译、求值这两段（两段都先编译好，才求值头一段）。白名单以外有删不掉的对象、函数就拒绝运行。
 // - compute 用存下的 Function 编译一次：它看不到装入代码里的任何变量。动态 import 是语法，删全局删不到，
 //   从源码上拦（source.mjs，在 Worker 外面这一头查）。

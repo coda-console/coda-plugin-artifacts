@@ -1,4 +1,4 @@
-// 面板的改动里哪些算谁的（docs/runtime.md 第 4.4、4.5 节）。两个纯函数，视图和模块共用，不认识任何一种格式：
+// 面板的改动里哪些算谁的（docs/runtime.md 第 4.2、4.5 节）。两个纯函数，视图和模块共用，不认识任何一种格式：
 // 文档是路径 → 对象，对象按键一层层看；字符串按差异分段看；别的值整个看。
 import { textHunks } from '../text/diff.mjs';
 import { adoptionOf, stands } from '../text/origin.mjs';

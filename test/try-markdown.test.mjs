@@ -155,6 +155,24 @@ test('试跑脚本：人改过的字会被写回旧的', async () => {
   assert.doesNotMatch(appended.stdout, /写回/);
 });
 
+test('试跑脚本：带 start 的面板，照取值写不算「写回旧的」；start 或照它算出的毛病照报', async () => {
+  const straight = {
+    title: '发布口径',
+    controls: [{ id: 'on', kind: 'choice', label: '口径', value: 'long', options: [{ value: 'long', label: '长' }, { value: 'short', label: '短' }] }],
+    compute: "function (inputs, artifact, kit) { return kit.wording([{ long: '可以按计划发布。', short: '能发。' }], inputs.on); }",
+  };
+  // 不带 start：采纳过「短」之后重开，默认取值又改回长的，要报。
+  await wrong(straight, /默认取值又改了回去/);
+  const start = "function (artifact, kit) { return { on: kit.which({ long: '可以按计划发布。', short: '能发。' }) }; }";
+  const fine = await tried({ ...straight, start });
+  assert.equal(fine.code, 0, fine.stdout);
+  assert.match(fine.stdout, /start 照现在的内容答：\{"on":"long"\}/);
+  assert.doesNotMatch(fine.stdout, /写回|改了回去|改回去/);
+  const broken = await tried({ ...straight, start: "function () { throw new Error('量不了'); }" });
+  assert.notEqual(broken.code, 0, broken.stdout);
+  assert.match(broken.stdout, /start 出错：[^\n]*量不了/);
+});
+
 test('试跑脚本：版面改坏了', async () => {
   await wrong(when("kit.cut('可以按计划发布。')"), /标题「周报／结论」下面空了/);
   await wrong(when("kit.replace('- 订单查询补索引。', '订单查询补索引。')"), /「订单查询补索引。」原来是列表项，现在开头的记号没了/);
