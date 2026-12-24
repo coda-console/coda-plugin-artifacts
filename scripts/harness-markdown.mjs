@@ -1104,6 +1104,8 @@ check('preview', '预览：排版出来，脚本不跑，不发一个外部请�
     for (const node of document.querySelectorAll('.md-body *')) {
       if (/^(script|style|iframe|object|embed|form|input|button|link|meta|base|svg|math|video|source)$/i.test(node.nodeName)) out.push(node.nodeName);
       for (const { name, value } of node.attributes) {
+        // 勾选框上给外框认的记号（手机上点它不算点空白）；别处出现算冒充。
+        if (name === 'data-ca-own' && value === '' && node.matches('span.md-check[role="img"]')) continue;
         if (!allowed.has(name) || (name === 'class' && !/^md-[a-z]+$/.test(value))) out.push(node.nodeName + '[' + name + '=' + value + ']');
         if (name === 'src' && !value.startsWith('data:image/')) out.push('src ' + value);
         if (name === 'href' && !/^(https?:|mailto:|#)/.test(value)) out.push('href ' + value);
@@ -2708,7 +2710,7 @@ check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横�
 
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。
 checks.unshift(...docChromeChecks({
-  ev, until, sleep, IOS, open, mode, caret, click, text,
+  ev, until, sleep, IOS, open, mode, caret, click, text, remark,
   type: (words) => frame.type(words),
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),
