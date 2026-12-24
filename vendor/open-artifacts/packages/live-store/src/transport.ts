@@ -87,8 +87,12 @@ export interface SyncTransport {
   list(collection: string): Promise<SyncDocument[]>;
   /** {@link list} with the store's order at the read, when it keeps one (preferred over `list`). */
   listing?(collection: string): Promise<SyncListing>;
-  /** Applies a batch in order, all or nothing; resolves with a {@link SyncReceipt} when the store keeps an order. */
-  write(writes: SyncWrite[]): Promise<SyncReceipt | void>;
+  /**
+   * Applies a batch in order, all or nothing; resolves with a {@link SyncReceipt} when the store keeps an order.
+   * `again`: this same array was given before and no answer came, so it may have been applied; a store that can
+   * tell must not apply it twice.
+   */
+  write(writes: SyncWrite[], again?: boolean): Promise<SyncReceipt | void>;
   /**
    * Told every change not confirmed yet (each document's: the one being
    * written, then the one waiting; oldest edit first) whenever that changes,

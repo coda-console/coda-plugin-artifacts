@@ -545,7 +545,7 @@ export interface DbCapability {
    * path, too large), `conflict` (an `ifMatch` no longer holds) or `not_writer`. The host never echoes the batch back
    * through {@link onChange}. Resolves with a {@link DbReceipt}, when the host keeps an order.
    */
-  write(writes: DbWrite[]): Promise<DbReceipt | void>;
+  write(writes: DbWrite[], again?: boolean): Promise<DbReceipt | void>;
   /**
    * Coda Artifacts: told every change not confirmed yet, whenever that changes (oldest edit first; empty: none), so
    * the host keeps them should the page go away. `base`: the document it was made on (`undefined`: none).
