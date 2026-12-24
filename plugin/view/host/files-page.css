@@ -98,8 +98,8 @@
 .ca-files-sub { display: flex; gap: 8px; color: var(--f-dim); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .ca-files-phone .ca-files-sub { font-size: 12px; }
 .ca-files-path { display: flex; flex: 1; min-width: 0; }
-.ca-files-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.ca-files-path .ca-files-dir { flex-shrink: 1000; min-width: 0; white-space: pre; }
+.ca-files-path span { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ca-files-path .ca-files-dir { flex-shrink: 1; min-width: 0; white-space: pre; }
 .ca-files-sub time { flex: none; font-variant-numeric: tabular-nums; }
 .ca-files-wide .ca-files-row { height: 36px; }
 .ca-files-wide .ca-files-row .ca-files-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: center; }
