@@ -16,7 +16,7 @@ type Viewer = Pick<VersionViewer<unknown, unknown, never>, 'show' | 'older' | 'n
 
 /** 底边那一条；在看现在的就没有。 */
 export function reviewOf(viewer: Viewer): Review | null {
-  const { viewing, hasOlder, hasNewer, content, error, comparing, differences } = viewer.store.getState();
+  const { viewing, hasOlder, hasNewer, content, error, comparing, differences, restoring } = viewer.store.getState();
   if (!viewing) return null;
   return {
     label: `${versionTitle(viewing)}${error === null ? '' : '，读不出来'}`,
@@ -25,6 +25,7 @@ export function reviewOf(viewer: Viewer): Review | null {
     // 没读到、和现在一样的，没得比；已经开着的总能关。
     compare: { on: comparing, disabled: !comparing && (content === null || differences.length === 0), toggle: () => viewer.compare() },
     restore: () => void viewer.restore(),
+    restoring,
     leave: () => viewer.now(),
   };
 }
