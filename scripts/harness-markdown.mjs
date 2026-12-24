@@ -2015,13 +2015,15 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
   };
   try {
     if (wide) await size(760);
-    // 引文贴着顶上、靠右：点标记打开，关闭键不在右上「批注」底下。
-    await open('# 访客进入办公区需要先在前台登记并佩戴访客证\n\n正文。\n');
-    const top = await remark('佩戴访客证', '标题太长');
+    // 开着气泡把引文滚到贴顶、靠右：关闭键不在右上「批注」底下。
+    await open(`${'这一段写得长一些，好让引着的几个字'.slice(0, 17)}落在右上角那里。\n\n${'后面还有很多内容。\n\n'.repeat(60)}`, { shown: null });
+    const top = await remark('右上角那里', '这里要改');
     await corners();
     await pressMark(top);
     await until('气泡开了', async () => (await cards()).length === 1);
+    await ev(`(() => { const scroller = document.querySelector('.md-source .cm-scroller'), line = document.querySelector('.md-source .cm-line'); scroller.scrollTop += line.getBoundingClientRect().top - 12; })()`);
     await sleep(500);
+    assert.equal((await cards()).length, 1, '滚到顶上以后气泡没了');
     await clear('引文贴着顶上的批注');
     await shot('bubble-top');
     await fold();
@@ -2033,6 +2035,14 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
     await fold();
     await closes(thread, '带面板的批注');
     await shot('bubble-panel');
+    if (wide) { // 列表关着时带面板的气泡在右边一列，从顶上起
+      await pressMark(thread);
+      await until('气泡开了', async () => (await cards()).length === 1);
+      await sleep(500);
+      await clear('右边一列里带面板的气泡');
+      await shot('bubble-column');
+      await fold();
+    }
 
     const name = await open(PANEL_DOC);
     await menu('全部批注');
