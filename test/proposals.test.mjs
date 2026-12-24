@@ -997,6 +997,28 @@ test('设计文档写的两档计算时限和代码一致', async () => {
   assert.ok(text.includes(`${LIMITS.computeMs} 毫秒`) && text.includes(`${LIMITS.firstComputeMs / 1000} 秒`));
 });
 
+test('版本记录清空过：清空之前给的面板不再交出第几版（版本号从头数了比不得），之后新给的照记', async (t) => {
+  const env = await setup(t);
+  const thread = await handOut(env);
+  await propose(env, { thread: thread.id });
+  assert.ok(Number.isInteger((await env.list()).proposals[0].givenVersion));
+  await env.buffer.close();
+  await seenFor(env.buffer, env.state).settled();
+  await writeFile(join(env.state, 'files', env.id, 'ops.jsonl'), '');
+  await new Promise((resolve) => setTimeout(resolve, 5)); // 新记录的第一版要晚于面板
+  const again = await restart(t, env);
+  // 文件还没载入、记录还是空的：照盘上的记录认。
+  assert.equal((await again.list()).proposals[0].givenVersion, undefined);
+  // 载入以后（记下了新记录的第一版）还是一样。
+  await again.buffer.snapshot(again.id);
+  assert.equal((await again.list()).proposals[0].givenVersion, undefined);
+  // 清空以后新给的面板照记照交。
+  const second = await handOut(again);
+  await propose(again, { thread: second.id });
+  const { proposals } = await again.list();
+  assert.equal(proposals.find((one) => one.thread === second.id).givenVersion, await again.buffer.version(again.id));
+});
+
 test('采纳记住批注编号：没有交办、换方案、删批注、重启和重交之后都能查到', async (t) => {
   const env = await setup(t);
   const { proposal, thread } = await propose(env, { at: 'e3' });

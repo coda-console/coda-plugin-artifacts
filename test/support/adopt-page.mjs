@@ -40,6 +40,8 @@ const { useHistory } = await load(`${EDITOR}state/history`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 export const core = await load('whiteboard-core/src/index');
 export const { useCamera } = await load(`${EDITOR}state/camera`);
+export const { useSelection } = await load(`${EDITOR}state/selection`);
+export { changeElements, useBoard };
 
 // 同步只问字体载入没有；别处按“没有 document”走（文字宽度用估的）。
 const withDocument = (run) => {

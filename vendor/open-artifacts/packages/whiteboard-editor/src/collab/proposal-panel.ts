@@ -1,12 +1,12 @@
-// 已修改（Coda Artifacts）：新增文件。助手给的可调方案在白板上的一侧：控件的取值、看效果、采纳（一步撤销，位置在提交前占住）、视角。面板本身在 proposals.tsx。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。助手给的可调方案在白板上的一侧：控件的取值、看效果、采纳（一步撤销，位置在提交前占住）、视角。面板本身画在界面外框的「调整」那一块里（chrome/tune.tsx）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent's adjustable proposals on the board (`docs/runtime.md`, section 4).
  *
- * A proposal hangs on a comment thread; its panel shows in the thread's card
- * (`proposals.tsx`). While a card is open and the person has moved a
- * control, the board is drawn as the proposal would leave it
+ * A proposal hangs on a comment thread; its panel shows in the "adjust" block
+ * of the chrome (`chrome/tune.tsx`). While it is open and the person has moved
+ * a control, the board is drawn as the proposal would leave it
  * (`state/shown-board.ts`): nothing is written, nothing enters undo, no one
- * else sees it. Closing the card puts the board back; the controls keep
+ * else sees it. Closing the block puts the board back; the controls keep
  * their place for the next time.
  *
  * What does not depend on the board (one computation at a time, the basis of
@@ -25,33 +25,41 @@
  *   earlier one.
  * - What an adoption changed and how it is taken back, element by element, is
  *   `lib/origin.ts`.
+ * - On opening, what the panel is about (what its thread is on, what its
+ *   settings change, the arrows between) comes into sight, large enough to
+ *   see, unless the person has moved the view since (`lib/room.ts`).
  * - The view holds still while a control is dragged. Once it is let go, what
- *   the effect changed comes into sight if it is not (`lib/room.ts`), counted
- *   each time from the view the panel opened with: it comes back as large as
- *   that once there is room, and all the way when the card closes.
+ *   the effect changed comes into sight if it is not, counted each time from
+ *   the view the panel opened with: it comes back as large as that once there
+ *   is room, and all the way when the panel closes.
  */
 
 import { create } from 'zustand';
-import type { Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
+import type { PanelShelf, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
 import { adoptedElsewhere, adoptionBook, defaultsOf, delay, goneFrom, overtake, panelStore, ProposalPanel, sameJson, type PanelState, type ProposalFormat, type Start, type Step } from '@openartifactsai/editor-kit/proposals';
 import { canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
+import { anchorPlace, threadAnchor } from './comment-places.ts';
 import { maybeSession } from '../services/session.ts';
 import { syncForProposals, type ProposalSync } from '../services/sync.ts';
 import { cameraGliding, glideCamera, stopCameraGlide } from '../services/viewport.ts';
 import { sameCamera, type Camera } from '../lib/camera.ts';
 import { adoptionOf, boxesOf, contentOf, mayStand, rebased, sameSize, standing, startOf, tidy, type Adoption, type Docs } from '../lib/origin.ts';
-import { bringIntoSight, crosses, inSight, onScreen, type Sides } from '../lib/room.ts';
+import { bringIntoSight, inSight, onScreen, type Sides, type Surface } from '../lib/room.ts';
 import { useBoard } from '../state/board.ts';
+import { useSelection } from '../state/selection.ts';
 import { lookingBack } from '../state/looking-back.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { clearPreview, showPreview, useShownBoard } from '../state/shown-board.ts';
+import { arrangedOn, droppedOf, placesIn, type Arrangement, type Boxes } from './arranged.ts';
 
 export { defaultsOf, sameJson, type PanelState };
 
-/** A card waits at most this long for what its panel changes to be known. */
+/** Bringing what a panel is about into sight waits at most this long for what its settings change to be known. */
 const AREA_MS = 400;
+/** What a panel is about is shown at least this wide (screen px). */
+const SEEN = 80;
 /** The view follows a key pressed or a letter typed after a pause this long: more are likely to come. */
 export const TYPING_MS = 400;
 /** Most settings a proposal is tried at, unseen, to know what it changes. */
@@ -73,17 +81,11 @@ export const NOTES = {
   lostAtRest: '刚才那次没写进去',
 } as const;
 
-/** What a proposal changes (board units): those elements as they stand, and as far as the settings tried take them. */
-export interface Areas {
-  now: Box;
-  reach: Box;
-}
-
 export interface ProposalsState {
   proposals: readonly Proposal[];
   panels: Readonly<Record<string, PanelState>>;
-  /** What each opened proposal changes (`null`: could not be told), so its card keeps off it. */
-  areas: Readonly<Record<string, Areas | null>>;
+  /** The panels to show and how many wait; `null` until read, `undefined` where the host keeps none. */
+  shelf: PanelShelf | null | undefined;
   /** The version the board is as of. */
   version: number | undefined;
   /** The proposal whose panel is on screen. */
@@ -91,7 +93,7 @@ export interface ProposalsState {
 }
 
 /** The proposals and where their panels stand. */
-export const useProposals = create<ProposalsState>()(() => ({ proposals: [], panels: {}, areas: {}, version: undefined, open: null }));
+export const useProposals = create<ProposalsState>()(() => ({ proposals: [], panels: {}, shelf: undefined, version: undefined, open: null }));
 
 /** Whether a control means anything with the others at `inputs`: the host knows. */
 export const enabled = (proposal: Proposal, control: string, inputs: ProposalInputs): boolean => capability?.isEnabled(proposal.id, control, inputs) ?? true;
@@ -136,6 +138,10 @@ function artifactNow(): ProposalArtifact | null {
   taken = { board, measures, artifact };
   return artifact;
 }
+
+/** What the person dragged while looking at a proposal's effect, by proposal; and what it was when that was last adopted. */
+const arrangements = new Map<string, Arrangement>();
+const adoptedArrangements = new Map<string, Arrangement>();
 
 /** The effect as changes over the board now. Worked out from an earlier state, it is settled once more: others may have built on what it takes away. */
 function overNow(changes: ProposalChanges, { artifact, adoption }: Start<Adoption>, now: ProposalArtifact): ProposalChanges {
@@ -220,7 +226,10 @@ function boardFormat(owner: object): ProposalFormat<Adoption> {
     },
     standing: (adoptions, docs) => standing(adoptions, docs),
     mayStand,
-    startOf: (adoption, now) => startOf(adoption, now.docs, currentMeasures()) as ProposalArtifact,
+    startOf(adoption, now) {
+      const start = startOf(adoption, now.docs, currentMeasures()) as ProposalArtifact;
+      return now.arranged ? { ...start, arranged: now.arranged } : start;
+    },
     overNow,
     settle,
     show: (changes) => showPreview(owner, new Map(Object.entries(changes)) as ReadonlyMap<string, DocumentValue | null>),
@@ -263,6 +272,18 @@ function probesOf({ controls, presets = [] }: Proposal): ProposalInputs[] {
 /* The open panel                                                           */
 /* ------------------------------------------------------------------------ */
 
+/** The board as one proposal's panel works from it: with what was dragged while looking at it. */
+function panelFormat(id: string): ProposalFormat<Adoption> {
+  const format = boardFormat({});
+  const seen = (artifact: ProposalArtifact | null): ProposalArtifact | null => artifact && arrangedOn(artifact, arrangements.get(id));
+  return { ...format, now: () => seen(format.now()), last: () => seen(format.last()) };
+}
+
+/** What a drag starts from: the board as drawn then, and as it really was. */
+export function grabbed(): { drawn: Boxes; real: ReturnType<typeof useBoard.getState>['byId'] } {
+  return { drawn: boxesOf(useShownBoard.getState().board.content.elements, shownMeasures()), real: useBoard.getState().byId };
+}
+
 /** The panel whose effect the board shows. At most one is open. */
 export class OpenPanel extends ProposalPanel<Adoption> {
   private pressed = false;
@@ -275,7 +296,7 @@ export class OpenPanel extends ProposalPanel<Adoption> {
 
   constructor(proposal: Proposal) {
     super(proposal, {
-      format: boardFormat({}),
+      format: panelFormat(proposal.id),
       store,
       book,
       host: () => capability,
@@ -285,12 +306,21 @@ export class OpenPanel extends ProposalPanel<Adoption> {
         if (state.board !== previous.board) this.changed();
       }),
     );
+    /** Taken when a press starts on the board while the effect shows. */
+    let grab: ReturnType<typeof grabbed> | null = null;
     const down = (event: PointerEvent): void => {
-      if (event.target instanceof Node && surfaceRef.current?.contains(event.target)) this.pressed = true;
+      if (!(event.target instanceof Node && surfaceRef.current?.contains(event.target))) return;
+      this.pressed = true;
+      grab = this.state.dirty && this.shown ? grabbed() : null;
     };
-    const up = (): void => {
-      if (!this.pressed) return;
+    const up = (event: Event): void => {
+      // Captured on the window, `blur` is also every control losing focus to the press itself; only the window's own ends it.
+      if (!this.pressed || (event.type === 'blur' && event.target !== window)) return;
       this.pressed = false;
+      const held = grab;
+      grab = null;
+      // The tool writes where it was dropped in this same event, after us.
+      if (held) setTimeout(() => this.dropped(held));
       if (this.timer !== undefined) this.changed();
     };
     window.addEventListener('pointerdown', down, true);
@@ -301,7 +331,17 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     });
     // Opened again where it was left: the board shows what the controls say.
     this.start();
-    void this.survey();
+    // What it is about comes into sight once that is known, or without it after a moment.
+    void Promise.race([this.survey(), delay(AREA_MS)]).then(() => this.fit());
+  }
+
+  /** A press on the board ended: what it dragged, if anything, is arranged as dropped. */
+  private dropped({ drawn, real }: ReturnType<typeof grabbed>): void {
+    if (this.closed || this.adopting) return;
+    const places = droppedOf(real, useBoard.getState().byId, useSelection.getState().ids);
+    if (!places) return;
+    arrangements.set(this.proposal.id, { before: drawn, after: grabbed().drawn, places: [places] });
+    this.changed();
   }
 
   protected override busyHand(): boolean {
@@ -317,48 +357,65 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   }
 
   /**
-   * Finds out, before anything is touched, which part of the board this proposal changes: it is worked out for a few
-   * settings away from where the controls stand, and nothing is drawn. Its card then opens clear of that part.
+   * Finds out, before anything is touched, which elements this proposal changes: it is worked out for a few settings
+   * away from where the controls stand, and nothing is drawn.
    */
   private async survey(): Promise<void> {
     const { id } = this.proposal;
-    const done = (areas: Areas | null): void => {
-      // Closed, or gone from the list, nobody takes it away again.
-      if (this.closed || !store.listed(id)) return;
-      if (!(id in useProposals.getState().areas)) useProposals.setState((state) => ({ areas: { ...state.areas, [id]: areas } }));
-    };
-    const late = setTimeout(done, AREA_MS, null);
-    const touched = new Map<string, Box>();
-    let reach: Box | undefined;
     try {
       // What opening tries by itself goes first: the sandbox works on one setting at a time.
       await this.opening;
       await this.running;
       await this.learn();
-      const artifact = artifactNow();
+      const artifact = this.deps.format.now();
       if (!artifact || !capability) return;
       const start = book.startFor(id, artifact);
       for (const inputs of probesOf(this.proposal)) {
         // The person's own moves come first: the sandbox works on one setting at a time.
         if (this.closed || this.running) break;
         const effect = await capability.compute(id, { ...defaultsOf(this.proposal), ...inputs }, start.artifact, { settle });
-        const changes = overNow(effect.changes, start, artifact);
-        const boxes = Object.entries(changes).flatMap(([path, doc]) => {
-          this.touched.add(path);
-          const box = artifact.boxes[path.slice('elements/'.length)];
-          if (box) touched.set(path, box);
-          const at = doc as Partial<Box> | null;
-          return [box, at && typeof at.x === 'number' && typeof at.y === 'number' ? { x: at.x, y: at.y, w: Number(at.w ?? box?.w) || 0, h: Number(at.h ?? box?.h) || 0 } : undefined].filter((one) => one !== undefined);
-        });
-        reach = unionBounds([...(reach ? [reach] : []), ...boxes]) ?? reach;
+        for (const path of Object.keys(overNow(effect.changes, start, artifact))) this.touched.add(path);
       }
     } catch {
       // Whatever is wrong with it shows once a control is moved.
-    } finally {
-      clearTimeout(late);
-      const now = unionBounds([...touched.values()]) ?? reach;
-      done(now && reach ? { now, reach } : null);
     }
+  }
+
+  /** What the panel is about, as it is drawn: what its thread is on, what its settings change, the arrows between. */
+  private about(): Box | null {
+    const panel = useProposals.getState().shelf?.panels.find((one) => one.id === this.proposal.id);
+    const { board, byId } = useShownBoard.getState();
+    const { elements } = board.content;
+    const measures = shownMeasures();
+    const place = panel && anchorPlace(threadAnchor(panel), elements, measures, useCamera.getState().camera.zoom);
+    const ids = new Set<string>([...(place?.ids ?? []), ...(place?.id !== undefined ? [place.id] : [])]);
+    for (const path of this.touched) if (path.startsWith('elements/')) ids.add(path.slice('elements/'.length));
+    const joined = elements.filter((element) => element.type === 'arrow' && [element.from, element.to].every((end) => typeof end === 'string' && ids.has(end)));
+    const boxes = [...[...ids].flatMap((id) => byId.get(id) ?? []), ...joined].flatMap((element) => elementBounds(element, measures) ?? []);
+    return unionBounds(place?.rect ? [...boxes, place.rect] : boxes) ?? null;
+  }
+
+  /**
+   * Brings what the panel is about into sight, at least {@link SEEN} wide. `again`: the room it has changed (the block
+   * docked or floated): not once the person has moved the view since.
+   */
+  fit(again = false): void {
+    // Two frames on, the surface has the size the block left it.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (this.closed || this.held || (again && moved && !ownMove())) return;
+      // Its effect showing: that is what has to be in sight.
+      if (this.state.dirty && this.shown) return this.follow();
+      const area = this.about();
+      if (!area) return;
+      const before = viewBefore();
+      const from = before ?? useCamera.getState().camera;
+      const to = brought(area, from, surfaceNow());
+      if (to === from && !before) return;
+      // (A glide of ours still on its way would carry on to where the view no longer counts as ours.)
+      stopCameraGlide();
+      moved = { from, base: to, to };
+      glideCamera(to);
+    }));
   }
 
   /** Moves controls; the effect follows, and the view after it (`pause`: once nothing more came for that long). */
@@ -395,8 +452,7 @@ export class OpenPanel extends ProposalPanel<Adoption> {
           const element = byId.get(path.slice('elements/'.length));
           return (element && elementBounds(element, measures)) ?? [];
         });
-        const { width, height, insets } = useCamera.getState();
-        const surface = { width, height, insets, card: cardNow() };
+        const surface = surfaceNow();
         const base = viewBase();
         const changed = unionBounds(drawn(Object.keys(this.shown.changes)));
         if (!changed || inSight(changed, base, surface)) return moveView(base);
@@ -409,6 +465,10 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   /** Puts the controls and the board back where they were (after an adoption: to what was adopted). */
   override reset(): void {
     clearTimeout(this.following);
+    const { id } = this.proposal;
+    const kept = this.state.adopted && adoptedArrangements.get(id);
+    if (kept) arrangements.set(id, kept);
+    else arrangements.delete(id);
     super.reset();
     moveView(viewBase());
   }
@@ -416,45 +476,65 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   override close(): void {
     for (const stop of this.stops) stop();
     clearTimeout(this.following);
-    // The board may be another by the next time.
-    useProposals.setState(({ areas: { [this.proposal.id]: _, ...areas } }) => ({ areas }));
     super.close();
   }
 
   /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then). */
   override async adopt(): Promise<void> {
-    if (syncForProposals() && !lookingBack()) await super.adopt();
+    if (!syncForProposals() || lookingBack()) return;
+    const { id } = this.proposal;
+    const arrangement = arrangements.get(id);
+    const before = this.state.last;
+    await super.adopt();
+    if (!arrangement || this.state.last === before) return;
+    // The adoption may have moved what was dragged: it is still the person's order, and undone, it is where it was dropped.
+    const docs = syncForProposals()?.documents();
+    const now = docs && placesIn(Object.keys(arrangement.places[0]!), Object.fromEntries(docs) as ProposalArtifact['docs']);
+    const next = now ? { ...arrangement, places: [arrangement.places[0]!, now] } : arrangement;
+    arrangements.set(id, next);
+    adoptedArrangements.set(id, next);
   }
 }
 
-/** The panel on screen; its element is told by the view. */
+/** The panel on screen. */
 export let open: OpenPanel | null = null;
 
-/** Follows which panel is on screen (`null`: none). */
+/** Follows which panel is on screen (`null`: none). Closed, the view goes back to where it was. */
 export function setOpen(proposal: Proposal | null): void {
   if (open?.proposal.id === proposal?.id) return;
   open?.close();
   open = proposal && new OpenPanel(proposal);
   useProposals.setState({ open: proposal?.id ?? null });
+  // Another panel may be coming in its place: only then is the block really gone.
+  if (!proposal) setTimeout(() => {
+    if (!open) giveRoomBack();
+  });
 }
 
 /* ------------------------------------------------------------------------ */
 /* The view while a panel is open                                            */
 /* ------------------------------------------------------------------------ */
 
-/** The proposal a thread's card shows: the newest (a newer one takes the place of those before it). */
-export const shownOf = (state: ProposalsState, threadId: string | null): Proposal | undefined => state.proposals.findLast((proposal) => proposal.thread === threadId);
-
-/** The panel's element. */
-let panelNode: HTMLElement | null = null;
-export function setPanelNode(node: HTMLElement): void {
-  panelNode = node;
+/** What lies over the board besides its bars (the block floating as a window); told by the chrome's side. */
+let cover: () => Sides | null = () => null;
+export function setCover(next: () => Sides | null): void {
+  cover = next;
 }
-/** The card it is in, on the surface (`null`: in none). */
-function cardNow(): Sides | null {
-  const card = panelNode?.isConnected ? panelNode.closest('[data-comment-card]')?.getBoundingClientRect() : undefined;
-  const surface = surfaceRef.current?.getBoundingClientRect();
-  return card && surface ? { left: card.left - surface.left, top: card.top - surface.top, right: card.right - surface.left, bottom: card.bottom - surface.top } : null;
+
+const surfaceNow = (): Surface => {
+  const { width, height, insets } = useCamera.getState();
+  return { width, height, insets, card: cover() };
+};
+
+/** The view that shows `area` of the board, at least {@link SEEN} wide, coming from `from` (`from` itself when that does). */
+function brought(area: Box, from: Camera, surface: Surface): Camera {
+  let near = from;
+  if (area.w * from.zoom < SEEN) {
+    const zoom = Math.max(from.zoom, Math.min(1, SEEN / Math.max(area.w, 1)));
+    const at = onScreen(from, area);
+    if (zoom > from.zoom) near = { x: area.x + area.w / 2 - (at.left + at.right) / 2 / zoom, y: area.y + area.h / 2 - (at.top + at.bottom) / 2 / zoom, zoom };
+  }
+  return bringIntoSight(area, near, surface) ?? near;
 }
 
 /** Where the view was before it moved over for a panel (`from`), what it was with the panel just opened (`base`), and where it is now (`to`). */
@@ -481,47 +561,37 @@ function pauseView(): void {
   moved.to = useCamera.getState().camera;
 }
 
-/** How much smaller the view may get, as the card opens, to show all of where the panel's effects reach. */
-const OPENING = { docked: 0.75, beside: 0.999 };
-
-/** A card with a panel opened at `card`: when it hides what the panel changes, the view moves over so that shows, until the card closes. */
-export function makeRoom(threadId: string, card: Sides): void {
-  const state = useProposals.getState();
-  // From one panel to the next: as if this one were opened first.
-  const before = viewBefore();
-  const { camera, width, height, insets } = useCamera.getState();
-  const from = before ?? camera;
-  moved = null;
-  // Opened where it was left, its effect showing: that is what has to be in sight.
-  if (open?.state.dirty) {
-    if (before) {
-      // A glide of ours may still be on its way (the effect was drawn before the card was in place): stopped here, or it
-      // would carry on to where the view no longer counts as ours, and closing would leave it there.
-      stopCameraGlide();
-      moved = { from: before, base: before, to: useCamera.getState().camera };
-    }
-    open.follow();
-    return;
-  }
-  const areas = state.areas[shownOf(state, threadId)?.id ?? ''];
-  let to = from;
-  const least = card.right - card.left > width / 2 ? OPENING.docked : OPENING.beside;
-  for (const [area, smallest] of areas ? ([[areas.reach, least], [areas.now, 0]] as const) : []) {
-    if (!crosses(onScreen(from, area), card)) break;
-    const camera = bringIntoSight(area, from, { width, height, insets, card });
-    if (!camera || camera.zoom < from.zoom * smallest) continue;
-    to = camera;
-    break;
-  }
-  if (to !== from || before) moved = { from, base: to, to };
-  glideCamera(to);
-}
-
-/** The card with the panel closed: the view goes back to where it was, unless the person moved it meanwhile. */
+/** The panel closed: the view goes back to where it was, unless the person moved it meanwhile. */
 export function giveRoomBack(): void {
   const back = viewBefore();
   moved = null;
   if (back) glideCamera(back);
+}
+
+/** The person has looked at a panel. */
+export const seePanel = (id: string): void => void capability?.see(id);
+/** Asks the agent to make a panel again from how the board is now; whether that got there. */
+export const redoPanel = (id: string): Promise<boolean> => capability?.askRedo(id) ?? Promise.resolve(false);
+/** The stored settings of panels whose thread was settled are let go. */
+export function forgetPanels(ids: readonly string[]): void {
+  for (const id of ids) {
+    arrangements.delete(id);
+    adoptedArrangements.delete(id);
+  }
+  useProposals.setState(({ panels }) => ({ panels: Object.fromEntries(Object.entries(panels).filter(([id]) => !ids.includes(id))) }));
+}
+
+/** Opens a panel where it shows (the chrome's side says how); the pins of threads with one do. */
+let opener: (id: string) => void = () => {};
+export function setOpener(next: (id: string) => void): void {
+  opener = next;
+}
+export const openPanel = (id: string): void => opener(id);
+
+/** A thread's panel still to be adopted, for its pin: pressing the pin opens it (`fresh`: nobody has looked). */
+export function usePinPanel(thread: string): { title: string; fresh: boolean; open(): void } | null {
+  const panel = useProposals((state) => state.shelf?.panels.find((one) => one.thread === thread && !one.adopted));
+  return panel ? { title: panel.title, fresh: !panel.seen, open: () => opener(panel.id) } : null;
 }
 
 /** Starts following the host's proposals; returns a function that stops. */
@@ -535,7 +605,7 @@ export function startProposals(): () => void {
     const gone = goneFrom(before, proposals);
     book.forget(gone);
     const panels = gone.length > 0 ? Object.fromEntries(Object.entries(kept).filter(([id]) => !gone.includes(id))) : kept;
-    useProposals.setState({ proposals, panels, version: host.version() });
+    useProposals.setState({ proposals, panels, version: host.version(), shelf: host.shelf() });
     adoptedElsewhere(store, panels, before, proposals, (proposal) => {
       if (open?.proposal.id === proposal.id) void open.settleRest();
     });
@@ -551,8 +621,9 @@ export function startProposals(): () => void {
     capability = null;
     taken = null;
     book.clear();
+    arrangements.clear();
+    adoptedArrangements.clear();
     moved = null;
-    panelNode = null;
-    useProposals.setState({ proposals: [], panels: {}, areas: {}, version: undefined, open: null });
+    useProposals.setState({ proposals: [], panels: {}, shelf: undefined, version: undefined, open: null });
   };
 }

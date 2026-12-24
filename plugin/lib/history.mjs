@@ -27,6 +27,8 @@ import { BlobRef, blobStore, compact, decode } from './blobs.mjs';
 
 export const MERGE_MS = 120_000;
 export const CHECKPOINT_EVERY = 50;
+/** 版本记录一版都没有时，当它比什么时刻都晚记起（拿来和 ISO 时间比先后）。 */
+export const EMPTY_LOG_SINCE = '9999';
 const SNAPSHOT = /^(\d+)\.json$/;
 const KEEP_LOGS = 8; // 缓存最近几个文件解析过的 ops.jsonl
 const snapshotsDir = (state, id) => join(fileDir(state, id), 'snapshots');

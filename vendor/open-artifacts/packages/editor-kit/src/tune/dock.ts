@@ -1,0 +1,296 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 调整面板接到界面外框上，和格式无关的那一半：右上的数、临时的一块里开哪一块、面板什么时候开什么时候关。
+ *
+ * 面板跟着「那一块开没开」走：开着且停在哪一块，就开着哪一块（画面上是它的效果）；块收起、换别的块、换一块，
+ * 就把原来的关掉（效果收起，取值留着）。来新的只改数和点，不叫 `chrome.open`。
+ *
+ * 不碰页面，里头画什么在 `collab/TuneDock.tsx`。
+ */
+import type { CommentThread, PanelShelf, Proposal, ProposalInputs } from '@openartifactsai/runtime';
+import type { Block, Chrome, Mount, Rect } from '../chrome/index.ts';
+import { movedSince, type PanelState } from '../proposals.ts';
+import { panelBody, wishOf, type Redo, type TuneBody } from './body.ts';
+import { firstPanel, keptPanel, pickedOf, tabsOf, tuneCount, type Picked } from './pick.ts';
+
+/** 开着的那一块面板。 */
+export interface DockPanel {
+  state(): PanelState;
+  enabled(control: string, inputs: ProposalInputs): boolean;
+  /** 上一次采纳改的地方现在还是那样。 */
+  stands(): boolean;
+  /** 停着的取值在现在的内容上有没有改动（只算不画）；`null`：这会儿算不出来。 */
+  restChanges(): Promise<boolean | null>;
+  set(control: string, value: unknown): void;
+  preset(inputs: ProposalInputs): void;
+  hold(on: boolean): void;
+  adopt(): void;
+  reset(): void;
+  /** 收起效果，取值留着。 */
+  close(): void;
+}
+
+/** 格式交给接线的东西。 */
+export interface DockSource {
+  /** 面板清单、面板的取值、批注、选中、能不能改，任何一样变了就叫。 */
+  subscribe(changed: () => void): () => void;
+  /** `undefined`：这个宿主没有面板（不摆「调整」）；`null`：还没读到。 */
+  shelf(): PanelShelf | null | undefined;
+  /** 说的是选中那样东西的批注。 */
+  selected(): ReadonlySet<string>;
+  proposal(id: string): Proposal | undefined;
+  threads(): readonly CommentThread[];
+  canEdit(): boolean;
+  canComment(): boolean;
+  /** 内容现在是第几版。 */
+  version(): number | undefined;
+  /** 内容：变了就换一个值。 */
+  content(): unknown;
+  open(id: string): DockPanel | null;
+  /** 人看过这一块了（所有设备上的蓝点都灭）。 */
+  see(id: string): void;
+  /** 请助手照现在的重做；回有没有送到。 */
+  redo(id: string): Promise<boolean>;
+  /** 批注处理掉的面板：停着的取值不要了。 */
+  forget(ids: readonly string[]): void;
+  /** 还没有面板时说的一句话（记成一条要面板的批注并发给助手）；没记成回 `false`。 */
+  wish(text: string): Promise<boolean>;
+  resend(thread: string): void;
+  /** 去那条批注。 */
+  goThread(thread: string): void;
+  /** 弹成小窗时别盖住的地方（页面坐标）。 */
+  avoid?(id: string): Rect | null;
+  /** 不知道采纳写进去没有时说什么。 */
+  unsure: string;
+}
+
+export interface TuneDock {
+  body(): TuneBody;
+  /** 现在开着哪一块面板（块没开、还没有面板时 `null`）。 */
+  current(): string | null;
+  /** `body()` 可能变了就叫。 */
+  watch(changed: () => void): () => void;
+  input(control: string, value: unknown): void;
+  preset(inputs: ProposalInputs): void;
+  hold(on: boolean): void;
+  adopt(): void;
+  reset(): void;
+  redo(): void;
+  thread(thread: string): void;
+  wish(text: string): Promise<boolean>;
+  resend(thread: string): void;
+  /** 打开「调整」这一块，停在 `id` 上。 */
+  open(id?: string): void;
+  destroy(): void;
+}
+
+export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | 'went' | 'motion' | 'state'>, source: DockSource, content: Mount): TuneDock {
+  const watchers = new Set<() => void>();
+  let current: Picked | null = null;
+  /** 上次开着的那一块。 */
+  let last: Picked | null = null;
+  let opened: { id: string; panel: DockPanel } | null = null;
+  /** 交给外框的那一块长什么样：没变不重交。 */
+  let face: string | null = null;
+  let listed: readonly string[] = [];
+  /** 这一页已经告诉过宿主看过了的。 */
+  const seen = new Set<string>();
+  const redos = new Map<string, Redo>();
+  /** 「内容变过没有」照哪份内容、算出来是什么。 */
+  let rest: { id: string; content: unknown; value: boolean | null } | null = null;
+  let sending = false;
+  let updating = false;
+  let again = false;
+  let gone = false;
+
+  const notify = (): void => {
+    for (const watcher of [...watchers]) watcher();
+  };
+  const threadOf = (id: string): CommentThread | undefined => source.threads().find((one) => one.id === id);
+
+  const block: Omit<Block, 'tabs' | 'current'> = {
+    content,
+    pick(id) {
+      const found = source.shelf()?.panels.find((panel) => panel.id === id);
+      if (!found) return;
+      current = pickedOf(found);
+      update();
+    },
+    avoid: () => (current ? (source.avoid?.(current.id) ?? null) : null),
+  };
+
+  const offer = (shelf: PanelShelf | null): void => {
+    const tabs = tabsOf(shelf?.panels ?? []);
+    const next = JSON.stringify([tabs, current?.id]);
+    if (next === face) return;
+    face = next;
+    chrome.block('tune', { ...block, tabs, ...(current ? { current: current.id } : {}) });
+  };
+
+  const close = (): void => {
+    const was = opened;
+    opened = null;
+    was?.panel.close();
+  };
+
+  /** 「内容变过」要不要重算：面板给了以后内容动过、人没在拨、也不是停在立着的采纳上时才算。 */
+  const lookAtRest = (): void => {
+    if (!opened) return;
+    const { id, panel } = opened;
+    const proposal = source.proposal(id);
+    if (!proposal) return;
+    const state = panel.state();
+    if (state.busy || state.dirty) return;
+    if (!movedSince(proposal, source.version()) || (state.adopted !== null && panel.stands())) {
+      rest = { id, content: source.content(), value: false };
+      return;
+    }
+    const of = source.content();
+    if (rest?.id === id && rest.content === of) return;
+    const mine = (rest = { id, content: of, value: rest?.id === id ? rest.value : null });
+    void panel.restChanges().then((value) => {
+      if (rest !== mine) return;
+      // 这会儿算不出来：下回有动静再算。
+      if (value === null) rest = { ...mine, content: Symbol('again') };
+      else if (mine.value !== value) {
+        mine.value = value;
+        notify();
+      }
+    });
+  };
+
+  const once = (): void => {
+    const shelf = source.shelf();
+    if (shelf === undefined) {
+      close();
+      current = null;
+      chrome.assistant({ tune: null, comments: { count: 0 } });
+      if (face !== null) chrome.block('tune', null);
+      face = null;
+      return;
+    }
+    const panels = shelf?.panels ?? [];
+    if (shelf) {
+      const now = panels.map((panel) => panel.id);
+      const resolved = listed.filter((id) => !now.includes(id) && threadOf(source.proposal(id)?.thread ?? '')?.status === 'resolved');
+      if (resolved.length > 0) source.forget(resolved);
+      listed = now;
+    }
+    const open = chrome.state.get().block === 'tune';
+    current = (open ? keptPanel(current, panels) : null) ?? firstPanel(panels, { selected: source.selected(), last });
+    // 先收起上一块，再开这一块：同时最多一块画着效果。
+    if (opened && (!open || opened.id !== current?.id)) close();
+    if (open && current && !opened) {
+      const panel = source.open(current.id);
+      if (panel) opened = { id: current.id, panel };
+      last = current;
+    }
+    chrome.assistant({ tune: tuneCount(shelf), comments: { count: 0 } });
+    offer(shelf);
+    if (opened) {
+      const found = panels.find((panel) => panel.id === opened!.id);
+      if (found && !found.seen && !seen.has(found.id)) {
+        seen.add(found.id);
+        source.see(found.id);
+      }
+    }
+    lookAtRest();
+  };
+
+  /** 办事途中又有变化（开面板本身就会改状态）：办完再看一遍，不叠着办。 */
+  function update(): void {
+    if (gone) return;
+    if (updating) {
+      again = true;
+      return;
+    }
+    updating = true;
+    try {
+      let rounds = 0;
+      do {
+        again = false;
+        once();
+      } while (again && (rounds += 1) < 8);
+    } finally {
+      updating = false;
+    }
+    notify();
+  }
+
+  const stops = [source.subscribe(update), chrome.state.subscribe(update)];
+  update();
+
+  return {
+    body() {
+      const shelf = source.shelf();
+      if (!shelf) return { kind: 'loading' };
+      if (shelf.panels.length === 0) {
+        return { kind: 'empty', wish: sending ? { thread: null, state: 'sending' } : wishOf(source.threads(), shelf), readOnly: !source.canComment() };
+      }
+      const proposal = opened && source.proposal(opened.id);
+      if (!opened || !proposal) return { kind: 'loading' };
+      const { id, panel } = opened;
+      return panelBody({
+        proposal,
+        thread: threadOf(proposal.thread),
+        state: panel.state(),
+        stands: panel.stands(),
+        restChanges: rest?.id === id ? rest.value : null,
+        version: source.version(),
+        redo: redos.get(id) ?? 'idle',
+        canEdit: source.canEdit(),
+        unsure: source.unsure,
+        enabled: (control, inputs) => panel.enabled(control, inputs),
+      });
+    },
+    current: () => opened?.id ?? null,
+    watch(changed) {
+      watchers.add(changed);
+      return () => watchers.delete(changed);
+    },
+    input: (control, value) => opened?.panel.set(control, value),
+    preset: (inputs) => opened?.panel.preset(inputs),
+    hold(on) {
+      chrome.motion.hold(on);
+      opened?.panel.hold(on);
+    },
+    adopt: () => opened?.panel.adopt(),
+    reset: () => opened?.panel.reset(),
+    redo() {
+      const id = opened?.id;
+      if (!id || redos.get(id) === 'sending') return;
+      redos.set(id, 'sending');
+      notify();
+      void source.redo(id).catch(() => false).then((sent) => {
+        redos.set(id, sent ? 'sent' : 'failed');
+        notify();
+      });
+    },
+    thread(thread) {
+      // 先让位（窄的时候收掉这一块），再去那条批注。
+      chrome.went();
+      source.goThread(thread);
+    },
+    async wish(text) {
+      sending = true;
+      notify();
+      try {
+        return await source.wish(text);
+      } finally {
+        sending = false;
+        update();
+      }
+    },
+    resend: (thread) => source.resend(thread),
+    open(id) {
+      chrome.open('tune', id);
+    },
+    destroy() {
+      for (const stop of stops) stop();
+      close();
+      gone = true;
+      watchers.clear();
+      chrome.block('tune', null);
+    },
+  };
+}

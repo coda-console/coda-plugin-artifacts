@@ -41,12 +41,6 @@ export const FRESH_MS = 3200;
 /** 正文右边给批注气泡留的白（像素）：窄屏、宽屏（样式表里用作变量）。 */
 export const GUTTER = { narrow: 34, wide: 56 };
 
-/**
- * 带面板的气泡在宽屏上放右边一列，正文让开它：`lane` 是那一列（样式表里是 --md-card-lane），让开后正文不足 `text` 像素就改为贴底、正文不挪。
- * `left`：这种宽度下正文左边的留白（样式表里 620 像素起是 40）。
- */
-export const BESIDE = { lane: 346, left: 40, text: 280 };
-
 /** 看效果时删掉的内容怎么画：'gap' 在接缝上画一小截短线，'struck' 把原文划掉留在原处。 */
 export const DELETED: 'gap' | 'struck' = 'gap';
 

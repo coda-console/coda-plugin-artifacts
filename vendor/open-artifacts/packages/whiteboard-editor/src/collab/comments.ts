@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；气泡里的方案面板（useThreadPanels）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -39,8 +39,7 @@ import { useTool } from '../state/tool.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor } from './comment-places.ts';
 import { currentSight } from './current-view-context.ts';
 import { noteHanded } from '../services/agent.ts';
-import { makeRoom } from './proposal-panel.ts';
-import { useProposalArea, useProposalPanels } from './proposals.tsx';
+import { openPanel, usePinPanel } from './proposal-panel.ts';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
@@ -114,10 +113,9 @@ const createBoardComments = () => createComments<BoardAnchor>({
   handing: (send) => noteHanded(send),
   // The card's ⋯ menu: "回到这条之前" once the agent has written for the thread.
   useThreadItems: (thread) => useRestoreItems(thread, () => boardComments.store.getState().setActive(null)),
-  // Under the agent's message: the panels of the proposals it left on the thread.
-  useThreadPanels: (thread) => useProposalPanels(thread),
-  usePanelArea: (threadId) => useProposalArea(threadId),
-  onPanelPlaced: (threadId, card) => makeRoom(threadId, card),
+  // A thread with a panel to adopt: its pin opens the panel, and so does the small card in the thread.
+  usePinPanel: (threadId) => usePinPanel(threadId),
+  openPanel: (id) => openPanel(id),
   noun: 'board',
   maxThreads: MAX_THREADS,
   // The whole board: no pin; written from the "All comments" panel.

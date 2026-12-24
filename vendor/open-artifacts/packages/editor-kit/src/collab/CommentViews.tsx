@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；某句话下面可以放编辑器自己的面板（适配器的 useThreadPanels），窄屏上这时回复框收成一个按钮；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -27,9 +27,7 @@ import { NearCard, type NearSpot } from './NearCard.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
 import { openMessageCount, queuedNote, type CommentsController } from './comments.ts';
-import { PanelAnswer } from './TunePanel.tsx';
-import { flushSync } from 'react-dom';
-import { CARD_WIDTH, commentListRoom, panelCardSize, panelDocked, placePanelCard, type Rect } from './comment-layout.ts';
+import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
 import { sendingTo, threadLine, unsentThreads } from './talk.ts';
@@ -302,26 +300,19 @@ export interface CommentPopoverProps {
   pin?: PinBox;
   /** …or with its top-left corner here (a page that marks its threads itself). */
   corner?: Point;
-  /** The surface it is kept inside (px, from the layer's top-left corner). `docked`: see comment-layout.ts. */
-  viewport: Size & { docked?: boolean };
+  /** The surface it is kept inside (px, from the layer's top-left corner). */
+  viewport: Size;
   /** Its width (px; default 330). */
   width?: number;
-  /**
-   * Coda Artifacts: the card holds a panel that changes what is under it. The card then takes more room, keeps off `area`
-   * (`null`: not known; `'pending'`: about to be, the card waits unseen) and stays where it opened while things move.
-   */
-  panel?: { area: Rect | null | 'pending'; /** Kept clear above it (px). */ top?: number; onPlaced?(card: Rect): void };
   onEscape(): void;
   /** A function gets the height the card may take, and the popover keeps to it. */
   children: ReactNode | ((maxHeight: number) => ReactNode);
 }
 
 
-export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WIDTH, panel, onEscape, children }: CommentPopoverProps): ReactNode {
+export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WIDTH, onEscape, children }: CommentPopoverProps): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
-  /** Where a card with a panel was put, for this size of the surface. */
-  const [held, setHeld] = useState<{ left: number; top: number; size: string } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -330,9 +321,7 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const surface = { ...viewport, ...(panel?.top !== undefined ? { top: panel.top } : {}) };
-  const roomy = panel ? panelCardSize(surface) : null;
-  const width = roomy?.width ?? Math.max(0, Math.min(wanted, viewport.width - 2 * EDGE));
+  const width = Math.max(0, Math.min(wanted, viewport.width - 2 * EDGE));
   let left: number;
   let top: number;
   let maxHeight: number | undefined;
@@ -351,50 +340,6 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     top = Math.max(EDGE, Math.min(top, viewport.height - EDGE - height));
     if (typeof children === 'function') maxHeight = cardMaxHeight(pin, viewport);
   }
-  const size = `${viewport.width}x${viewport.height}${panelDocked(surface) ? 'd' : ''}`;
-  const spot = panel && roomy && height > 0 ? (held?.size === size ? held : panel.area === 'pending' ? null : placePanelCard({ width, height }, surface, { left, top }, panel.area)) : null;
-  if (roomy) {
-    maxHeight = roomy.maxHeight;
-    // Growing (a line of words), a card at the bottom grows upward; it never leaves the surface.
-    if (spot) ({ left, top } = placePanelCard({ width, height }, surface, spot, null));
-  }
-  // Coda Artifacts: what still draws here under the chrome (cards with a panel) closes like the chrome's own layer:
-  // one Escape, wherever the focus is, before the list or anything else.
-  const chrome = useNearChrome();
-  const dismiss = useRef(onEscape);
-  dismiss.current = onEscape;
-  useEffect(() => {
-    const view = ref.current?.ownerDocument.defaultView;
-    if (!chrome || !view) return;
-    // 窄的时候「全部批注」占着底下：先收掉，再去那一处（和贴着出的气泡一样）。
-    if (!chrome.layout.get().wide && chrome.state.get().block === 'comments') chrome.went();
-    const take = (event: Event): boolean => {
-      if (event.defaultPrevented) return false;
-      event.preventDefault();
-      dismiss.current();
-      return true;
-    };
-    // Keys pressed inside the comments' own layers never reach the page: those layers pass Escape on.
-    const relayed = (event: Event): void => {
-      take(event);
-    };
-    const pressed = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || isComposingKey(event)) return;
-      if (event.target instanceof view.Element && event.target.closest('[role="menu"], [role="listbox"]')) return;
-      if (take(event)) event.stopImmediatePropagation();
-    };
-    view.addEventListener('ca-escape', relayed);
-    view.addEventListener('keydown', pressed, true);
-    return () => {
-      view.removeEventListener('ca-escape', relayed);
-      view.removeEventListener('keydown', pressed, true);
-    };
-  }, [chrome]);
-  useLayoutEffect(() => {
-    if (!spot || held?.size === size) return;
-    setHeld({ left: spot.left, top: spot.top, size });
-    if (!held) panel?.onPlaced?.({ left, top, right: left + width, bottom: top + height });
-  });
   // Unmeasured, it is see-through rather than hidden: a hidden textarea can't take focus.
   const style: CSSProperties & { '--comment-card-room'?: string } = {
     position: 'absolute',
@@ -403,7 +348,7 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     width,
     pointerEvents: 'auto',
     ...(maxHeight === undefined ? {} : { maxHeight, '--comment-card-room': `${maxHeight}px`, display: 'flex', flexDirection: 'column' }),
-    ...(height && (!panel || spot) ? {} : { opacity: 0, pointerEvents: 'none' }),
+    ...(height ? {} : { opacity: 0, pointerEvents: 'none' }),
   };
   return (
     <div
@@ -436,6 +381,7 @@ function PinButton({
   faded = false,
   aside = false,
   screenTransform = false,
+  opens,
   ...handlers
 }: {
   pin: PinBox;
@@ -450,6 +396,8 @@ function PinButton({
   /** Out of the way for now (see {@link CommentPinsProps.aside}). */
   aside?: boolean;
   screenTransform?: boolean;
+  /** Coda Artifacts: what pressing it opens, when not the card (marked for scripts: `data-opens`). */
+  opens?: string;
   onClick?(event: ReactMouseEvent<HTMLButtonElement>): void;
   onPointerDown?(event: ReactPointerEvent<HTMLButtonElement>): void;
   onPointerMove?(event: ReactPointerEvent<HTMLButtonElement>): void;
@@ -477,6 +425,7 @@ function PinButton({
     <button
       type="button"
       data-comment-pin={pinId}
+      data-opens={opens}
       // 按图钉不算“点旁边”：开着的那张卡片由图钉自己收、换。
       data-ca-keep=""
       data-comment-parked={parked ? '' : undefined}
@@ -491,6 +440,20 @@ function PinButton({
       {/* A surface-colored backing makes the translucent avatar opaque, so it reads the same on the accent (draft) pin as on a plain one. */}
       <span className="flex rounded-full bg-surface-1">{avatar}</span>
     </button>
+  );
+}
+
+/** Coda Artifacts: the mark on the pin of a thread whose panel is to be adopted; a dot while nobody has looked. */
+export function TuneMark({ fresh }: { fresh: boolean }): ReactNode {
+  return (
+    <>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden className="m-[3px]">
+        <path d="M2.5 5h5.7M12.3 5h1.2M2.5 11h1.2M7.8 11h5.7" />
+        <circle cx="10.2" cy="5" r="1.9" />
+        <circle cx="5.7" cy="11" r="1.9" />
+      </svg>
+      {fresh ? <span aria-hidden data-tune-fresh="" className="absolute -top-px -right-px size-[7px] rounded-full bg-fill-accent" /> : null}
+    </>
   );
 }
 
@@ -576,10 +539,6 @@ export interface CommentPinsProps<A> {
   lift?(by: number): void;
 }
 
-const screenRect = (camera: Camera, box: Box): Rect => {
-  const { left, top, width, height } = screenBox(camera, box);
-  return { left, top, right: left + width, bottom: top + height };
-};
 
 interface Anchored<A> {
   key: string;
@@ -606,7 +565,6 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   const on = comments.store((s) => s.on);
   const showResolved = comments.store((s) => s.showResolved);
   const listOpen = comments.store((s) => s.listOpen);
-  const panelArea = comments.adapter.usePanelArea?.(active);
   const chrome = useNearChrome();
   // A dragged pin's offset from its place.
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -679,8 +637,6 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
     const box = pinBox(screen, viewport);
     return { left: box.left, top: box.top, width: PIN, height: PIN };
   };
-  // A card with a panel stays beside what the panel changes.
-  const nearby = panelArea === undefined ? chrome : null;
 
   return (
     <>
@@ -741,20 +697,19 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
             />
           </div>
         ) : null}
-        {open && nearby ? (
-          <NearCard key={open.key} chrome={nearby} at={spotAt(open.screen)} about={open.key} onClose={() => select(null)} reveal={lift}>
+        {open && chrome ? (
+          <NearCard key={open.key} chrome={chrome} at={spotAt(open.screen)} about={open.key} onClose={() => select(null)} reveal={lift}>
             {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
           </NearCard>
         ) : null}
-        {open && !nearby ? (
+        {open && !chrome ? (
           <CommentPopover
             key={open.key}
             pin={pinBox(open.screen, viewport)}
             viewport={cardViewport}
-            panel={panelArea === undefined ? undefined : { area: panelArea === null || panelArea === 'pending' ? panelArea : screenRect(camera, panelArea), top: insets?.top, onPlaced: (card) => comments.adapter.onPanelPlaced?.(open.key, card) }}
             onEscape={() => select(null)}
           >
-            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} foldReply={panelArea !== undefined && panelDocked(cardViewport)} />}
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
           </CommentPopover>
         ) : null}
         {kept.map((one) => (
@@ -839,6 +794,7 @@ function ThreadPin<A>({
   /** The last press was a drag: the click that follows it does nothing. */
   const dragged = useRef(false);
   const resolved = thread.status === 'resolved';
+  const panel = comments.adapter.usePinPanel?.(thread.id) ?? null;
   const dropUnmoved = (): void => {
     const p = press.current;
     press.current = null;
@@ -852,12 +808,13 @@ function ThreadPin<A>({
       pinId={thread.id}
       pin={box}
       screenTransform={screenTransform}
-      avatar={avatar}
-      expanded={expanded}
+      avatar={panel ? <TuneMark fresh={panel.fresh} /> : avatar}
+      opens={panel ? 'tune' : undefined}
+      expanded={panel ? false : expanded}
       faded={detached}
       aside={aside}
-      label={`批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
-      title={detached ? '批注指向的内容已移除' : thread.label}
+      label={panel ? `调整 · ${panel.title}` : `批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
+      title={panel ? panel.title : detached ? '批注指向的内容已移除' : thread.label}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         press.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -894,6 +851,8 @@ function ThreadPin<A>({
         // Only the click that ends a drag is the drag's: Enter or Space on the pin (no pointer, `detail` 0) opens it.
         if (wasDrag && event.detail !== 0) return;
         const state = comments.store.getState();
+        // 开着的气泡先收（图钉带 `data-ca-keep`，外框不替它收）：和气泡里那张小卡片一样。
+        if (panel) return state.setActive(null), panel.open();
         state.setActive(state.active === thread.id ? null : thread.id);
       }}
     />
@@ -953,8 +912,6 @@ export interface ThreadCardProps<A> {
   state?: AnchorState;
   /** The comments scroll past this height; the reply box stays under them. */
   maxHeight?: number;
-  /** Coda Artifacts: the reply box starts as a button in the panel's own row (a small screen has better use for its height). */
-  foldReply?: boolean;
   /** The close button (default: closes the card). */
   onClose?(): void;
 }
@@ -981,10 +938,8 @@ function ThreadHead({ id, where, children }: { id: string; where: string; childr
 
 const CloseButton = ({ onClick }: { onClick(): void }): ReactNode => <Button variant="ghost" iconOnly aria-label="关闭" data-cds-part="close" icon={<Icon name="X" size="sm" />} onClick={onClick} />;
 
-function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldReply = false, onClose }: ThreadCardProps<A>): ReactNode {
+function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose }: ThreadCardProps<A>): ReactNode {
   const [confirming, setConfirming] = useState(false);
-  /** The folded reply box was opened. */
-  const [answering, setAnswering] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   // Words and what is on its way live in the store: they outlast the card.
   const opened = comments.store((s) => (s.editing?.thread === thread.id ? s.editing.message : null));
@@ -1018,18 +973,8 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
   /** The line goes under the last thing a person said. */
   const lined = line ? thread.messages.findLast((m) => m.author.kind === 'person')?.id : undefined;
   const extraItems = comments.adapter.useThreadItems?.(thread) ?? [];
-  const drawn = comments.adapter.useThreadPanels?.(thread) ?? [];
   const openPanel = comments.adapter.openPanel;
-  const panels = openPanel ? [] : drawn;
   const cards = openPanel ? panelCards.filter((panel) => panel.thread === thread.id) : [];
-  const folded = foldReply && commenting && panels.length > 0 && !answering && reply === '' && !replying;
-  const answer = useMemo(() => (folded ? () => {
-    // In the same press: a phone raises its keyboard only for a focus the finger asked for.
-    flushSync(() => setAnswering(true));
-    field.current?.focus({ preventScroll: true });
-  } : null), [folded]);
-  const under = (id: string | null): ReactNode =>
-    panels.filter((panel) => (id === null ? !thread.messages.some((message) => message.id === panel.after) : panel.after === id)).map((panel) => <PanelAnswer.Provider key={panel.key} value={answer}>{panel.node}</PanelAnswer.Provider>);
 
   /** The edit box in place of a message's words, while it is open or holds changed ones. */
   const editor = (message: CommentMessage): ReactNode => {
@@ -1089,7 +1034,6 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
             ) : null}
           </div>
         </div>
-        {under(message.id)}
       </Fragment>
     );
   };
@@ -1115,7 +1059,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
         </ThreadHead>
       }
       reply={
-        commenting && !folded && (
+        commenting && (
           <ReplyField>
             <CdsComposer
               textareaRef={field}
@@ -1138,7 +1082,6 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, foldRepl
     >
       <div className="cds-talk-messages">
         {thread.messages.map((message, n) => row(message, n === 0))}
-        {under(null)}
         {resolved ? (
           <span className="cds-talk-meta" data-cds-part="resolved-mark">
             这条批注已处理。

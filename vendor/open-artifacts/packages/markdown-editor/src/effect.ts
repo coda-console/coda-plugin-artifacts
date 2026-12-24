@@ -248,11 +248,14 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
   let cover: (() => DOMRect | null) | null = null;
   let looking = 0;
 
-  /** 眼前没盖住的那一段（屏幕坐标）。 */
+  /** 眼前没盖住的那一段（屏幕坐标）：浮着的左上右上、底边（界面外框写的 `--ca-covered-*`）和小窗盖着的都不算。 */
   const sight = (box: DOMRect): { top: number; bottom: number } => {
+    const style = getComputedStyle(page);
+    const covered = (side: 'top' | 'bottom'): number => parseFloat(style.getPropertyValue(`--ca-covered-${side}`)) || 0;
+    const [from, to] = [box.top + covered('top'), box.bottom - covered('bottom')];
     const over = cover?.();
-    const bottom = over && over.left < box.right && over.right > box.left && over.top > box.top + 60 ? Math.min(box.bottom, over.top) : box.bottom;
-    return { top: box.top, bottom };
+    const bottom = over && over.left < box.right && over.right > box.left && over.top > from + 60 ? Math.min(to, over.top) : to;
+    return { top: from, bottom };
   };
   const hint = (where: 'above' | 'below' | null, box: DOMRect, go: () => void): void => {
     chip.hidden = where === null;

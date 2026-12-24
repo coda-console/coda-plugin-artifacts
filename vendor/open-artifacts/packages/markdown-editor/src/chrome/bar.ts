@@ -21,6 +21,8 @@ export interface Facts {
   talking: boolean;
   /** 能不能说一句。 */
   say: boolean;
+  /** 选着的那段字有面板可调。 */
+  panel: boolean;
   /** iPhone 的摆法。 */
   touch: boolean;
   /** 快捷键照 Mac 写。 */
@@ -39,7 +41,8 @@ export type Wish =
   | { do: 'redo' }
   | { do: 'copy' }
   | { do: 'find' }
-  | { do: 'say' };
+  | { do: 'say' }
+  | { do: 'panel' };
 export type Send = (wish: Wish) => void;
 
 const LEVELS = [{ value: '0', label: '正文' }, { value: '1', label: '一级' }, { value: '2', label: '二级' }, { value: '3', label: '三级' }];
@@ -113,6 +116,6 @@ export function selectionTools(facts: Facts, send: Send): Omit<Selection, 'rect'
   if (!facts.picked) return null;
   const copy: Act = { kind: 'act', id: 'copy', label: '复制', icon: 'copy', run: () => send({ do: 'copy' }) };
   const tools: Groups = !facts.editing ? [[copy]] : facts.format && !facts.touch ? [[boldOf(facts.format, send), linkOf(facts.format, send)]] : [];
-  if (tools.length === 0 && !facts.say) return null;
-  return { tools, ...(facts.say ? { say: () => send({ do: 'say' }) } : {}) };
+  if (tools.length === 0 && !facts.say && !facts.panel) return null;
+  return { tools, ...(facts.panel ? { panel: () => send({ do: 'panel' }) } : {}), ...(facts.say ? { say: () => send({ do: 'say' }) } : {}) };
 }
