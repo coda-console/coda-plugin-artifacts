@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时和预览旧版本时不画标记；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -105,10 +105,10 @@ export function CommentPins() {
   // A dragged pin lands on the element under its tip, at that point.
   const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, seenBoard().elements, shownMeasures(), board.zoom), [board.zoom]);
 
-  if (hidden || previewing) return null;
+  if (previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} aside={tuning} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} aside={tuning || hidden} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
     </div>
   );
 }

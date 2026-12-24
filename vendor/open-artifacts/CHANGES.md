@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：「显示批注标记」搬到右上，一颗眼睛
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`icons.ts`、`styles.ts`、`index.ts`、`README.md` | 右上最左加眼睛按钮（睁开／带斜线），名字那一层去掉开关。左上不压右上：名字和那句话挤的时候省略，「重试」留在框里。 |
+| `editor-kit/src/collab/comments.ts` | 从列表点开已经开着的那一条也算点开，藏着的标记回来。 |
+| `markdown-editor/src/chrome/talk.tsx`、`chrome/editor.ts`、`document.tsx`、`main.ts` | 有可藏的标记或正藏着时才交开关。 |
+| `whiteboard-editor/src/chrome/talk.tsx`、`collab/CommentPins.tsx` | 同上；藏起来时只藏标记，开着的气泡留着。 |
+
 ## 2026-12-24：恢复和批注发送绑定发起时的内容
 
 - `runtime/src/capabilities.ts`、`editor-kit/src/collab/version-viewer.ts`、`whiteboard-editor/src/services/old-version.ts`：恢复使用同一份列表返回的版本和版本头。

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。从列表再点开着的那一条也算点开。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -940,6 +940,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       // Coda Artifacts: opening a thread does not turn comment mode on: a board in that mode cannot be worked on, and
       // the frame's bottom row has nothing to leave it with.
       if (thread.status === 'resolved' && !store.getState().showResolved) store.getState().setShowResolved(true);
+      // Coda Artifacts: asking for the thread that is already open still counts as opening it (hidden marks come back on that, see
+      // showMarksForComments).
+      if (store.getState().active === thread.id) store.setState({ active: null });
       controller.reveal(thread);
     },
     viewerName: () => adapter.viewerName?.() || '你',

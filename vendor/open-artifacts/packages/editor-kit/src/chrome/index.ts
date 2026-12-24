@@ -163,7 +163,7 @@ export interface Chrome {
   /** 常驻在右边的一列（图片的图层和属性）；有它时临时的一块停下面。 */
   side(panel: { width: number; content: Mount } | null): void;
   versions(list: Versions | null): void;
-  /** 名字那一层里的「显示批注标记」。 */
+  /** 右上那颗眼睛：`on` 是标记看得见。内容上没有可藏的标记又没藏着时交 null；看旧版本时外框自己不摆。 */
   marks(toggle: { on: boolean; toggle(): void } | null): void;
   /** 打开一块（角上的标记、批注里的面板卡片）；再开同一块不关。 */
   open(block: BlockId, tab?: string): void;

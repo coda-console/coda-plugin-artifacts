@@ -1132,7 +1132,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   assert.ok(!(await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('home/docs/用户旅程.board.json'), '现在开着的不该在最近里');
   await sleep(500);
   // 白板的名字那一层：上面列着版本，下面是两条动作。
-  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions')).map((one) => one.dataset.id)`), ['browse', 'marks']);
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions')).map((one) => one.dataset.id)`), ['browse']);
   await until('列着这块白板的版本', () => ev(`document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-versions [data-id]').length > 0`));
   await shot('switch-1-board');
   await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
@@ -1568,11 +1568,13 @@ async function menu(label) {
   await corners();
   if (label === '全部批注') return click('.ca-chrome .cc-tr [data-id="comments"]');
   if (label === '调整') return click('.ca-chrome .cc-tr [data-id="tune"]');
+  if (label === '隐藏批注标记') return click(EYE);
   await click('.ca-chrome .cc-tl [data-opens="name"]');
-  const id = { 换一个文件: 'browse', 隐藏批注标记: 'marks' }[label];
-  await click(`.ca-chrome [data-layer="name"] [data-id="${id}"]`);
-  if (label === '隐藏批注标记') await frame.key('Escape'); // 开关不收层
+  await click(`.ca-chrome [data-layer="name"] [data-id="${{ 换一个文件: 'browse' }[label]}"]`);
 }
+const EYE = '.ca-chrome .cc-tr [data-id="marks"]';
+/** 右上那颗眼睛现在叫什么；不在就是 null。 */
+const eye = () => ev(`(() => { const node = document.querySelector('${EYE}'); return node?.getClientRects().length ? node.getAttribute('aria-label') : null; })()`);
 /** 名字那一层里的版本，新的在前：点开、收起。 */
 async function versionRows(count = 2) {
   if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
@@ -1677,9 +1679,7 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   await menu('隐藏批注标记');
   await until('标记藏起来', () => ev(`getComputedStyle(${ALL}('[data-mark]')[0]).visibility === 'hidden'`));
   await corners();
-  await click('.ca-chrome .cc-tl [data-opens="name"]');
-  assert.equal(await ev(`document.querySelector('.ca-chrome [data-layer="name"] [data-id="marks"]').getAttribute('aria-checked')`), 'false');
-  await frame.key('Escape');
+  assert.equal(await eye(), '显示批注标记');
   await menu('隐藏批注标记');
   await until('标记回来', () => ev(`getComputedStyle(${ALL}('[data-mark]')[0]).visibility === 'visible'`));
 
@@ -1692,6 +1692,79 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   await menu('全部批注');
   await until('列表', async () => (await each('[data-comments-panel]')).length === 1);
   assert.ok((await each('[data-comments-panel]'))[0].includes('已处理 1'));
+});
+check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏掉再从列表点开那一条，标记和眼睛都回来；按它不收气泡、不抢打字的焦点', async () => {
+  const name = await open(SAMPLE);
+  await corners();
+  assert.equal(await eye(), null, '一条批注都没有，不该有眼睛');
+  // 正在写第一条：还没有可藏的。
+  await pick('周五发内测');
+  await say();
+  await write('改成下周一行不行？');
+  assert.equal(await eye(), null, '在写的那一条不算');
+  await click('[data-cds-part=send]');
+  const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft'));
+  await corners();
+  await until('眼睛出来', async () => (await eye()) === '隐藏批注标记');
+  await fold();
+
+  const visibility = (of = id) => ev(`(() => { const mark = ${ALL}('[data-mark="${of}"]')[0]; return mark ? getComputedStyle(mark).visibility : null; })()`);
+  // 气泡开着时按眼睛：只藏标记，气泡留着。
+  await pressMark(id);
+  await until('气泡', async () => (await cards()).length === 1);
+  await corners();
+  await click(EYE);
+  await until('藏起来', async () => (await visibility()) === 'hidden');
+  assert.equal(await eye(), '显示批注标记');
+  assert.equal((await cards()).length, 1, '按眼睛不该收气泡');
+  await shot('eye-hidden');
+  // 开着的还是这一条，从列表再点它一次：标记和眼睛回来。
+  await menu('全部批注');
+  await click(`[data-comments-panel] [data-comment-row="${id}"]`);
+  await until('标记回来', async () => (await visibility()) === 'visible');
+  await corners();
+  assert.equal(await eye(), '隐藏批注标记');
+  if (await each('[data-comments-panel]').then((all) => all.length)) await closeList();
+  await fold();
+
+  // 在气泡里写着回复时按眼睛：字和焦点都不动。
+  await pressMark(id);
+  await click('[data-comment-card] textarea');
+  await write('那就');
+  await corners();
+  await click(EYE);
+  await until('又藏起来', async () => (await visibility()) === 'hidden');
+  await write('下周一');
+  assert.deepEqual(await each('[data-comment-card] textarea', '(node) => node.value'), ['那就下周一']);
+  await ev(`(() => { const box = ${ALL}('[data-comment-card] textarea')[0]; box.select(); })()`);
+  await frame.key('Backspace');
+  await fold();
+
+  // 藏着时助手回了话：标记不自己冒出来。
+  await artifact('reply', { file: name, thread: id, text: '可以，我改成下周一。' });
+  await corners();
+  await menu('全部批注');
+  await until('列表里看到回复', async () => (await each('[data-comments-panel] [data-comment-row]')).some((one) => one.includes('可以，我改成下周一')));
+  await closeList();
+  assert.equal(await visibility(), 'hidden');
+  assert.equal(await eye(), '显示批注标记');
+
+  // 处理掉：没有标记可藏，藏着的眼睛还在；显示出来以后才收走。
+  await artifact('resolve', { file: name, thread: id });
+  await until('标记收走', async () => (await markIds()).length === 0);
+  await corners();
+  assert.equal(await eye(), '显示批注标记', '藏着时眼睛得在，不然回不去');
+  await click(EYE);
+  await until('眼睛收走', async () => (await eye()) === null);
+
+  // 带面板的那种滑杆形标记也算：只有它一个，眼睛照样出、照样藏得住。
+  const { thread } = await artifact('propose', { file: name, at: '周三冻结接口', say: '给你一块面板', ...PANEL });
+  await corners();
+  await until('滑杆形标记出来，眼睛也出来', async () => (await visibility(thread)) === 'visible' && (await eye()) === '隐藏批注标记');
+  await click(EYE);
+  await until('滑杆形标记藏了', async () => (await visibility(thread)) === 'hidden' && (await eye()) === '显示批注标记');
+  await click(EYE);
+  await until('滑杆形标记回来', async () => (await visibility(thread)) === 'visible');
 });
 
 if (IOS) check('gutter', '手机右边的留白：有、没有各拍一张，给人挑', async () => {
