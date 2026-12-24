@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -84,6 +84,7 @@ import { maybeSession } from './session.ts';
 import { groupKeyStep } from './group-keys.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
 import { setCamera, zoomStep, zoomTo } from './viewport.ts';
+import { backToNow, lookingBack, pickOld, useLookingBack } from '../state/looking-back.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Pure key readers                                                         */
@@ -561,6 +562,10 @@ export function installKeyboard(): () => void {
     if (event.defaultPrevented || isComposingKey(event)) return;
     const target = event.target;
     const selection = useSelection.getState();
+    if (lookingBack()) {
+      oldVersionKeys(event, panner);
+      return;
+    }
     const history = undoKeyCommand(event);
     const field = fieldFactsOf(target);
     const undoHeld = field !== undefined && !fieldTakesUndo(field);
@@ -768,6 +773,31 @@ export function installKeyboard(): () => void {
     document.removeEventListener('visibilitychange', onVisibility);
     onBlur();
   };
+}
+
+/**
+ * Keys while an old version is looked at: moving the view, and Escape (lets
+ * go of what is picked, then back to the board as it is now). The others do
+ * nothing; undo says why.
+ */
+function oldVersionKeys(event: KeyboardEvent, panner: ReturnType<typeof createArrowPanner>): void {
+  const target = event.target;
+  if (isTypingTarget(target) || isChromePopupTarget(target)) return;
+  const history = undoKeyCommand(event);
+  const zoom = zoomKeyCommand(event, usePreferences.getState().letterKeys);
+  if (history) (history === 'undo' ? undo : redo)();
+  else if (zoom === 'actual') zoomTo(1);
+  else if (zoom === 'in' || zoom === 'out') zoomStep(zoom === 'in' ? 1 : -1);
+  else if (zoom) fitBoard();
+  else if (event.key === 'Escape') {
+    if (keepsOwnEscape(target)) return;
+    if (useLookingBack.getState().picked.length > 0) pickOld([]);
+    else backToNow();
+  } else if (isChromeTarget(target) || hasMod(event) || event.altKey) return;
+  else if (event.key === ' ') useTool.getState().setHandOverride(true);
+  else if (arrowKeyDirection(event.key)) panner.press(event.code, event.key, event.shiftKey);
+  else return;
+  event.preventDefault();
 }
 
 /**

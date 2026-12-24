@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉白板计时器（TimerEndGlow）和视频压缩提示（VideoShrinkNotice）；卸载时立即停止本次启动，移除延迟停止计时器。看旧版本时，跟着现在的白板走的那些不挂，换成旧版本上的框。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Whiteboard editor: connects to the host, starts live sync, and lays
  * out the board surface with its floating chrome.
@@ -11,7 +11,9 @@
  *       overlay (screen units)       SelectionOverlay, CollabOverlay
  *   BoardPill, BoardFoot, SelectionBar, LinkCard, CollabChrome,
  *   FollowAgentBanner, FindBar, GestureNotice,
- *   VersionHistory                   the history panel and a past version's preview
+ *   VersionHistory                   the history panel and the bar over an old version
+ * An old version (state/looking-back.ts) is drawn by the same surface; then OldVersionMarks stands in for what marks the
+ * board as it is now, and the chrome that works on it is away.
  * .wb-veil                           over the board until its first view settles
  * ```
  */
@@ -26,11 +28,13 @@ import { ZoomSheet } from './canvas/ZoomSheet.tsx';
 import { ElementsLayer } from './elements/ElementsLayer.tsx';
 import { FindBar } from './find/FindBar.tsx';
 import { NextItemOffer } from './selection/NextItemOffer.tsx';
+import { OldVersionMarks } from './selection/OldVersionMarks.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
+import { useLookingBack } from './state/looking-back.ts';
 import { BoardPill } from './ui/BoardPill.tsx';
 import { FollowAgentBanner } from './ui/FollowAgentBanner.tsx';
 import { GestureNotice } from './ui/GestureNotice.tsx';
@@ -48,6 +52,7 @@ export function App() {
   const paused = useBoardRecovery((state) => state.paused);
   const loaded = useBoard((state) => state.status !== 'loading');
   const revealed = useBoard((state) => state.revealed);
+  const back = useLookingBack((state) => state.on);
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
 
   useEffect(() => {
@@ -81,17 +86,18 @@ export function App() {
   }
 
   const ready = phase.kind === 'ready';
+  const live = ready && !back;
   return (
-    <div className="wb-root">
+    <div className="wb-root" data-wb-looking-back={back ? '' : undefined}>
       <div inert={!revealed} className="contents">
         <BoardContextMenu>
           <BoardSurface
-            overlay={ready ? <><SelectionOverlay /><CollabOverlay /><JumpFlash /><ZoomSheet /></> : null}
+            overlay={ready ? <><SelectionOverlay />{live && <CollabOverlay />}<JumpFlash /><ZoomSheet /></> : null}
             elements={<ElementsLayer />}
           >
-            {ready && <UploadPlaceholders />}
-            {ready && <CollabBoardLayer />}
-            {ready && <NextItemOffer />}
+            {live && <UploadPlaceholders />}
+            {ready && (back ? <OldVersionMarks /> : <CollabBoardLayer />)}
+            {live && <NextItemOffer />}
           </BoardSurface>
         </BoardContextMenu>
         {ready && (
@@ -102,10 +108,10 @@ export function App() {
             </div>}
             <BoardPill />
             <BoardFoot />
-            <SelectionBar />
-            <LinkCard />
+            {live && <SelectionBar />}
+            {live && <LinkCard />}
             <CollabChrome />
-            <FollowAgentBanner />
+            {live && <FollowAgentBanner />}
             <FindBar />
             <GestureNotice />
             <VersionHistory />

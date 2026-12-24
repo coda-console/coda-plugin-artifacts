@@ -3,7 +3,7 @@ import { toast } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { createRestorePoints } from '@openartifactsai/editor-kit';
 import { maybeSession } from '../services/session.ts';
-import { historyCapability, previewVersion, toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
+import { boardVersions, historyCapability, toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
 
 const points = createRestorePoints({
   comments: () => maybeSession()?.comments ?? null,
@@ -11,7 +11,7 @@ const points = createRestorePoints({
   useHistoryAvailable: () => useVersionHistory((state) => state.available),
   preview(n) {
     toggleVersionHistory(true);
-    return previewVersion(n);
+    return boardVersions.show(n);
   },
   notify: (message) => toast.add(message),
 });

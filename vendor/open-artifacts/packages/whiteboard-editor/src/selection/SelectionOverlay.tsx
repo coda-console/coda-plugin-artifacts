@@ -78,7 +78,6 @@ import { sideDotTitle, sideDotsWithRoom } from '../lib/side-dots.ts';
 import { gestureKey } from '../tools/gesture.ts';
 import { lassoPath } from '../tools/lasso.ts';
 import { useLastInput } from '../tools/pen-input.ts';
-import { useVersionHistory } from '../services/version-history.ts';
 import { usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { layerFrameBox } from '../lib/layer-picking.ts';
 import { AreaMarquee } from './AreaMarquee.tsx';
@@ -831,9 +830,8 @@ export function SelectionOverlay(): ReactNode {
   // Hover: an unselected element under the pointer, with the Select tool.
   const hovered = hoverId !== null && selecting && transform === null && !ids.includes(hoverId) ? byId.get(hoverId) : undefined;
   const commenting = useTool((state) => state.commentMode);
-  const previewing = useVersionHistory((state) => state.previewing !== null);
   // Its outline shows only while nothing else is going on (no lasso or hold under way either).
-  const idle = !typing && cropping === null && !commenting && !previewing && lasso === null && holdRing === null;
+  const idle = !typing && cropping === null && !commenting && lasso === null && holdRing === null;
   const hover = hovered && idle ? hoverOutline(elements, hovered, ids, measures, byId, camera.zoom) : undefined;
 
   // Side dots of the hovered item (the selected item's own dots win). While

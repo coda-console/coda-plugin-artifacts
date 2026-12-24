@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：贴纸目录和搜索（Cell、PACK_CELLS、findStickers、catalogCell）给 chrome/blocks.tsx 的横滑一行用。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：贴纸目录和搜索（Cell、PACK_CELLS、findStickers、catalogCell）给 chrome/blocks.tsx 的横滑一行用。将白板编辑器文案改为中文。看旧版本时说清为什么不能改。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The sticker picker: search, the upload cell (a picture from this
  * device), the face sticker (a vote with your avatar), recent stickers and
@@ -26,8 +26,8 @@ import {
   stickerLabel,
 } from '@openartifactsai/whiteboard-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
-import { canEditBoard } from '../services/actions.ts';
-import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
+import { canEditBoard, readOnlyMessage } from '../services/actions.ts';
+import { refuse } from '../services/announce.ts';
 import { viewCenter } from '../services/navigation.ts';
 import { useRecentStickers } from '../state/recent-stickers.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
@@ -39,7 +39,7 @@ import { STICKER_ART_ATTRIBUTE, STICKER_DRAG_ATTRIBUTE, STICKER_GLYPH_ATTRIBUTE,
 /** Places the viewer's face sticker (a vote) and puts the Sticker tool down. */
 function placeFaceSticker(): void {
   if (!canEditBoard()) {
-    refuse(READ_ONLY_MESSAGE);
+    refuse(readOnlyMessage());
     return;
   }
   placeSticker({ art: FACE_STICKER_ART }, viewCenter());

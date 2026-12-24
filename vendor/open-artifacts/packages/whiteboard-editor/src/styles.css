@@ -472,14 +472,14 @@ body {
   box-shadow: var(--wbc-popup-shadow);
 }
 
+/* (Coda Artifacts) An old version is drawn by the canvas itself; this only holds the bar over it, and lets presses through. */
 .wb-history-preview {
   position: absolute;
   z-index: 31;
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--wbc-card) 92%, transparent);
-  backdrop-filter: blur(2px);
+  pointer-events: none;
 }
 
 .wb-history-banner {
@@ -493,62 +493,80 @@ body {
   background: var(--wbc-card);
   color: var(--wbc-fg);
   box-shadow: var(--wbc-card-shadow);
+  pointer-events: auto;
 }
 
-.wb-history-stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  place-items: center;
-  margin-right: min(352px, 40%);
-}
-
-.wb-history-pick {
-  position: absolute;
-  border-radius: 4px;
-  outline: 1.5px solid transparent;
-  outline-offset: 2px;
-  cursor: pointer;
-}
-
-.wb-history-pick:hover {
-  outline-color: color-mix(in srgb, #257de0 55%, transparent);
-}
-
-.wb-history-pick:focus-visible {
-  outline-color: #257de0;
-}
-
-.wb-history-picked,
-.wb-history-picked:hover {
-  outline: 2px solid #257de0;
-  background: rgb(37 125 224 / 0.1);
+.wb-history-note {
+  margin: auto;
+  max-width: 80%;
+  text-align: center;
+  font-size: 13px;
+  color: var(--wbc-muted);
 }
 
 @media (max-width: 640px) {
-  .wb-history-banner,
-  .wb-history-stage {
+  /* The title on a row of its own, then the buttons in one row, without their pictures. */
+  .wb-history-banner {
     margin-right: 12px;
+  }
+  .wb-history-banner > svg,
+  .wb-history-banner > button:not([title]) svg {
+    display: none;
+  }
+  .wb-history-banner > span {
+    flex-basis: 100%;
+    padding-left: 0;
   }
   .wb-history-panel {
     top: auto;
     height: 45%;
   }
-  /* (Coda Artifacts) Previewing on a narrow screen: the panel becomes a low
-   * drawer and the preview stage ends above it, so no part of the previewed
-   * version hides under the list. */
+  /* (Coda Artifacts) Looking at a version on a narrow screen: the panel becomes a low drawer. */
   .wb-history-preview ~ .wb-history-panel {
-    height: var(--wb-history-drawer);
-  }
-  .wb-history-preview:has(~ .wb-history-panel) .wb-history-stage {
-    margin-bottom: calc(var(--wb-history-drawer) + 84px + env(safe-area-inset-bottom, 0px));
+    height: 30dvh;
   }
 }
 
-:root {
-  /* (Coda Artifacts) Height of the history drawer while previewing on a narrow screen. */
-  --wb-history-drawer: 30dvh;
+/* (Coda Artifacts) While an old version is on the canvas: a drag moves the view, and what works on the board as it is
+ * now is out of the way. The tool bar keeps its room, which the other corners are measured by. */
+.wb-root[data-wb-looking-back] .wb-surface,
+.wb-root[data-wb-looking-back] .wb-surface :is(.wb-el, .wb-text) {
+  cursor: grab;
+}
+
+.wb-root[data-wb-looking-back] .wb-surface[data-wb-grabbing],
+.wb-root[data-wb-looking-back] .wb-surface[data-wb-grabbing] * {
+  cursor: grabbing !important;
+}
+
+.wb-root[data-wb-looking-back] :is(.wb-foot, .wb-collab-foot) {
+  visibility: hidden;
+}
+
+.wb-old-marks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wb-old-marks rect {
+  fill: none;
+  stroke-width: 2px;
+}
+
+.wb-old-changed,
+.wb-old-added {
+  stroke: light-dark(#e0701a, #ff9f45);
+}
+
+.wb-old-added {
+  stroke-dasharray: 5 4;
+}
+
+.wb-old-picked {
+  stroke: #257de0;
 }
 
 .wb-recovery {

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时不出菜单。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's context menu. {@link BoardContextMenu} wraps the surface and
  * opens the menu on a right-click or a touch long-press; the keyboard
@@ -66,6 +66,7 @@ import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { elementIdAt } from '../tools/gesture.ts';
@@ -145,14 +146,14 @@ function listenForMenu(root: HTMLElement): () => void {
     if (!ownsTarget(event.target)) return;
     event.preventDefault();
     // A touch long-press opens it when the finger lifts (touch browsers also send `contextmenu`).
-    if (press !== null || performance.now() - longPressAt < 1000) return;
+    if (press !== null || performance.now() - longPressAt < 1000 || lookingBack()) return;
     openContextMenuAt({ x: event.clientX, y: event.clientY }, event.target);
   };
   const onDown = (event: PointerEvent): void => {
     cancel();
     // A stylus on a touch screen holds like a finger, but only on empty board (where the select tool shows the hold ring).
     const pen = isTouchScreenPen(event);
-    if ((event.pointerType !== 'touch' && !pen) || !event.isPrimary || !ownsTarget(event.target)) return;
+    if ((event.pointerType !== 'touch' && !pen) || !event.isPrimary || !ownsTarget(event.target) || lookingBack()) return;
     if (useTool.getState().tool !== 'select' || useTool.getState().commentMode) return;
     const current = {
       id: event.pointerId,

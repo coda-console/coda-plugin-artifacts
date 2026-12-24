@@ -16,7 +16,6 @@ import { fingerDown, fingerMoved, fingerUp, type FingerTaps } from '../tools/tou
 import { showGestureNotice } from '../ui/GestureNotice.tsx';
 import { canEditBoard } from './actions.ts';
 import { redo, undo } from './commands.ts';
-import { useVersionHistory } from './version-history.ts';
 import { setCamera } from './viewport.ts';
 
 /** A tap this soon after leaving a crop is the end of the crop, not an undo, ms. */
@@ -30,7 +29,6 @@ function takesFingerTaps(cropEndedAt: number, now: number): boolean {
   return (
     canEditBoard() &&
     !useTool.getState().commentMode &&
-    useVersionHistory.getState().previewing === null &&
     selection.editing === null &&
     selection.cropping === null &&
     now - cropEndedAt > AFTER_CROP_MS &&

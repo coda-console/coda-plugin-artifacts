@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。「看全部」按画面上看到的算（看旧版本时是那一版）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Moving the view to things on the board: fit the whole board, zoom to the
  * selection, go to an element or a section (a link to an element follows
@@ -25,7 +25,8 @@ import { sameCamera, screenToBoard, type Camera, type Point } from '../lib/camer
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { MAX_JUMP_BACK, useJump } from '../state/jump.ts';
-import { currentMeasures } from '../state/measures.ts';
+import { currentMeasures, shownMeasures } from '../state/measures.ts';
+import { seenBoard } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
 import { fitTo, glideCamera, setCamera } from './viewport.ts';
 import { useLastInput } from '../tools/pen-input.ts';
@@ -39,10 +40,10 @@ export function contentBounds(elements: readonly BoardElement[], measures: Eleme
   return unionBounds([elementsBounds(elements, measures), ...titles].filter((box): box is Box => box !== undefined));
 }
 
-/** Fits the whole board in the view (an empty board centers on the origin at 100%). Back has nowhere left to go. */
+/** Fits the whole board, as seen, in the view (an empty board centers on the origin at 100%). Back has nowhere left to go. */
 export function fitBoard(): void {
   clearJumpBack();
-  fitTo(contentBounds(useBoard.getState().board.content.elements) ?? null);
+  fitTo(contentBounds(seenBoard().elements, shownMeasures()) ?? null);
 }
 
 /** The sections that have a title, in reading order (outer sections before the ones inside them). */

@@ -21,6 +21,7 @@ const { useCamera } = await load('whiteboard-editor/src/state/camera');
 const { useBoard } = await load('whiteboard-editor/src/state/board');
 const { reportMeasure } = await load('whiteboard-editor/src/state/measures');
 const { fitBoard } = await load('whiteboard-editor/src/services/navigation');
+const { clearVersion, showVersion } = await load('whiteboard-editor/src/state/shown-board');
 const { startElementDeepLinks } = await load('whiteboard-editor/src/services/deep-links');
 const { setBoardScope } = await load('whiteboard-editor/src/services/storage-scope');
 const { rememberCamera } = await load('whiteboard-editor/src/lib/camera');
@@ -166,6 +167,24 @@ test('揭幕时还没有大小：等有了再摆一次，之后不动', () => {
   near(onScreen(opened, { x: 3000, y: 3000, w: 200, h: 100 }).left, 95, '居中');
   useCamera.getState().setViewport(1200, 760);
   assert.deepEqual(camera(), opened);
+});
+
+test('看旧版本：换上去、收掉画面都不动；「看全部」看的是那一版的全部', () => {
+  session.clear();
+  fresh();
+  show([shape('a', 0, 0)]);
+  const stop = startOpeningView('v');
+  useBoard.setState({ revealed: true });
+  const opened = camera();
+  showVersion({ title: '', content: { elements: [shape('a', 0, 0), shape('gone', 9000, 9000)] } });
+  assert.deepEqual(camera(), opened);
+  fitBoard();
+  const at = onScreen(camera(), { x: 9000, y: 9000, w: 200, h: 100 });
+  assert.ok(at.right < 1200 && at.bottom < 760);
+  const fitted = camera();
+  clearVersion();
+  assert.deepEqual(camera(), fitted);
+  stop();
 });
 
 test('记住的位置：人挪过、缩过的恢复，自动摆的不恢复，以前自动铺出来的过小缩放不恢复', () => {

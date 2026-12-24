@@ -21,7 +21,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { seenBoard, useShownBoard } from '../state/shown-board.ts';
-import { useVersionHistory } from '../services/version-history.ts';
+import { useLookingBack } from '../state/looking-back.ts';
 import { shownMeasures, useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
 import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
@@ -62,7 +62,7 @@ export function CommentPins() {
   // Hidden by the person's choice (a new comment or comment mode brings them back, see startComments), and out of the way of a version preview.
   const hidden = usePreferences((state) => state.hideCommentMarks);
   const tuning = useTuning();
-  const previewing = useVersionHistory((state) => state.previewing !== null);
+  const previewing = useLookingBack((state) => state.on);
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
   const viewport = useMemo(() => ({ width, height }), [width, height]);

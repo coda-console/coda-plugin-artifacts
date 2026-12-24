@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：量出来图层时，看着旧版本也照样记下。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Picking one layer of a drawing: a styled SVG drawing whose named groups
  * right under the root are its layers. Double-click (or Enter) on the
@@ -343,7 +344,7 @@ function writeDrawing(id: ElementId, change: (svg: string) => string | LayerEdit
   if (next === svg) return false;
   const src = normalizeImageSource(svgToBase64DataUrl(next));
   if (src === undefined) return 'long';
-  if (!patchElements([id], (item) => (item === element ? { ...element, src } : item), { history: false })) return 'gone';
+  if (!patchElements([id], (item) => (item === element ? { ...element, src } : item), { history: false, regardless: true })) return 'gone';
   wroteAt = now();
   return next;
 }
