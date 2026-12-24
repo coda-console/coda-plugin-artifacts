@@ -73,6 +73,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   });
   return () => {
     mounted = false;
+    current?.leaving();
     removeChrome();
     current?.close();
     current = null;

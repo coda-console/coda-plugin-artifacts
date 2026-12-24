@@ -2719,6 +2719,29 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
   return seen.join('，');
 });
 
+check('place-back', '换到别的文件再回来，停在读到的地方；离开时上面被助手加了一节也一样', async () => {
+  const seen = [];
+  for (const how of ['预览', '编辑']) {
+    const name = await open(LONG, { shown: null, editing: how === '编辑' });
+    await scrollTo(0.5);
+    await frames(3);
+    for (const added of [false, true]) {
+      const left = await readingAt();
+      await open('# 别的\n\n一段。\n\n二段。\n', { editing: false });
+      if (added) await agent(name, '## 第 1 节', '## 新的\n\n助手加的一节。\n\n## 第 1 节');
+      await go(name);
+      await until(`回到 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content'))`));
+      assert.equal(await looking(), how);
+      await frames(3);
+      const back = await readingAt();
+      const moved = Math.round(Math.abs(back.tops[left.section] - left.tops[left.section]));
+      seen.push(`${how}${added ? '（上面加了一节）' : ''} ${left.section}→${back.section}（挪了 ${moved}）`);
+      assert.ok(left.section > 5 && moved < 28, seen.at(-1));
+    }
+  }
+  return seen.join('，');
+});
+
 if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；看旧版时换成翻版本的', async () => {
   const name = await open(DOC, { name: '一份名字很长的发布计划.md' });
   const off = () => ev(`['undo', 'redo'].map((id) => document.querySelector('.ca-chrome .cc-bar [data-id="' + id + '"]')?.disabled ?? null)`);
