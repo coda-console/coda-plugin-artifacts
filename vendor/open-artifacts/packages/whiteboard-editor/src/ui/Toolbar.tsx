@@ -3,8 +3,8 @@
  * The tool bar at the foot of the board and its trays.
  *
  * Left to right: Select, Hand, then (for editors) Text, Section, Note,
- * Draw, Shapes, Stickers; the standalone comment toggle; and pinned at the right end,
- * past a divider, the "Ask <agent>" pill. A viewer gets Select and Hand only.
+ * Draw, Shapes, Stickers; and the standalone comment toggle. A viewer gets
+ * Select and Hand only.
  *
  * Draw and Shapes remember their last pick; while one of their tools is on,
  * a tray above the bar offers the rest (pen/arrow and ink colors; every
@@ -20,13 +20,11 @@ import {
   themedInkColor,
   type HexColor,
 } from '@openartifactsai/whiteboard-core';
-import { DRAW_TOOLS, MORE_SHAPE_KINDS, BASIC_SHAPE_KINDS, shapesButtonTools, toolPickForShapeKind, modKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
+import { DRAW_TOOLS, MORE_SHAPE_KINDS, BASIC_SHAPE_KINDS, shapesButtonTools, toolPickForShapeKind, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
 import { addBoardInk, removeBoardInk } from '../services/commands.ts';
 import { insertFiles } from '../services/files.ts';
 import { waitForFileChoice } from '../lib/file-choice.ts';
-import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
-import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -36,7 +34,7 @@ import { useNarrowTouch } from './hooks.ts';
 import { ShapeKindIcon, TOOL_ICONS, ToolPickIcon, toolPickLabel } from './icons.tsx';
 import { JumpBack } from './JumpChrome.tsx';
 import { StickerPicker } from './StickerPicker.tsx';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type Swatch } from './chrome.tsx';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromePopover, SwatchRow, TipGroup, ToolButton, type Swatch } from './chrome.tsx';
 
 /** File types the picture picker accepts. */
 export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,image/bmp,video/mp4,video/webm,video/quicktime';
@@ -79,7 +77,6 @@ function BoardToolbar({ touch }: { touch: boolean }) {
   const drawPick = useTool((state) => state.drawPick);
   const shapesPick = useTool((state) => state.shapesPick);
   const keysOn = usePreferences((state) => state.letterKeys);
-  const agent = useAgent();
   const session = maybeSession();
   const canEdit = session?.canEdit ?? false;
   const standaloneComment = !session?.shell && session?.comments && session.canComment;
@@ -89,7 +86,6 @@ function BoardToolbar({ touch }: { touch: boolean }) {
 
   // On touch, the section lives under Shapes; elsewhere the Shapes button never shows it.
   const shapesButtonPick: ToolPick = !touch && shapesPick.tool === 'container' ? { tool: 'shape', kind: 'rounded' } : shapesPick;
-  const showAsk = (session?.canAsk ?? false) && agent.available;
 
   return (
     <Card role="toolbar" aria-label="白板工具" className="wb-fbar">
@@ -166,12 +162,6 @@ function BoardToolbar({ touch }: { touch: boolean }) {
         />
       ) : null}
       {standaloneComment ? <CommentMenu /> : null}
-      {showAsk ? (
-        <>
-          <ChromeDivider />
-          <AskButton name={agent.name} busy={agent.busy} />
-        </>
-      ) : null}
     </Card>
   );
 }
@@ -201,19 +191,6 @@ function CommentMenu() {
         隐藏批注标记
       </ChromeMenuItem>
     </ChromeMenu>
-  );
-}
-
-/** "Ask <agent>": a text pill that opens the Ask panel about the board. */
-function AskButton({ name, busy }: { name: string; busy: boolean }) {
-  const open = useAsk((state) => state.open);
-  return (
-    <Tip label={busy ? `${name} 正在编辑白板` : `向${name}询问白板内容`} shortcut={`${modKey()}K`} side="top">
-      <ChromeButton size="xl" pressed={open} aria-label={`向${name}提问`} className="wb-ask-button gap-1.5 bg-chrome-hover px-3 hover:bg-chrome-line" onClick={() => useAsk.getState().toggle()}>
-        {busy ? <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-warning" /> : null}
-        <span><span className="wb-ask-name">向{name}</span>提问</span>
-      </ChromeButton>
-    </Tip>
   );
 }
 

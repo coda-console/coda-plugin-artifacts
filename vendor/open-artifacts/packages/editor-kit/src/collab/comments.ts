@@ -25,6 +25,7 @@ import {
   type ShelfPanel,
 } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { draftedText } from '../agent.ts';
 import { AGENT_KEY, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type MentionPerson } from './mentions.ts';
 import type { ReactNode } from 'react';
 import type { AnchorState, Box } from './pins.ts';
@@ -103,20 +104,13 @@ export interface CommentsAdapter<A> {
   detail?(anchor: A): string | undefined;
   /** The viewer may delete threads (default: anyone who may comment). */
   canRemove?(): boolean;
-  /**
-   * Hands a thread to the agent the editor's way (its own request tracking
-   * and messages); resolves whether it was sent. Default: the capability's
-   * `sendToAgent` and a "Sent to …" message.
-   */
-  sendToAgent?(thread: CommentThread, anchor: A): Promise<boolean>;
   /** Told of threads as the host hands them over: the list, every change and every write. */
   heard?(threads: readonly CommentThread[]): void;
   /**
-   * Coda Artifacts: wraps "Send all to the agent" when the host hands several threads over at once
-   * ({@link CommentsCapability.handout}): the editor's own request tracking and messages. `send` does the hand-over;
-   * what it rejects with reaches the person as a message. Default: `send` and a "Sent to …" message.
+   * Coda Artifacts: wraps each hand-over to the agent (one thread or several), so the editor knows when the person asks
+   * it. Resolves or rejects as `send` does.
    */
-  sendAll?(threads: readonly CommentThread[], send: () => Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }>): Promise<unknown>;
+  handing?<T>(send: () => Promise<T>): Promise<T>;
   /**
    * Coda Artifacts: extra rows for a thread card's ⋯ menu (after Edit, before Delete). Called as a React hook on every
    * render of the card, so it may use hooks.
@@ -422,6 +416,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const maxThreads = adapter.maxThreads ?? 500;
   const noun = adapter.noun ?? 'document';
   const notify = (message: { title: string; description?: string }): void => adapter.notify?.(message);
+  const handing = <T>(send: () => Promise<T>): Promise<T> => (adapter.handing ? adapter.handing(send) : send());
+  // Coda Artifacts: a request the host could only put in the session's input box says so, not "sent".
+  const handedNotice = (thread: CommentThread | undefined): { title: string; description?: string } =>
+    thread?.agent?.status === 'delivered' && thread.agent.drafted === true
+      ? { title: draftedText(adapter.agentName?.()).sent }
+      : sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.());
   let capability: CommentsCapability | null = null;
   let unfollow: (() => void) | undefined;
   let unhandout: (() => void) | undefined;
@@ -850,13 +850,11 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     async sendToAgent(id, parts) {
       if (!capability || !canSendToAgent()) return false;
-      const thread = adapter.sendToAgent ? store.getState().threads.find((t) => t.id === id) : undefined;
-      const send = adapter.sendToAgent;
-      if (send) return thread ? writing('send', () => send(thread, anchorOf(thread))) : false;
       const cap = capability;
       try {
-        put(await writing('send', () => (parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id))));
-        notify(sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.()));
+        const sent = await writing('send', () => handing(() => (parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id))));
+        put(sent);
+        notify(handedNotice(sent));
         return true;
       } catch (error) {
         // The words are saved; only the hand-over failed.
@@ -879,8 +877,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           return result;
         };
         try {
-          const result = await writing('send', () => (adapter.sendAll ? adapter.sendAll(picked, send) : send()));
-          if (!adapter.sendAll && (result as { sent: number }).sent > 0) notify(sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.()));
+          const result = await writing('send', () => handing(send));
+          if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
           notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
         }
@@ -890,21 +888,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (!open.length) return;
       // All at once: the host merges what reaches it within a short window into one message, so the agent gets
       // every thread in one turn. One after another, each would wait out the window and arrive (or queue) alone.
-      const send = adapter.sendToAgent;
-      if (send) {
-        await writing('send', () => Promise.all(open.map((thread) => send(thread, anchorOf(thread)))));
-        return;
-      }
       const cap = capability;
-      const results = await writing('send', () => Promise.allSettled(open.map((thread) => cap.sendToAgent(thread.id))));
-      let sent = 0;
+      const results = await writing('send', () => handing(() => Promise.allSettled(open.map((thread) => cap.sendToAgent(thread.id)))));
+      let first: CommentThread | undefined;
       for (const result of results) {
         if (result.status === 'fulfilled') {
           put(result.value);
-          sent++;
+          first ??= result.value;
         }
       }
-      if (sent) notify(sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.()));
+      if (first) notify(handedNotice(first));
       const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (failure) failed(failure.reason);
     },

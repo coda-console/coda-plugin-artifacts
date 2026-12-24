@@ -20,7 +20,6 @@
 
 import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
 import { writeClipboardText } from '@openartifactsai/editor-kit';
-import { useAreaPick } from '../collab/area-pick.ts';
 import { boardLinkElement, boardLinkTarget, elementPageUrl, openBoardLink } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
 import {
@@ -88,7 +87,7 @@ function wordsLinkEditable(node: HTMLElement, id: ElementId | null): boolean {
 
 /** Overlays and tools that own the pointer keep links from opening. */
 function pointerTaken(): boolean {
-  return useTool.getState().commentMode || effectiveTool() !== 'select' || useAreaPick.getState().rect !== null;
+  return useTool.getState().commentMode || effectiveTool() !== 'select';
 }
 
 /* ------------------------------------------------------------------------ */

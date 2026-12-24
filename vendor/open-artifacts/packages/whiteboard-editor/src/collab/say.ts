@@ -7,9 +7,12 @@
 
 import type { Box } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
+import { isComposingKey } from '@openartifactsai/ui';
+import { isTypingTarget } from '../services/keyboard.ts';
 import { useCamera } from '../state/camera.ts';
 import { lookingBack } from '../state/looking-back.ts';
 import { shownMeasures } from '../state/measures.ts';
+import { useSelection } from '../state/selection.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { areaCommentDraft, elementsCommentDraft, pointCommentDraft, type CommentDraft } from './comment-places.ts';
 import { boardComments, toggleCommentList, useComments } from './comments.ts';
@@ -68,4 +71,21 @@ export async function sayAbout(target: SayTarget, message?: SayMessage): Promise
     boardComments.composeWhole();
   } else useComments.getState().setDraft(anchor);
   return 'open';
+}
+
+/** ⌘K / Ctrl+K: says something about what is selected, or about the whole board. Returns a function that stops. */
+export function startSayKeys(): () => void {
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || isComposingKey(event) || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+    if (event.key.toLowerCase() !== 'k') return;
+    // Text being edited on the board keeps ⌘K for itself (links).
+    const { editing, ids: picked } = useSelection.getState();
+    if (editing !== null || isTypingTarget(event.target)) return;
+    if (!boardComments.canComment() || lookingBack()) return;
+    event.preventDefault();
+    const ids = [...picked];
+    void sayAbout(ids.length > 0 ? { kind: 'elements', ids } : { kind: 'board' });
+  };
+  window.addEventListener('keydown', onKey);
+  return () => window.removeEventListener('keydown', onKey);
 }

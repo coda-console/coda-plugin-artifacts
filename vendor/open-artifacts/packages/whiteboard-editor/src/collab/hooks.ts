@@ -11,8 +11,7 @@ import { useBoard } from '../state/board.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useAgentActivity } from './activity.ts';
 import { WORKING_WORD_TURN_MS, nextWorkingWord } from './activity-labels.ts';
-import { useAsks } from './asks.ts';
-import { claimOwner, trackedClaimFrame, useClaims } from './claims.ts';
+import { AGENT_COLOR, trackedClaimFrame, useClaims } from './claims.ts';
 import { avatarColor } from '../lib/avatar.ts';
 import { maybeSession } from '../services/session.ts';
 
@@ -100,8 +99,6 @@ export interface ClaimView {
   /** Board units, padded. */
   frame: Box;
   color: string;
-  /** Requested from this page. */
-  mine: boolean;
   /** What the agent is doing there ("Writing"). */
   label: string;
 }
@@ -112,10 +109,7 @@ export function useClaimViews(): ClaimView[] {
   const elements = useBoard((state) => state.board.content.elements);
   const measures = useMeasures((state) => state.measures);
   const track = useClaims((state) => state.track);
-  const asks = useAsks((state) => state.asks);
-  const tabKey = useAsks((state) => state.tabKey);
   const activity = useAgentActivity((state) => state.label);
-  const myColor = useMyColor();
   const working = useWorkingWord((claimed?.length ?? 0) > 0);
   return useMemo(() => {
     const views: ClaimView[] = [];
@@ -123,9 +117,8 @@ export function useClaimViews(): ClaimView[] {
       if (!tracked.framed) continue;
       const frame = trackedClaimFrame(tracked, elements, measures);
       if (!frame) continue;
-      const owner = claimOwner(key, asks, tabKey, myColor);
-      views.push({ key, frame, color: owner.color, mine: owner.mine, label: owner.activity ?? activity ?? working });
+      views.push({ key, frame, color: AGENT_COLOR, label: activity ?? working });
     }
     return views;
-  }, [track, elements, measures, asks, tabKey, activity, myColor, working]);
+  }, [track, elements, measures, activity, working]);
 }

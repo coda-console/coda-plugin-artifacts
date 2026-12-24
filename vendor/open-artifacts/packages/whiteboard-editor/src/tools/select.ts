@@ -3,8 +3,7 @@
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
  * on moving hosts and free arrow ends; ⌥ drags a copy, ⌘ moves freely),
- * rubber-band select on empty board (Shift toggles; ⌘ asks the agent about
- * the area), and double-tap: into a group, into an item's words, into an
+ * rubber-band select on empty board (Shift toggles), and double-tap: into a group, into an item's words, into an
  * image's crop, open a link, or new text on empty board. A click on a link
  * opens it (see `services/link-card.ts`).
  *
@@ -48,7 +47,6 @@ import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
-import { useAsk } from '../state/ask.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { MOVED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
@@ -216,7 +214,7 @@ function sameSet(a: ReadonlySet<ElementId>, b: readonly ElementId[]): boolean {
 }
 
 /** The rubber band over empty board. */
-function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, toggle: boolean, asks: boolean): Gesture {
+function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, toggle: boolean): Gesture {
   const was = useSelection.getState().ids;
   const start = sample.board;
   const startScreen = sample.screen;
@@ -240,7 +238,6 @@ function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, tog
         rememberTap(end, null);
         return;
       }
-      if (asks && rect && !end.event.altKey) useAsk.getState().show({ kind: 'area', rect });
       if (end.event.pointerType !== 'mouse') setGathering(useSelection.getState().ids.length > 0);
     },
     cancel() {
@@ -269,7 +266,7 @@ function emptyHold(sample: PointerSample): { armed(): boolean; marquee(): Gestur
     armed: () => armed,
     marquee() {
       stop();
-      return marqueeGesture(sample, new Set(), false, false);
+      return marqueeGesture(sample, new Set(), false);
     },
     stop,
   };
@@ -570,7 +567,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
 
   if (!hit) {
     const selection = useSelection.getState().ids;
-    return marqueeGesture(sample, event.shiftKey ? new Set(selection) : new Set(), event.shiftKey, mod);
+    return marqueeGesture(sample, event.shiftKey ? new Set(selection) : new Set(), event.shiftKey);
   }
 
   const elements = context.elements;
@@ -591,7 +588,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
 
   if (boxSelect) {
     // A press on a locked item (or with ⌘) selects it on release; dragging draws a marquee instead.
-    const marquee = marqueeGesture(sample, event.shiftKey ? selection : new Set(), event.shiftKey, mod);
+    const marquee = marqueeGesture(sample, event.shiftKey ? selection : new Set(), event.shiftKey);
     let dragging = false;
     return {
       cursor: 'default',

@@ -539,7 +539,7 @@ body {
   cursor: grabbing !important;
 }
 
-.wb-root[data-wb-looking-back] :is(.wb-foot, .wb-collab-foot) {
+.wb-root[data-wb-looking-back] .wb-foot {
   visibility: hidden;
 }
 
@@ -620,7 +620,5 @@ body {
     height: 40px;
     padding-inline: 0;
   }
-  .wb-foot .wb-fbar > button.wb-ask-button { width: auto; padding-inline: 6px; }
   .wb-foot .wb-fbar > button.wb-comment-caret { width: 14px !important; margin-left: -4px; }
-  .wb-foot .wb-fbar .wb-ask-name { display: none; }
 }

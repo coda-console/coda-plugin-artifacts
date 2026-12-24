@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：去掉「提问」的两个分区。见 vendor/open-artifacts/CHANGES.md。
 /**
  * F6 / ⇧F6 move focus between the page's regions (`lib/regions.ts` has the
  * order). Each region is marked `data-wb-region` in the page; the
@@ -60,7 +61,7 @@ function regionOf(node: Node | null, roots: ReadonlyMap<BoardRegion, HTMLElement
 
 /** Where focus goes in a region it has not been in: the canvas itself, the first toast, a pressed control, or the first control. */
 function entryOf(region: BoardRegion, root: HTMLElement): HTMLElement | undefined {
-  if (region === 'canvas' || region === 'ask-status') return root;
+  if (region === 'canvas') return root;
   if (region === 'notifications') return root.querySelector<HTMLElement>('[data-toast]') ?? undefined;
   const controls = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(shown);
   return controls.find((control) => control.getAttribute('aria-pressed') === 'true' || control.getAttribute('aria-checked') === 'true') ?? controls[0];

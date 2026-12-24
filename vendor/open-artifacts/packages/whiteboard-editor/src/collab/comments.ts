@@ -12,7 +12,7 @@
  * The threads, the open card, the draft and the thread actions are the
  * editor kit's (`createComments`); the board adds its anchors, its limits
  * ({@link MAX_COMMENT_BYTES}, {@link MAX_THREADS}), who may delete, and
- * requests to the agent (`asks.ts`).
+ * handing threads to the agent.
  *
  * The comment state is reported to the Shell (its Comments button and
  * count) through `services/shell.ts`, which also brings the Shell's
@@ -36,9 +36,9 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
-import { followHandedItems, noteThreadChanged, sendThreadToAgent, sendThreadsToAgent, type AskTarget } from './asks.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor } from './comment-places.ts';
 import { currentSight } from './current-view-context.ts';
+import { noteHanded } from '../services/agent.ts';
 import { makeRoom } from './proposal-panel.ts';
 import { useProposalArea, useProposalPanels } from './proposals.tsx';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
@@ -111,20 +111,14 @@ const createBoardComments = () => createComments<BoardAnchor>({
   canComment: () => maybeSession()?.canComment ?? false,
   canSendToAgent: () => maybeSession()?.canAsk ?? false,
   canRemove: () => maybeSession()?.canRemoveComments ?? false,
-  sendToAgent: (thread) => sendThreadToAgent(thread, threadTarget(thread)),
-  // "Send all" in the comment list: one message for all of them, each tracked like a single send.
-  sendAll: (threads, send) => sendThreadsToAgent(threads, threadTarget, send),
+  // Each hand-over to the agent: its answer on the board is one step to take back (`services/sync.ts`).
+  handing: (send) => noteHanded(send),
   // The card's ⋯ menu: "回到这条之前" once the agent has written for the thread.
   useThreadItems: (thread) => useRestoreItems(thread, () => boardComments.store.getState().setActive(null)),
   // Under the agent's message: the panels of the proposals it left on the thread.
   useThreadPanels: (thread) => useProposalPanels(thread),
   usePanelArea: (threadId) => useProposalArea(threadId),
   onPanelPlaced: (threadId, card) => makeRoom(threadId, card),
-  heard: (threads) => {
-    for (const thread of threads) noteThreadChanged(thread);
-    // Whatever changed may have ended an item a "send all" row waits for.
-    followHandedItems();
-  },
   noun: 'board',
   maxThreads: MAX_THREADS,
   // The whole board: no pin; written from the "All comments" panel.
@@ -182,35 +176,9 @@ export function moveThread(id: string, point: Point): Promise<void> {
   return boardComments.move(id, pointCommentDraft(point, seenBoard().elements, shownMeasures(), useCamera.getState().camera.zoom));
 }
 
-/** What a thread is about, as a request target. */
-export function threadTarget(thread: CommentThread): AskTarget {
-  const place = placeNow(threadAnchor(thread));
-  if (!place) return { kind: 'board' };
-  if (place.ids) return { kind: 'selection', ids: place.ids };
-  if (place.rect) return { kind: 'area', rect: place.rect };
-  return { kind: 'point', point: place.point };
-}
-
 /** The open (unresolved) threads. */
 export function openThreads(threads: readonly CommentThread[]): CommentThread[] {
   return threads.filter((thread) => thread.status === 'open');
-}
-
-/** Where the open comment card is attached, for the view context. */
-export function activeCommentPin(): { thread?: string; x: number; y: number; w?: number; h?: number } | undefined {
-  const { active, draft, threads } = useComments.getState();
-  const round = (value: number): number => Math.round(value);
-  if (draft && isCommentDraft(draft)) {
-    const at = draft.at;
-    return 'w' in at ? { x: round(at.x), y: round(at.y), w: round(at.w), h: round(at.h) } : { x: round(at.x), y: round(at.y) };
-  }
-  const thread = active ? threads.find((other) => other.id === active) : undefined;
-  if (!thread) return undefined;
-  const place = placeNow(threadAnchor(thread));
-  if (!place) return undefined;
-  return place.rect
-    ? { thread: thread.id, x: round(place.rect.x), y: round(place.rect.y), w: round(place.rect.w), h: round(place.rect.h) }
-    : { thread: thread.id, x: round(place.point.x), y: round(place.point.y) };
 }
 
 /** The board point under a client position. */

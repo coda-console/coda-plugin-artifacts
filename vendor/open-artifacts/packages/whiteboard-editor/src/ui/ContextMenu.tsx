@@ -7,10 +7,10 @@
  *
  * - On items (also the selection bar's More actions): open link, rename a
  *   section, table rows and columns and heat maps, lock; cut, copy, paste, duplicate;
- *   layer order, group, ungroup, tidy up; delete; ask the agent (when one
- *   is connected).
+ *   layer order, group, ungroup, tidy up; delete; say something about them
+ *   (where comments can be written).
  * - On the empty board: paste, select all, fit the board, add a note here,
- *   ask the agent.
+ *   say something about the spot.
  *
  * A command that cannot run stays in the menu, disabled, with the reason
  * as its tooltip.
@@ -54,7 +54,6 @@ import {
   ungroupSelection,
   type TableCellCommand,
 } from '../services/actions.ts';
-import { useAgent } from '../services/agent.ts';
 import { layerActionRefusals, layeredDrawing, layersAt, rightClickWhilePicked, runLayerAction, usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { LAYERS_UNDER_POINTER, LAYER_MESSAGES } from '../lib/layer-picking.ts';
 import { EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSAGE } from '../services/announce.ts';
@@ -62,7 +61,8 @@ import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, copySelectionCommand, pa
 import { selectEverything, isTypingTarget } from '../services/keyboard.ts';
 import { setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
 import { contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
-import { useAsk } from '../state/ask.ts';
+import { boardComments } from '../collab/comments.ts';
+import { sayAbout } from '../collab/say.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
@@ -218,7 +218,7 @@ type ItemCommand =
   | 'tidy'
   | 'delete'
   | 'hide-layer'
-  | 'ask';
+  | 'say';
 
 /** Heat map commands on a table cell: turn its column's or row's heat map on or off, or remove it. */
 type TableHeatCommand = 'heat-cols' | 'heat-rows' | 'heat-cols-off' | 'heat-rows-off';
@@ -231,20 +231,14 @@ function heatCommandAxis(command: TableHeatCommand): TableAxis {
 }
 
 /** Commands of the board menu. */
-type BoardCommand = 'paste' | 'select-all' | 'fit' | 'add-note' | 'ask';
-
-/** Why the agent cannot be asked now (absent when it can). */
-function askRefusal(editable: boolean, agentAvailable: boolean): string | undefined {
-  if (!editable) return READ_ONLY_MESSAGE;
-  return agentAvailable ? undefined : '白板尚未连接助手。';
-}
+type BoardCommand = 'paste' | 'select-all' | 'fit' | 'add-note' | 'say';
 
 /** Why each item command cannot run on the selection (absent when it can). */
 function itemRefusals(
   content: BoardContent,
   ids: ReadonlySet<ElementId>,
   cell: MenuCell | null,
-  facts: { editable: boolean; agentAvailable: boolean; canPaste: boolean },
+  facts: { editable: boolean; canPaste: boolean },
 ): Partial<Record<ItemCommand, string>> {
   const refusals: Partial<Record<ItemCommand, string>> = {};
   const elements = content.elements;
@@ -254,8 +248,6 @@ function itemRefusals(
   if (arrowsOnly) {
     refusals.copy = arrowNeedsEndsMessage('copy');
   }
-  const ask = askRefusal(facts.editable, facts.agentAvailable);
-  if (ask) refusals.ask = ask;
   if (!facts.editable) {
     for (const command of ['rename', 'lock', 'cut', 'paste', 'duplicate', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] = READ_ONLY_MESSAGE;
     for (const command of ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', ...TABLE_HEAT_COMMANDS] as const) refusals[command] = READ_ONLY_MESSAGE;
@@ -381,8 +373,8 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
     case 'delete':
       deleteSelection();
       return;
-    case 'ask':
-      useAsk.getState().show({ kind: 'selection', ids: [...useSelection.getState().ids] });
+    case 'say':
+      void sayAbout({ kind: 'elements', ids: [...useSelection.getState().ids] });
       return;
   }
 }
@@ -402,8 +394,8 @@ function runBoardCommand(command: BoardCommand, board: Point | null): void {
     case 'add-note':
       placeElement(createNoteAt(board ?? viewCenter()), { label: '添加便签' });
       return;
-    case 'ask':
-      useAsk.getState().show();
+    case 'say':
+      void sayAbout(board ? { kind: 'point', point: board } : { kind: 'board' });
       return;
   }
 }
@@ -453,7 +445,6 @@ function CommandItem({
 function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | null }) {
   const ids = useSelection((state) => state.ids);
   const content = useBoard((state) => state.board.content);
-  const agentAvailable = useAgent((state) => state.available);
   const keysOn = usePreferences((state) => state.letterKeys);
   const coarse = useCoarsePointer();
   const editable = canEditBoard();
@@ -461,9 +452,9 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   const selected = useMemo(() => content.elements.filter((element) => idSet.has(element.id)), [content, idSet]);
   const picked = usePickedLayer();
   const refusals = useMemo(() => {
-    const base = itemRefusals(content, idSet, cell, { editable, agentAvailable, canPaste: canPasteFromMenu() });
+    const base = itemRefusals(content, idSet, cell, { editable, canPaste: canPasteFromMenu() });
     return picked === undefined ? base : { ...base, ...layerPickRefusals(picked) };
-  }, [content, idSet, cell, editable, agentAvailable, picked]);
+  }, [content, idSet, cell, editable, picked]);
   const links = selectionLinks(selected);
   const [link] = links;
   const [only] = selected;
@@ -556,14 +547,13 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     ],
     [picked !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : '删除') : item('delete', '删除', isApplePlatform() ? '⌫' : '删除', true)],
   );
-  if (refusals.ask === undefined) groups.push([item('ask', '询问助手', modKey() + 'K')]);
+  if (boardComments.canComment()) groups.push([item('say', '说一句', modKey() + 'K')]);
   return <MenuGroups groups={groups} />;
 }
 
 /** The rows of the board menu. */
 function BoardMenuItems({ board }: { board: Point | null }) {
   const empty = useBoard((state) => state.board.content.elements.length === 0);
-  const agentAvailable = useAgent((state) => state.available);
   const editable = canEditBoard();
   const refusals: Partial<Record<BoardCommand, string>> = {};
   if (!editable) {
@@ -576,8 +566,6 @@ function BoardMenuItems({ board }: { board: Point | null }) {
     refusals['select-all'] = EMPTY_BOARD_MESSAGE;
     refusals.fit = EMPTY_BOARD_MESSAGE;
   }
-  const ask = askRefusal(editable, agentAvailable);
-  if (ask) refusals.ask = ask;
   const item = (command: BoardCommand, label: string, shortcut?: string) => (
     <CommandItem key={command} label={label} refusal={refusals[command]} onSelect={() => runBoardCommand(command, board)} {...(shortcut !== undefined ? { shortcut } : {})} />
   );
@@ -586,7 +574,7 @@ function BoardMenuItems({ board }: { board: Point | null }) {
       groups={[
         [item('paste', '粘贴', keyLabel('V', { mod: true })), item('select-all', '全选', keyLabel('A', { mod: true }))],
         [item('fit', '适合窗口', keyLabel('0', { mod: true })), item('add-note', '在此添加便签')],
-        [item('ask', '询问助手', modKey() + 'K')],
+        boardComments.canComment() ? [item('say', '说一句')] : [],
       ]}
     />
   );
