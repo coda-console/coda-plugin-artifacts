@@ -153,6 +153,8 @@ export async function wordsChecks(h) {
     await until('底色跟到新字上', async () => (await tinted()).some((one) => one.text === '尽快'));
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${first}"]`));
     await until('卡片上写着原话', async () => (await line()) === '原来说的是「下周三」');
+    const cut = await ev(`(() => { const where = ${h.DEEP}('.cds-talk-where')[0]; return Math.max(where.scrollWidth - where.clientWidth, where.scrollHeight - where.clientHeight); })()`);
+    must(cut <= 0, '卡片标题里引的那几个字被截掉了', cut);
     await shot(`words-rewritten-${kind}`);
     // 删掉那一行。整条换成别的话算改写，会跟过去；卡片在账到之前也可能先写「改掉了」，所以先等账上记稳。
     await write(NOTE.replace('我们**下周三**发版，清单还差两项\n', ''));

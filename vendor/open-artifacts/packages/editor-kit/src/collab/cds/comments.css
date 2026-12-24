@@ -575,6 +575,7 @@
 /* Coda Artifacts：批注界面。线程卡片顶上一行（说的是什么、已处理、删除、关闭），话一句一行（谁、说了什么、下面一行小字）。 */
 .cds-talk-head { display: flex; align-items: center; gap: 2px; flex: none; min-height: 36px; padding: 2px 6px 0 var(--cds-pad-lg); }
 .cds-talk-where { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
+.cds-talk-where[data-wrap] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .cds-talk-said { display: flex; flex: none; min-width: 0; padding: 0 var(--cds-pad-lg) 4px; font-size: 12px; white-space: nowrap; color: var(--cds-text-muted); }
 .cds-talk-said > span { flex: none; }
 .cds-talk-said > .cds-talk-said-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

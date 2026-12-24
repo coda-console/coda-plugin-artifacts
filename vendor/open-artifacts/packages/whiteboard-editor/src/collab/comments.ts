@@ -124,6 +124,8 @@ const createBoardComments = () => createComments<BoardAnchor>({
   // A thread with a panel to adopt: its pin opens the panel, and so does the small card in the thread.
   usePinPanel: (threadId) => usePinPanel(threadId),
   useSaidNote: (thread) => useBoardSaidNote(thread),
+  // A comment on a part of an element ends its title with what it is about: two lines rather than cut off.
+  wrapsTitle: (thread) => typeof thread.location?.part === 'string',
   openPanel: (id) => openPanel(id),
   noun: 'board',
   maxThreads: MAX_THREADS,

@@ -126,6 +126,8 @@ export interface CommentsAdapter<A> {
    * there now (see `saidNote`). Called as a hook.
    */
   useSaidNote?(thread: CommentThread): SaidNote | null;
+  /** Coda Artifacts: whether a card's title may take a second line (it ends in the words it is about). */
+  wrapsTitle?(thread: CommentThread): boolean;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**

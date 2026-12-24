@@ -1024,10 +1024,10 @@ export function ThreadCard<A>(props: ThreadCardProps<A>): ReactNode {
 }
 
 /** What a card's first line says: what it is about, and what can be done with the whole thread. */
-function ThreadHead({ id, where, children }: { id: string; where: string; children: ReactNode }): ReactNode {
+function ThreadHead({ id, where, wrap, children }: { id: string; where: string; wrap?: boolean; children: ReactNode }): ReactNode {
   return (
     <div className="cds-talk-head" data-cds-part="thread-head">
-      <span id={id} className="cds-talk-where">
+      <span id={id} className="cds-talk-where" data-wrap={wrap || undefined}>
         {where}
       </span>
       {children}
@@ -1149,7 +1149,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       className="min-h-0 flex-1"
       head={
         <>
-        <ThreadHead id={nameId} where={thread.label}>
+        <ThreadHead id={nameId} where={thread.label} wrap={comments.adapter.wrapsTitle?.(thread)}>
           {commenting ? (
             <Button variant="ghost" data-size="sm" data-comment-resolve="" disabled={change !== null} onClick={() => void comments.resolve(thread.id, !resolved)}>
               {resolved ? '重新打开' : '已处理'}
@@ -1246,7 +1246,7 @@ function GoneCardBody<A>({ comments, thread, maxHeight }: { comments: CommentsCo
       maxHeight={maxHeight}
       className="min-h-0 flex-1"
       head={
-        <ThreadHead id={nameId} where={thread.label}>
+        <ThreadHead id={nameId} where={thread.label} wrap={comments.adapter.wrapsTitle?.(thread)}>
           <CloseButton onClick={() => comments.store.getState().dismissGone()} />
         </ThreadHead>
       }
