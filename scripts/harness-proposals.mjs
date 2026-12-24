@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1248,6 +1248,34 @@ export async function proposalChecks(h) {
     await until('气泡收了', async () => !(await cards()), 3000);
     equal('批注挂在看到的那张上', thread.anchor.split(' ')[0], '#wb-c2');
     return `挂在 ${thread.anchor}`;
+  });
+
+  await step('proposal-toast', '提示条不盖住面板上的「采纳」，也不盖住那一块：停在右边、停在底边都是', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await press('紧凑');
+    await until('「采纳」可点', canAdopt);
+    await sleep(400);
+    // 弄一条提示条出来：拖进来一个放不下的文件。
+    await evaluate(view(), `(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], '资料.zip', { type: 'application/zip' }));
+      const surface = document.querySelector('#root .wb-surface'), at = surface.getBoundingClientRect();
+      surface.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: at.left + 40, clientY: at.top + 120 }));
+    })()`);
+    await until('提示条出来了', () => h.deepHas('[data-toast]'));
+    await sleep(600);
+    const toast = await rectOf('[data-toast]');
+    const block = await rectOf('.ca-chrome [data-block="tune"]');
+    const adoptAt = await evaluate(view(), `(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${h.DEEP}('[data-tune-panel] .cds-tune-actions button').find((node) => node.textContent.includes('采纳')).getBoundingClientRect())`);
+    const all = JSON.stringify({ toast, block, adopt: adoptAt });
+    const picture = await shot('toast');
+    if (!(toast.bottom <= adoptAt.top || toast.top >= adoptAt.bottom || toast.right <= adoptAt.left || toast.left >= adoptAt.right)) throw new Error(`提示条压着「采纳」：${all}`);
+    if (!(toast.bottom <= block.top + 1 || toast.right <= block.left + 1)) throw new Error(`提示条压着那一块：${all}`);
+    if (toast.top < 0 || toast.left < 0) throw new Error(`提示条出了屏：${all}`);
+    await evaluate(view(), `${h.DEEP}('[data-toast] button').forEach((button) => button.click())`);
+    return `提示条 ${Math.round(toast.top)}–${Math.round(toast.bottom)}，「采纳」${Math.round(adoptAt.top)}–${Math.round(adoptAt.bottom)}；截图 ${picture}`;
   });
 
   await step('proposal-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横着拖、点一下照常取值', async () => {
