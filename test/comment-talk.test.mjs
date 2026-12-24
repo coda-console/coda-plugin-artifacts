@@ -468,3 +468,103 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   await view.capability.sendToAgent(created.id);
   await waitFor(() => notes[created.id]?.ok === true, '重试后送到');
 });
+
+test('新建并发送时切文件，回执返回后仍向原助手发原文件的批注', async () => {
+  const created = Promise.withResolvers();
+  const calls = [];
+  let recipient = '甲';
+  const cap = (file) => ({
+    list: async () => [],
+    onChange: () => () => {},
+    create: () => created.promise,
+    async sendToAgent(id, options) {
+      calls.push([file, options?.to ?? recipient, id]);
+      return { id, messages: [] };
+    },
+    prepareSend() {
+      const to = recipient;
+      return { to, send: (id) => this.sendToAgent(id, { to }) };
+    },
+  });
+  const comments = createComments({
+    parse: (anchor) => anchor, serialize: (anchor) => anchor,
+    label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true,
+  });
+  await comments.start(cap('A'));
+  const posted = comments.create('anchor', '请做面板', { send: true });
+  comments.stop();
+  recipient = '乙';
+  await comments.start(cap('B'));
+  created.resolve({ id: 't-A', anchor: 'anchor', messages: [] });
+  assert.equal(await posted, true);
+  assert.deepEqual(calls, [['A', '甲', 't-A']]);
+  assert.deepEqual(comments.store.getState().threads, []);
+  comments.stop();
+});
+
+test('回复、改完就发、全部发给助手，做到一半换了文件：都做完，发给原来的助手，不碰新的那份', async (t) => {
+  const { id, mock, takers, workspace } = await start(t);
+  mock.threads.s2 = { path: workspace, state: 'ready', project: { id: 'project-1', name: '示例项目' } };
+  mock.threads.s3 = mock.threads.s2;
+  const plain = globalThis.fetch;
+  let held = null; // { part, gate }：扣住这一种请求；页面放掉它（signal 中止）就当没送到
+  globalThis.fetch = async (url, init = {}) => {
+    if (held && String(url).endsWith(held.part)) {
+      held.reached.resolve();
+      await Promise.race([held.gate.promise, new Promise((_, stop) => init.signal?.addEventListener('abort', () => stop(init.signal.reason)))]);
+      init.signal?.throwIfAborted();
+    }
+    return plain(url, init);
+  };
+  t.after(() => { globalThis.fetch = plain; });
+  const elsewhere = { list: async () => [{ id: 't-B', anchor: '', status: 'open', messages: [] }], onChange: () => () => {} };
+  const actions = {
+    '/comments/reply': (one, thread) => one.reply(thread, '接着说', { send: true }),
+    '/comments/resolve': (one, thread) => one.reply(thread, '再说一句', { send: true }), // 回复关掉的那条，先存再重新打开
+    '/comments/edit': (one, thread, message) => one.edit(thread, message, '改过的话', { send: true }),
+    '/queue/add': (one) => one.sendAllToAgent(),
+    '/queue/handout': (one) => one.sendAllToAgent(),
+  };
+  for (const [part, act] of Object.entries(actions)) {
+    let target = 's2';
+    const view = connectComments({ id, session: 's1', target: () => target });
+    takers.add(view.take);
+    const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
+    const thread = await view.capability.create({ anchor: '', label: '整块白板', text: `看看 ${part}` });
+    if (part === '/comments/resolve') await view.capability.setResolved(thread.id, true);
+    await one.start(view.capability);
+    await waitFor(() => one.store.getState().threads.some((row) => row.id === thread.id), '列出来');
+    if (part.startsWith('/queue')) await waitFor(() => view.capability.handout.ready().includes(thread.id), '可以交');
+    const before = mock.told.length;
+    held = { part, gate: Promise.withResolvers(), reached: Promise.withResolvers() };
+    const done = act(one, thread.id, thread.messages[0].id);
+    await held.reached.promise;
+    one.stop();
+    view.close();
+    target = 's3';
+    await one.start(elsewhere);
+    held.gate.resolve();
+    held = null;
+    await done;
+    await waitFor(() => mock.told.length > before, `${part}：交给助手`);
+    assert.equal(mock.told.at(-1).session, 's2', part);
+    assert.deepEqual(one.store.getState().threads.map((row) => row.id), ['t-B'], `${part}：新的那份里混进了旧的`);
+    one.stop();
+  }
+});
+
+test('挪标记没成、重取列表时换了文件：旧文件的列表不放进新的', async () => {
+  const listed = Promise.withResolvers();
+  let asked = 0;
+  const row = (id) => ({ id, anchor: 'a', status: 'open', messages: [] });
+  const cap = (list) => ({ list, onChange: () => () => {}, move: async () => { throw new Error('已经不在那里'); } });
+  const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
+  await one.start(cap(() => ((asked += 1) === 1 ? Promise.resolve([row('t-A')]) : listed.promise)));
+  const moved = one.move('t-A', 'b', { checked: true });
+  await waitFor(() => asked === 2, '重取列表');
+  one.stop();
+  await one.start(cap(async () => [row('t-B')]));
+  listed.resolve([row('t-A')]);
+  await moved;
+  assert.deepEqual(one.store.getState().threads.map((thread) => thread.id), ['t-B']);
+});

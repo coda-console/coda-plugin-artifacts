@@ -92,7 +92,7 @@ async function agent(name, old, next, item) {
 // held：扣住路径里有 part 的请求的回答（模块照办，事件照发）；before 时请求先别交给模块；part 以 /view/ 开头时扣的是视图自己的文件。release() 放行。
 // arrived、writes、refused 记到了几次写、交给模块几次、几次对不上依据（409）。
 // opened 记下交给系统浏览器开的网页；posted 记下视图交给模块的消息（诊断报告走这里）。
-const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [] };
+const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null };
 let view = null; // { push(event) }：给宿主页的事件
 const read = async (req) => {
   const chunks = [];
@@ -124,7 +124,9 @@ async function serveService(req, res, url) {
   if (net.held && !net.held.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
   if (writing && response.status === 409) net.refused += 1;
   // 做了，回答换成模块自己出错（`broken`：哪些路由）。
-  if (net.broken?.test(route)) return res.writeHead(500, { 'content-type': TYPES['.json'], 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'internal', message: '测试台造的出错' } }));
+  // fragile：{ path, after }，这个文件打开过 after 次以后就打不开了。
+  const breaks = net.fragile && route === 'open' && JSON.parse(body).path === net.fragile.path && net.fragile.after-- <= 0;
+  if (breaks || net.broken?.test(route)) return res.writeHead(500, { 'content-type': TYPES['.json'], 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'internal', message: '测试台造的出错' } }));
   // 做了，回答不给（`unheard`：哪些路由）。
   if (lose === 'answer' || net.unheard?.test(route)) return res.destroy();
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
@@ -163,7 +165,7 @@ const server = createServer(async (req, res) => {
       const body = await readFile(join(PLUGIN, file)).catch(() => null);
       if (body) {
         res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
-        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true }) : body);
+        return res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, kept: keptBefore, limits: true }) : body);
       }
     }
     res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
@@ -174,6 +176,7 @@ const server = createServer(async (req, res) => {
 });
 let ORIGIN = 'http://localhost';
 let opening = null; // 整页打开时给视图的参数
+let keptBefore = null; // 客户端里上一页留下的，visit 的 kept 给
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 ORIGIN = `http://${HOST}:${server.address().port}`;
 
@@ -201,7 +204,8 @@ async function until(what, probe, ms = 10_000) {
 }
 
 /** 整页打开宿主页，视图直接打开 `path`。 */
-async function visit(path, { dark = false } = {}) {
+async function visit(path, { dark = false, kept = null } = {}) {
+  keptBefore = kept;
   opening = path && { path };
   net.paths.length = 0;
   if (page) await page.close();
@@ -1202,6 +1206,65 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await homeAgain();
 });
 
+check('leave-kept', '选了放弃的改动不会又补回来；换过去第二次打开失败，退回原来的文件，以前没补完的照样补', async () => {
+  const keptNow = () => ev('window.coda.getState()?.unsent ?? []');
+  const name = await open('第一段\n\n第二段\n', { name: 'leave-kept.md' });
+  await writeFile(at('leave-other.md'), '另一份\n');
+  // 断着网打的字，选放弃：底当场清掉；网好了、再打开，都没有这几个字。
+  await caret('第一段');
+  net.offline = true;
+  for (const stream of net.streams) stream.destroy();
+  await frame.type('dropped');
+  await until('留了底', async () => (await keptNow()).length === 1);
+  await go('leave-other.md');
+  await until('在原地问', () => ev(`!document.getElementById('ca-leave').hidden`));
+  assert.equal((await keptNow()).length, 1, '还没选，底要在');
+  await click('#ca-leave button', '放弃改动，照样换');
+  await until('底清掉', async () => (await keptNow()).length === 0);
+  await until('另一份也连不上', () => ev(`!document.getElementById('ca-entry').hidden`));
+  net.offline = false;
+  await go(name);
+  await shownIs('第一段\n\n第二段\n');
+  await saved();
+  await sleep(500);
+  assert.equal(await onDisk(name), '第一段\n\n第二段\n');
+  await go('leave-other.md'); // 打开过才进「最近改过的」
+  await shownIs('另一份\n');
+  await go(name);
+  await shownIs('第一段\n\n第二段\n');
+
+  // 上一页留下、和现在对不上的一条：提示条挂着。换到另一份，预检过了、真打开时坏了：退回来，说原因，提示条还是一条。
+  await mode('编辑');
+  await caret('第一');
+  net.offline = true;
+  await frame.type('mine');
+  await until('又留了底', async () => (await keptNow()).length === 1);
+  const kept = await ev('window.coda.getState()');
+  await visit(null); // 那一页没了
+  net.offline = false;
+  await agent(name, '第一段', '完全另写的一句');
+  await visit(name, { kept });
+  const bars = () => each('#ca-unsent', '(node) => node.querySelector(".ca-unsent-text").textContent');
+  await until('说对不上', async () => (await bars()).length === 1);
+  await ev(`document.querySelector('#ca-unsent').dataset.first = '1'`);
+  net.fragile = { path: 'leave-other.md', after: 1 };
+  try {
+    await corners();
+    await click('.ca-chrome .cc-tl [data-opens="name"]');
+    await until('最近里有另一份', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('leave-other.md'));
+    await click('.ca-chrome [data-layer="name"] .cc-recent[data-path="leave-other.md"]');
+    await until('说没能换到', () => ev(`document.body.textContent.includes('没能换到 leave-other.md')`));
+  } finally {
+    net.fragile = null;
+  }
+  await until('回到原来的文件', async () => (await text()).includes('完全另写的一句'));
+  await until('提示条是新挂上的那一条', async () => (await bars()).length === 1 && !(await ev(`document.querySelector('#ca-unsent').dataset.first`)));
+  assert.equal((await keptNow()).length, 1);
+  await shot('leave-kept');
+  await click('#ca-unsent [data-action="drop"]');
+  await until('不要了就清掉', async () => (await keptNow()).length === 0);
+});
+
 check('long-name', '名字太长：左上中间省略、末尾几个字留着，点开那层里写全', async () => {
   const name = `${'很长的发布计划与复盘记录'.repeat(5)}第三稿`;
   await mkdir(at('home'), { recursive: true });
@@ -1769,9 +1832,11 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await click('[data-cds-part=send]');
   await sleep(200);
   await go('after.md');
-  await shownIs('另一份\n');
+  await until('先存再换', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('正在存下刚写的')`));
+  assert.ok((await text()).includes('（再想）'), '正文还没存上就换走了');
   assert.equal((await threads(name)).length, 1);
   net.held.release();
+  await shownIs('另一份\n');
   await until('建在原来那份上', async () => (await threads(name)).length === 2);
   const { id } = (await threads(name)).find((one) => JSON.stringify(one).includes('换走了')) ?? {};
   await until('换走了也照样发给了助手', async () => (await threadOf(name, id)).agent);
@@ -2104,6 +2169,38 @@ check('version-part', '恢复这一段：点一段或选几个字，只有那几
   await until('说一句', async () => (await each('[aria-label="通知"]')).join(' ').includes('这一段附近已经改过，没有写'));
   assert.equal(await onDisk(name), rewritten);
   await reviewing('leave');
+});
+
+check('version-choice', '同位置新段落要确认，Esc 不写，两段都留或替换由人选', async () => {
+  const old = '# 安排\n\n周五开会讨论计划\n\n结束\n';
+  const name = await open(old);
+  const next = old.replace('周五开会讨论计划', '采购已付款');
+  await agent(name, '周五开会讨论计划', '采购已付款');
+  await shownIs(next);
+  await mode('预览');
+  await viewVersion(-1);
+  const openChoice = async () => {
+    await click('.md-old p', '周五开会');
+    await click(`${POP} [data-id="restore-part"]`);
+    await until('两个确认按钮', async () => (await each(`${POP} :is([data-id="restore-replace"], [data-id="restore-keep"])`)).length === 2);
+    assert.ok((await each(`${POP} [data-id="restore-now"]`))[0].includes('采购已付款'));
+  };
+  await openChoice();
+  await frame.key('Escape');
+  await until('退出确认', async () => (await each(`${POP} [data-id="restore-keep"]`)).length === 0);
+  await diskIs(name, next);
+  await click(`${POP} [data-id="restore-part"]`);
+  await click(`${POP} [data-id="restore-keep"]`);
+  await diskIs(name, old.replace('讨论计划', '讨论计划\n\n采购已付款'));
+  await reviewing('leave');
+  await mode('编辑');
+  await undo();
+  await diskIs(name, next);
+  await mode('预览');
+  await viewVersion(-1);
+  await openChoice();
+  await click(`${POP} [data-id="restore-replace"]`);
+  await diskIs(name, old);
 });
 
 check('version-place', '看旧版本：滚到哪认内容，翻几版、看完回来都停在同一段；看着时别处改了画面不动，回来是最新的；没存的先存下', async () => {
@@ -2517,6 +2614,26 @@ const effectShown = () => ev(`(() => {
   return node.matches('.md-preview') ? node.textContent : [...node.querySelectorAll('.cm-line')].map((line) => line.textContent).join('\\n');
 })()`);
 const effectIs = (wanted) => until(`效果是 ${JSON.stringify(wanted)}`, async () => (await effectShown()) === wanted || Promise.reject(new Error(JSON.stringify(await effectShown()))));
+
+check('redo-recipient', '文档请重做：更换助手后同一条消息交给新会话', async () => {
+  const { name, thread } = await offered(PANEL_DOC, '影响办公');
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  await ev(`(async () => {
+    const host = await openartifacts.use('proposals');
+    const recipients = await openartifacts.use('recipients');
+    await recipients.refresh();
+    const panel = host.list().find((p) => p.thread === ${JSON.stringify(thread)});
+    if (!await host.askRedo(panel.id)) throw Error('第一次没有送到');
+    if (!recipients.choose(${JSON.stringify(SIBLING)})) throw Error('选不到第二个会话');
+    if (!await host.askRedo(panel.id)) throw Error('第二次没有送到');
+  })()`);
+  const { threads } = await plugin.comments.list(id);
+  const messageId = threads.find((one) => one.id === thread).messages.at(-1).id;
+  for (const to of [SESSION, SIBLING]) {
+    const received = await plugin.comments.deliveries(id, { thread, to, messageId });
+    assert.equal(received.threads[thread]?.result, 'told');
+  }
+});
 
 check('panel', '可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘Z；删掉被批注的那一节再拉回来', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');

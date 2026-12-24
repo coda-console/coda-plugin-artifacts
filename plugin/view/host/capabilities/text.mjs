@@ -11,6 +11,7 @@
 // - 没交上的改动留一份底（../unsent.mjs）：一改就存，写进去了就清；接上时把上次留下的补交（unsent-text.mjs），事件流照别人的改动交回来。
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
+import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
 import { recoverText } from './unsent-text.mjs';
@@ -136,7 +137,8 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       mine.sync = createSync({
         editor: port,
         transport: serviceTransport({
-          post,
+          // 人选了放弃，正要重新打开：不再往外送。没走成的话同步核心会自己再试。
+          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : post(body)),
           // 重读到的快照可能比事件流先到：和 db.mjs 一样报一声，方案据此知道手里最新可能是第几版。
           async get() {
             const value = await within(readMs, (signal) => call(`${base}/snapshot`, undefined, { signal }));
@@ -157,7 +159,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       });
       bound = mine;
       const { sync } = mine;
-      const stopLeaving = unsent.onLeave(() => sync.flush());
+      const stopLeaving = unsent.onLeave(() => draft.dropped() || sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
         edited() {
@@ -218,6 +220,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
             clearTimeout(limit);
             end();
           };
+          if (draft.dropped()) return finished(); // 人选了放弃：攒着的不再送出去
           sync.flush();
           if (sync.state().status === 'saved') finished();
         },

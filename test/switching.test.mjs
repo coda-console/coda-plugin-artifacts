@@ -2,7 +2,7 @@
 // 打不开留在原来的文件；回首页不问后台；连点几次以最后一次为准；慢了写明等了几秒、过了上限记一份诊断。时间用假时钟。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inTurn, SLOW_MS, STUCK_REPORT_MS, switcher } from '../plugin/view/host/reload.mjs';
+import { inTurn, pageOrder, SLOW_MS, STUCK_REPORT_MS, switcher } from '../plugin/view/host/reload.mjs';
 
 /** 假时钟：tick(ms) 依次放到点的计时器。 */
 function clock() {
@@ -348,4 +348,21 @@ test('「上次打开」的记和清：按先后发；前一个没回答过了�
   gates[1].ok('b');
   gates[2].ok('c');
   assert.deepEqual([await second, await third], ['b', 'c']);
+});
+
+test('「上次打开」的先后：同一页严格递增，钟往回拨也不倒退；电脑睡过一觉，照墙上的钟走', (t) => {
+  let wall = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => wall);
+  const next = pageOrder();
+  const first = next();
+  const second = next();
+  assert.ok(second.at > first.at);
+  wall -= 5000;
+  const third = next();
+  assert.ok(third.at > second.at);
+  assert.match(first.page, /^[a-z0-9]{1,32}$/);
+  assert.equal(third.page, first.page);
+  assert.notEqual(pageOrder()().page, first.page);
+  wall += 8 * 3_600_000; // 页面自己的计时没走，墙上过了一夜
+  assert.equal(next().at, wall);
 });

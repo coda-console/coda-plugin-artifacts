@@ -84,10 +84,11 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
   });
 
   const capability = {
-    async list() {
-      const { current: head, versions: listed } = await request(base, { session, scope }).catch(failed);
+    async list({ scope: requested = scope } = {}) {
+      const { current: head, versions: listed } = await request(base, { session, scope: requested }).catch(failed);
       current = head;
       return {
+        current: head,
         versions: listed.map(versionOf),
         notices: [],
         canRestore: true,
@@ -110,12 +111,12 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
       const { op, before, after } = await request(`${base}/diff`, { version: n, path: docOf(path) }).catch(failed);
       return { path, n, op, before: text(before), after: text(after) };
     },
-    async restore(n, paths) {
-      if (current === undefined) {
+    async restore(n, paths, basis = current) {
+      if (basis === undefined) {
         notify();
         throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
       }
-      const answer = await request(`${base}/restore`, { session, current, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
+      const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
         if (error.code === 'conflict') notify();
         return failed(error);
       });

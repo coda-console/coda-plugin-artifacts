@@ -111,7 +111,7 @@ export function connectTune(chrome: Chrome): () => void {
       const stops = [
         useProposals.subscribe(changed),
         useComments.subscribe((state, before) => {
-          if (state.threads !== before.threads || state.available !== before.available) changed();
+          if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) changed();
         }),
         useSelection.subscribe((state, before) => {
           if (state.ids !== before.ids) changed();
@@ -137,10 +137,12 @@ export function connectTune(chrome: Chrome): () => void {
     open: openPanel,
     see: panels.seePanel,
     redo: panels.redoPanel,
+    recipient: () => useComments.getState().recipients?.chosen,
     forget: panels.forgetPanels,
     async wish(text) {
       const comments = maybeSession()?.comments;
       if (!comments) return false;
+      const send = boardComments.prepareSend();
       let thread: CommentThread;
       try {
         thread = await comments.create({ anchor: WHOLE_ARTIFACT, label: boardComments.labelOf(boardComments.wholeArtifact()!), location: {}, text, wants: 'panel' });
@@ -148,7 +150,7 @@ export function connectTune(chrome: Chrome): () => void {
         return false;
       }
       // 没送到的批注上看得出来，那一行给「再发一次」。
-      if (boardComments.canSendToAgent()) await boardComments.sendToAgent(thread.id);
+      await send?.(thread.id);
       return true;
     },
     resend: (thread) => void boardComments.sendToAgent(thread),

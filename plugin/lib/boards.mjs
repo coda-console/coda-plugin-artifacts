@@ -83,11 +83,14 @@ export async function sessionsOf(host, { session, meta }) {
   return { sessions: [current, ...others.map((entry) => ({ id: entry.id, title: titleOf(entry), current: false }))], listed: true };
 }
 
+// 「上次打开」的先后：视图的钟比模块快出这么多毫秒以内，照它写的算。
+const AHEAD = 5000;
+
 /** `sample`：示例白板文件（插件的 fixtures/sample.board.json）；`state`：插件状态目录（上次打开的文件存在 last/ 下）。 */
-export function boardsHandler(host, sample, state) {
+export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
   // 会话编号来自请求体，散列后作文件名。
   const lastPath = (session) => join(state, 'last', `${sha256(session).slice(0, 24)}.json`);
-  // 同一个会话的 last、remember、forget 排队：慢的 remember 不会在后到的 forget 清掉记录之后又把它写回去。
+  // 同一个会话的 last、remember、forget 排队；顺序标记处理桥把旧请求送晚了的情形。
   const tails = new Map();
   const inOrder = (session, run) => {
     const result = (tails.get(session) ?? Promise.resolve()).then(run);
@@ -95,6 +98,28 @@ export function boardsHandler(host, sample, state) {
     tails.set(session, tail);
     tail.then(() => tails.get(session) === tail && tails.delete(session));
     return result;
+  };
+  const readLast = (session) => readFile(lastPath(session), 'utf8').then(JSON.parse, () => null);
+  const checkedOrder = (order) => {
+    if (order === undefined) return null;
+    if (!Number.isFinite(order?.at) || order.at < 0 || typeof order.page !== 'string' || !/^[a-z0-9]{1,32}$/.test(order.page)) {
+      throw new BufferError('invalid', '上次打开的顺序不合法');
+    }
+    return order;
+  };
+  // 同一页的动作按它自己的钟排（严格递增）。两页可能在两台设备上：钟差几秒以内照各自写的比（同一台上换了页，晚到的旧请求才认得出）；
+  // 快得更多的，比模块收到时刻晚出 AHEAD 的部分不算（heard），不会把别人后来的动作一直挡住。
+  const heardAt = (order) => Math.min(order.at, now() + AHEAD);
+  const behind = (order, saved) => {
+    if (!order || !saved?.order) return false;
+    if (order.page === saved.order.page) return order.at <= saved.order.at;
+    const [mine, theirs] = [heardAt(order), saved.order.heard ?? saved.order.at];
+    return mine < theirs || (mine === theirs && order.page < saved.order.page);
+  };
+  const stamped = (order) => ({ at: order.at, page: order.page, heard: heardAt(order) });
+  const saveLast = async (session, value) => {
+    await mkdir(join(state, 'last'), { recursive: true });
+    await writeAtomic(lastPath(session), JSON.stringify({ session, ...value }) + '\n');
   };
   const home = createHome({ state });
   const routes = {
@@ -116,25 +141,31 @@ export function boardsHandler(host, sample, state) {
     },
     // 记录里的 checkout 是记下时的工作目录：和会话现在的不一样（会话换了目录）就当没有；没有这个字段的（0.1.2 之前的）也当没有。
     '/last': ({ session }) => inOrder(session, async () => {
-      const saved = await readFile(lastPath(session), 'utf8').then(JSON.parse, () => null);
+      const saved = await readLast(session);
       if (saved?.session !== session || typeof saved.path !== 'string' || typeof saved.checkout !== 'string') return { path: null };
       if (saved.checkout !== (await workspaceOf(host, session)).checkout) return { path: null };
       return { path: saved.path };
     }),
     // 目录和路径取 id 登记的（打开成功的那个文件），和 /remember 到达时会话的工作目录无关；到达就入队（登记信息在队里读），按先后落盘。
-    '/remember': async ({ session, id }) => {
+    '/remember': async ({ session, id, order: given }) => {
       if (typeof id !== 'string' || !id) throw new BufferError('invalid', '要给出文件编号');
+      const order = checkedOrder(given);
       return inOrder(session, async () => {
+        if (behind(order, await readLast(session))) return {};
         const { checkout, path } = await readMeta(state, id);
-        await mkdir(join(state, 'last'), { recursive: true });
-        await writeAtomic(lastPath(session), JSON.stringify({ session, path, checkout, at: new Date().toISOString() }) + '\n');
+        await saveLast(session, { path, checkout, at: new Date().toISOString(), ...(order ? { order: stamped(order) } : {}) });
         return {};
       });
     },
-    '/forget': ({ session }) => inOrder(session, async () => {
-      await rm(lastPath(session), { force: true });
-      return {};
-    }),
+    '/forget': ({ session, order: given }) => {
+      const order = checkedOrder(given);
+      return inOrder(session, async () => {
+        if (order) {
+          if (!behind(order, await readLast(session))) await saveLast(session, { path: null, order: stamped(order) });
+        } else await rm(lastPath(session), { force: true });
+        return {};
+      });
+    },
     async '/sessions'({ session, id }) {
       return sessionsOf(host, { session, meta: await readMeta(state, id) });
     },

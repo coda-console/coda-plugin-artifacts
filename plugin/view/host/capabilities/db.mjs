@@ -499,6 +499,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     listing,
     write(writes) {
       if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
+      // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
+      if (draft.dropped()) return Promise.reject(new ArtifactError('unavailable', '改动已放弃'));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
       const number = (batches += 1);
       for (const { path } of writes) sentAs.set(path, number);

@@ -60,7 +60,7 @@ const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.path
 /** `coda()`：平台的桥（没有就只记在这一页里）；`clock`：测试用的钟；`tick()`：量存一次花多久。 */
 export function createUnsent({ coda = () => globalThis.window?.coda, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (timer) => clearTimeout(timer) }, tick = () => performance.now() } = {}) {
   let others = null; // 载入时看到的（别的会话、别的文件、上一页留下的），还没补交完的
-  const mine = new Map(); // 这一页自己的：编号 → { entry() }
+  const mine = new Map(); // 这一页自己的：编号 → { file（文件编号）, dropped（人说了不要）, entry() }
   const places = new Map(); // 文件编号 → { session, path }
   const leaving = new Set();
   const listeners = new Set();
@@ -108,20 +108,23 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     },
     /**
      * 给文件 `id` 的一种写法（kind：'board' 或 'text'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
-     * 回答 { changed(), release() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开。
+     * 回答 { changed(), release(), dropped() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开；
+     * dropped：人选了放弃这些改动（discard），别再往外交。
      */
     keep(id, kind, body) {
       load();
       const place = places.get(id);
-      if (!place) return { changed() {}, release() {} };
+      if (!place) return { changed() {}, release() {}, dropped: () => false };
       const { path } = place;
       const session = place.session ?? '';
       const own = `${clock.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let last = '';
       let at = 0;
-      mine.set(own, {
+      const record = {
+        file: id,
+        dropped: false,
         entry() {
-          const now = body();
+          const now = record.dropped ? null : body();
           if (!now || now.steps.length === 0) return null;
           const key = JSON.stringify(now.steps);
           if (key !== last) {
@@ -130,14 +133,28 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
           }
           return { id: own, session, path, kind, at, ...now };
         },
-      });
+      };
+      mine.set(own, record);
       const release = () => {
-        const left = mine.get(own)?.entry();
+        const left = mine.has(own) && record.entry();
         mine.delete(own);
         if (left) others.push(left);
         save();
       };
-      return { changed: touch, release };
+      return { changed: touch, release, dropped: () => record.dropped };
+    },
+    /**
+     * 人在离开检查里选了放弃文件 `id` 没存下的改动：这一页给它留的底马上清掉，之后也不再存。上次留下、还没补完或对不上的不是这次说的，照旧留着。
+     * 回答一个函数：结果没走成（重新打开被挡），改动还在编辑器里，调它就接着留底。
+     */
+    discard(id) {
+      const dropped = [...mine.values()].filter((one) => one.file === id && !one.dropped);
+      for (const one of dropped) one.dropped = true;
+      if (dropped.length > 0) save();
+      return () => {
+        for (const one of dropped) one.dropped = false;
+        if (dropped.length > 0) save();
+      };
     },
     /** 上次留下、要补交的几条。 */
     leftovers(id, kind) {

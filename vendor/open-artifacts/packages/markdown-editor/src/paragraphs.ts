@@ -299,7 +299,10 @@ export function piecesAt(text: string, range: TextRange): TextRange | null {
   return touched.length > 0 ? { from: touched[0]!.from, to: touched.at(-1)!.to } : null;
 }
 
+export type RestoreChoice = 'replace' | 'keep';
+
 export type PutBack =
+  | { how: 'choose'; current: string }
   | { how: 'write'; changes: { from: number; to: number; insert: string }[]; text: string }
   /** 和现在一样；`moved`：字一样，只是挪了地方。 */
   | { how: 'same' }
@@ -308,7 +311,7 @@ export type PutBack =
   | { how: 'unsure' };
 
 /** 把旧的那一版里 `range` 碰到的几段放回现在的正文。 */
-export function putBack(before: string, after: string, range: TextRange): PutBack {
+export function putBack(before: string, after: string, range: TextRange, choice?: RestoreChoice): PutBack {
   const { old, now, to, from, same, unclear } = matched(before, after);
   const picked = old.flatMap((one, i) => (one.from < range.to && one.to > range.from ? [i] : []));
   const wrong = picked.filter((i) => same[i] !== 1);
@@ -322,6 +325,7 @@ export function putBack(before: string, after: string, range: TextRange): PutBac
 
   // 没有了的、换得一点也不像的：别处还有一段像它（改过又挪走了），或者占着这个位置的更像别的哪一段，就说不准。
   if (wrong.length * (lost.length + fresh.length) > LOOKS) return { how: 'unsure' };
+  const different: number[] = [];
   for (const i of wrong) {
     const mine = looksOf(old[i]!.text);
     const there = now[to[i]!];
@@ -330,15 +334,21 @@ export function putBack(before: string, after: string, range: TextRange): PutBac
     if (own < ALIKE && fresh.some((one) => one !== there && likeness(mine, looksOf(one.text)) >= ALIKE)) return { how: 'unsure' };
     // 那一段自己没有着落的，像就算，不比谁更像。
     if (theirs && old.some((one, k) => k !== i && same[k] !== 1 && likeness(theirs, looksOf(one.text)) >= (to[k] === -1 ? ALIKE : Math.max(ALIKE, own)))) return { how: 'unsure' };
+    if (there && own < ALIKE) different.push(to[i]!);
   }
 
   const expected = now.map((one) => one.text);
   const inserts: { at: number; i: number; k: number }[] = [];
   const changes: { from: number; to: number; insert: string }[] = [];
+  const kept: { at: number; i: number }[] = [];
   for (let n = 0; n < wrong.length; n += 1) {
     const i = wrong[n]!;
     const there = to[i]!;
     if (there >= 0) {
+      if (choice === 'keep' && different.includes(there)) {
+        kept.push({ at: there, i });
+        continue;
+      }
       changes.push({ from: now[there]!.from, to: now[there]!.to, insert: old[i]!.text });
       expected[there] = old[i]!.text;
       continue;
@@ -362,11 +372,16 @@ export function putBack(before: string, after: string, range: TextRange): PutBac
     return right;
   }
   // 从后往前放，前面的下标不动。
-  for (const { at, i, k } of inserts.toReversed()) expected.splice(at, 0, ...old.slice(i, k + 1).map((one) => one.text));
+  const additions = [...inserts, ...kept.map(({ at, i }) => ({ at, i, k: i }))]
+    .sort((a, b) => b.at - a.at || b.i - a.i);
+  for (const { at, i, k } of additions) expected.splice(at, 0, ...old.slice(i, k + 1).map((one) => one.text));
 
   /** 空行先照现在的；写出来切得不对（和上下连成一段了），再照原来的。 */
   for (const own of [false, true]) {
-    const all = [...changes, ...inserts.map(({ at, i, k }) => inserted(at, i, k, own))].sort((a, b) => a.from - b.from || a.to - b.to);
+    const extra = kept.map(({ at, i }) => ({
+      from: now[at]!.from, to: now[at]!.from, insert: old[i]!.text + (own ? '\n' : '\n\n'),
+    }));
+    const all = [...changes, ...inserts.map(({ at, i, k }) => inserted(at, i, k, own)), ...extra].sort((a, b) => a.from - b.from || a.to - b.to);
     let text = '';
     let end = 0;
     for (const change of all) {
@@ -375,7 +390,13 @@ export function putBack(before: string, after: string, range: TextRange): PutBac
     }
     text += after.slice(end);
     const pieces = piecesOf(text);
-    if (pieces.length === expected.length && pieces.every((one, n) => one.text === expected[n])) return { how: 'write', changes: all, text };
+    if (pieces.length === expected.length && pieces.every((one, n) => one.text === expected[n])) {
+      if (!choice && different.length > 0) {
+        const words = [...different.map((at) => now[at]!.text).join(' · ').replace(/\s+/g, ' ').trim()];
+        return { how: 'choose', current: words.length > 12 ? words.slice(0, 12).join('') + '…' : words.join('') };
+      }
+      return { how: 'write', changes: all, text };
+    }
   }
   return { how: 'unsure' };
 

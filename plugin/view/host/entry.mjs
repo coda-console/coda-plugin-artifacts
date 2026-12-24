@@ -39,7 +39,7 @@ const wordsOf = (error) => error?.message ?? String(error);
  * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；`diagnose()`：打开诊断；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseFile({ session, open, path, signal, last = null, switched = false, diagnose = () => {}, forget = async () => {}, step = (_, run) => run() }) {
+export function chooseFile({ session, open, path, signal, last = null, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   if (!session) {
@@ -138,7 +138,28 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
         hint.textContent = `正在打开 ${path}…`;
         entry.hidden = false;
       }
-      openFile(path);
+      if (!fallback) {
+        openFile(path);
+        return;
+      }
+      void (async () => {
+        try {
+          const opened = await open(path);
+          if (!signal?.aborted) done(opened);
+        } catch (failure) {
+          if (signal?.aborted) return;
+          const fault = `没能换到 ${path}：${wordsOf(failure)}`;
+          hint.textContent = fault;
+          try {
+            const opened = await open(fallback);
+            if (signal?.aborted) return;
+            fallbackNotice(fault);
+            done(opened);
+          } catch (error) {
+            if (!signal?.aborted) show(`${fault}。原文件也打不开：${wordsOf(error)}`);
+          }
+        }
+      })();
       return;
     }
     if (!last) {
@@ -161,27 +182,51 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
 /**
  * 一页里一次只挂一个。桥只在创建时给初值，之后以 context 事件为准；页面自己换（回首页、换到另一个文件）经 start 拿到的 `go(target)`：
  * target 是 { home: true } 或 { path }。每次挂载独占一个 signal，换之前先中止上一个。
- * 记着的是客户端给的会话和路径，不随 go 改：同样的 context 再来一次不把人拉回原来的文件。
+ * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
+ * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件。
  */
 export function bindContexts(coda, start) {
   let active;
+  let controller;
+  let leave;
+  let pending;
   let generation = 0;
   const mount = (target = null) => {
     const { session, path } = active;
     const mine = ++generation;
-    active.controller?.abort();
-    const controller = new AbortController();
-    active.controller = controller;
+    controller?.abort();
+    controller = new AbortController();
+    leave = null;
+    pending = null;
     const go = (next) => {
-      if (generation === mine) mount(next);
+      if (generation !== mine) return;
+      if (next.context) {
+        if (pending !== next) return;
+        active = next.context;
+        mount();
+      } else {
+        mount(next);
+      }
     };
-    start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path), go, generation: mine, signal: controller.signal, current: () => generation === mine });
+    start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path),
+      fallback: target?.fallback, go, generation: mine, signal: controller.signal, current: () => generation === mine,
+      setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args }) => {
     const file = args?.file;
     const path = pathOfInput(args?.path ?? (typeof file === 'string' ? file : file?.path));
-    if (active && active.session === session && active.path === path) return;
-    active?.controller.abort();
+    if (active && active.session === session && active.path === path) {
+      if (pending) {
+        pending = null;
+        leave?.(null);
+      }
+      return;
+    }
+    if (leave) {
+      pending = { context: { session, path } };
+      leave(pending);
+      return;
+    }
     active = { session, path };
     mount();
   };

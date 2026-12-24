@@ -117,7 +117,10 @@ export function toggleIdeaOption(index: number): void {
  * request, naming the stand-in so the result replaces it.
  */
 export async function makeIdeaOption(index: number): Promise<void> {
-  const option = useIdea.getState().idea?.options[index];
+  const idea = useIdea.getState().idea;
+  const session = maybeSession();
+  const recipient = useAgent.getState();
+  const option = idea?.options[index];
   const later = option?.later;
   if (!option || !later) return;
   if (!useIdea.getState().applied.has(index)) toggleIdeaOption(index);
@@ -128,8 +131,9 @@ export async function makeIdeaOption(index: number): Promise<void> {
     title: '提出建议',
     context: { action: 'make', label: option.label, note: later.note, ...(standIn ? { box: standIn.id } : {}), ...(at ? { at } : {}) },
   });
+  if (session !== maybeSession() || idea !== useIdea.getState().idea) return;
   if (result.status === 'failed') toast.add({ title: '无法连接助手', description: result.reason ?? '' });
-  else toast.add(agentResultMessage(result, '这块白板', useAgent.getState()));
+  else toast.add(agentResultMessage(result, '这块白板', recipient));
   if (result.status !== 'failed') clearIdea();
 }
 
