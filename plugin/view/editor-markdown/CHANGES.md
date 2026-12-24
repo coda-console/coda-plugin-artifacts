@@ -8,6 +8,37 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：气泡里画面板的那套代码删掉
+
+面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 适配器去掉 `useThreadPanels`、`usePanelArea`、`onPanelPlaced`。 |
+| `editor-kit/src/collab/CommentViews.tsx` | 去掉气泡里画面板、按面板要改的那片挪气泡、收起回复框、气泡自己接 Esc。 |
+| `editor-kit/src/collab/CommentList.tsx`、`list-host.ts`、`react.ts` | 整份那条一律交给外框。提示让位还要知道右边停没停着一块，钩子只剩这一半（`useDockedBeside`）。 |
+| `editor-kit/src/collab/comment-layout.ts` | 去掉带面板气泡的尺寸和摆位（`panelCardSize`、`placePanelCard`、`panelDocked`）。 |
+| `editor-kit/src/collab/TunePanel.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 只留那组控件（`TuneControls`）和它们的样式；气泡里的整块面板和它的标题、底栏删掉。 |
+| `markdown-editor/src/RemarksView.tsx`、`remarks.ts`、`tuning.ts`、`tune.tsx`、`choices.ts`、`document.tsx`、`styles.css` | 去掉给带面板气泡让地方的那一套：右边一列、正文往左让、宽屏也贴底、等引文带到眼前再摆。 |
+
+## 2026-12-24：调整面板搬出气泡
+
+右上「调整」、滑杆形的标记点一下直接开界面外框的那一块（`docs/design.md`「调整」），批注气泡里不再放面板。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/tune/dock.ts`、`pick.ts`（新增）、`collab/TuneDock.tsx`（新增） | 和格式无关的接线：开哪一块、块开着才开面板、收起就收效果、来新的只改数和点；从标记打开时焦点跟到面板上（Esc 到得了外框）。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`collab/cds/tune-block.css`（连同 `comments-css.ts`） | 按过的按钮做完灰掉或换掉时焦点留在这一块上，撤销键和 Esc 还到得了。 |
+| `editor-kit/src/proposals.ts` | `restChanges`：停着的取值在现在的内容上有没有改动，只算不画。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器多 `usePinPanel`：有没采纳的面板的那条批注，图钉换成滑杆形（`TuneMark`），按它开面板。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`collab/proposal-panel.ts`、`comments.ts`、`index.ts` | 面板接到外框上；视角按那一块让出来的地方挪，不再按气泡。删掉气泡里的面板 `collab/proposals.tsx`。 |
+| `markdown-editor/src/chrome/tune.tsx`、`tune.tsx`、`tune-desk.ts`（新增）、`tuning.ts`、`panel.ts`、`document.tsx`、`remarks.ts`、`RemarksView.tsx` | 同上；面板要读、要做的经 `tune-desk.ts` 交给外框那一侧。 |
+| `markdown-editor/src/effect.ts` | 指路的按钮避开浮着的左上右上和底边（`--ca-covered-*`）。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`markdown-editor/src/chrome/bar.ts`、`document.tsx`、`tune.tsx`、`tuning.ts` | 选中归某块面板管的东西时，贴着的那一条最前面多一颗滑杆，点了开那一块。 |
+| `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
+| `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
+| `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
+
 ## 2026-12-24：和底边、选中条合到一起以后补的几处
 
 路径相对 `packages/`。
