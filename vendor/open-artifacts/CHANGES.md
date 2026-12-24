@@ -707,3 +707,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/chrome/tools.ts` | 把挂在选中那几样上的图钉交给外框。 |
 | `editor-kit/src/chrome/swipe.ts` | 拖完滑杆 600 毫秒里又碰了一下，或松开滑杆时还有手指按着，抬手后四角照样回来；原来靠滚动的文档会一直藏着。 |
 | `editor-kit/src/chrome/mount.ts` | 手指正按在左上名字那一层里时，新到的版本、最近改过的单子先不换上，松手后再画：按着时整层换掉，这一下点按就丢了。 |
+
+## 2026-12-25：可调面板的控件照现在的内容停、撤掉的采纳当没采纳过
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
+| `editor-kit/src/tune/body.ts`、`tune/dock.ts` | 停着的取值跟内容走；撤掉的采纳不写「上次采纳」。「内容变过」在拨过控件以后照样算，按着滑杆时等松手。 |
+| `runtime/src/capabilities.ts` | `Proposal.start`；`ProposalsCapability` 加 `measure`、`others`、`only`、`reverted`，`compute` 多可选的 `quiet`。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts`、`chrome/tune.tsx`、`markdown-editor/src/panel.ts` | 记下人拨的是哪个控件；内容变了看一遍哪些采纳撤掉了。 |

@@ -6,6 +6,9 @@
 //   再经编辑器给的 settle 换成会写进文件的样子（和模块的规整一致：看到的就是会写进去的），回答「变了的文档」。
 //   没有一条套得上、又不是因为锁，或者编辑器认不出改出来的东西，就以人能看懂的话失败。算不出来时另报给模块（POST …/proposals/<方案编号>/trouble），
 //   列表上这块面板已经记着同样的问题就不报。
+// - measure：面板带 start 时，同一个 Worker 照给的内容答各控件停在哪。start 坏了报给模块、这块面板关掉前不再问，各控件照 value。
+// - others、only：拨过几个控件以后，只让跟着这几个控件变的地方生效（lib/proposal/reach.mjs）。
+// - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了）。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
 // - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
 //   重连时这里先知道新的版本号，编辑器还在重读文档：两边是不是同一版，由编辑器在交之前核对（collab/proposal-panel.ts 的 ground）。
@@ -32,7 +35,9 @@
 //   按消息编号和收件人认送达；话记下了但没送给这次收件人的，再点只补送。
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
-import { isEnabled, troubleWords } from '../../../lib/proposal/schema.mjs';
+import { isEnabled, otherValues, troubleWords } from '../../../lib/proposal/schema.mjs';
+import { onlyReached, reverted } from '../../../lib/proposal/reach.mjs';
+import { equal } from '../../../lib/proposal/values.mjs';
 import { REDO_WORDS, panelShelf } from '../../../lib/proposal/shelf.mjs';
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
@@ -112,6 +117,9 @@ export function connectProposals({ id, session, format, comments = null, target 
   let threads = null; // 批注清单，还没取到是 null
   let shelved = 'null'; // 上次通知时的面板清单（shelf）
   const redoing = new Map(); // 方案编号 → 正在发的那次「请重做」
+  const revoked = new Map(); // 方案编号 → 按内容看撤掉了的那次采纳的操作编号（以它为清单里最后一次为准，又采纳了就不算）
+  const judged = new Map(); // 方案编号 → { turn（问到第几回）, latest, made（那时版本记录里的全部采纳） }
+  const spans = new Map(); // 操作编号 → 那次采纳改到的几份文档 { before, after }
   let head; // 这一页手里的文档是第几版；模块不给版本号时一直是 undefined
   let log; // 快照里的版本记录编号：随依据交上去，版本记录换过、版本号又对上时模块认得出来
   let position = null; // 手里的文档在事件流里的位置 { epoch, seq }
@@ -216,7 +224,9 @@ export function connectProposals({ id, session, format, comments = null, target 
     newest = { epoch, version };
     return true;
   }
-  const shelf = () => (listed && threads !== null ? panelShelf(proposals, threads) : null);
+  // 撤掉了的采纳当没采纳过：清单里这一块不带「采纳过」，数也算回来。
+  const standing = (one) => (revoked.has(one.id) && revoked.get(one.id) === one.adopted.at(-1)?.operation ? { ...one, adopted: [] } : one);
+  const shelf = () => (listed && threads !== null ? panelShelf(proposals.map(standing), threads) : null);
   const tell = () => {
     shelved = JSON.stringify(shelf());
     for (const listener of listeners) listener();
@@ -324,6 +334,39 @@ export function connectProposals({ id, session, format, comments = null, target 
     if (await reached(version)) await until(() => head > version || paths === null || changed.every((path) => paths.has(path)), REST_LIMIT_MS);
   }
 
+  /** 一次采纳改到的几份文档（`tidy`：换成页面手里的样子）；没有记录为 null，暂时读不到抛出。 */
+  async function spanOf(operation, tidy) {
+    if (spans.has(operation)) return spans.get(operation);
+    const states = await capability.statesOf(operation);
+    let span = null;
+    if (states) {
+      const [before, after] = [tidy(states.before), tidy(states.after)];
+      const paths = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => !equal(before[path], after[path]));
+      const only = (docs) => Object.fromEntries(paths.flatMap((path) => (Object.hasOwn(docs, path) ? [[path, docs[path]]] : [])));
+      span = { before: only(before), after: only(after) };
+    }
+    spans.set(operation, span);
+    return span;
+  }
+
+  /** 这块面板用的 Worker。它一次只装一份内容：量取值和算改动先后排着来。 */
+  function runnerOf(proposalId) {
+    let own = runners.get(proposalId);
+    if (!own) runners.set(proposalId, (own = { runner: createRunner({ spawn, kit: format.kit }), artifact: null, chain: Promise.resolve(), deaf: false }));
+    return own;
+  }
+  function withArtifact(own, proposal, artifact, job) {
+    const done = own.chain.then(() => {
+      if (own.artifact !== artifact) {
+        own.artifact = artifact;
+        own.runner.load({ proposal, artifact });
+      }
+      return job(own.runner);
+    });
+    own.chain = done.catch(() => {});
+    return done;
+  }
+
   const capability = {
     list: () => proposals,
     shelf: () => structuredClone(shelf()),
@@ -348,30 +391,66 @@ export function connectProposals({ id, session, format, comments = null, target 
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async compute(proposalId, inputs, artifact, { settle } = {}) {
+    async compute(proposalId, inputs, artifact, { settle, quiet = false } = {}) {
       const proposal = find(proposalId);
-      let own = runners.get(proposalId);
-      if (!own) runners.set(proposalId, (own = { runner: createRunner({ spawn, kit: format.kit }), artifact: null }));
-      if (own.artifact !== artifact) {
-        own.artifact = artifact;
-        own.runner.load({ proposal, artifact });
-      }
-      const result = await own.runner.run(inputs);
+      const report = quiet ? () => {} : trouble;
+      const result = await withArtifact(runnerOf(proposalId), proposal, artifact, (runner) => runner.run(inputs));
       if (!result.ok) {
-        trouble(proposalId, result, inputs);
+        report(proposalId, result, inputs);
         throw new ArtifactError(result.reason, wordsOf(result, format));
       }
       const { changed, skippedLocked, problems } = applyWrites(artifact.docs, result.writes, format.apply);
       if (changed.size === 0 && skippedLocked.length === 0 && problems.length > 0) {
-        trouble(proposalId, { reason: 'invalid', message: problems[0].message }, inputs);
+        report(proposalId, { reason: 'invalid', message: problems[0].message }, inputs);
         throw new ArtifactError('invalid', words.gone);
       }
       const { changes, unreadable } = settle ? settle(new Map(Object.entries(artifact.docs)), changed) : { changes: changed, unreadable: [] };
       if (unreadable.length > 0) {
-        trouble(proposalId, { reason: 'invalid', message: words.unreadable(unreadable) }, inputs);
+        report(proposalId, { reason: 'invalid', message: words.unreadable(unreadable) }, inputs);
         throw new ArtifactError('invalid', words.unfit(unreadable));
       }
       return { changes: Object.fromEntries(changes), skippedLocked: skippedLocked.length };
+    },
+    async measure(proposalId, artifact) {
+      const proposal = find(proposalId);
+      if (!proposal.start) return {};
+      const own = runnerOf(proposalId);
+      if (own.deaf) return {};
+      const result = await withArtifact(own, proposal, artifact, (runner) => runner.measure());
+      if (result.ok) return result.values;
+      // 给更新的内容顶掉了、面板关了：这一回不算数。
+      if (result.reason === 'superseded' || result.reason === 'closed') return null;
+      // 坏的、超时的不随内容每变一次再跑一遍：面板关掉前都照 value。
+      own.deaf = true;
+      trouble(proposalId, { reason: result.reason, message: `start：${result.message}` });
+      return {};
+    },
+    others(proposalId, control, inputs, rest) {
+      const proposal = proposals.find((one) => one.id === proposalId);
+      return proposal ? otherValues(proposal, control, inputs, rest) : [];
+    },
+    only: (now, own, probes) => onlyReached(now, own, probes),
+    async reverted(proposalId, docs, tidy = (stored) => stored) {
+      const latest = proposals.find((one) => one.id === proposalId)?.adopted.at(-1)?.operation;
+      let known = judged.get(proposalId);
+      if (!known) judged.set(proposalId, (known = { turn: 0 }));
+      const turn = (known.turn += 1);
+      let is = false;
+      if (latest !== undefined) {
+        if (known.latest !== latest) Object.assign(known, { made: await capability.adoptionsOf(proposalId), latest });
+        const newest = known.made.at(-1);
+        // 内容还没到那一版：没什么可比的。
+        if (newest && newest.version <= head) {
+          const found = await Promise.all(known.made.map(({ operation }) => spanOf(operation, tidy)));
+          is = found.every(Boolean) && reverted(found, docs);
+        }
+      }
+      // 问着的时候内容又变了：以后问的那次为准。
+      if (known.turn !== turn) return null;
+      if (is) revoked.set(proposalId, latest);
+      else revoked.delete(proposalId);
+      if (JSON.stringify(shelf()) !== shelved) tell();
+      return is;
     },
     // 面板刚被换掉、还没重画的那一下：照常画。
     isEnabled(proposalId, control, inputs) {

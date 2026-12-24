@@ -60,12 +60,31 @@ export interface PanelState {
   standsOn?: unknown;
   /** The effect is put aside (the person went back to the document): the controls keep their place until moved again. */
   hidden?: boolean;
+  /**
+   * Where the controls stand by the artifact as it is ({@link Proposal.start}, or {@link ProposalFormat.follow}): only
+   * the ones it answers for. Set on a panel that goes by the artifact.
+   */
+  measured?: ProposalInputs;
+  /** The controls the person moved since they were last at rest. Kept for a panel that goes by the artifact only. */
+  touched?: readonly string[];
+  /** Every place its adoptions changed is back as it was before them: it counts as never adopted. */
+  revoked?: boolean;
 }
 
 export const defaultsOf = (proposal: Proposal): ProposalInputs => Object.fromEntries(proposal.controls.map((control) => [control.id, control.value]));
-/** Where the controls stand when nothing is being tried: at what was adopted, else where the proposal put them. */
-export const restOf = (proposal: Proposal, adopted: ProposalInputs | null): ProposalInputs => ({ ...defaultsOf(proposal), ...adopted });
+/**
+ * Where the controls stand when nothing is being tried: where the artifact as it is says (`measured`), else at what was
+ * adopted, else where the proposal put them.
+ */
+export const restOf = (proposal: Proposal, adopted: ProposalInputs | null, measured?: ProposalInputs): ProposalInputs => ({ ...defaultsOf(proposal), ...adopted, ...measured });
 export const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * A panel that goes by the artifact: the controls nobody moved stand where the artifact is, and only what the moved ones
+ * reach is changed. The others (no `start`) put their own settings forward.
+ */
+export const goesBy = (proposal: Proposal, state: Pick<PanelState, 'measured'>): boolean => proposal.start !== undefined || state.measured !== undefined;
+/** `rest`, but for the controls the person moved. */
+const held = (rest: ProposalInputs, { inputs, touched = [] }: Pick<PanelState, 'inputs' | 'touched'>): ProposalInputs => ({ ...rest, ...Object.fromEntries(touched.filter((id) => id in inputs).map((id) => [id, inputs[id]!])) });
 
 /**
  * Where panels are kept, by proposal: the format's editor says how it is watched. `listed`: whether the host still has
@@ -82,7 +101,11 @@ export function panelStore(read: (id: string) => PanelState | undefined, write: 
     if (listed(proposal.id)) write(proposal.id, { ...panelOf(proposal), ...change });
   };
   /** The artifact now stands at what was adopted with `adopted` (`null`: at none of it); the controls follow unless they are being tried. */
-  const standAt = (proposal: Proposal, adopted: ProposalInputs | null): void => patch(proposal, { adopted, ...(panelOf(proposal).dirty ? {} : { inputs: restOf(proposal, adopted) }) });
+  const standAt = (proposal: Proposal, adopted: ProposalInputs | null): void => {
+    const state = panelOf(proposal);
+    const rest = restOf(proposal, adopted, state.measured);
+    patch(proposal, { adopted, ...(goesBy(proposal, state) ? { inputs: held(rest, state) } : state.dirty ? {} : { inputs: rest }) });
+  };
   return { panelOf, patch, standAt, listed };
 }
 export type PanelStore = ReturnType<typeof panelStore>;
@@ -157,6 +180,11 @@ export interface ProposalFormat<A extends AdoptionOf> {
   /** The effect worked out over `start`, as changes over `now`. */
   overNow(changes: ProposalChanges, start: Start<A>, now: ProposalArtifact): ProposalChanges;
   settle?: ProposalSettle;
+  /**
+   * Where the controls this format knows about stand by `now`, without the proposal saying how (a parameter file: the
+   * controls named like its parameters). A panel it answers anything for goes by the artifact; `start` has the last word.
+   */
+  follow?(proposal: Proposal, now: ProposalArtifact): ProposalInputs;
   /** Draws `changes` over `now`; nothing is written. */
   show(changes: ProposalChanges, now: ProposalArtifact): void;
   clear(): void;
@@ -292,14 +320,17 @@ function settlePanel<A extends AdoptionOf>({ deps, host, proposal, inputs }: Sen
   const { dirty, inputs: at, last } = store.panelOf(proposal);
   // Adopted once more since.
   if (last && last.version > version) return;
-  const adopted = { adopted: inputs, last: { inputs, version }, standsOn: undefined };
+  // What was measured was measured before this went in.
+  const { measured } = store.panelOf(proposal);
+  const adopted = { adopted: inputs, last: { inputs, version }, standsOn: undefined, revoked: false, ...(measured ? { measured: {} } : {}) };
+  panel?.forgetMeasure();
   if (dirty && !sameJson(at, inputs)) {
     store.patch(proposal, { ...adopted, news: format.words.landed });
     panel?.changed();
   } else {
     panel?.drop();
     // 写进去了：提交途中「重算过」之类的话这时已经过时。
-    store.patch(proposal, { ...adopted, inputs, dirty: false, ready: false, news: null, problem: null });
+    store.patch(proposal, { ...adopted, inputs, touched: [], dirty: false, ready: false, news: null, problem: null });
   }
   book.rest(proposal);
 }
@@ -368,6 +399,27 @@ async function lookAgain<A extends AdoptionOf>(sent: Sent<A>, operation: string)
 }
 
 /**
+ * To be called whenever the artifact or the list changed: finds out which of the adopted proposals have every place
+ * their adoptions changed back as it was (undone, or put back by hand). Those count as never adopted, until it is redone
+ * or they are adopted again; the host marks its list the same way.
+ */
+export function watchRevoked({ format, store, host: hostOf }: { format: Pick<ProposalFormat<AdoptionOf>, 'now' | 'tidy'>; store: PanelStore; host(): ProposalsCapability | null }, proposals: readonly Proposal[]): void {
+  const host = hostOf();
+  const now = format.now();
+  if (!host || !now) return;
+  for (const proposal of proposals) {
+    if (proposal.adopted.length === 0 || store.panelOf(proposal).busy) continue;
+    void host.reverted(proposal.id, now.docs, format.tidy).then(
+      (revoked) => {
+        if (revoked !== null && hostOf() === host && (store.panelOf(proposal).revoked ?? false) !== revoked) store.patch(proposal, { revoked });
+      },
+      // Not readable just now: asked again at the next change.
+      () => {},
+    );
+  }
+}
+
+/**
  * Whether the artifact changed since the panel was given. One kept from before that was recorded counts as changed:
  * all there is to go by then is whether its settings still work out to something.
  */
@@ -393,6 +445,9 @@ export class ProposalPanel<A extends AdoptionOf> {
   protected opening: Promise<void> | null = null;
   /** Computes once that is known, after having waited for it in vain. */
   private late: Promise<void> | null = null;
+  /** The artifact {@link PanelState.measured} was taken from. */
+  private measuredOn: ProposalArtifact | null = null;
+  private measuring: Promise<void> | null = null;
   /** The adoptions on record, as of a version of the artifact. */
   private listed: { version: number | undefined; made: Awaited<ReturnType<ProposalsCapability['adoptionsOf']>> } | null = null;
   /** What each of them changed by itself, by operation; `null`: it, or what it stood on, is not on record (any more). */
@@ -428,8 +483,10 @@ export class ProposalPanel<A extends AdoptionOf> {
    */
   private async offer(): Promise<void> {
     const version = this.deps.host()?.version();
-    const { dirty, hidden, last, unsure, busy } = this.state;
-    if (this.closed || this.adopting || dirty || hidden || last || unsure > 0 || busy) return;
+    const state = this.state;
+    const { dirty, hidden, last, unsure, busy } = state;
+    // One that goes by the artifact has nothing of its own to put forward.
+    if (this.closed || this.adopting || dirty || hidden || last || unsure > 0 || busy || goesBy(this.proposal, state)) return;
     if (version === undefined || movedSince(this.proposal, version)) return;
     this.trying = true;
     try {
@@ -443,6 +500,41 @@ export class ProposalPanel<A extends AdoptionOf> {
   async settleRest(): Promise<void> {
     await this.learn();
     if (!this.closed && !this.adopting) this.deps.book.rest(this.proposal);
+    if (!this.closed && !this.adopting) await this.measure();
+  }
+
+  /**
+   * Where the controls stand by the artifact as it is (not by an effect drawn over it): asked once for each artifact,
+   * and only the controls nobody moved go there.
+   */
+  protected measure(): Promise<void> {
+    this.measuring ??= (async () => {
+      const { format } = this.deps;
+      for (;;) {
+        const host = this.deps.host();
+        const now = format.now();
+        if (this.closed || !host || !now || this.measuredOn === now) return;
+        const own = format.follow?.(this.proposal, now) ?? {};
+        if (this.proposal.start === undefined && Object.keys(own).length === 0) return;
+        // (`null`: given up for a newer artifact, or with the panel.)
+        const said = this.proposal.start === undefined ? {} : await host.measure(this.proposal.id, now).catch(() => ({}));
+        if (this.closed || this.deps.host() !== host) return;
+        if (format.now() !== now) continue;
+        if (said === null) return;
+        this.measuredOn = now;
+        const state = this.state;
+        const measured = { ...own, ...said };
+        this.patch({ measured, inputs: held(restOf(this.proposal, state.adopted, measured), state) });
+      }
+    })().finally(() => {
+      this.measuring = null;
+    });
+    return this.measuring;
+  }
+
+  /** What was measured no longer says where the controls rest (an adoption of this panel went in). */
+  forgetMeasure(): void {
+    this.measuredOn = null;
   }
 
   /**
@@ -542,7 +634,9 @@ export class ProposalPanel<A extends AdoptionOf> {
     const { format, book } = this.deps;
     const host = this.deps.host();
     const now = format.now();
-    if (!host || !now || this.closed || this.state.dirty) return null;
+    if (!host || !now || this.closed) return null;
+    // One that goes by the artifact is never behind it.
+    if (goesBy(this.proposal, this.state)) return false;
     const start = book.startFor(this.proposal.id, now);
     try {
       const effect = await host.compute(this.proposal.id, restOf(this.proposal, this.state.adopted), start.artifact, format.settle ? { settle: format.settle } : {});
@@ -554,10 +648,17 @@ export class ProposalPanel<A extends AdoptionOf> {
     }
   }
 
+  /** The person moved these controls, if only to where they already were: from now on they stay where they are put. */
+  touch(ids: readonly string[]): void {
+    const { busy, touched = [] } = this.state;
+    if (!busy) this.patch({ touched: [...new Set([...touched, ...ids])] });
+  }
+
   /** Moves controls; the effect follows. */
   set(inputs: ProposalInputs): void {
     if (this.state.busy) return;
     this.trying = false;
+    this.touch(Object.keys(inputs).filter((id) => !sameJson(inputs[id], this.state.inputs[id])));
     this.patch({ inputs, dirty: true, hidden: false, news: null });
     void this.compute();
   }
@@ -570,7 +671,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.again = false;
     this.trying = false;
     this.deps.format.clear();
-    this.patch({ inputs: restOf(this.proposal, this.state.adopted), dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
+    this.patch({ inputs: restOf(this.proposal, this.state.adopted, this.state.measured), touched: [], dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
   }
 
   /** The person went back to the document: the effect goes, the controls keep their place until one is moved again. */
@@ -661,13 +762,23 @@ export class ProposalPanel<A extends AdoptionOf> {
       return;
     }
     const host = this.deps.host();
-    const now = format.now();
     // 等起点的工夫面板可能已经关了：这时再算会起一个没人停的 Worker。
-    if (this.closed || !host || !now || this.state.hidden) return;
-    const start = book.startFor(this.proposal.id, now);
-    // Changed again since it was adopted: putting the controls back means the proposal's own settings.
+    if (this.closed || !host || this.state.hidden) return;
+    // Changed again since it was adopted: putting the controls back means where they rest without it.
     book.rest(this.proposal);
+    await this.measure();
+    const now = format.now();
+    if (this.closed || !now || this.state.hidden) return;
+    const start = book.startFor(this.proposal.id, now);
     const { inputs } = this.state;
+    const following = goesBy(this.proposal, this.state);
+    // Nothing of it moved: it stands where the artifact does.
+    if (following && (this.state.touched ?? []).length === 0) {
+      this.shown = null;
+      format.clear();
+      this.patch({ ready: false, skipped: 0, problem: null });
+      return;
+    }
     const trial = !this.state.dirty;
     // Moved, or put back, while it ran: what comes out is about neither.
     const overtaken = (): boolean => this.closed || this.state.hidden || this.state.dirty === trial || (trial && !this.trying);
@@ -679,7 +790,16 @@ export class ProposalPanel<A extends AdoptionOf> {
         this.again = !trial;
         return;
       }
-      const changes = format.overNow(effect.changes, start, now);
+      let changes = format.overNow(effect.changes, start, now);
+      if (following) {
+        const reached = await this.reached(host, changes, inputs, start, now);
+        if (overtaken()) return;
+        if (format.now() !== now) {
+          this.again = true;
+          return;
+        }
+        changes = reached;
+      }
       // Tried on opening and nothing would change: as if it had not been.
       if (trial && Object.keys(changes).length === 0) return;
       if (trial) this.offered = this.state.inputs;
@@ -696,6 +816,40 @@ export class ProposalPanel<A extends AdoptionOf> {
       format.clear();
       this.patch({ ready: false, skipped: 0, news: null, problem: `算不出来：${error instanceof Error ? error.message : String(error)}` });
     }
+  }
+
+  /**
+   * Of `changes` (over `now`), only what the controls the person moved have a say in: each of them is worked out once
+   * more at another setting, and what comes out the same either way is left as the artifact has it. So a control nobody
+   * moved never takes back what was changed by hand, however roughly it was measured.
+   */
+  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<ProposalChanges> {
+    const { format } = this.deps;
+    const { id, controls } = this.proposal;
+    const touched = new Set(this.state.touched);
+    // All of it moved: all of it is theirs.
+    if (controls.every((control) => touched.has(control.id))) return changes;
+    const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
+    const probes: ProposalChanges[] = [];
+    for (const control of touched) {
+      let failed: unknown;
+      let worked = 0;
+      for (const value of host.others(id, control, inputs, rest)) {
+        try {
+          const effect = await host.compute(id, { ...inputs, [control]: value }, start.artifact, { ...(format.settle ? { settle: format.settle } : {}), quiet: true });
+          probes.push(format.overNow(effect.changes, start, now));
+          worked += 1;
+        } catch (error) {
+          failed = error;
+        }
+      }
+      // What it has a say in cannot be told: better no effect than a part of one.
+      if (worked === 0 && failed !== undefined) throw failed;
+    }
+    const kept = host.only(now.docs, changes, probes);
+    if (!format.settle) return kept;
+    const { changes: settled } = format.settle(new Map(Object.entries(now.docs)), new Map(Object.entries(kept)));
+    return Object.fromEntries(settled) as ProposalChanges;
   }
 
   /**

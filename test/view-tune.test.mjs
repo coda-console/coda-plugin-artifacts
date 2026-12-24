@@ -348,7 +348,24 @@ test('「内容变过没有」只算不画：停着的取值在现在的正文�
   await waitFor(() => page.value() === DOC.replace('第四段。', '第四段改过。'), '别处的改动套进来');
   assert.equal(await page.panel.restChanges(), true);
   assert.equal(page.effect(), null);
-  // 手上有没落定的取值时不说。
+  // 改回去的采纳不算了，控件停回默认：默认什么都不改，手上拨着别的取值时也照样答。
   page.panel.set({ brief: 0.9 });
-  assert.equal(await page.panel.restChanges(), null);
+  await waitFor(() => page.effect() !== null, '画出效果');
+  assert.equal(await page.panel.restChanges(), false);
+});
+
+test('没带 start 的老面板，手上拨着控件时内容被别处改了：照停着的取值有改动就答有，画着的效果不动', async (t) => {
+  // 默认取值就会改第二段：停着的取值算得出改动。
+  const { open, person, onDisk } = await tunePage(t, { content: DOC, compute: COMPUTE, anchor: '第一段。', controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.6 }] });
+  const page = await open();
+  page.panel.set({ brief: 0.9 });
+  await waitFor(() => page.panel.state().ready, '效果画出来');
+  const next = DOC.replace('第四段。', '第四段改过。');
+  await person(next);
+  await onDisk(next);
+  await waitFor(() => page.value() === next, '别处的改动套进来');
+  await waitFor(() => page.effect() === short(next).replace('第三段。', '三。'), '效果按新内容重算');
+  const drawn = page.effect();
+  assert.equal(await page.panel.restChanges(), true);
+  assert.equal(page.effect(), drawn);
 });

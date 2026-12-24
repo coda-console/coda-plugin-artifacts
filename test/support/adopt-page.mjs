@@ -54,7 +54,7 @@ const withDocument = (run) => {
 };
 
 /** 一份白板（`elements`：路径 → 文档；不给就用示例）、一块面板（`second`：再来一块，这是它的算法）。回答的 open() 打开一页（再开就是重新载入）。 */
-export async function adoptPage(t, { compute, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }] }) {
+export async function adoptPage(t, { compute, start, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }] }) {
   const env = await baselineEnv(t);
   const { id } = env;
   const snapshot = () => env.buffer.snapshot(id);
@@ -69,7 +69,9 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     ], { actor: 'person', session: 's2' });
   }
   const at = Object.keys(elements ?? { 'elements/e3': null })[0].slice('elements/'.length);
-  const { proposal, thread } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute });
+  const { proposal, thread } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute, ...(start ? { start } : {}) });
+  // 带 start 的用例看面板清单（shelf），清单要批注清单：只有放面板的那一条。
+  const comments = start ? { list: async () => [{ id: thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} } : null;
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
   const held = new Map(); // 地址以什么结尾（或者配得上的式子）→ { promise, before }
   const holdOf = (path) => [...held].find(([end]) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)))?.[1];
@@ -134,7 +136,7 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     let deaf = false;
     let tell;
     let relist = null;
-    const link = connectProposals({ id, session: 's1', format, spawn: nodeSpawn, limits });
+    const link = connectProposals({ id, session: 's1', format, comments, spawn: nodeSpawn, limits });
     // deaf 是 'stream' 时只有事件流没到，请求（重读、这一页自己的写）照常有回答。
     const db = await connectDb({ id, session: 's1', report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
     page.session = {
@@ -251,6 +253,16 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
         await waitFor(() => !panel.open.running, '算完');
       },
       adopt: () => panel.open.adopt(),
+      /** 和界面拨控件一样：记下拨过哪几个，再改取值。 */
+      move(inputs) {
+        panel.open.touch(Object.keys(inputs));
+        panel.open.set({ ...state().inputs, ...inputs });
+      },
+      reset: () => panel.open.reset(),
+      /** 清单里这块算不算采纳过（带 start 的才有清单）。 */
+      adopted: () => link.capability.shelf()?.panels.find((one) => one.id === proposal)?.adopted ?? null,
+      /** 这一页的沙盒里还有没有在算的（面板歇着）。 */
+      idle: () => !panel.open.running && !panel.open.timer && !panel.open.measuring,
       /** 自己改一步。 */
       edit: (recipe) => changeElements(recipe, { label: '自己改的' }),
       undo: () => page.keys.undo(),

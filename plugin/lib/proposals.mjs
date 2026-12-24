@@ -328,7 +328,7 @@ export function createProposals({ state, buffer }) {
       });
     },
     /**
-     * 一条批注上的面板，给读这条批注的助手接着改用：{ proposal, title, controls, compute?, presets, adopted?（最近一次 { version, at, inputs }）, trouble? }；没有为 null。
+     * 一条批注上的面板，给读这条批注的助手接着改用：{ proposal, title, controls, compute?, start?, presets, adopted?（最近一次 { version, at, inputs }）, trouble? }；没有为 null。
      * 版本记录读不了时没有 adopted，带 adoptedUnreadable: true（不知道采纳过没有）；问题照记着的给。
      */
     async panelOf(id, thread) {
@@ -338,7 +338,7 @@ export function createProposals({ state, buffer }) {
         console.warn(`面板的采纳记录读不出来：${error.message}`);
         return null;
       });
-      const { id: proposal, title, controls, compute, presets, trouble } = found;
+      const { id: proposal, title, controls, compute, start, presets, trouble } = found;
       const left = standing(trouble, adoptions ?? []);
       let last = null;
       if (adoptions?.length > 0) {
@@ -346,7 +346,7 @@ export function createProposals({ state, buffer }) {
         last = entry;
       }
       return structuredClone({
-        proposal, title, controls, ...(compute === undefined ? {} : { compute }), presets,
+        proposal, title, controls, ...(compute === undefined ? {} : { compute }), ...(start === undefined ? {} : { start }), presets,
         ...(last ? { adopted: last } : {}),
         ...(adoptions === null ? { adoptedUnreadable: true } : {}),
         ...(left ? { trouble: said(left) } : {}),

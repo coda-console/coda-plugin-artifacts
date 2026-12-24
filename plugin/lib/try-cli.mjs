@@ -25,7 +25,7 @@ const WHEN_BUDGET_MS = 2000; // 找 when 要补算几组，过了就只提一句
 
 export async function tryProposal(args, format) {
   const extra = (format.switches ?? []).map((name) => ` [${name}]`).join('');
-  const USAGE = `用法：node try-proposal.mjs <方案.json> <${format.fileHint}> [--compute <函数.js>] [--inputs '<JSON>']${extra}`;
+  const USAGE = `用法：node try-proposal.mjs <方案.json> <${format.fileHint}> [--compute <函数.js>] [--start <函数.js>] [--inputs '<JSON>']${extra}`;
   const stop = (message) => {
     console.error(message);
     process.exit(1);
@@ -39,6 +39,7 @@ export async function tryProposal(args, format) {
   };
   const inputsText = option('--inputs');
   const computeFile = option('--compute');
+  const startFile = option('--start');
   const switches = {};
   for (const name of format.switches ?? []) {
     const at = args.indexOf(name);
@@ -62,7 +63,7 @@ export async function tryProposal(args, format) {
   let rawPresets;
   try {
     // 和 propose 读那两份文件是同一个读法。
-    const input = await readProposalFiles({ proposal: args[0], compute: computeFile }, (path) => readFile(path), { proposal: '方案 JSON', compute: '--compute' });
+    const input = await readProposalFiles({ proposal: args[0], compute: computeFile, start: startFile }, (path) => readFile(path), { proposal: '方案 JSON', compute: '--compute', start: '--start' });
     rawPresets = input.presets;
     proposal = checkProposal(input);
     opened = format.open(await readFile(args[1], 'utf8'));
@@ -91,7 +92,19 @@ export async function tryProposal(args, format) {
   try {
     const initial = await format.attempt(runner, opened, defaultInputs(proposal));
     if (initial.errors.length > 0) throw new Error(`默认取值就出错了：${initial.errors.join('；')}`);
-    if (initial.changed.size === 0) console.log('默认取值下没有任何改动。');
+    if (proposal.start) {
+      // 带 start 的面板打开时控件停在它答的地方，value 只是它答不上来时的底。
+      const measured = await runner.measure();
+      if (!measured.ok) todo.push(`start 出错：${measured.message}（出错时各控件照 value，量不出现状）`);
+      else {
+        console.log(`start 照现在的内容答：${json(measured.values)}`);
+        const silent = proposal.controls.filter((control) => !(control.id in measured.values)).map((control) => control.id);
+        if (silent.length > 0) notes.push(`start 没有答 ${silent.join('、')}（编号、类型或选项对不上的也算没答），照 value`);
+        const still = await format.attempt(runner, opened, { ...defaultInputs(proposal), ...measured.values });
+        if (still.errors.length > 0) todo.push(`照 start 的取值算出错：${still.errors.join('；')}`);
+        else if (still.changed.size > 0) notes.push(`照 start 的取值算，文件还有 ${still.changed.size} 处会变：start 量得和 compute 不是一回事（没拨过的控件不会生效，但拨过以后同一处可能跳一下）`);
+      }
+    } else if (initial.changed.size === 0) console.log('默认取值下没有任何改动。');
     else todo.push(format.defaultChanged(opened, initial));
 
     const values = (await format.values?.({ proposal, runner, opened })) ?? valuesOf;
