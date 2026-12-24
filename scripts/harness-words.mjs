@@ -151,7 +151,9 @@ export async function wordsChecks(h) {
     await h.mouseClick(await h.deepCenter(`[data-comment-pin="${first}"]`));
     await until('卡片上写着原话', async () => (await line()) === '原来说的是「下周三」');
     await shot(`words-rewritten-${kind}`);
-    await write('整段都换了');
+    // 删掉那一行。整条换成别的话算改写，会跟过去；卡片在账到之前也可能先写「改掉了」，所以先等账上记稳。
+    await write(NOTE.replace('我们**下周三**发版，清单还差两项\n', ''));
+    await until('账上记成改掉了', async () => (await h.comments.list(fileId)).threads[0].location.text.lost === true);
     await until('卡片上说这几个字改掉了', async () => (await line()) === '原来说的是「下周三」，这几个字已经改掉了').catch(async (error) => {
       throw new Error(`${error.message}：卡片上 ${JSON.stringify(await line())}，账上 ${JSON.stringify((await h.comments.list(fileId)).threads.map((one) => one.location.text))}`);
     });
