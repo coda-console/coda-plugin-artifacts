@@ -2,12 +2,13 @@
 /** 接线要读、要调的那几项（入口 main.ts 挂外框时交来）。文档还没打开时外框已经挂着，所以都是「现问」。 */
 import type { Rect } from '@openartifactsai/editor-kit/chrome';
 import type { DocViewer } from '../old-version.ts';
+import type { Finder } from '../find.ts';
 import type { Facts, Wish } from './bar.ts';
 
 export interface Watched<S> { state(): S; subscribe(watcher: (state: S) => void): () => void }
 
-/** `facts`：工具该是什么样变了；`moved`：选中的在屏幕上挪了地方；`changed`：没在打字时，这一页上的人刚改了正文。 */
-export type DeskEvent = 'facts' | 'moved' | 'changed';
+/** `facts`：工具该是什么样变了；`moved`：选中的在屏幕上挪了地方；`changed`：没在打字时，这一页上的人刚改了正文；`found`：找到几处变了。 */
+export type DeskEvent = 'facts' | 'moved' | 'changed' | 'found';
 
 /** 正文动手的地方：底边、贴着选中的那一条。 */
 export interface Desk {
@@ -21,6 +22,8 @@ export interface Desk {
   picked(): { same: boolean } | null;
   /** 选中的那几段写回现在的文档。 */
   restore(): void;
+  /** 找字。`close`：收起，光标放到停着的那一处。 */
+  find: Pick<Finder, 'look' | 'step' | 'now'> & { close(): void };
   /** 让位变了：正在写的地方挪进看得见的地方。 */
   settle(): void;
   subscribe(watcher: (event: DeskEvent) => void): () => void;

@@ -6,6 +6,7 @@
 import { StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import type { TextRange } from '@openartifactsai/runtime';
+import { placesOf } from './find.ts';
 
 export interface Box {
   left: number;
@@ -31,6 +32,12 @@ export interface Sheet {
   under(x: number, y: number): TextRange | null;
   /** 引着的那段字轻轻标出来；`null` 收起。 */
   light(range: TextRange | null): void;
+  /** 找字：每一处都标出来，回答各从哪里起（这种看法自己的位置，从小到大）；空的收起。 */
+  seek(words: string): readonly number[];
+  /** 找到的第 `n` 处标深；给了 `sight`（屏幕上从哪到哪算看得见）而它不在里面，就滚进来。 */
+  go(n: number, sight: { top: number; bottom: number } | null): void;
+  /** 屏幕上 `y` 那么高往下，头一个字的位置（和 `seek` 同一种）。 */
+  sight(y: number): number;
   /** 人选中的那段字（源码里的）。没选、选的不在这里回答 `null`。 */
   selected(): TextRange | null;
   /**
@@ -94,13 +101,28 @@ const lit = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
-export const quoted: Extension = lit;
+/** 找到的几处，和停着的是第几处。 */
+const setFound = StateEffect.define<{ places: readonly (readonly [number, number])[]; at: number }>();
+const FOUND = [Decoration.mark({ class: 'md-found' }), Decoration.mark({ class: 'md-found-now' })] as const;
+const foundField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const effect of tr.effects) if (effect.is(setFound)) next = Decoration.set(effect.value.places.map(([from, to], n) => FOUND[n === effect.value.at ? 1 : 0].range(from, to)));
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+export const quoted: Extension = [lit, foundField];
+/** 找到的那一处不在眼前时，滚到露着的这一截里多高（从上往下的几分之几）。 */
+export const FOUND_AT = 0.3;
 
 export function sourceSheet(view: EditorView): Sheet {
   const scroller = view.scrollDOM;
   /** 正文顶上留的白：左上、右上浮着的那两块占着它，看得见的从它下面算起。 */
   const lead = (): number => view.documentPadding.top;
   const edge = (): number => scroller.getBoundingClientRect().top + lead();
+  let places: readonly [number, number][] = [];
   return {
     scroller,
     rail: railIn(scroller),
@@ -145,6 +167,19 @@ export function sourceSheet(view: EditorView): Sheet {
       return { from, to };
     },
     light: (range) => view.dispatch({ effects: setLit.of(range) }),
+    seek(words) {
+      places = placesOf(view.state.doc.toString(), words);
+      view.dispatch({ effects: setFound.of({ places, at: -1 }) });
+      return places.map(([from]) => from);
+    },
+    go(n, sight) {
+      view.dispatch({ effects: setFound.of({ places, at: n }) });
+      const place = places[n];
+      if (!place || !sight) return;
+      const at = view.coordsAtPos(place[0]);
+      if (!at || at.top < sight.top || at.bottom > sight.bottom) this.put(place[0], sight.top + (sight.bottom - sight.top) * FOUND_AT);
+    },
+    sight: (y) => view.lineBlockAtHeight(y - view.documentTop).from,
     hold(range) {
       const { top, bottom } = scroller.getBoundingClientRect();
       const heightOf = (at: number): number | undefined => view.coordsAtPos(Math.min(at, view.state.doc.length), 1)?.top;

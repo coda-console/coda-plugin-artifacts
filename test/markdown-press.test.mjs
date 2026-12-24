@@ -13,10 +13,10 @@ const ids = (groups) => groups.map((group) => group.map(({ id }) => id));
 const find = (groups, id) => groups.flat().find((item) => item.id === id);
 const opened = (groups, id) => find(groups, id).rows();
 
-test('底边：预览时只有看法和撤销重做，编辑时中间多一组；手机上平时一颗「编辑」，编辑时换成一排', () => {
-  assert.deepEqual(ids(made(facts(null)).bottom.groups), [['mode'], ['undo', 'redo']]);
+test('底边：预览时只有看法、撤销重做和查找，编辑时中间多一组；手机上平时一颗「编辑」，编辑时换成一排', () => {
+  assert.deepEqual(ids(made(facts(null)).bottom.groups), [['mode'], ['undo', 'redo'], ['find']]);
   const { bottom, typing, sent } = made(facts('甲¦'));
-  assert.deepEqual(ids(bottom.groups), [['mode'], ['heading', 'bold', 'list', 'link'], ['undo', 'redo']]);
+  assert.deepEqual(ids(bottom.groups), [['mode'], ['heading', 'bold', 'list', 'link'], ['undo', 'redo'], ['find']]);
   assert.equal(typing, null, 'Mac 上没有键盘上那一排');
   assert.deepEqual([find(bottom.groups, 'undo').disabled, find(bottom.groups, 'redo').disabled, find(bottom.groups, 'undo').keys], [false, true, '⌘Z']);
   assert.equal(find(bottom.groups, 'mode').value, 'edit');

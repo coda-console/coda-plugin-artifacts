@@ -24,6 +24,8 @@
   --md-effect: rgba(234, 179, 8, 0.26);
   --md-effect-line: #ca8a04;
   --md-quoted: rgba(174, 115, 3, 0.16);
+  --md-found: rgba(234, 179, 8, 0.28);
+  --md-found-now: rgba(249, 115, 22, 0.55);
   --md-float: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 @media (prefers-color-scheme: dark) {
@@ -40,6 +42,8 @@
     --md-theirs-line: #c084fc;
     --md-fresh: rgba(192, 132, 252, 0.26);
     --md-quoted: rgba(234, 170, 40, 0.22);
+    --md-found: rgba(234, 179, 8, 0.32);
+    --md-found-now: rgba(249, 115, 22, 0.7);
     --md-float: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
   }
 }
@@ -135,6 +139,20 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-over > .md-cards { pointer-events: none; }
 .md-quoted { background: var(--md-quoted); border-radius: 2px; }
 ::highlight(md-quoted) { background-color: var(--md-quoted); }
+.md-found { background: var(--md-found); border-radius: 2px; }
+.md-found-now { background: var(--md-found-now); border-radius: 2px; }
+::highlight(md-found) { background-color: var(--md-found); }
+::highlight(md-found-now) { background-color: var(--md-found-now); }
+.md-find { display: flex; align-items: center; gap: 2px; padding: 4px; }
+.md-find input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; outline: none; }
+.md-find span { padding: 0 6px; color: var(--md-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-find button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: inherit; }
+.md-find button:hover:not(:disabled) { background: var(--md-soft); }
+.md-find button:disabled { opacity: 0.35; }
+@media (pointer: coarse) {
+  .md-find input { height: 44px; font-size: 16px; }
+  .md-find button { width: 44px; height: 44px; }
+}
 
 /* 看旧版本（old-view.ts）：那一版盖在现在的上面，排法和现在的一样。 */
 .md-old { position: absolute; z-index: 2; inset: 0; background: var(--md-page); }

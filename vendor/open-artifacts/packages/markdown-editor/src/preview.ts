@@ -11,7 +11,8 @@
 import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
-import { railIn, type Box, type Sheet } from './sheet.ts';
+import { placesOf } from './find.ts';
+import { FOUND_AT, railIn, type Box, type Sheet } from './sheet.ts';
 
 const TAGS = [
   'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre',
@@ -128,6 +129,10 @@ const textsIn = (root: Node): Text[] => {
 };
 
 const QUOTED = 'md-quoted';
+const FOUND = 'md-found';
+const FOUND_NOW = 'md-found-now';
+/** 这几样各是一段：找字不跨过去。 */
+const PIECE = 'p, li, h1, h2, h3, h4, h5, h6, td, th, pre, dt, dd, summary, blockquote, div';
 
 /** 画出来的这一块和它在源码里的那一段（`source`）按字对起来。预览里的批注和看效果共用。 */
 export function wordsIn(element: Element, source: string, hunks: TextTools['hunks'] | undefined): Words {
@@ -258,6 +263,22 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
     return low + 1;
   };
 
+  /** 画出来的字接成一串，找字用：每个文本节点从第几个字起。段和段之间隔一个换不到的字。 */
+  const spelled = (): { text: string; nodes: { node: Text; at: number }[] } => {
+    let text = '';
+    let last: Element | null = null;
+    const nodes = textsIn(body).map((node) => {
+      const piece = node.parentElement!.closest(PIECE);
+      if (piece !== last) text += '\0';
+      last = piece;
+      const at = text.length;
+      text += node.data;
+      return { node, at };
+    });
+    return { text, nodes };
+  };
+  let places: Range[] = [];
+
   const click = (event: Event): void => {
     const link = (event.target as Element).closest('a');
     if (!link) return;
@@ -347,6 +368,54 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
       const page = range && toPage(range);
       if (page) marks?.set(QUOTED, new Highlight(page));
       else marks?.delete(QUOTED);
+    },
+    seek(words) {
+      const { text, nodes } = words.trim() === '' ? { text: '', nodes: [] } : spelled();
+      const found = placesOf(text, words);
+      let k = 0;
+      /** 第 `at` 个字在哪个节点；从前往后问。 */
+      const nodeAt = (at: number, end: boolean): [Text, number] => {
+        while (k + 1 < nodes.length && (end ? nodes[k + 1]!.at < at : nodes[k + 1]!.at <= at)) k += 1;
+        return [nodes[k]!.node, at - nodes[k]!.at];
+      };
+      places = found.map(([from, to]) => {
+        const range = document.createRange();
+        range.setStart(...nodeAt(from, false));
+        range.setEnd(...nodeAt(to, true));
+        return range;
+      });
+      const marks = window.CSS?.highlights;
+      if (places.length > 0) marks?.set(FOUND, new Highlight(...places));
+      else marks?.delete(FOUND);
+      marks?.delete(FOUND_NOW);
+      return found.map(([from]) => from);
+    },
+    go(n, sight) {
+      const place = places[n];
+      const marks = window.CSS?.highlights;
+      if (!place) return void marks?.delete(FOUND_NOW);
+      const now = new Highlight(place);
+      now.priority = 1;
+      marks?.set(FOUND_NOW, now);
+      if (!sight) return;
+      const holder = place.startContainer.parentElement!;
+      for (let fold = holder.closest('details:not([open])'); fold; fold = fold.parentElement!.closest('details:not([open])')) (fold as HTMLDetailsElement).open = true;
+      // 横着滚的表格、代码块：先让它左右露出来。
+      const frame = holder.closest('.md-table, pre');
+      const inside = frame?.getBoundingClientRect();
+      const { left, right } = place.getBoundingClientRect();
+      if (frame && inside && (left < inside.left || right > inside.right)) frame.scrollLeft += left - inside.left - inside.width * FOUND_AT;
+      const { top, bottom } = place.getBoundingClientRect();
+      if (top < sight.top || bottom > sight.bottom) scroller.scrollTop += top - (sight.top + (sight.bottom - sight.top) * FOUND_AT);
+    },
+    sight(y) {
+      const { text, nodes } = spelled();
+      const range = document.createRange();
+      const first = nodes.find(({ node }) => {
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().bottom > y;
+      });
+      return first?.at ?? text.length;
     },
     selected() {
       const selection = document.getSelection();

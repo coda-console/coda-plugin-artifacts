@@ -1344,6 +1344,8 @@ const lit = () => ev(`[...document.querySelectorAll('.md-quoted')].map((node) =>
 const mode = async (label) => {
   const there = () => ev(label === '预览' ? `!document.querySelector('.md-preview').hidden` : `!document.querySelector('.md-source').hidden`);
   if (!(await there())) {
+    // 手机上点过正文，四角跟着藏起来（看旧版本时点一段也算）：先叫回来。
+    if (IOS && label === '编辑') await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
     // 手机上：预览时右下是「编辑」，编辑时贴着键盘那一排的末尾是「完成」。
     await click(IOS ? (label === '编辑' ? '.ca-chrome .cc-plus [data-id="edit"]' : '.ca-chrome .cc-bar [data-id="done"]')
       : `.ca-chrome .cc-bar [data-id="mode"] [data-value="${label === '预览' ? 'preview' : 'edit'}"]`);
@@ -1912,6 +1914,65 @@ check('tools-compose', '组字时：底边不动正文，组字不断；上屏�
   await click('.ca-chrome [data-layer] [data-id="level"] [data-value="2"]');
   await diskIs(name, '## 第一段你的字\n');
   await frame.key('Escape');
+});
+
+check('find', '找字：边打边数，前后走、到头绕回来，滚到的地方不被盖住；预览里找画出来的字；Esc 一下只收它，光标留在找到的那处', async () => {
+  const lines = Array.from({ length: 80 }, (_, n) => (n % 20 === 7 ? `第 ${n + 1} 段有**苹**果 Apple` : `第 ${n + 1} 段`));
+  const name = await open(`${lines.join('\n\n')}\n`, { shown: null });
+  const command = { modifiers: process.platform === 'darwin' ? 4 : 2 };
+  const count = () => ev(`document.querySelector('.cc-near .md-find span')?.textContent ?? null`);
+  const says = (words) => until(`数成「${words}」`, async () => (await count()) === words).catch(async () => assert.equal(await count(), words));
+  /** 停着的那一处：画在哪，露着没有。 */
+  const now = () => settled(`() => {
+    const range = [...(CSS.highlights?.get('md-found-now') ?? [])][0];
+    const box = (range ?? document.querySelector('.md-found-now'))?.getBoundingClientRect();
+    if (!box) return null;
+    const card = document.querySelector('.cc-near').getBoundingClientRect();
+    const covers = box.left < card.right && box.right > card.left && box.top < card.bottom && box.bottom > card.top;
+    return [Math.round(box.top), box.top > 0 && box.bottom < innerHeight && !covers, range ? range.toString() : document.querySelector('.md-found-now').textContent];
+  }`);
+  await mode('预览');
+  if (IOS) await frame.key('f', command);
+  else await click('.ca-chrome .cc-bar [data-id="find"]');
+  await until('光标在找字框里', () => ev(`document.activeElement?.matches('.md-find input') ?? false`));
+  await frame.call('Input.insertText', { text: '苹果 app' });
+  await says('1/4');
+  assert.deepEqual((await now()).slice(1), [true, '苹果 App'], '预览里照画出来的字找，跨过粗体');
+  const first = await now();
+  await frame.key('Enter');
+  await says('2/4');
+  assert.notDeepEqual(await now(), first, '没有走到下一处');
+  assert.equal((await now())[1], true, '找到的那处没露出来');
+  await frame.key('Enter', { modifiers: 8 });
+  await frame.key('Enter', { modifiers: 8 });
+  await says('4/4');
+  assert.equal((await now())[1], true);
+  await shot('find-preview');
+  await frame.key('Escape');
+  await until('找字收起', async () => (await count()) === null);
+  assert.equal(await ev(`CSS.highlights.has('md-found') || CSS.highlights.has('md-found-now')`), false, '标着的没去掉');
+
+  await mode('编辑');
+  await frame.key('f', command);
+  await until('光标在找字框里', () => ev(`document.activeElement?.matches('.md-find input') ?? false`));
+  await frame.call('Input.insertText', { text: '苹果' });
+  await says('没有');
+  await ev(`document.querySelector('.md-find input').select()`);
+  await frame.call('Input.insertText', { text: '**苹**' });
+  await until('数到 4 处', async () => (await count())?.endsWith('/4'));
+  assert.equal((await now())[1], true);
+  // 别处改了正文：数跟着变，停在原处。
+  await writeFile(at(name), `${lines.join('\n\n').replace('第 1 段', '第 1 段 **苹**')}\n`);
+  await until('数跟着变', async () => (await count())?.endsWith('/5'));
+  // 列表开着时按一下 Esc 只收找字，再按才轮到别的。
+  await frame.key('Escape');
+  await until('找字收起', async () => (await count()) === null);
+  if (!IOS) {
+    assert.equal(await ev(`document.activeElement?.closest('.cm-content') !== null`), true, '焦点没回到正文');
+    await frame.call('Input.insertText', { text: '好' });
+    await until('打在找到的那一处', async () => /好\*\*苹\*\*/.test(await onDisk(name)));
+  }
+  assert.equal(await ev(`document.querySelectorAll('.md-found, .md-found-now').length`), 0);
 });
 
 check('last-line', '最后一行滚得到底边那几颗上面；光标在底下打字、旁边停了东西，都露着', async () => {

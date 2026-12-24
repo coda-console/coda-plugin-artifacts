@@ -35,12 +35,19 @@ const comments = {
 
 const deskWatchers = new Set<(event: DeskEvent) => void>();
 const tellDesk = (event: DeskEvent): void => deskWatchers.forEach((watcher) => watcher(event));
+const NOTHING = { at: 0, total: 0 };
 const desk = {
   facts: () => current?.desk.facts() ?? null,
   rect: () => current?.desk.rect() ?? null,
   send: (wish) => current?.desk.send(wish) ?? null,
   picked: () => current?.desk.picked() ?? null,
   restore: () => current?.desk.restore(),
+  find: {
+    look: (words) => current?.desk.find.look(words) ?? NOTHING,
+    step: (by) => current?.desk.find.step(by) ?? NOTHING,
+    now: () => current?.desk.find.now() ?? NOTHING,
+    close: () => current?.desk.find.close(),
+  },
   settle: () => current?.desk.settle(),
   subscribe(watcher) {
     deskWatchers.add(watcher);

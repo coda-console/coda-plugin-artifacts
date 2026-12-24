@@ -8,11 +8,14 @@ import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { OLD } from '../choices.ts';
 import { bottomTools, selectionTools, typingTools, type Facts, type Send } from './bar.ts';
 import type { DocEditor } from './editor.ts';
+import { connectFind } from './find.ts';
 
 export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
   const touch = touchLayout();
   const apple = /Mac|iP(?:hone|ad|od)/.test(navigator.platform);
+  const find = connectFind(chrome, desk);
   const send: Send = (wish) => {
+    if (wish.do === 'find') return find.open();
     const said = desk.send(wish);
     if (said) chrome.hint(said);
   };
@@ -45,7 +48,7 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
     desk.subscribe((event) => {
       if (event === 'moved') chrome.moved();
       else if (event === 'changed') chrome.changed();
-      else draw();
+      else if (event === 'facts') draw();
     }),
     // 外框已经改完内容元素的大小；正文量过新的宽窄再挪，放到下一帧。
     chrome.layout.subscribe(() => {
@@ -59,5 +62,6 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
   return () => {
     cancelAnimationFrame(frame);
     for (const stop of stops) stop();
+    find.stop();
   };
 }

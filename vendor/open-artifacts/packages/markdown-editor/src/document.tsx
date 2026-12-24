@@ -17,6 +17,7 @@ import type { Desk, DeskEvent } from './chrome/editor.ts';
 import { formatAt, type Format } from './chrome/format.ts';
 import { press as pressTool, spotIn } from './chrome/press.ts';
 import { createEditor } from './editor.ts';
+import { createFinder, type Finder } from './find.ts';
 import { isolateHistory } from './history.ts';
 import { marks, showConflicts } from './marks.ts';
 import { createOldView } from './old-view.ts';
@@ -54,6 +55,8 @@ export interface OpenDocument {
 const REDRAW_MS = 150;
 /** 看旧版本之前，最多等没存的字存这么久；存不上也照样能看。 */
 const LEAVE_MS = 800;
+/** 找字那一层有多高，连同上下的空（像素）。 */
+const FIND_ROOM = 56;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
@@ -102,6 +105,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     clearTimeout(redraw);
     preview.draw(now());
     remarks?.measure();
+    finder.again();
   };
 
   // 冲突的标记：攒到这一轮更新做完再画（更新的过程中不能再发事务）；组字时不动正文，等上屏。
@@ -121,8 +125,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   };
   let pressed = false;
   /** 正文没被外框、键盘盖住的那一截（屏幕坐标）。 */
-  const clear = (editor: EditorView = view): { top: number; bottom: number } => {
-    const box = editor.scrollDOM.getBoundingClientRect();
+  const clear = (scroller: HTMLElement = view.scrollDOM): { top: number; bottom: number } => {
+    const box = scroller.getBoundingClientRect();
     const covered = getComputedStyle(page);
     const by = (edge: string): number => parseFloat(covered.getPropertyValue(`--ca-covered-${edge}`)) || 0;
     const seen = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
@@ -138,7 +142,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     EditorView.scrollMargins.of((editor) => {
       if (!nearest) return null;
       const box = editor.scrollDOM.getBoundingClientRect();
-      const { top, bottom } = clear(editor);
+      const { top, bottom } = clear(editor.scrollDOM);
       return { top: top - box.top, bottom: box.bottom - bottom };
     }),
   ];
@@ -174,6 +178,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
           if (mode === 'preview') {
             clearTimeout(redraw);
             redraw = setTimeout(draw, REDRAW_MS);
+          } else if (finder.now().total > 0) {
+            clearTimeout(redraw);
+            redraw = setTimeout(finder.again, REDRAW_MS);
           }
           for (const watcher of textWatchers) watcher();
         } else if (update.geometryChanged || update.viewportChanged) {
@@ -186,6 +193,21 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   });
   const sheets: Record<Mode, Sheet> = { edit: sourceSheet(view), preview };
   for (const sheet of Object.values(sheets)) sheet.scroller.addEventListener('scroll', () => chosen && onDesk('moved'), { passive: true });
+
+  /* ---- 找字 ---- */
+
+  /** 找字那一层停在右上角（手机上从底下升起）：露着的一截里让开它。 */
+  const finder: Finder = createFinder(() => sheets[mode], () => {
+    const { top, bottom } = clear(sheets[mode].scroller);
+    return matchMedia('(pointer: coarse)').matches ? { top, bottom: top + (bottom - top) / 2 } : { top: top + FIND_ROOM, bottom };
+  }, () => onDesk('found'));
+  const unfind = (): void => {
+    const at = finder.close();
+    if (matchMedia('(pointer: coarse)').matches) return;
+    if (mode === 'preview') return preview.element.focus({ preventScroll: true });
+    if (at !== null) view.dispatch({ selection: { anchor: at } });
+    view.focus();
+  };
 
   /* ---- 选中的字、底边和选中条 ---- */
 
@@ -221,6 +243,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       case 'say': remarks?.begin(); return null;
       case 'open': openLink(wish.url); return null;
       case 'copy': return copy();
+      case 'find': return null;
       case 'undo': case 'redo':
         if (!port.composing() && stepsNow()[wish.do]) steps[wish.do](view);
         return null;
@@ -357,7 +380,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     showMode();
     sheets[mode].read(at);
     if (next === 'edit') takeCaret();
+    finder.again();
     select();
+    // 底边当场跟着换，不等下一帧：手机上换的是整条。
+    onDesk('facts');
   }
   for (const sheet of Object.values(sheets)) stops.push(steady(sheet));
 
@@ -450,6 +476,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         const range = old.picked();
         if (range) void versions.viewer.restorePart(range);
       },
+      find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
       settle: settleCaret,
     },
     close() {
