@@ -1207,18 +1207,20 @@ try {
     }
     let inset = '';
     if (IOS) {
-      // 模拟顶部安全区：左上、右上两块只下移一次，内容还是顶到最上沿。
-      const tops = () => evaluate(viewContext, `['.ca-chrome .cc-tl', '.ca-chrome .cc-tr', '#root'].map((selector) => document.querySelector(selector).getBoundingClientRect().top)`);
-      const before = await tops();
-      try {
-        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 24 } }, page);
-        await sleep(200);
-        const offsets = (await tops()).map((value, i) => value - before[i]);
-        if (Math.abs(offsets[0] - 24) > 1 || Math.abs(offsets[1] - 24) > 1 || offsets[2] !== 0) throw new Error(`顶部安全区应用次数不对：${offsets}`);
-        inset = `；顶部安全区 24 时左上右上下移 ${offsets.slice(0, 2).join('、')}`;
-      } finally {
-        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} }, page);
-      }
+      // 模拟顶部安全区：左上、右上两块只下移一次，内容还是顶到最上沿。视图在内嵌页面里，env() 改不动，
+      // 所以把外框样式里的那个值换成 24px 再量。
+      const offsets = await evaluate(viewContext, `(() => {
+        const sheet = [...document.querySelectorAll('style')].find((style) => style.textContent.includes('.cc-chip {'));
+        const written = sheet.textContent;
+        const tops = () => ['.ca-chrome .cc-tl', '.ca-chrome .cc-tr', '#root'].map((selector) => document.querySelector(selector).getBoundingClientRect().top);
+        try {
+          const before = tops();
+          sheet.textContent = written.replaceAll('env(safe-area-inset-top, 0px)', '24px');
+          return tops().map((value, i) => value - before[i]);
+        } finally { sheet.textContent = written; }
+      })()`);
+      if (Math.abs(offsets[0] - 24) > 1 || Math.abs(offsets[1] - 24) > 1 || offsets[2] !== 0) throw new Error(`顶部安全区应用次数不对：${offsets}`);
+      inset = `；顶部安全区 24 时左上右上下移 ${offsets.slice(0, 2).join('、')}`;
     }
     return `「${seen.title}」，同排按钮 ${seen.buttons.map((b) => b.label).join('、')}${inset}`;
   });
