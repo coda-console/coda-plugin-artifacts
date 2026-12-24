@@ -371,7 +371,6 @@ const check = (id, title, run) => checks.push({ id, title, run });
 const WAITING = {
   // 手机上这几项要点的地方还在旧的底部面板里，被外框的底边压着。
   批注: ['polish-aside', ...(IOS ? ['remarks'] : [])],
-  调整: IOS ? ['panel-preview'] : [],
   旧版本: IOS ? ['versions'] : [],
 };
 const SKIPPED = new Map(Object.entries(WAITING).flatMap(([lane, ids]) => ids.map((id) => [id, lane])));
@@ -1299,14 +1298,22 @@ async function remark(found, words, within) {
 /** 收起气泡：点一下正文的空白处。 */
 async function fold() {
   await frame.key('Escape');
-  await until('气泡收起', async () => (await cards()).length === 0);
+  // 气泡和调整那一块可能都开着：一下只收一样。
+  if (await blockOpen()) await frame.key('Escape');
+  await until('气泡和面板收起', async () => (await cards()).length === 0 && !(await blockOpen()));
 }
+/** 调整那一块开着没有。 */
+const blockOpen = () => ev(`Boolean(document.querySelector('.ca-chrome [data-block="tune"]')?.getClientRects().length)`);
+/** 页面里调整面板的内容（画在 shadow root 里）。 */
+const TUNE = `${ALL}('.cds-tune-block')[0]`;
+const tuneBox = () => ev(`(() => { const box = ${TUNE}?.getBoundingClientRect(); return box && { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; })()`);
 const pressMark = (id) => click(`[data-mark="${id}"]`);
 /** 原来在标题菜单里的几项，现在各在哪。 */
 async function menu(label) {
   // 手机上点过正文会把左上、右上藏起来（点一下就切换）：先叫回来。
   if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
   if (label === '全部批注') return click('.ca-chrome .cc-tr [data-id="comments"]');
+  if (label === '调整') return click('.ca-chrome .cc-tr [data-id="tune"]');
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   const id = { 版本历史: 'panel', 换一个文件: 'browse', 隐藏批注标记: 'marks' }[label];
   await click(`.ca-chrome [data-layer="name"] [data-id="${id}"]`);
@@ -1851,11 +1858,11 @@ const effectShown = () => ev(`(() => {
 })()`);
 const effectIs = (wanted) => until(`效果是 ${JSON.stringify(wanted)}`, async () => (await effectShown()) === wanted || Promise.reject(new Error(JSON.stringify(await effectShown()))));
 
-check('panel', '气泡里的可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘Z；删掉被批注的那一节再拉回来', async () => {
+check('panel', '可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘Z；删掉被批注的那一节再拉回来', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');
   if (IOS) {
-    assert.ok((await each('.cds-tune button')).length > 2, '没量到面板的按钮');
-    assert.deepEqual(await tooSmall('.cds-tune button'), []);
+    assert.ok((await each('.cds-tune-block button')).length > 2, '没量到面板的按钮');
+    assert.deepEqual(await tooSmall('.cds-tune-block button'), []);
   }
   await click('button', '最短');
   await effectIs(shortest(PANEL_DOC));
@@ -1879,7 +1886,7 @@ check('panel', '气泡里的可调面板：看效果不写；采纳写一次；�
   await shownIs(shortest(PANEL_DOC));
   await diskIs(name, shortest(PANEL_DOC));
   // 引着的那一节删掉了：从头再调少一点，节回来，标记回到原处。
-  if ((await cards()).length === 0) await openPanel(thread);
+  if (!(await blockOpen())) await openPanel(thread);
   await take('稍短');
   await diskIs(name, shorter(PANEL_DOC));
   await shownIs(shorter(PANEL_DOC));
@@ -1914,14 +1921,19 @@ async function allTheWay(key) {
   throw new Error('按不到头');
 }
 
-/** 标记收掉的批注只能从列表里点开。 */
+/** 标记收掉的批注从列表里点开看。 */
 async function openFromList() {
   await menu('全部批注');
   await click('[data-comments-panel] [data-cds-part="comment"]', '能不能短一点');
-  await until('气泡里有面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
+  await until('点开了那一条', async () => (await cards()).length > 0);
+}
+/** 标记收掉了的面板从右上「调整」进。 */
+async function openFromTune() {
+  await menu('调整');
+  await until('面板开了', async () => (await each('button')).some((label) => label.trim() === '最短'));
 }
 
-check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页面后从「全部批注」点开接着调，节回来、标记回到原处', async () => {
+check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页面后从右上「调整」接着调，节回来、标记回到原处', async () => {
   const { name, thread } = await offered(PANEL_DOC, '影响办公');
   await take('最短');
   await diskIs(name, shortest(PANEL_DOC));
@@ -1935,7 +1947,7 @@ check('panel-orphan', '采纳删掉了被批注的那一节：收起、重开页
   await shownIs(shortest(PANEL_DOC));
   await mode('编辑');
   await saved();
-  await openFromList();
+  await openFromTune();
   // 拉回「详细」：删掉的节和那半句都回来，一字不差。
   await dragTo(0);
   await adoptable();
@@ -2159,8 +2171,8 @@ check('panel-scroll', '长文：看效果时不跳；改在屏幕外时指出在
   const was = await ev(`[...document.querySelector('.md-source > .cm-editor').querySelectorAll('.cm-line')].find((line) => line.textContent.includes('引子在这里')).getBoundingClientRect().top`);
   assert.ok(Math.abs((await place()) - was) <= 2, `效果一出来正文挪了：${was} → ${await place()}`);
   await shot('panel-elsewhere');
-  const clear = await ev(`(() => { const chip = document.querySelector('.md-elsewhere').getBoundingClientRect(); const card = ${ALL}('[data-comment-card]')[0].getBoundingClientRect(); return chip.right <= card.left || chip.left >= card.right || chip.bottom <= card.top || chip.top >= card.bottom; })()`);
-  assert.ok(clear, '指路的按钮盖在气泡上');
+  const clear = await ev(`(() => { const chip = document.querySelector('.md-elsewhere').getBoundingClientRect(); const card = ${TUNE}.getBoundingClientRect(); return chip.right <= card.left || chip.left >= card.right || chip.bottom <= card.top || chip.top >= card.bottom; })()`);
+  assert.ok(clear, '指路的按钮盖在面板上');
   await click('.md-elsewhere');
   await until('改的地方到眼前', () => ev(`!document.querySelector('.md-elsewhere:not([hidden])') && Boolean(document.querySelector('.md-effect:not([hidden]) .md-cut, .md-effect:not([hidden]) .md-new'))`));
   assert.equal(await top(), before, '真正文跟着滚了');
@@ -2179,7 +2191,7 @@ check('panel-unsure', '采纳的回答丢到总时限：打字照常存；查到
   try {
     await take('最短');
     await diskIs(name, adopted);
-    await until('说还不确定', async () => (await each('.cds-tune, .cds-tune *')).some((words) => words.includes('还不确定写进去没有')), 45_000);
+    await until('说还不确定', async () => (await each('.cds-tune-block, .cds-tune-block *')).some((words) => words.includes('还不确定写进去没有')), 45_000);
     await caret('引子在这里。');
     await frame.type('补一句');
     await diskIs(name, typed);
@@ -2189,7 +2201,7 @@ check('panel-unsure', '采纳的回答丢到总时限：打字照常存；查到
     const top = () => ev(`document.querySelector('.md-source > .cm-editor .cm-scroller').scrollTop`);
     const before = await top();
     net.unheard = null;
-    await until('查清了', async () => !(await each('.cds-tune, .cds-tune *')).some((words) => words.includes('还不确定')), 20_000);
+    await until('查清了', async () => !(await each('.cds-tune-block, .cds-tune-block *')).some((words) => words.includes('还不确定')), 20_000);
     await sleep(600);
     assert.ok(Math.abs((await top()) - before) <= 2, `查清时页面跳了：${before} → ${await top()}`);
   } finally {
@@ -2595,10 +2607,12 @@ check('polish-words', '采纳后那一行一眼读得懂', async () => {
   await click('button', '收一收');
   await adoptable();
   await click('button', '采纳');
-  const note = await until('写着已采纳', async () => (await each('.cds-tune-note'))[0]?.startsWith('已采纳') && (await each('.cds-tune-note'))[0]);
+  await until('写着已采纳', async () => (await each('.cds-tune-done'))[0]?.trim() === '已采纳');
+  // 半屏放不下时那行取值收着，字照样在。
+  const note = await ev(`${TUNE}.querySelector('.cds-tune-block-note').textContent`);
   await shot('polish-words');
   await fold();
-  assert.equal(note, '已采纳 · 语气：平实 · 详略：偏精简 · 保留“调整原因”一节：关');
+  assert.equal(note, '语气：平实 · 详略：偏精简 · 保留“调整原因”一节：关');
 });
 
 const TALL = {
@@ -2614,58 +2628,39 @@ const TALL = {
   presets: [{ label: '收一收', inputs: { keep: false } }],
   compute: `(inputs, artifact, kit) => inputs.keep ? [] : [kit.drop('调整原因')]`,
 };
-check('polish-foot', '点到的、聚焦的控件都在按钮栏上面', async () => {
+check('polish-foot', '按钮栏不盖住控件：露一截的控件点得到它，走到按钮栏里的按钮面板不滚', async () => {
   const name = await open(PANEL_DOC);
   const thread = await remark('影响办公', '能不能换个版式');
   await artifact('propose', { file: name, thread, say: '给你一块面板', ...TALL });
   await openPanel(thread, '收一收');
-  await rested(cardBox);
-  const card = `${ALL}('[data-comment-card]')[0]`;
-  /** 第 `at` 个控件滚到只露出一截：底边压在按钮栏下面 `under` 像素。 */
-  const tuck = (at, under) => ev(`(() => {
-    const region = ${card}.querySelector('[role="group"][tabindex]');
-    const control = ${card}.querySelectorAll('.cds-tune-control')[${at}];
-    const foot = ${card}.querySelector('.cds-tune-foot');
-    region.scrollTop += control.getBoundingClientRect().bottom - foot.getBoundingClientRect().top - ${under};
-    return control.getBoundingClientRect().bottom - foot.getBoundingClientRect().top;
-  })()`);
-  const over = (at) => ev(`${card}.querySelectorAll('.cds-tune-control')[${at}].getBoundingClientRect().bottom - ${card}.querySelector('.cds-tune-foot').getBoundingClientRect().top`);
-  const seen = [];
-  // 点：选项卡片、滑块、开关、步进、文本框、分段。
-  const touched = [[1, '.cds-tune-card:last-child'], [3, '.cds-tune-slider'], [4, '.cds-tune-switch'], [5, '.cds-tune-step:last-child'], [6, 'input']];
-  for (const [at, part] of touched) {
-    const under = await tuck(at, 14);
-    if (under < 4) continue; // 在最底下，露得全
-    const spot = await settled(`() => {
-      const control = ${card}.querySelectorAll('.cds-tune-control')[${at}];
-      const node = control.querySelector(${JSON.stringify(part)}) ?? control;
-      const box = node.getBoundingClientRect(), foot = ${card}.querySelector('.cds-tune-foot').getBoundingClientRect().top;
-      return { x: box.left + box.width / 2, y: Math.min(box.top + box.height / 2, foot - 3) };
-    }`);
-    if (at === 3) await shot('polish-foot-before-tap');
-    await frame.click(spot.x, spot.y);
-    await sleep(250);
-    if (at === 3) await shot('polish-foot');
-    seen.push({ how: '点', at, over: await over(at) });
+  await rested(tuneBox);
+  const region = `${TUNE}.querySelector('.cds-tune-block-scroll')`;
+  const foot = `${TUNE}.querySelector('.cds-tune-block-foot')`;
+  assert.ok((await ev(`${region}.getBoundingClientRect().bottom - ${foot}.getBoundingClientRect().top`)) <= 0.5, '滚的那一片伸到按钮栏底下去了');
+  let tried = 0;
+  for (let at = 1; at < TALL.controls.length; at += 1) {
+    // 滚到这个控件只露出上面 24px。
+    const hit = await ev(`(() => {
+      const region = ${region}, control = region.querySelectorAll('.cds-tune-control')[${at}];
+      region.scrollTop += control.getBoundingClientRect().top - (region.getBoundingClientRect().bottom - 24);
+      const box = control.getBoundingClientRect(), seen = region.getBoundingClientRect();
+      if (box.top > seen.bottom - 8) return null;
+      const node = region.getRootNode().elementFromPoint(box.left + box.width / 2, Math.min(seen.bottom, box.bottom) - 6);
+      return Boolean(node) && region.contains(node);
+    })()`);
+    if (hit === null) continue;
+    tried += 1;
+    assert.equal(hit, true, `第 ${at + 1} 个控件露着的那一截被别的东西盖着`);
   }
-  for (const [at, part] of [[2, 'input'], [4, 'input'], [7, 'input']]) {
-    await ev(`document.activeElement?.blur()`);
-    await tuck(at, 40);
-    await ev(`${card}.querySelectorAll('.cds-tune-control')[${at}].querySelector(${JSON.stringify(part)}).focus({ preventScroll: true })`);
-    await sleep(250);
-    seen.push({ how: '聚焦', at, over: await over(at) });
-  }
-  // 走到按钮栏里的按钮：它们本来就露着，面板不该自己滚。
-  const scrolled = () => ev(`${card}.querySelector('[role="group"][tabindex]').scrollTop`);
-  await ev(`(() => { document.activeElement?.blur(); ${card}.querySelector('[role="group"][tabindex]').scrollTop = 0; })()`);
+  assert.ok(tried >= 3, `量到的太少：${tried}`);
+  await shot('polish-foot');
+  await ev(`(() => { document.activeElement?.blur(); ${region}.scrollTop = 0; })()`);
   await sleep(100);
-  await ev(`${card}.querySelector('.cds-tune-foot button:not([disabled])').focus()`);
+  await ev(`${foot}.querySelector('button:not([disabled])').focus()`);
   await sleep(250);
-  const moved = await scrolled();
+  const moved = await ev(`${region}.scrollTop`);
   await fold();
   assert.equal(moved, 0, '走到按钮栏里的按钮，面板自己滚了');
-  assert.ok(seen.length >= 6, `量到的太少：${seen.length}`);
-  assert.deepEqual(seen.filter((one) => one.over > 1), [], '还压在按钮栏下面');
 });
 
 check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横着拖、点一下照常取值', async () => {
@@ -2674,9 +2669,9 @@ check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横�
   const thread = await remark('影响办公', '能不能换个版式');
   await artifact('propose', { file: name, thread, say: '给你一块面板', ...TALL });
   await openPanel(thread, '收一收');
-  await rested(cardBox);
-  const card = `${ALL}('[data-comment-card]')[0]`;
-  const region = `${card}.querySelector('[role="group"][tabindex]')`;
+  await rested(tuneBox);
+  const card = TUNE;
+  const region = `${card}.querySelector('.cds-tune-block-scroll')`;
   const value = () => ev(`Number(${card}.querySelector('.cds-tune-slider-thumb').getAttribute('aria-valuenow'))`);
   const scrolled = () => ev(`${region}.scrollTop`);
   const touch = (type, at) => frame.call('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
@@ -2686,7 +2681,7 @@ check('panel-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横�
     await touch('touchEnd');
     await sleep(500);
   };
-  /** 滑杆滚到气泡中间，回答它上面靠右的一点。 */
+  /** 滑杆滚到面板中间，回答它上面靠右的一点。 */
   const onSlider = async () => {
     await ev(`(() => { const region = ${region}, at = region.querySelector('.cds-tune-slider').getBoundingClientRect(), seen = region.getBoundingClientRect(); region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; })()`);
     return settled(`() => { const box = ${card}.querySelector('.cds-tune-slider').getBoundingClientRect(); return { x: box.left + box.width * 0.8, y: box.top + box.height / 2, width: box.width }; }`);

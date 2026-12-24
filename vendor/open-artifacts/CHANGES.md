@@ -8,6 +8,20 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：调整面板搬出气泡
+
+右上「调整」、滑杆形的标记点一下直接开界面外框的那一块（`docs/design.md`「调整」），批注气泡里不再放面板。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/tune/dock.ts`、`pick.ts`（新增）、`collab/TuneDock.tsx`（新增） | 和格式无关的接线：开哪一块、块开着才开面板、收起就收效果、来新的只改数和点；从标记打开时焦点跟到面板上（Esc 到得了外框）。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`collab/cds/tune-block.css`（连同 `comments-css.ts`） | 按过的按钮做完灰掉或换掉时焦点留在这一块上，撤销键和 Esc 还到得了。 |
+| `editor-kit/src/proposals.ts` | `restChanges`：停着的取值在现在的内容上有没有改动，只算不画。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器多 `usePinPanel`：有没采纳的面板的那条批注，图钉换成滑杆形（`TuneMark`），按它开面板。 |
+| `whiteboard-editor/src/chrome/tune.tsx`、`collab/proposal-panel.ts`、`comments.ts`、`index.ts` | 面板接到外框上；视角按那一块让出来的地方挪，不再按气泡。删掉气泡里的面板 `collab/proposals.tsx`。 |
+| `markdown-editor/src/chrome/tune.tsx`、`tune.tsx`、`tune-desk.ts`（新增）、`tuning.ts`、`panel.ts`、`document.tsx`、`remarks.ts`、`RemarksView.tsx` | 同上；面板要读、要做的经 `tune-desk.ts` 交给外框那一侧。 |
+| `markdown-editor/src/effect.ts` | 指路的按钮避开浮着的左上右上和底边（`--ca-covered-*`）。 |
+
 ## 2026-12-24：刚给的面板不说变过；紧凑排法按这一块自己的高度
 
 路径相对 `packages/`。

@@ -2,7 +2,7 @@
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、选中字后的「批注」、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, commentListRoom, panelDocked, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
+import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, TuneMark, commentListRoom, panelDocked, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { BESIDE, GUTTER, MARK, WORDS } from './choices.ts';
 import { DRAFT } from './keeper.ts';
@@ -32,11 +32,13 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
   const thread = comments.store((s) => s.threads.find((one) => one.id === id));
   const open = comments.store((s) => (id === DRAFT ? s.draft !== null : s.active === id));
   const agent = remarks.layout((s) => s.agent);
+  const panel = comments.adapter.usePinPanel?.(id) ?? null;
   const first = thread?.messages[0];
   const byAgent = first?.author.kind === 'agent';
   const own = !thread;
   const press = (): void => {
     const state = comments.store.getState();
+    if (panel) return panel.open();
     if (thread) state.setActive(open ? null : id);
     else if (state.parked) state.setDraft(state.parked.anchor);
   };
@@ -44,8 +46,9 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
     <button
       type="button"
       data-mark={id}
-      aria-label={thread ? `批注 · ${thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : id === DRAFT ? '新批注' : '批注草稿'}
-      aria-expanded={open}
+      data-opens={panel ? 'tune' : undefined}
+      aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : id === DRAFT ? '新批注' : '批注草稿'}
+      aria-expanded={panel ? false : open}
       className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
       style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: id === DRAFT ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
       onClick={press}
@@ -53,7 +56,7 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
       {/* 点得到的范围比看到的大。 */}
       <span aria-hidden style={{ position: 'absolute', inset: `${(MARK.size - MARK.touch) / 2}px` }} />
       <span className="flex rounded-full bg-surface-1">
-        <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />
+        {panel ? <TuneMark fresh={panel.fresh} /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
       </span>
     </button>
   );

@@ -84,11 +84,7 @@ function Panel({ body, paint, ...actions }: TuneBlockActions & { body: PanelBody
   const locked = body.readOnly || body.busy;
   return (
     <>
-      <div
-        ref={ref}
-        className="cds-tune-block-scroll"
-        onKeyDown={(event) => !event.defaultPrevented && !(event.target as HTMLElement).matches('input[type="text"]') && actions.onKeyDown?.(event)}
-      >
+      <div ref={ref} className="cds-tune-block-scroll">
         {body.stale ? <Stale redo={body.stale.redo} readOnly={body.readOnly} onRedo={actions.onRedo} /> : null}
         {body.presets?.length ? (
           <div className="cds-tune-presets" role="group" aria-label="预设">
@@ -181,10 +177,23 @@ export function TuneBlockContent({ body, paint, ...actions }: TuneBlockProps): R
   const ref = useRef<HTMLElement>(null);
   // 每次画完重看：里头有什么变了。
   useLayoutEffect(() => (ref.current ? watchFit(ref.current) : undefined));
+  // 按过的按钮做完就灰掉或换掉：焦点留在这一块上，Esc、撤销键还到得了。
+  const stay = <A extends unknown[]>(run: (...args: A) => void) => (...args: A): void => {
+    ref.current?.focus({ preventScroll: true });
+    run(...args);
+  };
   return (
-    <section ref={ref} className="cds-tune-block" data-tune-panel="" data-state={body.kind} aria-label="调整">
+    <section
+      ref={ref}
+      tabIndex={-1}
+      className="cds-tune-block"
+      data-tune-panel=""
+      data-state={body.kind}
+      aria-label="调整"
+      onKeyDown={(event) => !event.defaultPrevented && !(event.target as HTMLElement).matches('input[type="text"]') && actions.onKeyDown?.(event)}
+    >
       {body.kind === 'panel' ? (
-        <Panel key={body.id} body={body} paint={paint} {...actions} />
+        <Panel key={body.id} body={body} paint={paint} {...actions} onPreset={stay(actions.onPreset)} onAdopt={stay(actions.onAdopt)} onReset={stay(actions.onReset)} onRedo={stay(actions.onRedo)} />
       ) : body.kind === 'empty' ? (
         <Empty wish={body.wish} readOnly={body.readOnly} onWish={actions.onWish} onResend={actions.onResend} onThread={actions.onThread} />
       ) : null}

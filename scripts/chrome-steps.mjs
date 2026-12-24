@@ -142,12 +142,21 @@ export function chromeTools(h) {
 }
 
 /**
- * 打开一条批注的调整面板（三个测试台的检查都叫它）。面板现在长在批注气泡里，搬进外框以后只改这里。
- * `press(选择器)`、`has(选择器)` 要能穿进批注层的 shadow root。
+ * 打开一条批注的调整面板（三个测试台的检查都叫它）。有没采纳的面板时标记点一下直接开；采纳过的标记是批注的样子，
+ * 从右上「调整」进，几块时再按名字（`proposal`：这一块的编号）。`press(选择器)`、`has(选择器)` 要能穿进批注层的 shadow root。
  */
-export async function openTunePanel({ press, has, until }, format, thread) {
-  await press(format === 'board' ? `[data-comment-pin="${thread}"]` : `[data-mark="${thread}"]`);
-  await until('气泡里出现面板', () => has('[data-tune-panel]'));
+export async function openTunePanel({ press, has, until }, format, thread, proposal = null) {
+  const pin = `${format === 'board' ? `[data-comment-pin="${thread}"]` : `[data-mark="${thread}"]`}[data-opens="tune"]`;
+  let tries = 0;
+  // 清单刚到、标记还没换样子：等一会儿。
+  await until('能开面板', async () => (await has(pin)) || (tries += 1) > 20);
+  if (await has(pin)) await press(pin);
+  else {
+    if (!(await has('[data-tune-panel]'))) await press('.ca-chrome .cc-tr [data-id="tune"]');
+    const tab = `.ca-chrome [data-block="tune"] [data-id="${proposal}"]`;
+    if (proposal && (await has(tab))) await press(tab);
+  }
+  await until('面板开了', () => has('[data-tune-panel]'));
 }
 
 /** 手指从 (x, y) 拖过 (dx, dy)；`lift` 为假时按着不放。 */

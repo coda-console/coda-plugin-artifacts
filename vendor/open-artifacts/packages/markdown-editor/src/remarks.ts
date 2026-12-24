@@ -129,6 +129,8 @@ export function createRemarks({ page, tools, text, settled, comments: capability
     agentWakesIdle: () => layout.getState().agent.wakesIdle,
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
     useThreadPanels: (thread) => panels().useThreadPanels(thread),
+    // 有面板的批注：图钉直接打开面板。
+    usePinPanel: (thread) => panels().usePinPanel?.(thread) ?? null,
     usePanelArea: (thread) => {
       const area = panels().usePanelArea(thread);
       return area && area !== 'pending' ? { x: area.left, y: area.top, w: area.right - area.left, h: area.bottom - area.top } : area as null | 'pending' | undefined;

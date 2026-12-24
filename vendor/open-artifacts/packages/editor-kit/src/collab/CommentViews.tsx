@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片的「⋯」菜单里加编辑器自己的项（适配器的 useThreadItems）；某句话下面可以放编辑器自己的面板（适配器的 useThreadPanels），窄屏上这时回复框收成一个按钮；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片的「⋯」菜单里加编辑器自己的项（适配器的 useThreadItems）；某句话下面可以放编辑器自己的面板（适配器的 useThreadPanels），窄屏上这时回复框收成一个按钮；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -400,6 +400,7 @@ function PinButton({
   faded = false,
   aside = false,
   screenTransform = false,
+  opens,
   ...handlers
 }: {
   pin: PinBox;
@@ -414,6 +415,8 @@ function PinButton({
   /** Out of the way for now (see {@link CommentPinsProps.aside}). */
   aside?: boolean;
   screenTransform?: boolean;
+  /** Coda Artifacts: what pressing it opens, when not the card (marked for scripts: `data-opens`). */
+  opens?: string;
   onClick?(event: ReactMouseEvent<HTMLButtonElement>): void;
   onPointerDown?(event: ReactPointerEvent<HTMLButtonElement>): void;
   onPointerMove?(event: ReactPointerEvent<HTMLButtonElement>): void;
@@ -441,6 +444,7 @@ function PinButton({
     <button
       type="button"
       data-comment-pin={pinId}
+      data-opens={opens}
       data-comment-parked={parked ? '' : undefined}
       aria-label={label}
       title={title}
@@ -453,6 +457,20 @@ function PinButton({
       {/* A surface-colored backing makes the translucent avatar opaque, so it reads the same on the accent (draft) pin as on a plain one. */}
       <span className="flex rounded-full bg-surface-1">{avatar}</span>
     </button>
+  );
+}
+
+/** Coda Artifacts: the mark on the pin of a thread whose panel is to be adopted; a dot while nobody has looked. */
+export function TuneMark({ fresh }: { fresh: boolean }): ReactNode {
+  return (
+    <>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden className="m-[3px]">
+        <path d="M2.5 5h5.7M12.3 5h1.2M2.5 11h1.2M7.8 11h5.7" />
+        <circle cx="10.2" cy="5" r="1.9" />
+        <circle cx="5.7" cy="11" r="1.9" />
+      </svg>
+      {fresh ? <span aria-hidden data-tune-fresh="" className="absolute -top-px -right-px size-[7px] rounded-full bg-fill-accent" /> : null}
+    </>
   );
 }
 
@@ -753,6 +771,7 @@ function ThreadPin<A>({
   /** The last press was a drag: the click that follows it does nothing. */
   const dragged = useRef(false);
   const resolved = thread.status === 'resolved';
+  const panel = comments.adapter.usePinPanel?.(thread.id) ?? null;
   const dropUnmoved = (): void => {
     const p = press.current;
     press.current = null;
@@ -766,12 +785,13 @@ function ThreadPin<A>({
       pinId={thread.id}
       pin={box}
       screenTransform={screenTransform}
-      avatar={avatar}
-      expanded={expanded}
+      avatar={panel ? <TuneMark fresh={panel.fresh} /> : avatar}
+      opens={panel ? 'tune' : undefined}
+      expanded={panel ? false : expanded}
       faded={detached}
       aside={aside}
-      label={`批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
-      title={detached ? '批注指向的内容已移除' : thread.label}
+      label={panel ? `调整 · ${panel.title}` : `批注 · ${thread.label}${resolved ? '（已处理）' : ''}`}
+      title={panel ? panel.title : detached ? '批注指向的内容已移除' : thread.label}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         press.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -807,6 +827,7 @@ function ThreadPin<A>({
         dragged.current = false;
         // Only the click that ends a drag is the drag's: Enter or Space on the pin (no pointer, `detail` 0) opens it.
         if (wasDrag && event.detail !== 0) return;
+        if (panel) return panel.open();
         const state = comments.store.getState();
         state.setActive(state.active === thread.id ? null : thread.id);
       }}

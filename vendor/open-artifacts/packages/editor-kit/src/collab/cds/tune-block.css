@@ -4,6 +4,7 @@
  */
 @layer components {
   .cds-tune-block { --tune-hit: var(--cds-h-control); display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; font-size: var(--cds-font-size-body); line-height: var(--cds-leading-body); color: var(--cds-text); }
+  .cds-tune-block:focus { outline: none; }
   .cds-tune-block-scroll { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: var(--cds-pad-md); overflow-y: auto; overscroll-behavior: contain; padding: var(--cds-pad-sm) var(--cds-pad-lg) var(--cds-pad-md); }
   /* A column that scrolls must not squeeze what is in it. */
   .cds-tune-block-scroll > * { flex-shrink: 0; }

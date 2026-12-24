@@ -97,9 +97,9 @@ export async function proposalChecks(h) {
     }
     return last;
   };
-  /** 这些元素里没全露出来的（出了画面、压在工具栏或气泡下面）。 */
+  /** 这些元素里没全露出来的（出了画面、压在工具栏或面板下面）。 */
   const outOfSight = (ids) => evaluate(view(), `(() => {
-    const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(), card = ${DEEP}('[data-comment-card]')[0]?.getBoundingClientRect(), bar = document.querySelector('#root [role="toolbar"][aria-label="白板工具"]')?.getBoundingClientRect();
+    const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(), card = document.querySelector('.ca-chrome [data-block="tune"]')?.getBoundingClientRect(), bar = document.querySelector('#root [role="toolbar"][aria-label="白板工具"]')?.getBoundingClientRect();
     const over = (a, b) => b && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
     return ${JSON.stringify(ids)}.filter((id) => { const box = document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]')?.getBoundingClientRect(); return box && (box.left < surface.left - 1 || box.right > surface.right + 1 || box.top < surface.top - 1 || box.bottom > surface.bottom + 1 || over(box, card) || over(box, bar)); });
   })()`);
@@ -110,12 +110,22 @@ export async function proposalChecks(h) {
     pending: await evaluate(view(), 'window.__openArtifactsSync?.pending ?? 0'),
   });
   const panelText = () => h.deepText('[data-tune-panel]');
-  const note = () => h.deepText('.cds-tune-note');
+  /** 调整那一块（外框的格子）、里头的内容和会滚的那一片。 */
+  const BLOCK = `document.querySelector('.ca-chrome [data-block="tune"]')`;
+  const TUNE = `${h.DEEP}('.cds-tune-block')[0]`;
+  const REGION = `${h.DEEP}('.cds-tune-block-scroll')[0]`;
+  const blockOpen = () => evaluate(view(), `Boolean(${BLOCK}?.getClientRects().length)`);
+  /** 按钮栏里那一行小字；立着的采纳前面带「已采纳」。 */
+  const note = () => evaluate(view(), `(() => {
+    const tune = ${TUNE}; if (!tune) return '';
+    const said = tune.querySelector('.cds-tune-block-note')?.textContent ?? '';
+    return tune.querySelector('.cds-tune-done') ? ['已采纳', said].filter(Boolean).join(' · ') : said;
+  })()`);
   const value = () => h.deepText('[data-tune-panel] .cds-tune-value');
   const gapNow = async () => Number.parseInt(await value(), 10); // 「24 px」→ 24
   const canAdopt = () => evaluate(view(), `${h.DEEP}('[data-tune-panel] .cds-tune-actions button').some((node) => node.textContent.includes('采纳') && !node.disabled)`);
-  /** 把面板里的一个控件（页面里的表达式）滚到气泡中间：只滚气泡，scrollIntoView 会连画布一起滚。 */
-  const reveal = (node) => evaluate(view(), `(() => { const node = ${node}, region = node?.closest('[role="group"][tabindex]'); if (!region) return; const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; })()`);
+  /** 把面板里的一个控件（页面里的表达式）滚到面板中间：只滚面板，scrollIntoView 会连画布一起滚。 */
+  const reveal = (node) => evaluate(view(), `(() => { const node = ${node}, region = node?.closest('.cds-tune-block-scroll'); if (!region) return; const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; })()`);
   // 底下的「还原」「采纳」一直在；别的按钮先滚到看得见的地方。
   const press = async (text) => {
     await reveal(`${h.DEEP}('[data-tune-panel] button').find((node) => node.textContent.includes(${JSON.stringify(text)}) && !node.closest('.cds-tune-actions'))`);
@@ -133,11 +143,11 @@ export async function proposalChecks(h) {
   const redo = () => key('z', 'KeyZ', 90, MOD | SHIFT, ['redo']);
   const cards = () => h.deepHas('[data-comment-card]');
   const close = async () => {
-    for (let i = 0; i < 4 && (await cards()); i++) {
+    for (let i = 0; i < 4 && ((await cards()) || (await blockOpen())); i++) {
       await key('Escape', 'Escape', 27);
       await sleep(80);
     }
-    await until('气泡收了', async () => !(await cards()), 3000);
+    await until('气泡和面板都收了', async () => !(await cards()) && !(await blockOpen()), 3000);
     await h.center('#root [data-wb-id]'); // 白板滑回去，停稳了再往下
   };
   /** 重新载入这一页，等第一眼的视角定下来（之前上面盖着一层，点不到）、标记画出来；标记在画面外（手机上打开从左上角看起）就先看全部。 */
@@ -152,9 +162,12 @@ export async function proposalChecks(h) {
   };
   const open = async (n) => {
     await close();
-    await openTunePanel({ press: (selector) => h.clickDeep(selector), has: (selector) => h.deepHas(selector), until }, 'board', threads[n]);
-    await until('气泡显出来', () => evaluate(view(), `${h.DEEP}('[data-comment-card]')[0]?.style.opacity !== '0'`));
-    await h.deepCenter('[data-comment-card]');
+    // 上一步留下的提示条固定在右下，会盖住停在右边的面板的按钮栏。
+    await evaluate(view(), `${h.DEEP}('[data-toast] button').forEach((button) => button.click())`);
+    const proposal = (await h.proposals.list(id)).proposals.find((one) => one.thread === threads[n])?.id;
+    await openTunePanel({ press: (selector) => h.clickDeep(selector), has: (selector) => h.deepHas(selector), until }, 'board', threads[n], proposal);
+    await until('面板里是一块能调的', () => h.deepHas('.cds-tune-block[data-state="panel"]'));
+    await h.deepCenter('[data-tune-panel]');
   };
   const rectOf = (selector, index = 0) => evaluate(view(), `(({ left, top, right, bottom, width, height }) => ({ left, top, right, bottom, width, height }))(${h.DEEP}(${JSON.stringify(selector)})[${index}].getBoundingClientRect())`);
   /** 用鼠标（iPhone 尺寸用手指）从 `from` 拖到 `to`，每走一步等一帧，回答每步 `probe` 的结果。 */
@@ -260,57 +273,57 @@ export async function proposalChecks(h) {
     }
   });
 
-  await step('proposal-open', '打开气泡：面板跟在助手那句话下面，没碰控件前「采纳」「还原」都不可点、白板没变，气泡不挡住要调的那一片', async () => {
+  await step('proposal-open', '打开面板：写着来自哪条批注，没碰控件前「采纳」「还原」都不可点、白板没变，面板不挡住要调的那一片', async () => {
     const [was, counts] = [await drawn(), await written()];
     const looking = await evaluate(view(), "JSON.stringify(document.querySelector('#root [data-wb-id=\"c1\"]').getBoundingClientRect())");
     await open('spacing');
-    const order = await evaluate(view(), `(() => { const card = ${h.DEEP}('[data-comment-card]')[0]; const text = card.innerText; return [text.indexOf('做了一块能调的面板'), text.indexOf('时间线的卡片间距')]; })()`);
-    if (!(order[0] >= 0 && order[1] > order[0])) throw new Error(`面板不在助手那句话后面：${order}`);
+    const from = await h.deepText('.cds-tune-from');
+    if (!from.includes('这几张卡片太挤了吧')) throw new Error(`没写来自哪条批注：${from}`);
     const off = await evaluate(view(), `${h.DEEP}('[data-tune-panel] .cds-tune-actions button').map((node) => node.disabled)`);
     equal('「还原」「采纳」不可点', off, [true, true]);
     equal('白板没变', await drawn(), was);
     equal('没有写入', await written(), counts);
-    await sleep(500); // iPhone 上白板让到气泡上面，走一小段
-    const card = await rectOf('[data-comment-card]');
+    await sleep(500); // iPhone 上白板让到面板上面，走一小段
+    const card = await rectOf('.ca-chrome [data-block="tune"]');
     const hidden = [];
     for (const elem of ['c1', 'c2', 'c3', 'c4']) {
       const box = await evaluate(view(), `(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('#root .wb-surface [data-wb-id="${elem}"]').getBoundingClientRect())`);
       if (box.left < card.right && box.right > card.left && box.top < card.bottom && box.bottom > card.top) hidden.push(elem);
       if (box.top < 0 || box.left < 0) hidden.push(`${elem} 出了画面`);
     }
-    if (hidden.length > 0) throw new Error(`气泡挡住了 ${hidden.join('、')}`);
+    if (hidden.length > 0) throw new Error(`面板挡住了 ${hidden.join('、')}`);
     const picture = await shot('1-open');
     const sight = () => evaluate(view(), "JSON.stringify(document.querySelector('#root [data-wb-id=\"c1\"]').getBoundingClientRect())");
     const aside = await sight();
     await close();
-    await until('关掉气泡，视角回到打开前', async () => (await sight()) === looking);
+    await until('关掉面板，视角回到打开前', async () => (await sight()) === looking);
     const shifted = aside !== looking;
     await open('spacing');
     if (await evaluate(view(), `Boolean(document.querySelector('#root [data-wb-inspector], #root aside'))`)) throw new Error('多出了侧栏');
-    return `面板在助手那句话下面；气泡 ${Math.round(card.width)}×${Math.round(card.height)}，四张卡片都露着${shifted ? '（视角让了一下，关掉就回来）' : ''}；截图 ${picture}`;
+    return `面板 ${Math.round(card.width)}×${Math.round(card.height)}，四张卡片都露着${shifted ? '（视角让了一下，关掉就回来）' : ''}；截图 ${picture}`;
   });
 
-  await step('proposal-head', '打开带面板的气泡：「关闭」就在可视范围里、点得到，内容滚到哪儿它都停在顶上', async () => {
+  await step('proposal-head', '长面板：名字那一排、关闭和按钮栏不跟着滚，一直看得见、点得到', async () => {
     await startOver();
     await setProposals();
-    await open('long');
+    await open('every');
     await sleep(400);
     const at = (scroll) => evaluate(view(), `(() => {
-      const card = ${h.DEEP}('[data-comment-card]')[0], region = card.querySelector('[role="group"][tabindex]'), button = card.querySelector('[data-cds-part="close"]');
-      if (${scroll} !== null) region.scrollTop = ${scroll};
-      const box = button.getBoundingClientRect(), seen = region.getBoundingClientRect(), x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
-      const hit = card.getRootNode().elementFromPoint(x, y);
-      return { scrolled: Math.round(region.scrollTop), top: Math.round(box.top), shows: box.top >= seen.top - 1 && box.bottom <= seen.bottom + 1 && box.top >= 0 && box.bottom <= innerHeight, hit: button.contains(hit) };
+      const region = ${REGION}; region.scrollTop = ${scroll};
+      const look = (node) => {
+        const box = node.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+        let hit = document.elementFromPoint(x, y);
+        while (hit?.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(x, y); if (!inner || inner === hit) break; hit = inner; }
+        return { top: Math.round(box.top), ok: node.contains(hit) && box.top >= 0 && box.bottom <= innerHeight + 1 };
+      };
+      return { scrolled: Math.round(region.scrollTop), room: region.scrollHeight - region.clientHeight, close: look(${BLOCK}.querySelector('[data-id="close-block"]')), from: look(${TUNE}.querySelector('.cds-tune-from')) };
     })()`);
-    const opened = await at(null);
-    const picture = await shot('1-head');
     const [top, end] = [await at(0), await at(1e6)];
-    if (!opened.shows || !opened.hit) throw new Error(`打开气泡时「关闭」看不到或点不到：${JSON.stringify(opened)}`);
-    if (opened.scrolled === 0 || end.scrolled <= opened.scrolled) throw new Error(`打开时没有往下滚、或没有再滚的余地，量不出头停没停住：${JSON.stringify([opened, end])}`);
-    for (const one of [top, end]) if (!one.shows || !one.hit || Math.abs(one.top - opened.top) > 1) throw new Error(`滚动之后「关闭」挪了地方或点不到：${JSON.stringify([opened, one])}`);
-    await h.clickDeep('[data-comment-card] [data-cds-part="close"]');
-    await until('气泡收了', async () => !(await cards()), 3000);
-    return `打开时内容往下滚了 ${opened.scrolled}，能滚 ${end.scrolled}；「关闭」一直离顶 ${opened.top}，点了就收；截图 ${picture}`;
+    const picture = await shot('1-head');
+    for (const one of [top, end]) if (!one.close.ok || !one.from.ok || one.close.top !== top.close.top || one.from.top !== top.from.top) throw new Error(`滚动之后「关闭」或按钮栏挪了地方、点不到：${JSON.stringify([top, one])}`);
+    await h.clickDeep('.ca-chrome [data-block="tune"] [data-id="close-block"]');
+    await until('面板收了', async () => !(await blockOpen()), 3000);
+    return `能滚 ${end.scrolled}；滚到头「关闭」和按钮栏原地不动；截图 ${picture}`;
   });
 
   await step('proposal-head-line', '气泡的头下面那条线：不用滚的短气泡没有；长气泡滚动前没有，滚过去才有，滚回来又没有', async () => {
@@ -322,29 +335,36 @@ export async function proposalChecks(h) {
       const style = getComputedStyle(region.querySelector('[data-cds-part="comment-head"]'), '::after');
       return { opacity: style.content === 'none' ? 0 : Number(style.opacity), room: region.scrollHeight - region.clientHeight };
     })()`);
-    const { id: thread } = await h.comments.create(id, { anchor: '#wb-n1', label: 'n1', location: { ids: ['n1'] }, text: '这张先留着', session: h.SESSION });
-    const pictures = [];
-    try {
+    const talk = async (elem, text, replies) => {
+      const { id: thread } = await h.comments.create(id, { anchor: `#wb-${elem}`, label: elem, location: { ids: [elem] }, text, session: h.SESSION });
+      for (let i = 0; i < replies; i += 1) await h.comments.reply(id, thread, `再说一句：${'这一行的间距、便签的松紧、第二步的颜色和名字我都想自己试一试。'.repeat(3)}`);
       await close();
-      await until('画出短批注的标记', () => h.deepHas(`[data-comment-pin="${thread}"]`));
+      await until('画出批注的标记', () => h.deepHas(`[data-comment-pin="${thread}"]`));
       await h.clickDeep(`[data-comment-pin="${thread}"]`);
       await until('气泡显出来', async () => (await cards()) && evaluate(view(), `${h.DEEP}('[data-comment-card]')[0].style.opacity !== '0'`));
       await h.deepCenter('[data-comment-card]');
+      return thread;
+    };
+    const pictures = [];
+    const made = [];
+    try {
+      made.push(await talk('n1', '这张先留着', 0));
       const short = await line(null);
       pictures.push(await shot('1-head-line-short'));
       if (short.room > 0) throw new Error(`这条短批注的气泡也要滚，量不出来：${JSON.stringify(short)}`);
       if (short.opacity !== 0) throw new Error(`短气泡不用滚，头下面却有线：${JSON.stringify(short)}`);
+      await close();
+      made.push(await talk('n2', '这条话说得长', 8));
+      const [top, under] = [await line(0), await line(60)];
+      pictures.push(await shot('1-head-line-long'));
+      const back = await line(0);
+      if (under.room < 60) throw new Error(`长气泡没有滚的余地，量不出来：${JSON.stringify(under)}`);
+      equal('长气泡滚动前、滚过去、滚回来，线的不透明度', [top, under, back].map(({ opacity }) => opacity), [0, 1, 0]);
+      return `短气泡没有线；长气泡滚动前 ${top.opacity}、滚过 60 后 ${under.opacity}、滚回来 ${back.opacity}；截图 ${pictures.join('、')}`;
     } finally {
       await close().catch(() => {});
-      await h.comments.remove(id, thread);
+      for (const thread of made) await h.comments.remove(id, thread);
     }
-    await open('long');
-    const [top, under] = [await line(0), await line(60)];
-    pictures.push(await shot('1-head-line-long'));
-    const back = await line(0);
-    if (under.room < 60) throw new Error(`长气泡没有滚的余地，量不出来：${JSON.stringify(under)}`);
-    equal('长气泡滚动前、滚过去、滚回来，线的不透明度', [top, under, back].map(({ opacity }) => opacity), [0, 1, 0]);
-    return `短气泡没有线；长气泡滚动前 ${top.opacity}、滚过 60 后 ${under.opacity}、滚回来 ${back.opacity}；截图 ${pictures.join('、')}`;
   });
 
   await step('proposal-preview', '拖滑块：白板跟着变（箭头也走），没有写入、不进撤销；「还原」后一点不差', async () => {
@@ -360,12 +380,12 @@ export async function proposalChecks(h) {
     await open('spacing');
     await sleep(500);
     const [start, counts] = [await drawn(), await written()];
-    const scroll = await evaluate(view(), `[scrollX, scrollY, ${h.DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop, getComputedStyle(document.querySelector('.wb-surface')).transform]`);
+    const scroll = await evaluate(view(), `[scrollX, scrollY, ${REGION}.scrollTop, getComputedStyle(document.querySelector('.wb-surface')).transform]`);
     const seen = await slideTo(0.95, { steps: 8, probe: async () => [await leftOf('c4'), (await drawn(['a3'])).a3, await value()] });
     const lefts = seen.map(([left]) => left);
     if (new Set(lefts).size < 5 || lefts.some((left, i) => i > 0 && left < lefts[i - 1])) throw new Error(`拖的时候右边的框没有一路跟着走：${lefts}`);
     if (new Set(seen.map(([, path]) => path)).size < 5) throw new Error('箭头没有跟着走');
-    equal('拖滑块没带着页面、气泡滚', await evaluate(view(), `[scrollX, scrollY, ${h.DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop, getComputedStyle(document.querySelector('.wb-surface')).transform]`), scroll);
+    equal('拖滑块没带着页面、面板滚', await evaluate(view(), `[scrollX, scrollY, ${REGION}.scrollTop, getComputedStyle(document.querySelector('.wb-surface')).transform]`), scroll);
     await until('「采纳」亮了', canAdopt);
     await sleep(300);
     equal('看效果没有写入', await written(), counts);
@@ -611,7 +631,7 @@ export async function proposalChecks(h) {
     return `c1 按量出来的宽高放在 ${first.join('、')}`;
   });
 
-  await step('proposal-sight', '效果跑出画面：拖的时候视角不动，松手后缩到看得全、不压在工具栏和气泡下面；收回来又放回打开时的大小；标记和选中框一直让开；关掉都回到原处', async () => {
+  await step('proposal-sight', '效果跑出画面：拖的时候视角不动，松手后缩到看得全、不压在工具栏和面板下面；收回来又放回打开时的大小；标记和选中框一直让开；关掉都回到原处', async () => {
     await startOver();
     // 间距能拉到画面外面去的一块。
     const wide = { ...panels.spacing, controls: panels.spacing.controls.map((control) => ({ ...control, max: 900 })) };
@@ -625,7 +645,7 @@ export async function proposalChecks(h) {
     if (all < 3) throw new Error(`一开始就只有 ${all} 个标记`);
     await open('spacing');
     await still();
-    equal('打开时标记都在，选中框也在', await pins(), all + 100);
+    equal('打开时标记都在', await pins(), all);
     const zoom = (camera) => Number(camera.match(/scale\(([\d.]+)/)[1]);
     const opened = await cameraNow();
     const seen = await slideTo(1, { steps: 10, probe: async () => [await cameraNow(), await pins()] });
@@ -642,25 +662,25 @@ export async function proposalChecks(h) {
     const half = await still();
     if (!(zoom(half) > zoom(after) && zoom(half) < zoom(opened))) throw new Error(`收回一半，视角该放回来一些：${after} → ${half}`);
     equal('放回来也看得全', await outOfSight(['c1', 'c2', 'c3', 'c4', 's1']), []);
-    await slideTo(0.05);
+    await slideTo(0);
     await sleep(200);
     equal('够看全就回到打开时的大小和位置，不更大', await still(), opened);
     await slideTo(1);
     await sleep(200);
     equal('再拉开，和上次一样', await still(), after);
     await press('还原');
-    await until('还原之后标记和选中框回来', async () => (await pins()) === all + 100);
+    await until('还原之后标记回来', async () => (await pins()) === all);
     equal('视角也回到打开时', await still(), opened);
     // 人自己挪过，就从人挪到的地方算：不拉回去，关掉也不动。
     await slideTo(1);
     await sleep(200);
     await still();
-    const wheel = await evaluate(view(), `(() => { const card = ${DEEP}('[data-comment-card]')[0].getBoundingClientRect(); return { x: innerWidth / 2, y: card.top > 200 ? card.top - 30 : card.bottom + 20 }; })()`);
+    const wheel = await evaluate(view(), `(() => { const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(); return { x: surface.left + surface.width / 2, y: surface.top + Math.min(100, surface.height / 2) }; })()`);
     await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: wheel.x, y: wheel.y, deltaX: 0, deltaY: 12 }, h.viewInput());
     await sleep(200);
     const own = await still();
     if (own === after) throw new Error('滚轮没挪动视角');
-    await slideTo(0.05);
+    await slideTo(0);
     await sleep(200);
     equal('从人挪到的地方算', await still(), own);
     await press('还原');
@@ -674,7 +694,7 @@ export async function proposalChecks(h) {
     await open('spacing');
     await still();
     await close();
-    equal('关掉气泡回到原处', await still(), home);
+    equal('关掉面板回到原处', await still(), home);
     // 看着效果直接关掉：标记回来，视角也回来。
     await open('spacing');
     await slideTo(1);
@@ -700,15 +720,15 @@ export async function proposalChecks(h) {
     return `${Math.round(zoom(home) * 100)}% → 松手后 ${Math.round(zoom(after) * 100)}%，关掉回到 ${Math.round(zoom(home) * 100)}%；${all} 个标记让开又回来；截图 ${picture}、${both}`;
   });
 
-  await step('proposal-offer', '默认取值就改白板的面板：打开直接看到效果、不写，「还原」「采纳」可点，改到的不压在气泡下面；关掉白板和视角回原样', async () => {
+  await step('proposal-offer', '默认取值就改白板的面板：打开直接看到效果、不写，「还原」「采纳」可点，改到的不压在面板下面；Esc 一下收掉，白板和视角回原样', async () => {
     await startOver();
     await fit();
     await setProposals({ spacing: { ...panels.spacing, controls: panels.spacing.controls.map((control) => ({ ...control, value: 112 })) } });
     const [was, counts, home] = [await drawn(), await written(), await still()];
-    // 打开就画着效果时批注标记让开、焦点落空，Esc 收不掉气泡（拨过再打开的面板也一样）：像人一样点「关闭」。
+    // 打开就画着效果时也一样：焦点在面板里（点过按钮）或落空（什么都没点），Esc 一下就收。
     const shut = async () => {
-      await h.clickDeep('[data-comment-card] [data-cds-part="close"]');
-      await until('气泡收了', async () => !(await cards()), 3000);
+      await key('Escape', 'Escape', 27);
+      await until('Esc 一下就收了', async () => !(await blockOpen()), 3000);
       await h.center('#root [data-wb-id]');
     };
     await open('spacing');
@@ -725,6 +745,12 @@ export async function proposalChecks(h) {
     await shut();
     await open('spacing');
     await until('重开又画出来', canAdopt);
+    await shut();
+    // 焦点不在面板里（落在页面上）也一样。
+    await open('spacing');
+    await until('又画出来', canAdopt);
+    await sleep(200);
+    await evaluate(view(), "(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; at?.blur?.(); })()");
     await shut();
     equal('关掉白板回原样', await drawn(), was);
     equal('视角回到打开前', await still(), home);
@@ -950,7 +976,7 @@ export async function proposalChecks(h) {
     return `截图 ${picture}`;
   });
 
-  await step('proposal-reopen', '关掉气泡恢复原样；再打开，控件停在上次的位置，效果也还在', async () => {
+  await step('proposal-reopen', '关掉面板恢复原样；再打开，控件停在上次的位置，效果也还在', async () => {
     await startOver();
     await setProposals();
     const start = await drawn();
@@ -1139,8 +1165,6 @@ export async function proposalChecks(h) {
     await settled();
     const nudged = await docs();
     equal('微移只写那一张，从看到的位置挪一步', [Object.keys(nudged).filter((one) => JSON.stringify(copied[one]) !== JSON.stringify(nudged[one])), nudged.c4.x, nudged.c4.y], [['c4'], 289, 200]);
-    // 焦点在白板上时 Esc 关不掉气泡：点它的「关闭」。
-    await h.clickDeep('[data-comment-card] button[aria-label="关闭"]');
     return `${said}；⌥ 复制落在看到的位置，方向键从看到的位置挪`;
   });
 
@@ -1165,7 +1189,7 @@ export async function proposalChecks(h) {
     await key('Enter', 'Enter', 13);
     const thread = await until('模块里有这条批注', async () => (await h.comments.list(id)).threads.find((one) => one.messages[0]?.text === '看着效果放的批注'));
     await h.comments.setResolved(id, thread.id, true);
-    // 新批注的气泡还开着，Esc 关不掉它：点「关闭」，不留给后面的项。
+    // 新批注的气泡还开着：点「关闭」，不留给后面的项。
     if (await cards()) await h.clickDeep('[data-comment-card] button[aria-label="关闭"]');
     await until('气泡收了', async () => !(await cards()), 3000);
     // 批注模式是这一项开的，关回去。
@@ -1188,8 +1212,8 @@ export async function proposalChecks(h) {
       await sleep(500);
     };
     const gap = () => evaluate(view(), `Number(${DEEP}('[data-tune-panel] .cds-tune-slider-thumb')[0].getAttribute('aria-valuenow'))`);
-    const scrolled = () => evaluate(view(), `${DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop`);
-    /** 滑杆滚到气泡中间，回答它上面靠右的一点（离现在的值远）。 */
+    const scrolled = () => evaluate(view(), `${REGION}.scrollTop`);
+    /** 滑杆滚到面板中间，回答它上面靠右的一点（离现在的值远）。 */
     const onSlider = async () => {
       await reveal(`${DEEP}('[data-tune-panel] .cds-tune-slider')[0]`);
       await sleep(200);
@@ -1237,7 +1261,8 @@ export async function proposalChecks(h) {
     await slideTo(0.9);
     await until('「采纳」亮了', canAdopt);
     await h.tool('propose', { file: FILE, thread: threads.spacing, say: '再给一块。', ...panels.spacing, title: '再宽一档的间距' });
-    await until('换成了新的', async () => (await panelText()).includes('再宽一档的间距'));
+    // 名字在那一块的头上（几块时是一排名字里选中的那个）。
+    await until('换成了新的', () => evaluate(view(), `(() => { const block = ${BLOCK}; return (block?.querySelector('[role="tab"][aria-selected="true"]') ?? block)?.textContent.includes('再宽一档的间距') ?? false; })()`));
     equal('只有一块', await evaluate(view(), `${h.DEEP}('[data-tune-panel]').length`), 1);
     await until('效果恢复原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     equal('新的一块还没碰过', [await value(), await canAdopt()], ['48 px', false]);
@@ -1246,16 +1271,16 @@ export async function proposalChecks(h) {
     return `截图 ${await shot('14-replaced')}`;
   });
 
-  await step('proposal-agent-thread', '助手自己新开的批注（第一条就是助手写的）：标记、气泡、批注列表都画得对', async () => {
+  await step('proposal-agent-thread', '助手自己新开的批注（第一条就是助手写的）：滑杆形的标记、面板、批注列表都画得对', async () => {
     await startOver();
     await setProposals();
     const pin = await rectOf(`[data-comment-pin="${threads.tone}"]`);
     if (!(pin.width > 10)) throw new Error('没有画标记');
-    const face = await evaluate(view(), `${h.DEEP}('[data-comment-pin="${threads.tone}"]')[0].outerHTML.replace(/<svg.*?<\\/svg>/gs, '[图]').slice(0, 400)`);
+    equal('标记是滑杆形的', await h.deepHas(`[data-comment-pin="${threads.tone}"][data-opens="tune"]`), true);
     await open('tone');
-    const text = (await h.deepText('[data-comment-card]')).replace(/\s+/g, ' ');
-    if (!text.includes('公告的语气给你三档') || text.includes('占位')) throw new Error(`气泡里的话不对：${text}`);
-    if (text.indexOf('上线公告的语气') < text.indexOf('公告的语气给你三档')) throw new Error(`面板不在助手那句话下面：${text}`);
+    const text = (await h.deepText('[data-tune-panel]')).replace(/\s+/g, ' ');
+    const from = await h.deepText('.cds-tune-from');
+    if (!from.includes('公告的语气给你三档') || from.includes('占位')) throw new Error(`来自哪条批注写得不对：${from}`);
     const card = await shot('15-agent-thread');
     await close();
     await commentList();
@@ -1280,19 +1305,18 @@ export async function proposalChecks(h) {
     await until('那句删了又没有要发的', async () => (await count()) === 0);
     await commentList();
     await until('关上批注列表', async () => !(await h.deepHas('[data-comments-panel]')));
-    // 从气泡里回一句、勾「发给助手」，照常送到会话。
-    await open('tone');
+    // 从列表点开那一条，回一句、勾「发给助手」，照常送到会话。
+    await close();
+    await commentList();
+    await h.clickDeep('[data-comments-panel] [data-cds-part="comment"]', '公告的语气给你三档');
+    await until('点开了那一条', cards);
     const letters = h.told.length;
-    if (h.IOS) { // 窄屏上回复框先收成「回复」，点了才展开，光标就在里面
-      equal('回复框收着', await h.deepHas('[data-comment-card] textarea'), false);
-      await press('回复');
-      await until('展开就能打字', () => evaluate(view(), `(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.matches('textarea'); })()`));
-    } else await h.clickDeep('[data-comment-card] textarea');
+    await h.clickDeep('[data-comment-card] textarea');
     await h.cdp.send('Input.insertText', { text: '第三档再活泼一点' }, h.viewInput());
     await h.clickDeep('[data-comment-card] [role="checkbox"]');
     await key('Enter', 'Enter', 13);
     await until('送到了会话', () => h.told.length === letters + 1 && h.told.at(-1).text.includes('第三档再活泼一点'));
-    return `标记 ${face}；气泡「${text.slice(0, 90)}」；截图 ${card}、${list}`;
+    return `面板「${text.slice(0, 90)}」；截图 ${card}、${list}`;
   });
 
   await step('proposal-controls', '八种控件都在，键盘都能操作、都有名字；窄屏上点按区不小于 44px', async () => {
@@ -1302,15 +1326,13 @@ export async function proposalChecks(h) {
     await sleep(400);
     const picture = await shot('10-controls');
     const start = await drawn();
-    // 装不下：写一句「下面还有」，点了往下走，到底就收起来。
-    await until('写着「下面还有」', () => h.deepHas('.cds-tune-more'));
-    let taps = 0;
-    for (; taps < 8 && (await h.deepHas('.cds-tune-more')); taps++) {
-      await h.clickDeep('.cds-tune-more');
-      await sleep(450);
-    }
-    if (taps === 0 || taps === 8) throw new Error(`点了 ${taps} 下还没到底`);
-    equal('到底了，最后一个控件露出来', await evaluate(view(), `${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect().bottom <= ${DEEP}('.cds-tune-foot')[0].getBoundingClientRect().top + 8`), true);
+    // 装不下时按钮栏上沿有一道淡出，滚到底就没了。
+    const below = () => h.deepHas('.cds-tune-block-foot[data-more]');
+    const overflow = await evaluate(view(), `${REGION}.scrollHeight - ${REGION}.clientHeight`);
+    equal('装不下才说下面还有', await below(), overflow > 8);
+    await evaluate(view(), `${REGION}.scrollTop = 1e6`);
+    await until('滚到底就不说了', async () => !(await below()));
+    equal('到底了，最后一个控件露出来', await evaluate(view(), `${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect().bottom <= ${DEEP}('.cds-tune-block-foot')[0].getBoundingClientRect().top + 8`), true);
     // 按钮不可点的时候量不出来：都弄成可点的。
     await press('紧凑');
     await reveal(`${h.DEEP}('.cds-tune-segment')[0]`);
@@ -1319,14 +1341,13 @@ export async function proposalChecks(h) {
     await until('「采纳」亮了', canAdopt);
     const small = await evaluate(view(), `(async () => {
       const all = ${h.DEEP};
-      const region = all('[data-comment-card] [role="group"][tabindex]')[0];
+      const region = all('.cds-tune-block-scroll')[0];
       const hit = (x, y) => { let at = document.elementFromPoint(x, y); while (at?.shadowRoot) { const inner = at.shadowRoot.elementFromPoint(x, y); if (!inner || inner === at) break; at = inner; } return at; };
       const bad = [];
-      // 「下面还有」滚到底就收了，趁还在最上面先量。
       region.scrollTop = 0;
       await new Promise((done) => setTimeout(done, 100));
-      for (const node of [...all('.cds-tune-more'), ...all('[data-tune-panel] .cds-tune-slider, [data-tune-pad], .cds-tune-segment, .cds-tune-row:has(.cds-tune-switch), .cds-tune-step, .cds-tune-swatch, .cds-tune-text, .cds-tune-presets button, .cds-tune-seed button, .cds-tune-card, .cds-tune-answer, .cds-tune-actions button')]) {
-        { const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); if (node.matches('.cds-tune-more')) region.scrollTop = 0; else if (!node.closest('.cds-tune-foot')) region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; }
+      for (const node of [...all('.cds-tune-from'), ...all('[data-tune-panel] .cds-tune-slider, [data-tune-pad], .cds-tune-segment, .cds-tune-row:has(.cds-tune-switch), .cds-tune-step, .cds-tune-swatch, .cds-tune-text, .cds-tune-presets button, .cds-tune-seed button, .cds-tune-card, .cds-tune-answer, .cds-tune-actions button')]) {
+        { const at = node.getBoundingClientRect(), seen = region.getBoundingClientRect(); if (!node.closest('.cds-tune-block-foot')) region.scrollTop += (at.top + at.bottom - seen.top - seen.bottom) / 2; }
         for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
         const box = node.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
         const reach = (dx, dy) => { let n = 0; while (n < 40) { const at = hit(x + dx * (n + 1), y + dy * (n + 1)); if (!at || !(node === at || node.contains(at))) break; n++; } return n; };
@@ -1480,12 +1501,12 @@ export async function proposalChecks(h) {
     await slideTo(0.9);
     equal('置灰的拖不动', [(await sliders())[0][3], await drawn()], ['24', start]);
     const card = await evaluate(view(), `(() => {
-      const region = ${DEEP}('[data-comment-card] [role="group"][tabindex]')[0], last = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect(), foot = ${DEEP}('.cds-tune-foot')[0].getBoundingClientRect();
+      const region = ${REGION}, last = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect(), foot = ${DEEP}('.cds-tune-block-foot')[0].getBoundingClientRect();
       const columns = new Set(${DEEP}('.cds-tune-card').map((node) => Math.round(node.getBoundingClientRect().left))).size;
       return { scrolled: region.scrollTop, hidden: Math.max(0, Math.round(last.bottom - foot.top)), columns, tall: Math.min(...${DEEP}('.cds-tune-card').flatMap((node) => [node.getBoundingClientRect().height, node.getBoundingClientRect().width])) >= ${h.IOS ? 44 : 0} };
     })()`);
     equal('不用滚就看全，形状排成两列，点按区够高', card, { scrolled: 0, hidden: 0, columns: 2, tall: true });
-    equal('都看得见，就不写「下面还有」', await h.deepHas('.cds-tune-more'), false);
+    equal('都看得见，就不说下面还有', await h.deepHas('.cds-tune-block-foot[data-more]'), false);
     const grey = await shot('17-shapes-off');
     await h.clickDeep('.cds-tune-card', '圆圈');
     await until('便签围成圈', async () => (await drawn(['n4'])).n4 !== start.n4);
@@ -1527,8 +1548,8 @@ export async function proposalChecks(h) {
     await open('real');
     const opened = await still();
     equal('打开没动白板', await drawn(), begin);
-    const room = await evaluate(view(), `(() => { const region = ${DEEP}('[data-comment-card] [role="group"][tabindex]')[0], foot = ${DEEP}('.cds-tune-foot')[0].getBoundingClientRect(), last = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect(); return [Math.round(${DEEP}('[data-comment-card]')[0].getBoundingClientRect().height), region.scrollHeight - region.clientHeight, Math.round(last.bottom - foot.top)]; })()`);
-    facts.push(`视角 ${zoomOf(home)}% → 打开 ${zoomOf(opened)}%；气泡高 ${room[0]}，要滚 ${room[1]}，最后一个控件被盖 ${Math.max(0, room[2])}`);
+    const room = await evaluate(view(), `(() => { const region = ${REGION}, foot = ${DEEP}('.cds-tune-block-foot')[0].getBoundingClientRect(), last = ${DEEP}('.cds-tune-control').at(-1).getBoundingClientRect(); return [Math.round(${TUNE}.getBoundingClientRect().height), region.scrollHeight - region.clientHeight, Math.round(last.bottom - foot.top)]; })()`);
+    facts.push(`视角 ${zoomOf(home)}% → 打开 ${zoomOf(opened)}%；面板高 ${room[0]}，要滚 ${room[1]}，最后一个控件被盖 ${Math.max(0, room[2])}`);
     const pic = [await shot(`real-${name}-open`)];
     const looks = async (what) => {
       await sleep(350);
@@ -1611,7 +1632,7 @@ export async function proposalChecks(h) {
     }
     await until('「采纳」亮了', canAdopt);
     await looks('截图时');
-    await evaluate(view(), `(${DEEP}('[data-comment-card] [role="group"][tabindex]')[0].scrollTop, 0)`);
+    await evaluate(view(), `${REGION}.scrollTop = 0`);
     pic.push(await shot(`real-${name}`));
     const effect = await drawn();
     // 再拨开一点又拨回来，记下拨开时的样子：第一根滑块按五下箭头；没有滑块就换一个选项。

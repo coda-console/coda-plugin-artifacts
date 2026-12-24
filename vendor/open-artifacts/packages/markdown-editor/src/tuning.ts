@@ -7,8 +7,9 @@
  */
 import type { EditorView } from '@codemirror/view';
 import type { CommentsController } from '@openartifactsai/editor-kit';
-import type { CommentThread, TextBinding, TextTools } from '@openartifactsai/runtime';
+import type { CommentsCapability, CommentThread, TextBinding, TextTools } from '@openartifactsai/runtime';
 import type { ReactNode } from 'react';
+import type { Sheet } from './sheet.ts';
 
 /** 一块地方，像素，从编辑器（{@link PanelDesk.page}）的左上角算。 */
 export interface Area {
@@ -36,6 +37,12 @@ export interface PanelDesk {
    * 批注这一半只照做，不猜现在是不是在看效果。
    */
   setAside(on: boolean): void;
+  /** 批注这份能力：还没有面板时说的那句话经它记成一条要面板的批注。 */
+  readonly capability: CommentsCapability;
+  /** 现在这一种看法的画法（量一段字在哪、滚到哪）。 */
+  sheet(): Sheet;
+  /** 正看着旧版本就回到现在的。 */
+  leaveVersion(): void;
 }
 
 /** 插槽。前两个在气泡的 React 里当 hook 调，形状就是 editor-kit 的 `useThreadPanels`、`usePanelArea`。 */
@@ -47,6 +54,8 @@ export interface Panels {
    * 只要不是 `undefined`，窄屏上气泡就贴底、最多六成高，回复框先收成一个按钮。
    */
   usePanelArea(thread: string | null): Area | null | 'pending' | undefined;
+  /** 这条批注有还没采纳的面板时：图钉换成滑杆形的标记，按它直接开面板（`fresh`：还没人看过）。当 hook 调。 */
+  usePinPanel?(thread: string): { title: string; fresh: boolean; open(): void } | null;
   /** 气泡带着面板落了位：盖在哪一块上。 */
   onPlaced?(thread: string, card: Area): void;
   /** 收起效果，取值留着：打开旧版本之前会调。没在看时什么都不做。 */

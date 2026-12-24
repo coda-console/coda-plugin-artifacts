@@ -120,6 +120,11 @@ export interface CommentsAdapter<A> {
    * Called as a React hook.
    */
   usePanelArea?(threadId: string | null): Box | null | 'pending' | undefined;
+  /**
+   * Coda Artifacts: the panel of a thread still to be adopted, shown outside the cards: its pin carries the sliders
+   * mark and pressing it opens the panel instead of the card (`fresh`: nobody has looked at it). Called as a hook.
+   */
+  usePinPanel?(threadId: string): { title: string; fresh: boolean; open(): void } | null;
   /** Coda Artifacts: where on the surface (px) such a card went when it opened. */
   onPanelPlaced?(threadId: string, card: { left: number; top: number; right: number; bottom: number }): void;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */

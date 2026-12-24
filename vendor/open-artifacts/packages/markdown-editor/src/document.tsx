@@ -177,9 +177,15 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
     });
   }
   const host = proposals?.text;
-  // 面板挂在批注的气泡里：没有批注就没有放它的地方。
-  if (host && remarks) {
-    panels = createTunePanels({ ...proposals, text: host })({ page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside });
+  // 面板挂在批注上：没有批注就没有面板。
+  if (host && remarks && comments) {
+    panels = createTunePanels({ ...proposals, text: host })({
+      page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
+      sheet: () => sheets[mode],
+      leaveVersion: () => {
+        if (history.store.getState().previewing !== null) history.toggle(false);
+      },
+    });
   }
   const stops: (() => void)[] = [];
   history.start(versions);
