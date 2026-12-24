@@ -6,6 +6,13 @@ import type { Desk } from './editor.ts';
 
 const ARROW = (path: string): string => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 
+/** 焦点在哪，连同批注那一层里面的；在正文里、哪儿也不在的不算。 */
+function elsewhere(): HTMLElement | null {
+  let at = document.activeElement;
+  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+  return at instanceof HTMLElement && at !== document.body && !at.closest('.md-source, .md-preview, .ca-chrome') ? at : null;
+}
+
 export function connectFind(chrome: Chrome, desk: Desk): { open(): void; stop(): void } {
   let input: HTMLInputElement | null = null;
   let draw = (): void => {};
@@ -58,7 +65,15 @@ export function connectFind(chrome: Chrome, desk: Desk): { open(): void; stop():
   };
   const open = (): void => {
     if (!desk.facts() || chrome.state.get().reviewing) return;
-    if (!input) chrome.near({ anchor: () => null, content, closed: () => desk.find.close() });
+    if (!input) {
+      // 从批注的气泡里来的，收起以后回到气泡里：再按一下 Esc 收的是它。
+      const from = elsewhere();
+      const closed = (): void => {
+        desk.find.close();
+        if (from?.isConnected) from.focus({ preventScroll: true });
+      };
+      chrome.near({ anchor: () => null, content, closed });
+    }
     input?.focus({ preventScroll: true });
     input?.select();
   };

@@ -1232,6 +1232,7 @@ check('looks', '样子：编辑和预览，深浅色；点按区够大，没有�
   await pressMark((await markIds())[0]);
   await sleep(300);
   await shot('preview-mark-dark');
+  if (IOS) await fold(); // 手机上气泡开着时底下不摆别的
   await mode('编辑');
   // 后面的检查照浅色跑。
   await ev(`for (const name of ['background', 'card', 'foreground', 'secondary', 'separator', 'hover']) document.documentElement.style.removeProperty('--coda-' + name)`);
@@ -1965,7 +1966,6 @@ check('find', '找字：边打边数，前后走、到头绕回来，滚到的�
   // 别处改了正文：数跟着变，停在原处。
   await writeFile(at(name), `${lines.join('\n\n').replace('第 1 段', '第 1 段 **苹**')}\n`);
   await until('数跟着变', async () => (await count())?.endsWith('/5'));
-  // 列表开着时按一下 Esc 只收找字，再按才轮到别的。
   await frame.key('Escape');
   await until('找字收起', async () => (await count()) === null);
   if (!IOS) {
@@ -1974,6 +1974,38 @@ check('find', '找字：边打边数，前后走、到头绕回来，滚到的�
     await until('打在找到的那一处', async () => /好\*\*苹\*\*/.test(await onDisk(name)));
   }
   assert.equal(await ev(`document.querySelectorAll('.md-found, .md-found-now').length`), 0);
+
+  // Esc 一下只收一样：别的开着时先收找字，再按才轮到它。
+  const finding = () => ev(`Boolean(document.querySelector('.cc-near .md-find'))`);
+  const find = async () => {
+    await frame.key('f', command);
+    await until('找字开了', finding);
+  };
+  const escOnlyFind = async (left, what) => {
+    await frame.key('Escape');
+    await until('找字收起', async () => !(await finding()));
+    await sleep(150);
+    assert.equal(await left(), true, `一下收了两样：${what}也没了`);
+  };
+  const listed = () => ev(`window.__codaArtifacts.chrome.state.get().block === 'comments'`);
+  await menu('全部批注');
+  await until('列表开了', listed);
+  await find();
+  await escOnlyFind(listed, '全部批注');
+  await frame.key('Escape');
+  await until('再按一下收列表', async () => !(await listed()));
+  if (!IOS) {
+    await open(DOC);
+    const id = await remark('第一段', '看看这里');
+    await pressMark(id);
+    const talking = async () => (await cards()).length > 0;
+    await until('气泡开了', talking);
+    // 光标在气泡里时按键不出气泡（事件盾），从底边点开。
+    await click('.ca-chrome .cc-bar [data-id="find"]');
+    await until('找字开了', finding);
+    await escOnlyFind(talking, '批注的气泡');
+    await fold();
+  }
 });
 
 check('last-line', '最后一行滚得到底边那几颗上面；光标在底下打字、旁边停了东西，都露着', async () => {
@@ -2301,8 +2333,8 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     await click('button', '采纳');
     await diskIs(name, shortest(typed));
     if (IOS) await frame.key('Escape'); // 气泡贴着底，收了它那一排才回来
-    await offIs('true,true');
-    await undo();
+    await offIs('true,true'); // 手机上只有那一颗能按，灰着就是不响应
+    if (!IOS) await undo();
     assert.equal(await real(), typed, '提交途中撤销动了字');
     net.held.release();
     await realIs(shortest(typed));
