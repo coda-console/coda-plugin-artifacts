@@ -593,7 +593,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   const [sides, setSides] = useState<ReadonlyMap<string, PinSide>>(new Map());
   const toPlace = useRef<{ key: string; screen: Point }[]>([]);
   useLayoutEffect(() => {
-    if (!obstacles) return;
+    // Pins standing aside are not seen: nothing to read the page for, frame after frame.
+    if (!obstacles || aside) return;
     // A thread's pin that is out of view keeps its side; a draft's is forgotten with the draft.
     const next = new Map([...sides].filter(([key]) => key !== 'draft' && !key.startsWith('kept:') || toPlace.current.some((one) => one.key === key)));
     const covered = toPlace.current.length > 0 ? obstacles() : () => false;
