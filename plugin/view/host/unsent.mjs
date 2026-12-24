@@ -5,7 +5,8 @@
 //   原样带着的条目可能早就交上了：补交的一方先按写入编号问模块，写进去过的悄悄清掉。
 // - 只留改动，不留整份内容；内容不进诊断。
 // - 上限 SPACE：装不下时先保最近的，装不下的只记下「有几处没保住」（lost），下次打开说得出来。
-// - 平时一改就存，最多隔 GAP 毫秒一次；页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
+// - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档存一次要几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
+//   页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
 // 一条 = { id, session, path, kind, prefix, last, at, steps, lost?, stuck?, … }：
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
 //   lost：没保住的 [{ key, after }]；stuck：补交时对不上，留给人看的原因。其余由各自的补交去认。
@@ -13,6 +14,8 @@
 // 客户端按 JSON 的字符数限 128 KiB（含外面包的一层），超了抛错。
 export const SPACE = 128 * 1024 - 64;
 const GAP = 50;
+const SLOW = 1; // 存一次超过这么多毫秒，就等按键画完再存
+const SHARE = 50; // 存底最多占这么多分之一的时间
 const MOST = 40; // 最多留几条（只剩「没保住」几个字的也算）
 
 const size = (value) => JSON.stringify(value).length + 1;
@@ -54,8 +57,8 @@ export function fit(entries, space = SPACE) {
 const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.path === 'string' && typeof entry.prefix === 'string'
   && Number.isInteger(entry.last) && Array.isArray(entry.steps) && Number.isFinite(entry.at);
 
-/** `coda()`：平台的桥（没有就只记在这一页里）；`clock`：测试用的钟。 */
-export function createUnsent({ coda = () => globalThis.window?.coda, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (timer) => clearTimeout(timer) } } = {}) {
+/** `coda()`：平台的桥（没有就只记在这一页里）；`clock`：测试用的钟；`tick()`：量存一次花多久。 */
+export function createUnsent({ coda = () => globalThis.window?.coda, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (timer) => clearTimeout(timer) }, tick = () => performance.now() } = {}) {
   let others = null; // 载入时看到的（别的会话、别的文件、上一页留下的），还没补交完的
   const mine = new Map(); // 这一页自己的：编号 → { entry() }
   const places = new Map(); // 文件编号 → { session, path }
@@ -64,7 +67,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   const untold = [];
   let timer = null;
   let savedAt = -Infinity;
-  let gap = GAP;
+  let took = 0; // 上次存花了几毫秒
   let blank = true; // 格子里现在是不是空的
 
   const load = () => {
@@ -77,7 +80,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     load();
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
-    const started = performance.now();
+    const started = tick();
     const unsent = fit([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])]);
     if (unsent.length > 0 || !blank) {
       try {
@@ -88,13 +91,14 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       }
     }
     savedAt = clock.now();
-    gap = Math.max(GAP, (performance.now() - started) * 10); // 很长的文字比一次要久，隔得开一点
+    took = tick() - started;
   }
   function touch() {
     if (timer !== null) return;
-    const wait = savedAt + gap - clock.now();
-    if (wait <= 0) save();
-    else timer = clock.setTimeout(save, wait);
+    const slow = took > SLOW;
+    const wait = savedAt + Math.max(GAP, slow ? took * SHARE : 0) - clock.now();
+    if (wait <= 0 && !slow) save();
+    else timer = clock.setTimeout(save, Math.max(wait, slow ? GAP : 0));
   }
 
   return {

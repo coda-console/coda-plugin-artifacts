@@ -262,3 +262,38 @@ test('那一句：要紧的放在最前面；补上了不用出错的颜色，�
   opened.abort();
   assert.equal(marks.size, 0, '换走了');
 });
+
+test('存一次要几毫秒的长文档：不在按键那一下里存，隔开到只占五十分之一的时间；要走时照样马上存', async () => {
+  const client = slot();
+  const clock = virtualClock();
+  let ticks = 0;
+  let saves = 0;
+  const { unsent, coda } = client.page({ clock, tick: () => ticks });
+  const real = coda.setState;
+  coda.setState = (value) => { saves += 1; real(value); };
+  unsent.opened('f', { session: 's1', path: 'a.md' });
+  let words = '零';
+  const draft = unsent.keep('f', 'text', () => {
+    ticks += 4;
+    return body([step('t', words)]);
+  });
+  const typed = (next) => { words = next; draft.changed(); };
+  await clock.run(1000);
+  typed('一');
+  assert.equal(saves, 1);
+  await clock.run(1100);
+  typed('二');
+  assert.equal(saves, 1);
+  await clock.run(1199);
+  assert.equal(saves, 1);
+  await clock.run(1200);
+  assert.equal(saves, 2, '隔了 4 × 50 毫秒');
+  await clock.run(5000);
+  typed('三');
+  assert.equal(saves, 2, '隔得够久了也不在按键里存');
+  await clock.run(5050);
+  assert.equal(saves, 3);
+  typed('四');
+  unsent.leave();
+  assert.equal(client.entries()[0].steps[0].write.patch.text, '四');
+});
