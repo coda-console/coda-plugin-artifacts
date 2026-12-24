@@ -70,6 +70,7 @@ export function layoutOf(groups, { shown = null, wide = false, formats = FORMATS
 const PATHS = {
   search: 'M7 2.7a4.3 4.3 0 1 0 0 8.6 4.3 4.3 0 0 0 0-8.6zM10.3 10.3l3.2 3.2',
   plus: 'M8 2.8v10.4M2.8 8h10.4',
+  open: 'M3 8h9.8M9 4.2L12.8 8 9 11.8',
   close: 'M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4',
   down: 'M5.6 7l2.4 2.4L10.400 7',
 };
@@ -310,9 +311,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     fetchPictures();
   }
 
-  /** 一行可以按的话：新建、另存。 */
+  /** 一行可以按的话：打开（带 path 的，画箭头）、新建和另存（画加号）。 */
   function doing(text, about, run, data) {
-    const button = el('button', { class: 'ca-files-do', data }, icon('plus'), el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-name', text }), about && el('span', { class: 'ca-files-sub', text: about })));
+    const button = el('button', { class: 'ca-files-do', data }, icon(data.path ? 'open' : 'plus'), el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-name', text }), about && el('span', { class: 'ca-files-sub', text: about })));
     button.addEventListener('click', () => attempt(run));
     return button;
   }
