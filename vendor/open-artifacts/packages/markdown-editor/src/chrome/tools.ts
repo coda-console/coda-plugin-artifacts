@@ -27,8 +27,10 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
     const now = JSON.stringify(facts);
     if (now !== tools) {
       tools = now;
-      chrome.bottom(facts && bottomTools(facts, send));
-      chrome.phoneMode(facts && typingTools(facts, send));
+      // iPhone 上气泡贴着底，底下就不再摆别的：一处一样东西。
+      const bar = touch && facts?.talking ? null : facts;
+      chrome.bottom(bar && bottomTools(bar, send));
+      chrome.phoneMode(bar && typingTools(bar, send));
     }
     const picked = desk.picked();
     const above = picked ? JSON.stringify(picked) : facts?.picked ? now : '';

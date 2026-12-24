@@ -460,6 +460,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         format: mode === 'edit' ? formatNow() : null,
         ...stepsNow(),
         picked: chosen !== null,
+        talking: remarks?.busy() ?? false,
         say: remarks?.comments.store.getState().available ?? false,
       }),
       rect() {

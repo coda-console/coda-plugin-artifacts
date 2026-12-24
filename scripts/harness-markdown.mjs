@@ -369,9 +369,7 @@ const checks = [];
 const check = (id, title, run) => checks.push({ id, title, run });
 // 有些东西还没搬进界面外框，查它们的几项先跳过。哪一路搬过来了，改到新位置、从这里删掉。
 const WAITING = {
-  // 手机上这几项要点的地方还在旧的底部面板里，被外框的底边压着。
-  批注: ['polish-aside', ...(IOS ? ['remarks'] : [])],
-  调整: IOS ? ['panel-preview'] : [],
+  批注: ['polish-aside'],
 };
 const SKIPPED = new Map(Object.entries(WAITING).flatMap(([lane, ids]) => ids.map((id) => [id, lane])));
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -2284,6 +2282,7 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     if (IOS) await until(`按钮是 ${wanted}`, async () => (await off()).join() === wanted || Promise.reject(new Error((await off()).join())));
   };
   const press = () => (IOS ? click('.ca-chrome .cc-bar [data-id="undo"]') : undo());
+  const again = () => (IOS ? click('.ca-chrome .cc-bar [data-id="redo"]') : redo());
   const typed = PANEL_DOC.replace('发放访客证。', '发放访客证。先打的。');
   await caret('发放访客证。');
   await frame.type('先打的。');
@@ -2301,6 +2300,7 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     net.unheard = /\/operations/;
     await click('button', '采纳');
     await diskIs(name, shortest(typed));
+    if (IOS) await frame.key('Escape'); // 气泡贴着底，收了它那一排才回来
     await offIs('true,true');
     await undo();
     assert.equal(await real(), typed, '提交途中撤销动了字');
@@ -2318,8 +2318,8 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     await press();
     await realIs(PANEL_DOC);
     await diskIs(name, PANEL_DOC);
-    await redo();
-    await redo();
+    await again();
+    await again();
     await realIs(shortest(typed));
     await diskIs(name, shortest(typed));
   } finally {
@@ -2439,6 +2439,10 @@ check('panel-preview', '预览里也能看效果和采纳', async () => {
   await diskIs(name, shortest(PANEL_DOC));
   await until('预览是采纳后的', () => ev(`(() => { const body = document.querySelector('.md-preview:not(.md-effect) .md-body'); return !body.textContent.includes('并佩戴访客证') && !body.textContent.includes('调整原因'); })()`));
   await until('盖的那一层收起', async () => (await effectShown()) === null);
+  if (IOS) {
+    assert.equal(await ev(`Boolean(document.querySelector('.ca-chrome .cc-plus [data-id="edit"]'))`), false, '气泡开着时「编辑」压在它上面');
+    await frame.key('Escape');
+  }
   await mode('编辑');
 });
 

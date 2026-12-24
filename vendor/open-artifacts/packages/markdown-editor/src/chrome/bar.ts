@@ -17,6 +17,8 @@ export interface Facts {
   redo: boolean;
   /** 选着字。 */
   picked: boolean;
+  /** 批注的气泡、留话框开着。 */
+  talking: boolean;
   /** 能不能说一句。 */
   say: boolean;
   /** iPhone 的摆法。 */

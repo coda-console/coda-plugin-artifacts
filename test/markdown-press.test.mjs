@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bar, pressing, SAID, stateOf } from './support/markdown-tools.mjs';
 
-const facts = (source, more = {}) => ({ editing: source !== null, format: source === null ? null : stateOf(source), undo: true, redo: false, picked: source?.includes('‹') ?? false, say: true, touch: false, apple: true, ...more });
+const facts = (source, more = {}) => ({ editing: source !== null, format: source === null ? null : stateOf(source), undo: true, redo: false, picked: source?.includes('‹') ?? false, say: true, talking: false, touch: false, apple: true, ...more });
 const made = (now) => {
   const sent = [];
   const send = (wish) => sent.push(wish);
