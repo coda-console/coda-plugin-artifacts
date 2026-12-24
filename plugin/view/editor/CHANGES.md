@@ -8,6 +8,15 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：文件不在了时不恢复一段
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/old-version.ts`、`document.tsx`、`chrome/{editor,tools}.ts`、`choices.ts` | 看旧版本时文件不在了，「恢复这一段」灰着、写明原因，摊开的「换掉现在这一段」「两段都留」收起来；点到了也不写，说同一句。原来只写进编辑器就说恢复了，其实没进文件。文件回来又能点。 |
+| `runtime/src/capabilities.ts` | `TextState` 加 `gone`：文件不在了，宿主还收着字，但写不进文件。 |
+
 ## 2026-12-25：打字时外框不跟着重画
 
 路径相对 `packages/`。
