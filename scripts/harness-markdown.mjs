@@ -1458,6 +1458,25 @@ async function comment(content, at, length) {
 }
 
 const SECTION = '## 小节标题 heading\n\n这是一段中文正文，夹着 **粗体**、*斜体*、`代码` 和 [链接](https://example.com)。The quick brown fox jumps over the lazy dog.\n\n- 列表项一\n- 列表项二\n\n```js\nconst a = 1;\n```\n\n';
+check('type-quiet', '打字时浮在正文上的几条不跟着重画：外框里写着的没变就一处不动', async () => {
+  await open(DOC, { shown: null });
+  await caret('第一段');
+  await frame.type('a'); // 头一个字让「撤销」亮起来，外框该画一次
+  await until('能撤了', () => ev(`document.querySelector('.ca-chrome .cc-bar [data-id="undo"]')?.disabled === false`));
+  await saved();
+  await frames(5);
+  // 名字那几个字每重画一遍就换一次节点。
+  await ev(`(() => { window.__redrawn = 0; new MutationObserver((list) => { window.__redrawn += list.length; }).observe(document.querySelector('.ca-chrome .cc-lead'), { childList: true }); })()`);
+  const KEYS = 30;
+  for (let n = 0; n < KEYS; n += 1) await frame.type('x');
+  await until('字都进去了', async () => (await text()).includes('x'.repeat(KEYS)));
+  await frames(5);
+  // 存一次多一版，那时该画；一次打字的工夫里只有几回。
+  const redrawn = await ev('window.__redrawn');
+  assert.ok(redrawn <= KEYS / 3, `打了 ${KEYS} 个字，外框整个重画了 ${redrawn} 遍`);
+  return `打 ${KEYS} 个字，外框重画 ${redrawn} 遍`;
+});
+
 // 打字要跨过两次整份保存（最长 5 秒交一次），才看得到保存那一下卡不卡。
 check('big', '1 MB 的文件：打字跟手，跨过几次保存和助手的改动也不卡', async () => {
   const big = `开头一行\n\n${SECTION.repeat(Math.ceil(1_048_576 / Buffer.byteLength(SECTION)))}末尾一行\n`;
