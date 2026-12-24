@@ -8,6 +8,15 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：没确认的改动交给宿主留底
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `live-store/src/engine.ts`、`transport.ts`，`runtime/src/capabilities.ts` | 传输层（`db` 能力）加可选的 `unsent(changes)`：没确认的改动（在途的、攒着没发的，各在哪份文档上改的）变了就说一遍，空的表示都确认了。 |
+| `whiteboard-editor/src/services/sync.ts` | 接上；宿主说页面要走了（window 事件 `openartifacts:leaving`）就马上交攒着的改动。 |
+
 ## 2026-12-24：和底边、选中条合到一起以后补的几处
 
 路径相对 `packages/`。
