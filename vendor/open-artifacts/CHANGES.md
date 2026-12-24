@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：和底边、选中条合到一起以后补的几处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts`、`side-panels.ts`、`CommentList.tsx` | 从列表点开一条不再打开批注模式（那个模式里改不了板，底边也没有退出的地方）；藏着的标记照样回来。 |
+| `whiteboard-editor/src/collab/comments.ts` | 打开一条批注时先放下手里的画笔、贴纸。 |
+| `editor-kit/src/collab/CommentList.tsx`、`ui/src/layout.tsx` | 列表停在右边一列时提示让到它左边，不盖住「全部发给助手」。 |
+
 ## 2026-12-24：带面板的气泡让开外框浮着的东西，Esc 先收气泡
 
 | 文件 | 改动 |

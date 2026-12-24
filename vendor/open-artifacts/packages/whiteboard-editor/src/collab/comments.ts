@@ -337,6 +337,12 @@ export function startComments(): () => void {
       if (state.threads !== previous.threads || state.listOpen !== previous.listOpen || state.available !== previous.available) reportToShell();
     }),
   );
+  // 打开一条批注：手里拿着的画笔、贴纸先放下（正在改的字失了焦自己落下）。
+  stops.push(
+    useComments.subscribe((state, previous) => {
+      if (state.active !== null && state.active !== previous.active && useTool.getState().tool !== 'select') useTool.getState().pick({ tool: 'select' });
+    }),
+  );
   stops.push(showMarksForComments(useComments, () => usePreferences.getState().hideCommentMarks, () => usePreferences.getState().setHideCommentMarks(false)));
   // A comment is about the board as it is now: opening one leaves the old version that covers it.
   stops.push(

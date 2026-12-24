@@ -10,6 +10,7 @@ import { start } from './support/view-db.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async (name) => globalThis.__capabilities?.[name] ?? null;' });
 const { createComments } = await load('editor-kit/src/collab/comments');
+const { showMarksForComments } = await load('editor-kit/src/collab/side-panels');
 const { commentCount, listRows, recipientRows, sendingTo, threadLine, unsentThreads } = await load('editor-kit/src/collab/talk');
 
 const WHOLE = { place: '', turn: 0 };
@@ -156,6 +157,19 @@ test('写到一半的话按处记着：收掉、开别的、切批注模式、�
   assert.deepEqual(words(comments), { a: '甲处的话', '': '整份的话' });
   comments.stop();
   assert.deepEqual(JSON.parse(drafts.read()).replies, {});
+});
+
+test('从列表点开一条不进批注模式（进了就改不了板，底边也没有退出的地方）；藏着的标记照样回来', async () => {
+  const host = fakeHost();
+  const thread = host.thread('z/0', AGENT, '看过了');
+  const comments = await page(host, memory());
+  let hidden = true;
+  const stop = showMarksForComments(comments.store, () => hidden, () => (hidden = false));
+  comments.show(comments.store.getState().threads[0]);
+  const { active, on } = comments.store.getState();
+  assert.deepEqual([active, on, hidden], [thread.id, false, false]);
+  stop();
+  comments.stop();
 });
 
 test('发的时候又接着打字：发出去的那句清掉，后打的留着；没发成一个字不少；别处删掉开着的那条说一声', async () => {

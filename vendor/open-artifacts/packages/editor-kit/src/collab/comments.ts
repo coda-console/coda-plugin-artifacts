@@ -915,8 +915,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       store.getState().setActive(thread.id);
     },
     show(thread) {
-      const state = store.getState();
-      if (!state.on) state.setOn(true);
+      // Coda Artifacts: opening a thread does not turn comment mode on: a board in that mode cannot be worked on, and
+      // the frame's bottom row has nothing to leave it with.
       if (thread.status === 'resolved' && !store.getState().showResolved) store.getState().setShowResolved(true);
       controller.reveal(thread);
     },

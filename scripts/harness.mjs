@@ -1751,11 +1751,17 @@ try {
     }).catch(async (error) => { await shot('near-fail.png'); throw new Error(`${error.message}；现在是 ${JSON.stringify(await seen())}；截图 near-fail.png`); });
     const gone = () => until('那张卡收掉', async () => !(await deepHas('[data-comment-near-layer]')));
     const box = '[data-comment-card] textarea';
+    /** 框里没字时，发送和「先记下」都是灰的、点不动。 */
+    const grey = async (what, scope = '[data-comment-card]') => {
+      const buttons = await evaluate(viewContext, `${DEEP}(${JSON.stringify(`${scope} [data-cds-part="send"], ${scope} [data-cds-part="keep"]`)}).filter((node) => node.getClientRects().length).map((node) => ({ part: node.dataset.cdsPart, off: node.disabled, faint: Number(getComputedStyle(node).opacity) < 0.6 }))`);
+      if (buttons.length !== 2 || buttons.some((one) => !one.off || !one.faint)) throw new Error(`${what}空着，发送和「先记下」应是灰的：${JSON.stringify(buttons)}`);
+    };
     const value = () => evaluate(viewContext, `${DEEP}(${JSON.stringify(box)})[0]?.value ?? null`);
     const say = () => evaluate(viewContext, "codaBoard.say({ kind: 'elements', ids: ['e4'] })");
     await key('Escape', 'Escape', 27);
     await say();
     const composer = await placed('留话框贴着那样东西');
+    await grey('新批注的框');
     await typeInto(box, '写到一半');
     await shot('near-composer.png');
     await key('Escape', 'Escape', 27);
@@ -1831,6 +1837,34 @@ try {
       await sleep(200);
       return false;
     });
+    // 手里拿着画笔、或正在就地改字时点标记：先放下工具、落下字，再打开那条。
+    const markOpens = async (what) => {
+      await mouseClick(await deepCenter(`[data-comment-pin="${thread.id}"]`));
+      await placed(what);
+    };
+    // Mac 看底边那颗亮着没有；iPhone 拿着笔时底下换成笔的那一条。
+    const holding = () => evaluate(viewContext, `[...document.querySelectorAll('.ca-chrome ${IOS ? '[data-id="pen-ink"]' : '.cc-bar [data-id="pen"]'}')].some((node) => node.getClientRects().length && ${IOS} || node.getAttribute('aria-pressed') === 'true' || node.classList.contains('cc-on'))`);
+    await hands.bar('pen');
+    await until('拿起画笔', holding);
+    await markOpens('拿着画笔点标记，气泡出现');
+    if (await holding()) throw new Error('打开批注以后画笔还拿在手里');
+    await grey('回话的框');
+    await key('Escape', 'Escape', 27);
+    await gone();
+    const words = (await moduleDoc('elements/e4')).text;
+    const at = await center('#root [data-wb-id="e4"]');
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount }, viewInput());
+    const editing = () => evaluate(viewContext, `Boolean(document.querySelector('#root textarea, #root [contenteditable="true"]'))`);
+    await until('在改 e4 的字', editing);
+    await cdp.send('Input.insertText', { text: '接着打' }, page);
+    await markOpens('改着字点标记，气泡出现');
+    await until('改的字落下了', async () => !(await editing()) && (await moduleDoc('elements/e4')).text.includes('接着打'));
+    await key('Escape', 'Escape', 27);
+    await gone();
+    await agentWrite('elements/e4', { text: words });
+    await openList();
+    await grey('整份的框', '[data-comments-composer]');
+    await closeList();
     await comments.setResolved(fileId, thread.id, true);
     return `留话框 ${JSON.stringify(composer.card)}，线程 ${JSON.stringify(card.card)}，都在外框里、不盖住那样东西（${JSON.stringify(composer.thing)}）；收掉再开，半句话还在；截图 ${join(WORK, 'near-composer.png')}`;
   });

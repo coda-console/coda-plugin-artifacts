@@ -1617,7 +1617,7 @@ check('remark-agent', '交给助手：TA 改了、回了，气泡里能「回到
   assert.deepEqual([await cards(), await ev(`document.querySelector('.ca-chrome .cc-bar').dataset.mode`)], [[], 'review'], '气泡没收，或底边没换');
   // 全部批注还打得开；点其中一条，说的是现在的字，回到现在的。
   await menu('全部批注');
-  await click('[data-comments-panel] [data-comment-row]', '改成下周一');
+  await click('[data-comments-panel] [data-comment-row]', '改好了');
   await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
   await until('气泡开了', async () => (await cards()).some((one) => one.includes('改好了')));
   await closeList().catch(() => {});
@@ -2031,7 +2031,12 @@ check('find', '找字：边打边数，前后走、到头绕回来，滚到的�
     // 光标在气泡里时按键不出气泡（事件盾），从底边点开。
     await click('.ca-chrome .cc-bar [data-id="find"]');
     await until('找字开了', finding);
-    await escOnlyFind(talking, '批注的气泡');
+    // 查找和线程的气泡共用外框「贴着出」的那一处，两样不同时开：气泡收了，Esc 收的是查找，气泡不自己回来。
+    await until('气泡让给了查找', async () => !(await talking()));
+    await frame.key('Escape');
+    await until('找字收起', async () => !(await finding()));
+    await pressMark(id);
+    await until('气泡又点得开', talking);
     await fold();
   }
 });
@@ -2826,6 +2831,8 @@ check('polish-aside', '带面板的气泡开着时正文往左让开，读着的
     await shot(`polish-aside-${label}`);
     await click('[data-comment-card] [data-cds-part=close]');
     await until('气泡收起', async () => (await cards()).length === 0);
+    // 气泡一收就滚回原处；正文记着「读到哪」要等滚动停下（80 毫秒），人的手没快到这中间就收得了列表。
+    await sleep(200);
     await until('列表收着', async () => { if ((await each('[data-comments-panel]')).length > 0) await closeList(); return (await each('[data-comments-panel]')).length === 0; });
     return { tail, jumped, returned: await rested(() => lineAt('第 14 段')) };
   };

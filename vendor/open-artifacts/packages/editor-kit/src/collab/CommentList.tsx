@@ -67,6 +67,15 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   // 整份那条没有图钉：交给外框时它停在右上。带面板的照旧画气泡。
   const holdsPanel = comments.adapter.usePanelArea?.(thread?.id ?? null) !== undefined;
   const nearThread = chrome && thread && !holdsPanel ? thread : undefined;
+  const inset = useChromeRoom(chrome);
+  // 列表停在右边一列时，提示条让到它左边：不然正好盖住列表底下的「全部发给助手」（没送到时提示还叫人再点一次）。
+  const beside = open && inset.beside && Boolean(hosting.host);
+  useEffect(() => {
+    if (!beside) return;
+    const root = document.documentElement.style;
+    root.setProperty('--toast-side', `${RIGHT_WIDTH}px`);
+    return () => void root.removeProperty('--toast-side');
+  }, [beside]);
   if (!available || (!open && !thread && !gone)) return null;
   const panel = { comments, agent, top, bottom, fill, words, note, lost };
   // 整份那条的卡片没有图钉：停在右上，列表浮在右边时让到它左边。
@@ -118,7 +127,6 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
   const drafts = comments.store((s) => s.drafts);
   const showResolved = comments.store((s) => s.showResolved);
   const ready = comments.store((s) => s.handoutReady);
-  const on = comments.store((s) => s.on);
   const active = comments.store((s) => s.active);
   const close = (): void => comments.store.getState().setListOpen(false);
   const wholeKey = comments.wholeArtifact() === null ? null : comments.adapter.serialize(comments.wholeArtifact()!);
@@ -131,8 +139,8 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
     <Row
       key={one.thread.id}
       row={one}
-      // The current row is the thread whose card is showing (out of comment mode no card shows, but for one on the whole artifact).
-      current={(on || comments.isWhole(one.thread)) && active === one.thread.id}
+      // The current row is the thread whose card is showing.
+      current={active === one.thread.id}
       onClick={() => comments.show(one.thread)}
     />
   );

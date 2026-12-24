@@ -22,12 +22,13 @@ export function shareRightEdge<A>(comments: CommentsController<A>['store'], vers
 }
 
 /**
- * Hidden marks come back when comment mode starts or a comment is begun: otherwise the person could not find what they
- * just wrote. Returns a stop function.
+ * Hidden marks come back when comment mode starts, a comment is begun or a thread is opened: otherwise the person could
+ * not find what they just wrote or asked for. Returns a stop function.
  */
 export function showMarksForComments<A>(comments: CommentsController<A>['store'], hidden: () => boolean, show: () => void): () => void {
   return comments.subscribe((state, previous) => {
-    const started = (state.on && !previous.on) || (state.draft !== null && previous.draft === null);
+    const opened = state.active !== null && state.active !== previous.active;
+    const started = (state.on && !previous.on) || (state.draft !== null && previous.draft === null) || opened;
     if (started && hidden()) show();
   });
 }
