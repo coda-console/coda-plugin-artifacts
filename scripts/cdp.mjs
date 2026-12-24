@@ -18,7 +18,7 @@ export async function launch({ args = [], scale = null } = {}) {
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const endpoint = await new Promise((resolve, reject) => {
     let log = '';
-    const timer = setTimeout(() => reject(new Error(`Chrome 没启动起来：${log.slice(-500)}`)), 30_000);
+    const timer = setTimeout(() => reject(new Error(`Chrome 没启动起来：${log.slice(-500)}`)), 60_000);
     child.stderr.on('data', (chunk) => {
       log += chunk;
       const found = /DevTools listening on (ws:\/\/\S+)/.exec(log);

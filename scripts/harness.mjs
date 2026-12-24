@@ -874,7 +874,7 @@ try {
   });
   const wsUrl = await new Promise((resolve, reject) => {
     let stderr = '';
-    const timer = setTimeout(() => reject(new Error(`Chrome 启动超时：${stderr}`)), 20_000);
+    const timer = setTimeout(() => reject(new Error(`Chrome 启动超时：${stderr}`)), 60_000);
     chrome.stderr.on('data', (chunk) => {
       stderr += chunk;
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);

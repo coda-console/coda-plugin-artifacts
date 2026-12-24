@@ -217,8 +217,9 @@ async function visit(path, { dark = false } = {}) {
   page = await browser.page({ ...DEVICE, dark });
   pages.push(page);
   await page.goto(`${ORIGIN}/`);
-  frame = await until('视图的框', () => page.frame());
-  await until('视图载入', () => ev('document.readyState === "complete"'));
+  // 机器忙时浏览器刚起来，头一页要过十秒才有：等不到整套就停了，所以给足。
+  frame = await until('视图的框', () => page.frame(), 60_000);
+  await until('视图载入', () => ev('document.readyState === "complete"'), 60_000);
 }
 /** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。 */
 const go = (path, session = SESSION) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path } })} }, '*')`);
