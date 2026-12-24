@@ -1,11 +1,11 @@
-// 已修改（Coda Artifacts）：从原来的菜单组件里拆出来，只留「在哪里、对着什么」打开；菜单里有什么在 chrome/menus.ts，由界面外框画。看旧版本时不出菜单。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：从原来的菜单组件里拆出来，只留「在哪里、对着什么」打开；菜单里有什么在 chrome/menus.ts，由界面外框画。看旧版本时不出菜单；右键点在选中的边上也算点中它；长按打开以后，浏览器补来的那一下点击不算。见 vendor/open-artifacts/CHANGES.md。
 /**
  * When the board's context menu opens and what it is about: a right-click,
  * a finger's or stylus's long press, the Menu key and ⇧F10. What it holds
  * and how it is drawn is up to who listens ({@link onContextMenu}).
  */
 
-import { expandSelectionToGroups, type ElementId } from '@openartifactsai/whiteboard-core';
+import { expandSelectionToGroups, hitSlop, type ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -64,11 +64,12 @@ function cellAt(node: Element | null): { row: string; col: string } | undefined 
   return row !== undefined && col !== undefined ? { row, col } : undefined;
 }
 
-/** True when a board point lies within the selection's bounds. */
+/** True when a board point lies within the selection's bounds, or a few pixels off: a straight arrow has no height, and what covers a selected one is not the arrow itself. */
 function insideSelection(point: Point): boolean {
   const ids = new Set(useSelection.getState().ids);
   const bounds = contentBounds(boardElements().filter((element) => ids.has(element.id)));
-  return bounds !== undefined && point.x >= bounds.x && point.x <= bounds.x + bounds.w && point.y >= bounds.y && point.y <= bounds.y + bounds.h;
+  const slop = hitSlop('mouse', useCamera.getState().camera.zoom);
+  return bounds !== undefined && point.x >= bounds.x - slop && point.x <= bounds.x + bounds.w + slop && point.y >= bounds.y - slop && point.y <= bounds.y + bounds.h + slop;
 }
 
 /**
@@ -96,6 +97,27 @@ export function openContextMenuAt(client: Point, target: Element | null): void {
     selection.clear();
   }
   openContextMenu({ at: client, kind, board, cell });
+}
+
+/** How long after the finger lifts the browser may still send that press's click, ms. */
+const LATE_CLICK_MS = 400;
+
+/** The menu opens under the finger that just lifted, and the click the browser makes of that press would land on a row of it: that one click is swallowed. */
+function swallowClick(): void {
+  const stop = (): void => {
+    clearTimeout(timer);
+    window.removeEventListener('click', onClick, { capture: true });
+    window.removeEventListener('pointerdown', stop, { capture: true });
+  };
+  const onClick = (event: MouseEvent): void => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stop();
+  };
+  const timer = setTimeout(stop, LATE_CLICK_MS);
+  window.addEventListener('click', onClick, { capture: true });
+  // Another finger down: from here on clicks are the person's.
+  window.addEventListener('pointerdown', stop, { capture: true });
 }
 
 /** Listens for right-clicks and long-presses under `root`; returns a function that stops. */
@@ -146,6 +168,7 @@ export function listenForMenu(root: HTMLElement): () => void {
     cancel();
     if (!held || event.type !== 'pointerup' || (pen && useInteraction.getState().holdRing === null)) return;
     longPressAt = performance.now();
+    swallowClick();
     openContextMenuAt(at, target);
   };
 

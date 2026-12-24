@@ -574,8 +574,9 @@ export async function toolsChecks(h) {
       const start = async () => {
         await ui.noLayer();
         if (place === 'menu') {
-          // 细的箭头、嵌着的网页，先选中再右键。
-          if ((name === 'arrow' || name === 'html') && (await ui.popIds()) === null) {
+          // 嵌着的网页选中以后，右键归网页自己，所以从没选中的开始；箭头特意先选中，点在盖着它的那条线上。
+          for (let i = 0; i < 3 && (await ui.popIds()) !== null; i += 1) await ui.escape();
+          if (name === 'arrow') {
             await h.mouseClick(await at('a'));
             await until('选中了', async () => (await ui.popIds()) !== null);
           }
@@ -610,6 +611,13 @@ export async function toolsChecks(h) {
       for (const { was, path } of moves) {
         try {
           let clicks = await start();
+          // 只有笔正是共享颜色时才有「去掉这种颜色」。
+          if (path.keys.at(-1) === 'forget-ink') {
+            const pens = IOS ? 'pen-ink' : 'pen';
+            await ui.open(pens, '.cc-bar');
+            await ui.click(`${ui.layer(pens)} [data-value="#112233"]`);
+            await ui.noLayer();
+          }
           let inside = root;
           if (IOS && where === 'bottom:') {
             await ui.open('add', '.cc-plus');

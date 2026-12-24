@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { random } from './support/random.mjs';
-import { PAN_HINT, frame, hint, hintBoxSelect, hintQuietly, mayEdit, openContextMenu, pageStyle, redo, setBoardSnapshot, toolsPage, undo, useBoard, useCamera, useSelection, useTool } from './support/tools-page.mjs';
+import { PAN_HINT, frame, hint, hintBoxSelect, hintQuietly, listenForMenu, mayEdit, openContextMenu, openContextMenuAt, pageStyle, redo, selectPress, setBoardSnapshot, surfaceRef, toolsPage, undo, useBoard, useCamera, useSelection, useTool } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 200, h: 120, color: 'blue', text: '甲', ...more });
 const START = {
@@ -132,6 +132,75 @@ test('外框盖住多少：看全部让开它，提示条在底边上面', async
   assert.deepEqual(seen(), [{ top: 56, right: 16, bottom: 88, left: 16 }, '76px']);
   w.chrome.relayout({ dock: 'right', covered: { top: 60, right: 280, bottom: 0, left: 0 } });
   assert.deepEqual(seen(), [{ top: 68, right: 296, bottom: 24, left: 16 }, '12px']);
+});
+
+/** 画面上的一个节点：在 `id` 那一样上，或者哪样都不在。 */
+const nodeOn = (id) => {
+  globalThis.Element ??= class Element extends EventTarget {};
+  return Object.assign(new globalThis.Element(), { closest: (selector) => (selector === '[data-wb-id]' && id ? { dataset: { wbId: id } } : null) });
+};
+const event = (type, more) => Object.assign(new Event(type, { cancelable: true }), more);
+
+test('右键点在选中的箭头上，菜单还是它的：选中以后盖在上面的那条线不算空白处', async (t) => {
+  const w = await toolsPage(t, START);
+  surfaceRef.current = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  t.after(() => { surfaceRef.current = null; });
+  const { camera } = useCamera.getState();
+  const at = (x, y) => ({ x: (x - camera.x) * camera.zoom, y: (y - camera.y) * camera.zoom });
+  const ids = () => w.chrome.now.menu().flat().map((one) => one.id);
+  w.select('l');
+  openContextMenuAt(at(100, 601), nodeOn(null));
+  assert.ok(ids().includes('cut'), ids().join(' '));
+  assert.deepEqual(useSelection.getState().ids, ['l']);
+  openContextMenuAt(at(100, 660), nodeOn(null));
+  assert.ok(ids().includes('select-all') && !ids().includes('cut'), '离得远了是空白处');
+  assert.deepEqual(useSelection.getState().ids, []);
+});
+
+test('长按打开菜单：浏览器补来的那一下点击不算，下一次按下以后的照常', async (t) => {
+  const w = await toolsPage(t, START, { platform: 'ios' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = nodeOn('b');
+  t.after(listenForMenu(root));
+  const click = () => { const one = event('click'); window.dispatchEvent(one); return one.defaultPrevented; };
+  const finger = { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5 };
+  const hold = (ms) => {
+    w.chrome.now.menu = null;
+    root.dispatchEvent(event('pointerdown', finger));
+    t.mock.timers.tick(ms);
+    root.dispatchEvent(event('pointerup', finger));
+    return w.chrome.now.menu !== null;
+  };
+  assert.equal(hold(200), false, '没按够');
+  assert.equal(click(), false, '点一下照常');
+  assert.equal(hold(500), true);
+  assert.deepEqual(useSelection.getState().ids, ['b']);
+  assert.equal(click(), true, '补来的那一下要吞掉');
+  assert.equal(click(), false, '只吞一下');
+  hold(500);
+  window.dispatchEvent(event('pointerdown', finger));
+  assert.equal(click(), false, '又按下了一次，是人点的');
+  hold(500);
+  t.mock.timers.tick(401);
+  assert.equal(click(), false, '过了一会儿的也是人点的');
+  t.mock.timers.reset();
+});
+
+test('iPhone 长按选着的几样里的一样：几样都还选着；没选着的只选它', async (t) => {
+  const w = await toolsPage(t, START, { platform: 'ios' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { camera } = useCamera.getState();
+  const hold = (x, y, id) => {
+    const screen = { x: (x - camera.x) * camera.zoom, y: (y - camera.y) * camera.zoom };
+    const press = selectPress({ event: event('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, clientX: screen.x, clientY: screen.y }), screen, board: { x, y }, target: id, node: null });
+    t.mock.timers.tick(500);
+    press.cancel?.();
+    return [...useSelection.getState().ids].sort().join();
+  };
+  w.select('a', 'b');
+  assert.equal(hold(100, 60, 'a'), 'a,b');
+  assert.equal(hold(90, 380, 'n'), 'n');
+  t.mock.timers.reset();
 });
 
 test('右键和「⋯」：办一件事就收；开关和几个里挑一个的留着', async (t) => {

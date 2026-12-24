@@ -29,9 +29,9 @@
 | `chrome/read.ts`、`chrome/act.ts`、`chrome/draws.tsx`、`chrome/hints.ts`、`chrome/panel-of.ts`、`chrome/layer-thumb.tsx`（新增） | 从各处状态拼出快照；每一条命令对着现成的一个动作；要自己画的几块挂进外框；底中一闪的几句（助手加了东西、跳过去了可以回来、缩放到多少）；元素有没有面板由「调整」那一路接；图层的小图。 |
 | `chrome/bottom.ts`、`chrome/facts.ts`、`chrome/rows.ts` | 画笔加细、中、粗三档和一块橡皮（整笔擦）。iPhone 的 ＋：常用五样带字，形状两排只有图标，贴纸一行横着滑。 |
 | `chrome/versions.ts` | 看旧版本的列表和底边那一条用公用的；选中变过的几样时，贴着它的条上是「恢复这一样」。 |
-| `tools/select.ts`、`tools/touch.ts`、`services/pan-hint.ts`（新增） | Mac 拖空白处平移，⇧ 拖框选，头两次平移时说一句；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。 |
+| `tools/select.ts`、`tools/touch.ts`、`services/pan-hint.ts`（新增） | Mac 拖空白处平移，⇧ 拖框选，头两次平移时说一句；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。长按已经选中的几样里的一样，几样都还选着。 |
 | `state/tool.ts`、`tools/pen.ts`、`tools/eraser.ts` | 记住笔的粗细和是不是在擦；换颜色、换粗细就回到画。 |
-| `services/context-menu.ts`、`services/hint.ts`、`services/text-format.ts`（新增） | 从删掉的组件里拆出来的：右键在哪里、对着什么；底中一闪的那一句；正在打的字的粗斜体、列表和链接。 |
+| `services/context-menu.ts`、`services/hint.ts`、`services/text-format.ts`（新增） | 从删掉的组件里拆出来的：右键在哪里、对着什么（点在选中的箭头那条线上也算点中它；长按打开以后，浏览器补来的那一下点击吞掉，不然会按到菜单里正好在手指底下的那一颗）；底中一闪的那一句；正在打的字的粗斜体、列表和链接。 |
 | `services/text-marks.ts`、`services/actions.ts`、`services/version-history.ts`、`services/follow-agent.ts`、`services/viewport.ts` | 整段文字的粗斜体、列表；换类型；去掉旧版本面板的开关；跟随和缩放变了告诉外框。 |
 | `ui/Toolbar.tsx`、`ui/BoardPill.tsx`、`ui/SelectionBar.tsx`、`ui/FormatBar.tsx`、`ui/LayerBar.tsx`、`ui/ContextMenu.tsx`、`ui/VersionHistory.tsx`、`ui/FollowAgentBanner.tsx`、`ui/GestureNotice.tsx`、`ui/icons.tsx`、`selection/menu-store.ts`、`chrome/interim.css`，`editor-kit` 的 `FoldToolbar.tsx`、`toolbar-fold.ts` | 删除。 |
 

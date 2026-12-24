@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
@@ -711,7 +711,8 @@ function touchGesture(sample: PointerSample, hit: BoardElement | null, movable: 
           press = decided.press;
           if (decided.outcome !== 'pop') return;
           const elements = boardElements();
-          const picked = expandSelectionToGroups(elements, new Set([hit.id]), selectedIds());
+          // One of several already selected: they stay selected, as with a right-click.
+          const picked = selectedIds().has(hit.id) ? selectedIds() : expandSelectionToGroups(elements, new Set([hit.id]), selectedIds());
           useSelection.getState().select([...picked]);
           touchLift(surface, withoutLockedIds(elements, picked));
         }, TOUCH_LONG_PRESS_MS)
