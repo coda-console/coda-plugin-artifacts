@@ -32,6 +32,7 @@ import { quoted, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
+import { createWhereabouts } from './whereabouts.ts';
 
 export type Mode = 'edit' | 'preview';
 
@@ -51,6 +52,8 @@ export interface OpenDocument {
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
   desk: Omit<Desk, 'subscribe'>;
+  /** 要关了：趁外框还在（它占着顶上的留白）记下读到哪，下次打开停在那里。 */
+  leaving(): void;
   close(): void;
 }
 
@@ -60,6 +63,8 @@ const REDRAW_MS = 150;
 const LEAVE_MS = 800;
 /** 找字那一层有多高，连同上下的空（像素）。 */
 const FIND_ROOM = 56;
+/** 各份文档离开时读到哪。 */
+const whereabouts = createWhereabouts();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 正文边上画着标记没有（正在写的那一条不算）。 */
@@ -405,6 +410,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     remarks?.show(sheets[mode]);
   };
   showMode();
+  const was = whereabouts.back(scope, now());
+  if (was) sheets[mode].put(was.at, sheets[mode].scroller.getBoundingClientRect().top + was.y);
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -525,6 +532,17 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       },
       find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
       settle: settleCaret,
+    },
+    leaving() {
+      // 收着的（没有高）问不出读到哪，不记。
+      const sheet = sheets[mode];
+      if (sheet.scroller.clientHeight > 0) {
+        const { top } = sheet.scroller.getBoundingClientRect();
+        whereabouts.leave(scope, now(), sheet.reading(), (at) => {
+          const box = sheet.box({ from: at, to: at + 1 });
+          return box ? box.top - top : undefined;
+        });
+      }
     },
     close() {
       stopRestore();
