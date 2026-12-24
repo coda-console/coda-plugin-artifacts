@@ -8,17 +8,6 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-24：外框接线修复
-
-| 文件（相对 `packages/`） | 改动 |
-| --- | --- |
-| `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 按持有者替换浮层，恢复页签焦点；进旧版收块，右上点开先回现在；修正工具开合、输入法按键、程序滚动与触摸释放。 |
-| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片按自己的挂载注销；组字时 Esc 和输入框的按键留给输入法。 |
-| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 批注草稿跟随手柄更新的框选区域。 |
-| `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 调整提问草稿和发送状态由接线层保存；卸载控件释放拖动，旧控件不操作新面板；方向键和外层快捷键避开组字。 |
-| `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`bottom.ts`、`src/collab/EmptyBoard.tsx` | 链接框与空板提示避开组字键，按当前工具状态开合画笔、形状和图片，接入当前文件的调整草稿。 |
-| `markdown-editor/src/chrome/find.ts`、`markdown-editor/src/main.ts`、`src/{document,tune}.tsx`、`whiteboard-editor/src/main.tsx`、`src/chrome/mount.ts` | 查找按自身挂载清理；两个编辑器接入宿主按文件和会话存储的调整草稿。 |
-
 ## 2026-12-24：气泡里画面板的那套代码删掉
 
 面板都在界面外框的「调整」里，带面板的气泡只剩一张指过去的小卡片，和别的气泡一样交给外框摆。原来让那种气泡自己画在内容上、自己让开别的东西的代码没有用处了；下面几节里讲「带面板的气泡」的几处随它一起不在了。路径相对 `packages/`。
@@ -49,6 +38,14 @@
 | `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
 | `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
 | `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
+## 2026-12-24：没确认的改动交给宿主留底
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `live-store/src/engine.ts`、`transport.ts`，`runtime/src/capabilities.ts` | 传输层（`db` 能力）加可选的 `unsent(changes)`：没确认的改动（在途的、攒着没发的，各在哪份文档上改的）变了就说一遍，空的表示都确认了。 |
+| `whiteboard-editor/src/services/sync.ts` | 接上；宿主说页面要走了（window 事件 `openartifacts:leaving`）就马上交攒着的改动。 |
 
 ## 2026-12-24：和底边、选中条合到一起以后补的几处
 
@@ -613,3 +610,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/mount.ts`、`chrome/styles.ts` | 名字那一层列出最近改过的文件，点了直接换过去；名字太长时中间省略；出事的那句话点开在下面写全；底边和选中条横着能滑时两头渐隐；批注气泡开着时点正文只收气泡。 |
+
+## 2026-12-24：新布局预览里看着不对的三处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/pins.ts`、`collab/CommentViews.tsx` | 批注标记和面板标记先挑不压字的一边：右下、右上、左下、左上。现在那一边还空着就不换，挪、缩时不来回跳；四边都占着才压。原来只按屏幕高度决定放上放下。给了 `obstacles` 的编辑器才这样，别的照旧。 |
+| `whiteboard-editor/src/collab/pin-room.ts`（新增）、`collab/CommentPins.tsx` | 白板上要躲开的：画出来的每一行字，和左上、右上两块。 |
+| `editor-kit/src/chrome/place.ts`、`chrome/mount.ts`、`chrome/styles.ts` | 看旧版本那一条只留时间还放不下时，日期叠到几点上面，两行小字。 |
+| `whiteboard-editor/src/lib/opening.ts` | 打开时再缩不到 15% 就能全露出来的，缩一点居中；要缩得更多的照旧按 0.6875 从左上角摆起。 |

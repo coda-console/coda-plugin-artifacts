@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf,
+  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -335,4 +335,15 @@ test('看旧版本那一条上的字一级级收短：先去「改的」，再�
   }
   assert.deepEqual(shorterLabels(versionTitle({ n: 2, at, who: '你' }, new Date(2027, 0, 1))), ['2026年12月24日 9:05 你改的', '2026年12月24日 9:05 你', '2026年12月24日 9:05']);
   assert.deepEqual(shorterLabels('第 7 版'), ['第 7 版']);
+});
+
+test('只剩时间还放不下：日期叠到几点上面，再不行年份和「读不出来」各占一行；当天的、没有时间的不折', () => {
+  const at = new Date(2026, 11, 23, 16, 53).toISOString();
+  const last = (today) => stackedLabels(shorterLabels(versionTitle({ n: 2, at, who: '你' }, today)).at(-1));
+  assert.deepEqual(last(new Date(2026, 11, 23)), []);
+  assert.deepEqual(last(new Date(2026, 11, 24)), ['12月23日\n16:53']);
+  assert.deepEqual(last(new Date(2027, 0, 1)), ['2026年12月23日\n16:53', '2026年\n12月23日\n16:53']);
+  assert.deepEqual(stackedLabels('16:53，读不出来'), ['16:53\n读不出来']);
+  assert.deepEqual(stackedLabels('2026年12月23日 16:53，读不出来'), ['2026年12月23日\n16:53，读不出来', '2026年\n12月23日\n16:53\n读不出来']);
+  assert.deepEqual(stackedLabels('第 7 版'), []);
 });

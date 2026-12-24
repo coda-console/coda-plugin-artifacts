@@ -2,9 +2,10 @@
 // 单独跑：HARNESS_ONLY=look node scripts/harness.mjs [--ios]。给了 HARNESS_SHOTS_DIR 才逐张截图。
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { toolHands } from './board-hands.mjs';
+import { laterToday, reviewBar, reviewBarWrong, toolHands } from './board-hands.mjs';
+import { encodeCommentAnchor } from '../plugin/lib/oa/board-core.mjs';
 
-export const LOOK_CHECKS = ['look-open', 'look-still', 'look-remember', 'look-old'];
+export const LOOK_CHECKS = ['look-open', 'look-still', 'look-remember', 'look-old', 'look-marks', 'look-bar', 'look-fit'];
 
 /** 正文 16 号画成 11px 的缩放。 */
 const READABLE = 11 / 16;
@@ -294,6 +295,201 @@ export async function lookChecks(h) {
       await still(at, '回到现在的');
       return `版本 ${from}：k1、k2 是原来的，k4 不在；视角一直是 ${at}；画面外新加的回来才提示「${news}」；只恢复 k2 别处没动，整版恢复后文件和那一版一样`;
     } finally {
+      await go(SAMPLE);
+    }
+  });
+
+  const fresh = async (name, items) => {
+    const path = board(name);
+    await writeFile(join(h.WORKSPACE, path), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: name, items }, null, 2));
+    return path;
+  };
+  const wheel = (x, y, deltaX, deltaY, modifiers = 0) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX, deltaY, modifiers }, h.viewInput());
+
+  await h.step('look-marks', '批注标记、面板标记先挑不压字的位置；挪、缩的时候位置不来回跳', async () => {
+    // 两两挨着：a、c 右上角右下方就是旁边那张开头的字。e 四周没有别的。
+    const note = (id, x, y) => ({ type: 'note', id, x, y, w: 260, h: 170, color: 'yellow', text: `旧版客户端不认新字段 ${id}，迁移脚本在大账号上超时，冲突提示还没做完` });
+    const items = [{ type: 'text', id: 'head', x: 0, y: 0, size: 'heading', color: 'ink', text: '标记' }, note('a', 0, 170), note('b', 276, 170), note('c', 0, 430), note('d', 276, 430), note('e', 0, 690)];
+    const kind = h.IOS ? '手机' : '电脑';
+    const said = [];
+    /** 每个标记：压着哪些字，在它说的那一样右上角的上面还是下面。 */
+    const marks = (of) => evaluate(view(), `(() => {
+      const words = [];
+      for (const node of document.querySelectorAll('#root .wb-surface [data-wb-id]')) {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let text; (text = walker.nextNode());) {
+          if (!text.data.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          for (const r of range.getClientRects()) if (r.width > 1 && r.height > 1) words.push({ r, id: node.dataset.wbId });
+        }
+      }
+      return Object.entries(${JSON.stringify(of)}).map(([id, at]) => {
+        const pin = ${h.DEEP}('[data-comment-pin="' + at + '"]')[0], on = document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]').getBoundingClientRect();
+        if (!pin) return { id };
+        const p = pin.getBoundingClientRect();
+        return { id, side: p.top + p.height / 2 < on.top ? '上' : '下', off: Math.round(Math.hypot(p.left < on.right - p.width / 2 ? p.right - on.right : p.left - on.right, p.top < on.top ? p.bottom - on.top : p.top - on.top)),
+          hit: [...new Set(words.filter(({ r }) => r.left < p.right - 1 && r.right > p.left + 1 && r.top < p.bottom - 1 && r.bottom > p.top + 1).map((w) => w.id))].join(''), at: [Math.round(p.left), Math.round(p.top)] };
+      });
+    })()`);
+    /** 一块新白板，连同 a、e 上的批注和 c 上的面板标记。 */
+    const make = async (name) => {
+      const path = await fresh(name, items);
+      await go(path);
+      const { id } = await h.buffer.open({ session: h.SESSION, path });
+      const threads = {};
+      const anchor = (on) => ({ anchor: encodeCommentAnchor({ kind: 'item', id: on, fx: 1, fy: 0 }), label: on, location: { ids: [on] } });
+      for (const on of ['a', 'e']) threads[on] = (await h.comments.create(id, { ...anchor(on), text: `说说 ${on}`, session: h.SESSION })).id;
+      const gap = { id: 'gap', kind: 'slider', label: '往下', min: 0, max: 40, step: 10, value: 0 };
+      threads.c = (await h.tool('propose', { file: path, at: 'c', say: '往下挪一点。', title: '间距', controls: [gap], compute: '(inputs) => [{ op: "update", path: "elements/e", patch: { y: 690 + inputs.gap } }]' })).thread;
+      await until('三个标记都画出来', () => evaluate(view(), `${h.DEEP}('[data-comment-pin]').length === 3`));
+      return { id, threads };
+    };
+    try {
+      // 每个尺寸一块新的：同一块会照上一个尺寸里缩放过的样子恢复。
+      for (const now of h.IOS ? [[390, 844]] : [[760, 900], [760, 760]]) {
+        await size(now);
+        const { id, threads } = await make(`标记-${now.join('x')}`);
+        const check = async (what) => {
+          await settled();
+          await sleep(150);
+          const seen = await marks(threads);
+          const of = Object.fromEntries(seen.map((one) => [one.id, one]));
+          const bad = seen.filter((one) => one.side === undefined || one.hit !== '' || one.off > 8);
+          if (bad.length || of.a.side !== '上' || of.c.side !== '上' || of.e.side !== '下') throw new Error(`${now.join('×')} ${what}：a、c 的标记该在右上角上面，e 的在下面，都不压字：${JSON.stringify(seen)}`);
+          return seen.map((one) => `${one.id}${one.side}`).join(' ');
+        };
+        await settled();
+        await sleep(150);
+        await shot(`标记-${now.join('x')}-${kind}`);
+        said.push(`${now.join('×')} 打开 ${await check('打开')}`);
+        if (!(await evaluate(view(), `Boolean(${h.DEEP}('[data-comment-pin="${threads.c}"] [data-tune-fresh]').length)`))) throw new Error('c 上的不是面板标记');
+        // 挪画面：来回几下，各在各的一边。
+        const at = await h.center('#root [data-wb-id="b"]');
+        for (const [dx, dy] of [[30, 0], [0, 40], [-30, 0], [0, -40]]) {
+          await wheel(at.x, at.y, dx, dy);
+          await check(`挪 ${dx},${dy}`);
+        }
+        // 放大到挨着的字让开了（右下方也空了）：标记仍在上面，不跳回去。
+        const corner = () => evaluate(view(), `(() => { const r = document.querySelector('#root .wb-surface [data-wb-id="a"]').getBoundingClientRect(); return { x: r.right, y: r.top }; })()`);
+        const before = zoomOf(await settled());
+        for (let n = 0; n < 12 && zoomOf(await settled()) < 1.25; n += 1) {
+          const { x, y } = await corner();
+          await wheel(x, y, 0, -40, 2);
+        }
+        const near = zoomOf(await settled());
+        if (near < 1.25) throw new Error(`没放大到 1.25：${before} → ${near}`);
+        await sleep(150);
+        const big = Object.fromEntries((await marks(threads)).map((one) => [one.id, one]));
+        if (big.a.side !== '上' || big.a.hit !== '') throw new Error(`${now.join('×')} 放大到 ${near}：a 的标记该还在上面：${JSON.stringify(big.a)}`);
+        said.push(`放大到 ${Math.round(near * 100)}% a 仍在上`);
+      }
+      // 拖面板的滑杆时标记让开；这时 b 的字挪到了 a 的标记那里，收掉面板后 a 的要换地方。
+      const { id, threads } = await make('标记-让开');
+      const one = async () => (await marks({ a: threads.a }))[0];
+      const shown = (yes) => evaluate(view(), `(getComputedStyle(${h.DEEP}('[data-comment-pin="${threads.a}"]')[0]).visibility === 'visible') === ${yes}`);
+      await settled();
+      await sleep(150);
+      const was = await one();
+      await h.mouseClick(await h.deepCenter(`[data-comment-pin="${threads.c}"]`));
+      await until('面板上有滑杆', () => evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]').length === 1`));
+      await evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]')[0].focus()`);
+      await h.key('ArrowRight', 'ArrowRight', 39);
+      await until('标记让开', () => shown(false));
+      await h.buffer.write(id, [{ op: 'update', path: 'elements/b', patch: { x: 262, y: 100 } }], { actor: 'person', session: h.SESSION });
+      await until('画出挪过的 b', () => evaluate(view(), `document.querySelector('#root .wb-surface [data-wb-id="b"]').getBoundingClientRect().top < document.querySelector('#root .wb-surface [data-wb-id="a"]').getBoundingClientRect().top`));
+      await h.clickDeep('[data-tune-panel] button', '还原');
+      await until('标记回来', () => shown(true));
+      await h.clickDeep('.ca-chrome [data-block="tune"] [data-id="close-block"]');
+      await settled();
+      await sleep(150);
+      const moved = await one();
+      if (was.side !== '上' || moved.side !== '下' || moved.hit !== '') throw new Error(`面板收掉后 a 的标记该从角的上面换到下面、不压字：之前 ${JSON.stringify(was)}，之后 ${JSON.stringify(moved)}`);
+      said.push('面板让开时字挪过来，a 换到下');
+      return said.join('；');
+    } finally {
+      await ownSize();
+      await go(SAMPLE);
+    }
+  });
+
+  await h.step('look-bar', '看旧版本那一条：隔天、跨年的时间叠两行，两颗按钮不用滑就露全', async () => {
+    const path = await fresh('隔天', [box('k1', 0, 0, { text: '原来的话' })]);
+    const said = [], bad = [];
+    try {
+      await go(path);
+      const { id } = await h.buffer.open({ session: h.SESSION, path });
+      const { version: from } = await h.buffer.snapshot(id);
+      await h.buffer.write(id, [{ op: 'update', path: 'elements/k1', patch: { text: '助手改过' } }], { actor: 'agent', session: h.SESSION });
+      await until('画出助手改的', () => evaluate(view(), `document.querySelector('#root .wb-surface [data-wb-id="k1"]')?.textContent === '助手改过'`));
+      const { version: head } = await h.buffer.snapshot(id);
+      await until(`名字那一层列到版本 ${head}`, async () => (await ui.versions())[0]?.n === head);
+      for (const now of h.IOS ? [[390, 844]] : [[320, 640], [1200, 760]]) {
+        await size(now);
+        // 「读不出来」只在头一个尺寸、头一回看这一版时做得出来（读到过就记住了），放最前。
+        const cases = [...(said.length ? [] : [['跨年读不出来', 400, true]]), ['当天', 0], ['隔天', 1], ['跨年', 400]];
+        for (const [what, days, lost] of cases) {
+          await evaluate(view(), laterToday(days));
+          h.net.versionFail = Boolean(lost);
+          await ui.look(from);
+          await sleep(200);
+          const seen = await evaluate(view(), reviewBar(h.IOS));
+          const where = `${now.join('×')} ${what}`;
+          // 宽的 Mac 上一行放得下，不用叠。
+          if (reviewBarWrong(seen, days) || seen.when.includes('读不出来') !== Boolean(lost) || (now[0] === 1200 && seen.lines !== 1)) bad.push(`${where} ${JSON.stringify(seen)}`);
+          said.push(`${where}「${seen.when.replace(/\n/g, ' / ')}」${seen.lines} 行`);
+          await shot(`旧版本条-${now.join('x')}-${what}`);
+          await ui.review('leave');
+          await until('回到现在的', async () => !(await ui.reviewing()));
+        }
+      }
+      if (bad.length) throw new Error(bad.join('；'));
+      return said.join('；');
+    } finally {
+      h.net.versionFail = false;
+      await evaluate(view(), laterToday(0));
+      await ui.back().catch(() => {});
+      await ownSize();
+      await go(SAMPLE);
+    }
+  });
+
+  await h.step('look-fit', '打开时只差一点就露得全：缩一点，不让底边那一条盖着；差得多的照旧保持看得清', async () => {
+    const said = [];
+    const kind = h.IOS ? '手机' : '电脑';
+    /** 没被盖住的那一块：左上右上两块以下，底边那一条（手机是 ＋）以上。 */
+    const clear = () => evaluate(view(), `(() => {
+      const surface = document.querySelector('#root .wb-surface').getBoundingClientRect(), rect = (selector) => [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length)?.getBoundingClientRect();
+      return { top: Math.max(rect('.ca-chrome .cc-tl')?.bottom ?? 0, rect('.ca-chrome .cc-tr')?.bottom ?? 0) - surface.top, bottom: rect('.ca-chrome :is(.cc-bar, .cc-plus)').top - surface.top };
+    })()`);
+    try {
+      for (const now of h.IOS ? [[390, 760]] : [[760, 640], [320, 640]]) {
+        await size(now);
+        await go(SAMPLE);
+        const room = await clear(), tall = room.bottom - room.top;
+        // 一列：按看得清的大小摆，最后一张正好伸到底边那一条底下。
+        const column = (name, height) => fresh(name, [box('top', 0, 0, { w: 200, h: 100 }), box('end', 0, Math.round(height) - 100, { w: 200, h: 100 })]);
+        const where = `${now.join('×')}`;
+        const near = await column(`差一点-${now[0]}`, (tall + 10) / READABLE);
+        const zoom = zoomOf(await go(near));
+        const [top, bottom] = [await seen('top'), await seen('end')];
+        await shot(`全露出来-${now.join('x')}-${kind}`);
+        if (!(zoom < READABLE - 0.005 && zoom >= READABLE * 0.85 - 1e-6)) throw new Error(`${where} 差一点的：缩放应略小于 ${READABLE}，是 ${zoom}`);
+        if (top.top < room.top - 0.5 || bottom.bottom > room.bottom + 0.5) throw new Error(`${where} 差一点的：没有全露在没盖住的地方 ${JSON.stringify(room)}：顶 ${Math.round(top.top)}，底 ${Math.round(bottom.bottom)}`);
+        // 人缩过的不动。
+        await h.key('-', 'Minus', 189, process.platform === 'darwin' ? 4 : 2);
+        const mine = await settled();
+        await sleep(400);
+        await go(SAMPLE);
+        if ((await go(near)) !== mine) throw new Error(`${where}：人缩过的视角换回来变了`);
+        const far = await column(`差得多-${now[0]}`, (tall * 1.5) / READABLE);
+        const kept = zoomOf(await go(far));
+        if (Math.abs(kept - READABLE) > 1e-6) throw new Error(`${where} 差得多的：应保持 ${READABLE}，是 ${kept}`);
+        said.push(`${where} 差一点的缩到 ${Math.round(zoom * 1000) / 10}%、全露出来，人缩过的照旧；差得多的仍是 ${Math.round(kept * 1000) / 10}%`);
+      }
+      return said.join('；');
+    } finally {
+      await ownSize();
       await go(SAMPLE);
     }
   });

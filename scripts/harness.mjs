@@ -1558,7 +1558,8 @@ try {
       const bar = [...document.querySelectorAll('.ca-chrome :is(.cc-bar, .cc-plus)')].find((node) => node.getClientRects().length)?.getBoundingClientRect() ?? { top: innerHeight };
       return { left: card.left, right: innerWidth - card.right, top: card.top, below: bar.top - card.bottom, onTop: node === el ? 0 : -1 };
     })()`);
-    if (Object.values(room).some((margin) => margin < 0)) throw new Error(`批注卡片超出视口或被盖住：${JSON.stringify(room)}`);
+    // 点进回复框后卡片还在长高，量在半路上时底边会差出几万分之一像素：半像素以内不算。
+    if (Object.values(room).some((margin) => margin < -0.5)) throw new Error(`批注卡片超出视口或被盖住：${JSON.stringify(room)}`);
     if (IOS) await shot('comment-narrow.png');
     await typeInto('[data-comment-card] textarea', '请把它改成红色');
     await key('Enter', 'Enter', 13);
