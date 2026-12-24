@@ -684,4 +684,5 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/index.ts`、`chrome/place.ts`、`chrome/mount.ts` | 选中可以带 `marks()`。贴身条先在上下两边里挑不盖住它们的（手指下按 44 见方算），正摆着的那边没被挡就不换；两边都挡就横着让，再不行越过标记远一点；实在让不开，至少让标记中心露着。 |
 | `editor-kit/src/collab/CommentViews.tsx` | 图钉挪了告诉外框一声（拖着的不追）；没发出去的话的图钉带上是第几份。 |
 | `whiteboard-editor/src/chrome/tools.ts` | 把挂在选中那几样上的图钉交给外框。 |
+| `editor-kit/src/chrome/swipe.ts` | 拖完滑杆 600 毫秒里又碰了一下，或松开滑杆时还有手指按着，抬手后四角照样回来；原来靠滚动的文档会一直藏着。 |
 | `editor-kit/src/chrome/mount.ts` | 手指正按在左上名字那一层里时，新到的版本、最近改过的单子先不换上，松手后再画：按着时整层换掉，这一下点按就丢了。 |
