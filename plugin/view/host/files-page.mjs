@@ -41,7 +41,7 @@ export function marksOf(text, query) {
 const newest = (files) => files.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : a.modifiedAt > b.modifiedAt ? -1 : 0));
 
 /**
- * 不搜的时候怎么摆。`groups` 是 /home 的回答，`shown` 是选着的格式（null 是全部），`wide`：地方宽。
+ * 不搜的时候怎么摆。`groups` 是 /files 的回答，`shown` 是选着的格式（null 是全部），`wide`：地方宽。
  * 回答 { kinds（切换那一排，只有一种时为空）, shown, recent（三种以上时最上面的三个）, sections: [{ format, total, files, cut }], aside: { total, why, files } }。
  */
 export function layoutOf(groups, { shown = null, wide = false, formats = FORMATS } = {}) {
