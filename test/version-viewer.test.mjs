@@ -273,6 +273,38 @@ test('接到外框：列表和底边那一条照着控制器来，每颗都点�
   w.viewer.stop();
 });
 
+test('接到外框：点了「回到这一版」，没写完之前那一条一直说在恢复；写成、没写成都换回来', async () => {
+  const w = world();
+  const chrome = fakeChrome();
+  const off = connectVersionViewer(chrome, w.viewer);
+  w.commit('agent', { a: '1' });
+  w.commit('agent', { a: '2' });
+  await w.open();
+  await w.did(() => w.viewer.older());
+  assert.equal(chrome.bar.restoring, false);
+  // 先存没存的、再重读列表、再写：这几步里哪一步都可能很久，一步一步放行，中间都得看得出在做。
+  w.type({ z: '没存' });
+  w.stuck = '存不进去';
+  chrome.bar.restore();
+  assert.equal(chrome.bar.restoring, true, '点下去就该看得出来');
+  await w.idle();
+  assert.deepEqual([chrome.bar.restoring, w.said().at(-1)], [false, { title: '没能回到这一版', description: '存不进去' }]);
+  w.stuck = null;
+  chrome.bar.restore();
+  const waited = new Set();
+  while (w.state().restoring) {
+    const [one] = ['save', 'restore', 'list'].flatMap((kind) => w.waiting(kind));
+    assert.equal(chrome.bar.restoring, true, `等 ${one.kind} 的回答时`);
+    waited.add(one.kind);
+    one.go();
+    await settle();
+  }
+  assert.deepEqual([...waited], ['save', 'list', 'restore']);
+  await w.idle();
+  assert.equal(chrome.bar, null, '写成了就回到现在');
+  off();
+});
+
 test('接到外框：没有历史、关掉文件，两样都收走', async () => {
   const w = world();
   w.commit('agent', { a: '1' });
@@ -347,6 +379,7 @@ test(`随机 ${from}–${to}：看、翻、比、恢复、打字、别处同时�
       // 列表还不知道的那一版，没有哪一行可亮。
       const row = viewing && versions.findLast(({ n }) => n >= viewing.n);
       assert.equal(chrome.list?.current ?? null, row ? String(row.n) : null);
+      if (chrome.bar) assert.equal(chrome.bar.restoring, w.state().restoring, '正在写的时候那一条得看得出来');
     };
     try {
       for (let n = rng.int(5); n >= 0; n -= 1) w.commit(rng.pick(['agent', 'owner', 'other']), w.somewhere(rng));

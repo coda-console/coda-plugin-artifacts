@@ -239,10 +239,14 @@ export function versionsWorld(createVersionViewer, { scope = 'all' } = {}) {
       const paths = rng.next() < 0.5 ? null : [rng.pick(['a', 'b', 'c'])];
       const aim = target;
       const clean = world.state().canRestore;
+      const spoke = said.length;
+      const busy = world.state().restoring;
       const before = world.restores.length;
       const turn = {};
       world.turn = turn;
       void (paths ? viewer.restorePart(paths) : viewer.restore()).then((done) => {
+        // 看着旧版本点了、又没做成：要么说了为什么，要么点的时候前一次还在写（那一条上看得见）。
+        if (!done && viewing && !busy && said.length === spoke) world.wrong = '点了没做成，也没说为什么';
         if (!clean) return assert.equal(done, false, '不能恢复的时候点了，不该算成');
         const made = world.restores.slice(before).find((one) => !one.met);
         if (!done) return void (counts.refused += 1, made && (world.wrong = '写了却说没成'));

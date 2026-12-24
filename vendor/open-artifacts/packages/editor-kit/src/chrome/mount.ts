@@ -368,7 +368,8 @@ export const mountChrome: MountChrome = (options) => {
         act('next', '下一版', () => review?.next?.(), { icon: { svg: '<path d="M9.5 6l6 6-6 6"/>' }, disabled: !r.next }),
       ],
       [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled, ...(small ? { icon: COMPARE_ICON } : {}) })],
-      [act('restore', '回到这一版', () => review?.restore()), act('leave', '看现在的', () => review?.leave())],
+      // 先存完、再核对、再写，慢的时候要好几秒：这期间按钮得说自己在做，不然像点了没反应。
+      [act('restore', r.restoring ? '正在恢复…' : '回到这一版', () => review?.restore(), { disabled: r.restoring }), act('leave', '看现在的', () => review?.leave())],
     ];
   }
 
