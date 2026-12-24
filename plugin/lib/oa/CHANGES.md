@@ -8,6 +8,50 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-24：线程和留话框交给界面外框摆
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx`（新增）、`list-host.ts`（`hostNear`）、`react.ts` | 线程、留话框、删掉了的提示交给 `chrome.near`：贴着说的那样东西，整份的停在右上，触屏从底下升起并让到键盘上面，盖住了就把内容往上挪。带面板的气泡照旧画在内容上（面板搬出气泡以前）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx`、`cds/comments.css` | 图钉、整份批注按这个画；按图钉、列表里的行不算“点旁边”；卡片在外框的框里不再叠一层影子。 |
+| `editor-kit/src/collab/comments.ts` | 「全部批注」打开时重新取「发给」的清单。 |
+| `editor-kit/src/collab/cds/layer.tsx` | 卡片里自己用掉的 Esc 不再转告外框。 |
+| `whiteboard-editor/src/chrome/talk.tsx`、`collab/CommentPins.tsx`、`AreaGrip.tsx`，`markdown-editor/src/chrome/talk.tsx`、`RemarksView.tsx` | 接上。 |
+| `editor-kit/src/collab/restore-points.ts` | 「回到这条之前」按卡片现在的样子读：多了一句、助手开始新一轮时，上一轮读到的版本不先露出来。 |
+| `editor-kit/src/collab/CommentList.tsx`、`cds/comments.css` | 焦点在列表里时 Esc 先收外框开着的那一层，再收列表；矮的地方列表至少露两行，挤不下整块滚；线程卡顶上那一行 36px。 |
+| `markdown-editor/src/RemarksView.tsx` | 带面板的气泡不摆到右上那几颗底下。 |
+| `whiteboard-editor/src/services/agent.ts` | 批注交给助手不记成一次提问：之后助手的改动不进人的撤销栈，要退回从卡片上回到之前。 |
+
+## 2026-12-24：去掉「向助手提问」
+
+对助手说话只剩批注这一个入口。路径相对 `packages/whiteboard-editor/src/`，另注明的除外。
+
+| 文件 | 改动 |
+| --- | --- |
+| `collab/AskPanel.tsx`、`asks.ts`、`ask-status.ts`、`ask-group.ts`、`ask-marks.ts`、`ask-snapshot.ts`、`area-pick.ts`、`attached-files.ts`、`state/ask.ts`（删除） | 提问面板、框选提问、范围框和请求标记、底部状态条、随提问带的文字附件。 |
+| `collab/view-context.ts`、`board-issues.ts`、`moving.ts`（删除）、`current-view-context.ts` | 随提问交出去的视图上下文没有别的用处；只留批注发给助手时带的那一点（看着哪里、选中什么）。 |
+| `collab/claim-frames.ts`、`claims.ts`、`hooks.ts`、`activity-labels.ts` | 认领框一律用助手的颜色：「这一页的请求」不再存在，连同它的认领、按提问第一个动词起的标签。 |
+| `collab/say.ts`、`ui/ContextMenu.tsx`、`ui/Toolbar.tsx`、`tools/select.ts`、`collab/empty-tips.ts`、`tip-scenes.ts` | ⌘K 对选中的说一句，没选中就对整块说；右键「询问助手」换成「说一句」；底栏的提问按钮、⌘ 框选提问去掉；空白板的提示改说批注。 |
+| `services/files.ts` | 放不进白板的文件只提示「这种文件放不进白板」。 |
+| `services/agent.ts`、`collab/ideas.ts`、`editor-kit/src/collab/comments.ts` | 编辑器不再自己接管「发给助手」（`sendToAgent`、`sendAll` 两个适配项去掉），只在交出时记一笔（`handing`），助手随后的改动仍能整个撤回；只放进了会话输入框的，提示照实说。 |
+| `lib/regions.ts`、`services/regions.ts`、`styles.css`、`collab/collab.css`、`chrome/interim.css`、`editor-kit/src/agent.ts` | 跟着删掉的分区、样式和措辞。 |
+
+## 2026-12-24：批注界面——全部批注、线程、留话框，写到一半的话不丢
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 写了一半的话按处记：新批注一处一份（`drafts`）、回复框一条线程一份、改了一半的话一句一份，经适配器的 `draftStore` 记着，刷新页面还在；只有打字和发成功能改它们。适配器加 `same`、`draftStore`、`openPanel`。开着的那条在别处删掉了记在 `gone`。跟着 `recipients`、面板清单和送达状态走。 |
+| `editor-kit/src/collab/talk.ts`（新增） | 数字、线程底下那一行、全部批注的两段、发给谁。 |
+| `editor-kit/src/collab/CommentList.tsx`、`CommentViews.tsx`、`cds/comment-card.tsx`、`cds/comment-composer.tsx`、`cds/comments.css`、`cds/comments-css.ts`、`cds/cds.tsx`、`TunePanel.tsx` | 全部批注：整块的框常开、列表、已处理收在最下面、全部发给助手、发给谁的单选。线程卡片：已处理、删除、关闭直接摆着，没有 ⋯；带面板的是一张小卡片。留话框：箭头发给助手，「先记下」只记下。没人用的旧卡片部件和样式删掉。 |
+| `editor-kit/src/collab/restore-points.ts` | 「回到这条之前」现在直接摆在卡片上，等这次打开读回来才露出，不拿上一轮记着的版本。 |
+| `runtime/src/capabilities.ts` | `comments.delivery`：每条交出去以后送到没有。 |
+| `whiteboard-editor/src/collab/comments.ts`、`say.ts`、`CollabChrome.tsx` | 同一样东西再说一句接着写；东西删掉了，那段话在列表里接着写。 |
+| `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`keeper.ts`、`posting.ts`、`choices.ts`、`document.tsx`、`main.ts` | 同一段字再说一句接着写；每处写了一半的在正文边上有标记；点别处收起开着的气泡，字留着。「全部批注」开着时气泡都让到它左边。 |
+
 ## 2026-12-24：刚给的面板不说变过；紧凑排法按这一块自己的高度
 
 路径相对 `packages/`。
