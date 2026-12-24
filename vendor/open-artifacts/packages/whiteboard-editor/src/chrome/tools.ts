@@ -14,6 +14,7 @@ import { sayAbout } from '../collab/say.ts';
 import { LINK_CHORD_EVENT } from '../elements/rich-dom.ts';
 import { useVideoPlayback } from '../elements/video-playback.ts';
 import { boardToScreen } from '../lib/camera.ts';
+import { FOOT_ROOM } from '../lib/opening.ts';
 import { useInteraction } from '../selection/store.ts';
 import { onContextMenu } from '../services/context-menu.ts';
 import { revealBox } from '../services/navigation.ts';
@@ -195,7 +196,7 @@ export function connectTools(chrome: Chrome): () => void {
   const moved = perFrame(() => chrome.moved());
   const insets = ({ covered }: Layout): void => {
     const { top, right, bottom: under, left } = covered;
-    useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + 24, left: left + 16 });
+    useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + FOOT_ROOM, left: left + 16 });
   };
   let { dock } = chrome.layout.get();
   const yielded = (layout: Layout): void => {

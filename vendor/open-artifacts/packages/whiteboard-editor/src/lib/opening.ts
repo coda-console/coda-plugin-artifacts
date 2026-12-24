@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。打开白板那一下从哪看起：装得下就居中；只差一点（再缩不到 15%）就缩一点全露出来；否则按正文不小于 11px 的缩放、从左上角摆起。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。打开白板那一下从哪看起：装得下就居中；只差一点（再缩不到 15%）就缩一点全露出来；否则按正文不小于 11px 的缩放、从左上角摆起，竖着只被底边盖住一点点的往上挪这么多。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where a board opens: whole when it can be read whole, or nearly so, else at
  * a zoom its text can be read at, from its top-left corner on.
@@ -13,6 +13,8 @@ export const READABLE_ZOOM = 11 / 16;
 /** A board that shows whole when zoomed out from that by no more than this much opens whole instead. */
 export const SQUEEZE = 0.15;
 
+/** Screen px the insets keep free at the foot beyond what the bar there really covers (chrome/tools.ts adds them). */
+export const FOOT_ROOM = 24;
 /** Screen px between the edges of the clear part of the surface and the content: less than "Fit" leaves, to read more. */
 const MARGIN = 16;
 /** An element is there to be seen when this much of it shows each way (all of it when it is smaller), board units. */
@@ -36,6 +38,15 @@ function beginsIn(view: Rect, box: Rect): boolean {
 }
 
 /**
+ * From the corner, content reaching under the bar at the foot by no more than the margin kept at the top moves up by
+ * that much: its foot shows whole, and its top still lies below what covers the top.
+ */
+function lifted(camera: Camera, content: Rect, { height, insets }: OpeningSurface): Camera {
+  const under = onScreen(camera, content).bottom - (height - insets.bottom + FOOT_ROOM);
+  return under > 0 && under <= MARGIN + 1e-6 ? { ...camera, y: camera.y + under / camera.zoom } : camera;
+}
+
+/**
  * The camera a board opens at. `content` bounds everything on it (`undefined`: nothing); `items` are the boxes of what
  * there is to read.
  *
@@ -50,7 +61,7 @@ export function openingCamera(content: Rect | undefined, items: readonly Rect[],
   if (at.left >= insets.left && at.top >= insets.top && at.right <= width - insets.right && at.bottom <= height - insets.bottom) return whole;
   const corner = from(content, READABLE_ZOOM, surface);
   const seen = visibleRect(corner, width - insets.right, height - insets.bottom);
-  if (items.length === 0 || items.some((item) => beginsIn(seen, item))) return corner;
+  if (items.length === 0 || items.some((item) => beginsIn(seen, item))) return lifted(corner, content, surface);
   const top = Math.min(...items.map((item) => item.y));
   const left = Math.min(...items.filter((item) => item.y < top + READING_ROW_TOLERANCE).map((item) => item.x));
   return from({ x: left, y: top }, READABLE_ZOOM, surface);

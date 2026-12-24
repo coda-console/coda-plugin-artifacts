@@ -89,6 +89,19 @@ export function chromeTools(h) {
       return clear && b;
     });
     must(inside(opened.block, opened.page), '那一块出了页面', opened);
+    // 最上面那个输入框往外画细线和影子（贴身那层往上伸 4px）：它和裁得着它的每一层之间得留出这么多（半像素以内不算），才露得全。
+    const composer = await until('对整份说一句的框画出来了', () => ev(`(() => {
+      const card = document.querySelector('.ca-chrome .cc-block [data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-composer] [data-cds="CommentComposer"]');
+      if (!card?.getClientRects().length) return null;
+      const top = card.getBoundingClientRect().top, clips = [];
+      for (let node = card.parentNode; node; node = node.parentNode ?? node.host) {
+        if (!(node instanceof Element)) continue;
+        if (getComputedStyle(node).overflowY !== 'visible') clips.push([node.className.toString().split(' ')[0], top - node.getBoundingClientRect().top]);
+        if (node.matches('.cc-block')) break;
+      }
+      return { top, clips, row: card.parentNode.parentNode.querySelector('[data-comment-row], [data-comments-empty]')?.getBoundingClientRect().top };
+    })()`));
+    must(composer.clips.length > 0 && composer.clips.every(([, gap]) => gap >= 3.5), '对整份说一句那个框上边的细线被裁了', composer);
     if (narrow) {
       must(opened.block.h <= Math.round(opened.page.h * 0.6) + 1, '全部批注超过六成高', opened);
       if (opened.bar) must(!overlap(opened.bar, opened.block) && opened.bar.y >= opened.block.y + opened.block.h - 0.5, '块应该停在底边那条上面', opened);
