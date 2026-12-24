@@ -1,15 +1,17 @@
-// 已修改（Coda Artifacts）：新增文件。打开白板那一下从哪看起：装得下就居中，装不下就按正文不小于 11px 的缩放、从左上角摆起。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。打开白板那一下从哪看起：装得下就居中；只差一点（再缩不到 15%）就缩一点全露出来；否则按正文不小于 11px 的缩放、从左上角摆起。见 vendor/open-artifacts/CHANGES.md。
 /**
- * Where a board opens: whole when it can be read whole, else at a zoom its
- * text can be read at, from its top-left corner on.
+ * Where a board opens: whole when it can be read whole, or nearly so, else at
+ * a zoom its text can be read at, from its top-left corner on.
  */
 
 import { READING_ROW_TOLERANCE } from '@openartifactsai/whiteboard-core';
 import { fitRect, visibleRect, type Camera, type Rect } from './camera.ts';
 import { onScreen, type Sides } from './room.ts';
 
-/** Body text (16 board units) shows at 11 px. A board never opens smaller than this. */
+/** Body text (16 board units) shows at 11 px. A board that does not fit at about this opens at it. */
 export const READABLE_ZOOM = 11 / 16;
+/** A board that shows whole when zoomed out from that by no more than this much opens whole instead. */
+export const SQUEEZE = 0.15;
 
 /** Screen px between the edges of the clear part of the surface and the content: less than "Fit" leaves, to read more. */
 const MARGIN = 16;
@@ -43,7 +45,7 @@ function beginsIn(view: Rect, box: Rect): boolean {
 export function openingCamera(content: Rect | undefined, items: readonly Rect[], surface: OpeningSurface): Camera {
   if (content === undefined) return from({ x: 0, y: 0 }, 1, surface);
   const { width, height, insets } = surface;
-  const whole = fitRect(content, width, height, { insets, padding: MARGIN, minZoom: READABLE_ZOOM });
+  const whole = fitRect(content, width, height, { insets, padding: MARGIN, minZoom: READABLE_ZOOM * (1 - SQUEEZE) });
   const at = onScreen(whole, content);
   if (at.left >= insets.left && at.top >= insets.top && at.right <= width - insets.right && at.bottom <= height - insets.bottom) return whole;
   const corner = from(content, READABLE_ZOOM, surface);
