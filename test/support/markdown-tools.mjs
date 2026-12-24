@@ -17,11 +17,11 @@ const hooks = registerHooks({
   resolve: (name, context, next) => (Object.hasOwn(STUBS, name) ? { url: STUBS[name], format: 'module', shortCircuit: true } : Object.hasOwn(PLACES, name) ? { url: new URL(PLACES[name], COPIES).href, format: 'module', shortCircuit: true } : next(name, context)),
 });
 const own = (file) => import(new URL(file, SOURCE).href);
-const [format, bar, presses, { history, redo, undo }, { ChangeSet, EditorState, Text }, { GFM, parser }] = await Promise.all([
-  own('format.ts'), own('bar.ts'), own('press.ts'), own('../history.ts'), import('@codemirror/state'), import('@lezer/markdown'),
+const [format, bar, presses, paragraphs, { history, redo, undo }, { ChangeSet, EditorState, Text }, { GFM, parser }] = await Promise.all([
+  own('format.ts'), own('bar.ts'), own('press.ts'), own('../paragraphs.ts'), own('../history.ts'), import('@codemirror/state'), import('@lezer/markdown'),
 ]);
 hooks.deregister();
-export { bar, format };
+export { bar, format, paragraphs };
 
 const language = parser.configure(GFM);
 export const parse = (text) => language.parse(text);

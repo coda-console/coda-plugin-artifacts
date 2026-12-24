@@ -1,24 +1,34 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 一份打开着的文档：正文、预览、批注、版本接在一起。各部分只经这里互相知道；正文不经 React，叠在上面的批注和版本是 React 画的。
+ * 一份打开着的文档：正文、预览、批注、旧版本接在一起。各部分只经这里互相知道；正文不经 React，叠在上面的批注是 React 画的。
+ * 底边和选中条在外框里，它们要读的、要做的从这里的 `desk` 走。
  */
+import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, keymap } from '@codemirror/view';
-import { createHistory, shareRightEdge, showMarksForComments } from '@openartifactsai/editor-kit';
-import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability } from '@openartifactsai/runtime';
+import { showMarksForComments } from '@openartifactsai/editor-kit';
+import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
-import { StrictMode, useSyncExternalStore, type ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BESIDE, GUTTER, WORDS } from './choices.ts';
+import { BESIDE, GUTTER, OLD } from './choices.ts';
 import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
+import type { Facts, Wish } from './chrome/bar.ts';
+import type { Desk, DeskEvent } from './chrome/editor.ts';
+import { formatAt, type Format } from './chrome/format.ts';
+import { press as pressTool, spotIn } from './chrome/press.ts';
 import { createEditor } from './editor.ts';
+import { createFinder, type Finder } from './find.ts';
+import { isolateHistory } from './history.ts';
 import { marks, showConflicts } from './marks.ts';
+import { createOldView } from './old-view.ts';
+import type { DocVersions } from './old-version.ts';
+import { putBack } from './paragraphs.ts';
 import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { createRemarks, type Remarks } from './remarks.ts';
-import { quoted, sourceSheet, type Sheet } from './sheet.ts';
+import { quoted, sourceSheet, steady, type Sheet } from './sheet.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
-import { Versions } from './Versions.tsx';
 
 export type Mode = 'edit' | 'preview';
 
@@ -32,23 +42,24 @@ export interface Capabilities {
 }
 
 export interface OpenDocument {
-  setMode(mode: Mode): void;
-  /** 外壳标题菜单里的几项：版本历史、全部批注、隐藏标记。变了会叫 `onChange`。 */
-  versions(): { available: boolean; open: boolean };
-  toggleVersions(open?: boolean): void;
+  /** 外框里全部批注、显示批注标记要的。变了会叫 `onChange`。 */
   remarks(): { available: boolean; open: boolean; count: number; hidden: boolean };
   toggleRemarks(open?: boolean): void;
   hideMarks(hidden: boolean): void;
-  /** 手机顶栏上的撤销、重做：只退这一页自己做的。看旧版本时都不可用。 */
-  steps(): { undo: boolean; redo: boolean };
-  step(way: 'undo' | 'redo'): void;
+  /** 底边和选中条要的；有事经 `onDesk` 说。 */
+  desk: Omit<Desk, 'subscribe'>;
   close(): void;
 }
 
 /** 预览开着时内容变了，停这么久再重画（毫秒）。 */
 const REDRAW_MS = 150;
+/** 看旧版本之前，最多等没存的字存这么久；存不上也照样能看。 */
+const LEAVE_MS = 800;
+/** 找字那一层有多高，连同上下的空（像素）。 */
+const FIND_ROOM = 56;
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function openDocument(container: HTMLElement, { text, comments, history: versions, links, agent, proposals }: Capabilities, startIn: Mode, onChange: () => void): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -66,19 +77,35 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
   const preview = createPreview(page, text.tools, openLink);
   page.append(over);
 
-  let mode: Mode = startIn;
+  /** 打开默认看排好的，要改再点「编辑」。 */
+  let mode: Mode = 'preview';
   let redraw: ReturnType<typeof setTimeout> | undefined;
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
   let panels: Panels = noPanels;
   const textWatchers = new Set<() => void>();
-  const stepsNow = (): { undo: boolean; redo: boolean } => (history.store.getState().previewing !== null ? { undo: false, redo: false } : steps.state(view));
-  const stepped = stepsWatcher(stepsNow, () => onChange());
+  const onText = (watcher: () => void): (() => void) => {
+    textWatchers.add(watcher);
+    return () => textWatchers.delete(watcher);
+  };
+  const stepsNow = (): { undo: boolean; redo: boolean } => (away() ? { undo: false, redo: false } : steps.state(view));
+  /** 正在看旧版本（点了就算，可能还在读）。 */
+  const away = (): boolean => versions.viewer.store.getState().viewing !== null;
+  /** 底边、选中条跟着现状：一帧里变几次只说一次。 */
+  let telling = 0;
+  const tellDesk = (): void => {
+    telling ||= requestAnimationFrame(() => {
+      telling = 0;
+      onDesk('facts');
+    });
+  };
+  const stepped = stepsWatcher(stepsNow, tellDesk);
   const now = (): string => view.state.doc.toString();
   const draw = (): void => {
     clearTimeout(redraw);
     preview.draw(now());
     remarks?.measure();
+    finder.again();
   };
 
   // 冲突的标记：攒到这一轮更新做完再画（更新的过程中不能再发事务）；组字时不动正文，等上屏。
@@ -97,6 +124,28 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
     });
   };
   let pressed = false;
+  /** 正文没被外框、键盘盖住的那一截（屏幕坐标）。 */
+  const clear = (scroller: HTMLElement = view.scrollDOM): { top: number; bottom: number } => {
+    const box = scroller.getBoundingClientRect();
+    const covered = getComputedStyle(page);
+    const by = (edge: string): number => parseFloat(covered.getPropertyValue(`--ca-covered-${edge}`)) || 0;
+    const seen = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
+    return { top: box.top + by('top'), bottom: Math.min(box.bottom, seen) - by('bottom') };
+  };
+  /** 光标要露出来时，露在没被盖住的那一截里。指明了滚到哪的（来回切换、带到引文）照原来的办：编辑器滚之前先问前一个，再要留白。 */
+  let nearest = true;
+  const reveal = [
+    EditorView.scrollHandler.of((_view, _range, { y }) => {
+      nearest = y === 'nearest';
+      return false;
+    }),
+    EditorView.scrollMargins.of((editor) => {
+      if (!nearest) return null;
+      const box = editor.scrollDOM.getBoundingClientRect();
+      const { top, bottom } = clear(editor.scrollDOM);
+      return { top: top - box.top, bottom: box.bottom - bottom };
+    }),
+  ];
   const { view, port } = createEditor({
     parent: source,
     doc: text.current(),
@@ -104,11 +153,12 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
     onComposed: () => {
       binding?.composed();
       mark();
-      remarks?.selected(pressed);
+      select();
     },
     extensions: [
       quoted,
       keymap.of([{ key: 'Mod-Alt-m', run: () => remarks?.begin() ?? false }]),
+      reveal,
       marks((conflict, side) => {
         binding?.resolve(conflict, side);
         view.focus();
@@ -124,18 +174,106 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
             // 采纳套进来的改动文件里已经是这样了，不会再有「存完」：锚跟着挪到哪，这就核对一次存下。
             if (update.transactions.some((tr) => tr.annotation(Adopted))) queueMicrotask(() => binding?.caughtUp() && remarks?.saved());
           }
+          if ((mode === 'preview' || away()) && update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote))) onDesk('changed');
           if (mode === 'preview') {
             clearTimeout(redraw);
             redraw = setTimeout(draw, REDRAW_MS);
+          } else if (finder.now().total > 0) {
+            clearTimeout(redraw);
+            redraw = setTimeout(finder.again, REDRAW_MS);
           }
           for (const watcher of textWatchers) watcher();
-        } else if (update.geometryChanged || update.viewportChanged) remarks?.measure();
+        } else if (update.geometryChanged || update.viewportChanged) {
+          remarks?.measure();
+          if (chosen) onDesk('moved');
+        }
         if (update.selectionSet || update.docChanged || update.focusChanged) queueMicrotask(select);
       }),
     ],
   });
   const sheets: Record<Mode, Sheet> = { edit: sourceSheet(view), preview };
-  const select = (): void => remarks?.selected(pressed || port.composing() || (mode === 'edit' && !view.hasFocus));
+  for (const sheet of Object.values(sheets)) sheet.scroller.addEventListener('scroll', () => chosen && onDesk('moved'), { passive: true });
+
+  /* ---- 找字 ---- */
+
+  /** 找字那一层停在右上角（手机上从底下升起）：露着的一截里让开它。 */
+  const finder: Finder = createFinder(() => sheets[mode], () => {
+    const { top, bottom } = clear(sheets[mode].scroller);
+    return matchMedia('(pointer: coarse)').matches ? { top, bottom: top + (bottom - top) / 2 } : { top: top + FIND_ROOM, bottom };
+  }, () => onDesk('found'));
+  const unfind = (): void => {
+    const at = finder.close();
+    if (matchMedia('(pointer: coarse)').matches) return;
+    if (mode === 'preview') return preview.element.focus({ preventScroll: true });
+    if (at !== null) view.dispatch({ selection: { anchor: at } });
+    view.focus();
+  };
+
+  /* ---- 选中的字、底边和选中条 ---- */
+
+  /** 选中了字、现在可以对它做点什么：源码里的哪一段。 */
+  let chosen: TextRange | null = null;
+  const inChrome = (): boolean => Boolean(document.activeElement?.closest('.ca-chrome'));
+  function select(): void {
+    // 按着、组着字先不露；焦点在外框里（填链接的网址）时选中的还算着。
+    const busy = pressed || port.composing() || (mode === 'edit' && !view.hasFocus && !inChrome());
+    const range = busy || away() ? null : sheets[mode].selected();
+    remarks?.selected(range);
+    chosen = remarks?.busy() ? null : range;
+    tellDesk();
+  }
+  let format: Format | null = null;
+  /** 光标那里的字现在是什么样；语法树一时算不到那里就先照上一次的。 */
+  const formatNow = (): Format | null => {
+    const { state } = view;
+    const tree = ensureSyntaxTree(state, state.doc.lineAt(state.selection.main.to).to, 50);
+    if (tree) format = formatAt(spotIn(state, tree));
+    return format;
+  };
+  const copy = (): string => {
+    const words = String(document.getSelection() ?? '');
+    if (document.execCommand('copy')) return '已复制';
+    void navigator.clipboard?.writeText(words);
+    return navigator.clipboard ? '已复制' : '没能复制，请用系统的复制';
+  };
+  const send = (wish: Wish): string | null => {
+    if (away()) return null;
+    switch (wish.do) {
+      case 'view': setMode(wish.mode); return null;
+      case 'say': remarks?.begin(); return null;
+      case 'panel': if (chosen) panels.panelAt?.(chosen)?.(); return null;
+      case 'open': openLink(wish.url); return null;
+      case 'copy': return copy();
+      case 'find': return null;
+      case 'undo': case 'redo':
+        if (!port.composing() && stepsNow()[wish.do]) steps[wish.do](view);
+        return null;
+      default: {
+        // 组字时不动正文：等上屏了再点。
+        if (port.composing()) return null;
+        const done = pressTool(view.state, wish, (state) => ensureSyntaxTree(state, state.doc.length, 200));
+        if (typeof done !== 'string') {
+          if (done) view.dispatch(done);
+          view.focus();
+        }
+        return typeof done === 'string' ? done : null;
+      }
+    }
+  };
+  const settleCaret = (): void => {
+    if (mode === 'edit' && view.hasFocus && !away() && !port.composing()) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) });
+  };
+  /** 切到编辑：光标不在眼前就放到眼前头一行，直接能打。 */
+  const takeCaret = (): void => {
+    const { top, bottom } = clear();
+    const at = view.coordsAtPos(view.state.selection.main.head);
+    if (!at || at.top < top || at.bottom > bottom) {
+      const first = view.lineBlockAtHeight(top - view.documentTop);
+      const line = first.top + view.documentTop < top - 1 && first.to < view.state.doc.length ? view.state.doc.lineAt(first.to + 1) : first;
+      view.dispatch({ selection: { anchor: line.from } });
+    }
+    view.focus();
+  };
 
   let missing = false;
   binding = text.attach(port, ({ status }) => {
@@ -145,17 +283,14 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
   });
   const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
 
-  const history = createHistory<string>({
-    notify: (message) => toast.add(message),
-    noun: '文档',
-    // 一份文档只有正文这一样东西。
-    async loadPreview(capability, n) {
-      const [path] = Object.keys(await capability.files(n));
-      return path === undefined ? '' : capability.read(n, path);
-    },
-    // 文件没了的照样恢复：正是要把它找回来。
-    async settle() {
-      if (!(await settled()) && !missing) throw new Error(WORDS.unrestored);
+  const old = createOldView({
+    page,
+    tools: text.tools,
+    openLink,
+    now: () => ({ reading: mode === 'preview', sheet: sheets[mode], text: now() }),
+    onPick(moved) {
+      if (moved) onDesk('moved');
+      else tellDesk();
     },
   });
 
@@ -167,12 +302,9 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
       settled,
       comments,
       agent,
-      history: () => versions,
-      useHistoryAvailable: () => history.store((state) => state.available),
-      preview(n) {
-        history.toggle(true);
-        return history.preview(n);
-      },
+      history: () => history,
+      useHistoryAvailable: () => versions.viewer.store((state) => state.available),
+      preview: (n) => versions.viewer.show(n),
       panels: () => panels,
     });
   }
@@ -183,39 +315,63 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
       page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
       sheet: () => sheets[mode],
       leaveVersion: () => {
-        if (history.store.getState().previewing !== null) history.toggle(false);
+        if (away()) versions.viewer.now();
       },
+      listed: tellDesk,
     });
   }
   const stops: (() => void)[] = [];
-  history.start(versions);
-  stops.push(() => history.stop());
   if (remarks) {
     const { comments: { store }, layout } = remarks;
-    stops.push(shareRightEdge(store, history.store, () => history.toggle(false)));
     stops.push(showMarksForComments(store, () => layout.getState().hidden, () => remarks?.hide(false)));
     stops.push(store.subscribe((state, before) => {
       if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available) onChange();
+      if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available) select();
+      // 看着旧版本时在列表里点了一条：说的是现在的字，回到现在的。
+      if (state.active !== null && state.active !== before.active && away()) versions.viewer.now();
     }));
     stops.push(layout.subscribe((state, before) => {
       if (state.hidden !== before.hidden) onChange();
     }));
   }
-  stops.push(history.store.subscribe((state, before) => {
-    if (state.available !== before.available || state.open !== before.open) onChange();
-    const [old, was] = [state.previewing !== null, before.previewing !== null];
-    if (old === was) return;
+  let focused = false;
+  stops.push(versions.viewer.store.subscribe((state, before) => {
+    if (state.error !== before.error || state.content !== before.content) old.note(state.error ?? (state.content === '' ? OLD.empty : null));
+    old.compare(state.comparing ? state.differences : null);
+    const [is, was] = [state.viewing !== null, before.viewing !== null];
+    if (is === was) return tellDesk();
     stepped();
-    if (old) {
+    if (is) {
+      focused = view.hasFocus;
       panels.collapse();
       remarks?.comments.store.getState().setActive(null);
     }
     // 看旧版时打不了字，也选不到底下的。
-    source.inert = old;
-    preview.element.inert = old;
+    source.inert = is;
+    preview.element.inert = is;
+    select();
+    // 手机上不替人把键盘叫出来。
+    if (!is && focused && mode === 'edit' && !matchMedia('(pointer: coarse)').matches) view.focus();
   }));
+  versions.open({
+    text: now,
+    onText,
+    async leave() {
+      for (const until = Date.now() + LEAVE_MS; port.composing() && Date.now() < until;) await sleep(20);
+      binding?.flush();
+      await Promise.race([settled(), sleep(LEAVE_MS)]);
+    },
+    settle: async () => (await settled()) || missing,
+    write: (changes) => view.dispatch({ changes: [...changes], annotations: isolateHistory.of('full'), userEvent: 'input.restore' }),
+    show: old.show,
+    hide() {
+      if (mode === 'preview') draw();
+      old.hide();
+    },
+    notify: (message) => toast.add(message),
+  }, history);
+  stops.push(() => versions.close());
 
-  const modeWatchers = new Set<() => void>();
   const showMode = (): void => {
     const reading = mode === 'preview';
     if (reading) draw();
@@ -225,6 +381,19 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
     remarks?.show(sheets[mode]);
   };
   showMode();
+  function setMode(next: Mode): void {
+    if (next === mode) return;
+    const at = sheets[mode].reading();
+    mode = next;
+    showMode();
+    sheets[mode].read(at);
+    if (next === 'edit') takeCaret();
+    finder.again();
+    select();
+    // 底边当场跟着换，不等下一帧：手机上换的是整条。
+    onDesk('facts');
+  }
+  for (const sheet of Object.values(sheets)) stops.push(steady(sheet));
 
   // 选字：按着的时候先不露按钮。预览里的选区只能从页面上听。
   const down = (event: PointerEvent): void => {
@@ -243,7 +412,11 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
   };
   // 焦点在哪都管用：刚发出去的那一刻，写字的框没了，焦点哪儿也不在。
   const escape = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !isComposingKey(event) && remarks?.dismiss()) event.preventDefault();
+    if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
+    if (away()) {
+      if (!old.drop()) versions.viewer.now();
+    } else if (!remarks?.dismiss()) return;
+    event.preventDefault();
   };
   window.addEventListener('keydown', escape);
   document.addEventListener('pointerdown', down, true);
@@ -256,50 +429,29 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
   };
   const leave = (): void => binding?.flush();
   document.addEventListener('visibilitychange', flush);
+  // 键盘盖住多少：正文底下多留这么多，最后一行滚得上来；光标跟着露出来。
+  const keyboard = (): void => {
+    const seen = window.visualViewport;
+    const hidden = seen ? Math.max(0, Math.round(window.innerHeight - seen.height - seen.offsetTop)) : 0;
+    page.style.setProperty('--md-keys', `${hidden > 80 ? hidden : 0}px`);
+    settleCaret();
+  };
+  window.visualViewport?.addEventListener('resize', keyboard);
   window.addEventListener('pagehide', leave);
 
   function Over(): ReactNode {
-    const shown = useSyncExternalStore((watcher) => (modeWatchers.add(watcher), () => modeWatchers.delete(watcher)), () => mode);
-    const away = history.store((state) => state.previewing !== null);
+    const looking = versions.viewer.store((state) => state.viewing !== null);
     return (
       <TooltipProvider>
-        {remarks ? <RemarksView remarks={remarks} panels={panels} away={away} /> : null}
-        <Versions
-          history={history}
-          tools={text.tools}
-          mode={shown}
-          text={now}
-          onText={onText}
-          reading={reading}
-          openLink={openLink}
-        />
+        {remarks ? <RemarksView remarks={remarks} panels={panels} away={looking} /> : null}
         <Toaster />
       </TooltipProvider>
     );
   }
-  const onText = (watcher: () => void): (() => void) => {
-    textWatchers.add(watcher);
-    return () => textWatchers.delete(watcher);
-  };
-  const reading = (): number => sheets[mode].reading();
   const root = createRoot(over);
   root.render(<StrictMode><Over /></StrictMode>);
 
   return {
-    setMode(next) {
-      if (next === mode) return;
-      const at = sheets[mode].reading();
-      mode = next;
-      showMode();
-      sheets[mode].read(at);
-      select();
-      for (const watcher of modeWatchers) watcher();
-    },
-    versions() {
-      const { available, open } = history.store.getState();
-      return { available, open };
-    },
-    toggleVersions: (open) => history.toggle(open),
     remarks() {
       if (!remarks) return { available: false, open: false, count: 0, hidden: false };
       const { available, listOpen, threads } = remarks.comments.store.getState();
@@ -310,9 +462,32 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
       state?.setListOpen(open ?? !state.listOpen);
     },
     hideMarks: (hidden) => remarks?.hide(hidden),
-    steps: stepsNow,
-    step(way) {
-      if (!port.composing() && stepsNow()[way]) steps[way](view);
+    desk: {
+      facts: (): Omit<Facts, 'touch' | 'apple'> => ({
+        editing: mode === 'edit',
+        format: mode === 'edit' ? formatNow() : null,
+        ...stepsNow(),
+        picked: chosen !== null,
+        talking: remarks?.busy() ?? false,
+        say: remarks?.comments.store.getState().available ?? false,
+        panel: chosen !== null && panels.panelAt?.(chosen) != null,
+      }),
+      rect() {
+        const box = away() ? old.box() : chosen && sheets[mode].box(chosen);
+        return box && { x: box.left, y: box.top, w: box.right - box.left, h: box.bottom - box.top };
+      },
+      send,
+      picked() {
+        const { viewing, content } = versions.viewer.store.getState();
+        const range = old.picked();
+        return viewing && content !== null && range ? { same: putBack(content, now(), range).how === 'same' } : null;
+      },
+      restore() {
+        const range = old.picked();
+        if (range) void versions.viewer.restorePart(range);
+      },
+      find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
+      settle: settleCaret,
     },
     close() {
       window.removeEventListener('keydown', escape);
@@ -320,6 +495,8 @@ export function openDocument(container: HTMLElement, { text, comments, history: 
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);
       document.removeEventListener('selectionchange', selection);
       document.removeEventListener('visibilitychange', flush);
+      window.visualViewport?.removeEventListener('resize', keyboard);
+      cancelAnimationFrame(telling);
       window.removeEventListener('pagehide', leave);
       clearTimeout(redraw);
       panels.stop();

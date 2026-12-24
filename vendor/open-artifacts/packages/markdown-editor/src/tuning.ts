@@ -7,7 +7,7 @@
  */
 import type { EditorView } from '@codemirror/view';
 import type { CommentsController } from '@openartifactsai/editor-kit';
-import type { CommentsCapability, CommentThread, TextBinding, TextTools } from '@openartifactsai/runtime';
+import type { CommentsCapability, CommentThread, TextBinding, TextRange, TextTools } from '@openartifactsai/runtime';
 import type { ReactNode } from 'react';
 import type { Sheet } from './sheet.ts';
 
@@ -43,6 +43,8 @@ export interface PanelDesk {
   sheet(): Sheet;
   /** 正看着旧版本就回到现在的。 */
   leaveVersion(): void;
+  /** 面板清单换了：选中条要重画。 */
+  listed(): void;
 }
 
 /** 插槽。前两个在气泡的 React 里当 hook 调，形状就是 editor-kit 的 `useThreadPanels`、`usePanelArea`。 */
@@ -56,6 +58,8 @@ export interface Panels {
   usePanelArea(thread: string | null): Area | null | 'pending' | undefined;
   /** 这条批注有还没采纳的面板时：图钉换成滑杆形的标记，按它直接开面板（`fresh`：还没人看过）。当 hook 调。 */
   usePinPanel?(thread: string): { title: string; fresh: boolean; open(): void } | null;
+  /** 这段字有面板可调就回答怎么打开它（选中条最前面那一颗）。 */
+  panelAt?(range: TextRange): (() => void) | null;
   /** 气泡带着面板落了位：盖在哪一块上。 */
   onPlaced?(thread: string, card: Area): void;
   /** 收起效果，取值留着：打开旧版本之前会调。没在看时什么都不做。 */

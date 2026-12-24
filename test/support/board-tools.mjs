@@ -37,9 +37,9 @@ export const sample = (what, id = what, more = {}) => {
 };
 
 /** 一份快照：没给的都是平常值（Mac、浅色、能改、什么也没拿）。 */
-export const snapshot = (elements, ids, more = {}) => ({
-  elements, inks: [], measures: new Map(), ids, editing: null, typed: null, busy: false, layered: false, layer: null, tool: { tool: 'select', ink: 'ink' }, links: [], sections: [], playing: null,
-  undo: true, redo: false, editable: true, touch: false, apple: true, scheme: 'light', letterKeys: false, wheelZooms: false, animateLines: true, panel: false, say: true, ...more,
+export const snapshot = (elements, ids, { tool, ...more } = {}) => ({
+  elements, inks: [], measures: new Map(), ids, editing: null, typed: null, busy: false, layered: false, layer: null, tool: { tool: 'select', ink: 'ink', width: 4, erasing: false, ...tool }, links: [], sections: [], playing: null,
+  undo: true, redo: false, editable: true, touch: false, apple: true, scheme: 'light', letterKeys: false, wheelZooms: false, animateLines: true, panel: false, say: true, noPaste: null, ...more,
 });
 
 /** 点了什么都记在 sent 里；自己画的各块只记名字，mount 出来的节点是个空壳。 */

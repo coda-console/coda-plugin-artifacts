@@ -2,9 +2,9 @@
 /**
  * 底边和选中条上各有什么：照着一份现状（`Facts`）算出来交给外框，点了什么都经 `send` 说出去。不碰页面，单测直接测。
  *
- * - 底边：`预览｜编辑`；编辑时多标题、粗体、列表、链接；撤销、重做。
+ * - 底边：`预览｜编辑`；编辑时多标题、粗体、列表、链接；撤销、重做；查找。
  * - iPhone：平时右下一颗「编辑」；编辑时换成贴着键盘的一排，「完成」回到预览。
- * - 贴着选中的字：说一句；Mac 上编辑时加粗体、链接（iPhone 上这两颗已经在键盘上那一排里）。
+ * - 贴着选中的字：说一句；预览里加复制；Mac 上编辑时加粗体、链接（iPhone 上这两颗已经在键盘上那一排里）。
  */
 import type { Act, BarItem, Bottom, Choice, Groups, Item, Opener, PhoneMode, Rows, Selection } from '@openartifactsai/editor-kit/chrome';
 import type { Format } from './format.ts';
@@ -17,8 +17,12 @@ export interface Facts {
   redo: boolean;
   /** 选着字。 */
   picked: boolean;
+  /** 批注的气泡、留话框开着。 */
+  talking: boolean;
   /** 能不能说一句。 */
   say: boolean;
+  /** 选着的那段字有面板可调。 */
+  panel: boolean;
   /** iPhone 的摆法。 */
   touch: boolean;
   /** 快捷键照 Mac 写。 */
@@ -35,7 +39,10 @@ export type Wish =
   | { do: 'open'; url: string }
   | { do: 'undo' }
   | { do: 'redo' }
-  | { do: 'say' };
+  | { do: 'copy' }
+  | { do: 'find' }
+  | { do: 'say' }
+  | { do: 'panel' };
 export type Send = (wish: Wish) => void;
 
 const LEVELS = [{ value: '0', label: '正文' }, { value: '1', label: '一级' }, { value: '2', label: '二级' }, { value: '3', label: '三级' }];
@@ -74,7 +81,9 @@ function linkOf({ link: { at, no, guess } }: Format, send: Send): Opener {
   return { kind: 'open', id: 'link', label: '链接', icon: 'link', on: at !== null, unroll: true, rows };
 }
 
-const marksOf = (format: Format, send: Send): BarItem[] => [headingOf(format, send), boldOf(format, send), listOf(format, send), linkOf(format, send)];
+/** 窄的时候先收链接，再收列表、粗体，都收进标题那一层。 */
+const folded = (item: BarItem, rank: number): BarItem => ({ ...item, fold: { into: 'heading', rank } });
+const marksOf = (format: Format, send: Send): BarItem[] => [headingOf(format, send), folded(boldOf(format, send), 3), folded(listOf(format, send), 2), folded(linkOf(format, send), 1)];
 
 function steps({ undo, redo, touch, apple }: Facts, send: Send): Act[] {
   const keys = (shift: boolean): Partial<Act> => (touch ? {} : { keys: apple ? `${shift ? '⇧' : ''}⌘Z` : shift ? 'Ctrl+Y' : 'Ctrl+Z' });
@@ -84,12 +93,15 @@ function steps({ undo, redo, touch, apple }: Facts, send: Send): Act[] {
   ];
 }
 
+const GLASS = { svg: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>' };
+
 export function bottomTools(facts: Facts, send: Send): Bottom {
   const view: Choice = {
-    kind: 'choice', id: 'view', label: '看法', value: facts.editing ? 'edit' : 'preview', options: [{ value: 'preview', label: '预览' }, { value: 'edit', label: '编辑' }],
+    kind: 'choice', id: 'mode', label: '看法', value: facts.editing ? 'edit' : 'preview', options: [{ value: 'preview', label: '预览' }, { value: 'edit', label: '编辑' }],
     pick: (value) => send({ do: 'view', mode: value === 'edit' ? 'edit' : 'preview' }),
   };
-  const groups: Groups = [[view], ...(facts.editing && facts.format ? [marksOf(facts.format, send)] : []), steps(facts, send)];
+  const find: Act = { kind: 'act', id: 'find', label: '查找', icon: GLASS, ...(facts.touch ? {} : { keys: facts.apple ? '⌘F' : 'Ctrl+F' }), run: () => send({ do: 'find' }) };
+  const groups: Groups = [[view], ...(facts.editing && facts.format ? [marksOf(facts.format, send)] : []), steps(facts, send), [find]];
   return { groups, phone: { kind: 'act', id: 'edit', label: '编辑', text: true, run: () => send({ do: 'view', mode: 'edit' }) } };
 }
 
@@ -102,7 +114,8 @@ export function typingTools(facts: Facts, send: Send): PhoneMode | null {
 /** 贴着选中的字那一条；没选字、什么也没有可做的是 null。 */
 export function selectionTools(facts: Facts, send: Send): Omit<Selection, 'rect'> | null {
   if (!facts.picked) return null;
-  const tools: Groups = facts.editing && facts.format && !facts.touch ? [[boldOf(facts.format, send), linkOf(facts.format, send)]] : [];
-  if (tools.length === 0 && !facts.say) return null;
-  return { tools, ...(facts.say ? { say: () => send({ do: 'say' }) } : {}) };
+  const copy: Act = { kind: 'act', id: 'copy', label: '复制', icon: 'copy', run: () => send({ do: 'copy' }) };
+  const tools: Groups = !facts.editing ? [[copy]] : facts.format && !facts.touch ? [[boldOf(facts.format, send), linkOf(facts.format, send)]] : [];
+  if (tools.length === 0 && !facts.say && !facts.panel) return null;
+  return { tools, ...(facts.panel ? { panel: () => send({ do: 'panel' }) } : {}), ...(facts.say ? { say: () => send({ do: 'say' }) } : {}) };
 }

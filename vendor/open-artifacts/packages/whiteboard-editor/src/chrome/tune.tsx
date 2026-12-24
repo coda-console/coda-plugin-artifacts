@@ -13,6 +13,7 @@ import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, threadAnchor } from '../collab/comment-places.ts';
 import { boardComments, useComments } from '../collab/comments.ts';
 import * as panels from '../collab/proposal-panel.ts';
+import { panelsChanged, setPanels } from './panel-of.ts';
 import { measureUnseen } from '../elements/measure-unseen.tsx';
 import { boardToScreen } from '../lib/camera.ts';
 import { redo, undo } from '../services/commands.ts';
@@ -167,10 +168,28 @@ export function connectTune(chrome: Chrome): () => void {
     },
   };
   const dock = connectTuneDock(chrome, source);
-  panels.setOpener((id) => {
+  const openAt = (id: string): void => {
     useComments.getState().setActive(null);
     dock.open(id);
+  };
+  panels.setOpener(openAt);
+  // 选中的那样东西归哪块面板管：贴着它的那一条最前面出滑杆。没采纳的排在前面，先认它。
+  const unset = setPanels((thing) => {
+    const threads = useComments.getState().threads;
+    const found = useProposals.getState().shelf?.panels.find((panel) => {
+      const thread = threads.find((one) => one.id === panel.thread);
+      return thingsOf(thread ?? (panel as unknown as CommentThread)).includes(thing);
+    });
+    return found ? () => openAt(found.id) : null;
   });
+  const relist = [
+    useProposals.subscribe((state, before) => {
+      if (state.shelf !== before.shelf) panelsChanged();
+    }),
+    useComments.subscribe((state, before) => {
+      if (state.threads !== before.threads) panelsChanged();
+    }),
+  ];
   // 停右边、停下面、小窗之间换了，正开着的那一块重新摆进看得见的地方。
   let docked = chrome.layout.get().dock;
   const stop = chrome.layout.subscribe((layout) => {
@@ -180,6 +199,8 @@ export function connectTune(chrome: Chrome): () => void {
   });
   return () => {
     stop();
+    for (const unlist of relist) unlist();
+    unset();
     dock.destroy();
     panels.setOpener(() => {});
     panels.setCover(() => null);

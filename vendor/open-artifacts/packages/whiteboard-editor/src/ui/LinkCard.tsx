@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；按内容元素摆，不按窗口（右边、下边可能让给了面板）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The link card (see `services/link-card.ts`): the link's site and path
  * (for a link to an element of this board, the element's title and kind),
@@ -13,6 +13,7 @@ import { anchorSubtitle, anchorTitle, NOT_ON_THIS_BOARD } from '@openartifactsai
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { LINK_COPIED_MS, linkAddressParts, linkCardPlace, type LinkCardPlace } from '../lib/link-card.ts';
 import { useBoard } from '../state/board.ts';
+import { useCamera } from '../state/camera.ts';
 import { useLinkCard, type LinkCardView } from '../state/link-card.ts';
 import { copyLinkAddress, editCardLink, hideLinkCard, installLinkCards, openCardLink, returnToLinkText, tabOutOfLinkCard } from '../services/link-card.ts';
 import { Card, ToolButton } from './chrome.tsx';
@@ -29,7 +30,7 @@ export function LinkCard() {
 
 /** The selection bar's box, which the card keeps clear of. */
 function selectionBarBox(): { x: number; y: number; w: number; h: number } | null {
-  const bar = document.querySelector('[data-wb-bar="selection"]');
+  const bar = document.querySelector('.ca-chrome .cc-pop');
   if (!bar) return null;
   const rect = bar.getBoundingClientRect();
   return rect.width === 0 ? null : { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
@@ -51,7 +52,13 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    setPlace(linkCardPlace(card.anchor, { w: element.offsetWidth, h: element.offsetHeight }, { w: window.innerWidth, h: window.innerHeight }, selectionBarBox()));
+    // Placed within the board's own area: the page beside or under it may be a panel's.
+    const area = element.closest('.wb-root')?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const within = <T extends { x: number; y: number }>(box: T): T => ({ ...box, x: box.x - area.x, y: box.y - area.y });
+    const bar = selectionBarBox();
+    const { bottom } = useCamera.getState().insets;
+    const at = linkCardPlace(within(card.anchor), { w: element.offsetWidth, h: element.offsetHeight }, { w: area.width, h: area.height - bottom }, bar && within(bar));
+    setPlace({ ...at, x: at.x + area.x, y: at.y + area.y });
     const shown = address.current;
     setCut(shown !== null && [...shown.children].some((part) => part.scrollWidth > part.clientWidth));
   }, [card]);
@@ -81,6 +88,7 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
       role="group"
       aria-label="链接详情"
       data-wb-link-card=""
+      data-ca-keep=""
       data-side={place?.side}
       className="fixed z-[31] flex max-w-[min(420px,calc(100vw-16px))] items-center gap-1 p-1 pl-3"
       style={style}

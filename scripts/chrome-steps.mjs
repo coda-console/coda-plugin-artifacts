@@ -13,8 +13,6 @@ const BOXES = `(() => {
     page: { w: innerWidth, h: innerHeight }, root: box('#root'), shell: box('#ca-shell'),
     tl: box('.ca-chrome .cc-tl'), tr: box('.ca-chrome .cc-tr'), bar: box('.ca-chrome .cc-bar'), plus: box('.ca-chrome .cc-plus'),
     block: box('.ca-chrome .cc-block'), layer: box('.ca-chrome .cc-layer'), undo: box('.ca-chrome .cc-undo'),
-    // 还没搬进外框的旧底栏。
-    foot: box('.wb-foot'),
   };
 })()`;
 
@@ -49,7 +47,7 @@ export function chromeTools(h) {
     must(!b.shell, '顶上那一行还在', b.shell);
     must(b.tl && b.tr, '左上、右上没画出来', b);
     for (const name of ['tl', 'tr', 'bar', 'plus']) if (b[name]) must(inside(b[name], b.page), `${name} 出了页面`, b);
-    for (const [one, other] of [['tl', 'tr'], ['tl', 'bar'], ['tr', 'bar'], ['tl', 'plus'], ['tr', 'plus'], ['foot', 'bar'], ['foot', 'plus'], ['foot', 'tl'], ['foot', 'tr']]) must(!overlap(b[one], b[other]), `${one} 和 ${other} 压在一起`, b);
+    for (const [one, other] of [['tl', 'tr'], ['tl', 'bar'], ['tr', 'bar'], ['tl', 'plus'], ['tr', 'plus']]) must(!overlap(b[one], b[other]), `${one} 和 ${other} 压在一起`, b);
     must(IOS ? b.plus && !b.bar : b.bar && !b.plus, IOS ? 'iPhone 应该只有右下一颗' : 'Mac 应该有底边那一条', b);
     const small = await ev(`(() => {
       const min = ${IOS ? 44 : 24};
@@ -87,7 +85,6 @@ export function chromeTools(h) {
       must(!overlap(opened.tr, opened.block), '右上那块压在面板上', opened);
       if (opened.bar) must(!overlap(opened.bar, opened.block), '底边那条压在面板上', opened);
     }
-    must(!overlap(opened.foot, opened.block) && !overlap(opened.foot, opened.bar), '旧底栏压在那一块或底边上', opened);
     // 名字那一层和这一块同时开：一层一块。点块里面收层、不收块。
     await click('.ca-chrome .cc-tl [data-opens="name"]');
     await wait('名字那一层开了', '.ca-chrome [data-layer="name"]');
@@ -405,7 +402,7 @@ export async function boardChromeSteps(harness) {
     const ids = await shownIds();
     const id = ids.includes('e4') ? 'e4' : ids[0];
     await mouseClick(await center(`#root [data-wb-id="${id}"]`));
-    const selected = () => tools.has('[aria-label="选区操作"]');
+    const selected = () => tools.has('.ca-chrome .cc-pop button');
     await until('选中了', selected);
     await h.escape();
     await until('先取消选中', async () => !(await selected()));

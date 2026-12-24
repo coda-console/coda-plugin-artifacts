@@ -13,10 +13,10 @@ import type { EffectMarks, ProposalEffectView, TextTools } from '@openartifactsa
 import { DELETED, EFFECT } from './choices.ts';
 import { look } from './editor.ts';
 import { renderMarkdown } from './preview.ts';
-import { markPreview } from './preview-marks.ts';
+import { markPreview, type Say } from './preview-marks.ts';
 
-const setMarks = StateEffect.define<DecorationSet>();
-const markField = StateField.define<DecorationSet>({
+export const setMarks = StateEffect.define<DecorationSet>();
+export const markField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
     let next = value.map(tr.changes);
@@ -75,9 +75,10 @@ class Gone extends WidgetType {
 
 const graphemes = new Intl.Segmenter();
 /** 按下到抬起挪了不到这么多像素算点一下。 */
-const TAP = 4;
+export const TAP = 4;
 
-function decorate(state: EditorState, { added, gaps, cuts, gone, struck }: EffectMarks): DecorationSet {
+/** 把记号画成编辑器里的装饰。`say`：占位上写什么。 */
+export function decorate(state: EditorState, { added, gaps, cuts, gone, struck }: EffectMarks, say: Say = EFFECT.gone): DecorationSet {
   const { doc } = state;
   const out = [];
   for (const [from, to] of added) out.push(Decoration.mark({ class: 'md-new' }).range(from, to));
@@ -90,7 +91,7 @@ function decorate(state: EditorState, { added, gaps, cuts, gone, struck }: Effec
   }
   for (const { at, title, lines } of gone) {
     const below = at < doc.length || doc.length === 0;
-    out.push(Decoration.widget({ widget: new Gone(EFFECT.gone(title, lines)), block: true, side: below ? -1 : 1 }).range(Math.min(at, doc.length)));
+    out.push(Decoration.widget({ widget: new Gone(say(title, lines)), block: true, side: below ? -1 : 1 }).range(Math.min(at, doc.length)));
   }
   for (const at of gaps) {
     const below = at < doc.length || doc.length === 0;

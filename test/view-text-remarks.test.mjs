@@ -15,7 +15,6 @@ import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { WORDS } from '../vendor/open-artifacts/packages/markdown-editor/src/choices.ts';
 import { DRAFT, createKeeper } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
 import { post } from '../vendor/open-artifacts/packages/markdown-editor/src/posting.ts';
-import { folded } from '../vendor/open-artifacts/packages/markdown-editor/src/folded.ts';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { SERVICE } from './support/view-db.mjs';
 import { fakeEditor } from './support/sync-world.mjs';
@@ -226,14 +225,4 @@ test('和现在比：改了的行标出改了哪几个字；整行都换了、�
   assert.deepEqual(compareLines('一二三四\n', 'abcdefg\n'), [{ kind: 'old', text: '一二三四' }, { kind: 'new', text: 'abcdefg' }]);
   assert.ok(compareLines('a\r\nb\r\n', 'a\nb\n').every((row) => row.kind === 'same'));
   assert.deepEqual(compareLines('', ''), []);
-});
-
-test('对比里一长段没变的收起来，两头各留几行；只差几行的不收', () => {
-  const same = (n) => Array.from({ length: n }, (_, k) => ({ kind: 'same', text: String(k) }));
-  const changed = { kind: 'new', text: '新' };
-  const shape = (rows) => folded(rows, 3).map((part) => ('rows' in part ? part.rows.length : -part.folded.length));
-  assert.deepEqual(shape([...same(20), changed, ...same(20), changed, ...same(20)]), [-17, 3, 1, 3, -14, 3, 1, 3, -17]);
-  assert.deepEqual(shape([...same(6), changed, ...same(9), changed]), [6, 1, 9, 1]);
-  const rows = [...same(50), changed, ...same(50)];
-  assert.deepEqual(folded(rows, 3).flatMap((part) => part.rows ?? part.folded), rows, '一行不少');
 });

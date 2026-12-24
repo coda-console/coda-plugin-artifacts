@@ -20,16 +20,21 @@ const ZUSTAND = `data:text/javascript,${encodeURIComponent(`export const create 
   return store;
 };`)}`;
 
+/** 只给名字：画界面的不在 Node 里跑。 */
+const REACT = `data:text/javascript,${encodeURIComponent('const none = () => undefined; export const useEffect = none, useLayoutEffect = none, useState = none, useRef = none, useMemo = none, useCallback = none, useSyncExternalStore = none, createElement = none; export default {};')}`;
+
 /** `stubs`：{ 编辑器里的文件（相对 packages/，不带扩展名）: 模块的源码 }，在这次载入里顶替它。回答 load(文件)。 */
 export function editorSource(stubs = {}) {
   const at = new Map(Object.entries(stubs).map(([file, source]) => [file, `data:text/javascript,${encodeURIComponent(source)}`]));
   const load = async (file) => {
     const hooks = registerHooks({
       resolve(name, context, next) {
+        if (name === 'react') return { url: REACT, format: 'module', shortCircuit: true };
         if (name === 'zustand') return { url: ZUSTAND, format: 'module', shortCircuit: true };
         const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
-        if (match && at.has(`${match[1]}/src/index`)) return { url: at.get(`${match[1]}/src/index`), format: 'module', shortCircuit: true };
-        if (match) return next(new URL(`${match[1]}/src/${match[2] ?? 'index'}.ts`, PACKAGES).href, context);
+        const inside = match && `${match[1]}/src/${match[2] ?? 'index'}`;
+        if (match && at.has(inside)) return { url: at.get(inside), format: 'module', shortCircuit: true };
+        if (match) return next(new URL(`${inside}.ts`, PACKAGES).href, context);
         if (name.startsWith('.') && context.parentURL?.startsWith(PACKAGES.href)) {
           const file = new URL(name, context.parentURL).href.slice(PACKAGES.href.length).replace(/\.tsx?$/, '');
           if (at.has(file)) return { url: at.get(file), format: 'module', shortCircuit: true };

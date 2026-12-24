@@ -19,7 +19,7 @@ import type { CreatePanels } from './tuning.ts';
 const NONE: readonly never[] = [];
 
 export function createTunePanels(host: ProposalsCapability & { text: TextProposals }): CreatePanels {
-  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion }) => {
+  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
     /** 开着的那一块。 */
@@ -30,6 +30,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     const unshelve = host.onChange(() => {
       shelf = host.shelf();
       for (const listener of [...shelved]) listener();
+      listed();
     });
     const effect = createEffectView({
       page,
@@ -210,6 +211,14 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         }, () => shelf);
         const panel = seen?.panels.find((one) => one.thread === thread && !one.adopted);
         return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
+      },
+      panelAt(range) {
+        // 没采纳的排在前面，先认它。
+        const found = shelf?.panels.find((panel) => {
+          const about = rangeOf(panel.thread);
+          return about !== null && about.from <= range.to && about.to >= range.from;
+        });
+        return found ? () => openPanel(found.id) : null;
       },
       collapse() {
         current?.dismiss();
