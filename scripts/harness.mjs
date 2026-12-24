@@ -1847,6 +1847,8 @@ try {
     await mouseClick(await deepCenter(`[data-comment-pin="${thread.id}"]`));
     const card = await placed('点图钉，线程贴着那样东西');
     await shot('near-thread.png');
+    const pan = (deltaX, deltaY) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: 200, deltaX, deltaY }, viewInput());
+    const home = (await seen()).thing;
     // 靠下的批注：气泡往上翻、还是那么高，回话的框不用滚就看得见。手机上本来就贴底。
     if (!IOS) {
       const shape = () => evaluate(viewContext, `(() => {
@@ -1855,16 +1857,15 @@ try {
         const r = card.getBoundingClientRect(), box = card.querySelector('textarea').getBoundingClientRect();
         return { pin: Math.round(pin.getBoundingClientRect().top), height: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), reply: box.top >= r.top && box.bottom <= r.bottom, page: innerHeight };
       })()`);
-      const pan = (deltaY) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: 200, deltaX: 0, deltaY }, viewInput());
       const before = await until('量到气泡', shape);
       const by = before.page - 70 - before.pin;
-      await pan(-by);
+      await pan(0, -by);
       const low = await until('图钉挪到靠下', async () => { const now = await shape(); return now && now.pin > now.page - 160 && now; });
       await sleep(300);
       const after = await shape();
       if (!(Math.abs(after.height - before.height) <= 1 && after.reply && after.top >= 0 && after.bottom <= after.page)) throw new Error(`靠下时气泡变了样：原来 ${JSON.stringify(before)}，现在 ${JSON.stringify(after ?? low)}`);
       await shot('near-low.png');
-      await pan(by);
+      await pan(0, by);
       await until('画面挪回去', async () => Math.abs((await shape())?.pin - before.pin) <= 2);
     }
     await key('Escape', 'Escape', 27);
@@ -1891,6 +1892,14 @@ try {
       }
     }
     await closeList();
+    // 从列表点开会把画面带到那一处：挪回原处，后面的步骤接着用原来的画面。
+    await until('画面挪回原处', async () => {
+      const { thing } = await seen();
+      if (Math.abs(thing.left - home.left) <= 1 && Math.abs(thing.top - home.top) <= 1) return true;
+      await pan(thing.left - home.left, thing.top - home.top);
+      await sleep(200);
+      return false;
+    });
     await comments.setResolved(fileId, thread.id, true);
     return `留话框 ${JSON.stringify(composer.card)}，线程 ${JSON.stringify(card.card)}，都在外框里、不盖住那样东西（${JSON.stringify(composer.thing)}）；收掉再开，半句话还在；截图 ${join(WORK, 'near-composer.png')}`;
   });

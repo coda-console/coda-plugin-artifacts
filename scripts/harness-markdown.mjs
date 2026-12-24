@@ -1992,13 +1992,17 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
     if (!wide) { // 窄的时候列表先收掉，只有气泡
       await fromList(thread);
       await clear(kind);
+      if (kind === '带面板的批注') await shot('bubble-panel');
       await blur();
       await frame.key('Escape');
       return gone();
     }
     for (const [where, focus] of Object.entries(places)) {
       await fromList(thread);
-      if (where === '列表里那一行') await clear(kind);
+      if (where === '列表里那一行') {
+        await clear(kind);
+        if (kind === '带面板的批注') await shot('bubble-panel');
+      }
       await focus();
       await frame.key('Escape');
       await gone().catch(() => { throw new Error(`${kind}，焦点在${where}：Esc 没收掉气泡`); });
@@ -2016,17 +2020,29 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
   try {
     if (wide) await size(760);
     // 开着气泡把引文滚到贴顶、靠右：关闭键不在右上「批注」底下。
-    await open(`${'这一段写得长一些，好让引着的几个字'.slice(0, 17)}落在右上角那里。\n\n${'后面还有很多内容。\n\n'.repeat(60)}`, { shown: null });
+    await open(`这一段写得长一些，多添几个字，好让引着的几个字落在右上角那里。\n\n${'后面还有很多内容。\n\n'.repeat(60)}`, { shown: null });
     const top = await remark('右上角那里', '这里要改');
     await corners();
     await pressMark(top);
     await until('气泡开了', async () => (await cards()).length === 1);
-    await ev(`(() => { const scroller = document.querySelector('.md-source .cm-scroller'), line = document.querySelector('.md-source .cm-line'); scroller.scrollTop += line.getBoundingClientRect().top - 12; })()`);
+    await sleep(600); // 打开时把引文带到眼前的那一下做完了再滚，不然会被它拉回去
+    await ev(`(() => { const scroller = document.querySelector('.md-source .cm-scroller'), line = document.querySelector('.md-source .cm-line'); scroller.scrollTop += line.getBoundingClientRect().top + 6; })()`);
     await sleep(500);
     assert.equal((await cards()).length, 1, '滚到顶上以后气泡没了');
     await clear('引文贴着顶上的批注');
     await shot('bubble-top');
     await fold();
+
+    // 原文删掉了的批注没有引文可贴：停在右上，让开「批注」。
+    const lost = await open(PANEL_DOC);
+    const stray = await remark('影响办公', '这句要不要');
+    await agent(lost, '以往访客可以直接上楼，影响办公。', '以往没有这条规定。');
+    await until('标记收掉', async () => !(await markIds()).includes(stray));
+    await fromList(stray);
+    await clear('原文删掉了的批注');
+    await shot('bubble-lost');
+    await fold();
+    if (await listed()) await closeList();
 
     await open(PANEL_DOC);
     await closes(await remark('影响办公', '能不能短一点'), '普通批注');
@@ -2034,7 +2050,6 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
     const { thread } = await offered(PANEL_DOC, '影响办公');
     await fold();
     await closes(thread, '带面板的批注');
-    await shot('bubble-panel');
     if (wide) { // 列表关着时带面板的气泡在右边一列，从顶上起
       await pressMark(thread);
       await until('气泡开了', async () => (await cards()).length === 1);
@@ -2055,6 +2070,11 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
     await fromList(whole);
     await until('气泡里有面板', async () => (await each('button')).some((label) => label.trim() === '最短'));
     await clear('整份带面板的批注');
+    await shot('bubble-whole-panel');
+    await frame.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await sleep(400);
+    await shot('bubble-whole-panel-dark');
+    await frame.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     await frame.key('Escape');
     await gone();
     if (wide) {
