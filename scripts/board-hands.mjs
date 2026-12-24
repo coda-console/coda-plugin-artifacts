@@ -122,11 +122,7 @@ export function toolHands(h) {
     },
     /** 右上「批注」：全部批注那一块开、关各点一下。 */
     comments: () => click('.ca-chrome .cc-tr [data-id="comments"]'),
-    /** 名字那一层里「显示批注标记」拨一下，再把那一层收起。 */
-    async marks() {
-      await open('name', '.cc-tl');
-      await click(`${layer('name')} [data-id="marks"]`);
-      await noLayer();
-    },
+    /** 右上那颗眼睛点一下：藏、显批注标记。没有可藏的标记又没藏着时它不在，这里会报点不到。 */
+    marks: () => click('.ca-chrome .cc-tr [data-id="marks"]'),
   };
 }

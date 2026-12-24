@@ -111,7 +111,7 @@ export function chromeTools(h) {
     return `停${narrow ? `下面，高 ${opened.block.h}` : '右边 280'}，内容 ${opened.root.w}×${opened.root.h}；一层一块，Esc 先层后块，收了内容回原样`;
   }
 
-  /** 名字那一层：文件名、位置、全部文件、显示批注标记；点旁边收掉。 */
+  /** 名字那一层：文件名、位置、全部文件，没有批注标记的开关（在右上的眼睛上）；点旁边收掉。 */
   async function nameLayer(path) {
     await closeAll();
     await click('.ca-chrome .cc-tl [data-opens="name"]');
@@ -119,20 +119,16 @@ export function chromeTools(h) {
     const seen = await ev(`(() => {
       const layer = document.querySelector('.ca-chrome [data-layer="name"]');
       return { text: layer.innerText, path: layer.querySelector('.cc-head small').textContent, browse: Boolean(layer.querySelector('[data-id="browse"][data-goto]')),
-        marks: layer.querySelector('[data-id="marks"]')?.getAttribute('aria-checked') ?? null };
+        marks: Boolean(layer.querySelector('[data-id="marks"]')) };
     })()`);
-    must(seen.path === path && seen.browse && seen.marks === 'true', '名字那一层里缺东西', seen);
+    must(seen.path === path && seen.browse && !seen.marks, '名字那一层里的东西不对', seen);
     const b = await boxes();
     must(inside(b.layer, b.page) && !overlap(b.layer, b.tl) && !overlap(b.layer, b.tr), '层出了页面或压住左上右上', b);
     await h.shot(`chrome-name.png`);
-    await click('.ca-chrome [data-id="marks"]');
-    await until('批注标记藏起来了', () => ev(`document.querySelector('.ca-chrome [data-id="marks"]')?.getAttribute('aria-checked') === 'false'`));
-    await click('.ca-chrome [data-id="marks"]');
-    await until('批注标记回来了', () => ev(`document.querySelector('.ca-chrome [data-id="marks"]')?.getAttribute('aria-checked') === 'true'`));
     // 点在层外面的画布空处：靠右（层在左上），不碰底下的旧底栏和右下那颗。
     await h.press(b.page.w - 30, Math.round(b.page.h * 0.5));
     await wait('点旁边收掉了', '.ca-chrome [data-layer]', false);
-    return `「${path}」、全部文件、显示批注标记（开关生效），点旁边收掉`;
+    return `「${path}」、全部文件，里面没有批注标记的开关，点旁边收掉`;
   }
 
   return { boxes, has, wait, open, closeAll, corners, comments, nameLayer };
@@ -241,7 +237,7 @@ export function docChromeChecks(h) {
       await shot('chrome-bar');
       return '打字后撤销、重做生效，正文没丢焦点';
     }],
-    ['chrome-name', '左上名字：点开是文件名、位置、全部文件、显示批注标记', async () => {
+    ['chrome-name', '左上名字：点开是文件名、位置、全部文件', async () => {
       await tools.closeAll();
       const name = await open(DOC);
       return tools.nameLayer(name);
@@ -474,7 +470,7 @@ export async function boardChromeSteps(harness) {
     return '色点换了选中、按钮换了字；灰的那颗悬停和读屏都说得出原因';
   });
 
-  await step('chrome-name', '左上名字：点开是文件名、位置、全部文件、显示批注标记', () => tools.nameLayer('sample.board.json'));
+  await step('chrome-name', '左上名字：点开是文件名、位置、全部文件', () => tools.nameLayer('sample.board.json'));
   await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
 
   await step('chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', () => wishDraft(h, reloadView));

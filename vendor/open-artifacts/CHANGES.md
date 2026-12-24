@@ -8,16 +8,30 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-24：外框接线修复
+## 2026-12-24：外框接线修复，没写过的文档打开就是编辑
 
-| 文件（相对 `packages/`） | 改动 |
+路径相对 `packages/`。
+
+| 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 按持有者替换浮层，恢复页签焦点；进旧版收块，右上点开先回现在；修正工具开合、输入法按键、程序滚动与触摸释放。 |
-| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片按自己的挂载注销；组字时 Esc 和输入框的按键留给输入法。 |
-| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 批注草稿跟随手柄更新的框选区域。 |
-| `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 调整提问草稿和发送状态由接线层保存；卸载控件释放拖动，旧控件不操作新面板；方向键和外层快捷键避开组字。 |
-| `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`bottom.ts`、`src/collab/EmptyBoard.tsx` | 链接框与空板提示避开组字键，按当前工具状态开合画笔、形状和图片，接入当前文件的调整草稿。 |
-| `markdown-editor/src/chrome/find.ts`、`markdown-editor/src/main.ts`、`src/{document,tune}.tsx`、`whiteboard-editor/src/main.tsx`、`src/chrome/mount.ts` | 查找按自身挂载清理；两个编辑器接入宿主按文件和会话存储的调整草稿。 |
+| `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 贴着出的那一层按谁放上去的来挂和收，换掉别人时先叫它收尾；切面板名字后焦点还在；进旧版本时收起开着的块，右上点开先回到现在；底边三颗再点的办法；组字时的键不当回车、Esc；程序滚的不算；按着的控件被换掉、触摸被取消都算松手；藏着的时候内容变短、滚不出来了就自己回来。 |
+| `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片只收自己那一张；组字时的 Esc、回车留给输入法。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 拉大圈起来的那一片，写着的字跟着走（`resizeDraft`）。 |
+| `editor-kit/src/collab/{TuneBlock,TuneDock,TunePanel}.tsx`、`editor-kit/src/tune/{body,dock}.ts` | 「想怎么调」里没发的字和批注草稿一样按文件存（`localDrafts`），发出去只清发的那一段；控件拿掉时放开拖动，旧控件动不了新面板；组字时的键不当快捷键。 |
+| `whiteboard-editor/src/chrome/{blocks,tune}.tsx`、`chrome/bottom.ts`、`collab/EmptyBoard.tsx` | 画笔、形状、图片再点的办法；链接那一格、空白板的提示不认组字时的键；接上「想怎么调」的草稿。 |
+| `markdown-editor/src/chrome/find.ts`、`tune.tsx` | 查找只收自己那一层；接上「想怎么调」的草稿。 |
+| `markdown-editor/src/opening.ts`（新）、`document.tsx`、`preview.ts` | 除了标题什么都没写的文档打开就是编辑；人切过预览、编辑的照人的来（只记在这一页里）。 |
+
+## 2026-12-24：「显示批注标记」搬到右上，一颗眼睛
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`icons.ts`、`styles.ts`、`index.ts`、`README.md` | 右上最左加眼睛按钮（睁开／带斜线），名字那一层去掉开关。左上不压右上：名字和那句话挤的时候省略，「重试」留在框里。 |
+| `editor-kit/src/collab/comments.ts` | 从列表点开已经开着的那一条也算点开，藏着的标记回来。 |
+| `markdown-editor/src/chrome/talk.tsx`、`chrome/editor.ts`、`document.tsx`、`main.ts` | 有可藏的标记或正藏着时才交开关。 |
+| `whiteboard-editor/src/chrome/talk.tsx`、`collab/CommentPins.tsx` | 同上；藏起来时只藏标记，开着的气泡留着。 |
 
 ## 2026-12-24：气泡里画面板的那套代码删掉
 
