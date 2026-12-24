@@ -182,7 +182,7 @@ const server = createServer(async (req, res) => {
     if (!body) return res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
     loaded.set(file, body.length);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
-    if (file === FLOAT_ENTRY) return res.end(entryHtml(body, { origin: ORIGIN, session: null, platform: IOS ? 'ios' : 'mac', args: floats.target.args, view: 'float', float: true, limits: true }).replace('<body>', () => `<body>${FASTER()}`));
+    if (file === FLOAT_ENTRY) return res.end(entryHtml(body, { origin: ORIGIN, session: null, platform: IOS ? 'ios' : 'mac', args: floats.target.args, view: 'float', float: true, limits: true, state: kept }).replace('<body>', () => `<body>${FASTER()}`));
     res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: FILE }, limits: true, state: kept }) : body);
   } catch (error) {
     if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
@@ -1097,10 +1097,20 @@ step('采纳了就地退：「还原」那颗换成「撤销」，数、文件�
   await footIs('撤销', '已采纳');
   assert.equal(await valueOf('重力'), '2600');
   await until('文件没动', async () => (await onDisk()).gravity === 2600);
-  await inFloat(() => click(`[role="tab"]:not([data-id="${proposal}"])`));
+  const other = `[role="tab"]:not([data-id="${proposal}"])`;
+  const back = async () => {
+    await inFloat(() => click(`[role="tab"][data-id="${proposal}"]`));
+    await footIs('撤销', '已采纳');
+  };
+  await inFloat(() => click(other));
   await footIs('还原', '采纳');
-  await inFloat(() => click(`[role="tab"][data-id="${proposal}"]`));
-  await footIs('撤销', '已采纳');
+  const theirs = await valueOf('重力');
+  await back();
+  // 换到另一块、还没重画的那一下，手上的旧滑杆又动了：不写到新的那块上。
+  await inFloat(() => ev(`(() => { const thumb = ${DEEP}('[data-tune-panel] [role="slider"]')[0]; document.querySelector(${JSON.stringify(other)}).click(); thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true, composed: true })); })()`));
+  await footIs('还原', '采纳');
+  assert.equal(await valueOf('重力'), theirs, '旧滑杆动了新面板');
+  await back();
   await press('撤销');
   await until('文件回来了', async () => (await onDisk()).gravity === 1800);
 
@@ -1209,6 +1219,16 @@ step('进旧版本：那一块收起、试着的收回、取值留着；浮窗�
   };
   const reading = () => ev(`Boolean(document.querySelector('.tn-page.tn-old'))`);
   const text = await onDisk();
+  // 先在参数页上留半句没发的话：浮窗和参数页共用客户端那一格，它不能把这句盖掉。
+  if (IOS) await click('[data-id="close-block"]');
+  await click('[data-key="coyote"] .tn-name');
+  await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+  await until('写字的框', async () => (await each('textarea', '(node) => node.getRootNode().activeElement === node')).includes(true));
+  await frame.type('再宽一点');
+  await until('存了底', () => JSON.stringify(kept ?? '').includes('再宽一点'));
+  await escape();
+  await until('卡片收了', async () => (await cards()).length === 0);
+  if (IOS) await openPanelFromCorner();
   await look();
   assert.equal(await blockOpen(), false, '那一块没收');
   await seenIs('gravity', 1800);
@@ -1241,6 +1261,15 @@ step('进旧版本：那一块收起、试着的收回、取值留着；浮窗�
   await wordIs('gravity', '1800 → 2500');
   assert.deepEqual(await onDisk(), text);
   assert.deepEqual(await floating.on.evaluate(`__float.calls.filter(([method]) => method === 'state').length`), 0, '浮窗动了留底的那一格');
+  assert.ok(JSON.stringify(kept).includes('再宽一点'), '参数页上写到一半的话没了');
+  if (IOS) await click('[data-id="close-block"]');
+  await click('[data-key="coyote"] .tn-mark.tn-draft');
+  await until('那句还在', async () => (await each('textarea', '(node) => node.value')).includes('再宽一点'));
+  await clear();
+  await escape();
+  await until('清了', () => !kept?.words?.length);
+  if (IOS) await openPanelFromCorner();
+  await seenIs('gravity', 2500);
 });
 
 step(IOS ? '客户端开不出浮窗：底中说一句，面板还在' : WIDTH < 640 ? '客户端开不出浮窗：底中说一句，面板还在' : '客户端开不出浮窗：照旧弹成页内的小窗，能停回去', async () => {
