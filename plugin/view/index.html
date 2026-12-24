@@ -30,23 +30,16 @@
   </head>
   <body>
     <!-- 外壳不画顶栏：左上、右上两块由编辑器里的外框画（editor-kit 的 chrome/），名字和出错的话经 file 能力给它。
-         下面这几样只当数据放着，不显示：路径、保存状态的原话、送达状态、批注发给哪个会话（等批注那一块来画）。 -->
+         下面这几样只当数据放着，不显示：名字、路径、保存状态的原话（诊断和测试台读）。 -->
     <div id="ca-shell">
       <span class="ca-name"></span>
       <span class="ca-path"></span>
       <span class="ca-status"></span>
-      <button class="ca-delivery" type="button" aria-controls="ca-deliveries" hidden></button>
-      <label class="ca-target" hidden><span>发给</span><select aria-label="批注发给哪个会话"></select></label>
     </div>
-    <section id="ca-deliveries" hidden>
-      <header><strong>送达状态</strong><button type="button" data-action="close" aria-label="关闭">✕</button></header>
-      <p class="ca-deliveries-note">会话闲着时不会自己处理批注：到那个会话里发一句话，它就会读到。</p>
-      <ol class="ca-deliveries-list"></ol>
-    </section>
     <div id="ca-bars">
       <div id="ca-gone" hidden><span class="ca-gone-text"></span><button type="button" data-action="reopen">重新打开</button><button type="button" data-action="switch">换一个文件</button></div>
       <div id="ca-leave" hidden><span class="ca-leave-text"></span><span class="ca-leave-choices"></span></div>
-      <div id="ca-reload" hidden><span class="ca-reload-text"></span><button type="button" data-action="reload" hidden>重新载入</button><button type="button" data-action="close-view" hidden>关掉视图</button><button type="button" data-action="switch" hidden>换一个文件</button><button type="button" data-action="dismiss">收起</button></div>
+      <div id="ca-reload" hidden><span class="ca-reload-text"></span><button type="button" data-action="reload" hidden>重新载入</button><button type="button" data-action="switch" hidden>换一个文件</button><button type="button" data-action="dismiss">收起</button></div>
     </div>
     <section id="ca-diagnostics" hidden>
       <header><strong>平台诊断</strong><span class="ca-diag-state"></span><button type="button" data-action="rerun">重新检查</button><button type="button" data-action="transport">传输测试</button><button type="button" data-action="close" aria-label="关闭">✕</button></header>
@@ -71,7 +64,7 @@
       <button type="button" class="ca-entry-retry" hidden>重新读取目录</button>
       <button type="button" class="ca-entry-sample" hidden>新建示例白板</button>
       <ul class="ca-entry-list" aria-label="文件"></ul>
-      <button type="button" class="ca-entry-diagnose">平台诊断</button>
+      <button type="button" class="ca-entry-diagnose">连接和诊断</button>
     </section>
     <div id="root"></div>
   </body>
