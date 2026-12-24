@@ -81,7 +81,7 @@ export function createDocVersions(): DocVersions {
       host.write(found.changes);
       return OLD.done;
     },
-    // 文件没了的照样恢复：正是要把它找回来。
+    // 文件不在了的照样交给模块：恢复不恢复得了、为什么，由它回答。
     async settle() {
       if (host && !(await host.settle())) throw new Error(WORDS.unrestored);
     },
