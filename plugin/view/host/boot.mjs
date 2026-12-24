@@ -129,7 +129,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, go, generation
     if (!current()) return;
     let format, own, ready; // 现在打开的（或正在试的）这一种
     const { meta, ...parts } = await chooseFile({
-      session, path, signal, last, switched,
+      session, path, signal, last, switched, diagnose: trace.diagnose,
       step: boot.step,
       forget: () => boot.step('forget', forget),
       async open(path) {

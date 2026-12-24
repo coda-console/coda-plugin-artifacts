@@ -1,0 +1,19 @@
+// 小图用的 SVG：全用 DOM 接口建，不拼 HTML。颜色经 CSSOM 写，light-dark() 跟着页面的深浅。
+
+/** `attributes` 里的 style 是一张 { CSS 属性: 值 }。 */
+export function svg(tag, { style = {}, ...attributes } = {}, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+  for (const [name, value] of Object.entries(style)) node.style.setProperty(name, value);
+  node.append(...children);
+  return node;
+}
+
+const EDGE = 'light-dark(#b4b4b9, #66666b)';
+
+/** 一张有字的纸：以文字为主的格式用。 */
+export const sheet = () => svg('svg', { viewBox: '0 0 22 28', 'aria-hidden': 'true' },
+  svg('path', { d: 'M1.5 1h13L20.5 7v20h-19z', style: { fill: 'light-dark(#fff, #2b2b2d)', stroke: EDGE, 'stroke-width': '1' } }),
+  svg('path', { d: 'M14.5 1v6h6', style: { fill: 'none', stroke: EDGE, 'stroke-width': '1' } }),
+  svg('path', { d: 'M5 11.5h7', style: { stroke: 'light-dark(#55555a, #c9c9ce)', 'stroke-width': '1.8' } }),
+  svg('path', { d: 'M5 16h11M5 19.5h11M5 23h7', style: { stroke: 'light-dark(#b9b9be, #77777c)', 'stroke-width': '1.2' } }));

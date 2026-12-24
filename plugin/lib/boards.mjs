@@ -1,7 +1,6 @@
 // 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
-//   POST /recent    { session, id? } → { files: [{ path }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的
-//   POST /files     { session, query? } → { files: [{ path, modifiedAt }], truncated?, skipped? }   会话工作目录里能打开的文件（各种格式），最近改过的在前；query 按名字和路径搜（find-files.mjs）
-//   POST /create    { session, title } → { path }          工作目录根下独占新建空白白板
+//   POST /files、/thumbs、/new、/adopt                     「全部文件」这一页的四条：分段列、搜索、缩略图、新建、另存（home.mjs）
+//   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
 //   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；相对工作目录），没有为 null；会话现在的工作目录和记下时不一样、记录里没有工作目录（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的文件（只记一个）：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
@@ -9,13 +8,12 @@
 //   这三个按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
 //   POST /sessions  { session, id } → { sessions, listed, reason? }   检出目录和文件 id 一样的会话（批注发给谁）
 // 打开、读写仍走 files 服务的 /open，由它按缓冲层的规则校验和登记。
-import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { boardText } from './board-format.mjs';
 import { BufferError } from './errors.mjs';
-import { BOARD_EXTENSION, confine, fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
-import { findFiles } from './find-files.mjs';
+import { confine, fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
+import { createHome } from './home.mjs';
 import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
@@ -24,7 +22,7 @@ const RECENT = 3;
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
- * 每次打开、每次写回都重写它。不含 `except`（现在开着的那个）、已经不在的、格式认不得的。
+ * 每次打开、每次写回都重写它。不含 `except`（现在开着的那个）、已经不在的、格式认不得的。回答 [{ path, mtime, size }]。
  */
 export async function recentFiles(state, checkout, { except, limit = RECENT } = {}) {
   const ids = await readdir(join(state, 'files')).catch(() => []);
@@ -42,14 +40,14 @@ export async function recentFiles(state, checkout, { except, limit = RECENT } = 
     try {
       formatOf(meta.path);
       await confine(meta);
-      if (!(await stat(join(checkout, meta.path))).isFile()) continue;
+      const found = await stat(join(checkout, meta.path));
+      if (found.isFile()) files.push({ path: meta.path, mtime: found.mtimeMs, size: found.size });
     } catch {
       continue;
     }
-    files.push({ path: meta.path });
     if (files.length === limit) break;
   }
-  return { files };
+  return files;
 }
 
 /**
@@ -98,28 +96,15 @@ export function boardsHandler(host, sample, state) {
     tail.then(() => tails.get(session) === tail && tails.delete(session));
     return result;
   };
+  const home = createHome({ state });
   const routes = {
+    // 「全部文件」这一页的四条，见 home.mjs。
+    '/files': (body, checkout) => home.files(checkout, body),
+    '/thumbs': (body, checkout) => home.thumbs(checkout, body),
+    '/new': (body, checkout) => home.create(checkout, body),
+    '/adopt': (body, checkout) => home.adopt(checkout, body),
     async '/recent'({ id }, checkout) {
-      return recentFiles(state, checkout, { except: id });
-    },
-    async '/files'({ query = '' }, checkout) {
-      if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
-      return findFiles(checkout, { query });
-    },
-    async '/create'({ title }, checkout) {
-      const name = typeof title === 'string' ? title.trim().replace(/\.board\.json$/, '').trim() : '';
-      if (!name || name.startsWith('.') || /[\\/:\u0000-\u001f]/.test(name) || Buffer.byteLength(name + BOARD_EXTENSION) > 255) {
-        throw new BufferError('invalid', '请输入简短的白板名称，不能以点开头或包含路径分隔符、冒号和控制字符');
-      }
-      const path = name + BOARD_EXTENSION;
-      const text = boardText(new Map([['board/meta', { v: 1, title: name, order: [] }]]));
-      try {
-        await writeFile(join(checkout, path), text, { flag: 'wx' });
-      } catch (error) {
-        if (error.code === 'EEXIST') throw new BufferError('conflict', '已有同名白板，请换个名称');
-        throw new BufferError('unavailable', `无法新建白板（${error.code ?? error.message}）`);
-      }
-      return { path };
+      return { files: await home.named(checkout, await recentFiles(state, checkout, { except: id })) };
     },
     async '/sample'(_, checkout) {
       try {
@@ -155,7 +140,7 @@ export function boardsHandler(host, sample, state) {
     },
   };
   // 这些要先查会话的工作目录。
-  const inWorkspace = new Set(['/recent', '/files', '/create', '/sample']);
+  const inWorkspace = new Set(['/files', '/thumbs', '/new', '/adopt', '/recent', '/sample']);
   return async (request) => {
     const url = new URL(request.url);
     try {

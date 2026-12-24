@@ -7,11 +7,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { boardFormat } from './formats/board.mjs';
 import { formatOf } from './formats/index.mjs';
 
-// 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。BOARD_EXTENSION 只给还按扩展名找白板的 boards.mjs 用。
-export const BOARD_EXTENSION = boardFormat.extensions[0];
+// 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。
 const FILE_ID = /^[0-9a-f]{24}$/;
 
 export const inside = (root, path) => {
@@ -94,7 +92,8 @@ export async function registerFile(host, state, { session, path, only }) {
   return meta;
 }
 
-const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
+/** 文件编号：`checkout` 是真实路径，`rel` 相对它。 */
+export const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
 
 /**
  * 只读历史用：按调用会话的工作目录和路径找登记过的文件，不要求文件还在（删掉了也能读它的版本）。

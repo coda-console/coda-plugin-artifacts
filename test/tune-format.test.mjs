@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
-import { findFiles } from '../plugin/lib/find-files.mjs';
+import { createHome } from '../plugin/lib/home.mjs';
 import { TUNE_BYTES, TUNE_KEYS, tuneFormat } from '../plugin/lib/formats/tune.mjs';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -143,7 +143,7 @@ async function opened(t, text = TEXT) {
   const { id } = await buffer.open({ session: 's1', path: 'feel.tune' });
   const write = (name, value) => buffer.write(id, [{ op: 'set', path: `keys/${name}`, data: { value } }], { actor: 'person', session: 's1' });
   const read = () => readFile(path, 'utf8');
-  return { buffer, id, path, write, read, workspace };
+  return { buffer, id, path, write, read, workspace, state };
 }
 
 test('挂进缓冲层：连着两次写回都保住原样，两边改不同的键自动合，同一个键按文件里的', async (t) => {
@@ -183,10 +183,13 @@ test('挂进缓冲层：不合规的值、超过个数和大小的写入整批�
   assert.equal(await read(), TEXT);
 });
 
-test('首页和文件搜索列出 .tune', async (t) => {
-  const { workspace } = await opened(t);
+test('「全部文件」列出 .tune：叫文件名，搜得到，不能在那里新建', async (t) => {
+  const { workspace, state } = await opened(t);
   await writeFile(join(workspace, 'notes.md'), '# 记\n');
-  const { files } = await findFiles(workspace);
-  assert.deepEqual(files.map((one) => one.path).sort(), ['board.board.json', 'feel.tune', 'notes.md']);
-  assert.deepEqual((await findFiles(workspace, { query: 'feel' })).files.map((one) => one.path), ['feel.tune']);
+  const home = createHome({ state });
+  const { groups } = await home.files(workspace, {});
+  assert.deepEqual(groups.map((one) => [one.format, one.files.map(({ path, title }) => [path, title])]), [['board', [['board.board.json', 'Coda Artifacts 示例白板']]], ['markdown', [['notes.md', '记']]], ['tune', [['feel.tune', 'feel']]]]);
+  assert.deepEqual((await home.files(workspace, { query: 'feel' })).files.map((one) => one.path), ['feel.tune']);
+  assert.match((await home.create(workspace, { name: 'x.tune', format: 'board', dry: true })).reason, /不能新建参数文件/);
+  await assert.rejects(home.create(workspace, { name: 'x', format: 'tune' }), (error) => error.code === 'invalid');
 });

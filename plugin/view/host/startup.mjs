@@ -16,7 +16,7 @@ export const STEPS = {
   shell: '外壳',
   last: '上次打开',
   list: '列出文件',
-  create: '新建白板',
+  create: '新建文件',
   sample: '新建示例白板',
   forget: '清掉上次打开',
   open: '打开文件',

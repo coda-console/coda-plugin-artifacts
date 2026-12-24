@@ -10,6 +10,13 @@
 // - icon：首页列表里的图标，24×24 的一条线（svg path 的 d）；
 // - words：{ file（叫法）, one（「这块白板」） }；
 // - nameOf(path, title)：栏上的名字；titleOf(event)：快照、change 事件里的标题，和标题无关的事件回答 undefined；
+// - home（可选）：「全部文件」这一页（files-page.mjs）要的，没有它就不列在那一页：
+//   - typed：人会打的扩展名（小写，含登记的那个），和适配器的 home.typed 一致；
+//   - label（可选）：这一种在那一页上叫什么（切换、段名），不给就是 words.file；
+//   - look：一段里怎么摆，'cards'（缩略图）或 'rows'（文字行）；
+//   - thumb(data, { small }) → SVG（可选）：画模块算好的缩略图（适配器的 home.thumb）；art() → SVG（可选）：没有缩略图的格式固定的小图。都没有就用 icon；
+//   - create：能在这一页新建（适配器有 home.blank）；sample（可选）：空的时候「看一块示例」那个按钮的字；
+//   - adopts（可选）：里面可能是这种内容的别的扩展名，粘贴这样的路径时问模块（适配器的 home.adopt）；
 // - conflictNotice(event)：外部改动盖过没写回的改动时的提示；
 // - inspect({ path, documents })：打开时记进 trace 的东西；rendered：诊断里「画出来没有」这一项 { id, label, empty, look(trace) → { ok, detail } }。
 import { board } from './board.mjs';

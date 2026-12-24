@@ -27,6 +27,7 @@ export const tune = Object.freeze({
   capabilities: ['params', 'live', 'comments', 'history', 'proposals'],
   icon: 'M4 8h8M18 8h2M4 16h2M12 16h8M12 8a3 3 0 1 0 6 0a3 3 0 1 0-6 0M6 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   words: { file: '参数文件', one: '这份参数文件' },
+  home: { typed: ['.tune'], look: 'rows', label: '参数' },
   nameOf: (path) => path.split('/').pop().replace(/\.tune$/, '') || '参数文件',
   titleOf: () => undefined,
   conflictNotice: (event) => `文件在别处被改了，${event.id ? `参数 ${event.id} ` : ''}留的是文件里的那份。你写的那份在版本历史里`,

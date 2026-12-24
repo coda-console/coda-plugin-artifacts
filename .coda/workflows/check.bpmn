@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 项目检查（加入挂点 check）：开发流程每一块审查前、PR 评审前对一个提交跑一遍，没通过就让调用它的运行失败。
-     依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、测试台默认跑法、测试台 iPhone 尺寸跑法（--ios）。每步各自检出这个提交。
-     测试台要本机的 Google Chrome（/Applications 下，或环境变量 CHROME_PATH），所以那两步写 coda:runsOn="darwin"。
+     依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、测试台默认跑法、测试台 iPhone 尺寸跑法（--ios）、文档测试台、「全部文件」这一页的测试台、参数页的测试台。每步各自检出这个提交。
+     测试台要本机的 Google Chrome（/Applications 下，或环境变量 CHROME_PATH），所以测试台那几步写 coda:runsOn="darwin"。
      两次测试台共用一个浏览器数据目录（.cache/harness/chrome-profile），所以必须串行，不能并行。 -->
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:coda="https://coda.pub/schema/bpmn/1.0"
   id="check-definitions" targetNamespace="https://coda.pub/workflows/coda-artifacts">
@@ -45,7 +45,18 @@ fi</script>
 node scripts/harness-markdown.mjs
 node scripts/harness-markdown.mjs --ios</script>
     </scriptTask>
-    <sequenceFlow id="to-end" sourceRef="harness-markdown" targetRef="end" />
+    <sequenceFlow id="to-harness-files" sourceRef="harness-markdown" targetRef="harness-files" />
+    <scriptTask id="harness-files" name="「全部文件」这一页的测试台" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="5">
+      <script>node scripts/harness-files.mjs</script>
+    </scriptTask>
+    <sequenceFlow id="to-harness-tune" sourceRef="harness-files" targetRef="harness-tune" />
+    <scriptTask id="harness-tune" name="参数页测试台（Mac、窄、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="10">
+      <script>set -e
+node scripts/harness-tune.mjs
+node scripts/harness-tune.mjs --size=320x700
+node scripts/harness-tune.mjs --ios</script>
+    </scriptTask>
+    <sequenceFlow id="to-end" sourceRef="harness-tune" targetRef="end" />
     <endEvent id="end" />
   </process>
 </definitions>

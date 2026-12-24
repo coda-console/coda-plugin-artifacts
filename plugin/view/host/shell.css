@@ -215,171 +215,21 @@ html body #root {
   cursor: pointer;
 }
 
-/* 首页：新建白板、搜索（也收路径）、最近改过的文件。整页自己滚。 */
+/* 首页：里面是「全部文件」（files-page.css，铺满、自己滚）；没画它的时候写一句话。 */
 #ca-entry {
+  position: relative;
   box-sizing: border-box;
   height: calc(100dvh - var(--ca-header-height));
-  overflow-y: auto;
-  padding: calc(16px + var(--ca-top-inset)) max(16px, calc((100% - 640px) / 2)) 16px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: calc(16px + var(--ca-top-inset)) 16px 16px;
   background: var(--ca-card);
   color: var(--ca-fg);
   font: var(--ca-font) / 1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-#ca-entry p {
-  margin: 12px 0;
-  overflow-wrap: anywhere;
-}
-
-#ca-entry .ca-entry-error:empty {
-  display: none;
-}
-
-#ca-entry .ca-entry-reason,
-#ca-entry .ca-entry-error {
-  color: var(--ca-red);
-  white-space: pre-wrap;
-}
-
 #ca-entry .ca-entry-hint {
+  margin: 12px 0;
   color: var(--ca-secondary);
-}
-
-/* 从另一个文件换过来、还没打开：只写正在打开什么（打不开时去掉，照常显示首页）。 */
-#ca-entry[data-opening] > :not(.ca-entry-hint) {
-  display: none;
-}
-
-#ca-entry .ca-entry-create {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-#ca-entry input,
-#ca-entry .ca-entry-new,
-#ca-entry .ca-entry-retry,
-#ca-entry .ca-entry-sample {
-  box-sizing: border-box;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--ca-line);
-  border-radius: 8px;
-  background: var(--ca-card);
-  color: inherit;
-  font: inherit;
-}
-
-#ca-entry input {
-  width: 100%;
-  min-width: 0;
-}
-
-#ca-entry .ca-entry-new,
-#ca-entry .ca-entry-retry,
-#ca-entry .ca-entry-sample {
-  flex: none;
-  cursor: pointer;
-}
-
-#ca-entry .ca-entry-new {
-  color: white;
-  background: #245bc7;
-  border-color: transparent;
-}
-
-#ca-entry .ca-entry-list {
-  margin: 8px -8px 0;
-  padding: 0;
-  list-style: none;
-}
-
-#ca-entry .ca-entry-list button {
-  display: flex;
-  width: 100%;
-  min-height: 36px;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-#ca-entry .ca-entry-list button:hover {
-  background: var(--ca-hover);
-}
-
-#ca-entry .ca-entry-list svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--ca-secondary);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-#ca-entry .ca-entry-name,
-#ca-entry .ca-entry-dir {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 名字先占地方，放不下时先截目录。 */
-#ca-entry .ca-entry-name {
-  flex: 0 1 auto;
-}
-
-#ca-entry .ca-entry-dir {
-  flex: 1 1000 0;
-  min-width: 0;
-  color: var(--ca-secondary);
-  text-align: right;
-}
-
-/* 手机：一行够手指点（44px），目录放到名字下面；输入框 16px，免得 iOS 点进去时放大页面。 */
-@media (max-width: 600px) {
-  #ca-entry input {
-    min-height: 44px;
-    font-size: 16px;
-  }
-  #ca-entry .ca-entry-new,
-  #ca-entry .ca-entry-retry,
-  #ca-entry .ca-entry-sample {
-    min-height: 44px;
-  }
-  #ca-entry .ca-entry-list button {
-    display: grid;
-    min-height: 52px;
-    grid-template-columns: 22px 1fr;
-    align-content: center;
-    gap: 0 10px;
-    font-size: 15px;
-  }
-  #ca-entry .ca-entry-list svg {
-    width: 22px;
-    height: 22px;
-    grid-row: 1 / span 2;
-  }
-  #ca-entry .ca-entry-name:has(+ .ca-entry-dir:empty) {
-    grid-row: 1 / span 2;
-  }
-  #ca-entry .ca-entry-dir {
-    grid-column: 2;
-    font-size: 12px;
-    text-align: left;
-  }
-  #ca-entry .ca-entry-dir:empty {
-    display: none;
-  }
+  overflow-wrap: anywhere;
 }
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：

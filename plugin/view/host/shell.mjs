@@ -154,9 +154,9 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     try {
       const { files } = await call('boards/recent', { session, id: fileId }, { signal });
       if (mine !== asking || signal.aborted) return;
-      recent = files.flatMap(({ path }) => {
+      recent = files.flatMap(({ path, title }) => {
         const kind = formatFor(path);
-        return kind ? [{ path, name: kind.nameOf(path) }] : [];
+        return kind ? [{ path, name: kind.nameOf(path, title) }] : [];
       });
       publish();
     } catch {
@@ -422,7 +422,6 @@ export function mountShell({ trace, session, signal, generation, go = () => {} }
     panel.hidden = false;
     diagnose();
   };
-  document.querySelector('#ca-entry .ca-entry-diagnose')?.addEventListener('click', openDiagnostics, { signal });
   trace.diagnose = openDiagnostics; // 测试台用：打开着文件时页面上没有诊断的按钮
   panel.querySelector('[data-action="rerun"]').addEventListener('click', diagnose);
   panel.querySelector('[data-action="transport"]').addEventListener('click', measureTransport);

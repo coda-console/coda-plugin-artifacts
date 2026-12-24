@@ -160,6 +160,8 @@ export const tuneFormat = Object.freeze({
   extensions: ['.tune'],
   // 能把值推到运行中的画面上（lib/tuning.mjs）：propose 的回答带链接，服务多几条 live 路由。
   live: true,
+  // 里面没有标题，叫文件名；画面读着哪一份由助手写在代码里，所以不给新建。
+  home: { typed: ['.tune'], headBytes: 0, titleOf: () => null },
   labels: { file: '参数文件', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },
   limits: { entities: TUNE_KEYS, documentBytes: TUNE_BYTES },
 

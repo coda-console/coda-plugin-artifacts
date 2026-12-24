@@ -165,7 +165,7 @@ Tiptap 不加表格扩展时，整张表直接没了。
 
 - `FORMATS` 里有 `markdownFormat`；来信的 `editHint` 教助手用读写工具。
 - 协议 `coda-artifacts/text@1`（清单和 `text-tools.mjs` 的 `TEXT_PROTOCOL` 一字不差，测试核对）和技能 `markdown`。
-- 入口：和白板共用会话侧栏的「Artifacts」。首页一张列表（`boards` 服务的 `/files`，能搜）、按格式打开（`/open` 的 `format`）、上次打开不分格式，见 [module-api.md](module-api.md) 第 3、9 节。
+- 入口：和白板共用会话侧栏的「Artifacts」。首页一张列表（`boards` 服务的 `/files`，能搜、能新建）、按格式打开（`/open` 的 `format`）、上次打开不分格式，见 [module-api.md](module-api.md) 第 3、9 节。
 - 走整条路的测试：`test/markdown-flow.test.mjs`。
 - 面板：技能里的写法和试跑脚本，适配器的 `panelGuide`、`proposalHint` 指过去。
 
@@ -179,8 +179,7 @@ Tiptap 不加表格扩展时，整张表直接没了。
 
 剩下的：
 
-1. 版本和缓存占内存的问题解决后才发版（[plan.md](plan.md) 第 4 节）。
-2. 不登记平台的文件查看器：现在一登记就顶掉 Coda 自带的 `.md` 预览。等平台支持「只进打开方式菜单」再说。首页也还不能新建文档。
+- 不登记平台的文件查看器：现在一登记就顶掉 Coda 自带的 `.md` 预览。等平台支持「只进打开方式菜单」再说。
 
 ## 4. 已知的缺口
 

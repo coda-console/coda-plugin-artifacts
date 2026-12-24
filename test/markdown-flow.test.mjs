@@ -41,7 +41,7 @@ test('助手读，人同时打字，助手的写回 stale；读一段不算重�
 
   // 打开入口：列得出；不说要哪种格式时只收白板，说了才打得开文档。
   const listed = await env.svc('POST', '/files', { session: 's1' }, 'boards');
-  assert.ok(listed.body.files.some((one) => one.path === NAME));
+  assert.ok(listed.body.groups.flatMap((group) => group.files).some((one) => one.path === NAME));
   const refused = await env.svc('POST', '/open', { session: 's1', path: NAME });
   assert.deepEqual([refused.status, refused.body.error.code], [400, 'not_board']);
   const opened = await env.svc('POST', '/open', { session: 's1', path: NAME, format: 'markdown' });

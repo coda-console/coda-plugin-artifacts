@@ -1,0 +1,413 @@
+// 「全部文件」这一页单独的测试台：真的模块（boards 服务）、真的页面（view/host/files-page.mjs）、和插件视图一样的内容安全策略。
+//   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
+//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读
+// 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { boardsHandler } from '../plugin/lib/boards.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { launch } from './cdp.mjs';
+import { TYPES, VIEW_POLICY } from './harness-host.mjs';
+
+const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
+const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
+const SHOTS = option('--shots');
+const DIR = option('--dir');
+
+const board = (title, items = [], format = 'open-artifacts-whiteboard') => JSON.stringify({ format, version: 1, title, items }, null, 1);
+const note = (id, x, y, color = 'yellow') => ({ type: 'note', id, x, y, w: 180, h: 180, text: '一', color });
+const EVIL = '<img src=x onerror="document.title=1">';
+const FILES = {
+  '项目/路线图.board.json': board('路线图', [note('a', 0, 0), note('b', 300, 0, 'blue'), { type: 'arrow', id: 'c', from: 'a', to: 'b' }]),
+  '画布.json.board.json': board('画布.json'),
+  '坏的.board.json': '{"title": "半截',
+  '怪名字.board.json': board(EVIL, [note('a', 0, 0, EVIL)]),
+  'README.md': '# 总览 **一**\n',
+  'docs/计划.md': '# 十二月的计划\n',
+  'docs/没有标题.md': '只有正文\n',
+  'docs/说明.md': `# ${EVIL}\n`,
+  'test/fixtures/样本.md': '# 样本文档\n',
+  'skills/a/SKILL.md': '# 技能\n',
+  '导出的.json': board('导出来的', [note('a', 0, 0)], 'open-artifact-whiteboard'),
+  'package.json': '{"name":"x"}\n',
+};
+
+const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-files-')));
+const state = join(root, 'state');
+let workspace = DIR ? await realpath(DIR) : join(root, 'workspace');
+async function fill(files) {
+  workspace = join(root, `workspace-${Math.random().toString(36).slice(2, 8)}`);
+  await mkdir(workspace, { recursive: true });
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(workspace, path)), { recursive: true });
+    await writeFile(join(workspace, path), text);
+  }
+}
+
+const net = { fail: new Set(), wait: null };
+const handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
+const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./host/files-page.css"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
+import { filesPage } from './host/files-page.mjs';
+import { FORMATS } from './host/formats/index.mjs';
+import { pathOfInput } from './host/entry.mjs';
+const three = location.hash.includes('three');
+window.did = { opened: [], failed: [], asked: [] };
+const ask = async (route, body) => {
+  did.asked.push([route, body]);
+  const response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }) });
+  const answer = await response.json();
+  if (!response.ok) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
+  return answer;
+};
+const plain = { ...FORMATS[1], name: 'plain', extensions: ['.note'], words: { file: '便笺', one: '这张便笺' }, home: { typed: ['.note'], look: 'rows', create: true } };
+window.page = filesPage({
+  container: document.getElementById('here'), phone: location.hash.includes('phone'), formats: three ? [...FORMATS, plain] : FORMATS,
+  load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
+  adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), pathOf: pathOfInput,
+  open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
+  failed: (error, retry) => { did.failed.push(error.message); page.say('列不出文件：' + error.message, { label: '再试一次', run: retry }); },
+});
+await page.refresh();
+window.ready = true;
+</script></body></html>`;
+const server = createServer(async (req, res) => {
+  const { pathname } = new URL(req.url, 'http://x');
+  const origin = `http://${req.headers.host}`;
+  const send = (status, type, body) => res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' }).end(body);
+  if (pathname.startsWith('/service/boards/')) {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const route = pathname.slice('/service/boards'.length);
+    if (net.fail.has(route)) return send(503, TYPES['.json'], '{"error":{"code":"unavailable","message":"模块不在"}}');
+    if (net.wait?.route === route) await net.wait.until;
+    const response = await handler(new Request(`http://x${route}`, { method: 'POST', body: Buffer.concat(chunks) }));
+    return send(response.status, TYPES['.json'], await response.text());
+  }
+  if (pathname === '/view/files.html') return send(200, TYPES['.html'], PAGE.replace('POLICY', VIEW_POLICY.replaceAll('coda-view:', origin)));
+  const file = join(PLUGIN, normalize(decodeURIComponent(pathname)));
+  const body = file.startsWith(PLUGIN) ? await readFile(file).catch(() => null) : null;
+  return body ? send(200, TYPES[extname(file)] ?? 'application/octet-stream', body) : send(404, 'text/plain', '');
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}/view/files.html`;
+const chrome = await launch({ args: process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], ...(SHOTS && { scale: 2 }) });
+
+async function until(what, probe, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const answer = await probe();
+    if (answer) return answer;
+    if (Date.now() > end) throw new Error(`没有等到：${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+async function start({ hash = '', ...view }) {
+  const tab = await chrome.page(view);
+  await tab.goto(`${url}#${hash}`);
+  await until('画出来', () => tab.evaluate('Boolean(window.ready)'));
+  const { evaluate } = tab;
+  const text = JSON.stringify;
+  return Object.assign(tab, {
+    all: (selector) => evaluate(`[...document.querySelectorAll(${text(selector)})].filter((one) => one.getClientRects().length).map((one) => one.innerText)`),
+    async tap(selector) {
+      const at = await until(`有 ${selector}`, () => evaluate(`(() => { const one = document.querySelector(${text(selector)}); if (!one) return null; one.scrollIntoView({ block: 'center' }); const box = one.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`));
+      await tab.click(at.x, at.y);
+    },
+    async fill(selector, value) {
+      await evaluate(`document.querySelector(${text(selector)}).focus()`);
+      await evaluate(`document.querySelector(${text(selector)}).select()`);
+      await tab.insert(value);
+    },
+    opened: (count) => until(`打开第 ${count} 个`, async () => { const paths = await evaluate('did.opened'); return paths.length >= count && paths.at(-1); }),
+    pictures: () => until('缩略图都有了答案', () => evaluate('![...document.querySelectorAll(".ca-files-wait")].some((one) => !one.children.length)')),
+    overflow: () => evaluate(`(() => { const box = document.querySelector('.ca-files-scroll'); return box.scrollWidth - box.clientWidth; })()`),
+  });
+}
+const FIND = '.ca-files-find input';
+const NAME = '.ca-files-layer input';
+const SAYS = '.ca-files-foot small';
+const has = (path) => readFile(join(workspace, path), 'utf8').catch(() => null);
+
+const failures = [];
+async function step(name, run) {
+  const began = Date.now();
+  try {
+    await run();
+    console.log(`✓ ${name}（${Date.now() - began} 毫秒）`);
+  } catch (error) {
+    failures.push(name);
+    console.log(`✗ ${name}\n  ${error.stack}`);
+  }
+}
+
+async function steps() {
+  await fill(FILES);
+  let tab = await start({ width: 320, height: 680 });
+  await step('分段列出来：标题当名字，怪标题只是字；缩略图后补，坏的留占位', async () => {
+    assert.deepEqual(await tab.all('h2'), ['白板\n4', '文档\n4']);
+    const names = await tab.all('.ca-files-name');
+    for (const name of ['路线图', '画布', '坏的', EVIL, '总览 一', '十二月的计划', '没有标题']) assert.ok(names.includes(name), `${name}：${names}`);
+    await tab.pictures();
+    assert.deepEqual(await tab.evaluate(`['项目/路线图.board.json', '画布.json.board.json', '坏的.board.json'].map((path) => { const box = document.querySelector('[data-path="' + path + '"] .ca-files-pic'); return [box.className.includes('wait'), box.className.includes('blank'), box.querySelectorAll('svg rect').length]; })`), [[false, false, 2], [false, true, 0], [true, false, 0]]);
+    assert.equal(await tab.evaluate('document.title'), '全部文件');
+    assert.match(await tab.evaluate(`document.querySelector('[data-path="docs/计划.md"]').getAttribute('aria-label')`), /^文档，十二月的计划，\d\d:\d\d$/);
+    assert.equal(await tab.overflow(), 0);
+  });
+  await step('换到「文档」点一篇；其他点开', async () => {
+    await tab.tap('[data-kind="markdown"]');
+    assert.deepEqual([await tab.all('h2'), (await tab.all('.ca-files-card')).length], [[], 0]);
+    await tab.tap('[data-path="docs/计划.md"]');
+    assert.equal(await tab.opened(1), 'docs/计划.md');
+    await tab.tap('.ca-files-more');
+    assert.deepEqual((await tab.all('section ~ .ca-files-row .ca-files-name')).sort(), ['技能', '样本文档']);
+    await tab.tap('[data-kind=""]');
+  });
+  await step('搜索搜得到收起来的，回车打开第一个；清掉回到分段', async () => {
+    await tab.fill(FIND, '样本');
+    await until('搜到', async () => (await tab.all('.ca-files-body .ca-files-name')).join() === '样本文档');
+    assert.deepEqual(await tab.all('.ca-files-name mark'), ['样本']);
+    await tab.key('Enter');
+    assert.equal(await tab.opened(2), 'test/fixtures/样本.md');
+    await tab.tap('.ca-files-clear');
+    await until('回到分段', async () => (await tab.all('h2')).length === 2);
+  });
+  await step('没搜到：给新建，写明存成什么；刚搜出来时回车不建，看见了再按才建', async () => {
+    await tab.fill(FIND, '季度复盘');
+    await tab.key('Enter');
+    await until('给新建', async () => (await tab.all('.ca-files-do .ca-files-name')).length === 2);
+    assert.deepEqual(await tab.all('.ca-files-do .ca-files-sub'), ['存成 季度复盘.board.json', '存成 季度复盘.md']);
+    assert.equal(await has('季度复盘.board.json'), null);
+    await tab.tap('[data-make="季度复盘.md"]');
+    assert.equal(await tab.opened(3), '季度复盘.md');
+    assert.equal(await has('季度复盘.md'), '# 季度复盘\n');
+    await tab.tap('.ca-files-clear');
+    await until('回到分段', async () => (await tab.all('h2')).length === 2);
+  });
+  await step('新建：多打的扩展名去掉，写明存成什么；.md 换成文档；没有的文件夹说没有', async () => {
+    await tab.tap('.ca-files-new');
+    assert.equal(await tab.evaluate('document.activeElement.placeholder'), '名字');
+    await tab.fill(NAME, '登录流程.json');
+    await until('写明存成什么', async () => (await tab.all(SAYS))[0] === '存成 登录流程.board.json');
+    await tab.fill(NAME, 'docs/会议.md');
+    await until('换成文档', async () => (await tab.all('.ca-files-layer .ca-files-on'))[0] === '文档' && (await tab.all(SAYS))[0] === '存成 docs/会议.md');
+    await tab.fill(NAME, '设计/首页');
+    await until('说没有', async () => (await tab.all(SAYS))[0] === '没有 设计 这个文件夹');
+    assert.equal(await tab.evaluate(`document.querySelector('.ca-files-foot button').disabled`), true);
+    await tab.fill(NAME, '登录流程.json');
+    await until('能按', async () => (await tab.all(SAYS))[0] === '存成 登录流程.board.json');
+    await tab.tap('.ca-files-foot button');
+    assert.equal(await tab.opened(4), '登录流程.board.json');
+    assert.equal(JSON.parse(await has('登录流程.board.json')).title, '登录流程');
+    assert.equal(await tab.evaluate(`document.querySelector('.ca-files-layer')`), null);
+  });
+  await step('同名的已经有了：变成「打开它」，不覆盖', async () => {
+    const before = await has('画布.json.board.json');
+    await tab.tap('.ca-files-new');
+    await tab.fill(NAME, '画布');
+    await until('打开它', async () => (await tab.all('.ca-files-foot button'))[0] === '打开它');
+    assert.deepEqual(await tab.all(SAYS), ['已经有 画布.json.board.json']);
+    await tab.key('Enter');
+    assert.equal(await tab.opened(5), '画布.json.board.json');
+    assert.equal(await has('画布.json.board.json'), before);
+  });
+  await step('点旁边、按 Esc 收掉新建，那一下不打开下面的文件', async () => {
+    await tab.tap('.ca-files-new');
+    await tab.tap('[data-path="docs/没有标题.md"]');
+    assert.deepEqual([await tab.evaluate(`document.querySelector('.ca-files-layer')`), await tab.evaluate('did.opened.length')], [null, 5]);
+    await tab.tap('.ca-files-new');
+    await tab.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    assert.equal(await tab.evaluate(`document.querySelector('.ca-files-layer')`), null);
+  });
+  await step('粘贴普通 .json：是白板就另存并打开，再来是「打开它」；不是的说清楚', async () => {
+    const before = await has('导出的.json');
+    await tab.fill(FIND, `"${workspace}/导出的.json"`);
+    await until('给另存', async () => (await tab.all('.ca-files-do')).join() === '存成白板并打开\n另存成 导出的.board.json，原来的文件不动');
+    await tab.tap('.ca-files-do');
+    assert.equal(await tab.opened(6), '导出的.board.json');
+    assert.deepEqual([JSON.parse(await has('导出的.board.json')).title, await has('导出的.json')], ['导出来的', before]);
+    await tab.fill(FIND, './导出的.json');
+    await until('打开它', async () => (await tab.all('.ca-files-do .ca-files-name')).includes('打开它'));
+    await tab.fill(FIND, 'package.json');
+    await until('说清楚', async () => (await tab.all('.ca-files-no')).join() === 'package.json 不是白板，打不开');
+    assert.deepEqual(await tab.all('.ca-files-do'), []);
+    await tab.fill(FIND, '没有这个.json');
+    await until('照常给新建', async () => (await tab.all('.ca-files-do .ca-files-sub')).join() === '存成 没有这个.board.json');
+  });
+  await step('写明路径：正好是它的排第一，回车打开；列表里没有的在最上面给「打开 …」；打不开写明原因，再打字收起', async () => {
+    await writeFile(join(workspace, 'docs/README.md'), '# 新的\n');
+    for (const [n, typed] of ['README.md', `"${workspace}/README.md"`, `file://${workspace}/README.md`].entries()) {
+      await tab.fill(FIND, typed);
+      await tab.key('Enter');
+      assert.equal(await tab.opened(7 + n), 'README.md', typed);
+    }
+    await mkdir(join(workspace, 'a/x/docs'), { recursive: true });
+    await writeFile(join(workspace, 'a/x/docs/计划.md'), '# 深的\n');
+    await tab.evaluate("did.bad = 'x/docs/计划.md'");
+    await tab.fill(FIND, 'x/docs/计划.md');
+    await until('两行', async () => (await tab.all('.ca-files-body .ca-files-name')).join() === '打开 x/docs/计划.md,深的');
+    await tab.key('Enter');
+    await until('写明原因', async () => (await tab.all('.ca-files-fault')).join() === '打不开：坏了');
+    await tab.fill(FIND, '计划');
+    await until('收起', async () => (await tab.all('.ca-files-fault')).length === 0);
+    await rm(join(workspace, 'a'), { recursive: true });
+    await rm(join(workspace, 'docs/README.md'));
+  });
+  await step('列不出来交给调用方，再试一次就好；缩略图要不到不报错', async () => {
+    net.fail.add('/files').add('/thumbs');
+    await tab.evaluate(`document.querySelector('${FIND}').value = ''; page.refresh()`);
+    assert.deepEqual([await tab.evaluate('did.failed'), await tab.all('.ca-files-note')], [['模块不在'], ['列不出文件：模块不在\n再试一次']]);
+    net.fail.clear();
+    await tab.tap('.ca-files-note button');
+    await until('列出来了，那句原因收掉', () => tab.evaluate(`document.querySelector('.ca-files-note[role="status"]').hidden && Boolean(document.querySelector('[data-path]'))`));
+    assert.deepEqual(tab.problems.filter((one) => !/503/.test(one)), []);
+    await tab.close();
+    net.fail.add('/thumbs');
+    tab = await start({ width: 760, height: 680 });
+    await tab.pictures();
+    net.fail.clear();
+    assert.ok((await tab.evaluate(`document.querySelectorAll('.ca-files-wait').length`)) >= 4);
+    await tab.tap('[data-path="项目/路线图.board.json"]');
+    assert.deepEqual([await tab.opened(1), await tab.overflow(), (await tab.all('.ca-files-note')).length], ['项目/路线图.board.json', 0, 0]);
+    await tab.close();
+  });
+  await step('缩略图还没到时列表就能点', async () => {
+    let release;
+    net.wait = { route: '/thumbs', until: new Promise((resolve) => { release = resolve; }) };
+    tab = await start({ width: 320, height: 680 });
+    await tab.tap('[data-path="README.md"]');
+    assert.equal(await tab.opened(1), 'README.md');
+    release();
+    net.wait = null;
+    await until('缩略图补上', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-pic svg rect'))`));
+    assert.deepEqual(tab.problems, []);
+    await tab.close();
+  });
+  await step('手机：点按够大，手指一拖收键盘，不横着超出', async () => {
+    tab = await start({ width: 390, height: 780, mobile: true, hash: 'phone' });
+    const small = await tab.evaluate(`[...document.querySelectorAll('.ca-files button')].filter((one) => one.getClientRects().length).map((one) => { const after = getComputedStyle(one, '::after'); const more = after.content === 'none' || after.position !== 'absolute' ? 0 : -2 * Math.min(0, parseFloat(after.top) || 0); return [one.innerText, one.getBoundingClientRect().height + more]; }).filter(([, height]) => height < 44)`);
+    assert.deepEqual(small, []);
+    await tab.evaluate(`document.querySelector('${FIND}').focus()`);
+    for (const [type, points] of [['touchStart', [{ x: 200, y: 500 }]], ['touchMove', [{ x: 200, y: 440 }]], ['touchMove', [{ x: 200, y: 380 }]], ['touchEnd', []]]) await tab.call('Input.dispatchTouchEvent', { type, touchPoints: points });
+    assert.equal(await tab.evaluate(`document.activeElement === document.querySelector('${FIND}')`), false);
+    assert.equal(await tab.overflow(), 0);
+    await tab.close();
+  });
+  await step('多登记一种格式：不改这一页就有它的段、小图和新建；三种以上最上面有「最近」', async () => {
+    const off = registerFormat({ name: 'plain', extensions: ['.note'], labels: { file: '便笺' }, home: { typed: ['.note'], headBytes: 100, titleOf: (text) => text.split('\n')[0] || null, blank: (title) => `${title}\n` } });
+    try {
+      await writeFile(join(workspace, '想法.note'), '第一行就是标题\n');
+      tab = await start({ width: 320, height: 680, hash: 'three' });
+      assert.deepEqual((await tab.all('h2')).map((one) => one.split('\n')[0]), ['最近', '白板', '文档', '便笺']);
+      assert.ok(await tab.evaluate(`Boolean(document.querySelector('[data-section="plain"] [data-path="想法.note"] svg'))`));
+      await tab.tap('.ca-files-new');
+      await tab.fill(NAME, '新想法.note');
+      await until('存成便笺', async () => (await tab.all(SAYS))[0] === '存成 新想法.note');
+      await tab.key('Enter');
+      assert.deepEqual([await tab.opened(1), await has('新想法.note')], ['新想法.note', '新想法\n']);
+      assert.deepEqual(tab.problems, []);
+    } finally {
+      off();
+      await tab.close();
+    }
+  });
+  await step('参数文件：这一段叫「参数」，文字行、文件名当名字；新建里没有它，打它的名字说不能建', async () => {
+    await fill({ '路线图.board.json': FILES['画布.json.board.json'], 'game/feel.tune': '{"gravity":1800}\n' });
+    tab = await start({ width: 320, height: 680 });
+    assert.deepEqual(await tab.all('.ca-files-kinds button'), ['全部', '白板', '参数']);
+    assert.deepEqual((await tab.all('[data-section="tune"] h2, [data-section="tune"] .ca-files-name, [data-section="tune"] .ca-files-path')).map((one) => one.replace(/\n/g, '')), ['参数1', 'feel', 'game/feel.tune']);
+    await tab.tap('.ca-files-new');
+    assert.deepEqual(await tab.all('.ca-files-layer [data-kind]'), ['白板', '文档']);
+    await tab.fill(NAME, 'x.tune');
+    await until('说不能新建', async () => (await tab.all(SAYS))[0] === '不能新建参数文件');
+    await tab.evaluate(`document.querySelector('${NAME}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await tab.tap('[data-path="game/feel.tune"]');
+    assert.equal(await tab.opened(1), 'game/feel.tune');
+    assert.deepEqual(tab.problems, []);
+    await tab.close();
+  });
+  await step('一个文件都没有：两个新建、看一块示例', async () => {
+    await fill({});
+    tab = await start({ width: 320, height: 680 });
+    assert.deepEqual(await tab.all('.ca-files-zero p, .ca-files-zero button'), ['这里还没有白板和文档', '新建白板', '新建文档', '看一块示例', '连接和诊断']);
+    await tab.tap('[data-create="markdown"]');
+    assert.deepEqual(await tab.all('.ca-files-layer .ca-files-on'), ['文档']);
+    await tab.evaluate(`document.querySelector('${NAME}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await tab.tap('[data-sample]');
+    assert.equal(await tab.opened(1), 'sample.board.json');
+    assert.deepEqual(tab.problems, []);
+    await tab.close();
+  });
+}
+
+async function shots() {
+  await mkdir(SHOTS, { recursive: true });
+  if (!DIR) await fill(FILES);
+  const full = workspace;
+  const views = { 320: { width: 320, height: 680 }, 760: { width: 760, height: 680 }, iPhone: { width: 390, height: 720, mobile: true, hash: 'phone' } };
+  const save = async (tab, name) => writeFile(join(SHOTS, `${name}.png`), await tab.screenshot());
+  for (const [size, view] of Object.entries(views)) {
+    for (const dark of [false, true]) {
+      const tab = await start({ ...view, dark });
+      await tab.pictures();
+      await save(tab, `${size}${dark ? '-深色' : ''}`);
+      if (!dark) {
+        await tab.tap('.ca-files-new');
+        await tab.fill(NAME, '登录流程.json');
+        await until('写明存成什么', async () => /^存成/.test((await tab.all(SAYS))[0] ?? ''));
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await save(tab, `${size}-新建`);
+        await tab.evaluate(`document.querySelector('${NAME}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        for (const [name, query] of [['搜索', 'readme'], ['搜不到', '季度复盘']]) {
+          await tab.fill(FIND, query);
+          await until(name, () => tab.evaluate(`Boolean(document.querySelector('.ca-files-body ${name === '搜索' ? 'mark' : '.ca-files-do'}'))`));
+          await tab.pictures();
+          await save(tab, `${size}-${name}`);
+        }
+        // 写明的路径列表里没有，打开又没成：最上面一行「打开 …」，搜索框下写着原因。
+        await tab.evaluate("did.bad = 'node_modules/x/README.md'");
+        await tab.fill(FIND, 'node_modules/x/README.md');
+        await until('给「打开 …」', async () => ((await tab.all('.ca-files-body .ca-files-name'))[0] ?? '').startsWith('打开 '));
+        await tab.key('Enter');
+        await until('写明原因', async () => (await tab.all('.ca-files-fault')).length > 0);
+        await save(tab, `${size}-打不开`);
+        await tab.tap('.ca-files-clear');
+        await until('回到分段', async () => (await tab.all('h2')).length > 0);
+        const height = await tab.evaluate(`document.querySelector('.ca-files-scroll').scrollHeight`);
+        await tab.call('Emulation.setDeviceMetricsOverride', { width: view.width, height, deviceScaleFactor: 0, mobile: Boolean(view.mobile) });
+        await tab.tap('.ca-files-more').catch(() => {});
+        await tab.pictures();
+        await tab.evaluate(`document.activeElement.blur()`);
+        await save(tab, `${size}-整页`);
+      }
+      await tab.close();
+    }
+    net.fail.add('/thumbs');
+    const none = await start(view);
+    await none.pictures();
+    await save(none, `${size}-没有缩略图`);
+    await none.close();
+    net.fail.clear();
+    await fill({});
+    const empty = await start(view);
+    await save(empty, `${size}-空的`);
+    await empty.close();
+    workspace = full;
+  }
+}
+
+try {
+  await (SHOTS ? shots() : steps());
+} finally {
+  await chrome.close();
+  server.close();
+  await rm(root, { recursive: true, force: true });
+}
+if (failures.length > 0) {
+  console.log(`${failures.length} 步没过`);
+  process.exitCode = 1;
+}

@@ -1079,18 +1079,18 @@ try {
   const waitSaved = () => until('栏上显示「已保存」', async () => (await statusText()) === '已保存' && '已保存', 5000)
     .catch(async (error) => { throw new Error(`${error.message}（现在是「${await statusText()}」）`); });
 
-  // 入口：临时工作目录是空的，视图显示提示和「新建示例白板」；点它，模块写出 sample.board.json，视图打开它。
+  // 入口：临时工作目录是空的，视图显示提示和「看一块示例」；点它，模块写出 sample.board.json，视图打开它。
   await step('entry-empty', '入口：工作目录里没有白板时新建示例白板并打开', async () => {
-    const hint = await until('入口显示提示和「新建示例白板」', () => evaluate(viewContext, `(() => {
-      const entry = document.getElementById('ca-entry'), sample = entry.querySelector('.ca-entry-sample');
-      return !entry.hidden && !sample.hidden && entry.querySelector('.ca-entry-hint').textContent;
+    const hint = await until('入口显示提示和「看一块示例」', () => evaluate(viewContext, `(() => {
+      const entry = document.getElementById('ca-entry'), sample = entry.querySelector('[data-sample]');
+      return !entry.hidden && sample && entry.querySelector('.ca-files-zero p').textContent;
     })()`)).catch(async (error) => { throw new Error(`${error.message}；入口现在是：${await evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '（隐藏）' : '') + innerText)(document.getElementById('ca-entry'))")}`); });
-    await mouseClick(await center('#ca-entry .ca-entry-sample'));
+    await mouseClick(await center('#ca-entry [data-sample]'));
     await until('编辑器打开了 sample.board.json', () => evaluate(viewContext, "document.getElementById('ca-entry').hidden && document.querySelector('#ca-shell .ca-path').textContent === 'sample.board.json'"));
     fileId = (await buffer.open({ session: SESSION, path: 'sample.board.json' })).id;
     await waitRendered();
     if ((await readFile(SAMPLE_FILE, 'utf8')) !== fixtureText) throw new Error('写出的 sample.board.json 和示例不一样');
-    return `提示「${hint}」；点「新建示例白板」后工作目录里有了 sample.board.json（与示例一致），编辑器画出 ${fixtureItems} 个元素，栏上「${await statusText()}」`;
+    return `提示「${hint}」；点「看一块示例」后工作目录里有了 sample.board.json（与示例一致），编辑器画出 ${fixtureItems} 个元素，栏上「${await statusText()}」`;
   });
   await sleep(1000);
   const shot = async (name) => {
@@ -2208,21 +2208,21 @@ try {
     await until('清掉了上次打开', async () => (await lastOpened()) === null);
     return `首页：${(await entryText()).replace(/\s+/g, ' ')}；页面没有重新载入，模块里这个会话的「上次打开」已清掉`;
   });
-  // 按路径打开：先输入工作目录外的、不是白板的，都写明原因；再粘贴带引号的绝对路径，打开 notes/second.board.json。
+  // 按路径打开：先输入工作目录外的、不是白板的，一个写明原因、一个说没有找到；再粘贴带引号的绝对路径，打开 notes/second.board.json。
   const SECOND = join(WORKSPACE, 'notes', 'second.board.json');
   const typePath = async (text) => {
-    await evaluate(viewContext, "document.querySelector('#ca-entry .ca-entry-path').value = ''");
-    await mouseClick(await center('#ca-entry .ca-entry-path'));
+    await evaluate(viewContext, "document.querySelector('#ca-entry .ca-files-find input').value = ''");
+    await mouseClick(await center('#ca-entry .ca-files-find input'));
     await cdp.send('Input.insertText', { text }, page);
-    await until(`输入框里是「${text}」`, () => evaluate(viewContext, `document.querySelector('#ca-entry .ca-entry-path').value === ${JSON.stringify(text)}`));
+    await until(`输入框里是「${text}」`, () => evaluate(viewContext, `document.querySelector('#ca-entry .ca-files-find input').value === ${JSON.stringify(text)}`));
     await key('Enter', 'Enter', 13);
   };
   const entryError = (word) => until(`入口写明「${word}」`, async () => {
-    const text = await evaluate(viewContext, "document.querySelector('#ca-entry .ca-entry-error').textContent");
+    const text = await evaluate(viewContext, "document.querySelector('#ca-entry .ca-files-fault').textContent");
     return text.includes(word) && text;
   });
   let secondId = null;
-  await step('open-by-path', '按路径打开：工作目录外的、不是白板的写明原因；带引号的绝对路径能打开', async () => {
+  await step('open-by-path', '按路径打开：工作目录外的写明原因，打不开的格式说没有找到；带引号的绝对路径能打开', async () => {
     await mkdir(join(WORKSPACE, 'notes'));
     const second = JSON.parse(fixtureText);
     Object.assign(second.items.find((item) => item.id === 'e1'), { id: 'second-title', text: '第二块白板独有标题' });
@@ -2233,7 +2233,7 @@ try {
     await typePath(outsideFile);
     const outside = await entryError('不在会话的工作目录之内').finally(() => rm(outsideFile, { force: true }));
     await typePath('notes/todo.txt');
-    const notBoard = await entryError('只能打开 .board.json、.md、');
+    const notBoard = await until('写明没有找到', () => evaluate(viewContext, "document.querySelector('.ca-files-no')?.textContent === '没有找到「notes/todo.txt」' && '没有找到'"));
     await typePath(`"${SECOND}"`);
     await until('编辑器打开了 notes/second.board.json', () => evaluate(viewContext, "document.getElementById('ca-entry').hidden && document.querySelector('#ca-shell .ca-path').textContent === 'notes/second.board.json'"))
       .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
@@ -2274,8 +2274,8 @@ try {
         try {
           await switchContext(OTHER);
           await until('读取失败时显示原因与重试按钮，不误报为空', () => evaluate(viewContext, `
-            document.querySelector('.ca-entry-hint').innerText.includes('测试台无法读取目录') &&
-            !document.querySelector('.ca-entry-retry').hidden && document.querySelector('.ca-entry-sample').hidden`));
+            document.querySelector('.ca-files-note[role="status"]')?.innerText.includes('测试台无法读取目录') &&
+            document.querySelector('.ca-files-note button').getClientRects().length > 0 && !document.querySelector('[data-sample]')`));
         } finally {
           net.refuseList = false;
         }
@@ -2286,9 +2286,11 @@ try {
             await writeFile(join(dir, `${i}.board.json`), '{}');
             await utimes(join(dir, `${i}.board.json`), new Date(0), new Date(0));
           }));
-          await mouseClick(await center('#ca-entry .ca-entry-retry'));
-          await until('重试后列出最近的 50 个', () => evaluate(viewContext, `
-            document.querySelectorAll('.ca-entry-list button').length === 50 && document.querySelector('.ca-entry-hint').hidden`));
+          await mouseClick(await center('#ca-entry .ca-files-note button'));
+          await until('重试后列出来', () => evaluate(viewContext, "Boolean(document.querySelector('.ca-files-kinds')) && document.querySelectorAll('.ca-files-card').length > 0"));
+          await evaluate(viewContext, "document.querySelector('.ca-files-kinds:not([hidden]) [data-kind=\"board\"], .ca-files [data-all=\"board\"]')?.click()");
+          await until('只列最近的 50 个', () => evaluate(viewContext, `
+            document.querySelectorAll('.ca-files-card').length === 50 && document.querySelector('.ca-files-note[role="status"]').hidden`));
         } finally {
           await rm(dir, { recursive: true, force: true });
         }
@@ -2298,9 +2300,11 @@ try {
         !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
         !document.querySelector('.ca-chrome') && !!document.querySelector('[data-path="sample.board.json"]')`));
       await step('entry-create', '已有白板时也能新建并打开一块空白板', async () => {
-        await mouseClick(await center('#ca-entry .ca-entry-title'));
+        await mouseClick(await center('#ca-entry .ca-files-new'));
+        await until('名字框得了焦点', () => evaluate(viewContext, "document.activeElement?.placeholder === '名字'"));
         await cdp.send('Input.insertText', { text: '新项目' }, viewInput());
-        await mouseClick(await center('#ca-entry .ca-entry-new'));
+        await until('写明存成什么', () => evaluate(viewContext, "document.querySelector('.ca-files-foot small').textContent === '存成 新项目.board.json'"));
+        await mouseClick(await center('#ca-entry .ca-files-foot button'));
         await until('新白板已打开', () => evaluate(viewContext, `
           document.getElementById('ca-entry').hidden && document.querySelector('.ca-chrome .cc-tl .cc-name')?.textContent === '新项目' &&
           document.querySelector('.ca-path').textContent === '新项目.board.json' && __codaArtifacts.sync?.connected`));
@@ -2459,11 +2463,10 @@ try {
     viewContext = await findView(stale);
     await recordPointer(viewContext);
     const reason = await until('入口写明上次的白板打不开', async () => {
-      const seen = await evaluate(viewContext, "({ entry: !document.getElementById('ca-entry').hidden, reason: document.querySelector('#ca-entry .ca-entry-reason').textContent, listed: Boolean(document.querySelector('#ca-entry [data-path=\"sample.board.json\"]')) })");
+      const seen = await evaluate(viewContext, "({ entry: !document.getElementById('ca-entry').hidden, reason: document.querySelector('#ca-entry .ca-files-fault')?.textContent ?? '', listed: Boolean(document.querySelector('#ca-entry [data-path=\"sample.board.json\"]')) })");
       return seen.entry && seen.listed && seen.reason.includes('上次打开的 notes/second.board.json 打不开') && seen.reason;
     }).catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
-    const last = await lastOpened();
-    if (last !== null) throw new Error(`打不开的「上次打开」没清掉：${last}`);
+    await until('清掉了上次打开', async () => (await lastOpened()) === null);
     await mouseClick(await center('#ca-entry [data-path="sample.board.json"]'));
     await waitRendered();
     await until('事件流连上了', async () => (await sync()).connected);
@@ -2684,8 +2687,8 @@ try {
   // 对照表那一步的样本里有一段视频，编号是假的（这里没有真的视频可放），页面会去取它。
   const SAMPLE_VIDEO = `/_blob/${'0'.repeat(32)}`;
   const foreign = requests.filter((p) => !(p === '/' || p === SAMPLE_VIDEO || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引）。
-  const SHARED = ['errors.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引）。
+  const SHARED = ['errors.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({
