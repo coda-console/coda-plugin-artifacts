@@ -369,10 +369,7 @@ const checks = [];
 const check = (id, title, run) => checks.push({ id, title, run });
 // 有些东西还没搬进界面外框，查它们的几项先跳过。哪一路搬过来了，改到新位置、从这里删掉。
 const WAITING = {
-  // 手机上这几项要点的地方还在旧的底部面板里，被外框的底边压着。
-  批注: ['polish-aside', ...(IOS ? ['remarks'] : [])],
-  调整: IOS ? ['panel-preview'] : [],
-  旧版本: IOS ? ['versions'] : [],
+  批注: ['polish-aside'],
 };
 const SKIPPED = new Map(Object.entries(WAITING).flatMap(([lane, ids]) => ids.map((id) => [id, lane])));
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -1042,7 +1039,9 @@ check('home-switch', '标题下拉里「换一个文件」：没存完先问，�
   await boardShown('home/docs/用户旅程.board.json');
   await saved();
   await click('.ca-chrome .cc-tl [data-opens="name"]');
-  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].map((one) => one.dataset.id)`), ['panel', 'browse', 'marks']);
+  // 白板的名字那一层：上面列着版本，下面是两条动作。
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions')).map((one) => one.dataset.id)`), ['browse', 'marks']);
+  await until('列着这块白板的版本', () => ev(`document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-versions [data-id]').length > 0`));
   await shot('switch-1-board');
   await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
   await homeAgain();
@@ -1235,6 +1234,7 @@ check('looks', '样子：编辑和预览，深浅色；点按区够大，没有�
   await pressMark((await markIds())[0]);
   await sleep(300);
   await shot('preview-mark-dark');
+  if (IOS) await fold(); // 手机上气泡开着时底下不摆别的
   await mode('编辑');
   // 后面的检查照浅色跑。
   await ev(`for (const name of ['background', 'card', 'foreground', 'secondary', 'separator', 'hover']) document.documentElement.style.removeProperty('--coda-' + name)`);
@@ -1243,17 +1243,12 @@ check('looks', '样子：编辑和预览，深浅色；点按区够大，没有�
 
 if (!IOS) check('narrowed', '旁边停着东西、文档被挤窄：和窗口真的那么窄排得一样', async () => {
   await open(SAMPLE);
-  await menu('版本历史');
-  await until('版本列表', () => ev(`Boolean(document.querySelector('.md-versions'))`));
-  // 窗口窄时外壳的栏高一些、页面矮一些：高度按占页面多少比。
   const look = () => settled(`() => {
-    const home = document.getElementById('root').getBoundingClientRect();
-    const list = document.querySelector('.md-versions').getBoundingClientRect();
     const pads = ['.md-source .cm-line', '.md-preview'].map((one) => { const { paddingLeft, paddingRight } = getComputedStyle(document.querySelector(one)); return [paddingLeft, paddingRight]; });
-    return { line: document.querySelector('.md-source .cm-line').getBoundingClientRect().width, pads, mark: getComputedStyle(document.querySelector('.md-page')).getPropertyValue('--md-mark-right'), list: [list.left - home.left, home.right - list.right, home.bottom - list.bottom, Math.round((list.height + 16) / home.height * 20) / 20] };
+    return { line: document.querySelector('.md-source .cm-line').getBoundingClientRect().width, pads, mark: getComputedStyle(document.querySelector('.md-page')).getPropertyValue('--md-mark-right') };
   }`);
   const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
-  const home = (width) => ev(`document.getElementById('root').style.width = ${JSON.stringify(width ? `${width}px` : '')}`);
+  const home = (width) => ev(`document.getElementById('root').style.maxWidth = ${JSON.stringify(width ? `${width}px` : '')}`);
   const seen = {};
   try {
     for (const width of [900, 899, 760, 759, 620, 619, 480]) {
@@ -1270,8 +1265,7 @@ if (!IOS) check('narrowed', '旁边停着东西、文档被挤窄：和窗口真
     await home(null);
   }
   const pads = Object.values(seen).map((one) => one.pads[0].join('/'));
-  assert.deepEqual([new Set(pads).size > 2, seen[760].list[0] > 300, seen[759].list[0]], [true, true, 8], '分档没有起作用');
-  await menu('版本历史');
+  assert.ok(new Set(pads).size > 2, `分档没有起作用：${pads}`);
   return Object.entries(seen).map(([width, one]) => `${width}：${one.pads[0].join('/')}`).join('，');
 });
 
@@ -1284,11 +1278,14 @@ async function write(words) {
   await until('写字的框', () => each('textarea', '(node) => node.getRootNode().activeElement === node').then((all) => all.includes(true)));
   await frame.type(words);
 }
+/** 贴着选中的那一条里的一颗。 */
+const POP = '.ca-chrome .cc-pop:not([hidden])';
+const say = () => click(`${POP} [data-id="say"]`);
 /** 选中 `found`，写一条批注发出去，收起气泡。回答线程编号。 */
 async function remark(found, words, within) {
   const had = new Set(await markIds());
   await pick(found, within);
-  await click('.md-begin');
+  await say();
   await write(words);
   await click('[data-cds-part=send]');
   const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
@@ -1308,10 +1305,33 @@ async function menu(label) {
   if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
   if (label === '全部批注') return click('.ca-chrome .cc-tr [data-id="comments"]');
   await click('.ca-chrome .cc-tl [data-opens="name"]');
-  const id = { 版本历史: 'panel', 换一个文件: 'browse', 隐藏批注标记: 'marks' }[label];
+  const id = { 换一个文件: 'browse', 隐藏批注标记: 'marks' }[label];
   await click(`.ca-chrome [data-layer="name"] [data-id="${id}"]`);
   if (label === '隐藏批注标记') await frame.key('Escape'); // 开关不收层
 }
+/** 名字那一层里的版本，新的在前：点开、收起。 */
+async function versionRows(count = 2) {
+  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  const rows = await until('版本列出来', async () => { const all = await each('.ca-chrome [data-layer="name"] .cc-versions button'); return all.length >= count && all; });
+  await frame.key('Escape');
+  await until('收起来了', () => ev(`!document.querySelector('.ca-chrome [data-layer]')`));
+  return rows;
+}
+/** 名字那一层里点一版：`nth` 照列表的顺序，0 是现在，-1 是最早的。等到正文换成它（点现在的就等到收掉）。 */
+async function viewVersion(nth, count = 2) {
+  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
+  await until('版本列出来', () => ev(`document.querySelectorAll('${rows}').length >= ${count}`));
+  const id = await ev(`[...document.querySelectorAll('${rows}')].at(${nth}).dataset.id`);
+  await click(`${rows}[data-id="${id}"]`);
+  await until(nth === 0 ? '回到现在' : '换成那一版', () => ev(nth === 0 ? `!document.querySelector('.md-old')` : `Boolean(document.querySelector('.md-old')) && document.querySelector('.ca-chrome .cc-bar').dataset.mode === 'review'`));
+}
+/** 看旧版本时底边的一颗。 */
+const reviewing = (id) => click(`.ca-chrome .cc-bar[data-mode="review"] [data-id="${id}"]`);
+const OLD_TEXT = '.md-old :is(.md-preview, .cm-content)';
+const oldText = () => ev(`document.querySelector('${OLD_TEXT}')?.innerText ?? null`);
 /** 批注列表停在外框的一块里，关掉它用那一块的关闭。 */
 const closeList = () => click('.ca-chrome [data-id="close-block"]');
 /** 右上「批注」上的数；没有数回答空串。 */
@@ -1340,10 +1360,10 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   const layout = () => ev(`JSON.stringify([...document.querySelectorAll('.cm-line')].map((line) => { const { x, y, width, height } = line.getBoundingClientRect(); return [x, y, width, height]; }))`);
   const before = await layout();
   await pick('周五发内测');
-  await until('批注按钮', () => ev(`Boolean(document.querySelector('.md-begin'))`));
-  if (IOS) assert.deepEqual(await tooSmall('.md-begin'), []);
+  await until('说一句', () => ev(`Boolean(document.querySelector('${POP} [data-id="say"]'))`));
+  if (IOS) assert.deepEqual(await tooSmall(`${POP} button`), []);
   await shot('select');
-  await click('.md-begin');
+  await say();
   await write('改成下周一行不行？');
   assert.equal(await lit(), '周五发内测');
   await sleep(200);
@@ -1425,7 +1445,7 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await caret('第一段');
   await frame.type('（待定）');
   await pick('（待定）');
-  await click('.md-begin');
+  await say();
   await write('定了吗');
   await click('[data-cds-part=send]');
   await sleep(2500);
@@ -1445,24 +1465,17 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   hold('/write', { before: true });
   await caret('（待定）');
   await frame.type('甲');
-  await menu('版本历史');
-  await click('.md-versions [data-scope=all]');
-  await ev(`(async () => { for (;;) { const rows = [...document.querySelectorAll('.md-versions button[aria-expanded]')]; if (rows.length > 1) { rows.at(-1).dataset.pick = ''; return; } await new Promise((done) => setTimeout(done, 40)); } })()`);
-  await click('.md-versions [data-pick]');
-  await click('.md-versions button', '预览');
-  const restore = async () => {
-    await click('.md-old-bar button', '恢复此版本');
-    await click('[role=alertdialog] button, [role=dialog] button', '恢复');
-  };
+  await viewVersion(-1);
+  const restore = () => reviewing('restore');
   await restore();
-  await until('说明为什么', async () => /无法恢复.*先不恢复/s.test(await notices()), 14_000);
+  await until('说明为什么', async () => /没能回到这一版.*先不恢复/s.test(await notices()), 14_000);
   assert.equal(await onDisk(name), DOC.replace('第一段', '第一段（待定）'));
   net.held.release();
   await saved();
   await restore();
   await diskIs(name, DOC);
   await shownIs(DOC);
-  await menu('版本历史');
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
 
   // 等的时候换了文件：正文收尾交上了，批注跟着建在原来那份上，新开的那份上不冒提示。
   await writeFile(at('after.md'), '另一份\n');
@@ -1470,7 +1483,7 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await caret('第二段');
   await frame.type('（再想）');
   await pick('（再想）');
-  await click('.md-begin');
+  await say();
   await write('换走了');
   await click('[data-cds-part=send]');
   await sleep(200);
@@ -1572,7 +1585,7 @@ check('remark-scroll', '长文档：从列表里点一条，滚到那里、引�
 check('remark-agent', '交给助手：TA 改了、回了，气泡里能「回到这条之前」，打开那一版', async () => {
   const name = await open(SAMPLE);
   await pick('周五发内测');
-  await click('.md-begin');
+  await say();
   await write('改成下周一');
   await click('[data-cds=Checkbox]');
   await click('[data-cds-part=send]');
@@ -1584,10 +1597,15 @@ check('remark-agent', '交给助手：TA 改了、回了，气泡里能「回到
   await shownIs(SAMPLE.replace('周五发内测', '下周一发内测'));
   await press('更多选项');
   await click('[role=menuitem]', '回到这条之前');
-  await until('打开那一版', () => ev(`document.querySelector('.md-old-bar')?.textContent.includes('正在预览版本') && document.querySelector('.md-old .cm-content')?.textContent.includes('周五发内测')`));
-  assert.equal(await ev(`document.querySelectorAll('.md-versions').length`), 1, '版本面板没开');
-  await click('.md-old-bar button', '返回当前版本');
+  await until('打开那一版', async () => (await oldText())?.includes('周五发内测'));
+  assert.deepEqual([await cards(), await ev(`document.querySelector('.ca-chrome .cc-bar').dataset.mode`)], [[], 'review'], '气泡没收，或底边没换');
+  // 全部批注还打得开；点其中一条，说的是现在的字，回到现在的。
+  await menu('全部批注');
+  await click('[data-comments-panel] [data-cds-part="comment"]', '改成下周一');
   await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+  await until('气泡开了', async () => (await cards()).some((one) => one.includes('改好了')));
+  await closeList().catch(() => {});
+  await fold();
 });
 
 check('remark-whole', '对整份文档说的：从标题菜单进，列表里开，没有标记；列表关着时也看得到气泡', async () => {
@@ -1645,64 +1663,380 @@ check('remark-preview', '预览里也有标记、能点开；选中的字能对�
   return seen.join('｜');
 });
 
-check('versions', '版本：标题菜单里打开，看某一版、和现在比（改了哪几个词看得出来）、恢复，还能再恢复回去；看旧版时打不了字', async () => {
+check('versions', '旧版本：名字里点一版，正文就换成它，能选不能改；和现在比；回到这一版，还能再回来；Esc 回到现在的', async () => {
   const name = await open(SAMPLE);
-  const next = SAMPLE.replace('周五发内测', '周六发内测').replace('- [x] 文案过一遍\n', '').replace('PDF 看反馈再说。', 'PDF 看反馈再说。\n> 图片以后再说。');
+  const next = SAMPLE.replace('周五发内测', '周六发内测').replace('- [x] 文案过一遍\n', '').replace('PDF 看反馈再说。', 'PDF 看反馈再说。\n\n图片以后再说。');
   await agent(name, '周五发内测', '周六发内测');
   await agent(name, '- [x] 文案过一遍\n', '');
-  await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n> 图片以后再说。');
+  await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n\n图片以后再说。');
   await shownIs(next);
-  await menu('版本历史');
-  await until('版本面板', () => ev(`Boolean(document.querySelector('.md-versions'))`));
-  await click('.md-versions [data-scope=all]');
-  // 点开一行，再点里面的「预览」。
-  const rows = () => ev(`document.querySelectorAll('.md-versions button[aria-expanded]').length`);
-  const look = async (nth) => {
-    await ev(`(() => { const rows = [...document.querySelectorAll('.md-versions button[aria-expanded]')]; rows.at(${nth}).dataset.pick = ''; rows.at(${nth}).scrollIntoView({ block: 'center' }); })()`);
-    await click('.md-versions [data-pick]');
-    await ev(`delete document.querySelector('.md-versions [data-pick]').dataset.pick`);
-    await click('.md-versions button', '预览');
-  };
-  // 打开时的那一版，加上助手的三次。
-  const had = 4;
-  await until('版本列出来', async () => (await rows()) === had);
-  assert.deepEqual(await english(), []);
-  await shot('versions');
-  await look(-1);
-  await until('那一版的字', () => ev(`document.querySelector('.md-old .cm-content')?.textContent.includes('周五发内测')`));
-  await sleep(200);
-  await shot('version');
-  if (IOS) assert.deepEqual(await tooSmall('.md-old-bar button, .md-old-modes button, .md-versions button'), []);
-  // 每一行写着改了什么，是中文。
-  assert.match(await ev(`document.querySelector('.md-versions').textContent`), /修改 ?正文/);
-  await click('.md-old .cm-content');
-  await frame.type('打不进去');
-  await sleep(300);
-  assert.equal(await onDisk(name), next);
-  await click('.md-old-modes button', '和现在比');
-  await until('对比', () => ev(`document.querySelectorAll('.md-row.old, .md-row.new').length > 0`));
-  const compared = await ev(`[...document.querySelectorAll('.md-row.old, .md-row.new')].map((row) => (row.classList.contains('old') ? '-' : '+') + row.querySelector('.md-row-text').lastChild.parentElement.textContent.replace(/^(这一版|现在)：/, '') + '【' + [...row.querySelectorAll('mark')].map((one) => one.textContent).join('，') + '】')`);
-  assert.deepEqual(compared, ['-2. 周五发内测【五】', '+2. 周六发内测【六】', '-- [x] 文案过一遍【】', '+> 图片以后再说。【】']);
-  await sleep(200);
-  assert.deepEqual(await english(), []);
-  await shot('compare');
-  await click('.md-old-bar button', '恢复此版本');
-  await until('先问一句', () => ev(`Boolean(document.querySelector('[role=alertdialog], [role=dialog]'))`));
-  assert.deepEqual(await english(), []);
-  await click('[role=alertdialog] button, [role=dialog] button', '恢复');
+  const rows = await versionRows();
+  assert.ok(rows.length >= 2 && rows[0].includes('助手'), `版本列得不对：${rows}`);
+  const compared = [];
+  for (const how of ['编辑', '预览']) {
+    await mode(how);
+    await viewVersion(-1);
+    await until('那一版的字', async () => (await oldText())?.includes('周五发内测'));
+    assert.equal(await ev(`document.querySelectorAll('.md-old .md-new, .md-old .md-gone, .md-old .md-cut').length`), 0, '没点「和现在比」就标上了');
+    if (IOS) assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
+    await click(`${OLD_TEXT} ${how === '编辑' ? '.cm-line' : 'h1'}`);
+    await frame.type('打不进去');
+    await sleep(200);
+    assert.equal(await onDisk(name), next);
+    await reviewing('compare');
+    await until('标出来了', () => ev(`document.querySelectorAll('.md-old .md-new').length > 0`));
+    compared.push(await ev(`[...document.querySelectorAll('.md-old :is(.md-new, .md-gone)')].map((one) => (one.classList.contains('md-gone') ? '＋' : '') + one.textContent)`));
+    await sleep(200);
+    assert.deepEqual(await english(), []);
+    await shot(`compare-${how === '编辑' ? 'edit' : 'preview'}`);
+    await reviewing('compare');
+    await until('不标了', () => ev(`document.querySelectorAll('.md-old .md-new').length === 0`));
+    // 先取消选中的那一段，再按才回去。
+    await frame.key('Escape');
+    if (await ev(`Boolean(document.querySelector('.md-old'))`)) await frame.key('Escape');
+    await until('Esc 回到现在的', () => ev(`!document.querySelector('.md-old')`));
+  }
+  assert.deepEqual(compared[0], ['五', '- [x] 文案过一遍', '＋现在多了：图片以后再说。（1 行）']);
+  assert.ok(compared[1].length === 3 && compared[1][0] === '五' && compared[1][1].includes('文案过一遍') && compared[1][2] === '＋现在多了：图片以后再说。（1 行）', JSON.stringify(compared[1]));
+  await mode('编辑');
+  await viewVersion(-1);
+  await reviewing('restore');
   await diskIs(name, SAMPLE);
-  await until('回到正文', () => ev(`!document.querySelector('.md-old')`));
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
   await shownIs(SAMPLE);
-  // 恢复是新的一次改动：再恢复回去。
-  const again = await until('多了一版', async () => (await rows()) > had && rows());
-  await look(-had);
-  await click('.md-old-bar button', '恢复此版本');
-  await click('[role=alertdialog] button, [role=dialog] button', '恢复');
+  // 回到那一版是新的一次改动：再翻回去。
+  await until('多了一版', async () => (await versionRows())[0].includes('回到'));
+  await viewVersion(1);
+  await until('是助手改完的那一版', async () => (await oldText())?.includes('周六发内测'));
+  await reviewing('restore');
   await diskIs(name, next);
   await caret('周六');
   await frame.type('x');
   await diskIs(name, next.replace('周六', '周六x'));
-  return `${had} 版，恢复后 ${again} 版；${compared.join(' ')}`;
+  return `${rows.length} 条；${compared[0].join('，')}`;
+});
+
+check('version-part', '恢复这一段：点一段或选几个字，只有那几段写回现在的，撤销一次退掉；一样的不给点，认不准的不写、说一句', async () => {
+  const old = '# 安排\n\n周五发内测，先给十个人。\n\n文案由小组过一遍。\n\n- 截图\n- 官网\n\n尾巴。\n';
+  const name = await open(old);
+  const next = old.replace('周五发内测，先给十个人。', '周六发内测，先给二十个人。').replace('- 截图\n', '').replace('尾巴。', '尾巴，新加的。');
+  await agent(name, '周五发内测，先给十个人。', '周六发内测，先给二十个人。');
+  await agent(name, '- 截图\n', '');
+  await agent(name, '尾巴。', '尾巴，新加的。');
+  await shownIs(next);
+  const part = `${POP} [data-id="restore-part"]`;
+  const off = () => ev(`document.querySelector('${part}')?.disabled ?? null`);
+  await mode('预览');
+  await viewVersion(-1);
+  // 和现在一样的那段：点得中，按钮灰着。
+  await click('.md-old p', '文案由小组过一遍');
+  await until('灰着', async () => (await off()) === true);
+  await click('.md-old p', '周五发内测');
+  await until('能恢复', async () => (await off()) === false);
+  if (IOS) {
+    assert.deepEqual(await tooSmall(part), []);
+    assert.equal(await ev('window.__codaArtifacts.chrome.state.get().away'), false, '点一段把四角藏起来了');
+  }
+  await sleep(150);
+  await shot('part');
+  await click(part);
+  const first = next.replace('周六发内测，先给二十个人。', '周五发内测，先给十个人。');
+  await diskIs(name, first);
+  await until('恢复完就灰了', async () => (await off()) === true);
+  // 再点一次那一段是取消。
+  await click('.md-old p', '周五发内测');
+  await until('取消了', async () => (await off()) === null);
+  // 没有了的一项，选几个字也算整段：放回原来的前后之间。
+  await pick('截图', '.md-old .md-body');
+  await until('能恢复', async () => (await off()) === false);
+  await click(part);
+  await diskIs(name, first.replace('- 官网', '- 截图\n- 官网'));
+  await reviewing('leave');
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+  await mode('编辑');
+  await shownIs(first.replace('- 官网', '- 截图\n- 官网'));
+  await click('.ca-chrome .cc-bar [data-id="undo"]');
+  await shownIs(first);
+  await click('.ca-chrome .cc-bar [data-id="undo"]');
+  await shownIs(next);
+  await diskIs(name, next);
+  // 看着的时候那一带被整个重写：点下去才认，认不准就不写。
+  await viewVersion(-1);
+  await click('.md-old .cm-line', '周五发内测');
+  await until('能恢复', async () => (await off()) === false);
+  const rewritten = '# 换了\n\n全都\n\n不是\n\n原来\n\n的字\n\n了\n';
+  await writeFile(at(name), rewritten);
+  await until('外部的改动到了', () => ev(`document.querySelector('.md-source .cm-content').textContent.includes('不是')`));
+  await sleep(500);
+  await click(part);
+  await until('说一句', async () => (await each('[aria-label="通知"]')).join(' ').includes('这一段附近已经改过，没有写'));
+  assert.equal(await onDisk(name), rewritten);
+  await reviewing('leave');
+});
+
+check('version-place', '看旧版本：滚到哪认内容，翻几版、看完回来都停在同一段；看着时别处改了画面不动，回来是最新的；没存的先存下', async () => {
+  const long = Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段，讲第 ${n + 1} 件事，${'写得长一点。'.repeat(n % 4 + 1)}`);
+  const name = await open(`${long.join('\n\n')}\n`, { shown: null });
+  // 前面加了很多段，又删了几段：同一段的高度差得远。
+  await agent(name, long[2], `${long[2]}\n\n${Array.from({ length: 30 }, (_, n) => `新加的 ${n + 1}。`).join('\n\n')}`);
+  await agent(name, `${long[40]}\n\n`, '');
+  const seen = [];
+  /** 眼前画着的那一份里，第 `n` 段离顶多高。 */
+  const height = (n) => ev(`(() => {
+    const root = document.querySelector('.md-old') ?? document.querySelector('.md-page');
+    const scroller = [...root.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
+    const node = [...scroller.querySelectorAll('.cm-line, .md-body > p')].find((one) => one.textContent.startsWith('第 ${n} 段'));
+    return node ? Math.round(node.getBoundingClientRect().top - scroller.getBoundingClientRect().top) : null;
+  })()`);
+  const steady = (n) => rested(() => height(n));
+  for (const how of ['编辑', '预览']) {
+    await mode(how);
+    await ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * 0.6; })()`);
+    await sleep(200);
+    const n = await ev(`Number([...document.querySelectorAll('.md-source:not([hidden]) .cm-line, .md-preview:not([hidden]) .md-body > p')].find((one) => /^第/.test(one.textContent) && one.getBoundingClientRect().top > 80).textContent.match(/\\d+/)[0])`);
+    const from = await steady(n);
+    await viewVersion(-1);
+    const there = await steady(n);
+    await reviewing('next').catch(() => {});
+    const back = (await ev(`Boolean(document.querySelector('.md-old'))`)) ? await steady(n) : null;
+    if (back !== null) await reviewing('leave');
+    await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+    const home = await steady(n);
+    seen.push(`${how}第 ${n} 段 ${from}→${there}→${back ?? '现在'}→${home}`);
+    assert.ok([there, home, ...(back === null ? [] : [back])].every((one) => Math.abs(one - from) <= 2), seen.at(-1));
+  }
+  // 没存的先存下。
+  await mode('编辑');
+  await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
+  await until('滚到了头', async () => (await text()).includes('第 1 段'));
+  await caret('第 1 段');
+  await frame.type('（刚打的）');
+  await viewVersion(-1);
+  await until('存下了', async () => (await onDisk(name)).includes('第 1 段（刚打的）'), 2000);
+  const shown = await oldText();
+  assert.ok(!shown.includes('刚打的'));
+  await agent(name, long[1], '第 2 段，助手这时候改的。');
+  await until('助手的写进文件了', async () => (await onDisk(name)).includes('助手这时候改的'));
+  await writeFile(at(name), (await onDisk(name)).replace(long[2], '第 3 段，别的程序改的。'));
+  await until('底下的那份收到了', () => ev(`document.querySelector('.md-source .cm-content').textContent.includes('别的程序改的')`));
+  await sleep(500);
+  assert.equal(await oldText(), shown, '看着旧版本，画面动了');
+  await reviewing('compare');
+  await until('标的是最新的差别', () => ev(`document.querySelectorAll('.md-old .md-new').length >= 2`));
+  await reviewing('leave');
+  await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+  const now = await text();
+  assert.ok(['刚打的', '助手这时候改的', '别的程序改的'].every((one) => now.includes(one)), now.slice(0, 200));
+  return seen.join('；');
+});
+
+check('tools', '动手的地方：编辑时标题、粗体、列表、链接改得动，按了不丢焦点，撤销一次退一样；选中了字贴着一条；预览里能复制、说一句', async () => {
+  const name = await open('发布计划\n\n第一段的字\n\n第二段的字\n');
+  const BAR = '.ca-chrome .cc-bar';
+  const onBar = (id) => click(`${BAR} [data-id="${id}"]`);
+  const lit = (id, where = BAR) => ev(`document.querySelector('${where} [data-id="${id}"]')?.classList.contains('cc-on') ?? null`);
+  const focused = () => ev(`document.activeElement?.classList.contains('cm-content')`);
+  await caret('发布');
+  await onBar('heading');
+  await click('.ca-chrome [data-layer] [data-id="level"] [data-value="1"]');
+  await shownIs('# 发布计划\n\n第一段的字\n\n第二段的字\n');
+  assert.ok(await focused(), '点了标题，正文丢了焦点');
+  await until('亮着', async () => await lit('heading'));
+  await frame.key('Escape');
+  await caret('第一段');
+  await until('光标换了一行就不亮了', async () => !(await lit('heading')));
+  const inBar = async (id) => {
+    const there = await ev(`(() => { const one = document.querySelector('${BAR} [data-id="${id}"]'); return Boolean(one && !one.hidden && one.getClientRects().length); })()`);
+    if (there) return onBar(id);
+    // 窄的时候收在标题那一层里。
+    await onBar('heading');
+    await click(`.ca-chrome [data-layer] [data-id="${id}"]`);
+    await frame.key('Escape');
+  };
+  await inBar('list');
+  await shownIs('# 发布计划\n\n- 第一段的字\n\n第二段的字\n');
+  await frame.type('X');
+  await shownIs('# 发布计划\n\n- 第一段X的字\n\n第二段的字\n');
+  await onBar('undo');
+  await onBar('undo');
+  await shownIs('# 发布计划\n\n第一段的字\n\n第二段的字\n');
+  assert.ok(await focused(), '点了撤销，正文丢了焦点');
+
+  await pick('第二段');
+  await until('贴着选中的', () => ev(`Boolean(document.querySelector('${POP}'))`));
+  const over = await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`);
+  assert.deepEqual(over, IOS ? ['say'] : ['bold', 'link', 'say']);
+  await sleep(150);
+  await shot('selected');
+  if (!IOS) {
+    await click(`${POP} [data-id="bold"]`);
+    await shownIs('# 发布计划\n\n第一段的字\n\n**第二段**的字\n');
+    assert.ok(await focused(), '点了粗体，正文丢了焦点');
+    await until('还选着，粗体亮着', () => lit('bold', POP));
+    await click(`${POP} [data-id="bold"]`);
+    await shownIs('# 发布计划\n\n第一段的字\n\n第二段的字\n');
+    // 填网址时焦点在外框里：选中的还算着，那一条不撤。
+    await click(`${POP} [data-id="link"]`);
+    await click('.ca-chrome [data-layer] input');
+    await frame.type('example.com/a');
+    await frame.key('Enter');
+    await until('链接写上了', async () => (await text()).includes('(https://example.com/a)') || Promise.reject(new Error(`${await text()}／${await ev(`document.querySelector('.ca-chrome .cc-hint')?.innerText`)}`)), 3000);
+    await until('焦点回到正文', focused);
+    await frame.key('Escape');
+    await undo();
+    await shownIs('# 发布计划\n\n第一段的字\n\n第二段的字\n');
+  }
+  await mode('预览');
+  await pick('第一段', '.md-preview .md-body');
+  await until('预览里也有', () => ev(`Boolean(document.querySelector('${POP}'))`));
+  assert.deepEqual(await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`), ['copy', 'say']);
+  await ev(`document.addEventListener('copy', () => { window.copied = String(getSelection()); }, { once: true })`);
+  await click(`${POP} [data-id="copy"]`);
+  await until('复制了', () => ev(`window.copied === '第一段'`));
+  await say();
+  await write('说这一段');
+  await until('写着的时候那一条收了', () => ev(`!document.querySelector('${POP}')`));
+  await click('[data-cds-part=send]');
+  await until('存下', async () => (await threads(name)).length === 1);
+  assert.equal(await quoteOf(name, (await threads(name))[0].id), '第一段');
+  await fold();
+  return over.join('、');
+});
+
+check('tools-compose', '组字时：底边不动正文，组字不断；上屏以后照常', async () => {
+  const name = await open('第一段的字\n');
+  await caret('第一段');
+  await frame.call('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 });
+  await until('在组字', async () => (await text()).includes('第一段ni'));
+  await click('.ca-chrome .cc-bar [data-id="heading"]');
+  await click('.ca-chrome [data-layer] [data-id="level"] [data-value="2"]');
+  await sleep(150);
+  assert.equal(await text(), '第一段ni的字\n', '组字时改了正文');
+  await frame.call('Input.insertText', { text: '你' });
+  await diskIs(name, '第一段你的字\n');
+  await sleep(200);
+  await click('.ca-chrome [data-layer] [data-id="level"] [data-value="2"]');
+  await diskIs(name, '## 第一段你的字\n');
+  await frame.key('Escape');
+});
+
+check('find', '找字：边打边数，前后走、到头绕回来，滚到的地方不被盖住；预览里找画出来的字；Esc 一下只收它，光标留在找到的那处', async () => {
+  const lines = Array.from({ length: 80 }, (_, n) => (n % 20 === 7 ? `第 ${n + 1} 段有**苹**果 Apple` : `第 ${n + 1} 段`));
+  const name = await open(`${lines.join('\n\n')}\n`, { shown: null });
+  const command = { modifiers: process.platform === 'darwin' ? 4 : 2 };
+  const count = () => ev(`document.querySelector('.cc-near .md-find span')?.textContent ?? null`);
+  const says = (words) => until(`数成「${words}」`, async () => (await count()) === words).catch(async () => assert.equal(await count(), words));
+  /** 停着的那一处：画在哪，露着没有。 */
+  const now = () => settled(`() => {
+    const range = [...(CSS.highlights?.get('md-found-now') ?? [])][0];
+    const box = (range ?? document.querySelector('.md-found-now'))?.getBoundingClientRect();
+    if (!box) return null;
+    const card = document.querySelector('.cc-near').getBoundingClientRect();
+    const covers = box.left < card.right && box.right > card.left && box.top < card.bottom && box.bottom > card.top;
+    return [Math.round(box.top), box.top > 0 && box.bottom < innerHeight && !covers, range ? range.toString() : document.querySelector('.md-found-now').textContent];
+  }`);
+  await mode('预览');
+  if (IOS) await frame.key('f', command);
+  else await click('.ca-chrome .cc-bar [data-id="find"]');
+  await until('光标在找字框里', () => ev(`document.activeElement?.matches('.md-find input') ?? false`));
+  await frame.call('Input.insertText', { text: '苹果 app' });
+  await says('1/4');
+  assert.deepEqual((await now()).slice(1), [true, '苹果 App'], '预览里照画出来的字找，跨过粗体');
+  const first = await now();
+  await frame.key('Enter');
+  await says('2/4');
+  assert.notDeepEqual(await now(), first, '没有走到下一处');
+  assert.equal((await now())[1], true, '找到的那处没露出来');
+  await frame.key('Enter', { modifiers: 8 });
+  await frame.key('Enter', { modifiers: 8 });
+  await says('4/4');
+  assert.equal((await now())[1], true);
+  await shot('find-preview');
+  await frame.key('Escape');
+  await until('找字收起', async () => (await count()) === null);
+  assert.equal(await ev(`CSS.highlights.has('md-found') || CSS.highlights.has('md-found-now')`), false, '标着的没去掉');
+
+  await mode('编辑');
+  await frame.key('f', command);
+  await until('光标在找字框里', () => ev(`document.activeElement?.matches('.md-find input') ?? false`));
+  await frame.call('Input.insertText', { text: '苹果' });
+  await says('没有');
+  await ev(`document.querySelector('.md-find input').select()`);
+  await frame.call('Input.insertText', { text: '**苹**' });
+  await until('数到 4 处', async () => (await count())?.endsWith('/4'));
+  assert.equal((await now())[1], true);
+  // 别处改了正文：数跟着变，停在原处。
+  await writeFile(at(name), `${lines.join('\n\n').replace('第 1 段', '第 1 段 **苹**')}\n`);
+  await until('数跟着变', async () => (await count())?.endsWith('/5'));
+  await frame.key('Escape');
+  await until('找字收起', async () => (await count()) === null);
+  if (!IOS) {
+    assert.equal(await ev(`document.activeElement?.closest('.cm-content') !== null`), true, '焦点没回到正文');
+    await frame.call('Input.insertText', { text: '好' });
+    await until('打在找到的那一处', async () => /好\*\*苹\*\*/.test(await onDisk(name)));
+  }
+  assert.equal(await ev(`document.querySelectorAll('.md-found, .md-found-now').length`), 0);
+
+  // Esc 一下只收一样：别的开着时先收找字，再按才轮到它。
+  const finding = () => ev(`Boolean(document.querySelector('.cc-near .md-find'))`);
+  const find = async () => {
+    await frame.key('f', command);
+    await until('找字开了', finding);
+  };
+  const escOnlyFind = async (left, what) => {
+    await frame.key('Escape');
+    await until('找字收起', async () => !(await finding()));
+    await sleep(150);
+    assert.equal(await left(), true, `一下收了两样：${what}也没了`);
+  };
+  const listed = () => ev(`window.__codaArtifacts.chrome.state.get().block === 'comments'`);
+  await menu('全部批注');
+  await until('列表开了', listed);
+  await find();
+  await escOnlyFind(listed, '全部批注');
+  await frame.key('Escape');
+  await until('再按一下收列表', async () => !(await listed()));
+  if (!IOS) {
+    await open(DOC);
+    const id = await remark('第一段', '看看这里');
+    await pressMark(id);
+    const talking = async () => (await cards()).length > 0;
+    await until('气泡开了', talking);
+    // 光标在气泡里时按键不出气泡（事件盾），从底边点开。
+    await click('.ca-chrome .cc-bar [data-id="find"]');
+    await until('找字开了', finding);
+    await escOnlyFind(talking, '批注的气泡');
+    await fold();
+  }
+});
+
+check('last-line', '最后一行滚得到底边那几颗上面；光标在底下打字、旁边停了东西，都露着', async () => {
+  const lines = Array.from({ length: 60 }, (_, n) => `第 ${n + 1} 行`);
+  await open(`${lines.join('\n\n')}\n`, { shown: null });
+  const float = IOS ? { 编辑: '.cc-bar', 预览: '.cc-plus' } : { 编辑: '.cc-bar', 预览: '.cc-bar' };
+  const gap = (how) => settled(`() => {
+    const scroller = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0);
+    const last = [...scroller.querySelectorAll('.cm-line, .md-body > p')].findLast((one) => one.textContent.startsWith('第 60 行'));
+    return last && [Math.round(document.querySelector('.ca-chrome ${float[how]}').getBoundingClientRect().top - last.getBoundingClientRect().bottom)];
+  }`);
+  const seen = {};
+  for (const how of ['编辑', '预览']) {
+    await mode(how);
+    await ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight; })()`);
+    await sleep(100);
+    [seen[how]] = await gap(how);
+    assert.ok(seen[how] >= 0, `${how}：最后一行被盖住 ${-seen[how]}`);
+  }
+  await mode('编辑');
+  await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
+  await until('滚到了头', async () => (await text()).includes('第 1 行'));
+  await caret('第 1 行');
+  // 一路往下打，光标不钻到底边后面。
+  for (let n = 0; n < 40; n += 1) await frame.key('ArrowDown');
+  const below = () => settled(`() => { const box = getSelection().getRangeAt(0).getClientRects()[0] ?? getSelection().focusNode.parentElement.closest('.cm-line').getBoundingClientRect(); return [Math.round(document.querySelector('.ca-chrome .cc-bar').getBoundingClientRect().top - box.bottom), Math.round(box.top)]; }`);
+  const [under, top] = await below();
+  assert.ok(under >= 0 && top > 40, `光标离底边 ${under}，离顶 ${top}`);
+  return `离底边：编辑 ${seen.编辑}、预览 ${seen.预览}，光标 ${under}`;
 });
 
 check('place', '编辑、预览来回切，停在读到的地方', async () => {
@@ -1749,7 +2083,7 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
   return seen.join('，');
 });
 
-if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；看旧版时灰着', async () => {
+if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退的灰着；只退自己打的；按了键盘不收；看旧版时换成翻版本的', async () => {
   const name = await open(DOC, { name: '一份名字很长的发布计划.md' });
   const off = () => ev(`['undo', 'redo'].map((id) => document.querySelector('.ca-chrome .cc-bar [data-id="' + id + '"]')?.disabled ?? null)`);
   assert.deepEqual(await off(), [true, true]);
@@ -1767,14 +2101,10 @@ if (IOS) check('steps', '手机编辑那一排的撤销、重做：没有可退�
   await until('撤完灰掉，能重做', async () => (await off()).join() === 'true,false');
   await click('.ca-chrome .cc-bar [data-id="redo"]');
   await diskIs(name, '# 发布计划\n\n第一段mine。\n\n第二段（助手）。\n');
-  await menu('版本历史');
-  await click('.md-versions [data-scope=all]');
-  await until('有旧版本', () => ev(`document.querySelectorAll('.md-versions button[aria-expanded]').length > 1`));
-  await ev(`[...document.querySelectorAll('.md-versions button[aria-expanded]')].at(-1).dataset.pick = ''`);
-  await click('.md-versions [data-pick]');
-  await click('.md-versions button', '预览');
-  await until('看旧版时灰着', async () => (await off()).join() === 'true,true');
-  return '打字后撤销、重做只动自己打的；看旧版时两颗灰着';
+  await viewVersion(-1);
+  assert.equal(await ev(`document.querySelectorAll('.ca-chrome .cc-bar :is([data-id="undo"], [data-id="redo"])').length`), 0, '看旧版本时底边没换掉');
+  await reviewing('leave');
+  return '打字后撤销、重做只动自己打的；看旧版时底边换成翻版本的';
 });
 
 check('lists', '列表里回车接着下一项，空项回车退出，一次撤销退干净；组字时不插手', async () => {
@@ -1986,6 +2316,7 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     if (IOS) await until(`按钮是 ${wanted}`, async () => (await off()).join() === wanted || Promise.reject(new Error((await off()).join())));
   };
   const press = () => (IOS ? click('.ca-chrome .cc-bar [data-id="undo"]') : undo());
+  const again = () => (IOS ? click('.ca-chrome .cc-bar [data-id="redo"]') : redo());
   const typed = PANEL_DOC.replace('发放访客证。', '发放访客证。先打的。');
   await caret('发放访客证。');
   await frame.type('先打的。');
@@ -2003,8 +2334,9 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     net.unheard = /\/operations/;
     await click('button', '采纳');
     await diskIs(name, shortest(typed));
-    await offIs('true,true');
-    await undo();
+    if (IOS) await frame.key('Escape'); // 气泡贴着底，收了它那一排才回来
+    await offIs('true,true'); // 手机上只有那一颗能按，灰着就是不响应
+    if (!IOS) await undo();
     assert.equal(await real(), typed, '提交途中撤销动了字');
     net.held.release();
     await realIs(shortest(typed));
@@ -2020,8 +2352,8 @@ check('panel-waiting', '采纳的回执拿不到：提交途中撤销不动字�
     await press();
     await realIs(PANEL_DOC);
     await diskIs(name, PANEL_DOC);
-    await redo();
-    await redo();
+    await again();
+    await again();
     await realIs(shortest(typed));
     await diskIs(name, shortest(typed));
   } finally {
@@ -2141,6 +2473,10 @@ check('panel-preview', '预览里也能看效果和采纳', async () => {
   await diskIs(name, shortest(PANEL_DOC));
   await until('预览是采纳后的', () => ev(`(() => { const body = document.querySelector('.md-preview:not(.md-effect) .md-body'); return !body.textContent.includes('并佩戴访客证') && !body.textContent.includes('调整原因'); })()`));
   await until('盖的那一层收起', async () => (await effectShown()) === null);
+  if (IOS) {
+    assert.equal(await ev(`Boolean(document.querySelector('.ca-chrome .cc-plus [data-id="edit"]'))`), false, '气泡开着时「编辑」压在它上面');
+    await frame.key('Escape');
+  }
   await mode('编辑');
 });
 

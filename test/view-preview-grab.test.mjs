@@ -82,8 +82,8 @@ test('按住和框选认画面上的那张', (t) => {
   assert.equal(pressTargetAt(hitContext(), { x: 760, y: 40 }, 'mouse', false)?.id, 'b');
   assert.equal(pressTargetAt(hitContext(), { x: 40, y: 340 }, 'mouse', false)?.id, 'a');
   assert.equal(pressTargetAt(hitContext(), { x: 40, y: 40 }, 'mouse', false), undefined, '原来的位置上现在什么也没有');
-  const gesture = selectPress(sample(-20, 400));
-  const to = sample(60, 500);
+  const gesture = selectPress(sample(-20, 400, { shiftKey: true }));
+  const to = sample(60, 500, { shiftKey: true });
   gesture.move(to);
   gesture.up(to);
   assert.deepEqual([...useSelection.getState().ids].sort(), ['a', 'c']);

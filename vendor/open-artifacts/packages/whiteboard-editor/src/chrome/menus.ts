@@ -91,7 +91,7 @@ export function itemMenu(facts: Facts, hands: Hands, at: Point | null, cell: Cel
   const copy = act('copy', '复制', 'C');
   const zoom: Act = { kind: 'act', id: 'zoom-selection', label: '放大到选中的', goto: true, ...(facts.letterKeys ? { keys: '⇧2' } : {}), run: () => send({ do: 'zoom-selection' }) };
   if (!facts.editable) return rowsOf(...openRows(facts, look, hands), [copy], [copyLink(look, hands)], [zoom]);
-  const paste: Act = { kind: 'act', id: 'paste', label: '粘贴', keys: keysLabel(facts, 'V', { mod: true }), run: () => send({ do: 'paste', at }) };
+  const paste: Act = { kind: 'act', id: 'paste', label: '粘贴', keys: keysLabel(facts, 'V', { mod: true }), disabled: facts.noPaste ?? false, run: () => send({ do: 'paste', at }) };
   const duplicate = act('duplicate', '副本', 'D');
   const layers: Item | undefined = facts.layered || look.mode === 'layer' ? { kind: 'custom', id: 'layer-list', mount: draw.layers(at) } : undefined;
   if (look.locked) return rowsOf(...openRows(facts, look, hands), [lockAct(facts, look, hands)], [copy, paste, duplicate], [copyLink(look, hands)], [zoom]);
@@ -123,7 +123,7 @@ export function boardMenu(facts: Facts, { send }: Pick<Hands, 'send'>, at: Point
   const setting = (what: 'letterKeys' | 'wheelZooms' | 'animateLines', label: string): Switch => ({ kind: 'switch', id: what, label, on: facts[what], toggle: () => send({ do: 'set', what, on: !facts[what] }) });
   return rowsOf(
     [facts.editable && facts.say && { kind: 'act', id: 'say', label: '在这里说一句', goto: true, run: () => send({ do: 'say', at }) }],
-    [facts.editable && { kind: 'act', id: 'paste', label: '粘贴', keys: keysLabel(facts, 'V', { mod: true }), run: () => send({ do: 'paste', at }) }],
+    [facts.editable && { kind: 'act', id: 'paste', label: '粘贴', keys: keysLabel(facts, 'V', { mod: true }), disabled: facts.noPaste ?? false, run: () => send({ do: 'paste', at }) }],
     [facts.elements.length > 0 && { kind: 'act', id: 'select-all', label: '全选', keys: keysLabel(facts, 'A', { mod: true }), run: () => send({ do: 'select-all' }) }],
     ...facts.sections.map(({ id, title }) => [{ kind: 'act', id: `go-${id}`, label: `去「${title}」`, goto: true, run: () => send({ do: 'go', id }) } as const]),
     [!facts.touch && setting('letterKeys', '单键快捷键')],

@@ -1,10 +1,10 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
  * on moving hosts and free arrow ends; ⌥ drags a copy, ⌘ moves freely),
- * rubber-band select on empty board (Shift toggles; ⌘ asks the agent about
- * the area), and double-tap: into a group, into an item's words, into an
+ * pan from empty board, rubber-band select there with Shift (toggles) or ⌘
+ * (then says something about the area), and double-tap: into a group, into an item's words, into an
  * image's crop, open a link, or new text on empty board. A click on a link
  * opens it (see `services/link-card.ts`).
  *
@@ -48,7 +48,7 @@ import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
-import { useAsk } from '../state/ask.ts';
+import { hintBoxSelect, knowsBoxSelect } from '../services/pan-hint.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { MOVED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
@@ -215,6 +215,16 @@ function sameSet(a: ReadonlySet<ElementId>, b: readonly ElementId[]): boolean {
   return a.size === b.length && b.every((id) => a.has(id));
 }
 
+let areaFramed: ((rect: Rect) => void) | null = null;
+
+/** Who is told of a stretch of the board framed with ⌘ held (`chrome/tools.ts`: say something about it). Returns a function that stops. */
+export function onAreaFramed(listener: (rect: Rect) => void): () => void {
+  areaFramed = listener;
+  return () => {
+    if (areaFramed === listener) areaFramed = null;
+  };
+}
+
 /** The rubber band over empty board. */
 function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, toggle: boolean, asks: boolean): Gesture {
   const was = useSelection.getState().ids;
@@ -240,7 +250,8 @@ function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, tog
         rememberTap(end, null);
         return;
       }
-      if (asks && rect && !end.event.altKey) useAsk.getState().show({ kind: 'area', rect });
+      knowsBoxSelect();
+      if (asks && rect && !end.event.altKey) areaFramed?.(rect);
       if (end.event.pointerType !== 'mouse') setGathering(useSelection.getState().ids.length > 0);
     },
     cancel() {
@@ -250,9 +261,28 @@ function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, tog
   };
 }
 
+/** A mouse on empty board: a drag moves the view, a click lets go of the selection. */
+function emptyPress(sample: PointerSample): Gesture {
+  const pan = panGesture(sample);
+  let moved = false;
+  return {
+    ...pan,
+    move(next) {
+      moved ||= pastThreshold(sample.screen, next.screen, next.event);
+      if (moved) pan.move?.(next);
+    },
+    up(end) {
+      pan.up?.(end);
+      if (moved) return hintBoxSelect();
+      useSelection.getState().clear();
+      rememberTap(end, null);
+    },
+  };
+}
+
 /**
  * Holding still on empty board: after {@link TOUCH_LONG_PRESS_MS} a ring
- * shows under the press; lifting then opens the board menu (`ui/ContextMenu`),
+ * shows under the press; lifting then opens the board menu (`services/context-menu.ts`),
  * moving draws a rubber band. `armed` tells whether the hold happened.
  */
 function emptyHold(sample: PointerSample): { armed(): boolean; marquee(): Gesture; stop(): void } {
@@ -308,7 +338,7 @@ function lassoGesture(sample: PointerSample, hit: BoardElement | undefined): Ges
       if (then) return then.up?.(end);
       const held = hold.armed();
       stop();
-      // A hold lifted in place: the board menu opens (ui/ContextMenu).
+      // A hold lifted in place: the board menu opens (services/context-menu.ts).
       if (held) return;
       if (travel >= LASSO.loopPx) {
         const context = hitContext();
@@ -569,6 +599,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
   }
 
   if (!hit) {
+    if (!event.shiftKey && !mod) return emptyPress(sample);
     const selection = useSelection.getState().ids;
     return marqueeGesture(sample, event.shiftKey ? new Set(selection) : new Set(), event.shiftKey, mod);
   }
@@ -680,7 +711,8 @@ function touchGesture(sample: PointerSample, hit: BoardElement | null, movable: 
           press = decided.press;
           if (decided.outcome !== 'pop') return;
           const elements = boardElements();
-          const picked = expandSelectionToGroups(elements, new Set([hit.id]), selectedIds());
+          // One of several already selected: they stay selected, as with a right-click.
+          const picked = selectedIds().has(hit.id) ? selectedIds() : expandSelectionToGroups(elements, new Set([hit.id]), selectedIds());
           useSelection.getState().select([...picked]);
           touchLift(surface, withoutLockedIds(elements, picked));
         }, TOUCH_LONG_PRESS_MS)

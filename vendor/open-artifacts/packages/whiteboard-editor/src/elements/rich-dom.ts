@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：界面外框拿到焦点，正在打的字不算打完。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The DOM half of the formatted (rich) in-place text editor: filling the
  * editing surface, formatting commands, list handling, the as-you-type
@@ -46,10 +47,12 @@ export const LINK_CHORD_EVENT = 'wb-link-chord';
 export const BULLETS_PRESS_EVENT = 'wb-bullets-press';
 
 /**
- * Chrome that may take focus without ending the edit: the format bar, the
- * menus and popovers it opens, and the link card.
+ * Chrome that may take focus without ending the edit: the page's own chrome
+ * (its bars, layers and blocks), the menus and popovers, and the link card.
+ * What the board draws over itself (pins, a table's add buttons, the crop
+ * bar) still ends it.
  */
-export const EDITOR_CHROME_SELECTOR = '[data-wb-format-bar], [data-wb-chrome][role="menu"], [data-wb-chrome][role="dialog"], [data-wb-link-card]';
+export const EDITOR_CHROME_SELECTOR = '.ca-chrome, [data-wb-chrome][role="menu"], [data-wb-chrome][role="dialog"], [data-wb-link-card]';
 
 /** Whether an event target is editor chrome ({@link EDITOR_CHROME_SELECTOR}). */
 export function isEditorChromeTarget(target: EventTarget | null): boolean {

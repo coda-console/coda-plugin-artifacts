@@ -233,12 +233,30 @@ test('iPhone 的 ＋ 里每一样都用得了；拿着笔时底下是颜色和�
   assert.ok(sent.some((one) => one.block?.[0] === 'stickers') && sent.some((one) => one.do === 'fit'));
   assert.equal(penTools(touch(), hand), null);
   const pen = penTools(touch({ tool: { tool: 'pen', ink: 'blue' } }), hand);
-  assert.deepEqual(idsOf(checkGroups(pen.groups, '笔')), ['pen-ink', 'undo', 'redo']);
+  assert.deepEqual(idsOf(checkGroups(pen.groups, '笔')), ['pen-ink', 'eraser', 'undo', 'redo']);
   pen.done();
   assert.deepEqual(hand.sent.at(-1), { do: 'take', pick: { tool: 'select' } });
 });
 
 // ---- 右键 ----
+
+test('还没复制过东西时，右键的粘贴是灰的，说得出为什么', () => {
+  const paste = (rows) => rows.flat().find(({ id }) => id === 'paste').disabled;
+  const note = sample('note');
+  for (const [noPaste, want] of [[null, false], ['先复制', '先复制']]) {
+    const facts = snapshot([note], ['note'], { noPaste });
+    assert.deepEqual([paste(boardMenu(facts, hands(), null)), paste(itemMenu(facts, hands(), null, null))], [want, want]);
+  }
+});
+
+test('这一列没有两个数字时，热力图的开关是灰的；已经开着的还关得掉', () => {
+  const heat = (more) => {
+    const facts = snapshot([sample('table', 'a', more)], ['a']);
+    return itemMenu(facts, hands(), null, { table: 'a', row: 'r2', col: 'c1' }).flat().find(({ id }) => id === 'heat-cols').disabled;
+  };
+  const words = { r1: { at: 1, c1: '甲' }, r2: { at: 2, c1: '乙' }, r3: { at: 3, c1: '丙' } };
+  assert.deepEqual([heat({}), heat({ rows: words }), heat({ rows: words, heat: { cols: { c1: 'green' } } })], [false, '热力图需要两个同类型的数字', false]);
+});
 
 test('右键空白处：平铺，分区一条一个；手机上没有键盘和滚轮的两个开关', () => {
   const board = [sample('container', 's'), sample('arrow', 'b', { dash: true, flow: true })];
