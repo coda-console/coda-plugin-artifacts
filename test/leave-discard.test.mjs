@@ -61,9 +61,8 @@ const turn = () => new Promise((done) => setImmediate(done));
 test('换文件时选了放弃才说会丢；只是模块还没写进文件的、存好了才走的都不算；预检没过还留在原处', async () => {
   const lost = leaving(settling);
   lost.control.to({ path: 'b.md' });
-  lost.choose('discard');
   await turn();
-  assert.deepEqual(lost.went, [], '还在问打不打得开，没走');
+  assert.deepEqual(lost.labels(), ['留在这里'], '还在问打不打得开，没得放弃');
   lost.checks[0].fail(new Error('没有了'));
   await turn();
   assert.deepEqual(lost.went, [], '打不开：留在原来的文件');
@@ -71,6 +70,7 @@ test('换文件时选了放弃才说会丢；只是模块还没写进文件的�
   await turn();
   lost.checks[1].ok();
   await turn();
+  lost.choose('discard');
   assert.deepEqual(lost.went, [[{ path: 'b.md' }, true]]);
 
   const held = leaving({ settling: false, lost: 0, held: 1 });
