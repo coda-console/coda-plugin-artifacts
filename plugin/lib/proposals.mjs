@@ -1,5 +1,6 @@
 // 方案（docs/runtime.md 第 4、5 节）的存储：每个文件一份 files/<编号>/proposals.json，{ v, rev, proposals }。
-// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, title, controls, compute?, presets, seen? }，挂在一条批注上：
+// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, givenVersion?, title, controls, compute?, presets, seen? }，挂在一条批注上：
+// - givenVersion 是给它那一刻内容是第几版：视图靠它分「给完以后内容又变了」和「默认取值本来就会改内容」。版本记录读不了时不记，以前存下的也没有；
 // - seen 记人看过没有，记在这里，所以一台设备看过别的设备也算。新给的（换掉旧的那块也是新的）是 false，see 之后是 true；以前存下的没有这个键，按看过算；
 // - 一条批注只有一块当前的面板，同一条里再给一块，旧的去掉（采纳过的记录在版本记录里还查得到）；批注删了跟着没，关闭又打开还在；
 // - 采纳只有版本记录里那一份（带面板的提交记下的回执），这里不存：读的时候现推，面板上的 adopted 是其中最近 MAX_ADOPTIONS 次（取值可能很大；
@@ -181,44 +182,54 @@ export function createProposals({ state, buffer }) {
      * `hold`：调用方还要写批注账（两份记录不是一起写的）。原来那块先留着，回答里多两个函数：账写成了调 keep() 收掉原来的，没写成调 drop() 撤掉新的。
      * 两次调用要在同一个批注队列任务里做完；账里那条线程要记下回答的 id（panelId），进程死在两次写之间时靠它认。
      */
-    add: (id, { thread, item, latest = null, session, panel, hold = false }) => enqueue(id, async () => {
-      const data = await load(id);
-      const old = data.proposals.findLast((one) => one.thread === thread);
-      const record = {
-        id: `p-${randomBytes(6).toString('hex')}`,
-        thread,
-        item: item ?? (latest !== null && old?.item === latest ? latest : null),
-        session,
-        at: new Date().toISOString(),
-        seen: false,
-        ...panel,
-        ...(hold ? { pending: true } : {}),
-      };
-      const next = [...data.proposals, record];
-      if (hold) holding.add(record.id);
-      await save(id, data, hold ? next : settled(next));
-      const made = { id: record.id, item: record.item };
-      if (!hold) return made;
-      return {
-        ...made,
-        keep: () => enqueue(id, async () => {
-          const now = await load(id);
-          holding.delete(record.id);
-          const next = settled(now.proposals).map((one) => {
-            if (one.id !== record.id) return one;
-            const { pending: _pending, ...kept } = one;
-            return kept;
-          });
-          // 只收掉原来那块、去掉记号，读的人看不出变化；超过上限挤掉了别的才算改动。
-          await save(id, now, next, { quiet: next.length === current(now.proposals).length });
-        }),
-        drop: () => enqueue(id, async () => {
-          const now = await load(id);
-          holding.delete(record.id);
-          await apply(id, now, now.proposals.filter((one) => one.id !== record.id), '面板没能删掉');
-        }),
-      };
-    }),
+    add: async (id, { thread, item, latest = null, session, panel, hold = false }) => {
+      // 在方案的队列外面读（加锁顺序：缓冲层在方案之前）。
+      let givenVersion = null;
+      try {
+        givenVersion = await buffer.version?.(id);
+      } catch {
+        // 内容这会儿读不了：面板照样收，只是不记是第几版。
+      }
+      return enqueue(id, async () => {
+        const data = await load(id);
+        const old = data.proposals.findLast((one) => one.thread === thread);
+        const record = {
+          id: `p-${randomBytes(6).toString('hex')}`,
+          thread,
+          item: item ?? (latest !== null && old?.item === latest ? latest : null),
+          session,
+          at: new Date().toISOString(),
+          seen: false,
+          ...panel,
+          ...(Number.isInteger(givenVersion) ? { givenVersion } : {}),
+          ...(hold ? { pending: true } : {}),
+        };
+        const next = [...data.proposals, record];
+        if (hold) holding.add(record.id);
+        await save(id, data, hold ? next : settled(next));
+        const made = { id: record.id, item: record.item };
+        if (!hold) return made;
+        return {
+          ...made,
+          keep: () => enqueue(id, async () => {
+            const now = await load(id);
+            holding.delete(record.id);
+            const next = settled(now.proposals).map((one) => {
+              if (one.id !== record.id) return one;
+              const { pending: _pending, ...kept } = one;
+              return kept;
+            });
+            // 只收掉原来那块、去掉记号，读的人看不出变化；超过上限挤掉了别的才算改动。
+            await save(id, now, next, { quiet: next.length === current(now.proposals).length });
+          }),
+          drop: () => enqueue(id, async () => {
+            const now = await load(id);
+            holding.delete(record.id);
+            await apply(id, now, now.proposals.filter((one) => one.id !== record.id), '面板没能删掉');
+          }),
+        };
+      });
+    },
     /**
      * 人看过这块了：记在面板上、版本号加一、推事件，别的设备上的蓝点跟着灭。已经看过的、这块已经不在了（换掉了、批注删了）什么都不做。回答 { rev }。
      */

@@ -3,8 +3,8 @@
  * 控件本身的样式是 comments.css 里的 cds-tune 那一组。
  */
 @layer components {
-  .cds-tune-block { --tune-hit: var(--cds-h-control); display: flex; min-height: 0; flex: 1; flex-direction: column; font-size: var(--cds-font-size-body); line-height: var(--cds-leading-body); color: var(--cds-text); }
-  .cds-tune-block-scroll { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: var(--cds-pad-md); overflow-y: auto; overscroll-behavior: contain; padding: var(--cds-pad-sm) var(--cds-pad-lg) var(--cds-pad-md); }
+  .cds-tune-block { --tune-hit: var(--cds-h-control); display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; font-size: var(--cds-font-size-body); line-height: var(--cds-leading-body); color: var(--cds-text); }
+  .cds-tune-block-scroll { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: var(--cds-pad-md); overflow-y: auto; overscroll-behavior: contain; padding: var(--cds-pad-sm) var(--cds-pad-lg) var(--cds-pad-md); }
   /* A column that scrolls must not squeeze what is in it. */
   .cds-tune-block-scroll > * { flex-shrink: 0; }
   .cds-tune-block-foot { position: relative; display: flex; flex-shrink: 0; flex-direction: column; gap: 2px; padding: var(--cds-pad-xs) var(--cds-pad-lg) var(--cds-pad-sm); }
@@ -33,15 +33,15 @@
     .cds-tune-block .cds-tune-button::before { content: ""; position: absolute; inset: -6px -3px; }
     .cds-tune-block-scroll { gap: 10px; }
     .cds-tune-block .cds-tune-presets { gap: var(--cds-pad-sm); }
+    /* A slider's press reaches past its line: the last one keeps that room, else the block counts as too short. */
+    .cds-tune-block-scroll > .cds-tune-control:last-child .cds-tune-slider { margin-bottom: 0; }
   }
 
-  /* A short page (a phone lying down, half a screen): the block gets four tenths of it, so every line counts. */
-  @media (max-height: 480px) {
-    .cds-tune-block-scroll { gap: var(--cds-pad-xs); padding-top: 0; padding-bottom: 0; }
-    .cds-tune-block-foot { padding-top: 0; padding-bottom: 2px; }
-    .cds-tune-words { display: none; }
-    .cds-tune-ask { flex-direction: row; align-items: center; gap: var(--cds-gap-sm); }
-    .cds-tune-wish { height: var(--tune-hit); }
-    .cds-tune-ask > .cds-tune-button { align-self: center; }
-  }
+  /* Not everything fits (a phone lying down, a block along the bottom): every line counts. TuneBlock measures itself. */
+  .cds-tune-block[data-compact] .cds-tune-block-scroll { gap: var(--cds-pad-xs); padding-top: 0; padding-bottom: 0; }
+  .cds-tune-block[data-compact] .cds-tune-block-foot { padding-top: 0; padding-bottom: 2px; }
+  .cds-tune-block[data-compact] .cds-tune-words { display: none; }
+  .cds-tune-block[data-compact] .cds-tune-ask { flex-direction: row; align-items: center; gap: var(--cds-gap-sm); }
+  .cds-tune-block[data-compact] .cds-tune-wish { height: var(--tune-hit); }
+  .cds-tune-block[data-compact] .cds-tune-ask > .cds-tune-button { align-self: center; }
 }
