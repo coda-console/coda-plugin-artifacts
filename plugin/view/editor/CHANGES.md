@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：换上效果当场滚到位
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/effect.ts` | 换上、换掉、收起效果时当场量好行高、滚到位，不等下一帧：机器慢时一帧能隔上一两百毫秒，这中间人滚过的会被拉回去。 |
+
 ## 2026-12-25：打开时底边少盖一截；「全部批注」输入框的细线露全
 
 路径相对 `packages/`。
