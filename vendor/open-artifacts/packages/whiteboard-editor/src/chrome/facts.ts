@@ -12,7 +12,7 @@ import {
 import type { Mount } from '@openartifactsai/editor-kit/chrome';
 import type { AlignEdge, ToolPick } from '../lib/tools.ts';
 import type { BlockKind } from '../selection/kind-change.ts';
-import type { TableCellCommand } from '../services/actions.ts';
+import type { LineKind, TableCellCommand } from '../services/actions.ts';
 import type { LayerAction } from '../services/drawing-layers.ts';
 import type { TextEditTarget } from '../state/selection.ts';
 
@@ -38,7 +38,8 @@ export interface Facts {
   /** 有图层的图：选中的就是它（`layered`），或在里面选中了一层（`layer`，值是这一层现在不能做的几件）。 */
   layered: boolean;
   layer: Partial<Record<LayerAction, string>> | null;
-  tool: ToolPick & { ink: InkColor };
+  /** 手里拿着的工具；笔的颜色、粗细，拿的是不是橡皮。 */
+  tool: ToolPick & { ink: InkColor; width: number; erasing: boolean };
   links: readonly LinkFact[];
   /** 有标题的分区，按读的先后。 */
   sections: readonly { id: ElementId; title: string }[];
@@ -67,6 +68,8 @@ export type Do =
   | { do: 'put'; pick: ToolPick }
   | { do: 'ink'; color: InkColor }
   | { do: 'forget-ink'; color: HexColor }
+  | { do: 'pen-width'; width: number }
+  | { do: 'erase'; on: boolean }
   | { do: 'upload' }
   | { do: 'undo' | 'redo' | 'fit' | 'zoom-in' | 'zoom-out' }
   // 颜色、线、文字
@@ -103,8 +106,6 @@ export type Do =
   | { do: 'go'; id: ElementId }
   | { do: 'say'; at: Point | null }
   | { do: 'set'; what: 'letterKeys' | 'wheelZooms' | 'animateLines'; on: boolean };
-
-export type LineKind = 'border' | 'line' | 'ink';
 
 /** 要自己画的几块（`blocks.tsx`）。 */
 export interface Draws {
@@ -148,7 +149,7 @@ export interface Look {
   cell: Cell | undefined;
 }
 
-function chosen(facts: Facts): BoardElement[] {
+function chosen(facts: Pick<Facts, 'ids' | 'elements'>): BoardElement[] {
   const ids = new Set(facts.ids);
   return facts.elements.filter((element) => ids.has(element.id));
 }
@@ -181,7 +182,7 @@ export function barLook(facts: Facts): Look | null {
 }
 
 /** 选中的在白板上占多大：转过的外框、分区的标题、箭头走的线都算。 */
-export function chosenBounds(facts: Facts, zoom: number): Box | undefined {
+export function chosenBounds(facts: Pick<Facts, 'ids' | 'elements' | 'measures'>, zoom: number): Box | undefined {
   const byId = new Map(facts.elements.map((element) => [element.id, element]));
   return unionBounds(chosen(facts).flatMap((element) => {
     const box = element.type === 'arrow' ? arrowBoundsBox(element, byId, facts.measures) : elementBoundsWithTitle(element, facts.measures, 'editor', zoom);

@@ -15,10 +15,10 @@ import type { LayeredDrawing } from '../services/drawing-layers.ts';
 import { useRecentStickers } from '../state/recent-stickers.ts';
 import { useColorScheme } from '../state/theme.ts';
 import type { StickerChoice } from '../state/tool.ts';
-import { thumbFor } from '../ui/LayerBar.tsx';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
 import { PACK_CELLS, StickerPicker, catalogCell, findStickers, type Cell } from '../ui/StickerPicker.tsx';
 import { VideoControls } from '../ui/VideoControls.tsx';
+import { thumbFor } from './layer-thumb.tsx';
 import './tools.css';
 
 /** 把一块变成外框要的 `Mount`。 */
@@ -109,7 +109,6 @@ export interface LinkBoxProps {
   onSet(href: string | null): string;
 }
 
-/** 根上带 `data-wb-format-bar`：光标进了这一格，正在打的字不算打完，选中的那几个字也还在。 */
 export function LinkBox({ href, sections, focus, onSet }: LinkBoxProps) {
   const [now, setNow] = useState(href);
   const [draft, setDraft] = useState(href);
@@ -134,7 +133,7 @@ export function LinkBox({ href, sections, focus, onSet }: LinkBoxProps) {
   };
   return (
     <form
-      className="wb-tools-link" data-wb-format-bar=""
+      className="wb-tools-link"
       onSubmit={(event) => {
         event.preventDefault();
         set(draft);
@@ -216,7 +215,7 @@ export interface LayerListProps {
 export function LayerList({ drawing, under, picked, onPick }: LayerListProps) {
   const pen = drawnImagePen(useColorScheme());
   const line = (layer: DrawingLayer): ReactNode => (
-    <button key={`${layer.n}:${layer.id}`} type="button" className="wb-tools-line" data-goto="" data-hidden={layer.hidden || undefined} aria-pressed={layer.n === picked} onClick={() => onPick(layer)}>
+    <button key={`${layer.n}:${layer.id}`} type="button" className="wb-tools-line" data-goto={layer.hidden ? undefined : ''} data-hidden={layer.hidden || undefined} aria-pressed={layer.n === picked} onClick={() => onPick(layer)}>
       <span className="wb-tools-thumb" aria-hidden="true">{layer.hidden ? null : thumbFor(drawing, layer, pen)}</span>
       <span dir="auto">{layerLabel(layer.name)}</span>
       {layer.hidden ? <small>{LAYER_MESSAGES.show}</small> : null}

@@ -14,8 +14,8 @@ import { isRichTextItem, markCoverage, profileOf, richTextTargets } from '../ele
 import { takesRowHeat } from '../lib/table-heat.ts';
 import { ALIGN_SHORTCUT_LETTERS, BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, type AlignEdge } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, type BlockKind } from '../selection/kind-change.ts';
-import type { TableCellCommand } from '../services/actions.ts';
-import { same, tableAt, type Cell, type Facts, type Hands, type LineKind, type Look } from './facts.ts';
+import type { LineKind, TableCellCommand } from '../services/actions.ts';
+import { same, tableAt, type Cell, type Facts, type Hands, type Look } from './facts.ts';
 import { EDGE, HEAD, LINE, MIXED, NONE_SWATCH, NO_PAINT, TEXT_ALIGN, TIDY, shapeIcon } from './icons.ts';
 
 /** 一排颜色里「无」的值。 */

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；看旧版本时不能改。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；看旧版本时不能改；线和文字的颜色（setLineColor、setTextColor）从旧的选中条搬过来。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board commands on the selection: delete, duplicate, group and ungroup,
  * lock, layer order, align and tidy, nudge and turn, select all, and the
@@ -555,6 +555,33 @@ export function setInkColor(color: InkColor): boolean {
     '笔迹颜色',
     colorUpdatedMessage(target),
   );
+}
+
+/** What a line is: a shape's outline, an arrow's line, a drawing. */
+export type LineKind = 'border' | 'line' | 'ink';
+
+/** Colors the lines selected: shapes' outlines (with `ink`, only of shapes that have one), arrows and drawings. */
+export function setLineColor(color: InkColor, kind: LineKind): boolean {
+  return restyle(
+    (element) => {
+      switch (element.type) {
+        case 'shape':
+          return element.stroke === color || (kind === 'ink' && element.stroke === undefined) ? element : { ...element, stroke: color };
+        case 'arrow':
+        case 'stroke':
+          return element.color === color ? element : { ...element, color };
+        default:
+          return element;
+      }
+    },
+    kind === 'border' ? '边框' : '笔迹颜色',
+    colorUpdatedMessage(kind === 'border' ? 'outline' : kind),
+  );
+}
+
+/** Colors the words of the free texts selected (arrows alongside keep their color). */
+export function setTextColor(color: InkColor): boolean {
+  return restyle((element) => (element.type === 'text' && element.color !== color ? { ...element, color } : element), '文字颜色', colorUpdatedMessage('text'));
 }
 
 /** Sets or removes the outline of shapes (`null`: none; a hollow shape fills again). */

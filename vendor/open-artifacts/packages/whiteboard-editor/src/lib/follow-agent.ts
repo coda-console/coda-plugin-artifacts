@@ -1,9 +1,9 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；提示改用底中一闪的那句话。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's side of following the agent (the follower itself is
  * `createFollower` in `@openartifactsai/editor-kit`): which elements can be
  * followed and their boxes, the camera in the follower's terms, and the
- * words of the banner and of the announcements.
+ * words of the hint and of the announcements.
  */
 
 import { arrowBoundsBox, elementBounds, isPageMintedElementId, type BoardElement, type ElementMeasures, type ElementsById } from '@openartifactsai/whiteboard-core';
@@ -62,16 +62,10 @@ export function followScreen(width: number, height: number, insets: FollowInsets
 
 const WHERE: Record<Heading, string> = { n: '在上面', e: '在右边', s: '在下面', w: '在左边' };
 
-/** The banner's words. */
+/** What the line at the foot says (`chrome/hints.ts`). */
 export const FOLLOW_AGENT_LABELS = {
-  following: '正在跟随助手',
-  stop: '停止',
-  stopTip: '停止跟随助手。触碰白板也会停止跟随。',
-  chip: '助手新增了内容',
-  count: (count: number): string => `新增 ${count} 项`,
-  go: (count: number, heading: Heading): string => `去看新加的 ${count} 个元素（${WHERE[heading]}）`,
-  hide: '隐藏',
-  hideTip: '隐藏提示，保持当前位置。',
+  following: '正在跟随助手 · 停止',
+  count: (count: number): string => `助手加了 ${count} 样 · 去看`,
 } as const;
 
 /** What a screen reader hears. */

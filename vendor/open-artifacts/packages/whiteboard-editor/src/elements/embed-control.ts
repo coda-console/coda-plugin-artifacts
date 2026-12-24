@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：选中条换成界面外框的那一条。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Embeds from outside their view: which embeds are stopped, and what the
  * keyboard can do with one.
@@ -115,7 +116,7 @@ export function focusBoardHome(): void {
 /** Whether a DOM node is in the selection's bar. */
 export function isInSelectionBar(node: EventTarget | null | undefined): boolean {
   if (typeof Element === 'undefined' || !(node instanceof Element)) return false;
-  return node.closest('[data-wb-region="selection"]') !== null;
+  return node.closest('.ca-chrome .cc-pop') !== null;
 }
 
 /** Runs a stopped embed again: selects it alone, keeps the keyboard on the board, and says so. */

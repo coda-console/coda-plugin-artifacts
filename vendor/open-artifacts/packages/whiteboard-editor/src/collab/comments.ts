@@ -22,7 +22,7 @@
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { COMMENT_TEXT_BYTES, createComments, openMessageCount, shareRightEdge, showMarksForComments } from '@openartifactsai/editor-kit';
+import { COMMENT_TEXT_BYTES, createComments, openMessageCount, showMarksForComments } from '@openartifactsai/editor-kit';
 import { boardPointTarget, elementBounds, type Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { screenToBoard, type Point } from '../lib/camera.ts';
@@ -41,7 +41,6 @@ import { currentSight } from './current-view-context.ts';
 import { makeRoom } from './proposal-panel.ts';
 import { useProposalArea, useProposalPanels } from './proposals.tsx';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
-import { toggleVersionHistory, useVersionHistory } from '../services/version-history.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
 
@@ -357,7 +356,6 @@ export function startComments(): () => void {
       if (lookingBack() && ((state.active !== null && state.active !== previous.active) || (state.draft !== null && previous.draft === null))) backToNow();
     }),
   );
-  stops.push(shareRightEdge(useComments, useVersionHistory, () => toggleVersionHistory(false)));
   stops.push(
     onShellCommand((command) => {
       if (command.cmd === 'comments_mode') {
