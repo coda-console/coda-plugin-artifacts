@@ -54,7 +54,7 @@ const withDocument = (run) => {
 };
 
 /** 一份白板（`elements`：路径 → 文档；不给就用示例）、一块面板（`second`：再来一块，这是它的算法）。回答的 open() 打开一页（再开就是重新载入）。 */
-export async function adoptPage(t, { compute, start, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }] }) {
+export async function adoptPage(t, { compute, start, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }], unsent, writing }) {
   const env = await baselineEnv(t);
   const { id } = env;
   const snapshot = () => env.buffer.snapshot(id);
@@ -140,7 +140,7 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
     let relist = null;
     const link = connectProposals({ id, session: 's1', format, comments, spawn: nodeSpawn, limits });
     // deaf 是 'stream' 时只有事件流没到，请求（重读、这一页自己的写）照常有回答。
-    const db = await connectDb({ id, session: 's1', report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
+    const db = await connectDb({ id, session: 's1', ...writing, unsent: unsent?.(id), report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
     page.session = {
       canEdit: true,
       viewer: { id: 'v', role: 'editor' },
