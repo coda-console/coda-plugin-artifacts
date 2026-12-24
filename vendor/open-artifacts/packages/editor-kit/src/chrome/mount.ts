@@ -484,7 +484,7 @@ export const mountChrome: MountChrome = (options) => {
     block.style.right = '';
     const barBelow = !bar.hidden;
     block.style.bottom = dock === 'bottom' ? `calc(${barBelow ? BAR_STRIP : 0}px + env(safe-area-inset-bottom, 0px))` : '';
-    block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight)}px` : '';
+    block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight, options.share)}px` : '';
     drawHead(id, data);
     if (!shown) {
       const body = el(doc, 'div', 'cc-block-body');

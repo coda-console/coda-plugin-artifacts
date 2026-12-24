@@ -20,6 +20,8 @@ export interface TunePanel {
   isEnabled(control: string): boolean;
   /** 上次采纳改的还是那样。 */
   stands(): boolean;
+  /** 停着的取值在现在的参数上有没有改动（只算不画）；`null`：这会儿算不出来。 */
+  restChanges(): Promise<boolean | null>;
   /** 不知道采纳写进去没有时说什么。 */
   readonly unsure: string;
   /** 动几个控件（预设是一次好几个），效果跟着变。 */
@@ -39,6 +41,8 @@ export interface TunePanels {
   onEffect(listener: () => void): () => void;
   /** 收起效果，取值留着；面板照样开着。 */
   dismiss(): void;
+  /** 这几块停在哪不用记了（它们的批注处理掉了）。 */
+  forget(ids: readonly string[]): void;
   close(): void;
 }
 
@@ -163,6 +167,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
         },
         isEnabled: (control) => host.isEnabled(id, control, panel.state.inputs),
         stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
+        restChanges: () => panel.restChanges(),
         unsure: words.unsure,
         set: (inputs) => panel.set({ ...panel.state.inputs, ...inputs }),
         reset() {
@@ -181,6 +186,9 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       return () => watchers.delete(listener);
     },
     dismiss: () => open?.putAside(null),
+    forget(ids) {
+      for (const id of ids) states.delete(id);
+    },
     close() {
       shut();
       for (const stop of stops) stop();

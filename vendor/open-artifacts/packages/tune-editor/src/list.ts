@@ -6,12 +6,20 @@
 import type { ParamValue } from '@openartifactsai/runtime';
 import { readField } from './field.ts';
 import type { Status, StatusAct } from './status.ts';
+import type { Mark } from './talk.ts';
 
 export interface Row {
   name: string;
   value: ParamValue;
   /** 正试着的，和现在一样就没有；`null`：会删掉。 */
   to?: ParamValue | null;
+  /** 看旧版本和现在比：现在是什么；`null`：现在没有它了。一样就没有。 */
+  now?: ParamValue | null;
+  /** 那一版里没有它，和现在比时才摆出来。 */
+  none?: boolean;
+  /** 接着的画面没认出它。 */
+  unread?: boolean;
+  mark?: Mark;
 }
 
 export interface Sheet {
@@ -20,8 +28,8 @@ export interface Sheet {
   rows: readonly Row[];
   /** 只能看。 */
   old: boolean;
-  /** 选中的那个（看旧版本时）。 */
-  picked: string | null;
+  /** 选中的、点到的那样东西由它们管的、开着的批注说的。 */
+  picked: ReadonlySet<string>;
   /** 没有行时写的话。 */
   empty: string;
 }
@@ -30,6 +38,11 @@ export interface ListHost {
   live(act: StatusAct): Promise<void>;
   set(name: string, value: ParamValue): void;
   pick(name: string): void;
+  /** 点到的那一叠名字里换一个。 */
+  name(at: number): void;
+  press(mark: Mark): void;
+  /** 点了清单上空着的地方。 */
+  blank(): void;
   say(text: string): void;
   /** 开始、结束就地改。 */
   editing(on: boolean): void;
@@ -49,7 +62,13 @@ export interface List {
 
 export const wordOf = (value: ParamValue): string => (typeof value === 'boolean' ? (value ? '开' : '关') : String(value));
 
-interface Drawn { root: HTMLElement; name: HTMLElement; value: HTMLElement; look: string }
+interface Drawn { root: HTMLElement; name: HTMLElement; value: HTMLElement; mark: HTMLElement | null; look: string; marked: string }
+
+/** 行尾两种标记的样子（24×24 描边）。 */
+const MARKS = {
+  tune: '<path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.500"/><circle cx="9" cy="16" r="2.500"/>',
+  talk: '<path d="M12 4.300c4.700 0 8.200 3.100 8.200 7.200s-3.500 7.200-8.200 7.200c-1.100 0-2.100-.2-3.100-.5L4.500 19.700l1.200-3.700c-1.200-1.200-1.900-2.800-1.900-4.500 0-4.100 3.500-7.200 8.200-7.200z"/>',
+};
 
 export function createList(container: HTMLElement, host: ListHost): List {
   const doc = container.ownerDocument;
@@ -68,7 +87,7 @@ export function createList(container: HTMLElement, host: ListHost): List {
   container.append(page);
 
   const drawn = new Map<string, Drawn>();
-  let sheet: Sheet = { status: null, rows: [], old: false, picked: null, empty: '' };
+  let sheet: Sheet = { status: null, rows: [], old: false, picked: new Set(), empty: '' };
   let statusLook = '';
   let edit: { name: string; input: HTMLInputElement; shown: string } | null = null;
 
@@ -83,6 +102,7 @@ export function createList(container: HTMLElement, host: ListHost): List {
       const button = el('button', `tn-act tn-${act.look}`, act.label);
       button.type = 'button';
       button.dataset.live = act.do;
+      if (act.do === 'unpick') button.dataset.caKeep = '';
       button.onclick = () => {
         for (const one of acts) one.disabled = true;
         // 成了状态会跟着变、整行重画；没成要能再点。
@@ -90,7 +110,16 @@ export function createList(container: HTMLElement, host: ListHost): List {
       };
       return button;
     });
-    statusRow.replaceChildren(el('i', 'tn-lamp'), el('span', 'tn-said', status.text), ...acts);
+    const words = el('span', 'tn-said', status.text);
+    status.names?.list.forEach((name, i) => {
+      const button = el('button', 'tn-part', name);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(i === status.names!.at));
+      button.onclick = () => host.name(i);
+      words.append(button);
+    });
+    words.classList.toggle('tn-parts', status.names !== undefined);
+    statusRow.replaceChildren(el('i', 'tn-lamp'), words, ...acts);
   }
 
   /** `keyboard`：用键盘打开的，改完把焦点还给那个值；点开的不还，免得留个框像还在改。 */
@@ -166,29 +195,52 @@ export function createList(container: HTMLElement, host: ListHost): List {
     const label = el('button', 'tn-name', name);
     label.type = 'button';
     label.title = name;
-    label.onclick = () => {
-      if (sheet.old) host.pick(name);
-    };
+    label.onclick = () => host.pick(name);
     const value = valueButton(name);
     root.append(label, value);
-    return { root, name: label, value, look: '' };
+    return { root, name: label, value, mark: null, look: '', marked: '' };
   }
 
-  function drawRow(row: Drawn, { name, value, to }: Row, trying: boolean): void {
-    const { old, picked } = sheet;
+  function drawMark(row: Drawn, mark: Mark | undefined): void {
+    const marked = mark ? JSON.stringify(mark) : '';
+    if (marked === row.marked) return;
+    row.marked = marked;
+    row.mark?.remove();
+    row.mark = null;
+    if (!mark) return;
+    const button = el('button', `tn-mark${mark.fresh ? ' tn-fresh' : ''}${mark.kind === 'draft' ? ' tn-draft' : ''}${mark.done ? ' tn-done' : ''}`);
+    button.type = 'button';
+    button.dataset.mark = mark.thread;
+    // 外框认的两样：开着的卡片由这边自己收；点了开「调整」那一块。
+    button.dataset.caKeep = '';
+    if (mark.kind === 'tune') button.dataset.opens = 'tune';
+    button.setAttribute('aria-label', mark.label);
+    button.title = mark.label;
+    button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${mark.kind === 'tune' ? MARKS.tune : MARKS.talk}</svg>`;
+    button.onclick = () => host.press(mark);
+    row.root.append(button);
+    row.mark = button;
+  }
+
+  function drawRow(row: Drawn, { name, value, to, now, none, unread, mark }: Row, trying: boolean): void {
+    drawMark(row, mark);
+    const { old } = sheet;
+    const picked = sheet.picked.has(name);
     const changed = to !== undefined;
-    const look = JSON.stringify([value, changed ? [to] : null, trying, old, picked === name]);
+    const look = JSON.stringify([value, changed ? [to] : null, now === undefined ? null : [now], none, unread, trying, old, picked]);
     if (look === row.look) return;
     row.look = look;
     const { root, value: button } = row;
     root.classList.toggle('tn-changed', changed);
     root.classList.toggle('tn-dim', trying && !changed);
-    root.classList.toggle('tn-picked', picked === name);
-    row.name.tabIndex = old ? 0 : -1;
-    if (old) row.name.setAttribute('aria-pressed', String(picked === name));
-    else row.name.removeAttribute('aria-pressed');
+    root.classList.toggle('tn-differs', now !== undefined);
+    root.classList.toggle('tn-picked', picked);
+    row.name.setAttribute('aria-pressed', String(picked));
+    if (unread) row.name.replaceChildren(name, el('small', 'tn-unread'));
+    else row.name.textContent = name;
+    if (unread) row.name.lastElementChild!.append(el('span', '', '画面'), '没用到');
     (button as HTMLButtonElement).disabled = old;
-    const knob = typeof value === 'boolean' && !changed;
+    const knob = typeof value === 'boolean' && !changed && now === undefined;
     if (knob) {
       button.setAttribute('role', 'switch');
       button.setAttribute('aria-checked', String(value));
@@ -200,7 +252,7 @@ export function createList(container: HTMLElement, host: ListHost): List {
     button.setAttribute('aria-label', changed ? `${name} ${wordOf(value)}，正试着 ${after}` : `${name} ${wordOf(value)}`);
     if (knob) button.replaceChildren(el('i', `tn-switch${value ? ' tn-on' : ''}`));
     else if (changed) button.replaceChildren(el('s', '', wordOf(value)), el('em', '', '→'), el('b', '', after));
-    else button.replaceChildren(el('span', '', wordOf(value)));
+    else button.replaceChildren(el('span', '', none ? '没有' : wordOf(value)), ...(now === undefined ? [] : [el('small', '', now === null ? '现在没有了' : `现在 ${wordOf(now)}`)]));
   }
 
   function draw(next: Sheet): void {
@@ -248,6 +300,9 @@ export function createList(container: HTMLElement, host: ListHost): List {
     if (edit && event.target !== edit.input && !(event.target instanceof Element && event.target.closest('[data-wb-chrome]'))) finish(true);
   };
   doc.addEventListener('pointerdown', onDown, true);
+  page.onclick = (event) => {
+    if (event.target instanceof Element && !event.target.closest('button, input')) host.blank();
+  };
 
   return {
     draw,

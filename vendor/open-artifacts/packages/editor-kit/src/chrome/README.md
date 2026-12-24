@@ -10,7 +10,7 @@
 | | 白板 `whiteboard-editor/src/chrome/` | 文档 `markdown-editor/src/chrome/` |
 | --- | --- | --- |
 | 底边、选中条、右键 | `tools.ts` | `tools.ts` |
-| 右上的数、全部批注、线程、留话 | `talk.tsx` | `talk.tsx` |
+| 右上的数、全部批注、线程、留话 | `talk.tsx` | `editor-kit` 的 `connectTalk`（参数页也用它） |
 | 调整 | `tune.tsx` | `tune.tsx` |
 | 旧版本 | `versions.ts` | `versions.ts` |
 

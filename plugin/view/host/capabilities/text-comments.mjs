@@ -6,6 +6,7 @@
 import { isAnchor, locate, makeAnchor, realign } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
+import { anchoredComments } from './anchored-comments.mjs';
 
 const read = (anchor) => {
   try {
@@ -41,36 +42,13 @@ export const textTools = Object.freeze({
   quote: (anchor) => read(anchor)?.quote ?? '',
 });
 
-const shown = (thread) => ({ ...thread, anchor: isAnchor(thread.location?.text) ? JSON.stringify(thread.location.text) : '' });
 const stored = (anchor, location = {}) => {
   const text = read(anchor);
   return { anchor: '', location: text ? { ...location, text } : { ...location, whole: true } };
 };
 
 /** 包一层 comments 能力（comments.mjs 的 capability）。 */
-export function textComments(comments) {
-  const one = (answer) => answer.then(shown);
-  return {
-    ...comments,
-    list: async () => (await comments.list()).map(shown),
-    create: ({ anchor, location, ...rest }) => one(comments.create({ ...rest, ...stored(anchor, location) })),
-    reply: (...args) => one(comments.reply(...args)),
-    edit: (...args) => one(comments.edit(...args)),
-    react: (...args) => one(comments.react(...args)),
-    setResolved: (...args) => one(comments.setResolved(...args)),
-    sendToAgent: (...args) => one(comments.sendToAgent(...args)),
-    /** `from`：锚还是它时才挪（助手写入、别的窗口可能先挪过了），对不上以 conflict 失败。 */
-    async move(thread, anchor, location, { from } = {}) {
-      const next = stored(anchor, location);
-      return one(comments.move(thread, next.anchor, next.location, from === undefined ? {} : { was: stored(from, location).location }));
-    },
-    onChange: (listener) => comments.onChange((threads) => listener(threads.map(shown))),
-    handout: comments.handout && {
-      ...comments.handout,
-      async send() {
-        const answer = await comments.handout.send();
-        return { ...answer, threads: answer.threads.map(shown) };
-      },
-    },
-  };
-}
+export const textComments = (comments) => anchoredComments(comments, {
+  shown: (thread) => (isAnchor(thread.location?.text) ? JSON.stringify(thread.location.text) : ''),
+  stored,
+});

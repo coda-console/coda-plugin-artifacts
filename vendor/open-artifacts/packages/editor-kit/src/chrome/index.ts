@@ -129,6 +129,8 @@ export interface ChromeOptions {
   /** 滑动隐藏怎么看出来：`canvas` 看它上面的手指；`scroll` 看它里面的滚动和点空白；`manual` 自己调 `motion`（跨框的网页）。 */
   surface: 'canvas' | 'scroll' | 'manual';
   file: Watched<FileFacts>;
+  /** 临时的一块停下面时最多占页面高的几成，和平常的不一样才给（参数页的「调整」六成：打开就是来拖的）。 */
+  share?: Partial<Record<BlockId, number>>;
   /** 是不是 iPhone 的摆法（手指、没有底边、会滑动隐藏）。 */
   touch: boolean;
 }

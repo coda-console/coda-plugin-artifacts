@@ -1,5 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 看旧版本时参数页交给公用控制器（editor-kit 的 collab/version-viewer.ts）的那几样。和现在比，第二段再接。 */
+/** 看旧版本时参数页交给公用控制器（editor-kit 的 collab/version-viewer.ts）的那几样。 */
 import { createVersionViewer, type VersionViewer } from '@openartifactsai/editor-kit/versions';
 import type { HistoryCapability, HistoryVersion, ParamValue } from '@openartifactsai/runtime';
 
@@ -11,6 +11,9 @@ export type OldParams = ReadonlyMap<string, ParamValue>;
 export interface VersionsHost {
   /** 现在的值；没有这个参数是 `undefined`。 */
   now(name: string): ParamValue | undefined;
+  /** 现在有哪些参数，和什么时候变了。 */
+  names(): string[];
+  onNow(listener: () => void): () => void;
   settle(): Promise<boolean>;
   set(name: string, value: ParamValue): void;
   /** 清单换成这一版；`null` 是读不出来。 */
@@ -51,7 +54,9 @@ export function createTuneVersions(): TuneVersions {
     load: readOld,
     show: (content) => host?.show(content),
     hide: () => host?.hide(),
-    differences: () => [],
+    /** 值不一样的、现在没有了的，和那以后才有的。 */
+    differences: (content) => (host ? [...new Set([...content.keys(), ...host.names()])].filter((name) => host!.now(name) !== content.get(name)) : []),
+    onNow: (listener) => host?.onNow(listener) ?? (() => {}),
     restorePart(name, { content }) {
       const value = content.get(name);
       if (!host || value === undefined) return null;
