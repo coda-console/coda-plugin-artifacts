@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeFloat, placeLayer, placeNear, shorterLabels, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -50,6 +50,9 @@ const move = (node: HTMLElement, x: number, y: number): void => {
   node.style.top = `${Math.round(y)}px`;
 };
 
+/** 窄的时候「和现在比」只画这个图标。 */
+const COMPARE_ICON = { svg: '<rect x="3.75" y="4.5" width="16.5" height="15" rx="2.25"/><path d="M12 2.25v19.5M7.2 12h1.5M15.3 12h1.5"/>' };
+
 export const mountChrome: MountChrome = (options) => {
   const { page, content, surface, file, touch } = options;
   const doc = page.ownerDocument;
@@ -81,8 +84,9 @@ export const mountChrome: MountChrome = (options) => {
   const sideColumn = make('cc-side');
   const undo = make('cc-float cc-chip cc-undo');
   const hint = make('cc-float cc-chip cc-hint');
+  const whole = make('cc-float cc-chip cc-whole');
   // 先后就是盖住谁：后面的在上。
-  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, pop, near, hint, layer);
+  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, pop, near, hint, whole, layer);
   page.append(root);
 
   // ---- 状态 ----
@@ -164,31 +168,58 @@ export const mountChrome: MountChrome = (options) => {
   // ---- 左上、右上 ----
   const name = button(doc, 'cc-b cc-t cc-name');
   name.setAttribute('data-opens', 'name');
+  // 名字太长时中间省略：开头和末尾几个字都留着，全名在点开的那层里。
   const nameText = el(doc, 'span', 'cc-text');
+  const lead = el(doc, 'span', 'cc-lead');
+  const tail = el(doc, 'span', 'cc-tail');
+  nameText.append(lead, tail);
   const chevron = el(doc, 'span');
   face(chevron, 'chev', null);
   name.append(nameText, chevron.firstElementChild!);
   const problem = el(doc, 'span', 'cc-problem');
-  const problemText = el(doc, 'span', 'cc-text');
+  // 出事的那句话放不下时只露一截，点它在下面写全。
+  const problemText = button(doc, 'cc-b cc-t cc-what');
+  const problemWords = el(doc, 'span', 'cc-text');
+  problemText.append(problemWords);
+  let spelled = false;
+  problemText.addEventListener('click', () => {
+    spelled = !spelled;
+    drawName();
+  });
+  // 全文盖着正文，点它自己也收起（选着字复制时不收）。
+  whole.addEventListener('click', () => {
+    if (!(win.getSelection()?.isCollapsed ?? true)) return;
+    spelled = false;
+    drawName();
+  });
   const retry = button(doc, 'cc-b cc-t');
   retry.textContent = '重试';
   problem.append(problemText, retry);
   tl.append(name, problem);
-  name.addEventListener('click', () => {
+  name.addEventListener('click', (event: MouseEvent) => {
     apply(state.layer === 'name' ? { type: 'drop-layer' } : { type: 'layer', layer: 'name' });
+    // 键盘按开的（没有点击次数）：焦点进到层里第一样能用的，Esc 收起时再还回来。
+    if (event.detail === 0 && state.layer === 'name') layer.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
   });
   retry.addEventListener('click', () => file.get().problem?.retry?.());
 
   function drawName(): void {
     const facts = file.get();
     tl.hidden = facts.name === '';
-    nameText.textContent = facts.name;
+    const letters = Array.from(facts.name);
+    const keep = letters.length > 8 ? 4 : 0;
+    lead.textContent = letters.slice(0, letters.length - keep).join('');
+    tail.textContent = letters.slice(letters.length - keep).join('');
     attr(name, 'title', facts.path);
     attr(name, 'aria-expanded', String(state.layer === 'name'));
     name.classList.toggle('cc-on', state.layer === 'name');
     problem.hidden = !facts.problem;
-    problemText.textContent = facts.problem?.text ?? '';
+    problemWords.textContent = facts.problem?.text ?? '';
     attr(problemText, 'title', facts.problem?.text ?? null);
+    if (!facts.problem) spelled = false;
+    attr(problemText, 'aria-expanded', String(spelled));
+    whole.hidden = !spelled;
+    whole.textContent = spelled ? facts.problem!.text : '';
     retry.hidden = !facts.problem?.retry;
     // 没存上的提示不跟着滑动藏。
     tl.classList.toggle('cc-stay', Boolean(facts.problem));
@@ -295,16 +326,33 @@ export const mountChrome: MountChrome = (options) => {
     return touch ? 'plus' : 'bar';
   };
 
-  function reviewGroups(r: Review): Groups {
+  function reviewGroups(r: Review, label: string, small: boolean): Groups {
     return [
       [
         act('prev', '上一版', () => review?.prev?.(), { icon: { svg: '<path d="M14.5 6L8.5 12l6 6"/>' }, disabled: !r.prev }),
-        act('version', r.label, () => {}),
+        act('version', label, () => {}),
         act('next', '下一版', () => review?.next?.(), { icon: { svg: '<path d="M9.5 6l6 6-6 6"/>' }, disabled: !r.next }),
       ],
-      [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled })],
+      [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled, ...(small ? { icon: COMPARE_ICON } : {}) })],
       [act('restore', '回到这一版', () => review?.restore()), act('leave', '看现在的', () => review?.leave())],
     ];
+  }
+
+  /**
+   * 放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间。「回到这一版」「看现在的」要不用滑就看得到。
+   * 窄的时候一开始就用图标。
+   */
+  function drawReview(available: number): void {
+    const labels = shorterLabels(review!.label);
+    const steps: [number, boolean][] = [[0, false], ...labels.map((_, i): [number, boolean] => [i, true])];
+    if (!layout.wide) steps.shift();
+    for (const [i, small] of steps) {
+      const groups = reviewGroups(review!, labels[i]!, small);
+      const nodes = drawGroups(bar, barDrawn, groups);
+      bar.classList.toggle('cc-tight', small);
+      fitInto(available, nodes, groups);
+      if (bar.scrollWidth <= bar.clientWidth) return;
+    }
   }
 
   function drawBottom(): void {
@@ -318,12 +366,16 @@ export const mountChrome: MountChrome = (options) => {
         clear(bar, barDrawn);
         bar.dataset.mode = mode;
       }
-      let groups: Groups = mode === 'review' ? reviewGroups(review!) : mode === 'phone' ? phone!.groups : bottom!.groups;
-      if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
-      const nodes = drawGroups(bar, barDrawn, groups);
       const available = root.clientWidth - contentTaken().right - 16 - 14;
-      fitInto(available, nodes, groups);
-      if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
+      if (mode === 'review') drawReview(available);
+      else {
+        bar.classList.remove('cc-tight');
+        let groups: Groups = mode === 'phone' ? phone!.groups : bottom!.groups;
+        if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
+        const nodes = drawGroups(bar, barDrawn, groups);
+        fitInto(available, nodes, groups);
+        if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
+      }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
 
     if (mode === 'plus') {
@@ -524,6 +576,22 @@ export const mountChrome: MountChrome = (options) => {
       }
       parts.push(list);
     }
+    if (facts.recent.length) {
+      parts.push(el(doc, 'h5', 'cc-section', '最近改过的'));
+      for (const one of facts.recent) {
+        const node = button(doc, 'cc-b cc-t cc-recent');
+        node.setAttribute('data-goto', '');
+        node.setAttribute('data-path', one.path);
+        attr(node, 'title', one.path);
+        const folder = one.path.split('/').slice(0, -1).join('/');
+        node.append(el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
+        node.addEventListener('click', () => {
+          apply({ type: 'went', wide: layout.wide });
+          file.get().open(one.path);
+        });
+        parts.push(node);
+      }
+    }
     const rows = el(doc, 'div', 'cc-row cc-one');
     const all = button(doc, 'cc-b cc-t');
     face(all, 'folder', '全部文件');
@@ -550,9 +618,16 @@ export const mountChrome: MountChrome = (options) => {
     const signature = parts.map((p) => p.outerHTML).join('');
     if (layer.dataset.face === signature) return;
     layer.dataset.face = signature;
+    // 最近改过的是点开以后才到的：重画时键盘焦点留在原来那一样上。
+    const held = layer.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
+    const index = held ? [...layer.querySelectorAll('button')].indexOf(held as HTMLButtonElement) : -1;
     layer.replaceChildren(...parts);
     const list = layer.querySelector('.cc-versions');
     if (list) list.scrollTop = at;
+    if (!held) return;
+    // 那一行没了（自动保存把最新一版换了编号）：焦点落在原来那个位置上，不掉出这一层。
+    const buttons = [...layer.querySelectorAll<HTMLElement>('button')];
+    (buttons.find((n) => n.dataset.id === held.dataset.id && n.dataset.path === held.dataset.path) ?? buttons[Math.min(Math.max(index, 0), buttons.length - 1)])?.focus();
   }
 
   function drawLayer(): void {
@@ -687,6 +762,12 @@ export const mountChrome: MountChrome = (options) => {
     bar.style.bottom = lift && barMode() === 'phone' ? `calc(${lift} + 6px)` : '';
   }
 
+  /** 横着能滑的那一条：哪一头后面还有，哪一头渐隐。 */
+  function fades(node: HTMLElement): void {
+    node.classList.toggle('cc-more-l', node.scrollLeft > 1);
+    node.classList.toggle('cc-more-r', node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
+  }
+
   function draw(): void {
     layout = { ...layout, wide: isWide(page.clientWidth) };
     root.classList.toggle('cc-away', touch && finger.hidden);
@@ -705,6 +786,8 @@ export const mountChrome: MountChrome = (options) => {
     placeFloating();
     drawUndo();
     keyboard();
+    fades(bar);
+    fades(pop);
   }
 
   function render(): void {
@@ -757,6 +840,11 @@ export const mountChrome: MountChrome = (options) => {
 
   /** 刚才那一下是用来收层的，不再算点空白。 */
   let swallow = false;
+  /** 刚才按下时批注气泡开着：这一下只用来收它。按下时就看，抬手时它多半已经收掉了。 */
+  let bubbled = false;
+  // 气泡画在批注层的影子树里：白板是 data-comment(s)-layer，文档是 data-md-cards。
+  const bubbleOpen = (): boolean => Array.from(page.querySelectorAll('[data-comment-layer], [data-comments-layer], [data-md-cards]'))
+    .some((host) => host.shadowRoot?.querySelector('[data-comment-card]'));
   let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
   let scrolledAt = -Infinity;
   if (touch) {
@@ -769,7 +857,7 @@ export const mountChrome: MountChrome = (options) => {
       // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不算点空白。
       const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
       // 惯性滚着的时候按一下是刹车，不算点。
-      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !interactive && now() - scrolledAt > 150 } : null;
+      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !bubbled && !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
     listen(content, 'touchmove', (event: TouchEvent) => {
       each(event, (t) => {
@@ -801,9 +889,16 @@ export const mountChrome: MountChrome = (options) => {
     for (const type of ['touchend', 'touchcancel']) listen(block, type, () => { if (finger.held) swiped({ type: 'hold', held: false, t: now() }); }, passive);
   }
 
+  for (const node of [bar, pop]) listen(node, 'scroll', () => fades(node), { passive: true });
+
   // ---- 点旁边、Esc、不抢焦点 ----
   const pressed = (path: EventTarget[]): void => {
     swallow = false;
+    bubbled = bubbleOpen();
+    if (spelled && !path.includes(problemText) && !path.includes(whole)) {
+      spelled = false;
+      drawName();
+    }
     if (state.layer === null) return;
     const inside = path.includes(layer) || path.includes(near) || (anchor !== null && path.includes(anchor.button))
       || (state.layer === 'name' && path.includes(name)) || (state.layer === 'add' && path.includes(plus))
@@ -826,7 +921,9 @@ export const mountChrome: MountChrome = (options) => {
     if (!escape(event) || state.layer === null) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    const back = state.layer === 'name' && layer.contains(doc.activeElement);
     apply({ type: 'close' });
+    if (back) name.focus();
   }, true);
   // 有的监听挂得比外框晚（气泡开着、焦点不在里面时收气泡的那个），所以等这一下传完、确实没人用掉，才收块。
   listen(win, 'keydown', (event: KeyboardEvent) => {

@@ -29,11 +29,11 @@
 // 左上名字那一层里（用鼠标点开）列着各个版本，你、助手、外部改动都在。
 // 入口和外壳（每种跑法都做）：重新载入视图直接回到上次的白板；发给会话后栏上显示送达和「闲着时发一句话它才读到」，「发给」只列工作目录相同的会话，
 // 没送到的显示原因、能重发；标题下拉里「换一个文件」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
-// 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「关掉视图」；
+// 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「再试一次」；
 // 视图开着时多了一个同目录的会话，点开「发给」就重新取（菜单开着时不换选项），再点开时列出它、选的不变，模块列不出会话（listed: false）时列表照旧并提示；
 // 有没保存的改动时点「换一个文件」（leave-confirm、leave-discard）：写请求压在测试台里，页内出现确认（用鼠标点，iPhone 尺寸也点得到），取消什么都不发生，
 // 选「等保存完再切换」放开写请求后才切换、文件里有这处改动，选「放弃改动」立刻切换、这处改动没进文件；外壳在写请求到测试台之前就已经知道有改动；
-// 启动慢了（扣住 files/open，过了上限才放开）：栏下先写明「「打开文件」已等 N 秒还没回答」、给「重新载入」「关掉视图」，马上自动存一份启动记录，
+// 启动慢了（扣住 files/open，过了上限才放开）：栏下先写明「「打开文件」已等 N 秒还没回答」、给「重新载入」「换一个文件」，马上自动存一份启动记录，
 // 探针跑完补进同一份（白板相关项记为未到这一步）；放开后白板照常打开、提示收起，同一份报告补上完成时间；之前的各次正常启动都不自动存诊断。
 // 编辑器改造（每种跑法都做，见 editorChecks）：编辑器里没有和外壳重复的保存状态；模块拒收一次写，外壳栏提示「模块没收下」，撤销后提示消失；
 // 看旧版本时恢复点中的一样，版本列表多出一条带 restoredFrom 的恢复；粘贴工作目录里图片的路径插入成图片；（--webkit-limits）没有 navigator.clipboard 时复制能用；
@@ -100,10 +100,9 @@ const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test'
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-const TOTAL_TIMEOUT_MS = 600_000;
+const TOTAL_TIMEOUT_MS = 1_200_000;
 // 有些东西还没搬进界面外框，查它们的步骤先跳过。哪一路搬过来了，把那几步改到新位置、从这里删掉。
 const WAITING = {
-  名字: ['board-chrome', 'title-menu', 'shell-keys'],
 };
 const SKIPPED = new Map(Object.entries(WAITING).flatMap(([lane, ids]) => ids.map((id) => [id, lane])));
 const SESSION = 'harness-session';
@@ -114,7 +113,7 @@ const ELSEWHERE = 'harness-elsewhere';
 const NEWCOMER = 'harness-newcomer';
 // 端到端检查：每种跑法都做，都算关键项。
 const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'editor-chinese', 'interaction', 'edit-create', 'edit-text', 'file-written', 'reopen', 'startup-fast', 'leave-confirm', 'leave-discard', 'external-edit', 'agent-write', 'conflict-notice', 'reconnect-replay', 'reconnect-reset',
-  'comment-create', 'comment-send', 'delivery-status', 'tool-reply', 'tool-resolve', 'tool-write', 'comment-near', 'history-identity', 'history-restore', 'history-panel',
+  'comment-create', 'comment-send', 'delivery-status', 'name-undelivered', 'tool-reply', 'tool-resolve', 'tool-write', 'comment-near', 'history-identity', 'history-restore', 'history-panel',
   'prototype-svg', 'large-board-open', ...(IOS ? [] : ['large-change-held']), 'comment-group', 'reopen-no-live-events', 'sessions-refresh', 'switch-board', 'open-by-path', 'context-switch', 'file-gone', 'leave-over-gone', 'reload-dismiss', 'reopen-missing', 'reload-stuck', 'startup-slow',
   // 编辑器改造（editorChecks）
   'parked-undo', 'editor-save-status', 'undo-multi-element', 'history-restore-picked', 'paste-path', 'copy-bridge', ...(LIMITS ? ['copy-fallback'] : []),
@@ -1115,39 +1114,45 @@ try {
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
   await until('白板可以交互', () => evaluate(viewContext, READY));
-  await step('board-chrome', '白板标题、会话选择与中文工具栏在视口内，按钮同排可点', async () => {
+  await step('board-chrome', '名字在左上、写着白板标题，顶上没有整行的栏，内容顶到页面最上沿；工具在底边（iPhone 在 ＋ 里），中文、在视口内、点得到', async () => {
+    // Mac 看底边那一条，iPhone 点开 ＋ 看那一层：每颗都有中文名字、整颗在视口里、中心点到的是它自己。
+    if (IOS) await hands.open('add', '.cc-plus');
     const seen = await evaluate(viewContext, `(() => {
-      const name = document.querySelector('#ca-shell .ca-name'), select = document.querySelector('.ca-target select');
-      const bar = document.querySelector('.wb-fbar'), rect = bar.getBoundingClientRect();
-      const buttons = [...bar.querySelectorAll('button')].map((button) => {
-        const { left, right, top, bottom, width, height } = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(left + width / 2, top + height / 2);
-        return { label: button.getAttribute('aria-label'), top, visible: left >= rect.left && right <= rect.right && bottom <= innerHeight && button.contains(hit) };
+      const box = document.querySelector(${JSON.stringify(IOS ? '.ca-chrome [data-layer="add"]' : '.ca-chrome .cc-bar')});
+      // 贴纸那一行是自己画的块，本来就横着滑，不算在内。
+      const buttons = [...box.querySelectorAll('button')].filter((node) => node.getClientRects().length && !node.closest('.cc-custom')).map((node) => {
+        const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+        node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const at = node.getBoundingClientRect(), hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+        return { id: node.dataset.id, label: node.getAttribute('aria-label') || node.textContent, inside: left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight, hit: node.contains(hit), width, height };
       });
-      return { title: name.innerText, target: select.getBoundingClientRect().width, chosen: select.selectedOptions[0]?.textContent, label: bar.getAttribute('aria-label'),
-        buttons, overflows: bar.scrollWidth > bar.clientWidth || rect.left < 0 || rect.right > innerWidth, widths: [bar.scrollWidth, bar.clientWidth, Math.round(rect.left), Math.round(rect.right), innerWidth],
-        pathHidden: !document.querySelector('.ca-path').getClientRects().length };
+      return { title: document.querySelector('.ca-chrome .cc-tl .cc-name').textContent, row: Boolean(document.querySelector('#ca-shell')?.getClientRects().length),
+        top: document.querySelector('#root').getBoundingClientRect().top, buttons };
     })()`);
-    if (seen.title !== JSON.parse(fixtureText).title || seen.target < 110 || !seen.chosen?.startsWith('本会话') || seen.label !== '白板工具' ||
-      (IOS && !seen.pathHidden) || seen.overflows || seen.buttons.length < 9 ||
-      seen.buttons.some(({ label, top, visible }) => !visible || !/[一-龥]/.test(label) || Math.abs(top - seen.buttons[0].top) > 1)) {
+    await hands.noLayer();
+    // 灰着的撤销、重做中心也点得到它自己（禁用不影响命中）。
+    if (seen.title !== JSON.parse(fixtureText).title || seen.row || seen.top !== 0 || seen.buttons.length < 8 ||
+      seen.buttons.some(({ label, inside, hit, width, height }) => !inside || !hit || !/[一-龥]/.test(label ?? '') || Math.min(width, height) < (IOS ? 30 : 24))) {
       throw new Error(JSON.stringify(seen));
     }
+    let inset = '';
     if (IOS) {
-      // 只模拟 CSS 安全区数值，核对标题栏、编辑器顶边和缩放按钮都只下移一次。
+      // 模拟顶部安全区：左上、右上两块只下移一次，内容还是顶到最上沿。视图在内嵌页面里，env() 改不动，
+      // 所以把外框样式里的那个值换成 24px 再量。
       const offsets = await evaluate(viewContext, `(() => {
-        const style = document.documentElement.style;
-        const tops = () => ['#ca-shell .ca-name', '#root', '.wb-pill'].map((selector) => document.querySelector(selector).getBoundingClientRect().top);
+        const sheet = [...document.querySelectorAll('style')].find((style) => style.textContent.includes('.cc-chip {'));
+        const written = sheet.textContent;
+        const tops = () => ['.ca-chrome .cc-tl', '.ca-chrome .cc-tr', '#root'].map((selector) => document.querySelector(selector).getBoundingClientRect().top);
         try {
-          style.setProperty('--ca-top-inset', '0px');
           const before = tops();
-          style.setProperty('--ca-top-inset', '24px');
-          return tops().map((v, i) => v - before[i]);
-        } finally { style.removeProperty('--ca-top-inset'); }
+          sheet.textContent = written.replaceAll('env(safe-area-inset-top, 0px)', '24px');
+          return tops().map((value, i) => value - before[i]);
+        } finally { sheet.textContent = written; }
       })()`);
-      if (offsets.some((n) => Math.abs(n - 24) > 1)) throw new Error(`顶部安全区应用次数不对：${offsets}`);
+      if (Math.abs(offsets[0] - 24) > 1 || Math.abs(offsets[1] - 24) > 1 || offsets[2] !== 0) throw new Error(`顶部安全区应用次数不对：${offsets}`);
+      inset = `；顶部安全区 24 时左上右上下移 ${offsets.slice(0, 2).join('、')}`;
     }
-    return `「${seen.title}」，会话选择宽 ${Math.round(seen.target)}，同排按钮 ${seen.buttons.map((b) => b.label).join('、')}`;
+    return `「${seen.title}」，${IOS ? '＋ 里' : '底边'} ${seen.buttons.map((b) => b.label).join('、')}${inset}`;
   });
 
   if (LIMITS) {
@@ -1333,7 +1338,9 @@ try {
     await evaluate(viewContext, `(() => {
       window.__harnessStayed = true;
       window.__harnessFirst = null;
-      addEventListener('openartifacts:sync', (event) => {
+      // 换文件不再整页载入，上一次装的监听还在：先拿掉，新装的排在这一次挂载的外壳后面。
+      removeEventListener('openartifacts:sync', window.__harnessSync);
+      addEventListener('openartifacts:sync', window.__harnessSync = (event) => {
         if (event.detail.pending > 0 && !__harnessFirst) __harnessFirst = { at: Date.now(), pending: event.detail.pending, status: document.querySelector('#ca-shell .ca-status').textContent };
       });
     })()`);
@@ -1350,84 +1357,72 @@ try {
     return width > 0 && document.elementFromPoint(x + width / 2, y + height / 2) === button;
   })`);
   const stayed = () => evaluate(viewContext, 'window.__harnessStayed === true').catch(() => false);
-  const arrivedAtEntry = async (stale) => {
-    viewContext = await findView(stale);
-    await recordPointer(viewContext);
-    await until('入口列出 sample.board.json', () => evaluate(viewContext, `!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('#ca-entry [data-path="sample.board.json"]'))`))
-      .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
-  };
+  /** 同一页里换到首页：首页列出了文件。 */
+  const atHome = () => until('首页列出 sample.board.json', () => evaluate(viewContext, `!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('#ca-entry [data-path="sample.board.json"]'))`))
+    .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
   const openSampleFromEntry = async () => {
     await until('入口列出 sample.board.json', () => evaluate(viewContext, `Boolean(document.querySelector('#ca-entry [data-path="sample.board.json"]'))`));
     await mouseClick(await center('#ca-entry [data-path="sample.board.json"]'));
     await waitRendered();
     await until('事件流连上了', async () => (await sync()).connected);
+    await until('记下了上次打开', async () => (await lastOpened()) === 'sample.board.json');
   };
-  // 步骤收尾：页面换掉了（正常的切换，或旧实现不问就跳）就接上新的页面；停在入口就重新打开 sample.board.json，后面的检查照常用这块白板。
-  const backToBoard = async (origin) => {
-    if (await stayed()) return;
-    viewContext = await findView(origin);
-    await recordPointer(viewContext);
-    await until('页面回到入口', () => evaluate(viewContext, "!document.getElementById('ca-entry').hidden").catch(() => false));
-    await openSampleFromEntry();
+  // 步骤收尾：到了首页就重新打开 sample.board.json，后面的检查照常用这块白板。
+  const backToBoard = async () => {
+    if (await evaluate(viewContext, "!document.getElementById('ca-entry').hidden")) await openSampleFromEntry();
   };
-  await step('leave-confirm', '还有没保存的改动时「换一个文件」：页内确认，取消什么都不发生，选「等保存完再切换」保存好才切换', async () => {
+  await step('leave-confirm', '有刚打的字时点「全部文件」：栏下写明在存，选「留在这里」什么都不发生；不选就在存好后自己到首页，页面不重新载入', async () => {
     const proof = await editUnsaved('离开前的改动');
-    const origin = viewContext;
     try {
       await openSwitch();
-      const asked = await until('页内出现确认', async () => (await leaveText()) && leaveText());
-      if (!asked.includes('还有改动没保存完') || !asked.includes('栏上：保存中')) throw new Error(`确认写得不对：${asked}`);
+      const asked = await until('页内出现提示', async () => (await leaveText()) && leaveText());
+      if (!asked.includes('正在存下刚写的，存好就去全部文件。')) throw new Error(`提示写得不对：${asked}`);
       const labels = await leaveButtons();
-      if (labels.join('、') !== '等保存完再切换、放弃改动，现在切换、取消') throw new Error(`确认的按钮不对：${labels.join('、')}`);
+      if (labels.join('、') !== '留在这里、放弃改动，照样换') throw new Error(`按钮不对：${labels.join('、')}`);
       const reachable = await reachableButtons();
-      if (!reachable.every(Boolean)) throw new Error(`确认里的按钮点不到（被挡住或在屏幕外）：${JSON.stringify(reachable)}`);
-      if (!(await stayed())) throw new Error('出现确认时页面已经换掉了');
-      if ((await lastOpened()) !== 'sample.board.json') throw new Error(`出现确认时「上次打开」已经被清掉：${await lastOpened()}`);
-      // 取消：确认收起，页面和「上次打开」都不变。
-      await mouseClick(await center('#ca-leave [data-action="cancel"]'));
-      await until('确认收起', async () => !(await leaveText()));
-      if (!(await stayed()) || (await lastOpened()) !== 'sample.board.json') throw new Error('取消之后页面或「上次打开」变了');
-      // 再点一次，选「等保存完再切换」：写请求压着，页面不动，确认写着在等和栏上的状态，「上次打开」还在。
+      if (!reachable.every(Boolean)) throw new Error(`提示里的按钮点不到（被挡住或在屏幕外）：${JSON.stringify(reachable)}`);
+      if (!(await stayed()) || !(await evaluate(viewContext, "document.getElementById('ca-entry').hidden"))) throw new Error('还没存完就换走了');
+      if ((await lastOpened()) !== 'sample.board.json') throw new Error(`还没存完「上次打开」已经被清掉：${await lastOpened()}`);
+      // 留在这里：提示收起，页面和「上次打开」都不变。
+      await mouseClick(await center('#ca-leave [data-action="stay"]'));
+      await until('提示收起', async () => !(await leaveText()));
+      if (!(await stayed()) || (await lastOpened()) !== 'sample.board.json') throw new Error('选「留在这里」之后页面或「上次打开」变了');
+      // 再点一次，不选：写请求放开、存好了就自己到首页。
       await openSwitch();
-      await until('页内再次出现确认', async () => (await leaveText()) && leaveText());
-      await mouseClick(await center('#ca-leave [data-action="wait"]'));
-      const waiting = await until('确认改成在等', async () => { const text = await leaveText(); return text.includes('正在等改动保存完') && text; });
-      if (!waiting.includes('栏上：保存中')) throw new Error(`等待的提示里应写栏上的状态：${waiting}`);
-      if (!(await stayed()) || (await lastOpened()) !== 'sample.board.json') throw new Error('等保存的时候页面或「上次打开」变了');
-      const stale = viewContext;
+      await until('页内再次出现提示', async () => (await leaveText()) && leaveText());
       net.holdWrite = false;
       net.releaseWrites();
-      await arrivedAtEntry(stale);
-      // 切换发生的时候文件里已经有这处改动（等的就是「已保存」）。
+      await atHome();
+      if (!(await stayed())) throw new Error('到首页时页面重新载入了');
+      // 换走的时候文件里已经有这处改动。
       const items = await fileItems();
-      if (!textOf(items[leaveId].text).includes('离开前的改动')) throw new Error(`切换之后文件里没有这处改动：${leaveId} ${textOf(items[leaveId].text)}`);
-      if ((await lastOpened()) !== null) throw new Error(`切换之后「上次打开」没清掉：${await lastOpened()}`);
-      return `${proof}；确认「${asked.replace(/\s+/g, ' ')}」，按钮 ${labels.join('、')} 都点得到；取消后页面和「上次打开」不变；选「等保存完再切换」后「${waiting.replace(/\s+/g, ' ')}」，写请求放开后才切换，文件里 ${leaveId} 是 ${textOf(items[leaveId].text)}`;
+      if (!textOf(items[leaveId].text).includes('离开前的改动')) throw new Error(`换走之后文件里没有这处改动：${leaveId} ${textOf(items[leaveId].text)}`);
+      await until('清掉了上次打开', async () => (await lastOpened()) === null);
+      return `${proof}；栏下「${asked.replace(/\s+/g, ' ')}」，按钮都点得到；「留在这里」后什么都没变；写请求放开后自己到首页、页面没有重新载入，文件里 ${leaveId} 是 ${textOf(items[leaveId].text)}`;
     } finally {
       net.holdWrite = false;
       net.releaseWrites();
-      await backToBoard(origin);
+      await backToBoard();
     }
   });
-  await step('leave-discard', '还有没保存的改动时选「放弃改动，现在切换」：立刻切换，这处改动没有进文件', async () => {
+  await step('leave-discard', '有存不下去的字时选「放弃改动，照样换」：写请求还压着就到首页，这处改动没有进文件', async () => {
     const proof = await editUnsaved('放弃的改动');
-    const origin = viewContext;
     try {
       await openSwitch();
-      await until('页内出现确认', async () => (await leaveText()) && leaveText());
-      const stale = viewContext;
+      await until('页内出现提示', async () => (await leaveText()) && leaveText());
       await mouseClick(await center('#ca-leave [data-action="discard"]'));
-      await arrivedAtEntry(stale);
+      await atHome();
+      if (!(await stayed())) throw new Error('到首页时页面重新载入了');
       net.holdWrite = false;
-      net.releaseWrites(true); // 旧页面压着的那一笔写丢掉
+      net.releaseWrites(true); // 收起的那一次挂载压着的写丢掉
       const items = await fileItems();
       if (textOf(items[leaveId].text).includes('放弃的改动')) throw new Error(`放弃的改动不该进文件：${leaveId} ${textOf(items[leaveId].text)}`);
-      if ((await lastOpened()) !== null) throw new Error(`切换之后「上次打开」没清掉：${await lastOpened()}`);
-      return `${proof}；点「放弃改动，现在切换」后写请求还压着就回到了入口，文件里 ${leaveId} 仍是 ${textOf(items[leaveId].text)}，「上次打开」已清掉`;
+      await until('清掉了上次打开', async () => (await lastOpened()) === null);
+      return `${proof}；点「放弃改动，照样换」后写请求还压着就到了首页，文件里 ${leaveId} 仍是 ${textOf(items[leaveId].text)}，「上次打开」已清掉`;
     } finally {
       net.holdWrite = false;
       net.releaseWrites(true);
-      await backToBoard(origin);
+      await backToBoard();
     }
   });
 
@@ -1603,8 +1598,6 @@ try {
     if (bad.length) throw new Error(`不符：${bad.join('、')}；发出的文字：\n${sent.text}`);
     return `tell 到 ${sent.session}，${sent.text.length} 字，逐项相符（${checks.map(([name]) => name).join('、')}）：\n${sent.text}`;
   });
-  /** 在「发给」里选一个会话：和人选一样，赋值之后发 change。 */
-  const pickTarget = (id) => evaluate(viewContext, `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(id)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   // 批注界面里的几样：「全部批注」停在外框的一块里，「发给」是它底下的一排单选；送到没有写在那条批注里。
   const listShown = () => deepHas('[data-comments-panel]');
   const openList = async () => {
@@ -1675,6 +1668,30 @@ try {
     // 后面几步接着看这张卡片。
     await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
     return `「${shown.line}」；「发给」列出 ${first.options.join('、')}（不含 ${ELSEWHERE}）\n没送到：「${failed.line}」，有重试\n重试后：「${resent.line}」（发到 ${told.at(-1).session}，tell 调了 ${told.length - sentBefore} 次）；截图 ${join(WORK, 'delivery.png')}`;
+  });
+  // 没送到的在左上名字旁写一句、能重试；逐条的情况在批注里。
+  await step('name-undelivered', '批注没送到：左上名字旁写「没送到 1 条」和重试；重试还没回来时再点不重复发，送到后那句话收掉', async () => {
+    if (!threadId) throw new Error('前面没加上批注');
+    const note = () => evaluate(viewContext, `(() => { const box = document.querySelector('.ca-chrome .cc-problem'); return box && !box.hidden ? box.querySelector('.cc-what').textContent : ''; })()`);
+    const RETRY = '.ca-chrome .cc-problem .cc-b:not(.cc-what)';
+    await until('送到了的时候名字旁没有话', async () => !(await note()));
+    tellAnswer = { told: false };
+    await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
+    await until('名字旁写明没送到', async () => (await note()) === '没送到 1 条');
+    let release;
+    tellAnswer = new Promise((resolve) => { release = () => resolve({ told: true }); });
+    const sentBefore = told.length;
+    try {
+      await mouseClick(await center(RETRY));
+      await until('重试发出', () => told.length === sentBefore + 1);
+      await mouseClick(await center(RETRY));
+      await sleep(500);
+      if (told.length !== sentBefore + 1) throw new Error(`还没回来时再点又发了一次：tell ${told.length - sentBefore} 次`);
+    } finally {
+      release();
+    }
+    await until('送到后那句话收掉', async () => !(await note()));
+    return `名字旁「没送到 1 条」；重试发给 ${told.at(-1).session}，没回来时再点不重复发；送到后收掉`;
   });
   // 「发给」随时刷新：视图开着时又有了一个同目录的会话，再打开「全部批注」就重新取会话列表，之前选的会话不变。
   // 模块列不出会话（它回答 listed: false）时列表照旧、选的照旧，提示条写明没刷新。
@@ -2120,13 +2137,13 @@ try {
       await comments.move(fileId, thread.id, thread.anchor, { ...thread.location, ids: ['say2'] });
       await framed(['say2'], 'location.ids 只剩 say2（锚点串还写着三样）时范围框只围 say2');
 
-      // 「发给」：编辑器经 recipients 能力看到和外壳一样的清单，换一个，下拉框跟着变。
-      const choice = () => inView(`openartifacts.use('recipients').then((one) => ({ ...one.get(), select: document.querySelector('#ca-shell .ca-target select').value }))`);
+      // 「发给」：编辑器经 recipients 能力看清单、换一个，之后发给换过的那个。
+      const choice = () => inView(`openartifacts.use('recipients').then((one) => one.get())`);
       const first = await choice();
-      if (first.chosen !== SESSION || first.select !== SESSION || !first.options.some((one) => one.id === OTHER)) throw new Error(`发给谁不对：${JSON.stringify(first)}`);
+      if (first.chosen !== SESSION || !first.options.some((one) => one.id === OTHER)) throw new Error(`发给谁不对：${JSON.stringify(first)}`);
       await inView(`openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(OTHER)}))`);
       const second = await choice();
-      if (second.chosen !== OTHER || second.select !== OTHER) throw new Error(`换了之后不对：${JSON.stringify(second)}`);
+      if (second.chosen !== OTHER) throw new Error(`换了之后不对：${JSON.stringify(second)}`);
       await comments.reply(fileId, thread.id, '再发一次');
       await inView(`openartifacts.use('comments').then((one) => one.sendToAgent(${JSON.stringify(thread.id)}))`);
       if (told.at(-1).session !== OTHER) throw new Error(`应发给选中的 ${OTHER}：${told.at(-1).session}`);
@@ -2181,21 +2198,15 @@ try {
     }
   });
 
-  // 换一个文件：标题下拉里的「换一个文件」先清掉这个会话的「上次打开」再跳回入口地址，回到入口（列出 sample.board.json）。
-  await step('switch-board', '标题下拉里的「换一个文件」：清掉上次打开，跳回入口', async () => {
-    if ((await lastOpened()) !== 'sample.board.json') throw new Error(`换之前「上次打开」应是 sample.board.json：${await lastOpened()}`);
-    const stale = viewContext;
-    await evaluate(viewContext, `(() => {
-      document.querySelector('.ca-chrome .cc-tl [data-opens="name"]').click();
-      document.querySelector('.ca-chrome [data-id="browse"]').click();
-    })()`);
-    viewContext = await findView(stale);
-    await recordPointer(viewContext);
-    await until('入口列出 sample.board.json', () => evaluate(viewContext, `!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('#ca-entry [data-path="sample.board.json"]'))`))
-      .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
-    const last = await lastOpened();
-    if (last !== null) throw new Error(`「上次打开」没清掉：${last}`);
-    return `跳回入口后：${(await entryText()).replace(/\s+/g, ' ')}；模块里这个会话的「上次打开」已清掉`;
+  // 全部文件：名字那一层里点它，同一页里到首页（列出 sample.board.json），清掉这个会话的「上次打开」。
+  await step('switch-board', '名字里的「全部文件」：同一页里到首页，清掉上次打开', async () => {
+    await until('换之前记着 sample.board.json', async () => (await lastOpened()) === 'sample.board.json');
+    await evaluate(viewContext, 'window.__harnessStayed = true');
+    await openSwitch();
+    await atHome();
+    if (!(await stayed())) throw new Error('页面重新载入了');
+    await until('清掉了上次打开', async () => (await lastOpened()) === null);
+    return `首页：${(await entryText()).replace(/\s+/g, ' ')}；页面没有重新载入，模块里这个会话的「上次打开」已清掉`;
   });
   // 按路径打开：先输入工作目录外的、不是白板的，都写明原因；再粘贴带引号的绝对路径，打开 notes/second.board.json。
   const SECOND = join(WORKSPACE, 'notes', 'second.board.json');
@@ -2228,8 +2239,7 @@ try {
       .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
     await waitRendered();
     secondId = (await buffer.open({ session: SESSION, path: 'notes/second.board.json' })).id;
-    const last = await lastOpened();
-    if (last !== 'notes/second.board.json') throw new Error(`「上次打开」应记成 notes/second.board.json：${last}`);
+    await until('「上次打开」记成 notes/second.board.json', async () => (await lastOpened()) === 'notes/second.board.json');
     return `工作目录外：「${outside}」；不是白板：「${notBoard}」；粘贴「"${SECOND}"」后打开 notes/second.board.json，编辑器画出 ${fixtureItems} 个元素，「上次打开」记成它`;
   });
   await step('context-switch', '复用视图切会话，按各自的上次打开恢复白板、发送目标和写入归属', async () => {
@@ -2243,8 +2253,8 @@ try {
     const checkBoard = async (session, path) => {
       await until(`${session} 打开 ${path} 并默认发给本会话`, () => evaluate(viewContext, `
         document.querySelector('.ca-path').textContent === ${JSON.stringify(path)} &&
-        document.querySelector('.ca-target select').value === ${JSON.stringify(session)} &&
         __codaArtifacts.sync?.connected`));
+      await until('默认发给本会话', () => evaluate(viewContext, `openartifacts.use('recipients').then((one) => one.get().chosen === ${JSON.stringify(session)})`));
       await waitRendered();
       // 元素已在 DOM 里时，首屏遮罩仍可能挡住缩放菜单，编辑器也还处于 inert 状态。
       await until('白板可以交互', () => evaluate(viewContext, "!document.querySelector('#root [data-wb-veil]')"));
@@ -2284,15 +2294,15 @@ try {
         }
         return '目录出错时列出原因，可重试。重试后只列最近的 50 个';
       });
-      await until('新会话回到入口，旧画布和目标已清空', () => evaluate(viewContext, `
+      await until('新会话回到入口，旧画布和名字已收起', () => evaluate(viewContext, `
         !document.getElementById('ca-entry').hidden && !document.getElementById('root').childElementCount &&
-        !document.querySelector('.ca-target select').value && !!document.querySelector('[data-path="sample.board.json"]')`));
+        !document.querySelector('.ca-chrome') && !!document.querySelector('[data-path="sample.board.json"]')`));
       await step('entry-create', '已有白板时也能新建并打开一块空白板', async () => {
         await mouseClick(await center('#ca-entry .ca-entry-title'));
         await cdp.send('Input.insertText', { text: '新项目' }, viewInput());
         await mouseClick(await center('#ca-entry .ca-entry-new'));
         await until('新白板已打开', () => evaluate(viewContext, `
-          document.getElementById('ca-entry').hidden && document.querySelector('.ca-name').innerText === '新项目' &&
+          document.getElementById('ca-entry').hidden && document.querySelector('.ca-chrome .cc-tl .cc-name')?.textContent === '新项目' &&
           document.querySelector('.ca-path').textContent === '新项目.board.json' && __codaArtifacts.sync?.connected`));
         const created = JSON.parse(await readFile(join(WORKSPACE, '新项目.board.json'), 'utf8'));
         if (created.title !== '新项目' || created.items.length || (await shownIds()).length) throw new Error('新建白板的标题或内容不对');
@@ -2303,7 +2313,7 @@ try {
           __codaArtifacts.boot?.done && ${READY}`));
         const { id } = await buffer.open({ session: OTHER, path: '新项目.board.json' });
         await buffer.write(id, [{ op: 'update', path: 'board/meta', patch: { title: '方案讨论' } }], { actor: 'agent', session: OTHER });
-        await until('顶栏收到标题改动', () => evaluate(viewContext, "document.querySelector('.ca-name').innerText === '方案讨论'"));
+        await until('左上名字收到标题改动', () => evaluate(viewContext, "document.querySelector('.ca-chrome .cc-tl .cc-name').textContent === '方案讨论'"));
         // 对整块说一句：Mac 按 ⌘K（没选中东西），iPhone 点右上的「批注」，都停在「全部批注」顶上那个框。
         if (IOS) await mouseClick(await center('.ca-chrome .cc-tr [data-id="comments"]'));
         else await key('k', 'KeyK', 75, 4);
@@ -2386,12 +2396,12 @@ try {
       await until('编辑器里有送不出去的改动', async () => (await evaluate(viewContext, 'window.__openArtifactsSync?.pending ?? 0')) > 0);
       await openSwitch();
       const asked = await until('页内出现确认', async () => (await leaveText()) && leaveText());
-      if (!asked.includes('存不了') || !asked.includes('换一个文件')) throw new Error(`确认写得不对：${asked}`);
+      if (!asked.includes('没能先存下') || !asked.includes('去全部文件')) throw new Error(`确认写得不对：${asked}`);
       const goneText = await evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-gone'))");
       if (!goneText.includes('已停止同步')) throw new Error(`断连提示不见了：${goneText}`);
       const rects = await evaluate(viewContext, "['ca-gone', 'ca-leave'].map((id) => document.getElementById(id).getBoundingClientRect().toJSON())");
       if (rects[0].bottom > rects[1].top) throw new Error(`断连提示（到 ${rects[0].bottom}）和确认（从 ${rects[1].top}）叠在一起`);
-      const seen = await hits(['#ca-gone .ca-gone-text', '#ca-gone [data-action="reopen"]', '#ca-gone [data-action="switch"]', '#ca-leave .ca-leave-text', '#ca-leave [data-action="discard"]', '#ca-leave [data-action="cancel"]']);
+      const seen = await hits(['#ca-gone .ca-gone-text', '#ca-gone [data-action="reopen"]', '#ca-gone [data-action="switch"]', '#ca-leave .ca-leave-text', '#ca-leave [data-action="discard"]', '#ca-leave [data-action="stay"]']);
       if (!seen.every(Boolean)) throw new Error(`断连提示的文字、按钮或确认的文字、按钮被盖住、点不到：${JSON.stringify(seen)}`);
       // 确认开着时点断连提示里的「重新打开」：换成对「重新打开」的确认，只有一个确认。
       await mouseClick(await center('#ca-gone [data-action="reopen"]'));
@@ -2401,40 +2411,47 @@ try {
       if (bars !== 1) throw new Error(`确认应只有一个：${bars}`);
       return `断连提示「${goneText.replace(/\s+/g, ' ')}」（到 ${Math.round(rects[0].bottom)}）和确认（从 ${Math.round(rects[1].top)}）上下排开，文字和按钮中心命中的都是自己；确认开着时点「重新打开」，确认换成「${replaced.replace(/\s+/g, ' ')}」`;
     } finally {
-      await evaluate(viewContext, "document.querySelector('#ca-leave [data-action=\"cancel\"]')?.click()").catch(() => {});
+      await evaluate(viewContext, "document.querySelector('#ca-leave [data-action=\"cancel\"], #ca-leave [data-action=\"stay\"]')?.click()").catch(() => {});
       await key('Escape', 'Escape', 27);
       await key('z', 'KeyZ', 90, process.platform === 'darwin' ? 4 : 2, ['undo']);
       await until('撤销后编辑器没有待发的改动', async () => (await evaluate(viewContext, 'window.__openArtifactsSync?.pending ?? 0')) === 0, 5000).catch(() => {});
     }
   });
 
-  // 文件不在时「换一个文件」清不掉（boards/forget 失败）：提示栏写明原因，带「收起」、不带「关掉视图」；用鼠标点「收起」后，
-  // 下面「连不上这块白板」的「重新打开」「换一个文件」可见，且各自在自己的位置上是最上层（点得到）。「上次打开」没变，下一项照常。
-  await step('reload-dismiss', '文件不在时清除失败：提示写明原因，收起后「重新打开」「换一个文件」可见、可点', async () => {
+  // 文件不在时点「重新打开」、跳回入口被挡（入口地址回答 204，像 Coda 客户端取消了导航）：栏下写明退路、能再试；收起后
+  // 「连不上这块白板」的两个按钮可见、各自在自己的位置上是最上层（点得到）。「上次打开」没变，下一项照常。
+  await step('reload-dismiss', '文件不在时「重新打开」跳不动：栏下写明再试一次、还不行退出重开；收起后「重新打开」「换一个文件」可见、可点', async () => {
     const reloadBar = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-reload'))");
-    net.refuseForget = true;
+    net.holdEntry = true;
     try {
-      await evaluate(viewContext, "document.querySelector('#ca-gone [data-action=\"switch\"]').click()");
-      await until('提示栏写明清不掉', async () => (await reloadBar()).includes('没能清掉「上次打开」') && reloadBar());
+      const held = net.heldEntries;
+      await evaluate(viewContext, "window.__harnessStayed = true; document.querySelector('#ca-gone [data-action=\"reopen\"]').click()");
+      await until('入口地址被请求了一次', () => net.heldEntries > held);
+      // 等多久才显示由单测（假时钟）核对；这里不按真实时长断言，机器忙时会偶发失败。
+      const text = await until('栏下写明没能重新载入', async () => (await reloadBar()).includes('没能重新载入视图') && reloadBar(), 5000, 20);
+      if (!(await stayed())) throw new Error('页面换掉了，没有留在原处');
+      if (!text.includes('再试一次；还不行就退出 Coda 重开。')) throw new Error(`说明不对：${text}`);
+      const buttons = await evaluate(viewContext, "[...document.querySelectorAll('#ca-reload button')].filter((b) => !b.hidden).map((b) => b.textContent).join('、')");
+      if (buttons !== '再试一次、收起') throw new Error(`栏下的按钮不对：${buttons}`);
+      const again = net.heldEntries;
+      await mouseClick(await center('#ca-reload [data-action="reload"]'));
+      await until('「再试一次」又请求了入口', () => net.heldEntries > again);
+      await until('又写明没能重新载入', async () => (await reloadBar()).includes('没能重新载入视图'), 5000, 20);
+      await mouseClick(await center('#ca-reload [data-action="dismiss"]'));
+      await until('提示栏收起了', async () => (await reloadBar()) === '');
+      const reachable = await evaluate(viewContext, `['reopen', 'switch'].map((action) => {
+        const button = document.querySelector('#ca-gone [data-action="' + action + '"]');
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return !document.getElementById('ca-gone').hidden && width > 0 && document.elementFromPoint(x + width / 2, y + height / 2) === button;
+      })`);
+      if (!reachable.every(Boolean)) throw new Error(`收起后「重新打开」「换一个文件」点不到：${JSON.stringify(reachable)}`);
+      const last = await lastOpened();
+      if (last !== 'notes/second.board.json') throw new Error(`「上次打开」应不变：${last}`);
+      return `栏下：「${text.replace(/\s+/g, ' ')}」，按钮 ${buttons}；收起后「重新打开」「换一个文件」可见、在最上层；「上次打开」仍是 ${last}`;
     } finally {
-      net.refuseForget = false;
+      net.holdEntry = false;
     }
-    const text = await reloadBar();
-    const buttons = await evaluate(viewContext, "[...document.querySelectorAll('#ca-reload button')].filter((b) => !b.hidden).map((b) => b.textContent).join('、')");
-    if (buttons !== '收起') throw new Error(`失败时提示栏的按钮应只有「收起」：${buttons}`);
-    await mouseClick(await center('#ca-reload [data-action="dismiss"]'));
-    await until('提示栏收起了', async () => (await reloadBar()) === '');
-    const reachable = await evaluate(viewContext, `['reopen', 'switch'].map((action) => {
-      const button = document.querySelector('#ca-gone [data-action="' + action + '"]');
-      const { x, y, width, height } = button.getBoundingClientRect();
-      return !document.getElementById('ca-gone').hidden && width > 0 && document.elementFromPoint(x + width / 2, y + height / 2) === button;
-    })`);
-    if (!reachable.every(Boolean)) throw new Error(`收起后「重新打开」「换一个文件」点不到：${JSON.stringify(reachable)}`);
-    const last = await lastOpened();
-    if (last !== 'notes/second.board.json') throw new Error(`清除失败后「上次打开」应不变：${last}`);
-    return `提示栏：「${text.replace(/\s+/g, ' ')}」；点「收起」后「重新打开」「换一个文件」可见、在最上层；「上次打开」仍是 ${last}`;
   });
-
   // 点栏下的「重新打开」：上次的白板（notes/second.board.json）不在了，回到入口并写明原因，清掉「上次打开」；再从列表里打开 sample.board.json，后面的诊断照常。
   await step('reopen-missing', '「重新打开」时上次的白板不在了：回到入口并写明原因，换一个照常打开', async () => {
     const stale = viewContext;
@@ -2453,35 +2470,23 @@ try {
     return `入口：「${reason}」，「上次打开」已清掉；从列表打开 sample.board.json，${await consistent()}`;
   });
 
-  // 跳回入口被挡：入口地址回答 204，页面留在原处（像 Coda 客户端取消了导航）。「换一个文件」清掉上次打开、发出跳转，之后栏下写明退路，
-  // 有 window.coda.close 时给「关掉视图」，点了经桥调 close。之后放开入口、收起这条说明，后面的检查照常用这一页。
-  await step('reload-stuck', '跳回入口被挡：页面留在原处，栏下写明「关掉视图再打开」，给「关掉视图」', async () => {
-    if ((await lastOpened()) !== 'sample.board.json') throw new Error(`之前「上次打开」应是 sample.board.json：${await lastOpened()}`);
-    const reloadBar = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-reload'))");
-    net.holdEntry = true;
-    const held = net.heldEntries;
-    const closes = bridgeCalls.close ?? 0;
+  // 清掉「上次打开」失败（模块出错）不挡路：照样到首页，记一份诊断。之后再打开 sample.board.json，后面的检查照常用这一页。
+  await step('reload-stuck', '「上次打开」清不掉时点「全部文件」：照样到首页、不整页载入，记一份诊断', async () => {
+    await until('之前记着 sample.board.json', async () => (await lastOpened()) === 'sample.board.json');
+    const from = viewPosts.length;
+    net.refuseForget = true;
     try {
-      await evaluate(viewContext, `(() => {
-        window.__harnessStayed = true;
-        document.querySelector('.ca-chrome .cc-tl [data-opens="name"]').click();
-        document.querySelector('.ca-chrome [data-id="browse"]').click();
-      })()`);
-      // 等多久才显示由单测（假时钟）核对；这里不按真实时长断言，机器忙时会偶发失败。
-      await until('入口地址被请求了一次', () => net.heldEntries > held);
-      const text = await until('栏下写明没能重新载入', async () => (await reloadBar()).includes('没能重新载入视图') && reloadBar(), 5000, 20);
-      if (!(await evaluate(viewContext, 'window.__harnessStayed === true'))) throw new Error('页面换掉了，没有留在原处');
-      if (!text.includes('「上次打开」已经清掉') || !text.includes('关掉视图再打开就行')) throw new Error(`说明不对：${text}`);
+      await evaluate(viewContext, 'window.__harnessStayed = true');
+      await openSwitch();
+      await atHome();
+      if (!(await stayed())) throw new Error('页面重新载入了');
+      await until('记了一份诊断', () => JSON.stringify(viewPosts.slice(from)).includes('forget'));
       const last = await lastOpened();
-      if (last !== null) throw new Error(`「上次打开」没清掉：${last}`);
-      const button = await evaluate(viewContext, "(({ hidden, textContent }) => (hidden ? '' : textContent))(document.querySelector('#ca-reload [data-action=\"close-view\"]'))");
-      if (button !== '关掉视图') throw new Error(`没有「关掉视图」按钮：${button || '（隐藏）'}`);
-      await evaluate(viewContext, "document.querySelector('#ca-reload [data-action=\"close-view\"]').click()");
-      await until('点「关掉视图」后桥上调了 close', () => (bridgeCalls.close ?? 0) > closes);
-      return `入口地址挡了 ${net.heldEntries - held} 次，页面留在原处，栏下：「${text.replace(/\s+/g, ' ')}」；点「关掉视图」后桥上调了 close`;
+      if (last !== 'sample.board.json') throw new Error(`清除失败后「上次打开」应不变：${last}`);
+      return `首页照常打开，页面没有重新载入；诊断里记了清不掉；「上次打开」仍是 ${last}`;
     } finally {
-      net.holdEntry = false;
-      await evaluate(viewContext, "document.getElementById('ca-reload').hidden = true").catch(() => {});
+      net.refuseForget = false;
+      await openSampleFromEntry();
     }
   });
 
@@ -2602,7 +2607,8 @@ try {
     const names = existsSync(diagnosticsDir) ? await readdir(diagnosticsDir) : [];
     return Promise.all(names.filter((name) => name.endsWith('.json')).map(async (name) => ({ name, report: JSON.parse(await readFile(join(diagnosticsDir, name), 'utf8')) })));
   };
-  const autoReports = async () => (await reports()).filter(({ report }) => report.meta.auto);
+  // 启动自动存的那些；前面换文件时记下的留据（reason 为 note）不算。
+  const autoReports = async () => (await reports()).filter(({ report }) => report.meta.auto && report.meta.auto.reason !== 'note');
   /** 第 `from` 条消息之后，自动存的报告存好了、内容满足 `test` 的那一份（读的是回音指的文件）。 */
   const autoSaved = (from, test) => until('自动存的诊断存好了', async () => {
     for (const message of posted.slice(from).filter((one) => one.type === 'diagnostics-saved' && one.boot).reverse()) {
@@ -2640,7 +2646,7 @@ try {
     autoReport = probed.report;
     net.holdOpen = false;
     net.release();
-    if (!buttons.includes('重新载入') || !buttons.includes('关掉视图')) throw new Error(`栏下的按钮不对：${buttons.join('、')}`);
+    if (!buttons.includes('重新载入') || !buttons.includes('换一个文件')) throw new Error(`栏下的按钮不对：${buttons.join('、')}`);
     if (textOf(firstIds) !== textOf(['startup', 'uncaught-errors'])) throw new Error(`一过上限存的应只有启动记录：${firstIds.join('、')}`);
     // 回答到了：白板照常打开，提示收起；同一份报告补上迟到完成、启动完成的时间。
     await waitRendered();

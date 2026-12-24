@@ -32,7 +32,7 @@ const SESSION = 'harness-session';
 const SIBLING = 'harness-sibling'; // 同一个目录的另一个会话
 const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样
 const HOLD_OVER = IOS ? null : 32 * 1024;
-const TOTAL_MS = 420_000;
+const TOTAL_MS = 900_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -90,8 +90,8 @@ async function agent(name, old, next, item) {
 // offline：视图连不上模块（写、快照、事件流都断）；lose：下一次写 'request' 没送到、'answer' 送到了但没有回答；delay：每个请求多等多久。
 // held：扣住路径里有 part 的请求的回答（模块照办，事件照发）；before 时请求先别交给模块；part 以 /view/ 开头时扣的是视图自己的文件。release() 放行。
 // arrived、writes、refused 记到了几次写、交给模块几次、几次对不上依据（409）。
-// opened 记下交给系统浏览器开的网页。
-const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null };
+// opened 记下交给系统浏览器开的网页；posted 记下视图交给模块的消息（诊断报告走这里）。
+const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [] };
 let view = null; // { push(event) }：给宿主页的事件
 const read = async (req) => {
   const chunks = [];
@@ -118,9 +118,9 @@ async function serveService(req, res, url) {
     net.streams.add(res);
     res.on('close', () => net.streams.delete(res));
   }
-  if (net.held?.before && route.includes(net.held.part)) await net.held.gate;
+  if (net.held?.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
   const response = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
-  if (net.held && !net.held.before && route.includes(net.held.part)) await net.held.gate;
+  if (net.held && !net.held.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
   if (writing && response.status === 409) net.refused += 1;
   // 做了，回答换成模块自己出错（`broken`：哪些路由）。
   if (net.broken?.test(route)) return res.writeHead(500, { 'content-type': TYPES['.json'], 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'internal', message: '测试台造的出错' } }));
@@ -148,7 +148,10 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/bridge') {
       const { method, params } = JSON.parse(await read(req));
-      if (method === 'post') await view?.handlers.message?.(params.message);
+      if (method === 'post') {
+        net.posted.push(params.message);
+        await view?.handlers.message?.(params.message);
+      }
       if (method === 'open') net.opened.push(params.url);
       return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ value: null }));
     }
@@ -802,7 +805,7 @@ check('missing', '文件没了：字还在、写明暂停写回；放回来就�
   return said;
 });
 
-check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存下，换文件先问；助手删短之后都自己存上', async () => {
+check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存下，换文件停在原地；助手删短之后都自己存上', async () => {
   const name = await open('A\nB\n');
   const many = (word) => `${word.repeat(50)}\n`.repeat(22_000).trimEnd(); // 各自没超，合起来超了
   const { id } = await plugin.buffer.open({ session: SESSION, path: name });
@@ -813,17 +816,28 @@ check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好
   await until('两边都在', async () => (await text()).startsWith('xxxx'));
   const note = () => ev(`document.getElementById('ca-notice').hidden ? '' : document.querySelector('.ca-notice-text').textContent`);
   assert.equal(await note(), held, '顶上那一行没了，原因写在提示条里');
+  await ev(`document.querySelector('#ca-notice [data-action="dismiss"]').click()`);
+  // 名字旁那句放不下：点它在下面写全。
+  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+  assert.equal(await ev(`document.querySelector('.ca-chrome .cc-problem .cc-text').textContent`), held);
   await shot('over-limit');
+  await click('.ca-chrome .cc-problem .cc-what');
+  await until('写全了', () => ev(`(() => { const whole = document.querySelector('.ca-chrome .cc-whole'); return !whole.hidden && whole.textContent === ${JSON.stringify(held)} && whole.scrollWidth <= whole.clientWidth && whole.getBoundingClientRect().right <= innerWidth; })()`));
+  await sleep(400);
+  await shot('over-limit-whole');
+  await click('.ca-chrome .cc-whole');
+  await until('点一下收起', () => ev(`document.querySelector('.ca-chrome .cc-whole').hidden`));
   await caret('xxxx');
   await frame.type('刚打的');
   await until('写明没存下', async () => (await status()) === `${held} · 刚写的还没存下，接着改会再试：文档超过 2 MB`, 20_000);
   await switchFile();
-  await until('先问', () => ev(`!document.getElementById('ca-leave').hidden`));
+  await until('停在原地说清楚', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('没能先存下')`));
   const asked = await ev(`document.querySelector('.ca-leave-text').textContent`);
-  assert.match(asked, /^刚写的还没存下。现在换一个文件，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢/);
+  assert.match(asked, /^没能先存下：刚写的还没存下。现在去全部文件，没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（.*文档超过 2 MB）。$/);
+  assert.deepEqual(await ev(`[...document.querySelectorAll('#ca-leave button')].map((one) => one.textContent)`), ['留在这里', '放弃改动，照样换']);
   assert.deepEqual(await english(), []);
   await shot('over-limit-leave');
-  await click('#ca-leave button', '取消');
+  await click('#ca-leave button', '留在这里');
   const now = (await plugin.buffer.snapshot(id)).documents[0].data.text;
   await plugin.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: now.slice(0, now.indexOf('\ny')) + '\n' } }], { actor: 'agent', session: SESSION });
   await saved(20_000);
@@ -1008,7 +1022,7 @@ check('home-search', '首页的搜索：边打边列，整个工作目录都搜�
   assert.equal(await ev(`document.querySelector('.ca-path').textContent`), 'home/notes/想法.md');
 });
 
-check('home-switch', '标题下拉里「换一个文件」：没存完先问，存好才换；从文档换到白板，再换回文档', async () => {
+check('home-switch', '名字里换文件：没存完先存、存好才换；白板 → 全部文件 → 文档，再从最近改过的直接换回白板，页面全程不重新载入', async () => {
   await homeFiles();
   await forgetLast();
   await visit(null);
@@ -1018,25 +1032,31 @@ check('home-switch', '标题下拉里「换一个文件」：没存完先问，�
   await shownIs(plan);
   await saved();
   await mode('编辑');
-  // 刚打的字还没交出去（停手不到 0.8 秒）就点「换一个」：先问，不悄悄丢。
+  const began = await ev('performance.timeOrigin');
+  const samePage = async () => assert.equal(await ev('performance.timeOrigin'), began, '页面重新载入了');
+  // 刚打的字还没交出去（停手不到 0.8 秒）就点「全部文件」：先存，写明在存，不悄悄丢。
   await caret('正文');
   hold('/write', { before: true });
   await frame.type('补');
   await switchFile();
-  await until('先问', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.includes('现在换一个文件')`));
+  await until('在存', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('正在存下刚写的，存好就去全部文件。')`));
   await shot('home-leave');
-  await click('#ca-leave button', '等保存完再切换');
   await sleep(300);
   assert.equal(await lastOpened(), 'home/发布计划.md', '还没存完就清掉了「上次打开」');
+  assert.equal(await ev(`document.getElementById('ca-entry').hidden`), true, '还没存完就换走了');
   net.held.release();
   await homeAgain();
   await diskIs('home/发布计划.md', plan.replace('正文', '正文补'));
-  assert.equal(await lastOpened(), null);
+  await until('清掉了上次打开', async () => (await lastOpened()) === null);
+  await samePage();
 
   await click('.ca-entry-list button', '用户旅程');
   await boardShown('home/docs/用户旅程.board.json');
   await saved();
   await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('最近改过的列出来', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).length > 0);
+  assert.ok(!(await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('home/docs/用户旅程.board.json'), '现在开着的不该在最近里');
+  await sleep(500);
   // 白板的名字那一层：上面列着版本，下面是两条动作。
   assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions')).map((one) => one.dataset.id)`), ['browse', 'marks']);
   await until('列着这块白板的版本', () => ev(`document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-versions [data-id]').length > 0`));
@@ -1048,6 +1068,102 @@ check('home-switch', '标题下拉里「换一个文件」：没存完先问，�
   await shownIs('# 访谈记录 2026-12\n\n正文。\n');
   await saved();
   await shot('switch-3-document');
+  await samePage();
+
+  // 最近改过的：点了直接过去，不经首页；上次打开记的是新的那个。
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('最近里有白板', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('home/docs/用户旅程.board.json'));
+  const recentPaths = () => each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path');
+  assert.ok((await recentPaths()).length <= 3);
+  await sleep(500);
+  await shot('switch-4-recent');
+  // 按最后一次动的时间排：刚离开的白板在最前；助手改了更早打开的那篇，它就排到最前。
+  assert.equal((await recentPaths())[0], 'home/docs/用户旅程.board.json');
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await agent('home/发布计划.md', '正文补', '正文补了');
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('改过的排到最前', async () => (await recentPaths())[0] === 'home/发布计划.md');
+  await click('.ca-chrome [data-layer="name"] .cc-recent[data-path="home/docs/用户旅程.board.json"]');
+  await boardShown('home/docs/用户旅程.board.json');
+  await until('记下的是新的', async () => (await lastOpened()) === 'home/docs/用户旅程.board.json');
+  await samePage();
+
+  // 目标没了：留在原来的文件，说一句。
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('最近里有访谈记录', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('home/产品/访谈记录 2026-12.md'));
+  await rm(at('home/产品/访谈记录 2026-12.md'));
+  await click('.ca-chrome [data-layer="name"] .cc-recent[data-path="home/产品/访谈记录 2026-12.md"]');
+  await until('说换不过去', () => ev(`document.querySelector('.ca-leave-text').textContent.includes('还在原来的文件')`));
+  await shot('switch-5-gone');
+  await boardShown('home/docs/用户旅程.board.json');
+  await click('#ca-leave button', '知道了');
+  await samePage();
+
+  // 后台一个请求都不回：首页照样当场出来，写明等了几秒，能再试。
+  hold('', { before: true });
+  await switchFile();
+  await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
+  await until('写明在等', () => ev(`document.querySelector('.ca-entry-hint').textContent.startsWith('后台还没回应，已经等了')`), 6000);
+  assert.equal(await ev(`document.querySelector('.ca-entry-retry').textContent`), '再试一次');
+  await shot('switch-6-slow-home');
+  net.held.release();
+  await homeAgain();
+  await samePage();
+
+  // 有刚打的字、后台又整个不回：当场写明在存，过 3 秒写已经等了多久，过 10 秒自己记一份诊断；放弃改动照样能到首页。
+  await click('.ca-entry-list button', '发布计划');
+  await until('打开了发布计划', async () => (await text()).includes('正文补了'));
+  await saved();
+  await mode('编辑');
+  await caret('正文补了');
+  hold('', { before: true });
+  await frame.type('丢');
+  const posted = net.posted.length;
+  await switchFile();
+  const bar = () => ev(`document.getElementById('ca-leave').hidden ? '' : document.querySelector('.ca-leave-text').textContent`);
+  await until('当场写明在存', async () => (await bar()).startsWith('正在存下刚写的'), 1000);
+  await until('写明等了多久', async () => (await bar()).includes('后台还没回应，已经等了'), 6000);
+  await until('记了一份诊断', () => net.posted.slice(posted).some((one) => JSON.stringify(one).includes('switch-save')), 14_000);
+  await click('#ca-leave button', '放弃改动，照样换');
+  await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
+  await samePage();
+  net.held.release();
+  await homeAgain();
+});
+
+check('long-name', '名字太长：左上中间省略、末尾几个字留着，点开那层里写全', async () => {
+  const name = `${'很长的发布计划与复盘记录'.repeat(5)}第三稿`;
+  await mkdir(at('home'), { recursive: true });
+  await writeFile(at(`home/${name}.md`), '正文。\n');
+  await visit(`home/${name}.md`);
+  await shownIs('正文。\n');
+  const seen = await ev(`(() => {
+    const button = document.querySelector('.ca-chrome .cc-tl .cc-name'), lead = button.querySelector('.cc-lead'), tail = button.querySelector('.cc-tail');
+    return { lead: lead.textContent, tail: tail.textContent, cut: lead.scrollWidth > lead.clientWidth, inside: tail.getBoundingClientRect().right <= button.getBoundingClientRect().right + 0.5,
+      width: button.getBoundingClientRect().width, page: innerWidth };
+  })()`);
+  assert.equal(seen.lead + seen.tail, name);
+  assert.equal(seen.tail, name.slice(-4));
+  assert.ok(seen.cut && seen.inside && seen.width <= seen.page * 0.45, JSON.stringify(seen));
+  await click('.ca-chrome .cc-tl [data-opens="name"]');
+  await until('层里写全', () => ev(`(() => { const head = document.querySelector('.ca-chrome [data-layer="name"] .cc-head b'); return head.textContent === ${JSON.stringify(name)} && head.scrollWidth <= head.clientWidth; })()`));
+  await shot('long-name');
+});
+
+check('open-stuck', '打开文件一直没回答：栏下给「换一个文件」，点了当场到首页', async () => {
+  await homeFiles();
+  await writeFile(at('home/停住.md'), '正文。\n');
+  hold('files/open', { before: true });
+  try {
+    await visit('home/停住.md');
+    await until('栏下写明在等', () => ev(`document.querySelector('#ca-reload')?.hidden === false && document.querySelector('.ca-reload-text').textContent.includes('「打开文件」已等')`), 20_000);
+    assert.equal(await ev(`[...document.querySelectorAll('#ca-reload button')].filter((one) => !one.hidden).map((one) => one.textContent).join()`), '重新载入,换一个文件,收起');
+    await click('#ca-reload [data-action="switch"]');
+    await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && document.getElementById('ca-reload').hidden`), 1000);
+  } finally {
+    net.held.release();
+  }
+  await homeAgain();
 });
 
 check('home-last', '上次打开：哪种格式都直接回到那一份；文件不在了就到首页，写明原因', async () => {
@@ -1698,11 +1814,22 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
   await shownIs(next);
   const rows = await versionRows();
   assert.ok(rows.length >= 2 && rows[0].includes('助手'), `版本列得不对：${rows}`);
+  // 「改了什么」出自模块给这一版算的摘要，经宿主的 summary 带过来。
+  assert.match(rows[0], /(加了|改了|删了) \d+ 行|改了「/, `最新一版没写改了什么：${rows[0]}`);
   const compared = [];
   for (const how of ['编辑', '预览']) {
     await mode(how);
     await viewVersion(-1);
     await until('那一版的字', async () => (await oldText())?.includes('周五发内测'));
+    // 底边那一条不用滑就看得到「回到这一版」「看现在的」：最窄的宽度上查。
+    const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await size(320);
+    await sleep(300);
+    const fit = await ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
+      return { over: bar.scrollWidth - bar.clientWidth, out: [...bar.querySelectorAll('[data-id]')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id) }; })()`);
+    await shot(`versions-bar-${how === '编辑' ? 'edit' : 'preview'}`);
+    assert.ok(fit.over <= 0 && fit.out.length === 0, `旧版本那一条要滑才看得全：${JSON.stringify(fit)}`);
+    if (!IOS) await size(DEVICE.width);
     assert.equal(await ev(`document.querySelectorAll('.md-old .md-new, .md-old .md-gone, .md-old .md-cut').length`), 0, '没点「和现在比」就标上了');
     if (IOS) assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
     await click(`${OLD_TEXT} ${how === '编辑' ? '.cm-line' : 'h1'}`);

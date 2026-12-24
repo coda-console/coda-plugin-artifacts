@@ -1,4 +1,4 @@
-// 视图侧几处入口的检查（vendor/open-artifacts/CHANGES.md 2026-12-17 一节）：外壳栏文件名的下拉（版本历史）、批注总览和「全部发给助手」、
+// 视图侧几处入口的检查（vendor/open-artifacts/CHANGES.md 2026-12-17 一节）：左上名字那一层（版本历史）、批注总览和「全部发给助手」、
 // 隐藏批注标记、锁的标记、批注卡片里的「回到这条之前」。由 harness.mjs 在编辑器改造的检查之后调用（`h` 是 harness() 交来的测试台工具）。
 // 每一处在桌面宽度和 --ios（390 宽）各截一张图，存到 HARNESS_SHOTS_DIR（环境变量，默认 .cache/harness/b2-shots）。
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -52,70 +52,82 @@ export async function b2Checks(h) {
     await sleep(250);
     return shotOf(h, name);
   };
-  const menuOpen = () => evaluate(view(), "!document.querySelector('#ca-shell .ca-file-menu').hidden");
+  const NAME = '.ca-chrome .cc-tl .cc-name';
+  const menuOpen = () => evaluate(view(), `Boolean(document.querySelector('.ca-chrome [data-layer="name"]')?.getClientRects().length)`);
   const historyOpen = ui.reviewing;
+  const focusedIs = (selector) => evaluate(view(), `document.activeElement?.matches(${JSON.stringify(selector)}) ?? false`);
 
   // 前面可能还看着旧版本。
   await ui.back().catch(() => {});
-  await step('title-menu', '文件名是个下拉：里面有「版本历史」，缩放菜单里不再有；键盘可达，点按区不小于 44px', async () => {
+  await step('title-menu', '左上的名字点开一层，里面列着版本；键盘能开能关、焦点跟着走，点得到的地方够大', async () => {
     await ui.back().catch(() => {});
     await h.key('Escape', 'Escape', 27);
-    // 平时的样子：名字没变，只多一个很小的箭头；按钮可点；名字的文字还是标题本身。
+    // 单跑这一项时也得有旧版本可点。
+    await h.agentWrite('elements/e8', { locked: true });
+    await h.agentWrite('elements/e8', { locked: false });
+    const min = h.IOS ? 44 : 24;
+    // 平时：名字是一颗按钮，带一个小箭头，层没开着。上下各 min/2 处点到的都是它。
     const seen = await evaluate(view(), `(() => {
-      const button = document.querySelector('#ca-shell .ca-title-btn'), name = button.querySelector('.ca-name'), caret = button.querySelector('.ca-caret');
-      const box = button.getBoundingClientRect(), c = caret.getBoundingClientRect();
-      const tabbable = [...document.querySelectorAll('#ca-shell button, #ca-shell select')].filter((node) => !node.disabled && node.getClientRects().length);
-      return { disabled: button.disabled, name: name.innerText, caret: [Math.round(c.width), Math.round(c.height)], first: tabbable[0] === button,
-        expanded: button.getAttribute('aria-expanded'), popup: button.getAttribute('aria-haspopup'), nameWeight: getComputedStyle(name).fontWeight,
-        menuHidden: document.querySelector('#ca-shell .ca-file-menu').hidden, center: [box.x + box.width / 2, box.y + box.height / 2], width: box.width };
+      const button = document.querySelector('${NAME}'), box = button.getBoundingClientRect(), caret = button.querySelector('.cc-icon').getBoundingClientRect();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      return { name: button.textContent, expanded: button.getAttribute('aria-expanded'), weight: getComputedStyle(button).fontWeight, caret: [Math.round(caret.width), Math.round(caret.height)],
+        hits: [y - ${min} / 2 + 1, y, y + ${min} / 2 - 1].map((at) => button.contains(document.elementFromPoint(x, Math.max(0.5, at)))) };
     })()`);
-    if (seen.disabled || !seen.first || seen.caret[0] > 10 || seen.caret[1] > 8 || seen.caret[0] === 0 || seen.popup !== 'menu' || seen.expanded !== 'false' || !seen.menuHidden || Number(seen.nameWeight) < 600) {
-      throw new Error(`平时的样子不对：${JSON.stringify(seen)}`);
-    }
-    // 点按区：伪元素撑到 44px 高；按钮中心上下各 21px（共 44px，贴着屏幕顶边的那一头截在屏幕内）处点到的都是它。
-    const hits = await evaluate(view(), `(() => {
-      const button = document.querySelector('#ca-shell .ca-title-btn'), [x, y] = ${JSON.stringify(seen.center)};
-      const area = parseFloat(getComputedStyle(button, '::before').height);
-      return { area, hits: [Math.max(0.5, y - 21), y, y + 21].map((at) => button.contains(document.elementFromPoint(x, at))) };
-    })()`);
-    if (hits.area < 44 || hits.hits.includes(false)) throw new Error(`点按区不足 44px 高：${JSON.stringify(hits)}`);
-    // 键盘：Enter 打开（焦点进菜单），Esc 收起（焦点回按钮）；空格也能打开。
-    await evaluate(view(), "document.querySelector('#ca-shell .ca-title-btn').focus()");
+    if (seen.expanded !== 'false' || Number(seen.weight) < 600 || !seen.caret[0] || seen.hits.includes(false) || (await menuOpen())) throw new Error(`平时的样子不对：${JSON.stringify(seen)}`);
+    // 键盘：Enter 打开（焦点进层），Esc 收起（焦点回名字）；空格也能打开。
+    await evaluate(view(), `document.querySelector('${NAME}').focus()`);
     await press(h, 'Enter', 'Enter', 13, '\r');
-    await until('Enter 打开文件菜单', menuOpen);
-    const focused = await evaluate(view(), "document.activeElement?.dataset?.action ?? document.activeElement?.className");
-    if (focused !== 'history') throw new Error(`键盘打开后焦点应在「版本历史」上：${focused}`);
+    await until('Enter 打开名字那一层', menuOpen);
+    const inside = () => evaluate(view(), `Boolean(document.activeElement?.closest('.ca-chrome [data-layer="name"]'))`);
+    await until('键盘打开后焦点进了层', inside);
+    await sleep(500); // 版本和最近改过的到了会重画，焦点应该还在
+    if (!(await inside())) throw new Error('层重画之后焦点丢了');
     await h.key('Escape', 'Escape', 27);
-    await until('Esc 收起文件菜单', async () => !(await menuOpen()));
-    if (!(await evaluate(view(), "document.activeElement?.classList.contains('ca-title-btn')"))) throw new Error('Esc 之后焦点没回到文件名按钮');
+    await until('Esc 收起', async () => !(await menuOpen()));
+    if (!(await focusedIs(NAME))) throw new Error('Esc 之后焦点没回到名字上');
     await press(h, ' ', 'Space', 32, ' ');
-    await until('空格打开文件菜单', menuOpen);
+    await until('空格打开', menuOpen);
     await h.key('Escape', 'Escape', 27);
     await until('再次收起', async () => !(await menuOpen()));
-    // 鼠标：点开，截图，点「版本历史」打开面板，再点开再点关闭。
-    await h.mouseClick(await h.center('#ca-shell .ca-title-btn'));
-    await until('点文件名打开菜单', menuOpen);
+    // 鼠标：点开，层里直接列着版本，每一行够高；点一版进旧版本，再点开那一行标着，回到现在。
+    await h.mouseClick(await h.center(NAME));
+    await until('点名字打开', menuOpen);
+    const ROWS = '.ca-chrome [data-layer="name"] .cc-versions [data-id]';
+    await until('层里列出版本', () => evaluate(view(), `Boolean(document.querySelector('${ROWS}'))`));
+    const small = await evaluate(view(), `[...document.querySelectorAll('.ca-chrome [data-layer="name"] button')].filter((node) => node.getBoundingClientRect().height < ${min}).map((node) => node.textContent)`);
+    if (small.length) throw new Error(`层里点不着的：${small.join(' | ')}`);
     const shotFile = await shot('1-title-menu');
-    await h.mouseClick(await h.center('#ca-shell .ca-file-menu [data-action="history"]'));
-    await until('点「版本历史」打开面板', historyOpen);
-    await until('选一次菜单就收起', async () => !(await menuOpen()));
-    const checked = await evaluate(view(), "document.querySelector('#ca-shell .ca-file-menu [data-action=\"history\"]').getAttribute('aria-checked')");
-    if (checked !== 'true') throw new Error(`面板开着时菜单项应是勾上的：${checked}`);
-    await h.mouseClick(await h.center('#ca-shell .ca-title-btn'));
-    await h.mouseClick(await h.center('#ca-shell .ca-file-menu [data-action="history"]'));
-    await until('再选一次关闭面板', async () => !(await historyOpen()));
-    // 点菜单外面收起。
-    await h.mouseClick(await h.center('#ca-shell .ca-title-btn'));
-    await until('菜单再次打开', menuOpen);
-    await h.mouseClick(await h.center('button[aria-label^="缩放 "]'));
-    await until('点菜单外面收起', async () => !(await menuOpen()));
-    // 缩放菜单里没有「版本历史」了。
-    await sleep(700);
-    const zoomItems = await evaluate(view(), `${h.DEEP}('[role^="menuitem"]').filter((node) => node.getClientRects().length).map((node) => node.textContent.trim())`);
+    const oldest = await evaluate(view(), `[...document.querySelectorAll('${ROWS}')].at(-1).dataset.id`);
+    const ROW = `.ca-chrome [data-layer="name"] .cc-versions [data-id="${oldest}"]`;
+    await ui.click(ROW);
+    await until('点一版进了旧版本', historyOpen);
+    await until('选一样就收起', async () => !(await menuOpen()));
+    await h.mouseClick(await h.center(NAME));
+    await until('再点名字打开', menuOpen);
+    await until('正看着的那一行标出来', () => evaluate(view(), `Boolean(document.querySelector('${ROW}')?.classList.contains('cc-on'))`));
     await h.key('Escape', 'Escape', 27);
-    if (zoomItems.some((text) => text.includes('版本历史'))) throw new Error(`缩放菜单里还有「版本历史」：${zoomItems.join(' | ')}`);
-    if (!zoomItems.some((text) => text.startsWith('放大'))) throw new Error(`缩放菜单没打开：${zoomItems.join(' | ')}`);
-    return `按钮可点、箭头 ${seen.caret.join('×')}px、点按区上中下都点得到；Enter、空格打开、Esc 收起并还焦点；点「版本历史」开关面板、点外面收起；缩放菜单只剩 ${zoomItems.length} 项且没有版本历史；截图 ${shotFile}`;
+    await ui.back();
+    // 点层外面只收层。原来顺带查的「缩放菜单里不再有版本历史」去掉了：这一版缩放那颗按钮在右上被「批注」盖着点不开，白板那一路整个换掉了它。
+    await h.mouseClick(await h.center(NAME));
+    await until('层再次打开', menuOpen);
+    const width = await evaluate(view(), 'innerWidth'), height = await evaluate(view(), 'innerHeight');
+    await h.mouseClick({ x: width - 20, y: Math.round(height / 2) });
+    await until('点层外面收起', async () => !(await menuOpen()));
+    // 焦点所在的那一版没了（自动保存把最新一版换了编号）：焦点还在层里。直接换一份版本列表来造，查完让助手改一下把真的列表换回来。
+    const swap = (id) => evaluate(view(), `__codaArtifacts.chrome.versions({ rows: [{ id: '${id}', time: '刚刚', who: '助手' }], current: null, view() {} })`);
+    await h.mouseClick(await h.center(NAME));
+    await until('打开层', menuOpen);
+    await swap('before');
+    await evaluate(view(), `document.querySelector('.ca-chrome [data-layer="name"] .cc-versions [data-id="before"]').focus()`);
+    await swap('after');
+    const kept = await evaluate(view(), `document.activeElement?.dataset.id ?? document.activeElement?.tagName`);
+    await h.agentWrite('elements/e8', { locked: true });
+    await h.agentWrite('elements/e8', { locked: false });
+    await until('真的版本列表回来了', () => evaluate(view(), `!document.querySelector('.ca-chrome [data-layer="name"] [data-id="after"]')`));
+    await h.key('Escape', 'Escape', 27);
+    await until('收起', async () => !(await menuOpen()));
+    if (kept !== 'after') throw new Error(`焦点那一版换了编号，焦点没有落在原位置上：${kept}`);
+    return `名字可点、点得到的高度够 ${min}px；Enter、空格打开，焦点进层、Esc 收起并还给名字；层里直接点版本进旧版本、点外面收起；截图 ${shotFile}`;
   });
 
   // ---- 批注：总览、全部发给助手、隐藏标记 ----
@@ -205,7 +217,7 @@ export async function b2Checks(h) {
     const disabled = () => evaluate(view(), `(${button}).getAttribute('aria-disabled') === 'true'`);
     if (await disabled()) throw new Error(`有 ${expected.length} 条可交，按钮却不可点`);
     // 目标会话选「同目录的会话」，一次点击：tell 恰好多一次，发到那个会话，信里是这几条。
-    await evaluate(view(), `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(h.OTHER)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await evaluate(view(), `openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(h.OTHER)}))`);
     const before = h.told.length;
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until('tell 多了一次', () => h.told.length === before + 1);
@@ -284,7 +296,7 @@ export async function b2Checks(h) {
 
   await step('hide-markers', '隐藏批注标记：勾上后画布上的标记全不显示、批注本身不变；开始批注时自动回来；偏好只存在浏览器里', async () => {
     await closeAllCards().catch(() => {});
-    await evaluate(view(), `(() => { const select = document.querySelector('#ca-shell .ca-target select'); select.value = ${JSON.stringify(h.SESSION)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await evaluate(view(), `openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(h.SESSION)}))`);
     const pins = () => deepCount('[data-comment-pin]');
     const shownBefore = await until('有图钉', async () => (await pins()) > 0 && (await pins()));
     const threadsBefore = JSON.stringify((await h.comments.list(h.fileId())).threads.map((thread) => [thread.id, thread.status, thread.messages.length]));
@@ -316,8 +328,8 @@ export async function b2Checks(h) {
     return `有 ${shownBefore} 个图钉；勾上后 0 个，批注本身没变；偏好写进了浏览器存储（'1'）；进批注模式、开始写批注都让标记回来；批注模式开着时隐藏会结束批注模式；再点恢复；截图 ${shotFile}`;
   });
 
-  // ---- 外壳栏标成 data-wb-chrome 之后：栏上的控件靠键盘能用，画布上的键盘操作照常 ----
-  await step('shell-keys', '外壳栏上的「发给」下拉、「⋯」菜单、文件名用键盘能操作，栏上按空格、方向键不触发白板的快捷键（删除键上游本来就不看焦点在哪，不在此列）；焦点回到画布后空格抓手、方向键移动、删除键照常', async () => {
+  // ---- 外框标成 data-wb-chrome：它上面的控件靠键盘能用，画布上的键盘操作照常 ----
+  await step('shell-keys', '左上的名字、右上的批注用键盘能操作，在它们上面按空格、方向键不触发白板的快捷键（删除键上游本来就不看焦点在哪，不在此列）；焦点回到画布后空格抓手、方向键移动、删除键照常', async () => {
     await closeAllCards().catch(() => {});
     // 屏幕上最大的、整个露在视口里的普通元素；便签放在它左上角里面一点（图钉在别处）。
     const base = await evaluate(view(), `(() => {
@@ -331,7 +343,7 @@ export async function b2Checks(h) {
     await h.personWrite([{ op: 'set', path: 'elements/b2key', data: { type: 'note', x: doc.x + 12, y: doc.y + 12, w: 160, h: 160, text: '按键测试' }, ifMatch: null }]);
     await until('测试用的便签画出来了', () => h.deepHas('#root [data-wb-id="b2key"]'));
     const note = () => h.moduleDoc('elements/b2key');
-    const handPressed = () => evaluate(view(), `document.querySelector('.wb-fbar button[aria-label="抓手"]').getAttribute('aria-pressed') === 'true'`);
+    const handPressed = () => evaluate(view(), "document.querySelector('.wb-surface').classList.contains('wb-tool-hand')");
     // 键盘事件发给视图自己的会话（和鼠标一样）：发给宿主页的话，落到哪个控件上取决于浏览器记着的焦点，点过画布之后会落到旧的控件上。
     const send = (event) => h.cdp.send('Input.dispatchKeyEvent', event, h.viewInput());
     const press = async (key, code, keyCode, modifiers = 0) => {
@@ -347,9 +359,10 @@ export async function b2Checks(h) {
     };
     const start = await note();
     const tools = [];
-    // 1. 栏上：选中便签后，焦点放到栏上的各个控件上，按空格、方向键，白板都不该动。
+    // 1. 焦点放到外框的控件上，按空格、方向键，白板都不该动。
     await select();
-    for (const selector of ['#ca-shell .ca-title-btn', '#ca-shell .ca-more', '#ca-shell .ca-target select']) {
+    const CONTROLS = ['.ca-chrome .cc-tl .cc-name', '.ca-chrome .cc-tr [data-id="comments"]'];
+    for (const selector of CONTROLS) {
       await evaluate(view(), `document.querySelector(${JSON.stringify(selector)}).focus()`);
       await press('ArrowRight', 'ArrowRight', 39, SHIFT);
       await sleep(250);
@@ -357,29 +370,23 @@ export async function b2Checks(h) {
       if (!now || now.x !== start.x || now.y !== start.y) throw new Error(`焦点在 ${selector} 上按方向键，白板动了：${JSON.stringify(now)}`);
       tools.push(await handPressed());
     }
-    await evaluate(view(), "document.querySelector('#ca-shell .ca-title-btn').focus()");
+    await evaluate(view(), "document.querySelector('.ca-chrome .cc-tl .cc-name').focus()");
     await send({ type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
     await sleep(200);
     const handOnShell = await handPressed();
     await send({ type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
-    if (handOnShell || tools.some(Boolean)) throw new Error('焦点在外壳栏上，空格却当成了抓手');
-    // 2. 栏上的控件靠键盘能用：「⋯」Enter 打开、再按 Enter 收起；「发给」下拉按方向键换选项再换回来。
-    await evaluate(view(), "document.querySelector('#ca-shell .ca-more').focus()");
-    await press('Enter', 'Enter', 13);
-    await send({ type: 'char', text: '\r' });
-    await sleep(200);
-    const opened = await evaluate(view(), "!document.querySelector('#ca-shell .ca-menu').hidden");
-    await evaluate(view(), "document.querySelector('#ca-shell .ca-menu').hidden = true");
-    // Tab 能从文件名依次走到「发给」下拉、「⋯」。
-    await evaluate(view(), "document.querySelector('#ca-shell .ca-title-btn').focus()");
+    if (handOnShell || tools.some(Boolean)) throw new Error('焦点在外框上，空格却当成了抓手');
+    // 空格松开时按钮会点开那一层：收掉。
+    await press('Escape', 'Escape', 27);
+    // 2. 从名字往后按 Tab 走得到右上的批注。
+    await evaluate(view(), "document.querySelector('.ca-chrome .cc-tl .cc-name').focus()");
     const order = [];
-    for (let n = 0; n < 5 && !order.includes('ca-more'); n++) {
+    for (let n = 0; n < 6 && !order.includes('comments'); n++) {
       await press('Tab', 'Tab', 9);
       await sleep(120);
-      order.push(await evaluate(view(), "document.activeElement?.classList?.[0] ?? document.activeElement?.tagName"));
+      order.push(await evaluate(view(), "document.activeElement?.dataset?.id ?? document.activeElement?.tagName"));
     }
-    if (!opened) throw new Error('「⋯」按 Enter 没有打开菜单');
-    if (!order.includes('SELECT') || !order.includes('ca-more')) throw new Error(`Tab 没有依次走到「发给」下拉和「⋯」：${order.join(' → ')}`);
+    if (!order.includes('comments')) throw new Error(`Tab 走不到右上的批注：${order.join(' → ')}`);
     // 3. 点回画布：空格抓手、方向键移动、删除键删除。
     await select();
     const left = () => evaluate(view(), `document.querySelector('#root [data-wb-id="b2key"]').getBoundingClientRect().left`);
@@ -398,7 +405,7 @@ export async function b2Checks(h) {
     await select();
     await press('Delete', 'Delete', 46);
     await until('删除键删掉了便签', async () => (await note()) === null);
-    return `焦点在外壳栏的文件名、「⋯」、「发给」上按方向键，选中的便签没动，空格没变抓手；「⋯」Enter 能打开，Tab 依次走到 ${order.join(' → ')}；点回画布后方向键挪便签、空格抓手、删除键删便签都照常`;
+    return `焦点在左上名字、右上批注上按方向键，选中的便签没动，空格没变抓手；Tab 依次走到 ${order.join(' → ')}；点回画布后方向键挪便签、空格抓手、删除键删便签都照常`;
   });
 
   // ---- 锁的标记 ----

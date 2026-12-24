@@ -11,6 +11,8 @@ import { call } from './service.mjs';
 
 // 停手这么久才搜（毫秒）。
 const SEARCH_DELAY_MS = 150;
+// 列出文件问了这么久还没回答，就写明已经等了多久。
+const SLOW_MS = 3000;
 // 上次的文件打开失败时，这些错误是暂时的（模块、会话工作目录一时不可用），不清掉「上次打开」，下次照样先试它。
 const TRANSIENT = new Set(['unavailable', 'no_workspace']);
 
@@ -50,9 +52,10 @@ function rowOf(path, label) {
 
 /**
  * 等用户选定并打开一个文件，回答 open(path) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
+ * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseFile({ session, open, path, signal, last = null, forget = async () => {}, step = (_, run) => run() }) {
+export function chooseFile({ session, open, path, signal, last = null, switched = false, forget = async () => {}, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   const reason = entry.querySelector('.ca-entry-reason');
@@ -94,6 +97,7 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
         resolve(opened);
       } catch (failure) {
         if (signal?.aborted) return;
+        delete entry.dataset.opening;
         error.textContent = `${action}：${failure?.message ?? failure}`;
         await refresh();
       } finally {
@@ -121,6 +125,44 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
       say([nothing, skipped && `有 ${skipped} 个子目录无法读取，列表可能不完整。`].filter(Boolean).join(' '));
     }
 
+    // 问了 SLOW_MS 还没回答：写明等了几秒，给「再试一次」（放掉这一次重新问）。
+    let asking = null; // 在路上的这一次的 AbortController
+    let slow = false;
+    const retryWords = retry.textContent;
+    const again = () => {
+      asking = new AbortController();
+      return AbortSignal.any([asking.signal, ...(signal ? [signal] : [])]);
+    };
+    async function patiently(request) {
+      for (;;) {
+        const since = Date.now();
+        const ticker = setInterval(() => {
+          const seconds = Math.floor((Date.now() - since) / 1000);
+          if (seconds * 1000 < SLOW_MS || signal?.aborted || chosen) return;
+          slow = true;
+          say(`后台还没回应，已经等了 ${seconds} 秒。`);
+          retry.textContent = '再试一次';
+          retry.hidden = false;
+        }, 1000);
+        const stop = () => clearInterval(ticker);
+        signal?.addEventListener('abort', stop, { once: true });
+        try {
+          const answer = await request();
+          return answer;
+        } catch (failure) {
+          if (!asking.dropped || signal?.aborted) throw failure;
+        } finally {
+          stop();
+          if (slow) {
+            slow = false;
+            retry.textContent = retryWords;
+            retry.hidden = true;
+            say('');
+          }
+        }
+      }
+    }
+
     // 同时只有一次在问；问的时候字又变了，回来后按最新的字再问一次，中间的不问。
     let looking = null;
     let asked = null; // 列表现在对应的字
@@ -129,7 +171,7 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
         let query;
         do {
           query = input.value.trim();
-          const run = () => call('boards/files', { session, query }, { signal });
+          const run = () => patiently(() => call('boards/files', { session, query }, { signal: again() }));
           let answer;
           try {
             answer = await (asked === null ? step('list', run) : run());
@@ -182,7 +224,10 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
     // 手机上键盘挡着下半截列表：手指一拖就收起键盘。
     entry.addEventListener('touchmove', () => document.activeElement === input && input.blur(), { passive: true, signal });
     retry.addEventListener('click', () => {
-      if (!busy) refresh();
+      if (slow && asking) {
+        asking.dropped = true;
+        asking.abort();
+      } else if (!busy) refresh();
     });
     const newBoard = () => {
       if (!title.value.trim()) {
@@ -199,6 +244,10 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
     sample.addEventListener('click', () => attempt(async () => (await step('sample', () => call('boards/sample', { session }, { signal }))).path));
 
     if (path) {
+      if (switched) {
+        entry.dataset.opening = '';
+        entry.hidden = false;
+      }
       attempt(() => path);
       return;
     }
@@ -227,19 +276,32 @@ export function chooseFile({ session, open, path, signal, last = null, forget = 
   });
 }
 
-/** 桥只在创建时给初值，之后以 context 事件为准。每次挂载独占一个 signal。 */
+/**
+ * 一页里一次只挂一个。桥只在创建时给初值，之后以 context 事件为准；页面自己换（回首页、换到另一个文件）经 start 拿到的 `go(target)`：
+ * target 是 { home: true } 或 { path }。每次挂载独占一个 signal，换之前先中止上一个。
+ * 记着的是客户端给的会话和路径，不随 go 改：同样的 context 再来一次不把人拉回原来的文件。
+ */
 export function bindContexts(coda, start) {
   let active;
   let generation = 0;
+  const mount = (target = null) => {
+    const { session, path } = active;
+    const mine = ++generation;
+    active.controller?.abort();
+    const controller = new AbortController();
+    active.controller = controller;
+    const go = (next) => {
+      if (generation === mine) mount(next);
+    };
+    start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path), go, generation: mine, signal: controller.signal, current: () => generation === mine });
+  };
   const bind = ({ session, args }) => {
     const file = args?.file;
     const path = pathOfInput(args?.path ?? (typeof file === 'string' ? file : file?.path));
     if (active && active.session === session && active.path === path) return;
-    const mine = ++generation;
     active?.controller.abort();
-    const controller = new AbortController();
-    active = { session, path, controller };
-    start({ session, path, generation: mine, signal: controller.signal, current: () => generation === mine });
+    active = { session, path };
+    mount();
   };
   bind(coda ?? {});
   coda?.on?.('context', bind);

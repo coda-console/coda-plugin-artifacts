@@ -288,12 +288,13 @@ export function docChromeChecks(h) {
         must(!(await tap(selector)), `点${what}把四角切换了`, null);
       }
       await spot('[data-comment-card]');
-      await h.escape();
+      // 气泡开着时点正文：这一下只收气泡，四角不动。
+      must(!(await tap('.md-preview h1')), '气泡开着时点正文把四角也切了', null);
       await until('批注气泡收起', () => ev(`(() => { const has = (root) => Boolean(root.querySelector('[data-comment-card]')) || [...root.querySelectorAll('*')].some((one) => one.shadowRoot && has(one.shadowRoot)); return !has(document); })()`), 3000);
-      // 对照：同样一下点在正文上是要切的。
+      // 对照：收了以后同样一下点在正文上是要切的。
       must(await tap('.md-preview h1'), '点正文没有切换', null);
       must(await tap('.md-preview h1'), '再点正文没有切回来', null);
-      return '勾选框、链接、批注标记点了不切；正文点一下换一次';
+      return '勾选框、链接、批注标记点了不切；气泡开着时点正文只收气泡；正文点一下换一次';
     }]] : []),
   ];
 }
@@ -358,6 +359,30 @@ export async function boardChromeSteps(harness) {
     return `拖动后撤销、重做、撤销都写进了模块；看全部后元素宽 ${Math.round(await zoom())}（之前 ${Math.round(fitted)}）`;
   });
 
+  if (!IOS) {
+    await step('chrome-fade', '底边那一条放不下、能横着滑时，还能滑的那一头渐隐', async () => {
+      await tools.closeAll();
+      const read = () => ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); return { left: bar.classList.contains('cc-more-l'), right: bar.classList.contains('cc-more-r'),
+        fade: [getComputedStyle(bar, '::before').opacity, getComputedStyle(bar, '::after').opacity].join(), over: bar.scrollWidth - bar.clientWidth }; })()`);
+      const set = (width, at) => ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); bar.style.maxWidth = ${JSON.stringify(width)}; bar.scrollLeft = ${at}; bar.dispatchEvent(new Event('scroll')); })()`);
+      const settle = async (what, want) => until(what, async () => {
+        const now = await read();
+        return now.fade === want && now;
+      }, 3000);
+      try {
+        must((await read()).fade === '0,0', '放得下时不该有渐隐', await read());
+        await set('60px', 0);
+        const start = await settle('在开头：只有右边渐隐', '0,1');
+        must(start.over > 0 && !start.left && start.right, '开头的样子不对', start);
+        await set('60px', 10000);
+        await settle('滑到头：只有左边渐隐', '1,0');
+      } finally {
+        await set('', 0);
+      }
+      await settle('放得下了就没有', '0,0');
+      return '放得下时没有；放不下时开头只有右边、滑到头只有左边';
+    });
+  }
   await step('chrome-layer', '层开着时办完一件事照新的画；变灰的写明原因', async () => {
     await tools.closeAll();
     const low = await ev(`(() => { window.__codaArtifacts.chrome.hint('试一句'); const r = document.querySelector('.ca-chrome .cc-hint').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; })()`);
