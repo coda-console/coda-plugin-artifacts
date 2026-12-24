@@ -415,3 +415,27 @@ test('只剩时间还放不下：日期叠到几点上面，再不行年份和�
   assert.deepEqual(stackedLabels('2026年12月23日 16:53，读不出来'), ['2026年12月23日\n16:53，读不出来', '2026年\n12月23日\n16:53\n读不出来']);
   assert.deepEqual(stackedLabels('第 7 版'), []);
 });
+
+test('悬停的样子只给真有指针的：触屏上点完不留灰底', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { CHROME_CSS } = await import('../vendor/open-artifacts/packages/editor-kit/src/chrome/styles.ts');
+  const { COMMENTS_CSS } = await import('../vendor/open-artifacts/packages/editor-kit/src/collab/cds/comments-css.ts');
+  const file = (name) => readFile(new URL(`../plugin/view/host/${name}`, import.meta.url), 'utf8');
+  const sheets = { 外框: CHROME_CSS, 批注和面板: COMMENTS_CSS, 外壳: await file('shell.css'), 首页: await file('files-page.css'),
+    查找条: await file('../../../vendor/open-artifacts/packages/markdown-editor/src/styles.css'), 工具: await file('../../../vendor/open-artifacts/packages/whiteboard-editor/src/chrome/tools.css') };
+  for (const [name, css] of Object.entries(sheets)) {
+    const open = [];
+    const bare = [];
+    let hovers = 0;
+    for (const [, head, mark] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]*)([{};])/g)) {
+      if (mark === '}') open.pop();
+      if (mark !== '{') continue;
+      open.push(head.trim());
+      if (!/:hover/.test(head)) continue;
+      hovers += 1;
+      if (!open.some((one) => /^@media.*\(hover: ?hover\)/.test(one))) bare.push(head.trim());
+    }
+    assert.ok(hovers > 0, `${name}：一条悬停都没找到，认法不对`);
+    assert.deepEqual(bare, [], `${name}：没放进 @media (hover: hover)`);
+  }
+});

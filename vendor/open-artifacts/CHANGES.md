@@ -14,6 +14,8 @@
 
 | 文件 | 改动 |
 | --- | --- |
+| `editor-kit/src/chrome/styles.ts`、`collab/cds/{comments,tune-block}.css`（连同 `comments-css.ts`）、`cds/cds.tsx`，`markdown-editor/src/styles.css` | 悬停的样子只给真有指针的，触屏上点完不留灰底；iPhone 右下那一颗的图标摆正（「层」里每行一颗的样式不再用到它身上）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`whiteboard-editor/src/collab/CommentPins.tsx` | 圈起来的一片，批注卡片贴着整片摆，不盖住角上拉大小的那一颗（`drawnArea`）。 |
 | `editor-kit/src/chrome/{index,items,mount,state,swipe}.ts` | 贴着出的那一层按谁放上去的来挂和收，换掉别人时先叫它收尾；切面板名字后焦点还在；进旧版本时收起开着的块，右上点开先回到现在；底边三颗再点的办法；组字时的键不当回车、Esc；程序滚的不算；按着的控件被换掉、触摸被取消都算松手；藏着的时候内容变短、滚不出来了就自己回来。 |
 | `editor-kit/src/collab/{NearCard,CommentViews}.tsx`、`cds/{layer,cds}.tsx` | 批注卡片只收自己那一张；组字时的 Esc、回车留给输入法；写到一半的再打开，光标在最后。 |
 | `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/collab/AreaGrip.tsx` | 拉大圈起来的那一片，写着的字跟着走（`resizeDraft`）。 |

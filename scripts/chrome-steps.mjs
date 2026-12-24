@@ -60,6 +60,15 @@ export function chromeTools(h) {
       });
     })()`);
     must(small.length === 0, '能点的地方太小', small);
+    // 只有图标的那几颗，图标在正中；右下那一颗连画出来的笔画也量。
+    const off = await ev(`[...document.querySelectorAll('.ca-chrome .cc-float button')].filter((n) => n.getClientRects().length && n.children.length === 1 && n.firstElementChild.matches('svg')).flatMap((n) => {
+      const mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+      const drawn = [...n.querySelectorAll('svg *')].map((one) => one.getBoundingClientRect());
+      const ink = { left: Math.min(...drawn.map((r) => r.left)), right: Math.max(...drawn.map((r) => r.right)), top: Math.min(...drawn.map((r) => r.top)), bottom: Math.max(...drawn.map((r) => r.bottom)) };
+      const [x, y] = mid(n.getBoundingClientRect()), seen = [n.firstElementChild.getBoundingClientRect(), ...(n.closest('.cc-plus') ? [n.closest('.cc-plus').getBoundingClientRect(), ink] : [])].map(mid);
+      return seen.every(([a, b]) => Math.abs(a - x) <= 0.5 && Math.abs(b - y) <= 0.5) ? [] : [[n.getAttribute('aria-label'), [x, y], ...seen]];
+    })`);
+    must(off.length === 0, '图标不在按钮正中', off);
     return b;
   }
 
@@ -157,7 +166,8 @@ async function wishDraft(h, reload) {
   await h.until('重新打开留着草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`));
   await h.click('.ca-chrome [data-id="close-block"]');
   await reload();
-  await tools.wait('重载后的调整按钮', '.ca-chrome .cc-tr [data-id="tune"]');
+  // 载入的幕布撤了才点得到。
+  await h.until('重载后的调整按钮点得到', () => h.ev(`(() => { const n = document.querySelector('.ca-chrome .cc-tr [data-id="tune"]'), r = n?.getBoundingClientRect(); return Boolean(r?.width) && n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`));
   await h.click('.ca-chrome .cc-tr [data-id="tune"]');
   await h.until('重载后仍有调整草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`), 3500);
   await h.click('.ca-chrome [data-id="close-block"]');
@@ -490,16 +500,31 @@ export async function boardChromeSteps(harness) {
     const from = await until('空着的一块地方', () => ev(`(() => { for (let y = 90; y < ${page.h} - 260; y += 20) for (let x = 40; x < ${page.w} - 520; x += 20) {
       const free = [[0, 0], [90, 60], [90, 0], [0, 60], [45, 30]].every(([dx, dy]) => { const node = document.elementFromPoint(x + dx, y + dy); return node?.closest('#root') && !node.closest('[data-wb-id], .ca-chrome'); });
       if (free) return { x, y }; } return null; })()`));
+    // 单键快捷键平时关着：照人的走法，右键空白处打开。
+    const right = (type, buttons) => cdp.send('Input.dispatchMouseEvent', { type, ...from, button: 'right', buttons, clickCount: 1 }, viewInput());
+    await right('mousePressed', 2);
+    await right('mouseReleased', 0);
+    const letters = '.ca-chrome [data-layer] [data-id="letterKeys"]';
+    await tools.wait('右键空白处那一层', letters);
+    await h.click(letters);
+    await until('单键快捷键开了', () => ev(`document.querySelector('${letters}')?.getAttribute('aria-checked') === 'true'`));
+    await h.escape();
+    await tools.wait('那一层收了', letters, false);
     await h.key('c', 'KeyC', 67);
     await mouseDrag(from, 90, 60);
     const before = await until('圈出来了', area);
     await until('写字的框', async () => (await words()) !== null);
     await h.type('圈着这一片写的');
     await until('写上了', async () => (await words()) === '圈着这一片写的');
-    await mouseDrag(before, 70, 40);
+    // 写字的框开了以后画布可能挪过：照现在的位置去抓角。
+    const corner = await area();
+    const hit = await ev(`document.elementFromPoint(${corner.x}, ${corner.y})?.className`);
+    must(hit === 'wb-area-grip', '那一颗被盖住了', [before, corner, hit]);
+    await mouseDrag(corner, 70, 40);
     const after = await until('圈大了', async () => { const now = await area(); return now && now.w > before.w + 40 && now; });
     must((await words()) === '圈着这一片写的', '拉大以后字没了', await words());
     await reloadView();
+    await tools.wait('载入的幕布撤了', '.wb-veil', false);
     const PARKED = "document.querySelector('[data-comments-layer], [data-comment-layer]')?.shadowRoot?.querySelector('[data-comment-parked]')";
     const pin = await until('没发的那条的标记', () => ev(`(() => { const r = ${PARKED}?.getBoundingClientRect(); return r?.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`), 5000);
     await mouseClick(pin);
