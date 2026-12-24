@@ -6,7 +6,7 @@
  * 没接上时用 {@link noPanels}，编辑器照样能跑。
  */
 import type { EditorView } from '@codemirror/view';
-import type { Loan } from './whereabouts.ts';
+import type { Borrow } from './borrow.ts';
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { CommentsCapability, TextBinding, TextRange, TextTools } from '@openartifactsai/runtime';
 import type { Sheet, Spot } from './sheet.ts';
@@ -35,6 +35,8 @@ export interface PanelDesk {
   sheet(): Sheet;
   /** 停稳时看的是哪儿；外框刚给「调整」让出地方的那一下里问，答的是让之前。 */
   resting(): Spot;
+  /** 把正文带到眼前、收起时回去的那笔账（和批注气泡共用）。 */
+  borrow: Borrow;
   /** 正看着旧版本就回到现在的。 */
   leaveVersion(): void;
   /** 在看旧版本（或正要换过去）：画面停在人点进去那一刻，面板收起时不回原处。 */
@@ -53,8 +55,6 @@ export interface Panels {
   panelAt?(range: TextRange): (() => void) | null;
   /** 收起效果，取值留着：打开旧版本之前会调。没在看时什么都不做。 */
   collapse(): void;
-  /** 「调整」带过正文、收起时要送回去的那一趟（换文件时问）。 */
-  loan?(): Loan | null;
   /** 编辑器要卸下了。 */
   stop(): void;
 }

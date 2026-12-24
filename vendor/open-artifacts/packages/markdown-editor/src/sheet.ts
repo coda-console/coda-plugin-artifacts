@@ -45,8 +45,6 @@ export interface Sheet {
    * 回答一个函数，排完调它，滚到还在那个高度；可以调不止一次。
    */
   hold(range: TextRange | null): Spot;
-  /** 记下现在读到哪，返回回到那里的函数：按正文里的位置记，折行变了、没画过的行量出了真高度也回得去。 */
-  spot(): () => void;
 }
 
 /** 记下的一处：调它滚回去；`still` 问眼前是不是还停在那儿；正文改了用 `map` 跟上。 */
@@ -164,7 +162,6 @@ export function sourceSheet(view: EditorView): Sheet {
     sight: (y) => view.lineBlockAtHeight(y - view.documentTop).from,
     hold(range) {
       const { top, bottom } = scroller.getBoundingClientRect();
-      const atTop = scroller.scrollTop <= 1;
       const heightOf = (at: number): number | undefined => view.coordsAtPos(Math.min(at, view.state.doc.length), 1)?.top;
       let at = range?.from ?? -1;
       let was = at < 0 ? undefined : heightOf(at);
@@ -183,9 +180,9 @@ export function sourceSheet(view: EditorView): Sheet {
           const now = heightOf(at);
           return was !== undefined && now !== undefined && Math.abs(now - was) <= STILL;
         },
-        map: (changes: ChangeDesc) => void (at = changes.mapPos(Math.min(at, changes.length))),
+        // 正好在这一行头上插进几行时，认原来那几个字，不认插进来的。
+        map: (changes: ChangeDesc) => void (at = changes.mapPos(Math.min(at, changes.length), 1)),
         where: (): Where | null => {
-          if (atTop) return 'top';
           if (was === undefined) return null;
           const from = Math.min(at, view.state.doc.length);
           // 按行块的顶算相对远近：没画出来的行也问得到。
@@ -193,16 +190,6 @@ export function sourceSheet(view: EditorView): Sheet {
           return { at: from, height: (p) => was - top + lineTop(p) - lineTop(from) };
         },
       });
-    },
-    spot() {
-      const { doc } = view.state;
-      const from = scroller.scrollTop;
-      const snapshot = view.scrollSnapshot();
-      return () => {
-        // 正文改过，记下的位置对不上了：按像素回去。
-        if (view.state.doc === doc) view.dispatch({ effects: snapshot });
-        else scroller.scrollTop = from;
-      };
     },
     selected() {
       const { from, to } = view.state.selection.main;

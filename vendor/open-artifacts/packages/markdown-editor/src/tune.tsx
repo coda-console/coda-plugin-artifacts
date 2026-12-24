@@ -19,7 +19,7 @@ import { createVisit } from './visit.ts';
 
 
 export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string): CreatePanels {
-  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, resting, leaveVersion, looking, listed }) => {
+  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, resting, borrow, leaveVersion, looking, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
     /** 开着的那一块。 */
@@ -65,10 +65,10 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
 
     const frames = (n: number, run: () => void): void => void requestAnimationFrame(() => (n > 1 ? frames(n - 1, run) : run()));
     const visit = createVisit({
-      sheet,
+      borrow,
       resting,
       size: () => `${sheet().scroller.clientWidth}×${sheet().scroller.clientHeight}`,
-      busy: () => looking() || comments.store.getState().active !== null || comments.store.getState().draft !== null,
+      looking,
       later: frames,
     });
 
@@ -200,11 +200,10 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         EditorView.updateListener.of((update) => {
           const changes = update.transactions.filter((tr) => tr.docChanged);
           if (changes.some((tr) => tr.annotation(Remote))) queueMicrotask(() => panels.remote());
-          for (const tr of changes) {
-            if (tr.annotation(Remote) || tr.annotation(Adopted)) visit.map(tr.changes);
-            else visit.drop();
+          if (changes.some((tr) => !tr.annotation(Remote) && !tr.annotation(Adopted))) {
+            visit.drop();
+            panels.typed();
           }
-          if (changes.some((tr) => !tr.annotation(Remote) && !tr.annotation(Adopted))) panels.typed();
           if (update.docChanged || update.selectionSet) queueMicrotask(changed);
         }),
       ),
@@ -219,13 +218,14 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     // 换了编辑、预览：等滚动停到原处了按现在的样子画。
     const modes = new MutationObserver(() => requestAnimationFrame(() => effect.redraw()));
     modes.observe(preview, { attributes: true, attributeFilter: ['hidden'] });
-    // 人在正文上滚轮、滑手指：这一趟收起时不回去。只比位置认不出打开后、带过去之前那一下。
-    const flicked = (): void => visit.drop();
+    // 人在正文上滚轮、滑手指：之前记的原处作废（只比位置认不出滚开又滚回来的）。气泡、面板里头的滚动不算。
+    const flicked = (event: Event): void => {
+      if (sheet().scroller.contains(event.target as Node)) visit.drop();
+    };
     for (const type of ['wheel', 'touchmove'] as const) page.addEventListener(type, flicked, { capture: true, passive: true });
 
     return {
       openPanel: (id) => openPanel(id),
-      loan: () => visit.loan(),
       usePinPanel(thread) {
         const seen = useSyncExternalStore((listener) => {
           shelved.add(listener);

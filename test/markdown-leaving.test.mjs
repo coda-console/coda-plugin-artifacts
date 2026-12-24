@@ -1,8 +1,10 @@
-// 换文件等于收起：离开时记的是哪一处、回来摆回去（vendor/…/markdown-editor/src 的 whereabouts.ts、borrow.ts、visit.ts）。
+// 收起、换文件，都回到人自己最后停的那个地方（vendor/…/markdown-editor/src 的 borrow.ts、visit.ts、whereabouts.ts、block-mark.ts）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBorrow } from '../vendor/open-artifacts/packages/markdown-editor/src/borrow.ts';
 import { createVisit } from '../vendor/open-artifacts/packages/markdown-editor/src/visit.ts';
+import { blockMark } from '../vendor/open-artifacts/packages/markdown-editor/src/block-mark.ts';
+import { topSpot } from '../vendor/open-artifacts/packages/markdown-editor/src/steady.ts';
 import { arrive, createWhereabouts, depart } from '../vendor/open-artifacts/packages/markdown-editor/src/whereabouts.ts';
 
 const HIGH = 20;
@@ -37,14 +39,14 @@ function world({ at = 400, body = BODY } = {}) {
   const sheet = {
     scroller,
     hold,
-    spot: hold,
     reading: () => (scroller.scrollTop <= 1 ? 1 : 1 + scroller.scrollTop / HIGH),
     box: ({ from }) => ({ top: rowOf(from) * HIGH - scroller.scrollTop }),
     put: (pos, y) => void (scroller.scrollTop += rowOf(pos) * HIGH - scroller.scrollTop - y),
   };
   const later = (frames, run) => queue.push({ frames, run });
-  const visit = createVisit({ sheet: () => sheet, resting: hold, size: () => 'a', busy: () => false, later });
-  const borrow = createBorrow((run) => later(1, run));
+  const borrow = createBorrow({ sheet: () => sheet, later });
+  const resting = () => (scroller.scrollTop <= 1 ? topSpot(scroller) : hold());
+  const visit = createVisit({ borrow, resting, size: () => 'a', looking: () => false, later });
   const frame = () => {
     for (const move of moves.splice(0)) move();
     for (const task of [...queue]) {
@@ -67,24 +69,28 @@ function world({ at = 400, body = BODY } = {}) {
   };
   /** 点开一条批注：气泡把它说的那一行带到眼前。 */
   const bubble = (line, wait = true) => {
-    borrow.move(sheet, () => void (scroller.scrollTop = line * HIGH));
+    borrow.open('bubble');
+    borrow.move('bubble', () => void (scroller.scrollTop = line * HIGH));
     if (wait) settle();
   };
+  const close = (who) => {
+    if (who === 'panel') visit.show(false);
+    else borrow.close('bubble');
+    settle();
+  };
   const scroll = (top) => void (scroller.scrollTop = top);
-  /** 在最前面插几行（别人改的）：眼前的字不动。 */
+  /** 在最前面插几行（别人改的）：眼前的字不动（停在顶上的还在顶上）。 */
   const insert = (count) => {
     const added = Array.from({ length: count }, (_, n) => `插的 ${n}\n`).join('');
     text = added + text;
-    const changes = { shift: (pos) => pos + added.length };
-    visit.map(changes);
-    borrow.map(changes);
-    scroller.scrollTop += count * HIGH;
+    borrow.map({ shift: (pos) => pos + added.length });
+    if (scroller.scrollTop > 0) scroller.scrollTop += count * HIGH;
   };
   const places = createWhereabouts();
   /** 换到别的文件。离开这一下不许滚。 */
   const leave = () => {
     const before = scroller.scrollTop;
-    depart(places, '甲', text, sheet, [visit.loan(), ...borrow.loans()]);
+    depart(places, '甲', text, sheet, borrow.home());
     settle();
     assert.equal(scroller.scrollTop, before, '离开时不滚');
   };
@@ -94,7 +100,7 @@ function world({ at = 400, body = BODY } = {}) {
     arrive(places, '甲', text, sheet);
     return scroller.scrollTop;
   };
-  return { scroller, state, sheet, visit, borrow, places, frame, settle, panel, bubble, scroll, insert, leave, back, text: () => text };
+  return { scroller, state, sheet, visit, borrow, places, frame, settle, panel, bubble, close, scroll, insert, leave, back, text: () => text };
 }
 
 /** 离开再回来停在哪。 */
@@ -117,48 +123,54 @@ test('点开批注把正文带过去了就换文件：记带过去之前', () =>
   assert.equal(after(it), 400);
 });
 
-test('带过去之后人自己又滚过：记现在的', () => {
+test('带过去之后人自己又滚过：收起、换文件都停在现在的', () => {
   for (const open of ['panel', 'bubble']) {
     const it = world();
     it[open](100);
     it.scroll(2100);
     assert.equal(after(it), 2100, open);
+    const closed = world();
+    closed[open](100);
+    closed.scroll(2100);
+    closed.close(open);
+    assert.equal(closed.scroller.scrollTop, 2100, `收起：${open}`);
   }
 });
 
-test('气泡带过去以后只滚了几个像素，也算滚过（和气泡收起时一样）', () => {
-  const it = world();
-  it.bubble(100);
-  it.scroll(2005);
-  assert.equal(after(it), 2005);
-  const other = world();
-  other.bubble(100);
-  other.scroll(2005);
-  other.panel(150);
-  assert.equal(after(other), 2005, '面板接着又带过一回：退到人滚到的那一处为止');
+test('差 8 像素以内算没动，面板、气泡一样', () => {
+  for (const open of ['panel', 'bubble']) {
+    for (const [top, expected] of [[2005, 400], [2010, 2010]]) {
+      const it = world();
+      it[open](100);
+      it.scroll(top);
+      assert.equal(after(it), expected, `${open} ${top}`);
+    }
+  }
 });
 
-test('气泡带过去、人滚走、又点开一条：记人滚到的那一处', () => {
+test('带过去、人滚走、又点开一条：收起、换文件都回到人滚到的那处', () => {
   const it = world();
   it.bubble(100);
   it.scroll(2400);
   it.bubble(150);
   assert.equal(after(it), 2400);
+  it.scroll(3000);
+  it.close('bubble');
+  const closed = world();
+  closed.bubble(100);
+  closed.scroll(2400);
+  closed.bubble(150);
+  closed.close('bubble');
+  assert.equal(closed.scroller.scrollTop, 2400);
 });
 
-test('气泡、面板、气泡挨着带，人没滚过：记头一回带过去之前', () => {
-  const it = world();
-  it.bubble(100);
-  it.panel(150);
-  it.bubble(170);
-  assert.equal(after(it), 400);
-});
-
-test('从面板去了别处、打过字：记现在的', () => {
-  const it = world();
-  it.panel(100);
-  it.visit.drop();
-  assert.equal(after(it), 2000);
+test('从面板去了别处、打过字：停在现在的', () => {
+  for (const open of ['panel', 'bubble']) {
+    const it = world();
+    it[open](100);
+    it.borrow.drop();
+    assert.equal(after(it), 2000, open);
+  }
 });
 
 test('刚带过去、停在哪还没量好就换文件：记带过去之前', () => {
@@ -170,12 +182,30 @@ test('刚带过去、停在哪还没量好就换文件：记带过去之前', ()
   }
 });
 
-test('两样都开着，不分先后：记头一回带过去之前', () => {
-  for (const order of [['panel', 'bubble'], ['bubble', 'panel']]) {
+test('两样都开着，不分先后：换文件记人停的那处', () => {
+  for (const order of [['panel', 'bubble'], ['bubble', 'panel'], ['bubble', 'panel', 'bubble']]) {
     const it = world();
-    it[order[0]](100);
-    it[order[1]](150);
+    order.forEach((open, n) => it[open](100 + 30 * n));
     assert.equal(after(it), 400, order.join('、'));
+  }
+});
+
+test('两样都开着，不管先收哪个：全收完回到人停的那处', () => {
+  for (const order of [['panel', 'bubble'], ['bubble', 'panel']]) {
+    for (const first of ['panel', 'bubble']) {
+      const it = world();
+      it[order[0]](100);
+      it[order[1]](150);
+      it.close(first);
+      const halfway = it.scroller.scrollTop;
+      // 先收后挪的气泡：退回面板那一处；别的情形不动。
+      assert.equal(halfway, first === 'bubble' && order[1] === 'bubble' ? 2000 : 3000, `${order} 先收 ${first}`);
+      assert.equal((it.leave(), it.scroller.scrollTop), halfway);
+      assert.equal(it.back(), 400, `${order} 先收 ${first} 就换文件`);
+      it.scroll(halfway);
+      it.close(first === 'panel' ? 'bubble' : 'panel');
+      assert.equal(it.scroller.scrollTop, 400, `${order} 先收 ${first}`);
+    }
   }
 });
 
@@ -189,46 +219,70 @@ test('两样之间人滚过：记人滚到的那一处', () => {
   }
 });
 
-test('气泡开着时面板收起不回去；这时换文件，气泡也算收起', () => {
-  const it = world();
-  it.panel(100);
-  it.bubble(150);
-  it.visit.show(false);
-  it.settle();
-  assert.equal(after(it), 2000, '面板已经收起了，气泡收起回到它带过去之前');
-});
-
 test('带过去之前停在顶上：下次也在顶上，原来记的那一处不留', () => {
   for (const open of ['panel', 'bubble']) {
     const it = world({ at: 400 });
     it.leave();
     it.scroll(0);
     it[open](100);
+    it.insert(3);
     assert.equal(after(it), 0, open);
+    it.close(open);
+    assert.equal(it.scroller.scrollTop, 0, open);
   }
 });
 
-test('记下的那一处认不出了（预览重画过）：记眼前', () => {
+test('记下的那一处认不出了：停在眼前', () => {
   const it = world();
   it.bubble(100);
   it.state.redrawn = true;
   assert.equal(after(it), 2000);
 });
 
-test('带过去以后别人在上面插了几行：和各自收起时一样——面板认字，回到原来那几个字；气泡认像素，停在原地', () => {
-  for (const [open, expected] of [['panel', 400], ['bubble', 2000]]) {
+test('带过去以后别人在上面插了几行：收起、换文件都回到原来那几个字', () => {
+  for (const open of ['panel', 'bubble']) {
     const it = world();
     it[open](100);
     it.insert(3);
-    assert.equal(after(it), expected + 3 * HIGH, open);
+    assert.equal(after(it), 400 + 3 * HIGH, open);
     const closed = world();
     closed[open](100);
     closed.insert(3);
-    if (open === 'panel') closed.visit.show(false);
-    else closed.borrow.giveBack();
-    closed.settle();
-    assert.equal(closed.scroller.scrollTop, expected + 3 * HIGH, `收起：${open}`);
+    closed.close(open);
+    assert.equal(closed.scroller.scrollTop, 400 + 3 * HIGH, `收起：${open}`);
   }
+});
+
+test('正文自己挪了位置（气泡让出地方、预览重画）不算人动的', () => {
+  for (const shift of [-50, 60]) {
+    const it = world();
+    it.bubble(100);
+    it.borrow.reflow(() => it.scroll(2000 + shift));
+    it.close('bubble');
+    assert.equal(it.scroller.scrollTop, 400, `${shift}`);
+  }
+  // 人滚过以后的重排不把账接回来。
+  const it = world();
+  it.bubble(100);
+  it.scroll(2400);
+  it.borrow.reflow(() => it.scroll(2350));
+  it.close('bubble');
+  assert.equal(it.scroller.scrollTop, 2350);
+});
+
+test('预览里记着的一块：重画掉了、这一处跟过正文改动，按正文位置认新画的', () => {
+  const block = (from) => ({ from, element: { isConnected: true, from } });
+  let drawn = [block(0), block(10), block(20)];
+  const blockAt = (at) => drawn.findLast((one) => one.from <= at);
+  const [followed, still] = [blockMark(drawn[1], blockAt), blockMark(drawn[1], blockAt)];
+  followed.map({ length: 100, mapPos: (pos) => pos + 5 });
+  assert.equal(followed.element().from, 10, '还画着原来那个就认它');
+  for (const one of drawn) one.element.isConnected = false;
+  drawn = [block(0), block(5), block(15), block(25)];
+  assert.equal(followed.element().from, 15);
+  assert.equal(followed.from(), 15);
+  assert.equal(still.element(), undefined, '没跟过改动的照旧只认原来那一个');
+  assert.equal(blockMark(undefined, blockAt).element(), undefined);
 });
 
 test('空文件、只有换行、只有一行：开着东西换走也不出错，回来在顶上', () => {
@@ -258,20 +312,20 @@ test('没记过就不挪', () => {
   assert.equal(it.scroller.scrollTop, 0);
 });
 
-test('气泡自己收起：和原来一样——人没滚过回原处，滚过不动，让出的地方变了照夹完的算', () => {
+test('气泡自己收起：人没动过回原处，动过停在原地', () => {
   for (const [name, act, expected] of [
     ['没动', () => {}, 400],
     ['滚过', (it) => it.scroll(2100), 2100],
-    ['夹回一点', (it) => it.borrow.resize(() => it.scroll(1950)), 400],
-    ['没带动', (it) => it.borrow.move(it.sheet, () => {}), 400],
+    ['夹回一点', (it) => it.borrow.reflow(() => it.scroll(1950)), 400],
+    ['没带动', (it) => it.borrow.move('bubble', () => {}), 400],
     ['又带了一回', (it) => it.bubble(150), 400],
-    ['换了看法', (it) => it.borrow.forget(), 2000],
+    ['滚过以后又带了一回', (it) => (it.scroll(2400), it.bubble(150)), 2400],
+    ['换了看法', (it) => it.borrow.drop(), 2000],
   ]) {
     const it = world();
     it.bubble(100);
     act(it);
-    it.borrow.giveBack();
-    it.settle();
+    it.close('bubble');
     assert.equal(it.scroller.scrollTop, expected, name);
   }
 });
@@ -288,98 +342,77 @@ const random = (seed) => {
   };
 };
 
-/** 照种子乱开、乱收、乱滚。回答这一局和还开着的几样（后挪过正文的在后）。 */
+/**
+ * 照种子乱开、乱收、乱滚、乱插行。笨办法的账就是那一条规矩：`person` 是人自己最后停在哪，
+ * `lent` 是这之后程序挪过、还没送回去。开着的全收完，眼前得是 `person`。
+ */
 function play(seed) {
   const next = random(seed);
-  /** 笨办法的账：还没收起的每一下「从哪挪到哪」，后挪的在后。 */
-  let log = [];
-  let gone = false;
-  /** 气泡开着时人滚过、又带了一次：这种它自己收起时回最早那处，和换文件时记的不是一回事。 */
-  let split = false;
-  const move = (who, run) => {
-    const from = it.scroller.scrollTop;
-    const mine = log.filter((one) => one.who === who);
-    const scrolled = mine.length > 0 && Math.abs(from - mine.at(-1).to) > (who === 'panel' ? 8 : 1);
-    if (who === 'bubble' && scrolled) split = true;
-    run();
-    // 「调整」这一趟里人滚过又带了一次：整趟不回去了。
-    if (who === 'panel' && scrolled) gone = true;
-    const to = it.scroller.scrollTop;
-    if (who === 'bubble' && to === from) return;
-    // 人没动过接着带，算同一笔：原处认头一回的。
-    const last = mine.at(-1);
-    if (last && !scrolled) last.to = to;
-    else log.push({ who, from, to });
-  };
-  const drop = (who) => void (log = log.filter((one) => one.who !== who));
   const it = world({ at: next(3) === 0 ? 0 : 100 + HIGH * next(20) });
-  let open = [];
-  const moved = (name) => void (open = [...open.filter((one) => one !== name), name]);
+  const open = new Set();
+  let person = it.scroller.scrollTop;
+  let lent = false;
   const line = () => 10 + next(150);
+  const program = (run) => {
+    const from = it.scroller.scrollTop;
+    run();
+    it.settle();
+    lent ||= it.scroller.scrollTop !== from;
+  };
+  const close = (who, step) => {
+    if (!open.delete(who)) return;
+    it.close(who);
+    if (open.size > 0) return;
+    if (lent) assert.equal(it.scroller.scrollTop, person, `种子 ${seed} 第 ${step} 步收起`);
+    lent = false;
+  };
   for (let step = 0; step < 14; step += 1) {
     const op = next(8);
     if (op === 0) {
-      move('panel', () => it.panel(line()));
-      moved('panel');
+      open.add('panel');
+      program(() => it.panel(line()));
     } else if (op === 1) {
-      move('bubble', () => it.bubble(line()));
-      moved('bubble');
-    } else if (op === 2) it.scroll(100 + HIGH * next(150));
-    else if (op === 3) {
-      it.visit.drop();
-      if (open.includes('panel')) gone = true;
-    } else if (op === 4) {
-      it.visit.show(false);
-      open = open.filter((one) => one !== 'panel');
-      drop('panel');
-      gone = false;
-    } else if (op === 5) {
-      it.borrow.giveBack();
-      open = open.filter((one) => one !== 'bubble');
-      drop('bubble');
-    } else if (op === 6) it.scroll(it.scroller.scrollTop + 3 + next(6));
+      open.add('bubble');
+      program(() => it.bubble(line()));
+    } else if (op === 2) {
+      // 程序带到的都是整行；人滚到的地方每一步各不相同，撞不上。得真的挪了才算滚过。
+      const to = 3210 + HIGH * step;
+      it.scroll(Math.abs(to - it.scroller.scrollTop) > 8 ? to : to + 100);
+      lent = false;
+    } else if (op === 3) {
+      it.borrow.drop();
+      lent = false;
+    } else if (op === 4) close('panel', step);
+    else if (op === 5) close('bubble', step);
+    else if (op === 6) {
+      const count = 1 + next(3);
+      it.insert(count);
+      if (lent && person > 0) person += count * HIGH;
+    } else if (it.scroller.scrollTop > 100) it.borrow.reflow(() => it.scroll(it.scroller.scrollTop - 37));
     it.settle();
+    if (!lent) person = it.scroller.scrollTop;
   }
-  /** 照账往回退：后挪到眼前这儿的先退。 */
-  const naive = () => {
-    const left = log.filter((one) => !(gone && one.who === 'panel'));
-    let at = it.scroller.scrollTop;
-    for (;;) {
-      const n = left.findLastIndex((one) => Math.abs(one.to - at) <= (one.who === 'panel' ? 8 : 1));
-      if (n < 0) return at;
-      at = left.splice(n, 1)[0].from;
-    }
-  };
-  return { it, open, naive, split };
+  return { it, open, person: () => person, lent, close };
 }
 
-test('随机开合、滚动：离开时记的，和照账一笔笔往回退是同一处', () => {
+test('随机开合、滚动、插行：离开时记的就是人自己最后停的那处', () => {
   let back = 0;
   let here = 0;
   for (let seed = 1; seed <= 3000; seed += 1) {
-    const { it, naive } = play(seed);
+    const { it, person } = play(seed);
     const current = it.scroller.scrollTop;
-    const expected = naive();
-    assert.equal(after(it), expected, `种子 ${seed}`);
-    expected === current ? (here += 1) : (back += 1);
+    assert.equal(after(it), person(), `种子 ${seed}`);
+    person() === current ? (here += 1) : (back += 1);
   }
   assert.ok(back > 300 && here > 300, `两种结局都要走到：记之前 ${back}，记眼前 ${here}`);
 });
 
-test('随机开合、滚动：离开时记的，和把开着的一样样真收起再看眼前是同一处', () => {
-  let tried = 0;
+test('随机开合、滚动、插行：离开时记的，和把开着的一样样真收起再看眼前是同一处', () => {
   for (let seed = 1; seed <= 3000; seed += 1) {
-    if (play(seed).split) continue;
-    tried += 1;
     const got = after(play(seed).it);
-    // 同一局重来一遍，后挪过正文的先收起（气泡真滚回去，面板也是），收完了眼前是哪。
-    const { it, open } = play(seed);
-    for (const name of [...open].reverse()) {
-      if (name === 'panel') it.visit.show(false);
-      else it.borrow.giveBack();
-      it.settle();
-    }
+    // 同一局重来一遍，把开着的收掉（先收哪个按种子轮着来），收完了眼前是哪。
+    const { it, open, close } = play(seed);
+    for (const name of seed % 2 ? [...open] : [...open].reverse()) close(name, '末');
     assert.equal(got, it.scroller.scrollTop, `种子 ${seed}`);
   }
-  assert.ok(tried > 2000, `只比了 ${tried} 局`);
 });

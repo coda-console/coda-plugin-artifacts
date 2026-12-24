@@ -1,45 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 换到别的文件再回来，停在原来读到的地方：记住眼前头一个有字的行，和它在屏幕上多高。
- * 换文件等于收起：程序把正文带过去、人没再动过的，记带过去之前那一处（{@link depart}）。
+ * 换文件等于收起：程序把正文带过去了的，记人自己停的那一处（`borrow.ts`）。
  * 只记在这一页里：整页重新载入以后从头看起。
  */
 import type { Sheet, Spot } from './sheet.ts';
 
-/** 程序把正文带过去、收起时要送回去的一趟。 */
-export interface Loan {
-  /** 带过去之前在哪。 */
-  before: Spot;
-  /** 带到了哪；还没量好是 null。 */
-  mine: Spot | null;
-  /** 眼前是不是还停在带到的地方。收起时问的就是这一句。 */
-  here(): boolean;
-  /** 差 `off` 像素算不算没动过：各按自己收起时的宽严。 */
-  near(off: number): boolean;
-}
-
-/** `loan` 带到的地方和记下的另一处 `b` 是不是同一处。 */
-function landedAt(loan: Loan, b: Spot): boolean {
-  const [one, other] = [loan.mine?.where(), b.where()];
-  if (!one || !other) return false;
-  if (one === 'top' || other === 'top') return one === other;
-  const [left, right] = [one.height(other.at), other.height(other.at)];
-  return left !== undefined && right !== undefined && loan.near(left - right);
-}
-
-/**
- * 开着的几样全收起会停在哪：从眼前往回退，退到没有哪一趟停在这儿为止。null 是就停在眼前。
- * 只问不滚：离开这一下等不到滚完。
- */
-function beforeAll(loans: readonly (Loan | null | undefined)[]): Spot | null {
-  const open = loans.filter((loan): loan is Loan => Boolean(loan));
-  let back: Spot | null = null;
-  for (;;) {
-    const n = open.findIndex((loan) => (back ? landedAt(loan, back) : loan.here()));
-    if (n < 0) return back;
-    back = open.splice(n, 1)[0]!.before;
-  }
-}
 interface Place {
   /** 第几行（从 0 起），写着什么。 */
   row: number;
@@ -81,11 +47,11 @@ export function createWhereabouts(): Whereabouts {
   };
 }
 
-/** 离开 `scope`：记下全收起以后眼前的那一处。 */
-export function depart(places: Whereabouts, scope: string, text: string, sheet: Pick<Sheet, 'scroller' | 'reading' | 'box'>, loans: readonly (Loan | null | undefined)[]): void {
+/** 离开 `scope`：记下全收起以后眼前的那一处。`home` 是程序带过正文时该回的地方；只问它在哪，不滚回去（离开这一下等不到滚完）。 */
+export function depart(places: Whereabouts, scope: string, text: string, sheet: Pick<Sheet, 'scroller' | 'reading' | 'box'>, home: Spot | null): void {
   // 收着的（没有高）问不出读到哪，不记。
   if (sheet.scroller.clientHeight <= 0) return;
-  const spot = beforeAll(loans)?.where();
+  const spot = home?.where();
   if (spot === 'top') return places.leave(scope, text, 1, () => undefined);
   // 同 `Sheet.reading()` 的写法：第几行再往下一点。
   if (spot) return places.leave(scope, text, text.slice(0, spot.at).split('\n').length + 0.5, spot.height);
