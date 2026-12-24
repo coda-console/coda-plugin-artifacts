@@ -71,6 +71,8 @@ window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.query
 `coda-artifacts_artifact_propose({ file: "feel.tune", at: ["gravity", "jumpSpeed"], say, title, controls, compute })`
 
 - `at` 是这块面板关系到的参数名（新开一条批注）；回已有批注改用 `thread`。
+- 人能把面板弹成浮在画面上的小窗，手机上就这么边看边调：那里没有键盘，要打字的控件只能看，别靠它。
+- 控件的 `id` 直接用参数名：人在画面里点到一样东西，同名的那几个控件会亮起来。
 - 控件 1 到 3 个为宜，用人的话起名；`value` 是现在的样子。控件写法同别的面板（`slider`、`toggle`、`choice`、`stepper`…）。
 - `compute(inputs, artifact, kit)` 回答改动：`kit.get(名)` 读现在的值，`kit.set({ 名: 值 })` 改，`kit.toward({ 名: 目标 }, t)` 从现在往目标走 t 成（t 为 0 不动）。
 - **控件停在打开时的 `value` 时什么都别写**：人之后改过的数不该被写回旧的。

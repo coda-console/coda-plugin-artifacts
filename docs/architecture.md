@@ -69,6 +69,7 @@ flowchart TB
 | 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-tune/`（参数页），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
 | 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
+| 界面层 | 参数页的浮窗 `plugin/view/float.html`、`plugin/view/host/float*.mjs`：另登记的一个视图，自己打开文件、自己接能力（[module-api.md](module-api.md) 第 16 节） | 参数文件的格式说明、能力、服务、桥 | 参数页那一页（只经模块传话）；编辑器内部 |
 | 界面层 | 外壳 `plugin/view/host/` 其余文件 | 格式说明、能力、服务、桥 | 编辑器内部；是哪种格式（只问格式说明） |
 | 助手层 | `lib/tools.mjs`（经协议操作和流）、`lib/text-tools.mjs`（Markdown 的读写）、`skills/` | 协作层、领域层 | 服务（不走 HTTP，直接调函数） |
 | 协作层 | `buffer`、`comments`（和 `items`、`ledger`）、`history`（和 `blobs`）、`runtime`、`proposals`、`changes`、`notice`、`seen` | 状态目录、工作目录里登记过的文件、领域层的适配器、宿主适配层 | 某一类文件里面有什么（只认文档路径） |

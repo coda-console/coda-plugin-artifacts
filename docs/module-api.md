@@ -1553,10 +1553,12 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `POST /files/<编号>/live/release` | `{ view }` | `{ released }`：收回这个视图试着的取值；不是它的（别的视图后来盖过了）为 `false` |
 | `POST /files/<编号>/live/pick` | `{ view }` | `{ live: 状态 }`：请人在画面里点一样东西。别的视图正等着的，归后按的 |
 | `POST /files/<编号>/live/unpick` | `{ view }` | `{ live: 状态 }`：不等了；不是这个视图按的不动 |
+| `POST /files/<编号>/live/claim` | `{ ticket, page }` | `{ ok }`：浮窗打开时交票。一张票只认头一个 `page`，同一页再交还是 `true` |
+| `POST /files/<编号>/live/home` | `{ view, act, proposal?, inputs? }` | `{ there }`：浮窗告诉弹出它的那一页（`view`），那一页还开着没有。`act`：`keep`（收起了）、`panel`（停回去）、`thread`（去看那条批注）；`inputs` 是停着的取值，不超过 16 KB |
 
 `port` 是开发服务器的端口，1～65535 的整数，不能是转发口自己。
 
-**事件流**：`GET /files/<编号>/events?since=…&epoch=…&live=<view>`。参数文件的事件流另带 `{ "type": "live", "live": 状态 }`：连上时发一次现在的，之后一变就发。点到了谁是另一种 `{ "type": "picked", "parts": [{ "name", "keys" }] }`，从上到下，只发给按了 `pick` 的那个视图；点在没登记的地方是空的。两种都**不带 `seq`、`epoch`**，不参与续传。`view` 是视图自己取的编号（`[A-Za-z0-9_.:-]`，最长 100），每个打开的视图一个。
+**事件流**：`GET /files/<编号>/events?since=…&epoch=…&live=<view>`。参数文件的事件流另带 `{ "type": "live", "live": 状态 }`：连上时发一次现在的，之后一变就发。点到了谁是另一种 `{ "type": "picked", "parts": [{ "name", "keys" }] }`，从上到下，只发给按了 `pick` 的那个视图；点在没登记的地方是空的。浮窗说的话是 `{ "type": "home", "act", "proposal", "inputs" }`，只发给弹出它的那个视图。三种都**不带 `seq`、`epoch`**，不参与续传。`view` 是视图自己取的编号（`[A-Za-z0-9_.:-]`，最长 100），每个打开的视图一个。
 
 **状态**：
 
@@ -1600,6 +1602,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - 格式的能力可以带 `stream`（事件流另带的查询参数），参数文件用它带上 `live=<view>`。
 
 采纳走第 14 节的 `commit`，不用另外通知画面。
+
+### 浮窗
+
+「调整」头上那颗把面板弹成 Coda 的浮窗（`coda.open` 的 `presentation: 'float'`）。它是另登记的一个视图 `float`：没有入口，页面是 `view/float.html`，自己打开这份文件、自己接一条事件流，参数页关了照样在。要用的都从 `args` 带过去（会话、路径、发给谁、弹出它的 `view`、票、时刻、哪一块面板、停着的取值），浮窗里读不到会话。
+
+- **窗口**：一次开到最大、透明，只有卡片那一块报给 `coda.layout({ surfaces })` 接点按，别处点得到底下的画面。放哪、多大只在 `host/float-place.mjs` 算；拖着头部挪先请客户端跟手（`coda.place({ drag })`），老客户端不认就由页面自己挪。
+- **在画面里选**：等着点的时候卡片缩成一条「在画面里点一下 · 取消」，接点按的地方跟着缩，原来被它盖住的也点得到；这一条自己也能拖开。点到了再展开，换到管得着它的那块面板，同名的控件亮着；面板上没有的参数列成「名字 值」。
+- **带来带去**：停着的取值弹出时带过去，收起、停回来时经 `live/home` 带回来。
+- **自己收掉**：客户端记着开过的浮窗，App 重开会照原样再开。没好之前什么都不画、一处点按也不接；下面几种一律 `coda.close()`，客户端记着的一起去掉：票用过了或弹出来超过一分钟、文件没了 2 秒还没回来、20 秒没起来、开着以后断了 15 秒、编辑器没装上。
+- 浮窗里点「允许」和参数页上一样，是人点的；助手的工具和网页仍然没有这条路。
 
 ### 转发口
 
