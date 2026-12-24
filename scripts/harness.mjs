@@ -74,6 +74,7 @@ import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
+import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -124,6 +125,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
   ...TOOLS_CHECKS,
+  // 对几个字、对一格说一句（harness-words.mjs）
+  ...WORDS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -1965,6 +1968,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();

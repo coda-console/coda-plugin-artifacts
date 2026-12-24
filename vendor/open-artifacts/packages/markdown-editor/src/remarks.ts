@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。卡片上带「原来说的是」那一行。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 文档上的批注：线程、卡片、草稿、列表都是 editor-kit 的（和白板同一套），这里管的是正文这一侧：每条指着哪段字（keeper.ts）、
  * 标记在哪一行、开着的气泡贴着哪段、选中的字能不能新开一条。画出来在 RemarksView.tsx。
@@ -6,7 +6,7 @@
  * 锚在编辑器里就是宿主给的一个字符串，空串是整份文档；里面有什么只有宿主的算法知道。
  */
 import { toast } from '@openartifactsai/ui';
-import { createComments, createRestorePoints, localDrafts, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, localDrafts, saidNote, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
@@ -107,6 +107,14 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
 
+  /** 正文或指着的字变过几回：卡片上那一行要重算。 */
+  const written = create<{ n: number }>()(() => ({ n: 0 }));
+  const bump = (): void => written.setState(({ n }) => ({ n: n + 1 }));
+  /** 这条批注现在指着的字；没了回答 `null`。 */
+  const wordsNow = (id: string): string | null => {
+    const range = keeper.at(id);
+    return range ? text().slice(range.from, range.to) : null;
+  };
   const restore: RestorePoints = createRestorePoints({ comments: () => capability, history, useHistoryAvailable, preview, notify: (message) => toast.add(message) });
   const comments: CommentsController<string> = createComments<string>({
     notify: (message) => message.description !== WORDS.dropped && toast.add(message),
@@ -116,7 +124,12 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     stateNote: (state) => {
       const { threads, active } = comments.store.getState();
       const thread = threads.find((one) => one.id === active);
-      return state === 'orphaned' && thread ? `${WORDS.detached}：「${oneLine(tools.quote(thread.anchor), 80)}」` : null;
+      // 记着原话的那一条，卡片头下面那一行已经说了。
+      return state === 'orphaned' && thread && tools.said(thread.anchor, null) === null ? `${WORDS.detached}：「${oneLine(tools.quote(thread.anchor), 80)}」` : null;
+    },
+    useSaidNote: (thread) => {
+      written((state) => state.n);
+      return thread.anchor === '' ? null : saidNote(tools, thread.anchor, wordsNow(thread.id));
     },
     canComment: () => true,
     canSendToAgent: () => layout.getState().agent.available,
@@ -273,6 +286,7 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     threads: () => store.getState().threads,
     move: (thread, to, from) => capability.move(thread.id, to, thread.location, { from }),
     onSettled() {
+      bump();
       light();
       measure();
     },
@@ -351,6 +365,7 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
     },
     moved(hunks, byPerson, before) {
       keeper.moved(hunks, byPerson, before);
+      bump();
       choosing &&= tools.follow(choosing, hunks);
       if (isOpen()) light();
       measure();

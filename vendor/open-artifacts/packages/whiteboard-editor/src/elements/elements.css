@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）。批注指着的字和格的底色。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * elements/elements.css: styles of the element views.
  *
@@ -1048,3 +1048,37 @@
     transition: none;
   }
 }
+
+/* ---- Coda Artifacts: commented words and cells, find hits (collab/said.ts) -- */
+
+:root {
+  --wb-said: rgba(174, 115, 3, 0.28);
+  --wb-said-open: rgba(174, 115, 3, 0.46);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --wb-said: rgba(234, 170, 40, 0.34);
+    --wb-said-open: rgba(234, 170, 40, 0.52);
+  }
+}
+:root[data-theme="dark"] {
+  --wb-said: rgba(234, 170, 40, 0.34);
+  --wb-said-open: rgba(234, 170, 40, 0.52);
+}
+
+/* No padding: tinting must not move a single word. */
+.wb-said { border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.wb-said[data-kind~='said'] { background: var(--wb-said); }
+.wb-said[data-kind~='open'] { background: var(--wb-said-open); }
+.wb-said[data-kind~='found'] { background: rgb(255 213 0); color: #000; }
+.wb-said[data-kind~='found-now'] { background: rgb(255 150 50); color: #000; }
+
+/* The editing surface keeps its DOM: highlights there. */
+::highlight(wb-said) { background-color: var(--wb-said); }
+::highlight(wb-said-open) { background-color: var(--wb-said-open); }
+
+/* A comment on a cell as a whole, over whatever fill the cell has. */
+.wb-table td[data-wb-said],
+.wb-table th[data-wb-said] { background-image: linear-gradient(var(--wb-said), var(--wb-said)) !important; }
+.wb-table td[data-wb-said='open'],
+.wb-table th[data-wb-said='open'] { background-image: linear-gradient(var(--wb-said-open), var(--wb-said-open)) !important; }

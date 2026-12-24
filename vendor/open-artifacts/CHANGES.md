@@ -16,6 +16,14 @@
 | --- | --- |
 | `whiteboard-core/src/text/part-text.ts`（新）、`index.ts` | 部件地址（便签、形状、文字的字；表格一格）换成画出来的字，模块和编辑器共用；一格叫「行 · 列」。 |
 | `runtime/src/capabilities.ts`、`markdown-editor/src/keeper.ts`、`tracker.ts` | 文字锚换新的时候带上当初说的原话。 |
+| `whiteboard-editor/src/elements/said-pieces.ts`、`surface-words.ts`、`drawn-words.ts`（新）、`markup.tsx`、`elements.css` | 画出来的第几个字和存着的字、屏上的节点互相换算；有批注、查找命中的字拆段上底色，格整格铺浅色。 |
+| `whiteboard-editor/src/elements/BlockViews.tsx`、`CardViews.tsx`、`TextEditor.tsx` | 便签、形状、文字、分区标题、表格的格接上底色；打字时用 CSS 高亮画。 |
+| `whiteboard-editor/src/collab/said.ts`、`row-spots.ts`（新）、`comments.ts`、`CommentPins.tsx`、`comment-places.ts` | 哪几个字、哪一格要上底色；标记站在元素边上、和那一行齐；「原来说的那一格已经删掉了」；标签引的字按画出来的算。 |
+| `whiteboard-editor/src/find/board-find.ts`、`find-dom.ts`、`find.css` | 查找命中走同一套拆段，不再用 CSS 高亮。 |
+| `whiteboard-editor/src/services/session.ts`、`runtime/src/capabilities.ts` | 多一项 words：部件里画出来的字，和模块同一份代码。 |
+| `editor-kit/src/collab/said-note.ts`（新）、`index.ts`、`comments.ts`、`CommentViews.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 卡片上「原来说的是「……」」那一行。 |
+| `editor-kit/src/collab/pins.ts`、`CommentViews.tsx` | 标记可以停在元素旁边（左右两侧），挤在一起往外叠。 |
+| `markdown-editor/src/remarks.ts` | 文档的卡片带同一行。 |
 
 ## 2026-12-24：「显示批注标记」搬到右上，一颗眼睛
 

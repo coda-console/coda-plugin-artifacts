@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）；指着几个字、一格的批注，标记站在元素边上、和那一行齐（row-spots.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -27,7 +27,8 @@ import { useLookingBack } from '../state/looking-back.ts';
 import { shownMeasures, useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
 import { textOnBoard } from './pin-room.ts';
-import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
+import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, useComments, type BoardAnchor } from './comments.ts';
+import { spotKey, useRowSpots } from './row-spots.ts';
 
 /** A card brought up from the foot covers what it is about: the board moves up by that much. */
 function liftCards(by: number): void {
@@ -80,16 +81,25 @@ export function CommentPins() {
   const revealed = useBoard((state) => state.revealed);
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
+  // A comment on words or a cell stands beside its element, level with the row.
+  const threads = useComments((state) => state.threads);
+  const draft = useComments((state) => state.draft);
+  const drafts = useComments((state) => state.drafts);
+  const spots = useRowSpots(threads, draft, drafts, drawn, measures);
   const viewport = useMemo(() => ({ width, height }), [width, height]);
 
   const place = useCallback(
-    (anchor: BoardAnchor): PinPlace | null => {
+    (anchor: BoardAnchor, thread: CommentThread | null): PinPlace | null => {
+      const key = spotKey(thread ? thread.location : anchor.location);
+      const row = key === null ? undefined : spots.get(key);
+      // Picked, its right edge has the connecting dots: the pin keeps outside them.
+      if (row) return { world: row.right, state: 'ok', beside: { other: row.left, gap: row.picked ? 22 : 4 } };
       // A comment being written sits where it was clicked (an area's top-right corner).
       if (isCommentDraft(anchor)) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
       const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom) ?? anchorPlace(anchor.anchor, elements, measures, board.zoom);
       return at ? { world: at.point, state: 'ok' } : null;
     },
-    [drawn, elements, measures, board.zoom],
+    [drawn, elements, measures, board.zoom, spots],
   );
   // The open comment's element is outlined (an area's box is drawn on the board: CollabBoardLayer.tsx).
   const highlight = useCallback(
