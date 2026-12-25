@@ -75,7 +75,8 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   const comments = start ? { list: async () => [{ id: thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} } : null;
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
   const held = gates((path, end) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)));
-  const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
+  const COMMIT = 30_000;
+  const limits = { attempt: 10_000, commit: COMMIT }; // 视图提交的时限（proposals.mjs），outage 时缩短
   let stuck = null; // 模块取面板时等它：提交到了，还没进队列
   let lingering = null; // 写成了、改动也推给了页面，回答出模块之前等它（只管接下来的一笔）
   const slowed = () => {
@@ -326,10 +327,10 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
      */
     outage(commits, { lookups = true, bridge = false } = {}) {
       const mine = (out = { commits, lookups, bridge, late: null, gate: Promise.withResolvers() });
-      const { commit } = limits;
-      if (commits !== 'through') limits.commit = 40;
+      // 前一次断线还没完就换一种断法（'through'）时，现在的是缩短过的，不能记下它拿来还原。
+      limits.commit = commits === 'through' ? COMMIT : 40;
       return {
-        over: () => ((out = null), mine.gate.resolve(), (limits.commit = commit)),
+        over: () => ((out = null), mine.gate.resolve(), (limits.commit = COMMIT)),
         /** 压着的提交这时才到模块；回答它写成了没有。 */
         deliver: async () => (await mine.late()).ok,
       };

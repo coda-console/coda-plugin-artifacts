@@ -601,6 +601,21 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
   });
 }
 
+test('替身断着线又换一种断法，放开后换的那次，提交的时限就是原来的：回执晚一点到，不会当成不确定', async (t) => {
+  const { env, view } = await unsure(t, 'written');
+  env.outage('through').over();
+  await waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '弄清了');
+  const release = env.hold('/commit');
+  await view.turn(3);
+  const adopting = view.adopt();
+  await waitFor(async () => (await env.docs())['elements/b'].x === 600, '写成了');
+  await env.sleep(200); // 断线时缩到 40 毫秒
+  assert.deepEqual([view.places(), view.state().unsure], [1, 0]);
+  release();
+  await adopting;
+  assert.deepEqual([view.places(), view.state().adopted], [0, { times: 3 }]);
+});
+
 for (const [commits, went, left] of [['written', '写成了', [MINE, 400, 400]], ['never', '没写成', [MINE, 200, 400]]]) {
   test(`桥接层拿自己的 502 换掉了回执（其实${went}）：不当没写，查清了才收尾`, async (t) => {
     const { env, view, now, known } = await unsure(t, commits, { bridge: true });
