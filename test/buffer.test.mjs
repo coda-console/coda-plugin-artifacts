@@ -1,6 +1,6 @@
 // 缓冲层：打开校验、改动与记录、写回、外部改动、懒加载与释放、事件流的重连。时长都用短值。
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardText, parseBoardText } from '../plugin/lib/board-format.mjs';
@@ -818,8 +818,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
   const { buffer, id, file, state } = await start(t, { writeDelayMs: 60_000 });
   const ops = join(state, 'files', id, 'ops.jsonl');
   await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '内存里改的 e3' } }, { op: 'update', path: 'elements/e5', patch: { text: '内存里改的 e5' } }], { actor: 'person' });
-  await rename(ops, `${ops}.saved`);
-  await mkdir(ops); // 追加到目录上会失败
+  await chmod(ops, 0o444); // 追加不进。改回来只有一步：先删再换回原来那份的话，后台可能正好在中间补记，写进的新文件随即被盖掉。
   await replaceExternally(file, (items) => {
     setText('e3', '文件里改的 e3')(items);
     setText('e4', '外部改的 e4')(items);
@@ -832,8 +831,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
   assert.equal((await fileItems(file)).e5.text, '内存里改的 e5');
   assert.equal((await buffer.snapshot(id)).problem.code, 'log_failed');
   // 日志能写了：下一批先补记外部改动和冲突，再记这一批，然后清除 log_failed。
-  await rm(ops, { recursive: true });
-  await rename(`${ops}.saved`, ops);
+  await chmod(ops, 0o644);
   await buffer.write(id, [{ op: 'update', path: 'elements/e6', patch: { color: 'red' } }], { actor: 'agent' });
   const lines = await readOps(state, id);
   assert.deepEqual(
