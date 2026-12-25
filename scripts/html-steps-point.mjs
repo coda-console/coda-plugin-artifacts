@@ -96,9 +96,14 @@ export function steps(h) {
         await click('.ca-chrome button', '显示批注标记');
         await pressMark('.card h3', 2);
         await until('眼睛睁开就看得见', async () => (await openId()) === one.id);
-        if (IOS) await touch('.card p', 0);
-        else await h.key('Escape');
-        await until('不在指，按 Esc、点别处也收得了气泡', async () => (await openId()) === null);
+        if (!IOS) {
+          await h.key('Escape');
+          await until('不在指，Esc 也收得了气泡', async () => (await openId()) === null);
+          await pressMark('.card h3', 2);
+          await until('再打开', async () => (await openId()) === one.id);
+        }
+        await touch('.card p', 0);
+        await until('点网页的别处也收', async () => (await openId()) === null);
         await click('.ca-chrome button', '批注标记');
         await inside("void scrollTo({ top: 0, behavior: 'instant' })");
         await click('.ca-chrome [data-id="comments"]');
@@ -161,6 +166,11 @@ export function steps(h) {
         await say('改成傍晚');
         const [one] = await saved(1);
         assert.equal(one.where, few.label);
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        await until('开着那一条', async () => (await card()).length === 1);
+        const head = await h.spotOf('h1');
+        await h.act({ type: 'drag', x: head.left + 4, y: head.y, toX: head.left + 90, toY: head.y });
+        await until('又选了几个字，气泡收起来', async () => (await picked()).picked?.words && (await openId()) === null);
       },
     },
     {

@@ -243,12 +243,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     if ((now.active !== null && now.active !== before.active) || (now.draft && now.draft !== before.draft)) pointing.drop();
     if (drafts || now.threads !== before.threads || now.active !== before.active || now.listOpen !== before.listOpen || now.showResolved !== before.showResolved) settle();
   }));
-  stops.push(old.subscribe(() => {
-    if (old.get().n !== null) dismiss();
-    settle();
-  }));
-  // 在用网页的时候点一下别处，看着的气泡收起来；正写着的不收：那时标记多半藏着，收了就找不着。
-  stops.push(page.on('heard', ({ message }) => { if (message.kind === 'pressed' && !store.getState().draft) dismiss(); }));
+  stops.push(old.subscribe(settle));
   let was = pointing.get();
   stops.push(pointing.subscribe((now) => {
     const started = now.on && !was.on;

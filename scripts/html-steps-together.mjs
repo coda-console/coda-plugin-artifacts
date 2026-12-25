@@ -131,6 +131,23 @@ export function steps(h) {
       },
     },
     {
+      id: 'renamed', title: '正写着，那一处的字一步一步改掉了：交出去的锚是跟到现在的那一个，不是起笔时的',
+      async run() {
+        const name = await h.open();
+        await pointAt();
+        await choose('.card h3', 0, WORDS);
+        await say('改名以后再交', null);
+        for (const [was, now] of [['两天一夜', '两天一夜，住帐篷'], ['两天一夜，住帐篷', '一夜，住帐篷里']]) {
+          await h.agent(name, was, now);
+          await until('标题跟着', async () => (await whereDraft()) === `标题「${now}」`);
+        }
+        assert.equal(await field(), '改名以后再交');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        assert.deepEqual([one.where, one.sure], ['标题「一夜，住帐篷里」', 'likely']);
+      },
+    },
+    {
       id: 'past', title: '看旧版本：没有「指一处」，写着的收起来、标记不画；回到现在都还在',
       async run() {
         const name = await h.open();
@@ -141,6 +158,7 @@ export function steps(h) {
         await choose('.card h3', 0, WORDS);
         await say('留一句');
         const [one] = await saved(1);
+        await click('.ca-chrome button', '显示批注标记'); // 眼睛睁着，旧版本上也不画
         await choose('.card h3', 2, WORDS);
         await say('写了一半', null);
         await run(`${DESK}.old.show(${oldest})`);
@@ -154,6 +172,8 @@ export function steps(h) {
         await until('两颗都在', async () => (await marks()).map(({ id, tone }) => (id === one.id ? 'thread' : tone)).sort().join() === 'draft,thread');
         await pressMark('.card h3', 2);
         await until('接着写', async () => (await field()) === '写了一半');
+        await run(`void ${store}.setDraft(null)`);
+        await click('.ca-chrome button', '隐藏批注标记');
       },
     },
     {
@@ -236,13 +256,20 @@ export function steps(h) {
         await h.act({ type: 'pan', x: 195, y: 600, by: 300 });
         await until('滚了', async () => (await inside('scrollY')) > 100);
         assert.equal((await picked()).picked, null, '滑一下不算选');
-        await choose('#join h2', 0, WORDS);
+        await until('惯性停了', async () => { const was = await inside('scrollY'); await sleep(200); return (await inside('scrollY')) === was; });
+        // 挑一处靠下的：留话框出来正好压在它上面，要自己往上让。
+        const low = await inside("(() => { const at = document.querySelector('#join h2'); scrollTo({ top: scrollY + at.getBoundingClientRect().bottom - innerHeight + 90, behavior: 'instant' }); const r = at.getBoundingClientRect(); return { x: r.x + 12, y: r.y + r.height / 2 }; })()");
+        await sleep(300);
+        await h.press(low.x, low.y);
+        await until('轻点选中', async () => (await picked()).picked?.label === '标题「报名」');
         await click('.ca-chrome button', '说一句');
         await until('留话框', async () => (await field()) === '');
         await h.type('写一句');
-        await sleep(400);
-        const [box, spot] = [await cardBox(), await run(`${DESK}.page.selected()`)];
-        assert.ok(spot && (box.y >= spot.y + spot.height - 1 || box.y + box.h <= spot.y + 1), `那一处露着 ${JSON.stringify([box, spot])}`);
+        await until('那一处露着', async () => {
+          const [box, spot] = [await cardBox(), await run(`${DESK}.page.selected()`)];
+          if (spot && spot.y >= 0 && spot.y + spot.height <= box.y + 1) return true;
+          throw new Error(JSON.stringify([box, spot]));
+        });
         await h.shot('手机上写着');
       },
     },
