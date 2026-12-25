@@ -4541,7 +4541,7 @@ check('panel-old-version', '开着面板去看旧版本：面板和效果都收�
 
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。
 checks.unshift(...docChromeChecks({
-  ev, until, sleep, IOS, open, mode, caret, click, text, remark, reload: visit,
+  ev, until, sleep, IOS, open, mode, caret, click, text, remark, agent, reload: visit,
   type: enter,
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),
