@@ -131,7 +131,7 @@ flowchart TB
     - 端点不在、或不是盒子的箭头一起删。盒子只认 OA 的 `isBoxElement`。
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **整份文字的格式**（Markdown、网页）共用 `formats/text-file.mjs`：读字节、BOM、2 MB 上限、合并、存差异、按行的附注和比较、锚在一段文字上的批注。`formats/markdown.mjs`、`formats/html.mjs` 各自只写标题怎么认、锚比一段文字更细的部分和说法。
-- **网页适配器** `formats/html.mjs`：批注锚在元素上，认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。没有 `home`、`kit`：画面等客户端的隔离框（[#632](https://github.com/coda-console/coda-plugins/issues/632)）。
+- **网页适配器** `formats/html.mjs`：批注锚在元素上，认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。没有 `home`、`kit`：视图侧的打开方式还没登记。
 - **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
 - **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 
@@ -248,7 +248,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 视图之间不能共享文件或服务，各插件的页面只读自己插件目录、只调自己的服务；
   - 视图代码在构建时共享（比如同一份编辑器组件打进两边的产物），不在运行时共享。
 - **组合产物用文件引用**：一个产物引用另一个文件的路径，不把别的插件的数据嵌进来。
-- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）。
+- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）；整页打开的网页，模块那一半和页面的能力（`view/host/capabilities/page.mjs`）已经有了，外壳还没接。
 
 ## 7. 平台约束与对策
 
@@ -263,7 +263,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 模块不能指望关停时写回：宿主在装、更新、停用插件时重启，`deactivate` 两秒后就被杀，进程崩溃更没有机会 | 预写日志恢复（第 4 节） | Coda `docs/plugins.md`「插件宿主」；[module-api.md](module-api.md) 第 6 节 |
 | Mac 上服务流式回答里一次大的写出（约 96 KB），末尾要等这条流后面另有一次写出才交给页面（iPhone 没有；卡在哪一层、冲刷块为什么时灵时不灵还不知道） | 快照只经 `GET /snapshot` 取，事件流不带快照、连上先发一个小 `ping`，续不上发 `reset`；启动只等请求来的快照（`view/host/capabilities/db.mjs`）。每批事件后补一个冲刷块（`lib/service.mjs`），心跳 10 秒（`lib/buffer.mjs`），冲刷块没起作用时末尾最多晚到约 10 秒；测试台的 Mac 跑法照这个模拟（一次写出超过 32 KB 时压住末尾，等下一次单独的写出） | [issue 草稿 7](coda-issues/7-mac-stream-large-write-tail-held.md) |
 | `coda.serve` 的 `caller` 不说明是哪个会话 | 视图在请求里给会话，模块按会话的工作目录核对 | [issue 草稿 1](coda-issues/1-file-viewer-write-back.md) |
-| 网页要跑脚本，视图自己的策略不放行 | 放进客户端的隔离框：页面交出服务的一个只读地址，换来框的地址。老客户端没有这个接口，显示静态样子 | [module-api.md](module-api.md) 第 9 节「网页卡片起跑」 |
+| 网页要跑脚本，视图自己的策略不放行 | 放进客户端的隔离框：页面交出服务的一个只读地址，换来框的地址。老客户端没有这个接口，显示静态样子 | [module-api.md](module-api.md) 第 9 节「网页起跑」 |
 | 框和视图在同一条线上，网页死循环时整个视图一起停 | 跑之前先在模块里记一笔，稳定了划掉；上次没划掉的先不跑 | 同上 |
 
 ## 8. 编辑器

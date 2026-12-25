@@ -808,3 +808,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/collab/TuneDock.tsx` | 焦点晚一帧才跟到面板上；画得慢的时候，人可能已经点进里面的滑杆、输入框，再把焦点拿走，接着按的键、打的字就没处去了。现在焦点已经在面板里面就不动它。 |
+
+## 2026-12-25：框和起跑分出不用 React 的一半，整页打开的网页也用
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/run.ts`（新增） | 一次运行的那个框，从 `PageFrame.tsx` 分出来：挂监听、接口子、不回话和跳走；加了问滚到哪几处（`spots`）、和框里那只手说话（`hand`）。 |
+| `editor-kit/src/frame/starts.ts`（新增）、`start.ts` | 组件看的那份状态（zustand）分到 `starts.ts`，`start.ts` 只剩起跑，不引别的库。 |
+| `editor-kit/src/frame/host.ts`（新增） | 给宿主页打包的入口（`scripts/build-board-core.mjs` 打成 `plugin/lib/oa/page-frame.mjs`，`still.ts` 打成 `page-still.mjs`）。 |
+| `editor-kit/src/frame/boot.ts`、`talk.ts` | 隔离框里的 `localStorage`、`sessionStorage` 换成内存里的替身；报没载入的文件带上几个；报滚到哪几处，重来以后滚回去，人一动手就停。 |
+| `editor-kit/src/frame/key.ts` | 加 `wholeKey`：整个文件就是一份网页的指纹，连文件编号一起算。 |
+| `editor-kit/src/frame/start.ts` | 宿主的能力改叫 `frames`（原来叫 `cards`），卡片和整页共用。 |

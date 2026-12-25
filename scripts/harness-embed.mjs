@@ -165,7 +165,7 @@ export async function embedChecks(h) {
     await live('one', 'two');
     await ran('one');
     await ran('two');
-    const first = { count: 1, name: '', mode: 'CSS1Compat', text: '没写编码的中文', storage: 'SecurityError', up: 'SecurityError', coda: 'undefined', net: '不通' };
+    const first = { count: 1, name: '', mode: 'CSS1Compat', text: '没写编码的中文', storage: 0, up: 'SecurityError', coda: 'undefined', net: '不通' };
     same([await kept('one'), await kept('two')], [first, first], '网页看到的');
     const paths = h.embeds.asked.slice(asked);
     same(paths.map(({ status }) => status), [200, 200], '框来取过两次');

@@ -37,7 +37,7 @@ files/<文件编号>/
   deliveries.jsonl 投递记录，一行一次（第 10 节）
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
-frames.json        白板里网页卡片的起跑记录 { v: 1, runs, stuck }（第 9 节「网页卡片起跑」）。没有或坏了都当没有记录，可以删掉
+frames.json        网页的起跑记录（白板的网页卡片、整页打开的网页共用）{ v: 1, runs, stuck }（第 9 节「网页起跑」）。没有或坏了都当没有记录，可以删掉
 last/<散列>.json   每个会话上次打开的文件（只记一个，不分格式）{ session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（首页「连接和诊断」手动存的；启动有一步过了上限或出错时自动存的，换文件慢了或失败了也记，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
 ```
@@ -503,26 +503,29 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 错误码：`invalid`（参数不对、不是图片）、`outside_workspace`、`not_found`、`too_large`，其余同第 4 节。
 
-### 网页卡片起跑
+### 网页起跑
 
 白板里的网页卡片（`type: "html"`）跑在客户端的隔离框里：页面把服务的一个地址交给 `window.coda.embed`，换来框的地址；框里是哪些策略、够得到什么、能去哪，都由客户端定。没有这个接口的老客户端，和访客打开的视图，卡片显示静态样子，写明为什么没跑。
 
-框和白板在同一条线上，卡片死循环时整个视图一起停，重开同一块板又会卡死。所以每张卡片跑之前先在模块里核对内容、记一笔，**写进盘了才给地址**，载入后稳定 5 秒再划掉；下次看到没划掉的先不跑，等人点「仍要运行」。模块一侧是 `plugin/lib/pages.mjs`（内容、地址）和 `plugin/lib/frames.mjs`（记录）；页面一侧是编辑器共用的 `editor-kit/src/frame/`，经视图的 `frames` 能力（OA 契约之外，我们加的）。
+框和白板在同一条线上，卡片死循环时整个视图一起停，重开同一块板又会卡死。所以每张卡片跑之前先在模块里核对内容、记一笔，**写进盘了才给地址**，载入后稳定 5 秒再划掉；下次看到没划掉的先不跑，等人点「仍要运行」。模块一侧是 `plugin/lib/pages.mjs`（内容、地址）和 `plugin/lib/frames.mjs`（记录）；页面一侧是编辑器共用的 `editor-kit/src/frame/`，经视图的 `frames` 能力（OA 契约之外，我们加的）。整页打开的网页走同一套，不一样的见下「整页打开的网页」。
 
 地址是 `coda-view://service/files/…`：
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /frames/start` | `{ file, card, version?, run, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页，手里那份的指纹是 `key`（看旧版本时带 `version`）；`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问 |
+| `POST /frames/start` | `{ file, card?, version?, run, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页（不带 `card` 是整个文件），手里那份的指纹是 `key`（看旧版本时带 `version`）；`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问 |
 | `POST /frames/watch` | `{ run, watching }`：现在在观察哪几张，空的就是划掉 | `{}` |
 | `POST /frames/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
 | `GET /frames/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
 | `GET /files/<编号>/cards/<元素>/<指纹>/index.html` | 框来取现在的这一份。只有地址，没有请求头和请求体 | `text/html; charset=utf-8`，`no-store`。现在那一份的指纹不是它：404，不带内容 |
 | `GET /files/<编号>/cards/<元素>/<版本>/index.html` | 框来取那一版里的（纯数字是版本，指纹固定 22 个字） | 同上 |
+| `GET /files/<编号>/page/<指纹或版本>/index.html` | 整个文件就是网页的，框来取 | 同上，内容见下「整页打开的网页」 |
+| `GET /files/<编号>/page/<指纹或版本>/<别的路径>` | 框里的网页要它旁边的文件 | `readBeside` 给的（第 10 节），不给的一律 404 |
 
 - 网页所在的文件夹客户端都放给框里的网页问，所以这个文件夹里除了这一份什么都没有，`…/cards/` 下面别的地址一律 404。
 - 给出去的那一份是文件里的原文加一段引导脚本（`editor-kit/src/frame/boot.ts`，经 `lib/oa` 打包给模块用），放在网页自己的第一样东西前面，跟着一句去掉边距的样式；没写 doctype 的补一个，免得掉进怪异模式。文件不动。
 - 网页存下的状态、这一次的编号，页面写在框的 `name` 上，引导脚本一开始读走、清掉。
+- 隔离框里读 `localStorage`、`sessionStorage` 会抛错，很多网页因此整段脚本停下。引导脚本给一份内存里的替身：读写、`length`、`key()`、`Object.keys`、点属性都像真的，满 5 MB 抛 `QuotaExceededError`；关掉、重来就没了，不存进任何地方。`indexedDB`、`cookie` 不补。
 - 哪个文档里有网页、加哪句样式，由格式适配器的 `page` 说（`lib/formats/index.mjs`），`pages.mjs` 不认识白板。
 - `run` 是每一页随机的编号，`key` 是网页内容的指纹，都是 8～32 个小写字母或数字，不合的报 `invalid`。内容改过算新的一张，抄到别的白板上也认得。写不进盘报 `unavailable`，卡片先不跑、自己再试，白板照常打开。
 - 存在状态目录的 `frames.json`：`{ v: 1, runs: { <run>: { at, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
@@ -531,6 +534,36 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 框又响一次 `load` 不等于网页走了：WebKit 里滚到 `#…`、跳走被客户端拦下都会响。先经口子问一声，5 秒里没人答才当它走了、停掉。
 - 网页载入完又用 `document.open`、`document.write` 重写自己，浏览器会清掉引导脚本挂的监听（键盘、链接、表单、没加载到的上报、状态的通知、垫底色），它当场挂回来。补的 doctype 和去掉边距的那句样式不再补：重写成什么样照网页自己写的。
 - 已知限制：载入几秒后才卡死的，分不清是哪一张，同时在观察的几张下次都先不跑；载入约 5 秒以后才卡死的拦不住。观察期间连接自己断了、页面又没说一声就关掉，会多拦一次。
+
+### 整页打开的网页
+
+一份 `.html` 在隔离框里跑，不管长相的那一层。现在还没有外壳接它，`.html` 也还没登记打开方式。
+
+**模块给的**：文件里的原文，每个开始标签加上编号（`stampPage`），前面加引导脚本，带着框里那只手（第 10 节）；不加去边距的样式。文件不动。
+
+- 指纹连文件编号一起算（`editor-kit/src/frame/key.ts` 的 `wholeKey(编号, 原文)`），地址和「上次卡住过」都用它：改过就算新的，别的文件里一样的内容各算各的。原文是快照里的那一份，不换行归一。
+- 起跑、取内容时都核对，现在的那一份对不上就不给。旁边的文件只认地址的写法，不要求还是那一份：当场换过以后，框还是原来的地址。
+- 地址里的文件夹就是网页所在的文件夹，够不到它上面（`../`）；看旧版本时，旁边的文件是现在的样子。
+
+**页面用的**（`view/host/capabilities/page.mjs`）：`connectPage({ id, signal })` → `{ capability, take(event), close() }`，`take` 收事件流里的事件。`capability.attach(place, { title, changed, shown, heard, failed })` 把网页放进 `place`、占满它（同时只能放一处），回答：
+
+| 成员 | 作用 |
+| --- | --- |
+| `state()`，变了经 `changed(state)` 说 | `{ how, reason?, running, behind, silent, missing, trial }`，见下 |
+| `shown()`，换了经 `shown(…)` 说 | 画面上是哪一份：`{ text, version?, trial }`，没有在跑的是 `null` |
+| `again()`、`stop()` | 重来（卡住过的「仍要运行」也是它）、停下 |
+| `trial(整份文字或 null)` | 试着看看、不试了。采纳写进文件以后不用另说 |
+| `look(版本或 null)` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found` |
+| `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算。`null` 是以后不用再说 |
+| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。都照 `inside-talk.ts` 的形状原样转，这一层不管有哪几种；换内容的 `patch`、`settle` 归这一层，外面说会抛错 |
+| `detach()` | 撤下来 |
+
+- `how`：`starting` 在起、`running` 在跑、`held` 上次卡住了先没跑、`update` Coda 太旧、`no` 这里跑不了、`offline` 后台没回应（自己会再试）、`unsaved` 和文件里的对不上（自己会再问）、`empty` 没有动静、`stopped` 停了（`reason`：`asked` 外壳叫停的、`navigated` 跳走了、`flooded` 说得太多、`silent` 不回话）。没有在跑的时候画静态样子。
+- `running`：看得见一个在跑的；`behind`：画面还不是该有的那一份；`missing`：几个文件没载入；`trial`：`none`、`on`、`cannot`（这一份试不了）。
+- 该有哪一份：在看的旧版本，没有才是在试的，再没有才是文件现在的。换过去只有一条路：`patchOf` 算得出就当场换，滚动、点过的都在；算不出、网页自己改过那几处、或两秒没答，就在后面起一个新的，好了再换上，滚回原来的几处。新的起不来时旧的留着。
+- 在试的那一份不在文件里，模块不给跑，所以换了结构的试不了：画面还是文件现在的样子，`trial` 是 `cannot`，采纳写进文件以后才看得到。
+- 停了以后文件一变就自己再跑，外壳叫停的除外。
+- 已知限制：整页重来后网页自己的状态（存储替身里的也算）没有了；滚动按像素还原，上面加减了内容会偏；旁边的文件变了，框不会自己重来；链接到旁边别的网页点了没反应。
 
 ### 格式说明和 text 能力
 
@@ -701,7 +734,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 网页给出去的那一份，和旁边的文件
 
-网页在隔离框里跑时（等客户端的隔离框，#632），框里的内容由模块答。这里是几块现成的函数，还没有路由用它们。
+网页在隔离框里跑时，框里的内容由模块答（路由见第 9 节「整页打开的网页」）。用的是下面几块。
 
 **记号**（`lib/html/stamp.mjs` 的 `stampPage(文字或 pageOf 的结果)`）：每个开始标签的标签名后面多一个 `data-coda-n="<n>"`，`n` 就是 `pageOf(text).elements[n]` 的编号，点到画面上一样东西凭它找回源文字里的哪一处。
 

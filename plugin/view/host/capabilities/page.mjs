@@ -111,7 +111,7 @@ export function connectPage({
     let back = null; // 在起的那一个
     let old = null; // 在看的旧版本 { version, text }
     let trial = null; // 在试的
-    let cannot = null; // 试不了的那一份
+    let cannot = null; // 对着眼前这一份底稿试不了的那一份；底稿一换就重新试
     let off = null; // 停着：{ reason, text }
     let still = null; // { text, outside, close }
     let spots = null; // 原来那一个撤下时滚到哪
@@ -210,7 +210,7 @@ export function connectPage({
             if (back !== mine) return;
             const was = front;
             Object.assign(mine, { how: null });
-            [front, back, spots] = [mine, null, null];
+            [front, back, spots, cannot] = [mine, null, null, null];
             mine.frame.show();
             if (was) drop(was);
             draw();
@@ -339,7 +339,9 @@ export function connectPage({
           front.trial = want !== text;
           if (want === text && front.base !== want) {
             front.base = want;
+            cannot = null;
             front.say?.({ kind: 'settle' });
+            return turn();
           }
         }
       }
@@ -369,7 +371,7 @@ export function connectPage({
       /** 试着看看 `text`（整份文字）；null 是不试了。采纳写进文件以后不用另说。 */
       trial(text) {
         trial = text;
-        if (text === null) cannot = null;
+        cannot = null;
         turn();
       },
       /** 看第 `version` 版；null 回到现在。回答换过去了没有（后来又要看别的是 false）；没有那一版会抛错。 */

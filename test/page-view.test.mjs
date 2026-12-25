@@ -165,6 +165,17 @@ test('试的那一份换不上：说试不了，画面是文件现在的样子�
   assert.deepEqual([w.view.state().trial, w.front().text], ['none', 'b/1']);
 });
 
+test('试着的时候文件换了结构，外壳照新的重算一份：整页重来以后当场换上，不停在「试不了」', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  w.view.trial('a/2');
+  await w.pass(100);
+  w.write('b/1');
+  w.view.trial('b/2');
+  await w.pass(200);
+  assert.deepEqual([w.view.state().trial, w.front().text, w.front().base], ['on', 'b/2', 'b/1']);
+});
+
 test('网页自己改过那几处、或一直不答：文件里的整页重来，试的就试不了', async () => {
   for (const answer of [false, 'none']) {
     const w = world('a/1', { patched: (text) => (text === 'a/2' ? answer : true) });
@@ -354,7 +365,14 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
       await w.pass(20_000);
     }
     const now = goal();
-    const want = trial !== null && old === null && w.view.state().trial !== 'cannot' ? trial : now;
+    if (trial !== null) { // 捣乱时网页说过换不上的，安静下来再试一次
+      w.view.trial(null);
+      w.view.trial(trial);
+      await w.pass(20_000);
+    }
+    const trying = trial !== null && old === null;
+    const want = trying && patch(now, trial) !== null ? trial : now;
+    assert.equal(w.view.state().trial, !trying ? 'none' : want === now ? 'cannot' : 'on', about);
     assert.equal(w.all.length, 1, `${about} ${JSON.stringify(w.view.state())} ${JSON.stringify(w.module.asked.slice(-4))}`);
     assert.ok(w.front(), `${about} ${JSON.stringify(w.view.state())} ${JSON.stringify(w.module.asked.slice(-4))} ${now}`);
     assert.deepEqual([w.front().text, w.view.shown().text, w.view.state().how, w.view.state().behind, w.stills], [want, want, 'running', false, []], about);
