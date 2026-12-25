@@ -231,7 +231,7 @@ function walk(follow) {
     const style = { pretty: rng.next() < 0.6 };
     const past = [];
     let before = write(model.page, style);
-    let held = [...before.at].map(([mark, start]) => ({ mark, was: before.text.slice(...before.spans.get(mark)), location: anchorOf(before.text, pageOf(before.text).starts.get(start).n) }));
+    let held = [...before.at].map(([mark, start]) => ({ mark, was: before.text.slice(...before.spans.get(mark)), firm: insideOf(before.text.slice(...before.spans.get(mark))), location: anchorOf(before.text, pageOf(before.text).starts.get(start).n) }));
     for (let step = 0; step < 8; step += 1) {
       const copies = [];
       if (past.length > 0 && rng.next() < 0.2) {
@@ -254,11 +254,11 @@ function walk(follow) {
         assert.ok(JSON.stringify(one.location).length <= 4096);
         const { sure, element } = findAnchor(after.text, one.location);
         const [place] = places;
-        // 猜的没有新凭据不会变成推的：原话又对上了才算，那是回到原来那一档。
-        if (then === 'guess') {
-          count.guessed += 1;
-          if (sure === 'likely') count.raised += 1;
-        }
+        // 猜的没有新凭据不会升：升回去的，指着的和猜之前那一处一字不差。
+        const words = element && insideOf(after.text.slice(element.start, element.end));
+        if (then === 'guess') count.guessed += 1;
+        if (then === 'guess' && (sure === 'exact' || sure === 'likely') && words !== one.firm) count.raised += 1;
+        if (sure === 'exact' || sure === 'likely') one.firm = words;
         if (place === undefined) {
           count.deleted += 1;
           if (sure !== 'gone') count.clung += 1;
@@ -292,7 +292,7 @@ test('随便改、随便退，每个元素上都有一条：还在的几乎不�
   const line = (name, all) => `${name}：还在的 ${all.there} 次，说没了 ${(100 * rate(all)).toFixed(2)}%；删掉的 ${all.deleted} 次，还说有的 ${all.clung}；准的错 ${all.wrong}`;
   assert.equal(moved.beside, 0, `删掉的认到了别的上 ${moved.beside} 次`);
   assert.ok(moved.guessed > 10 * ROUNDS);
-  assert.equal(moved.raised, 0, `猜的变成了推的 ${moved.raised} 次`);
+  assert.equal(moved.raised, 0, `猜的没有凭据就升上去 ${moved.raised} 次`);
   t.diagnostic(line('不跟', kept));
   t.diagnostic(line('跟', moved));
   assert.ok(rate(moved) < 0.03 && rate(moved) < 0.5 * rate(kept), line('跟', moved));

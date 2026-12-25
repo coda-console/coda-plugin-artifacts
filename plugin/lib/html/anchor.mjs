@@ -8,7 +8,7 @@
 //     near?（别处有几个和 frame 那一块像的、和它自己像的）,
 //     frame?: [指纹, 在树上往后数第几个, 那一块的 kin]（自己不够独特时，包着它的、最近的独特的一块）, same?: [一样的有几个, 我是第几个], part?, seen?, sure?, doubt?, gone? }。
 //   sure：记下它的时候就不是准的（记的是照旧锚认出来的那一处）。
-//   doubt：记的还是原话，可后来只能猜着跟（true）。别处再怎么改都还是猜的，原话两头又对上了才去掉（见 regained）。
+//   doubt：记的还是原话，可后来只能猜着跟。存的是猜之前装着它的、被那次改动动到的最小一块和再外面一层的指纹；别处再怎么改都还是猜的，那一块原样回来了才去掉（见 regained）。
 //   gone：已经没了，它没之前是什么样（见 lost）；别的几项照旧留着，原样回来了再去掉。
 //   seen：光凭源码里的元素说不清是画面上哪一样时才有：{ words（看见的字）, trail?, copy?, near? }，几项照框里的手说的原样收着（editor-kit 的 frame/inside-talk.ts）。
 //     有 trail 的是脚本画出来的，元素是它最近的带记号的祖先；只有 copy 的，元素就是它，画面上有好几份。
@@ -36,7 +36,7 @@ import { edgesOf, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
 export const GRADES = ['exact', 'likely', 'guess', 'gone'];
 export const worst = (...grades) => GRADES[Math.max(...grades.map((one) => GRADES.indexOf(one ?? 'exact')))];
 
-const ROOM = 4000; // location 整个的 JSON，留一点给别的键
+const ROOM = 3950; // location 整个的 JSON，留一点给后来才记上的 doubt、gone
 const ELEMENT_ROOM = 1400;
 const PICTURE_ROOM = 1600; // seen 和 view 合起来：剩下的留给文字锚，它最少也要 900 左右
 const SEEN = 120; // 框里的手给的字最多这么长（inside-find.ts 的 WORDS）：再截就和画面上的对不上了，所以存满
@@ -480,16 +480,31 @@ function originOf(old, now, one) {
   return found && partnerOf(old, now, found, anchorOf(old.text, found.n))?.one === one ? found : null;
 }
 
+/** 从 `one`（在 `old` 里）往外，头一块在 `now` 里已经找不到一样的：这次改动动到的最小一块。回答 [它的指纹, 再外面一层的指纹]，外面没有了的、哪块都还在的拿整页的。 */
+function touchedBlock(old, now, one) {
+  let block = one;
+  while (block && now.byCore.has(block.core)) block = block.parent;
+  return block ? [block.core, block.parent?.core ?? wholeOf(old)] : [wholeOf(old), ''];
+}
 /**
- * 猜着跟的（改之前指着 `was`），这一次改动以后原话是不是两头又对上了（改回去、撤销、恢复旧版本）：和留话时一字不差、照那时的凭据说得准，
- * 而且它原来就是猜的那一处，或是刚放回来的；改之前就在的另一个改成了它的样子不算。
+ * 猜着跟的（改之前指着 `was`），这一次改动以后原话是不是两头又对上了（撤销、恢复旧版本、改回去）：装着它的那一块和猜之前一模一样，
+ * 而且再外面一层也一样，或那一块原来就装着猜的那一处。只是和它一样的另一份不见了、改之前就在的另一块改成了它的样子，都不算。回答去掉那一笔的锚，不算是 null。
  */
 function regained(location, before, after, was) {
-  if (location.element.sure === 'guess') return false; // 记的就是猜到的那一处，原话已经没有了
-  const one = pinned(pageOf(after), location);
-  if (one?.core !== location.element.hash) return false;
-  const from = originOf(pageOf(before), pageOf(after), one);
-  return !from || from === was;
+  const { doubt, ...element } = location.element;
+  if (!doubt) return null;
+  const [core, up] = doubt;
+  const back = { ...location, element };
+  const { sure, element: one } = findAnchor(after, back);
+  if (!one || sure === 'guess') return null;
+  const [old, now] = [pageOf(before), pageOf(after)];
+  if (wholeOf(now) === core) return back;
+  let block = one;
+  while (block && block.core !== core) block = block.parent;
+  if (!block || !only(now, block)) return null;
+  if ((block.parent?.core ?? wholeOf(now)) === up) return back;
+  const from = originOf(old, now, block);
+  return from && from.start <= was.start && from.end >= was.end ? back : null;
 }
 
 /** 包着它的（也可以是它自己）、最近的独特的一块。 */
@@ -597,9 +612,8 @@ export function followAnchor(location, before, after, spans = null) {
   const was = findAnchor(before, location);
   if (before === after) return { ...was, location, touched: false };
   if (!was.element) return { sure: 'gone', element: null, location: lost(location), touched: true };
-  if (was.sure === 'guess' && regained(location, before, after, was.element)) {
-    const { doubt, ...element } = location.element;
-    const back = doubt ? { ...location, element } : location;
+  const back = regained(location, before, after, was.element);
+  if (back) {
     const found = findAnchor(after, back);
     return { ...found, location: back, touched: found.element.hash !== was.element.hash };
   }
@@ -612,7 +626,7 @@ export function followAnchor(location, before, after, spans = null) {
   const found = answer(after, fresh, same?.next ? { sure: 'exact', one: same.next } : partnerOf(old, page, was.element, fresh));
   if (!found.element) {
     const near = stayed(location, before, after, was.element);
-    return near ? { sure: 'guess', ...near, location: guessed(location, after, near), touched: true } : { sure: 'gone', element: null, location: lost(location, old, was.element), touched: true };
+    return near ? { sure: 'guess', ...near, location: guessed(location, after, near, old, was), touched: true } : { sure: 'gone', element: null, location: lost(location, old, was.element), touched: true };
   }
   const sure = worst(was.sure, found.sure, same?.torn ? 'likely' : 'exact');
   let touched = found.element.hash !== was.element.hash || found.sure !== 'exact' || Boolean(same?.torn);
@@ -624,20 +638,23 @@ export function followAnchor(location, before, after, spans = null) {
     // 说的是里面一段：同一个元素里别处的字改了不算碰到它。
     if (place && found.sure === 'exact') touched = touches(hunks, was.part) || after.slice(found.element.start, found.element.tagEnd) !== before.slice(was.element.start, was.element.tagEnd);
   }
-  if (sure === 'guess') return { ...found, sure, location: guessed(location, after, found), touched };
+  if (sure === 'guess') return { ...found, sure, location: guessed(location, after, found, old, was), touched };
   const next = anchorOf(after, found.element.n, { seen, view, sure, ...(place ? { from: place.start, to: place.end } : {}) });
   if (part && !place) Object.assign(next, { text: location.text, element: { ...next.element, part: true } });
   return { ...found, sure, ...(part ? { part: place && { start: place.start, end: place.end } } : {}), location: { ...location, ...next }, touched };
 }
 
 /**
- * 只能猜是 `element` 了，记下来：旧锚自己也认到它的，原话留着，添一笔 doubt；认到别处的，照现在这一处重新记，注明是猜的。
+ * 只能猜是 `element` 了，记下来（改之前是 `old` 里的 `was`）：旧锚自己也认到它的，原话留着，添一笔 doubt；认到别处的，照现在这一处重新记，注明是猜的。
  * 不记的话，下一次又从旧锚认起，旁边的字刚好改得不像了，「好几个里猜一个」就成了「只有一个像」。
  */
-function guessed(location, after, { element, part }) {
+function guessed(location, after, { element, part }, old, was) {
   const { element: { seen, part: few, sure, doubt }, view } = location;
   const again = findAnchor(after, location);
-  if (again.element === element) return again.sure === 'exact' || sure === 'guess' || doubt ? location : { ...location, element: { ...location.element, doubt: true } };
+  if (again.element === element) {
+    if (sure === 'guess' || doubt || (again.sure === 'exact' && was.sure !== 'guess')) return location;
+    return { ...location, element: { ...location.element, doubt: touchedBlock(old, pageOf(after), was.element) } };
+  }
   const next = anchorOf(after, element.n, { seen, view, sure: 'guess', ...(few && part ? { from: part.start, to: part.end } : {}) });
   return { ...location, ...next, ...(few && !part ? { text: location.text, element: { ...next.element, part: true } } : {}) };
 }

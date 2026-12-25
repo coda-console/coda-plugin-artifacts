@@ -75,6 +75,27 @@ for (const way of ['经工具写', '外面直接改', '没开着时改']) {
   });
 }
 
+test('助手处理自己这一条、用改几处的写法：猜的时候回答里说是猜的，账上也还是猜的', async (t) => {
+  const env = await setup();
+  await writeFile(join(env.workspace, NAME), TWICE);
+  await main.activate(env.mock.coda);
+  t.after(() => main.buffer.close().catch(() => {}));
+  const { id } = await main.buffer.open({ session: 's1', path: NAME });
+  const location = keepAnchor(at(START, 'section', 1), START, TWICE);
+  const one = await main.comments.create(id, { anchor: '', label: '卡片', location, text: '改一下' });
+  await main.comments.send(id, one.id, { session: 's1' });
+  await env.mock.invoke(TEXT_KIND, 'read', { file: NAME }, 's1');
+  // 先改别处，再改和它一样的另一份：没猜中的那份变了，剩下的也不因此说准。
+  for (const [old, next] of [['一个人用', '一个人用着'], [`${card(TWO)}${card(TEAM)}`, `${card(['全家福', '五口人一起用，按年付'])}${card(TEAM)}`]]) {
+    const done = await env.mock.invoke(TEXT_KIND, 'write', { file: NAME, item: one.id, edits: [{ old, new: next }] }, 's1');
+    assert.equal(done.anchor.sure, 'guess', JSON.stringify(done.anchor));
+    const text = (await main.buffer.snapshot(id)).documents[0].data.text;
+    const thread = await main.comments.thread(id, one.id);
+    assert.equal(findAnchor(text, thread.location).sure, 'guess');
+    assert.deepEqual(doubtOf(thread.location), doubtOf(location));
+  }
+});
+
 test('写了一半的话也一样：猜的接着是猜的，改回去又说得准', () => {
   let anchor = pageTools.anchor(START, { n: pageOf(START).byTag.get('button')[1].n, tag: 'button', wide: 390, size: [300, 40] });
   const steps = [START, TWICE, ...CHANGED, START];
@@ -88,7 +109,8 @@ test('写了一半的话也一样：猜的接着是猜的，改回去又说得�
 test('账上只记一次：已经记着是猜的，别处再改不重写；记着的那一笔不动原话', () => {
   const first = at(START, 'h3', 1);
   const next = keepAnchor(first, START, TWICE);
-  assert.deepEqual(next, { ...first, element: { ...first.element, doubt: true } });
+  assert.deepEqual(next, { ...first, element: { ...first.element, doubt: next.element.doubt } });
+  assert.equal(next.element.doubt.length, 2);
   assert.equal(keepAnchor(next, TWICE, CHANGED[0]), null);
   assert.deepEqual(keepAnchor(next, TWICE, START), first);
 });
@@ -100,17 +122,53 @@ test('本来就是「多半是」的，猜过以后改回去，最多还是「�
   assert.deepEqual([back, findAnchor(START, back).sure], [likely, 'likely']);
 });
 
-test('猜的时候，另一份和原话一字不差，可改之前它就在：不算原话对上', () => {
-  // 抄成两份以后猜着的那一份整个换掉了，剩下的另一份就是原话。分不清原来说的是哪份，不说准，也不说多半是。
+test('抄成一样的两份以后，不管哪一份整个换掉，剩下的那份和原话一字不差也还是猜的', () => {
   for (const tag of ['section', 'h3', 'button']) {
     const kept = keepAnchor(at(START, tag, 1), START, TWICE);
-    const guess = findAnchor(TWICE, kept).element;
-    const n = pageOf(TWICE).byTag.get(tag).indexOf(guess);
-    const cards = [ONE, TWO, TWO, TEAM].with(n, ['全家福', '五口人一起用，按年付']);
-    const after = page(...cards);
-    const location = keepAnchor(kept, TWICE, after) ?? kept;
-    assert.match(findAnchor(after, location).sure, /^(?:guess|gone)$/, tag);
+    for (const n of [1, 2]) {
+      const after = page(...[ONE, TWO, TWO, TEAM].with(n, ['全家福', '五口人一起用，按年付']));
+      const location = keepAnchor(kept, TWICE, after) ?? kept;
+      assert.match(findAnchor(after, location).sure, /^(?:guess|gone)$/, `${tag}，换掉第 ${n + 1} 张`);
+    }
   }
+});
+
+test('那一块回来了：外面一层也一样、或它原来就装着猜的那一处才算；另一块改成了它的样子不算', () => {
+  const list = (...items) => `<ul>\n${items.map((words) => `<li>${words}</li>\n`).join('')}</ul>\n`;
+  const whole = (one, two, end = '最后一行') => `<!doctype html>\n<body>\n<h1>带什么</h1>\n${list(...one)}<h2>第二天</h2>\n${list(...two)}<footer>${end}</footer>\n</body>\n`;
+  const [first, less, second] = [['带上水杯', '穿平底鞋', '带上水杯'], ['穿平底鞋', '带上水杯'], ['早点睡觉', '晚点起床']];
+  const start = whole(first, second);
+  const guess = whole(less, second);
+  const kept = keepAnchor(at(start, 'li', 2), start, guess);
+  assert.deepEqual([findAnchor(guess, kept).sure, Array.isArray(doubtOf(kept))], ['guess', true]);
+  const said = (after) => findAnchor(after, keepAnchor(kept, guess, after) ?? kept).sure;
+  assert.equal(said(start), 'exact', '撤销');
+  assert.equal(said(whole(first, second, '最后两行')), 'exact', '放回来时别处也改了：那一排原来就装着它');
+  assert.match(said(whole(['换成别的', '也换成别的'], first)), /^(?:guess|gone)$/, '第二排改成了第一排原来的样子');
+});
+
+test('拆掉外面那层壳再包回来：外面也一模一样，说得准；别处同时也改了就不说准', () => {
+  const [first, one] = ['乙', '甲'].map((name) => card([name, '一样。']));
+  const inside = one + one;
+  const whole = (middle, end = '最后一行') => `<!doctype html>\n<body>\n<h1>都在这里</h1>\n${middle}<footer>${end}</footer>\n</body>\n`;
+  const [start, bare] = [whole(`${first}<div class="all">\n${inside}</div>\n`), whole(first + inside)];
+  const kept = keepAnchor(at(start, 'section', 1), start, bare);
+  assert.deepEqual([findAnchor(bare, kept).sure, Array.isArray(doubtOf(kept))], ['guess', true]);
+  assert.equal(findAnchor(start, keepAnchor(kept, bare, start)).sure, 'exact');
+  const other = whole(`${first}<div class="all">\n${inside}</div>\n`, '最后两行');
+  assert.equal(findAnchor(other, keepAnchor(kept, bare, other) ?? kept).sure, 'guess');
+});
+
+test('猜着的连同那一排都没了，放回来时别处又多出一样的：重新记的也还是猜的', () => {
+  const list = (...items) => `<ul>\n${items.map((words) => `<li>${words}</li>\n`).join('')}</ul>\n`;
+  const whole = (...parts) => `<!doctype html>\n<body>\n<h1>带什么</h1>\n${parts.join('')}<footer>最后一行</footer>\n</body>\n`;
+  const less = list('带上水杯', '带上水杯', '穿平底鞋');
+  const [start, guess, gone, back] = [whole(list('带上水杯', '带上水杯', '带上水杯')), whole(less), whole(), whole(less, list('带上水杯'))];
+  const kept = keepAnchor(at(start, 'li', 2), start, guess);
+  assert.equal(findAnchor(guess, kept).sure, 'guess');
+  const lost = keepAnchor(kept, guess, gone);
+  assert.equal(findAnchor(gone, lost).sure, 'gone');
+  assert.equal(findAnchor(back, keepAnchor(lost, gone, back)).sure, 'guess');
 });
 
 test('猜的时候删掉的，恢复旧版本回到猜的那时：还是猜的', () => {
@@ -118,7 +176,7 @@ test('猜的时候删掉的，恢复旧版本回到猜的那时：还是猜的',
   const gone = keepAnchor(kept, TWICE, page(ONE, TEAM));
   assert.equal(findAnchor(page(ONE, TEAM), gone).sure, 'gone');
   const back = keepAnchor(gone, page(ONE, TEAM), TWICE);
-  assert.deepEqual([findAnchor(TWICE, back).sure, doubtOf(back)], ['guess', true]);
+  assert.deepEqual([findAnchor(TWICE, back).sure, doubtOf(back)], ['guess', doubtOf(kept)]);
 });
 
 test('没写 body 的网页：删掉以后接着改别处不出错，还是没了；整页退回去就回来', () => {
@@ -135,4 +193,13 @@ test('一开始就认不出的那一条：记一笔没了，接着改别处不�
   const lost = keepAnchor(strange, gone, later);
   assert.deepEqual(lost.element.gone, []);
   assert.equal(keepAnchor(lost, later, gone), null);
+});
+
+test('一层没名字的壳拆掉，同一步又给旁边那一块包上一层：原来那层没了，不说可能是新包的那层', { todo: '等修：说成「可能是」新包的那一层' }, () => {
+  const list = '<ul>\n<li>带上水杯</li>\n<li>穿平底鞋</li>\n</ul>\n';
+  const cards = `${card(TWO)}${card(TWO)}`;
+  const whole = (middle) => `<!doctype html>\n<body>\n<h3>出发以前先把东西备好</h3>\n${middle}<footer>最后一行</footer>\n</body>\n`;
+  const [before, after] = [whole(`${list}<div>\n${cards}</div>\n`), whole(`<div>\n${list}</div>\n${cards}`)];
+  const next = keepAnchor(at(before, 'div', 0), before, after);
+  assert.equal(findAnchor(after, next).sure, 'gone');
 });
