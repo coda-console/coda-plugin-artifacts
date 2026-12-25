@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。写批注、回复、发给助手可带 operation（这一句的编号）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -604,6 +604,11 @@ export interface CommentSendOptions {
   /** Coda Artifacts: the exact redo message this delivery is checking. */
   messageId?: string;
   /**
+   * Coda Artifacts: the number the newest words were written under ({@link CommentCreate.operation}): when they have
+   * reached the agent already they are not handed over again, and the thread comes back as it is.
+   */
+  operation?: string;
+  /**
    * The newest message does not ask the agent (no `@agent`) but goes to it because it took part in the thread: it
    * decides whether to answer, and the thread keeps its status.
    */
@@ -626,6 +631,8 @@ export interface CommentEditOptions {
 export interface CommentReplyOptions extends CommentEditOptions {
   /** Assigns the thread to this person with the reply (`null`: unassigns it). */
   assignee?: string | null;
+  /** Coda Artifacts: {@link CommentCreate.operation}. */
+  operation?: string;
 }
 
 /** Where a thread stands with the agent. */
@@ -673,6 +680,11 @@ export interface CommentCreate {
   assignee?: string;
   /** Coda Artifacts: {@link CommentThread.wants}. */
   wants?: 'panel';
+  /**
+   * Coda Artifacts: a number the page gives these words. Written before under it (the answer was lost), the thread
+   * comes back as it is now and nothing is written; other words under it are refused (`conflict`).
+   */
+  operation?: string;
 }
 
 /** Options of {@link CommentsCapability.move}. */

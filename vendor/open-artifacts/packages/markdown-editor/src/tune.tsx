@@ -135,17 +135,18 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       recipient: () => comments.store.getState().recipients?.chosen,
       forget: panels.forget,
       wishDraft: localDrafts(`tune:${scope}`),
-      async wish(words) {
+      wishNumber: localDrafts(`tune-number:${scope}`),
+      async wish(words, operation) {
         const whole = comments.wholeArtifact();
         const send = comments.prepareSend();
         let thread: CommentThread;
         try {
-          thread = await capability.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(whole!), location: {}, text: words, wants: 'panel' });
+          thread = await capability.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(whole!), location: {}, text: words, wants: 'panel', operation });
         } catch {
           return false;
         }
         // 没送到的批注上看得出来，那一行给「再发一次」。
-        await send?.(thread.id);
+        await send?.(thread.id, operation);
         return true;
       },
       resend: (thread) => void comments.sendToAgent(thread),

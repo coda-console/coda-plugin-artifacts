@@ -356,6 +356,34 @@ export async function wordsChecks(h) {
     return `等了 ${Math.round((Date.now() - started) / 1000)} 秒内放弃；补发后指着「${text.quote}」，原话「${text.said}」`;
   });
 
+  await step('words-once', '写下了、回答丢了：话留在框里，再发一次还是那一条，信只有一封', async () => {
+    const written = () => ev(`${composer}?.querySelector('textarea')?.value ?? null`);
+    const threads = async () => (await h.comments.list(fileId)).threads;
+    await menuAt(await h.center(cell('r2', 'c2')));
+    await ui.menu('say');
+    await until('留话框开了', composing);
+    const told = h.told.length;
+    h.net.loseComment = true;
+    try {
+      const made = await send('这个数对吗');
+      await until('回答丢了', () => !h.net.loseComment);
+      await until('说没存上', () => ev(`${h.DEEP}('[data-toast]').some((node) => node.textContent.includes('测试台丢掉了这一次回答'))`));
+      must((await written()) === '这个数对吗', '话没留着', await written());
+      must(h.told.length === told, '没写成就交给助手了', h.told.at(-1));
+      await shot(`words-once-${kind}`);
+      await h.mouseClick(await h.deepCenter('[data-cds="CommentComposer"] textarea'));
+      await h.key('Enter', 'Enter', 13);
+      await until('交给助手了', () => h.told.length > told);
+      await closeSent('这个数对吗');
+      await sleep(300);
+      const now = await threads();
+      must(now.length === 1 && now[0].id === made.id && h.told.length === told + 1, '多出来了', { threads: now.length, letters: h.told.length - told });
+    } finally {
+      h.net.loseComment = false;
+    }
+    return '一条批注、一封信';
+  });
+
   await step('words-edit', '自己写的话发给助手之前能改，「编辑」的点按区不和「发给助手」叠着；断线时改的话留在框里，连上再存；发出去就没有「编辑」', async () => {
     const id = await note('n1', 'text', '下周三', '能不能早点');
     const message = async () => (await h.comments.list(fileId)).threads[0].messages[0].text;

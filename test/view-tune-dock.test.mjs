@@ -359,3 +359,37 @@ test('调整草稿跨开合和重载，发送只移除提交的文字', async ()
   assert.equal(kept, '，再补一句');
   second.destroy();
 });
+
+test('「想怎么调」那句话带编号：没成再点、重新打开再点是同一个，改了字换一个，成了就丢掉', async () => {
+  const memory = (kept = null) => ({ read: () => kept, write: (text) => { kept = text; } });
+  const [draft, number] = [memory(), memory()];
+  const asked = [];
+  let ok = false;
+  const make = () => tuneDock(fakeChrome(), Object.assign(fakeSource(), { wishDraft: draft, wishNumber: number, wish: async (_text, operation) => (asked.push(operation), ok) }), () => () => {});
+  let dock = make();
+  dock.writeWish('调亮一点');
+  await dock.wish('调亮一点');
+  await dock.wish('调亮一点');
+  dock.destroy();
+  dock = make();
+  await dock.wish('调亮一点');
+  assert.equal(typeof asked[0], 'string');
+  assert.deepEqual([asked[1], asked[2]], [asked[0], asked[0]]);
+  dock.writeWish('调暗一点');
+  await dock.wish('调暗一点');
+  assert.notEqual(asked[3], asked[0]);
+  ok = true;
+  await dock.wish('调暗一点');
+  assert.equal(asked[4], asked[3]);
+  assert.deepEqual([draft.read(), number.read()], [null, null]);
+  dock.writeWish('调暗一点');
+  await dock.wish('调暗一点');
+  assert.notEqual(asked[5], asked[4]);
+  dock.destroy();
+  // 存着的编号是另一句话的（字在别的页改过）：不接着用。
+  number.write(JSON.stringify({ text: '别的话', operation: 'c-other' }));
+  dock = make();
+  await dock.wish('调暗一点');
+  assert.notEqual(asked[6], 'c-other');
+  dock.destroy();
+});

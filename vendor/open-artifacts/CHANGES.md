@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：写批注、写回复带编号，回答丢了再点一次不会多出一条
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/operation.ts`（新增） | 一句话的编号怎么取。 |
+| `editor-kit/src/collab/comments.ts` | 草稿、回复头一次交时定一个编号，和字一起存在本机；字改了就换，写成了就丢。编号随 `create`、`reply` 交出去，「写下并交给助手」的那次发送也带上。回复的编号另放一个键（`replyOperations`），旧页面照样读得到回复的字。宿主说编号对不上内容（`conflict`）时说清楚、放掉编号，再点一次另记一条。 |
+| `editor-kit/src/tune/dock.ts`、`markdown-editor/src/tune.tsx`、`whiteboard-editor/src/chrome/tune.tsx` | 「想怎么调」那句话不经上面那一份，同样带编号。 |
+| `runtime/src/capabilities.ts` | `CommentCreate`、`CommentReplyOptions`、`CommentSendOptions` 加可选的 `operation`。 |
+
 ## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
 
 路径相对 `packages/`。

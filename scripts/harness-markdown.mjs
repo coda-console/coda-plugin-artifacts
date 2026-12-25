@@ -4502,6 +4502,48 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   return `${name} 的草稿在 ${other} 上看不到；发出去以后只有那一条批注`;
 });
 
+check('comment-once', '写下了、回答丢了：重新载入再点一次还是那一条，不多出来；回复也一样', async () => {
+  const name = await open(DOC);
+  const words = () => each('[data-comment-card] textarea', '(node) => node.value');
+  const lost = async (act) => {
+    net.broken = /^files\/[^/]+\/comments\/(create|reply)$/;
+    try {
+      await act();
+      await until('说没存上', async () => (await each('[aria-label="通知"]')).join(' ').includes('测试台造的出错'));
+    } finally {
+      net.broken = null;
+    }
+  };
+  // 宿主手里的那一格带着编号了，才硬关页面。
+  const numbered = (text) => until('连编号一起存下', () => (kept?.words ?? []).some((one) => one.text.includes(text) && /peration/.test(one.text)));
+  await pick('第一段');
+  await say();
+  await write('写到一半');
+  await lost(() => click('[data-cds-part=keep]'));
+  assert.equal((await threads(name)).length, 1, '这一条本该已经存下');
+  assert.equal((await words())[0], '写到一半');
+  await shot('comment-once');
+  await numbered('写到一半');
+  await visit(name);
+  await until('没发成的那条的标记', async () => (await markIds()).includes('parked'));
+  await click('[data-mark="parked"]');
+  await until('字还在', async () => (await words())[0] === '写到一半');
+  await click('[data-cds-part=keep]');
+  await until('草稿收走', async () => !(await markIds()).some((one) => one === 'parked' || one === 'draft'));
+  const [thread, ...more] = await threads(name);
+  assert.deepEqual([more.length, (await markIds()).length], [0, 1], '多出一条');
+
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('写到一半')));
+  await click('[data-comment-card] textarea');
+  await write('再补一句');
+  await lost(() => click('[data-cds-part=keep]'));
+  assert.equal((await words())[0], '再补一句');
+  await click('[data-cds-part=keep]');
+  await until('框空了', async () => (await words())[0] === '');
+  assert.deepEqual((await threadOf(name, thread.id)).messages.map((one) => one.text), ['写到一半', '再补一句']);
+  await fold();
+});
+
 check('opening', '除了标题什么都没写的文档，打开就是编辑；人切过的照人的来', async () => {
   const to = async (name) => {
     await go(name);

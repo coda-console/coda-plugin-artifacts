@@ -214,6 +214,7 @@ test('断线时对几个字说一句：不建、话留着；关掉再开、别�
     const { text } = made[0].location;
     assert.deepEqual({ quote: text.quote, said: text.said, lost: text.lost === true }, expected);
     assert.ok(!('seen' in made[0].location));
+    assert.equal(typeof made[0].operation, 'string', '等字存上的那一层把编号带过去');
     comments.stop();
     kept.clear();
   }

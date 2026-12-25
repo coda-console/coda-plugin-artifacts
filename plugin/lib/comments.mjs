@@ -91,12 +91,30 @@ function findMessage(thread, messageId) {
   if (!found) throw new BufferError('not_found', `没有这条批注：${messageId}`);
   return found;
 }
-// 线程上的 panelId（它现在带哪块可调面板）只在账里：进程死在面板记录和批注账两次写之间时靠它认（proposals.mjs）。交给界面和工具的线程不带。
+// 只在账里、交给界面和工具的线程不带的：线程上的 panelId（它现在带哪块可调面板，进程死在面板记录和批注账两次写之间时靠它认，proposals.mjs），
+// 每一句上的 operation（写下它的那次请求，见 postedBy）。
 const shownThread = (value) => {
   if (!value?.messages) return value;
   const { panelId: _panelId, ...thread } = value;
-  return thread;
+  return { ...thread, messages: thread.messages.map(({ operation: _operation, ...said }) => said) };
 };
+/**
+ * 写下一句的请求带的编号，记在那一句自己身上：{ id, request（人写的内容的指纹） }；请求没带就没有。
+ * 指纹记的是交来时的字：之后改过这一句，拿原来的字重交照样认得。锚、标签、位置说明不算内容：它们是交的那一刻照文件现在的样子算的，
+ * 重交时文件变过就不一样，说的还是那一句；点名（to）也不算：同样的字，按「记下」和按「发给助手」算出来的不同。
+ */
+const postedBy = (operation, content) => (operation === undefined ? {} : { operation: { id: checkOperation(operation), request: requestOf(content) } });
+/** 这个编号写下过的那条线程（账里的那份）；没有为 undefined。编号一样、内容不同抛 conflict。 */
+function postedBefore(threads, { operation }) {
+  if (!operation) return undefined;
+  for (const thread of threads) {
+    const said = thread.messages.find((one) => one.operation?.id === operation.id);
+    if (!said) continue;
+    if (said.operation.request !== operation.request) throw new BufferError('conflict', '同一个编号已经记下过另一句话，这一句没有写');
+    return thread;
+  }
+  return undefined;
+}
 function addMessage(thread, added) {
   if (thread.messages.length >= MAX_MESSAGES) throw invalid(`一个线程最多 ${MAX_MESSAGES} 条批注`);
   thread.messages.push(added);
@@ -346,6 +364,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     await keep?.().catch((error) => console.warn(`新面板记下了，原来那块没收掉（读的一方只认新的）：${error.message}`));
     return { result, attached };
   });
+  /** 人写下一句：同一个编号已经写下过，就回答那条线程现在的样子，不写、不通知；没有才照 `fn` 改。查和写在同一个队列任务里，两个请求同时来也只写一次。 */
+  const post = (id, posted, fn) => enqueue(id, async () => {
+    const before = postedBefore((await load(id)).threads, posted);
+    return before ? structuredClone(shownThread(before)) : mutate(id, fn);
+  });
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
   const settled = async (id) => {
     await (queues.get(id) ?? Promise.resolve());
@@ -504,11 +527,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       inFlight.delete(held);
     }
   }
-  async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId }, held, born) {
+  async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId, operation }, held, born) {
     let meta;
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
+    let handed = false; // 这个编号写下的那一句，账上已经到过助手手里：不再交
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
     // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
     // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
@@ -518,7 +542,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         ids = asked;
         before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板
         if (messageId !== undefined && before[0].messages.at(-1)?.id !== messageId) throw new BufferError('conflict', '这条批注又有新消息，请重新发送');
-        departing = new Map([[asked[0], ((await load(id)).queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
+        const { rounds: records, reached, queue } = await load(id);
+        const at = operation === undefined ? -1 : before[0].messages.findIndex((said) => said.operation?.id === operation);
+        handed = at >= 0 && reachedAgent(before[0], records?.[asked[0]] ?? [], at, reached?.[asked[0]]);
+        departing = new Map([[asked[0], (queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
       } else {
         need(session, '视图所在的会话');
         const ledger = await load(id);
@@ -537,6 +564,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       for (const one of before) for (const said of one.messages) held.add(said.id);
       composed = stamp();
     });
+    if (handed) return shownThread(before[0]);
     allowedSync('handout', session, { threads: ids, to });
     // 第一段（投递之前）：没有轮次或上一轮已结束（含已撤回）开新的一轮，上一轮还是「已交出」（没有版本归属到它）就重发这一轮，
     // 上一轮「处理中」开新的一轮（items.mjs 的 planRound）。这只是信里印的编号：投递不占队列，到落账时账可能已经往前走了。
@@ -678,8 +706,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     exclusive: (id, task) => enqueue(id, task),
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
-    create: (id, input) =>
-      change(id, async (threads, rounds, book) => {
+    // `operation`（可选）：这一句的编号。回答丢了、拿同一个编号再交，回答已有的那一条。那一条被删掉了，编号跟着没了，再交就是新写一条：
+    // 人还在按「发」，字得留下来；多一条看得见、删得掉，说它「没了」丢的是人写的字。
+    async create(id, input) {
+      const posted = postedBy(input.operation, { kind: 'create', text: text(input.text), wants: input.wants });
+      return post(id, posted, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`一块${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 个批注线程`);
         const detail = field(input.detail, 'detail', true);
         const created = {
@@ -690,19 +721,22 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           location: location(input.location),
           status: 'open',
           ...wanting(input.wants),
-          messages: [message(PERSON, input.text, recipients(input.to))],
+          messages: [message(PERSON, input.text, { ...recipients(input.to), ...posted })],
         };
         threads.push(created);
         // 谁写下这个线程：请求自报的会话（视图的请求都带，直接调用的可以没有）。记在账的 writers 里，不进线程对象（线程的形状不变）。
         if (typeof input.session === 'string' && input.session !== '') book.writers[created.id] = input.session;
         return created;
-      }),
-    reply: (id, threadId, body, options = {}) =>
-      change(id, (threads) => {
+      });
+    },
+    async reply(id, threadId, body, options = {}) {
+      const posted = postedBy(options.operation, { kind: 'reply', thread: threadId, text: text(body) });
+      return post(id, posted, (threads) => {
         const one = find(threads, threadId);
-        addMessage(one, message(PERSON, body, recipients(options.to)));
+        addMessage(one, message(PERSON, body, { ...recipients(options.to), ...posted }));
         return one;
-      }),
+      });
+    },
     edit: (id, threadId, messageId, body, options = {}) =>
       change(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
@@ -772,8 +806,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 「发给助手」：把线程发给 `to`（不给就是 `session`）的 agent，等价于「放进队列、立刻交出这一条」：tell 成功后 agent 状态是 delivered，记一行投递；
      * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
      * 区别只有：不要求线程已经在队列里，也不要求线程是开着的；回答是线程。
+     * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经到过助手手里（前一次交成了，或人从别处交过），就不再交一封，照常回答。
      */
-    send: (id, threadId, { session, to = session, view, messageId }) => handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId }),
+    send: (id, threadId, { session, to = session, view, messageId, operation }) => handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId, operation }),
 
 
     // ---- 待交队列（人这一侧；草稿和队列是这个文件的，不归会话，谁都可以放、交、撤，由 permit 判断）----

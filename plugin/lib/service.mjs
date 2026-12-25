@@ -152,13 +152,13 @@ function hold(cards, run, signal) {
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。
 const COMMENT_ACTIONS = {
   create: (comments, id, body) => comments.create(id, body),
-  reply: (comments, id, { thread, text, to }) => comments.reply(id, thread, text, { to }),
+  reply: (comments, id, { thread, text, to, operation }) => comments.reply(id, thread, text, { to, operation }),
   edit: (comments, id, { thread, message, text, to }) => comments.edit(id, thread, message, text, { to }),
   react: (comments, id, { thread, message, emoji, on }) => comments.react(id, thread, message, emoji, on === true),
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
   move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
-  send: (comments, id, { thread, session, to, view, messageId }) => comments.send(id, thread, { session, to, view, messageId }),
+  send: (comments, id, { thread, session, to, view, messageId, operation }) => comments.send(id, thread, { session, to, view, messageId, operation }),
 };
 
 // 人（视图）的队列操作：请求体 → 批注接口（comments.mjs）的调用。回答见 docs/module-api.md 第 10 节「待交队列」。
