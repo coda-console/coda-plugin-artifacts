@@ -7,6 +7,7 @@ import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import type { Desk } from '../desk.ts';
 import { connectLinks } from '../links.ts';
+import { connectLook } from '../look.ts';
 import { createNotices } from '../notices.ts';
 import { connectStatus } from '../status.ts';
 import { connectTune } from '../tune.tsx';
@@ -43,6 +44,7 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         connectTune(halves.tune, desk),
         connectVersions(chrome, desk, versions, notices),
         connectStatus(notices, desk, touchLayout()),
+        connectLook(chrome, bar, desk),
         connectLinks(desk),
         // 网页里按了一下、滑了一段：外框自己看不见，转告它。
         desk.page.on('heard', ({ message }) => {

@@ -18,6 +18,7 @@
 | `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；看旧版本用的比对、放回一样、往文件里写一次（`rewrite`）；点了不是网址的链接（`linked`）。 |
 | `html-editor/src/versions.ts` | 看旧版本：和现在比时点按归我们，不一样的几样描出来、一处处走，点中一样能恢复；描不出的写一句；读不出来的盖上一句。 |
 | `html-editor/src/notices.ts`、`status.ts` | 一直留着的那一句只有一个位置，几路按要紧的先后说一句：上次卡住了、Coda 太旧、停了、素材没载入。 |
+| `html-editor/src/look.ts` | 看手机版：网页收成 390 宽居中，按文件记着。 |
 | `html-editor/src/links.ts` | 网页里的链接指着旁边别的文件：照 `follow-link.ts` 在本页换过去。 |
 | `editor-kit/src/frame/{boot,talk,run,still}.ts` | 点了不是网址、不是 `#…` 的链接也告诉页面一声（`link`）；白板的网页卡片不接，和以前一样不动。 |
 | `editor-kit/src/collab/text-version.ts` | 从 `markdown-editor/src/chrome/describe.ts` 搬来：文档、网页的一版「改了什么」同一句话。 |
