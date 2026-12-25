@@ -243,7 +243,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 视图之间不能共享文件或服务，各插件的页面只读自己插件目录、只调自己的服务；
   - 视图代码在构建时共享（比如同一份编辑器组件打进两边的产物），不在运行时共享。
 - **组合产物用文件引用**：一个产物引用另一个文件的路径，不把别的插件的数据嵌进来。
-- **HTML 类型**将来提供不受信页面的运行宿主，等平台的隔离内容框。
+- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）。
 
 ## 7. 平台约束与对策
 
@@ -258,6 +258,8 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 模块不能指望关停时写回：宿主在装、更新、停用插件时重启，`deactivate` 两秒后就被杀，进程崩溃更没有机会 | 预写日志恢复（第 4 节） | Coda `docs/plugins.md`「插件宿主」；[module-api.md](module-api.md) 第 6 节 |
 | Mac 上服务流式回答里一次大的写出（约 96 KB），末尾要等这条流后面另有一次写出才交给页面（iPhone 没有；卡在哪一层、冲刷块为什么时灵时不灵还不知道） | 快照只经 `GET /snapshot` 取，事件流不带快照、连上先发一个小 `ping`，续不上发 `reset`；启动只等请求来的快照（`view/host/capabilities/db.mjs`）。每批事件后补一个冲刷块（`lib/service.mjs`），心跳 10 秒（`lib/buffer.mjs`），冲刷块没起作用时末尾最多晚到约 10 秒；测试台的 Mac 跑法照这个模拟（一次写出超过 32 KB 时压住末尾，等下一次单独的写出） | [issue 草稿 7](coda-issues/7-mac-stream-large-write-tail-held.md) |
 | `coda.serve` 的 `caller` 不说明是哪个会话 | 视图在请求里给会话，模块按会话的工作目录核对 | [issue 草稿 1](coda-issues/1-file-viewer-write-back.md) |
+| 网页要跑脚本，视图自己的策略不放行 | 放进客户端的隔离框：页面交出服务的一个只读地址，换来框的地址。老客户端没有这个接口，显示静态样子 | [module-api.md](module-api.md) 第 9 节「网页卡片起跑」 |
+| 框和视图在同一条线上，网页死循环时整个视图一起停 | 跑之前先在模块里记一笔，稳定了划掉；上次没划掉的先不跑 | 同上 |
 
 ## 8. 编辑器
 
@@ -267,6 +269,9 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
   - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+- **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
+  - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
+  - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
 - **第三方许可**：
   - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制成编辑器产物的 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。

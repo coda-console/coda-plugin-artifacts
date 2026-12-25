@@ -1,5 +1,5 @@
 // 网页卡片的起跑记录（plugin/lib/cards.mjs）：跑之前记一笔，稳定了划掉；没划掉的那张下次先不跑。
-// 前面是一条条的规矩，中间经服务走一遍（挂着的连接断开时怎么认），最后把编辑器那一侧（embed-start.ts）接上来随机地开板、关板、卡死、强退。
+// 前面是一条条的规矩，中间经服务走一遍（挂着的连接断开时怎么认），最后把编辑器那一侧（editor-kit 的 frame/start.ts）接上来随机地开板、关板、卡死、强退。
 import assert from 'node:assert/strict';
 import { readFile, mkdir, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,7 +12,8 @@ import { editorSource } from './support/editor.mjs';
 import { readJson, request, setup, sleep, tempDir, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
-const { PULSE_MS, WATCH_MS, createStarter, embedKey } = await editorSource()('whiteboard-editor/src/elements/embed-start');
+const { PULSE_MS, WATCH_MS, createStarter } = await editorSource()('editor-kit/src/frame/start');
+const { pageKey } = await editorSource()('editor-kit/src/frame/key');
 const [A, B] = ['pageaaaa', 'pagebbbb'];
 const [X, Y, Z] = ['cardxxxx', 'cardyyyy', 'cardzzzz'];
 const GO = { go: true };
@@ -91,16 +92,16 @@ test('页面没了：刚报过到的是好好关掉的，早没声的是卡死�
 
 test('认的是内容的指纹：一样的认得，改一个字就是新的一张；盘上只有指纹、编号和时间', async () => {
   const html = '<title>机密标题</title><p>机密正文</p><script>while(true){}</script>';
-  assert.equal(embedKey(html), embedKey(`${html}`));
-  assert.notEqual(embedKey(html), embedKey(`${html} `));
-  const keys = new Set(Array.from({ length: 5000 }, (_, n) => embedKey(`<p>${n}</p>`)));
+  assert.equal(pageKey(html), pageKey(`${html}`));
+  assert.notEqual(pageKey(html), pageKey(`${html} `));
+  const keys = new Set(Array.from({ length: 5000 }, (_, n) => pageKey(`<p>${n}</p>`)));
   assert.equal(keys.size, 5000);
   const { clock, cards, file } = await book();
-  for (const one of ['', html, '🙂'.repeat(8192)]) assert.deepEqual(await cards.start({ run: A, key: embedKey(one) }), GO, '指纹是模块收的样子');
-  await cards.start({ run: A, key: embedKey(html) });
+  for (const one of ['', html, '🙂'.repeat(8192)]) assert.deepEqual(await cards.start({ run: A, key: pageKey(one) }), GO, '指纹是模块收的样子');
+  await cards.start({ run: A, key: pageKey(html) });
   clock.now += GRACE_MS;
-  assert.deepEqual(await cards.start({ run: B, key: embedKey(html) }), HELD);
-  assert.deepEqual(await cards.start({ run: B, key: embedKey(html.replace('true', 'false')) }), GO);
+  assert.deepEqual(await cards.start({ run: B, key: pageKey(html) }), HELD);
+  assert.deepEqual(await cards.start({ run: B, key: pageKey(html.replace('true', 'false')) }), GO);
   assert.match(await readFile(file, 'utf8'), /^[\x20-\x7e]*\n$/);
 });
 
@@ -136,39 +137,50 @@ async function service(t) {
     const response = await request(handler, method, path, body, options);
     return [response.status, await response.json()];
   };
-  return { ...env, handler, ask, saved: () => readJson(join(env.state, CARDS_FILE)) };
+  const [, { id }] = await ask('POST', '/open', { session: 's1', path: 'board.board.json' });
+  /** 往板上放一张网页卡片，回答起跑要带的 { file, card, key }。 */
+  const card = async (name, html) => {
+    const [status] = await ask('POST', `/files/${id}/write`, { writes: [{ op: 'set', path: `elements/${name}`, data: { type: 'html', x: 0, y: 0, w: 300, h: 200, html } }] });
+    assert.equal(status, 200);
+    return { file: id, card: name, key: pageKey(html) };
+  };
+  return { ...env, handler, ask, id, card, saved: () => readJson(join(env.state, CARDS_FILE)) };
 }
+/** 可以跑：带着地址。 */
+const went = ([status, { go, path }]) => assert.deepEqual([status, go, typeof path], [200, true, 'string']);
 
 test('服务：挂着的连接一断，刚报过到的划掉，早没声的记成卡住过', async (t) => {
-  const { handler, ask, saved } = await service(t);
+  const { handler, ask, card, saved } = await service(t);
+  const [one, two] = [await card('one', '<p>一</p>'), await card('two', '<p>二</p>')];
   const hold = async (run) => {
     const line = new AbortController();
     const response = await request(handler, 'GET', `/cards/hold/${run}`, undefined, { signal: line.signal });
     assert.equal((await response.body.getReader().read()).done, false, '一连上就有第一行');
     return line;
   };
-  assert.deepEqual(await ask('POST', '/cards/start', { run: A, key: X }), [200, GO]);
-  assert.deepEqual(await ask('POST', '/cards/start', { run: B, key: Y }), [200, GO]);
+  went(await ask('POST', '/cards/start', { ...one, run: A }));
+  went(await ask('POST', '/cards/start', { ...two, run: B }));
   const [good, stuck] = [await hold(A), await hold(B)];
   await sleep(ALIVE_MS + 50);
   assert.deepEqual(await ask('POST', '/cards/pulse', { run: A }), [200, {}]);
   good.abort();
   stuck.abort();
   await waitFor(async () => Object.keys((await saved()).runs).length === 0, '两页的都了结');
-  assert.deepEqual(Object.keys((await saved()).stuck), [Y]);
-  assert.deepEqual(await ask('POST', '/cards/start', { run: A, key: Y }), [200, HELD]);
+  assert.deepEqual(Object.keys((await saved()).stuck), [two.key]);
+  assert.deepEqual(await ask('POST', '/cards/start', { ...two, run: A }), [200, HELD]);
 });
 
 test('服务：起跑记录写不进时卡片答错误，白板照样打得开、存得下', async (t) => {
-  const { state, ask } = await service(t);
+  const { state, ask, card } = await service(t);
+  const one = await card('one', '<p>一</p>');
   await mkdir(join(state, CARDS_FILE));
-  const [status, { error }] = await ask('POST', '/cards/start', { run: A, key: X });
+  const [status, { error }] = await ask('POST', '/cards/start', { ...one, run: A });
   assert.deepEqual([status >= 500, error.code], [true, 'unavailable']);
   const [opened, { id }] = await ask('POST', '/open', { session: 's1', path: 'board.board.json' });
   assert.equal(opened, 200);
   assert.equal((await ask('GET', `/files/${id}/snapshot`))[0], 200);
   assert.equal((await ask('POST', `/files/${id}/write`, { writes: [{ op: 'delete', path: 'elements/e8' }] }))[0], 200);
-  assert.equal((await ask('POST', '/cards/start', { run: '../x', key: X }))[0], 400);
+  assert.equal((await ask('POST', '/cards/start', { ...one, run: '../x' }))[0], 400);
   assert.equal((await stat(join(state, CARDS_FILE))).isDirectory(), true);
 });
 
@@ -213,23 +225,24 @@ async function life(seed) {
       return timer;
     };
     const host = {
-      start: (body) => ask('start', body), watch: (body) => ask('watch', body), pulse: (body) => ask('pulse', body),
+      frames: 'yes',
+      start: async (body) => { const answer = await ask('start', body); return answer.go ? { go: true, url: body.key } : answer; }, watch: (body) => ask('watch', body), pulse: (body) => ask('pulse', body),
       hold: () => { page.held = true; return () => { if (page.held && live()) { page.held = false; void ask('gone', page.run); } }; },
     };
     page.starter = createStarter({
-      cards: async () => host, run: page.run,
+      host: async () => host, run: page.run,
       clock: { now: () => now, setTimeout: later, clearTimeout: (timer) => timers.delete(timer) },
       tell(key, said) {
-        if (!live()) return;
-        page.told.set(key, said);
-        if (said !== 'go') return;
+        if (!live() || !said) return;
+        page.told.set(key, said.how);
+        if (said.how !== 'go') return;
         if (bad.has(key)) {
           page.hungAt = now;
           hung.set(key, (hung.get(key) ?? 0) + 1);
         } else later(() => page.starter.loaded(key), int(1500));
       },
     });
-    for (const key of page.want) page.starter.want(key);
+    for (const key of page.want) page.starter.want(key, key, () => ({}));
     pages.push(page);
   };
   /** 页面没了。卡死的要等它没声了一阵才有人去关；好好关的，最后那句话有时到得了、有时到不了。 */

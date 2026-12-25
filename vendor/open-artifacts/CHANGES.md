@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：网页放进客户端的隔离框里跑，这一套抽成一个包
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/`（新增）、`editor-kit/package.json` | 一份网页从静态样子到跑起来的全部，不认识白板。`PageFrame.tsx`、`frame.css` 是组件和样式；`start.ts` 起跑；`still.ts` 静态样子；`boot.ts` 引导脚本和把它加进网页的办法，模块用同一份源码；`talk.ts` 口子上说的话；`guards.ts` 说得太多、不回话、跳走了怎么办；`keyboard.ts` 键盘归谁；`key.ts` 内容的指纹。`start.ts`、`still.ts` 从白板的 `elements/embed-start.ts`、`embed-still.ts` 搬来，引导脚本、几种防护从 `elements/embed.ts` 搬来。 |
+| `whiteboard-editor/src/elements/embed.ts`（删） | `srcdoc`、`EMBED_CSP`、按平台补的策略都不要了：隔离由客户端的框保证。 |
+| `whiteboard-editor/src/elements/HtmlView.tsx`、`embed-control.ts`、`elements.css`、`styles.css` | 只留白板自己的事：选中了才点得进去、键盘还给白板、缩放、停掉记在哪、状态存到哪；其余用 `PageFrame`。 |
+| `whiteboard-editor/src/elements/embed-state.ts`（新增） | 卡片存下的状态写进白板（从 `HtmlView.tsx` 分出来）。 |
+| `whiteboard-editor/src/services/{old-version,version-history,link-card}.ts`、`state/{shown-board,reset}.ts` | 看旧版本时带着版本号，卡片跑那一版的那一份；`link-card.ts` 导出打开链接的那一步。 |
+
 ## 2026-12-25：白板上几处点了没用的东西
 
 路径相对 `packages/`。
@@ -26,10 +38,10 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-editor/src/elements/embed-start.ts`（新增） | 框起不起得来只看它说没说话，不看平台版本，晚到了也变活；一张载入完才起跑下一张，跑之前先经 `cards` 能力记一笔，稳定后划掉，上次没划掉的先不跑。换白板时从头来。 |
-| `whiteboard-editor/src/elements/embed-still.ts`（新增） | 静态样子：同一份网页净化后画在影子树里，不跑脚本、不去取外面的东西，样式不漏到白板上；数出有几个外部文件没加载；链接交给系统的浏览器。用 DOMPurify 3.5.2（MPL-2.0 或 Apache-2.0，和 `markdown-editor/` 同一版），锁在 `build/package.json`，许可原文随产物放在 `licenses/`。 |
+| `editor-kit/src/frame/start.ts`（新增） | 框起不起得来只看它说没说话，晚到了也变活；一张载入完才起跑下一张，跑之前先经 `cards` 能力记一笔，稳定后划掉，上次没划掉的先不跑。换白板时从头来。 |
+| `editor-kit/src/frame/still.ts`（新增） | 静态样子：同一份网页净化后画在影子树里，不跑脚本、不去取外面的东西，样式不漏到外面；数出有几个外部文件没加载；链接交给系统的浏览器。用 DOMPurify 3.5.2（MPL-2.0 或 Apache-2.0，和 `markdown-editor/` 同一版），锁在 `build/package.json`，许可原文随产物放在 `licenses/`。 |
 | `whiteboard-editor/src/elements/HtmlView.tsx`、`elements.css` | 框活了才换上，之前和跑不起来时是静态样子；下面一行小字说为什么没在跑、有几个外部文件没加载；卡住过的带「仍要运行」。底色跟着深浅走。 |
-| `whiteboard-editor/src/elements/embed.ts` | 不再按字面拒绝整张网页（`embedRefusal`），外面的文件由策略拦；内容高过卡片时能滚，不再裁掉；没写底色的网页垫上它自己那套深浅的底。 |
+| `editor-kit/src/frame/boot.ts` | 不再按字面拒绝整张网页（原来的 `embedRefusal`）；内容高过卡片时能滚，不再裁掉；没写底色的网页垫上它自己那套深浅的底。 |
 | `whiteboard-editor/src/elements/embed-control.ts` | 没有框在跑的卡片，回车按普通元素处理。 |
 | `whiteboard-editor/src/services/viewport.ts` | 滚轮落在影子树里滚得动的内容上时归它，不带走白板。 |
 | `whiteboard-editor/src/state/reset.ts` | 卸下白板时把起跑也收掉。 |

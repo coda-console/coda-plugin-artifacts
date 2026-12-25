@@ -1,5 +1,7 @@
 // 在 Node 里载入编辑器的源码（vendor/open-artifacts）：包名指到源码；zustand 和要页面、要连宿主的几个模块换成替身。
+import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const PACKAGES = new URL('../../vendor/open-artifacts/packages/', import.meta.url);
 const ZUSTAND = `data:text/javascript,${encodeURIComponent(`export const create = () => (make) => {
@@ -32,7 +34,9 @@ export function editorSource(stubs = {}) {
         if (name === 'react') return { url: REACT, format: 'module', shortCircuit: true };
         if (name === 'zustand') return { url: ZUSTAND, format: 'module', shortCircuit: true };
         const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
-        const inside = match && `${match[1]}/src/${match[2] ?? 'index'}`;
+        // 子目录给的是它的 index（各包 package.json 的 exports 都这么写）
+        const named = match && `${match[1]}/src/${match[2] ?? 'index'}`;
+        const inside = named && existsSync(fileURLToPath(new URL(`${named}/index.ts`, PACKAGES))) ? `${named}/index` : named;
         if (match && at.has(inside)) return { url: at.get(inside), format: 'module', shortCircuit: true };
         if (match) return next(new URL(`${inside}.ts`, PACKAGES).href, context);
         if (name.startsWith('.') && context.parentURL?.startsWith(PACKAGES.href)) {

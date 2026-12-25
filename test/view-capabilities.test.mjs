@@ -3,6 +3,7 @@
 // 视图和模块怎么接见 support/view-db.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { pageKey } from '../plugin/lib/oa/board-core.mjs';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { createCapabilities, resendAsk } from '../plugin/view/host/capabilities/index.mjs';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
@@ -251,4 +252,21 @@ test('agent 能力：可用、不唤醒；Ask Agent 的请求经模块 tell 到�
   const failed = await agent.send({ text: '' });
   assert.equal(failed.status, 'failed');
   assert.match(failed.reason, /请求要有文字/);
+});
+
+test('网页卡片起跑：说清是哪个文件，记到了把服务的地址交给客户端换成框的地址；对不上时不去换', async (t) => {
+  const { db, id, buffer } = await start(t);
+  const html = '<!doctype html><p>卡片</p>';
+  await buffer.write(id, [{ op: 'set', path: 'elements/a:1', data: { type: 'html', x: 0, y: 0, w: 300, h: 200, html } }], { actor: 'person', session: 's1' });
+  const before = globalThis.window;
+  t.after(() => { globalThis.window = before; });
+  const asked = [];
+  globalThis.window = { coda: { embed: async (address) => (asked.push(address), { url: `框 ${asked.length}` }) } };
+  const { cards } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  assert.equal(cards.frames, 'yes');
+  const run = { card: 'a:1', run: 'pageaaaa', key: pageKey(html), watching: [] };
+  assert.deepEqual(await cards.start(run), { go: true, url: '框 1' });
+  assert.deepEqual(asked, [`coda-view://service/files/files/${id}/cards/a%3A1/${pageKey(html)}/index.html`]);
+  assert.deepEqual(await cards.start({ ...run, key: pageKey('别的') }), { go: false, changed: true });
+  assert.equal(asked.length, 1);
 });
