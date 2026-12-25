@@ -669,7 +669,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 网页给出去的那一份，和旁边的文件
 
-网页在隔离框里跑时（等客户端的隔离框，#632），框里的内容由模块答。这里是两块现成的函数，还没有路由用它们。
+网页在隔离框里跑时（等客户端的隔离框，#632），框里的内容由模块答。这里是几块现成的函数，还没有路由用它们。
 
 **记号**（`lib/html/stamp.mjs` 的 `stampPage(文字或 pageOf 的结果)`）：每个开始标签的标签名后面多一个 `data-coda-n="<n>"`，`n` 就是 `pageOf(text).elements[n]` 的编号，点到画面上一样东西凭它找回源文字里的哪一处。
 
@@ -686,6 +686,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 不给的：别的类型（别的网页、JSON、文本、音视频）、文件夹、点开头的名字、文件夹以外的，包括解开链接后在外面的。地址只解码一次，带 `..`、反斜杠、空段、编码过的 `/`、盘符的不给。
 - 核过路径再打开时路上不许有链接，中途换掉也读不到外面。
 - 旁边的文件没有版本记录：看网页的旧版本时，它们是现在的样子。
+
+**就地换**（`lib/html/patch.mjs` 的 `patchOf(before, after)`）：两份网页只差样式块、属性、正文的字时，回答要换的几处；一样是 `[]`；换不了是 `null`，画面整页重来。
+
+- 一处是 `{ n, tag, gap, from, to }`（字，`<style>` 的内容也算）或 `{ n, tag, name, from, to }`（属性，没有是 `null`）。`n` 是 `before` 的编号，两份结构一样，换过以后编号还对得上。`gap` 是第几段字：按带编号的下一层和注释隔开。
+- 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
+- 只有一个样式块不一样时不解析第二份，拖着调用得起。
+
+**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 
 ### 服务
 

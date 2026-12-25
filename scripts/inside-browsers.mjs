@@ -18,6 +18,7 @@ export async function chrome({ width = 800, height = 600, touch = false } = {}) 
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
       const act = async ({ type, x, y, key, by, toX, toY }) => {
         if (type === 'click') await page.click(x, y);
+        else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
         else if (type === 'move') await mouse('mouseMoved', x, y);
         else if (type === 'key') await page.key(key);
         else if (type === 'wheel') await mouse('mouseWheel', x, y, { deltaX: 0, deltaY: by });

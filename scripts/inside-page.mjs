@@ -230,6 +230,17 @@ function checks(SKIN) {
       if (document.activeElement !== document.body) fail(`点 ${press} 抢了焦点`);
       if (location.href !== href) fail('网页走掉了');
     }
+    // 按着的时候网页把它重画了
+    $('list').scrollIntoView({ block: 'center' }); await frames(2);
+    const row = box($('list').children[2]);
+    says.length = 0; heard.length = 0; tell({ kind: 'point', on: true });
+    await act({ type: 'down', x: row.x + 20, y: row.y + 12 });
+    render();
+    await act({ type: 'up', x: row.x + 20, y: row.y + 12 });
+    await until(() => heardOf('pointed')[0], 600);
+    if (heardOf('pointed')[0]?.at.words !== '事项丙 删除' || heard.length > 0) fail('按着的时候重画了', says, heard);
+    tell({ kind: 'point', on: false });
+    $('buy').scrollIntoView({ block: 'center' }); await wait(50);
     // 放手以后网页照常
     heard.length = 0;
     const buy = box($('buy'));
@@ -331,12 +342,12 @@ function checks(SKIN) {
   };
   const differ = (a, b) => Object.keys(a).filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
   /** 给每样东西都描一圈、挂个标记，看网页变没变。会自己动的网页先看它自己变不变。 */
-  window.__untouched = async (most = 400) => {
+  window.__untouched = async (most = 400, extra = []) => {
     const first = looks(); await wait(120); const second = looks();
     const moving = differ(first, second);
     const list = [...document.querySelectorAll(`[${STAMP}]`)].filter((el) => el.closest('body')).slice(-most);
     tell({ kind: 'skin', css: SKIN });
-    tell({ kind: 'marks', marks: list.flatMap((el, i) => [{ id: `r${i}`, at: at(el), look: 'ring' }, { id: `m${i}`, at: at(el), look: 'mark', text: '1' }]) });
+    tell({ kind: 'marks', marks: list.flatMap((el, i) => [{ id: `r${i}`, at: at(el), look: 'ring' }, { id: `m${i}`, at: at(el), look: 'mark', text: '1' }]).concat(extra) });
     await wait(250);
     const third = looks();
     const shown = window.__root.querySelectorAll('.ring:not([hidden]),.mark:not([hidden])').length;
@@ -458,14 +469,14 @@ function checks(SKIN) {
     if (heardOf('where').at(-1)?.select !== null) fail('清空了还报着');
     document.body.innerHTML = `<h1 ${STAMP}="${heardOf('where').length > 0 ? window.__titleN : 0}">换过的标题</h1>`; await wait(150); await frames(2);
     if (!heardOf('where').at(-1)?.select) fail('重画以后没认回来');
-    document.open(); document.write(`<!doctype html><title>x</title><body><h1 ${STAMP}="${window.__titleN}">又一份</h1><button id="b">按钮</button><script>window.late=[];addEventListener('click',(event)=>late.push(event.target.id),true)<\/script>`); document.close();
+    document.open(); document.write(`<!doctype html><title>x</title><body><h1 ${STAMP}="${window.__titleN}">又一份</h1><button id="b">按钮</button><script>window.late=[];for(const type of ['pointerdown','mousedown','pointerup','mouseup','click'])addEventListener(type,(event)=>late.push(type+' '+event.target.id),true)<\/script>`); document.close();
     await wait(300); await frames(2);
     if (!heardOf('where').at(-1)?.select) fail('document.write 以后没认回来');
     const ring = window.__root.querySelector('.ring.selected');
     if (!ring.isConnected || off(box(ring), wanted(document.querySelector('h1'), { words: true })) > 1) fail('document.write 以后圈不对');
     const said = await pointAt($('b')); await wait(30);
     if (said?.words !== '按钮') fail('document.write 以后指不了', said);
-    if (late.includes('b')) fail('document.write 以后按钮收到了点击'); // 网页的监听比我们先挂回来，听得见有一下，但点不到按钮上
+    if (late.some((one) => / ./.test(one))) fail('document.write 以后按钮收到了', late); // 网页的监听比我们先挂回来，听得见有一下，但落不到它的东西上 // 网页的监听比我们先挂回来，听得见有一下，但点不到按钮上
     return '';
   };
 

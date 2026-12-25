@@ -88,6 +88,12 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
       mouse(.mouseMoved, x, y)
       mouse(.leftMouseDown, x, y)
       after(15) { self.mouse(.leftMouseUp, x, y); self.after(15, done) }
+    case "down":
+      mouse(.leftMouseDown, x, y)
+      after(15, done)
+    case "up":
+      mouse(.leftMouseUp, x, y)
+      after(15, done)
     case "move":
       mouse(.mouseMoved, x, y)
       after(15, done)

@@ -255,6 +255,7 @@ export function inside(line: InsideLine): void {
   let timer = 0;
   let activeUntil = 0;
   let unsettled = false; // 树变过，要重新认
+  let rested = false; // 歇过一阵，外面几层的样子可能不声不响地变了
   let resolvedAt = -Infinity;
   let lastWhere = '';
   let turn = 0;
@@ -270,7 +271,7 @@ export function inside(line: InsideLine): void {
 
   /** 有没有要跟的变了：有就听着，没有就全停。 */
   function mind(): void {
-    const any = marks.size > 0 || follows.size > 0 || selected !== null || hovered !== null;
+    const any = marks.size > 0 || follows.size > 0 || selected !== null || pointing;
     if (any && !following) {
       following = true;
       finder.stale();
@@ -285,7 +286,7 @@ export function inside(line: InsideLine): void {
       for (const type of STIRS) unlisten(window, type, stir, { capture: true });
       unlisten(window, 'resize', stir);
       cancelLater(timer);
-      if (!pointing) unhang();
+      unhang();
     }
     if (any) {
       unsettled = true;
@@ -326,6 +327,8 @@ export function inside(line: InsideLine): void {
     running = false;
     if (!following) return;
     if (unsettled && now() - resolvedAt >= RESOLVE) resolve();
+    else if (rested) for (const one of placesNow()) one.clip = one.el && clipOf(one.el);
+    rested = false;
     measure();
     if (unsettled || now() < activeUntil) {
       running = true;
@@ -333,11 +336,9 @@ export function inside(line: InsideLine): void {
     } else {
       cancelLater(timer);
       timer = later(() => {
-        for (const one of placesNow()) one.clip = one.el && clipOf(one.el);
-        if (!running && following) {
-          running = true;
-          frame(tick);
-        }
+        if (running || !following) return;
+        [running, rested] = [true, true];
+        frame(tick);
       }, REST);
     }
   }
@@ -507,8 +508,10 @@ export function inside(line: InsideLine): void {
     if (pointing === on) return;
     pointing = on;
     press = null;
-    if (!following) finder.stale(); // 没有要跟的时候不听树的动静，编号重新数
     if (on) {
+      later(() => finder.copies(0), 0); // 先把编号数好，点下去不用等
+      shield.hidden = !late;
+      if (late) hang();
       crosshair ??= new Sheet();
       crosshair.replaceSync(POINTING);
       try {
@@ -518,6 +521,7 @@ export function inside(line: InsideLine): void {
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== crosshair);
       hover(null);
     }
+    mind();
   }
 
   function look(): void {
@@ -531,8 +535,8 @@ export function inside(line: InsideLine): void {
 
   function freed(): void {
     swallow = false;
-    shield.hidden = true;
-    if (!following && !pointing) unhang();
+    shield.hidden = !(pointing && late);
+    if (!following) unhang();
   }
 
   function gesture(event: Event): void {
@@ -542,7 +546,7 @@ export function inside(line: InsideLine): void {
     if (down) {
       cancelLater(freeing);
       swallow = pointing;
-      shield.hidden = true;
+      if (!late) shield.hidden = true;
     }
     if (!pointing && !swallow) {
       if (event.target !== host) return;
@@ -572,7 +576,7 @@ export function inside(line: InsideLine): void {
     if (type === 'pointerup' && press?.id === pointer.pointerId) {
       const { x, y, el } = press;
       press = null;
-      freeing = later(freed, 600); // 有的浏览器不再补点击
+      freeing = later(freed, pointer.pointerType === 'touch' ? 600 : 50); // 有的浏览器不再补点击
       if (Math.hypot(pointer.clientX - x, pointer.clientY - y) <= TAP) {
         const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
         const found = under && pick(under, x, y);
@@ -616,8 +620,11 @@ export function inside(line: InsideLine): void {
     listen(window, 'keydown', key, { capture: true });
   }
   guard();
+  /** `document.open()` 重写过：网页的监听排到了前面，按下去它先听见。指的时候挡板一直支着，至少落不到它的东西上。 */
+  let late = false;
   new Watcher(() => {
-    // `document.open()` 把监听全清了；同一个再挂一次不会变成两个。
+    late = true;
+    // 监听全清了；同一个再挂一次不会变成两个。
     guard();
     if (hearing.scroll || hearing.words) attend();
     if (following) {
