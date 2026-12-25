@@ -8,6 +8,20 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：网页卡片跑不起来时显示静态样子，卡死过的先不跑
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/elements/embed-start.ts`（新增） | 框起不起得来只看它说没说话，不看平台版本，晚到了也变活；一张载入完才起跑下一张，跑之前先经 `cards` 能力记一笔，稳定后划掉，上次没划掉的先不跑。换白板时从头来。 |
+| `whiteboard-editor/src/elements/embed-still.ts`（新增） | 静态样子：同一份网页净化后画在影子树里，不跑脚本、不去取外面的东西，样式不漏到白板上；数出有几个外部文件没加载；链接交给系统的浏览器。用 DOMPurify 3.5.2（MPL-2.0 或 Apache-2.0，和 `markdown-editor/` 同一版），锁在 `build/package.json`，许可原文随产物放在 `licenses/`。 |
+| `whiteboard-editor/src/elements/HtmlView.tsx`、`elements.css` | 框活了才换上，之前和跑不起来时是静态样子；下面一行小字说为什么没在跑、有几个外部文件没加载；卡住过的带「仍要运行」。底色跟着深浅走。 |
+| `whiteboard-editor/src/elements/embed.ts` | 不再按字面拒绝整张网页（`embedRefusal`），外面的文件由策略拦；内容高过卡片时能滚，不再裁掉；没写底色的网页垫上它自己那套深浅的底。 |
+| `whiteboard-editor/src/elements/embed-control.ts` | 没有框在跑的卡片，回车按普通元素处理。 |
+| `whiteboard-editor/src/services/viewport.ts` | 滚轮落在影子树里滚得动的内容上时归它，不带走白板。 |
+| `whiteboard-editor/src/state/reset.ts` | 卸下白板时把起跑也收掉。 |
+
 ## 2026-12-25：文件不在了时不恢复一段
 
 路径相对 `packages/`。

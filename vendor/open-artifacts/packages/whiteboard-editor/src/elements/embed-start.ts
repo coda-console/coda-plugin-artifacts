@@ -25,7 +25,7 @@ const LOAD_MS = 4000;
 /** 页面要走的那一下之后这么久不再记新的：真走了的话，晚到的一笔没人来划。毫秒。 */
 const QUIET_MS = 2000;
 /** 观察期间隔多久报一声到，毫秒。 */
-const PULSE_MS = 700;
+export const PULSE_MS = 700;
 const RETRY_MS = [1000, 3000, 10_000, 30_000];
 
 /** 一段网页的指纹：两个 53 位的哈希接起来，只用来认是不是同一份。 */
@@ -53,6 +53,7 @@ export const mayRunCode = (html: string): boolean => /<\s*(?:script|iframe|objec
 type Frames = 'asking' | 'no' | 'yes';
 export const useFrames = create<{ frames: Frames }>()(() => ({ frames: 'asking' }));
 let asked = false;
+let stopAsking = (): void => {};
 
 /** 问一次框起不起得来（一页只问一次）。 */
 export function askFrames(): void {
@@ -66,12 +67,16 @@ export function askFrames(): void {
   frame.srcdoc = `<!doctype html><script>parent.postMessage({boardEmbed:'here'},'*')</script>`;
   const hear = (event: MessageEvent): void => {
     if (event.source !== frame.contentWindow || (event.data as { boardEmbed?: unknown } | null)?.boardEmbed !== 'here') return;
-    window.removeEventListener('message', hear);
-    clearTimeout(timer);
+    stop();
     useFrames.setState({ frames: 'yes' });
-    frame.remove();
   };
   const timer = setTimeout(() => useFrames.setState({ frames: 'no' }), FRAMES_MS);
+  const stop = (): void => {
+    window.removeEventListener('message', hear);
+    clearTimeout(timer);
+    frame.remove();
+  };
+  stopAsking = stop;
   window.addEventListener('message', hear);
   document.body.append(frame);
 }
@@ -106,6 +111,8 @@ export interface Starter {
   loaded(key: string): void;
   /** 页面要走，或被收起来。 */
   leave(): void;
+  /** 这一块白板卸下了：记着的划掉，之后什么也不再做、不再说。 */
+  end(): void;
 }
 
 /** `tell(key, state)`：结果；`run`：这一页的编号。没有这项能力的宿主没处可记，回答的 `cards()` 是 null，照直跑。 */
@@ -114,11 +121,13 @@ export function createStarter({ cards, tell, clock, run }: { cards: () => Promis
   const known = new Set<string>(); // 问过、有了结果或正在等的
   const watching = new Map<string, unknown>(); // 载入完了还在观察的 → 计时
   let line: string[] = [];
-  let starting: { key: string; went: boolean; timer?: unknown } | null = null;
+  type Run = { key: string; went: boolean; timer?: unknown };
+  let starting: Run | null = null;
   let quietUntil = -Infinity;
   let last: Promise<unknown> = Promise.resolve();
   let beating = false;
   let release: (() => void) | null = null;
+  let ended = false;
 
   /** 报给模块的几句话一句接一句，先说的先到。 */
   const say = <T>(what: (host: CardsHost) => Promise<T>): Promise<T | null> => {
@@ -126,23 +135,26 @@ export function createStarter({ cards, tell, clock, run }: { cards: () => Promis
     last = said.catch(() => {});
     return said;
   };
+  const letGo = (): void => {
+    release?.();
+    release = null;
+  };
   /** 有卡片在起跑、在观察就挂着连接、隔一会儿报一声到；都稳定了就松开。 */
   const beat = async (): Promise<void> => {
     if (beating) return;
     beating = true;
     const host = await cards().catch(() => null);
+    if (ended) return;
     const again = (): void => {
       if (starting === null && watching.size === 0) {
         beating = false;
         void last.finally(() => {
-          if (beating) return;
-          release?.();
-          release = null;
+          if (!beating) letGo();
         });
         return;
       }
       host?.pulse({ run }).catch(() => {});
-      clock.setTimeout(again, PULSE_MS);
+      if (!ended) clock.setTimeout(again, PULSE_MS);
     };
     if (host) release ??= host.hold(run);
     again();
@@ -157,7 +169,7 @@ export function createStarter({ cards, tell, clock, run }: { cards: () => Promis
   }, ms);
 
   function next(): void {
-    if (starting) return;
+    if (starting || ended) return;
     const quiet = quietUntil - clock.now();
     if (quiet > 0) {
       if (line.length > 0) clock.setTimeout(next, quiet);
@@ -166,7 +178,7 @@ export function createStarter({ cards, tell, clock, run }: { cards: () => Promis
     const key = line.shift();
     if (key === undefined) return;
     const want = wanted.get(key)!;
-    const mine = { key, went: false } as NonNullable<typeof starting>;
+    const mine: Run = { key, went: false };
     starting = mine;
     const asked = clock.now();
     void beat();
@@ -228,28 +240,60 @@ export function createStarter({ cards, tell, clock, run }: { cards: () => Promis
       // 不排队：页面马上就没了。
       void cards().then((host) => host?.watch({ run, watching: [] })).catch(() => {});
     },
+    end() {
+      ended = true;
+      clock.clearTimeout(starting?.timer);
+      for (const timer of watching.values()) clock.clearTimeout(timer);
+      const nothing = watching.size === 0 && !starting;
+      watching.clear();
+      starting = null;
+      line = [];
+      if (!nothing) void say((host) => host.watch({ run, watching: [] })).catch(() => {}); // 排在还没回答的那一笔后面，不会被它盖回去
+      void last.finally(letGo);
+    },
   };
 }
 
 /** 这一页各张卡片等到了什么（指纹 → 结果）。 */
 export const useStarts = create<{ starts: ReadonlyMap<string, StartState> }>()(() => ({ starts: new Map() }));
 
-let host: CardsHost | null | undefined;
-const cards = async (): Promise<CardsHost | null> => {
-  if (host !== undefined) return host;
-  const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
-  host = ((await runtime?.use('cards').catch(() => null)) as CardsHost | null | undefined) ?? null;
-  return host;
-};
-
-export const starter = createStarter({
-  cards,
-  tell: (key, state) => useStarts.setState(({ starts }) => ({ starts: new Map(starts).set(key, state) })),
-  clock: { now: () => performance.now(), setTimeout: (callback, ms) => setTimeout(callback, ms), clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) },
-  run: Array.from({ length: 16 }, () => Math.floor(Math.random() * 36).toString(36)).join(''),
-});
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  void cards(); // 先取好：要走的那一下来不及再问
-  window.addEventListener('openartifacts:leaving', starter.leave);
+/** 给现在这块白板用的一个。能力跟着白板走：换了白板，原来那一份的请求全被掐断，所以每块各取各的。 */
+function boardStarter(): Starter {
+  let host: CardsHost | null | undefined;
+  let mine = true;
+  const made = createStarter({
+    async cards() {
+      if (host !== undefined) return host;
+      const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
+      host = ((await runtime?.use('cards').catch(() => null)) as CardsHost | null | undefined) ?? null;
+      return host;
+    },
+    tell(key, state) {
+      if (mine) useStarts.setState(({ starts }) => ({ starts: new Map(starts).set(key, state) }));
+    },
+    clock: { now: () => performance.now(), setTimeout: (callback, ms) => setTimeout(callback, ms), clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) },
+    run: Array.from({ length: 16 }, () => Math.floor(Math.random() * 36).toString(36)).join(''),
+  });
+  return {
+    ...made,
+    end() {
+      mine = false;
+      made.end();
+    },
+  };
 }
+let board: Starter | undefined;
+export const starter = (): Starter => (board ??= boardStarter());
+
+/** 白板卸下（同一页里换一块、回首页）：下一块从头来。探到过框起得来的不用再探；没探到的，那个框跟着页面一起被清掉了，下一块重新探。 */
+export function resetStarts(): void {
+  board?.end();
+  board = undefined;
+  useStarts.setState({ starts: new Map() });
+  if (useFrames.getState().frames === 'yes') return;
+  stopAsking();
+  asked = false;
+  useFrames.setState({ frames: 'asking' });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('openartifacts:leaving', () => board?.leave());

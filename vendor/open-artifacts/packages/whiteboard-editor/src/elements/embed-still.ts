@@ -103,11 +103,12 @@ function plainMedia(text: string, size: Size): string {
     });
 }
 
+const isFont = (rule: CSSRule): boolean => rule instanceof CSSFontFaceRule;
 function rewrite(holder: CSSStyleSheet | CSSGroupingRule | CSSKeyframesRule, size: Size): void {
   for (let i = holder.cssRules.length - 1; i >= 0; i -= 1) {
     const rule = holder.cssRules[i]! as CSSRule & { style?: CSSStyleDeclaration; selectorText?: string; media?: MediaList; cssRules?: CSSRuleList };
     // `:host` 会改到外面那一层；取外面字体的规则没有用。
-    const drop = /:host|::slotted/i.test(rule.selectorText ?? '') || (rule instanceof CSSFontFaceRule && [...rule.cssText.matchAll(CSS_URL)].some(([, a, b, c]) => !INLINE.test(a ?? b ?? c ?? '')));
+    const drop = /:host|::slotted/i.test(rule.selectorText ?? '') || (isFont(rule) && [...rule.cssText.matchAll(CSS_URL)].some(([, a, b, c]) => !INLINE.test(a ?? b ?? c ?? '')));
     if (drop && 'deleteRule' in holder) {
       if (!(holder instanceof CSSKeyframesRule)) holder.deleteRule(i);
       continue;
@@ -116,7 +117,7 @@ function rewrite(holder: CSSStyleSheet | CSSGroupingRule | CSSKeyframesRule, siz
       const wanted = plainSelector(rule.selectorText);
       if (wanted !== rule.selectorText) rule.selectorText = wanted;
     }
-    if (rule.style && !(rule instanceof CSSFontFaceRule)) restyle(rule.style);
+    if (rule.style && !isFont(rule)) restyle(rule.style);
     if (rule.media) {
       const wanted = plainMedia(rule.media.mediaText, size);
       if (wanted !== rule.media.mediaText) rule.media.mediaText = wanted;

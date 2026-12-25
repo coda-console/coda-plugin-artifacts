@@ -156,7 +156,7 @@ function EmbedCard({ element, title }: { element: HtmlElement; title: string }) 
   const [empty, setEmpty] = useState(false);
   useEffect(askFrames, []);
   useEffect(() => {
-    if (code && frames === 'yes') starter.want(key);
+    if (code && frames === 'yes') starter().want(key);
   }, [code, frames, key]);
 
   if (stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} />;
@@ -185,7 +185,7 @@ function EmbedCard({ element, title }: { element: HtmlElement; title: string }) 
               data-no-pan=""
               onPointerDown={(event) => event.stopPropagation()}
               onDoubleClick={(event) => event.stopPropagation()}
-              onClick={() => starter.force(key)}
+              onClick={() => starter().force(key)}
             >
               仍要运行
             </button>
@@ -378,7 +378,7 @@ function EmbedFrame({ element, title, shown, onStart, startKey }: {
     const onLoad = (): void => {
       loads += 1;
       if (loads > 1) return stop('navigated');
-      starter.loaded(startKey);
+      starter().loaded(startKey);
       up();
     };
     const onWindowBlur = (): void => {
@@ -448,7 +448,7 @@ function EmbedFrame({ element, title, shown, onStart, startKey }: {
     return () => {
       ended = true;
       clearTimeout(waiting);
-      starter.loaded(startKey);
+      starter().loaded(startKey);
       unregister();
       clearInterval(poll);
       clearInterval(beats);

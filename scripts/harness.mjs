@@ -71,6 +71,7 @@ import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
@@ -124,6 +125,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
   ...TOOLS_CHECKS,
+  // 白板里的网页卡片（harness-embed.mjs）
+  ...EMBED_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -216,6 +219,8 @@ const net = {
   streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 为真时再载入的视图里嵌不了网页，和真的客户端现在一样（harness-host.mjs 的 HOLD_FRAMES）。
+  holdFrames: false,
   // 最近 12 次写和采纳：{ to（write、commit）, at（到测试台）, answered（回答出去的时间，没回答为 null）, status, body（截到 400 字） }。检查失败时打印。
   sent: [],
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
@@ -249,6 +254,7 @@ const oaShellMessages = [];
 const bridgeCalls = {};
 let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
+const bridgeOpens = []; // 经 window.coda.open 交来的地址
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
 const viewPosts = []; // 视图经桥发给模块的消息（诊断报告等）
 let view = null;
@@ -360,7 +366,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept, holdFrames: net.holdFrames });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -391,6 +397,7 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await readBody(req));
       bridgeCalls[method] = (bridgeCalls[method] ?? 0) + 1;
       if (method === 'copy') bridgeCopies.push(params?.text ?? null);
+      if (method === 'open') bridgeOpens.push(params?.url ?? null);
       if (method === 'state') kept = params.value;
       if (method === 'post') {
         viewPosts.push(params.message);
@@ -1986,7 +1993,7 @@ try {
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
@@ -2006,6 +2013,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();

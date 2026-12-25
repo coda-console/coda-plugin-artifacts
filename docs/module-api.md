@@ -37,6 +37,7 @@ files/<文件编号>/
   deliveries.jsonl 投递记录，一行一次（第 10 节）
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
+cards.json         白板里网页卡片的起跑记录 { v: 1, runs, stuck }（第 9 节「网页卡片起跑」）。没有或坏了都当没有记录，可以删掉
 last/<散列>.json   每个会话上次打开的文件（只记一个，不分格式）{ session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（首页「连接和诊断」手动存的；启动有一步过了上限或出错时自动存的，换文件慢了或失败了也记，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
 ```
@@ -501,6 +502,25 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /image` | `{ session, path }`：绝对路径、`file://` 地址或相对工作目录的路径 | `{ name, type, size, data }`：`data` 是 base64。只认会话工作目录之内（解开链接后）、扩展名是图片（png、jpg、jpeg、gif、webp、svg、avif、bmp）、不超过 20 MB 的文件 |
 
 错误码：`invalid`（参数不对、不是图片）、`outside_workspace`、`not_found`、`too_large`，其余同第 4 节。
+
+### 网页卡片起跑
+
+白板里的网页卡片（`type: "html"`）和白板在同一条线上跑，卡片死循环时整个视图一起停，重开同一块板又会卡死。所以带脚本的卡片真的要跑之前先在模块里记一笔，**写进盘了才跑**，载入后稳定 5 秒再划掉；下次看到没划掉的先不跑，显示静态样子，等人点「仍要运行」（`plugin/lib/cards.mjs`；编辑器一侧是 `whiteboard-editor/src/elements/embed-start.ts`，经视图的 `cards` 能力，OA 契约之外，我们加的）。
+
+地址是 `coda-view://service/files/cards/…`：
+
+| 路由 | 请求 | 回答 |
+| --- | --- | --- |
+| `POST /cards/start` | `{ run, key, watching?, force? }`：页面 `run` 要跑 `key`，`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true }` 可以跑；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问 |
+| `POST /cards/watch` | `{ run, watching }`：现在在观察哪几张，空的就是划掉 | `{}` |
+| `POST /cards/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
+| `GET /cards/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
+
+- `run` 是每一页随机的编号，`key` 是网页内容的指纹，都是 8～32 个小写字母或数字，不合的报 `invalid`。内容改过算新的一张，抄到别的白板上也认得。写不进盘报 `unavailable`，卡片先不跑、自己再试，白板照常打开。
+- 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
+- 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死。
+- 框起不起得来不看平台版本：放一个只有一句脚本的框，1.5 秒内没说话就先显示静态样子，什么时候说了话就变成活的。起不来的地方不跑卡片的代码，也不记。
+- 已知限制：载入几秒后才卡死的，分不清是哪一张，同时在观察的几张下次都先不跑；载入约 5 秒以后才卡死的拦不住。观察期间连接自己断了、页面又没说一声就关掉，会多拦一次。
 
 ### 格式说明和 text 能力
 

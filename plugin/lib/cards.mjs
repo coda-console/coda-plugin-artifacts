@@ -9,6 +9,7 @@
 // - 页面关掉时来不及自己划：它的最后一句话到不了这里（客户端当场拆掉页面）。所以观察期间它隔一会儿报一声到（pulse，只记在内存里），
 //   另挂着一条连接（hold）；连接断开时刚报过到的，是好好关掉的，划掉；早就没声了的，是卡死以后被关掉的，当场转成 stuck。
 // - 连接没断、也没挂上的，一行超过 GRACE_MS 没动静就是那一页卡死了（或整个没了，没来得及划掉），转成 stuck。没到时间的别页的不下结论，让问的人等一会儿再问。
+// - 观察期间连接自己断了（模块重启、网络断了），页面随后又没来得及说一声就关掉，也会当成卡死：多拦一次，人点一下就过。
 // 文件坏了就当没有记录：宁可多跑一次，不挡着卡片。写不进盘照实报错，页面拿到错误就先不跑。
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -30,7 +31,7 @@ const kept = (value, ok) => new Map(Object.entries(isObject(value) ? value : {})
 
 /** `now`：测试用的钟。 */
 export function createCards({ state, now = () => Date.now() }) {
-  const file = join(state, CARDS_FILE);
+  const fileOf = () => join(state, CARDS_FILE);
   let queue = Promise.resolve();
   const pulses = new Map(); // 页面编号 → 最近一次报到
   const heard = (run, { at }) => Math.max(at, pulses.get(run) ?? 0);
@@ -43,7 +44,7 @@ export function createCards({ state, now = () => Date.now() }) {
   async function read() {
     let stored = null;
     try {
-      stored = JSON.parse(await readFile(file, 'utf8'));
+      stored = JSON.parse(await readFile(fileOf(), 'utf8'));
     } catch {
       // 没有文件，或读不成：当没有记录
     }
@@ -51,7 +52,7 @@ export function createCards({ state, now = () => Date.now() }) {
   }
   const write = ({ runs, stuck }) => {
     const newest = [...stuck].sort((a, b) => b[1] - a[1]).slice(0, MOST);
-    return writeAtomic(file, `${JSON.stringify({ v: 1, runs: Object.fromEntries(runs), stuck: Object.fromEntries(newest) })}\n`);
+    return writeAtomic(fileOf(), `${JSON.stringify({ v: 1, runs: Object.fromEntries(runs), stuck: Object.fromEntries(newest) })}\n`);
   };
   /** 排队做一步：先把没动静的几行转成 stuck，再交给 `step(记录)`；它回答 { value, changed }。 */
   const inTurn = (step) => {

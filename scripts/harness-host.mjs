@@ -64,10 +64,16 @@ Worker.prototype=Native.prototype;window.Worker=Worker;
 const proto=Object.getPrototypeOf(crypto);for(const key of ['randomUUID','subtle'])if(key in crypto)delete proto[key];
 if(window.isSecureContext)Object.defineProperty(window,'isSecureContext',{value:false});})();`;
 
-/** 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制）。`args` 是视图的打开参数（{ path } 等）。 */
-export function entryHtml(html, { origin, session, platform, args = null, limits = false, state = null }) {
+// 照真的客户端现在的样子：视图里再嵌的网页（srcdoc）不载入，框是空的，也不报错。__releaseFrames() 之后照常载入，当作放行了。
+const HOLD_FRAMES = `(()=>{const set=Element.prototype.setAttribute,held=[];let holding=true;
+HTMLIFrameElement.prototype.setAttribute=function(name,value){if(holding&&String(name).toLowerCase()==='srcdoc')held.push([this,value]);else set.call(this,name,value);};
+Object.defineProperty(HTMLIFrameElement.prototype,'srcdoc',{configurable:true,get(){return this.getAttribute('srcdoc')??'';},set(value){this.setAttribute('srcdoc',value);}});
+window.__releaseFrames=()=>{holding=false;for(const [frame,value] of held.splice(0))if(frame.isConnected)set.call(frame,'srcdoc',value);};})();`;
+
+/** 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制，`holdFrames` 为真时不许再嵌网页）。`args` 是视图的打开参数（{ path } 等）。 */
+export function entryHtml(html, { origin, session, platform, args = null, limits = false, state = null, holdFrames = false }) {
   const policy = VIEW_POLICY.replaceAll('coda-view:', origin);
-  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args, state }).replaceAll('</', '<\\/')}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
+  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args, state }).replaceAll('</', '<\\/')}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}${holdFrames ? `<script>${HOLD_FRAMES}</script>` : ''}`);
 }
 
 /**

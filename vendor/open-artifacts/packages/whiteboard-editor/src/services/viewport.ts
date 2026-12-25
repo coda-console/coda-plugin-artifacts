@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：人自己缩放时告诉一声（onUserZoom），底中好说现在多大。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：人自己缩放时告诉一声（onUserZoom），底中好说现在多大。影子树里滚得动的内容，滚轮也归它。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Viewport gestures and camera moves: wheel and trackpad (pan; zoom with
  * ⌘/Ctrl or a pinch, or without a key when "Scroll to zoom" is on), two-finger touch pinch, zoom steps, fitting the board
