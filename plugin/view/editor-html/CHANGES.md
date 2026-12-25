@@ -15,13 +15,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `html-editor/`（新增） | 整页打开一份 `.html` 的界面：网页占满、在客户端的隔离框里跑，外框、批注、版本叠在上面。各路怎么接见它的 `README.md`。 |
-| `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；看旧版本用的比对、放回一样、往文件里写一次（`rewrite`）；点了不是网址的链接（`linked`）。 |
-| `html-editor/src/versions.ts` | 看旧版本：和现在比时点按归我们，不一样的几样描出来、一处处走，点中一样能恢复；描不出的写一句；读不出来的盖上一句。 |
-| `html-editor/src/notices.ts`、`status.ts` | 出事的几句分两处：底边上方一直留着的只有一个位置，几路按要紧的先后说一句（上次卡住了、Coda 太旧、停了，和现在比描不出来的）；素材没载入放在名字旁，宿主有要人办的先说宿主的。 |
-| `html-editor/src/look.ts` | 看手机版：网页收成 390 宽居中，按文件记着。 |
-| `html-editor/src/links.ts` | 网页里的链接指着旁边别的文件：照 `follow-link.ts` 在本页换过去。 |
-| `editor-kit/src/frame/{boot,talk,run,still}.ts` | 点了不是网址、不是 `#…` 的链接也告诉页面一声（`link`）；白板的网页卡片不接，和以前一样不动。 |
-| `editor-kit/src/collab/text-version.ts` | 从 `markdown-editor/src/chrome/describe.ts` 搬来：文档、网页的一版「改了什么」同一句话。 |
+| `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；`PageTools` 有 `words`（选中的几个字）、`same`（两个锚说的是不是同一处）。 |
 | `editor-kit/package.json` | 导出 `./frame/inside`：框里的手说话的形状（`src/frame/inside-talk.ts`，只有类型）。 |
 
 ## 2026-12-25：网页放进客户端的隔离框里跑，这一套抽成一个包
@@ -42,13 +36,22 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `protocol/src/link-target.ts`（新）、`protocol/src/index.ts`、`protocol/package.json` | 认链接的一处纯函数：写成什么样、去哪一类（网页、`coda://`、邮箱、本页的一处、工作目录里的文件）、相对路径按哪个文件夹拼、标题和行号怎么找、人手打的字认不认成文件。白板内核、两个编辑器、批注共用。 |
+| `protocol/src/link-target.ts`（新）、`protocol/src/index.ts`、`protocol/package.json` | 认链接的一处纯函数：写成什么样、去哪一类（网页、`coda://`、邮箱、本页的一处、工作目录里的文件）、相对路径按哪个文件夹拼、标题和行号怎么找、人手打的字认不认成文件。白板内核、两个编辑器、批注共用。 手打的 `.html`、`.htm` 也算工作目录里的文件。 |
 | `runtime/src/capabilities.ts` | `links` 能力改成收认好的链接：回答要说的一句、本页要滚到的一处；换过来时带的那一处只给一次。 |
 | `editor-kit/src/follow-link.ts`（新）、`index.ts`、`package.json`、`chrome/{index,mount,styles}.ts` | 点了链接以后的几句话一处写；点链接换过来、不用宿主返回的地方，名字前面有一个「回到 X」。 |
 | `whiteboard-core/src/{links,anchors}.ts`、`text/{inline-markdown,links}.ts` | 链接卡、图片链接、文字里的链接收 `coda://`、`mailto:`、相对路径，按写的原样存。 |
 | `whiteboard-editor/src/services/{link-card,actions,clipboard,deep-links}.ts`、`elements/{links.ts,PassiveLink.tsx,CardViews.tsx,describe.ts,rich-text.ts}`、`ui/{LinkCard.tsx,selection-links.ts}`、`collab/comments.ts` | 白板上按类别打开和说明链接；链接框里手打的文件路径不补 `https://`；换过来带着元素时跳到它。 |
 | `markdown-editor/src/{preview,document,old-view}.ts(x)`、`remarks.ts`、`chrome/bar.ts`、`package.json` | 预览和旧版本里的链接照同一套：打不开的只剩字，只有网页地址写进 `href`；`#标题`、`#L12` 滚到那一处。 |
 | `editor-kit/src/collab/cds/{comment-links.ts（新）,markdown.tsx,comments.css,comments-css.ts}`、`collab/{CommentViews.tsx,CommentList.tsx,comments.ts,talk.ts}` | 批注气泡里 `[字](地址)` 和裸的 http、https、coda 地址能点，相对路径从工作目录根算；「编辑」点得到的范围 Mac 24、手机 44；「全部批注」里带一句话的那一行另起一行写全。 |
+
+## 2026-12-25：批注里自己写的话，没发给助手之前能改
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | `canEdit` 收整条批注：是人写的、还没到助手手里（`sent`）才给「编辑」。原来拿作者名和界面的叫法比，两边对不上，这个按钮从来不出现；现在按身份认。 |
+| `runtime/src/capabilities.ts` | `CommentMessage` 加 `sent`（模块照账算出，不存）、`CommentAuthor` 加可选的 `id`。 |
 
 ## 2026-12-25：白板上几处点了没用的东西
 
@@ -361,7 +364,7 @@
 | `chrome/format.ts`（新增） | 标题、粗体、列表、链接：现在是什么样、能不能点和为什么、点了改哪几个字。只看正文和语法树。改完以后别的字也跟着变的，不算成（`holds`）。 |
 | `chrome/press.ts`（新增） | 点一下变成一笔事务：先算，在改完的正文上再看一眼成没成，成了才写；单独是撤销的一步。没成说一句。 |
 | `chrome/bar.ts`（新增） | 底边、iPhone 编辑时贴着键盘的一排、贴着选中的那一条。 |
-| `chrome/describe.ts`（新增，后来搬到 `editor-kit/src/collab/text-version.ts`） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
+| `chrome/describe.ts`（新增） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
 | `main.ts` | 打开默认是预览，不再是编辑。 |
 | `styles.css` | 宽窄几档从按窗口的 `@media` 改成按文档自己多宽（容器查询）：旁边停着东西、把它挤窄了，就照窄的排。 |
 
@@ -879,7 +882,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分（拨过的一起放回原处算一遍，再各换别的取值算几遍，和哪一遍不一样的才留）。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
+| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分（拨过的一起放回原处算一遍，再各换别的取值算几遍，和哪一遍不一样的才留；后面这几遍有算不出来的、又落下了改动时记 `vague`，`tune/body.ts` 说一句）。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
 | `editor-kit/src/tune/body.ts`、`tune/dock.ts` | 停着的取值跟内容走；撤掉的采纳不写「上次采纳」。「内容变过」在拨过控件以后照样算，按着滑杆时等松手。 |
 | `runtime/src/capabilities.ts` | `Proposal.start`；`ProposalsCapability` 加 `measure`、`others`、`only`、`reverted`，`compute` 多可选的 `quiet`。 |
 | `whiteboard-editor/src/collab/proposal-panel.ts`、`chrome/tune.tsx`、`markdown-editor/src/panel.ts` | 记下人拨的是哪个控件；内容变了看一遍哪些采纳撤掉了。 |
@@ -938,4 +941,5 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/frame/boot.ts`、`talk.ts` | 隔离框里的 `localStorage`、`sessionStorage` 换成内存里的替身；报没载入的文件带上几个；报滚到哪几处，重来以后滚回去，人一动手就停。 |
 | `editor-kit/src/frame/key.ts` | 加 `wholeKey`：整个文件就是一份网页的指纹，连文件编号一起算。 |
 | `editor-kit/src/frame/start.ts` | 宿主的能力改叫 `frames`（原来叫 `cards`），卡片和整页共用。 |
-| `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。在指的时候，嵌着的网页（`iframe` 这几样）不收点按，点中的答它自己；从它上面滑照常滚，手指滑、里层滚得动时滚的是里层。 |
+| `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器加可选的 `useNotes`：卡片头下面各占一行的提示。 |

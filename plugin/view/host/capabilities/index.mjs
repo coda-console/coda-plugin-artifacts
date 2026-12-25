@@ -78,9 +78,9 @@ export const resendAsk = ({ id, session, to, delivery, signal }) => call(`files/
 /**
  * `granted`（其余的键）：给编辑器的能力，connectFile 回答的各项的 capability，按能力名放；`id`、`session`：文件编号和这一页的会话；
  * `target()`：发给 agent 时发到的会话。发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
- * `here`：{ path（开着的文件）, follow(path, fragment), arrival }，给 links.mjs。
+ * `opened`：{ path（开着的文件）, follow(path, fragment), arrival }，给 links.mjs。
  */
-export function createCapabilities({ id, session, signal, target = () => session, here = {}, ...granted }) {
+export function createCapabilities({ id, session, signal, target = () => session, opened = {}, ...granted }) {
   const ask = async (request) => {
     try {
       await call(`files/files/${id}/ask`, { session, to: target(), request: { text: request.text, title: request.title, context: request.context } }, { signal });
@@ -93,7 +93,7 @@ export function createCapabilities({ id, session, signal, target = () => session
     user: { me: async () => ({ ...OWNER }) },
     ...granted,
     // 视图的框自己跳走就回不来了，链接都经这里开。
-    links: createLinks({ session, signal, ...here }),
+    links: createLinks({ session, signal, ...opened }),
     frames: connectFrames({ id, signal }),
     localFiles: {
       async readImage(path) {

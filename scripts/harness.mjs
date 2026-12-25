@@ -216,13 +216,13 @@ const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIN
 // Mac 跑法压末尾（HOLD_OVER）：heldTails 数压过几次，releasedTails 记每次放出（{ at, by, pingsInTask }：by 为 'ping'、'event' 是被单独的写出（ping 或事件）放出，
 // 'heartbeat' 是 flushIgnored 时被心跳放出，'end' 是流结束；pingsInTask 是当作同一个宏任务接住的 ping 数）；
 // flushIgnored 为真时压住的只由心跳放出（冲刷块没起作用，之后的事件也没放出它），swallowed 数这样接住过几块；
-// transportRequests 数传输测试的请求；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
+// transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块）；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
 // holdEntry 时入口地址回答 204（浏览器不换文档，页面留在原处，模拟 Coda 客户端取消了跳回入口），heldEntries 记下挡了几次；
 // refuseForget 时 boards/forget 回答 unavailable（不交给模块，「上次打开」不变）；
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
   // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
@@ -282,6 +282,9 @@ async function serveService(req, res, url) {
   if (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/')) && net.refuseWrite) {
     net.refuseWrite = false;
     return res.writeHead(409, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'too_many_elements', message: '测试台拒收：白板最多 800 个元素' } }));
+  }
+  if (id === 'files' && /^files\/[^/]+\/comments\/edit$/.test(rest.join('/')) && net.refuseEdit) {
+    return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台丢掉了这一次改' } }));
   }
   if (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/'))) {
     net.writes.push(Date.now()); // 写请求到测试台的时间

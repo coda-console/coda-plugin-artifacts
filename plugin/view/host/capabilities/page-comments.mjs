@@ -3,11 +3,12 @@
 //   前三种都说得出在哪，原样给；只有最后一种是空串。
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
-import { anchorFrom, followAnchor, targetOf } from '../../../lib/html/anchor.mjs';
+import { anchorFrom, followAnchor, samePlace, targetOf } from '../../../lib/html/anchor.mjs';
 import { compare, partAt } from '../../../lib/html/compare.mjs';
 import { idOf, pageOf } from '../../../lib/html/page.mjs';
 import { putBack } from '../../../lib/html/put-back.mjs';
 import { labelOf } from '../../../lib/html/say.mjs';
+import { wordsIn } from '../../../lib/html/words.mjs';
 import { placedComments } from './text-comments.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -36,6 +37,17 @@ export const pageTools = Object.freeze({
   anchor(text, at) {
     const location = anchorFrom(text, at);
     return location && JSON.stringify(location);
+  },
+  /** 在 `at` 里选中的几个字 → 锚；对不上了、源码里说不清是哪几个字是 null。 */
+  words(text, at, picked) {
+    const part = wordsIn(text, at, picked);
+    const location = part && anchorFrom(text, at, part);
+    return location && JSON.stringify(location);
+  },
+  /** 两个锚说的是不是同一处。 */
+  same(text, a, b) {
+    const [one, two] = [a, b].map(readPlace);
+    return a === b || Boolean(one && two && samePlace(text, one, two));
   },
   /** 锚 → 画面上的哪一处：{ sure, at }；at 是 null 的说不出来。整份的没有哪一处。 */
   target(text, anchor) {

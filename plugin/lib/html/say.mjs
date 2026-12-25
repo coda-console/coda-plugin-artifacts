@@ -2,6 +2,7 @@
 import { oneLine } from '../text.mjs';
 import { findAnchor } from './anchor.mjs';
 import { flat, lineOf, pageOf } from './page.mjs';
+import { plainOf } from './words.mjs';
 
 const KINDS = {
   button: '按钮', a: '链接', p: '段落', li: '列表项', td: '格子', th: '格子', tr: '表格的一行', table: '表格', form: '表单', video: '视频', iframe: '嵌着的网页',
@@ -52,7 +53,7 @@ export function labelOf(text, location) {
   const drawn = seen?.trail && (kindOf(seen.trail.at(-1)?.[0] ?? '', seen.words));
   if (drawn) return blank ? `${quoted(seen.words, 30) || '脚本画出来的一块'}的空白处` : drawn === '<>' ? '脚本画出来的一块' : drawn;
   if (!was) return blank ? '整页的空白处' : '整页';
-  if (was.part) return quoted(flat(location.text.tail === undefined ? location.text.quote : `${location.text.quote}…${location.text.tail}`), 30);
+  if (was.part) return quoted(flat(plainOf(location.text.quote) + (location.text.tail === undefined ? '' : `…${plainOf(location.text.tail)}`)), 30);
   const one = findAnchor(text, location).element ?? was;
   if (isPageTag(one.tag)) return blank ? '整页的空白处' : '整页';
   if (!blank) return kindOf(one.tag, one.words);

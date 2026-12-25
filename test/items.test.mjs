@@ -158,7 +158,9 @@ test('视图看到的东西不变：线程的形状只有契约的字段，/comm
   assert.deepEqual(Object.keys(listed), ['rev', 'threads']);
   assert.deepEqual(Object.keys(listed.threads[0]).sort(), shape);
   assert.deepEqual(listed.threads[0], sent.body.thread);
-  assert.deepEqual(await env.comments.thread(env.id, thread.id), sent.body.thread);
+  // 给视图的另带照账算出来的 `sent`（到过助手手里的话），别的和模块里的一样。
+  assert.deepEqual(await env.comments.forView(env.id, await env.comments.thread(env.id, thread.id)), sent.body.thread);
+  assert.equal(sent.body.thread.messages[0].sent, true);
   assert.doesNotMatch(JSON.stringify([listed, sent.body]), /rounds|letter|versionPoint/);
 });
 

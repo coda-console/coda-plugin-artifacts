@@ -567,6 +567,8 @@ export interface DbCapability {
 export interface CommentAuthor {
   kind: 'person' | 'agent';
   name: string;
+  /** Coda Artifacts: who it is, where the host says; the module's person has none. */
+  id?: string;
 }
 
 /** People who reacted to a message with one emoji. */
@@ -584,6 +586,8 @@ export interface CommentMessage {
   at: string;
   /** ISO 8601 time of the last edit. */
   editedAt?: string;
+  /** Coda Artifacts: it has reached the agent, so its words stay as they are. Worked out by the module, not stored. */
+  sent?: boolean;
   /** Who the message asks, as the page named them (`agent` asks the agent). */
   to?: string[];
   reactions?: CommentReaction[];
@@ -1081,6 +1085,13 @@ export interface PageDifferences {
 export interface PageTools {
   /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
   anchor(text: string, at: object): string | null;
+  /**
+   * The anchor of words selected in `at` (what the hand says: the words and some of what stands on either side); `null` as in
+   * {@link anchor}, and when the source does not say which words those are (a script drew them).
+   */
+  words(text: string, at: object, picked: { text: string; before: string; after: string }): string | null;
+  /** Two anchors stand on the same place in `text`. */
+  same(text: string, a: string, b: string): boolean;
   /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
   target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
   /** Where the element with this `id` is; `null` when the text has none. */
@@ -1292,9 +1303,9 @@ export interface ProposalsCapability {
   others(id: string, control: string, inputs: ProposalInputs, rest: ProposalInputs): ReadonlyArray<ProposalInputs[string]>;
   /**
    * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
-   * settings): key by key, and in a text passage by passage.
+   * settings): key by key, and in a text passage by passage. `left`: whether any of `changes` is left out.
    */
-  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<ProposalChanges>;
+  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<{ changes: ProposalChanges; left: boolean }>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

@@ -226,8 +226,7 @@ function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClic
           // 带一句话的：说的是哪一处长了截掉，这句话留全。
           <>
             <span>{row.where.slice(0, -` · ${row.remark}`.length)}</span>
-            <span data-sep="">{' · '}</span>
-            <span>{row.remark}</span>
+            <span>{` · ${row.remark}`}</span>
           </>
         ) : (
           row.where
