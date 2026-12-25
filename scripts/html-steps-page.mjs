@@ -1,5 +1,6 @@
 // 网页编辑器的骨架：打开、在跑、改了文件跟着变、关掉收干净。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
+import { talking } from './html-talking.mjs';
 
 export function steps(h) {
   const { run, inside, until, DESK, IOS } = h;
@@ -67,37 +68,91 @@ export function steps(h) {
       },
     },
     {
-      id: 'tuck', title: 'Mac：左上、右上、底边各能收到边上再回来，网页一动不动；收着的换一份、重新打开还收着；iPhone 没有收起',
+      id: 'tuck', title: 'Mac：整套一起收、从细条一起回来，网页一动不动；人收的记着，换一份、重新打开还收着；往下滚、点进输入框自己让开，不记；在指的时候左上、右上让开，这时收起就是放下；⌘\\ 焦点在网页里也管用',
       async run() {
-        const has = (id) => run(`(() => { const node = document.querySelector('.ca-chrome [data-id="${id}"]'); return Boolean(node) && getComputedStyle(node).visibility !== 'hidden'; })()`);
-        const name = await h.open();
-        if (IOS) return void assert.deepEqual([await has('tuck-file'), await has('tuck-assistant'), await has('tuck-bar')], [false, false, false]);
-        const PARTS = [['file', '.cc-tl'], ['assistant', '.cc-tr'], ['bar', '.cc-bar']];
-        const hidden = (selector) => run(`getComputedStyle(document.querySelector('.ca-chrome ${selector}')).visibility === 'hidden'`);
+        const talk = talking(h);
+        const shows = async () => (await run("['.cc-tl', '.cc-tr', '.cc-bar', '[data-id=\"show\"]'].map((one) => { const node = document.querySelector('.ca-chrome ' + one); return node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden' ? 1 : 0; })")).join('');
+        const [ALL, AWAY, ASIDE] = ['1110', '0001', '0010'];
+        const sees = (what, want) => until(`${what}（${want}）`, async () => (await shows()) === want, 2500);
+        const stays = async (what, want) => { await h.sleep(500); assert.equal(await shows(), want, what); };
+        const pointing = () => run(`${DESK}.pointing.get().on`);
+        const wheel = async (by) => { await h.act({ type: 'wheel', x: 200, y: 420, by }); await h.sleep(350); };
+        const slash = () => h.act({ type: 'key', key: '\\', meta: true });
+        const more = '<p><input id="who" placeholder="名字"></p><div style="height:1200px">长长的一段</div>';
+        const name = await h.open(h.samplePage({ more }));
+        if (IOS) return void assert.equal((await shows())[3], '0', 'iPhone 上没有细条');
+        await sees('刚打开', ALL);
+        await talk.pointAt();
+        await talk.choose('h1', 0, talk.WORDS);
+        await talk.say('看看标题');
+        const [one] = await talk.saved(1);
+        await h.click(talk.POINT);
+        await sees('不指了', ALL);
         const size = async () => JSON.stringify([await inside('[innerWidth, innerHeight, scrollY]'), await run("(({ x, y, width, height }) => [x, y, width, height])(document.querySelector('.hp-page').getBoundingClientRect())")]);
         const before = await size();
-        for (const [part, selector] of PARTS) {
-          const at = await run(`(() => { const r = document.querySelector('.ca-chrome ${selector}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-          await h.act({ type: 'move', x: at.x - 1, y: at.y });
-          await h.act({ type: 'move', ...at });
-          await until(`${part} 长出收起那一格`, () => run(`document.querySelector('.ca-chrome [data-id="tuck-${part}"]')?.closest('.cc-grow')?.classList.contains('cc-show') === true`));
-          await h.sleep(300); // 长出来有一小段动画
-          await h.click(`.ca-chrome [data-id="tuck-${part}"]`);
-          await until(`${part} 收起了`, async () => (await hidden(selector)) && (await has(`show-${part}`)));
-        }
+        await h.click('.ca-chrome [data-id="tuck"]');
+        await sees('一起收', AWAY);
         await h.sleep(300);
         assert.equal(await size(), before, '网页没动');
-        await h.shot('三块都收着');
+        await h.shot('整套收着');
         await h.sleep(500); // 记到模块里是发出去就不等的
         await h.open(h.samplePage({ title: '另一份' }));
-        for (const [part, selector] of PARTS) assert.ok((await hidden(selector)) && (await has(`show-${part}`)), `换了一份，${part} 还收着`);
+        await sees('换了一份还收着', AWAY);
         await h.visit(name);
-        for (const [part, selector] of PARTS) assert.ok(await hidden(selector), `重新打开，${part} 还收着`);
-        for (const [part, selector] of PARTS) {
-          await h.click(`.ca-chrome [data-id="show-${part}"]`);
-          await until(`${part} 回来了`, async () => !(await hidden(selector)));
-        }
-        await h.sleep(800);
+        await sees('重新打开还收着', AWAY);
+        // 收着时助手回了一句：细条那里说
+        await h.sleep(1800); // 打开后头一阵的数不算新的
+        await h.artifact('reply', { file: name, thread: one.id, text: '看过了' });
+        const news = () => run("(() => { const node = document.querySelector('.ca-chrome [data-id=\"news\"]'); return node && !node.hidden ? node.textContent : null; })()");
+        await until('说助手回了一句', async () => (await news())?.includes('助手回了一句') === true);
+        await h.click('.ca-chrome [data-id="news"]');
+        await sees('点它整套回来', ALL);
+        await until('打开了全部批注', async () => (await h.each('[data-comment-row]')).length === 1);
+        await run(`void ${DESK}.comments.store.getState().setListOpen(false)`);
+        await h.sleep(300);
+        await h.click('.ca-chrome [data-id="tuck"]');
+        await sees('再收起', AWAY);
+        await h.click('.ca-chrome [data-id="show"]');
+        await sees('一起回来', ALL);
+        await h.sleep(500);
+        // 开始用网页：自己让开，不记
+        await h.act({ type: 'move', x: 200, y: 420 });
+        await wheel(30);
+        await stays('才滚 30', ALL);
+        await wheel(200);
+        await sees('往下滚', AWAY);
+        await inside('scrollTo(0, 0)');
+        await stays('滚回顶上不自己回来', AWAY);
+        await h.visit(name);
+        await sees('自己让开的不记', ALL);
+        await h.touch('#who');
+        await sees('点进输入框', AWAY);
+        // 焦点在网页里
+        await slash();
+        await sees('⌘\\ 放出来', ALL);
+        await slash();
+        await sees('⌘\\ 收', AWAY);
+        await slash();
+        await sees('再放出来', ALL);
+        // 在指的时候
+        await h.click('[data-id="point"]');
+        await sees('在指', ASIDE);
+        await wheel(200);
+        await stays('在指的时候滚', ASIDE);
+        await h.click('[data-id="point"]');
+        await sees('放下，回到指之前', ALL);
+        await h.click('[data-id="point"]');
+        await sees('在指', ASIDE);
+        await h.touch('.card p');
+        await until('指中了', () => run(`Boolean(${DESK}.pointing.get().picked)`));
+        await h.shot('在指，左上右上让开');
+        await h.click('.ca-chrome [data-id="tuck"]');
+        await sees('这时收起', AWAY);
+        await until('指的放下了', async () => !(await pointing()));
+        await h.click('.ca-chrome [data-id="show"]');
+        await sees('回来，不在指', ALL);
+        assert.equal(await pointing(), false);
+        await h.sleep(500);
       },
     },
     {

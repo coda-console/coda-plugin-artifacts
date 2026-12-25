@@ -1014,3 +1014,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   return controller;
 }
+
+/** 助手一共回了几句：外框收着时照它说「助手回了一句」（`chrome.assistant` 的 `comments.replies`）。 */
+export const agentReplies = (threads: readonly Pick<CommentThread, 'messages'>[]): number =>
+  threads.reduce((total, thread) => total + thread.messages.filter((message) => message.author.kind === 'agent').length, 0);

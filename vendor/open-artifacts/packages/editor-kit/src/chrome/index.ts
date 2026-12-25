@@ -115,7 +115,11 @@ export interface Block {
   tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
 }
 /** 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。 */
-export interface Assistant { tune: { count: number; fresh: boolean } | null; comments: { count: number } }
+export interface Assistant {
+  tune: { count: number; fresh: boolean } | null;
+  /** `count`：开着几条。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。 */
+  comments: { count: number; replies?: number };
+}
 
 /** 名字那一层里的版本。数据出自宿主的 history，由编辑器连「看那一版」一起交。 */
 export interface Versions { rows: { id: string; time: string; who: string; what?: string }[]; current: string | null; view(id: string | null): void }
@@ -148,18 +152,21 @@ export interface ChromeOptions {
   /** 调整停右边以后，内容至少要留多宽；留不出就停下面。全部批注不受它管。 */
   tuneKeeps?: number;
   /**
-   * 左上、右上、底边哪几块收着（只有 Mac 能收，iPhone 上不读不写），记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），人收起、放出时叫 `set`。不给就只记在内存里。
+   * 人是不是把左上、右上、底边整套收起了（只有 Mac 能收，iPhone 上不读不写），记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），
+   * 人收起、展开时叫 `set`；网页自己让开的不叫。不给就只记在内存里。
    */
-  tucked?: { get(): Tucked; set(next: Tucked): void };
+  tucked?: {
+    get(): boolean; set(next: boolean): void;
+    /** iPhone 第一次按「收起」时问：这台设备还没说过「点空白处就回来」就回答真，并记下说过了。 */
+    hint?(): boolean;
+  };
 }
 
-/** Mac 上能收到边上的三块：左上的名字、右上那几颗、底边那一条。 */
-export type Part = 'file' | 'assistant' | 'bar';
-export type Tucked = Partial<Record<Part, true>>;
 
 export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
 /** 现在开着什么。同时最多一层、一块。 */
-export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean }
+/** `away`：iPhone 上藏着。`tucked`：Mac 上整套收着；正在指的编辑器看到它变成收着就把指放下。 */
+export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean; tucked: boolean }
 /**
  * `covered`：浮着的东西压住内容元素的四边各多少（「看全部」、正文留白用它）。内容元素大小变了以后不替编辑器挪画面：
  * 订这一项的要自己把正在弄的那样东西、光标挪进看得见的地方。
@@ -203,10 +210,13 @@ export interface Chrome {
   /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
   hint(text: string, run?: () => void): void;
   /**
-   * iPhone 的藏和现（swipe.ts）。`swiped`：人的手指划过了 8px，一次手势叫一次就够，多叫不要紧。`tapped`：人点了一下空处，藏着的一起出来。
-   * `hold`：正拖着别处的滑杆。
+   * 人在怎么用内容。`swiped`：开始用了：iPhone 上是手指划过了 8px；Mac 上只有看不到手指的网页编辑器叫（往下滚过 48、点进输入框），
+   * 整套自己让开，不记。`tapped`：iPhone 上点了一下空处，藏着的一起出来；Mac 上什么也不做。`hold`：iPhone 上正拖着别处的滑杆。
+   * `aside`：Mac 上正在指的时候左上、右上让开，底边留着；放下回到之前的样子。`hold`、`aside` 在另一种设备上什么也不做。
    */
-  motion: { swiped(): void; tapped(): void; hold(held: boolean): void };
+  motion: { swiped(): void; tapped(): void; hold(held: boolean): void; aside(on: boolean): void };
+  /** Mac 上收和放（和 ⌘\ 一样）：焦点在别的框里（网页）时，那一头按的键由编辑器转到这里。iPhone 上什么也不做。 */
+  toggleTucked(): void;
   state: Watched<ChromeState>;
   layout: Watched<Layout>;
   destroy(): void;

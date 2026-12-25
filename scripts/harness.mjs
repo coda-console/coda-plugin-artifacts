@@ -1183,7 +1183,7 @@ try {
     const seen = await evaluate(viewContext, `(() => {
       const box = document.querySelector(${JSON.stringify(IOS ? '.ca-chrome [data-layer="add"]' : '.ca-chrome .cc-bar')});
       // 贴纸那一行是自己画的块，本来就横着滑，不算在内。
-      const buttons = [...box.querySelectorAll('button')].filter((node) => node.getClientRects().length && !node.closest('.cc-custom')).map((node) => {
+      const buttons = [...box.querySelectorAll('button')].filter((node) => node.getClientRects().length && !node.closest('.cc-custom, .cc-grow:not(.cc-show)')).map((node) => {
         const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
         node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const at = node.getBoundingClientRect(), hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);

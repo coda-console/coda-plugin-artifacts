@@ -2,6 +2,7 @@
 /**
  * 批注：右上的数和眼睛（藏、显批注标记）、全部批注，和贴着出的线程、留话框。
  */
+import { agentReplies } from '@openartifactsai/editor-kit';
 import type { Block, Chrome } from '@openartifactsai/editor-kit/chrome';
 import { hostCommentList, hostNear } from '@openartifactsai/editor-kit/react';
 import { boardComments, setCommentMarksHidden, useComments } from '../collab/comments.ts';
@@ -21,7 +22,7 @@ export function connectTalk(chrome: Chrome): () => void {
   const draw = (): void => {
     const { available, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
     const count = threads.filter((thread) => thread.status === 'open' && thread.messages.length > 0).length;
-    chrome.assistant({ tune: null, comments: { count } });
+    chrome.assistant({ tune: null, comments: { count, replies: agentReplies(threads) } });
     if (available !== offered) {
       offered = available;
       chrome.block('comments', available ? block : null);

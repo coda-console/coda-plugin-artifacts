@@ -16,9 +16,6 @@ const NEAR = 120;
 
 export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, panels }: Desk, remarks: Remarks): () => void {
   const view = page.place.ownerDocument.defaultView!;
-  // 外框的新收起合进来以前没有这两样，合了以后去掉问号。
-  const motion = chrome.motion as { aside?(on: boolean): void };
-  const tucked = (): boolean => (chrome.state.get() as { tucked?: boolean }).tucked === true;
   let shown = '';
   let pins: ReturnType<typeof page.pins> | null = null;
   function draw(): void {
@@ -80,9 +77,9 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
   let aside = false;
   /** 在指的时候左上、右上让开；放下回到之前的样子。 */
   const yields = (on: boolean): void => {
-    if (on !== aside) motion.aside?.(aside = on);
+    if (on !== aside) chrome.motion.aside((aside = on));
   };
-  let away = tucked();
+  let away = chrome.state.get().tucked;
   const { store } = remarks.comments;
   const stops = [
     pointing.subscribe(({ on, picked }) => {
@@ -93,9 +90,10 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
     }),
     store.subscribe(({ active }, before) => { if (active !== null && active !== before.active && !touchLayout()) grab(); }), // 点的是网页里的标记
     // 指着的时候整套收起，就是回去用网页：把指的也放下。
-    chrome.state.subscribe(() => {
-      if (tucked() && !away && pointing.get().on) pointing.point(false);
-      away = tucked();
+    chrome.state.subscribe(({ tucked }) => {
+      const now = tucked && !away;
+      away = tucked;
+      if (now && pointing.get().on) pointing.point(false);
     }),
     panels.subscribe(draw),
     remarks.spot.subscribe(() => chrome.moved()),

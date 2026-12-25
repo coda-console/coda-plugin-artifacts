@@ -82,6 +82,8 @@ export interface RemarksHost {
   page: HTMLElement;
   tools: TextTools;
   text(): string;
+  /** 正文里的一段。要这几个字时用它：`text()` 是把整篇拼成一个字符串，大文档上每个标记各拼一遍，打字就卡了。 */
+  slice(from: number, to: number): string;
   /** 模块收下了编辑器里这份字（不等写回磁盘）；等不到回答 `false`。 */
   settled(): Promise<boolean>;
   comments: CommentsCapability;
@@ -104,7 +106,7 @@ const stored = (): boolean => {
 };
 const same = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
 
-export function createRemarks({ scope, page, tools, text, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, openLink }: RemarksHost): Remarks {
+export function createRemarks({ scope, page, tools, text, slice, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, openLink }: RemarksHost): Remarks {
   const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
@@ -115,7 +117,7 @@ export function createRemarks({ scope, page, tools, text, settled, comments: cap
   /** 这条批注现在指着的字；没了回答 `null`。 */
   const wordsNow = (id: string): string | null => {
     const range = keeper.at(id);
-    return range ? text().slice(range.from, range.to) : null;
+    return range ? slice(range.from, range.to) : null;
   };
   const restore: RestorePoints = createRestorePoints({ comments: () => capability, history, useHistoryAvailable, preview, notify: (message) => toast.add(message) });
   const comments: CommentsController<string> = createComments<string>({

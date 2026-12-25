@@ -18,7 +18,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
-import { away, docChromeChecks, drag, openTunePanel } from './chrome-steps.mjs';
+import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -255,6 +255,9 @@ async function caret(found) {
     if (end < wanted.length) throw new Error('正文里没有「' + wanted + '」');
     const n = starts.findLastIndex((from) => from < end);
     getSelection().collapse(nodes[n], end - starts[n]);
+    // 当场让编辑器读到，不等浏览器晚一步才发的 selectionchange：正文刚拿回焦点时，中间来一次别处的刷新（批注存好了、别人改了），
+    // 编辑器会把原来的选区写回去，接着打的字就顶掉那时选着的几个字。
+    document.dispatchEvent(new Event('selectionchange'));
   })()`);
   await sleep(30);
 }
@@ -1760,15 +1763,11 @@ const blockOpen = () => ev(`Boolean(document.querySelector('.ca-chrome [data-blo
 const TUNE = `${ALL}('.cds-tune-block')[0]`;
 const tuneBox = () => ev(`(() => { const box = ${TUNE}?.getBoundingClientRect(); return box && { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; })()`);
 const pressMark = (id) => click(`[data-mark="${id}"]`);
-/** 手机上点过正文会把左上、右上藏起来（点一下就切换）：先叫回来。叫回来以后正文自己又滚一下会再藏一次，所以看它真的还在。 */
+/** 手机上划过以后四角藏着、停下不自己回来：照点了一下空处那样叫回来。 */
 async function corners() {
   if (!IOS) return;
-  await until('四角回来', async () => {
-    // 照手指的样子滚回顶上：脚本自己发的滚动只在抬手后 150 毫秒内算人滚的，单发一下叫不回来。
-    await ev(`(() => { const motion = window.__codaArtifacts?.chrome?.motion; motion?.finger('down', 0, 0); motion?.scrolled(0, 100); motion?.finger('up', 0, 0); })()`);
-    await sleep(200);
-    return ev(`!document.querySelector('.ca-chrome.cc-away')`);
-  });
+  await ev('window.__codaArtifacts?.chrome?.motion.tapped()');
+  await until('四角回来', () => ev(`!document.querySelector('.ca-chrome.cc-away')`));
 }
 /** 原来在标题菜单里的几项，现在各在哪。 */
 async function menu(label) {
@@ -4309,7 +4308,7 @@ check('polish-tap', '看效果时拖着选字、选中文字都不算点回正�
     // 手机上面板停在下面时外框收起切「编辑」的那一颗：切模式前先收。
     if ((await cards()).length > 0 || (IOS && await blockOpen())) await fold();
   }
-  // 点正文的那一下，手机上有时算点空白（刚滚完不到 150 毫秒的不算），四角跟着藏起来。
+  // 拖着选字算划过，手机上四角藏着。
   await corners();
   await mode('编辑');
   if (!IOS) for (const { label, dragged } of seen) assert.deepEqual(dragged, { effect: true, selected: '在前台登记' }, `${label}里拖着选字`);
@@ -4475,7 +4474,8 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   await say();
   await write('写到一半');
   // 存底隔几十毫秒一次，关页面是硬关（不走 pagehide）：等存全了再关
-  const saved = (text) => ev(`(window.coda.getState()?.words ?? []).some((one) => one.text.includes(${JSON.stringify(text)}))`);
+  // 看宿主手里的那一格，不看页面里的：页面自己记上了，发给宿主的那条消息可能还没到，这时硬关就丢了最后几个字
+  const saved = async (text) => (kept?.words ?? []).some((one) => one.text.includes(text));
   await until('存下了', () => saved('写到一半'));
   const words = () => each('[data-comment-card] textarea', '(node) => node.value');
   const parked = async () => (await markIds()).includes('parked');
@@ -4537,27 +4537,6 @@ check('panel-old-version', '开着面板去看旧版本：面板和效果都收�
   await until('拨到一半的还在', short);
   await adoptable();
   await fold();
-});
-
-if (IOS) check('swipe-room', '往下滚藏起四角以后内容变短、不能再滚：按钮自己回来；还能滚就不动', async () => {
-  const long = (n) => `# 长文\n\n${Array.from({ length: n }, (_, i) => `第 ${i + 1} 段。`).join('\n\n')}\n`;
-  const kit = { ev, until, touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }) };
-  const said = [];
-  for (const how of ['预览', '编辑']) {
-    const name = await open(long(80), { shown: null });
-    await mode(how);
-    await drag(kit, DEVICE.width / 2, DEVICE.height / 2, 0, -200);
-    await until('往下滚藏起来了', () => away(kit), 3000);
-    await writeFile(at(name), long(60));
-    await until('短了一截', async () => !(await text()).includes('第 61 段'));
-    await sleep(500);
-    assert.equal(await away(kit), true, `${how}：还能滚就出来了`);
-    await writeFile(at(name), long(3));
-    await until('短得不能滚了', async () => !(await text()).includes('第 4 段'));
-    await until('按钮自己回来', async () => !(await away(kit)), 3000);
-    said.push(how);
-  }
-  return `${said.join('、')}都回来了`;
 });
 
 // 界面外框走通的那条线（和白板共用 chrome-steps.mjs），排在最前面。

@@ -257,11 +257,13 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         const format = formatNamed(body.format ?? boardFormat.name);
         const meta = await buffer.open({ session: body.session, path: body.path, only: format });
         // 顺便告诉它哪几块收着：编辑器画第一帧就照它摆。读不出当没收着。
-        return json({ ...meta, tucked: await tucked.get(format.name) });
+        return json({ ...meta, tucked: await tucked.get(format.name), tuckHint: !(await tucked.hinted()) });
       }
       if (request.method === 'POST' && url.pathname === '/tucked') {
         const body = await readBody(request);
-        await tucked.set(formatNamed(body.format).name, body.tucked);
+        const { name } = formatNamed(body.format);
+        if (body.hinted === true) await tucked.said();
+        else await tucked.set(name, body.tucked);
         return json({});
       }
       if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request)));

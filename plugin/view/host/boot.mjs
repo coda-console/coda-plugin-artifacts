@@ -223,7 +223,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
         agents: () => comments.agents(),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
-      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked) });
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint) });
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();

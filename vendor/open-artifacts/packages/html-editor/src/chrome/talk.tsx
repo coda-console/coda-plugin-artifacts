@@ -1,5 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注：右上的数、眼睛、全部批注，和贴着出的线程、留话框。 */
+import { agentReplies } from '@openartifactsai/editor-kit';
 import type { Block, Chrome } from '@openartifactsai/editor-kit/chrome';
 import { hostCommentList, hostNear } from '@openartifactsai/editor-kit/react';
 import type { Remarks } from '../remarks.ts';
@@ -20,7 +21,7 @@ export function connectTalk(chrome: Chrome, remarks: Remarks): () => void {
   const draw = (): void => {
     const { available, listOpen, threads } = store.getState();
     const { hidden, marked } = remarks.state.get();
-    chrome.assistant({ tune: null, comments: { count: threads.filter((one) => one.status === 'open' && one.messages.length > 0).length } });
+    chrome.assistant({ tune: null, comments: { count: threads.filter((one) => one.status === 'open' && one.messages.length > 0).length, replies: agentReplies(threads) } });
     if (available !== offered) {
       offered = available;
       chrome.block('comments', available ? block : null);

@@ -86,8 +86,6 @@ test('Mac：滚了、点进输入框就让开；在指的时候滚是在找要�
   w.state.pointing = false;
   w.hear('tuck', 'swiped');
   assert.equal(w.take(), '收藏');
-  const old = hearFingers({ motion: { swiped() {}, tapped() {} } }, () => false, false);
-  old.hear({ kind: 'tuck' }); // 没有这个口子的外框：不出错
 });
 
 test('⌘\\ 不打断等着的那一秒', (t) => {

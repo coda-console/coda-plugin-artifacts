@@ -193,6 +193,7 @@
 | `editor-kit/src/collab/comments.ts`、`CommentViews.tsx`、`cds/comments.css`（连同 `comments-css.ts`）、`whiteboard-editor/src/collab/comments.ts` | 指着部件的批注，卡片标题放不下时折成两行，引的字看得见。 |
 | `editor-kit/src/collab/talk.ts`、`CommentList.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 「全部批注」里这类批注的位置单占一行，不再挤在 7 个字宽的一列里。 |
 | `whiteboard-editor/src/collab/part-label.ts`（新）、`said.ts`、`markdown-editor/src/titles.ts`（新）、`remarks.ts`、`RemarksView.tsx`、`editor-kit/src/collab/said-note.ts`、`comments.ts`、`CommentViews.tsx`、`CommentList.tsx`、`talk.ts` | 指着字的批注，标题按现在找得到的字画（存下的不改写）；字没了用存下的那句，下面只说改掉了。 |
+| `markdown-editor/src/remarks.ts`、`document.tsx` | 取批注现在指着的字只取那一段（`slice`），不把整篇拼成字符串：1 MB 的文档带 20 条批注时，打字每键主线程的活曾是平时的近四倍。 |
 | `whiteboard-editor/src/collab/say-words.ts`（新）、`say.ts`、`comments.ts`、`CommentPins.tsx` | 对几个字、对一格起一条批注：打字时的选区换成部件里的字，格子按屏上位置认；发之前等模块收下正文、锚跟一步。留话框在按下那一刻画出来并拿到焦点，然后收掉打字。 |
 | `whiteboard-editor/src/collab/say-words.ts` | 指字那一句发出去之前等正文存上，最多 10 秒，和文档里建批注一样。原来跟着那一批写的时限走，断网时要等四十多秒才说没存上。 |
 | `whiteboard-editor/src/chrome/selection.ts`、`act.ts`、`facts.ts`、`menus.ts` | 打字时选中条也出「说一句」；右键、长按一格有「在这里说一句」。 |
@@ -956,7 +957,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。它等着再交时不发新的批，之后的改动排在它后面（`flush` 有新改动在等时马上再交它，新的批紧跟着交给传输层；`retry` 也催）。要求传输层按交来的先后发：一批没送成时，跟在它后面、还没发的几批以带 `held` 的错误交回，引擎并回待发。一个请求都没发出去的批（停了同步、排队时就过了时限、不让发了；传输层在错误上标 `neverSent`）不算结果不明，同样拆回待发，改回去就抵掉。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
+| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。它等着再交时不发新的批，之后的改动排在它后面（`flush` 有新改动在等时马上再交它，新的批紧跟着交给传输层；`retry` 也催）。要求传输层按交来的先后发：一批没送成时，跟在它后面、还没发的几批以带 `held` 的错误交回，引擎并回待发。传输层说确定没写进去的批（一个请求都没发出去，或路上被明确挡下；在错误上标 `notWritten`）不算结果不明，同样拆回待发，改回去就抵掉，不拦别的改动。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
 | `live-store/src/transport.ts`、`runtime/src/capabilities.ts` | `write` 加第二个参数 `again`：这个数组交过、没有答复；能认出来的存储不能写两遍。 |
 | `whiteboard-editor/src/services/sync.ts` | 把 `again` 传给 `db.write`。 |
 
@@ -999,6 +1000,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/frame/start.ts` | 宿主的能力改叫 `frames`（原来叫 `cards`），卡片和整页共用。 |
 | `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。 |
 | `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器加可选的 `useNotes`：卡片头下面各占一行的提示。 |
+
+## 2026-12-25：没有返回箭头时，左上名字的左边不再只剩 2px
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | 名字紧贴返回箭头的那条规则只在箭头露着时生效（箭头收着时还在节点里，原来照样命中）。 |
 
 ## 2026-12-25：iPhone 上划了藏、点空处出来
 

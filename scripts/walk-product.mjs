@@ -134,7 +134,6 @@ export async function productHost({ browser, format, touch }) {
         long: () => ev(`(document.querySelector('.md-preview:not(.md-effect)').scrollTop = 0)`),
         middle: () => ev(`(document.querySelector('.md-preview:not(.md-effect)').scrollTop = 300)`),
       },
-      hide: `document.querySelector('.ca-chrome').classList.add('cc-away')`,
       async fingerprint() {
         // 等交出去的写落到文件里。
         for (let n = 0; n < 60; n += 1) {
