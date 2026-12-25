@@ -11,7 +11,7 @@
 
 - 用人的话起名：「松紧」「主次」，不是「gap 系数」。`title` 八个字以内（几块面板的名字排成一行）。同一件事接着在原来那条批注上给，新的换掉旧的；另一件事才另开。
 - `value` 是**现在的样子**：打开面板什么都不变。量不出现状的（目标版式、整体风格），用 `kit.toward` 做成 0 起步的滑块，或给 `choice` 一项「原样」。
-- **控件管的是量得出来的东西（间距、字号、颜色）就带 `start`**，让它跟着现在的内容停：`function (artifact, kit) { return { gap: kit.box('c2').x - kit.box('c1').x - kit.box('c1').w, tint: kit.element('c1').color }; }`，量不出的不写。打开时和内容每换一版都问，没拨过的控件界面保证不改任何地方。抽象的（热闹程度）不带，用 `kit.toward`。
+- **控件管的是量得出来的东西（间距、字号、颜色）就带 `start`**，让它跟着现在的内容停：`function (artifact, kit) { return { gap: kit.box('c2').x - kit.box('c1').x - kit.box('c1').w, tint: kit.element('c1').color }; }`，量不出的不写。打开时和内容每换一版都问。只拨几个时，界面只让跟着拨过的变的地方生效（按字段、文字按行、元素先后两两认），认不准归谁的保持现状。抽象的（热闹程度）不带，用 `kit.toward`。
 - 带了 `start`，`compute` 照取值写，别拿「等于 `value`」当不改（人手改过后控件停的不是 `value`）；照 `start` 的答案算应当什么都不改。函数单独放一个 `.js`：试跑加 `--start`，交时填 `startFile`。
 
 | `kind` | 字段（另有 `id`、`label`、`when?`） | 取值 |
