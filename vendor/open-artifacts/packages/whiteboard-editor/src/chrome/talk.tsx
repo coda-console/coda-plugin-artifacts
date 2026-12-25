@@ -19,9 +19,11 @@ export function connectTalk(chrome: Chrome): () => void {
     },
   };
   let offered = false;
-  const latest = (): void => {
+  const latest = (): boolean => {
     const thread = latestReplied(useComments.getState().threads);
-    if (thread) boardComments.show(thread);
+    if (!thread || boardComments.isWhole(thread)) return false;
+    boardComments.show(thread);
+    return true;
   };
   const draw = (): void => {
     const { available, listOpen, threads, showResolved, drafts, draft } = useComments.getState();

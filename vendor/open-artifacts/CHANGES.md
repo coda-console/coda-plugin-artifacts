@@ -947,4 +947,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/tuck.ts`（新增） | 收起的规矩：人收的、开始用内容自己让开的、指一处时让开的各算各的；哪几块让开、细条出不出；收着时来了什么新的、那一句怎么说。 |
 | `editor-kit/src/chrome/{mount,styles,index,state,facts,examples}.ts`、`README.md` | Mac：底边末尾一颗「收起」，按了左上、右上、底边一起让开，只留底边正中一条细条，点它或按 ⌘\ 回来；收着时来了新东西，细条变成一句；要人办的话只有那一块出来。收着时看旧版本，左上、右上自己放出来，退出以后照旧收着。「看看」只回了一句就打开那一条。iPhone：右下那一颗后面接着「收起」，和划一下是同一个藏着。记在哪由宿主给（`ChromeOptions.tucked`，一个是或否）；`Chrome.motion` 多 `aside`，多 `toggleTucked()`，`ChromeState` 多 `tucked`，`Assistant.comments` 多 `replies`、`latest`。「只能看」算一直在的话，跟着收；要人办的话挤在一起时名字先缩。 |
 | `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/chrome/{mount.ts,talk.tsx}`、`markdown-editor/src/chrome/{mount.ts,talk.tsx,editor.ts}`、`markdown-editor/src/{document.tsx,main.ts}` | 数出助手回了几句（`agentReplies`）、找出最后回话的那一条（`latestReplied`）交给外框；两个编辑器把记收没收的那一份接上。 |
-| `whiteboard-editor/src/tools/{hit,select,old-version}.ts`、`services/blank-tap.ts`、`chrome/tools.ts` | iPhone 上四角藏着时，点分区里面的空白和点空处一样：只叫回四角，不选中；标题、边框和里面的东西照旧选中。 |
+| `whiteboard-editor/src/tools/{hit,select,old-version}.ts`、`services/blank-tap.ts`、`chrome/tools.ts` | iPhone 上四角藏着时，点分区里面的空白和点空处一样：只叫回四角，不选中（边框的手指容差也算空白）；标题和里面的东西照旧选中。 |

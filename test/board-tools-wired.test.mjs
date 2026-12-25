@@ -353,7 +353,7 @@ test('随机：随手选、改、删、撤销，助手同时在改在删在锁�
   for (const one of ['选', '换颜色', 'delete', 'lock', 'duplicate', '撤销', '助手delete', '助手update']) assert.ok(count[one] >= 3, `${one} 只有 ${count[one] ?? 0} 次`);
 });
 
-test('iPhone 上四角藏着：点分区里面的空白只叫回四角，不选中；再点才选中。点它的标题、点里面的东西照旧选中，四角不出来', async (t) => {
+test('iPhone 上四角藏着：点分区里面的空白只叫回四角，不选中；再点才选中。边框也算空白；点标题、点里面的东西照旧选中，四角不出来', async (t) => {
   const w = await toolsPage(t, {
     ...START, f: { type: 'container', x: -400, y: -400, w: 300, h: 260, color: 'blue', text: '风险' },
     in: { type: 'note', x: -360, y: -320, w: 100, h: 90, color: 'yellow', text: '里面', tilt: 0 },
@@ -376,9 +376,12 @@ test('iPhone 上四角藏着：点分区里面的空白只叫回四角，不选�
   useSelection.getState().clear();
   assert.equal(tap(-340, -300), 'in', '里面的便签照旧选中');
   useSelection.getState().clear();
-  assert.equal(tap(-370, -395), 'f', '标题是字，不算空处');
+  assert.equal(tap(-370, -412), 'f', '标题是字，不算空处');
   assert.equal(w.chrome.tapped, 1, '点到东西不叫四角');
   useSelection.getState().clear();
+  assert.equal(tap(-250, -142), '', '手指容差里的边框，人看着是空白');
+  assert.equal(w.chrome.tapped, 2);
+  useSelection.getState().clear();
   assert.equal(tap(900, 900), '');
-  assert.equal(w.chrome.tapped, 2, '白板上的空处照旧');
+  assert.equal(w.chrome.tapped, 3, '白板上的空处照旧');
 });
