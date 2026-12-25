@@ -13,6 +13,9 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
   const browser = await launch(how);
   return {
     close: () => browser.close(),
+    // 浏览器没了、不答了（cdp.mjs）：`lost` 是为什么，`during` 一没就不再等。
+    get lost() { return browser.lost; },
+    during: browser.during,
     async open(address) {
       const page = await browser.page({ width, height, mobile: touch, dark, newWindow: true });
       await page.goto(address);
@@ -56,6 +59,8 @@ export async function webkit({ width = 800, height = 600 } = {}) {
     child.stdin.write(`${JSON.stringify(message)}\n`);
   });
   return {
+    lost: null,
+    during: (work) => work,
     async close() {
       child.kill();
       await rm(folder, { recursive: true, force: true });

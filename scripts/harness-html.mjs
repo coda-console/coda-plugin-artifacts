@@ -402,32 +402,36 @@ try {
   console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
   await write('first.html', samplePage());
   await h.visit('first.html');
-  for (const { id, title, run: walk } of wanted) {
+  for (const [index, { id, title, run: walk }] of wanted.entries()) {
     const began = Date.now();
     try {
       // 浏览器哪一下没回话就停在那里：说出是哪一步，别让整轮挂着。
       let late;
-      const seen = await Promise.race([walk(), new Promise((_, fail) => { late = setTimeout(() => fail(new Error(`${STEP_MS / 1000} 秒还没走完`)), STEP_MS); })]).finally(() => clearTimeout(late));
+      const seen = await Promise.race([browser.during(walk()), new Promise((_, fail) => { late = setTimeout(() => fail(new Error(`${STEP_MS / 1000} 秒还没走完`)), STEP_MS); })]).finally(() => clearTimeout(late));
       const lost = [...spilled.splice(0), ...(await h.dropped())];
       if (lost.length > 0) throw new Error(`框里说的话被当成形状不对丢掉了：\n${lost.slice(0, 5).join('\n')}`);
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
     } catch (error) {
       failed += 1;
       console.log(`✗ ${id}  ${title}\n    ${String(error.stack ?? error).split('\n').slice(0, 12).join('\n    ')}`);
+      if (browser.lost) {
+        console.log(`\n停在第 ${index + 1} 步 ${id}，后面 ${wanted.length - index - 1} 步没跑：${browser.lost.message}`);
+        break;
+      }
       await h.shot(`failed-${id}`).catch(() => {});
       await h.dropped().catch(() => {});
     }
     net.held?.release?.();
     Object.assign(net, { offline: false, held: null, lose: null, frames: 'yes', before: async () => null });
   }
-  await h.close();
+  if (!browser.lost) await h.close();
   // 断线、没有回答时浏览器自己会记一条载入失败，不算；形状不对丢掉的话每一步自己核对过了。
   const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Blocked autofocusing|Load failed|allow-same-origin|网页说的一句不合形状/.test(one));
   if (real.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);
-  } else console.log('✓ console  页面里没有没处理的错误');
-  console.log(`\n${wanted.length + 1 - failed} 项通过，${failed} 项不通过；截图在 ${SHOTS}`);
+  } else if (!browser.lost) console.log('✓ console  页面里没有没处理的错误');
+  if (!browser.lost) console.log(`\n${wanted.length + 1 - failed} 项通过，${failed} 项不通过；截图在 ${SHOTS}`);
 } catch (error) {
   failed += 1;
   console.error('测试台没跑完：', error);
