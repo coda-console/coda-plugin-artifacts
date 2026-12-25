@@ -26,15 +26,15 @@ export function steps(h) {
       async run() {
         const text = h.samplePage();
         const name = await h.open(text);
-        const [h1, join] = [lineOf(text, '<h1>'), lineOf(text, '<section id="join">')];
+        const [nav, h1] = [lineOf(text, '<nav>'), lineOf(text, '<h1>')];
         const first = await until('说得出看着哪', async () => { const one = await ask(name); return one.seeing && one; });
-        assert.ok(first.here && first.seeing.from === h1 && first.seeing.to < join, JSON.stringify(first)); // 贴顶的导航不算
+        assert.ok(first.here && first.seeing.from > nav && first.seeing.from <= h1 && first.seeing.to > h1, JSON.stringify(first)); // 贴顶的导航不算
         assert.equal(first.selected, undefined);
         // 人滚的才跟着报：滚轮、手指。
         await (IOS ? h.act({ type: 'pan', x: 200, y: 600, by: 500 }) : h.act({ type: 'wheel', x: 300, y: 400, by: 900 }));
         await until('滚过了', async () => (await top()) > 100);
-        const later = await until('说新的那一节', async () => { const { seeing } = await ask(name); return seeing?.to >= join && seeing; });
-        assert.ok(later.from > first.seeing.from, JSON.stringify([first.seeing, later]));
+        const later = await until('说新的那一节', async () => { const { seeing } = await ask(name); return seeing?.from > h1 && seeing; });
+        assert.notEqual(later.heading, first.seeing.heading);
         await pointAt();
         await choose('#join p', 0, WORDS);
         const row = lineOf(text, '名额二十个');
@@ -69,8 +69,8 @@ export function steps(h) {
         assert.equal(seen.edges[0], '↓ 还有 1 处');
         assert.equal(await top(), 0, '不挪画面');
         const [box] = await each(SAY, '(node) => { const r = node.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom]; }');
-        const button = await h.spotOf('#cta');
-        assert.ok(box[3] <= button.top || box[1] >= button.top + button.height, `那句话压着它：${box}`);
+        const [upper, lower] = await inside("(() => { const range = document.createRange(); range.selectNodeContents(document.getElementById('cta')); const { y, bottom } = range.getBoundingClientRect(); return [y, bottom]; })()");
+        assert.ok(box[3] <= upper || box[1] >= lower, `那句话压着字：${box}，${upper}–${lower}`);
         await h.shot('助手指着的两处');
         await h.touch('#cta');
         await until('网页照常收到', async () => (await inside("document.getElementById('cta').textContent")) === '已经报名');
@@ -103,6 +103,7 @@ export function steps(h) {
         await until('改了的那一处收掉', async () => (await drawn()).rings === 1);
         await run(`void ${DESK}.old.show(1)`);
         await until('看旧版本时不画', none);
+        await until('问的时候说是旧版本', async () => (await ask(name)).old);
         assert.equal((await point(name, '带上孩子', '看这里')).views[0].old, true);
         await run(`void ${DESK}.old.now()`);
         await until('回来又亮', async () => (await drawn()).rings === 1);

@@ -23,8 +23,11 @@ export interface FocusHost {
 }
 export interface Focus { dismiss(): boolean; stop(): void }
 
-/** 紫的是助手的：在选中的蓝框外面。 */
-const SKIN = '.ring[data-tone=pointed]{outline:2px solid #9333ea;outline-offset:6px;border-radius:4px;box-shadow:0 0 0 12px rgba(147,51,234,.16)}';
+/** 紫的是助手的：在选中的蓝框外面。几个字的每行各一圈，贴着字。 */
+const SKIN = `
+.ring[data-tone=pointed]{outline:2px solid #9333ea;outline-offset:6px;border-radius:4px;box-shadow:0 0 0 12px rgba(147,51,234,.16)}
+.ring.few[data-tone=pointed]{outline:none;box-shadow:none}
+.ring.few[data-tone=pointed]>i{outline:2px solid #9333ea;outline-offset:2px;border-radius:3px;box-shadow:0 0 0 7px rgba(147,51,234,.16)}`;
 
 export function createFocus({ focus, page, pointing, old, panels, layer, covered }: FocusHost): Focus {
   if (!focus) return { dismiss: () => false, stop: () => {} };
