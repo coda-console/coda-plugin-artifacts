@@ -198,7 +198,7 @@ test('程序滚到开头保持滑动隐藏', () => {
   assert.equal(state.hidden, true);
 });
 const { mountChrome } = await editorSource()('editor-kit/src/chrome/mount');
-function chromePage(touch = false, surface = 'canvas') {
+function chromePage(touch = false, surface = 'canvas', facts = { name: '', recent: [] }) {
   const doc = new EventTarget();
   const win = new EventTarget();
   doc.defaultView = win;
@@ -207,6 +207,8 @@ function chromePage(touch = false, surface = 'canvas') {
     const e = new Element(tag);
     Object.assign(e, { ownerDocument: doc, clientWidth: 800, clientHeight: 650, offsetWidth: 35, offsetHeight: 30, scrollWidth: 35, scrollLeft: 0 });
     Object.assign(e.style, { setProperty() {}, removeProperty() {} });
+    e.classes = {};
+    e.classList = { add() {}, remove() {}, toggle: (name, on) => { e.classes[name] = on; } };
     return e;
   };
   doc.createElement = make;
@@ -214,7 +216,7 @@ function chromePage(touch = false, surface = 'canvas') {
   doc.documentElement = make('html');
   const page = make('body'), content = make('article');
   page.append(content);
-  const chrome = mountChrome({ page, content, surface, file:{get:()=>({name:'',recent:[]}), subscribe:()=>()=>{}}, touch });
+  const chrome = mountChrome({ page, content, surface, file:{get:()=>facts, subscribe:()=>()=>{}}, touch });
   return { chrome, page, win, content, make };
 }
 test('画笔开层时再点放下笔，收层后再点仍拿着笔', () => {
@@ -433,4 +435,39 @@ test('触摸取消和卸载面板都释放滑杆', async () => {
   await new Promise(resolve => setTimeout(resolve, 630));
   assert.equal(chrome.state.get().away, false);
   chrome.destroy();
+});
+
+test('底边上方那一句：带一颗按钮，同一句再交不换节点，撤掉连按钮一起拿走', () => {
+  const { chrome, page } = chromePage();
+  const done = [];
+  const box = () => page.all.find((node) => node.className?.includes('cc-notice'));
+  const action = () => box().all.find((node) => node.attributes['data-id'] === 'anyway');
+  assert.equal(box().hidden, true);
+  const note = () => ({ text: '上次运行时卡住了', act: { kind: 'act', id: 'anyway', label: '仍要运行', run: () => done.push('跑') } });
+  chrome.notice(note());
+  assert.equal(box().hidden, false);
+  assert.equal(box().children[0].textContent, '上次运行时卡住了');
+  const first = action();
+  first.click();
+  chrome.notice(note());
+  assert.equal(action(), first);
+  assert.deepEqual(done, ['跑']);
+  chrome.notice({ text: '更新 Coda 后，就能在这里运行' });
+  assert.equal(action(), undefined);
+  assert.equal(box().hidden, false);
+  chrome.notice(null);
+  assert.equal(box().hidden, true);
+  chrome.destroy();
+});
+test('名字旁那一句：要人办的不跟着滑动藏，一直在的跟着藏', () => {
+  const stays = (problem) => {
+    const { chrome, page } = chromePage(true, 'canvas', { name: '露营', path: 'a.board.json', recent: [], problem });
+    const corner = page.all.find((node) => node.className?.includes('cc-tl'));
+    const value = corner.classes['cc-stay'];
+    chrome.destroy();
+    return value;
+  };
+  assert.equal(stays({ text: '没存上' }), true);
+  assert.equal(stays({ text: '网上的素材没载入', standing: true }), false);
+  assert.equal(stays(undefined), false);
 });

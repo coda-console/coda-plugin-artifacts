@@ -383,6 +383,33 @@ test('宽窄按页面宽 640；停哪看块、宽窄、弹没弹、右边有没�
   assert.equal(at({ side: true }), 'bottom');
 });
 
+test('调整停右边要给内容留够宽，留不出停下面；全部批注和弹出去的小窗不受它管', () => {
+  const at = (o) => dockOf({ block: 'tune', popped: false, wide: true, side: false, keeps: 640, ...o });
+  assert.equal(at({ width: 640 + RIGHT_WIDTH }), 'right');
+  assert.equal(at({ width: 640 + RIGHT_WIDTH - 1 }), 'bottom');
+  assert.equal(at({ width: 700, block: 'comments' }), 'right');
+  assert.equal(at({ width: 700, popped: true }), 'float');
+  assert.equal(at({ width: 700, keeps: undefined }), 'right');
+});
+
+test('停哪：随机的块、宽窄、要留的宽，和照着规矩逐条数的一样', () => {
+  const next = random(20261225);
+  for (let i = 0; i < 3000; i += 1) {
+    const width = 300 + next(1400);
+    const o = {
+      block: [null, 'tune', 'comments'][next(3)], popped: next(2) === 0, side: next(4) === 0, wide: isWide(width), width,
+      keeps: next(3) === 0 ? undefined : 200 + next(900),
+    };
+    const roomy = o.keeps === undefined || Array.from({ length: RIGHT_WIDTH }).length + o.keeps <= width;
+    let want = 'right';
+    if (o.block === null) want = 'none';
+    else if (!o.wide) want = 'bottom';
+    else if (o.popped && o.block === 'tune') want = 'float';
+    else if (o.side || (o.block === 'tune' && !roomy)) want = 'bottom';
+    assert.equal(dockOf(o), want, `第 ${i} 个：${JSON.stringify(o)}`);
+  }
+});
+
 test('让位：停右让 280，停下让块高、有底边再让那一条；弹出去不让', () => {
   assert.deepEqual(yieldOf({ dock: 'right', blockHeight: 0, bar: true, side: 0 }), { right: RIGHT_WIDTH, bottom: 0 });
   assert.deepEqual(yieldOf({ dock: 'bottom', blockHeight: 300, bar: true, side: 0 }), { right: 0, bottom: 300 + BAR_STRIP });

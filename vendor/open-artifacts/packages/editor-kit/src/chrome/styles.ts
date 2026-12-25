@@ -83,7 +83,12 @@ export const CHROME_CSS = `
 .cc-pop.cc-tight .cc-sep { margin: 0; }
 .cc-pop.cc-tight .cc-b.cc-t { padding: 0 3px; }
 .cc-hint { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); padding: 0 4px; }
-.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus { opacity: 0; pointer-events: none; }
+/* 底边上方一直留着的那一句：和一闪的那句同一处，放不下时换行。 */
+.cc-notice, .cc-touch .cc-chip.cc-notice { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); height: auto; min-height: 28px; max-width: calc(100% - var(--cc-right) - 16px); gap: 4px; padding: 0 4px; }
+.cc-touch .cc-chip.cc-notice { bottom: calc(max(68px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); min-height: 32px; }
+.cc-notice > .cc-text { min-width: 0; padding: 4px 6px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; }
+.cc-notice .cc-b { color: var(--cc-accent); }
+.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus, .cc-away .cc-notice { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
 
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
