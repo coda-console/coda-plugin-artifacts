@@ -4,13 +4,14 @@
 
 ## 接一路进来
 
-每一路导出一个 `connect…(…, desk)`，回答拆掉它的函数，在 `chrome/mount.ts` 里叫一行。它只碰外框和 `desk`（`src/desk.ts`），不去碰别路的文件：
+每一路导出一个 `connect…(…, desk)`，回答拆掉它的函数，在 `chrome/mount.ts` 里叫一行。它只碰外框和 `desk`（`src/desk.ts`），不去碰别路的文件；`mount.ts` 的 `connect(desk, { versions, remarks })` 第二个参数只给这两路自己用：
 
 | `desk.` | |
 | --- | --- |
 | `page` | 网页那个框，`src/page.ts`。**只有它碰宿主的整页能力**，见下 |
-| `pointing` | `{ on, picked }`：点按归我们还是归网页、选中了哪一处。看旧版本、开着面板不是另一种状态，要停就 `point(false)` |
+| `pointing` | `{ on, able, picked }`：点按归我们还是归网页、现在能不能指（看旧版本、没有框在跑时不能，正指着的自动停）、选中了哪一处。开着面板不是另一种状态，要停就 `point(false)`。`picked` 是 `{ id, anchor, up, more, words?, box? }`：文件变了 `anchor` 会跟着换，还是同一处的 `id` 不变。`step(±1)` 走圈，`drop()` 放下，`escape()` 一下放一样 |
 | `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`。`src/versions.ts` 交的 |
+| `panels` | 「调整」那一路 `offer({ of(锚), open(编号) })`：哪一处归哪块面板管，贴着选中的条最前面就多一颗滑杆，批注里多一张小卡片；变了换一个对象再交 |
 | `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
 | `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
 | `goto(anchor)` | 带人去某一处，说不出在哪是 `false` |
@@ -34,8 +35,9 @@
 - 文件：`open(文字?, { name?, wait? })` 写一份、换过去、等它跑起来，回答文件名；`go(name)`、`visit(name)`（整页重开）；`samplePage({ title, cards, cta, more, head, gap })` 是样张；`write`（文件在别处被改）、`disk`、`agent(name, old, new)`（助手改）、`tool`、`artifact`（助手的两组工具）、`told`（发给会话的知会）、`buffer`。
 - 等：`running()`、`showing(文字)`、`state()`、`until(说法, 问)`、`sleep`。
 - 看：`run(代码)` 在视图里算，`inside(代码)` 在网页里算，`each(选择器, 函数源码?)` 看得见的每一个（连影子树里的），`shot(名字)`；`DESK` 是页里 `desk` 的写法。
-- 动手：`click(选择器, 文字?)` 点界面，`touch(选择器, 第几个?, { fx, fy }?)` 点网页里的（被外框盖住会报），`spotOf` 只量不点，`press(x, y)`、`key(名字)`、`type(字)`、`act(…)`（按住、拖、滑，见 `scripts/inside-browsers.mjs`；手指的只有 Chrome 有）。
+- 动手：`click(选择器, 文字?)` 点界面（影子树里的也找，选择器别跨着影子树写），`touch(选择器, 第几个?, { fx, fy }?)` 点网页里的（被外框盖住会报），`spotOf` 只量不点，`press(x, y)`、`key(名字)`、`type(字)`、`act(…)`（按住、拖、滑，见 `scripts/inside-browsers.mjs`；手指的只有 Chrome 有）。
 - 第二个窗口：`second(文件名)` 开着同一份（或另一份），回答的东西和 `h` 一样，看、等、动手的几个都在那一页上；用完 `close()`。同一份刚起跑的五秒里再开，要等模块看它没卡死（最多十秒）。只有 Chrome 有，WebKit 是 `null`。
+- 指、留话的现成办法在 `scripts/html-talking.mjs`：`pointAt()`、`choose(选择器, 第几个?)`、`say(话, 发给助手?)`、`threads()`、`marks()`（网页上画着哪些标记、什么样）。画在网页上的东西在封闭的影子里，长什么样只能问 `run('__rig.sent')`：说给框里的话，各记最后一份。
 - 网：`net`（`frames`、`lose`、`before`…）、`hold(路径里的字)`、`offline(真假)`、`embeds`。
 
-三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。
+三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。分几份同时跑时各加一个 `--as=名字`，截图不打架。`shuffle` 那一步每次随便走三十下，`SEED=数字` 换一种走法。

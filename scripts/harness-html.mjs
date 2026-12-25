@@ -4,6 +4,7 @@
 //   node scripts/harness-html.mjs --webkit     系统的 WebKit（只在 macOS 上，鼠标和键盘）
 //   node scripts/harness-html.mjs --size=1200x800   换一个尺寸
 //   node scripts/harness-html.mjs --only=open,point   只跑名字以这些开头的
+//   node scripts/harness-html.mjs --as=mac-2   截图另放一处，分几份同时跑时用
 // 步骤按路分文件，这里只列有哪几份（STEPS）。一份导出 `steps(h)`，回答一串 { id, title, run }；`h` 有什么见 vendor/open-artifacts/packages/html-editor/README.md。
 // 每一步自己开一份文件（h.open），所以每步都顺带走了一次换文件。截图在 .cache/harness-html/<mac|phone|webkit>/shots/。
 // 和白板、文档的测试台不一样的一处：视图不套在宿主页里，自己就是最外层（来源照样不透明），这样两种浏览器问话的办法一样。
@@ -19,7 +20,7 @@ import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { samplePage } from './html-sample.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page'];
+const STEPS = ['page', 'point', 'together'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -29,11 +30,12 @@ const WEBKIT = process.argv.includes('--webkit');
 if (IOS && WEBKIT) throw new Error('系统的 WebKit 没有手指，--ios 只能用 Chrome');
 const ONLY = option('only')?.split(',') ?? null;
 const [width, height] = option('size')?.split('x').map(Number) ?? (IOS ? [390, 844] : [760, 700]);
-const WORK = join(ROOT, '.cache', 'harness-html', WEBKIT ? 'webkit' : IOS ? 'phone' : 'mac');
+const WORK = join(ROOT, '.cache', 'harness-html', option('as') ?? (WEBKIT ? 'webkit' : IOS ? 'phone' : 'mac'));
 const SHOTS = join(WORK, 'shots');
 const SESSION = 'harness-session';
 const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样；WebKit 没法改域名，用回环地址
 const TOTAL_MS = 1_800_000;
+const STEP_MS = 120_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* ---- 模块 ---- */
@@ -93,9 +95,12 @@ const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.
 const streams = new Set();
 let origin;
 const views = new Map(); // 开着的窗口：编号 → { opening 先打开哪一份, kept 视图最后存的那一格, hear }
-/** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句。 */
+/** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句；`rig.sent`：说给框里的话。 */
 const HOSTING = `<script>(() => {
-  const base = ORIGIN, view = VIEW, rig = window.__rig = { errors: [] };
+  const base = ORIGIN, view = VIEW, rig = window.__rig = { errors: [], sent: {} };
+  // 说给框里的话各记最后一份：画在网页上的东西在封闭的影子里，长什么样只有这里看得到。
+  const tell = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.inside?.kind) rig.sent[message.inside.kind] = message.inside; return tell.call(this, message, ...rest); };
   window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
   window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.message ?? event.reason)));
   const real = window.fetch.bind(window);
@@ -332,6 +337,7 @@ function screen() {
     await page.close();
   }
   return {
+    front: () => page.front?.(),
     run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, close, act: (what) => page.act(what),
     key: (key) => page.act({ type: 'key', key }), type: (text) => page.act({ type: 'text', text }),
   };
@@ -344,7 +350,8 @@ const h = {
   second: WEBKIT ? null : async (name) => {
     const other = screen();
     await other.visit(name);
-    return { ...h, ...other };
+    // 关了以后把原来那个窗口放回前面：后面的窗口收不到手指。
+    return { ...h, ...other, close: async () => { await other.close(); await h.front(); } };
   },
 };
 
@@ -381,7 +388,9 @@ try {
   for (const { id, title, run: walk } of wanted) {
     const began = Date.now();
     try {
-      const seen = await walk();
+      // 浏览器哪一下没回话就停在那里：说出是哪一步，别让整轮挂着。
+      let late;
+      const seen = await Promise.race([walk(), new Promise((_, fail) => { late = setTimeout(() => fail(new Error(`${STEP_MS / 1000} 秒还没走完`)), STEP_MS); })]).finally(() => clearTimeout(late));
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
     } catch (error) {
       failed += 1;

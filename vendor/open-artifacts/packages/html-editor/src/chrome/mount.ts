@@ -8,15 +8,18 @@ import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import type { Desk } from '../desk.ts';
 import { connectStatus } from '../status.ts';
 import { connectTune } from '../tune.tsx';
+import type { Remarks } from '../remarks.ts';
 import { connectVersions, type Versions } from '../versions.ts';
-import { bottomBar, type LaterChrome } from './bottom.ts';
+import { bottomBar } from './bottom.ts';
 import { connectPoint } from './point.ts';
 import { connectTalk } from './talk.tsx';
 
 export interface PageChrome {
   /** 文件叫什么，给框当标题。 */
   title(): string;
-  connect(desk: Desk, versions: Versions): void;
+  /** 浮着的东西压住网页上、下各多少。 */
+  covered(): { top: number; bottom: number };
+  connect(desk: Desk, own: { versions: Versions; remarks: Remarks }): void;
   destroy(): void;
 }
 
@@ -28,23 +31,22 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
   let stops: (() => void)[] = [];
   return {
     title: () => file.get().name,
-    connect(desk, versions) {
+    covered: () => chrome.layout.get().covered,
+    connect(desk, { versions, remarks }) {
       if (trace) trace.desk = desk;
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
       stops = [
-        connectPoint(bar, desk),
-        connectTalk(halves.talk, desk),
+        connectPoint(chrome, bar, desk, remarks),
+        connectTalk(halves.talk, remarks),
         connectTune(halves.tune, desk),
         connectVersions(chrome, desk, versions),
         connectStatus(chrome, desk),
         // 网页里按了一下、滑了一段：外框自己看不见，转告它。
         desk.page.on('heard', ({ message }) => {
           if (message.kind === 'scrolled' && message.by === 'person') chrome.motion.scrolled(message.y, message.maxY);
-          if (message.kind !== 'pressed') return;
-          const { motion }: LaterChrome = chrome;
-          if (motion.pressed) motion.pressed();
-          else if (chrome.state.get().layer !== null) chrome.close(); // 点旁边收层：那一下落在网页里，外框没看见
+          // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。
+          if (/^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
         }),
       ];
     },
