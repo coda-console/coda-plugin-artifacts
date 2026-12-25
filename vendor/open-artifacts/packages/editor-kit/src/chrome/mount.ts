@@ -1092,7 +1092,11 @@ export const mountChrome: MountChrome = (options) => {
     // 换了文件、放下了工具（点了「完成」）：四个角一起回来。
     const using = phone !== null || busy();
     const path = file.get().path;
-    if (touch && ((drawnUsing && !using) || path !== drawnPath)) finger = swipe(finger, { type: 'tapped', t: now() });
+    // 按「收起」引起的放下不算：人要的就是藏着。
+    if (touch && ((drawnUsing && !using && !pressedAway) || path !== drawnPath)) {
+      finger = swipe(finger, { type: 'tapped', t: now() });
+      pressedAway = false;
+    }
     [drawnPath, drawnUsing] = [path, using];
     // 正用着工具的那一颗是出口，不跟着藏。
     plus.classList.toggle('cc-stay', busy());
