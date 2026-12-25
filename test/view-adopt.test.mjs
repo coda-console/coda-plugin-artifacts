@@ -9,6 +9,7 @@ import { board } from '../plugin/view/host/formats/board.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
+import { gates } from './support/gates.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
 
 const format = await board.proposal();
@@ -47,7 +48,7 @@ const update = (id, patch) => ({ op: 'update', path: `elements/${id}`, patch });
 async function setup(t, compute = GAP) {
   const env = await baselineEnv(t);
   const { proposal } = await env.call('propose', { file: FILE, at: 'e3', title: '拉开', controls: [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 5, step: 0.5, value: 1 }], compute });
-  const held = new Map();
+  const held = gates((path, end) => path.endsWith(end));
   const failing = new Set();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
@@ -56,8 +57,9 @@ async function setup(t, compute = GAP) {
     init.signal?.addEventListener('abort', () => controller.abort());
     const refused = [...failing].find((part) => path.includes(part));
     if (refused) return new Response(JSON.stringify({ error: { code: 'unavailable', message: '测试里读不到' } }), { status: 503 });
+    const gate = held.arrive(path, init.signal);
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
-    await [...held].find(([end]) => path.endsWith(end))?.[1];
+    await gate.after();
     return answer;
   };
   const net = {
@@ -66,15 +68,11 @@ async function setup(t, compute = GAP) {
       failing.add(part);
       return () => failing.delete(part);
     },
-    hold(end) {
-      const gate = Promise.withResolvers();
-      held.set(end, gate.promise);
-      return () => (held.delete(end), gate.resolve());
-    },
+    hold: (end) => held.hold(end),
   };
   let close = async () => {};
   t.after(async () => {
-    for (const end of held.keys()) held.delete(end);
+    held.open();
     await close();
     globalThis.fetch = realFetch;
   });

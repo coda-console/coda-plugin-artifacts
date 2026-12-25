@@ -332,28 +332,32 @@ test('占住的位置：之后做的、撤销的、重做的都不动；中间�
 
 /* ---------- 几笔采纳重叠、改绑的贴纸、重读期间的先后 ---------- */
 
-for (const later of [false, true]) {
-  test(`两块面板先后采纳，回执${later ? '倒着' : '按先后'}到：先撤掉后采纳的`, async (t) => {
+// `slow`：第一笔写成了、改动也到了这一页，回答却等第二笔的闸挂上了才出模块。扣住的只能是它自己的闸，不是后挂的那个。
+for (const later of [false, true]) for (const slow of [false, true]) {
+  test(`两块面板先后采纳，回执${later ? '倒着' : '按先后'}到${slow ? '，第一笔的出模块就晚了' : ''}：先撤掉后采纳的`, { timeout: 20_000 }, async (t) => {
     const set = (id, text) => `(inputs) => (inputs.times > 1 ? [{ op: "update", path: "elements/${id}", patch: { text: "${text}" } }] : [])`;
     const env = await adoptPage(t, { compute: set('a', '第一笔'), second: set('b', '第二笔'), elements: BOARD });
     const view = await env.open();
     const texts = async () => (await view.quiet(), [(await env.docs())['elements/a'].text, (await env.docs())['elements/b'].text]);
     const answers = [];
     const adoptions = [];
+    const second = Promise.withResolvers();
+    if (slow) env.linger(second.promise);
     for (const [id, text] of [['a', '第一笔'], ['b', '第二笔']]) {
       if (id === 'b') view.swap();
       await view.turn(2);
       answers.push(env.hold('/commit'));
+      if (id === 'b') second.resolve();
       adoptions.push(view.adopt());
       await waitFor(() => view.shown().elements.find((one) => one.id === id).text === text, `${text}到了编辑器`);
       await env.sleep(20);
     }
     assert.equal(view.places(), 2);
-    for (const index of later ? [1, 0] : [0, 1]) {
+    for (const [turn, index] of (later ? [1, 0] : [0, 1]).entries()) {
       answers[index]();
       await adoptions[index];
+      assert.equal(view.places(), 1 - turn, '放一笔只到一笔');
     }
-    assert.equal(view.places(), 0);
     assert.deepEqual(await texts(), ['第一笔', '第二笔']);
     view.undo();
     assert.deepEqual(await texts(), ['第一笔', '便签']);

@@ -14,6 +14,7 @@ import { textTools } from '../../plugin/view/host/capabilities/text-comments.mjs
 import { nodeSpawn } from '../../plugin/skills/board/scripts/node-spawn.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { loadLib, startEnv } from './env.mjs';
+import { gates } from './gates.mjs';
 import { editorSource } from './editor.mjs';
 import { headlessEditor } from './headless-markdown.mjs';
 import { waitFor, workspaceOf } from './mock-coda.mjs';
@@ -37,8 +38,8 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
   const made = await env.call('propose', { file: FILE, at: anchor, title: '长短', controls, compute, ...(start ? { start } : {}) });
   // 面板清单（shelf）要批注清单：这里只有放面板的那一条，一直开着。
   const comments = { list: async () => [{ id: made.thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} };
-  const held = new Map();
-  const early = new Map();
+  const held = gates((path, part) => path.includes(part));
+  const early = gates((path, part) => path.includes(part));
   const refused = new Set();
   const calls = [];
   const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
@@ -54,8 +55,8 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
     const controller = new AbortController();
     init.signal?.addEventListener('abort', () => controller.abort());
     const ask = (signal) => env.handler(new Request(`http://service/${path}`, { method: init.method, body: init.body }), { caller: { local: true }, signal });
-    const waiting = [...early].find(([part]) => path.includes(part))?.[1];
-    if (waiting && waiting.skip-- <= 0) await waiting.gate;
+    const gate = held.arrive(path, init.signal);
+    await early.arrive(path, init.signal).before();
     if (out && path.endsWith('/commit')) {
       if (out.commits === 'written') await ask(controller.signal);
       if (out.commits === 'late') out.late ??= () => ask(new AbortController().signal);
@@ -71,7 +72,7 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
       losing.delete(lost);
       throw new TypeError('断开');
     }
-    await [...held].find(([part]) => path.includes(part))?.[1];
+    await gate.after();
     return answer;
   };
   const net = {
@@ -89,17 +90,9 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
         deliver: () => mine.late(),
       };
     },
-    hold(part) {
-      const gate = Promise.withResolvers();
-      held.set(part, gate.promise);
-      return () => (held.delete(part), gate.resolve());
-    },
+    hold: (part) => held.hold(part),
     /** 扣住请求，先别交给模块。`skip`：头几个照常放过去。 */
-    holdBefore(part, skip = 0) {
-      const gate = Promise.withResolvers();
-      early.set(part, { gate: gate.promise, skip });
-      return () => (early.delete(part), gate.resolve());
-    },
+    holdBefore: (part, skip = 0) => early.hold(part, { before: true, skip }),
     refuse(part) {
       refused.add(part);
       return () => refused.delete(part);
@@ -107,8 +100,8 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
   };
   let close = async () => {};
   t.after(async () => {
-    held.clear();
-    early.clear();
+    held.open();
+    early.open();
     await close();
     globalThis.fetch = realFetch;
   });
