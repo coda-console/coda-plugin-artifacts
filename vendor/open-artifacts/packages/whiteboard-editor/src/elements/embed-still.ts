@@ -133,7 +133,7 @@ function restyle(style: CSSStyleDeclaration): void {
 const BASE = `
 :host { all: initial; display: block; position: absolute; inset: 0; contain: strict; container-type: size; user-select: none; -webkit-user-select: none; }
 ca-scroll { display: block; height: 100%; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
-ca-html { display: block; box-sizing: border-box; min-height: 100%; color-scheme: light; color: CanvasText; font: 16px/normal serif; }
+ca-html { display: flow-root; box-sizing: border-box; min-height: 100%; color-scheme: light; color: CanvasText; font: 16px/normal serif; }
 ca-body { display: block; }
 input, textarea, select, button { pointer-events: none !important; }`;
 

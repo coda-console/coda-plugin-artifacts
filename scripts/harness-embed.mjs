@@ -92,13 +92,13 @@ export async function embedChecks(h) {
         bad: all.filter((node) => /^(script|iframe|object|embed|link|style|meta|base)$/.test(node.localName)).map((node) => node.localName),
         on: all.flatMap((node) => [...node.attributes].filter(({ name, value }) => /^on/i.test(name) || /javascript:|leak/i.test(value) || name === 'autofocus' || name === 'action').map(({ name }) => node.localName + ' ' + name)),
         css: /leak|@import/.test(sheets), pictures: [...root.querySelectorAll('img[src]')].map((node) => node.id),
-        ran: window.__leak ?? null, back: getComputedStyle(html).backgroundColor, big: [getComputedStyle(big).fontSize, getComputedStyle(big).letterSpacing, big.offsetWidth],
+        ran: window.__leak ?? null, top: html.getBoundingClientRect().top - root.host.getBoundingClientRect().top, back: getComputedStyle(html).backgroundColor, big: [getComputedStyle(big).fontSize, getComputedStyle(big).letterSpacing, big.offsetWidth],
         spilled: [document.documentElement, document.querySelector('.wb-surface'), document.querySelector('.ca-chrome')].map((node) => getComputedStyle(node).outlineWidth).includes('7px'),
         focus: document.activeElement?.closest('.wb-html') !== null,
         fetched: performance.getEntriesByType('resource').filter(({ name }) => /leak/.test(name)).map(({ name }) => name),
       };
     })()`);
-    same(left, { bad: [], on: [], css: false, pictures: ['inline'], ran: null, back: 'rgb(1, 2, 3)', big: ['32px', '3px', 169], spilled: false, focus: false, fetched: [] }, '替身里剩下的');
+    same(left, { bad: [], on: [], css: false, pictures: ['inline'], ran: null, top: 0, back: 'rgb(1, 2, 3)', big: ['32px', '3px', 169], spilled: false, focus: false, fetched: [] }, '替身里剩下的');
     same(h.requests.slice(asked).filter((path) => /leak/.test(path)), [], '向插件自己的地址要过');
     same(await saved(), { runs: {}, stuck: {} }, '起不来的地方不碰记录');
     await shot('网页卡片-起不来');
