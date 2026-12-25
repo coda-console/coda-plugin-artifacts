@@ -99,7 +99,7 @@ function world(...texts) {
   const notices = createNotices((note) => { w.notes.push(note?.text ?? null); });
   // 先后和 chrome/mount.ts 里的一样。
   const panels = createPanels();
-  const offs = [connectPoint(chrome, { point() {} }, { page, pointing, old: versions, panels }, remarks), connectVersions(chrome, { page, caps: { history } }, versions, notices)];
+  const offs = [connectPoint(chrome, { point() {} }, { page, pointing, old: versions, panels, pointed: { dismiss: () => { const { lit } = w; w.lit = false; return lit === true; } } }, remarks), connectVersions(chrome, { page, caps: { history } }, versions, notices)];
   const stop = () => { for (const off of offs.toReversed()) off(); };
   const n = (id) => pageOf(w.texts[versions.get().n === null ? w.texts.length - 1 : versions.get().n - 1]).elements.find((one) => one.attrs.some(([name, value]) => name === 'id' && value === id)).n;
   return Object.assign(w, {
@@ -266,6 +266,8 @@ test('Esc 一下放一样：层、气泡、点中的、不比了，最后回到�
   await settle();
   assert.deepEqual([w.versions.get().n, w.shown().text], [null, w.texts[1]]);
   assert.equal(w.key(), false);
+  w.lit = true; // 助手指着的几处排在最后
+  assert.deepEqual([w.key(), w.lit, w.key()], [true, false, false]);
 });
 
 test('还没读到就按 Esc：回到现在，迟到的那一版不换上来；正走去第一处时按的，不会又选中', async () => {

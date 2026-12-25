@@ -1875,4 +1875,6 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 **三、模块一侧**：格式适配器交 `focusForAgent({ seeing, selected }, documents)`，把上面两样换成助手看得懂的话（白板的元素摘要、文档的行号和标题）；内容一律从模块自己的文档里取，不信页面报来的字。指的那几处用批注、提议已有的 `anchorFor`、`anchorPaths`、`anchorTouched`，不另交。
 
-以后接的：网页（`.html`）的内容在隔离框里，`look` 和 `box` 要由框里的引导脚本报出来，`near` 和 `edge` 都放在框外盖着它的那一层；参数页没有滚动的画布，`seeing` 说开着哪一组，`box` 是那一行控件，`vertical` 为真。
+网页（`.html`）的内容在隔离框里，几样都由框里的手说（`vendor/open-artifacts/packages/html-editor/src/focus.ts`）：眼前露着哪几样（`seen`，停下来以后每行看三处、看十二行，粘在屏幕上的导航不算）换成源码的行；选着的是指中的那一处，没在指就是网页里选中的几个字；圈画在框里跟着滚，那句话和边上那几条在框外盖着它的那一层；点在哪由 `pressed` 的 `at` 说，转给 `Pointed.tap(x, y, away)`。没有框在跑（停着、上次卡住、客户端太旧）时 `seeing` 是空的，指着的也画不出来，跑起来再亮。
+
+以后接的：参数页没有滚动的画布，`seeing` 说开着哪一组，`box` 是那一行控件，`vertical` 为真。

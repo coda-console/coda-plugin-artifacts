@@ -133,11 +133,11 @@ test('框里说的话：缺了东西、不认得的不收', () => {
   const rect = { x: 0, y: 0, width: 1, height: 1 };
   const at = { n: 3, words: '甲', tag: 'p', drawn: true, rect, size: [1, 1], wide: 1200, trail: [['li', 0, 2]], near: [1, '甲 乙'] };
   for (const good of [{ kind: 'ready' }, { kind: 'pointed', at }, { kind: 'where', select: null, places: [{ id: 'a', rect }, { id: 'b', rect: null }] }, { kind: 'patched', id: 1, ok: false },
-    { kind: 'down' }, { kind: 'swiped' }, { kind: 'pressed', on: 'empty' }, { kind: 'pressed', on: 'unsure' }, { kind: 'words', at: null, text: '', before: '', after: '' },
+    { kind: 'down' }, { kind: 'swiped' }, { kind: 'pressed', at: [3, 4.5], on: 'empty' }, { kind: 'pressed', on: 'unsure' }, { kind: 'seen', at: [0, 12] }, { kind: 'seen', at: [] }, { kind: 'words', at: null, text: '', before: '', after: '' },
     { kind: 'pointed', at: { ...at, spot: [0.5, 1], empty: true, beside: { tag: 'a', words: '' } } }, { kind: 'ring', at, up: 1, more: true }, { kind: 'ring', at: null, up: 0, more: false }, { kind: 'pressed' },
     { kind: 'tuck' }, { kind: 'escape' }, { kind: 'where', select: { ...rect, spot: { x: 1, y: 2, taken: false } }, places: [{ id: 'a', rect: { ...rect, spot: null } }] }]) assert.equal(readInside(good), good);
   for (const bad of [null, 'ready', {}, { kind: 'press' }, { kind: 'pointed', at: { ...at, n: '3' } }, { kind: 'pointed', at: { ...at, trail: [['li']] } }, { kind: 'where', select: null, places: [{ id: 'a' }] },
-    { kind: 'pressed', on: 'link' }, { kind: 'mark', id: 'a', rect: null },
+    { kind: 'pressed', on: 'link' }, { kind: 'pressed', at: [1] }, { kind: 'seen' }, { kind: 'seen', at: ['1'] }, { kind: 'seen', at: Array(201).fill(1) }, { kind: 'mark', id: 'a', rect: null },
     { kind: 'pointed', at: { ...at, size: [1] } }, { kind: 'pointed', at: { ...at, wide: undefined } }, { kind: 'pointed', at: { ...at, empty: true } }, { kind: 'pointed', at: { ...at, spot: [0.5] } }, { kind: 'pointed', at: { ...at, beside: 'a' } },
     { kind: 'ring', at, up: 1 }, { kind: 'where', select: { ...rect, spot: { x: 1, y: 2 } }, places: [] }]) assert.equal(readInside(bad), undefined);
 });

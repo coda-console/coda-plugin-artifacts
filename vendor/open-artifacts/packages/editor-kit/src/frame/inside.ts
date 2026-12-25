@@ -21,7 +21,7 @@ import {
   Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, gapAt, halt, hold, insertBefore, isConnected, isElement,
   isText, later, listen, localName, matches, mute, nextSibling, now, outer, parentNode, root, setAttr, shadowOf, styleOf, textContent, unlisten, visible, within, wordsBox, scrollBy,
 } from './inside-dom.ts';
-import { createFinder, flat, wordsOf } from './inside-find.ts';
+import { createFinder, flat, stampOf, wordsOf } from './inside-find.ts';
 import { createPatcher } from './inside-patch.ts';
 import { beneath, choose, isPiece, rings, type Layer, type Thing } from './inside-pick.ts';
 
@@ -47,6 +47,9 @@ const YIELD = 48;
 const BESIDE = 16;
 /** 找旁边最近的，最多看这么多个。 */
 const SEEK = 800;
+/** 眼前露着哪几样：从上到下看几行，每行三处；停下来多久再看，毫秒。 */
+const ROWS = 12;
+const GLANCE = 200;
 /** 一帧里最多看几个标记有没有被别的盖住。 */
 const COVERS = 8;
 /** 看这几个最多花多久，毫秒：大网页上看一个要零点几毫秒。至少看一个。 */
@@ -920,14 +923,14 @@ export function inside(line: InsideLine): void {
   function used(event: Event): void {
     const { type } = event;
     if (type === 'pointerdown' && (event as PointerEvent).pointerType !== 'touch' && (event as PointerEvent).isPrimary) {
-      line.say({ kind: 'pressed' });
+      line.say({ kind: 'pressed', at: [(event as PointerEvent).clientX, (event as PointerEvent).clientY] });
       const at = event.composedPath()[0] as HTMLElement;
       if (matches(at, 'input,textarea,select') || at.isContentEditable) line.say({ kind: 'swiped' });
     }
     if (type !== 'touchend' || !finger || finger.swept || (event as TouchEvent).touches.length > 0) return;
-    const { at, first } = finger;
+    const { at, first, x, y } = finger;
     const on = now() - at > 500 || picked() ? undefined : finger.on; // 选着的字，浏览器接着就会放掉
-    later(() => line.say({ kind: 'pressed', ...(on ? { on: event.defaultPrevented || first.defaultPrevented ? 'unsure' : on } : {}) }), 0);
+    later(() => line.say({ kind: 'pressed', at: [x, y], ...(on ? { on: event.defaultPrevented || first.defaultPrevented ? 'unsure' : on } : {}) }), 0);
   }
   /** 手指按下、划开。浏览器接管了滚动也照样来，指针事件那时就断了。 */
   function fingers({ type, touches, changedTouches: [one] }: TouchEvent, first: Event): void {
@@ -1009,7 +1012,7 @@ export function inside(line: InsideLine): void {
 
   /* ---- 惯性、选中的字：外面要了才听 ---- */
 
-  const hearing = { words: false, press: false };
+  const hearing = { words: false, press: false, seen: false };
   /** 人滑的还在滚，到这时为止：这时按一下是刹车。 */
   let personUntil = -Infinity;
   let touched = -Infinity;
@@ -1021,6 +1024,7 @@ export function inside(line: InsideLine): void {
 
   function person(event: Event): void {
     if (!event.isTrusted) return;
+    glance();
     touched = now();
     if (/^(?:touchmove|wheel|keydown)$/.test(event.type)) {
       personUntil = touched + 150;
@@ -1030,6 +1034,7 @@ export function inside(line: InsideLine): void {
 
   const scrolling = (): Element => document.scrollingElement ?? root(document)!;
   function scrolled({ target }: Event): void {
+    glance();
     // 只看主要滚的那一块：整个网页，或占了大半个画面的一层。自己一直在滚的跑马灯不算。
     const el = target === document ? scrolling() : target as Element;
     if (target !== document && el.clientWidth * el.clientHeight < (window.innerWidth * window.innerHeight) / 2) return;
@@ -1041,6 +1046,27 @@ export function inside(line: InsideLine): void {
       down = 0;
       line.say({ kind: 'swiped' });
     }
+  }
+
+  let glancing = 0;
+  let seen = '';
+  /** 停下来以后看一遍眼前露着哪几样。还在载入就过一会儿再看。 */
+  function glance(): void {
+    cancelLater(glancing);
+    if (!hearing.seen) return;
+    glancing = later(() => {
+      const at = new Set<number>();
+      for (let i = 0; i < ROWS * 3; i += 1) {
+        let el = elementsAt((window.innerWidth * ((i % 3) * 2 + 1)) / 6, (window.innerHeight * (Math.floor(i / 3) + 0.5)) / ROWS).find((one) => one !== host) ?? null;
+        if (!el || floats(el)) continue;
+        while (el && stampOf(el) < 0) el = outer(el);
+        if (el) at.add(stampOf(el));
+      }
+      const next = `${[...at]}`;
+      if (next !== seen) line.say({ kind: 'seen', at: [...at] });
+      seen = next;
+      if (document.readyState !== 'complete') glance();
+    }, GLANCE);
   }
 
   function selecting(): void {
@@ -1198,7 +1224,9 @@ export function inside(line: InsideLine): void {
         skin.textContent = message.css;
         return stir();
       case 'listen':
-        [hearing.words, hearing.press] = [message.words, message.press === true];
+        [hearing.words, hearing.press, hearing.seen] = [message.words, message.press === true, message.seen === true];
+        seen = '';
+        glance();
         return attend();
       default:
         return undefined;

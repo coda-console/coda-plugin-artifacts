@@ -112,6 +112,9 @@
 | `html-editor/src/tune.tsx`、`panel.ts` | 网页的「调整」：试着看、采纳、角上的小滑杆、贴着选中那条和批注小卡片打开面板（经 `desk.panels`；选中的和面板管的地方套着也算，`PageTools.relation`）；小滑杆和批注标记一样跟着眼睛（`desk.eye`）；管整个网页的面板角上气泡和小滑杆都不画（`PageTools.wholePage`）；调整停右边要给网页留够 640。 |
 | `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；`PageTools` 有 `words`（选中的几个字）、`same`（两个锚说的是不是同一处）；看旧版本用的比对、放回一样、往文件里写一次（`rewrite`）；点了不是网址的链接（`linked`）。 |
 | `html-editor/src/versions.ts` | 看旧版本：和现在比时点按归我们，不一样的几样描出来、一处处走，点中一样能恢复；描不出的写一句；读不出来的盖上一句。Esc 一下放一样（点中的、在比着、回到现在），接在 `chrome/point.ts` 那一串的最后；贴着选中的那一条只有一个位置，`point.ts` 只清自己放上去的。 换不了的分开说：没有这一样了、分不清哪一处是它、会动到旁边的；点中时底边也说，不只写在悬停提示里。 |
+| `html-editor/src/focus.ts` | 焦点：眼前露着的行、选着的一处或几个字报给模块；助手指着的几处圈在网页上（框里画圈，那句话在框外）。Esc 排在最后收它。 |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | `listen` 多一样 `seen`：人停下来以后说眼前露着哪几样；`pressed` 带上按在哪里（`at`）。 |
+| `editor-kit/src/focus/pointed.ts` | 加 `tap`：内容在另一个框里的，点了哪里由编辑器转告；`cornersAway` 也交出去。 |
 | `html-editor/src/notices.ts`、`status.ts` | 出事的几句分两处：底边上方一直留着的只有一个位置，几路按要紧的先后说一句（上次卡住了、Coda 太旧、停了，和现在比描不出来的）；素材没载入放在名字旁，宿主有要人办的先说宿主的。 |
 | `html-editor/src/look.ts` | 看手机版：网页收成 390 宽居中，按文件记着。 |
 | `html-editor/src/links.ts` | 网页里的链接指着旁边别的文件：照 `follow-link.ts` 在本页换过去。 |

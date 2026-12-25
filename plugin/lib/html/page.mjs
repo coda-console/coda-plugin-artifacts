@@ -125,6 +125,15 @@ export function pageOf(text, grow = treeOf) {
   return page;
 }
 
+/** 这几样（第几个开始标签）写在第几行到第几行；一样都没有回答 null。里面还装着别的，只算它的开始标签：露着的多半只是它的一角。 */
+export function linesOf(text, numbers) {
+  const page = pageOf(text);
+  const asked = new Set(numbers);
+  const ones = page.elements.filter((one) => asked.has(one.n));
+  if (ones.length === 0) return null;
+  return { from: lineOf(page, Math.min(...ones.map((one) => one.start))), to: lineOf(page, Math.max(...ones.map((one) => (one.kids.length > 0 ? one.tagEnd : one.end))) - 1) };
+}
+
 /** 位置在第几行（从 1 起）。 */
 export function lineOf(page, position) {
   let low = 0;

@@ -74,6 +74,8 @@ export interface Page {
   pins(moved: () => void): { placed(): { few: boolean; rect: Placed }[]; stop(): void };
   /** 点按归我们、还给网页。 */
   point(on: boolean): void;
+  /** 没在指的时候也报：选中了哪几个字（`words`），眼前露着哪几样（`seen`）。 */
+  attend(): void;
   /** 从 `at` 往外第 `up` 圈是什么；`shown` 是照哪一份文字答的。没有在跑的框、认不出、框撤下了是 `null`。 */
   ring(at: Target, up: number): Promise<{ at: Described; up: number; more: boolean; shown: PageShown } | null>;
   /** 滚到看得见，`top`、`bottom` 是没挪的时候上下被盖住多少。滚不过去是 `false`；说滚好了的时候，各处的位置已经是新的。 */
@@ -277,6 +279,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       return { placed: () => at, stop: placing.stop };
     },
     point: (on) => set('point', { kind: 'point', on }),
+    attend: () => set('listen', { kind: 'listen', words: true, press: true, seen: true }),
     ring: (at, up) => new Promise((done) => {
       rings.push(done);
       if (ask({ kind: 'ring', at, up })) return;

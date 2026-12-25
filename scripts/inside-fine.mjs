@@ -559,7 +559,7 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     const press = async (px, py) => { says.length = 0; heard.length = 0; await act({ type: 'click', x: px, y: py }); await wait(80); return heardOf('pressed').length; };
     if (await press(x, y) !== 0) fail('没说要听就不报');
     tell({ kind: 'listen', words: false, press: true });
-    if (await press(x, y) !== 1 || heard.filter(([type]) => type === 'click').length !== 1 || JSON.stringify(heardOf('pressed')[0]) !== '{"kind":"pressed"}') fail('按了网页一下', says, heard);
+    if (await press(x, y) !== 1 || heard.filter(([type]) => type === 'click').length !== 1 || JSON.stringify(heardOf('pressed')[0]) !== JSON.stringify({ kind: 'pressed', at: [x, y] })) fail('按了网页一下', says, heard);
     says.length = 0; $('join').click(); $('join').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' })); await wait(50);
     if (heardOf('pressed').length > 0) fail('网页自己发的不算');
     if (await press(mx, my) !== 0 || heardOf('mark').length !== 1) fail('点标记不算按网页', says);

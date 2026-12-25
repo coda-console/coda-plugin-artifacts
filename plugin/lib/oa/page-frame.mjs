@@ -48,7 +48,9 @@ function readInside(data) {
       case "tuck":
         return true;
       case "pressed":
-        return it.on === void 0 || it.on === "empty" || it.on === "unsure";
+        return maybe(it.at, isPair) && (it.on === void 0 || it.on === "empty" || it.on === "unsure");
+      case "seen":
+        return listOf(it.at, isNumber);
       case "pointed":
         return isDescribed(it.at);
       case "ring":

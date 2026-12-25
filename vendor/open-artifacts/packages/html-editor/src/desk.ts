@@ -45,6 +45,8 @@ export interface Old extends Watched<{ n: number | null }> {
 export interface PanelSource {
   of(anchor: string): string | null;
   open(id: string): void;
+  /** 开着的那块叫什么。 */
+  title?(): string | null;
 }
 export interface Panels extends Watched<{ source: PanelSource | null }> {
   /** 变了再交一次（换一个对象），贴身条照新的画。 */
@@ -59,6 +61,8 @@ export interface Desk {
   old: Old;
   comments: CommentsController<string>;
   panels: Panels;
+  /** 助手指着的几处（`focus.ts`）。Esc 没有别的可放的了才轮到它：收掉，回答有没有。 */
+  pointed: { dismiss(): boolean };
   /** 右上眼睛的开关：`hidden` 是人不想看到标记。只读：开关归批注那一路。 */
   eye: Watched<{ hidden: boolean }>;
   caps: { comments: CommentsCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; text: TextCapability | null; agent: AgentCapability | null; links: LinksCapability | null };

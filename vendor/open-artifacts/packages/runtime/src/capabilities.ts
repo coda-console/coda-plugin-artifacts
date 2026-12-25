@@ -1175,6 +1175,8 @@ export interface PageTools {
   partAt(old: string, n: number, parts: readonly number[]): number;
   /** The present text with the element numbered `n` of the old one put back; `was` is what it takes the place of. */
   putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'gone' | 'unsure' | 'tangled' };
+  /** The lines of `text` these elements (by the number of their start tag) are written on; `null` when none is there. */
+  lines(text: string, numbers: readonly number[]): { from: number; to: number } | null;
   /** What it is called, in a few words. */
   label(text: string, anchor: string): string;
   /** The anchor after the text changed. */

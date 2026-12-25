@@ -10,6 +10,7 @@ import { toast } from '@openartifactsai/ui';
 import { createElement } from 'react';
 import { mountPageChrome } from './chrome/mount.ts';
 import { createPanels, type Desk } from './desk.ts';
+import { createFocus } from './focus.ts';
 import { mountOver } from './over.tsx';
 import { openPage } from './page.ts';
 import { createPointing } from './pointing.ts';
@@ -26,8 +27,10 @@ function mount(container: HTMLElement, scope: string): () => void {
   place.className = 'hp-page';
   const over = container.ownerDocument.createElement('div');
   over.className = 'hp-over';
-  container.append(place, over);
-  void connectHost(['page', 'text', 'comments', 'history', 'links', 'agent', 'proposals'], null).then(({ caps }) => {
+  const spots = container.ownerDocument.createElement('div');
+  spots.className = 'hp-over';
+  container.append(place, spots, over);
+  void connectHost(['page', 'text', 'comments', 'history', 'links', 'agent', 'proposals', 'focus'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.page) throw new Error('宿主没有给这份网页。');
     const notify: Desk['notify'] = (message) => void toast.add(message);
@@ -36,15 +39,17 @@ function mount(container: HTMLElement, scope: string): () => void {
     const pointing = createPointing({ page, old: versions, notify });
     const panels = createPanels();
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
-    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
+    const focus = createFocus({ focus: caps.focus, page, pointing, old: versions, panels, layer: spots, covered: chrome.covered });
+    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
     remarks.start();
-    stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, pointing.stop, page.close];
+    stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, focus.stop, pointing.stop, page.close];
   });
   return () => {
     mounted = false;
     chrome.destroy();
     for (const stop of stops) stop();
     place.remove();
+    spots.remove();
     over.remove();
   };
 }

@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createFocus, focusFor, MAX_SAY } from '../plugin/lib/focus.mjs';
+import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failure } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
@@ -443,4 +444,29 @@ test('路由和工具用同一份', async (t) => {
   await env.page(env.id, 'a');
   await env.call('point', { file: FILE, at: 'e3' });
   assert.ok(focusFor(env.buffer).current(env.id).point);
+});
+
+test('网页：看着哪说成源码的行和哪一节，选着的和批注列表一样的键；指着的跟着元素走，改了哪一处收哪一处', async (t) => {
+  const env = await start(t);
+  const page = '<!doctype html>\n<body>\n<h1>周末</h1>\n<p>先报名，名额二十个，满了就不再收。</p>\n<h2>日程</h2>\n<p>周六<b>上午</b>到营地，自己带水和帐篷。</p>\n</body>\n';
+  await writeFile(join(env.workspace, 'a.html'), page);
+  const { id } = await env.buffer.open({ session: 's1', path: 'a.html' });
+  const view = await env.page(id, 'v-page');
+  const [{ location }] = [htmlFormat.anchorFor(['周六'], new Map([['text/body', { text: page }]]))];
+  await view.say({ seeing: { from: 5, to: 6 }, selected: location });
+  const [one] = (await env.call('focus', {})).open;
+  assert.deepEqual(one.seeing, { from: 5, to: 6, heading: '日程' });
+  assert.deepEqual([one.selected.quote, one.selected.from, one.selected.to], ['周六', 6, 6]);
+  assert.match(one.selected.where, /^第 6 行/);
+  await view.say({ selected: { whole: true, view: { at: [0.5, 0.5], of: [700, 900], wide: 700, empty: true } } });
+  assert.equal((await env.call('focus', {})).open[0].selected.quote, '整页的空白处');
+  for (const selected of [{ element: { tag: 'p' } }, { whole: true }, { whole: true, view: 3 }, { text: 1 }]) {
+    await view.say({ selected });
+    assert.equal((await env.call('focus', {})).open[0].selected, undefined, JSON.stringify(selected));
+  }
+  assert.equal((await env.call('point', { file: 'a.html', at: ['先报名', '自己带水'] })).shown, true);
+  await env.person(id, edit(page.replace('<h1>', '<p>先看这里</p>\n<h1>')));
+  assert.equal((await env.lit(id)).spots.length, 2, '没碰到的跟着挪');
+  await env.person(id, edit(page.replace('先报名', '先交钱')));
+  assert.deepEqual((await env.lit(id)).spots.map((spot) => spot.label), ['「自己带水」']);
 });

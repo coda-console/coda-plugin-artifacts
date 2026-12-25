@@ -149,8 +149,8 @@ export type InsideHears =
   | { kind: 'settle' }
   /** 描边和标记的样式文字。认的名字见 inside.ts。 */
   | { kind: 'skin'; css: string }
-  /** 要不要报选中的字、报人按了网页一下、手指按下和划过。 */
-  | { kind: 'listen'; words: boolean; press?: boolean }
+  /** 要不要报选中的字；报人按了网页一下、手指按下和划过；报眼前露着哪几样（要了先说一次）。 */
+  | { kind: 'listen'; words: boolean; press?: boolean; seen?: boolean }
   /** 人正在外框的输入框里写：网页这时叫 `focus()`、`select()` 不起作用，不然后面的字会打进网页。写完了说一声 `on: false`（`writing.ts`）。 */
   | { kind: 'writing'; on: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
@@ -171,9 +171,11 @@ export type InsideSays =
   | { kind: 'escape' }
   /**
    * 用网页的时候（没在指），人按了网页一下。手指的多说一句点到的是什么：`empty` 是空处，点下去什么也不会发生；`unsure` 是说不准（画布上，
-   * 网页把这一下拦下来了）。不带的都不是空处：按钮、链接、输入框这些，惯性还没停时的一下，按住超过半秒，选中了字。
+   * 网页把这一下拦下来了）。不带的都不是空处：按钮、链接、输入框这些，惯性还没停时的一下，按住超过半秒，选中了字。`at`：按在视口的哪里。
    */
-  | { kind: 'pressed'; on?: 'empty' | 'unsure' }
+  | { kind: 'pressed'; at?: [x: number, y: number]; on?: 'empty' | 'unsure' }
+  /** 眼前露着哪几样，源文字里的编号，从上到下。人滚了、按了，停下来以后才看，和上回一样就不说；粘在屏幕上的导航不算。 */
+  | { kind: 'seen'; at: number[] }
   /** 手指按下了。在指的时候也说。 */
   | { kind: 'down' }
   /**
@@ -263,7 +265,9 @@ export function readInside(data: unknown): InsideSays | undefined {
       case 'tuck':
         return true;
       case 'pressed':
-        return it.on === undefined || it.on === 'empty' || it.on === 'unsure';
+        return maybe(it.at, isPair) && (it.on === undefined || it.on === 'empty' || it.on === 'unsure');
+      case 'seen':
+        return listOf(it.at, isNumber);
       case 'pointed':
         return isDescribed(it.at);
       case 'ring':

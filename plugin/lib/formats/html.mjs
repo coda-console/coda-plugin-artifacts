@@ -150,6 +150,23 @@ export const htmlFormat = Object.freeze({
     const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
     return { quote: view?.empty ? `${quote}的空白处` : quote };
   },
+  /** 人的焦点：`seeing` 同文档（露着的行），`selected` 是选中的那一处，样子同批注的 location。 */
+  focusForAgent(sight, documents) {
+    const { selected } = sight;
+    const answer = plain.focusForAgent(sight, documents);
+    const text = documents && body(documents);
+    const whole = selected?.whole === true && Array.isArray(selected.view?.at) && Array.isArray(selected.view.of);
+    if (!whole && !isElementAnchor(selected)) return answer;
+    const thread = { anchor: null, location: selected };
+    const one = whole || typeof text !== 'string' ? null : findAnchor(text, selected);
+    const place = one?.part ?? one?.element;
+    answer.selected = {
+      ...this.anchorSummary(thread),
+      ...(place ? { from: lineOf(pageOf(text), place.start), to: lineOf(pageOf(text), Math.max(place.start, place.end - 1)) } : {}),
+      ...(typeof text === 'string' ? { where: this.describeAnchor(thread, documents) } : {}),
+    };
+    return answer;
+  },
   describeAnchor(thread, documents) {
     const { location } = thread;
     if (location?.whole === true && location.view) return wholePage(location);

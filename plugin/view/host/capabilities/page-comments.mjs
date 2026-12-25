@@ -5,7 +5,7 @@
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
 import { anchorFrom, followAnchor, keepAnchor, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
 import { compare, partAt } from '../../../lib/html/compare.mjs';
-import { idOf, pageOf } from '../../../lib/html/page.mjs';
+import { idOf, linesOf, pageOf } from '../../../lib/html/page.mjs';
 import { putBack } from '../../../lib/html/put-back.mjs';
 import { labelOf } from '../../../lib/html/say.mjs';
 import { wordsIn } from '../../../lib/html/words.mjs';
@@ -69,6 +69,8 @@ export const pageTools = Object.freeze({
     const one = id === '' ? undefined : pageOf(text).elements.find((each) => idOf(each) === id);
     return one ? { n: one.n } : null;
   },
+  /** 画面上的这几样写在源码第几行到第几行：{ from, to }，说不出来是 null。 */
+  lines: linesOf,
   /** 看旧版本用的三样，见 lib/html/compare.mjs、put-back.mjs。编号都是旧的那一份里的。 */
   compare,
   partAt,

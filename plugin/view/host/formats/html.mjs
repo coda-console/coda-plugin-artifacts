@@ -34,7 +34,7 @@ export const html = Object.freeze({
   name: 'html',
   extensions: ['.html', '.htm'],
   editor: { page: './editor-html/index.html', workers: null, global: 'codaHtml' },
-  capabilities: ['page', 'text', 'comments', 'history', 'proposals'],
+  capabilities: ['page', 'text', 'comments', 'history', 'proposals', 'focus'],
   icon: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 9h16M7 6.5h.01M9.5 6.5h.01',
   words: { file: '网页', one: '这份网页' },
   home: { typed: TYPED, look: 'rows', create: false, art: browserPane },

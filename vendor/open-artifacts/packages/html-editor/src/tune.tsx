@@ -121,7 +121,10 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
 
   const dock = connectTuneDock(chrome, source);
   /** 贴着选中的那一条问哪一处归哪块面板管；批注里的小卡片也靠它打开。清单或文件变了换一个对象再交，那边照新的画。 */
-  const offer = (): void => desk.panels.offer(panelSource(listed, page.tools, () => page.file().text, (id) => dock.open(id)));
+  const offer = (): void => desk.panels.offer({
+    ...panelSource(listed, page.tools, () => page.file().text, (id) => dock.open(id)),
+    title: () => listed().find((one) => one.id === dock.current())?.title ?? null,
+  });
   offer();
   /** 换到哪一块、摆法变了：它说的那样东西不在眼前就滚过去（露着的框里不动）。 */
   let shown = '';

@@ -15,7 +15,7 @@ const TYPING = 'input, textarea, select, [contenteditable="true"], [role="slider
 /** 离选中的那一处这么近的标记，条才可能压到。 */
 const NEAR = 120;
 
-export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels }: Desk, remarks: Remarks): () => void {
+export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels, pointed }: Desk, remarks: Remarks): () => void {
   const view = page.place.ownerDocument.defaultView!;
   let shown = '';
   /** 条上现在是我们放的：看旧版本时那个位置归 `versions.ts`，不去清它的。 */
@@ -57,7 +57,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
   const seen = () => inView(page, remarks.spot.get().at);
 
   /** Esc 一下放一样：外框开着的层、气泡，选中的，不指了；看着旧版本就接着放它的，最后回到现在。三个来处都到这里：网页里按的、外面按的、批注的卡片转告的。 */
-  const escape = (): boolean => (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape() || old.escape());
+  const escape = (): boolean => (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape() || old.escape() || pointed.dismiss());
   const onEscape = (event: Event): void => {
     if (!event.defaultPrevented && escape()) event.preventDefault();
   };
