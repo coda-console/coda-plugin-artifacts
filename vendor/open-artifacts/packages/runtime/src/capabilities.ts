@@ -1056,6 +1056,13 @@ export interface PageView {
 export interface PageTools {
   /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
   anchor(text: string, at: object): string | null;
+  /**
+   * The anchor of words selected in `at` (what the hand says: the words and some of what stands on either side); `null` as in
+   * {@link anchor}, and when the source does not say which words those are (a script drew them).
+   */
+  words(text: string, at: object, picked: { text: string; before: string; after: string }): string | null;
+  /** Two anchors stand on the same place in `text`. */
+  same(text: string, a: string, b: string): boolean;
   /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
   target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
   /** What it is called, in a few words. */

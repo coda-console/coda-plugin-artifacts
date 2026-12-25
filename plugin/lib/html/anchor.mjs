@@ -36,6 +36,7 @@ const ROOM = 4000; // location 整个的 JSON，留一点给别的键
 const ELEMENT_ROOM = 1400;
 const PICTURE_ROOM = 1600; // seen 和 view 合起来：剩下的留给文字锚，它最少也要 900 左右
 const SEEN = 120; // 框里的手给的字最多这么长（inside-find.ts 的 WORDS）：再截就和画面上的对不上了，所以存满
+const SAME_SPOT = 12; // 空处的两点横竖都差不到这么多像素，算同一处
 const DISTINCT = 12; // 字不少于这么多（不算空白），才算独特：再短的删掉一处、别处又写一处是常事
 const LONE = new Set(['html', 'head', 'body']);
 const NAMES = ['id', 'class', 'name', 'type', 'href', 'src']; // 记不下全部属性时先记这几样
@@ -180,20 +181,20 @@ export function anchorOf(text, n, { from, to, seen, view, sure } = {}) {
 const implied = (one, trail) => trail?.length === 1 && ((trail[0][0] === 'body' && (!one || one.tag === 'html')) || (trail[0][0] === 'tbody' && one?.tag === 'table' && one.kids.some((kid) => kid.tag === 'tr')));
 
 /**
- * 框里的手指中的一样东西（inside-talk.ts 的 Described）→ 存下来的 location。
+ * 框里的手指中的一样东西（inside-talk.ts 的 Described）→ 存下来的 location。`part`：选中的是里面的几个字，源码里的 { start, end }（words.mjs）。
  * 编号和标签名对不上（画面上是旧的一份，或网页自己写了编号）回答 null，让人重新指。
  */
-export function anchorFrom(text, { n, tag, words, trail, copy, near, spot, empty, size, wide, beside }) {
+export function anchorFrom(text, { n, tag, words, trail, copy, near, spot, empty, size, wide, beside }, part = null) {
   const one = pageOf(text).elements[n];
   const seen = (trail || copy) && !(n < 0 && !trail) && !implied(one, trail) ? { words, trail, copy, near } : undefined;
   const view = { wide, of: size, at: spot, empty, beside };
-  if (n < 0) return { whole: true, ...pictureOf(seen, view) };
-  return one?.tag === tag ? anchorOf(text, n, { seen, view }) : null;
+  if (n < 0) return part ? anchorAround(text, part.start, part.end) : { whole: true, ...pictureOf(seen, view) };
+  return one?.tag === tag ? anchorOf(text, n, { seen, view, ...(part ? { from: part.start, to: part.end } : {}) }) : null;
 }
 
 /**
  * 存下来的 location → 画面上的哪一处：{ sure, at }，`at` 交给框里的手（inside-talk.ts 的 Target），说不出来是 null。
- * `sure` 说的是源码里的那个元素；脚本画的东西还在不在，要框里的手认了才知道。
+ * `sure` 说的是源码里的那个元素，指着里面几个字的，那几个字不在原处了最多是推的；脚本画的东西还在不在，要框里的手认了才知道。
  */
 export function targetOf(text, location) {
   const { view } = location;
@@ -202,9 +203,9 @@ export function targetOf(text, location) {
     const { seen = { trail: [['body', 0, 1]] } } = location;
     return { sure: 'exact', at: view && seen.trail.length > 0 ? { n: -1, ...seen, ...spot } : null };
   }
-  const { sure, element } = findAnchor(text, location);
+  const { sure, element, part } = findAnchor(text, location);
   const { seen } = location.element;
-  return { sure, at: !element || seen?.trail?.length === 0 ? null : { n: element.n, ...seen, ...spot } };
+  return { sure: part === null ? worst(sure, 'likely') : sure, at: !element || seen?.trail?.length === 0 ? null : { n: element.n, ...seen, ...spot } };
 }
 
 export const isElementAnchor = (location) => typeof location?.element?.tag === 'string' && typeof location.element.hash === 'string' && Array.isArray(location.element.around) && isAnchor(location.text);
@@ -420,6 +421,16 @@ export function followAnchor(location, before, after, spans = null) {
   const next = anchorOf(after, now.element.n, { seen, view, sure, ...(place ? { from: place.start, to: place.end } : {}) });
   if (part && !place) Object.assign(next, { text: location.text, element: { ...next.element, part: true } });
   return { ...now, sure, ...(part ? { part: place && { start: place.start, end: place.end } } : {}), location: { ...location, ...next }, touched };
+}
+
+/** 两个锚在这份文字里说的是不是同一处；有一个说不准是哪里的不算。空处的两点差不到半指宽的算同一处。 */
+export function samePlace(text, a, b) {
+  const [one, two] = [a, b].map((location) => (location.whole ? { sure: 'exact', element: null } : findAnchor(text, location)));
+  if (![one, two].every(({ sure }) => sure === 'exact' || sure === 'likely') || one.element !== two.element) return false;
+  if (Boolean(a.element?.part) !== Boolean(b.element?.part) || (a.element?.part && !(one.part && two.part && one.part.start === two.part.start && one.part.end === two.part.end))) return false;
+  const drawn = ({ element, seen = element?.seen }) => JSON.stringify([seen?.trail ?? null, seen?.copy ?? null]);
+  if (drawn(a) !== drawn(b) || Boolean(a.view?.empty) !== Boolean(b.view?.empty)) return false;
+  return !a.view?.empty || a.view.at.every((value, i) => Math.abs(value * a.view.of[i] - b.view.at[i] * b.view.of[i]) <= SAME_SPOT);
 }
 
 /** 包住一段源码的最里面那个元素上的锚；一个元素都包不住回答 null。 */
