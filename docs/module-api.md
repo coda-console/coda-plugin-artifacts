@@ -1630,3 +1630,38 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）。看着旧版本的按那一版说。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错。断开不到 10 秒的画面算开着（多半在重连）。
+
+### 编辑器怎么接
+
+宿主给编辑器一份 `focus` 能力（`plugin/view/host/capabilities/focus.mjs`，各种格式同一份；类型是 `runtime` 里的 `FocusCapability`）。多久报一次、失焦时留着刚才选的、断线重报、取来指着的、收掉没告诉成再说一次，都在它里面。一个编辑器交这几样：
+
+**一、现在看着哪**：`focus.watch(look)`，回答 `{ moved, stop }`。`look()` 当场算，还没画出来回答 `null`：
+
+| 键 | 内容 |
+| --- | --- |
+| `seeing` | 眼前露着的是哪一块，样子自定（白板 `{ x, y, w, h, zoom, ids }`，文档 `{ from, to }` 行号）；同一处每次说得一样，不然会当成人动了 |
+| `selected` | 选着的，样子同批注的 `location`；没选是 `null` |
+| `old` | 正看着旧版本：哪一版，说不出是 `true` |
+| `trying` | 正套着哪块面板的效果：面板的标题 |
+
+滚、缩放、选中、内容、看法变了都叫 `moved()`，每帧叫也行。看的、选的分开说：只选中没滚，`seeing` 不变。
+
+**二、指着的画在哪**：`createPointed(focus, surface)`（`@openartifactsai/editor-kit/focus`），回答 `{ moved, dismiss, stop }`。圈、那一小句、边上那几条、避开浮着的东西、点别处收掉都在它里面。`surface` 是：
+
+| 键 | 内容 |
+| --- | --- |
+| `frame()` | 露着内容的那一块；四边被外框压住多少从它的 `--ca-covered-*` 读 |
+| `layer()` | `{ near, edge }`：圈和那句话放哪、边上那几条放哪。`edge` 是盖着内容的一整块。同一个的，内容动了由 `moved()` 跟着挪；`near` 自己跟着内容滚的另给一个 |
+| `box(spot, n)` | 第 `n` 处现在画在页面哪里，滚出去的也说；认不出回答 `null`，那一处就不画 |
+| `go(spot, n)` | 点了边上那条，带人去那一处 |
+| `hidden()` | 现在别画：看着旧版本、正套着效果、还没露出来 |
+| `paint(spots)` 可选 | 自己标（文档给字加底色），这里就不画圈；`null` 收起 |
+| `tail(spot, n)` 可选 | 那一段末尾空着的地方，放得下就把那句话放那里 |
+| `typing()` 可选 | 正打字的那一行、那一格，那句话不压它 |
+| `vertical` 可选 | 上下排的内容：看不见的只分上下，那句话先往下贴 |
+
+内容动了、`hidden()` 变了都叫 `moved()`。Esc 由编辑器自己的次序决定，轮到没有别的可退时叫 `dismiss()`，回答收掉了没有。被改到的那一处由模块收，编辑器不判断。
+
+**三、模块一侧**：格式适配器交 `focusForAgent({ seeing, selected }, documents)`，把上面两样换成助手看得懂的话（白板的元素摘要、文档的行号和标题）；内容一律从模块自己的文档里取，不信页面报来的字。指的那几处用批注、提议已有的 `anchorFor`、`anchorPaths`、`anchorTouched`，不另交。
+
+以后接的：网页（`.html`）的内容在隔离框里，`look` 和 `box` 要由框里的引导脚本报出来，`near` 和 `edge` 都放在框外盖着它的那一层；参数页没有滚动的画布，`seeing` 说开着哪一组，`box` 是那一行控件，`vertical` 为真。

@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理；批注按钮旁的小菜单在窄屏占 14px，工具栏按钮的宽度随之收窄一点（8.8vw 改 8.5vw），免得 390 宽放不下。去掉外网表情图的样式。引进网页框的样式。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理；批注按钮旁的小菜单在窄屏占 14px，工具栏按钮的宽度随之收窄一点（8.8vw 改 8.5vw），免得 390 宽放不下。去掉外网表情图的样式。引进网页框的样式。加助手指着的那一层。见 vendor/open-artifacts/CHANGES.md。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 @import "@openartifactsai/editor-kit/frame.css";
