@@ -1,6 +1,7 @@
 // 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
 //   POST /files、/thumbs、/new、/adopt                     「全部文件」这一页的四条：分段列、搜索、缩略图、新建、另存（home.mjs）
 //   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
+//   POST /link      { session, path } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在工作目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
 //   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；相对工作目录），没有为 null；会话现在的工作目录和记下时不一样、记录里没有工作目录（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的文件（只记一个）：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
@@ -11,7 +12,7 @@
 import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
+import { confine, fileDir, linkedFile, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
 import { failure, json, readBody } from './service.mjs';
@@ -166,6 +167,7 @@ export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
         return {};
       });
     },
+    '/link': (body) => linkedFile(host, body),
     async '/sessions'({ session, id }) {
       return sessionsOf(host, { session, meta: await readMeta(state, id) });
     },

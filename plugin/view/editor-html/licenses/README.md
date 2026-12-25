@@ -18,6 +18,7 @@ Open Artifacts 本身的许可见上一级的 `LICENSE`、`NOTICE`，改动见 `
 | `react` | 19.2.4 | MIT | [react.txt](react.txt) |
 | `react-dom` | 19.2.4 | MIT | [react-dom.txt](react-dom.txt) |
 | `scheduler` | 0.27.0 | MIT | [scheduler.txt](scheduler.txt) |
+| `tailwindcss` | 4.3.3 | MIT | [tailwindcss.txt](tailwindcss.txt) |
 | `use-sync-external-store` | 1.7.0 | MIT | [use-sync-external-store.txt](use-sync-external-store.txt) |
 | `vite` | 7.3.8 | MIT（末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | [vite.txt](vite.txt) |
 | `zustand` | 5.0.10 | MIT | [zustand.txt](zustand.txt) |

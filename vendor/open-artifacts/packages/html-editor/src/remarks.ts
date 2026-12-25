@@ -6,7 +6,7 @@
  * 线程的锚由模块跟着文件换；没发出去的草稿没人替它换，这里跟。草稿一直按起笔时的锚认（换了锚，留话框就
  * 当成另一处，光标会丢），现在指到哪另记，交的时候、存到这台设备上的时候才用。
  */
-import { createComments, createRestorePoints, localDrafts, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, followHref, localDrafts, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
 import { watched, type Desk, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
 import { wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
 import { SKIN } from './skin.ts';
@@ -160,6 +160,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     },
     // 留完一句还在指：不停在刚写的那条上。
     opensCreated: () => !pointing.get().on,
+    // 批注里的相对路径从工作目录根算起；`#…` 说不清是哪份网页的哪里，不管。
+    openLink: (href) => followHref(href, { links: caps.links, dir: '', here: () => {}, say: notify }),
     noun: '网页',
     wholeArtifact: () => '',
     same: (a, b) => tools.same(page.file().text, nowOf(a), nowOf(b)),

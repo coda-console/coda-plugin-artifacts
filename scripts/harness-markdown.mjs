@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
@@ -93,7 +93,7 @@ async function agent(name, old, next, item) {
 // held：扣住路径里有 part 的请求的回答（模块照办，事件照发）；before 时请求先别交给模块；part 以 /view/ 开头时扣的是视图自己的文件。release() 放行。
 // arrived、writes、refused 记到了几次写、交给模块几次、几次对不上依据（409）。
 // opened 记下交给系统浏览器开的网页；posted 记下视图交给模块的消息（诊断报告走这里）。
-const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null, recents: [] };
+const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null, recents: [], copied: [], backs: [] };
 let view = null; // { push(event) }：给宿主页的事件
 const read = async (req) => {
   const chunks = [];
@@ -159,6 +159,8 @@ const server = createServer(async (req, res) => {
         await view?.handlers.message?.(params.message);
       }
       if (method === 'open') net.opened.push(params.url);
+      if (method === 'copy') net.copied.push(params.text);
+      if (method === 'back') net.backs.push(params.path);
       if (method === 'state') kept = params.value;
       return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ value: null }));
     }
@@ -469,7 +471,7 @@ check('late-styles', '文档的编辑器还没取回来就换走：迟到的样�
   await writeFile(at('late.md'), SAMPLE);
   await writeFile(at('late.board.json'), await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
   // 每种编辑器的样式表：载入了没有、开着没有。
-  const sheets = (editor) => ev(`[...document.querySelectorAll('link[rel="stylesheet"]')].filter((one) => one.href.includes(${JSON.stringify(`/view/${editor}/`)})).map((one) => [Boolean(one.sheet), matchMedia(one.media || 'all').matches])`);
+  const sheets = (editor) => ev(`[...document.querySelectorAll('link[rel="stylesheet"]')].filter((one) => one.href.includes(${JSON.stringify(`/view/${editor}/`)})).map((one) => [Boolean(one.sheet), matchMedia((one.sheet ? one.sheet.media.mediaText : one.media) || 'all').matches])`);
   const onBoard = () => until('白板画出来', () => ev(`document.querySelector('.ca-path').textContent === 'late.board.json' && Boolean(document.querySelector('[data-element-id], .wb-element, #root canvas, #root svg'))`), 20_000);
   const look = () => ev(`(() => { const [body, root] = [document.body, document.getElementById('root')].map((one) => getComputedStyle(one)); return [body.backgroundColor, body.color, body.fontFamily, body.fontSize, body.overflow, root.overflow, root.position].join(' | '); })()`);
   const PAGE = '/view/editor-markdown/index.html';
@@ -1497,6 +1499,8 @@ check('preview', '预览：排版出来，脚本不跑，不发一个外部请�
       for (const { name, value } of node.attributes) {
         // 勾选框上给外框认的记号（手机上点它不算点空白）；别处出现算冒充。
         if (name === 'data-ca-own' && value === '' && node.matches('span.md-check[role="img"]')) continue;
+        // 链接记着原文（点了按它去开）。
+        if (name === 'data-link' && node.nodeName === 'A') continue;
         if (!allowed.has(name) || (name === 'class' && !/^md-[a-z]+$/.test(value))) out.push(node.nodeName + '[' + name + '=' + value + ']');
         if (name === 'src' && !value.startsWith('data:image/')) out.push('src ' + value);
         if (name === 'href' && !/^(https?:|mailto:|#)/.test(value)) out.push('href ' + value);
@@ -1512,7 +1516,8 @@ check('preview', '预览：排版出来，脚本不跑，不发一个外部请�
   assert.ok(!shown.includes('元数据不显示') && shown.includes('外面的图') && shown.includes('盖住界面'), shown);
   assert.equal(await ev(`document.querySelectorAll('.md-preview img').length`), 1, '内嵌的图该留着');
   assert.equal(await ev(`[...document.querySelectorAll('.md-check')].map((one) => one.textContent).join('')`), '☐☑');
-  // 网页链接交给系统的浏览器，视图自己不跳；别的点了不动。
+  // 网页链接交给系统的浏览器，视图自己不跳；认不得的写法只剩字。
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.md-body a')].map((one) => one.textContent)`), ['正常', '跳']);
   net.opened.length = 0;
   await click('.md-preview a', '正常');
   await until('交给了浏览器', () => net.opened.length > 0);
@@ -2076,6 +2081,10 @@ check('remark-follow', '批注跟着字走：人打字、助手改、两边撞�
   await menu('全部批注');
   const row = await until('列表里还在', async () => (await each('[data-comments-panel] [data-comment-row]')).find((one) => one.includes('换个日子')));
   assert.ok(row.includes('原文已改动'), row);
+  // 带这句话的那一行两行：上一行是说的哪一处、这句话写全，下一行是最后说的。
+  const [remarked] = await each('[data-comments-panel] [data-comment-row][data-remark]', `(one) => { const [where, text] = one.children; const note = where.lastElementChild; return { note: note.textContent, whole: note.scrollWidth <= note.clientWidth && note.getBoundingClientRect().right <= one.getBoundingClientRect().right, under: text.getBoundingClientRect().top >= where.getBoundingClientRect().bottom - 1 }; }`);
+  assert.deepEqual(remarked, { note: ' · 原文已改动', whole: true, under: true });
+  await shot('remarked-row');
   await click('[data-comments-panel] [data-comment-row]', '换个日子');
   // 记着原话的那一条：标题照旧是当初那几个字，下面只说改掉了，不再引一遍；列表那一行照旧是「原文已改动」。
   await until('气泡写明原文没了', async () => (await each('[data-comment-said]')).join() === '这几个字已经改掉了');
@@ -4560,6 +4569,159 @@ checks.unshift(...docChromeChecks({
   touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }),
   shot,
 }).map(([id, title, run]) => ({ id, title, run })));
+
+const THREAD = 'coda://threads/00000000-0000-4000-8000-000000000001';
+const PREVIEW = '.md-preview:not([hidden])';
+const nowAt = (path) => until(`换到 ${path}`, async () => (await ev(`document.querySelector('.ca-path').textContent`)) === path);
+const toasted = (words) => until(`说了「${words}」`, async () => (await each('[data-toast]')).some((one) => one.includes(words)));
+/** 第 `n` 个（从 0 起）`selector` 离它所在滚动框顶上多远。 */
+const offTop = (scroller, selector, n = 0, words = '') => ev(`(() => { const box = document.querySelector(${JSON.stringify(scroller)}); const one = [...box.querySelectorAll(${JSON.stringify(selector)})].filter((node) => node.textContent.includes(${JSON.stringify(words)}))[${n}]; return one ? Math.round(one.getBoundingClientRect().top - box.getBoundingClientRect().top) : null; })()`);
+const nearTop = (what, ...args) => until(what, async () => { const y = await offTop(...args); return (y !== null && y >= -4 && y < 140) || Promise.reject(new Error(`离顶 ${y}`)); });
+/** 退回去：Mac 点名字前面那一颗，iPhone 是 Coda 自己的返回（真客户端给一条 back 事件）。 */
+const goBack = () => (IOS
+  ? page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*')`)
+  : click('.ca-chrome [data-action="back"]'));
+/** 现在能退回哪：Mac 看那一颗的字，iPhone 看最后一次报给客户端的。 */
+const backTo = async (name) => {
+  if (IOS) return until(`能退回 ${name}`, async () => (net.backs.at(-1)?.at(-1) ?? null) === name);
+  const title = () => each('.ca-chrome [data-action="back"]', '(node) => node.title');
+  return until(`能退回 ${name}`, async () => (await title()).join() === (name ? `回到 ${name}` : ''));
+};
+
+check('links', '链接：各类点了交给谁，文件在本页换过去、带的那一处只滚一次、能连着退回，打不开的说一句', async () => {
+  const filler = (n, from = 0) => Array.from({ length: n }, (_, i) => `铺开的第 ${from + i + 1} 段。`).join('\n\n');
+  const lines = Array.from({ length: 80 }, (_, i) => `行 ${i + 3}`).join('\n\n');
+  await mkdir(at('docs'), { recursive: true });
+  const plan = `# 计划\n\n[回总表](../links.md)\n\n${filler(30)}\n\n## 结论\n\n甲\n\n${filler(30, 30)}\n\n## 结论\n\n乙\n\n${filler(30, 60)}\n`;
+  await writeFile(at('docs/plan.md'), plan);
+  await writeFile(at('docs/草 稿.md'), '# 草稿\n\n只有一句。\n');
+  await writeFile(at('docs/lines.md'), `# 按行\n\n${lines}\n`);
+  await writeFile(at('docs/x.pdf'), 'x');
+  const main = [
+    '# 总表', '',
+    `[计划](docs/plan.md) [第二个结论](docs/plan.md#结论-1) [草稿](<docs/草 稿.md>) [第 41 行](docs/lines.md#L41) [没有那一处](docs/plan.md#不存在)`, '',
+    `[别的文件](docs/x.pdf#L3) [没有这个](nothing.md) [会话](${THREAD}) [邮件](mailto:someone@example.com) [网页](https://example.com/中文) [到末尾](#末尾)`, '',
+    '<a href="javascript:window.__hacked=1">脚本</a> <a href="../../x.md">外面</a> [根](/etc/hosts)', '',
+    filler(40), '', '## 末尾', '', filler(20), '',
+  ].join('\n');
+  await open(main, { name: 'links.md', shown: null, editing: false });
+  await until('预览出来', () => ev(`Boolean(document.querySelector('${PREVIEW} h1'))`));
+  await backTo(null);
+  const titles = Object.fromEntries(await ev(`[...document.querySelectorAll('${PREVIEW} a')].map((one) => [one.textContent, one.title])`));
+  assert.deepEqual(Object.keys(titles), ['计划', '第二个结论', '草稿', '第 41 行', '没有那一处', '别的文件', '没有这个', '会话', '邮件', '网页', '到末尾'], '走出工作目录的、脚本、根路径只剩字');
+  assert.deepEqual([titles['第二个结论'], titles['草稿'], titles['会话'], titles['邮件'], titles['网页'], titles['到末尾']], ['docs/plan.md#结论-1', 'docs/草 稿.md', 'Coda 会话', 'someone@example.com', 'https://example.com/中文', '#末尾']);
+  assert.ok((await ev(`document.querySelector('${PREVIEW}').innerText`)).includes('脚本 外面 根'));
+
+  const link = (words) => click(`${PREVIEW} a`, words);
+  Object.assign(net, { opened: [], copied: [] });
+  await link('会话');
+  await link('网页');
+  await link('别的文件');
+  await until('交出去三样', async () => net.opened.length === 3);
+  const pdf = `${pathToFileURL(await realpath(at('docs/x.pdf'))).href}#L3`;
+  assert.deepEqual(net.opened, [THREAD, 'https://example.com/%E4%B8%AD%E6%96%87', pdf]);
+  await link('邮件');
+  await toasted('已复制邮箱');
+  assert.deepEqual(net.copied, ['someone@example.com']);
+  await link('没有这个');
+  await toasted('没有这个文件：nothing.md');
+  await link('到末尾');
+  await nearTop('滚到末尾那一节', PREVIEW, 'h2', 0, '末尾');
+  await nowAt('links.md');
+
+  // 换过去、退回来停在离开时那一处。
+  await ev(`document.querySelector('${PREVIEW}').scrollTop = 0`);
+  await link('第二个结论');
+  await nowAt('docs/plan.md');
+  await nearTop('停在第二个结论', PREVIEW, 'h2', 1);
+  await backTo('总表');
+  if (!IOS) {
+    const [box] = await each('.ca-chrome [data-action="back"]', '(node) => { const box = node.getBoundingClientRect(); return [box.width, box.height]; }');
+    assert.ok(box[0] >= 24 && box[1] >= 24, `点得到 ${box}`);
+    await shot('link-followed');
+  }
+  await ev(`document.querySelector('${PREVIEW}').scrollTop = 0`);
+  await goBack();
+  await nowAt('links.md');
+  await backTo(null);
+  // 那一处只用一次：人自己再打开，停在离开时那一处。
+  await go('docs/plan.md');
+  await nowAt('docs/plan.md');
+  await sleep(400);
+  assert.equal(await ev(`document.querySelector('${PREVIEW}').scrollTop`), 0);
+  await go('links.md');
+  await nowAt('links.md');
+
+  // 能连着退；人自己换了文件，这一串清掉。
+  await link('计划');
+  await nowAt('docs/plan.md');
+  await link('回总表');
+  await nowAt('links.md');
+  await backTo('计划');
+  if (IOS) assert.deepEqual(net.backs.at(-1), ['总表', '计划'], '从头到上一个，一层一个名字');
+  await goBack();
+  await nowAt('docs/plan.md');
+  await backTo('总表');
+  await goBack();
+  await nowAt('links.md');
+  await backTo(null);
+  await link('草稿');
+  await nowAt('docs/草 稿.md');
+  await backTo('总表');
+  await go('docs/plan.md');
+  await nowAt('docs/plan.md');
+  await backTo(null);
+  await go('links.md');
+  await nowAt('links.md');
+
+  await link('没有那一处');
+  await nowAt('docs/plan.md');
+  await toasted('没找到那一处');
+  await goBack();
+  await nowAt('links.md');
+
+  // 按行：打开时停在预览的、停在编辑的都滚到。
+  await link('第 41 行');
+  await nowAt('docs/lines.md');
+  await nearTop('预览停在第 41 行', PREVIEW, 'p', 0, '行 22');
+  await mode('编辑');
+  await goBack();
+  await nowAt('links.md');
+  await link('第 41 行');
+  await nowAt('docs/lines.md');
+  await nearTop('编辑停在第 41 行', '.cm-scroller', '.cm-line', 0, '行 22');
+  await goBack();
+  await nowAt('links.md');
+
+  // 批注气泡里的链接：相对路径从工作目录根算；「编辑」点得到的范围够大、不压别的。
+  await ev(`document.querySelector('${PREVIEW}').scrollTop = 0`);
+  // 画出来的字和写的不一样，不走 remark()（它拿写的字认气泡）。
+  await pick('总表', PREVIEW);
+  await say();
+  await write(`看 [计划](docs/plan.md) 和 ${THREAD}。然后 [外面](../x.md) [邮件](mailto:someone@example.com)`);
+  await click('[data-cds-part=keep]');
+  await until('气泡出来', async () => (await cards()).some((one) => one.includes('然后')));
+  const inCard = () => each('[data-comment-card] a', '(node) => [node.textContent, node.title]');
+  assert.deepEqual(await inCard(), [['计划', 'docs/plan.md'], [THREAD, 'Coda 会话'], ['邮件', 'someone@example.com']]);
+  assert.ok((await cards())[0].includes('[外面](../x.md)'), '打不开的留原文');
+  // 「编辑」这种字链接点得到的范围够大、不压别的。（现在卡片认不出自己写的话，「编辑」不出现，照它的样子放一颗量。）
+  const [edit] = await each('[data-comment-card] .cds-talk-meta', `(meta) => { const node = document.createElement('button'); node.className = 'cds-talk-link'; node.textContent = '编辑'; meta.append(node); const box = node.getBoundingClientRect(); const hit = [...meta.children].filter((one) => one !== node).some((one) => { const other = one.getBoundingClientRect(); return other.right > box.left + 0.5 && other.left < box.right - 0.5 && other.bottom > box.top && other.top < box.bottom; }); node.remove(); return { width: box.width, height: box.height, hit }; }`);
+  assert.ok(edit.width >= (IOS ? 44 : 24) && edit.height >= 24 && !edit.hit, JSON.stringify(edit));
+  Object.assign(net, { opened: [], copied: [] });
+  // 长地址折成两行，整个框的正中不在字上：点第一行。
+  const [spot] = await each('[data-comment-card] a', `(node) => { const [first] = node.getClientRects(); return node.textContent.startsWith('coda://') ? { x: first.left + 8, y: first.top + first.height / 2 } : null; }`).then((all) => all.filter(Boolean));
+  await frame.click(spot.x, spot.y);
+  await until('交给客户端', async () => net.opened.length === 1);
+  assert.deepEqual(net.opened, [THREAD]);
+  assert.equal((await cards()).length, 1, '点链接不收气泡');
+  await shot('link-comment');
+  await click('[data-comment-card] a', '计划');
+  await nowAt('docs/plan.md');
+  await backTo('总表');
+  await goBack();
+  await nowAt('links.md');
+  assert.equal(await ev('window.__hacked ?? null'), null);
+});
 
 // ---- 跑 ----
 

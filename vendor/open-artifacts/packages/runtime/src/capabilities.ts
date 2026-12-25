@@ -37,7 +37,7 @@ import type {
   DocTabResponse,
   DocVersionResponse,
 } from './doc-api.ts';
-import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
+import type { ArtifactRequest, ResolvedLink, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
 import type { SampleCapability } from './sample.ts';
 
 export type { SelectionSnapshot, SelectionSnapshotItem };
@@ -567,6 +567,8 @@ export interface DbCapability {
 export interface CommentAuthor {
   kind: 'person' | 'agent';
   name: string;
+  /** Coda Artifacts: who it is, where the host says; the module's person has none. */
+  id?: string;
 }
 
 /** People who reacted to a message with one emoji. */
@@ -584,6 +586,8 @@ export interface CommentMessage {
   at: string;
   /** ISO 8601 time of the last edit. */
   editedAt?: string;
+  /** Coda Artifacts: it has reached the agent, so its words stay as they are. Worked out by the module, not stored. */
+  sent?: boolean;
   /** Who the message asks, as the page named them (`agent` asks the agent). */
   to?: string[];
   reactions?: CommentReaction[];
@@ -993,9 +997,18 @@ export interface TextTools {
   quote(anchor: string): string;
 }
 
-/** Coda Artifacts: opens web addresses outside the view. */
+/** Coda Artifacts: follows a link that leaves what is on show (`protocol`'s link-target reads how it is written). */
 export interface LinksCapability {
-  open(url: string): Promise<void>;
+  /** The open file, relative to the workspace: relative links written in it start from its folder. */
+  readonly path: string;
+  /**
+   * A web or `coda://` address, a mail address or a file (`path` relative to the workspace, already resolved).
+   * Resolves with a line to tell the person, or with the place in the open file when the link leads there;
+   * rejects with why it does not open.
+   */
+  open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
+  /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
+  arrival(): string | undefined;
 }
 
 /** Coda Artifacts: how the page of an HTML artifact stands (`docs/module-api.md`, section 9). */
@@ -1261,9 +1274,9 @@ export interface ProposalsCapability {
   others(id: string, control: string, inputs: ProposalInputs, rest: ProposalInputs): ReadonlyArray<ProposalInputs[string]>;
   /**
    * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
-   * settings): key by key, and in a text passage by passage.
+   * settings): key by key, and in a text passage by passage. `left`: whether any of `changes` is left out.
    */
-  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<ProposalChanges>;
+  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<{ changes: ProposalChanges; left: boolean }>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
@@ -1709,7 +1722,7 @@ export interface CapabilityMap {
   page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
   words: TextTools;
-  /** Coda Artifacts: web addresses open in the system's browser. */
+  /** Coda Artifacts: links that leave what is on show. */
   links: LinksCapability;
   doc: DocCapability;
   mcp: McpCapability;

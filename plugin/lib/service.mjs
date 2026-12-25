@@ -262,7 +262,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         return await (action === 'cards' ? pages.card(id, rest) : pages.whole(id, rest, signal));
       }
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
-        return json({ thread: await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request)) });
+        return json({ thread: await comments.forView(id, await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request))) });
       }
       if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
@@ -280,7 +280,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
         }
-        if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
+        if (request.method === 'GET' && action === 'comments') {
+          const { rev, threads } = await comments.list(id);
+          return json({ rev, threads: await Promise.all(threads.map((one) => comments.forView(id, one))) });
+        }
         if (request.method === 'GET' && action === 'proposals') return json(await proposals.list(id));
         if (request.method === 'POST' && action === 'commit') return json(await runtime.commit(id, await readBody(request), { comments, proposals }));
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));

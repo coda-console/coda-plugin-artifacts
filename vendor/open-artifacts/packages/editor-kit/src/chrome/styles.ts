@@ -107,6 +107,8 @@ export const CHROME_CSS = `
 .cc-swatches { display: flex; flex-wrap: wrap; }
 .cc-count { font-style: normal; font-variant-numeric: tabular-nums; }
 .cc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc-accent); flex: none; }
+.cc-back .cc-icon { margin: 0 -2px; }
+.cc-back + .cc-name { padding-left: 2px; }
 .cc-name { flex: 0 1 auto; min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
 .cc-name .cc-text { display: flex; min-width: 0; }
 /* 先省中间；中间省完了还挤，尾巴也省。 */

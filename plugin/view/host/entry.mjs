@@ -210,7 +210,7 @@ export function bindContexts(coda, start) {
       }
     };
     start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, go, generation: mine, signal: controller.signal, current: () => generation === mine,
+      fallback: target?.fallback, via: target?.via, go, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args }) => {
