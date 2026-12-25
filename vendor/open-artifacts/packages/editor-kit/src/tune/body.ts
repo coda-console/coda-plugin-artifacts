@@ -84,7 +84,8 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
   const settled = last !== null && !state.dirty && !state.busy && atRest;
   const adopted = settled && stands && !state.problem && state.unsure === 0 ? words() : null;
   const note = ((): PanelBody['note'] => {
-    if (state.problem) return { text: state.problem, tone: 'problem' };
+    // 「刚才那次怎样了」和读不到、算不出来同时有时，两句都说，它在前。
+    if (state.problem) return { text: [state.news, state.problem].filter(Boolean).join('；'), tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
     const said = [state.news, locked, vague].filter(Boolean).join('；');
     if (said) return { text: said };
