@@ -9,6 +9,7 @@ import { proposalsFor } from '../../plugin/lib/proposals.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
 import { FILE, loadLib, startEnv } from './env.mjs';
+import { gates } from './gates.mjs';
 import { sleep, waitFor, workspaceOf } from './mock-coda.mjs';
 
 const page = (globalThis.__adoptPage = { session: null, keys: null });
@@ -73,14 +74,21 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   // 带 start 的用例看面板清单（shelf），清单要批注清单：只有放面板的那一条。
   const comments = start ? { list: async () => [{ id: thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} } : null;
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
-  const held = new Map(); // 地址以什么结尾（或者配得上的式子）→ { promise, before }
-  const holdOf = (path) => [...held].find(([end]) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)))?.[1];
-  const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
+  const held = gates((path, end) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)));
+  const COMMIT = 30_000;
+  const limits = { attempt: 10_000, commit: COMMIT }; // 视图提交的时限（proposals.mjs），outage 时缩短
   let stuck = null; // 模块取面板时等它：提交到了，还没进队列
+  let lingering = null; // 写成了、改动也推给了页面，回答出模块之前等它（只管接下来的一笔）
   const slowed = () => {
     const proposals = proposalsFor(env.buffer, env.state);
-    const { get } = proposals;
+    const { get, adopted } = proposals;
     proposals.get = async (...given) => (await stuck, get(...given));
+    proposals.adopted = async (...given) => {
+      const wait = lingering;
+      lingering = null;
+      await wait;
+      return adopted(...given);
+    };
   };
   slowed();
   // 回答没了：请求出错，或者桥接层拿自己的 502 换掉了它（没有模块的错误码）。
@@ -105,14 +113,14 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
     if (path.endsWith('/commit')) sent += 1;
     if (LOOKUP.test(path)) asked += 1;
     if (lostFor?.test(path)) throw new TypeError('断开');
-    holdOf(path)?.arrived();
-    if (holdOf(path)?.before) await holdOf(path).promise;
+    const gate = held.arrive(path, init.signal);
+    await gate.before();
     if (out && /\/operations\/[^/]+$/.test(path)) {
       if (out.lookups === true) return lose(out);
       if (out.lookups === 'first') ((out.lookups = false), await out.gate.promise);
     }
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
-    await holdOf(path)?.promise;
+    await gate.after();
     if (forgotten && /\/(proposals|operations\/[^/]+)$/.test(path) && answer.ok) {
       const lost = (one) => ({ ...one, inputs: null, inputsUnreadable: true });
       const body = await answer.json();
@@ -126,8 +134,7 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   let lostFor = null;
   let close = async () => {};
   t.after(async () => {
-    for (const { resolve } of held.values()) resolve();
-    held.clear();
+    held.open();
     await close();
     globalThis.fetch = realFetch;
   });
@@ -260,7 +267,9 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
           return same && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
         }, '停下来', 8000);
       },
+      /** 拨到 `times`，等算完。和界面一样先记下拨过它：拨到的正是现在停的地方，也算拨过。 */
       async turn(times) {
+        panel.open.touch(['times']);
         panel.open.set({ times });
         await waitFor(() => !panel.open.running, '算完');
       },
@@ -284,15 +293,7 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   return {
     env, id, proposal, thread, docs, others, open, sleep,
     /** 扣住地址以这个结尾（或者配得上这个式子）的请求的回答，回答放行的函数。`before`：扣在到模块之前，放行时才去问。放行函数的 `reached` 在头一个被扣的请求发出时兑现。 */
-    hold(end, { before = false } = {}) {
-      const reached = Promise.withResolvers();
-      const gate = { ...Promise.withResolvers(), before, arrived: reached.resolve };
-      held.set(end, gate);
-      return Object.assign(() => {
-        if (held.get(end) === gate) held.delete(end);
-        gate.resolve();
-      }, { reached: reached.promise });
-    },
+    hold: held.hold,
     /** 地址配得上这个式子的请求都连不上（`null`：恢复）。 */
     block: (end) => (lostFor = end),
     /** 删掉面板挂着的那条批注。 */
@@ -314,6 +315,8 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
     },
     /** 提交到了模块，取面板（进队列之前）要等 `promise`。 */
     stick: (promise) => (stuck = promise),
+    /** 接下来的一笔提交写成了、改动也推给了页面，回答还没出模块：等 `promise`。 */
+    linger: (promise) => (lingering = promise),
     /** 采纳的取值从此读不出来（存大段文字的文件丢了）。 */
     forget: () => (forgotten = true),
     /** 交过几次提交（重交的也算）。 */
@@ -324,10 +327,10 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
      */
     outage(commits, { lookups = true, bridge = false } = {}) {
       const mine = (out = { commits, lookups, bridge, late: null, gate: Promise.withResolvers() });
-      const { commit } = limits;
-      if (commits !== 'through') limits.commit = 40;
+      // 前一次断线还没完就换一种断法（'through'）时，现在的是缩短过的，不能记下它拿来还原。
+      limits.commit = commits === 'through' ? COMMIT : 40;
       return {
-        over: () => ((out = null), mine.gate.resolve(), (limits.commit = commit)),
+        over: () => ((out = null), mine.gate.resolve(), (limits.commit = COMMIT)),
         /** 压着的提交这时才到模块；回答它写成了没有。 */
         deliver: async () => (await mine.late()).ok,
       };

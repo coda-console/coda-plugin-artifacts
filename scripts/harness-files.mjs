@@ -159,14 +159,17 @@ const SAYS = '.ca-files-foot small';
 const has = (path) => readFile(join(workspace, path), 'utf8').catch(() => null);
 
 const failures = [];
+let passed = 0;
 async function step(name, run) {
   const began = Date.now();
   try {
-    await run();
+    await chrome.during(run());
+    passed += 1;
     console.log(`✓ ${name}（${Date.now() - began} 毫秒）`);
   } catch (error) {
     failures.push(name);
     console.log(`✗ ${name}\n  ${error.stack}`);
+    if (chrome.lost) throw new Error(`停在第 ${passed + failures.length} 步「${name}」，后面的没跑：${chrome.lost.message}`);
   }
 }
 
@@ -505,12 +508,16 @@ async function shots() {
 
 try {
   await (SHOTS ? shots() : steps());
+} catch (error) {
+  if (!chrome.lost || failures.length === 0) failures.push('没跑完');
+  console.error('测试台没跑完：', error.message);
+  if (!chrome.lost) console.error(error.stack);
 } finally {
   await chrome.close();
   server.close();
   await rm(root, { recursive: true, force: true });
 }
 if (failures.length > 0) {
-  console.log(`${failures.length} 步没过`);
+  console.log(`${passed} 步通过，没过的 ${failures.length} 步：${failures.join('、')}`);
   process.exitCode = 1;
 }
