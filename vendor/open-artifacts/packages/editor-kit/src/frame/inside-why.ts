@@ -22,7 +22,7 @@ const svgStyle = getter(SVGElement, 'style');
 
 /** 另取一份样式表最多等多久、一次问话里数「带动几处」最多花多久（从头一次数的时候算起），毫秒。 */
 const FETCH_MS = 2000;
-const COUNT_MS = 150;
+const COUNT_MS = 300;
 const SVG = 'http://www.w3.org/2000/svg';
 
 const words = (text: string): string[] => text.split(' ');
@@ -242,19 +242,25 @@ async function fetchAll(hrefs: string[]): Promise<void> {
   });
   await fetchAll(inner);
 }
-/** 换了字、又没在用的那几张：引着外面的表时，WebKit 等那份载完才换上，之前算出来的都还是旧的。等不来的记下，以后不再等。 */
-const given = new WeakSet<CSSStyleSheet>();
-async function landed(trees: Iterable<Document | ShadowRoot>): Promise<void> {
-  const idle = (): CSSStyleSheet[] => [...trees].flatMap((tree) => {
+/**
+ * 还没用上的样式表，等它们用上：换了字、引着外面一份的 `<style>`，WebKit 等那份载完才换上，之前算出来的都还是旧的；
+ * 网页还没载完时，`<link>` 的那份也可能在路上。最多等 {@link FETCH_MS}，等过一回的不再等。回答到底没用上的那几份的地址。
+ */
+const given = new WeakSet<Element>();
+async function landed(trees: Iterable<Document | ShadowRoot>): Promise<string[]> {
+  const idle = (): HTMLStyleElement[] | HTMLLinkElement[] => [...trees].flatMap((tree) => {
     const used = new Set<CSSStyleSheet>(tree.styleSheets);
-    return within(tree === document ? root(document)! : (tree as ShadowRoot), 'style').flatMap((one) => {
-      const { sheet } = one as HTMLStyleElement;
-      return sheet && !used.has(sheet) && !given.has(sheet) ? [sheet] : [];
-    });
+    return within(tree === document ? root(document)! : (tree as ShadowRoot), 'style,link[rel~="stylesheet" i]').filter((one) => {
+      const { sheet, disabled } = one as HTMLLinkElement;
+      return sheet ? !used.has(sheet) : localName(one) === 'link' && !disabled && document.readyState !== 'complete';
+    }) as HTMLLinkElement[];
   });
   const due = clock() + FETCH_MS;
-  while (idle().length > 0 && clock() < due) await new Promise<void>((done) => { wait(done, 16); });
-  for (const sheet of idle()) given.add(sheet);
+  while (idle().some((one) => !given.has(one)) && clock() < due) await new Promise<void>((done) => { wait(done, 16); });
+  return idle().flatMap((one) => {
+    given.add(one);
+    return 'href' in one ? [one.href] : [...(rulesOf(one.sheet) ?? [])].filter(isImport).map((rule) => hrefOf(rule, document.baseURI));
+  });
 }
 /** 网页正用着、又读不到的。 */
 function shut(tree: Document | ShadowRoot): string[] {
@@ -283,14 +289,14 @@ type Answered = Pick<Extract<InsideSays, { kind: 'why' }>, 'found' | 'unread'>;
 export async function why(el: Element, { props, raw }: Asked, wordsOf: (el: Element) => string): Promise<Answered> {
   const trees = new Set<Document | ShadowRoot>([document]);
   for (let at: Element | null = el; at; at = outer(at)) for (const tree of [treeOf(at), shadowOf(at), slotOf(at) && treeOf(slotOf(at)!)]) if (tree) trees.add(tree);
-  await landed(trees);
+  const missed = await landed(trees);
   await fetchAll([...trees].flatMap(shut));
   if (!isConnected(el)) return { found: null, unread: [] };
-  return aside((room) => answer(el, props, raw, wordsOf, room));
+  return aside((room) => answer(el, props, raw, wordsOf, room, missed));
 }
 
-function answer(target: Element, asked: string[], raw: Asked['raw'], wordsOf: (el: Element) => string, room: ShadowRoot): Answered {
-  const unread = new Set<string>();
+function answer(target: Element, asked: string[], raw: Asked['raw'], wordsOf: (el: Element) => string, room: ShadowRoot, missed: string[]): Answered {
+  const unread = new Set<string>(missed.map(short));
   const raws = new Map(raw.map(([[n, path], long, prop, value]) => [`${n}|${path}|${long}`, { prop, value }]));
   const scopes = new Map<Document | ShadowRoot, Scope>();
 
@@ -629,6 +635,27 @@ function answer(target: Element, asked: string[], raw: Asked['raw'], wordsOf: (e
   });
   const reach = (entry: Entry, prop: string): Source['reach'] => count((el) => rules(el, entry) && owns(origin(el, prop), entry));
   const allEntries = (): Entry[] => [...scopes.values()].flatMap(({ entries }) => entries);
+  const leaning = new Map<string, boolean>();
+  /** 简写里带着变量的，变量不一定管到拆开后的这一样（`border: 1px solid var(--line)` 的粗细不归它）：换个值写上去，这一样跟着变才算。 */
+  function leans(decl: Decl, prop: string, name: string): boolean {
+    const { prop: short, value } = written(decl);
+    if (prop.startsWith('--') || short === decl.name) return true;
+    const key = [short, value, decl.name, name].join('\n');
+    const old = leaning.get(key);
+    if (old !== undefined) return old;
+    const swap = (other: string | null): string | null => { // 照别的变量现在的值，只换这一个
+      const real = filled(decl.el, other === null ? value : value.replace(/var\(\s*(--[^\s,)]+)[^()]*\)/g, (all, one) => (one === name ? other : all)));
+      if (real === null) return null;
+      blank.cssText = '';
+      blank.setProperty(short, real);
+      return blank.length === 0 ? null : blank.getPropertyValue(decl.name);
+    };
+    const now = swap(null);
+    const tries = ['rgb(1, 2, 3)', '13.5px', '0.37', 'dotted'].map(swap).filter((one) => one !== null);
+    const its = now === null || tries.length === 0 || tries.some((one) => one !== now);
+    leaning.set(key, its);
+    return its;
+  }
   /** 变量的那条定义：哪些声明用到它（可以隔几层变量），那些声明又管着谁。 */
   function reachVar(entry: Entry, name: string): Source['reach'] {
     const names = new Set([name]);
@@ -670,7 +697,7 @@ function answer(target: Element, asked: string[], raw: Asked['raw'], wordsOf: (e
     return count((el) => (using.has(el) || direct.some((one) => rules(el, one))) && [...props].some((prop) => {
       const { decl, hint, on } = origin(el, prop);
       const value = decl ? written(decl).value : hint ? attr(on, hint) : null;
-      return value !== null && varsIn(value).some((one) => names.has(one) && through(on, one, []));
+      return value !== null && varsIn(value).some((one) => names.has(one) && (!decl || leans(decl, prop, one)) && through(on, one, []));
     }));
   }
 

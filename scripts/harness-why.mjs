@@ -36,7 +36,8 @@ const sheet = `
 @media print { :root { --brand: #fdba74 } .btn { color: #111 } }
 @supports (display: grid) { .sup { display: grid } } @supports (display: zzz) { .sup { display: none } }
 nav { color: #222 } nav:hover { color: #999 }
-.used { color: olive } .used { font-size: 20px }`;
+.used { color: olive } .used { font-size: 20px }
+.edge { border: 1px solid var(--line); border-color: red }`;
 const odd = ({ title = '怪样张', css = sheet } = {}) => `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>${title}</title>
 <link rel="stylesheet" href="beside.css"><link rel="stylesheet" href="http://127.0.0.1:9/far.css">
@@ -52,7 +53,7 @@ const odd = ({ title = '怪样张', css = sheet } = {}) => `<!doctype html>
 <div class="anim">a</div><div class="anim2">a</div><div class="sup">s</div><div class="beside">旁边</div><div class="deep">再引的</div><div class="imp">引</div><div class="two">二</div>
 <nav><a>一</a></nav><input value="x"><h2>标题</h2><table><tr><td bgcolor="#ffeeaa">格</td></tr></table><font color="#aa0000">字</font>
 <svg width="20" height="20" fill="red"><rect class="r1" width="9" height="9"/><rect class="r2" width="9" height="9" fill="blue"/></svg><x-box><i>槽</i></x-box>
-<div class="far">远</div><ul id="list"></ul><div class="used">一</div><div class="used">二</div><div class="used" hidden>三</div>
+<div class="far">远</div><ul id="list"></ul><div class="used">一</div><div class="used">二</div><div class="used" hidden>三</div><div class="edge">边</div>
 <script>
 const box = document.querySelector('x-box').attachShadow({ mode: 'open' });
 box.innerHTML = '<style>:host{color:orange;display:block}.s{color:lime}::slotted(i){color:cyan}</style><b class="s">影</b><slot></slot><em>e</em>';
@@ -68,7 +69,8 @@ const CASES = [
   ['p.y', 'color', { by: { css: 'color: #333' } }],
   ['.lay', 'color', { by: { css: 'color: teal' } }], ['.lay', 'font-size', { by: { css: 'font-size: 17px !important' } }],
   ['.lay', 'letter-spacing', { by: { at: 'script', css: 'letter-spacing: 4px' }, sure: 'guess' }],
-  ['.card', 'border-top-color', { by: { css: 'border-top-color: red' } }], ['.card', 'border-left-color', { by: { css: 'border: 1px solid var(--line)' }, vars: [{ name: '--line' }] }],
+  ['.card', 'border-top-color', { by: { css: 'border-top-color: red' } }], ['.card', 'border-left-color', { by: { css: 'border: 1px solid var(--line)' }, vars: [{ name: '--line', by: { reach: { blocks: 1 } } }] }], // .edge 的粗细也写在带 --line 的那条里，颜色另有人管：不算
+  ['.edge', 'border-left-width', { by: { css: 'border: 1px solid var(--line)' } }],
   ['.card', 'background-color', { by: { css: 'background-color: #fafafa', selector: '.card' } }], ['.card', 'padding-left', { by: { css: 'padding: var(--gap)' }, now: '12px' }],
   ['.in', 'color', { by: { css: 'color: purple', selector: '.card ▸ & .in' }, later: [{ when: [':hover'], by: { css: 'color: black' } }] }], ['.in', 'letter-spacing', { by: { css: 'letter-spacing: 1px' } }],
   ['.in', 'font-weight', { by: { css: 'font-weight: 700' }, sure: 'likely' }],
@@ -180,6 +182,18 @@ try {
     const got = await h.why('.two', ['font-size']);
     h.slow.name = null;
     assert.deepEqual([got.version, got.facts[0].now, got.facts[0].by.css, got.facts[0].sure], [version, '35px', 'font-size: 35px', 'exact']);
+  });
+  await step('网页刚跑起来、正文末尾的样式表还在路上就问：等它；实在等不来就说读不到、是猜的', async () => {
+    for (const [name, ms, want] of [['tail.css', 900, ['rgb(9, 9, 9)', 'color: rgb(9, 9, 9)', false]], ['never.css', 4000, ['rgb(2, 2, 2)', 'color: rgb(2, 2, 2)', true]]]) {
+      await writeFile(join(folder, name), '.two { color: rgb(9, 9, 9) !important }');
+      Object.assign(h.slow, { name: `/${name}`, ms });
+      const next = two(36).replace('</body>', `<link rel="stylesheet" href="${name}"></body>`);
+      await h.rig.write(id, next);
+      await h.until('整页重来', () => h.run(`rig.view.shown()?.text === ${JSON.stringify(next)}`));
+      const [{ now, by, sure }, unread] = await h.run(`rig.view.why((text) => ({ n: [...text.slice(0, text.indexOf('<div class="two')).matchAll(/<[a-z]/g)].length }), ['color']).then((got) => [got.facts[0], got.unread])`);
+      h.slow.name = null;
+      assert.deepEqual([now, by.css.replace(' !important', ''), unread.includes(name), sure], [...want, 'guess'], name);
+    }
   });
   await step('问着的时候网页整页重来：答的是新的一份', async () => {
     const { version, got } = await late(two(44).replace('<body>', '<body><p>多出来的一段</p>'), '整页重来');

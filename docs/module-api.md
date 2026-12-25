@@ -781,11 +781,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 **答什么**：`view.why(at, props?)` → `{ version?, words, facts, unread }` 或 `null`，从不抛错（形状见 `runtime/src/capabilities.ts` 的 `PageWhy`）。`at(文字)` 回答它在那份文字的哪一处；`props` 不给是字色、底色、底图、字号。
 
-- `facts` 每个属性一条：`now` 现在算出来的；`by` 赢的那条（`at` 是 `style`、`tag`、`attr`、`file`、`script`，`null` 是没有人写、浏览器自己的），带 `line`、`css`、`selector`、`reach: { blocks, seen, names }`（一块算一处；150 毫秒没数完就没有这一项）、`address`（以后改它用）；`up` 写在外面第几层；`vars` 用到的变量，一层层往里；`later` 换个状态、换个条件会是谁；`rest` 正靠鼠标指着才赢时平时是谁；`failed` 写了但变量代进去不成立的；`loose` 写的是 `inherit`、外面没有谁定过。
+- `facts` 每个属性一条：`now` 现在算出来的；`by` 赢的那条（`at` 是 `style`、`tag`、`attr`、`file`、`script`，`null` 是没有人写、浏览器自己的），带 `line`、`css`、`selector`、`reach: { blocks, seen, names }`（一块算一处；300 毫秒没数完就没有这一项）、`address`（以后改它用）；`up` 写在外面第几层；`vars` 用到的变量，一层层往里；`later` 换个状态、换个条件会是谁；`rest` 正靠鼠标指着才赢时平时是谁；`failed` 写了但变量代进去不成立的；`loose` 写的是 `inherit`、外面没有谁定过。
 - `sure`：`exact`；`likely`（`@container` 这类浏览器不说成不成立，是把值放上去比出来的）；`guess`（脚本写的、有样式表读不到、动画正在改它 `moving`）。
 - `words` 是几句话，一行，不超过 600 字（`lib/html/look.mjs`），只说字色、底色（有底图时带上底图）、字号、悬停。太长时依次省：几处的名字、变量、动几处。
 
-**旧答案不许记到新的一版上**（`page.mjs`）：只在画面停在文件的那一份上时问；答话回来，框换了、当场换过、版本变了，那句就不要，等停下来重问，最多等 10 秒。换上的样式表引着外面的一份时，WebKit 要等那份载完才用新的，框里也等它（最多 2 秒）再算。
+**旧答案不许记到新的一版上**（`page.mjs`）：只在画面停在文件的那一份上时问；答话回来，框换了、当场换过、版本变了，那句就不要，等停下来重问，最多等 10 秒。换上的样式表引着外面的一份时，WebKit 要等那份载完才用新的；网页刚跑起来时，正文末尾的样式表也可能还在路上。框里都等它们（最多 2 秒）再算，等不来的列进 `unread`。
 
 **外面的样式表**：读不到内容的（别的来源的 `<link>`、`@import`），问到时才照网页正用着的那个地址另取一份，只取 `http:`、`https:`，不带凭据，不让它作用到网页上；一次运行里一个地址只取一次。取不到记在 `unread`，答案都算猜的。取来的那份自己又 `@import` 的，浏览器读它时会顺带把那一份也取一次，拦不住。
 
