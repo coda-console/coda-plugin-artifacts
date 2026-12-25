@@ -46,6 +46,26 @@ test('人按了网页：指针在网页上、口子上也说了才算；只有�
   assert.equal(writing.look(taken(true), 760), 'back', '很久以前按的不算');
 });
 
+test('开始写以前按过网页不算：刚指中一处就打开留话框，网页趁这时要键盘，照样放回', () => {
+  const writing = createWriting();
+  writing.pressed(0);
+  writing.tabbed(0);
+  assert.equal(writing.look(field(), 100), 'begin');
+  assert.equal(writing.look(taken(true), 110), 'none');
+  assert.equal(writing.look(taken(true), 170), 'back');
+});
+
+test('输入框收掉了，放不回去：不算在写，也不算网页抢；攒多少回都不停它', () => {
+  const writing = createWriting();
+  for (let now = 0; now < 5000; now += 100) {
+    writing.look(field(), now);
+    assert.equal(writing.look(taken(), now + 16), 'back');
+    writing.gone();
+    assert.equal(writing.field, null);
+    assert.equal(writing.look(taken(), now + 32), 'none');
+  }
+});
+
 test('按 Tab 走进网页的不拦', () => {
   const writing = createWriting();
   writing.look(field(), 0);

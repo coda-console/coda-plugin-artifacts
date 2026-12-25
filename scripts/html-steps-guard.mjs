@@ -27,7 +27,7 @@ const SHELL = page('整屏的应用', `<div class="app"><div class="top" id="top
 /** 轮播图：一条横着排、外面裁掉，人自己滚不动。 */
 const SLIDES = page('轮播', `<h1>轮播</h1><div id="show"><div class="strip"><section>第一张</section><section id="second"><b>第二张</b></section></div></div>`, { style: '#show{width:300px;overflow:hidden}.strip{display:flex;width:600px}section{width:300px;height:160px;flex:none;background:#eee}' });
 
-const TRAP = '#trap{position:fixed;left:200px;bottom:90px;width:200px;font:inherit}';
+const TRAP = '#trap{position:fixed;left:40px;top:50%;width:200px;font:inherit}';
 /** 每 150 毫秒把焦点抢到自己的输入框里。 */
 const GRABS = page('抢焦点', `<h1 id="note">在这里留批注</h1><p id="words">一些字</p><input id="trap"><script>setInterval(() => document.getElementById('trap').focus({ preventScroll: true }), 150)</script>`, { style: TRAP });
 /** 终端那种：一失焦就把焦点要回来，别的什么也不做。 */

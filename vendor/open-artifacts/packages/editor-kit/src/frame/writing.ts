@@ -28,6 +28,8 @@ export function createWriting<Field>(): {
   pressed(now: number): void;
   /** 人按了 Tab：键盘可能就走到网页里去。 */
   tabbed(now: number): void;
+  /** 放不回去：输入框收掉了。人不在写了，刚才那一回也不算网页抢。 */
+  gone(): void;
 } {
   let mine: Field | null = null;
   let pressedAt = -Infinity;
@@ -43,6 +45,7 @@ export function createWriting<Field>(): {
       if (field !== null) {
         const began = mine === null;
         [mine, since] = [field, null];
+        if (began) pressedAt = tabbedAt = -Infinity; // 开始写以前按的，不是现在要去用网页
         return began ? 'begin' : 'none';
       }
       if (mine === null) return 'none';
@@ -66,6 +69,10 @@ export function createWriting<Field>(): {
     },
     tabbed(now) {
       tabbedAt = now;
+    },
+    gone() {
+      mine = null;
+      backs.pop();
     },
   };
 }
@@ -95,9 +102,13 @@ export function guardWriting(place: HTMLElement, { tell, stop }: { tell: (on: bo
     if (step === 'begin') tell(true);
     else if (step === 'end') tell(false);
     else if (step !== 'none') {
-      if (step === 'stop') stop();
-      writing.field!.focus({ preventScroll: true }); // 光标、选着的字浏览器都记着
-      if (step === 'back') tell(true); // 人碰过网页，手自己放开了的
+      const field = writing.field!;
+      field.focus({ preventScroll: true }); // 光标、选着的字浏览器都记着
+      if (focused() !== field) { // 框收掉了：人点网页时常常这样，不能算在网页头上
+        writing.gone();
+        tell(false);
+      } else if (step === 'stop') stop();
+      else tell(true); // 人碰过网页，手自己放开了的
     }
     if (writing.field !== null) frame = requestAnimationFrame(look);
   };
