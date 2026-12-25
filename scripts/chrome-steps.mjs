@@ -170,10 +170,10 @@ export function chromeTools(h) {
 /**
  * 收起的几步，两个格式共用。Mac：左上、右上、底边整套一起收成底边正中一条细条；iPhone：右下那一颗后面的「收起」。
  * `h` 另要：hover(x, y) 鼠标挪过去；offline(真假) 让视图连不上模块。`anchor()` 回答内容里一样东西现在在哪；
- * `picture(第几个)` 截一张收着的；`reload()` 重新打开当前文件；`views` 是要各走一遍的几种场面：[叫什么, 摆好它]。
+ * `picture(第几个)` 截一张收着的；`reload()` 重新打开当前文件；`older()` 改一处，好让版本列表里有旧版本，回一个改回去的；`views` 是要各走一遍的几种场面：[叫什么, 摆好它]。
  * 每步做完放回来：记着的是按格式存的，会带到后面的步骤。
  */
-function tuckChecks(h, tools, { anchor, reload, views, picture }) {
+function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
   const { ev, until, sleep, IOS } = h;
   const node = (selector) => `document.querySelector('.ca-chrome ${selector}')`;
   if (IOS) {
@@ -221,6 +221,8 @@ function tuckChecks(h, tools, { anchor, reload, views, picture }) {
   const places = () => ev(`[...document.querySelectorAll('.ca-chrome .cc-tl button, .ca-chrome .cc-tr button, .ca-chrome .cc-bar button')].filter((n) => n.getClientRects().length)
     .map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.id ?? n.dataset.opens ?? '', Math.round(r.x * 2) / 2, Math.round(r.y * 2) / 2, Math.round(r.width * 2) / 2]; })`);
   async function tuck() {
+    // 刚重新打开时载入的幕布还盖着。
+    await until('收起钮点得到', () => ev(`(() => { const n = ${node('[data-id="tuck"]')}; if (!n) return false; const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`));
     await h.click('.ca-chrome [data-id="tuck"]');
     await until('收起了', tucked);
     // 滑出去的那一下走完。
@@ -295,6 +297,36 @@ function tuckChecks(h, tools, { anchor, reload, views, picture }) {
       await reload();
       await until('放回来以后重新打开是放着的', async () => (await tools.has('.ca-chrome .cc-tr [data-id="comments"]')) && (await out()));
       return '收着重开还收着；放回来再开是放着的';
+    }],
+    ['chrome-tuck-old', '收着时看旧版本：左上、右上自己出来，⌘\\ 能收能放，看现在的以后照旧收着', async () => {
+      await tools.closeAll();
+      const press = (selector) => ev(`${node(selector)}.click()`);
+      const top = async () => [!(await gone('.cc-tl')), !(await gone('.cc-tr'))].join();
+      let undo;
+      try {
+        undo = await older();
+        await tuck();
+        // 收着时左上点不到：直接派一下点击开名字那一层。
+        await press('[data-opens="name"]');
+        await until('旧版本那几行出来了', () => ev(`Boolean(${node('.cc-versions > :nth-child(2)')})`), 8000);
+        // 第一行是现在这一版，点它不算看旧版本。
+        await press('.cc-versions > :nth-child(2)');
+        await until('看旧版本那一条出来了', () => tools.has('.ca-chrome .cc-bar [data-id="leave"]'), 8000);
+        await until('左上、右上自己出来', async () => (await top()) === 'true,true', 3000);
+        must(!(await tools.has('.ca-chrome [data-id="show"]')), '看旧版本时还有细条', null);
+        await shortcut();
+        await until('⌘\\ 收起两角', async () => (await top()) === 'false,false', 3000);
+        await shortcut();
+        await until('⌘\\ 放回两角', async () => (await top()) === 'true,true', 3000);
+        await h.click('.ca-chrome [data-id="leave"]');
+        await until('看现在的以后照旧收着', tucked, 8000);
+      } finally {
+        if (await tools.has('.ca-chrome .cc-bar [data-id="leave"]')) await h.click('.ca-chrome [data-id="leave"]');
+        await restore();
+        // 后面的步骤用同一份文件。
+        await undo?.();
+      }
+      return '进旧版本两角出来、⌘\\ 收放两角、回到现在又收着';
     }],
     ['chrome-tuck-said', '收着时出了要人知道的事：只有左上自己出来，说完收回去', async () => {
       await tools.closeAll();
@@ -386,7 +418,7 @@ export const away = (h) => h.ev(`Boolean(document.querySelector('.ca-chrome.cc-a
  * `text()` 是编辑区里的字，`type`、`caret` 同白板测试台的意思，`onDisk(文件名)` 读盘。回答 [名字, 标题, 做什么] 的清单。
  */
 export function docChromeChecks(h) {
-  const { ev, until, sleep, IOS, open, mode, caret, type, text, shot, remark } = h;
+  const { ev, until, sleep, IOS, open, mode, caret, type, text, shot, remark, agent } = h;
   const tools = chromeTools(h);
   const narrow = () => ev('innerWidth < 640');
   const DOC = '# 发布计划\n\n第一段。\n\n第二段。\n';
@@ -616,14 +648,17 @@ export function docChromeChecks(h) {
         await ev(`document.querySelector('.md-preview').scrollTop = ${scroll}`);
         await sleep(300);
       };
-      return tuckChecks(h, tools, { anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`) });
+      return tuckChecks(h, tools, { anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`), older: async () => {
+        await agent(name, '第 70 段。', '第 70 段，改过。');
+        return () => agent(name, '第 70 段，改过。', '第 70 段。');
+      } });
     })(),
   ];
 }
 
 /** 白板。`harness.mjs` 给的那套工具。 */
 export async function boardChromeSteps(harness) {
-  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline } = harness;
+  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline, write } = harness;
   const ev = (code) => evaluate(view(), code);
   const h = {
     ev, until, sleep, IOS, shot, offline,
@@ -946,5 +981,69 @@ export async function boardChromeSteps(harness) {
   });
 
   const anchor = () => ev(`(() => { const r = document.querySelector('#root [data-wb-id]').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)]; })()`);
-  for (const one of tuckChecks(h, tools, { anchor, reload: reloadView, views: [['画布', async () => {}]], picture: (n) => shot(`chrome-tucked-${n}.png`) })) await step(...one);
+  const older = async () => {
+    const id = (await shownIds())[0];
+    const { x } = await moduleDoc(`elements/${id}`);
+    const move = (to) => write([{ op: 'update', path: `elements/${id}`, patch: { x: to } }]);
+    await move((x ?? 0) + 1);
+    return () => move(x ?? 0);
+  };
+  for (const one of tuckChecks(h, tools, { anchor, reload: reloadView, views: [['画布', async () => {}]], picture: (n) => shot(`chrome-tucked-${n}.png`), older })) await step(...one);
+
+  if (IOS) await step('chrome-tuck-section', '四角藏着时点分区里面的空白：只叫回四角不选中，再点才选中', async () => {
+    await tools.closeAll();
+    await tools.corners();
+    const away = () => ev(`document.querySelector('.ca-chrome').classList.contains('cc-away')`);
+    const picked = () => tools.has('.ca-chrome .cc-pop:not([hidden])');
+    // 画面上一处空着、四周留得下一个分区的地方，照已经画着的一样东西换算成白板上的位置。
+    let id;
+    let element;
+    for (const one of await shownIds()) {
+      const doc = await moduleDoc(`elements/${one}`);
+      // 整个在画面里、点得到它中间的一个形状。
+      const seen = () => ev(`(() => { const n = document.querySelector('#root [data-wb-id="${one}"]'), r = n?.getBoundingClientRect(); return Boolean(r) && n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`);
+      if (doc?.type === 'shape' && doc.w > 0 && !doc.rotation && (await seen())) { [id, element] = [one, doc]; break; }
+    }
+    must(element, '白板上没有拿来换算位置的形状', await shownIds());
+    const rectOf = () => ev(`(() => { const r = document.querySelector('#root [data-wb-id="${id}"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const rect = await rectOf();
+    const zoom = rect.w / element.w;
+    const p = await until('一处空处', () => ev(`(() => { for (const fy of [0.55, 0.65, 0.45, 0.75]) for (const fx of [0.5, 0.3, 0.7]) {
+      const x = Math.round(innerWidth * fx), y = Math.round(innerHeight * fy), at = document.elementFromPoint(x, y);
+      if (at && !at.closest('.ca-chrome, [data-wb-id], [data-wb-chrome]')) return { x, y }; } return null; })()`));
+    const board = { x: element.x + (p.x - rect.x) / zoom, y: element.y + (p.y - rect.y) / zoom };
+    const size = { w: Math.round(200 / zoom), h: Math.round(200 / zoom) };
+    const tap = async (at = p) => {
+      await h.touch('touchStart', [{ x: at.x, y: at.y }]);
+      await h.touch('touchEnd', []);
+      await sleep(600);
+    };
+    await write([{ op: 'set', path: 'elements/tucksection', data: { type: 'container', x: Math.round(board.x - size.w / 2), y: Math.round(board.y - size.h / 2), ...size, color: 'blue', text: '分区' } }]);
+    try {
+      await until('分区画出来了', () => ev(`Boolean(document.querySelector('#root [data-wb-id="tucksection"]'))`), 8000);
+      await h.click('.ca-chrome [data-id="tuck"]');
+      await until('藏起来了', away, 3000);
+      await sleep(400);
+      await tap();
+      must(!(await away()), '点分区空白没叫回四角', p);
+      must(!(await picked()), '这一下把分区选中了', p);
+      await tap();
+      must(await picked(), '再点一次没选中', p);
+      // 东西本身不算空处：藏着时点一个形状，照旧选中，四角不出来。
+      await h.escape();
+      await until('放下了', async () => !(await picked()), 3000);
+      await h.click('.ca-chrome [data-id="tuck"]');
+      await until('又藏起来了', away, 3000);
+      await sleep(400);
+      const shape = await rectOf();
+      await tap({ x: Math.round(shape.x + shape.w / 2), y: Math.round(shape.y + shape.h / 2) });
+      must(await away(), '点形状把四角叫回来了', shape);
+      must(await picked(), '点形状没选中', shape);
+    } finally {
+      await write([{ op: 'delete', path: 'elements/tucksection' }]);
+      await until('分区删掉了', () => ev(`!document.querySelector('#root [data-wb-id="tucksection"]')`), 8000);
+      await tools.closeAll();
+    }
+    return '分区空白第一下只出四角、第二下选中分区；藏着时点形状照旧选中、四角不出来';
+  });
 }

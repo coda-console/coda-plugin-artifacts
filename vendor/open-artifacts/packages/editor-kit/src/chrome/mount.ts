@@ -610,8 +610,9 @@ export const mountChrome: MountChrome = (options) => {
     const latest = news.replies === 1 && !news.tune ? counts?.comments.latest : undefined;
     fold({ type: 'restore' }, keys);
     if (latest) {
-      latest();
-      return;
+      // 旧版本上不画标记：和开一块一样，先回到现在。
+      review?.leave();
+      if (latest()) return;
     }
     openBlock(id);
     const fresh = blocks.get(id)?.tabs?.find((tab) => tab.fresh);

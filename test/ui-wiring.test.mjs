@@ -637,7 +637,8 @@ test('收着时点「看看」：只回了一句就开那一条，说的是总�
   const picked = [];
   p.chrome.block('comments', { content: () => () => {} });
   p.chrome.block('tune', { tabs: [{ id: '色', label: '色' }, { id: '字', label: '字', fresh: true }], pick: (id) => picked.push(id), content: () => () => {} });
-  const say = (replies, tune = 0) => p.chrome.assistant({ comments: { count: 2, replies, latest: () => opened.push(1) }, tune: { count: tune, fresh: false } });
+  let whole = false;
+  const say = (replies, tune = 0) => p.chrome.assistant({ comments: { count: 2, replies, latest: () => (opened.push(1), !whole) }, tune: { count: tune, fresh: false } });
   say(2);
   await new Promise((resolve) => setTimeout(resolve, 1600));
   say(2);
@@ -652,11 +653,15 @@ test('收着时点「看看」：只回了一句就开那一条，说的是总�
   };
   say(3);
   assert.deepEqual(see(), [1, null, ''], '一句：和点标记一样，不开整列');
-  say(5);
+  whole = true;
+  say(4);
+  assert.deepEqual(see(), [1, 'comments', ''], '整份的批注没有气泡：开全部批注');
+  whole = false;
+  say(6);
   assert.deepEqual(see(), [0, 'comments', ''], '两句');
-  say(6, 1);
+  say(7, 1);
   assert.deepEqual(see(), [0, 'comments', ''], '一句加一块调整');
-  say(6, 2);
+  say(7, 2);
   assert.deepEqual(see(), [0, 'tune', '字'], '一块新的调整');
   p.chrome.destroy();
 });

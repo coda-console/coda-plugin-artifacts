@@ -52,8 +52,8 @@ export interface OpenDocument {
   /** 外框里全部批注、右上那颗眼睛要的（`marked`：正文边上画着标记）。变了会叫 `onChange`。 */
   remarks(): { available: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean };
   toggleRemarks(open?: boolean): void;
-  /** 打开助手最后回的那一条批注。 */
-  showLatestReply(): void;
+  /** 打开助手最后回的那一条批注；整份的没有气泡，回 `false`。 */
+  showLatestReply(): boolean;
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
   desk: Omit<Desk, 'subscribe'>;
@@ -578,7 +578,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     showLatestReply() {
       const talk = remarks?.comments;
       const thread = talk && latestReplied(talk.store.getState().threads);
-      if (thread) talk.show(thread);
+      if (!thread || talk!.isWhole(thread)) return false;
+      talk!.show(thread);
+      return true;
     },
     toggleRemarks(open) {
       const state = remarks?.comments.store.getState();

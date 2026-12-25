@@ -148,11 +148,15 @@ export function hitPressTarget(context: HitContext, point: Point, pointerType: s
   return fillsViewport(context, hit) && !onTitle(hit) ? undefined : hit;
 }
 
-/** 按中的是分区、点的却是它里面的空白：不在它的标题上，底下也没有别的东西。 */
+/**
+ * 按中的是分区、人眼里点的却是空白（边框连手指的容差一起算）：底下除了分区没有别的东西，也不在哪个分区的标题上
+ * （标题画在框的上沿外面）。
+ */
 export function onSectionBlank(context: HitContext, hit: BoardElement | undefined, point: Point, pointerType: string): boolean {
   if (hit?.type !== 'container') return false;
-  if (hitElementAt(context, point, pointerType)) return false;
-  return containerAtPoint([hit], point, hitSlop(pointerType, context.zoom), context.measures, context.zoom, true) === undefined;
+  const direct = hitElementAt(context, point, pointerType);
+  if (direct !== undefined && direct.type !== 'container') return false;
+  return containerAtPoint(context.elements, point, hitSlop(pointerType, context.zoom), context.measures, context.zoom, true) === undefined;
 }
 
 /**
