@@ -1,5 +1,5 @@
 /*
- * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。见 vendor/open-artifacts/CHANGES.md。
+ * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。「原来说的是」那一行的样式。见 vendor/open-artifacts/CHANGES.md。
  *
  * The comments UI's stylesheet: Open Artifacts' own tokens and component rules for the comment pins, thread cards,
  * composer, menus and list (cds/*.tsx, CommentViews.tsx, CommentList.tsx).
@@ -575,6 +575,10 @@
 /* Coda Artifacts：批注界面。线程卡片顶上一行（说的是什么、已处理、删除、关闭），话一句一行（谁、说了什么、下面一行小字）。 */
 .cds-talk-head { display: flex; align-items: center; gap: 2px; flex: none; min-height: 36px; padding: 2px 6px 0 var(--cds-pad-lg); }
 .cds-talk-where { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
+.cds-talk-where[data-wrap] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.cds-talk-said { display: flex; flex: none; min-width: 0; padding: 0 var(--cds-pad-lg) 4px; font-size: 12px; white-space: nowrap; color: var(--cds-text-muted); }
+.cds-talk-said > span { flex: none; }
+.cds-talk-said > .cds-talk-said-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cds-talk-messages { display: flex; flex-direction: column; gap: 10px; }
 .cds-talk-message { display: grid; grid-template-columns: minmax(26px, max-content) minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .cds-talk-who { max-width: 6em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
@@ -592,6 +596,8 @@
 @media (hover: hover) { .cds-talk-row:hover { background: var(--cds-alpha-1); } }
 .cds-talk-row-where { flex: none; max-width: 7em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
 .cds-talk-row-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cds-talk-row[data-wrap] { flex-wrap: wrap; }
+.cds-talk-row[data-wrap] > .cds-talk-row-where { flex: 0 0 100%; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .cds-talk-row-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cds-fill-accent); }
 .cds-talk-resolved { display: flex; flex: none; align-items: center; gap: 4px; min-height: 32px; border: 0; padding: 4px 8px; background: none; font: inherit; font-size: 12px; color: var(--cds-text-muted); cursor: pointer; }
 .cds-talk-resolved[aria-expanded="false"] svg { transform: rotate(-90deg); }

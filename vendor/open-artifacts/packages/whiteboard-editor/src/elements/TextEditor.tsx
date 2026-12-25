@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。打字时有批注的字照样有底色。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The in-place text editor every element view shares (notes, shapes, free
  * text, section titles, arrow labels, table cells and embed sources).
@@ -24,11 +24,12 @@
  * format bar (or a menu it opens) does not.
  */
 
-import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   MAX_HTML_CHARS,
   MAX_LABEL_CHARS,
   autoFitPatchWithRoom,
+  drawnText,
   escapeInlineMarkdown,
   normalizeArrowLabel,
   textCutNotice,
@@ -39,6 +40,7 @@ import {
   type TextProfile,
 } from '@openartifactsai/whiteboard-core';
 import { notify } from '../services/announce.ts';
+import { maybeSession } from '../services/session.ts';
 import { updateElements, useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
@@ -72,6 +74,8 @@ import {
   toggleListPreservingCaret,
   type MarkLocks,
 } from './rich-dom.ts';
+import type { SaidRange } from './said-pieces.ts';
+import { surfaceWords } from './surface-words.ts';
 import { serializeEditorText, storedTextCost, toggleBulletLines, type ListKind } from './rich-text.ts';
 import type { ViewStyle } from './style.ts';
 
@@ -234,6 +238,8 @@ export interface TextEditorProps {
   hint?: string | undefined;
   className?: string | undefined;
   style?: ViewStyle | undefined;
+  /** Stretches of the field's drawn words to tint (formatted fields). */
+  marks?: readonly SaidRange[] | undefined;
 }
 
 /** The in-place text editor (see the module comment): formatted with a profile, plain without. */
@@ -435,6 +441,44 @@ const CHROME_PRESS_WINDOW_MS = 1000;
 /** How long focus may stay nowhere after leaving editor chrome before it goes back to the text. */
 const FOCUS_SETTLE_MS = 150;
 
+/**
+ * Tints commented words on the surface. Its DOM is the person's to type in, so
+ * CSS highlights rather than spans. Returns a function that paints again (the
+ * surface was rewritten).
+ */
+function useSurfaceTint(box: { current: HTMLDivElement | null }, profile: TextProfile, marks: readonly SaidRange[] | undefined): () => void {
+  const paint = useRef(() => {});
+  paint.current = () => {
+    const registry = typeof CSS !== 'undefined' && typeof Highlight === 'function' ? CSS.highlights : undefined;
+    const root = box.current;
+    const words = maybeSession()?.words;
+    if (!registry) return;
+    const found: Record<'said' | 'open', Range[]> = { said: [], open: [] };
+    if (root && words && marks && marks.length > 0) {
+      const surface = surfaceWords(root);
+      // The surface draws typed arrows as they were typed; line its words up with the part's.
+      const hunks = words.hunks(drawnText(serializeEditorText(root, profile), profile), surface.text);
+      for (const mark of marks) {
+        const spot = words.follow(mark, hunks);
+        if (spot) found[mark.kind === 'open' ? 'open' : 'said'].push(surface.range(spot.from, spot.to));
+      }
+    }
+    registry.set('wb-said', new Highlight(...found.said));
+    registry.set('wb-said-open', new Highlight(...found.open));
+  };
+  useLayoutEffect(() => {
+    paint.current();
+  }, [marks]);
+  useLayoutEffect(
+    () => () => {
+      CSS?.highlights?.delete('wb-said');
+      CSS?.highlights?.delete('wb-said-open');
+    },
+    [],
+  );
+  return useCallback(() => paint.current(), []);
+}
+
 /** Font weight from which text counts as bold by its style (bold cannot be toggled in it). */
 const BOLD_STYLE_WEIGHT = 600;
 
@@ -458,6 +502,7 @@ function RichTextEditor({
   hint,
   className,
   style,
+  marks,
 }: TextEditorProps & { profile: TextProfile }) {
   const box = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
@@ -503,6 +548,7 @@ function RichTextEditor({
       placeCaretAtEnd(root);
       notifyOnce(textCutNotice(limit));
       text = capped;
+      repaint();
     }
     root.toggleAttribute('data-blank', text === '');
     if (text === session.latest.current) return;
@@ -582,6 +628,9 @@ function RichTextEditor({
     // The edit session is keyed by its target; the text is only read at the start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // After the surface is filled: its words are read to place the tint.
+  const repaint = useSurfaceTint(box, profile, marks);
 
   // Native listeners: input checks (before the arrow drawing, so a refused
   // insert draws nothing), the bullets button, and presses on editor chrome.

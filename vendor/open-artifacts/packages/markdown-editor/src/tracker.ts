@@ -165,7 +165,7 @@ export function createTracker(tools: Tools): Tracker {
         if (spot.range && !spot.guessed) {
           const found = tools.locate(text, spot.anchor);
           // 位置认得出、但字已经被人改成别的了，也换：下次才不用靠前后文去认。
-          if (!found?.sure || !same(found, spot.range) || (typed && !text.startsWith(tools.quote(spot.anchor), spot.range.from))) moves.push({ id, from: spot.anchor, to: tools.anchor(text, spot.range) });
+          if (!found?.sure || !same(found, spot.range) || (typed && !text.startsWith(tools.quote(spot.anchor), spot.range.from))) moves.push({ id, from: spot.anchor, to: tools.anchor(text, spot.range, spot.anchor) });
         }
         spot.doubt = false;
         spot.edited = false;

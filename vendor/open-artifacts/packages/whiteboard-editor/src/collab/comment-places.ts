@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。几样一起说的落点和草稿。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。几样一起说的落点和草稿。标签引的字按画出来的算。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where comments sit, without side effects (unit-tested): the place of a
  * thread's anchor on the board now, and the draft of a new comment at a
@@ -28,6 +28,8 @@ import {
   MAX_ANCHOR_ITEMS,
   nearestCommentBoxCorner,
   normalizeCommentLabelText,
+  partText,
+  TEXT_PART,
   type BoardElement,
   type Box,
   type CommentAnchor,
@@ -120,7 +122,8 @@ export function anchorPlace(anchor: string, elements: readonly BoardElement[], m
 /** A short human label of an element: `Note "Q3 goals"`. */
 export function elementCommentLabel(element: BoardElement): string {
   const kind = ANCHOR_KIND_LABELS[element.type];
-  const text = normalizeCommentLabelText(elementPlainText(element), 32);
+  // The words as drawn: no `**`, no link addresses.
+  const text = normalizeCommentLabelText(partText(element, TEXT_PART) ?? elementPlainText(element), 32);
   return text ? `${kind} "${text}"` : kind;
 }
 

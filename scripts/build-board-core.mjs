@@ -61,7 +61,9 @@ export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
 export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
 export { pageKey } from './${FRAME}/key.ts';
-${handLine.join('')}`);
+${handLine.join('')}
+export { cellName, partCell, partText } from './${CORE}/text/part-text.ts';
+`);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），
 // 之后由 Coda Artifacts 直接修改，改动见同目录的 CHANGES.md。Open Artifacts 以 Apache-2.0 许可发布（Copyright 2026 Jim Liu 宝玉），见同目录的 LICENSE、NOTICE。

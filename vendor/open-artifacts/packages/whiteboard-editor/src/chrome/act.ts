@@ -5,11 +5,12 @@
  */
 
 import {
-  DEFAULT_ARROW_LENGTH, createElementId, defaultShapeSize, tableRowHeights, tableWidth, type ArrowElement, type BoardElement, type Box, type ElementId,
+  DEFAULT_ARROW_LENGTH, createElementId, defaultShapeSize, tableRowHeights, tableWidth, cellPart, TEXT_PART, textParts, type ArrowElement, type BoardElement, type Box, type ElementId,
 } from '@openartifactsai/whiteboard-core';
 import { setWheelZooms } from '@openartifactsai/editor-kit';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import { sayAbout } from '../collab/say.ts';
+import { sayAbout, type SayTarget } from '../collab/say.ts';
+import { typedPick } from '../collab/say-words.ts';
 import { screenToBoard } from '../lib/camera.ts';
 import { waitForFileChoice } from '../lib/file-choice.ts';
 import { freeSpot, takenBoxes } from '../lib/free-spot.ts';
@@ -52,6 +53,22 @@ const ARROW_SPOT = { w: DEFAULT_ARROW_LENGTH, h: 24 };
 const STICKER_SPOT = { w: 64, h: 64 };
 
 const picked = (): ElementId[] => [...useSelection.getState().ids];
+
+/** 「说一句」说的是什么：打着字时是选中的那几个字（只放着光标的一格是这一格），别的照选中的、点的地方。 */
+function sayTarget({ at, cell }: Extract<Do, { do: 'say' }>): SayTarget {
+  if (cell) return { kind: 'part', id: cell.table, part: cellPart(cell.row, cell.col), words: null };
+  if (at !== null) return { kind: 'point', point: at };
+  const { editing } = useSelection.getState();
+  if (editing?.kind === 'cell') {
+    const part = cellPart(editing.row, editing.col);
+    return { kind: 'part', id: editing.id, part, words: typedPick(editing.id, part) };
+  }
+  const element = editing?.kind === 'element' ? useBoard.getState().byId.get(editing.id) : undefined;
+  const words = element && textParts(element).includes(TEXT_PART) ? typedPick(element.id, TEXT_PART) : null;
+  if (element && words) return { kind: 'part', id: element.id, part: TEXT_PART, words };
+  const ids = [...selectedIds()];
+  return ids.length > 0 ? { kind: 'elements', ids } : { kind: 'board' };
+}
 
 /** 眼前那一片，白板上的长度；浮着的东西压住的地方不算。 */
 function viewBox(): Box {
@@ -217,10 +234,7 @@ export function createSend(chrome: Chrome, upload: () => void): (what: Do) => vo
       case 'paste': return void pasteFromMenu(what.at);
       case 'select-all': return selectEverything();
       case 'go': return goToSection(what.id);
-      case 'say': {
-        const ids = [...selectedIds()];
-        return void sayAbout(what.at !== null ? { kind: 'point', point: what.at } : ids.length > 0 ? { kind: 'elements', ids } : { kind: 'board' });
-      }
+      case 'say': return void sayAbout(sayTarget(what));
       case 'set':
         if (what.what === 'letterKeys') return usePreferences.getState().setLetterKeys(what.on);
         if (what.what === 'animateLines') return usePreferences.getState().setAnimateLines(what.on);

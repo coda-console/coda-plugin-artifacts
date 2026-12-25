@@ -607,3 +607,9 @@ test('挪标记没成、重取列表时换了文件：旧文件的列表不放�
   await moved;
   assert.deepEqual(one.store.getState().threads.map((thread) => thread.id), ['t-B']);
 });
+
+test('要给位置单占一行的那几条，列表行带 wrap；别的行不带', () => {
+  const thread = (id, part) => ({ id, status: 'open', label: `便签里的「${id}」`, location: part ? { part } : {}, messages: [{ id: 'm', at: '2026-01-01T00:00:00Z', text: '看看', author: ME }] });
+  const rows = listRows([thread('a', 'text'), thread('b')], { unsent: [], whole: '整份', isWhole: () => false, note: () => null, wraps: (one) => Boolean(one.location.part) });
+  assert.deepEqual(Object.fromEntries(rows.open.map((row) => [row.thread.id, row.wrap ?? false])), { a: true, b: false });
+});

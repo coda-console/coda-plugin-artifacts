@@ -809,6 +809,8 @@ export const mountChrome: MountChrome = (options) => {
     pop.hidden = false;
     const nodes = drawGroups(pop, popDrawn, groups);
     groups.flat().forEach((item, i) => { nodes[i]!.hidden = Boolean((item as BarItem).wide) && !layout.wide; });
+    pop.classList.remove('cc-tight');
+    if (pop.scrollWidth > pop.clientWidth) pop.classList.add('cc-tight');
     const keep = (s.marks?.() ?? []).map(hot);
     const at = placeClear(rect, { width: pop.offsetWidth, height: pop.offsetHeight }, open(), surface === 'scroll', surface === 'canvas' ? (touch ? 20 : 18) : 8, keep, popLie);
     popLie = keep.length > 0 ? at?.lie : undefined;

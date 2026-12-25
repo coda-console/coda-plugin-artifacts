@@ -77,6 +77,11 @@ export const CHROME_CSS = `
 .cc-pop { height: 40px; padding: 0 6px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
 .cc-pop > * { flex: none; }
 .cc-touch .cc-pop { height: 44px; padding: 0 4px; }
+/* 放不下时收紧间距（按钮不缩小）：打字那一条最后的「说一句」不用滑就看得到。 */
+.cc-pop.cc-tight { padding: 0 2px; }
+.cc-touch .cc-pop.cc-tight { padding: 0 2px; }
+.cc-pop.cc-tight .cc-sep { margin: 0; }
+.cc-pop.cc-tight .cc-b.cc-t { padding: 0 3px; }
 .cc-hint { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); padding: 0 4px; }
 .cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
