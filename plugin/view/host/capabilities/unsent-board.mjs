@@ -85,11 +85,15 @@ export function compare({ write, was }, data, also = []) {
 }
 
 /**
- * 自己写进去以后没人再动过那个元素。回执里的「现在」是问编号时的（同一编号再问，模块交回的还是头一次的回答），快照是后取的，
- * 之间别人可能改过，所以都要和快照对得上：那一处的内容一样；从版本记录里认出来的，写成的那一版还得就是快照的版本。
+ * 那个元素现在还是自己写进去的样子。回执里的「现在」是问编号时的（同一编号再问，模块交回的还是头一次的回答），快照是后取的，
+ * 之间别人可能改过，所以都要和快照对得上。从版本记录里认出来的回执带 `wrote`（当时写出的）：快照里就是它，别处后来写过也不相干。
+ * 对不上 `wrote` 的（大字段的哈希见 buffer.mjs）再看：那一处和「现在」一样，写成的那一版还就是快照的版本。
  */
-const stillMine = (receipt, key, snapshot, held) => receipt.hashes[key] === (held.get(key)?.sha256 ?? null)
-  && (!receipt.recorded || (receipt.version === receipt.current && receipt.current === snapshot.version));
+function stillMine(receipt, key, snapshot, held) {
+  const hash = held.get(key)?.sha256 ?? null;
+  if (receipt.wrote?.[key] === hash) return true;
+  return receipt.hashes[key] === hash && (!receipt.recorded || (receipt.version === receipt.current && receipt.current === snapshot.version));
+}
 
 /**
  * 算出该怎么补：`snapshot` 是现在的文档，`landed(step)` 是写进去过的那一批的回执（没有为 null）。

@@ -546,6 +546,30 @@ test('写进去了、一直没回答，编辑器把它并回去又接着改，�
   assert.deepEqual([(await d.now('e3')).text, next.told[0].stuck], ['人二', null]);
 });
 
+test('自己新建、没等到回答就又删掉的，页面没了、模块也重启过：别处被人写过也照样删掉；那个元素自己被人改过就不删，说对不上', { timeout: 20_000 }, async (t) => {
+  // 删掉那一步记的「改之前」是页面上打的样子，模块写出的是规整过的（多出默认字段），两者的摘要对不上。
+  const cases = [['e3', null, null], ['n1', '助手改的', { count: 1, words: [] }]];
+  for (const [changed, inFile, stuck] of cases) {
+    const d = await desk(t);
+    const page = await d.open();
+    d.net.deaf = true;
+    page.type('n1', NOTE);
+    page.live.flush();
+    await waitFor(async () => (await d.now('n1')) !== null, '新建写进去');
+    d.net.down = true;
+    page.remove('n1');
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    page.die();
+    d.net.deaf = d.net.down = false;
+    await d.restart();
+    await d.agent(changed, { text: '助手改的' });
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now('n1'))?.text ?? null, next.told[0].stuck?.stuck ?? null], [inFile, stuck], `助手改的是 ${changed}`);
+  }
+});
+
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
   const d = await desk(t);
