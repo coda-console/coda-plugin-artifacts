@@ -603,12 +603,13 @@ test('版本记录里任何一个字段丢了、换了类型：打开、快照�
   await commit(env, { basis: basis(2), operation: 'empty', writes: [] }); // 没产生版本：单记一行
   const resent = { session: 's1', writeId: 'from-view', writes: [update('e3', { y: 5 })] };
   await env.svc('POST', `/files/${env.id}/write`, resent);
+  await env.svc('POST', `/files/${env.id}/write`, { ...resent, writeId: 'same-again' }); // 内容没变：只在行上记编号
   await env.buffer.close();
   const log = logOf(env);
   const original = (await readFile(log, 'utf8')).trimEnd().split('\n');
-  const targets = [original.findIndex((line) => line.includes('"operation":"adopt"')), original.findIndex((line) => line.includes('"type":"operation"')), original.findIndex((line) => line.includes('"writeId":"from-view"'))];
+  const targets = [original.findIndex((line) => line.includes('"operation":"adopt"')), original.findIndex((line) => line.includes('"type":"operation"')), original.findIndex((line) => line.includes('"writeId":"from-view"')), original.findIndex((line) => line.includes('"writeId":"same-again"'))];
   assert.ok(targets.every((index) => index >= 0));
-  const extra = ['proposal', 'proposalSession', 'inputs', 'hashes', 'request', 'item', 'inferred', 'restoredFrom', 'note', 'normalized', 'blobs', 'load', 'type', 'changes', 'writeId'];
+  const extra = ['proposal', 'proposalSession', 'inputs', 'hashes', 'request', 'item', 'inferred', 'restoredFrom', 'note', 'normalized', 'blobs', 'load', 'type', 'changes', 'writeId', 'unversioned', 'named'];
   const values = [undefined, 7, 'x', [], {}, null, [null], { id: 7 }];
   const failures = [];
   for (const index of targets) {

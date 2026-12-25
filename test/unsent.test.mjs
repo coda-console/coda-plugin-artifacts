@@ -2,7 +2,7 @@
 // 白板一处处怎么比、怎么补（capabilities/unsent-board.mjs）的纯函数也在这里。接着真的缓冲层跑的在 view-db-write、markdown-sync。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applied, compare, digest, doubt, marksOf, plan, settled, stepBetween } from '../plugin/view/host/capabilities/unsent-board.mjs';
+import { applied, compare, digest, marksOf, plan, settled } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { showUnsent } from '../plugin/view/host/unsent-bar.mjs';
 import { draftStorage } from '../plugin/view/host/shims.mjs';
 import { SPACE, askLanded, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
@@ -189,7 +189,7 @@ test('前一笔写进去了、没等到回答：写出时规整过的不算对�
   for (const second of [update({ text: '又写的' }), { ...set, data: { text: '换掉' } }, gone]) assert.equal(run({ op: 'set', path: key, data: { text: '新建的' } }, second), '写', '头一笔是整份的');
 });
 
-test('原来没有的那一层里各涂各的格子：旁边那格不相干，同一格助手涂过就不盖；结果不明的那批写成了也认得', () => {
+test('原来没有的那一层里各涂各的格子：旁边那格不相干，同一格助手涂过就不盖；头一笔写成了、没等到回答，接着涂、接着删都照做', () => {
   const key = 'elements/t';
   const paint = (cells) => ({ op: 'update', path: key, patch: { fills: { r2: cells } } });
   const table = { type: 'table' };
@@ -201,40 +201,19 @@ test('原来没有的那一层里各涂各的格子：旁边那格不相干，�
   const first = (step) => (step.after === 0 ? {} : null);
   assert.equal(run(two, { r2: { c1: 'pink', c2: 'green' } }, first).clashed.length, 1);
   assert.equal(run(two, { r2: { c1: 'pink' } }, first).writes.length, 1);
-  // 头一批没等到回答、编辑器把它并了回去：留着的底还是从头一批之前记起的。头一批其实写成了，接着涂、接着删都照做。
-  for (const write of [paint({ c1: 'blue', c2: 'blue' }), { op: 'delete', path: key }]) {
-    const merged = [{ ...kept(key, 1, write, table), maybe: [{ after: 0, ...stepBetween(key, applied(paint({ c1: 'pink' }), table), applied(write, table)) }] }];
-    assert.equal(run(merged, { r2: { c1: 'pink' } }, first).writes.length, 1, write.op);
-    assert.equal(run(merged, { r2: { c1: 'green' } }, first).clashed.length, 1, `${write.op}：别人改过的不认`);
+  // 头一笔写进去了、没等到回答：它原样再交，之后的接着涂、接着删是另一笔。
+  for (const write of [paint({ c1: 'blue' }), { op: 'delete', path: key }]) {
+    const next = [...one, kept(key, 1, write, applied(one[0].write, table))];
+    assert.equal(run(next, { r2: { c1: 'pink' } }, first).writes.length, 1, write.op);
+    assert.equal(run(next, { r2: { c1: 'green' } }, first).clashed.length, 1, `${write.op}：别人改过的不盖`);
   }
 });
 
 // 一个会规整的小模块：标签去掉首尾空格，坐标有上限，新建的补一个默认字段，删掉的行连涂色一起去掉。
-// 人写、助手写、别处有人写随便排；写的几批依次落地，头一批可能一直没等到回答、连同后面的并成一批再发；随时断开。
-test('没等到回答的一批：原样重发的合成一条，记到第几号为止，补交时头几个和最后几十个都问；断网时一直在打的只留头一份和最近三份', async () => {
-  const draft = (n) => ({ text: `第 ${n} 稿` });
-  let list;
-  for (const number of [3, 4, 9]) list = doubt(list, number, draft(1));
-  assert.deepEqual(list, [{ after: 2, to: 9, data: draft(1) }]);
-  for (let n = 2; n <= 7; n += 1) list = doubt(list, 8 + n, draft(n));
-  assert.deepEqual(list, [{ after: 2, to: 9, data: draft(1) }, ...[5, 6, 7].map((n) => ({ after: 7 + n, data: draft(n) }))]);
-
-  const key = 'elements/e3';
-  const receipt = { named: [key] };
-  const asked = new Set();
-  const write = async (_, writeId) => {
-    asked.add(writeId);
-    if (writeId === 'p-480') return receipt;
-    throw Object.assign(new Error('没写过'), { code: 'conflict' });
-  };
-  const { landed } = await askLanded({ prefix: 'p-', last: 500, steps: [{ key, after: 500, maybe: [{ after: 2, to: 500 }] }] }, { write, probe: 'elements/unsent-probe' });
-  assert.deepEqual([landed({ key, after: 2 }), landed({ key, after: 500 })], [receipt, null]);
-  assert.deepEqual([3, 5, 6, 440, 441, 500, 503].map((n) => asked.has(`p-${n}`)), [true, true, false, false, true, true, true]);
-});
-
+// 人写、助手写、别处有人写随便排；写的几批依次落地，落地了的不一定等到回答；随时断开。
 test('随机：补交不盖掉页面没听说过的改动；说对不上的，一定有一处要写的被别人改过；没说的，一笔不少都写上', () => {
   const key = 'elements/a';
-  const seen = { plain: 0, apart: 0, clashed: 0, tidied: 0, merged: 0 };
+  const seen = { plain: 0, apart: 0, clashed: 0, tidied: 0 };
   const has = (value) => typeof value === 'object' && value !== null && Object.keys(value).length > 0;
   const tidy = (data) => {
     const { label, x, fills = {}, rows, ...rest } = data;
@@ -263,7 +242,6 @@ test('随机：补交不盖掉页面没听说过的改动；说对不上的，�
     let steps = []; // 人的每一笔：{ write（页面上的原样）, after }
     let landed = 0; // 前几笔写进去了
     let count = 0; // 发到第几批
-    let unsure = []; // 结果不明的几批（db.mjs 的 unsure）
     const arrived = new Set(); // 写进去了的批
     const push = (write) => steps.push({ write, after: count++ });
     const page = (first = steps.length) => steps.slice(0, first).reduce((data, { write }) => applied(write, data), heard);
@@ -278,37 +256,22 @@ test('随机：补交不盖掉页面没听说过的改动；说对不上的，�
         module = next && tidy(next);
         landed += 1;
         arrived.add(step.after + 1);
-      } else if (what === 5 && int(2) === 0 && steps.length > 0 && landed < 2) {
-        // 头一批没等到回答（也许写进去了）：编辑器把几笔并成一笔，当成还没发（live-store 的 restorePending）。
-        const [base, last] = [heard, page()];
-        if (digest(base) === digest(last)) continue;
-        unsure.push({ after: steps[0].after, data: tidyOrNot(page(1)) });
-        const whole = base === undefined || steps.some(({ write }) => write.op !== 'update');
-        steps = [];
-        landed = 0;
-        push(last === undefined ? { op: 'delete', path: key } : whole ? { op: 'set', path: key, data: last } : { op: 'update', path: key, patch: createJsonMergePatch(base, last) });
-        seen.merged += 1;
       } else if (what === 5) {
         module = module === undefined ? (int(2) === 0 ? tidy(fresh()) : undefined) : int(6) === 0 ? undefined : tidy(applied(edit(), module)); // 删掉的也会被人恢复回来
       } else if (module && int(2) === 0) {
         heard = module; // 听说了现在的样子：底稿换成它，没确认的还盖在上面
-        unsure = [];
       }
     }
     if (steps.length === landed) continue;
     const which = `种子 ${seed}`;
-    // 写进去的那几笔之后，页面以为文件里是这样；结果不明的那批其实写进去了，算它写成的样子。
-    const unknown = landed === 0 && unsure.findLast(({ after }) => arrived.has(after + 1));
-    const believed = unknown ? unknown.data : tidyOrNot(page(landed));
+    // 写进去的那几笔之后，页面以为文件里是这样。
+    const believed = tidyOrNot(page(landed));
     const strange = module && believed ? differs(module, believed) : module || believed ? ['[]'] : []; // 页面没听说过、现在还在的不同
     // 存底：照 db.mjs 的 kept。
-    const entry = steps.map(({ write, after }, i) => {
-      const step = kept(key, after, write, page(i), tidy);
-      return i > 0 || unsure.length === 0 ? step : { ...step, maybe: unsure.map((one) => ({ after: one.after, ...stepBetween(key, one.data, applied(step.write, tidyOrNot(heard))) })) };
-    });
+    const entry = steps.map(({ write, after }, i) => kept(key, after, write, page(i), tidy));
     // 还没写进去的几笔各要写什么（规整完什么都没变的没有）。
-    const rest = entry.slice(landed).map((step, i) => (i === 0 && unknown ? step.maybe[unsure.indexOf(unknown)] : step)).map(({ write, was }) => (was?.length > 0 ? write : null));
-    const { writes, clashed } = plan({ steps: entry }, { documents: module ? [{ path: key, sha256: 'now', data: module }] : [] }, ({ after }) => ([...arrived].some((number) => number > after) ? {} : null));
+    const rest = entry.slice(landed).map(({ write, was }) => (was.length > 0 ? write : null));
+    const { writes, clashed } = plan({ steps: entry.filter(({ was }) => was.length > 0) }, { documents: module ? [{ path: key, sha256: 'now', data: module }] : [] }, ({ after }) => ([...arrived].some((number) => number > after) ? {} : null));
     const after = writes.reduce((data, write) => applied(write, data), module);
     if (steps.some(({ write }, i) => i >= landed && digest(write.patch ?? write.data) !== digest(entry[i].write.patch ?? entry[i].write.data))) seen.tidied += 1;
     if (clashed.length > 0) {

@@ -338,7 +338,10 @@ export function docChromeChecks(h) {
       const { w, h: height } = (await tools.boxes()).page;
       const x = w / 2;
       const y = Math.round(height / 2);
-      await drag(h, x, y, 0, -200);
+      // 停住再抬手，不甩出惯性：惯性停没停、滚出多远看机器快慢。还在滚时程序滚到顶会算成人滚的（到顶就出来），滑到底也本来就出来。
+      await drag(h, x, y, 0, -200, false);
+      await sleep(150);
+      await h.touch('touchEnd', []);
       await until('往下滚藏起来了', () => away(h), 3000);
       await sleep(400);
       must(await away(h), '停下来又回来了', null);

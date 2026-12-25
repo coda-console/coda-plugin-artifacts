@@ -18,7 +18,6 @@ import { useColorScheme } from '../state/theme.ts';
 import type { StickerChoice } from '../state/tool.ts';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
 import { PACK_CELLS, StickerPicker, catalogCell, findStickers, type Cell } from '../ui/StickerPicker.tsx';
-import { VideoControls } from '../ui/VideoControls.tsx';
 import { thumbFor } from './layer-thumb.tsx';
 import './tools.css';
 
@@ -190,16 +189,6 @@ export function MixBox({ onAdd }: { onAdd(color: HexColor): void }) {
       <span>加一种颜色</span>
       <input ref={field} type="color" defaultValue="#e5484d" />
     </label>
-  );
-}
-
-/* ---- 视频 ---- */
-
-export function ScrubBox({ id }: { id: ElementId }) {
-  return (
-    <div className="wb-tools-row wb-tools-video">
-      <VideoControls id={id} side="top" />
-    </div>
   );
 }
 

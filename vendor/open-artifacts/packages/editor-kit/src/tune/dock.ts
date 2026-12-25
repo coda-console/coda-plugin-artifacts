@@ -146,14 +146,15 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     was?.panel.close();
   };
 
-  /** 「内容变过」要不要重算：面板给了以后内容动过、人没在拨、也不是停在立着的采纳上时才算。 */
+  /** 「内容变过」要不要重算：面板给了以后内容动过、人没按着滑杆、也不是停在立着的采纳上时才算。 */
   const lookAtRest = (): void => {
     if (!opened) return;
     const { id, panel } = opened;
     const proposal = source.proposal(id);
     if (!proposal) return;
     const state = panel.state();
-    if (state.busy || state.dirty) return;
+    // 拨过控件的照样看（停着的取值算的是没拨时会改什么，只算不画）；正按着滑杆的等松手。
+    if (state.busy || held) return;
     if (!movedSince(proposal, source.version()) || (state.adopted !== null && panel.stands())) {
       rest = { id, content: source.content(), value: false };
       return;
@@ -268,6 +269,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
       held = on;
       chrome.motion.hold(on);
       opened?.panel.hold(on);
+      if (!on) update();
     },
     adopt: () => opened?.panel.adopt(),
     reset: () => opened?.panel.reset(),

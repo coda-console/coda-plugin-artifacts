@@ -37,7 +37,8 @@ import { seenFor } from './seen.mjs';
 export const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
 export function failure(error) {
-  if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error) } }, 500);
+  // unexpected：不是我们拼的句子，页面不把它写进诊断报告（屏幕上照旧显示）。
+  if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error), unexpected: true } }, 500);
   const { code, message, paths, current } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
   return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}) } }, ERRORS[code]?.http ?? 500);

@@ -1,12 +1,11 @@
 // 白板没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
 // 引擎（live-store）把没确认的写一处处交来，这里给每处配上「改之前是什么样」的摘要（was）：改字段的记那几个字段，整个换、删除的记整份，新建的记 null。
 // 改动和改之前的样子都按写进文件的记（settled）：模块收下时会规整（标签去掉首尾空格、删掉的行连涂色一起去掉），
-// 按编辑器手里的原样记，前一笔写进去了、没等到回答时，后一笔拿它和模块那边比就会误报对不上。
+// 按编辑器手里的原样记，前一笔写进去了、后一笔还没发出去页面就没了时，后一笔拿它和模块那边比就会误报对不上。
+// 「改之前」是编辑器给的 base，跟着页面听说的走：关了再开，和一直开着算得一样。页面听说过的别人的改动，人还没交上的那一笔照旧算后写的；没听说过的不盖。例外一种（docs/module-api.md 第 9 节的已知局限）：
+// 前一批写成了没等到回答时，后一笔「改之前」记的是前一批写的样子，之后别处改了同一处，页面听说了也说对不上。
 // 补交时：写入编号说写进去过的不管；剩下的一处处和现在比，还是改之前的样子才写，已经是改之后的样子就不用写，都不是就不碰，留给人看。
-// 没等到回答的一批会并回去、和后面的一起重发，它却可能已经写进去了。所以另记一份「要是它写成了，还差哪几处」（maybe）：
-// 补交时问到它真写成了，就当它确认过，从它写成的样子接着改。
 import { mergePatch } from '../../../lib/merge-patch.mjs';
-import { diffWrites } from '../../../lib/proposal/apply.mjs';
 import { askLanded, recoveryId, untilAnswered } from '../unsent.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -63,24 +62,6 @@ export function settled({ write, base, settle }) {
 /** 写了之后的样子；没有为 undefined。 */
 export const applied = (write, data) => (write.op === 'delete' ? undefined : write.op === 'set' ? write.data : mergePatch(data, write.patch));
 
-/** 从 `from` 到 `to`（没有为 undefined）要改的那一处：{ write, was }；两份一样是空的。 */
-export function stepBetween(key, from, to) {
-  const [write] = diffWrites({ [key]: from ?? null }, { [key]: to ?? null });
-  return write ? { write, was: marksOf(write, from) } : {};
-}
-
-const MAYBES = 4; // 一个文档最多记几份「要是写成了」：断网时一直在打，每重发一次就多一份，留头一份和最近的几份
-
-/**
- * 又有一批（`number` 号）没等到回答，它写成了的话这个文档是 `data`。原样重发的和上一份合成一条，记下到第几号为止都是它（to）。
- * 列表是 [{ after, to?, data }]，从旧到新。
- */
-export function doubt(list = [], number, data) {
-  const last = list.at(-1);
-  if (last && digest(last.data) === digest(data)) return [...list.slice(0, -1), { ...last, to: number }];
-  return [...list.slice(0, 1), ...list.slice(1).slice(2 - MAYBES), { after: number - 1, data }];
-}
-
 /** 一处改动和现在（`data`，没有为 undefined）比：'done' 已经是改之后的样子，'write' 还是改之前的样子（`was`），'clash' 都不是。 */
 export function compare({ write, was }, data) {
   if (write.op === 'update' && data === undefined) return 'clash';
@@ -108,8 +89,7 @@ export function plan(entry, snapshot, landed) {
   for (const step of entry.steps) {
     const { key } = step;
     if (landed(step) || clashed.has(key)) continue;
-    const { write, was } = step.maybe?.findLast((one) => landed({ key, after: one.after })) ?? step; // 结果不明的几批里有写成了的：从最后写成的那一批接着改
-    if (!was?.length) continue;
+    const { write, was } = step;
     const data = now.has(key) ? now.get(key) : held.get(key)?.data;
     const verdict = compare({ write, was }, data);
     if (verdict === 'done') continue;

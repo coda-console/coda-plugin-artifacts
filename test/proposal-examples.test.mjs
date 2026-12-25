@@ -320,6 +320,13 @@ test('试跑脚本：没动过的控件把人改过的字写回旧的，要报',
   assert.match(later.stdout, /取值 \{"big":true,[^}]*\} 又写回了旧的/);
   const skip = await run(`return kit.merge(inputs.name === "离线模式发布计划" ? [] : kit.texts({ t1: inputs.name }), ${blue});`);
   assert.equal(skip.code, 0, skip.stdout);
+  // 带 start 的面板不用自己守：没拨过的控件由视图保证不写回去。
+  const start = 'function (artifact, kit) { return { name: kit.element("t1").text }; }';
+  const followed = await tried({ ...panel(`function (inputs, artifact, kit) { return kit.merge(kit.texts({ t1: inputs.name }), ${blue}); }`), controls, start });
+  assert.equal(followed.code, 0, followed.stdout);
+  assert.doesNotMatch(followed.stdout, /盖回去/);
+  const frozen = await tried({ ...panel(`function (inputs, artifact, kit) { return kit.merge(kit.texts({ t1: "离线模式发布计划" }), ${blue}); }`), controls, start });
+  assert.match(frozen.stdout, /人改过的字会被盖回去：把 t1 的 text 改过之后/);
 });
 
 test('试跑脚本：只换了写法的不当成写丢了，写错的照报', async () => {

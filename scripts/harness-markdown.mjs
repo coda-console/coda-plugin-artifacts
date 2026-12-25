@@ -253,6 +253,9 @@ async function caret(found) {
     if (end < wanted.length) throw new Error('正文里没有「' + wanted + '」');
     const n = starts.findLastIndex((from) => from < end);
     getSelection().collapse(nodes[n], end - starts[n]);
+    // 当场让编辑器读到，不等浏览器晚一步才发的 selectionchange：正文刚拿回焦点时，中间来一次别处的刷新（批注存好了、别人改了），
+    // 编辑器会把原来的选区写回去，接着打的字就顶掉那时选着的几个字。
+    document.dispatchEvent(new Event('selectionchange'));
   })()`);
   await sleep(30);
 }
@@ -428,7 +431,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.deepEqual([requested('/view/editor/'), requested('/view/lib/proposal/kits/board'), requested('board-paths')], [0, 0, 0], '打开文档时取了白板的东西');
   assert.ok(requested('/view/editor-markdown/') > 0);
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
-  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'merge-patch.mjs', 'names.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
+  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
     'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
@@ -2877,6 +2880,29 @@ check('place', '编辑、预览来回切，停在读到的地方', async () => {
   await mode('预览');
   assert.equal(await ev(`document.querySelector('.md-preview').scrollTop`), 0);
   await mode('编辑');
+  return seen.join('，');
+});
+
+check('place-back', '换到别的文件再回来，停在读到的地方；离开时上面被助手加了一节也一样', async () => {
+  const seen = [];
+  for (const how of ['预览', '编辑']) {
+    const name = await open(LONG, { shown: null, editing: how === '编辑' });
+    await scrollTo(0.5);
+    await frames(3);
+    for (const added of [false, true]) {
+      const left = await readingAt();
+      await open('# 别的\n\n一段。\n\n二段。\n', { editing: false });
+      if (added) await agent(name, '## 第 1 节', '## 新的\n\n助手加的一节。\n\n## 第 1 节');
+      await go(name);
+      await until(`回到 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content'))`));
+      assert.equal(await looking(), how);
+      await frames(3);
+      const back = await readingAt();
+      const moved = Math.round(Math.abs(back.tops[left.section] - left.tops[left.section]));
+      seen.push(`${how}${added ? '（上面加了一节）' : ''} ${left.section}→${back.section}（挪了 ${moved}）`);
+      assert.ok(left.section > 5 && moved < 28, seen.at(-1));
+    }
+  }
   return seen.join('，');
 });
 

@@ -15,7 +15,7 @@
 // - versionsAfter（OA 契约之外，我们加的可选成员）：版本 n 之后所有人做的版本（不管面板切在本会话还是全部），预览旧版本时说「之后还有谁的改动」。
 // - onChange：事件流里来了改动（谁改的都算），或 db 经请求取到快照（启动、续不上时），停手 NOTIFY_MS 后通知一次（{ n: null }），面板重新列出；连续改动时每来一条就重新计时。
 // - notices、note：不支持（列表里没有提醒，note 以 unavailable 失败）。
-import { ArtifactError } from '../errors.mjs';
+import { ArtifactError, rewrap } from '../errors.mjs';
 import { call } from '../service.mjs';
 
 const PREFIX = 'db/';
@@ -24,7 +24,7 @@ const KEEP_VERSIONS = 4; // 缓存最近几版的内容
 const NOTIFY_MS = 250; // 停手多久后通知面板重新列出（模块每次列出都要读一遍 ops.jsonl）
 const SUMMARY = ['elements', 'meta', 'changed', 'lines', 'headings', 'moreHeadings']; // 列表条目里格式适配器给的那几项
 
-const failed = (error) => Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths));
+const failed = (error) => Promise.reject(rewrap(CODES[error.code] ?? 'unavailable', error));
 const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : path);
 
 /** 模块列表上一条的作者 → OA 的 HistoryAuthor。`session`：这一页的会话。 */

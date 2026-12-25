@@ -56,11 +56,12 @@ import { filesPage } from './host/files-page.mjs';
 import { FORMATS } from './host/formats/index.mjs';
 import { pathOfInput } from './host/entry.mjs';
 const three = location.hash.includes('three');
-window.did = { opened: [], failed: [], asked: [] };
+window.did = { opened: [], failed: [], asked: [], answered: [] };
 const ask = async (route, body) => {
   did.asked.push([route, body]);
   const response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }) });
   const answer = await response.json();
+  did.answered.push(route);
   if (!response.ok) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
   return answer;
 };
@@ -310,6 +311,48 @@ async function steps() {
     await until('缩略图补上', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-pic svg rect'))`));
     assert.deepEqual(tab.problems, []);
     await tab.close();
+  });
+  await step('按着一行时新的结果才到：一样都不动，开的就是按着的那一个；松手以后换上新的，一直不松手也不会卡住', async () => {
+    await fill({ 'a/README.md': '# 第一篇\n', 'b/README.md': '# 第二篇\n', 'c/README.md': '# 第三篇\n' });
+    for (const view of [{ width: 760, height: 680 }, { width: 390, height: 780, mobile: true, hash: 'phone' }]) {
+      tab = await start(view);
+      const paths = async () => (await tab.evaluate(`[...document.querySelectorAll('.ca-files-body [data-path]')].map((one) => one.dataset.path)`)).join();
+      const finger = (down, { x, y } = {}) => (view.mobile
+        ? tab.call('Input.dispatchTouchEvent', { type: down ? 'touchStart' : 'touchEnd', touchPoints: down ? [{ x, y }] : [] })
+        : tab.call('Input.dispatchMouseEvent', { type: down ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', clickCount: 1 }));
+      /** 按住第一行，这时搜 \`query\` 的回答才到。回答按在哪。 */
+      const pressAcross = async (query) => {
+        let release;
+        net.wait = { route: '/files', until: new Promise((resolve) => { release = resolve; }) };
+        const [asked, answered] = await tab.evaluate('[did.asked.length, did.answered.length]');
+        await tab.fill(FIND, query);
+        await until('问出去了', () => tab.evaluate(`did.asked.length > ${asked}`));
+        const at = await tab.evaluate(`(() => { const box = document.querySelector('.ca-files-body [data-path]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+        await finger(true, at);
+        net.wait = null;
+        release();
+        await until('回答到了', () => tab.evaluate(`did.answered.length > ${answered}`));
+        await tab.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+        return at;
+      };
+      await tab.fill(FIND, 'readme');
+      await until('三篇', async () => (await tab.all('.ca-files-name mark, .ca-files-path mark')).length === 3);
+      const before = await paths();
+      const [first, , last] = before.split(',');
+      const at = await pressAcross(last);
+      await tab.evaluate(`page.say('后台还没回应')`);
+      assert.deepEqual([await paths(), await tab.all('.ca-files-note')], [before, []], '手指还按着，这一页就动了');
+      await finger(false, at);
+      assert.equal(await tab.opened(1), first);
+      await until('松手以后换上新的', async () => (await paths()) === last && (await tab.all('.ca-files-note')).join() === '后台还没回应');
+      const held = await pressAcross('readme');
+      assert.equal(await paths(), last);
+      await until('按着不放也会换上', async () => (await paths()) === before);
+      await finger(false, held);
+      assert.deepEqual(tab.problems, []);
+      await tab.close();
+    }
+    await fill(FILES);
   });
   await step('手机：点按够大，手指一拖收键盘，不横着超出', async () => {
     tab = await start({ width: 390, height: 780, mobile: true, hash: 'phone' });

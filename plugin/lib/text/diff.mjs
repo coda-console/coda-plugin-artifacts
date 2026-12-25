@@ -163,8 +163,8 @@ export function diff(a, b) {
 
 const ALIGN = 4000; // 两边行数的乘积超过它就不重新对齐
 
-// 两行有几分像：共有的词占多少（0–1）。
-function alike(one, other) {
+/** 两行有几分像：共有的词占多少（0–1）。 */
+export function alike(one, other) {
   const [a, b] = [tokens(one), tokens(other)];
   const count = new Map();
   for (const token of a) count.set(token, (count.get(token) ?? 0) + 1);

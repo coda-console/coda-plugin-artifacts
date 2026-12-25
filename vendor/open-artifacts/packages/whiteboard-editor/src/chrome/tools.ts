@@ -12,7 +12,6 @@ import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, boardComments, useComments } from '../collab/comments.ts';
 import { sayAbout } from '../collab/say.ts';
 import { LINK_CHORD_EVENT } from '../elements/rich-dom.ts';
-import { useVideoPlayback } from '../elements/video-playback.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { FOOT_ROOM } from '../lib/opening.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -257,7 +256,7 @@ export function connectTools(chrome: Chrome): () => void {
     onLocalChange(() => {
       if (touch) chrome.changed();
     }),
-    useSelection.subscribe(refresh), useTool.subscribe(refresh), useInteraction.subscribe(refresh), useTheme.subscribe(refresh), usePreferences.subscribe(refresh), useVideoPlayback.subscribe(refresh),
+    useSelection.subscribe(refresh), useTool.subscribe(refresh), useInteraction.subscribe(refresh), useTheme.subscribe(refresh), usePreferences.subscribe(refresh),
     useLookingBack.subscribe(refresh), boardVersions.store.subscribe(refresh), onWheelZoomsChange(refresh), onPanelsChanged(refresh),
     useComments.subscribe((state, before) => {
       if (state.available !== before.available) refresh();

@@ -11,9 +11,11 @@
 import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
+import type { ChangeDesc } from '@codemirror/state';
+import { blockMark, type BlockMark } from './block-mark.ts';
 import { placesOf } from './find.ts';
 import { FRONT_MATTER } from './opening.ts';
-import { FOUND_AT, railIn, type Box, type Sheet } from './sheet.ts';
+import { FOUND_AT, railIn, type Box, type Sheet, type Where } from './sheet.ts';
 
 const TAGS = [
   'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre',
@@ -350,26 +352,36 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
       const { top, bottom } = scroller.getBoundingClientRect();
       let height = (): number | undefined => (range ? this.box(range)?.top : undefined);
       let was = height();
+      /** 认的是哪一块；认的是一段字的时候没有。 */
+      let mark: BlockMark | undefined;
       if (was === undefined || was < top || was > bottom) {
-        const element = blocks.find((block) => block.element.getBoundingClientRect().bottom > top + lead())?.element;
-        height = () => (element?.isConnected ? element.getBoundingClientRect().top : undefined);
+        mark = blockMark(blocks.find((block) => block.element.getBoundingClientRect().bottom > top + lead()), blockAt);
+        height = () => mark?.element()?.getBoundingClientRect().top;
         was = height();
       }
       const go = (): void => {
         const now = height();
         if (was !== undefined && now !== undefined) scroller.scrollTop += now - was;
       };
-      // 预览按画出来的元素认：正文改了重画，原来那一个不在了，`still` 就答不是。
+      // 预览按画出来的元素认：正文改了重画，跟过改动的那一处按正文位置再认（`block-mark.ts`）。
       return Object.assign(go, {
         still: () => {
           const now = height();
           return was !== undefined && now !== undefined && Math.abs(now - was) <= 8;
         },
-        map: () => {},
+        map: (changes: ChangeDesc) => mark?.map(changes),
+        where: (): Where | null => {
+          const own = height();
+          if (!mark || was === undefined || own === undefined) return null;
+          return {
+            at: mark.from(),
+            height: (p) => {
+              const there = blockAt(p)?.element.getBoundingClientRect().top;
+              return there === undefined ? undefined : was - top + there - own;
+            },
+          };
+        },
       });
-    },
-    spot() {
-      return this.hold(null);
     },
     light(range) {
       const marks = window.CSS?.highlights;

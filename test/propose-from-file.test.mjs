@@ -25,7 +25,7 @@ async function setup(t) {
     return name;
   };
   env.propose = (more) => env.call('propose', { file: FILE, at: 'e3', ...more });
-  env.stored = async () => (await env.svc('GET', `/files/${env.id}/proposals`)).body.proposals.map(({ title, controls: c, compute: f, presets: p }) => ({ title, controls: c, compute: f, presets: p }));
+  env.stored = async () => (await env.svc('GET', `/files/${env.id}/proposals`)).body.proposals.map(({ title, controls: c, compute: f, start: s, presets: p }) => ({ title, controls: c, compute: f, ...(s === undefined ? {} : { start: s }), presets: p }));
   env.refused = async (more, code, words) => {
     const error = await failure(() => env.propose(more));
     assert.equal(error.code, code, `${JSON.stringify(more)} → ${error.code} ${error.message}`);
@@ -55,6 +55,24 @@ test('compute 单独一个文件：和试跑脚本吃同样两个文件，开头
   assert.match(stdout, /方案核对通过/);
   await env.propose({ proposalFile: 'work/plan.json', computeFile: join(env.workspace, 'work/compute.js') });
   assert.deepEqual((await env.stored()).map((one) => [one.title, one.compute, one.presets]), [['松紧', compute, presets]]);
+});
+
+test('start 和 compute 一样：直接给、写在 JSON 里、单独一个文件（startFile）存下来一样，读批注带回来；试跑脚本照它答的试', async (t) => {
+  const env = await setup(t);
+  const start = `(artifact) => ({ gap: 12, junk: 1 })`;
+  await env.propose({ title: '松紧', controls, compute, start });
+  await env.put('plan.json', { title: '松紧', controls });
+  await env.put('compute.js', compute);
+  await env.put('start.js', `\uFEFFexport default ${start}\n`);
+  await env.call('propose', { file: FILE, at: 'e4', proposalFile: 'plan.json', computeFile: 'compute.js', startFile: 'start.js' });
+  const [direct, fromFile] = await env.stored();
+  assert.deepEqual([fromFile.start, fromFile], [start, direct]);
+  const { threads } = await env.call('threads', { file: FILE });
+  assert.equal((await env.call('thread', { file: FILE, thread: threads[0].id })).panel.start, start);
+  await assert.rejects(env.propose({ startFile: 'start.js', title: '松紧', controls, compute }), /要和 proposalFile 一起给/);
+  await assert.rejects(env.propose({ title: '松紧', controls, compute, start: 'async () => ({})' }), /start.*async/);
+  const { stdout } = await promisify(execFile)(process.execPath, [script, 'plan.json', FILE, '--compute', 'compute.js', '--start', 'start.js'], { cwd: env.workspace }).catch((error) => error);
+  assert.match(stdout, /start 照现在的内容答：\{"gap":12\}/);
 });
 
 test('存进去的是内容：文件之后改了、删了都不影响面板', async (t) => {

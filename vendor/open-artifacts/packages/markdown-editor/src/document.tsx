@@ -28,10 +28,12 @@ import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { draftSlot } from './keeper.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
+import { createBorrow } from './borrow.ts';
 import { quoted, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
+import { arrive, createWhereabouts, depart } from './whereabouts.ts';
 
 export type Mode = 'edit' | 'preview';
 
@@ -51,6 +53,8 @@ export interface OpenDocument {
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
   desk: Omit<Desk, 'subscribe'>;
+  /** 要关了：趁外框还在（它占着顶上的留白）记下读到哪，下次打开停在那里。 */
+  leaving(): void;
   close(): void;
 }
 
@@ -60,6 +64,8 @@ const REDRAW_MS = 150;
 const LEAVE_MS = 800;
 /** 找字那一层有多高，连同上下的空（像素）。 */
 const FIND_ROOM = 56;
+/** 各份文档离开时读到哪。 */
+const whereabouts = createWhereabouts();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 正文边上画着标记没有（正在写的那一条不算）。 */
@@ -109,9 +115,17 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   };
   const stepped = stepsWatcher(stepsNow, tellDesk);
   const now = (): string => view.state.doc.toString();
+  /** 程序把正文带到眼前、收起时回去的那笔账：批注气泡和「调整」共用。 */
+  const borrow = createBorrow({
+    sheet: () => sheets[mode],
+    later: function frames(n, run) {
+      requestAnimationFrame(() => (n > 1 ? frames(n - 1, run) : run()));
+    },
+  });
   const draw = (): void => {
     clearTimeout(redraw);
-    preview.draw(now());
+    // 重画换掉了记着的那几块，眼前的字可能跟着挪了：不是人动的。
+    borrow.reflow(() => preview.draw(now()));
     remarks?.measure();
     finder.again();
   };
@@ -175,6 +189,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         stepped();
         if (update.docChanged) {
           if (marked) mark();
+          borrow.map(update.changes);
           // 只是挪撤销历史（退掉几步又原样放回）的那一批，字没变，批注不跟着挪。
           if (remarks && text.tools && !update.state.doc.eq(update.startState.doc)) {
             const mine = update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote));
@@ -333,6 +348,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       useHistoryAvailable: () => versions.viewer.store((state) => state.available),
       preview: (n) => versions.viewer.show(n),
       panels: () => panels,
+      borrow,
     });
   }
   const host = proposals?.text;
@@ -342,6 +358,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
       sheet: () => sheets[mode],
       resting: () => rests[mode].resting(),
+      borrow,
       leaveVersion: () => {
         if (away()) versions.viewer.now();
       },
@@ -411,6 +428,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     remarks?.show(sheets[mode]);
   };
   showMode();
+  arrive(whereabouts, scope, now(), sheets[mode]);
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -536,6 +554,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       },
       find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
       settle: settleCaret,
+    },
+    leaving() {
+      depart(whereabouts, scope, now(), sheets[mode], borrow.home());
     },
     close() {
       stopRestore();

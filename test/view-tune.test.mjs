@@ -22,8 +22,9 @@ const setup = (t, { content = DOC } = {}) => tunePage(t, { content, compute: COM
 
 /** 动控件、等效果画出来。 */
 async function draw(page, brief) {
+  const drawn = page.draws();
   page.panel.set({ brief });
-  await waitFor(() => page.panel.state().ready, '效果画出来');
+  await waitFor(() => page.draws() > drawn && page.panel.state().ready, '效果画出来');
 }
 /** 动控件、等效果画出来、采纳。 */
 async function adopt(page, brief) {
@@ -185,6 +186,24 @@ for (const [what, changed] of [
     await onDisk(short(changed));
   });
 }
+
+test('画着自己的效果时别的窗口采纳了同一块：拨了一下、新的还没画出来就点采纳，一个字不写；画出来的从采纳前算，再点才写', async (t) => {
+  const { open, stored, onDisk, window: elsewhere } = await setup(t);
+  const page = await open();
+  await draw(page, 0.9);
+  await elsewhere({ brief: 0.6 }, short(DOC));
+  await waitFor(() => page.value() === short(DOC), '别的窗口采纳的到了');
+  // 从这里到点采纳都在同一拍里：这一页按新内容重画过没有都一样，画面上还是 0.9 的那一笔。
+  page.panel.set({ brief: 0 });
+  assert.deepEqual([page.panel.state().ready, page.effect()], [true, shortest(DOC)]);
+  await page.panel.adopt();
+  assert.equal(await stored(), short(DOC), '没经人再看一眼就写了');
+  assert.equal(page.steps(), 0);
+  assert.equal(page.panel.state().news, format.words.stale);
+  await waitFor(() => page.panel.state().ready && page.effect() === DOC, '按新取值画出来');
+  await page.panel.adopt();
+  await onDisk(DOC);
+});
 
 test('提交途中人回到正文打字、提交被拒：效果不再盖上去，面板收起并说没写成', async (t) => {
   const { net, open, person } = await setup(t);
@@ -348,7 +367,24 @@ test('「内容变过没有」只算不画：停着的取值在现在的正文�
   await waitFor(() => page.value() === DOC.replace('第四段。', '第四段改过。'), '别处的改动套进来');
   assert.equal(await page.panel.restChanges(), true);
   assert.equal(page.effect(), null);
-  // 手上有没落定的取值时不说。
+  // 改回去的采纳不算了，控件停回默认：默认什么都不改，手上拨着别的取值时也照样答。
   page.panel.set({ brief: 0.9 });
-  assert.equal(await page.panel.restChanges(), null);
+  await waitFor(() => page.effect() !== null, '画出效果');
+  assert.equal(await page.panel.restChanges(), false);
+});
+
+test('没带 start 的老面板，手上拨着控件时内容被别处改了：照停着的取值有改动就答有，画着的效果不动', async (t) => {
+  // 默认取值就会改第二段：停着的取值算得出改动。
+  const { open, person, onDisk } = await tunePage(t, { content: DOC, compute: COMPUTE, anchor: '第一段。', controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0.6 }] });
+  const page = await open();
+  page.panel.set({ brief: 0.9 });
+  await waitFor(() => page.panel.state().ready, '效果画出来');
+  const next = DOC.replace('第四段。', '第四段改过。');
+  await person(next);
+  await onDisk(next);
+  await waitFor(() => page.value() === next, '别处的改动套进来');
+  await waitFor(() => page.effect() === short(next).replace('第三段。', '三。'), '效果按新内容重算');
+  const drawn = page.effect();
+  assert.equal(await page.panel.restChanges(), true);
+  assert.equal(page.effect(), drawn);
 });

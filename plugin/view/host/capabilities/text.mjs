@@ -12,7 +12,7 @@
 // - 没交上的改动留一份底（../unsent.mjs）：一改就存，写进去了就清；接上时把上次留下的补交（unsent-text.mjs），事件流照别人的改动交回来。
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
-import { ArtifactError } from '../errors.mjs';
+import { ArtifactError, said } from '../errors.mjs';
 import { saveState } from '../save-state.mjs';
 import { call } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
@@ -106,8 +106,8 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     tools,
     current: () => toEditor(latest?.text ?? ''),
     attach(editor, onChange = () => {}) {
-      if (!latest) throw new Error('还没有取到这份文字');
-      if (bound) throw new Error('这份文字已经接着一个编辑器了');
+      if (!latest) throw said('还没有取到这份文字');
+      if (bound) throw said('这份文字已经接着一个编辑器了');
       const mine = { sync: null, quiet: false, editor, announce: () => {} };
       const from = new Map(); // 冲突编号 → 是谁的改动撞上的
       const kept = new Set(); // 人说两份都留的冲突

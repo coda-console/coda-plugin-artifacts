@@ -132,6 +132,13 @@ export function imageDigest(src) {
 /** OA 收不收这个值作图片的 src（data URL 或上传的 _blob 路径；摘要、摘要的 JSON 文字、http(s) 地址都不收）。按 OA 的规整判断。 */
 export const isImageSource = (src) => normalizedElement('src', { type: 'image', x: 0, y: 0, src }) !== undefined;
 
+/** 上传库地址规整后的样子（/_blob/<32 位十六进制>，写成 _blob/… 的一样）；别的值是 undefined。 */
+export function uploadSource(src) {
+  const stored = typeof src === 'string' ? normalizeImageSource(src) : undefined;
+  return stored?.startsWith('/_blob/') ? stored : undefined;
+}
+export const isUploadSource = (src) => uploadSource(src) !== undefined;
+
 /** 元素文档交给 agent 的样子：图片元素的 src 是 data URL 的换成摘要，别的字段不动。不是图片元素（别的类型多带的 src 也不动）、不是对象（null、缺省）原样回答。 */
 export function elementForAgent(data) {
   if (typeof data !== 'object' || data === null || data.type !== 'image' || typeof data.src !== 'string' || !DATA_URL.test(data.src)) return data;

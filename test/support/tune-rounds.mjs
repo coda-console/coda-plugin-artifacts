@@ -92,10 +92,14 @@ export async function round(t, seed) {
       await settled('别的窗口采纳的到了');
       if (chance(50) && !unsure) {
         const again = 2 + random(6);
+        const wanted = effectOn(world.without, again);
+        // 这一页原来就画着一笔效果的话，那一笔这时还算「能采纳」：等到按新取值画出来的再核对，不然读到的是旧取值的样子。
+        // 正好调到别的窗口采纳的那个数：没有改动可画，等原来那一笔收掉。
+        const drawn = page.draws();
         page.panel.set({ times: again });
         setTimeout(release, 30);
-        await waitFor(() => page.panel.state().ready, '别的窗口采纳后再调').catch(() => {});
-        check(`别的窗口采纳后马上再调 ${again}`, page.effect() ?? page.value(), toEditor(effectOn(world.without, again)));
+        await waitFor(() => (wanted === world.now ? page.effect() === null : page.draws() > drawn && page.panel.state().ready), '别的窗口采纳后再调').catch(() => {});
+        check(`别的窗口采纳后马上再调 ${again}`, page.effect() ?? page.value(), toEditor(wanted));
         page.panel.reset();
       }
       release();

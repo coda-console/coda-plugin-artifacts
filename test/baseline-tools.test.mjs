@@ -55,7 +55,9 @@ test('board@1 write：成功（改、新建、删）、冲突（写的和读到�
 
 test('board@1 流 image：取图片元素的原图（状态、类型、长度、字节）；不是图片、没有这个元素、没有内嵌图片时报错', async (t) => {
   const env = await baselineEnv(t);
-  await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/n1', data: { type: 'image', x: 0, y: 0, w: 10, h: 10, src: PNG }, ifMatch: null }, { op: 'set', path: 'elements/n2', data: { type: 'image', x: 0, y: 0, w: 10, h: 10, src: '_blob/0123456789abcdef0123456789abcdef' }, ifMatch: null }] });
+  await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/n1', data: { type: 'image', x: 0, y: 0, w: 10, h: 10, src: PNG }, ifMatch: null }] });
+  // 上传库地址的图片现在写不进来（工具拒收）；文件里本来就有的那种还取不到原图，照旧经缓冲直接放进去。
+  await env.buffer.write(env.id, [{ op: 'set', path: 'elements/n2', data: { type: 'image', x: 0, y: 0, w: 10, h: 10, src: '_blob/0123456789abcdef0123456789abcdef' }, ifMatch: null }], { actor: 'person', session: 's1' });
   const open = async (id) => {
     const response = await env.mock.openStream(kindOf('read'), 'image', { file: FILE, id }, 's1');
     const bytes = Buffer.from(await response.arrayBuffer());

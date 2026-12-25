@@ -386,12 +386,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     track(history) {
       this.itemLog = itemFacts(history);
       this.operations = new Map(receiptsOf(history).map((record) => [record.operation, record]));
-      this.writeIds = new Map(history.versions.filter((version) => version.writeId !== undefined).slice(-KEEP_WRITE_IDS)
-        .map((version) => [version.writeId, writtenBy(version.v, version.entries)]));
+      // 成版本的和内容没变的按版本号排在一起，只留最近的 KEEP_WRITE_IDS 个。
+      this.writeIds = new Map([
+        ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries)]),
+        ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named }]),
+      ].sort(([, a], [, b]) => a.v - b.v).slice(-KEEP_WRITE_IDS));
     }
 
-    noteWrite(writeId, lines) {
-      this.writeIds.set(writeId, writtenBy(lines[0].v, lines));
+    noteWrite(writeId, lines, v = lines[0].v) {
+      this.writeIds.set(writeId, writtenBy(v, lines));
       if (this.writeIds.size > KEEP_WRITE_IDS) this.writeIds.delete(this.writeIds.keys().next().value);
     }
 
@@ -1136,6 +1139,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       let lines = entries;
       let recorded = []; // 这次追加进 ops.jsonl 的行
       let submitted = null; // 带操作编号时记下的回执
+      // 内容没变的批（点名了进文件的文档）编号也要记：不记的话，重启后同一编号再来会重新执行，把别人之后改的盖回去。
+      const idle = writeId !== null && !versioned && entries.some((entry) => this.format.isPersisted(entry.path));
       try {
         await this.ensureHistory();
         lines = versioned ? this.stamp(entries, restoredFrom ? { restoredFrom } : {}) : entries;
@@ -1149,6 +1154,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           submitted = receiptOf(versioned ? lines[0] : note[0], versioned ? lines : [], this.format);
         }
         if (writeId !== null && versioned) lines = [{ ...lines[0], writeId }, ...lines.slice(1)];
+        // 这几行没有 v（不成版本，版本记录读的时候跳过），第一行多带编号、那时的版本号、这一批点名写的路径。
+        else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries).named }, ...lines.slice(1)];
         recorded = [...this.unlogged, ...lines, ...note];
         await this.record(recorded, { advance: false });
         this.unlogged = [];
@@ -1158,6 +1165,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.advance(recorded);
       if (submitted) this.operations.set(submitted.operation, submitted);
       if (writeId !== null && versioned) this.noteWrite(writeId, lines);
+      else if (idle) this.noteWrite(writeId, lines, lines[0].unversioned);
       if (this.problem?.code === 'log_failed') this.setProblem(null);
       // 只有真正产生了版本的归属写入才算这个条目的：没有实质改动的写入（原值 update）不产生版本，不算开始处理，也不动它的最后一个版本。
       if (attribution && versioned) this.noteItem(item, lines[0].v, lines[0].at);

@@ -26,6 +26,7 @@ import {
   delay,
   goneFrom,
   overtake,
+  watchRevoked,
   panelStore,
   ProposalPanel,
   sameJson,
@@ -273,8 +274,11 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
   const book = adoptionBook(format, store);
   let open: OpenTextPanel | null = null;
   let resting: ReturnType<typeof setTimeout> | undefined;
+  let judging: ReturnType<typeof setTimeout> | undefined;
   let before = host.list();
 
+  /** Undone or redone: told by the text alone. */
+  const revoke = (): void => watchRevoked({ format, store, host: () => (stopped ? null : host) }, host.list());
   const stop = host.onChange(() => {
     // A version that leaves the editor's text as it was (other line breaks only) changes nothing on screen, yet it is
     // another text to work from.
@@ -291,7 +295,9 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
     // Whether what the places kept stand for may show by now goes by what the host has heard.
     binding.recheck();
     overtake(book);
+    revoke();
   });
+  revoke();
 
   const shut = (): void => {
     clearTimeout(resting);
@@ -336,6 +342,9 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
       };
     },
     typed() {
+      // With or without a panel on screen: its tab and the count go by this.
+      clearTimeout(judging);
+      judging = setTimeout(revoke, typedMs);
       if (!open) return;
       if (open.writing) return open.leave(text.words.typed);
       open.putAside(text.words.typed);
@@ -345,6 +354,7 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
     },
     remote() {
       open?.changed();
+      revoke();
     },
     composed() {
       open?.composed();
@@ -354,6 +364,7 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
     },
     close() {
       stopped = true;
+      clearTimeout(judging);
       shut();
       stop();
     },
