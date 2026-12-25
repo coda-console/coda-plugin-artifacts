@@ -651,6 +651,50 @@ test('送到时内容已经一样的那一批，回答丢了、模块重启、�
   assert.equal((await d.now('e3')).text, '助手后写');
 });
 
+// 「新建」那一批进了模块、回答丢了，人接着把它删掉；视图放弃过这一批（总时限到了）。删掉的不能冒回来。
+/** 回答 { page, gaveUp }：`n1` 的新建已经在文件里，页面还不知道。 */
+async function createdUnanswered(d) {
+  const page = await d.open('s1', { limitMs: 500, attemptMs: 200 });
+  d.net.deaf = true;
+  page.type('n1', NOTE);
+  page.live.flush();
+  await waitFor(async () => (await d.now('n1')) !== null, '新建写进去');
+  return { page, gaveUp: () => waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '视图放弃了这一批') };
+}
+
+for (const when of ['那一批还在路上时', '放弃之后、还连不上时']) {
+  test(`${when}删掉刚新建的：连上以后页面和文件里都没有它`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const { page, gaveUp } = await createdUnanswered(d);
+    if (when === '那一批还在路上时') page.remove('n1');
+    d.net.blind = true; // 对账的快照也取不到
+    await gaveUp();
+    if (when !== '那一批还在路上时') {
+      d.net.down = true;
+      page.remove('n1');
+    }
+    Object.assign(d.net, { deaf: false, down: false, blind: false });
+    await waitFor(async () => (await d.now('n1')) === null && page.live.getSnapshot().pending === 0, '删掉的存下了', 15_000);
+    assert.equal(page.live.value()['elements/n1'], undefined);
+  });
+
+  test(`${when}删掉刚新建的，页面没了再打开：它不在`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const { page, gaveUp } = await createdUnanswered(d);
+    d.net.blind = true;
+    if (when === '那一批还在路上时') page.remove('n1');
+    await gaveUp();
+    if (when !== '那一批还在路上时') page.remove('n1');
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
+    page.leave();
+    page.die();
+    Object.assign(d.net, { deaf: false, down: false, blind: false });
+    const next = await d.open();
+    await waitFor(async () => (await d.now('n1')) === null && d.client.kept === null, '补交完', 15_000);
+    assert.deepEqual([next.live.value()['elements/n1'], next.told.filter((one) => one.stuck)], [undefined, []]);
+  });
+}
+
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
   const d = await desk(t);
