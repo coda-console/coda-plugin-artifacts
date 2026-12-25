@@ -7,7 +7,7 @@ import { encodeCommentAnchor, partText } from '../plugin/lib/oa/board-core.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-cell', 'words-drag'];
+export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-cell', 'words-drag'];
 
 const BOARD = 'words.board.json';
 const NOTE = '发版计划\n我们**下周三**发版，清单还差两项\n见 [清单](https://example.com/list)';
@@ -314,6 +314,46 @@ export async function wordsChecks(h) {
     const lost = await send('还发吗');
     must(lost.location.text.lost === true && lost.location.text.said === '下周三', '没记成改掉了', lost.location);
     return '改写跟过去，删掉记成改掉了';
+  });
+
+  await step('words-offline', '字还没交上时说一句：10 秒上下说没存上、话还在；连上以后那几个字已经被改过，再发跟到新字上', async () => {
+    const noteText = async () => (await h.buffer.snapshot(fileId)).documents.find((doc) => doc.path === 'elements/n1').data.text;
+    const toasted = () => ev(`${h.DEEP}('*').some((node) => node.childElementCount === 0 && node.textContent.includes('字还没存上'))`);
+    const written = () => ev(`${composer}?.querySelector('textarea')?.value ?? null`);
+    await typeIn('#root .wb-surface [data-wb-id="n1"]');
+    h.net.holdWrite = true;
+    let started;
+    try {
+      await ev(`(() => { const root = document.querySelector('#root .wb-edit'), walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); getSelection().collapse(walker.nextNode(), 0); })()`);
+      await cdp.send('Input.insertText', { text: '新' }, h.viewInput());
+      await until('这一笔压住了', () => h.net.heldWrites.length > 0);
+      must(await pick('下周三'), '没选上');
+      const focus = await pressSay();
+      must(focus.composer, '焦点不在留话框里', focus);
+      await cdp.send('Input.insertText', { text: '改到周四' }, h.viewInput());
+      started = Date.now();
+      await h.key('Enter', 'Enter', 13);
+      await until('说没存上', toasted, 20_000);
+      const waited = Date.now() - started;
+      must(waited >= 8_000, '没等够就放弃了', waited);
+      must((await h.comments.list(fileId)).threads.length === 0, '没存上也建了批注', (await h.comments.list(fileId)).threads);
+      must((await written()) === '改到周四', '写的话没留着', await written());
+      must(!(await noteText()).startsWith('新'), '压着的字不该进模块', await noteText());
+      await shot(`words-offline-${kind}`);
+    } finally {
+      h.net.holdWrite = false;
+      h.net.releaseWrites();
+    }
+    await until('连上后字交上了', async () => (await noteText()).startsWith('新'), 30_000);
+    await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n1', patch: { text: (await noteText()).replace('下周三', '尽快') } }], { actor: 'agent', session: h.SESSION });
+    await until('视图上换了字', () => ev(`document.querySelector('#root [data-wb-id="n1"]').innerText.includes('尽快')`));
+    await h.mouseClick(await h.deepCenter('[data-cds="CommentComposer"] textarea'));
+    await h.key('Enter', 'Enter', 13);
+    const made = await until('这一句发出去了', async () => (await h.comments.list(fileId)).threads[0]);
+    const { text } = made.location;
+    must(text.quote === '尽快' && text.said === '下周三' && !text.lost && !('seen' in made.location), '补发时没照现在的字认', made.location);
+    await closeSent('改到周四');
+    return `等了 ${Math.round((Date.now() - started) / 1000)} 秒内放弃；补发后指着「${text.quote}」，原话「${text.said}」`;
   });
 
   await step('words-cell', `表格的一格：${IOS ? '长按' : '右键'}「在这里说一句」、${IOS ? '' : '批注模式点一下、'}格里打字选几个字`, async () => {
