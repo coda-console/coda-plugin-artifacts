@@ -1376,6 +1376,37 @@ check('leave-recent', '有没存下的字时从「最近改过的」换到另一
   assert.equal(await onDisk(name), '原来的正文\n');
 });
 
+check('leave-back', '选了放弃、换过去却打不开（问过以后才坏的）：退回原来的文件，那几个字照常补上', async () => {
+  const other = await open('另一份的正文\n', { name: 'leave-back-other.md', editing: false });
+  const { id: otherId } = await plugin.buffer.open({ session: SESSION, path: other });
+  const name = await open('原来的正文\n', { name: 'leave-back.md' });
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.file === '${id}').length`);
+  const bar = () => ev(`document.getElementById('ca-leave').hidden ? '' : document.querySelector('.ca-leave-text').textContent`);
+  await caret('原来的正文');
+  hold('/write', { before: true });
+  await frame.type('留着的');
+  await until('留了底', async () => (await keptNow()) === 1);
+  await corners();
+  await openNames();
+  await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${other}"]`);
+  await until('写着正在存下', async () => (await bar()).startsWith('正在存下刚写的，存好就换过去。'));
+  const stuck = net.held; // 扣着的那一批到最后丢掉；之后的写照常到模块
+  net.held = null;
+  net.broken = new RegExp(`^files/${otherId}/snapshot$`); // 打得开、快照取不出
+  try {
+    await click('#ca-leave button', '放弃改动，照样换');
+    await until('说没能换到', () => ev(`document.body.textContent.includes('没能换到 ${other}')`));
+    await shownIs('原来的正文留着的\n');
+    await diskIs(name, '原来的正文留着的\n');
+    await until('补交完清掉底', async () => (await keptNow()) === 0);
+    await shot('leave-back');
+  } finally {
+    net.broken = null;
+    stuck.release(true);
+  }
+});
+
 check('long-name', '名字太长：左上中间省略、末尾几个字留着，点开那层里写全', async () => {
   const name = `${'很长的发布计划与复盘记录'.repeat(5)}第三稿`;
   await mkdir(at('home'), { recursive: true });

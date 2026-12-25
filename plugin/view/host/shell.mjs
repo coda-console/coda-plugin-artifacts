@@ -229,8 +229,10 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       const order = switchOrder;
       queueMicrotask(() => {
         if (order !== switchOrder || signal.aborted) return;
-        if (loses) discard(fileId); // 真要卸下了才清：这一下被新的选择取代、还留在原来的文件时，底要在
-        go(target.path && filename ? { ...target, fallback: filename } : target);
+        const back = target.path && filename; // 打不开退回现在这个文件
+        // 真要卸下了才放弃：这一下被新的选择取代、还留在原来的文件时，底要在。可能退回来的，底先放一边。
+        if (loses) discard(fileId, { aside: Boolean(back) });
+        go(back ? { ...target, fallback: back } : target);
       });
     },
     note: (what) => note(what),

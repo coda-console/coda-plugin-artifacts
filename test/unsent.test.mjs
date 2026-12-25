@@ -457,3 +457,62 @@ test('随机：几页先后写、删、重新载入，存得下时和一张普�
     assert.deepEqual(fitWords(words, room), words.flatMap(({ key }) => want.get(key) ?? []), `种子 ${seed}`);
   }
 });
+
+test('随机：留底、放弃、放一边、交底、换到哪一份、重新载入随便排，格子里的和笨办法算的一样', () => {
+  const seen = { gone: 0, stayed: 0 };
+  for (let seed = 1; seed <= 2000; seed += 1) {
+    const { int, pick } = random(seed);
+    const client = slot();
+    let { unsent } = client.page();
+    const records = []; // 笨办法：每份底记着哪个文件、现在的字、这一页还拿没拿着、放没放弃、放一边了没有、清了没有
+    const trail = [];
+    let words = 0;
+    for (let n = 0; n < 40; n += 1) {
+      const file = pick(['a', 'b', 'c']);
+      const held = records.filter((one) => one.held);
+      const kind = int(8);
+      if (kind === 0 && records.length < 8) {
+        const one = { file, words: null, held: true, dropped: false, aside: false, gone: false };
+        unsent.opened(file, 's');
+        one.draft = unsent.keep(file, 'text', () => (one.words === null ? null : body([step('t', one.words)])));
+        records.push(one);
+        trail.push(`留 ${file}`);
+      } else if (kind <= 2 && held.length) {
+        const one = pick(held);
+        one.words = kind === 1 ? `w${(words += 1)}` : null;
+        one.draft.changed();
+        trail.push(`${one.file} 的字 ${one.words}`);
+      } else if (kind === 3 && held.length) {
+        const one = pick(held);
+        one.draft.release();
+        one.held = false;
+        trail.push(`交底 ${one.file}`);
+      } else if (kind === 4) {
+        const aside = int(3) > 0;
+        unsent.discard(file, { aside });
+        for (const one of held.filter((each) => each.file === file && !each.dropped)) Object.assign(one, { dropped: true, aside, gone: !aside });
+        trail.push(`${aside ? '放一边' : '放弃'} ${file}`);
+      } else if (kind === 5) {
+        unsent.opened(file, 's');
+        unsent.arrived(file);
+        for (const one of records.filter((each) => each.aside)) {
+          one.aside = false;
+          if (one.file !== file && !one.gone) {
+            one.gone = true;
+            seen.gone += 1;
+          } else if (one.file === file && one.words !== null) seen.stayed += 1;
+        }
+        trail.push(`换到 ${file}`);
+      } else if (kind === 6 && int(4) === 0) {
+        unsent.leave();
+        ({ unsent } = client.page()); // 页面换了：记号没了，存下的都当平常的底
+        for (const one of records) Object.assign(one, { held: false, aside: false });
+        trail.push('重新载入');
+      }
+      unsent.leave();
+      assert.deepEqual(client.entries().map((entry) => entry.steps[0].write.patch.text).sort(),
+        records.filter((one) => !one.gone && one.words !== null).map((one) => one.words).sort(), `种子 ${seed}：${trail.join('；')}`);
+    }
+  }
+  assert.ok(seen.gone > 100 && seen.stayed > 50, `清掉 ${seen.gone} 份，留下 ${seen.stayed} 份`);
+});

@@ -379,7 +379,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     current?.abort();
     halt.abort();
     // 卸下编辑器时最后那几处还会送一次；送完还剩的留给下次打开。
-    setTimeout(() => sending.then(() => draft.release()), 0);
+    draft.releaseAfter(new Promise((done) => setTimeout(() => sending.then(done), 0)));
   };
   signal?.addEventListener('abort', close, { once: true });
   if (signal?.aborted) close();
@@ -399,6 +399,9 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         clearTimeout(timer);
       }
     };
+    // 换文件时放弃、没换成又马上接上的：等上一次接着的在途那批有了结果再补，不然旧的写晚到会盖掉补上的字（update 不带 ifMatch）。
+    await unsent.handed(id);
+    if (closed) return;
     for (const entry of unsent.leftovers(id, 'board')) {
       const result = await recoverBoard(entry, { session, signal: halt.signal, retryMs: recoverRetryMs, post: (body) => ask(attemptMs, 'write', body), read: () => ask(readMs, 'snapshot') });
       if (!result || closed) return;

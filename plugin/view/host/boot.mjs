@@ -127,7 +127,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     });
     if (!current()) return;
     // 换过去会卸掉正在处理这次点按的外框，所以等点按处理完再动。
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id) => unsent.discard(id) }));
+    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how) }));
     if (!current()) return;
     setLeave(shell.switchTo);
     const forgetOrder = nextOrder();
@@ -160,6 +160,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
             id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
           }));
           signal.throwIfAborted();
+          unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
         } catch (error) {
           // 退回首页：栏上不留这个文件的叫法。
           if (current()) shell.setFormat(trace.format = null);
