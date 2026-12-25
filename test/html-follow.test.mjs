@@ -96,21 +96,24 @@ test('写了一半的那句（锚在编辑器手上）和存下的一样跟：�
   assert.deepEqual([sure, at?.n], ['guess', pageOf(after).byTag.get('h3')[1].n]);
 });
 
-test('整张删掉：旧的位置不换，不挂到旁边长得像的上；放回来还是准的', async (t) => {
+test('整张删掉：记一笔没了，不挂到旁边长得像的上；放回来还是准的', async (t) => {
   const same = ['甲线营地', '乙线营地', '丙线营地'].map((name) => [name, `${name}的说明`]);
   const env = await start(t, pageWith(same));
   const one = await env.on('h3', 2);
   const rev = await env.rev();
   await env.outside(pageWith(same.toSpliced(1, 1)));
-  assert.notEqual((await env.points(one))[0], 'exact');
-  assert.equal(await env.rev(), rev, '账没有改');
+  assert.deepEqual(await env.points(one), ['gone', null]);
+  assert.equal(await env.rev(), rev + 1, '记一笔');
+  await env.outside(pageWith(same.toSpliced(1, 1), '<p>又加了一段</p>\n'));
+  assert.equal(await env.rev(), rev + 1, '没了的不再改账');
   await env.outside(pageWith(same));
   assert.deepEqual(await env.points(one), ['exact', '乙线营地']);
+  const back = await env.rev();
   await env.outside(pageWith(same.with(1, ['乙线营地二', same[1][1]])));
   assert.equal((await env.points(one))[0], 'likely');
   await env.outside(pageWith(same));
   assert.deepEqual(await env.points(one), ['exact', '乙线营地'], '改了又改回去');
-  assert.equal(await env.rev(), rev);
+  assert.equal(await env.rev(), back);
 });
 
 test('旧的还认得出的不改账：别处插几行、改几个字，写多少版都一样', async (t) => {
@@ -172,7 +175,7 @@ test('不归它管的回答 null：只有文字的、指着整页的、别的文
   assert.equal(htmlFormat.followAnchor(at, [{ ...change, after: null }]), null);
 });
 
-/** 从第一版的第 `nth` 个标题走过每一版：[把握, 它的字, 换没换锚]。 */
+/** 从第一版的第 `nth` 个标题走过每一版：[把握, 它的字, 换没换锚, 是第几个标题]。 */
 function through(nth, versions, options = () => ({})) {
   const pages = versions.map((cards) => pageWith(cards));
   const one = pageOf(pages[0]).byTag.get('h3')[nth - 1];
@@ -181,7 +184,7 @@ function through(nth, versions, options = () => ({})) {
     const next = htmlFormat.followAnchor(location, [{ path: 'text/body', before: { text: pages[n] }, after: { text: page } }]);
     location = next ?? location;
     const { sure, element } = findAnchor(page, location);
-    return [sure, element?.words ?? null, next !== null];
+    return [sure, element?.words ?? null, next !== null, element && pageOf(page).byTag.get('h3').indexOf(element) + 1];
   });
 }
 
@@ -190,7 +193,7 @@ test('一模一样的删掉一个，剩下的接着改：一直说可能是它�
   assert.deepEqual(through(1, [[twin, other, twin], [other, twin], [['版本', '一样。'], twin], [['版本', '一样。'], ['丙线营地', '甲的说明']]]).map(([sure, words]) => [sure, words]), [['guess', '丙线营地'], ['guess', '丙线营地'], ['guess', '丙线营地']]);
 });
 
-test('认到的那一张改之前就在、那时它不是指着的：不换锚', () => {
+test('改来改去，中间旁边那张变得像它、最后和旁边那张同名：还是原来那一张，不认到旁边', () => {
   const last = ['乙线营地', '一样。'];
   const steps = through(2, [
     [['乙线营地', '甲的说明'], ['丙线营地', '一样。'], ['乙线营地', '午餐和一段步道']],
@@ -199,7 +202,7 @@ test('认到的那一张改之前就在、那时它不是指着的：不换锚',
     [['甲线营地', '甲的说明'], ['丙线营地', '乙的说明'], last],
     [['甲线营地', '甲的说明'], ['甲线营地', '乙的说明'], last],
   ]);
-  assert.equal(steps.at(-1)[2], false);
+  assert.deepEqual(steps.map(([sure, words, , nth]) => [sure, words, nth]), [...Array(3).fill(['likely', '丙线营地', 2]), ['guess', '甲线营地', 2]]);
 });
 
 test('指着几个字：字没了、元素还在，换了锚也还记着原来说的是哪几个字', () => {
@@ -216,9 +219,12 @@ const ROUNDS = Number(process.env.ROUNDS ?? 60);
 const SEED = Number(process.env.SEED ?? 1);
 const followed = (location, before, after) => htmlFormat.followAnchor(location, [{ path: 'text/body', before: { text: before }, after: { text: after } }]) ?? location;
 
+/** 一个元素里面写着什么：外面那对标签、空白、省没省结束标签都不算。 */
+const insideOf = (source) => source.replace(/^<[^>]*>/, '').replace(/<\/[a-z0-9]+>$/, '').replace(/\s+|<\/(?:li|p|td|tr)>/g, '');
+
 /** 一页改八次，中间有时退回上一步；每个元素一条批注。回答各种说法的次数。 */
 function walk(follow) {
-  const count = { there: 0, lost: 0, wrong: 0, deleted: 0, clung: 0 };
+  const count = { there: 0, lost: 0, wrong: 0, deleted: 0, clung: 0, beside: 0 };
   for (let round = 0; round < ROUNDS; round += 1) {
     const rng = random(700_000_000 + SEED * 100_000 + round);
     const model = modelOf(rng);
@@ -239,6 +245,9 @@ function walk(follow) {
       if (after.text === before.text) break;
       const placesOf = judge(before, after, copies);
       held = held.filter((one) => {
+        // 上一步还对着的，这一步才算它的：前面已经跟错、说不准的，后面错多少步都是那一次。
+        const held = findAnchor(before.text, one.location).element?.start;
+        const right = held !== undefined && held === before.at.get(one.mark);
         const places = new Set(before.at.has(one.mark) ? placesOf(one.mark) : after.at.has(one.mark) ? [after.at.get(one.mark)] : []);
         if (places.size > 1) return false; // 两处都说得通
         one.location = follow(one.location, before.text, after.text);
@@ -248,6 +257,11 @@ function walk(follow) {
         if (place === undefined) {
           count.deleted += 1;
           if (sure !== 'gone') count.clung += 1;
+          // 真的没了：认到的那一个只许和它一字不差（文件里分不出是谁），或只是它外面、里面多一层少一层的壳。
+          if (sure !== 'gone' && right) {
+            const [mine, found] = [before.text.slice(...before.spans.get(one.mark)), after.text.slice(element.start, element.end)].map(insideOf);
+            if (!mine.includes(found) && !found.includes(mine)) count.beside += 1;
+          }
         } else {
           count.there += 1;
           if (sure === 'gone') count.lost += 1;
@@ -271,6 +285,7 @@ test('随便改、随便退，每个元素上都有一条：还在的几乎不�
   const [kept, moved] = [walk((location) => location), walk(followed)];
   const rate = ({ lost, there }) => lost / there;
   const line = (name, all) => `${name}：还在的 ${all.there} 次，说没了 ${(100 * rate(all)).toFixed(2)}%；删掉的 ${all.deleted} 次，还说有的 ${all.clung}；准的错 ${all.wrong}`;
+  assert.equal(moved.beside, 0, `删掉的认到了别的上 ${moved.beside} 次`);
   t.diagnostic(line('不跟', kept));
   t.diagnostic(line('跟', moved));
   assert.ok(rate(moved) < 0.03 && rate(moved) < 0.5 * rate(kept), line('跟', moved));

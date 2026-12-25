@@ -11,8 +11,8 @@ const KINDS = {
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((level) => [`h${level}`, '标题'])),
 };
 export const quoted = (words, most = 60) => (words ? `「${oneLine(words, most)}」` : '');
-/** 一样东西怎么叫：`按钮「立即报名」`；没有叫法的标签只说字，字也没有就是 `<div>`。 */
-export const kindOf = (tag, words) => `${KINDS[tag] ?? ''}${quoted(words, 30)}` || `<${tag}>`;
+/** 一样东西怎么叫：`按钮「立即报名」`；没有叫法的标签只说字，字也没有就是 `<div>`。标签名是网页说的：不像标签名的（带着换行、引号）不照抄，说「一块」。 */
+export const kindOf = (tag, words) => `${Object.hasOwn(KINDS, tag) ? KINDS[tag] : ''}${quoted(words, 30)}` || (/^[a-z0-9-]+$/.test(tag) ? `<${tag}>` : '一块');
 
 const levelOf = (one) => (/^h[1-6]$/.test(one.tag) ? Number(one.tag[1]) : 0);
 const LAID = new Set(['template', 'svg']); // 里面的标题不在页面上
@@ -50,8 +50,10 @@ export function labelOf(text, location) {
   const { element: was, view } = location;
   const seen = was?.seen ?? location.seen;
   const blank = view?.empty === true;
-  const drawn = seen?.trail && (kindOf(seen.trail.at(-1)?.[0] ?? '', seen.words));
-  if (drawn) return blank ? `${quoted(seen.words, 30) || '脚本画出来的一块'}的空白处` : drawn === '<>' ? '脚本画出来的一块' : drawn;
+  if (seen?.trail) {
+    if (blank) return `${quoted(seen.words, 30) || '脚本画出来的一块'}的空白处`;
+    return seen.trail.length > 0 || seen.words ? kindOf(seen.trail.at(-1)?.[0] ?? '', seen.words) : '脚本画出来的一块';
+  }
   if (!was) return blank ? '整页的空白处' : '整页';
   if (was.part) return quoted(flat(plainOf(location.text.quote) + (location.text.tail === undefined ? '' : `…${plainOf(location.text.tail)}`)), 30);
   const one = findAnchor(text, location).element ?? was;

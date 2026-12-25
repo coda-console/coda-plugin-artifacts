@@ -56,7 +56,7 @@ export const pageTools = Object.freeze({
     const location = readPlace(anchor);
     return location ? labelOf(text, location) : '整页';
   },
-  /** 网页从 `before` 改成 `after`，锚跟到哪；跟丢了的照旧。只说得出「可能是这一处」的也跟上，和存下的批注一样（keepAnchor）。 */
+  /** 网页从 `before` 改成 `after`，锚跟到哪；没了的记一笔（撤销了还认得回来）。只说得出「可能是这一处」的也跟上，和存下的批注一样（keepAnchor）。 */
   follow(anchor, before, after) {
     const location = readPlace(anchor);
     if (!location?.element) return anchor;
