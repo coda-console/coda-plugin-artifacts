@@ -33,7 +33,7 @@ export interface TuckFacts {
 export interface PartView {
   /** 那一块在面上。 */
   shown: boolean;
-  /** 给不给「收起」那颗。 */
+  /** 给不给「收起」那一格。 */
   handle: boolean;
   /** 边上那一小条：没有，或什么颜色。 */
   strip: 'none' | 'plain' | 'accent' | 'warn';
@@ -67,49 +67,43 @@ export const baseline = (had: Counts | null, now: Counts, tucked: boolean, settl
 /** 收着的右上要不要点一个点：有没看过的调整，或数和收起来的时候不一样了。 */
 export const newsOf = (base: Counts | null, now: Counts, fresh: boolean): boolean => fresh || (base !== null && (base.comments !== now.comments || base.tune !== now.tune));
 
-/* ---- Mac：收起那颗什么时候露面 ---- */
+/* ---- 「收起」那一格什么时候长出来 ---- */
 
-/** 鼠标在那一块上停这么久才露：只是路过的不闪一下。 */
-export const SHOW_AFTER = 120;
-/** 离开以后留这么久：从那一块挪到它上面要跨过一道空隙。 */
-export const HIDE_AFTER = 350;
+/** 鼠标在那一块上停这么久才长：只是路过的不动。 */
+export const SHOW_AFTER = 200;
+/** 离开以后留这么久才收回去。 */
+export const HIDE_AFTER = 300;
 
 export interface Reveal {
-  /** 鼠标在那一块上、在收起那颗上。 */
-  block: boolean;
-  handle: boolean;
-  /** 键盘焦点在这两样里。 */
+  /** 鼠标在那一块上。 */
+  over: boolean;
+  /** 键盘焦点在那一块里。 */
   focus: boolean;
-  /** 现在露着。 */
+  /** 现在长着。 */
   shown: boolean;
-  /** 上一次「在上面／不在上面」换过来的时刻。 */
+  /** 上一次鼠标进出的时刻。 */
   since: number;
 }
 
-export const initialReveal: Reveal = { block: false, handle: false, focus: false, shown: false, since: 0 };
+export const initialReveal: Reveal = { over: false, focus: false, shown: false, since: 0 };
 
 export type RevealEvent =
-  | { type: 'over'; zone: 'block' | 'handle'; on: boolean; t: number }
+  | { type: 'over'; on: boolean; t: number }
   | { type: 'focus'; on: boolean; t: number }
   | { type: 'tick'; t: number };
 
 export function reveal(s: Reveal, e: RevealEvent): Reveal {
-  // 先把到这一刻为止该露、该收的结掉，再记这一下。
-  const over = s.block || s.handle;
-  const shown = s.focus || (over ? s.shown || e.t - s.since >= SHOW_AFTER : s.shown && e.t - s.since < HIDE_AFTER);
+  // 先把到这一刻为止该长、该收的结掉，再记这一下。
+  const shown = s.focus || (s.over ? s.shown || e.t - s.since >= SHOW_AFTER : s.shown && e.t - s.since < HIDE_AFTER);
   if (e.type === 'tick') return shown === s.shown ? s : { ...s, shown };
-  if (e.type === 'focus') {
-    // 焦点走了、鼠标也不在：当场收（键盘走过去就是走了，不用留）。
-    return { ...s, focus: e.on, shown: e.on || (shown && over), since: e.t };
-  }
-  const next = { ...s, shown, [e.zone]: e.on };
-  return (next.block || next.handle) === over ? next : { ...next, since: e.t };
+  // 焦点走了、鼠标也不在：当场收（键盘走过去就是走了，不用留）。
+  if (e.type === 'focus') return { ...s, focus: e.on, shown: e.on || (shown && s.over), since: e.t };
+  return e.on === s.over ? { ...s, shown } : { ...s, shown, over: e.on, since: e.t };
 }
 
 /** 到什么时候该再看一眼（毫秒时刻）；不用回 null。 */
 export function wakeAt(s: Reveal): number | null {
   if (s.focus) return null;
-  const over = s.block || s.handle;
-  if (over) return s.shown ? null : s.since + SHOW_AFTER;
+  if (s.over) return s.shown ? null : s.since + SHOW_AFTER;
   return s.shown ? s.since + HIDE_AFTER : null;
 }

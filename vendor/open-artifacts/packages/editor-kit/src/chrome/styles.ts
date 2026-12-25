@@ -52,7 +52,7 @@ export const CHROME_CSS = `
 .cc-touch .cc-chip .cc-b::after { content: ''; position: absolute; inset: -6px 0; }
 .cc-tl { left: calc(8px + env(safe-area-inset-left, 0px)); }
 .cc-tr { right: calc(8px + var(--cc-right) + env(safe-area-inset-right, 0px)); }
-.cc-bar { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.cc-bar { left: calc((100% - var(--cc-right)) / 2); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .cc-touch .cc-bar { height: 44px; padding: 0 4px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
 /* 看旧版本而地方不够：间距收紧，「回到这一版」「看现在的」不用滑就看得到。 */
 .cc-bar.cc-tight { padding: 0 3px; }
@@ -91,52 +91,48 @@ export const CHROME_CSS = `
 .cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus:not(.cc-stay), .cc-away .cc-notice { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
 
-/* 收起（docs/design.md）：那一块滑到边上，原来那条边上留一小条。只挪画，不让 covered 跟着变。 */
+/* 收起（docs/design.md，只有 Mac）：那一块滑到边上，原来那条边上露一截。只挪画，不让 covered 跟着变。 */
 .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus { transition: opacity 0.15s, transform 0.16s ease, visibility 0s; }
 .ca-chrome .cc-tucked { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 0.16s, transform 0.16s ease, visibility 0s linear 0.16s; }
 .ca-chrome .cc-tl.cc-tucked { transform: translateX(calc(-100% - 16px)); }
-.ca-chrome .cc-tr.cc-tucked, .ca-chrome .cc-plus.cc-tucked { transform: translateX(calc(100% + 24px)); }
-.ca-chrome .cc-bar.cc-tucked { transform: translate(-50%, calc(100% + 24px)); }
-.ca-chrome .cc-float.cc-handle { justify-content: center; width: 24px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 7px; color: var(--cc-dim); font: inherit; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.12s; -webkit-tap-highlight-color: transparent; }
-.ca-chrome .cc-handle.cc-show, .ca-chrome .cc-handle:focus-visible { opacity: 1; pointer-events: auto; }
-.cc-handle .cc-icon, .cc-strip .cc-icon { width: 14px; height: 14px; }
-/*
- * iPhone 上看着窄、点得到 44：按钮的框就是点按区，画出来的那一小条是 ::before，靠着离那一块近（小条是靠着屏幕边）的一侧。
- * 挪到那一块外面的收起钮，看得见的那一截贴着它，点按区只往离开它的一边长。
- */
-.ca-chrome.cc-touch .cc-float.cc-handle { width: 44px; height: 44px; padding: 0 28px 0 0; background: none; box-shadow: none; opacity: 0.6; }
-.ca-chrome.cc-touch .cc-float.cc-handle::before { content: ''; position: absolute; top: 6px; left: 0; width: 16px; height: 32px; border-radius: 7px; background: var(--cc-raised); box-shadow: var(--cc-shadow); }
-.ca-chrome.cc-touch .cc-float.cc-handle[data-side="left"] { padding: 0 0 0 28px; }
-.ca-chrome.cc-touch .cc-float.cc-handle[data-side="left"]::before { left: auto; right: 0; }
-.ca-chrome.cc-touch .cc-float.cc-handle[data-at="below"] { padding-bottom: 12px; }
-.ca-chrome.cc-touch .cc-float.cc-handle[data-at="below"]::before { top: 0; }
-.ca-chrome.cc-touch .cc-float.cc-handle[data-at="above"] { padding-top: 12px; }
-.ca-chrome.cc-touch .cc-float.cc-handle[data-at="above"]::before { top: 12px; }
-.cc-handle .cc-icon, .cc-strip .cc-icon { position: relative; }
-.cc-glyph { display: flex; }
-.cc-strip { position: absolute; display: flex; align-items: center; justify-content: center; width: 16px; height: 28px; padding: 0; margin: 0; border: 0; background: var(--cc-strip-bg, var(--cc-raised)); box-shadow: var(--cc-shadow); color: var(--cc-dim); font: inherit; cursor: pointer; pointer-events: auto; transition: opacity 0.15s; -webkit-tap-highlight-color: transparent; }
+.ca-chrome .cc-tr.cc-tucked { transform: translateX(calc(100% + 24px)); }
+.ca-chrome .cc-bar.cc-tucked { transform: translateY(calc(100% + 24px)); }
+.cc-tl-main { display: flex; align-items: center; min-width: 0; }
+/* 「收起」那一格长在那一块里：宽从 0 长到 37（分隔线 9、按钮 28），只往外伸。右上的从靠里那一头露出来。 */
+.cc-grow { display: flex; flex: none; width: 0; overflow: clip; transition: width 0.16s ease; }
+.cc-grow.cc-show { width: 37px; }
+.cc-tr > .cc-grow { justify-content: flex-end; }
+.cc-grow-sep { flex: none; align-self: center; width: 1px; height: 16px; margin: 0 4px; background: var(--cc-line); }
+.cc-b.cc-tuck { color: var(--cc-dim); }
+@media (hover: hover) { .cc-b.cc-tuck:hover { color: var(--cc-fg); } }
+/* 收着的那一截：那一块自己的底、边和影子。10 宽（高），鼠标靠上去 20；点得到的不小于 24（::after）。 */
+.cc-strip { position: absolute; width: 10px; height: 28px; padding: 0; margin: 0; border: 0; background: var(--cc-raised); box-shadow: var(--cc-shadow); color: var(--cc-dim); font: inherit; cursor: pointer; pointer-events: auto; transition: width 0.12s ease, height 0.12s ease; -webkit-tap-highlight-color: transparent; }
 .cc-strip::after { content: ''; position: absolute; top: 0; bottom: 0; width: 24px; }
+.cc-strip > * { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.cc-grip { width: 2px; height: 12px; border-radius: 1px; background: currentColor; opacity: 0.6; }
+.cc-strip > .cc-glyph { display: none; }
+.cc-strip:focus-visible > .cc-glyph { display: flex; }
+.ca-chrome .cc-strip:focus-visible > :not(.cc-glyph) { display: none; }
 .cc-strip[data-tuck="file"] { top: calc(8px + env(safe-area-inset-top, 0px)); left: env(safe-area-inset-left, 0px); border-radius: 0 7px 7px 0; }
 .cc-strip[data-tuck="file"]::after { left: 0; }
 .cc-strip[data-tuck="assistant"] { top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(var(--cc-right) + var(--cc-scrollbar, 0px) + env(safe-area-inset-right, 0px)); border-radius: 7px 0 0 7px; }
 .cc-strip[data-tuck="assistant"]::after { right: 0; }
-.cc-strip[data-tuck="bar"] { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(var(--cc-under, 0px) + env(safe-area-inset-bottom, 0px)); width: 44px; height: 16px; border-radius: 7px 7px 0 0; }
+.cc-strip[data-tuck="file"]:focus-visible, .cc-strip[data-tuck="assistant"]:focus-visible { width: 20px; }
+.cc-strip[data-tuck="bar"] { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(var(--cc-under, 0px) + env(safe-area-inset-bottom, 0px)); width: 44px; height: 10px; border-radius: 12px 12px 0 0; }
+.cc-strip[data-tuck="bar"]:focus-visible { height: 20px; }
 .cc-strip[data-tuck="bar"]::after { top: auto; left: 0; right: 0; width: auto; height: 24px; }
-.cc-strip.cc-accent { color: var(--cc-accent); --cc-strip-bg: color-mix(in srgb, var(--cc-accent) 18%, var(--cc-raised)); }
-.cc-strip.cc-warn { color: var(--cc-warn); --cc-strip-bg: color-mix(in srgb, var(--cc-warn) 18%, var(--cc-raised)); }
-/* iPhone：同收起钮，框是 44 的点按区，看得见的那 16 宽贴着屏幕边。 */
-.ca-chrome.cc-touch .cc-strip { width: 44px; height: 44px; padding: 0 28px 0 0; background: none; box-shadow: none; }
-.ca-chrome.cc-touch .cc-strip::after { content: none; }
-.ca-chrome.cc-touch .cc-strip::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 16px; border-radius: inherit; background: var(--cc-strip-bg, var(--cc-raised)); box-shadow: var(--cc-shadow); }
-.ca-chrome.cc-touch .cc-strip[data-tuck="file"], .ca-chrome.cc-touch .cc-strip[data-tuck="assistant"] { top: calc(2px + env(safe-area-inset-top, 0px)); }
-.ca-chrome.cc-touch .cc-strip[data-tuck="assistant"], .ca-chrome.cc-touch .cc-strip[data-tuck="bar"] { padding: 0 0 0 28px; }
-.ca-chrome.cc-touch .cc-strip[data-tuck="assistant"]::before, .ca-chrome.cc-touch .cc-strip[data-tuck="bar"]::before { left: auto; right: 0; }
-.ca-chrome.cc-touch .cc-strip[data-tuck="bar"] { left: auto; transform: none; right: calc(var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); width: 44px; height: 44px; border-radius: 7px 0 0 7px; }
-.ca-chrome.cc-touch .cc-strip[data-tuck="assistant"] > .cc-dot { left: 25px; }
-.cc-strip:focus-visible, .cc-handle:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
-.cc-strip > .cc-dot { position: absolute; top: -2px; left: -3px; }
-.cc-away .cc-handle, .cc-away .cc-strip { opacity: 0 !important; pointer-events: none !important; }
-@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus, .ca-chrome .cc-tucked, .ca-chrome .cc-handle, .ca-chrome .cc-strip, .ca-chrome .cc-notice { transition: none; } }
+.cc-strip[data-tuck="bar"] > .cc-grip { width: 16px; height: 2px; }
+.cc-strip.cc-accent { color: var(--cc-accent); }
+.cc-strip.cc-warn { color: var(--cc-warn); }
+.cc-strip.cc-accent > .cc-grip, .cc-strip.cc-warn > .cc-grip { opacity: 1; }
+.cc-strip:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+@media (hover: hover) {
+  .cc-strip:hover > .cc-glyph { display: flex; }
+  .ca-chrome .cc-strip:hover > :not(.cc-glyph) { display: none; }
+  .cc-strip[data-tuck="file"]:hover, .cc-strip[data-tuck="assistant"]:hover { width: 20px; }
+  .cc-strip[data-tuck="bar"]:hover { height: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus, .ca-chrome .cc-tucked, .ca-chrome .cc-grow, .ca-chrome .cc-strip, .ca-chrome .cc-notice { transition: none; } }
 
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* 只是一段字：没有悬停底色和手形；点按落到它下面，两头的箭头往它上面叠的那一截归箭头。 */

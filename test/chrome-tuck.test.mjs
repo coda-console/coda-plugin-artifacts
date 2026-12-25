@@ -1,9 +1,8 @@
-// 收起的规矩（editor-kit/src/chrome/tuck.ts，不碰界面）和收起那颗摆在哪（place.ts 的 placeHandle）。
+// 收起的规矩（editor-kit/src/chrome/tuck.ts，不碰界面）。
 // 每一样都带随机的一段，和一份笨办法算出来的结果比。种子固定，失败时打印是第几个。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { baseline, HIDE_AFTER, initialReveal, newsOf, PARTS, reveal, SHOW_AFTER, tuck, tuckView, wakeAt } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/tuck.ts';
-import { placeHandle } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 const random = (seed) => {
   let s = seed >>> 0 || 1;
@@ -93,29 +92,31 @@ test('右上收着时的点：和收起那一刻比；数还没到手时不算�
   assert.equal(newsOf(null, { comments: 9, tune: 9 }, false), false);
 });
 
-test('Mac 收起那颗：停够了才露、离开留一会儿、跨过空隙不消失、键盘走到就露', () => {
-  const over = (zone, on, t) => ({ type: 'over', zone, on, t });
+test('「收起」那一格：停够了才长、离开留一会儿、键盘走到就长', () => {
+  const over = (on, t) => ({ type: 'over', on, t });
   const at = (events) => events.reduce(reveal, initialReveal);
-  assert.equal(at([over('block', true, 0), { type: 'tick', t: SHOW_AFTER - 1 }]).shown, false);
-  assert.equal(at([over('block', true, 0), { type: 'tick', t: SHOW_AFTER }]).shown, true);
-  assert.equal(at([over('block', true, 0), over('block', false, 50), { type: 'tick', t: 1000 }]).shown, false, '只是路过');
-  const out = [over('block', true, 0), over('block', false, 500)];
-  assert.equal(at([...out, over('handle', true, 500 + HIDE_AFTER - 1), { type: 'tick', t: 5000 }]).shown, true, '挪过去点它');
+  assert.deepEqual([SHOW_AFTER, HIDE_AFTER], [200, 300]);
+  assert.equal(at([over(true, 0), { type: 'tick', t: SHOW_AFTER - 1 }]).shown, false);
+  assert.equal(at([over(true, 0), { type: 'tick', t: SHOW_AFTER }]).shown, true);
+  const out = [over(true, 0), over(false, 500)];
+  assert.equal(at([...out, over(true, 500 + HIDE_AFTER - 1), { type: 'tick', t: 5000 }]).shown, true, '回来得快不收');
   assert.equal(at([...out, { type: 'tick', t: 500 + HIDE_AFTER }]).shown, false);
+  // 只是路过的不长。
+  assert.equal(at([over(true, 0), over(false, SHOW_AFTER - 1), { type: 'tick', t: 5000 }]).shown, false);
   assert.equal(at([{ type: 'focus', on: true, t: 0 }]).shown, true);
   assert.equal(at([{ type: 'focus', on: true, t: 0 }, { type: 'focus', on: false, t: 1 }]).shown, false);
 });
 
-test('收起那颗的露面和一毫秒一毫秒推着走的笨办法比', () => {
+test('「收起」那一格和一毫秒一毫秒推着走的笨办法比', () => {
   for (let seed = 1; seed <= 200; seed += 1) {
     const next = random(seed * 7919);
     let real = initialReveal;
-    const naive = { block: false, handle: false, focus: false, shown: false, since: 0 };
+    const naive = { over: false, focus: false, shown: false, since: 0 };
     let t = 0;
     const advance = (to) => {
       for (; t <= to; t += 1) {
         if (naive.focus) naive.shown = true;
-        else if (naive.block || naive.handle) naive.shown ||= t - naive.since >= SHOW_AFTER;
+        else if (naive.over) naive.shown ||= t - naive.since >= SHOW_AFTER;
         else naive.shown &&= t - naive.since < HIDE_AFTER;
       }
       t = to;
@@ -123,58 +124,24 @@ test('收起那颗的露面和一毫秒一毫秒推着走的笨办法比', () =>
     for (let i = 0; i < 40; i += 1) {
       advance(t + next(500));
       const kind = next(4);
+      const on = next(2) === 0;
       if (kind === 3) {
-        const on = next(2) === 0;
         real = reveal(real, { type: 'focus', on, t });
         naive.focus = on;
         naive.since = t;
-        naive.shown = on || (naive.shown && (naive.block || naive.handle));
+        naive.shown = on || (naive.shown && naive.over);
       } else if (kind === 2) real = reveal(real, { type: 'tick', t });
       else {
-        const [zone, on] = [kind === 0 ? 'block' : 'handle', next(2) === 0];
-        const was = naive.block || naive.handle;
-        real = reveal(real, { type: 'over', zone, on, t });
-        naive[zone] = on;
-        if ((naive.block || naive.handle) !== was) naive.since = t;
+        const was = naive.over;
+        real = reveal(real, { type: 'over', on, t });
+        naive.over = on;
+        if (naive.over !== was) naive.since = t;
         advance(t);
       }
       assert.equal(reveal(real, { type: 'tick', t }).shown, naive.shown, `种子 ${seed} 第 ${i} 步，t=${t}`);
       const due = wakeAt(real);
-      // 叫醒的时刻到了，露不露要变。
+      // 叫醒的时刻到了，长没长要变。
       if (due !== null && due > t) assert.notEqual(reveal(real, { type: 'tick', t: due }).shown, reveal(real, { type: 'tick', t }).shown, `种子 ${seed} 第 ${i} 步：叫醒`);
     }
-  }
-});
-
-test('收起那颗：旁边放得下放旁边，放不下挪到那一块外面，离开那一截热区', () => {
-  const size = { width: 16, height: 32 };
-  const host = { x: 8, y: 8, w: 300, h: 32 };
-  const o = { host, size, side: 'right', from: 8, to: 382, gap: 2, reach: 44, away: 'below', off: 6 };
-  assert.deepEqual(placeHandle(o), { x: 310, y: 8, at: 'beside' });
-  assert.deepEqual(placeHandle({ ...o, to: 353 }), { x: 8, y: 46, at: 'below' });
-  assert.deepEqual(placeHandle({ ...o, host: { x: 100, y: 8, w: 282, h: 32 }, side: 'left', from: 55 }), { x: 366, y: 46, at: 'below' });
-  assert.equal(placeHandle({ ...o, host: { x: 100, y: 8, w: 282, h: 32 }, side: 'left', from: 54 }).at, 'beside');
-  assert.equal(placeHandle({ ...o, off: undefined, to: 353 }).y, 42, '不给 off 就是 gap');
-});
-
-test('随机的摆法：放旁边时点按区不出给它的那一段；挪出去时和那一块的热区不重叠', () => {
-  const next = random(23);
-  for (let i = 0; i < 3000; i += 1) {
-    const host = { x: next(300), y: 8 + next(600), w: 40 + next(300), h: 28 + next(3) * 4 };
-    const side = next(2) ? 'left' : 'right';
-    const away = next(2) ? 'below' : 'above';
-    const size = { width: 16, height: 32 };
-    const [from, to] = [next(100), 200 + next(500)];
-    const reach = next(2) ? 44 : 16;
-    const off = Math.max(2, (44 - host.h) / 2);
-    const got = placeHandle({ host, size, side, from, to, gap: 2, reach, away, off });
-    const span = side === 'right' ? [host.x + host.w + 2, host.x + host.w + 2 + reach] : [host.x - 2 - reach, host.x - 2];
-    const fits = side === 'right' ? span[1] <= to : span[0] >= from;
-    assert.equal(got.at, fits ? 'beside' : away, `第 ${i} 个`);
-    if (fits) continue;
-    const ext = Math.max(0, (44 - host.h) / 2);
-    const clear = away === 'below' ? got.y >= host.y + host.h + ext : got.y + size.height <= host.y - ext;
-    assert.ok(clear, `第 ${i} 个：压着热区 ${JSON.stringify({ host, got })}`);
-    assert.ok(got.x >= host.x - 0.001 && got.x + size.width <= host.x + Math.max(host.w, size.width) + 0.001, `第 ${i} 个：横着超出那一块`);
   }
 });

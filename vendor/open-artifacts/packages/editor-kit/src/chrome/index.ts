@@ -148,12 +148,12 @@ export interface ChromeOptions {
   /** 调整停右边以后，内容至少要留多宽；留不出就停下面。全部批注不受它管。 */
   tuneKeeps?: number;
   /**
-   * 左上、右上、底边哪几块收着，记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），人收起、放出时叫 `set`。不给就只记在内存里。
+   * 左上、右上、底边哪几块收着（只有 Mac 能收，iPhone 上不读不写），记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），人收起、放出时叫 `set`。不给就只记在内存里。
    */
   tucked?: { get(): Tucked; set(next: Tucked): void };
 }
 
-/** 能收到边上的三块：左上的名字、右上那几颗、底边那一条（iPhone 是右下那一颗）。 */
+/** Mac 上能收到边上的三块：左上的名字、右上那几颗、底边那一条。 */
 export type Part = 'file' | 'assistant' | 'bar';
 export type Tucked = Partial<Record<Part, true>>;
 

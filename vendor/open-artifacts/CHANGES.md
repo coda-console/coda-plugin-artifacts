@@ -929,3 +929,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/chrome/{swipe,mount,styles,index,examples}.ts`、`README.md` | 三种格式一条规矩：划过 8px 藏，停下来不自己回来，点空处只管出来；正用着工具的那一颗不藏，放下工具、点「完成」、换了文件时一起出来。前面记着的「抬手回来」「往回滚出来」「到顶到底出」「内容变短出来」「点空白切换」都去掉了。`Chrome.motion` 换成 `swiped`、`tapped`、`hold`。左上名字旁没有「返回」时，名字左右留白一样宽。 |
 | `whiteboard-editor/src/services/blank-tap.ts`（新增）、`tools/{select,old-version}.ts`、`chrome/tools.ts` | 画布上点到没有元素的地方时告诉外框。 |
+| `editor-kit/src/chrome/{mount,styles,tuck,place,icons,index}.ts`、`README.md` | 收起只留 Mac：按钮改成长在那一块里面的一格（分隔线加双箭头），收着时边上露 10 宽一截、中间一道短线；原来挪到旁边的那套摆法删掉。iPhone 上没有收起，记着的不读不写。 |

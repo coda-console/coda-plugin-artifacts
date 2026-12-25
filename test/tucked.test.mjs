@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { createTucked, DEVICES, PARTS, TUCKED_FILE } from '../plugin/lib/tucked.mjs';
-import { deviceOf, tuckedStore } from '../plugin/view/host/tucked.mjs';
+import { createTucked, PARTS, TUCKED_FILE } from '../plugin/lib/tucked.mjs';
+import { tuckedStore } from '../plugin/view/host/tucked.mjs';
 import { readJson, request, setup, sleep, tempDir } from './support/mock-coda.mjs';
 
 const random = (seed) => {
@@ -19,7 +19,7 @@ const random = (seed) => {
   };
 };
 
-test('按格式、按 Mac 和 iPhone 各记各的；几个同时记也不互相盖掉；换一个服务读得回来', async () => {
+test('按格式各记各的；几个同时记也不互相盖掉；换一个服务读得回来', async () => {
   const state = await tempDir('coda-artifacts-tucked-');
   const store = createTucked(state);
   const next = random(5);
@@ -27,33 +27,31 @@ test('按格式、按 Mac 和 iPhone 各记各的；几个同时记也不互相�
   const formats = ['board', 'markdown'];
   for (let round = 0; round < 25; round += 1) {
     const writes = Array.from({ length: 1 + next(4) }, () => {
-      const [format, device] = [formats[next(2)], DEVICES[next(2)]];
+      const format = formats[next(2)];
       const value = Object.fromEntries(PARTS.filter(() => next(2) === 0).map((part) => [part, true]));
-      naive.set(`${format}/${device}`, value);
-      return store.set(format, device, value);
+      naive.set(format, value);
+      return store.set(format, value);
     });
     await Promise.all(writes);
-    for (const format of formats) {
-      for (const device of DEVICES) assert.deepEqual(await store.get(format, device), naive.get(`${format}/${device}`) ?? {}, `第 ${round} 轮 ${format}/${device}`);
-    }
+    for (const format of formats) assert.deepEqual(await store.get(format), naive.get(format) ?? {}, `第 ${round} 轮 ${format}`);
   }
-  assert.deepEqual(await createTucked(state).get('board', 'mac'), naive.get('board/mac') ?? {});
+  assert.deepEqual(await createTucked(state).get('board'), naive.get('board') ?? {});
 });
 
 test('只认那三块；文件坏了当没收着，下一次记整份换掉', async () => {
   const state = await tempDir('coda-artifacts-tucked-');
   const store = createTucked(state);
-  await store.set('board', 'mac', { file: true, assistant: false, bar: 'yes', other: true });
-  assert.deepEqual(await store.get('board', 'mac'), { file: true });
-  for (const broken of ['{', '[]', '{"v":2,"board":{"mac":{"file":true}}}']) {
+  await store.set('board', { file: true, assistant: false, bar: 'yes', other: true });
+  assert.deepEqual(await store.get('board'), { file: true });
+  for (const broken of ['{', '[]', '{"v":2,"board":{"file":true}}']) {
     await writeFile(join(state, TUCKED_FILE), broken);
-    assert.deepEqual(await store.get('board', 'mac'), {}, broken);
+    assert.deepEqual(await store.get('board'), {}, broken);
   }
-  await store.set('markdown', 'ios', { bar: true });
-  assert.deepEqual(await readJson(join(state, TUCKED_FILE)), { v: 1, markdown: { ios: { bar: true } } });
+  await store.set('markdown', { bar: true });
+  assert.deepEqual(await readJson(join(state, TUCKED_FILE)), { v: 1, markdown: { bar: true } });
 });
 
-test('打开时带 device 才顺便交回；记走 /tucked；认不得的设备和格式不收', async (t) => {
+test('打开时顺便交回；记走 /tucked；认不得的格式不收', async (t) => {
   const env = await setup();
   const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs: 40 });
   t.after(() => buffer.close());
@@ -62,21 +60,12 @@ test('打开时带 device 才顺便交回；记走 /tucked；认不得的设备�
     const response = await request(handler, 'POST', path, body);
     return { status: response.status, body: await response.json() };
   };
-  const open = (device) => ask('/open', { session: 's1', path: 'board.board.json', ...(device === undefined ? {} : { device }) });
-  assert.deepEqual((await open('mac')).body.tucked, {});
-  assert.equal((await ask('/tucked', { format: 'board', device: 'ios', tucked: { assistant: true } })).status, 200);
-  assert.deepEqual((await open('ios')).body.tucked, { assistant: true });
-  assert.deepEqual((await open('mac')).body.tucked, {}, 'Mac 的不跟着变');
-  assert.equal('tucked' in (await open()).body, false);
-  assert.equal('tucked' in (await open('tv')).body, false);
-  assert.equal((await ask('/tucked', { format: 'board', device: 'tv', tucked: {} })).status, 400);
-  assert.notEqual((await ask('/tucked', { format: 'nope', device: 'mac', tucked: {} })).status, 200);
-  assert.deepEqual(JSON.parse(await readFile(join(env.state, TUCKED_FILE), 'utf8')), { v: 1, board: { ios: { assistant: true } } });
-});
-
-test('视图认 Mac 和 iPhone：客户端报的优先，没报看有没有悬停', () => {
-  const media = (matches) => ({ matchMedia: () => ({ matches }) });
-  assert.deepEqual([deviceOf({ coda: { platform: 'ios' } }), deviceOf({ coda: { platform: 'macos' }, ...media(true) }), deviceOf(media(true)), deviceOf(media(false)), deviceOf({})], ['ios', 'mac', 'ios', 'mac', 'mac']);
+  const open = () => ask('/open', { session: 's1', path: 'board.board.json' });
+  assert.deepEqual((await open()).body.tucked, {});
+  assert.equal((await ask('/tucked', { format: 'board', tucked: { assistant: true } })).status, 200);
+  assert.deepEqual((await open()).body.tucked, { assistant: true });
+  assert.notEqual((await ask('/tucked', { format: 'nope', tucked: {} })).status, 200);
+  assert.deepEqual(JSON.parse(await readFile(join(env.state, TUCKED_FILE), 'utf8')), { v: 1, board: { assistant: true } });
 });
 
 test('视图这一头：当场记在页里，一个接一个交给模块；没记上的换文件回来还照用', async () => {
@@ -85,7 +74,6 @@ test('视图这一头：当场记在页里，一个接一个交给模块；没�
   let release = () => {};
   let gate = null;
   const of = tuckedStore({
-    device: 'mac',
     save: async (body) => {
       await gate;
       if (fail) throw new Error('连不上');
@@ -101,7 +89,7 @@ test('视图这一头：当场记在页里，一个接一个交给模块；没�
   assert.deepEqual(of('board', { file: true }).get(), { bar: true }, '还没记上：不用模块的旧值');
   release();
   await sleep(10);
-  assert.deepEqual(saved, [{ format: 'board', device: 'mac', tucked: { assistant: true } }, { format: 'board', device: 'mac', tucked: { bar: true } }]);
+  assert.deepEqual(saved, [{ format: 'board', tucked: { assistant: true } }, { format: 'board', tucked: { bar: true } }]);
   assert.deepEqual(of('board', { file: true }).get(), { file: true }, '记上了：听模块的');
   fail = true;
   of('board', {}).set({ file: true, bar: true });
@@ -116,7 +104,7 @@ test('视图这一头：当场记在页里，一个接一个交给模块；没�
 
 test('视图这一头：前一个没记完不发后一个；前一个记上时后一个还没记上，不能当成都记上了', async () => {
   const started = [];
-  const of = tuckedStore({ device: 'ios', save: (body) => new Promise((resolve) => started.push({ body, resolve })) });
+  const of = tuckedStore({ save: (body) => new Promise((resolve) => started.push({ body, resolve })) });
   const board = of('board', {});
   board.set({ file: true });
   board.set({ bar: true });

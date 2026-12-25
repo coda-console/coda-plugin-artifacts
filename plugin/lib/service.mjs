@@ -37,7 +37,7 @@ import { formatNamed } from './formats/index.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
 import { createPages } from './pages.mjs';
-import { createTucked, DEVICES } from './tucked.mjs';
+import { createTucked } from './tucked.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { runtimeFor } from './runtime.mjs';
 import { seenFor } from './seen.mjs';
@@ -255,13 +255,12 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         const body = await readBody(request);
         const format = formatNamed(body.format ?? boardFormat.name);
         const meta = await buffer.open({ session: body.session, path: body.path, only: format });
-        // 带了 device 的顺便告诉它哪几块收着：编辑器画第一帧就照它摆。读不出当没收着。
-        return json(DEVICES.includes(body.device) ? { ...meta, tucked: await tucked.get(format.name, body.device) } : meta);
+        // 顺便告诉它哪几块收着：编辑器画第一帧就照它摆。读不出当没收着。
+        return json({ ...meta, tucked: await tucked.get(format.name) });
       }
       if (request.method === 'POST' && url.pathname === '/tucked') {
         const body = await readBody(request);
-        if (!DEVICES.includes(body.device)) throw new BufferError('invalid', 'device 应为 mac 或 ios');
-        await tucked.set(formatNamed(body.format).name, body.device, body.tucked);
+        await tucked.set(formatNamed(body.format).name, body.tucked);
         return json({});
       }
       if (files === 'cards' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : cards)[id](await readBody(request)));
