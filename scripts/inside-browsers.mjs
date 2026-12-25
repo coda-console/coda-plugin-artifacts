@@ -18,7 +18,9 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
       await page.goto(address);
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
       const act = async ({ type, x, y, key, by, toX, toY, text }) => {
-        if (type === 'click') await page.click(x, y);
+        if (type === 'click' && touch) { // 按下、抬起一起发：等按下那一趟回来再抬，机器忙时会超过半秒，轻点就成了长按
+          await Promise.all([['touchStart', [{ x, y }]], ['touchEnd', []]].map(([kind, touchPoints]) => page.call('Input.dispatchTouchEvent', { type: kind, touchPoints })));
+        } else if (type === 'click') await page.click(x, y);
         else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
         else if (type === 'move') await mouse('mouseMoved', x, y);
         else if (type === 'key') await page.key(key);

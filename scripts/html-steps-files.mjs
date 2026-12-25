@@ -148,9 +148,10 @@ export function steps(h) {
         const cards = [['个人版', '一个人用，随时能退'], ['团队版', '十个人用，随时能退'], ['企业版', '人数不限，随时能退']];
         const text = h.samplePage({ cards });
         const name = await h.open(text);
-        const now = text.replace(/\s*<div class="card">(?:(?!<div).)*团队版.*?<\/div>/s, '').replace('人数不限', '一百人起');
-        assert.ok(now.length < text.length && !now.includes('团队版') && now.includes('个人版'));
-        await h.write(name, now);
+        const gone = '<div class="card"><h3>团队版</h3><p>十个人用，随时能退</p></div>\n';
+        const now = text.replace(gone, '').replace('名额二十个', '名额三十个');
+        await h.agent(name, gone, '');
+        await h.agent(name, '名额二十个', '名额三十个');
         await h.showing(now);
         await look();
         await compare();
@@ -159,11 +160,11 @@ export function steps(h) {
         await until('底边说没有了', async () => ((await notice()) ?? '').includes('现在已经没有这一样了'));
         assert.equal(await run(`document.querySelector(${JSON.stringify(review('restore-part'))}).disabled`), true);
         await h.shot('那一样已经删了');
-        await h.touch('.card p', 2, { fx: 0.1 });
+        await h.touch('#join p', 0, { fx: 0.1 });
         await enabled('restore-part');
         await until('那一句没了', async () => !((await notice()) ?? '').includes('没有这一样'));
         await click(review('restore-part'));
-        await until('写进去了', async () => (await h.disk(name)) === now.replace('一百人起', '人数不限'));
+        await until('写进去了', async () => (await h.disk(name)) === now.replace('名额三十个', '名额二十个'));
         await click(review('leave'));
       },
     },

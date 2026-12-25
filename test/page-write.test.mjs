@@ -9,7 +9,7 @@ const PATH = 'text/body';
 const unknown = () => Object.assign(new Error('连不上插件模块'), { code: 'unavailable', unknown: true });
 
 /** 假的模块。`net(第几次请求)`：'ok'、'lost'（没到）、'deaf'（做了，回答丢了）。`before(写的内容)` 在模块收到写之前先跑。 */
-function world(first, { net = () => 'ok', before = () => {} } = {}) {
+function world(first, { net = () => 'ok', before = () => {}, giveUpMs = 10_000 } = {}) {
   const w = { text: first, seq: 1, posts: [], done: new Map(), said: [], tries: 0 };
   const hash = () => `h${w.seq}`;
   const receipt = () => ({ epoch: 'e', seq: w.seq, documents: { [PATH]: { text: w.text } }, hashes: { [PATH]: hash() }, version: w.seq });
@@ -32,7 +32,7 @@ function world(first, { net = () => 'ok', before = () => {} } = {}) {
     return w.done.get(body.writeId);
   };
   w.bar = saveState();
-  const writer = connectPageWrite({ id: 'f', session: 's', path: PATH, request, report: (event) => { w.said.push(event.type); w.bar.take(event); }, timing: { againMs: 1, giveUpMs: 40 } });
+  const writer = connectPageWrite({ id: 'f', session: 's', path: PATH, request, report: (event) => { w.said.push(event.type); w.bar.take(event); }, timing: { againMs: 1, giveUpMs } });
   w.stream = () => { const event = snapshot(); w.bar.take({ ...event, saved: true, problem: null }); writer.take(event); };
   w.stream();
   return Object.assign(w, { rewrite: writer.rewrite, take: writer.take });
@@ -67,7 +67,7 @@ test('回答丢了：用同一个编号重发，不写两遍；一直没回答�
   assert.equal(await w.rewrite((now) => `${now}乙`), true);
   assert.deepEqual([w.text, w.seq, new Set(w.posts).size], ['甲乙', 2, 1]);
   assert.deepEqual(w.said.slice(-2), ['checked', 'write-end']);
-  const none = world('甲', { net: () => 'lost' });
+  const none = world('甲', { net: () => 'lost', giveUpMs: 40 });
   await assert.rejects(none.rewrite((now) => `${now}乙`), /不确定写进去没有/);
   assert.equal(none.said.at(-1), 'checked');
   assert.equal(none.bar.text(), '已保存');
