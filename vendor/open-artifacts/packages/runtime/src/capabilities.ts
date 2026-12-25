@@ -1134,7 +1134,7 @@ export interface PageTools {
   /** The one of `parts` that the element numbered `n` is in, or `n` itself. */
   partAt(old: string, n: number, parts: readonly number[]): number;
   /** The present text with the element numbered `n` of the old one put back; `was` is what it takes the place of. */
-  putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'unsure' };
+  putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'gone' | 'unsure' | 'tangled' };
   /** What it is called, in a few words. */
   label(text: string, anchor: string): string;
   /** The anchor after the text changed. */

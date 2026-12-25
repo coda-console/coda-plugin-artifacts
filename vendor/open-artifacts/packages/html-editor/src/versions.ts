@@ -25,7 +25,9 @@ export const BACK = {
   done: '恢复了这一样',
   same: '和现在的一样',
   moved: '这一样只是挪了地方',
-  unsure: '这一样现在认不准，回不去',
+  gone: '现在已经没有这一样了',
+  unsure: '分不清现在哪一处是它，所以不换',
+  tangled: '换回去会动到旁边的，所以不换',
   changed: '这一样刚刚又被改了，所以没有写。再看一眼，还要恢复就再点一次。',
 };
 
@@ -69,7 +71,7 @@ export function createVersions({ page, notify }: { page: Pick<Page, 'look' | 'ol
           return found.text;
         }
         // 问第二遍就是写的当口别处先改了：改到的是这一样，不管改成什么都不写。
-        said = was !== null ? BACK.changed : found.how === 'same' ? BACK.same : BACK.unsure;
+        said = was !== null ? BACK.changed : found.how === 'write' || found.how === 'whole' ? BACK.unsure : BACK[found.how];
         return null;
       });
       return wrote ? BACK.done : said;
@@ -141,13 +143,19 @@ export function connectVersions(chrome: Chrome, { page, caps }: Pick<Desk, 'page
   });
   page.skin('versions', SKIN);
 
-  let asked: { key: string; how: string } | null = null;
+  type How = ReturnType<Page['tools']['putBack']>['how'];
+  let asked: { key: string; how: How } | null = null;
   /** 点中的现在回不回得去。 */
-  function whether(n: number): string {
+  function whether(n: number): How {
     const now = page.file();
     const key = `${n} ${now.version} ${now.text.length} ${store.getState().viewing?.n}`;
     if (asked?.key !== key) asked = { key, how: page.tools.putBack(on!, now.text, n).how };
     return asked.how;
+  }
+  /** 为什么换不了；换得了、整页的（没有这一颗）是 undefined。 */
+  function whyNot(n: number): string | undefined {
+    const how = whether(n);
+    return how === 'write' || how === 'whole' ? undefined : how === 'same' && parts().includes(n) ? BACK.moved : BACK[how];
   }
   function tools(n: number): BarItem[][] {
     const { canRestore, restoring } = store.getState();
@@ -155,9 +163,7 @@ export function connectVersions(chrome: Chrome, { page, caps }: Pick<Desk, 'page
     const arrow = (id: string, label: string, icon: { svg: string }, by: 1 | -1): Act => ({ kind: 'act', id, label, icon, run: () => void step(by) });
     const count: Act = { kind: 'act', id: 'which', label: `${all.indexOf(n) + 1 || '–'}/${all.length}`, still: true, run: () => {} };
     const walk = all.length > 1 || (all.length === 1 && all[0] !== n) ? [arrow('prev-part', '上一处', ARROW.left, -1), count, arrow('next-part', '下一处', ARROW.right, 1)] : [];
-    const how = whether(n);
-    const why = how === 'write' ? undefined : how === 'same' ? (all.includes(n) ? BACK.moved : BACK.same) : BACK.unsure;
-    const back: Act[] = how === 'whole' || (!canRestore && !restoring) ? [] : [{ kind: 'act', id: 'restore-part', label: '恢复这一样', text: true, disabled: why ?? restoring, run: () => void viewer.restorePart(n) }];
+    const back: Act[] = whether(n) === 'whole' || (!canRestore && !restoring) ? [] : [{ kind: 'act', id: 'restore-part', label: '恢复这一样', text: true, disabled: whyNot(n) ?? restoring, run: () => void viewer.restorePart(n) }];
     return [walk, back].filter((group) => group.length > 0);
   }
   let drawn = '';
@@ -174,6 +180,7 @@ export function connectVersions(chrome: Chrome, { page, caps }: Pick<Desk, 'page
     rings.again();
     spot.again();
     draw();
+    say();
   }
   /** 往前、往后走一处；现在看不见的（没打开的页签里）跳过去。 */
   async function step(by: 1 | -1): Promise<void> {
@@ -190,9 +197,11 @@ export function connectVersions(chrome: Chrome, { page, caps }: Pick<Desk, 'page
     say(true);
   }
 
-  /** 描不出来的那些，和一处都看不见时的那一句。 */
+  /** 描不出来的那些，和一处都看不见时的那一句。点中的那一样换不了时先说为什么：灰着的按钮上的原因要悬停才看得见，手机上没有悬停。没变的不说。 */
   function say(hidden = false): void {
-    const { differences } = store.getState();
+    const { differences, canRestore } = store.getState();
+    const why = on === null || picked === null || !canRestore ? undefined : whyNot(picked);
+    if (why !== undefined && why !== BACK.same && !hidden) return notices.put('compare', { text: why });
     const count = parts().length;
     const words = [
       ...(on !== null && count > 0 && hidden ? [`不一样的 ${count} 样在没打开的地方`] : []),

@@ -214,8 +214,12 @@ test('恢复这一样：只换那一样；认不准的灰着写原因；整页�
   assert.deepEqual([w.texts.at(-1), w.said], [FIRST.replace('<p id="c">先到先得，满了为止。</p>', ''), [BACK.done]]);
   assert.equal(w.versions.get().n, 1, '还在看那一版');
   assert.equal(w.tool('restore-part').disabled, BACK.same);
+  assert.equal(w.last(), null, '没变的不用说');
   w.tap('c');
-  assert.equal(w.tool('restore-part').disabled, BACK.unsure);
+  assert.equal(w.tool('restore-part').disabled, BACK.gone);
+  assert.equal(w.last(), BACK.gone, '底边也说：手机上看不见悬停提示');
+  w.tap('a');
+  assert.equal(w.last(), null);
   w.tap(1 + pageOf(FIRST).elements.findIndex((one) => one.tag === 'style'));
   assert.equal(w.selection, null, 'body 没有这一颗');
   w.tap(-1);

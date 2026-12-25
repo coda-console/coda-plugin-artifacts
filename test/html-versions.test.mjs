@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compare } from '../plugin/lib/html/compare.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
+import { tie } from '../plugin/lib/html/tie.mjs';
 import { putBack } from '../plugin/lib/html/put-back.mjs';
 import { CHANGES, all, change, judge, modelOf, write } from './support/html-model.mjs';
 import { random } from './support/random.mjs';
@@ -54,13 +55,157 @@ test('恢复这一样：只换那一段，别处一个字节不动；现在的�
 test('恢复这一样：整页、body 不给；没了的、猜的不换；没写结束标签、换上去会吃进后面的不换', () => {
   assert.equal(back(CARDS, CARDS.replace('露营', '出海'), '<body>').how, 'whole');
   assert.equal(back(CARDS, CARDS.replace('露营', '出海'), '<html>').how, 'whole');
-  assert.equal(back(CARDS, CARDS.replace(/<div class="cards">.*?<\/div>/, ''), '<p>两天').how, 'unsure');
+  assert.equal(back(CARDS, CARDS.replace(/<div class="cards">.*?<\/div>/, ''), '<p>两天').how, 'gone');
   assert.equal(putBack(CARDS, CARDS, 9999).how, 'unsure');
   const open = '<!doctype html><body><p id="a">第一段原来的字在这里<div>隔开</div></body>';
   const next = '<!doctype html><body><p id="a">第一段改过的字在这里</p>后面还有字<div>隔开</div></body>';
-  assert.equal(back(open, next, '<p id="a">').how, 'unsure', '没有结束标签的那一段会把后面的字也吃进去');
+  assert.equal(back(open, next, '<p id="a">').how, 'tangled', '没有结束标签的那一段会把后面的字也吃进去');
   const nested = '<!doctype html><body><a href="1"><h3 id="a"><a href="2">原来的字</h3><p>末尾</p></body>';
-  assert.equal(back(nested, nested.replace('<a href="2">原来', '现在'), '<h3').how, 'unsure', '链接里套着链接：换上去，外面那一个就提前结束了');
+  assert.equal(back(nested, nested.replace('<a href="2">原来', '现在'), '<h3').how, 'tangled', '链接里套着链接：换上去，外面那一个就提前结束了');
+});
+
+const cards = (list) => page(`<div class="row">${list.map(([title, words, id]) => `<section class="plan"${id ? ` id="${id}"` : ''}><h3>${title}</h3><p>${words}</p><button>立即购买</button></section>`).join('\n')}</div>`);
+const [ONE, TEAM, FIRM] = [['个人版', '一个人用，随时能退'], ['团队版', '十个人用，随时能退'], ['企业版', '人数不限，随时能退']];
+
+test('恢复这一样：原来那张删了，旁边很像的不碰，说没了；隔壁那张改得像它也一样', () => {
+  const old = cards([ONE, TEAM, FIRM]);
+  const team = (now) => putBack(old, now, at(old, '<section class="plan"><h3>团队版')).how;
+  assert.equal(team(cards([ONE, FIRM])), 'gone');
+  assert.equal(team(cards([['个人版', '十个人用，随时能退'], FIRM])), 'unsure', '剩下的这张是谁改成的，说不准');
+  assert.equal(team(cards([ONE, ['团队版', '二十个人用，随时能退'], FIRM])), 'write');
+  assert.equal(team(cards([ONE])), 'gone');
+  assert.equal(team(page('<div class="row"></div>')), 'gone');
+  assert.equal(team(page('<p>整页换掉了</p>')), 'gone');
+});
+
+test('恢复这一样：带编号的 id 顺延了，不照编号换；不带编号的 id 算线索', () => {
+  const old = cards([[...ONE, 'plan-1'], [...TEAM, 'plan-2'], [...FIRM, 'plan-3']]);
+  const now = cards([['学生版', '在校就能用', 'plan-1'], [...ONE, 'plan-2'], [...TEAM, 'plan-3'], [...FIRM, 'plan-4']]);
+  for (const id of ['plan-1', 'plan-2', 'plan-3']) assert.notEqual(putBack(old, now, at(old, `<section class="plan" id="${id}"`)).how, 'write', id);
+  // 前一张删了，后一张顶了它的号、又改了字：照编号认就是「它还在」。
+  const [a, b] = [pageOf(cards([[...ONE, 'plan-1'], [...TEAM, 'plan-2']])), pageOf(cards([['团队版', '二十个人用，随时能退', 'plan-1']]))];
+  assert.equal(tie(a, b)(a.byTag.get('section')[0]), 'unsure');
+  const named = (list) => cards(list.map(([title, words], i) => [title, words, ['solo', 'team', 'firm'][i]]));
+  const before = named([ONE, TEAM, FIRM]);
+  const after = before.replace(/<section class="plan" id="solo">.*?<\/section>/, '').replace('十个人用', '二十个人用');
+  assert.equal(putBack(before, after, at(before, '<section class="plan" id="team"')).text, before.replace(/<section class="plan" id="solo">.*?<\/section>/, ''));
+  assert.equal(putBack(before, after, at(before, '<section class="plan" id="solo"')).how, 'gone');
+});
+
+test('恢复这一样：多包、少包一层的，里面有一样挪到外面去的，标签没写完套乱了的，都说分不清', () => {
+  const inner = '<h3>轻装上阵的一天</h3><p>两天一夜，自己带水。</p>';
+  const old = page(`<div class="card">${inner}</div>`);
+  const how = (now, from = old) => putBack(from, page(now), at(from, '<div class="card">')).how;
+  assert.equal(how(`<div><section class="card">${inner.replace('自己', '不用')}</section></div>`), 'unsure');
+  assert.equal(how(`<div class="card"><div class="card">${inner.replace('自己', '不用')}</div></div>`), 'unsure');
+  const more = '<p>先到先得，满了为止，不等人。</p>';
+  const lines = ['营地里有热水和厨房，自己做饭。', '晚上八点以后请小声一点说话。', '走之前把垃圾带到山下去扔掉。'].map((words) => `<p>${words}</p>`).join('');
+  const full = page(`<div class="card">${inner}${lines}${more}</div>`);
+  assert.equal(how(`<div class="card">${inner}${lines}</div>`, full), 'write', '那一句删了：放得回');
+  assert.equal(how(`<div class="card">${inner}${lines}</div>\n<footer>${more}</footer>`, full), 'unsure', '那一句挪到外面去了：放回去就有两份');
+  const lists = (left, right) => page([['box', left], ['todo', right]].map(([name, items]) => `<ul class="${name}">${items.map((item) => `<li>${item}</li>`).join('')}</ul>`).join('\n'));
+  const [bring, sleep, eat] = ['带上水和防风外套', '帐篷和睡袋各一份', '晚饭在营地自己做'];
+  const before = lists([bring, sleep, eat], ['先报名']);
+  assert.equal(putBack(before, lists([bring, sleep], ['先报名']), at(before, '<ul class="box">')).how, 'write');
+  assert.equal(putBack(before, lists([bring, sleep], ['先报名', eat]), at(before, '<ul class="box">')).how, 'unsure', '挪到旁边那张单子里去了');
+  const messy = page('<h3>价格<span class="a">甲组<p>第一段字</span><span class="b">乙组<b>另一段很长很长的字</b></span></h3>');
+  const now = page('<h3>价格<span class="b">乙组<b>另一段很长很长的字</b>，改过</span></h3>');
+  assert.notEqual(putBack(messy, now, at(messy, '<span class="a">')).how, 'write', '里面的 <p> 没写完，外面那个一直到别人的 </span> 才完');
+  // 按钮里套按钮：浏览器见到里面那个就把外面的提前结束，本来在里面的都挤到外一层来，这时照先后数会数到另一个头上。
+  const nested = (words) => `<button>${words}<button class="card">个人版<section class="x">随时能退</section><li class="card">个人版十个人以内</li><div class="x">随时能退</div></button></button>\n`;
+  const crowded = `${nested('随时能退')}<button>随时能退<li>随时能退了解更多<span class="x">专人服务</span><section class="card">专人服务</section></li></button>`;
+  const second = pageOf(crowded).starts.get(crowded.lastIndexOf('<button>')).n;
+  assert.equal(putBack(crowded, `${nested('随时能退了解更多')}<button>随时能退</button>`, second).how, 'unsure');
+});
+
+/** 字从几个短语里挑，彼此很像的一页；`tidy` 时标签都写全、不套错。 */
+function lookalikes(rng, tidy) {
+  const words = ['个人版', '团队版', '立即购买', '随时能退', '了解更多', '专人服务', '一份账单', '十个人以内'];
+  let count = 0;
+  const node = (deep) => {
+    const tag = rng.pick(tidy ? ['div', 'section', 'article', 'span'] : ['div', 'p', 'li', 'button', 'section', 'span', 'h3']);
+    const kids = deep > 0 && tag !== 'p' ? Array.from({ length: 1 + rng.int(3) }, () => node(deep - 1)) : [];
+    return { id: ++count, tag, cls: rng.pick(['card', 'x', '']), words: rng.pick(words) + (rng.next() < 0.4 ? rng.pick(words) : ''), kids, closed: tidy || !['li', 'p'].includes(tag) || rng.next() < 0.6, after: rng.pick(['', '\n', '\r\n']) };
+  };
+  const root = Array.from({ length: 2 + rng.int(3) }, () => node(2));
+  const render = () => {
+    const spots = new Map();
+    let text = '<!doctype html>\n<body>\n';
+    const put = (one) => {
+      spots.set(one.id, text.length);
+      text += `<${one.tag}${one.cls ? ` class="${one.cls}"` : ''}>${one.words}`;
+      one.kids.forEach(put);
+      text += `${one.closed ? `</${one.tag}>` : ''}${one.after}`;
+    };
+    root.forEach(put);
+    return { text: `${text}</body>\n`, spots };
+  };
+  const flat = (list) => list.flatMap((one) => [[one, list], ...flat(one.kids)]);
+  const edit = () => {
+    const found = flat(root);
+    if (found.length === 0) return;
+    const [one, list] = rng.pick(found);
+    const what = rng.int(4);
+    if (what < 2) one.words = rng.pick(words) + rng.pick(words);
+    else if (what === 2) one.cls = rng.pick(['card', 'x', 'new']);
+    else list.splice(list.indexOf(one), 1);
+  };
+  return { render, edit };
+}
+
+test('随机：彼此很像的一页，只改字、换类名、删掉：没有一次换到别的上，删掉的没有一次被换；写得规矩的多半换得成、说得出没了', (t) => {
+  for (const tidy of [true, false]) {
+    const count = { here: { write: 0, same: 0, gone: 0, unsure: 0, tangled: 0 }, away: { write: 0, same: 0, gone: 0, unsure: 0, tangled: 0 } };
+    for (let n = 0; n < 2 * ROUNDS; n += 1) {
+      const seed = 300_000_000 + (tidy ? 50_000_000 : 0) + SEED * 100_000 + n;
+      const rng = random(seed);
+      const made = lookalikes(rng, tidy);
+      const before = made.render();
+      for (let i = 0; i <= rng.int(3); i += 1) made.edit();
+      const after = made.render();
+      if (before.text === after.text) continue;
+      const old = pageOf(before.text);
+      for (const [id, start] of before.spots) {
+        const found = putBack(before.text, after.text, old.starts.get(start).n);
+        const place = after.spots.get(id);
+        count[place === undefined ? 'away' : 'here'][found.how] += 1;
+        if (found.how !== 'write') continue;
+        const piece = before.text.slice(start, old.starts.get(start).end);
+        const right = place !== undefined && after.text.startsWith(found.was, place)
+          && found.text.startsWith(after.text.slice(0, place)) && found.text.endsWith(after.text.slice(place + found.was.length));
+        assert.ok(right, `种子 ${seed}：换到别处了\n${piece}\n换掉了\n${found.was}\n${before.text}\n→\n${after.text}`);
+      }
+    }
+    t.diagnostic(`${tidy ? '规矩的' : '写得坏的'}：${JSON.stringify(count)}`);
+    assert.ok(count.here.write > ROUNDS && count.away.gone > ROUNDS / 2, JSON.stringify(count));
+    if (tidy) assert.ok(count.here.unsure < 0.35 * count.here.write && count.away.gone > 0.9 * (count.away.gone + count.away.unsure) && count.here.gone < 0.01 * count.here.write, JSON.stringify(count));
+  }
+});
+
+/** 最快的一次要多久：机器忙的时候别冤枉它。 */
+function quickest(run) {
+  let best = Infinity;
+  for (let i = 0; i < 3; i += 1) {
+    const from = performance.now();
+    run();
+    best = Math.min(best, performance.now() - from);
+  }
+  return best;
+}
+
+test('写得很坏的也比得完、不慢：套一万层、四万层，模板套模板，输入框里一长串没闭合的注释', () => {
+  const nest = (tag, n) => `<${tag}>`.repeat(n) + '甲' + `</${tag}>`.repeat(n);
+  const pairs = { 套一万层: nest('div', 10_000), 套四万层: nest('div', 40_000), 模板套一万层: nest('template', 10_000), 没闭合的注释: `<textarea>甲${'<!-- '.repeat(60_000)}</textarea>`, 注释一长串: `<p>甲${'<!-- '.repeat(60_000)}` };
+  for (const [name, old] of Object.entries(pairs)) {
+    const now = old.replace('甲', '乙');
+    const [a, b] = [pageOf(old), pageOf(now)];
+    const took = quickest(() => compare(old, now));
+    assert.ok(took < 2500, `${name}：比较 ${took} 毫秒`);
+    const last = a.elements.at(-1);
+    const placed = quickest(() => tie(a, b)(last));
+    assert.ok(placed < 2500, `${name}：照位置认 ${placed} 毫秒`);
+  }
+  assert.deepEqual(compare(pairs.套一万层, pairs.套一万层.replace('甲', '乙')).parts, [9999], '停在最里面那一层');
 });
 
 test('写得不规矩的网页也答得出，不抛错：表格里直接写表单的、注释没写完的', () => {
@@ -124,7 +269,7 @@ test('随机：文件不一样就说得出不一样；动过的那一样，它�
 });
 
 test('随机：换回去的那一样就是那时的样子，别处一个字节不动；换错地方的极少，拿不准的不换', (t) => {
-  const count = { write: 0, wrong: 0, same: 0, unsure: 0, whole: 0 };
+  const count = { write: 0, wrong: 0, same: 0, unsure: 0, whole: 0, gone: 0, tangled: 0 };
   for (const { seed, before, after, did } of rounds(2, (rng) => 1 + rng.int(3))) {
     if (before.text === after.text) continue;
     const old = pageOf(before.text);
@@ -149,5 +294,5 @@ test('随机：换回去的那一样就是那时的样子，别处一个字节�
     }
   }
   t.diagnostic(JSON.stringify(count));
-  assert.ok(count.write > ROUNDS && count.wrong < 0.025 * count.write);
+  assert.ok(count.write > 0.8 * ROUNDS && count.gone > 0.2 * ROUNDS && count.wrong <= 0.005 * count.write, '判官按记号算：拆掉一层、外面又正好有一层，和「只去掉了类名」一字不差，这种算它错');
 });

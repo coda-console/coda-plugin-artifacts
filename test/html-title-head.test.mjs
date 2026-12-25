@@ -28,7 +28,19 @@ test('断在半截的开头：没写完的标题不算，断在注释、脚本�
 
 test('标题里的看不见的字、换行收拾成一行；怪写法不会卡住', () => {
   assert.equal(titleOfHead('<title>a\u202e\nb&#0;</title>'), 'a b�');
-  const began = performance.now();
-  for (const text of ['<h1 '.repeat(4000), '<h1>'.repeat(4000), '<!--'.repeat(4000), '<script '.repeat(2000), '<h1 "'.repeat(3000), '<svg>'.repeat(3000)]) titleOfHead(text);
-  assert.ok(performance.now() - began < 1500, `${performance.now() - began}`);
+  // 没写完的标签、没闭合的注释一长串：一份几毫秒，列几百份也不拖。取三次里最快的，机器忙的时候别冤枉它。
+  const quickest = (text) => Math.min(...[0, 1, 2].map(() => { const from = performance.now(); titleOfHead(text); return performance.now() - from; }));
+  for (const piece of ['<h1 ', '<h1>', '<h1>&a', '<!--', '<!-->', '<script ', '<script>', '<h1 "', '<h1 a="', '<svg>', '<title>', '<title ', '</', '<a ', '<']) {
+    const took = quickest(piece.repeat(Math.ceil(16_384 / piece.length)));
+    assert.ok(took < 15, `${piece} ${took}`);
+  }
+});
+
+test('写得怪的，和整份解析说的一样：属性里的标签不算，引号只在等号后面才算，注释的几种结尾', () => {
+  same('<p title="<title>假的</title>">字</p><title>真的</title>', '真的');
+  same(`<p it's>字</p><h1 it's>大标题</h1>`, '大标题');
+  same('<!--><title>真的</title>', '真的');
+  same('<!-- 一句 --!><h1>真的</h1>', '真的');
+  same('<h1>三 < 五 <!-- 不算 -->和<!x> 六</h1>', '三 < 五 和 六');
+  same('<textarea><title>假的</title></textarea><h1>正文</h1>', '正文');
 });

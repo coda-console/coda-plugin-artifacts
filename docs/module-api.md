@@ -833,9 +833,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
 - 只有一个样式块不一样时不解析第二份，拖着调用得起。
 
-**两版比一比**（`lib/html/compare.mjs` 的 `compare(旧的, 现在的)`）：`{ parts, added, styles, scripts, others }`。`parts` 是旧的那份里和现在不一样的几样（编号），从外往里走，停在最里面说得清的一层：自己的属性、自己直接写着的字变了的，和现在没有了的。画面上描不出的只数个数：现在才有的几样（`added`），样式、脚本、别的看不见的各几处（挨着的几行算一处）。两份不一样时至少有一项不空。`partAt(旧的, n, parts)`：点中的在哪一样里面。
+**两版比一比**（`lib/html/compare.mjs` 的 `compare(旧的, 现在的)`）：`{ parts, added, styles, scripts, others }`。`parts` 是旧的那份里和现在不一样的几样（编号），从外往里走，停在最里面说得清的一层：自己的属性、自己直接写着的字变了的，和现在没有了的。画面上描不出的只数个数：现在才有的几样（`added`），样式、脚本、别的看不见的各几处（挨着的几行算一处）。两份不一样时至少有一项不空。`partAt(旧的, n, parts)`：点中的在哪一样里面。不递归，套一万层也比得完。
 
-**放回一样**（`lib/html/put-back.mjs` 的 `putBack(旧的, 现在的, n)`）：旧的那份里第 `n` 样放回现在这份，别处一个字节不动，换行照现在的写法。回答 `{ how: 'write', text, was }`、`same`（和现在一样）、`whole`（`<html>`、`<body>`，不这样换）或 `unsure`。照锚认出来是准的、推的，反过来从现在认回去也是它，换完再解析一遍外面的一样没变，才换；不然都是 `unsure`。
+**扫一遍标签**（`lib/html/scan.mjs`）：只要知道标签、注释各在哪时用 `tagsIn(文字)`，从左到右一遍，没写完的到末尾为止，写得再坏耗时也只随大小涨。别用「从开头一直配到某个结尾」的正则：没闭合的一长串会按平方变慢。要树的用 `pageOf`。
+
+**放回一样**（`lib/html/put-back.mjs` 的 `putBack(旧的, 现在的, n)`）：旧的那份里第 `n` 样放回现在这份，别处一个字节不动，换行照现在的写法。回答 `{ how: 'write', text, was }`、`same`（和现在一样）、`whole`（`<html>`、`<body>`，不这样换）、`gone`（现在没有它了）、`unsure`（分不清现在哪一样是它）或 `tangled`（认得出，换上去却会动到外面的）。换错一处就盖掉别处现在的内容，所以要两种认法都说是它才换，正着反着都要：照锚认是准的、推的；照位置（`lib/html/tie.mjs`，拿两份整页从外往里对，看前后挨着谁，字再像也不够）也是它。没写结束标签又装着东西的、多包或拆了一层分不清里外的、里面有一样已经挪到外面的，都是 `unsure`。
 
 **框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 32 KB，用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 

@@ -44,14 +44,16 @@ export function steps(h) {
     return { name, before, now };
   }
   /** 看着原来那一版，开着「和现在比」，停在第一处。 */
+  async function compare() {
+    if (await run("Boolean(document.querySelector('[data-comparing]'))")) return;
+    await enabled('compare');
+    await click(review('compare'));
+  }
   async function comparing() {
     const one = await edited();
     await look();
     assert.equal(await inside("document.querySelectorAll('.card p')[1].textContent"), '午餐和一段步道');
-    if (!(await run("Boolean(document.querySelector('[data-comparing]'))"))) {
-      await enabled('compare');
-      await click(review('compare'));
-    }
+    await compare();
     await until('走到第一处', async () => (await each(review('which')))[0] === '1/2');
     return one;
   }
@@ -138,6 +140,31 @@ export function steps(h) {
         await until('不一样的少了一处', async () => ((await each(review('which')))[0] ?? '').endsWith('/1'));
         await click(review('leave'));
         await h.showing(want);
+      },
+    },
+    {
+      id: 'files-gone', title: '那一样已经删了，旁边有一样很像的：那一颗灰着，底边说得出为什么；点别的换得了的，那一句就没了',
+      async run() {
+        const cards = [['个人版', '一个人用，随时能退'], ['团队版', '十个人用，随时能退'], ['企业版', '人数不限，随时能退']];
+        const text = h.samplePage({ cards });
+        const name = await h.open(text);
+        const now = text.replace(/\s*<div class="card">(?:(?!<div).)*团队版.*?<\/div>/s, '').replace('人数不限', '一百人起');
+        assert.ok(now.length < text.length && !now.includes('团队版') && now.includes('个人版'));
+        await h.write(name, now);
+        await h.showing(now);
+        await look();
+        await compare();
+        await until('走到了一处', async () => (await each(review('which'))).length > 0);
+        await h.touch('.card p', 1, { fx: 0.1 });
+        await until('底边说没有了', async () => ((await notice()) ?? '').includes('现在已经没有这一样了'));
+        assert.equal(await run(`document.querySelector(${JSON.stringify(review('restore-part'))}).disabled`), true);
+        await h.shot('那一样已经删了');
+        await h.touch('.card p', 2, { fx: 0.1 });
+        await enabled('restore-part');
+        await until('那一句没了', async () => !((await notice()) ?? '').includes('没有这一样'));
+        await click(review('restore-part'));
+        await until('写进去了', async () => (await h.disk(name)) === now.replace('一百人起', '人数不限'));
+        await click(review('leave'));
       },
     },
     {
