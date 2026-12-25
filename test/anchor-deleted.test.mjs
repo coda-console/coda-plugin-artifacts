@@ -59,6 +59,22 @@ test('整句改写、改几个字、挪走又改几个字、合并、拆开：�
   assert.equal(goes(before, doc('段落', [a, b.replace('。', '，') + c, d, e]), b), b.replace('。', '，'), '后一段并进来');
   assert.equal(goes(before, doc('段落', [a, b, c.replace('。', '，') + d, e]), c), c.replace('。', '，'), '和后一段合并');
   assert.equal(goes(before, doc('段落', [a, b, '遇到报错先重启一次。', '再把日志发给值班的人。', d, e]), c), '遇到报错先重启一次。\n\n再把日志发给值班的人。', '拆成两段');
+  // 一段拆开，留在原处的那半里有很像的一句（整句包着它的、只差几个字的）：另一半里的还是它，改了几个字也一样。
+  const quote = '会议纪要当天发出来。';
+  for (const alike of ['请会议纪要当天发出来。', '会议纪都当天发出来。']) {
+    assert.equal(goes(`${a}${alike}${quote}${d}\n`, `${a}${alike}\n\n${quote}${d}\n`, quote, { from: a.length + alike.length }), quote, alike);
+    assert.equal(goes(`${a}${alike}${quote}${d}\n`, `${a}${alike}\n\n${quote.replace('来。', '去。')}${d}\n`, quote, { from: a.length + alike.length }), quote.replace('来。', '去。'), alike);
+  }
+});
+
+test('两段并成一段、同时删掉或换掉一句：不挂到另一段并进来的句子上；没动过的那句还在，旁边有很像的也认得', () => {
+  const [a, b, c, d] = SAY;
+  const goesTo = (before, after, quote) => goes(`${before.map((one) => one.join('')).join('\n\n')}\n`, `${after.join('')}\n`, quote);
+  assert.equal(goesTo([[a, b], [c, d]], [a, b, d], c), null);
+  assert.equal(goesTo([[a, b, c], [d]], [a, b, d], c), null, '后一段顶到了它的位置上');
+  assert.equal(goesTo([[a], [`请${a}`, c, d]], [a, NEW[1], c, d], `请${a}`), NEW[1], '前一段有一句很像的，换成的是新写的那句');
+  assert.equal(goesTo([[a, c.replace('先', '都'), b], [c, d]], [a, c.replace('先', '都'), b, c, d], c), c, '前一段有一句很像的');
+  assert.equal(goesTo([[a, c, a], [d, c]], [a, a, d, c], c), null, '两段各有一样的一句，删掉的是前一段那句');
 });
 
 test('挨着的两处，一处删了、一处整句换新：整份重写分不清，就算没了；逐处改的照改的人指明的跟', () => {
@@ -134,11 +150,12 @@ test('挪走时又改了几个字、原处换成新的一句：跟着挪走的�
     const twice = doc(form, [a, b, c, c, d]);
     assert.equal(say([a, b, c, c, d], [c, a, b, c, fresh, d], twice.lastIndexOf(c)), said(c), `${form}，两份都还在`);
     assert.equal(say([a, b, c, c, d], [a, b, fresh, c, d]), said(fresh), `${form}，换掉一份`);
+    if (form === '一段里的句子') assert.equal(say([a, b, c, c, d, SAY[4]], [a, b, fresh, c, NEW[1], SAY[4]]), said(fresh), `${form}，换掉一份，后面又换了一句`);
   }
 });
 
 test('改写过、又删了的：别处有一样的原话也不认过去，哪怕前后一字不差；原话和当初挨着的字都对得上才认回来', () => {
-  const row = (name, price) => `| ${name} | 每月 | ${price} | 按年付款，随时能退，开正式发票，合同自己下载 |\n`;
+  const row = (name, price) => `| ${name} | 每个月底付一次，逾期另外补收 | ${price} | 按年付款，随时能退，开正式发票，合同自己下载 |\n`;
   const [price, next] = ['每人每月 30 元', '面议'];
   const after = (text, from, to) => follow(from, text, to).anchor;
   // 建的时候就有两行一样的；写下以后、改写以前才抄出来的一行。
@@ -148,6 +165,9 @@ test('改写过、又删了的：别处有一样的原话也不认过去，哪�
   assert.equal(locate(row('企业版', price), after(both, first, changed)), null);
   const alone = row('团队版', price);
   assert.equal(locate(row('企业版', price), after(both, saying(on(alone, price), price), changed)), null);
+  // 建的时候有两行，另一行先改掉了、后来又改回来：还是说不准。
+  const none = row('团队版', price) + row('企业版', '50 元');
+  assert.equal(locate(row('企业版', price), after(none, first, none.replace(price, next))), null);
   // 只有一处的：旁边的字对不上也不认。
   const text = '先看首页。有人请假要提前两天说。检查完再发。\n';
   const quote = '有人请假要提前两天说';

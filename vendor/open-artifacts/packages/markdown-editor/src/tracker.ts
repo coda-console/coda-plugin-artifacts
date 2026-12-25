@@ -96,6 +96,11 @@ export function createTracker(tools: Tools): Tracker {
     const found = tools.locate(text, spot.anchor);
     return found?.sure && text.slice(found.from, found.to) === said ? { from: found.from, to: found.to } : null;
   };
+  /** 按行看像是删了（恢复时一样的两行去掉了一行），可换算到的正是存着的锚认得准的那一处：两边说的是同一处，它就还在。 */
+  const agreed = (spot: Spot, next: TextRange | null, text: string): TextRange | null => {
+    const found = next && tools.locate(text, spot.anchor);
+    return found?.sure && same(found, next!) ? next : null;
+  };
   /** 眼看着删掉的：往后按锚找到的那一处不算它。 */
   const erased = (spot: Spot, text: string): void => {
     const found = tools.locate(text, spot.anchor);
@@ -158,10 +163,13 @@ export function createTracker(tools: Tools): Tracker {
         // 别人改的，碰到或挨着这一段：和模块问的是同一个判断，直接用它的回答。只照改动段换算会指到隔壁一样的几个字上
         // （前一句删了，后一句开头正好是同样的字：比出来的改动段只挨着它，看着像没碰到）。
         if (!byPerson && before && hunks.some((hunk) => meets(hunk, was))) {
-          const at = restored(spot, text()) ?? tools.trace(before(), text(), was, hunks, false);
+          const back = restored(spot, text());
+          const traced = back ?? tools.trace(before(), text(), was, hunks, false) ?? agreed(spot, tools.follow(was, hunks), text());
+          // 整份重写、恢复时重复的句子可能对错行，再对一下。说不准就先脱开，停下来再按存着的锚找：宁可不指，也不指到另一句一样的话上。
+          const at = back ?? (traced && tools.realign(before(), text(), was, traced));
           // 一字没动、只是换了地方的不用再核对：旧锚的前后文全变了，照它找反而会丢。
           if (hit && !(at && text().slice(at.from, at.to) === before().slice(was.from, was.to))) spot.doubt = true;
-          if (at) spot.range = at;
+          if (traced) spot.range = at;
           else erased(spot, text());
           continue;
         }

@@ -378,6 +378,9 @@ test('锚：一段里两句对调——两句都还在，各跟到自己那一�
   }
   const twice = await handled(t, `${one}。${other}。${one}。\n`, one, `${other}。${one}。\n`);
   assert.deepEqual([twice.status, twice.kept], ['detached', true]);
+  const near = '会议纪都当天发出来';
+  const mixed = await handled(t, `${one}。${other}。${near}。${other}。\n`, other, `${one}。${near}。${other}。${other}。\n`);
+  assert.deepEqual([mixed.status, mixed.kept], ['detached', true]);
 });
 
 test('锚：说的那句改写过，再恢复那一版——回到原句；连着改写几回、旁边也换过一样；中间没恢复时照旧指着改写成的', async (t) => {
