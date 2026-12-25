@@ -14,7 +14,7 @@
 | `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
 | `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
 | `goto(anchor)` | 带人去某一处，说不出在哪是 `false` |
-| `chrome/mount.ts` 里的 `notices` | 一直留着的那一句：几路各按自己的名字放，只说最要紧的（`src/notices.ts`），不要自己调外框的 `notice` |
+| `chrome/mount.ts` 里的 `notices` | 一直留着的那一句：几路各按自己的名字放，只说最要紧的（`src/notices.ts`），不要自己调外框的 `notice`。名字旁那一句（素材没载入）在同一个文件的 `besideName` |
 | `notify`、`scope` | 底边一闪的一句；哪一份文件（记在这台设备上的东西按它分） |
 
 `page` 上常用的：

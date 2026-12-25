@@ -8,7 +8,7 @@ import { random } from './support/random.mjs';
 
 const load = editorSource({ 'editor-kit/src/collab/restore-points': 'export const useRestoreItems = () => [], forgetRestorePoints = () => {};' });
 const { BACK, connectVersions, createVersions, sayRest } = await load('html-editor/src/versions');
-const { createNotices } = await load('html-editor/src/notices');
+const { besideName, createNotices } = await load('html-editor/src/notices');
 const { createPointing } = await import('../vendor/open-artifacts/packages/html-editor/src/pointing.ts');
 const { notesOf } = await load('html-editor/src/status');
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -245,8 +245,8 @@ test('一直留着的那一句：只说最要紧的，过去了露出下一句�
   const notices = createNotices((note) => said.push(note?.text ?? null));
   const state = (more) => ({ how: 'running', running: true, behind: false, silent: false, missing: 0, trial: 'none', ...more });
   let again = 0;
-  const say = (more, touch = false) => { const notes = notesOf(state(more), { touch, again: () => { again += 1; } }); notices.put('stopped', notes.stopped); notices.put('missing', notes.missing); return notes; };
-  say({ missing: 3 });
+  const say = (more, touch = false) => { const notes = notesOf(state(more), { touch, again: () => { again += 1; } }); notices.put('stopped', notes.stopped); return notes; };
+  assert.equal(say({ missing: 3 }).missing, '3 样网上的素材没载入');
   notices.put('compare', { text: '改了样式 1 处' });
   const { stopped } = say({ how: 'held', running: false, missing: 3 });
   assert.equal(stopped.act.label, '仍要运行');
@@ -255,8 +255,8 @@ test('一直留着的那一句：只说最要紧的，过去了露出下一句�
   say({ missing: 3 });
   notices.put('compare', null);
   say({});
-  assert.deepEqual(said, ['3 样网上的素材没载入', '改了样式 1 处', '上次运行时卡住了，这次先没跑', '改了样式 1 处', '3 样网上的素材没载入', null]);
-  assert.equal(say({ missing: 3 }, true).missing.text, '素材没载全');
+  assert.deepEqual(said, ['改了样式 1 处', '上次运行时卡住了，这次先没跑', '改了样式 1 处', null]);
+  assert.equal(say({ missing: 3 }, true).missing, '素材没载全');
   assert.equal(say({ how: 'update', running: false }).stopped.text, '更新 Coda 后，就能在这里运行');
   for (const how of ['offline', 'unsaved', 'starting']) assert.equal(say({ how, running: false }).stopped, null, how);
   assert.equal(say({ how: 'held', running: true }).stopped, null, '原来那一份还在跑，就不说没跑');
@@ -304,4 +304,29 @@ test('随机：看哪一版、比不比、走、点、恢复、文件被改、�
     assert.ok(w.said.every((one) => Object.values(BACK).includes(one)), w.said.join());
     w.stop();
   }
+});
+
+test('名字旁那一句：宿主有要人办的先说它的，说完露出素材没载入；没事就是宿主原来那份', () => {
+  const base = { name: 'a', path: 'a.html', recent: [] };
+  let host = base;
+  const listeners = new Set();
+  const { file, say } = besideName({ get: () => host, subscribe: (one) => { listeners.add(one); return () => listeners.delete(one); } });
+  const heard = [];
+  const off = file.subscribe((facts) => heard.push(facts.problem?.text ?? null));
+  const tell = (next) => { host = next; for (const one of listeners) one(host); };
+  assert.equal(file.get(), base);
+  say('3 样网上的素材没载入');
+  assert.deepEqual(file.get().problem, { text: '3 样网上的素材没载入', standing: true });
+  assert.equal(file.get(), file.get(), '没变就是同一份');
+  const unsaved = { ...base, problem: { text: '没存上', retry() {} } };
+  tell(unsaved);
+  assert.equal(file.get(), unsaved);
+  say('1 样网上的素材没载入');
+  tell({ ...base, name: 'b' });
+  assert.deepEqual([file.get().name, file.get().problem.text], ['b', '1 样网上的素材没载入']);
+  say(null);
+  assert.equal(file.get(), host);
+  off();
+  say('x');
+  assert.deepEqual([heard, listeners.size], [['3 样网上的素材没载入', '没存上', '没存上', '1 样网上的素材没载入', null], 0]);
 });

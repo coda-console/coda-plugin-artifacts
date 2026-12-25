@@ -9,8 +9,8 @@ import type { Note, Notices } from './notices.ts';
 
 const STOPPED = { navigated: '网页跳去了别的地方，先停下了', flooded: '网页发来的东西太多，先停下了', silent: '网页一直没有回应，先停下了' } as const;
 
-/** 网页没在跑的那一句，和素材没载全的那一句。 */
-export function notesOf({ how, reason, running, missing }: PageState, { touch, again }: { touch: boolean; again(): void }): { stopped: Note | null; missing: Note | null } {
+/** 网页没在跑的那一句（底边上方），和素材没载全的那一句（名字旁）。 */
+export function notesOf({ how, reason, running, missing }: PageState, { touch, again }: { touch: boolean; again(): void }): { stopped: Note | null; missing: string | null } {
   const act = (id: string, label: string): Note['act'] => ({ kind: 'act', id, label, text: true, run: again });
   const stopped: Note | null = running ? null
     : how === 'held' ? { text: '上次运行时卡住了，这次先没跑', act: act('force', '仍要运行') }
@@ -19,20 +19,20 @@ export function notesOf({ how, reason, running, missing }: PageState, { touch, a
     : how === 'empty' ? { text: '还没跑起来', act: act('again', '重新运行') }
     : how === 'stopped' && reason && reason !== 'asked' ? { text: STOPPED[reason], act: act('again', '重新运行') }
     : null;
-  return { stopped, missing: missing > 0 ? { text: touch ? '素材没载全' : `${missing} 样网上的素材没载入` } : null };
+  return { stopped, missing: missing > 0 ? (touch ? '素材没载全' : `${missing} 样网上的素材没载入`) : null };
 }
 
-export function connectStatus(notices: Notices, { page }: Pick<Desk, 'page'>, touch: boolean): () => void {
+export function connectStatus(notices: Notices, beside: (text: string | null) => void, { page }: Pick<Desk, 'page'>, touch: boolean): () => void {
   const draw = (state: PageState): void => {
     const notes = notesOf(state, { touch, again: page.again });
     notices.put('stopped', notes.stopped);
-    notices.put('missing', notes.missing);
+    beside(notes.missing);
   };
   const stop = page.on('state', draw);
   draw(page.state());
   return () => {
     stop();
     notices.put('stopped', null);
-    notices.put('missing', null);
+    beside(null);
   };
 }
