@@ -38,7 +38,7 @@ const { ArtifactError, rewrap, said } = await import('../plugin/view/host/errors
 const { asError, forReport } = await import('../plugin/view/host/report-words.mjs');
 const { ServiceError, call, failureOf } = await import('../plugin/view/host/service.mjs');
 const { deadline, startup, stopText } = await import('../plugin/view/host/startup.mjs');
-const { autoEvidence } = await import('../plugin/view/host/evidence.mjs');
+const { autoEvidence, reportMeta } = await import('../plugin/view/host/evidence.mjs');
 const { installShims, installWorkers } = await import('../plugin/view/host/shims.mjs');
 const { runChecks } = await import('../plugin/view/host/probes.mjs');
 const { runTransport, transportChecks } = await import('../plugin/view/host/transport.mjs');
@@ -149,4 +149,20 @@ test('手动诊断、传输测试交出去的那份也一样', async () => {
   assert.ok(all.includes('查不到会话的工作目录') && all.includes('启动停在「打开文件」：TypeError · ') && all.includes('检查本身出错：Error · '), all.slice(0, 1200));
   const transport = await answering(async () => { throw new TypeError(`${BODY}：连接`); }, () => runTransport({ limitMs: 1000 }));
   assert.match(clean({ checks: transportChecks(transport), transport }), /TypeError · /);
+});
+
+test('事件流留下的错误对象：面板那一项和整份报告里都只有名字和位置，自己的话照写', async () => {
+  const connection = (error) => ({ start: 0, query: '', headers: 1, status: 200, chunks: [], count: 0, bytes: 0, end: 2, reset: false, error });
+  const sync = { connected: false, snapshots: 1, events: 0, resets: 0, reconnects: 1, position: null, gone: null, error: new TypeError(`${BODY}：断开`), connections: [connection(new TypeError(`${BODY}：这一条`)), connection(new ServiceError('unavailable', '读快照 10 秒没有回答'))] };
+  for (const one of [sync, { ...sync, gone: new Error(`${BODY}：不再重连`), error: null }]) {
+    const trace = { errors: [], csp: [], shims: [], workers: [], native: {}, marks: { start: 0 }, format: null, steps: [{ id: 'snapshot', label: '取快照', start: 0, end: 1, error: null }], sync: one };
+    const report = await runChecks({ trace, viewBase: 'coda-view://view/' });
+    const stream = report.checks.find((item) => item.id === 'db-subscription');
+    const said = clean(stream);
+    assert.ok(/(TypeError|Error) · /.test(said) && said.includes('读快照 10 秒没有回答'), said);
+    const meta = reportMeta(trace).stream;
+    clean(meta);
+    for (const written of [one.gone ? meta.gone : meta.error, meta.connections[0].error]) assert.match(String(written), /^(TypeError|Error) · /);
+    assert.equal(meta.connections[1].error, '读快照 10 秒没有回答');
+  }
 });

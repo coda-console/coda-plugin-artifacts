@@ -78,7 +78,7 @@ async function fileRendered(trace) {
 
 /** 一条事件流连接的时序：开始（页面时钟）、回答头、第一块，各是开始后多少毫秒。 */
 const connectionLine = (c) => `第 ${(c.start / 1000).toFixed(1)} 秒连${c.query ? '（续）' : ''}：回答头 ${c.headers === null ? '没到' : `${c.headers - c.start} 毫秒`}，`
-  + `第一块 ${c.chunks[0] ? `${c.chunks[0].at - c.start} 毫秒` : '没到'}，共 ${c.count} 块 ${c.bytes} 字节${c.reset ? '，收到 reset' : ''}${c.error ? `，${c.error}` : ''}`;
+  + `第一块 ${c.chunks[0] ? `${c.chunks[0].at - c.start} 毫秒` : '没到'}，共 ${c.count} 块 ${c.bytes} 字节${c.reset ? '，收到 reset' : ''}${c.error ? `，${forReport(c.error)}` : ''}`;
 
 /**
  * db 的同步（capabilities/db.mjs 记在 trace.sync）：快照经请求取到（启动只等它）；事件流连着才通过，还在第一次连时记录（不算失败），
@@ -93,7 +93,7 @@ function dbStream(trace) {
   const status = sync.snapshots > 0 && sync.connected ? 'pass' : sync.snapshots > 0 && connecting ? 'info' : 'fail';
   return check('db-subscription', 'db 同步（快照经请求，事件流接模块）', status, [
     `快照经请求取到 ${sync.snapshots} 份`,
-    `事件流${sync.connected ? '连着' : sync.gone ? `不再重连：${sync.gone}` : connecting ? '正在连' : `断开了（${sync.error ?? '原因不明'}），正在重连`}；纪元 ${sync.position?.epoch ?? '无'}，序号 ${sync.position?.seq ?? '无'}`,
+    `事件流${sync.connected ? '连着' : sync.gone ? `不再重连：${forReport(sync.gone)}` : connecting ? '正在连' : `断开了（${sync.error ? forReport(sync.error) : '原因不明'}），正在重连`}；纪元 ${sync.position?.epoch ?? '无'}，序号 ${sync.position?.seq ?? '无'}`,
     `收到事件 ${sync.events} 条，reset ${sync.resets} 次，重连 ${sync.reconnects} 次`,
     ...sync.connections.slice(-5).map(connectionLine),
   ].join('\n'));
