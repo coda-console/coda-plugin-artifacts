@@ -2577,7 +2577,7 @@ check('version-place', '看旧版本：滚到哪认内容，翻几版、看完�
     await mode(how);
     await ev(`(() => { const box = [...document.querySelectorAll('.cm-scroller, .md-preview')].find((one) => one.getClientRects().length > 0); box.scrollTop = box.scrollHeight * 0.6; })()`);
     await sleep(200);
-    const n = await ev(`Number([...document.querySelectorAll('.md-source:not([hidden]) .cm-line, .md-preview:not([hidden]) .md-body > p')].find((one) => /^第/.test(one.textContent) && one.getBoundingClientRect().top > 80).textContent.match(/\\d+/)[0])`);
+    const n = Number(await until('滚到的地方画出来了', () => ev(`[...document.querySelectorAll('.md-source:not([hidden]) .cm-line, .md-preview:not([hidden]) .md-body > p')].find((one) => /^第/.test(one.textContent) && one.getBoundingClientRect().top > 80)?.textContent.match(/\\d+/)[0]`)));
     const from = await steady(n);
     await viewVersion(-1);
     const there = await steady(n);
