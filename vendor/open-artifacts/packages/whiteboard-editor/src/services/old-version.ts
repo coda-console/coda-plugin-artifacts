@@ -11,7 +11,9 @@
  *   dragged or cropped is finished first.
  * - What differs is told by the documents as stored: sizes fitted to the
  *   fonts and stickers that follow their hosts are no change. Nor is one
- *   that has since been stored with such a size: it is drawn the same.
+ *   that has since been stored with such a size: it is drawn the same. Nor
+ *   a sticker stored where following took it (the page stores that a moment
+ *   after the host moved): it is where the version's lies on the host now.
  * - Everything is brought back by the host (`history.restore`).
  *
  * The board itself is passed in, so this runs (and is tested) without a page.
@@ -25,7 +27,10 @@ import {
   decomposeBoard,
   elementIdOfPath,
   elementPath,
+  followStickerHosts,
+  nearlySameOffset,
   type Board,
+  type BoardElement,
   type DocumentValue,
   type ElementId,
 } from '@openartifactsai/whiteboard-core';
@@ -103,10 +108,25 @@ export function boardDifferences(old: Documents, now: Documents): BoardDifferenc
   return [...differences, ...added];
 }
 
-/** Whether an element of the version on screen is drawn as the board draws it now. */
+/** Whether `is` is the sticker `was` after nothing but following its host to where that is now. */
+function onlyFollowed(was: BoardElement, is: BoardElement): boolean {
+  if (was.type !== 'sticker' || is.type !== 'sticker' || was.on === undefined || is.on?.[0] !== was.on[0]) return false;
+  const host = useBoard.getState().byId.get(was.on[0]);
+  if (host === undefined) return false;
+  const there = followStickerHosts([host, was])[1]!;
+  // Followed in one go or a move at a time, the sum may differ in its last digits.
+  return (
+    there.type === 'sticker' &&
+    nearlySameOffset(there.x, is.x) &&
+    nearlySameOffset(there.y, is.y) &&
+    canonicalValuesEqual({ ...there, x: is.x, y: is.y, on: is.on }, is)
+  );
+}
+
+/** Whether an element of the version on screen is drawn as the board draws it now, or as it would have followed it here. */
 function drawnTheSame(id: ElementId): boolean {
   const [was, is] = [seenBoard().byId.get(id), useBoard.getState().byId.get(id)];
-  return was !== undefined && (was === is || (is !== undefined && canonicalValuesEqual(was, is)));
+  return was !== undefined && is !== undefined && (was === is || canonicalValuesEqual(was, is) || onlyFollowed(was, is));
 }
 
 /** Which of `picked` there is something to bring back of. */
