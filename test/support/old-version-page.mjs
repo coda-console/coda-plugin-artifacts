@@ -47,8 +47,39 @@ const withDocument = (run) => {
   }
 };
 
+/**
+ * 页面在贴着的东西被别人挪开一两秒后，把跟着走的贴纸写进文件（whiteboard-core 的 scheduleStickerWrite）。
+ * 这个计时扣在台子里，用例叫了才响：不然机器慢的时候它会插在两步中间。回答叫它响的那个函数，回答里是响了几次。
+ */
+function holdStickerWrites(t) {
+  const held = new Map();
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  globalThis.setTimeout = (run, ...rest) => {
+    if (!String(run).includes('unmarkFollowedStickers')) return set(run, ...rest);
+    const handle = {};
+    held.set(handle, run);
+    return handle;
+  };
+  globalThis.clearTimeout = (handle) => {
+    if (!held.delete(handle)) clear(handle);
+  };
+  t.after(() => Object.assign(globalThis, { setTimeout: set, clearTimeout: clear }));
+  return () => {
+    let fired = 0;
+    // 响得晚了它会再等一回，所以一直叫到没有排着的。
+    while (held.size > 0 && fired < 5) {
+      const [handle, run] = held.entries().next().value;
+      held.delete(handle);
+      fired += 1;
+      run();
+    }
+    return fired;
+  };
+}
+
 /** 打开一份白板（`elements`：编号 → 文档，照这个先后）。`leaveEditing`：看旧版本之前编辑器收尾时做什么。 */
 export async function oldVersionPage(t, elements, { leaveEditing = () => {} } = {}) {
+  const storeStickers = holdStickerWrites(t);
   const env = await baselineEnv(t);
   const { id } = env;
   const snapshot = () => env.buffer.snapshot(id);
@@ -94,7 +125,7 @@ export async function oldVersionPage(t, elements, { leaveEditing = () => {} } = 
   versions.start(history.capability);
   await versions.refresh();
   return {
-    env, versions, said, file, agent, other, doc, history,
+    env, versions, said, file, agent, other, doc, history, storeStickers,
     state: () => versions.store.getState(),
     head: async () => (await snapshot()).version,
     /** 某一版的元素，从模块直接读。 */
