@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；按内容元素摆，不按窗口（右边、下边可能让给了面板）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；按内容元素摆，不按窗口（右边、下边可能让给了面板）。打开链接的提示改为「在浏览器里打开」。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The link card (see `services/link-card.ts`): the link's site and path
  * (for a link to an element of this board, the element's title and kind),
@@ -120,7 +120,7 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
       {inBoard ? (
         target !== undefined ? <ToolButton size="lg" label="前往" tip="在白板上显示" tipSide="bottom" icon={<LocateFixed aria-hidden="true" />} onClick={() => openCardLink()} /> : null
       ) : card.target !== undefined ? (
-        <ToolButton size="lg" label="打开链接" tip="在新标签页打开" tipSide="bottom" aria-description="在新标签页打开" icon={<ArrowUpRight aria-hidden="true" />} onClick={() => openCardLink()} />
+        <ToolButton size="lg" label="打开链接" tip="在浏览器里打开" tipSide="bottom" aria-description="在浏览器里打开" icon={<ArrowUpRight aria-hidden="true" />} onClick={() => openCardLink()} />
       ) : null}
     </Card>
   );

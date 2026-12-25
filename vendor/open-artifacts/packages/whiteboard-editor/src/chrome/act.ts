@@ -10,7 +10,6 @@ import {
 import { setWheelZooms } from '@openartifactsai/editor-kit';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { sayAbout } from '../collab/say.ts';
-import { toggleVideo } from '../elements/video-playback.ts';
 import { screenToBoard } from '../lib/camera.ts';
 import { waitForFileChoice } from '../lib/file-choice.ts';
 import { freeSpot, takenBoxes } from '../lib/free-spot.ts';
@@ -43,7 +42,7 @@ import { panelOf } from './panel-of.ts';
 import { kindLabel } from './rows.ts';
 
 /** 能传进白板的图片和视频。 */
-export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,image/bmp,video/mp4,video/webm,video/quicktime';
+export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,image/bmp';
 
 /** 放下一样时和别的东西隔开多少。 */
 const PUT_GAP = 24;
@@ -199,7 +198,6 @@ export function createSend(chrome: Chrome, upload: () => void): (what: Do) => vo
       case 'layer': return void runLayerAction(what.action);
       case 'edit': return useSelection.getState().edit({ kind: 'element', id: what.id });
       case 'crop': return useSelection.getState().setCropping(what.id);
-      case 'play': return toggleVideo(what.id);
       case 'open-link': return void openLink(what.href);
       case 'copy-link': return void copyElementLink(what.id);
       case 'tidy': return void tidySelection();

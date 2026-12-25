@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）。视频放不了的那一句；去掉播放器样式。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * elements/elements.css: styles of the element views.
  *
@@ -599,59 +599,25 @@
   transform-origin: 100% 100%;
 }
 
-/* ---- Video: first frame, play button, one plays at a time (MediaViews.tsx) --- */
+/* ---- A stored video: its still picture and why it does not play (MediaViews.tsx) ---- */
 
-/* The playing video covers its first frame (a crop's inline style places both alike). */
-.wb-image-clip > .wb-video {
+/* Board units: it is a line of the board, shrinking with the picture it sits on. */
+.wb-video-none {
   position: absolute;
-  left: 0;
-  top: 0;
-}
-
-/* The play button's frame: the picture's area; the button keeps its screen size. */
-.wb-video-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.wb-video-play {
-  display: grid;
-  place-items: center;
-  flex: none;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 4px 10px;
   border-radius: 9999px;
-  background: rgb(0 0 0 / 0.55);
-  box-shadow: 0 0 0 calc(1px / var(--wb-zoom, 1)) hsl(0 0% 100% / 0.35);
+  background: rgb(0 0 0 / 0.62);
   color: #ffffff;
+  font: 500 13px/18px var(--wb-face);
+  white-space: nowrap;
+  text-overflow: ellipsis;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
-}
-
-.wb-video-play > svg {
-  translate: 7% 0;
-}
-
-.wb-video-play[data-video-play='pressable'] {
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.wb-video-play[data-video-play='pressable']:hover {
-  background: rgb(0 0 0 / 0.7);
-}
-
-.wb-video-play[data-video-play='playing'] {
-  opacity: 0;
-  transition-duration: 200ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wb-video-play {
-    transition: none;
-  }
 }
 
 /* ---- Sticker ---------------------------------------------------------------- */

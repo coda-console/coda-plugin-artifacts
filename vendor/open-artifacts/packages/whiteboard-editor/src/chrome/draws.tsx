@@ -19,7 +19,7 @@ import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { mixInk, putSticker } from './act.ts';
-import { LayerList, LinkBox, MixBox, ScrubBox, StickerBox, block } from './blocks.tsx';
+import { LayerList, LinkBox, MixBox, StickerBox, block } from './blocks.tsx';
 import type { Draws, Point } from './facts.ts';
 import { wholeTextLink } from './read.ts';
 
@@ -137,7 +137,6 @@ export function createDraws(chrome: Chrome, touch: boolean): Draws {
         ))(host);
       }),
     mix: () => once('mix', () => block(() => <MixBox onAdd={mixInk} />)),
-    scrub: (id) => once(`scrub-${id}`, () => block(() => <ScrubBox id={id} />)),
     layers: (at) => sized((host) => {
       const id = only();
       return id === undefined ? () => undefined : block(() => <Layers id={id} at={at} went={went} />)(host);

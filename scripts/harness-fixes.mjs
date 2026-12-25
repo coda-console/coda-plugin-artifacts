@@ -1,0 +1,289 @@
+// 白板上原来「看着能用、其实坏着」的几处（harness.mjs 的一部分，两种跑法都做）：网页链接经宿主打开、「复制链接」只拷
+// #element=<编号>、视频收不进来、表情贴纸不取外网的图。
+// 单独跑：HARNESS_ONLY=fix node scripts/harness.mjs [--ios]。给了 HARNESS_SHOTS_DIR 才逐张截图。
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { toolHands } from './board-hands.mjs';
+import { boardPages } from './harness-look.mjs';
+
+export const FIXES_CHECKS = ['fix-link', 'fix-copy', 'fix-video'];
+
+const BOARD = 'fixes.board.json';
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGNoOPD/PzJmIF0AANZ+M+E/zPHJAAAAAElFTkSuQmCC';
+const URLS = { card: 'https://example.com/card', words: 'https://example.com/words', picture: 'https://example.com/picture' };
+const note = (id, x, y, text) => ({ type: 'note', id, x, y, w: 180, h: 100, color: 'yellow', tilt: 0, text });
+const ITEMS = [
+  { type: 'link', id: 'L1', x: 0, y: 0, href: URLS.card, title: '网页卡', kind: 'web' },
+  { type: 'link', id: 'L2', x: 0, y: 100, href: '#element=far', title: '去那张' },
+  { type: 'image', id: 'I1', x: 0, y: 220, w: 200, h: 140, src: PNG, href: URLS.picture },
+  note('N1', 360, 0, `看[这里](${URLS.words})`),
+  { type: 'image', id: 'V1', x: 360, y: 130, w: 240, h: 136, src: PNG, video: `/_blob/${'a'.repeat(32)}` },
+  { type: 'sticker', id: 'S1', x: 360, y: 300, w: 64, h: 64, glyph: '🎉' },
+  note('far', 680, 420, '那张'),
+  note('N2', 680, 0, '去那边'),
+  { type: 'image', id: 'I2', x: 680, y: 140, w: 140, h: 100, src: PNG },
+];
+const MOD = process.platform === 'darwin' ? 4 : 2;
+
+const must = (ok, what, seen) => {
+  if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
+};
+
+export async function fixesChecks(h) {
+  const { until, sleep, cdp, IOS, bridgeOpens, bridgeCopies } = h;
+  const { shot, size, ownSize, camera, settled, go } = boardPages(h);
+  const ui = toolHands(h);
+  const { ev } = ui;
+  const own = IOS ? [390, 760] : [1200, 760];
+  const kind = IOS ? '手机' : '电脑';
+  const node = (id) => `#root .wb-surface [data-wb-id="${id}"]`;
+  const input = () => h.viewInput();
+  const finger = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }, input());
+  const mouse = (type, x, y, more = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, ...more }, input());
+  const move = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, input());
+  /** 点一下（手机：手指点）。`modifiers`：带着键点。 */
+  const tap = async ({ x, y }, modifiers = 0) => {
+    if (IOS) {
+      await finger('touchStart', x, y);
+      await finger('touchEnd');
+      return;
+    }
+    await move(x, y);
+    await mouse('mousePressed', x, y, { modifiers });
+    await mouse('mouseReleased', x, y, { modifiers });
+  };
+  /** 右键（手机上长按）。 */
+  const right = async ({ x, y }) => {
+    if (IOS) {
+      await finger('touchStart', x, y);
+      await sleep(700);
+      await finger('touchEnd');
+    } else {
+      await mouse('mousePressed', x, y, { button: 'right', buttons: 2 });
+      await mouse('mouseReleased', x, y, { button: 'right' });
+    }
+    await until('右键菜单开了', () => ui.has(ui.layer('menu')));
+  };
+  const file = async () => (await h.buffer.open({ session: h.SESSION, path: BOARD })).id;
+  const docs = async () => Object.fromEntries((await h.buffer.snapshot(await file())).documents.filter((one) => one.path.startsWith('elements/')).map((one) => [one.path.slice('elements/'.length), one.data]));
+  let written = false;
+  const fresh = async () => {
+    await size(own);
+    if (!written) {
+      await writeFile(join(h.WORKSPACE, BOARD), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '修好的几处', items: ITEMS }, null, 2));
+      written = true;
+    }
+    await go(BOARD);
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await ev(`document.querySelector('#ca-notice [data-action="dismiss"]')?.click()`);
+    await h.key('0', 'Digit0', 48, MOD);
+    await settled();
+  };
+  const step = (id, label, run) => h.step(id, label, async () => {
+    try {
+      await fresh();
+      return await run();
+    } catch (error) {
+      await shot(`没过-${id}-${kind}`);
+      throw error;
+    } finally {
+      await ev('window.__open && (window.coda = window.__open)');
+      await ui.noLayer().catch(() => {});
+      for (let i = 0; i < 3; i += 1) await ui.escape().catch(() => {});
+      await ownSize();
+    }
+  });
+  /** `selector` 里离左上角 (fx, fy) 那么远（按它的宽高比）的一点（整页坐标，停稳了的）。 */
+  const spot = async (selector, fx = 0.5, fy = 0.5) => {
+    const [x, y, width, height] = await h.settledRect(`document.querySelector(${JSON.stringify(selector)})`);
+    return { x: x + width * fx, y: y + height * fy };
+  };
+  /** 做 `act`，之后宿主恰好多收到一次打开 `url`。同一个地址 0.7 秒内只开一次，先等过去。 */
+  const opens = async (what, url, act) => {
+    await sleep(800);
+    const before = bridgeOpens.length;
+    await act();
+    await until(`${what}：宿主收到打开`, async () => bridgeOpens.length > before, 4000);
+    await sleep(500);
+    must(bridgeOpens.length === before + 1 && bridgeOpens.at(-1) === url, `${what}：打开的不对`, bridgeOpens.slice(before));
+    await ui.noLayer();
+    await ui.escape();
+  };
+  const titleSays = (text) => ev(`document.body.innerText.includes(${JSON.stringify(text)})`);
+
+  await step('fix-link', '网页链接：链接卡、字里的链接、图片上的链接、条上和右键里的打开，都交给宿主；指到本板元素的在板内跳；打不开时说明', async () => {
+    const said = [];
+    const card = `${node('L1')} .al-face`;
+    const words = `${node('N1')} a.wb-text-link`;
+    const corner = `${node('I1')} .wb-image-go`;
+    await shot(`链接-平时-${kind}`);
+    await opens('点链接卡', URLS.card, async () => tap(await spot(card, 0.4)));
+    await opens('点链接卡右边的箭头', URLS.card, async () => tap(await spot(`${node('L1')} .al-go`)));
+    await opens('点字里的链接', URLS.words, async () => tap(await spot(words)));
+    await opens('点图片角上的链接', URLS.picture, async () => tap(await spot(corner)));
+    said.push(IOS ? '点' : '点、点箭头');
+    if (!IOS) {
+      await opens('⌘ 点字里的链接', URLS.words, async () => tap(await spot(words), MOD));
+      await opens('⌘ 点链接卡', URLS.card, async () => tap(await spot(card, 0.4), MOD));
+      await opens('停在链接上出来的卡里点「打开链接」', URLS.words, async () => {
+        const at = await spot(words);
+        await move(at.x, at.y);
+        await until('链接卡片出来了', () => ui.has('[data-wb-link-card] [aria-label="打开链接"]'));
+        await shot(`链接-停上去-${kind}`);
+        await ui.click('[data-wb-link-card] [aria-label="打开链接"]');
+      });
+      said.push('⌘ 点、停上去的卡片');
+    }
+    await opens('右键里的打开（链接卡）', URLS.card, async () => {
+      await right(await spot(card, 0.4));
+      await shot(`链接-右键-${kind}`);
+      await ui.menu('open-0');
+    });
+    await opens('右键里的打开（字里的链接）', URLS.words, async () => {
+      await right(await spot(node('N1'), 0.85, 0.85));
+      await ui.menu('open-0');
+    });
+    await opens('贴着选中那一条上的打开', URLS.picture, async () => {
+      await tap(await spot(node('I1'), 0.3, 0.3));
+      await until('条出来了', async () => (await ui.popIds()) !== null);
+      await ui.open('more', '.cc-pop');
+      await ui.click(`${ui.layer('more')} [data-id="open-0"]`);
+    });
+    said.push('右键、更多');
+    // 指到本板元素：视角过去，不交给宿主。
+    await h.key('0', 'Digit0', 48, MOD);
+    const from = await settled();
+    const count = bridgeOpens.length;
+    await sleep(800);
+    await tap(await spot(`${node('L2')} .al-face`, 0.4));
+    await until('视角到那张上了', async () => (await camera()) !== from, 4000);
+    must(bridgeOpens.length === count, '板内链接不该交给宿主', bridgeOpens.slice(count));
+    // 打不开：宿主拒绝时说它给的原因。
+    await h.key('0', 'Digit0', 48, MOD);
+    await settled();
+    await sleep(800);
+    await ev(`(() => { window.__open ??= window.coda; window.coda = { ...window.__open, open: () => Promise.reject(new Error('系统没有接这个地址')) }; })()`);
+    await tap(await spot(card, 0.4));
+    await until('说打不开', async () => (await titleSays('打不开这个链接')) && titleSays('系统没有接这个地址'), 4000);
+    await shot(`链接-打不开-${kind}`);
+    return `${said.join('、')}都交给了宿主；板内链接跳过去；打不开时有提示`;
+  });
+
+  /** 点 `selector` 上的板内链接：视角过去，不交给宿主。 */
+  const jumps = async (what, selector, fx = 0.5) => {
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await h.key('0', 'Digit0', 48, MOD);
+    const from = await settled();
+    await sleep(800);
+    const opened = bridgeOpens.length;
+    await tap(await spot(selector, fx));
+    await until(`${what}：视角跳过去了`, async () => (await camera()) !== from, 4000);
+    must(bridgeOpens.length === opened, `${what}：不该交给宿主`, bridgeOpens.slice(opened));
+  };
+  /** 链接框开着：填进 `text`、回车。图片的那个打开时不带光标，先点进去。 */
+  const fill = async (text) => {
+    const box = '.ca-chrome [data-layer] .wb-tools-link input';
+    await until('链接框开了', () => ui.has(box));
+    const focused = () => ev(`document.activeElement === document.querySelector('${box}')`);
+    if (!(await focused())) await ui.click(box);
+    await until('地址那一格拿着焦点', focused);
+    await cdp.send('Input.insertText', { text }, input());
+    await h.key('Enter', 'Enter', 13);
+  };
+
+  await step('fix-copy', '「复制链接」只拷 #element=<编号>；贴回画布上是一张能跳过去的链接卡，填进字和图片的链接框也连得上、跳得过去', async () => {
+    const before = await docs();
+    await tap(await spot(node('far')));
+    await until('条出来了', async () => (await ui.popIds()) !== null);
+    const count = bridgeCopies.length;
+    await ui.open('more', '.cc-pop');
+    await ui.click(`${ui.layer('more')} [data-id="copy-link"]`);
+    const copied = await until('宿主收到 copy', async () => bridgeCopies.length > count && bridgeCopies.at(-1));
+    must(copied === '#element=far', '拷出来的不对', copied);
+    await ui.noLayer();
+    await ui.escape();
+    await ev(`(() => { const data = new DataTransfer(); data.setData('text/plain', ${JSON.stringify(copied)}); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+    const id = await until('贴出来一张链接卡', async () => Object.entries(await docs()).find(([one, { type, href }]) => !(one in before) && type === 'link' && href === '#element=far')?.[0]);
+    await shot(`复制链接-贴回-${kind}`);
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await h.key('0', 'Digit0', 48, MOD);
+    const from = await settled();
+    await sleep(800);
+    const opened = bridgeOpens.length;
+    await tap(await spot(`${node(id)} .al-face`, 0.4));
+    await until('视角跳过去了', async () => (await camera()) !== from, 4000);
+    must(bridgeOpens.length === opened, '不该交给宿主', bridgeOpens.slice(opened));
+    await h.buffer.write(await file(), [{ op: 'delete', path: `elements/${id}` }], { actor: 'agent', session: h.SESSION });
+    // 字的链接框。
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await h.key('0', 'Digit0', 48, MOD);
+    await settled();
+    await tap(await spot(node('N2'), 0.8, 0.8));
+    await until('条出来了', async () => (await ui.popIds()) !== null);
+    await h.key('Enter', 'Enter', 13);
+    await until('在打字', () => ev(`Boolean(document.querySelector('#root .wb-edit'))`));
+    await h.key('a', 'KeyA', 65, MOD, ['selectAll']);
+    await ui.open('link', '.cc-pop');
+    await fill(copied);
+    await ui.escape();
+    await until('字连上了', async () => (await docs()).N2.text.includes(`](${copied})`));
+    await jumps('字里的链接', `${node('N2')} a.wb-text-link`);
+    // 图片的链接框。
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await h.key('0', 'Digit0', 48, MOD);
+    await settled();
+    await tap(await spot(node('I2'), 0.4, 0.4));
+    await until('条出来了', async () => (await ui.popIds()) !== null);
+    await ui.pop('link');
+    await fill(copied);
+    await until('图片连上了', async () => (await docs()).I2.href === copied);
+    await jumps('图片上的链接', `${node('I2')} .wb-image-go`);
+    return `拷到 ${copied}，贴回成 ${id}；填进字和图片的链接框都连上、点了跳过去`;
+  });
+
+  await step('fix-video', '旧文件里的视频只说放不了、没有播放键；拖进来、贴进来、选文件都不收；表情贴纸是字不是图', async () => {
+    const seen = await ev(`(() => {
+      const video = document.querySelector('${node('V1')}'), sticker = document.querySelector('${node('S1')}');
+      return { said: video?.innerText.trim(), buttons: video?.querySelectorAll('button, video').length, glyph: sticker?.innerText.trim(), pictures: sticker?.querySelectorAll('img').length };
+    })()`);
+    must(seen.said === '视频放不了' && seen.buttons === 0, '视频元素的样子不对', seen);
+    must(seen.glyph === '🎉' && seen.pictures === 0, '贴纸不是直接画的表情', seen);
+    await tap(await spot(node('V1')));
+    await until('条出来了', async () => (await ui.popIds()) !== null);
+    const ids = await ui.popIds();
+    must(!/play|scrub/.test(ids), '条上还有播放', ids);
+    await shot(`视频-选中-${kind}`);
+    await ui.escape();
+    const before = Object.keys(await docs()).sort().join();
+    const give = (how) => ev(`(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['v'], 'a.mp4', { type: 'video/mp4' }));
+      const surface = document.querySelector('#root .wb-surface'), box = surface.getBoundingClientRect(), at = { dataTransfer: data, bubbles: true, cancelable: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+      if (${JSON.stringify(how)} === 'paste') document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      else for (const type of ['dragenter', 'dragover', 'drop']) surface.dispatchEvent(new DragEvent(type, at));
+    })()`);
+    for (const how of ['drop', 'paste']) {
+      await give(how);
+      await until(`${how}：说放不了视频`, () => titleSays('白板放不了视频'), 4000);
+      if (how === 'drop') await shot(`视频-拖进来-${kind}`);
+      await ev(`document.querySelectorAll('[data-toast] button, [aria-label="关闭"]').forEach((one) => one.click())`);
+      await until('提示收了', async () => !(await titleSays('白板放不了视频')), 8000);
+    }
+    await sleep(500);
+    must(Object.keys(await docs()).sort().join() === before, '视频进了文件', Object.keys(await docs()));
+    // 选文件框：不收视频。
+    await ev(`(() => { window.__click ??= HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function () { if (this.type === 'file') window.__accept = this.accept; else window.__click.call(this); }; })()`);
+    try {
+      // Mac：底边的图片那颗，点开里有「上传」就点它；手机：＋ 里的那颗。
+      await ui.bar(IOS ? 'upload' : 'image');
+      if (!IOS && await ui.has('.ca-chrome [data-layer] [data-id="upload"]')) await ui.click('.ca-chrome [data-layer] [data-id="upload"]');
+      const accept = await until('打开了选文件框', () => ev('window.__accept ?? null'), 4000);
+      must(accept.includes('image/png') && !accept.includes('video'), '选文件框还收视频', accept);
+      return `拖、贴都说放不了，文件没动；选文件框只收 ${accept}`;
+    } finally {
+      await ev('HTMLInputElement.prototype.click = window.__click');
+    }
+  });
+  // 和别的几组一样，收场回到示例白板，整轮后面的步骤接着用它。
+  await go('sample.board.json');
+}
