@@ -544,7 +544,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 成员 | 作用 |
 | --- | --- |
 | `current()` | 现在的文字，换行都是 `\n`（写回时按原文件的换行换算，没改到的行不动） |
-| `attach(port, onChange)` | 接上一个编辑器。`port` 是 `{ text(), composing(), apply(changes, { actor }), replace(from, to, insert) }`；`onChange({ status, conflicts, gone })` 在其中一项变了时调；`gone`：文件不在了，模块还收着字，但写不进文件。同时只能接一个 |
+| `attach(port, onChange)` | 接上一个编辑器。`port` 是 `{ text(), composing(), apply(changes, { actor, missed? }), replace(from, to, insert) }`（`missed`：里面有没连上时错过、现在补来的，不标「刚改过」）；`onChange({ status, conflicts, gone })` 在其中一项变了时调；`gone`：文件不在了，模块还收着字，但写不进文件。同时只能接一个 |
 | 接上后回答的 | `edited()`（人改了字）、`composed()`（组字结束）、`flush()`（现在就交）、`conflicts()`、`resolve(冲突编号, 'mine' \| 'theirs' \| 'both')`、`settled()`、`caughtUp()`、`detach()` |
 | `tools` | 文字上的算法，见下 |
 
@@ -582,7 +582,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - 别的失败不重发，照常交给编辑器（当 `unavailable`），之后的写照常发出。例如平台以 4xx 拒收（请求体太大等），回答里没有模块的错误：没到模块，确定没写（前面已经有一次结果不明的除外，见上面的对账）。
   - 时限内不能交给编辑器重试：它会把失败的改动和之后的改动合起来、重新分批（OA `live-store` 的 `restorePending`），这一页认不出哪批是重放。按那时的哈希重算 `ifMatch` 的话，会把旧值盖到之后别人的改动上（issue #1 的评论，第六块评审 #2）。所以模块连不上超过 45 秒、而且这期间别人改了同一字段时，编辑器重试的 `set`、`delete` 仍可能盖掉别人的改动（已知局限）。
 - 错误码：`conflict`（带 `paths`）、`invalid` 照原样；`too_many_elements` 当 `invalid`（编辑器把这一条搁置，不反复重试）；其余当 `unavailable`（编辑器稍后重试；模块回答的 `unavailable` 先按上面在时限内重发，时限到了才交给编辑器）。模块的 `not_found` 说的是文件或编号，不是文档，也当 `unavailable`：照原样给，编辑器会把这次 update 的元素当成被删了。`conflict` 时记下 `paths` 里的 `actual`，编辑器重试时就对得上。
-- 订阅：事件流里别人的 `change`（`origin` 不是自己的）交给 `onChange`，带 `epoch`、`seq`，agent 的带 `author: 'agent'`。自己的 `change` 碰到结果不明的批写到的路径时也交（见上面的对账）。
+- 订阅：事件流里别人的 `change`（`origin` 不是自己的）交给 `onChange`，带 `epoch`、`seq`，agent 的带 `author: 'agent'`；没连上时错过、现在补来的带 `missed: true`（不大于这条流第一个 `ping` 的 `at`），编辑器不当成正在发生的。自己的 `change` 碰到结果不明的批写到的路径时也交（见上面的对账）。
 - 断线（读出错、流结束、75 秒没有一个字节）后等 0.25～5 秒重连，带最后的 `seq`、`epoch`：模块补发的事件照常交；模块发 `reset` 时断开这条流、跑上面的例程（编辑器收到 `resync` 后重读）；这时的重取快照有截止（75 秒，和事件流的一样），超时或关了就中止请求，当断线退避重试，同时在读的跟着以 `unavailable` 失败。断开（含启动后第一次连事件流就失败）都交给外壳一条 `{ type: 'connection', connected: false }`。刚取完快照又马上收到 `reset`（例如纪元一直在变）时，按 0.25、0.5、1、2、5 秒退避再取，不来回重取。每条事件按 `seq` 只处理一次。
 - 每条事件流连接记下时序（`sync.connections`，最近 50 条）：fetch 开始、回答头到达、前 20 块各自的到达时间和累计字节数（页面时钟，毫秒），是否收到 `reset`、出了什么错。手动和自动存的诊断报告都带上（`meta.stream`）。
 - 重连时模块自己回答 `not_found`（文件被删后模块重启或释放过、编号对不上）：再连也一样，就不再重连，交给外壳一条 `{ type: 'gone', error }`。没带正文的 404 不是模块的回答（`failureOf` 当 `unavailable`），照常重连。不给编辑器发任何事件，它手里的元素照旧；之后的写不再发给模块，在视图里就以 `unavailable` 失败，不会被当成删了。

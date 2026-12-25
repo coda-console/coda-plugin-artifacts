@@ -19,7 +19,7 @@ import { press as pressTool, spotIn } from './chrome/press.ts';
 import { createEditor } from './editor.ts';
 import { createFinder, type Finder } from './find.ts';
 import { isolateHistory } from './history.ts';
-import { marks, showConflicts } from './marks.ts';
+import { dimFresh, marks, showConflicts } from './marks.ts';
 import { createOldView } from './old-view.ts';
 import type { DocVersions } from './old-version.ts';
 import { putBack, type RestoreChoice } from './paragraphs.ts';
@@ -199,7 +199,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       marks((conflict, side) => {
         binding?.resolve(conflict, side);
         view.focus();
-      }),
+      }, () => away()),
       EditorView.updateListener.of((update) => {
         stepped();
         if (update.docChanged) {
@@ -444,6 +444,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     stepped();
     if (is) {
       focused = view.hasFocus;
+      dimFresh(view);
       panels.collapse();
       remarks?.comments.store.getState().setActive(null);
     }

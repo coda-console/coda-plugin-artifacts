@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -55,6 +55,7 @@ function clearOf(seen, what) {
 // ---- 白板 ----
 
 const BOARD = 'focus.board.json';
+const OTHER = 'focus-other.board.json';
 const ITEMS = [
   { type: 'note', id: 'n1', x: 0, y: 0, w: 220, h: 150, color: 'yellow', text: '缓冲层负责合并\n写回文件由它排队', tilt: 0 },
   { type: 'note', id: 'n2', x: 0, y: 260, w: 220, h: 150, color: 'green', text: '视图只画画面', tilt: 0 },
@@ -477,6 +478,43 @@ export async function focusBoardChecks(h) {
     }
     return `${Math.round(lasted)} ms`;
   });
+
+  await step('focus-flash-quiet', '不是正在发生的不闪：断线后补来的、换到别的白板时改的；正闪着就换走，那边同编号的元素不闪，回来也不接着闪', async () => {
+    const say = (id, text) => h.buffer.write(id, [{ op: 'update', path: 'elements/n1', patch: { text } }], { actor: 'agent', session: h.SESSION });
+    const words = (text) => until(`画着「${text}」`, () => ev(`document.querySelector('#root .wb-surface [data-wb-id="n1"]')?.textContent.includes(${JSON.stringify(text)}) === true`), 30_000);
+    // 每一帧数一次，一闪而过的也漏不掉。
+    await ev(`(() => { window.__marks = 0; const tick = () => { window.__marks += document.querySelectorAll('.wb-flash > svg').length; requestAnimationFrame(tick); }; tick(); })()`);
+    const calm = async () => { await until('闪完了', () => ev(`document.querySelectorAll('.wb-flash > svg').length === 0`)); await ev('window.__marks = 0'); };
+    const dark = async (what) => { await sleep(500); must((await ev('window.__marks')) === 0, `${what}也闪了`); };
+    const flashes = () => until('正在改的闪', () => ev(`document.querySelectorAll('.wb-flash > svg').length > 0`));
+    await calm();
+
+    h.net.blocked = true;
+    h.net.drop();
+    await sleep(200);
+    await say(fileId, '断线时改的');
+    h.net.blocked = false;
+    await words('断线时改的');
+    await dark('断线后补来的');
+
+    await say(fileId, '换走以前改的');
+    await flashes();
+    await writeFile(join(h.WORKSPACE, OTHER), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '另一块', items: [{ ...ITEMS[0], text: '另一块上的' }] }, null, 2));
+    await go(OTHER);
+    await words('另一块上的');
+    must((await ev('window.__marks')) > 0, '换走以前闪的没数到（换白板时页面换新了，计数要重装）');
+    await ev('window.__marks = 0');
+    await dark('换过去以后，同编号的');
+    await say(fileId, '离开时改的');
+    await go(BOARD);
+    await words('离开时改的');
+    await dark('换回来以后');
+
+    await say(fileId, '回来以后正在改的');
+    await flashes();
+    must(await ev(`new Promise((done) => setTimeout(() => done(window.__marks > 0), 200))`), '每一帧数的那个没数到');
+    return '只闪了正在改的两次';
+  });
 }
 
 // ---- 文档 ----
@@ -486,7 +524,7 @@ const DOC = `# 值守手册\n\n先读这一段。\n\n${SECTIONS}\n`;
 
 /** 回答 [编号, 标题, 做什么] 的清单；`t` 是 harness-markdown.mjs 的那套工具。 */
 export function focusTextChecks(t) {
-  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, artifactAs, net, viewVersion, reviewing, remark, say, write, ALL } = t;
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, artifactAs, net, viewVersion, reviewing, remark, say, write, ALL, text } = t;
   const drawn = async () => {
     for (let last = '', tries = 0; tries < 60; tries += 1) {
       await sleep(150);
@@ -703,6 +741,64 @@ export function focusTextChecks(t) {
       await sleep(500);
       must(await nothing(), '收掉的又亮了');
       return '两样都对得上';
+    }],
+    ['focus-fresh', '「刚改过的行」只亮正在发生的：断线期间改的、刚打开时夹在中间的、换到别的文件时改的、看旧版本时改的都不亮；正亮着时离开再回来也不亮', async () => {
+      const name = await open(DOC, { shown: null });
+      // 每一帧记下亮着的行，一闪而过的也漏不掉。
+      await ev(`(() => { window.__fresh = new Set(); const tick = () => { for (const line of document.querySelectorAll('.md-source > .cm-editor .md-fresh')) window.__fresh.add(line.textContent); window.__freshTick = requestAnimationFrame(tick); }; cancelAnimationFrame(window.__freshTick); tick(); })()`);
+      const seen = () => ev('[...window.__fresh]');
+      const reset = async () => { await until('暗下去', () => ev(`document.querySelectorAll('.md-fresh').length === 0`)); await ev('window.__fresh.clear()'); };
+      const here = (words) => until(`正文里有「${words}」`, async () => (await text()).includes(words), 30_000);
+      const dark = async (what) => { await sleep(400); const now = await seen(); must(now.length === 0, `${what}也亮了`, now); };
+      let line = '先读这一段。';
+      const change = async (next) => { await agent(name, line, next); line = next; };
+
+      await change('正在改的。');
+      await until('正在改的亮', async () => (await seen()).includes('正在改的。'));
+      await reset();
+
+      net.offline = true;
+      for (const stream of net.streams) stream.destroy();
+      await sleep(200);
+      await change('断线时改的。');
+      net.offline = false;
+      await here('断线时改的。');
+      await dark('断线后补来的');
+
+      // 换到别的文件：离开期间改一次；回来时快照已经取到、事件流还没连上，再改一次。
+      const other = await open('# 另一份\n\n随便写点。\n', { shown: null });
+      await agent(name, line, '离开时改的。');
+      line = '离开时改的。';
+      t.hold('/events', { before: true });
+      await t.go(name);
+      await here('离开时改的。');
+      await change('刚打开时改的。');
+      await dark('刚打开、还没连上时改的');
+      net.held.release();
+      await here('刚打开时改的。');
+      await dark('打开时夹在中间的');
+      must(other !== name, '没有换文件');
+
+      await mode('编辑');
+      await viewVersion(-1);
+      await change('看旧版本时改的。');
+      await here('看旧版本时改的。').catch(() => {});
+      await reviewing('leave');
+      await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+      await here('看旧版本时改的。');
+      await dark('看旧版本时改的');
+
+      // 正亮着时去看旧版本，马上回来。
+      await change('又正在改的。');
+      await until('亮着', async () => (await seen()).includes('又正在改的。'));
+      await viewVersion(-1);
+      await until('去看旧版本就灭', () => ev(`document.querySelectorAll('.md-source > .cm-editor .md-fresh').length === 0`), 1000);
+      await ev('window.__fresh.clear()');
+      await reviewing('leave');
+      await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
+      await dark('回来以后');
+      await ev('cancelAnimationFrame(window.__freshTick)');
+      return '只亮了正在改的两次';
     }],
   ];
 }

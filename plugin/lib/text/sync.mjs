@@ -101,7 +101,7 @@ export const fromReceipt = (receipt, path) => ({ text: receipt.documents[path]?.
 /** change 事件里没改到这份文字的回答 null。 */
 export function fromEvent(event, path) {
   if (event.type !== 'change' || !(path in event.changes)) return null;
-  return { text: event.changes[path]?.text ?? null, hash: event.hashes[path] ?? null, seq: event.seq, epoch: event.epoch, origin: event.origin, actor: event.actor, ...versioned(event) };
+  return { text: event.changes[path]?.text ?? null, hash: event.hashes[path] ?? null, seq: event.seq, epoch: event.epoch, origin: event.origin, actor: event.actor, ...(event.missed ? { missed: true } : {}), ...versioned(event) };
 }
 
 /** 照服务接口包出 transport。`post(body)` 是 POST /files/<编号>/write，`get()` 是 GET /files/<编号>/snapshot，失败时抛带 code 的错误。 */
@@ -116,7 +116,7 @@ const REFUSED = new Set(['invalid', 'too_large', 'log_failed', 'bad_file', 'lock
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (handle) => clearTimeout(handle) };
 
 /**
- * `editor`：{ text() → 现在的文字（只有 \n）, apply(changes, { actor }) 套远端改动、不进撤销, composing() → 输入法组字中, replace(from, to, insert) 当作人的改动,
+ * `editor`：{ text() → 现在的文字（只有 \n）, apply(changes, { actor, missed? }) 套远端改动、不进撤销（missed：没连上时错过、现在补来的）, composing() → 输入法组字中, replace(from, to, insert) 当作人的改动,
  *   holding?(on) 提交开始和结束（这中间人打的字先不交）,
  *   step(changes, own, result, turns) 把已经写进文件的改动当作人的一步套进去（能撤销、不算新打的字；采纳面板用）：`changes` 对着现在的字，
  *     `own` 对着提交开始时的字，`result` 是套完应有的字；编辑器办得到时把这一步放回提交开始的位置。`turns`：按字认撤销、重做
@@ -237,7 +237,8 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   // `now` 是刚取来的现状，纪元以它为准。
   function accept(now) {
     if (stale(now, base) || stale(now, pending)) return;
-    pending = { ...now, actor: pending?.actor === 'agent' ? 'agent' : now.actor };
+    // 攒成一份的几次里有一次是补来的，就都算：分不出哪几行是正在改的。
+    pending = { ...now, actor: pending?.actor === 'agent' ? 'agent' : now.actor, ...(pending?.missed ? { missed: true } : {}) };
   }
   function queue(remote) {
     if (remote.epoch !== base.epoch) check();
@@ -283,7 +284,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       return;
     }
     missing = false;
-    absorb(remote, (changes) => editor.apply(changes, { actor: remote.actor }));
+    absorb(remote, (changes) => editor.apply(changes, { actor: remote.actor, ...(remote.missed ? { missed: true } : {}) }));
     schedule();
   }
 
@@ -515,7 +516,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       schedule();
       announce();
     },
-    /** 事件或快照里的现状：{ text, hash, seq, epoch, origin?, actor? }。 */
+    /** 事件或快照里的现状：{ text, hash, seq, epoch, origin?, actor?, missed? }。 */
     remote(remote) {
       if (disposed || !remote) return;
       if (held) return void held.push(remote);
