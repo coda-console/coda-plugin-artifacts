@@ -34,6 +34,8 @@ export interface PageEvents {
   heard: { message: InsideSays; shown: PageShown };
   /** 选中的那一处挪了，页面坐标。 */
   selected: Placed | null;
+  /** 人点了不是网址的链接，原样（`links.ts`）。 */
+  link: string;
   failed: Error;
 }
 
@@ -52,6 +54,10 @@ export interface Page {
   trial(text: string | null): void;
   /** 看第几版；`null` 是现在的。 */
   look(version: number | null): Promise<boolean>;
+  /** 在看的旧版本；在看现在的是 `null`。 */
+  old(): { text: string; version: number } | null;
+  /** 往文件里写一次，见 `PageCapability.rewrite`。 */
+  rewrite: PageCapability['rewrite'];
   /** 每一路一个名字，再放一次就换掉原来的。 */
   marks(owner: string, source: MarksSource): Placing;
   places(owner: string, source: PlacesSource): Placing;
@@ -161,6 +167,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     },
     shown: (shown) => tell('shown', shown),
     heard: (message, shown) => hear(message as InsideSays, shown),
+    linked: (href) => tell('link', href),
     failed: (error) => tell('failed', error),
   });
   place.dataset.how = view.state().how;
@@ -197,6 +204,8 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     stop: live.stop,
     trial: live.trial,
     look: live.look,
+    old: live.old,
+    rewrite: capability.rewrite,
     marks: (owner, source) => put(marks, 'marks', owner, source),
     places: (owner, source) => put(places, 'follow', owner, source),
     skin(owner, css) {

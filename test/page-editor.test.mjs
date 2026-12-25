@@ -5,6 +5,9 @@ import test from 'node:test';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { pageComments, pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
+import { editorSource } from './support/editor.mjs';
+
+const { connectLinks } = await editorSource()('html-editor/src/links');
 
 globalThis.DOMRect ??= class DOMRect { constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); } };
 
@@ -67,7 +70,7 @@ function world() {
   const capability = { tools: pageTools, file: () => file, onFile: (listener) => { fileHeard = listener; return () => { fileHeard = null; }; }, attach: (place, on) => { bound = on; return view; } };
   const place = { dataset: {}, getBoundingClientRect: () => ({ x: 10, y: 20 }) };
   const page = openPage(capability, place, '题');
-  return { page, said, hands, says: (message) => bound.heard(message, view.shown()), state: (state) => bound.changed(state), write: (text) => { file = { text, version: file.version + 1 }; fileHeard?.(file); }, listening: () => fileHeard !== null };
+  return { page, said, hands, says: (message) => bound.heard(message, view.shown()), state: (state) => bound.changed(state), link: (href) => bound.linked(href), showing: () => bound.shown(view.shown()), write: (text) => { file = { text, version: file.version + 1 }; fileHeard?.(file); }, listening: () => fileHeard !== null };
 }
 
 test('几路各放各的标记和位置：合成一句说，一轮里只说一次；说回来的只给自己那一路，换成页面坐标', async () => {
@@ -131,4 +134,48 @@ test('文件变了带着上一份；没有在跑的框时选中的位置当场�
   assert.equal(w.hands.select, undefined, '关了以后不再对框里说');
   assert.equal(w.listening(), false);
   assert.equal(w.hands.gone, true);
+});
+
+test('点到旁边别的文件：按开着的网页所在的文件夹拼好交给宿主；本页的一处滚过去；打不开的说一声', async () => {
+  const w = world();
+  const [opened, told, revealed] = [[], [], []];
+  w.page.reveal = async (at) => (revealed.push(at.n), at.n !== 99);
+  let here;
+  const links = { path: 'site/a.html', arrival: () => undefined, open: async (target) => { opened.push(target); if (target.path?.endsWith('坏.html')) throw new Error('文件不在'); return here === undefined ? {} : { here }; } };
+  const stop = connectLinks({ page: w.page, caps: { links }, notify: (message) => told.push(message) });
+  w.write('<h1 id="甲">题</h1><p id="p">字</p>');
+  w.link('b.html#x');
+  w.link('../doc/c.md');
+  w.link('../../out.html');
+  w.link('坏.html');
+  await tick();
+  assert.deepEqual(opened.slice(0, 2).map(({ kind, path, fragment }) => [kind, path, fragment]), [['file', 'site/b.html', 'x'], ['file', 'doc/c.md', undefined]]);
+  assert.deepEqual(told.map(({ description }) => description), ['不在工作目录里。', '文件不在']);
+  here = '%E7%94%B2';
+  w.link('a.html#%E7%94%B2');
+  await tick();
+  assert.deepEqual(revealed, [0], '编过码的也认得');
+  here = '没有';
+  w.link('a.html#没有');
+  await tick();
+  assert.equal(told.at(-1).title, '没找到那一处');
+  stop();
+  w.link('b.html');
+  assert.equal(opened.length, 5);
+});
+
+test('换过来时带着 `#…`：跑起来的第一下滚过去，以后重来不再滚', async () => {
+  const w = world();
+  w.write('<h1 id="x">题</h1>');
+  let running = false;
+  const shown = w.page.shown;
+  w.page.shown = () => (running ? shown() : null);
+  const revealed = [];
+  w.page.reveal = async (at) => (revealed.push(at.n), true);
+  connectLinks({ page: w.page, caps: { links: { path: 'a.html', arrival: () => 'x', open: async () => ({}) } }, notify() {} });
+  assert.deepEqual(revealed, []);
+  running = true;
+  w.showing();
+  w.showing();
+  assert.deepEqual(revealed, [0]);
 });

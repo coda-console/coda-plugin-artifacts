@@ -56,7 +56,7 @@ export function pageBody(place) {
       };
     },
     /** 画静态样子；画好了答出有几个外部文件没加载。 */
-    still({ text, open }) {
+    still({ text, open, link }) {
       const node = document.createElement('div');
       node.style.cssText = FILL;
       box.prepend(node);
@@ -66,7 +66,7 @@ export function pageBody(place) {
       const drawn = import('../../../lib/oa/page-still.mjs').then(({ drawStill, readPage, wireStill }) => {
         if (closed) return 0;
         const page = readPage(text);
-        unwire = wireStill(node, open);
+        unwire = wireStill(node, open, link);
         watcher = new ResizeObserver(() => drawStill(node, page, { width: node.clientWidth, height: node.clientHeight }));
         watcher.observe(node);
         return page.outside;
@@ -106,9 +106,10 @@ export function connectPage({
    * - `shown({ text, version?, trial })`：画面换成了另一份（当场换的、整页重来的都算），编号跟着这一份的文字走；
    * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）。
    *   问一句答一句的 `ring`：框撤下、换掉时还没答的，由这里补一句 `at: null`，不会一直等着；
+   * - `linked(href)`：人点了不是网址的链接（旁边的文件、`mailto:`），原样；去哪开由外壳定；
    * - `failed(error)`：链接打不开。
    */
-  function attach(place, { title = '网页', changed = () => {}, shown = () => {}, heard = () => {}, failed = () => {} } = {}) {
+  function attach(place, { title = '网页', changed = () => {}, shown = () => {}, heard = () => {}, linked = () => {}, failed = () => {} } = {}) {
     if (bound) throw new Error('这份网页已经放在一处了');
     const page = body(place);
     const sets = new Map(); // 名字 → 一直算数的那句怎么说
@@ -255,6 +256,7 @@ export function connectPage({
             turn();
           },
           open: visit,
+          link: linked,
         },
       });
     }
@@ -269,7 +271,7 @@ export function connectPage({
         still = null;
       }
       if (wanted !== null && !still) {
-        const mine = { text, outside: 0, ...page.still({ text, open: visit }) };
+        const mine = { text, outside: 0, ...page.still({ text, open: visit, link: linked }) };
         still = mine;
         mine.drawn.then((outside) => {
           mine.outside = outside;
@@ -393,6 +395,8 @@ export function connectPage({
         turn();
         return true;
       },
+      /** 在看的旧版本 { version, text }；在看现在的是 null。画面可能还没换过去。 */
+      old: () => old && { ...old },
       hand: {
         /** 一直算数的一句（InsideHears 里的 marks、select、follow、skin、listen、point 这些）：现在就说，整页重来以后再说一遍。
          *  `what` 是那句话，或 (shown) => 那句话：编号跟着文字走的给函数，画面换了一份就重算，变了才说。null 是以后不用再说。 */

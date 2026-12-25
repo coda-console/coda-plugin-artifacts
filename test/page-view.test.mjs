@@ -81,13 +81,13 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
     remove() {},
   });
   const page = connectPage({ id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
-  const states = [], shown = [], heard = [], rings = [];
+  const states = [], shown = [], heard = [], rings = [], linked = [];
   const event = (type, text) => (type === 'snapshot'
     ? { type, seq: 1, documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, changes: { 'text/body': { text } }, hashes: {} });
-  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
+  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), linked: (href) => linked.push(href), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
   page.take(event('snapshot', first));
   return {
-    view, page, pass, module, states, shown, heard, rings, all, stills, versions, rules, timers,
+    view, page, pass, module, states, shown, heard, rings, linked, all, stills, versions, rules, timers,
     write(text) { file = text; versions.push(text); page.take(event('change', text)); return versions.length - 1; },
     file: () => file,
     front: () => all.find((one) => one.seen),
@@ -95,7 +95,7 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
 }
 
 test('起跑：在起、在跑；说清楚是哪一份，模块按这份内容核对', async () => {
-  const { view, pass, module, states, shown, heard, front } = world('a/1');
+  const { view, pass, module, states, shown, heard, linked, front } = world('a/1');
   assert.equal(view.state().how, 'starting');
   assert.equal(view.shown(), null);
   await pass(100);
@@ -106,6 +106,8 @@ test('起跑：在起、在跑；说清楚是哪一份，模块按这份内容�
   assert.deepEqual(heard, [['ready', 'a/1']], '起来以前说的换上以后补给外壳');
   front().on.missing(2);
   assert.equal(view.state().missing, 2);
+  front().on.link('b.html');
+  assert.deepEqual(linked, ['b.html']);
   await pass(10_000);
   assert.deepEqual([module.watching, module.held], [[], false], '稳定以后划掉');
 });

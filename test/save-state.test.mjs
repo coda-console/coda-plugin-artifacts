@@ -345,3 +345,12 @@ test('合并后超过上限、写回停着：栏上说原因，不说已保存�
   assert.equal(step({ type: 'snapshot', seq: 0, saved: false, problem: { code: 'unwritable', message } }), message);
   assert.equal(step({ type: 'write-start' }, receipt(1, 'text/body')), message);
 });
+
+test('网页改得太大：说多大、最多多大，不说成文件读不了；改小了就没了', () => {
+  const state = saveState();
+  state.take({ type: 'snapshot', epoch: 'e', seq: 1, saved: true, problem: null });
+  state.take({ type: 'status', epoch: 'e', seq: 2, problem: { code: 'bad_file', message: '这个网页有 9.1 MB，最大 8 MB', tooLarge: { bytes: 9, max: 8 } } });
+  assert.equal(state.text(), '这个网页有 9.1 MB，最大 8 MB，画面还是原来那份');
+  state.take({ type: 'status', epoch: 'e', seq: 3, problem: null });
+  assert.equal(state.text(), '已保存');
+});

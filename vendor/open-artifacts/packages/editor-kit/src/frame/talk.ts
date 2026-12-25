@@ -30,6 +30,8 @@ export type PortMessage =
   | { kind: 'echo'; n: number }
   /** 人点了一个网上的链接。 */
   | { kind: 'open'; url: string }
+  /** 人点了别的写法的链接（旁边的文件、`mailto:`……），原样；认不认、去哪开由页面定。 */
+  | { kind: 'link'; href: string }
   /** 有文件没加载到，到现在一共几个（同一个只算一次，数到 99 为止）。 */
   | { kind: 'missing'; n: number }
   /** 答第 `n` 次问：滚到了哪几处。 */
@@ -52,11 +54,12 @@ export const isSaveMessage = (data: unknown): data is SaveMessage => about(data)
 /** 口子上来的一句；不认得的是 `undefined`。 */
 export function readPortMessage(data: unknown): PortMessage | undefined {
   if ('inside' in about(data)) return { kind: 'inside', message: about(data).inside };
-  const { kind, age, key, n, url } = about(data);
+  const { kind, age, key, n, url, href } = about(data);
   if (kind === 'press') return { kind, age: typeof age === 'number' && Number.isFinite(age) ? age : Infinity };
   if (kind === 'key' && key === 'Escape') return { kind, key };
   if (kind === 'echo' && typeof n === 'number') return { kind, n };
   if (kind === 'open' && typeof url === 'string' && /^https?:\/\//i.test(url)) return { kind, url };
+  if (kind === 'link' && typeof href === 'string' && href !== '' && href.length <= 4096) return { kind, href };
   if (kind === 'missing') return { kind, n: typeof n === 'number' && n > 0 ? n : 1 };
   if (kind === 'spots' && typeof n === 'number') return { kind, n, spots: Array.isArray(about(data).spots) ? (about(data).spots as unknown[]).filter(isSpot).slice(0, 20) : [] };
   return undefined;

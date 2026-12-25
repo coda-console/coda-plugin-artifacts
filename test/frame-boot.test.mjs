@@ -73,7 +73,7 @@ function run(script, name) {
   const offered = [];
   class Port { postMessage(message) { said.push(message); } }
   const [port1, port2] = [new Port(), new Port()];
-  class Plain { preventDefault() {} stopImmediatePropagation() {} composedPath() {} matches() {} getAttribute() {} constructor(type) { this.type = type; } dispatchEvent(event) { for (const [type, hear] of [...listeners]) if (type === event.type) hear(event); } }
+  class Plain { preventDefault() { this.held = true; } stopImmediatePropagation() {} composedPath() { return this.path; } matches(selector) { return this.fits?.(selector); } getAttribute(name) { return this.has?.[name]; } constructor(type) { this.type = type; } dispatchEvent(event) { for (const [type, hear] of [...listeners]) if (type === event.type) hear(event); } }
   class Node { get isConnected() { return true; } }
   class Storage { get length() { throw new Error('真的那个'); } getItem() { throw new Error('真的那个'); } }
   const parent = { postMessage: (message, _, ports) => offered.push({ message, ports }) };
@@ -196,6 +196,24 @@ test('网页的存储：随机地用，和一张普通的表比；满不满算�
   }
 });
 
+test('点链接：网上的、别的写法的各说各的，页内的 `#` 归浏览器；脚本自己点的、右键不算；哪一种都不让网页走掉', () => {
+  const { said, happen, Element } = run(bootScript(), '');
+  const click = (href, more = {}) => {
+    said.length = 0;
+    const link = Object.assign(new Element(), { fits: (selector) => /href/.test(selector), has: { href } });
+    const event = Object.assign(new Element(), { isTrusted: true, button: 0, path: [link], ...more });
+    happen('click', event);
+    return [event.held === true, ...said.map(({ kind, url, href: written }) => [kind, url ?? written])];
+  };
+  assert.deepEqual(click(' //a.example/x '), [true, ['open', 'https://a.example/x']]);
+  assert.deepEqual(click('b.html#第二节'), [true, ['link', 'b.html#第二节']]);
+  assert.deepEqual(click('mailto:a@b.example'), [true, ['link', 'mailto:a@b.example']]);
+  assert.deepEqual(click('#x'), [false]);
+  assert.deepEqual(click(''), [true]);
+  assert.deepEqual(click('b.html', { isTrusted: false }), [true]);
+  assert.deepEqual(click('b.html', { button: 2 }), [true]);
+});
+
 test('没加载到的文件：一个算一次，报到现在一共几个；只有来源的那一条不另算；内嵌的不算', () => {
   const { said, happen, Element } = run(bootScript(), '');
   const fail = (url) => happen('error', { target: Object.assign(new Element(), { src: url }) });
@@ -218,6 +236,8 @@ test('口子上来的话：不认得的、编号不对的不收', () => {
   for (const bad of [{ boardEmbed: 'port', n: 1 }, { boardEmbed: 'port' }, { boardEmbed: 'save', n: 2 }, null, 'port']) assert.equal(isPortOffer(bad, 2), false);
   assert.deepEqual(readPortMessage({ kind: 'open', url: 'https://a.example/' }), { kind: 'open', url: 'https://a.example/' });
   for (const bad of [{ kind: 'open', url: 'javascript:1' }, { kind: 'open', url: 'coda://x' }, { kind: 'open' }, { kind: 'key', key: 'a' }, { kind: 'echo' }, { kind: '新的' }, null, 1]) assert.equal(readPortMessage(bad), undefined, JSON.stringify(bad));
+  assert.deepEqual(readPortMessage({ kind: 'link', href: '../b.html#x' }), { kind: 'link', href: '../b.html#x' });
+  for (const bad of ['', 1, undefined, 'x'.repeat(4097)]) assert.equal(readPortMessage({ kind: 'link', href: bad }), undefined);
   assert.equal(readPortMessage({ kind: 'press', age: 'x' }).age, Infinity);
   const good = [['main', 2], 0, 480];
   assert.deepEqual(readPortMessage({ kind: 'spots', n: 3, spots: [good, [['main'], '0', 1], [[{}], 0, 1], [[], 0], null, [[], NaN, 1]] }), { kind: 'spots', n: 3, spots: [good] });

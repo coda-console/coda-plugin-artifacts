@@ -48,15 +48,23 @@ export const html = Object.freeze({
   versionText: (data) => data.text,
   proposal,
   async connect({ id, session, signal, comments, reportAs }) {
-    const [{ connectPage }, { pageComments, pageTools }, { connectText }, { textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
-      import('../capabilities/page.mjs'), import('../capabilities/page-comments.mjs'), import('../capabilities/text.mjs'), import('../capabilities/words.mjs'),
+    const [{ connectPage }, { connectPageWrite }, { pageComments, pageTools }, { connectText }, { textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
+      import('../capabilities/page.mjs'), import('../capabilities/page-write.mjs'), import('../capabilities/page-comments.mjs'), import('../capabilities/text.mjs'), import('../capabilities/words.mjs'),
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
     const onPage = pageComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const page = connectPage({ id, signal, path: TEXT_PATH });
+    const writer = connectPageWrite({ id, session, signal, path: TEXT_PATH, report: reportAs('page') });
     const proposals = connectProposals({ id, session, format, comments: onPage });
     return {
-      page: { ...page, capability: { ...page.capability, tools: pageTools } },
+      page: {
+        ...page,
+        take(event) {
+          writer.take(event);
+          page.take(event);
+        },
+        capability: { ...page.capability, tools: pageTools, rewrite: writer.rewrite },
+      },
       text: connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools }),
       comments: { ...comments, capability: onPage, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
       proposals: { ...proposals, capability: { ...proposals.capability, text: textProposals(format.words) } },

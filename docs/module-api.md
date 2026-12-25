@@ -551,7 +551,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 起跑、取内容时都核对，现在的那一份对不上就不给。旁边的文件只认地址的写法，不要求还是那一份：当场换过以后，框还是原来的地址。
 - 地址里的文件夹就是网页所在的文件夹，够不到它上面（`../`）；看旧版本时，旁边的文件是现在的样子。
 
-**页面用的**（`view/host/capabilities/page.mjs`）：`connectPage({ id, signal })` → `{ capability, take(event), close() }`，`take` 收事件流里的事件。`capability.attach(place, { title, changed, shown, heard, failed })` 把网页放进 `place`、占满它（同时只能放一处），回答：
+**页面用的**（`view/host/capabilities/page.mjs`）：`connectPage({ id, signal })` → `{ capability, take(event), close() }`，`take` 收事件流里的事件。`capability.attach(place, { title, changed, shown, heard, linked, failed })` 把网页放进 `place`、占满它（同时只能放一处），回答：
 
 | 成员 | 作用 |
 | --- | --- |
@@ -559,19 +559,22 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `shown()`，换了经 `shown(…)` 说 | 画面上是哪一份：`{ text, version?, trial }`，没有在跑的是 `null` |
 | `again()`、`stop()` | 重来（卡住过的「仍要运行」也是它）、停下 |
 | `trial(整份文字或 null)` | 试着看看、不试了。采纳写进文件以后不用另说 |
-| `look(版本或 null)` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found` |
+| `look(版本或 null)`、`old()` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found`。`old()` 是在看的那一版 `{ version, text }`，在看现在的是 `null` |
 | `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算（批注用 `targetOf(shown.text, location)`，点在哪、是不是空处、`seen` 那几项都带着，原样交给框）。`null` 是以后不用再说。指着（`point`）也用它说：整页重来以后还在指 |
 | `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。都照 `inside-talk.ts` 的形状原样转，这一层不管有哪几种；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
 | `detach()` | 撤下来 |
 
-在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走）。
+在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走、叫某个 `id` 的在哪，和看旧版本用的 `compare`、`partAt`、`putBack`，见第 10 节）和 `rewrite(edit)`。
+
+`rewrite(edit)`（`view/host/capabilities/page-write.mjs`）往文件里写一次整份：`edit(现在的文字)` 回答改好的整份，不写是 `null`。一定带依据（`ifMatch`）：别处先改了就不写，拿新的再问一遍 `edit`。没收到回答用同一个 `writeId` 重发，30 秒还没回答就抛错说不确定。写成了回答 `true`，没写是 `false`。写的过程报给外壳，和 `text` 同一套。「恢复这一样」用它；面板的采纳另走 `commit`。
 
 - `how`：`starting` 在起、`running` 在跑、`held` 上次卡住了先没跑、`update` Coda 太旧、`no` 这里跑不了、`offline` 后台没回应（自己会再试）、`unsaved` 和文件里的对不上（自己会再问）、`empty` 没有动静、`stopped` 停了（`reason`：`asked` 外壳叫停的、`navigated` 跳走了、`flooded` 说得太多、`silent` 不回话）。没有在跑的时候画静态样子。
 - `running`：看得见一个在跑的；`behind`：画面还不是该有的那一份；`missing`：几个文件没载入；`trial`：`none`、`on`、`cannot`（这一份试不了）。
 - 该有哪一份：在看的旧版本，没有才是在试的，再没有才是文件现在的。换过去只有一条路：`patchOf` 算得出就当场换，滚动、点过的都在；算不出、网页自己改过那几处、或两秒没答，就在后面起一个新的，好了再换上，滚回原来的几处。新的起不来时旧的留着。
 - 在试的那一份不在文件里，模块不给跑，所以换了结构的试不了：画面还是文件现在的样子，`trial` 是 `cannot`，采纳写进文件以后才看得到。
 - 停了以后文件一变就自己再跑，外壳叫停的除外。
-- 已知限制：整页重来后网页自己的状态（存储替身里的也算）没有了；滚动按像素还原，上面加减了内容会偏；旁边的文件变了，框不会自己重来；链接到旁边别的网页点了没反应。
+- 已知限制：整页重来后网页自己的状态（存储替身里的也算）没有了；滚动按像素还原，上面加减了内容会偏；旁边的文件变了，框不会自己重来。
+- 人点的链接网页自己走不了：网址由这一层开；别的写法的（旁边的文件、`mailto:`）经 `linked(href)` 原样交出去，编辑器照 `links` 能力的规矩开，在本页换过去；页内的 `#…` 归浏览器。
 
 ### 格式说明和 text 能力
 
@@ -794,6 +797,10 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 一处是 `{ n, tag, gap, from, to }`（字，`<style>` 的内容也算）或 `{ n, tag, name, from, to }`（属性，没有是 `null`）。`n` 是 `before` 的编号，两份结构一样，换过以后编号还对得上。`gap` 是第几段字：按带编号的下一层和注释隔开。
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
 - 只有一个样式块不一样时不解析第二份，拖着调用得起。
+
+**两版比一比**（`lib/html/compare.mjs` 的 `compare(旧的, 现在的)`）：`{ parts, added, styles, scripts, others }`。`parts` 是旧的那份里和现在不一样的几样（编号），从外往里走，停在最里面说得清的一层：自己的属性、自己直接写着的字变了的，和现在没有了的。画面上描不出的只数个数：现在才有的几样（`added`），样式、脚本、别的看不见的各几处（挨着的几行算一处）。两份不一样时至少有一项不空。`partAt(旧的, n, parts)`：点中的在哪一样里面。
+
+**放回一样**（`lib/html/put-back.mjs` 的 `putBack(旧的, 现在的, n)`）：旧的那份里第 `n` 样放回现在这份，别处一个字节不动，换行照现在的写法。回答 `{ how: 'write', text, was }`、`same`（和现在一样）、`whole`（`<html>`、`<body>`，不这样换）或 `unsure`。照锚认出来是准的、推的，反过来从现在认回去也是它，换完再解析一遍外面的一样没变，才换；不然都是 `unsure`。
 
 **框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 

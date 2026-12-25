@@ -22,5 +22,11 @@ body { overflow: hidden; background: var(--hp-page); -webkit-text-size-adjust: 1
 /* 没写底色的网页当它是白的：浏览器里就是这样，深色界面里也不变。 */
 .hp-page { position: relative; width: 100%; height: 100%; margin: 0 auto; background: #ffffff; color-scheme: light; }
 /* 正在指：点下去不是在用网页。边画在网页上面，不占地方，也不接点按。 */
-.hp-page[data-pointing]::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--hp-accent); pointer-events: none; }
+.hp-page:is([data-pointing], [data-comparing])::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--hp-accent); pointer-events: none; }
 .hp-over { position: absolute; inset: 0; pointer-events: none; }
+/* 这一版读不出来：盖住画面，别让人以为眼前的就是那一版。 */
+.hp-note { position: absolute; inset: 0; z-index: 1; margin: 0; display: grid; place-content: center; padding: 24px; text-align: center; font-size: 14px; color: var(--coda-muted-foreground, #6b6b66); background: var(--hp-page); }
+.hp-note[hidden], .hp-notice[hidden] { display: none; }
+/* 外框的 `notice` 来之前先顶着（chrome/bottom.ts）。 */
+.hp-notice { position: absolute; left: 50%; bottom: 72px; z-index: 2; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 6px 12px; transform: translateX(-50%); border-radius: 10px; font-size: 13px; color: var(--coda-foreground, #24241f); background: var(--hp-page); box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 4px 16px rgb(0 0 0 / .16); }
+.hp-notice button { min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; font: inherit; color: var(--hp-accent); background: transparent; }

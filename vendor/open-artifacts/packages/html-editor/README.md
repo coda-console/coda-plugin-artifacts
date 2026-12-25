@@ -10,10 +10,11 @@
 | --- | --- |
 | `page` | 网页那个框，`src/page.ts`。**只有它碰宿主的整页能力**，见下 |
 | `pointing` | `{ on, picked }`：点按归我们还是归网页、选中了哪一处。看旧版本、开着面板不是另一种状态，要停就 `point(false)` |
-| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`。`src/versions.ts` 交的 |
+| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`。`src/versions.ts` 交的。开着「和现在比」时点按、贴着选中的那一条（`chrome.selection`）归它，别的路这时不动这两样 |
 | `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
 | `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
 | `goto(anchor)` | 带人去某一处，说不出在哪是 `false` |
+| `chrome/mount.ts` 里的 `notices` | 一直留着的那一句：几路各按自己的名字放，只说最要紧的（`src/notices.ts`），不要自己调外框的 `notice` |
 | `notify`、`scope` | 底边一闪的一句；哪一份文件（记在这台设备上的东西按它分） |
 
 `page` 上常用的：
@@ -23,7 +24,8 @@
 - 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
 - `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。`ring(at, up)`、`reveal(at, { top, bottom })` 问一句答一句。
 - 位置都是页面坐标，那块地方变了大小、挪了，会按新的再告诉一次。
-- `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
+- `rewrite(edit)` 往文件里写一次整份，别处先改了会拿新的再问。
+- `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'link' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
 
 ## 测试台的步骤
 
