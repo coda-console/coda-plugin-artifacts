@@ -150,8 +150,8 @@ export const mountChrome: MountChrome = (options) => {
   let heard = 0;
   let saying = false;
   let news: News = { replies: 0, tune: 0 };
-  /** 批注、调整的清单都到手的时刻：在那之后再过一会儿，数才作准。 */
-  let readyAt: number | null = null;
+  /** 批注、调整的清单各自到手的时刻：在那之后再过一会儿，那一样的数才作准。 */
+  const readyAt: { replies: number | null; tune: number | null } = { replies: null, tune: null };
   const blocks = new Map<BlockId, Block>();
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
   let floating: { x: number; y: number } | null = null;
@@ -542,12 +542,18 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    // 两样里有一样没到手（刚打开、换了文件）：从头等，不拿没到手的 0、上一份的数来比。
-    if (counts?.comments.ready === false || counts?.tune?.ready === false) readyAt = null;
-    else if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
-      seenCounts = baseline(seenCounts, current, off, readyAt !== null && now() - readyAt >= SETTLE_MS);
+      // 没到手的（刚打开、换了文件、一直取不到）从头等，不拿它的 0、上一份的数来比；一样没到手不耽误另一样。
+      const settled = (half: 'replies' | 'tune', ready: boolean): boolean => {
+        const at = ready ? readyAt[half] ?? now() : null;
+        readyAt[half] = at;
+        return at !== null && now() - at >= SETTLE_MS;
+      };
+      seenCounts = baseline(seenCounts, current, off, {
+        replies: settled('replies', counts.comments.ready !== false && blocks.has('comments')),
+        tune: settled('tune', counts.tune !== null && counts.tune.ready !== false),
+      });
       news = off ? newsOf(seenCounts, current) : { replies: 0, tune: 0 };
     }
     const total = news.replies + news.tune;

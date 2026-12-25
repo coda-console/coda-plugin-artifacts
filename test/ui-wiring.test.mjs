@@ -695,15 +695,50 @@ test('收着重开、调整的清单来得比批注慢：早就有的两块不�
   p.chrome.destroy();
 });
 
+test('收着时回复和调整各等各的：调整的清单一直取不到，助手回了话照样说；晚到的不算新事，过一会儿新给的才算', async () => {
+  const p = tuckPage({ stored: true });
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 1600));
+  const words = () => !p.byId('news').hidden && p.byId('news').all.find((node) => node.className === 'cc-news-text').textContent;
+  const [never, two, three] = [{ count: 0, fresh: false, ready: false }, { count: 2, fresh: true, ready: true }, { count: 3, fresh: true, ready: true }];
+  const say = (replies, tune, ready = true) => p.chrome.assistant({ comments: { count: replies, replies, ready }, tune });
+  p.chrome.block('comments', { content: () => () => {} });
+  say(1, never);
+  await slow();
+  say(1, never);
+  assert.equal(words(), false);
+  say(2, never);
+  assert.equal(words(), '助手回了一句');
+  say(2, two);
+  assert.equal(words(), '助手回了一句', '这时才到手的两块不算进去');
+  await slow();
+  say(2, two);
+  say(2, three);
+  assert.equal(words(), '助手回了 1 句、给了 1 块调整');
+  p.chrome.destroy();
+  // 反过来：批注一直取不到，给了调整照样说；这一页还没接上「调整」（null）也是没到手。
+  const q = tuckPage({ stored: true });
+  const told = () => !q.byId('news').hidden && q.byId('news').all.find((node) => node.className === 'cc-news-text').textContent;
+  const give = (tune) => q.chrome.assistant({ comments: { count: 0, replies: 0, ready: false }, tune });
+  give(null);
+  await slow();
+  give(two);
+  assert.equal(told(), false, '刚接上，早就有的两块');
+  await slow();
+  give(two);
+  give(three);
+  assert.equal(told(), '助手给了一块新的调整');
+  q.chrome.destroy();
+});
+
 test('收着时来了新东西：细条变成一句，点它整套回来；过一会儿缩回细条带个点', async () => {
   const p = tuckPage({ stored: true });
   p.chrome.block('comments', { content: () => () => {} });
-  p.chrome.assistant({ comments: { count: 2, replies: 2 }, tune: null });
+  p.chrome.assistant({ comments: { count: 2, replies: 2 }, tune: { count: 0, fresh: false } });
   assert.equal(p.byId('news').hidden, true, '数还在长的时候不算新事');
   await new Promise((resolve) => setTimeout(resolve, 1600));
-  p.chrome.assistant({ comments: { count: 2, replies: 2 }, tune: null });
+  p.chrome.assistant({ comments: { count: 2, replies: 2 }, tune: { count: 0, fresh: false } });
   assert.equal(p.byId('news').hidden, true);
-  p.chrome.assistant({ comments: { count: 2, replies: 3 }, tune: null });
+  p.chrome.assistant({ comments: { count: 2, replies: 3 }, tune: { count: 0, fresh: false } });
   const words = () => p.byId('news').all.find((node) => node.className === 'cc-news-text').textContent;
   assert.deepEqual([p.byId('news').hidden, p.byId('show').hidden, words()], [false, true, '助手回了一句']);
   p.chrome.assistant({ comments: { count: 2, replies: 3 }, tune: { count: 1, fresh: true } });

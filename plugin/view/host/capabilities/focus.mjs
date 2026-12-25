@@ -4,6 +4,7 @@
 // - 看和报分开：动了当场就看一眼记下（一下里叫几次只看一次），报照上面的节奏。等到要报时才看，人取消了选中、转头去了聊天框，就和系统清掉的分不出了。
 // - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
 //   没有焦点时人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。按的时候有焦点的不算：没了焦点是人刚去了别处。
+//   反过来，系统可能先清掉选区、紧接着才说失焦（iPhone 上点聊天框，网页交出输入时是这个次序）：少掉之前人没在这一页按过、敲过，REST_MS 以内又失了焦，也不算。
 // - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
@@ -63,6 +64,8 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let count = 0;
   let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
   let pressed = -Infinity; // 上一次在这一页里按下或抬起，那一刻页面没有焦点；有焦点的不记
+  let acted = -Infinity; // 上一次在这一页里按下、抬起、敲键，不管有没有焦点
+  let dropped = null; // 有焦点时没人按、没人敲，选中的自己变少了：{ selected（少掉之前的）, at }
   const visible = () => shown && page?.visibilityState !== 'hidden';
 
   /** `now` 说的全在 `was` 里：没有比它多出什么。 */
@@ -71,8 +74,14 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     const now = look?.() ?? null;
     if (!now) return;
     const { seeing = null, selected = null, old = null, trying = null } = now;
-    const away = page?.hasFocus?.() === false && performance.now() - pressed > PRESS_MS;
-    const next = { seeing, selected: away && within(selected, last?.selected) ? last.selected : selected, old, trying };
+    const at = performance.now();
+    const away = page?.hasFocus?.() === false && at - pressed > PRESS_MS;
+    if (dropped && at - dropped.at > REST_MS) dropped = null;
+    const before = dropped?.selected ?? last?.selected;
+    const kept = within(selected, before);
+    if (away || !kept) dropped = null;
+    else if (!dropped && at - acted > PRESS_MS && JSON.stringify(selected) !== JSON.stringify(before)) dropped = { selected: before, at };
+    const next = { seeing, selected: away && kept ? before : selected, old, trying };
     if (JSON.stringify(next) === JSON.stringify(last)) return;
     last = next;
     changedAt = performance.now();
@@ -131,8 +140,14 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   };
   const seen = () => void (look && flush());
   page?.addEventListener?.('visibilitychange', seen, { signal });
-  for (const type of ['pointerdown', 'pointerup']) page?.addEventListener?.(type, () => (pressed = page.hasFocus?.() === false ? performance.now() : -Infinity), { signal, capture: true });
-  page?.defaultView?.addEventListener('focus', moved, { signal });
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) {
+    page?.addEventListener?.(type, () => {
+      acted = performance.now();
+      dropped = null;
+      if (type !== 'keydown') pressed = page.hasFocus?.() === false ? acted : -Infinity;
+    }, { signal, capture: true });
+  }
+  for (const type of ['focus', 'blur']) page?.defaultView?.addEventListener(type, moved, { signal });
   const offShown = coda?.on?.('visibility', (value) => {
     shown = value !== false && value?.visible !== false;
     seen();

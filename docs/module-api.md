@@ -1653,7 +1653,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 编辑器怎么接
 
-宿主给编辑器一份 `focus` 能力（`plugin/view/host/capabilities/focus.mjs`，各种格式同一份；类型是 `runtime` 里的 `FocusCapability`）。多久报一次、失焦时留着刚才选的（没有焦点时在这一页按下或抬起、500 毫秒内变的除外，那是人点的）、太长时截短、断线重报、取来指着的、收掉没告诉成再说一次，都在它里面。一个编辑器交这几样：
+宿主给编辑器一份 `focus` 能力（`plugin/view/host/capabilities/focus.mjs`，各种格式同一份；类型是 `runtime` 里的 `FocusCapability`）。多久报一次、失焦时留着刚才选的（没有焦点时在这一页按下或抬起、500 毫秒内变的除外，那是人点的；没人按、没人敲就少了、300 毫秒内跟着失焦的，也算系统清的）、太长时截短、断线重报、取来指着的、收掉没告诉成再说一次，都在它里面。一个编辑器交这几样：
 
 **一、现在看着哪**：`focus.watch(look)`，回答 `{ moved, stop }`。`look()` 当场算，还没画出来回答 `null`：
 
