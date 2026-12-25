@@ -126,7 +126,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     const spot = (rect as { spot?: Placed['spot'] }).spot;
     return { ...rect, x: rect.x + box.x, y: rect.y + box.y, ...(spot ? { spot: { ...spot, x: spot.x + box.x, y: spot.y + box.y } } : {}) };
   };
-  /** 两种问话都是框里按先后答。 */
+  /** 两种问话都是框里按先后答，框换掉时没答的由宿主补一句没有：每问必有一答，所以等不及的也留着位置。 */
   const rings: ((answer: { at: Described; up: number; more: boolean; shown: PageShown } | null) => void)[] = [];
   const reveals: ((ok: boolean) => void)[] = [];
   /** 选中的、各路要跟的，现在在哪。 */
@@ -154,7 +154,6 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     }
     if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
     if (message.kind === 'revealed') return reveals.shift()?.(message.ok);
-    if (message.kind === 'ready') for (const done of reveals.splice(0)) done(false); // 换了一个框，上一个不会再答
     tell('heard', { message, shown });
   }
 
@@ -225,10 +224,12 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       done(null);
     }),
     reveal: (at, covered) => new Promise((done) => {
-      const drop = (): boolean => reveals.includes(done) && reveals.splice(reveals.indexOf(done), 1).length > 0;
       reveals.push(done);
-      if (!ask({ kind: 'reveal', at, ...covered }) && drop()) return done(false);
-      setTimeout(() => drop() && done(false), REVEAL_MS);
+      if (!ask({ kind: 'reveal', at, ...covered })) {
+        reveals.splice(reveals.indexOf(done), 1);
+        return done(false);
+      }
+      setTimeout(() => done(false), REVEAL_MS);
     }),
     onPage,
     on(kind, listener) {

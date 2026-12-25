@@ -53,6 +53,7 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
         one.heard.push(message);
         if (message.kind === 'settle') one.base = one.text;
         if (message.kind === 'ring') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'ring', at: { n: message.at.n }, up: message.up, more: true }), 5);
+        if (message.kind === 'reveal') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'revealed', ok: true }), 5);
         if (message.kind !== 'patch') return;
         const next = message.changes[0] ?? one.base;
         const ok = rules.patched?.(next) ?? true;
@@ -81,13 +82,13 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
     remove() {},
   });
   const page = connectPage({ id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
-  const states = [], shown = [], heard = [], rings = [], linked = [];
+  const states = [], shown = [], heard = [], rings = [], reveals = [], linked = [];
   const event = (type, text) => (type === 'snapshot'
     ? { type, seq: 1, documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, changes: { 'text/body': { text } }, hashes: {} });
-  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), linked: (href) => linked.push(href), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
+  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), linked: (href) => linked.push(href), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); if (message.kind === 'revealed') reveals.push(message.ok); } });
   page.take(event('snapshot', first));
   return {
-    view, page, pass, module, states, shown, heard, rings, linked, all, stills, versions, rules, timers,
+    view, page, pass, module, states, shown, heard, rings, reveals, linked, all, stills, versions, rules, timers,
     write(text) { file = text; versions.push(text); page.take(event('change', text)); return versions.length - 1; },
     file: () => file,
     front: () => all.find((one) => one.seen),
@@ -346,6 +347,21 @@ test('问大一圈：答了原样转；没答就整页重来、停下的，补�
   assert.deepEqual(w.rings, []);
 });
 
+test('滚过去也是每问必有一答：换掉时没答的补一句没有，一换上来就问的不算到上一个头上', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  const go = () => w.view.hand.say({ kind: 'reveal', at: { n: 0 } });
+  w.write('b/1');
+  await w.pass(18);
+  go();
+  await w.pass(3);
+  assert.deepEqual([w.front().text, w.reveals.splice(0)], ['b/1', [false]]);
+  go();
+  w.front().says({ kind: 'ready' });
+  await w.pass(10);
+  assert.deepEqual(w.reveals, [true]);
+});
+
 test('指着、点在哪、是不是空处、画面上是哪一份：整页重来以后一字不差地再说一遍', async () => {
   const w = world('a/1');
   await w.pass(100);
@@ -389,9 +405,9 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     let [trial, old, asked, self] = [null, null, false, null];
     const goal = () => (old === null ? w.file() : w.versions[old]);
     const log = [];
-    let asks = 0;
+    let [asks, goes] = [0, 0];
     for (let step = 0; step < 25; step += 1) {
-      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'ring', 'ring']);
+      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'ring', 'ring', 'reveal']);
       log.push(what);
       const before = goal();
       if (what === 'write') w.write(text());
@@ -404,6 +420,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
       else if (what === 'again') { w.view.again(); asked = false; self = null; }
       else if (what === 'leave' && w.front() && w.view.state().how === 'running') { w.front().on.stop('navigated'); if (w.view.state().how === 'stopped') self = goal(); else assert.ok(w.view.state().how !== 'running', `${seed}`); } // 新的一个已经在起了就接着起
       else if (what === 'ring' && w.view.hand.say({ kind: 'ring', at: { n: 0 }, up: asks })) asks += 1;
+      else if (what === 'reveal' && w.view.hand.say({ kind: 'reveal', at: { n: 0 } })) goes += 1;
       if (trial === w.file()) trial = null;
       if (self !== null && goal() !== before && goal() !== self) self = null;
       if (random() < 0.7) await w.pass(pick([0, 3, 10, 30, 200, 3000]));
@@ -414,6 +431,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     await w.pass(120_000);
     const about = `${seed}：${log.join(' ')}`;
     assert.deepEqual(w.rings.map(({ up }) => up), Array.from({ length: asks }, (_, n) => n), about); // 每问一答，按先后
+    assert.equal(w.reveals.length, goes, about);
     if (asked || self !== null) {
       assert.deepEqual([w.view.state().how, w.all.length, w.stills], ['stopped', 0, [goal()]], about);
       continue;

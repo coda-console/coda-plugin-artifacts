@@ -105,7 +105,7 @@ export function connectPage({
    * - `changed(state)`：现在什么样变了（见 state）；
    * - `shown({ text, version?, trial })`：画面换成了另一份（当场换的、整页重来的都算），编号跟着这一份的文字走；
    * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）。
-   *   问一句答一句的 `ring`：框撤下、换掉时还没答的，由这里补一句 `at: null`，不会一直等着；
+   *   问一句答一句的 `ring`、`reveal`：框撤下、换掉时还没答的，由这里补一句没有，不会一直等着；
    * - `linked(href)`：人点了不是网址的链接（旁边的文件、`mailto:`），原样；去哪开由外壳定；
    * - `failed(error)`：链接打不开。
    */
@@ -166,7 +166,8 @@ export function connectPage({
     function take(one, message) {
       if (message?.kind === 'patched') return answered(one, message);
       if (one === front) {
-        if (message?.kind === 'ring') one.rings.shift(); // 框里按问的先后答
+        const asked = one.asks.findIndex(({ kind }) => kind === message?.kind); // 框里按问的先后答
+        if (asked >= 0) one.asks.splice(asked, 1);
         heard(message, about(one));
       }
       else if (one === back && one.waiting.length < WAITING) one.waiting.push(message);
@@ -182,11 +183,11 @@ export function connectPage({
       starter.drop(one.id);
       one.frame?.close();
       one.frame = null;
-      for (const up of one.rings.splice(0)) heard({ kind: 'ring', at: null, up, more: false }, about(one));
+      for (const none of one.asks.splice(0)) heard(none, about(one));
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [] };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [] };
       back = mine;
       if (front) spots = await front.frame.spots();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -414,7 +415,9 @@ export function connectPage({
         say(message) {
           if (message.kind === 'patch' || message.kind === 'settle') throw new Error('换内容用 trial、look，不直接对框里说');
           if (!front?.say) return false;
-          if (message.kind === 'ring') front.rings.push(message.up); // 先记下：框当场就答
+          // 没答就撤下时替它说的那一句，先记下：框当场就答
+          if (message.kind === 'ring') front.asks.push({ kind: 'ring', at: null, up: message.up, more: false });
+          if (message.kind === 'reveal') front.asks.push({ kind: 'revealed', ok: false });
           front.say(message);
           return true;
         },

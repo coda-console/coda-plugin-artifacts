@@ -561,7 +561,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `trial(整份文字或 null)` | 试着看看、不试了。采纳写进文件以后不用另说 |
 | `look(版本或 null)`、`old()` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found`。`old()` 是在看的那一版 `{ version, text }`，在看现在的是 `null` |
 | `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算（批注用 `targetOf(shown.text, location)`，点在哪、是不是空处、`seen` 那几项都带着，原样交给框）。`null` 是以后不用再说。指着（`point`）也用它说：整页重来以后还在指 |
-| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。都照 `inside-talk.ts` 的形状原样转，这一层不管有哪几种；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
+| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。都照 `inside-talk.ts` 的形状原样转，这一层不管有哪几种；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`，滚过去的 `reveal` 一样，补的是 `{ kind: 'revealed', ok: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
 | `detach()` | 撤下来 |
 
 在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走、叫某个 `id` 的在哪，和看旧版本用的 `compare`、`partAt`、`putBack`，见第 10 节）和 `rewrite(edit)`。

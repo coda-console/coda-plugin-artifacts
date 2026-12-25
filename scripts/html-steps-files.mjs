@@ -102,11 +102,11 @@ export function steps(h) {
       id: 'files-restore', title: '恢复这一样：只换回这一样，别处一个字节不动，画面还在那一版',
       async run() {
         const { name, now } = await comparing();
-        await h.shot('恢复这一样');
         await click(review('restore-part'));
         const want = now.replace('午餐、步道和一杯咖啡', '午餐和一段步道');
         await until('写进去了', async () => (await h.disk(name)) === want);
         await says('恢复了这一样');
+        await h.shot('恢复这一样');
         assert.notEqual(await viewing(), null);
         await until('不一样的少了一处', async () => ((await each(review('which')))[0] ?? '').endsWith('/1'));
         await click(review('leave'));
@@ -277,6 +277,7 @@ export function steps(h) {
         await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)}`));
         await h.running();
         await until('滚到那一处', () => inside("(() => { const r = document.getElementById('far').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"));
+        assert.equal((await run('document.body.innerText')).includes('没找到那一处'), false);
         await until('有 ‹', async () => (await each('.ca-chrome [data-action="back"]')).length === 1);
         await h.shot('从旁边的网页退回');
         await click('.ca-chrome [data-action="back"]');

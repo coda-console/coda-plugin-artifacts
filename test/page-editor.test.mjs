@@ -115,6 +115,22 @@ test('放第二次换掉第一次的；第一次留下的 again、stop 不再管
   assert.deepEqual(w.hands.marks({ text: '甲' }).marks.map(({ at }) => at.n), [2]);
 });
 
+test('滚过去：刚换上来就问，紧跟着补来的「准备好了」不把它作废；等不及的那一句，迟到的回答不算到下一句头上', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = world();
+  const first = w.page.reveal({ n: 1 });
+  w.says({ kind: 'ready' });
+  w.says({ kind: 'revealed', ok: true });
+  assert.equal(await first, true);
+  const late = w.page.reveal({ n: 2 });
+  t.mock.timers.tick(2000);
+  assert.equal(await late, false);
+  const next = w.page.reveal({ n: 3 });
+  w.says({ kind: 'revealed', ok: true });
+  w.says({ kind: 'revealed', ok: false });
+  assert.equal(await next, false);
+});
+
 test('文件变了带着上一份；没有在跑的框时选中的位置当场没了；关了以后都不再听', async () => {
   const w = world();
   const files = [];
