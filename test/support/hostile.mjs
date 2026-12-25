@@ -1,5 +1,5 @@
 // 特意写坏的网页（html-hostile.test.mjs 的两张表）：坏样子 × 吃网页原文的入口。
-// 直接跑是子进程：`node hostile.mjs <样子> <字数> <从第几个入口起> [不跑的入口,…]`，一个入口量完打一行 JSON。每一格量的是 CPU 时间，和机器忙不忙关系不大；
+// 直接跑是子进程：`node hostile.mjs <样子> <字数> <从第几个入口起> [不跑的入口,…] [no-unit]`，一个入口量完打一行 JSON。每一格量的是 CPU 时间，和机器忙不忙关系不大；
 // 卡住不回的由外面掐掉，所以一条会指数回溯的正则也只红一格。
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -29,7 +29,7 @@ const PLAIN = '一份正常的小网页';
 export const SHAPES = {
   [PLAIN]: () => '<h1>标题</h1><p>立即购买，随时能退。</p>',
   '没写完的标签一长串': after('', '<a '),
-  '选择框里的和后面的格式标签各不一样': (n) => `<select>${numbered(n / 2, (i) => `<b a=${i}>`)}</select>${fill(n / 2, '<b></b>')}`,
+  '选择框里的和后面的格式标签各不一样': (n) => `<select>${fill(n / 2, '<b></b>')}</select>${numbered(n / 2, (i) => `<b a=${i}></b>`)}`,
   '很长的外层选择器里套几万条规则': (n) => `<style>${'a'.repeat(n / 2)}{${fill(n / 2, 'b{c:d}')}}</style>`,
   '颜色混合层层套着': (n) => `<style>.card{color:${fill(n * 0.6, 'color-mix(in srgb,')}red${fill(n * 0.4, ',red)')}}</style>`,
   '渐变层层套着': (n) => `<style>.card{background:${fill(n * 0.9, 'linear-gradient(')}red${fill(n * 0.1, ')')}}</style>`,
@@ -62,6 +62,8 @@ export const SHAPES = {
   '同一个变量定义几万次': (n) => `<style>:root{${fill(n / 2, '--a:1px;')}}${fill(n / 2, 'a{padding:var(--a)}')}</style>`,
   '变量首尾相接': (n) => `<style>:root{--a:var(--v0);${numbered(n, (i) => `--v${i}:var(--v${i + 1});`)}}a{padding:var(--a);color:var(--a);background:#fff}</style>`,
   '变量层层引两次': (n) => `<style>:root{--a:var(--v0) var(--v0);${numbered(n, (i) => `--v${i}:var(--v${i + 1}) var(--v${i + 1});`)}}a{padding:var(--a);color:var(--a)}</style>`,
+  // 链比往里走的上限短：每层引两次，不设长度的顶就是两千多万份。和大小无关。
+  '二十四层变量各引两次': () => `<style>:root{${Array.from({ length: 24 }, (_, i) => `--v${i}:var(--v${i + 1}) var(--v${i + 1});`).join('')}--v24:1px}a{padding:var(--v0);color:var(--v0)}</style><a>链</a>`,
   'style 属性里成片实体': (n) => `<p style="${fill(n, 'a:&amp;;')}">x</p>`,
   'style 属性里一串注释': (n) => `<p style="--a${fill(n, '/**/')}x">x</p>`,
   '上万层嵌套': after('', '<div>'),
@@ -203,7 +205,7 @@ export function textOf(shape, size) {
 }
 
 /** 固定的一段活（切字、记表、算哈希）这台机器现在要几毫秒 CPU：限时照它放宽，跑在省电核上、机器很挤时一样的代码要慢几倍。 */
-function unit() {
+export function unit() {
   const once = () => {
     const began = process.cpuUsage();
     const seen = new Map();
@@ -219,13 +221,13 @@ function unit() {
   return Math.min(once(), once(), once(), once(), once());
 }
 
-async function run(shape, size, from, skip) {
+async function run(shape, size, from, skip, timed) {
   const names = { page: 'html/page.mjs', stamp: 'html/stamp.mjs', core: 'oa/board-core.mjs', folds: 'folds.mjs', heavy: 'html/folds.mjs', title: 'html/title.mjs', why: 'html/why.mjs', kit: 'proposal/kits/html.mjs', patch: 'html/patch.mjs', diff: 'text/diff.mjs', format: 'formats/html.mjs', words: 'html/words.mjs', anchor: 'html/anchor.mjs', say: 'html/say.mjs' };
   const m = Object.fromEntries(await Promise.all(Object.entries(names).map(async ([name, path]) => [name, await load(path)])));
   const text = textOf(shape, size);
   const ctx = { m, text, styled: text.replace('color: red', 'color: blue'), worded: text.replace('立即购买</div>', '马上下单</div>').replaceAll('里头的字', '换过的字') };
   const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
-  print({ ready: true, unit: unit() });
+  print({ ready: true, unit: timed ? unit() : 0 });
   for (const [name, work] of Object.entries(ENTRIES).slice(from)) {
     if (skip.has(name)) {
       print({ name, ms: 0 });
@@ -247,4 +249,4 @@ async function run(shape, size, from, skip) {
   process.stdout.write('', () => process.exit(0));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) await run(process.argv[2], Number(process.argv[3]), Number(process.argv[4] ?? 0), new Set((process.argv[5] ?? '').split(',')));
+if (import.meta.url === pathToFileURL(process.argv[1]).href) await run(process.argv[2], Number(process.argv[3]), Number(process.argv[4] ?? 0), new Set((process.argv[5] ?? '').split(',')), process.argv[6] !== 'no-unit');
