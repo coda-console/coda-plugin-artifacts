@@ -514,8 +514,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /cards/start` | `{ file, card, version?, run, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页，手里那份的指纹是 `key`（看旧版本时带 `version`）；`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问 |
-| `POST /cards/watch` | `{ run, watching }`：现在在观察哪几张，空的就是划掉 | `{}` |
+| `POST /cards/start` | `{ file, card, version?, run, turn, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页，手里那份的指纹是 `key`（看旧版本时带 `version`）；`turn` 是这一页说到第几句，`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问；`{ go: false, late: true }` 这一句晚到了，后面的已经记下，什么也没动 |
+| `POST /cards/watch` | `{ run, turn, watching }`：现在在观察哪几张，空的就是划掉 | `{}`，晚到了也是，不写 |
 | `POST /cards/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
 | `GET /cards/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
 | `GET /files/<编号>/cards/<元素>/<指纹>/index.html` | 框来取现在的这一份。只有地址，没有请求头和请求体 | `text/html; charset=utf-8`，`no-store`。现在那一份的指纹不是它：404，不带内容 |
@@ -526,10 +526,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 网页存下的状态、这一次的编号，页面写在框的 `name` 上，引导脚本一开始读走、清掉。
 - 哪个文档里有网页、加哪句样式，由格式适配器的 `page` 说（`lib/formats/index.mjs`），`pages.mjs` 不认识白板。
 - `run` 是每一页随机的编号，`key` 是网页内容的指纹，都是 8～32 个小写字母或数字，不合的报 `invalid`。内容改过算新的一张，抄到别的白板上也认得。写不进盘报 `unavailable`，卡片先不跑、自己再试，白板照常打开。
-- 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
+- 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, turn, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
 - 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死。
 - 给了地址却起不来，不算卡住：框载入完了没有话（404），再起跑两次；4 秒没有动静（页面换了机器，客户端不认原来的地址，框一声不响），重新要一次地址，再没有就让框留着等，晚来了照样算。每次起跑都是新的框、新的地址。
 - 问能不能跑、连同向客户端要地址，一共最多等 10 秒。到时间这一次作废：说「后台没回应」，隔一会儿再试，后面的卡片接着起跑。过了头才来的 `{ go: true }` 不用它的地址，再报一次 `watch` 把那一笔划掉。
+- 不等了的那一句可能还在路上，比后面的晚到。所以 `start`、`watch` 共用一个从 1 往上加的 `turn`，那一行记着它是第几句记下的，不比它大的不写：不然前一张的登记会盖掉正在起跑的那张，卡死了怪到没跑过的头上，真卡死的又放行一次。那一行划掉以后，说到第几句只记在内存里（最近 200 页），模块重启就忘了：这时才到的早话会多记一笔，那张网页多拦一次。`turn` 不是正整数报 `invalid`。
 - 框里说人点了网上的链接，页面自己再核对一遍才交给系统的浏览器：浏览器也说人刚动过手（`navigator.userActivation.isActive`，动一次手管 5 秒，动在白板上的也算），离上一次打开够 1 秒，几张卡片共用。网页的脚本碰不到引导脚本的口子，这一道是防它万一碰到。
 - 引导脚本在口子的回调里只回心跳、记进出；会碰到网页代码的（问还是不是原来那一页）等回调完了再做。回调一完浏览器先跑微任务，那时 `window.event` 还是口子的事件，网页在自查的那一下排个微任务，就能从它身上拿到口子（Chrome、WebKit 都量过）。
 - 框又响一次 `load` 不等于网页走了：WebKit 里滚到 `#…`、跳走被客户端拦下都会响。先经口子问一声，5 秒里没人答才当它走了、停掉。

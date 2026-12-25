@@ -107,7 +107,7 @@ export function createCapabilities({ id, session, signal, target = () => session
     cards: {
       frames: framesOf(globalThis.window?.coda),
       /**
-       * `request`：{ card, version?, run, key, watching, force? }。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。
+       * `request`：{ card, version?, run, turn, key, watching, force? }。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。
        * `over()`：编辑器等过了头，不用再要地址；答案照给，它好把模块记的那一笔划掉。
        */
       async start(request, over = () => false) {

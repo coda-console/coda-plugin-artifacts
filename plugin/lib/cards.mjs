@@ -2,10 +2,12 @@
 // 所以真的要跑之前先在这里记一笔，写进盘了才跑；稳定几秒后划掉。下次打开看到没划掉的，先不跑，等人点「仍要运行」。
 //
 // 存在状态目录的 cards.json（不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
-// { v: 1, runs: { <页面编号>: { at, starting, watching } }, stuck: { <指纹>: <时间> } }
+// { v: 1, runs: { <页面编号>: { at, turn, starting, watching } }, stuck: { <指纹>: <时间> } }
 // - 指纹是网页内容的哈希，页面算好交来：内容改过就算新的一张，同一份内容放到别的白板上也认得。不记内容、标题、文件。
 // - 每一页有自己的编号，只改自己那一行：几块板、几台设备同时开着互不相盖。
 // - 一页一张一张地起跑：starting 是正在起跑的那张，watching 是起来了、还在观察的几张。页面卡死时怪正在起跑的，没有才怪在观察的几张。
+// - 页面等一句话最多等十秒（frame/start.ts 的 ASK_MS），不等了就接着说下一句，前一句可能还在路上、晚到。turn 是这一行记的是它说的第几句：
+//   晚到的早话不算，不然会盖掉正在起跑的那张，卡死了怪到没跑过的头上，真卡死的又放行一次。那一行划掉以后，说到第几句记在内存里。
 // - 页面关掉时来不及自己划：它的最后一句话到不了这里（客户端当场拆掉页面）。所以观察期间它隔一会儿报一声到（pulse，只记在内存里），
 //   另挂着一条连接（hold）；连接断开时刚报过到的，是好好关掉的，划掉；早就没声了的，是卡死以后被关掉的，当场转成 stuck。
 // - 连接没断、也没挂上的，一行超过 GRACE_MS 没动静就是那一页卡死了（或整个没了，没来得及划掉），转成 stuck。没到时间的别页的不下结论，让问的人等一会儿再问。
@@ -26,7 +28,8 @@ const KEY = /^[0-9a-z]{8,32}$/;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isKey = (value) => typeof value === 'string' && KEY.test(value);
-const runOk = (one) => isObject(one) && Number.isFinite(one.at) && (one.starting === null || isKey(one.starting)) && Array.isArray(one.watching) && one.watching.every(isKey);
+const isTurn = (value) => Number.isSafeInteger(value) && value > 0;
+const runOk = (one) => isObject(one) && Number.isFinite(one.at) && isTurn(one.turn) && (one.starting === null || isKey(one.starting)) && Array.isArray(one.watching) && one.watching.every(isKey);
 const kept = (value, ok) => new Map(Object.entries(isObject(value) ? value : {}).filter(([key, one]) => isKey(key) && ok(one)));
 
 /** `now`：测试用的钟。 */
@@ -35,10 +38,18 @@ export function createCards({ state, now = () => Date.now() }) {
   let queue = Promise.resolve();
   const pulses = new Map(); // 页面编号 → 最近一次报到
   const heard = (run, { at }) => Math.max(at, pulses.get(run) ?? 0);
+  const ended = new Map(); // 页面编号 → 它那一行划掉时说到第几句
+  /** 划掉 `run` 那一行。回答原来有没有。 */
+  const strike = ({ runs }, run, turn = runs.get(run).turn) => {
+    ended.delete(run);
+    ended.set(run, turn);
+    if (ended.size > MOST) ended.delete(ended.keys().next().value);
+    return runs.delete(run);
+  };
   const blame = (book, run) => {
     const one = book.runs.get(run);
     for (const key of one.starting ? [one.starting] : one.watching) book.stuck.set(key, one.at);
-    book.runs.delete(run);
+    strike(book, run);
   };
 
   async function read() {
@@ -79,6 +90,11 @@ export function createCards({ state, now = () => Date.now() }) {
   const check = (run, keys) => {
     if (!isKey(run) || !keys.every(isKey)) throw new BufferError('invalid', '页面编号、网页的指纹应为 8～32 个小写字母或数字');
   };
+  /** `run` 说的第 `turn` 句是不是晚到了：记下的已经是后面的话。 */
+  const late = ({ runs }, run, turn) => turn <= (runs.get(run)?.turn ?? ended.get(run) ?? 0);
+  const checkTurn = (turn) => {
+    if (!isTurn(turn)) throw new BufferError('invalid', 'turn 应为从 1 往上加的序号');
+  };
   const listOf = (watching) => {
     if (!Array.isArray(watching) || watching.length > MOST) throw new BufferError('invalid', `watching 应为最多 ${MOST} 个指纹`);
     return watching;
@@ -86,28 +102,34 @@ export function createCards({ state, now = () => Date.now() }) {
 
   return {
     /**
-     * 页面 `run` 要跑指纹为 `key` 的卡片，`watching` 是它还在观察的几张。`force`：人点了「仍要运行」。
-     * 回答 { go: true }（已经写进盘，可以跑）、{ go: false }（上次没跑完，先别跑），或 { go: false, wait }（别的页正在起跑它，过这么多毫秒再问）。
+     * 页面 `run` 要跑指纹为 `key` 的卡片，这是它说的第 `turn` 句，`watching` 是它还在观察的几张。`force`：人点了「仍要运行」。
+     * 回答 { go: true }（已经写进盘，可以跑）、{ go: false }（上次没跑完，先别跑）、{ go: false, wait }（别的页正在起跑它，过这么多毫秒再问），
+     * 或 { go: false, late: true }（晚到了，什么也没动）。
      */
-    async start({ run, key, watching = [], force = false }) {
+    async start({ run, turn, key, watching = [], force = false }) {
       check(run, [key, ...listOf(watching)]);
-      return inTurn(({ runs, stuck }) => {
+      checkTurn(turn);
+      return inTurn((book) => {
+        const { runs, stuck } = book;
+        if (late(book, run, turn)) return { value: { go: false, late: true } };
         if (!force) {
           if (stuck.has(key)) return { value: { go: false } };
           const others = [...runs].filter(([id, one]) => id !== run && (one.starting ? one.starting === key : one.watching.includes(key)));
           if (others.length > 0) return { value: { go: false, wait: Math.max(...others.map(([id, one]) => heard(id, one) + GRACE_MS - now())) } };
         }
         stuck.delete(key);
-        runs.set(run, { at: now(), starting: key, watching });
+        runs.set(run, { at: now(), turn, starting: key, watching });
         return { value: { go: true }, changed: true };
       });
     },
-    /** 页面 `run` 现在在观察哪几张；一张都没有就把它那一行划掉。 */
-    async watch({ run, watching = [] }) {
+    /** 页面 `run` 现在在观察哪几张；一张都没有就把它那一行划掉。第 `turn` 句，晚到了就不算。 */
+    async watch({ run, turn, watching = [] }) {
       check(run, listOf(watching));
-      return inTurn(({ runs }) => {
-        if (watching.length > 0) runs.set(run, { at: now(), starting: null, watching });
-        else if (!runs.delete(run)) return { value: {} };
+      checkTurn(turn);
+      return inTurn((book) => {
+        if (late(book, run, turn)) return { value: {} };
+        if (watching.length > 0) book.runs.set(run, { at: now(), turn, starting: null, watching });
+        else if (!strike(book, run, turn)) return { value: {} };
         return { value: {}, changed: true };
       });
     },
@@ -123,7 +145,7 @@ export function createCards({ state, now = () => Date.now() }) {
       return inTurn((book) => {
         const one = book.runs.get(run);
         if (!one) return { value: {} };
-        if (now() - heard(run, one) < ALIVE_MS) book.runs.delete(run);
+        if (now() - heard(run, one) < ALIVE_MS) strike(book, run);
         else blame(book, run);
         return { value: {}, changed: true };
       });
