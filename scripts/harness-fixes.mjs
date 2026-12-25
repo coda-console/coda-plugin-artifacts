@@ -1,12 +1,13 @@
 // 白板上原来「看着能用、其实坏着」的几处（harness.mjs 的一部分，两种跑法都做）：网页链接经宿主打开、「复制链接」只拷
 // #element=<编号>、视频收不进来、表情贴纸不取外网的图。
 // 单独跑：HARNESS_ONLY=fix node scripts/harness.mjs [--ios]。给了 HARNESS_SHOTS_DIR 才逐张截图。
-import { writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const FIXES_CHECKS = ['fix-link', 'fix-copy', 'fix-video'];
+export const FIXES_CHECKS = ['fix-link', 'fix-link-kinds', 'fix-copy', 'fix-video'];
 
 const BOARD = 'fixes.board.json';
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGNoOPD/PzJmIF0AANZ+M+E/zPHJAAAAAElFTkSuQmCC';
@@ -167,6 +168,88 @@ export async function fixesChecks(h) {
     await until('说打不开', async () => (await titleSays('打不开这个链接')) && titleSays('系统没有接这个地址'), 4000);
     await shot(`链接-打不开-${kind}`);
     return `${said.join('、')}都交给了宿主；板内链接跳过去；打不开时有提示`;
+  });
+
+  const KINDS = 'kinds.board.json';
+  const THREAD = 'coda://threads/00000000-0000-4000-8000-000000000001';
+  await step('fix-link-kinds', '各类链接：Coda 地址交给客户端、邮箱复制、文件在本页换过去或交给打开方式，能退回；走出工作目录的说打不开', async () => {
+    const link = (id, y, href, title) => ({ type: 'link', id, x: 0, y, href, title });
+    const board = (items) => JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '各类链接', items });
+    await writeFile(join(h.WORKSPACE, KINDS), board([
+      link('K1', 0, THREAD, '那个会话'), link('K2', 100, 'mailto:someone@example.com', '邮箱'), link('K3', 200, 'docs/plan.md#结论', '计划'),
+      link('K4', 300, 'docs/x.pdf#L3', '别的文件'), note('N1', 360, 0, '[看计划](docs/plan.md)'), note('N2', 360, 140, '[外面](../x.md)'),
+      link('K5', 400, 'other.board.json#element=far', '另一块板'),
+    ]));
+    await mkdir(join(h.WORKSPACE, 'docs'), { recursive: true });
+    await writeFile(join(h.WORKSPACE, 'docs', 'plan.md'), `# 计划\n\n${'铺开的一段。\n\n'.repeat(30)}## 结论\n\n甲\n\n${'铺开的一段。\n\n'.repeat(30)}`);
+    await writeFile(join(h.WORKSPACE, 'docs', 'x.pdf'), 'x');
+    await writeFile(join(h.WORKSPACE, 'other.board.json'), board([note('near', 0, 0, '这张'), note('far', 2400, 1600, '远处那张')]));
+    const nowAt = (path) => until(`换到 ${path}`, async () => (await ev(`document.querySelector('.ca-path').textContent`)) === path, 20_000);
+    const boardUp = () => until('白板画出来', () => ev(`document.querySelectorAll('#root [data-wb-id]').length > 0 && !document.querySelector('#root [data-wb-veil]')`), 20_000);
+    const home = async () => { await go(KINDS); await nowAt(KINDS); await boardUp(); await h.key('0', 'Digit0', 48, MOD); await settled(); };
+    await home();
+    const card = (id) => `${node(id)} .al-face`;
+    await opens('点会话卡', THREAD, async () => tap(await spot(card('K1'), 0.4)));
+    const pdf = `${pathToFileURL(await realpath(join(h.WORKSPACE, 'docs', 'x.pdf'))).href}#L3`;
+    await opens('点别的文件卡', pdf, async () => tap(await spot(card('K4'), 0.4)));
+    const copies = bridgeCopies.length;
+    const count = bridgeOpens.length;
+    await sleep(800);
+    await tap(await spot(card('K2'), 0.4));
+    await until('复制了邮箱', async () => bridgeCopies.length > copies && titleSays('已复制邮箱'), 4000);
+    must(bridgeCopies.at(-1) === 'someone@example.com' && bridgeOpens.length === count, '邮箱只复制', [bridgeCopies.at(-1), bridgeOpens.slice(count)]);
+    // 走出工作目录的：不交给宿主，出来的卡写着打不开。
+    await sleep(800);
+    await tap(await spot(`${node('N2')} a`));
+    await sleep(900);
+    must(bridgeOpens.length === count && (await ev(`document.querySelector('.ca-path').textContent`)) === KINDS, '走出工作目录的不该打开', bridgeOpens.slice(count));
+    for (let i = 0; i < 2; i += 1) await ui.escape();
+    if (!IOS) {
+      for (const [id, words, name] of [['K3', 'docs/plan.md#结论', '链接-停上去-文件'], ['K1', 'Coda 会话', '链接-停上去-会话']]) {
+        await move(5, 400);
+        await sleep(600);
+        const at = await spot(card(id), 0.4);
+        await move(at.x, at.y);
+        await until(`停上去写着 ${words}`, () => ev(`(document.querySelector('.wb-surface') && ${h.DEEP}('[data-wb-link-card]').some((one) => one.textContent.includes(${JSON.stringify(words)})))`), 4000);
+        await sleep(300);
+        await shot(name);
+      }
+      await move(5, 400);
+      await sleep(600);
+    }
+    // 换过去、退回来。
+    const goBack = async () => {
+      if (IOS) await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*')` }, h.page);
+      else await ui.click('.ca-chrome [data-action="back"]');
+    };
+    const camera0 = await camera();
+    await sleep(800);
+    await tap(await spot(card('K3'), 0.4));
+    await nowAt('docs/plan.md');
+    await until('滚到结论', () => ev(`(() => { const box = document.querySelector('.md-preview:not([hidden])'); const one = box && [...box.querySelectorAll('h2')][0]; if (!one) return false; const y = one.getBoundingClientRect().top - box.getBoundingClientRect().top; return y > -4 && y < 140; })()`), 10_000);
+    await shot('链接-换过去');
+    await goBack();
+    await nowAt(KINDS);
+    await boardUp();
+    await settled();
+    must((await camera()) === camera0, '退回来停在离开时那一处', [camera0, await camera()]);
+    await sleep(800);
+    await tap(await spot(`${node('N1')} a.wb-text-link`));
+    await nowAt('docs/plan.md');
+    await goBack();
+    await nowAt(KINDS);
+    await boardUp();
+    await h.key('0', 'Digit0', 48, MOD);
+    await settled();
+    // 别的板上的一个元素：换过去以后视角到它上面。
+    await sleep(800);
+    await tap(await spot(card('K5'), 0.4));
+    await nowAt('other.board.json');
+    await boardUp();
+    await until('远处那张在画面中间', () => ev(`(() => { const one = document.querySelector('#root [data-wb-id="far"]'); if (!one) return false; const box = one.getBoundingClientRect(); const x = box.left + box.width / 2, y = box.top + box.height / 2; return x > 0 && x < innerWidth && y > 0 && y < innerHeight; })()`), 6000);
+    await goBack();
+    await nowAt(KINDS);
+    return '会话地址、pdf 交给宿主，邮箱只复制，走出工作目录的打不开；计划、另一块板换过去再退回，停在原处';
   });
 
   /** 点 `selector` 上的板内链接：视角过去，不交给宿主。 */
