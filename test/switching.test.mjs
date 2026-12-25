@@ -1,5 +1,5 @@
 // 页内换文件（plugin/view/host/reload.mjs 的 switcher）和「上次打开」的先后（inTurn）：点了就有反应；有没保存的改动先存，存不下停在原地说清楚；
-// 打不开留在原来的文件；回首页不问后台；连点几次以最后一次为准；慢了写明等了几秒、过了上限记一份诊断。时间用假时钟。
+// 换到另一个文件时先问打得开、再看有没有没存下的；打不开留在原来的文件；回首页不问后台；连点几次以最后一次为准；慢了写明等了几秒、过了上限记一份诊断。时间用假时钟。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inTurn, pageOrder, SLOW_MS, STUCK_REPORT_MS, switcher } from '../plugin/view/host/reload.mjs';
@@ -36,13 +36,17 @@ function setup(initial = null) {
   const model = { unsaved: initial, status: '保存中' };
   const asked = [];
   const went = [];
+  const losses = []; // 和 went 一一对应：换走时是不是带着「放弃改动」
   const checks = [];
   const notes = [];
   const control = switcher({
     ask: (state) => asked.push(state),
     unsaved: () => model.unsaved,
     check: (path, signal) => new Promise((ok, fail) => checks.push({ path, signal, ok, fail })),
-    go: (target) => went.push(target),
+    go: (target, loses = false) => {
+      went.push(target);
+      losses.push(loses);
+    },
     note: (what) => notes.push(what),
     nameOf: (path) => path.replace(/\.md$/, ''),
     status: () => model.status,
@@ -53,7 +57,7 @@ function setup(initial = null) {
   const text = () => open()?.text ?? '';
   const ids = () => open()?.choices.map((one) => one.id) ?? [];
   const choose = (id) => open().choices.find((one) => one.id === id).run();
-  return { time, model, asked, went, checks, notes, control, open, text, ids, choose, stale: [] };
+  return { time, model, asked, went, losses, checks, notes, control, open, text, ids, choose, stale: [] };
 }
 
 test('回首页：当场就换，不问后台', () => {
@@ -162,6 +166,41 @@ test('存着的时候点「放弃改动，照样换」：马上换', () => {
   one.control.to({ home: true });
   one.choose('discard');
   assert.deepEqual(one.went, [{ home: true }]);
+  assert.deepEqual(one.losses, [true]);
+});
+
+// 放弃只管点的那一刻的那些字：点了到换走之间不能有等待，不然中间写的字也跟着丢。
+test('换到另一个文件时有没存下的字：问打不打得开的时候不给「放弃改动」，打得开了才存；点放弃当场换', async () => {
+  const one = setup(settling);
+  one.control.to({ path: 'b.md' });
+  await turn();
+  assert.equal(one.text(), '正在打开 b…');
+  assert.deepEqual(one.ids(), ['stay']);
+  one.control.refresh();
+  assert.equal(one.text(), '正在打开 b…');
+  one.checks[0].ok();
+  await turn();
+  assert.equal(one.text(), '正在存下刚写的，存好就换过去。');
+  assert.deepEqual(one.ids(), ['stay', 'discard']);
+  one.choose('discard');
+  assert.deepEqual(one.went, [{ path: 'b.md' }]);
+  assert.deepEqual(one.losses, [true]);
+  assert.equal(one.open(), null);
+  assert.equal(one.time.pending(), 0, '计时器都停了');
+});
+
+test('问打不打得开的时候接着写、一直存不下：回来以后停在原地问，不自己换走', async () => {
+  const one = setup();
+  one.control.to({ path: 'b.md' });
+  await turn();
+  one.model.unsaved = { settling: false, lost: 1 };
+  one.control.refresh();
+  one.checks[0].ok();
+  await turn();
+  assert.match(one.text(), /^没能先存下/);
+  assert.deepEqual(one.ids(), ['stay', 'discard']);
+  one.time.tick(STUCK_REPORT_MS * 2);
+  assert.deepEqual(one.went, []);
 });
 
 test('存得慢：写明等了几秒、记诊断；保存状态不停在变也不耽误计时', () => {
@@ -196,13 +235,15 @@ test('只是没写进文件（模块已收下）：说明不会丢，按钮不�
   const one = setup({ settling: false, lost: 0, held: true });
   one.model.status = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
   one.control.to({ path: 'b.md' });
+  await turn();
+  assert.equal(one.text(), '正在打开 b…');
+  one.checks[0].ok();
+  await turn();
   assert.equal(one.text(), '改动已由插件收下，还没写进文档文件。现在换过去不会丢它们（文档超过 2 MB，暂时没写进文件；删短就会自己写回去）。');
   assert.deepEqual(one.open().choices.map((choice) => choice.label), ['留在这里', '照样换']);
   one.choose('discard');
-  await turn();
-  one.checks[0].ok();
-  await turn();
   assert.deepEqual(one.went, [{ path: 'b.md' }]);
+  assert.deepEqual(one.losses, [false]);
 });
 
 test('问打不打得开的时候又改了东西：回来后先存，存好就换，不再问第二次', async () => {
@@ -257,27 +298,28 @@ test('这次挂载结束（cancel）：在途的回答回来什么都不做，�
 });
 
 // 随便点、随便存、随便回答、随便按早先出现过的按钮，对照几条一直该成立的事：只换到最后一次点的那个；一次点按最多换一次；
-// 换到某个文件之前，这次点按之后问过的那一次回答了打得开；没按（现在这次的）「照样换」就不带着没保存的改动换走。
+// 换到另一个文件之前，这次点按之后问过的那一次回答了打得开；换走的那一刻，要么没有没保存的改动，要么人就在这一刻点了「放弃改动」「照样换」。
 test('随机顺序：只换到最后一次点的、打得开才换、不换两次、不悄悄丢改动', async () => {
-  for (let seed = 1; seed <= 400; seed++) {
+  let dropped = 0; // 带着放弃换走的次数：一次都没走到就是随机摆得不对
+  for (let seed = 1; seed <= 2000; seed++) {
     let state = seed;
     const random = (n) => ((state = (state * 48271) % 2147483647), state % n);
     const one = setup();
     let latest = null; // 最后一次点的目标；点过「留在这里」或换过去就清掉
-    let forced = false;
     let seen = 0;
     let checksBefore = 0; // 最后一次点按之前问过几次
     const opened = new Set(); // 回答过打得开的那几次（下标）
     const trail = [];
     for (let step = 0; step < 60; step++) {
       const kind = random(8);
+      let pressed = false; // 这一步点的是「放弃改动」「照样换」这颗
       if (kind === 0) {
         // 换一次之前把现在这些按钮记下来，之后它们都该是旧的。
         one.stale.push(...(one.open()?.choices.map((choice) => choice.run) ?? []));
-        latest = random(3) === 0 ? { home: true } : { path: `${random(4)}.md` };
-        forced = false;
+        const path = `${random(4)}.md`;
+        latest = [{ home: true }, { context: {}, path }, { path }, { path }][random(4)];
         checksBefore = one.checks.length;
-        trail.push(`to ${latest.path ?? '首页'}`);
+        trail.push(`to ${latest.home ? '首页' : `${latest.context ? '另一个会话的 ' : ''}${path}`}`);
         one.control.to(latest);
       } else if (kind === 1) {
         one.model.unsaved = [null, settling, { settling: false, lost: 1 }, { settling: false, lost: 0, held: true }][random(4)];
@@ -296,10 +338,11 @@ test('随机顺序：只换到最后一次点的、打得开才换、不换两�
       } else if (kind === 3 && one.open()) {
         const choices = one.open().choices;
         const choice = choices[random(choices.length)];
-        trail.push(`点 ${choice.id}`);
-        if (choice.id === 'discard') forced = true;
+        trail.push(`点 ${choice.label}`);
+        pressed = choice.id === 'discard';
         if (choice.id === 'stay') latest = null;
         choice.run();
+        if (pressed) assert.equal(one.went.length, seen + 1, `种子 ${seed}：点了当场换：${trail.join('；')}`);
       } else if (kind === 7) {
         // 早先出现过、现在已经换掉的按钮又被点到：什么都不该发生。
         const stale = one.stale;
@@ -315,13 +358,18 @@ test('随机顺序：只换到最后一次点的、打得开才换、不换两�
         const where = `种子 ${seed}：${trail.join('；')}`;
         assert.equal(one.went.length, seen + 1, where);
         assert.deepEqual(one.went.at(-1), latest, where);
-        if (!forced) assert.equal(one.model.unsaved, null, where);
-        if (latest.path) assert.ok([...opened].some((index) => index >= checksBefore && one.checks[index].path === latest.path), where);
+        const unsaved = one.model.unsaved;
+        if (!pressed) assert.equal(unsaved, null, where);
+        const loses = pressed && unsaved !== null && (unsaved.settling || unsaved.lost > 0);
+        assert.equal(one.losses.at(-1), loses, where);
+        if (loses) dropped++;
+        if (!latest.home && !latest.context) assert.ok([...opened].some((index) => index >= checksBefore && one.checks[index].path === latest.path), where);
         seen = one.went.length;
         latest = null;
       }
     }
   }
+  assert.ok(dropped > 0);
 });
 
 test('「上次打开」的记和清：按先后发；前一个没回答过了上限就不再等；失败不挡后面的', async () => {

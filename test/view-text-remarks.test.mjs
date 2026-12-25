@@ -1,7 +1,7 @@
 // 文档的批注和版本，宿主这一侧：锚和编辑器的字符串之间的换算、只在没被别人挪过时才挪、文字能力多出来的几问（都留、存完没有、是不是最新）、
 // 两份文字并成一列给人看。接真实的缓冲层和批注，视图的 fetch 接到 files 服务的处理函数上。
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -52,7 +52,7 @@ async function start(t, content = DOC, timing = {}) {
   });
   const others = (next) => buffer.write(id, [{ op: 'set', path: TEXT_PATH, data: { text: next } }], { actor: 'agent', session: 's1' });
   const now = async () => (await buffer.snapshot(id)).documents.find((doc) => doc.path === TEXT_PATH).data.text;
-  return { buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
+  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
 }
 const range = (text, quote) => ({ from: text.indexOf(quote), to: text.indexOf(quote) + quote.length });
 
@@ -225,4 +225,20 @@ test('和现在比：改了的行标出改了哪几个字；整行都换了、�
   assert.deepEqual(compareLines('一二三四\n', 'abcdefg\n'), [{ kind: 'old', text: '一二三四' }, { kind: 'new', text: 'abcdefg' }]);
   assert.ok(compareLines('a\r\nb\r\n', 'a\nb\n').every((row) => row.kind === 'same'));
   assert.deepEqual(compareLines('', ''), []);
+});
+
+test('文件不在了：接着的编辑器听到 gone，放回来再听到一次；字照样交给模块', async (t) => {
+  const { file, text, now } = await start(t);
+  const editor = fakeEditor(text.current());
+  const seen = [];
+  const binding = text.attach(editor, ({ status, gone }) => seen.push([status, gone]));
+  await rm(file);
+  await waitFor(() => seen.at(-1)?.[1] === true, '听到文件不在了');
+  editor.replace(0, 0, '新');
+  binding.edited();
+  assert.equal(await binding.settled(), true, '模块收下了，只是写不进文件');
+  assert.equal(await now(), `新${DOC}`);
+  assert.deepEqual(seen.at(-1), ['saved', true]);
+  await writeFile(file, DOC);
+  await waitFor(() => seen.at(-1)[1] === false, '听到文件回来了');
 });

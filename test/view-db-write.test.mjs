@@ -9,7 +9,7 @@ import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
 import { createLiveStore } from '../vendor/open-artifacts/packages/live-store/src/engine.ts';
 import { slot } from './support/kept.mjs';
-import { setup, waitFor } from './support/mock-coda.mjs';
+import { readOps, setup, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { start, textOf, within, docOf } from './support/view-db.mjs';
 
@@ -291,7 +291,9 @@ const codec = { // 值就是「路径 → 文档」，只管 elements
 /**
  * 一块白板、一格留底，开几页就调几次 open()：真的缓冲层、真的同步引擎。
  * net.down：写请求送不到；net.blind：快照取不到；net.deaf：写进去了、回答丢了。
- * net.asked：补交问完编号、取快照之前做一次的事；net.read：取完快照、写之前做一次的事；net.steps：补交依次做了什么。restart()：模块重启（页面还连着旧的，就当宿主停下了）。
+ * net.asked：补交问完编号、取快照之前做一次的事；net.read：取完快照、写之前做一次的事；net.steps：补交依次做了什么。
+ * net.hang(哪一步, 请求体)：补交的每个请求来问一次，回答真就悬挂（一直不回答，直到被中止）：'lost' 没到模块，'landed' 模块收下做完了，
+ * 数字是中止之后过这么多毫秒模块才做（记在 net.late，等它们做完用）。net.hung：悬挂着的几个；net.reasons：悬挂的各因为什么被中止。net.writing：交给模块还没做完的写。restart()：模块重启（页面还连着旧的，就当宿主停下了）。
  */
 async function desk(t) {
   const env = await setup();
@@ -301,14 +303,26 @@ async function desk(t) {
     env.handler = filesHandler(env.buffer, createComments({ host: env.mock.host, state: env.state, buffer: env.buffer }), env.state);
   };
   load();
-  const net = { down: false, deaf: false, blind: false, writes: [], asked: null, read: null, steps: [] };
+  const net = { down: false, deaf: false, blind: false, writes: [], asked: null, read: null, steps: [], hang: null, hung: 0, reasons: [], late: [], writing: 0 };
   let asking = 0; // 还没答完的编号：编辑器自己这时也会取快照，不能当成补交在取
+  let starting = false; // 正在连上：这时取的快照是启动那一份
   /** 这一步之前有事要做就做一次。 */
   const meanwhile = async (when) => {
     const act = net[when];
     net[when] = null;
     await act?.();
   };
+  /** 一直不回答，直到被中止。 */
+  const hanging = (signal) => new Promise((_, reject) => {
+    net.hung += 1;
+    const stop = () => {
+      net.hung -= 1;
+      net.reasons.push(signal.reason.message);
+      reject(signal.reason);
+    };
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).slice('coda-view://service/files/'.length);
@@ -318,12 +332,26 @@ async function desk(t) {
     const body = writing ? JSON.parse(init.body) : null;
     if (writing) net.writes.push(body);
     const step = body?.origin?.startsWith('unsent-') ? (body.writes[0].path === 'elements/unsent-probe' ? '问' : '写')
-      : path.endsWith('/snapshot') && net.steps.at(-1) === '问' && asking === 0 ? '取' : null;
+      : path.endsWith('/snapshot') && net.steps.at(-1) === '问' && asking === 0 && !starting ? '取' : null;
     if (step && net.steps.at(-1) !== step) net.steps.push(step);
     if (step === '取') await meanwhile('asked');
     if (step === '写') await meanwhile('read');
     if (step === '问') asking += 1;
-    const answer = await env.handler(request, { caller: { local: true }, signal: init.signal ?? new AbortController().signal }).finally(() => {
+    const handle = (signal = new AbortController().signal) => {
+      if (writing) net.writing += 1;
+      return env.handler(request, { caller: { local: true }, signal }).finally(() => {
+        if (writing) net.writing -= 1;
+      });
+    };
+    const answered = async () => {
+      const how = step && net.hang?.(step, body);
+      if (!how) return handle(init.signal);
+      if (how === 'landed') await handle();
+      return hanging(init.signal).finally(() => {
+        if (typeof how === 'number') net.late.push(new Promise((resolve) => setTimeout(resolve, how)).then(() => handle()));
+      });
+    };
+    const answer = await answered().finally(() => {
       if (step === '问') asking -= 1;
     });
     init.signal?.throwIfAborted(); // 页面没了：等着的请求当场中止，不会接着往下做
@@ -342,11 +370,14 @@ async function desk(t) {
   return {
     net, client, id,
     /** 一页：`session` 的会话。die() 是页面被换掉，之后它什么都做不了。 */
-    async open(session = 's1', { limitMs = 2000 } = {}) {
+    async open(session = 's1', { limitMs = 2000, attemptMs = 300, ...timing } = {}) {
       const { unsent, told, coda } = client.page();
       unsent.opened(id, { session, path: 'board.board.json' });
       const reported = [];
-      const db = await connectDb({ id, session, report: (event) => reported.push(event), unsent, attemptMs: 300, limitMs });
+      starting = true;
+      const db = await connectDb({ id, session, report: (event) => reported.push(event), unsent, attemptMs, limitMs, ...timing }).finally(() => {
+        starting = false;
+      });
       const live = createLiveStore({ transport: db.capability, codec, initial: {} });
       await waitFor(() => live.getSnapshot().loadState === 'live', '编辑器载入');
       let dead = false;
@@ -378,6 +409,7 @@ async function desk(t) {
       load();
       await env.buffer.open({ session: 's1', path: 'board.board.json' });
     },
+    ops: () => readOps(env.state, id),
     now: (name) => docOf(env.buffer, id, `elements/${name}`),
     version: async () => (await env.buffer.snapshot(id)).version,
     agent: (name, patch) => env.buffer.write(id, [{ op: 'update', path: `elements/${name}`, patch }], { actor: 'agent' }),
@@ -763,4 +795,246 @@ test('随机：人改、助手改（补交到一半时也改）、丢请求、�
     }
   }
   assert.ok(seen.restored > 30 && seen.stuck > 3 && seen.asked > 5 && seen.read > 5, `补上 ${seen.restored} 处，对不上 ${seen.stuck} 次，取快照之前改了 ${seen.asked} 次、写之前改了 ${seen.read} 次`);
+});
+
+// 补交的三种请求（问编号、取快照、写）各有时限：悬挂了就中止，隔一会儿重来。
+const QUICK = { attemptMs: 200, readMs: 250, recoverRetryMs: [5, 5] };
+const isRecovery = (body) => body.origin?.startsWith('unsent-');
+const isProbe = (body) => body.writes[0].path === 'elements/unsent-probe';
+/** 只让 `step` 这一步的头一个请求悬挂。 */
+const hangOnce = (net, step, how = 'lost') => {
+  net.hang = (now) => {
+    if (now !== step) return null;
+    net.hang = null;
+    return how;
+  };
+};
+/** 一处改动攒着没发页面就没了。 */
+async function leftBehind(t) {
+  const d = await desk(t);
+  const page = await d.open();
+  page.type('e3', { text: '人改的' });
+  await waitFor(() => d.client.entries()[0]?.steps.length === 1, '留了底');
+  page.die();
+  return d;
+}
+
+for (const [step, name, said, how, steps, restored] of [
+  ['问', '问编号', '0.2 秒没有回答', 'lost', '问取写', 1],
+  ['取', '取快照', '0.25 秒没有回答', 'lost', '问取问取写', 1],
+  ['写', '写', '0.2 秒没有回答', 'lost', '问取写问取写', 1],
+  ['写', '写（模块其实已经写进去了）', '0.2 秒没有回答', 'landed', '问取写问取', 0], // 重来时按编号认出来，不算这次补上的
+]) {
+  test(`补交时${name}悬挂一次：到时限就中止、重来，改动在文件里，只写进去一次`, { timeout: 20_000 }, async (t) => {
+    const d = await leftBehind(t);
+    const version = await d.version();
+    hangOnce(d.net, step, how);
+    const next = await d.open('s1', QUICK);
+    await recovered(next);
+    assert.equal((await d.now('e3')).text, '人改的');
+    assert.equal(await d.version(), version + 1);
+    assert.deepEqual([d.net.steps.join(''), d.net.reasons], [steps, [said]]);
+    assert.deepEqual(next.told, [{ id: d.id, restored, lost: 0, stuck: null }]);
+    assert.equal(d.client.kept, null);
+  });
+}
+
+for (const step of ['问', '取', '写']) {
+  test(`补交时「${step}」一直悬挂：试完几次就停，这一条还留着，下次打开接着补；编辑器自己的读写、保存状态不受影响`, { timeout: 20_000 }, async (t) => {
+    const d = await leftBehind(t);
+    let hangs = 0;
+    d.net.hang = (now, body) => {
+      if (now !== step || (step === '问' && !body.writeId.endsWith('r0'))) return null; // 问编号是几个一起问的，只悬挂其中一个
+      hangs += 1;
+      return 'lost';
+    };
+    const next = await d.open('s1', QUICK);
+    await waitFor(() => d.net.hung === 1, '悬挂着');
+    next.type('e4', { text: '接着写的' });
+    await next.live.flush();
+    assert.equal((await d.now('e4')).text, '接着写的');
+    await waitFor(() => d.net.reasons.length === 3, '试完三次');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual([hangs, d.net.hung], [3, 0], '不再试了');
+    assert.equal((await next.db.capability.get('elements/e4')).text, '接着写的');
+    assert.deepEqual(next.reported.filter((event) => ['write-failed', 'checked', 'gone'].includes(event.type) || event.connected === false), []);
+    assert.deepEqual([next.told, d.client.entries().map((entry) => entry.steps[0].write.patch.text)], [[], ['人改的']]);
+    next.die();
+    d.net.hang = null;
+    const last = await d.open('s1', QUICK);
+    await recovered(last);
+    assert.deepEqual([(await d.now('e3')).text, last.told[0].restored, d.client.kept], ['人改的', 1, null]);
+  });
+}
+
+for (const step of ['问', '取', '写', null]) {
+  test(step ? `补交时「${step}」悬挂着就关了：当场中止，之后不再清底、不再出提示，不留计时器` : '补交顺利做完：三种请求的计时器都清掉', { timeout: 20_000 }, async (t) => {
+    const d = await leftBehind(t);
+    const timing = { attemptMs: 61_001, readMs: 61_002, limitMs: 61_003 }; // 远长于这条测试；按时长认出是谁的计时器
+    const ticking = new Set();
+    const { setTimeout: set, clearTimeout: clear } = globalThis;
+    t.after(() => Object.assign(globalThis, { setTimeout: set, clearTimeout: clear }));
+    globalThis.setTimeout = (run, ms, ...rest) => {
+      const timer = set(run, ms, ...rest);
+      if (ms === timing.attemptMs || ms === timing.readMs) ticking.add(timer);
+      return timer;
+    };
+    globalThis.clearTimeout = (timer) => {
+      ticking.delete(timer);
+      clear(timer);
+    };
+    if (step) hangOnce(d.net, step);
+    const next = await d.open('s1', timing);
+    if (!step) {
+      await recovered(next);
+      assert.equal(ticking.size, 0);
+      return;
+    }
+    await waitFor(() => d.net.hung === 1, '悬挂着');
+    await waitFor(() => ticking.size === 1, '只有悬挂的那一个在计时');
+    const settled = t.mock.method(next.unsent, 'settle');
+    const sent = d.net.writes.length;
+    next.db.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([d.net.hung, d.net.reasons.length, ticking.size], [0, 1, 0]);
+    await new Promise((resolve) => setTimeout(resolve, 600)); // 比头一次退避长
+    assert.deepEqual([settled.mock.callCount(), next.told, d.net.writes.length], [0, [], sent]);
+    assert.deepEqual(d.client.entries().map((entry) => entry.steps[0].write.patch.text), ['人改的']);
+  });
+}
+
+const [HANG_FIRST, HANG_LAST] = (process.env.UNSENT_HANG_SEEDS ?? '1-25').split('-').map(Number);
+test('随机：补交的任意一次请求都可能悬挂（没到模块、写进去了没回答、中止之后才写进去），补到一半可能又关了：每处改动最多写进去一次，不是在模块里就是还留在格子里，助手后写的不盖掉', { timeout: 30_000 + (HANG_LAST - HANG_FIRST) * 2000 }, async (t) => {
+  const seen = { hangs: 0, landed: 0, late: 0, gaveUp: 0, closed: 0, restored: 0, stuck: 0 };
+  const quick = { attemptMs: 40, readMs: 40, recoverRetryMs: [1, 3] };
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const cleanups = [];
+  const clean = async () => {
+    for (const run of cleanups.splice(0)) await run();
+  };
+  t.after(clean);
+  for (let seed = HANG_FIRST; seed <= HANG_LAST; seed += 1) {
+    const d = await desk({ after: (run) => cleanups.push(run) });
+    const { int, pick } = random(seed);
+    const trace = [];
+    let word = 0;
+    const fresh = (who, field) => (field === 'text' ? `${who}${(word += 1)}` : 1000 + (word += 1)); // 每个值只用一次，写进去几次数得清
+    const typed = []; // 人写的，从旧到新：{ name, field, value }
+    const theirs = new Map(); // 「元素.字段」→ 页面没了以后助手最后写的（改回最初的样子不算：和没人动过分不出，补上是对的）
+    const touched = new Set(); // 页面没了以后助手碰过的元素
+    const first = Object.fromEntries(await Promise.all(['e3', 'e4', 'e5'].map(async (name) => [name, await d.now(name)])));
+    const agent = async (when) => {
+      // 多半改在正要补的那几处上。
+      const pending = d.client.entries().flatMap(({ steps }) => steps.filter(({ key }) => key !== 'elements/n1').flatMap(({ key, write }) => Object.keys(write.patch).map((field) => [key.slice('elements/'.length), field])));
+      const [name, field] = pending.length > 0 && int(4) > 0 ? pick(pending) : [pick(['e3', 'e4', 'e5']), pick(['text', 'x'])];
+      const back = int(2) === 0; // 改回最初的样子：没认出写进去过的话，会再写一遍
+      const value = back ? first[name][field] : fresh('助手', field);
+      await d.agent(name, { [field]: value });
+      touched.add(name);
+      if (back) theirs.delete(`${name}.${field}`);
+      else theirs.set(`${name}.${field}`, value);
+      trace.push(`${when}助手 ${name}.${field}=${value}`);
+    };
+    // 笨办法：从操作记录里数每个值写进去过几次，从格子里找它还在不在。
+    const check = async (when) => {
+      const ops = await d.ops();
+      const say = `种子 ${seed} ${when}\n${trace.join('\n')}`;
+      const landed = ({ name, field, value }) => ops.filter((op) => op.path === `elements/${name}` && op.after?.[field] === value && op.before?.[field] !== value).length;
+      for (const one of typed) assert.ok(landed(one) <= 1, `${say}\n${one.name}.${one.field}=${one.value} 写进去了 ${landed(one)} 次`);
+      const last = new Map(typed.map((one) => [`${one.name}.${one.field}`, one]));
+      const kept = d.client.entries().flatMap((entry) => entry.steps);
+      for (const [at, one] of last) {
+        const held = kept.some(({ key, write }) => key === `elements/${one.name}` && (write.patch ?? write.data)?.[one.field] === one.value);
+        assert.ok(landed(one) === 1 || held, `${say}\n${at}=${one.value} 不在模块里，也没留着`);
+      }
+      for (const [at, value] of theirs) {
+        const [name, field] = at.split('.');
+        assert.equal((await d.now(name))[field], value, `${say}\n${at}：助手后写的被盖掉了`);
+      }
+      return { landed, last, kept };
+    };
+
+    const page = await d.open();
+    for (let more = 1 + int(4); more > 0; more -= 1) {
+      const name = pick(['e3', 'e4', 'e5', 'n1']);
+      const field = name === 'n1' ? 'text' : pick(['text', 'x']);
+      const value = fresh('人', field);
+      page.type(name, name === 'n1' && !page.live.value()['elements/n1'] ? { ...NOTE, text: value } : { [field]: value });
+      typed.push({ name, field, value });
+      // 发出去过的：写进去了没等到回答，或者没到。之后的都攒着。
+      const how = int(4);
+      if (how < 2) {
+        Object.assign(d.net, { deaf: how === 0, down: how === 1 });
+        page.live.flush();
+        await pause(10);
+      }
+      trace.push(`人 ${name}.${field}=${value}${['，写进去了没回答', '，没到'][how] ?? ''}`);
+    }
+    d.net.down = !d.net.deaf; // 走的时候再发的那一下，和上面最后一次一样送
+    page.leave();
+    await pause(5);
+    page.die();
+    // 关的时候排着队的写还会各送一次：等它们有了结果，之后的写才都是补交的。
+    await pause(5);
+    await waitFor(() => d.net.writing === 0, '旧页面送完');
+    Object.assign(d.net, { deaf: false, down: false });
+    await check('页面没了');
+
+    for (let round = int(3) + 1; round >= 0; round -= 1) {
+      if (int(3) === 0) {
+        await Promise.all(d.net.late);
+        await d.restart();
+        trace.push('模块重启');
+      }
+      if (int(3) === 0) await agent('打开之前');
+      const nth = {};
+      d.net.hang = round === 0 ? null : (step) => {
+        const how = ['lost', 'landed', 1 + int(60)][int(step === '问' ? 40 : 6)]; // 问编号一次问好几个，少悬挂些
+        nth[step] = (nth[step] ?? 0) + 1;
+        if (!how) return null;
+        seen.hangs += 1;
+        if (how === 'landed') seen.landed += 1;
+        else if (how !== 'lost') seen.late += 1;
+        trace.push(`${step} 第 ${nth[step]} 个悬挂：${how}`);
+        return how;
+      };
+      for (const when of ['asked', 'read']) d.net[when] = int(4) === 0 ? () => agent(when === 'asked' ? '取快照之前' : '写之前') : null;
+      const waiting = d.client.entries().length;
+      const next = await d.open('s1', round > 0 ? quick : { ...quick, attemptMs: 4000, readMs: 4000 }); // 最后一次要补成：机器忙时别误中止
+      const closing = round > 0 && int(4) === 0;
+      if (closing) {
+        await pause(int(80));
+        seen.closed += 1;
+        trace.push('补到一半关了');
+      } else if (waiting > 0) {
+        // 补完了，或者试完几次停了：一阵子没有新的请求，也没有悬挂着的。
+        let [count, since] = [-1, 0];
+        await waitFor(() => {
+          const now = d.net.writes.length + d.net.reasons.length;
+          if (now !== count || d.net.hung > 0) [count, since] = [now, performance.now()];
+          return next.told.length > 0 || (round > 0 && performance.now() - since > 60);
+        }, `种子 ${seed}：补交有个结果\n${trace.join('\n')}`);
+        if (next.told.length === 0) seen.gaveUp += 1;
+        trace.push(next.told.length > 0 ? `补完：${JSON.stringify(next.told[0].restored)}，对不上 ${next.told[0].stuck?.steps.length ?? 0}` : '没补成');
+        seen.restored += next.told[0]?.restored ?? 0;
+        seen.stuck += next.told[0]?.stuck ? 1 : 0;
+      }
+      d.net.asked = d.net.read = null;
+      next.die();
+      await check('关了');
+      if (int(2) === 0) await Promise.all(d.net.late);
+    }
+    await Promise.all(d.net.late);
+    // 最后一次没有悬挂：助手没动过的元素，人最后写的一定在文件里，不留着。
+    const { last, kept } = await check('最后');
+    for (const [at, { name, field, value }] of last) {
+      if (touched.has(name)) continue;
+      assert.equal((await d.now(name))?.[field], value, `种子 ${seed} ${at}\n${trace.join('\n')}`);
+      assert.ok(!kept.some(({ key }) => key === `elements/${name}`), `种子 ${seed} ${at} 还留着\n${trace.join('\n')}`);
+    }
+    await clean();
+  }
+  t.diagnostic(JSON.stringify(seen));
+  if (process.env.UNSENT_HANG_SEEDS) return;
+  assert.ok(seen.hangs > 20 && seen.landed > 3 && seen.late > 3 && seen.restored > 5 && seen.closed > 2, JSON.stringify(seen));
 });

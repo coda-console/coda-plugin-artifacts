@@ -874,6 +874,8 @@ export interface TextConflict {
 export interface TextState {
   status: 'saved' | 'unsaved' | 'saving' | 'offline' | 'error' | 'missing';
   conflicts: TextConflict[];
+  /** The file is not on disk: the host still takes the text but cannot write it until the file is back. */
+  gone: boolean;
 }
 
 /** An editor attached to the text. */

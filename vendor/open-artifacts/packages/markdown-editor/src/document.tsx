@@ -302,14 +302,6 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     view.focus();
   };
 
-  let missing = false;
-  binding = text.attach(port, ({ status }) => {
-    missing = status === 'missing';
-    mark();
-    if (status === 'saved') remarks?.saved();
-  });
-  const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
-
   let restoreConfirm: { text: string; current: string } | null = null;
   const cancelRestore = (): boolean => {
     if (!restoreConfirm) return false;
@@ -317,6 +309,19 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     tellDesk();
     return true;
   };
+
+  let missing = false;
+  binding = text.attach(port, ({ status, gone }) => {
+    if (missing !== (gone || status === 'missing')) {
+      missing = !missing;
+      cancelRestore();
+      tellDesk();
+    }
+    mark();
+    if (status === 'saved') remarks?.saved();
+  });
+  const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
+
   const stopRestore = onText(cancelRestore);
 
   const old = createOldView({
@@ -403,6 +408,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       await Promise.race([settled(), sleep(LEAVE_MS)]);
     },
     settle: async () => (await settled()) || missing,
+    missing: () => missing,
     write: (changes) => view.dispatch({ changes: [...changes], annotations: isolateHistory.of('full'), userEvent: 'input.restore' }),
     show: old.show,
     hide() {
@@ -524,12 +530,17 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         const { viewing, content } = versions.viewer.store.getState();
         const range = old.picked();
         if (!viewing || content === null || !range) return null;
-        return { same: putBack(content, now(), range).how === 'same', confirm: restoreConfirm?.current };
+        return { same: putBack(content, now(), range).how === 'same', missing, confirm: restoreConfirm?.current };
       },
       restore(choice?: RestoreChoice) {
         const range = old.picked();
         const { content, canRestore } = versions.viewer.store.getState();
         if (!range || content === null || !canRestore) return;
+        if (missing) {
+          cancelRestore();
+          void versions.viewer.restorePart(range);
+          return;
+        }
         const current = now();
         if (choice && restoreConfirm?.text !== current) return;
         const found = putBack(content, current, range, choice);
