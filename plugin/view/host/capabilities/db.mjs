@@ -11,15 +11,17 @@
 //   set、delete 照旧：每个路径第一条带 ifMatch（这一页知道的模块里这个文档的哈希，来自快照、事件、回执，按 seq 只往前走；没见过的路径不带）。
 //   模块按 ifMatch 拒绝时按契约以 conflict 失败（带 paths），同时记下模块现在的哈希，编辑器重试时就对得上。
 // - 写入编号：每批带一个 writeId。结果不明（service.mjs 的 unknown：没收到回答、回执正文读不出、5xx 而不是模块的回答，或模块回答 unavailable。可能已经写进去了，只是回执丢了）时，原样重发同一批（同一编号、同样的 ifMatch）；
-//   模块认出编号就交回原来的回执，不再执行，不会把这批的旧值盖到之后别人的改动上。别的失败（平台以 4xx 拒收等）照常交给编辑器。
-//   一次请求都没发出去就失败的（已停止同步、排队时就过了时限、放弃了、关了以后不再发）另带 neverSent：它不可能在模块里，编辑器退回待发，能抵消、能合并。
-//   各批依次发：前一批有了回答（或放弃了），后一批才发（它的 ifMatch 按那时知道的哈希算）。
-// - 重试只归编辑器管：这里只负责在时限内把结果不明的同一批送到。每次请求最多等 WRITE_ATTEMPT_MS，不回答就中止、重发同一批，不堵住后面的写；
+//   模块认出编号就交回原来的回执，不再执行，不会把这批的旧值盖到之后别人的改动上。别的失败照常交给编辑器。
+//   交给编辑器的 unavailable 分两种。确定没写进去的带 notWritten：平台以 4xx 挡下，模块说了别的错误（internal 除外：可能是写成以后才抛的），
+//   或一次请求都没发出去（已停止同步、排队时就过了时限、放弃了、关了以后不再发）。编辑器把它退回待发，隔一阵再交，能抵消、能合并，不拦别的改动。
+//   其余是结果不明：编辑器原样留着再交，后面的等它。同一批有过一次没得到回答，之后再被挡下也还是结果不明。
+//   各批依次发：前一批写成了、或确定没写，才轮到后一批（它的 ifMatch 按那时知道的哈希算）；前一批结果不明，后一批一次也不发，交还编辑器（held）。
+// - 重试只归编辑器管：这里只负责在时限内把结果不明的同一批送到。每次请求最多等 WRITE_ATTEMPT_MS，不回答就中止、重发同一批，不让一次卡住的请求一直占着；
 //   一批从交到这里（排队的时间也算）起 WRITE_LIMIT_MS 还没送到，就中止在途的请求、不再重发，以 unavailable 失败，交给编辑器稍后重试。结果不明的那一批，编辑器原样再交（write 的 again），这里沿用原来的编号和内容。
 //   这个总时限短于编辑器自己等一批的 60 秒（OA 的 STUCK_WRITE_TIMEOUT_MS）：编辑器放弃之前这里已经停手，不会有两套重发叠在一起。
 //   模块在中止之前已经收到的请求照常执行（中止只是不再等它的回答）。
 // - 对账：一批写有一次请求发出了而没得到模块对这个编号的答复，最后也没有（总时限到了、连接断了、之后重发被平台拒收；
-//   模块明确确认或拒绝的不算），它可能已经进了模块，而编辑器以为没有（之后人撤销了，它就没有要送的了）。
+//   模块明确确认或拒绝的不算），它可能已经进了模块。编辑器会原样再交，但那要等一阵：这期间页面得知道文件里现在是什么。
 //   这时马上在后台跑下面「重取快照」的例程（和事件流续不上时同一套：哈希、交给外壳的 snapshot、告诉编辑器 resync；
 //   事件流已有位置时不推进它，之后才到的事件照常交给外壳，序号不大于这份快照的 change 不再交给编辑器），
 //   resync 的 changes 带上这些批写到的路径在快照里的值（不在的为 null）：编辑器听到的事件已经到了这个 seq 时它不整表重读，带上值才保证这些路径对上。
@@ -115,8 +117,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     return forms.get(step);
   };
   const sentAs = new Map(); // 路径 → 最近一批写到它的号
-  const given = new WeakMap(); // 交来的那个数组 → { number, body }：原样再交时还是这个编号、这份内容
-  let stalls = 0; // 有几批没送成（编辑器会原样再交）：那之前交来、还排着的批不能越过它
+  const given = new WeakMap(); // 交来的那个数组 → { number, body, inDoubt }：原样再交时还是这个编号、这份内容；inDoubt：有过一次请求没得到回答
+  let stalls = 0; // 有几批结果不明（编辑器会原样再交）：那之前交来、还排着的批不能越过它
   /** 存底的几步；规整完什么都没变的不用留。 */
   const kept = () => steps.flatMap((step) => {
     const { write, was } = formOf(step);
@@ -178,8 +180,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     return mine;
   };
   const snapshot = (signal, limit) => request(signal, limit).promise;
-  // 这一批一个请求都没发出去（交来过的同一批先前发出过的另算，编辑器自己记得）：不算结果不明。
-  const neverSent = (error) => Object.assign(error, { neverSent: true });
+  // 这一批确定没写进去（见文件头）：不算结果不明。
+  const notWritten = (error) => Object.assign(error, { notWritten: true });
   const artifactError = (error) => rewrap(CODES[error.code] ?? 'unavailable', error);
   // 编辑器的读：共用在途的请求，但自己的时限（readMs）从读开始算起，不管共用的是谁发的请求。
   const read = () => {
@@ -428,18 +430,16 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 结果不明（unsure）：有一次请求发出了而没得到模块对这个编号的答复。之后直到模块确认或明确拒绝，一直算结果不明：
   // 放弃（giveUp）时以结果不明失败；之后重发被平台拒收（4xx、没有模块的错误码：code 为 unavailable 而 unknown 为假）只说明这一次没到模块，
   // 抹不掉前面那次，照样算不明、接着重发。
-  // 一次都没发出（已停止同步、排队时就过了时限、放弃了、前一批没交到）的不算，失败时带 neverSent：编辑器把它退回待发，能抵消、能合并。
-  async function deliver(body, deadline) {
+  // 这一批记着有没有过（inDoubt）：编辑器隔几轮原样再交，那时才被挡下的，也还是结果不明。
+  async function deliver(body, deadline, batch) {
     let unsure = false;
-    // 不再发了的时候：还没有一次请求发出去过的话，说给编辑器。（发出去过、又走到这里的，之前的请求一定没得到回答。）
-    const unsent = (error) => (unsure ? error : neverSent(error));
-    const giveUp = () => unsent(Object.assign(new ServiceError('unavailable', `${limitMs / 1000} 秒内没送到`), { unknown: unsure }));
+    const giveUp = () => Object.assign(new ServiceError('unavailable', `${limitMs / 1000} 秒内没送到`), { unknown: unsure });
     for (let failures = 0; ; failures += 1) {
-      if (sync.gone) throw unsent(new ServiceError('unavailable', `已停止同步：${sync.gone.message}`));
+      if (sync.gone) throw new ServiceError('unavailable', `已停止同步：${sync.gone.message}`);
       // unmount 的 flush 同步入队，轮到它时可能已经关闭。只送一次，仍用旧文件和旧会话。
       if (closed && failures) throw giveUp();
       // 排队时人选了放弃的不发；关了以后前一批没交到的，后面的也不发（不然先落了地），留在底子里等下次打开按先后补交。
-      if (draft.dropped() || stranded) throw unsent(Object.assign(new ServiceError('unavailable', stranded ? '前一批没交到' : '改动已放弃'), { unknown: unsure }));
+      if (draft.dropped() || stranded) throw Object.assign(new ServiceError('unavailable', stranded ? '前一批没交到' : '改动已放弃'), { unknown: unsure });
       const left = deadline - performance.now();
       if (left <= 0) throw giveUp();
       const abort = new AbortController();
@@ -451,6 +451,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         // 编辑器把一批拆开、单独还太大的搁置；当成结果不明的话会一直原样再交，后面的改动全等着它。
         if (error.status === 413) throw Object.assign(new ServiceError('invalid', '这处改动太大，平台没收下（HTTP 413）'), { unknown: false });
         if (!error.unknown && unsure && error.code === 'unavailable') error.unknown = true;
+        // 模块没料到的错（internal）可能是写成以后的步骤抛的：不接着重发，但也不能当没写，由编辑器原样再交，写进去过的模块认得出。
+        if (error.unknown || error.code === 'internal') batch.inDoubt = true;
         if (!error.unknown || closed) throw error;
         unsure = true;
         const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
@@ -476,13 +478,15 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     report({ type: 'write-start' });
     let receipt;
     try {
-      receipt = await deliver({ writes: body, session, origin, writeId: `${origin}-${number}` }, deadline);
+      receipt = await deliver({ writes: body, session, origin, writeId: `${origin}-${number}` }, deadline, batch);
     } catch (error) {
       // ifMatch 不符：记下模块现在的哈希（事件随后也会到），编辑器重试时就对得上。
       if (error.code === 'conflict') for (const { path, actual } of error.paths ?? []) hashes.set(path, { hash: actual, seq: hashes.get(path)?.seq ?? -1 });
       const refusal = artifactError(error);
-      if (error.neverSent) neverSent(refusal);
-      if (refusal.code === 'unavailable') stalls += 1;
+      if (refusal.code === 'unavailable') {
+        if (batch.inDoubt) stalls += 1;
+        else notWritten(refusal);
+      }
       // invalid 的改动编辑器搁置、不再重试：外壳按路径一直提示，直到同一路径写成功。
       // not_found（改的文档已被删了）只有一条写时编辑器丢掉这处改动、不再重试；多条的批它拆开各自重发。
       const unknown = Boolean(error.unknown);
@@ -540,16 +544,16 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     // `again`：同一个数组交过、没有确定的答复（可能已经写进去了）。沿用那一次的编号和内容，模块认得出，不会再写一遍。
     // 编辑器的同步引擎总给 `again`（真或假），收到 held 会排回去再交；别的调用（删掉看过的想法文档）不给，不扣。
     write(writes, again) {
-      if (closed) return Promise.reject(neverSent(new ArtifactError('unavailable', '已停止同步：事件流关了')));
+      if (closed) return Promise.reject(notWritten(new ArtifactError('unavailable', '已停止同步：事件流关了')));
       // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
-      if (draft.dropped()) return Promise.reject(neverSent(new ArtifactError('unavailable', '改动已放弃')));
+      if (draft.dropped()) return Promise.reject(notWritten(new ArtifactError('unavailable', '改动已放弃')));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
       const batch = (again && given.get(writes)) || { number: (batches += 1), body: undefined };
       given.set(writes, batch);
       for (const { path } of writes) sentAs.set(path, batch.number);
       const stalled = again === undefined ? undefined : stalls;
       const turn = sending.then(() => {
-        // 前一批没送到：页面开着的，这一批一次也不发，交还编辑器（held），它等前一批有了答复再交。
+        // 前一批结果不明：页面开着的，这一批一次也不发，交还编辑器（held），它等前一批有了答复再交。
         // 关了的页面没人收回，往下走到 deliver：关了以后才知道前一批没交到的（stranded），同样不发。
         if (stalled !== undefined && stalled !== stalls && !closed) throw Object.assign(new ArtifactError('unavailable', '前一批还没送到，这一批先不发'), { held: true });
         return send(writes, deadline, batch);

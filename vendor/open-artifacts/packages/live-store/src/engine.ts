@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；它等着再交时不发新的批，之后的改动排在它后面。传输层说一个请求都没发出去的（neverSent）不算结果不明，照常拆回待发。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；它等着再交时不发新的批，之后的改动排在它后面。传输层说确定没写进去的（notWritten）不算结果不明，照常拆回待发。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -1440,13 +1440,14 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     }
     const busy = code === 'resource_exhausted';
     if (busy) backpressureSince ??= now;
-    // The transport says no request went out for this batch: nothing is in doubt, so it goes back to waiting, where
-    // it cancels and merges like any other change. (A batch already in doubt stays so, whatever this attempt did.)
-    const neverSent = !flight.again && (error as { neverSent?: unknown } | null)?.neverSent === true;
+    // The transport says the store does not have this batch (no request went out, or it was turned away on the way):
+    // nothing is in doubt, so it goes back to waiting, where it cancels and merges like any other change and holds
+    // nothing else up. (A batch already in doubt stays so, whatever this attempt did.)
+    const notWritten = !flight.again && (error as { notWritten?: unknown } | null)?.notWritten === true;
     // `unavailable`: no answer came, so the store may have the batch. Merged back and sent anew it would
     // write again over what others changed since; the same batch again is one the store can recognize.
     // Once in doubt, only an answer about the writes themselves ends it (being busy is not one).
-    if ((code === 'unavailable' && !neverSent) || (flight.again && busy)) {
+    if ((code === 'unavailable' && !notWritten) || (flight.again && busy)) {
       let notBefore = now;
       for (const entry of flight.entries) {
         entry.failures += 1;
