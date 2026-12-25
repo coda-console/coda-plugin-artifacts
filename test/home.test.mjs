@@ -359,24 +359,16 @@ test('/adopt：两种标记的白板都能另存，原文件不动，存出来�
 });
 
 /**
- * 跑 `run` 的时候磁盘出毛病：`half(path)` 为真的那次写进一半就报 ENOSPC；`refused`：硬链接报这个错误码；`meanwhile()` 在临时文件写好、放上去之前跑；
+ * 跑 `run` 的时候磁盘出毛病：`half`：文件写进一半就报 ENOSPC；`refused`：硬链接报这个错误码；`meanwhile()` 在临时文件写好、放上去之前跑；
  * `stuck`：临时文件删不掉。
  */
-async function faulty(t, { half = () => false, refused, meanwhile = () => {}, stuck = false }, run) {
+async function faulty(t, { half = false, refused, meanwhile = () => {}, stuck = false }, run) {
   const real = { ...fsPromises };
   const fail = (code) => Object.assign(new Error('模拟磁盘出毛病'), { code });
-  const halved = async (text, write) => {
-    await write(Buffer.from(text).subarray(0, Buffer.byteLength(text) >> 1));
+  t.mock.method(fsPromises, 'writeFile', async (path, text, options) => {
+    if (!half) return real.writeFile(path, text, options);
+    await real.writeFile(path, Buffer.from(text).subarray(0, Buffer.byteLength(text) >> 1), options);
     throw fail('ENOSPC');
-  };
-  t.mock.method(fsPromises, 'writeFile', (path, text, options) => (half(String(path)) ? halved(text, (some) => real.writeFile(path, some, options)) : real.writeFile(path, text, options)));
-  t.mock.method(fsPromises, 'open', async (path, ...args) => {
-    const file = await real.open(path, ...args);
-    if (args[0] === 'wx' && half(String(path))) {
-      const write = file.writeFile.bind(file);
-      file.writeFile = (text) => halved(text, write);
-    }
-    return file;
   });
   t.mock.method(fsPromises, 'link', async (from, to) => {
     await meanwhile();
@@ -393,56 +385,66 @@ async function faulty(t, { half = () => false, refused, meanwhile = () => {}, st
   }
 }
 
-for (const [volume, refused] of [['有硬链接'], ['没有硬链接', 'ENOTSUP']]) {
-  // 新建和另存各走一遍：`path` 是会存成的那个，`text` 是整份的内容。
-  const both = async (run) => {
-    for (const [route, body, path, whole] of [
-      ['/new', { name: '会议', format: 'markdown' }, '会议.md', (text) => assert.equal(text, '# 会议\n')],
-      ['/adopt', { path: '画.json' }, '画.board.json', (text) => assert.equal(JSON.parse(text).items.length, 1)],
-    ]) {
-      const env = await start();
-      await env.put('画.json', board('画', [note('a')]));
-      const ask = async () => {
-        const { status, body: answer } = await env.ask(route, body);
-        return { status, path: answer.path, exists: answer.exists, error: answer.error?.message };
-      };
-      const others = async () => (await readdir(env.workspace)).filter((name) => name !== '画.json');
-      await run({ ...env, ask, path, whole, others });
-    }
-  };
+// 新建和另存各走一遍：`path` 是会存成的那个，`whole` 核对整份的内容。
+const both = async (run) => {
+  for (const [route, body, path, whole] of [
+    ['/new', { name: '会议', format: 'markdown' }, '会议.md', (text) => assert.equal(text, '# 会议\n')],
+    ['/adopt', { path: '画.json' }, '画.board.json', (text) => assert.equal(JSON.parse(text).items.length, 1)],
+  ]) {
+    const env = await start();
+    await env.put('画.json', board('画', [note('a')]));
+    const ask = async () => {
+      const { status, body: answer } = await env.ask(route, body);
+      return { status, path: answer.path, exists: answer.exists, error: answer.error?.message };
+    };
+    const others = async () => (await readdir(env.workspace)).filter((name) => name !== '画.json');
+    await run({ ...env, ask, path, whole, others });
+  }
+};
+const built = (path) => ({ status: 200, path, exists: false, error: undefined });
+const failed = (error) => ({ status: 503, path: undefined, exists: undefined, error });
 
-  test(`${volume}：新建、另存写到一半失败，不留半份文件；再试一次是新建的、内容完整`, (t) => both(async ({ ask, read, path, whole, others }) => {
-    // 临时文件写到一半、最终那个写到一半（没有硬链接时才直接写它）。
-    for (const half of [() => true, ...(refused ? [(file) => !file.endsWith('.tmp')] : [])]) {
-      assert.deepEqual(await faulty(t, { half, refused }, ask), { status: 503, path: undefined, exists: undefined, error: '没有建成（ENOSPC）' });
-      assert.deepEqual(await others(), []);
-    }
-    assert.deepEqual(await faulty(t, { refused }, ask), { status: 200, path, exists: false, error: undefined });
-    whole(await read(path));
-    assert.deepEqual(await others(), [path]);
-  }));
+test('新建、另存写到一半失败，不留半份文件；再试一次是新建的、内容完整', (t) => both(async ({ ask, read, path, whole, others }) => {
+  assert.deepEqual(await faulty(t, { half: true }, ask), failed('没有建成（ENOSPC）'));
+  assert.deepEqual(await others(), []);
+  assert.deepEqual(await ask(), built(path));
+  whole(await read(path));
+  assert.deepEqual(await others(), [path]);
+}));
 
-  test(`${volume}：放上去之前别处建出了同名文件，不覆盖，回答已经有了；本来就有的也不动`, (t) => both(async ({ ask, read, path, others, put: add }) => {
-    let raced = 0;
-    const meanwhile = () => (raced++, add(path, '别人的'));
-    for (const round of ['刚建出来', '本来就有']) {
-      assert.deepEqual(await faulty(t, { refused, meanwhile }, ask), { status: 200, path, exists: true, error: undefined }, round);
-      assert.deepEqual([await read(path), await others(), raced], ['别人的', [path], 1], round);
-    }
-  }));
+test('写到一半失败、那半份又删不掉：它不在要建的名字上，再试一次照样是新建的', (t) => both(async ({ ask, read, path, whole, others }) => {
+  assert.deepEqual(await faulty(t, { half: true, stuck: true }, ask), failed('没有建成（ENOSPC）'));
+  const left = await others();
+  assert.deepEqual(left.map((name) => isTempOf(name, path)), [true]);
+  assert.deepEqual(await ask(), built(path));
+  whole(await read(path));
+}));
 
-  test(`${volume}：临时文件清不掉，照样算建成`, (t) => both(async ({ ask, read, path, whole, others }) => {
-    assert.deepEqual(await faulty(t, { refused, stuck: true }, ask), { status: 200, path, exists: false, error: undefined });
-    whole(await read(path));
-    assert.equal((await others()).filter((name) => isTempOf(name, path)).length, 1); // 名字认得出，打开这个文件时会清
-  }));
-}
+test('放上去之前别处建出了同名文件，不覆盖，回答已经有了；本来就有的也不动', (t) => both(async ({ ask, read, path, others, put: add }) => {
+  let raced = 0;
+  const meanwhile = () => (raced++, add(path, '别人的'));
+  for (const round of ['刚建出来', '本来就有']) {
+    assert.deepEqual(await faulty(t, { meanwhile }, ask), { status: 200, path, exists: true, error: undefined }, round);
+    assert.deepEqual([await read(path), await others(), raced], ['别人的', [path], 1], round);
+  }
+}));
 
-test('链接失败、又不是卷不支持硬链接：照常报错，不改成直接写，什么都不留', async (t) => {
-  const { ask, workspace } = await start();
-  const { status, body } = await faulty(t, { refused: 'EIO' }, () => ask('/new', { name: '会议', format: 'markdown' }));
-  assert.deepEqual([status, body.error.message, await readdir(workspace)], [503, '没有建成（EIO）', []]);
-});
+test('临时文件清不掉，照样算建成', (t) => both(async ({ ask, read, path, whole, others }) => {
+  assert.deepEqual(await faulty(t, { stuck: true }, ask), built(path));
+  whole(await read(path));
+  assert.equal((await others()).filter((name) => isTempOf(name, path)).length, 1); // 名字认得出，打开这个文件时会清
+}));
+
+test('放不上去：不建，说清原因，什么都不留；本来就有的照样打开', (t) => both(async ({ ask, read, path, others, put: add }) => {
+  const unsupported = '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处';
+  for (const [refused, error] of [['ENOTSUP', unsupported], ['EPERM', unsupported], ['EIO', '没有建成（EIO）']]) {
+    assert.deepEqual(await faulty(t, { refused }, ask), failed(error));
+    assert.deepEqual(await others(), []);
+  }
+  await add(path, '别人的');
+  assert.deepEqual(await faulty(t, { refused: 'ENOTSUP' }, ask), { status: 200, path, exists: true, error: undefined });
+  assert.equal(await read(path), '别人的');
+}));
 
 test('/adopt：不是白板的、读不完整的、太大的、在外面的说清楚；没有这个文件是 missing', async () => {
   const { ask, workspace, state, put: add, read } = await start();
