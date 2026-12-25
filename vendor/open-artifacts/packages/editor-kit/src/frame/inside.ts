@@ -1115,6 +1115,7 @@ export function inside(line: InsideLine): void {
     }
     const html = styles(root(document)!);
     if (!clip.fixed) roll(scrolling(), html.overflowX === 'visible' ? styles(page()) : html, 0, top, window.innerWidth, space); // 没写在 <html> 上的，<body> 的归整个画面
+    measure(); // 先说现在在哪，再说滚好了
     stir();
     const last = goal();
     return shows(last) >= Math.min(last.height, 8) - 1;

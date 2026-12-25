@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画在网页外面的部分：贴着那一处出的线程、留话框，和全部批注。卡片和列表是 editor-kit 的，和白板、文档同一套；标记画在框里（remarks.ts）。 */
 import { AllComments, CommentComposer, CommentsLayer, GoneCard, NearCard, ThreadCard, useNearChrome } from '@openartifactsai/editor-kit/react';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type { Old } from './desk.ts';
 import type { Page, Rect } from './page.ts';
 import { NOTES, WHOLE, type Remarks } from './remarks.ts';
@@ -9,8 +9,8 @@ import { useWatched } from './watch.ts';
 
 const EDGE = 4;
 /** 那一处露着的一截；滚出去的贴在那一头的边上。 */
-function shown({ x, y, width, height }: Rect, { place }: Page): { left: number; top: number; width: number; height: number } {
-  const around = place.getBoundingClientRect();
+function shown({ x, y, width, height }: Rect, page: Page): { left: number; top: number; width: number; height: number } {
+  const around = page.box();
   const clamp = (value: number, from: number, to: number): number => Math.min(Math.max(value, from + EDGE), to - EDGE);
   const [left, top] = [clamp(x, around.left, around.right), clamp(y, around.top, around.bottom)];
   return { left, top, width: Math.max(1, clamp(x + width, around.left, around.right) - left), height: Math.max(1, clamp(y + height, around.top, around.bottom) - top) };
@@ -27,6 +27,16 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
   const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
   // 整个网页的，由列表那边画。
   const about = draft || (thread && !comments.isWhole(thread) ? thread.id : gone?.id);
+  // 转屏了：先挪回去，留话框摆好以后再看盖没盖住。
+  useEffect(() => {
+    let wide = window.innerWidth;
+    const turned = (): void => {
+      if (wide !== window.innerWidth) remarks.lower();
+      wide = window.innerWidth;
+    };
+    window.addEventListener('resize', turned);
+    return () => window.removeEventListener('resize', turned);
+  }, [remarks]);
   // 说得出在哪再出来，不先停在右上又跳过去。
   if (!chrome || !about || (!gone && at === undefined)) return null;
   const near = at && !gone ? shown(at, page) : null;
@@ -37,7 +47,8 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
       at={near}
       about={about}
       onClose={remarks.dismiss}
-      reveal={(by) => near && remarks.clear(page.place.getBoundingClientRect().bottom - (near.top + near.height - by))}
+      reveal={(by) => (near ? remarks.clear(near.top + near.height - by) : undefined)}
+      lift={(by, top) => remarks.raise(Math.min(by, page.box().bottom - top))} // 网页的底边不离开留话框，不露出一条底
     >
       {(maxHeight) => (gone ? (
         <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />

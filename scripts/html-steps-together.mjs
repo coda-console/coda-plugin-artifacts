@@ -1,5 +1,7 @@
 // 几样状态撞在一起：正写着、正指着、有标记的时候，网页整页重来、文件被改、换文件、看旧版本、断线、另一个窗口。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
+import { pageOf } from '../plugin/lib/html/page.mjs';
+import { TALK } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
 
 /** 可重复的随机数。 */
@@ -121,6 +123,38 @@ export function steps(h) {
           const [got, want] = [await run(`${DESK}.page.selected()`), await h.spotOf('.card h3', 1)];
           return got && Math.abs(got.y - want.top) < 3;
         });
+      },
+    },
+    {
+      id: 'beside', title: '旁边很像、编号还顺延的：删掉有批注的那一张，新的锚还没到时也不先画到隔壁；放回来标记跟着回来',
+      async run() {
+        const plan = (name, n) => `<section class="plan" id="plan-${n}"><h3>${name}</h3><p>${name}随时能退，按月付。</p><button id="buy-${n}">立即购买</button></section>`;
+        const page = (...names) => `<!doctype html>\n<title>定价</title>\n<script>${TALK}</script>\n<body style="margin:0;padding:80px 24px">\n<h1>选一个方案</h1>\n${names.map((name, n) => plan(name, n + 1)).join('\n')}\n<footer>最后一行。</footer>\n</body>\n`;
+        const all = page('一个人用的套餐', '三个人用的套餐', '五个人用的套餐');
+        const name = await h.open(all);
+        await pointAt();
+        await choose('.plan h3', 1, WORDS);
+        await say('改一下');
+        const [one] = await saved(1);
+        await until('标记画着', async () => (await marks()).length === 1);
+        /** 标记画在源码里的哪几个标题上。 */
+        const drawn = async (text) => (await run("(__rig.sent.marks?.marks ?? []).filter((one) => one.look === 'mark').map((one) => one.at.n)")).map((n) => pageOf(text).elements[n].words);
+        // 前面插一张：标记跟着自己那一张走，不留在编号一样的上。删掉：标记收走。两样都先扣住新的锚。
+        for (const [names, want] of [[['七个人用的套餐', '一个人用的套餐', '三个人用的套餐', '五个人用的套餐'], ['三个人用的套餐']], [['一个人用的套餐', '五个人用的套餐'], []]]) {
+          const text = page(...names);
+          const release = h.hold('/comments');
+          await h.write(name, text);
+          await h.showing(text);
+          await sleep(300);
+          assert.deepEqual(await drawn(text), want, '新的锚还没到');
+          release();
+          await sleep(300);
+          assert.deepEqual(await drawn(text), want, '新的锚到了');
+        }
+        await h.write(name, all);
+        await h.showing(all);
+        await until('放回来，标记跟着回来', async () => (await drawn(all)).join() === '三个人用的套餐');
+        assert.equal((await threads())[0].id, one.id);
       },
     },
     {

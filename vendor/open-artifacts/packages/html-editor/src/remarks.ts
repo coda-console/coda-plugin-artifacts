@@ -44,8 +44,12 @@ export interface Remarks {
   notes(anchor: string): string[];
   lost(anchor: string): boolean;
   goto(anchor: string): Promise<boolean>;
-  /** 手上那一处让出来：从底下往上这么高是盖着的。 */
-  clear(bottom: number): void;
+  /** 说着的那一处滚到页面上 `y` 以上；滚不过去是 `false`。 */
+  clear(y: number): Promise<boolean>;
+  /** 网页滚到头了还差 `by`：整块往上挪这么多（负的往回挪）。放下、换了一处、没了，自己挪回去。 */
+  raise(by: number): void;
+  /** 挪回去。 */
+  lower(): void;
   start(): void;
   stop(): void;
 }
@@ -183,7 +187,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     for (const anchor of mine) moved.set(anchor, tools.follow(nowOf(anchor), before, text));
     if (mine.length > 0) keep();
     for (const { anchor } of store.getState().threads) {
-      if (anchor === '' || mine.includes(anchor) || look(text, nowOf(anchor)).sure !== 'gone') continue;
+      if (anchor === '' || mine.includes(anchor) || look(text, nowOf(anchor)).sure === 'exact') continue; // 说得准的不会换；别的先照模块要换成的画，不先画到隔壁
       const next = tools.kept(nowOf(anchor), before, text);
       if (next !== nowOf(anchor)) moved.set(anchor, next);
     }
@@ -237,6 +241,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   /** 有什么变了：手上那一处、标记、眼睛都再看一遍。 */
   function settle(): void {
+    const on = raised && talking();
+    if (raised && !(on && tools.same(page.file().text, nowOf(on), nowOf(raised)))) lower(); // 刚写的那句存下了，还是这一处
     hold();
     const now = store.getState();
     state.set({ marked: now.threads.some((one) => one.anchor !== '' && one.status === 'open' && one.messages.length > 0) || parked(now).length > 0 });
@@ -312,15 +318,32 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     return true;
   }
 
-  function clear(bottom: number): void {
+  /* ---- 从底下升起的留话框盖住了它 ---- */
+
+  /** 正在说的那一处；整份的、看旧版本的时候没有。 */
+  const talking = (): string => {
     const { draft, active, threads } = store.getState();
-    const anchor = draft || threads.find((one) => one.id === active)?.anchor;
+    return old.get().n !== null ? '' : draft || (draft === null && threads.find((one) => one.id === active)?.anchor) || '';
+  };
+  /** 为哪一处挪着。 */
+  let raised = '';
+  function clear(y: number): Promise<boolean> {
+    const anchor = talking();
     const at = anchor && look(page.shown()?.text ?? page.file().text, nowOf(anchor)).aim;
-    if (at) void page.reveal(at, { top: covered().top, bottom });
+    return at ? page.reveal(at, { top: covered().top, bottom: page.box().bottom + page.lift() - y }) : Promise.resolve(false);
   }
+  function raise(by: number): void {
+    raised = talking();
+    page.lift(raised ? page.lift() + by : 0);
+  }
+  function lower(): void {
+    raised = '';
+    page.lift(0);
+  }
+  stops.push(spot.subscribe(() => void (spot.get().at === null && lower())));
 
   return {
-    clear, comments, state, spot, notes, dismiss, goto,
+    clear, raise, lower, comments, state, spot, notes, dismiss, goto,
     hide(on) {
       try {
         localStorage.setItem(SHOWN_KEY, on ? '0' : '1');

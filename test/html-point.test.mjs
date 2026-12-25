@@ -139,9 +139,9 @@ test('跟着改动走：点在哪原样留着；整块删掉就是没了，不�
   const place = anchorFrom(two, { ...pointed(two, '<section id="join"', { empty: true, beside: near }) });
   const added = two.replace('<h1>', '<p>新的</p>\n<h1>').replace('名额有限', '名额不多');
   const moved = followAnchor(place, two, added);
-  assert.equal(moved.sure, 'exact');
+  assert.equal(moved.sure, 'likely', '旁边还有一块和它原来一字不差的：靠 id 分得开，不说准');
   assert.deepEqual(moved.location.view, place.view);
-  assert.match(said(moved.location, added), /^「报名」这一节的空白处（从左 78%.*源码第 13 行/);
+  assert.match(said(moved.location, added), /^多半是「报名」这一节的空白处（从左 78%.*源码第 13 行/);
   const without = added.replace(/<section id="join">.*?<\/section>\n/, '');
   const gone = followAnchor(moved.location, added, without);
   assert.notEqual(gone.sure, 'exact');
@@ -175,6 +175,13 @@ test('最坏的情形：几项都很长、都要转义，整个 location 仍不�
     };
     const place = anchorFrom(text, at);
     longest = Math.max(longest, JSON.stringify(place).length);
+    // 说不准的、又删掉了，记上一笔没了，还放得下。
+    if (round % 50 === 0 && place.element) {
+      const unsure = { ...place, ...anchorOf(text, one.n, { seen: place.element.seen, view: place.view, sure: 'guess' }) };
+      const { location: lost } = followAnchor(unsure, text, '<title>都删了</title>');
+      assert.equal(lost.element.gone.length, 5);
+      longest = Math.max(longest, JSON.stringify(lost).length);
+    }
     const { seen } = place.element;
     if (at.empty && !place.view.beside) dropped.beside += 1;
     if (seen) {

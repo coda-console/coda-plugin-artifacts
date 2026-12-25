@@ -39,7 +39,7 @@ function read(text, grow) {
     const one = {
       n: 0, k: elements.length, tag: node.tagName, start: tag.startOffset, tagEnd: tag.endOffset, end: at.endOffset,
       endTag: at.endTag ? { start: at.endTag.startOffset, end: at.endTag.endOffset } : null,
-      parent, attrs: node.attrs.map(({ prefix, name, value }) => [prefix ? `${prefix}:${name}` : name, value]), words: '', hash: '', kids: [],
+      parent, attrs: node.attrs.map(({ prefix, name, value }) => [prefix ? `${prefix}:${name}` : name, value]), words: '', hash: '', core: '', kids: [],
     };
     parent?.kids.push(one);
     starts.set(one.start, one);
@@ -53,7 +53,7 @@ function read(text, grow) {
   // 一层一层走，不用递归：几万层的嵌套也读得完。每个节点做完之后把自己的指纹和字交给外层。
   const frame = (node, parent) => {
     const one = node.tagName ? open(node, parent) : null;
-    return { node, one, owner: one ?? parent, kids: (node.content ?? node).childNodes ?? [], at: 0, parts: [], words: '', raw: RAW.has(node.tagName) };
+    return { node, one, owner: one ?? parent, kids: (node.content ?? node).childNodes ?? [], at: 0, parts: [], cores: [], words: '', raw: RAW.has(node.tagName) };
   };
   const stack = [frame(grow(text), null)];
   while (stack.length > 0) {
@@ -64,33 +64,36 @@ function read(text, grow) {
       if (kid.nodeName === '#text') {
         stretch(top.owner, kid.sourceCodeLocation?.endOffset ?? 0);
         const said = top.raw ? kid.value : flat(kid.value);
-        if (said) top.parts.push(`"${said}`);
+        if (said) (top.parts.push(`"${said}`), top.cores.push(`"${said}`));
         if (top.words.length < WORDS) top.words += kid.value.length > 4 * WORDS ? flat(kid.value.slice(0, 16 * WORDS)) : kid.value;
-      } else if (kid.nodeName === '#comment') top.parts.push(`!${flat(kid.data)}`);
+      } else if (kid.nodeName === '#comment') (top.parts.push(`!${flat(kid.data)}`), top.cores.push(`!${flat(kid.data)}`));
       else if (kid.tagName) stack.push(frame(kid, top.owner));
       continue;
     }
     stack.pop();
-    const { node, one, parts } = top;
+    const { node, one, parts, cores } = top;
     const outer = stack.at(-1);
     if (!outer) break;
     const attrs = node.attrs.map(({ prefix, name, value }) => `${prefix ?? ''}:${name}=${value}`).sort();
     const hash = hashOf([node.tagName, ...attrs, '', ...parts].join('\0'));
+    const bare = attrs.filter((one) => !one.startsWith(':id='));
+    const core = bare.length === attrs.length && parts.every((part, i) => part === cores[i]) ? hash : hashOf([node.tagName, ...bare, '', ...cores].join('\0'));
     if (one) {
-      one.hash = hash;
+      [one.hash, one.core] = [hash, core];
       one.words = flat(top.words).slice(0, WORDS);
       stretch(one.parent, one.end);
     }
     outer.parts.push(`<${hash}`);
+    outer.cores.push(`<${core}`);
     if (!HIDDEN.has(node.tagName) && outer.words.length < WORDS) outer.words += top.words.slice(0, 4 * WORDS);
   }
   const tree = [...elements]; // 树上的先后：表格里放不下的标签会被挪到表格外面，和源码的先后不一样
   elements.sort((a, b) => a.start - b.start).forEach((one, n) => { one.n = n; });
-  const byHash = new Map();
+  const byCore = new Map();
   const byTag = new Map();
   const ids = new Map(); // id → 有几个元素叫它
   for (const one of elements) {
-    (byHash.get(one.hash) ?? byHash.set(one.hash, []).get(one.hash)).push(one);
+    (byCore.get(one.core) ?? byCore.set(one.core, []).get(one.core)).push(one);
     (byTag.get(one.tag) ?? byTag.set(one.tag, []).get(one.tag)).push(one);
     const id = idOf(one);
     if (id) ids.set(id, (ids.get(id) ?? 0) + 1);
@@ -100,7 +103,7 @@ function read(text, grow) {
   for (const one of elements) for (const key of edgesOf(one)) (edges.get(key) ?? edges.set(key, []).get(key)).push(one);
   const rows = [0];
   for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) rows.push(at + 1);
-  return { text, elements, tree, starts, byHash, byTag, ids, edges, rows };
+  return { text, elements, tree, starts, byCore, byTag, ids, edges, rows };
 }
 
 const EDGE = 12;
@@ -112,7 +115,7 @@ export function edgesOf(one) {
 export const idOf = (one) => one.attrs.find(([name]) => name === 'id')?.[1] || null;
 
 const kept = new Map(); // 文字 → 解析结果，最近用过的在后面
-/** 这份文字的解析结果：{ text, elements: [{ n, k（在 tree 里的下标）, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash }], tree（同一批元素，按树上的先后）, starts, byHash, byTag, ids, edges }。没记着才解析；树自己也要用的给 `grow`，免得再解析一遍。 */
+/** 这份文字的解析结果：{ text, elements: [{ n, k（在 tree 里的下标）, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash（整个的指纹）, core（不算 id 的指纹，里面各层的也不算） }], tree（同一批元素，按树上的先后）, starts, byCore, byTag, ids, edges }。没记着才解析；树自己也要用的给 `grow`，免得再解析一遍。 */
 export function pageOf(text, grow = treeOf) {
   const page = kept.get(text) ?? read(text, grow);
   kept.delete(text);

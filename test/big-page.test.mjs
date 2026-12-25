@@ -13,6 +13,7 @@ import { readHistory, stateAt } from '../plugin/lib/history.mjs';
 import { heavy } from '../plugin/lib/html/folds.mjs';
 import { SPLIT_CHARS, pieces } from '../plugin/lib/pieces.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { seenFor } from '../plugin/lib/seen.mjs';
 import { folded, foldsOf, unfold } from '../plugin/lib/folds.mjs';
 import { applyEdits } from '../plugin/lib/text/edits.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
@@ -158,6 +159,7 @@ async function start(t, content) {
   const { buffer } = main;
   t.after(async () => {
     await buffer.close().catch(() => {});
+    await seenFor(buffer, env.state).settled(); // 读取位置在后台写，close 不等它
     await Promise.all([env.workspace, env.state].map((dir) => rm(dir, { recursive: true, force: true })));
   });
   const call = (kind, operation, input) => env.mock.invoke(kind, operation, { file: NAME, ...input }, 's1');
