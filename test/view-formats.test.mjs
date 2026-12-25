@@ -8,10 +8,11 @@ import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { formatNamed, formatOf } from '../plugin/lib/formats/index.mjs';
-import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
+import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { FORMATS, formatFor } from '../plugin/view/host/formats/index.mjs';
+import { html, loadTitle } from '../plugin/view/host/formats/html.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
@@ -26,7 +27,20 @@ test('每份说明都有对应的适配器：名字、扩展名、文字的路�
     if (format.editor.workers) await access(join(PLUGIN, 'view', format.editor.workers));
   }
   assert.equal(markdown.path, TEXT_PATH);
-  assert.deepEqual(['docs/a.md', 'a.board.json', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', undefined, undefined]);
+  assert.equal(html.path, TEXT_PATH);
+  assert.deepEqual(['docs/a.md', 'a.board.json', 'a.html', 'b.htm', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', 'html', 'html', undefined, undefined]);
+});
+
+test('网页叫什么：<title>，没有就第一个大标题，再没有是文件名；改了跟着变，别的改动不算', async () => {
+  await loadTitle();
+  const opened = (text) => html.titleOf({ type: 'snapshot', documents: [{ path: TEXT_PATH, data: { text } }] });
+  assert.equal(opened('<!doctype html><title> 周末\n露营 </title><h1>大标题</h1>'), '周末 露营');
+  assert.equal(opened('<title></title><svg><title>图里的</title></svg><h1>大<b>标题</b></h1>'), '大标题');
+  assert.equal(opened('<p>没有标题</p>'), '');
+  assert.equal(html.nameOf('docs/plan.html', ''), 'plan');
+  assert.equal(html.nameOf('docs/plan.htm', '周末露营'), '周末露营');
+  assert.equal(html.titleOf({ type: 'change', changes: { [TEXT_PATH]: { text: '<title>新的</title>' } } }), '新的');
+  assert.equal(html.titleOf({ type: 'change', changes: { other: {} } }), undefined);
 });
 
 const DOC = '# 题\n\n第一段。\n\n第二段。\n';

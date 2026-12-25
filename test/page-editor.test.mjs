@@ -1,0 +1,134 @@
+// 网页编辑器里不要浏览器就能查的：锚和编辑器之间的换算（view/host/capabilities/page-comments.mjs），
+// 几路往网页上放的东西合成一句、说回来的分回去（vendor 的 html-editor/src/page.ts）。界面在 scripts/harness-html.mjs 里走。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { pageOf } from '../plugin/lib/html/page.mjs';
+import { pageComments, pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
+import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
+
+globalThis.DOMRect ??= class DOMRect { constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); } };
+
+const PAGE = '<!doctype html><html><body><h1>题</h1><div><p>第一段</p><p>第二段</p></div></body></html>';
+const tick = () => new Promise((done) => setImmediate(done));
+
+const at = (needle, own = {}) => {
+  const { n, tag, words } = pageOf(PAGE).elements.find((one) => one.start === PAGE.indexOf(needle));
+  return { n, tag, words, drawn: false, rect: { x: 0, y: 0, width: 90, height: 40 }, size: [90, 40], wide: 700, ...own };
+};
+
+test('批注的锚：说得出在哪的原样来回，整份的是空串；换锚时位置那几个整套换掉，别处记上去的键留着', async () => {
+  let threads = [];
+  const comments = {
+    list: async () => threads,
+    create: async (one) => (threads = [...threads, { id: `t${threads.length}`, ...one }]).at(-1),
+    move: async (id, anchor, location, { was } = {}) => Object.assign(threads.find((one) => one.id === id), { anchor, location, was }),
+    onChange: () => () => {},
+  };
+  const capability = pageComments(comments);
+  const [one, two] = [pageTools.anchor(PAGE, at('<p>第一段')), pageTools.anchor(PAGE, at('<div', { empty: true, spot: [0.5, 0.5] }))];
+  const made = await capability.create({ anchor: two, text: '这里空' });
+  assert.equal(made.anchor, two);
+  assert.deepEqual(threads[0].location, JSON.parse(two));
+  assert.equal(threads[0].anchor, '', '模块的账上锚只在 location 里');
+  threads[0].location.later = 1;
+  assert.equal((await capability.list())[0].anchor, two, '别处记上去的键不混进锚');
+  assert.equal((await capability.move('t0', one, threads[0].location, { from: two })).anchor, one);
+  assert.deepEqual(threads[0].location, { ...JSON.parse(one), later: 1 }, '空处的那几个键没留下');
+  assert.deepEqual(threads[0].was, { ...JSON.parse(two), later: 1 });
+  assert.equal((await capability.create({ anchor: '', text: '整页' })).anchor, '');
+  assert.deepEqual(threads[1].location, { whole: true });
+  for (const none of ['', '{}', '{"whole":true}', '坏的', '[]', 'null']) assert.equal(readPlace(none), null);
+});
+
+test('指中的一处建成锚，照同一份文字找得回来、跟得上改动；画面是旧的一份建不成；整页的没有哪一处', () => {
+  const anchor = pageTools.anchor(PAGE, at('<p>第二段'));
+  assert.equal(pageTools.target(PAGE, anchor).at.n, at('<p>第二段').n);
+  const next = PAGE.replace('<h1>', '<p>新的</p><h1>').replace('第二段', '第二段话');
+  const moved = pageTools.follow(anchor, PAGE, next);
+  assert.equal(pageTools.target(next, moved).at.n, at('<p>第二段').n + 1);
+  assert.equal(pageTools.label(PAGE, anchor), '段落「第二段」');
+  assert.equal(pageTools.anchor(PAGE, { ...at('<p>第二段'), n: 99 }), null);
+  assert.deepEqual(pageTools.target(PAGE, ''), { sure: 'exact', at: null });
+  assert.equal(pageTools.label(PAGE, ''), '整页');
+  assert.equal(pageTools.follow('', PAGE, next), '');
+});
+
+/** 一份假的整页能力：记下对框里说的每一句，`says` 当框里的手说。 */
+function world() {
+  const said = [];
+  const hands = {};
+  let bound = null;
+  let fileHeard = null;
+  let file = { text: '甲', version: 1 };
+  const view = {
+    state: () => ({ how: 'running', running: true, behind: false }), shown: () => ({ text: file.text, trial: false }), again() {}, stop() {}, trial() {}, look: async () => true, detach() { hands.gone = true; },
+    hand: { set: (name, what) => { hands[name] = what; said.push(name); }, say: (message) => { said.push(message); return true; } },
+  };
+  const capability = { tools: pageTools, file: () => file, onFile: (listener) => { fileHeard = listener; return () => { fileHeard = null; }; }, attach: (place, on) => { bound = on; return view; } };
+  const place = { dataset: {}, getBoundingClientRect: () => ({ x: 10, y: 20 }) };
+  const page = openPage(capability, place, '题');
+  return { page, said, hands, says: (message) => bound.heard(message, view.shown()), state: (state) => bound.changed(state), write: (text) => { file = { text, version: file.version + 1 }; fileHeard?.(file); }, listening: () => fileHeard !== null };
+}
+
+test('几路各放各的标记和位置：合成一句说，一轮里只说一次；说回来的只给自己那一路，换成页面坐标', async () => {
+  const w = world();
+  const got = [];
+  const a = w.page.marks('批注', { draw: (shown) => [{ id: '1', at: { n: 3 }, tone: shown.text }], press: (id, rect) => got.push(['批注', id, rect.x, rect.y]) });
+  w.page.marks('调整', { draw: () => [{ id: '1', at: { n: 5 } }], press: (id) => got.push(['调整', id]) });
+  a.again();
+  a.again();
+  await tick();
+  assert.equal(w.said.filter((one) => one === 'marks').length, 1);
+  const { marks } = w.hands.marks({ text: '甲' });
+  assert.deepEqual(marks.map(({ at }) => at.n), [3, 5]);
+  assert.notEqual(marks[0].id, marks[1].id, '两路同一个编号不撞');
+  w.says({ kind: 'mark', id: marks[0].id, rect: { x: 1, y: 2, width: 3, height: 4 } });
+  assert.deepEqual(got, [['批注', '1', 11, 22]]);
+
+  const moved = [];
+  w.page.places('甲', { places: () => [{ id: 'x', at: { n: 1 } }], moved: (map) => moved.push(['甲', [...map]]) });
+  const b = w.page.places('乙', { places: () => [{ id: 'x', at: { n: 2 } }], moved: (map) => moved.push(['乙', [...map]]) });
+  await tick();
+  const { places } = w.hands.follow({ text: '甲' });
+  const selected = [];
+  w.page.on('selected', (rect) => selected.push(rect));
+  w.says({ kind: 'where', select: { x: 0, y: 0, width: 1, height: 1, spot: { x: 5, y: 6 } }, places: [{ id: places[1].id, rect: { x: 1, y: 1, width: 1, height: 1 } }, { id: places[0].id, rect: null }] });
+  assert.deepEqual(moved, [['甲', [['x', null]]], ['乙', [['x', { x: 11, y: 21, width: 1, height: 1 }]]]]);
+  assert.deepEqual(selected, [{ x: 10, y: 20, width: 1, height: 1, spot: { x: 15, y: 26 } }]);
+
+  b.stop();
+  a.stop();
+  await tick();
+  assert.deepEqual(w.hands.follow({ text: '甲' }).places.map(({ at }) => at.n), [1]);
+  assert.deepEqual(w.hands.marks({ text: '甲' }).marks.map(({ at }) => at.n), [5]);
+});
+
+test('放第二次换掉第一次的；第一次留下的 again、stop 不再管用', async () => {
+  const w = world();
+  const first = w.page.marks('批注', { draw: () => [{ id: '1', at: { n: 1 } }] });
+  w.page.marks('批注', { draw: () => [{ id: '1', at: { n: 2 } }] });
+  first.stop();
+  await tick();
+  assert.deepEqual(w.hands.marks({ text: '甲' }).marks.map(({ at }) => at.n), [2]);
+});
+
+test('文件变了带着上一份；没有在跑的框时选中的位置当场没了；关了以后都不再听', async () => {
+  const w = world();
+  const files = [];
+  const selected = [];
+  w.page.on('file', (event) => files.push([event.before, event.text]));
+  w.page.on('selected', (rect) => selected.push(rect));
+  w.write('乙');
+  w.write('丙');
+  assert.deepEqual(files, [['甲', '乙'], ['乙', '丙']]);
+  w.says({ kind: 'where', select: { x: 0, y: 0, width: 1, height: 1 }, places: [] });
+  w.state({ how: 'stopped', running: false });
+  assert.equal(selected.at(-1), null);
+  assert.equal(w.page.selected(), null);
+  w.page.select(() => ({ n: 1 }));
+  w.page.close();
+  await tick();
+  assert.equal(w.hands.select, undefined, '关了以后不再对框里说');
+  assert.equal(w.listening(), false);
+  assert.equal(w.hands.gone, true);
+});

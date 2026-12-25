@@ -1,0 +1,38 @@
+# 网页编辑器
+
+网页占满，在客户端的隔离框里真的跑；指一处、批注、版本、调整叠在上面。入口 `src/main.ts` 挂 `window.codaHtml = { mount }`，产物在 `plugin/view/editor-html/`（`node scripts/build-editor.mjs html`）。
+
+## 接一路进来
+
+每一路导出一个 `connect…(…, desk)`，回答拆掉它的函数，在 `chrome/mount.ts` 里叫一行。它只碰外框和 `desk`（`src/desk.ts`），不去碰别路的文件：
+
+| `desk.` | |
+| --- | --- |
+| `page` | 网页那个框，`src/page.ts`。**只有它碰宿主的整页能力**，见下 |
+| `pointing` | `{ on, picked }`：点按归我们还是归网页、选中了哪一处。看旧版本、开着面板不是另一种状态，要停就 `point(false)` |
+| `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
+| `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
+| `goto(anchor)` | 带人去某一处，说不出在哪是 `false` |
+| `notify`、`scope` | 底边一闪的一句；哪一份文件（记在这台设备上的东西按它分） |
+
+`page` 上常用的：
+
+- `file()` 是文件现在的整份文字和版本，`shown()` 是画面上那一份（可能是旧版本、试着的一份、还没换上的）。**编号只对 `shown()` 的文字算数**，锚和编号之间用 `page.tools` 换。
+- `trial(text | null)` 试着看一份；`look(version | null)` 看旧版本；`again()`、`stop()`；`state()` 跑没跑、为什么没跑（各值见 `runtime/src/capabilities.ts` 的 `PageState`）。
+- 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
+- `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。
+- `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
+
+## 测试台的步骤
+
+`node scripts/harness-html.mjs [--ios | --webkit] [--only=名字开头,…] [--size=宽x高]`。一路一个 `scripts/html-steps-<路>.mjs`，导出 `steps(h)`，回答 `{ id, title, run }` 的数组，在 `scripts/harness-html.mjs` 的 `STEPS` 里加上名字；`run` 抛错就是不过，回答的字印在下面。先开自己的一份文件，别指望上一步留下什么。
+
+`h` 里有：
+
+- 文件：`open(文字?, { name?, wait? })` 写一份、换过去、等它跑起来，回答文件名；`go(name)`、`visit(name)`（整页重开）；`samplePage({ title, cards, cta, more, head, gap })` 是样张；`write`（文件在别处被改）、`disk`、`agent(name, old, new)`（助手改）、`tool`、`artifact`（助手的两组工具）、`told`（发给会话的知会）、`buffer`。
+- 等：`running()`、`showing(文字)`、`state()`、`until(说法, 问)`、`sleep`。
+- 看：`run(代码)` 在视图里算，`inside(代码)` 在网页里算，`each(选择器, 函数源码?)` 看得见的每一个（连影子树里的），`shot(名字)`；`DESK` 是页里 `desk` 的写法。
+- 动手：`click(选择器, 文字?)` 点界面，`touch(选择器, 第几个?, { fx, fy }?)` 点网页里的（被外框盖住会报），`spotOf` 只量不点，`press(x, y)`、`key(名字)`、`type(字)`、`act(…)`（按住、拖、滑，见 `scripts/inside-browsers.mjs`；手指的只有 Chrome 有）。
+- 网：`net`（`frames`、`lose`、`before`…）、`hold(路径里的字)`、`offline(真假)`、`embeds`。
+
+三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。

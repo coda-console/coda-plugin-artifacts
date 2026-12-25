@@ -87,13 +87,17 @@ export function pageBody(place) {
 
 /**
  * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`。
- * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。`capability` 只有一个 attach。
+ * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。`capability`：
+ * - attach：见下；
+ * - file()：文件现在的 { text, version? }，没有在跑的框时也有（文件没了是最后那一份）；onFile(听的)：它变了，回答怎么不听。
  */
 export function connectPage({
   id, signal, path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink,
   read = async (version) => (await call(`files/files/${id}/history/${version}`, undefined, { signal })).documents[path]?.text,
 }) {
   let now = null; // 文件现在的
+  let current = null; // 同上，带第几版：{ text, version? }
+  const listeners = new Set();
   let bound = null;
 
   /**
@@ -432,12 +436,23 @@ export function connectPage({
   }
 
   return {
-    capability: { attach },
+    capability: {
+      attach,
+      file: () => current,
+      onFile(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
     take(event) {
       const next = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
-      if (!next || next.text === null || next.text === now) return; // 文件没了：画面留着
+      if (!next || next.text === null) return; // 文件没了：画面留着
+      const same = next.text === now;
       now = next.text;
+      current = { text: now, ...(next.version === undefined ? {} : { version: next.version }) };
+      if (same) return;
       bound?.turn();
+      for (const listener of [...listeners]) listener(current);
     },
     close: () => bound?.detach(),
   };

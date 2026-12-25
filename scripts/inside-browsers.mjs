@@ -1,5 +1,5 @@
 // 框里那只手的测试台用的两个浏览器：Chrome（cdp.mjs）和系统的 WebKit（inside-webkit.swift，现编现用，只在 macOS 上）。
-// open(url) 回答 { evaluate, act, close }：act 照页里 __want 写的发真的鼠标、手指、键盘。
+// open(url) 回答 { evaluate, act, shot, close }：act 照页里 __want 写的发真的鼠标、手指、键盘（text 是一下放进去的几个字）；shot 回答一张 PNG。Chrome 的另有 problems（没处理的错误）。
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,19 +8,21 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { launch } from './cdp.mjs';
 
-export async function chrome({ width = 800, height = 600, touch = false } = {}) {
-  const browser = await launch();
+/** `launch`：给 cdp.mjs 的参数；`dark`：深色。 */
+export async function chrome({ width = 800, height = 600, touch = false, launch: how = {}, dark = false } = {}) {
+  const browser = await launch(how);
   return {
     close: () => browser.close(),
     async open(address) {
-      const page = await browser.page({ width, height, mobile: touch });
+      const page = await browser.page({ width, height, mobile: touch, dark });
       await page.goto(address);
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
-      const act = async ({ type, x, y, key, by, toX, toY }) => {
+      const act = async ({ type, x, y, key, by, toX, toY, text }) => {
         if (type === 'click') await page.click(x, y);
         else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
         else if (type === 'move') await mouse('mouseMoved', x, y);
         else if (type === 'key') await page.key(key);
+        else if (type === 'text') await page.insert(text);
         else if (type === 'wheel') await mouse('mouseWheel', x, y, { deltaX: 0, deltaY: by });
         else if (type === 'pan') { // 手指按住往上滑
           const touch = (kind, at) => page.call('Input.dispatchTouchEvent', { type: kind, touchPoints: at === null ? [] : [{ x, y: at }] });
@@ -37,7 +39,7 @@ export async function chrome({ width = 800, height = 600, touch = false } = {}) 
           await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1 });
         }
       };
-      return { evaluate: page.evaluate, act, close: page.close };
+      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, close: page.close };
     },
   };
 }
@@ -59,7 +61,7 @@ export async function webkit({ width = 800, height = 600 } = {}) {
     },
     async open(address) {
       await send({ do: 'open', url: address, width, height });
-      return { evaluate: (code) => send({ do: 'evaluate', code }), act: (what) => send({ do: 'act', ...what }), close: async () => {} };
+      return { evaluate: (code) => send({ do: 'evaluate', code }), act: (what) => send({ do: 'act', ...what }), shot: async () => Buffer.from(await send({ do: 'shot' }), 'base64'), problems: [], close: async () => {} };
     },
   };
 }

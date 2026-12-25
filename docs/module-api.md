@@ -542,7 +542,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 整页打开的网页
 
-一份 `.html` 在隔离框里跑，不管长相的那一层。现在还没有外壳接它，`.html` 也还没登记打开方式。
+一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 还没登记打开方式，也不列在「全部文件」里，给了路径才打得开。
 
 **模块给的**：文件里的原文，每个开始标签加上编号（`stampPage`），前面加引导脚本，带着框里那只手（第 10 节）；不加去边距的样式。文件不动。
 
@@ -562,6 +562,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算（批注用 `targetOf(shown.text, location)`，点在哪、是不是空处、`seen` 那几项都带着，原样交给框）。`null` 是以后不用再说。指着（`point`）也用它说：整页重来以后还在指 |
 | `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。都照 `inside-talk.ts` 的形状原样转，这一层不管有哪几种；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
 | `detach()` | 撤下来 |
+
+在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走）。
 
 - `how`：`starting` 在起、`running` 在跑、`held` 上次卡住了先没跑、`update` Coda 太旧、`no` 这里跑不了、`offline` 后台没回应（自己会再试）、`unsaved` 和文件里的对不上（自己会再问）、`empty` 没有动静、`stopped` 停了（`reason`：`asked` 外壳叫停的、`navigated` 跳走了、`flooded` 说得太多、`silent` 不回话）。没有在跑的时候画静态样子。
 - `running`：看得见一个在跑的；`behind`：画面还不是该有的那一份；`missing`：几个文件没载入；`trial`：`none`、`on`、`cannot`（这一份试不了）。

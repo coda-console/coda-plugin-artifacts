@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -998,6 +998,81 @@ export interface LinksCapability {
   open(url: string): Promise<void>;
 }
 
+/** Coda Artifacts: how the page of an HTML artifact stands (`docs/module-api.md`, section 9). */
+export interface PageState {
+  how: 'starting' | 'running' | 'held' | 'update' | 'no' | 'offline' | 'unsaved' | 'empty' | 'stopped';
+  /** Why it is `stopped`. */
+  reason?: 'asked' | 'navigated' | 'flooded' | 'silent';
+  /** A running page is in sight. */
+  running: boolean;
+  /** What is in sight is not what should be yet. */
+  behind: boolean;
+  silent: boolean;
+  /** How many files it asked for and did not get. */
+  missing: number;
+  trial: 'none' | 'on' | 'cannot';
+}
+
+/** Coda Artifacts: which text is in sight. `version`: an old one is looked at; `trial`: it is only tried. */
+export interface PageShown {
+  text: string;
+  version?: number;
+  trial: boolean;
+}
+
+/** Coda Artifacts: what is said to the hand inside the page and by it (editor-kit's `frame/inside-talk.ts`, passed on as it is). */
+export interface PageMessage {
+  kind: string;
+}
+
+export interface PageListeners {
+  title?: string;
+  changed?(state: PageState): void;
+  shown?(shown: PageShown): void;
+  heard?(message: PageMessage, shown: PageShown): void;
+  failed?(error: Error): void;
+}
+
+export interface PageView {
+  state(): PageState;
+  /** `null` while no page runs. */
+  shown(): PageShown | null;
+  again(): void;
+  stop(): void;
+  /** Tries a whole text; `null` stops trying. */
+  trial(text: string | null): void;
+  /** Looks at a version, `null` at the present one. Resolves whether it got there. */
+  look(version: number | null): Promise<boolean>;
+  hand: {
+    /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
+    set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;
+    /** Once, to the page in sight; `false`: there is none. */
+    say(message: PageMessage): boolean;
+  };
+  detach(): void;
+}
+
+/** Coda Artifacts: the arithmetic of pointing into an HTML text. An anchor is one string, the empty one the whole page. */
+export interface PageTools {
+  /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
+  anchor(text: string, at: object): string | null;
+  /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
+  target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
+  /** What it is called, in a few words. */
+  label(text: string, anchor: string): string;
+  /** The anchor after the text changed. */
+  follow(anchor: string, before: string, after: string): string;
+}
+
+/** Coda Artifacts: the artifact is a web page, run in the client's own frame. */
+export interface PageCapability {
+  attach(place: HTMLElement, listeners?: PageListeners): PageView;
+  /** The file as it stands, whether a page runs or not. */
+  file(): { text: string; version?: number } | null;
+  onFile(listener: (file: { text: string; version?: number }) => void): () => void;
+  readonly tools: PageTools;
+}
+
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
 export interface TextCapability {
   readonly tools: TextTools;
@@ -1623,6 +1698,8 @@ export interface CapabilityMap {
   recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
+  /** Coda Artifacts: the artifact is a web page. */
+  page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
   words: TextTools;
   /** Coda Artifacts: web addresses open in the system's browser. */

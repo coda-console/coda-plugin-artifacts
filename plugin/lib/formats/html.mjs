@@ -1,5 +1,5 @@
 // 网页（.html、.htm）的格式适配器（接口见 formats/index.mjs）。整份文字的那些做法在 text-file.mjs，这里只有网页自己的：标题怎么认、批注怎么锚在元素上。
-// 界面里还不能打开这种文件：没有 home（不进「全部文件」）、没有 kit（不收面板）。
+// 给了路径才打得开：没有 home（不进「全部文件」）、没有 kit（不收面板）。
 //
 // 批注的 location：{ text, element, view? }，见 html/anchor.mjs；只有 text 的（选中的地方不在任何元素里）和文档一样，按一段文字算；指着整页、源码里又没有写 <body> 的是 { whole, view? }。
 import { flat, headings, lineOf, pageOf } from '../html/page.mjs';

@@ -31,7 +31,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 ## 构建
 
-- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建两个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`（依赖另锁在 `build/markdown/`）；后面加 `board` 或 `markdown` 只构建一个。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
+- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建三个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`（依赖另锁在 `build/markdown/`），网页放进 `plugin/view/editor-html/`（锁在 `build/html/`）；后面加 `board`、`markdown` 或 `html` 只构建一个。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
 - `node scripts/build-board-core.mjs`：把模块要用的 OA 白板代码（单文件格式、db 文档的拆分组合、规整、阅读顺序）从 `vendor/open-artifacts/` 打包成 `plugin/lib/oa/board-core.mjs`，构建依赖同上，产物可复现。
 
 改了 `vendor/open-artifacts/` 的代码，两个都重新跑，把产物一起提交。
@@ -44,10 +44,11 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - 入口测试覆盖已有文件时新建空白板、目录读取出错后重试、每种先列最近的 50 个。测试台还核对中文按钮、会话切换、送达面板刷新以及标题、目标选择、批注和底栏的可用空间。`--ios` 用 Chrome 模拟 iPhone 尺寸和视图桥，真机触控、系统键盘和安全区需另行验证。
 - 白板里的网页卡片（`scripts/harness-embed.mjs`，是上一个测试台的一部分，单独跑加 `HARNESS_ONLY=embed`）：跑在 `scripts/harness-embeds.mjs` 照客户端规矩假的隔离框里。查跑起来看到什么、够不到什么、存下的状态、按进去打字、链接、拖动和撤销不重来、改内容和看旧版本换新的；老客户端和访客那里的静态样子；取不到、来得晚、上次卡住、起跑记录坏了时怎么办；加了引导脚本浏览器读出来的还是原来那棵树。真的客户端拦下框自己跳走、换了机器后不认地址，这里没有复刻。
 - `node scripts/harness-page.mjs`：整页打开一份网页，只有能力和框、没有界面（`scripts/page-rig.mjs`，隔离框是假的）。走一遍起跑、指一处、标记跟着走、试调整、采纳、助手改结构、看旧版本、停和重来；`--webkit` 用系统的 WebKit，`--phone` 用手机的大小。
+- `node scripts/harness-html.mjs`：网页界面的测试台，真的模块、真的视图，隔离框是假的。`--ios` 是 iPhone 尺寸，`--webkit` 用系统的 WebKit，`--only=<名字>` 只跑几项；步骤按哪一路分文件，写法见 `vendor/open-artifacts/packages/html-editor/README.md`。
 - `node scripts/harness-files.mjs`：「全部文件」这一页单独的测试台（真的模块和页面，自己造的工作目录）；`--shots <目录>` 只截图，`--dir <工作目录>` 指一个现成的目录看，只读。
 - `node scripts/harness-markdown.mjs`：文档界面的测试台，外框和上一个共用（`scripts/harness-host.mjs`）：首页（按种类分段、搜索、新建、从一种格式换到另一种、上次打开）、打字时助手同时改、冲突、组字、断线、模块重启、换文件、预览净化、1 MB 文件的打字延迟。`--ios` 是 iPhone 尺寸，`--only=<名字>` 只跑几项。
 - `coda plugin check plugin` 按真实宿主检查插件和会话工具大小。
-- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、测试台默认跑法、测试台 iPhone 尺寸跑法（`--ios`，排在默认跑法之后，两次共用一个浏览器数据目录，不能并行）、文档测试台的两种尺寸、「全部文件」这一页的测试台。
+- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、测试台默认跑法、测试台 iPhone 尺寸跑法（`--ios`，排在默认跑法之后，两次共用一个浏览器数据目录，不能并行）、文档测试台的两种尺寸、网页测试台的两种尺寸、「全部文件」这一页的测试台。
 
 ## 开发与发布
 

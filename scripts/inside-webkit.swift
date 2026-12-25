@@ -36,6 +36,12 @@ final class Rig: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         done()
       }
     case "act": act(it) { self.answer(true); done() }
+    case "shot":
+      view.takeSnapshot(with: nil) { image, error in
+        let png = image?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?.representation(using: .png, properties: [:])
+        self.answer(png?.base64EncodedString(), png == nil ? "\(error.map { "\($0)" } ?? "没拍到")" : nil)
+        done()
+      }
     default: answer(nil, "不会做"); done()
     }
   }
@@ -107,10 +113,14 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
       event.location = CGPoint(x: x, y: NSScreen.screens[0].frame.height - (view.bounds.height - y)) // 没有窗口的事件，位置就当窗口里的算
       view.scrollWheel(with: NSEvent(cgEvent: event)!)
       after(30, done)
+    case "text":
+      (view as Any as? NSTextInputClient)?.insertText(it["text"] as! String, replacementRange: NSRange(location: NSNotFound, length: 0))
+      after(30, done)
     case "key":
+      let (name, code): (String, UInt16) = ["ArrowUp": ("\u{f700}", 126), "ArrowDown": ("\u{f701}", 125)][it["key"] as? String ?? ""] ?? ("\u{1b}", 53) // 别的都当 Escape
       for type in [NSEvent.EventType.keyDown, .keyUp] {
-        let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                     context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: code == 53 ? [] : [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                     context: nil, characters: name, charactersIgnoringModifiers: name, isARepeat: false, keyCode: code)!
         if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
       }
       after(30, done)

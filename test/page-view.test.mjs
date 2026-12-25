@@ -110,6 +110,22 @@ test('起跑：在起、在跑；说清楚是哪一份，模块按这份内容�
   assert.deepEqual([module.watching, module.held], [[], false], '稳定以后划掉');
 });
 
+test('文件现在的那一份：起来以前、停着的时候也有；变了说一声，只变了版本的不说', async () => {
+  const { page, pass, view, write } = world('a/1');
+  const heard = [];
+  const stop = page.capability.onFile((file) => heard.push(file.text));
+  assert.equal(page.capability.file().text, 'a/1');
+  view.stop();
+  write('a/2');
+  assert.deepEqual([page.capability.file().text, heard], ['a/2', ['a/2']]);
+  page.take({ type: 'change', changes: {}, version: 9 });
+  assert.deepEqual(heard, ['a/2']);
+  stop();
+  write('a/3');
+  await pass(10);
+  assert.deepEqual([page.capability.file().text, heard], ['a/3', ['a/2']]);
+});
+
 test('文件改了：结构一样当场换，框没动；结构变了在后面起新的，好了才换上，带着原来滚到哪', async () => {
   const w = world('a/1');
   await w.pass(100);
