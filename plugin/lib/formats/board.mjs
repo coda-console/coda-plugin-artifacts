@@ -5,7 +5,7 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, toStoredElement } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, toStoredElement } from '../oa/board-core.mjs';
 import { locate, saidBefore, step, touches } from '../text/anchor.mjs';
 import { textHunks } from '../text/diff.mjs';
 import { oneLine } from '../text.mjs';
@@ -377,12 +377,15 @@ export const boardFormat = Object.freeze({
    * `touched`：这一批写到的路径。
    * - 写到的元素：换成写出再读回后的样子（OA 规整时会补默认字段、改写图片地址等）；
    * - 端点不在（或不是盒子，OA 的 isBoxElement）的箭头：OA 写文件时丢掉，这里一起删；
+   * - 贴纸跟着宿主走（OA 的 followStickerHosts）：只管这一批写到了宿主的那些，和这一批挪了（x、y、on 和写之前 `before`
+   *   不一样；不给 before 时写到就算）的那些。载入和合并外部改动时 `touched` 为空，不为这个改文件。
+   *   模块量不了字，贴纸挪到文字、长便签、表格上时认宿主按估算的尺寸，可能和页面不一样。
    * - board/meta：和元素一样换成写出再读回后的样子（title、order 等），整份白板走一遍 serialize、parse 取读回的 meta。
    *   写到了它、它不在或不是正常的 meta、或 order 不是文件里的样子（不在的元素没去掉、没列的没补上）时才算，
    *   只挪元素的批不必整份往返。文件里元素的先后：按 order，去掉不在的、去重，没列进去的按编号排在后面。
    *   超过元素上限时 order 不取读回的（会被截短），用这样算出的。
    */
-  normalize(documents, touched = []) {
+  normalize(documents, touched = [], before = new Map()) {
     const changes = new Map();
     for (const path of touched) {
       const data = documents.get(path);
@@ -395,6 +398,14 @@ export const boardFormat = Object.freeze({
     for (const [path, data] of documents) {
       if (elementId(path) === null || data?.type !== 'arrow') continue;
       if (!arrowEnds(changes.get(path) ?? data).every((end) => boxes.has(end))) changes.set(path, null);
+    }
+    if (touched.length > 0 && [...documents.values()].some((data) => data?.type === 'sticker' && Array.isArray(data.on))) {
+      const board = new Map(documents);
+      for (const [path, data] of changes) data === null ? board.delete(path) : board.set(path, data);
+      for (const [path, data] of followedStickers(board, before, touched)) {
+        const stored = storedForm(board.set(path, data), path);
+        if (stored !== undefined && !isDeepStrictEqual(stored, documents.get(path))) changes.set(path, stored);
+      }
     }
     const meta = documents.get(META);
     const exists = (id) => typeof id === 'string' && documents.has(`${ELEMENTS}${id}`) && changes.get(`${ELEMENTS}${id}`) !== null;

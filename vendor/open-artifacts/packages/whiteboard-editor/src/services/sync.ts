@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。不替贴纸补写位置（模块写入时已经挪过去了）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Live sync and undo: binds the board store to the live board document
  * over the session's `db` capability, and records this person's edits as
@@ -283,6 +283,8 @@ export function startSync(options: SyncOptions = {}): () => void {
     cache: savedCopyCache(),
     readOnly: !canEdit,
     measures: currentMeasures,
+    // 宿主挪了，贴纸由模块在写入时一起挪；页面只管照着推出显示位置。
+    storeFollowedStickers: false,
     initial: useBoard.getState().board,
     formatTime: (epochMs) => new Date(epochMs).toLocaleTimeString('zh-CN', { hour: 'numeric', minute: '2-digit' }),
   });

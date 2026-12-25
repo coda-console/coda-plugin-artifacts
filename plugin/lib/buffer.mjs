@@ -1246,7 +1246,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (direct.length === 0) return;
       const after = new Map(this.documents);
       for (const [path, data] of next) if (!refused.has(path)) data === null ? after.delete(path) : after.set(path, data);
-      const settled = format.normalize(after, [...next.keys()].filter((path) => !refused.has(path)));
+      const settled = format.normalize(after, [...next.keys()].filter((path) => !refused.has(path)), this.documents);
       const hits = [];
       for (const [path, data] of direct) {
         const now = this.documents.get(path);
@@ -1276,7 +1276,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const after = new Map(this.documents);
       const touched = writes.map((write) => write.path);
       for (const write of writes) write.op === 'set' ? after.set(write.path, write.data) : after.delete(write.path);
-      const changes = this.format.normalize(after, touched);
+      const changes = this.format.normalize(after, touched, this.documents);
       for (const [path, data] of changes) data === null ? after.delete(path) : after.set(path, data);
       return { after, changes, touched };
     }
@@ -1312,7 +1312,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           }
         }
       }
-      for (const [path, data] of this.format.normalize(after, [...next.keys()])) {
+      for (const [path, data] of this.format.normalize(after, [...next.keys()], this.documents)) {
         // 写的一方明确写进来的文档会在写文件时被丢掉（如箭头连着的元素不在）：agent 的写和恢复整批拒绝，让它知道；
         // 人的写照规整删掉（编辑器本来就不显示这样的箭头），推给视图。
         if (strict && data === null && next.has(path) && next.get(path) !== null) {
@@ -1588,12 +1588,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         }
         const skippedLocked = [...kept].map((path) => format.entityId(path) ?? path).sort();
         const left = skippedLocked.length > 0 ? { skippedLocked } : {};
-        // 跳过了锁着的之后，要看规整之后文件会不会真的变（拟的写入里剩下的可能规整后和现在一样）；不变就什么也不写。
+        // 要看规整之后文件会不会真的变：跳过了锁着的之后剩下的写入，或那一版里还没跟上宿主的贴纸（规整又把它挪回现在的位置），
+        // 规整后可能和现在一样；不变就什么也不写。
         // 与锁无关、本来就恢复不了的写入（规整会丢掉，如缺端点的箭头）还在时不提前返回：照旧交给严格规整，以 invalid 拒绝。
-        const unchanged = skippedLocked.length > 0 && this.droppedWrites(writes).length === 0 && changedPaths(now, this.persisted(this.simulate(writes).after)).length === 0;
+        const unchanged = writes.length > 0 && this.droppedWrites(writes).length === 0 && changedPaths(now, this.persisted(this.simulate(writes).after)).length === 0;
         if (writes.length === 0 || unchanged) return { version: null, changed: [], ...left };
         await this.apply(writes, { actor, session, restoredFrom: version });
-        return { version: this.version, changed: writes.map((write) => write.path), ...left };
+        // 写了但规整后和原来一样的（同上的贴纸）不算改了的。
+        const changed = writes.map((write) => write.path).filter((path) => !isDeepStrictEqual(now.get(path) ?? null, this.documents.get(path) ?? null));
+        return { version: this.version, changed, ...left };
       });
     }
 

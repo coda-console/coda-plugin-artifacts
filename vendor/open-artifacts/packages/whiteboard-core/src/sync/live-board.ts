@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：先后按改动合并（编解码器的 order）：别人换过先后时，只在现在的先后上挪自己动过的那几个。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：先后按改动合并（编解码器的 order）：别人换过先后时，只在现在的先后上挪自己动过的那几个。页面替贴纸补写位置可以关掉（storeFollowedStickers，模块写入时已经跟过去了）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live board: the sync engine bound to the board codec, with helpers to
  * read and change the board's content and title.
@@ -98,6 +98,8 @@ export interface LiveBoardOptions {
   parseContent?: (raw: unknown) => BoardContent;
   /** The page's measured sizes, so stickers find their hosts as drawn. */
   measures?: () => ElementMeasures | undefined;
+  /** Whether the page stores where stickers followed to (default: true). Off where the store moves them itself. */
+  storeFollowedStickers?: boolean;
 }
 
 /** A live board. */
@@ -167,7 +169,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     }, delay);
   };
   const unsubscribe = store.subscribe((change) => {
-    if (!change.remote || !store.canEdit()) return;
+    if (!change.remote || !store.canEdit() || options.storeFollowedStickers === false) return;
     firstRemoteAt ??= timers.now();
     // A steady stream of remote edits must not postpone the write forever.
     if (timers.now() - firstRemoteAt <= 5 * STICKER_FOLLOW_WRITE_DELAY_MS) scheduleStickerWrite();

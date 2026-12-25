@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：贴纸跟着宿主走，由模块在写入时算
+
+以前页面看到别人挪了宿主，隔一会儿替贴纸补写位置，会盖掉别人在它之后写进去的东西（采纳的改动、助手的修改）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/sticker-follow.ts` | 新增：一批写完后，写到了宿主的贴纸、和写到且离开了记下位置的贴纸，照 `followStickerHosts` 该在哪、记着谁。模块的规整和视图的规整用同一份。 |
+| `whiteboard-core/src/settle.ts` | 采纳方案之前的规整带上这一步，和模块写进去的一样。 |
+| `whiteboard-core/src/sync/live-board.ts`、`whiteboard-editor/src/services/sync.ts` | 页面补写贴纸位置可以关掉（`storeFollowedStickers: false`），编辑器关掉；显示位置照旧自己推。 |
+
 ## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
 
 路径相对 `packages/`。

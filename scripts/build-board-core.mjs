@@ -59,6 +59,7 @@ export { orderElementsForReading } from './${CORE}/reading-order.ts';
 export { MAX_ANCHOR_ITEMS, commentAnchorMembers, encodeCommentAnchor, encodeItemsAnchor, normalizeCommentLabelText } from './${CORE}/comment-anchors.ts';
 export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
+export { followedStickers } from './${CORE}/sticker-follow.ts';
 export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
 export { pageKey } from './${FRAME}/key.ts';
 ${handLine.join('')}
