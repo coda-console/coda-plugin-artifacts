@@ -974,6 +974,12 @@ export interface TextTools {
   compare(before: string, after: string): ComparedLine[];
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
+  /**
+   * Where a stretch of `before` is in `after`, its line looked at as a whole: `null` when it was deleted, even if
+   * the line next to it was written on in the same change or has the same words. `byHand`: the hunks are what a
+   * person replaced, not worked out from the two texts.
+   */
+  trace(before: string, after: string, range: TextRange, hunks: readonly TextHunk[], byHand: boolean): TextRange | null;
   /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
   anchor(text: string, range: TextRange, prior?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */

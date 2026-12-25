@@ -136,7 +136,7 @@ test('随机：引文没被碰到时，跟着改动移动后引文一字不变',
 });
 
 test('这些纯函数不引 node: 模块（视图里也要能用）', async () => {
-  for (const name of ['diff', 'merge', 'edits', 'anchor', 'fuzzy']) {
+  for (const name of ['diff', 'merge', 'edits', 'anchor', 'fate', 'fuzzy']) {
     const source = await readFile(new URL(`../plugin/lib/text/${name}.mjs`, import.meta.url), 'utf8');
     for (const [, from] of source.matchAll(/from '([^']+)'/g)) assert.match(from, /^\.\/[a-z]+\.mjs$/, name);
   }

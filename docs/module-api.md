@@ -552,7 +552,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 冲突 `{ id, from, to, mine, theirs, by }`：两份都已经在文字里，挨着放；`by` 是谁的改动撞上的（`agent`、`external` 等）。
 - `resolve(…, 'both')`：两份都留，只收掉标记，文件不动。
 - `settled()` 把没交的马上交，等到模块收下了编辑器里这份，回答 `true`：这之后助手和别的窗口读到的就是它。不等写回磁盘（模块随后自己写）。存不下、文件没了或等过 10 秒回答 `false`；要「先存完再做」的（建批注、恢复旧版本、采纳），这时就不做，告诉人为什么。编辑器卸下后还接着等收尾的那次。`caughtUp()` 当场回答编辑器里是不是已知的最新一版（没有没存的字、没在组字、没有还没换进去的改动），取依据之前问。
-- `tools`：`hunks`（改了哪几处）、`compare`（并成一列，标出改了的词）、`follow`（一段字顺着改动换到哪）、`anchor`、`locate`、`quote`（锚，编辑器手里是一个字符串）。算法在 `lib/text/`。
+- `tools`：`hunks`（改了哪几处）、`compare`（并成一列，标出改了的词）、`follow`（一段字顺着改动换到哪，只按位置换算）、`trace`（同样的问题，另认清它那一行还在不在：删掉了回答 `null`）、`anchor`、`locate`、`quote`（锚，编辑器手里是一个字符串）。算法在 `lib/text/`。
 - 文档的 `comments` 包了一层（`text-comments.mjs`）：线程的 `location.text` 换成 `anchor` 字符串，整份的是空串；`move` 的 `from` 换成 `was`。
 - `links.open(url)`：只收 `http(s)`，经 `window.coda.open` 交给系统的浏览器。
 - `detach()`（换文件、换会话）接过最后那份字，把没交完的交完，最多 45 秒。
@@ -1052,9 +1052,15 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
 | `read` | 是 | `{ file, from?, to? }` | `{ file, hash, version, eol, finalNewline, totalLines, from, to, text, truncated?, next?, problem? }`。`text` 每行前面是行号和制表符；一次最多 2000 行、约 6 万字。整份读到（分段的合起来读全）才记依据；而且每一行都读得出来（没有太长被截断的）才另记「看全过」 |
-| `write` | 否 | `{ file, edits? \| content?, hash?, item?, operation? }` | 写成：`{ written: true, seq, hash, version, operation, item?, inferred?, notice?, anchor?, touchedAnchors?, anchorFailures? }`（`anchorFailures`：正文已经写成，之后挪某条批注的锚出了错或新位置存不上，自己这条和别人的都列 `{ thread, message }`，同时记一行日志；那条的锚照旧）。没写成：`{ written: false, message, hash, failures? }`，依据过期另带 `stale: true`、`basis`、`version`。告知和白板的一样 |
+| `write` | 否 | `{ file, edits? \| content?, hash?, item?, operation? }` | 写成：`{ written: true, seq, hash, version, operation, item?, inferred?, notice?, anchor?, touchedAnchors?, anchorFailures? }`（`anchorFailures`：正文已经写成，之后挪某条批注的锚出了错或新位置存不上，自己这条和别人的都列 `{ thread, message }`，同时记一行日志；那条的锚照旧；`anchor`、`touchedAnchors` 里的 `status` 见下「锚跟到哪」）。没写成：`{ written: false, message, hash, failures? }`，依据过期另带 `stale: true`、`basis`、`version`。告知和白板的一样 |
 
 `write` 不能新建文件。整份依据、操作编号、写入归属和下面白板的同一套。
+
+- **锚跟到哪**（`lib/text/anchor.mjs` 的 `follow`、`fate.mjs`）：改写了的跟到新的字上，删掉的就是没了、账不动，恢复旧版或把话写回来还认得回原处。
+  - 先认行：旧的哪一行成了新的哪一行（挪走的、挪走又改了几个字的也算），再在那一行里按句认（表格按格），最后按字换算。指着的那一行没有着落、也没有没主的新行可以算它改写成的，就是删了；不跟到旁边那一行这次添的字上，不认到隔壁一样的、长得像的话上。
+  - 挨着的几行一起变、新写的行又比没着落的旧行少，分不清哪句改写了、哪句删了，算没了：错了账还在。`edits` 逐处指明了哪句换成哪句的，照指明的跟。
+  - `anchor.status`：`followed`（跟到新的字上）、`kept`（没动）、`detached`（没了）。`touchedAnchors` 里 `changed` 带现在的行号，`detached` 是没了。
+  - 只有新文字、没有改之前的（交给助手的信、重新打开）时，靠引文、前后文找；凭相近的字猜到的，信里先写定不到位置和原话，再写「凭相近的字猜，可能是第 N 行「…」，不一定是它」。表格里字一样、可那一行已经不叫原来的名字（第一格变了），也算猜的。猜的不存进账。
 
 - **整份依据**（`docs/runtime.md` 第 3 节；实现在 `runtime.mjs`，判定在 `comments.agentWrite`，与格式无关）：依据是这个会话最近一次完整读到的版本（白板的任何一次 `read`，带不带 `ids` 都算；Markdown 要整份读到，分段的合起来读全才算），或之后核对过依据的写成的版本，取较新的。
   - 从依据到现在有别人（人、别的会话、外部程序；同一会话视图里的人也算别人）产生的版本，整批不写，回答 `stale`，`changeNotice` 从依据起算说明变了什么（第 13 节的形状和截断规则）。分几批改了又改回也算（版本号前进了）。自己会话的版本不算。
@@ -1371,7 +1377,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - **自己改的不算别人的，也抹不掉别人的**：只要基准版本之后有别人的改动就提示，给出每个文档**别人**最近一次的改动（版本、是谁）；读者自己之后又改过（写要带 `ifMatch`，读者看过了别人的改动）不影响，只有自己改过的文档不提示。别的会话的助手读同一个线程时，这个会话的改动对它是别人的。
 - **白板的锚点没有元素编号**（整块白板；一处位置；区域锚点没有 `location.ids`）：没有具体的文档，不提示。区域按「现在碰到哪些元素」算出的元素不算，只看人当初锚在了哪些元素上（`location.ids`）。
 - 锚着哪些文档由格式适配器的可选成员 `anchorPaths(thread)` 给（`formats/index.mjs`，白板：`location.ids` 里合法的元素编号 → `elements/<id>`；没有这个成员的适配器没有锚点提示）。
-- **比整个文档细的锚**由可选成员 `anchorTouched(location, before, after)` 判断（没有的格式按文档判断，白板就是）。Markdown 锚在一段文字上的批注：从基准版本起一版一版地走，锚跟着走（自己的改动也走），别人的改动碰到了那段才算；那段被删掉之后又出现也算。整份的批注任何改动都算。交出时的锚记在那一轮上（`rounds[].location`）。某一版的内容读不出来时退回按文档判断。
+- **比整个文档细的锚**由可选成员 `anchorTouched(location, before, after)` 判断（没有的格式按文档判断，白板就是）。Markdown 锚在一段文字上的批注：从基准版本起一版一版地走，锚跟着走（自己的改动也走），别人的改动碰到了那段才算；那段被删掉之后原样又出现也算，改了隔壁长得像的一句不算。整份的批注任何改动都算。交出时的锚记在那一轮上（`rounds[].location`）。某一版的内容读不出来时退回按文档判断。
 - 锚点提示和改动告知互不依赖：读线程只可能有锚点提示（不动读取位置）；写可能两样都有。
 
 **样例**（上面那条的 `anchorNotice`）：
