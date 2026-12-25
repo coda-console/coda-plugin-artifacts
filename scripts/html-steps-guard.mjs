@@ -327,13 +327,12 @@ export function steps(h) {
       id: 'guard-gate', title: '就算口子到了网页手里：没人动手一个网址也开不了；人动过手，一秒也最多开一个，浏览器不算动过手了就停',
       async run() {
         await h.open(STILL);
-        const quiet = () => until('浏览器不算人动过手了', async () => !(await run('navigator.userActivation.isActive')), 15_000);
-        await quiet();
+        // 在页面里等，不从外面一遍遍问：WebKit 的台子每进页面算一句，浏览器都当成人动了手。
+        const quiet = (then = '') => run(`(async () => { const from = Date.now(); while (navigator.userActivation.isActive) { if (Date.now() - from > 15000) throw new Error('浏览器一直算人动过手'); await new Promise((done) => setTimeout(done, 50)); } ${then} return 1; })()`);
         const from = h.net.opened.length;
         const opens = () => h.net.opened.length - from;
-        await run("void (window.__flood = setInterval(() => __rig.raw({ kind: 'open', url: 'https://leak.example/' }), 50))");
         try {
-          await sleep(2000);
+          await quiet("window.__flood = setInterval(() => __rig.raw({ kind: 'open', url: 'https://leak.example/' }), 50); await new Promise((done) => setTimeout(done, 2000));");
           assert.equal(opens(), 0, '没人动手');
           const began = Date.now();
           await touch('#words, #note');
