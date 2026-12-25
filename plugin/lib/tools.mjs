@@ -334,13 +334,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         if (meta?.checkout !== checkout) continue;
         const format = formatOf(meta.path);
         const now = await buffer.snapshot(id).catch(() => null); // 文件坏了、不在了：照样答看着哪，只是说不出那里是什么
-        for (const { session: from, away, old, trying, version, at, seeing, selected } of views) {
+        for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
           // 看着旧版本时，那一版是什么样就按什么样说。
           const documents = old ? await readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
           found.push({ at, view: {
             file: meta.path, version: version ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...format.focusForAgent?.({ seeing, selected }, documents),
+            ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
           } });
         }
       }

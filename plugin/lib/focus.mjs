@@ -5,11 +5,12 @@
 //   不带 view 的是旧版插件留下的画面：照常收事件，这里不认识它。
 // - 断开的留 AWAY_MS，标 away；人关掉、换文件时画面说一声（gone），当场没。
 // - 「多久前动的」由画面报上来的「多久没动」换算成模块的时刻：重连后重报一次、切到后台又回来，都不算动过。
+// - 报得太长（画面自己会先截短，这里兜底）：丢掉看着的，照收选中的；选中的也收不下就记成「不知道选着什么」。不能拒掉了事：上一次报的还在，助手会拿到更早选的另一个。
 //
 // 助手指着的，每份文件一份，后指的顶掉先指的。什么时候没：
 // - 哪一处的内容被改了，哪一处就收掉（spotAfter：谁改的都算），一处不剩就整个没；没碰到的跟着挪；
 // - 人在任一个画面收掉、助手自己收掉；
-// - 最后一个画面断开满 GRACE_MS（平常的重连不到这么久）；
+// - 最后一个画面断开满 GRACE_MS（平常的重连不到这么久；断着时又来指，从那一刻重新算）；
 // - 在人眼前亮满 LIT_MS：页面不在眼前、在看旧版本、正套着面板的效果时没画出来，不算。
 //
 // 变了只在事件流里推 { type: 'focus', rev }，画面再来取：事件会在重连后补发，带着内容推的话，收掉的会又亮起来。
@@ -160,13 +161,14 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     },
     /**
      * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }，或 { view, n, gone: true }（人关掉、换文件）。
-     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里不看。
+     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
       checkView(body.view);
       if (!Number.isInteger(body.n)) throw new BufferError('invalid', 'n 应为整数');
-      const report = { seeing: body.seeing ?? null, selected: body.selected ?? null };
-      if (JSON.stringify(report).length > MAX_REPORT) throw new BufferError('invalid', `一次报的焦点超过 ${MAX_REPORT} 字`);
+      const { seeing = null, selected = null } = body;
+      const report = [{ seeing, selected }, { seeing: null, selected }, { seeing, selected: null, lost: true }, { seeing: null, selected: null, lost: true }]
+        .find((one) => JSON.stringify(one).length <= MAX_REPORT);
       const file = fileOf(id);
       const view = viewOf(file, body.view);
       if (body.n > view.n) {
@@ -197,7 +199,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       const point = files.get(id)?.point;
       return { rev, point: point ? { id: point.id, session: point.session, over: point.over, say: point.say, spots: structuredClone(point.spots) } : null };
     },
-    /** 有画面报过的文件：[{ id, views: [{ session, away, old, trying, version, at, seeing, selected }] }]，不在这里排序、不核对谁能看。 */
+    /** 有画面报过的文件：[{ id, views: [{ session, away, old, trying, version, at, seeing, selected, lost? }] }]，不在这里排序、不核对谁能看。`lost`：选着东西，但收不下，不知道是什么。 */
     list() {
       return [...files].map(([id, { views }]) => ({
         id,
@@ -214,14 +216,15 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       const file = files.get(id);
       const open = [...file?.views.values() ?? []].filter((view) => !view.gone && (connected(view) || now() - view.goneAt < limits.grace));
       if (open.length === 0) return [];
+      if (file.emptyAt !== null) file.emptyAt = now(); // 说了亮着，就等满一整段：不然断线快满时来指的，人连回来时已经没了
       const before = file.point;
       const same = before && before.session === session && before.say === say && isDeepStrictEqual(before.spots, spots);
       if (!same) {
         file.point = { id: `p-${randomBytes(6).toString('hex')}`, session, say, spots, over: before !== null && (before.session !== session || before.over), lit: 0 };
         file.litSince = null;
         tell(id);
-        settle(id);
       }
+      settle(id);
       return open.map((view) => ({ session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying }));
     },
     /** 助手自己收掉：回答 'cleared'，本来就没有回答 'none'，亮着的是别的会话指的不动、回答 'other'。 */

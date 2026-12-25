@@ -1627,7 +1627,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 路由 | 请求体 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/events?…&view=<画面>` | — | 事件流照旧。`view` 是画面自己起的编号（字母、数字、`_`、`-`，最长 64），在回答之前就登记。同一个画面可以同时有几条流，全断了才算断开。不带它的（旧版插件留下的页面）照常收事件，只是焦点不认识它 |
-| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }` | `{ rev }`。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`old`：正看着旧版本（`version` 是哪一版）；`trying`：正套着哪块面板的效果。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字 |
+| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }` | `{ rev }`。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`old`：正看着旧版本（`version` 是哪一版）；`trying`：正套着哪块面板的效果。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字：宿主先截短（见「编辑器怎么接」）；还是超了的不拒绝，丢掉 `seeing`，选中的也收不下就记成不知道选着什么，不留着上一次的 |
 | 同上 | `{ view, n, gone: true }` | 人关掉、换文件：当场不算了 |
 | `GET /files/<编号>/focus` | — | `{ rev, point }`。`point`：`{ id, session, over, say, spots: [{ anchor, label, location }] }`，没有为 null；`over` 表示顶掉过别的会话指的；一处的三个键照批注线程 |
 | `POST /files/<编号>/focus/clear` | `{ point }` | `{ rev }`。人收掉；编号对不上就不动 |
@@ -1637,16 +1637,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ### 什么时候没
 
 - **人的焦点**：画面断开留 5 分钟，标 `away`；说了 `gone` 的当场没。`ago` 从 `idle` 换算，重连后重报、切到后台都不算动过。
-- **助手指的**，满足一条就收：人在任一个画面收掉；助手用 `at: []` 收掉自己指的；后指的顶掉（不回来）；哪一处的内容被改了收掉哪一处，谁改的都算，一处不剩就整个没（`spotAfter`：适配器的 `anchorPaths` 说在哪个文档，`anchorTouched` 说碰没碰到，没碰到的跟着挪）；最后一个画面断开满 10 秒；在人眼前亮满 30 分钟（页面不在眼前、在看旧版本、正套着效果时没画出来，不算）。
+- **助手指的**，满足一条就收：人在任一个画面收掉；助手用 `at: []` 收掉自己指的；后指的顶掉（不回来）；哪一处的内容被改了收掉哪一处，谁改的都算，一处不剩就整个没（`spotAfter`：适配器的 `anchorPaths` 说在哪个文档，`anchorTouched` 说碰没碰到，没碰到的跟着挪）；最后一个画面断开满 10 秒（断着时又来指，从那一刻重新算）；在人眼前亮满 30 分钟（页面不在眼前、在看旧版本、正套着效果时没画出来，不算）。
 
 ### 工具
 
-- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）。看着旧版本的按那一版说。
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。看着旧版本的按那一版说。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错。断开不到 10 秒的画面算开着（多半在重连）。
 
 ### 编辑器怎么接
 
-宿主给编辑器一份 `focus` 能力（`plugin/view/host/capabilities/focus.mjs`，各种格式同一份；类型是 `runtime` 里的 `FocusCapability`）。多久报一次、失焦时留着刚才选的、断线重报、取来指着的、收掉没告诉成再说一次，都在它里面。一个编辑器交这几样：
+宿主给编辑器一份 `focus` 能力（`plugin/view/host/capabilities/focus.mjs`，各种格式同一份；类型是 `runtime` 里的 `FocusCapability`）。多久报一次、失焦时留着刚才选的（刚在这一页按下或抬起 500 毫秒内变的除外，那是人点的）、太长时截短、断线重报、取来指着的、收掉没告诉成再说一次，都在它里面。一个编辑器交这几样：
 
 **一、现在看着哪**：`focus.watch(look)`，回答 `{ moved, stop }`。`look()` 当场算，还没画出来回答 `null`：
 
@@ -1657,7 +1657,9 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `old` | 正看着旧版本：哪一版，说不出是 `true` |
 | `trying` | 正套着哪块面板的效果：面板的标题 |
 
-滚、缩放、选中、内容、看法变了都叫 `moved()`，每帧叫也行。看的、选的分开说：只选中没滚，`seeing` 不变。
+`seeing`、`selected` 里一串编号叫 `ids`，全给就行：太多时宿主只报前一截，另带 `total` 说一共几个，选中的先保、看得见的先丢；适配器的 `focusForAgent` 按 `total` 说还有几个。
+
+滚、缩放、选中、内容、看法变了都叫 `moved()`，每帧叫也行。选中变了当场叫，别攒着：页面没有焦点时靠它认出是不是人刚点的。看的、选的分开说：只选中没滚，`seeing` 不变。
 
 **二、指着的画在哪**：`createPointed(focus, surface)`（`@openartifactsai/editor-kit/focus`），回答 `{ moved, dismiss, stop }`。圈、那一小句、边上那几条、避开浮着的东西、点别处收掉都在它里面。`surface` 是：
 

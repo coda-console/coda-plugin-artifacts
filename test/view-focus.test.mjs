@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
-import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
+import { connectFocus, fitted, PRESS_MS } from '../plugin/view/host/capabilities/focus.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { request, sleep, waitFor } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
 
 /** 一页：真的 db、focus 两样接到模块上。`old`：模块是旧版，没有 /focus，也不认 view。`down()`、`up()`：断网、连上。 */
 async function page(t, env, { view = 'v-page', session = 's1', old = false } = {}) {
@@ -132,6 +133,86 @@ test('失焦时选中的变少了也不算：选着元素里的几个字，只�
   selected = { ids: ['e8'] };
   sight.moved();
   await waitFor(async () => (await open(env))[0].selected.ids.join() === 'e8');
+});
+
+test('失焦时刚在这一页里点过，选中的变少了就是人改的：点空处取消、慢慢点的一下都报；过后再没了的还是不算', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  one.document.focused = false; // 手机上点了画布，页面不一定拿到焦点
+  let selected = null;
+  const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected }));
+  const pick = (next) => {
+    selected = next;
+    sight.moved();
+  };
+  const picked = async () => (await open(env))[0]?.selected?.ids?.join();
+  await waitFor(async () => (await open(env)).length === 1);
+  pick({ ids: ['e4'] });
+  await waitFor(async () => (await picked()) === 'e4');
+  one.fire('pointerdown');
+  one.fire('pointerup');
+  pick(null);
+  await waitFor(async () => (await picked()) === undefined);
+  // 按着不放、过了好一会儿才抬起：抬起那一下取消的也算。
+  one.fire('pointerdown');
+  one.fire('pointerup');
+  pick({ ids: ['e4'] });
+  await waitFor(async () => (await picked()) === 'e4');
+  one.fire('pointerdown');
+  await sleep(PRESS_MS + 200);
+  one.fire('pointerup');
+  pick(null);
+  await waitFor(async () => (await picked()) === undefined);
+  // 点了选上，随后去聊天框打字：选区没了，还是刚才那一样。
+  one.fire('pointerdown');
+  one.fire('pointerup');
+  pick({ ids: ['e4'] });
+  await waitFor(async () => (await picked()) === 'e4');
+  await sleep(PRESS_MS + 100);
+  pick(null);
+  await sleep(600);
+  assert.equal(await picked(), 'e4');
+});
+
+test('东西很多时报之前先截短：选中的先保，看得见的后丢，一共几个另外说；换了选中的当场问得到', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  const ids = Array.from({ length: 2000 }, (_, i) => `el_${String(i).padStart(9, '0')}`);
+  let now = { seeing: { ...SEEING, ids }, selected: { ids: ['e3'] } };
+  const sight = one.focus.capability.watch(() => now);
+  const answer = async () => (await open(env))[0];
+  await waitFor(async () => (await answer())?.selected?.ids.join() === 'e3');
+  assert.deepEqual([(await answer()).seeing.ids.length, (await answer()).seeing.more], [40, 1960]);
+  now = { ...now, selected: { ids: ['e4'] } };
+  sight.moved();
+  await waitFor(async () => (await answer()).selected.ids.join() === 'e4');
+  // 全选。
+  now = { ...now, selected: { ids } };
+  sight.moved();
+  await waitFor(async () => (await answer()).selected.ids.length === 40);
+  assert.equal((await answer()).selected.more, 1960);
+  assert.match((await answer()).selected.where, /等 2000 个$/);
+  // 全选以后去掉截掉的那一截里的一个：数变了，也报得上去。
+  now = { ...now, selected: { ids: ids.slice(0, -1) } };
+  sight.moved();
+  await waitFor(async () => (await answer()).selected.more === 1959);
+  for (const body of one.reports()) assert.ok(JSON.stringify({ seeing: body.seeing, selected: body.selected }).length <= 16_384);
+  // 一万六千字的线划在哪不要紧：长短随机，选中的总不比看得见的先丢。
+  const { int } = random(7);
+  for (let i = 0; i < 300; i += 1) {
+    const list = () => Array.from({ length: int(700) }, (_, n) => `${n}${'x'.repeat(int(36))}`);
+    const [seen, picked] = [list(), list()];
+    const cut = fitted({ seeing: { ...SEEING, ids: seen }, selected: { ids: picked } });
+    assert.ok(JSON.stringify(cut).length <= 16_384, `第 ${i} 个`);
+    for (const [mine, all] of [[cut.seeing, seen], [cut.selected, picked]]) {
+      assert.deepEqual(mine.ids, all.slice(0, mine.ids.length));
+      assert.equal(mine.total ?? mine.ids.length, all.length);
+      if (mine.total === undefined) assert.equal(mine.ids.length, all.length);
+    }
+    if (cut.selected.total !== undefined) assert.equal(cut.seeing.ids.length, 0, `第 ${i} 个：选中的截了，看得见的却还有`);
+  }
+  const words = { seeing: { from: 1, to: 3 }, selected: { text: { quote: '几个字' } } };
+  assert.equal(fitted(words), words, '不长的原样');
 });
 
 test('断线再连上：重报一次，不算动过；断着的时候标 away；关掉当场没', async (t) => {

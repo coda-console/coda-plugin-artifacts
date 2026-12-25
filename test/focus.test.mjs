@@ -90,11 +90,32 @@ test('问：选中的字、格子和批注列表一样的键，长的截短；�
     await board.say(more);
     assert.deepEqual(Object.keys((await env.call('focus', {})).open[0]).sort(), ['ago', 'file', 'here', 'version']);
   }
-  assert.equal((await board.say({ seeing: { junk: 'x'.repeat(20_000) } })).status, 400);
   const many = Array.from({ length: 90 }, (_, i) => `n${i}`);
   await board.say({ seeing: { ...SEEING, ids: many }, selected: { ids: many } });
   const [{ seeing, selected: picked }] = (await env.call('focus', {})).open;
   assert.deepEqual([seeing.ids.length, seeing.more, picked.ids.length, picked.more], [40, 50, 40, 50]);
+  // 画面只报了前一截，另说一共几个。
+  await board.say({ seeing: { ...SEEING, ids: many, total: 2000 }, selected: { ids: many, total: 700 } });
+  const [cut] = (await env.call('focus', {})).open;
+  assert.deepEqual([cut.seeing.more, cut.selected.more], [1960, 660]);
+  assert.match(cut.selected.where, /等 700 个$/);
+});
+
+test('问：报得太长时丢掉看得见的、照收选中的；选中的也收不下就说不知道，不拿更早选的来答', async (t) => {
+  const env = await start(t);
+  const board = await env.page(env.id, 'v1');
+  const long = Array.from({ length: 900 }, (_, i) => `el_${String(i).padStart(17, '0')}`);
+  const ask = async () => (await env.call('focus', {})).open[0];
+  await board.say({ seeing: SEEING, selected: { ids: ['e3'] } });
+  assert.deepEqual((await ask()).selected.ids, ['e3']);
+  assert.equal((await board.say({ seeing: { ...SEEING, ids: long }, selected: { ids: ['e4'] } })).status, 200);
+  assert.deepEqual([(await ask()).seeing, (await ask()).selected.ids], [undefined, ['e4']]);
+  assert.equal((await board.say({ seeing: SEEING, selected: { ids: long } })).status, 200);
+  assert.deepEqual([(await ask()).seeing, (await ask()).selected], [SEEING, { unknown: '选着东西，但太多，没报上来' }], '不能还是 e4');
+  await board.say({ seeing: { ...SEEING, ids: long }, selected: { ids: long } });
+  assert.deepEqual([(await ask()).seeing, Object.keys((await ask()).selected)], [undefined, ['unknown']]);
+  await board.say({ seeing: SEEING });
+  assert.equal((await ask()).selected, undefined, '取消了选中就是没选');
 });
 
 test('问：断开的标 away，两条流交叠时不算断开；人关掉的当场没；晚到的旧的一次不算；在看旧版本按那一版说', async (t) => {
@@ -304,6 +325,25 @@ test('亮满时限就收，页面不在眼前、看着旧版本、套着效果�
   assert.deepEqual(focus.list(), []);
 });
 
+test('断线快满时来指：断开的时限从新指的那一刻重新算，原样再指一次也是', () => {
+  const { focus, step } = clocked();
+  focus.connect('f', 'a')();
+  step(4000);
+  assert.equal(focus.point('f', { session: 's1', say: null, spots: [spot('x')] }).length, 1);
+  step(4999);
+  assert.ok(focus.current('f').point, '说亮了，就等得到人连回来');
+  step(1);
+  assert.equal(focus.current('f').point, null);
+  focus.connect('f', 'a')();
+  focus.point('f', { session: 's1', say: null, spots: [spot('x')] });
+  step(4000);
+  focus.point('f', { session: 's1', say: null, spots: [spot('x')] });
+  step(4999);
+  assert.ok(focus.current('f').point);
+  step(1);
+  assert.equal(focus.current('f').point, null);
+});
+
 /** 笨办法：什么都照字面记着，每过一秒把规矩从头数一遍。 */
 function naive() {
   const views = new Map();
@@ -331,7 +371,11 @@ function naive() {
     gone: (key) => Object.assign(views.get(key) ?? {}, { gone: true, report: null, visible: false, off: 15 }),
     point(session, ids) {
       const open = [...views.values()].filter((view) => !view.gone && (alive(view) || view.off < 5));
-      if (open.length > 0) point = { session, ids: [...ids], lit: 0, same: `${session} ${ids}` };
+      if (open.length > 0) {
+        const same = `${session} ${ids}`;
+        if (point?.same !== same) point = { session, ids: [...ids], lit: 0, same };
+        empty = 0;
+      }
       return open.length;
     },
     again: (session, ids) => point?.same === `${session} ${ids}`,
@@ -402,8 +446,8 @@ test('先后随机：两个会话轮流指、几个画面断开又回来、关�
         const again = model.again(session, ids);
         const was = real.focus.current('f').point?.id;
         const open = real.focus.point('f', { session, say: null, spots: ids.map(spot) });
-        if (!again) assert.equal(open.length, model.point(session, ids), `${seed}/${i} 开着几个`);
-        else if (open.length > 0) assert.equal(real.focus.current('f').point.id, was, `${seed}/${i} 原样再指`);
+        assert.equal(open.length, model.point(session, ids), `${seed}/${i} 开着几个`);
+        if (again && open.length > 0) assert.equal(real.focus.current('f').point.id, was, `${seed}/${i} 原样再指`);
         points += open.length > 0;
       } else if (kind === 'unpoint') {
         assert.equal(real.focus.unpoint('f', session), model.unpoint(session), `${seed}/${i}`);

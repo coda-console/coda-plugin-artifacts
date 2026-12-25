@@ -317,20 +317,26 @@ export const boardFormat = Object.freeze({
     };
   },
 
-  /** 人的焦点：`seeing` 是 { x, y, w, h, zoom, ids（眼前的元素）}，`selected` 是选中的东西，样子同批注的 location（{ ids, part?, text? }）。 */
+  /**
+   * 人的焦点：`seeing` 是 { x, y, w, h, zoom, ids（眼前的元素）}，`selected` 是选中的东西，样子同批注的 location（{ ids, part?, text? }）。
+   * 编号太多时画面只报前一截，另带 `total`：一共几个。
+   */
   focusForAgent({ seeing, selected }, documents) {
     const answer = {};
     const known = (ids) => [...new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) : [])];
+    const listed = (ids, total) => {
+      const all = Number.isInteger(total) ? Math.max(total, ids.length) : ids.length;
+      return { ids: ids.slice(0, FOCUS_IDS), ...(all > FOCUS_IDS ? { more: all - FOCUS_IDS } : {}) };
+    };
     const { x, y, w, h, zoom } = seeing ?? {};
     if ([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0) {
-      const ids = known(seeing.ids);
-      answer.seeing = { x, y, w, h, zoom, ids: ids.slice(0, FOCUS_IDS), ...(ids.length > FOCUS_IDS ? { more: ids.length - FOCUS_IDS } : {}) };
+      answer.seeing = { x, y, w, h, zoom, ...listed(known(seeing.ids), seeing.total) };
     }
     const ids = known(selected?.ids);
     if (ids.length > 0) {
-      const location = { ids, ...(typeof selected.part === 'string' ? { part: selected.part, text: selected.text } : {}) };
+      const location = { ids, total: selected.total, ...(typeof selected.part === 'string' ? { part: selected.part, text: selected.text } : {}) };
       const thread = { anchor: null, location };
-      answer.selected = { ...this.anchorSummary(thread), ids: ids.slice(0, FOCUS_IDS), ...(ids.length > FOCUS_IDS ? { more: ids.length - FOCUS_IDS } : {}), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) };
+      answer.selected = { ...this.anchorSummary(thread), ...listed(ids, selected.total), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) };
     }
     return answer;
   },
