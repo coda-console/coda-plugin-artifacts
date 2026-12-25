@@ -121,7 +121,9 @@ export interface Assistant { tune: { count: number; fresh: boolean } | null; com
 export interface Versions { rows: { id: string; time: string; who: string; what?: string }[]; current: string | null; view(id: string | null): void }
 /** 宿主给的：文件、有没有出事、最近改过的。`open`、`browse` 由宿主去换文件。 */
 export interface FileFacts {
-  name: string; path: string; problem?: { text: string; retry?(): void }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  name: string; path: string;
+  /** 名字旁的一句。`standing`：一直在的（网上的素材没载入、只能看）；不给的是要人办的（没存上、没送到），不跟着滑动藏。 */
+  problem?: { text: string; retry?(): void; standing?: boolean }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
   /** 点链接换过来的：名字前面放 ‹，回到原来那个。由客户端画返回的（iPhone）不给。 */
   back?: { name: string; go(): void };
 }
@@ -143,6 +145,8 @@ export interface ChromeOptions {
   file: Watched<FileFacts>;
   /** 是不是 iPhone 的摆法（手指、没有底边、会滑动隐藏）。 */
   touch: boolean;
+  /** 调整停右边以后，内容至少要留多宽；留不出就停下面。全部批注不受它管。 */
+  tuneKeeps?: number;
 }
 
 export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
@@ -172,6 +176,8 @@ export interface Chrome {
   /** 右键、长按：在那一点平铺一层。里面办完一件事还开着的，再问一次 `rows()`。 */
   menu(at: { x: number; y: number }, rows: () => Rows): void;
   assistant(counts: Assistant): void;
+  /** 底边上方一直留着的一句，可以带一颗按钮。iPhone 上跟着滑动藏。底中一闪的那句（`hint`）来了，摆在它上面。 */
+  notice(note: { text: string; act?: Act } | null): void;
   block(id: BlockId, block: Block | null): void;
   /** 常驻在右边的一列（图片的图层和属性）；有它时临时的一块停下面。 */
   side(panel: { width: number; content: Mount } | null): void;

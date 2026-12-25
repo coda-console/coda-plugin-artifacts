@@ -76,7 +76,14 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 - 同一块开着时 `content` 只调一次；停右、停下、弹成小窗只改位置大小。
 - `host` 是一列 flex（`min-height: 0`）。自己的根节点要能缩、自己滚；不写的话整个格子滚。
 - 停下面时高度跟着内容走，调整最多四成、全部批注最多六成。
+- 内容窄了摆不开的格式给 `tuneKeeps`：调整停右边以后内容留不出这么宽，就停下面。全部批注不受它管，弹出去的小窗也不受。
 - 内容要留在原来那棵 React 树里的，用 `createPortal` 画进 `host`（批注列表就是这样，见 `collab/list-host.ts`）。
+
+## 底边上方那一句
+
+一直要让人看见、又不属于任何一块的话（这次没跑、客户端太旧）用 `chrome.notice({ text, act })`，撤掉交 `null`。它摆在底边那条上面居中，底下停着面板时在面板上面；`hint` 叠在它上面；贴身条落到它那儿时它让到条上面。iPhone 上跟着滑动藏。它不算进 `covered`。
+
+名字旁那一句（`FileFacts.problem`）分两种：要人办的（没存上、没送到）不跟着滑动藏；`standing: true` 的是一直在的，跟左上一起藏。
 
 ## 让位
 

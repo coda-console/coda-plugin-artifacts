@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
@@ -90,8 +90,12 @@ export const mountChrome: MountChrome = (options) => {
   const undo = make('cc-float cc-chip cc-undo');
   const hint = make('cc-float cc-chip cc-hint');
   const whole = make('cc-float cc-chip cc-whole');
+  // 底边上方一直留着的那一句。
+  const noticeBox = make('cc-float cc-chip cc-notice');
+  const noticeText = el(doc, 'span', 'cc-text');
+  noticeBox.append(noticeText);
   // 先后就是盖住谁：后面的在上。
-  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, pop, near, hint, whole, layer);
+  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, noticeBox, pop, near, hint, whole, layer);
   page.append(root);
 
   // ---- 状态 ----
@@ -106,6 +110,7 @@ export const mountChrome: MountChrome = (options) => {
   let counts: Assistant | null = null;
   let versions: Versions | null = null;
   let marks: { on: boolean; toggle(): void } | null = null;
+  let notice: { text: string; act?: Act } | null = null;
   const blocks = new Map<BlockId, Block>();
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
   let floating: { x: number; y: number } | null = null;
@@ -243,8 +248,8 @@ export const mountChrome: MountChrome = (options) => {
     whole.hidden = !spelled;
     whole.textContent = spelled ? facts.problem!.text : '';
     retry.hidden = !facts.problem?.retry;
-    // 没存上的提示不跟着滑动藏。
-    tl.classList.toggle('cc-stay', Boolean(facts.problem));
+    // 要人办的（没存上、没送到）不跟着滑动藏。
+    tl.classList.toggle('cc-stay', Boolean(facts.problem && !facts.problem.standing));
   }
 
   function openBlock(id: BlockId, toggle = false): void {
@@ -442,9 +447,25 @@ export const mountChrome: MountChrome = (options) => {
     } else if (plusDrawn.signature) clear(plus, plusDrawn);
   }
 
+  // ---- 底边上方那一句 ----
+  const noticeDrawn = emptyDrawn();
+  function drawNotice(): void {
+    noticeBox.hidden = notice === null;
+    noticeText.textContent = notice?.text ?? '';
+    // 同一颗按钮沿用原来的节点：同一句再交一次，焦点和点到一半的那一下都还在。
+    const action = notice?.act;
+    const key = action ? `act:${action.id}` : '';
+    dropItems(noticeDrawn, new Set(action ? [key] : []));
+    if (!action) return;
+    const view = itemView(items, noticeDrawn, key, { ...action, text: true });
+    if (!noticeBox.contains(view.el)) noticeBox.append(view.el);
+  }
+
   // ---- 临时的一块、让位 ----
+  const dockFor = (popped: boolean): Dock =>
+    dockOf({ block: state.block, popped, wide: isWide(page.clientWidth), side: side !== null, width: page.clientWidth, keeps: options.tuneKeeps });
   function contentTaken(): { right: number; dock: Dock } {
-    const dock = dockOf({ block: state.block, popped: state.popped, wide: isWide(page.clientWidth), side: side !== null });
+    const dock = dockFor(state.popped);
     return { right: yieldOf({ dock, blockHeight: 0, bar: false, side: side?.width ?? 0 }).right, dock };
   }
 
@@ -497,7 +518,9 @@ export const mountChrome: MountChrome = (options) => {
   function drawHead(id: BlockId, data: Block): void {
     const tabs = data.tabs ?? [];
     const canPop = id === 'tune' && layout.wide;
-    const signature = JSON.stringify([id, tabs.map((t) => [t.id, t.label, t.done, t.fresh]), data.current, canPop, state.popped]);
+    // 停回去会停到哪：页面窄到内容留不出 `tuneKeeps` 时是下面。
+    const home = canPop && state.popped && dockFor(false) === 'bottom' ? '停回下面' : '停回右边';
+    const signature = JSON.stringify([id, tabs.map((t) => [t.id, t.label, t.done, t.fresh]), data.current, canPop, state.popped, home]);
     if (blockHead.dataset.face === signature) return;
     blockHead.dataset.face = signature;
     const scrolled = blockHead.querySelector('.cc-tabs')?.scrollLeft ?? 0;
@@ -522,7 +545,7 @@ export const mountChrome: MountChrome = (options) => {
     } else blockHead.append(el(doc, 'span', 'cc-title', tabs[0]?.label ?? BLOCK_TITLE[id]));
     if (canPop) {
       const node = button(doc, 'cc-b');
-      const label = state.popped ? '停回右边' : '弹成小窗';
+      const label = state.popped ? home : '弹成小窗';
       face(node, state.popped ? 'dock' : 'float', null);
       attr(node, 'aria-label', label);
       attr(node, 'title', label);
@@ -619,12 +642,27 @@ export const mountChrome: MountChrome = (options) => {
    * 提示条归页面上的提示组件画，固定在窗口上：让开多少由这里说一个数（`--ca-toast-right`、`--ca-toast-foot`），
    * 不管是哪一种格式、停着的是哪一块。
    */
-  /** 底中那一句：贴身条落到它那儿时，它挪到条上面。 */
+  /** 这一句挪到 `over` 上面。 */
+  const above = (node: HTMLElement, over: HTMLElement, gap: number): void => { node.style.bottom = `${Math.round(view().height - rectOf(over).y + gap)}px`; };
+  /** 贴身条落到它那儿没有。 */
+  function underPop(node: HTMLElement): boolean {
+    if (pop.hidden) return false;
+    const [a, b] = [rectOf(node), rectOf(pop)];
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  }
+  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。 */
   function placeHint(): void {
+    noticeBox.style.bottom = '';
     hint.style.bottom = '';
-    if (hint.hidden || pop.hidden) return;
-    const [h, p] = [rectOf(hint), rectOf(pop)];
-    if (h.x < p.x + p.w && p.x < h.x + h.w && h.y < p.y + p.h && p.y < h.y + h.h) hint.style.bottom = `${Math.round(view().height - p.y + 8)}px`;
+    if (!noticeBox.hidden) {
+      // 打字时底下那一排让到键盘上面，它跟着。
+      const lift = barMode() === 'phone' ? keyboardHeight() : 0;
+      if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
+      if (underPop(noticeBox)) above(noticeBox, pop, 8);
+    }
+    if (hint.hidden) return;
+    if (!noticeBox.hidden) above(hint, noticeBox, 6);
+    if (underPop(hint)) above(hint, pop, 8);
   }
 
   function placeToasts(): void {
@@ -640,7 +678,7 @@ export const mountChrome: MountChrome = (options) => {
       lift: keyboardHeight(),
     });
     // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
-    const floating = [hint, pop].filter((one) => !one.hidden).map(rectOf);
+    const floating = [noticeBox, hint, pop].filter((one) => !one.hidden).map(rectOf);
     const foot = toastClear(at.foot, floating, view().height, topStrip());
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
     doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
@@ -906,6 +944,7 @@ export const mountChrome: MountChrome = (options) => {
     drawName();
     drawAssistant();
     drawBottom();
+    drawNotice();
     drawSide();
     const dock = contentTaken().dock;
     // 让位要先量块的高，所以先画块，再缩内容。
@@ -1223,6 +1262,7 @@ export const mountChrome: MountChrome = (options) => {
       else render();
     },
     assistant(next) { counts = next; render(); },
+    notice(next) { notice = next; render(); },
     block(id, next) {
       if (next) blocks.set(id, next);
       else blocks.delete(id);
@@ -1280,7 +1320,7 @@ export const mountChrome: MountChrome = (options) => {
       dropNear();
       shown?.unmount();
       sideShown?.unmount();
-      for (const drawn of [barDrawn, plusDrawn, popDrawn, layerDrawn, undoDrawn]) dropItems(drawn);
+      for (const drawn of [barDrawn, plusDrawn, popDrawn, layerDrawn, undoDrawn, noticeDrawn]) dropItems(drawn);
       if (wrote.width) content.style.width = '';
       if (wrote.height) content.style.height = '';
       for (const edge of ['top', 'right', 'bottom', 'left']) content.style.removeProperty(`--ca-covered-${edge}`);
