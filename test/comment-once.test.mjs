@@ -346,6 +346,59 @@ test('写下并交给助手：怎么重试都只有一封信——写下的回�
   assert.deepEqual((await world.texts()).length, 4);
 });
 
+test('回答丢了，信交出去又被撤回：算没交过，再点草稿就照交一次新的；交到了的不再交', async (t) => {
+  const world = await setUp(t);
+  const page = await world.page();
+  const send = { send: true };
+  const withdraw = (item) => world.env.comments.withdraw(world.env.id, { item, session: 's1' });
+  const rounds = async (id) => (await world.env.comments.items(world.env.id)).items.filter((one) => one.thread === id).map((one) => `${one.round} ${one.state}`);
+  page.write(spot('a'), '甲');
+  world.cut = 'after';
+  await page.post(spot('a'), send);
+  const [{ id }] = await world.threads();
+  await page.view.capability.sendToAgent(id);
+  await withdraw(`${id}#1`);
+  assert.equal(await page.post(spot('a'), send), true);
+  assert.deepEqual([world.mail.letters.length, await rounds(id), (await world.threads())[0].agent], [2, ['1 withdrawn', '2 delivered'], { status: 'delivered' }]);
+  assert.ok(world.mail.letters[1].includes(`条目：${id}#2`));
+  assert.deepEqual((await world.env.comments.queue(world.env.id)).queue, [], '撤回时放回待交队列的那一项跟着这封信走了');
+
+  // 回复也一样；撤回以后助手又说过话，也不算交过。
+  page.state().setReply(id, '乙');
+  world.cut = 'after';
+  await page.answer(id, send);
+  await page.view.capability.sendToAgent(id);
+  assert.equal(world.mail.letters.length, 3);
+  await withdraw(`${id}#2`);
+  await world.env.comments.agentReply(world.env.id, id, '好，这条先不动');
+  assert.equal(await page.answer(id, send), true);
+  assert.deepEqual([world.mail.letters.length, await rounds(id)], [4, ['1 withdrawn', '2 withdrawn', '3 delivered']]);
+
+  // 交到过一次没撤回的，之后另交的一轮撤回了：还是交过。
+  const twin = async (operation) => (await world.env.comments.send(world.env.id, id, { session: 's1', operation })).id;
+  await world.env.comments.agentReport(world.env.id, id, 3, '做完了', 'done', { session: 's1' });
+  await page.view.capability.sendToAgent(id);
+  await withdraw(`${id}#4`);
+  const { operation } = world.asked.at(-1);
+  assert.equal(world.mail.letters.length, 5);
+  await twin(operation);
+  assert.equal(world.mail.letters.length, 5);
+});
+
+test('这一句还没进过信，助手接着上一封说了话：不算交过，再点要真的交', async (t) => {
+  const world = await setUp(t);
+  const page = await world.page();
+  const made = await world.env.comments.create(world.env.id, { anchor: 'a/0', label: 'a', text: '头一句' });
+  await world.env.comments.send(world.env.id, made.id, { session: 's1' });
+  page.state().setReply(made.id, '补一句');
+  world.cut = 'after';
+  await page.answer(made.id, { send: true });
+  await world.env.comments.agentReply(world.env.id, made.id, '头一句做好了');
+  assert.equal(await page.answer(made.id, { send: true }), true);
+  assert.equal(world.mail.letters.length, 2);
+  assert.ok(world.mail.letters[1].includes('补一句'));
+});
+
 test('先按「记下」回答丢了，再按「发给助手」：还是那一条，这回交出去', async (t) => {
   const world = await setUp(t);
   const page = await world.page();

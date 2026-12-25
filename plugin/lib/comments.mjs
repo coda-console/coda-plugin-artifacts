@@ -21,7 +21,7 @@ import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { itemFacts, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
+import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
@@ -532,7 +532,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
-    let handed = false; // 这个编号写下的那一句，账上已经到过助手手里：不再交
+    let handed = false; // 这个编号写下的那一句，账上已经交给了助手（没被撤回）：不再交
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
     // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
     // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
@@ -542,9 +542,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         ids = asked;
         before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板
         if (messageId !== undefined && before[0].messages.at(-1)?.id !== messageId) throw new BufferError('conflict', '这条批注又有新消息，请重新发送');
-        const { rounds: records, reached, queue } = await load(id);
-        const at = operation === undefined ? -1 : before[0].messages.findIndex((said) => said.operation?.id === operation);
-        handed = at >= 0 && reachedAgent(before[0], records?.[asked[0]] ?? [], at, reached?.[asked[0]]);
+        const { rounds: records, queue } = await load(id);
+        const said = operation === undefined ? undefined : before[0].messages.find((one) => one.operation?.id === operation);
+        handed = said !== undefined && handedOver(said, records?.[asked[0]] ?? []);
         departing = new Map([[asked[0], (queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
       } else {
         need(session, '视图所在的会话');
@@ -806,7 +806,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 「发给助手」：把线程发给 `to`（不给就是 `session`）的 agent，等价于「放进队列、立刻交出这一条」：tell 成功后 agent 状态是 delivered，记一行投递；
      * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
      * 区别只有：不要求线程已经在队列里，也不要求线程是开着的；回答是线程。
-     * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经到过助手手里（前一次交成了，或人从别处交过），就不再交一封，照常回答。
+     * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经交给了助手（前一次交成了，或人从别处交过）就不再交一封，照常回答；
+     * 那一轮被撤回了的算没交过，照交一封新的。
      */
     send: (id, threadId, { session, to = session, view, messageId, operation }) => handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId, operation }),
 
