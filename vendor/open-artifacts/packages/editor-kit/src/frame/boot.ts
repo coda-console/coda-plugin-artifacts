@@ -18,6 +18,13 @@
  * - 可以再带一段（`hand`，框里的那只手）：和外面用同一个口子说话，说什么它自己定，见 {@link HandLine}。
  *
  * It keeps its own references to what it calls, so the page's code cannot reroute its reports later.
+ *
+ * 网页的脚本和它在同一个全局里，名字、原型上的东西都能换成自己的。拿到口子，或拿到这里挂的那几个函数，就能冒充人点了链接，所以：
+ * - 整段是严格模式：`函数.caller`、`arguments` 和报错的调用栈都够不到这里的函数和 `this`；
+ * - 口子上来的话用启动时记下的取值函数读，读出来的一层层去掉原型：缺了哪一样也不会问到网页写在 `Object.prototype` 上的；
+ * - 口子的回调里只回心跳、记进出。会碰到网页的代码、会改页面的都等回调完了再做：`window.event` 在回调里、连同它后面的微任务里都是口子的事件；
+ * - 存着监听的 `hung`、`listeners`，记着的 `rolled`、`missed` 只按下标走，不叫数组自带的方法。
+ * 换了只会让这里自己看错（按了哪个键、是不是链接）、碰不到口子的，不管：那些事都还要人真的动手，网页本来就能把链接放到人要点的地方。
  */
 
 /** 启动时给框的东西。 */
@@ -84,9 +91,9 @@ Object.defineProperty(proto,'length',{get:function(){return of(this).map.size;},
 ['localStorage','sessionStorage'].forEach(function(which){
 var own={map:new Map(),size:0},box=new Proxy(Object.create(proto),{
 get:function(to,name){return typeof name==='string'&&!(name in to)?own.map.get(name):Reflect.get(to,name,box);},
-set:function(to,name,value){if(typeof name==='string')put(own,name,value);else to[name]=value;return true;},
+set:function(to,name,value){if(typeof name==='string')put(own,name,value);else Reflect.set(to,name,value);return true;},
 has:function(to,name){return own.map.has(name)||name in to;},
-deleteProperty:function(to,name){if(typeof name==='string')lose(own,name);else delete to[name];return true;},
+deleteProperty:function(to,name){if(typeof name==='string')lose(own,name);else Reflect.deleteProperty(to,name);return true;},
 ownKeys:function(to){return Array.from(own.map.keys()).concat(Object.getOwnPropertySymbols(to));},
 getOwnPropertyDescriptor:function(to,name){return own.map.has(name)?{value:own.map.get(name),writable:true,enumerable:true,configurable:true}:Reflect.getOwnPropertyDescriptor(to,name);},
 defineProperty:function(to,name,what){if(typeof name!=='string')return Reflect.defineProperty(to,name,what);put(own,name,what.value);return true;}});
@@ -94,32 +101,34 @@ kept.set(box,own);Object.defineProperty(window,which,{get:function(){return box;
 })();`;
 
 /** 滚到哪了。`spots()` 只问滚过的几层；`back(几处)` 滚回去：脚本画的内容可能晚到，几秒里一直试到位，人一动手就不再管。 */
-const SPOTS = `var rolled=new Set();on('scroll',function(event){var node=event.target;if(node instanceof Element&&node!==document.scrollingElement)rolled.add(node);},true);
-function trail(node){var path=[];for(;node&&node!==document.documentElement;node=node.parentElement){if(node.id&&document.getElementById(node.id)===node){path.unshift(node.id);return path;}if(!node.parentElement)return null;path.unshift(Array.prototype.indexOf.call(node.parentElement.children,node));}return node?path:null;}
-function spots(){var found=[[[],Math.round(scrollX),Math.round(scrollY)]];rolled.forEach(function(node){var path=node.isConnected&&(node.scrollLeft||node.scrollTop)?trail(node):null;if(path&&path.length&&path.length<200&&found.length<20)found.push([path,Math.round(node.scrollLeft),Math.round(node.scrollTop)]);});return found;}
-function back(list){var end=now()+3000,mine=true,calm=0;function stop(){mine=false;}['wheel','touchstart','pointerdown','keydown'].forEach(function(type){on(type,function(event){if(event.isTrusted)stop();},true);});
-function go(){if(!mine)return;var left=false;list.forEach(function(one){var node=one[0].reduce(function(from,step){return typeof step==='string'?document.getElementById(step):from&&from.children[step];},document.documentElement);
-if(!one[0].length)node=document.scrollingElement;if(!node){left=true;return;}if(Math.abs(node.scrollLeft-one[1])<2&&Math.abs(node.scrollTop-one[2])<2)return;node.scrollTo({left:one[1],top:one[2],behavior:'instant'});if(Math.abs(node.scrollLeft-one[1])>1||Math.abs(node.scrollTop-one[2])>1)left=true;});
+const SPOTS = `var rolled=[];on('scroll',function(event){var node=event.target;if(!(node instanceof Element)||node===document.scrollingElement)return;for(var i=0;i<rolled.length;i++)if(rolled[i]===node)return;rolled[rolled.length]=node;},true);
+function trail(node){var up=[],path=[];for(;node&&node!==document.documentElement;node=node.parentElement){if(node.id&&document.getElementById(node.id)===node){up[up.length]=node.id;break;}if(!node.parentElement)return null;for(var n=0,kids=node.parentElement.children;n<kids.length&&kids[n]!==node;)n++;up[up.length]=n;}if(!node)return null;for(var i=up.length-1;i>=0;i--)path[path.length]=up[i];return path;}
+function spots(){var found=[[[],Math.round(scrollX),Math.round(scrollY)]];for(var i=0;i<rolled.length;i++){var node=rolled[i],path=node.isConnected&&(node.scrollLeft||node.scrollTop)?trail(node):null;if(path&&path.length&&path.length<200&&found.length<20)found[found.length]=[path,Math.round(node.scrollLeft),Math.round(node.scrollTop)];}return found;}
+function back(list){var end=now()+3000,mine=true,calm=0;function stop(event){if(!event||event.isTrusted)mine=false;}on('wheel',stop,true);on('touchstart',stop,true);on('pointerdown',stop,true);on('keydown',stop,true);
+function find(path){var node=document.documentElement;for(var i=0;i<path.length;i++)node=typeof path[i]==='string'?document.getElementById(path[i]):node&&node.children[path[i]];return path.length?node:document.scrollingElement;}
+function go(){if(!mine)return;var left=false;for(var i=0;i<list.length;i++){var node=find(list[i][0]),x=list[i][1],y=list[i][2];if(!node){left=true;continue;}if(Math.abs(node.scrollLeft-x)<2&&Math.abs(node.scrollTop-y)<2)continue;node.scrollTo({left:x,top:y,behavior:'instant'});if(Math.abs(node.scrollLeft-x)>1||Math.abs(node.scrollTop-y)>1)left=true;}
 calm=left||document.readyState!=='complete'?0:calm+1;if(calm>2)stop();}
-on('DOMContentLoaded',go);on('load',go);(function again(){try{go();}catch(e){stop();}if(mine&&now()<end)setTimeout(again,50);})();}`;
+on('DOMContentLoaded',go);on('load',go);(function again(){try{go();}catch(e){stop();}if(mine&&now()<end)later(again,50);})();}`;
 
 /** 引导脚本。 */
 export function bootScript({ gift, hand }: BootOptions = {}): string {
-  return `(function(){
+  return `(function(){'use strict';
 ${hand ? 'var hear=function(){},lost=hear;' : ''}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
 if(typeof given!=='object'||!given)given={};
-var apply=Reflect.apply,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
+var apply=Reflect.apply,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get,bare=Object.setPrototypeOf,own=Object.keys,isList=Array.isArray,later=setTimeout,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
 function tell(message){try{apply(send,port,[message]);}catch(e){}}
 var keys=given.keys===true,entered=!keys,hold=Event.prototype.preventDefault,halt=Event.prototype.stopImmediatePropagation;
-port.onmessage=function(event){var data=event.data;if(!data)return;if(typeof data.ping==='number'){if(data.ping>=0||here())tell({kind:'echo',n:data.ping});}else if(keys&&typeof data.enter==='boolean')entered=data.enter;else if(typeof data.spots==='number'){var seen=[];try{seen=spots();}catch(e){}tell({kind:'spots',n:data.spots,spots:seen});}${hand ? "else if('inside' in data)hear(data.inside);" : ''}};
+// 这里头不能叫到网页的代码，也不能改页面：回调一完浏览器先跑微任务，那时 window.event 还是口子的事件。心跳、进出当场办，别的都等出去了再说。
+port.onmessage=function(event){var data=apply(read,event,[]);if(!data)return;bare(data,null);if(data.ping>=0)tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=!keys||data.enter;else later(function(){told(data);},0);};
+function told(data){if(typeof data.ping==='number'){if(here())tell({kind:'echo',n:data.ping});}else if(typeof data.spots==='number'){var seen=[];try{seen=spots();}catch(e){}tell({kind:'spots',n:data.spots,spots:seen});}${hand ? "else if('inside' in data)hear(plain(data.inside));" : ''}}${hand ? "\nfunction plain(one){if(typeof one==='object'&&one){if(!isList(one))bare(one,null);var names=own(one);for(var i=0;i<names.length;i++)plain(one[names[i]]);}return one;}" : ''}
 parent.postMessage({boardEmbed:'port',n:given.n},'*',[channel.port2]);
 // 挂在页面上的都经 on 记一份：网页载入完又 document.open、document.write 会把它们全清掉，清了就当场挂回来，赶在新写进来的脚本之前。
 var listen=addEventListener,hung=[];function on(type,hear,capture){hung.push([type,hear,capture]);apply(listen,window,[type,hear,capture]);}
-function rehang(){if(!here()){hung.forEach(function(one){apply(listen,window,one);});${hand ? 'lost();' : ''}}}
+function rehang(){if(here())return;for(var i=0;i<hung.length;i++)apply(listen,window,hung[i]);${hand ? 'lost();' : ''}}
 var HERE='boardembed-here',heard=false;on(HERE,function(){heard=true;});
 function here(){heard=false;apply(fire,window,[new Happening(HERE)]);return heard;}
 // 同一个文件只算一次；只有来源的那一条（有的浏览器这样报）若已经数过它的文件，不另算。
-var missed=[];function miss(url){url=url.replace(/#.*$/,'');if(missed.length>98||missed.some(function(one){return one===url||(/^[a-z]+:\\/\\/[^/]*\\/?$/i.test(url)&&one.indexOf(url)===0);}))return;missed.push(url);tell({kind:'missing',n:missed.length});}
+var missed=[];function miss(url){url=url.replace(/#.*$/,'');if(missed.length>98)return;var root=/^[a-z]+:\\/\\/[^/]*\\/?$/i.test(url);for(var i=0;i<missed.length;i++)if(missed[i]===url||(root&&missed[i].indexOf(url)===0))return;missed[missed.length]=url;tell({kind:'missing',n:missed.length});}
 on('error',function(event){var node=event.target;if(!(node instanceof Element))return;var url=node.currentSrc||node.src||node.href;if(typeof url==='object'&&url)url=url.baseVal;if(typeof url==='string'&&/^(?!data:|blob:|about:)[a-z][a-z0-9+.-]*:/i.test(url))miss(url);},true);
 on('securitypolicyviolation',function(event){if(!/^(?:|inline|eval|wasm-eval|data|blob|about)$/.test(event.blockedURI)&&!/^(?:data|blob|about):/.test(event.blockedURI))miss(event.blockedURI);});
 function keep(event){if(!event.isTrusted||entered)return;apply(hold,event,[]);apply(halt,event,[]);}
@@ -141,20 +150,24 @@ function entering(event){if(event.key==='Enter'&&modified(event)&&reach(event,LI
 on('keydown',entering,true);on('keypress',entering,true);
 on('submit',function(event){var by=event.submitter,form=event.target;if(by instanceof Element&&apply(attr,by,['formmethod'])==='dialog')return;if(form instanceof Form&&form.method==='dialog')return;apply(hold,event,[]);},true);
 function onPage(target){return target===window||target===document||(target instanceof Node&&apply(connected,target,[]));}
-EventTarget.prototype.dispatchEvent=function(event){if(event instanceof Ui&&!event.isTrusted&&(modified(event)||!onPage(this))){if(!event.cancelable)event=new event.constructor(event.type,{bubbles:event.bubbles,cancelable:true,composed:event.composed,view:event.view,detail:event.detail,button:event.button,buttons:event.buttons,clientX:event.clientX,clientY:event.clientY,screenX:event.screenX,screenY:event.screenY,key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,altKey:event.altKey});apply(hold,event,[]);}return apply(fire,this,[event]);};
+EventTarget.prototype.dispatchEvent=function(event){var target=this===undefined?window:this;if(event instanceof Ui&&!event.isTrusted&&(modified(event)||!onPage(target))){if(!event.cancelable)event=new event.constructor(event.type,{bubbles:event.bubbles,cancelable:true,composed:event.composed,view:event.view,detail:event.detail,button:event.button,buttons:event.buttons,clientX:event.clientX,clientY:event.clientY,screenX:event.screenX,screenY:event.screenY,key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,altKey:event.altKey});apply(hold,event,[]);}return apply(fire,target,[event]);};
 var state=typeof given.state==='string'?given.state:null,listeners=[],MAX=given.max>0?given.max:0;
 function parse(text){if(text==null)return null;try{return JSON.parse(text);}catch(e){return null;}}
+// 改一次换一份新的：正挨个叫着时加了、去掉了，不影响这一轮。
+function grown(all,fn){var next=[];for(var i=0;i<all.length;i++)next[i]=all[i];next[all.length]=fn;return next;}
+function without(all,fn){var next=[],gone=false;for(var i=0;i<all.length;i++)if(!gone&&all[i]===fn)gone=true;else next[next.length]=all[i];return next;}
+function hearing(fn,value){try{fn(value);}catch(error){setTimeout(function(){throw error;});}}
 var api={
 load:function(){return parse(state);},
 save:function(value){var text;try{text=JSON.stringify(value);}catch(e){return false;}if(typeof text!=='string'||text.length>MAX)return false;state=text;parent.postMessage({boardEmbed:'save',state:text},'*');return true;},
-onLoad:function(fn){if(typeof fn!=='function')return function(){};listeners.push(fn);return function(){var i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);};}
+onLoad:function(fn){if(typeof fn!=='function')return function(){};listeners=grown(listeners,fn);return function(){listeners=without(listeners,fn);};}
 };
 Object.defineProperty(window,'boardEmbed',{value:Object.freeze(api)});
 ${STORAGE}
 ${CANVAS}
 ${SPOTS}
-if(Array.isArray(given.spots))back(given.spots);
-on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state);listeners.slice().forEach(function(fn){try{fn(value);}catch(error){setTimeout(function(){throw error;});}});});
+if(given.spots)back(given.spots);
+on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state),all=listeners;for(var i=0;i<all.length;i++)hearing(all[i],value);});
 var written=Document.prototype,reopen=written.open;
 ['open','write','writeln'].forEach(function(name){var own=written[name];written[name]=function(){var mine=this===document;if(mine&&name!=='open'&&document.readyState==='complete'){apply(reopen,document,[]);rehang();}var out=apply(own,this,arguments);if(mine)rehang();return out;};});
 ${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;},lost:function(to){lost=to;}});` : ''}

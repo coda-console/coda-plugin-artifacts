@@ -1,4 +1,4 @@
-// 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds?, queue?, writers? }，先写临时文件再改名；结构和校验在 ledger.mjs），
+// 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds?, queue?, writers?, reached? }，先写临时文件再改名；结构和校验在 ledger.mjs），
 // 线程形状照 OA 的 CommentThread（runtime/src/capabilities.ts）：anchor、label、detail、location、status、resolvedBy、agent、messages。
 // 同一文件的改动排成一队；写盘后经缓冲层的事件流推一条 { type: 'comments', rev }，打开这个文件的视图据此重新列出（docs/module-api.md 第 10 节）。
 // 发给 agent：用 host.tell 把一段纯文本（deliveryText，不超过 4000 字）交给会话，每次投递记一行 files/<编号>/deliveries.jsonl
@@ -24,7 +24,7 @@ import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs
 import { editHintOf, formatOf } from './formats/index.mjs';
 import { itemFacts, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, reachedAgent, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
+import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
@@ -278,6 +278,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     }
   }
   const inFlight = new Set(); // 正在投递的信里带着的批注（一次投递一个消息编号的集合）：成败落定之前不让改
+  // 送到过助手手里的批注编号。送到了不会反悔，账写没写成都算；只增不减，只在内存里：账写不进又赶上进程重启，两处都坏，不管。
+  const told = new Set();
+  /** 线程里下标 `at` 那一句到过助手手里没有：账里算得出，或这个进程里送到过。给视图的 `sent` 和改一句用同一个判断。 */
+  const arrived = (thread, records, earlier, at) => told.has(thread.messages[at].id) || reachedAgent(thread, records ?? [], at, earlier);
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
 
   const readLedger = (id) => readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
@@ -304,7 +308,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   }
   /**
    * 在队列里改一个文件的线程、条目和待交队列：`fn(threads, rounds, book, { rev })` 在副本上改，回答结果；写盘成功才生效，涨 rev 并推事件。
-   * `rounds` 是账（线程编号 → 轮次的数组）；`book`：{ queue, writers }，待交队列（数组，按顺序）和线程的写者（线程编号 → 会话）；`rev` 是这次改完之后的版本号。
+   * `rounds` 是账（线程编号 → 轮次的数组）；`book`：{ queue, writers, reached }，待交队列（数组，按顺序）、线程的写者（线程编号 → 会话）、
+   * 旧线程上记下的到过的话（线程编号 → 消息编号，这里统一补记）；`rev` 是这次改完之后的版本号。
    * 事件：默认推 `{ type: 'comments', rev }`（线程变了）；队列的内容变了另推 `{ type: 'queue', rev }`；`comments: false` 是只动队列的改动，不推 comments 事件。
    * `idempotent: true`：这次改动要是什么都没改，不写盘、不涨 rev、不推事件（回答的 rev 取现在的）。
    * 写盘之前先过 checkLedger：写出的账一定读得回来，写不出合法账的改动不落盘（抛错，账不动）。
@@ -313,20 +318,27 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const current = await load(id);
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
-    const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}) };
+    const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}), reached: structuredClone(current.reached ?? {}) };
     const queueBefore = JSON.stringify(book.queue);
-    const whole = () => JSON.stringify([threads, rounds, book.queue, book.writers]);
+    const whole = () => JSON.stringify([threads, rounds, book.queue, book.writers, book.reached]);
     const before = idempotent ? whole() : null;
     const result = await fn(threads, rounds, book, { rev: current.rev + 1 });
+    // 不管是哪条路往旧线程里添了话，都在这里先记下添之前到过的那几句。
+    for (const was of current.threads) {
+      const now = threads.find((one) => one.id === was.id);
+      const earlier = now && book.reached[was.id] === undefined ? reachedBefore(was, now, current.rounds?.[was.id]) : undefined;
+      if (earlier) book.reached[was.id] = earlier;
+    }
     // idempotent：什么都没改（重复撤回、放进已经在队列里的、移出不在队列里的）就什么都不做：不写盘、不涨 rev、不推事件；回答里的 rev 是现在的。
     if (idempotent && whole() === before) return structuredClone({ ...result, rev: current.rev });
-    const next = checkLedger(buildLedger({ rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers }));
+    const next = checkLedger(buildLedger({ rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers, reached: book.reached }));
     await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
     current.rev = next.rev;
     current.threads = threads;
     current.rounds = rounds;
     current.queue = book.queue;
     current.writers = book.writers;
+    current.reached = book.reached;
     if (comments) buffer.publish(id, { type: 'comments', rev: next.rev });
     if (JSON.stringify(book.queue) !== queueBefore) buffer.publish(id, { type: 'queue', rev: next.rev });
     return structuredClone(idempotent ? { ...result, rev: next.rev } : shownThread(result));
@@ -599,7 +611,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       out = { letter, plan, numbers, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) }) };
       sending.set(key, out);
       const made = out;
-      made.sent.catch(() => settle(made));
+      // 一答送到就记下，不等落账。
+      made.sent.then(() => {
+        for (const [one] of said.flat()) told.add(one);
+      }, () => settle(made));
     }
     const { letter, sent, plan: booked } = out; // 记账照信里印的那一轮，不照这一次自己算的
     const entry = await sent;
@@ -679,8 +694,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     /** 给视图的线程：到过助手手里的批注带 `sent`（照账算出来的，不存）。 */
     async forView(id, value) {
       if (!value?.messages) return value;
-      const records = (await load(id)).rounds?.[value.id] ?? [];
-      return { ...value, messages: value.messages.map((said, at) => (reachedAgent(value, records, at) ? { ...said, sent: true } : said)) };
+      const { rounds, reached } = await load(id);
+      return { ...value, messages: value.messages.map((said, at) => (arrived(value, rounds?.[value.id], reached?.[value.id], at) ? { ...said, sent: true } : said)) };
     },
     /** 这个文件的全部条目：{ rev, items }，一轮一条（items.mjs 的 listItems）。条目不在线程里，视图的线程列表看不到它们。 */
     items: (id) =>
@@ -729,12 +744,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         return one;
       }),
     edit: (id, threadId, messageId, body, options = {}) =>
-      change(id, (threads, rounds) => {
+      change(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         const target = findMessage(one, messageId);
         if (target.author.kind !== 'person') throw invalid('只能改人写的批注');
         const next = text(body);
-        const reached = reachedAgent(one, rounds[threadId] ?? [], one.messages.indexOf(target));
+        const reached = arrived(one, rounds[threadId], book.reached[threadId], one.messages.indexOf(target));
         if (reached || [...inFlight].some((held) => held.has(messageId))) {
           // 字没变：上一次没收到回答、又交一次的，当作改成了。
           if (next === target.text) return one;
@@ -783,6 +798,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           threads.splice(threads.indexOf(one), 1);
           delete rounds[threadId];
           delete book.writers[threadId];
+          delete book.reached[threadId];
           dequeue(book, threadId);
         } else one.messages = one.messages.filter((each) => each !== findMessage(one, messageId));
         return null;

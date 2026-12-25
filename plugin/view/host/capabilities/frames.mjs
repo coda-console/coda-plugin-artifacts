@@ -21,10 +21,12 @@ export async function openLink(url) {
 /** `id`：文件编号；`signal`：这份文件卸下就停。 */
 export const connectFrames = ({ id, signal }) => ({
   here: framesOf(globalThis.window?.coda),
-  /** `request`：{ card?, version?, run, key, watching, force? }，没有 `card` 是整页。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。 */
-  async start(request) {
+  /** `request`：{ card?, version?, run, key, watching, force? }，没有 `card` 是整页。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。
+   *  `over()`：页面等过了头，不用再要地址；答案照给，它好把模块记的那一笔划掉。 */
+  async start(request, over = () => false) {
     const { path, ...answer } = await call('files/frames/start', { ...request, file: id }, { signal });
-    return answer.go ? { go: true, url: (await window.coda.embed(`${SERVICE}files/${path}`)).url } : answer;
+    if (!answer.go) return answer;
+    return { go: true, url: over() ? '' : (await window.coda.embed(`${SERVICE}files/${path}`)).url };
   },
   watch: (request) => call('files/frames/watch', request), // 不跟着页面中止：被收起来那一下正要靠它划掉
   pulse: (request) => call('files/frames/pulse', request, { signal }),

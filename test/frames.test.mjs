@@ -191,13 +191,18 @@ test('服务：起跑记录写不进时卡片答错误，白板照样打得开�
  * - 一张坏卡片，除了人点「仍要运行」，一辈子只卡死过一次；
  * - 没卡死过的卡片，从来不会被拦下（模块重启断了连接、这一页又没说一声就关掉的除外：那几张分不清，多拦一次）；
  * - 活着的板上，没被拦的卡片最后都跑起来了。
+ * `slow`：问能不能跑的那一句，有时在路上丢了或耽搁（模块没收到、晚收到），有时模块记下了，要地址那一步不回或晚回。多两条：
+ * - 不管前面多乱，好起来以后每张都有结果，不停在「没回应」；
+ * - 活着、都稳定了的板，记录里没有它的一行：过了头才答的那几笔都划掉了。
  */
-async function life(seed) {
+async function life(seed, slow = false) {
   const { int, next, pick } = random(seed);
   const state = await tempDir('coda-artifacts-life-');
   let now = 1_000_000;
   let store = createFrames({ state, now: () => now });
   let going = 0; // 还没回答的请求
+  let calm = !slow;
+  const seen = { lost: 0, late: 0 };
   const settle = async () => {
     for (let quiet = 0; quiet < 3;) {
       await new Promise((done) => setImmediate(done));
@@ -226,7 +231,17 @@ async function life(seed) {
     };
     const host = {
       here: 'yes',
-      start: async (body) => { const answer = await ask('start', body); return answer.go ? { go: true, url: body.key } : answer; }, watch: (body) => ask('watch', body), pulse: (body) => ask('pulse', body),
+      async start(body, over = () => false) {
+        /** 耽搁一阵；十秒以内的不算什么，超过的就是过了头，也可能一直没有。 */
+        const lag = () => (calm || next() < 0.7 ? null : next() < 0.3 ? new Promise(() => { seen.lost += 1; }) : new Promise((done) => later(done, int(25_000))));
+        const stop = [lag(), lag()];
+        if (stop[0]) await stop[0];
+        const answer = await ask('start', body);
+        if (!answer.go) return answer;
+        if (stop[1] && !over()) await stop[1];
+        if (over()) seen.late += 1;
+        return { go: true, url: body.key };
+      }, watch: (body) => ask('watch', body), pulse: (body) => ask('pulse', body),
       hold: () => { page.held = true; return () => { if (page.held && live()) { page.held = false; void ask('gone', page.run); } }; },
     };
     page.starter = createStarter({
@@ -288,13 +303,16 @@ async function life(seed) {
     }
     await pass(int(4000));
     for (const [key, times] of hung) assert.ok(times <= 1 + (forced.get(key) ?? 0), `第 ${seed} 轮：${key} 卡死了 ${times} 次，人只点过 ${forced.get(key) ?? 0} 次`);
-    for (const page of pages) for (const [key, said] of page.told) assert.ok(said === 'go' || (said === 'held' && (hung.has(key) || unclear.has(key))), `第 ${seed} 轮：没卡死过的 ${key} 被说成 ${said}`);
+    for (const page of pages) for (const [key, said] of page.told) assert.ok(said === 'go' || (slow && said === 'offline') || (said === 'held' && (hung.has(key) || unclear.has(key))), `第 ${seed} 轮：没卡死过的 ${key} 被说成 ${said}`);
   }
-  for (let n = 0; n < 4; n += 1) await pass(GRACE_MS + WATCH_MS);
-  for (const page of pages.filter((one) => one.up && one.hungAt === null)) for (const key of page.want) assert.ok(page.told.has(key), `第 ${seed} 轮：${key} 一直没有结果`);
+  calm = true;
+  for (let n = 0; n < (slow ? 8 : 4); n += 1) await pass(GRACE_MS + WATCH_MS);
+  for (const page of pages.filter((one) => one.up && one.hungAt === null)) for (const key of page.want) assert.ok(page.told.has(key) && page.told.get(key) !== 'offline', `第 ${seed} 轮：${key} 一直没有结果`);
+  const { runs } = await readJson(join(state, FRAMES_FILE)).catch(() => ({ runs: {} }));
+  for (const page of pages.filter((one) => one.up && one.hungAt === null)) assert.equal(runs[page.run], undefined, `第 ${seed} 轮：稳定了还留着一行`);
   for (const page of pages.filter((one) => one.up)) close(page);
   await pass(GRACE_MS);
-  return { hung: hung.size, held: pages.some((page) => [...page.told.values()].includes('held')), pages: pages.length };
+  return { ...seen, hung: hung.size, held: pages.some((page) => [...page.told.values()].includes('held')), pages: pages.length };
 }
 
 test('随机地开板、关板、卡死、强退、重启：坏的只卡一次，好的从不受连累，都有结果', async () => {
@@ -305,4 +323,15 @@ test('随机地开板、关板、卡死、强退、重启：坏的只卡一次�
     seen.held += held;
   }
   assert.ok(seen.hung >= 20 && seen.held >= 15, `随机的用例没走到该走的地方：${JSON.stringify(seen)}`);
+});
+
+test('随机地用，问能不能跑的有时不回、有时晚回：没有卡死的，也没有漏划的', async () => {
+  const seen = { hung: 0, lost: 0, late: 0 };
+  for (let seed = 1; seed <= 120; seed += 1) {
+    const { hung, lost, late } = await life(seed, true);
+    seen.hung += hung > 0;
+    seen.lost += lost;
+    seen.late += late;
+  }
+  assert.ok(seen.hung >= 40 && seen.lost >= 40 && seen.late >= 40, `随机的用例没走到该走的地方：${JSON.stringify(seen)}`);
 });

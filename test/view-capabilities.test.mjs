@@ -269,4 +269,6 @@ test('网页卡片起跑：说清是哪个文件，记到了把服务的地址�
   assert.deepEqual(asked, [`coda-view://service/files/files/${id}/cards/a%3A1/${pageKey(html)}/index.html`]);
   assert.deepEqual(await frames.start({ ...run, key: pageKey('别的') }), { go: false, changed: true });
   assert.equal(asked.length, 1);
+  assert.deepEqual(await frames.start(run, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
+  assert.equal(asked.length, 1);
 });

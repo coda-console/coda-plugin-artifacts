@@ -2,12 +2,13 @@
 /**
  * 一个框从挂上到撤下。框由外面建（地址是 `start.ts` 要来的，`name` 写 {@link giftFor} 的结果），这里挂监听、接口子：
  * - 口子来了、载入完了才算起来（{@link FrameEvents.up}）；等了 {@link SPEAK_MS} 还没有，说一声没动静，晚来了照样算。
+ * - 框里说人点了链接，外面自己也核对一遍人是不是真动过手（`guards.ts` 的 `createOpenGate`）。
  * - 说得太多、一直不回话、换了页的停掉；看不见页面时不数（浏览器会让框歇着）。
  *
  * 要在框里的引导脚本说话以前挂好：框放进页面的同一步里叫 {@link runFrame}。
  */
 import type { BootGift, Spot } from './boot.ts';
-import { createFloodGuard, createHeartbeat, createLeaving, HEARTBEAT_MS, type StopReason } from './guards.ts';
+import { createFloodGuard, createHeartbeat, createLeaving, createOpenGate, HEARTBEAT_MS, type StopReason } from './guards.ts';
 import { wireKeyboard, type KeyboardHost } from './keyboard.ts';
 import { SPEAK_MS } from './start.ts';
 import { isPortOffer, isSaveMessage, readPortMessage, type FrameMessage, type StateMessage } from './talk.ts';
@@ -47,7 +48,7 @@ export interface FrameEvents {
   silent(yes: boolean): void;
   /** 停掉了：之后它说什么都不再听，外面把框撤下来。 */
   stop(reason: StopReason): void;
-  /** 点了网上的链接。 */
+  /** 人点了网上的链接（外面核对过的）。 */
   open(url: string): void;
 }
 
@@ -63,6 +64,8 @@ export interface FrameRun {
 /** 框载入完了，口子最多再等这么久，毫秒。 */
 const PORT_MS = 500;
 const SPOTS_MS = 200;
+/** 整个视图共用一个：几个框一起要开，也按一个算。 */
+const opening = createOpenGate();
 
 /** 写在框的 `name` 上的。`n` 是这一次的编号，和 {@link runFrame} 的一样。 */
 export const giftFor = ({ n, state, keyboard, spots }: { n: number; state?: PageState; keyboard?: boolean; spots?: Spot[] }): string => {
@@ -120,7 +123,7 @@ export function runFrame(frame: HTMLIFrameElement, { n, on, state = () => undefi
     if (message === undefined) return;
     if (message.kind === 'press') keyboard?.pressed(message.age);
     else if (message.kind === 'key') keyboard?.escaped();
-    else if (message.kind === 'open') on.open(message.url);
+    else if (message.kind === 'open') void (opening.pass() && on.open(message.url));
     else if (message.kind === 'missing') on.missing(message.n);
     else if (message.kind === 'inside') hand()?.hear(message.message);
     else if (message.kind === 'spots') {

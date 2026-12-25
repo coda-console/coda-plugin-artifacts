@@ -5,6 +5,7 @@
  *
  * - 框是客户端的隔离框：地址由宿主的 `frames` 能力给，内容是文件里的那一份。每跑一次换一个新的框，启动时要给它的写在 `name` 上。
  * - 和框一直说着话：不回话的先藏起来，一直不回就停掉；说得太多、自己跳走的也停掉。看不见页面时不数（浏览器会让框歇着）。
+ * - 框里说人点了链接，外面自己也核对一遍人是不是真动过手（`run.ts`）。
  * - 选中、缩放、点按给不给它、键盘还给谁、状态存到哪，都是外面的事。样式在 `frame.css`，类名以 `pf-` 开头。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
