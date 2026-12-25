@@ -1025,7 +1025,7 @@ try {
       await mouse('mouseReleased', n);
     }
   };
-  /** 用真实的鼠标事件按住 `from` 拖过 (dx, dy)。 */
+  /** 用真实的鼠标事件按住 `from` 拖过 (dx, dy)。路上别经过接鼠标的跨进程框（选中了的网页卡片）：这里的鼠标不认指针捕获，会被框接走。 */
   const mouseDrag = async (from, dx, dy, steps = 8) => {
     const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, viewInput());
     await mouse('mouseMoved', from.x, from.y);

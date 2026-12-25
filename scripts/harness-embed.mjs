@@ -331,7 +331,9 @@ export async function embedChecks(h) {
       same([(await state('a')).state, (await state('b')).state], first, `${what}以后里面重来过，存的数`);
       must(await ev(`window.__frames.every((frame, n) => frame === document.querySelector('[data-wb-id="' + ['a', 'b'][n] + '"] iframe'))`), `${what}以后框换过`);
     };
-    await h.mouseDrag(await h.center('[data-wb-id="a"] .wb-html-tab'), 40, 60);
+    // 往上拖，路上没有框。按下标签就选中了卡片，它的框跟着开始接鼠标；真的鼠标有指针捕获，拖到框上也还归白板，
+    // 调试口的鼠标不认捕获，每一下都按位置另找一页，移动和抬起就进了框里，白板只听见按下。
+    await h.mouseDrag(await h.center('[data-wb-id="a"] .wb-html-tab'), 40, -60);
     const moved = await until('拖动写进模块', async () => { const now = await state('a'); return (now.x !== from.x || now.y !== from.y) && now; });
     await check('拖动');
     const mod = process.platform === 'darwin' ? 4 : 2;
