@@ -4381,6 +4381,124 @@ const ANCHOR_KIND_LABELS = {
   link: "链接卡片",
   table: "表格"
 };
+const CANVAS = `on('DOMContentLoaded',function(){
+var sheet=document.createElement('style');sheet.textContent=':where(html){background:Canvas}';
+function painted(node){var own=getComputedStyle(node);return own.backgroundColor!=='rgba(0, 0, 0, 0)'||own.backgroundImage!=='none';}
+function base(){sheet.remove();if(painted(document.documentElement)||(document.body&&painted(document.body)))return;(document.head||document.documentElement).appendChild(sheet);}
+base();addEventListener('load',base);matchMedia('(prefers-color-scheme: dark)').addEventListener('change',base);
+});`;
+function bootScript({ gift, hand } = {}) {
+  return `(function(){
+${hand ? "var hear=function(){};" : ""}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
+if(typeof given!=='object'||!given)given={};
+var apply=Reflect.apply,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
+function tell(message){try{apply(send,port,[message]);}catch(e){}}
+var keys=given.keys===true,entered=!keys,hold=Event.prototype.preventDefault,halt=Event.prototype.stopImmediatePropagation;
+port.onmessage=function(event){var data=event.data;if(!data)return;if(typeof data.ping==='number'){if(data.ping>=0||here())tell({kind:'echo',n:data.ping});}else if(keys&&typeof data.enter==='boolean')entered=data.enter;${hand ? "else if('inside' in data)hear(data.inside);" : ""}};
+parent.postMessage({boardEmbed:'port',n:given.n},'*',[channel.port2]);
+// 挂在页面上的都经 on 记一份：网页载入完又 document.open、document.write 会把它们全清掉，清了就当场挂回来，赶在新写进来的脚本之前。
+var listen=addEventListener,hung=[];function on(type,hear,capture){hung.push([type,hear,capture]);apply(listen,window,[type,hear,capture]);}
+function rehang(){if(!here())hung.forEach(function(one){apply(listen,window,one);});}
+var HERE='boardembed-here',heard=false;on(HERE,function(){heard=true;});
+function here(){heard=false;apply(fire,window,[new Happening(HERE)]);return heard;}
+var missed=false;function miss(){if(!missed){missed=true;tell({kind:'missing'});}}
+on('error',function(event){var node=event.target;if(!(node instanceof Element))return;var url=node.currentSrc||node.src||node.href;if(typeof url==='object'&&url)url=url.baseVal;if(typeof url==='string'&&/^(?!data:|blob:|about:)[a-z][a-z0-9+.-]*:/i.test(url))miss();},true);
+on('securitypolicyviolation',function(event){if(!/^(?:|inline|eval|wasm-eval|data|blob|about)$/.test(event.blockedURI)&&!/^(?:data|blob|about):/.test(event.blockedURI))miss();});
+function keep(event){if(!event.isTrusted||entered)return;apply(hold,event,[]);apply(halt,event,[]);}
+if(keys){
+on('pointerdown',function(event){if(event.isTrusted){entered=true;tell({kind:'press',age:now()-event.timeStamp});}},true);
+on('keydown',function(event){if(!event.isTrusted)return;if(event.key==='Escape'){entered=false;if(!event.repeat&&!event.isComposing&&event.keyCode!==229)tell({kind:'key',key:'Escape'});return;}keep(event);},true);
+['keypress','keyup','beforeinput','paste','drop'].forEach(function(type){on(type,keep,true);});
+on('dragover',function(event){if(event.isTrusted&&!entered){apply(hold,event,[]);apply(halt,event,[]);if(event.dataTransfer)event.dataTransfer.dropEffect='none';}},true);
+}
+var path=Event.prototype.composedPath,matches=Element.prototype.matches,attr=Element.prototype.getAttribute,fire=EventTarget.prototype.dispatchEvent,connected=Object.getOwnPropertyDescriptor(Node.prototype,'isConnected').get,Happening=Event,Ui=UIEvent,Form=HTMLFormElement;
+var LINK='a[href],area[href],a[*|href]',SUBMIT='button,input[type=submit],input[type=image]',IN_FORM='form a[href],form button,form input';
+function modified(event){return event.ctrlKey||event.metaKey||event.shiftKey||event.altKey;}
+function reach(event,selector){var nodes=apply(path,event,[]);for(var i=0;i<nodes.length;i++){var node=nodes[i];if(node instanceof Element&&apply(matches,node,[selector]))return node;}return null;}
+function clicked(event){var link=reach(event,LINK);if(!link&&!reach(event,SUBMIT))return;var plain=!modified(event)&&event.button===0;if(!link){if(!plain)apply(hold,event,[]);return;}
+var href=(apply(attr,link,['href'])||'').trim(),frame=apply(attr,link,['target']);if(plain&&href.charAt(0)==='#'&&(!frame||frame==='_self'))return;
+apply(hold,event,[]);if(event.isTrusted&&event.button<2&&/^(?:https?:)?\\/\\//i.test(href))tell({kind:'open',url:href.charAt(0)==='/'?'https:'+href:href});}
+on('click',clicked,true);on('auxclick',clicked,true);
+function entering(event){if(event.key==='Enter'&&modified(event)&&reach(event,LINK+','+IN_FORM))apply(hold,event,[]);}
+on('keydown',entering,true);on('keypress',entering,true);
+on('submit',function(event){var by=event.submitter,form=event.target;if(by instanceof Element&&apply(attr,by,['formmethod'])==='dialog')return;if(form instanceof Form&&form.method==='dialog')return;apply(hold,event,[]);},true);
+function onPage(target){return target===window||target===document||(target instanceof Node&&apply(connected,target,[]));}
+EventTarget.prototype.dispatchEvent=function(event){if(event instanceof Ui&&!event.isTrusted&&(modified(event)||!onPage(this))){if(!event.cancelable)event=new event.constructor(event.type,{bubbles:event.bubbles,cancelable:true,composed:event.composed,view:event.view,detail:event.detail,button:event.button,buttons:event.buttons,clientX:event.clientX,clientY:event.clientY,screenX:event.screenX,screenY:event.screenY,key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,altKey:event.altKey});apply(hold,event,[]);}return apply(fire,this,[event]);};
+var state=typeof given.state==='string'?given.state:null,listeners=[],MAX=given.max>0?given.max:0;
+function parse(text){if(text==null)return null;try{return JSON.parse(text);}catch(e){return null;}}
+var api={
+load:function(){return parse(state);},
+save:function(value){var text;try{text=JSON.stringify(value);}catch(e){return false;}if(typeof text!=='string'||text.length>MAX)return false;state=text;parent.postMessage({boardEmbed:'save',state:text},'*');return true;},
+onLoad:function(fn){if(typeof fn!=='function')return function(){};listeners.push(fn);return function(){var i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);};}
+};
+Object.defineProperty(window,'boardEmbed',{value:Object.freeze(api)});
+${CANVAS}
+on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state);listeners.slice().forEach(function(fn){try{fn(value);}catch(error){setTimeout(function(){throw error;});}});});
+var written=Document.prototype,reopen=written.open;
+['open','write','writeln'].forEach(function(name){var own=written[name];written[name]=function(){var mine=this===document;if(mine&&name!=='open'&&document.readyState==='complete'){apply(reopen,document,[]);rehang();}var out=apply(own,this,arguments);if(mine)rehang();return out;};});
+${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;}});` : ""}
+})();`;
+}
+const FLUSH_STYLE = "html,body{margin:0;padding:0}";
+const SPACE = /[\t\n\f\r ]*/y;
+const DOCTYPE = /<!doctype[^>]*>/iy;
+const IDLE = /<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>|<!(?!--|doctype)[^>]*>/iy;
+function afterTag(text, at, name) {
+  const end = at + 1 + name.length;
+  if (text[at] !== "<" || text.slice(at + 1, end).toLowerCase() !== name || !/^[\t\n\f\r />]/.test(text.slice(end, end + 1))) return -1;
+  for (let i = end; i < text.length; i += 1) {
+    if (text[i] === ">") return i + 1;
+    if (text[i] !== "=") continue;
+    SPACE.lastIndex = i + 1;
+    const value = i + 1 + SPACE.exec(text)[0].length;
+    const quote = text[value];
+    if (quote !== '"' && quote !== "'") continue;
+    i = text.indexOf(quote, value + 1);
+    if (i < 0) return -1;
+  }
+  return -1;
+}
+function withBoot(text, { style = "", ...options } = {}) {
+  let at = text.charCodeAt(0) === 65279 ? 1 : 0;
+  const start = at;
+  const pass = (mark) => {
+    mark.lastIndex = at;
+    const found = mark.exec(text);
+    if (!found || found[0] === "") return false;
+    at += found[0].length;
+    return true;
+  };
+  const idle = () => {
+    while (pass(SPACE) || pass(IDLE)) ;
+  };
+  idle();
+  const typed = pass(DOCTYPE);
+  idle();
+  for (const name of ["html", "head"]) {
+    const after = afterTag(text, at, name);
+    if (after < 0) continue;
+    at = after;
+    idle();
+  }
+  const script = bootScript(options).replace(/<(?=\/script|!--)/gi, "\\x3c");
+  const boot = `${style ? `<style>${style}</style>` : ""}<script>${script}<\/script>`;
+  return `${text.slice(0, start)}${typed ? "" : "<!doctype html>"}${text.slice(start, at)}${boot}${text.slice(at)}`;
+}
+function pageKey(html) {
+  const hash = (seed) => {
+    let a = 3735928559 ^ seed;
+    let b = 1103547991 ^ seed;
+    for (let i = 0; i < html.length; i += 1) {
+      const code = html.charCodeAt(i);
+      a = Math.imul(a ^ code, 2654435761);
+      b = Math.imul(b ^ code, 1597334677);
+    }
+    a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+    b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, "0");
+  };
+  return hash(1) + hash(2);
+}
 export {
   ANCHOR_KIND_LABELS,
   BOARD_FILE_FORMAT,
@@ -4388,10 +4506,12 @@ export {
   BOARD_META_PATH,
   ELEMENT_ID_PATTERN,
   ELEMENT_TYPES,
+  FLUSH_STYLE,
   MAX_ANCHOR_ITEMS,
   MAX_BOARD_ELEMENTS,
   MAX_SYNC_RECORD_BYTES,
   boardFileJsonReplacer,
+  bootScript,
   buildBoardFile,
   commentAnchorMembers,
   composeBoard,
@@ -4403,7 +4523,9 @@ export {
   normalizeElement,
   normalizeImageSource,
   orderElementsForReading,
+  pageKey,
   parseBoardContent,
   parseBoardFile,
-  toStoredElement
+  toStoredElement,
+  withBoot
 };
