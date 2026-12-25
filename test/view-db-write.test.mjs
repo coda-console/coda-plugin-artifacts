@@ -486,6 +486,71 @@ test('人选了放弃再换文件：卸下时最后那几处不再送出去，�
   assert.notEqual((await d.now('e3')).text, '不要了');
 });
 
+/** 换文件时放弃、放一边，换过去打不开，同一页马上又接上这块白板。卸下的顺序照页面：编辑器先发、收摊，再关能力。 */
+async function switchedBack(t, d, page) {
+  page.unsent.discard(d.id, { aside: true });
+  page.leave();
+  page.live.dispose();
+  page.db.close();
+  page.unsent.opened(d.id, 's1');
+  const db = await connectDb({ id: d.id, session: 's1', report: () => {}, unsent: page.unsent, attemptMs: 1000, limitMs: 2000 });
+  t.after(() => db.close());
+  page.unsent.arrived(d.id);
+}
+
+test('放弃放一边、没换成退回来：在途没到的和还没发的都补上，各写一次，底清掉', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 1000 });
+  d.net.hold = () => {
+    d.net.hold = null;
+    return 'lost';
+  };
+  page.type('e3', { text: '在途的' });
+  await waitFor(() => d.net.writes.length === 1, '第一批在路上');
+  page.type('e4', { text: '还没发的' });
+  await waitFor(() => d.client.entries()[0]?.steps.length === 2, '两处都留了底');
+  await switchedBack(t, d, page);
+  await recovered(page);
+  assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text], ['在途的', '还没发的']);
+  assert.deepEqual(page.told.map(({ stuck }) => stuck), [null]);
+  const written = (await d.ops()).map((line) => JSON.stringify(line));
+  for (const words of ['在途的', '还没发的']) assert.equal(written.filter((line) => line.includes(words)).length, 1, words);
+  assert.equal(d.client.kept, null);
+});
+
+// 白板的 update 不带 ifMatch：补交要是跑在在途那批前面，旧的写晚到会把后打的字改回去。
+test('放弃放一边、没换成退回来：在途那批有了结果才补交，后打的字不被它盖掉', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 10_000, limitMs: 20_000 });
+  let release;
+  let answered = false;
+  d.net.hold = () => {
+    d.net.hold = null;
+    return new Promise((resolve) => {
+      release = () => {
+        answered = true;
+        resolve();
+      };
+    });
+  };
+  const asked = []; // 补交的每个请求发出时，在途那批有没有结果
+  d.net.hang = () => {
+    asked.push(answered);
+  };
+  page.type('e3', { text: '在途的旧字' });
+  await waitFor(() => d.net.writes.length === 1, '第一批在路上');
+  page.type('e3', { text: '后打的新字' });
+  await waitFor(() => JSON.stringify(d.client.entries()).includes('后打的新字'), '留了底');
+  await switchedBack(t, d, page);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  release();
+  await recovered(page);
+  assert.equal(asked[0], true, '在途那批还没结果就问了');
+  assert.equal((await d.now('e3')).text, '后打的新字');
+  assert.deepEqual(page.told.map(({ stuck }) => stuck), [null]);
+  assert.equal(d.client.kept, null);
+});
+
 test('放弃了却没走成（重新打开被挡）：改动还在编辑器里，接着存、接着留底', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);
   const page = await d.open();
