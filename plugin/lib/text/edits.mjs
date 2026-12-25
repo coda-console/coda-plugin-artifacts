@@ -38,19 +38,26 @@ export function keepEols(original, replacement, eol) {
   const before = lines(original);
   const after = lines(replacement);
   const hunks = diff(before.map(normalized), after);
-  let out = '';
+  const out = [];
+  let last = ''; // 拼到现在的最后一个字：问整段的结尾会把它摊平一次，几万行就成了平方
+  const add = (piece) => {
+    const written = abut(last, piece);
+    out.push(written);
+    if (written !== '') last = written.at(-1);
+  };
   let at = 0;
   for (const hunk of hunks) {
-    out += abut(out, before.slice(at, hunk.as).join(''));
+    add(before.slice(at, hunk.as).join(''));
     after.slice(hunk.bs, hunk.be).forEach((line, k) => {
       const old = hunk.as + k < hunk.ae ? eolOf(before[hunk.as + k]) : null;
-      if (!line.endsWith('\n')) return void (out += line);
-      out += line.slice(0, -1);
-      out += abut(out, old ?? eol);
+      if (!line.endsWith('\n')) return add(line);
+      if (line.length > 1) add(line.slice(0, -1));
+      add(old ?? eol);
     });
     at = hunk.ae;
   }
-  return out + abut(out, before.slice(at).join(''));
+  add(before.slice(at).join(''));
+  return out.join('');
 }
 
 /** 位置在第几行（从 1 起）。 */
