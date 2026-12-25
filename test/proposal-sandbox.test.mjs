@@ -65,6 +65,23 @@ test('超时就停掉 Worker、报明原因，下次再起', async (t) => {
   assert.equal(spawned(), 2);
 });
 
+const stuck = (source) => checkProposal({ title: 't', controls: [slider], compute: `function (inputs) { return ${patch('{ x: inputs.n, seen: globalThis.seen ?? 0 }')}; }`, start: source });
+
+test('start 一求值就卡住、就出错：只在量起点时求值，compute 照常算，量失败以后换干净的 Worker', async (t) => {
+  const hangs = '(() => { while (true) {} })()';
+  for (const [source, reason] of [[hangs, 'timeout'], ['(() => { globalThis.seen = 9; throw new Error("一上来就错"); })()', 'error'], ['(() => { globalThis.seen = 9; return 1; })()', 'error']]) {
+    for (const first of ['measure', 'run']) {
+      const { runner, spawned } = start(t, null, { timeoutMs: 1000, firstTimeoutMs: 2000 });
+      runner.load({ proposal: stuck(source), artifact });
+      const where = `${source}，先 ${first}`;
+      if (first === 'run') assert.deepEqual(patchOf(await runner.run({ n: 2 })), { x: 2, seen: 0 }, where);
+      assert.equal((await runner.measure()).reason, reason, where);
+      assert.deepEqual(patchOf(await runner.run({ n: 3 })), { x: 3, seen: 0 }, where);
+      assert.equal(spawned(), 2, where);
+    }
+  }
+});
+
 test('第一次计算用宽一点的时限', async (t) => {
   const { runner } = start(t, 'function () { while (true) {} }', { firstTimeoutMs: 700, timeoutMs: 30 });
   assert.match((await runner.run({})).message, /超过 700 毫秒/);

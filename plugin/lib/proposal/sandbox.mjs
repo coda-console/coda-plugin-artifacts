@@ -1,5 +1,5 @@
 // 跑助手写的 compute 和 start（docs/runtime.md 第 4.2、4.3 节）：一个专用的 Worker，只收取值、只交改动（compute）和各控件停在哪（start）。
-// - Worker 一起来就把全局清到只剩 ALLOWED 里这些，之后才编译、求值这两段（两段都先编译好，才求值头一段）。白名单以外有删不掉的对象、函数就拒绝运行。
+// - Worker 一起来就把全局清到只剩 ALLOWED 里这些，之后才编译、求值这两段（两段都先编译好，才求值头一段；start 到量起点时才求值）。白名单以外有删不掉的对象、函数就拒绝运行。
 // - compute 用存下的 Function 编译一次：它看不到装入代码里的任何变量。动态 import 是语法，删全局删不到，
 //   从源码上拦（source.mjs，在 Worker 外面这一头查）。
 // - 求值 compute 起，装入代码只用事先存好的引用和运算符，不再调任何全局和原型上的方法；换快照就换一个 Worker。
@@ -133,6 +133,7 @@ function workerMain(allowed, makeKit) {
 
   let compute = null;
   let measure = null; // start
+  let makeMeasure = null; // start 编译好的、还没求值的那份
   let artifact;
   let kit;
   let settle; // kit 自带的收尾：compute 交回的改动先过它一遍
@@ -149,7 +150,6 @@ function workerMain(allowed, makeKit) {
         return;
       }
       let makeCompute = null;
-      let makeMeasure = null;
       try {
         if (left.length > 0) throw new Error(`这个环境去不掉 ${left.join('、')}，不运行方案的代码`);
         artifact = freeze(message.artifact);
@@ -182,15 +182,6 @@ function workerMain(allowed, makeKit) {
       } catch (error) {
         failure = describe(error);
       }
-      try {
-        if (measureFailure === null) {
-          reseed();
-          measure = makeMeasure === null ? null : makeMeasure();
-          if (typeof measure !== 'function') measureFailure = 'start 不是一个函数';
-        }
-      } catch (error) {
-        measureFailure = describe(error);
-      }
       return;
     }
     if (message.type !== 'run') return;
@@ -198,6 +189,12 @@ function workerMain(allowed, makeKit) {
     if (message.measure) {
       if (measureFailure !== null) return post({ type: 'result', id, error: measureFailure });
       try {
+        // start 到量起点时才求值：它一求值就卡住、就出错，也不连累只算 compute 的。
+        if (measure === null) {
+          reseed();
+          measure = makeMeasure === null ? null : makeMeasure();
+          if (typeof measure !== 'function') return post({ type: 'result', id, error: 'start 不是一个函数' });
+        }
         reseed();
         const values = measure(artifact, kit);
         if (inherits(promises, values)) return post({ type: 'result', id, error: 'start 要直接回答取值，不能回答 Promise' });
@@ -287,14 +284,20 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
       const message = event.data;
       if (one !== worker || !running || message?.id !== running.id) return;
       const ms = now() - running.sentAt;
-      if (message.error !== undefined) return finish(failed('error', String(message.error)));
       if (running.measure) {
+        // start 失败过：它留下的东西不带给之后的计算，下次起一个只装 compute 的。
+        const fail = (reason, words) => {
+          drop();
+          finish(failed(reason, words));
+        };
+        if (message.error !== undefined) return fail('error', String(message.error));
         try {
           return finish({ ok: true, values: readInputs(proposal, message.values), ms });
         } catch (error) {
-          return finish(failed('invalid', error.message));
+          return fail('invalid', error.message);
         }
       }
+      if (message.error !== undefined) return finish(failed('error', String(message.error)));
       let writes;
       try {
         writes = checkWrites(message.writes, 'compute 交回的改动');

@@ -104,8 +104,8 @@ test('撤掉的采纳当没采纳过：清单里的勾和控件回到采纳前�
   assert.deepEqual([page.effect(), page.panel.state().ready], [null, false]);
 });
 
-test('start 报错、超时：控件照 value，面板照常能拨能采纳，没拨过的控件还是不改手改的；报给模块', async (t) => {
-  for (const [start, said] of [[`(artifact) => { throw new Error('量不出来'); }`, /^start：.*量不出来/], [`(artifact) => { while (true) {} }`, /^start：.*超过/]]) {
+test('start 报错、超时（函数里、一求值就卡住）：控件照 value，面板照常能拨能采纳，没拨过的控件还是不改手改的；报给模块', async (t) => {
+  for (const [start, said] of [[`(artifact) => { throw new Error('量不出来'); }`, /^start：.*量不出来/], [`(artifact) => { while (true) {} }`, /^start：.*超过/], [`(() => { while (true) {} })()`, /^start：.*超过/]]) {
     const { env, thread, open, onDisk } = await tunePage(t, { content: DOC, compute: COMPUTE, start, anchor: '备注', controls, real: true });
     const page = await open();
     await waitFor(async () => said.test((await env.call('thread', { file: 'a.md', thread })).panel.trouble?.message ?? ''), '报给模块');
@@ -117,6 +117,9 @@ test('start 报错、超时：控件照 value，面板照常能拨能采纳，�
     await waitFor(() => page.panel.state().ready, '可以采纳');
     await page.panel.adopt();
     await onDisk(wanted);
+    // 内容换了一版（重新装入）以后照样能算，start 不再跑。
+    page.panel.set({ c: 41 });
+    await shows(page, withLine(wanted, '丙', 41), '换版以后照算');
   }
 });
 
