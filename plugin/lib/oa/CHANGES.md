@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：网页里几个字的批注，描到那几个字
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-few.ts`（新增） | 用到才送进框的一段：在那样东西里找到这几个字，一行一个框，跟着折行、滚动、改动走；找不到时描它整个。 |
+| `editor-kit/src/frame/inside-talk.ts`、`inside.ts` | `Target` 加 `few`（第几个字起、哪几个字），`add` 多一种 `few`；量位置时照那一段说的那一块，标记也贴着它。 |
+| `html-editor/src/skin.ts`、`spot.ts` | `.ring.few` 自己不描边，里面一行一个 `<i>` 描；还选着字的时候照旧跟着它们所在的那一样。 |
+
 ## 2026-12-25：网页上一样东西的样子由谁决定，说一句时带上
 
 路径相对 `packages/`。
