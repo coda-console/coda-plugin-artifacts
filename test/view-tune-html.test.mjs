@@ -318,8 +318,10 @@ test('选中的东西归哪块面板管、角上的小标记：按是不是同�
   await env.onDisk(padded(32));
   await waitFor(() => page.listed().find((one) => one.id === onCard[0]).adopted, '记下采纳');
   assert.deepEqual(tuneMarks(page.listed(), pageTools, page.file()).map((one) => one.id), order.filter((id) => id === onCard[1] || id === third));
-  // 同一样上有两块：问归哪块，没采纳的排在采纳过的前面
-  assert.equal(source.of(anchorOf('div')), onCard[1]);
+  // 同一样上有两块：问归哪块，没采纳的排在采纳过的前面（清单里先后反着给）；只有采纳过的那块也认
+  const [done, waiting] = [onCard[0], onCard[1]].map((id) => page.listed().find((one) => one.id === id));
+  const of = (list) => panelSource(() => list, pageTools, () => page.file(), () => {}).of(anchorOf('div'));
+  assert.deepEqual([of([done, waiting]), of([done])], [waiting.id, done.id]);
 });
 
 // 笨办法：画面上该是「现在的文件加上拨过的那几样」；那一份换不了现成画面就是文件现在的样子；看着旧版本就是那一版。

@@ -35,7 +35,6 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
       places.again();
       offer();
     }),
-    page.on('file', () => offer()),
   ];
 
   /** 指着的时候总看得见。看旧版本时不摆。 */
