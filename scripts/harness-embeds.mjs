@@ -15,7 +15,7 @@ const SERVICE = 'coda-view://service/';
 
 /**
  * `read(路径)`：向插件的服务 GET 一次（`路径` 是 coda-view://service/ 之后的），回答 Response。`before(路径)`：答之前等它（测试台用来拖住、顶替）。
- * 回答 { origin, embed(地址) → { url }, asked（框来取过的 { method, path, status }）, close() }。
+ * 回答 { origin, embed(地址) → { url }, asked（框来取过的 { method, path, status, cors, cookie }）, close() }。
  */
 export async function startEmbeds({ host, read, before = async () => null }) {
   const given = new Map(); // 记号 → { folder, name }
@@ -24,7 +24,7 @@ export async function startEmbeds({ host, read, before = async () => null }) {
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, origin);
     const answer = (status, headers = {}, body) => {
-      asked.push({ method: req.method, path: pathname, status });
+      asked.push({ method: req.method, path: pathname, status, cors: req.headers['sec-fetch-mode'] === 'cors' || req.headers.origin !== undefined, cookie: req.headers.cookie ?? req.headers.authorization ?? null });
       res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...headers }).end(body);
     };
     if (req.method !== 'GET') return answer(405, { allow: 'GET' });

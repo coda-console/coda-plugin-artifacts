@@ -354,9 +354,9 @@ export function steps(h) {
       },
     },
     {
-      id: 'shuffle', title: '随便指、写、搁着、交，中间文件随便改、换走换回：每一句最后都不会说成别的一张；没了的说没了，没改过名字的都还在自己那张上',
+      id: 'shuffle', title: '随便指、写、搁着、交，中间文件直接改、换走换回：每一句最后都还在自己那张上，名字改成什么都一样；没了的说没了',
       async run() {
-        const seed = Number(process.env.SEED ?? 7);
+        const seed = Number(process.env.SEED ?? 11);
         const next = random(seed);
         const pick = (all) => all[Math.floor(next() * all.length)];
         // 笨办法：卡片各有各的名字，话里就写着它是哪一张；最后按名字对。`names`：起的名字 → 现在叫什么。
@@ -373,7 +373,7 @@ export function steps(h) {
         await h.go(name);
         const gone = new Set();
         const drafts = new Map(); // 卡片 → 写了的字
-        const kept = []; // [卡片, 字, 存下以后名字改过没有]
+        const kept = []; // [卡片, 字]
         const trail = [];
         const write = async () => {
           await h.write(name, text());
@@ -400,7 +400,7 @@ export function steps(h) {
           async send() {
             if (!now) return;
             await click('button', '先记下');
-            kept.push([now, drafts.get(now), false]);
+            kept.push([now, drafts.get(now)]);
             await saved(kept.length);
             drafts.delete(now);
             now = null;
@@ -408,7 +408,6 @@ export function steps(h) {
           async rename() {
             const card = pick(cards);
             card.name = `${card.name}${(fresh += 1)}`;
-            for (const one of kept) if (one[0] === card.id) one[2] = true;
             await write();
           },
           async retell() {
@@ -448,11 +447,10 @@ export function steps(h) {
             trail.push(act);
             await acts[act]();
           }
-          // 文件是在外面改的，存下的锚不跟着换，照留话时的样子认：存下以后名字改过的可以说没了，不许说成别的一张。
-          const said = (id, renamed, sure, where) => (sure === 'gone' ? gone.has(id) || renamed : !gone.has(id) && where === `标题「${cards.find((one) => one.id === id).name}」`);
+          const said = (id, sure, where) => (sure === 'gone' ? gone.has(id) : !gone.has(id) && where === `标题「${cards.find((one) => one.id === id).name}」`);
           await until('存下的都在自己的卡片上', async () => {
             const all = await threads();
-            const wrong = kept.filter(([id, words, renamed]) => { const one = all.find((each) => each.text === words); return !one || !said(id, renamed, one.sure, one.where); });
+            const wrong = kept.filter(([id, words]) => { const one = all.find((each) => each.text === words); return !one || !said(id, one.sure, one.where); });
             if (wrong.length > 0) throw new Error(JSON.stringify([wrong, all.map(({ text: words, where, sure }) => [words, where, sure]), cards]));
             return true;
           });

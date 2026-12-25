@@ -213,9 +213,12 @@ export function createTextTools({ host, buffer, comments }) {
       const { touched: hit, quote, now, location, renew } = moved;
       if (!isOwn && hit) touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: now.line, ...(now.sure ? { sure: now.sure } : {}) } : { status: 'detached' }) });
       if (isOwn) mine = now ? { status: hit ? 'followed' : 'kept', ...now } : { status: 'detached', quote };
-      if (!location || !(isOwn || (renew && !hit)) || isDeepStrictEqual(location, thread.location)) return;
+      if (!location) return;
+      // 账那边已经先跟过一步（comments.mjs，凭两份文字认的）；这里知道换了哪几段，认得更准的盖过它。
+      const followed = format.followAnchor?.(thread.location, [{ path: TEXT_PATH, before: { text: before }, after: { text: after } }], { own: isOwn }) ?? null;
+      if (!(isOwn || renew || (followed && !now.sure)) || isDeepStrictEqual(location, followed ?? thread.location)) return;
       try {
-        await comments.move(id, thread.id, thread.anchor, location, undefined, thread.location);
+        await comments.move(id, thread.id, thread.anchor, location, undefined, followed ?? thread.location);
       } catch (error) {
         if (error.code === 'conflict') return; // 期间人挪过：不动
         if (isOwn && renew) mine = { status: 'detached', quote }; // 没记上，旧的锚又认不准了：不能说跟过去了

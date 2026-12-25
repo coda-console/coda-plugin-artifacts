@@ -8,6 +8,19 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：网页上一样东西的样子由谁决定，说一句时带上
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-why.ts`（新增） | 问到才送进框的一段：走一遍正在用的样式表，算哪条声明赢、跟着外面哪一层、用到的变量、换个状态是谁、改它动几处。读不到的样式表照网页正用的地址另取一份，不带凭据。 |
+| `editor-kit/src/frame/inside-talk.ts`、`inside.ts` | 加 `add`、`why` 两句问话和 `added`、`why` 两句答话；手在自己的影子根里跑送进来的那段。 |
+| `editor-kit/src/frame/inside-dom.ts` | 导出取原型上方法的两个帮手，各个常量标上没有副作用，用不到的不进送进框的那一段。 |
+| `editor-kit/src/collab/comments.ts` | 适配器可以给 `look`：留话框、卡片打开时先问，`create`、`reply` 时带上。没给的（白板、文档）照旧。 |
+| `html-editor/src/looks.ts`（新增）、`page.ts` | `page.why(锚)`；说一句时附上那时网页上的样子，最多等 300 毫秒，没有就不带。 |
+| `runtime/src/capabilities.ts` | `CommentMessage`、`CommentCreate`、`CommentReplyOptions` 加 `look`（`CommentLook`）；`PageView` 加 `why`（`PageWhy`）。 |
+
 ## 2026-12-25：网页编辑器
 
 路径相对 `packages/`。
@@ -850,7 +863,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/index.ts`、`chrome/mount.ts`、`collab/version-chrome.ts` | 看旧版本那一条多带 `restoring`：从点下去到写完（先存没存的、重读版本列表、写），那一颗写「正在恢复…」、点不动。原来这一段界面什么都不变，再点也不理。 |
-| `editor-kit/src/chrome/{index,place,mount,styles}.ts`、`README.md` | 底边上方能一直留一句话（`notice`，可带一颗按钮，iPhone 上跟着滑动藏）；编辑器能说调整停右边后内容至少留多宽（`tuneKeeps`，留不出停下面）；名字旁的话能标成一直在的（`standing`，跟左上一起滑动隐藏）。没有用到这三样的地方，界面不变。 |
 
 ## 2026-12-25：机器慢时收起「调整」，正文照样回到打开前
 

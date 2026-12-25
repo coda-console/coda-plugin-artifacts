@@ -174,6 +174,7 @@ export function htmlKit(artifact, inherited) {
       const prop = head[0];
       const decl = {
         prop,
+        start: at(from),
         name: prop.startsWith('--') ? prop : prop.toLowerCase(),
         value: css.slice(start, end),
         pos: (i) => at(start + i),
@@ -1222,6 +1223,10 @@ export function htmlKit(artifact, inherited) {
       .filter((rule) => rule.decls.length > 0 && (!path || (rule.attr === null && samePath(rule.path, path))))
       .map((rule) => ({ ...where(rule), declarations: rule.decls.map((one) => ({ prop: one.prop, value: one.value, ...(one.important ? { important: true } : {}) })) }));
   };
+  /** 每条声明在全文的哪里，照先后（只给 lib/html/why.mjs，不写进说明书）：start 是名字的起点；rule、at 照 set 收的写法；inline 是写在标签的 style 里的。 */
+  const sources = () => table().rules.flatMap((rule) => rule.decls.map((one) => ({
+    start: one.start, end: one.end, prop: one.prop, value: one.value, important: one.important, rule: [...rule.raw], at: [...rule.at], inline: rule.attr !== null,
+  }))).sort((a, b) => a.start - b.start);
   /** 现在的全文。 */
   const text = () => now;
 
@@ -1468,5 +1473,5 @@ export function htmlKit(artifact, inherited) {
   // 装入那一次时限宽（2 秒），拖动时每次只有 250 毫秒：能先做的在这里做掉。
   if (!inherited) for (const rule of table().rules) for (const decl of rule.decls) decl.colors = colorsIn(decl);
 
-  return { text, vars, rules, value, number, set, scale, leading, recolor, contrast, readable, legible, replace, wording, merge, after, ladder, clamp, settle };
+  return { text, vars, rules, sources, value, number, set, scale, leading, recolor, contrast, readable, legible, replace, wording, merge, after, ladder, clamp, settle };
 }

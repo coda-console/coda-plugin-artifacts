@@ -390,6 +390,12 @@ function carried(old, now, spans, one) {
   return { next };
 }
 
+let compared = null; // 最近比过的一对：一次改动要给每条批注跟一遍，大网页整份比一次就要几十到上百毫秒
+function hunksOf(before, after) {
+  if (compared?.before !== before || compared.after !== after) compared = { before, after, hunks: textHunks(before, after) };
+  return compared.hunks;
+}
+
 /**
  * 从 `before` 改成 `after`，锚跟到哪：{ sure, element, location（跟过去的锚；没了、猜的照旧不动）, touched（这一次改动碰没碰到它） }。
  * `spans`：真的知道只换了哪几段时给（text/edits.mjs 的 applyEdits）；没有就按两份文字认。改之前就认不出的回答 gone。
@@ -411,7 +417,7 @@ export function followAnchor(location, before, after, spans = null) {
   let touched = now.element.hash !== was.element.hash || now.sure !== 'exact' || Boolean(same?.torn);
   let place = null;
   if (part && was.part) {
-    const hunks = textHunks(before, after);
+    const hunks = hunksOf(before, after);
     const moved = followText(location.text, before, after, hunks);
     place = moved && moved.start >= now.element.start && moved.end <= now.element.end ? moved : null;
     // 说的是里面一段：同一个元素里别处的字改了不算碰到它。
@@ -421,6 +427,19 @@ export function followAnchor(location, before, after, spans = null) {
   const next = anchorOf(after, now.element.n, { seen, view, sure, ...(place ? { from: place.start, to: place.end } : {}) });
   if (part && !place) Object.assign(next, { text: location.text, element: { ...next.element, part: true } });
   return { ...now, sure, ...(part ? { part: place && { start: place.start, end: place.end } } : {}), location: { ...location, ...next }, touched };
+}
+
+/**
+ * 照样子认不出了，可两份文字比下来，它的开始、结束标签都落在没变的地方，自己的字或外面的字也还有一样像：多半就在原处，只是改得多。
+ * 回答 { element, part? }，只能当猜的用（相同的几个删掉一个，比出来的会滑到隔壁）；说不出来回答 null。
+ */
+export function stayed(location, before, after) {
+  const was = findAnchor(before, location).element;
+  const one = was && carried(pageOf(before), pageOf(after), hunksOf(before, after), was)?.next;
+  if (!one) return null;
+  const { own, around } = likeness(one, describe(pageOf(before), was));
+  if (!((was.words !== '' && own >= 0.4) || around >= 0.6)) return null;
+  return { element: one, ...(location.element.part ? { part: partIn(after, location.text, one) } : {}) };
 }
 
 /** 两个锚在这份文字里说的是不是同一处；有一个说不准是哪里的不算。空处的两点差不到半指宽的算同一处。 */

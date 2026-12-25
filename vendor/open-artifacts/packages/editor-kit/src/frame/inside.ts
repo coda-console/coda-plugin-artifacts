@@ -125,6 +125,10 @@ const solid = (color: string): number => (color === 'transparent' ? 0 : Number(/
 /** 实到这个程度，下面的就看不见了。 */
 const DENSE = 0.9;
 
+/** 问到才送进来的一段（现在只有 `inside-why.ts`）：收那样东西、那句问话、怎么叫一样东西，答回话里除了 `kind`、`id` 的几项。 */
+type Added = (el: Element, question: Extract<InsideHears, { kind: 'why' }>, wordsOf: (el: Element) => string) => Promise<Answered>;
+type Answered = Pick<Extract<InsideSays, { kind: 'why' }>, 'found' | 'unread'>;
+
 export function inside(line: InsideLine): void {
   const watcher = new Watcher(changed);
   const watched = new Set<Node>();
@@ -1047,6 +1051,34 @@ export function inside(line: InsideLine): void {
     return seen() !== null;
   }
 
+  /* ---- 问到才送进来的 ---- */
+
+  const added = new Map<string, Added>();
+  /** 在自己的影子根里跑一段脚本，它算出来的函数经一个用完就删的名字交回来。不用 `eval`：网页自带的策略多半不许，内联的都许。 */
+  function admit(name: string, code: string): boolean {
+    const key = name + now();
+    const script = create('script');
+    const apart = !isConnected(host);
+    try {
+      Object.defineProperty(window, key, { configurable: true, set: (value: Added) => void added.set(name, value) });
+      script.textContent = `window["${key}"]=${code}`;
+      if (apart) insertBefore(root(document)!, host, null);
+      insertBefore(shadow, script, null);
+    } catch { /* 不许跑：下面答没有 */ }
+    drop(script);
+    if (apart) drop(host);
+    delete (window as unknown as Record<string, unknown>)[key];
+    return added.has(name);
+  }
+  function why(question: Extract<InsideHears, { kind: 'why' }>): void {
+    if (!following) finder.stale();
+    const el = finder.find(question.at);
+    const answer = (its?: Answered): void => line.say({ kind: 'why', id: question.id, ...(its ?? { found: null, unread: [] }) });
+    const run = el && added.get('why');
+    if (run) run(el, question, wordsOf).then(answer, () => answer());
+    else answer();
+  }
+
   /* ---- 听外面的 ---- */
 
   function hear(message: InsideHears): void {
@@ -1071,6 +1103,10 @@ export function inside(line: InsideLine): void {
       }
       case 'settle':
         return patcher.settle();
+      case 'add':
+        return line.say({ kind: 'added', name: message.name, ok: admit(message.name, message.code) });
+      case 'why':
+        return why(message);
       case 'skin':
         skin.textContent = message.css;
         return stir();

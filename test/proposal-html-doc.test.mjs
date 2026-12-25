@@ -19,8 +19,8 @@ const guide = await guideOf('html');
 
 test('说明书不超过 170 行，kit 的每个方法都讲到了', () => {
   assert.ok(guide.trimEnd().split('\n').length <= 170);
-  // settle 是隔离运行自己调的收尾，不给写面板的人用。
-  for (const name of Object.keys(htmlKit({ docs: {} })).filter((one) => one !== 'settle')) assert.match(guide, new RegExp(`\\b${name}\\(`), `没讲到 kit.${name}`);
+  // 不给写面板的人用的：settle 是隔离运行自己调的收尾，sources 是 lib/html/why.mjs 要的声明位置。
+  for (const name of Object.keys(htmlKit({ docs: {} })).filter((one) => !['settle', 'sources'].includes(one))) assert.match(guide, new RegExp(`\\b${name}\\(`), `没讲到 kit.${name}`);
 });
 
 test('控件声明那一段和文档那份一字不差', async () => {

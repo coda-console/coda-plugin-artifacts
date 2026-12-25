@@ -1,5 +1,7 @@
 // 框里那只手的测试页之二：空处的一点、一圈一圈、记住点在哪、看穿盖层、连着指。和 inside-page.mjs 一样，两种浏览器跑同一份。
 
+let heard; // 在网页里才有，见 inside-page.mjs
+
 export const FINE_STYLE = `body{margin:0;font:16px/24px sans-serif;background:#fff}h2,h3,p{margin:0 0 8px}
 #bar{position:sticky;top:0;height:48px;background:#eef;display:flex;justify-content:space-between;align-items:center;padding:0 16px;z-index:9}
 #hero{background:#f6f2ff;padding:40px 24px}#plans,#flow{padding:24px}#grid{display:flex;gap:40px}
