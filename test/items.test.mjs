@@ -260,7 +260,7 @@ test('前一封还在路上、人又说了一句再点：是另一次交出，�
   assert.match(env.mock.told.at(-1).text, /再宽一点/);
 });
 
-test('送到了但账没写成、人改了那句再发：改后的话要发出去', async (t) => {
+test('送到了但账没写成：那句改不了了，要改就再说一句，再发另发一封带上它', async (t) => {
   let lock;
   const env = await baselineEnv(t, { tell: () => (lock?.(), { told: true }) });
   const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
@@ -270,9 +270,11 @@ test('送到了但账没写成、人改了那句再发：改后的话要发出�
   await assert.rejects(env.comments.send(env.id, thread.id, { session: 's1' }), { code: 'internal' });
   chmodSync(dir, 0o700);
   lock = null;
-  await env.comments.edit(env.id, thread.id, thread.messages[0].id, '改成蓝色');
+  await assert.rejects(env.comments.edit(env.id, thread.id, thread.messages[0].id, '改成蓝色'), { code: 'conflict', message: /已经发给助手了/ });
+  await env.comments.reply(env.id, thread.id, '还是蓝色吧');
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).text, /改成蓝色/);
+  assert.equal(env.mock.told.length, 2);
+  assert.match(env.mock.told.at(-1).text, /还是蓝色吧/);
 });
 
 test('送到了但账没写成：再点只补账，不把送到的信再发一遍；助手照它开了工以后再点才另发', async (t) => {

@@ -33,7 +33,7 @@ files/<文件编号>/
   ops.jsonl        操作记录，一行一条（见第 5 节）
   snapshots/       快照 <版本>.json：读旧版本时少重放一些的缓存，可以删掉（第 12 节）
   blobs/           大字段：ops.jsonl 和快照里不小于 4 KiB 的字符串，按内容哈希存一份（第 5 节）。全文是 <sha256>，文本的版本另有差异 <sha256>.delta。不回收
-  comments.json    批注线程、条目和待交队列 { rev, threads, rounds?, queue?, writers? }（第 10 节）
+  comments.json    批注线程、条目和待交队列 { rev, threads, rounds?, queue?, writers?, reached? }（第 10 节）
   deliveries.jsonl 投递记录，一行一次（第 10 节）
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
@@ -536,6 +536,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
 - 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死。
 - 给了地址却起不来，不算卡住：框载入完了没有话（404），再起跑两次；4 秒没有动静（页面换了机器，客户端不认原来的地址，框一声不响），重新要一次地址，再没有就让框留着等，晚来了照样算。每次起跑都是新的框、新的地址。
+- 问能不能跑、连同向客户端要地址，一共最多等 10 秒。到时间这一次作废：说「后台没回应」，隔一会儿再试，后面的卡片接着起跑。过了头才来的 `{ go: true }` 不用它的地址，再报一次 `watch` 把那一笔划掉。
+- 框里说人点了网上的链接，页面自己再核对一遍才交给系统的浏览器：浏览器也说人刚动过手（`navigator.userActivation.isActive`，动一次手管 5 秒，动在白板上的也算），离上一次打开够 1 秒，几张卡片共用。网页的脚本碰不到引导脚本的口子，这一道是防它万一碰到。
 - 框又响一次 `load` 不等于网页走了：WebKit 里滚到 `#…`、跳走被客户端拦下都会响。先经口子问一声，5 秒里没人答才当它走了、停掉。
 - 网页载入完又用 `document.open`、`document.write` 重写自己，浏览器会清掉引导脚本挂的监听（键盘、链接、表单、没加载到的上报、状态的通知、垫底色），它当场挂回来。补的 doctype 和去掉边距的那句样式不再补：重写成什么样照网页自己写的。
 - 已知限制：载入几秒后才卡死的，分不清是哪一张，同时在观察的几张下次都先不跑；载入约 5 秒以后才卡死的拦不住。观察期间连接自己断了、页面又没说一声就关掉，会多拦一次。
@@ -645,10 +647,10 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 存储
 
-- 每个文件的线程存在 `files/<编号>/comments.json`：`{ rev, threads, rounds?, queue?, writers? }`。
+- 每个文件的线程存在 `files/<编号>/comments.json`：`{ rev, threads, rounds?, queue?, writers?, reached? }`。
   - 先写同目录的临时文件再改名，任何时候读到的都是完整的 JSON。
   - `rev` 是版本号，每改一次加一，重启后接着从文件里的值往上加。条目账（`rounds`）的改动都和线程的改动在同一次里（交出、带结果的回复、关闭），所以不单独涨 `rev`；agent 的写入不改账，不涨 `rev`、不推事件。待交队列（`queue`）和写者（`writers`）也在同一个账里、用同一个 `rev`：只动队列的操作（放进、移出）涨 `rev`，但只推 `queue` 事件，不推 `comments`（线程没变）。
-  - `queue`、`writers` 的含义和校验见下「待交队列」的「账的字段」。三个可选的键（`rounds`、`queue`、`writers`）为空就不写出来。注意 `writers`：视图的创建请求带 `session`，所以**经视图创建过线程的文件，`comments.json` 里都有 `writers`**（没有交出过、没用过队列也一样）；只有没带会话的直接调用创建的线程不记。线程、各路由、各工具的回答不受影响。
+  - `queue`、`writers` 的含义和校验见下「待交队列」的「账的字段」。几个可选的键（`rounds`、`queue`、`writers`、`reached`）为空就不写出来。注意 `writers`：视图的创建请求带 `session`，所以**经视图创建过线程的文件，`comments.json` 里都有 `writers`**（没有交出过、没用过队列也一样）；只有没带会话的直接调用创建的线程不记。线程、各路由、各工具的回答不受影响。
   - `rounds` 是条目（见下「条目」）：线程编号 → 轮次的数组。没有条目的文件没有这个键，旧文件照常读。它和线程并列，不在线程对象里：线程的形状只有下表的字段，`GET /comments`、各动作的回答和 agent 工具给出的线程都不带条目。挂着可调面板的线程在盘上另有一个 `panelId`（第 15 节），同样不给出去。
 - 同一文件的改动排成一队。每次改动在副本上做，写盘成功才生效，然后在这个文件的事件流里推一条 `{ type: 'comments', rev }`（第 3 节）。
 - 线程的形状沿用 OA 的 `CommentThread`（`runtime/src/capabilities.ts`），编辑器直接用：
@@ -689,7 +691,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `GET /files/<编号>/comments` | — | `{ rev, threads }` |
 | `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants? }` | `{ thread }` |
 | `POST /files/<编号>/comments/reply` | `{ thread, text, to? }` | `{ thread }` |
-| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算），或助手在它后面说过话；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
+| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
@@ -786,7 +788,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 写入怎么归属到条目见第 11 节「写入归属」，`reply`、`resolve` 的行为见第 11 节的操作表。
 
-**升级和回退**：账（`rounds`，以及待交队列的 `queue`、`writers`）是新增的键，旧版本读到它们不认识，原样忽略；但旧版本第一次保存批注（它只写 `{ rev, threads }`）就会把 `rounds` 整个丢掉。所以用新版本交出并写入之后，换回不认识条目的旧版本，条目状态（交出过哪几封信、结束的标记）会丢；`ops.jsonl` 和版本记录里的条目编号还在，不受影响。之后再升级回来，这些编号对应的条目在账上不存在，按「悬空编号」处理：版本列表照常带着它们，带这个编号写入报 `not_found`；再次交出时新一轮的编号从版本记录里出现过的最大轮次往后数，不会重用旧编号（上面「交出分两段」）。不改存储位置。没有 `rounds` 的 `comments.json`（已发布的版本写的）照常读，当作没有条目，第一次交出时开第 1 轮。没有 `queue`、`writers` 的账（0.1.4 和上一个需求写的）照常读，当作队列空、写者不知道。**回退的另一个后果**：账里一旦出现已撤回的轮次（`end.state: withdrawn`），上一个需求的版本校验不认识它，会把整份 `comments.json` 当作读不了（线程列不出来，带 `item` 的写入报 `unavailable`）；没有撤回过的账，回退后只是丢掉 `queue`、`writers`（队列里的线程回到草稿）。
+**升级和回退**：账（`rounds`，待交队列的 `queue`、`writers`，以及 `reached`）是新增的键，旧版本读到它们不认识，原样忽略；但旧版本第一次保存批注（它只写 `{ rev, threads }`）就会把 `rounds` 整个丢掉。所以用新版本交出并写入之后，换回不认识条目的旧版本，条目状态（交出过哪几封信、结束的标记）会丢；`ops.jsonl` 和版本记录里的条目编号还在，不受影响。之后再升级回来，这些编号对应的条目在账上不存在，按「悬空编号」处理：版本列表照常带着它们，带这个编号写入报 `not_found`；再次交出时新一轮的编号从版本记录里出现过的最大轮次往后数，不会重用旧编号（上面「交出分两段」）。不改存储位置。没有 `rounds` 的 `comments.json`（已发布的版本写的）照常读，当作没有条目，第一次交出时开第 1 轮。没有 `queue`、`writers` 的账（0.1.4 和上一个需求写的）照常读，当作队列空、写者不知道。**回退的另一个后果**：账里一旦出现已撤回的轮次（`end.state: withdrawn`），上一个需求的版本校验不认识它，会把整份 `comments.json` 当作读不了（线程列不出来，带 `item` 的写入报 `unavailable`）；没有撤回过的账，回退后只是丢掉 `queue`、`writers`（队列里的线程回到草稿）。不认识 `reached` 的版本照常读，第一次保存时丢掉它：旧线程上添过的话，再升级回来又按整条算到过（不能改），批注不丢。
 
 ### 待交队列
 
@@ -911,13 +913,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `queue[].by` | 非空字符串：谁放进队列的（请求自报的会话） | 是 |
 | `queue[].at` | 字符串（ISO 时间） | 是 |
 | `writers` | 缺省，或「线程编号 → 非空字符串」（谁写下这个线程的）；空对象不写这个键 | 是 |
+| `reached` | 缺省，或「线程编号 → 非空字符串的数组」：没有轮次账、状态是已交出的旧线程，头一次添进新话之前记下的那几句（人写的消息编号），之后添的话才认得出没发过。任何一种改动添话都在同一次写盘里记；没添话的改动不为它写盘。线程删掉时一起删 | 是 |
 | `rounds[线程][].end.state` | `done`、`failed` 或 `withdrawn`（新增） | 是 |
 | `rounds[线程][].end.by` | `state` 为 `withdrawn` 时必须有，非空字符串（谁撤回的）；`done`、`failed` 不能有 | 是 |
 | `rounds[线程][].end` 其余 | `at` 字符串；`reason` 字符串或 null（已撤回为 null）；`inferred` 布尔（已撤回为 false） | 是（沿用） |
 
 别的字段（`rev`、`threads`、`round`、`base`、`letters`）不变，仍是原来的校验；线程对象里除 `id`、`messages` 之外的字段不逐个校验（沿用）。
 
-**读到结构不对的账时的行为沿用现有规则**：合法 JSON 但结构不对（含 `queue`、`writers`、`end.by` 不对）和解析失败走同一套规则：列线程、读队列、读条目都报错，不带 `item` 的写入照常写，带 `item` 的报 `unavailable`。队列项指向不存在或已关闭的线程（只可能是账被别的版本改过，本模块的改动都会同时移出队列）不算结构错误：读队列、交出时略过它们。
+**读到结构不对的账时的行为沿用现有规则**：合法 JSON 但结构不对（含 `queue`、`writers`、`reached`、`end.by` 不对）和解析失败走同一套规则：列线程、读队列、读条目都报错，不带 `item` 的写入照常写，带 `item` 的报 `unavailable`。队列项指向不存在或已关闭的线程（只可能是账被别的版本改过，本模块的改动都会同时移出队列）不算结构错误：读队列、交出时略过它们。
 
 **每一条写账的路径写出的账都读得回来**：账只在 `mutate` 里写，写之前先过 `checkLedger`（写不出合法账的改动不落盘）；`test/ledger.test.mjs` 对创建、回复、编辑、表情、移动、关闭、重开、删批注、删线程、放进、移出、交出、「发给助手」、撤回、再交出、助手的回复、回报（含对已撤回的）、助手关闭线程逐步做完后，都关掉重开、读回并校验。兼容基线：0.1.4 写的账（没有 `rounds`）和上一个需求的提交写的账（`test/fixtures/ledger/`）都读得进，并能在它们之上继续放进、交出、撤回。
 
