@@ -1,5 +1,5 @@
 // 白板测试台共用的一双手：在界面外框上点底边、＋、贴着选中的那一条、右键、名字那一层里的版本。
-// `h` 是 harness.mjs 交来的那套工具，用到 evaluate、view、until、mouseClick、key、IOS。
+// `h` 是 harness.mjs 交来的那套工具，用到 evaluate、view、until、mouseClick、key、tool、IOS。
 
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -63,11 +63,15 @@ export function toolHands(h) {
   const noLayer = async () => {
     for (let i = 0; i < 3 && await has('.ca-chrome [data-layer]'); i += 1) await escape();
   };
+  // 名字那一层一打开画的是上次读到的列表，新的一到行往下挪：照旧位置点会点在别的行上。
+  // 所以等到最上面那一行（现在）就是模块现在的版本号，才算列好了。
   const listed = async () => {
     await open('name', '.cc-tl');
-    return h.until('名字那一层列出了版本', async () => {
+    return h.until('名字那一层列到了现在这一版', async () => {
+      const file = await ev(`document.querySelector('#ca-shell .ca-path').textContent`);
+      const { current } = await h.tool('versions', { file });
       const rows = await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-versions [data-id]')].map((node) => ({ n: Number(node.dataset.id), on: node.classList.contains('cc-on'), text: node.innerText.replace(/\\s+/g, ' ') }))`);
-      return rows.length > 0 && rows;
+      return rows[0]?.n === current && rows;
     });
   };
   const reviewing = () => has('.ca-chrome .cc-bar[data-mode="review"]');

@@ -1,7 +1,7 @@
 // 视图的 db 能力接真实的缓冲层（接法见 support/view-db.mjs）：写入带 ifMatch 和冲突、回执丢了重发同一批（写入编号）；
 // 写入的时限（每次请求、一批的总时限，过了就停手交给编辑器重试）；读快照的时限。
 import assert from 'node:assert/strict';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, rm } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,7 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
+import { digest } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { createLiveStore } from '../vendor/open-artifacts/packages/live-store/src/engine.ts';
 import { slot } from './support/kept.mjs';
 import { readOps, setup, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
@@ -155,15 +156,18 @@ test('桥接层拿自己的 502 换掉了回执：结果不明，原样重发同
   assert.equal(net.writes.length, 4);
 });
 
-test('不是模块的失败回答（平台拒收等）不重发：交给编辑器当 unavailable，之后的写照常发出', { timeout: 3000 }, async (t) => {
-  const { db, net } = await start(t);
-  net.answerWrite = () => new Response('请求体太大', { status: 413 });
-  const error = await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '太大' } }]).then(() => null, (failure) => failure);
-  assert.equal(error?.code, 'unavailable');
-  assert.equal(net.writes.length, 1);
-  const receipt = await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '下一批' } }]);
-  assert.equal(receipt.documents['elements/e4'].text, '下一批');
-});
+// 413（请求体太大）再发也一样，当没收下（invalid，编辑器搁置）；其余的过一会儿可能就好了（unavailable，编辑器稍后重试）。
+for (const [status, code] of [[429, 'unavailable'], [413, 'invalid']]) {
+  test(`不是模块的失败回答（平台拒收 ${status}）不重发：交给编辑器当 ${code}，之后的写照常发出`, { timeout: 3000 }, async (t) => {
+    const { db, net } = await start(t);
+    net.answerWrite = () => new Response('平台拒收', { status });
+    const error = await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '太大' } }]).then(() => null, (failure) => failure);
+    assert.equal(error?.code, code);
+    assert.equal(net.writes.length, 1);
+    const receipt = await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '下一批' } }]);
+    assert.equal(receipt.documents['elements/e4'].text, '下一批');
+  });
+}
 
 // 模块的版本记录里写到 `path` 的人的批（不含规整一并改的）。
 async function personVersions(id, path) {
@@ -315,7 +319,7 @@ async function desk(t) {
     env.handler = filesHandler(env.buffer, createComments({ host: env.mock.host, state: env.state, buffer: env.buffer }), env.state);
   };
   load();
-  const net = { down: false, deaf: false, blind: false, writes: [], asked: null, read: null, steps: [], hang: null, hung: 0, reasons: [], late: [], writing: 0, hold: null, mute: null };
+  const net = { down: false, deaf: false, blind: false, writes: [], asked: null, read: null, steps: [], hang: null, hung: 0, reasons: [], late: [], writing: 0, hold: null, mute: null, drops: [] };
   let asking = 0; // 还没答完的编号：编辑器自己这时也会取快照，不能当成补交在取
   let starting = false; // 正在连上：这时取的快照是启动那一份
   /** 这一步之前有事要做就做一次。 */
@@ -370,6 +374,9 @@ async function desk(t) {
     if (writing && net.deaf) throw new TypeError('Failed to fetch');
     if (!/\/events(\?|$)/.test(path) || !answer.ok) return answer;
     return new Response(answer.body.pipeThrough(new TransformStream({
+      start(stream) {
+        net.drops.push(() => stream.error(new TypeError('断了')));
+      },
       async transform(chunk, stream) {
         await net.mute;
         stream.enqueue(chunk);
@@ -428,6 +435,14 @@ async function desk(t) {
       await env.buffer.close();
       load();
       await env.buffer.open({ session: 's1', path: 'board.board.json' });
+    },
+    /** 模块不再认这个文件了：视图重连时收到 not_found，停止同步。 */
+    async gone(page) {
+      await rm(env.file);
+      await env.buffer.close();
+      load();
+      for (const drop of net.drops.splice(0)) drop();
+      await waitFor(() => page.db.sync.gone !== null, '停止同步', 8000);
     },
     /** 会话 s1 换到另一个工作目录，那里有一份内容一样、名字也一样的白板。回答它的文件编号。 */
     async move() {
@@ -563,6 +578,101 @@ test('放弃放一边、没换成退回来：在途那批有了结果才补交�
   assert.equal(d.client.kept, null);
 });
 
+/** 视图自己发的、写到 e3 的请求照 `how` 办：'landed' 进了模块、回答丢了（只头一次进），'never' 一次都没到；`tried` 记每次的编号。恢复用 heal()。 */
+function cutE3(how) {
+  const inner = globalThis.fetch;
+  const tried = [];
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+    if (!body?.origin.startsWith('view-') || !body.writes.some((write) => write.path === 'elements/e3')) return inner(url, init);
+    tried.push(body.writeId);
+    if (how === 'landed' && tried.length === 1) await inner(url, init);
+    throw new TypeError('Failed to fetch');
+  };
+  return { tried, heal: () => { globalThis.fetch = inner; } };
+}
+/** 版本记录里人把字写成 `words` 的有几次。 */
+const written = async (d, words) => (await d.ops()).filter((line) => line.actor === 'person' && line.after?.text === words).length;
+
+// 结果不明、等着原样再交的那批，人选了放弃以后一次也不能再发；没换成、退回原来的文件，它和排在后面的照常补上。
+for (const [when, limitMs, gaveUp] of [['视图已经放弃、编辑器等着原样再交', 150, true], ['视图正在两次尝试之间', 20_000, false]]) {
+  for (const [how, byAgent] of [['landed', true], ['never', false]]) {
+    test(`${when}时选了放弃，退回来：之后不再发；${byAgent ? '进过模块、后来助手改过的不被盖掉' : '没到过模块的补上，只写一次'}`, { timeout: 20_000 }, async (t) => {
+      const d = await desk(t);
+      const page = await d.open('s1', { attemptMs: 60, limitMs });
+      const wire = cutE3(how);
+      page.type('e3', { text: '结果不明的' });
+      page.live.flush();
+      await waitFor(() => (gaveUp ? page.reported.some((event) => event.type === 'write-failed') : wire.tried.length > 0), '前一批结果不明');
+      if (byAgent) await d.agent('e3', { text: '助手后改' });
+      page.type('e4', { text: '排在后面的' });
+      page.unsent.discard(d.id, { aside: true });
+      const sent = wire.tried.length;
+      page.live.retry(); // 编辑器催它原样再交
+      await new Promise((resolve) => setTimeout(resolve, 700)); // 比视图前两次重发的间隔长
+      assert.equal(wire.tried.length, sent, '放弃以后又发了那一批');
+      page.live.dispose();
+      page.db.close();
+      wire.heal();
+      page.unsent.opened(d.id, 's1');
+      const db = await connectDb({ id: d.id, session: 's1', report: () => {}, unsent: page.unsent, attemptMs: 1000, limitMs: 2000 });
+      t.after(() => db.close());
+      page.unsent.arrived(d.id);
+      await recovered(page);
+      assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, page.told.map(({ stuck }) => stuck)], [byAgent ? '助手后改' : '结果不明的', '排在后面的', [null]]);
+      assert.deepEqual([await written(d, '结果不明的'), await written(d, '排在后面的'), d.client.kept], [1, 1, null]);
+    });
+  }
+}
+
+test('结果不明时选了放弃、重新打开被挡：原来的编号接着再交，排在后面的也交上，各写一次', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 60, limitMs: 150 });
+  const wire = cutE3('never');
+  page.type('e3', { text: '结果不明的' });
+  page.live.flush();
+  await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '前一批结果不明');
+  page.type('e4', { text: '排在后面的' });
+  const resume = page.unsent.discard(d.id);
+  const sent = wire.tried.length;
+  page.live.retry();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(wire.tried.length, sent);
+  wire.heal();
+  resume();
+  page.live.retry();
+  await waitFor(() => page.live.getSnapshot().pending === 0, '都交上了');
+  assert.equal(new Set(d.net.writes.filter((body) => body.writes[0].path === 'elements/e3').map((body) => body.writeId)).add(wire.tried[0]).size, 1, '用的是原来的编号');
+  assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text], ['结果不明的', '排在后面的']);
+  await waitFor(() => d.client.kept === null, '底清掉');
+  assert.deepEqual([await written(d, '结果不明的'), await written(d, '排在后面的')], [1, 1]);
+});
+
+test('结果不明时选了放弃、换到了别的文件：不再发，回来也不补', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 60, limitMs: 150 });
+  const wire = cutE3('never');
+  const before = [await d.now('e3'), await d.now('e4')];
+  page.type('e3', { text: '结果不明的' });
+  page.live.flush();
+  await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '前一批结果不明');
+  page.type('e4', { text: '排在后面的' });
+  page.unsent.discard(d.id, { aside: true });
+  const sent = wire.tried.length;
+  page.live.retry();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(wire.tried.length, sent, '放弃以后又发了那一批');
+  page.live.dispose();
+  page.db.close();
+  page.unsent.opened('other', 's1');
+  page.unsent.arrived('other');
+  wire.heal();
+  const writes = d.net.writes.length;
+  const next = await d.open();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual([await d.now('e3'), await d.now('e4'), next.told, d.client.kept, d.net.writes.length], [...before, [], null, writes]);
+});
+
 test('放弃了却没走成（重新打开被挡）：改动还在编辑器里，接着存、接着留底', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);
   const page = await d.open();
@@ -665,7 +775,8 @@ test('断网前那一批其实写进去了，人接着改、重发的还在路�
     late?.(page);
     page.leave();
     const [{ steps }] = d.client.entries();
-    assert.ok((steps[0].maybe ?? []).length <= (heard ? 0 : 2) && steps.slice(1).every((step) => !step.maybe), `${which}：原样重发的合成一条，只跟着头一步，听说了就不用了`);
+    // 没答复的那一批自己是一步，之后的另记；对账时已经听说它写进去了的，那一步没什么要留。
+    assert.deepEqual([steps[0].write.patch.text, steps.slice(1).every((step) => step.after > steps[0].after)], [heard ? undefined : '人一', true], which);
     page.die();
     d.net.deaf = d.net.blind = d.net.down = false;
     await meanwhile?.(d);
@@ -722,6 +833,123 @@ test('自己新建、没等到回答就又删掉的，页面没了、模块也�
     assert.deepEqual([(await d.now('n1'))?.text ?? null, next.told[0].stuck?.stuck ?? null], [inFile, stuck], `助手改的是 ${changed}`);
   }
 });
+
+// 「写」发出去了（回答扣着），这时又删掉它；回答到了，删除还没发出去页面就没了。删除那一步记的「改之前」要是模块写出的样子；
+// 助手在这中间改了它、页面也听到了的，删除算后写的，和一直开着一样。页面没听说的不删，见上一条。
+for (const [what, name, patch, restart, agent] of [
+  ['新建', 'n1', NOTE, false, false],
+  ['新建、模块重启过', 'n1', NOTE, true, false],
+  ['新建、模块重启过、助手又改了它', 'n1', NOTE, true, true],
+  ['新建、回答还没到时助手改了它', 'n1', NOTE, false, true],
+  // 改已有元素：「关掉」「清空」模块写出时省掉了，页面记的还带着。
+  ['清掉标签', 'e3', { label: '' }, false, false],
+  ['关掉虚线', 'e3', { dash: false }, false, false],
+]) {
+  test(`${what}还没回答就删掉，回答到了、删除没发出页面就没了：下次打开照样删掉`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const page = await d.open('s1', { attemptMs: 100, limitMs: 10_000 });
+    const inner = globalThis.fetch;
+    const answers = Promise.withResolvers();
+    let held = true;
+    globalThis.fetch = async (url, init) => {
+      const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+      if (body?.writes.some((write) => write.op === 'delete') && body.origin.startsWith('view-')) throw new TypeError('Failed to fetch'); // 删除一直发不出去
+      const answer = await inner(url, init);
+      if (body && held) {
+        await answers.promise;
+        if (restart) throw new TypeError('Failed to fetch'); // 头一回的回答丢了，重启过的模块对重发的那次另外回答
+      }
+      return answer;
+    };
+    page.type(name, patch);
+    page.live.flush();
+    await waitFor(async () => (await d.now(name)) !== null, '写进模块');
+    page.remove(name);
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
+    if (restart) await d.restart();
+    if (agent) await d.agent(name, { text: '助手改的' });
+    held = false;
+    answers.resolve();
+    await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '回答到了');
+    await waitFor(() => d.client.entries()[0]?.steps.length === 1, '底里只剩删除');
+    // 页面听说了助手改的，才算数。
+    if (agent) await waitFor(async () => d.client.entries()[0].steps[0].was[0][1] === digest(await d.now(name)), '页面听到了');
+    page.leave();
+    page.die();
+    globalThis.fetch = inner;
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now(name))?.text ?? null, next.told[0].stuck?.stuck ?? null], [null, null]);
+  });
+}
+
+test('送到时内容已经一样的那一批，回答丢了、模块重启、助手又改过：原编号再交不重新执行', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 100, limitMs: 120 });
+  const inner = globalThis.fetch;
+  let first = null;
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+    if (first || !body?.origin?.startsWith('view-')) return inner(url, init);
+    first = body;
+    await d.agent('e3', { text: '两边写成一样' });
+    const version = await d.version();
+    assert.equal((await (await inner(url, init)).json()).version, version, '这一批没产生版本');
+    throw new TypeError('Failed to fetch'); // 回答丢了
+  };
+  page.type('e3', { text: '两边写成一样' });
+  page.live.flush();
+  await waitFor(() => first !== null, '第一次发出');
+  await d.restart();
+  await d.agent('e3', { text: '助手后写' });
+  await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '重发得到回答');
+  assert.ok(d.net.writes.filter((body) => body.writeId === first.writeId).length >= 2, '用原编号重发过');
+  assert.equal((await d.now('e3')).text, '助手后写');
+});
+
+// 「新建」那一批进了模块、回答丢了，人接着把它删掉；视图放弃过这一批（总时限到了）。删掉的不能冒回来。
+/** 回答 { page, gaveUp }：`n1` 的新建已经在文件里，页面还不知道。 */
+async function createdUnanswered(d) {
+  const page = await d.open('s1', { limitMs: 500, attemptMs: 200 });
+  d.net.deaf = true;
+  page.type('n1', NOTE);
+  page.live.flush();
+  await waitFor(async () => (await d.now('n1')) !== null, '新建写进去');
+  return { page, gaveUp: () => waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '视图放弃了这一批') };
+}
+
+for (const when of ['那一批还在路上时', '放弃之后、还连不上时']) {
+  test(`${when}删掉刚新建的：连上以后页面和文件里都没有它`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const { page, gaveUp } = await createdUnanswered(d);
+    if (when === '那一批还在路上时') page.remove('n1');
+    d.net.blind = true; // 对账的快照也取不到
+    await gaveUp();
+    if (when !== '那一批还在路上时') {
+      d.net.down = true;
+      page.remove('n1');
+    }
+    Object.assign(d.net, { deaf: false, down: false, blind: false });
+    await waitFor(async () => (await d.now('n1')) === null && page.live.getSnapshot().pending === 0, '删掉的存下了', 15_000);
+    assert.equal(page.live.value()['elements/n1'], undefined);
+  });
+
+  test(`${when}删掉刚新建的，页面没了再打开：它不在`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const { page, gaveUp } = await createdUnanswered(d);
+    d.net.blind = true;
+    if (when === '那一批还在路上时') page.remove('n1');
+    await gaveUp();
+    if (when !== '那一批还在路上时') page.remove('n1');
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
+    page.leave();
+    page.die();
+    Object.assign(d.net, { deaf: false, down: false, blind: false });
+    const next = await d.open();
+    await waitFor(async () => (await d.now('n1')) === null && d.client.kept === null, '补交完', 15_000);
+    assert.deepEqual([next.live.value()['elements/n1'], next.told.filter((one) => one.stuck)], [undefined, []]);
+  });
+}
 
 test('标签末尾打了空格、没等到回答就又删掉箭头：写出时去掉了空格，补交照样删；助手改过它的颜色、页面没听说的就不删，说对不上', { timeout: 20_000 }, async (t) => {
   for (const [restarted, changed] of [[false, false], [true, false], [true, true]]) {
@@ -1079,6 +1307,100 @@ test('关了以后前一批没等到回答：排在后面的不抢先落地，�
   const next = await d.open('s1', QUICK);
   await recovered(next);
   assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, next.told[0].stuck, d.client.kept], ['前一批', '后一批', null, null]);
+});
+
+test('结果不明的那批离页时原样带上别的元素的：页面关了它还是没送到，后面的一批也不发', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 60, limitMs: 150 });
+  const inner = globalThis.fetch;
+  const tried = []; // 前一批每次交用的编号
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+    if (body?.origin.startsWith('view-') && body.writes.some((write) => write.path === 'elements/e3')) {
+      tried.push(body.writeId);
+      throw new TypeError('Failed to fetch');
+    }
+    return inner(url, init);
+  };
+  const before = await d.now('e4');
+  page.type('e3', { text: '前一批' });
+  page.live.flush();
+  await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '视图放弃了前一批');
+  const [failed, before3] = [page.reported.length, tried.length];
+  page.type('e4', { text: '后一批' });
+  page.leave();
+  page.die();
+  await waitFor(() => page.reported.slice(failed).filter((event) => event.type === 'write-failed').length === 2, '两批都停了');
+  assert.deepEqual(await d.now('e4'), before);
+  assert.ok(tried.length > before3 && new Set(tried).size === 1, '离页时用原编号又交了前一批');
+  globalThis.fetch = inner;
+  const next = await d.open('s1', QUICK);
+  await recovered(next);
+  assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, next.told[0].stuck, d.client.kept], ['前一批', '后一批', null, null]);
+});
+
+// 一次请求都没发出去的不算结果不明：改一处再改回去，就什么都不用交了。
+for (const [how, options, block] of [
+  ['同步已经停了（文件没了）', {}, async (d, page) => d.gone(page)],
+  ['排队时就过了时限', { limitMs: 0 }, async () => {}],
+  ['人选了放弃（还没走成）', {}, async (d, page) => { page.unsent.discard(d.id); }],
+]) {
+  test(`${how}时改了一处又改回去：一个请求都没发，待发归零，底里也不留`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const page = await d.open('s1', options);
+    const was = page.live.value()['elements/e3'].text;
+    await block(d, page);
+    page.type('e3', { text: '改一下' });
+    page.live.flush();
+    await waitFor(() => page.live.getSnapshot().lastError !== undefined, '这一批没交出去');
+    page.type('e3', { text: was });
+    await waitFor(() => page.live.getSnapshot().pending === 0, '待发归零');
+    await waitFor(() => d.client.kept === null, '底清掉');
+    assert.equal(d.net.writes.length, 0);
+  });
+}
+
+test('排在别的批后面、轮到时人已经选了放弃：没发出去的那一批照样能抵掉', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 10_000, limitMs: 20_000 });
+  const answer = Promise.withResolvers();
+  d.net.hold = () => {
+    d.net.hold = null;
+    return answer.promise;
+  };
+  const was = page.live.value()['elements/e4'].text;
+  page.type('e3', { text: '在路上的' });
+  page.live.flush();
+  await waitFor(() => d.net.writes.length === 1, '在路上');
+  page.type('e4', { text: '排在后面' });
+  page.live.flush();
+  page.unsent.discard(d.id);
+  answer.resolve();
+  await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '后一批没发');
+  page.type('e4', { text: was });
+  await waitFor(() => page.live.getSnapshot().pending === 0, '待发归零');
+  assert.equal(d.net.writes.length, 1);
+});
+
+test('发出去过、没得到回答以后同步才停：那一批仍算结果不明，改回去抵不掉', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 100, limitMs: 20_000 });
+  const inner = globalThis.fetch;
+  let sent = 0;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith('/write')) return inner(url, init);
+    sent += 1;
+    throw new TypeError('Failed to fetch');
+  };
+  const was = page.live.value()['elements/e3'].text;
+  page.type('e3', { text: '发出去过' });
+  page.live.flush();
+  await waitFor(() => sent > 0, '发出去了');
+  await d.gone(page);
+  await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '停了');
+  page.type('e3', { text: was });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(page.live.getSnapshot().pending, 1);
 });
 
 test('断网时写的、页面又关了：先发的那一下没到，底子还在；补交时又断网，等连上了再补，不耽误打开', { timeout: 20_000 }, async (t) => {

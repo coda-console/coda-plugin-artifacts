@@ -16,7 +16,7 @@
 // - links（OA 契约之外，我们加的）：open(url) 经桥的 window.coda.open 把网页地址交给系统的浏览器。文档的预览用。
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
-import { ArtifactError } from '../errors.mjs';
+import { ArtifactError, rewrap } from '../errors.mjs';
 import { call } from '../service.mjs';
 import { connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
@@ -96,7 +96,7 @@ export function createCapabilities({ id, session, signal, target = () => session
     },
     localFiles: {
       async readImage(path) {
-        const { name, type, data } = await call('paste/image', { session, path }, { signal }).catch((error) => Promise.reject(new ArtifactError(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error.message)));
+        const { name, type, data } = await call('paste/image', { session, path }, { signal }).catch((error) => Promise.reject(rewrap(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error)));
         const binary = atob(data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);

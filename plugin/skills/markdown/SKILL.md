@@ -72,6 +72,7 @@ description: Coda Artifacts 的 Markdown（.md）文档用法：收到关于文�
 人说不准要改成什么样（「太啰嗦了」「给我看几种」「我想自己调」）时，不替人定：用 `coda-artifacts_artifact_propose` 给几个控件，人拖着看正文变样，点「采纳」才写进文件。写法、现成算法和交之前的试跑脚本见 `references/tweak-panel.md`。要求说得清楚的直接用 `text_write` 改。
 
 - **同一件事接着在原来那条批注上给**（新的换掉旧的），另一件事才另开；**标题八个字以内**。
+- 控件管的是文里认得出来的东西就带 `start`，让控件跟着现在的内容停；抽象的不带。写法见说明书。
 - 批注带「人想要一块能自己调的面板」（那条批注带 `wants: "panel"`）：给面板，不替人直接改。
 - 批注里说「内容变过了，请照现在的样子重做这块面板」：先 `text_read` 现在的全文，再 `coda-artifacts_artifact_thread` 读出原来的 `panel`，原文照现在的抄，在同一条上交。
 

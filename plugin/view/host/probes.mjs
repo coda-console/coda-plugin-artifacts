@@ -7,12 +7,12 @@
 // 传输测试不在这里（transport.mjs）：自动存诊断时也跑这里的检查，传输测试只在点按钮时跑。
 import { NativeWorker } from './shims.mjs';
 import { errorsCheck, reportMeta, startupCheck } from './evidence.mjs';
+import { forReport } from './report-words.mjs';
 import { reached, whereNow } from './startup.mjs';
 
 const INITIAL_RENDER_TIMEOUT_MS = 15000;
 const REPLY_TIMEOUT_MS = 10000;
 
-const describe = (error) => `${error?.name ?? 'Error'}: ${error?.message ?? error}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 在 `ms` 内等到 `check()` 为真；回答是否等到。 */
@@ -38,9 +38,9 @@ function workerReply(create, ms = 3000) {
     try {
       worker = create();
       worker.addEventListener('message', (event) => finish({ ok: true, data: event.data }));
-      worker.addEventListener('error', (event) => finish({ ok: false, error: event.message || '加载或运行出错' }));
+      worker.addEventListener('error', (event) => finish({ ok: false, error: forReport(event) }));
     } catch (error) {
-      finish({ ok: false, error: describe(error) });
+      finish({ ok: false, error: forReport(error) });
     }
   });
 }
@@ -78,7 +78,7 @@ async function fileRendered(trace) {
 
 /** 一条事件流连接的时序：开始（页面时钟）、回答头、第一块，各是开始后多少毫秒。 */
 const connectionLine = (c) => `第 ${(c.start / 1000).toFixed(1)} 秒连${c.query ? '（续）' : ''}：回答头 ${c.headers === null ? '没到' : `${c.headers - c.start} 毫秒`}，`
-  + `第一块 ${c.chunks[0] ? `${c.chunks[0].at - c.start} 毫秒` : '没到'}，共 ${c.count} 块 ${c.bytes} 字节${c.reset ? '，收到 reset' : ''}${c.error ? `，${c.error}` : ''}`;
+  + `第一块 ${c.chunks[0] ? `${c.chunks[0].at - c.start} 毫秒` : '没到'}，共 ${c.count} 块 ${c.bytes} 字节${c.reset ? '，收到 reset' : ''}${c.error ? `，${forReport(c.error)}` : ''}`;
 
 /**
  * db 的同步（capabilities/db.mjs 记在 trace.sync）：快照经请求取到（启动只等它）；事件流连着才通过，还在第一次连时记录（不算失败），
@@ -93,7 +93,7 @@ function dbStream(trace) {
   const status = sync.snapshots > 0 && sync.connected ? 'pass' : sync.snapshots > 0 && connecting ? 'info' : 'fail';
   return check('db-subscription', 'db 同步（快照经请求，事件流接模块）', status, [
     `快照经请求取到 ${sync.snapshots} 份`,
-    `事件流${sync.connected ? '连着' : sync.gone ? `不再重连：${sync.gone}` : connecting ? '正在连' : `断开了（${sync.error ?? '原因不明'}），正在重连`}；纪元 ${sync.position?.epoch ?? '无'}，序号 ${sync.position?.seq ?? '无'}`,
+    `事件流${sync.connected ? '连着' : sync.gone ? `不再重连：${forReport(sync.gone)}` : connecting ? '正在连' : `断开了（${sync.error ? forReport(sync.error) : '原因不明'}），正在重连`}；纪元 ${sync.position?.epoch ?? '无'}，序号 ${sync.position?.seq ?? '无'}`,
     `收到事件 ${sync.events} 条，reset ${sync.resets} 次，重连 ${sync.reconnects} 次`,
     ...sync.connections.slice(-5).map(connectionLine),
   ].join('\n'));
@@ -105,13 +105,13 @@ async function moduleImport() {
     const module = await import(new URL('./probe/module.mjs', import.meta.url).href);
     results.push(`插件文件：${module.loaded ? '可以' : '导入了但内容不对'}`);
   } catch (error) {
-    results.push(`插件文件：${describe(error)}`);
+    results.push(`插件文件：${forReport(error)}`);
   }
   const blob = URL.createObjectURL(new Blob(['export const loaded = true;'], { type: 'text/javascript' }));
   try {
     results.push(`blob 地址：${(await import(blob)).loaded ? '可以' : '导入了但内容不对'}`);
   } catch (error) {
-    results.push(`blob 地址：${describe(error)}`);
+    results.push(`blob 地址：${forReport(error)}`);
   }
   const ok = results.every((r) => r.endsWith('可以'));
   return check('module-import', 'ES 模块动态加载', ok ? 'pass' : 'fail', results.join('\n'));
@@ -192,7 +192,7 @@ async function webAssembly() {
     const sum = instance.exports.add(2, 3);
     return check('wasm', 'WebAssembly', sum === 5 ? 'pass' : 'fail', `编译并调用 add(2, 3) = ${sum}`);
   } catch (error) {
-    return check('wasm', 'WebAssembly', 'fail', describe(error));
+    return check('wasm', 'WebAssembly', 'fail', forReport(error));
   }
 }
 
@@ -225,7 +225,7 @@ async function indexedDBProbe() {
       request.onerror = () => resolve(describe(request.error));
     });
   } catch (error) {
-    return describe(error);
+    return forReport(error);
   }
 }
 
@@ -280,7 +280,7 @@ export async function runChecks({ trace, viewBase }) {
     try {
       return await probe();
     } catch (error) {
-      return check(id, label, 'fail', `检查本身出错：${describe(error)}`);
+      return check(id, label, 'fail', `检查本身出错：${forReport(error)}`);
     }
   };
   const checks = [

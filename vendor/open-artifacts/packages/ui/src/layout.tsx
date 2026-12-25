@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type
 import { cn } from './cn.ts';
 import { scrollStanding } from './focusables.ts';
 import { guardHeldActivation } from './keys.ts';
-import { TOAST_TOP_GAP_PX, toastBodyLimit, type ToastExtent } from './toast-fit.ts';
+import { TOAST_TOP_GAP_PX, toastBodyLimit, watchSizes, type ToastExtent } from './toast-fit.ts';
 import { failureTone, troubleToast, type ToastWords } from './toast-tone.ts';
 
 /* ---------------------------------- Tabs ---------------------------------- */
@@ -246,15 +246,11 @@ function useToastFit(viewport: HTMLElement | null, toasts: readonly unknown[]): 
       if (viewport.style.getPropertyValue('--toast-fit') !== value) viewport.style.setProperty('--toast-fit', value);
     };
     update();
-    const observer = new ResizeObserver(update);
-    for (const card of cards()) {
-      observer.observe(card);
-      const body = card.querySelector('[data-toast-body]');
-      if (body) for (const part of body.children) observer.observe(part);
-    }
+    const parts = cards().flatMap((card) => [card, ...(card.querySelector('[data-toast-body]')?.children ?? [])]);
+    const stop = watchSizes(parts, update, view);
     view.addEventListener('resize', update);
     return () => {
-      observer.disconnect();
+      stop();
       view.removeEventListener('resize', update);
     };
   }, [viewport, toasts]);

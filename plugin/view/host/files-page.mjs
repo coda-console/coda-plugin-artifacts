@@ -10,6 +10,8 @@ const SEARCH_DELAY_MS = 150; // 停手这么久才搜
 const PLAN_DELAY_MS = 120; // 停手这么久才问模块这个名字有没有
 const THUMBS_AT_ONCE = 24; // 模块一次最多答这么多张
 const WIDE = 640; // 和编辑器外框的 place.ts 同一条线
+const TAP_MS = 350; // 手指抬起以后点按最晚隔多久到，和编辑器外框的 mount.ts 一样
+const HELD_MS = 3000; // 按得比这还久就不等了：弹出系统菜单时收不到松手，不能一直不画
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -135,23 +137,38 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const scroller = el('div', { class: 'ca-files-scroll' }, bar, fault, note, body);
   const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
 
-  const complain = (text) => {
+  // 手指（或鼠标键）按着时，晚到的回答先不画：按着的那一行换掉或挪开了，这一下就点空，或者点到别的行上。松手、点按办完再补，先后照旧。
+  let pressing = null; // 等这一下办完的计时；没按着是 null
+  const owed = [];
+  const still = (run) => (pressing === null ? run() : void owed.push(run));
+  const settled = () => new Promise(still);
+  const press = (wait) => {
+    clearTimeout(pressing);
+    pressing = setTimeout(() => {
+      pressing = null;
+      for (const run of owed.splice(0)) run();
+    }, wait);
+  };
+  on(root, 'pointerdown', () => press(HELD_MS), { capture: true });
+  for (const [type, wait] of [['pointerup', TAP_MS], ['pointercancel', 0], ['contextmenu', 0], ['click', 0]]) on(document, type, () => pressing !== null && press(wait), { capture: true });
+
+  const complain = (text) => still(() => {
     fault.hidden = !text;
     fault.textContent = text ?? '';
-  };
+  });
   // 话每秒会换一次（等了几秒）：按钮留着不重画，免得正点着的那一下落空。
   const said = el('span');
   const again = el('button', { class: 'ca-files-b ca-files-soft', hidden: true });
   let acting = null;
   on(again, 'click', () => acting?.());
   note.append(said, again);
-  const say = (text, action) => {
+  const say = (text, action) => still(() => {
     note.hidden = !text;
     said.textContent = text ?? '';
     again.hidden = !text || !action;
     acting = action?.run ?? null;
     if (action) again.textContent = action.label;
-  };
+  });
 
   /** 一次只做一件：打开、新建。 */
   async function attempt(run) {
@@ -363,6 +380,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   async function drawFound(query, answer, asked) {
     const [files, special] = [many(answer.files), await strange(query)];
     const rest = files.length > 0 || special.settled ? [] : [el('p', { class: 'ca-files-no', text: `没有找到「${query}」` }), ...await offers(query)];
+    await settled();
     if (ended.aborted || wants() !== asked) return;
     root.classList.remove('ca-files-empty');
     if (state.groups) drawTabs(layoutOf(state.groups, { formats }).kinds, formatOf(state.shown));
@@ -384,6 +402,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         const [query] = JSON.parse(asked);
         try {
           const answer = await load(query ? { query: pathOf(query), ...(state.shown && { format: state.shown }) } : { query: '' });
+          await settled();
           if (ended.aborted) return;
           if (broken) say('');
           broken = false;
@@ -396,6 +415,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           }
           if (asked === wants()) drawn = asked;
         } catch (error) {
+          await settled();
           if (ended.aborted) return;
           if (asked !== wants()) continue;
           broken = true;

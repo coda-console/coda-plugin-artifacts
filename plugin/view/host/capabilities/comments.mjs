@@ -18,7 +18,7 @@
 //   事件流里来了 deliveries、快照就重新取。批注卡片上那行小字用它。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { sessionName } from '../delivery-state.mjs';
-import { ArtifactError } from '../errors.mjs';
+import { ArtifactError, rewrap } from '../errors.mjs';
 import { call } from '../service.mjs';
 
 // 模块的错误码 → 编辑器认识的码；其余当 unavailable。
@@ -116,7 +116,7 @@ export function connectComments({ id, session, target = () => session, recipient
     })();
     return loading;
   };
-  const failed = (error) => Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths));
+  const failed = (error) => Promise.reject(rewrap(CODES[error.code] ?? 'unavailable', error));
 
   // 每个线程在流程的哪一站（GET /queue 的 threads[].state）；还没取到、上次没取成都是 null（这时没有可交的）。
   const queueBase = `files/files/${id}/queue`;

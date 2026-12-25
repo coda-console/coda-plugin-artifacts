@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：去掉视图内部地址的元素链接和 window.open。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where board links and assets point:
  *
@@ -6,6 +7,9 @@
  *   `open-artifacts://artifact/<id>[#place]` or an `http(s)` URL; artifact
  *   addresses open the artifact in the Open Artifacts Shell
  *   (`<shell>/a/<id>[#place]`);
+ * - a copied link to an element is `#element=<id>` itself: the view has no
+ *   address anyone else could use, and pasted back on the board it links
+ *   there;
  * - uploaded pictures and videos are stored as `/_blob/<id>`, which every
  *   Open Artifacts host serves from its root (the runtime's asset
  *   contract), so they load as stored;
@@ -85,16 +89,6 @@ export function boardLinkTarget(href: string, shellOrigin?: string | null, pageO
   return `${artifactOrigin(shellOrigin, pageOrigin)}/a/${encodeURIComponent(parts.artifact)}${parts.place ?? ''}`;
 }
 
-/**
- * The URL that opens this board at element `id`: its page in the Shell,
- * else this page with `#element=<id>`.
- */
-export function elementPageUrl(id: ElementId): string {
-  const target = boardLinkTarget(elementAnchor(id)) ?? elementAnchor(id);
-  if (!target.startsWith('#') || typeof location === 'undefined') return target;
-  return location.href.replace(/#.*$/, '') + target;
-}
-
 /** The text shown for a link's address: the host and path of a web link, else the address. */
 export function linkDisplayUrl(href: string): string {
   try {
@@ -113,11 +107,6 @@ export function linkDisplayUrl(href: string): string {
  */
 export function resolveAssetUrl(src: string): string {
   return src;
-}
-
-/** Opens a board link in a new tab (no opener). */
-export function openBoardLink(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 /**

@@ -1,0 +1,416 @@
+// 面板的改动里哪些算谁的（docs/runtime.md 第 4.2、4.5 节）。两个纯函数，视图和模块共用，不认识任何一种格式：
+// 文档是路径 → 对象，对象按键一层层看；文字一行一行看；元素先后表两两看；别的值整个看。
+import { alike, bare, diff, dominantEol, lines } from '../text/diff.mjs';
+import { stands, takeBack } from '../text/origin.mjs';
+import { entriesOf, equal, isPlainObject } from './values.mjs';
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const keysOf = (...objects) => [...new Set(objects.flatMap((one) => Object.keys(one)))];
+
+/* -------------------------------------------------------------------------- */
+/* 只留跟着拨过的控件变的                                                       */
+/* -------------------------------------------------------------------------- */
+
+// 两串按先后一一对认（`score(i, j)` 大于 0 才认得上，取总分最高的认法）。最高分的认法不止一种时，分不清的那几对不认；
+// `same(i, j)` 说一字不差的照认：认哪一个结果都一样。回答 [[i, j]]。
+function pairUp(n, m, score, same) {
+  const worth = Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => score(i, j)));
+  const best = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], worth[i][j] > 0 ? worth[i][j] + best[i + 1][j + 1] : 0);
+  }
+  // 能跳过左边的就先跳左边，和反过来的，是最高分认法的两个边界：两头都认的那一对，每种认法里都有。
+  const walk = (leftFirst) => {
+    const pairs = [];
+    for (let i = 0, j = 0; i < n && j < m;) {
+      const skipLeft = best[i][j] === best[i + 1][j];
+      const skipRight = best[i][j] === best[i][j + 1];
+      if (leftFirst ? skipLeft : skipRight) leftFirst ? (i += 1) : (j += 1);
+      else if (worth[i][j] > 0 && best[i][j] === worth[i][j] + best[i + 1][j + 1]) pairs.push([i++, j++]);
+      else leftFirst ? (j += 1) : (i += 1);
+    }
+    return pairs;
+  };
+  const other = new Set(walk(false).map(([i, j]) => `${i} ${j}`));
+  return walk(true).filter(([i, j]) => same(i, j) || other.has(`${i} ${j}`));
+}
+
+const MAX_CELLS = 1_000_000; // 要认的两边行数之积超过它，只认按行比出来一字不差的
+
+/**
+ * 两行（去掉换行符）认在一起值多少分。`loose`：不是一字不差的也能认（像的优先，整个不像的按前后位置认）。
+ * 一字不差的空行比任何「只是像」的都值：段落靠它隔开，不能为了认一行相像的把段错开。
+ */
+function likeness(one, other, loose) {
+  const blank = one.trim() === '';
+  if (one === other) return blank ? 25 : 1000;
+  if (!loose || blank || other.trim() === '') return 0;
+  const like = alike(one, other);
+  return like >= 0.5 ? 10 + Math.round(10 * like) : 1;
+}
+
+/** 换过值算的一份和算出来的一份按行对起来 [{ p?, o?: own 里第几行 }]（两份都是算的，差别只在换了值的那个控件管的行上）。 */
+function aligned(probe, own) {
+  const [a, b] = [probe.map(bare), own.map(bare)];
+  const out = [];
+  let i = 0;
+  let j = 0;
+  for (const hunk of [...diff(a, b), { as: a.length, ae: a.length, bs: b.length, be: b.length }]) {
+    while (i < hunk.as) out.push({ p: probe[i++], o: j++ });
+    const [n, m] = [hunk.ae - hunk.as, hunk.be - hunk.bs];
+    const pairs = n * m > MAX_CELLS ? [] : pairUp(n, m, (x, y) => likeness(a[hunk.as + x], b[hunk.bs + y], true), (x, y) => a[hunk.as + x] === b[hunk.bs + y]);
+    for (const [x, y] of [...pairs, [n, m]]) {
+      while (i < hunk.as + x) out.push({ p: probe[i++] });
+      while (j < hunk.bs + y) out.push({ o: j++ });
+      if (x < n) out.push({ p: probe[i++], o: j++ });
+    }
+  }
+  return out;
+}
+
+/**
+ * 几份试算并成一串位置 [{ o?, ps, added }]：`o` 是算出来的那一行，`ps` 是它在某份试算里不一样的写法，`added` 是某份试算里没有它。
+ * 只有某份试算里有的行（控件删掉的）没有 `o`。
+ */
+function slotsOf(probes, own, mine) {
+  const rows = own.map((o) => ({ o, ps: [], added: false }));
+  const gaps = Array.from({ length: own.length + 1 }, () => []); // 算出来的第几行前面删掉了哪些
+  for (const probe of probes) {
+    const removed = new Map(); // 位置 → 这一份在那儿多出的行
+    let next = 0;
+    for (const { p, o } of aligned(probe, own)) {
+      if (o === undefined) removed.set(next, [...(removed.get(next) ?? []), p]);
+      else {
+        if (p === undefined) rows[o].added = true;
+        else if (bare(p) !== bare(own[o])) rows[o].ps.push(p);
+        next = o + 1;
+      }
+    }
+    // 几份都删了同一行的只记一次。
+    for (const [at, list] of removed) {
+      const had = gaps[at].map((slot) => bare(slot.ps[0]));
+      for (const p of list) {
+        const found = had.indexOf(bare(p));
+        if (found >= 0) had[found] = null;
+        else gaps[at].push({ o: undefined, ps: [p], added: false });
+      }
+    }
+  }
+  // 不同试算删掉的行谁在前，试算之间看不出来：照它们在现在的文字里的先后。
+  const found = (slot) => (mine.indexOf(bare(slot.ps[0])) + 1 || Infinity);
+  const sorted = gaps.map((gap) => [...gap].sort((a, b) => (found(a) === found(b) ? 0 : found(a) - found(b))));
+  return sorted.flatMap((gap, at) => (at < rows.length ? [...gap, rows[at]] : gap));
+}
+
+// 整行不像、只凭前后位置认上的（`score` 是 1）不一定是那一行：人多留了一行、又少了一行，行数照样对得上。只在认准了的两对之间
+// 一行对一个位置，或者行数和位置数相等、这些位置又全是拨过的控件管的时候才认。
+function sureOnly(pairs, slots, score, lineCount) {
+  const out = [];
+  let run = []; // 上一对认准的之后、只凭位置认上的
+  let from = [-1, -1];
+  const settle = (i, k) => {
+    const both = slots.slice(from[1] + 1, k).filter((slot) => slot.o !== undefined && !(slot.added && slot.ps.length === 0));
+    const lines = i - from[0] - 1;
+    if (run.length > 0 && lines === both.length && (lines === 1 || both.every((slot) => slot.ps.length > 0))) out.push(...run);
+    run = [];
+    from = [i, k];
+  };
+  for (const [i, k] of pairs) {
+    if (score(i, k) === 1) run.push([i, k]);
+    else {
+      settle(i, k);
+      out.push([i, k]);
+    }
+  }
+  settle(lineCount, slots.length);
+  return out;
+}
+
+/**
+ * 把试算之间看出来的行上的改动搬到现在的行上。现在的每一行认到一个位置上：
+ * - 两种写法都有的位置，不像也可以按前后位置认；只有一边的（删掉、加上的行）只认一字不差的。
+ * - 没认上的现在的行照留。认不准某一行是哪个位置的时候，两边都不动。
+ */
+function carry(now, probes, own) {
+  const mine = now.map(bare);
+  const slots = slotsOf(probes, own, mine);
+  // 挪了地方的行（一头删、一头加，字一样）：删的那头可以按位置认，加的那头摆现在的那一行。
+  const gone = new Map();
+  for (const slot of slots) {
+    if (slot.o === undefined && bare(slot.ps[0]).trim() !== '') gone.set(bare(slot.ps[0]), [...(gone.get(bare(slot.ps[0])) ?? []), slot]);
+  }
+  for (const slot of slots) {
+    const from = slot.added && slot.ps.length === 0 ? gone.get(bare(slot.o))?.shift() : undefined;
+    if (from) [slot.from, from.moves] = [from, true];
+  }
+  const forms = slots.map(({ o, ps }) => [...(o === undefined ? [] : [bare(o)]), ...ps.map(bare)]);
+  const loose = slots.map(({ o, ps, added, moves }) => moves === true || (o !== undefined && (ps.length > 0 || !added)));
+  const score = (i, k) => Math.max(...forms[k].map((form) => likeness(mine[i], form, loose[k])));
+  const same = (i, k) => forms[k].includes(mine[i]);
+
+  // 头尾两边都没动的不用认。
+  const still = (i, k) => !slots[k].added && slots[k].o !== undefined && slots[k].ps.length === 0 && same(i, k);
+  let head = 0;
+  while (head < mine.length && head < slots.length && still(head, head)) head += 1;
+  let tail = 0;
+  while (tail < mine.length - head && tail < slots.length - head && still(mine.length - 1 - tail, slots.length - 1 - tail)) tail += 1;
+  const [n, m] = [mine.length - head - tail, slots.length - head - tail];
+  // 大到认不过来的只认按行比出来一字不差的。
+  const middle = n * m > MAX_CELLS
+    ? diff(mine.slice(head, head + n), forms.slice(head, head + m).map(([first]) => first))
+      .concat({ as: n, ae: n, bs: m, be: m })
+      .reduce(({ pairs, i, j }, hunk) => {
+        while (i < hunk.as) pairs.push([i++, j++]);
+        return { pairs, i: hunk.ae, j: hunk.be };
+      }, { pairs: [], i: 0, j: 0 }).pairs
+    : pairUp(n, m, (i, k) => score(head + i, head + k), (i, k) => same(head + i, head + k));
+  const pairs = sureOnly([
+    ...Array.from({ length: head }, (_, i) => [i, i]),
+    ...middle.map(([i, k]) => [head + i, head + k]),
+    ...Array.from({ length: tail }, (_, i) => [mine.length - tail + i, slots.length - tail + i]),
+  ], slots, score, mine.length);
+
+  const at = new Map(pairs.map(([i, k]) => [slots[k], i]));
+  const out = [];
+  let i = 0;
+  let k = 0;
+  for (const [pi, pk] of [...pairs, [mine.length, slots.length]]) {
+    // 这一格里认不上的现在的行照留，按先后一行占一个位置（加上的行才插得在对的地方）。
+    // 补一种现在没有的写法只在现在的每一行都认上了时做：还有没认上的行时，它可能就是其中一行。
+    const spare = now.slice(i, pi);
+    let used = 0;
+    i = pi;
+    while (k < pk) {
+      const { o, ps, added, from } = slots[k++];
+      if (o === undefined) continue;
+      if (added && ps.length === 0) {
+        if (!from) out.push(o);
+        else if (at.has(from)) out.push(now[at.get(from)]);
+      } else if (used < spare.length) out.push(spare[used++]);
+      else if (ps.length > 0 && pairs.length === now.length) out.push(o);
+    }
+    out.push(...spare.slice(used));
+    if (pk === slots.length) break;
+    const { o, ps } = slots[k++];
+    const line = now[i++];
+    if (o === undefined) continue;
+    out.push(ps.length === 0 || bare(o) === bare(line) ? line : bare(o) + line.slice(bare(line).length));
+  }
+  return out;
+}
+
+const ends = (text) => text.endsWith('\n');
+
+/**
+ * 文字按一行一行归：和「换个值算出来的 `probes`」有分别的行是拨过的控件管的，照 `own`；别的行保持现状，归谁拿不准的也保持现状。
+ * 几份都是不带换行、不空的一段（颜色、标题这类）的是一个值，整个算；有空的那份说明控件在加、删这一行，照按行归。
+ */
+function reachedText(now, own, probes) {
+  if ([now, own, ...probes].every((text) => text !== '' && !text.includes('\n'))) return own;
+  const others = probes.filter((probe) => probe !== own);
+  const out = carry(lines(now), others.map((probe) => lines(probe)), lines(own));
+  const eol = dominantEol(now) ?? dominantEol(own) ?? '\n';
+  const text = out.map((line, at) => (at < out.length - 1 && !ends(line) ? line + eol : line)).join('');
+  // 末尾有没有换行照现在的；控件改了它、或者现在是空的，照算出来的。
+  const want = now === '' || others.some((probe) => ends(probe) !== ends(own)) ? ends(own) : ends(now);
+  if (text === '' || ends(text) === want) return text;
+  return want ? text + eol : text.replace(/\r?\n$/, '');
+}
+
+const isIds = (value) => Array.isArray(value) && value.every((one) => typeof one === 'string');
+const isOrder = (value) => isIds(value) && new Set(value).size === value.length;
+
+// 一张先后表套上试算之间看出来的调换：`own` 和某份试算里先后不同的那些两两照 own，别的两两照现在的。
+function reorder(now, own, probes) {
+  const rank = (list) => new Map(list.map((id, index) => [id, index]));
+  const [here, is, others] = [rank(now), rank(own), probes.map(rank)];
+  const flipped = (a, b) => is.has(a) && is.has(b) && others.some((was) => was.has(a) && was.has(b) && was.get(a) < was.get(b) !== is.get(a) < is.get(b));
+  // 拨过的控件删掉的拿走。
+  const kept = now.filter((id) => is.has(id) || !others.some((was) => was.has(id)));
+  const after = kept.map(() => []);
+  const waits = kept.map(() => 0);
+  kept.forEach((a, i) => kept.slice(i + 1).forEach((b, off) => {
+    const j = i + 1 + off;
+    const [first, second] = flipped(a, b) && is.get(a) > is.get(b) ? [j, i] : [i, j];
+    after[first].push(second);
+    waits[second] += 1;
+  }));
+  // 能排的里头总挑现在最靠前的。
+  let out = [];
+  const done = new Set();
+  while (out.length < kept.length) {
+    const next = waits.findIndex((count, i) => count === 0 && !done.has(i));
+    if (next < 0) break;
+    done.add(next);
+    out.push(kept[next]);
+    for (const i of after[next]) waits[i] -= 1;
+  }
+  // 几处要求绕成了圈（管着的那几个被人另排过）：挪了位置的那几个，在它们现在占的位置上照算出来的先后排。
+  if (out.length < kept.length) {
+    const moved = (id) => is.has(id) && others.some((was) => was.has(id) && was.get(id) !== is.get(id));
+    const order = kept.filter(moved).sort((a, b) => is.get(a) - is.get(b));
+    let at = 0;
+    out = kept.map((id) => (moved(id) ? order[at++] : id));
+  }
+  // 拨过的控件加上的：跟在 own 里它前面最近的那一个后面。
+  own.forEach((id, index) => {
+    if (here.has(id) || !others.some((was) => !was.has(id))) return;
+    const before = own.slice(0, index).findLast((one) => out.includes(one));
+    const later = own.slice(index + 1).find((one) => out.includes(one));
+    out.splice(before !== undefined ? out.indexOf(before) + 1 : later !== undefined ? out.indexOf(later) : out.length, 0, id);
+  });
+  return out;
+}
+
+// `undefined`：没有这一项。
+function reached(now, own, probes) {
+  if (probes.every((probe) => equal(probe, own))) return now;
+  if (isPlainObject(now) && isPlainObject(own) && probes.every(isPlainObject)) {
+    const result = {};
+    for (const key of keysOf(now, own)) {
+      const value = reached(now[key], own[key], probes.map((probe) => probe[key]));
+      if (value !== undefined) result[key] = value;
+    }
+    return result;
+  }
+  if (typeof now === 'string' && typeof own === 'string' && probes.every((probe) => typeof probe === 'string')) return reachedText(now, own, probes);
+  if ([now, own, ...probes].every(isOrder)) return reorder(now, own, probes);
+  return own;
+}
+
+/**
+ * 拨过几个控件以后算出来的改动 `own`（路径 → 写后的文档，删掉的为 null，都是相对 `now` 的），只留跟着拨过的控件变的那部分：
+ * `probes` 是把拨过的控件换个值各算一遍的改动（同样相对 `now`），和 `own` 一样的地方不是拨过的控件定的，保持 `now` 原样。
+ * 回答改动（路径 → 文档或 null），和 `now` 一样的不列。一个 `probes` 都没有时什么都不留。
+ */
+export function onlyReached(now, own, probes) {
+  const docs = new Map(entriesOf(now));
+  const after = (changes) => {
+    const map = new Map(entriesOf(changes));
+    return (path) => (map.has(path) ? map.get(path) : docs.get(path)) ?? null;
+  };
+  const mine = after(own);
+  const others = probes.map(after);
+  const result = {};
+  for (const path of new Set([...entriesOf(own), ...probes.flatMap(entriesOf)].map(([path]) => path))) {
+    const before = docs.get(path) ?? null;
+    const value = reached(before, mine(path), others.map((of) => of(path)));
+    if (!equal(value, before)) result[path] = value;
+  }
+  return result;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 采纳改过的地方是不是都回去了                                                 */
+/* -------------------------------------------------------------------------- */
+
+// 一处：{ keys（路径和一层层的键）, before, after }，没有这一项是 undefined。
+function* changedPlaces(before, after, keys) {
+  if (equal(before, after)) return;
+  if (isPlainObject(before) && isPlainObject(after)) {
+    for (const key of keysOf(before, after)) yield* changedPlaces(before[key], after[key], [...keys, key]);
+  } else yield { keys, before, after };
+}
+
+const valueAt = (value, keys) => keys.reduce((found, key) => (isPlainObject(found) && has(found, key) ? found[key] : undefined), value);
+const within = (keys, outer) => outer.length < keys.length && outer.every((key, index) => keys[index] === key);
+
+// `value` 里 `keys` 那一项换成 `to`（回答新的一份）。
+function put(value, keys, to) {
+  if (keys.length === 0) return to;
+  const [key, ...rest] = keys;
+  const result = { ...(isPlainObject(value) ? value : {}) };
+  const next = put(result[key], rest, to);
+  if (next === undefined) delete result[key];
+  else result[key] = next;
+  return result;
+}
+
+const textual = (before, after) => typeof before === 'string' && typeof after === 'string';
+const reordered = (before, after) => isOrder(before) && isOrder(after);
+
+/**
+ * 几次采纳改到的几处，各记最早那次之前的和最后一次之后的。文字另带 `text`、先后表另带 `steps`：两次之间别处可能被人改过，
+ * 只合并每次采纳自己从「之前」到「之后」改的那些。
+ */
+function placesOf(adoptions) {
+  let places = [];
+  for (const { before, after } of adoptions) {
+    const [was, is] = [new Map(entriesOf(before)), new Map(entriesOf(after))];
+    for (const path of new Set([...was.keys(), ...is.keys()])) {
+      for (const found of changedPlaces(was.get(path), is.get(path), [path])) {
+        const id = JSON.stringify(found.keys);
+        const outer = places.find((one) => JSON.stringify(one.keys) === id || within(found.keys, one.keys));
+        if (outer) {
+          // 早先整个新建或换掉的那一处：仍按那一处看，只换成现在的样子。
+          const rest = found.keys.slice(outer.keys.length);
+          if (rest.length === 0 && outer.text && textual(found.before, found.after)) {
+            // 这次动手之前的那份里，早先几次改的换回去（还认得出的那些），人在别处改的原样留着。
+            outer.text = { before: takeBack(outer.text, found.before), after: found.after };
+          }
+          if (rest.length === 0 && outer.steps && reordered(found.before, found.after)) outer.steps.push({ before: found.before, after: found.after });
+          outer.after = put(outer.after, rest, found.after);
+          continue;
+        }
+        // 这次换掉了整项、早先只改过它里面几处：那几处的「之前」并进来。
+        const inner = places.filter((one) => within(one.keys, found.keys));
+        let start = found.before;
+        for (const one of inner) start = start === undefined ? start : put(start, one.keys.slice(found.keys.length), one.before);
+        places = places.filter((one) => !inner.includes(one));
+        places.push({
+          keys: found.keys, before: start, after: found.after,
+          ...(textual(found.before, found.after) ? { text: { before: found.before, after: found.after } } : {}),
+          ...(reordered(found.before, found.after) ? { steps: [{ before: found.before, after: found.after }] } : {}),
+        });
+      }
+    }
+  }
+  return places;
+}
+
+// 几次里调换过先后的那些两两：「前 后」→ { a, b, was（头一次调换之前 a 在前没有）, is（最后一次调换之后） }。
+function flips(steps) {
+  const found = new Map();
+  for (const { before, after } of steps) {
+    const is = new Map(after.map((id, index) => [id, index]));
+    const common = before.filter((id) => is.has(id));
+    common.forEach((a, i) => common.slice(i + 1).forEach((b) => {
+      if (is.get(a) < is.get(b)) return;
+      // 这一次之前 a 在 b 前面，之后反过来。
+      const key = a < b ? `${a}\n${b}` : `${b}\n${a}`;
+      const first = a < b;
+      const had = found.get(key);
+      found.set(key, { a: first ? a : b, b: first ? b : a, was: had ? had.was : first, is: !first });
+    }));
+  }
+  return [...found.values()];
+}
+
+const changed = ({ before, after, steps }) => (steps ? flips(steps).some(({ was, is }) => was !== is) : !equal(before, after));
+
+function back({ before, after, text, steps }, now) {
+  if (equal(now, before)) return true;
+  // 反过来当一次「采纳」看：从改过的样子换回原来的，那几处是不是还立着（别处另有改动不算）。
+  if (text && typeof now === 'string') return text.before !== text.after && stands({ before: text.after, after: text.before }, now);
+  // 先后表：调换过的那些两两现在是不是又照原来的先后。别人添、删、挪别的不算。
+  if (steps && isIds(now)) {
+    const here = new Map(now.map((id, index) => [id, index]));
+    return flips(steps).every(({ a, b, was }) => !here.has(a) || !here.has(b) || here.get(a) < here.get(b) === was);
+  }
+  return false;
+}
+
+/**
+ * `adoptions`（[{ before, after }]，先的在前；各是路径 → 文档，没改的路径给不给都行、给就要两边都给）改过的地方，在 `now`（路径 → 文档）
+ * 里是不是全都回到了最早那次之前的样子（撤销掉了，或有人改了回去）。什么都没改过、或每一处都来回抵消掉了，回答 false
+ * （后一次把前一次改过的那处改回去的，那一处照样要停在最早之前的样子）。
+ */
+export function reverted(adoptions, now) {
+  const docs = new Map(entriesOf(now));
+  const places = placesOf(adoptions);
+  return places.some(changed) && places.every((place) => {
+    const [path, ...keys] = place.keys;
+    const doc = docs.get(path);
+    return back(place, keys.length === 0 ? doc : valueAt(doc, keys));
+  });
+}

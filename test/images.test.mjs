@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { parseBoardText } from '../plugin/lib/board-format.mjs';
 import { elementForAgent, imageDigest } from '../plugin/lib/formats/board-elements.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
@@ -272,4 +273,47 @@ test('超出单元素 JSON 预算的图片写入提示字节上限', async (t) =
     const writes = [{ op: 'set', path: 'elements/huge', data: { ...picture, src } }];
     await assert.rejects(call('write', { file: FILE, writes }), { code: 'invalid', message: /elements\/huge.*262144 字节/ });
   }
+});
+
+const BLOB = '/_blob/0123456789abcdef0123456789abcdef';
+
+test('上传库地址（/_blob/…）画不出来：助手新带上、换成它都拒收，说明要用内嵌数据，整批没写', async (t) => {
+  const { call, doc } = await start(t);
+  const hash = async (id) => (await doc(`elements/${id}`)).sha256;
+  const before = await hash('p1');
+  const refused = { code: 'invalid', message: /内嵌的图片数据：data:image\/png;base64/ };
+  for (const src of [BLOB, BLOB.slice(1)]) {
+    await assert.rejects(call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/new', data: { ...picture, src } }] }), refused, `新建 ${src}`);
+    await assert.rejects(call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/p1', patch: { src }, ifMatch: before }] }), refused, `换成 ${src}`);
+  }
+  // 同一批里前一条合规也一起不写。
+  await assert.rejects(call('write', { file: FILE, writes: [
+    { op: 'update', path: 'elements/p1', patch: { x: 9 }, ifMatch: before },
+    { op: 'set', path: 'elements/new', data: { ...picture, src: BLOB } },
+  ] }), refused);
+  assert.equal(await doc('elements/new'), undefined);
+  assert.equal(await hash('p1'), before);
+});
+
+test('文件里本来就是上传库地址的图片（含视频的封面）：打得开，挪动、缩放、原样写回照常；换成内嵌数据可以；换成另一个上传库地址不行', async (t) => {
+  const { call, buffer, id, doc } = await start(t);
+  const video = '/_blob/' + 'f'.repeat(32);
+  await buffer.write(id, [{ op: 'set', path: 'elements/old', data: { ...picture, src: BLOB, video }, ifMatch: null }], { actor: 'person', session: 's1' });
+  const hash = async () => (await doc('elements/old')).sha256;
+  const write = async (op, rest) => call('write', { file: FILE, writes: [{ op, path: 'elements/old', ...rest, ifMatch: await hash() }] });
+  await call('read', { file: FILE });
+  assert.equal((await write('update', { patch: { x: 40, w: 300 } })).written, true);
+  assert.equal((await write('set', { data: { ...(await doc('elements/old')).data, y: 7 } })).written, true);
+  assert.equal((await write('update', { patch: { src: BLOB.slice(1) } })).written, true, '同一个地址的另一种写法');
+  assert.deepEqual([(await doc('elements/old')).data.x, (await doc('elements/old')).data.y, (await doc('elements/old')).data.video], [40, 7, video]);
+  await assert.rejects(write('update', { patch: { src: '/_blob/' + '1'.repeat(32) } }), { code: 'invalid' });
+  assert.equal((await write('update', { patch: { src: PNG.slice(0, 22) + 'iVBORw0KGgo=' } })).written, true);
+});
+
+test('http(s) 地址的图片：写不进（工具拒收）；手写进文件的那一份整块不载入、写明是哪个元素，不会悄悄丢掉它', async (t) => {
+  const { call } = await start(t);
+  await assert.rejects(call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/web', data: { ...picture, src: 'https://example.com/a.png' } }] }), { code: 'invalid' });
+  const file = (src) => JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '图', items: [{ id: 'web', type: 'image', x: 0, y: 0, w: 10, h: 10, src }] });
+  assert.throws(() => parseBoardText(file('https://example.com/a.png')), { code: 'bad_file', message: /有元素读不了.*web/ });
+  assert.equal(parseBoardText(file(BLOB)).documents.get('elements/web').src, BLOB);
 });

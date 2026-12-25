@@ -180,6 +180,9 @@ async function rewritten(proposal, documents) {
   runner.load({ proposal, artifact: { docs: edited, boxes: Object.fromEntries(kit.ids().map((id) => [id, kit.box(id)])) } });
   const defaults = defaultInputs(proposal);
   const sets = [defaults, ...proposal.controls.flatMap((control) => valuesOf(control).map((value) => coerceInputs(proposal, enable(proposal, control, { ...defaults, [control.id]: value }))))];
+  // 带 start 的面板，没拨过的控件由视图保证不写回去（lib/proposal/reach.mjs）；控件全拨过时不过滤，所以写死的字照报。
+  const times = new Map();
+  let runs = 0;
   try {
     for (const inputs of new Map(sets.map((one) => [json(one), one])).values()) {
       const result = await runner.run(inputs);
@@ -188,9 +191,16 @@ async function rewritten(proposal, documents) {
         break;
       }
       const { changed } = applyWrites(edited, result.writes, { isPath: boardFormat.isPath, isLocked: boardFormat.isLocked, settled: boardFormat.settled });
+      runs += 1;
       for (const [path, key, old] of originals) {
         const name = `${bare(path)} 的 ${key}`;
-        if (found.has(name) || changed.get(path)?.[key] !== old) continue;
+        if (changed.get(path)?.[key] !== old) continue;
+        if (proposal.start) {
+          times.set(name, (times.get(name) ?? 0) + 1);
+          if (!found.has(name)) found.set(name, { old, inputs });
+          continue;
+        }
+        if (found.has(name)) continue;
         const untouched = proposal.controls.some((one) => one.kind === 'text' && one.value === old && inputs[one.id] === old);
         if (same(inputs, defaults) || untouched) found.set(name, { old, inputs });
       }
@@ -198,6 +208,7 @@ async function rewritten(proposal, documents) {
   } finally {
     runner.close();
   }
+  if (proposal.start) for (const name of [...found.keys()]) if (times.get(name) < runs) found.delete(name);
   return { found, errors };
 }
 

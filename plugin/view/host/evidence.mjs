@@ -6,11 +6,11 @@
 // - 之后每有一步迟到完成、启动完成或出错，都把最新的启动记录补进同一份；
 // - 启动之外的事（note：换文件慢了、失败了）也进同一份，meta.actions 是最近点过什么。
 // 每次都发整份报告，带上这次启动的编号（boot）：模块按编号认出是同一份，覆盖同一个文件（lib/diagnostics.mjs）。各次依次发。
+import { forReport, toReport } from './report-words.mjs';
 import { LIMITS_MS, deadline, waiting, whereNow } from './startup.mjs';
 
 const check = (id, label, status, detail) => ({ id, label, status, detail });
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} 秒`;
-const describe = (error) => `${error?.name ?? 'Error'}: ${error?.message ?? error}`;
 
 /**
  * 启动的各步：用了多久、在等哪一步（trace.steps，startup.mjs 记的）。
@@ -21,14 +21,14 @@ export function startupCheck(trace, now = performance.now()) {
   const boot = trace.boot;
   const lines = steps.map((step) => {
     const how = step.end !== null
-      ? `${Math.round(step.end - step.start)} 毫秒${step.slow ? '（过了上限）' : ''}${step.error ? `，出错：${step.error}` : ''}`
+      ? `${Math.round(step.end - step.start)} 毫秒${step.slow ? '（过了上限）' : ''}${step.error ? `，出错：${forReport(step.error)}` : ''}`
       : step.slow ? `已等 ${seconds(now - step.start)}，过了上限，还没回答` : '还在等';
     return `${step.label}：${how}（第 ${seconds(step.start)} 开始）`;
   });
   const late = steps.filter((step) => step.slow && step.end !== null && step.id !== 'remember');
   const slow = waiting(trace);
   const status = !boot || boot.stopped || slow.length ? 'fail' : boot.done ? (late.length ? 'info' : 'pass') : 'info';
-  const head = boot?.stopped ? `启动停在「${boot.stopped.label}」：${boot.stopped.error}`
+  const head = boot?.stopped ? `启动停在「${boot.stopped.label}」：${forReport(boot.stopped.error)}`
     : slow.length ? `启动在等「${slow[0].label}」，已等 ${seconds(now - slow[0].start)}`
       : boot?.done ? `启动完成${late.length ? `；过了上限才完成的：${late.map((step) => `「${step.label}」第 ${seconds(step.end)}`).join('、')}` : ''}`
         : `启动在「${whereNow(trace)}」`;
@@ -49,7 +49,7 @@ const streamOf = (sync) => (sync ? {
 
 /** 报告的 meta：设备、环境、垫片、Worker，启动记录，以及事件流的连接时序。 */
 export function reportMeta(trace) {
-  return {
+  return toReport({
     at: new Date().toISOString(),
     platform: window.coda?.platform ?? 'unknown',
     userAgent: navigator.userAgent,
@@ -65,7 +65,7 @@ export function reportMeta(trace) {
     steps: trace.steps ?? [],
     actions: trace.actions ?? [],
     stream: streamOf(trace.sync),
-  };
+  });
 }
 
 /**
@@ -82,7 +82,7 @@ export function autoEvidence({ trace, post, probe, probeMs = LIMITS_MS.probes, n
   let sending = Promise.resolve();
 
   const save = () => {
-    const message = { type: 'diagnostics', boot, report: JSON.parse(JSON.stringify(report)) }; // 发出时的样子
+    const message = { type: 'diagnostics', boot, report: toReport(report) }; // 发出时的样子
     sending = sending.then(() => post(message)).catch(() => {}); // 存不上的，下一次补进来时整份再发
     return sending;
   };
@@ -110,7 +110,7 @@ export function autoEvidence({ trace, post, probe, probeMs = LIMITS_MS.probes, n
       report.checks = full.checks;
       refresh({ probes: `跑完了，用了 ${Math.round(now() - started)} 毫秒` });
     }, (error) => {
-      refresh({ probes: `没在 ${probeMs / 1000} 秒内跑完：${describe(error)}` });
+      refresh({ probes: `没在 ${probeMs / 1000} 秒内跑完：${forReport(error)}` });
     }).then(save);
   };
 

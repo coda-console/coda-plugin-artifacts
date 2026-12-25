@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：贴纸目录和搜索（Cell、PACK_CELLS、findStickers、catalogCell）给 chrome/blocks.tsx 的横滑一行用。将白板编辑器文案改为中文。看旧版本时说清为什么不能改。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：贴纸目录和搜索（Cell、PACK_CELLS、findStickers、catalogCell）给 chrome/blocks.tsx 的横滑一行用。将白板编辑器文案改为中文。看旧版本时说清为什么不能改。格子里的表情不再有悬停动画。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The sticker picker: search, the upload cell (a picture from this
  * device), the face sticker (a vote with your avatar), recent stickers and
@@ -304,7 +304,7 @@ function StickerCell({ cell, me, onPick, fixed = false }: StickerCellProps) {
         onClick={(event: MouseEvent<HTMLButtonElement>) => onPick(cell.choice, event.detail === 0)}
         className="grid aspect-square place-items-center rounded-[8px] outline-none transition-transform hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-accent active:scale-95"
       >
-        <StickerGlyph art={cell.choice.art} glyph={cell.choice.glyph} who={me} size={26} animate="hover" />
+        <StickerGlyph art={cell.choice.art} glyph={cell.choice.glyph} who={me} size={26} />
       </button>
     </Tip>
   );

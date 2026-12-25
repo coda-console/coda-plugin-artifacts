@@ -545,7 +545,7 @@ export interface DbCapability {
    * path, too large), `conflict` (an `ifMatch` no longer holds) or `not_writer`. The host never echoes the batch back
    * through {@link onChange}. Resolves with a {@link DbReceipt}, when the host keeps an order.
    */
-  write(writes: DbWrite[]): Promise<DbReceipt | void>;
+  write(writes: DbWrite[], again?: boolean): Promise<DbReceipt | void>;
   /**
    * Coda Artifacts: told every change not confirmed yet, whenever that changes (oldest edit first; empty: none), so
    * the host keeps them should the page go away. `base`: the document it was made on (`undefined`: none).
@@ -1042,6 +1042,8 @@ export interface Proposal {
   title: string;
   controls: readonly ProposalControl[];
   compute?: string;
+  /** Tells where each control stands by the artifact as it is ({@link ProposalsCapability.measure} runs it). */
+  start?: string;
   presets?: ReadonlyArray<{ label: string; inputs: ProposalInputs }>;
   adopted: readonly ProposalAdoption[];
   /** `false` while nobody has looked at it (on any device). Absent on the ones kept from before this was recorded. */
@@ -1155,9 +1157,29 @@ export interface ProposalsCapability {
    * What proposal `id` would do to `artifact` with the controls at `inputs`. Writes nothing. Pass the same `artifact`
    * object while the artifact has not changed: the host sends it to the sandbox once. Rejects with a message a person
    * can read when it cannot be worked out. `settle` turns the changes into what would be stored (so what is shown is what
-   * goes in) and tells which of them the artifact cannot hold: those make it fail, named by `what`.
+   * goes in) and tells which of them the artifact cannot hold: those make it fail, named by `what`. `quiet`: a
+   * failure here is not the panel's to report (a setting tried on the side).
    */
-  compute(id: string, inputs: ProposalInputs, artifact: ProposalArtifact, options?: { settle?: ProposalSettle }): Promise<ProposalEffect>;
+  compute(id: string, inputs: ProposalInputs, artifact: ProposalArtifact, options?: { settle?: ProposalSettle; quiet?: boolean }): Promise<ProposalEffect>;
+  /**
+   * Where the controls of proposal `id` stand by `artifact` (its `start`): only the ones it answers for, each as its
+   * control allows. `{}` when there is nothing to go by (no `start`, or it does not work); `null` when given up, for a
+   * newer artifact or with the panel. Never rejects for what the `start` does.
+   */
+  measure(id: string, artifact: ProposalArtifact): Promise<ProposalInputs | null>;
+  /** Up to two other settings for control `control` to try the effect at, for {@link ProposalsCapability.only}. */
+  others(id: string, control: string, inputs: ProposalInputs, rest: ProposalInputs): ReadonlyArray<ProposalInputs[string]>;
+  /**
+   * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
+   * settings): key by key, and in a text passage by passage.
+   */
+  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<ProposalChanges>;
+  /**
+   * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
+   * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
+   * meanwhile, the later answer counts.
+   */
+  reverted(id: string, docs: ProposalArtifact['docs'], tidy?: (stored: ProposalArtifact['docs']) => ProposalArtifact['docs']): Promise<boolean | null>;
   /** Whether control `control` of proposal `id` means anything with the controls at `inputs` (its `when`, and that of the one it names). */
   isEnabled(id: string, control: string, inputs: ProposalInputs): boolean;
   /** Stops whatever still runs for `id` (its panel closed). */

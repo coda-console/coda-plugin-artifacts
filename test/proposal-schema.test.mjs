@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
-import { LIMITS, checkProposal, checkWrites, coerceInputs, defaultInputs, isEnabled } from '../plugin/lib/proposal/schema.mjs';
+import { LIMITS, checkProposal, checkWrites, coerceInputs, defaultInputs, isEnabled, otherValues, readInputs } from '../plugin/lib/proposal/schema.mjs';
 import { PLUGIN } from './support/mock-coda.mjs';
 
 const slider = { id: 'gap', kind: 'slider', label: '间距', min: 0, max: 80, value: 18 };
@@ -205,4 +205,43 @@ test('color 的一项可以是「保持现在的颜色」，最多一项', () =>
   assert.deepEqual(checkProposal(checked), checked);
   refused(make({ controls: [{ ...color, swatches: [color.swatches[0], { value: 'blue', label: '蓝', asIs: 'yes' }] }] }), /^controls\[0\]\.swatches\[1\]\.asIs：应为 true 或 false/);
   refused(make({ controls: [{ ...color, swatches: [color.swatches[0], { value: 'blue', label: '蓝', asIs: true }] }] }), /只能有一项/);
+});
+
+test('start：和 compute 一样核对，两段大小合着算；没有 compute 也能带', () => {
+  const controls = [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 10, value: 1 }];
+  const whole = { title: 't', controls, compute: '() => []', start: ' () => ({}); ' };
+  assert.equal(checkProposal(whole).start, '() => ({})');
+  assert.equal('start' in checkProposal({ title: 't', controls, compute: '() => []' }), false);
+  const choice = [{ id: 'k', kind: 'choice', label: '挑', value: 'a', options: [{ value: 'a', label: '甲', writes: [] }, { value: 'b', label: '乙', writes: [] }] }];
+  assert.equal(checkProposal({ title: 't', controls: choice, start: '() => ({ k: "b" })' }).start, '() => ({ k: "b" })');
+  for (const [start, pattern] of [['', /start.*源码/], ['async () => ({})', /start.*async/], ['() => import("x")', /import/], ['() => {', /start.*语法/]]) {
+    assert.throws(() => checkProposal({ ...whole, start }), pattern, start);
+  }
+  const big = `() => ${JSON.stringify('x'.repeat(30 * 1024))}`;
+  assert.throws(() => checkProposal({ ...whole, compute: big, start: big }), /compute 和 start 一共/);
+  assert.equal(checkProposal({ ...whole, start: big }).start, big);
+});
+
+test('start 交回的值按控件的规矩收：超范围夹进来，不认识的、类型不对的、没这个选项的不要；换一下试试的值都和现在不一样', () => {
+  const proposal = checkProposal({
+    title: 't',
+    compute: '() => []',
+    controls: [
+      { id: 'n', kind: 'slider', label: '数', min: 0, max: 10, value: 1 },
+      { id: 'on', kind: 'toggle', label: '开' },
+      { id: 'k', kind: 'choice', label: '挑', value: 'a', options: [{ value: 'a', label: '甲' }, { value: 'b', label: '乙' }] },
+      { id: 'p', kind: 'pad', label: '位', x: { ends: ['左', '右'] }, y: { ends: ['上', '下'] }, value: { x: 0, y: 0 } },
+      { id: 's', kind: 'text', label: '字', maxLength: 3 },
+    ],
+  });
+  assert.deepEqual(readInputs(proposal, { n: 99, on: true, k: 'b', p: { x: 2, y: 0.5 }, s: '很长很长', junk: 1 }), { n: 10, on: true, k: 'b', p: { x: 1, y: 0.5 }, s: '很长很' });
+  assert.deepEqual(readInputs(proposal, { n: '3', on: 1, k: 'c', p: { x: 1 }, s: 2 }), {});
+  assert.throws(() => readInputs(proposal, null), /一个对象/);
+  const inputs = coerceInputs(proposal, { n: 1, p: { x: 0.2, y: 0.9 } });
+  for (const { id } of proposal.controls) {
+    const found = otherValues(proposal, id, inputs, inputs);
+    assert.ok(found.length >= 1 && found.length <= 2, id);
+    for (const value of found) assert.notDeepEqual(value, inputs[id], id);
+  }
+  assert.deepEqual(otherValues(proposal, 'n', inputs, { ...inputs, n: 4 }), [4, 10]);
 });

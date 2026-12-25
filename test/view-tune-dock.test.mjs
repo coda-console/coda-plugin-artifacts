@@ -172,7 +172,7 @@ test('这个宿主没有面板：不摆「调整」；清单还没读到：按�
   assert.deepEqual([loading.chrome.counts, loading.dock.body()], [{ count: 0, fresh: false }, { kind: 'loading' }]);
 });
 
-test('内容变过没有：没动过内容、人在拨时不算；内容每变一次算一次', async () => {
+test('内容变过没有：没动过内容时不算；内容每变一次算一次；拨过控件照样算，按着滑杆时等松手', async () => {
   const { source, dock, chrome } = setup({ proposals: [proposal('p1', 't1', 1)], threads: [thread('t1')] });
   chrome.set('tune');
   await tick();
@@ -191,7 +191,15 @@ test('内容变过没有：没动过内容、人在拨时不算；内容每变�
   source.world.content = {};
   source.changed();
   await tick();
-  assert.equal(source.asked, 1);
+  assert.equal(source.asked, 2);
+  dock.hold(true);
+  source.world.content = {};
+  source.changed();
+  await tick();
+  assert.equal(source.asked, 2);
+  dock.hold(false);
+  await tick();
+  assert.equal(source.asked, 3);
 });
 
 test('按住滑杆时外框不藏界面，面板也知道；拨、采纳、还原交给开着的那一块', () => {

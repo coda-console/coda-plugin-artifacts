@@ -234,3 +234,41 @@ test('批注时间显示中文，贴纸分类和提示都有中文名，按原�
   assert.equal(stickerLabel({ art: 'icon-thumbs-up', glyph: '👍' }), '点赞');
   assert.equal(stickerLabel({ glyph: '🪴' }), '🪴');
 });
+
+// 传输层说这一批一次请求都没发出去（neverSent）：不算结果不明，退回普通待发，改回去就抵掉了。
+test('一次请求都没发出去的批退回待发：改一处再改回去，待发归零、不再写', async (t) => {
+  const initial = { 'elements/a': { x: 1 } };
+  const store = fakeStore(initial);
+  const live = await liveStore(t, store, initial);
+  store.answer = () => Promise.reject(Object.assign(new Error('已停止同步'), { code: 'unavailable', neverSent: true }));
+  live.commit({ 'elements/a': { x: 2 } });
+  await live.flush();
+  assert.equal(store.writes.length, 1);
+  live.commit(initial);
+  live.getSnapshot();
+  await live.flush();
+  assert.equal(live.getSnapshot().pending, 0);
+  assert.equal(store.writes.length, 1, '没有要写的了');
+});
+
+test('发出去过没得到回答的批照旧原样再交：改回去抵不掉它，重发时说没发出去也一样', async (t) => {
+  const initial = { 'elements/a': { x: 1 } };
+  const store = fakeStore(initial);
+  const live = await liveStore(t, store, initial);
+  let marked = false;
+  store.answer = () => Promise.reject(Object.assign(new Error('连不上'), { code: 'unavailable', ...(marked ? { neverSent: true } : {}) }));
+  live.commit({ 'elements/a': { x: 2 } });
+  await live.flush();
+  marked = true;
+  live.retry();
+  await waitFor(() => store.writes.length === 2, '原样再交了一次');
+  live.commit(initial);
+  live.getSnapshot();
+  await live.flush();
+  assert.equal(live.getSnapshot().pending, 1);
+  assert.ok(store.writes.every((writes) => writes === store.writes[0]), '一直是同一批');
+  store.answer = null;
+  live.retry();
+  await waitFor(() => live.getSnapshot().pending === 0, '那一批交上、改回去的也交上');
+  assert.deepEqual(store.writes.at(-1), [{ op: 'update', path: 'elements/a', patch: { x: 1 } }]);
+});

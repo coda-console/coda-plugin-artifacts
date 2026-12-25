@@ -16,6 +16,7 @@
 //   链上任何一环不在、读不懂、成了环，或对不上哈希，都按「内容读不了」（bad_file）处理。套差异的做法在这里，不在格式里：
 //   以后格式换了算差异的办法，已经存下的照样读得出来。
 //   隔一段存一份全文：链长超过 MAX_CHAIN，或链上的差异加起来超过了全文的大小，或这一次的差异超过全文的一半，就存全文。
+import { parseJson } from './json.mjs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
@@ -139,7 +140,7 @@ export function blobStore(state, id) {
   async function readDelta(hash) {
     const raw = await readFile(pathOf(hash) + DELTA, 'utf8').catch(absent);
     if (raw === null) return null;
-    const delta = JSON.parse(raw);
+    const delta = parseJson(raw);
     if (!HASH.test(delta?.base) || !Array.isArray(delta.splices)) throw new Error('差异的写法不对');
     return delta;
   }

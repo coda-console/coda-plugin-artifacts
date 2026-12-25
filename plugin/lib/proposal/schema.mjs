@@ -3,7 +3,7 @@
 import { BufferError } from '../errors.mjs';
 import { oneLine } from '../text.mjs';
 import { sourceProblem } from './source.mjs';
-import { entriesOf, isPlainObject, utf8Bytes } from './values.mjs';
+import { entriesOf, equal, isPlainObject, utf8Bytes } from './values.mjs';
 
 export const LIMITS = Object.freeze({
   computeBytes: 48 * 1024, // compute 的大小：文字面板里大半是预先写好的话
@@ -131,6 +131,8 @@ const CONTROLS = {
       };
     },
     coerce: (control, input) => (isNumber(input) ? clamp(input, control.min, control.max) : control.value),
+    reads: (control, input) => isNumber(input),
+    others: (control, value) => [value - control.min > control.max - value ? control.min : control.max],
   },
   pad: {
     keys: ['x', 'y', 'value'],
@@ -152,6 +154,8 @@ const CONTROLS = {
       const part = (name) => (isPlainObject(input) && isNumber(input[name]) ? clamp(input[name], 0, 1) : control.value[name]);
       return { x: part('x'), y: part('y') };
     },
+    reads: (control, input) => isPlainObject(input) && isNumber(input.x) && isNumber(input.y),
+    others: (control, value) => [{ x: value.x > 0.5 ? 0 : 1, y: value.y > 0.5 ? 0 : 1 }],
   },
   choice: {
     keys: ['options', 'look', 'value'],
@@ -174,6 +178,8 @@ const CONTROLS = {
       return { options, ...(control.look === undefined ? {} : { look: control.look }), value: control.value };
     },
     coerce: (control, input) => (control.options.some((option) => option.value === input) ? input : control.value),
+    reads: (control, input) => control.options.some((option) => option.value === input),
+    others: (control, value) => [control.options.find((option) => option.value !== value)?.value],
   },
   toggle: {
     keys: ['value'],
@@ -182,6 +188,8 @@ const CONTROLS = {
       return { value: control.value ?? false };
     },
     coerce: (control, input) => (typeof input === 'boolean' ? input : control.value),
+    reads: (control, input) => typeof input === 'boolean',
+    others: (control, value) => [!value],
   },
   stepper: {
     keys: ['min', 'max', 'step', 'value'],
@@ -192,6 +200,8 @@ const CONTROLS = {
       return { min, max, step, value };
     },
     coerce: (control, input) => (isNumber(input) ? clamp(Math.round(input), control.min, control.max) : control.value),
+    reads: (control, input) => isNumber(input),
+    others: (control, value) => [value - control.min > control.max - value ? control.min : control.max],
   },
   color: {
     keys: ['swatches', 'value'],
@@ -209,6 +219,8 @@ const CONTROLS = {
       return { swatches, value: control.value };
     },
     coerce: (control, input) => (control.swatches.some((swatch) => swatch.value === input) ? input : control.value),
+    reads: (control, input) => control.swatches.some((swatch) => swatch.value === input),
+    others: (control, value) => [control.swatches.find((swatch) => swatch.value !== value)?.value],
   },
   text: {
     keys: ['maxLength', 'placeholder', 'value'],
@@ -231,6 +243,8 @@ const CONTROLS = {
       }
       return cut;
     },
+    reads: (control, input) => typeof input === 'string',
+    others: (control, value) => [value === '' ? 'x' : ''],
   },
   seed: {
     keys: ['value'],
@@ -240,6 +254,8 @@ const CONTROLS = {
       return { value };
     },
     coerce: (control, input) => (isNumber(input) ? clamp(Math.round(input), 0, MAX_SEED) : control.value),
+    reads: (control, input) => isNumber(input),
+    others: (control, value) => [value === 0 ? 1 : value - 1],
   },
 };
 
@@ -303,37 +319,40 @@ function checkConditions(controls) {
 
 // 语法核对：CreateDynamicFunction 只编译不执行，而且函数体单独解析，写不出能在这里跑起来的代码。
 // 页面的内容安全策略不让动态编译时（EvalError）跳过：那不是语法错，Worker 里装入时还会报。
-function checkSyntax(source) {
+function checkSyntax(source, name, example) {
   try {
     new Function(`return (${source}\n)`); // eslint-disable-line no-new-func
   } catch (error) {
-    if (error.name === 'SyntaxError') fail('compute', `语法错误：${error.message}（应是一个函数表达式，如 "function (inputs, artifact, kit) { return []; }"）`);
+    if (error.name === 'SyntaxError') fail(name, `语法错误：${error.message}（应是一个函数表达式，如 "${example}"）`);
     if (error.name !== 'EvalError') throw error;
   }
 }
 
-function checkCompute(input) {
-  if (typeof input !== 'string' || input.trim() === '') fail('compute', '应为一段函数的源码（字符串）');
-  if (utf8Bytes(input) > LIMITS.computeBytes) fail('compute', `最大 ${LIMITS.computeBytes} 字节`);
+// compute 和 start 是同一套规矩：一段函数的源码。`limit`：这一段还能有多大（两段合着算）。
+function checkSource(input, name, example, limit = LIMITS.computeBytes) {
+  if (typeof input !== 'string' || input.trim() === '') fail(name, '应为一段函数的源码（字符串）');
+  if (utf8Bytes(input) > limit) fail(name, limit === LIMITS.computeBytes ? `最大 ${LIMITS.computeBytes} 字节` : `compute 和 start 一共最大 ${LIMITS.computeBytes} 字节`);
   const source = input.trim().replace(/[\s;]+$/, '');
-  if (/^async\b/.test(source)) fail('compute', '要直接回答改动，不能是 async 函数');
-  if (sourceProblem(source)) fail('compute', sourceProblem(source));
-  checkSyntax(source);
+  if (/^async\b/.test(source)) fail(name, '要直接回答结果，不能是 async 函数');
+  if (sourceProblem(source)) fail(name, sourceProblem(source));
+  checkSyntax(source, name, example);
   return source;
 }
 
 /**
- * 核对并补全一个方案 { title, controls, compute?, presets? }：回答补全后的一份（presets 总是数组，没有 compute 时不带这个键）。
+ * 核对并补全一个方案 { title, controls, compute?, start?, presets? }：回答补全后的一份（presets 总是数组，没有 compute、start 时不带那个键）。
  * 不对抛 BufferError('invalid')，写明哪一处。
  */
 export function checkProposal(input) {
   object(input, '方案');
-  onlyKeys(input, ['title', 'controls', 'compute', 'presets'], '方案');
+  onlyKeys(input, ['title', 'controls', 'compute', 'start', 'presets'], '方案');
   const title = words(input.title, 'title', 100);
   const ids = new Set();
   const controls = list(input.controls, 'controls', 1, LIMITS.controls).map((control, index) => checkControl(control, index, ids));
   checkConditions(controls);
-  const compute = input.compute === undefined || input.compute === null ? undefined : checkCompute(input.compute);
+  const compute = input.compute === undefined || input.compute === null ? undefined : checkSource(input.compute, 'compute', 'function (inputs, artifact, kit) { return []; }');
+  const start = input.start === undefined || input.start === null ? undefined
+    : checkSource(input.start, 'start', 'function (artifact, kit) { return {}; }', LIMITS.computeBytes - (compute === undefined ? 0 : utf8Bytes(compute)));
   if (compute === undefined) {
     if (controls.length !== 1 || controls[0].kind !== 'choice') fail('compute', '没有 compute 时，控件要恰好是一个 choice');
     const bare = controls[0].options.findIndex((option) => option.writes === undefined);
@@ -349,7 +368,7 @@ export function checkProposal(input) {
     onlyKeys(preset, ['label', 'inputs'], where);
     return { label: words(preset.label, `${where}.label`, 20), inputs: coerceInputs({ controls }, object(preset.inputs, `${where}.inputs`)) };
   });
-  const proposal = { title, controls, ...(compute === undefined ? {} : { compute }), presets };
+  const proposal = { title, controls, ...(compute === undefined ? {} : { compute }), ...(start === undefined ? {} : { start }), presets };
   const bytes = utf8Bytes(JSON.stringify(proposal));
   if (bytes > LIMITS.proposalBytes) fail('方案', `一共 ${bytes} 字节，最大 ${LIMITS.proposalBytes}`);
   return proposal;
@@ -389,4 +408,28 @@ export function defaultInputs(proposal) {
 export function coerceInputs(proposal, inputs) {
   const given = isPlainObject(inputs) ? inputs : {};
   return Object.fromEntries(proposal.controls.map((control) => [control.id, CONTROLS[control.kind].coerce(control, has(given, control.id) ? given[control.id] : undefined)]));
+}
+
+/**
+ * `start` 交回的东西收拢成 { 控件编号: 值 }：超范围的夹进来；编号不认识的、类型不对的、选项不存在的不要（那个控件照 `value`，或照采纳过的）。
+ * 回答里只有认下的那几个。`given` 不是对象抛 BufferError('invalid')。
+ */
+export function readInputs(proposal, given) {
+  if (!isPlainObject(given)) fail('start', '要回答一个对象 { 控件编号: 值 }');
+  return Object.fromEntries(proposal.controls.flatMap((control) => {
+    const kind = CONTROLS[control.kind];
+    return has(given, control.id) && kind.reads(control, given[control.id]) ? [[control.id, kind.coerce(control, given[control.id])]] : [];
+  }));
+}
+
+/**
+ * 拨过的控件 `id` 换一下试试的取值（最多两个，都和 `inputs` 里的不一样）：`rest` 里停着的那个，和离得最远的那个。
+ * 视图拿它看哪几处的结果跟着这个控件变（lib/proposal/reach.mjs）。
+ */
+export function otherValues(proposal, id, inputs, rest) {
+  const control = proposal.controls.find((one) => one.id === id);
+  if (!control) return [];
+  const value = inputs[id];
+  const found = [rest[id], ...CONTROLS[control.kind].others(control, value)].filter((other) => other !== undefined);
+  return found.filter((other, index) => !equal(other, value) && found.findIndex((one) => equal(one, other)) === index);
 }

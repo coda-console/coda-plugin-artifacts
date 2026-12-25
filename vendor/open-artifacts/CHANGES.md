@@ -8,6 +8,19 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：白板上几处点了没用的东西
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts`、`services/session.ts`、`elements/links.ts`、`ui/LinkCard.tsx` | 网页链接经宿主的 `links` 能力交给系统浏览器，打不开时弹「打不开这个链接」和原因；原来走 `window.open`，真客户端里点了没反应。元素的「复制链接」只拷 `#element=<编号>`；原来拷出的是视图的内部地址。 |
+| `ui/src/link-card-view.tsx`、`ui/src/index.ts` | 删掉整份 `link-card-view.tsx`（上游富文本里的链接卡和只读链接卡）和它的再导出：没有地方用它，里面的打开链接还走 `window.open`。 |
+| `whiteboard-editor/src/lib/media.ts`、`services/files.ts`、`chrome/act.ts` | 没有上传能力，选文件框、拖入、粘贴不再收视频，拖、贴进来时说「白板放不了视频」。 |
+| `whiteboard-editor/src/elements/{MediaViews.tsx,elements.css}`、`chrome/{selection,facts,read,tools,blocks,draws,icons}.ts(x)`、`chrome/tools.css`、`services/{keyboard,announce}.ts`、`tools/select.ts`、`state/reset.ts` | 文件里已有的视频元素只画封面和「视频放不了」，元素照旧留着；去掉播放键、进度和声音、按键播放。 |
+| `whiteboard-editor/src/ui/VideoControls.tsx`、`elements/video-playback.ts`（删） | 只服务于视频播放。 |
+| `whiteboard-editor/src/ui/{StickerGlyph,StickerPicker}.tsx`、`styles.css`、`lib/noto-emoji.ts`（删） | 表情贴纸直接画系统表情；原来每个先去外网取图，被拦下再退回。 |
+
 ## 2026-12-25：文件不在了时不恢复一段
 
 路径相对 `packages/`。
@@ -770,3 +783,64 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/collab/TuneDock.tsx` | 焦点晚一帧才跟到面板上；画得慢的时候，人可能已经点进里面的滑杆、输入框，再把焦点拿走，接着按的键、打的字就没处去了。现在焦点已经在面板里面就不动它。 |
+
+## 2026-12-25：看旧版本时，跟着走的贴纸不再算不一样
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/old-version.ts` | 别人把贴着的那一张挪开后，页面过一两秒会把跟着走的贴纸写进文件，这张没人动过的贴纸于是出现在「和现在比」里，单独恢复它又会被页面写回去。现在把旧版本上的贴纸照同样的规则放到现在的那一张上，对得上就不算；人在卡片上挪过它、贴着的那一张没了，照旧算。人自己拖着卡片走、贴纸跟着的，也一样不算了。 |
+
+## 2026-12-25：可调面板的控件照现在的内容停、撤掉的采纳当没采纳过
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
+| `editor-kit/src/tune/body.ts`、`tune/dock.ts` | 停着的取值跟内容走；撤掉的采纳不写「上次采纳」。「内容变过」在拨过控件以后照样算，按着滑杆时等松手。 |
+| `runtime/src/capabilities.ts` | `Proposal.start`；`ProposalsCapability` 加 `measure`、`others`、`only`、`reverted`，`compute` 多可选的 `quiet`。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts`、`chrome/tune.tsx`、`markdown-editor/src/panel.ts` | 记下人拨的是哪个控件；内容变了看一遍哪些采纳撤掉了。 |
+
+## 2026-12-25：文档换到别的文件再回来，停在读到的地方
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/whereabouts.ts`（新增）、`markdown-editor/src/document.tsx`、`markdown-editor/src/main.ts` | 关掉一份时记下眼前头一行写着什么、在多高，再打开时摆回那里（原来每次都回到最顶上）；离开时上面多了少了几行，跟着那一行的字走。只记在这一页里，整页重新载入从头看起。 |
+
+## 2026-12-25：没收到回答的那一批，原样再交，不拆回待发
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。它等着再交时不发新的批，之后的改动排在它后面（`flush` 有新改动在等时马上再交它，新的批紧跟着交给传输层；`retry` 也催）。要求传输层按交来的先后发：一批没送成时，跟在它后面、还没发的几批以带 `held` 的错误交回，引擎并回待发。一个请求都没发出去的批（停了同步、排队时就过了时限、不让发了；传输层在错误上标 `neverSent`）不算结果不明，同样拆回待发，改回去就抵掉。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
+| `live-store/src/transport.ts`、`runtime/src/capabilities.ts` | `write` 加第二个参数 `again`：这个数组交过、没有答复；能认出来的存储不能写两遍。 |
+| `whiteboard-editor/src/services/sync.ts` | 把 `again` 传给 `db.write`。 |
+
+## 2026-12-25：收起、换文件，都回到人自己最后停的地方
+
+路径相对 `packages/markdown-editor/src/`。人自己滚过、打过字之后，之前记的就作废。
+
+| 文件 | 改动 |
+| --- | --- |
+| `borrow.ts` | 新增文件：「调整」面板和批注气泡把正文带到眼前记在同一笔账上。原来两边各记各的：气泡认像素（别人在上面插几行就不回去了），人滚走后又点开一条再收起会回到最早那处；面板在人滚过又带一回以后停在带到的地方；先收面板、后收气泡停在面板带到的地方。现在都回人停的那处，认字。开着两样时先收一样，另一样还看着它那段字，最后一样收起才回。 |
+| `visit.ts` | 只剩等尺寸稳了再带、收起时等几帧两件事，记账交给 `borrow.ts`。 |
+| `remarks.ts` | 气泡带正文、收起回原处改用同一笔账；让出地方时浏览器夹回的那一点不算人滚的。 |
+| `whereabouts.ts` | 离开时记哪一处、回来摆回去收进 `depart`、`arrive`。只问记下的那一处在哪，不滚回去再看。 |
+| `sheet.ts` | 记下的一处多答一句 `where`；正好在那一行头上插几行时认原来那几个字。`spot()` 没有用处了，删掉。 |
+| `preview.ts`、`block-mark.ts`（新增） | 记下的一块跟过正文改动的话，重画掉了按正文位置再认（原来别人一改就认不出、不回去）；没跟过改动的照旧。同样多答 `where`，删掉 `spot()`。 |
+| `steady.ts` | 「最顶上」那一处挪出来给 `borrow.ts` 共用。 |
+| `document.tsx`、`tune.tsx`、`tuning.ts` | 接线。预览重画前后跟账本说一声；批注卡片里头的滚动不算人滚了正文。 |
+
+## 2026-12-25：弹提示条、批注气泡长高时不再记一条没有来源的「Script error.」
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `ui/src/toast-fit.ts`、`ui/src/layout.tsx` | 提示条限高要看尺寸变化，改成下一帧才开始看（`watchSizes`）。原来组件库在自己的尺寸回调里量完提示条当场重画，限高的钩子跟着在回调里重跑、开始看新元素，浏览器这一帧派不到，报尺寸观察循环。客户端里视图的来源不透明，这一条只剩「Script error.」，错误收集器滤不掉，诊断里记成「未捕获的错误」。 |
+| `markdown-editor/src/card-height.ts`（新增）、`RemarksView.tsx` | 手机上批注气泡长高时同样会报一次：量到高度的回调里正文马上改让出的地方，层级更浅的正文这一帧派不到。改成下一帧再告诉正文（头一次仍当场告诉）。 |

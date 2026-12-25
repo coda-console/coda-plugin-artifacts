@@ -69,11 +69,11 @@ class Element extends EventTarget {
   }
   querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
 }
-globalThis.document = {
+globalThis.document = Object.assign(new EventTarget(), {
   createElement: (tag) => new Element(tag),
   createElementNS: (_, tag) => new Element(tag),
   createTextNode: () => new Element('#text'),
-};
+});
 const observers = new Set();
 globalThis.ResizeObserver = class {
   nodes = new Set();

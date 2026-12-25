@@ -219,7 +219,7 @@
             "result": { "type": "object" }
           },
           "propose": {
-            "description": "给人可调面板，点采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个。kind：slider、pad、choice、toggle、stepper、color、text、seed。试过的文件交 proposalFile、computeFile，代替 title 起的四项。写法见 board、markdown 技能的 references/tweak-panel.md。",
+            "description": "给人可调面板，点采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个。kind：slider、pad、choice、toggle、stepper、color、text、seed。控件管的是量得出来的东西就带 start。试过的文件交 proposalFile、computeFile、startFile，代替直接给。写法见 board、markdown 技能的 references/tweak-panel.md。",
             "input": {
               "type": "object",
               "properties": {
@@ -230,9 +230,11 @@
                 "title": { "type": "string" },
                 "controls": { "type": "array" },
                 "compute": { "type": "string" },
+                "start": { "type": "string" },
                 "presets": { "type": "array" },
                 "proposalFile": { "type": "string" },
-                "computeFile": { "type": "string" }
+                "computeFile": { "type": "string" },
+                "startFile": { "type": "string" }
               },
               "required": ["file"],
               "additionalProperties": false

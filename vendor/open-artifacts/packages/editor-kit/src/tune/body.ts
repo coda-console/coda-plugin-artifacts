@@ -5,7 +5,7 @@
  */
 import type { CommentThread, PanelShelf, Proposal, ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
 import { adoptedWords } from '../collab/tune-words.ts';
-import { defaultsOf, movedSince, sameJson, type PanelState } from '../proposals.ts';
+import { defaultsOf, movedSince, restOf, sameJson, type PanelState } from '../proposals.ts';
 
 /** 「请助手照现在的重做」走到哪了。 */
 export type Redo = 'idle' | 'sending' | 'sent' | 'failed';
@@ -49,6 +49,7 @@ export interface PanelBodyInput {
   stands: boolean;
   /**
    * 用停着的取值（`restOf`：采纳过的或默认的，不是人拨到一半的）在现在的内容上算一次，有没有改动。`null`：还没算出来。
+   * 跟着内容走的面板（带 `start` 的）总是没有。
    * 有改动还不够说「变过了」：默认取值本来就会改内容的面板刚给时也算得出改动。
    */
   restChanges: boolean | null;
@@ -68,7 +69,7 @@ export function fromWords(thread: CommentThread | undefined): string {
 }
 
 export function panelBody({ proposal, thread, state, stands, restChanges, version, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
-  const rest = { ...defaultsOf(proposal), ...state.adopted };
+  const rest = restOf(proposal, state.adopted, state.measured);
   const atRest = proposal.controls.every((control) => sameJson(state.inputs[control.id], rest[control.id]));
   const words = (): string => {
     const inputs = state.last?.inputs ?? {};
@@ -77,14 +78,16 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     return adoptedWords(proposal.controls.filter((control) => enabled(control.id, { ...defaultsOf(proposal), ...inputs })), inputs);
   };
   const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
-  const settled = state.last !== null && !state.dirty && !state.busy && atRest;
+  // Undone: as if it never were.
+  const last = state.revoked ? null : state.last;
+  const settled = last !== null && !state.dirty && !state.busy && atRest;
   const adopted = settled && stands && !state.problem && state.unsure === 0 ? words() : null;
   const note = ((): PanelBody['note'] => {
     if (state.problem) return { text: state.problem, tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
     const said = [state.news, locked].filter(Boolean).join('；');
     if (said) return { text: said };
-    if (adopted !== null || !state.last || state.dirty) return null;
+    if (adopted !== null || !last || state.dirty) return null;
     return { text: ['上次采纳', words()].filter(Boolean).join(' · ') };
   })();
   return {

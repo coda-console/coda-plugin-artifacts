@@ -43,8 +43,6 @@ export interface Facts {
   links: readonly LinkFact[];
   /** 有标题的分区，按读的先后。 */
   sections: readonly { id: ElementId; title: string }[];
-  /** 正在播放的视频。 */
-  playing: ElementId | null;
   undo: boolean;
   redo: boolean;
   editable: boolean;
@@ -98,7 +96,6 @@ export type Do =
   | { do: 'layer'; action: LayerAction }
   | { do: 'edit'; id: ElementId }
   | { do: 'crop'; id: ElementId }
-  | { do: 'play'; id: ElementId }
   | { do: 'open-link'; href: string }
   | { do: 'copy-link'; id: ElementId }
   | { do: 'tidy' | 'group' | 'ungroup' | 'duplicate' | 'delete' | 'lock' | 'cut' | 'copy' | 'zoom-selection' | 'panel' }
@@ -116,7 +113,6 @@ export interface Draws {
   stickers(): Mount;
   /** 拿一种新颜色，加进大家共用的。 */
   mix(): Mount;
-  scrub(id: ElementId): Mount;
   /** 一张图的各层；`at` 是指着哪，那里的几层排前面。 */
   layers(at: Point | null): Mount;
 }
@@ -138,8 +134,8 @@ export function whatIs(element: BoardElement): What {
 }
 
 export interface Look {
-  /** one 一样；many 几样；typing 在便签、形状、文字里打字；cell 在表格的一格里打字；layer 图里的一层；watch 只能看的人选中一段视频。 */
-  mode: 'one' | 'many' | 'typing' | 'cell' | 'layer' | 'watch';
+  /** one 一样；many 几样；typing 在便签、形状、文字里打字；cell 在表格的一格里打字；layer 图里的一层。 */
+  mode: 'one' | 'many' | 'typing' | 'cell' | 'layer';
   /** 选中的全部，照画面上的先后。 */
   all: readonly BoardElement[];
   /** 改得动的那些；全锁着时是全部。 */
@@ -174,7 +170,7 @@ export function barLook(facts: Facts): Look | null {
   if (all.length === 0 || facts.busy) return null;
   const { editing } = facts;
   const [first] = all;
-  if (!facts.editable) return all.length === 1 && whatIs(first!) === 'video' && editing === null && facts.tool.tool === 'select' ? lookOf(facts, all, 'watch') : null;
+  if (!facts.editable) return null;
   if (editing !== null) {
     if (editing.kind === 'arrow-label' || all.length !== 1 || first!.id !== editing.id || !selectionChromeFor(first!.type, 'typing', { tool: facts.tool.tool }).bar) return null;
     if (editing.kind === 'cell') return lookOf(facts, all, 'cell', { table: editing.id, row: editing.row, col: editing.col });

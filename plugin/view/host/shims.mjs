@@ -6,6 +6,8 @@
 //   Chrome 同步抛 SecurityError），blob 地址的经典 Worker 都起得来（blob 模块 Worker 在 Chrome 里不行）。
 //   编辑器的 Worker 脚本都是单文件经典脚本，所以先取到内容，用 blob 地址的经典 Worker 起。
 
+import { said } from './errors.mjs';
+import { forReport } from './report-words.mjs';
 import { unsent } from './unsent.mjs';
 
 /** 编辑器存草稿的键怎么开头（vendor/…/editor-kit/src/collab/comments.ts 的 localDrafts）。 */
@@ -48,7 +50,6 @@ export function draftStorage(words, items = memoryStorage()) {
   };
 }
 
-const describe = (error) => `${error?.name ?? 'Error'}: ${error?.message ?? error}`;
 
 function probeStorage(name) {
   try {
@@ -57,7 +58,7 @@ function probeStorage(name) {
     storage.removeItem('coda-artifacts-probe');
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: describe(error) };
+    return { ok: false, error: forReport(error) };
   }
 }
 
@@ -68,7 +69,7 @@ function shimStorage(trace, name, make = memoryStorage) {
     Object.defineProperty(window, name, { value: make(), configurable: true, enumerable: true });
     trace.shims.push(`${name}：内存实现`);
   } catch (error) {
-    trace.shims.push(`${name}：垫不上（${describe(error)}）`);
+    trace.shims.push(`${name}：垫不上（${forReport(error)}）`);
   }
 }
 
@@ -86,7 +87,7 @@ export async function installWorkers(trace, list) {
   trace.workerScripts = new Map(await Promise.all(files.map(async (file) => {
     const href = new URL(file, list).href;
     const response = await fetch(href);
-    if (!response.ok) throw new Error(`取不到 Worker 脚本 ${href}：HTTP ${response.status}`);
+    if (!response.ok) throw said(`取不到 Worker 脚本 ${href}：HTTP ${response.status}`);
     return [href, await response.blob()];
   })));
   const blobs = new Map([...trace.workerScripts].map(([href, script]) => [href, URL.createObjectURL(script)]));
@@ -101,11 +102,11 @@ export async function installWorkers(trace, list) {
       worker = blob ? new NativeWorker(blob, classic) : new NativeWorker(url, options);
     } catch (error) {
       // 构造同步抛错（Chrome 对插件文件地址就这样）也是启动出错：先记下，再照原样抛给调用方。
-      record.error = `构造时抛错：${describe(error)}`;
+      record.error = `构造时抛错：${forReport(error)}`;
       throw error;
     }
     worker.addEventListener('message', () => { record.messages += 1; });
-    worker.addEventListener('error', (event) => { record.error = event.message || '加载或运行出错'; });
+    worker.addEventListener('error', (event) => { record.error = forReport(event); });
     return worker;
   }
   Worker.prototype = NativeWorker.prototype;

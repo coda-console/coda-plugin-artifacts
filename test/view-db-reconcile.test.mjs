@@ -38,7 +38,8 @@ async function editorOn(t, db) {
 const reached = (check, ms = 3000) => waitFor(check, '', ms).then(() => true, () => false);
 
 // 0.1.2 第 3 块 #2：一批写结果不明（模块其实收下了），之后人撤销了：原来编辑器以为模块还是旧值，栏上「已保存」，文件和视图不一致。
-test('写入结果不明而模块收下了，随后撤销：对账前栏上在核对、不是「已保存」；对账后视图以模块为准、和文件一致，栏上回到「已保存」', { timeout: 15_000 }, async (t) => {
+// 那时的做法是对账后以模块为准（人撤销的那一步没了）；现在那批写过的字段接着写，以人最后一步为准。
+test('写入结果不明而模块收下了，随后撤销：对账前栏上在核对、不是「已保存」；撤销照样写进去，视图和文件一致，栏上回到「已保存」', { timeout: 15_000 }, async (t) => {
   const { db, net, buffer, id, reported, file, agent } = await start(t, { writeDelayMs: 40, attemptMs: 1000, limitMs: 600 });
   const live = await editorOn(t, db);
   const before = live.value()['elements/e3'];
@@ -55,10 +56,8 @@ test('写入结果不明而模块收下了，随后撤销：对账前栏上在�
   await live.flush(); // 那批以 unavailable 失败、编辑器排好重试时落定
   net.failWrites = 0;
   assert.equal((await docOf(buffer, id, 'elements/e3')).text, '改的', '模块其实收下了');
-  // 编辑器重试之前（最早 300 毫秒后）人撤销了：编辑器没有要送的了。
+  // 编辑器重试之前（最早 300 毫秒后）人撤销了：和手里那份一样，可模块可能已经是「改的」，这一步照样要送。
   live.commit({ ...live.value(), 'elements/e3': before });
-  await live.flush();
-  assert.equal(live.getSnapshot().pending, 0);
   assert.equal(live.value()['elements/e3'].text, before.text);
   const checking = barOf(reported, live);
   assert.doesNotMatch(checking, /已保存/);
@@ -66,12 +65,14 @@ test('写入结果不明而模块收下了，随后撤销：对账前栏上在�
   // agent 随后改了别处，编辑器听到了：对账的快照不比编辑器听到的新，光说「重读」它不会重读，要靠带上的 e3 的值。
   await agent('elements/e4', 'agent 改的');
   assert.ok(await reached(() => live.value()['elements/e4'].text === 'agent 改的'), '编辑器听到 agent 的改动');
-  // 放行对账：编辑器以模块的内容为准，视图回到「改的」，和模块、文件一致。
+  // 放行对账：撤销那一步写进模块，视图不往回跳，和模块、文件一致。
   release();
-  assert.ok(await reached(() => live.value()['elements/e3'].text === '改的'), `对账后视图仍是 ${live.value()['elements/e3'].text}`);
+  await live.flush();
+  assert.ok(await reached(async () => (await docOf(buffer, id, 'elements/e3')).text === before.text), '撤销写进了模块');
   assert.deepEqual(live.value()['elements/e3'], await docOf(buffer, id, 'elements/e3'));
   assert.ok(await reached(() => barOf(reported, live) === '已保存'), `栏上：${barOf(reported, live)}`);
-  assert.match(await readFile(file, 'utf8'), /改的/);
+  await buffer.flush(id);
+  assert.doesNotMatch(await readFile(file, 'utf8'), /"改的"/);
 });
 
 test('对账请求一直不回答：每次到时限就中止、退避后另发一次；关闭视图后中止在途的、不再发', { timeout: 15_000 }, async (t) => {
@@ -354,7 +355,7 @@ test('对账时模块回答 not_found：外壳收到 gone（和事件流收到�
   assert.ok(await reached(() => reported.some((event) => event.type === 'gone')), '对账收到 not_found 后没有交 gone');
   const gone = reported.find((event) => event.type === 'gone');
   assert.equal(gone.error.code, 'not_found');
-  assert.match(db.sync.gone, /没有这个文件编号/);
+  assert.match(db.sync.gone.message, /没有这个文件编号/);
   assert.ok(reported.some((event) => event.type === 'connection' && !event.connected), '没有报断开');
   const requests = net.eventRequests;
   await sleep(700); // 只用来确认没有多余的事：比前两档重连退避都长，事件流不再重连

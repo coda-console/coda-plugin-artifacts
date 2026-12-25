@@ -11,6 +11,7 @@
 // 投递是网络调用，不占队列：交出分两段，投递前决定这封信写哪个条目编号，投递返回后落账。
 // 待交队列（queue）、线程的写者（writers）、撤回（已撤回的结束标记）也在同一个账里：批注可以先攒着，人一次交出若干条（合成一封信），已交出助手还没动的条目可以撤回。
 // 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
+import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -245,7 +246,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   function load(id) {
     if (!files.has(id)) {
       const loading = readMeta(state, id).then(() => readFile(commentsPath(id), 'utf8')).then(
-        (text) => checkLedger(JSON.parse(text)),
+        (text) => checkLedger(parseJson(text)),
         (error) => (error.code === 'ENOENT' ? { rev: 0, threads: [] } : Promise.reject(error)),
       );
       files.set(id, loading);

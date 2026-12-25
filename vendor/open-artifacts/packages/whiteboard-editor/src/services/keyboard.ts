@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -20,8 +20,8 @@
  *   selected; ⌥← / ⌥→ turn it (⇧: by 1°).
  * - Tab / ⇧Tab walk the board in reading order (Home / End jump to the
  *   ends) and bring each item into view.
- * - Enter or F2 edits the selected item (opens a link card). Enter on a
- *   video plays or pauses it; on an embed it uses it instead (its frame gets the keyboard until Escape inside
+ * - Enter or F2 edits the selected item (opens a link card). Enter on an
+ *   embed uses it instead (its frame gets the keyboard until Escape inside
  *   it), or runs one stopped for taking the keyboard again. Enter on a
  *   group selected as a whole steps into it; ⇧Enter selects the group
  *   around the item (`group-keys.ts`). With nothing selected and a placing
@@ -45,7 +45,6 @@ import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, 
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { embedEnterAction, enterEmbed, focusBoardHome, isInSelectionBar, runEmbedAgain } from '../elements/embed-control.ts';
-import { toggleVideo } from '../elements/video-playback.ts';
 import { openLink } from './link-card.ts';
 import { describeElement } from '../elements/describe.ts';
 import { markShortcutOf } from '../elements/mark-across.ts';
@@ -381,17 +380,16 @@ function jumpReadingOrder(last: boolean): boolean {
 }
 
 /** What Enter (`enter`), or F2, does to an item selected alone. */
-export type ItemKeyAction = 'open' | 'play' | 'use' | 'run-again' | 'edit';
+export type ItemKeyAction = 'open' | 'use' | 'run-again' | 'edit';
 
 /**
  * What Enter (`enter`) or F2 does to an item selected alone: open a link
- * card; on Enter, play or pause a video, use an embed that runs or run one stopped for taking the
+ * card; on Enter, use an embed that runs or run one stopped for taking the
  * keyboard again (on any board, even locked); edit its words (`editable`
  * board, unlocked); or nothing.
  */
 export function itemKeyAction(element: BoardElement, enter: boolean, editable: boolean): ItemKeyAction | undefined {
   if (element.type === 'link') return 'open';
-  if (element.type === 'image' && element.video !== undefined && enter) return 'play';
   if (element.type === 'html' && enter) {
     const embed = embedEnterAction(element);
     if (embed !== undefined) return embed;
@@ -410,9 +408,6 @@ function actOnSelection(enter: boolean): boolean {
   switch (itemKeyAction(element, enter, canEditBoard())) {
     case 'open':
       if (element.type === 'link') openLink(element.href);
-      return true;
-    case 'play':
-      toggleVideo(element.id);
       return true;
     case 'use':
       return enterEmbed(element.id);
