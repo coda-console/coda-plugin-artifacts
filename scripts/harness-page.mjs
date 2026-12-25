@@ -1,5 +1,5 @@
 // 整页打开一份网页，在真的浏览器里走一遍：起跑 → 指一处 → 标记贴着走 → 试调整当场换 → 采纳 → 助手改结构、整页重来、滚回原处 → 看旧版本 → 回来，
-// 另有旁边的文件、存储替身、缺几样、窄屏、停和重来、跳走、没有隔离框的客户端。只有能力和框（page-rig.mjs），没有外壳。
+// 指着的时候整页重来、问大一圈、空处的一点存成锚再指回去，// 另有旁边的文件、存储替身、缺几样、窄屏、停和重来、跳走、没有隔离框的客户端。只有能力和框（page-rig.mjs），没有外壳。
 // 用法：node scripts/harness-page.mjs [--webkit] [--phone]。--webkit 用系统的 WebKit（只在 macOS 上）；--phone 用手机的大小。
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
@@ -10,6 +10,8 @@ import { startPageRig } from './page-rig.mjs';
 
 const flags = new Set(process.argv.slice(2));
 const size = flags.has('--phone') ? { width: 390, height: 844 } : { width: 760, height: 800 };
+const { anchorFrom, targetOf } = await import('../plugin/lib/html/anchor.mjs');
+const { labelOf } = await import('../plugin/lib/html/say.mjs');
 const picture = (color, width) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20"><rect width="${width}" height="20" fill="${color}"/></svg>`;
 const TALK = "addEventListener('message', ({ data, source }) => { if (data && data.run) source.postMessage({ ran: data.run, value: (0, eval)(data.code) }, '*'); });";
 const sample = ({ color = 'rgb(200, 0, 0)', src = 'img/a.svg', ground = 'img/a.svg', extra = '', words = '第一段的字' } = {}) => `<!doctype html>
@@ -115,7 +117,7 @@ try {
   let at;
   await step('指一处，标记贴着走', async () => {
     await run("rig.view.hand.set('listen', { kind: 'listen', scroll: true, words: true })");
-    await run("rig.view.hand.say({ kind: 'point', on: true })");
+    await run("rig.view.hand.set('point', { kind: 'point', on: true })");
     await inside('1'); // 那句话排在前面，这句有回音就是到了
     await until('指中', async () => {
       await page.act({ type: 'move', x: 60, y: 18 });
@@ -123,7 +125,7 @@ try {
       return hear('pointed');
     });
     ({ at } = await hear('pointed'));
-    assert.deepEqual([at.tag, at.words], ['h1', '第一段的字']);
+    assert.deepEqual([at.tag, at.words, at.wide, at.size.every((one) => one > 0)], ['h1', '第一段的字', size.width, true]);
     await run(`rig.view.hand.set('marks', { kind: 'marks', marks: [{ id: 'm', look: 'mark', text: '1', at: ${JSON.stringify(at)} }] })`);
     await run(`rig.view.hand.set('follow', { kind: 'follow', places: [{ id: 'm', at: ${JSON.stringify(at)} }] })`);
     const where = () => run("rig.log.findLast((one) => one.heard?.kind === 'where')?.heard.places[0]?.rect?.y ?? null");
@@ -195,6 +197,75 @@ try {
     await until('滚回去', async () => (await inside('scrollY')) === 400);
     await until('标记还在', async () => (await run("rig.log.findLast((one) => one.heard?.kind === 'where')?.heard.places[0]?.rect?.y ?? null")) === -400);
     assert.equal(await run("document.querySelectorAll('iframe').length"), 1);
+  });
+
+  const point = async (x, y) => {
+    await forget();
+    await inside('1');
+    return until('指中', async () => {
+      await page.act({ type: 'move', x: x - 2, y });
+      await page.act({ type: 'click', x, y });
+      return hear('pointed');
+    });
+  };
+  const ring = async (target, up) => {
+    await forget();
+    assert.equal(await run(`rig.view.hand.say({ kind: 'ring', at: ${JSON.stringify(target)}, up: ${up} })`), true);
+    return until('答大一圈', () => hear('ring'));
+  };
+  await step('整页重来以后还在指；问大一圈有答；换掉时还没答的补一句没有', async () => {
+    await until('人滚回顶上', async () => { // 刚重来的头几秒，网页自己滚的会被还原回去，人滚的不会
+      await page.act({ type: 'wheel', x: 200, y: 300, by: -600 });
+      return (await inside('scrollY')) === 0;
+    });
+    const { at: heading } = await point(130, 20); // 点过的那一点上摆着标记了，换个地方
+    assert.equal(heading.tag, 'h1', '没有再说一遍 point，还指得中');
+    const out = await ring(heading, 1);
+    assert.deepEqual([out.up, out.at.tag, out.more], [1, 'body', false]);
+    assert.deepEqual((await ring({ ...heading, n: 9999 }, 1)).at, null);
+    await forget();
+    await run(`(rig.view.hand.say({ kind: 'ring', at: ${JSON.stringify(heading)}, up: 1 }), rig.view.stop())`); // 同一拍里停：框来不及答
+    assert.deepEqual(await hear('ring'), { kind: 'ring', at: null, up: 1, more: false });
+    await run('rig.view.again()');
+    await steady();
+  });
+
+  await step('空处的一点：存成锚，整页重来、上面多了几行以后还指着那一点', async () => {
+    const tall = await inside("(({ x, y }) => ({ x, y }))(document.querySelector('.tall').getBoundingClientRect())");
+    const { at: blank } = await point(tall.x + 100, tall.y + 60);
+    assert.deepEqual([blank.empty, blank.spot.length], [true, 2]);
+    const saved = JSON.parse(JSON.stringify(anchorFrom(wide, blank)));
+    assert.match(labelOf(wide, saved), /空白处$/);
+    const target = targetOf(wide, saved).at;
+    assert.deepEqual([target.n, target.spot, target.empty], [blank.n, blank.spot, true]);
+    await run(`rig.view.hand.set('follow', { kind: 'follow', places: [{ id: 'b', at: ${JSON.stringify(target)} }] })`);
+    const where = () => run("rig.log.findLast((one) => one.heard?.kind === 'where')?.heard.places.find((one) => one.id === 'b')?.rect ?? null");
+    /** 那一点在它那一块里的几成。 */
+    const share = ({ y, height, spot }) => (spot.y - y) / height;
+    const was = await until('报那一点', where);
+    assert.ok(Math.abs(was.spot.x - tall.x - 100) < 2 && Math.abs(was.spot.y - tall.y - 60) < 3, JSON.stringify([was, tall]));
+    const more = wide.replace('<img id="pic"', '<p id="more" style="height:70px;margin:0">多一行</p><img id="pic"');
+    await rig.write(id, more, 'agent');
+    await showing(more);
+    assert.deepEqual(targetOf(more, saved).at, target, '编号没变，说的还是那一句');
+    const now = await until('长高了再报', async () => { const one = await where(); return one && one.height > was.height + 50 && one; });
+    assert.ok(Math.abs(share(now) - blank.spot[1]) < 0.002, JSON.stringify([was, now, blank.spot]));
+    await rig.write(id, wide, 'agent');
+    await showing(wide);
+    await run("rig.view.hand.set('follow', null)");
+  });
+
+  await step('不指了：人按一下网页，外壳听得到，网页自己也收到', async () => {
+    await run("rig.view.hand.set('point', { kind: 'point', on: false })");
+    await run("rig.view.hand.set('listen', { kind: 'listen', scroll: true, words: true, press: true })");
+    await inside('1');
+    const button = await inside("(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.getElementById('b').getBoundingClientRect())");
+    await forget();
+    await until('按了一下', async () => {
+      await page.act({ type: 'click', ...button });
+      return hear('pressed');
+    });
+    assert.equal(await inside("document.getElementById('b').textContent"), '点过了');
   });
 
   await step('看旧版本，再回来', async () => {

@@ -44,7 +44,7 @@ for (const dir of await readdir(join(work, 'packages'))) {
 const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
 // 引导脚本能另带的那一段（frame/inside.ts，导出一个同名的函数，收 boot.ts 的 HandLine）：连同它引的都打成一段自带全部内容的脚本文字，
-// 模块经 withBoot 的 hand 加进给出去的网页。还没有这个文件时不导出。
+// 模块经 withBoot 的 hand 加进给出去的网页，每份网页都带着，压缩后不超过 32 KB（test/page-serve.test.mjs 核对）。还没有这个文件时不导出。
 const hand = join(work, FRAME, 'inside.ts');
 const handLine = [];
 if ((await stat(hand).catch(() => null))?.isFile()) {

@@ -52,6 +52,7 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
       const say = (message) => {
         one.heard.push(message);
         if (message.kind === 'settle') one.base = one.text;
+        if (message.kind === 'ring') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'ring', at: { n: message.at.n }, up: message.up, more: true }), 5);
         if (message.kind !== 'patch') return;
         const next = message.changes[0] ?? one.base;
         const ok = rules.patched?.(next) ?? true;
@@ -80,13 +81,13 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
     remove() {},
   });
   const page = connectPage({ id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
-  const states = [], shown = [], heard = [];
+  const states = [], shown = [], heard = [], rings = [];
   const event = (type, text) => (type === 'snapshot'
     ? { type, seq: 1, documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, changes: { 'text/body': { text } }, hashes: {} });
-  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), heard: (message, one) => heard.push([message.kind, one.text]) });
+  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
   page.take(event('snapshot', first));
   return {
-    view, page, pass, module, states, shown, heard, all, stills, versions, rules, timers,
+    view, page, pass, module, states, shown, heard, rings, all, stills, versions, rules, timers,
     write(text) { file = text; versions.push(text); page.take(event('change', text)); return versions.length - 1; },
     file: () => file,
     front: () => all.find((one) => one.seen),
@@ -304,6 +305,42 @@ test('和框里的手说话：一直算数的重来以后再说一遍，跟着�
   assert.deepEqual(w.heard.at(-1), ['someday', 'b/1']);
 });
 
+test('问大一圈：答了原样转；没答就整页重来、停下的，补一句没有；没有在跑的框问不出去', async () => {
+  const w = world('a/1');
+  const ask = (up) => w.view.hand.say({ kind: 'ring', at: { n: 3 }, up });
+  assert.equal(ask(1), false);
+  await w.pass(100);
+  assert.equal(ask(1), true);
+  await w.pass(10);
+  assert.deepEqual(w.rings.splice(0), [{ kind: 'ring', at: { n: 3 }, up: 1, more: true }]);
+  w.write('b/1');
+  await w.pass(18); // 新的那个马上就好
+  ask(2);
+  ask(3);
+  await w.pass(3);
+  assert.equal(w.front().text, 'b/1');
+  const none = (up) => ({ kind: 'ring', at: null, up, more: false });
+  assert.deepEqual(w.rings.splice(0), [none(2), none(3)]);
+  ask(4);
+  w.view.stop();
+  assert.deepEqual(w.rings.splice(0), [none(4)]);
+  await w.pass(5000);
+  assert.deepEqual(w.rings, []);
+});
+
+test('指着、点在哪、是不是空处、画面上是哪一份：整页重来以后一字不差地再说一遍', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  const at = { n: 2, words: '卡片', trail: [['li', 0, 3]], copy: [1, 4], near: [2, '甲'], spot: [0.25, 0.5], empty: true };
+  const said = [{ kind: 'point', on: true }, { kind: 'listen', scroll: false, words: true, press: true }, { kind: 'marks', marks: [{ id: 'm', look: 'mark', at }] }, { kind: 'select', at }, { kind: 'follow', places: [{ id: 'm', at }] }];
+  for (const message of said) w.view.hand.set(message.kind, () => message);
+  w.write('b/1');
+  await w.pass(200);
+  assert.deepEqual(w.front().heard, said);
+  w.front().says({ kind: 'pressed' });
+  assert.deepEqual(w.heard.at(-1), ['pressed', 'b/1']);
+});
+
 test('撤下来：框、计时器、连接都收掉，之后什么也不说', async () => {
   const w = world('a/1');
   await w.pass(100);
@@ -334,8 +371,9 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     let [trial, old, asked, self] = [null, null, false, null];
     const goal = () => (old === null ? w.file() : w.versions[old]);
     const log = [];
+    let asks = 0;
     for (let step = 0; step < 25; step += 1) {
-      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave']);
+      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'ring', 'ring']);
       log.push(what);
       const before = goal();
       if (what === 'write') w.write(text());
@@ -347,6 +385,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
       else if (what === 'stop') { w.view.stop(); asked = true; self = null; }
       else if (what === 'again') { w.view.again(); asked = false; self = null; }
       else if (what === 'leave' && w.front() && w.view.state().how === 'running') { w.front().on.stop('navigated'); if (w.view.state().how === 'stopped') self = goal(); else assert.ok(w.view.state().how !== 'running', `${seed}`); } // 新的一个已经在起了就接着起
+      else if (what === 'ring' && w.view.hand.say({ kind: 'ring', at: { n: 0 }, up: asks })) asks += 1;
       if (trial === w.file()) trial = null;
       if (self !== null && goal() !== before && goal() !== self) self = null;
       if (random() < 0.7) await w.pass(pick([0, 3, 10, 30, 200, 3000]));
@@ -356,6 +395,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     wild = false;
     await w.pass(120_000);
     const about = `${seed}：${log.join(' ')}`;
+    assert.deepEqual(w.rings.map(({ up }) => up), Array.from({ length: asks }, (_, n) => n), about); // 每问一答，按先后
     if (asked || self !== null) {
       assert.deepEqual([w.view.state().how, w.all.length, w.stills], ['stopped', 0, [goal()]], about);
       continue;

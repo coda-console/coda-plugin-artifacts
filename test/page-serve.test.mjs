@@ -45,7 +45,7 @@ test('起跑：给出去的是文件里的那一份，加上编号、引导脚�
   const got = await get(`/${answer.path}`);
   assert.deepEqual([got.status, got.head], [200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }]);
   assert.equal(got.text, withBoot(stampPage(text), { hand: HAND_SCRIPT }));
-  assert.ok(HAND_SCRIPT.length > 10_000 && !got.text.includes('html,body{margin:0;padding:0}'), '带着手，不去边距');
+  assert.ok(HAND_SCRIPT.length > 10_000 && HAND_SCRIPT.length <= 32 * 1024 && !got.text.includes('html,body{margin:0;padding:0}'), '带着手（每份网页都带，不超过 32 KB），不去边距');
   assert.equal((await buffer.document(file, 'text/body')).text, text);
 });
 

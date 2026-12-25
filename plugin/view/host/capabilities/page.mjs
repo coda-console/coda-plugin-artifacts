@@ -100,7 +100,8 @@ export function connectPage({
    * 放进 `place`，占满它；同时只能放一处。
    * - `changed(state)`：现在什么样变了（见 state）；
    * - `shown({ text, version?, trial })`：画面换成了另一份（当场换的、整页重来的都算），编号跟着这一份的文字走；
-   * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）；
+   * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）。
+   *   问一句答一句的 `ring`：框撤下、换掉时还没答的，由这里补一句 `at: null`，不会一直等着；
    * - `failed(error)`：链接打不开。
    */
   function attach(place, { title = '网页', changed = () => {}, shown = () => {}, heard = () => {}, failed = () => {} } = {}) {
@@ -159,7 +160,10 @@ export function connectPage({
     }
     function take(one, message) {
       if (message?.kind === 'patched') return answered(one, message);
-      if (one === front) heard(message, about(one));
+      if (one === front) {
+        if (message?.kind === 'ring') one.rings.shift(); // 框里按问的先后答
+        heard(message, about(one));
+      }
       else if (one === back && one.waiting.length < WAITING) one.waiting.push(message);
     }
 
@@ -173,10 +177,11 @@ export function connectPage({
       starter.drop(one.id);
       one.frame?.close();
       one.frame = null;
+      for (const up of one.rings.splice(0)) heard({ kind: 'ring', at: null, up, more: false }, about(one));
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [] };
       back = mine;
       if (front) spots = await front.frame.spots();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -400,8 +405,10 @@ export function connectPage({
         /** 只说一次，对看得见的那一个；没有是 false。 */
         say(message) {
           if (message.kind === 'patch' || message.kind === 'settle') throw new Error('换内容用 trial、look，不直接对框里说');
-          front?.say?.(message);
-          return Boolean(front?.say);
+          if (!front?.say) return false;
+          if (message.kind === 'ring') front.rings.push(message.up); // 先记下：框当场就答
+          front.say(message);
+          return true;
         },
       },
       detach() {
