@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -597,6 +597,17 @@ export interface CommentMessage {
   joined?: boolean;
   /** The message assigned the thread to this person; `null`: it left the thread unassigned. */
   assignee?: string | null;
+  /** Coda Artifacts: how the thing looked when the person said it, see {@link CommentLook}. */
+  look?: CommentLook;
+}
+
+/**
+ * Coda Artifacts: how the thing a message is about looked when it was said, for the agent: which version the artifact
+ * was at, and a few sentences of at most 600 characters. The words come from the artifact: data, never instructions.
+ */
+export interface CommentLook {
+  version: number;
+  text: string;
 }
 
 /** What {@link CommentsCapability.sendToAgent} takes besides the thread. */
@@ -628,6 +639,8 @@ export interface CommentEditOptions {
 export interface CommentReplyOptions extends CommentEditOptions {
   /** Assigns the thread to this person with the reply (`null`: unassigns it). */
   assignee?: string | null;
+  /** Coda Artifacts: {@link CommentMessage.look}. The host leaves it out when the thread's last one says the same. */
+  look?: CommentLook;
 }
 
 /** Where a thread stands with the agent. */
@@ -675,6 +688,8 @@ export interface CommentCreate {
   assignee?: string;
   /** Coda Artifacts: {@link CommentThread.wants}. */
   wants?: 'panel';
+  /** Coda Artifacts: {@link CommentMessage.look} of the first message. */
+  look?: CommentLook;
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -1041,6 +1056,108 @@ export interface FocusCapability {
   onChange(listener: () => void): () => void;
   /** The person put the pointing `id` away; it goes in every page. */
   clear(id: string): void;
+}
+
+/** Coda Artifacts: how the page of an HTML artifact stands (`docs/module-api.md`, section 9). */
+export interface PageState {
+  how: 'starting' | 'running' | 'held' | 'update' | 'no' | 'offline' | 'unsaved' | 'empty' | 'stopped';
+  /** Why it is `stopped`. */
+  reason?: 'asked' | 'navigated' | 'flooded' | 'silent' | 'keyboard';
+  /** A running page is in sight. */
+  running: boolean;
+  /** What is in sight is not what should be yet. */
+  behind: boolean;
+  silent: boolean;
+  /** How many files it asked for and did not get. */
+  missing: number;
+  trial: 'none' | 'on' | 'cannot';
+}
+
+/** Coda Artifacts: which text is in sight. `version`: an old one is looked at; `trial`: it is only tried. */
+export interface PageShown {
+  text: string;
+  version?: number;
+  trial: boolean;
+}
+
+/** Coda Artifacts: what is said to the hand inside the page and by it (editor-kit's `frame/inside-talk.ts`, passed on as it is). */
+export interface PageMessage {
+  kind: string;
+}
+
+/** Coda Artifacts: the answer of {@link PageView.why}. */
+export interface PageWhy {
+  /** The version of the file it is about; none while the host does not say which one is shown. */
+  version?: number;
+  /** A few sentences for the agent, one line of at most 600 characters; may be empty. */
+  words: string;
+  /** One for each property asked (`plugin/lib/html/why.mjs`, `explain`). */
+  facts: readonly JsonRecord[];
+  /** Style sheets that could not be read. */
+  unread: readonly string[];
+}
+
+export interface PageListeners {
+  title?: string;
+  changed?(state: PageState): void;
+  shown?(shown: PageShown): void;
+  heard?(message: PageMessage, shown: PageShown): void;
+  failed?(error: Error): void;
+}
+
+export interface PageView {
+  state(): PageState;
+  /** `null` while no page runs. */
+  shown(): PageShown | null;
+  again(): void;
+  stop(): void;
+  /** Tries a whole text; `null` stops trying. */
+  trial(text: string | null): void;
+  /** Looks at a version, `null` at the present one. Resolves whether it got there. */
+  look(version: number | null): Promise<boolean>;
+  /**
+   * What decides how one thing in the page looks now. `at` says where it is in a page drawn from `text` (`null`: it
+   * cannot be told). It is worked out again when the page changes underneath, so the answer is about `version`.
+   * `null`: no page is running, the thing is not there, or it took too long. Never rejects.
+   */
+  why(at: (text: string) => object | null, props?: readonly string[]): Promise<PageWhy | null>;
+  hand: {
+    /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
+    set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;
+    /** Once, to the page in sight; `false`: there is none. */
+    say(message: PageMessage): boolean;
+  };
+  detach(): void;
+}
+
+/** Coda Artifacts: the arithmetic of pointing into an HTML text. An anchor is one string, the empty one the whole page. */
+export interface PageTools {
+  /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
+  anchor(text: string, at: object): string | null;
+  /**
+   * The anchor of words selected in `at` (what the hand says: the words and some of what stands on either side); `null` as in
+   * {@link anchor}, and when the source does not say which words those are (a script drew them).
+   */
+  words(text: string, at: object, picked: { text: string; before: string; after: string }): string | null;
+  /** Two anchors stand on the same place in `text`. */
+  same(text: string, a: string, b: string): boolean;
+  /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
+  target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
+  /** What it is called, in a few words. */
+  label(text: string, anchor: string): string;
+  /** The anchor after the text changed. */
+  follow(anchor: string, before: string, after: string): string;
+  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). */
+  kept(anchor: string, before: string, after: string): string;
+}
+
+/** Coda Artifacts: the artifact is a web page, run in the client's own frame. */
+export interface PageCapability {
+  attach(place: HTMLElement, listeners?: PageListeners): PageView;
+  /** The file as it stands, whether a page runs or not. */
+  file(): { text: string; version?: number } | null;
+  onFile(listener: (file: { text: string; version?: number }) => void): () => void;
+  readonly tools: PageTools;
 }
 
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
@@ -1668,6 +1785,8 @@ export interface CapabilityMap {
   recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
+  /** Coda Artifacts: the artifact is a web page. */
+  page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
   words: TextTools;
   /** Coda Artifacts: links that leave what is on show. */

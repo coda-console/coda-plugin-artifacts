@@ -139,9 +139,9 @@ export async function launch({ args = [], scale = null } = {}) {
   const link = await connect(endpoint, child);
   const { send, listeners } = link;
 
-  /** 开一页。`width`、`height`、`dark`、`mobile` 决定视口和配色。 */
-  async function page({ width = 900, height = 700, dark = false, mobile = false, scale: ratio = scale ? 0 : 1 } = {}) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  /** 开一页。`width`、`height`、`dark`、`mobile` 决定视口和配色；`newWindow`：自己一个窗口，别的页照样在画（同一个窗口里，后面的页签不画）。 */
+  async function page({ width = 900, height = 700, dark = false, mobile = false, newWindow = false, scale: ratio = scale ? 0 : 1 } = {}) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const problems = [];
     const requests = [];
@@ -182,6 +182,8 @@ export async function launch({ args = [], scale = null } = {}) {
         End: { code: 'End', keyCode: 35 },
         Home: { code: 'Home', keyCode: 36 },
         Tab: { code: 'Tab', keyCode: 9 },
+        PageDown: { code: 'PageDown', keyCode: 34 },
+        '\\': { code: 'Backslash', keyCode: 220 },
       };
       // 修饰键位：Alt 1、Ctrl 2、Meta 4、Shift 8。
       async function key(name, { modifiers = 0 } = {}) {

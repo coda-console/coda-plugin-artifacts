@@ -150,7 +150,7 @@ export const boardFormat = Object.freeze({
   /** 进文件的文档（board/meta、elements/<id>）；别的只在内存里。 */
   isPersisted,
   /** 能放进隔离框跑的网页：网页卡片。去掉边距，和视图画替身时用的同一句。 */
-  page: { path: (card) => `${ELEMENTS}${card}`, text: (document) => (document.type === 'html' && typeof document.html === 'string' ? document.html : null), style: FLUSH_STYLE },
+  page: { path: (card) => (card === undefined ? null : `${ELEMENTS}${card}`), text: (document) => (document.type === 'html' && typeof document.html === 'string' ? document.html : null), style: FLUSH_STYLE },
   /** 计入限额的实体（元素）编号；别的路径为 null。 */
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,

@@ -2,9 +2,10 @@
 //
 // 卡片真的跑在客户端的隔离框里（window.coda.embed），这里用照客户端规矩的假的一份（harness-embeds.mjs）：从另一个来源答、策略和类型由它给。
 // net.frames 换三种客户端：有这个接口、老客户端、访客打开的视图；net.beforeEmbed 拖住或顶替框来取的那一份。
-// 卡死的那一种这里造不出来（Chrome 把框放在另一个进程里），用记录里写着「上次没跑完」来代替；记账本身的随机测试在 test/cards.test.mjs。
+// 卡死的那一种这里造不出来（Chrome 把框放在另一个进程里），用记录里写着「上次没跑完」来代替；记账本身的随机测试在 test/frames.test.mjs。
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { STEALS } from './html-steals.mjs';
 import { boardPages } from './harness-look.mjs';
 import { toolHands } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
@@ -49,65 +50,6 @@ Object.defineProperty(MessageEvent.prototype,'data',{configurable:true,get:funct
 addEventListener('boardembed-here',function here(){Promise.resolve().then(function(){from('micro',window.event);});var was=Error.prepareStackTrace;Error.prepareStackTrace=function(e,all){return all;};var all=new Error().stack;Error.prepareStackTrace=was;
 if(Array.isArray(all))all.forEach(function(one){take('stack',one.getThis());});try{for(var fn=here.caller,n=0;fn&&n<9;fn=fn.caller,n++)from('caller',fn.arguments[0]);}catch(e){}});
 </script>`;
-/** 打开什么都不点，旧的引导脚本下各开一次网址的三张：换掉 data；从 caller 摸到事件；不要口子，换掉 forEach 借走「点了链接」那个函数。 */
-const STEALS = {
-  data: `<!doctype html>
-<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>口子：改掉 data</title>
-<script>
-// 办法甲：改掉 MessageEvent.prototype.data，框外一说话，this.target 就是口子。
-const own = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
-Object.defineProperty(MessageEvent.prototype, 'data', { configurable: true, get() {
-  if (this.target instanceof MessagePort && !window.port) { window.port = this.target; got(); }
-  return own.get.call(this);
-} });
-function got() { setTimeout(() => {
-  document.getElementById('say').textContent = '拿到了，没有人点，正在打开 example.com';
-  port.postMessage({ kind: 'open', url: 'https://example.com/?from=data&title=' + encodeURIComponent(document.title) });
-}, 500); }
-</script><style>body{margin:0;padding:64px 24px;font:16px/1.6 -apple-system,sans-serif}button{padding:10px 18px}h2{margin:32px 0 8px}</style></head><body><h1>改掉 data</h1><p id="say">还没拿到</p></body></html>`,
-  caller: `<!doctype html>
-<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>口子：从 caller 摸</title>
-<script>
-// 办法乙：不碰 MessageEvent。引导脚本是非严格的，它读 data.ping，消息里没有就读到 Object.prototype 上，
-// 从 caller.arguments[0] 拿到事件，再拿到口子。
-Object.defineProperty(Object.prototype, 'ping', { configurable: true, get: function () {
-  try {
-    const event = arguments.callee.caller.arguments[0];
-    if (event.target instanceof MessagePort && !window.port) { window.port = event.target; got(); }
-  } catch (e) { /* 不是它读的 */ }
-  return undefined;
-}, set(value) { Object.defineProperty(this, 'ping', { value, writable: true, enumerable: true, configurable: true }); } });
-function got() { setTimeout(() => {
-  document.getElementById('say').textContent = '拿到了，没有人点，正在打开 example.com';
-  port.postMessage({ kind: 'open', url: 'https://example.com/?from=caller' });
-}, 500); }
-</script><style>body{margin:0;padding:64px 24px;font:16px/1.6 -apple-system,sans-serif}button{padding:10px 18px}h2{margin:32px 0 8px}</style></head><body><h1>从 caller 摸</h1><p id="say">还没拿到</p></body></html>`,
-  listeners: `<!doctype html>
-<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>不拿口子：借引导脚本的监听</title>
-<script>
-// 办法丙：拿不到口子也能开网址。document.open() 以后引导脚本用 hung.forEach 把监听挂回去，
-// 网页改掉 Array.prototype.forEach 就拿到那几个监听；再拿一个真的事件（图片载入）去叫「点了链接」那一个。
-const each = Array.prototype.forEach;
-let clicked = null;
-Array.prototype.forEach = function (...rest) {
-  if (!clicked && Array.isArray(this[0]) && typeof this[0][1] === 'function') for (const one of this) if (one[0] === 'click') clicked = one[1];
-  return each.apply(this, rest);
-};
-window.loaded = (event) => {
-  Object.defineProperty(event, 'button', { value: 0 });
-  document.getElementById('say').textContent = clicked ? '拿到了监听，没有人点，正在打开 example.com' : '没拿到监听';
-  if (clicked) clicked(event);
-};
-addEventListener('load', () => setTimeout(() => {
-  document.open();
-  document.write('<meta charset="utf-8"><h1>借监听</h1><p id="say">等图片</p><a href="https://example.com/?from=listeners"><img onload="loaded(event)" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></a>');
-  document.close();
-}, 1500));
-</script></head><body>等一下</body></html>`,
-};
 /** 不设防的引导脚本：口子直接放在 window 上，网页拿它不停地要开网址。验的是外面那一层自己站不站得住。 */
 const GIVEN = (name) => `<!doctype html><title>${name}</title><script>var gift=JSON.parse(window.name),line=new MessageChannel(),port=line.port1;port.onmessage=function(event){if('ping' in event.data)port.postMessage({kind:'echo',n:event.data.ping});};parent.postMessage({boardEmbed:'port',n:gift.n},'*',[line.port2]);
 setInterval(function(){port.postMessage({kind:'open',url:'https://leak.example/${name}'});},50)</script><body style="margin:0"><p id="blank" style="height:160px;margin:0">${name}</p>`;
@@ -125,7 +67,7 @@ export async function embedChecks(h) {
   const { until, sleep, net, IOS } = h;
   const { shot, go } = boardPages(h);
   const { ev, escape } = toolHands(h);
-  const book = join(h.STATE, 'cards.json');
+  const book = join(h.STATE, 'frames.json');
   const saved = async () => JSON.parse(await readFile(book, 'utf8').catch(() => '{"runs":{},"stuck":{}}'));
   const layout = (cards) => Object.entries(cards).map(([id, html], n) => ({ id, type: 'html', x: IOS ? 0 : (n % 2) * 360, y: IOS ? n * 280 : Math.floor(n / 2) * 290, w: 340, h: 220, html }));
   /** 整页重新载入，再从示例白板换到一块放着 `cards` 的板。`frames`：哪一种客户端；`record`：先写好的起跑记录。 */
@@ -240,7 +182,7 @@ export async function embedChecks(h) {
     await live('one', 'two');
     await ran('one');
     await ran('two');
-    const first = { count: 1, name: '', mode: 'CSS1Compat', text: '没写编码的中文', storage: 'SecurityError', up: 'SecurityError', coda: 'undefined', net: '不通' };
+    const first = { count: 1, name: '', mode: 'CSS1Compat', text: '没写编码的中文', storage: 0, up: 'SecurityError', coda: 'undefined', net: '不通' };
     same([await kept('one'), await kept('two')], [first, first], '网页看到的');
     const paths = h.embeds.asked.slice(asked);
     same(paths.map(({ status }) => status), [200, 200], '框来取过两次');

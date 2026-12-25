@@ -1,0 +1,292 @@
+// 网页上存下的批注，文件每变一次都跟着走：助手直接改文件、人在别处改、经工具改、没开着的时候被改。真的模块，只有宿主是假的。
+import assert from 'node:assert/strict';
+import { rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import * as main from '../plugin/main.mjs';
+import { htmlFormat } from '../plugin/lib/formats/html.mjs';
+import { anchorOf, findAnchor } from '../plugin/lib/html/anchor.mjs';
+import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
+import { pageOf } from '../plugin/lib/html/page.mjs';
+import { TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { samplePage } from '../scripts/html-sample.mjs';
+import { CHANGES, change, judge, modelOf, write } from './support/html-model.mjs';
+import { setup } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
+
+const NAME = 'index.html';
+const card = ([title, body]) => `  <div class="card"><h3>${title}</h3><p>${body}</p></div>\n`;
+const pageWith = (cards, more = '') => `<!doctype html>\n<title>露营</title>\n<h1>周末去露营</h1>\n<section class="cards">\n${cards.map(card).join('')}</section>\n${more}<footer>松果营地，周末开放。</footer>\n`;
+const CARDS = [['两天一夜', '营地、晚餐和篝火'], ['只待一天', '午餐和一段步道'], ['带上孩子', '帐篷、手工和星星']];
+
+async function start(t, content) {
+  const env = await setup();
+  const file = join(env.workspace, NAME);
+  await writeFile(file, content);
+  await main.activate(env.mock.coda);
+  const { buffer, comments } = main;
+  t.after(() => buffer.close().catch(() => {}));
+  const { id } = await buffer.open({ session: 's1', path: NAME });
+  const now = async () => (await buffer.snapshot(id)).documents[0].data.text;
+  const swapFile = async (text) => {
+    await writeFile(`${file}.new`, text);
+    await rename(`${file}.new`, file);
+  };
+  return {
+    ...env, id, buffer, comments, now,
+    /** 直接换文件（助手用自己的工具改、人在别的编辑器里存），再核对一次盘上的。 */
+    async outside(text) {
+      await buffer.flush(id);
+      await swapFile(text);
+      await buffer.snapshot(id, { checkDisk: true });
+      assert.equal(await now(), text);
+    },
+    /** 没开着的时候换了文件，再打开。 */
+    async away(text) {
+      await buffer.close();
+      await swapFile(text);
+      await main.activate(env.mock.coda);
+      const again = main.buffer;
+      t.after(() => again.close().catch(() => {}));
+      assert.equal((await again.open({ session: 's1', path: NAME })).id, id);
+    },
+    person: (text) => buffer.write(id, [{ op: 'set', path: 'text/body', data: { text } }], { actor: 'person', session: 's1' }),
+    tool: (input) => env.mock.invoke(TEXT_KIND, 'write', { file: NAME, ...input }, 's1'),
+    read: () => env.mock.invoke(TEXT_KIND, 'read', { file: NAME }, 's1'),
+    async on(tag, times = 1, options = () => ({})) {
+      const text = await now();
+      const one = pageOf(text).byTag.get(tag)[times - 1];
+      return comments.create(id, { anchor: '', label: tag, location: anchorOf(text, one.n, options(one)), text: '改一下' });
+    },
+    /** 账上这一条现在指着什么：[把握, 它的字]。 */
+    async points({ id: thread }) {
+      const { location } = await main.comments.thread(id, thread);
+      const text = (await main.buffer.snapshot(id)).documents[0].data.text;
+      const { sure, element, part } = findAnchor(text, location);
+      return [sure, part ? text.slice(part.start, part.end) : element?.words ?? null];
+    },
+    rev: async () => (await main.comments.list(id)).rev,
+  };
+}
+const renamed = (name, words = CARDS[1][1]) => CARDS.with(1, [name, words]);
+
+test('直接改文件：一版一版改到和留话时全不一样，还指着那一张；每一版单看都认得出', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const [one, few, closed] = [await env.on('h3', 2), await env.on('p', 2, ({ tagEnd }) => ({ from: tagEnd, to: tagEnd + 2 })), await env.on('h3', 2)];
+  assert.deepEqual(await env.points(few), ['exact', '午餐']);
+  await env.comments.setResolved(env.id, closed.id, true);
+  for (const [name, words] of [['只待一整天', '午餐和一段步道'], ['待一整天', '晚饭和一段步道'], ['玩一整天', '晚饭和一条小溪'], ['玩一整晚', '晚饭和一堆篝火'], ['睡在山顶', '晚饭和一堆篝火']]) await env.outside(pageWith(renamed(name, words)));
+  assert.deepEqual([await env.points(one), await env.points(closed)].map(([sure, words]) => [sure === 'gone' || sure === 'exact', words]), [[false, '睡在山顶'], [false, '睡在山顶']]);
+  assert.notEqual((await env.points(few))[0], 'gone');
+});
+
+test('名字整个换掉、别处一个没动：说「可能是这一处」，不说没了，也不说准', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const one = await env.on('h3', 2);
+  await env.outside(pageWith(renamed('看星星去')));
+  assert.deepEqual(await env.points(one), ['guess', '看星星去']);
+  await env.outside(pageWith(renamed('看月亮去')));
+  assert.deepEqual(await env.points(one), ['guess', '看月亮去'], '猜的接着是猜的');
+});
+
+test('写了一半的那句（锚在编辑器手上）和存下的一样跟：名字整个换掉也说得出可能是哪一处', () => {
+  const [before, after] = [pageWith(CARDS), pageWith(renamed('看星星去'))];
+  const anchor = JSON.stringify(anchorOf(before, pageOf(before).byTag.get('h3')[1].n));
+  const { sure, at } = pageTools.target(after, pageTools.follow(anchor, before, after));
+  assert.deepEqual([sure, at?.n], ['guess', pageOf(after).byTag.get('h3')[1].n]);
+});
+
+test('整张删掉：旧的位置不换，不挂到旁边长得像的上；放回来还是准的', async (t) => {
+  const same = ['甲线营地', '乙线营地', '丙线营地'].map((name) => [name, `${name}的说明`]);
+  const env = await start(t, pageWith(same));
+  const one = await env.on('h3', 2);
+  const rev = await env.rev();
+  await env.outside(pageWith(same.toSpliced(1, 1)));
+  assert.notEqual((await env.points(one))[0], 'exact');
+  assert.equal(await env.rev(), rev, '账没有改');
+  await env.outside(pageWith(same));
+  assert.deepEqual(await env.points(one), ['exact', '乙线营地']);
+  await env.outside(pageWith(same.with(1, ['乙线营地二', same[1][1]])));
+  assert.equal((await env.points(one))[0], 'likely');
+  await env.outside(pageWith(same));
+  assert.deepEqual(await env.points(one), ['exact', '乙线营地'], '改了又改回去');
+  assert.equal(await env.rev(), rev);
+});
+
+test('旧的还认得出的不改账：别处插几行、改几个字，写多少版都一样', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  await env.on('h3', 2);
+  const rev = await env.rev();
+  for (let n = 1; n <= 4; n += 1) await env.outside(pageWith(CARDS, `<p>又加了 ${n} 段</p>\n`.repeat(n)));
+  await env.person(pageWith(CARDS.with(0, ['三天两夜', '换了'])));
+  assert.equal(await env.rev(), rev);
+});
+
+test('没开着的时候被改：再打开时一样跟上，网页大到记录里只存引用也一样', async (t) => {
+  for (const more of ['', `<p>${'很长的一段说明。'.repeat(2000)}</p>\n`]) {
+    const env = await start(t, pageWith(CARDS, more));
+    const one = await env.on('h3', 2);
+    await env.away(pageWith(renamed('看星星去'), more));
+    assert.deepEqual(await env.points(one), ['guess', '看星星去'], `${more.length} 字`);
+  }
+});
+
+test('助手经工具改：知道换了哪几段，自己的、别人的都还是准的，账上存的也是', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const [mine, other] = [await env.on('h3', 2), await env.on('p', 2)];
+  await env.comments.send(env.id, mine.id, { session: 's1' });
+  await env.read();
+  const done = await env.tool({ item: mine.id, edits: [{ old: '只待一天', new: '看星星去' }, { old: '午餐和一段步道', new: '帐篷、望远镜' }] });
+  assert.equal(done.anchor.status, 'followed');
+  assert.deepEqual([await env.points(mine), await env.points(other)], [['exact', '看星星去'], ['exact', '帐篷、望远镜']]);
+});
+
+test('助手只改了标题：账上先凭两份文字跟过一步，知道换了哪几段的盖过它，仍是准的', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const [mine, other] = [await env.on('h3', 2), await env.on('h3', 2)];
+  await env.comments.send(env.id, mine.id, { session: 's1' });
+  await env.read();
+  await env.tool({ item: mine.id, edits: [{ old: '只待一天', new: '看星星去' }] });
+  assert.deepEqual([await env.points(mine), await env.points(other)], [['exact', '看星星去'], ['exact', '看星星去']]);
+});
+
+test('人在这里写（不经文件）也跟；账上有一条是坏的，别的照样跟', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const text = await env.now();
+  const at = anchorOf(text, pageOf(text).byTag.get('h3')[1].n);
+  await env.comments.create(env.id, { anchor: '', label: '坏的', location: { ...at, element: { ...at.element, attrs: null } }, text: '坏的' });
+  const one = await env.on('h3', 2);
+  await env.person(pageWith(renamed('看星星去')));
+  assert.deepEqual(await env.points(one), ['guess', '看星星去']);
+});
+
+test('不归它管的回答 null：只有文字的、指着整页的、别的文档、删了和新建的', () => {
+  const page = pageWith(CARDS);
+  const change = { path: 'text/body', before: { text: page }, after: { text: page.replace('只待一天', '看星星去') } };
+  const at = anchorOf(page, pageOf(page).byTag.get('h3')[1].n);
+  assert.ok(htmlFormat.followAnchor(at, [change]));
+  assert.equal(htmlFormat.followAnchor({ text: at.text }, [change]), null);
+  assert.equal(htmlFormat.followAnchor({ whole: true }, [change]), null);
+  assert.equal(htmlFormat.followAnchor(at, [{ ...change, path: 'text/other' }]), null);
+  assert.equal(htmlFormat.followAnchor(at, [{ ...change, before: null }]), null);
+  assert.equal(htmlFormat.followAnchor(at, [{ ...change, after: null }]), null);
+});
+
+/** 从第一版的第 `nth` 个标题走过每一版：[把握, 它的字, 换没换锚]。 */
+function through(nth, versions, options = () => ({})) {
+  const pages = versions.map((cards) => pageWith(cards));
+  const one = pageOf(pages[0]).byTag.get('h3')[nth - 1];
+  let location = anchorOf(pages[0], one.n, options(one));
+  return pages.slice(1).map((page, n) => {
+    const next = htmlFormat.followAnchor(location, [{ path: 'text/body', before: { text: pages[n] }, after: { text: page } }]);
+    location = next ?? location;
+    const { sure, element } = findAnchor(page, location);
+    return [sure, element?.words ?? null, next !== null];
+  });
+}
+
+test('一模一样的删掉一个，剩下的接着改：一直说可能是它，不说没了', () => {
+  const [twin, other] = [['丙线营地', '晚饭和一段步道'], ['版本', '乙的说明']];
+  assert.deepEqual(through(1, [[twin, other, twin], [other, twin], [['版本', '一样。'], twin], [['版本', '一样。'], ['丙线营地', '甲的说明']]]).map(([sure, words]) => [sure, words]), [['guess', '丙线营地'], ['guess', '丙线营地'], ['guess', '丙线营地']]);
+});
+
+test('认到的那一张改之前就在、那时它不是指着的：不换锚', () => {
+  const last = ['乙线营地', '一样。'];
+  const steps = through(2, [
+    [['乙线营地', '甲的说明'], ['丙线营地', '一样。'], ['乙线营地', '午餐和一段步道']],
+    [['乙线营地', '甲的说明'], ['丙线营地', '乙的说明'], ['乙线营地', '午餐和一段步道']],
+    [['乙线营地', '甲的说明'], ['丙线营地', '乙的说明'], last],
+    [['甲线营地', '甲的说明'], ['丙线营地', '乙的说明'], last],
+    [['甲线营地', '甲的说明'], ['甲线营地', '乙的说明'], last],
+  ]);
+  assert.equal(steps.at(-1)[2], false);
+});
+
+test('指着几个字：字没了、元素还在，换了锚也还记着原来说的是哪几个字', () => {
+  const page = pageWith(CARDS);
+  const one = pageOf(page).byTag.get('h3')[1];
+  const at = anchorOf(page, one.n, { from: one.tagEnd, to: one.tagEnd + 2 });
+  const next = htmlFormat.followAnchor(at, [{ path: 'text/body', before: { text: page }, after: { text: page.replace('只待一天', '看星星去') } }]);
+  assert.deepEqual([next.element.part, next.text.quote, next.element.words, next.element.sure], [true, '只待', '看星星去', 'guess']);
+});
+
+// ---- 随机：和只按记号跟踪的笨办法比 ----
+
+const ROUNDS = Number(process.env.ROUNDS ?? 60);
+const SEED = Number(process.env.SEED ?? 1);
+const followed = (location, before, after) => htmlFormat.followAnchor(location, [{ path: 'text/body', before: { text: before }, after: { text: after } }]) ?? location;
+
+/** 一页改八次，中间有时退回上一步；每个元素一条批注。回答各种说法的次数。 */
+function walk(follow) {
+  const count = { there: 0, lost: 0, wrong: 0, deleted: 0, clung: 0 };
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const rng = random(700_000_000 + SEED * 100_000 + round);
+    const model = modelOf(rng);
+    const style = { pretty: rng.next() < 0.6 };
+    const past = [];
+    let before = write(model.page, style);
+    let held = [...before.at].map(([mark, start]) => ({ mark, was: before.text.slice(...before.spans.get(mark)), location: anchorOf(before.text, pageOf(before.text).starts.get(start).n) }));
+    for (let step = 0; step < 8; step += 1) {
+      const copies = [];
+      if (past.length > 0 && rng.next() < 0.2) {
+        model.page = past.pop();
+        [, model.root] = model.page.kids;
+      } else {
+        past.push(structuredClone(model.page));
+        for (let n = 1 + rng.int(2); n > 0; n -= 1) copies.push(...(change(model, rng.pick(CHANGES))?.copies ?? []));
+      }
+      const after = write(model.page, style);
+      if (after.text === before.text) break;
+      const placesOf = judge(before, after, copies);
+      held = held.filter((one) => {
+        const places = new Set(before.at.has(one.mark) ? placesOf(one.mark) : after.at.has(one.mark) ? [after.at.get(one.mark)] : []);
+        if (places.size > 1) return false; // 两处都说得通
+        one.location = follow(one.location, before.text, after.text);
+        assert.ok(JSON.stringify(one.location).length <= 4096);
+        const { sure, element } = findAnchor(after.text, one.location);
+        const [place] = places;
+        if (place === undefined) {
+          count.deleted += 1;
+          if (sure !== 'gone') count.clung += 1;
+        } else {
+          count.there += 1;
+          if (sure === 'gone') count.lost += 1;
+          if (after.at.get(one.mark) !== place) one.mark = [...after.at].find(([, start]) => start === place)[0];
+        }
+        // 说准的只许错在一种上：那里和留话时一字不差（原来的没了，抄出来的那份还在），文件里分不出来。
+        if (sure === 'exact' && element.start !== place) {
+          count.wrong += 1;
+          const bare = (text) => text.replace(/\s+|<\/(?:li|p|td|tr)>/g, '');
+          assert.equal(bare(after.text.slice(element.start, element.end)), bare(one.was), `种子 ${SEED}，第 ${round} 轮第 ${step} 步`);
+        }
+        return true;
+      });
+      before = after;
+    }
+  }
+  return count;
+}
+
+test('随便改、随便退，每个元素上都有一条：还在的几乎不说没了，准的不错，真删了的也不多挂', (t) => {
+  const [kept, moved] = [walk((location) => location), walk(followed)];
+  const rate = ({ lost, there }) => lost / there;
+  const line = (name, all) => `${name}：还在的 ${all.there} 次，说没了 ${(100 * rate(all)).toFixed(2)}%；删掉的 ${all.deleted} 次，还说有的 ${all.clung}；准的错 ${all.wrong}`;
+  t.diagnostic(line('不跟', kept));
+  t.diagnostic(line('跟', moved));
+  assert.ok(rate(moved) < 0.03 && rate(moved) < 0.5 * rate(kept), line('跟', moved));
+  assert.ok(moved.clung <= kept.clung + 0.06 * kept.deleted, line('跟', moved));
+  assert.ok(moved.wrong <= kept.wrong + 2, line('跟', moved));
+});
+
+test('页面先照同一套算法跟：和模块存下的一模一样，不换的照旧', () => {
+  const page = (h3, p) => samplePage({ cards: [['两天一夜', '营地'], [h3, p], ['带上孩子', '帐篷']] });
+  const [before, after] = [page('只待一天', '午餐和一段步道'), page('玩一整晚', '午餐和一段步道')];
+  const n = [...before.slice(0, before.indexOf('<h3>只待一天')).matchAll(/<[a-z][^>]*>/g)].length;
+  const anchor = pageTools.anchor(before, { n, tag: 'h3', words: '只待一天', size: [300, 40], wide: 700 });
+  assert.equal(pageTools.target(after, anchor).sure, 'gone');
+  const next = pageTools.kept(anchor, before, after);
+  assert.deepEqual(JSON.parse(next), followed(JSON.parse(anchor), before, after));
+  assert.notEqual(pageTools.target(after, next).sure, 'gone');
+  assert.equal(pageTools.kept(anchor, before, before.replace('两天一夜', '三天两夜')), anchor);
+  assert.equal(pageTools.kept('', before, after), '');
+});

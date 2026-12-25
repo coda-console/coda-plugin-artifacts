@@ -2,7 +2,7 @@
   "id": "coda-artifacts",
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
-  "description": "把文件用 Artifacts 的方式打开：人和 Agent 在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）和 Markdown 文档（.md），改动经缓冲层实时写回文件；批注存在插件里，可以发给会话，agent 用插件工具读写白板和文档、回复批注、查看和恢复版本。",
+  "description": "把文件用 Artifacts 的方式打开：人和 Agent 在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）和 Markdown 文档（.md），改动经缓冲层实时写回文件；批注存在插件里，可以发给会话，agent 用插件工具读写白板、文档和网页（.html）、回复批注、查看和恢复版本。",
   "version": "0.1.4",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
@@ -18,7 +18,7 @@
     "views": [
       { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" }
     ],
-    "skills": ["skills/board", "skills/markdown"],
+    "skills": ["skills/board", "skills/markdown", "skills/html"],
     "protocolImplementations": ["coda-artifacts/board@1", "coda-artifacts/artifact@1", "coda-artifacts/text@1"],
     "protocols": [
       {
@@ -98,7 +98,7 @@
       {
         "name": "coda-artifacts/artifact@1",
         "title": "批注与版本",
-        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、.md 文档）的批注线程和版本，与文件格式无关。批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、markdown）。",
+        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、.md 文档、.html 网页）的批注线程和版本，与文件格式无关。批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、markdown、html）。",
         "spec": {
           "type": "object",
           "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },
@@ -271,7 +271,7 @@
       {
         "name": "coda-artifacts/text@1",
         "title": "文档",
-        "description": "会话工作目录里的 .md 文档。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。先读技能 markdown。",
+        "description": "会话工作目录里的 .md 文档、.html 网页。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。先读技能 markdown 或 html。",
         "spec": {
           "type": "object",
           "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },
@@ -281,11 +281,11 @@
         "status": { "type": "object", "properties": {}, "additionalProperties": false },
         "resource": { "columns": ["name"], "symbol": "doc.text" },
         "permissions": {
-          "use": { "title": "读写会话工作目录里的 Markdown 文档", "sessions": true, "operations": ["read", "write"] }
+          "use": { "title": "读写会话工作目录里的 Markdown 文档和网页", "sessions": true, "operations": ["read", "write"] }
         },
         "operations": {
           "read": {
-            "description": "读 .md：带行号的原文和整份 hash；行号和制表符不是原文。from、to 读一段。",
+            "description": "读 .md、.html：带行号的原文和整份 hash；行号和制表符不是原文。from、to 读一段。",
             "input": {
               "type": "object",
               "properties": {
@@ -300,7 +300,7 @@
             "safe": true
           },
           "write": {
-            "description": "改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号。",
+            "description": "改 .md、.html，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号。",
             "input": {
               "type": "object",
               "properties": {

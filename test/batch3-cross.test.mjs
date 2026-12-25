@@ -122,10 +122,13 @@ test('接能力的那一处几套都在：网页卡片向服务要地址，链�
   t.after(() => { globalThis.window = before; });
   const opened = [];
   globalThis.window = { coda: { embed: async (address) => ({ url: address }), open: async (address) => void opened.push(address) } };
-  const { cards, links, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  // 网页自己的 page 能力，和「开着的是哪个文件」（链接用）各是各的。
+  const page = {};
+  const { frames, links, localFiles, page: own } = createCapabilities({ db: db.capability, comments: null, id, session: 's1', page, opened: { path: 'a/b.html' } });
+  assert.deepEqual([own === page, links.path], [true, 'a/b.html']);
   await links.open({ kind: 'web', url: 'https://example.com/' });
   assert.deepEqual(opened, ['https://example.com/']);
-  const answer = await cards.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
+  const answer = await frames.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
   assert.match(answer.url, /\/cards\/wh\//);
   await assert.rejects(localFiles.readImage('/nowhere.png'), (error) => error instanceof ArtifactError);
 });

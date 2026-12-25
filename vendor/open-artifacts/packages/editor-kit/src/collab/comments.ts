@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。从列表再点开着的那一条也算点开。适配器多 useSaidNote。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。从列表再点开着的那一条也算点开。适配器多 useSaidNote、useNotes。见 vendor/open-artifacts/CHANGES.md。适配器可以给 look：说一句时附上那时那样东西的样子。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -15,6 +15,7 @@ import {
   type CommentMessage,
   type CommentDelivery,
   type CommentHandedItem,
+  type CommentLook,
   type CommentSendOptions,
   type CommentsCapability,
   type CommentThread,
@@ -104,6 +105,12 @@ export interface CommentsAdapter<A> {
   checkText?(text: string): string | undefined;
   /** What the agent reads about an anchor, stored with a new thread. */
   detail?(anchor: A): string | undefined;
+  /**
+   * Coda Artifacts: how the thing a message is about looks now, kept with the message ({@link CommentMessage.look}).
+   * `ahead` is called as a composer opens (a new comment, or a thread's card), `take` as the message goes. `take` must
+   * answer soon and never reject: the message waits for it, and goes without when it answers `undefined`.
+   */
+  look?: { ahead(anchor: A): void; take(anchor: A): Promise<CommentLook | undefined> };
   /** The viewer may delete threads (default: anyone who may comment). */
   canRemove?(): boolean;
   /** Told of threads as the host hands them over: the list, every change and every write. */
@@ -128,6 +135,8 @@ export interface CommentsAdapter<A> {
    * there now (see `saidNote`). Called as a hook.
    */
   useSaidNote?(thread: CommentThread): SaidNote | null;
+  /** Coda Artifacts: short remarks on a thread, one line each under its card's head. Called as a hook. */
+  useNotes?(thread: CommentThread): readonly string[];
   /**
    * Coda Artifacts: a thread's title as it is drawn (card head, pin, list row), where it differs from the stored
    * label: written from the words that stand there now. Called as a hook; answers for any thread.
@@ -591,6 +600,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     }
     return body;
   };
+  /** Runs `write` with the look to keep with the message; at once when the editor has none to give. */
+  const withLook = <T>(anchor: A | undefined, write: (more: { look?: CommentLook }) => Promise<T>): Promise<T> =>
+    adapter.look && anchor !== undefined ? adapter.look.take(anchor).then((look) => write(look ? { look } : {})) : write({});
   const canComment = (): boolean => Boolean(capability) && adapter.canComment();
   const canSendToAgent = (): boolean => Boolean(capability) && adapter.canSendToAgent();
   const canRemove = (): boolean => Boolean(capability) && (adapter.canRemove ? adapter.canRemove() : adapter.canComment());
@@ -639,6 +651,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         following.push(
           store.subscribe((state, before) => {
             if (state.drafts !== before.drafts || state.replies !== before.replies || state.edits !== before.edits) kept.write(writeKept(state));
+          }),
+        );
+      }
+      const { look } = adapter;
+      if (look) {
+        following.push(
+          store.subscribe((state, before) => {
+            const card = state.active !== before.active ? state.threads.find((one) => one.id === state.active) : undefined;
+            if (state.draft !== null && state.draft !== before.draft) look.ahead(state.draft);
+            else if (card) look.ahead(anchorOf(card));
           }),
         );
       }
@@ -745,14 +767,15 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const send = options?.send ? prepareSend() : null;
       try {
         const detail = adapter.detail?.(anchor);
-        const thread = await writing('new', () => cap.create({
+        const thread = await writing('new', () => withLook(anchor, (look) => cap.create({
           anchor: adapter.serialize(anchor),
           label: adapter.label(anchor),
           ...(detail !== undefined ? { detail } : {}),
           location: adapter.location?.(anchor) ?? {},
           text: body,
           ...named,
-        }));
+          ...look,
+        })));
         if (started !== generation) {
           await send?.(thread.id);
           return true;
@@ -790,7 +813,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const send = options?.send ? prepareSend() : null;
       try {
         const thread = await writing(`reply:${id}`, async () => {
-          const posted = await (named.to ? cap.reply(id, body, named) : cap.reply(id, body));
+          const thread = stored.find((one) => one.id === id);
+          const posted = await withLook(thread && anchorOf(thread), (look) => (named.to || look.look ? cap.reply(id, body, { ...named, ...look }) : cap.reply(id, body)));
           // A reply to a resolved thread reopens it.
           return posted.status === 'resolved' ? cap.setResolved(id, false) : posted;
         });

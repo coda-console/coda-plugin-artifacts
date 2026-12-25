@@ -31,7 +31,8 @@ const slice = (text, start, end) => {
   return text.slice(head >= 0xdc00 && head <= 0xdfff ? from + 1 : from, tail >= 0xdc00 && tail <= 0xdfff ? to - 1 : to);
 };
 
-export function makeAnchor(text, start, end) {
+/** `room`：锚的 JSON 最多多长（location 里还要放别的东西时给小一点）。 */
+export function makeAnchor(text, start, end, room = MAX_JSON) {
   if (!(start >= 0 && end > start && end <= text.length)) throw new RangeError(`锚的范围不对：${start}–${end}`);
   ({ start, end } = wholeSpan(text, start, end));
   const around = { prefix: slice(text, start - CONTEXT, start), suffix: slice(text, end, end + CONTEXT), start };
@@ -40,7 +41,7 @@ export function makeAnchor(text, start, end) {
     const anchor = length <= QUOTE && half === HALF
       ? { quote: text.slice(start, end), ...around }
       : { quote: slice(text, start, start + Math.min(half, length)), tail: slice(text, end - Math.min(half, length), end), length, ...around };
-    if (JSON.stringify(anchor).length > MAX_JSON && half > 16) continue;
+    if (JSON.stringify(anchor).length > room && half > 16) continue;
     const twins = Math.min(exactSpans(text, anchor).length, SPANS) - 1;
     return twins > 0 ? { ...anchor, twins } : anchor;
   }
@@ -225,6 +226,9 @@ export function locate(text, anchor, hint = null) {
   if (anchor.lost) return back(text, anchor);
   return exact(text, anchor, hint) ?? between(text, anchor) ?? fuzzy(text, anchor) ?? ends(text, anchor);
 }
+
+/** 只认引文原样还在、或前后文夹着的那一处，不做模糊匹配（长引文找一遍要几十毫秒）。别的同 locate。 */
+export const locateKept = (text, anchor) => (isAnchor(anchor) ? exact(text, anchor) ?? between(text, anchor) : null);
 
 const MOST = 50; // 最多比这么多种不一样的行（长引文每比一种都不便宜，视图里也在算）；还有没比到的就当说不准
 const ROW = 128; // 比两行像不像时，引文前后最多各看这么多字。比前后文长：只截几十个字，中间删掉几个字窗口就错开半句
