@@ -53,7 +53,7 @@ export const TEXT_PROTOCOL = Object.freeze({
       safe: true,
     },
     write: {
-      description: '改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号；operation 同号重交不重写。',
+      description: '改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号。',
       input: {
         type: 'object',
         properties: {
