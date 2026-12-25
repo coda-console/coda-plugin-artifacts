@@ -163,15 +163,30 @@ for (const [name, moved] of Object.entries(MOVES)) {
   });
 }
 
-test('宿主上的贴纸锁着：采纳挪宿主整批不写，面板不当成采纳过', { timeout: 40_000 }, async (t) => {
-  const { env, view, place } = await scene(t, `(inputs, artifact) => inputs.times === 1 ? [] : [{ op: 'update', path: 'elements/q', patch: { x: 600 } }]`);
-  await env.others({ op: 'update', path: 'elements/s', patch: { locked: true } });
-  await view.quiet();
-  const version = (await env.env.buffer.snapshot(env.id)).version;
+// 锁着的贴纸照样跟：面板采纳（按助手的写入查锁）挪了它的宿主，整批照写。
+for (const [name, moved] of Object.entries(MOVES).slice(0, 2)) {
+  test(`采纳，贴纸锁着：${name}，照样写进去、贴纸跟着，拨回去能退`, { timeout: 40_000 }, async (t) => {
+    const { env, view, place, stored } = await scene(t, `(inputs, artifact, kit) => inputs.times === 1 ? [] : ${moved}`);
+    await env.others({ op: 'update', path: 'elements/s', patch: { locked: true } });
+    await view.quiet();
+    await view.turn(2);
+    await view.adopt();
+    assert.equal(view.state().problem, null);
+    await view.quiet();
+    assert.deepEqual([await place(), (await stored()).locked, view.state().adopted], [[640, 1040, 'q', 600, 1000, 640, 1040], true, { times: 2 }]);
+    await view.turn(1);
+    await view.adopt();
+    await view.quiet();
+    assert.deepEqual([await place(), (await stored()).locked, view.state().problem], [[540, 1040, 'q', 500, 1000, 540, 1040], true, null]);
+  });
+}
+
+test('采纳：面板新加的贴纸记上贴着谁', { timeout: 40_000 }, async (t) => {
+  const added = `[{ op: 'set', path: 'elements/n', data: { type: 'sticker', x: 1040, y: 1040, w: 48, h: 48, glyph: '⭐' } }]`;
+  const { view, place } = await scene(t, `(inputs) => inputs.times === 1 ? [] : ${added}`);
   await view.turn(2);
+  assert.equal(view.effect()['elements/n'].on?.[0], 'c', '看的就是会写进去的');
   await view.adopt();
-  assert.equal((await env.env.buffer.snapshot(env.id)).version, version);
-  assert.deepEqual([(await env.docs())['elements/q'].x, await place()], [500, [540, 1040, 'q', 500, 1000, 540, 1040]]);
-  assert.match(view.state().problem, /没能采纳.*锁/);
-  assert.equal(view.state().adopted, null);
+  await view.quiet();
+  assert.deepEqual([await place('n'), view.state().adopted, view.state().problem], [[1040, 1040, 'c', 1000, 1000, 1040, 1040], { times: 2 }, null]);
 });

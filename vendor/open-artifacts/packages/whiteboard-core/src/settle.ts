@@ -95,10 +95,11 @@ export function settleDocuments(documents: DocumentMap, changes: ReadonlyMap<str
     result.set(path, null);
   }
 
-  // Stickers go along with what is written, as the module's tidying has it.
+  // Stickers go along with what is written, as the module's tidying has it. A locked one is not written with it: the
+  // module moves it itself, and would take a write of it for a change to a locked element.
   const after = new Map(documents);
   for (const [path, data] of result) data === null ? after.delete(path) : after.set(path, data);
-  for (const [path, data] of followedStickers(after, documents, result.keys())) result.set(path, storedAlone(path, data));
+  for (const [path, data] of followedStickers(after, documents, result.keys(), { place: true, leaveLocked: true })) result.set(path, storedAlone(path, data));
 
   // A proposal cannot rename the board: undo steps hold elements and their order, so it could not be taken back.
   if (result.has(BOARD_META_PATH) && titleOf(result.get(BOARD_META_PATH)) !== titleOf(documents.get(BOARD_META_PATH))) {

@@ -161,6 +161,15 @@ export const boardFormat = Object.freeze({
   settled,
   /** 去掉锁的标记之后的文档：两个值只差 locked，就是纯粹的加锁、解锁。 */
   withoutLock,
+  /**
+   * 这两个值只差贴纸跟着宿主走带出来的几项（x、y、on）和锁的标记：不算改了锁着的元素。
+   * 只拿来看规整后的值：这一批没写到的贴纸只有跟随会改它，写到的先按不带跟随的样子核过。
+   */
+  followsOnly(before, after) {
+    if (before?.type !== 'sticker' || after?.type !== 'sticker') return false;
+    const rest = ({ x: _x, y: _y, on: _on, locked: _locked, ...others }) => others;
+    return isDeepStrictEqual(rest(before), rest(after));
+  },
   /** 教助手怎么解锁，写进 locked 错误的说明里。 */
   unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": false}，带读到的 ifMatch），下一次调用再改',
 
@@ -379,13 +388,15 @@ export const boardFormat = Object.freeze({
    * - 端点不在（或不是盒子，OA 的 isBoxElement）的箭头：OA 写文件时丢掉，这里一起删；
    * - 贴纸跟着宿主走（OA 的 followStickerHosts）：只管这一批写到了宿主的那些，和这一批挪了（x、y、on 和写之前 `before`
    *   不一样；不给 before 时写到就算）的那些。载入和合并外部改动时 `touched` 为空，不为这个改文件。
-   *   模块量不了字，贴纸挪到文字、长便签、表格上时认宿主按估算的尺寸，可能和页面不一样。
+   *   `place`（助手的写和采纳面板）时，这一批新建、没写 on 的贴纸照放贴纸时的找法记上贴着谁。
+   *   模块量不了字，贴纸放在、挪到文字、长便签、表格上时认宿主按估算的尺寸，可能和页面不一样。
+   *   `follow: false` 时不做贴纸这一步：查锁要看这一批自己写的是什么（buffer.mjs 的 checkDirectLocks）。
    * - board/meta：和元素一样换成写出再读回后的样子（title、order 等），整份白板走一遍 serialize、parse 取读回的 meta。
    *   写到了它、它不在或不是正常的 meta、或 order 不是文件里的样子（不在的元素没去掉、没列的没补上）时才算，
    *   只挪元素的批不必整份往返。文件里元素的先后：按 order，去掉不在的、去重，没列进去的按编号排在后面。
    *   超过元素上限时 order 不取读回的（会被截短），用这样算出的。
    */
-  normalize(documents, touched = [], before = new Map()) {
+  normalize(documents, touched = [], before = new Map(), { follow = true, place = false } = {}) {
     const changes = new Map();
     for (const path of touched) {
       const data = documents.get(path);
@@ -399,10 +410,10 @@ export const boardFormat = Object.freeze({
       if (elementId(path) === null || data?.type !== 'arrow') continue;
       if (!arrowEnds(changes.get(path) ?? data).every((end) => boxes.has(end))) changes.set(path, null);
     }
-    if (touched.length > 0 && [...documents.values()].some((data) => data?.type === 'sticker' && Array.isArray(data.on))) {
+    if (follow && touched.length > 0 && [...documents.values()].some((data) => data?.type === 'sticker' && (place || Array.isArray(data.on)))) {
       const board = new Map(documents);
       for (const [path, data] of changes) data === null ? board.delete(path) : board.set(path, data);
-      for (const [path, data] of followedStickers(board, before, touched)) {
+      for (const [path, data] of followedStickers(board, before, touched, { place })) {
         const stored = storedForm(board.set(path, data), path);
         if (stored !== undefined && !isDeepStrictEqual(stored, documents.get(path))) changes.set(path, stored);
       }

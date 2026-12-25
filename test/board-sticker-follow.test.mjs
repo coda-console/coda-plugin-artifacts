@@ -106,15 +106,77 @@ test('恢复到贴纸还没跟上的那一版：再恢复一次回答已经一�
   assert.deepEqual([await version(), await log()], [now, recorded]);
 });
 
-test('锁着的贴纸贴在宿主上：助手挪宿主整批拒绝，人挪照跟', async (t) => {
-  const { at, version, agent, person } = await scene(t, { s: { ...sticker(540, 1040, 'q'), locked: true } });
+const locked = () => ({ ...sticker(540, 1040, 'q'), locked: true });
+
+test('锁着的贴纸照样跟着助手挪的宿主走；直接挪它、连着锁着的箭头还是拒绝', async (t) => {
+  const arrow = { type: 'arrow', from: 'p', to: 'r', head: 'end', dash: false, color: 'ink', locked: true };
+  const { at, version, agent } = await scene(t, { s: locked(), r: note(1000), a: arrow });
+  await agent(update('q', { x: 600 }));
+  assert.deepEqual(await at('s'), { x: 640, y: 1040, on: ['q', 600, 1000, 640, 1040] });
   const before = await version();
-  const error = await failure(() => agent(update('q', { x: 600 })));
-  assert.equal(error.code, 'locked');
-  assert.match(error.message, /元素 s /);
-  assert.deepEqual([await version(), (await at('q')).x, (await at('s')).x], [before, 500, 540]);
+  for (const [writes, named] of [
+    [[update('s', { x: 40 })], /元素 s 现在是锁着的/],
+    // 删掉端点会让锁着的箭头跟着没了：和挪宿主写在一批里也一样拒绝，说的是箭头不是贴纸。
+    [[update('q', { x: 700 }), { op: 'delete', path: 'elements/p' }], /元素 a 现在是锁着的/],
+  ]) {
+    const error = await failure(() => agent(...writes));
+    assert.deepEqual([error.code, await version()], ['locked', before]);
+    assert.match(error.message, named);
+  }
+  // 解锁和挪宿主写在一批里：解锁是这一批写的，挪是跟着走的。
+  assert.equal((await agent(update('s', { locked: false }), update('q', { x: 700 }))).written, true);
+  assert.deepEqual([(await at('s')).x, (await at('q')).x], [740, 700]);
+});
+
+test('恢复版本：锁着的贴纸跟着宿主回去，不算被跳过；自己挪过地方的照旧跳过', async (t) => {
+  const { env, at, version, person } = await scene(t, { s: locked() });
+  const start = await version();
   await person(update('q', { x: 600 }));
-  assert.equal((await at('s')).x, 640);
+  const restore = () => env.buffer.restore(env.id, { version: start, actor: 'agent', session: 's1' });
+  const first = await restore();
+  assert.deepEqual([first.changed, first.skippedLocked], [['elements/q'], undefined]);
+  assert.deepEqual([await at('q'), await at('s')], [{ x: 500, y: 1000 }, { x: 540, y: 1040, on: ['q', 500, 1000, 540, 1040] }]);
+  assert.deepEqual(await restore(), { version: null, changed: [] });
+  await person(update('q', { x: 600 }), update('s', { x: 40 }));
+  const second = await restore();
+  assert.deepEqual([second.changed, second.skippedLocked, (await at('s')).x], [['elements/q'], ['s'], 40]);
+});
+
+const stick = (id, x, y = 1040) => ({ op: 'set', path: `elements/${id}`, data: { type: 'sticker', x, y, w: 48, h: 48, glyph: '⭐' } });
+
+test('助手新建的贴纸当场记上贴着谁，以后跟着走；人放的、空白处的照旧', async (t) => {
+  const { env, at, agent } = await scene(t);
+  const create = (actor, ...writes) => env.buffer.write(env.id, writes, { actor, session: 's1' });
+  await create('agent', stick('k1', 40), stick('k2', 3000));
+  assert.deepEqual([await at('k1'), await at('k2')], [{ x: 40, y: 1040, on: ['p', 0, 1000, 40, 1040] }, { x: 3000, y: 1040 }]);
+  await agent(update('p', { x: 100 }));
+  assert.equal((await at('k1')).x, 140);
+  // 人放的：页面放的时候自己记（量得到字宽），模块不替它记。
+  await create('person', stick('k3', 640));
+  assert.deepEqual(await at('k3'), { x: 640, y: 1040 });
+  // 宿主和贴纸同一批新建：没列进先后的按编号排，排在宿主后面（画在上面）的才贴得上。
+  const box = (id) => ({ op: 'set', path: `elements/${id}`, data: note(4000) });
+  await create('agent', box('m'), stick('n', 4040), stick('a', 4100));
+  assert.deepEqual([(await at('n')).on?.[0], (await at('a')).on], ['m', undefined]);
+});
+
+test('已有的贴纸写成没有 on 不替它补；恢复出来的、撤回来的也不补', async (t) => {
+  const { env, at, version, agent } = await scene(t);
+  const off = { type: 'sticker', x: 540, y: 1040, w: 48, h: 48, glyph: '⭐' };
+  await agent({ op: 'set', path: 'elements/s', data: off });
+  assert.equal((await at('s')).on, undefined);
+  await agent(update('q', { x: 510 }));
+  assert.deepEqual(await at('s'), { x: 540, y: 1040 });
+  const kept = await version();
+  await agent({ op: 'delete', path: 'elements/s' });
+  // 人撤回删除。
+  await env.buffer.write(env.id, [{ op: 'set', path: 'elements/s', data: off }], { actor: 'person', session: 's2' });
+  assert.equal((await at('s')).on, undefined);
+  await agent({ op: 'delete', path: 'elements/s' });
+  const restore = () => env.buffer.restore(env.id, { version: kept, actor: 'agent', session: 's1' });
+  await restore();
+  assert.deepEqual(await at('s'), { x: 540, y: 1040 });
+  assert.deepEqual(await restore(), { version: null, changed: [] });
 });
 
 test('锁着的贴纸记的位置是旧的（文件从外面改过）：助手照样能单独解锁', async (t) => {
