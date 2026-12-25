@@ -78,6 +78,7 @@ import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
+import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -133,6 +134,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...FIXES_CHECKS,
   // 对几个字、对一格说一句（harness-words.mjs）
   ...WORDS_CHECKS,
+  // 焦点（harness-focus.mjs）
+  ...FOCUS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -296,7 +299,8 @@ async function serveService(req, res, url) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台拒绝了清除' } }));
   }
   if (id === 'files' && rest.join('/') === 'open' && net.holdOpen) await new Promise((go) => net.held.push(go));
-  if (events && net.blocked) {
+  // 断开时焦点的几条路由也不通：报不上、收不掉（harness-focus.mjs）。
+  if ((events || /^files\/[^/]+\/focus/.test(rest.join('/'))) && net.blocked) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台断开了事件流' } }));
   }
   if (events) {
@@ -2043,6 +2047,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();

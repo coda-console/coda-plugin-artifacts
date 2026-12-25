@@ -19,6 +19,7 @@ import { launch } from './cdp.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
 import { away, docChromeChecks, drag, openTunePanel } from './chrome-steps.mjs';
+import { focusTextChecks } from './harness-focus.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -4559,6 +4560,14 @@ checks.unshift(...docChromeChecks({
   escape: () => frame.key('Escape'),
   touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }),
   shot,
+}).map(([id, title, run]) => ({ id, title, run })));
+
+// 焦点（harness-focus.mjs，和白板的在同一份里）。
+checks.push(...focusTextChecks({
+  ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, buffer: plugin.buffer, SESSION, SIBLING,
+  artifactAs: (session) => (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session } } }),
+  /** 模块现在记着的指着的，没有是 null。 */
+  pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // ---- 跑 ----
