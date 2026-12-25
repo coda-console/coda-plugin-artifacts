@@ -4,7 +4,7 @@
  * 收数据、摆节点、听手指和按键、让内容元素让位。接口见 index.ts，怎么往里放东西见 README.md。
  */
 import type {
-  Act, Assistant, BarItem, Block, BlockId, Bottom, Chrome, ChromeState, Groups, Layout, MountChrome, Near, Opener, Part, PhoneMode, Rect, Review, Rows, Selection, Tucked, Versions, Watched,
+  Act, Assistant, BarItem, Block, BlockId, Bottom, Chrome, ChromeState, Groups, Layout, MountChrome, Near, Opener, PhoneMode, Rect, Review, Rows, Selection, Versions, Watched,
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
 import {
@@ -12,7 +12,7 @@ import {
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
-import { baseline, initialReveal, newsOf, PARTS, reveal, SETTLE_MS, tuck, tuckView, wakeAt, type Counts, type RevealEvent } from './tuck.ts';
+import { baseline, isTucked, newsOf, newsWords, SAY_MS, SETTLE_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
@@ -25,13 +25,9 @@ const TAP_MS = 350;
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
 const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
-/** 「收起」那一格多宽：分隔线连两边的空 9，按钮 28（和 styles.ts 里一致）。 */
-const CELL = 37;
-/** 右边收着时，左上的名字离窗口右沿至少这么远：那一截悬停时的宽，连点得到的范围。 */
-const STRIP_ROOM = 24;
-const PART_LABEL: Record<Part, string> = { file: '文件名', assistant: '批注和调整', bar: '工具' };
-/** 「收起」那颗指着要去的那条边，边上那一截悬停时指回来。 */
-const TUCK_ICON = { file: ['tuck-left', 'tuck-right'], assistant: ['tuck-right', 'tuck-left'], bar: ['tuck-down', 'tuck-up'] } as const;
+/** 底边末尾「收起」那一段多宽：分隔线连两边的空 9，按钮 28。 */
+const END = 37;
+const TUCK_KEYS = '⌘\\';
 /** 点在这些上面不算点空白。 */
 const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]';
 
@@ -102,36 +98,34 @@ export const mountChrome: MountChrome = (options) => {
   const noticeBox = make('cc-float cc-chip cc-notice');
   const noticeText = el(doc, 'span', 'cc-text');
   noticeBox.append(noticeText);
-  // 收起（只有 Mac）：三块各一格长在那一块自己里面，外加收着时边上那一截。不算一层，不带 data-opens。
-  const pair = (part: Part): { grow: HTMLElement; handle: HTMLButtonElement; strip: HTMLButtonElement; grip: HTMLElement; dot: HTMLElement } => {
-    const handle = button(doc, 'cc-b cc-tuck');
-    const strip = button(doc, 'cc-strip');
-    for (const [node, verb] of [[handle, '收起'], [strip, '显示']] as const) {
-      node.setAttribute('data-tuck', part);
-      node.setAttribute('aria-label', `${verb}${PART_LABEL[part]}`);
-      node.setAttribute('title', `${verb}${PART_LABEL[part]}`);
-    }
-    handle.setAttribute('data-id', `tuck-${part}`);
-    strip.setAttribute('data-id', `show-${part}`);
-    face(handle, TUCK_ICON[part][0], null);
-    const glyph = el(doc, 'span', 'cc-glyph');
-    face(glyph, TUCK_ICON[part][1], null);
-    const grip = el(doc, 'i', 'cc-grip');
-    const dot = el(doc, 'i', 'cc-dot');
-    dot.hidden = true;
-    strip.append(grip, glyph, dot);
-    const grow = el(doc, 'span', 'cc-grow');
-    const sep = el(doc, 'span', 'cc-grow-sep');
-    // 分隔线总在格子和原有按钮之间：右上的格子长在左头。
-    grow.append(...(part === 'assistant' ? [handle, sep] : [sep, handle]));
-    grow.hidden = true;
-    strip.hidden = true;
-    return { grow, handle, strip, grip, dot };
-  };
-  const pairs: Record<Part, ReturnType<typeof pair>> = { file: pair('file'), assistant: pair('assistant'), bar: pair('bar') };
-  // 先后就是盖住谁：后面的在上。
-  const strips = touch ? [] : PARTS.map((part) => pairs[part].strip);
-  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, ...strips, noticeBox, pop, near, hint, whole, layer);
+  // 收起（只有 Mac）：底边末尾那一颗，收着时底边正中那条细条，和收着时来了新东西说的那一句。都不算一层，不带 data-opens。
+  const tuckButton = button(doc, 'cc-b cc-tuck');
+  tuckButton.setAttribute('data-id', 'tuck');
+  const tuckEnd = el(doc, 'span', 'cc-end');
+  tuckEnd.append(el(doc, 'span', 'cc-end-sep'), tuckButton);
+  const strip = button(doc, 'cc-strip');
+  strip.setAttribute('data-id', 'show');
+  strip.setAttribute('aria-label', '展开');
+  const stripDot = el(doc, 'i', 'cc-strip-dot');
+  const stripSays = el(doc, 'span', 'cc-strip-pill');
+  const stripIcon = el(doc, 'span', 'cc-strip-icon');
+  face(stripIcon, 'chev-up', null);
+  const stripWords = el(doc, 'span');
+  stripWords.textContent = '展开';
+  const stripKey = el(doc, 'kbd');
+  stripKey.textContent = TUCK_KEYS;
+  stripSays.append(stripIcon, stripWords, stripKey);
+  strip.append(el(doc, 'i', 'cc-strip-line'), stripDot, stripSays);
+  const newsButton = button(doc, 'cc-news');
+  newsButton.setAttribute('data-id', 'news');
+  const newsText = el(doc, 'span', 'cc-news-text');
+  const newsGo = el(doc, 'span', 'cc-news-go');
+  newsGo.textContent = '看看';
+  newsButton.append(el(doc, 'i', 'cc-strip-dot'), newsText, newsGo);
+  strip.hidden = true;
+  stripDot.hidden = true;
+  newsButton.hidden = true;
+  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, ...(touch ? [] : [strip, newsButton]), noticeBox, pop, near, hint, whole, layer);
   page.append(root);
 
   // ---- 状态 ----
@@ -148,10 +142,15 @@ export const mountChrome: MountChrome = (options) => {
   let marks: { on: boolean; toggle(): void } | null = null;
   let notice: { text: string; act?: Act } | null = null;
   // iPhone 上不收起，记着的既不读也不写。
-  let tucked: Tucked = (touch ? undefined : options.tucked?.get()) ?? {};
-  const reveals: Record<Part, typeof initialReveal> = { file: initialReveal, assistant: initialReveal, bar: initialReveal };
-  /** 右上收起来以后和它比：数变了才点那个点。 */
+  let tucking = tuckState(!touch && options.tucked?.get() === true);
+  /** 鼠标停在外框的东西上：网页这时不自己让开。 */
+  let pointerOn = false;
+  /** 收起来以后和它比：多出来的才是新的。 */
   let seenCounts: Counts | null = null;
+  /** 上一回数到几件新的：多了才说一句。 */
+  let heard = 0;
+  let saying = false;
+  let news: News = { replies: 0, tune: 0 };
   /** 批注那一块第一回交来的时刻：在那之后再过一会儿，数才算到手了。 */
   let readyAt: number | null = null;
   const blocks = new Map<BlockId, Block>();
@@ -170,10 +169,10 @@ export const mountChrome: MountChrome = (options) => {
   let destroyed = false;
   let rendering = false;
   let dirty = false;
-  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press' | 'reveal', number>> = {};
+  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press' | 'news', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
-    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden,
+    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden, tucked: isTucked(tucking),
   }));
   const layoutState = watched<Layout>(() => layout);
 
@@ -262,11 +261,7 @@ export const mountChrome: MountChrome = (options) => {
   back.setAttribute('data-action', 'back');
   face(back, 'prev', null);
   back.addEventListener('click', () => file.get().back?.go());
-  // 给名字让位的宽只管这一层；「收起」那一格在它外面，长出来时名字不缩。
-  const main = el(doc, 'div', 'cc-tl-main');
-  main.append(back, name, problem);
-  tl.append(main);
-  if (!touch) tl.append(pairs.file.grow);
+  tl.append(back, name, problem);
   name.addEventListener('click', (event: MouseEvent) => {
     apply(state.layer === 'name' ? { type: 'drop-layer' } : { type: 'layer', layer: 'name' });
     // 键盘按开的（没有点击次数）：焦点进到层里第一样能用的，Esc 收起时再还回来。
@@ -305,7 +300,6 @@ export const mountChrome: MountChrome = (options) => {
     if (!review) apply({ type: toggle ? 'toggle' : 'open', block: id });
   }
 
-  if (!touch) tr.append(pairs.assistant.grow);
   const corner = (id: BlockId): HTMLButtonElement => {
     const node = button(doc, 'cc-b cc-t');
     node.setAttribute('data-opens', id);
@@ -467,8 +461,8 @@ export const mountChrome: MountChrome = (options) => {
         clear(bar, barDrawn);
         bar.dataset.mode = mode;
       }
-      // 能收起的那一条先给多出来的一格留好地方：放不下时多收一样工具，不在悬停时挤。
-      const available = root.clientWidth - contentTaken().right - 16 - 14 - (!touch && mode === 'bar' ? CELL : 0);
+      // 末尾「收起」那一段的地方先留好：放不下时多收一样工具。
+      const available = root.clientWidth - contentTaken().right - 16 - 14 - (!touch && mode === 'bar' ? END : 0);
       if (mode === 'review') drawReview(available);
       else {
         bar.classList.remove('cc-tight');
@@ -479,8 +473,10 @@ export const mountChrome: MountChrome = (options) => {
         if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
       }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
-    // 重画一条会连「收起」那一格一起清掉，放回最后。
-    if (!touch && barShown && bar.lastElementChild !== pairs.bar.grow) bar.append(pairs.bar.grow);
+    // 重画一条会连末尾那一段一起清掉，放回最后；看旧版本那一条没有它。
+    if (!touch && mode === 'bar') {
+      if (bar.lastElementChild !== tuckEnd) bar.append(tuckEnd);
+    } else tuckEnd.remove();
 
     if (mode === 'plus') {
       const b = bottom!.phone;
@@ -514,131 +510,88 @@ export const mountChrome: MountChrome = (options) => {
 
   // ---- 收起 ----
   const urgent = (): boolean => { const p = file.get().problem; return p !== undefined && !p.standing; };
-  /** 底边只有平时那一条能收。看旧版本、拿着笔的那一条用完自己走，不给收。 */
-  const barTuckable = (): boolean => barMode() === 'bar';
-  /** Mac 那一条现在收着：停下面的一块落到最底下。 */
-  const barGone = (): boolean => barMode() === 'bar' && tucked.bar === true;
-  /** 只按「谁收着」给类名，不看别的：在量任何尺寸之前做完，打开时才不会先露一下再滑走。 */
+  /** 底边里有正用着的工具（拿着笔）：收着时这一条也不走。 */
+  const busy = (): boolean => bottom !== null && bottom.groups.flat().some((item) => item.kind !== 'choice' && item.on === true);
+  const tuckNow = (): TuckView => tuckView(tucking, { urgent: urgent(), plain: barMode() === 'bar', busy: busy() });
+  /** Mac 底边那一条现在让开了：停下面的一块落到最底下。 */
+  const barGone = (): boolean => !touch && tuckNow().bar;
+  /** 只给类名：在量任何尺寸之前做完，打开时才不会先露一下再滑走。 */
   function drawTucked(): void {
-    tl.classList.toggle('cc-tucked', tucked.file === true && !urgent());
-    tr.classList.toggle('cc-tucked', tucked.assistant === true);
-    bar.classList.toggle('cc-tucked', tucked.bar === true && barTuckable());
+    if (touch) return;
+    const view = tuckNow();
+    tl.classList.toggle('cc-tucked', view.file);
+    tr.classList.toggle('cc-tucked', view.assistant);
+    bar.classList.toggle('cc-tucked', view.bar);
   }
 
-  /** 底边里有正用着的工具：收着时小条亮强调色。iPhone 上单独一颗的只看它自己。 */
-  function busy(): boolean {
-    if (!bottom) return false;
-    if (touch && bottom.phone !== 'add') return bottom.phone.on === true;
-    return bottom.groups.flat().some((item) => item.kind !== 'choice' && item.on === true);
-  }
-
-  function news(): boolean {
-    if (!counts) return false;
-    if (readyAt === null && blocks.has('comments')) readyAt = now();
-    const current = { comments: counts.comments.count, tune: counts.tune?.count ?? 0 };
-    seenCounts = baseline(seenCounts, current, tucked.assistant === true, readyAt !== null && now() - readyAt >= SETTLE_MS);
-    return newsOf(seenCounts, current, counts.tune?.fresh === true);
-  }
-
-  /** 有占位的滚动条时，它多宽：右边那一截让开它。 */
-  function gutter(): number {
-    let nodes: Element[] = [content];
-    for (let depth = 0; depth < 4 && nodes.length > 0; depth += 1) {
-      for (const node of nodes) {
-        if (!(node instanceof win.HTMLElement) || node.offsetWidth - node.clientWidth < 4 || node.clientHeight < content.clientHeight * 0.6) continue;
-        if (/auto|scroll/.test(win.getComputedStyle(node).overflowY)) return node.offsetWidth - node.clientWidth;
-      }
-      nodes = nodes.flatMap((node) => Array.from(node.children));
-    }
-    return 0;
-  }
-
-  /** 照规矩把边上那一截和「收起」那一格画出来。要在几块都画好、知道有没有以后。 */
+  /** 细条、末尾那一颗、收着时那一句。要在几块都画好以后。 */
   function drawTuck(): void {
     if (touch) return;
-    const views = tuckView({
-      present: { file: !tl.hidden, assistant: !tr.hidden, bar: barTuckable() && !bar.hidden },
-      tucked,
-      urgent: urgent(),
-      standing: file.get().problem?.standing === true,
-      busy: busy(),
-      news: news(),
-    });
-    for (const part of PARTS) {
-      const { grow, strip, grip, dot } = pairs[part];
-      const view = views[part];
-      strip.hidden = view.strip === 'none';
-      strip.classList.toggle('cc-accent', view.strip === 'accent');
-      strip.classList.toggle('cc-warn', view.strip === 'warn');
-      dot.hidden = !view.dot;
-      grip.hidden = view.dot;
-      grow.hidden = !view.handle;
+    drawTucked();
+    const view = tuckNow();
+    const off = isTucked(tucking);
+    // 底下那一条还在（拿着笔）时，末尾那一颗反过来，给鼠标一条回来的路。
+    face(tuckButton, off ? 'chev-up' : 'chev-down', null);
+    const word = off ? '展开' : '收起';
+    tuckButton.setAttribute('aria-label', word);
+    tuckButton.setAttribute('title', `${word} ${TUCK_KEYS}`);
+    if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
+    if (counts) {
+      const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
+      seenCounts = baseline(seenCounts, current, off, readyAt !== null && now() - readyAt >= SETTLE_MS);
+      news = off ? newsOf(seenCounts, current) : { replies: 0, tune: 0 };
     }
-    if (PARTS.some((part) => !pairs[part].strip.hidden)) root.style.setProperty('--cc-scrollbar', `${gutter()}px`);
-    showHandles();
+    const total = news.replies + news.tune;
+    if (total > heard) {
+      saying = true;
+      win.clearTimeout(timers.news);
+      timers.news = win.setTimeout(() => { saying = false; render(); }, SAY_MS);
+    }
+    heard = total;
+    if (!total) saying = false;
+    const words = saying ? newsWords(news) : null;
+    newsButton.hidden = words === null;
+    newsText.textContent = words ?? '';
+    // 底下那一条还在时，那一句摆在它上面。
+    newsButton.classList.toggle('cc-over', !view.bar);
+    strip.hidden = !view.strip || words !== null;
+    stripDot.hidden = total === 0;
   }
 
-  /** 「收起」那一格平时不长出来，鼠标停在那一块上、键盘走到那一块才长。 */
-  function showHandles(): void {
-    for (const part of PARTS) pairs[part].grow.classList.toggle('cc-show', reveals[part].shown);
-  }
-
-  /** `node` 里那一格现在占多宽（长到一半时是一半）。 */
-  const grown = (part: Part): number => (touch || pairs[part].grow.hidden ? 0 : pairs[part].grow.getBoundingClientRect().width);
-
-  /** 底边那一条按没长出那一格时的宽居中：长出来只往右伸，原有的按钮不动。右边放不下那一格的就先靠左让出来。 */
-  function placeBar(): void {
-    if (bar.hidden) return;
-    const room = root.clientWidth - contentTaken().right;
-    const own = bar.getBoundingClientRect().width - grown('bar');
-    const cell = touch || pairs.bar.grow.hidden ? 0 : CELL;
-    bar.style.left = `${Math.max(EDGE, Math.min((room - own) / 2, room - EDGE - own - cell))}px`;
-  }
-
-  /** 左上给右边让位：名字中间省略，不叠上。两块「收起」那一格的地方先留好，长出来时名字不用再缩。 */
+  /** 左上给右边让位：名字中间省略，不叠上。右上让开了的时候，出来的那一句用得上整个宽。 */
   function fitName(): void {
     if (tr.hidden) {
-      main.style.maxWidth = '';
+      tl.style.maxWidth = '';
       return;
     }
-    const cell = (part: Part): number => (touch || pairs[part].grow.hidden ? 0 : CELL);
-    // 右上的右沿不动：它没长出那一格时的左沿 = 现在的左沿 + 已经长出来的那点。
-    const end = tucked.assistant === true && !touch
-      ? view().width - contentTaken().right - EDGE - STRIP_ROOM
-      : tr.offsetLeft + grown('assistant') - cell('assistant') - EDGE;
-    main.style.maxWidth = `${Math.max(0, end - (tl.offsetLeft || 0) - cell('file'))}px`;
+    const end = !touch && tuckNow().assistant ? view().width - contentTaken().right : tr.offsetLeft;
+    tl.style.maxWidth = `${Math.max(0, end - tl.offsetLeft - EDGE)}px`;
   }
 
-  /** 收起、放出。`keys`：是键盘按的，焦点跟过去。 */
-  function setTucked(part: Part, on: boolean, keys: boolean): void {
-    const next = tuck(tucked, part, on);
-    if (next === tucked) return;
-    tucked = next;
-    reveals[part] = initialReveal;
-    options.tucked?.set(tucked);
-    // 从这一块点开的层跟着收；调整、全部批注那两块不动。
-    if (on && part === 'file') {
+  /** 收起、放出、让开。`keys`：是在那颗按钮上用键盘按的，焦点跟过去。 */
+  function fold(event: TuckEvent, keys = false): void {
+    if (touch) return;
+    const next = tuckStep(tucking, event);
+    if (next === tucking) return;
+    const [chosen, was] = [tucking.chosen, isTucked(tucking)];
+    tucking = next;
+    if (next.chosen !== chosen) options.tucked?.set(next.chosen);
+    // 从左上、底边点开的层跟着收；调整、全部批注那两块不动。
+    if (isTucked(next) && !was) {
       spelled = false;
-      if (state.layer === 'name') apply({ type: 'drop-layer' });
+      if (state.layer === 'name' || anchor?.from === 'bar') apply({ type: 'drop-layer' });
     }
-    if (on && part === 'bar' && (state.layer === 'add' || (typeof state.layer === 'object' && state.layer !== null && anchor?.from === 'bar'))) apply({ type: 'drop-layer' });
     render();
-    if (!keys) return;
-    const host = part === 'file' ? tl : part === 'assistant' ? tr : bar;
-    const to = on ? pairs[part].strip : Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((one) => !one.hidden && !one.disabled && !one.hasAttribute('data-tuck'));
-    to?.focus();
+    if (keys) (strip.hidden ? tuckButton : strip).focus();
   }
 
-  function revealed(part: Part, event: RevealEvent): void {
-    reveals[part] = reveal(reveals[part], event);
-    showHandles();
-    win.clearTimeout(timers.reveal);
-    const due = PARTS.map((one) => wakeAt(reveals[one])).filter((at) => at !== null);
-    if (due.length === 0) return;
-    timers.reveal = win.setTimeout(() => {
-      for (const one of PARTS) reveals[one] = reveal(reveals[one], { type: 'tick', t: now() });
-      revealed(part, { type: 'tick', t: now() });
-    }, Math.max(0, Math.min(...due) - now()) + 1);
+  /** 收着时那一句点下去：整套回来，并打开它说的那一块。 */
+  function seeNews(keys: boolean): void {
+    const id: BlockId = news.replies ? 'comments' : 'tune';
+    fold({ type: 'restore' }, keys);
+    openBlock(id);
+    const fresh = blocks.get(id)?.tabs?.find((tab) => tab.fresh);
+    if (fresh) blocks.get(id)?.pick?.(fresh.id);
   }
 
   // ---- 临时的一块、让位 ----
@@ -1145,7 +1098,6 @@ export const mountChrome: MountChrome = (options) => {
     if (!plus.hidden && (dock === 'bottom' || state.layer === 'near')) plus.hidden = true;
     drawTuck();
     fitName();
-    placeBar();
     drawLayer();
     placeSelection();
     placeFloating();
@@ -1263,21 +1215,19 @@ export const mountChrome: MountChrome = (options) => {
     }, passive);
   }
 
-  for (const part of touch ? [] : PARTS) {
-    const { handle, strip } = pairs[part];
-    // 键盘按的没有点击次数。
-    listen(handle, 'click', (event: MouseEvent) => setTucked(part, true, event.detail === 0));
-    listen(strip, 'click', (event: MouseEvent) => setTucked(part, false, event.detail === 0));
-  }
   if (!touch) {
-    for (const [part, node] of [['file', tl], ['assistant', tr], ['bar', bar]] as const) {
-      for (const [type, on] of [['pointerenter', true], ['pointerleave', false]] as const) {
-        listen(node, type, (event: PointerEvent) => { if (event.pointerType !== 'touch') revealed(part, { type: 'over', on, t: now() }); });
-      }
-      listen(node, 'focusin', () => revealed(part, { type: 'focus', on: true, t: now() }));
-      // 在那一块里换按钮：focusout 紧跟着就是 focusin，中间不画，不会闪。
-      listen(node, 'focusout', () => revealed(part, { type: 'focus', on: false, t: now() }));
-    }
+    // 键盘按的没有点击次数。
+    listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: isTucked(tucking) ? 'restore' : 'collapse' }, event.detail === 0));
+    listen(strip, 'click', (event: MouseEvent) => fold({ type: 'restore' }, event.detail === 0));
+    listen(newsButton, 'click', (event: MouseEvent) => seeNews(event.detail === 0));
+    // 编辑器自己用掉了这一下的不管。
+    listen(win, 'keydown', (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || isComposingKey(event) || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key !== '\\') return;
+      event.preventDefault();
+      fold({ type: 'toggle' });
+    });
+    listen(doc, 'pointerover', (event: PointerEvent) => { if (event.pointerType !== 'touch') pointerOn = event.composedPath().includes(root); });
+    if (doc.documentElement) listen(doc.documentElement, 'pointerleave', () => { pointerOn = false; });
   }
 
   for (const node of [bar, pop]) listen(node, 'scroll', () => fades(node), { passive: true });
@@ -1382,8 +1332,6 @@ export const mountChrome: MountChrome = (options) => {
   observer.observe(block);
   observer.observe(blockHost);
   // 字体到了、字数变了，条的宽不经过重画也会变：只重新居中。
-  const barObserver = new win.ResizeObserver(() => placeBar());
-  barObserver.observe(bar);
   listen(win, 'resize', later);
   if (win.visualViewport) {
     listen(win.visualViewport, 'resize', later);
@@ -1473,8 +1421,13 @@ export const mountChrome: MountChrome = (options) => {
       win.clearTimeout(timers.hint);
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },
+    toggleTucked() { fold({ type: 'toggle' }); },
     motion: {
-      swiped() { feed({ type: 'swiped', t: now() }); },
+      swiped() {
+        fold({ type: 'yield', held: state.layer === 'name' || pointerOn });
+        feed({ type: 'swiped', t: now() });
+      },
+      aside(on) { fold({ type: 'aside', on }); },
       tapped() { feed({ type: 'tapped', t: now() }); },
       hold(held) { feed({ type: 'hold', held, t: now() }); },
     },
@@ -1485,13 +1438,12 @@ export const mountChrome: MountChrome = (options) => {
       destroyed = true;
       for (const undoListen of off) undoListen();
       observer.disconnect();
-      barObserver.disconnect();
       win.clearTimeout(timers.swipe);
       win.clearTimeout(timers.undo);
       win.clearTimeout(timers.hint);
       win.clearTimeout(timers.escape);
       win.clearTimeout(timers.press);
-      win.clearTimeout(timers.reveal);
+      win.clearTimeout(timers.news);
       if (timers.frame !== undefined) win.cancelAnimationFrame(timers.frame);
       nearNow = null;
       dropNear();

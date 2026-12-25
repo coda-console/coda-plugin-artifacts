@@ -1,4 +1,4 @@
-// 外框哪几块收着：打开文件时模块一起交来，人收起、放出时记回去。记不上不提示，这一页里照用。
+// 人有没有把外框整套收起：打开文件时模块一起交来，人收起、展开时记回去。记不上不提示，这一页里照用。
 
 /**
  * `save({ format, tucked })` 记到模块。回答 `of(format, stored)`：给编辑器的能力 `{ get, set }`，
@@ -9,8 +9,8 @@ export function tuckedStore({ save }) {
   let chain = Promise.resolve();
   return (format, stored) => {
     let one = kept.get(format);
-    if (!one) kept.set(format, (one = { value: {}, unsaved: false }));
-    if (!one.unsaved) one.value = stored ?? {};
+    if (!one) kept.set(format, (one = { value: false, unsaved: false }));
+    if (!one.unsaved) one.value = stored === true;
     return {
       get: () => one.value,
       set(next) {
