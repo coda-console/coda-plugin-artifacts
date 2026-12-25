@@ -5,7 +5,7 @@
  */
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, keymap } from '@codemirror/view';
-import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, linkFolder, showMarksForComments } from '@openartifactsai/editor-kit';
+import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, latestReplied, linkFolder, showMarksForComments } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
 import { StrictMode, useEffect, type ReactNode } from 'react';
@@ -50,6 +50,8 @@ export interface OpenDocument {
   /** 外框里全部批注、右上那颗眼睛要的（`marked`：正文边上画着标记）。变了会叫 `onChange`。 */
   remarks(): { available: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean };
   toggleRemarks(open?: boolean): void;
+  /** 打开助手最后回的那一条批注。 */
+  showLatestReply(): void;
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
   desk: Omit<Desk, 'subscribe'>;
@@ -526,6 +528,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       if (!remarks) return { available: false, open: false, count: 0, replies: 0, hidden: false, marked: false };
       const { available, listOpen, threads } = remarks.comments.store.getState();
       return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, replies: agentReplies(threads), hidden: remarks.layout.getState().hidden, marked: hasMarks(remarks) };
+    },
+    showLatestReply() {
+      const talk = remarks?.comments;
+      const thread = talk && latestReplied(talk.store.getState().threads);
+      if (thread) talk.show(thread);
     },
     toggleRemarks(open) {
       const state = remarks?.comments.store.getState();

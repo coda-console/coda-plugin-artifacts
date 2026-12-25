@@ -631,6 +631,63 @@ test('收着时来了新东西：细条变成一句，点它整套回来；过�
   p.chrome.destroy();
 });
 
+test('收着时点「看看」：只回了一句就开那一条，说的是总数就开全部批注；给了新的调整停在那一页', async () => {
+  const p = tuckPage({ stored: true });
+  const opened = [];
+  const picked = [];
+  p.chrome.block('comments', { content: () => () => {} });
+  p.chrome.block('tune', { tabs: [{ id: '色', label: '色' }, { id: '字', label: '字', fresh: true }], pick: (id) => picked.push(id), content: () => () => {} });
+  const say = (replies, tune = 0) => p.chrome.assistant({ comments: { count: 2, replies, latest: () => opened.push(1) }, tune: { count: tune, fresh: false } });
+  say(2);
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  say(2);
+  const see = () => {
+    p.byId('news').click();
+    const block = p.chrome.state.get().block;
+    const out = [opened.splice(0).length, block, picked.splice(0).join()];
+    assert.deepEqual(p.tucked(), NONE);
+    p.chrome.close();
+    p.byId('tuck').click();
+    return out;
+  };
+  say(3);
+  assert.deepEqual(see(), [1, null, ''], '一句：和点标记一样，不开整列');
+  say(5);
+  assert.deepEqual(see(), [0, 'comments', ''], '两句');
+  say(6, 1);
+  assert.deepEqual(see(), [0, 'comments', ''], '一句加一块调整');
+  say(6, 2);
+  assert.deepEqual(see(), [0, 'tune', '字'], '一块新的调整');
+  p.chrome.destroy();
+});
+
+test('收着时看旧版本：左上、右上自己出来，⌘\\ 照旧能收，记着的不动；退出以后还是收着', async () => {
+  const p = tuckPage({ stored: true });
+  const noop = () => {};
+  const old = () => p.chrome.review({ label: '过去', compare: { on: false, toggle: noop }, restore: noop, leave: noop });
+  const shown = () => [p.tucked()[0], p.tucked()[1], p.byId('show').hidden];
+  const press = async () => { p.key(); await settle(); };
+  old();
+  assert.deepEqual(shown(), [false, false, true], '两角出来，细条不出');
+  // 换一版、和现在比：还是看旧版本，收放过的不翻回来。
+  await press();
+  old();
+  assert.deepEqual(shown(), [true, true, true]);
+  await press();
+  assert.deepEqual(shown(), [false, false, true]);
+  p.chrome.review(null);
+  assert.deepEqual([p.tucked(), p.byId('show').hidden, p.kept], [ALL, false, []]);
+  // 放着进去的照平时：⌘\ 收起是记着的。
+  await press();
+  old();
+  assert.deepEqual([shown(), p.kept], [[false, false, true], [false]]);
+  await press();
+  assert.deepEqual([shown(), p.kept], [[true, true, true], [false, true]]);
+  p.chrome.review(null);
+  assert.deepEqual(p.tucked(), ALL);
+  p.chrome.destroy();
+});
+
 test('iPhone：右下那一颗后面接着「收起」，按了和划一下同一个藏着；那句话只说一次', () => {
   const p = tuckPage({ touch: true, stored: true, hint: true });
   assert.equal(p.byId('tuck').parent.parent, p.block('cc-plus'));

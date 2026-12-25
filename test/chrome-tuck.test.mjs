@@ -2,7 +2,8 @@
 // 带随机的几样和一份笨办法算出来的结果比。种子固定，失败时打印是第几个。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { baseline, isTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/tuck.ts';
+import { baseline, isTucked, newsOf, newsWords, SAY_MS, topTucked, tuckState, tuckStep, tuckView } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/tuck.ts';
+import { editorSource } from './support/editor.mjs';
 import { random } from './support/random.mjs';
 
 test('收起、放回、开始用内容、指一处：和笨办法比', () => {
@@ -13,22 +14,29 @@ test('收起、放回、开始用内容、指一处：和笨办法比', () => {
     // 笨办法只记两件事：是谁收的（人、滚动和输入框、没收），在不在指。
     let why = real.chosen ? 'person' : null;
     let aside = false;
+    // 看旧版本：在不在看；收着进来的另记两角这会儿放没放出来（放着进来的是 null）。
+    let looking = false;
+    let peek = null;
+    const oldName = () => (!looking ? null : peek === null ? 'plain' : peek ? 'out' : 'in');
     for (let i = 0; i < 60; i += 1) {
-      const type = ['collapse', 'restore', 'toggle', 'yield', 'aside'][next(5)];
-      const event = type === 'yield' ? { type, held: next(4) === 0 } : type === 'aside' ? { type, on: flip() } : { type };
-      const before = why;
-      const wasAside = aside;
-      const act = type === 'toggle' ? (why ? 'restore' : 'collapse') : type;
-      if (act === 'collapse') [why, aside] = ['person', false];
-      else if (act === 'restore') why = null;
-      else if (act === 'yield') { if (!why && !aside && !event.held) why = 'content'; }
-      else aside = event.on;
+      const type = ['collapse', 'restore', 'toggle', 'yield', 'aside', 'old'][next(6)];
+      const event = type === 'yield' ? { type, held: next(4) === 0 } : type === 'aside' || type === 'old' ? { type, on: flip() } : { type };
+      const before = [why, aside, oldName()].join();
+      const act = type === 'toggle' ? (peek !== null ? 'peek' : why ? 'restore' : 'collapse') : type;
+      if (act === 'peek') peek = !peek;
+      else if (act === 'collapse') {
+        if (peek !== null) peek = false;
+        else [why, aside] = ['person', false];
+      } else if (act === 'restore') { if (why) [why, peek] = [null, null]; }
+      else if (act === 'yield') { if (!why && !aside && !looking && !event.held) why = 'content'; }
+      else if (act === 'aside') aside = event.on;
+      else if (event.on !== looking) [looking, peek] = [event.on, event.on && why ? true : null];
       const old = real;
       real = tuckStep(real, event);
       const where = `种子 ${seed} 第 ${i} 步 ${JSON.stringify(event)}`;
-      assert.deepEqual([real.chosen, real.yielded, real.aside, isTucked(real)], [why === 'person', why === 'content', aside, why !== null], where);
+      assert.deepEqual([real.chosen, real.yielded, real.aside, real.old, isTucked(real), topTucked(real)], [why === 'person', why === 'content', aside, oldName(), why !== null, why !== null && !peek], where);
       // 没变化时原样回答（外框靠这个不重画）。
-      if (act !== 'collapse' && before === why && wasAside === aside) assert.equal(real, old, where);
+      if (act !== 'collapse' && before === [why, aside, oldName()].join()) assert.equal(real, old, where);
     }
   }
 });
@@ -50,6 +58,10 @@ test('哪几块让开、细条出不出', () => {
   assert.deepEqual(view(off, { plain: false }), [true, true, false, false]);
   // 在指：左上、右上让开，底边留着。
   assert.deepEqual(view(aside), [true, true, false, false]);
+  // 收着进旧版本：两角出来；⌘\ 放回去。
+  const looking = tuckStep(off, { type: 'old', on: true });
+  assert.deepEqual(view(looking, { plain: false }), [false, false, false, false]);
+  assert.deepEqual(view(tuckStep(looking, { type: 'toggle' }), { plain: false }), [true, true, false, false]);
 });
 
 test('收着时来了什么新的：和收起那一刻比；数还没到手时不算', () => {
@@ -82,4 +94,19 @@ test('那一句怎么说', () => {
   assert.equal(say(0, 1), '助手给了一块新的调整');
   assert.equal(say(0, 2), '助手给了 2 块新的调整');
   assert.equal(say(2, 1), '助手回了 2 句、给了 1 块调整');
+});
+
+test('「看看」开哪一条：助手最后回话的那一条', async () => {
+  const { agentReplies, latestReplied } = await editorSource({})('editor-kit/src/collab/comments');
+  const said = (kind, at) => ({ author: { kind }, at: `2026-01-01T00:00:${at}Z` });
+  const threads = [
+    { id: 'a', messages: [said('person', '01'), said('agent', '09')] },
+    { id: 'b', messages: [said('agent', '05'), said('person', '30')] },
+    { id: 'c', messages: [said('person', '40')] },
+  ];
+  assert.equal(latestReplied(threads).id, 'a', '别人后说的话不算');
+  threads[1].messages.push(said('agent', '31'));
+  assert.equal(latestReplied(threads).id, 'b');
+  assert.equal(agentReplies(threads), 3);
+  assert.equal(latestReplied([threads[2]]), undefined);
 });

@@ -117,8 +117,11 @@ export interface Block {
 /** 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。 */
 export interface Assistant {
   tune: { count: number; fresh: boolean } | null;
-  /** `count`：开着几条。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。 */
-  comments: { count: number; replies?: number };
+  /**
+   * `count`：开着几条。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。
+   * `latest`：打开助手最后回的那一条（和点它的标记一样），只回了一句时点「看看」用它；不给就开全部批注。
+   */
+  comments: { count: number; replies?: number; latest?(): void };
 }
 
 /** 名字那一层里的版本。数据出自宿主的 history，由编辑器连「看那一版」一起交。 */

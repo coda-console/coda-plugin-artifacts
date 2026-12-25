@@ -12,7 +12,7 @@ import {
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
-import { baseline, isTucked, newsOf, newsWords, SAY_MS, SETTLE_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
+import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, SETTLE_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
@@ -542,7 +542,7 @@ export const mountChrome: MountChrome = (options) => {
     tuckButton.setAttribute('title', `${word} ${TUCK_KEYS}`);
     drawTucked();
     const view = tuckNow();
-    const off = isTucked(tucking);
+    const off = topTucked(tucking);
     if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
@@ -581,11 +581,11 @@ export const mountChrome: MountChrome = (options) => {
     if (touch) return;
     const next = tuckStep(tucking, event);
     if (next === tucking) return;
-    const [chosen, was] = [tucking.chosen, isTucked(tucking)];
+    const [chosen, was] = [tucking.chosen, topTucked(tucking)];
     tucking = next;
     if (next.chosen !== chosen) options.tucked?.set(next.chosen);
     // 从左上、底边点开的层跟着收；调整、全部批注那两块不动。
-    if (isTucked(next) && !was) {
+    if (topTucked(next) && !was) {
       spelled = false;
       if (state.layer === 'name' || anchor?.from === 'bar') apply({ type: 'drop-layer' });
     }
@@ -603,10 +603,16 @@ export const mountChrome: MountChrome = (options) => {
     toldHow = true;
   }
 
-  /** 收着时那一句点下去：整套回来，并打开它说的那一块。 */
+  /** 收着时那一句点下去：整套回来，到它说的那一样跟前；说的是总数时开整列。 */
   function seeNews(keys: boolean): void {
     const id: BlockId = news.replies ? 'comments' : 'tune';
+    // 只回了一句：打开那一条，和点它的标记一样。
+    const latest = news.replies === 1 && !news.tune ? counts?.comments.latest : undefined;
     fold({ type: 'restore' }, keys);
+    if (latest) {
+      latest();
+      return;
+    }
     openBlock(id);
     const fresh = blocks.get(id)?.tabs?.find((tab) => tab.fresh);
     if (fresh) blocks.get(id)?.pick?.(fresh.id);
@@ -1371,6 +1377,7 @@ export const mountChrome: MountChrome = (options) => {
     phoneMode(next) { phone = next; render(); },
     review(next) {
       review = next;
+      tucking = tuckStep(tucking, { type: 'old', on: next !== null });
       if (!apply({ type: 'review', on: next !== null })) render();
     },
     selection(next) {
