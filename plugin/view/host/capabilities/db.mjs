@@ -12,6 +12,7 @@
 //   模块按 ifMatch 拒绝时按契约以 conflict 失败（带 paths），同时记下模块现在的哈希，编辑器重试时就对得上。
 // - 写入编号：每批带一个 writeId。结果不明（service.mjs 的 unknown：没收到回答、回执正文读不出、5xx 而不是模块的回答，或模块回答 unavailable。可能已经写进去了，只是回执丢了）时，原样重发同一批（同一编号、同样的 ifMatch）；
 //   模块认出编号就交回原来的回执，不再执行，不会把这批的旧值盖到之后别人的改动上。别的失败（平台以 4xx 拒收等）照常交给编辑器。
+//   一次请求都没发出去就失败的（已停止同步、排队时就过了时限、放弃了、关了以后不再发）另带 neverSent：它不可能在模块里，编辑器退回待发，能抵消、能合并。
 //   各批依次发：前一批有了回答（或放弃了），后一批才发（它的 ifMatch 按那时知道的哈希算）。
 // - 重试只归编辑器管：这里只负责在时限内把结果不明的同一批送到。每次请求最多等 WRITE_ATTEMPT_MS，不回答就中止、重发同一批，不堵住后面的写；
 //   一批从交到这里（排队的时间也算）起 WRITE_LIMIT_MS 还没送到，就中止在途的请求、不再重发，以 unavailable 失败，交给编辑器稍后重试。结果不明的那一批，编辑器原样再交（write 的 again），这里沿用原来的编号和内容。
@@ -166,6 +167,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     return mine;
   };
   const snapshot = (signal, limit) => request(signal, limit).promise;
+  // 这一批一个请求都没发出去（交来过的同一批先前发出过的另算，编辑器自己记得）：不算结果不明。
+  const neverSent = (error) => Object.assign(error, { neverSent: true });
   const artifactError = (error) => new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths);
   // 编辑器的读：共用在途的请求，但自己的时限（readMs）从读开始算起，不管共用的是谁发的请求。
   const read = () => {
@@ -417,16 +420,18 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 结果不明（unsure）：有一次请求发出了而没得到模块对这个编号的答复。之后直到模块确认或明确拒绝，一直算结果不明：
   // 放弃（giveUp）时以结果不明失败；之后重发被平台拒收（4xx、没有模块的错误码：code 为 unavailable 而 unknown 为假）只说明这一次没到模块，
   // 抹不掉前面那次，照样算不明、接着重发。
-  // 一次都没发出（排队时就过了时限）的不算。
+  // 一次都没发出（已停止同步、排队时就过了时限、放弃了、前一批没交到）的不算，失败时带 neverSent：编辑器把它退回待发，能抵消、能合并。
   async function deliver(body, deadline) {
     let unsure = false;
-    const giveUp = () => Object.assign(new ServiceError('unavailable', `${limitMs / 1000} 秒内没送到`), { unknown: unsure });
+    // 不再发了的时候：还没有一次请求发出去过的话，说给编辑器。（发出去过、又走到这里的，之前的请求一定没得到回答。）
+    const unsent = (error) => (unsure ? error : neverSent(error));
+    const giveUp = () => unsent(Object.assign(new ServiceError('unavailable', `${limitMs / 1000} 秒内没送到`), { unknown: unsure }));
     for (let failures = 0; ; failures += 1) {
-      if (sync.gone) throw new ServiceError('unavailable', `已停止同步：${sync.gone}`);
+      if (sync.gone) throw unsent(new ServiceError('unavailable', `已停止同步：${sync.gone}`));
       // unmount 的 flush 同步入队，轮到它时可能已经关闭。只送一次，仍用旧文件和旧会话。
       if (closed && failures) throw giveUp();
       // 排队时人选了放弃的不发；关了以后前一批没交到的，后面的也不发（不然先落了地），留在底子里等下次打开按先后补交。
-      if (draft.dropped() || stranded) throw Object.assign(new ServiceError('unavailable', stranded ? '前一批没交到' : '改动已放弃'), { unknown: unsure });
+      if (draft.dropped() || stranded) throw unsent(Object.assign(new ServiceError('unavailable', stranded ? '前一批没交到' : '改动已放弃'), { unknown: unsure }));
       const left = deadline - performance.now();
       if (left <= 0) throw giveUp();
       const abort = new AbortController();
@@ -487,6 +492,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       // ifMatch 不符：记下模块现在的哈希（事件随后也会到），编辑器重试时就对得上。
       if (error.code === 'conflict') for (const { path, actual } of error.paths ?? []) hashes.set(path, { hash: actual, seq: hashes.get(path)?.seq ?? -1 });
       const refusal = artifactError(error);
+      if (error.neverSent) neverSent(refusal);
       if (refusal.code === 'unavailable') stalls += 1;
       // invalid 的改动编辑器搁置、不再重试：外壳按路径一直提示，直到同一路径写成功。
       // not_found（改的文档已被删了）只有一条写时编辑器丢掉这处改动、不再重试；多条的批它拆开各自重发。
@@ -548,9 +554,9 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     // `again`：同一个数组交过、没有确定的答复（可能已经写进去了）。沿用那一次的编号和内容，模块认得出，不会再写一遍。
     // 编辑器的同步引擎总给 `again`（真或假），收到 held 会排回去再交；别的调用（删掉看过的想法文档）不给，不扣。
     write(writes, again) {
-      if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
+      if (closed) return Promise.reject(neverSent(new ArtifactError('unavailable', '已停止同步：事件流关了')));
       // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
-      if (draft.dropped()) return Promise.reject(new ArtifactError('unavailable', '改动已放弃'));
+      if (draft.dropped()) return Promise.reject(neverSent(new ArtifactError('unavailable', '改动已放弃')));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
       const batch = (again && given.get(writes)) || { number: (batches += 1), body: undefined, doubted: false };
       given.set(writes, batch);
