@@ -63,4 +63,10 @@ export const pageTools = Object.freeze({
     const { sure, location: next } = followAnchor(location, before, after);
     return JSON.stringify(/exact|likely/.test(sure) ? next : keepAnchor(location, before, after) ?? location);
   },
+  /** 存下的批注在网页改了以后，模块那边会把锚换成什么样（lib/formats/html.mjs 的 followAnchor，同一套）；不换的照旧。新的锚到之前先照它画。 */
+  kept(anchor, before, after) {
+    const location = readPlace(anchor);
+    const next = location?.element ? keepAnchor(location, before, after) : null;
+    return next ? JSON.stringify(next) : anchor;
+  },
 });

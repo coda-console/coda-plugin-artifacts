@@ -42,8 +42,6 @@ export interface Remarks {
   dismiss(): boolean;
   /** 另起一行说的话（{@link NOTES}）。 */
   notes(anchor: string): string[];
-  /** 选中的那一处自己有没有标记。 */
-  marks(anchor: string): boolean;
   lost(anchor: string): boolean;
   goto(anchor: string): Promise<boolean>;
   /** 手上那一处让出来：从底下往上这么高是盖着的。 */
@@ -103,7 +101,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     }
     return found;
   }
-  /** 草稿起笔时的锚 → 跟到现在的。 */
+  /** 草稿起笔时的锚、存下的批注的锚 → 跟到现在的。存下的，模块换好了会交来新的；那以前旧锚认不出的先照这里的画，不闪一下「没了」。 */
   const moved = new Map<string, string>();
   const nowOf = (anchor: string): string => moved.get(anchor) ?? anchor;
   const here = (anchor: string): ReturnType<typeof look> => look(page.file().text, nowOf(anchor));
@@ -184,6 +182,11 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     const mine = begun(store.getState());
     for (const anchor of mine) moved.set(anchor, tools.follow(nowOf(anchor), before, text));
     if (mine.length > 0) keep();
+    for (const { anchor } of store.getState().threads) {
+      if (anchor === '' || mine.includes(anchor) || look(text, nowOf(anchor)).sure !== 'gone') continue;
+      const next = tools.kept(nowOf(anchor), before, text);
+      if (next !== nowOf(anchor)) moved.set(anchor, next);
+    }
     state.set({ written: state.get().written + 1 });
     settle();
   }));
@@ -197,7 +200,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     if (old.get().n !== null) return spot.hold(null);
     if (draft) return spot.hold({ id: DRAFT + draft, anchor: nowOf(draft), ...(begunOn?.anchor === draft ? { box: begunOn.box } : {}) });
     const thread = draft === null && threads.find((one) => one.id === active && one.anchor !== '');
-    if (thread) spot.hold({ id: thread.id, anchor: thread.anchor });
+    if (thread) spot.hold({ id: thread.id, anchor: nowOf(thread.anchor) });
     else spot.hold(picked && { id: `picked:${picked.id}`, anchor: picked.anchor, ...(picked.box ? { box: picked.box } : {}) });
   }
   /** 从选中的几个字起的笔：留话框照样贴着那几个字。 */
@@ -217,7 +220,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     for (const thread of threads) {
       if (thread.anchor === '' || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active)) continue;
       const agent = thread.messages[0]!.author.kind === 'agent';
-      put(thread.id, thread.anchor, agent ? '' : '我', [agent ? 'agent' : 'person', thread.id === active && 'open', thread.status !== 'open' && 'resolved']);
+      put(thread.id, nowOf(thread.anchor), agent ? '' : '我', [agent ? 'agent' : 'person', thread.id === active && 'open', thread.status !== 'open' && 'resolved']);
     }
     for (const anchor of parked(store.getState())) put(DRAFT + anchor, nowOf(anchor), '', ['draft']);
     return marks;
@@ -242,7 +245,10 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   stops.push(store.subscribe((now, before) => {
     // 打字只改草稿里的字，不用重画。
     const drafts = now.draft !== before.draft || (now.drafts !== before.drafts && begun(now).join('\n') !== begun(before).join('\n'));
-    if (drafts) for (const anchor of [...moved.keys()]) if (!begun(now).includes(anchor)) moved.delete(anchor);
+    if (drafts || now.threads !== before.threads) {
+      const used = new Set([...begun(now), ...now.threads.map((one) => one.anchor)]);
+      for (const anchor of [...moved.keys()]) if (!used.has(anchor)) moved.delete(anchor);
+    }
     // 开了一条、起了笔：手上选中的放下，同时只有一处。
     if ((now.active !== null && now.active !== before.active) || (now.draft && now.draft !== before.draft)) pointing.drop();
     if (drafts || now.threads !== before.threads || now.active !== before.active || now.listOpen !== before.listOpen || now.showResolved !== before.showResolved) settle();
@@ -331,7 +337,6 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       begunOn = box ? { anchor, box } : null;
       store.getState().setDraft(anchor);
     },
-    marks: (anchor) => visible() && store.getState().threads.some((one) => one.status === 'open' && one.anchor !== '' && tools.same(page.file().text, one.anchor, anchor)),
     lost: isLost,
     start() {
       const capability = caps.comments;

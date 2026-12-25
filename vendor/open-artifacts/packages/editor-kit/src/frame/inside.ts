@@ -14,6 +14,7 @@
  * 说的是里面几个字的，圈上多 `.few`，里面一行一个 `<i>`（`inside-few.ts`，用到才送进来）。
  */
 import type { few } from './inside-few.ts';
+import { ABOVE, OUT, STACK } from './inside-pins.ts';
 import { CONTROL, HANDY, USES } from './inside-uses.ts';
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from './inside-talk.ts';
 import {
@@ -43,8 +44,6 @@ const LONG = 500;
 const BESIDE = 16;
 /** 找旁边最近的，最多看这么多个。 */
 const SEEK = 800;
-/** 标记的中心在那样东西右上角外面多少。 */
-const OUT = { x: 17, y: 1 };
 /** 一帧里最多看几个标记有没有被别的盖住。 */
 const COVERS = 8;
 /** 看这几个最多花多久，毫秒：大网页上看一个要零点几毫秒。至少看一个。 */
@@ -614,13 +613,14 @@ export function inside(line: InsideLine): void {
       const shown = rect !== null && !(one.mark && (one.covered || spot === null));
       if (shown && one.mark) {
         const [wide, half] = [size * by, (size * by) / 2];
-        [left, top] = spot ? [spot.x, spot.y] : [rect.x + rect.width + OUT.x, rect.y + OUT.y];
+        const out = one.at?.few ? ABOVE : OUT;
+        [left, top] = spot ? [spot.x, spot.y] : [rect.x + rect.width + out.x, rect.y + out.y];
         const where = `${Math.round(left)} ${Math.round(top)}`;
         const nth = used.get(where) ?? 0;
         used.set(where, nth + 1);
         // 不伸到能滚的范围外面去
         left = Math.max(Math.min(left - half, Math.max(root(document)!.clientWidth, rect.x + rect.width) - wide), one.screen ? 0 : -window.scrollX);
-        top = Math.min(Math.max(top - half + nth * 30, one.screen ? 0 : -window.scrollY), Math.max(window.innerHeight, rect.y + rect.height) - wide);
+        top = Math.min(Math.max(top - half + nth * STACK, one.screen ? 0 : -window.scrollY), Math.max(window.innerHeight, rect.y + rect.height) - wide);
       }
       const to = (value: number): string => `${round(value / by)}px`;
       const style = !shown ? '' : `transform:translate(${to(left - x)},${to(top - y)});${one.mark ? '' : `width:${to(rect.width)};height:${to(rect.height)}`}`;
@@ -671,7 +671,7 @@ export function inside(line: InsideLine): void {
       drop(old?.place.node);
       const one = place(mark.at, mark.look === 'mark');
       if (old && JSON.stringify(old.mark.at) === JSON.stringify(mark.at)) [one.el, one.clip] = [old.place.el, old.place.clip];
-      if (one.mark) one.node = node('mark', mark.tone);
+      if (one.mark) one.node = node(mark.at.few ? 'mark few' : 'mark', mark.tone);
       else ringed(one, '', mark.tone);
       setAttr(one.node!, 'data-id', mark.id);
       if (one.mark) {

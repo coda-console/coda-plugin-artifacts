@@ -248,9 +248,13 @@ export function steps(h) {
         const first = await until('说了在哪', () => run('window.__seen.at(-1) ?? null'));
         const [x, y] = await placeOf(first);
         await run("void (document.querySelector('.hp-page').style.width = '360px')");
-        const next = await until('按新的位置再说', () => run(`(() => { const one = window.__seen.at(-1); return one && Math.abs(one.x - ${first.x}) > 1 ? one : null; })()`));
-        assert.deepEqual(await placeOf(next), [x, y], '在网页里没动');
-        assert.deepEqual(await run(`${DESK}.page.selected()`), next);
+        // 会说两次：地方一变就按原来的内容说一次，网页跟着重排了（标题的字号跟着宽度变）再说一次。排好了再比，两样在同一刻取。
+        const next = await until('按新的位置再说', async () => {
+          const tall = await inside("document.querySelector('h1').getBoundingClientRect().height");
+          return run(`(() => { const one = window.__seen.at(-1); return one && Math.abs(one.x - ${first.x}) > 1 && Math.abs(one.height - ${tall}) < 1 ? [one, ${DESK}.page.selected()] : null; })()`);
+        });
+        assert.deepEqual(await placeOf(next[0]), [x, y], '在网页里没动');
+        assert.deepEqual(next[1], next[0]);
         await run("void (window.__off(), document.querySelector('.hp-page').style.width = '')");
       },
     },

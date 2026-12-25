@@ -9,6 +9,7 @@ import { anchorOf, findAnchor } from '../plugin/lib/html/anchor.mjs';
 import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { samplePage } from '../scripts/html-sample.mjs';
 import { CHANGES, change, judge, modelOf, write } from './support/html-model.mjs';
 import { setup } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -275,4 +276,17 @@ test('随便改、随便退，每个元素上都有一条：还在的几乎不�
   assert.ok(rate(moved) < 0.03 && rate(moved) < 0.5 * rate(kept), line('跟', moved));
   assert.ok(moved.clung <= kept.clung + 0.06 * kept.deleted, line('跟', moved));
   assert.ok(moved.wrong <= kept.wrong + 2, line('跟', moved));
+});
+
+test('页面先照同一套算法跟：和模块存下的一模一样，不换的照旧', () => {
+  const page = (h3, p) => samplePage({ cards: [['两天一夜', '营地'], [h3, p], ['带上孩子', '帐篷']] });
+  const [before, after] = [page('只待一天', '午餐和一段步道'), page('玩一整晚', '午餐和一段步道')];
+  const n = [...before.slice(0, before.indexOf('<h3>只待一天')).matchAll(/<[a-z][^>]*>/g)].length;
+  const anchor = pageTools.anchor(before, { n, tag: 'h3', words: '只待一天', size: [300, 40], wide: 700 });
+  assert.equal(pageTools.target(after, anchor).sure, 'gone');
+  const next = pageTools.kept(anchor, before, after);
+  assert.deepEqual(JSON.parse(next), followed(JSON.parse(anchor), before, after));
+  assert.notEqual(pageTools.target(after, next).sure, 'gone');
+  assert.equal(pageTools.kept(anchor, before, before.replace('两天一夜', '三天两夜')), anchor);
+  assert.equal(pageTools.kept('', before, after), '');
 });

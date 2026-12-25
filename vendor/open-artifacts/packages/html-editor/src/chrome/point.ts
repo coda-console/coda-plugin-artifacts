@@ -10,29 +10,39 @@ import type { BottomBar } from './bottom.ts';
 /** 在里面打字、拨滑杆：上下键归它们。 */
 const TYPING = 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="menu"], [role="listbox"]';
 
+/** 离选中的那一处这么近的标记，条才可能压到。 */
+const NEAR = 120;
+
 export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, panels }: Desk, remarks: Remarks): () => void {
   const view = page.place.ownerDocument.defaultView!;
   let shown = '';
+  let pins: ReturnType<typeof page.pins> | null = null;
   function draw(): void {
     const { on, able, picked } = pointing.get();
     page.place.toggleAttribute('data-pointing', on);
     const now = JSON.stringify([on, able]);
     if (now !== shown) bar.point(able ? { on, toggle: () => pointing.point(!pointing.get().on) } : null);
     shown = now;
-    if (!picked) return chrome.selection(null);
+    if (!picked) {
+      pins?.stop();
+      pins = null;
+      return chrome.selection(null);
+    }
+    pins ??= page.pins(() => chrome.moved());
     const step = (id: string, label: string, by: 1 | -1): Act => ({ kind: 'act', id, label, run: () => pointing.step(by) });
     const steps = [...(picked.more ? [step('bigger', '大一圈', 1)] : []), ...(picked.up > 0 ? [step('smaller', '小一圈', -1)] : [])];
     const { source } = panels.get();
     const panel = source?.of(picked.anchor) ?? null;
-    const marked = remarks.marks(picked.anchor);
     chrome.selection({
       rect: seen,
       tools: steps.length > 0 ? [steps] : [],
       ...(source && panel !== null ? { panel: () => source.open(panel) } : {}),
       say: remarks.begin,
+      // 附近的标记都让开：这一样自己的、里面几个字的、调整的滑杆。
       marks() {
-        const box = marked && seen();
-        return box ? [{ x: box.x + box.w - 12, y: box.y - 12, w: 24, h: 24 }] : [];
+        const box = seen();
+        return box ? (pins?.rects() ?? []).filter((one) => one.x + one.width > box.x - NEAR && one.x < box.x + box.w + NEAR && one.y + one.height > box.y - NEAR && one.y < box.y + box.h + NEAR)
+          .map(({ x, y, width, height }) => ({ x, y, w: width, h: height })) : [];
       },
     });
   }
@@ -86,6 +96,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
     view.removeEventListener('keydown', onKey);
     view.removeEventListener('ca-escape', onEscape);
     for (const stop of stops) stop();
+    pins?.stop();
     chrome.selection(null);
     bar.point(null);
   };

@@ -4,6 +4,7 @@
 //   node scripts/harness-html.mjs --webkit     系统的 WebKit（只在 macOS 上，鼠标和键盘）
 //   node scripts/harness-html.mjs --size=1200x800   换一个尺寸
 //   node scripts/harness-html.mjs --only=open,point   只跑名字以这些开头的
+//   node scripts/harness-html.mjs --lag=300    框里的手说的话晚这么多毫秒才到外面：偶尔红的多半是这个先后，用它摆成每次都有
 //   node scripts/harness-html.mjs --as=mac-2   截图另放一处，分几份同时跑时用
 // 步骤按路分文件，这里只列有哪几份（STEPS）。一份导出 `steps(h)`，回答一串 { id, title, run }；`h` 有什么见 vendor/open-artifacts/packages/html-editor/README.md。
 // 每一步自己开一份文件（h.open），所以每步都顺带走了一次换文件。截图在 .cache/harness-html/<mac|phone|webkit>/shots/。
@@ -30,6 +31,7 @@ const WEBKIT = process.argv.includes('--webkit');
 if (IOS && WEBKIT) throw new Error('系统的 WebKit 没有手指，--ios 只能用 Chrome');
 const ONLY = option('only')?.split(',') ?? null;
 const [width, height] = option('size')?.split('x').map(Number) ?? (IOS ? [390, 844] : [760, 700]);
+const LAG = Number(option('lag') ?? 0);
 const WORK = join(ROOT, '.cache', 'harness-html', option('as') ?? (WEBKIT ? 'webkit' : IOS ? 'phone' : 'mac'));
 const SHOTS = join(WORK, 'shots');
 const SESSION = 'harness-session';
@@ -101,6 +103,8 @@ const HOSTING = `<script>(() => {
   // 说给框里的话各记最后一份：画在网页上的东西在封闭的影子里，长什么样只有这里看得到。
   const tell = MessagePort.prototype.postMessage;
   MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.inside?.kind) rig.sent[message.inside.kind] = message.inside; return tell.call(this, message, ...rest); };
+  const port = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+  if (LAG) Object.defineProperty(MessagePort.prototype, 'onmessage', { ...port, set(hear) { port.set.call(this, hear && ((event) => (event.data?.inside ? setTimeout(() => hear.call(this, event), LAG) : hear.call(this, event)))); } });
   window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
   window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.message ?? event.reason)));
   const real = window.fetch.bind(window);
@@ -174,7 +178,7 @@ async function serve(req, res) {
   const which = url.searchParams.get('view');
   const { opening = null, kept = null } = views.get(which) ?? {};
   const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
-  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which))}`));
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which)).replaceAll('LAG', String(LAG))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
   if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
@@ -289,8 +293,8 @@ function screen() {
   async function touch(selector, n = 0, { fx = 0.5, fy = 0.5 } = {}) {
     const box = await spotOf(selector, n);
     const [x, y] = [box.left + box.width * fx, box.top + box.height * fy];
-    const over = await run(`(() => { const hit = document.elementFromPoint(${x}, ${y}); return hit?.closest('.hp-page') ? null : hit?.outerHTML.slice(0, 160) ?? '不在画面里'; })()`);
-    if (over) throw new Error(`网页里的「${selector}」点不到，上面是：${over}`);
+    // 刚滚过的话，贴着那一处的留话框要等框里报了新位置才跟上（隔着一条消息和一次渲染）：跟上了还压着才算点不到。
+    await until(`网页里的「${selector}」点得到`, () => run(`(() => { const hit = document.elementFromPoint(${x}, ${y}); if (hit?.closest('.hp-page')) return true; throw new Error('上面是：' + (hit?.outerHTML.slice(0, 160) ?? '不在画面里')); })()`), 1000);
     await press(x, y);
     return { ...box, x, y };
   }

@@ -22,6 +22,7 @@
 - `file()` 是文件现在的整份文字和版本，`shown()` 是画面上那一份（可能是旧版本、试着的一份、还没换上的）。**编号只对 `shown()` 的文字算数**，锚和编号之间用 `page.tools` 换。
 - `trial(text | null)` 试着看一份；`look(version | null)` 看旧版本；`again()`、`stop()`；`state()` 跑没跑、为什么没跑（各值见 `runtime/src/capabilities.ts` 的 `PageState`）。
 - 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
+- `pins(moved)` 是各路画着的标记现在占着哪几块（只有选中了东西时在量），贴着的条照它让开。标记摆在哪几个数在 editor-kit 的 `frame/pins`：一整样的在右上角外面，几个字的在字的右上。
 - `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。`ring(at, up)`、`reveal(at, { top, bottom })` 问一句答一句。
 - 位置都是页面坐标，那块地方变了大小、挪了，会按新的再告诉一次。
 - 手指在网页里的动静外框看不见，由这里转告（`src/fingers.ts`，在跑的由框里的手报，静态样子由 `src/still-fingers.ts` 报）：划过 8px 四角藏，点了空处一起出来；画布上、网页自己拦下来的分不清，等一秒没再碰才算。在指的时候点按不拿来叫它们。
@@ -48,4 +49,4 @@
 - 指、留话的现成办法在 `scripts/html-talking.mjs`：`pointAt()`、`choose(选择器, 第几个?)`、`say(话, 发给助手?)`、`threads()`、`marks()`（网页上画着哪些标记、什么样）。画在网页上的东西在封闭的影子里，长什么样只能问 `run('__rig.sent')`：说给框里的话，各记最后一份。
 - 网：`net`（`frames`、`lose`、`before`…）、`hold(路径里的字)`、`offline(真假)`、`embeds`。
 
-三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。分几份同时跑时各加一个 `--as=名字`，截图不打架。`shuffle` 那一步每次随便走三十下，`SEED=数字` 换一种走法。
+三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。分几份同时跑时各加一个 `--as=名字`，截图不打架。偶尔红的，先加 `--lag=300`（框里的手说的话晚这么多毫秒才到外面）看是不是每次都红：外面的东西要等框里报了位置才跟上。`why-` 两步在 300 以上会红，那是产品定的最多等多久。`shuffle` 那一步每次随便走三十下，`SEED=数字` 换一种走法。

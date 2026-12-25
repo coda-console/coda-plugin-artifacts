@@ -16,6 +16,8 @@ export async function launch({ args = [], scale = null } = {}) {
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
     '--disable-component-update', '--disable-sync', '--mute-audio', ...(scale ? [`--force-device-scale-factor=${scale}`] : []), ...args, 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // 一启动就记着：外面按整个进程组停的时候，浏览器会先退，那时再去等就永远等不到。
+  const gone = new Promise((resolve) => child.once('exit', resolve));
   const endpoint = await new Promise((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error(`Chrome 没启动起来：${log.slice(-500)}`)), 60_000);
@@ -165,8 +167,7 @@ export async function launch({ args = [], scale = null } = {}) {
     page,
     version: () => send('Browser.getVersion'),
     async close() {
-      const gone = new Promise((resolve) => child.once('exit', resolve));
-      await send('Browser.close').catch(() => child.kill());
+      await Promise.race([gone, send('Browser.close').catch(() => child.kill())]);
       const force = setTimeout(() => child.kill('SIGKILL'), 5_000);
       await gone;
       clearTimeout(force);

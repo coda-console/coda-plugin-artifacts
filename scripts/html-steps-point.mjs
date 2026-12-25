@@ -217,6 +217,42 @@ export function steps(h) {
       },
     },
     {
+      id: 'few-mark', title: '几个字的标记在字的右上，不盖后面的字，点得开；贴着的条出来时让开它',
+      async run() {
+        await h.open();
+        const n = Number(await inside("document.querySelector('#join p').getAttribute('data-coda-n')"));
+        const text = '名额二十个，';
+        await run(`(async (d) => { const { at } = await d.page.ring({ n: ${n} }, 0); await d.comments.create(d.page.tools.words(d.page.file().text, at, { text: ${JSON.stringify(text)}, before: '', after: '满了' }), '改成三十个'); })(${DESK})`);
+        const [one] = await saved(1);
+        await run(`void ${store}.setActive(null)`);
+        await pointAt(); // 在指的时候标记总画着
+        /** 这几个字、后面一个字在页面上占哪。 */
+        const at = async (from, to) => {
+          const got = await inside(`(() => { const r = document.createRange(), t = document.querySelector('#join p').firstChild; r.setStart(t, ${from}); r.setEnd(t, ${to}); const { x, y, width, height } = r.getBoundingClientRect(); return { x, y, width, height }; })()`);
+          const { x, y } = await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())");
+          return { ...got, x: got.x + x, y: got.y + y };
+        };
+        await inside("void document.querySelector('#join').scrollIntoView({ block: 'center', behavior: 'instant' })");
+        await sleep(200);
+        await h.shot('几个字的标记');
+        const [words, next] = [await at(0, 6), await at(6, 7)];
+        const size = IOS ? 26 : 24;
+        const pin = { x: words.x + words.width + 13 - size / 2, y: words.y - 14 - size / 2, width: size, height: size }; // inside-pins.ts 的 ABOVE
+        const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+        assert.ok(apart(pin, next), '不盖后面那个字');
+        await choose('#join p', 0, IOS ? { fx: 0.5, fy: 0.5 } : WORDS);
+        const bar = await until('贴着的条', () => run("(() => { const bar = document.querySelector('.ca-chrome .cc-pop'); if (!bar || bar.hidden) return null; const { x, y, width, height } = bar.getBoundingClientRect(); return { x, y, width, height }; })()"));
+        await until('条让开了标记', async () => {
+          const now = await run("(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector('.ca-chrome .cc-pop').getBoundingClientRect())");
+          if (apart(now, pin)) return true;
+          throw new Error(JSON.stringify([now, pin, bar]));
+        }, 2000);
+        await h.shot('条让开标记');
+        await h.press(pin.x + size / 2, pin.y + size / 2);
+        await until('点标记开了那一条', async () => (await openId()) === one.id);
+      },
+    },
+    {
       id: 'few-far', title: '几个字在一屏多高的一块底下：从全部批注点开，滚到的是那几个字，描着、气泡贴着',
       async run() {
         const long = Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 行写点别的`).join('<br>');

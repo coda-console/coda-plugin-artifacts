@@ -1115,6 +1115,8 @@ export interface PageTools {
   label(text: string, anchor: string): string;
   /** The anchor after the text changed. */
   follow(anchor: string, before: string, after: string): string;
+  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). */
+  kept(anchor: string, before: string, after: string): string;
 }
 
 /** Coda Artifacts: the artifact is a web page, run in the client's own frame. */

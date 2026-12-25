@@ -6,6 +6,7 @@
  * 手说回来的（点了哪个标记、几处现在在哪）按名字分回去。编号跟着文字走，所以放的是「照这一份文字算」的函数，画面换了一份会重算。
  */
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from '@openartifactsai/editor-kit/frame/inside';
+import { ABOVE, OUT, STACK } from '@openartifactsai/editor-kit/frame/pins';
 import type { PageCapability, PageShown, PageState, PageTools, PageView, PageWhy } from '@openartifactsai/runtime';
 
 export type { Mark, Placed, Rect, Target };
@@ -60,6 +61,8 @@ export interface Page {
   select(at: ((shown: PageShown) => Target | null) | null): void;
   /** 它现在在哪，页面坐标。 */
   selected(): Placed | null;
+  /** 各路画着的标记现在占着哪几块，页面坐标。要的时候才跟着量；挪了、多了少了叫 `moved`。 */
+  pins(moved: () => void): { rects(): Rect[]; stop(): void };
   /** 点按归我们、还给网页。 */
   point(on: boolean): void;
   /** 从 `at` 往外第 `up` 圈是什么；`shown` 是照哪一份文字答的。没有在跑的框、认不出、框撤下了是 `null`。 */
@@ -86,6 +89,9 @@ export function wholeOf(at: object | null): Target | null {
 
 /** 滚过去最多等多久，毫秒。 */
 const REVEAL_MS = 2000;
+/** 看得见的标记多大（skin.ts 的 .dot）。 */
+const DOT = 24;
+const PINS = '#pins';
 const SPLIT = '\n'; // 名字和编号之间，两边都不会有
 
 export function openPage(capability: PageCapability, place: HTMLElement, title: string): Page {
@@ -118,6 +124,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
   const again = (name: string): void => {
     if (due.size === 0) queueMicrotask(flush);
     due.add(name);
+    if (name === 'marks' && places.has(PINS)) due.add('follow');
   };
   function flush(): void {
     const names = [...due];
@@ -221,6 +228,27 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       again('select');
     },
     selected: () => selected && onPage(selected),
+    pins(moved) {
+      let at: ({ x: number; y: number } | null)[] = [];
+      const source: PlacesSource = {
+        places: (shown) => [...marks.values()].flatMap((one) => one.draw(shown)).filter((mark) => mark.look === 'mark').map((mark, n) => ({ id: `${n}${mark.at.few ? ' few' : ''}`, at: mark.at })),
+        moved(places) {
+          const used = new Map<string, number>();
+          at = [...places].map(([id, box]) => {
+            if (!box || box.spot === null) return null;
+            const out = id.endsWith(' few') ? ABOVE : OUT;
+            const [x, y] = box.spot ? [box.spot.x, box.spot.y] : [box.x + box.width + out.x, box.y + out.y];
+            const where = `${Math.round(x)} ${Math.round(y)}`;
+            const nth = used.get(where) ?? 0;
+            used.set(where, nth + 1);
+            return { x, y: y + nth * STACK };
+          });
+          moved();
+        },
+      };
+      const placing = put(places, 'follow', PINS, source);
+      return { rects: () => at.flatMap((one) => (one ? [{ x: one.x - DOT / 2, y: one.y - DOT / 2, width: DOT, height: DOT }] : [])), stop: placing.stop };
+    },
     point: (on) => set('point', { kind: 'point', on }),
     ring: (at, up) => new Promise((done) => {
       rings.push(done);

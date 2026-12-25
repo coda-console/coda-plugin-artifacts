@@ -59,12 +59,13 @@ export function steps(h) {
         await pointAt();
         await choose('.card h3', 1, WORDS);
         await say('别删这张', null);
+        const beside = await cardBox();
         const text = h.samplePage({ cards: [same[0], same[2]] });
         await h.write(name, text);
         await h.showing(text);
         await until('说没了', async () => (await notes()).join() === GONE);
         assert.equal(await field(), '别删这张');
-        await steady('textarea'); // 那一处没了，框过一会儿才挪到角上
+        if (!IOS) await until('那一处没了，框过一会儿挪到角上', async () => Math.abs((await cardBox()).x - beside.x) > 1); // 等它挪完再点，不然点空
         await click('button', '发给助手');
         const [one] = await saved(1);
         assert.deepEqual([one.text, one.sure], ['别删这张', 'gone']);
@@ -83,6 +84,43 @@ export function steps(h) {
         await h.write(name, left);
         await until('放下了', async () => (await picked()).picked === null);
         assert.equal((await picked()).on, true);
+      },
+    },
+    {
+      id: 'anchors', title: '直接改文件，连着改：存下的锚换了，页面手里那份跟着换；新的锚还没到时，也不闪一下「原来那一处没了」',
+      async run() {
+        const cards = [['两天一夜', '营地、晚餐和篝火'], ['只待一天', '午餐和一段步道'], ['带上孩子', '帐篷、手工和星星']];
+        const name = await h.open(h.samplePage({ cards }));
+        await pointAt();
+        await choose('.card h3', 1, WORDS);
+        await say('短一点');
+        const [one] = await saved(1);
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        const anchor = async () => (await threads())[0].anchor;
+        const sure = (text, at) => run(`${DESK}.page.tools.target(${text}, ${JSON.stringify(at)}).sure`);
+        const FILE = `${DESK}.page.file().text`;
+        let was = await anchor();
+        // 每一步：上一步的锚在这一份里认不出，存下的换成了认得出的。
+        for (const [n, card] of [['玩一整晚', '午餐和一段步道'], ['玩一整晚', '晚饭和一段山路'], ['河边露营', '晚饭和一段山路']].entries()) {
+          const text = h.samplePage({ cards: cards.with(1, card) });
+          const release = h.hold('/comments');
+          await h.write(name, text);
+          await h.showing(text);
+          await sleep(300);
+          if (n === 0) assert.equal(await sure(FILE, was), 'gone', '旧锚自己认不出了');
+          assert.equal(await anchor(), was, '新的还没到');
+          assert.ok(!(await notes()).includes(GONE), '不说没了');
+          assert.equal((await marks()).length, 1, '标记还画着');
+          release();
+          await until('存下的换了，页面跟着换', async () => (await sure(FILE, was)) !== 'gone' || (await anchor()) !== was);
+          was = await anchor();
+          assert.notEqual(await sure(FILE, was), 'gone');
+          assert.ok(!(await notes()).includes(GONE));
+        }
+        await until('描着换过名字的那一张', async () => {
+          const [got, want] = [await run(`${DESK}.page.selected()`), await h.spotOf('.card h3', 1)];
+          return got && Math.abs(got.y - want.top) < 3;
+        });
       },
     },
     {
