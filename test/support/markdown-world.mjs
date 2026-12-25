@@ -247,6 +247,7 @@ export async function play({ text: first, ops, unsure = false }) {
   const doing = () => (running.includes('restore') ? 'restore' : running.at(-1));
   let mixed = false; // 外部自己写进过另一种换行
   let pending = null; // 在路上的那次采纳写进去的整份
+  let asking = null; // 最近一次不经过 wires、直接问模块的查询：它花的是真时间，静下来数轮数之前要等它回来
   let adopted = 0; // 写成了几次
   let landed = 0; // 其中当作人的一步套进了编辑器的
   let filled = 0; // 不知道写没写成、后来查到写成了、补上了撤销那一步的
@@ -683,8 +684,11 @@ export async function play({ text: first, ops, unsure = false }) {
       // 不知道写没写成：和面板一样占一步撤销、放开，过一阵问模块（不经过会丢的那条线）。
       const lost = async () => {
         while (editor.composing) await later(200);
-        const asked = await handler(new Request(`http://service/files/${id}/operations/${body.operation}`), { caller: { local: true }, signal: new AbortController().signal });
-        const receipt = asked.ok ? await asked.json() : null;
+        asking = (async () => {
+          const asked = await handler(new Request(`http://service/files/${id}/operations/${body.operation}`), { caller: { local: true }, signal: new AbortController().signal });
+          return asked.ok ? asked.json() : null;
+        })();
+        const receipt = await asking;
         if (receipt) {
           lateOnes.add(toEditor(next));
           // 写成了而编辑器还没套进来：这一次去掉的字和别处去掉的一样，撤销自己的删除把旧样子带回来，它照样去掉。
@@ -901,6 +905,7 @@ export async function play({ text: first, ops, unsure = false }) {
       if (round > 80) fail('静不下来', { status, wires: wires.map((one) => one.say), text: editor.text() });
       const before = `${editor.text()}|${known}|${JSON.stringify(threads.map((one) => one.anchor))}`;
       const busy = wires.length + inbox.length;
+      await asking?.catch(() => {});
       while (wires.length > 0) {
         await wires.shift().go('ok');
         await tick();
