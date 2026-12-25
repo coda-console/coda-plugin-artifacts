@@ -15,7 +15,7 @@ const GONE = '原来那一处没了';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, say, steady, threads, saved, card, notes, pressMark, openId, marks, list } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId, marks, eye, list } = talking(h);
   const CARDS = [['两天一夜', '营地、晚餐和篝火'], ['只待一天', '午餐和一段步道'], ['带上孩子', '帐篷、手工和星星']];
   /** 光标在留话框的第几个字后面。 */
   const caret = () => run("(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.tagName === 'TEXTAREA' ? at.selectionStart : null; })()");
@@ -197,7 +197,8 @@ export function steps(h) {
         await choose('.card h3', 0, WORDS);
         await say('留一句');
         const [one] = await saved(1);
-        await click('.ca-chrome button', '显示批注标记'); // 眼睛睁着，旧版本上也不画
+        await eye('显示'); // 眼睛睁着，旧版本上也不画
+        if (!(await picked()).on) await pointAt();
         await choose('.card h3', 2, WORDS);
         await say('写了一半', null);
         await run(`${DESK}.old.show(${oldest})`);
@@ -213,7 +214,7 @@ export function steps(h) {
         await pressMark('.card h3', 2);
         await until('接着写', async () => (await field()) === '写了一半');
         await run(`void ${store}.setDraft(null)`);
-        await click('.ca-chrome button', '隐藏批注标记');
+        await eye('隐藏');
       },
     },
     {

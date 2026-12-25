@@ -35,13 +35,14 @@ export function steps(h) {
         await until('又是在用网页', async () => (await said()) === '已经报名');
         // 开着的层：点在网页里也算点旁边，在用、在指都一样。
         const layer = () => run("document.querySelectorAll('.ca-chrome [data-layer]').length");
-        for (const on of [false, true]) {
+        for (const on of IOS ? [false, true] : [false]) { // Mac 上在指的时候左上让开了
           await click('.ca-chrome [data-opens="name"]');
           await until('名字那一层开着', async () => (await layer()) === 1);
           await (on ? choose('#cta') : touch('#cta'));
           await until('收掉了', async () => (await layer()) === 0);
-          if (!on) await pointAt();
+          if (IOS && !on) await pointAt();
         }
+        if (!IOS) await pointAt();
         await click(POINT);
         assert.equal((await picked()).on, false, '再点那颗也是还回去');
       },
@@ -103,6 +104,7 @@ export function steps(h) {
           await pressMark('.card h3', 2);
           await until('再打开', async () => (await openId()) === one.id);
         }
+        await until('气泡挂上了', () => run("window.__codaArtifacts.chrome.state.get().layer === 'near'")); // 开着那一条比画出来早几帧，太早点旁边会落空
         await touch('.card p', 0);
         await until('点网页的别处也收', async () => (await openId()) === null);
         await click('.ca-chrome button', '批注标记');
