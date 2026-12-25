@@ -15,7 +15,13 @@
 | 文件 | 改动 |
 | --- | --- |
 | `html-editor/`（新增） | 整页打开一份 `.html` 的界面：网页占满、在客户端的隔离框里跑，外框、批注、版本叠在上面。各路怎么接见它的 `README.md`。 |
-| `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）。 |
+| `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；看旧版本用的比对、放回一样、往文件里写一次（`rewrite`）；点了不是网址的链接（`linked`）。 |
+| `html-editor/src/versions.ts` | 看旧版本：和现在比时点按归我们，不一样的几样描出来、一处处走，点中一样能恢复；描不出的写一句；读不出来的盖上一句。 |
+| `html-editor/src/notices.ts`、`status.ts` | 出事的几句分两处：底边上方一直留着的只有一个位置，几路按要紧的先后说一句（上次卡住了、Coda 太旧、停了，和现在比描不出来的）；素材没载入放在名字旁，宿主有要人办的先说宿主的。 |
+| `html-editor/src/look.ts` | 看手机版：网页收成 390 宽居中，按文件记着。 |
+| `html-editor/src/links.ts` | 网页里的链接指着旁边别的文件：照 `follow-link.ts` 在本页换过去。 |
+| `editor-kit/src/frame/{boot,talk,run,still}.ts` | 点了不是网址、不是 `#…` 的链接也告诉页面一声（`link`）；白板的网页卡片不接，和以前一样不动。 |
+| `editor-kit/src/collab/text-version.ts` | 从 `markdown-editor/src/chrome/describe.ts` 搬来：文档、网页的一版「改了什么」同一句话。 |
 | `editor-kit/package.json` | 导出 `./frame/inside`：框里的手说话的形状（`src/frame/inside-talk.ts`，只有类型）。 |
 
 ## 2026-12-25：网页放进客户端的隔离框里跑，这一套抽成一个包
@@ -29,6 +35,20 @@
 | `whiteboard-editor/src/elements/HtmlView.tsx`、`embed-control.ts`、`elements.css`、`styles.css` | 只留白板自己的事：选中了才点得进去、键盘还给白板、缩放、停掉记在哪、状态存到哪；其余用 `PageFrame`。 |
 | `whiteboard-editor/src/elements/embed-state.ts`（新增） | 卡片存下的状态写进白板（从 `HtmlView.tsx` 分出来）。 |
 | `whiteboard-editor/src/services/{old-version,version-history,link-card}.ts`、`state/{shown-board,reset}.ts` | 看旧版本时带着版本号，卡片跑那一版的那一份；`link-card.ts` 导出打开链接的那一步。 |
+
+## 2026-12-25：链接照 Coda 现成的规矩打开
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `protocol/src/link-target.ts`（新）、`protocol/src/index.ts`、`protocol/package.json` | 认链接的一处纯函数：写成什么样、去哪一类（网页、`coda://`、邮箱、本页的一处、工作目录里的文件）、相对路径按哪个文件夹拼、标题和行号怎么找、人手打的字认不认成文件。白板内核、两个编辑器、批注共用。 |
+| `runtime/src/capabilities.ts` | `links` 能力改成收认好的链接：回答要说的一句、本页要滚到的一处；换过来时带的那一处只给一次。 |
+| `editor-kit/src/follow-link.ts`（新）、`index.ts`、`package.json`、`chrome/{index,mount,styles}.ts` | 点了链接以后的几句话一处写；点链接换过来、不用宿主返回的地方，名字前面有一个「回到 X」。 |
+| `whiteboard-core/src/{links,anchors}.ts`、`text/{inline-markdown,links}.ts` | 链接卡、图片链接、文字里的链接收 `coda://`、`mailto:`、相对路径，按写的原样存。 |
+| `whiteboard-editor/src/services/{link-card,actions,clipboard,deep-links}.ts`、`elements/{links.ts,PassiveLink.tsx,CardViews.tsx,describe.ts,rich-text.ts}`、`ui/{LinkCard.tsx,selection-links.ts}`、`collab/comments.ts` | 白板上按类别打开和说明链接；链接框里手打的文件路径不补 `https://`；换过来带着元素时跳到它。 |
+| `markdown-editor/src/{preview,document,old-view}.ts(x)`、`remarks.ts`、`chrome/bar.ts`、`package.json` | 预览和旧版本里的链接照同一套：打不开的只剩字，只有网页地址写进 `href`；`#标题`、`#L12` 滚到那一处。 |
+| `editor-kit/src/collab/cds/{comment-links.ts（新）,markdown.tsx,comments.css,comments-css.ts}`、`collab/{CommentViews.tsx,CommentList.tsx,comments.ts,talk.ts}` | 批注气泡里 `[字](地址)` 和裸的 http、https、coda 地址能点，相对路径从工作目录根算；「编辑」点得到的范围 Mac 24、手机 44；「全部批注」里带一句话的那一行另起一行写全。 |
 
 ## 2026-12-25：白板上几处点了没用的东西
 
@@ -341,7 +361,7 @@
 | `chrome/format.ts`（新增） | 标题、粗体、列表、链接：现在是什么样、能不能点和为什么、点了改哪几个字。只看正文和语法树。改完以后别的字也跟着变的，不算成（`holds`）。 |
 | `chrome/press.ts`（新增） | 点一下变成一笔事务：先算，在改完的正文上再看一眼成没成，成了才写；单独是撤销的一步。没成说一句。 |
 | `chrome/bar.ts`（新增） | 底边、iPhone 编辑时贴着键盘的一排、贴着选中的那一条。 |
-| `chrome/describe.ts`（新增） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
+| `chrome/describe.ts`（新增，后来搬到 `editor-kit/src/collab/text-version.ts`） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
 | `main.ts` | 打开默认是预览，不再是编辑。 |
 | `styles.css` | 宽窄几档从按窗口的 `@media` 改成按文档自己多宽（容器查询）：旁边停着东西、把它挤窄了，就照窄的排。 |
 
@@ -918,4 +938,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/frame/boot.ts`、`talk.ts` | 隔离框里的 `localStorage`、`sessionStorage` 换成内存里的替身；报没载入的文件带上几个；报滚到哪几处，重来以后滚回去，人一动手就停。 |
 | `editor-kit/src/frame/key.ts` | 加 `wholeKey`：整个文件就是一份网页的指纹，连文件编号一起算。 |
 | `editor-kit/src/frame/start.ts` | 宿主的能力改叫 `frames`（原来叫 `cards`），卡片和整页共用。 |
-| `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。 |
+| `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。；在指的时候，嵌着的网页（`iframe` 这几样）不收点按，点中的答它自己，从它上面滑滚的是外面 |

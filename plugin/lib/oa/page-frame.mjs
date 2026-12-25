@@ -471,11 +471,12 @@ const isPortOffer = (data, n) => about(data).boardEmbed === "port" && about(data
 const isSaveMessage = (data) => about(data).boardEmbed === "save" && typeof about(data).state === "string";
 function readPortMessage(data) {
   if ("inside" in about(data)) return { kind: "inside", message: about(data).inside };
-  const { kind, age, key, n, url } = about(data);
+  const { kind, age, key, n, url, href } = about(data);
   if (kind === "press") return { kind, age: typeof age === "number" && Number.isFinite(age) ? age : Infinity };
   if (kind === "key" && key === "Escape") return { kind, key };
   if (kind === "echo" && typeof n === "number") return { kind, n };
   if (kind === "open" && typeof url === "string" && /^https?:\/\//i.test(url)) return { kind, url };
+  if (kind === "link" && typeof href === "string" && href !== "" && href.length <= 4096) return { kind, href };
   if (kind === "missing") return { kind, n: typeof n === "number" && n > 0 ? n : 1 };
   if (kind === "spots" && typeof n === "number") return { kind, n, spots: Array.isArray(about(data).spots) ? about(data).spots.filter(isSpot).slice(0, 20) : [] };
   return void 0;
@@ -527,6 +528,7 @@ function runFrame(frame, { n, on, state = () => void 0, keyboard: keys, hand = (
     if (message.kind === "press") keyboard?.pressed(message.age);
     else if (message.kind === "key") keyboard?.escaped();
     else if (message.kind === "open") on.open(message.url);
+    else if (message.kind === "link") on.link?.(message.href);
     else if (message.kind === "missing") on.missing(message.n);
     else if (message.kind === "inside") hand()?.hear(message.message);
     else if (message.kind === "spots") {
