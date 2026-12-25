@@ -97,7 +97,8 @@ export function findOnce(text, snippet) {
 }
 
 /**
- * `changes`：[{ old, new }]。`usual`：文字里一个换行也没有时，多出来的行用的换行符。成功回答 { ok: true, text, hunks }；
+ * `changes`：[{ old, new }]。`usual`：文字里一个换行也没有时，多出来的行用的换行符。成功回答 { ok: true, text, hunks, spans }：
+ * hunks 是逐字比出来的改动段，spans 是每一条替换在旧、新文字里的整段（真的只动了这些地方，不是比出来的）；
  * 失败回答 { ok: false, failures: [{ index（从 1 起）, reason: empty | same | not_found | ambiguous | overlap, count?, lines?, nearest?, with? }] }。
  */
 export function applyEdits(text, changes, usual = '\n') {
@@ -122,6 +123,7 @@ export function applyEdits(text, changes, usual = '\n') {
   let out = '';
   let copied = 0;
   const hunks = [];
+  const spans = [];
   // 没改到的一截照抄。开头的 \n 为了不和前面的 \r 凑成一行写成了 \r 的，也是改到了，接在前一段后面记上。
   const copy = (piece) => {
     const written = abut(out, piece);
@@ -143,11 +145,12 @@ export function applyEdits(text, changes, usual = '\n') {
     for (const hunk of textHunks(segment, next)) {
       hunks.push({ oldStart: start + hunk.oldStart, oldEnd: start + hunk.oldEnd, newStart: out.length + hunk.newStart, newEnd: out.length + hunk.newEnd });
     }
+    spans.push({ oldStart: start, oldEnd: end, newStart: out.length, newEnd: out.length + next.length });
     out += next;
     copied = end;
   }
   copy(text.slice(copied));
-  return { ok: true, text: out, hunks };
+  return { ok: true, text: out, hunks, spans };
 }
 
 /**

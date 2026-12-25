@@ -1,0 +1,155 @@
+// 一份网页的源码里有哪些元素：每个写了开始标签的元素在哪、叫什么、里面有哪些字。纯函数，不引 node: 模块，视图里也能用。
+//
+// - 元素按开始标签在源码里的先后编号，从 0 起：这就是「第几个开始标签」。画面给开始标签做记号时用同一份编号（elements[n].start），点到哪个就报哪个号。
+// - 解析器自己补出来的元素（没写的 tbody、body）没有编号，归到最近的有编号的祖先。没配好的格式标签（<b><p>…</b>…</p>）会让一个开始标签变出几个元素，只算第一个。
+// - `<template>` 里的也有编号：脚本把它抄出来时记号跟着走。脚本里拼的标签、注释里的、`<noscript>` 里的（页面跑脚本时它是一段文字）不是元素。
+// - 解析一次要几十到一百多毫秒，一次改动要问很多条批注：按文字内容记住最近几份。
+import { parse } from '../parse5/parse5.mjs';
+
+const KEPT = 4; // 记住最近几份的解析结果：改之前、改之后，再留两份给别的文件
+const WORDS = 200; // 一个元素的字最多记这么长，只用来认
+const RAW = new Set(['script', 'style', 'textarea', 'pre']); // 里面的空白有意思，不折
+const HIDDEN = new Set(['script', 'style', 'template', 'noscript']); // 人看不见的字：不算进外层的字里
+
+// 53 位的字符串哈希（cyrb53）：只用来认「一模一样的一段」，不防人故意撞。
+export function hashOf(text) {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+export const flat = (text) => text.replace(/\s+/g, ' ').trim();
+
+function read(text) {
+  const elements = [];
+  const starts = new Map(); // 开始标签的位置 → 元素
+  const open = (node, parent) => {
+    const at = node.sourceCodeLocation;
+    const tag = at?.startTag ?? at; // 自己就是整个元素的（<br>）没有 startTag
+    if (!tag || starts.has(tag.startOffset)) return null;
+    const one = {
+      n: 0, tag: node.tagName, start: tag.startOffset, tagEnd: tag.endOffset, end: at.endOffset,
+      endTag: at.endTag ? { start: at.endTag.startOffset, end: at.endTag.endOffset } : null,
+      parent, attrs: node.attrs.map(({ prefix, name, value }) => [prefix ? `${prefix}:${name}` : name, value]), words: '', hash: '', kids: [],
+    };
+    parent?.kids.push(one);
+    starts.set(one.start, one);
+    elements.push(one);
+    return one;
+  };
+  // 没写结束标签的 body、html，解析器只给到开始标签为止：到里面最后一样东西为止才是它。
+  const stretch = (one, end) => {
+    if (one && !one.endTag && one.end < end && (one.tag === 'body' || one.tag === 'html')) one.end = end;
+  };
+  // 一层一层走，不用递归：几万层的嵌套也读得完。每个节点做完之后把自己的指纹和字交给外层。
+  const frame = (node, parent) => {
+    const one = node.tagName ? open(node, parent) : null;
+    return { node, one, owner: one ?? parent, kids: (node.content ?? node).childNodes ?? [], at: 0, parts: [], words: '', raw: RAW.has(node.tagName) };
+  };
+  const stack = [frame(parse(text, { sourceCodeLocationInfo: true }), null)];
+  while (stack.length > 0) {
+    const top = stack.at(-1);
+    if (top.at < top.kids.length) {
+      const kid = top.kids[top.at];
+      top.at += 1;
+      if (kid.nodeName === '#text') {
+        stretch(top.owner, kid.sourceCodeLocation?.endOffset ?? 0);
+        const said = top.raw ? kid.value : flat(kid.value);
+        if (said) top.parts.push(`"${said}`);
+        if (top.words.length < WORDS) top.words += kid.value.length > 4 * WORDS ? flat(kid.value.slice(0, 16 * WORDS)) : kid.value;
+      } else if (kid.nodeName === '#comment') top.parts.push(`!${flat(kid.data)}`);
+      else if (kid.tagName) stack.push(frame(kid, top.owner));
+      continue;
+    }
+    stack.pop();
+    const { node, one, parts } = top;
+    const outer = stack.at(-1);
+    if (!outer) break;
+    const attrs = node.attrs.map(({ prefix, name, value }) => `${prefix ?? ''}:${name}=${value}`).sort();
+    const hash = hashOf([node.tagName, ...attrs, '', ...parts].join('\0'));
+    if (one) {
+      one.hash = hash;
+      one.words = flat(top.words).slice(0, WORDS);
+      stretch(one.parent, one.end);
+    }
+    outer.parts.push(`<${hash}`);
+    if (!HIDDEN.has(node.tagName) && outer.words.length < WORDS) outer.words += top.words.slice(0, 4 * WORDS);
+  }
+  elements.sort((a, b) => a.start - b.start).forEach((one, n) => { one.n = n; });
+  const byHash = new Map();
+  const byTag = new Map();
+  const ids = new Map(); // id → 有几个元素叫它
+  for (const one of elements) {
+    (byHash.get(one.hash) ?? byHash.set(one.hash, []).get(one.hash)).push(one);
+    (byTag.get(one.tag) ?? byTag.set(one.tag, []).get(one.tag)).push(one);
+    const id = idOf(one);
+    if (id) ids.set(id, (ids.get(id) ?? 0) + 1);
+  }
+  const rows = [0];
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) rows.push(at + 1);
+  return { text, elements, starts, byHash, byTag, ids, rows };
+}
+
+export const idOf = (one) => one.attrs.find(([name]) => name === 'id')?.[1] || null;
+
+const kept = new Map(); // 文字 → 解析结果，最近用过的在后面
+/** 这份文字的解析结果：{ text, elements: [{ n, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash }], starts, byHash, byTag, ids }。 */
+export function pageOf(text) {
+  const page = kept.get(text) ?? read(text);
+  kept.delete(text);
+  kept.set(text, page);
+  if (kept.size > KEPT) kept.delete(kept.keys().next().value);
+  return page;
+}
+
+/** 位置在第几行（从 1 起）。 */
+export function lineOf(page, position) {
+  let low = 0;
+  let high = page.rows.length;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (page.rows[mid] <= position) low = mid;
+    else high = mid;
+  }
+  return low + 1;
+}
+
+/** 包住 [start, end) 的最里面那个元素；没有（在 doctype、最外层的注释里）回答 null。 */
+export function innermost(page, start, end) {
+  let found = null;
+  for (const one of page.elements) {
+    if (one.start > start) break;
+    if (one.end >= end && (found === null || one.start >= found.start)) found = one;
+  }
+  return found;
+}
+
+/** 每一行属于哪个标题下，和 Markdown 的 headings 一个样子（text/title.mjs）：认 <title>（算第 0 级）和 <h1>～<h6>。 */
+export function headings(text) {
+  const page = pageOf(text);
+  const outside = (one) => { // 模板里的不在页面上
+    for (let up = one.parent; up; up = up.parent) if (up.tag === 'template' || up.tag === 'svg') return false;
+    return true;
+  };
+  let named = false;
+  const titles = [];
+  for (const one of page.elements) {
+    const level = one.tag === 'title' ? 0 : /^h[1-6]$/.test(one.tag) ? Number(one.tag[1]) : -1;
+    if (level < 0 || (level === 0 && named) || !outside(one)) continue;
+    if (level === 0) named = true;
+    if (one.words) titles.push({ line: lineOf(page, one.start), level, text: one.words });
+  }
+  const at = [];
+  const count = text.endsWith('\n') || text === '' ? page.rows.length - 1 : page.rows.length;
+  for (let row = 0, k = -1; row < count; row += 1) {
+    while (k + 1 < titles.length && titles[k + 1].line <= row + 1) k += 1;
+    at.push(k);
+  }
+  return { at, titles };
+}
