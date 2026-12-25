@@ -392,8 +392,8 @@ try {
     Object.assign(net, { offline: false, held: null, lose: null, frames: 'yes', before: async () => null });
   }
   await h.close();
-  // 断线、没有回答时浏览器自己会记一条载入失败，不算。
-  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Load failed|allow-same-origin/.test(one));
+  // 断线、没有回答时浏览器自己会记一条载入失败，步骤故意放的网上的图（example.com、example.org）会记一条被拦，都不算。
+  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Load failed|allow-same-origin|Loading the image 'https:\/\/example\.(?:com|org)\//.test(one));
   if (real.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);

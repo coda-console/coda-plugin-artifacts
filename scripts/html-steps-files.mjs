@@ -16,7 +16,7 @@ export function steps(h) {
   const said = () => each('.ca-chrome *, .hp-notice, .hp-note, [data-sonner-toast], [role="status"], [role="alert"], [data-slot^="toast"]', '(node) => node.textContent').then((all) => all.join('\n'));
   const says = (words) => until(`说「${words}」`, async () => (await run('document.body.innerText')).includes(words) || (await said()).includes(words));
   const notice = () => each('.hp-notice').then((all) => all[0] ?? null);
-  const beside = () => run("window.__codaArtifacts.chrome && (document.querySelector('.cc-problem')?.textContent ?? null)");
+  const beside = () => each('.ca-chrome .cc-problem', '(node) => node.innerText').then((all) => all[0] ?? null);
   const enabled = (id) => until(`「${id}」能点`, () => run(`(() => { const node = document.querySelector(${JSON.stringify(review(id))}); return Boolean(node?.getClientRects().length) && !node.disabled; })()`));
 
   const second = () => inside("document.querySelectorAll('.card p')[1].textContent");
@@ -34,8 +34,11 @@ export function steps(h) {
   async function edited() {
     const before = h.samplePage();
     const name = await h.open(before);
-    for (const [old, next] of [['午餐和一段步道', '午餐、步道和一杯咖啡'], ['名额二十个', '名额三十个'], ['<footer>', '<p id="new">雨天改期。</p>\n<footer>'], ['--gap: 24px', '--gap: 32px']]) await h.agent(name, old, next);
-    const now = await h.disk(name);
+    let now = before;
+    for (const [old, next] of [['午餐和一段步道', '午餐、步道和一杯咖啡'], ['名额二十个', '名额三十个'], ['<footer>', '<p id="new">雨天改期。</p>\n<footer>'], ['--gap: 24px', '--gap: 32px']]) {
+      await h.agent(name, old, next);
+      now = now.replace(old, next);
+    }
     await h.showing(now);
     return { name, before, now };
   }
@@ -68,7 +71,7 @@ export function steps(h) {
         await click(review('leave'));
         await until('回到现在', async () => (await viewing()) === null);
         await h.showing(now);
-        assert.equal(await h.disk(name), now);
+        await until('文件没动过', async () => (await h.disk(name)) === now);
       },
     },
     {
@@ -167,7 +170,7 @@ export function steps(h) {
         }
         await click(review('leave'));
         await h.showing(now);
-        assert.equal(await h.disk(name), now);
+        await until('文件没动过', async () => (await h.disk(name)) === now);
         return tune ? null : '这一份没有「调整」那一颗，没点它';
       },
     },
