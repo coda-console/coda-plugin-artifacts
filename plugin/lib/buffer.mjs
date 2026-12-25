@@ -61,8 +61,9 @@ const ACTORS = new Set(['person', 'agent']);
 
 // 一个写入编号记成的东西：版本号、这一批记了哪些文档（重发时回它们现在的样子）、其中写的人点名的那些（规整顺带改的带 normalized，
 // 这些记了冲突不算顶掉这个编号，history.mjs 读记录时同样）。
-const writtenBy = (v, entries) => ({ v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path) });
 export const documentHash = (data) => (data === null || data === undefined ? null : sha256(JSON.stringify(data)));
+// `wrote`：这一批给各个文档写出的内容的哈希（规整过的，删了为 null）。记录里大字段是引用（blobs.mjs）的文档，从记录读回来时算出的和原文的对不上。
+const writtenBy = (v, entries) => ({ v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path), wrote: Object.fromEntries(entries.map((entry) => [entry.path, documentHash(entry.after)])) });
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 // 文件的 stat 指纹：inode、大小、修改时间（纳秒）。替换会换 inode，就地写会改修改时间。
 const statKey = (stats) => `${stats.ino}:${stats.size}:${stats.mtimeNs}`;
@@ -402,11 +403,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 版本记录里认得的编号（重启过，或回执已经不在内存里）：不再执行，回现在的样子。原来写出的是版本 `v`；
     // 不能回当时的回执：它的纪元已经没有了，用旧内容配现在的序号会盖掉之后别人的改动。回的内容是第几版另说（current，和快照的 version 同一个）。
-    replayWrite({ v, paths }, writes) {
+    replayWrite({ v, paths, wrote }, writes) {
       const all = [...new Set([...writes.map((write) => write.path), ...paths])];
       const documents = Object.fromEntries(all.map((path) => [path, this.documents.get(path) ?? null]));
       const hashes = Object.fromEntries(all.map((path) => [path, documentHash(documents[path])]));
-      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: v, current: this.version, recorded: true };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: v, current: this.version, recorded: true, wrote };
     }
 
     // before：归属到这个条目的第一个版本之前的版本（版本号接连编下去，所以是前一号；没有更早的版本为 null）。和 history.mjs 的 itemFacts 同一个值。
