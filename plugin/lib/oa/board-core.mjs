@@ -4846,27 +4846,39 @@ function followStickerHosts(elements, measures) {
   });
   return followed.some((element, index) => element !== elements[index]) ? followed : elements;
 }
-function followedStickers(documents, before, touched) {
+function followedStickers(documents, before, touched, options = {}) {
   const changes = /* @__PURE__ */ new Map();
   const written = new Set(touched);
   const due = /* @__PURE__ */ new Set();
+  const added = /* @__PURE__ */ new Set();
   for (const [path, data] of documents) {
     const id = elementIdOfPath(path);
-    if (id === void 0 || data.type !== "sticker" || !Array.isArray(data.on)) continue;
-    const host = data.on[0];
+    if (id === void 0 || data.type !== "sticker") continue;
     const was = before.get(path);
+    if (!Array.isArray(data.on)) {
+      if (options.place && written.has(path) && was?.type !== "sticker") added.add(id);
+      continue;
+    }
+    const host = data.on[0];
     const placed = written.has(path) && !(was !== void 0 && was.x === data.x && was.y === data.y && canonicalValuesEqual(was.on ?? null, data.on));
+    if (!placed && options.leaveLocked && was?.locked === true) continue;
     if (placed || typeof host === "string" && written.has(elementPath(host))) due.add(id);
   }
-  if (due.size === 0) return changes;
+  if (due.size === 0 && added.size === 0) return changes;
   const { elements } = parseBoardContent({ elements: composeBoard(documents).content.elements });
-  const followed = followStickerHosts(elements);
+  const followed = due.size === 0 ? elements : followStickerHosts(elements);
   followed.forEach((element, index) => {
     if (element === elements[index] || element.type !== "sticker" || !due.has(element.id)) return;
     const path = elementPath(element.id);
     const { on: _on, ...doc } = documents.get(path);
     changes.set(path, { ...doc, x: element.x, y: element.y, ...element.on === void 0 ? {} : { on: element.on } });
   });
+  for (const element of elements) {
+    if (element.type !== "sticker" || !added.has(element.id)) continue;
+    const host = findStickerHost(element, elements);
+    const path = elementPath(element.id);
+    if (host !== void 0) changes.set(path, { ...documents.get(path), on: [host.id, host.x, host.y, element.x, element.y] });
+  }
   return changes;
 }
 const CANVAS = `on('DOMContentLoaded',function(){

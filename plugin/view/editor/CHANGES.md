@@ -16,8 +16,8 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-core/src/sticker-follow.ts` | 新增：一批写完后，写到了宿主的贴纸、和写到且离开了记下位置的贴纸，照 `followStickerHosts` 该在哪、记着谁。模块的规整和视图的规整用同一份。 |
-| `whiteboard-core/src/settle.ts` | 采纳方案之前的规整带上这一步，和模块写进去的一样。 |
+| `whiteboard-core/src/sticker-follow.ts` | 新增：一批写完后，写到了宿主的贴纸、和写到且离开了记下位置的贴纸，照 `followStickerHosts` 该在哪、记着谁；助手新建、没写 `on` 的贴纸照放贴纸时的找法记上贴着谁。模块的规整和视图的规整用同一份。 |
+| `whiteboard-core/src/settle.ts` | 采纳方案之前的规整带上这一步（新建的贴纸记上贴着谁）；锁着的贴纸跟着走不写进改动里，由模块带过去。 |
 | `whiteboard-core/src/sync/live-board.ts`、`whiteboard-editor/src/services/sync.ts` | 页面补写贴纸位置可以关掉（`storeFollowedStickers: false`），编辑器关掉；显示位置照旧自己推。 |
 
 ## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
