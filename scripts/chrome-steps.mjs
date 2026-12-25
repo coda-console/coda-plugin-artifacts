@@ -140,6 +140,11 @@ export function chromeTools(h) {
   /** 名字那一层：文件名、位置、全部文件，没有批注标记的开关（在右上的眼睛上）；点旁边收掉。 */
   async function nameLayer(path) {
     await closeAll();
+    // 名字左边的留白：没有返回箭头时和右边一样（8px），有箭头时贴着它。箭头收着时还在节点里，这里两种都摆一下再量。
+    const gap = await ev(`(() => { const tl = document.querySelector('.ca-chrome .cc-tl'), name = tl.querySelector('.cc-name'), back = tl.querySelector('.cc-back'), was = back.hidden;
+      const left = (hidden) => { back.hidden = hidden; return getComputedStyle(name).paddingLeft; };
+      const seen = { alone: left(true), after: left(false), right: getComputedStyle(name).paddingRight }; back.hidden = was; return seen; })()`);
+    must(gap.alone === '8px' && gap.right === '8px' && gap.after === '2px', '名字左边的留白不对', gap);
     await click('.ca-chrome .cc-tl [data-opens="name"]');
     await wait('名字那一层开了', '.ca-chrome [data-layer="name"]');
     const seen = await ev(`(() => {

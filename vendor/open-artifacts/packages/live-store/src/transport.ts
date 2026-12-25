@@ -91,8 +91,10 @@ export interface SyncTransport {
    * Applies a batch in order, all or nothing; resolves with a {@link SyncReceipt} when the store keeps an order.
    * `again`: this same array was given before and no answer came, so it may have been applied; a store that can
    * tell must not apply it twice.
-   * A rejection with `neverSent: true` says no request went out: the batch is
-   * not in doubt and goes back to waiting (ignored for one given `again`).
+   * A rejection with `notWritten: true` says the store surely does not have
+   * the batch (no request went out, or it was turned away on the way): it is
+   * not in doubt, goes back to waiting and holds nothing else up (ignored for
+   * one given `again`).
    * One with `held: true` says the same because an earlier batch did not get
    * through, and it is retried behind that one.
    */
