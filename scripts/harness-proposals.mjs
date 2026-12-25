@@ -1447,6 +1447,8 @@ export async function proposalChecks(h) {
     const low = () => evaluate(view(), `Math.max(...${JSON.stringify(ABOUT)}.map((id) => document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]').getBoundingClientRect().bottom))`);
     const wheel = (by) => h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: Math.round(height / 4), deltaX: 0, deltaY: Math.round(by) }, h.viewInput());
     const painted = () => h.deepHas('.cds-tune-block[data-state="panel"]');
+    /** 过这么多帧：产品是数着帧等让位、再滑过去的，一帧多长不一定。 */
+    const frames = (count) => evaluate(view(), `new Promise((done) => { let left = ${count}; const next = () => (left-- > 0 ? requestAnimationFrame(next) : done()); next(); })`);
     /** 用代码打开（点按里打开时 React 当场画完），扣住 React 排的活：外框只有标题。回答的函数放行，等里头画出来。 */
     const openBare = async (proposal) => {
       await evaluate(view(), `(() => {
@@ -1460,8 +1462,6 @@ export async function proposalChecks(h) {
       return async () => {
         await evaluate(view(), 'window.__late()');
         await until('里头画出来了', painted);
-        await sleep(400);
-        return still();
       };
     };
     let release;
@@ -1482,13 +1482,16 @@ export async function proposalChecks(h) {
       const home = await still();
       release = await openBare(proposal);
       await sleep(700); // 比「一直算不出是哪几张」的时限还长
+      await frames(12);
       const bare = { top: await top(), low: await low(), painted: await painted() };
       if (bare.painted || !(bare.low <= bare.top && bare.low > edge)) throw new Error(`场面没摆出来：整块上沿 ${edge}，${JSON.stringify(bare)}`);
       equal('只有标题时露着，不挪', await still(), home);
-      const aside = await release();
+      await release();
       release = null;
-      equal('画出来以后都露着', await outOfSight(ABOUT), []);
-      if (aside === home) throw new Error('视角没挪');
+      await until('画出来以后让开、都露着', async () => (await cameraNow()) !== home && (await outOfSight(ABOUT)).length === 0).catch(async (error) => {
+        throw new Error(`${error.message}：${home} → ${await cameraNow()}，没露着的 ${await outOfSight(ABOUT)}，那一块上沿 ${await top()}`);
+      });
+      await still();
       const picture = await shot('late');
       await close();
       equal('关掉回到原处', await still(), home);
@@ -1497,8 +1500,10 @@ export async function proposalChecks(h) {
       await wheel(12);
       const own = await still();
       if (own === home) throw new Error('滚轮没挪动视角');
-      equal('人滚过就不挪', await release(), own);
+      await release();
       release = null;
+      await frames(40);
+      equal('人滚过就不挪', await still(), own);
       await close();
       equal('关掉也留在那里', await still(), own);
       return `只有标题时上沿 ${Math.round(bare.top)}，整块 ${Math.round(edge)}，说的那一片底边 ${Math.round(bare.low)}；截图 ${picture}`;

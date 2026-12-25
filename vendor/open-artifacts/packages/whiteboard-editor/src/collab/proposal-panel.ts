@@ -60,8 +60,12 @@ export { defaultsOf, sameJson, type PanelState };
 
 /** What a panel is about is taken for what its thread is on when what its settings change is still not known after this long. */
 const AREA_MS = 400;
-/** The surface has taken the size the block leaves it once it stays the same for this many frames; waited for at most {@link PATIENCE}. */
-const STEADY = 3;
+/**
+ * The surface has taken the size the block leaves it once it stays the same for this many frames; waited for at most
+ * {@link PATIENCE}. The chrome measures the block a frame after it is drawn and gives way in the next, and the surface
+ * tells its size after that: it shows at the third look, with one to spare.
+ */
+const STEADY = 4;
 const PATIENCE = 30;
 /** What a panel is about is shown at least this wide (screen px). */
 const SEEN = 80;
@@ -457,6 +461,8 @@ export class OpenPanel extends ProposalPanel<Adoption> {
       const again = this.placed && !docked;
       this.placed = true;
       if (this.held || (docked ? moved && !ownMove() : this.acted)) return;
+      // Moved by hand while a glide of ours was on its way: told apart only once that has ended.
+      if (again && moved && !ownMove()) return;
       const area = this.about();
       const now = useCamera.getState().camera;
       const surface = surfaceNow();

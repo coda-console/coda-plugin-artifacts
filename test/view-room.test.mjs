@@ -97,13 +97,15 @@ async function opening(t, { reduced = false, far = false, value = 1 } = {}) {
       await waitFor(() => seen('e4'), '算出改哪几张');
       await sleep(30);
     },
-    /** 画出来了：外框要到下一帧才量到块多高，再下一帧让出地方。 */
-    async drawn({ card = CARD, after = 2 } = {}) {
+    /** 画出来了：外框要到下一帧才量到块多高，再下一帧让出地方，白板又晚一步才知道。 */
+    async drawn({ card = CARD, after = 3 } = {}) {
       panel.setDrawn(set.proposal);
       const later = (left) => (left > 0 ? requestAnimationFrame(() => later(left - 1)) : panel.setCover(() => card));
       later(after);
       await sleep(80);
     },
+    /** 等这几张都露着（没等到就说现在在哪）。 */
+    brought: (ids) => waitFor(() => shows(useCamera.getState().camera, ids) || (view.target() && shows(view.target(), ids)), `${ids.join('、')} 露着`, 3000),
     async close() {
       panel.setOpen(null);
       await sleep(20);
@@ -126,7 +128,7 @@ test('先算出是哪几张、面板画得晚：画出来、让出地方以后�
   await sleep(450);
   assert.deepEqual(it.camera(), it.home, '还没画出来，不挪');
   await it.drawn();
-  assert.ok(shows(it.camera(), ['e3', 'e4']), JSON.stringify(it.camera()));
+  await it.brought(['e3', 'e4']);
   it.view.arrive();
   assert.deepEqual(await it.close(), it.home);
 });
@@ -136,20 +138,18 @@ test('面板先画出来、算得慢但没到时限：等算出来再摆，不�
   await it.drawn();
   assert.deepEqual(it.camera(), it.home);
   await it.known();
-  await sleep(60);
-  assert.ok(shows(it.camera(), ['e3', 'e4']));
+  await it.brought(['e3', 'e4']);
 });
 
 test('一直算不出：到时限先照批注说的那张摆；后来算出来，还有被盖着的补一次，关掉仍回到打开前', async (t) => {
   const it = await opening(t, { far: true });
   await it.drawn();
-  await sleep(450);
+  await it.brought(['e3']);
   const first = it.camera();
-  assert.ok(shows(first, ['e3']) && !shows(first, ['e4']), JSON.stringify(first));
+  assert.ok(!shows(first, ['e4']), JSON.stringify(first));
   it.view.arrive();
   await it.known();
-  await sleep(60);
-  assert.ok(shows(it.camera(), ['e3', 'e4']), JSON.stringify(it.camera()));
+  await it.brought(['e3', 'e4']);
   it.view.arrive();
   assert.deepEqual(await it.close(), it.home);
 });
@@ -157,10 +157,9 @@ test('一直算不出：到时限先照批注说的那张摆；后来算出来�
 test('后来算出来的本来就露着：不再动', async (t) => {
   const it = await opening(t);
   await it.drawn();
-  await sleep(450);
+  await it.brought(['e3', 'e4']);
   it.view.arrive();
   const first = it.camera();
-  assert.ok(shows(first, ['e3', 'e4']));
   let moves = 0;
   const { glideCamera } = it.view;
   it.view.glideCamera = (to) => ((moves += 1), glideCamera(to));
@@ -215,10 +214,8 @@ test('照时限先摆过以后人动过：算出来也不补，关掉停在人�
   for (const [name, act] of Object.entries(ACTS)) await t.test(name, async (t) => {
     const it = await opening(t, { far: true });
     await it.drawn();
-    await sleep(450);
+    await it.brought(['e3']);
     it.view.arrive();
-    const first = it.camera();
-    assert.notDeepEqual(first, it.home);
     act(it);
     const at = it.camera();
     await it.known();
@@ -231,11 +228,9 @@ test('照时限先摆过以后人动过：算出来也不补，关掉停在人�
 test('减少动态效果时一下就到：自己挪的不算人动过，后来算出来照样补', async (t) => {
   const it = await opening(t, { far: true, reduced: true });
   await it.drawn();
-  await sleep(450);
-  assert.ok(shows(it.camera(), ['e3']));
+  await it.brought(['e3']);
   await it.known();
-  await sleep(60);
-  assert.ok(shows(it.camera(), ['e3', 'e4']));
+  await it.brought(['e3', 'e4']);
 });
 
 test('按着控件时不挪；别的面板画出来不算；画出来之前收起就不挪', async (t) => {
@@ -293,13 +288,11 @@ test('默认取值就画着效果：画出来以后让开；后来算出还有�
   const it = await opening(t, { value: 3 });
   await waitFor(() => it.open.shown, '画出默认取值的效果', 3000);
   await it.drawn();
-  await sleep(450);
-  it.view.arrive();
   // 只知道动 e3 的时候，让开的是它。
-  assert.ok(shows(it.camera(), ['e3']), JSON.stringify(it.camera()));
+  await it.brought(['e3']);
+  it.view.arrive();
   await it.known();
-  await sleep(80);
-  assert.ok(shows(it.camera(), ['e3', 'e4']), JSON.stringify(it.camera()));
+  await it.brought(['e3', 'e4']);
   it.view.arrive();
   assert.deepEqual(await it.close(), it.home);
 });
@@ -323,7 +316,20 @@ test('白板还没亮相时定的第一眼不算人动过：从那里摆，关�
   useBoard.setState({ revealed: true });
   await it.known();
   await it.drawn();
-  assert.ok(shows(it.camera(), ['e3', 'e4']), JSON.stringify(it.camera()));
+  await it.brought(['e3', 'e4']);
   it.view.arrive();
   assert.deepEqual(await it.close(), first);
+});
+
+test('自己滑到半路，人按键挪了视角（滑动这才停下）：后来算出来也不补', async (t) => {
+  const it = await opening(t, { far: true });
+  await it.drawn();
+  await waitFor(() => it.view.cameraGliding(), '照时限摆');
+  const own = { x: 7, y: 9, zoom: 1 };
+  useCamera.getState().setCamera(own);
+  it.view.stopCameraGlide();
+  await it.known();
+  await sleep(80);
+  assert.deepEqual(it.camera(), own);
+  assert.deepEqual(await it.close(), own);
 });
