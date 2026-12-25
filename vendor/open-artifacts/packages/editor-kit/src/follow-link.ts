@@ -26,9 +26,6 @@ const failed = (description: string): void => {
   toast.add({ title: LINK_OPEN_FAILED_TITLE, description });
 };
 
-/** 这个写法在这里点得开吗（网页、Coda 地址、邮箱、本页的一处、工作目录里的相对路径）。 */
-export const followable = (href: string, dir: string): boolean => followLink(href, dir) !== undefined;
-
 export function followHref(href: string, { links, dir, here }: LinkPlace): void {
   const parsed = parseLink(href);
   if (parsed?.kind === 'anchor') return here(parsed.fragment);

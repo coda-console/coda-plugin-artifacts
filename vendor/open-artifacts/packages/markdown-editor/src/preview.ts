@@ -4,12 +4,14 @@
  *
  * 文档可能是别人写的，也可能是助手从网上抄来的，所以不靠平台的沙箱兜底：脚本、样式、表单、嵌套框、事件属性一概不留；
  * 图片只留内嵌的（data:），别的换成它的说明文字，不发请求；不留 class、id，免得冒充界面或顶掉页面里的名字。
+ * 链接只留认得的几类（`protocol/link-target`），别的只剩字；只有网页的地址写进 `href`，别的写 `#`、原文记在 `data-link`，页面自己怎么也跳不走。
  *
  * 画出来的每一块记着它是源码的哪几行（markdown-it 知道），块里面再按差异对到字：批注的标记、选字新开、来回切换时停在原处都靠它。
  * 行号经一个属性带过净化，前面有每次随机的口令：文档里自己写的同名属性没有口令，照样去掉；用完就从页面上拿掉。
  */
 import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
+import { describeLink, followLink, fragmentLine, fragmentSlug, headingIds, parseLink } from '@openartifactsai/protocol/link-target';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import type { ChangeDesc } from '@codemirror/state';
 import { blockMark, type BlockMark } from './block-mark.ts';
@@ -25,7 +27,6 @@ const ATTRIBUTES = ['href', 'src', 'alt', 'title', 'align', 'colspan', 'rowspan'
 const CONFIG: Config = { ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRIBUTES, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false, RETURN_DOM_FRAGMENT: true };
 
 const INLINE_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml)[;,]/i;
-const LINK = /^(?:https?:|mailto:|#)/i;
 
 const renderer = new MarkdownIt({ html: true, linkify: false });
 // markdown-it 自己也挡一道地址；这里放宽到内嵌图片，留不留由下面统一定。
@@ -39,12 +40,16 @@ renderer.core.ruler.push('source-lines', ({ tokens }) => {
 });
 
 const purifier = DOMPurify(window);
-purifier.addHook('uponSanitizeAttribute', (_node, data) => {
+purifier.addHook('uponSanitizeAttribute', (node, data) => {
   if (data.attrName === LINES && data.attrValue.startsWith(`${password}:`)) data.forceKeepAttr = true;
+  // `coda:` 不在净化器认得的协议里；地址留不留由这里定，画出来怎么写见 `links`。
+  if (data.attrName === 'href') {
+    if (node.nodeName === 'A' && parseLink(data.attrValue)) data.forceKeepAttr = true;
+    else data.keepAttr = false;
+  }
 });
 purifier.addHook('afterSanitizeAttributes', (node) => {
   if (node.nodeName !== 'IMG' || !INLINE_IMAGE.test(node.getAttribute('src') ?? '')) node.removeAttribute('src');
-  if (node.hasAttribute('href') && (node.nodeName !== 'A' || !LINK.test(node.getAttribute('href') ?? ''))) node.removeAttribute('href');
 });
 
 /** 清单项开头的 [ ]、[x] 换成方框。 */
@@ -71,13 +76,28 @@ function checkboxes(root: DocumentFragment): void {
 // <base> 在净化用的那份隔离文档里也会生效一下，触发页面策略的违规报告（进不了页面）；先改成不认识的标签，由白名单去掉。代码块里的 < 已经转义，碰不到。
 const BASE = /<base\b/gi;
 
+/** 点得开的链接记下原文、写上去哪；打不开的（走出工作目录的也算）只留里面的字。没给 `dir` 时只看写法。 */
+function links(root: DocumentFragment, dir: string | undefined): void {
+  for (const link of root.querySelectorAll('a')) {
+    const written = link.getAttribute('href');
+    const target = written === null ? undefined : dir === undefined ? parseLink(written) : followLink(written, dir);
+    if (written === null || !target) {
+      link.replaceWith(...link.childNodes);
+      continue;
+    }
+    link.setAttribute('data-link', written);
+    link.setAttribute('href', target.kind === 'web' ? written : '#');
+    link.setAttribute('title', describeLink(target));
+  }
+}
+
 /** 画出来的一块，和它在源码里的那一段。 */
 export interface Block extends TextRange {
   element: Element;
 }
 
-/** Markdown → 可以放进页面的片段，和里面每一块的出处（按文档里的先后）。 */
-export function renderMarkdown(text: string): { fragment: DocumentFragment; blocks: Block[] } {
+/** Markdown → 可以放进页面的片段，和里面每一块的出处（按文档里的先后）。`dir`：文件所在的文件夹。 */
+export function renderMarkdown(text: string, dir?: string): { fragment: DocumentFragment; blocks: Block[] } {
   const body = text.replace(FRONT_MATTER, '');
   password = word();
   const fragment = purifier.sanitize(renderer.render(body).replace(BASE, '<x-base'), CONFIG) as unknown as DocumentFragment;
@@ -99,6 +119,7 @@ export function renderMarkdown(text: string): { fragment: DocumentFragment; bloc
     words.textContent = image.getAttribute('alt') || '图片';
     image.replaceWith(words);
   }
+  links(fragment, dir);
   checkboxes(fragment);
   // 宽表格自己横向滚，不撑开整页。
   for (const table of fragment.querySelectorAll('table')) {
@@ -108,6 +129,19 @@ export function renderMarkdown(text: string): { fragment: DocumentFragment; bloc
     frame.append(table);
   }
   return { fragment, blocks };
+}
+
+/** `#…` 指的那一处在正文第几行（从 1 起）：`#L12` 是第 12 行，别的按标题找；没有回答 undefined。 */
+export function lineOfPlace(text: string, place: string): number | undefined {
+  const line = fragmentLine(place);
+  if (line !== undefined) return line <= text.split('\n').length ? line : undefined;
+  const slug = fragmentSlug(place);
+  if (slug === '') return undefined;
+  const { fragment, blocks } = renderMarkdown(text);
+  const headings = [...fragment.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+  const at = headingIds(headings.map((heading) => heading.textContent ?? '')).indexOf(slug);
+  const block = at < 0 ? undefined : blocks.findLast((one) => one.element.contains(headings[at]!));
+  return block && text.slice(0, block.from).split('\n').length;
 }
 
 /** 一块里的字：画出来的每个文本节点从第几个字起，和源码那一段怎么对。 */
@@ -169,8 +203,8 @@ function apart(hunks: readonly TextHunk[], source: string, shown: string): TextH
   });
 }
 
-/** 预览那一块。`open(地址)`：人点了网页链接。 */
-export function createPreview(parent: HTMLElement, tools: TextTools | null, open: (url: string) => void): Preview {
+/** 预览那一块。`open(写法)`：人点了一个链接。`dir`：文件所在的文件夹。 */
+export function createPreview(parent: HTMLElement, tools: TextTools | null, open: (href: string) => void, dir: string): Preview {
   const scroller = document.createElement('article');
   scroller.className = 'md-preview';
   scroller.tabIndex = 0;
@@ -284,10 +318,10 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
   const click = (event: Event): void => {
     const link = (event.target as Element).closest('a');
     if (!link) return;
-    // 视图的框里跳走就回不来了：网页交给系统的浏览器，别的（文内的锚、mailto）点了不动。
+    // 视图的框里跳走就回不来了：一律拦下，去哪交给 `open`。
     event.preventDefault();
-    const url = link.getAttribute('href') ?? '';
-    if (event.type === 'click' && /^https?:/i.test(url)) open(url);
+    const written = link.getAttribute('data-link');
+    if (event.type === 'click' && written !== null) open(written);
   };
   scroller.addEventListener('click', click);
   scroller.addEventListener('auxclick', click);
@@ -298,7 +332,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
     rail,
     draw(text, mark) {
       if (text === drawn && !mark && !marked) return;
-      const { fragment, blocks: next } = renderMarkdown(text);
+      const { fragment, blocks: next } = renderMarkdown(text, dir);
       mark?.({ fragment, blocks: next });
       marked = Boolean(mark);
       drawn = text;

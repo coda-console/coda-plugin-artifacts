@@ -6,6 +6,7 @@
  * - iPhone：平时右下一颗「编辑」；编辑时换成贴着键盘的一排，「完成」回到预览。
  * - 贴着选中的字：说一句；预览里加复制；Mac 上编辑时加粗体、链接（iPhone 上这两颗已经在键盘上那一排里）。
  */
+import { parseLink } from '@openartifactsai/protocol/link-target';
 import type { Act, BarItem, Bottom, Choice, Groups, Item, Opener, PhoneMode, Rows, Selection } from '@openartifactsai/editor-kit/chrome';
 import type { Format } from './format.ts';
 
@@ -73,8 +74,8 @@ function linkOf({ link: { at, no, guess } }: Format, send: Send): Opener {
     const field: Item = { kind: 'field', id: 'url', label: '网址', value: at?.url ?? guess, placeholder: '贴一个链接', commit: (url) => send({ do: 'link', url }) };
     if (!at) return [[field]];
     const acts: Item[] = [];
-    // 编辑器只替人打开这几种，别的点了没反应，不摆。
-    if (/^(?:https?:|mailto:)/i.test(at.url)) acts.push({ kind: 'act', id: 'open', label: '打开', text: true, run: () => send({ do: 'open', url: at.url }) });
+    // 认不出是什么链接的点了没反应，不摆。
+    if (parseLink(at.url)) acts.push({ kind: 'act', id: 'open', label: '打开', text: true, run: () => send({ do: 'open', url: at.url }) });
     if (at.removable) acts.push({ kind: 'act', id: 'unlink', label: '去掉链接', text: true, run: () => send({ do: 'link', url: '' }) });
     return acts.length > 0 ? [[field], acts] : [[field]];
   };
