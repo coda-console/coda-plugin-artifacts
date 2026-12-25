@@ -76,6 +76,17 @@ export function compare({ write, was }, data) {
   return done ? 'done' : 'write';
 }
 
+/** 写了之后这几处的摘要，形状同 marksOf。 */
+const marksAfter = (write) => (write.op === 'update'
+  ? spots(write.patch).map((keys) => [keys, digest(at(write.patch, keys) ?? undefined)])
+  : [[[], digest(applied(write))]]);
+/** 一个文档的这几步走完又回到了走之前（写了、没得到回答，人又撤回去的）：都没写进去的话，没有要补的。 */
+function comesBack(steps) {
+  const [first] = steps;
+  const places = (was) => JSON.stringify(was.map(([keys]) => keys));
+  return steps.length > 1 && steps.every(({ was }) => places(was) === places(first.was)) && JSON.stringify(marksAfter(steps.at(-1).write)) === JSON.stringify(first.was);
+}
+
 /**
  * 算出该怎么补：`snapshot` 是现在的文档，`landed(step)` 是写进去过的那一批的回执（没有为 null）。
  * 回答 { writes, paths, clashed（对不上的那几步） }。
@@ -86,9 +97,11 @@ export function plan(entry, snapshot, landed) {
   const clashed = new Set();
   const writes = [];
   const paths = new Set();
+  const nothing = new Set(); // 一步都没写进去、走完又回到原样的
+  for (const [key, steps] of Map.groupBy(entry.steps, (step) => step.key)) if (!steps.some(landed) && comesBack(steps)) nothing.add(key);
   for (const step of entry.steps) {
     const { key } = step;
-    if (landed(step) || clashed.has(key)) continue;
+    if (landed(step) || clashed.has(key) || nothing.has(key)) continue;
     const { write, was } = step;
     const data = now.has(key) ? now.get(key) : held.get(key)?.data;
     const verdict = compare({ write, was }, data);

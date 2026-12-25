@@ -11,45 +11,51 @@ const docsOf = (values) => Object.fromEntries(Object.entries(values).map(([name,
 
 /**
  * 假模块。plan() 决定下一次写怎样：'ok'、'refused'（没发出去）、'before'（没到）、'after'（写了，回答丢了）；事件攒在 queue 里，deliver() 交一条。
- * 回答丢了的（连同没到的）和真的 db 能力一样：先说一声结果不明，过一会儿（checkMs，null 是一直核对不了，等 check()）取一份快照，说核对完了。
+ * 回答丢了的（连同没到的）和真的 db 能力一样结果不明：要原样再交（同一个数组、again），写进去过的认得出，交回原来的回执，不再写一遍。
+ * batches 是各不相同的几批，tries 是一共交了几次；broke 记下不合约定的：不明的还没答复就发了别的，或再交时没说 again。
  * `landing({ batch, name, from, to })`：第几批里的一处写落下去之前叫。
  */
-function fake(values, { plan = () => 'ok', auto = true, clock, checkMs = 1, landing = () => {}, unsent } = {}) {
+function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2], landing = () => {}, unsent } = {}) {
   const store = new Map(Object.entries(values));
   const events = [];
   const at = { epoch: 'e1', seq: 0, version: 1 };
   const batches = [];
+  const mod = { tries: 0, broke: [] };
   const reports = [];
   let queue = [];
   const connect = () => {
+    const given = new Map(); // 交过的数组 → { batch（第几批）, receipt }
+    let unclear = null; // 不明的那一批
     const self = connectParams({
-      unsent, isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs: [1, 2], settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
-    async write(writes) {
-      const batch = batches.push(writes);
+      unsent, isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs, settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
+    async write(writes, again) {
+      mod.tries += 1;
+      if (again !== given.has(writes) || (unclear && unclear !== writes)) mod.broke.push(`第 ${mod.tries} 次：${JSON.stringify(writes)}`);
+      if (!given.has(writes)) given.set(writes, { batch: batches.push(writes), receipt: null });
+      const mine = given.get(writes);
+      const { batch } = mine;
       await sleep(0);
       const how = plan();
-      const lost = () => {
-        self.take({ type: 'write-failed', unknown: true, paths: writes.map((one) => one.path) });
-        if (checkMs !== null) setTimeout(check, checkMs, self);
-        return fail('unavailable');
-      };
-      if (how === 'refused') throw fail('unavailable');
-      if (how === 'before') throw lost();
+      if (how === 'refused') throw Object.assign(fail('unavailable'), { notWritten: true });
+      unclear = how === 'before' ? writes : null;
+      if (unclear) throw fail('unavailable');
+      const lost = () => ((unclear = writes), fail('unavailable'));
+      if (mine.receipt) {
+        if (how === 'after') throw lost();
+        return mine.receipt;
+      }
       const held = (path) => (store.has(path.slice(5)) ? { value: store.get(path.slice(5)) } : null);
       if (writes.some(({ path, ifMatch }) => ifMatch !== undefined && ifMatch !== documentHash(held(path)))) throw fail('conflict');
       for (const { op, path } of writes) if (op === 'update' && !store.has(path.slice(5))) throw fail('not_found');
       for (const { op, path, patch, data } of writes) landing({ batch, name: path.slice(5), from: store.get(path.slice(5)), to: op === 'delete' ? undefined : (patch ?? data).value });
       commit(Object.fromEntries(writes.map(({ op, path, patch, data }) => [path.slice(5), op === 'delete' ? undefined : (patch ?? data).value])));
+      mine.receipt = { epoch: at.epoch, seq: at.seq };
       if (how === 'after') throw lost();
-      return { epoch: at.epoch, seq: at.seq };
+      return mine.receipt;
     },
     });
     return self;
   };
-  function check(one = page) {
-    one.take(snapshot());
-    one.take({ type: 'checked' });
-  }
   const page = connect();
   const pages = [page];
   function commit(changes) {
@@ -60,8 +66,8 @@ function fake(values, { plan = () => 'ok', auto = true, clock, checkMs = 1, land
     if (auto) mod.deliver(Infinity);
   }
   const snapshot = () => ({ type: 'snapshot', epoch: at.epoch, seq: at.seq, version: at.version, documents: [...store].map(([name, value]) => ({ path: `keys/${name}`, data: { value } })) });
-  const mod = {
-    page, batches, reports, events, commit, check,
+  Object.assign(mod, {
+    page, batches, reports, events, commit,
     values: () => Object.fromEntries(store),
     seen: () => Object.fromEntries(page.capability.entries()),
     deliver(count = 1) {
@@ -83,7 +89,7 @@ function fake(values, { plan = () => 'ok', auto = true, clock, checkMs = 1, land
       page.take(snapshot());
       page.take({ type: 'connection', connected: true });
     },
-  };
+  });
   page.take(snapshot());
   return mod;
 }
@@ -168,9 +174,9 @@ test('文件没了：不再送，等着的都有回答', async () => {
   mod.late({ type: 'gone' });
   assert.equal(await waiting, false);
   await sleep(10);
-  const count = mod.batches.length;
+  const count = mod.tries;
   await sleep(20);
-  assert.equal(mod.batches.length, count);
+  assert.equal(mod.tries, count);
 });
 
 /** 说过的话。 */
@@ -218,35 +224,37 @@ test('自己的改动还在路上就撤：等它落定再退回去，不当成�
 });
 
 for (const how of ['after', 'before']) {
-  test(`结果不明（${how === 'after' ? '写进去了' : '没到'}）的时候撤：核对完再定，退得回去，也不说别处改了`, async () => {
-    const plans = [how];
-    const mod = fake({ a: 1 }, { auto: false, checkMs: null, plan: () => plans.shift() ?? 'ok' });
+  test(`结果不明（${how === 'after' ? '写进去了' : '没到'}）的时候撤：先问清那一批，再退回去，也不说别处改了`, async () => {
+    let plan = how;
+    const mod = fake({ a: 1 }, { auto: false, plan: () => plan });
     const { capability: params } = mod.page;
     const said = talk(params);
     params.set({ a: 2 });
     params.undo();
     await sleep(20);
-    assert.equal(mod.batches.length, 1, '没核对完之前不写');
+    assert.equal(mod.batches.length, 1, '没问清之前不发别的');
+    assert.ok(mod.tries > 2, '一直原样再交');
     assert.equal(mod.seen().a, 1);
-    mod.check();
+    plan = 'ok';
     await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));
-    assert.deepEqual([mod.values().a, mod.seen().a, said], [1, 1, []]);
+    assert.deepEqual([mod.values().a, mod.seen().a, said, mod.batches.length, mod.broke], [1, 1, [], 2, []]);
   });
 }
 
-test('核对出来已经是别人的：撤销不盖，说一句', async () => {
-  const plans = ['after'];
-  const mod = fake({ a: 1 }, { auto: false, checkMs: null, plan: () => plans.shift() ?? 'ok' });
+test('不明的那一批其实写进去了，之后别人又改了：撤销不盖，说一句；原样再交也不把旧值写回去', async () => {
+  let plan = 'after';
+  const mod = fake({ a: 1 }, { auto: false, plan: () => plan });
   const { capability: params } = mod.page;
   const said = talk(params);
   params.set({ a: 2 });
   params.undo();
   await waitFor(() => mod.values().a === 2);
   mod.commit({ a: 3 });
-  mod.check();
+  mod.deliver(Infinity);
+  plan = 'ok';
   await waitFor(() => said.length === 1);
   await sleep(5);
-  assert.deepEqual([mod.values().a, mod.seen().a], [3, 3]);
+  assert.deepEqual([mod.values().a, mod.seen().a, mod.batches.length], [3, 3, 1]);
 });
 
 test('要退回去的那个数，别处正好也改成了它：不写，也不说', async () => {
@@ -296,18 +304,19 @@ test('改现有的参数，还没送到它就被删了：不又建出来，说�
   assert.deepEqual(mod.values(), { z: 1 });
 });
 
-test('留底：结果不明的那一处撤回去了也一直带着；核对完，写进去了的照写进去的那份算，没写进去的就放下', async () => {
+test('留底：结果不明的那一处一直带着，撤回去的接在它后面；问清了就放下', async () => {
   for (const how of ['after', 'before']) {
     let kept = [];
-    const mod = fake({ a: 1 }, { auto: false, checkMs: null, plan: () => how, unsent: (changes) => { kept = changes.map(({ write, base, sent }) => [base.value, write.patch.value, sent]); } });
+    let plan = how;
+    const mod = fake({ a: 1 }, { auto: false, plan: () => plan, unsent: (changes) => { kept = changes.map(({ write, base, sent }) => [base.value, write.patch.value, sent]); } });
     const { capability: params } = mod.page;
     params.set({ a: 2 });
     params.undo();
     await sleep(5);
-    assert.deepEqual(kept, [[1, 1, false]], how);
-    mod.check();
-    if (how === 'after') assert.deepEqual(kept.at(-1).slice(0, 2), [2, 1]);
-    else assert.deepEqual(kept, []);
+    assert.deepEqual(kept, [[1, 2, true], [2, 1, false]], how);
+    plan = 'ok';
+    await waitFor(() => kept.length === 0);
+    assert.deepEqual([mod.values().a, mod.broke], [1, []], how);
     mod.page.close();
   }
 });
@@ -321,6 +330,22 @@ const dice = (seed) => {
   };
 };
 const NAMES = ['a', 'b', 'c', 'x/y'];
+
+test('关掉时不明的那一批正歇着：先原样再交一次，再送后来改的', async () => {
+  let how = 'before';
+  const mod = fake({ a: 1, b: 1 }, { plan: () => how, retryMs: [60_000] });
+  const { capability: params } = mod.page;
+  params.set({ a: 2 });
+  await waitFor(() => mod.tries === 1, '交了一次');
+  await sleep(5);
+  params.set({ b: 2 });
+  assert.deepEqual([mod.tries, mod.values()], [1, { a: 1, b: 1 }], '不明的还歇着，后来的等它');
+  how = 'ok';
+  mod.page.close();
+  await waitFor(() => mod.tries === 3, '都交了');
+  await sleep(5);
+  assert.deepEqual([mod.batches.length, mod.values()], [2, { a: 2, b: 2 }]);
+});
 
 test('随机：没有别人时，撤销重做和「把每一步的整份都留着」一样', async () => {
   for (let seed = 1; seed <= 60; seed += 1) {
@@ -412,6 +437,7 @@ test('随机：别人同时改、事件晚到、断线、重启，最后两边�
     assert.deepEqual(mod.seen(), mod.values(), `种子 ${seed}`);
     assert.deepEqual(wrong, [], `种子 ${seed}`);
     assert.ok(mod.batches.every((batch) => batch.length > 0));
+    assert.deepEqual(mod.broke, [], `种子 ${seed}`);
     mod.page.close();
   }
   for (const [what, times] of Object.entries(met)) assert.ok(times > 50, `${what} 只碰到 ${times} 次`);

@@ -194,7 +194,7 @@ async function undoneInDoubt(view) {
 /** 下次打开：人撤回去的算数。 */
 async function comesBack(view, page, release = () => {}) {
   page.unsent.leave();
-  assert.equal(view.client.entries()[0]?.steps.length, 1, '底还在');
+  assert.equal(view.client.entries()[0]?.steps.length, 2, '底还在：不明的那一下，和之后撤回去的');
   await page.die();
   view.net.offline = true;
   release();
@@ -211,15 +211,16 @@ test('写进去了、没收到回执，人又撤回去，这时页面没了：�
   await comesBack(view, await undoneInDoubt(view));
 });
 
-test('又改回原来的那一下还在路上，页面没了：也退得回去', async (t) => {
+test('不明的那一批原样再交、还在路上时人改回原来的，页面没了：也退得回去', async (t) => {
   const view = await tuneView(t);
   const page = await undoneInDoubt(view);
   const release = view.net.hold('/write'); // 之后送的一直没有回答
   const sent = writes(view);
+  const bodies = () => view.net.calls.filter(({ method, route }) => method === 'POST' && route.endsWith('/write')).map(({ body }) => body);
   page.params.set({ gravity: 1801 });
-  page.params.set({ gravity: FEEL.gravity }); // 人自己填回去的，不用等核对
+  page.params.set({ gravity: FEEL.gravity }); // 人自己填回去的，也排在它后面
   await waitFor(() => writes(view) > sent, '又送了');
-  assert.equal(view.net.calls.findLast(({ route }) => route.endsWith('/write')).body.writes[0].patch.value, FEEL.gravity, '送的是填回去的');
+  assert.deepEqual(bodies().at(-1), bodies()[0], '还是原来那一批，编号也没变');
   await comesBack(view, page, release);
 });
 

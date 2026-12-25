@@ -209,6 +209,31 @@ test('原来没有的那一层里各涂各的格子：旁边那格不相干，�
   }
 });
 
+test('改了又改回原样，一步都没写进去：别处后来改过也没有要补的，不说对不上；写进去过一步、改的不是同一处，照旧', () => {
+  const key = 'elements/a';
+  const was = { text: '甲', color: 'red' };
+  const update = (patch) => ({ op: 'update', path: key, patch });
+  const run = (writes, now, landed = () => null, from = was) => {
+    let base = from ?? undefined;
+    const steps = writes.map((write, after) => {
+      const step = kept(key, after, write, base);
+      base = applied(write, base);
+      return step;
+    });
+    const { writes: out, clashed } = plan({ steps }, { documents: now ? [{ path: key, sha256: 'now', data: now }] : [] }, landed);
+    return [out.map((write) => applied(write, now)), Math.min(clashed.length, 1)];
+  };
+  const first = (step) => (step.after === 0 ? {} : null);
+  const back = [update({ text: '乙' }), update({ text: '甲' })];
+  assert.deepEqual(run(back, { ...was, text: '丙' }), [[], 0]);
+  assert.deepEqual(run(back, was), [[], 0], '没人动过也不写两遍');
+  assert.deepEqual(run(back, { ...was, text: '乙' }, first), [[was], 0], '头一步写进去了：撤回的那一步要补');
+  assert.equal(run(back, { ...was, text: '丙' }, first)[1], 1, '头一步写进去了又被改过：照旧说');
+  assert.equal(run([update({ text: '乙' }), update({ text: '丁' })], { ...was, text: '丙' })[1], 1, '没回到原样');
+  assert.equal(run([update({ text: '乙' }), update({ color: 'blue' }), update({ text: '甲' })], { ...was, text: '丙' })[1], 1, '还动了别处');
+  assert.deepEqual(run([{ op: 'set', path: key, data: was }, { op: 'delete', path: key }], { text: '别人建的' }, undefined, null), [[], 0], '新建又删掉');
+});
+
 // 一个会规整的小模块：标签去掉首尾空格，坐标有上限，新建的补一个默认字段，删掉的行连涂色一起去掉。
 // 人写、助手写、别处有人写随便排；写的几批依次落地，落地了的不一定等到回答；随时断开。
 test('随机：补交不盖掉页面没听说过的改动；说对不上的，一定有一处要写的被别人改过；没说的，一笔不少都写上', () => {
