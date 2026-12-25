@@ -4567,6 +4567,8 @@ checks.unshift(...docChromeChecks({
   press: (x, y) => frame.click(x, y),
   escape: () => frame.key('Escape'),
   touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }),
+  hover: (x, y) => frame.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
+  offline: (on) => { net.offline = on; if (on) for (const stream of net.streams) stream.destroy(); },
   shot,
 }).map(([id, title, run]) => ({ id, title, run })));
 

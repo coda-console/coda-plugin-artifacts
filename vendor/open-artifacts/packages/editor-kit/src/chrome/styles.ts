@@ -97,17 +97,24 @@ export const CHROME_CSS = `
 .ca-chrome .cc-tl.cc-tucked { transform: translateX(calc(-100% - 16px)); }
 .ca-chrome .cc-tr.cc-tucked, .ca-chrome .cc-plus.cc-tucked { transform: translateX(calc(100% + 24px)); }
 .ca-chrome .cc-bar.cc-tucked { transform: translate(-50%, calc(100% + 24px)); }
-.ca-chrome .cc-float.cc-handle { justify-content: center; width: 20px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 7px; color: var(--cc-dim); font: inherit; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.12s; -webkit-tap-highlight-color: transparent; }
+.ca-chrome .cc-float.cc-handle { justify-content: center; width: 24px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 7px; color: var(--cc-dim); font: inherit; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.12s; -webkit-tap-highlight-color: transparent; }
 .ca-chrome .cc-handle.cc-show, .ca-chrome .cc-handle:focus-visible { opacity: 1; pointer-events: auto; }
 .cc-handle .cc-icon, .cc-strip .cc-icon { width: 14px; height: 14px; }
-.ca-chrome.cc-touch .cc-float.cc-handle { width: 16px; height: 32px; opacity: 0.6; }
-.cc-touch .cc-handle::after { content: ''; position: absolute; top: -6px; bottom: -6px; left: 0; width: 44px; }
-.cc-touch .cc-handle[data-side="left"]::after { left: auto; right: 0; }
-/* 挪到那一块外面的：热区只往离开它的一边长。 */
-.cc-touch .cc-handle[data-at="below"]::after { top: 0; bottom: -12px; }
-.cc-touch .cc-handle[data-at="above"]::after { top: -12px; bottom: 0; }
+/*
+ * iPhone 上看着窄、点得到 44：按钮的框就是点按区，画出来的那一小条是 ::before，靠着离那一块近（小条是靠着屏幕边）的一侧。
+ * 挪到那一块外面的收起钮，看得见的那一截贴着它，点按区只往离开它的一边长。
+ */
+.ca-chrome.cc-touch .cc-float.cc-handle { width: 44px; height: 44px; padding: 0 28px 0 0; background: none; box-shadow: none; opacity: 0.6; }
+.ca-chrome.cc-touch .cc-float.cc-handle::before { content: ''; position: absolute; top: 6px; left: 0; width: 16px; height: 32px; border-radius: 7px; background: var(--cc-raised); box-shadow: var(--cc-shadow); }
+.ca-chrome.cc-touch .cc-float.cc-handle[data-side="left"] { padding: 0 0 0 28px; }
+.ca-chrome.cc-touch .cc-float.cc-handle[data-side="left"]::before { left: auto; right: 0; }
+.ca-chrome.cc-touch .cc-float.cc-handle[data-at="below"] { padding-bottom: 12px; }
+.ca-chrome.cc-touch .cc-float.cc-handle[data-at="below"]::before { top: 0; }
+.ca-chrome.cc-touch .cc-float.cc-handle[data-at="above"] { padding-top: 12px; }
+.ca-chrome.cc-touch .cc-float.cc-handle[data-at="above"]::before { top: 12px; }
+.cc-handle .cc-icon, .cc-strip .cc-icon { position: relative; }
 .cc-glyph { display: flex; }
-.cc-strip { position: absolute; display: flex; align-items: center; justify-content: center; width: 16px; height: 28px; padding: 0; margin: 0; border: 0; background: var(--cc-raised); box-shadow: var(--cc-shadow); color: var(--cc-dim); font: inherit; cursor: pointer; pointer-events: auto; transition: opacity 0.15s; -webkit-tap-highlight-color: transparent; }
+.cc-strip { position: absolute; display: flex; align-items: center; justify-content: center; width: 16px; height: 28px; padding: 0; margin: 0; border: 0; background: var(--cc-strip-bg, var(--cc-raised)); box-shadow: var(--cc-shadow); color: var(--cc-dim); font: inherit; cursor: pointer; pointer-events: auto; transition: opacity 0.15s; -webkit-tap-highlight-color: transparent; }
 .cc-strip::after { content: ''; position: absolute; top: 0; bottom: 0; width: 24px; }
 .cc-strip[data-tuck="file"] { top: calc(8px + env(safe-area-inset-top, 0px)); left: env(safe-area-inset-left, 0px); border-radius: 0 7px 7px 0; }
 .cc-strip[data-tuck="file"]::after { left: 0; }
@@ -115,13 +122,17 @@ export const CHROME_CSS = `
 .cc-strip[data-tuck="assistant"]::after { right: 0; }
 .cc-strip[data-tuck="bar"] { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(var(--cc-under, 0px) + env(safe-area-inset-bottom, 0px)); width: 44px; height: 16px; border-radius: 7px 7px 0 0; }
 .cc-strip[data-tuck="bar"]::after { top: auto; left: 0; right: 0; width: auto; height: 24px; }
-.cc-touch .cc-strip { width: 20px; height: 44px; }
-.cc-touch .cc-strip::after { width: 44px; }
-.cc-touch .cc-strip[data-tuck="file"], .cc-touch .cc-strip[data-tuck="assistant"] { top: calc(2px + env(safe-area-inset-top, 0px)); }
-.cc-touch .cc-strip[data-tuck="bar"] { left: auto; transform: none; right: calc(var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); width: 20px; height: 44px; border-radius: 7px 0 0 7px; }
-.cc-touch .cc-strip[data-tuck="bar"]::after { top: 0; left: auto; right: 0; width: 44px; height: auto; }
-.cc-strip.cc-accent { color: var(--cc-accent); background: color-mix(in srgb, var(--cc-accent) 18%, var(--cc-raised)); }
-.cc-strip.cc-warn { color: var(--cc-warn); background: color-mix(in srgb, var(--cc-warn) 18%, var(--cc-raised)); }
+.cc-strip.cc-accent { color: var(--cc-accent); --cc-strip-bg: color-mix(in srgb, var(--cc-accent) 18%, var(--cc-raised)); }
+.cc-strip.cc-warn { color: var(--cc-warn); --cc-strip-bg: color-mix(in srgb, var(--cc-warn) 18%, var(--cc-raised)); }
+/* iPhone：同收起钮，框是 44 的点按区，看得见的那 16 宽贴着屏幕边。 */
+.ca-chrome.cc-touch .cc-strip { width: 44px; height: 44px; padding: 0 28px 0 0; background: none; box-shadow: none; }
+.ca-chrome.cc-touch .cc-strip::after { content: none; }
+.ca-chrome.cc-touch .cc-strip::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 16px; border-radius: inherit; background: var(--cc-strip-bg, var(--cc-raised)); box-shadow: var(--cc-shadow); }
+.ca-chrome.cc-touch .cc-strip[data-tuck="file"], .ca-chrome.cc-touch .cc-strip[data-tuck="assistant"] { top: calc(2px + env(safe-area-inset-top, 0px)); }
+.ca-chrome.cc-touch .cc-strip[data-tuck="assistant"], .ca-chrome.cc-touch .cc-strip[data-tuck="bar"] { padding: 0 0 0 28px; }
+.ca-chrome.cc-touch .cc-strip[data-tuck="assistant"]::before, .ca-chrome.cc-touch .cc-strip[data-tuck="bar"]::before { left: auto; right: 0; }
+.ca-chrome.cc-touch .cc-strip[data-tuck="bar"] { left: auto; transform: none; right: calc(var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); width: 44px; height: 44px; border-radius: 7px 0 0 7px; }
+.ca-chrome.cc-touch .cc-strip[data-tuck="assistant"] > .cc-dot { left: 25px; }
 .cc-strip:focus-visible, .cc-handle:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
 .cc-strip > .cc-dot { position: absolute; top: -2px; left: -3px; }
 .cc-away .cc-handle, .cc-away .cc-strip { opacity: 0 !important; pointer-events: none !important; }

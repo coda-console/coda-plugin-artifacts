@@ -198,7 +198,7 @@ test('程序滚到开头保持滑动隐藏', () => {
   assert.equal(state.hidden, true);
 });
 const { mountChrome } = await editorSource()('editor-kit/src/chrome/mount');
-function chromePage(touch = false, surface = 'canvas', facts = { name: '', recent: [] }) {
+function chromePage(touch = false, surface = 'canvas', facts = { name: '', recent: [] }, more = {}) {
   const doc = new EventTarget();
   const win = new EventTarget();
   doc.defaultView = win;
@@ -216,7 +216,7 @@ function chromePage(touch = false, surface = 'canvas', facts = { name: '', recen
   doc.documentElement = make('html');
   const page = make('body'), content = make('article');
   page.append(content);
-  const chrome = mountChrome({ page, content, surface, file:{get:()=>facts, subscribe:()=>()=>{}}, touch });
+  const chrome = mountChrome({ page, content, surface, file:{get:()=>facts, subscribe:()=>()=>{}}, touch, ...more });
   return { chrome, page, win, content, make };
 }
 test('画笔开层时再点放下笔，收层后再点仍拿着笔', () => {
@@ -470,4 +470,101 @@ test('名字旁那一句：要人办的不跟着滑动藏，一直在的跟着�
   assert.equal(stays({ text: '没存上' }), true);
   assert.equal(stays({ text: '网上的素材没载入', standing: true }), false);
   assert.equal(stays(undefined), false);
+});
+
+/** 收起的那几样：三块、三颗收起钮、三条小条。 */
+function tuckPage({ touch = false, facts = { name: '露营', path: 'a.board.json', recent: [] }, stored } = {}) {
+  const kept = [];
+  const more = stored === undefined ? {} : { tucked: { get: () => stored, set: (next) => kept.push(next) } };
+  const { chrome, page, make } = chromePage(touch, 'canvas', facts, more);
+  const tools = () => ({ phone: 'add', groups: [[{ kind: 'act', id: 'pen', label: '画笔', on: false, run() {} }]] });
+  chrome.bottom(tools());
+  chrome.assistant({ comments: { count: 2 }, tune: { count: 1, fresh: false } });
+  const byId = (id) => page.all.find((node) => node.attributes['data-id'] === id);
+  const block = (name) => page.all.find((node) => node.className?.split(' ').includes(name));
+  const tucked = () => ['cc-tl', 'cc-tr', touch ? 'cc-plus' : 'cc-bar'].map((name) => block(name).classes['cc-tucked'] === true);
+  const strips = () => ['file', 'assistant', 'bar'].map((part) => !byId(`show-${part}`).hidden);
+  return { chrome, page, make, kept, byId, block, tucked, strips, redraw: (next = tools()) => chrome.bottom(next) };
+}
+
+test('收起：三块各收各的，交给宿主记；内容让位和压住多少一点不变', () => {
+  const p = tuckPage({ stored: {} });
+  const covered = JSON.stringify(p.chrome.layout.get());
+  assert.ok(Object.values(p.chrome.layout.get().covered).some((value) => value > 0), '这个场面里本来就压着内容');
+  assert.deepEqual([p.tucked(), p.strips()], [[false, false, false], [false, false, false]]);
+  for (const part of ['file', 'assistant', 'bar']) p.byId(`tuck-${part}`).click();
+  assert.deepEqual([p.tucked(), p.strips()], [[true, true, true], [true, true, true]]);
+  assert.equal(JSON.stringify(p.chrome.layout.get()), covered);
+  assert.deepEqual(p.kept.at(-1), { file: true, assistant: true, bar: true });
+  p.byId('show-assistant').click();
+  assert.deepEqual(p.tucked(), [true, false, true]);
+  assert.deepEqual(p.kept.at(-1), { file: true, bar: true });
+  p.chrome.destroy();
+});
+
+test('收起：打开时照记着的摆，第一帧就是', () => {
+  const p = tuckPage({ stored: { assistant: true } });
+  assert.deepEqual([p.tucked(), p.strips()], [[false, true, false], [false, true, false]]);
+  assert.equal(p.kept.length, 0);
+  p.chrome.destroy();
+});
+
+test('收着时：要人办的话让左上自己出来、说完收回去；一直在的只让小条变色', () => {
+  const facts = { name: '露营', path: 'a.board.json', recent: [] };
+  const p = tuckPage({ facts, stored: { file: true } });
+  facts.problem = { text: '没存上', retry() {} };
+  p.redraw();
+  assert.deepEqual([p.tucked()[0], p.strips()[0], p.byId('tuck-file').hidden], [false, false, true]);
+  delete facts.problem;
+  p.redraw();
+  assert.deepEqual([p.tucked()[0], p.strips()[0]], [true, true]);
+  facts.problem = { text: '网上的素材没载入', standing: true };
+  p.redraw();
+  assert.deepEqual([p.tucked()[0], p.strips()[0], p.byId('show-file').classes['cc-warn']], [true, true, true]);
+  assert.equal(p.kept.length, 0, '冒出来、收回去都不改记着的');
+  p.chrome.destroy();
+});
+
+test('收着时：拿着工具小条亮强调色；有没看过的调整、数变了，右上的小条带点', async () => {
+  const p = tuckPage({ stored: { assistant: true, bar: true } });
+  assert.equal(p.byId('show-bar').classes['cc-accent'], false);
+  p.redraw({ phone: 'add', groups: [[{ kind: 'act', id: 'pen', label: '画笔', on: true, run() {} }]] });
+  assert.equal(p.byId('show-bar').classes['cc-accent'], true);
+  const dot = () => !p.byId('show-assistant').all.find((node) => node.className === 'cc-dot').hidden;
+  p.chrome.assistant({ comments: { count: 2 }, tune: { count: 1, fresh: true } });
+  assert.equal(dot(), true);
+  p.chrome.block('comments', { content: () => () => {} });
+  p.chrome.assistant({ comments: { count: 3 }, tune: { count: 1, fresh: false } });
+  assert.equal(dot(), false, '数还在长的时候不算新事');
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  p.chrome.assistant({ comments: { count: 3 }, tune: { count: 1, fresh: false } });
+  assert.equal(dot(), false);
+  p.chrome.assistant({ comments: { count: 4 }, tune: { count: 1, fresh: false } });
+  assert.equal(dot(), true);
+  p.byId('show-assistant').click();
+  p.byId('tuck-assistant').click();
+  assert.equal(dot(), false, '看过了');
+  p.chrome.destroy();
+});
+
+test('收起钮在 iPhone 上：按钮的框是 44 的点按区，从看得见的那一截往里长；放到下面时让开上一排的热区', () => {
+  const p = tuckPage({ touch: true, stored: {} });
+  const place = (name, box) => Object.assign(p.block(name), box);
+  const at = (part) => {
+    const node = p.byId(`tuck-${part}`);
+    return [parseFloat(node.style.left), parseFloat(node.style.top), node.attributes['data-at']];
+  };
+  place('cc-tl', { offsetLeft: 8, offsetTop: 8, offsetWidth: 100, offsetHeight: 32 });
+  place('cc-tr', { offsetLeft: 640, offsetTop: 8, offsetWidth: 152, offsetHeight: 32 });
+  place('cc-plus', { offsetLeft: 740, offsetTop: 586, offsetWidth: 44, offsetHeight: 44 });
+  p.redraw();
+  // 左上右边 108，留 2：看得见的从 110 起，44 的框往右长。
+  assert.deepEqual(at('file'), [110, 2, 'beside']);
+  // 右上左边 640，留 2：看得见的到 638 止，框往左长。
+  assert.deepEqual(at('assistant'), [594, 2, 'beside']);
+  assert.deepEqual(at('bar'), [694, 586, 'beside']);
+  place('cc-tl', { offsetWidth: 780 });
+  p.redraw();
+  assert.deepEqual(at('file'), [8, 46, 'below']);
+  p.chrome.destroy();
 });

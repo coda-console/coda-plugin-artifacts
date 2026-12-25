@@ -26,7 +26,7 @@ const UNDO_MS = 4000;
 const HINT_MS = 2000;
 const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
 /** 收起那颗：和它那一块之间的空隙，看得见的宽高（手指点的另外往里伸到 `HOT`）。 */
-const HANDLE = { gap: 4, width: 20, height: 28 };
+const HANDLE = { gap: 4, width: 24, height: 28 };
 const HANDLE_TOUCH = { gap: 2, width: 16, height: 32 };
 /** 名字至少留这么宽；留不出，收起那颗就放到它下面。后一个是旁边还带着一句话的时候。 */
 const NAME_MIN = 88;
@@ -595,7 +595,13 @@ export const mountChrome: MountChrome = (options) => {
       // 手指的热区比这一块高：挪到外面时让开伸出来的那一截，不抢它按钮的点按。
       const off = touch ? Math.max(size.gap, (HOT - box.h) / 2) : size.gap;
       const at = placeHandle({ host: box, size: { width: size.width, height: size.height }, side, from, to, gap: size.gap, off, reach: touch ? HOT : size.width, away: part === 'bar' ? 'above' : 'below' });
-      move(handle, at.x, at.y);
+      // `at` 是看得见的那一截。iPhone 上按钮的框是 44 的点按区，从那一截往里（放到外面的往离开那一块的一边）长。
+      if (!touch) move(handle, at.x, at.y);
+      else {
+        const x = side === 'right' ? at.x : at.x + size.width - HOT;
+        const y = at.at === 'below' ? at.y : at.at === 'above' ? at.y + size.height - HOT : at.y + (size.height - HOT) / 2;
+        move(handle, x, y);
+      }
       attr(handle, 'data-at', at.at);
       return at;
     };

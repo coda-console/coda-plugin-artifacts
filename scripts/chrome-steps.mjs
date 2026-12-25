@@ -160,6 +160,117 @@ export function chromeTools(h) {
   return { boxes, has, wait, open, closeAll, centred, corners, comments, nameLayer };
 }
 
+/**
+ * 三块收到边上的几步，两个格式共用。`h` 另要：hover(x, y) 鼠标挪过去；offline(真假) 让视图连不上模块。
+ * `anchor()` 回答内容里一样东西现在在哪；`picture(第几个)` 截一张三块都收着的；`reload()` 重新打开当前文件；`views` 是要各走一遍的几种场面：[叫什么, 摆好它]。
+ * 每步做完把收起的都放回来：记着的是按格式存的，会带到后面的步骤。
+ */
+function tuckChecks(h, tools, { anchor, reload, views, picture }) {
+  const { ev, until, sleep, IOS } = h;
+  const PARTS = [['file', '.cc-tl', '左上'], ['assistant', '.cc-tr', '右上'], ['bar', IOS ? '.cc-plus' : '.cc-bar', IOS ? '右下' : '底边']];
+  const node = (selector) => `document.querySelector('.ca-chrome ${selector}')`;
+  const gone = (selector) => ev(`getComputedStyle(${node(selector)}).visibility === 'hidden'`);
+  const strip = (part) => tools.has(`.ca-chrome [data-id="show-${part}"]`);
+  /** 这颗按钮点得到的那一片多宽多高：从它画出来的中间往四边一个像素一个像素地问。 */
+  const reach = (part) => ev(`(() => {
+    const n = ${node(`[data-id="show-${part}"]`)}, r = n.getBoundingClientRect();
+    const is = (x, y) => { const hit = document.elementFromPoint(x, y); return hit === n || n.contains(hit); };
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const run = (dx, dy) => { let k = 0; while (k < 60 && is(x + dx * (k + 1), y + dy * (k + 1))) k += 1; return k; };
+    return is(x, y) ? { w: run(-1, 0) + run(1, 0) + 1, h: run(0, -1) + run(0, 1) + 1 } : { w: 0, h: 0 };
+  })()`);
+
+  async function tuck(part, selector) {
+    if (!IOS) {
+      const r = await ev(`(() => { const r = ${node(selector)}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await h.hover(r.x, r.y);
+      await until(`${part} 的收起钮露出来`, () => ev(`${node(`[data-id="tuck-${part}"]`)}.classList.contains('cc-show')`));
+    }
+    await h.click(`.ca-chrome [data-id="tuck-${part}"]`);
+    await until(`${part} 收起了`, async () => (await gone(selector)) && (await strip(part)));
+    // 滑出去的那一下走完。
+    await sleep(250);
+  }
+  async function untuck(part, selector) {
+    await h.click(`.ca-chrome [data-id="show-${part}"]`);
+    await until(`${part} 回来了`, async () => !(await gone(selector)) && !(await strip(part)));
+    await sleep(250);
+  }
+  /** 不管停在哪一步，都放回来。 */
+  async function restore() {
+    for (const [part, selector] of PARTS) if (await strip(part)) await untuck(part, selector);
+  }
+  const still = async () => JSON.stringify([await anchor(), (await tools.boxes()).root]);
+
+  return [
+    ['chrome-tuck', '三块各能收到边上再回来：内容一动不动，小条点得到', async () => {
+      const said = [];
+      try {
+        for (const [name, set] of views) {
+          await tools.closeAll();
+          await set();
+          await until('收起钮出来了', () => ev(`Boolean(${node('[data-id="tuck-bar"]')})`));
+          await sleep(300);
+          const before = await still();
+          for (const [part, selector, place] of PARTS) {
+            await tuck(part, selector);
+            const hit = await reach(part);
+            const min = IOS ? 44 : 24;
+            must(hit.w >= min && hit.h >= min, `${place}的小条能点的地方太小`, hit);
+            must((await still()) === before, `${name}：收起${place}，内容挪了`, [before, await still()]);
+          }
+          await picture(said.length);
+          for (const [part, selector, place] of PARTS) {
+            await untuck(part, selector);
+            must((await still()) === before, `${name}：放回${place}，内容挪了`, [before, await still()]);
+          }
+          said.push(name);
+        }
+      } finally {
+        await restore();
+      }
+      await tools.corners();
+      return `${said.join('、')}：三块收起、放回，内容都没动`;
+    }],
+    ['chrome-tuck-reopen', '收着的，重新打开还收着', async () => {
+      await tools.closeAll();
+      try {
+        await tuck(...PARTS[0]);
+        await tuck(...PARTS[1]);
+        // 记到模块里是发出去就不等的。
+        await sleep(800);
+        await reload();
+        await until('左上、右上还收着', async () => (await strip('file')) && (await strip('assistant')) && (await gone('.cc-tl')) && (await gone('.cc-tr')));
+        must(!(await strip('bar')), '没收的底边也收着', null);
+      } finally {
+        await restore();
+      }
+      await sleep(800);
+      await reload();
+      await until('放回来以后重新打开是放着的', async () => (await tools.has('.ca-chrome .cc-tr [data-id="comments"]')) && !(await strip('file')) && !(await strip('assistant')));
+      return '左上、右上收着重开还收着；放回来再开是放着的';
+    }],
+    ['chrome-tuck-said', '收着左上时出了要人知道的事：它自己出来，说完收回去', async () => {
+      await tools.closeAll();
+      let words;
+      try {
+        await tuck(...PARTS[0]);
+        h.offline(true);
+        words = await until('左上自己出来、写着话', async () => !(await gone('.cc-tl')) && !(await strip('file'))
+          && ev(`(() => { const box = ${node('.cc-problem')}; return box && !box.hidden ? box.querySelector('.cc-what').textContent : ''; })()`), 15_000);
+        must(!(await tools.has('.ca-chrome [data-id="tuck-file"]')), '话还在时不该给收起钮', words);
+        h.offline(false);
+        await until('说完收回去', async () => (await gone('.cc-tl')) && (await strip('file')), 30_000);
+      } finally {
+        h.offline(false);
+        await until('连上了', () => ev(`(() => { const box = ${node('.cc-problem')}; return !box || box.hidden; })()`), 30_000);
+        await restore();
+      }
+      return `「${words}」时左上自己出来，连上后收回去`;
+    }],
+  ];
+}
+
 /** 用真实的 DOM 验证输入法的按键和调整草稿的来回开合。 */
 async function wishDraft(h, reload) {
   const tools = chromeTools(h);
@@ -434,15 +545,31 @@ export function docChromeChecks(h) {
       must(await tap('.md-preview h1'), '再点正文没有切回来', null);
       return '勾选框、链接、批注标记点了不切；气泡开着时点正文只收气泡；正文点一下换一次';
     }]] : []),
+    ...(() => {
+      const LONG = `# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`;
+      let name;
+      // 正文里一样东西现在在哪：看得见的那一块滚动框里中间那一行。
+      const anchor = () => ev(`(() => { const box = document.querySelector('.md-preview:not([hidden])'); const r = box.getBoundingClientRect();
+        const line = [...box.querySelectorAll('p, h1')].find((one) => one.getBoundingClientRect().top > r.top + r.height / 3);
+        const at = line.getBoundingClientRect(); return [line.textContent, Math.round(at.x), Math.round(at.y), Math.round(box.scrollTop)]; })()`);
+      const at = (scroll) => async () => {
+        name = await open(LONG, { shown: null });
+        await mode('预览');
+        await ev(`document.querySelector('.md-preview').scrollTop = ${scroll}`);
+        await sleep(300);
+      };
+      return tuckChecks(h, tools, { anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`) });
+    })(),
   ];
 }
 
 /** 白板。`harness.mjs` 给的那套工具。 */
 export async function boardChromeSteps(harness) {
-  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView } = harness;
+  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline } = harness;
   const ev = (code) => evaluate(view(), code);
   const h = {
-    ev, until, sleep, IOS, shot,
+    ev, until, sleep, IOS, shot, offline,
+    hover: (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, viewInput()),
     click: async (selector) => mouseClick(await center(selector)),
     press: (x, y) => mouseClick({ x, y }),
     escape: async () => {
@@ -729,4 +856,7 @@ export async function boardChromeSteps(harness) {
       await h.escape();
     }
   });
+
+  const anchor = () => ev(`(() => { const r = document.querySelector('#root [data-wb-id]').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)]; })()`);
+  for (const one of tuckChecks(h, tools, { anchor, reload: reloadView, views: [['画布', async () => {}]], picture: (n) => shot(`chrome-tucked-${n}.png`) })) await step(...one);
 }
