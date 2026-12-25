@@ -44,7 +44,7 @@ export const board = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
   editor: { page: './editor/index.html', workers: './editor/workers.json', global: 'codaBoard' },
-  capabilities: ['db', 'comments', 'history', 'proposals', 'words'],
+  capabilities: ['db', 'comments', 'history', 'proposals', 'words', 'focus'],
   icon: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 15c1.5-6 3.5-6 4-3s2 3.5 3 1 2-3 3-1',
   words: { file: '白板', one: '这块白板' },
   home: { typed: BOARD_TYPED, look: 'cards', create: true, sample: '看一块示例', adopts: ['.json'], thumb: drawBoard },

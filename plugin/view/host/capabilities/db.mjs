@@ -78,6 +78,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * connection、gone（不再重连，带 error），外壳据此显示保存状态和提示。
  * 回答 { capability, initial, sync, close }：capability 交给运行时；initial 是启动时取到的快照；sync 是同步的状态（诊断和测试台读它）：
  * snapshots 是经请求取到的快照份数，events 是事件流里收到的事件条数（不含 ping、reset），resets 是收到 reset 的次数，connections 是各条连接的时序；
+ * `view`：这个画面的编号，连事件流时带上（focus.mjs）；旧版模块不认识，照常连。
  * `stallMs`：事件流这么久没有字节、后台重取快照这么久没回答就当断了（默认 STALL_MS，单元测试用短值）。
  * `readMs`：编辑器的读、对账和补交取快照的时限（默认 READ_MS，单元测试用短值）。
  * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）。
@@ -86,7 +87,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可依次各送出一次，前一批没交到、人选了放弃的就不再送。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
-export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, recoverRetryMs, unsent = pageUnsent }) {
+export async function connectDb({ id, session, report, signal, view = null, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, recoverRetryMs, unsent = pageUnsent }) {
   // 这一页的写的标记，重连后不变。视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const base = `files/files/${id}`; // files 服务里的 /files/<编号>
@@ -275,7 +276,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 连一次事件流，读到它结束、出错或收到 reset。回答 'reset' 或 null（流结束），出错时抛出。时序记进 sync.connections。
   async function listen() {
     const at = sync.position;
-    const query = at ? `?since=${at.seq}&epoch=${encodeURIComponent(at.epoch)}` : '';
+    const parts = [...(at ? [`since=${at.seq}`, `epoch=${encodeURIComponent(at.epoch)}`] : []), ...(view === null ? [] : [`view=${view}`])];
+    const query = parts.length > 0 ? `?${parts.join('&')}` : '';
     const abort = (current = new AbortController());
     const trace = { start: Math.round(performance.now()), query, headers: null, status: null, chunks: [], count: 0, bytes: 0, end: null, reset: false, error: null };
     sync.connections.push(trace);
