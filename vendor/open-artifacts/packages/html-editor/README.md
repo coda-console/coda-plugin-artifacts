@@ -24,7 +24,14 @@
 - 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
 - `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。`ring(at, up)`、`reveal(at, { top, bottom })` 问一句答一句。
 - 位置都是页面坐标，那块地方变了大小、挪了，会按新的再告诉一次。
+- `why(anchor, props?)`：这个锚说的那一处，样子由哪条样式决定、那是第几版；答不出是 `null`，不报错。`words` 是能直接给人看、记进批注的几句话。只猜得出在哪的锚不答。
 - `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
+
+## 说一句时带上那时的样子
+
+`src/looks.ts`，接在 `src/remarks.ts` 给批注控制器的 `look` 上；写的时候文件变过，按跟到现在的那个锚问。
+
+留话框、卡片打开时控制器自己先问（`ahead`），`create`、`reply` 时带上（`take`，最多等 300 毫秒，发送不会因为它失败）。不走批注控制器、另写留话框的：打开时叫 `ahead(锚)`，发时 `await take(锚)`，有就放进 `caps.comments.create({ …, look })`、`reply(编号, 话, { look })`。
 
 ## 测试台的步骤
 

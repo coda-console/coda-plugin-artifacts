@@ -249,7 +249,7 @@ export function connectComments({ id, session, target = () => session, recipient
     },
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, {}),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }, {}),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look }, {}),
     edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, {}),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }, {}),

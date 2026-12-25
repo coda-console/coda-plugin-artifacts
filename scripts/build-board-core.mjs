@@ -7,11 +7,11 @@
 //    入口直接引各个源文件，不引包的 index（那样会带进整个白板核心）。阅读顺序要用 wasm-wb-geom（几何，wasm 字节内嵌、同步加载），
 //    所以也附上 wasm-wb-geom 预编译 WASM 的第三方声明（vendor 里它旁边的 THIRD-PARTY-NOTICES.md）。
 // 4. 另打两份给宿主页（plugin/view/host/capabilities/page.mjs，整页打开的网页）：page-frame.mjs 是隔离框的起跑、口子、防护，page-still.mjs 是静态样子，
-//    用到才载入；后一份带着 DOMPurify，附上它的许可原文。和白板的卡片用同一份源码。
+//    用到才载入；后一份带着 DOMPurify，附上它的许可原文。和白板的卡片用同一份源码。page-why.mjs 是问到「样子由谁决定」才送进框里的一段脚本文字。
 // 5. 接着跑 build-parse5.mjs：模块用的另一份打包代码（HTML 解析器），一起重建、一起核对。
 // 可重复运行，产物逐字节相同。用法：node scripts/build-board-core.mjs
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
@@ -43,15 +43,14 @@ for (const dir of await readdir(join(work, 'packages'))) {
 
 const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
-// 引导脚本能另带的那一段（frame/inside.ts，导出一个同名的函数，收 boot.ts 的 HandLine）：连同它引的都打成一段自带全部内容的脚本文字，
-// 模块经 withBoot 的 hand 加进给出去的网页，每份网页都带着，压缩后不超过 32 KB（test/page-serve.test.mjs 核对）。还没有这个文件时不导出。
-const hand = join(work, FRAME, 'inside.ts');
-const handLine = [];
-if ((await stat(hand).catch(() => null))?.isFile()) {
-  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: hand, formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
-  await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${JSON.stringify(`(function(){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.inside;})()`)};\n`);
-  handLine.push("export { HAND_SCRIPT } from './hand-script.ts';\n");
+// 送进网页里跑的两段，各打成一段自带全部内容、压缩过的脚本文字，算出来是同名的那个函数：
+// - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 32 KB（test/page-serve.test.mjs 核对）；
+// - frame/inside-why.ts：问到「样子由谁决定」时页面才送进去，不超过 20 KB（test/html-why.test.mjs 核对）。inside-dom.ts 里它用不着的不带（那里标着 #__PURE__）。
+async function scriptOf(file, name) {
+  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, FRAME, file), formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
+  return JSON.stringify(`(function(){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.${name};})()`);
 }
+await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${await scriptOf('inside.ts', 'inside')};\n`);
 
 const entry = join(work, 'board-core.ts');
 await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, parseBoardFile } from './${CORE}/board-file.ts';
@@ -64,7 +63,7 @@ export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
 export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
 export { pageKey, wholeKey } from './${FRAME}/key.ts';
-${handLine.join('')}
+export { HAND_SCRIPT } from './hand-script.ts';
 export { cellName, partCell, partText } from './${CORE}/text/part-text.ts';
 `);
 
@@ -103,6 +102,7 @@ const finish = async (file, notes) => {
 };
 const bundle = await finish('board-core.mjs', banner);
 const origin = banner.split('\n').slice(0, 2).join('\n');
+await writeFile(join(out, 'page-why.mjs'), `${origin}\nexport const WHY_SCRIPT = ${await scriptOf('inside-why.ts', 'why')};\n`);
 for (const [file, more] of [['page-frame.mjs', ''], ['page-still.mjs', '\n// 内含 DOMPurify（MPL-2.0 或 Apache-2.0，Copyright Cure53 和其他贡献者），没有改过，许可原文见同目录的 dompurify__LICENSE。']]) await writeFile(join(out, file), await finish(file, origin + more));
 await cp(join(work, 'node_modules', 'dompurify', 'LICENSE'), join(out, 'dompurify__LICENSE'));
 // 先在 Vite 的输出目录里放齐产物和许可文件，全部成功后再替换 plugin/lib/oa/：中途失败旧产物不动。
