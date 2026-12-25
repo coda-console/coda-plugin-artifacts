@@ -565,13 +565,16 @@ export async function toolsChecks(h) {
       const look = () => {
         const b = document.querySelector(${JSON.stringify(`.ca-chrome [data-layer="${layer}"] ${inside}`)})?.getBoundingClientRect();
         if (b) seen.push([Math.round(b.x), Math.round(b.y)].join());
-        if (performance.now() - start < 500) requestAnimationFrame(look); else done(seen);
+        // 看半秒；机器忙时半秒画不出几帧，就多看一会儿凑够。
+        const spent = performance.now() - start;
+        if (spent < 500 || (seen.length < 5 && spent < 10000)) requestAnimationFrame(look); else done(seen);
       };
       requestAnimationFrame(look);
     })`);
     const still = async (what, ...where) => {
       const seen = await watch(...where);
-      must(seen.length > 3 && new Set(seen).size === 1, `${what}：打开以后挪了`, [...new Set(seen)]);
+      must(seen.length > 3, `${what}：十秒里没画出几帧`, seen);
+      must(new Set(seen).size === 1, `${what}：打开以后挪了`, [...new Set(seen)]);
       await ui.noLayer();
     };
     if (IOS) await still('＋', '.cc-plus button', 'add', '[data-id="pen"]');
