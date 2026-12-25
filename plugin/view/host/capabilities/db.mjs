@@ -43,7 +43,7 @@
 import { ArtifactError } from '../errors.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
-import { marksAfter, marksOf, recoverBoard } from './unsent-board.mjs';
+import { marksAfter, marksOf, rebase, recoverBoard } from './unsent-board.mjs';
 
 // 重连、重发的等待（毫秒），连续失败时逐次加长。
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -501,7 +501,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     }
     remember(receipt.epoch, receipt.seq, Object.entries(receipt.hashes));
     for (const path of seen) unsure.delete(path);
-    steps = steps.filter((step) => step.sent !== number); // 编辑器已经卸下时没有人再来说，这里自己清
+    steps = rebase(steps.filter((step) => step.sent !== number), body, receipt); // 编辑器已经卸下时没有人再来说，这里自己清
     draft.changed();
     report({ type: 'write-end', receipt });
     return { epoch: receipt.epoch, seq: receipt.seq, documents: receipt.documents };

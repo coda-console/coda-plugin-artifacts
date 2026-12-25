@@ -53,6 +53,20 @@ export function marksAfter(write) {
   return leaves(write.patch, write.patch).map(([keys, value]) => [keys, value === null ? null : digest(value)]);
 }
 
+/**
+ * 排在一批后面的几步记的「改之前」，这一批写进去以后换成模块写出的样子。头一回记的是页面上打的样子，模块写出的是规整过的
+ * （多出默认字段），不换的话补交时对不上。`batch`：这一批的写；`receipt`：它的回执。
+ * 只换整个写下去的（set）：那时文件里就是这一批给的内容。重启后认出来的回执是现在的内容，那个元素后来被人写过的（和 wrote 对不上）不换。
+ */
+export function rebase(steps, batch, receipt) {
+  const sets = new Map(batch.filter((write) => write.op === 'set' && (!receipt.recorded || receipt.wrote?.[write.path] === receipt.hashes[write.path])).map((write) => [write.path, write.data]));
+  return steps.map((step) => {
+    if (!sets.has(step.key)) return step;
+    const was = step.was.map(([keys, mark]) => [keys, mark === digest(at(sets.get(step.key), keys)) ? digest(at(receipt.documents[step.key] ?? undefined, keys)) : mark]);
+    return { ...step, was };
+  });
+}
+
 const merge = (base, patch) => {
   const next = isObject(base) ? { ...base } : {};
   for (const [key, value] of Object.entries(patch)) {

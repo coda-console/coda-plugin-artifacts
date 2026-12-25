@@ -580,6 +580,50 @@ test('自己新建、没等到回答就又删掉的，页面没了、模块也�
   }
 });
 
+// 「写」发出去了（回答扣着），这时又删掉它；回答到了，删除还没发出去页面就没了。删除那一步记的「改之前」要是模块写出的样子。
+for (const [what, name, patch, restart, inFile, stuck] of [
+  ['新建', 'n1', NOTE, false, null, null],
+  ['新建、模块重启过', 'n1', NOTE, true, null, null],
+  ['新建、模块重启过、助手又改了它', 'n1', NOTE, true, '助手改的', { count: 1, words: [] }],
+]) {
+  test(`${what}还没回答就删掉，回答到了、删除没发出页面就没了：${stuck ? '那个元素被人改过就不删，说对不上' : '下次打开照样删掉'}`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const page = await d.open('s1', { attemptMs: 100, limitMs: 10_000 });
+    const inner = globalThis.fetch;
+    const answers = Promise.withResolvers();
+    let held = true;
+    globalThis.fetch = async (url, init) => {
+      const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+      if (body?.writes.some((write) => write.op === 'delete') && body.origin.startsWith('view-')) throw new TypeError('Failed to fetch'); // 删除一直发不出去
+      const answer = await inner(url, init);
+      if (body && held) {
+        await answers.promise;
+        if (restart) throw new TypeError('Failed to fetch'); // 头一回的回答丢了，重启过的模块对重发的那次另外回答
+      }
+      return answer;
+    };
+    page.type(name, patch);
+    page.live.flush();
+    await waitFor(async () => (await d.now(name)) !== null, '写进模块');
+    page.remove(name);
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
+    if (restart) {
+      await d.restart();
+      if (stuck) await d.agent(name, { text: '助手改的' });
+    }
+    held = false;
+    answers.resolve();
+    await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '回答到了');
+    await waitFor(() => d.client.entries()[0]?.steps.length === 1, '底里只剩删除');
+    page.leave();
+    page.die();
+    globalThis.fetch = inner;
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now(name))?.text ?? null, next.told[0].stuck?.stuck ?? null], [inFile, stuck]);
+  });
+}
+
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
   const d = await desk(t);
