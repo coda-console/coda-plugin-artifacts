@@ -72,6 +72,13 @@ export interface Page {
   close(): void;
 }
 
+/** 指着一样东西的，点在它哪里只说给助手听：描的、标的都是整样东西，标记在它的角上。空处的才是那一点。 */
+export function wholeOf(at: object | null): Target | null {
+  if (!at) return null;
+  const { spot, ...rest } = at as Target;
+  return rest.empty && spot ? { ...rest, spot } : rest;
+}
+
 /** 滚过去最多等多久，毫秒。 */
 const REVEAL_MS = 2000;
 const SPLIT = '\n'; // 名字和编号之间，两边都不会有
@@ -133,6 +140,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     if (message.kind === 'mark') {
       const [owner, id] = split(message.id);
       const { x, y, width, height } = onPage(message.rect);
+      tell('heard', { message, shown });
       marks.get(owner)?.press?.(id, new DOMRect(x, y, width, height));
       return;
     }

@@ -2,12 +2,14 @@
 /** 各路互相看见的那一面：每路的 `connect…(chrome, desk)` 只拿它和外框，不去碰别路的文件。说明见 README.md。 */
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextCapability } from '@openartifactsai/runtime';
-import type { Page } from './page.ts';
+import type { Page, Rect } from './page.ts';
 
 export interface Watched<S> { get(): S; subscribe(watcher: (state: S) => void): () => void }
 
 /** 选中的一处。`anchor` 就是说一句时存下来的那个字符串。 */
 export interface Picked {
+  /** 第几次选中：文件变了锚会换，还是这一样的不变。 */
+  id: number;
   anchor: string;
   /** 从最初指的那一处往外几圈。 */
   up: number;
@@ -15,13 +17,19 @@ export interface Picked {
   more: boolean;
   /** 选中的是几个字。 */
   words?: string;
+  /** 那几个字选中的时候在哪，页面坐标。 */
+  box?: Rect;
 }
 
 /** 指的状态：点按归我们还是归网页，选中了哪一处。看旧版本、开着面板都不是另一种状态。 */
-export interface Pointing extends Watched<{ on: boolean; picked: Picked | null }> {
+export interface Pointing extends Watched<{ on: boolean; /** 现在能不能指：看旧版本、网页没在跑时不能。 */ able: boolean; picked: Picked | null }> {
   point(on: boolean): void;
   /** 放下选中的那一处，还在指。 */
   drop(): void;
+  /** 大一圈（1）、小一圈（-1）。 */
+  step(by: 1 | -1): void;
+  /** Esc 一下放一样：先放下选中的，再不指了。回答放了没有。 */
+  escape(): boolean;
 }
 
 /** 看旧版本。看着的时候不能指、不留新话；`n` 是第几版，`null` 是在看现在的。 */
@@ -31,6 +39,16 @@ export interface Old extends Watched<{ n: number | null }> {
   now(): void;
 }
 
+/** 「调整」那一路交的：哪一处归哪块面板管，打开它。没交以前贴着选中的条上没有滑杆那一颗，批注里也没有面板的小卡片。 */
+export interface PanelSource {
+  of(anchor: string): string | null;
+  open(id: string): void;
+}
+export interface Panels extends Watched<{ source: PanelSource | null }> {
+  /** 变了再交一次（换一个对象），贴身条照新的画。 */
+  offer(source: PanelSource | null): void;
+}
+
 export interface Desk {
   /** 哪一份文件：记在这台设备上的东西按它分。 */
   scope: string;
@@ -38,6 +56,7 @@ export interface Desk {
   pointing: Pointing;
   old: Old;
   comments: CommentsController<string>;
+  panels: Panels;
   caps: { comments: CommentsCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; text: TextCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
   /** 带人去某一处：在看旧版本就先回到现在的，框里滚过去，亮一下。说不出在哪、滚不过去是 `false`。 */
   goto(anchor: string): Promise<boolean>;
@@ -61,4 +80,9 @@ export function watched<S extends object>(first: S): Watched<S> & { set(next: Pa
       return () => watchers.delete(watcher);
     },
   };
+}
+
+export function createPanels(): Panels {
+  const state = watched<{ source: PanelSource | null }>({ source: null });
+  return { get: state.get, subscribe: state.subscribe, offer: (source) => state.set({ source }) };
 }

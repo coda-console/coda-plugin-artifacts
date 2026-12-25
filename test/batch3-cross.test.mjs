@@ -115,13 +115,19 @@ test('批注账读坏了：跟着改动挪时和列出时的报错都不带账�
   assert.ok(!warned.some((line) => line.includes('机密正文')), warned.join('\n'));
 });
 
-test('接能力的那一处两套都在：网页卡片向服务要地址，读图失败照旧是编辑器认得的错', async (t) => {
+test('接能力的那一处几套都在：网页卡片向服务要地址，链接按认好的类别开，读图失败照旧是编辑器认得的错', async (t) => {
   const { db, id, buffer } = await start(t);
   await buffer.write(id, [{ op: 'set', path: 'elements/wh', data: CARD, ifMatch: null }], { actor: 'person', session: 's1' });
   const before = globalThis.window;
   t.after(() => { globalThis.window = before; });
-  globalThis.window = { coda: { embed: async (address) => ({ url: address }) } };
-  const { frames, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  const opened = [];
+  globalThis.window = { coda: { embed: async (address) => ({ url: address }), open: async (address) => void opened.push(address) } };
+  // 网页自己的 page 能力，和「开着的是哪个文件」（链接用）各是各的。
+  const page = {};
+  const { frames, links, localFiles, page: own } = createCapabilities({ db: db.capability, comments: null, id, session: 's1', page, opened: { path: 'a/b.html' } });
+  assert.deepEqual([own === page, links.path], [true, 'a/b.html']);
+  await links.open({ kind: 'web', url: 'https://example.com/' });
+  assert.deepEqual(opened, ['https://example.com/']);
   const answer = await frames.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
   assert.match(answer.url, /\/cards\/wh\//);
   await assert.rejects(localFiles.readImage('/nowhere.png'), (error) => error instanceof ArtifactError);
@@ -132,6 +138,10 @@ test('产物里两套都在：卡片的引导脚本和指纹，指字的部件�
   assert.match(pageKey(PAGE), /^[0-9a-z]{8,32}$/);
   assert.equal(partText(normalizedElement('wn', NOTE), 'text'), NOTE.text);
   assert.equal(partText(normalizedElement('wh', CARD), 'text'), null, '网页卡片没有可指的字');
+  // 链接那支多认的几种地址，带字的链接照显示出来的字指。
+  for (const url of ['coda://threads/abc', 'mailto:a@example.com', 'docs/plan.md']) {
+    assert.equal(partText(normalizedElement('wl', { ...NOTE, text: `见 [清单](${url}) 吧` }), 'text'), '见 清单 吧', url);
+  }
   assert.equal(typeof cellName, 'function');
 });
 

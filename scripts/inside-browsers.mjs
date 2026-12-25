@@ -39,7 +39,7 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
           await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1 });
         }
       };
-      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, close: page.close };
+      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, close: page.close, front: () => page.call('Page.bringToFront') };
     },
   };
 }

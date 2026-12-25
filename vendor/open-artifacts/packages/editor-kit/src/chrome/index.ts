@@ -122,6 +122,8 @@ export interface Versions { rows: { id: string; time: string; who: string; what?
 /** 宿主给的：文件、有没有出事、最近改过的。`open`、`browse` 由宿主去换文件。 */
 export interface FileFacts {
   name: string; path: string; problem?: { text: string; retry?(): void }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  /** 点链接换过来的：名字前面放 ‹，回到原来那个。由客户端画返回的（iPhone）不给。 */
+  back?: { name: string; go(): void };
 }
 
 // ---- 外框本身 ----

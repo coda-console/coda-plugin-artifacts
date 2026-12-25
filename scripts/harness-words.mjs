@@ -7,7 +7,7 @@ import { encodeCommentAnchor, partText } from '../plugin/lib/oa/board-core.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-cell', 'words-drag'];
+export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-edit', 'words-link', 'words-cell', 'words-drag'];
 
 const BOARD = 'words.board.json';
 const NOTE = '发版计划\n我们**下周三**发版，清单还差两项\n见 [清单](https://example.com/list)';
@@ -354,6 +354,78 @@ export async function wordsChecks(h) {
     must(text.quote === '尽快' && text.said === '下周三' && !text.lost && !('seen' in made.location), '补发时没照现在的字认', made.location);
     await closeSent('改到周四');
     return `等了 ${Math.round((Date.now() - started) / 1000)} 秒内放弃；补发后指着「${text.quote}」，原话「${text.said}」`;
+  });
+
+  await step('words-edit', '自己写的话发给助手之前能改，「编辑」的点按区不和「发给助手」叠着；断线时改的话留在框里，连上再存；发出去就没有「编辑」', async () => {
+    const id = await note('n1', 'text', '下周三', '能不能早点');
+    const message = async () => (await h.comments.list(fileId)).threads[0].messages[0].text;
+    const said = (words) => ev(`${h.DEEP}('*').some((node) => node.childElementCount === 0 && node.textContent.includes(${JSON.stringify(words)}))`);
+    const field = () => ev(`${h.DEEP}('[data-cds-part="edit-field"] textarea')[0]?.value ?? null`);
+    const press = async (label) => {
+      const at = await until(`「${label}」点得到`, () => ev(`(() => { const one = ${h.DEEP}('[data-cds-part="edit-field"] button').find((node) => node.textContent.trim() === ${JSON.stringify(label)}); if (!one) return null; const r = one.getBoundingClientRect(); return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`));
+      await h.mouseClick(at);
+    };
+    const retype = async (words) => {
+      await click('[data-comment-edit]');
+      await until('改的框开了', async () => (await field()) !== null);
+      await h.mouseClick(await h.deepCenter('[data-cds-part="edit-field"] textarea'));
+      await ev(`(() => { const one = ${h.DEEP}('[data-cds-part="edit-field"] textarea')[0]; one.setSelectionRange(0, one.value.length); })()`);
+      await cdp.send('Input.insertText', { text: words }, h.viewInput());
+    };
+    await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+    await until('气泡里有「编辑」', () => box('[data-comment-edit]'));
+    await frames();
+    // 手机上 44 的点按区挂在粗指针上，这个测试台的手机尺寸不带触摸：量的这一下打开，量完关掉。
+    const touch = async (enabled) => { for (const target of new Set([h.page, h.viewInput()])) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled, ...(enabled ? { maxTouchPoints: 5 } : {}) }, target); await frames(); };
+    if (IOS) {
+      await touch(true);
+      await until('算作粗指针', () => ev("matchMedia('(pointer: coarse)').matches"), 4000);
+    }
+    // 「发给助手」就在下一行，两个的点按区不能叠：想改却发出去就改不回来了。
+    const reach = await ev(`(() => { const edit = ${h.DEEP}('[data-comment-edit]')[0], send = ${h.DEEP}('[data-comment-send]')[0]; const r = edit.getBoundingClientRect(), s = send.getBoundingClientRect(); const x = r.left + r.width / 2;
+      return { width: r.width, height: r.height, overlap: Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 0 && Math.min(r.right, s.right) - Math.max(r.left, s.left) > 0, mine: [r.top + 2, r.top + r.height / 2, r.bottom - 2].map((y) => edit.getRootNode().elementFromPoint(x, y) === edit) }; })()`);
+    await shot(`words-edit-${kind}`);
+    if (IOS) await touch(false);
+    const least = IOS ? 44 : 24;
+    must(reach.width >= least && reach.height >= least, '「编辑」点按区不够', reach);
+    must(!reach.overlap && reach.mine.every(Boolean), '「编辑」和「发给助手」的点按区叠着', reach);
+
+    await retype('能不能提前两天');
+    h.net.refuseEdit = true;
+    try {
+      await press('保存');
+      await until('说没存上', () => said('无法保存批注'));
+      must((await field()) === '能不能提前两天' && (await message()) === '能不能早点', '没存上时话要留在框里', [await field(), await message()]);
+      await shot(`words-edit-offline-${kind}`);
+    } finally {
+      h.net.refuseEdit = false;
+    }
+    await press('保存');
+    await until('改上了', async () => (await message()) === '能不能提前两天' && (await field()) === null);
+
+    // 改到一半，这一句从别处发出去了：保存被拒，说清楚，字还在。
+    await retype('能不能提前三天');
+    await h.comments.send(fileId, id, { session: h.SESSION });
+    await press('保存');
+    await until('说已经发给助手了', () => said('已经发给助手了'));
+    must((await field()) === '能不能提前三天' && (await message()) === '能不能提前两天', '被拒时话要留着', [await field(), await message()]);
+    await shot(`words-edit-sent-${kind}`);
+    await press('取消');
+    await until('发出去的那句没有「编辑」', async () => (await field()) === null && !(await h.deepHas('[data-comment-edit]')));
+    return `点按区 ${Math.round(reach.width)}×${Math.round(reach.height)}`;
+  });
+
+  await step('words-link', '引着的字里有链接：照样亮底色，链接照样点得开', async () => {
+    await note('n1', 'text', '见 清单');
+    await frames();
+    const lit = await tinted();
+    must(lit.map((one) => one.text).join('') === '见 清单', '链接里的字没亮', lit);
+    const before = h.bridgeOpens.length;
+    await sleep(800);
+    await h.mouseClick(await h.center('#root .wb-surface [data-wb-id="n1"] a'));
+    await until('链接交给了宿主', () => h.bridgeOpens.length > before, 4000);
+    must(h.bridgeOpens.at(-1) === 'https://example.com/list', '打开的不是这个地址', h.bridgeOpens.slice(before));
+    return '亮着，点开了';
   });
 
   await step('words-cell', `表格的一格：${IOS ? '长按' : '右键'}「在这里说一句」、${IOS ? '' : '批注模式点一下、'}格里打字选几个字`, async () => {

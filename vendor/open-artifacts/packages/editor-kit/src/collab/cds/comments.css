@@ -1,5 +1,5 @@
 /*
- * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。「原来说的是」那一行的样式。见 vendor/open-artifacts/CHANGES.md。
+ * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。「原来说的是」那一行的样式。「编辑」点得到的范围加宽，清单里带引文或带一句话的行另起一行。见 vendor/open-artifacts/CHANGES.md。
  *
  * The comments UI's stylesheet: Open Artifacts' own tokens and component rules for the comment pins, thread cards,
  * composer, menus and list (cds/*.tsx, CommentViews.tsx, CommentList.tsx).
@@ -584,7 +584,7 @@
 .cds-talk-who { max-width: 6em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
 .cds-talk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cds-talk-meta { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 11px; line-height: 16px; color: var(--cds-text-muted); }
-.cds-talk-link { position: relative; z-index: 1; flex: none; border: 0; padding: 4px 0; margin-block: -4px; background: none; font: inherit; color: var(--cds-text-accent); cursor: pointer; }
+.cds-talk-link { position: relative; z-index: 1; flex: none; min-width: 24px; border: 0; padding: 4px 0; margin-block: -4px; background: none; font: inherit; color: var(--cds-text-accent); cursor: pointer; }
 .cds-talk-link:disabled { opacity: 0.5; cursor: default; }
 .cds-talk-item { align-self: flex-start; font-size: 12px; }
 .cds-talk-panel { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 0; border-radius: var(--cds-radius); padding: 4px 10px; background: var(--cds-alpha-1); font: inherit; font-size: 13px; text-align: start; color: inherit; cursor: pointer; }
@@ -598,6 +598,10 @@
 .cds-talk-row-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cds-talk-row[data-wrap] { flex-wrap: wrap; }
 .cds-talk-row[data-wrap] > .cds-talk-row-where { flex: 0 0 100%; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.cds-talk-row[data-remark] { flex-wrap: wrap; }
+.cds-talk-row[data-remark] > .cds-talk-row-where { display: flex; flex: 0 0 100%; max-width: 100%; }
+.cds-talk-row[data-remark] > .cds-talk-row-where > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cds-talk-row[data-remark] > .cds-talk-row-where > :last-child { flex: none; max-width: 100%; white-space: pre-wrap; }
 .cds-talk-row-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cds-fill-accent); }
 .cds-talk-resolved { display: flex; flex: none; align-items: center; gap: 4px; min-height: 32px; border: 0; padding: 4px 8px; background: none; font: inherit; font-size: 12px; color: var(--cds-text-muted); cursor: pointer; }
 .cds-talk-resolved[aria-expanded="false"] svg { transform: rotate(-90deg); }
@@ -609,7 +613,7 @@
 @media (pointer: coarse) {
   .cds-talk-row, .cds-talk-resolved, .cds-talk-panel, .cds-talk-to label { min-height: 44px; }
   /* 往下不借地方：下面紧挨着回复框，借了也点不到，这一行自己让高。 */
-  .cds-talk-link { padding-block: 14px; margin-block: -14px 0; }
+  .cds-talk-link { min-width: 44px; padding-block: 14px; margin-block: -14px 0; }
   /* 线程卡片和清单里的按钮：手指点的地方至少 44。 */
   :is(.cds-talk-head, .cds-talk-list, [data-cds="CommentCard"], [data-cds="CommentComposer"]) [data-cds="Button"] { min-height: 44px; min-width: 44px; }
 }

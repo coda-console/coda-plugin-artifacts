@@ -7,12 +7,14 @@
  */
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
+import { createElement } from 'react';
 import { mountPageChrome } from './chrome/mount.ts';
-import type { Desk } from './desk.ts';
+import { createPanels, type Desk } from './desk.ts';
 import { mountOver } from './over.tsx';
 import { openPage } from './page.ts';
 import { createPointing } from './pointing.ts';
 import { createRemarks } from './remarks.ts';
+import { RemarksView } from './RemarksView.tsx';
 import { createVersions } from './versions.ts';
 import './styles.css';
 
@@ -30,11 +32,13 @@ function mount(container: HTMLElement, scope: string): () => void {
     if (!caps.page) throw new Error('宿主没有给这份网页。');
     const notify: Desk['notify'] = (message) => void toast.add(message);
     const page = openPage(caps.page, place, chrome.title());
-    const comments = createRemarks({ page, scope, notify });
-    void comments.start(caps.comments);
-    const old = createVersions({ page, notify });
-    chrome.connect({ scope, page, pointing: createPointing({ page }), old, comments, caps, notify, goto: async () => false }, old);
-    stops = [mountOver(over), () => comments.stop(), page.close];
+    const versions = createVersions({ page, notify });
+    const pointing = createPointing({ page, old: versions, notify });
+    const panels = createPanels();
+    const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
+    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, caps, notify, goto: remarks.goto }, { versions, remarks });
+    remarks.start();
+    stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, pointing.stop, page.close];
   });
   return () => {
     mounted = false;

@@ -234,6 +234,7 @@ test('算不出来、不确定写没写进去、锁着的没动：各说各的�
   assert.deepEqual(body({ problem: '算太久了', news: 'x' }).note, { text: '算太久了', tone: 'problem' });
   assert.deepEqual(body({ unsure: 1, news: 'x' }).note, { text: '还不确定' });
   assert.deepEqual(body({ news: '内容刚变了', skipped: 2 }).note, { text: '内容刚变了；有 2 个锁着的没动' });
+  assert.deepEqual(body({ dirty: true, ready: true, vague: true }).note, { text: '有几处说不准该不该跟着变，先没动' });
   const inputs = { gap: 60, link: false };
   // 有毛病、还不知道写没写进去时不给「已采纳」。
   const settled = { inputs, adopted: inputs, last: { inputs, version: 1 } };

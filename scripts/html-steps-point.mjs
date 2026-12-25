@@ -1,0 +1,193 @@
+// 指一处、留话、标记、全部批注（vendor 的 html-editor：pointing.ts、remarks.ts、spot.ts）。由 harness-html.mjs 跑。
+import assert from 'node:assert/strict';
+import { talking } from './html-talking.mjs';
+
+export function steps(h) {
+  const { run, inside, until, click, touch, sleep, DESK, IOS, WEBKIT } = h;
+  const { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId } = talking(h);
+
+  return [
+    {
+      id: 'point', title: '指一处：打开以前点按归网页；打开以后网页收不到，指中就描上；Esc 先放下，再还回去',
+      async run() {
+        await h.open();
+        const said = () => inside("document.getElementById('cta').textContent");
+        await pointAt();
+        assert.equal(await run("document.querySelector('.hp-page').hasAttribute('data-pointing')"), true, '四周那圈边');
+        await h.shot('在指');
+        await choose('#cta');
+        assert.equal(await said(), '立即报名', '按钮没被按下');
+        assert.deepEqual(await picked(), { on: true, picked: { up: 0, more: true, words: null, label: '按钮「立即报名」' } });
+        await until('贴着它的条', async () => (await h.each('[data-id="bigger"], [data-id="smaller"], [data-id="say"]')).join() === '大一圈,说一句');
+        const spot = await run(`${DESK}.page.selected()`);
+        const button = await h.spotOf('#cta');
+        assert.ok(Math.abs(spot.x - button.left) < 2 && Math.abs(spot.width - button.width) < 2, '描的就是这颗按钮');
+        await choose('.card h3', 1, WORDS);
+        assert.equal((await picked()).picked.label, '标题「只待一天」', '接着指下一处，不用再点一次');
+        await h.key('Escape');
+        await until('放下了', async () => (await picked()).picked === null);
+        assert.equal((await picked()).on, true);
+        await h.key('Escape');
+        await until('还给网页了', async () => !(await picked()).on);
+        assert.equal(await run("document.querySelector('.hp-page').hasAttribute('data-pointing')"), false);
+        await touch('#cta');
+        await until('又是在用网页', async () => (await said()) === '已经报名');
+        // 开着的层：点在网页里也算点旁边，在用、在指都一样。
+        const layer = () => run("document.querySelectorAll('.ca-chrome [data-layer]').length");
+        for (const on of [false, true]) {
+          await click('.ca-chrome [data-opens="name"]');
+          await until('名字那一层开着', async () => (await layer()) === 1);
+          await (on ? choose('#cta') : touch('#cta'));
+          await until('收掉了', async () => (await layer()) === 0);
+          if (!on) await pointAt();
+        }
+        await click(POINT);
+        assert.equal((await picked()).on, false, '再点那颗也是还回去');
+      },
+    },
+    {
+      id: 'rings', title: '大一圈、小一圈：描的跟着换，到整页为止；Mac 上点过网页以后上下键照样管用',
+      async run() {
+        await h.open();
+        await pointAt();
+        await choose('.card p', 0, WORDS);
+        const up = () => run(`${DESK}.pointing.get().picked.up`);
+        await click('.ca-chrome button', '大一圈');
+        await until('一圈', async () => (await up()) === 1);
+        const outer = await h.spotOf('.card', 0);
+        await until('描着那张卡片', async () => { const one = await run(`${DESK}.page.selected()`); return one && Math.abs(one.width - outer.width) < 2; });
+        await click('.ca-chrome button', '小一圈');
+        await until('回到原来那一样', async () => (await up()) === 0 && (await picked()).picked.label === '段落「营地、晚餐和篝火」');
+        if (!IOS) {
+          for (let i = 0; i < 6; i += 1) await h.key('ArrowUp');
+          await until('到整页了', async () => { const { picked: one } = await picked(); return !one.more && one.label === '整页'; });
+          await h.key('ArrowDown');
+          await until('退回一圈', async () => (await picked()).picked.more);
+        }
+      },
+    },
+    {
+      id: 'talk', title: '留一句：标题说得出是哪一处，留完还在指；标记平时藏着，点得开；全部批注里点一条带人过去',
+      async run() {
+        await h.open();
+        await pointAt();
+        await choose('.card h3', 2, WORDS);
+        await click('.ca-chrome button', '说一句');
+        await until('留话框', async () => (await field()) === '');
+        assert.match((await card()).join(), /标题「带上孩子」/);
+        await h.type('这里写几岁能来');
+        await h.shot('留话');
+        const before = h.told.length;
+        await click('button', '发给助手');
+        const [one] = await saved(1);
+        assert.deepEqual([one.text, one.where, one.sure], ['这里写几岁能来', '标题「带上孩子」', 'exact']);
+        await until('助手收到了', () => h.told.length > before);
+        assert.deepEqual([await openId(), await picked()], [null, { on: true, picked: null }], '不停在刚写的那条上，还在指');
+        await pressMark('.card h3', 2);
+        await until('标记点得开', async () => (await openId()) === one.id);
+        await until('气泡里是那句话', async () => /这里写几岁能来/.test((await card()).join()));
+        await h.key('Escape');
+        await until('先收气泡', async () => (await openId()) === null && (await picked()).on);
+        await h.key('Escape');
+        await until('再不指', async () => !(await picked()).on);
+        await pressMark('.card h3', 2);
+        await sleep(200);
+        assert.equal(await openId(), null, '不在指，标记默认藏着');
+        await click('.ca-chrome button', '显示批注标记');
+        await pressMark('.card h3', 2);
+        await until('眼睛睁开就看得见', async () => (await openId()) === one.id);
+        if (!IOS) {
+          await h.key('Escape');
+          await until('不在指，Esc 也收得了气泡', async () => (await openId()) === null);
+          await pressMark('.card h3', 2);
+          await until('再打开', async () => (await openId()) === one.id);
+        }
+        await touch('.card p', 0);
+        await until('点网页的别处也收', async () => (await openId()) === null);
+        await click('.ca-chrome button', '批注标记');
+        await inside("void scrollTo({ top: 0, behavior: 'instant' })");
+        await click('.ca-chrome [data-id="comments"]');
+        await until('全部批注', async () => (await h.each('[data-comment-row]')).length === 1);
+        assert.deepEqual(await h.each('[data-comment-row] .cds-talk-row-where'), ['标题「带上孩子」']);
+        await h.shot('全部批注');
+        await inside("void scrollTo({ top: 9999, behavior: 'instant' })");
+        await click('[data-comment-row]');
+        await until('开着那一条', async () => (await openId()) === one.id && (await card()).length > 0);
+        await until('带到眼前了', () => inside("(() => { const r = document.querySelectorAll('.card h3')[2].getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"));
+        await run(`void ${store}.setListOpen(false)`);
+      },
+    },
+    {
+      id: 'blank', title: '空处：落一个点，说是哪一节的；标记画在同样的比例处，那里来了东西就点不着原来的空处',
+      async run() {
+        const name = await h.open();
+        await pointAt();
+        await choose('#join', 0, { fx: 0.7, fy: 0.75 });
+        assert.equal((await picked()).picked.label, '「报名」这一节的空白处');
+        await sleep(200);
+        await h.shot('空处');
+        await say('这里放一张地图');
+        const [one] = await saved(1);
+        assert.equal(one.where, '「报名」这一节的空白处');
+        const press = async () => {
+          const spot = await h.spotOf('#join');
+          await sleep(200);
+          await h.press(spot.left + spot.width * 0.7, spot.top + spot.height * 0.75);
+        };
+        await press();
+        await until('标记就在那一点上', async () => (await openId()) === one.id);
+        await h.key('Escape');
+        await until('只收气泡', async () => (await openId()) === null);
+        assert.equal((await picked()).on, true, '一下只放一样');
+        await inside("void (document.getElementById('join').style.height = '700px')");
+        await press();
+        await until('高了一倍，还在同样的比例处', async () => (await openId()) === one.id);
+        await h.key('Escape');
+        await h.agent(name, '名额二十个，满了就不再收。', '名额三十个，满了就不再收。');
+        await until('改了别的字，还说得准', async () => (await threads())[0].sure === 'exact');
+      },
+    },
+    {
+      id: 'words', title: '几个字：拖着选（手指长按），贴着它们说一句；叫那几个字，中间隔着标签也不露出来',
+      async run() {
+        await h.open();
+        await pointAt();
+        const at = await h.spotOf('header p b');
+        if (IOS) await h.act({ type: 'hold', x: at.x, y: at.y });
+        else await h.act({ type: 'drag', x: at.left - 30, y: at.y, toX: at.left + at.width + 14, toY: at.y });
+        await until('选上了几个字', async () => (await picked()).picked?.words, 5000).catch((error) => { if (!IOS) throw error; });
+        const { picked: few } = await picked();
+        if (IOS && !few) return '无头的 Chrome 长按不出系统的选字，只在真机上看得到';
+        assert.match(few.words, IOS ? /./ : /周日下午回/);
+        assert.ok(!few.label.includes('<') && few.label.includes('下午'), few.label);
+        const spot = await until('贴着那几个字', () => run("(() => { const at = document.querySelector('.ca-chrome [data-id=\"say\"]')?.getBoundingClientRect(); return at?.width ? { x: at.x, y: at.y } : null; })()"));
+        assert.ok(Math.abs(spot.y - at.y) < 120 && spot.x > at.left - 220 && spot.x < at.left + 260, `${JSON.stringify([spot, at])}`);
+        await h.shot('几个字');
+        await say('改成傍晚');
+        const [one] = await saved(1);
+        assert.equal(one.where, few.label);
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        await until('开着那一条', async () => (await card()).length === 1);
+        const head = await h.spotOf('h1');
+        await h.act({ type: 'drag', x: head.left + 4, y: head.y, toX: head.left + 90, toY: head.y });
+        await until('又选了几个字，气泡收起来', async () => (await picked()).picked?.words && (await openId()) === null);
+      },
+    },
+    {
+      id: 'drawn', title: '脚本画出来的：照样指得中、留得下，气泡里另起一行说助手怎么找',
+      async run() {
+        await h.open();
+        await pointAt();
+        await choose('#list li', 1, WORDS);
+        await say('改到五点', null);
+        await until('说助手怎么找', async () => (await notes()).join() === '这是脚本画出来的，助手会照这几个字去找');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        assert.equal(one.where, '列表项「周六 16:00 搭帐篷」');
+        await pressMark('#list li', 1);
+        await until('点得开，也说着', async () => (await openId()) === one.id && (await notes()).join() === '这是脚本画出来的，助手会照这几个字去找');
+        await h.shot('脚本画的');
+      },
+    },
+  ];
+}

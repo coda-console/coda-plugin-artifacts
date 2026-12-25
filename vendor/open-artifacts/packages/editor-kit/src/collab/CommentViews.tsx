@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）、各占一行的提示（useNotes）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -514,8 +514,8 @@ export function useMentionsSpec<A>(comments: CommentsController<A>, agent: Agent
  * A message's text, with the `@names` it was sent to drawn as mentions; one a person sent to the agent without naming it
  * leads with an `@agent` tag.
  */
-function messageText(message: CommentMessage, agent: AgentBadge, flat = false): ReactNode {
-  const text = commentMarkdown(message.text, { flat, mentions: sentMentionNames(message.to, agent.name) });
+function messageText(message: CommentMessage, agent: AgentBadge, link?: (href: string) => void, flat = false): ReactNode {
+  const text = commentMarkdown(message.text, { flat, link, mentions: sentMentionNames(message.to, agent.name) });
   if (!leadsWithAgent(message, agent.name)) return text;
   return (
     <>
@@ -1065,6 +1065,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   const resolved = thread.status === 'resolved';
   const note = comments.stateNote(state ?? comments.stateOf(comments.anchorOf(thread)));
   const saidLine = comments.adapter.useSaidNote?.(thread) ?? null;
+  const notes = comments.adapter.useNotes?.(thread) ?? [];
   const titles = comments.adapter.useTitles?.();
   const line = threadLine(thread, {
     unsent: unsentThreads([thread], handoutReady, comments.canSendThread).length > 0,
@@ -1115,11 +1116,11 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
         <div data-cds-part="comment" data-by-agent={byAgent || undefined} className="cds-talk-message">
           <span className="cds-talk-who">{authorName(message, agent)}</span>
           <div className="min-w-0">
-            {editing ?? <div className="cds-talk-text">{messageText(message, agent)}</div>}
+            {editing ?? <div className="cds-talk-text">{messageText(message, agent, comments.adapter.openLink)}</div>}
             <div className="cds-talk-meta">
               <span data-cds-part="timestamp">{commentTime(message.at)}</span>
               {first && note ? <span data-cds-part="footnote">{note}</span> : null}
-              {!editing && comments.canEdit(message.author) ? (
+              {!editing && comments.canEdit(message) ? (
                 <button type="button" className="cds-talk-link" data-comment-edit="" onClick={() => comments.store.getState().setEditing({ thread: thread.id, message: message.id })}>
                   编辑
                 </button>
@@ -1168,6 +1169,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
             <span>{saidLine.after}</span>
           </div>
         ) : null}
+        {notes.map((one) => <div key={one} className="cds-talk-said" data-comment-note="">{one}</div>)}
         </>
       }
       reply={

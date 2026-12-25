@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：多导出认链接的一处。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@openartifactsai/protocol`: the typed contracts of Open Artifacts.
  *
@@ -49,6 +50,7 @@ export * from './harness.ts';
 export * from './type-server.ts';
 export * from './wake.ts';
 export * from './link.ts';
+export * from './link-target.ts';
 export * from './share.ts';
 export * from './sites.ts';
 export * from './claude-link.ts';

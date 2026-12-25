@@ -17,6 +17,8 @@
  */
 
 import { maybeSession } from '../services/session.ts';
+import { followLink } from '@openartifactsai/protocol';
+import { linkFolder } from '@openartifactsai/editor-kit';
 import {
   ARTIFACT_ADDRESS_PREFIX,
   artifactAddressOfUrl,
@@ -73,7 +75,8 @@ export function storedLinkOf(text: string, here: string | undefined = thisBoardI
 /**
  * The URL a board link opens: artifacts under the Shell's origin (or this
  * page's origin when the page is not framed) at the place the link names,
- * an element of this board on this board's page, web links as they are.
+ * an element of this board on this board's page, web, `coda://`, mail and
+ * file links as they are.
  * `undefined` for links the board does not open.
  */
 export function boardLinkTarget(href: string, shellOrigin?: string | null, pageOrigin?: string, here: string | undefined = thisBoardId()): string | undefined {
@@ -85,7 +88,11 @@ export function boardLinkTarget(href: string, shellOrigin?: string | null, pageO
     return here !== undefined && origin ? `${origin}/a/${encodeURIComponent(here)}${elementAnchor(anchored)}` : elementAnchor(anchored);
   }
   const parts = artifactAddressParts(normalized);
-  if (parts === undefined) return /^https?:\/\//i.test(normalized) ? normalized : undefined;
+  if (parts === undefined) {
+    if (/^https?:\/\//i.test(normalized)) return normalized;
+    // `coda://`, `mailto:` or a file: as written, when it can be followed from this board's folder.
+    return followLink(normalized, linkFolder(maybeSession()?.links)) === undefined ? undefined : normalized;
+  }
   return `${artifactOrigin(shellOrigin, pageOrigin)}/a/${encodeURIComponent(parts.artifact)}${parts.place ?? ''}`;
 }
 

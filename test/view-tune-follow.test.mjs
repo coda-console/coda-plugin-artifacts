@@ -2,7 +2,7 @@
 // 用一个假格式单测共用的面板（editor-kit/src/proposals.ts）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { onlyReached } from '../plugin/lib/proposal/reach.mjs';
+import { leavesOut, onlyReached } from '../plugin/lib/proposal/reach.mjs';
 import { otherValues } from '../plugin/lib/proposal/schema.mjs';
 import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
@@ -28,13 +28,16 @@ function setup({ follow, start, controls = sliders, params = { gap: 10, size: 20
     only: (now, own, probes) => {
       const params = { ...now.params };
       for (const key of Object.keys(own.params)) if (probes.some((probe) => probe.params[key] !== own.params[key])) params[key] = own.params[key];
-      return { params };
+      return { changes: { params }, left: false };
     },
     release() {},
     ...(work && {
       others: (_id, control, inputs, rest) => otherValues(proposal, control, inputs, rest),
       compute: async (_id, inputs, over) => ({ changes: { params: { ...over.docs.params, ...work(inputs) } }, skippedLocked: 0 }),
-      only: onlyReached,
+      only: async (now, own, probes) => {
+        const changes = onlyReached(now, own, probes);
+        return { changes, left: leavesOut(now, own, changes) };
+      },
     }),
   };
   const format = {
@@ -95,9 +98,9 @@ test('格式一个也不认得、又没带 start：照老样子，不跟', async
   assert.equal(page.panel.state.measured, undefined);
 });
 
-test('随机：拨出来的变化一处不丢（几个控件合着管一处也一样），拨过的控件管不着的地方一处不动', async () => {
+test('随机：拨出来的变化一处不丢（几个控件合着管一处也一样），拨过的控件管不着的地方一处不动；没人选的取值算不出来、又落下了什么才说一句', async () => {
   const seen = new Set();
-  for (let seed = 1; seed <= 100; seed += 1) {
+  for (let seed = 1; seed <= 200; seed += 1) {
     const { int, pick } = random(seed);
     const controls = Array.from({ length: 3 + int(3) }, (_, n) => {
       const values = ['一', '二', '三'].slice(0, 2 + int(2));
@@ -114,31 +117,51 @@ test('随机：拨出来的变化一处不丢（几个控件合着管一处也�
         return forms.get(at);
       } };
     });
-    const work = (inputs) => Object.fromEntries(places.map(({ name, write }) => [name, write(inputs)]));
+    const written = (inputs) => Object.fromEntries(places.map(({ name, write }) => [name, write(inputs)]));
+    // 有的几组取值算不出来。人选的、停着的那两组除外（那两组算不出来就整个不画，另有用例）。
+    const bad = new Map();
+    let failed = []; // 这一轮里算不出来的
+    const work = (at) => {
+      const key = ids.map((id) => at[id]).join();
+      if (key === ids.map((id) => inputs[id]).join()) failed = [];
+      else if (key !== ids.map((id) => start[id]).join()) {
+        if (!bad.has(key)) bad.set(key, int(100) < 30);
+        if (bad.get(key)) {
+          failed.push(key);
+          throw new Error('这几样不能一起');
+        }
+      }
+      return written(at);
+    };
     const start = Object.fromEntries(controls.map(({ id, options }) => [id, pick(options).value]));
     // 有的地方人手改过，和控件停着的样子对不上。
-    const now = Object.fromEntries(Object.entries(work(start)).map(([name, value]) => [name, int(100) < 30 ? '手改的' : value]));
+    const now = Object.fromEntries(Object.entries(written(start)).map(([name, value]) => [name, int(100) < 30 ? '手改的' : value]));
+    const inputs = { ...start };
     const page = setup({ controls, start, params: now, work });
     await waitFor(() => page.panel.state.measured, '停在现在');
     const moved = ids.slice(1).filter(() => int(100) < 60);
-    const inputs = { ...start };
     for (const id of moved) {
       inputs[id] = pick(controls.find((one) => one.id === id).options.filter(({ value }) => value !== start[id])).value;
       page.move(id, inputs[id]);
     }
     await waitFor(() => !page.panel.running, '算完');
     const got = page.shown.at(-1) ?? now;
-    const [own, still] = [work(inputs), work(start)];
+    const [own, still] = [written(inputs), written(start)];
+    const left = moved.length > 0 && places.some(({ name }) => got[name] !== own[name]);
+    assert.equal(page.panel.state.vague, failed.length > 0 && left, `种子 ${seed}：算不出来 ${failed.join('、') || '没有'}，落下 ${left}`);
+    seen.add(`${failed.length > 0 ? '有算不出来的' : '都算得出来'}，${left ? '落下了' : '没落下'}`);
     for (const { name, by } of places) {
       const what = `种子 ${seed} ${name}（归 ${by.join('、') || '谁也不管'}；拨了 ${moved.join('、')}）`;
       if (own[name] !== still[name]) {
         assert.equal(got[name], own[name], `${what}：拨出来的变化`);
-        if (by.filter((id) => moved.includes(id)).length > 1 && by.every((id) => !moved.includes(id) || work({ ...inputs, [id]: start[id] })[name] === own[name])) seen.add('单放回哪一个都看不出来');
+        if (by.filter((id) => moved.includes(id)).length > 1 && by.every((id) => !moved.includes(id) || written({ ...inputs, [id]: start[id] })[name] === own[name])) seen.add('单放回哪一个都看不出来');
       } else if (!by.some((id) => moved.includes(id))) {
         assert.equal(got[name], now[name], `${what}：不归拨过的控件`);
         if (own[name] !== now[name]) seen.add('没拨过的控件照算会盖掉手改的');
       } else assert.ok([own[name], now[name]].includes(got[name]), what);
     }
   }
-  assert.deepEqual([...seen].sort(), ['单放回哪一个都看不出来', '没拨过的控件照算会盖掉手改的']);
+  assert.deepEqual([...seen].sort(), [
+    '单放回哪一个都看不出来', '有算不出来的，没落下', '有算不出来的，落下了', '没拨过的控件照算会盖掉手改的', '都算得出来，没落下', '都算得出来，落下了',
+  ].sort());
 });

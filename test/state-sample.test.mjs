@@ -90,7 +90,11 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   const before = await durable(env.state, env.id);
   assert.deepEqual(Object.fromEntries(Object.entries(before).map(([name, hash]) => [`state/files/${OLD}/${name}`, hash])),
     Object.fromEntries(Object.entries(manifest.files).filter(([name]) => name.startsWith(`state/files/${OLD}/`) && !name.endsWith('/meta.json'))), '复制和换位置字段之后，除 meta.json 外和样本一致');
-  const actual = asJson(await readAll(env));
+  const read = asJson(await readAll(env));
+  // 给视图的批注现在另带 `sent`（照账算出来、不存），当时的回答里没有：去掉再比，另外核一下旧数据里送到过的话认得出。
+  let marked = 0;
+  const actual = JSON.parse(JSON.stringify(read), (key, value) => (key === 'sent' && value === true ? void (marked += 1) : value));
+  assert.ok(marked > 0, '旧版本发给过助手的话算作到过');
   for (const key of Object.keys(expected.read)) await t.test(key, () => assert.deepStrictEqual(actual[key], expected.read[key]));
   assert.deepEqual(Object.keys(actual), Object.keys(expected.read), '调用清单没有多出或少掉');
   assert.deepEqual(await durable(env.state, env.id), before, '只读的调用没有改 ops.jsonl、快照、blob、批注、投递记录');

@@ -58,7 +58,9 @@ function renderChecks(list, checks) {
 }
 
 /**
- * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）。回答：
+ * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）；
+ * `trail`：点链接换过来的那一串（trail.mjs）；`nativeBack`：返回由客户端画。回答：
+ * - follow(path, fragment)、back(steps)：点链接换到另一个文件、退回去（back 没得退回答 false）；
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
  * - setFile(path, id)：打开文件后记下路径和编号，经 file 能力交给外框，顺便问一次最近改过的几个；
  * - setSessions(load)：load() 取 /sessions 的回答 { sessions, listed, reason }，现在取一次，之后视图重新可见时再取；
@@ -71,7 +73,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {} }) {
+export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -139,15 +141,24 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   };
   const open = (path) => switchTo({ path });
   const browse = () => switchTo({ home: true });
+  // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
+  const follow = (path, fragment) => switchTo({ path, via: { kind: 'follow', from: { path: filename, name: format?.nameOf(filename, title) ?? filename }, fragment } });
+  const back = (steps) => {
+    const to = trail?.back(steps);
+    if (to) switchTo(to);
+    return Boolean(to);
+  };
   let facts = { name: '', path: '', recent: [], open, browse };
   let published = '';
   function publish() {
     const problem = problemNow();
     const next = { name: filename ? format?.nameOf(filename, title) ?? filename : '', path: filename };
-    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent]);
+    // 有原生返回的（iPhone）由客户端画，别处在名字前面放 ‹。
+    const from = filename && !nativeBack ? trail?.top() : undefined;
+    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), recent, open, browse };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -444,6 +455,8 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
 
   return {
     switchTo,
+    follow,
+    back,
     showNotice,
     setFormat(next) {
       format = next;
