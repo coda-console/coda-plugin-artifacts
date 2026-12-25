@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 项目检查（加入挂点 check）：开发流程每一块审查前、PR 评审前对一个提交跑一遍，没通过就让调用它的运行失败。
      依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、测试台默认跑法、测试台 iPhone 尺寸跑法（--ios）、文档测试台、「全部文件」这一页的测试台。每步各自检出这个提交。
+     单测每条用例最多三分钟（自己写了时限的照自己的），到了就报出是哪一条；它留着没关的东西会让进程不退，所以跑完就强制退出。
      测试台要本机的 Google Chrome（/Applications 下，或环境变量 CHROME_PATH），所以测试台那几步写 coda:runsOn="darwin"。
      两次测试台共用一个浏览器数据目录（.cache/harness/chrome-profile），所以必须串行，不能并行。
      测试台的时限按软件渲染、机器忙时也够来给，约是 2026-12-25 量的三倍（同时还跑着别的测试台，负载 8～18）：默认跑法 11 分半，iPhone 尺寸 12 分半，文档两遍共 22 分，「全部文件」不到 10 秒。 -->
@@ -13,7 +14,7 @@
     <startEvent id="start" />
     <sequenceFlow id="to-unit" sourceRef="start" targetRef="unit" />
     <scriptTask id="unit" name="单元测试" scriptFormat="bash" coda:timeout="15">
-      <script>node --test 'test/*.test.mjs'</script>
+      <script>node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'</script>
     </scriptTask>
     <sequenceFlow id="to-plugin" sourceRef="unit" targetRef="plugin" />
     <scriptTask id="plugin" name="插件检查" scriptFormat="bash" coda:timeout="5">
