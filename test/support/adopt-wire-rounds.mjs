@@ -86,7 +86,7 @@ export async function wireRound(t, seed) {
     async adopt() {
       if (adopting) return;
       const times = 1 + random(5);
-      await one.turn(times);
+      await one.turn(times, { patient: false });
       if (!one.panel().shown || Object.keys(one.effect() ?? {}).length === 0) return;
       say(`采纳 ${times}`);
       const run = { times, done: false };

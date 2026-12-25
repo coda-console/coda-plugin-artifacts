@@ -196,8 +196,7 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older, answered 
           await sleep(400);
           await picture(0);
           const at = await blank();
-          await h.touch('touchStart', [{ x: at.x, y: at.y }]);
-          await h.touch('touchEnd', []);
+          await fingerTap(h, at.x, at.y);
           await until(`${name}：点空处出来了`, async () => !(await away()), 3000);
           await sleep(300);
         }
@@ -442,10 +441,9 @@ export async function drag(h, x, y, dx, dy, lift = true) {
   if (lift) await h.touch('touchEnd', []);
 }
 
-/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。 */
+/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。按下、抬起连着发：等按下的回执再抬，机器忙时就成了按住不放。 */
 export async function fingerTap(h, x, y) {
-  await h.touch('touchStart', [{ x, y }]);
-  await h.touch('touchEnd', []);
+  await Promise.all([h.touch('touchStart', [{ x, y }]), h.touch('touchEnd', [])]);
 }
 
 export const away = (h) => h.ev(`Boolean(document.querySelector('.ca-chrome.cc-away'))`);
@@ -1111,8 +1109,7 @@ export async function boardChromeSteps(harness) {
     const board = { x: element.x + (p.x - rect.x) / zoom, y: element.y + (p.y - rect.y) / zoom };
     const size = { w: Math.round(200 / zoom), h: Math.round(200 / zoom) };
     const tap = async (at = p) => {
-      await h.touch('touchStart', [{ x: at.x, y: at.y }]);
-      await h.touch('touchEnd', []);
+      await fingerTap(h, at.x, at.y);
       await sleep(600);
     };
     await write([{ op: 'set', path: 'elements/tucksection', data: { type: 'container', x: Math.round(board.x - size.w / 2), y: Math.round(board.y - size.h / 2), ...size, color: 'blue', text: '分区' } }]);

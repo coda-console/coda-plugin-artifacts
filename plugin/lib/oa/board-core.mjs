@@ -4735,10 +4735,12 @@ function bootScript({ gift, hand } = {}) {
   return `(function(){'use strict';
 ${hand ? "var hear=function(){};" : ""}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
 if(typeof given!=='object'||!given)given={};
-var apply=Reflect.apply,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get,bare=Object.setPrototypeOf,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
+var apply=Reflect.apply,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get,bare=Object.setPrototypeOf,later=setTimeout,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
 function tell(message){try{apply(send,port,[message]);}catch(e){}}
 var keys=given.keys===true,entered=!keys,hold=Event.prototype.preventDefault,halt=Event.prototype.stopImmediatePropagation;
-port.onmessage=function(event){var data=apply(read,event,[]);if(!data)return;bare(data,null);if(typeof data.ping==='number'){if(data.ping>=0||here())tell({kind:'echo',n:data.ping});}else if(keys&&typeof data.enter==='boolean')entered=data.enter;${hand ? "else if('inside' in data)hear(data.inside);" : ""}};
+// 这里头不能叫到网页的代码，也不能改页面：回调一完浏览器先跑微任务，那时 window.event 还是口子的事件。心跳、进出当场办，别的都等出去了再说。
+port.onmessage=function(event){var data=apply(read,event,[]);if(!data)return;bare(data,null);if(data.ping>=0)tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=!keys||data.enter;else later(function(){told(data);},0);};
+function told(data){if(typeof data.ping==='number'){if(here())tell({kind:'echo',n:data.ping});}${hand ? "else if('inside' in data)hear(data.inside);" : ""}}
 parent.postMessage({boardEmbed:'port',n:given.n},'*',[channel.port2]);
 // 挂在页面上的都经 on 记一份：网页载入完又 document.open、document.write 会把它们全清掉，清了就当场挂回来，赶在新写进来的脚本之前。
 var listen=addEventListener,hung=[];function on(type,hear,capture){hung.push([type,hear,capture]);apply(listen,window,[type,hear,capture]);}

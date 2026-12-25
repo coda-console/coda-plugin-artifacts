@@ -156,8 +156,8 @@ export async function setup() {
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 按时间等条件成立（条件可以是 async）。 */
-export async function waitFor(predicate, what = '条件', timeout = 5000) {
+/** 按时间等条件成立（条件可以是 async）。时限只管「真的等不来」：一成立就走；机器忙时平常零点几秒的事要好几秒，给得宽。 */
+export async function waitFor(predicate, what = '条件', timeout = 20_000) {
   const deadline = Date.now() + timeout;
   while (!(await predicate())) {
     if (Date.now() > deadline) throw new Error(`等待超时：${what}`);
