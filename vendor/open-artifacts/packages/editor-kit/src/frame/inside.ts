@@ -573,8 +573,9 @@ export function inside(line: InsideLine): void {
       const { x, y, el } = press;
       press = null;
       freeing = later(freed, 600); // 有的浏览器不再补点击
-      if (isConnected(el) && Math.hypot(pointer.clientX - x, pointer.clientY - y) <= TAP) {
-        const found = pick(el, x, y);
+      if (Math.hypot(pointer.clientX - x, pointer.clientY - y) <= TAP) {
+        const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
+        const found = under && pick(under, x, y);
         if (found) {
           const at = describe(found);
           point(false);
