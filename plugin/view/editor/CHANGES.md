@@ -8,22 +8,6 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-25：焦点——人看着哪、选着什么报给助手，助手指着的几处画出来
-
-路径相对 `packages/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `runtime/src/capabilities.ts` | 新增 `FocusCapability` 和 `Sight`、`PointedSpot`；能力表多一项 `focus`。 |
-| `editor-kit/src/focus/`（新增）、`editor-kit/package.json` | 助手指着的几处怎么画，不认识格式：`pointed.ts` 画圈、贴着的一小句、边上能点的几条，点别处收掉；`place.ts` 算摆在哪（避开浮着的东西、正打字的那一行；边上那一条沿边放不下时往里让一行）；`styles.ts` 样式。编辑器只交一份 `PointSurface`。包多一个出口 `./focus`。 |
-| `whiteboard-editor/src/collab/focus.ts`（新增）、`collab/index.ts`、`services/session.ts`、`styles.css` | 白板接上两半：眼前的范围和元素、选中的元素或格子或几个字；指着的元素画圈，两头都连着东西的箭头按画出来的那条线算。看旧版本、套着面板的效果时不画。 |
-| `whiteboard-editor/src/services/keyboard.ts` | Esc 没有别的可退时收掉助手指着的。 |
-| `markdown-editor/src/pointing.ts`（新增）、`document.tsx`、`main.ts`、`styles.css` | 文档接上两半：露着第几行、选着哪段字；指着的字加底色，跟着正文走，组字时先不动标记。 |
-| `markdown-editor/src/{sheet,preview,old-view}.ts` | 两种看法各加：标几段字、一段末尾的空处、露着第几行到第几行；旧版本也说露着哪几行。 |
-| `markdown-editor/src/{tune.tsx,tuning.ts}` | 套着哪块面板的效果时带上它的标题。 |
-| `whiteboard-editor/src/collab/{flash-who,flash}.ts`（新增）、`collab/{index,focus}.ts`、`styles.css`、`runtime/src/capabilities.ts` | 助手刚改过的元素外圈闪一道细的，3.2 秒淡掉，和文档「刚改过的行」一样长。只认助手的、正在发生的改动：没连上时错过、现在补来的由宿主标上 `missed`，不闪。正指着的、手里拖着和打着字的让开；看旧版本、套着面板的效果时不闪。一起改的画成一条路径，只画眼前的。 |
-| `markdown-editor/src/{marks,changes,editor}.ts`、`document.tsx`、`runtime/src/capabilities.ts` | 文档「刚改过的行」也只亮正在发生的：没连上时错过、现在补来的由宿主标上 `missed`，不亮；看着旧版本时改到的不亮，正亮着就去看旧版本的当场灭，回来都不再亮。 |
-
 ## 2026-12-25：网页放进客户端的隔离框里跑，这一套抽成一个包
 
 路径相对 `packages/`。
@@ -908,7 +892,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。它等着再交时不发新的批，之后的改动排在它后面（`flush` 有新改动在等时马上再交它，新的批紧跟着交给传输层；`retry` 也催）。要求传输层按交来的先后发：一批没送成时，跟在它后面、还没发的几批以带 `held` 的错误交回，引擎并回待发。一个请求都没发出去的批（停了同步、排队时就过了时限、不让发了；传输层在错误上标 `neverSent`）不算结果不明，同样拆回待发，改回去就抵掉。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
+| `live-store/src/engine.ts` | 一批写以 `unavailable` 失败（没收到回答，可能已经写进去了）时，这一批仍算在途，隔一阵原样再交（`transport.write` 的 `again`），直到有说到这批写本身的答复（成功、`invalid`、`not_found` 等；忙 `resource_exhausted` 不算）。它等着再交时不发新的批，之后的改动排在它后面（`flush` 有新改动在等时马上再交它，新的批紧跟着交给传输层；`retry` 也催）。要求传输层按交来的先后发：一批没送成时，跟在它后面、还没发的几批以带 `held` 的错误交回，引擎并回待发。传输层说确定没写进去的批（一个请求都没发出去，或路上被明确挡下；在错误上标 `notWritten`）不算结果不明，同样拆回待发，改回去就抵掉，不拦别的改动。原来是拆回待发、和攒着的并起来重算成新的一批：撤销在途时按了重做会算成“没有要写的”；已经写进去的那批会再写一遍，盖掉别人之后的改动。见仓库的 `test/view-adopt-wire-random.test.mjs`、`test/view-abandoned-same-field.test.mjs`。 |
 | `live-store/src/transport.ts`、`runtime/src/capabilities.ts` | `write` 加第二个参数 `again`：这个数组交过、没有答复；能认出来的存储不能写两遍。 |
 | `whiteboard-editor/src/services/sync.ts` | 把 `again` 传给 `db.write`。 |
 
@@ -935,3 +919,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `ui/src/toast-fit.ts`、`ui/src/layout.tsx` | 提示条限高要看尺寸变化，改成下一帧才开始看（`watchSizes`）。原来组件库在自己的尺寸回调里量完提示条当场重画，限高的钩子跟着在回调里重跑、开始看新元素，浏览器这一帧派不到，报尺寸观察循环。客户端里视图的来源不透明，这一条只剩「Script error.」，错误收集器滤不掉，诊断里记成「未捕获的错误」。 |
 | `markdown-editor/src/card-height.ts`（新增）、`RemarksView.tsx` | 手机上批注气泡长高时同样会报一次：量到高度的回调里正文马上改让出的地方，层级更浅的正文这一帧派不到。改成下一帧再告诉正文（头一次仍当场告诉）。 |
+
+## 2026-12-25：没有返回箭头时，左上名字的左边不再只剩 2px
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | 名字紧贴返回箭头的那条规则只在箭头露着时生效（箭头收着时还在节点里，原来照样命中）。 |

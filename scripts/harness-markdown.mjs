@@ -256,6 +256,9 @@ async function caret(found) {
     if (end < wanted.length) throw new Error('正文里没有「' + wanted + '」');
     const n = starts.findLastIndex((from) => from < end);
     getSelection().collapse(nodes[n], end - starts[n]);
+    // 当场让编辑器读到，不等浏览器晚一步才发的 selectionchange：正文刚拿回焦点时，中间来一次别处的刷新（批注存好了、别人改了），
+    // 编辑器会把原来的选区写回去，接着打的字就顶掉那时选着的几个字。
+    document.dispatchEvent(new Event('selectionchange'));
   })()`);
   await sleep(30);
 }
@@ -4476,7 +4479,8 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   await say();
   await write('写到一半');
   // 存底隔几十毫秒一次，关页面是硬关（不走 pagehide）：等存全了再关
-  const saved = (text) => ev(`(window.coda.getState()?.words ?? []).some((one) => one.text.includes(${JSON.stringify(text)}))`);
+  // 看宿主手里的那一格，不看页面里的：页面自己记上了，发给宿主的那条消息可能还没到，这时硬关就丢了最后几个字
+  const saved = async (text) => (kept?.words ?? []).some((one) => one.text.includes(text));
   await until('存下了', () => saved('写到一半'));
   const words = () => each('[data-comment-card] textarea', '(node) => node.value');
   const parked = async () => (await markIds()).includes('parked');
