@@ -998,6 +998,36 @@ export interface LinksCapability {
   open(url: string): Promise<void>;
 }
 
+/** One of the places the agent points at, in the shape of a comment thread's own fields. */
+export interface PointedSpot {
+  anchor: string;
+  label: string;
+  location: JsonRecord;
+}
+
+/** What the person has in front of them, in the editor's own terms (the module's format adapter reads it). */
+export interface Sight {
+  /** The part of the artifact in view. */
+  seeing: JsonRecord | null;
+  /** What is selected, shaped as a comment's `location`. */
+  selected: JsonRecord | null;
+  /** An old version is looked at: which one, or `true` when it is not known. */
+  old?: number | true;
+  /** The title of the panel whose effect is on the page. */
+  trying?: string;
+}
+
+/** Coda Artifacts: what the person looks at, told to the agent when it asks; and the places the agent points at. */
+export interface FocusCapability {
+  /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame. */
+  watch(look: () => Sight | null): { moved(): void; stop(): void };
+  /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
+  point(): { id: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  onChange(listener: () => void): () => void;
+  /** The person put the pointing `id` away; it goes in every page. */
+  clear(id: string): void;
+}
+
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
 export interface TextCapability {
   readonly tools: TextTools;
@@ -1627,6 +1657,8 @@ export interface CapabilityMap {
   words: TextTools;
   /** Coda Artifacts: web addresses open in the system's browser. */
   links: LinksCapability;
+  /** Coda Artifacts: what the person looks at, and what the agent points at. */
+  focus: FocusCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

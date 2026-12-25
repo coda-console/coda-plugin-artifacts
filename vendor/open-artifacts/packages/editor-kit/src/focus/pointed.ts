@@ -1,0 +1,302 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 把助手指着的几处画出来，和格式无关：圈（或由编辑器自己标字）、贴着的一小句、看不见的那几处在哪边、点别处和 Esc 收掉。
+ * 编辑器只交一份 {@link PointSurface}：每一处画在哪、怎么过去、什么时候别画。
+ *
+ * - 只画，不抢焦点、不挪画面；那一小句按不到，点得到的只有边上那一条。
+ * - 助手写的那句只当文字放进去（`textContent`）。
+ * - 画面动了调 `moved()`：圈和那句当场跟着，摆在哪边下一帧再定。
+ */
+import type { FocusCapability, PointedSpot } from '@openartifactsai/runtime';
+import type { Rect } from '../chrome/index.ts';
+import { edgeAt, isSeen, RING_GAP, sayAt, sideOf, type SayPlace, type Side } from './place.ts';
+import { POINTED_CSS } from './styles.ts';
+
+export interface PointSurface {
+  /** 露着内容的那一块：滚的是它，或白板的画布。四边被外框压住多少从它的 `--ca-covered-*` 读。 */
+  frame(): HTMLElement;
+  /**
+   * 放在哪个元素里。`near`：圈和那一小句，`edge`：边上那几条。`edge` 是盖着内容的一整块；两样给同一个的，内容动了由 `moved()` 跟着挪；
+   * `near` 另给一个的，那一个自己跟着内容滚（从内容左上角起、高是 0 的一条）。
+   */
+  layer(): { near: HTMLElement; edge: HTMLElement };
+  /** 第 `n` 处现在画在哪（页面坐标，滚出去的也说）；认不出、没画出来回答 `null`。 */
+  box(spot: PointedSpot, n: number): Rect | null;
+  /** 自己标（文档给字加底色），这里就不画圈；`null` 收起。指着的换了、收了才叫。 */
+  paint?(spots: readonly PointedSpot[] | null): void;
+  /** 那一段末尾空着的地方，从哪里起、有多宽多高；没有回答 `null`。 */
+  tail?(spot: PointedSpot, n: number): Rect | null;
+  /** 正打字的那一行或那一格：那句话别压住它。 */
+  typing?(): Rect | null;
+  /** 带人去那一处。 */
+  go(spot: PointedSpot, n: number): void;
+  /** 上下是一行行的字（文档）：看不见的只分上下，那句话先往下贴。 */
+  vertical?: boolean;
+  /** 现在别画：看着旧版本、正套着面板的效果。变了要叫 `moved()`。 */
+  hidden(): boolean;
+}
+
+export interface Pointed {
+  /** 画面动了（滚、缩放、内容变了、开始打字）。可以每帧调。 */
+  moved(): void;
+  /** Esc 轮到它了：收掉，回答有没有。 */
+  dismiss(): boolean;
+  stop(): void;
+}
+
+const ARROW: Record<Side, string> = { up: '↑', down: '↓', left: '←', right: '→' };
+const WHERE: Record<Side, string> = { up: '上面', down: '下面', left: '左边', right: '右边' };
+/** 按下到抬起挪了不到这么多像素、没按太久，算点一下。 */
+const TAP = 6;
+const LONG_MS = 500;
+const SETTLE_MS = 250;
+/** 放在段末空处时离字多远。 */
+const TAIL_GAP = 8;
+
+/** 边上那一条写什么。`say` 只在那几处全看不见时有；`total` 是一共几处。 */
+export function edgeWords(side: Side, count: number, { say, from, total, all }: { say: string | null; from: string | null; total: number; all: boolean }): string {
+  const words = !all ? `还有 ${count} 处` : `${from === null ? '' : `「${from}」`}${say ?? `助手指的在${WHERE[side]}`}${total > 1 ? `（共 ${total} 处）` : ''}`;
+  return side === 'right' ? `${words} →` : `${ARROW[side]} ${words}`;
+}
+
+const rectOf = (node: Element): Rect => {
+  const { left, top, width, height } = node.getBoundingClientRect();
+  return { x: left, y: top, w: width, h: height };
+};
+
+/** 露着、没被外框和键盘压住的那一块。 */
+function clearOf(frame: HTMLElement): Rect {
+  const box = rectOf(frame);
+  const style = getComputedStyle(frame);
+  const covered = (edge: string): number => parseFloat(style.getPropertyValue(`--ca-covered-${edge}`)) || 0;
+  const seen = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
+  const [x, y] = [box.x + covered('left'), box.y + covered('top')];
+  return { x, y, w: box.x + box.w - covered('right') - x, h: Math.min(box.y + box.h, seen) - covered('bottom') - y };
+}
+
+/** 批注气泡画在这几层的影子树里。 */
+const CARDS = '[data-comment-layer], [data-comments-layer], [data-md-cards]';
+/** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注气泡。 */
+const floats = (): Rect[] =>
+  [...document.querySelectorAll('.ca-chrome > :not(style)'), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card]') ?? [])])]
+    .map(rectOf).filter(({ w, h }) => w > 1 && h > 1);
+
+export function createPointed(focus: FocusCapability, surface: PointSurface): Pointed {
+  const style = document.createElement('style');
+  style.textContent = POINTED_CSS;
+  document.head.append(style);
+  /** 圈和那句话；边上那几条总在盖着内容的一整块里。 */
+  const near = document.createElement('div');
+  const edge = document.createElement('div');
+  edge.className = 'ca-pointed ca-point-edges';
+  for (const node of [near, edge]) node.dataset['caPointed'] = '';
+  const say = document.createElement('div');
+  say.className = 'ca-point-say';
+  say.setAttribute('role', 'status');
+  let point: ReturnType<FocusCapability['point']> = null;
+  let drawn = false; // 现在画着没有
+  let loose = false; // 圈和那句话自己跟着内容滚
+  let rings: HTMLElement[] = [];
+  let chips = new Map<Side, HTMLButtonElement>();
+  let frame = 0;
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  /** 那句话贴着的是第几处、离它多远：画面一动先照这个跟着。 */
+  let held: { n: number; dx: number; dy: number } | null = null;
+
+  const put = (node: HTMLElement, { x, y }: SayPlace, origin: Rect): void => {
+    const next = `translate(${Math.round(x - origin.x)}px, ${Math.round(y - origin.y)}px)`;
+    if (node.style.transform !== next) node.style.transform = next;
+  };
+  const boxes = (): (Rect | null)[] => point!.spots.map((spot, n) => surface.box(spot, n));
+  const follow = (all: readonly (Rect | null)[], origin: Rect): void => {
+    rings.forEach((ring, n) => {
+      const box = all[n];
+      ring.hidden = !box;
+      if (!box) return;
+      put(ring, { x: box.x - RING_GAP, y: box.y - RING_GAP }, origin);
+      ring.style.width = `${Math.round(box.w + 2 * RING_GAP)}px`;
+      ring.style.height = `${Math.round(box.h + 2 * RING_GAP)}px`;
+    });
+    const box = held && all[held.n];
+    if (held && box) put(say, { x: box.x + held.dx, y: box.y + held.dy }, origin);
+  };
+
+  const erase = (): void => {
+    cancelAnimationFrame(frame);
+    clearTimeout(settle);
+    frame = 0;
+    if (!drawn) return;
+    drawn = false;
+    held = null;
+    surface.paint?.(null);
+    near.remove();
+    edge.remove();
+    rings = [];
+    chips = new Map();
+    near.replaceChildren();
+    edge.replaceChildren();
+    watchChrome.disconnect();
+    sizes.disconnect();
+  };
+
+  /** 摆一遍：先跟上位置，再定那句话贴哪边、看不见的说在哪边。 */
+  const place = (): void => {
+    frame = 0;
+    if (!point || !drawn) return;
+    const host = surface.layer();
+    loose = host.near !== host.edge;
+    if (near.parentElement !== host.near) host.near.append(near);
+    if (edge.parentElement !== host.edge) host.edge.append(edge);
+    near.className = loose ? 'ca-pointed ca-loose' : 'ca-pointed';
+    const all = boxes();
+    const clear = clearOf(surface.frame());
+    const origin = rectOf(near);
+    const seen = all.map((box) => box !== null && isSeen(box, clear));
+    const first = seen.indexOf(true);
+    const typing = surface.typing?.() ?? null;
+    const avoid = [...floats(), ...(typing ? [typing] : [])];
+    const words = point.say ?? (point.from === null ? null : '指着这里');
+
+    const box = all[first];
+    say.hidden = !box || words === null;
+    held = null;
+    if (box && words !== null) {
+      const { width: w, height: h } = say.getBoundingClientRect();
+      const tail = surface.tail?.(point.spots[first]!, first);
+      const at = sayAt({
+        box, size: { w, h }, clear, avoid,
+        others: all.filter((one, n): one is Rect => one !== null && n !== first && seen[n]!),
+        tail: tail && tail.w >= w + TAIL_GAP ? { x: tail.x + TAIL_GAP, y: tail.y + (tail.h - h) / 2 } : null,
+        below: surface.vertical,
+      });
+      held = { n: first, dx: at.x - box.x, dy: at.y - box.y };
+    }
+    follow(all, origin);
+
+    // 看不见的那几处各在哪边。
+    const away = new Map<Side, { n: number; box: Rect }[]>();
+    all.forEach((one, n) => {
+      if (!one || seen[n]) return;
+      const side = sideOf(one, clear, surface.vertical);
+      away.set(side, [...(away.get(side) ?? []), { n, box: one }]);
+    });
+    const home = first < 0 ? [...away].find(([, list]) => list.some(({ n }) => n === all.findIndex((one) => one !== null)))?.[0] : undefined;
+    for (const [side, chip] of chips) {
+      if (away.has(side)) continue;
+      chip.remove();
+      chips.delete(side);
+    }
+    const ground = rectOf(edge);
+    for (const [side, list] of away) {
+      let chip = chips.get(side);
+      if (!chip) {
+        chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'ca-point-say ca-point-edge';
+        chip.dataset['side'] = side;
+        // 不抢焦点：正打着字、键盘开着都不动。
+        chip.addEventListener('mousedown', (event) => event.preventDefault());
+        edge.append(chip);
+        chips.set(side, chip);
+      }
+      const spread = (one: Rect): number => (side === 'up' ? -one.y - one.h : side === 'down' ? one.y : side === 'left' ? -one.x - one.w : one.x);
+      const nearest = list.reduce((best, one) => (spread(one.box) < spread(best.box) ? one : best));
+      const next = edgeWords(side, list.length, { say: point.say, from: point.from, total: all.filter((one) => one !== null).length, all: side === home });
+      if (chip.textContent !== next) chip.textContent = next;
+      const spots = point.spots;
+      chip.onclick = () => surface.go(spots[nearest.n]!, nearest.n);
+      const { width: w, height: h } = chip.getBoundingClientRect();
+      put(chip, edgeAt({ side, size: { w, h }, clear, avoid, at: { x: nearest.box.x + nearest.box.w / 2, y: nearest.box.y + nearest.box.h / 2 } }), ground);
+    }
+  };
+  const later = (): void => {
+    if (!drawn) return;
+    frame ||= requestAnimationFrame(place);
+    // 气泡、滑进来的条要过一会儿才停稳：停下来再摆一遍。
+    clearTimeout(settle);
+    settle = setTimeout(place, SETTLE_MS);
+  };
+  /** 贴身条、卡片出来或挪了：那句话让开。只在画着的时候看。 */
+  const watchChrome = new MutationObserver(later);
+  const sizes = new ResizeObserver(later);
+
+  const draw = (): void => {
+    const next = focus.point();
+    if (next === null || surface.hidden()) {
+      point = next;
+      return erase();
+    }
+    const same = drawn && point?.id === next.id && JSON.stringify(point) === JSON.stringify(next);
+    point = next;
+    if (same) return later();
+    erase();
+    drawn = true;
+    const from = document.createElement('span');
+    from.className = 'ca-point-from';
+    if (next.from !== null) from.textContent = `「${next.from}」`;
+    const text = document.createElement('span');
+    text.textContent = next.say ?? (next.from === null ? '' : '指着这里');
+    say.replaceChildren(...(next.from === null ? [] : [from]), text);
+    if (surface.paint) surface.paint(next.spots);
+    else {
+      rings = next.spots.map(() => {
+        const ring = document.createElement('div');
+        ring.className = 'ca-point-ring';
+        ring.setAttribute('aria-hidden', 'true');
+        return ring;
+      });
+    }
+    near.append(...rings, say);
+    const chrome = document.querySelector('.ca-chrome');
+    if (chrome) watchChrome.observe(chrome, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class'] });
+    sizes.observe(surface.frame());
+    place();
+  };
+
+  const dismiss = (): boolean => {
+    if (!drawn || !point) return false;
+    focus.clear(point.id);
+    return true;
+  };
+
+  // 点别处收掉。拖、滚、长按不算；点在指着的那几样上也不算。
+  let press: { x: number; y: number; at: number; id: number } | null = null;
+  const down = (event: PointerEvent): void => {
+    const target = event.target;
+    press = drawn && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, ${CARDS}`)
+      ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId } : null;
+  };
+  const up = (event: PointerEvent): void => {
+    const from = press;
+    press = null;
+    if (!from || !drawn || event.pointerId !== from.id || event.type !== 'pointerup' || event.timeStamp - from.at > LONG_MS) return;
+    if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP) return;
+    const on = boxes().some((box) => box && event.clientX >= box.x - RING_GAP && event.clientX <= box.x + box.w + RING_GAP && event.clientY >= box.y - RING_GAP && event.clientY <= box.y + box.h + RING_GAP);
+    if (!on) dismiss();
+  };
+  document.addEventListener('pointerdown', down, true);
+  for (const type of ['pointerup', 'pointercancel'] as const) document.addEventListener(type, up, true);
+  window.visualViewport?.addEventListener('resize', later);
+  const off = focus.onChange(draw);
+  draw();
+
+  return {
+    moved() {
+      if (!point) return;
+      if (surface.hidden() === drawn) return draw();
+      if (!drawn) return;
+      if (!loose) follow(boxes(), rectOf(near));
+      later();
+    },
+    dismiss,
+    stop() {
+      off();
+      erase();
+      point = null;
+      style.remove();
+      document.removeEventListener('pointerdown', down, true);
+      for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);
+      window.visualViewport?.removeEventListener('resize', later);
+    },
+  };
+}

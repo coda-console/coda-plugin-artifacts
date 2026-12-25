@@ -131,6 +131,7 @@ const textsIn = (root: Node): Text[] => {
 };
 
 const QUOTED = 'md-quoted';
+const POINTED = 'md-pointed';
 const FOUND = 'md-found';
 const FOUND_NOW = 'md-found-now';
 /** 这几样各是一段：找字不跨过去。 */
@@ -388,6 +389,30 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
       const page = range && toPage(range);
       if (page) marks?.set(QUOTED, new Highlight(page));
       else marks?.delete(QUOTED);
+    },
+    point(ranges) {
+      const marks = window.CSS?.highlights;
+      const pages = ranges.map(toPage).filter((page) => page !== null);
+      if (pages.length > 0) marks?.set(POINTED, new Highlight(...pages));
+      else marks?.delete(POINTED);
+    },
+    tail({ to }) {
+      const element = blockAt(Math.max(0, to - 1))?.element;
+      if (!element) return null;
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const last = [...range.getClientRects()].findLast((rect) => rect.width > 0);
+      const { right } = element.getBoundingClientRect();
+      return last && last.right < right ? { left: last.right, top: last.top, right, bottom: last.bottom } : null;
+    },
+    lines(top, bottom) {
+      let [from, to]: [Block | undefined, Block | undefined] = [undefined, undefined];
+      for (const block of blocks) {
+        const rect = block.element.getBoundingClientRect();
+        if (rect.top >= bottom) break;
+        if (rect.bottom > top) [from, to] = [from ?? block, to && to.to > block.to ? to : block];
+      }
+      return from && to ? { from: lineOf(from.from), to: lineOf(Math.max(from.from, to.to - 1)) } : { from: 1, to: 1 };
     },
     seek(words) {
       const { text, nodes } = words.trim() === '' ? { text: '', nodes: [] } : spelled();

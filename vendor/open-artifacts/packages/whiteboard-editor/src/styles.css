@@ -217,6 +217,14 @@ body {
   pointer-events: auto;
 }
 
+/* Coda Artifacts: what the agent points at (collab/focus.ts), over the handles; only its edge labels take a press. */
+.wb-pointed {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 11;
+}
+
 /* ---- Tool cursors --------------------------------------------------------- */
 
 /* Held Z: the zoom tool's sheet over the board, and the box being dragged. */

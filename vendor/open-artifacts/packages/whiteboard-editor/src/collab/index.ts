@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作（在线成员、光标、选中、光标聊天、跟随、实时手势、上传占位的共享）和视图上下文的发布；启动时接上助手的可调方案（proposal-panel.ts）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作（在线成员、光标、选中、光标聊天、跟随、实时手势、上传占位的共享）和视图上下文的发布；启动时接上助手的可调方案（proposal-panel.ts）和焦点（focus.ts：人看着哪、助手指着哪）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The agent on the board: comments (the one way to say something to it),
  * its claims and activity, ideas and the empty board's guidance.
@@ -13,6 +13,7 @@
 import { startActivity } from './activity.ts';
 import { startClaims } from './claims.ts';
 import { startComments } from './comments.ts';
+import { startFocus } from './focus.ts';
 import { startIdeas } from './ideas.ts';
 import { startProposals } from './proposal-panel.ts';
 import { startSayKeys } from './say.ts';
@@ -39,6 +40,7 @@ export function startCollab(): () => void {
     startSayKeys(),
     startIdeas(),
     startActivity(),
+    startFocus(),
   ];
   return () => {
     for (const stop of stops.reverse()) stop();

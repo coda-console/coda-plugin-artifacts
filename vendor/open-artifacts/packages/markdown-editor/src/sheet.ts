@@ -32,6 +32,12 @@ export interface Sheet {
   under(x: number, y: number): TextRange | null;
   /** 引着的那段字轻轻标出来；`null` 收起。 */
   light(range: TextRange | null): void;
+  /** 助手指着的几处，紫底加下划线；空的收起。 */
+  point(ranges: readonly TextRange[]): void;
+  /** 一段字所在那一行（那一块）的末尾到右边空着的地方；没画出来、没有空处回答 `null`。 */
+  tail(range: TextRange): Box | null;
+  /** 屏幕上从 `top` 到 `bottom` 露着的是源码的第几行到第几行（从 1 起）。 */
+  lines(top: number, bottom: number): { from: number; to: number };
   /** 找字：每一处都标出来，回答各从哪里起（这种看法自己的位置，从小到大）；空的收起。 */
   seek(words: string): readonly number[];
   /** 找到的第 `n` 处标深；给了 `sight`（屏幕上从哪到哪算看得见）而它不在里面，就滚进来。 */
@@ -93,7 +99,21 @@ const foundField = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
-export const quoted: Extension = [lit, foundField];
+/** 助手指着的几处。 */
+const setPointed = StateEffect.define<readonly TextRange[]>();
+const POINTED = Decoration.mark({ class: 'md-pointed' });
+const pointedField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const effect of tr.effects) {
+      if (effect.is(setPointed)) next = Decoration.set(effect.value.filter(({ from, to }) => to > from && to <= tr.state.doc.length).map(({ from, to }) => POINTED.range(from, to)), true);
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+export const quoted: Extension = [lit, foundField, pointedField];
 /** 找到的那一处不在眼前时，滚到露着的这一截里多高（从上往下的几分之几）。 */
 export const FOUND_AT = 0.3;
 
@@ -147,6 +167,18 @@ export function sourceSheet(view: EditorView): Sheet {
       return { from, to };
     },
     light: (range) => view.dispatch({ effects: setLit.of(range) }),
+    point: (ranges) => view.dispatch({ effects: setPointed.of(ranges) }),
+    tail({ to }) {
+      if (to > view.state.doc.length) return null;
+      const end = view.coordsAtPos(view.state.doc.lineAt(to).to, -1);
+      const { right } = view.contentDOM.getBoundingClientRect();
+      const edge = right - (parseFloat(getComputedStyle(view.contentDOM).paddingRight) || 0);
+      return end && end.right < edge ? { left: end.right, top: end.top, right: edge, bottom: end.bottom } : null;
+    },
+    lines(top, bottom) {
+      const line = (y: number): number => view.state.doc.lineAt(view.lineBlockAtHeight(y - view.documentTop).from).number;
+      return { from: line(top), to: Math.max(line(top), line(bottom - 1)) };
+    },
     seek(words) {
       places = placesOf(view.state.doc.toString(), words);
       view.dispatch({ effects: setFound.of({ places, at: -1 }) });

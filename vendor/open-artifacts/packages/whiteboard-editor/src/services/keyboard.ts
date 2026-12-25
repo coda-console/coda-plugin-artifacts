@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -41,6 +41,7 @@
  */
 
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
+import { dismissPointed } from '../collab/focus.ts';
 import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
@@ -508,7 +509,7 @@ function escapeStep(): boolean {
     announce(toolNameMessage('选择'));
     return true;
   }
-  return false;
+  return dismissPointed();
 }
 
 /** Presses the button the stickers are under: its own, or the one it was folded into. */

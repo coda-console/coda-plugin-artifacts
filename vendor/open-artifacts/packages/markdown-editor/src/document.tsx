@@ -6,7 +6,7 @@
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, keymap } from '@codemirror/view';
 import { showMarksForComments } from '@openartifactsai/editor-kit';
-import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -24,6 +24,7 @@ import { createOldView } from './old-view.ts';
 import type { DocVersions } from './old-version.ts';
 import { putBack, type RestoreChoice } from './paragraphs.ts';
 import { openingMode, rememberMode } from './opening.ts';
+import { createPointing, noPointing, type Pointing } from './pointing.ts';
 import { createPreview } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { draftSlot } from './keeper.ts';
@@ -44,6 +45,7 @@ export interface Capabilities {
   links: LinksCapability | null;
   agent: AgentCapability | null;
   proposals: ProposalsCapability | null;
+  focus: FocusCapability | null;
 }
 
 export interface OpenDocument {
@@ -74,7 +76,7 @@ function hasMarks(remarks: Remarks, pins = remarks.layout.getState().pins): bool
   return pins.some((pin) => draft === null || pin.id !== draftSlot(draft));
 }
 
-export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals, focus }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -97,6 +99,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
   let panels: Panels = noPanels;
+  let pointing: Pointing = noPointing;
+  /** 正套着哪个面板的效果。 */
+  let trying: string | null = null;
   const textWatchers = new Set<() => void>();
   const onText = (watcher: () => void): (() => void) => {
     textWatchers.add(watcher);
@@ -127,6 +132,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     // 重画换掉了记着的那几块，眼前的字可能跟着挪了：不是人动的。
     borrow.reflow(() => preview.draw(now()));
     remarks?.measure();
+    pointing.redraw();
     finder.again();
   };
 
@@ -176,6 +182,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       binding?.composed();
       mark();
       select();
+      pointing.redraw();
     },
     extensions: [
       quoted,
@@ -191,9 +198,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
           if (marked) mark();
           borrow.map(update.changes);
           // 只是挪撤销历史（退掉几步又原样放回）的那一批，字没变，批注不跟着挪。
-          if (remarks && text.tools && !update.state.doc.eq(update.startState.doc)) {
+          if (text.tools && !update.state.doc.eq(update.startState.doc)) {
             const mine = update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote));
-            remarks.moved(hunksOf(update.changes, update.startState.doc, update.state.doc, text.tools), mine, () => update.startState.doc.toString());
+            const [hunks, before] = [hunksOf(update.changes, update.startState.doc, update.state.doc, text.tools), () => update.startState.doc.toString()];
+            remarks?.moved(hunks, mine, before);
+            pointing.edited(hunks, mine, before);
             // 采纳套进来的改动文件里已经是这样了，不会再有「存完」：锚跟着挪到哪，这就核对一次存下。
             if (update.transactions.some((tr) => tr.annotation(Adopted))) queueMicrotask(() => binding?.caughtUp() && remarks?.saved());
           }
@@ -208,6 +217,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
           for (const watcher of textWatchers) watcher();
         } else if (update.geometryChanged || update.viewportChanged) {
           remarks?.measure();
+          pointing.moved();
           if (chosen) onDesk('moved');
         }
         if (update.selectionSet || update.docChanged || update.focusChanged) queueMicrotask(select);
@@ -216,7 +226,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   });
   const sheets: Record<Mode, Sheet> = { edit: sourceSheet(view), preview };
   const rests = { edit: steady(sheets.edit), preview: steady(sheets.preview) };
-  for (const sheet of Object.values(sheets)) sheet.scroller.addEventListener('scroll', () => chosen && onDesk('moved'), { passive: true });
+  for (const sheet of Object.values(sheets)) sheet.scroller.addEventListener('scroll', () => {
+    if (chosen) onDesk('moved');
+    pointing.moved();
+  }, { passive: true });
 
   /* ---- 找字 ---- */
 
@@ -244,6 +257,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const range = busy || away() ? null : sheets[mode].selected();
     remarks?.selected(range);
     chosen = remarks?.busy() ? null : range;
+    pointing.moved();
     tellDesk();
   }
   let format: Format | null = null;
@@ -330,6 +344,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     openLink,
     now: () => ({ reading: mode === 'preview', sheet: sheets[mode], text: now() }),
     onPick(moved) {
+      pointing.moved();
       if (moved) onDesk('moved');
       else { cancelRestore(); tellDesk(); }
     },
@@ -355,7 +370,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   // 面板挂在批注上：没有批注就没有面板。
   if (host && remarks && comments) {
     panels = createTunePanels({ ...proposals, text: host }, scope)({
-      page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
+      page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, capability: comments,
+      setAside(on, title) {
+        remarks?.setAside(on);
+        trying = on ? title ?? '' : null;
+        pointing.moved();
+      },
       sheet: () => sheets[mode],
       resting: () => rests[mode].resting(),
       borrow,
@@ -364,6 +384,29 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       },
       looking: away,
       listed: tellDesk,
+    });
+  }
+  if (focus && text.tools) {
+    pointing = createPointing({
+      focus,
+      tools: text.tools,
+      page,
+      text: now,
+      sheet: () => sheets[mode],
+      clear: () => clear(sheets[mode].scroller),
+      typing() {
+        const at = mode === 'edit' && view.hasFocus ? view.coordsAtPos(view.state.selection.main.head) : null;
+        const { left, right } = view.contentDOM.getBoundingClientRect();
+        return at && { left, right, top: at.top, bottom: at.bottom };
+      },
+      composing: () => port.composing(),
+      away,
+      old() {
+        const { viewing, content } = versions.viewer.store.getState();
+        return viewing === null ? null : { version: viewing.n, text: content ?? '', lines: old.lines(), picked: old.picked() };
+      },
+      trying: () => trying,
+      leaving: () => borrow.drop(),
     });
   }
   const stops: (() => void)[] = [];
@@ -398,6 +441,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     select();
     // 手机上不替人把键盘叫出来。
     if (!is && focused && mode === 'edit' && !matchMedia('(pointer: coarse)').matches) view.focus();
+    pointing.moved();
   }));
   versions.open({
     text: now,
@@ -426,6 +470,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     source.hidden = reading;
     if (!reading) view.requestMeasure();
     remarks?.show(sheets[mode]);
+    pointing.redraw();
   };
   showMode();
   arrive(whereabouts, scope, now(), sheets[mode]);
@@ -464,7 +509,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
     if (away()) {
       if (!cancelRestore() && !old.drop()) versions.viewer.now();
-    } else if (!remarks?.dismiss()) return;
+    } else if (!remarks?.dismiss() && !pointing.dismiss()) return;
     event.preventDefault();
   };
   window.addEventListener('keydown', escape);
@@ -569,6 +614,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       cancelAnimationFrame(telling);
       window.removeEventListener('pagehide', leave);
       clearTimeout(redraw);
+      pointing.stop();
+      pointing = noPointing;
       panels.stop();
       panels = noPanels;
       for (const stop of stops.reverse()) stop();
