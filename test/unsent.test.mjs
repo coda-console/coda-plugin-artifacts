@@ -2,10 +2,11 @@
 // 白板一处处怎么比、怎么补（capabilities/unsent-board.mjs）的纯函数也在这里。接着真的缓冲层跑的在 view-db-write、markdown-sync。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applied, compare, digest, marksOf, plan } from '../plugin/view/host/capabilities/unsent-board.mjs';
+import { applied, compare, digest, marksOf, plan, settled } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { showUnsent } from '../plugin/view/host/unsent-bar.mjs';
 import { draftStorage } from '../plugin/view/host/shims.mjs';
-import { SPACE, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
+import { SPACE, askLanded, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
+import { createJsonMergePatch } from '../vendor/open-artifacts/packages/live-store/src/json.ts';
 import { slot } from './support/kept.mjs';
 import { random } from './support/random.mjs';
 import { editorSource } from './support/editor.mjs';
@@ -151,43 +152,159 @@ test('一处改动和现在比：还是改之前的样子才写，已经是改�
   assert.equal(digest(undefined), null);
 });
 
-test('自己写进去以后没人再动过，才接着往上写：回执要和快照对得上，内容变了、版本变了都照平常比', () => {
-  const key = 'elements/a';
-  const write = (text) => ({ op: 'update', path: key, patch: { text } });
-  // 第一笔落了地，第二笔留着底；第二笔记的「改之前」对不上现在的，只有「没人再动过」时才写。
-  const entry = { steps: [{ key, after: 0, write: write('2'), was: marksOf(write('2'), { text: '1' }) }, { key, after: 1, write: write('4'), was: marksOf(write('4'), { text: '别的' }) }] };
-  const run = (receipt, { version = 8, sha256 = 'two' } = {}) => plan(entry, { version, documents: [{ path: key, sha256, data: { text: '2' } }] }, (step) => (step.after === 0 ? { hashes: { [key]: 'two' }, ...receipt } : null)).writes.length;
-  const recorded = { recorded: true, version: 8, current: 8 };
-  assert.equal(run(recorded), 1);
-  assert.equal(run({ ...recorded, current: 9 }, { version: 9 }), 0, '问的时候就有人改过了');
-  assert.equal(run(recorded, { version: 9 }), 0, '问完以后又有了新的一版');
-  assert.equal(run(recorded, { sha256: 'three' }), 0, '外部改动还没记完：版本号没动，内容已经变了');
-  assert.equal(run({ version: 8 }, { version: 12 }), 1, '内存里的回执只看那一处的内容');
-  assert.equal(run({ version: 8 }, { sha256: 'three' }), 0);
-});
+/** 编辑器那边给的规整（whiteboard-core 的 settleWrite）：改之前、改之后都照 `tidy` 的样子。 */
+const settleBy = (tidy) => (write, base) => {
+  const [before, after] = [base, applied(write, base)].map((data) => data && tidy(data));
+  if (write.op === 'delete') return { write, base: before };
+  return { write: write.op === 'set' ? { ...write, data: after } : { ...write, patch: createJsonMergePatch(before, after) ?? {} }, base: before };
+};
+/** 一处改动照 db.mjs 存底时那样记。 */
+const kept = (key, after, write, base, tidy) => ({ key, after, ...settled({ write, base, settle: tidy && settleBy(tidy) }) });
 
-test('没人再动过只算自己写的那几处：别的字段、整个换、删除照旧和留底时比；新建、整个换的才算整份', () => {
+test('前一笔写进去了、没等到回答：写出时规整过的不算对不上；别处被助手改过、页面没听说的，字段照改，整个换、删除就留着', () => {
   const key = 'elements/a';
-  const was = { text: '原来的', color: 'red', box: { w: 1, h: 1 } };
-  const now = { text: '助手改的', color: 'yellow', box: { w: 2, h: 9 } };
+  const was = { text: '原来的', color: 'red', size: '默认', box: { w: 1, h: 1 } };
+  const tidy = (data) => ({ size: '默认', ...data, ...(data.color === undefined ? {} : { color: data.color.trim() }) });
   const update = (patch) => ({ op: 'update', path: key, patch });
   const set = { op: 'set', path: key, data: { text: '人写的' } };
   const gone = { op: 'delete', path: key };
-  // 头一笔写进去了，之后没人动过；第二笔留着底，记的「改之前」是助手改之前的样子。
-  const run = (first, second) => {
-    const entry = { steps: [{ key, after: 0, write: first, was: marksOf(first, was) }, { key, after: 1, write: second, was: marksOf(second, { ...was, color: '规整前的' }) }] };
-    const result = plan(entry, { version: 8, documents: [{ path: key, sha256: 'now', data: now }] }, (step) => (step.after === 0 ? { version: 8, hashes: { [key]: 'now' } } : null));
+  // 头一笔写进去了；第二笔留着底。`others`：头一笔落地之前助手改的，页面没听说。
+  const run = (first, second, others = {}) => {
+    const entry = { steps: [kept(key, 0, first, was, tidy), kept(key, 1, second, applied(first, was), tidy)] };
+    const result = plan(entry, { documents: [{ path: key, sha256: 'now', data: tidy(applied(first, { ...was, ...others })) }] }, (step) => (step.after === 0 ? {} : null));
     return result.writes.length === 1 ? '写' : result.clashed.length === 1 ? '留' : '没有';
   };
-  const color = update({ color: 'yellow' });
-  assert.equal(run(color, update({ color: 'blue' })), '写', '同一处接着写');
-  assert.equal(run(color, update({ text: '人写的' })), '留');
-  assert.equal(run(color, update({ color: 'blue', text: '人写的' })), '留', '有一处不是自己的就都留着');
-  assert.equal(run(color, set), '留');
-  assert.equal(run(color, gone), '留');
-  assert.equal(run(update({ box: { w: 2 } }), update({ box: { w: 3 } })), '写');
-  assert.equal(run(update({ box: { w: 2 } }), update({ box: { h: 3 } })), '留', '里面一层也分开算');
-  for (const second of [update({ text: '人写的' }), set, gone]) assert.equal(run({ op: 'set', path: key, data: now }, second), '写', '头一笔是整份的');
+  const color = update({ color: 'yellow ' });
+  const theirs = { text: '助手改的' };
+  assert.equal(run(color, update({ color: 'blue' }), theirs), '写', '同一处接着写');
+  assert.equal(run(color, update({ text: '人写的' }), theirs), '留');
+  assert.equal(run(color, update({ color: 'blue', text: '人写的' }), theirs), '留', '有一处没听说过就都留着');
+  assert.equal(run(color, update({ color: 'yellow' })), '没有', '规整完已经是这样');
+  for (const second of [set, gone]) {
+    assert.equal(run(color, second, theirs), '留', `${second.op}：别处被助手改过`);
+    assert.equal(run(color, second), '写', `${second.op}：没人改过，只是写出时规整了`);
+  }
+  assert.equal(run(update({ box: { w: 2 } }), update({ box: { w: 3 } }), { box: { w: 1, h: 9 } }), '写');
+  assert.equal(run(update({ box: { w: 2 } }), update({ box: { h: 3 } }), { box: { w: 1, h: 9 } }), '留', '里面一层也分开算');
+  for (const second of [update({ text: '又写的' }), { ...set, data: { text: '换掉' } }, gone]) assert.equal(run({ op: 'set', path: key, data: { text: '新建的' } }, second), '写', '头一笔是整份的');
+});
+
+test('原来没有的那一层里各涂各的格子：旁边那格不相干，同一格助手涂过就不盖；头一笔写成了、没等到回答，接着涂、接着删都照做', () => {
+  const key = 'elements/t';
+  const paint = (cells) => ({ op: 'update', path: key, patch: { fills: { r2: cells } } });
+  const table = { type: 'table' };
+  const run = (steps, fills, landed = () => null) => plan({ steps }, { documents: [{ path: key, sha256: 'now', data: { type: 'table', ...(fills ? { fills } : {}) } }] }, landed);
+  const one = [kept(key, 0, paint({ c1: 'pink' }), table)];
+  assert.deepEqual(applied(run(one, { r2: { c2: 'green' } }).writes[0], { type: 'table', fills: { r2: { c2: 'green' } } }).fills, { r2: { c1: 'pink', c2: 'green' } });
+  assert.equal(run(one, { r2: { c1: 'green' } }).clashed.length, 1);
+  const two = [...one, kept(key, 1, paint({ c1: 'pink', c2: 'blue' }), applied(one[0].write, table))];
+  const first = (step) => (step.after === 0 ? {} : null);
+  assert.equal(run(two, { r2: { c1: 'pink', c2: 'green' } }, first).clashed.length, 1);
+  assert.equal(run(two, { r2: { c1: 'pink' } }, first).writes.length, 1);
+  // 头一笔写进去了、没等到回答：它原样再交，之后的接着涂、接着删是另一笔。
+  for (const write of [paint({ c1: 'blue' }), { op: 'delete', path: key }]) {
+    const next = [...one, kept(key, 1, write, applied(one[0].write, table))];
+    assert.equal(run(next, { r2: { c1: 'pink' } }, first).writes.length, 1, write.op);
+    assert.equal(run(next, { r2: { c1: 'green' } }, first).clashed.length, 1, `${write.op}：别人改过的不盖`);
+  }
+});
+
+// 一个会规整的小模块：标签去掉首尾空格，坐标有上限，新建的补一个默认字段，删掉的行连涂色一起去掉。
+// 人写、助手写、别处有人写随便排；写的几批依次落地，落地了的不一定等到回答；随时断开。
+test('随机：补交不盖掉页面没听说过的改动；说对不上的，一定有一处要写的被别人改过；没说的，一笔不少都写上', () => {
+  const key = 'elements/a';
+  const seen = { plain: 0, apart: 0, clashed: 0, tidied: 0 };
+  const has = (value) => typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+  const tidy = (data) => {
+    const { label, x, fills = {}, rows, ...rest } = data;
+    const left = Object.fromEntries(Object.entries(fills).filter(([row]) => rows[row] !== undefined));
+    return { size: '默认', ...rest, rows, ...(label === undefined ? {} : { label: label.trim() }), ...(x === undefined ? {} : { x: Math.min(x, 100) }), ...(Object.keys(left).length > 0 ? { fills: left } : {}) };
+  };
+  const tidyOrNot = (data) => data && tidy(data);
+  const spots = {
+    label: (n) => ({ label: `字${n} ` }), x: (n) => ({ x: n % 3 === 0 ? 900 + n : n / 100 }), color: (n) => ({ color: `漆${n}` }),
+    one: (n) => ({ fills: { r: { a: `色${n}` } } }), two: (n) => ({ fills: { r: { b: `色${n}` } } }), wipe: () => ({ fills: null }), row: () => ({ rows: { r: null } }), back: (n) => ({ rows: { r: { a: `格${n}` } } }),
+  };
+  /** 最里面一层的每一处 → 值。 */
+  const flat = (data, at = []) => Object.entries(data ?? {}).flatMap(([name, value]) => (has(value) ? flat(value, [...at, name]) : [[JSON.stringify([...at, name]), JSON.stringify(value)]]));
+  const differs = (one, two) => {
+    const [a, b] = [one, two].map((data) => new Map(flat(data)));
+    return [...new Set([...a.keys(), ...b.keys()])].filter((spot) => a.get(spot) !== b.get(spot));
+  };
+  const within = (outer, inner) => JSON.parse(outer).every((part, at) => JSON.parse(inner)[at] === part);
+  for (let seed = 1; seed <= 6000; seed += 1) {
+    const { int, pick } = random(seed);
+    let n = 0;
+    const edit = () => ({ op: 'update', path: key, patch: spots[pick(Object.keys(spots))]((n += 1)) });
+    const fresh = () => ({ rows: { r: {}, s: {} }, ...spots.label((n += 1)), ...spots.x(n) });
+    let module = tidy({ label: '原', rows: { r: { a: '甲' }, s: {} }, ...(int(2) === 0 ? { fills: { r: { a: '底' } } } : {}) });
+    let heard = module; // 页面听说的最近一份
+    let steps = []; // 人的每一笔：{ write（页面上的原样）, after }
+    let landed = 0; // 前几笔写进去了
+    let count = 0; // 发到第几批
+    const arrived = new Set(); // 写进去了的批
+    const push = (write) => steps.push({ write, after: count++ });
+    const page = (first = steps.length) => steps.slice(0, first).reduce((data, { write }) => applied(write, data), heard);
+    for (let acts = 3 + int(8); acts > 0; acts -= 1) {
+      const what = int(7);
+      if (what < 3) {
+        push(page() === undefined || int(8) === 0 ? { op: 'set', path: key, data: fresh() } : int(5) === 0 ? { op: 'delete', path: key } : edit());
+      } else if (what < 5) {
+        const step = steps[landed];
+        if (!step || (step.write.op === 'update' && module === undefined)) continue;
+        const next = applied(step.write, module);
+        module = next && tidy(next);
+        landed += 1;
+        arrived.add(step.after + 1);
+      } else if (what === 5) {
+        module = module === undefined ? (int(2) === 0 ? tidy(fresh()) : undefined) : int(6) === 0 ? undefined : tidy(applied(edit(), module)); // 删掉的也会被人恢复回来
+      } else if (module && int(2) === 0) {
+        heard = module; // 听说了现在的样子：底稿换成它，没确认的还盖在上面
+      }
+    }
+    if (steps.length === landed) continue;
+    const which = `种子 ${seed}`;
+    // 写进去的那几笔之后，页面以为文件里是这样。
+    const believed = tidyOrNot(page(landed));
+    const strange = module && believed ? differs(module, believed) : module || believed ? ['[]'] : []; // 页面没听说过、现在还在的不同
+    // 存底：照 db.mjs 的 kept。
+    const entry = steps.map(({ write, after }, i) => kept(key, after, write, page(i), tidy));
+    // 还没写进去的几笔各要写什么（规整完什么都没变的没有）。
+    const rest = entry.slice(landed).map(({ write, was }) => (was.length > 0 ? write : null));
+    const { writes, clashed } = plan({ steps: entry.filter(({ was }) => was.length > 0) }, { documents: module ? [{ path: key, sha256: 'now', data: module }] : [] }, ({ after }) => ([...arrived].some((number) => number > after) ? {} : null));
+    const after = writes.reduce((data, write) => applied(write, data), module);
+    if (steps.some(({ write }, i) => i >= landed && digest(write.patch ?? write.data) !== digest(entry[i].write.patch ?? entry[i].write.data))) seen.tidied += 1;
+    if (clashed.length > 0) {
+      assert.deepEqual(after, module, `${which}：说了对不上就一处都不写`);
+      const touched = rest.flatMap((write) => (write?.op === 'update' ? flat(write.patch).map(([spot]) => spot) : write ? ['[]'] : []));
+      assert.ok(strange.some((one) => touched.some((spot) => within(spot, one) || within(one, spot))), `${which}：没人动过要写的那几处，却说对不上`);
+      seen.clashed += 1;
+      continue;
+    }
+    // 没说对不上：几笔都写上了，页面没听说过的一处都没被盖掉。
+    const want = rest.reduce((data, write) => (write ? applied(write, data) : data), module);
+    assert.deepEqual(after, want, which);
+    const at = (data, spot) => digest(JSON.parse(spot).reduce((value, part) => value?.[part], data));
+    if (strange.length === 0) assert.deepEqual(tidyOrNot(after), tidyOrNot(page()), `${which}：没人动过，和人最后留下的一样`);
+    // 跟着一笔笔走：页面没听说过的那一处，在两边变得一样之前不许变；一样之后人再改，就是看着改的。
+    const theirs = new Map([['[]', digest(module)], ...flat(module)]); // `[]` 是整份
+    const still = (data, spot) => {
+      const now = new Map([['[]', digest(data)], ...flat(data)]);
+      return now.get(spot) === theirs.get(spot) || (theirs.get(spot) === '{}' && [...now.keys()].some((one) => within(spot, one))); // 空的一层里加了东西，那一层还在
+    };
+    let now = module;
+    const open = new Set(strange);
+    rest.forEach((write, i) => {
+      if (write) now = applied(write, now);
+      const view = page(landed + i + 1);
+      for (const spot of open) {
+        assert.ok(still(now, spot), `${which}：盖掉了页面没听说过的 ${spot}`);
+        if (at(now, spot) === at(tidyOrNot(view), spot)) open.delete(spot);
+      }
+    });
+    seen[strange.length === 0 ? 'plain' : 'apart'] += 1;
+  }
+  assert.ok(Object.values(seen).every((count) => count > 300), JSON.stringify(seen));
 });
 
 test('补上了在名字旁说一句、几秒就收；外壳自己有话时让给它；界面没好之前的话留到好了再说', async () => {

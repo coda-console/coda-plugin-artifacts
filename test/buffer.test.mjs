@@ -217,6 +217,7 @@ test('写入编号记在版本记录里：重启后同号重发交回现在的�
   assert.equal((await again.snapshot(id)).version, first.version + 1);
   const skipped = await again.write(id, set('elements/e4', '不该执行'), { actor: 'person', session: 's1', writeId: 'noop' });
   assert.deepEqual([skipped.recorded, skipped.version, skipped.current, skipped.documents['elements/e4'].text === '不该执行'], [true, first.version, first.version + 1, false]);
+  assert.deepEqual(skipped.named, ['elements/e4'], '交回的是当初点名写的，不是这次请求里的');
   // 只动内存里文档的批没有编号可认（重启后内容本来就没了）。
   await again.write(id, [{ op: 'set', path: 'board/inks', data: { strokes: [] } }], { actor: 'person', session: 's1', writeId: 'inks' });
   await again.write(id, set('elements/e4', '执行了'), { actor: 'person', session: 's1', writeId: 'w2' });
@@ -232,6 +233,20 @@ test('写入编号记在版本记录里：重启后同号重发交回现在的�
   const old = await restart();
   const rerun = await old.write(id, set('elements/e3', '旧记录上照常写'), { actor: 'person', session: 's1', writeId: 'w1' });
   assert.deepEqual([rerun.recorded, rerun.documents['elements/e3'].text], [undefined, '旧记录上照常写']);
+});
+
+test('回执分得清点名写的和规整顺带改的：加元素带出来的先后不算点名；重放、重启后交回的也一样', async (t) => {
+  const { buffer, id, state, mock } = await start(t);
+  const create = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 0, text: '新的' } }, { op: 'update', path: 'elements/e3', patch: {} }];
+  const write = (from) => from.write(id, create, { actor: 'person', session: 's1', writeId: 'w1' });
+  const first = await write(buffer);
+  assert.deepEqual([Object.keys(first.documents).sort(), first.named], [['board/meta', 'elements/e3', 'elements/n1'], ['elements/n1', 'elements/e3']]);
+  assert.deepEqual((await write(buffer)).named, first.named);
+  await buffer.close();
+  const again = createBuffer({ host: mock.host, state, ...FAST });
+  t.after(() => again.close());
+  const replayed = await write(again);
+  assert.deepEqual([replayed.recorded, replayed.named], [true, first.named]);
 });
 
 test('写回：停手后才落盘，连续改动往后推；写出的文件可再读回，meta.json 记下新哈希', async (t) => {

@@ -44,7 +44,7 @@
 import { ArtifactError } from '../errors.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
-import { marksAfter, marksOf, rebase, recoverBoard } from './unsent-board.mjs';
+import { recoverBoard, settled } from './unsent-board.mjs';
 
 // 重连、重发的等待（毫秒），连续失败时逐次加长。
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -107,11 +107,20 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   let batches = 0; // 这一页交来过的批数，写入编号是 `${origin}-${第几批}`
   // 没确认的改动，留底用（见文件头）：编辑器交来的几处，配上改之前的摘要。sent 是在途的那一批的号，攒着没发的没有。
   let steps = [];
+  const forms = new WeakMap(); // 一处改动 → 照写进文件的样子（unsent-board.mjs 的 settled）：存底时才算，算过的记着
+  const formOf = (step) => {
+    if (!forms.has(step)) forms.set(step, settled(step));
+    return forms.get(step);
+  };
   const sentAs = new Map(); // 路径 → 最近一批写到它的号
-  const given = new WeakMap(); // 交来的那个数组 → { number, body, doubted }：原样再交时还是这个编号、这份内容
+  const given = new WeakMap(); // 交来的那个数组 → { number, body }：原样再交时还是这个编号、这份内容
   let stalls = 0; // 有几批没送成（编辑器会原样再交）：那之前交来、还排着的批不能越过它
-  const unsure = new Map(); // 路径 → 结果不明的几批写了什么：[{ after, marks }]
-  const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: steps.map(({ sent, ...step }) => step) } : null));
+  /** 存底的几步；规整完什么都没变的不用留。 */
+  const kept = () => steps.flatMap((step) => {
+    const { write, was } = formOf(step);
+    return was.length === 0 ? [] : [{ key: step.key, after: step.after, write, was }];
+  });
+  const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: kept() } : null));
   let sending = Promise.resolve(); // 排在最后的一批写
   let stranded = false; // 关了以后有一批没交到：排在它后面的不再发
   // 对账（见文件头）：doubts 数结果不明的批，checked 是已经对过账的批数；doubted 是这些批写到的路径
@@ -227,10 +236,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         report(event); // 快照比已知的旧时怎么算，由保存状态按序号判断（save-state.mjs）
         if (from > checked) {
           checked = from;
-          if (checked === doubts) {
-            unsure.clear();
-            report({ type: 'checked' });
-          }
+          if (checked === doubts) report({ type: 'checked' });
         }
       } finally {
         if (resyncing === mine) resyncing = null;
@@ -454,25 +460,6 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     }
   }
 
-  // 「改之前是什么样」照这处改动头一回报上来时的：编辑器给的 base 跟着听到的别人改动走，照它记的话，
-  // 重开后的补交会以为没人动过，拿旧值盖掉别人的。`previous` 是上一回报的几步；交上去了的那批在这之前已经从里面去掉。
-  function firstMarks(marks, previous, path, { sent, number, behind }) {
-    const same = previous.filter((step) => step.key === path);
-    const flying = same.find((step) => step.sent !== undefined);
-    const waiting = same.find((step) => step.sent === undefined);
-    // 在途的：同一批的那一步，或它发出前排着的那一步。排在在途后面的：只认上一回排着的。
-    // 这条路径现在没有在途的：先前在途的那一步没写成、并回来了，它比排着的早。
-    const from = sent ? [flying?.sent === number ? flying : waiting] : behind ? [waiting] : [flying, waiting];
-    return marks.map(([keys, mark]) => {
-      const name = JSON.stringify(keys);
-      for (const step of from) {
-        const first = step?.was.find(([others]) => JSON.stringify(others) === name);
-        if (first) return first;
-      }
-      return [keys, mark];
-    });
-  }
-
   async function send(writes, deadline, batch) {
     const { number } = batch;
     const seen = new Set();
@@ -502,15 +489,12 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       if (unknown) {
         doubts += 1;
         for (const path of seen) doubted.add(path);
-        if (!batch.doubted) for (const write of writes) unsure.set(write.path, [...(unsure.get(write.path) ?? []), { after: number - 1, marks: marksAfter(write) }]);
-        batch.doubted = true;
         if (!reconciling) reconcile();
       }
       throw refusal;
     }
     remember(receipt.epoch, receipt.seq, Object.entries(receipt.hashes));
-    for (const path of seen) unsure.delete(path);
-    steps = rebase(steps.filter((step) => step.sent !== number), body, receipt); // 编辑器已经卸下时没有人再来说，这里自己清
+    steps = steps.filter((step) => step.sent !== number); // 编辑器已经卸下时没有人再来说，这里自己清
     draft.changed();
     report({ type: 'write-end', receipt });
     return { epoch: receipt.epoch, seq: receipt.seq, documents: receipt.documents };
@@ -558,7 +542,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
       if (draft.dropped()) return Promise.reject(neverSent(new ArtifactError('unavailable', '改动已放弃')));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
-      const batch = (again && given.get(writes)) || { number: (batches += 1), body: undefined, doubted: false };
+      const batch = (again && given.get(writes)) || { number: (batches += 1), body: undefined };
       given.set(writes, batch);
       for (const { path } of writes) sentAs.set(path, batch.number);
       const stalled = again === undefined ? undefined : stalls;
@@ -571,15 +555,14 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       sending = turn.catch(() => {});
       return turn;
     },
-    /** 编辑器每次攒了、发了、有了结果都来说：现在没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新。 */
-    unsent(changes) {
-      const before = steps;
-      const sending = new Set(changes.filter((change) => change.sent).map((change) => change.write.path));
+    /**
+     * 编辑器每次攒了、发了、有了结果都来说：现在没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新。
+     * `settle(write, base)`：编辑器给的，把一处改动和它改之前的文档都换成写进文件的样子。
+     */
+    unsent(changes, settle) {
       steps = changes.map(({ write, base, sent }) => {
         const number = sent ? sentAs.get(write.path) : undefined;
-        const maybe = sent ? undefined : unsure.get(write.path);
-        const was = firstMarks(marksOf(write, base), before, write.path, { sent, number, behind: sending.has(write.path) });
-        return { key: write.path, after: number === undefined ? batches : number - 1, write, was, ...(maybe ? { maybe } : {}), ...(number === undefined ? {} : { sent: number }) };
+        return { key: write.path, after: number === undefined ? batches : number - 1, write, base, settle, sent: number };
       });
       draft.changed();
     },

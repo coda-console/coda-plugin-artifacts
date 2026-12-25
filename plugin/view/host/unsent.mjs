@@ -6,7 +6,7 @@
 //   原样带着的条目可能早就交上了：补交的一方先按写入编号问模块，写进去过的悄悄清掉。
 // - 只留改动，不留整份内容；内容不进诊断。
 // - 上限 SPACE：装不下时先保最近的，装不下的只记下「有几处没保住」（lost），下次打开说得出来。
-// - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档存一次要几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
+// - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档、一次动几百个元素的白板存一次要几毫秒到十几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
 //   页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
 // 一条 = { id, session, file, kind, prefix, last, at, steps, lost?, stuck?, … }：
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
@@ -305,7 +305,7 @@ export async function askLanded(entry, { write, probe }) {
     }
   };
   const numbers = new Set();
-  for (const step of [...entry.steps, ...entry.steps.flatMap((one) => one.maybe ?? []), ...(entry.lost ?? [])]) for (let n = 1; n <= AHEAD; n += 1) numbers.add(step.after + n);
+  for (const step of [...entry.steps, ...(entry.lost ?? [])]) for (let n = 1; n <= AHEAD; n += 1) numbers.add(step.after + n);
   const later = Array.from({ length: AHEAD + 1 }, (_, n) => entry.last + n);
   const [sent, recovered] = await Promise.all([
     Promise.all([...numbers].map(async (n) => [n, await ask(`${entry.prefix}${n}`)])),
@@ -320,7 +320,7 @@ export async function askLanded(entry, { write, probe }) {
       receipts.push(more);
     }
   }
-  const wrote = (receipt, key) => key === probe || key in receipt.documents;
+  const wrote = (receipt, key) => key === probe || receipt.named.includes(key); // 规整顺带改的不算（加一个元素，先后也跟着变）
   return {
     tried,
     landed: (step) => sent.find(([n, receipt]) => receipt && n > step.after && wrote(receipt, step.key))?.[1] ?? receipts.find((receipt) => wrote(receipt, step.key)) ?? null,

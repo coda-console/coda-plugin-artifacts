@@ -236,7 +236,7 @@ test('写入归属记进操作记录（这一批的每一行带 item）和版本
   assert.equal(written.seq > 0, true);
 });
 
-test('视图的版本路由不带条目；人的写的回执只多现在的版本号', async (t) => {
+test('视图的版本路由不带条目；人的写的回执只多点名写的路径和现在的版本号', async (t) => {
   const env = await baselineEnv(t);
   const { item } = await handed(env);
   await env.call('write', { file: FILE, item, writes: [note('x1')] });
@@ -244,7 +244,8 @@ test('视图的版本路由不带条目；人的写的回执只多现在的版�
   assert.equal(body.versions[0].actor, 'agent');
   assert.doesNotMatch(JSON.stringify(body), /item|inferred/);
   const receipt = await env.svc('POST', `/files/${env.id}/write`, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '人改的' } }], session: 's1' });
-  assert.deepEqual(Object.keys(receipt.body).sort(), ['documents', 'epoch', 'hashes', 'seq', 'version']);
+  assert.deepEqual(Object.keys(receipt.body).sort(), ['documents', 'epoch', 'hashes', 'named', 'seq', 'version']);
+  assert.deepEqual(receipt.body.named, ['elements/e3']);
   assert.equal(receipt.body.version, await version(env));
 });
 

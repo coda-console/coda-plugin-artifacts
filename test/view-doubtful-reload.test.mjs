@@ -151,19 +151,32 @@ for (const moment of ['头一次', '两批之间', '再交中']) {
           const next = await d.open();
           await waitFor(() => next.told.length >= 1 || d.client.kept === null, '补交完');
           const mine = then === null ? '人一' : then === '原' ? before : then;
-          assert.equal((await d.now('e3')).text, others === '没有' ? mine : '别人改的');
+          // 关之前改的页面听说过：人还没交上的那一笔算后写的，和一直开着一样。头一批写进去过的话，后一笔「改之前」记的是头一批写的样子，
+          // 现在不是了，说对不上（一直开着是照写的，见下面那一条和 docs/module-api.md 第 9 节的已知局限）。
+          const written = others === '没有' || (others === '关之前' && !arrived);
+          assert.equal((await d.now('e3')).text, written ? mine : '别人改的');
           assert.equal((await d.now('e4')).text, '人四', '排在后面的那一步补上了');
           assert.ok(rewritten(d.net, from, 'e4').length > 0, '是这次补交写的');
           // 写进去过的不再写一遍。
           if (arrived) assert.deepEqual(rewritten(d.net, from, 'e3').filter((patch) => patch.text === '人一' || then === null), []);
-          // 自己有一步没补上（别人改过）就告诉人；都写进去过就不提。
-          const stuck = others !== '没有' && (!arrived || then !== null);
+          // 自己有一步没补上就告诉人；都写进去过就不提。
+          const stuck = !written && (!arrived || then !== null);
           assert.equal(next.told[0]?.stuck != null, stuck, '告诉人的');
         });
       }
     }
   }
 }
+
+test('页面一直开着：头一批写进去了、没等到回答，别人改了同一处，后一笔网通以后照写', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open();
+  await doubt(d, page, { moment: '两批之间', arrived: true, then: '人二' });
+  await d.agent('e3', { text: '别人改的' });
+  d.net.how = 'up';
+  await waitFor(() => page.live.getSnapshot().pending === 0 && page.live.getSnapshot().flights === 0, '开着交完', 15_000);
+  assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text], ['人二', '人四']);
+});
 
 // 头一批没送到的时候，后面已经排了三批（扣住没发，编号白占了）：之后真发出去的编号落得靠后，重开后照样问得到。
 test('后面扣住过三批：之后写进去、回答丢了的那一批，重开后认得出，别人的改动不被盖', { timeout: 30_000 }, async (t) => {

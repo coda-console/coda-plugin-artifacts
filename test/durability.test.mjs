@@ -609,7 +609,7 @@ test('版本记录里任何一个字段丢了、换了类型：打开、快照�
   const original = (await readFile(log, 'utf8')).trimEnd().split('\n');
   const targets = [original.findIndex((line) => line.includes('"operation":"adopt"')), original.findIndex((line) => line.includes('"type":"operation"')), original.findIndex((line) => line.includes('"writeId":"from-view"')), original.findIndex((line) => line.includes('"writeId":"same-again"'))];
   assert.ok(targets.every((index) => index >= 0));
-  const extra = ['proposal', 'proposalSession', 'inputs', 'hashes', 'request', 'item', 'inferred', 'restoredFrom', 'note', 'normalized', 'blobs', 'load', 'type', 'changes', 'writeId', 'unversioned', 'wrote'];
+  const extra = ['proposal', 'proposalSession', 'inputs', 'hashes', 'request', 'item', 'inferred', 'restoredFrom', 'note', 'normalized', 'blobs', 'load', 'type', 'changes', 'writeId', 'unversioned', 'named'];
   const values = [undefined, 7, 'x', [], {}, null, [null], { id: 7 }];
   const failures = [];
   for (const index of targets) {

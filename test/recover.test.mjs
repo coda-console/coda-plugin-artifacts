@@ -162,7 +162,7 @@ for (const [name, theirs, recognized] of [['磁盘上改的是别的元素', 'el
     const doc = (path, value) => ({ ...env.parsed.documents.get(path), text: value });
     await commit(env, 2, { 'elements/e3': doc('elements/e3', '助手改的') }, env.parsed.documents, 'agent');
     const e3 = doc('elements/e3', '助手改的');
-    await appendFile(env.ops, `${JSON.stringify({ at: new Date().toISOString(), file: env.id, actor: 'person', session: 's1', op: 'update', path: 'elements/e3', id: 'e3', before: e3, after: e3, writeId: 'w', unversioned: 2, wrote: { 'elements/e3': '0'.repeat(64) }, blobs: 1 })}\n`);
+    await appendFile(env.ops, `${JSON.stringify({ at: new Date().toISOString(), file: env.id, actor: 'person', session: 's1', op: 'update', path: 'elements/e3', id: 'e3', before: e3, after: e3, writeId: 'w', unversioned: 2, named: ['elements/e3'], blobs: 1 })}\n`);
     const external = new Map(env.parsed.documents);
     external.set(theirs, doc(theirs, '文件里改的'));
     await writeFile(env.file, boardFormat.serialize(external, env.parsed.context));

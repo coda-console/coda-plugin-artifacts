@@ -2,6 +2,7 @@
 // 写入的时限（每次请求、一批的总时限，过了就停手交给编辑器重试）；读快照的时限。
 import assert from 'node:assert/strict';
 import { copyFile, rm } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -9,11 +10,23 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
+import { digest } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { createLiveStore } from '../vendor/open-artifacts/packages/live-store/src/engine.ts';
 import { slot } from './support/kept.mjs';
 import { readOps, setup, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { start, textOf, within, docOf } from './support/view-db.mjs';
+
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
+    if (!match) return next(name, context);
+    return next(new URL(`../vendor/open-artifacts/packages/${match[1]}/src/${match[2] ?? 'index'}.ts`, import.meta.url).href, context);
+  },
+});
+const { settleWrite } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/settle.ts');
+const { createLiveBoardDocument } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/sync/live-board.ts');
+hooks.deregister();
 
 test('人的写：update 不带 ifMatch，按字段合并、后写的赢；set、delete 带 ifMatch，模块里先变了就以 conflict 失败，记下现在的哈希后重试成功', async (t) => {
   const { db, agent, net, buffer, id, reported } = await start(t);
@@ -382,7 +395,7 @@ async function desk(t) {
   return {
     net, client, id,
     /** 一页：`session` 的会话。die() 是页面被换掉，之后它什么都做不了。 */
-    async open(session = 's1', { limitMs = 2000, attemptMs = 300, id: file = id, ...timing } = {}) {
+    async open(session = 's1', { limitMs = 2000, attemptMs = 300, id: file = id, board = false, ...timing } = {}) {
       const { unsent, told, coda } = client.page();
       unsent.opened(file, session);
       const reported = [];
@@ -390,7 +403,9 @@ async function desk(t) {
       const db = await connectDb({ id: file, session, report: (event) => reported.push(event), unsent, attemptMs, limitMs, ...timing }).finally(() => {
         starting = false;
       });
-      const live = createLiveStore({ transport: db.capability, codec, initial: {} });
+      // 留底时照写进文件的样子记，和编辑器接 db 时一样（whiteboard-editor/src/services/sync.ts）。
+      const transport = { ...db.capability, unsent: (changes) => db.capability.unsent(changes, settleWrite) };
+      const live = board ? createLiveBoardDocument({ transport }) : createLiveStore({ transport, codec, initial: {} }); // board：照真白板接，先后（board/meta）也管
       await waitFor(() => live.getSnapshot().loadState === 'live', '编辑器载入');
       let dead = false;
       const page = {
@@ -438,8 +453,9 @@ async function desk(t) {
     },
     ops: () => readOps(env.state, id),
     now: (name, file = id) => docOf(env.buffer, file, `elements/${name}`),
+    meta: () => docOf(env.buffer, id, 'board/meta'),
     version: async () => (await env.buffer.snapshot(id)).version,
-    agent: (name, patch) => env.buffer.write(id, [{ op: 'update', path: `elements/${name}`, patch }], { actor: 'agent' }),
+    agent: (name, data, op = 'update') => env.buffer.write(id, [{ op, path: `elements/${name}`, [op === 'set' ? 'data' : 'patch']: data }], { actor: 'agent' }),
     drop: (name) => env.buffer.write(id, [{ op: 'delete', path: `elements/${name}` }], { actor: 'agent' }),
   };
 }
@@ -727,6 +743,73 @@ test('写进去了、一直没回答，编辑器把它并回去又接着改，�
   assert.deepEqual([(await d.now('e3')).text, next.told[0].stuck], ['人二', null]);
 });
 
+test('断网前那一批其实写进去了，人接着改、重发的还在路上（或又试了几次）页面就没了：当那一批确认过，只补后面的；撤掉的撤得掉，助手后来改的别处不碍事', { timeout: 30_000 }, async (t) => {
+  const starts = (page) => page.reported.filter((event) => event.type === 'write-start').length;
+  const text = (words) => (page) => page.type('e3', { text: words });
+  const original = (await (await desk(t)).now('e3')).text;
+  const cases = {
+    '改完才重发': { then: text('人二'), before: 2, after: (doc) => assert.equal(doc.text, '人二') },
+    '又试了三次': { then: text('人二'), before: 4, after: (doc) => assert.equal(doc.text, '人二') },
+    '重发以后又改': { late: text('人二'), before: 2, after: (doc) => assert.equal(doc.text, '人二') },
+    '改回原来的，另改一处': { then: (page) => page.type('e3', { text: original, x: 777 }), before: 2, after: (doc) => assert.deepEqual([doc.text, doc.x], [original, 777]) },
+    '另改一处，助手后来改了字': { then: (page) => page.type('e3', { x: 777 }), before: 2, meanwhile: (d) => d.agent('e3', { text: '助手改的' }), after: (doc) => assert.deepEqual([doc.text, doc.x], ['助手改的', 777]) },
+    '助手接着改了另一处，对完账、听说了，人又改这一处': { heard: { x: 500 }, late: (page) => page.type('e3', { x: 777 }), before: 1, after: (doc) => assert.deepEqual([doc.text, doc.x], ['人一', 777]) },
+    '接着改字，助手后来也改了字': { then: text('人二'), before: 2, meanwhile: (d) => d.agent('e3', { text: '助手改的' }), after: (doc) => assert.equal(doc.text, '助手改的'), stuck: 1 },
+  };
+  for (const [which, { then, heard, late, before, meanwhile, after, stuck = 0 }] of Object.entries(cases)) {
+    const d = await desk(t);
+    const page = await d.open('s1', { limitMs: 60 });
+    d.net.deaf = d.net.blind = true;
+    text('人一')(page);
+    page.live.flush();
+    await waitFor(() => page.reported.some((event) => event.type === 'write-failed' && event.unknown), `${which}：放弃这一批`);
+    assert.equal((await d.now('e3')).text, '人一');
+    if (heard) {
+      await d.agent('e3', heard);
+      d.net.blind = false;
+      await waitFor(() => page.reported.some((event) => event.type === 'checked') && page.live.value()['elements/e3'].x === heard.x, `${which}：对完账`);
+    }
+    d.net.down = true;
+    then?.(page);
+    await waitFor(() => starts(page) >= before, `${which}：又发了 ${before - 1} 次`, 15_000);
+    late?.(page);
+    page.leave();
+    const [{ steps }] = d.client.entries();
+    // 没答复的那一批自己是一步，之后的另记；对账时已经听说它写进去了的，那一步没什么要留。
+    assert.deepEqual([steps[0].write.patch.text, steps.slice(1).every((step) => step.after > steps[0].after)], [heard ? undefined : '人一', true], which);
+    page.die();
+    d.net.deaf = d.net.blind = d.net.down = false;
+    await meanwhile?.(d);
+    const next = await d.open();
+    await recovered(next);
+    after(await d.now('e3'));
+    assert.equal(next.told[0].stuck?.stuck.count ?? 0, stuck, which);
+  }
+});
+
+test('断网很久、同一批原样重发了好几次，其中第四次写进去了、又没等到回答，人接着改同一处，页面就没了：认得出来，只补后面的', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { limitMs: 30 });
+  const failed = () => page.reported.filter((event) => event.type === 'write-failed' && event.unknown).length;
+  Object.assign(d.net, { blind: true, mute: new Promise((resolve) => { d.net.unmute = resolve; }) }); // 没对完账，事件也没到
+  page.type('e3', { text: '人一' });
+  for (let n = 1; n <= 5; n += 1) {
+    Object.assign(d.net, { down: n !== 4, deaf: true });
+    if (n === 1) page.live.flush();
+    else page.live.retry();
+    await waitFor(() => failed() >= n, `第 ${n} 次没等到回答`);
+  }
+  assert.equal((await d.now('e3')).text, '人一');
+  page.type('e3', { text: '人二' });
+  page.leave();
+  page.die();
+  d.net.unmute();
+  Object.assign(d.net, { down: false, deaf: false, blind: false, mute: null });
+  const next = await d.open();
+  await recovered(next);
+  assert.deepEqual([(await d.now('e3')).text, next.told[0].stuck], ['人二', null]);
+});
+
 test('自己新建、没等到回答就又删掉的，页面没了、模块也重启过：别处被人写过也照样删掉；那个元素自己被人改过就不删，说对不上', { timeout: 20_000 }, async (t) => {
   // 删掉那一步记的「改之前」是页面上打的样子，模块写出的是规整过的（多出默认字段），两者的摘要对不上。
   const cases = [['e3', null, null], ['n1', '助手改的', { count: 1, words: [] }]];
@@ -751,17 +834,18 @@ test('自己新建、没等到回答就又删掉的，页面没了、模块也�
   }
 });
 
-// 「写」发出去了（回答扣着），这时又删掉它；回答到了，删除还没发出去页面就没了。删除那一步记的「改之前」要是模块写出的样子。
-for (const [what, name, patch, restart, inFile, stuck] of [
-  ['新建', 'n1', NOTE, false, null, null],
-  ['新建、模块重启过', 'n1', NOTE, true, null, null],
-  ['新建、模块重启过、助手又改了它', 'n1', NOTE, true, '助手改的', { count: 1, words: [] }],
-  ['新建、回答还没到时助手改了它', 'n1', NOTE, false, '助手改的', { count: 1, words: [] }],
+// 「写」发出去了（回答扣着），这时又删掉它；回答到了，删除还没发出去页面就没了。删除那一步记的「改之前」要是模块写出的样子；
+// 助手在这中间改了它、页面也听到了的，删除算后写的，和一直开着一样。页面没听说的不删，见上一条。
+for (const [what, name, patch, restart, agent] of [
+  ['新建', 'n1', NOTE, false, false],
+  ['新建、模块重启过', 'n1', NOTE, true, false],
+  ['新建、模块重启过、助手又改了它', 'n1', NOTE, true, true],
+  ['新建、回答还没到时助手改了它', 'n1', NOTE, false, true],
   // 改已有元素：「关掉」「清空」模块写出时省掉了，页面记的还带着。
-  ['清掉标签', 'e3', { label: '' }, false, null, null],
-  ['关掉虚线', 'e3', { dash: false }, false, null, null],
+  ['清掉标签', 'e3', { label: '' }, false, false],
+  ['关掉虚线', 'e3', { dash: false }, false, false],
 ]) {
-  test(`${what}还没回答就删掉，回答到了、删除没发出页面就没了：${stuck ? '那个元素被人改过就不删，说对不上' : '下次打开照样删掉'}`, { timeout: 20_000 }, async (t) => {
+  test(`${what}还没回答就删掉，回答到了、删除没发出页面就没了：下次打开照样删掉`, { timeout: 20_000 }, async (t) => {
     const d = await desk(t);
     const page = await d.open('s1', { attemptMs: 100, limitMs: 10_000 });
     const inner = globalThis.fetch;
@@ -783,17 +867,19 @@ for (const [what, name, patch, restart, inFile, stuck] of [
     page.remove(name);
     await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
     if (restart) await d.restart();
-    if (stuck) await d.agent(name, { text: '助手改的' });
+    if (agent) await d.agent(name, { text: '助手改的' });
     held = false;
     answers.resolve();
     await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '回答到了');
     await waitFor(() => d.client.entries()[0]?.steps.length === 1, '底里只剩删除');
+    // 页面听说了助手改的，才算数。
+    if (agent) await waitFor(async () => d.client.entries()[0].steps[0].was[0][1] === digest(await d.now(name)), '页面听到了');
     page.leave();
     page.die();
     globalThis.fetch = inner;
     const next = await d.open();
     await recovered(next);
-    assert.deepEqual([(await d.now(name))?.text ?? null, next.told[0].stuck?.stuck ?? null], [inFile, stuck]);
+    assert.deepEqual([(await d.now(name))?.text ?? null, next.told[0].stuck?.stuck ?? null], [null, null]);
   });
 }
 
@@ -864,6 +950,122 @@ for (const when of ['那一批还在路上时', '放弃之后、还连不上时'
     assert.deepEqual([next.live.value()['elements/n1'], next.told.filter((one) => one.stuck)], [undefined, []]);
   });
 }
+
+test('标签末尾打了空格、没等到回答就又删掉箭头：写出时去掉了空格，补交照样删；助手改过它的颜色、页面没听说的就不删，说对不上', { timeout: 20_000 }, async (t) => {
+  for (const [restarted, changed] of [[false, false], [true, false], [true, true]]) {
+    const d = await desk(t);
+    const page = await d.open();
+    d.net.mute = new Promise((resolve) => { d.net.unmute = resolve; });
+    if (changed) await d.agent('e6', { color: 'purple' });
+    d.net.deaf = true;
+    page.type('e6', { label: '标签 ' });
+    page.live.flush();
+    await waitFor(async () => (await d.now('e6')).label === '标签', '标签写进去');
+    d.net.down = true;
+    page.remove('e6');
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    page.die();
+    d.net.unmute();
+    Object.assign(d.net, { mute: null, deaf: false, down: false });
+    if (restarted) {
+      await d.restart();
+      await d.agent('e3', { text: '别处' });
+    }
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now('e6'))?.color ?? null, next.told[0].stuck?.stuck.count ?? 0], changed ? ['purple', 1] : [null, 0], `重启过 ${restarted}，助手改过 ${changed}`);
+  }
+});
+
+test('表格原来没涂过色，自己涂的一格没等到回答：旁边那格助手涂了、页面没听说，补交不盖掉它，说对不上', { timeout: 20_000 }, async (t) => {
+  for (const restarted of [false, true]) {
+    const d = await desk(t);
+    await d.agent('e10', { fills: null });
+    const page = await d.open();
+    d.net.mute = new Promise((resolve) => { d.net.unmute = resolve; });
+    await d.agent('e10', { fills: { r2: { c1: 'green' } } });
+    d.net.deaf = true;
+    page.type('e10', { fills: { r2: { c2: 'pink' } } });
+    page.live.flush();
+    await waitFor(async () => (await d.now('e10')).fills.r2.c2 === 'pink', '第一格写进去');
+    d.net.down = true;
+    page.type('e10', { fills: { r2: { c1: 'blue', c2: 'pink' } } });
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.length === 2, '两步都留下了底');
+    page.die();
+    d.net.unmute();
+    Object.assign(d.net, { mute: null, deaf: false, down: false });
+    if (restarted) await d.restart();
+    await d.agent('e3', { text: '别处' });
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now('e10')).fills.r2, next.told[0].stuck?.stuck.count], [{ c1: 'green', c2: 'pink' }, 1], `重启过 ${restarted}`);
+  }
+});
+
+const withoutRow = (page, name, row) => {
+  const { [row]: _, ...rows } = page.live.value()[`elements/${name}`].rows;
+  page.type(name, { rows });
+};
+
+test('删掉涂了色的一行、没等到回答，又删掉整张表：页面上还带着那一行的涂色，写进文件时已经没有了，补交照样删', { timeout: 20_000 }, async (t) => {
+  for (const restarted of [false, true]) {
+    const d = await desk(t);
+    const page = await d.open();
+    d.net.mute = new Promise((resolve) => { d.net.unmute = resolve; });
+    d.net.deaf = true;
+    withoutRow(page, 'e10', 'r4');
+    page.live.flush();
+    await waitFor(async () => !(await d.now('e10')).rows.r4, '那一行删掉了');
+    assert.deepEqual([page.live.value()['elements/e10'].fills, (await d.now('e10')).fills], [{ r4: { c2: 'yellow' } }, undefined]);
+    d.net.down = true;
+    page.remove('e10');
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    page.die();
+    d.net.unmute();
+    Object.assign(d.net, { mute: null, deaf: false, down: false });
+    if (restarted) await d.restart();
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([await d.now('e10'), next.told[0].stuck, d.client.kept], [null, null, null], `重启过 ${restarted}`);
+  }
+});
+
+test('写进去了、一直没回答，编辑器并回去又接着改或删，页面就没了：写进文件时规整过的也认得，不说对不上；别处被助手改过的就不删', { timeout: 30_000 }, async (t) => {
+  const label = (words) => (page) => page.type('e6', { label: words });
+  const row = (page) => withoutRow(page, 'e10', 'r4');
+  const cases = {
+    '标签末尾的空格，又改了字': ['e6', label('标签 '), label('新标签 '), (doc) => assert.equal(doc.label, '新标签')],
+    '标签末尾的空格，又删掉': ['e6', label('标签 '), (page) => page.remove('e6'), (doc) => assert.equal(doc, null)],
+    '删了涂过色的一行，又涂一格': ['e10', row, (page) => page.type('e10', { fills: { ...page.live.value()['elements/e10'].fills, r2: { c1: 'pink' } } }), (doc) => assert.deepEqual([Object.keys(doc.rows), doc.fills], [['r1', 'r2', 'r3'], { r2: { c1: 'pink' } }])],
+    '清掉整张表的涂色，又涂一格': ['e10', (page) => {
+      const { fills: _, ...rest } = page.live.value()['elements/e10'];
+      page.live.commit({ ...page.live.value(), 'elements/e10': rest });
+    }, (page) => page.type('e10', { fills: { r4: { c2: 'pink' } } }), (doc) => assert.deepEqual(doc.fills, { r4: { c2: 'pink' } })],
+    '删了涂过色的一行，又删整张表': ['e10', row, (page) => page.remove('e10'), (doc) => assert.equal(doc, null)],
+    '删了涂过色的一行，又删整张表，助手后来改了表头': ['e10', row, (page) => page.remove('e10'), (doc) => assert.equal(doc.head, false), (d) => d.agent('e10', { head: false })],
+  };
+  for (const [which, [name, first, then, check, meanwhile]] of Object.entries(cases)) {
+    const d = await desk(t);
+    const page = await d.open('s1', { limitMs: 100 });
+    d.net.deaf = d.net.blind = true;
+    first(page);
+    page.live.flush();
+    await waitFor(() => page.reported.some((event) => event.type === 'write-failed' && event.unknown), `${which}：放弃这一批`);
+    d.net.down = true;
+    then(page);
+    page.leave();
+    page.die();
+    d.net.deaf = d.net.blind = d.net.down = false;
+    await meanwhile?.(d);
+    const next = await d.open();
+    await recovered(next);
+    check(await d.now(name));
+    assert.equal(next.told[0].stuck?.stuck.count ?? 0, meanwhile ? 1 : 0, which);
+  }
+});
 
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
@@ -949,6 +1151,39 @@ test('没交上的和现在的内容对不上：不写，留着给人看；同�
   assert.equal((await d.now('e4')).text, '助手又改的');
   again.unsent.settle(again.told[0].stuck);
   assert.equal(d.client.kept, null);
+});
+
+// 新元素写进去时，模块把它顺带排进先后（回执里也有 board/meta），那不是这一批点名写的。
+test('补上新元素的那一批顺带动了先后：没补上的「调先后」不当成写过，再打开、补到一半断过、模块重启都还留着给人看', { timeout: 20_000 }, async (t) => {
+  for (const how of ['再打开一次', '补的那一写没等到回答，同一页重来', '补的那一写没等到回答就关了', '补的那一写没等到回答就关了，模块也重启了']) {
+    const d = await desk(t);
+    const before = (await d.meta()).order;
+    const page = await d.open('s1', { board: true });
+    const { elements } = page.live.content();
+    const lowest = elements.find((one) => one.id === 'e8');
+    page.live.setContent({ ...page.live.content(), elements: [lowest, ...elements.filter((one) => one !== lowest), { id: 'n1', ...NOTE }] });
+    await waitFor(() => d.client.entries()[0]?.steps.length === 2, '留了底');
+    page.die();
+    await d.agent('a1', NOTE, 'set'); // 助手也加了一个：先后和人调的时候不一样了
+    if (how !== '再打开一次') {
+      let first = true;
+      d.net.hang = (step) => step === '写' && first && !(first = false) && 'landed';
+      const next = await d.open('s1', { attemptMs: 100, readMs: 100, recoverRetryMs: how.endsWith('重来') ? [1] : [] });
+      await waitFor(() => (how.endsWith('重来') ? next.told.length : d.net.reasons.length) === 1, how);
+      if (how.endsWith('重来')) assert.equal(next.told[0].stuck?.stuck.count, 1, how);
+      next.die();
+      d.net.hang = null;
+      if (how.endsWith('重启了')) await d.restart();
+    }
+    for (const nth of [1, 2]) {
+      const next = await d.open();
+      await recovered(next);
+      assert.deepEqual(next.told[0].stuck?.steps.map(({ key }) => key), ['board/meta'], `${how}：第 ${nth} 次再打开`);
+      next.die();
+    }
+    assert.equal((await d.now('n1')).text, NOTE.text, `${how}：便签补上了`);
+    assert.deepEqual((await d.meta()).order, [...before, 'a1', 'n1'], `${how}：先后没动`);
+  }
 });
 
 test('两个会话各开一页：各补各的；别页带着的旧底子早就交上了，回来时悄悄清掉', { timeout: 20_000 }, async (t) => {
@@ -1187,9 +1422,9 @@ test('断网时写的、页面又关了：先发的那一下没到，底子还�
 test('太大留不下的说得出来：有几处没保住；后来自己交上了的不算', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);
   const page = await d.open();
-  const picture = { type: 'text', x: 0, y: 900, text: '字'.repeat(70_000) };
-  page.type('n1', picture);
-  page.type('n2', { ...picture, y: 1900 });
+  const picture = (size) => ({ type: 'image', x: 0, y: 900, w: 100, h: 100, src: `data:image/png;base64,${'A'.repeat(size)}` });
+  page.type('n1', picture(70_000));
+  page.type('n2', { ...picture(70_000), y: 1900 });
   page.type('e3', { text: '小的' });
   page.live.getSnapshot();
   await waitFor(() => d.client.entries()[0]?.lost?.length === 1, '留了底');
@@ -1199,8 +1434,8 @@ test('太大留不下的说得出来：有几处没保住；后来自己交上�
   assert.equal(next.told[0].lost, 1);
   assert.equal((await d.now('e3')).text, '小的');
   // 同样太大，但在走之前交上了。
-  next.type('n3', { ...picture, text: '字'.repeat(80_000) });
-  next.type('n4', { ...picture, text: '字'.repeat(80_000) });
+  next.type('n3', picture(80_000));
+  next.type('n4', picture(80_000));
   await waitFor(() => d.client.entries()[0]?.lost?.length === 1, '留了底');
   const { kept } = d.client;
   await next.live.flush();

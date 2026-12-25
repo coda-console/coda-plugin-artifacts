@@ -1,7 +1,11 @@
 // 白板没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
 // 引擎（live-store）把没确认的写一处处交来，这里给每处配上「改之前是什么样」的摘要（was）：改字段的记那几个字段，整个换、删除的记整份，新建的记 null。
+// 改动和改之前的样子都按写进文件的记（settled）：模块收下时会规整（标签去掉首尾空格、删掉的行连涂色一起去掉），
+// 按编辑器手里的原样记，前一笔写进去了、后一笔还没发出去页面就没了时，后一笔拿它和模块那边比就会误报对不上。
+// 「改之前」是编辑器给的 base，跟着页面听说的走：关了再开，和一直开着算得一样。页面听说过的别人的改动，人还没交上的那一笔照旧算后写的；没听说过的不盖。例外一种（docs/module-api.md 第 9 节的已知局限）：
+// 前一批写成了没等到回答时，后一笔「改之前」记的是前一批写的样子，之后别处改了同一处，页面听说了也说对不上。
 // 补交时：写入编号说写进去过的不管；剩下的一处处和现在比，还是改之前的样子才写，已经是改之后的样子就不用写，都不是就不碰，留给人看。
-import { settled } from '../../../lib/formats/board-paths.mjs';
+import { mergePatch } from '../../../lib/merge-patch.mjs';
 import { askLanded, recoveryId, untilAnswered } from '../unsent.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,95 +37,43 @@ export function digest(value) {
   return `${hash(0)}.${hash(7)}`;
 }
 
-/** 补丁落到的每一处：[[键…], 补丁里的值]。`base` 在那里不是对象的，整个算一处。 */
-function leaves(patch, base, keys = []) {
-  return Object.entries(patch).flatMap(([key, value]) => {
-    const under = isObject(base) ? base[key] : undefined;
-    return isObject(value) && isObject(under) ? leaves(value, under, [...keys, key]) : [[[...keys, key], value]];
-  });
-}
-const at = (data, keys) => keys.reduce((value, key) => (isObject(value) ? value[key] : undefined), data);
+/** 补丁落到的每一处（[键…]），分到最里面一层：表格里涂一格就只算那一格。 */
+const spots = (patch, keys = []) => Object.entries(patch).flatMap(([key, value]) => (isObject(value) && Object.keys(value).length > 0 ? spots(value, [...keys, key]) : [[...keys, key]]));
+/** 那一处的值；半路上就不是对象了的，算停下的那个值（补丁写进去会把它换掉）。 */
+const at = (data, keys) => keys.reduce((value, key) => (isObject(value) ? value[key] : value), data);
 
-/** 去掉关掉、清空的字段以后的样子；不存在的照样不存在。 */
-const trimmed = (path = '', data) => settled(path, data); // 没有路径的（不是元素）原样
-
-/**
- * 一条写要动的几处现在各是什么样：[[键…], 摘要]。整个换、删除、新建只有一处，键是空的。
- * 关掉、清空的字段和没有这个字段是一回事（模块写出时省掉或补上，见 board-paths.mjs 的 settled），记和比都按去掉以后的算。
- */
+/** 一条写要动的几处现在各是什么样：[[键…], 摘要]。整个换、删除、新建只有一处，键是空的。 */
 export function marksOf(write, base) {
-  const plain = trimmed(write.path, base);
-  if (write.op !== 'update') return [[[], digest(plain)]];
-  return leaves(write.patch, base).map(([keys]) => [keys, digest(at(plain, keys))]);
+  if (write.op !== 'update') return [[[], digest(base)]];
+  return spots(write.patch).map((keys) => [keys, digest(at(base, keys))]);
 }
 
-/** 一条写过之后那几处是什么样（形状同 marksOf）：结果不明的那批可能已经写成了这样。 */
-export function marksAfter(write) {
-  if (write.op !== 'update') return [[[], digest(write.op === 'set' ? write.data : undefined)]];
-  return leaves(write.patch, write.patch).map(([keys, value]) => [keys, value === null ? null : digest(value)]);
-}
-
-/**
- * 排在一批后面的几步记的「改之前」，这一批写进去以后换成模块写出的样子。头一回记的是页面上打的样子，模块写出的是规整过的
- * （多出默认字段），不换的话补交时对不上。`batch`：这一批的写；`receipt`：它的回执。
- * 只换整个写下去的（set）：那时文件里就是这一批给的内容。重启后认出来的回执是现在的内容，那个元素后来被人写过的（和 wrote 对不上）不换。
- */
-export function rebase(steps, batch, receipt) {
-  const sets = new Map(batch.filter((write) => write.op === 'set' && (!receipt.recorded || receipt.wrote?.[write.path] === receipt.hashes[write.path])).map((write) => [write.path, write.data]));
-  return steps.map((step) => {
-    if (!sets.has(step.key)) return step;
-    const plain = (data) => trimmed(step.key, data);
-    const was = step.was.map(([keys, mark]) => [keys, mark === digest(at(plain(sets.get(step.key)), keys)) ? digest(at(plain(receipt.documents[step.key] ?? undefined), keys)) : mark]);
-    return { ...step, was };
-  });
-}
-
-const merge = (base, patch) => {
-  const next = isObject(base) ? { ...base } : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete next[key];
-    else next[key] = isObject(value) ? merge(next[key], value) : value;
+/** 一处改动照写进文件的样子记：{ write, base, was }。`settle(write, base)` 是编辑器给的，没给、规整不了的照原样。 */
+export function settled({ write, base, settle }) {
+  let form = { write, base };
+  try {
+    form = settle?.(write, base) ?? form;
+  } catch {
+    // 照原样
   }
-  return next;
-};
+  return { ...form, was: marksOf(form.write, form.base) };
+}
+
 /** 写了之后的样子；没有为 undefined。 */
-export const applied = (write, data) => (write.op === 'delete' ? undefined : write.op === 'set' ? write.data : merge(data, write.patch));
+export const applied = (write, data) => (write.op === 'delete' ? undefined : write.op === 'set' ? write.data : mergePatch(data, write.patch));
 
-/**
- * 一处改动和现在（`data`，没有为 undefined）比：'done' 已经是改之后的样子，'write' 还是改之前的样子，'clash' 都不是。`also`：另外几份也算改之前的摘要。
- * `mine`：现在的样子就是自己写成的那几处（键的列表，空的是整份），落在里面的不用和摘要比。
- */
-export function compare({ write, was }, data, also = [], mine = []) {
-  const own = (keys) => mine.some((one) => one.length <= keys.length && one.every((key, i) => key === keys[i]));
-  const plain = (value) => trimmed(write.path, value);
-  if (write.op !== 'update') {
-    if (digest(plain(applied(write, data))) === digest(plain(data))) return 'done';
-    // 原样的摘要也认：没归过就记下的底子、结果不明那批写了什么（marksAfter）。
-    const now = [digest(data), digest(plain(data))];
-    return own([]) || now.includes(was[0][1]) || also.some((marks) => marks.some(([keys, mark]) => keys.length === 0 && now.includes(mark))) ? 'write' : 'clash';
-  }
-  if (data === undefined) return 'clash';
+/** 一处改动和现在（`data`，没有为 undefined）比：'done' 已经是改之后的样子，'write' 还是改之前的样子（`was`），'clash' 都不是。 */
+export function compare({ write, was }, data) {
+  if (write.op === 'update' && data === undefined) return 'clash';
   const after = applied(write, data);
   let done = true;
   for (const [keys, mark] of was) {
-    const now = [digest(at(data, keys)), digest(at(plain(data), keys))];
-    if (now[1] === digest(at(plain(after), keys))) continue;
+    const now = digest(at(data, keys));
+    if (now === digest(at(after, keys))) continue;
     done = false;
-    const name = JSON.stringify(keys);
-    if (!now.includes(mark) && !own(keys) && !also.some((marks) => marks.some(([others, other]) => JSON.stringify(others) === name && now.includes(other)))) return 'clash';
+    if (now !== mark) return 'clash';
   }
   return done ? 'done' : 'write';
-}
-
-/**
- * 那个元素现在还是自己写进去的样子。回执里的「现在」是问编号时的（同一编号再问，模块交回的还是头一次的回答），快照是后取的，
- * 之间别人可能改过，所以都要和快照对得上。从版本记录里认出来的回执带 `wrote`（当时写出的）：快照里就是它，别处后来写过也不相干。
- * 对不上 `wrote` 的（大字段的哈希见 buffer.mjs）再看：那个元素和「现在」一样，写成的那一版还就是快照的版本。
- */
-function stillMine(receipt, key, snapshot, held) {
-  const hash = held.get(key)?.sha256 ?? null;
-  if (receipt.wrote?.[key] === hash) return true;
-  return receipt.hashes[key] === hash && (!receipt.recorded || (receipt.version === receipt.current && receipt.current === snapshot.version));
 }
 
 /**
@@ -130,31 +82,23 @@ function stillMine(receipt, key, snapshot, held) {
  */
 export function plan(entry, snapshot, landed) {
   const held = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
-  const now = new Map(); // 路径 → 补到这里之后的样子
-  // 路径 → 自己写进去以后没人再动过的那几处（键的列表）。回执里有整个元素，别的字段可能是别人在这一批落地之前改的，所以只算这一批写的；
-  // 新建、整个换的是空键，算整份。
-  const mine = new Map();
+  const now = new Map(); // 路径 → 补上前面几步之后的样子
   const clashed = new Set();
   const writes = [];
   const paths = new Set();
   for (const step of entry.steps) {
     const { key } = step;
-    const receipt = landed(step);
-    if (receipt) {
-      if (stillMine(receipt, key, snapshot, held)) mine.set(key, [...(mine.get(key) ?? []), ...step.was.map(([keys]) => keys)]);
-      continue;
-    }
-    if (clashed.has(key)) continue;
+    if (landed(step) || clashed.has(key)) continue;
+    const { write, was } = step;
     const data = now.has(key) ? now.get(key) : held.get(key)?.data;
-    const maybe = (step.maybe ?? []).filter((one) => landed({ key, after: one.after })).map((one) => one.marks);
-    const verdict = compare(step, data, maybe, mine.get(key));
+    const verdict = compare({ write, was }, data);
     if (verdict === 'done') continue;
     if (verdict === 'clash') {
       clashed.add(key);
       continue;
     }
-    now.set(key, applied(step.write, data));
-    writes.push(paths.has(key) ? step.write : { ...step.write, ifMatch: held.get(key)?.sha256 ?? null });
+    now.set(key, applied(write, data));
+    writes.push(paths.has(key) ? write : { ...write, ifMatch: held.get(key)?.sha256 ?? null });
     paths.add(key);
   }
   return { writes: writes.filter((write) => !clashed.has(write.path)), paths: [...paths].filter((key) => !clashed.has(key)), clashed: entry.steps.filter((step) => clashed.has(step.key) && !landed(step)) };
