@@ -8,11 +8,14 @@ import { fileDir } from '../plugin/lib/files.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { anchorWhere, normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { locate, makeAnchor, saidBefore, saying } from '../plugin/lib/text/anchor.mjs';
+import { createCapabilities } from '../plugin/view/host/capabilities/index.mjs';
 import { textTools } from '../plugin/view/host/capabilities/words.mjs';
+import { ArtifactError } from '../plugin/view/host/errors.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
 import { setup, workspaceOf } from './support/mock-coda.mjs';
+import { start } from './support/view-db.mjs';
 
 const person = (env, writes, more = {}) => env.buffer.write(env.id, writes, { actor: 'person', session: 's1', ...more });
 const update = (id, patch) => ({ op: 'update', path: `elements/${id}`, patch });
@@ -110,6 +113,18 @@ test('批注账读坏了：跟着改动挪时和列出时的报错都不带账�
   await assert.rejects(again.comments.list(again.id), (error) => !error.message.includes('机密正文'));
   assert.ok(warned.some((line) => line.includes('批注没跟上')), '挪的那一路确实读了账');
   assert.ok(!warned.some((line) => line.includes('机密正文')), warned.join('\n'));
+});
+
+test('接能力的那一处两套都在：网页卡片向服务要地址，读图失败照旧是编辑器认得的错', async (t) => {
+  const { db, id, buffer } = await start(t);
+  await buffer.write(id, [{ op: 'set', path: 'elements/wh', data: CARD, ifMatch: null }], { actor: 'person', session: 's1' });
+  const before = globalThis.window;
+  t.after(() => { globalThis.window = before; });
+  globalThis.window = { coda: { embed: async (address) => ({ url: address }) } };
+  const { cards, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  const answer = await cards.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
+  assert.match(answer.url, /\/cards\/wh\//);
+  await assert.rejects(localFiles.readImage('/nowhere.png'), (error) => error instanceof ArtifactError);
 });
 
 test('产物里两套都在：卡片的引导脚本和指纹，指字的部件算法', () => {
