@@ -2,18 +2,18 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pageOf } from '../plugin/lib/html/page.mjs';
-import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { wholeKey } from '../plugin/lib/oa/page-frame.mjs';
+import { talking } from './html-talking.mjs';
 
 export function steps(h) {
   const { run, inside, each, click, until, DESK, IOS } = h;
+  const { store, WORDS, POINT, pointAt, choose, say, saved, field, openId, pressMark, list } = talking(h);
   const review = (id) => `.ca-chrome [data-id="${id}"]`;
   const viewing = () => run(`${DESK}.old.get().n`);
   const headline = () => inside("document.querySelector('h1').textContent");
-  const said = () => each('.ca-chrome *, .hp-notice, .hp-note, [data-sonner-toast], [role="status"], [role="alert"], [data-slot^="toast"]', '(node) => node.textContent').then((all) => all.join('\n'));
+  const said = () => each('.ca-chrome *, .hp-note, [data-sonner-toast], [role="status"], [role="alert"], [data-slot^="toast"]', '(node) => node.textContent').then((all) => all.join('\n'));
   const says = (words) => until(`说「${words}」`, async () => (await run('document.body.innerText')).includes(words) || (await said()).includes(words));
-  const notice = () => each('.hp-notice').then((all) => all[0] ?? null);
+  const notice = () => each('.ca-chrome .cc-notice').then((all) => all[0] ?? null);
   const beside = () => each('.ca-chrome .cc-problem', '(node) => node.innerText').then((all) => all[0] ?? null);
   const enabled = (id) => until(`「${id}」能点`, () => run(`(() => { const node = document.querySelector(${JSON.stringify(review(id))}); return Boolean(node?.getClientRects().length) && !node.disabled; })()`));
 
@@ -73,6 +73,21 @@ export function steps(h) {
         await until('回到现在', async () => (await viewing()) === null);
         await h.showing(now);
         await until('文件没动过', async () => (await h.disk(name)) === now);
+      },
+    },
+    {
+      id: 'files-escape', title: '看旧版本时按 Esc 回到现在；开着的层、比着的先放，一下一样',
+      async run() {
+        if (IOS) return '手机上没有键盘';
+        const { now } = await comparing();
+        const at = () => run(`[document.querySelector('.ca-chrome [data-layer="name"]')?.getClientRects().length > 0, ${DESK}.old.get().n !== null && Boolean(document.querySelector('.ca-chrome [data-id="restore-part"]')?.getClientRects().length), Boolean(document.querySelector('[data-comparing]')), ${DESK}.old.get().n !== null]`);
+        await click('.ca-chrome [data-opens="name"]');
+        await until('四样都在', async () => (await at()).every(Boolean));
+        for (const left of [[false, true, true, true], [false, false, true, true], [false, false, false, true], [false, false, false, false]]) {
+          await h.key('Escape');
+          await until(`剩下 ${left}`, async () => (await at()).join() === left.join());
+        }
+        await h.showing(now);
       },
     },
     {
@@ -150,27 +165,33 @@ export function steps(h) {
       },
     },
     {
-      id: 'files-corners', title: '看着旧版本时：正指着的先放下，也没有「指一处」；点「批注」还在那一版',
+      id: 'files-corners', title: '看着旧版本时：正指着的先放下，也没有「指一处」；点「批注」先回到现在再打开',
       async run() {
         const { name, now } = await edited();
-        await click(review('point'));
-        await until('在指了', () => run(`${DESK}.pointing.get().on`));
-        const n = await look();
+        await pointAt();
+        await choose('.card h3', 2, WORDS);
+        await say('这里写几岁能来');
+        const [one] = await saved(1);
+        await look();
         assert.equal(await run(`${DESK}.pointing.get().on`), false);
         assert.deepEqual(await each(review('point')), []);
-        await click(review('comments'));
-        await h.sleep(300);
-        assert.deepEqual([await viewing(), await second()], [n, '午餐和一段步道']);
-        await click(review('comments'));
+        // 右上的两颗：先回到现在，再打开。
+        await list();
+        await until('回到现在', async () => (await viewing()) === null);
+        await h.showing(now);
+        await look();
+        assert.equal(await run(`${store}.listOpen`), false, '进去那一下，开着的那一块收起');
+        await list();
+        await click('[data-comment-row]');
+        await until('带到那一处', async () => (await openId()) === one.id);
+        await until('在眼前', () => inside("(() => { const r = document.querySelectorAll('.card h3')[2].getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"));
+        await run(`void ${store}.setListOpen(false)`);
         const tune = (await each(review('tune'))).length > 0;
         if (tune) {
+          await look();
           await click(review('tune'));
-          await h.sleep(300);
-          assert.deepEqual([await viewing(), await second()], [n, '午餐和一段步道']);
-          await click(review('tune'));
+          await until('点「调整」也先回到现在', async () => (await viewing()) === null);
         }
-        await click(review('leave'));
-        await h.showing(now);
         await until('文件没动过', async () => (await h.disk(name)) === now);
         return tune ? null : '这一份没有「调整」那一颗，没点它';
       },
@@ -191,7 +212,7 @@ export function steps(h) {
         assert.match(await until('那一句', notice), /上次运行时卡住了，这次先没跑/);
         await until('静态的样子', () => run("[...document.querySelector('.hp-page').querySelectorAll('*')].some((node) => node.shadowRoot?.textContent.includes('上次卡住的'))"));
         await h.shot('上次卡住');
-        await click('.hp-notice [data-id="force"]');
+        await click('.ca-chrome .cc-notice [data-id="force"]');
         await h.running();
         await until('跑起来就不说了', async () => (await notice()) === null);
         await h.go('first.html');
@@ -213,7 +234,7 @@ export function steps(h) {
         h.net.frames = 'update';
         await h.visit('first.html', { wait: false });
         await until('那一句', async () => (await notice()) === '更新 Coda 后，就能在这里运行');
-        assert.deepEqual(await each('.hp-notice button'), []);
+        assert.deepEqual(await each('.ca-chrome .cc-notice button'), []);
         h.net.frames = 'yes';
         await h.visit('first.html');
         assert.equal(await notice(), null);
@@ -247,6 +268,19 @@ export function steps(h) {
         await click(review('phone'));
         await until('收成手机宽', async () => (await wide()) === 390);
         assert.equal(await inside('window.mine'), 1, '没重来');
+        await pointAt();
+        await choose('.card h3', 1, WORDS);
+        await h.sleep(200);
+        const [spot, bar] = await run(`[${DESK}.page.place.getBoundingClientRect(), document.querySelector('.ca-chrome .cc-pop').getBoundingClientRect()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }))`);
+        const words = await inside("(({ left, right, top, bottom }) => ({ left, right, top, bottom }))(document.querySelectorAll('.card h3')[1].getBoundingClientRect())");
+        assert.ok(bar.right > spot.left + words.left && bar.left < spot.left + words.right, '条贴着收窄以后的那一处');
+        assert.ok(Math.min(Math.abs(bar.top - spot.top - words.bottom), Math.abs(spot.top + words.top - bar.bottom)) < 40, JSON.stringify([spot, bar, words]));
+        await say('窄的时候换行');
+        const [one] = await saved(1);
+        await pressMark('.card h3', 1);
+        await until('标记也在收窄以后的位置', async () => (await openId()) === one.id);
+        await run(`void ${store}.setActive(null)`);
+        await click(POINT);
         const [left, right] = await run("(() => { const r = document.querySelector('.hp-page').getBoundingClientRect(); return [r.left, innerWidth - r.right]; })()");
         assert.ok(Math.abs(left - right) <= 1, `居中：${left}、${right}`);
         await h.shot('看手机版');
@@ -313,9 +347,10 @@ export function steps(h) {
         const { id: slow } = await h.buffer.open({ session: 'harness-session', path: there });
         const text = h.samplePage({ title: '先来的', more: `<p><a id="go" href="${there}">去慢的</a></p>` });
         const here = await h.open(text, { name: 'hurry-here.html' });
-        const store = `${DESK}.comments.store.getState()`;
-        const anchor = JSON.stringify(anchorOf(text, pageOf(text).elements.find((one) => one.tag === 'h1').n));
-        await run(`void ${store}.writeDraft(${JSON.stringify(anchor)}, '写到一半的话')`);
+        await pointAt();
+        await choose('h1', 0, WORDS);
+        await say('写到一半的话', null);
+        await run(`void ${DESK}.pointing.point(false)`);
         let release;
         let held = 0;
         const gate = new Promise((done) => { release = done; });
@@ -335,6 +370,10 @@ export function steps(h) {
         assert.equal(await headline(), '先来的');
         assert.equal(await run("document.querySelectorAll('iframe').length"), 1);
         await until('没发出去的话还在', () => run(`${store}.drafts.some((one) => one.text === '写到一半的话')`));
+        await pointAt();
+        await pressMark('h1');
+        await until('接着写', async () => (await field()) === '写到一半的话');
+        await run(`void ${store}.setDraft(null)`);
         await h.go(there); // 起跑到一半走开的，不算卡住
         assert.equal(await headline(), '慢的一份');
       },
