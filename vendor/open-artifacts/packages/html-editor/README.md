@@ -22,7 +22,7 @@
 - `file()` 是文件现在的整份文字和版本，`shown()` 是画面上那一份（可能是旧版本、试着的一份、还没换上的）。**编号只对 `shown()` 的文字算数**，锚和编号之间用 `page.tools` 换。
 - `trial(text | null)` 试着看一份；`look(version | null)` 看旧版本；`again()`、`stop()`；`state()` 跑没跑、为什么没跑（各值见 `runtime/src/capabilities.ts` 的 `PageState`）。
 - 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
-- `pins(moved)` 是各路画着的标记现在占着哪几块（只有选中了东西时在量），贴着的条照它让开。标记摆在哪几个数在 editor-kit 的 `frame/pins`：一整样的在右上角外面，几个字的在字的右上。
+- `pins(moved)` 是各路画着的标记说的那几样现在在哪（只有选中了东西时在量），`src/pins.ts` 算出标记占着哪几块，贴着的条照它让开。标记摆在哪几个数在 editor-kit 的 `frame/pins`：一整样的在右上角外面，几个字的在字的右上。
 - `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。`ring(at, up)`、`reveal(at, { top, bottom })` 问一句答一句。
 - 位置都是页面坐标，那块地方变了大小、挪了，会按新的再告诉一次。
 - 人怎么用网页，外框看不见，由这里转告（`src/fingers.ts`，在跑的由框里的手报，静态样子由 `src/still-fingers.ts` 报）。iPhone：手指划过 8px 四角藏（接着键盘、触控板滚的不算），点了空处一起出来；画布上、网页自己拦下来的分不清，等一秒没再碰才算；在指的时候点按不拿来叫它们。Mac：往下滚过 48px、点进输入框叫 `motion.swiped()`，在指的时候滚是在找要指的，不叫；焦点在网页里时按的 ⌘\，网页没用掉就叫 `toggleTucked()`（静态样子没有焦点，直接到外框）。

@@ -4,6 +4,7 @@ import type { Act, Chrome } from '@openartifactsai/editor-kit/chrome';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { Desk } from '../desk.ts';
+import { pinRects } from '../pins.ts';
 import type { Remarks } from '../remarks.ts';
 import type { BottomBar } from './bottom.ts';
 
@@ -44,7 +45,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
       // 附近的标记都让开：这一样自己的、里面几个字的、调整的滑杆。
       marks() {
         const box = seen();
-        return box ? (pins?.rects() ?? []).filter((one) => one.x + one.width > box.x - NEAR && one.x < box.x + box.w + NEAR && one.y + one.height > box.y - NEAR && one.y < box.y + box.h + NEAR)
+        return box ? pinRects(pins?.placed() ?? []).filter((one) => one.x + one.width > box.x - NEAR && one.x < box.x + box.w + NEAR && one.y + one.height > box.y - NEAR && one.y < box.y + box.h + NEAR)
           .map(({ x, y, width, height }) => ({ x, y, w: width, h: height })) : [];
       },
     });
