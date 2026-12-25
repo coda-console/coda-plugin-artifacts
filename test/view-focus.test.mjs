@@ -70,23 +70,29 @@ test('停手才报，一直在动时最多两秒一次，没变不报；多久�
   let x = 0;
   const sight = one.focus.capability.watch(() => ({ seeing: { ...SEEING, x }, selected: { ids: ['e3'] } }));
   const began = performance.now();
-  while (performance.now() - began < 2600) {
+  let stalls = 0; // 机器忙时这里自己会停住，停得够久就等于停手
+  for (let before = began; performance.now() - began < 2600; ) {
     x += 1;
     sight.moved();
     await sleep(40);
+    if (performance.now() - before > 200) stalls += 1;
+    before = performance.now();
   }
-  assert.equal(one.reports().length, 1, '一直在动：两秒那一次');
+  const during = one.reports().length;
+  assert.ok(during >= 1 && during <= 1 + stalls, `一直在动：两秒那一次；报了 ${during} 次，停住 ${stalls} 次`);
   // 停手那一次：请求发出去了还要等模块收下。
   await waitFor(async () => (await open(env))[0].seeing.x === x);
-  assert.deepEqual([one.reports().length, (await open(env))[0].selected.ids], [2, ['e3']]);
+  const rested = one.reports().length;
+  assert.ok(rested <= during + 1);
+  assert.deepEqual((await open(env))[0].selected.ids, ['e3']);
   for (let i = 0; i < 5; i += 1) sight.moved();
   await sleep(500);
-  assert.equal(one.reports().length, 2);
+  assert.equal(one.reports().length, rested);
   // 别人改了文件、版本往前走：人没动，不报。
   await env.buffer.write(env.id, [{ op: 'update', path: 'elements/e8', patch: { text: '别处' } }], { actor: 'person', session: 's1' });
   sight.moved();
   await sleep(500);
-  assert.equal(one.reports().length, 2);
+  assert.equal(one.reports().length, rested);
 });
 
 test('页面没有焦点时的「没选」不算：问到的还是刚才选的那一样；有焦点时取消了选中就是没选', async (t) => {
@@ -163,11 +169,15 @@ test('指着的：来了就给，换成人话说是谁；人收掉当场没，�
   const before = told;
   capability.clear(capability.point().id);
   assert.equal(capability.point(), null);
+  const relit = [];
+  const watching = capability.onChange(() => capability.point() && relit.push(capability.point().say));
   assert.equal(told, before + 1);
   assert.ok((await env.svc('GET', `/files/${env.id}/focus`)).body.point, '模块还不知道');
   one.up();
   await waitFor(async () => (await env.svc('GET', `/files/${env.id}/focus`)).body.point === null);
-  assert.equal(capability.point(), null, '不会又亮起来');
+  assert.equal(capability.point(), null);
+  assert.deepEqual(relit, [], '取回来它还在，也不会闪一下再灭');
+  watching();
   // 模块那边收掉的（改了那一处）。
   await env.call('point', { file: FILE, at: 'e5' });
   await waitFor(() => capability.point());

@@ -191,7 +191,8 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
       offShown?.dispose?.();
       if (typeof offShown === 'function') offShown();
       listeners.clear();
-      if (!gone()) void call(base, { view, n: (count += 1), gone: true }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
+      // 还没接上就作废的，模块没见过这个画面，不用说。
+      if (epoch !== null && !gone()) void call(base, { view, n: (count += 1), gone: true }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
     },
   };
 }
