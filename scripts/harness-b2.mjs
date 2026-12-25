@@ -139,7 +139,7 @@ export async function b2Checks(h) {
   const marksOn = () => evaluate(view(), `document.querySelector('.ca-chrome .cc-tr [data-id="marks"]')?.getAttribute('aria-label') !== '显示批注标记'`);
   /** 对 e8 说一句：选中它，点条上的「说一句」。 */
   const sayE8 = async () => {
-    await h.mouseClick(await h.center('#root [data-wb-id="e8"]'));
+    await h.mouseClick(await h.exposed('#root [data-wb-id="e8"]'));
     await ui.pop('say');
     await until('批注的输入框出现', () => h.deepHas('textarea'));
   };

@@ -658,7 +658,7 @@ export function docChromeChecks(h) {
 
 /** 白板。`harness.mjs` 给的那套工具。 */
 export async function boardChromeSteps(harness) {
-  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline, write } = harness;
+  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline, write } = harness;
   const ev = (code) => evaluate(view(), code);
   const h = {
     ev, until, sleep, IOS, shot, offline,
@@ -955,10 +955,15 @@ export async function boardChromeSteps(harness) {
 
   await step('chrome-toast-bar', '贴身条落在提示条要出来的地方时，提示条让到它上面', async () => {
     await tools.closeAll();
-    const ids = await shownIds();
-    const id = ids.includes('e4') ? 'e4' : ids[0];
+    // 手机上缩得小，连线的点按区能把一个元素整个盖住：挑一个点得到的便签或形状。
+    let id = null, spot = null;
+    for (const one of ['e4', ...await ev("[...document.querySelectorAll('#root .wb-el:is(.wb-note, .wb-shape)')].map((node) => node.dataset.wbId)")]) {
+      spot = await exposed(`#root [data-wb-id="${one}"]`).catch(() => null);
+      if (spot) { id = one; break; }
+    }
+    must(id !== null, '没有一个点得到的便签或形状');
     const seen = () => ev(`(() => { const node = document.querySelector('.ca-chrome .cc-pop'); const r = node.getBoundingClientRect(); return { y: r.y, h: r.height, H: innerHeight, foot: parseFloat(document.documentElement.style.getPropertyValue('--ca-toast-foot')) }; })()`);
-    await mouseClick(await center(`#root [data-wb-id="${id}"]`));
+    await mouseClick(spot);
     await until('选中了', () => tools.has('.ca-chrome .cc-pop button'));
     await sleep(400);
     const first = await seen();

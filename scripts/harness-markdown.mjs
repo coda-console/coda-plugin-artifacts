@@ -4739,7 +4739,8 @@ try {
     await shownIs(DOC);
   }
   let skipped = 0;
-  for (const { id, title, run } of wanted) {
+  let passed = 0;
+  for (const [index, { id, title, run }] of wanted.entries()) {
     if (SKIPPED.has(id)) {
       skipped += 1;
       console.log(`– ${id}  ${title}\n    先跳过：等「${SKIPPED.get(id)}」搬过来再改`);
@@ -4749,11 +4750,16 @@ try {
     // 上一步划过的话四角还藏着：每一步从露着开始。
     await corners().catch(() => {});
     try {
-      const seen = await run();
+      const seen = await browser.during(run());
+      passed += 1;
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
     } catch (error) {
       failed += 1;
       console.log(`✗ ${id}  ${title}\n    ${String(error.message ?? error).split('\n').slice(0, 12).join('\n    ')}`);
+      if (browser.lost) {
+        console.log(`\n停在第 ${index + 1} 步 ${id}，后面 ${wanted.length - index - 1} 步没跑：${browser.lost.message}`);
+        break;
+      }
       await shot(`failed-${id}`).catch(() => {});
     }
     net.held?.release();
@@ -4764,8 +4770,11 @@ try {
   if (problems.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${problems.slice(0, 8).join('\n    ')}`);
-  } else console.log('✓ console  页面里没有没处理的错误');
-  console.log(`\n${wanted.length + 1 - failed - skipped} 项通过，${failed} 项不通过，${skipped} 项先跳过；截图在 ${SHOTS}`);
+  } else if (!browser.lost) {
+    passed += 1;
+    console.log('✓ console  页面里没有没处理的错误');
+  }
+  console.log(`\n${passed} 项通过，${failed} 项不通过，${skipped} 项先跳过；截图在 ${SHOTS}`);
 } catch (error) {
   failed += 1;
   console.error('测试台没跑完：', error);

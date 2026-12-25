@@ -27,6 +27,32 @@ test('别的窗口第一次采纳，白板到了、方案列表还没刷新：�
   release();
 });
 
+test('别的窗口采纳了另一档，这一页还停在自己采纳的那档、还没听说，人拨到的正是现在停的地方：留在人拨的那档，从采纳前算', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  const x = async () => (await env.docs())['elements/b'].x;
+  await view.turn(2);
+  await view.adopt();
+  await view.quiet();
+  assert.equal(await x(), 400);
+  const release = env.hold('/proposals');
+  await env.window(3, [patch('b', { x: 600 })]);
+  await waitFor(() => view.docs()['elements/b'].x === 600, '白板到了');
+  assert.deepEqual([view.state().inputs, view.state().adopted], [{ times: 2 }, { times: 2 }], '采纳的消息先到了，摆的不是要查的先后');
+  await view.turn(2);
+  assert.deepEqual([view.state().inputs, view.effect()?.['elements/b']?.x], [{ times: 2 }, 400]);
+  release();
+  await waitFor(() => view.state().last.inputs.times === 3, '听说了别的窗口采纳的');
+  await view.quiet();
+  assert.deepEqual([view.state().inputs, view.state().adopted, view.effect()['elements/b'].x], [{ times: 2 }, { times: 3 }, 400]);
+  assert.equal(await x(), 600);
+  await view.adopt();
+  assert.equal(await x(), 400);
+  view.undo();
+  await view.quiet();
+  assert.equal(await x(), 600);
+});
+
 test('别的窗口采纳后，方案列表和采纳记录都还没读到：先不画，读到了从采纳前算', async (t) => {
   const env = await adoptPage(t, { compute: GAP, elements: BOARD });
   const view = await env.open();
@@ -332,28 +358,32 @@ test('占住的位置：之后做的、撤销的、重做的都不动；中间�
 
 /* ---------- 几笔采纳重叠、改绑的贴纸、重读期间的先后 ---------- */
 
-for (const later of [false, true]) {
-  test(`两块面板先后采纳，回执${later ? '倒着' : '按先后'}到：先撤掉后采纳的`, async (t) => {
+// `slow`：第一笔写成了、改动也到了这一页，回答却等第二笔的闸挂上了才出模块。扣住的只能是它自己的闸，不是后挂的那个。
+for (const later of [false, true]) for (const slow of [false, true]) {
+  test(`两块面板先后采纳，回执${later ? '倒着' : '按先后'}到${slow ? '，第一笔的出模块就晚了' : ''}：先撤掉后采纳的`, { timeout: 20_000 }, async (t) => {
     const set = (id, text) => `(inputs) => (inputs.times > 1 ? [{ op: "update", path: "elements/${id}", patch: { text: "${text}" } }] : [])`;
     const env = await adoptPage(t, { compute: set('a', '第一笔'), second: set('b', '第二笔'), elements: BOARD });
     const view = await env.open();
     const texts = async () => (await view.quiet(), [(await env.docs())['elements/a'].text, (await env.docs())['elements/b'].text]);
     const answers = [];
     const adoptions = [];
+    const second = Promise.withResolvers();
+    if (slow) env.linger(second.promise);
     for (const [id, text] of [['a', '第一笔'], ['b', '第二笔']]) {
       if (id === 'b') view.swap();
       await view.turn(2);
       answers.push(env.hold('/commit'));
+      if (id === 'b') second.resolve();
       adoptions.push(view.adopt());
       await waitFor(() => view.shown().elements.find((one) => one.id === id).text === text, `${text}到了编辑器`);
       await env.sleep(20);
     }
     assert.equal(view.places(), 2);
-    for (const index of later ? [1, 0] : [0, 1]) {
+    for (const [turn, index] of (later ? [1, 0] : [0, 1]).entries()) {
       answers[index]();
       await adoptions[index];
+      assert.equal(view.places(), 1 - turn, '放一笔只到一笔');
     }
-    assert.equal(view.places(), 0);
     assert.deepEqual(await texts(), ['第一笔', '第二笔']);
     view.undo();
     assert.deepEqual(await texts(), ['第一笔', '便签']);
@@ -570,6 +600,21 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
     assert.deepEqual(await now(), [commits === 'written' ? MINE : '便签', 200, 400]);
   });
 }
+
+test('替身断着线又换一种断法，放开后换的那次，提交的时限就是原来的：回执晚一点到，不会当成不确定', async (t) => {
+  const { env, view } = await unsure(t, 'written');
+  env.outage('through').over();
+  await waitFor(() => view.places() === 0 && !(view.state().unsure > 0), '弄清了');
+  const release = env.hold('/commit');
+  await view.turn(3);
+  const adopting = view.adopt();
+  await waitFor(async () => (await env.docs())['elements/b'].x === 600, '写成了');
+  await env.sleep(200); // 断线时缩到 40 毫秒
+  assert.deepEqual([view.places(), view.state().unsure], [1, 0]);
+  release();
+  await adopting;
+  assert.deepEqual([view.places(), view.state().adopted], [0, { times: 3 }]);
+});
 
 for (const [commits, went, left] of [['written', '写成了', [MINE, 400, 400]], ['never', '没写成', [MINE, 200, 400]]]) {
   test(`桥接层拿自己的 502 换掉了回执（其实${went}）：不当没写，查清了才收尾`, async (t) => {
