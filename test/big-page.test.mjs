@@ -13,7 +13,7 @@ import { readHistory, stateAt } from '../plugin/lib/history.mjs';
 import { heavy } from '../plugin/lib/html/folds.mjs';
 import { SPLIT_CHARS, pieces } from '../plugin/lib/pieces.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
-import { folded, foldsOf, unfold } from '../plugin/lib/text/folds.mjs';
+import { folded, foldsOf, unfold } from '../plugin/lib/folds.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 

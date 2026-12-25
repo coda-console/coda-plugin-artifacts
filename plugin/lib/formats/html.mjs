@@ -9,7 +9,7 @@ import { BufferError } from '../errors.mjs';
 import { isPageTag, kindOf, quoted, sectionOf } from '../html/say.mjs';
 import { TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor } from '../text/anchor.mjs';
-import { FOLDED, folded, foldsOf } from '../text/folds.mjs';
+import { FOLDED, folded, foldsOf } from '../folds.mjs';
 import { oneLine } from '../text.mjs';
 import { TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
 

@@ -3,8 +3,9 @@
 //
 // - 占位是 `⟦省略:<内容 sha256 的前 12 位>:<多少字>字⟧`，同样的内容占位一样。
 // - 换不回原文的占位一律不许写进文件（unfold 回答 missing）。例外：现在的文字里本来就有这几个字，那是人写的，原样留着。
-import { sha256 } from '../files.mjs';
+import { createHash } from 'node:crypto';
 
+const sha256 = (text) => createHash('sha256').update(text).digest('hex'); // 不从 files.mjs 拿：它引着格式表，格式又引这里
 const OPEN = '⟦省略:';
 const MARK = /⟦省略:[0-9a-f]{12}:\d+字⟧/g;
 const LIKE = /⟦省略:[^⟧\n]{0,60}⟧?/g; // 长得像占位的：抄漏了、改过几个字的也算

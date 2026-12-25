@@ -6,7 +6,7 @@
 // - 两种写法都是改已有内容：这个会话要把整份读过一遍（分段的接着读到底），并核对整份依据（docs/runtime.md 第 3 节）。读过或写成之后别人改过，
 //   回 stale、不写；没有依据记录（没读到底过，或记录丢了）也回 stale（basis 为 null）、不写。别人没改过就不用再读。
 // - 整份重写另要每一行都看到过（有一行太长读不出来的不算）；不够就不写，说清是哪几行。
-// - 格式说了哪几段折起来的（folds，网页的内嵌图片、脚本库）：读的时候换成占位，算看过；写的时候换回原文，换不回的整批不写（text/folds.mjs）。
+// - 格式说了哪几段折起来的（folds，网页的内嵌图片、脚本库）：读的时候换成占位，算看过；写的时候换回原文，换不回的整批不写（lib/folds.mjs）。
 // - 写进缓冲层时总带现在的 hash 作 ifMatch：同一会话同时的另一次调用让内容变了（自己的版本不算别人改过），就照新的内容重来。
 // - 带操作编号重交：回答原来的结果（指纹按入参算，写出的整份每次不同）。
 // - 这批改动碰到别的批注锚着的文字不拒绝，在结果里列出（touchedAnchors）；处理自己这一条批注时，它的锚跟到新文字上。
@@ -23,7 +23,7 @@ import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } f
 import { follow, isAnchor, locate, realign, touches } from './text/anchor.mjs';
 import { bare, dominantEol, lines, offsets } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
-import { FOLDED, folded, foldsOf, unfold } from './text/folds.mjs';
+import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
 import { cut, oneLine } from './text.mjs';
 
 export { TEXT_KIND };
