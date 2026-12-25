@@ -100,6 +100,7 @@ function where(text, anchor) {
  * `file`：这种文件叫什么（labels.file）；`tooBig`：文件太大没打开时，报错后面接的一句（去哪看）。
  */
 export const textMembers = ({ headings, file, tooBig = '' }) => ({
+  wholeText: true, // 助手用 text@1 读写它（text-tools.mjs）
   // documentBytes 按 { text } 的 JSON 算：控制字符转义后最多长 6 倍。文字本身的上限在 validate、parse 里。
   limits: { entities: 1, documentBytes: 6 * MAX_FILE_BYTES + 64 },
   isPath: (path) => path === TEXT_PATH,
