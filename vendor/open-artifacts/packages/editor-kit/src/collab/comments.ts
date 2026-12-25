@@ -12,7 +12,7 @@
 
 import {
   useCapability,
-  type CommentAuthor,
+  type CommentMessage,
   type CommentDelivery,
   type CommentHandedItem,
   type CommentSendOptions,

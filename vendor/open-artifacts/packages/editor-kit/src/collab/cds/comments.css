@@ -602,12 +602,6 @@
 .cds-talk-row[data-remark] > .cds-talk-row-where { display: flex; flex: 0 0 100%; max-width: 100%; }
 .cds-talk-row[data-remark] > .cds-talk-row-where > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cds-talk-row[data-remark] > .cds-talk-row-where > :last-child { flex: none; max-width: 100%; white-space: pre-wrap; }
-.cds-talk-row[data-remark] > .cds-talk-row-where > [data-sep] { flex: none; white-space: pre; }
-/* 引文和那一句都有：引文照引文的排法最多两行，那一句另起一行写全。 */
-.cds-talk-row[data-wrap][data-remark] > .cds-talk-row-where { display: block; }
-.cds-talk-row[data-wrap][data-remark] > .cds-talk-row-where > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.cds-talk-row[data-wrap][data-remark] > .cds-talk-row-where > [data-sep] { display: none; }
-.cds-talk-row[data-wrap][data-remark] > .cds-talk-row-where > :last-child { display: block; }
 .cds-talk-row-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cds-fill-accent); }
 .cds-talk-resolved { display: flex; flex: none; align-items: center; gap: 4px; min-height: 32px; border: 0; padding: 4px 8px; background: none; font: inherit; font-size: 12px; color: var(--cds-text-muted); cursor: pointer; }
 .cds-talk-resolved[aria-expanded="false"] svg { transform: rotate(-90deg); }
