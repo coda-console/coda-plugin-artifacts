@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：网页上几个字的标记不盖后面的字；存下的锚换新以前也不说没了
+
+几个字的标记原来齐着它们的右上角、尖角朝左上，正好盖住后面一个字。改成和白板一样：在右上、尖角在左下。贴着选中的条原来只让开同一处的标记，现在附近的都让开（里面几个字的、调整的滑杆）。
+直接改文件时，存下的批注由模块换锚，过一会儿页面才拿到；旧锚自己认不出的，中间会闪一下「原来那一处没了」。页面先照同一套算法自己跟上。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-pins.ts`（新增）、`inside.ts`、`package.json` | 标记摆在哪的几个数，手和外面用同一份；几个字的另用一组，标记多一个 `few`。导出 `./frame/pins`。 |
+| `html-editor/src/page.ts`、`chrome/point.ts`、`skin.ts`、`remarks.ts` | `page.pins()`：各路画着的标记现在占着哪几块，选中了才量，贴着的条照它让开（`remarks.marks()` 没人用了，去掉）。旧锚认不出时先照 `tools.kept()` 画，模块交来新的就换掉。 |
+| `runtime/src/capabilities.ts` | `PageTools` 加 `kept`：文字变了以后，模块会把存下的锚换成什么。 |
+
 ## 2026-12-25：iPhone 上划了藏、点空处出来，网页里也一样
 
 路径相对 `packages/`。
