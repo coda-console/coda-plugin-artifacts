@@ -903,6 +903,44 @@ step('批注里的链接：网页交给系统浏览器，「#参数名」选中�
   await until('只剩面板那一颗', () => ev(`document.querySelectorAll('.tn-mark').length === 1`));
 });
 
+step('批注里指着另一份参数文件的一个参数：换到那一份，选中的就是它', async () => {
+  await writeFile(join(WORKSPACE, 'other.tune'), `${JSON.stringify({ speed: 3, gravity: 1 }, null, 2)}\n`);
+  await click('[data-key="trail"] .tn-name');
+  await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+  await until('写字的框', async () => (await each('textarea', '(node) => node.getRootNode().activeElement === node')).includes(true));
+  await frame.type('和[那一份](other.tune#gravity)的重力对一下。后面垫一行字：手机上「编辑」点得到的范围盖着最后一行，链接在那一行会点不到');
+  await click('[data-cds-part=keep]');
+  await until('链接点得开', async () => (await each('[data-comment-card] a[data-link]')).length === 1);
+  await click('[data-comment-card] a[data-link]', '那一份');
+  await until('换过去了，选中的是那边的重力', async () => (await rows()).map(([name]) => name).join() === 'speed,gravity' && JSON.stringify(await rowsWith('tn-picked')) === '["gravity"]');
+  assert.deepEqual(await each('[data-toast]'), []);
+  await visit();
+  await liveIs('on');
+  for (const { id } of (await agent('threads', { file: FILE })).threads) if (id !== thread) await agent('resolve', { file: FILE, thread: id });
+  await until('只剩面板那一颗', () => ev(`document.querySelectorAll('.tn-mark').length === 1`));
+});
+
+if (IOS) step('停在下面的面板开着时往下滚，四角藏了；收了面板，清单没得滚了，四角自己回来', async () => {
+  await roomy(page, [WIDTH, 640]); // 面板停着时清单放不下，收了就放得下
+  await openPanel();
+  const { root } = await until('内容让开了', async () => { const now = await chrome.boxes(); return now.block && now.root.h + now.block.h <= now.page.h && now; });
+  const touch = (type, points) => frame.call('Input.dispatchTouchEvent', { type, touchPoints: points });
+  const x = root.x + root.w / 2;
+  const y = root.y + root.h - 30;
+  await touch('touchStart', [{ x, y }]);
+  for (let n = 1; n <= 6; n += 1) await touch('touchMove', [{ x, y: y - n * 14 }]);
+  await sleep(150); // 停住再抬手：不甩出惯性
+  await touch('touchEnd', []);
+  const hidden = () => ev(`Boolean(document.querySelector('.ca-chrome.cc-away'))`);
+  await until('往下滚藏起来了', hidden, 3000);
+  await sleep(800);
+  assert.equal(await hidden(), true, '没收面板就自己回来了');
+  await escape();
+  await until('面板收了', async () => (await each('[data-tune-panel]')).length === 0);
+  await until('四角回来了', async () => !(await hidden()), 3000);
+  await roomy(page, [WIDTH, HEIGHT]);
+});
+
 step('画面没用到的：名字后面一句小灰字，别的不加；套用时抛错：灯变橙、说「画面没跟上」', async () => {
   await restage({ without: ['offset'] });
   await until('写明了', async () => (await each('.tn-unread')).length === 1);
@@ -1390,7 +1428,8 @@ step('App 重开、文件没了、模块不应：都自己收掉，没画出来�
   await writeFile(join(WORKSPACE, FILE), text);
   // 模块不应：开着的断了会等一阵，没开成的也只等一阵。
   floats.fast = 30;
-  await until('参数页缓过来', async () => (await word('gravity'))?.startsWith('1800'));
+  // 文件不在时顶上多一行字，清单被推下去；等它缓过来、跳回原处，再点。
+  await until('参数页缓过来', () => ev(`document.querySelector('.ca-status').textContent === '已保存'`));
   await openPanel();
   await popOut(screen);
   floats.down = true;

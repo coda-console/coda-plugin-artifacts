@@ -460,9 +460,9 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       offered?.stop();
       talk?.stop();
       panels?.close();
+      // 当场卸：换到另一份时，外壳接着就清整页，提示层挂在 body 上的那一块也在里面。
+      root.unmount();
       frame.remove();
-      // 卸载可能正在别处的画图途中：让它画完。
-      queueMicrotask(() => root.unmount());
     },
   };
 }

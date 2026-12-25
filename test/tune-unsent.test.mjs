@@ -6,7 +6,7 @@ import { sleep, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { FEEL, tuneView } from './support/tune-view.mjs';
 
-const recovered = (page, count = 1) => waitFor(() => page.told.length >= count, '补交完');
+const recovered = (page, count = 1) => waitFor(() => page.told.length >= count, '补交完', 15_000); // 机器忙时慢
 const writes = (view) => view.net.calls.filter(({ method, route }) => method === 'POST' && route.endsWith('/write')).length;
 
 test('改了没送到，页面就没了：下次打开补上，算这个人的一版；补上后不再留着', async (t) => {

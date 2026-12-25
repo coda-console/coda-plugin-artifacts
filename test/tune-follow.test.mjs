@@ -251,7 +251,11 @@ async function walk(t, seed, seen) {
       const value = low + rand.int(high - low);
       if (Object.keys(moved).length > 0 && !(name in moved)) seen.add('拨过以后手改别的');
       if (kind === 'hand') page.params.set({ [name]: value });
-      else await view.agent({ [name]: value });
+      else {
+        // 同一个参数上自己写的还没落下去时别人也写，谁后到算谁的（view-params 里核对）；这里等自己的先落。
+        await page.params.settled();
+        await view.agent({ [name]: value });
+      }
       file[name] = value;
       log.push(`${kind === 'hand' ? '手改' : '别人改'} ${name}=${value}`);
     } else if (kind === 'adopt') {

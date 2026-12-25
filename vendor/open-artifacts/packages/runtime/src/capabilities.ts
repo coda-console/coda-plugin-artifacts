@@ -1342,7 +1342,7 @@ export interface LivePart {
   keys: string[];
 }
 
-/** What goes along when a panel moves between the page and its floating window: which one, the values being tried (`null`: at rest), and what can be undone. */
+/** What goes along when a panel moves between the page and its floating window: which one, the values the person moved and is trying (`null`: at rest; a control not in it sits where the document has it), and what can be undone. */
 export interface CarriedPanel {
   proposal: string | null;
   inputs: ProposalInputs | null;
