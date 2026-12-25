@@ -22,9 +22,33 @@ import { HAND_SCRIPT, pageKey, wholeKey, withBoot } from './oa/board-core.mjs';
 const VERSION = /^\d{1,15}$/;
 const WHICH = /^(?:\d{1,15}|[0-9a-z]{22})$/;
 const gone = () => new BufferError('not_found', '没有这份网页');
+/** 加好编号的整页最多留这么多字节（一份网页最大 8 MB，加上编号还要长一些）。 */
+const STAMPED_BYTES = 32 * 1024 * 1024;
+
+/** 最近用过的几份，按字节封顶：`(指纹, 怎么做)` 留着的直接给，没有的做一次留下。刚要的这一份超了顶也留着。 */
+export function recent(limit) {
+  const kept = new Map();
+  let bytes = 0;
+  return (key, make) => {
+    let body = kept.get(key);
+    if (body === undefined) {
+      body = Buffer.from(make());
+      bytes += body.length;
+    } else kept.delete(key);
+    kept.set(key, body);
+    for (const [old, value] of kept) {
+      if (bytes <= limit || old === key) break;
+      kept.delete(old);
+      bytes -= value.length;
+    }
+    return body;
+  };
+}
 
 /** `frames`：起跑记录（frames.mjs）。 */
 export function createPages({ buffer, state, frames }) {
+  // 加编号要把整份解析一遍：内容没变（指纹一样）的，框再来取、重新载入都用上回的。
+  const stamped = recent(STAMPED_BYTES);
   /** 文件 `file` 里 `card` 这一处（不给是整页）现在的（或 `version` 那一版的）网页 { text, key, style }，没有为 null。编号、版本不对抛 not_found。 */
   async function read(file, card, version) {
     const { page } = formatOf((await readMeta(state, file)).path);
@@ -81,7 +105,10 @@ export function createPages({ buffer, state, frames }) {
      */
     async whole(file, rest, signal) {
       const [which, ...path] = rest;
-      if (path.length === 1 && path[0] === 'index.html') return answerWith(withBoot(stampPage((await asked(file, undefined, which)).text), { hand: HAND_SCRIPT }));
+      if (path.length === 1 && path[0] === 'index.html') {
+        const { text, key } = await asked(file, undefined, which);
+        return answerWith(stamped(key, () => withBoot(stampPage(text), { hand: HAND_SCRIPT })));
+      }
       if (path.length === 0 || !WHICH.test(which)) throw gone();
       const meta = await readMeta(state, file);
       const { page } = formatOf(meta.path);

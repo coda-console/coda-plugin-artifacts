@@ -169,3 +169,15 @@ test('还没有画面：「全部文件」、最近打开的都不列网页；�
   await assert.rejects(env.mock.invoke(TEXT_KIND, 'read', { file: 'a.txt' }, 's1'), (error) => error.code === 'not_board' && /只能打开 \.md、\.html、\.htm 文件/.test(error.message));
   assert.equal(await readFile(env.file, 'utf8'), PAGE);
 });
+
+test('内嵌着一张几 MB 图的网页：助手读得到，图折成一小截；照占位改旁边的字，图原样', async (t) => {
+  const image = 'iVBORw0K'.repeat(750_000); // 6 MB，上限是 8 MB
+  const content = `<!doctype html>\n<title>图</title>\n<p>前</p>\n<img src="data:image/png;base64,${image}">\n<p>后</p>\n`;
+  const { read, write, now } = await start(t, content);
+  const { text } = await read();
+  const [mark] = text.match(/⟦省略:[^⟧]+⟧/);
+  assert.ok(text.length < 1000, `折完还有 ${text.length} 字`);
+  const out = await write({ edits: [{ old: `${mark}">\n<p>后</p>`, new: `${mark}">\n<p>之后</p>` }] });
+  assert.equal(out.written, true, out.message);
+  assert.equal(await now(), content.replace('<p>后</p>', '<p>之后</p>'));
+});

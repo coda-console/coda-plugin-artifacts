@@ -108,6 +108,13 @@ test('换不了的', () => {
   no('字 <b>', '字 <i>', '<p><b>字 <b>里</b></p><p>后</p>');
 });
 
+test('套得比浏览器肯建的还深的：不就地换字', () => {
+  const nested = (depth) => `<!doctype html><body>${'<div>'.repeat(depth - 2)}<p>字</p>`; // html、body 算两层
+  const change = (depth) => patchOf(nested(depth), nested(depth).replace('字', '词'));
+  assert.equal(change(512).length, 1);
+  assert.equal(change(513), null);
+});
+
 test('一个开始标签变出几个元素的、加不了编号的，动到它们就换不了，动别处照样换', () => {
   const page = '<div><b class="k"><p>一</p>二</div><p>三</p>'; // 没闭合的 <b> 会往后补
   assert.equal(check(page, swap('class="k"', 'class="j"', page)), null);

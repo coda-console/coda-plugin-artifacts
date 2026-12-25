@@ -30,8 +30,8 @@ function generator(random) {
   const chance = (p) => random() < p;
   const some = (make, min, max) => Array.from({ length: min + int(max - min + 1) }, (_, i) => make(i));
 
-  let quotable = true; // 在 style 属性里的注释不能带引号（带了属性就在那里结束）
-  const comment = () => pick(['/* 8px #e33 */', '/* } { ; */', quotable ? '/* " */' : '/* 12px */', '/*:*/']);
+  let attributeQuote = null; // 正在排 style 属性时是它的引号：和它一样的引号、& 只能写成实体
+  const comment = () => pick(['/* 8px #e33 */', '/* } { ; */', attributeQuote === null ? '/* " */' : `/* ${attributeQuote === '"' ? '&quot;' : '&#39;'} &amp; */`, '/*:*/']);
   const space = (eol) => pick(['', ' ', ' ', '  ', eol, `${eol}  `, '\t']);
   const gap = (eol, p = 0.12) => (chance(p) ? `${space(eol)}${comment()}${space(eol)}` : space(eol));
 
@@ -66,7 +66,7 @@ function generator(random) {
     () => call('calc', [percent(), raw(' - '), len(), raw(' * 2')]),
     () => call(pick(['min', 'max']), [len(), raw(', '), len()]),
     () => variable('--a'), () => variable('--b'),
-    () => variable('--nope', [len()]), () => variable('--a', [len()]),
+    () => variable('--nope', [len()]), () => variable('--a', [len()]), () => variable('--a', [len(), raw(` ${comment()}`)]),
   ])();
 
   const words = (list) => list.flatMap((one, i) => (i ? [raw(chance(0.08) ? ` ${comment()} ` : ' '), one] : [one]));
@@ -157,11 +157,11 @@ function generator(random) {
       parts.push({ raw: `${eol}${pick(fillers)}` });
       if (chance(0.7)) {
         const quote = pick(['"', "'"]);
-        quotable = false;
+        attributeQuote = quote;
         const attr = some(() => declaration(eol, pick(['padding', 'margin', 'color', 'font-size', 'width', 'line-height', 'border-radius', 'gap']), undefined, true), 1, 3);
         if (chance(0.2)) attr.push(declaration(eol, 'font-family', [raw('&quot;A;B&quot;, serif')], true));
         if (chance(0.5)) attr.at(-1).semi = false;
-        quotable = true;
+        attributeQuote = null;
         parts.push({ open: `${eol}<div class="x" style=${quote}`, items: attr, attr: true, end: `${quote}>字</div>` });
       }
     }
@@ -328,7 +328,7 @@ function intend(info, op) {
     const best = matched.flatMap((rule) => rule.decls.filter((decl) => decl.prop === op.prop || covers(decl.prop, op.prop)).map((decl) => ({ decl, rule })))
       .reduce((found, one) => (!found || higher(one, found) ? one : found), null);
     if (best && best.decl.prop === op.prop) {
-      const comments = valueOf(best.decl).match(/\/\*[\s\S]*?\*\//g)?.filter((one) => best.decl.value.some((part) => part.k === 'raw' && part.text.includes(one) && part.text.trim() === one)) ?? [];
+      const comments = remarks(best.decl.value);
       if (valueOf(best.decl) !== op.value) change.sets.push([best.decl, [structuredClone(op.piece), ...comments.map((text) => ({ k: 'raw', text: ` ${text}` }))], best.rule]);
     } else {
       const rule = best?.rule ?? matched.reduce((found, one) => (!found || compare(one, found) >= 0 ? one : found), null);
@@ -337,6 +337,12 @@ function intend(info, op) {
   }
   return change;
 }
+
+/** 一个值里夹着的注释，照先后；回退值、函数里面的也算，引号里长得像的不算。 */
+const remarks = (list) => list.flatMap((one) => {
+  if (one.k === 'raw') return /^\s*\/\*(?:(?!\*\/)[\s\S])*\*\/\s*$/.test(one.text) ? [one.text.trim()] : [];
+  return remarks(one.inner ?? one.fallback ?? []);
+});
 
 /** 几个方法合起来：压在一起而没有确定答案的回答 null，否则把模型改掉。 */
 function apply(info, changes) {
@@ -395,7 +401,7 @@ function apply(info, changes) {
 function skeleton(text) {
   const out = [];
   for (const [, css, double, single] of text.replace(/<!--[\s\S]*?-->|<(script|textarea|template)>[\s\S]*?<\/\1>/g, '').matchAll(/<style>([\s\S]*?)<\/style>|<div class="x" style=(?:"([^"]*)"|'([^']*)')/g)) {
-    const source = (css ?? double ?? single ?? '').replace(/&quot;/g, '"');
+    const source = (css ?? double ?? single ?? '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const stack = [];
     let word = '';
     let quote = '';

@@ -140,18 +140,22 @@ export function innermost(page, start, end) {
   return found;
 }
 
+/** 哪些元素在图或模板里（不在网页上）：按树上的先后一遍标完。一个个往上找，套着几万层时是平方的。回答 (元素) → 是不是。 */
+export function offPage(page) {
+  const off = new Array(page.tree.length);
+  for (const one of page.tree) off[one.k] = Boolean(one.parent) && (off[one.parent.k] || one.parent.tag === 'template' || one.parent.tag === 'svg');
+  return (one) => off[one.k];
+}
+
 /** 每一行属于哪个标题下，和 Markdown 的 headings 一个样子（text/title.mjs）：认 <title>（算第 0 级）和 <h1>～<h6>。 */
 export function headings(text) {
   const page = pageOf(text);
-  const outside = (one) => { // 模板里的不在页面上
-    for (let up = one.parent; up; up = up.parent) if (up.tag === 'template' || up.tag === 'svg') return false;
-    return true;
-  };
+  const hidden = offPage(page);
   let named = false;
   const titles = [];
   for (const one of page.elements) {
     const level = one.tag === 'title' ? 0 : /^h[1-6]$/.test(one.tag) ? Number(one.tag[1]) : -1;
-    if (level < 0 || (level === 0 && named) || !outside(one)) continue;
+    if (level < 0 || (level === 0 && named) || hidden(one)) continue;
     if (level === 0) named = true;
     if (one.words) titles.push({ line: lineOf(page, one.start), level, text: one.words });
   }
