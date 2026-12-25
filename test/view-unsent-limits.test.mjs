@@ -127,6 +127,31 @@ for (const second of [false, true]) {
   });
 }
 
+// 改之前的样子只记摘要，整张图在一条留底里只占撤销那一步的一份。记两份（改之前的也存整份）就超过客户端那一格，整条被放弃，图补不回来。
+scene('删掉一张大图写成了没回答，人撤销、恢复没送到页面就没了：留底里图只占一份，重开补回来一字不差', async (d) => {
+  // 客户端那一格 128 KiB：一份装得下，两份装不下。
+  const src = `data:image/png;base64,${'A'.repeat(70_000 - 'data:image/png;base64,'.length)}`;
+  await d.agent([{ op: 'set', path: 'elements/img', data: { type: 'image', x: 0, y: 1200, w: 200, h: 140, src } }]);
+  const before = [await element(d, 'img'), await order(d)];
+  const page = await d.open();
+  const shown = page.elements();
+  d.net.blind = true;
+  d.net.hush();
+  d.net.write = () => 'deaf';
+  page.remove('img');
+  void page.live.flush();
+  await waitFor(() => page.unknowns() === 1, '结果不明');
+  assert.equal(await element(d, 'img'), null, '删除写进去了');
+  d.net.write = () => 'lost';
+  page.set(shown); // 撤销
+  await sleep(20);
+  page.unsent.leave();
+  const [entry] = d.client.entries();
+  assert.deepEqual([entry.lost ?? [], JSON.stringify(d.client.kept).split(src).length - 1], [[], 1]);
+  const next = await reopen(d, page);
+  assert.deepEqual([await element(d, 'img'), await order(d), told(next)], [...before, [{ restored: 1, stuck: [] }]]);
+});
+
 // ---- 下面几条是已知局限
 
 scene('已知局限：自己新建的一批写成了没等到回答，对账前又调先后：调的那一下说对不上', async (d) => {
