@@ -69,6 +69,10 @@ export const now = performance.now.bind(performance);
 export const Watcher = MutationObserver;
 export const Sheet = CSSStyleSheet;
 
+const caretAt = method(Document, 'caretRangeFromPoint');
+/** 这一点上的字缝；不在字上是 null。 */
+export const gapAt = (x: number, y: number): Range | null => caretAt(document, x, y);
+
 export const create = (tag: string): HTMLElement => make(document, tag) as HTMLElement;
 export const isElement = (node: Node | null): node is Element => node !== null && nodeType(node) === 1;
 export const isText = (node: Node | null): node is Text => node !== null && nodeType(node) === 3;

@@ -1,13 +1,19 @@
 // 网页批注的锚：指着源码里的一个元素。纯函数，不引 node: 模块，画面和模块用同一份。
 //
-// 存进批注线程的 location：{ text, element }，整个的 JSON 不超过 4096 字（comments.mjs）。
+// 存进批注线程的 location：{ text, element, view? }，整个的 JSON 不超过 4096 字（comments.mjs）。
 // - text：现有的文字锚（text/anchor.mjs），指着整个元素的源码，或元素里的一段（这时 element.part 为 true）；
 // - element：{ tag, attrs: [[名, 值]…], words（自己的字）, around: [往上两层的字], n（那时是第几个开始标签）, line,
 //     hash（整个元素的指纹：标签、属性、字、里面的全部，空白折掉）, kin?（外面有和它一样的开始标签、或只装着它的同名的壳时，外面各层的指纹）, id?（全文只有它叫这个 id）,
 //     only?（全文没有第二个一模一样的）, lone?（带属性的开始标签全文只有它这样写）, kids?: [直接装着的头两个、末两个元素的指纹],
 //     near?（别处有几个和 frame 那一块像的、和它自己像的）,
 //     frame?: [指纹, 在树上往后数第几个, 那一块的 kin]（自己不够独特时，包着它的、最近的独特的一块）, same?: [一样的有几个, 我是第几个], part?, seen?, sure? }。
-//   seen：人点的是脚本画出来的东西，元素是它最近的带记号的祖先，seen 是看见的那几个字。sure：记下它的时候就不是准的。
+//   sure：记下它的时候就不是准的。
+//   seen：光凭源码里的元素说不清是画面上哪一样时才有：{ words（看见的字）, trail?, copy?, near? }，几项照框里的手说的原样收着（editor-kit 的 frame/inside-talk.ts）。
+//     有 trail 的是脚本画出来的，元素是它最近的带记号的祖先；只有 copy 的，元素就是它，画面上有好几份。
+// - view：人是在画面上怎么指的，元素怎么变都不动它：{ wide（那时网页多宽）, of: [它那时多宽, 多高], at?: [从左, 从上]（点在它的哪里，0～1）,
+//     empty?（指的不是它，是它里面空着的那一点）, beside?: { tag, words }（空处旁边最近的是谁） }。
+//
+// 源码里一个对得上的开始标签都没有（没写 <body> 的网页，点了空白处）时，锚的是整份：{ whole: true, view?, seen? }。
 //
 // 认回来带把握，协议的四档：准的、推的、猜的、没了。「准的」只在有凭据、而且凭据在新的这份里只对得上一处时才说：
 //   1. 知道是哪几处替换（edits 的 spans），开始标签和结束标签都没被动到；
@@ -20,7 +26,7 @@
 import { isAnchor, locate, locateKept, makeAnchor, follow as followText, touches } from '../text/anchor.mjs';
 import { textHunks } from '../text/diff.mjs';
 import { cut } from '../text.mjs';
-import { edgesOf, flat, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
+import { edgesOf, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
 
 /** 把握，从好到差。 */
 export const GRADES = ['exact', 'likely', 'guess', 'gone'];
@@ -28,6 +34,8 @@ export const worst = (...grades) => GRADES[Math.max(...grades.map((one) => GRADE
 
 const ROOM = 4000; // location 整个的 JSON，留一点给别的键
 const ELEMENT_ROOM = 1400;
+const PICTURE_ROOM = 1600; // seen 和 view 合起来：剩下的留给文字锚，它最少也要 900 左右
+const SEEN = 120; // 框里的手给的字最多这么长（inside-find.ts 的 WORDS）：再截就和画面上的对不上了，所以存满
 const DISTINCT = 12; // 字不少于这么多（不算空白），才算独特：再短的删掉一处、别处又写一处是常事
 const LONE = new Set(['html', 'head', 'body']);
 const NAMES = ['id', 'class', 'name', 'type', 'href', 'src']; // 记不下全部属性时先记这几样
@@ -94,7 +102,7 @@ function twinsOf(page, one) {
 }
 
 /** 一个元素值得记下的东西。 */
-function describe(page, one, extra) {
+function describe(page, one) {
   const id = idOf(one);
   let frame = one;
   while (frame && !(only(page, frame) && isDistinct(frame))) frame = frame.parent;
@@ -117,27 +125,86 @@ function describe(page, one, extra) {
       ...(id && id.length <= 60 && page.ids.get(id) === 1 ? { id } : {}),
       ...(frame ? { frame: [frame.hash, one.k - frame.k, frameKin] } : {}),
       ...(twins.length > 1 ? { same: [twins.length, twins.indexOf(one) + 1] } : {}),
-      ...extra,
     };
     if (JSON.stringify(element).length <= ELEMENT_ROOM || size < 5) return element;
   }
 }
 
+const ratio = (value) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
+const count = (value) => Math.min(1e7, Math.max(0, Math.round(value)));
+
 /**
- * 给第 `n` 个开始标签的元素建锚，回答 location 里的 { text, element }；没有这个元素抛 RangeError。
+ * 把画面上的那几项收拾成放得下的：{ seen?, view? }，JSON 合起来不超过 PICTURE_ROOM。放不下时先不要旁边最近的是谁，再不要外面那一行的字，最后不要路。
+ * 没有了外面那一行的字、没有了路，画面上就可能找不回来：那是说「找不到」，不会挂到别的上。字和路不截短、不收拾（第 120 个字正好是空格也留着）：差一点就和画面上的对不上，还占地方。
+ */
+function pictureOf(seen, view) {
+  const words = (value, most) => cut(value ?? '', most);
+  const kept = seen && {
+    words: words(seen.words, SEEN),
+    ...(seen.trail ? { trail: seen.trail.map(([tag, at, of]) => [tag, count(at), count(of)]) } : {}),
+    ...(seen.copy ? { copy: seen.copy.map(count) } : {}),
+    ...(seen.near ? { near: [count(seen.near[0]), words(seen.near[1], SEEN)] } : {}),
+  };
+  const looked = view && {
+    wide: count(view.wide), of: view.of.map(count),
+    ...(view.at ? { at: view.at.map(ratio) } : {}),
+    ...(view.at && view.empty ? { empty: true } : {}),
+    ...(view.at && view.empty && view.beside ? { beside: { tag: cut(view.beside.tag, 40), words: words(view.beside.words, 40) } } : {}),
+  };
+  const fits = () => JSON.stringify([kept, looked]).length <= PICTURE_ROOM;
+  if (!fits() && looked) delete looked.beside;
+  if (!fits() && kept?.near) kept.near = [0, ''];
+  if (!fits() && kept?.trail) kept.trail = [];
+  return { ...(kept ? { seen: kept } : {}), ...(looked ? { view: looked } : {}) };
+}
+
+/**
+ * 给第 `n` 个开始标签的元素建锚，回答 location 里的 { text, element, view? }；没有这个元素抛 RangeError。
  * - `from`、`to`：指的是元素里的一段源码（选中的几个字）时给，不给就是整个元素；
- * - `seen`：点到的是脚本画出来的东西：`n` 给最近的带记号的祖先，seen 给看见的那几个字；
+ * - `seen`、`view`：画面上看见的是哪一样、点在哪，见文件开头；框里的手说的一句话直接交给 {@link anchorFrom}；
  * - `sure`：这个位置本身就是推的、猜的（照着旧锚认出来又重建的），记下来，以后不会越认越准。
  */
-export function anchorOf(text, n, { from, to, seen, sure } = {}) {
+export function anchorOf(text, n, { from, to, seen, view, sure } = {}) {
   const page = pageOf(text);
   const one = page.elements[n];
   if (!one) throw new RangeError(`没有第 ${n} 个开始标签`);
   const [start, end] = from === undefined ? [one.start, one.end] : [from, to];
   const part = start !== one.start || end !== one.end;
-  const words = typeof seen === 'string' ? cut(flat(seen), 80) : '';
-  const element = describe(page, one, { ...(part ? { part: true } : {}), ...(typeof seen === 'string' ? { seen: words } : {}), ...(sure && sure !== 'exact' ? { sure } : {}) });
-  return { text: makeAnchor(text, start, end, ROOM - JSON.stringify(element).length), element };
+  const picture = pictureOf(seen, view);
+  const element = { ...describe(page, one), ...(part ? { part: true } : {}), ...(picture.seen ? { seen: picture.seen } : {}), ...(sure && sure !== 'exact' ? { sure } : {}) };
+  const rest = { element, ...(picture.view ? { view: picture.view } : {}) };
+  return { text: makeAnchor(text, start, end, ROOM - JSON.stringify(rest).length), ...rest };
+}
+
+/** 只隔着一层解析器自己补的标签：没写的 `<body>`，直接写着行的表格里的 `<tbody>`。那不是脚本画的，指的就是写着的那一层（`one`；一个标签都没写是 undefined，就是整页）。 */
+const implied = (one, trail) => trail?.length === 1 && ((trail[0][0] === 'body' && (!one || one.tag === 'html')) || (trail[0][0] === 'tbody' && one?.tag === 'table' && one.kids.some((kid) => kid.tag === 'tr')));
+
+/**
+ * 框里的手指中的一样东西（inside-talk.ts 的 Described）→ 存下来的 location。
+ * 编号和标签名对不上（画面上是旧的一份，或网页自己写了编号）回答 null，让人重新指。
+ */
+export function anchorFrom(text, { n, tag, words, trail, copy, near, spot, empty, size, wide, beside }) {
+  const one = pageOf(text).elements[n];
+  const seen = (trail || copy) && !(n < 0 && !trail) && !implied(one, trail) ? { words, trail, copy, near } : undefined;
+  const view = { wide, of: size, at: spot, empty, beside };
+  if (n < 0) return { whole: true, ...pictureOf(seen, view) };
+  return one?.tag === tag ? anchorOf(text, n, { seen, view }) : null;
+}
+
+/**
+ * 存下来的 location → 画面上的哪一处：{ sure, at }，`at` 交给框里的手（inside-talk.ts 的 Target），说不出来是 null。
+ * `sure` 说的是源码里的那个元素；脚本画的东西还在不在，要框里的手认了才知道。
+ */
+export function targetOf(text, location) {
+  const { view } = location;
+  const spot = view?.at ? { spot: view.at, ...(view.empty ? { empty: true } : {}) } : {};
+  if (location.whole === true) {
+    const { seen = { trail: [['body', 0, 1]] } } = location;
+    return { sure: 'exact', at: view && seen.trail.length > 0 ? { n: -1, ...seen, ...spot } : null };
+  }
+  const { sure, element } = findAnchor(text, location);
+  const { seen } = location.element;
+  return { sure, at: !element || seen?.trail?.length === 0 ? null : { n: element.n, ...seen, ...spot } };
 }
 
 export const isElementAnchor = (location) => typeof location?.element?.tag === 'string' && typeof location.element.hash === 'string' && Array.isArray(location.element.around) && isAnchor(location.text);
@@ -255,7 +322,7 @@ function partIn(text, anchor, one) {
 
 /**
  * 锚着的元素在这份文字里是哪个：{ sure: exact | likely | guess | gone, element（pageOf 的那种，没了为 null）, twins?（现在分不开的有几个、它是第几个：{ count, index }）, part?（锚的是里面一段时，那一段的 { start, end }，找不到为 null） }。
- * 脚本画出来的（element.seen）说的是带记号的祖先有几分准；人点的那样东西本身最多是推的。
+ * 脚本画出来的（element.seen.trail）说的是带记号的祖先有几分准；人点的那样东西本身最多是推的。
  */
 export function findAnchor(text, location) {
   const page = pageOf(text);
@@ -330,11 +397,11 @@ export function followAnchor(location, before, after, spans = null) {
   const was = findAnchor(before, location);
   if (!was.element) return { sure: 'gone', element: null, location, touched: findAnchor(after, location).element !== null };
   if (before === after) return { ...was, location, touched: false };
-  const { seen, part } = location.element;
+  const { element: { seen, part }, view } = location;
   // 照改之前的样子重新记一遍再认：凭据是最新的。
-  const fresh = { text: location.text, element: anchorOf(before, was.element.n, { seen }).element };
+  const fresh = { text: location.text, element: anchorOf(before, was.element.n, { seen, view }).element };
   if (part) fresh.element.part = true;
-  else fresh.text = anchorOf(before, was.element.n).text;
+  else fresh.text = anchorOf(before, was.element.n, { seen, view }).text;
   const page = pageOf(after);
   const same = spans && carried(pageOf(before), page, spans, was.element);
   const now = same?.next ? { sure: 'exact', element: same.next } : findAnchor(after, fresh);
@@ -350,7 +417,7 @@ export function followAnchor(location, before, after, spans = null) {
     if (place && now.sure === 'exact') touched = touches(hunks, was.part) || after.slice(now.element.start, now.element.tagEnd) !== before.slice(was.element.start, was.element.tagEnd);
   }
   if (sure === 'guess') return { ...now, sure, location, touched };
-  const next = anchorOf(after, now.element.n, { seen, sure, ...(place ? { from: place.start, to: place.end } : {}) });
+  const next = anchorOf(after, now.element.n, { seen, view, sure, ...(place ? { from: place.start, to: place.end } : {}) });
   if (part && !place) Object.assign(next, { text: location.text, element: { ...next.element, part: true } });
   return { ...now, sure, ...(part ? { part: place && { start: place.start, end: place.end } } : {}), location: { ...location, ...next }, touched };
 }

@@ -9,18 +9,19 @@ import { handScript } from './inside-script.mjs';
 const flags = new Set(process.argv.slice(2).filter((one) => one.startsWith('--')));
 const only = process.argv.slice(2).filter((one) => !one.startsWith('--'));
 const touch = flags.has('--touch');
-const STEPS = ['贴着走', '不挂到别的上', '不挂到别的上 2', '不挂到别的上 3', '指一处', '标记点得到', '不碰网页', '滚动和选中的字', '滚过去', '当场换', '快不快', '网页整个重写', '改写了浏览器的方法', '手指'];
-const MOUSE = new Set(['滚动和选中的字', '指一处']); // 有悬停、拖选、焦点的只用鼠标跑
+const STEPS = ['贴着走', '不挂到别的上', '不挂到别的上 2', '不挂到别的上 3', '指一处', '标记点得到', '不碰网页', '滚动和选中的字', '滚过去', '当场换', '快不快', '网页整个重写', '改写了浏览器的方法', '手指', '空处', '一圈一圈', '跟着那一点', '跟着那一点 2', '跟着那一点 3', '看穿盖层', '连着指', '没写body', '没写body 2'];
+const FINE = new Set(['空处', '一圈一圈', '跟着那一点', '看穿盖层', '连着指']); // 在另一页上（inside-fine.mjs）
+const MOUSE = new Set(['滚动和选中的字', '指一处', '连着指']); // 有悬停、拖选、焦点的只用鼠标跑
 
 const hand = await handScript();
 // 客户端给隔离框的规矩：只有内联的能跑，不连别的地方。
 const POLICY = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
 const server = createServer((request, response) => {
   response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': POLICY });
-  response.end(pageOf(hand, { hostile: request.url.includes('hostile') }));
+  response.end(pageOf(hand, { hostile: request.url.includes('hostile'), fineOne: request.url.includes('fine'), bare: request.url.includes('half') ? 'half' : request.url.includes('bare') }));
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const url = (name) => `http://127.0.0.1:${server.address().port}/${name === '改写了浏览器的方法' ? '?hostile' : ''}`;
+const url = (name, part) => `http://127.0.0.1:${server.address().port}/${name === '改写了浏览器的方法' ? '?hostile' : FINE.has(name) ? '?fine' : name === '没写body' ? (part === '2' ? '?half' : '?bare') : ''}`;
 
 const steps = STEPS.filter((one) => (only.length === 0 || only.includes(one.split(' ')[0])) && one !== (touch ? '' : '手指') && !(touch && MOUSE.has(one)));
 let bad = 0;
@@ -28,7 +29,7 @@ const started = Date.now();
 /** 跑一步，跑完就打印。 */
 async function run(browser, step) {
   const [name, part = '1'] = step.split(' ');
-  const page = await browser.open(url(name));
+  const page = await browser.open(url(name, part));
   await page.evaluate(`void (window.__result = null, __run(${JSON.stringify(name)}, ${Number(part) - 1}))`);
   let result;
   for (const end = Date.now() + 60_000; !result && Date.now() < end;) {
