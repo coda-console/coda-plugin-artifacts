@@ -295,7 +295,8 @@ const codec = { // 值就是「路径 → 文档」，只管 elements
  * net.down：写请求送不到；net.blind：快照取不到；net.deaf：写进去了、回答丢了。
  * net.asked：补交问完编号、取快照之前做一次的事；net.read：取完快照、写之前做一次的事；net.steps：补交依次做了什么。
  * net.hang(哪一步, 请求体)：补交的每个请求来问一次，回答真就悬挂（一直不回答，直到被中止）：'lost' 没到模块，'landed' 模块收下做完了，
- * 数字是中止之后过这么多毫秒模块才做（记在 net.late，等它们做完用）。net.hung：悬挂着的几个；net.reasons：悬挂的各因为什么被中止。net.writing：交给模块还没做完的写。restart()：模块重启（页面还连着旧的，就当宿主停下了）。
+ * 数字是中止之后过这么多毫秒模块才做（记在 net.late，等它们做完用）。net.hung：悬挂着的几个；net.reasons：悬挂的各因为什么被中止。net.writing：交给模块还没做完的写。
+ * net.hold(请求体)：编辑器自己的每个写请求来问一次，等它有了结果才交给模块（还在路上），结果是 'lost' 就一直不回答。net.mute 是 Promise 时，事件流压到它落定（页面还没听说）。restart()：模块重启（页面还连着旧的，就当宿主停下了）。
  */
 async function desk(t) {
   const env = await setup();
@@ -305,7 +306,7 @@ async function desk(t) {
     env.handler = filesHandler(env.buffer, createComments({ host: env.mock.host, state: env.state, buffer: env.buffer }), env.state);
   };
   load();
-  const net = { down: false, deaf: false, blind: false, writes: [], asked: null, read: null, steps: [], hang: null, hung: 0, reasons: [], late: [], writing: 0 };
+  const net = { down: false, deaf: false, blind: false, writes: [], asked: null, read: null, steps: [], hang: null, hung: 0, reasons: [], late: [], writing: 0, hold: null, mute: null };
   let asking = 0; // 还没答完的编号：编辑器自己这时也会取快照，不能当成补交在取
   let starting = false; // 正在连上：这时取的快照是启动那一份
   /** 这一步之前有事要做就做一次。 */
@@ -346,7 +347,7 @@ async function desk(t) {
       });
     };
     const answered = async () => {
-      const how = step && net.hang?.(step, body);
+      const how = step ? net.hang?.(step, body) : writing && await net.hold?.(body);
       if (!how) return handle(init.signal);
       if (how === 'landed') await handle();
       return hanging(init.signal).finally(() => {
@@ -358,7 +359,13 @@ async function desk(t) {
     });
     init.signal?.throwIfAborted(); // 页面没了：等着的请求当场中止，不会接着往下做
     if (writing && net.deaf) throw new TypeError('Failed to fetch');
-    return answer;
+    if (!/\/events(\?|$)/.test(path) || !answer.ok) return answer;
+    return new Response(answer.body.pipeThrough(new TransformStream({
+      async transform(chunk, stream) {
+        await net.mute;
+        stream.enqueue(chunk);
+      },
+    })), answer);
   };
   const { id } = await env.buffer.open({ session: 's1', path: 'board.board.json' });
   const client = slot();
@@ -549,6 +556,30 @@ test('写进去了、一直没回答，编辑器把它并回去又接着改，�
   assert.deepEqual([(await d.now('e3')).text, next.told[0].stuck], ['人二', null]);
 });
 
+test('自己新建、没等到回答就又删掉的，页面没了、模块也重启过：别处被人写过也照样删掉；那个元素自己被人改过就不删，说对不上', { timeout: 20_000 }, async (t) => {
+  // 删掉那一步记的「改之前」是页面上打的样子，模块写出的是规整过的（多出默认字段），两者的摘要对不上。
+  const cases = [['e3', null, null], ['n1', '助手改的', { count: 1, words: [] }]];
+  for (const [changed, inFile, stuck] of cases) {
+    const d = await desk(t);
+    const page = await d.open();
+    d.net.deaf = true;
+    page.type('n1', NOTE);
+    page.live.flush();
+    await waitFor(async () => (await d.now('n1')) !== null, '新建写进去');
+    d.net.down = true;
+    page.remove('n1');
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    page.die();
+    d.net.deaf = d.net.down = false;
+    await d.restart();
+    await d.agent(changed, { text: '助手改的' });
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now('n1'))?.text ?? null, next.told[0].stuck?.stuck ?? null], [inFile, stuck], `助手改的是 ${changed}`);
+  }
+});
+
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
   const d = await desk(t);
@@ -655,6 +686,109 @@ test('两个会话各开一页：各补各的；别页带着的旧底子早就�
   assert.deepEqual([first.told, second.told].map(([{ restored, stuck }]) => [restored, stuck]), [[0, null], [1, null]]);
 });
 
+/** 编辑器发的头一批扣在路上。回答 { sent：发出去了, release() }。之后的几批照常。 */
+function holdFirst(t, net) {
+  const { promise, resolve: release } = Promise.withResolvers();
+  t.after(release);
+  const held = { sent: false, release };
+  net.hold = () => {
+    net.hold = null;
+    held.sent = true;
+    return promise;
+  };
+  return held;
+}
+
+for (const [what, act, words] of [
+  ['改的字', (page) => page.type('e3', { text: '没发出去的字' }), ['没发出去的字']],
+  ['删除', (page) => page.remove('e3'), []],
+]) {
+  test(`前一批只改了颜色、在路上时助手改了字：补交认出颜色写进去过，后面那笔${what}不跟着放行，助手的字还在，没交上的留给人看`, { timeout: 20_000 }, async (t) => {
+    const d = await desk(t);
+    const page = await d.open();
+    const held = holdFirst(t, d.net);
+    d.net.deaf = true;
+    page.type('e3', { color: 'yellow' });
+    page.live.flush();
+    await waitFor(() => held.sent, '颜色在路上');
+    act(page);
+    page.leave();
+    assert.equal(d.client.entries()[0].steps.length, 2);
+    page.die();
+    await d.agent('e3', { text: '助手改的' });
+    held.release();
+    await waitFor(async () => (await d.now('e3')).color === 'yellow', '颜色写进去了');
+    d.net.deaf = false;
+    const next = await d.open('s1', QUICK);
+    await recovered(next);
+    assert.deepEqual([(await d.now('e3'))?.text, next.told[0].stuck?.stuck], ['助手改的', { count: 1, words }]);
+  });
+}
+
+test('一条底子分七次才补完：每次用没用过的编号，第七处也真的写进去了才清底', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open();
+  const names = Array.from({ length: 7 }, (_, i) => `n${i + 1}`);
+  for (const [i, name] of names.entries()) page.type(name, { ...NOTE, x: i * 100, text: '原来的' });
+  await page.live.flush();
+  for (const name of names) page.type(name, { text: '断网时写的' });
+  await waitFor(() => d.client.entries()[0]?.steps.filter(({ write }) => write.patch?.text === '断网时写的').length === names.length, '留了底');
+  page.die();
+  for (const name of names) await d.agent(name, { text: '别人改过' });
+  for (const name of names) { // 一次只放一处对得上
+    await d.agent(name, { text: '原来的' });
+    const next = await d.open('s1', QUICK);
+    await recovered(next);
+    next.die();
+    assert.deepEqual([(await d.now(name)).text, next.told[0].restored], ['断网时写的', 1], name);
+  }
+  const used = d.net.writes.filter((body) => isRecovery(body) && !isProbe(body)).map(({ writeId }) => writeId);
+  assert.equal(new Set(used).size, names.length);
+  assert.equal(d.client.kept, null);
+});
+
+test('前一批还在路上时选了放弃改动：排在后面、还没发出去的那一批不再写进文件', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open();
+  const before = await d.now('e4');
+  const held = holdFirst(t, d.net);
+  page.type('e3', { text: '在路上的' });
+  page.live.flush();
+  await waitFor(() => held.sent, '在路上');
+  page.type('e4', { text: '不要了' });
+  page.leave();
+  page.unsent.discard(d.id);
+  page.die();
+  held.release();
+  await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '前一批有了回答');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual([(await d.now('e3')).text, await d.now('e4')], ['在路上的', before]);
+});
+
+test('关了以后前一批没等到回答：排在后面的不抢先落地，两批都等下次打开按先后补上', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 100 });
+  let sent = false;
+  d.net.hold = (body) => {
+    if (body.writes[0].path !== 'elements/e3') return null;
+    sent = true;
+    return 'lost';
+  };
+  const before = await d.now('e4');
+  page.type('e3', { text: '前一批' });
+  page.live.flush();
+  await waitFor(() => sent, '在路上');
+  page.type('e4', { text: '后一批' });
+  page.leave();
+  page.die();
+  await waitFor(() => page.reported.filter((event) => event.type === 'write-failed').length === 2, '两批都停了');
+  assert.deepEqual(await d.now('e4'), before);
+  assert.ok(!d.net.writes.some((body) => body.writes[0].path === 'elements/e4'), '没发出去');
+  const next = await d.open('s1', QUICK);
+  await recovered(next);
+  assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, next.told[0].stuck, d.client.kept], ['前一批', '后一批', null, null]);
+});
+
 test('断网时写的、页面又关了：先发的那一下没到，底子还在；补交时又断网，等连上了再补，不耽误打开', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);
   const page = await d.open();
@@ -698,11 +832,13 @@ test('太大留不下的说得出来：有几处没保住；后来自己交上�
   assert.deepEqual([last.told[0].restored, last.told[0].lost, last.told[0].stuck], [0, 0, null]);
 });
 
-test('随机：人改、助手改（补交到一半时也改）、丢请求、丢回答、模块重启、随时换页，对着一本流水账核对：人最后写的不是在文件里，就是别人之后改过，或者说得出对不上', { timeout: 120_000 }, async (t) => {
-  const seen = { restored: 0, stuck: 0, asked: 0, read: 0 };
-  for (let seed = 1; seed <= 18; seed += 1) {
+const [LEDGER_FIRST, LEDGER_LAST] = (process.env.UNSENT_LEDGER_SEEDS ?? '1-24').split('-').map(Number);
+test('随机：人改、助手改（前一批还在路上时、补交到一半时也改）、放弃改动、丢请求、丢回答、模块重启、随时换页，对着一本流水账核对：人最后写的不是在文件里，就是别人之后改过，或者说得出对不上；放弃了的不会写进去', { timeout: 120_000 + (LEDGER_LAST - LEDGER_FIRST) * 5000 }, async (t) => {
+  const seen = { restored: 0, stuck: 0, asked: 0, read: 0, crossed: 0, discarded: 0 };
+  for (let seed = LEDGER_FIRST; seed <= LEDGER_LAST; seed += 1) {
     const d = await desk(t);
     const { int, pick } = random(seed);
+    const apart = random(seed + 100_000); // 前一批扣在路上的那几种另用一串，不动上面那串的先后
     const names = ['e3', 'e4', 'e5', 'e8'];
     const fields = ['text', 'x'];
     const mine = new Map(); // 「元素.字段」→ 人最后写的
@@ -743,7 +879,62 @@ test('随机：人改、助手改（补交到一半时也改）、丢请求、�
         await new Promise((resolve) => setTimeout(resolve, int(30)));
       }
       // 一半的时候停在最容易认错的地方：同一处写了两笔，头一笔写进去了、没等到回答，后一笔还没发出去。
-      const twice = int(2) === 0;
+      // 三分之一的时候换成另外两种：头一笔还扣在路上，助手改了同一个元素里人刚改的另一处（页面还没听说）；或者人选了放弃。
+      const how = ['crossed', 'discarded'][apart.int(6)] ?? null;
+      const twice = int(2) === 0 && how === null;
+      const unheard = new Map(); // 「元素.字段」→ 头一笔在路上时助手写的，页面到关都没听说：补交一定不能盖掉
+      let gone = false;
+      if (how) {
+        Object.assign(d.net, { down: false, deaf: false });
+        page.live.flush();
+        await waitFor(() => d.client.kept === null, `种子 ${seed} 第 ${round} 轮：前面的都交上`);
+        const { promise, resolve: release } = Promise.withResolvers();
+        let sent = false;
+        d.net.hold = () => {
+          d.net.hold = null;
+          sent = true;
+          return promise;
+        };
+        const type = (name, field, keep = true) => {
+          const { patch } = patchOf('人', field);
+          page.type(name, patch);
+          if (!keep) return patch[field];
+          mine.set(`${name}.${field}`, patch[field]);
+          theirs.delete(`${name}.${field}`);
+          return patch[field];
+        };
+        const name = apart.pick(names);
+        const [ahead, behind] = apart.int(2) === 0 ? fields : fields.toReversed();
+        const first = type(name, ahead);
+        page.live.flush();
+        await waitFor(() => sent, '头一笔在路上');
+        if (how === 'crossed') {
+          type(name, behind);
+          page.leave();
+          d.net.mute = new Promise((resolve) => { d.net.unmute = resolve; });
+          const { patch } = patchOf('助手', behind);
+          await d.agent(name, patch);
+          for (const book of [theirs, unheard]) book.set(`${name}.${behind}`, patch[behind]);
+          d.net.deaf = true;
+          release();
+          await waitFor(async () => (await d.now(name))[ahead] === first, '头一笔写进去了');
+          d.net.down = true;
+        } else {
+          const others = names.filter((one) => one !== name);
+          const before = await Promise.all(others.map((one) => d.now(one)));
+          for (const one of others) if (apart.int(3) > 0) type(one, apart.pick(fields), false);
+          page.leave();
+          page.unsent.discard(d.id);
+          page.die();
+          gone = true;
+          release();
+          await waitFor(async () => (await d.now(name))[ahead] === first, '头一笔写进去了');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          assert.deepEqual(await Promise.all(others.map((one) => d.now(one))), before, `种子 ${seed} 第 ${round} 轮：放弃了的写进去了`);
+          d.client.kept = null;
+        }
+        seen[how] += 1;
+      }
       if (twice) {
         const [name, field] = [pick(names), pick(fields)];
         for (const [down, deaf] of [[false, true], [true, false]]) {
@@ -756,16 +947,19 @@ test('随机：人改、助手改（补交到一半时也改）、丢请求、�
           await new Promise((resolve) => setTimeout(resolve, 15));
         }
       }
-      if (int(3) > 0) page.leave();
+      if (gone); // 放弃时已经关了
+      else if (int(3) > 0) page.leave();
       else await new Promise((resolve) => setTimeout(resolve, 80)); // 没给信号就没了：平时存的那份顶上
       await new Promise((resolve) => setTimeout(resolve, int(20)));
       page.die();
+      d.net.unmute?.();
+      d.net.mute = null;
       d.net.down = false;
       d.net.deaf = false;
       const waiting = d.client.entries().length;
       const quiet = twice && int(3) > 0; // 重启过、补交之前没人动过：最像「自己写进去以后没人再动过」
       if (quiet || int(2) === 0) await d.restart();
-      const late = new Map(); // 「元素.字段」→ 页面没了以后助手写的：补交一定不能盖掉
+      const late = new Map(unheard); // 「元素.字段」→ 页面没了以后（或没听说就没了的）助手写的：补交一定不能盖掉
       const agentLate = async (name, one) => {
         const { field, patch } = patchOf('助手', one);
         await d.agent(name, patch);
@@ -816,7 +1010,9 @@ test('随机：人改、助手改（补交到一半时也改）、丢请求、�
       page = await d.open();
     }
   }
-  assert.ok(seen.restored > 30 && seen.stuck > 3 && seen.asked > 5 && seen.read > 5, `补上 ${seen.restored} 处，对不上 ${seen.stuck} 次，取快照之前改了 ${seen.asked} 次、写之前改了 ${seen.read} 次`);
+  t.diagnostic(JSON.stringify(seen));
+  if (process.env.UNSENT_LEDGER_SEEDS) return;
+  assert.ok(seen.restored > 30 && seen.stuck > 3 && seen.asked > 5 && seen.read > 5 && seen.crossed > 3 && seen.discarded > 3, `补上 ${seen.restored} 处，对不上 ${seen.stuck} 次，取快照之前改了 ${seen.asked} 次、写之前改了 ${seen.read} 次`);
 });
 
 // 补交的三种请求（问编号、取快照、写）各有时限：悬挂了就中止，隔一会儿重来。

@@ -64,12 +64,16 @@ const merge = (base, patch) => {
 /** 写了之后的样子；没有为 undefined。 */
 export const applied = (write, data) => (write.op === 'delete' ? undefined : write.op === 'set' ? write.data : merge(data, write.patch));
 
-/** 一处改动和现在（`data`，没有为 undefined）比：'done' 已经是改之后的样子，'write' 还是改之前的样子，'clash' 都不是。`also`：另外几份也算改之前的摘要。 */
-export function compare({ write, was }, data, also = []) {
+/**
+ * 一处改动和现在（`data`，没有为 undefined）比：'done' 已经是改之后的样子，'write' 还是改之前的样子，'clash' 都不是。`also`：另外几份也算改之前的摘要。
+ * `mine`：现在的样子就是自己写成的那几处（键的列表，空的是整份），落在里面的不用和摘要比。
+ */
+export function compare({ write, was }, data, also = [], mine = []) {
+  const own = (keys) => mine.some((one) => one.length <= keys.length && one.every((key, i) => key === keys[i]));
   if (write.op !== 'update') {
     if (digest(applied(write, data)) === digest(data)) return 'done';
     const now = digest(data);
-    return now === was[0][1] || also.some((marks) => marks.some(([keys, mark]) => keys.length === 0 && mark === now)) ? 'write' : 'clash';
+    return own([]) || now === was[0][1] || also.some((marks) => marks.some(([keys, mark]) => keys.length === 0 && mark === now)) ? 'write' : 'clash';
   }
   if (data === undefined) return 'clash';
   const after = applied(write, data);
@@ -79,17 +83,21 @@ export function compare({ write, was }, data, also = []) {
     if (now === digest(at(after, keys))) continue;
     done = false;
     const name = JSON.stringify(keys);
-    if (now !== mark && !also.some((marks) => marks.some(([others, other]) => JSON.stringify(others) === name && other === now))) return 'clash';
+    if (now !== mark && !own(keys) && !also.some((marks) => marks.some(([others, other]) => JSON.stringify(others) === name && other === now))) return 'clash';
   }
   return done ? 'done' : 'write';
 }
 
 /**
- * 自己写进去以后没人再动过那个元素。回执里的「现在」是问编号时的（同一编号再问，模块交回的还是头一次的回答），快照是后取的，
- * 之间别人可能改过，所以都要和快照对得上：那一处的内容一样；从版本记录里认出来的，写成的那一版还得就是快照的版本。
+ * 那个元素现在还是自己写进去的样子。回执里的「现在」是问编号时的（同一编号再问，模块交回的还是头一次的回答），快照是后取的，
+ * 之间别人可能改过，所以都要和快照对得上。从版本记录里认出来的回执带 `wrote`（当时写出的）：快照里就是它，别处后来写过也不相干。
+ * 对不上 `wrote` 的（大字段的哈希见 buffer.mjs）再看：那个元素和「现在」一样，写成的那一版还就是快照的版本。
  */
-const stillMine = (receipt, key, snapshot, held) => receipt.hashes[key] === (held.get(key)?.sha256 ?? null)
-  && (!receipt.recorded || (receipt.version === receipt.current && receipt.current === snapshot.version));
+function stillMine(receipt, key, snapshot, held) {
+  const hash = held.get(key)?.sha256 ?? null;
+  if (receipt.wrote?.[key] === hash) return true;
+  return receipt.hashes[key] === hash && (!receipt.recorded || (receipt.version === receipt.current && receipt.current === snapshot.version));
+}
 
 /**
  * 算出该怎么补：`snapshot` 是现在的文档，`landed(step)` 是写进去过的那一批的回执（没有为 null）。
@@ -98,7 +106,9 @@ const stillMine = (receipt, key, snapshot, held) => receipt.hashes[key] === (hel
 export function plan(entry, snapshot, landed) {
   const held = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
   const now = new Map(); // 路径 → 补到这里之后的样子
-  const untouched = new Set(); // 自己写进去以后没人再动过的
+  // 路径 → 自己写进去以后没人再动过的那几处（键的列表）。回执里有整个元素，别的字段可能是别人在这一批落地之前改的，所以只算这一批写的；
+  // 新建、整个换的是空键，算整份。
+  const mine = new Map();
   const clashed = new Set();
   const writes = [];
   const paths = new Set();
@@ -106,15 +116,15 @@ export function plan(entry, snapshot, landed) {
     const { key } = step;
     const receipt = landed(step);
     if (receipt) {
-      if (stillMine(receipt, key, snapshot, held)) untouched.add(key);
+      if (stillMine(receipt, key, snapshot, held)) mine.set(key, [...(mine.get(key) ?? []), ...step.was.map(([keys]) => keys)]);
       continue;
     }
     if (clashed.has(key)) continue;
     const data = now.has(key) ? now.get(key) : held.get(key)?.data;
     const maybe = (step.maybe ?? []).filter((one) => landed({ key, after: one.after })).map((one) => one.marks);
-    const verdict = compare(step, data, maybe);
+    const verdict = compare(step, data, maybe, mine.get(key));
     if (verdict === 'done') continue;
-    if (verdict === 'clash' && !(untouched.has(key) && !(step.write.op === 'update' && data === undefined))) {
+    if (verdict === 'clash') {
       clashed.add(key);
       continue;
     }

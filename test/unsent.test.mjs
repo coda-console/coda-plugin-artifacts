@@ -166,6 +166,30 @@ test('自己写进去以后没人再动过，才接着往上写：回执要和�
   assert.equal(run({ version: 8 }, { sha256: 'three' }), 0);
 });
 
+test('没人再动过只算自己写的那几处：别的字段、整个换、删除照旧和留底时比；新建、整个换的才算整份', () => {
+  const key = 'elements/a';
+  const was = { text: '原来的', color: 'red', box: { w: 1, h: 1 } };
+  const now = { text: '助手改的', color: 'yellow', box: { w: 2, h: 9 } };
+  const update = (patch) => ({ op: 'update', path: key, patch });
+  const set = { op: 'set', path: key, data: { text: '人写的' } };
+  const gone = { op: 'delete', path: key };
+  // 头一笔写进去了，之后没人动过；第二笔留着底，记的「改之前」是助手改之前的样子。
+  const run = (first, second) => {
+    const entry = { steps: [{ key, after: 0, write: first, was: marksOf(first, was) }, { key, after: 1, write: second, was: marksOf(second, { ...was, color: '规整前的' }) }] };
+    const result = plan(entry, { version: 8, documents: [{ path: key, sha256: 'now', data: now }] }, (step) => (step.after === 0 ? { version: 8, hashes: { [key]: 'now' } } : null));
+    return result.writes.length === 1 ? '写' : result.clashed.length === 1 ? '留' : '没有';
+  };
+  const color = update({ color: 'yellow' });
+  assert.equal(run(color, update({ color: 'blue' })), '写', '同一处接着写');
+  assert.equal(run(color, update({ text: '人写的' })), '留');
+  assert.equal(run(color, update({ color: 'blue', text: '人写的' })), '留', '有一处不是自己的就都留着');
+  assert.equal(run(color, set), '留');
+  assert.equal(run(color, gone), '留');
+  assert.equal(run(update({ box: { w: 2 } }), update({ box: { w: 3 } })), '写');
+  assert.equal(run(update({ box: { w: 2 } }), update({ box: { h: 3 } })), '留', '里面一层也分开算');
+  for (const second of [update({ text: '人写的' }), set, gone]) assert.equal(run({ op: 'set', path: key, data: now }, second), '写', '头一笔是整份的');
+});
+
 test('补上了在名字旁说一句、几秒就收；外壳自己有话时让给它；界面没好之前的话留到好了再说', async () => {
   const { unsent } = slot().page();
   const { unsent: fresh } = { unsent };
