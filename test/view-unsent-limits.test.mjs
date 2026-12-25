@@ -35,7 +35,8 @@ const UNTOUCHED = {
 for (const closing of [true, false]) {
   for (const [what, { key, act, agent, check }] of Object.entries(UNTOUCHED)) {
     scene(`${what}写成了没回答，助手随后改同一处、页面听到了，${closing ? '关掉再打开' : '页面不关、网通了'}：助手的不被盖`, async (d) => {
-      const page = await d.open();
+      // 考的是盖不盖得住助手的，不考时限：不关页面的那一种，网通了还要靠这一页自己交完。
+      const page = await later(d, { limitMs: 3000 });
       d.net.blind = true;
       d.net.write = () => 'deaf';
       act(page);

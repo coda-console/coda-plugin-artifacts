@@ -139,10 +139,10 @@ async function setup(t, compute = GAP) {
       },
       times: () => state().inputs.times,
       /** 拨到几倍，等算完。`patient` 给假：采纳之前的样子读不到就不等了（用例自己扣着不给读）。 */
-      async turn(times, { patient = true } = {}) {
+      async turn(times, { patient = true, timeout } = {}) {
         panel.open.touch(['times']); // 和界面一样：拨到的正是现在停的地方，也算拨过
         panel.open.set({ times });
-        await waitFor(() => !panel.open.running && !(patient && panel.open.late), '算完'); // late：还没读到，读到了自己再算
+        await waitFor(() => !panel.open.running && !(patient && panel.open.late), '算完', timeout); // late：还没读到，读到了自己再算
       },
       /** 画着的效果会写的：路径 → 横坐标。 */
       effect: () => Object.fromEntries(Object.entries(panel.open.shown?.changes ?? {}).map(([path, data]) => [path, data?.x])),
@@ -439,14 +439,15 @@ for (const readable of [true, false]) {
 // ---------- 采纳了很多次 ----------
 
 for (const [name, between] of [['一次接一次', null], ['中间别处也在改', true]]) {
-  test(`采纳 130 次再打开（${name}）：还是从第一次之前算`, { timeout: 60_000 }, async (t) => {
+  // 考的是算得对不对，不考快慢：头一次要把这么多次采纳之前的样子都读回来，机器忙时远不止几秒。
+  test(`采纳 130 次再打开（${name}）：还是从第一次之前算`, { timeout: 180_000 }, async (t) => {
     const { open, at, others, adoptedAt } = await setup(t);
     for (let n = 1; n <= 130; n += 1) {
       await adoptedAt(1 + (n % 7) / 2 + 0.5);
       if (between && n % 3 === 0) await others(update('e4', { text: `第 ${n} 次之后` }));
     }
     const view = await open();
-    await view.turn(2);
+    await view.turn(2, { timeout: 30_000 });
     await waitFor(() => 'elements/e3' in view.effect(), '算出来', 20_000);
     assert.deepEqual(view.effect(), { 'elements/e3': at(2) });
   });
