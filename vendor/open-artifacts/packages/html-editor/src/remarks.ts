@@ -8,6 +8,7 @@
  */
 import { createComments, createRestorePoints, followHref, localDrafts, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
 import { watched, type Desk, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
+import { createLooks } from './looks.ts';
 import { wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
 import { SKIN } from './skin.ts';
 import { createSpot, type Spot } from './spot.ts';
@@ -133,8 +134,11 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview: (n) => old.show(n), notify });
 
+  /** 说一句时那一处什么样；写的时候文件变过，按跟到现在的那个锚问。 */
+  const looks = createLooks(page);
   const comments: CommentsController<string> = createComments<string>({
     notify,
+    look: { ahead: (anchor) => looks.ahead(nowOf(anchor)), take: (anchor) => looks.take(nowOf(anchor)) },
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
     label: (anchor) => (anchor === '' ? WHOLE.whole : here(anchor).label),

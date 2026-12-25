@@ -3,14 +3,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { wholeKey } from '../plugin/lib/oa/page-frame.mjs';
-import { PATCH_MS, connectPage } from '../plugin/view/host/capabilities/page.mjs';
+import { PATCH_MS, WHY_MS, connectPage } from '../plugin/view/host/capabilities/page.mjs';
+import { createAsker } from '../plugin/view/host/capabilities/why.mjs';
 
 const ID = 'file';
 // 假的一份网页写成「结构/样式」：结构一样就能当场换。
 const patch = (before, after) => (before.split('/')[0] === after.split('/')[0] ? (before === after ? [] : [after]) : null);
 
 /** 一份文件、一个模块、一页。`rules` 随时改：`start(body)` 模块怎么答（不给就照内容核对），`load(text)` 框起不起得来，`patched(text)` 框怎么答当场换（true、false、null 是不答）。 */
-function world(first, rules = {}, { here = 'yes' } = {}) {
+function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
   let now = 0;
   const timers = new Set();
   const clock = { now: () => now, setTimeout: (callback, ms) => { const timer = { at: now + ms, callback }; timers.add(timer); return timer; }, clearTimeout: (timer) => timers.delete(timer) };
@@ -53,6 +54,7 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
         one.heard.push(message);
         if (message.kind === 'settle') one.base = one.text;
         if (message.kind === 'ring') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'ring', at: { n: message.at.n }, up: message.up, more: true }), 5);
+        if (message.kind === 'add') hand.hear({ kind: 'added', name: message.name, ok: rules.added ?? true });
         if (message.kind !== 'patch') return;
         const next = message.changes[0] ?? one.base;
         const ok = rules.patched?.(next) ?? true;
@@ -80,10 +82,12 @@ function world(first, rules = {}, { here = 'yes' } = {}) {
     },
     remove() {},
   });
-  const page = connectPage({ id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
+  // 问样子的那一块是真的，算法是假的：答的就是框里那一刻的文字
+  const tools = async () => ({ askAbout: (text) => ({ raw: [text], explain: ({ found }) => found }), lookWords: (facts) => facts[0].now, props: ['color'], code: '' });
+  const page = connectPage({ asker: (options) => createAsker({ ...options, tools }), id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
   const states = [], shown = [], heard = [], rings = [];
   const event = (type, text) => (type === 'snapshot'
-    ? { type, seq: 1, documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, changes: { 'text/body': { text } }, hashes: {} });
+    ? { type, seq: 1, ...(numbered ? { version: versions.length - 1 } : {}), documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, ...(numbered ? { version: versions.length - 1 } : {}), changes: { 'text/body': { text } }, hashes: {} });
   const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
   page.take(event('snapshot', first));
   return {
@@ -435,4 +439,109 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     assert.equal(w.view.shown().trial, want !== now, about);
     assert.deepEqual([w.module.watching, w.module.held], [[], false], about);
   }
+});
+
+// ---- 问样子由谁决定：答话只认它问的那一份 ----
+
+/** 框里等着答的那几句，和答它的办法：答的是 `now`。 */
+const questions = (one) => one.heard.filter(({ kind }) => kind === 'why');
+const reply = (one, n, now) => one.says({ kind: 'why', id: questions(one)[n].id, found: [{ now }], unread: [] });
+async function asking(rules) {
+  const w = world('a/1', rules, { numbered: true });
+  await w.pass(100);
+  let answer;
+  const asked = w.view.why((text) => ({ n: 1, text })).then((got) => { answer = got; });
+  await w.pass(0);
+  return { ...w, asked, answer: () => answer };
+}
+
+test('问样子：带上是第几版、照哪一份文字问的；送进框的那一段一个框只送一回', async () => {
+  const w = await asking();
+  assert.deepEqual(questions(w.front()).map(({ at, props, raw }) => ({ at, props, raw })), [{ at: { n: 1, text: 'a/1' }, props: ['color'], raw: ['a/1'] }]);
+  reply(w.front(), 0, '一');
+  await w.asked;
+  assert.deepEqual(w.answer(), { version: 0, facts: [{ now: '一' }], unread: [], words: '一' });
+  const again = w.view.why(() => ({ n: 2 }), ['opacity']);
+  await w.pass(0);
+  assert.deepEqual(questions(w.front())[1].props, ['opacity']);
+  reply(w.front(), 1, '二');
+  assert.equal((await again).words, '二');
+  assert.equal(w.front().heard.filter(({ kind }) => kind === 'add').length, 1);
+  assert.equal(w.heard.some(([kind]) => kind === 'why' || kind === 'added'), false, '不转给外壳');
+  const clocks = w.timers.size;
+  assert.equal(await w.view.why(() => null), null, '说不出在哪就不问');
+  assert.equal(w.timers.size, clocks, '不留着钟');
+});
+
+test('问着的时候网页整页重来：旧框的答话不要，在新的一份上重问，记的是新的那一版', async () => {
+  const w = await asking();
+  const old = w.front();
+  w.write('b/1');
+  reply(old, 0, '旧框答晚了'); // 新的已经在起，旧的还看得见
+  await w.pass(0);
+  assert.equal(w.answer(), undefined);
+  await w.pass(100);
+  assert.notEqual(w.front(), old);
+  old.says({ kind: 'why', id: questions(old)[0].id, found: [{ now: '撤下以后又答' }], unread: [] });
+  await w.pass(0);
+  assert.equal(w.answer(), undefined);
+  assert.deepEqual(questions(w.front()).map(({ at }) => at.text), ['b/1']);
+  reply(w.front(), 0, '新的');
+  await w.asked;
+  assert.deepEqual([w.answer().version, w.answer().words], [1, '新的']);
+});
+
+test('问着的时候文件当场换了一版：换的前后、正在换的当口答的都不要；换回原样也重问', async () => {
+  for (const when of ['正在换', '换好以后']) {
+    const w = await asking();
+    w.write('a/2');
+    if (when === '换好以后') await w.pass(5);
+    reply(w.front(), 0, '照旧的一份答的');
+    await w.pass(10);
+    assert.equal(w.answer(), undefined, when);
+    assert.deepEqual(questions(w.front()).map(({ at }) => at.text), ['a/1', 'a/2'], when);
+    reply(w.front(), 1, '新的');
+    await w.asked;
+    assert.deepEqual([w.answer().version, w.answer().words], [1, '新的'], when);
+  }
+  const w = await asking(); // 试了一下又不试了：文字、版本都和问的时候一样，答话却可能是试着的时候算的
+  w.view.trial('a/9');
+  await w.pass(10);
+  w.view.trial(null);
+  await w.pass(10);
+  reply(w.front(), 0, '试着的时候算的');
+  await w.pass(0);
+  assert.equal(w.answer(), undefined);
+  reply(w.front(), 1, '没在试的');
+  await w.asked;
+  assert.equal(w.answer().words, '没在试的');
+});
+
+test('问不出来的都是 null、不报错：在试的、停着的、送不进去的、一直不答的、卸下的', async () => {
+  const trying = await asking();
+  reply(trying.front(), 0, '一');
+  await trying.asked;
+  trying.view.trial('a/9');
+  await trying.pass(10);
+  let answer;
+  void trying.view.why(() => ({ n: 1 })).then((got) => { answer = got; });
+  await trying.pass(WHY_MS - 1);
+  assert.deepEqual([answer, questions(trying.front()).length], [undefined, 1], '试着的时候不问');
+  await trying.pass(1);
+  assert.equal(answer, null);
+
+  const stopped = await asking();
+  stopped.view.stop();
+  await stopped.asked;
+  assert.deepEqual([stopped.answer(), await stopped.view.why(() => ({ n: 1 }))], [null, null]);
+  const refused = await asking({ added: false });
+  await refused.asked;
+  assert.deepEqual([refused.answer(), questions(refused.front()).length], [null, 0]);
+  const silent = await asking();
+  await silent.pass(WHY_MS);
+  assert.equal(silent.answer(), null);
+  const left = await asking();
+  left.view.detach();
+  await left.asked;
+  assert.equal(left.answer(), null);
 });
