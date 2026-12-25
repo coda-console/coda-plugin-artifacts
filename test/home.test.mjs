@@ -1,6 +1,7 @@
 // 「全部文件」这一页的模块侧（plugin/lib/home.mjs，经 boards 服务的 /files、/thumbs、/new、/adopt）。归类的规则在 file-groups.test.mjs，名字的在 names.test.mjs。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fsPromises, { mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, relative } from 'node:path';
@@ -360,9 +361,9 @@ test('/adopt：两种标记的白板都能另存，原文件不动，存出来�
 
 /**
  * 跑 `run` 的时候磁盘出毛病：`half`：文件写进一半就报 ENOSPC；`refused`：硬链接报这个错误码；`meanwhile()` 在临时文件写好、放上去之前跑；
- * `stuck`：临时文件删不掉。
+ * `stuck`：临时文件删不掉；`same`：临时文件的名字每次都一样（12 个 a）。
  */
-async function faulty(t, { half = false, refused, meanwhile = () => {}, stuck = false }, run) {
+async function faulty(t, { half = false, refused, meanwhile = () => {}, stuck = false, same = false }, run) {
   const real = { ...fsPromises };
   const fail = (code) => Object.assign(new Error('模拟磁盘出毛病'), { code });
   t.mock.method(fsPromises, 'writeFile', async (path, text, options) => {
@@ -376,6 +377,7 @@ async function faulty(t, { half = false, refused, meanwhile = () => {}, stuck = 
     return real.link(from, to);
   });
   t.mock.method(fsPromises, 'rm', (path, options) => (stuck && String(path).endsWith('.tmp') ? Promise.reject(fail('EACCES')) : real.rm(path, options)));
+  if (same) t.mock.method(crypto, 'randomBytes', (size) => Buffer.alloc(size, 0xaa));
   syncBuiltinESMExports();
   try {
     return await run();
@@ -435,6 +437,15 @@ test('临时文件清不掉，照样算建成', (t) => both(async ({ ask, read, 
   assert.equal((await others()).filter((name) => isTempOf(name, path)).length, 1); // 名字认得出，打开这个文件时会清
 }));
 
+test('临时文件碰巧和别的重名：不说成已经有了，也不动那一份；再试一次是新建的', (t) => both(async ({ ask, read, path, whole, others, put: add }) => {
+  const temp = `${path}.${'a'.repeat(12)}.tmp`;
+  await add(temp, '别人的');
+  assert.deepEqual(await faulty(t, { same: true }, ask), failed('没有建成：临时文件重名了，再试一次'));
+  assert.deepEqual([await others(), await read(temp)], [[temp], '别人的']);
+  assert.deepEqual(await ask(), built(path));
+  whole(await read(path));
+}));
+
 test('放不上去：不建，说清原因，什么都不留；本来就有的照样打开', (t) => both(async ({ ask, read, path, others, put: add }) => {
   const unsupported = '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处';
   for (const [refused, error] of [['ENOTSUP', unsupported], ['EPERM', unsupported], ['EIO', '没有建成（EIO）']]) {
@@ -445,6 +456,32 @@ test('放不上去：不建，说清原因，什么都不留；本来就有的�
   assert.deepEqual(await faulty(t, { refused: 'ENOTSUP' }, ask), { status: 200, path, exists: true, error: undefined });
   assert.equal(await read(path), '别人的');
 }));
+
+test('/adopt：名字太长、存出来以后写不回去的，先说清楚，不等真存了才失败；多长算太长由磁盘说了算', async () => {
+  const { ask, workspace, put: add, read } = await start();
+  const makes = async (name) => {
+    const made = await writeFile(join(workspace, name), '').then(() => true, () => false);
+    await rm(join(workspace, name), { force: true }).catch(() => {});
+    return made;
+  };
+  const seen = { true: 0, false: 0 };
+  for (const [letter, counts] of [['a', [200, 227, 228, 240]], ['界', [60, 77, 227, 228]], ['😀', [50, 113, 114]], ['e\u0301', [70, 113, 114]]]) {
+    for (const count of counts) {
+      const stem = letter.repeat(count);
+      if (!(await makes(`${stem}.json`))) continue; // 这块磁盘上本来就不会有这样的文件
+      await add(`${stem}.json`, board('长'));
+      const path = `${stem}.board.json`;
+      const fits = await makes(`${path}.${'a'.repeat(12)}.tmp`); // 写回时要建的那个名字
+      seen[fits] += 1;
+      const which = `${letter} × ${count}`;
+      const { body } = await ask('/adopt', { path: `${stem}.json`, dry: true });
+      const saved = await ask('/adopt', { path: `${stem}.json` });
+      if (fits) assert.deepEqual([body.state, saved.body, JSON.parse(await read(path)).items], ['ready', { path, exists: false }, []], which);
+      else assert.deepEqual([body, saved.status, saved.body.error.message, await read(path)], [{ state: 'refused', reason: '文件名太长了，改短一点再另存' }, 422, '文件名太长了，改短一点再另存', null], which);
+    }
+  }
+  assert.ok(seen.true >= 2 && seen.false >= 1, JSON.stringify(seen));
+});
 
 test('/adopt：不是白板的、读不完整的、太大的、在外面的说清楚；没有这个文件是 missing', async () => {
   const { ask, workspace, state, put: add, read } = await start();
@@ -469,14 +506,6 @@ test('/adopt：不是白板的、读不完整的、太大的、在外面的说�
     const real = await ask('/adopt', { path });
     assert.deepEqual([real.status, real.body.error.message, await read(path.replace('.json', '.board.json'))], [422, body.reason, null]);
   }
-  // 写回时的临时文件名比正式的长 17 个字符：正好装得下的能另存，再长一个就先说，不等真存了才失败。
-  const [fits, over] = [227, 228].map((length) => 'a'.repeat(length));
-  for (const stem of [fits, over]) await add(`${stem}.json`, board('长'));
-  assert.equal((await ask('/adopt', { path: `${fits}.json`, dry: true })).body.state, 'ready');
-  assert.deepEqual((await ask('/adopt', { path: `${fits}.json` })).body, { path: `${fits}.board.json`, exists: false });
-  assert.deepEqual((await ask('/adopt', { path: `${over}.json`, dry: true })).body, { state: 'refused', reason: '文件名太长了，改短一点再另存' });
-  const late = await ask('/adopt', { path: `${over}.json` });
-  assert.deepEqual([late.status, late.body.error.message, await read(`${over}.board.json`)], [422, '文件名太长了，改短一点再另存', null]);
   for (const path of ['链.json', join(state, '外.json'), relative(workspace, join(state, '外.json'))]) assert.equal((await ask('/adopt', { path, dry: true })).body.reason, '外.json 不在这个工作目录里', path);
   await add('a.md');
   await add('b.board.json', board('b'));

@@ -3,14 +3,14 @@
 // 不认识任何一种格式：标题、缩略图、新文件的内容都问适配器的 home（formats/index.mjs）。
 // 文件是别人能写的：标题只当一行字、限长（names.mjs）；读之前先看大小；坏的、太大的照列，只是没有标题或缩略图。
 import { constants } from 'node:fs';
-import { link, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
 import { fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
 import { allFormats, formatFor, formatNamed } from './formats/index.mjs';
-import { folded, planName, stemOf, tooLong } from './names.mjs';
+import { folded, planName, stemOf } from './names.mjs';
 
 const SHOWN = 50; // 每种格式先给这么多个，收起来的另算这么多个；搜到的也最多这么多
 const MAX_TITLES = 5000; // 搜索时最多读这么多份的标题，再多的只按路径搜
@@ -62,6 +62,12 @@ async function placeNew(path, text) {
   const temp = tempPathOf(path);
   try {
     await writeFile(temp, text, { flag: 'wx' });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new BufferError('unavailable', '没有建成：临时文件重名了，再试一次'); // 那份不是这里建的，不动它
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+  try {
     await link(temp, path).catch((error) => {
       throw NO_LINKS.has(error.code) ? new BufferError('unavailable', '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处') : error;
     });
@@ -69,6 +75,9 @@ async function placeNew(path, text) {
     await rm(temp, { force: true }).catch(() => {});
   }
 }
+
+/** `path` 写不写得回去：写回时的临时文件名还要长一截，这块磁盘放不放得下。各种磁盘数法不一样（有的按字，有的按字节），所以问它，不自己数。 */
+const fitsDisk = (path) => lstat(tempPathOf(path)).then(() => true, (error) => error.code !== 'ENAMETOOLONG');
 
 /** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不跟随链接。 */
 async function readHead(path, limit, whole = false) {
@@ -297,7 +306,7 @@ export function createHome({ state, list = listFiles, now = () => performance.no
       const stem = stemOf(format.home, name) || name;
       const { reason, ...place } = await landing(checkout, dirname(real), format, stem);
       if (reason) return refuse(reason);
-      if (!place.exists && tooLong(basename(place.path))) return refuse('文件名太长了，改短一点再另存');
+      if (!place.exists && !(await fitsDisk(join(checkout, place.path)))) return refuse('文件名太长了，改短一点再另存');
       if (dry) return { state: 'ready', format: format.name, title: content.title ?? stem, ...place };
       return place.exists ? place : put(checkout, place.path, content.text(content.title ?? stem));
     },
