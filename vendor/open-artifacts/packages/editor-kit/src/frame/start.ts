@@ -8,6 +8,8 @@
  * - 一张载入完了才起跑下一张：卡死时知道该怪谁，不连累别的。
  * - 观察期间隔一会儿报一声到，另挂一条连接：页面关掉时连接断开，模块看最近报没报到，分得出是好好关掉的还是卡死了。
  *
+ * - 每句话最多等 ASK_MS，到时间就不等了，后面的接着说。问能不能跑的那一次作废，照「后台没回应」办；晚来的「可以跑」不用，模块为它记的那一笔划掉。
+ *
  * 起跑按「哪一处」排（{@link Starter.want} 的 `id`，两处内容一样也各要各的地址），卡没卡住过认内容的指纹：内容改过就算新的，抄到别处也认得。
  * 每次出现在页面上都从头来一遍：离开再回来是新的框、新的地址。不碰页面，所以能单测。
  */
@@ -19,6 +21,8 @@ export const SPEAK_MS = 1500;
 export const WATCH_MS = 5000;
 /** 起跑了一直没载入完，等这么久就重新要一个地址再走一次；还是没有就不再占着位置，框留着，晚来了照样算。毫秒。 */
 export const LOAD_MS = 4000;
+/** 对模块说一句（问能不能跑的那一句连同向客户端要地址）最多等这么久，毫秒。 */
+export const ASK_MS = 10_000;
 /** 页面要走的那一下之后这么久不再记新的：真走了的话，晚到的一笔没人来划。毫秒。 */
 const QUIET_MS = 2000;
 /** 观察期间隔多久报一声到，毫秒。 */
@@ -38,8 +42,8 @@ const nth = (list: readonly number[], n: number): number => list[Math.min(n, lis
 export interface FrameHost<At extends object = object> {
   /** 这里放不放得了隔离框：能；要更新客户端才能；这里就是不能。 */
   readonly frames: 'yes' | 'update' | 'no';
-  /** 要跑。`url`：框的地址，只管这一次。`changed`：和文件里的不一样，先别跑；`wait`：别的页正在起跑同一份，过这么多毫秒再问；都没有就是上次没跑完。 */
-  start(request: { run: string; key: string; watching: string[]; force?: boolean } & At): Promise<{ go: true; url: string } | { go: false; wait?: number; changed?: boolean }>;
+  /** 要跑。`url`：框的地址，只管这一次。`changed`：和文件里的不一样，先别跑；`wait`：别的页正在起跑同一份，过这么多毫秒再问；都没有就是上次没跑完。`over()`：已经不等了，不用再向客户端要地址，模块答了什么仍要照说。 */
+  start(request: { run: string; key: string; watching: string[]; force?: boolean } & At, over: () => boolean): Promise<{ go: true; url: string } | { go: false; wait?: number; changed?: boolean }>;
   watch(request: { run: string; watching: string[] }): Promise<unknown>;
   pulse(request: { run: string }): Promise<unknown>;
   /** 挂上连接；回答松开它的函数。 */
@@ -102,10 +106,20 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
   let ended = false;
 
   const keys = (): string[] => [...new Set([...watching.values()].map(({ key }) => key))];
-  /** 报给模块的几句话一句接一句，先说的先到。 */
-  const say = <T>(what: (host: FrameHost) => Promise<T>): Promise<T | null> => {
+  /** 报给模块的几句话一句接一句，先说的先到；一句最多等 ASK_MS，到时间叫 `lost`，后面的不再等它。 */
+  const say = <T>(what: (host: FrameHost) => Promise<T>, lost: () => void = () => {}): Promise<T | null> => {
     const said = last.then(hostOf).then((host) => (host ? what(host) : null));
-    last = said.catch(() => {});
+    last = new Promise<void>((done) => {
+      const timer = clock.setTimeout(() => {
+        done();
+        lost();
+      }, ASK_MS);
+      const heard = (): void => {
+        clock.clearTimeout(timer);
+        done();
+      };
+      said.then(heard, heard);
+    });
     return said;
   };
   const letGo = (): void => {
@@ -149,6 +163,14 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
     if (unsaid) report();
     next();
   };
+  /** 不等了以后才答可以跑：模块记着一笔没人跑的，划掉。正有别的在起跑，这时报会连它一起划掉：随它完了的那一次。 */
+  const strike = (): void => {
+    if (ended) return void say((host) => host.watch({ run, watching: [] })).catch(() => {});
+    unsaid = true;
+    const quiet = quietUntil - clock.now();
+    if (quiet > 0) clock.setTimeout(strike, quiet);
+    else report();
+  };
   const later = (id: string, want: Want, ms: number): void => void clock.setTimeout(() => {
     if (wants.get(id) !== want || line.includes(id) || starting?.id === id) return;
     line.push(id);
@@ -170,7 +192,24 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
     starting = mine;
     const asked = clock.now();
     void beat();
-    say((host) => host.start({ ...want.at(), run, key, watching: keys(), ...(want.force ? { force: true } : {}) })).then((answer) => {
+    let over = false;
+    const offline = (): void => {
+      if (starting !== mine) return;
+      starting = null;
+      tell(id, { key, how: 'offline' });
+      later(id, want, nth(RETRY_MS, want.tries++));
+      failed();
+    };
+    const ask = async (host: FrameHost) => (over ? null : host.start({ ...want.at(), run, key, watching: keys(), ...(want.force ? { force: true } : {}) }, () => over));
+    say(ask, () => {
+      over = true;
+      if (starting === mine) unsaid = true; // 模块可能已经记下了，只是地址没来
+      offline();
+    }).then((answer) => {
+      if (over) {
+        if (answer?.go) strike();
+        return;
+      }
       if (starting !== mine || answer === null) return;
       if (quietUntil > asked) { // 问的时候页面要走了，那一笔已经划掉：没走成就重新问
         starting = null;
@@ -193,13 +232,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
         }
         failed();
       }
-    }, () => {
-      if (starting !== mine) return;
-      starting = null;
-      tell(id, { key, how: 'offline' });
-      later(id, want, nth(RETRY_MS, want.tries++));
-      failed();
-    });
+    }, offline);
   }
   /** 等到 `until` 还没载入完：客户端不认这个地址时（页面换到了别的机器上）框一声不响，只能这样看出来。 */
   function waitFor(mine: Run, until: number): void {

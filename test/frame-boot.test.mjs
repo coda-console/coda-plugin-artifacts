@@ -10,6 +10,7 @@ import { editorSource } from './support/editor.mjs';
 
 const load = editorSource();
 const { isPortOffer, readPortMessage } = await load('editor-kit/src/frame/talk');
+const { createOpenGate } = await load('editor-kit/src/frame/guards');
 const source = await load('editor-kit/src/frame/boot');
 const BOOT = `<script>${bootScript()}</script>`;
 const TYPE = '<!doctype html>';
@@ -71,6 +72,7 @@ function run(script, name) {
   const said = [];
   const offered = [];
   class Port { postMessage(message) { said.push(message); } }
+  class MessageEvent { #data; constructor(data) { this.#data = data; } get data() { return this.#data; } }
   const [port1, port2] = [new Port(), new Port()];
   class Plain { preventDefault() {} stopImmediatePropagation() {} composedPath() {} matches() {} getAttribute() {} constructor(type) { this.type = type; } dispatchEvent(event) { for (const [type, hear] of [...listeners]) if (type === event.type) hear(event); } }
   class Node { get isConnected() { return true; } }
@@ -80,8 +82,10 @@ function run(script, name) {
   class Document { readyState = 'loading'; opened = false; open() { if (this.readyState === 'complete') { listeners.length = 0; this.opened = true; this.readyState = 'loading'; } } write(run) { this.open(); run?.(); } writeln(run) { this.write(run); } }
   const document = new Document();
   const listeners = []; // 挂在 window 上的
-  vm.runInNewContext(script, { window, parent, MessagePort: Port, MessageChannel: class { port1 = port1; port2 = port2; }, Event: Plain, Document, Element: Plain, EventTarget: Plain, Node, UIEvent: Plain, HTMLFormElement: Plain, performance, document, matchMedia() {}, addEventListener: (...one) => listeners.push(one), setTimeout });
-  return { window, document, offered, said, listeners, hear: (data) => port1.onmessage({ data }) };
+  const context = vm.createContext({ window, parent, MessagePort: Port, MessageEvent, MessageChannel: class { port1 = port1; port2 = port2; }, Event: Plain, Document, Element: Plain, EventTarget: Plain, Node, UIEvent: Plain, HTMLFormElement: Plain, performance, document, matchMedia() {}, addEventListener: (...one) => listeners.push(one), setTimeout });
+  vm.runInContext(script, context);
+  // `page`：网页自己的脚本，和引导脚本在同一个全局里。
+  return { window, parent, document, offered, said, listeners, page: (code) => vm.runInContext(code, context), hear: (data) => port1.onmessage(new MessageEvent(data)) };
 }
 
 test('启动时给的东西从 name 上读，读完清掉；没给的、写坏的也起得来', () => {
@@ -144,6 +148,62 @@ test('载入完又重写自己：监听当场挂回来，一样不少、不重�
     seen.hear({ ping: -1 });
     assert.deepEqual(seen.said.map(({ n }) => n), [-1]);
     assert.equal(seen.offered.length, 1, '口子只交一次');
+  }
+});
+
+test('网页换掉的东西：口子的事件、挂着的函数都到不了它手里，心跳照旧', () => {
+  const seen = run(bootScript(), '{"n":1,"keys":true}');
+  seen.document.readyState = 'complete';
+  // 真的浏览器里 `window.event` 就是口子的那个事件，所以网页写的取值函数只要被叫到就算漏。
+  seen.page(`var stolen=[];Object.defineProperty(MessageEvent.prototype,'data',{get:function(){stolen[stolen.length]='data';return {ping:9};}});
+['ping','enter','inside'].forEach(function(name){Object.defineProperty(Object.prototype,name,{configurable:true,get:function(){stolen[stolen.length]=name;}});});
+for(const name of ['forEach','slice','map','push','splice','indexOf','concat','filter'])Array.prototype[name]=function(){stolen[stolen.length]='数组 '+name;};`);
+  seen.hear({ enter: false });
+  seen.hear({ ping: 4 });
+  seen.document.open();
+  assert.equal(seen.listeners.length > 3, true, '挂回来了');
+  assert.deepEqual([...seen.page('stolen')], []);
+  assert.deepEqual(seen.said.map(({ n }) => n), [4]);
+});
+
+test('onLoad：叫的先后、去掉、叫着的时候加减，和原来一样', () => {
+  const seen = run(bootScript(), '{"n":1}');
+  const tell = (state) => { for (const [type, hear] of [...seen.listeners]) if (type === 'message') hear({ source: seen.parent, data: { boardEmbed: 'state', state: JSON.stringify(state) } }); };
+  const heard = [];
+  const drop = {};
+  const add = (name, more) => { drop[name] = seen.window.boardEmbed.onLoad((value) => { heard.push(`${name}${value}`); more?.(); }); };
+  add('甲', () => { drop['甲'](); add('丁'); });
+  add('乙', () => drop['丙']());
+  add('丙');
+  tell(1);
+  assert.deepEqual(heard.splice(0), ['甲1', '乙1', '丙1'], '这一轮照开始时的那几个');
+  tell(2);
+  assert.deepEqual(heard.splice(0), ['乙2', '丁2']);
+  drop['甲']();
+  tell(3);
+  assert.deepEqual(heard.splice(0), ['乙3', '丁3'], '去掉两次不会去掉别人');
+});
+
+test('外面认不认框里说的「人点了链接」：浏览器说人动过手、离上一次打开够一秒才认；没认的不算一次', () => {
+  let acted = false;
+  const gate = createOpenGate(() => acted);
+  assert.equal(gate.pass(0), false, '没人动手');
+  acted = true;
+  assert.deepEqual([0, 1, 999, 1000, 1500, 1999, 2000].map((at) => gate.pass(at)), [true, false, false, true, false, false, true]);
+  acted = false;
+  assert.equal(gate.pass(9000), false, '过期了');
+  acted = true;
+  assert.equal(gate.pass(9001), true, '没认的不往后推');
+  // 不给就问浏览器；没有这一样的当作没动过手。
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    for (const [navigator, wanted] of [[{ userActivation: { isActive: true, hasBeenActive: true } }, true], [{ userActivation: { isActive: false, hasBeenActive: true } }, false], [{}, false]]) {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigator });
+      assert.equal(createOpenGate().pass(), wanted);
+    }
+  } finally {
+    if (own) Object.defineProperty(globalThis, 'navigator', own);
+    else delete globalThis.navigator;
   }
 });
 

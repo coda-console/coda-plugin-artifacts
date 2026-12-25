@@ -5,12 +5,13 @@
  *
  * - 框是客户端的隔离框：地址由宿主的 `cards` 能力给，内容是文件里的那一份。每跑一次换一个新的框，启动时要给它的写在 `name` 上。
  * - 和框一直说着话：不回话的先藏起来，一直不回就停掉；说得太多、自己跳走的也停掉。看不见页面时不数（浏览器会让框歇着）。
+ * - 框里说人点了链接，外面自己也核对一遍人是不是真动过手（`guards.ts` 的 `createOpenGate`）。
  * - 选中、缩放、点按给不给它、键盘还给谁、状态存到哪，都是外面的事。样式在 `frame.css`，类名以 `pf-` 开头。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import { RotateCw } from 'lucide-react';
 import type { BootGift } from './boot.ts';
-import { canRunAgain, createFloodGuard, createHeartbeat, createLeaving, HEARTBEAT_MS, type StopReason } from './guards.ts';
+import { canRunAgain, createFloodGuard, createHeartbeat, createLeaving, createOpenGate, HEARTBEAT_MS, type StopReason } from './guards.ts';
 import { pageKey } from './key.ts';
 import { wireKeyboard, type KeyboardHost } from './keyboard.ts';
 import { SPEAK_MS, starter, useStarts, type NotRunning } from './start.ts';
@@ -84,6 +85,8 @@ const STOPPED: Record<StopReason, string> = {
 const PORT_MS = 500;
 
 let ids = 0;
+/** 整个视图共用一个：几张卡片一起要开，也按一个算。 */
+const opening = createOpenGate();
 
 export function PageFrame(props: PageFrameProps) {
   const { text, title, size, style, scheme, stopped } = props;
@@ -262,7 +265,7 @@ function Frame({ n, url, title, shown, props, state, onSeen, onMissing, onLoaded
       if (message === undefined) return;
       if (message.kind === 'press') keyboard?.pressed(message.age);
       else if (message.kind === 'key') keyboard?.escaped();
-      else if (message.kind === 'open') props.current.onOpen(message.url);
+      else if (message.kind === 'open') void (opening.pass() && props.current.onOpen(message.url));
       else if (message.kind === 'missing') on.current.onMissing();
       else if (message.kind === 'inside') props.current.hand?.hear(message.message);
       else if (message.n < 0) leaving.echo(message.n);

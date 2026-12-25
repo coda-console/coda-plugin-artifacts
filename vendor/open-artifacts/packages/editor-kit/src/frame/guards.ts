@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。框里的网页说得太多、不回话、跳走了怎么办；从白板的 embed.ts 搬来。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。框里的网页说得太多、不回话、跳走了、要开网址怎么办；从白板的 embed.ts 搬来。见 vendor/open-artifacts/CHANGES.md。
 
 /** Most messages a page may send per second before it is stopped. */
 export const FLOOD_LIMIT = 2000;
@@ -15,6 +15,24 @@ export function createFloodGuard(limit = FLOOD_LIMIT, windowMs = 1000): { hit(no
       }
       count += 1;
       return count > limit;
+    },
+  };
+}
+
+/** 两次打开链接至少隔这么久，毫秒。 */
+export const OPEN_GAP_MS = 1000;
+
+/**
+ * 框里说「人点了链接」，外面认不认。那句话是框里来的，不能只听它的：浏览器也说人刚动过手（在框里动手，父页面也算），离上一次打开又够久，才认。
+ * 替身里的链接是外面自己听到的点按，不经这里。
+ */
+export function createOpenGate(acted = (): boolean => navigator.userActivation?.isActive === true, gap = OPEN_GAP_MS): { pass(now?: number): boolean } {
+  let last = -Infinity;
+  return {
+    pass(now = performance.now()) {
+      if (!acted() || now - last < gap) return false;
+      last = now;
+      return true;
     },
   };
 }
