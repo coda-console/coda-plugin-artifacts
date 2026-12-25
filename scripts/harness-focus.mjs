@@ -374,18 +374,28 @@ export async function focusBoardChecks(h) {
     const write = (writes, actor = 'agent') => h.buffer.write(fileId, writes, { actor, session: h.SESSION });
     const say = (id, text) => ({ op: 'update', path: `elements/${id}`, patch: { text } });
     const flashed = () => ev(FLASHED);
-    const calm = () => until('闪完了', async () => (await flashed()).look.length === 0);
+    let lit = false; // 上次闪完以后又亮过
+    const calm = async () => { await until('闪完了', async () => (await flashed()).look.length === 0); lit = false; };
     /** 正闪着的正好是 `ids`，每一圈都在元素外面 4 像素。 */
     const flashing = async (ids) => {
       let last = null; // 最后一次画着、却没对上的样子
       await until(`闪着 ${ids}`, async () => {
-        const { boxes } = await flashed();
+        const { boxes, look } = await flashed();
+        if (lit && look.length === 0) throw Object.assign(new Error('没对上就灭了'), { late: true });
+        lit ||= look.length > 0;
         const places = await Promise.all(ids.map(at));
         const fits = (box, place) => ['left', 'top'].every((side) => Math.abs(place[side] - box[side] - 4) < 1.5) && ['right', 'bottom'].every((side) => Math.abs(box[side] - place[side] - 4) < 1.5);
         if (boxes.length === ids.length && places.every((place) => boxes.some((box) => fits(box, place)))) return true;
         if (boxes.length > 0) last = { boxes, places };
         return false;
-      }, 2500).catch((error) => { throw new Error(`${error.message}：${JSON.stringify(last)}`); });
+      }).catch((error) => { throw Object.assign(new Error(`${error.message}：${JSON.stringify(last)}`), { late: error.late === true }); });
+    };
+    /** 圈只亮 3.2 秒：机器忙得一轮没走完就灭了的，再来一轮，至多三轮；画错了的每一轮都对不上，照样红。 */
+    const inTime = async (run) => {
+      for (let round = 1; ; round += 1) {
+        await calm();
+        try { await run(round); return await calm(); } catch (error) { if (!error.late || round === 3) throw error; }
+      }
     };
     /** 半秒里一直没有新的一圈。 */
     const still = async (what) => { for (let n = 0; n < 5; n += 1) { await sleep(100); must((await flashed()).boxes.length === 0, `${what}也闪了`); } };
@@ -407,35 +417,42 @@ export async function focusBoardChecks(h) {
     must(lasted > 3100 && lasted < 3700, '不是 3.2 秒', lasted);
 
     // 缩小了线还是一样粗，圈跟着元素。
-    await write([say('n1', '改一次'), say('n2', '改一次')]);
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 330, deltaX: 0, deltaY: 60, modifiers: MOD }, input());
-    await flashing(['n1', 'n2']);
-    must((await flashed()).look.every((one) => one.width === '1.5px'), '线跟着缩放变了');
-    await calm();
+    await inTime(async (round) => {
+      await write([say('n1', `改一次 ${round}`), say('n2', `改一次 ${round}`)]);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 330, deltaX: 0, deltaY: round % 2 ? 60 : -60, modifiers: MOD }, input());
+      await flashing(['n1', 'n2']);
+      must((await flashed()).look.every((one) => one.width === '1.5px'), '线跟着缩放变了');
+    });
     await key(')', 'Digit0', 48, 8);
     await settled();
     await put('n1', IOS ? 60 : 180, 160);
 
     // 正指着的只画指着的圈，收掉了接着闪完。
-    await write([say('n1', '改两次'), say('n2', '改两次')]);
-    await point(['n1'], '是这张吗？');
-    await flashing(['n2']);
-    await point([]);
-    await flashing(['n1', 'n2']);
-    await calm();
+    await inTime(async (round) => {
+      await point([]);
+      await write([say('n1', `改两次 ${round}`), say('n2', `改两次 ${round}`)]);
+      await point(['n1'], '是这张吗？');
+      await flashing(['n2']);
+      await point([]);
+      await flashing(['n1', 'n2']);
+    });
 
     // 手里拖着的不闪，放下了也不补。
-    const from = middle(await at('n2'));
     const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'mouse' }, input());
-    await mouse('mousePressed', from.x, from.y);
-    for (let n = 1; n <= 5; n += 1) await mouse('mouseMoved', from.x + n * 6, from.y + n * 3);
-    await frames();
-    await write([say('n1', '改三次'), { op: 'update', path: 'elements/n2', patch: { color: 'pink' } }]);
-    await flashing(['n1']);
-    await mouse('mouseReleased', from.x + 30, from.y + 15);
-    await sleep(200);
-    await flashing(['n1']);
-    await calm();
+    await inTime(async (round) => {
+      const from = middle(await at('n2'));
+      await mouse('mousePressed', from.x, from.y);
+      try {
+        for (let n = 1; n <= 5; n += 1) await mouse('mouseMoved', from.x + n * 6, from.y + n * 3);
+        await frames();
+        await write([say('n1', `改三次 ${round}`), { op: 'update', path: 'elements/n2', patch: { color: round % 2 ? 'pink' : 'orange' } }]);
+        await flashing(['n1']);
+      } finally {
+        await mouse('mouseReleased', from.x + 30, from.y + 15);
+      }
+      await sleep(200);
+      await flashing(['n1']);
+    });
 
     // 人改的（别的窗口）、看着旧版本时改的都不闪。
     await write([say('n1', '人改的')], 'person');

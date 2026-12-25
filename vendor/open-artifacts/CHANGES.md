@@ -15,8 +15,8 @@
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | 新增 `FocusCapability` 和 `Sight`、`PointedSpot`；能力表多一项 `focus`。 |
-| `editor-kit/src/focus/`（新增）、`editor-kit/package.json` | 助手指着的几处怎么画，不认识格式：`pointed.ts` 画圈、贴着的一小句、边上能点的几条，点别处收掉；`place.ts` 算摆在哪（避开浮着的东西、正打字的那一行）；`styles.ts` 样式。编辑器只交一份 `PointSurface`。包多一个出口 `./focus`。 |
-| `whiteboard-editor/src/collab/focus.ts`（新增）、`collab/index.ts`、`services/session.ts`、`styles.css` | 白板接上两半：眼前的范围和元素、选中的元素或格子或几个字；指着的元素画圈。看旧版本、套着面板的效果时不画。 |
+| `editor-kit/src/focus/`（新增）、`editor-kit/package.json` | 助手指着的几处怎么画，不认识格式：`pointed.ts` 画圈、贴着的一小句、边上能点的几条，点别处收掉；`place.ts` 算摆在哪（避开浮着的东西、正打字的那一行；边上那一条沿边放不下时往里让一行）；`styles.ts` 样式。编辑器只交一份 `PointSurface`。包多一个出口 `./focus`。 |
+| `whiteboard-editor/src/collab/focus.ts`（新增）、`collab/index.ts`、`services/session.ts`、`styles.css` | 白板接上两半：眼前的范围和元素、选中的元素或格子或几个字；指着的元素画圈，两头都连着东西的箭头按画出来的那条线算。看旧版本、套着面板的效果时不画。 |
 | `whiteboard-editor/src/services/keyboard.ts` | Esc 没有别的可退时收掉助手指着的。 |
 | `markdown-editor/src/pointing.ts`（新增）、`document.tsx`、`main.ts`、`styles.css` | 文档接上两半：露着第几行、选着哪段字；指着的字加底色，跟着正文走，组字时先不动标记。 |
 | `markdown-editor/src/{sheet,preview,old-view}.ts` | 两种看法各加：标几段字、一段末尾的空处、露着第几行到第几行；旧版本也说露着哪几行。 |
