@@ -67,3 +67,5 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 MIT，见 [LICENSE](LICENSE)（`plugin/LICENSE` 是同一份，随 npm 包分发）。
 
 Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。这几处原样保留 Open Artifacts 的 `LICENSE`、`NOTICE`，改动记在 `CHANGES.md`；编辑器产物里第三方包的许可原文在 `plugin/view/editor/licenses/`，随包分发。
+
+`plugin/lib/parse5/` 是 HTML 解析器 parse5（MIT，连它用的 entities，BSD-2-Clause）打成的一个文件，版本和许可原文在同一个目录里。

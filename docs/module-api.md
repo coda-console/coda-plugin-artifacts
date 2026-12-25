@@ -198,7 +198,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | code | HTTP | problem | 什么时候 |
 | --- | --- | --- | --- |
 | `invalid` | 400 | | 请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；队列操作缺会话、没给线程、点名交出的线程不在队列里、队列是空的；元素不是 OA 认得的形状；agent 把图片摘要当 `src` 写回（第 11 节） |
-| `not_board` | 400 | | 扩展名没有登记，或不是要的那种格式：`/open` 按 `format`，`board@1` 只收 `.board.json`，`text@1` 只收 `.md` |
+| `not_board` | 400 | | 扩展名没有登记，或不是要的那种格式：`/open` 按 `format`，`board@1` 只收 `.board.json`，`text@1` 只收 `.md`、`.html`、`.htm` |
 | `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话的工作目录之内 |
 | `not_found` | 404 | | 文件不存在、文件编号没登记过、地址不对；没有这个批注线程、版本或元素 |
 | `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null）；把已关闭的线程放进待交队列也报它（没有 `paths`） |
@@ -634,6 +634,38 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 拖图钉到别的东西上，就改锚到那样东西上，和拖单个元素的批注一样。
 - 旧版本插件（0.1.4）读到这种线程不报错：账原样保留；来信照样列出这几个编号（删掉的写「已删除」）；图钉钉在第一样的中间，第一样删了就显示为脱开；拖一下变成普通批注。
 
+### 网页的批注锚
+
+`location` 是 `{ text, element }`（`lib/html/anchor.mjs`，视图和模块同一份），JSON 合起来不超过 4096 字。`text` 是文字锚（同 Markdown），指着整个元素的源码，或选中的那几个字；`element` 记着元素：
+
+| 键 | 内容 |
+| --- | --- |
+| `tag`、`attrs`、`words`、`around` | 标签、最多 6 个属性、自己的字、往上最近两层的字（都截短） |
+| `n`、`line` | 当时是第几个开始标签（从 0 起）、在第几行 |
+| `hash` | 整个元素的指纹：标签、属性、字、注释、里面的全部；空白折掉，引号和属性先后不算 |
+| `only`、`lone`、`id` | 全文没有第二个一模一样的；带属性的开始标签只有它这样写；`id` 只有它叫 |
+| `frame` | 自己不够独特时，包着它的、最近的独特的一块：`[指纹, 往后数第几个, 外面各层的指纹]` |
+| `same` | 一模一样、按记下的分不开的：`[有几个, 我是第几个]` |
+| `kids`、`kin` | 直接装着的头两个、末两个元素的指纹；外面有和它一样的开始标签时，外面各层的指纹 |
+| `part`、`seen` | 指的是元素里的一段字；点的是脚本画出来的东西，`seen` 是看见的那几个字，元素是它最近的写在源码里的祖先 |
+| `sure` | 重新记下它的时候就不是准的 |
+
+认回来带把握（[protocol.md](protocol.md) 的四档）：
+
+- **准的**（`exact`）要有凭据，而且凭据在新的文字里只对得上一处：知道是哪几处替换、它的标签都没动到；它自己或包着它的独特的一块原样还在；`id` 只有它叫、字还像；源码连同前后文原样还在，都只有一处。
+- **推的**（`likely`）是照样子认出来、没有别的更像的；或一模一样的几个个数没变，按第几个认。
+- **猜的**（`guess`）是一样像的有几个，或只剩文字锚认得出。新位置不记进账里。
+- **没了**（`gone`）。
+
+几条规则：
+
+- 只比两份文字、看改动段没碰到开始标签，**不算**凭据：几张一样的卡片删掉一张，比出来的改动段会滑到隔壁，标签对上的是另一张。
+- 一版一版跟着走时取最差的一档，不会越认越准。
+- 一份文字里一模一样的一整块挪了地方、原处又写了块像它的，和「抄一份、再改原来那份」写出来一个字不差，分不清：锚跟着内容没变的那一块。
+- 助手写成之后：自己这一条准的、推的记下新位置；别人的只在没碰到、仍是准的、而旧的锚自己已经认不准时才换。
+
+画面要用的函数：`pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
+
 ### 服务
 
 都在 files 服务下，请求和回答都是 JSON。错误的形状和错误码同第 4 节。
@@ -977,7 +1009,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 「白板」（`key: 'boards'`） | 按白板格式读写：`read`、`write`，读的流 `image`；对不是白板的文件报 `not_board` | `coda-artifacts_board_<操作或流>` |
 | `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；白板和文档都用它 | `coda-artifacts_artifact_<操作>` |
-| `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 读写 `.md`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
+| `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 - **对象**：工具要一条记录作 `target`。模块 `activate` 时经适配层（`host.tools.records`，Coda 实现里是 `coda.replace`）给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
 - 14 个会话工具（其中 `propose` 是 `artifact@1` 的操作，见第 15 节）均有中文说明，几个协议共用插件的预算（宿主在合计超过 8192 B 时提醒，12288 B 是硬线）。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。协议级的说明不计入工具；操作的说明只留一句话，细节（`item`、`result` 怎么用、不带编号时模块怎么处理）写在技能 `board`、`markdown`，参数和调用示例也见那里。
@@ -1013,6 +1045,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `write` | 否 | `{ file, edits? \| content?, hash?, item?, operation? }` | 写成：`{ written: true, seq, hash, version, operation, item?, inferred?, notice?, anchor?, touchedAnchors?, anchorFailures? }`（`anchorFailures`：正文已经写成，之后挪某条批注的锚出了错或新位置存不上，自己这条和别人的都列 `{ thread, message }`，同时记一行日志；那条的锚照旧）。没写成：`{ written: false, message, hash, failures? }`，依据过期另带 `stale: true`、`basis`、`version`。告知和白板的一样 |
 
 `write` 不能新建文件。整份依据、操作编号、写入归属和下面白板的同一套。
+
+网页的 `anchor`、`touchedAnchors` 里的 `quote` 是开始标签加它的字；认得不准时多一个 `sure`（`likely`、`guess`，见第 10 节「网页的批注锚」）。
 
 - **整份依据**（`docs/runtime.md` 第 3 节；实现在 `runtime.mjs`，判定在 `comments.agentWrite`，与格式无关）：依据是这个会话最近一次完整读到的版本（白板的任何一次 `read`，带不带 `ids` 都算；Markdown 要整份读到，分段的合起来读全才算），或之后核对过依据的写成的版本，取较新的。
   - 从依据到现在有别人（人、别的会话、外部程序；同一会话视图里的人也算别人）产生的版本，整批不写，回答 `stale`，`changeNotice` 从依据起算说明变了什么（第 13 节的形状和截断规则）。分几批改了又改回也算（版本号前进了）。自己会话的版本不算。
@@ -1329,7 +1363,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - **自己改的不算别人的，也抹不掉别人的**：只要基准版本之后有别人的改动就提示，给出每个文档**别人**最近一次的改动（版本、是谁）；读者自己之后又改过（写要带 `ifMatch`，读者看过了别人的改动）不影响，只有自己改过的文档不提示。别的会话的助手读同一个线程时，这个会话的改动对它是别人的。
 - **白板的锚点没有元素编号**（整块白板；一处位置；区域锚点没有 `location.ids`）：没有具体的文档，不提示。区域按「现在碰到哪些元素」算出的元素不算，只看人当初锚在了哪些元素上（`location.ids`）。
 - 锚着哪些文档由格式适配器的可选成员 `anchorPaths(thread)` 给（`formats/index.mjs`，白板：`location.ids` 里合法的元素编号 → `elements/<id>`；没有这个成员的适配器没有锚点提示）。
-- **比整个文档细的锚**由可选成员 `anchorTouched(location, before, after)` 判断（没有的格式按文档判断，白板就是）。Markdown 锚在一段文字上的批注：从基准版本起一版一版地走，锚跟着走（自己的改动也走），别人的改动碰到了那段才算；那段被删掉之后又出现也算。整份的批注任何改动都算。交出时的锚记在那一轮上（`rounds[].location`）。某一版的内容读不出来时退回按文档判断。
+- **比整个文档细的锚**由可选成员 `anchorTouched(location, before, after)` 判断（没有的格式按文档判断，白板就是）。Markdown 锚在一段文字上的批注：从基准版本起一版一版地走，锚跟着走（自己的改动也走），别人的改动碰到了那段才算；那段被删掉之后又出现也算。整份的批注任何改动都算。网页锚在元素上的同样一版一版走，改到元素里面、或认得不准了才算；脚本画出来的不知道出自哪段源码，按整份算。交出时的锚记在那一轮上（`rounds[].location`）。某一版的内容读不出来时退回按文档判断。
 - 锚点提示和改动告知互不依赖：读线程只可能有锚点提示（不动读取位置）；写可能两样都有。
 
 **样例**（上面那条的 `anchorNotice`）：
