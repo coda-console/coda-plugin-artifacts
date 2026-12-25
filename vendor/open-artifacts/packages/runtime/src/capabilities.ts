@@ -37,7 +37,7 @@ import type {
   DocTabResponse,
   DocVersionResponse,
 } from './doc-api.ts';
-import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
+import type { ArtifactRequest, ResolvedLink, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
 import type { SampleCapability } from './sample.ts';
 
 export type { SelectionSnapshot, SelectionSnapshotItem };
@@ -993,9 +993,18 @@ export interface TextTools {
   quote(anchor: string): string;
 }
 
-/** Coda Artifacts: opens web addresses outside the view. */
+/** Coda Artifacts: follows a link that leaves what is on show (`protocol`'s link-target reads how it is written). */
 export interface LinksCapability {
-  open(url: string): Promise<void>;
+  /** The open file, relative to the workspace: relative links written in it start from its folder. */
+  readonly path: string;
+  /**
+   * A web or `coda://` address, a mail address or a file (`path` relative to the workspace, already resolved).
+   * Resolves with a line to tell the person, or with the place in the open file when the link leads there;
+   * rejects with why it does not open.
+   */
+  open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
+  /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
+  arrival(): string | undefined;
 }
 
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
@@ -1625,7 +1634,7 @@ export interface CapabilityMap {
   text: TextCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
   words: TextTools;
-  /** Coda Artifacts: web addresses open in the system's browser. */
+  /** Coda Artifacts: links that leave what is on show. */
   links: LinksCapability;
   doc: DocCapability;
   mcp: McpCapability;

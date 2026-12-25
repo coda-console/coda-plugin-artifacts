@@ -8,8 +8,9 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { ArrowUpRight, Check, Copy, LocateFixed, Pencil } from 'lucide-react';
-import { anchorSubtitle, anchorTitle, NOT_ON_THIS_BOARD } from '@openartifactsai/whiteboard-core';
+import { ArrowUpRight, Check, Copy, LocateFixed, Mail, Pencil } from 'lucide-react';
+import { describeLink } from '@openartifactsai/protocol';
+import { anchorSubtitle, anchorTitle, NOT_ON_THIS_BOARD, otherLink } from '@openartifactsai/whiteboard-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { LINK_COPIED_MS, linkAddressParts, linkCardPlace, type LinkCardPlace } from '../lib/link-card.ts';
 import { useBoard } from '../state/board.ts';
@@ -44,9 +45,13 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
   const [cut, setCut] = useState(false);
   const target = useBoard((state) => (card.element === undefined ? undefined : state.byId.get(card.element)));
   const inBoard = card.element !== undefined;
+  const other = inBoard ? undefined : otherLink(card.href);
   const parts = inBoard
     ? { host: target === undefined ? NOT_ON_THIS_BOARD : anchorTitle(target), path: target === undefined ? '' : anchorSubtitle(target), full: '' }
-    : linkAddressParts(card.href);
+    : other !== undefined
+      ? { host: describeLink(other), path: '', full: describeLink(other) }
+      : linkAddressParts(card.href);
+  const openTip = other?.kind === 'coda' ? '在 Coda 里打开' : other?.kind === 'file' ? '打开这个文件' : other?.kind === 'mail' ? '复制邮箱' : '在浏览器里打开';
   const disabled = card.blocked === 'credentials';
 
   useLayoutEffect(() => {
@@ -101,7 +106,7 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
         aria-disabled={disabled ? true : undefined}
         data-wb-link-address=""
       >
-        <span className="max-w-[70%] shrink-0 truncate font-medium">{parts.host}</span>
+        <span className={cn('shrink-0 truncate font-medium', parts.path !== '' ? 'max-w-[70%]' : 'max-w-full')}>{parts.host}</span>
         {parts.path !== '' ? <span className="min-w-[3ch] truncate text-chrome-muted">{parts.path}</span> : null}
       </span>
       {card.blocked !== undefined ? <span className="shrink-0 px-1 text-[12px] text-chrome-muted">{LINK_BLOCKED_MESSAGE}</span> : null}
@@ -120,7 +125,15 @@ function LinkCardBody({ card }: { card: LinkCardView }) {
       {inBoard ? (
         target !== undefined ? <ToolButton size="lg" label="前往" tip="在白板上显示" tipSide="bottom" icon={<LocateFixed aria-hidden="true" />} onClick={() => openCardLink()} /> : null
       ) : card.target !== undefined ? (
-        <ToolButton size="lg" label="打开链接" tip="在浏览器里打开" tipSide="bottom" aria-description="在浏览器里打开" icon={<ArrowUpRight aria-hidden="true" />} onClick={() => openCardLink()} />
+        <ToolButton
+          size="lg"
+          label={other?.kind === 'mail' ? '复制邮箱' : '打开链接'}
+          tip={openTip}
+          tipSide="bottom"
+          aria-description={openTip}
+          icon={other?.kind === 'mail' ? <Mail aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />}
+          onClick={() => openCardLink()}
+        />
       ) : null}
     </Card>
   );

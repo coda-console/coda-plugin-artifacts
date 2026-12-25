@@ -514,8 +514,8 @@ export function useMentionsSpec<A>(comments: CommentsController<A>, agent: Agent
  * A message's text, with the `@names` it was sent to drawn as mentions; one a person sent to the agent without naming it
  * leads with an `@agent` tag.
  */
-function messageText(message: CommentMessage, agent: AgentBadge, flat = false): ReactNode {
-  const text = commentMarkdown(message.text, { flat, mentions: sentMentionNames(message.to, agent.name) });
+function messageText(message: CommentMessage, agent: AgentBadge, link?: (href: string) => void, flat = false): ReactNode {
+  const text = commentMarkdown(message.text, { flat, link, mentions: sentMentionNames(message.to, agent.name) });
   if (!leadsWithAgent(message, agent.name)) return text;
   return (
     <>
@@ -1115,7 +1115,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
         <div data-cds-part="comment" data-by-agent={byAgent || undefined} className="cds-talk-message">
           <span className="cds-talk-who">{authorName(message, agent)}</span>
           <div className="min-w-0">
-            {editing ?? <div className="cds-talk-text">{messageText(message, agent)}</div>}
+            {editing ?? <div className="cds-talk-text">{messageText(message, agent, comments.adapter.openLink)}</div>}
             <div className="cds-talk-meta">
               <span data-cds-part="timestamp">{commentTime(message.at)}</span>
               {first && note ? <span data-cds-part="footnote">{note}</span> : null}

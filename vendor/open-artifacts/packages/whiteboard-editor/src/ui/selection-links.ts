@@ -7,7 +7,8 @@
  * several, a click on the one wanted follows it.
  */
 
-import { anchorTitle, markdownLinkUrls, NOT_ON_THIS_BOARD, type BoardElement } from '@openartifactsai/whiteboard-core';
+import { describeLink } from '@openartifactsai/protocol';
+import { anchorTitle, markdownLinkUrls, NOT_ON_THIS_BOARD, otherLink, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
 
@@ -35,7 +36,10 @@ export function selectionLinks(selected: readonly BoardElement[]): string[] {
 /** How the control that follows `link` reads: Go to (an element of this board, by its title) or Open link (its address). */
 export function linkAction(link: string): { label: string; description: string; inBoard: boolean } {
   const id = boardLinkElement(link);
-  if (id === undefined) return { label: '打开链接', description: linkDisplayUrl(boardLinkTarget(link) ?? link), inBoard: false };
+  if (id === undefined) {
+    const other = otherLink(link);
+    return { label: '打开链接', description: other === undefined ? linkDisplayUrl(boardLinkTarget(link) ?? link) : describeLink(other), inBoard: false };
+  }
   const target = useBoard.getState().byId.get(id);
   return { label: '前往', description: target === undefined ? NOT_ON_THIS_BOARD : anchorTitle(target), inBoard: true };
 }
