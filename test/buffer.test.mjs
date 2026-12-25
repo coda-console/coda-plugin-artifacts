@@ -1,6 +1,6 @@
 // 缓冲层：打开校验、改动与记录、写回、外部改动、懒加载与释放、事件流的重连。时长都用短值。
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardText, parseBoardText } from '../plugin/lib/board-format.mjs';
@@ -178,7 +178,8 @@ test('写入编号：重复的编号交回原来的回执，不再执行（回�
 });
 
 test('写入编号是重放时唯一的保护：新建的元素没有 ifMatch，重放不盖掉 agent 之后的改动；回执只留最近 200 份，挤掉的靠版本记录认', async (t) => {
-  const { buffer, id } = await start(t);
+  // 先不写回：写回一次，现在的序号就加一，正好落在两次之间就对不上。
+  const { buffer, id } = await start(t, { writeDelayMs: 60_000 });
   const create = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 0, text: '人新建的' } }];
   const first = await buffer.write(id, create, { actor: 'person', writeId: 'new-1' });
   await buffer.write(id, [{ op: 'update', path: 'elements/n1', patch: { text: 'agent 改的' } }], { actor: 'agent' });
@@ -818,8 +819,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
   const { buffer, id, file, state } = await start(t, { writeDelayMs: 60_000 });
   const ops = join(state, 'files', id, 'ops.jsonl');
   await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '内存里改的 e3' } }, { op: 'update', path: 'elements/e5', patch: { text: '内存里改的 e5' } }], { actor: 'person' });
-  await rename(ops, `${ops}.saved`);
-  await mkdir(ops); // 追加到目录上会失败
+  await chmod(ops, 0o444); // 追加不进。改回来只有一步：先删再换回原来那份的话，后台可能正好在中间补记，写进的新文件随即被盖掉。
   await replaceExternally(file, (items) => {
     setText('e3', '文件里改的 e3')(items);
     setText('e4', '外部改的 e4')(items);
@@ -832,8 +832,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
   assert.equal((await fileItems(file)).e5.text, '内存里改的 e5');
   assert.equal((await buffer.snapshot(id)).problem.code, 'log_failed');
   // 日志能写了：下一批先补记外部改动和冲突，再记这一批，然后清除 log_failed。
-  await rm(ops, { recursive: true });
-  await rename(`${ops}.saved`, ops);
+  await chmod(ops, 0o644);
   await buffer.write(id, [{ op: 'update', path: 'elements/e6', patch: { color: 'red' } }], { actor: 'agent' });
   const lines = await readOps(state, id);
   assert.deepEqual(

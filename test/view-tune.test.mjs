@@ -60,10 +60,10 @@ test('面板挂着的批注删了：停在最后的样子等界面收走，之�
   await adopt(page, 0.6);
   await draw(page, 0.9);
   const last = page.panel.state();
-  const listed = () => net.calls.filter((path) => path.endsWith('/proposals')).length;
-  const before = listed();
+  const lists = (paths) => paths.filter((path) => path.endsWith('/proposals')).length;
+  const asked = lists(net.calls); // 删之前问过几次
   assert.equal((await env.svc('POST', `/files/${id}/comments/remove`, { thread })).status, 200);
-  await waitFor(() => listed() > before, '列表重取了');
+  await waitFor(() => lists(net.answered) > asked, '删了以后重取的列表到了');
   await sleep(60);
   assert.equal(page.panel.state(), last);
   page.panel.set({ brief: 0.2 });
@@ -269,7 +269,7 @@ test('采纳后再调：拉回去原来的句子回得来；别处后来改的�
   page.undo();
   await onDisk(edited(short(DOC)));
   await waitFor(() => page.panel.state().inputs.brief === 0.6, '控件回到上一次采纳');
-  assert.equal(page.panel.stands(), false);
+  await waitFor(() => !page.panel.stands(), '立着的不是最后一次采纳了');
   page.type(edited(DOC).replace(LONG, '第二段换了说法。'));
   await waitFor(() => page.panel.state().inputs.brief === 0, '那几处自己改过了，控件回到方案给的位置');
 });

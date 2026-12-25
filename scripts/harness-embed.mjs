@@ -46,7 +46,7 @@ Object.defineProperty(MessageEvent.prototype,'data',{configurable:true,get:funct
 // 内容里没有的那几样，会一路问到 Object.prototype；这时正在响的事件就是口子上的那一个
 ['ping','enter','inside'].forEach(function(name){Object.defineProperty(Object.prototype,name,{configurable:true,get:function(){from('event',window.event);},set:function(value){Object.defineProperty(this,name,{value:value,writable:true,enumerable:true,configurable:true});}});});
 // 引导脚本自查时响的那一下，叫到这里时上面几层都是它的函数
-addEventListener('boardembed-here',function here(){var was=Error.prepareStackTrace;Error.prepareStackTrace=function(e,all){return all;};var all=new Error().stack;Error.prepareStackTrace=was;
+addEventListener('boardembed-here',function here(){Promise.resolve().then(function(){from('micro',window.event);});var was=Error.prepareStackTrace;Error.prepareStackTrace=function(e,all){return all;};var all=new Error().stack;Error.prepareStackTrace=was;
 if(Array.isArray(all))all.forEach(function(one){take('stack',one.getThis());});try{for(var fn=here.caller,n=0;fn&&n<9;fn=fn.caller,n++)from('caller',fn.arguments[0]);}catch(e){}});
 </script>`;
 /** 打开什么都不点，旧的引导脚本下各开一次网址的三张：换掉 data；从 caller 摸到事件；不要口子，换掉 forEach 借走「点了链接」那个函数。 */
@@ -409,7 +409,11 @@ export async function embedChecks(h) {
     // 往上拖，路上没有框。按下标签就选中了卡片，它的框跟着开始接鼠标；真的鼠标有指针捕获，拖到框上也还归白板，
     // 调试口的鼠标不认捕获，每一下都按位置另找一页，移动和抬起就进了框里，白板只听见按下。
     await h.mouseDrag(await h.center('[data-wb-id="a"] .wb-html-tab'), 40, -60);
-    const moved = await until('拖动写进模块', async () => { const now = await state('a'); return (now.x !== from.x || now.y !== from.y) && now; });
+    // 画面停稳了才是最后的位置：两下移动隔得久，半路的位置会先写进模块一次。
+    await h.center('[data-wb-id="a"] .wb-html-tab');
+    const shown = await ev(`(({ left, top }) => [left, top].map(parseFloat))(document.querySelector('[data-wb-id="a"]').style)`);
+    must(shown[0] !== from.x && shown[1] !== from.y, '拖了卡片没动', shown);
+    const moved = await until('拖动写进模块', async () => { const now = await state('a'); return Math.abs(now.x - shown[0]) < 0.01 && Math.abs(now.y - shown[1]) < 0.01 && now; });
     await check('拖动');
     const mod = process.platform === 'darwin' ? 4 : 2;
     await h.key('z', 'KeyZ', 90, mod);
