@@ -165,6 +165,7 @@ export function steps(h) {
         assert.equal(await run(`${DESK}.old.get().n`), oldest);
         await until('没有那一颗', async () => (await pointButton()).length === 0);
         assert.deepEqual([(await picked()).on, await field(), await marks()], [false, null, []]);
+        assert.deepEqual(await run(`(({ draft, active }) => [draft, active])(${store})`), [null, null], '收起来了，不是藏着');
         await run(`void ${DESK}.old.now()`);
         await until('回来了', async () => (await pointButton()).length === 1);
         await h.running();
@@ -174,6 +175,49 @@ export function steps(h) {
         await until('接着写', async () => (await field()) === '写了一半');
         await run(`void ${store}.setDraft(null)`);
         await click('.ca-chrome button', '隐藏批注标记');
+      },
+    },
+    {
+      id: 'kept', title: '写了一半没交：按 Esc、再点那颗、在用网页时点别处，字都在；眼睛那颗和「指一处」都能找回来',
+      async run() {
+        await h.open();
+        await pointAt();
+        await choose('.card h3', 1, WORDS);
+        await say('别弄丢', null);
+        const ways = [
+          ...(IOS ? [] : [['Esc', () => h.key('Escape')]]),
+          ...(IOS ? [] : [['再点那颗', () => click(POINT)]]), // iPhone 上留话框占着底边，那颗让开了
+          ['点网页的别处', async () => {
+            await run(`void ${DESK}.pointing.point(false)`);
+            await run(`void ${store}.setDraft(${store}.drafts[0].anchor)`);
+            await until('不在指，框开着', async () => (await field()) !== null || (await card()).length > 0);
+            await h.touch('#plan h2');
+          }],
+        ];
+        for (const [how, leave] of ways) {
+          await leave();
+          await until(`${how}：框收起来`, async () => (await card()).length === 0);
+          assert.deepEqual(await run(`${store}.drafts.map((one) => one.text)`), ['别弄丢'], how);
+          await until(`${how}：右上有眼睛那颗`, async () => (await h.each('.ca-chrome [data-id="marks"]')).length === 1);
+          if (!(await picked()).on) await pointAt();
+          await pressMark('.card h3', 1);
+          await until(`${how}：点标记接着写`, async () => (await field()) === '别弄丢');
+        }
+      },
+    },
+    {
+      id: 'web', title: '批注里写的网址点得开，交给系统的浏览器',
+      async run() {
+        await h.open();
+        await pointAt();
+        await choose('.card h3', 1, WORDS);
+        await say('照 https://example.com/camp 写');
+        const [one] = await saved(1);
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        const before = h.net.opened.length;
+        await click('[data-comment-card] a', 'example.com');
+        await until('交出去了', () => h.net.opened.length > before);
+        assert.equal(h.net.opened.at(-1), 'https://example.com/camp');
       },
     },
     {
@@ -310,7 +354,7 @@ export function steps(h) {
       },
     },
     {
-      id: 'shuffle', title: '随便指、写、搁着、交，中间文件随便改、换走换回：每一句最后都在它自己的那张卡片上，没了的说没了',
+      id: 'shuffle', title: '随便指、写、搁着、交，中间文件随便改、换走换回：每一句最后都不会说成别的一张；没了的说没了，没改过名字的都还在自己那张上',
       async run() {
         const seed = Number(process.env.SEED ?? 7);
         const next = random(seed);
@@ -328,9 +372,8 @@ export function steps(h) {
         const away = await h.open(h.samplePage({ title: '另一份' }));
         await h.go(name);
         const gone = new Set();
-        const renamed = new Set();
         const drafts = new Map(); // 卡片 → 写了的字
-        const kept = []; // [卡片, 字]
+        const kept = []; // [卡片, 字, 存下以后名字改过没有]
         const trail = [];
         const write = async () => {
           await h.write(name, text());
@@ -357,7 +400,7 @@ export function steps(h) {
           async send() {
             if (!now) return;
             await click('button', '先记下');
-            kept.push([now, drafts.get(now)]);
+            kept.push([now, drafts.get(now), false]);
             await saved(kept.length);
             drafts.delete(now);
             now = null;
@@ -365,7 +408,7 @@ export function steps(h) {
           async rename() {
             const card = pick(cards);
             card.name = `${card.name}${(fresh += 1)}`;
-            renamed.add(card.id);
+            for (const one of kept) if (one[0] === card.id) one[2] = true;
             await write();
           },
           async retell() {
@@ -405,11 +448,11 @@ export function steps(h) {
             trail.push(act);
             await acts[act]();
           }
-          // 文件是在外面改的，存下的锚不跟着换，照留话时的样子认：名字、说明都改过的可以说没了，不许说成别的一张。
-          const said = (id, sure, where) => (sure === 'gone' ? gone.has(id) || renamed.has(id) : !gone.has(id) && where === `标题「${cards.find((one) => one.id === id).name}」`);
+          // 文件是在外面改的，存下的锚不跟着换，照留话时的样子认：存下以后名字改过的可以说没了，不许说成别的一张。
+          const said = (id, renamed, sure, where) => (sure === 'gone' ? gone.has(id) || renamed : !gone.has(id) && where === `标题「${cards.find((one) => one.id === id).name}」`);
           await until('存下的都在自己的卡片上', async () => {
             const all = await threads();
-            const wrong = kept.filter(([id, words]) => { const one = all.find((each) => each.text === words); return !one || !said(id, one.sure, one.where); });
+            const wrong = kept.filter(([id, words, renamed]) => { const one = all.find((each) => each.text === words); return !one || !said(id, renamed, one.sure, one.where); });
             if (wrong.length > 0) throw new Error(JSON.stringify([wrong, all.map(({ text: words, where, sure }) => [words, where, sure]), cards]));
             return true;
           });
