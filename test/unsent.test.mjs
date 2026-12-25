@@ -14,22 +14,22 @@ import { virtualClock } from './support/sync-world.mjs';
 const step = (key, words, after = 0) => ({ key, after, write: { op: 'update', path: key, patch: { text: words } }, was: [] });
 const body = (steps, last = 0) => ({ prefix: 'p-', last, steps });
 
-test('按会话和文件路径分条；存的时候原样带着载入时看到的别的条目；确认了只清自己的', () => {
+test('按会话和文件编号分条；存的时候原样带着载入时看到的别的条目；确认了只清自己的', () => {
   const client = slot();
   const one = client.page();
-  one.unsent.opened('f', { session: 's1', path: 'a.md' });
+  one.unsent.opened('f', 's1');
   let mine = body([step('t', '甲')]);
   const draft = one.unsent.keep('f', 'text', () => mine);
   draft.changed();
   const two = client.page(); // 另一个会话，后载入的
-  two.unsent.opened('f', { session: 's2', path: 'a.md' });
+  two.unsent.opened('f', 's2');
   assert.deepEqual(two.unsent.leftovers('f', 'text'), [], '别的会话的不拿来补交');
   two.unsent.keep('f', 'text', () => body([step('t', '乙')])).changed();
   assert.deepEqual(client.entries().map((entry) => [entry.session, entry.steps[0].write.patch.text]), [['s1', '甲'], ['s2', '乙']]);
   const three = client.page();
-  three.unsent.opened('g', { session: 's1', path: 'b.md' });
+  three.unsent.opened('g', 's1');
   assert.deepEqual(three.unsent.leftovers('g', 'text'), [], '别的文件的也不拿');
-  three.unsent.opened('f', { session: 's1', path: 'a.md' });
+  three.unsent.opened('f', 's1');
   assert.deepEqual(three.unsent.leftovers('f', 'board'), []);
   const [left] = three.unsent.leftovers('f', 'text');
   assert.equal(left.steps[0].write.patch.text, '甲');
@@ -48,7 +48,7 @@ test('平时一改就存、最多隔 50 毫秒一次；没有改动就不碰那�
   const { unsent, coda } = client.page({ clock });
   const real = coda.setState;
   coda.setState = (value) => { saves += 1; real(value); };
-  unsent.opened('f', { session: 's1', path: 'a.md' });
+  unsent.opened('f', 's1');
   let steps = [];
   const draft = unsent.keep('f', 'text', () => body(steps));
   draft.changed();
@@ -83,12 +83,12 @@ test('存不进去（没有桥、平台不收）不影响别的', () => {
   const client = slot();
   const { unsent, coda } = client.page();
   coda.setState = () => { throw new Error('不收'); };
-  unsent.opened('f', { session: 's1', path: 'a.md' });
+  unsent.opened('f', 's1');
   unsent.keep('f', 'text', () => body([step('t', '一')])).changed();
   unsent.leave();
   client.kept = { unsent: [{ 乱: 1 }, null, 3] };
   const next = client.page().unsent;
-  next.opened('f', { session: 's1', path: 'a.md' });
+  next.opened('f', 's1');
   assert.deepEqual(next.leftovers('f', 'text'), [], '看不懂的条目不要');
 });
 
@@ -288,7 +288,7 @@ test('存一次要几毫秒的长文档：不在按键那一下里存，隔开�
   const { unsent, coda } = client.page({ clock, tick: () => ticks });
   const real = coda.setState;
   coda.setState = (value) => { saves += 1; real(value); };
-  unsent.opened('f', { session: 's1', path: 'a.md' });
+  unsent.opened('f', 's1');
   let words = '零';
   const draft = unsent.keep('f', 'text', () => {
     ticks += 4;
@@ -346,7 +346,7 @@ test('没发出去的话：重新载入还在，按会话和文件分开；清�
   one.write(comments, '{"drafts":[{"anchor":"a","text":"写到一半"}]}');
   one.write(tune, '疏一点');
   one.storage.setItem('coda-artifacts-markdown-hide-marks', '1');
-  one.unsent.opened('f', { session: 's1', path: 'a.md' });
+  one.unsent.opened('f', 's1');
   one.unsent.keep('f', 'text', () => body([step('t', '没交上的')])).changed();
   one.unsent.leave();
   const two = reload(client);
@@ -369,7 +369,7 @@ test('装不下：先舍话，没交上的改动都在；地方腾出来话又�
   const page = reload(client);
   page.write('a', '短的一句');
   page.write('b', '后写的一句');
-  page.unsent.opened('f', { session: 's1', path: 'a.md' });
+  page.unsent.opened('f', 's1');
   let steps = [step('t', 'x'.repeat(SPACE - 300))];
   const draft = page.unsent.keep('f', 'text', () => body(steps));
   draft.changed();

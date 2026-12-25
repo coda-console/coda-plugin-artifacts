@@ -15,12 +15,12 @@ const settling = { settling: true, lost: 0 };
 test('放弃一个文件的改动：底马上清掉，卸下、关页面都不再存；上次留下的、别的文件的不动；没走成就接着留', () => {
   const client = slot();
   const before = client.page();
-  before.unsent.opened('f', { session: 's', path: 'a.md' });
+  before.unsent.opened('f', 's');
   before.unsent.keep('f', 'text', () => body('上次的')).changed();
 
   const { unsent } = client.page();
-  unsent.opened('f', { session: 's', path: 'a.md' });
-  unsent.opened('g', { session: 's', path: 'b.md' });
+  unsent.opened('f', 's');
+  unsent.opened('g', 's');
   const mine = unsent.keep('f', 'text', () => body('这次的'));
   unsent.keep('g', 'text', () => body('别的文件'));
   unsent.leave();
@@ -152,7 +152,7 @@ test('宿主换会话：先存再换；存不下留在原地问，人点了放�
 test('换过去第二次打开失败，退回原来的文件：没补完的照样补，提示条撤掉再按这一次的画', async (t) => {
   const client = slot();
   const { unsent: old } = client.page();
-  old.opened('a', { session: 's', path: 'a.md' });
+  old.opened('a', 's');
   old.keep('a', 'text', () => body('对不上的')).changed();
   const { coda } = client.page();
   const unsent = createUnsent({ coda: () => coda });
@@ -170,7 +170,7 @@ test('换过去第二次打开失败，退回原来的文件：没补完的照�
         session: own.session, path: own.path, switched: own.switched, fallback: own.fallback, signal: own.signal, fallbackNotice: (words) => log.push(words),
         async open(path) {
           const file = path[0];
-          unsent.opened(file, { session: 's', path });
+          unsent.opened(file, 's');
           if (file === 'b') throw new Error('连接断了');
           for (const entry of unsent.leftovers(file, 'text')) log.push(`补 ${entry.steps[0].write.patch.text}`), unsent.tell({ id: file, stuck: entry });
           return file;

@@ -28,7 +28,7 @@ export const keeping = () => {
   const kept = slot?.();
   return kept && ((id) => {
     const { unsent } = kept.page();
-    unsent.opened(id, { session: 's1', path: 'board.board.json' });
+    unsent.opened(id, 's1');
     return unsent;
   });
 };

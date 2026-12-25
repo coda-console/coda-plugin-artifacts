@@ -1,13 +1,14 @@
 // 刚写的字先兜住：没交上的改动在客户端里留一份底（window.coda.setState），下次打开同一个文件时补交（capabilities/unsent-board.mjs、unsent-text.mjs）。
 // 客户端的那一格在 App 的内存里，不经插件宿主：宿主停下、页面被换掉都还在，退出 App 就没有了。
-// - 一格是这台设备上同一个插件视图的所有页共用的，存是整份盖过去，页面又读不到别页后来存的。所以一格里按「会话 + 文件路径」分条，
-//   每次存都把载入时看到的别的条目原样带上。两页同时有没交上的字时只保得住后存的那页（docs/module-api.md 第 9 节「没交上的改动」）。
+// - 一格是这台设备上同一个插件视图的所有页共用的，存是整份盖过去，页面又读不到别页后来存的。所以一格里按「会话 + 文件编号」分条，
+//   每次存都把载入时看到的别的条目原样带上。认编号不认路径：同一个会话会换工作目录，那边同名的是另一份文件，编号里有目录。
+//   两页同时有没交上的字时只保得住后存的那页（docs/module-api.md 第 9 节「没交上的改动」）。
 //   原样带着的条目可能早就交上了：补交的一方先按写入编号问模块，写进去过的悄悄清掉。
 // - 只留改动，不留整份内容；内容不进诊断。
 // - 上限 SPACE：装不下时先保最近的，装不下的只记下「有几处没保住」（lost），下次打开说得出来。
 // - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档存一次要几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
 //   页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
-// 一条 = { id, session, path, kind, prefix, last, at, steps, lost?, stuck?, … }：
+// 一条 = { id, session, file, kind, prefix, last, at, steps, lost?, stuck?, … }：
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
 //   lost：没保住的 [{ key, after }]；stuck：补交时对不上，留给人看的原因。其余由各自的补交去认。
 // 同一格里另有一份 words：没发出去的话（写到一半的批注、「想怎么调」），一条 = { key, text, at }，key 是编辑器存草稿用的键（已按会话和文件分好）。
@@ -72,7 +73,7 @@ export function fitWords(words, room) {
   return words.flatMap((one) => chosen.get(one) ?? []);
 }
 
-const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.path === 'string' && typeof entry.prefix === 'string'
+const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.file === 'string' && typeof entry.prefix === 'string'
   && Number.isInteger(entry.last) && Array.isArray(entry.steps) && Number.isFinite(entry.at);
 const isWords = (one) => typeof one?.key === 'string' && typeof one.text === 'string' && Number.isFinite(one.at);
 
@@ -81,7 +82,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   let others = null; // 载入时看到的（别的会话、别的文件、上一页留下的），还没补交完的
   const words = new Map(); // 没发出去的话：键 → { key, text, at, kept }，kept 是最后存下的那一份 { text, at }
   const mine = new Map(); // 这一页自己的：编号 → { file（文件编号）, dropped（人说了不要）, entry() }
-  const places = new Map(); // 文件编号 → { session, path }
+  const sessions = new Map(); // 文件编号 → 打开它的会话
   const leaving = new Set();
   const listeners = new Set();
   const untold = [];
@@ -127,9 +128,9 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   }
 
   return {
-    /** 打开了文件 `id`：它的会话和路径。各项能力接上之前调。 */
-    opened(id, place) {
-      places.set(id, place);
+    /** 会话 `session` 打开了文件 `id`。各项能力接上之前调。 */
+    opened(id, session) {
+      sessions.set(id, session ?? '');
     },
     /**
      * 给文件 `id` 的一种写法（kind：'board' 或 'text'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
@@ -138,10 +139,8 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
      */
     keep(id, kind, body) {
       load();
-      const place = places.get(id);
-      if (!place) return { changed() {}, release() {}, dropped: () => false };
-      const { path } = place;
-      const session = place.session ?? '';
+      const session = sessions.get(id);
+      if (session === undefined) return { changed() {}, release() {}, dropped: () => false };
       const own = `${clock.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let last = '';
       let at = 0;
@@ -156,7 +155,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
             last = key;
             at = clock.now();
           }
-          return { id: own, session, path, kind, at, ...now };
+          return { id: own, session, file: id, kind, at, ...now };
         },
       };
       mine.set(own, record);
@@ -184,8 +183,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     /** 上次留下、要补交的几条。 */
     leftovers(id, kind) {
       load();
-      const place = places.get(id);
-      return place ? others.filter((entry) => entry.session === (place.session ?? '') && entry.path === place.path && entry.kind === kind) : [];
+      return others.filter((entry) => entry.file === id && entry.session === sessions.get(id) && entry.kind === kind);
     },
     /** 一条补交完了：`rest` 是对不上、要留着给人看的（没有就清掉）。 */
     settle(entry, rest = null) {

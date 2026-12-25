@@ -66,7 +66,7 @@ async function desk(t) {
     net, client, id, env,
     async open({ limitMs = 400 } = {}) {
       const { unsent, told, coda } = client.page();
-      unsent.opened(id, { session: 's1', path: 'board.board.json' });
+      unsent.opened(id, 's1');
       const reported = [];
       const db = await connectDb({ id, session: 's1', report: (event) => reported.push(event), unsent, attemptMs: limitMs, limitMs });
       const batches = []; // 交下来过的批：各自改了哪几个
@@ -153,6 +153,7 @@ for (const moment of ['头一次', '两批之间', '再交中']) {
           const mine = then === null ? '人一' : then === '原' ? before : then;
           assert.equal((await d.now('e3')).text, others === '没有' ? mine : '别人改的');
           assert.equal((await d.now('e4')).text, '人四', '排在后面的那一步补上了');
+          assert.ok(rewritten(d.net, from, 'e4').length > 0, '是这次补交写的');
           // 写进去过的不再写一遍。
           if (arrived) assert.deepEqual(rewritten(d.net, from, 'e3').filter((patch) => patch.text === '人一' || then === null), []);
           // 自己有一步没补上（别人改过）就告诉人；都写进去过就不提。
@@ -189,6 +190,7 @@ test('后面扣住过三批：之后写进去、回答丢了的那一批，重�
   const from = d.net.sent.length;
   const next = await d.open();
   await waitFor(() => d.client.kept === null || next.told.length >= 1, '补交完');
+  assert.ok(d.net.sent.slice(from).some((body) => body.origin.startsWith('unsent-')), '这次真的补交过（问过编号）');
   assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, (await d.now('e5')).text, (await d.now('e8')).text], ['人一', '别人改的', '人改 e5', '人改 e8']);
   assert.deepEqual(d.net.sent.slice(from).filter((body) => body.writes[0].path !== 'elements/unsent-probe'), [], '一处也不用再写');
   assert.equal(next.told[0]?.stuck ?? null, null);
