@@ -674,6 +674,29 @@ test('断网前那一批其实写进去了，人接着改、重发的还在路�
   }
 });
 
+test('断网很久、同一批原样重发了好几次，其中第四次写进去了、又没等到回答，人接着改同一处，页面就没了：认得出来，只补后面的', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { limitMs: 30 });
+  const failed = () => page.reported.filter((event) => event.type === 'write-failed' && event.unknown).length;
+  Object.assign(d.net, { blind: true, mute: new Promise((resolve) => { d.net.unmute = resolve; }) }); // 没对完账，事件也没到
+  page.type('e3', { text: '人一' });
+  for (let n = 1; n <= 5; n += 1) {
+    Object.assign(d.net, { down: n !== 4, deaf: true });
+    if (n === 1) page.live.flush();
+    else page.live.retry();
+    await waitFor(() => failed() >= n, `第 ${n} 次没等到回答`);
+  }
+  assert.equal((await d.now('e3')).text, '人一');
+  page.type('e3', { text: '人二' });
+  page.leave();
+  page.die();
+  d.net.unmute();
+  Object.assign(d.net, { down: false, deaf: false, blind: false, mute: null });
+  const next = await d.open();
+  await recovered(next);
+  assert.deepEqual([(await d.now('e3')).text, next.told[0].stuck], ['人二', null]);
+});
+
 test('自己新建、没等到回答就又删掉的，页面没了、模块也重启过：别处被人写过也照样删掉；那个元素自己被人改过就不删，说对不上', { timeout: 20_000 }, async (t) => {
   // 删掉那一步记的「改之前」是页面上打的样子，模块写出的是规整过的（多出默认字段），两者的摘要对不上。
   const cases = [['e3', null, null], ['n1', '助手改的', { count: 1, words: [] }]];

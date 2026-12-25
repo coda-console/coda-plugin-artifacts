@@ -69,6 +69,18 @@ export function stepBetween(key, from, to) {
   return write ? { write, was: marksOf(write, from) } : {};
 }
 
+const MAYBES = 4; // 一个文档最多记几份「要是写成了」：断网时一直在打，每重发一次就多一份，留头一份和最近的几份
+
+/**
+ * 又有一批（`number` 号）没等到回答，它写成了的话这个文档是 `data`。原样重发的和上一份合成一条，记下到第几号为止都是它（to）。
+ * 列表是 [{ after, to?, data }]，从旧到新。
+ */
+export function doubt(list = [], number, data) {
+  const last = list.at(-1);
+  if (last && digest(last.data) === digest(data)) return [...list.slice(0, -1), { ...last, to: number }];
+  return [...list.slice(0, 1), ...list.slice(1).slice(2 - MAYBES), { after: number - 1, data }];
+}
+
 /** 一处改动和现在（`data`，没有为 undefined）比：'done' 已经是改之后的样子，'write' 还是改之前的样子（`was`），'clash' 都不是。 */
 export function compare({ write, was }, data) {
   if (write.op === 'update' && data === undefined) return 'clash';

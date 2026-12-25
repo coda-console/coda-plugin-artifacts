@@ -2,10 +2,10 @@
 // 白板一处处怎么比、怎么补（capabilities/unsent-board.mjs）的纯函数也在这里。接着真的缓冲层跑的在 view-db-write、markdown-sync。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applied, compare, digest, marksOf, plan, settled, stepBetween } from '../plugin/view/host/capabilities/unsent-board.mjs';
+import { applied, compare, digest, doubt, marksOf, plan, settled, stepBetween } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { showUnsent } from '../plugin/view/host/unsent-bar.mjs';
 import { draftStorage } from '../plugin/view/host/shims.mjs';
-import { SPACE, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
+import { SPACE, askLanded, fit, fitWords, watchLeaving } from '../plugin/view/host/unsent.mjs';
 import { createJsonMergePatch } from '../vendor/open-artifacts/packages/live-store/src/json.ts';
 import { slot } from './support/kept.mjs';
 import { random } from './support/random.mjs';
@@ -211,6 +211,27 @@ test('原来没有的那一层里各涂各的格子：旁边那格不相干，�
 
 // 一个会规整的小模块：标签去掉首尾空格，坐标有上限，新建的补一个默认字段，删掉的行连涂色一起去掉。
 // 人写、助手写、别处有人写随便排；写的几批依次落地，头一批可能一直没等到回答、连同后面的并成一批再发；随时断开。
+test('没等到回答的一批：原样重发的合成一条，记到第几号为止，补交时头几个和最后几十个都问；断网时一直在打的只留头一份和最近三份', async () => {
+  const draft = (n) => ({ text: `第 ${n} 稿` });
+  let list;
+  for (const number of [3, 4, 9]) list = doubt(list, number, draft(1));
+  assert.deepEqual(list, [{ after: 2, to: 9, data: draft(1) }]);
+  for (let n = 2; n <= 7; n += 1) list = doubt(list, 8 + n, draft(n));
+  assert.deepEqual(list, [{ after: 2, to: 9, data: draft(1) }, ...[5, 6, 7].map((n) => ({ after: 7 + n, data: draft(n) }))]);
+
+  const key = 'elements/e3';
+  const receipt = { documents: { [key]: draft(1) } };
+  const asked = new Set();
+  const write = async (_, writeId) => {
+    asked.add(writeId);
+    if (writeId === 'p-480') return receipt;
+    throw Object.assign(new Error('没写过'), { code: 'conflict' });
+  };
+  const { landed } = await askLanded({ prefix: 'p-', last: 500, steps: [{ key, after: 500, maybe: [{ after: 2, to: 500 }] }] }, { write, probe: 'elements/unsent-probe' });
+  assert.deepEqual([landed({ key, after: 2 }), landed({ key, after: 500 })], [receipt, null]);
+  assert.deepEqual([3, 5, 6, 440, 441, 500, 503].map((n) => asked.has(`p-${n}`)), [true, true, false, false, true, true, true]);
+});
+
 test('随机：补交不盖掉页面没听说过的改动；说对不上的，一定有一处要写的被别人改过；没说的，一笔不少都写上', () => {
   const key = 'elements/a';
   const seen = { plain: 0, apart: 0, clashed: 0, tidied: 0, merged: 0 };

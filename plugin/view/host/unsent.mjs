@@ -285,6 +285,7 @@ export function watchLeaving(coda, page = window, own = unsent) {
 
 const NEVER = '0'.repeat(64); // 对不上任何文档的哈希：带着它的请求只有编号认得时才成功，什么都不会写
 const AHEAD = 3; // 存下这一步之后，它最多可能是往后第几批发出去的
+const AGAIN = 60; // 同一批原样重发过很多次的（到 to 号为止都是它），除了头几个只问最后这么多个
 const RETRY_MS = [500, 1000, 2000, 4000, 8000];
 
 /** 这一条的补交用的写入编号：固定的，同一条不管补几次、哪一页来补，都只写进去一次。 */
@@ -305,7 +306,10 @@ export async function askLanded(entry, { write, probe }) {
     }
   };
   const numbers = new Set();
-  for (const step of [...entry.steps, ...entry.steps.flatMap((one) => one.maybe ?? []), ...(entry.lost ?? [])]) for (let n = 1; n <= AHEAD; n += 1) numbers.add(step.after + n);
+  for (const { after, to = after } of [...entry.steps, ...entry.steps.flatMap((one) => one.maybe ?? []), ...(entry.lost ?? [])]) {
+    for (let n = after + 1; n <= after + AHEAD; n += 1) numbers.add(n);
+    for (let n = Math.max(after + AHEAD, to - AGAIN) + 1; n <= to; n += 1) numbers.add(n);
+  }
   const later = Array.from({ length: AHEAD + 1 }, (_, n) => entry.last + n);
   const [sent, recovered] = await Promise.all([
     Promise.all([...numbers].map(async (n) => [n, await ask(`${entry.prefix}${n}`)])),

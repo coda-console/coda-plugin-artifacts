@@ -43,7 +43,7 @@
 import { ArtifactError } from '../errors.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
-import { applied, digest, recoverBoard, settled, stepBetween } from './unsent-board.mjs';
+import { applied, doubt, recoverBoard, settled, stepBetween } from './unsent-board.mjs';
 
 // 重连、重发的等待（毫秒），连续失败时逐次加长。
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -112,7 +112,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     return forms.get(step);
   };
   const sentAs = new Map(); // 路径 → 最近一批写到它的号
-  // 路径 → 结果不明的几批，写成了的话是什么样：[{ after, data }]。编辑器会把它们并回去、和后面的一起重发；再听说到这个文档的真实内容（对账、改动事件）就清掉。
+  // 路径 → 结果不明的几批，写成了的话是什么样（unsent-board.mjs 的 doubt）。编辑器会把它们并回去、和后面的一起重发；再听说到这个文档的真实内容（对账、改动事件）就清掉。
   const unsure = new Map();
   /** 存底的几步。`maybe`：结果不明的哪一批要是写成了，还差哪几处；只有这个文档的头一步要，后面的都接着前一步。 */
   const kept = () => {
@@ -120,7 +120,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     return steps.flatMap((step) => {
       const { key, after } = step;
       const { write, base, was } = formOf(step);
-      const maybe = begun.has(key) ? [] : (unsure.get(key) ?? []).map((one) => ({ after: one.after, ...stepBetween(key, one.data, applied(write, base)) }));
+      const maybe = begun.has(key) ? [] : (unsure.get(key) ?? []).map(({ data, ...one }) => ({ ...one, ...stepBetween(key, data, applied(write, base)) }));
       if (was.length === 0 && !maybe.some((one) => one.write)) return []; // 规整完什么都没变的不用留
       begun.add(key);
       return { key, after, write, was, ...(maybe.length > 0 ? { maybe } : {}) };
@@ -488,10 +488,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         for (const write of writes) {
           const step = steps.find((one) => one.sent === number && one.key === write.path);
           const form = step ? formOf(step) : { write };
-          const data = applied(form.write, form.base);
-          const before = unsure.get(write.path) ?? [];
-          if (before.length > 0 && digest(before.at(-1).data) === digest(data)) continue; // 原样重发的一批：和上一批合成一条
-          unsure.set(write.path, [...before, { after: number - 1, data }]);
+          unsure.set(write.path, doubt(unsure.get(write.path), number, applied(form.write, form.base)));
         }
         if (!reconciling) reconcile();
       }
