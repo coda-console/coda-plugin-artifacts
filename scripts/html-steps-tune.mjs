@@ -85,10 +85,12 @@ export function steps(h) {
         assert.equal(await panelOpen(), false, '没在指的时候那儿没有标记');
         await h.click('.ca-chrome [data-id="point"]');
         await until('在指了', () => run(`${DESK}.pointing.get().on`));
-        const spot = await corner();
+        const [x, y] = await corner();
         await h.sleep(300);
         await h.shot('角上的标记');
-        await h.press(...spot);
+        // 提面板时带的那句话让这一段也有批注标记（右上跟着有眼睛那颗）的话，同一个角上滑杆叠在它下面
+        const below = (await h.each('.ca-chrome [data-id="marks"]')).length ? 30 : 0;
+        await h.press(x, y + below);
         await until('点标记开了那一块', panelOpen);
       },
     },
