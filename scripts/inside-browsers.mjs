@@ -1,0 +1,61 @@
+// 框里那只手的测试台用的两个浏览器：Chrome（cdp.mjs）和系统的 WebKit（inside-webkit.swift，现编现用，只在 macOS 上）。
+// open(url) 回答 { evaluate, act, close }：act 照页里 __want 写的发真的鼠标、手指、键盘。
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { launch } from './cdp.mjs';
+
+export async function chrome({ width = 800, height = 600, touch = false } = {}) {
+  const browser = await launch();
+  return {
+    close: () => browser.close(),
+    async open(address) {
+      const page = await browser.page({ width, height, mobile: touch });
+      await page.goto(address);
+      const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
+      const act = async ({ type, x, y, key, by, toX, toY }) => {
+        if (type === 'click') await page.click(x, y);
+        else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
+        else if (type === 'move') await mouse('mouseMoved', x, y);
+        else if (type === 'key') await page.key(key);
+        else if (type === 'wheel') await mouse('mouseWheel', x, y, { deltaX: 0, deltaY: by });
+        else if (type === 'pan') { // 手指按住往上滑
+          const touch = (kind, at) => page.call('Input.dispatchTouchEvent', { type: kind, touchPoints: at === null ? [] : [{ x, y: at }] });
+          await touch('touchStart', y);
+          for (let i = 1; i <= 8; i += 1) await touch('touchMove', y - (by * i) / 8);
+          await touch('touchEnd', null);
+        } else if (type === 'drag') {
+          await mouse('mousePressed', x, y, { button: 'left', clickCount: 1 });
+          for (let i = 1; i <= 4; i += 1) await mouse('mouseMoved', x + ((toX - x) * i) / 4, y + ((toY - y) * i) / 4, { button: 'left', buttons: 1 });
+          await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1 });
+        }
+      };
+      return { evaluate: page.evaluate, act, close: page.close };
+    },
+  };
+}
+export async function webkit({ width = 800, height = 600 } = {}) {
+  const folder = await mkdtemp(join(tmpdir(), 'inside-webkit-'));
+  execFileSync('swiftc', ['-O', '-o', join(folder, 'rig'), fileURLToPath(new URL('./inside-webkit.swift', import.meta.url))], { stdio: 'inherit' });
+  const child = spawn(join(folder, 'rig'), { stdio: ['pipe', 'pipe', 'inherit'] });
+  const waiting = [];
+  createInterface({ input: child.stdout }).on('line', (text) => waiting.shift()?.(JSON.parse(text)));
+  child.once('exit', () => { for (const answer of waiting.splice(0)) answer({ error: 'WebKit 那个小程序退出了' }); });
+  const send = (message) => new Promise((done, fail) => {
+    waiting.push(({ value, error }) => (error ? fail(new Error(error)) : done(value)));
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+  });
+  return {
+    async close() {
+      child.kill();
+      await rm(folder, { recursive: true, force: true });
+    },
+    async open(address) {
+      await send({ do: 'open', url: address, width, height });
+      return { evaluate: (code) => send({ do: 'evaluate', code }), act: (what) => send({ do: 'act', ...what }), close: async () => {} };
+    },
+  };
+}

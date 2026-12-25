@@ -6,6 +6,7 @@
 // 3. 用 Vite 的库模式打成一个 ES 模块，不压缩、不带 sourcemap、文件名固定，开头写明来源与许可；附上 OA 的 LICENSE、NOTICE 和改动清单 CHANGES.md。
 //    入口直接引各个源文件，不引包的 index（那样会带进整个白板核心）。阅读顺序要用 wasm-wb-geom（几何，wasm 字节内嵌、同步加载），
 //    所以也附上 wasm-wb-geom 预编译 WASM 的第三方声明（vendor 里它旁边的 THIRD-PARTY-NOTICES.md）。
+// 4. 接着跑 build-parse5.mjs：模块用的另一份打包代码（HTML 解析器），一起重建、一起核对。
 // 可重复运行，产物逐字节相同。用法：node scripts/build-board-core.mjs
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -108,3 +109,4 @@ try {
 }
 if (backedUp) await rm(backup, { recursive: true });
 console.log(`已打包到 ${join(target, 'board-core.mjs')}（${Math.round(bundle.length / 1024)} KiB，起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md）`);
+await import('./build-parse5.mjs');

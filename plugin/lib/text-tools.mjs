@@ -1,4 +1,4 @@
-// 助手读、写 Markdown：协议 coda-artifacts/text@1（清单里的那一项和这里的 TEXT_PROTOCOL 一字不差，测试核对），由 tools.mjs 登记成工具。
+// 助手读、写整份文字的文件（Markdown、网页）：协议 coda-artifacts/text@1（清单里的那一项和这里的 TEXT_PROTOCOL 一字不差，测试核对），由 tools.mjs 登记成工具。
 // 和白板的工具一样经缓冲层、批注条目和改动告知。
 //
 // - 写法一，局部替换（edits）：原文恰好出现一次才换，全成或全不成（text/edits.mjs）。
@@ -13,7 +13,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from './errors.mjs';
 import { registeredFile } from './files.mjs';
 import { documentAt, readHistory } from './history.mjs';
-import { TEXT_PATH, markdownFormat } from './formats/markdown.mjs';
+import { allFormats, formatOf } from './formats/index.mjs';
+import { TEXT_PATH } from './formats/text-file.mjs';
 import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
@@ -40,20 +41,20 @@ const line = { type: 'integer' };
 export const TEXT_PROTOCOL = Object.freeze({
   name: TEXT_KIND,
   title: '文档',
-  description: '会话工作目录里的 .md 文档。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。先读技能 markdown。',
+  description: '会话工作目录里的 .md 文档、.html 网页。读写经插件的缓冲层，改动实时出现在打开它的视图里。批注和版本在协议 coda-artifacts/artifact@1。file 是相对会话工作目录的路径。先读技能 markdown 或 html。',
   spec: { type: 'object', properties: { name: { type: 'string', minLength: 1, title: '名称' } }, required: ['name'], additionalProperties: false },
   status: { type: 'object', properties: {}, additionalProperties: false },
   resource: { columns: ['name'], symbol: 'doc.text' },
-  permissions: { use: { title: '读写会话工作目录里的 Markdown 文档', sessions: true, operations: ['read', 'write'] } },
+  permissions: { use: { title: '读写会话工作目录里的 Markdown 文档和网页', sessions: true, operations: ['read', 'write'] } },
   operations: {
     read: {
-      description: '读 .md：带行号的原文和整份 hash；行号和制表符不是原文。from、to 读一段。',
+      description: '读 .md、.html：带行号的原文和整份 hash；行号和制表符不是原文。from、to 读一段。',
       input: { type: 'object', properties: { file, from: line, to: line }, required: ['file'], additionalProperties: false },
       result: { type: 'object' },
       safe: true,
     },
     write: {
-      description: '改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号；operation 同号重交不重写。',
+      description: '改 .md、.html，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号；operation 同号重交不重写。',
       input: {
         type: 'object',
         properties: {
@@ -154,7 +155,7 @@ export function createTextTools({ host, buffer, comments }) {
     const need = since === null ? '改已有内容前要把整份读过一遍（edits 和 content 一样）' : '整份重写要先看全现在这一版';
     return `整份没写：${need}，${missing}（用 from、to 接着读到底再写）。`;
   }
-  const open = (input, session) => buffer.open({ session, path: input.file, only: markdownFormat });
+  const open = (input, session) => buffer.open({ session, path: input.file, only: allFormats().filter((format) => format.wholeText) });
   // 现在的整份文字（先以磁盘为准）：{ text, hash, version, problem }。
   const current = async (id) => {
     const { documents, problem, version } = await buffer.snapshot(id, { checkDisk: true });
@@ -163,10 +164,10 @@ export function createTextTools({ host, buffer, comments }) {
   };
 
   // 现在的文字里一个换行也没有（删到只剩一行）时，新写的行用这份文件以前的换行写法：往回找最近一个有换行的版本。
-  async function usualEol(id, text) {
+  async function usualEol({ id, path }, text) {
     if (dominantEol(text) !== null) return undefined;
     try {
-      const history = await readHistory(state, id, markdownFormat);
+      const history = await readHistory(state, id, formatOf(path));
       for (const { v } of history.versions.slice(-LOOK_BACK).reverse()) {
         const eol = dominantEol((await documentAt(state, id, v, TEXT_PATH, history))?.text ?? '');
         if (eol !== null) return eol;
@@ -185,15 +186,32 @@ export function createTextTools({ host, buffer, comments }) {
 
   // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
   // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
-  async function moveAnchors(id, threads, before, { text: after, hunks }, own) {
+  async function moveAnchors({ id, path }, threads, before, { text: after, hunks, spans: replaced }, own) {
+    const format = formatOf(path);
     const touched = [];
     const failures = [];
     let mine = null;
+    // 锚不只是一段文字的（网页的元素）：到哪去了由格式答，存不存照它说的。
+    const moveOther = async (thread, isOwn, moved) => {
+      const { touched: hit, quote, now, location, renew } = moved;
+      if (!isOwn && hit) touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: now.line, ...(now.sure ? { sure: now.sure } : {}) } : { status: 'detached' }) });
+      if (isOwn) mine = now ? { status: hit ? 'followed' : 'kept', ...now } : { status: 'detached', quote };
+      if (!location || !(isOwn || (renew && !hit)) || isDeepStrictEqual(location, thread.location)) return;
+      try {
+        await comments.move(id, thread.id, thread.anchor, location, undefined, thread.location);
+      } catch (error) {
+        if (error.code === 'conflict') return; // 期间人挪过：不动
+        if (isOwn && renew) mine = { status: 'detached', quote }; // 没记上，旧的锚又认不准了：不能说跟过去了
+        throw error;
+      }
+    };
     const move = async (thread) => {
       const anchor = thread.location?.text;
       const isOwn = thread.id === own;
       // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
       if (!isAnchor(anchor) || (!isOwn && thread.status !== 'open')) return;
+      const other = format.moveAnchor?.(thread.location, before, after, replaced);
+      if (other !== undefined) return other === null ? undefined : moveOther(thread, isOwn, other);
       const found = locate(before, anchor);
       if (!found) return;
       const hit = touches(hunks, found);
@@ -314,7 +332,7 @@ export function createTextTools({ host, buffer, comments }) {
         if (unseen && since === null) return refuse(hash, notSeen(keyOf(meta.id, session), version, text, since));
         // 依据不成立（或没有记录：文本的写都是改已有内容）的先按 stale 回（原文对不上多半也是因为它）。真正的判定在 agentWrite 里和写入一起做。
         try {
-          await unchangedSince(since, session)({ version, history: () => readHistory(state, meta.id, markdownFormat) });
+          await unchangedSince(since, session)({ version, history: () => readHistory(state, meta.id, formatOf(meta.path)) });
         } catch (error) {
           if (error.code !== 'stale') throw error;
           error.streak = runtime.staleAgain(meta.id, session);
@@ -322,7 +340,7 @@ export function createTextTools({ host, buffer, comments }) {
         }
         if (unseen) return refuse(hash, notSeen(keyOf(meta.id, session), version, text, since));
         if (content !== undefined && input.hash !== hash) return refuse(hash, '文件和你读到的不一样，整份没写。重新读，在现在的内容上改。');
-        const usual = await usualEol(meta.id, text);
+        const usual = await usualEol(meta, text);
         const next = content !== undefined ? rewrite(text, content, usual) : applyEdits(text, edits, usual);
         if (next.failures) return refuse(hash, `整批没写。${next.failures.map(describeFailure).join('；')}。`, { failures: next.failures });
         if (next.text === text) return refuse(hash, '改完和现在一样，没有写。');
@@ -339,7 +357,7 @@ export function createTextTools({ host, buffer, comments }) {
         }
         // 同一编号的另一次调用先写成了：回来的是它的结果，锚已经由它处理。
         if (result.receipt.replayed) return written(result);
-        const anchors = await moveAnchors(meta.id, threads, text, next, result.item ? parseItem(result.item).thread : null);
+        const anchors = await moveAnchors(meta, threads, text, next, result.item ? parseItem(result.item).thread : null);
         return written(result, anchors);
       }
     },

@@ -52,21 +52,23 @@ export async function workspaceOf(host, session) {
   }
 }
 
-// 路径的扩展名要登记过；给了 `only` 时还要是这个格式的。哪个格式都不认的扩展名，报错里只说这次收的那种。
+// 路径的扩展名要登记过；给了 `only`（一种格式，或几种的数组）时还要是其中的。哪个格式都不认的扩展名，报错里只说这次收的那几种。
 function accept(path, only) {
+  const wanted = only ? [only].flat() : null;
+  const extensions = wanted?.flatMap((one) => one.extensions).join('、');
   let format;
   try {
     format = formatOf(path);
   } catch (error) {
-    if (!only) throw error;
-    throw new BufferError(error.code, `只能打开 ${only.extensions.join('、')} 文件`);
+    if (!wanted) throw error;
+    throw new BufferError(error.code, `只能打开 ${extensions} 文件`);
   }
-  if (only && format !== only) throw new BufferError('not_board', `${path} 不是${only.labels.file}文件，只收 ${only.extensions.join('、')}`);
+  if (wanted && !wanted.includes(format)) throw new BufferError('not_board', `${path} 不是${wanted.map((one) => one.labels.file).join('、')}文件，只收 ${extensions}`);
 }
 
 /**
  * 校验并登记一个文件。`path` 是绝对路径或相对会话工作目录的路径。
- * `only`：只收这个格式的文件（格式适配器）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
+ * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
  * 回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
 export async function registerFile(host, state, { session, path, only }) {

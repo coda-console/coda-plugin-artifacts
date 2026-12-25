@@ -199,7 +199,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | code | HTTP | problem | 什么时候 |
 | --- | --- | --- | --- |
 | `invalid` | 400 | | 请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；队列操作缺会话、没给线程、点名交出的线程不在队列里、队列是空的；元素不是 OA 认得的形状；agent 把图片摘要当 `src` 写回（第 11 节） |
-| `not_board` | 400 | | 扩展名没有登记，或不是要的那种格式：`/open` 按 `format`，`board@1` 只收 `.board.json`，`text@1` 只收 `.md` |
+| `not_board` | 400 | | 扩展名没有登记，或不是要的那种格式：`/open` 按 `format`，`board@1` 只收 `.board.json`，`text@1` 只收 `.md`、`.html`、`.htm` |
 | `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话的工作目录之内 |
 | `not_found` | 404 | | 文件不存在、文件编号没登记过、地址不对；没有这个批注线程、版本或元素 |
 | `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null）；把已关闭的线程放进待交队列也报它（没有 `paths`） |
@@ -666,6 +666,67 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 拖图钉到别的东西上，就改锚到那样东西上，和拖单个元素的批注一样。
 - 旧版本插件（0.1.4）读到这种线程不报错：账原样保留；来信照样列出这几个编号（删掉的写「已删除」）；图钉钉在第一样的中间，第一样删了就显示为脱开；拖一下变成普通批注。
 
+### 网页的批注锚
+
+`location` 是 `{ text, element }`（`lib/html/anchor.mjs`，视图和模块同一份），JSON 合起来不超过 4096 字。`text` 是文字锚（同 Markdown），指着整个元素的源码，或选中的那几个字；`element` 记着元素：
+
+| 键 | 内容 |
+| --- | --- |
+| `tag`、`attrs`、`words`、`around` | 标签、最多 6 个属性、自己的字、往上最近两层的字（都截短） |
+| `n`、`line` | 当时是第几个开始标签（从 0 起）、在第几行 |
+| `hash` | 整个元素的指纹：标签、属性、字、注释、里面的全部；空白折掉，引号和属性先后不算 |
+| `only`、`lone`、`id` | 全文没有第二个一模一样的；带属性的开始标签只有它这样写；`id` 只有它叫 |
+| `frame` | 自己不够独特时，包着它的、最近的独特的一块：`[指纹, 在树上往后数第几个, 外面各层的指纹]` |
+| `same` | 一模一样、按记下的分不开的：`[有几个, 我是第几个]` |
+| `near` | `[和 frame 那一块像的, 和它自己像的]` 别处各有几个：以后多出来一个，就可能是抄了一份又改了原来那份 |
+| `kids`、`kin` | 直接装着的头两个、末两个元素的指纹；外面有和它一样的开始标签、或只装着它的同名的壳时，外面各层的指纹 |
+| `part`、`seen` | 指的是元素里的一段字；点的是脚本画出来的东西，`seen` 是看见的那几个字，元素是它最近的写在源码里的祖先 |
+| `sure` | 重新记下它的时候就不是准的 |
+
+认回来带把握（[protocol.md](protocol.md) 的四档）：
+
+- **准的**（`exact`）要有凭据，而且凭据在新的文字里只对得上一处：知道是哪几处替换、它的标签都没动到；它自己或包着它的独特的一块原样还在；`id` 只有它叫、字还像；源码连同前后文原样还在，都只有一处。靠「原样还在」的，别处还不能多出来一个像它的。
+- **推的**（`likely`）是照样子认出来、没有别的更像的；或一模一样的几个个数没变，按第几个认。
+- **猜的**（`guess`）是一样像的有几个，或只剩文字锚认得出。新位置不记进账里。
+- **没了**（`gone`）。
+
+几条规则：
+
+- 只比两份文字、看改动段没碰到开始标签，**不算**凭据：几张一样的卡片删掉一张，比出来的改动段会滑到隔壁，标签对上的是另一张。
+- 一版一版跟着走时取最差的一档，不会越认越准。
+- 抄了一份、又改了原来那份：锚认到内容没变的那一块，只说是推的。原来那份的字整段换掉了的，和「它没动、旁边新写了一块」写出来一个字不差，照后一种算，仍是准的。
+- 助手写成之后：自己这一条准的、推的记下新位置；别人的只在没碰到、仍是准的、而旧的锚自己已经认不准时才换。
+
+画面要用的函数：`pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
+
+### 网页给出去的那一份，和旁边的文件
+
+网页在隔离框里跑时（等客户端的隔离框，#632），框里的内容由模块答。这里是几块现成的函数，还没有路由用它们。
+
+**记号**（`lib/html/stamp.mjs` 的 `stampPage(文字或 pageOf 的结果)`）：每个开始标签的标签名后面多一个 `data-coda-n="<n>"`，`n` 就是 `pageOf(text).elements[n]` 的编号，点到画面上一样东西凭它找回源文字里的哪一处。
+
+- 只在给出去的那一份里，文件一个字不动；除了这个属性，解析出来的树和原来一样。
+- `<template>`、SVG、MathML 里的也有，脚本照模板画出来的东西带着模板的记号。脚本、样式、注释、`<title>`、`<textarea>` 里的字不碰。
+- 网页自己写了同名属性的，我们的在前，算数。没有编号的标签上网页自己写的去不掉，所以凭记号找回来时要核一下标签名对不对得上 `elements[n].tag`。
+- 这几种标签没有记号，点到时按最近的带记号的祖先算。都是加了会改变画面，或解析器不给编号的：
+  - 一模一样的 `<b>`、`<font>` 这类格式标签没好好闭合、同时开着四个以上的：解析器往后补格式时一样的最多留三个，加了号就会多补几层。
+  - `<select>` 里除了选项的标签：解析器照旧标准丢掉它们，新的浏览器会留下。里面的标签配不上时，整页的格式标签都不加；再往后有 SVG、MathML，或里面写着 `<title>`、`<style>` 这类的，从那里往后都不加。
+
+**旁边的文件**（`lib/html/beside.mjs` 的 `readBeside({ file, path, signal })`）：回答 `{ type, size, body }`，`body` 是边读边给的流，要读完、取消，或让 `signal` 停下；不给的一律回答 `null`，不说为什么。`file` 是网页文件的真实路径（`meta.checkout` 接 `meta.path`），`path` 还没解码。
+
+- 给的：网页所在的文件夹和它下层的样式、脚本、图片、字体（`css js mjs svg png apng jpg jpeg gif webp avif bmp ico woff woff2 ttf otf`），单个不超过 32 MB。
+- 不给的：别的类型（别的网页、JSON、文本、音视频）、文件夹、点开头的名字、文件夹以外的，包括解开链接后在外面的。地址只解码一次，带 `..`、反斜杠、空段、编码过的 `/`、盘符的不给。
+- 核过路径再打开时路上不许有链接，中途换掉也读不到外面。
+- 旁边的文件没有版本记录：看网页的旧版本时，它们是现在的样子。
+
+**就地换**（`lib/html/patch.mjs` 的 `patchOf(before, after)`）：两份网页只差样式块、属性、正文的字时，回答要换的几处；一样是 `[]`；换不了是 `null`，画面整页重来。
+
+- 一处是 `{ n, tag, gap, from, to }`（字，`<style>` 的内容也算）或 `{ n, tag, name, from, to }`（属性，没有是 `null`）。`n` 是 `before` 的编号，两份结构一样，换过以后编号还对得上。`gap` 是第几段字：按带编号的下一层和注释隔开。
+- 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
+- 只有一个样式块不一样时不解析第二份，拖着调用得起。
+
+**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
+
 ### 服务
 
 都在 files 服务下，请求和回答都是 JSON。错误的形状和错误码同第 4 节。
@@ -1009,7 +1070,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 「白板」（`key: 'boards'`） | 按白板格式读写：`read`、`write`，读的流 `image`；对不是白板的文件报 `not_board` | `coda-artifacts_board_<操作或流>` |
 | `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；白板和文档都用它 | `coda-artifacts_artifact_<操作>` |
-| `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 读写 `.md`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
+| `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 - **对象**：工具要一条记录作 `target`。模块 `activate` 时经适配层（`host.tools.records`，Coda 实现里是 `coda.replace`）给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
 - 14 个会话工具（其中 `propose` 是 `artifact@1` 的操作，见第 15 节）均有中文说明，几个协议共用插件的预算（宿主在合计超过 8192 B 时提醒，12288 B 是硬线）。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。协议级的说明不计入工具；操作的说明只留一句话，细节（`item`、`result` 怎么用、不带编号时模块怎么处理）写在技能 `board`、`markdown`，参数和调用示例也见那里。
@@ -1045,6 +1106,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `write` | 否 | `{ file, edits? \| content?, hash?, item?, operation? }` | 写成：`{ written: true, seq, hash, version, operation, item?, inferred?, notice?, anchor?, touchedAnchors?, anchorFailures? }`（`anchorFailures`：正文已经写成，之后挪某条批注的锚出了错或新位置存不上，自己这条和别人的都列 `{ thread, message }`，同时记一行日志；那条的锚照旧）。没写成：`{ written: false, message, hash, failures? }`，依据过期另带 `stale: true`、`basis`、`version`。告知和白板的一样 |
 
 `write` 不能新建文件。整份依据、操作编号、写入归属和下面白板的同一套。
+
+网页的 `anchor`、`touchedAnchors` 里的 `quote` 是开始标签加它的字；认得不准时多一个 `sure`（`likely`、`guess`，见第 10 节「网页的批注锚」）。
 
 - **整份依据**（`docs/runtime.md` 第 3 节；实现在 `runtime.mjs`，判定在 `comments.agentWrite`，与格式无关）：依据是这个会话最近一次完整读到的版本（白板的任何一次 `read`，带不带 `ids` 都算；Markdown 要整份读到，分段的合起来读全才算），或之后核对过依据的写成的版本，取较新的。
   - 从依据到现在有别人（人、别的会话、外部程序；同一会话视图里的人也算别人）产生的版本，整批不写，回答 `stale`，`changeNotice` 从依据起算说明变了什么（第 13 节的形状和截断规则）。分几批改了又改回也算（版本号前进了）。自己会话的版本不算。
@@ -1361,7 +1424,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - **自己改的不算别人的，也抹不掉别人的**：只要基准版本之后有别人的改动就提示，给出每个文档**别人**最近一次的改动（版本、是谁）；读者自己之后又改过（写要带 `ifMatch`，读者看过了别人的改动）不影响，只有自己改过的文档不提示。别的会话的助手读同一个线程时，这个会话的改动对它是别人的。
 - **白板的锚点没有元素编号**（整块白板；一处位置；区域锚点没有 `location.ids`）：没有具体的文档，不提示。区域按「现在碰到哪些元素」算出的元素不算，只看人当初锚在了哪些元素上（`location.ids`）。
 - 锚着哪些文档由格式适配器的可选成员 `anchorPaths(thread)` 给（`formats/index.mjs`，白板：`location.ids` 里合法的元素编号 → `elements/<id>`；没有这个成员的适配器没有锚点提示）。
-- **比整个文档细的锚**由可选成员 `anchorTouched(location, before, after)` 判断（没有的格式按文档判断，白板就是）。Markdown 锚在一段文字上的批注：从基准版本起一版一版地走，锚跟着走（自己的改动也走），别人的改动碰到了那段才算；那段被删掉之后又出现也算。整份的批注任何改动都算。交出时的锚记在那一轮上（`rounds[].location`）。某一版的内容读不出来时退回按文档判断。
+- **比整个文档细的锚**由可选成员 `anchorTouched(location, before, after)` 判断（没有的格式按文档判断，白板就是）。Markdown 锚在一段文字上的批注：从基准版本起一版一版地走，锚跟着走（自己的改动也走），别人的改动碰到了那段才算；那段被删掉之后又出现也算。整份的批注任何改动都算。网页锚在元素上的同样一版一版走，改到元素里面、或认得不准了才算；脚本画出来的不知道出自哪段源码，按整份算。交出时的锚记在那一轮上（`rounds[].location`）。某一版的内容读不出来时退回按文档判断。
 - 锚点提示和改动告知互不依赖：读线程只可能有锚点提示（不动读取位置）；写可能两样都有。
 
 **样例**（上面那条的 `anchorNotice`）：
