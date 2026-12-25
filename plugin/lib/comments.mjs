@@ -493,13 +493,15 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     }
   }
   async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId }, held, born) {
-    const meta = await readMeta(state, id);
+    let meta;
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
-    // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。
+    // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
+    // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
     await enqueue(id, async () => {
+      meta = await readMeta(state, id);
       if (legacy) {
         ids = asked;
         before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板

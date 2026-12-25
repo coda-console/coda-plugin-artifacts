@@ -1,6 +1,9 @@
 // 条目（线程的一轮交办，plugin/lib/items.mjs）：编号、状态机的纯函数，交出时开一轮（批注存储），视图看到的线程形状不变。
 // 写入归属、回报结果、关闭兜底的测试接在后面（同一个文件）。docs/module-api.md 第 10 节「条目」。
 import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { chmodSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -212,6 +215,35 @@ test('「全部发给助手」连点两下，中间助手开工写了一笔：�
   assert.equal(env.mock.told.length, 1);
   assert.deepEqual(results.map((one) => one.value?.items), [[`${thread.id}#1`], [`${thread.id}#1`]]);
   assert.deepEqual((await env.comments.items(env.id)).items.map((one) => [one.item, one.state]), [[`${thread.id}#1`, 'processing']]);
+});
+
+test('「全部发给助手」连点两下，后一次连文件信息都读得慢：照样等前一次的结果，不说队列是空的', async (t) => {
+  const env = await baselineEnv(t);
+  const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
+  await env.comments.enqueue(env.id, { threads: [thread.id], session: 's1' });
+  // 后一次读 meta.json 时卡住，最多等到前一次做完。现在读批注按点的先后排队，前一次的落账排在它后面，等不到，到时放行。
+  const who = new AsyncLocalStorage();
+  const read = fsp.readFile;
+  let early;
+  let held = false;
+  fsp.readFile = async (path, ...rest) => {
+    if (who.getStore() === 'late' && !held && String(path).endsWith('meta.json')) {
+      held = true;
+      await Promise.race([early, sleep(500)]);
+    }
+    return read(path, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fsp.readFile = read;
+    syncBuiltinESMExports();
+  });
+  const once = () => env.comments.handout(env.id, { session: 's1' });
+  early = who.run('early', once);
+  const results = await Promise.allSettled([early, who.run('late', once)]);
+  assert.ok(held, '后一次没读到 meta.json，这个用例什么都没摆出来');
+  assert.deepEqual(results.map((one) => one.value?.items ?? one.reason?.message), [[`${thread.id}#1`], [`${thread.id}#1`]]);
+  assert.equal(env.mock.told.length, 1);
 });
 
 test('前一封还在路上、人又说了一句再点：是另一次交出，新的那句要发到', async (t) => {
