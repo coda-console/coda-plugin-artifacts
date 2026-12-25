@@ -105,7 +105,9 @@ export function steps(h) {
         await run(`void ${DESK}.old.show(1)`);
         await until('看旧版本时不画', none);
         await until('问的时候说是旧版本', async () => (await ask(name)).old);
-        assert.equal((await point(name, '带上孩子', '看这里')).views[0].old, true);
+        const dark = await point(name, '带上孩子', '看这里');
+        assert.deepEqual([dark.shown, dark.views[0].old], [false, true]);
+        assert.match(dark.message, /^没亮：人在看旧版本/);
         await run(`void ${DESK}.old.now()`);
         await until('回来又亮', async () => (await drawn()).rings === 1);
         const other = await h.disk(name);
