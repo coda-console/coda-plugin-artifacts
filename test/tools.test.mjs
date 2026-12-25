@@ -35,6 +35,26 @@ test('没有调用的会话就拒绝（no_session）；文件按调用会话的�
   await assert.rejects(call('read', { file: 'board.board.json' }, 's-unknown'), { code: 'unavailable' });
 });
 
+// 清单里不写 minLength、minimum（省会话工具的字节）：空的编号、不像样的版本号由模块自己拦，什么也不写。
+test('空的文件、编号、文字和不像样的版本号，模块自己拒绝', async (t) => {
+  const { call, comments, buffer, id } = await start(t);
+  const file = 'board.board.json';
+  const thread = await comments.create(id, { anchor: '#wb-e3', label: 'Shape', location: { ids: ['e3'] }, text: '看看' });
+  const before = [(await comments.list(id)).rev, (await buffer.snapshot(id)).version];
+  const bad = [
+    ['read', { file: '' }], ['write', { file: '', writes: [] }], ['write', { file, writes: [{ op: 'delete', path: 'elements/e3' }], item: '' }],
+    ['threads', { file: '' }], ['thread', { file, thread: '' }], ['reply', { file, thread: '', text: '好' }], ['reply', { file, thread: thread.id, text: '' }], ['resolve', { file, thread: '' }],
+    ['versions', { file: '' }], ['version', { file, version: 0 }], ['version', { file, version: -1 }], ['compare', { file, from: 0, to: 0 }],
+    ['propose', { file: '', at: 'e3' }],
+  ];
+  for (const [name, input] of bad) await assert.rejects(call(name, input), (error) => ['invalid', 'not_board', 'not_found'].includes(error.code), `${name} ${JSON.stringify(input)}`);
+  // 恢复先核对 current：对不上照常回答没恢复。
+  const { version } = await buffer.snapshot(id);
+  assert.equal((await call('restore', { file, version: 1, current: -1 })).restored, false);
+  await assert.rejects(call('restore', { file, version: 0, current: version }), { code: 'not_found' });
+  assert.deepEqual([(await comments.list(id)).rev, (await buffer.snapshot(id)).version], before);
+});
+
 test('读：元素摘要（编号、类型、文字、位置、大小、连线、hash）、board/meta 的 hash；给 ids 时另回完整元素', async (t) => {
   const { call, buffer, id } = await start(t);
   await buffer.write(id, [{ op: 'update', path: 'elements/e6', patch: { label: '读写\n文件' } }], { actor: 'person' });
