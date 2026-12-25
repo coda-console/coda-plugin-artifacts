@@ -916,8 +916,7 @@ export async function boardChromeSteps(harness) {
       const count = () => ev(`document.querySelectorAll('#root [data-wb-id]').length`);
       const note = () => ev(`(() => { const node = document.querySelector('#root .wb-el.wb-shape') ?? [...document.querySelectorAll('#root .wb-el')].find((one) => !/wb-(container|frame|connector|arrow|text)/.test(one.className)); const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, W: innerWidth, H: innerHeight }; })()`);
       // 绕着它的中心放大到四边都出画面。
-      let zoomed = 0;
-      for (; zoomed < 40; zoomed += 1) {
+      for (let n = 0; n < 40; n += 1) {
         const r = await note();
         if (r.x < -20 && r.y < 20 && r.x + r.w > r.W + 20 && r.y + r.h > r.H - 20) break;
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.min(Math.max(r.x + r.w / 2, 1), r.W - 1), y: Math.min(Math.max(r.y + r.h / 2, 1), r.H - 1), deltaX: 0, deltaY: -60, modifiers: 2 }, viewInput());
@@ -947,8 +946,9 @@ export async function boardChromeSteps(harness) {
       must((await count()) === before, `点一下就少了东西（原来 ${before} 样）`, await count());
       await until('又选中了', () => tools.has('.ca-chrome .cc-pop [data-id="delete"]'));
       await h.escape();
-      for (let n = 0; n < zoomed; n += 1) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: r.W / 2, y: r.H / 2, deltaX: 0, deltaY: 60, modifiers: 2 }, viewInput());
-      await sleep(300);
+      // 镜头还回打开时的样子。照放大的格数缩回去会缩过头：放到最大以后那几格没放大，却照样数了。
+      await ev(`for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
+      await reloadView();
       return `「删除」弹在指尖下面（${Math.round(spot.x)}, ${Math.round(spot.y)}），东西还是 ${before} 样`;
     });
   }
