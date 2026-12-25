@@ -657,8 +657,8 @@ export async function boardChromeSteps(harness) {
       await until('藏起来了', () => away(h), 2000);
       await sleep(900);
       must(await away(h), '手指还按着就回来了', null);
+      const released = Date.now(); // 抬手之前就记：机器忙时回执晚到，从回执算起会显得回来得太早
       await h.touch('touchEnd', []);
-      const released = Date.now();
       await until('回来了', async () => !(await away(h)), 3000);
       const waited = Date.now() - released;
       must(waited >= 450, `回来得太早（${waited} 毫秒）`, null);
