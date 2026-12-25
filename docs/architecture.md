@@ -142,12 +142,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
-| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，9 个 |
+| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，11 个 |
 | `coda-artifacts/text@1` | `.md` 读写 `read`、`write` | 「文档」（`key: 'texts'`） | `coda-artifacts_text_*`，2 个 |
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的两个技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- 几个协议共用整个插件的**会话工具预算**。16 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的两个技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化

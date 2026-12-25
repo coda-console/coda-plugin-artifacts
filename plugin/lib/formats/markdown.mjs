@@ -263,6 +263,26 @@ export const markdownFormat = Object.freeze({
     return { touched: touches(hunks, found), location: moved ? { ...location, text: moved.anchor } : location };
   },
   anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
+  /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */
+  focusForAgent({ seeing, selected }, documents) {
+    const text = documents && body(documents);
+    const answer = {};
+    const { from, to } = seeing ?? {};
+    if (Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to >= from) {
+      const outline = typeof text === 'string' ? headings(text) : null;
+      const heading = outline ? nameOf(outline, Math.min(from, outline.at.length) - 1) : '';
+      answer.seeing = { from, to, ...(heading ? { heading } : {}) };
+    }
+    if (isAnchor(selected?.text)) {
+      const found = typeof text === 'string' ? locate(text, selected.text) : null;
+      answer.selected = {
+        quote: brief(selected.text),
+        ...(found ? { from: lineAt(text, found.start), to: lineAt(text, Math.max(found.start, found.end - 1)) } : {}),
+        ...(typeof text === 'string' ? { where: where(text, selected.text) } : {}),
+      };
+    }
+    return answer;
+  },
   describeAnchor(thread, documents) {
     const text = body(documents) ?? '';
     return isAnchor(thread.location?.text) ? where(text, thread.location.text) : `整份文档（共 ${lines(text).length} 行）`;

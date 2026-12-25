@@ -108,7 +108,7 @@
         "status": { "type": "object", "properties": {}, "additionalProperties": false },
         "resource": { "columns": ["name"], "symbol": "text.bubble" },
         "permissions": {
-          "use": { "title": "读写会话工作目录里文件的批注和版本", "sessions": true, "operations": ["threads", "thread", "reply", "resolve", "versions", "version", "compare", "restore", "propose"] }
+          "use": { "title": "读写会话工作目录里文件的批注和版本", "sessions": true, "operations": ["threads", "thread", "reply", "resolve", "versions", "version", "compare", "restore", "propose", "focus", "point"] }
         },
         "operations": {
           "threads": {
@@ -240,6 +240,31 @@
               "additionalProperties": false
             },
             "result": { "type": "object" }
+          },
+          "focus": {
+            "description": "人说「这个」却没指明时先问：开着哪些文件、看着哪、选着什么、多久前动的。",
+            "input": {
+              "type": "object",
+              "properties": { "file": { "type": "string" } },
+              "additionalProperties": false
+            },
+            "result": { "type": "object" },
+            "safe": true
+          },
+          "point": {
+            "description": "拿不准是不是这处、改了几处要人看时，在人的画面上亮出 at（同 propose），say 是一小句；at 给 [] 收掉。",
+            "input": {
+              "type": "object",
+              "properties": {
+                "file": { "type": "string" },
+                "at": { "type": ["string", "array"] },
+                "say": { "type": "string" }
+              },
+              "required": ["file", "at"],
+              "additionalProperties": false
+            },
+            "result": { "type": "object" },
+            "idempotent": true
           }
         }
       },

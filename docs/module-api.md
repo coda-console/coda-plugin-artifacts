@@ -151,7 +151,9 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 改动先在内存里生效，停手约 300 毫秒后写回文件（第 6 节）。
 
-### `GET /files/<编号>/events?since=<序号>&epoch=<纪元>`
+### `GET /files/<编号>/events?since=<序号>&epoch=<纪元>&view=<画面>`
+
+`view` 可以不带：它只说这条流是哪个画面的，给焦点用（第 16 节）。
 
 事件流：`application/x-ndjson`，一行一个 JSON 对象。**事件流永远不带快照**，快照只经 `GET /snapshot` 取。
 
@@ -1009,11 +1011,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 协议 | 记录 | 管什么 | 会话里的工具 |
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 「白板」（`key: 'boards'`） | 按白板格式读写：`read`、`write`，读的流 `image`；对不是白板的文件报 `not_board` | `coda-artifacts_board_<操作或流>` |
-| `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`）；白板和文档都用它 | `coda-artifacts_artifact_<操作>` |
+| `coda-artifacts/artifact@1` | 「批注与版本」（`key: 'artifacts'`） | 与文件格式无关的批注线程（`threads`、`thread`、`reply`、`resolve`）和版本（`versions`、`version`、`compare`、`restore`），另有面板 `propose`、焦点 `focus` 和 `point`；白板和文档都用它 | `coda-artifacts_artifact_<操作>` |
 | `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 读写 `.md`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 - **对象**：工具要一条记录作 `target`。模块 `activate` 时经适配层（`host.tools.records`，Coda 实现里是 `coda.replace`）给每个协议登记恰好一条记录（上表），会话省略 `target` 就取本机这个插件持有的那一条。用到 definition resource，所以 `engines.coda` 是 15。
-- 14 个会话工具（其中 `propose` 是 `artifact@1` 的操作，见第 15 节）均有中文说明，几个协议共用插件的预算（宿主在合计超过 8192 B 时提醒，12288 B 是硬线）。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。协议级的说明不计入工具；操作的说明只留一句话，细节（`item`、`result` 怎么用、不带编号时模块怎么处理）写在技能 `board`、`markdown`，参数和调用示例也见那里。
+- 16 个会话工具（其中 `propose` 是 `artifact@1` 的操作，见第 15 节；`focus`、`point` 见第 16 节）均有中文说明，几个协议共用插件的预算（宿主在合计超过 8192 B 时提醒，12288 B 是硬线）。以项目检查中的 `coda plugin check plugin` 为准，它按实际宿主补全工具定义后统计。协议级的说明不计入工具；操作的说明只留一句话，细节（`item`、`result` 怎么用、不带编号时模块怎么处理）写在技能 `board`、`markdown`，参数和调用示例也见那里。
 - **调用的会话**：适配层（`lib/host/coda.mjs`）取 `ctx.caller.parent`，要求 `kind` 为 `coda/thread@1`，交给工具实现的是 `call.session`（不是会话时为 null，工具拒绝：`no_session`）。
   - 依据：`plugin.d.mts` 说 `parent` 是直接调用方（例如发起调用的会话），由发起的后端转述、接收方核对不了；研究记忆插件（`memory`）也这样认会话。
   - 没有 `parent`（不是会话调的），就报 `no_session`，不读写任何东西。
@@ -1601,3 +1603,29 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ```
 
 提交的 `writes` 用它算出的结果经 `diffWrites` 得到，不直接交 `compute` 的原样回答。
+
+## 16. 焦点
+
+人正看着哪、选着什么（助手用 `artifact@1` 的 `focus` 问），和助手在人的画面上指着的几处（`point`）。实现在 `lib/focus.mjs`，**全在内存，什么都不写盘**：模块重启就没了，画面重连后重报。
+
+### 路由和事件
+
+| 路由 | 请求体 | 回答 |
+| --- | --- | --- |
+| `GET /files/<编号>/events?…&view=<画面>` | — | 事件流照旧。`view` 是画面自己起的编号（字母、数字、`_`、`-`，最长 64），在回答之前就登记。同一个画面可以同时有几条流，全断了才算断开。不带它的（旧版插件留下的页面）照常收事件，只是焦点不认识它 |
+| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }` | `{ rev }`。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`old`：正看着旧版本（`version` 是哪一版）；`trying`：正套着哪块面板的效果。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字 |
+| 同上 | `{ view, n, gone: true }` | 人关掉、换文件：当场不算了 |
+| `GET /files/<编号>/focus` | — | `{ rev, point }`。`point`：`{ id, session, over, say, spots: [{ anchor, label, location }] }`，没有为 null；`over` 表示顶掉过别的会话指的；一处的三个键照批注线程 |
+| `POST /files/<编号>/focus/clear` | `{ point }` | `{ rev }`。人收掉；编号对不上就不动 |
+
+变了只推 `{ type: 'focus', rev }`，画面再去取：事件在重连后会补发，带着内容推的话，收掉的会又亮起来。
+
+### 什么时候没
+
+- **人的焦点**：画面断开留 5 分钟，标 `away`；说了 `gone` 的当场没。`ago` 从 `idle` 换算，重连后重报、切到后台都不算动过。
+- **助手指的**，满足一条就收：人在任一个画面收掉；助手用 `at: []` 收掉自己指的；后指的顶掉（不回来）；哪一处的内容被改了收掉哪一处，谁改的都算，一处不剩就整个没（`spotAfter`：适配器的 `anchorPaths` 说在哪个文档，`anchorTouched` 说碰没碰到，没碰到的跟着挪）；最后一个画面断开满 10 秒；在人眼前亮满 30 分钟（页面不在眼前、在看旧版本、正套着效果时没画出来，不算）。
+
+### 工具
+
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）。看着旧版本的按那一版说。
+- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错。断开不到 10 秒的画面算开着（多半在重连）。

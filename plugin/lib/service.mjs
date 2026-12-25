@@ -4,7 +4,10 @@
 //   POST /files/<编号>/write       { writes, session?, origin?, writeId? } → 回执（操作者记为 person；writeId 重复时不再执行，交回原来的回执，见 docs/module-api.md 第 3 节）
 //   POST /files/<编号>/commit      { session, basis, operation, proposal?, inputs?, writes } → 提交的回执（记为 person；依据对不上 409 stale，带 current）
 //   GET  /files/<编号>/operations/<操作编号>   那次提交的回执，没有为 404
-//   GET  /files/<编号>/events?since=<序号>&epoch=<纪元>   事件流，按行输出 JSON：不带快照，先发 ping，续不上发 reset
+//   GET  /files/<编号>/events?since=<序号>&epoch=<纪元>&view=<画面>   事件流，按行输出 JSON：不带快照，先发 ping，续不上发 reset；view 说是哪个画面（focus.mjs），可以不带
+//   GET  /files/<编号>/focus       { rev, point }：助手正指着的几处，没有为 null；变了时事件流里推 { type: 'focus', rev }
+//   POST /files/<编号>/focus       { view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? } 或 { view, n, gone: true } → { rev }：这个画面正看着哪、选着什么
+//   POST /files/<编号>/focus/clear { point } → { rev }：人收掉助手指着的
 //   GET  /files/<编号>/comments    { rev, threads }：批注线程
 //   GET  /files/<编号>/proposals   { rev, proposals }：助手给的可调面板；有增减、被采纳、报了问题时事件流里推 { type: 'proposals', rev }
 //   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version }] }：这块面板的全部采纳，取自版本记录
@@ -32,6 +35,7 @@ import { documentHash } from './buffer.mjs';
 import { createCards } from './cards.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
+import { focusFor } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { formatNamed } from './formats/index.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
@@ -82,7 +86,8 @@ export function flushScheduler(ping) {
   };
 }
 
-function events(buffer, id, url, signal) {
+/** `leave`：这条流断了时叫一声（焦点据此知道画面还在不在）。 */
+function events(buffer, id, url, signal, leave) {
   const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
   const epoch = url.searchParams.get('epoch') ?? undefined;
   const encoder = new TextEncoder();
@@ -94,6 +99,7 @@ function events(buffer, id, url, signal) {
     stopped = true;
     flush?.stop();
     disconnect();
+    leave();
     signal.removeEventListener('abort', abort);
   };
   const stream = new ReadableStream({
@@ -119,9 +125,14 @@ function events(buffer, id, url, signal) {
         stop();
         controller.error(signal.reason);
       };
-      if (signal.aborted) return controller.error(signal.reason);
+      if (signal.aborted) return abort();
       signal.addEventListener('abort', abort, { once: true });
-      disconnect = await buffer.connect(id, { since, epoch }, client);
+      try {
+        disconnect = await buffer.connect(id, { since, epoch }, client);
+      } catch (error) {
+        stop();
+        throw error;
+      }
       if (stopped) disconnect(); // 连接期间已取消、断开或结束：订阅没人再解除，这里解除
     },
     cancel: stop,
@@ -240,7 +251,7 @@ async function viewSeen(seen, state, id, { session, version }) {
 }
 
 /** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。 */
-export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state) } = {}) {
+export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer) } = {}) {
   const runtime = runtimeFor(buffer, state);
   const cards = createCards({ state });
   const pages = createPages({ buffer, state, cards });
@@ -266,6 +277,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
       }
+      if (files === 'files' && action === 'focus' && rest.length === 1 && rest[0] === 'clear' && request.method === 'POST') return json(focus.clear(id, (await readBody(request)).point));
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'seen' && request.method === 'POST') return json(await proposals.see(id, decodeURIComponent(rest[0])));
@@ -278,6 +290,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         if (request.method === 'POST' && action === 'write') {
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
+        }
+        if (action === 'focus' && ['GET', 'POST'].includes(request.method)) {
+          await readMeta(state, id); // 核对编号：别给没有的文件记一份
+          return json(request.method === 'GET' ? focus.current(id) : focus.report(id, await readBody(request)));
         }
         if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
         if (request.method === 'GET' && action === 'proposals') return json(await proposals.list(id));
@@ -292,7 +308,8 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         }
         if (request.method === 'GET' && action === 'events') {
           await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
-          return events(buffer, id, url, signal);
+          const view = url.searchParams.get('view');
+          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view));
         }
       }
       throw new BufferError('not_found', '没有这个地址');
