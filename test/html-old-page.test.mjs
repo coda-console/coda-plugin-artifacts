@@ -262,7 +262,7 @@ test('一直留着的那一句：只说最要紧的，过去了露出下一句�
   const state = (more) => ({ how: 'running', running: true, behind: false, silent: false, missing: 0, trial: 'none', ...more });
   let again = 0;
   const say = (more, touch = false) => { const notes = notesOf(state(more), { touch, again: () => { again += 1; } }); notices.put('stopped', notes.stopped); return notes; };
-  assert.equal(say({ missing: 3 }).missing, '3 样网上的素材没载入');
+  assert.deepEqual([3, 1, 0].map((missing) => say({ missing }).missing), ['3 样网上的素材没载入', '1 样网上的素材没载入', null]);
   notices.put('compare', { text: '改了样式 1 处' });
   const { stopped } = say({ how: 'held', running: false, missing: 3 });
   assert.equal(stopped.act.label, '仍要运行');
