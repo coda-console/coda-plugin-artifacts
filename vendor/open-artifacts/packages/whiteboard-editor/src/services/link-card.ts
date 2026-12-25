@@ -19,6 +19,7 @@
  */
 
 import { elementAnchor, elementAnchorId, isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { toast } from '@openartifactsai/ui';
 import { followHref, linkFolder, LINK_PLACE_MISSING_MESSAGE, writeClipboardText } from '@openartifactsai/editor-kit';
 import { boardLinkElement, boardLinkTarget } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
@@ -98,12 +99,15 @@ function pointerTaken(): boolean {
 /** Hands a link that leaves the board to the host (the web's browser, Coda, another file). */
 function follow(target: string): void {
   const links = maybeSession()?.links;
-  followHref(target, { links, dir: linkFolder(links), here: goToFragment });
+  followHref(target, { links, dir: linkFolder(links), say, here: goToFragment });
 }
+
+// `toast.add` 不能在载入时取：点的时候再问。
+const say = (message: { title: string; description?: string }): void => void toast.add(message);
 
 /** 批注里的链接：相对路径从工作目录根算起。 */
 export function followFromComment(href: string): void {
-  followHref(href, { links: maybeSession()?.links, dir: '', here: goToFragment });
+  followHref(href, { links: maybeSession()?.links, dir: '', say, here: goToFragment });
 }
 
 /**

@@ -92,9 +92,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (line === undefined) toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
     else sheet.read(line);
   };
+  const say = (message: { title: string; description?: string }): void => void toast.add(message);
   /** 点了链接。`shown`：点的那一份不是眼前的正文时（旧版本），它画在哪、写着什么。 */
   const openLink = (href: string, shown?: { sheet: Pick<Sheet, 'read'>; text: string }): void =>
-    followHref(href, { links, dir, here: (place) => goTo(place, shown?.sheet ?? sheets[mode], shown?.text ?? now()) });
+    followHref(href, { links, dir, say, here: (place) => goTo(place, shown?.sheet ?? sheets[mode], shown?.text ?? now()) });
   const preview = createPreview(page, text.tools, openLink, dir);
   page.append(over);
 
@@ -358,7 +359,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       panels: () => panels,
       borrow,
       // 批注里的相对路径从工作目录根算起。
-      openLink: (href) => followHref(href, { links, dir: '', here: (place) => goTo(place, sheets[mode], now()) }),
+      openLink: (href) => followHref(href, { links, dir: '', say, here: (place) => goTo(place, sheets[mode], now()) }),
     });
   }
   const host = proposals?.text;

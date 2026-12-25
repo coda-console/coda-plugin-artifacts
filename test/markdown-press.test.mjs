@@ -81,7 +81,9 @@ test('标题点开挑一级；链接点开填网址，已经是链接的能打�
     return [value, acts.map(({ label }) => label)];
   };
   assert.deepEqual(at('[甲¦](https://a.com)'), ['https://a.com', ['打开', '去掉链接']]);
-  assert.deepEqual(at('[甲¦](./b.md)'), ['./b.md', ['去掉链接']]);
+  assert.deepEqual(at('[甲¦](./b.md)'), ['./b.md', ['打开', '去掉链接']]);
+  // 认不出是什么链接的不摆「打开」。
+  assert.deepEqual(at('[甲¦](ftp://a.com)'), ['ftp://a.com', ['去掉链接']]);
   assert.deepEqual(at('https://a.c¦om'), ['https://a.com', ['打开']]);
   assert.deepEqual(at('‹mailto:me@a.com›'), ['mailto:me@a.com', ['打开']]);
   assert.equal(opened(made(facts('‹# 甲\n### 乙›')).bottom.groups, 'heading')[0][0].value, null);

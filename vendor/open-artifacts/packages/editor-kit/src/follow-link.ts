@@ -1,11 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 点了正文、白板或批注里的链接：按写法认（protocol 的 link-target），本页里的 `#…` 交给编辑器自己滚，别的交给宿主的 links 能力去开。
- * 打不开、要对人说一句的，都用同一条提示。
+ * 打不开、要对人说一句的，都用同一条提示。提示由调用方弹（`say`）：本入口不带界面库。
  */
 import { followLink, folderOf, parseLink } from '@openartifactsai/protocol';
 import type { LinksCapability } from '@openartifactsai/runtime';
-import { toast } from '@openartifactsai/ui';
 
 export const LINK_OPEN_FAILED_TITLE = '打不开这个链接';
 /** 链接带的那一处（标题、行、元素）没有了。 */
@@ -17,16 +16,15 @@ export interface LinkPlace {
   dir: string;
   /** 滚到开着的文件里的一处（`#` 之后那段）。 */
   here(fragment: string): void;
+  /** 对人说一句。 */
+  say(message: { title: string; description?: string }): void;
 }
 
 /** 开着的文件所在的文件夹。 */
 export const linkFolder = (links: LinksCapability | null | undefined): string => folderOf(links?.path ?? '');
 
-const failed = (description: string): void => {
-  toast.add({ title: LINK_OPEN_FAILED_TITLE, description });
-};
-
-export function followHref(href: string, { links, dir, here }: LinkPlace): void {
+export function followHref(href: string, { links, dir, here, say }: LinkPlace): void {
+  const failed = (description: string): void => say({ title: LINK_OPEN_FAILED_TITLE, description });
   const parsed = parseLink(href);
   if (parsed?.kind === 'anchor') return here(parsed.fragment);
   const target = followLink(href, dir);
@@ -35,7 +33,7 @@ export function followHref(href: string, { links, dir, here }: LinkPlace): void 
   links.open(target).then(
     (done) => {
       if (done?.here !== undefined) here(done.here);
-      if (done?.notice !== undefined) toast.add({ title: done.notice });
+      if (done?.notice !== undefined) say({ title: done.notice });
     },
     (error: unknown) => failed(error instanceof Error ? error.message : String(error)),
   );

@@ -5,7 +5,8 @@ import { editorSource } from './support/editor.mjs';
 import { random } from './support/random.mjs';
 
 const load = editorSource({
-  'editor-kit/src/index': 'export const wheelZooms = () => false;',
+  'editor-kit/src/index': "export const wheelZooms = () => false; export const LINK_PLACE_MISSING_MESSAGE = '没找到那一处';",
+  'whiteboard-editor/src/services/session': 'export const maybeSession = () => undefined;',
   'whiteboard-editor/src/tools/pen-input': "export const useLastInput = { getState: () => ({ kind: 'mouse' }) }; export const isTouchScreenPen = () => false;",
   'whiteboard-editor/src/services/palm-rejection': 'export const penOrPalmDown = () => false;',
   'whiteboard-editor/src/services/shell': 'export const onShellCommand = () => () => {};',
