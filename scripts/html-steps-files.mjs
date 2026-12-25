@@ -350,6 +350,7 @@ export function steps(h) {
         await pointAt();
         await choose('h1', 0, WORDS);
         await say('写到一半的话', null);
+        await run(`void ${store}.setDraft(null)`); // 收起来，字留着
         await run(`void ${DESK}.pointing.point(false)`);
         let release;
         let held = 0;
