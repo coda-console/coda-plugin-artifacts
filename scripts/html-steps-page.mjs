@@ -251,11 +251,18 @@ export function steps(h) {
         const still = "[...document.querySelector('.hp-page').querySelectorAll('*')].find((node) => node.shadowRoot?.textContent.includes('周末去露营'))?.shadowRoot";
         await until('静态的样子', () => run(`Boolean(${still})`));
         const spot = (selector, fx = 0.5) => run(`(() => { const r = ${still}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width * ${fx}, y: r.y + r.height / 2 }; })()`);
-        const tap = async (...where) => h.act({ type: 'click', ...(await spot(...where)) });
+        const box = `${still}.querySelector('ca-scroll')`;
+        /** 惯性停了：照页面自己的钟，一阵没再滚。 */
+        const calm = () => run(`new Promise((done) => { let [top, at] = [${box}.scrollTop, performance.now()]; const look = () => { const now = performance.now(); if (${box}.scrollTop !== top) [top, at] = [${box}.scrollTop, now]; if (now - at > 300) done(true); else requestAnimationFrame(look); }; look(); })`);
+        const tap = async (selector) => { // 惯性有时滚得远，先带回眼前
+          await run(`void ${still}.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center' })`);
+          await calm();
+          await h.act({ type: 'click', ...(await spot(selector)) });
+        };
         const swipe = async () => {
           await h.act({ type: 'pan', x: 200, y: 520, by: 60 });
           await until('划了就藏', async () => (await look()) === '0', 1500);
-          await h.sleep(300);
+          await calm();
         };
         await swipe();
         await h.sleep(1200);
@@ -265,13 +272,23 @@ export function steps(h) {
         await swipe();
         await tap('#cta');
         await until('按钮在这里点不动，也是空处', async () => (await look()) === '1', 1500);
-        await run(`void ${still}.querySelector('#map').scrollIntoView({ block: 'center' })`);
         await swipe();
         const before = h.net.opened.length;
         await tap('#map');
         await until('链接交出去了', () => h.net.opened.length > before);
         await h.sleep(500);
         assert.equal(await look(), '0', '点链接不出来');
+        // 还在滚的时候按一下是刹车，不算点空处
+        await run(`${box}.scrollTo(0, 0)`);
+        const beside = await spot('h1');
+        await run(`(() => { const box = ${box}; let left = 90; const go = () => { box.scrollTop += 1; if ((left -= 1) > 0) requestAnimationFrame(go); }; go(); })()`);
+        await h.sleep(200);
+        await h.act({ type: 'click', ...beside });
+        await h.sleep(500);
+        assert.equal(await look(), '0', '惯性没停时按一下不出来');
+        await calm();
+        await tap('h1');
+        await until('停了再点就出来', async () => (await look()) === '1', 1500);
         h.net.frames = 'yes';
         await h.visit('first.html');
       },

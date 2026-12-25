@@ -12,14 +12,18 @@ export const UNSURE_MS = 1000;
 /** 收网页里的动静。`pointing`：在指的时候点按归指的那一处，不拿来叫四角；iPhone 上划照样藏，Mac 上滚网页是在找要指的，不让开。 */
 export function hearFingers(chrome: { motion: { swiped(): void; tapped(): void }; toggleTucked?(): void }, pointing: () => boolean, touch: boolean): { hear(message: InsideSays): void; stop(): void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let finger = false;
   const tapped = (): void => {
     if (!pointing()) chrome.motion.tapped();
   };
   return {
     hear(message) {
       if (message.kind === 'tuck') chrome.toggleTucked?.();
+      // iPhone 上只认手指划的：接着键盘、触控板滚的，在网页里打字带着滚的，都不拿来藏四角。
+      if (message.kind === 'swiped' && touch && !finger) return;
       if (!/^(?:ready|down|swiped|pressed|pointed|mark)$/.test(message.kind)) return;
       clearTimeout(timer);
+      finger = message.kind === 'down';
       if (message.kind === 'swiped' && (touch || !pointing())) chrome.motion.swiped();
       if (message.kind !== 'pressed') return;
       if (message.on === 'empty') tapped();

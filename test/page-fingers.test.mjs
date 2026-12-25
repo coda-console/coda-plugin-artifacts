@@ -50,13 +50,26 @@ test('说不准的：一秒里没再碰才出来；又按下、划了、点了�
 test('在指的时候：划照样藏，点按不拿来叫四角；等的那一秒里开始指了也不叫', (t) => {
   const w = world(t);
   w.state.pointing = true;
-  w.hear('down', EMPTY, 'swiped');
+  w.hear('down', EMPTY, 'down', 'swiped');
   assert.equal(w.take(), '藏');
   w.state.pointing = false;
   w.hear('down', UNSURE);
   w.state.pointing = true;
   w.pass(5000);
   assert.equal(w.take(), '');
+});
+
+test('iPhone：不是手指划的不算（接着键盘、触控板滚的），也不打断等着的那一秒', (t) => {
+  const w = world(t);
+  w.hear('swiped');
+  assert.equal(w.take(), '');
+  w.hear('down', 'swiped', 'swiped');
+  assert.equal(w.take(), '藏', '一次手势一回');
+  w.hear('down', OTHER, 'swiped');
+  assert.equal(w.take(), '');
+  w.hear('down', UNSURE, 'swiped');
+  w.pass(UNSURE_MS);
+  assert.equal(w.take(), '出');
 });
 
 test('Mac：滚了、点进输入框就让开；在指的时候滚是在找要指的，不让开；⌘\\ 什么时候都转', (t) => {
@@ -88,7 +101,7 @@ test('随便点随便划：和逐毫秒数的笨办法一样', (t) => {
   const w = world(t);
   for (let seed = 1; seed <= 60; seed += 1) {
     const { next } = random(seed);
-    let [clock, touched, waiting] = [0, 0, false];
+    let [clock, touched, waiting, finger] = [0, 0, false, false];
     const want = [];
     w.take();
     for (let i = 0; i < 40; i += 1) {
@@ -100,7 +113,8 @@ test('随便点随便划：和逐毫秒数的笨办法一样', (t) => {
       w.pass(wait);
       const what = ['down', 'swiped', EMPTY, UNSURE, OTHER][Math.floor(next() * 5)];
       w.hear(what);
-      [touched, waiting] = [clock, what === UNSURE];
+      if (what === 'swiped' && !finger) continue;
+      [touched, waiting, finger] = [clock, what === UNSURE, what === 'down'];
       if (what === 'swiped') want.push('藏');
       if (what === EMPTY) want.push('出');
     }
