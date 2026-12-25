@@ -636,7 +636,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 网页的批注锚
 
-`location` 是 `{ text, element }`（`lib/html/anchor.mjs`，视图和模块同一份），JSON 合起来不超过 4096 字。`text` 是文字锚（同 Markdown），指着整个元素的源码，或选中的那几个字；`element` 记着元素：
+`location` 是 `{ text, element, view? }`（`lib/html/anchor.mjs`，视图和模块同一份），JSON 合起来不超过 4096 字。`text` 是文字锚（同 Markdown），指着整个元素的源码，或选中的那几个字；`element` 记着元素：
 
 | 键 | 内容 |
 | --- | --- |
@@ -648,8 +648,29 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `same` | 一模一样、按记下的分不开的：`[有几个, 我是第几个]` |
 | `near` | `[和 frame 那一块像的, 和它自己像的]` 别处各有几个：以后多出来一个，就可能是抄了一份又改了原来那份 |
 | `kids`、`kin` | 直接装着的头两个、末两个元素的指纹；外面有和它一样的开始标签、或只装着它的同名的壳时，外面各层的指纹 |
-| `part`、`seen` | 指的是元素里的一段字；点的是脚本画出来的东西，`seen` 是看见的那几个字，元素是它最近的写在源码里的祖先 |
+| `part` | 指的是元素里的一段字 |
+| `seen` | 光凭源码里的元素说不清是画面上哪一样时才有，见下 |
 | `sure` | 重新记下它的时候就不是准的 |
+
+`seen` 是 `{ words, trail?, copy?, near? }`，照框里的手说的原样收着（`inside-talk.ts` 的 `Target`）：
+
+- `words`：画面上看得见的字，最多 120 个。
+- `trail`：从元素往下的路。有它的是脚本画出来的，元素是它最近的写在源码里的祖先。
+- `copy`：`[第几份, 一共几份]`，模板抄出来的。只有它没有 `trail` 时，元素就是人点的那一样。
+- `near`：`[往外几层, 那一层的字]`，几个一模一样的靠它分开。
+
+`view` 是人在画面上怎么指的，元素改了、挪了都不动它：
+
+| 键 | 内容 |
+| --- | --- |
+| `wide`、`of` | 那时网页多宽；那一样东西整个 `[宽, 高]` |
+| `at` | 点在它的哪里：`[从左, 从上]`，0～1，到千分之一。「大一圈」选出来的没有 |
+| `empty` | 指的不是它，是它里面空着的那一点 |
+| `beside` | 空处旁边最近的是谁：`{ tag, words }` |
+
+`seen` 和 `view` 合起来最多 1600 字。放不下时依次不要 `beside`、`near` 里的字、`trail`；没了后两样，画面上可能找不回来，说「找不到」，不会挂到别的上。
+
+指着整页、源码里又没有写 `<body>` 时，没有元素可锚，存的是 `{ whole: true, view }`；这种网页里脚本直接加在 `<body>` 下的东西另带 `seen`。整份里任何改动都算碰到它。
 
 认回来带把握（[protocol.md](protocol.md) 的四档）：
 
@@ -665,7 +686,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 抄了一份、又改了原来那份：锚认到内容没变的那一块，只说是推的。原来那份的字整段换掉了的，和「它没动、旁边新写了一块」写出来一个字不差，照后一种算，仍是准的。
 - 助手写成之后：自己这一条准的、推的记下新位置；别人的只在没碰到、仍是准的、而旧的锚自己已经认不准时才换。
 
-画面要用的函数：`pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
+画面要用的函数：
+
+- `anchorFrom(text, at)`：框里的手说的一处（`pointed`、`ring`、`words` 的 `at`）→ `location`。编号和标签名对不上回答 `null`，让人重新指。
+- `targetOf(text, location)`：`location` → `{ sure, at }`，`at` 交给 `marks`、`select`、`follow`，说不出来是 `null`。
+- `labelOf(text, location)`（`lib/html/say.mjs`）：给人看的短的叫法，`「报名」这一节的空白处`、`按钮「立即购买」`。给助手看的那一句由 `describeAnchor` 说。
+- `pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen, view })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
+
+「哪一节」是那一块里级别最高的标题；最高的那一级有好几个（一排卡片）就不算，往外一层找，也看同一层排在前面的标题，到 `<body>` 为止。
 
 ### 网页给出去的那一份，和旁边的文件
 
@@ -693,7 +721,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
 - 只有一个样式块不一样时不解析第二份，拖着调用得起。
 
-**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
+**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 
 ### 服务
 

@@ -112,7 +112,7 @@ test('一字不差的几张里删掉第一张：知道删的是哪一段，第�
 
 test('脚本画出来的那几个字：自己这一条照样跟着它的祖先走；别人改过祖先外面的也提醒（不知道出自哪段源码）', async (t) => {
   const env = await start(t, `${PAGE}<div id="app"></div>\n<script>app.textContent = '季度' + '报表'</script>\n`);
-  const thread = await env.on('div', 2, { seen: '季度报表' });
+  const thread = await env.on('div', 2, { seen: { words: '季度报表', trail: [['p', 0, 1]] } });
   await env.comments.send(env.id, thread.id, { session: 's1' });
   assert.match(env.mock.told.at(-1).message ?? JSON.stringify(env.mock.told.at(-1)), /脚本画出来的「季度报表」，在第 17 行 `<div id=\\?"app\\?">` 里；源码里没有这几个字/);
   await env.read();

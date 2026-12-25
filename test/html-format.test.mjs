@@ -22,6 +22,8 @@ const nth = (text, needle, times = 1) => {
   return pageOf(text).elements.find((one) => one.start === at).n;
 };
 const anchorAt = (text, needle, times, options) => anchorOf(text, nth(text, needle, times), options);
+/** 脚本画出来的一段。 */
+const drew = (words) => ({ words, trail: [['p', 0, 1]] });
 const docs = (text) => new Map([[TEXT_PATH, { text }]]);
 const said = (location, text) => htmlFormat.describeAnchor({ location }, docs(text));
 const saidFrom = (found) => [found.sure, found.element && found.element.words];
@@ -202,11 +204,11 @@ test('只选中几个字：锚在包住它的最里面那个元素上，记着�
 });
 
 test('脚本画出来的：锚在最近的带记号的祖先上，记着看见的字；说清源码里有没有这几个字', () => {
-  const drawn = anchorAt(PAGE, '<div id="app"', 1, { seen: ' 立即\n下单 ' });
-  assert.equal(drawn.element.seen, '立即 下单');
+  const drawn = anchorAt(PAGE, '<div id="app"', 1, { seen: drew('立即 下单') });
+  assert.deepEqual(drawn.element.seen, { words: '立即 下单', trail: [['p', 0, 1]] });
   assert.equal(said(drawn, PAGE), '脚本画出来的「立即 下单」，在第 27 行 `<div id="app">` 里；源码里没有这几个字');
-  assert.equal(said(anchorAt(PAGE, '<div id="app"', 1, { seen: '季度报表' }), PAGE), '脚本画出来的「季度报表」，在第 27 行 `<div id="app">` 里；源码第 28 行有这几个字');
-  assert.equal(said(anchorAt(PAGE, '<div id="app"', 1, { seen: '' }), PAGE), '脚本画出来的一块，在第 27 行 `<div id="app">` 里');
+  assert.equal(said(anchorAt(PAGE, '<div id="app"', 1, { seen: drew('季度报表') }), PAGE), '脚本画出来的「季度报表」，在第 27 行 `<div id="app">` 里；源码第 28 行有这几个字');
+  assert.equal(said(anchorAt(PAGE, '<div id="app"', 1, { seen: drew('') }), PAGE), '脚本画出来的一块，在第 27 行 `<div id="app">` 里');
   assert.equal(said(drawn, '<p>整份换掉了</p>'), '脚本画出来的「立即 下单」，原来在 `<div id="app">` 里，这个元素已经找不到了');
   assert.deepEqual(htmlFormat.anchorSummary({ location: drawn }), { quote: '立即 下单' });
   assert.equal(htmlFormat.anchorTouched(drawn, { text: PAGE }, { text: `${PAGE} ` }), undefined, '不知道出自哪段源码：任何改动都算');
@@ -216,7 +218,7 @@ test('锚的长度有上限：属性、字、标签名再长，location 的 JSON
   const long = '很长的"引号"\\'.repeat(3000);
   const text = `<div id="${'i'.repeat(500)}" class='${long}' ${Array.from({ length: 60 }, (_, n) => `data-attr-${n}='${long.slice(0, 200)}'`).join(' ')}><p title='${long}'>${long}</p>${`<p>${long.slice(0, 90)}</p>`.repeat(40)}</div><${'x'.repeat(3000)}>${long}`;
   for (const { n } of pageOf(text).elements) {
-    for (const options of [{}, { seen: long }, { sure: 'likely' }]) {
+    for (const options of [{}, { seen: drew(long) }, { sure: 'likely' }]) {
       const location = anchorOf(text, n, options);
       assert.ok(JSON.stringify(location).length <= 4096, `第 ${n} 个：${JSON.stringify(location).length}`);
       assert.equal(findAnchor(text, location).element?.n, n);
