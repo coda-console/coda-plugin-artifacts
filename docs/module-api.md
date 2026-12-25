@@ -1554,7 +1554,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 面板的控件照现在的内容停（`docs/runtime.md` 4.2 节末、4.5 节），这个能力另给四样，编辑器共用的面板（`editor-kit/src/proposals.ts`）在用：
 
 - `measure(编号, artifact)` → `{ 控件编号: 取值 }`：这块面板的 `start` 照这份内容答什么（只有认下的那几个）。被顶掉、关掉了回 `null`；`start` 抛错或超时记成这块的问题、回 `{}`，到释放这块之前不再问。没有 `start` 的不要调。
-- `others(编号, 控件编号, inputs, rest)` → 一组取值的列表：把这个控件换一两个别的值；`only(now, own, probes)` 只留下 `own` 里在某一组试算中和它不一样的那些处（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
+- `others(编号, 控件编号, inputs, rest)` → 一组取值的列表：把这个控件换一两个别的值；`only(now, own, probes)` → `{ changes, left }`：只留下 `own` 里在某一组试算中和它不一样的那些处，`left` 是有没有落下的（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
 - `reverted(编号, docs, tidy)`：这块的采纳在这份内容上是不是都撤掉了；是的话 `shelf()` 里它按没采纳过算，回 `true`。
 
 交给 `compute` 的 `artifact` 可以带 `arranged`：`{ before, after }`（`docs/runtime.md` 4.2）。编辑器在算之前放进去，视图能力原样交给沙箱，沙箱用 `checkArranged` 核对后放进 `artifact`；模块不经手。
