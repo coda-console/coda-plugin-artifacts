@@ -642,7 +642,10 @@ test('结果不明时选了放弃、换到了别的文件：不再发，回来�
   await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '前一批结果不明');
   page.type('e4', { text: '排在后面的' });
   page.unsent.discard(d.id, { aside: true });
+  const sent = wire.tried.length;
   page.live.retry();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(wire.tried.length, sent, '放弃以后又发了那一批');
   page.live.dispose();
   page.db.close();
   page.unsent.opened('other', 's1');
