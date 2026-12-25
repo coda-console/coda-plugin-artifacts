@@ -223,11 +223,12 @@ async function onePage(seed) {
     if (wrong.length) report('悄悄丢了', wrong.slice(0, 6).join('；'));
     const order = (docs) => docs.get('board/meta')?.order ?? [];
     if (!wrong.length && !stuck.size && !agentTouched.size && !same(order(asFile(seen)), order(await d.docs()))) report('层级丢了', `人看到 ${order(asFile(seen))}，文件里 ${order(await d.docs())}`);
-    // 说对不上，那一处得是助手动过的（先后是整份比的，有几种误报写在 docs/module-api.md 第 9 节，这里不判）。
+    // 说对不上，那一处得是助手动过的。
     for (const path of stuck) {
-      if (path === 'board/meta' || agentTouched.has(path)) continue;
+      // 先后那一处：助手什么都没动过才算误报（动过别的元素就会误报的，是第 9 节写着的那一种）。
+      if (path === 'board/meta' ? agentTouched.size > 0 : agentTouched.has(path)) continue;
       if ([seen.get(path)?.from, seen.get(path)?.to].some((key) => agentTouched.has(`elements/${key}`))) continue;
-      report('误报', path);
+      report(path === 'board/meta' ? '层级误报' : '误报', path);
     }
     return { found, stuck: stuck.size };
   } finally {

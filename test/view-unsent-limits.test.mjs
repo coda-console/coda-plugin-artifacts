@@ -59,19 +59,19 @@ for (const closing of [true, false]) {
   }
 }
 
-scene('同一批重发了几次、只有第四次写进去了，人又改回原来的字、另挪一处，页面没了：认得出来，只补后面的', async (d) => {
+scene('同一批重发了七十次、只有中间一次写进去了，人又改回原来的字、另挪一处，页面没了：认得出来，只补后面的', async (d) => {
   const page = await d.open();
   const was = page.get('e3').text;
   d.net.blind = true;
   d.net.hush();
-  d.net.write = () => (d.net.log.length === 3 ? 'deaf' : 'lost');
+  d.net.write = () => (d.net.log.length === 6 ? 'deaf' : 'lost');
   page.edit('e3', { text: '人一' });
   void page.live.flush();
-  for (let i = 1; i <= 4; i += 1) {
+  for (let i = 1; i <= 70; i += 1) {
     await waitFor(() => page.unknowns() >= i, `第 ${i} 次没等到回答`);
-    if (i < 4) page.live.retry();
+    if (i < 70) page.live.retry();
   }
-  // 原样再交用的是同一个编号：重发多少次都一样问得到。
+  // 原样再交用的是同一个编号：重发多少次都一样问得到（每次换一个编号的话，问不过来的那些里写进去的就认不出）。
   assert.equal(new Set(d.net.log.map((one) => one.id)).size, 1);
   page.edit('e3', { text: was, x: 777 });
   await sleep(20);
@@ -169,6 +169,45 @@ for (const [name, fault] of [['', false], ['，补交那一写没等到回答、
     assert.deepEqual([await order(d), (await element(d, 'n1'))?.text, told(second).flatMap((one) => one.stuck)], [`${before},a1,n1`, '人的便签', ['board/meta']]);
   });
 }
+
+scene('已知局限：同上，补交那一写没等到回答、页面自己重试：先后照样说对不上，不当成写过', async (d) => {
+  const page = await d.open();
+  d.net.write = () => 'lost';
+  page.add(NOTE('n1', '人的便签'));
+  page.toBack('e8');
+  page.leave();
+  page.die();
+  await d.calm();
+  await d.agent([AGENT_NOTE]);
+  let first = true;
+  d.net.recover = (step) => {
+    if (step !== 'write' || !first) return 'ok';
+    first = false;
+    return 'deaf';
+  };
+  const next = await d.open();
+  await d.recovered(next);
+  assert.deepEqual([(await element(d, 'n1'))?.text, told(next).flatMap((one) => one.stuck)], ['人的便签', ['board/meta']]);
+});
+
+scene('已知局限：只画了一个分区（排在原有元素中间）、没发出去，期间助手加了一个元素：分区照补，先后说对不上，再打开还说', async (d) => {
+  const page = await d.open();
+  d.net.write = () => 'lost';
+  const elements = page.elements();
+  const at = elements.findIndex((one) => one.id === 'e3');
+  page.set([...elements.slice(0, at), { id: 's1', type: 'container', x: 0, y: 1200, w: 400, h: 300, color: 'white', text: '新分区' }, ...elements.slice(at)]);
+  page.leave();
+  page.die();
+  await d.calm();
+  await d.agent([AGENT_NOTE]);
+  for (let round = 1; round < 3; round += 1) {
+    const next = await d.open();
+    await d.recovered(next);
+    assert.deepEqual([(await element(d, 's1'))?.text, told(next).flatMap((one) => one.stuck)], ['新分区', ['board/meta']], `第 ${round} 次`);
+    next.die();
+    await sleep(20);
+  }
+});
 
 scene('已知局限：删掉一个方框，连着的箭头也跟着没了；助手在这期间改过箭头标签，会说箭头那处没存上', async (d) => {
   const page = await d.open();
