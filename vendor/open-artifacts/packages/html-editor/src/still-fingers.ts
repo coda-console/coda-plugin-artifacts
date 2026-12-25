@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 import type { InsideSays } from '@openartifactsai/editor-kit/frame/inside';
-import { USES } from '@openartifactsai/editor-kit/frame/uses';
+import { HANDY, USES } from '@openartifactsai/editor-kit/frame/uses';
 
 const MOVE = 8;
 
@@ -18,7 +18,7 @@ export function stillFingers(place: HTMLElement, still: () => boolean, say: (mes
       if (touches.length > 1) return void (finger && (finger.empty = false));
       const path = event.composedPath().filter((one): one is Element => one instanceof Element);
       const inside = path.slice(0, path.indexOf(place));
-      const own = inside.some((one) => one.matches(USES)) || getComputedStyle(path[0]!).cursor === 'pointer';
+      const own = inside.some((one) => one.matches(USES)) || HANDY.test(getComputedStyle(path[0]!).cursor);
       finger = { x, y, at: now(), empty: !own && now() - scrolledAt > 150, swept: false }; // 惯性还没停时按一下是刹车
       say({ kind: 'down' });
     } else if (type === 'touchmove' && finger && !finger.swept && (touches.length > 1 || Math.hypot(x - finger.x, y - finger.y) > MOVE)) {

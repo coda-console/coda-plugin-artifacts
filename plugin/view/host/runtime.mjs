@@ -7,7 +7,9 @@ export const CONTRACT_VERSION = '1.8.0';
 /** 装上运行时；`capabilities` 里没有的能力名，`use()` 给 null（契约里「这个视图不能用」）。 */
 export function installRuntime(capabilities) {
   const use = (name) => Promise.resolve(capabilities[name] ?? null);
-  const runtime = Object.freeze({ version: CONTRACT_VERSION, use });
+  // 当场要答得出的（画第一帧就照它摆，如哪几块收着）。
+  const peek = (name) => capabilities[name] ?? null;
+  const runtime = Object.freeze({ version: CONTRACT_VERSION, use, peek });
   // 和 OA 一样不可改写；旧名 openartifact 指向同一个对象（改名前构建的编辑器找它）。
   Object.defineProperty(window, 'openartifacts', { value: runtime, enumerable: true });
   Object.defineProperty(window, 'openartifact', { value: runtime });

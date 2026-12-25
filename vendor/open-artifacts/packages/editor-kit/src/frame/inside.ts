@@ -14,7 +14,7 @@
  * 说的是里面几个字的，圈上多 `.few`，里面一行一个 `<i>`（`inside-few.ts`，用到才送进来）。
  */
 import type { few } from './inside-few.ts';
-import { CONTROL, USES } from './inside-uses.ts';
+import { CONTROL, HANDY, USES } from './inside-uses.ts';
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from './inside-talk.ts';
 import {
   Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, gapAt, halt, hold, insertBefore, isConnected, isElement,
@@ -914,7 +914,7 @@ export function inside(line: InsideLine): void {
   /** 点到的是空处（点下去什么也不会发生）、画布（说不准），还是自己有用处的。 */
   function landed(el: Element | null): Landed {
     for (let up = el; up; up = outer(up)) if (matches(up, USES)) return undefined;
-    if (!el || (el as HTMLElement).isContentEditable || styles(el).cursor === 'pointer') return undefined;
+    if (!el || (el as HTMLElement).isContentEditable || HANDY.test(styles(el).cursor)) return undefined;
     return matches(el, 'canvas') ? 'unsure' : 'empty';
   }
 

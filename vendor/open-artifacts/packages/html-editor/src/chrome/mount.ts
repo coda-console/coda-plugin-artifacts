@@ -2,11 +2,13 @@
 /**
  * 网页挂界面外框的地方。外框先挂（要先听到 Esc），文件打开以后各路再接上：每一路只导出一个 `connect…(chrome, desk)`，回答拆掉它的函数，这里各叫一行。
  */
-import { fileFacts, touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import type { Desk } from '../desk.ts';
 import { connectStatus } from '../status.ts';
+import { hearFingers } from '../fingers.ts';
+import { stillFingers } from '../still-fingers.ts';
 import { connectTune } from '../tune.tsx';
 import type { Remarks } from '../remarks.ts';
 import { connectVersions, type Versions } from '../versions.ts';
@@ -28,7 +30,7 @@ export interface PageChrome {
 
 export function mountPageChrome(content: HTMLElement): PageChrome {
   const file = fileFacts();
-  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout(), tuneKeeps: TUNE_KEEPS });
+  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout(), tuneKeeps: TUNE_KEEPS, tucked: tuckedStore() });
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown; desk?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome; // 测试台用
   let stops: (() => void)[] = [];
@@ -39,14 +41,18 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
       if (trace) trace.desk = desk;
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
+      const fingers = hearFingers(chrome.motion, () => desk.pointing.get().on);
       stops = [
         connectPoint(chrome, bar, desk, remarks),
         connectTalk(halves.talk, remarks),
         connectTune(halves.tune, desk),
         connectVersions(chrome, desk, versions),
         connectStatus(chrome, desk),
-        // 网页里按了一下：外框自己看不见，转告它。
+        // 网页里按了一下、划了一段：外框自己看不见，转告它。
+        fingers.stop,
+        stillFingers(desk.page.place, () => !desk.page.state().running, fingers.hear),
         desk.page.on('heard', ({ message }) => {
+          fingers.hear(message);
           // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。
           if (/^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
         }),

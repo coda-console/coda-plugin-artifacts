@@ -140,14 +140,22 @@ export interface ChromeOptions {
    * 编辑器自己样式里的断点（页边距等）跟它的宽度走（容器查询），不跟视口。
    */
   content: HTMLElement;
-  /** 滑动隐藏怎么看出来：`canvas` 看它上面的手指；`scroll` 看它里面的滚动和点空白；`manual` 自己调 `motion`（跨框的网页）。 */
+  /** 滑动隐藏怎么看出来（手指划过了都由外框看）：`canvas` 点到空处由编辑器叫 `motion.tapped()`；`scroll` 点空处也由外框看；`manual` 外框看不到手指，全靠 `motion`（跨框的网页）。 */
   surface: 'canvas' | 'scroll' | 'manual';
   file: Watched<FileFacts>;
   /** 是不是 iPhone 的摆法（手指、没有底边、会滑动隐藏）。 */
   touch: boolean;
   /** 调整停右边以后，内容至少要留多宽；留不出就停下面。全部批注不受它管。 */
   tuneKeeps?: number;
+  /**
+   * 左上、右上、底边哪几块收着（只有 Mac 能收，iPhone 上不读不写），记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），人收起、放出时叫 `set`。不给就只记在内存里。
+   */
+  tucked?: { get(): Tucked; set(next: Tucked): void };
 }
+
+/** Mac 上能收到边上的三块：左上的名字、右上那几颗、底边那一条。 */
+export type Part = 'file' | 'assistant' | 'bar';
+export type Tucked = Partial<Record<Part, true>>;
 
 export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
 /** 现在开着什么。同时最多一层、一块。 */
@@ -162,7 +170,7 @@ export interface Layout { wide: boolean; dock: 'none' | 'right' | 'bottom' | 'fl
 /**
  * 外框画的按钮不抢焦点（正在打的字、键盘都留着），根上带 `data-wb-chrome`。
  * Esc：有层或块开着时外框先收最上面的一样并吃掉这一下；没有才轮到编辑器。点旁边：收掉层，这一下照样落到内容上（选中、放光标），
- * 但不再算一次「点空白」：手机上收层的那一点不切换藏和现。
+ * 手机上收层的那一点点的是空处时，藏着的四角也跟着出来。
  */
 export interface Chrome {
   bottom(bar: Bottom | null): void;
@@ -194,7 +202,11 @@ export interface Chrome {
   changed(): void;
   /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
   hint(text: string, run?: () => void): void;
-  motion: { finger(phase: 'down' | 'move' | 'up', x: number, y: number): void; scrolled(top: number, max: number): void; hold(held: boolean): void };
+  /**
+   * iPhone 的藏和现（swipe.ts）。`swiped`：人的手指划过了 8px，一次手势叫一次就够，多叫不要紧。`tapped`：人点了一下空处，藏着的一起出来。
+   * `hold`：正拖着别处的滑杆。
+   */
+  motion: { swiped(): void; tapped(): void; hold(held: boolean): void };
   state: Watched<ChromeState>;
   layout: Watched<Layout>;
   destroy(): void;

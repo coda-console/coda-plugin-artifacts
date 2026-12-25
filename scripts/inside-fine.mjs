@@ -268,7 +268,7 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
   all['划和空处'] = async (fail) => {
     const kinds = [
       ['空白', '<div style="height:60px"></div>', 'empty'], ['一段字', '<p>一段字，点了什么也不会发生</p>', 'empty'], ['卡片', '<div class="card">卡片</div>', 'empty'], ['图', '<svg width="60" height="40"><rect width="60" height="40" fill="#ddd"/></svg>', 'empty'],
-      ['画布', '<canvas width="80" height="60"></canvas>', 'unsure'], ['会变手形的里面一层', '<div style="cursor:pointer"><b>字</b></div>', 'b'], ['画布，会变手形', '<canvas width="80" height="60" style="cursor:pointer"></canvas>'],
+      ['画布', '<canvas width="80" height="60"></canvas>', 'unsure'], ['会变手形的里面一层', '<div style="cursor:pointer"><b>字</b></div>', 'b'], ['点开看大图的图', '<div class="big" style="cursor:zoom-in;width:80px;height:60px"></div>', '.big'], ['画布，会变手形', '<canvas width="80" height="60" style="cursor:pointer"></canvas>'],
       ['按钮里的字', '<button><b>按钮</b></button>', 'b'], ['链接里的字', '<a href="#x"><i>链接</i></a>', 'i'], ['没地址的链接', '<a>不是链接</a>', 'empty'], ['输入框', '<input>'], ['标签', '<label>标签</label>'], ['展开', '<details><summary>展开</summary></details>', 'summary'],
       ['充当按钮的', '<div role="button">按钮</div>'], ['滑块', '<div role="slider">滑块</div>'], ['视频', '<video width="80" height="60"></video>'], ['能编辑的字', '<div contenteditable><p>能编辑</p></div>', 'p'],
       ['拦下来的', '<div data-stop="touchend">拦</div>', 'unsure'], ['按下就拦的', '<div data-stop="touchstart">拦</div>', 'unsure'], ['晚了才拦的不算', '<div data-stop="click">拦</div>', 'empty'], ['拦了的按钮还是按钮', '<button data-stop="touchend">按钮</button>'],
