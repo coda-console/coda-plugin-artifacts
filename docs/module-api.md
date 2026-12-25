@@ -438,6 +438,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /new` | `{ session, name, format, dry? }` | 新建哪种格式都行，见下 |
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
 | `POST /recent` | `{ session, id? }` | `{ files: [{ path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、已经不在的和打不开的格式 |
+| `POST /link` | `{ session, path }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的、相对工作目录的路径（带 `..` 的回 `invalid`）。回答里 `path` 是解开链接后的真实路径（相对工作目录），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，解开链接后不在工作目录里回 `outside_workspace`；只读，不登记 |
 | `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的文件（相对工作目录），没有为 null；记录里没有工作目录、或会话现在的工作目录（realpath）和记下时的不一样也是 null |
 | `POST /remember` | `{ session, id, order? }` | `{}`：记下这个会话上次打开的文件；`id` 是 `/open` 回答的文件编号，路径和检出目录取这个编号登记的（视图打开成功后调）。没给 `id` 回 `invalid`，没登记过回 `not_found`，都不写记录 |
 | `POST /forget` | `{ session, order? }` | `{}`：清掉这个会话的「上次打开」 |

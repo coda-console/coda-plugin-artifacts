@@ -23,6 +23,7 @@ import {
   htmlDocumentTitle,
   isTimerRunning,
   linkKindLabel,
+  otherLink,
   linkCardFace,
   showsTextPlaceholder,
   stickerLabel,
@@ -100,7 +101,7 @@ export function describeElementKind(element: BoardElement): string {
     case 'timer':
       return '共享计时器';
     case 'link':
-      return `${linkKindLabel(element).toLowerCase()}链接`;
+      return otherLink(element.href)?.kind === 'file' ? '文件链接' : otherLink(element.href)?.kind === 'mail' ? '邮箱链接' : otherLink(element.href) ? 'Coda 链接' : `${linkKindLabel(element).toLowerCase()}链接`;
     case 'table':
       return '表格';
     case 'arrow':

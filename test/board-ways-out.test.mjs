@@ -15,7 +15,7 @@ const store = (name, state) => `export const ${name} = { getState: () => globalT
 
 const STUBS = {
   'ui/src/index': 'export const toast = { add: (one) => globalThis.__ways.toasts.push(one) };',
-  'editor-kit/src/index': 'export const writeClipboardText = async (text) => { globalThis.__ways.copied.push(text); };',
+  'editor-kit/src/index': `export const writeClipboardText = async (text) => { globalThis.__ways.copied.push(text); }; export * from '${new URL('../vendor/open-artifacts/packages/editor-kit/src/follow-link.ts', import.meta.url)}';`,
   'export-kit/src/index': module([
     'export const blobToDataUrl = async () => "data:image/png;base64,iVBORw0KGgo=";',
     'export const edgeScale = () => 1;',
@@ -53,7 +53,7 @@ const edits = await load('whiteboard-core/src/edits');
 const clipboard = await load('whiteboard-core/src/clipboard');
 
 /** 一块干净的场面；`links` 是宿主给的能力（null：没给）。 */
-function fresh(links = { open: async (url) => void world.opened.push(url) }) {
+function fresh(links = { path: 'a.board.json', open: async (target) => void world.opened.push(target.url ?? target.path) }) {
   Object.assign(world, {
     toasts: [], copied: [], said: [], went: [], opened: [], added: [], windowed: [],
     session: { links, shell: null, canEdit: true },
@@ -87,7 +87,7 @@ test('打不开时说明：宿主拒绝写它给的原因；宿主没给这项�
   assert.deepEqual(world.toasts, [{ title: '打不开这个链接', description: '只能打开网页地址' }]);
   fresh(null);
   linkCard.openLink(web());
-  assert.deepEqual(world.toasts, [{ title: '打不开这个链接', description: '这里打不开网页。' }]);
+  assert.deepEqual(world.toasts, [{ title: '打不开这个链接', description: '这里打不开链接。' }]);
 });
 
 test('「复制链接」只拷 #element=<编号>（菜单里的和链接卡上的一样）；贴到画布上、贴进链接框、连到图片上都指向那个元素', async () => {

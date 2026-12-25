@@ -38,6 +38,8 @@ import {
   isElementLocked,
   moveElementsWithScope,
   normalizeHttpUrl,
+  normalizeArtifactAddress,
+  normalizeElementAnchor,
   normalizeImageHref,
   planGroupSelection,
   planUngroupSelection,
@@ -71,6 +73,7 @@ import type { LayerMove } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, setKindForElements, setShapeFillMode, type BlockKind } from '../selection/kind-change.ts';
 import { changeBoard, useBoard, type ChangeOptions } from '../state/board.ts';
 import { storedLinkOf } from '../elements/links.ts';
+import { typedOtherLink } from '../elements/rich-text.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { MOVED_FIELDS, TURNED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { OLD_VERSION_MESSAGE, lookingBack, useLookingBack } from '../state/looking-back.ts';
@@ -691,8 +694,17 @@ export function setImageLink(id: ElementId, href: string | null): boolean {
   if (image?.type !== 'image') return false;
   if (isElementLocked(image)) return refuse(LOCKED_MESSAGE);
   const trimmed = href?.trim() ?? '';
+  // What is typed: an element or artifact as it is, then a `coda://`, mail or file link, else a web address.
+  const stored = storedLinkOf(trimmed);
+  const other = typedOtherLink(trimmed);
   const next =
-    trimmed === '' ? undefined : (normalizeImageHref(storedLinkOf(trimmed)) ?? normalizeHttpUrl(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('#') ? trimmed : 'https://' + trimmed));
+    trimmed === ''
+      ? undefined
+      : (normalizeElementAnchor(stored) ??
+        normalizeArtifactAddress(stored) ??
+        (other !== undefined
+          ? (other === null ? undefined : normalizeImageHref(other))
+          : normalizeHttpUrl(/^[a-z][a-z0-9+.-]*:/i.test(stored) || stored.startsWith('#') ? stored : 'https://' + stored)));
   if (trimmed !== '' && next === undefined) return refuse(NOT_A_LINK_MESSAGE);
   if (next === image.href) {
     announce(LINK_EDIT_MESSAGES.kept);

@@ -122,7 +122,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 { "type": "sticker", "x": 200, "y": 440, "w": 48, "h": 48, "glyph": "🎉" }
 ```
 
-网页链接卡（link，宽高固定不用写；`href` 是 http(s) 地址。指到本板元素写 `"#element=<id>"`，这时不带 `kind`）：
+链接卡（link，宽高固定不用写；`href` 写网页用 http(s) 地址并带 `kind`。下面几种不带 `kind`：本板元素 `"#element=<id>"`，工作目录里的文件（相对这块板所在的文件夹，可带 `#标题`、`#L12`、`#element=<id>`），`coda://…`，`mailto:…`。文字里的 `[字](地址)`、图片的链接同样）：
 
 ```json
 { "type": "link", "x": 0, "y": 520, "href": "https://example.com/", "title": "链接标题", "kind": "web" }

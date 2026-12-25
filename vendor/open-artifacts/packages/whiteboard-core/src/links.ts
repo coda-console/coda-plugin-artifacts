@@ -9,10 +9,12 @@
  *   in it (`…#element=<element id>` on a board, or the place fragment that
  *   artifact's type reads, such as `#slide-3`), which the Shell resolves;
  * - a web page (`http(s)://…`, no credentials, no whitespace or control
- *   characters).
+ *   characters);
+ * - a `coda://` address, a `mailto:` address or a file by its path relative
+ *   to the board's folder, stored as written (`protocol`'s link-target).
  */
 
-import { ARTIFACT_ID } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, describeLink, linkName, parseLink, type LinkTarget } from '@openartifactsai/protocol';
 import { ELEMENT_ID_PATTERN, LINK_KIND_LABELS, LINK_KINDS, MAX_IMAGE_HREF_CHARS, MAX_LINK_HREF_CHARS, MAX_LINK_TITLE_CHARS, type ElementId, type LinkElement, type LinkKind } from './schema.ts';
 import { percentEncodeMarkdownChars } from './image-source.ts';
 
@@ -123,14 +125,27 @@ export function artifactAddressOfUrl(text: unknown, origins: readonly string[]):
   return (url.hash === '' ? undefined : normalizeArtifactAddress(artifactAddress(id, url.hash))) ?? artifactAddress(id);
 }
 
-/** A link card's address: an element of this board, an artifact address or a web URL. */
-export function normalizeLinkHref(href: unknown): string | undefined {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS);
+/** The `coda://`, `mailto:` or file link `href` is, if it is one of those. */
+export function otherLink(href: unknown): Extract<LinkTarget, { kind: 'coda' | 'mail' | 'file' }> | undefined {
+  const target = parseLink(href);
+  return target?.kind === 'coda' || target?.kind === 'mail' || target?.kind === 'file' ? target : undefined;
 }
 
-/** A linked picture's address: an element of this board, an artifact address or a web URL. */
+/** {@link otherLink}'s stored form: as written, trimmed. */
+function normalizeOtherLink(href: unknown, maxChars: number): string | undefined {
+  if (typeof href !== 'string' || otherLink(href) === undefined) return undefined;
+  const written = href.trim();
+  return written.length <= maxChars ? written : undefined;
+}
+
+/** A link card's address: an element of this board, an artifact address, a web URL or one of {@link otherLink}'s. */
+export function normalizeLinkHref(href: unknown): string | undefined {
+  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS) ?? normalizeOtherLink(href, MAX_LINK_HREF_CHARS);
+}
+
+/** A linked picture's address: the same kinds as a link card's. */
 export function normalizeImageHref(href: unknown): string | undefined {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS) ?? normalizeOtherLink(href, MAX_IMAGE_HREF_CHARS);
 }
 
 /** True when the card points at another artifact. */
@@ -168,7 +183,7 @@ export function normalizeLinkFields(input: { href?: unknown; title?: unknown; ki
   return {
     href,
     ...(title !== '' ? { title } : {}),
-    ...(isLinkKind(kind) ? { kind } : isArtifactLink(href) ? {} : { kind: 'web' as const }),
+    ...(isLinkKind(kind) ? { kind } : isArtifactLink(href) || otherLink(href) !== undefined ? {} : { kind: 'web' as const }),
   };
 }
 
@@ -179,11 +194,14 @@ export function linkKindLabel(link: Pick<LinkElement, 'kind'>, live?: { kind?: L
 }
 
 /** The title a card shows: the live title, its stored title, or its kind. */
-export function linkTitle(link: Pick<LinkElement, 'kind' | 'title'>, live?: { kind?: LinkKind; title?: string }): string {
-  return live?.title ?? link.title ?? linkKindLabel(link, live);
+export function linkTitle(link: Pick<LinkElement, 'kind' | 'title'> & { href?: string }, live?: { kind?: LinkKind; title?: string }): string {
+  const other = otherLink(link.href);
+  return live?.title ?? link.title ?? (other === undefined ? linkKindLabel(link, live) : linkName(other));
 }
 
 /** The line under a card's title: its kind, or its address when untitled. */
 export function linkSubtitle(link: Pick<LinkElement, 'kind' | 'title' | 'href'>, live?: { kind?: LinkKind; title?: string }): string {
+  const other = otherLink(link.href);
+  if (other !== undefined) return describeLink(other);
   return (live?.title ?? link.title) === undefined ? (link.href.split('?')[0] ?? link.href).replace(/^https?:\/\//, '') : linkKindLabel(link, live);
 }

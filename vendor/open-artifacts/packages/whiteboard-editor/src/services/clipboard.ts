@@ -44,6 +44,8 @@ import {
   elementAnchorId,
   linkCardFromPaste,
   normalizeHttpUrl,
+  normalizeArtifactAddress,
+  normalizeElementAnchor,
   normalizeImageHref,
   parseArtifactClipboardHtml,
   pasteElements,
@@ -352,7 +354,8 @@ export function pasteText(text: string): boolean {
   if (!ensureEditable()) return false;
   const picture = linkablePicture();
   const stored = storedLinkOf(text.trim());
-  const ours = normalizeImageHref(stored) !== undefined && !isWebAddress(stored);
+  // Addresses that are links on their own; a pasted path or word stays text.
+  const ours = normalizeElementAnchor(stored) !== undefined || normalizeArtifactAddress(stored) !== undefined || (/^(?:coda|mailto):/i.test(stored) && normalizeImageHref(stored) !== undefined);
   if (picture && (ours || isWebAddress(text))) {
     const href = ours ? stored : normalizeHttpUrl(text.trim());
     if (href !== undefined) return setImageLink(picture.id, href);

@@ -6,6 +6,7 @@
   "description": "The Open Artifacts protocol: typed contracts shared by the daemon, harness adapters, type servers, the Shell and pages.",
   "exports": {
     ".": "./src/index.ts",
+    "./link-target": "./src/link-target.ts",
     "./workspace-files": "./src/workspace-files.ts",
     "./sample": "./src/sample.ts",
     "./page-mcp": "./src/page-mcp.ts",
