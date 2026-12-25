@@ -255,6 +255,9 @@ async function caret(found) {
     if (end < wanted.length) throw new Error('正文里没有「' + wanted + '」');
     const n = starts.findLastIndex((from) => from < end);
     getSelection().collapse(nodes[n], end - starts[n]);
+    // 当场让编辑器读到，不等浏览器晚一步才发的 selectionchange：正文刚拿回焦点时，中间来一次别处的刷新（批注存好了、别人改了），
+    // 编辑器会把原来的选区写回去，接着打的字就顶掉那时选着的几个字。
+    document.dispatchEvent(new Event('selectionchange'));
   })()`);
   await sleep(30);
 }

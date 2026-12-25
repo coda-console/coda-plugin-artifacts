@@ -1,4 +1,5 @@
 // 结果不明的那一批原样再交时，又碰上「忙」、又断：不丢，后面排着的几批照先后走——从不放弃时它们排在这一批后面。
+// 确定没写进去的（平台明确挡下，之前也没有丢过回答）不拦别的。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { keeping } from './support/adopt-wire-rounds.mjs';
@@ -75,17 +76,92 @@ for (const [name, hows] of Object.entries(HOWS)) {
   }
 }
 
-// 放弃之前就排在后面的那一批（人在头一批在路上时接着改的），头一批被平台挡下：它也不能先走。
-test('头一批还在路上时接着改的，头一批被平台回忙：仍排在后面', { timeout: 90_000 }, async (t) => {
+// 平台明确挡下、之前也没有丢过回答的（4xx，没有模块的错误码）：确定没写进去，只耽误它自己，不照上面的规矩拦别的。
+test('头一批还在路上时接着改了别处，头一批被平台挡下：别处当场就存，头一批和同一处后来改的合着补上', { timeout: 90_000 }, async (t) => {
   const at = await begin(t);
-  const { wire, one } = at;
+  const { page, wire, one } = at;
   change(one, 'c1', { color: 'blue' });
   await waitFor(() => wire.waiting().includes('发 write'), '头一批要发');
   next(one, 'c3', { y: 300 });
   wire.refuse('平台忙');
   wire.releaseAll(/^发 write$/);
   next(one, 'c1', { color: 'pink' });
-  await ends(at, false);
+  wire.open();
+  await waitFor(async () => one.doc.getSnapshot().pending === 0 && core.canonicalValuesEqual(one.docs(), await page.docs()), '页面自己发完、和模块一样', 20_000);
+  await one.quiet();
+  const docs = await page.docs();
+  assert.deepEqual([docs['elements/c1'].color, docs['elements/c3'].y], ['pink', 300], '一处都没丢');
+  const { 先, 中, 后 } = orderOf(wire.reached());
+  assert.equal(先, -1, '挡下的那一批没有再单独交');
+  assert.ok(中 >= 0 && 中 < 后, `到模块的先后：中 ${中}、后 ${后}`);
+});
+
+/** 平台只挡写到 `path` 的请求（不给就全挡），别的照常；`off()` 以后放行。 */
+function platformRefuses(t, path) {
+  const inner = globalThis.fetch;
+  const refused = [];
+  let on = true;
+  globalThis.fetch = async (url, init = {}) => {
+    if (!on || !String(url).endsWith('/write') || (path && !JSON.parse(init.body).writes.some((write) => write.path === path))) return inner(url, init);
+    refused.push(init.body);
+    return new Response('忙', { status: 429 });
+  };
+  t.after(() => (globalThis.fetch = inner));
+  return { refused, off: () => (on = false) };
+}
+
+test('平台一直只挡一处：别处照常存下，放行以后它也存下', { timeout: 90_000 }, async (t) => {
+  const at = await begin(t);
+  const { page, wire, one } = at;
+  wire.open();
+  const platform = platformRefuses(t, 'elements/c1');
+  change(one, 'c1', { color: 'blue' });
+  await one.doc.flush();
+  assert.ok(platform.refused.length > 0);
+  // 手势收尾催一下，挡下的那处会和新改的并成一批、又被挡：隔开以后新改的自己走。
+  for (const [id, y] of [['c3', 300], ['c4', 400]]) {
+    next(one, id, { y });
+    await waitFor(async () => (await page.docs())[`elements/${id}`].y === y, `${id} 照常存下`, 20_000);
+  }
+  assert.equal((await page.docs())['elements/c1'].color, 'yellow', '挡着的还没进去');
+  assert.equal(one.doc.getSnapshot().pending, 1, '也没丢');
+  platform.off();
+  await waitFor(async () => (await page.docs())['elements/c1'].color === 'blue', '放行以后它也存下', 40_000);
+});
+
+test('被平台挡下的那处又改了回去：没有要写的了，不再发', { timeout: 90_000 }, async (t) => {
+  const at = await begin(t);
+  const { wire, one } = at;
+  wire.open();
+  const platform = platformRefuses(t, 'elements/c1');
+  change(one, 'c1', { color: 'blue' });
+  await one.doc.flush();
+  const before = platform.refused.length;
+  change(one, 'c1', { color: 'yellow' });
+  await one.doc.flush();
+  assert.deepEqual([one.doc.getSnapshot().pending, platform.refused.length], [0, before]);
+});
+
+// 模块没料到的错（internal）可能是写成以后的步骤抛的：不当没写，原样再交，写进去过的模块认得出。
+test('写成以后模块才报了没料到的错：不写第二遍，别人这期间改的还在', { timeout: 90_000 }, async (t) => {
+  const at = await begin(t);
+  const { page, wire, one } = at;
+  wire.open();
+  const inner = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const response = await inner(url, init);
+    if (!String(url).endsWith('/write')) return response;
+    bodies.push(init.body);
+    return bodies.length > 1 ? response : Response.json({ error: { code: 'internal', message: '没料到', unexpected: true } }, { status: 500 });
+  };
+  t.after(() => (globalThis.fetch = inner));
+  change(one, 'c1', { color: 'blue' });
+  await waitFor(async () => (await page.docs())['elements/c1'].color === 'blue', '其实写进去了');
+  await page.others({ op: 'update', path: 'elements/c1', patch: { color: 'green' } });
+  await waitFor(() => one.doc.getSnapshot().pending === 0, '再交一次就有了答复', 20_000);
+  assert.deepEqual([bodies.length, bodies[1]], [2, bodies[0]], '同一个编号、同样的内容');
+  assert.equal((await page.docs())['elements/c1'].color, 'green');
 });
 
 // 别的宿主的存储会以 resource_exhausted 说忙（本插件的宿主不出这个码）。
@@ -138,22 +214,24 @@ test('结果不明时催：当场再交一次、后面的跟着排上，路上�
   assert.deepEqual(sent, [[false, 'c1'], [true, 'c1'], [false, 'c3']]);
 });
 
-// 模块一直回「忙」（平台 429，当场回）时人接着画：每次手势收尾恰好多一个请求，排在后面的一次也不发。
-test('队头被一直挡着时接着改：每催一次只多一个请求', { timeout: 90_000 }, async (t) => {
+// 平台一直回「忙」（429，当场回）时人接着画：每次手势收尾最多多一个请求（攒着的几处并成一批，挡过的各自隔一阵再交）；放行以后都存下。
+test('平台什么都挡着时接着改：每催一次最多多一个请求，放行以后都存下', { timeout: 90_000 }, async (t) => {
   const at = await begin(t);
-  const { wire, one } = at;
+  const { page, wire, one } = at;
   wire.open();
-  wire.refuse(...Array(100).fill('平台忙'));
-  const used = () => 100 - wire.refusals();
+  const platform = platformRefuses(t);
   change(one, 'c1', { color: 'blue' });
   await one.doc.flush();
-  const first = used();
+  const first = platform.refused.length;
   for (let n = 1; n <= 5; n += 1) {
     change(one, 'c3', { y: 300 + n });
     await one.doc.flush();
-    assert.equal(used(), first + n, `第 ${n} 次催完`);
+    assert.ok(platform.refused.length <= first + n, `第 ${n} 次催完，共 ${platform.refused.length} 个请求`);
   }
-  assert.equal(wire.reached().length, 0);
+  platform.off();
+  await waitFor(() => one.doc.getSnapshot().pending === 0, '放行以后都交上', 40_000);
+  const docs = await page.docs();
+  assert.deepEqual([docs['elements/c1'].color, docs['elements/c3'].y], ['blue', 305]);
 });
 
 // 平台嫌请求体太大（413，没有模块的错误码）：重发多少次都一样，不能让它堵住后面的改动。

@@ -151,6 +151,24 @@ test('手动诊断、传输测试交出去的那份也一样', async () => {
   assert.match(clean({ checks: transportChecks(transport), transport }), /TypeError · /);
 });
 
+// 打开是先交回请求、过一会儿才说不行的：探针要跑完，不然手动诊断一直停在「检查中…」。
+test('IndexedDB 过一会儿才说打不开：诊断照样跑完，只写名字', async (t) => {
+  t.after(() => delete globalThis.indexedDB);
+  globalThis.indexedDB = {
+    open() {
+      const request = { error: null };
+      setTimeout(() => {
+        request.error = new DOMException(`${BODY}：打不开`, 'InvalidStateError');
+        request.onerror();
+      }, 5);
+      return request;
+    },
+  };
+  const trace = { errors: [], csp: [], shims: [], workers: [], native: { localStorage: { ok: true }, sessionStorage: { ok: true } }, marks: { start: 0 }, format: null, steps: [] };
+  const report = await runChecks({ trace, viewBase: 'coda-view://view/' });
+  assert.match(clean(report.checks.find((item) => item.id === 'storage')), /IndexedDB：InvalidStateError/);
+});
+
 test('事件流留下的错误对象：面板那一项和整份报告里都只有名字和位置，自己的话照写', async () => {
   const connection = (error) => ({ start: 0, query: '', headers: 1, status: 200, chunks: [], count: 0, bytes: 0, end: 2, reset: false, error });
   const sync = { connected: false, snapshots: 1, events: 0, resets: 0, reconnects: 1, position: null, gone: null, error: new TypeError(`${BODY}：断开`), connections: [connection(new TypeError(`${BODY}：这一条`)), connection(new ServiceError('unavailable', '读快照 10 秒没有回答'))] };

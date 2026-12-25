@@ -235,12 +235,12 @@ test('批注时间显示中文，贴纸分类和提示都有中文名，按原�
   assert.equal(stickerLabel({ glyph: '🪴' }), '🪴');
 });
 
-// 传输层说这一批一次请求都没发出去（neverSent）：不算结果不明，退回普通待发，改回去就抵掉了。
-test('一次请求都没发出去的批退回待发：改一处再改回去，待发归零、不再写', async (t) => {
+// 传输层说这一批确定没写进去（notWritten：一次请求都没发出去，或路上被挡下）：不算结果不明，退回普通待发，改回去就抵掉了。
+test('确定没写进去的批退回待发：改一处再改回去，待发归零、不再写', async (t) => {
   const initial = { 'elements/a': { x: 1 } };
   const store = fakeStore(initial);
   const live = await liveStore(t, store, initial);
-  store.answer = () => Promise.reject(Object.assign(new Error('已停止同步'), { code: 'unavailable', neverSent: true }));
+  store.answer = () => Promise.reject(Object.assign(new Error('已停止同步'), { code: 'unavailable', notWritten: true }));
   live.commit({ 'elements/a': { x: 2 } });
   await live.flush();
   assert.equal(store.writes.length, 1);
@@ -251,12 +251,12 @@ test('一次请求都没发出去的批退回待发：改一处再改回去，�
   assert.equal(store.writes.length, 1, '没有要写的了');
 });
 
-test('发出去过没得到回答的批照旧原样再交：改回去抵不掉它，重发时说没发出去也一样', async (t) => {
+test('发出去过没得到回答的批照旧原样再交：改回去抵不掉它，重发时说没写进去也一样', async (t) => {
   const initial = { 'elements/a': { x: 1 } };
   const store = fakeStore(initial);
   const live = await liveStore(t, store, initial);
   let marked = false;
-  store.answer = () => Promise.reject(Object.assign(new Error('连不上'), { code: 'unavailable', ...(marked ? { neverSent: true } : {}) }));
+  store.answer = () => Promise.reject(Object.assign(new Error('连不上'), { code: 'unavailable', ...(marked ? { notWritten: true } : {}) }));
   live.commit({ 'elements/a': { x: 2 } });
   await live.flush();
   marked = true;
