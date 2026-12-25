@@ -22,11 +22,12 @@
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
 //   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
 //   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
-//   POST /frames/start  { file, card, version?, run, key, watching?, force? } → { go, path?, wait?, changed? }：网页卡片要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、frames.mjs）
+//   POST /frames/start  { file, card?, version?, run, key, watching?, force? } → { go, path?, wait?, changed? }：网页（卡片，不给 card 是整页）要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、frames.mjs）
 //   POST /frames/watch  { run, watching } → {}：这一页还在观察哪几张，空的就是都稳定了、划掉
 //   POST /frames/pulse  { run } → {}：观察期间报一声到
 //   GET  /frames/hold/<run>  一直挂着、什么都不写的流：断开时据最近一次报到，认这一页是好好关掉的还是卡死了
 //   GET  /files/<编号>/cards/<元素>/<指纹或版本>/index.html  那张卡片的网页，给客户端的隔离框取；这个文件夹里别的一律 404（pages.mjs）
+//   GET  /files/<编号>/page/<指纹或版本>/index.html  整个文件就是一份网页的，同上；同一个文件夹下别的路径是它旁边的样式、脚本、图片、字体，不给的 404
 //   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
@@ -254,10 +255,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       }
       if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request)));
       if (files === 'frames' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(frames, action, signal);
-      // 这一支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
-      if (files === 'files' && action === 'cards') {
+      // 这两支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
+      if (files === 'files' && (action === 'cards' || action === 'page')) {
         if (request.method !== 'GET') throw new BufferError('not_found', '没有这个地址');
-        return await pages.answer(id, rest);
+        return await (action === 'cards' ? pages.card(id, rest) : pages.whole(id, rest, signal));
       }
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
         return json({ thread: await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request)) });

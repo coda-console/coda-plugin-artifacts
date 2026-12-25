@@ -54,6 +54,8 @@ export const htmlFormat = Object.freeze({
   extensions: ['.html', '.htm'],
   labels: { file: FILE, entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...plain,
+  /** 整个文件就是一份网页（pages.mjs）。 */
+  page: { path: (card) => (card === undefined ? TEXT_PATH : null), text: textOf },
 
   /** 碰没碰到锚着的元素，以及锚跟到新文字上的样子。脚本画出来的不知道出自哪一段源码：回答 undefined，整份里任何改动都算。 */
   anchorTouched(location, before, after) {

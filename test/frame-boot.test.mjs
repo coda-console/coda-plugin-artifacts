@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { framesOf } from '../plugin/view/host/capabilities/frames.mjs';
 import { bootScript, pageKey, withBoot } from '../plugin/lib/oa/board-core.mjs';
 import { editorSource } from './support/editor.mjs';
+import { random } from './support/random.mjs';
 
 const load = editorSource();
 const { isPortOffer, readPortMessage } = await load('editor-kit/src/frame/talk');
@@ -74,14 +75,16 @@ function run(script, name) {
   const [port1, port2] = [new Port(), new Port()];
   class Plain { preventDefault() {} stopImmediatePropagation() {} composedPath() {} matches() {} getAttribute() {} constructor(type) { this.type = type; } dispatchEvent(event) { for (const [type, hear] of [...listeners]) if (type === event.type) hear(event); } }
   class Node { get isConnected() { return true; } }
+  class Storage { get length() { throw new Error('真的那个'); } getItem() { throw new Error('真的那个'); } }
   const parent = { postMessage: (message, _, ports) => offered.push({ message, ports }) };
   const window = { name };
   // 载入完以后 open 清掉全部监听；没 open 过就 write，先自己 open 一次。
   class Document { readyState = 'loading'; opened = false; open() { if (this.readyState === 'complete') { listeners.length = 0; this.opened = true; this.readyState = 'loading'; } } write(run) { this.open(); run?.(); } writeln(run) { this.write(run); } }
   const document = new Document();
   const listeners = []; // 挂在 window 上的
-  vm.runInNewContext(script, { window, parent, MessagePort: Port, MessageChannel: class { port1 = port1; port2 = port2; }, Event: Plain, Document, Element: Plain, EventTarget: Plain, Node, UIEvent: Plain, HTMLFormElement: Plain, performance, document, matchMedia() {}, addEventListener: (...one) => listeners.push(one), setTimeout });
-  return { window, document, offered, said, listeners, hear: (data) => port1.onmessage({ data }) };
+  vm.runInNewContext(script, { window, parent, MessagePort: Port, MessageChannel: class { port1 = port1; port2 = port2; }, Event: Plain, Document, Element: Plain, EventTarget: Plain, Node, UIEvent: Plain, HTMLFormElement: Plain, Storage, DOMException, performance, document, matchMedia() {}, addEventListener: (...one) => listeners.push(one), setTimeout });
+  const happen = (type, event) => { for (const [name, hear] of [...listeners]) if (name === type) hear(event); };
+  return { window, document, offered, said, listeners, happen, Storage, Element: Plain, hear: (data) => port1.onmessage({ data }) };
 }
 
 test('启动时给的东西从 name 上读，读完清掉；没给的、写坏的也起得来', () => {
@@ -147,12 +150,78 @@ test('载入完又重写自己：监听当场挂回来，一样不少、不重�
   }
 });
 
+test('网页的存储：真的那两个用不了时换成内存里的，用法和浏览器的一样，两个互不相干，各次打开互不相干', () => {
+  const { window: { localStorage: box, sessionStorage: other }, Storage } = run(bootScript(), '');
+  assert.ok(box instanceof Storage);
+  box.setItem('甲', 1);
+  box.乙 = { toString: () => '二' };
+  box['3'] = null;
+  assert.deepEqual([box.length, box.getItem('甲'), box.乙, box['3'], box.getItem('没有'), box.没有, '甲' in box, '没有' in box, 'getItem' in box], [3, '1', '二', 'null', null, undefined, true, false, true]);
+  assert.deepEqual([Object.keys(box), JSON.stringify(box), Object.entries(box).length, { ...box }], [['甲', '乙', '3'], '{"甲":"1","乙":"二","3":"null"}', 3, { 甲: '1', 乙: '二', 3: 'null' }]);
+  assert.deepEqual([box.key(0), box.key(2), box.key(3), box.key(-1)], ['甲', '3', null, null]);
+  assert.equal(delete box.甲, true);
+  assert.deepEqual([box.getItem('甲'), Object.hasOwn(box, '甲'), Object.hasOwn(box, '乙'), other.length], [null, false, true, 0]);
+  Storage.prototype.setItem.call(other, 'x', 'y'); // 绕过对象直接调的
+  assert.deepEqual([Storage.prototype.getItem.call(other, 'x'), box.x], ['y', undefined]);
+  assert.throws(() => Storage.prototype.getItem.call({}, 'x'), { name: 'TypeError' });
+  box.setItem('getItem', '名字撞上方法');
+  assert.deepEqual([typeof box.getItem, box.getItem('getItem')], ['function', '名字撞上方法']);
+  assert.throws(() => box.setItem('大', 'x'.repeat(5 * 1024 * 1024)), { name: 'QuotaExceededError' });
+  assert.equal(box.getItem('大'), null, '存不下的一点没存');
+  box.clear();
+  assert.deepEqual([box.length, Object.keys(box)], [0, []]);
+  assert.equal(run(bootScript(), '').window.localStorage.length, 0);
+});
+
+test('网页的存储：随机地用，和一张普通的表比；满不满算得准', () => {
+  for (let seed = 1; seed <= 40; seed += 1) {
+    const { int, pick } = random(seed);
+    const { window: { localStorage: box } } = run(bootScript(), '');
+    const table = new Map();
+    const names = ['a', 'b', '1', '长名字', 'length2', ''];
+    const chunk = 1024 * 1024;
+    for (let n = 0; n < 200; n += 1) {
+      const name = pick(names);
+      const value = pick(['', 'x', String(int(1000)), 'y'.repeat(int(3) * chunk)]);
+      const does = int(5);
+      if (does <= 1) {
+        const size = [...table].reduce((sum, [key, one]) => sum + (key === name ? 0 : key.length + one.length), name.length + value.length);
+        const put = () => (does ? box.setItem(name, value) : (box[name] = value));
+        if (size > 5 * chunk) assert.throws(put, { name: 'QuotaExceededError' });
+        else { put(); table.set(name, value); }
+      } else if (does === 2) { box.removeItem(name); table.delete(name); } else if (does === 3) { delete box[name]; table.delete(name); } else if (int(20) === 0) { box.clear(); table.clear(); }
+      assert.deepEqual([box.length, box.getItem(name), name in box], [table.size, table.get(name) ?? null, table.has(name)]);
+      assert.deepEqual([...Object.keys(box)].sort(), [...table.keys()].sort());
+    }
+  }
+});
+
+test('没加载到的文件：一个算一次，报到现在一共几个；只有来源的那一条不另算；内嵌的不算', () => {
+  const { said, happen, Element } = run(bootScript(), '');
+  const fail = (url) => happen('error', { target: Object.assign(new Element(), { src: url }) });
+  const refuse = (blockedURI) => happen('securitypolicyviolation', { blockedURI });
+  fail('https://a.example/x.png');
+  refuse('https://a.example/x.png');
+  refuse('https://a.example');
+  fail('data:image/png;base64,坏的');
+  refuse('inline');
+  fail('coda-html://embed/t/b.css#x');
+  fail('coda-html://embed/t/b.css');
+  assert.deepEqual(said.map(({ kind, n }) => [kind, n]), [['missing', 1], ['missing', 2]]);
+  for (let n = 0; n < 300; n += 1) fail(`https://a.example/${n}.png`);
+  assert.equal(said.at(-1).n, 99);
+  assert.equal(said.length, 99, '数到头就不说了');
+});
+
 test('口子上来的话：不认得的、编号不对的不收', () => {
   assert.equal(isPortOffer({ boardEmbed: 'port', n: 2 }, 2), true);
   for (const bad of [{ boardEmbed: 'port', n: 1 }, { boardEmbed: 'port' }, { boardEmbed: 'save', n: 2 }, null, 'port']) assert.equal(isPortOffer(bad, 2), false);
   assert.deepEqual(readPortMessage({ kind: 'open', url: 'https://a.example/' }), { kind: 'open', url: 'https://a.example/' });
   for (const bad of [{ kind: 'open', url: 'javascript:1' }, { kind: 'open', url: 'coda://x' }, { kind: 'open' }, { kind: 'key', key: 'a' }, { kind: 'echo' }, { kind: '新的' }, null, 1]) assert.equal(readPortMessage(bad), undefined, JSON.stringify(bad));
   assert.equal(readPortMessage({ kind: 'press', age: 'x' }).age, Infinity);
+  const good = [['main', 2], 0, 480];
+  assert.deepEqual(readPortMessage({ kind: 'spots', n: 3, spots: [good, [['main'], '0', 1], [[{}], 0, 1], [[], 0], null, [[], NaN, 1]] }), { kind: 'spots', n: 3, spots: [good] });
+  assert.deepEqual(readPortMessage({ kind: 'spots', n: 3, spots: '坏的' }).spots, []);
 });
 
 test('放不放得了隔离框：看函数在不在；名字在、没有函数的是访客和好友那里，连名字都没有的是老客户端', () => {

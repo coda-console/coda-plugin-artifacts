@@ -11,8 +11,6 @@
  * 起跑按「哪一处」排（{@link Starter.want} 的 `id`，两处内容一样也各要各的地址），卡没卡住过认内容的指纹：内容改过就算新的，抄到别处也认得。
  * 每次出现在页面上都从头来一遍：离开再回来是新的框、新的地址。不碰页面，所以能单测。
  */
-import { create } from 'zustand';
-
 /** 框建出来以后等它说话等多久，毫秒；过了就说一声还没跑起来，晚来了照样算。 */
 export const SPEAK_MS = 1500;
 /** 载入以后观察多久没事就划掉，毫秒。模块按它的两倍认「没动静」（plugin/lib/frames.mjs 的 GRACE_MS）。 */
@@ -303,48 +301,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
   };
 }
 
-/** 这一页各处等到了什么。 */
-export const useStarts = create<{ starts: ReadonlyMap<string, Said> }>()(() => ({ starts: new Map() }));
-
-/** 给现在这份文件用的一个。能力跟着文件走：同一页里换了一份，原来那一份的请求全被掐断，所以每份各取各的。 */
-function fileStarter(): Starter {
-  let host: FrameHost | null | undefined;
-  let mine = true;
-  const made = createStarter({
-    async host() {
-      if (host !== undefined) return host;
-      const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
-      host = ((await runtime?.use('frames').catch(() => null)) as FrameHost | null | undefined) ?? null;
-      return host;
-    },
-    tell(id, said) {
-      if (!mine) return;
-      useStarts.setState(({ starts }) => {
-        const next = new Map(starts);
-        if (said) next.set(id, said);
-        else next.delete(id);
-        return { starts: next };
-      });
-    },
-    clock: { now: () => performance.now(), setTimeout: (callback, ms) => setTimeout(callback, ms), clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) },
-    run: Array.from({ length: 16 }, () => Math.floor(Math.random() * 36).toString(36)).join(''),
-  });
-  return {
-    ...made,
-    end() {
-      mine = false;
-      made.end();
-    },
-  };
-}
-let current: Starter | undefined;
-export const starter = (): Starter => (current ??= fileStarter());
-
-/** 这份文件卸下（同一页里换一份、回首页）：下一份从头来。 */
-export function resetStarts(): void {
-  current?.end();
-  current = undefined;
-  useStarts.setState({ starts: new Map() });
-}
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('openartifacts:leaving', () => current?.leave());
+/** 钟：真的页面用这个。 */
+export const pageClock: StartClock = { now: () => performance.now(), setTimeout: (callback, ms) => setTimeout(callback, ms), clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) };
+/** 这一页的编号，随机的。 */
+export const newRun = (): string => Array.from({ length: 16 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
