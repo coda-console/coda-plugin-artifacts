@@ -424,6 +424,7 @@ export function inside(line: InsideLine): void {
   let resolvedAt = -Infinity;
   let lastWhere = '';
   let turn = 0;
+  let unseen = 0; // 动过以后，还有几处没看过是不是被盖住了：看完才歇
 
   const placesNow = (): Place[] => [...[...marks.values()].map((one) => one.place), ...follows.values(), ...(selected ? [selected] : []), ...(hovered ? [hovered] : [])];
 
@@ -479,6 +480,8 @@ export function inside(line: InsideLine): void {
   function resolve(): void {
     unsettled = false;
     resolvedAt = now();
+    hands.clear();
+    unseen = Infinity;
     for (const one of placesNow()) {
       if (one.at) {
         const sure = one.el && isConnected(one.el) && !one.at.trail && !one.at.copy; // 源文字里写着、只有一份的，认过就是它
@@ -496,7 +499,7 @@ export function inside(line: InsideLine): void {
     else if (rested) for (const one of placesNow()) one.clip = one.el && clipOf(one.el, one === hovered ? hoverEmpty : one.at?.empty);
     rested = false;
     measure();
-    if (unsettled || now() < activeUntil) {
+    if (unsettled || unseen > 0 || now() < activeUntil) {
       running = true;
       frame(tick);
     } else {
@@ -531,7 +534,7 @@ export function inside(line: InsideLine): void {
       else if (one.last.scrolled !== scrolled) one.screen = Math.abs(rect.x - one.last.x) + Math.abs(rect.y - one.last.y) < 1;
       one.last = { x: rect.x, y: rect.y, scrolled };
     }
-    if (moved) activeUntil = Math.max(activeUntil, now() + REST);
+    if (moved) [activeUntil, unseen] = [Math.max(activeUntil, now() + REST), Infinity];
     cover(list);
     draw(list);
     tell();
@@ -548,8 +551,10 @@ export function inside(line: InsideLine): void {
   function cover(list: Place[]): void {
     const seen = list.filter((one) => (one.mark || one.at?.spot) && onScreen(one.rect));
     const from = now();
+    unseen = Math.min(unseen, seen.length);
     for (let i = 0, left = COVERS; i < seen.length && left > 0 && now() - from < SPARE; i += 1) {
       const one = seen[(turn += 1) % seen.length]!;
+      unseen -= 1;
       const at = seat(one);
       if (!at || !onScreen({ ...at, width: 1, height: 1 })) continue;
       left -= 1;

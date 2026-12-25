@@ -237,6 +237,30 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     return '';
   };
 
+  /** 源文字里没写 <body>：点空白答得出来，照存下来的样子（plugin/lib/html/anchor.mjs 的 targetOf）交回去，还是那一点。 */
+  all['没写body'] = async (fail, part) => {
+    tell({ kind: 'skin', css: SKIN });
+    const half = part === 1;
+    const said = await pointXY(500, 300);
+    const n = half ? Number(document.documentElement.dataset.codaN) : -1;
+    if (said?.n !== n || !said.empty || JSON.stringify(said.trail) !== '[["body",0,1]]' || said.tag !== 'html') { fail('页边的空白', said); return ''; }
+    const kept = { n, ...(half ? {} : { trail: [['body', 0, 1]] }), spot: said.spot, empty: true };
+    await show($('made'));
+    const made = await pointAt($('made'), 0.05);
+    if (made?.words !== '脚本加的' || made.n !== n || made.trail.length !== 2) fail('脚本直接加在 <body> 下的', made);
+    $('only').textContent = '改过的字'; scrollTo(0, 0); await wait(80);
+    tell({ kind: 'select', at: kept }); await frames(3);
+    const spot = () => heardOf('where').at(-1)?.select?.spot;
+    const drawnAt = () => box(window.__root.querySelector('.ring.selected.empty .spot'));
+    if (!spot() || !near(spot().x, 500) || !near(spot().y, 300) || !near(drawnAt().x, 500) || !near(drawnAt().y, 300)) fail('交回去，还是那一点', spot());
+    scrollTo(0, 120); await wait(60); await frames(2);
+    if (!near(spot().y, 180) || !near(drawnAt().y, 180)) fail('滚了跟着走', spot());
+    says.length = 0; tell({ kind: 'ring', at: kept, up: 1 });
+    const out = heardOf('ring')[0];
+    if (!out?.at || out.more || out.up !== 1 || out.at.size[1] !== document.documentElement.scrollHeight) fail('外面一圈是整页', out);
+    return '';
+  };
+
   all['连着指'] = async (fail) => {
     tell({ kind: 'skin', css: SKIN });
     scrollTo(0, 0); await frames(2);
