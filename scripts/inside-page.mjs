@@ -3,6 +3,8 @@
 import { stampPage } from '../plugin/lib/html/stamp.mjs';
 import { FINE_BODY, FINE_STYLE, fine } from './inside-fine.mjs';
 
+let heard, items, render, late, __test; // 下面的检查整段拿到网页里跑，用的是网页里的这几个；这里只是报个名字
+
 /** 手之前跑的：留一份没被网页改过的方法；记下封闭的影子根（只为核对画在哪）和每一帧用了多久。 */
 const BEFORE = `(() => {
   const attach = Element.prototype.attachShadow;

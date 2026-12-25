@@ -15,7 +15,9 @@ import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate as breathe } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { blobStore } from './blobs.mjs';
 import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { editHintOf, formatOf } from './formats/index.mjs';
@@ -342,15 +344,34 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   buffer.onCommit?.(({ id, format, changes, item }) => {
     if (!format.followAnchor) return;
     const own = item === null ? null : parseItem(item).thread;
-    const moved = (thread) => format.followAnchor(thread.location, changes, { own: thread.id === own });
     following.set(id, enqueue(id, async () => {
       // 账不在内存里就只从盘上看一眼、不留着：没有要挪的时候，跟没有这回事一样。
-      if (!(await (files.get(id) ?? readLedger(id))).threads.some(moved)) return;
-      await mutate(id, (threads) => {
-        for (const thread of threads) {
-          const next = moved(thread);
-          if (next) thread.location = next;
+      const { threads: known } = await (files.get(id) ?? readLedger(id));
+      if (known.length === 0) return;
+      await breathe(); // 大网页一条要几毫秒，几十条加起来一两百：先让这次写入回答了再算
+      // 没开着的时候被改的，改之前的长段文字在记录里只是引用：解开了才比得出。读不出来的照原样给，格式当不知道。
+      const store = blobStore(state, id);
+      const whole = await Promise.all(changes.map(async (change) => {
+        const [before, after] = await Promise.all([store.resolve(change.before), store.resolve(change.after)]);
+        return { ...change, before, after };
+      })).catch((error) => (console.warn(`改之前的内容读不出来（${id}）：${error.message}`), changes));
+      const moved = new Map();
+      let from = performance.now();
+      for (const thread of known) {
+        if (performance.now() - from > 20) {
+          await breathe();
+          from = performance.now();
         }
+        try {
+          const next = format.followAnchor(thread.location, whole, { own: thread.id === own });
+          if (next) moved.set(thread.id, next);
+        } catch (error) {
+          console.warn(`批注 ${thread.id} 没跟上这次改动（${id}）：${error.stack ?? error.message}`); // 一条跟不了，别的照样跟
+        }
+      }
+      if (moved.size === 0) return;
+      await mutate(id, (threads) => {
+        for (const thread of threads) if (moved.has(thread.id)) thread.location = moved.get(thread.id);
         return {};
       }, { idempotent: true });
     }).catch((error) => console.warn(`批注没跟上这次改动（${id}）：${error.message}`)));
