@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：Mac 上开始用网页就告诉外框，在指的时候左上、右上让开
+
+外框改成整套一起收（见它自己那一节）。网页在框里，往下滚、点进输入框、按 ⌘\ 外框都看不见，由框里的手说、编辑器转告。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 滚轮、键盘往下一共滚过 48px（只看主要滚的那一层，往回滚的减掉），鼠标点进输入框、能打字的地方，也说 `swiped`；⌘\ 网页没用掉的说 `tuck`。自己那几条样式里重复的去掉，画出来一样。 |
+| `html-editor/src/fingers.ts`、`still-fingers.ts`、`chrome/mount.ts` | 换成 `motion.swiped()`、`toggleTucked()`；Mac 上在指的时候滚不叫。静态样子也一样报；影子树里的滚动原来传不出来，惯性没停时按一下会当成点了空处，一起修了。 |
+| `html-editor/src/chrome/point.ts` | 在指时叫 `motion.aside()`；外框整套收起时把指的放下。 |
+
 ## 2026-12-26：网页上几个字的标记不盖后面的字；存下的锚换新以前也不说没了
 
 几个字的标记原来齐着它们的右上角、尖角朝左上，正好盖住后面一个字。改成和白板一样：在右上、尖角在左下。贴着选中的条原来只让开同一处的标记，现在附近的都让开（里面几个字的、调整的滑杆）。
