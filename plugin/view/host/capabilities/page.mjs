@@ -8,6 +8,7 @@
 //
 // 起跑和白板的网页卡片用同一套（lib/oa/page-frame.mjs，记录在模块的 frames.mjs）；指纹连文件编号一起算，内容一变就重新能跑。
 // 跑不起来、停掉以后画静态样子（lib/oa/page-still.mjs，用到才载入）。
+import { FEW_SCRIPT } from '../../../lib/oa/page-few.mjs';
 import { patchOf } from '../../../lib/html/patch.mjs';
 import { createStarter, giftFor, newRun, pageClock, runFrame, wholeKey } from '../../../lib/oa/page-frame.mjs';
 import { fromEvent, fromSnapshot } from '../../../lib/text/sync.mjs';
@@ -168,13 +169,15 @@ export function connectPage({
     }
     function tell(one, name, message, said = JSON.stringify(message)) {
       one.sent.set(name, said);
-      one.say?.(message);
-      if (!one.few && said?.includes('"few":[')) sendFew(one);
+      speak(one, message, said);
     }
-    /** 要描到里面几个字：送进去描它们的那一段，一个框一回。先到的那一句照整样描着，送到了手自己重量。 */
-    function sendFew(one) {
-      one.few = true;
-      import('../../../lib/oa/page-few.mjs').then(({ FEW_SCRIPT }) => one.say?.({ kind: 'add', name: 'few', code: FEW_SCRIPT }), (error) => console.warn('描几个字的那一段没载入，描整样', error));
+    /** 说到里面几个字的，先送描它们的那一段，一个框一回。 */
+    function speak(one, message, said = JSON.stringify(message)) {
+      if (one.say && !one.few && said?.includes('"few":[')) {
+        one.few = true;
+        one.say({ kind: 'add', name: 'few', code: FEW_SCRIPT });
+      }
+      one.say?.(message);
     }
     function take(one, message) {
       if (message?.kind === 'patched') return answered(one, message);
@@ -472,7 +475,7 @@ export function connectPage({
           if (message.kind === 'patch' || message.kind === 'settle') throw new Error('换内容用 trial、look，不直接对框里说');
           if (!front?.say) return false;
           if (message.kind === 'ring') front.rings.push(message.up); // 先记下：框当场就答
-          front.say(message);
+          speak(front, message);
           return true;
         },
       },

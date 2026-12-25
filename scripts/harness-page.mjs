@@ -116,7 +116,7 @@ try {
 
   let at;
   await step('指一处，标记贴着走', async () => {
-    await run("rig.view.hand.set('listen', { kind: 'listen', scroll: true, words: true })");
+    await run("rig.view.hand.set('listen', { kind: 'listen', words: true })");
     await run("rig.view.hand.set('point', { kind: 'point', on: true })");
     await inside('1'); // 那句话排在前面，这句有回音就是到了
     await until('指中', async () => {
@@ -258,7 +258,7 @@ try {
 
   await step('不指了：人按一下网页，外壳听得到，网页自己也收到', async () => {
     await run("rig.view.hand.set('point', { kind: 'point', on: false })");
-    await run("rig.view.hand.set('listen', { kind: 'listen', scroll: true, words: true, press: true })");
+    await run("rig.view.hand.set('listen', { kind: 'listen', words: true, press: true })");
     await inside('1');
     const button = await inside("(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.getElementById('b').getBoundingClientRect())");
     await forget();

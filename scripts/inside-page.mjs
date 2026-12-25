@@ -330,7 +330,7 @@ function checks(SKIN) {
     tell({ kind: 'point', on: false }); await wait(650);
     // 用网页的时候：点一下报，滑一下不报
     getSelection().removeAllRanges(); await wait(300); says.length = 0;
-    tell({ kind: 'listen', scroll: false, words: false, press: true });
+    tell({ kind: 'listen', words: false, press: true });
     await act({ type: 'pan', x: 700, y: 200, by: -100 }); await wait(500);
     if (heardOf('pressed').length > 0) fail('滑一下不算按');
     buy.scrollIntoView({ block: 'center' }); await wait(300); says.length = 0; heard.length = 0;
@@ -401,19 +401,10 @@ function checks(SKIN) {
     return `一次画了 ${shown / 2} 处`;
   };
 
-  all['滚动和选中的字'] = async (fail) => {
+  all['选中的字'] = async (fail) => {
     scrollTo(0, 0);
     says.length = 0;
-    tell({ kind: 'listen', scroll: true, words: true });
-    if (heardOf('scrolled')[0]?.y !== 0 || !(heardOf('scrolled')[0]?.maxY > 500)) fail('一开始报一次', says);
-    await wait(100); // WebKit 画过一帧才知道有人在听滚轮
-    await act({ type: 'wheel', x: 300, y: 300, by: 200 });
-    await until(() => heardOf('scrolled').at(-1)?.y > 100);
-    if (heardOf('scrolled').at(-1).by !== 'person') fail('人滚的', heardOf('scrolled').at(-1));
-    await wait(400); says.length = 0;
-    scrollTo(0, 50); await until(() => heardOf('scrolled')[0]);
-    if (heardOf('scrolled').at(-1)?.by !== 'page' || heardOf('scrolled').at(-1).y !== 50) fail('网页自己滚的', says);
-    scrollTo(0, 0); await wait(1100); says.length = 0;
+    tell({ kind: 'listen', words: true });
     getSelection().selectAllChildren($('title')); await wait(350);
     if (heardOf('words').length > 0) fail('网页自己选的不该报', says);
     getSelection().removeAllRanges(); await wait(300); says.length = 0;
@@ -424,9 +415,10 @@ function checks(SKIN) {
     if (!got || got.text !== '话里' || got.before !== '一段' || !got.after.startsWith('有加粗的字和') || got.after.length > 40 || got.at.n !== nOf($('lead'))) fail('选中的字', got);
     getSelection().removeAllRanges(); await until(() => heardOf('words').at(-1)?.at === null);
     if (heardOf('words').at(-1)?.at !== null) fail('取消了要说一声');
-    tell({ kind: 'listen', scroll: false, words: false }); says.length = 0;
-    scrollTo(0, 80); await wait(60);
+    tell({ kind: 'listen', words: false }); await wait(300); says.length = 0;
+    await act({ type: 'drag', x: from.left + 0.5, y: from.top + from.height / 2, toX: from.right + 0.5, toY: from.top + from.height / 2 }); await wait(350);
     if (says.length > 0) fail('不听了还报', says);
+    getSelection().removeAllRanges();
     return '';
   };
 

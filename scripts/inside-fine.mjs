@@ -265,6 +265,91 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     return '';
   };
 
+  all['划和空处'] = async (fail) => {
+    const kinds = [
+      ['空白', '<div style="height:60px"></div>', 'empty'], ['一段字', '<p>一段字，点了什么也不会发生</p>', 'empty'], ['卡片', '<div class="card">卡片</div>', 'empty'], ['图', '<svg width="60" height="40"><rect width="60" height="40" fill="#ddd"/></svg>', 'empty'],
+      ['画布', '<canvas width="80" height="60"></canvas>', 'unsure'], ['会变手形的里面一层', '<div style="cursor:pointer"><b>字</b></div>', 'b'], ['画布，会变手形', '<canvas width="80" height="60" style="cursor:pointer"></canvas>'],
+      ['按钮里的字', '<button><b>按钮</b></button>', 'b'], ['链接里的字', '<a href="#x"><i>链接</i></a>', 'i'], ['没地址的链接', '<a>不是链接</a>', 'empty'], ['输入框', '<input>'], ['标签', '<label>标签</label>'], ['展开', '<details><summary>展开</summary></details>', 'summary'],
+      ['充当按钮的', '<div role="button">按钮</div>'], ['滑块', '<div role="slider">滑块</div>'], ['视频', '<video width="80" height="60"></video>'], ['能编辑的字', '<div contenteditable><p>能编辑</p></div>', 'p'],
+      ['拦下来的', '<div data-stop="touchend">拦</div>', 'unsure'], ['按下就拦的', '<div data-stop="touchstart">拦</div>', 'unsure'], ['晚了才拦的不算', '<div data-stop="click">拦</div>', 'empty'], ['拦了的按钮还是按钮', '<button data-stop="touchend">按钮</button>'],
+    ];
+    const stage = document.createElement('section');
+    stage.style.cssText = 'padding:24px;height:200px';
+    $('hero').before(stage); scrollTo(0, 0);
+    tell({ kind: 'listen', words: false, press: true });
+    const words = () => says.map(({ kind, on }) => [kind, on].filter(Boolean).join(' ')).filter((one) => !/^(?:where|words)/.test(one)).join();
+    const tapAt = async (x, y) => { says.length = 0; await act({ type: 'click', x, y }); await until(() => heardOf('pressed')[0], 400); await wait(30); return words(); };
+    for (const [name, html, ...rest] of kinds) {
+      const want = rest.find((one) => one === 'empty' || one === 'unsure');
+      const inner = rest.find((one) => one !== want);
+      stage.innerHTML = html;
+      const el = stage.firstElementChild;
+      if (el.dataset.stop) el.addEventListener(el.dataset.stop, (event) => event.preventDefault(), { passive: false });
+      const said = await tapAt(...mid(inner ? stage.querySelector(inner) : el));
+      if (said !== `down,pressed${want ? ` ${want}` : ''}`) fail(name, said);
+    }
+    stage.innerHTML = '<div style="height:120px">空白</div>';
+    const [x, y] = [300, 120];
+    // 按久了、选着字的不算空处
+    says.length = 0; await act({ type: 'hold', x: x + 200, y }); await wait(100);
+    if (heardOf('pressed').some(({ on }) => on)) fail('按住超过半秒', words());
+    getSelection().selectAllChildren($('lead'));
+    if (await tapAt(x + 200, y) !== 'down,pressed') fail('选着字', words());
+    getSelection().removeAllRanges(); await wait(50);
+    // 划：一次手势一回，滚得动滚不动都说，不算按了一下；没到 8px 的还是点
+    const fingers = async (...moves) => {
+      says.length = 0;
+      for (const [i, points] of moves.entries()) await act({ type: 'touch', how: i === 0 ? 'touchStart' : 'touchMove', points });
+      await act({ type: 'touch', how: 'touchEnd', points: [] }); await wait(60);
+      const said = words(); await wait(250); // 刹车那一会儿过去
+      return said;
+    };
+    const line = (dx, dy) => [0, 1, 2, 3, 4, 5, 6].map((i) => [[x + (dx * i) / 6, y + (dy * i) / 6]]);
+    if (await fingers(...line(0, -90)) !== 'down,swiped') fail('往上划', words());
+    if (!(await until(() => scrollY >= 20))) fail('没真的滚起来，这一步没试到', scrollY);
+    scrollTo(0, 0); await wait(50);
+    if (await fingers(...line(80, 0)) !== 'down,swiped') fail('横着划，滚不动', words());
+    if (await fingers(...line(0, -60), ...line(0, -60).reverse()) !== 'down,swiped') fail('划出去又回来', words());
+    scrollTo(0, 0); await wait(50);
+    if (await fingers([[x, y]], [[x + 5, y + 3]]) !== 'down,pressed empty') fail('手抖了一点', words());
+    document.documentElement.style.overflow = 'hidden';
+    if (await fingers(...line(0, -60)) !== 'down,swiped') fail('不能滚的网页', words());
+    document.documentElement.style.overflow = '';
+    if (await fingers([[x, y], [x + 60, y]], [[x - 1, y], [x + 62, y]], [[x - 2, y], [x + 64, y]]) !== 'down,swiped' && !/swiped/.test(words())) fail('两指', words());
+    // 刹车：手抬起以后还在滚，这时按一下不算点；停了再点才算。网页自己在滚的不挡
+    let rolling = true, last = 0, gap = 0;
+    const roll = () => { if (rolling) { scrollBy(0, scrollY > 300 ? -200 : 2); requestAnimationFrame(roll); } };
+    addEventListener('scroll', () => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; });
+    let brake;
+    for (let i = 0; i < 6; i += 1) {
+      await act({ type: 'touch', how: 'touchStart', points: [[x, y]] });
+      for (const [point] of line(0, -90).slice(1)) await act({ type: 'touch', how: 'touchMove', points: [point] });
+      last = performance.now(); gap = 0; rolling = true; roll();
+      await act({ type: 'touch', how: 'touchEnd', points: [] });
+      await wait(400);
+      brake = await tapAt(x, y); rolling = false;
+      if (gap < 100) break; // 机器忙得隔这么久才滚一下，看着就是停了，这一回不作数
+      await wait(300); scrollTo(0, 0); await wait(50);
+    }
+    const busy = gap >= 100 ? '；机器太忙，惯性没停时按一下没验到' : '';
+    if (!busy && brake !== 'down,pressed') fail('惯性还没停', brake, gap);
+    await wait(300); scrollTo(0, 0); await wait(50);
+    rolling = true; roll(); await wait(200);
+    const own = await tapAt(x + 200, 60); rolling = false;
+    if (!/^down,pressed(?: empty)?$/.test(own) || (own === 'down,pressed' && !document.elementFromPoint(x + 200, 60).closest('a,button,input'))) fail('网页自己在滚', own);
+    scrollTo(0, 0); await wait(200);
+    // 在指的时候：点按归指的那一处，划照样说
+    tell({ kind: 'point', on: true }); await wait(50);
+    if (await fingers(...line(0, -60)) !== 'down,swiped') fail('在指的时候划', words());
+    scrollTo(0, 0); await wait(50); says.length = 0;
+    await act({ type: 'click', x, y }); await until(() => heardOf('pointed')[0], 800);
+    if (heardOf('pressed').length > 0 || heardOf('pointed').length !== 1) fail('在指的时候点', words());
+    tell({ kind: 'point', on: false }); await wait(700);
+    tell({ kind: 'listen', words: false });
+    if (await fingers(...line(0, -60)) !== '') fail('没说要听就不报', words());
+    return `${kinds.length} 种${busy}`;
+  };
+
   all['几个字'] = async (fail) => {
     tell({ kind: 'skin', css: `${SKIN}.ring.few{outline:none}.ring.few>i{outline:2px solid #2563eb}` });
     const p = $('phrase');
@@ -301,9 +386,10 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     const all = chars(p).length;
     await show(p);
     await pick(p, 12, 14); whole('那一段还没送到');
+    tell({ kind: 'select', at: null });
     tell({ kind: 'add', name: 'few', code: window.__few });
     if (heardOf('added').at(-1)?.ok !== true) fail('没收下', says.at(-1));
-    await wait(150); await frames(3); same('送到了，不用再说一遍', rows(p, 12, 14));
+    await pick(p, 12, 14); same('送到了', rows(p, 12, 14));
     if (rows(p, 12, 14).length < 2) fail('这一处该跨行');
     const { x, y, width, height } = heardOf('where').at(-1).select;
     const want = rows(p, 12, 14);
@@ -329,6 +415,20 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     const inner = $('tall').querySelector('p'); inner.style.cssText = 'width:100px;margin-top:150px'; inner.textContent = '里面的第一段写长一点，也好折成几行来看看';
     await show($('scroller')); await pick(inner, 2, 14);
     for (const top of [0, 60, 175, 190, 0]) { $('scroller').scrollTop = top; await wait(60); await frames(3); same(`里面滚到 ${top}`, rows(inner, 2, 14, box($('scroller')))); }
+    // 滚过去：到那几个字，不是到它的头；会滚的一块里也是
+    const far = $('phrase').cloneNode(true); far.id = 'far'; far.style.width = '180px';
+    far.prepend(...Array.from({ length: 60 }, () => [document.createTextNode('先占一行'), document.createElement('br')]).flat()); $('end').after(far);
+    const room = document.createElement('div'); room.style.height = '400px'; far.after(room);
+    for (const [el, count] of [[far, chars(far).length], [inner, chars(inner).length]]) {
+      if (el === inner) { inner.style.cssText = 'width:60px;margin:0;font-size:40px;line-height:80px'; }
+      const target = el === far ? { n: nOf(far), few: [count - 6, words(far, count - 6, 5)] } : { n: nOf(inner), few: [count - 5, words(inner, count - 5, 4)] };
+      if (el === far) p.remove(); // 编号抄了一份，两个就认不出是哪个
+      scrollTo(0, 0); $('scroller').scrollTop = 0; await wait(60);
+      says.length = 0; tell({ kind: 'reveal', at: target, top: 50, bottom: 200 }); await wait(80); await frames(2);
+      const [first] = rows(el, target.few[0], target.few[1].length);
+      if (heardOf('revealed')[0]?.ok !== true || !first || first[1] < 50 || first[3] > innerHeight - 200) fail(`滚过去：${el.id || '会滚的一块'}`, says, first, innerHeight);
+      if (el === far) { far.remove(); $('wrap').append(p); room.remove(); }
+    }
     // 标记在这几个字的右上角
     tell({ kind: 'select', at: null });
     await show(p); tell({ kind: 'marks', marks: [{ id: 'w', at: { n: nOf(p), few: [15, words(p, 15, 3)] }, look: 'mark', text: '1' }] }); await frames(4);
@@ -380,7 +480,7 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     // 用网页的时候，人按了一下
     const press = async (px, py) => { says.length = 0; heard.length = 0; await act({ type: 'click', x: px, y: py }); await wait(80); return heardOf('pressed').length; };
     if (await press(x, y) !== 0) fail('没说要听就不报');
-    tell({ kind: 'listen', scroll: false, words: false, press: true });
+    tell({ kind: 'listen', words: false, press: true });
     if (await press(x, y) !== 1 || heard.filter(([type]) => type === 'click').length !== 1 || JSON.stringify(heardOf('pressed')[0]) !== '{"kind":"pressed"}') fail('按了网页一下', says, heard);
     says.length = 0; $('join').click(); $('join').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' })); await wait(50);
     if (heardOf('pressed').length > 0) fail('网页自己发的不算');

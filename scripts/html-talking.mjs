@@ -29,6 +29,13 @@ export function talking(h) {
     await until('字写进去了', async () => (await field(one)) === words);
     if (send !== null) await one.click('button', send ? '发给助手' : '先记下');
   }
+  /** 等它停住：说看不见了要过 0.4 秒才算（spot.ts 的 GONE_MS），那以前量的位置，点下去它已经挪走了。 */
+  const steady = (selector) => until(`「${selector}」停住`, async () => {
+    const where = () => run(`(() => { const find = (root) => root.querySelector(${JSON.stringify(selector)}) ?? [...root.querySelectorAll('*')].reduce((got, node) => got ?? (node.shadowRoot && find(node.shadowRoot)), null); const r = find(document)?.getBoundingClientRect(); return r ? [r.x, r.y].join() : null; })()`);
+    const was = await where();
+    await sleep(500);
+    return was !== null && (await where()) === was;
+  });
   const threads = (one = h) => one.run(`${store}.threads.map((t) => ({ id: t.id, text: t.messages[0].text, label: t.label, where: ${DESK}.comments.adapter.label(t.anchor), sure: ${DESK}.page.tools.target(${DESK}.page.file().text, t.anchor).sure, anchor: t.anchor }))`);
   const saved = (n, one = h) => until(`存下了 ${n} 条`, async () => { const all = await threads(one); return all.length === n && all; });
   const card = (one = h) => one.each('[data-comment-card]', '(n) => n.innerText');
@@ -49,5 +56,5 @@ export function talking(h) {
     await h.click('.ca-chrome [data-id="comments"]');
     await until('全部批注', () => run(`${store}.listOpen`));
   };
-  return { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId, marks, list };
+  return { store, WORDS, POINT, picked, pointAt, choose, field, say, steady, threads, saved, card, notes, pressMark, openId, marks, list };
 }

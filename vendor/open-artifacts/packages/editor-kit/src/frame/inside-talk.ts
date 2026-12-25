@@ -149,8 +149,8 @@ export type InsideHears =
   | { kind: 'settle' }
   /** 描边和标记的样式文字。认的名字见 inside.ts。 */
   | { kind: 'skin'; css: string }
-  /** 要不要报滚动、报选中的字、报人按了网页一下。 */
-  | { kind: 'listen'; scroll: boolean; words: boolean; press?: boolean }
+  /** 要不要报选中的字、报人按了网页一下、手指按下和划过。 */
+  | { kind: 'listen'; words: boolean; press?: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
   | { kind: 'add'; name: 'why' | 'few'; code: string }
   /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
@@ -165,13 +165,17 @@ export type InsideSays =
   | { kind: 'ring'; at: Described | null; up: number; more: boolean }
   /** 指的时候按了 Escape；停不停外面定。 */
   | { kind: 'point-end' }
-  /** 用网页的时候（没在指），人按了网页一下。 */
-  | { kind: 'pressed' }
+  /**
+   * 用网页的时候（没在指），人按了网页一下。手指的多说一句点到的是什么：`empty` 是空处，点下去什么也不会发生；`unsure` 是说不准（画布上，
+   * 网页把这一下拦下来了）。不带的都不是空处：按钮、链接、输入框这些，惯性还没停时的一下，按住超过半秒，选中了字。
+   */
+  | { kind: 'pressed'; on?: 'empty' | 'unsure' }
+  /** 手指按下了、划过 8px 了（一次手势一回，网页滚不动也说；浏览器接管了滚动也说）。在指的时候也说。 */
+  | { kind: 'down' }
+  | { kind: 'swiped' }
   | { kind: 'mark'; id: string; rect: Rect }
   /** 选中的、要跟的几处现在的位置，整份说；看不见是 `null`。滚出画面不算看不见，位置在视口外面。 */
   | { kind: 'where'; select: Placed | null; places: { id: string; rect: Placed | null }[] }
-  /** 主要滚的那一块滚到哪、最多到哪。 */
-  | { kind: 'scrolled'; x: number; y: number; maxX: number; maxY: number; by: 'person' | 'page' }
   /** 人选中了几个字（在指的时候不用要也会说）：在哪一样东西里、前后各几十个字；取消了是 `at: null`。 */
   | { kind: 'words'; at: Described | null; text: string; before: string; after: string }
   /** 换上了没有。没换上时网页是没试过的样子，外面整页重来。 */
@@ -235,8 +239,11 @@ export function readInside(data: unknown): InsideSays | undefined {
     switch (it.kind) {
       case 'ready':
       case 'point-end':
-      case 'pressed':
+      case 'down':
+      case 'swiped':
         return true;
+      case 'pressed':
+        return it.on === undefined || it.on === 'empty' || it.on === 'unsure';
       case 'pointed':
         return isDescribed(it.at);
       case 'ring':
@@ -245,8 +252,6 @@ export function readInside(data: unknown): InsideSays | undefined {
         return isText(it.id) && isRect(it.rect);
       case 'where':
         return (it.select === null || isPlaced(it.select)) && Array.isArray(it.places) && it.places.every(isPlace);
-      case 'scrolled':
-        return ['x', 'y', 'maxX', 'maxY'].every((key) => isNumber(it[key])) && (it.by === 'person' || it.by === 'page');
       case 'words':
         return (it.at === null || isDescribed(it.at)) && isText(it.text) && isText(it.before) && isText(it.after);
       case 'patched':

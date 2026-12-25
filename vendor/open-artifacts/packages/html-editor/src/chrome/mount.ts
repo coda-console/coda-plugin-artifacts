@@ -45,9 +45,8 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         connectTune(halves.tune, desk),
         connectVersions(chrome, desk, versions),
         connectStatus(chrome, desk),
-        // 网页里按了一下、滑了一段：外框自己看不见，转告它。
+        // 网页里按了一下：外框自己看不见，转告它。
         desk.page.on('heard', ({ message }) => {
-          if (message.kind === 'scrolled' && message.by === 'person') chrome.motion.scrolled(message.y, message.maxY);
           // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。
           if (/^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
         }),

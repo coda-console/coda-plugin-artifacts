@@ -216,6 +216,25 @@ export function steps(h) {
       },
     },
     {
+      id: 'few-far', title: '几个字在一屏多高的一块底下：从全部批注点开，滚到的是那几个字，描着、气泡贴着',
+      async run() {
+        const long = Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 行写点别的`).join('<br>');
+        await h.open(h.samplePage({ more: `<div id="long" style="padding:24px">${long}<br>就是<b>底下</b>这几个字</div>` }));
+        const n = Number(await inside("document.getElementById('long').getAttribute('data-coda-n')"));
+        await run(`(async (d) => { const { at } = await d.page.ring({ n: ${n} }, 0); await d.comments.create(d.page.tools.words(${DESK}.page.file().text, at, { text: '底下这几个字', before: '就是', after: '' }), '说清楚点'); })(${DESK})`);
+        await saved(1);
+        await click('.ca-chrome [data-id="comments"]');
+        await click('[data-comment-row]');
+        const where = () => inside("(() => { const range = document.createRange(); const b = document.querySelector('#long b'); range.setStart(b.firstChild, 0); range.setEnd(b.nextSibling, b.nextSibling.length); const { x, y, width, height } = range.getBoundingClientRect(); return { x, y, width, height, tall: innerHeight }; })()");
+        await until('那几个字看得见、描着', async () => {
+          const [got, want, base] = [await run(`${DESK}.page.selected()`), await where(), await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())")];
+          return got && want.y > 0 && want.y + want.height < want.tall && Math.abs(got.y - base.y - want.y) < 2 && Math.abs(got.width - want.width) < 2;
+        });
+        await until('气泡开着', async () => (await card()).length === 1);
+        await h.shot('底下的几个字');
+      },
+    },
+    {
       id: 'drawn', title: '脚本画出来的：照样指得中、留得下，气泡里另起一行说助手怎么找',
       async run() {
         await h.open();

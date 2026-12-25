@@ -179,7 +179,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
   place.dataset.how = view.state().how;
   const resized = globalThis.ResizeObserver && new ResizeObserver(placed);
   resized?.observe(place);
-  set('listen', { kind: 'listen', scroll: true, words: false, press: true });
+  set('listen', { kind: 'listen', words: false, press: true });
   const unfile = capability.onFile((file) => {
     const before = text;
     text = file.text;

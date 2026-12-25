@@ -308,7 +308,7 @@ test('和框里的手说话：一直算数的重来以后再说一遍，跟着�
   const w = world('a/1');
   await w.pass(100);
   const calls = [];
-  w.view.hand.set('listen', { kind: 'listen', scroll: true, words: false });
+  w.view.hand.set('listen', { kind: 'listen', words: false });
   w.view.hand.set('marks', ({ text }) => { calls.push(text); return { kind: 'marks', marks: [text.split('/')[0]] }; });
   const first = w.front();
   assert.deepEqual(first.heard.map(({ kind }) => kind), ['listen', 'marks']);
@@ -318,7 +318,7 @@ test('和框里的手说话：一直算数的重来以后再说一遍，跟着�
   assert.deepEqual([first.heard.map(({ kind }) => kind), calls], [['patch', 'settle'], ['a/1', 'a/2']], '算过了，和说过的一样就不再说');
   w.write('b/1');
   await w.pass(100);
-  assert.deepEqual(w.front().heard, [{ kind: 'listen', scroll: true, words: false }, { kind: 'marks', marks: ['b'] }]);
+  assert.deepEqual(w.front().heard, [{ kind: 'listen', words: false }, { kind: 'marks', marks: ['b'] }]);
   assert.throws(() => w.view.hand.say({ kind: 'patch', id: 1, changes: [] }));
   assert.equal(w.view.hand.say({ kind: 'someday' }), true, '不认得的种类原样转');
   w.front().says({ kind: 'someday', more: 1 });
@@ -352,7 +352,7 @@ test('指着、点在哪、是不是空处、画面上是哪一份：整页重�
   const w = world('a/1');
   await w.pass(100);
   const at = { n: 2, words: '卡片', trail: [['li', 0, 3]], copy: [1, 4], near: [2, '甲'], spot: [0.25, 0.5], empty: true };
-  const said = [{ kind: 'point', on: true }, { kind: 'listen', scroll: false, words: true, press: true }, { kind: 'marks', marks: [{ id: 'm', look: 'mark', at }] }, { kind: 'select', at }, { kind: 'follow', places: [{ id: 'm', at }] }];
+  const said = [{ kind: 'point', on: true }, { kind: 'listen', words: true, press: true }, { kind: 'marks', marks: [{ id: 'm', look: 'mark', at }] }, { kind: 'select', at }, { kind: 'follow', places: [{ id: 'm', at }] }];
   for (const message of said) w.view.hand.set(message.kind, () => message);
   w.write('b/1');
   await w.pass(200);
@@ -451,10 +451,18 @@ test('说到里面几个字：送描它们的那一段，一个框一回；没�
   w.view.hand.set('select', (text) => ({ kind: 'select', at: { n: 1, few: [0, text] } }));
   w.view.hand.set('marks', () => ({ kind: 'marks', marks: [{ id: 'm', at: { n: 1, few: [1, '/'] }, look: 'mark' }] }));
   await w.pass(0);
-  await new Promise((done) => setTimeout(done, 30)); // 那一段要用时才载入
   assert.deepEqual(adds(w.front()), ['few']);
-  assert.ok(w.front().heard.findIndex(({ at }) => at?.few) < w.front().heard.findIndex(({ kind }) => kind === 'add'), '先照整样描着，不等它');
+  assert.ok(w.front().heard.findIndex(({ kind }) => kind === 'add') < w.front().heard.findIndex(({ at }) => at?.few), '先送');
   w.front().says({ kind: 'added', name: 'few', ok: true });
+  w.write('b/1');
+  await w.pass(100);
+  w.view.hand.set('select', () => ({ kind: 'select', at: null }));
+  w.view.hand.set('marks', null);
+  w.write('c/1');
+  await w.pass(100);
+  assert.deepEqual(adds(w.front()), []);
+  w.view.hand.say({ kind: 'reveal', at: { n: 1, few: [0, '甲'] } });
+  assert.deepEqual(w.front().heard.slice(-2).map(({ kind }) => kind), ['add', 'reveal'], '只说一次的也先送');
   assert.equal(w.heard.some(([kind]) => kind === 'added'), false);
 });
 
