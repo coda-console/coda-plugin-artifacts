@@ -585,6 +585,7 @@ for (const [what, name, patch, restart, inFile, stuck] of [
   ['新建', 'n1', NOTE, false, null, null],
   ['新建、模块重启过', 'n1', NOTE, true, null, null],
   ['新建、模块重启过、助手又改了它', 'n1', NOTE, true, '助手改的', { count: 1, words: [] }],
+  ['新建、回答还没到时助手改了它', 'n1', NOTE, false, '助手改的', { count: 1, words: [] }],
   // 改已有元素：「关掉」「清空」模块写出时省掉了，页面记的还带着。
   ['清掉标签', 'e3', { label: '' }, false, null, null],
   ['关掉虚线', 'e3', { dash: false }, false, null, null],
@@ -610,10 +611,8 @@ for (const [what, name, patch, restart, inFile, stuck] of [
     await waitFor(async () => (await d.now(name)) !== null, '写进模块');
     page.remove(name);
     await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
-    if (restart) {
-      await d.restart();
-      if (stuck) await d.agent(name, { text: '助手改的' });
-    }
+    if (restart) await d.restart();
+    if (stuck) await d.agent(name, { text: '助手改的' });
     held = false;
     answers.resolve();
     await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '回答到了');
@@ -899,6 +898,36 @@ test('关了以后前一批没等到回答：排在后面的不抢先落地，�
   await waitFor(() => page.reported.filter((event) => event.type === 'write-failed').length === 2, '两批都停了');
   assert.deepEqual(await d.now('e4'), before);
   assert.ok(!d.net.writes.some((body) => body.writes[0].path === 'elements/e4'), '没发出去');
+  const next = await d.open('s1', QUICK);
+  await recovered(next);
+  assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, next.told[0].stuck, d.client.kept], ['前一批', '后一批', null, null]);
+});
+
+test('结果不明的那批离页时原样带上别的元素的：页面关了它还是没送到，后面的一批也不发', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 60, limitMs: 150 });
+  const inner = globalThis.fetch;
+  const tried = []; // 前一批每次交用的编号
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+    if (body?.origin.startsWith('view-') && body.writes.some((write) => write.path === 'elements/e3')) {
+      tried.push(body.writeId);
+      throw new TypeError('Failed to fetch');
+    }
+    return inner(url, init);
+  };
+  const before = await d.now('e4');
+  page.type('e3', { text: '前一批' });
+  page.live.flush();
+  await waitFor(() => page.reported.some((event) => event.type === 'write-failed'), '视图放弃了前一批');
+  const [failed, before3] = [page.reported.length, tried.length];
+  page.type('e4', { text: '后一批' });
+  page.leave();
+  page.die();
+  await waitFor(() => page.reported.slice(failed).filter((event) => event.type === 'write-failed').length === 2, '两批都停了');
+  assert.deepEqual(await d.now('e4'), before);
+  assert.ok(tried.length > before3 && new Set(tried).size === 1, '离页时用原编号又交了前一批');
+  globalThis.fetch = inner;
   const next = await d.open('s1', QUICK);
   await recovered(next);
   assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text, next.told[0].stuck, d.client.kept], ['前一批', '后一批', null, null]);
