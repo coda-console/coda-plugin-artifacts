@@ -34,7 +34,8 @@ function read(text) {
     const tag = at?.startTag ?? at; // 自己就是整个元素的（<br>）没有 startTag
     if (!tag || starts.has(tag.startOffset)) return null;
     const one = {
-      n: 0, k: elements.length, tag: node.tagName, start: tag.startOffset, tagEnd: tag.endOffset, end: at.endOffset,
+      // 放错了地方的（表格里直接写 <form>）和没写完的，解析器会把结尾算在开头：至少到开始标签为止。
+      n: 0, k: elements.length, tag: node.tagName, start: tag.startOffset, tagEnd: tag.endOffset, end: Math.max(at.endOffset, tag.endOffset),
       endTag: at.endTag ? { start: at.endTag.startOffset, end: at.endTag.endOffset } : null,
       parent, attrs: node.attrs.map(({ prefix, name, value }) => [prefix ? `${prefix}:${name}` : name, value]), words: '', hash: '', kids: [],
     };

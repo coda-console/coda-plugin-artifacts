@@ -59,6 +59,19 @@ test('恢复这一样：整页、body 不给；没了的、猜的不换；没写
   const open = '<!doctype html><body><p id="a">第一段原来的字在这里<div>隔开</div></body>';
   const next = '<!doctype html><body><p id="a">第一段改过的字在这里</p>后面还有字<div>隔开</div></body>';
   assert.equal(back(open, next, '<p id="a">').how, 'unsure', '没有结束标签的那一段会把后面的字也吃进去');
+  const nested = '<!doctype html><body><a href="1"><h3 id="a"><a href="2">原来的字</h3><p>末尾</p></body>';
+  assert.equal(back(nested, nested.replace('<a href="2">原来', '现在'), '<h3').how, 'unsure', '链接里套着链接：换上去，外面那一个就提前结束了');
+});
+
+test('写得不规矩的网页也答得出，不抛错：表格里直接写表单的、注释没写完的', () => {
+  const table = '<!doctype html><body><table><form action="/a"><tr><td id="a">两天一夜</td></tr></form></table></body>';
+  const next = table.replace('/a', '/b').replace('两天', '三天');
+  for (const one of pageOf(table).elements) {
+    assert.ok(one.end >= one.tagEnd, one.tag);
+    putBack(table, next, one.n);
+  }
+  assert.equal(back(table, next, '<td').text, table.replace('/a', '/b'));
+  for (const one of pageOf('<!doctype html><body><template><p><!--').elements) assert.equal(putBack('<!doctype html><body><template><p><!--', CARDS, one.n).how === 'write', false);
 });
 
 /** 一轮：造一页，改一处或几处。 */

@@ -47,8 +47,11 @@ function world(...texts) {
       if (w.broken === n) throw new Error('读不到');
       if (mine !== looks) return false;
       old = n === null ? null : { text: w.texts[n - 1], version: n };
-      shown = { text: old?.text ?? now(), trial: false };
-      tell('shown', shown);
+      w.arrive = () => {
+        shown = { text: old?.text ?? now(), trial: false };
+        tell('shown', shown);
+      };
+      if (!w.late) w.arrive();
       return true;
     },
     reveal: async ({ n }) => { w.reveals.push(n); await tick(); return !w.hidden.has(n); },
@@ -154,6 +157,19 @@ test('箭头一处处走，走到头绕回来；没打开的地方跳过去，�
   for (const n of [a, c]) w.hidden.add(n);
   w.tool('next-part').run(); await settle();
   assert.equal(w.last(), '不一样的 3 样在没打开的地方');
+});
+
+test('内容读到了、网页还没换上来：换上来那一下才走到第一处，不对着原来那一份滚', async () => {
+  const w = world(FIRST, FIRST.replace('自己带水', '有水'));
+  await settle();
+  w.late = true;
+  await w.versions.show(1);
+  w.viewer.compare(true);
+  await settle();
+  assert.deepEqual([w.reveals, w.selection], [[], null]);
+  w.arrive();
+  await settle();
+  assert.deepEqual([w.reveals, w.rings()], [[w.n('a')], [[w.n('a'), 'back']]]);
 });
 
 test('描不出的照实说一句，比着的时候一直在；几样一起、一样都没有各有说法', async () => {
