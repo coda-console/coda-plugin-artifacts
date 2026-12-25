@@ -289,7 +289,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       button.addEventListener('click', () => attempt(async () => open((await sample()).path)));
       return button;
     });
-    body.replaceChildren(el('div', { class: 'ca-files-zero' }, el('p', { text: `这里还没有${known.map((format) => format.words.file).join('和')}` }), start, ...samples, diagnoseButton()));
+    body.replaceChildren(el('div', { class: 'ca-files-zero' }, el('p', { text: `这里还没有${known.map((format) => format.words.file).join('、').replace(/、([^、]*)$/, '和$1')}` }), start, ...samples, diagnoseButton()));
   }
 
   function draw() {

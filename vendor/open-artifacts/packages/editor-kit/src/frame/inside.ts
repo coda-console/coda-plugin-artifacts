@@ -72,6 +72,8 @@ const BASE = `:host{all:initial!important;position:absolute!important;top:0!impo
 @media(pointer:coarse){.mark{width:44px;height:44px}}@media print{:host{display:none!important}}`;
 /** 指的时候：十字光标；哪里的字都选得了；手指长按链接、图片不弹菜单。 */
 const POINTING = '*{cursor:crosshair!important;-webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:none!important}';
+/** 指的时候，嵌着的网页不收点按：落进去的那一下只有里层知道。从它上面滑照常滚（里层滚得动的，手指滚的是里层）。 */
+const NESTED = 'iframe,object,embed';
 
 const GESTURES = ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'mousedown', 'mouseup', 'mousemove', 'click', 'auxclick', 'dblclick', 'contextmenu', 'dragstart', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
 /** 有东西要跟的时候，这些事一来就重新量。 */
@@ -298,11 +300,20 @@ export function inside(line: InsideLine): void {
     };
   }
 
+  /** 这一点上从上往下叠着的几层，自己画的不算。嵌着的网页在指的时候不收点按，那就不在里面：落在它的地盘上，先放开再看。 */
+  function stackAt(x: number, y: number, inner?: ShadowRoot): Element[] {
+    const open = !inner && nested !== null && !nested.disabled && within(root(document)!, NESTED).some((one) => away(x, y, boxOf(one)) === 0);
+    if (open) nested!.disabled = true;
+    const stack = elementsAt(x, y, inner);
+    if (open) nested!.disabled = false;
+    return stack.filter((one) => one !== host && (!inner || contains(inner, one)));
+  }
+
   /** 画面上这一点最里面的那层；自己画的不算，没有内容的装饰看穿。 */
   function hit(x: number, y: number): Element | null {
     let el: Element | null = null;
     for (let inner: ShadowRoot | null | undefined; inner !== null; inner = shadowOf(el)) {
-      const stack = elementsAt(x, y, inner).filter((one) => one !== host && (!inner || contains(inner, one)));
+      const stack = stackAt(x, y, inner);
       if (stack.length === 0) break;
       const layers: Layer[] = [];
       const box = (i: number): DOMRect => boxOf(stack[i]!);
@@ -770,6 +781,7 @@ export function inside(line: InsideLine): void {
   let system = false;
   let over: { x: number; y: number } | null = null;
   let crosshair: CSSStyleSheet | null = null;
+  let nested: CSSStyleSheet | null = null;
 
   function point(on: boolean): void {
     if (pointing === on) return;
@@ -782,11 +794,13 @@ export function inside(line: InsideLine): void {
       if (late) hang();
       crosshair ??= new Sheet();
       crosshair.replaceSync(POINTING);
+      nested ??= new Sheet();
+      nested.replaceSync(`${NESTED}{pointer-events:none!important}`);
       try {
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, crosshair];
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, crosshair, nested];
       } catch { /* 网页换过文档，光标不变也能指 */ }
     } else {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== crosshair);
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== crosshair && one !== nested);
       hover(null);
       if (!swallow) freed(); // 正按着的，等那一下完
     }
@@ -953,13 +967,14 @@ export function inside(line: InsideLine): void {
 
   function key(event: Event): void {
     if (!event.isTrusted) return;
-    const { key: name, repeat, metaKey } = event as KeyboardEvent;
-    if (pointing && name === 'Escape') {
+    const { key: name, repeat, metaKey, isComposing, keyCode } = event as KeyboardEvent;
+    const pass = (kind: 'escape' | 'tuck'): void => void later(() => event.defaultPrevented || line.say({ kind }), 0); // 等网页听完，它自己用掉的不报
+    if (name === 'Escape' && pointing) {
       hold(event);
       halt(event);
       if (!repeat) line.say({ kind: 'point-end' });
-    }
-    if (metaKey && !repeat && name === '\\') later(() => event.defaultPrevented || line.say({ kind: 'tuck' }), 0); // 等网页听完，它自己用掉的不报
+    } else if (name === 'Escape' && !repeat && !isComposing && keyCode !== 229) pass('escape');
+    if (metaKey && !repeat && name === '\\') pass('tuck');
   }
 
   /**

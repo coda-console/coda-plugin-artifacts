@@ -458,7 +458,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - `order: { at, page }` 是视图发起动作时的毫秒时间（墙上的钟，电脑睡着时也走；同一页严格递增）和页面编号。同一页按 `at` 排；两页之间（可能是两台设备，钟不一样快）比的时候，比模块收到的时刻晚出 5 秒以上的部分不算，再一样就看 `page`：钟差几秒以内先后都对；一台快了很多，最多挡住别的设备 5 秒，它自己两页之间晚到的旧请求也就认不出；一台慢了很多，它选的可能记不上。晚到的旧动作不改记录。清除也保留顺序，跨重新打开和模块重启。旧视图不带 `order` 时仍按请求到达的先后。
 
-- **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式不列在这一页。
+- **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式不列在这一页，没有 `home.blank` 的（网页）不能在这里新建。网页的标题只看文件开头 16 KB（`lib/html/title-head.mjs`），不解析整份；构建产物、覆盖率报告、文档站这几类工具写出来的目录里的网页收进「其他」（`lib/file-groups.mjs`）。
   - **`/files`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。
   - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。文件多于 5000 个时，再多的只按路径搜。
   - **列哪些**（`find-files.mjs` 的 `listFiles`）：目录在 git 仓库里时问 git：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看），不限深度，套着的仓库和子模块各问各的；不在仓库里、或 git 用不了时一层一层扫，最深 6 层，最多看 2 万个目录项。两种办法都不进点开头的目录和装依赖的目录（`node_modules`、`vendor`、`bower_components`、`Pods`、`venv`、`__pycache__`），不跟随链接。没列全带 `truncated: true`；有子目录读不了时 `skipped` 给出数量。大于 2 MB 的 `.md` 照列，打开时报错。根目录读失败报 `unavailable`。
@@ -553,7 +553,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 整页打开的网页
 
-一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 还没登记打开方式，也不列在「全部文件」里，给了路径才打得开。
+一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 列在「全部文件」和「最近改过的」里，不能在那里新建；还没登记打开方式。
 
 **模块给的**：文件里的原文，每个开始标签加上编号（`stampPage`），前面加引导脚本，带着框里那只手（第 10 节）；不加去边距的样式。文件不动。
 
@@ -561,7 +561,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 起跑、取内容时都核对，现在的那一份对不上就不给。旁边的文件只认地址的写法，不要求还是那一份：当场换过以后，框还是原来的地址。
 - 地址里的文件夹就是网页所在的文件夹，够不到它上面（`../`）；看旧版本时，旁边的文件是现在的样子。
 
-**页面用的**（`view/host/capabilities/page.mjs`）：`connectPage({ id, signal })` → `{ capability, take(event), close() }`，`take` 收事件流里的事件。`capability.attach(place, { title, changed, shown, heard, failed })` 把网页放进 `place`、占满它（同时只能放一处），回答：
+**页面用的**（`view/host/capabilities/page.mjs`）：`connectPage({ id, signal })` → `{ capability, take(event), close() }`，`take` 收事件流里的事件。`capability.attach(place, { title, changed, shown, heard, linked, failed })` 把网页放进 `place`、占满它（同时只能放一处），回答：
 
 | 成员 | 作用 |
 | --- | --- |
@@ -569,13 +569,15 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `shown()`，换了经 `shown(…)` 说 | 画面上是哪一份：`{ text, version?, trial }`，没有在跑的是 `null` |
 | `again()`、`stop()` | 重来（卡住过的「仍要运行」也是它）、停下 |
 | `trial(整份文字或 null)` | 试着看看、不试了。采纳写进文件以后不用另说 |
-| `look(版本或 null)` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found` |
+| `look(版本或 null)`、`old()` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found`。`old()` 是在看的那一版 `{ version, text }`，在看现在的是 `null` |
 | `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算（批注用 `targetOf(shown.text, location)`，点在哪、是不是空处、`seen` 那几项都带着，原样交给框）。`null` 是以后不用再说。指着（`point`）也用它说：整页重来以后还在指 |
-| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。框里说来的先照 `inside-talk.ts` 的 `readInside` 核对形状和长短，不对就丢掉（控制台记一句，一个框最多 20 句），对的原样转；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
+| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。框里说来的先照 `inside-talk.ts` 的 `readInside` 核对形状和长短，不对就丢掉（控制台记一句，一个框最多 20 句），对的原样转；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`，滚过去的 `reveal` 一样，补的是 `{ kind: 'revealed', id, ok: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
 | `why(at, props?)` | 一样东西现在的样子由谁决定，见第 10 节「网页的样子由谁决定」 |
 | `detach()` | 撤下来 |
 
-在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走）。
+在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走、叫某个 `id` 的在哪，和看旧版本用的 `compare`、`partAt`、`putBack`，见第 10 节）和 `rewrite(edit)`。
+
+`rewrite(edit)`（`view/host/capabilities/page-write.mjs`）往文件里写一次整份：`edit(现在的文字)` 回答改好的整份，不写是 `null`。一定带依据（`ifMatch`）：别处先改了就不写，拿新的再问一遍 `edit`。没收到回答用同一个 `writeId` 重发，30 秒还没回答就抛错说不确定。写成了回答 `true`，没写是 `false`。写的过程报给外壳，和 `text` 同一套。「恢复这一样」用它；面板的采纳另走 `commit`。
 
 - `how`：`starting` 在起、`running` 在跑、`held` 上次卡住了先没跑、`update` Coda 太旧、`no` 这里跑不了、`offline` 后台没回应（自己会再试）、`unsaved` 和文件里的对不上（自己会再问）、`empty` 没有动静、`stopped` 停了（`reason`：`asked` 外壳叫停的、`navigated` 跳走了、`flooded` 说得太多、`silent` 不回话、`keyboard` 人在写字时一直抢键盘）。没有在跑的时候画静态样子。
 - `running`：看得见一个在跑的；`behind`：画面还不是该有的那一份；`missing`：几个文件没载入；`trial`：`none`、`on`、`cannot`（这一份试不了）。
@@ -583,7 +585,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 在试的那一份不在文件里，模块不给跑，所以换了结构的试不了：画面还是文件现在的样子，`trial` 是 `cannot`，采纳写进文件以后才看得到。
 - 停了以后文件一变就自己再跑，外壳叫停的除外。
 - 人在外框的输入框里写着时，键盘不给网页的脚本：框里的手让网页叫的 `focus()`、`select()` 不起作用（`{ kind: 'writing', on }`，这一层自己说）；用别的办法拿走的，外面每帧看一眼，放回输入框；十秒里放回过五次还来拿就停掉网页，输入框和里面的字不动。放回以前打的那一两个字还是会落进网页。人自己点网页、按 Tab 过去的不拦；没有输入框在用时一概不管。判断在 `editor-kit/src/frame/writing.ts`。触摸屏上手指在哪外面看不见，网页冒充「人按了我」分不出来。
-- 已知限制：整页重来后网页自己的状态（存储替身里的也算）没有了；滚动按像素还原，上面加减了内容会偏；旁边的文件变了，框不会自己重来；链接到旁边别的网页点了没反应。
+- 已知限制：整页重来后网页自己的状态（存储替身里的也算）没有了；滚动按像素还原，上面加减了内容会偏；旁边的文件变了，框不会自己重来。
+- 人点的链接网页自己走不了：网址由这一层开；别的写法的（旁边的文件、`mailto:`）经 `linked(href)` 原样交出去，编辑器照 `links` 能力的规矩开，在本页换过去；页内的 `#…` 归浏览器。
 
 ### 格式说明和 text 能力
 
@@ -850,6 +853,12 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 一处是 `{ n, tag, gap, from, to }`（字，`<style>` 的内容也算）或 `{ n, tag, name, from, to }`（属性，没有是 `null`）。`n` 是 `before` 的编号，两份结构一样，换过以后编号还对得上。`gap` 是第几段字：按带编号的下一层和注释隔开。
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
 - 只有一个样式块不一样时不解析第二份，拖着调用得起。别的情况编号和树用同一次解析的结果。
+
+**两版比一比**（`lib/html/compare.mjs` 的 `compare(旧的, 现在的)`）：`{ parts, added, styles, scripts, others }`。`parts` 是旧的那份里和现在不一样的几样（编号），从外往里走，停在最里面说得清的一层：自己的属性、自己直接写着的字变了的，和现在没有了的。画面上描不出的只数个数：现在才有的几样（`added`），样式、脚本、别的看不见的各几处（挨着的几行算一处）。两份不一样时至少有一项不空。`partAt(旧的, n, parts)`：点中的在哪一样里面。不递归，套一万层也比得完。
+
+**扫一遍标签**（`lib/html/scan.mjs`）：只要知道标签、注释各在哪时用 `tagsIn(文字)`，从左到右一遍，没写完的到末尾为止，写得再坏耗时也只随大小涨。别用「从开头一直配到某个结尾」的正则：没闭合的一长串会按平方变慢。要树的用 `pageOf`。
+
+**放回一样**（`lib/html/put-back.mjs` 的 `putBack(旧的, 现在的, n)`）：旧的那份里第 `n` 样放回现在这份，别处一个字节不动，换行照现在的写法。回答 `{ how: 'write', text, was }`、`same`（和现在一样）、`whole`（`<html>`、`<body>`，不这样换）、`gone`（现在没有它了）、`unsure`（分不清现在哪一样是它）或 `tangled`（认得出，换上去却会动到外面的）。换错一处就盖掉别处现在的内容，所以要两种认法都说是它才换，正着反着都要：照锚认是准的、推的；照位置（`lib/html/tie.mjs`，拿两份整页从外往里对，看前后挨着谁，字再像也不够）也是它。没写结束标签又装着东西的、多包或拆了一层分不清里外的、里面有一样已经挪到外面的，都是 `unsure`。
 
 **框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 34 KB（带人过去自己一层层滚、写着字时拦键盘，都得在网页的脚本之前就在，挪不出去），用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。`listen` 带 `press` 时报人按了网页一下（`pressed`）和手指按下、划过 8px（`down`、`swiped`）；手指的 `pressed` 带 `on`：`empty` 点在空处，`unsure` 分不清（画布上、网页拦下来的），不带的是点在有自己用处的东西上，或惯性没停、按久了、选着字。`swiped` 就是「开始用网页了」：滚轮、键盘往下一共滚过 48px，鼠标点进输入框、能打字的地方，也说这一句；网页自己滚的、外面叫它滚过去的不算。按了 ⌘\ 而网页自己没用掉的说 `tuck`。带人过去（`reveal`）只滚人自己也滚得动的几层，外面裁掉、人滚不到的地方答没露出来；问和答带同一个 `id`，对不上的不认。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 

@@ -10,11 +10,12 @@
 | --- | --- |
 | `page` | 网页那个框，`src/page.ts`。**只有它碰宿主的整页能力**，见下 |
 | `pointing` | `{ on, able, picked }`：点按归我们还是归网页、现在能不能指（看旧版本、没有框在跑时不能，正指着的自动停）、选中了哪一处。开着面板不是另一种状态，要停就 `point(false)`。`picked` 是 `{ id, anchor, up, more, words?, box? }`：文件变了 `anchor` 会跟着换，还是同一处的 `id` 不变。`step(±1)` 走圈，`drop()` 放下，`escape()` 一下放一样 |
-| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`。`src/versions.ts` 交的 |
+| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`，`escape()` 一下放一样，最后回到现在。`src/versions.ts` 交的。开着「和现在比」时点按、贴着选中的那一条（`chrome.selection`）归它，别的路这时不动这两样 |
 | `panels` | 「调整」那一路 `offer({ of(锚), open(编号) })`：哪一处归哪块面板管，贴着选中的条最前面就多一颗滑杆，批注里多一张小卡片；变了换一个对象再交 |
 | `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
 | `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
 | `goto(anchor)` | 带人去某一处，说不出在哪是 `false` |
+| `chrome/mount.ts` 里的 `notices` | 一直留着的那一句：几路各按自己的名字放，只说最要紧的（`src/notices.ts`），不要自己调外框的 `notice`。名字旁那一句（素材没载入）在同一个文件的 `besideName` |
 | `notify`、`scope` | 底边一闪的一句；哪一份文件（记在这台设备上的东西按它分） |
 
 `page` 上常用的：
@@ -28,8 +29,9 @@
 - `lift(by)` 把装网页的那一层整个往上挪 `by` 像素（不给数只问现在挪了多少），网页自己不知道：滚到哪、一屏多高、固定在底边的东西都不变。只有一处用它：iPhone 上网页滚到头了，说的那一处还被从底下升起的留话框盖着（`src/remarks.ts` 的 `raise`、`lower`），放下、换一处、转屏就挪回去。**网页在页面上占哪一块问 `page.box()`，不要自己量 `page.place`**：正在挪的那一会儿量到的是半路上的。
 - 人怎么用网页，外框看不见，由这里转告（`src/fingers.ts`，在跑的由框里的手报，静态样子由 `src/still-fingers.ts` 报）。iPhone：手指划过 8px 四角藏（接着键盘、触控板滚的不算），点了空处一起出来；画布上、网页自己拦下来的分不清，等一秒没再碰才算；在指的时候点按不拿来叫它们。Mac：往下滚过 48px、点进输入框叫 `motion.swiped()`，在指的时候滚是在找要指的，不叫；焦点在网页里时按的 ⌘\，网页没用掉就叫 `toggleTucked()`（静态样子没有焦点，直接到外框）。
 - 在指的时候叫 `motion.aside(true)`，放下叫 `aside(false)`，两种设备都叫；外框整套收起时（`state.tucked`）把指的放下（`src/chrome/point.ts`）。
+- `rewrite(edit)` 往文件里写一次整份，别处先改了会拿新的再问。
 - `why(anchor, props?)`：这个锚说的那一处，样子由哪条样式决定、那是第几版；答不出是 `null`，不报错。`words` 是能直接给人看、记进批注的几句话。只猜得出在哪的锚不答。
-- `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
+- `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'link' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
 
 ## 说一句时带上那时的样子
 
@@ -48,6 +50,7 @@
 - 看：`run(代码)` 在视图里算，`inside(代码)` 在网页里算，`each(选择器, 函数源码?)` 看得见的每一个（连影子树里的），`shot(名字)`；`DESK` 是页里 `desk` 的写法。
 - 动手：`click(选择器, 文字?)` 点界面（影子树里的也找，选择器别跨着影子树写），`touch(选择器, 第几个?, { fx, fy }?)` 点网页里的（被外框盖住会报），`spotOf` 只量不点，`press(x, y)`、`key(名字)`、`type(字)`、`act(…)`（按住、拖、滑，见 `scripts/inside-browsers.mjs`；手指的只有 Chrome 有）。
 - 第二个窗口：`second(文件名)` 开着同一份（或另一份），回答的东西和 `h` 一样，看、等、动手的几个都在那一页上；用完 `close()`。同一份刚起跑的五秒里再开，要等模块看它没卡死（最多十秒）。只有 Chrome 有，WebKit 是 `null`。
+- `work`：这一种跑法自己的目录，模块的状态在它的 `state/` 里。
 - 指、留话的现成办法在 `scripts/html-talking.mjs`：`pointAt()`、`choose(选择器, 第几个?)`、`say(话, 发给助手?)`、`threads()`、`marks()`（网页上画着哪些标记、什么样）。画在网页上的东西在封闭的影子里，长什么样只能问 `run('__rig.sent')`：说给框里的话，各记最后一份。
 - 框里说的话：`dropped()` 取走这一步里因为形状不对丢掉的几句。一步做完还有没取走的，那一步就红：多半是 `inside-talk.ts` 的 `readInside` 把真话当成不对的了。
 - 网：`net`（`frames`、`lose`、`before`…）、`hold(路径里的字)`、`offline(真假)`、`embeds`。

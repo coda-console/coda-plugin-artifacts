@@ -67,7 +67,8 @@ export function steps(h) {
         await h.showing(text);
         await until('说没了', async () => (await notes()).join() === GONE);
         assert.equal(await field(), '别删这张');
-        if (!IOS) await until('那一处没了，框过一会儿挪到角上', async () => Math.abs((await cardBox()).x - beside.x) > 1); // 等它挪完再点，不然点空
+        // 没了以后过一会儿才挪到边上（spot.ts 的 GONE_MS），停下了再点。
+        if (!IOS) await until('留话框挪到右上', async () => (await h.each('[data-comment-note]', '(node) => node.getBoundingClientRect().top'))[0] < 200);
         await click('button', '发给助手');
         const [one] = await saved(1);
         assert.deepEqual([one.text, one.sure], ['别删这张', 'gone']);

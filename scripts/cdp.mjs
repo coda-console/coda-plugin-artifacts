@@ -139,13 +139,16 @@ export async function launch({ args = [], scale = null } = {}) {
   const link = await connect(endpoint, child);
   const { send, listeners } = link;
 
-  /** 开一页。`width`、`height`、`dark`、`mobile` 决定视口和配色；`newWindow`：自己一个窗口，别的页照样在画（同一个窗口里，后面的页签不画）。 */
-  async function page({ width = 900, height = 700, dark = false, mobile = false, newWindow = false, scale: ratio = scale ? 0 : 1 } = {}) {
+  /**
+   * 开一页。`guard(要去的地址, 现在的地址)`：跨进程的框要换地址时问它，回答假就拦下、网页留在原处，再替它响一次 load（WebKit 拦下时会响）。
+   * `width`、`height`、`dark`、`mobile` 决定视口和配色；`newWindow`：自己一个窗口，别的页照样在画（同一个窗口里，后面的页签不画）。 */
+  async function page({ width = 900, height = 700, dark = false, mobile = false, newWindow = false, scale: ratio = scale ? 0 : 1, guard = null } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const problems = [];
     const requests = [];
     const frames = [];
+    const places = new Map(); // 跨进程的框（会话）→ 它是哪个框
     listeners.add((message) => {
       if (message.sessionId !== sessionId && !frames.includes(message.sessionId)) return;
       const { method, params } = message;
@@ -157,11 +160,26 @@ export async function launch({ args = [], scale = null } = {}) {
         frames.push(params.sessionId);
         for (const domain of ['Runtime', 'Log', 'Network']) send(`${domain}.enable`, {}, params.sessionId).catch(() => {});
         if (mobile) send('Emulation.setTouchEmulationEnabled', TOUCH, params.sessionId).catch(() => {});
+        if (guard) {
+          places.set(params.sessionId, { frame: params.targetInfo.targetId });
+          send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document' }] }, params.sessionId)
+            .then(() => send('Runtime.runIfWaitingForDebugger', {}, params.sessionId)).catch(() => {});
+        }
       }
+      if (method === 'Fetch.requestPaused') void decide(message.sessionId, params).catch(() => {});
     });
+    async function decide(session, { requestId, request: { url } }) {
+      const place = places.get(session);
+      const at = place && (await send('Runtime.evaluate', { expression: 'location.href' }, session)).result.value;
+      if (!place || !/^http/.test(at) || guard(url, at)) return send('Fetch.continueRequest', { requestId }, session);
+      await send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }, session);
+      const { backendNodeId } = await call('DOM.getFrameOwner', { frameId: place.frame });
+      const { object } = await call('DOM.resolveNode', { backendNodeId });
+      await call('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: "function () { this.dispatchEvent(new Event('load')); }" });
+    }
     const call = (method, params) => send(method, params, sessionId);
     for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await call(`${domain}.enable`);
-    await call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: Boolean(guard), flatten: true });
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: ratio, mobile });
     if (mobile) await call('Emulation.setTouchEmulationEnabled', TOUCH);
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });

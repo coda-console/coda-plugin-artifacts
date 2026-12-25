@@ -37,6 +37,8 @@ export interface Old extends Watched<{ n: number | null }> {
   show(n: number): Promise<void>;
   /** 回到现在的；本来就在看现在的就什么都不做。 */
   now(): void;
+  /** Esc 一下放一样：点中的，在和现在比，最后回到现在的。回答放了没有。 */
+  escape(): boolean;
 }
 
 /** 「调整」那一路交的：哪一处归哪块面板管，打开它。没交以前贴着选中的条上没有滑杆那一颗，批注里也没有面板的小卡片。 */

@@ -1,8 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 名字那一层的版本列表里，文档的一版「改了什么」说成一句话。只看模块给的摘要，不读那一版的正文。 */
+/** 名字那一层的版本列表里，整份文字的一版（文档、网页）「改了什么」说成一句话。只看模块给的摘要，不读那一版的正文。 */
 import type { HistoryVersion } from '@openartifactsai/runtime';
 
-/** 模块对文档一版的摘要（`plugin/lib/formats/markdown.mjs` 的 `summarize`）。`lines`、`headings` 是这一版净增删的行数、落在哪几节；没记下的没有。 */
+/** 模块对整份文字一版的摘要（`plugin/lib/formats/text-file.mjs` 的 `summarize`）。`lines`、`headings` 是这一版净增删的行数、落在哪几节；没记下的没有。 */
 export interface TextSummary {
   changed: boolean;
   lines?: { added: number; removed: number };

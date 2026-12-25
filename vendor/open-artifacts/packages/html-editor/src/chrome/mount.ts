@@ -6,6 +6,9 @@ import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import type { Desk } from '../desk.ts';
+import { connectLinks } from '../links.ts';
+import { connectLook } from '../look.ts';
+import { besideName, createNotices } from '../notices.ts';
 import { connectStatus } from '../status.ts';
 import { hearFingers } from '../fingers.ts';
 import { stillFingers } from '../still-fingers.ts';
@@ -30,7 +33,8 @@ export interface PageChrome {
 
 export function mountPageChrome(content: HTMLElement): PageChrome {
   const file = fileFacts();
-  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout(), tuneKeeps: TUNE_KEEPS, tucked: tuckedStore() });
+  const beside = besideName(file);
+  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file: beside.file, touch: touchLayout(), tuneKeeps: TUNE_KEEPS, tucked: tuckedStore() });
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown; desk?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome; // 测试台用
   let stops: (() => void)[] = [];
@@ -42,12 +46,15 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
       const fingers = hearFingers(chrome, () => desk.pointing.get().on, touchLayout());
+      const notices = createNotices((note) => chrome.notice(note));
       stops = [
         connectPoint(chrome, bar, desk, remarks),
         connectTalk(halves.talk, remarks),
         connectTune(halves.tune, desk),
-        connectVersions(chrome, desk, versions),
-        connectStatus(chrome, desk),
+        connectVersions(chrome, desk, versions, notices),
+        connectStatus(notices, beside.say, desk, touchLayout()),
+        connectLook(chrome, bar, desk),
+        connectLinks(desk),
         // 网页里按了一下、划了一段、往下滚了：外框自己看不见，转告它。
         fingers.stop,
         stillFingers(desk.page.place, () => !desk.page.state().running, fingers.hear),

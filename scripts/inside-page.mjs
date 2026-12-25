@@ -283,6 +283,15 @@ function checks(SKIN) {
     if (!window.__root.querySelector('.ring.hover')) fail('按 Escape 不自己停');
     tell({ kind: 'point', on: false });
     if (window.__root.querySelector('.ring.hover') || document.adoptedStyleSheets.length > 0) fail('停了以后还留着东西');
+    // 没在指：网页照常收到，报一声；它自己用掉的不报
+    says.length = 0;
+    const keys = [];
+    const hear = (event) => { keys.push(event.key); if (keys.length === 2) event.preventDefault(); };
+    addEventListener('keydown', hear);
+    await act({ type: 'key', key: 'Escape' }); await until(() => heardOf('escape')[0]);
+    await act({ type: 'key', key: 'Escape' }); await wait(60);
+    removeEventListener('keydown', hear);
+    if (keys.join() !== 'Escape,Escape' || heardOf('escape').length !== 1 || heardOf('point-end').length > 0) fail('没在指时的 Escape', keys, says);
     await wait(50);
     if (document.querySelector('coda-hand')) fail('没有要画的还挂着');
     // 影子树、模板抄出来的
@@ -300,6 +309,51 @@ function checks(SKIN) {
     const slow = [...__test.took].sort((a, b) => a - b)[__test.took.length >> 1];
     if (slow > 2) fail(`认一次用了 ${slow.toFixed(2)} 毫秒`);
     return `${cases.length} 种，认一次 ${slow.toFixed(2)} 毫秒`;
+  };
+
+  all['嵌着的网页'] = async (fail) => {
+    tell({ kind: 'skin', css: SKIN });
+    const frame = Object.assign(document.createElement('iframe'), { id: 'nest', srcdoc: '<body style="margin:0;height:900px;background:#def">里层<script>for (const kind of ["scroll", "touchstart", "mousedown"]) addEventListener(kind, () => parent.postMessage({ inner: kind }, "*"))</script></body>' });
+    const within = new Set(); // 里层收到过什么
+    const listen = ({ data }) => data?.inner && within.add(data.inner);
+    addEventListener('message', listen);
+    const lid = Object.assign(document.createElement('p'), { id: 'lid', textContent: '压在上面的字' });
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:relative;height:160px';
+    frame.style.cssText = 'display:block;width:300px;height:160px;border:0';
+    lid.style.cssText = 'position:absolute;left:150px;top:20px;width:120px;margin:0;background:#fff';
+    wrap.append(frame, lid);
+    $('main').prepend(wrap);
+    await new Promise((done) => frame.addEventListener('load', done, { once: true }));
+    scrollTo(0, 0); await frames(3);
+    heard.length = 0;
+    const said = await pointAt(frame, 0.2, 0.7);
+    if (said?.tag !== 'iframe' && said?.trail?.at(-1)[0] !== 'iframe') fail('点嵌着的网页', said); // 脚本放上去的，说的是源码里的那一层和往里的路
+    const above = await pointAt(lid, 0.2);
+    if (above?.words !== '压在上面的字') fail('压在它上面的，点中的是上面那一样', above);
+    if (heard.length > 0) fail('指的时候网页收不到', heard);
+    const at = box(frame);
+    tell({ kind: 'point', on: true });
+    await wait(200);
+    if (navigator.maxTouchPoints > 0) {
+      await act({ type: 'pan', x: at.x + 60, y: at.y + 150, by: 120 });
+      if (!(await until(() => scrollY >= 60 || within.has('scroll'), 3000))) fail('从它上面滑，照样滚（里层滚得动就滚里层）', scrollY);
+    } else {
+      await act({ type: 'move', x: at.x + 40, y: at.y + 100 }); await act({ type: 'move', x: at.x + 60, y: at.y + 110 });
+      const ring = await until(() => { const one = window.__root.querySelector('.ring.hover'); return one && !one.hidden && one; });
+      if (!ring || off(box(ring), at) > 1) fail('悬停描它的边', ring && box(ring), at);
+    }
+    if (within.has('touchstart') || within.has('mousedown')) fail('指的时候里层也收不到', [...within]);
+    tell({ kind: 'point', on: false });
+    await wait(650);
+    if (getComputedStyle(frame).pointerEvents !== 'auto' || document.adoptedStyleSheets.length > 0) fail('不指了还留着东西');
+    scrollTo(0, 0); await frames(3);
+    says.length = 0;
+    await act({ type: 'click', x: at.x + 60, y: at.y + 110 }); await wait(80);
+    if (says.length > 0 || heard.length > 0 || !(await until(() => within.has('mousedown') || within.has('touchstart')))) fail('不指的时候那一下归里层', says, heard, [...within]);
+    removeEventListener('message', listen);
+    wrap.remove();
+    return '';
   };
 
   all['手指'] = async (fail) => {

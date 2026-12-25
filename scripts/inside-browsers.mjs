@@ -8,8 +8,8 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { launch } from './cdp.mjs';
 
-/** `launch`：给 cdp.mjs 的参数；`dark`：深色。 */
-export async function chrome({ width = 800, height = 600, touch = false, launch: how = {}, dark = false } = {}) {
+/** `launch`：给 cdp.mjs 的参数；`dark`：深色；`guard`：框自己跳走时拦不拦（cdp.mjs 的 page）。WebKit 的总是照客户端的规矩拦，写在 inside-webkit.swift 里。 */
+export async function chrome({ width = 800, height = 600, touch = false, launch: how = {}, dark = false, guard = null } = {}) {
   const browser = await launch(how);
   return {
     close: () => browser.close(),
@@ -17,11 +17,13 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
     get lost() { return browser.lost; },
     during: browser.during,
     async open(address) {
-      const page = await browser.page({ width, height, mobile: touch, dark, newWindow: true });
+      const page = await browser.page({ width, height, mobile: touch, dark, newWindow: true, guard });
       await page.goto(address);
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
       const act = async ({ type, x, y, key, meta, by, toX, toY, text, how, points }) => {
-        if (type === 'click') await page.click(x, y);
+        if (type === 'click' && touch) { // 按下、抬起一起发：等按下那一趟回来再抬，机器忙时会超过半秒，轻点就成了长按
+          await Promise.all([['touchStart', [{ x, y }]], ['touchEnd', []]].map(([kind, touchPoints]) => page.call('Input.dispatchTouchEvent', { type: kind, touchPoints })));
+        } else if (type === 'click') await page.click(x, y);
         else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
         else if (type === 'move') await mouse('mouseMoved', x, y);
         else if (type === 'key') await page.key(key, meta ? { modifiers: 4 } : {});

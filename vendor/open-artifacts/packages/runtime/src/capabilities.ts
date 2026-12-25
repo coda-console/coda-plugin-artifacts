@@ -1102,6 +1102,8 @@ export interface PageListeners {
   changed?(state: PageState): void;
   shown?(shown: PageShown): void;
   heard?(message: PageMessage, shown: PageShown): void;
+  /** A link was pressed that is no web address (a file beside this one, `mailto:`), as it is written. */
+  linked?(href: string): void;
   failed?(error: Error): void;
 }
 
@@ -1115,6 +1117,8 @@ export interface PageView {
   trial(text: string | null): void;
   /** Looks at a version, `null` at the present one. Resolves whether it got there. */
   look(version: number | null): Promise<boolean>;
+  /** The old version being looked at (what is in sight may still be on its way there). */
+  old(): { text: string; version: number } | null;
   /**
    * What decides how one thing in the page looks now. `at` says where it is in a page drawn from `text` (`null`: it
    * cannot be told). It is worked out again when the page changes underneath, so the answer is about `version`.
@@ -1130,6 +1134,18 @@ export interface PageView {
   detach(): void;
 }
 
+/** Coda Artifacts: what an old page has otherwise than the present one. */
+export interface PageDifferences {
+  /** What can be shown in the old page: numbers of elements, in order. */
+  parts: number[];
+  /** How many things only the present one has. */
+  added: number;
+  /** How many places differ in what is not itself in sight. */
+  styles: number;
+  scripts: number;
+  others: number;
+}
+
 /** Coda Artifacts: the arithmetic of pointing into an HTML text. An anchor is one string, the empty one the whole page. */
 export interface PageTools {
   /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
@@ -1143,6 +1159,14 @@ export interface PageTools {
   same(text: string, a: string, b: string): boolean;
   /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
   target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
+  /** Where the element with this `id` is; `null` when the text has none. */
+  named(text: string, id: string): object | null;
+  /** An old text laid beside the present one. */
+  compare(old: string, now: string): PageDifferences;
+  /** The one of `parts` that the element numbered `n` is in, or `n` itself. */
+  partAt(old: string, n: number, parts: readonly number[]): number;
+  /** The present text with the element numbered `n` of the old one put back; `was` is what it takes the place of. */
+  putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'gone' | 'unsure' | 'tangled' };
   /** What it is called, in a few words. */
   label(text: string, anchor: string): string;
   /** The anchor after the text changed. */
@@ -1157,6 +1181,11 @@ export interface PageCapability {
   /** The file as it stands, whether a page runs or not. */
   file(): { text: string; version?: number } | null;
   onFile(listener: (file: { text: string; version?: number }) => void): () => void;
+  /**
+   * Writes the whole text once. `edit` is given the present text and answers the new one, `null` for not writing; it is
+   * asked again when somebody else wrote first. Resolves whether it was written, rejects when it could not be.
+   */
+  rewrite(edit: (now: string) => string | null): Promise<boolean>;
   readonly tools: PageTools;
 }
 

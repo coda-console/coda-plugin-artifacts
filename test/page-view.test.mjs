@@ -58,6 +58,7 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
         one.heard.push(message);
         if (message.kind === 'settle') one.base = one.text;
         if (message.kind === 'ring') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'ring', at: thing({ n: message.at.n }), up: message.up, more: true }), 5);
+        if (message.kind === 'reveal') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'revealed', id: message.id, ok: true }), 5);
         if (message.kind === 'add') hand.hear({ kind: 'added', name: message.name, ok: rules.added ?? true });
         if (message.kind !== 'patch') return;
         const next = message.changes[0] ?? one.base;
@@ -89,13 +90,13 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
   // 问样子的那一块是真的，算法是假的：答的就是框里那一刻的文字
   const tools = async () => ({ askAbout: (text) => ({ raw: [text], explain: ({ found }) => found }), lookWords: (facts) => facts[0].now, props: ['color'], code: '' });
   const page = connectPage({ asker: (options) => createAsker({ ...options, tools }), id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
-  const states = [], shown = [], heard = [], rings = [];
+  const states = [], shown = [], heard = [], rings = [], reveals = [], linked = [];
   const event = (type, text) => (type === 'snapshot'
     ? { type, seq: 1, ...(numbered ? { version: versions.length - 1 } : {}), documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, ...(numbered ? { version: versions.length - 1 } : {}), changes: { 'text/body': { text } }, hashes: {} });
-  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
+  const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), linked: (href) => linked.push(href), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); if (message.kind === 'revealed') reveals.push(message.ok); } });
   page.take(event('snapshot', first));
   return {
-    view, page, pass, keys, module, states, shown, heard, rings, all, stills, versions, rules, timers,
+    view, page, pass, keys, module, states, shown, heard, rings, reveals, linked, all, stills, versions, rules, timers,
     write(text) { file = text; versions.push(text); page.take(event('change', text)); return versions.length - 1; },
     file: () => file,
     front: () => all.find((one) => one.seen),
@@ -103,7 +104,7 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
 }
 
 test('起跑：在起、在跑；说清楚是哪一份，模块按这份内容核对', async () => {
-  const { view, pass, module, states, shown, heard, front } = world('a/1');
+  const { view, pass, module, states, shown, heard, linked, front } = world('a/1');
   assert.equal(view.state().how, 'starting');
   assert.equal(view.shown(), null);
   await pass(100);
@@ -114,6 +115,8 @@ test('起跑：在起、在跑；说清楚是哪一份，模块按这份内容�
   assert.deepEqual(heard, [['ready', 'a/1']], '起来以前说的换上以后补给外壳');
   front().on.missing(2);
   assert.equal(view.state().missing, 2);
+  front().on.link('b.html');
+  assert.deepEqual(linked, ['b.html']);
   await pass(10_000);
   assert.deepEqual([module.watching, module.held], [[], false], '稳定以后划掉');
 });
@@ -381,6 +384,22 @@ test('问大一圈：答了原样转；没答就整页重来、停下的，补�
   assert.deepEqual(w.rings, []);
 });
 
+test('滚过去也是每问必有一答：换掉时没答的补一句没有，一换上来就问的不算到上一个头上', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  let id = 0;
+  const go = () => w.view.hand.say({ kind: 'reveal', id: (id += 1), at: { n: 0 } });
+  w.write('b/1');
+  await w.pass(18);
+  go();
+  await w.pass(3);
+  assert.deepEqual([w.front().text, w.reveals.splice(0)], ['b/1', [false]]);
+  go();
+  w.front().says({ kind: 'ready' });
+  await w.pass(10);
+  assert.deepEqual(w.reveals, [true]);
+});
+
 test('指着、点在哪、是不是空处、画面上是哪一份：整页重来以后一字不差地再说一遍', async () => {
   const w = world('a/1');
   await w.pass(100);
@@ -455,9 +474,9 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     let [trial, old, asked, self] = [null, null, false, null];
     const goal = () => (old === null ? w.file() : w.versions[old]);
     const log = [];
-    let asks = 0;
+    let [asks, goes] = [0, 0];
     for (let step = 0; step < 25; step += 1) {
-      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'ring', 'ring']);
+      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'ring', 'ring', 'reveal']);
       log.push(what);
       const before = goal();
       if (what === 'write') w.write(text());
@@ -470,6 +489,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
       else if (what === 'again') { w.view.again(); asked = false; self = null; }
       else if (what === 'leave' && w.front() && w.view.state().how === 'running') { w.front().on.stop('navigated'); if (w.view.state().how === 'stopped') self = goal(); else assert.ok(w.view.state().how !== 'running', `${seed}`); } // 新的一个已经在起了就接着起
       else if (what === 'ring' && w.view.hand.say({ kind: 'ring', at: { n: 0 }, up: asks })) asks += 1;
+      else if (what === 'reveal' && w.view.hand.say({ kind: 'reveal', id: goes, at: { n: 0 } })) goes += 1;
       if (trial === w.file()) trial = null;
       if (self !== null && goal() !== before && goal() !== self) self = null;
       if (random() < 0.7) await w.pass(pick([0, 3, 10, 30, 200, 3000]));
@@ -480,6 +500,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     await w.pass(120_000);
     const about = `${seed}：${log.join(' ')}`;
     assert.deepEqual(w.rings.map(({ up }) => up), Array.from({ length: asks }, (_, n) => n), about); // 每问一答，按先后
+    assert.equal(w.reveals.length, goes, about);
     if (asked || self !== null) {
       assert.deepEqual([w.view.state().how, w.all.length, w.stills], ['stopped', 0, [goal()]], about);
       continue;
@@ -605,6 +626,38 @@ test('问着的时候文件当场换了一版：换的前后、正在换的当�
   reply(w.front(), 1, '没在试的');
   await w.asked;
   assert.equal(w.answer().words, '没在试的');
+});
+
+test('问着的时候去看旧版本、又回到现在：每次照画面上的那一份重问，带的是那一版的号', async () => {
+  const w = await asking();
+  reply(w.front(), 0, '第一版');
+  await w.asked;
+  w.write('a/2');
+  await w.pass(10);
+  const ask = async () => {
+    const box = { got: undefined };
+    void w.view.why((text) => ({ n: 1, text })).then((got) => { box.got = got; });
+    await w.pass(0);
+    return box;
+  };
+  const last = () => questions(w.front()).length - 1;
+  const now = await ask();
+  await w.view.look(0);
+  reply(w.front(), last(), '现在的样子'); // 问的是现在的，答到的时候已经要看旧的了
+  await w.pass(100);
+  assert.equal(now.got, undefined);
+  assert.equal(questions(w.front())[last()].at.text, 'a/1');
+  reply(w.front(), last(), '旧的样子');
+  await w.pass(0);
+  assert.deepEqual([now.got.version, now.got.words], [0, '旧的样子']);
+  const then = await ask();
+  await w.view.look(null);
+  reply(w.front(), last(), '旧的样子');
+  await w.pass(100);
+  assert.equal(then.got, undefined);
+  reply(w.front(), last(), '现在的样子');
+  await w.pass(0);
+  assert.deepEqual([then.got.version, then.got.words], [1, '现在的样子']);
 });
 
 test('问不出来的都是 null、不报错：在试的、停着的、送不进去的、一直不答的、卸下的', async () => {

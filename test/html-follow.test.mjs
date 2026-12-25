@@ -163,6 +163,21 @@ test('人在这里写（不经文件）也跟；账上有一条是坏的，别�
   assert.deepEqual(await env.points(one), ['guess', '看星星去']);
 });
 
+test('恢复这一样：放回去的那一张、它里面的、隔壁的批注都还指着原来那一处', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const old = await env.now();
+  await env.person(pageWith([CARDS[0], ['只待一天', '午餐，再走一段很长很长的步道'], CARDS[2]], '<p>新加的一段</p>\n'));
+  const [title, body, next] = [await env.on('h3', 2), await env.on('p', 2), await env.on('p', 3)];
+  const back = pageTools.putBack(old, await env.now(), pageOf(old).byTag.get('div')[1].n);
+  assert.equal(back.how, 'write');
+  await env.person(back.text);
+  assert.ok((await env.now()).includes('新加的一段'), '别处照现在的');
+  const all = [await env.points(title), await env.points(body), await env.points(next)];
+  assert.deepEqual(all.map(([, words]) => words), ['只待一天', '午餐和一段步道', '帐篷、手工和星星']);
+  for (const [sure] of [all[0], all[2]]) assert.ok(sure === 'exact' || sure === 'likely', '没换过字的不说「可能」');
+  assert.notEqual(all[1][0], 'gone');
+});
+
 test('不归它管的回答 null：只有文字的、指着整页的、别的文档、删了和新建的', () => {
   const page = pageWith(CARDS);
   const change = { path: 'text/body', before: { text: page }, after: { text: page.replace('只待一天', '看星星去') } };

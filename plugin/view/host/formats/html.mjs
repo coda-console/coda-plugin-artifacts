@@ -1,7 +1,8 @@
-// 网页（.html、.htm）的格式说明（各成员见 index.mjs）。还没有 home：不列在「全部文件」和「最近改过的」里，给了路径才打得开。
+// 网页（.html、.htm）的格式说明（各成员见 index.mjs）。列在「全部文件」和「最近改过的」里，不能在那里新建。
 import { stemOf } from '../../../lib/names.mjs';
+import { browserPane } from './draw.mjs';
 
-const TYPED = ['.html', '.htm']; // 和适配器的 extensions 一致（测试核对）
+const TYPED = ['.html', '.htm']; // 和适配器的一致（测试核对）
 const TEXT_PATH = 'text/body'; // 模块的适配器里整份文字所在的文档路径（lib/formats/text-file.mjs，测试核对）
 
 // 认标题要解析整份网页，那套代码只有打开网页时才载入。
@@ -36,6 +37,7 @@ export const html = Object.freeze({
   capabilities: ['page', 'text', 'comments', 'history', 'proposals'],
   icon: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 9h16M7 6.5h.01M9.5 6.5h.01',
   words: { file: '网页', one: '这份网页' },
+  home: { typed: TYPED, look: 'rows', create: false, art: browserPane },
   path: TEXT_PATH,
   // <title>，没有就第一个大标题（规则见 lib/html/title.mjs），再没有用文件名。
   nameOf: (path, title) => title || stemOf({ typed: TYPED }, path.split('/').pop()) || '网页',
@@ -48,15 +50,23 @@ export const html = Object.freeze({
   versionText: (data) => data.text,
   proposal,
   async connect({ id, session, signal, comments, reportAs }) {
-    const [{ connectPage }, { pageComments, pageTools }, { connectText }, { textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
-      import('../capabilities/page.mjs'), import('../capabilities/page-comments.mjs'), import('../capabilities/text.mjs'), import('../capabilities/words.mjs'),
+    const [{ connectPage }, { connectPageWrite }, { pageComments, pageTools }, { connectText }, { textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
+      import('../capabilities/page.mjs'), import('../capabilities/page-write.mjs'), import('../capabilities/page-comments.mjs'), import('../capabilities/text.mjs'), import('../capabilities/words.mjs'),
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
     const onPage = pageComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const page = connectPage({ id, signal, path: TEXT_PATH });
+    const writer = connectPageWrite({ id, session, signal, path: TEXT_PATH, report: reportAs('page') });
     const proposals = connectProposals({ id, session, format, comments: onPage });
     return {
-      page: { ...page, capability: { ...page.capability, tools: pageTools } },
+      page: {
+        ...page,
+        take(event) {
+          writer.take(event);
+          page.take(event);
+        },
+        capability: { ...page.capability, tools: pageTools, rewrite: writer.rewrite },
+      },
       text: connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools }),
       comments: { ...comments, capability: onPage, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
       proposals: { ...proposals, capability: { ...proposals.capability, text: textProposals(format.words) } },

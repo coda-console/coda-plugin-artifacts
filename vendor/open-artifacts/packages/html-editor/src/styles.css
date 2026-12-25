@@ -24,6 +24,13 @@ body { overflow: hidden; background: var(--hp-page); -webkit-text-size-adjust: 1
 @media (prefers-reduced-motion: reduce) {
   .hp-page { transition: none; }
 }
+/* 看手机版：两边是中性的底。 */
+#root[data-phone] { background: light-dark(#ececea, #161615); }
+#root[data-phone] .hp-page { box-shadow: 0 0 0 1px rgb(0 0 0 / .08); }
 /* 正在指：点下去不是在用网页。边画在网页上面，不占地方，也不接点按。 */
-.hp-page[data-pointing]::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--hp-accent); pointer-events: none; }
+.hp-page:is([data-pointing], [data-comparing])::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--hp-accent); pointer-events: none; }
 .hp-over { position: absolute; inset: 0; pointer-events: none; }
+/* 这一版读不出来：盖住画面，别让人以为眼前的就是那一版。 */
+.hp-note { position: absolute; inset: 0; z-index: 1; margin: 0; display: grid; place-content: center; padding: 24px; text-align: center; font-size: 14px; color: var(--coda-muted-foreground, #6b6b66); background: var(--hp-page); }
+.hp-note[hidden] { display: none; }
+/* 外框的 `notice` 来之前先顶着（chrome/bottom.ts）。 */

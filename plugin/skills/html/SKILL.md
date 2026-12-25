@@ -7,7 +7,14 @@ description: Coda Artifacts 的网页（.html、.htm）用法：收到关于网�
 
 工作目录里的 `.html`、`.htm` 按整份源码存，原样保存，不转格式。读写、批注、版本用和文档一样的工具，这里只写网页不同的地方和常用的几条。
 
-**人现在还不能在「Artifacts」视图里打开网页：要看效果，用 Coda 自带的预览。** 不要让人去「Artifacts」里找它。
+人在会话侧栏的「Artifacts」里打开它（「全部文件」里有），网页是跑起来的：脚本照常跑，你写成以后画面自己换成新的，不用请人刷新。人可以指着一样东西、几个字或一处空白留话。写完请人去那里看，不用另开服务、另发一份。
+
+网页在隔离的框里跑，写的时候要知道：
+
+- 旁边的样式、脚本、图片、字体用相对路径写，照常载入；`file://`、绝对路径、工作目录外面的不行。
+- 网上的只有几个常用的库站（cdnjs、esm.sh、jsDelivr、unpkg、Google Fonts、Bunny Fonts）能用；别处的图片、接口都取不到，人会看见「素材没载入」。要用的图片放在旁边。
+- 不能提交表单、不能嵌别的网站、没有 cookie；`localStorage` 不留到下一次。
+- 链接指着旁边的 `.html`、`.md`、白板，人点了就在原处换过去；网上的交给浏览器打开。
 
 **改已有的网页用 `coda-artifacts_text_write`，不要用自己的编辑工具直接改文件。** 直接改的归不到交办的条目上，版本里记成外部改动。`text_write` 不能新建文件：新网页用自己的写文件工具写。
 
@@ -55,7 +62,7 @@ description: Coda Artifacts 的网页（.html、.htm）用法：收到关于网�
 
 1. 读：`coda-artifacts_artifact_thread`（`file`、`thread`）。`location.element` 记着元素（`tag`、`attrs`、`words`；`seen` 里有 `trail` 的是脚本画出来的，`seen.words` 是人看见的字），`location.view` 记着人点在哪、当时网页多宽，`location.text.quote` 是当时的源码。**行号以来信和现在读到的为准**，不要用 `location` 里的旧行号。
 2. 改：`coda-artifacts_text_write` 带 `item`（条目编号，`t-…#1`）。
-3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。你看不到页面跑起来的样子时如实说，请人在预览里看一眼。
+3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。你自己看不到网页跑起来的样子：拿不准好不好看、动得对不对时如实说，请人看一眼那一处。
 
 写成的结果里：
 

@@ -50,6 +50,8 @@ export interface FrameEvents {
   stop(reason: StopReason): void;
   /** 人点了网上的链接（外面核对过的）。 */
   open(url: string): void;
+  /** 点了别的写法的链接，原样。不给就当没点。 */
+  link?(href: string): void;
 }
 
 export interface FrameRun {
@@ -124,6 +126,7 @@ export function runFrame(frame: HTMLIFrameElement, { n, on, state = () => undefi
     if (message.kind === 'press') keyboard?.pressed(message.age);
     else if (message.kind === 'key') keyboard?.escaped();
     else if (message.kind === 'open') void (opening.pass() && on.open(message.url));
+    else if (message.kind === 'link') void (opening.pass() && on.link?.(message.href));
     else if (message.kind === 'missing') on.missing(message.n);
     else if (message.kind === 'inside') hand()?.hear(message.message);
     else if (message.kind === 'spots') {

@@ -64,7 +64,7 @@ export function pageBody(place) {
       };
     },
     /** 画静态样子；画好了答出有几个外部文件没加载。 */
-    still({ text, open }) {
+    still({ text, open, link }) {
       const node = document.createElement('div');
       node.style.cssText = FILL;
       box.prepend(node);
@@ -74,7 +74,7 @@ export function pageBody(place) {
       const drawn = import('../../../lib/oa/page-still.mjs').then(({ drawStill, readPage, wireStill }) => {
         if (closed) return 0;
         const page = readPage(text);
-        unwire = wireStill(node, open);
+        unwire = wireStill(node, open, link);
         watcher = new ResizeObserver(() => drawStill(node, page, { width: node.clientWidth, height: node.clientHeight }));
         watcher.observe(node);
         return page.outside;
@@ -116,10 +116,11 @@ export function connectPage({
    * - `shown({ text, version?, trial })`：画面换成了另一份（当场换的、整页重来的都算），编号跟着这一份的文字走；
    * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）。
    *   形状不对、长得离谱的到不了这里：网页要是拿到了口子，能照样子编一句；
-   *   问一句答一句的 `ring`：框撤下、换掉时还没答的，由这里补一句 `at: null`，不会一直等着；
+   *   问一句答一句的 `ring`、`reveal`：框撤下、换掉时还没答的，由这里补一句没有，不会一直等着；
+   * - `linked(href)`：人点了不是网址的链接（旁边的文件、`mailto:`），原样；去哪开由外壳定；
    * - `failed(error)`：链接打不开。
    */
-  function attach(place, { title = '网页', changed = () => {}, shown = () => {}, heard = () => {}, failed = () => {} } = {}) {
+  function attach(place, { title = '网页', changed = () => {}, shown = () => {}, heard = () => {}, linked = () => {}, failed = () => {} } = {}) {
     if (bound) throw new Error('这份网页已经放在一处了');
     const page = body(place);
     const sets = new Map(); // 名字 → 一直算数的那句怎么说
@@ -198,7 +199,8 @@ export function connectPage({
       if (message.kind === 'added' || message.kind === 'why') return one.why?.hear(message);
       if (one === front) {
         if (TOUCHED.has(message.kind)) keyboard.pressed();
-        if (message.kind === 'ring') one.rings.shift(); // 框里按问的先后答
+        const asked = one.asks.findIndex(({ kind, id }) => kind === message.kind && id === message.id); // 走圈的按问的先后答，滚过去的认编号
+        if (asked >= 0) one.asks.splice(asked, 1);
         heard(message, about(one));
       }
       else if (one === back && one.waiting.length < WAITING) one.waiting.push(message);
@@ -216,11 +218,11 @@ export function connectPage({
       one.frame = null;
       one.why?.close();
       one.why = null;
-      for (const up of one.rings.splice(0)) heard({ kind: 'ring', at: null, up, more: false }, about(one));
+      for (const none of one.asks.splice(0)) heard(none, about(one));
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [], turns: 0, why: null, few: false, odd: 0 };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, why: null, few: false, odd: 0 };
       back = mine;
       if (front) spots = await front.frame.spots();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -290,6 +292,7 @@ export function connectPage({
             turn();
           },
           open: visit,
+          link: linked,
         },
       });
     }
@@ -304,7 +307,7 @@ export function connectPage({
         still = null;
       }
       if (wanted !== null && !still) {
-        const mine = { text, outside: 0, ...page.still({ text, open: visit }) };
+        const mine = { text, outside: 0, ...page.still({ text, open: visit, link: linked }) };
         still = mine;
         mine.drawn.then((outside) => {
           mine.outside = outside;
@@ -430,6 +433,8 @@ export function connectPage({
         turn();
         return true;
       },
+      /** 在看的旧版本 { version, text }；在看现在的是 null。画面可能还没换过去。 */
+      old: () => old && { ...old },
       /**
        * 一样东西现在的样子由谁决定：{ version?, words, facts, unread }（runtime 的 PageWhy）。`at(文字)` 回答它在那份文字画出来的网页里的哪一处，说不出来是 null。
        * 只对画面停在文件的那一份上时问，答话也只认那一份：问着的时候整页重来、当场换过、试过别的，旧答案一律不要，等停下来重问。
@@ -488,7 +493,9 @@ export function connectPage({
         say(message) {
           if (message.kind === 'patch' || message.kind === 'settle') throw new Error('换内容用 trial、look，不直接对框里说');
           if (!front?.say) return false;
-          if (message.kind === 'ring') front.rings.push(message.up); // 先记下：框当场就答
+          // 没答就撤下时替它说的那一句，先记下：框当场就答
+          if (message.kind === 'ring') front.asks.push({ kind: 'ring', at: null, up: message.up, more: false });
+          if (message.kind === 'reveal') front.asks.push({ kind: 'revealed', id: message.id, ok: false });
           speak(front, message);
           return true;
         },

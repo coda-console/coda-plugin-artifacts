@@ -34,6 +34,8 @@ export interface PageEvents {
   heard: { message: InsideSays; shown: PageShown };
   /** 选中的那一处挪了，页面坐标。 */
   selected: Placed | null;
+  /** 人点了不是网址的链接，原样（`links.ts`）。 */
+  link: string;
   failed: Error;
 }
 
@@ -56,6 +58,10 @@ export interface Page {
   trial(text: string | null): void;
   /** 看第几版；`null` 是现在的。 */
   look(version: number | null): Promise<boolean>;
+  /** 在看的旧版本；在看现在的是 `null`。 */
+  old(): { text: string; version: number } | null;
+  /** 往文件里写一次，见 `PageCapability.rewrite`。 */
+  rewrite: PageCapability['rewrite'];
   /** 每一路一个名字，再放一次就换掉原来的。 */
   marks(owner: string, source: MarksSource): Placing;
   places(owner: string, source: PlacesSource): Placing;
@@ -88,6 +94,15 @@ export function wholeOf(at: object | null): Target | null {
   if (!at) return null;
   const { spot, ...rest } = at as Target;
   return rest.empty && spot ? { ...rest, spot } : rest;
+}
+
+/** 看得见的那一截，页面坐标；全滚出去了是 `null`，贴着它的条就收着。 */
+export function inView(page: Pick<Page, 'box'>, at: Rect | null | undefined): { x: number; y: number; w: number; h: number } | null {
+  if (!at) return null;
+  const around = page.box();
+  const [x, y] = [Math.max(at.x, around.left), Math.max(at.y, around.top)];
+  const [w, h] = [Math.min(at.x + at.width, around.right) - x, Math.min(at.y + at.height, around.bottom) - y];
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
 }
 
 /** 滚过去最多等多久，毫秒。 */
@@ -148,7 +163,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     const spot = (rect as { spot?: Placed['spot'] }).spot;
     return { ...rect, x: rect.x + left, y: rect.y + top, ...(spot ? { spot: { ...spot, x: spot.x + left, y: spot.y + top } } : {}) };
   };
-  /** 走圈的：能力那边保证每一问按先后都有一句答（框撤下了也补）。 */
+  /** 走圈的：能力那边保证每一问按先后都有一句答（框撤下了也补）。滚过去的认编号。 */
   const rings: ((answer: { at: Described; up: number; more: boolean; shown: PageShown } | null) => void)[] = [];
   /** 等着答的几回滚过去，按编号：等不及的那一回，它的回答晚到了不能算给后面的。 */
   const reveals = new Map<number, (ok: boolean) => void>();
@@ -179,7 +194,6 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     }
     if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
     if (message.kind === 'revealed') return reveals.get(message.id)?.(message.ok);
-    if (message.kind === 'ready') for (const done of [...reveals.values()]) done(false); // 换了一个框，上一个不会再答
     tell('heard', { message, shown });
   }
 
@@ -192,6 +206,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     },
     shown: (shown) => tell('shown', shown),
     heard: (message, shown) => hear(message as InsideSays, shown),
+    linked: (href) => tell('link', href),
     failed: (error) => tell('failed', error),
   });
   place.dataset.how = view.state().how;
@@ -237,6 +252,8 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     stop: live.stop,
     trial: live.trial,
     look: live.look,
+    old: live.old,
+    rewrite: capability.rewrite,
     marks: (owner, source) => put(marks, 'marks', owner, source),
     places: (owner, source) => put(places, 'follow', owner, source),
     skin(owner, css) {

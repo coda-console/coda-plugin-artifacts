@@ -16,12 +16,12 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
-import { startEmbeds } from './harness-embeds.mjs';
+import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { samplePage } from './html-sample.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page', 'point', 'together', 'why', 'guard'];
+const STEPS = ['page', 'point', 'together', 'why', 'files', 'guard'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -89,8 +89,8 @@ async function agent(name, old, next) {
 /* ---- HTTP ---- */
 
 // offline：视图连不上模块；frames：哪一种客户端（yes 有隔离框，update 老客户端，no 访客）；held：扣住路径里有 part 的请求，release() 放行，before 时先别交给模块；
-// lose：路径合这个正则的下一次请求，模块照做、回答丢掉；before(路径)：框来取内容时换一份（回答 Response 或 null）；paths：来过哪些请求；opened：交给系统浏览器的地址。
-const net = { offline: false, frames: 'yes', held: null, lose: null, before: async () => null, paths: [], opened: [] };
+// lose：路径合这个正则的下一次请求，模块照做、回答丢掉；before(路径)：框来取内容时换一份（回答 Response 或 null）；paths：来过哪些请求；opened：交给系统浏览器的地址；backs：告诉客户端上面还有几层（iPhone 的返回由客户端画）。
+const net = { offline: false, frames: 'yes', held: null, lose: null, before: async () => null, paths: [], opened: [], backs: [] };
 const call = (method, path, body, signal = new AbortController().signal) => services.get('files')(new Request(`http://service/${path}`, { method, ...(body ? { body } : {}) }), { caller: { local: true }, signal });
 const base = WEBKIT ? '127.0.0.1' : HOST;
 const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.replace(/^files\//, '')), before: (path) => net.before(path) });
@@ -126,6 +126,7 @@ const HOSTING = `<script>(() => {
     window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
   }, true);
   new EventSource(base + '/events?view=' + view).addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
+  rig.back = () => window.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*');
   rig.go = (value) => window.postMessage({ codaView: 'event', name: 'context', value }, '*');
   rig.inside = (code) => new Promise((done, fail) => {
     const n = ++asked, frame = [...document.querySelectorAll('.hp-page iframe')].find((one) => one.style.visibility !== 'hidden'); // 还没换到前面的藏着
@@ -155,6 +156,7 @@ async function serve(req, res) {
     let value = null;
     if (method === 'post') await view.hear?.(params.message);
     if (method === 'open') net.opened.push(params.url);
+    if (method === 'back') net.backs.push(params.path);
     if (method === 'state') view.kept = params.value;
     if (method === 'embed') value = embeds.embed(params.url);
     return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value }));
@@ -213,7 +215,7 @@ function offline(yes) {
 /* ---- 浏览器 ---- */
 
 const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW], scale: IOS ? 3 : null } }));
+const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, guard: mayGo, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW], scale: IOS ? 3 : null } }));
 const problems = [];
 const spilled = []; // 关掉的窗口里丢掉的话
 /** 编辑器手里的那一面（README.md 的 desk），在页里用。 */
@@ -361,7 +363,7 @@ function screen() {
 }
 
 const h = {
-  IOS, WEBKIT, width, height, DESK, sleep, until, ...screen(),
+  IOS, WEBKIT, width, height, DESK, work: WORK, sleep, until, ...screen(),
   at, disk, write, agent, tool, artifact, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer,
   /** 再开一个窗口，打开 `name`。用完 close()。 */
   second: WEBKIT ? null : async (name) => {
@@ -399,6 +401,8 @@ try {
   const all = [];
   for (const name of STEPS) all.push(...(await import(`./html-steps-${name}.mjs`)).steps(h));
   const wanted = all.filter(({ id }) => !ONLY || ONLY.some((one) => id.startsWith(one)));
+  // 名字写错了、一步都没挑中，不能算过。
+  if (wanted.length === 0) throw new Error(`没有名字以 ${ONLY?.join('、')} 开头的步骤；有的是：${all.map(({ id }) => id).join(' ')}`);
   console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
   await write('first.html', samplePage());
   await h.visit('first.html');
@@ -425,8 +429,8 @@ try {
     Object.assign(net, { offline: false, held: null, lose: null, frames: 'yes', before: async () => null });
   }
   if (!browser.lost) await h.close();
-  // 断线、没有回答时浏览器自己会记一条载入失败，不算；形状不对丢掉的话每一步自己核对过了。
-  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Blocked autofocusing|Load failed|allow-same-origin|网页说的一句不合形状/.test(one));
+  // 断线、没有回答时浏览器自己会记一条载入失败，步骤故意放的网上的图（example.com、example.org）会记一条被拦，都不算；形状不对丢掉的话每一步自己核对过了。
+  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Blocked autofocusing|Load failed|allow-same-origin|网页说的一句不合形状|Loading the image 'https:\/\/example\.(?:com|org)\//.test(one));
   if (real.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);

@@ -167,6 +167,8 @@ export type InsideSays =
   | { kind: 'ring'; at: Described | null; up: number; more: boolean }
   /** 指的时候按了 Escape；停不停外面定。 */
   | { kind: 'point-end' }
+  /** 用网页的时候（没在指）按了 Escape，网页自己没用掉（`preventDefault`）。 */
+  | { kind: 'escape' }
   /**
    * 用网页的时候（没在指），人按了网页一下。手指的多说一句点到的是什么：`empty` 是空处，点下去什么也不会发生；`unsure` 是说不准（画布上，
    * 网页把这一下拦下来了）。不带的都不是空处：按钮、链接、输入框这些，惯性还没停时的一下，按住超过半秒，选中了字。
@@ -255,6 +257,7 @@ export function readInside(data: unknown): InsideSays | undefined {
     switch (it.kind) {
       case 'ready':
       case 'point-end':
+      case 'escape':
       case 'down':
       case 'swiped':
       case 'tuck':

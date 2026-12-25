@@ -13,7 +13,7 @@
  * - `localStorage`、`sessionStorage` 在隔离框里一碰就抛错，换成放在内存里的一份（{@link STORAGE}）：关掉就没了。
  * - 问到时答出滚到了哪几处；启动时给了几处（`spots`），就滚回去（{@link SPOTS}）。整页重来时用。
  * - `keys` 为真时，没被「进去」以前不让打字、快捷键、粘贴、拖放到网页那里；Escape 总是出来。
- * - 不让网页走掉：`#…` 由浏览器自己滚，网上的链接告诉页面，别的链接和表单不动。
+ * - 不让网页走掉：`#…` 由浏览器自己滚，网上的链接、别的写法的链接（旁边的文件、`mailto:`）各告诉页面一声，表单不动。
  * - 没写底色的网页垫上它自己那套深浅的底。
  * - 可以再带一段（`hand`，框里的那只手）：和外面用同一个口子说话，说什么它自己定，见 {@link HandLine}。
  *
@@ -144,7 +144,7 @@ function modified(event){return event.ctrlKey||event.metaKey||event.shiftKey||ev
 function reach(event,selector){var nodes=apply(path,event,[]);for(var i=0;i<nodes.length;i++){var node=nodes[i];if(node instanceof Element&&apply(matches,node,[selector]))return node;}return null;}
 function clicked(event){var link=reach(event,LINK);if(!link&&!reach(event,SUBMIT))return;var plain=!modified(event)&&event.button===0;if(!link){if(!plain)apply(hold,event,[]);return;}
 var href=(apply(attr,link,['href'])||'').trim(),frame=apply(attr,link,['target']);if(plain&&href.charAt(0)==='#'&&(!frame||frame==='_self'))return;
-apply(hold,event,[]);if(event.isTrusted&&event.button<2&&/^(?:https?:)?\\/\\//i.test(href))tell({kind:'open',url:href.charAt(0)==='/'?'https:'+href:href});}
+apply(hold,event,[]);if(!event.isTrusted||event.button>1)return;if(/^(?:https?:)?\\/\\//i.test(href))tell({kind:'open',url:href.charAt(0)==='/'?'https:'+href:href});else if(href&&href.charAt(0)!=='#')tell({kind:'link',href:href.slice(0,4096)});}
 on('click',clicked,true);on('auxclick',clicked,true);
 function entering(event){if(event.key==='Enter'&&modified(event)&&reach(event,LINK+','+IN_FORM))apply(hold,event,[]);}
 on('keydown',entering,true);on('keypress',entering,true);

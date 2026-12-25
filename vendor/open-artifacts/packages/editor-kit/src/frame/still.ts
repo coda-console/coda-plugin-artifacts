@@ -189,8 +189,8 @@ export function drawStill(host: HTMLElement, { doc, css }: StaticPage, size: Siz
   return { empty: !seen };
 }
 
-/** 替身上的点按：网页链接交给 `open`，页内的锚自己滚过去，别的一概不动；按在别处照常是外面的。回答一个收掉它们的函数。 */
-export function wireStill(host: HTMLElement, open: (url: string) => void): () => void {
+/** 替身上的点按：网页链接交给 `open`，页内的锚自己滚过去，别的写法的链接原样交给 `elsewhere`（不给就不动）；按在别处照常是外面的。回答一个收掉它们的函数。 */
+export function wireStill(host: HTMLElement, open: (url: string) => void, elsewhere?: (href: string) => void): () => void {
   const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
   const at = (event: Event, selector: string): Element | null => (event.target instanceof Element ? event.target.closest(selector) : null);
   const click = (event: Event): void => {
@@ -200,6 +200,7 @@ export function wireStill(host: HTMLElement, open: (url: string) => void): () =>
     if (event.type !== 'click') return;
     const href = link.getAttribute('href') ?? '';
     if (/^https?:/i.test(href)) return open(href);
+    if (href !== '' && !href.startsWith('#')) return elsewhere?.(href);
     const scroll = root.querySelector('ca-scroll');
     const target = /^#./.test(href) ? root.getElementById(decodeURIComponent(href.slice(1))) : null;
     if (scroll && target) scroll.scrollTop += (target.getBoundingClientRect().top - scroll.getBoundingClientRect().top) / (scroll.getBoundingClientRect().height / (scroll as HTMLElement).offsetHeight || 1);

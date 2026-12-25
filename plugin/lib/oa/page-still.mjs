@@ -2330,7 +2330,7 @@ function drawStill(host, { doc, css }, size, style = "") {
   const seen = body.innerText.trim() !== "" || body.querySelector("img[src], svg > *, input, textarea, button") !== null;
   return { empty: !seen };
 }
-function wireStill(host, open) {
+function wireStill(host, open, elsewhere) {
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const at = (event, selector) => event.target instanceof Element ? event.target.closest(selector) : null;
   const click = (event) => {
@@ -2340,6 +2340,7 @@ function wireStill(host, open) {
     if (event.type !== "click") return;
     const href = link.getAttribute("href") ?? "";
     if (/^https?:/i.test(href)) return open(href);
+    if (href !== "" && !href.startsWith("#")) return elsewhere?.(href);
     const scroll = root.querySelector("ca-scroll");
     const target = /^#./.test(href) ? root.getElementById(decodeURIComponent(href.slice(1))) : null;
     if (scroll && target) scroll.scrollTop += (target.getBoundingClientRect().top - scroll.getBoundingClientRect().top) / (scroll.getBoundingClientRect().height / scroll.offsetHeight || 1);

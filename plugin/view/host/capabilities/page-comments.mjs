@@ -4,6 +4,9 @@
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
 import { anchorFrom, followAnchor, keepAnchor, samePlace, targetOf } from '../../../lib/html/anchor.mjs';
+import { compare, partAt } from '../../../lib/html/compare.mjs';
+import { idOf, pageOf } from '../../../lib/html/page.mjs';
+import { putBack } from '../../../lib/html/put-back.mjs';
 import { labelOf } from '../../../lib/html/say.mjs';
 import { wordsIn } from '../../../lib/html/words.mjs';
 import { placedComments } from './text-comments.mjs';
@@ -51,6 +54,15 @@ export const pageTools = Object.freeze({
     const location = readPlace(anchor);
     return location ? targetOf(text, location) : { sure: 'exact', at: null };
   },
+  /** 叫这个 id 的（几个都叫时第一个，和浏览器一样）在画面上的哪一处；没有回答 null。 */
+  named(text, id) {
+    const one = id === '' ? undefined : pageOf(text).elements.find((each) => idOf(each) === id);
+    return one ? { n: one.n } : null;
+  },
+  /** 看旧版本用的三样，见 lib/html/compare.mjs、put-back.mjs。编号都是旧的那一份里的。 */
+  compare,
+  partAt,
+  putBack,
   /** 叫什么，短的那种。 */
   label: (text, anchor) => {
     const location = readPlace(anchor);

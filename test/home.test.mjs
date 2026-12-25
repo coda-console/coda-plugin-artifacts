@@ -41,6 +41,18 @@ async function start() {
 const git = (cwd, at) => (...args) => promisify(execFile)('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...process.env, ...(at && { GIT_AUTHOR_DATE: `${at / 1000} +0000`, GIT_COMMITTER_DATE: `${at / 1000} +0000` }) } });
 const timesOf = async (dir, options) => Object.fromEntries((await listFiles(dir, { commitTimesMs: 20_000, ...options })).files.map(({ path, at }) => [path, at]));
 
+test('/files 里的网页：标题只看开头，构建产物收着，不能新建', async () => {
+  const { ask, put: add } = await start();
+  await add('报价.html', '<title>报价 &amp; 方案</title><h1>大标题</h1>', T0 + 2 * DAY);
+  await add('旧/a.htm', `<style>${'x'.repeat(20_000)}</style><title>开头里读不到</title>`, T0 + DAY);
+  for (const n of [1, 2, 3]) await add(`coverage/${n}.html`, '<title>覆盖率</title>', T0 + 3 * DAY);
+  const [group] = (await ask('/files')).body.groups;
+  assert.deepEqual([group.format, group.total, group.files.map((one) => one.title), group.aside.total, group.aside.why], ['html', 2, ['报价 & 方案', 'a'], 3, ['构建产物']]);
+  assert.deepEqual((await ask('/files', { query: '覆盖率' })).body.total, 3);
+  assert.equal((await ask('/new', { name: 'x', format: 'html' })).status, 400);
+  assert.equal((await ask('/new', { name: 'x.html', format: 'markdown', dry: true })).body.reason, '不能新建网页');
+});
+
 test('/files 按格式分段：标题、时间、收起来的另放；读不出标题的用文件名', async () => {
   const { ask, put: add } = await start();
   await add('图.board.json', board('  架构图.json '), T0 + 3 * DAY);
