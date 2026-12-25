@@ -47,8 +47,8 @@ const YIELD = 48;
 const BESIDE = 16;
 /** 找旁边最近的，最多看这么多个。 */
 const SEEK = 800;
-/** 眼前露着哪几样：从上到下看几行，每行三处；停下来多久再看，毫秒。 */
-const ROWS = 12;
+/** 眼前露着哪几样：从上到下约 40 像素看一行、最多几行，每行三处；停下来多久再看，毫秒。 */
+const ROWS = 40;
 const GLANCE = 200;
 /** 一帧里最多看几个标记有没有被别的盖住。 */
 const COVERS = 8;
@@ -1056,8 +1056,9 @@ export function inside(line: InsideLine): void {
     if (!hearing.seen) return;
     glancing = later(() => {
       const at = new Set<number>();
-      for (let i = 0; i < ROWS * 3; i += 1) {
-        let el = elementsAt((window.innerWidth * ((i % 3) * 2 + 1)) / 6, (window.innerHeight * (Math.floor(i / 3) + 0.5)) / ROWS).find((one) => one !== host) ?? null;
+      const rows = Math.min(ROWS, Math.ceil(window.innerHeight / 40));
+      for (let i = 0; i < rows * 3; i += 1) {
+        let el = elementsAt((window.innerWidth * ((i % 3) * 2 + 1)) / 6, (window.innerHeight * (Math.floor(i / 3) + 0.5)) / rows).find((one) => one !== host) ?? null;
         if (!el || floats(el)) continue;
         while (el && stampOf(el) < 0) el = outer(el);
         if (el) at.add(stampOf(el));

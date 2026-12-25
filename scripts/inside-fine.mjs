@@ -393,16 +393,30 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     const paged = scrollY - from; // WebKit 的台子发不出翻页时是 0
     if (paged > 48 && !/^swiped(?:,swiped)*$/.test(said())) fail('键盘翻页', said(), paged);
     // 随便来回滚：和停下来以后一段一段加的笨办法一样
+    // 手只认滚轮以后 150 毫秒里的滚动。机器忙的时候滚得晚，它有意不算，和笨办法对不上：那一轮重来。
+    let [spun, late] = [Infinity, false];
+    const lag = new AbortController();
+    addEventListener('wheel', () => { spun = performance.now(); }, { capture: true, passive: true, signal: lag.signal });
+    addEventListener('scroll', () => { late ||= performance.now() - spun > 120; spun = Infinity; }, { capture: true, signal: lag.signal });
     let seed = 7; const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let round = 0; round < 5; round += 1) {
-      await fresh();
-      let sum = 0;
-      for (let i = 0; i < 7 && sum <= 48; i += 1) {
-        const [at, by] = [scrollY, Math.round(next() * 34 + 6) * (next() < 0.35 ? -1 : 1)];
-        await roll(by); sum = Math.max(0, sum + scrollY - at);
-        if ((said() !== '') !== (sum > 48)) fail('随便滚', round, i, sum, said());
+      const from = seed;
+      for (let tries = 1; ; tries += 1) {
+        [seed, late] = [from, false];
+        await fresh();
+        let [sum, wrong] = [0, null];
+        for (let i = 0; i < 7 && sum <= 48; i += 1) {
+          const [at, by] = [scrollY, Math.round(next() * 34 + 6) * (next() < 0.35 ? -1 : 1)];
+          await roll(by); sum = Math.max(0, sum + scrollY - at);
+          if ((said() !== '') !== (sum > 48)) wrong ??= [i, sum, said()];
+        }
+        if (late && tries < 6) continue;
+        if (late) fail('随便滚：六回都滚得晚，没核对成', round);
+        else if (wrong) fail('随便滚', round, ...wrong);
+        break;
       }
     }
+    lag.abort();
     // 点进能打字的地方；别的只算按了一下
     $('hero').before(box2); scrollTo(0, 0); await calm();
     for (const [id, want] of [['i1', true], ['i2', true], ['i4', true], ['i5', false], ['i6', false], ['i7', false], ['i3', true]]) {
