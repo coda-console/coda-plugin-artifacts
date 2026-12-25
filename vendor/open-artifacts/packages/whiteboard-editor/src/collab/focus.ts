@@ -24,7 +24,7 @@ import { useProposals } from './proposal-panel.ts';
 import { typedPick } from './say-words.ts';
 
 /** Whether a panel's effect is drawn over the board (an old version is not one). */
-const trying = (): boolean => !lookingBack() && useShownBoard.getState().board !== useBoard.getState().board;
+export const trying = (): boolean => !lookingBack() && useShownBoard.getState().board !== useBoard.getState().board;
 
 /** What is selected, shaped as a comment's `location`: elements, a table cell, or the words picked while typing. */
 function selectedNow(): JsonRecord | null {
@@ -78,7 +78,7 @@ export function sightNow(): Sight | null {
 const idOf = (spot: PointedSpot): ElementId | undefined => (spot.location['ids'] as ElementId[] | undefined)?.[0];
 
 /** Where an element lies on the board, a section with its title; an arrow by its line, also when it joins two elements. */
-const boundsOf = (id: ElementId | undefined): Box | undefined => {
+export const boundsOf = (id: ElementId | undefined): Box | undefined => {
   const { byId } = useBoard.getState();
   const element = id === undefined ? undefined : byId.get(id);
   return element?.type === 'arrow' ? arrowBoundsBox(element, byId, currentMeasures()) : element && contentBounds([element]);

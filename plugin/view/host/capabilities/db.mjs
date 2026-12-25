@@ -30,7 +30,7 @@
 // - 快照只走请求，事件流不带快照。启动、「事件流续不上」和对账共用一个例程（resync）：取 /snapshot，记下位置和哈希，
 //   照原来事件流里的快照那样交给外壳（report 一条 snapshot：批注、版本、保存状态都从它起），不是启动那一份时告诉编辑器重读（契约的 resync，changes 见上）；
 //   再按 since=<seq>&epoch=<epoch> 连事件流。启动只等这份快照，不等事件流；事件流连不上照常退避重连。
-// - 订阅：模块的事件流（/files/<编号>/events），按行 JSON，先来一个 ping。别人的 change 交给 onChange（自己的按 origin 认出，不回声；碰到结果不明的路径的除外，见上），
+// - 订阅：模块的事件流（/files/<编号>/events），按行 JSON，先来一个 ping，带着模块那时到了哪个 seq（at）：不大于它的改动是补发的，交给编辑器时标上 missed。别人的 change 交给 onChange（自己的按 origin 认出，不回声；碰到结果不明的路径的除外，见上），
 //   status、conflict、saved 等交给外壳（report）。
 // - 断线自动重连：带上最后的位置（seq、epoch），模块补发缺的事件；续不上时模块发一条 reset，这里断开这条流、跑上面的例程。
 //   这时的重取有截止（STALL_MS），超时、关了就中止请求，当断线退避重试。断开（含第一次连就失败）都告诉外壳（connection: false）。
@@ -249,9 +249,14 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     return mine.promise;
   }
 
+  let stood = -1; // 这条流连上时模块到了哪个 seq（第一个 ping 带的；旧模块不带）
+
   // 一条事件：交给编辑器、外壳。回答 'reset'（模块说续不上）或 null。
   function handle(event) {
-    if (event.type === 'ping') return null;
+    if (event.type === 'ping') {
+      if (Number.isInteger(event.at)) stood = event.at;
+      return null;
+    }
     if (event.type === 'reset') {
       sync.resets += 1;
       return 'reset';
@@ -265,7 +270,7 @@ export async function connectDb({ id, session, report, signal, view = null, stal
       remember(event.epoch, event.seq, Object.entries(event.hashes));
       const included = covered?.epoch === event.epoch && event.seq <= covered.seq; // 对账的快照已经含了：不再套一遍
       if (!included && (event.origin !== origin || Object.keys(event.changes).some((path) => doubted.has(path)))) {
-        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...(event.version === undefined ? {} : { version: event.version }) };
+        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...(event.seq <= stood ? { missed: true } : {}), ...(event.version === undefined ? {} : { version: event.version }) };
         for (const listener of listeners) listener(change);
       }
     }
@@ -279,6 +284,7 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     const parts = [...(at ? [`since=${at.seq}`, `epoch=${encodeURIComponent(at.epoch)}`] : []), ...(view === null ? [] : [`view=${view}`])];
     const query = parts.length > 0 ? `?${parts.join('&')}` : '';
     const abort = (current = new AbortController());
+    stood = -1;
     const trace = { start: Math.round(performance.now()), query, headers: null, status: null, chunks: [], count: 0, bytes: 0, end: null, reset: false, error: null };
     sync.connections.push(trace);
     if (sync.connections.length > TRACE_CONNECTIONS) sync.connections.shift();

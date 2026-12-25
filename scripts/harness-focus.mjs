@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -25,6 +25,21 @@ const DRAWN = `(() => {
     edges: [...document.querySelectorAll('.ca-point-edge')].filter(shown).map((n) => ({ text: n.textContent, side: n.dataset.side, ...box(n) })),
     floats: [...[...document.querySelectorAll('.ca-chrome > :not(style)')].filter((n) => shown(n) && getComputedStyle(n).opacity !== '0'), ...cards].map((n) => ({ is: typeof n.className === 'string' && n.className.startsWith('cc-') ? n.className : 'card', ...box(n) })).filter((r) => r.right - r.left > 1 && r.bottom - r.top > 1),
     page: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+  };
+})()`;
+
+/** 页面里：助手刚改过、正闪着的那几圈各在哪（由路径算回页面坐标），还有画法。 */
+const FLASHED = `(() => {
+  const svgs = [...document.querySelectorAll('.wb-flash > svg')];
+  return {
+    boxes: svgs.flatMap((svg) => {
+      const origin = svg.getBoundingClientRect();
+      return (svg.firstElementChild.getAttribute('d').match(/M[^M]+/g) ?? []).map((part) => {
+        const [, x, y, w, r, h] = /^M([-\\d.]+) ([-\\d.]+)h([-\\d.]+)a([\\d.]+) .*?v([-\\d.]+)/.exec(part).map(Number);
+        return { left: origin.left + x - r, top: origin.top + y, right: origin.left + x + w + r, bottom: origin.top + y + h + r * 2 };
+      });
+    }),
+    look: svgs.map((svg) => { const style = getComputedStyle(svg.firstElementChild); return { width: style.strokeWidth, stroke: style.stroke, fill: style.fill, press: style.pointerEvents, opacity: Number(getComputedStyle(svg).opacity) }; }),
   };
 })()`;
 
@@ -353,6 +368,97 @@ export async function focusBoardChecks(h) {
     await sleep(500);
     must(await nothing(), '收掉的又亮了');
     return `断线时指：shown ${answer.shown}`;
+  });
+
+  await step('focus-flash', '助手刚改过的：外圈一道细的，只画眼前的，3.2 秒淡掉；不挡点按、不动选中；正指着的、手里拖着的让开；人改的、旧版本上不闪；减弱动态效果时到点直接没', async () => {
+    const write = (writes, actor = 'agent') => h.buffer.write(fileId, writes, { actor, session: h.SESSION });
+    const say = (id, text) => ({ op: 'update', path: `elements/${id}`, patch: { text } });
+    const flashed = () => ev(FLASHED);
+    const calm = () => until('闪完了', async () => (await flashed()).look.length === 0);
+    /** 正闪着的正好是 `ids`，每一圈都在元素外面 4 像素。 */
+    const flashing = async (ids) => {
+      let last = null; // 最后一次画着、却没对上的样子
+      await until(`闪着 ${ids}`, async () => {
+        const { boxes } = await flashed();
+        const places = await Promise.all(ids.map(at));
+        const fits = (box, place) => ['left', 'top'].every((side) => Math.abs(place[side] - box[side] - 4) < 1.5) && ['right', 'bottom'].every((side) => Math.abs(box[side] - place[side] - 4) < 1.5);
+        if (boxes.length === ids.length && places.every((place) => boxes.some((box) => fits(box, place)))) return true;
+        if (boxes.length > 0) last = { boxes, places };
+        return false;
+      }, 2500).catch((error) => { throw new Error(`${error.message}：${JSON.stringify(last)}`); });
+    };
+    /** 半秒里一直没有新的一圈。 */
+    const still = async (what) => { for (let n = 0; n < 5; n += 1) { await sleep(100); must((await flashed()).boxes.length === 0, `${what}也闪了`); } };
+    await calm();
+
+    // 一圈从画出来到拿掉有多久，由页面自己记。
+    await ev(`(() => { const layer = document.querySelector('.wb-flash'); const seen = (window.__flashed = {}); const watch = new MutationObserver(() => { if (layer.children.length > 0) seen.from ??= performance.now(); else if (seen.from) { seen.to ??= performance.now(); watch.disconnect(); } }); watch.observe(layer, { childList: true }); })()`);
+    const [before, picked] = [await camera(), await ui.popIds()];
+    await write([say('n1', '缓冲层先合并，再排队写回'), { op: 'update', path: 'elements/b1', patch: { color: 'green' } }, say('far', '远处也改了'), { op: 'set', path: 'elements/new', data: { type: 'note', x: 250, y: 260, w: 120, h: 100, color: 'orange', text: '新加的', tilt: 0 } }]);
+    await flashing(['n1', 'b1', 'new']);
+    const { look } = await flashed();
+    must(look.length === 1 && look[0].width === '1.5px' && look[0].fill === 'none' && look[0].press === 'none' && look[0].opacity === 1, '画法不对', look);
+    must((await camera()) === before && (await ui.popIds()) === picked, '画面或选中动了');
+    await shot(`focus-flash-${kind}`);
+    await pick('n1');
+    await until('闪着的照样点得中', async () => (await ui.popIds()) !== null);
+    await calm();
+    const lasted = await ev('window.__flashed.to - window.__flashed.from');
+    must(lasted > 3100 && lasted < 3700, '不是 3.2 秒', lasted);
+
+    // 缩小了线还是一样粗，圈跟着元素。
+    await write([say('n1', '改一次'), say('n2', '改一次')]);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 330, deltaX: 0, deltaY: 60, modifiers: MOD }, input());
+    await flashing(['n1', 'n2']);
+    must((await flashed()).look.every((one) => one.width === '1.5px'), '线跟着缩放变了');
+    await calm();
+    await key(')', 'Digit0', 48, 8);
+    await settled();
+    await put('n1', IOS ? 60 : 180, 160);
+
+    // 正指着的只画指着的圈，收掉了接着闪完。
+    await write([say('n1', '改两次'), say('n2', '改两次')]);
+    await point(['n1'], '是这张吗？');
+    await flashing(['n2']);
+    await point([]);
+    await flashing(['n1', 'n2']);
+    await calm();
+
+    // 手里拖着的不闪，放下了也不补。
+    const from = middle(await at('n2'));
+    const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'mouse' }, input());
+    await mouse('mousePressed', from.x, from.y);
+    for (let n = 1; n <= 5; n += 1) await mouse('mouseMoved', from.x + n * 6, from.y + n * 3);
+    await frames();
+    await write([say('n1', '改三次'), { op: 'update', path: 'elements/n2', patch: { color: 'pink' } }]);
+    await flashing(['n1']);
+    await mouse('mouseReleased', from.x + 30, from.y + 15);
+    await sleep(200);
+    await flashing(['n1']);
+    await calm();
+
+    // 人改的（别的窗口）、看着旧版本时改的都不闪。
+    await write([say('n1', '人改的')], 'person');
+    await until('人改的到了', () => ev(`document.querySelector('#root .wb-surface [data-wb-id="n1"]').textContent.includes('人改的')`));
+    await still('人改的');
+    await ui.look((await ui.versions()).at(-1).n);
+    await write([say('n1', '看旧版本时改的')]);
+    await still('看旧版本时');
+    await ui.back();
+    await still('回到现在');
+
+    // 减弱动态效果：不淡，到点直接没。
+    const media = (value) => Promise.all([...new Set([h.page, input()])].map((target) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }, { name: 'prefers-color-scheme', value: process.env.HARNESS_SCHEME ?? '' }] }, target)));
+    await media('reduce');
+    try {
+      await write([say('n1', '最后一次')]);
+      await flashing(['n1']);
+      const seen = await ev(`new Promise((done) => { const layer = document.querySelector('.wb-flash'); const seen = []; const from = performance.now(); const tick = () => { const svg = layer.firstElementChild; if (!svg) return done({ low: Math.min(...seen), ms: performance.now() - from }); seen.push(Number(getComputedStyle(svg).opacity)); requestAnimationFrame(tick); }; tick(); })`);
+      must(seen.low === 1 && seen.ms > 2000, '减弱动态效果时淡了，或没留够', seen);
+    } finally {
+      await media('');
+    }
+    return `${Math.round(lasted)} ms`;
   });
 }
 

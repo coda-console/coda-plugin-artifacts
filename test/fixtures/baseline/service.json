@@ -3671,7 +3671,8 @@
       "content-type": "application/x-ndjson; charset=utf-8"
     },
     "firstEvent": {
-      "type": "ping"
+      "type": "ping",
+      "at": 0
     },
     "events": [
       {
@@ -3917,7 +3918,8 @@
       "content-type": "application/x-ndjson; charset=utf-8"
     },
     "firstEvent": {
-      "type": "ping"
+      "type": "ping",
+      "at": 10
     },
     "events": [
       {
@@ -4039,7 +4041,8 @@
       "content-type": "application/x-ndjson; charset=utf-8"
     },
     "firstEvent": {
-      "type": "ping"
+      "type": "ping",
+      "at": 10
     },
     "events": [
       {
