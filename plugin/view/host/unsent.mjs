@@ -324,7 +324,7 @@ export async function askLanded(entry, { write, probe }) {
       receipts.push(more);
     }
   }
-  const wrote = (receipt, key) => key === probe || key in receipt.documents;
+  const wrote = (receipt, key) => key === probe || receipt.named.includes(key); // 规整顺带改的不算（加一个元素，先后也跟着变）
   return {
     tried,
     landed: (step) => sent.find(([n, receipt]) => receipt && n > step.after && wrote(receipt, step.key))?.[1] ?? receipts.find((receipt) => wrote(receipt, step.key)) ?? null,

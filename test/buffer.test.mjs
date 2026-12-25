@@ -226,6 +226,20 @@ test('写入编号记在版本记录里：重启后同号重发交回现在的�
   assert.deepEqual([rerun.recorded, rerun.documents['elements/e3'].text], [undefined, '旧记录上照常写']);
 });
 
+test('回执分得清点名写的和规整顺带改的：加元素带出来的先后不算点名；重放、重启后交回的也一样', async (t) => {
+  const { buffer, id, state, mock } = await start(t);
+  const create = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 0, text: '新的' } }, { op: 'update', path: 'elements/e3', patch: {} }];
+  const write = (from) => from.write(id, create, { actor: 'person', session: 's1', writeId: 'w1' });
+  const first = await write(buffer);
+  assert.deepEqual([Object.keys(first.documents).sort(), first.named], [['board/meta', 'elements/e3', 'elements/n1'], ['elements/n1', 'elements/e3']]);
+  assert.deepEqual((await write(buffer)).named, first.named);
+  await buffer.close();
+  const again = createBuffer({ host: mock.host, state, ...FAST });
+  t.after(() => again.close());
+  const replayed = await write(again);
+  assert.deepEqual([replayed.recorded, replayed.named], [true, first.named]);
+});
+
 test('写回：停手后才落盘，连续改动往后推；写出的文件可再读回，meta.json 记下新哈希', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { buffer, id, file, state } = await start(t, { writeDelayMs: 200 });

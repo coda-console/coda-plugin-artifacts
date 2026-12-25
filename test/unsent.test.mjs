@@ -220,7 +220,7 @@ test('没等到回答的一批：原样重发的合成一条，记到第几号�
   assert.deepEqual(list, [{ after: 2, to: 9, data: draft(1) }, ...[5, 6, 7].map((n) => ({ after: 7 + n, data: draft(n) }))]);
 
   const key = 'elements/e3';
-  const receipt = { documents: { [key]: draft(1) } };
+  const receipt = { named: [key] };
   const asked = new Set();
   const write = async (_, writeId) => {
     asked.add(writeId);

@@ -399,6 +399,10 @@
         "elements/e3": "55834c7d0de9dabcdffaf475710e6ca884e4caeb9b2a12a79cd558ce760a3c85",
         "elements/a9": null
       },
+      "named": [
+        "elements/e3",
+        "elements/a9"
+      ],
       "version": 2
     }
   },
@@ -432,6 +436,10 @@
         "elements/e4": "0965a457618fba71175df78024c1c0ea8d12e08feeef1d5f624e0113073edc18",
         "board/inks": "71623496e2501661977140dd1aea832c4168a817fac9389fd0019651d7838667"
       },
+      "named": [
+        "elements/e4",
+        "board/inks"
+      ],
       "version": 3
     }
   },
