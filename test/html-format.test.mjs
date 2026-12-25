@@ -28,10 +28,11 @@ const docs = (text) => new Map([[TEXT_PATH, { text }]]);
 const said = (location, text) => htmlFormat.describeAnchor({ location }, docs(text));
 const saidFrom = (found) => [found.sure, found.element && found.element.words];
 
-test('登记：.html、.htm 是网页，不收可调面板、不列在「全部文件」里', () => {
+test('登记：.html、.htm 是网页，不收可调面板，列在「全部文件」里但不能新建', () => {
   assert.equal(formatOf('a/index.html'), htmlFormat);
   assert.equal(formatOf('b.htm'), htmlFormat);
-  assert.deepEqual([htmlFormat.kit, htmlFormat.home], [undefined, undefined]);
+  assert.equal(htmlFormat.kit, undefined);
+  assert.deepEqual([htmlFormat.home.typed, htmlFormat.home.blank, htmlFormat.home.thumb], [['.html', '.htm'], undefined, undefined]);
 });
 
 test('网页的代码不引 node: 模块，也没有 Buffer：视图里照样能用；只有读旁边文件的 beside.mjs 归模块用', async () => {

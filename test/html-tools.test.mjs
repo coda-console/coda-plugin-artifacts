@@ -135,11 +135,11 @@ test('锚点提示：人改了别处不提，改到这个元素里才提', async
   assert.equal((await env.artifact('thread', { thread: thread.id })).anchorNotice.total, 1);
 });
 
-test('还没有画面：「全部文件」、最近打开的都不列网页，面板不收；白板的工具不收它', async (t) => {
+test('「全部文件」、最近改过的里有网页；面板不收，白板的工具不收它', async (t) => {
   const env = await start(t);
   await writeFile(join(env.workspace, 'a.md'), '# 一\n');
-  assert.deepEqual((await listFiles(env.workspace)).files.map((one) => one.path), ['a.md', 'board.board.json']);
-  assert.deepEqual(await recentFiles(env.state, await realpath(env.workspace)), []);
+  assert.deepEqual((await listFiles(env.workspace)).files.map((one) => one.path), ['a.md', 'board.board.json', NAME]);
+  assert.deepEqual((await recentFiles(env.state, await realpath(env.workspace))).map((one) => one.path), [NAME]);
   await assert.rejects(env.artifact('propose', { at: '立即购买', title: '字号', inputs: [], compute: '() => ({})' }), (error) => /不支持可调的面板/.test(error.message) || error.code === 'invalid');
   await assert.rejects(env.mock.invoke('coda-artifacts/board@1', 'read', { file: NAME }, 's1'), { code: 'not_board' });
   await assert.rejects(env.mock.invoke(TEXT_KIND, 'read', { file: 'a.txt' }, 's1'), (error) => error.code === 'not_board' && /只能打开 \.md、\.html、\.htm 文件/.test(error.message));

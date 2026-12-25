@@ -451,7 +451,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - `order: { at, page }` 是视图发起动作时的毫秒时间（墙上的钟，电脑睡着时也走；同一页严格递增）和页面编号。同一页按 `at` 排；两页之间（可能是两台设备，钟不一样快）比的时候，比模块收到的时刻晚出 5 秒以上的部分不算，再一样就看 `page`：钟差几秒以内先后都对；一台快了很多，最多挡住别的设备 5 秒，它自己两页之间晚到的旧请求也就认不出；一台慢了很多，它选的可能记不上。晚到的旧动作不改记录。清除也保留顺序，跨重新打开和模块重启。旧视图不带 `order` 时仍按请求到达的先后。
 
-- **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式不列在这一页。
+- **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式不列在这一页，没有 `home.blank` 的（网页）不能在这里新建。网页的标题只看文件开头 16 KB（`lib/html/title-head.mjs`），不解析整份；构建产物、覆盖率报告、文档站这几类工具写出来的目录里的网页收进「其他」（`lib/file-groups.mjs`）。
   - **`/files`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。
   - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。文件多于 5000 个时，再多的只按路径搜。
   - **列哪些**（`find-files.mjs` 的 `listFiles`）：目录在 git 仓库里时问 git：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看），不限深度，套着的仓库和子模块各问各的；不在仓库里、或 git 用不了时一层一层扫，最深 6 层，最多看 2 万个目录项。两种办法都不进点开头的目录和装依赖的目录（`node_modules`、`vendor`、`bower_components`、`Pods`、`venv`、`__pycache__`），不跟随链接。没列全带 `truncated: true`；有子目录读不了时 `skipped` 给出数量。大于 2 MB 的 `.md` 照列，打开时报错。根目录读失败报 `unavailable`。
@@ -543,7 +543,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 整页打开的网页
 
-一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 还没登记打开方式，也不列在「全部文件」里，给了路径才打得开。
+一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 列在「全部文件」和「最近改过的」里，不能在那里新建；还没登记打开方式。
 
 **模块给的**：文件里的原文，每个开始标签加上编号（`stampPage`），前面加引导脚本，带着框里那只手（第 10 节）；不加去边距的样式。文件不动。
 
