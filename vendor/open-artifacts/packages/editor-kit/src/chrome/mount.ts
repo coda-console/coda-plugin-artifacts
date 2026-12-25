@@ -209,7 +209,12 @@ export const mountChrome: MountChrome = (options) => {
   const retry = button(doc, 'cc-b cc-t');
   retry.textContent = '重试';
   problem.append(problemText, retry);
-  tl.append(name, problem);
+  // 点链接换过来的才有，在名字前面。
+  const back = button(doc, 'cc-b cc-back');
+  back.setAttribute('data-action', 'back');
+  face(back, 'prev', null);
+  back.addEventListener('click', () => file.get().back?.go());
+  tl.append(back, name, problem);
   name.addEventListener('click', (event: MouseEvent) => {
     apply(state.layer === 'name' ? { type: 'drop-layer' } : { type: 'layer', layer: 'name' });
     // 键盘按开的（没有点击次数）：焦点进到层里第一样能用的，Esc 收起时再还回来。
@@ -225,6 +230,9 @@ export const mountChrome: MountChrome = (options) => {
     lead.textContent = letters.slice(0, letters.length - keep).join('');
     tail.textContent = letters.slice(letters.length - keep).join('');
     attr(name, 'title', facts.path);
+    back.hidden = !facts.back;
+    attr(back, 'title', facts.back ? `回到 ${facts.back.name}` : null);
+    attr(back, 'aria-label', facts.back ? `回到 ${facts.back.name}` : null);
     attr(name, 'aria-expanded', String(state.layer === 'name'));
     name.classList.toggle('cc-on', state.layer === 'name');
     problem.hidden = !facts.problem;

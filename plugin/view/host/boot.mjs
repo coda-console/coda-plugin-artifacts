@@ -19,6 +19,7 @@ import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { startup } from './startup.mjs';
+import { createTrail } from './trail.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
 
@@ -103,7 +104,25 @@ const rememberIntent = (route, body, order = nextOrder()) => {
 };
 watchLeaving(window.coda);
 
-bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, generation, signal, current, setLeave }) => {
+// 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
+const trail = createTrail();
+const nativeBack = window.coda?.platform === 'ios' && typeof window.coda.back === 'function' && typeof window.coda.on === 'function';
+let shown = null; // 现在这一页的外壳
+let declared = '[]';
+/** 告诉客户端上面还有几层（叫什么）。没变不重复说；`again`：客户端要退、这边没得退，再说一遍现在在哪。 */
+function declareBack(again = false) {
+  if (!nativeBack) return;
+  const names = trail.list().map((one) => one.name);
+  const said = JSON.stringify(names);
+  if (!again && said === declared) return;
+  declared = said;
+  window.coda.back(names)?.catch?.(() => {});
+}
+if (nativeBack) window.coda.on('back', (event) => {
+  if (!shown?.back(event?.steps)) declareBack(true);
+});
+
+bindContexts(window.coda, async ({ session, path, home, switched, fallback, via, go, generation, signal, current, setLeave }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -129,8 +148,14 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     });
     if (!current()) return;
     // 换过去会卸掉正在处理这次点按的外框，所以等点按处理完再动。
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how) }));
+    // 会话换了、回首页、刚打开页面：这一串不作数了。换文件（switched）的要等打开成了才知道。
+    if (!switched) {
+      trail.clear();
+      declareBack();
+    }
+    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
     if (!current()) return;
+    shown = shell;
     setLeave(shell.switchTo);
     const forgetOrder = nextOrder();
     const forget = () => rememberIntent('forget', { session }, forgetOrder);
@@ -176,6 +201,8 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     if (!current()) return;
     const { db, comments } = parts;
     boot.chosen(); // 首页里还没回答的列出文件等不再等
+    const arrival = trail.arrived(meta.path, via, switched ? path : undefined);
+    declareBack();
     shell.setFile(meta.path, meta.id);
     shell.setSessions(() => call('boards/sessions', { session, id: meta.id }, { signal }));
     trace.sync = db.sync;
@@ -184,7 +211,8 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     if (!current()) return;
     await boot.step('runtime', () => {
       const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
-      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients });
+      const page = { path: meta.path, follow: shell.follow, arrival };
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, page });
       shell.setDeliveries({
         load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
         resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),
