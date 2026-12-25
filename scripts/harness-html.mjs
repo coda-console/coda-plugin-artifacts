@@ -98,7 +98,7 @@ const streams = new Set();
 let origin;
 const views = new Map(); // 开着的窗口：编号 → { opening 先打开哪一份, kept 视图最后存的那一格, hear }
 /** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句；`rig.sent`：说给框里的话；
- *  `rig.forge(话)`：冒充框里说一句（网页拿到了口子就能这样）；`rig.first = { kind, say }`：下一次对框里说 `kind` 时抢在它前面答，只抢一次；`rig.dropped`：形状不对、被框外丢掉的话。 */
+ *  `rig.forge(话)`：冒充框里说一句（网页拿到了口子就能这样）；`rig.raw(话)`：同上，连引导脚本的话也能冒充；`rig.first = { kind, say }`：下一次对框里说 `kind` 时抢在它前面答，只抢一次；`rig.dropped`：形状不对、被框外丢掉的话。 */
 const HOSTING = `<script>(() => {
   const base = ORIGIN, view = VIEW, rig = window.__rig = { errors: [], sent: {}, dropped: [], first: null, forge: null };
   // 说给框里的话各记最后一份：画在网页上的东西在封闭的影子里，长什么样只有这里看得到。
@@ -106,6 +106,7 @@ const HOSTING = `<script>(() => {
   MessagePort.prototype.postMessage = function (message, ...rest) { const kind = message?.inside?.kind; if (kind) rig.sent[kind] = message.inside; if (kind && rig.first?.kind === kind) { const { say } = rig.first; rig.first = null; queueMicrotask(() => rig.forge(say)); } return tell.call(this, message, ...rest); };
   const port = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
   Object.defineProperty(MessagePort.prototype, 'onmessage', { ...port, set(hear) { port.set.call(this, hear && ((event) => {
+    rig.raw = (data) => hear.call(this, { data });
     if (!event.data?.inside) return hear.call(this, event);
     rig.forge = (inside) => hear.call(this, { data: { inside } });
     if (LAG) setTimeout(() => hear.call(this, event), LAG); else hear.call(this, event);

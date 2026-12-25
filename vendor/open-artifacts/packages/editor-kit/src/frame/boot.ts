@@ -166,7 +166,7 @@ Object.defineProperty(window,'boardEmbed',{value:Object.freeze(api)});
 ${STORAGE}
 ${CANVAS}
 ${SPOTS}
-if(given.spots)back(given.spots);
+if(isList(given.spots))back(given.spots);
 on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state),all=listeners;for(var i=0;i<all.length;i++)hearing(all[i],value);});
 var written=Document.prototype,reopen=written.open;
 ['open','write','writeln'].forEach(function(name){var own=written[name];written[name]=function(){var mine=this===document;if(mine&&name!=='open'&&document.readyState==='complete'){apply(reopen,document,[]);rehang();}var out=apply(own,this,arguments);if(mine)rehang();return out;};});

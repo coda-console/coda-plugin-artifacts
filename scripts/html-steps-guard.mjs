@@ -265,21 +265,26 @@ export function steps(h) {
     {
       id: 'guard-person', title: '写到一半人自己去点网页的输入框：是人点的，焦点过去就过去了，留话还在',
       async run() {
-        for (const text of [STILL, GRABS]) {
+        const took = [];
+        for (const [text, most] of [[STILL, 1], [GRABS, 2]]) { // 正抢着的，第一下可能只把它放开
           await h.open(text);
           await draft();
           await write('写到一半');
           assert.equal(await t.field(), '写到一半');
           if (IOS) await run(`void ${DESK}.pointing.point(false)`); // 留话框占着底边，那颗让开了
           else await stopPointing();
-          for (let i = 0; i < 2 && (await trap()) !== 'abc'; i += 1) { // 抢过两次的，第一下只把它放开
+          let tries = 0;
+          for (; tries < most && (await trap()) !== 'abc'; tries += 1) {
             await touch('#trap');
             await inside("void (document.getElementById('trap').value = '')");
             await write('abc');
           }
-          assert.equal(await trap(), 'abc');
+          assert.equal(await trap(), 'abc', `点了 ${tries} 下`);
           assert.equal(await how(), 'running');
+          assert.deepEqual(await run(`${DESK}.comments.store.getState().drafts.map((one) => one.text)`), ['写到一半'], '留话还在');
+          took.push(tries);
         }
+        return `普通的点 ${took[0]} 下就归它，正抢着的点了 ${took[1]} 下`;
       },
     },
     {
@@ -305,13 +310,42 @@ export function steps(h) {
         // 外面那道核对放开，当作人一直在动手：看的是框里自己漏不漏，漏了就真的会开。
         const always = (on) => run(on ? "void Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })" : 'void delete navigator.userActivation');
         for (const [way, text] of Object.entries(STEALS)) {
-          await h.open(text);
           await always(true);
-          const from = h.net.opened.length;
-          await run("void document.querySelector('.hp-page iframe').dispatchEvent(new Event('load'))");
-          await sleep(3500);
-          await always(false);
-          assert.deepEqual(h.net.opened.slice(from), [], way);
+          try {
+            const from = h.net.opened.length; // 打开以前就数：有的一起跑就开
+            await h.open(text);
+            await run("void document.querySelector('.hp-page iframe').dispatchEvent(new Event('load'))");
+            await sleep(3500);
+            assert.deepEqual(h.net.opened.slice(from), [], way);
+          } finally {
+            await always(false);
+          }
+        }
+      },
+    },
+    {
+      id: 'guard-gate', title: '就算口子到了网页手里：没人动手一个网址也开不了；人动过手，一秒也最多开一个，浏览器不算动过手了就停',
+      async run() {
+        await h.open(STILL);
+        const quiet = () => until('浏览器不算人动过手了', async () => !(await run('navigator.userActivation.isActive')), 15_000);
+        await quiet();
+        const from = h.net.opened.length;
+        const opens = () => h.net.opened.length - from;
+        await run("void (window.__flood = setInterval(() => __rig.raw({ kind: 'open', url: 'https://leak.example/' }), 50))");
+        try {
+          await sleep(2000);
+          assert.equal(opens(), 0, '没人动手');
+          const began = Date.now();
+          await touch('#words, #note');
+          await until('开了一个', () => opens() > 0);
+          await quiet();
+          const [count, took] = [opens(), (Date.now() - began) / 1000];
+          assert.ok(count <= Math.floor(took) + 1, `${took} 秒里开了 ${count} 个`);
+          await sleep(1500);
+          assert.equal(opens(), count, '不算动过手以后又开了');
+          return `没人动手开了 0 个；点一下以后 ${took.toFixed(1)} 秒里开了 ${count} 个，然后停了`;
+        } finally {
+          await run('clearInterval(window.__flood)');
         }
       },
     },
