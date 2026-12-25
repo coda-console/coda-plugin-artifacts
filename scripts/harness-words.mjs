@@ -361,10 +361,25 @@ export async function wordsChecks(h) {
     const message = async () => (await h.comments.list(fileId)).threads[0].messages[0].text;
     const said = (words) => ev(`${h.DEEP}('*').some((node) => node.childElementCount === 0 && node.textContent.includes(${JSON.stringify(words)}))`);
     const field = () => ev(`${h.DEEP}('[data-cds-part="edit-field"] textarea')[0]?.value ?? null`);
+    /** 框底下那一排的一颗：在哪、忙不忙、中心露在外面没有、屏幕上有几条提示、哪条盖着它。 */
+    const button = (label) => ev(`(() => { const one = ${h.DEEP}('[data-cds-part="edit-field"] button').find((node) => node.textContent.trim() === ${JSON.stringify(label)}); if (!one) return null;
+      const r = one.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; let hit = document.elementFromPoint(x, y);
+      for (let inner; (inner = hit?.shadowRoot?.elementFromPoint(x, y)) && inner !== hit;) hit = inner;
+      const toasts = ${h.DEEP}('[data-toast]'), under = toasts.filter((toast) => { const t = toast.getBoundingClientRect(); return t.left < r.right && r.left < t.right && t.top < r.bottom && r.top < t.bottom; }).map((toast) => toast.textContent);
+      return { x, y, busy: one.getAttribute('aria-busy') === 'true', free: r.width > 0 && one.contains(hit), toasts: toasts.length, under }; })()`);
+    /** 点一颗：连着两次量都在原处、不忙、没被盖住才点。 */
     const press = async (label) => {
-      const at = await until(`「${label}」点得到`, () => ev(`(() => { const one = ${h.DEEP}('[data-cds-part="edit-field"] button').find((node) => node.textContent.trim() === ${JSON.stringify(label)}); if (!one) return null; const r = one.getBoundingClientRect(); return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`));
+      let last = null;
+      const at = await until(`「${label}」点得到`, async () => {
+        const now = await button(label);
+        const still = now && last && now.x === last.x && now.y === last.y;
+        last = now;
+        return still && now.free && !now.busy && now;
+      });
       await h.mouseClick(at);
     };
+    // 等一次保存有结果看按钮忙不忙，不看提示：别处、上一次没存上的提示可能还留在屏幕上，标题一样，分不出说的是哪一次。
+    const saved = (what) => until(what, async () => !(await button('保存'))?.busy);
     const retype = async (words) => {
       await click('[data-comment-edit]');
       await until('改的框开了', async () => (await field()) !== null);
@@ -391,15 +406,31 @@ export async function wordsChecks(h) {
     must(!reach.overlap && reach.mine.every(Boolean), '「编辑」和「发给助手」的点按区叠着', reach);
 
     await retype('能不能提前两天');
+    const LOST = '测试台丢掉了这一次改';
+    const kept = async (when) => {
+      must((await field()) === '能不能提前两天' && (await message()) === '能不能早点', `${when}，话要留在框里`, [await field(), await message()]);
+      const { under } = await until('提示条在屏幕上', async () => { const now = await button('保存'); return now?.toasts > 0 && now; });
+      must(under.length === 0, `${when}，提示盖住了「保存」`, under);
+    };
     h.net.refuseEdit = true;
+    const answer = Promise.withResolvers();
     try {
       await press('保存');
-      await until('说没存上', () => said('无法保存批注'));
-      must((await field()) === '能不能提前两天' && (await message()) === '能不能早点', '没存上时话要留在框里', [await field(), await message()]);
+      await until('说没存上', () => said(LOST));
+      await kept('头一次没存上');
       await shot(`words-edit-offline-${kind}`);
+      // 上一条提示还在，再存一次，回执扣着：还在存的时候多点一下不算数，这一次有了结果才能再点。
+      h.net.refuseEdit = answer.promise;
+      await press('保存');
+      await until('又在存了', async () => (await button('保存'))?.busy);
+      await h.mouseClick(await button('保存'));
+      must((await button('保存')).busy, '回执还没到就不忙了');
     } finally {
       h.net.refuseEdit = false;
+      setTimeout(answer.resolve, 500);
     }
+    await saved('这一次也有了结果');
+    await kept('又没存上');
     await press('保存');
     await until('改上了', async () => (await message()) === '能不能提前两天' && (await field()) === null);
 
