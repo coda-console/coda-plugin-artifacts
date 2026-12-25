@@ -944,6 +944,7 @@ check('refused', '打不开的文件：写明原因，留在首页，可以换�
   await click('.ca-files-find input');
   await ev(`document.querySelector('.ca-files-find input').select()`);
   await frame.type('没有'); // 刚才没找到它，字变了才再找一次
+  await foundFor('没有');
   await click('.ca-files-body [data-path]', '没有这份');
   await shownIs('来了\n');
   assert.equal(await name(), '没有这份');
@@ -960,10 +961,14 @@ async function search(query) {
   await click('.ca-files-find input');
   await ev(`document.querySelector('.ca-files-find input').select()`);
   await frame.type(query);
-  const words = query.toLowerCase().split(/\s+/);
+  await foundFor(query);
+}
+/** 等列表换成搜 `query` 的：每一行标出来的正好是这几个词，或者写着没有找到它。只看行里有没有这些字不够：上一次搜的单子里也可能都有，照着它点，点到一半单子换了就落空。 */
+async function foundFor(query) {
+  const words = [...new Set(query.toLowerCase().split(/\s+/))].sort().join('\n');
   await until(`搜「${query}」`, async () => {
-    const [found, hint] = [await each('.ca-files-body [data-path]', '(node) => node.innerText'), await ev(`document.querySelector('.ca-files-no')?.textContent ?? ''`)];
-    return found.length > 0 ? found.every((row) => words.every((word) => row.toLowerCase().includes(word))) : hint.includes('没有找到');
+    const marked = await each('.ca-files-body .ca-files-row', `(node) => [...new Set([...node.querySelectorAll('mark')].map((one) => one.textContent.toLowerCase()))].sort().join('\\n')`);
+    return marked.length > 0 ? marked.every((marks) => marks === words) : (await ev(`document.querySelector('.ca-files-no')?.textContent`)) === `没有找到「${query}」`;
   });
 }
 const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
