@@ -16,6 +16,7 @@
 // 由编辑器里的批注界面来画；视图重新可见时重新取一次。没刷新（请求失败、模块回答 listed: false、过了上限）时留着上一次的，提示条写明原因。
 // 送达状态：没送到的在左上名字旁写「没送到 N 条」，能重试；逐条的情况在批注里。
 // 文件不在了（status 的 missing）、或模块不认这个文件了、事件流不再重连（db.mjs 的 gone）：栏下写明原因，给「重新打开」和「换一个文件」。
+import { said } from './errors.mjs';
 import { deliveryRows } from './delivery-state.mjs';
 import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
@@ -219,7 +220,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     // 打得开、读得出才换。
     async check(path, stop) {
       const kind = formatFor(path);
-      if (!kind) throw new Error('这种文件打不开');
+      if (!kind) throw said('这种文件打不开');
       const either = AbortSignal.any([stop, signal]);
       const meta = await call('files/open', { session, path, format: kind.name }, { signal: either });
       await call(`files/files/${meta.id}/snapshot`, undefined, { signal: either });

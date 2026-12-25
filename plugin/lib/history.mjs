@@ -16,6 +16,7 @@
 //   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
 // - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
 //   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
+import { parseJson } from './json.mjs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -209,7 +210,7 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 async function readSnapshot(state, id, v, format) {
   let snapshot;
   try {
-    snapshot = JSON.parse(await readFile(join(snapshotsDir(state, id), `${v}.json`), 'utf8'));
+    snapshot = parseJson(await readFile(join(snapshotsDir(state, id), `${v}.json`), 'utf8'));
   } catch {
     return null;
   }

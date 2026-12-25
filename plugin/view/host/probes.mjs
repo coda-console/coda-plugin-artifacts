@@ -7,12 +7,12 @@
 // 传输测试不在这里（transport.mjs）：自动存诊断时也跑这里的检查，传输测试只在点按钮时跑。
 import { NativeWorker } from './shims.mjs';
 import { errorsCheck, reportMeta, startupCheck } from './evidence.mjs';
+import { forReport } from './report-words.mjs';
 import { reached, whereNow } from './startup.mjs';
 
 const INITIAL_RENDER_TIMEOUT_MS = 15000;
 const REPLY_TIMEOUT_MS = 10000;
 
-const describe = (error) => `${error?.name ?? 'Error'}: ${error?.message ?? error}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 在 `ms` 内等到 `check()` 为真；回答是否等到。 */
@@ -38,9 +38,9 @@ function workerReply(create, ms = 3000) {
     try {
       worker = create();
       worker.addEventListener('message', (event) => finish({ ok: true, data: event.data }));
-      worker.addEventListener('error', (event) => finish({ ok: false, error: event.message || '加载或运行出错' }));
+      worker.addEventListener('error', (event) => finish({ ok: false, error: forReport(event) }));
     } catch (error) {
-      finish({ ok: false, error: describe(error) });
+      finish({ ok: false, error: forReport(error) });
     }
   });
 }
@@ -105,13 +105,13 @@ async function moduleImport() {
     const module = await import(new URL('./probe/module.mjs', import.meta.url).href);
     results.push(`插件文件：${module.loaded ? '可以' : '导入了但内容不对'}`);
   } catch (error) {
-    results.push(`插件文件：${describe(error)}`);
+    results.push(`插件文件：${forReport(error)}`);
   }
   const blob = URL.createObjectURL(new Blob(['export const loaded = true;'], { type: 'text/javascript' }));
   try {
     results.push(`blob 地址：${(await import(blob)).loaded ? '可以' : '导入了但内容不对'}`);
   } catch (error) {
-    results.push(`blob 地址：${describe(error)}`);
+    results.push(`blob 地址：${forReport(error)}`);
   }
   const ok = results.every((r) => r.endsWith('可以'));
   return check('module-import', 'ES 模块动态加载', ok ? 'pass' : 'fail', results.join('\n'));
@@ -192,7 +192,7 @@ async function webAssembly() {
     const sum = instance.exports.add(2, 3);
     return check('wasm', 'WebAssembly', sum === 5 ? 'pass' : 'fail', `编译并调用 add(2, 3) = ${sum}`);
   } catch (error) {
-    return check('wasm', 'WebAssembly', 'fail', describe(error));
+    return check('wasm', 'WebAssembly', 'fail', forReport(error));
   }
 }
 
@@ -225,7 +225,7 @@ async function indexedDBProbe() {
       request.onerror = () => resolve(describe(request.error));
     });
   } catch (error) {
-    return describe(error);
+    return forReport(error);
   }
 }
 
@@ -280,7 +280,7 @@ export async function runChecks({ trace, viewBase }) {
     try {
       return await probe();
     } catch (error) {
-      return check(id, label, 'fail', `检查本身出错：${describe(error)}`);
+      return check(id, label, 'fail', `检查本身出错：${forReport(error)}`);
     }
   };
   const checks = [

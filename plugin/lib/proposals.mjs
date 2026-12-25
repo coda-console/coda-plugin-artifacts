@@ -15,6 +15,7 @@
 // - 每个文件最多 MAX_PROPOSALS 块，超了去掉最旧的。
 // 这里只存不认：面板的内容由调用方先用 proposal/schema.mjs 核对过，compute、start 从不在模块里执行。
 // 有增减、被采纳时在事件流里推 { type: 'proposals', rev }。这一层不调批注的函数（批注在自己的队列任务里调这里的 add，反过来调会互相等住）。
+import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -63,7 +64,7 @@ export function createProposals({ state, buffer }) {
   // 批注账里现有的线程：编号 → 它记着的面板编号（没记为 undefined）；还没有账就是一个也没有。读不了、看不懂为 null（不能当作「都删了」）。
   const threadsOf = async (id) => {
     try {
-      const { threads } = JSON.parse(await readFile(join(fileDir(state, id), 'comments.json'), 'utf8'));
+      const { threads } = parseJson(await readFile(join(fileDir(state, id), 'comments.json'), 'utf8'));
       return Array.isArray(threads) ? new Map(threads.map((one) => [one?.id, one?.panelId])) : null;
     } catch (error) {
       return error.code === 'ENOENT' ? new Map() : null;
@@ -80,7 +81,7 @@ export function createProposals({ state, buffer }) {
     }
     let stored = null;
     try {
-      stored = JSON.parse(text);
+      stored = parseJson(text);
     } catch {
       // 和结构不对一样处理。
     }

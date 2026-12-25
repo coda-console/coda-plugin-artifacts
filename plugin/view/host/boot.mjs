@@ -10,8 +10,10 @@
 // 样式表插进来时，只有它的格式正用着才开，换走、退回首页都关掉，迟到的不会盖到别的上面。
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
+import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
 import { inTurn, pageOrder } from './reload.mjs';
+import { asError } from './report-words.mjs';
 import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
@@ -47,7 +49,7 @@ async function loadEditor(own, editor) {
     module.src = new URL(script.getAttribute('src'), entry).href;
     loaded.push(new Promise((done, failed) => {
       module.onload = done;
-      module.onerror = () => failed(new Error(`编辑器脚本载入失败：${module.src}`));
+      module.onerror = () => failed(said(`编辑器脚本载入失败：${module.src}`));
     }));
     document.head.append(module);
   }
@@ -133,7 +135,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     const forgetOrder = nextOrder();
     const forget = () => rememberIntent('forget', { session }, forgetOrder);
     // 回首页：清「上次打开」放到后台，清不掉也照样到首页（记进诊断）。
-    if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: error?.message ?? String(error) }));
+    if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: asError(error) }));
     const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let format, own, ready; // 现在打开的（或正在试的）这一种

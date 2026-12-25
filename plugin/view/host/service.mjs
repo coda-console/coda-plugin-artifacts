@@ -24,11 +24,12 @@ export class ServiceError extends Error {
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
   const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown, status: response.status });
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown, status: response.status }, error?.unexpected ? { unexpected: true } : {});
 }
 
 // 浏览器自己的话（Failed to fetch、Load failed 之类）不写给人看，留在 cause 里。
-const because = (error) => (/[\u4e00-\u9fff]/.test(error?.message ?? '') ? `：${error.message}` : '');
+// 解析报错带着一截回答的原文，不接。
+const because = (error) => (error?.name !== 'SyntaxError' && /[\u4e00-\u9fff]/.test(error?.message ?? '') ? `：${error.message}` : '');
 const unknown = (said, error) => Object.assign(new ServiceError('unavailable', `${said}${because(error)}`), { unknown: true, cause: error });
 
 /** `path`：服务名开头的路径，如 `files/open`。给了 `body` 就 POST。`signal`：中止这次请求（中止后以 unavailable 失败）。 */

@@ -92,7 +92,7 @@ test('打不开：留在原来的文件，说一句、记一份；可以再试',
   assert.equal(one.text(), '没能换到 b：文件不存在：b.md。还在原来的文件。');
   assert.deepEqual(one.ids(), ['stay', 'again']);
   assert.deepEqual(one.went, []);
-  assert.deepEqual(one.notes, [{ step: 'switch-open', label: '换文件：打开 b.md', error: '文件不存在：b.md' }]);
+  assert.deepEqual(one.notes.map((note) => ({ ...note, error: note.error.message })), [{ step: 'switch-open', label: '换文件：打开 b.md', error: '文件不存在：b.md' }]);
   one.choose('again');
   await turn();
   assert.equal(one.checks.length, 2);
