@@ -983,7 +983,24 @@ try {
   // （2026-12-12 Chrome 159 下 --ios 大面积不通过的原因是另一回事：模拟像素比让视图的视口只有 130×281，见 setDeviceMetricsOverride 处；开头有自检。）
   // 视图和宿主页同进程时没有自己的会话，照旧发给宿主页。
   const viewInput = () => viewContext.sessionId ?? page;
-  const mouseClick = async ({ x, y }, count = 1) => {
+  /** center、deepCenter 给的点 → 页面里求出那个节点的表达式。 */
+  const aimed = new WeakMap();
+  const aim = (target, x, y) => {
+    const point = { x, y };
+    aimed.set(point, target);
+    return point;
+  };
+  /** 点一下。点是 center、deepCenter、exposed 给的，就先核对那里最上面是它（或它里面的）：被盖住了点下去会点到别的，步骤却可能照样过。 */
+  const mouseClick = async (point, count = 1) => {
+    const { x, y } = point;
+    const target = aimed.get(point);
+    if (target) {
+      let above = null;
+      await until('点得到', async () => {
+        above = await evaluate(viewContext, `(() => { const node = ${target}, hit = ${HIT}(${x}, ${y}); for (let one = hit; one; one = one.parentNode ?? one.host) if (one === node) return null; return (hit?.outerHTML ?? '没有节点').slice(0, 200); })()`);
+        return above === null;
+      }, 3000).catch((error) => { throw above === null ? error : new Error(`${target} 被盖住了，点不到：最上面是 ${above}`); });
+    }
     const mouse = (type, clickCount) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount }, viewInput());
     await mouse('mouseMoved', 0);
     for (let n = 1; n <= count; n++) {
@@ -1021,10 +1038,23 @@ try {
       await new Promise((done) => requestAnimationFrame(done));
     }
   })()`);
-  /** `selector` 的中心，停稳之后的。 */
+  /** `selector` 的中心，停稳之后的。拿去点时 mouseClick 会核对最上面是它。 */
   const center = async (selector) => {
-    const [x, y, width, height] = await settledRect(`document.querySelector(${JSON.stringify(selector)})`);
-    return { x: x + width / 2, y: y + height / 2 };
+    const target = `document.querySelector(${JSON.stringify(selector)})`;
+    const [x, y, width, height] = await settledRect(target);
+    return aim(target, x + width / 2, y + height / 2);
+  };
+  /** `selector` 露在外面的一点（停稳之后，离中心最近的）：白板上的东西可以互相压着，中心不一定是它。 */
+  const exposed = async (selector) => {
+    const target = `document.querySelector(${JSON.stringify(selector)})`;
+    const [x, y, width, height] = await settledRect(target);
+    const spot = await evaluate(viewContext, `(() => {
+      const node = ${target}, spots = [];
+      for (let i = 1; i < 10; i += 1) for (let j = 1; j < 10; j += 1) spots.push({ x: ${x} + ${width} * i / 10, y: ${y} + ${height} * j / 10, far: Math.hypot(i - 5, j - 5) });
+      return spots.sort((a, b) => a.far - b.far).find((one) => node.contains(${HIT}(one.x, one.y))) ?? null;
+    })()`);
+    if (!spot) throw new Error(`${selector} 整个被盖住了，没有一处点得到`);
+    return aim(target, spot.x, spot.y);
   };
   /**
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
@@ -1141,7 +1171,7 @@ try {
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
-  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
+  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
@@ -1541,11 +1571,12 @@ try {
   const deepText = (selector) => evaluate(viewContext, `${DEEP}(${JSON.stringify(selector)}).map((node) => node.innerText).join('\\n')`);
   /** 第一个匹配的节点的中心，等它停稳（卡片弹出、展开有动画）、大小不为零。 */
   const deepCenter = async (selector) => {
+    const target = `${DEEP}(${JSON.stringify(selector)})[0]`;
     const rect = await until(`${selector} 停稳`, async () => {
-      const now = await settledRect(`${DEEP}(${JSON.stringify(selector)})[0]`);
+      const now = await settledRect(target);
       return now[2] > 0 && now[3] > 0 && now;
     });
-    return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
+    return aim(target, rect[0] + rect[2] / 2, rect[1] + rect[3] / 2);
   };
   /** 往 `selector` 的输入框里打字：点它，打字，等字出现在框里。 */
   const typeInto = async (selector, text) => {
@@ -1991,7 +2022,7 @@ try {
   });
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
-    evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
+    evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
