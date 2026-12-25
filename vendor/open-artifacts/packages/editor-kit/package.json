@@ -14,6 +14,8 @@
     "./chrome/facts": "./src/chrome/facts.ts",
     "./chrome/halves": "./src/chrome/halves.ts",
     "./tune": "./src/tune/index.ts",
+    "./frame": "./src/frame/index.ts",
+    "./frame.css": "./src/frame/frame.css",
     "./styles.css": "./src/styles.css"
   },
   "dependencies": {
@@ -21,7 +23,8 @@
     "@openartifactsai/design-system-core": "0.26.3",
     "@openartifactsai/runtime": "0.26.3",
     "@openartifactsai/ui": "0.26.3",
-    "clsx": "^2.1.1"
+    "clsx": "^2.1.1",
+    "dompurify": "3.5.2"
   },
   "license": "Apache-2.0"
 }

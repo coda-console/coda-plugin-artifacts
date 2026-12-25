@@ -1650,6 +1650,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk) await one.settled(() => one.verifyDisk());
       return one.snapshot();
     }),
+    /** 现在的一个文档，没有为 undefined。 */
+    document: live(async (id, path) => (await board(id)).documents.get(path)),
     /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
     write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
     /** 受理过的操作编号记下的回执，没有为 null。排在这个文件已有的改动之后读。读不了版本记录抛 log_failed。 */

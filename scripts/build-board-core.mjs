@@ -8,12 +8,13 @@
 //    所以也附上 wasm-wb-geom 预编译 WASM 的第三方声明（vendor 里它旁边的 THIRD-PARTY-NOTICES.md）。
 // 可重复运行，产物逐字节相同。用法：node scripts/build-board-core.mjs
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 const SOURCE_COMMIT = 'd1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954';
 const CORE = 'packages/whiteboard-core/src';
+const FRAME = 'packages/editor-kit/src/frame'; // 隔离框的引导脚本和指纹：模块往给出去的网页里加，页面用同一份源码
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const vendor = join(root, 'vendor', 'open-artifacts');
@@ -37,6 +38,18 @@ for (const dir of await readdir(join(work, 'packages'))) {
   await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
 }
 
+const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
+
+// 引导脚本能另带的那一段（frame/inside.ts，导出一个同名的函数，收 boot.ts 的 HandLine）：连同它引的都打成一段自带全部内容的脚本文字，
+// 模块经 withBoot 的 hand 加进给出去的网页。还没有这个文件时不导出。
+const hand = join(work, FRAME, 'inside.ts');
+const handLine = [];
+if ((await stat(hand).catch(() => null))?.isFile()) {
+  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: hand, formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
+  await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${JSON.stringify(`(function(){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.inside;})()`)};\n`);
+  handLine.push("export { HAND_SCRIPT } from './hand-script.ts';\n");
+}
+
 const entry = join(work, 'board-core.ts');
 await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, parseBoardFile } from './${CORE}/board-file.ts';
 export { BOARD_META_PATH, composeBoard, decomposeBoard, toStoredElement } from './${CORE}/codec.ts';
@@ -46,12 +59,13 @@ export { orderElementsForReading } from './${CORE}/reading-order.ts';
 export { MAX_ANCHOR_ITEMS, commentAnchorMembers, encodeCommentAnchor, encodeItemsAnchor, normalizeCommentLabelText } from './${CORE}/comment-anchors.ts';
 export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
-`);
+export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
+export { pageKey } from './${FRAME}/key.ts';
+${handLine.join('')}`);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），
 // 之后由 Coda Artifacts 直接修改，改动见同目录的 CHANGES.md。Open Artifacts 以 Apache-2.0 许可发布（Copyright 2026 Jim Liu 宝玉），见同目录的 LICENSE、NOTICE。
 // 内嵌的 wasm-wb-geom WASM 里有 Rust 标准库、wasm-bindgen 等第三方代码，声明见同目录的 wasm-wb-geom__THIRD-PARTY-NOTICES.md。`;
-const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 const out = join(work, 'dist');
 await build({
   configFile: false,

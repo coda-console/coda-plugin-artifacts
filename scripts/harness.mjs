@@ -71,6 +71,8 @@ import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
+import { startEmbeds } from './harness-embeds.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
@@ -125,6 +127,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
   ...TOOLS_CHECKS,
+  // 白板里的网页卡片（harness-embed.mjs）
+  ...EMBED_CHECKS,
   ...FIXES_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
@@ -218,6 +222,10 @@ const net = {
   streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
+  frames: 'yes',
+  // 隔离框来取网页时先问它：回答 Response 就用它的，null 照常；可以拖着不答。
+  beforeEmbed: async () => null,
   // 最近 12 次写和采纳：{ to（write、commit）, at（到测试台）, answered（回答出去的时间，没回答为 null）, status, body（截到 400 字） }。检查失败时打印。
   sent: [],
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
@@ -363,7 +371,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -378,6 +386,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       res.write(': open\n\n');
       const handlers = {};
+      embeds.forget();
       view = {
         id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, handlers,
         postMessage: (message) => {
@@ -400,6 +409,7 @@ const server = createServer(async (req, res) => {
         viewPosts.push(params.message);
         await view?.handlers.message?.(params.message);
       }
+      if (method === 'embed') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: embeds.embed(params?.url) }));
       return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: method === 'post' ? {} : null }));
     }
     if (url.pathname === '/log') {
@@ -417,6 +427,14 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const ORIGIN = `http://${HOST}:${server.address().port}`;
+const embeds = await startEmbeds({
+  host: HOST,
+  before: (path) => net.beforeEmbed(path),
+  read(path) {
+    const [id, ...rest] = path.split('/');
+    return services.get(id)(new Request(`http://service/${rest.join('/')}`), { caller: { local: true }, signal: new AbortController().signal });
+  },
+});
 
 // ---- Chrome 与 CDP ----
 
@@ -432,6 +450,7 @@ async function cleanup() {
   // 服务先关，不看 Chrome 退没退。
   server.closeAllConnections();
   server.close();
+  embeds.close();
   // 等 Chrome 至多 5 秒，不退就 SIGKILL，再等 1 秒，之后不管结果往下走。
   if (chrome) {
     chrome.kill();
@@ -474,13 +493,21 @@ function connect(wsUrl) {
       else pending?.resolve(message.result);
       return;
     }
+    // 一个框撤掉时，正在问它的那句浏览器不会再答：当场算出错，不让步骤一直等。
+    if (message.method === 'Target.detachedFromTarget') {
+      for (const [id, { reject, sessionId }] of waiting) {
+        if (sessionId !== message.params.sessionId) continue;
+        waiting.delete(id);
+        reject(new Error('那个框已经撤掉了'));
+      }
+    }
     for (const handler of handlers) handler(message);
   });
   return {
     opened: new Promise((resolve) => ws.addEventListener('open', resolve)),
     send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
       const id = ++seq;
-      waiting.set(id, { resolve, reject });
+      waiting.set(id, { resolve, reject, sessionId });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     }),
     on: (handler) => handlers.add(handler),
@@ -1990,7 +2017,7 @@ try {
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, bridgeOpens, personVersion: () => personVersion, viewInput,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
@@ -2010,6 +2037,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (ONLY) {
     cdp.close();

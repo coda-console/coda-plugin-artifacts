@@ -1,0 +1,84 @@
+/* 已修改（Coda Artifacts）：新增文件。网页的框、替身、下面那行小字（frame/PageFrame.tsx）；颜色和字体由外面给 --pf-*。见 vendor/open-artifacts/CHANGES.md。 */
+.pf-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 网页自己的底由它自己垫（boot.ts 的 CANVAS）；起来之前看不见，下面是替身。 */
+.pf-frame {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* 还没起来的、不回话的藏起来。 */
+.pf-frame:is([data-pf-starting], [data-pf-silent]) {
+  visibility: hidden;
+}
+
+.pf-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--pf-line);
+  color: var(--pf-dim);
+  font: 400 11.5px/1.4 var(--pf-face);
+}
+
+.pf-note > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 静态的样子是空的：这里只剩这句话。 */
+.pf-note[data-pf-only] {
+  position: absolute;
+  inset: 0;
+  flex-direction: column;
+  justify-content: center;
+  border: 0;
+  text-align: center;
+}
+
+.pf-note[data-pf-only] > span {
+  flex: none;
+}
+
+.pf-stopped {
+  padding: 16px;
+  color: var(--pf-fg);
+  font: 13px/1.45 var(--pf-face);
+}
+
+.pf-again {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--pf-line);
+  border-radius: 6px;
+  background: var(--pf-ground);
+  color: var(--pf-fg);
+  font: 500 12px/1.4 var(--pf-face);
+  cursor: pointer;
+}
+
+.pf-stopped .pf-again {
+  margin-top: 10px;
+}
+
+.pf-again:hover {
+  background: var(--pf-hover);
+}
+
+.pf-again:focus-visible {
+  outline: 2px solid var(--pf-accent);
+  outline-offset: 2px;
+}
