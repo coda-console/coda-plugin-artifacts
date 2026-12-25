@@ -1,5 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。卸载时还原白板级状态，网页卡片的起跑也从头来。见 vendor/open-artifacts/CHANGES.md。
 import type { StoreApi } from 'zustand';
+import { resetStarts } from '@openartifactsai/editor-kit/frame';
 import { resetHostSync } from '../services/host-sync.ts';
 import { stopCameraGlide } from '../services/viewport.ts';
 import { useAgentActivity } from '../collab/activity.ts';
@@ -8,7 +9,6 @@ import { useCommentDrag } from '../collab/comments.ts';
 import { useIdea } from '../collab/ideas.ts';
 import { useUploads } from '../collab/uploads.ts';
 import { useEmbedStops } from '../elements/embed-control.ts';
-import { resetStarts } from '../elements/embed-start.ts';
 import { useElementView } from '../elements/view-state.ts';
 import { useNextOffer } from '../selection/next-offer.ts';
 import { drawInkPreview, useInteraction } from '../selection/store.ts';

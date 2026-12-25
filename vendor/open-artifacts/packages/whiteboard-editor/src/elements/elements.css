@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）；网页卡片的静态样子和下面那行小字。视频放不了的那一句；去掉播放器样式。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）；网页卡片的框、静态样子的样式在 editor-kit 的 frame.css。视频放不了的那一句；去掉播放器样式。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * elements/elements.css: styles of the element views.
  *
@@ -921,110 +921,24 @@
   border-radius: 8px;
   background: var(--wbc-card);
   box-shadow: var(--wbc-card-shadow);
+  --pf-fg: var(--wbc-fg);
+  --pf-dim: var(--wbc-muted);
+  --pf-line: var(--wbc-line);
+  --pf-ground: var(--wbc-card);
+  --pf-hover: var(--wbc-hover);
+  --pf-accent: var(--color-chrome-accent);
+  --pf-face: var(--wb-face);
 }
 
-.wb-html-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
-
-/* 网页自己的底由它自己垫（embed.ts 的 EMBED_CANVAS）；起来之前看不见，下面是替身。 */
-.wb-html-frame {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
+/* 网页的框和替身（editor-kit 的 frame/）：选中了才接得到点按和滚动。 */
+.wb-html .pf-frame,
+.wb-html .pf-still {
   pointer-events: none;
 }
 
-.wb-html[data-wb-live] .wb-html-frame {
+.wb-html[data-wb-live] .pf-frame,
+.wb-html[data-wb-live] .pf-still {
   pointer-events: auto;
-}
-
-.wb-html-frame[data-wb-starting] {
-  visibility: hidden;
-}
-
-/* 替身：和框一样，选中了才接得到点按和滚动。里面是影子树（embed-still.ts）。 */
-.wb-html-still {
-  pointer-events: none;
-}
-
-.wb-html[data-wb-live] .wb-html-still {
-  pointer-events: auto;
-}
-
-.wb-html-note {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-top: 1px solid var(--wbc-line);
-  color: var(--wbc-muted);
-  font: 400 11.5px/1.4 var(--wb-face);
-}
-
-.wb-html-note > span {
-  flex: 1;
-  min-width: 0;
-}
-
-/* 静态的样子是空的：标题在上面那一格里，这里只剩这句话。 */
-.wb-html-note[data-wb-only] {
-  position: absolute;
-  inset: 0;
-  flex-direction: column;
-  justify-content: center;
-  border: 0;
-  text-align: center;
-}
-
-.wb-html-note[data-wb-only] > span {
-  flex: none;
-}
-
-.wb-html-stopped {
-  padding: 16px;
-  color: var(--wbc-fg);
-  font: 13px/1.45 var(--wb-face);
-}
-
-/* ---- HTML embed: guarded frames (silent frames, Run it again) -------------- */
-
-/* A frame that stopped answering the heartbeat is hidden until it answers. */
-.wb-html-frame[data-wb-silent] {
-  visibility: hidden;
-}
-
-.wb-html-again {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  padding: 5px 10px;
-  border: 1px solid var(--wbc-line);
-  border-radius: 6px;
-  background: var(--wbc-card);
-  color: var(--wbc-fg);
-  font: 500 12px/1.4 var(--wb-face);
-  cursor: pointer;
-}
-
-.wb-html-stopped .wb-html-again {
-  margin-top: 10px;
-}
-
-.wb-html-again:hover {
-  background: var(--wbc-hover);
-}
-
-.wb-html-again:focus-visible {
-  outline: 2px solid var(--color-chrome-accent);
-  outline-offset: 2px;
 }
 
 /* ---- Dark scheme ------------------------------------------------------------ */

@@ -39,6 +39,8 @@ type Documents = ReadonlyMap<string, DocumentValue>;
 
 /** A version of the board: as a board, and as the documents it is stored in. */
 export interface OldBoard {
+  /** Which version. */
+  n: number;
   board: Board;
   documents: Documents;
 }
@@ -82,7 +84,7 @@ export async function readOldBoard(history: Pick<HistoryCapability, 'files' | 'r
   };
   await Promise.all(Array.from({ length: Math.min(READ_WORKERS, paths.length) }, worker));
   const board = boardFromHistoryFiles(files);
-  return { board, documents: decomposeBoard(board) };
+  return { n, board, documents: decomposeBoard(board) };
 }
 
 /** The elements that are not the same in `old` and `now`: the old version's in their order, then the ones added since. */
@@ -144,7 +146,7 @@ export function createBoardVersions(host: OldVersionHost): BoardVersions {
     },
     show(old) {
       setLookingBack(true);
-      showVersion(old?.board ?? NOTHING);
+      showVersion(old?.board ?? NOTHING, old?.n);
       // What was picked on the version before stays picked where this one has it.
       const { byId } = seenBoard();
       pickOld(useLookingBack.getState().picked.filter((id) => byId.has(id)));

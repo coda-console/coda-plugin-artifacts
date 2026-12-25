@@ -61,7 +61,7 @@ export type VersionComposer = (board: Board) => Board;
 
 let versionComposer: VersionComposer | null = null;
 /** The old version drawn instead of the board: as it was kept, and as drawn. */
-let version: { kept: Board; drawn: ShownBoard } | null = null;
+let version: { n: number | undefined; kept: Board; drawn: ShownBoard } | null = null;
 
 // What is measured of an element drawn otherwise than it is, is not its size.
 setPreviewed((id) => {
@@ -164,15 +164,18 @@ function drawn(kept: Board): ShownBoard {
   return indexed(versionComposer ? versionComposer(like) : like);
 }
 
-/** Draws `board` instead of the board, until {@link clearVersion}. */
-export function showVersion(board: Board): void {
-  version = { kept: board, drawn: drawn(board) };
+/** Which old version is drawn instead of the board, if one is. */
+export const shownVersion = (): number | undefined => version?.n;
+
+/** Draws `board`, kept as version `n`, instead of the board, until {@link clearVersion}. */
+export function showVersion(board: Board, n?: number): void {
+  version = { n, kept: board, drawn: drawn(board) };
   redraw();
 }
 
 /** Draws the old version anew (the fonts have loaded). */
 export function redrawVersion(): void {
-  if (version) showVersion(version.kept);
+  if (version) showVersion(version.kept, version.n);
 }
 
 /** Draws the board (or the preview over it) again. */

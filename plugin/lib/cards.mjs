@@ -1,4 +1,4 @@
-// 白板里网页卡片的起跑记录：卡片的脚本死循环时整个视图跟着不动，页面自己救不了，重开同一块板又会卡死。
+// 网页卡片的起跑记录（内容对不对、地址在 pages.mjs）：卡片的脚本死循环时整个视图跟着不动，页面自己救不了，重开同一块板又会卡死。
 // 所以真的要跑之前先在这里记一笔，写进盘了才跑；稳定几秒后划掉。下次打开看到没划掉的，先不跑，等人点「仍要运行」。
 //
 // 存在状态目录的 cards.json（不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
@@ -17,9 +17,9 @@ import { BufferError } from './errors.mjs';
 import { writeAtomic } from './files.mjs';
 
 export const CARDS_FILE = 'cards.json';
-/** 比页面的观察时间（embed-start.ts 的 WATCH_MS，5 秒）长一倍：没卡死的一页总会先来划掉。 */
+/** 比页面的观察时间（frame/start.ts 的 WATCH_MS，5 秒）长一倍：没卡死的一页总会先来划掉。 */
 export const GRACE_MS = 10_000;
-/** 连接断开时，这么久以内报过到就算没卡死。页面每 0.7 秒报一次（embed-start.ts 的 PULSE_MS）。 */
+/** 连接断开时，这么久以内报过到就算没卡死。页面每 0.7 秒报一次（frame/start.ts 的 PULSE_MS）。 */
 export const ALIVE_MS = 2000;
 const MOST = 200;
 const KEY = /^[0-9a-z]{8,32}$/;

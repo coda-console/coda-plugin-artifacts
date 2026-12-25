@@ -5,7 +5,7 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
 import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
@@ -145,6 +145,8 @@ export const boardFormat = Object.freeze({
   isPath,
   /** 进文件的文档（board/meta、elements/<id>）；别的只在内存里。 */
   isPersisted,
+  /** 能放进隔离框跑的网页：网页卡片。去掉边距，和视图画替身时用的同一句。 */
+  page: { path: (card) => `${ELEMENTS}${card}`, text: (document) => (document.type === 'html' && typeof document.html === 'string' ? document.html : null), style: FLUSH_STYLE },
   /** 计入限额的实体（元素）编号；别的路径为 null。 */
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,

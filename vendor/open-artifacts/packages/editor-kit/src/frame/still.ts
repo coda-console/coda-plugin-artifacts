@@ -1,16 +1,16 @@
-// 已修改（Coda Artifacts）：新增文件。网页卡片跑不起来时的替身：同一份网页净化后的静态样子。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。网页没在跑的时候的替身：同一份网页净化后的静态样子。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 网页卡片的替身：把网页净化后画在影子树里。不跑脚本，不联网，样式不漏到白板上，点什么都不会把视图带走。
+ * 一份网页的替身：把它净化后画在影子树里。不跑脚本，不联网，样式不漏到外面，点什么都不会把视图带走。
  *
  * - 内容过 DOMPurify；会去取东西的地址只留内嵌的（data:）。插件自己的地址也不行：视图的策略放行它，相对地址又按插件的入口算。
  * - 样式不当标签放进去，由浏览器解析成规则、改写后再套上：`:root`、`html`、`body` 指到影子树里的两层替身，`rem` 按这张网页自己的根字号算，
- *   `vw`、`vh` 和按宽高写的媒体查询按卡片的大小算（不然看的是整个视图的宽）。
+ *   `vw`、`vh` 和按宽高写的媒体查询按这一块的大小算（不然看的是整个视图的宽）。
  * - 只求看着差不多，不求和浏览器一模一样：真的样子要等框跑得起来。
  */
 import DOMPurify, { type Config } from 'dompurify';
 
 /** 读出来的一张网页。 */
-export interface EmbedPage {
+export interface StaticPage {
   doc: Document;
   css: { text: string; media: string }[];
   /** 有没有脚本：没有的话，静态的样子就是它全部的样子。 */
@@ -26,7 +26,7 @@ const FETCHED: readonly (readonly [selector: string, attribute: string])[] = [
   ['video[poster]', 'poster'], ['object[data]', 'data'], ['image[href], use[href]', 'href'],
 ];
 
-export function readEmbedPage(html: string): EmbedPage {
+export function readPage(html: string): StaticPage {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const node of doc.querySelectorAll('noscript, template')) node.remove(); // 前一样是给不跑脚本的浏览器看的，「请打开脚本」之类；后一样本来就不画
   const css = [...doc.querySelectorAll('style')].map((node) => ({ text: node.textContent ?? '', media: node.getAttribute('media') ?? '' }));
@@ -88,7 +88,7 @@ function plainValues(text: string): string {
 }
 const plainSelector = (text: string): string => text.replace(/"(?:[^"\\]|\\.)*"|\[[^\]]*\]|:root\b|(^|[\s,>+~(])(html|body)(?![\w-])/gi,
   (all: string, before?: string, tag?: string) => (tag ? `${before ?? ''}ca-${tag.toLowerCase()}` : all.toLowerCase() === ':root' ? '[data-ca-root]' : all));
-/** 按卡片的宽高当场答：写宽高的媒体查询。 */
+/** 按这一块的宽高当场答：写宽高的媒体查询。 */
 function plainMedia(text: string, size: Size): string {
   const say = (yes: boolean): string => (yes ? '(min-width: 0px)' : '(max-width: 0px)');
   const px = (count: string, unit: string): number => Number(count) * (unit.toLowerCase() === 'px' ? 1 : 16);
@@ -134,7 +134,7 @@ const BASE = `
 :host { all: initial; display: block; position: absolute; inset: 0; contain: strict; container-type: size; user-select: none; -webkit-user-select: none; }
 ca-scroll { display: block; height: 100%; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
 ca-html { display: flow-root; box-sizing: border-box; min-height: 100%; color-scheme: light; color: CanvasText; font: 16px/normal serif; }
-ca-body { display: block; }
+ca-body { display: block; margin: 8px; }
 input, textarea, select, button { pointer-events: none !important; }`;
 
 /** 画好的替身。 */
@@ -145,10 +145,10 @@ export interface Drawn {
 
 const painted = (style: CSSStyleDeclaration): boolean => style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none';
 
-/** 把网页画进 `host` 的影子树，换掉原来画的。`size`：卡片画内容的那一块多大（白板的尺寸，不含缩放）。 */
-export function drawStill(host: HTMLElement, { doc, css }: EmbedPage, size: Size): Drawn {
+/** 把网页画进 `host` 的影子树，换掉原来画的。`size`：画内容的那一块多大（不含外面的缩放）；`style`：排在网页自己的样式前面，和给框的那一份加的同一句（`boot.ts` 的 withBoot）。 */
+export function drawStill(host: HTMLElement, { doc, css }: StaticPage, size: Size, style = ''): Drawn {
   const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-  const sheets = [{ text: BASE, media: '' }, ...css].map(({ text, media }, n) => {
+  const sheets = [{ text: BASE, media: '' }, { text: style, media: '' }, ...css].map(({ text, media }, n) => {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(media ? `@media ${media} {${text}}` : text);
     if (n > 0) rewrite(sheet, size);
@@ -189,7 +189,7 @@ export function drawStill(host: HTMLElement, { doc, css }: EmbedPage, size: Size
   return { empty: !seen };
 }
 
-/** 替身上的点按：网页链接交给 `open`，页内的锚自己滚过去，别的一概不动；拖卡片照常。回答一个收掉它们的函数。 */
+/** 替身上的点按：网页链接交给 `open`，页内的锚自己滚过去，别的一概不动；按在别处照常是外面的。回答一个收掉它们的函数。 */
 export function wireStill(host: HTMLElement, open: (url: string) => void): () => void {
   const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
   const at = (event: Event, selector: string): Element | null => (event.target instanceof Element ? event.target.closest(selector) : null);
@@ -204,14 +204,14 @@ export function wireStill(host: HTMLElement, open: (url: string) => void): () =>
     const target = /^#./.test(href) ? root.getElementById(decodeURIComponent(href.slice(1))) : null;
     if (scroll && target) scroll.scrollTop += (target.getBoundingClientRect().top - scroll.getBoundingClientRect().top) / (scroll.getBoundingClientRect().height / (scroll as HTMLElement).offsetHeight || 1);
   };
-  // 点得动的东西、手指滚得动的内容，按下去归它；别的照样是拖这张卡片。
+  // 点得动的东西、手指滚得动的内容，按下去归它；别的归外面（拖动这一块之类）。
   const press = (event: Event): void => {
     const scroll = root.querySelector('ca-scroll');
     const scrolls = scroll !== null && (scroll.scrollHeight > scroll.clientHeight || scroll.scrollWidth > scroll.clientWidth);
     if (at(event, 'a, area, summary, label') || ((event as PointerEvent).pointerType === 'touch' && scrolls)) event.stopPropagation();
   };
   const stay = (event: Event): void => event.preventDefault();
-  // 键盘一直是白板的：点标签会把光标带进输入框，退出来。
+  // 键盘一直是外面的：点标签会把光标带进输入框，退出来。
   const focus = (event: Event): void => (event.target as HTMLElement).blur();
   const wired: [string, (event: Event) => void][] = [['click', click], ['auxclick', click], ['pointerdown', press], ['submit', stay], ['dragstart', stay], ['mousedown', stay], ['focusin', focus]];
   for (const [type, hear] of wired) root.addEventListener(type, hear);

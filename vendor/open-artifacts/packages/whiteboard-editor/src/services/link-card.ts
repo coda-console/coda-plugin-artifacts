@@ -104,7 +104,7 @@ export const LINK_OPEN_FAILED_TITLE = '打不开这个链接';
  * frame opens no window of its own, so without the host nothing happens:
  * say so, as when the host refuses the address.
  */
-function openInBrowser(url: string): void {
+export function openInBrowser(url: string): void {
   const failed = (reason: string): void => {
     toast.add({ title: LINK_OPEN_FAILED_TITLE, description: reason });
   };
