@@ -554,6 +554,38 @@ test('问着的时候文件当场换了一版：换的前后、正在换的当�
   assert.equal(w.answer().words, '没在试的');
 });
 
+test('问着的时候去看旧版本、又回到现在：每次照画面上的那一份重问，带的是那一版的号', async () => {
+  const w = await asking();
+  reply(w.front(), 0, '第一版');
+  await w.asked;
+  w.write('a/2');
+  await w.pass(10);
+  const ask = async () => {
+    const box = { got: undefined };
+    void w.view.why((text) => ({ n: 1, text })).then((got) => { box.got = got; });
+    await w.pass(0);
+    return box;
+  };
+  const last = () => questions(w.front()).length - 1;
+  const now = await ask();
+  await w.view.look(0);
+  reply(w.front(), last(), '现在的样子'); // 问的是现在的，答到的时候已经要看旧的了
+  await w.pass(100);
+  assert.equal(now.got, undefined);
+  assert.equal(questions(w.front())[last()].at.text, 'a/1');
+  reply(w.front(), last(), '旧的样子');
+  await w.pass(0);
+  assert.deepEqual([now.got.version, now.got.words], [0, '旧的样子']);
+  const then = await ask();
+  await w.view.look(null);
+  reply(w.front(), last(), '旧的样子');
+  await w.pass(100);
+  assert.equal(then.got, undefined);
+  reply(w.front(), last(), '现在的样子');
+  await w.pass(0);
+  assert.deepEqual([then.got.version, then.got.words], [1, '现在的样子']);
+});
+
 test('问不出来的都是 null、不报错：在试的、停着的、送不进去的、一直不答的、卸下的', async () => {
   const trying = await asking();
   reply(trying.front(), 0, '一');
