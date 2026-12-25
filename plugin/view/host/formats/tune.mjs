@@ -52,7 +52,7 @@ export const tune = Object.freeze({
     const proposals = connectProposals({ id, session, format, comments: onParams, outward: live.outward });
     // 参数在前：改动先进清单，面板才听说有了新的一版。
     return {
-      params: { ...params, capability: { ...params.capability, stops, words: PANEL_WORDS }, recovery: { probe: 'keys/unsent-probe', words: unsaidOf } }, proposals, live,
+      params: { ...params, capability: { ...params.capability, stops, words: PANEL_WORDS }, recovery: { probe: 'keys/unsent-probe', words: unsaidOf, dropUndone: true } }, proposals, live,
       comments: { ...comments, capability: onParams, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
     };
   },

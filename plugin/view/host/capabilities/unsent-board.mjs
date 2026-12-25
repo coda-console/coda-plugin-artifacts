@@ -89,16 +89,17 @@ function comesBack(steps) {
 
 /**
  * 算出该怎么补：`snapshot` 是现在的文档，`landed(step)` 是写进去过的那一批的回执（没有为 null）。
+ * `dropUndone`：一步都没写进去、人又改回原样了的文档就不提了；不给就照样比，别处后来改过便算对不上。
  * 回答 { writes, paths, clashed（对不上的那几步） }。
  */
-export function plan(entry, snapshot, landed) {
+export function plan(entry, snapshot, landed, { dropUndone = false } = {}) {
   const held = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
   const now = new Map(); // 路径 → 补上前面几步之后的样子
   const clashed = new Set();
   const writes = [];
   const paths = new Set();
-  const nothing = new Set(); // 一步都没写进去、走完又回到原样的
-  for (const [key, steps] of Map.groupBy(entry.steps, (step) => step.key)) if (!steps.some(landed) && comesBack(steps)) nothing.add(key);
+  const nothing = new Set();
+  if (dropUndone) for (const [key, steps] of Map.groupBy(entry.steps, (step) => step.key)) if (!steps.some(landed) && comesBack(steps)) nothing.add(key);
   for (const step of entry.steps) {
     const { key } = step;
     if (landed(step) || clashed.has(key) || nothing.has(key)) continue;
@@ -130,16 +131,16 @@ function wordsOf(steps) {
 
 /**
  * 补交上次留下的一条。`post(body)` 是 POST /files/<编号>/write，`read()` 是取快照。
- * `probe`、`words(steps)`：格式自己的「问编号时点的文档」（要是合法的路径）和给人看的字，不给就照白板的。
+ * `probe`、`words(steps)`：格式自己的「问编号时点的文档」（要是合法的路径）和给人看的字，不给就照白板的；`dropUndone` 见 plan。
  * 回答 { restored, lost, stuck }；连不上、一直抢不过别人的写就回答 null，留到下次。
  */
-export function recoverBoard(entry, { post, read, session, signal, retryMs, probe = PROBE, words = wordsOf }) {
+export function recoverBoard(entry, { post, read, session, signal, retryMs, probe = PROBE, words = wordsOf, dropUndone }) {
   const write = (writes, writeId) => post({ writes, session, origin: `unsent-${entry.id}`, writeId });
   const places = (steps) => new Set(steps.map((step) => step.key)).size;
   return untilAnswered(async () => {
     const { landed, tried } = await askLanded(entry, { write, probe });
     const lost = places((entry.lost ?? []).filter((one) => !landed(one)));
-    const { writes, paths, clashed } = plan(entry, await read(), landed);
+    const { writes, paths, clashed } = plan(entry, await read(), landed, { dropUndone });
     let restored = paths.length;
     let refused = [];
     let why = null;

@@ -209,23 +209,24 @@ test('原来没有的那一层里各涂各的格子：旁边那格不相干，�
   }
 });
 
-test('改了又改回原样，一步都没写进去：别处后来改过也没有要补的，不说对不上；写进去过一步、改的不是同一处，照旧', () => {
+test('格式要的话（dropUndone），改了又改回原样，一步都没写进去：别处后来改过也没有要补的，不说对不上；写进去过一步、改的不是同一处，照旧', () => {
   const key = 'elements/a';
   const was = { text: '甲', color: 'red' };
   const update = (patch) => ({ op: 'update', path: key, patch });
-  const run = (writes, now, landed = () => null, from = was) => {
+  const run = (writes, now, landed = () => null, from = was, how = { dropUndone: true }) => {
     let base = from ?? undefined;
     const steps = writes.map((write, after) => {
       const step = kept(key, after, write, base);
       base = applied(write, base);
       return step;
     });
-    const { writes: out, clashed } = plan({ steps }, { documents: now ? [{ path: key, sha256: 'now', data: now }] : [] }, landed);
+    const { writes: out, clashed } = plan({ steps }, { documents: now ? [{ path: key, sha256: 'now', data: now }] : [] }, landed, how);
     return [out.map((write) => applied(write, now)), Math.min(clashed.length, 1)];
   };
   const first = (step) => (step.after === 0 ? {} : null);
   const back = [update({ text: '乙' }), update({ text: '甲' })];
   assert.deepEqual(run(back, { ...was, text: '丙' }), [[], 0]);
+  assert.equal(run(back, { ...was, text: '丙' }, undefined, undefined, {})[1], 1, '没要的（白板）照样说');
   assert.deepEqual(run(back, was), [[], 0], '没人动过也不写两遍');
   assert.deepEqual(run(back, { ...was, text: '乙' }, first), [[was], 0], '头一步写进去了：撤回的那一步要补');
   assert.equal(run(back, { ...was, text: '丙' }, first)[1], 1, '头一步写进去了又被改过：照旧说');

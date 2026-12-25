@@ -83,7 +83,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * snapshots 是经请求取到的快照份数，events 是事件流里收到的事件条数（不含 ping、reset），resets 是收到 reset 的次数，connections 是各条连接的时序；
  * `stallMs`：事件流这么久没有字节、后台重取快照这么久没回答就当断了（默认 STALL_MS，单元测试用短值）。
  * `readMs`：编辑器的读、对账和补交取快照的时限（默认 READ_MS，单元测试用短值）。
- * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）；`recovery`：格式补交时自己的 { probe, words }（unsent-board.mjs 的 recoverBoard）。
+ * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）；`recovery`：格式补交时自己的 { probe, words, dropUndone }（unsent-board.mjs 的 recoverBoard）。
  * `attemptMs`、`limitMs`：写入（补交的问编号、写也是）每次请求的时限、一批的总时限（默认 WRITE_ATTEMPT_MS、WRITE_LIMIT_MS，单元测试用短值）。
  * `recoverRetryMs`：补交没成时隔多久再来，一次一个（默认见 ../unsent.mjs 的 untilAnswered，单元测试用短值）。
  * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可依次各送出一次，前一批没交到、人选了放弃的就不再送。`signal` 中止时也一样（启动停下时，startup.mjs）：
