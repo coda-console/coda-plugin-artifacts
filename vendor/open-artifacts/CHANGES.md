@@ -8,6 +8,12 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：网页改了、新的锚还没到时，标记不先画到长得像的隔壁
+
+| 文件 | 改动 |
+| --- | --- |
+| `html-editor/src/remarks.ts` | 原来只有认不出的才先照模块要换成的锚画；现在说不准的都先照它画，删掉的那一张不会闪到隔壁。 |
+
 ## 2026-12-26：网页滚到头了，最底下的几个字也不被留话框盖着
 
 路径相对 `packages/`。
