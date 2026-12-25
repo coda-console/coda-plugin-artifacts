@@ -69,6 +69,7 @@ import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
+import { connect } from './cdp.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
@@ -445,6 +446,7 @@ const embeds = await startEmbeds({
 // ---- Chrome 与 CDP ----
 
 let chrome = null;
+let link = null; // 调试口（cdp.mjs 的 connect）
 let chromeExited = Promise.resolve();
 let finished = false;
 /** Chrome 在 `ms` 内结束了吗。 */
@@ -453,6 +455,7 @@ const chromeEnded = (ms) => Promise.race([chromeExited.then(() => true), sleep(m
 async function cleanup() {
   if (finished) return;
   finished = true;
+  link?.leave();
   // 服务先关，不看 Chrome 退没退。
   server.closeAllConnections();
   server.close();
@@ -484,42 +487,6 @@ const watchdog = setTimeout(async () => {
   await cleanup();
   process.exit(1);
 }, TOTAL_TIMEOUT_MS);
-
-function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  let seq = 0;
-  const waiting = new Map();
-  const handlers = new Set();
-  ws.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id !== undefined) {
-      const pending = waiting.get(message.id);
-      waiting.delete(message.id);
-      if (message.error) pending?.reject(new Error(`${message.error.message}`));
-      else pending?.resolve(message.result);
-      return;
-    }
-    // 一个框撤掉时，正在问它的那句浏览器不会再答：当场算出错，不让步骤一直等。
-    if (message.method === 'Target.detachedFromTarget') {
-      for (const [id, { reject, sessionId }] of waiting) {
-        if (sessionId !== message.params.sessionId) continue;
-        waiting.delete(id);
-        reject(new Error('那个框已经撤掉了'));
-      }
-    }
-    for (const handler of handlers) handler(message);
-  });
-  return {
-    opened: new Promise((resolve) => ws.addEventListener('open', resolve)),
-    send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-      const id = ++seq;
-      waiting.set(id, { resolve, reject, sessionId });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }),
-    on: (handler) => handlers.add(handler),
-    close: () => ws.close(),
-  };
-}
 
 // ---- 编辑器改造的检查（vendor/open-artifacts/CHANGES.md）：单独成函数，`h` 是主流程交来的测试台工具（harness()） ----
 
@@ -927,8 +894,8 @@ try {
     });
     chromeExited.then((how) => reject(new Error(`Chrome 提前结束（${how}）：${stderr}`)));
   });
-  const cdp = connect(wsUrl);
-  await cdp.opened;
+  link = await connect(wsUrl, chrome);
+  const cdp = link;
   log(`Chrome：${(await cdp.send('Browser.getVersion')).product}`);
 
   // 每个 target（页面、跨进程的 iframe、Worker）都收集异常和执行上下文。
@@ -936,7 +903,7 @@ try {
   const consoleErrors = [];
   const contexts = [];
   const sessions = new Map();
-  cdp.on(async (message) => {
+  cdp.listeners.add(async (message) => {
     const { method, params, sessionId } = message;
     if (method === 'Target.attachedToTarget') {
       const child = params.sessionId;
@@ -1097,12 +1064,14 @@ try {
       results.push({ id, label, ms: 0, status: 'skipped', detail: `等「${SKIPPED.get(id)}」搬过来再改` });
       return;
     }
+    if (cdp.lost) throw cdp.lost;
     const started = Date.now();
     doing = { id, started };
-    const result = await run().then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
+    const result = await cdp.during(run()).then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
     doing = null;
     results.push({ id, label, ms: Date.now() - started, ...result });
     if (ONLY || result.status !== 'pass') console.log(`${result.status === 'pass' ? '·' : '×'} ${id} ${Date.now() - started} 毫秒${result.status === 'pass' ? '' : `：${result.detail}`}`);
+    if (cdp.lost) throw new Error(`停在第 ${results.length} 项 ${id}，后面的没跑：${cdp.lost.message}`);
   };
 
   // 模块和文件里的白板：模块用它的函数接口读（buffer.snapshot），文件直接读盘。
@@ -2938,6 +2907,6 @@ const failedCritical = CRITICAL.filter((id) => !SKIPPED.has(id)).filter((id) => 
 const failed = results.filter((r) => r.status === 'fail').map((r) => r.id);
 const notRun = failedCritical.filter((id) => !results.some((r) => r.id === id));
 if (notRun.length) log(`\n没跑到：${notRun.join('、')}`);
-if (failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
+if (link?.lost || failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
 log(`\n结果：${results.filter((r) => r.status === 'pass').length} 通过，${failed.length} 不通过${failed.length ? `（${failed.join('、')}）` : ''}，${results.filter((r) => r.status === 'unverified').length} 未验证，${results.filter((r) => r.status === 'info').length} 记录`);
 process.exit(exitCode);

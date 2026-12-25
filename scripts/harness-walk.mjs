@@ -40,6 +40,7 @@ const open = () => {
   return look ? openLook({ browser, path: resolve(look), format, touch, size, sizes: all }) : product.open({ size, sizes: all });
 };
 let failed = false;
+let stuck = '';
 try {
   if (process.argv.includes('--selftest')) {
     const results = await selftest({
@@ -64,11 +65,18 @@ try {
     const until = () => seconds !== null && Date.now() - started > Number(seconds) * 1000;
     let last = seed;
     for (let now = seed; ; now += 1) {
-      const session = await open();
-      const one = await walker({ session, report, seed: now, out, log: console.log });
-      await one.run(steps, until);
-      paths[now] = one.path;
-      await session.close();
+      try {
+        const session = await browser.during(open());
+        const one = await browser.during(walker({ session, report, seed: now, out, log: console.log }));
+        paths[now] = one.path;
+        await browser.during(one.run(steps, until));
+        await session.close();
+      } catch (error) {
+        if (!browser.lost) throw error;
+        stuck = `停在种子 ${now} 的第 ${paths[now]?.length ?? 0} 步，后面的没跑：${browser.lost.message}`;
+        last = now;
+        break;
+      }
       last = now;
       if (seconds === null || until()) break;
     }
@@ -82,7 +90,8 @@ try {
     const swipes = !touch ? [] : format === 'doc' ? ['滑动查·文档往下', '滑动查·文档往回'] : ['滑动查·白板'];
     const missing = ['点 opens', '点 goto', '点在 layer', '点在 block', ...swipes].filter((name) => !report.counts[name]);
     if (missing.length && report.steps >= 100) console.log(`✗ 一次都没走到：${missing.join('、')}`);
-    failed = reds.length > 0 || (missing.length > 0 && report.steps >= 100);
+    if (stuck) console.log(`✗ ${stuck}`);
+    failed = stuck !== '' || reds.length > 0 || (missing.length > 0 && report.steps >= 100);
   }
 } finally {
   await browser.close();
