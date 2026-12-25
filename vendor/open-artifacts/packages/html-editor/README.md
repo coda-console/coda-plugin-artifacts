@@ -38,6 +38,7 @@
 - 看：`run(代码)` 在视图里算，`inside(代码)` 在网页里算，`each(选择器, 函数源码?)` 看得见的每一个（连影子树里的），`shot(名字)`；`DESK` 是页里 `desk` 的写法。
 - 动手：`click(选择器, 文字?)` 点界面，`touch(选择器, 第几个?, { fx, fy }?)` 点网页里的（被外框盖住会报），`spotOf` 只量不点，`press(x, y)`、`key(名字)`、`type(字)`、`act(…)`（按住、拖、滑，见 `scripts/inside-browsers.mjs`；手指的只有 Chrome 有）。
 - 第二个窗口：`second(文件名)` 开着同一份（或另一份），回答的东西和 `h` 一样，看、等、动手的几个都在那一页上；用完 `close()`。同一份刚起跑的五秒里再开，要等模块看它没卡死（最多十秒）。只有 Chrome 有，WebKit 是 `null`。
+- `work`：这一种跑法自己的目录，模块的状态在它的 `state/` 里。
 - 网：`net`（`frames`、`lose`、`before`…）、`hold(路径里的字)`、`offline(真假)`、`embeds`。
 
 三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。

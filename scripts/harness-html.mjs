@@ -340,7 +340,7 @@ function screen() {
 }
 
 const h = {
-  IOS, WEBKIT, width, height, DESK, sleep, until, ...screen(),
+  IOS, WEBKIT, width, height, DESK, work: WORK, sleep, until, ...screen(),
   at, disk, write, agent, tool, artifact, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer,
   /** 再开一个窗口，打开 `name`。用完 close()。 */
   second: WEBKIT ? null : async (name) => {

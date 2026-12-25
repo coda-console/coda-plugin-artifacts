@@ -1,15 +1,13 @@
 // 网页的版本、出事的几句、文件这一侧：看旧版本、和现在比、恢复这一样、卡住和要更新、素材没载入、看手机版、点到旁边的网页。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { wholeKey } from '../plugin/lib/oa/page-frame.mjs';
 
-const FRAMES = (kind) => fileURLToPath(new URL(`../.cache/harness-html/${kind}/state/frames.json`, import.meta.url));
-
 export function steps(h) {
-  const { run, inside, each, click, until, DESK, IOS, WEBKIT } = h;
+  const { run, inside, each, click, until, DESK, IOS } = h;
   const review = (id) => `.ca-chrome [data-id="${id}"]`;
   const viewing = () => run(`${DESK}.old.get().n`);
   const headline = () => inside("document.querySelector('h1').textContent");
@@ -184,7 +182,7 @@ export function steps(h) {
         const name = await h.open(text);
         const { id } = await h.buffer.open({ session: 'harness-session', path: name });
         await h.go('first.html');
-        const path = FRAMES(WEBKIT ? 'webkit' : IOS ? 'phone' : 'mac');
+        const path = join(h.work, 'state', 'frames.json');
         await until('这一份的起跑记录划掉了', async () => Object.keys(JSON.parse(await readFile(path, 'utf8')).runs).length === 0, 20_000);
         const book = JSON.parse(await readFile(path, 'utf8'));
         await writeFile(path, JSON.stringify({ ...book, stuck: { ...book.stuck, [wholeKey(id, text)]: Date.now() } }));
@@ -255,7 +253,7 @@ export function steps(h) {
         const more = h.samplePage({ more: '<p id="new">新的一段</p>' });
         await h.write(name, more);
         await h.showing(more);
-        assert.equal(await wide(), 390, '整页重来还是手机版');
+        assert.deepEqual([await wide(), await inside('window.mine ?? null')], [390, null], '整页重来还是手机版');
         await h.touch('#cta');
         await until('点得到', async () => (await inside("document.getElementById('cta').textContent")) === '已经报名');
         await h.open();
