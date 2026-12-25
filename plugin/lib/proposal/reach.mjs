@@ -37,10 +37,13 @@ function pairUp(n, m, score, same) {
 
 const MAX_CELLS = 1_000_000; // 要认的两边行数之积超过它，只认按行比出来一字不差的
 
-/** 两行（去掉换行符）认在一起值多少分。`loose`：不是一字不差的也能认（像的优先，整个不像的按前后位置认）。 */
+/**
+ * 两行（去掉换行符）认在一起值多少分。`loose`：不是一字不差的也能认（像的优先，整个不像的按前后位置认）。
+ * 一字不差的空行比任何「只是像」的都值：段落靠它隔开，不能为了认一行相像的把段错开。
+ */
 function likeness(one, other, loose) {
   const blank = one.trim() === '';
-  if (one === other) return blank ? 10 : 1000;
+  if (one === other) return blank ? 25 : 1000;
   if (!loose || blank || other.trim() === '') return 0;
   const like = alike(one, other);
   return like >= 0.5 ? 10 + Math.round(10 * like) : 1;
