@@ -627,6 +627,30 @@ for (const [what, name, patch, restart, inFile, stuck] of [
   });
 }
 
+test('送到时内容已经一样的那一批，回答丢了、模块重启、助手又改过：原编号再交不重新执行', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { attemptMs: 100, limitMs: 120 });
+  const inner = globalThis.fetch;
+  let first = null;
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
+    if (first || !body?.origin?.startsWith('view-')) return inner(url, init);
+    first = body;
+    await d.agent('e3', { text: '两边写成一样' });
+    const version = await d.version();
+    assert.equal((await (await inner(url, init)).json()).version, version, '这一批没产生版本');
+    throw new TypeError('Failed to fetch'); // 回答丢了
+  };
+  page.type('e3', { text: '两边写成一样' });
+  page.live.flush();
+  await waitFor(() => first !== null, '第一次发出');
+  await d.restart();
+  await d.agent('e3', { text: '助手后写' });
+  await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '重发得到回答');
+  assert.ok(d.net.writes.filter((body) => body.writeId === first.writeId).length >= 2, '用原编号重发过');
+  assert.equal((await d.now('e3')).text, '助手后写');
+});
+
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
   const d = await desk(t);

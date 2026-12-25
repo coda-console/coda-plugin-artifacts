@@ -155,6 +155,29 @@ for (const [name, theirs, recognized] of [['磁盘上改的是别的元素', 'el
   });
 }
 
+// 内容没变的那一批不成版本，它说的内容在那时的版本里：那一版没写进文件、又被盖掉的，编号同样不认。
+for (const [name, theirs, recognized] of [['磁盘上改的是别的元素', 'elements/e4', true], ['磁盘上改的是同一个元素', 'elements/e3', false]]) {
+  test(`写入编号与恢复：内容没变的一批、那时的版本没写回期间${name}，重启后那个编号${recognized ? '照认' : '不再认'}`, async (t) => {
+    const env = await prepare();
+    const doc = (path, value) => ({ ...env.parsed.documents.get(path), text: value });
+    await commit(env, 2, { 'elements/e3': doc('elements/e3', '助手改的') }, env.parsed.documents, 'agent');
+    const e3 = doc('elements/e3', '助手改的');
+    await appendFile(env.ops, `${JSON.stringify({ at: new Date().toISOString(), file: env.id, actor: 'person', session: 's1', op: 'update', path: 'elements/e3', id: 'e3', before: e3, after: e3, writeId: 'w', unversioned: 2, wrote: { 'elements/e3': '0'.repeat(64) }, blobs: 1 })}\n`);
+    const external = new Map(env.parsed.documents);
+    external.set(theirs, doc(theirs, '文件里改的'));
+    await writeFile(env.file, boardFormat.serialize(external, env.parsed.context));
+    const { buffer, id } = await reopen(t, env);
+    const check = async (buffer) => {
+      if (!recognized) return assert.rejects(resend(buffer, id, 'elements/e3', '助手改的'), { code: 'conflict' });
+      const replayed = await resend(buffer, id, 'elements/e3', '助手改的');
+      assert.deepEqual([replayed.recorded, replayed.version], [true, 2]);
+    };
+    await check(buffer);
+    await buffer.close();
+    await check((await reopen(t, env)).buffer);
+  });
+}
+
 test('写入编号与恢复：放弃恢复的那一批，编号不再认，这次和下次载入都一样', async (t) => {
   const env = await prepare();
   const e3 = { ...env.parsed.documents.get('elements/e3'), text: '没写回的' };

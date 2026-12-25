@@ -14,7 +14,9 @@
 // - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。
 // - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、thread、inputs）；
 //   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
-// - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
+// - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。内容没变的批不成版本（行上没有 v），第一行另带
+//   unversioned（那时的版本号）和 wrote（这一批给各文档写的内容的哈希）；它说的内容在那个版本里，下面「不认」的规矩按那个版本号算。
+// - 这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
 //   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -117,7 +119,7 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 async function readBatches(state, id) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null };
+  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [] };
   const cached = logs.get(path);
   if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
@@ -125,6 +127,7 @@ async function readBatches(state, id) {
   const notes = [];
   let disk = [];
   const unsettled = new Map(); // 批编号 → 批：还没有写回标记结清的、带写入编号的批
+  const idle = []; // 内容没变的批记的写入编号：{ writeId, v, wrote, superseded? }
   let intent = null;
   // jsonl.mjs 只交回以换行结尾、读得成 JSON 的行（追加时中断留下的半行、残行、「#」分隔都不算）。
   // 带 blobs: 1 的行解开引用，旧格式的行把大字符串换成带原文的 BlobRef：之后都在内存里的样子上比较（blobs.mjs）。
@@ -144,10 +147,10 @@ async function readBatches(state, id) {
     }
     if (entry.type === 'conflict') {
       // 只看写的人点名的文档：规整顺带改的那些（normalized，如加删元素带出来的顺序）记了冲突，点名的内容照样写进去了。
-      for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => !one.normalized && one.path === entry.path)) batch.superseded = true;
+      for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => !one.normalized && one.path === entry.path)) (batch.one ?? batch).superseded = true;
     }
     if (entry.type === 'recovery_skipped') {
-      for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => one.v > entry.written && one.v <= entry.head)) batch.superseded = true;
+      for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => one.v > entry.written && one.v <= entry.head)) (batch.one ?? batch).superseded = true;
     }
     if (entry.type === WRITING && typeof entry.hash === 'string' && isCount(entry.v)) {
       // temp、was 是文件身份（旧记录、平台给不出可靠 inode 时没有）：要写出去的临时文件，和那时的正式文件。
@@ -162,6 +165,12 @@ async function readBatches(state, id) {
       intent = null;
     }
     if (entry.type === OPERATION && isNote(entry)) notes.push(entry);
+    if (entry.type === undefined && isWriteId(entry.writeId) && isCount(entry.unversioned) && isRecord(entry.wrote) && Object.keys(entry.wrote).length > 0) {
+      // 和成版本的批一样看有没有进文件：它的内容在版本 unversioned 里，那一版还没写回的，记下等着。
+      const one = { writeId: entry.writeId, v: entry.unversioned, wrote: entry.wrote };
+      idle.push(one);
+      if (one.v > (written?.v ?? 0)) unsettled.set(one, { lines: new Map(Object.keys(one.wrote).map((path, i) => [i, { v: one.v, path }])), one });
+    }
     // 冲突、恢复等说明行（带 type）和缺字段、类型不对的行不是版本。
     if (entry.type !== undefined || !isEntry(entry)) continue;
     if (!batches.has(entry.b)) batches.set(entry.b, { n: entry.n, lines: new Map() });
@@ -177,7 +186,7 @@ async function readBatches(state, id) {
     versions.delete(first.v);
     versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
   }
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent };
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded) };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
@@ -192,15 +201,16 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
 /**
  * 一个文件的全部版本：{ versions（写完整的批，按 v 排序：{ v, at, actor, session, restoredFrom?, entries }）, snapshots（可用的快照版本号）,
  * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, notes（没产生版本的提交记的行）,
- * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）, format（这个文件的格式适配器） }。
+ * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）,
+ * idle（内容没变的批记的写入编号 { writeId, v, wrote }，不认的已去掉）, format（这个文件的格式适配器） }。
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written, notes, disk, intent }, snapshots, adapter] = await Promise.all([
+  const [{ versions, written, notes, disk, intent, idle }, snapshots, adapter] = await Promise.all([
     readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
   ]);
   const known = new Set(versions.map((version) => version.v));
-  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, format: adapter };
 }
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
