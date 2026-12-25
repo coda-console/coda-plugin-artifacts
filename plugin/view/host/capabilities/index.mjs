@@ -14,10 +14,11 @@
 // - downloads 不给：编辑器的整板导出只经 OA 外壳发起，已裁掉，编辑器不再要它。
 // - artifact：编辑器不要，不给。
 // - links（OA 契约之外，我们加的）：open(url) 经桥的 window.coda.open 把网页地址交给系统的浏览器。文档的预览用。
+// - cards（OA 契约之外，我们加的）：白板里的网页卡片真的要跑之前先在模块里记一笔（模块的 cards.mjs）。连不上、写不进就抛错，编辑器先不跑。
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { ArtifactError } from '../errors.mjs';
-import { call } from '../service.mjs';
+import { call, SERVICE } from '../service.mjs';
 import { connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
 import { connectHistory } from './history.mjs';
@@ -92,6 +93,17 @@ export function createCapabilities({ id, session, signal, target = () => session
       async open(url) {
         if (!/^https?:\/\//i.test(url)) throw new ArtifactError('invalid', '只能打开网页地址');
         await window.coda.open(url);
+      },
+    },
+    cards: {
+      start: (request) => call('files/cards/start', request, { signal }),
+      watch: (request) => call('files/cards/watch', request), // 不跟着页面中止：被收起来那一下正要靠它划掉
+      pulse: (request) => call('files/cards/pulse', request, { signal }),
+      /** 挂上连接，回答一个松开它的函数。挂不上也不要紧，只是好好关掉时认不出来。 */
+      hold(run) {
+        const held = new AbortController();
+        void fetch(`${SERVICE}files/cards/hold/${run}`, { signal: held.signal }).then((answer) => answer.text()).catch(() => {});
+        return () => held.abort();
       },
     },
     localFiles: {

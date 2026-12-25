@@ -946,16 +946,27 @@
 
 .wb-html-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--wbc-line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--wbc-card);
   box-shadow: var(--wbc-card-shadow);
 }
 
+.wb-html-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 网页自己的底由它自己垫（embed.ts 的 EMBED_CANVAS）；起来之前看不见，下面是替身。 */
 .wb-html-frame {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -967,9 +978,52 @@
   pointer-events: auto;
 }
 
+.wb-html-frame[data-wb-starting] {
+  visibility: hidden;
+}
+
+/* 替身：和框一样，选中了才接得到点按和滚动。里面是影子树（embed-still.ts）。 */
+.wb-html-still {
+  pointer-events: none;
+}
+
+.wb-html[data-wb-live] .wb-html-still {
+  pointer-events: auto;
+}
+
+.wb-html-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--wbc-line);
+  color: var(--wbc-muted);
+  font: 400 11.5px/1.4 var(--wb-face);
+}
+
+.wb-html-note > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 静态的样子是空的：标题在上面那一格里，这里只剩这句话。 */
+.wb-html-note[data-wb-only] {
+  position: absolute;
+  inset: 0;
+  flex-direction: column;
+  justify-content: center;
+  border: 0;
+  text-align: center;
+}
+
+.wb-html-note[data-wb-only] > span {
+  flex: none;
+}
+
 .wb-html-stopped {
   padding: 16px;
-  color: #3b3b3b;
+  color: var(--wbc-fg);
   font: 13px/1.45 var(--wb-face);
 }
 
@@ -984,18 +1038,22 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
+  flex: none;
   padding: 5px 10px;
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--wbc-line);
   border-radius: 6px;
-  background: #ffffff;
-  color: #1f1f1f;
+  background: var(--wbc-card);
+  color: var(--wbc-fg);
   font: 500 12px/1.4 var(--wb-face);
   cursor: pointer;
 }
 
+.wb-html-stopped .wb-html-again {
+  margin-top: 10px;
+}
+
 .wb-html-again:hover {
-  background: #f3f3f3;
+  background: var(--wbc-hover);
 }
 
 .wb-html-again:focus-visible {

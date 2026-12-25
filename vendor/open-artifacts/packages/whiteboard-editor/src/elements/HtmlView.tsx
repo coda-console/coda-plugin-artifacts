@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时嵌入的网页存不了状态。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时嵌入的网页存不了状态。跑不起来时显示替身，跑之前先记一笔（embed-start.ts、embed-still.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The view of an HTML embed: a small tab with the page's title above a
  * card that runs the HTML in a sandboxed frame (see `embed.ts`).
@@ -7,6 +7,9 @@
  * alone with the select tool. Otherwise presses fall through to the board,
  * so an embed moves and selects like any element. While its source is
  * being edited, a monospace editor replaces the frame.
+ *
+ * 框跑起来之前、跑不起来的地方，画的是替身（`embed-still.ts`）：同一份网页净化后的静态样子，下面一行小字说为什么没在跑。
+ * 什么时候跑、上次没跑完的先不跑，见 `embed-start.ts`。
  *
  * The frame and the board keep in touch over the bootstrap's private port
  *:
@@ -24,10 +27,11 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { MAX_HTML_CHARS, htmlDocumentTitle, type HtmlElement } from '@openartifactsai/whiteboard-core';
-import { announce } from '../services/announce.ts';
+import { announce, notify } from '../services/announce.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { updateElements } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
+import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { editTextActionLabel } from './describe.ts';
 import {
@@ -39,7 +43,6 @@ import {
   createStateSaver,
   type EmbedStateWrite,
   embedKeyboardStopMessage,
-  embedRefusal,
   embedStopHint,
   EMBED_FOCUS_SETTLE_MS,
   EMBED_HEARTBEAT_MS,
@@ -52,6 +55,8 @@ import {
   type EmbedStopReason,
 } from './embed.ts';
 import { embedStopFor, focusBoardHome, registerEmbedFrame, runEmbedAgain, stopEmbed, useEmbedStops } from './embed-control.ts';
+import { askFrames, embedKey, FRAMES_MS, mayRunCode, starter, useFrames, useStarts } from './embed-start.ts';
+import { drawStill, readEmbedPage, wireStill, type EmbedPage } from './embed-still.ts';
 import { useItemProps } from './item.tsx';
 import { rotationStyle, type ViewStyle } from './style.ts';
 import { TextEditor, useEditing, writeElementText } from './TextEditor.tsx';
@@ -112,21 +117,93 @@ export const HtmlView = memo(function HtmlView({ element }: { element: HtmlEleme
             className="wb-edit-mono"
           />
         ) : (
-          <EmbedFrame element={element} title={title} />
+          <EmbedCard element={element} title={title} />
         )}
       </div>
     </div>
   );
 });
 
-/** What a stopped (or refused) embed shows instead of its frame. */
-function StoppedEmbed({ id, reason, refusal }: { id: HtmlElement['id']; reason: EmbedStopReason | undefined; refusal: string | undefined }) {
-  const hint = refusal === undefined && reason !== undefined ? embedStopHint(reason) : undefined;
-  const again = refusal === undefined && reason !== undefined && canRunEmbedAgain(reason);
+/** 框的底下、替身里点到的网页链接：交给系统的浏览器。 */
+async function openOutside(url: string): Promise<void> {
+  const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
+  const links = (await runtime?.use('links').catch(() => null)) as { open(url: string): Promise<void> } | null | undefined;
+  await links?.open(url).catch((error: unknown) => notify('打不开这个链接', error instanceof Error ? error.message : String(error)));
+}
+
+/** 替身（见 `embed-still.ts`）。`onDrawn(empty)`：画完了，是不是一个字、一张图都没有。 */
+function StillEmbed({ page, element, onDrawn }: { page: EmbedPage; element: HtmlElement; onDrawn: (empty: boolean) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const scheme = useColorScheme();
+  useLayoutEffect(() => {
+    if (host.current) onDrawn(drawStill(host.current, page, { width: element.w, height: element.h }).empty);
+  }, [page, scheme, element.w, element.h, onDrawn]);
+  useEffect(() => wireStill(host.current!, (url) => void openOutside(url)), []);
+  return <div ref={host} className="wb-html-still" />;
+}
+
+/** 一张网页卡片：能跑就跑，跑起来之前和跑不起来时是替身；下面一行小字只在有话说时出。 */
+function EmbedCard({ element, title }: { element: HtmlElement; title: string }) {
+  const { id, html } = element;
+  const page = useMemo(() => readEmbedPage(html), [html]);
+  const key = useMemo(() => embedKey(html), [html]);
+  const code = useMemo(() => mayRunCode(html), [html]);
+  const frames = useFrames((state) => state.frames);
+  const start = useStarts((state) => state.starts.get(key));
+  const stopped = useEmbedStops((state) => embedStopFor(state.stops, id, html));
+  // 跑起来的、或者等了一阵没动静的是哪一份内容。
+  const [seen, setSeen] = useState<{ key: string; alive: boolean } | null>(null);
+  const [empty, setEmpty] = useState(false);
+  useEffect(askFrames, []);
+  useEffect(() => {
+    if (code && frames === 'yes') starter.want(key);
+  }, [code, frames, key]);
+
+  if (stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} />;
+  const run = frames === 'yes' && (!code || start === 'go');
+  const alive = run && seen?.key === key && seen.alive;
+  const held = start === 'held' && !run;
+  const why = alive ? undefined
+    : held ? '上次打开时卡住过，这次先没跑'
+      : start === 'offline' ? '后台没回应，先没跑'
+        : page.scripted && (frames === 'no' || (seen?.key === key && !seen.alive)) ? '这里还跑不了脚本' : undefined;
+  const missing = page.outside > 0 ? `有 ${page.outside} 个外部文件没加载` : undefined;
+  const words = [why, alive || why !== undefined || frames === 'no' ? missing : undefined].filter(Boolean).join('，') || undefined;
+  return (
+    <>
+      <div className="wb-html-body">
+        {run ? <EmbedFrame element={element} title={title} shown={alive} onStart={(up) => setSeen({ key, alive: up })} startKey={key} /> : null}
+        {alive ? null : <StillEmbed page={page} element={element} onDrawn={setEmpty} />}
+      </div>
+      {words !== undefined ? (
+        <div className="wb-html-note" role="note" {...(empty && !alive ? { 'data-wb-only': '' } : {})}>
+          <span>{words}</span>
+          {held ? (
+            <button
+              type="button"
+              className="wb-html-again"
+              data-no-pan=""
+              onPointerDown={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onClick={() => starter.force(key)}
+            >
+              仍要运行
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** What a stopped embed shows instead of its frame. */
+function StoppedEmbed({ id, reason }: { id: HtmlElement['id']; reason: EmbedStopReason }) {
+  const hint = embedStopHint(reason);
+  const again = canRunEmbedAgain(reason);
   return (
     <div className="wb-html-stopped" role="note">
       <div>
-        <strong>嵌入内容已停止运行。</strong> {refusal ?? EMBED_STOP_MESSAGES[reason ?? 'navigated']}
+        <strong>嵌入内容已停止运行。</strong> {EMBED_STOP_MESSAGES[reason]}
         {hint !== undefined ? ` ${hint}` : null}
       </div>
       {again ? (
@@ -147,21 +224,28 @@ function StoppedEmbed({ id, reason, refusal }: { id: HtmlElement['id']; reason: 
 }
 
 /** The sandboxed frame of an embed, bridged to the board's copy of its state and guarded (see the module comment). */
-function EmbedFrame({ element, title }: { element: HtmlElement; title: string }) {
+function EmbedFrame({ element, title, shown, onStart, startKey }: {
+  element: HtmlElement;
+  title: string;
+  /** 跑起来了，看得见。 */
+  shown: boolean;
+  /** 跑起来了（true），或者等了一阵没动静（false）。 */
+  onStart: (up: boolean) => void;
+  startKey: string;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const { id, html } = element;
-  const stopped = useEmbedStops((state) => embedStopFor(state.stops, id, html));
   const [silent, setSilent] = useState(false);
-  const refusal = embedRefusal(html);
+  const started = useRef(onStart);
+  started.current = onStart;
   // The state at the time the HTML (re)loads; later changes are posted to the frame.
   const stateRef = useRef(element.state);
-  // A stop ending (run again) reloads the frame with the state as it is then.
-  const srcdoc = useMemo(() => buildEmbedSrcdoc(html, stateRef.current), [html, stopped]);
+  const srcdoc = useMemo(() => buildEmbedSrcdoc(html, stateRef.current), [html]);
 
   // A layout effect, so the listeners are in place before the frame's bootstrap can post its port.
   useLayoutEffect(() => {
     const node = frame.current;
-    if (!node || refusal !== undefined || stopped !== undefined) return undefined;
+    if (!node) return undefined;
     setSilent(false);
     const flood = createFloodGuard();
     const guard = createKeyboardGuard();
@@ -169,6 +253,12 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     let port: MessagePort | null = null;
     let loads = 0;
     let ended = false;
+    // 口子没来：当它起不来，替身留着；晚来了照样算。口子来了、载入完了才换上，免得闪一下白。
+    let waiting = setTimeout(() => started.current(false), FRAMES_MS);
+    const up = (): void => {
+      clearTimeout(waiting);
+      if (!ended && port !== null) started.current(true);
+    };
     /** Whether Enter (not a press) handed the frame the keyboard. */
     let enteredByKey = false;
     let looking: ReturnType<typeof setTimeout> | undefined;
@@ -274,6 +364,9 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         if (port === null && offered !== undefined) {
           port = offered;
           port.onmessage = onPortMessage;
+          clearTimeout(waiting);
+          if (loads > 0) up();
+          else waiting = setTimeout(up, FRAMES_MS);
         }
         return;
       }
@@ -284,7 +377,9 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
 
     const onLoad = (): void => {
       loads += 1;
-      if (loads > 1) stop('navigated');
+      if (loads > 1) return stop('navigated');
+      starter.loaded(startKey);
+      up();
     };
     const onWindowBlur = (): void => {
       setTimeout(check, 0);
@@ -352,6 +447,8 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     document.addEventListener('focusout', onFocusOut, true);
     return () => {
       ended = true;
+      clearTimeout(waiting);
+      starter.loaded(startKey);
       unregister();
       clearInterval(poll);
       clearInterval(beats);
@@ -368,7 +465,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       document.removeEventListener('focusout', onFocusOut, true);
       embedStates.flush(id);
     };
-  }, [srcdoc, refusal, stopped, id, html]);
+  }, [srcdoc, startKey, id, html]);
 
   useEffect(() => {
     const flushAll = (): void => embedStates.flush();
@@ -383,7 +480,6 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     frame.current?.contentWindow?.postMessage(message, '*');
   }, [element.state, id]);
 
-  if (refusal !== undefined || stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} refusal={refusal} />;
   return (
     <iframe
       ref={frame}
@@ -392,7 +488,8 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       sandbox="allow-scripts"
       srcDoc={srcdoc}
       referrerPolicy="no-referrer"
-      inert={silent}
+      inert={silent || !shown}
+      {...(shown ? {} : { 'data-wb-starting': '' })}
       {...(silent ? { 'data-wb-silent': '' } : {})}
     />
   );

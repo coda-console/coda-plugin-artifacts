@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。不再按字面拒绝整张网页，外面的文件由策略拦；不裁内容，装不下自己滚；没写底色的垫上它那套深浅的底。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The sandbox of HTML embeds and the `boardEmbed` bridge between an embed
  * and the board.
@@ -55,14 +55,6 @@ export const EMBED_CSP = [
   "form-action 'none'",
   "base-uri 'none'",
 ].join('; ');
-
-/** Markup an embed may not contain: nested browsing contexts, plugins, external styles and shadow roots that could hide them. */
-const REFUSED_MARKUP = /<\s*(?:iframe|frame|frameset|object|embed|portal|fencedframe|noscript|link)\b|shadowrootmode/i;
-
-/** Why an embed's HTML is not run, or `undefined` when it may run. */
-export function embedRefusal(html: string): string | undefined {
-  return REFUSED_MARKUP.test(html) ? '内容含有不支持的框架、插件或外部文件。' : undefined;
-}
 
 /** A message from an embed: save this state. */
 export interface EmbedSaveMessage {
@@ -131,6 +123,17 @@ function scriptJson(value: unknown): string {
 }
 
 /**
+ * 没写底色的网页垫上它自己那套深浅的底，和浏览器单独打开它一样：不垫的话透出卡片的底，写了 `color-scheme` 的深色网页是白底白字。
+ * 写了底色的不碰：根元素上一有底色，`body` 的就只画到它自己那么大。样式晚到、深浅切换时重新看一次。
+ */
+const EMBED_CANVAS = `addEventListener('DOMContentLoaded',function(){
+var sheet=document.createElement('style');sheet.textContent=':where(html){background:Canvas}';
+function painted(node){var own=getComputedStyle(node);return own.backgroundColor!=='rgba(0, 0, 0, 0)'||own.backgroundImage!=='none';}
+function base(){sheet.remove();if(painted(document.documentElement)||(document.body&&painted(document.body)))return;(document.head||document.documentElement).appendChild(sheet);}
+base();addEventListener('load',base);matchMedia('(prefers-color-scheme: dark)').addEventListener('change',base);
+});`;
+
+/**
  * The bootstrap that defines `window.boardEmbed` with the given initial
  * state, and hands the board its private port (see the module comment). It
  * keeps its own references to what it calls, so the embed's code cannot
@@ -174,18 +177,19 @@ save:function(value){var text;try{text=JSON.stringify(value);}catch(e){return fa
 onLoad:function(fn){if(typeof fn!=='function')return function(){};listeners.push(fn);return function(){var i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);};}
 };
 Object.defineProperty(window,'boardEmbed',{value:Object.freeze(api)});
+${EMBED_CANVAS}
 addEventListener('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state);listeners.slice().forEach(function(fn){try{fn(value);}catch(error){setTimeout(function(){throw error;});}});});
 })();`;
 }
 
-/** What every embed's page starts with: no margins, and nothing scrolls past the card. */
-export const EMBED_CLIP_STYLE = 'html,body{margin:0;padding:0;overflow:hidden}';
+/** What every embed's page starts with: no margins. A page taller than the card scrolls. */
+export const EMBED_BASE_STYLE = 'html,body{margin:0;padding:0}';
 
-/** The `srcdoc` of an embed: policy, clip style, bootstrap, then its HTML (without a doctype of its own). */
+/** The `srcdoc` of an embed: policy, base style, bootstrap, then its HTML (without a doctype of its own). */
 export function buildEmbedSrcdoc(html: string, state: string | undefined): string {
   const body = html.replace(/^\s*<!doctype[^>]*>/i, '');
   const csp = EMBED_CSP.replace(/"/g, '&quot;');
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${EMBED_CLIP_STYLE}</style><script>${embedBootstrap(state)}</script>${body}`;
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${EMBED_BASE_STYLE}</style><script>${embedBootstrap(state)}</script>${body}`;
 }
 
 /* ------------------------------------------------------------------------ */

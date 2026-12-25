@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：选中条换成界面外框的那一条。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：选中条换成界面外框的那一条。没有框在跑的卡片（替身、上次没跑完的）回车不当成在用它。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Embeds from outside their view: which embeds are stopped, and what the
  * keyboard can do with one.
@@ -22,7 +22,7 @@ import { create } from 'zustand';
 import { type ElementId, type HtmlElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
 import { useSelection } from '../state/selection.ts';
-import { canRunEmbedAgain, embedRefusal, EMBED_RUNS_AGAIN_MESSAGE, type EmbedStopReason } from './embed.ts';
+import { canRunEmbedAgain, EMBED_RUNS_AGAIN_MESSAGE, type EmbedStopReason } from './embed.ts';
 
 /** A stopped embed: why, and the HTML it was stopped running. */
 export interface EmbedStop {
@@ -63,12 +63,12 @@ export function clearEmbedStop(id: ElementId): void {
 /**
  * What an embed is to the keyboard: `'runs'` (Enter uses it), `'off'`
  * (stopped for taking the keyboard; Enter runs it again), or `undefined`
- * (empty, refused or stopped for good: Enter edits it like any item).
+ * (empty, not running here, or stopped for good: Enter edits it like any item).
  */
 export function embedKeyState(element: HtmlElement, stops: ReadonlyMap<ElementId, EmbedStop> = useEmbedStops.getState().stops): 'runs' | 'off' | undefined {
-  if (element.html.trim() === '' || embedRefusal(element.html) !== undefined) return undefined;
+  if (element.html.trim() === '') return undefined;
   const reason = embedStopFor(stops, element.id, element.html);
-  if (reason === undefined) return 'runs';
+  if (reason === undefined) return frames.has(element.id) ? 'runs' : undefined;
   return canRunEmbedAgain(reason) ? 'off' : undefined;
 }
 
