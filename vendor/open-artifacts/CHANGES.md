@@ -34,6 +34,15 @@
 | `markdown-editor/src/{preview,document,old-view}.ts(x)`、`remarks.ts`、`chrome/bar.ts`、`package.json` | 预览和旧版本里的链接照同一套：打不开的只剩字，只有网页地址写进 `href`；`#标题`、`#L12` 滚到那一处。 |
 | `editor-kit/src/collab/cds/{comment-links.ts（新）,markdown.tsx,comments.css,comments-css.ts}`、`collab/{CommentViews.tsx,CommentList.tsx,comments.ts,talk.ts}` | 批注气泡里 `[字](地址)` 和裸的 http、https、coda 地址能点，相对路径从工作目录根算；「编辑」点得到的范围 Mac 24、手机 44；「全部批注」里带一句话的那一行另起一行写全。 |
 
+## 2026-12-25：批注里自己写的话，没发给助手之前能改
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | `canEdit` 收整条批注：是人写的、还没到助手手里（`sent`）才给「编辑」。原来拿作者名和界面的叫法比，两边对不上，这个按钮从来不出现；现在按身份认。 |
+| `runtime/src/capabilities.ts` | `CommentMessage` 加 `sent`（模块照账算出，不存）、`CommentAuthor` 加可选的 `id`。 |
+
 ## 2026-12-25：白板上几处点了没用的东西
 
 路径相对 `packages/`。

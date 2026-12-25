@@ -567,6 +567,8 @@ export interface DbCapability {
 export interface CommentAuthor {
   kind: 'person' | 'agent';
   name: string;
+  /** Coda Artifacts: who it is, where the host says; the module's person has none. */
+  id?: string;
 }
 
 /** People who reacted to a message with one emoji. */
@@ -584,6 +586,8 @@ export interface CommentMessage {
   at: string;
   /** ISO 8601 time of the last edit. */
   editedAt?: string;
+  /** Coda Artifacts: it has reached the agent, so its words stay as they are. Worked out by the module, not stored. */
+  sent?: boolean;
   /** Who the message asks, as the page named them (`agent` asks the agent). */
   to?: string[];
   reactions?: CommentReaction[];

@@ -1119,7 +1119,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
             <div className="cds-talk-meta">
               <span data-cds-part="timestamp">{commentTime(message.at)}</span>
               {first && note ? <span data-cds-part="footnote">{note}</span> : null}
-              {!editing && comments.canEdit(message.author) ? (
+              {!editing && comments.canEdit(message) ? (
                 <button type="button" className="cds-talk-link" data-comment-edit="" onClick={() => comments.store.getState().setEditing({ thread: thread.id, message: message.id })}>
                   编辑
                 </button>

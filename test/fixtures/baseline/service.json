@@ -1262,7 +1262,8 @@
               "别人"
             ],
             "editedAt": "<AT>",
-            "reactions": []
+            "reactions": [],
+            "sent": true
           },
           {
             "id": "<m#1>",
@@ -1271,7 +1272,8 @@
               "name": "我"
             },
             "text": "再加个边框",
-            "at": "<AT>"
+            "at": "<AT>",
+            "sent": true
           }
         ],
         "agent": {
@@ -1316,7 +1318,8 @@
                 "别人"
               ],
               "editedAt": "<AT>",
-              "reactions": []
+              "reactions": [],
+              "sent": true
             },
             {
               "id": "<m#1>",
@@ -1325,7 +1328,8 @@
                 "name": "我"
               },
               "text": "再加个边框",
-              "at": "<AT>"
+              "at": "<AT>",
+              "sent": true
             }
           ],
           "agent": {

@@ -650,7 +650,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
   | `wants` | 可选，只会是 `panel`（见下） |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
-  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions? }]`。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」） |
+  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent? }]`。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
@@ -677,7 +677,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `GET /files/<编号>/comments` | — | `{ rev, threads }` |
 | `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants? }` | `{ thread }` |
 | `POST /files/<编号>/comments/reply` | `{ thread, text, to? }` | `{ thread }` |
-| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的 | `{ thread }` |
+| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算），或助手在它后面说过话；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
