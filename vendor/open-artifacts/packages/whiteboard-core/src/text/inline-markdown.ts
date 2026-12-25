@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：文字里的链接收 coda、mailto 和相对路径。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's inline Markdown: `***bold italic***`, `**bold**`, `*italic*`,
  * `` `code` `` (any backtick run length, CommonMark-style space trimming)

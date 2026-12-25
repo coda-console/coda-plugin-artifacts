@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：批注气泡里的链接能点。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Markdown in comment bodies: the small subset its comment cards
  * render when the boot flag commentMarkdownEnabled is on. Fenced code, block quotes, ## to ###### headings (bold,

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：多导出认链接的一处。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@openartifactsai/protocol`: the typed contracts of Open Artifacts.
  *

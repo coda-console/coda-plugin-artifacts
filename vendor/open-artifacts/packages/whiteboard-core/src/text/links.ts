@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：文字里的链接收 coda、mailto 和相对路径。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Links inside note text: which targets may be linked and how much a link
  * edit costs against the text limit. The editor owns the DOM side (finding

@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：只有网页和本页的地址写进 href。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A link on the board: a link in text, a link card or a linked picture's
  * corner. Pointer clicks never follow the anchor itself; the Select tool
