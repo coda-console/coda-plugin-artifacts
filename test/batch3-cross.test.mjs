@@ -196,3 +196,27 @@ test('断线时对几个字说一句：不建、话留着；关掉再开、别�
     kept.clear();
   }
 });
+
+test('断网时一批写要很久才放弃：指字那一句最多等 10 秒就说没存上，之后存上了也不补发', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const made = [];
+  let finish;
+  world('我们下周三发版', true);
+  globalThis.__batch3.sync = { settle: () => new Promise((done) => { finish = done; }) };
+  const location = { ids: ['wn'], part: 'text', text: JSON.parse(textTools.anchor('我们下周三发版', { from: 2, to: 5 })), seen: '我们下周三发版' };
+  const send = postingWords(async (input) => made.push(input), () => location);
+  let outcome = null;
+  const sent = send({ text: '定了吗', location }).then(() => (outcome = '发了'), (error) => (outcome = error.message));
+  const turn = () => new Promise((done) => setImmediate(done));
+  await turn();
+  t.mock.timers.tick(9_999);
+  await turn();
+  assert.equal(outcome, null, '10 秒以内接着等');
+  t.mock.timers.tick(1);
+  await turn();
+  assert.match(outcome ?? '还在等', /字还没存上/);
+  finish(true);
+  await sent;
+  await turn();
+  assert.equal(made.length, 0);
+});

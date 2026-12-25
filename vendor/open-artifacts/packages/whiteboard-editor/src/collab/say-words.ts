@@ -109,6 +109,21 @@ function followed(location: JsonRecord, seen: unknown, words: TextTools): JsonRe
   return next === null ? location : { ...location, text: JSON.parse(next) as JsonRecord };
 }
 
+/** A comment waits this long for the words it is on to be saved, the same as in a document; offline a write gives up much later. */
+const SAVE_WAIT_MS = 10_000;
+
+/** Whether everything typed reached the store in time (`true` where nothing saves). */
+async function wordsSaved(): Promise<boolean> {
+  const settling = syncForProposals()?.settle();
+  if (!settling) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([settling, new Promise<boolean>((done) => (timer = setTimeout(done, SAVE_WAIT_MS, false)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * `create` for the board: a comment on a part waits for the module to take the
  * text, so the agent reads what the comment is about. `drafted` is the location
@@ -120,7 +135,7 @@ export function postingWords(create: CommentsCapability['create'], drafted: () =
     if (typeof location['part'] !== 'string') return create(input);
     const writing = drafted() === input.location;
     flushTableCell();
-    const taken = (await syncForProposals()?.settle()) ?? true;
+    const taken = await wordsSaved();
     if (writing && drafted() !== input.location) throw new Error('这一句收起来了，没有发出去。');
     if (!taken) throw new Error('字还没存上，这一句先没发出去。稍后再点一次。');
     const words = maybeSession()?.words;
