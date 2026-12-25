@@ -11,7 +11,7 @@
  */
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'realign'>;
+export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'said' | 'realign'>;
 
 interface Spot {
   anchor: string;
@@ -89,6 +89,13 @@ export function createTracker(tools: Tools): Tracker {
     spot.guessed = found !== null && !found.sure;
   };
 
+  /** 改写过的又恢复成当初说的那句：现在的字没了，原话回到了原处。不是这样回答 null。 */
+  const restored = (spot: Spot, text: string): TextRange | null => {
+    const said = tools.said(spot.anchor, null);
+    if (said === null || tools.quote(spot.anchor) === said) return null;
+    const found = tools.locate(text, spot.anchor);
+    return found?.sure && text.slice(found.from, found.to) === said ? { from: found.from, to: found.to } : null;
+  };
   /** 眼看着删掉的：往后按锚找到的那一处不算它。 */
   const erased = (spot: Spot, text: string): void => {
     const found = tools.locate(text, spot.anchor);
@@ -151,7 +158,7 @@ export function createTracker(tools: Tools): Tracker {
         // 别人改的，碰到或挨着这一段：和模块问的是同一个判断，直接用它的回答。只照改动段换算会指到隔壁一样的几个字上
         // （前一句删了，后一句开头正好是同样的字：比出来的改动段只挨着它，看着像没碰到）。
         if (!byPerson && before && hunks.some((hunk) => meets(hunk, was))) {
-          const at = tools.trace(before(), text(), was, hunks, false);
+          const at = restored(spot, text()) ?? tools.trace(before(), text(), was, hunks, false);
           // 一字没动、只是换了地方的不用再核对：旧锚的前后文全变了，照它找反而会丢。
           if (hit && !(at && text().slice(at.from, at.to) === before().slice(was.from, was.to))) spot.doubt = true;
           if (at) spot.range = at;

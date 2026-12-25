@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
-import { follow, locateLine as locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { follow, locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { applyEdits } from '../plugin/lib/text/edits.mjs';
 import { random } from './support/random.mjs';
 
@@ -135,6 +135,42 @@ test('挪走时又改了几个字、原处换成新的一句：跟着挪走的�
     assert.equal(say([a, b, c, c, d], [c, a, b, c, fresh, d], twice.lastIndexOf(c)), said(c), `${form}，两份都还在`);
     assert.equal(say([a, b, c, c, d], [a, b, fresh, c, d]), said(fresh), `${form}，换掉一份`);
   }
+});
+
+test('改写过、又删了的：别处有一样的原话也不认过去，哪怕前后一字不差；原话和当初挨着的字都对得上才认回来', () => {
+  const row = (name, price) => `| ${name} | 每月 | ${price} | 按年付款，随时能退，开正式发票，合同自己下载 |\n`;
+  const [price, next] = ['每人每月 30 元', '面议'];
+  const after = (text, from, to) => follow(from, text, to).anchor;
+  // 建的时候就有两行一样的；写下以后、改写以前才抄出来的一行。
+  const both = row('团队版', price) + row('企业版', price);
+  const first = saying(on(both, price), price);
+  const changed = row('团队版', next) + row('企业版', price);
+  assert.equal(locate(row('企业版', price), after(both, first, changed)), null);
+  const alone = row('团队版', price);
+  assert.equal(locate(row('企业版', price), after(both, saying(on(alone, price), price), changed)), null);
+  // 只有一处的：旁边的字对不上也不认。
+  const text = '先看首页。有人请假要提前两天说。检查完再发。\n';
+  const quote = '有人请假要提前两天说';
+  const now = after(text, saying(on(text, quote), quote), text.replace(quote, '休假走线上申请'));
+  assert.equal(locate(text, now)?.start, text.indexOf(quote));
+  assert.equal(locate(`附注。\n${text}\n又一段。\n`, now)?.how, 'exact', '别处多了字不要紧');
+  assert.equal(locate('换过的开头。有人请假要提前两天说。换过的结尾。\n', now), null);
+  assert.equal(locate(`${text}${text}`, now), null, '有两处就不认');
+  // 行名和那一格一起改过、又恢复的：照原话认，不因为行名和改写时的不一样就算猜的。
+  const table = `${row('团队版', price)}${row('企业版', '60 元')}`;
+  const renamed = table.replace('团队版', '小组版').replace(price, next);
+  assert.deepEqual(locate(table, after(table, saying(on(table, price), price), renamed)), { start: table.indexOf(price), end: table.indexOf(price) + price.length, how: 'exact' });
+  // 从前改写过的批注（账上没有当初的前后文）、没记原话的，和以前一样。
+  const { home, ...old } = now;
+  assert.ok(home);
+  assert.equal(locate(text, old), null);
+  assert.equal(after(text, on(text, quote), text.replace(quote, '休假走线上申请')).home, undefined);
+  assert.equal(after(text.replace(quote, '休假走线上申请'), old, text.replace(quote, '休假先说一声')).home, null);
+  // 记下的多了几样，批注的位置还放得下。
+  const wide = `${'"'.repeat(40)}甲${'"'.repeat(78)}乙${'"'.repeat(40)}`;
+  const said = wide.slice(20, 139);
+  const long = wide.replace(said, '乙'.repeat(1199));
+  assert.ok(JSON.stringify({ text: after(wide, saying(on(wide, said), said), long) }).length < 4096);
 });
 
 test('随机：删掉一处、别处随便补半句或改几个字，从不挂到别的话上；没删的都还在自己那一处', () => {

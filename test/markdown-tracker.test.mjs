@@ -176,6 +176,22 @@ test('别人把那一句原样挪了地方：指着挪过去的那句，停下�
   }
 });
 
+test('开着页时说的那句被改写过，再恢复那一版（别处也一起变了）：指回原句，不用重新打开', () => {
+  const [quote, head] = ['会议纪要当天发出来', '# 说明\n\n'];
+  const doc = `${head}先看首页。\n\n${quote}。\n\n有人请假要提前两天说。\n\n检查完再发。\n`;
+  const page = start(quote, doc);
+  page.change(quote, '出差的票由行政统一订');
+  const [{ to }] = page.tracker.settle(page.text);
+  page.tracker.hold([{ id: 'a', anchor: to }], page.text);
+  page.become(`${head}先看首页。\n\n库存低于五十件时要提醒采购。\n\n出差的票由行政统一订。\n\n检查完再发。\n`, false);
+  page.tracker.settle(page.text);
+  assert.equal(page.says(), '出差的票由行政统一订');
+  page.become(doc, false);
+  assert.equal(page.says(), quote);
+  page.tracker.settle(page.text);
+  assert.equal(page.says(), quote);
+});
+
 test('助手改到引文上：先跟着，核对时认得出就留、认不出就脱锚，都不由这边存', () => {
   const near = start('备份大约要十分钟');
   near.become(near.text.replace('十分钟', '二十分钟'), false);
