@@ -140,6 +140,7 @@ async function setup(t, compute = GAP) {
       times: () => state().inputs.times,
       /** 拨到几倍，等算完。 */
       async turn(times) {
+        panel.open.touch(['times']); // 和界面一样：拨到的正是现在停的地方，也算拨过
         panel.open.set({ times });
         await waitFor(() => !panel.open.running, '算完');
       },

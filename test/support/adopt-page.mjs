@@ -266,7 +266,9 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
           return same && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
         }, '停下来', 8000);
       },
+      /** 拨到 `times`，等算完。和界面一样先记下拨过它：拨到的正是现在停的地方，也算拨过。 */
       async turn(times) {
+        panel.open.touch(['times']);
         panel.open.set({ times });
         await waitFor(() => !panel.open.running, '算完');
       },

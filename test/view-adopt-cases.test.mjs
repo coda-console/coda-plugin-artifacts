@@ -27,6 +27,32 @@ test('别的窗口第一次采纳，白板到了、方案列表还没刷新：�
   release();
 });
 
+test('别的窗口采纳了另一档，这一页还停在自己采纳的那档、还没听说，人拨到的正是现在停的地方：留在人拨的那档，从采纳前算', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  const x = async () => (await env.docs())['elements/b'].x;
+  await view.turn(2);
+  await view.adopt();
+  await view.quiet();
+  assert.equal(await x(), 400);
+  const release = env.hold('/proposals');
+  await env.window(3, [patch('b', { x: 600 })]);
+  await waitFor(() => view.docs()['elements/b'].x === 600, '白板到了');
+  assert.deepEqual([view.state().inputs, view.state().adopted], [{ times: 2 }, { times: 2 }], '采纳的消息先到了，摆的不是要查的先后');
+  await view.turn(2);
+  assert.deepEqual([view.state().inputs, view.effect()?.['elements/b']?.x], [{ times: 2 }, 400]);
+  release();
+  await waitFor(() => view.state().last.inputs.times === 3, '听说了别的窗口采纳的');
+  await view.quiet();
+  assert.deepEqual([view.state().inputs, view.state().adopted, view.effect()['elements/b'].x], [{ times: 2 }, { times: 3 }, 400]);
+  assert.equal(await x(), 600);
+  await view.adopt();
+  assert.equal(await x(), 400);
+  view.undo();
+  await view.quiet();
+  assert.equal(await x(), 600);
+});
+
 test('别的窗口采纳后，方案列表和采纳记录都还没读到：先不画，读到了从采纳前算', async (t) => {
   const env = await adoptPage(t, { compute: GAP, elements: BOARD });
   const view = await env.open();
