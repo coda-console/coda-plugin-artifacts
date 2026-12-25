@@ -73,6 +73,7 @@ import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
+import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -124,6 +125,7 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
   ...TOOLS_CHECKS,
+  ...FIXES_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -249,6 +251,7 @@ const oaShellMessages = [];
 const bridgeCalls = {};
 let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
+const bridgeOpens = []; // 视图经桥的 window.coda.open 交来的地址
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
 const viewPosts = []; // 视图经桥发给模块的消息（诊断报告等）
 let view = null;
@@ -391,6 +394,7 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await readBody(req));
       bridgeCalls[method] = (bridgeCalls[method] ?? 0) + 1;
       if (method === 'copy') bridgeCopies.push(params?.text ?? null);
+      if (method === 'open') bridgeOpens.push(params?.url ?? null);
       if (method === 'state') kept = params.value;
       if (method === 'post') {
         viewPosts.push(params.message);
@@ -1986,7 +1990,7 @@ try {
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, bridgeOpens, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
@@ -2006,6 +2010,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();
@@ -2858,9 +2863,7 @@ try {
     id: 'oa-shell-messages', label: '没有发 OA 外壳协议的消息', status: oaShellMessages.length ? 'fail' : 'pass',
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
-  // 对照表那一步的样本里有一段视频，编号是假的（这里没有真的视频可放），页面会去取它。
-  const SAMPLE_VIDEO = `/_blob/${'0'.repeat(32)}`;
-  const foreign = requests.filter((p) => !(p === '/' || p === SAMPLE_VIDEO || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
+  const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
   // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
   const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
   // 这几份用到才载入（面板只拨几个控件时按行、按元素归属），没载入不算缺。

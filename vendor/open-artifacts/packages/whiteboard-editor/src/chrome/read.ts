@@ -8,7 +8,6 @@ import type { Watched } from '@openartifactsai/editor-kit/chrome';
 import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
 import { boardComments } from '../collab/comments.ts';
 import { linksInText, isRichTextItem, profileOf } from '../elements/mark-across.ts';
-import { useVideoPlayback } from '../elements/video-playback.ts';
 import { useInteraction } from '../selection/store.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { menuPasteRefusal } from '../services/clipboard.ts';
@@ -68,18 +67,12 @@ export function readFacts(touch: boolean): Facts {
     get noPaste() {
       return menuPasteRefusal();
     },
-    playing: playingNow(),
     undo: canUndo, redo: canRedo, editable: canEditBoard() && !lookingBack(),
     touch, apple: isApplePlatform(), scheme: useTheme.getState().scheme,
     letterKeys, wheelZooms: wheelZooms(), animateLines,
     panel: one !== undefined && panelOf(one.id) !== null,
     say: boardComments.canComment() && !lookingBack(),
   };
-}
-
-function playingNow(): ElementId | null {
-  const { playing, paused } = useVideoPlayback.getState();
-  return paused ? null : playing;
 }
 
 /**

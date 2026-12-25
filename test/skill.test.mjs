@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { boardText, parseBoardText } from '../plugin/lib/board-format.mjs';
 import { askText, deliveryText } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
@@ -17,14 +18,23 @@ async function skillTexts() {
   return Promise.all(contributes.skills.map((dir) => readFile(new URL(`../plugin/${dir}/SKILL.md`, import.meta.url), 'utf8')));
 }
 
-test('SKILL 的元素模板（note、shape、text、arrow、container 各一份）都是 OA 规整后原样不变的写法', async () => {
+test('SKILL 的元素模板（note、shape、text、arrow、container、table、stroke、sticker、link、timer 各一份）都是 OA 规整后原样不变的写法，写进文件再读回也原样', async () => {
   const text = await readFile(SKILL, 'utf8');
   const section = text.slice(text.indexOf('## 常用元素的模板'), text.indexOf('\n## ', text.indexOf('## 常用元素的模板') + 1));
   const templates = [...section.matchAll(/```json\n([\s\S]*?)\n```/g)].map(([, json]) => JSON.parse(json));
-  assert.deepEqual(templates.map((data) => data.type), ['note', 'shape', 'text', 'arrow', 'container']);
+  assert.deepEqual(templates.map((data) => data.type), ['note', 'shape', 'text', 'arrow', 'container', 'table', 'stroke', 'sticker', 'link', 'timer']);
   for (const data of templates) {
     assert.equal('id' in data, false, `${data.type}：data 不带 id`);
     assert.deepEqual(normalizeElement({ ...data, id: 'n1' }), { ...data, id: 'n1' }, `${data.type} 规整后变了`);
+  }
+  // 照模板写的一整块白板（箭头两端是便签和形状）：存成文件、读回来，每个元素还是写的那样。
+  const paths = templates.map((_, index) => `elements/n${index + 1}`);
+  const documents = new Map([['board/meta', { v: 1, title: '模板', order: paths.map((path) => path.slice('elements/'.length)) }], ...templates.map((data, index) => [paths[index], { ...data, id: `n${index + 1}` }])]);
+  const read = parseBoardText(boardText(documents)).documents;
+  for (const path of paths) {
+    const { id: _, ...stored } = read.get(path);
+    const { id: __, ...written } = documents.get(path);
+    assert.deepEqual(stored, written, `${written.type} 写进文件再读回变了`);
   }
 });
 

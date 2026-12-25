@@ -26,7 +26,7 @@ import { mergePatch } from './buffer.mjs';
 import { BufferError } from './errors.mjs';
 import { readMeta, registeredFile, workspaceOf } from './files.mjs';
 import { boardFormat } from './formats/board.mjs';
-import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, orderedIds } from './formats/board-elements.mjs';
+import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
 import { formatOf } from './formats/index.mjs';
 import { checkVersion, groupVersions, readHistory, stateAt, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
@@ -55,10 +55,13 @@ const panelGuideOf = (file) => {
 const MAX_AT = 50;
 /** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
 const IMAGE_HINT = '图片的 src 要是图片的 data URL，不能写 read 给的摘要。改位置、大小、裁剪用 update，只给要改的字段，不带 src；换图才在 src 写新图片的 data URL';
+/** 上游上传库的地址（/_blob/…）：这里没有上传库，画出来是裂图。 */
+const UPLOAD_HINT = '这是上传库的地址（/_blob/…），这里没有上传库，画出来是裂图。src 要写内嵌的图片数据：data:image/png;base64,…（也收 JPEG、WebP、SVG）';
 
 /**
  * 写之前拦下把图片摘要当 src 写回的：把这批按顺序套到现在的文档上（set 整个换，update 按 RFC 7396 合并，同缓冲层），
  * 合并后是图片元素的，src 要是 OA 收的图片（isImageSource）。别的类型的元素不查（{"src": null} 清掉多余的 src 照常）。
+ * 上传库地址（isUploadSource）OA 也收，但这里画不出来：这一批新带上、或换成这种地址的拒收；文件里本来就是的，挪动、缩放、原样写回照常。
  */
 function checkImageWrites(writes, documents) {
   const next = new Map();
@@ -68,7 +71,11 @@ function checkImageWrites(writes, documents) {
     next.set(write.path, after);
     // 现在锁着的元素：这里不判，交给缓冲层按软锁报 locked（锁先于内容校验）。
     if (documents.get(write.path)?.locked === true) continue;
-    if (String(write.path).startsWith('elements/') && isObject(after) && after.type === 'image' && !isImageSource(after.src)) {
+    const picture = String(write.path).startsWith('elements/') && isObject(after) && after.type === 'image';
+    if (picture && isUploadSource(after.src) && uploadSource(after.src) !== uploadSource(documents.get(write.path)?.src)) {
+      throw new BufferError('invalid', `${write.path}：${UPLOAD_HINT}`);
+    }
+    if (picture && !isImageSource(after.src)) {
       if (typeof after.src === 'string' && after.src.startsWith('data:image/')) {
         throw new BufferError('invalid', `${write.path}：图片 data URL 无效或过大。请使用 PNG、JPEG、WebP 或 SVG，含 Base64 的单元素 JSON 不得超过 ${boardFormat.limits.documentBytes} 字节`);
       }

@@ -26,7 +26,7 @@ const ONE = {
   stroke: ['color duplicate delete more', 'lock'],
   arrow: ['color line duplicate delete more', 'lock'],
   image: ['crop link duplicate delete more', 'lock'],
-  video: ['play scrub duplicate delete more', 'lock'],
+  video: ['duplicate delete more', 'lock'], // 旧文件里的视频放不了：没有播放和进度
   sticker: ['duplicate delete more', 'lock'],
   html: ['duplicate delete more', 'lock'],
   timer: ['duplicate delete more', 'lock'],
@@ -45,10 +45,10 @@ test('每一种东西选中时有哪几颗：窄的几颗照表，宽的只在�
   }
 });
 
-test('锁着的只有解锁；视频还能放，链接还能开', () => {
+test('锁着的只有解锁；链接还能开', () => {
   for (const what of Object.keys(ONE)) {
     const made = bar([sample(what, 'a', { locked: true })], ['a'], { links: LINKS[what] ?? [] });
-    assert.equal(made.face(true), { video: 'play scrub lock', link: 'open lock' }[what] ?? 'lock', what);
+    assert.equal(made.face(true), { link: 'open lock' }[what] ?? 'lock', what);
     const menu = pressAll(checkRows(itemMenu(snapshot([sample(what, 'a', { locked: true })], ['a']), made.hand, null, null), what), made.hand).map((one) => one.do);
     assert.deepEqual(menu, ['lock', 'copy', 'paste', 'duplicate', 'copy-link', 'zoom-selection'], what);
   }
@@ -139,11 +139,10 @@ test('不该出条的时候不出', () => {
   assert.ok(bar(hint, ['a'], { editing: { kind: 'element', id: 'a', formatted: true }, typed: TYPED }));
 });
 
-test('只能看的人：视频能放，别的没有条；右键只有看和复制', () => {
+test('只能看的人：没有条；右键只有看和复制', () => {
   for (const what of Object.keys(ONE)) {
     const made = bar([sample(what, 'a')], ['a'], { editable: false });
-    assert.equal(made?.face(true), what === 'video' ? 'play scrub' : undefined, what);
-    assert.equal(made?.say, undefined);
+    assert.equal(made, null, what);
     assert.deepEqual(idsOf(itemMenu(snapshot([sample(what, 'a')], ['a'], { editable: false }), hands(), null, null)), ['copy', 'copy-link', 'zoom-selection']);
   }
   const { groups, phone } = bottomTools(snapshot([], [], { editable: false }), hands());
