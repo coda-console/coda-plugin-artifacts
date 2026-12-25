@@ -168,7 +168,7 @@ export const mountChrome: MountChrome = (options) => {
   let destroyed = false;
   let rendering = false;
   let dirty = false;
-  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press' | 'news', number>> = {};
+  const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press' | 'news' | 'fold', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
     layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden, tucked: touch ? pressedAway && finger.hidden : isTucked(tucking),
@@ -1235,12 +1235,11 @@ export const mountChrome: MountChrome = (options) => {
     listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: isTucked(tucking) ? 'restore' : 'collapse' }, event.detail === 0));
     listen(strip, 'click', (event: MouseEvent) => fold({ type: 'restore' }, event.detail === 0));
     listen(newsButton, 'click', (event: MouseEvent) => seeNews(event.detail === 0));
-    // 编辑器自己用掉了这一下的不管。
+    // 在捕获时听：批注卡片的事件盾拦着按键往上传。等这一下传完，没人用掉才收、放。
     listen(win, 'keydown', (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || isComposingKey(event) || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key !== '\\') return;
-      event.preventDefault();
-      fold({ type: 'toggle' });
-    });
+      if (event.repeat || isComposingKey(event) || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key !== '\\') return;
+      timers.fold = win.setTimeout(() => { if (!event.defaultPrevented) fold({ type: 'toggle' }); });
+    }, true);
     listen(doc, 'pointerover', (event: PointerEvent) => { if (event.pointerType !== 'touch') pointerOn = event.composedPath().includes(root); });
     if (doc.documentElement) listen(doc.documentElement, 'pointerleave', () => { pointerOn = false; });
   }
@@ -1458,6 +1457,7 @@ export const mountChrome: MountChrome = (options) => {
       win.clearTimeout(timers.hint);
       win.clearTimeout(timers.escape);
       win.clearTimeout(timers.press);
+      win.clearTimeout(timers.fold);
       win.clearTimeout(timers.news);
       if (timers.frame !== undefined) win.cancelAnimationFrame(timers.frame);
       nearNow = null;
