@@ -4475,7 +4475,8 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   await say();
   await write('写到一半');
   // 存底隔几十毫秒一次，关页面是硬关（不走 pagehide）：等存全了再关
-  const saved = (text) => ev(`(window.coda.getState()?.words ?? []).some((one) => one.text.includes(${JSON.stringify(text)}))`);
+  // 看宿主手里的那一格，不看页面里的：页面自己记上了，发给宿主的那条消息可能还没到，这时硬关就丢了最后几个字
+  const saved = async (text) => (kept?.words ?? []).some((one) => one.text.includes(text));
   await until('存下了', () => saved('写到一半'));
   const words = () => each('[data-comment-card] textarea', '(node) => node.value');
   const parked = async () => (await markIds()).includes('parked');
