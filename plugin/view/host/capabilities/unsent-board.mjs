@@ -1,6 +1,7 @@
 // 白板没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
 // 引擎（live-store）把没确认的写一处处交来，这里给每处配上「改之前是什么样」的摘要（was）：改字段的记那几个字段，整个换、删除的记整份，新建的记 null。
 // 补交时：写入编号说写进去过的不管；剩下的一处处和现在比，还是改之前的样子才写，已经是改之后的样子就不用写，都不是就不碰，留给人看。
+import { settled } from '../../../lib/formats/board-paths.mjs';
 import { askLanded, recoveryId, untilAnswered } from '../unsent.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -41,10 +42,17 @@ function leaves(patch, base, keys = []) {
 }
 const at = (data, keys) => keys.reduce((value, key) => (isObject(value) ? value[key] : undefined), data);
 
-/** 一条写要动的几处现在各是什么样：[[键…], 摘要]。整个换、删除、新建只有一处，键是空的。 */
+/** 去掉关掉、清空的字段以后的样子；不存在的照样不存在。 */
+const trimmed = (path = '', data) => settled(path, data); // 没有路径的（不是元素）原样
+
+/**
+ * 一条写要动的几处现在各是什么样：[[键…], 摘要]。整个换、删除、新建只有一处，键是空的。
+ * 关掉、清空的字段和没有这个字段是一回事（模块写出时省掉或补上，见 board-paths.mjs 的 settled），记和比都按去掉以后的算。
+ */
 export function marksOf(write, base) {
-  if (write.op !== 'update') return [[[], digest(base)]];
-  return leaves(write.patch, base).map(([keys]) => [keys, digest(at(base, keys))]);
+  const plain = trimmed(write.path, base);
+  if (write.op !== 'update') return [[[], digest(plain)]];
+  return leaves(write.patch, base).map(([keys]) => [keys, digest(at(plain, keys))]);
 }
 
 /** 一条写过之后那几处是什么样（形状同 marksOf）：结果不明的那批可能已经写成了这样。 */
@@ -62,7 +70,8 @@ export function rebase(steps, batch, receipt) {
   const sets = new Map(batch.filter((write) => write.op === 'set' && (!receipt.recorded || receipt.wrote?.[write.path] === receipt.hashes[write.path])).map((write) => [write.path, write.data]));
   return steps.map((step) => {
     if (!sets.has(step.key)) return step;
-    const was = step.was.map(([keys, mark]) => [keys, mark === digest(at(sets.get(step.key), keys)) ? digest(at(receipt.documents[step.key] ?? undefined, keys)) : mark]);
+    const plain = (data) => trimmed(step.key, data);
+    const was = step.was.map(([keys, mark]) => [keys, mark === digest(at(plain(sets.get(step.key)), keys)) ? digest(at(plain(receipt.documents[step.key] ?? undefined), keys)) : mark]);
     return { ...step, was };
   });
 }
@@ -84,20 +93,22 @@ export const applied = (write, data) => (write.op === 'delete' ? undefined : wri
  */
 export function compare({ write, was }, data, also = [], mine = []) {
   const own = (keys) => mine.some((one) => one.length <= keys.length && one.every((key, i) => key === keys[i]));
+  const plain = (value) => trimmed(write.path, value);
   if (write.op !== 'update') {
-    if (digest(applied(write, data)) === digest(data)) return 'done';
-    const now = digest(data);
-    return own([]) || now === was[0][1] || also.some((marks) => marks.some(([keys, mark]) => keys.length === 0 && mark === now)) ? 'write' : 'clash';
+    if (digest(plain(applied(write, data))) === digest(plain(data))) return 'done';
+    // 原样的摘要也认：没归过就记下的底子、结果不明那批写了什么（marksAfter）。
+    const now = [digest(data), digest(plain(data))];
+    return own([]) || now.includes(was[0][1]) || also.some((marks) => marks.some(([keys, mark]) => keys.length === 0 && now.includes(mark))) ? 'write' : 'clash';
   }
   if (data === undefined) return 'clash';
   const after = applied(write, data);
   let done = true;
   for (const [keys, mark] of was) {
-    const now = digest(at(data, keys));
-    if (now === digest(at(after, keys))) continue;
+    const now = [digest(at(data, keys)), digest(at(plain(data), keys))];
+    if (now[1] === digest(at(plain(after), keys))) continue;
     done = false;
     const name = JSON.stringify(keys);
-    if (now !== mark && !own(keys) && !also.some((marks) => marks.some(([others, other]) => JSON.stringify(others) === name && other === now))) return 'clash';
+    if (!now.includes(mark) && !own(keys) && !also.some((marks) => marks.some(([others, other]) => JSON.stringify(others) === name && now.includes(other)))) return 'clash';
   }
   return done ? 'done' : 'write';
 }

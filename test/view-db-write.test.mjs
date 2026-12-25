@@ -585,6 +585,9 @@ for (const [what, name, patch, restart, inFile, stuck] of [
   ['新建', 'n1', NOTE, false, null, null],
   ['新建、模块重启过', 'n1', NOTE, true, null, null],
   ['新建、模块重启过、助手又改了它', 'n1', NOTE, true, '助手改的', { count: 1, words: [] }],
+  // 改已有元素：「关掉」「清空」模块写出时省掉了，页面记的还带着。
+  ['清掉标签', 'e3', { label: '' }, false, null, null],
+  ['关掉虚线', 'e3', { dash: false }, false, null, null],
 ]) {
   test(`${what}还没回答就删掉，回答到了、删除没发出页面就没了：${stuck ? '那个元素被人改过就不删，说对不上' : '下次打开照样删掉'}`, { timeout: 20_000 }, async (t) => {
     const d = await desk(t);
