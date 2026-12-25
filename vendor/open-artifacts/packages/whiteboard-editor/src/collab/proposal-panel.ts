@@ -27,7 +27,9 @@
  *   `lib/origin.ts`.
  * - On opening, what the panel is about (what its thread is on, what its
  *   settings change, the arrows between) comes into sight, large enough to
- *   see, unless the person has moved the view since (`lib/room.ts`).
+ *   see (`lib/room.ts`): once that is known and the block has the panel drawn,
+ *   since until then the block may cover less than it will. Not once the
+ *   person has moved the view, pressed on the board or picked something else.
  * - The view holds still while a control is dragged. Once it is let go, what
  *   the effect changed comes into sight if it is not, counted each time from
  *   the view the panel opened with: it comes back as large as that once there
@@ -56,8 +58,11 @@ import { arrangedOn, droppedOf, placesIn, type Arrangement, type Boxes } from '.
 
 export { defaultsOf, sameJson, type PanelState };
 
-/** Bringing what a panel is about into sight waits at most this long for what its settings change to be known. */
+/** What a panel is about is taken for what its thread is on when what its settings change is still not known after this long. */
 const AREA_MS = 400;
+/** The surface has taken the size the block leaves it once it stays the same for this many frames; waited for at most {@link PATIENCE}. */
+const STEADY = 3;
+const PATIENCE = 30;
 /** What a panel is about is shown at least this wide (screen px). */
 const SEEN = 80;
 /** The view follows a key pressed or a letter typed after a pause this long: more are likely to come. */
@@ -290,6 +295,12 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   /** A control is held: the view stays where it is. */
   private held = false;
   private following: ReturnType<typeof setTimeout> | undefined;
+  /** What it is about is known, or is taken for what its thread is on. */
+  private known = false;
+  /** It was looked at, with the panel drawn, whether that is in sight. */
+  private placed = false;
+  /** The person has done something on the board since this opened (or gone to a comment). */
+  private acted = false;
   /** The elements this proposal was seen to change, at any setting. */
   private readonly touched = new Set<string>();
   private readonly stops: Array<() => void> = [];
@@ -311,6 +322,7 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     const down = (event: PointerEvent): void => {
       if (!(event.target instanceof Node && surfaceRef.current?.contains(event.target))) return;
       this.pressed = true;
+      this.act();
       grab = this.state.dirty && this.shown ? grabbed() : null;
     };
     const up = (event: Event): void => {
@@ -329,10 +341,47 @@ export class OpenPanel extends ProposalPanel<Adoption> {
       window.removeEventListener('pointerdown', down, true);
       for (const type of ['pointerup', 'pointercancel', 'blur'] as const) window.removeEventListener(type, up, true);
     });
+    const wheel = (event: Event): void => {
+      if (event.target instanceof Node && surfaceRef.current?.contains(event.target)) this.act();
+    };
+    window.addEventListener('wheel', wheel, { capture: true, passive: true });
+    this.stops.push(
+      () => window.removeEventListener('wheel', wheel, true),
+      // Keys and buttons move the view at once; what glides is the page's doing. The view a board opens with is nobody's.
+      useCamera.subscribe((state, previous) => {
+        if (state.camera !== previous.camera && !gliding && !cameraGliding() && useBoard.getState().revealed) this.act();
+      }),
+      useSelection.subscribe((state, previous) => {
+        if (state.ids !== previous.ids) this.act();
+      }),
+    );
     // Opened again where it was left: the board shows what the controls say.
     this.start();
-    // What it is about comes into sight once that is known, or without it after a moment.
-    void Promise.race([this.survey(), delay(AREA_MS)]).then(() => this.fit());
+    // Known only after it was taken for its thread's place: looked at once more.
+    void this.survey().then(() => this.learned());
+    void delay(AREA_MS).then(() => {
+      if (!this.known) this.learned();
+    });
+  }
+
+  /** The person did something on the board, or went elsewhere: the view is not moved over for this panel any more. */
+  act(): void {
+    this.acted = true;
+  }
+
+  private learned(): void {
+    this.known = true;
+    this.place();
+  }
+
+  /** The block has this panel drawn. */
+  drawn(): void {
+    if (!this.placed) this.place();
+  }
+
+  /** The room it has changed (the block docked or floated). */
+  fit(): void {
+    if (this.placed) this.place(true);
   }
 
   /** A press on the board ended: what it dragged, if anything, is arranged as dropped. */
@@ -397,26 +446,33 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   }
 
   /**
-   * Brings what the panel is about into sight, at least {@link SEEN} wide. `again`: the room it has changed (the block
-   * docked or floated): not once the person has moved the view since.
+   * Brings what the panel is about into sight, at least {@link SEEN} wide, once both that is known and the panel is
+   * drawn. Looked at again, what shows already stays where it is. `docked`: the room it has changed; not once the
+   * person has moved the view since it was last moved over.
    */
-  fit(again = false): void {
-    // Two frames on, the surface has the size the block left it.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (this.closed || this.held || (again && moved && !ownMove())) return;
+  private place(docked = false): void {
+    if (!this.known || painted !== this.proposal.id) return;
+    whenSteady(() => {
+      if (this.closed) return;
+      const again = this.placed && !docked;
+      this.placed = true;
+      if (this.held || (docked ? moved && !ownMove() : this.acted)) return;
+      const area = this.about();
+      const now = useCamera.getState().camera;
+      const surface = surfaceNow();
+      if (again && area && inSight(area, ownMove()?.to ?? now, surface)) return;
       // Its effect showing: that is what has to be in sight.
       if (this.state.dirty && this.shown) return this.follow();
-      const area = this.about();
       if (!area) return;
       const before = viewBefore();
-      const from = before ?? useCamera.getState().camera;
-      const to = brought(area, from, surfaceNow());
+      const from = before ?? now;
+      const to = brought(area, from, surface);
       if (to === from && !before) return;
       // (A glide of ours still on its way would carry on to where the view no longer counts as ours.)
       stopCameraGlide();
       moved = { from, base: to, to };
-      glideCamera(to);
-    }));
+      glideTo(to);
+    });
   }
 
   /** Moves controls; the effect follows, and the view after it (`pause`: once nothing more came for that long). */
@@ -513,6 +569,13 @@ export function setOpen(proposal: Proposal | null): void {
   });
 }
 
+/** The panel the block has drawn; told by the chrome's side (`null`: none, or not yet). */
+let painted: string | null = null;
+export function setDrawn(id: string | null): void {
+  painted = id;
+  if (id !== null && open?.proposal.id === id) open.drawn();
+}
+
 /* ------------------------------------------------------------------------ */
 /* The view while a panel is open                                            */
 /* ------------------------------------------------------------------------ */
@@ -527,6 +590,30 @@ const surfaceNow = (): Surface => {
   const { width, height, insets } = useCamera.getState();
   return { width, height, insets, card: cover() };
 };
+
+/** Runs once the surface stays as it is: a block just drawn leaves it its room a few frames on. */
+function whenSteady(run: () => void): void {
+  const wait = (last: string, same: number, left: number): void => {
+    requestAnimationFrame(() => {
+      const now = JSON.stringify(surfaceNow());
+      const still = now === last ? same + 1 : 0;
+      if (still < STEADY && left > 1) wait(now, still, left - 1);
+      else run();
+    });
+  };
+  wait(JSON.stringify(surfaceNow()), 0, PATIENCE);
+}
+
+/** The view is being moved here, not by the person (at once, where less motion is asked for). */
+let gliding = false;
+function glideTo(to: Camera): void {
+  gliding = true;
+  try {
+    glideCamera(to);
+  } finally {
+    gliding = false;
+  }
+}
 
 /** The view that shows `area` of the board, at least {@link SEEN} wide, coming from `from` (`from` itself when that does). */
 function brought(area: Box, from: Camera, surface: Surface): Camera {
@@ -553,7 +640,7 @@ function moveView(to: Camera): void {
   const own = ownMove();
   if (sameCamera(own?.to ?? camera, to)) return;
   moved = { from: own?.from ?? camera, base: own?.base ?? camera, to };
-  glideCamera(to);
+  glideTo(to);
 }
 
 /** Stops the view where it is, should it be on its way. */
@@ -575,7 +662,7 @@ export function giveRoomBack(): void {
   if (stays()) pauseView();
   const back = stays() ? null : viewBefore();
   moved = null;
-  if (back) glideCamera(back);
+  if (back) glideTo(back);
 }
 
 /** The person has looked at a panel. */

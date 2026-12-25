@@ -167,6 +167,7 @@ export function connectTune(chrome: Chrome): () => void {
       if (thread) boardComments.show(thread);
     },
     avoid,
+    drawn: panels.setDrawn,
     unsure: panels.NOTES.unsure,
     paint,
     onKeyDown(event) {
@@ -199,6 +200,8 @@ export function connectTune(chrome: Chrome): () => void {
     }),
     useComments.subscribe((state, before) => {
       if (state.threads !== before.threads) panelsChanged();
+      // 去了一条批注：视角归那边，不再为面板挪。
+      if (state.active !== before.active && state.active !== null && !state.activeByItself) panels.open?.act();
     }),
   ];
   // 停右边、停下面、小窗之间换了，正开着的那一块重新摆进看得见的地方。
@@ -206,7 +209,7 @@ export function connectTune(chrome: Chrome): () => void {
   const stop = chrome.layout.subscribe((layout) => {
     if (layout.dock === docked) return;
     docked = layout.dock;
-    if (layout.dock !== 'none') panels.open?.fit(true);
+    if (layout.dock !== 'none') panels.open?.fit();
   });
   return () => {
     stop();

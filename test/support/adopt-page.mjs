@@ -40,6 +40,7 @@ const { changeElements, useBoard } = await load(`${EDITOR}state/board`);
 const { useHistory } = await load(`${EDITOR}state/history`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 export const core = await load('whiteboard-core/src/index');
+export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useSelection } = await load(`${EDITOR}state/selection`);
 export { changeElements, useBoard };

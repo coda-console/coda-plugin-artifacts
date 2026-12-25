@@ -956,3 +956,12 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `markdown-editor/src/borrow.ts` | 多答一句 `untouched`：从记下那时起人动过没有。补带的那一回不改人停在哪。 |
 | `editor-kit/src/collab/TuneBlock.tsx`、`TuneDock.tsx` | 哪块面板的内容挂上页面了，告诉装它的编辑器（`drawn`，不接也行）。批注层分几拍才挂好，由里头自己说。 |
 | `markdown-editor/src/tune.tsx` | 接线。 |
+
+## 2026-12-26：白板上「调整」那一块的内容画得晚，说的那几张也不再被它盖住
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/proposal-panel.ts` | 打开面板时把说的那几张摆进看得见的地方，原来只等算出是哪几张（最多 400 毫秒）再过两帧：那时块里可能还只有标题，看着露着就不挪。现在等两样都到：算出是哪几张、块里画着这块面板，外框让位停稳了再摆。400 毫秒只当「一直算不出」的退路，照退路摆过、后来才算出来的，还有被盖着的补一次，都露着就不动。从打开起人动过（平移、缩放、在板上按下、改选中、去了一条批注）都不摆不补。收起以后视角怎么回不变。 |
+| `whiteboard-editor/src/chrome/tune.tsx` | 接线：画着哪块面板（`drawn`）、人去了一条批注。 |

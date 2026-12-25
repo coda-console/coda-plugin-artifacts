@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-late', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1433,6 +1433,81 @@ export async function proposalChecks(h) {
     equal('进旧版本时画面停在原处', await still(), sight);
     await h.hands.back();
     return `开面板把画面带过去了（${home} → ${sight}），进旧版本没有跳回去`;
+  });
+
+  await step('proposal-late', '停在底下的那一块内容画得晚：先只有标题、说的那几张露着，画出来盖住了就让到看得见的地方，关掉回到原处；等的时候人滚过就不挪', async () => {
+    const [width, height] = await evaluate(view(), '[innerWidth, innerHeight]');
+    const size = async (to) => {
+      if (h.IOS) return;
+      await h.cdp.send('Emulation.setDeviceMetricsOverride', { width: to, height, deviceScaleFactor: 0, mobile: false }, h.page);
+      await until(`视图宽 ${to}`, () => evaluate(view(), `innerWidth === ${to}`));
+    };
+    const ABOUT = ['c1', 'c2', 'c3', 'c4', 's1'];
+    const top = () => evaluate(view(), `${BLOCK}.getBoundingClientRect().top`);
+    const low = () => evaluate(view(), `Math.max(...${JSON.stringify(ABOUT)}.map((id) => document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]').getBoundingClientRect().bottom))`);
+    const wheel = (by) => h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: Math.round(height / 4), deltaX: 0, deltaY: Math.round(by) }, h.viewInput());
+    const painted = () => h.deepHas('.cds-tune-block[data-state="panel"]');
+    /** 用代码打开（点按里打开时 React 当场画完），扣住 React 排的活：外框只有标题。回答的函数放行，等里头画出来。 */
+    const openBare = async (proposal) => {
+      await evaluate(view(), `(() => {
+        const post = MessagePort.prototype.postMessage, held = [];
+        MessagePort.prototype.postMessage = function (...args) { args[0] === null ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+        window.__late = () => { MessagePort.prototype.postMessage = post; for (const run of held.splice(0)) run(); };
+        document.activeElement?.blur();
+        window.__codaArtifacts.chrome.open('tune', ${JSON.stringify(proposal)});
+      })()`);
+      await until('那一块开了', blockOpen);
+      return async () => {
+        await evaluate(view(), 'window.__late()');
+        await until('里头画出来了', painted);
+        await sleep(400);
+        return still();
+      };
+    };
+    let release;
+    try {
+      await size(560);
+      await startOver();
+      await setProposals();
+      await fit();
+      const proposal = (await h.proposals.list(id)).proposals.find((one) => one.thread === threads.spacing).id;
+      // 先照常开一次，量整块画出来以后停到哪。
+      await open('spacing');
+      await still();
+      const edge = await top();
+      await close();
+      await still();
+      // 说的那一片底下放到它的上沿往下一点：只有标题时露着，整块画出来就盖住。
+      await wheel((await low()) - edge - 40);
+      const home = await still();
+      release = await openBare(proposal);
+      await sleep(700); // 比「一直算不出是哪几张」的时限还长
+      const bare = { top: await top(), low: await low(), painted: await painted() };
+      if (bare.painted || !(bare.low <= bare.top && bare.low > edge)) throw new Error(`场面没摆出来：整块上沿 ${edge}，${JSON.stringify(bare)}`);
+      equal('只有标题时露着，不挪', await still(), home);
+      const aside = await release();
+      release = null;
+      equal('画出来以后都露着', await outOfSight(ABOUT), []);
+      if (aside === home) throw new Error('视角没挪');
+      const picture = await shot('late');
+      await close();
+      equal('关掉回到原处', await still(), home);
+      // 等的时候人滚过：留在人滚到的地方。
+      release = await openBare(proposal);
+      await wheel(12);
+      const own = await still();
+      if (own === home) throw new Error('滚轮没挪动视角');
+      equal('人滚过就不挪', await release(), own);
+      release = null;
+      await close();
+      equal('关掉也留在那里', await still(), own);
+      return `只有标题时上沿 ${Math.round(bare.top)}，整块 ${Math.round(edge)}，说的那一片底边 ${Math.round(bare.low)}；截图 ${picture}`;
+    } finally {
+      if (release) await evaluate(view(), 'window.__late()').catch(() => {});
+      await close().catch(() => {});
+      await size(width);
+      await fit();
+    }
   });
 
   await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {
