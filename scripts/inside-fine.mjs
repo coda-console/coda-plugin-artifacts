@@ -387,17 +387,23 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
       if ((said() === '') !== (want === '')) fail('哪一层', name, said());
     }
     long.innerHTML = '';
-    // 键盘翻页
-    document.activeElement.blur(); await fresh(); await act({ type: 'click', x: 700, y: 300 }); says.length = 0;
-    const from = scrollY; await act({ type: 'key', key: 'PageDown' }); await calm();
-    const paged = scrollY - from; // WebKit 的台子发不出翻页时是 0
-    if (paged > 48 && !/^swiped(?:,swiped)*$/.test(said())) fail('键盘翻页', said(), paged);
-    // 随便来回滚：和停下来以后一段一段加的笨办法一样
-    // 手只认滚轮以后 150 毫秒里的滚动。机器忙的时候滚得晚，它有意不算，和笨办法对不上：那一轮重来。
+    // 手只认滚轮、按键以后 150 毫秒里的滚动。机器忙的时候滚得晚，它有意不算，那一轮重来。
     let [spun, late] = [Infinity, false];
     const lag = new AbortController();
-    addEventListener('wheel', () => { spun = performance.now(); }, { capture: true, passive: true, signal: lag.signal });
+    for (const type of ['wheel', 'keydown']) addEventListener(type, () => { spun = performance.now(); }, { capture: true, passive: true, signal: lag.signal });
     addEventListener('scroll', () => { late ||= performance.now() - spun > 120; spun = Infinity; }, { capture: true, signal: lag.signal });
+    // 键盘翻页
+    let paged = 0; // WebKit 的台子发不出翻页时是 0
+    for (let tries = 1; ; tries += 1) {
+      document.activeElement.blur(); await fresh(); await act({ type: 'click', x: 700, y: 300 }); says.length = 0; late = false;
+      const from = scrollY; await act({ type: 'key', key: 'PageDown' }); await calm();
+      paged = scrollY - from;
+      if (late && tries < 6) continue;
+      if (late) fail('键盘翻页：六回都滚得晚，没核对成');
+      else if (paged > 48 && !/^swiped(?:,swiped)*$/.test(said())) fail('键盘翻页', said(), paged);
+      break;
+    }
+    // 随便来回滚：和停下来以后一段一段加的笨办法一样
     let seed = 7; const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let round = 0; round < 5; round += 1) {
       const from = seed;
