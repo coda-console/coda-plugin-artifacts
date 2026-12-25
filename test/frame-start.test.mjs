@@ -1,5 +1,5 @@
 // 隔离框里的网页起跑，页面这一侧（editor-kit 的 frame/start.ts）：一张载入完才起跑下一张；和文件里的对不上、记不上、别的页在跑、上次卡住过时怎么办。
-// 和模块的记录接在一起随机用的在 cards.test.mjs，核对内容、给地址的在 pages.test.mjs，真的页面上的在测试台（harness-embed.mjs）。
+// 和模块的记录接在一起随机用的在 frames.test.mjs，核对内容、给地址的在 pages.test.mjs，真的页面上的在测试台（harness-embed.mjs）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editorSource } from './support/editor.mjs';
@@ -8,12 +8,12 @@ const { ASK_MS = 10_000, LOAD_MS, WATCH_MS, createStarter } = await editorSource
 const { createLeaving } = await editorSource()('editor-kit/src/frame/guards');
 
 /** 一页：`answer` 决定模块怎么答（答得了的带上地址）；`log` 按先后记下问了什么、答了什么。 */
-function page(answer = () => ({ go: true }), { frames = 'yes', hosted = true, watched = () => {} } = {}) {
+function page(answer = () => ({ go: true }), { here = 'yes', hosted = true, watched = () => {} } = {}) {
   let now = 0;
   const timers = new Set();
   const log = [];
   const host = {
-    frames,
+    here,
     start: async (body, over) => {
       log.push(`记 ${body.card}=${body.key}${body.force ? '!' : ''}[${body.watching}]`);
       const said = await answer(body, over);
@@ -344,7 +344,7 @@ test('这一份卸下：记着的划掉、松开连接，之后不再起跑也�
 });
 
 test('放不了隔离框的地方：不问模块、不记，分得出要更新客户端还是这里就不能', async () => {
-  for (const [options, how] of [[{ frames: 'update' }, 'update'], [{ frames: 'no' }, 'no'], [{ hosted: false }, 'no']]) {
+  for (const [options, how] of [[{ here: 'update' }, 'update'], [{ here: 'no' }, 'no'], [{ hosted: false }, 'no']]) {
     const { want, pass, take } = page(undefined, options);
     want('a');
     await pass(1000);

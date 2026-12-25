@@ -8,7 +8,7 @@
 // - parse(text) → { documents: Map, context }（读不了抛 bad_file），serialize(documents, context) → text；
 // - validate(path, data, before) → 不能收时的原因（字符串），能收为 undefined。`before` 是改之前的那一份（没有为 null）：大小上限只卡变大的改动，
 //   已经超了的（外部改动合进来超限）还能一步步删短；
-// - page（可选）：文件里有能放进客户端隔离框跑的网页时（pages.mjs）：{ path(处) → 文档路径, text(文档) → 网页全文或 null, style（排在网页自己的样式前面的一句）}；
+// - page（可选）：文件里有能放进客户端隔离框跑的网页时（pages.mjs）：{ path(处) → 文档路径或 null（处不给是整个文件就是一份网页）, text(文档) → 网页全文或 null, style（可选，排在网页自己的样式前面的一句）}；
 // - refusesProposal(path, before, after)（可选）→ 采纳面板的提交不收这个改动时的原因；别的写入不问它；
 // - merge(path, base, mine, theirs) → { value, conflict }，合不了为 null（外部改动与内存两边都改了时）；
 // - mergeIncoming(path, current, incoming, exists) → 人（视图）写进来的文档和模块现在的合并后的值；
@@ -18,6 +18,7 @@
 //   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
 // - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
 //   给了它的格式，版本记录把改过的大字符串存成和上一版的差异、隔一段存一份全文（blobs.mjs）；不给的照旧存全文；
+// - splitText（可选）：版本记录把大段内容切成块存，同样的块只有一份（blobs.mjs）。文件里常带几百 KB 到几 MB 整段内嵌内容的格式才要（网页的图片、字体、脚本库）；
 // - partialReads（可选）：写到一半的文件也解析得过（任何前缀都是合法内容）。缓冲层对这样的格式，读外部改动、写回之前要确认文件静下来了（buffer.mjs）；
 // - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
 // - isLocked(path, data)、withoutLock(data)、unlockHint（可选）：软锁。isLocked 回答这个文档现在锁着吗，withoutLock 去掉锁的标记（两个值只差锁就是纯粹的加锁、解锁），
@@ -34,14 +35,24 @@
 // - anchorTouched(location, before, after)（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
 //   碰没碰到 location 锚着的地方。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
 //   没有这个成员的适配器按文档判断。有它的格式，交出时把当时的锚记在那一轮上（comments.mjs）；
+// - moveAnchor(location, before, after, spans)（可选）→ 助手用 text@1 写成之后，锚着的地方到哪去了（text-tools.mjs）；锚不只是一段文字的格式才要。
+//   before、after 是改之前、之后的整份文字，spans 是知道只换了哪几段时的范围。不归它管的 location 回答 undefined（按文字锚走），改之前就认不出的回答 null（记着没了的照答，now 为 null），
+//   别的回答 { touched, quote（改之前那处的说法）, now（现在的 { line, quote, sure? }，没了为 null）, location（自己这一条该存的新锚，不该存为 null）, renew（旧的锚自己已经认不准了：不是自己这一条也换成新的） }；
+// - followAnchor(location, changes, { own })（可选）→ 文件每变一次（谁改的、从哪改的都算；没开着时改的在打开时算），存下的锚该换成什么样，不用换回答 null（comments.mjs 在写入之后叫）。
+//   changes：[{ path, before, after }]，前后是文档数据，没有为 null；own：是不是正在处理这一条的人自己改的。没有这个成员的格式，存下的锚只有助手经 text@1 写时才动；
+// - folds(text)（可选）→ 助手读整份文字时折起来的几段 [{ start, end }]（按先后、不重叠）：内嵌的图片、字体、脚本库（lib/folds.mjs，写回时换回原文）；
+// - wholeText（可选）：整份文字就是一个文档 text/body，助手用 text@1 读写（text-file.mjs 的 textMembers 带着它）；
 // - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
 // - viewForAgent(view, documents)（可选）→ 人发批注那一刻正看着哪里，写进那封信的一行（视图随请求带来，不存；documents 不知道时为 null）；形状不对回答 undefined。没有这个成员的格式不带；
+// - focusForAgent({ seeing, selected }, documents)（可选）→ 人的焦点给助手看的样子（artifact@1 的 focus）：{ seeing?, selected? }。
+//   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是人眼前那一版的全部文档，不知道为 null。
+//   selected 里的键同 anchorSummary，另带 where（describeAnchor 那一句）；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
 //   不能引用函数外的东西（白板见 proposal/kits/board.mjs）。没有 kit 的格式不收方案；
 // - anchorFor(ids, documents)（收方案的格式要有）→ 助手给面板、要新开批注时的锚点 { anchor, label, location }（anchor、label、location 照批注线程的同名字段）。
-//   ids 是 propose 的 at：这种格式里指一处的写法（白板是元素编号，Markdown 是原文片段）。指不到时回答 { missing: [编号] }，
+//   ids 是 propose 的 at：这种格式里指一处的写法（白板是元素编号，Markdown、网页是原文片段）。指不到时回答 { missing: [编号] }，
 //   或自己抛写明原因的 BufferError（原文出现多次这类 missing 说不清的）。报错里怎么叫这些东西由 labels.at、labels.atMany 给；
 // - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
 // - proposalHint(toolName)（可选，有 kit 时用）→ 批注的来信里多的一句：可以给一块能调的面板、用哪个工具、写法在哪；
@@ -58,9 +69,10 @@
 // labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「有人在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
 import { BufferError } from '../errors.mjs';
 import { boardFormat } from './board.mjs';
+import { htmlFormat } from './html.mjs';
 import { markdownFormat } from './markdown.mjs';
 
-const FORMATS = [boardFormat, markdownFormat];
+const FORMATS = [boardFormat, markdownFormat, htmlFormat];
 
 /** 测试用的登记入口：多登记一个适配器，回答取消登记的函数。生产里登记的是 FORMATS 里那几个，不调它。 */
 export function registerFormat(format) {

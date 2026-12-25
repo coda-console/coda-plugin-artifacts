@@ -171,7 +171,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       if (mine !== asking || signal.aborted) return;
       recent = files.flatMap(({ path, title }) => {
         const kind = formatFor(path);
-        return kind ? [{ path, name: kind.nameOf(path, title) }] : [];
+        return kind?.home ? [{ path, name: kind.nameOf(path, title) }] : [];
       });
       publish();
     } catch {

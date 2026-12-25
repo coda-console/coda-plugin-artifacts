@@ -31,7 +31,7 @@ export function pathOfInput(text) {
 }
 
 /** 明显打不开的路径：回答原因；看不出问题回答 null（其余由模块核对）。 */
-export const problemOfPath = (path) => (formatFor(path) ? null : `只能打开 ${FORMATS.flatMap((one) => one.extensions).join('、')} 文件`);
+export const problemOfPath = (path) => (formatFor(path) ? null : `只能打开 ${FORMATS.filter((one) => one.home).flatMap((one) => one.extensions).join('、')} 文件`);
 
 const wordsOf = (error) => error?.message ?? String(error);
 

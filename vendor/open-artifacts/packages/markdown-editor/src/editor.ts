@@ -111,7 +111,7 @@ export function createEditor({ parent, doc, extensions = [], onEdit, onComposed 
     port: {
       text: () => view.state.doc.toString(),
       composing,
-      apply: (changes, meta) => view.dispatch(arriving(view.state, changes, meta.actor ?? null)),
+      apply: (changes, meta) => view.dispatch(arriving(view.state, changes, meta.actor ?? null, meta.missed)),
       replace: (from, to, insert) => view.dispatch(keeping(from, to, insert)),
       // 单独一步：撤销一次退掉整次采纳，不和前后打的字并在一起；提交途中打过字的，这一步放在那些字下面。
       holding: (on) => place.holding(view, on),

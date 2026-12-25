@@ -8,10 +8,11 @@ import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { formatNamed, formatOf } from '../plugin/lib/formats/index.mjs';
-import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
+import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { FORMATS, formatFor } from '../plugin/view/host/formats/index.mjs';
+import { html, loadTitle } from '../plugin/view/host/formats/html.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
@@ -26,7 +27,20 @@ test('每份说明都有对应的适配器：名字、扩展名、文字的路�
     if (format.editor.workers) await access(join(PLUGIN, 'view', format.editor.workers));
   }
   assert.equal(markdown.path, TEXT_PATH);
-  assert.deepEqual(['docs/a.md', 'a.board.json', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', undefined, undefined]);
+  assert.equal(html.path, TEXT_PATH);
+  assert.deepEqual(['docs/a.md', 'a.board.json', 'a.html', 'b.htm', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', 'html', 'html', undefined, undefined]);
+});
+
+test('网页叫什么：<title>，没有就第一个大标题，再没有是文件名；改了跟着变，别的改动不算', async () => {
+  await loadTitle();
+  const opened = (text) => html.titleOf({ type: 'snapshot', documents: [{ path: TEXT_PATH, data: { text } }] });
+  assert.equal(opened('<!doctype html><title> 周末\n露营 </title><h1>大标题</h1>'), '周末 露营');
+  assert.equal(opened('<title></title><svg><title>图里的</title></svg><h1>大<b>标题</b></h1>'), '大标题');
+  assert.equal(opened('<p>没有标题</p>'), '');
+  assert.equal(html.nameOf('docs/plan.html', ''), 'plan');
+  assert.equal(html.nameOf('docs/plan.htm', '周末露营'), '周末露营');
+  assert.equal(html.titleOf({ type: 'change', changes: { [TEXT_PATH]: { text: '<title>新的</title>' } } }), '新的');
+  assert.equal(html.titleOf({ type: 'change', changes: { other: {} } }), undefined);
 });
 
 const DOC = '# 题\n\n第一段。\n\n第二段。\n';
@@ -379,11 +393,13 @@ test('放弃的期限到了：不再重试', async (t) => {
 });
 
 /** 同一台设备上又载入一页，打开同一份文档：`session` 的会话。回答补交的结果。 */
-async function reopen(env, session = 's1', id = env.id) {
+/** 新开一页。`expected`：这一页该补交出几份——有该补的就等它说完，没有的只能看一小会儿。 */
+async function reopen(env, session = 's1', id = env.id, expected = 0) {
   const page = env.client.page();
   page.unsent.opened(id, session);
   const text = connectText({ id, session, path: TEXT_PATH, report: () => {}, unsent: page.unsent });
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  if (expected) await until('补交完', () => page.told.length >= expected);
+  else await new Promise((resolve) => setTimeout(resolve, 100));
   text.close();
   return page.told;
 }
@@ -400,7 +416,7 @@ test('刚打的字在客户端留一份底：一改就存，只有打的字；�
   const others = await reopen(env, 's2');
   assert.deepEqual(others, []);
   assert.equal(await env.now(), DOC.replace('第二段', '第二段（助手）'));
-  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.deepEqual(await reopen(env, 's1', env.id, 1), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
   assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）').replace('第二段', '第二段（助手）'));
   assert.equal(env.client.kept, null);
 });
@@ -416,7 +432,7 @@ test('同一个会话换了工作目录：没交上的不补到那边同名的�
   assert.notEqual(id, env.id);
   assert.deepEqual(await reopen(env, 's1', id), []);
   assert.equal((await env.buffer.snapshot(id)).documents[0].data.text, DOC);
-  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.deepEqual(await reopen(env, 's1', env.id, 1), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
   assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）'));
   assert.equal(env.client.kept, null);
 });

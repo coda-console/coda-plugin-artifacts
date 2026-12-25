@@ -17,3 +17,6 @@ export function pageKey(html: string): string {
   };
   return hash(1) + hash(2);
 }
+
+/** 整个文件就是一份网页的：连文件编号一起算。卡没卡住过也按它记，别的文件里一样的内容，旁边的文件不同，各算各的。 */
+export const wholeKey = (file: string, html: string): string => pageKey(`${file}\n${html}`);

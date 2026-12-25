@@ -1,21 +1,30 @@
-// 锚在一段文字上的批注，和编辑器之间的换算。整份是一段文字的格式用（文档；以后的 HTML 也用），由格式说明的 connect 接上。
+// 锚写在线程 location 里的批注，和编辑器之间的换算。整份是一段文字的格式用（文档、网页），由格式说明的 connect 接上。
 // - 模块里锚存在线程的 location.text（{ quote, prefix, suffix, start }，lib/text/anchor.mjs），anchor 是空串；整份的批注是 location.whole === true。
 //   编辑器的批注组件只认 anchor 一个字符串、空串就是整份。这里换算：交给编辑器时 anchor 是锚的 JSON（整份、认不出的是空串），收回来时拆回去。
 //   编辑器因此不知道 location 里有什么，模块的账也不变。
 // - 文字上的算法（比两份文字、锚的建立、定位）在 words.mjs，这里一并交出去。
-import { isAnchor } from '../../../lib/text/anchor.mjs';
-import { read, textTools } from './words.mjs';
+import { isAnchor, locateLine } from '../../../lib/text/anchor.mjs';
+import { found, read, textTools as wordTools } from './words.mjs';
 
-export { textTools };
+/** 文档用的那一份：定位照一行一行的文字来（locateLine），和模块写信、回答助手时一样。 */
+export const textTools = Object.freeze({ ...wordTools, locate: (text, anchor, hint = null) => found(text, anchor, hint, locateLine) });
 
-const shown = (thread) => ({ ...thread, anchor: isAnchor(thread.location?.text) ? JSON.stringify(thread.location.text) : '' });
-const stored = (anchor, location = {}) => {
-  const text = read(anchor);
-  return { anchor: '', location: text ? { ...location, text } : { ...location, whole: true } };
+/** 锚是一段文字：`shown` 线程的 location → 编辑器手里的字符串，`stored` 换回去。 */
+const TEXT = {
+  shown: (location) => (isAnchor(location?.text) ? JSON.stringify(location.text) : ''),
+  stored(anchor, location = {}) {
+    const text = read(anchor);
+    return text ? { ...location, text } : { ...location, whole: true };
+  },
 };
 
 /** 包一层 comments 能力（comments.mjs 的 capability）。 */
-export function textComments(comments) {
+export const textComments = (comments) => placedComments(comments, TEXT);
+
+/** 同上，锚怎么换算由 `{ shown(location), stored(锚, 原来的 location) }` 定。 */
+export function placedComments(comments, how) {
+  const shown = (thread) => ({ ...thread, anchor: how.shown(thread.location) });
+  const stored = (anchor, location) => ({ anchor: '', location: how.stored(anchor, location) });
   const one = (answer) => answer.then(shown);
   return {
     ...comments,

@@ -26,6 +26,7 @@ test('复用视图：A → B → A，各自恢复白板和目标，旧订阅和�
         signal.addEventListener('abort', () => controller.close());
       } }));
     }
+    if (url.endsWith('/focus')) return Response.json({ rev: 0, point: null });
     if (url.endsWith('/comments')) return url.includes('/a.board.json/') && streams.length === 0
       ? late.promise : Response.json({ rev: 0, threads: [] });
     if (url.endsWith('/write')) {

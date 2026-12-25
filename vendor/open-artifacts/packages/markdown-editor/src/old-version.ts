@@ -8,9 +8,8 @@
  *
  * 控制器比文档活得久：外框先挂上，文档后打开。正文经 `DocVersionsHost` 交进来，不碰页面，单测直接跑。
  */
-import { createVersionViewer, type VersionViewer } from '@openartifactsai/editor-kit';
+import { createVersionViewer, describeVersion, type TextSummary, type VersionViewer } from '@openartifactsai/editor-kit';
 import type { HistoryCapability, HistoryVersion, TextRange } from '@openartifactsai/runtime';
-import { describeVersion, type TextSummary } from './chrome/describe.ts';
 import { OLD, WORDS } from './choices.ts';
 import { differences, putBack, type Difference, type RestoreChoice } from './paragraphs.ts';
 

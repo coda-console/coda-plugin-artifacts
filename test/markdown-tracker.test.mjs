@@ -24,8 +24,9 @@ function start(quote, doc = DOC, id = 'a') {
       this.become(text.slice(0, at) + to + text.slice(at + from.length), byPerson, [{ oldStart: at, oldEnd: at + from.length, newStart: at, newEnd: at + to.length }]);
     },
     become(next, byPerson, hunks = tools.hunks(text, next)) {
+      const before = text;
       text = next;
-      tracker.moved(hunks, byPerson, () => text);
+      tracker.moved(hunks, byPerson, () => text, () => before);
     },
   };
 }
@@ -87,6 +88,56 @@ test('同样的话有两处，删掉批注的那处：脱锚，不挂到另一�
   one.change('第一章', '第一章（旧）');
   one.tracker.settle(one.text);
   assert.equal(one.says(), null);
+});
+
+test('删掉那一段，挨着的又补了半句（助手整份重写；人选中两段换成一段）：当场就脱开，什么都不存，回来了再认上', () => {
+  const quote = '请先备份再升级，备份大约要十分钟。';
+  const near = '这次更新修好了登录页的错位，还加了导出按钮。';
+  for (const byPerson of [false, true]) {
+    const one = start(quote);
+    if (byPerson) one.change(`${near}\n\n${quote}`, near.replace('。', '，记得先看一遍。'));
+    else one.become(DOC.replace(`${near}\n\n${quote}`, near.replace('。', '，记得先看一遍。')), false);
+    assert.equal(one.says(), null);
+    assert.deepEqual(one.tracker.settle(one.text), []);
+    one.become(DOC, false);
+    assert.deepEqual(one.tracker.settle(one.text), []);
+    assert.equal(one.says(), quote);
+  }
+});
+
+test('删掉那一段，隔壁有长得像的一句、照着抄出来的一行：都不挂过去，恢复以后也不把隔壁那处存进账', () => {
+  const like = ['十个人以内，共用一份账单，随时能退。', '五个人以内，共用一份账单，随时能退。'];
+  const row = (name) => `| ${name} | 每人每月 30 元 | 按年付款，随时能退，开正式发票 |`;
+  for (const [quote, mine, other, doc] of [
+    [like[0], like[0], like[1], `# 价钱\n\n${like[0]}\n\n${like[1]}\n`],
+    // 批注写下时只有这一行，另一行是后来抄的。
+    ['每人每月 30 元', row('团队版'), row('企业版'), `| 名字 | 价钱 | 说明 |\n| --- | --- | --- |\n${row('团队版')}\n`],
+  ]) for (const byPerson of [false, true]) {
+    const one = start(quote, doc);
+    if (!doc.includes(other)) one.become(`${doc}${other}\n`, true);
+    one.tracker.settle(one.text);
+    const whole = one.text;
+    one.change(`${mine}\n`, '', byPerson);
+    one.tracker.settle(one.text);
+    assert.equal(one.says(), null);
+    one.change(other, `${other}\n\n又一段。`, true);
+    assert.deepEqual(one.tracker.settle(one.text), []);
+    assert.equal(one.says(), null);
+    one.become(whole, false);
+    assert.deepEqual(one.tracker.settle(one.text), []);
+    assert.equal(one.tracker.at('a').from, whole.indexOf(quote));
+  }
+});
+
+test('表格两行同一格的字一样，删了批注那一行以后重新打开这一页：不指着另一行', () => {
+  const row = (name) => `| ${name} | 每人每月 30 元 | 按年付款，随时能退，开正式发票 |\n`;
+  const head = '| 名字 | 价钱 | 说明 |\n| --- | --- | --- |\n';
+  const { anchor } = start('每人每月 30 元', head + row('团队版') + row('企业版'));
+  const text = head + row('企业版');
+  const tracker = createTracker(tools);
+  tracker.hold([{ id: 'a', anchor }], text);
+  assert.equal(tracker.at('a'), null);
+  assert.deepEqual(tracker.settle(text), []);
 });
 
 test('助手改到引文上：先跟着，核对时认得出就留、认不出就脱锚，都不由这边存', () => {

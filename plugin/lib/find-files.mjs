@@ -1,4 +1,4 @@
-// 工作目录里有哪些能打开的文件：各种格式一起列，标题、搜索、分段在 home.mjs。
+// 工作目录里有哪些能打开的文件：列在「全部文件」里的（有 home 的）各种格式一起列，标题、搜索、分段在 home.mjs。
 // - 目录在 git 仓库里时问 git（ls-files）：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看）；没有深度限制。时间用最后一次提交的。里头套着的仓库、子模块各问各的。
 // - 不在仓库里、或 git 用不了时自己一层一层扫，最深 MAX_DEPTH 层，最多看 maxEntries 个目录项（大目录里列一次的开销有上限），浅的先扫。
 // - 两种办法都不进点开头的目录和装依赖的目录（仓库里跟踪着的 vendor/ 也不列），不跟随链接。
@@ -58,7 +58,7 @@ async function gitFiles(dir, git) {
   return { tracked, others, nested, skipped: untracked.err.split('could not open directory').length - 1 };
 }
 
-const patterns = () => allFormats().flatMap((format) => format.extensions).map((extension) => `*${extension}`);
+const patterns = () => allFormats().filter((format) => format.home).flatMap((format) => format.extensions).map((extension) => `*${extension}`);
 
 /** 最近 MAX_COMMITS 次碰过这些文件的提交：{ last（路径 → 最后一次的时间）, oldest（看到的最老一次） }，oldest 只在没看完时有。 */
 async function readLog(dir, git) {
@@ -111,7 +111,7 @@ async function scan(checkout, { maxEntries, signal, git }) {
   const paths = [];
   const times = [];
   let truncated = false, skipped = 0, seen = 0;
-  const take = (path) => formatFor(path) && paths.push(path);
+  const take = (path) => formatFor(path)?.home && paths.push(path);
   let level = [{ rel: '', repository: await inRepository(checkout, git) }];
   for (let depth = 0; level.length > 0 && !truncated; depth++) {
     const below = [];

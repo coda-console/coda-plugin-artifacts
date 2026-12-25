@@ -32,7 +32,7 @@
 // - 快照只走请求，事件流不带快照。启动、「事件流续不上」和对账共用一个例程（resync）：取 /snapshot，记下位置和哈希，
 //   照原来事件流里的快照那样交给外壳（report 一条 snapshot：批注、版本、保存状态都从它起），不是启动那一份时告诉编辑器重读（契约的 resync，changes 见上）；
 //   再按 since=<seq>&epoch=<epoch> 连事件流。启动只等这份快照，不等事件流；事件流连不上照常退避重连。
-// - 订阅：模块的事件流（/files/<编号>/events），按行 JSON，先来一个 ping。别人的 change 交给 onChange（自己的按 origin 认出，不回声；碰到结果不明的路径的除外，见上），
+// - 订阅：模块的事件流（/files/<编号>/events），按行 JSON，先来一个 ping，带着模块那时到了哪个 seq（at）：不大于它的改动是补发的，交给编辑器、外壳时标上 missed。别人的 change 交给 onChange（自己的按 origin 认出，不回声；碰到结果不明的路径的除外，见上），
 //   status、conflict、saved 等交给外壳（report）。
 // - 断线自动重连：带上最后的位置（seq、epoch），模块补发缺的事件；续不上时模块发一条 reset，这里断开这条流、跑上面的例程。
 //   这时的重取有截止（STALL_MS），超时、关了就中止请求，当断线退避重试。断开（含第一次连就失败）都告诉外壳（connection: false）。
@@ -80,6 +80,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * connection、gone（不再重连，带 error），外壳据此显示保存状态和提示。
  * 回答 { capability, initial, sync, close }：capability 交给运行时；initial 是启动时取到的快照；sync 是同步的状态（诊断和测试台读它）：
  * snapshots 是经请求取到的快照份数，events 是事件流里收到的事件条数（不含 ping、reset），resets 是收到 reset 的次数，connections 是各条连接的时序；
+ * `view`：这个画面的编号，连事件流时带上（focus.mjs）；旧版模块不认识，照常连。
  * `stallMs`：事件流这么久没有字节、后台重取快照这么久没回答就当断了（默认 STALL_MS，单元测试用短值）。
  * `readMs`：编辑器的读、对账和补交取快照的时限（默认 READ_MS，单元测试用短值）。
  * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）。
@@ -88,7 +89,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可依次各送出一次，前一批没交到、人选了放弃的就不再送。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
-export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, recoverRetryMs, unsent = pageUnsent }) {
+export async function connectDb({ id, session, report, signal, view = null, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, recoverRetryMs, unsent = pageUnsent }) {
   // 这一页的写的标记，重连后不变。视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const base = `files/files/${id}`; // files 服务里的 /files/<编号>
@@ -250,9 +251,14 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     return mine.promise;
   }
 
+  let stood = -1; // 这条流连上时模块到了哪个 seq（第一个 ping 带的；旧模块不带）
+
   // 一条事件：交给编辑器、外壳。回答 'reset'（模块说续不上）或 null。
   function handle(event) {
-    if (event.type === 'ping') return null;
+    if (event.type === 'ping') {
+      if (Number.isInteger(event.at)) stood = event.at;
+      return null;
+    }
     if (event.type === 'reset') {
       sync.resets += 1;
       return 'reset';
@@ -262,23 +268,26 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     if (position && event.epoch === position.epoch && event.seq <= position.seq) return null;
     sync.position = { epoch: event.epoch, seq: event.seq };
     sync.events += 1;
+    const missed = event.type === 'change' && event.seq <= stood ? { missed: true } : {};
     if (event.type === 'change') {
       remember(event.epoch, event.seq, Object.entries(event.hashes));
       const included = covered?.epoch === event.epoch && event.seq <= covered.seq; // 对账的快照已经含了：不再套一遍
       if (!included && (event.origin !== origin || Object.keys(event.changes).some((path) => doubted.has(path)))) {
-        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...(event.version === undefined ? {} : { version: event.version }) };
+        const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...missed, ...(event.version === undefined ? {} : { version: event.version }) };
         for (const listener of listeners) listener(change);
       }
     }
-    report(event);
+    report({ ...event, ...missed });
     return null;
   }
 
   // 连一次事件流，读到它结束、出错或收到 reset。回答 'reset' 或 null（流结束），出错时抛出。时序记进 sync.connections。
   async function listen() {
     const at = sync.position;
-    const query = at ? `?since=${at.seq}&epoch=${encodeURIComponent(at.epoch)}` : '';
+    const parts = [...(at ? [`since=${at.seq}`, `epoch=${encodeURIComponent(at.epoch)}`] : []), ...(view === null ? [] : [`view=${view}`])];
+    const query = parts.length > 0 ? `?${parts.join('&')}` : '';
     const abort = (current = new AbortController());
+    stood = -1;
     const trace = { start: Math.round(performance.now()), query, headers: null, status: null, chunks: [], count: 0, bytes: 0, end: null, reset: false, error: null };
     sync.connections.push(trace);
     if (sync.connections.length > TRACE_CONNECTIONS) sync.connections.shift();

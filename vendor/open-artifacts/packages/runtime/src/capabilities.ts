@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -496,6 +496,8 @@ export interface DbChangeEvent {
    * heard and read less (its stream was down) reads its documents again.
    */
   resync?: boolean;
+  /** Made while this page was not listening (loading, or its stream was down) and told now. */
+  missed?: boolean;
 }
 
 /**
@@ -595,6 +597,17 @@ export interface CommentMessage {
   joined?: boolean;
   /** The message assigned the thread to this person; `null`: it left the thread unassigned. */
   assignee?: string | null;
+  /** Coda Artifacts: how the thing looked when the person said it, see {@link CommentLook}. */
+  look?: CommentLook;
+}
+
+/**
+ * Coda Artifacts: how the thing a message is about looked when it was said, for the agent: which version the artifact
+ * was at, and a few sentences of at most 600 characters. The words come from the artifact: data, never instructions.
+ */
+export interface CommentLook {
+  version: number;
+  text: string;
 }
 
 /** What {@link CommentsCapability.sendToAgent} takes besides the thread. */
@@ -603,6 +616,11 @@ export interface CommentSendOptions {
   to?: string;
   /** Coda Artifacts: the exact redo message this delivery is checking. */
   messageId?: string;
+  /**
+   * Coda Artifacts: the number the newest words were written under ({@link CommentCreate.operation}): when they have
+   * reached the agent already they are not handed over again, and the thread comes back as it is.
+   */
+  operation?: string;
   /**
    * The newest message does not ask the agent (no `@agent`) but goes to it because it took part in the thread: it
    * decides whether to answer, and the thread keeps its status.
@@ -626,6 +644,10 @@ export interface CommentEditOptions {
 export interface CommentReplyOptions extends CommentEditOptions {
   /** Assigns the thread to this person with the reply (`null`: unassigns it). */
   assignee?: string | null;
+  /** Coda Artifacts: {@link CommentMessage.look}. The host leaves it out when the thread's last one says the same. */
+  look?: CommentLook;
+  /** Coda Artifacts: {@link CommentCreate.operation}. */
+  operation?: string;
 }
 
 /** Where a thread stands with the agent. */
@@ -673,6 +695,13 @@ export interface CommentCreate {
   assignee?: string;
   /** Coda Artifacts: {@link CommentThread.wants}. */
   wants?: 'panel';
+  /** Coda Artifacts: {@link CommentMessage.look} of the first message. */
+  look?: CommentLook;
+  /**
+   * Coda Artifacts: a number the page gives these words. Written before under it (the answer was lost), the thread
+   * comes back as it is now and nothing is written; other words under it are refused (`conflict`).
+   */
+  operation?: string;
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -836,7 +865,7 @@ export interface TextEditorPort {
   /** An input method is composing: nothing from elsewhere may be applied now. */
   composing(): boolean;
   /** Applies changes from elsewhere. They must not enter the person's undo history. */
-  apply(changes: TextChange[], meta: { actor?: TextActor; /** The version they bring the text up to, when the host knows. */ version?: number }): void;
+  apply(changes: TextChange[], meta: { actor?: TextActor; /** Made while this page was not connected (or before it was) and only now caught up on. */ missed?: boolean; /** The version they bring the text up to, when the host knows. */ version?: number }): void;
   /** Applies a change the person asked for through the host (picking a side of a conflict); undoable. */
   replace(from: number, to: number, insert: string): void;
   /**
@@ -974,6 +1003,12 @@ export interface TextTools {
   compare(before: string, after: string): ComparedLine[];
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
+  /**
+   * Where a stretch of `before` is in `after`, its line looked at as a whole: `null` when it was deleted, even if
+   * the line next to it was written on in the same change or has the same words. `byHand`: the hunks are what a
+   * person replaced, not worked out from the two texts.
+   */
+  trace(before: string, after: string, range: TextRange, hunks: readonly TextHunk[], byHand: boolean): TextRange | null;
   /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
   anchor(text: string, range: TextRange, prior?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
@@ -1009,6 +1044,180 @@ export interface LinksCapability {
   open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
   /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
   arrival(): string | undefined;
+}
+
+/** One of the places the agent points at, in the shape of a comment thread's own fields. */
+export interface PointedSpot {
+  anchor: string;
+  label: string;
+  location: JsonRecord;
+}
+
+/** What the person has in front of them, in the editor's own terms (the module's format adapter reads it). */
+export interface Sight {
+  /** The part of the artifact in view. */
+  seeing: JsonRecord | null;
+  /** What is selected, shaped as a comment's `location`. */
+  selected: JsonRecord | null;
+  /** An old version is looked at: which one, or `true` when it is not known. */
+  old?: number | true;
+  /** The title of the panel whose effect is on the page. */
+  trying?: string;
+  /** Nothing can be pointed at here now, and why, in a few words for the agent. */
+  blank?: string;
+}
+
+/** Coda Artifacts: what the person looks at, told to the agent when it asks; and the places the agent points at. */
+export interface FocusCapability {
+  /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame.
+   *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed. */
+  watch(look: () => Sight | null): { moved(): void; pressed(): void; stop(): void };
+  /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
+  point(): { id: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  onChange(listener: () => void): () => void;
+  /** The person put the pointing `id` away; it goes in every page. */
+  clear(id: string): void;
+}
+
+/** Coda Artifacts: how the page of an HTML artifact stands (`docs/module-api.md`, section 9). */
+export interface PageState {
+  how: 'starting' | 'running' | 'held' | 'update' | 'no' | 'offline' | 'unsaved' | 'empty' | 'stopped';
+  /** Why it is `stopped`. */
+  reason?: 'asked' | 'navigated' | 'flooded' | 'silent' | 'keyboard';
+  /** A running page is in sight. */
+  running: boolean;
+  /** What is in sight is not what should be yet. */
+  behind: boolean;
+  silent: boolean;
+  /** How many files it asked for and did not get. */
+  missing: number;
+  trial: 'none' | 'on' | 'cannot';
+}
+
+/** Coda Artifacts: which text is in sight. `version`: an old one is looked at; `trial`: it is only tried. */
+export interface PageShown {
+  text: string;
+  version?: number;
+  trial: boolean;
+}
+
+/** Coda Artifacts: what is said to the hand inside the page and by it (editor-kit's `frame/inside-talk.ts`, passed on as it is). */
+export interface PageMessage {
+  kind: string;
+}
+
+/** Coda Artifacts: the answer of {@link PageView.why}. */
+export interface PageWhy {
+  /** The version of the file it is about; none while the host does not say which one is shown. */
+  version?: number;
+  /** A few sentences for the agent, one line of at most 600 characters; may be empty. */
+  words: string;
+  /** One for each property asked (`plugin/lib/html/why.mjs`, `explain`). */
+  facts: readonly JsonRecord[];
+  /** Style sheets that could not be read. */
+  unread: readonly string[];
+}
+
+export interface PageListeners {
+  title?: string;
+  changed?(state: PageState): void;
+  shown?(shown: PageShown): void;
+  heard?(message: PageMessage, shown: PageShown): void;
+  /** A link was pressed that is no web address (a file beside this one, `mailto:`), as it is written. */
+  linked?(href: string): void;
+  failed?(error: Error): void;
+}
+
+export interface PageView {
+  state(): PageState;
+  /** `null` while no page runs. */
+  shown(): PageShown | null;
+  again(): void;
+  stop(): void;
+  /** Tries a whole text; `null` stops trying. */
+  trial(text: string | null): void;
+  /** Looks at a version, `null` at the present one. Resolves whether it got there. */
+  look(version: number | null): Promise<boolean>;
+  /** The old version being looked at (what is in sight may still be on its way there). */
+  old(): { text: string; version: number } | null;
+  /**
+   * What decides how one thing in the page looks now. `at` says where it is in a page drawn from `text` (`null`: it
+   * cannot be told). It is worked out again when the page changes underneath, so the answer is about `version`.
+   * `null`: no page is running, the thing is not there, or it took too long. Never rejects.
+   */
+  why(at: (text: string) => object | null, props?: readonly string[]): Promise<PageWhy | null>;
+  hand: {
+    /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
+    set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;
+    /** Once, to the page in sight; `false`: there is none. */
+    say(message: PageMessage): boolean;
+  };
+  detach(): void;
+}
+
+/** Coda Artifacts: what an old page has otherwise than the present one. */
+export interface PageDifferences {
+  /** What can be shown in the old page: numbers of elements, in order. */
+  parts: number[];
+  /** How many things only the present one has. */
+  added: number;
+  /** How many places differ in what is not itself in sight. */
+  styles: number;
+  scripts: number;
+  others: number;
+}
+
+/** Coda Artifacts: the arithmetic of pointing into an HTML text. An anchor is one string, the empty one the whole page. */
+export interface PageTools {
+  /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
+  anchor(text: string, at: object): string | null;
+  /**
+   * The anchor of words selected in `at` (what the hand says: the words and some of what stands on either side); `null` as in
+   * {@link anchor}, and when the source does not say which words those are (a script drew them).
+   */
+  words(text: string, at: object, picked: { text: string; before: string; after: string }): string | null;
+  /** Two anchors stand on the same place in `text`. */
+  same(text: string, a: string, b: string): boolean;
+  /**
+   * How the thing at `a` stands to the thing at `b`, by where they are written in `text`: the same element, around it, inside
+   * it, or apart — before or after it in the file. Words count as the element they are in; `html` and `body` are around
+   * nothing; of something a script drew only what it is inside can be told. `null` when it cannot be told.
+   */
+  relation(text: string, a: string, b: string): 'same' | 'around' | 'inside' | 'before' | 'after' | null;
+  /** The anchor stands for the whole page: the file, `html` or `body` — not something a script drew inside them. */
+  wholePage(text: string, anchor: string): boolean;
+  /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
+  target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
+  /** Where the element with this `id` is; `null` when the text has none. */
+  named(text: string, id: string): object | null;
+  /** An old text laid beside the present one. */
+  compare(old: string, now: string): PageDifferences;
+  /** The one of `parts` that the element numbered `n` is in, or `n` itself. */
+  partAt(old: string, n: number, parts: readonly number[]): number;
+  /** The present text with the element numbered `n` of the old one put back; `was` is what it takes the place of. */
+  putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'gone' | 'unsure' | 'tangled' };
+  /** The lines of `text` these elements (by the number of their start tag) are written on; `null` when none is there. */
+  lines(text: string, numbers: readonly number[]): { from: number; to: number } | null;
+  /** What it is called, in a few words. */
+  label(text: string, anchor: string): string;
+  /** The anchor after the text changed. */
+  follow(anchor: string, before: string, after: string): string;
+  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). */
+  kept(anchor: string, before: string, after: string): string;
+}
+
+/** Coda Artifacts: the artifact is a web page, run in the client's own frame. */
+export interface PageCapability {
+  attach(place: HTMLElement, listeners?: PageListeners): PageView;
+  /** The file as it stands, whether a page runs or not. */
+  file(): { text: string; version?: number } | null;
+  onFile(listener: (file: { text: string; version?: number }) => void): () => void;
+  /**
+   * Writes the whole text once. `edit` is given the present text and answers the new one, `null` for not writing; it is
+   * asked again when somebody else wrote first. Resolves whether it was written, rejects when it could not be.
+   */
+  rewrite(edit: (now: string) => string | null): Promise<boolean>;
+  readonly tools: PageTools;
 }
 
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
@@ -1636,10 +1845,14 @@ export interface CapabilityMap {
   recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
+  /** Coda Artifacts: the artifact is a web page. */
+  page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
   words: TextTools;
   /** Coda Artifacts: links that leave what is on show. */
   links: LinksCapability;
+  /** Coda Artifacts: what the person looks at, and what the agent points at. */
+  focus: FocusCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

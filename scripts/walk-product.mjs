@@ -83,7 +83,7 @@ export async function productHost({ browser, format, touch }) {
       floating: '.cc-dock-float',
       host: '.ca-chrome',
       content: '.wb-surface, .md-page',
-      marked: '.ca-chrome .cc-float, .ca-chrome .cc-block, .ca-chrome .cc-side, .ca-chrome .cc-probe, [data-comment-layer], [data-md-cards], [data-md-marks], [data-comment-target], [data-near-spot], [data-toast], [data-base-ui-portal], [data-ui], [data-pin], [data-layer], [data-block], [data-place], .wb-handle, .wb-turn-zone',
+      marked: '.ca-chrome .cc-float, .ca-chrome .cc-strip, .ca-chrome .cc-news, .ca-chrome .cc-block, .ca-chrome .cc-side, .ca-chrome .cc-probe, [data-comment-layer], [data-md-cards], [data-md-marks], [data-comment-target], [data-near-spot], [data-toast], [data-base-ui-portal], [data-ui], [data-pin], [data-layer], [data-block], [data-place], .wb-handle, .wb-turn-zone',
       frame: '.ca-chrome, .wb-root, .md-page, #root',
       item: '[data-wb-id], h1, h2, h3, p, li, td, .cm-line',
       fades: '.cc-tl, .cc-tr, .cc-plus',
@@ -134,7 +134,6 @@ export async function productHost({ browser, format, touch }) {
         long: () => ev(`(document.querySelector('.md-preview:not(.md-effect)').scrollTop = 0)`),
         middle: () => ev(`(document.querySelector('.md-preview:not(.md-effect)').scrollTop = 300)`),
       },
-      hide: `document.querySelector('.ca-chrome').classList.add('cc-away')`,
       async fingerprint() {
         // 等交出去的写落到文件里。
         for (let n = 0; n < 60; n += 1) {

@@ -7,8 +7,8 @@ import { Annotation, Facet, StateEffect, StateField, Transaction, type ChangeSet
 import type { TextActor, TextChange, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { Frozen, redo, redoDepth, undo, undoDepth, without } from './history.ts';
 
-/** 标在别处来的改动的事务上。 */
-export const Remote = Annotation.define<{ actor: TextActor }>();
+/** 标在别处来的改动的事务上。`missed`：没连上时错过、现在补来的。 */
+export const Remote = Annotation.define<{ actor: TextActor; missed: boolean }>();
 /**
  * 标在已经写进文件、当作人的一步套进来的改动上（采纳面板）：进撤销，不算新打的字。撤销会退掉它，所以它写进来的字在 {@link typed}
  * 里和人打的一样算：别处后来写的、挨着它的字套进来时同样要让开。
@@ -202,7 +202,7 @@ function written(own: readonly TextRange[], doc: Text, changes: readonly TextCha
 }
 
 /** 套上别处来的改动（按先后、不重叠）。往人打的字里写过字的那几行从此冻住，撤销、重做都不动（history.ts）。 */
-export function arriving(state: EditorState, incoming: readonly TextChange[], actor: TextActor): TransactionSpec {
+export function arriving(state: EditorState, incoming: readonly TextChange[], actor: TextActor, missed = false): TransactionSpec {
   const own = state.field(typed);
   const placed: TextChange[] = [];
   incoming.forEach((change, index) => {
@@ -214,7 +214,7 @@ export function arriving(state: EditorState, incoming: readonly TextChange[], ac
   // 分不出是谁写的，按别处的算：宁可少撤，不从别处写过的地方抽字。
   const mine = actor === 'person' && (state.facet(waits)?.open() ?? false);
   const frozen = mine ? [] : written(own, state.doc, placed);
-  return { changes: placed, annotations: [Remote.of({ actor }), Transaction.addToHistory.of(false), ...(frozen.length > 0 ? [Frozen.of(frozen)] : [])] };
+  return { changes: placed, annotations: [Remote.of({ actor, missed }), Transaction.addToHistory.of(false), ...(frozen.length > 0 ? [Frozen.of(frozen)] : [])] };
 }
 /** 冲突处留下选中的那份：是人的一次改动。 */
 export const keeping = (from: number, to: number, insert: string): TransactionSpec => ({ changes: { from, to, insert }, userEvent: 'input.resolve' });

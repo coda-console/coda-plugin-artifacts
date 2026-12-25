@@ -379,7 +379,7 @@ export class OpenPanel extends ProposalPanel<Adoption> {
   }
 
   /** The block has this panel drawn. */
-  drawn(): void {
+  inBlock(): void {
     if (!this.placed) this.place();
   }
 
@@ -579,7 +579,7 @@ export function setOpen(proposal: Proposal | null): void {
 let painted: string | null = null;
 export function setDrawn(id: string | null): void {
   painted = id;
-  if (id !== null && open?.proposal.id === id) open.drawn();
+  if (id !== null && open?.proposal.id === id) open.inBlock();
 }
 
 /* ------------------------------------------------------------------------ */

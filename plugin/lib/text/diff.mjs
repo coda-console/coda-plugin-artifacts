@@ -178,23 +178,28 @@ export function alike(one, other) {
   return (2 * common) / (a.length + b.length);
 }
 
-// 一段里哪行对哪行：一样的行最先，像的行其次，空行只在不碍事时对上。回答改动段（挨着的接成一段）。
-function align(a, b) {
+const near = (one, other) => {
+  const like = alike(one, other);
+  return like >= 0.5 ? like : 0;
+};
+
+// 一段里哪行对哪行：一样的行最先，像的行其次（`like`：有几分像，不像回答 0），空行只在不碍事时对上。回答改动段（挨着的接成一段）；
+// 对上的每一对另告诉 `pair`。
+function align(a, b, like = near, pair = () => {}) {
   const blank = (line) => line.trim() === '';
   const weigh = (i, j) => {
     if (blank(a[i]) || blank(b[j])) return a[i] === b[j] ? 0.1 : 0;
     if (a[i] === b[j]) return 2;
-    const like = alike(a[i], b[j]);
-    return like >= 0.5 ? like : 0;
+    return like(a[i], b[j]);
   };
   const width = b.length + 1;
   const best = new Float64Array((a.length + 1) * width);
   const pairs = new Float64Array(a.length * b.length);
   for (let i = a.length - 1; i >= 0; i -= 1) {
     for (let j = b.length - 1; j >= 0; j -= 1) {
-      const pair = weigh(i, j);
-      pairs[i * b.length + j] = pair;
-      best[i * width + j] = Math.max(best[(i + 1) * width + j], best[i * width + j + 1], pair > 0 ? pair + best[(i + 1) * width + j + 1] : 0);
+      const weight = weigh(i, j);
+      pairs[i * b.length + j] = weight;
+      best[i * width + j] = Math.max(best[(i + 1) * width + j], best[i * width + j + 1], weight > 0 ? weight + best[(i + 1) * width + j + 1] : 0);
     }
   }
   const out = [];
@@ -206,9 +211,10 @@ function align(a, b) {
   let i = 0;
   let j = 0;
   while (i < a.length || j < b.length) {
-    const pair = i < a.length && j < b.length ? pairs[i * b.length + j] : 0;
-    if (pair > 0 && best[i * width + j] === pair + best[(i + 1) * width + j + 1]) {
+    const weight = i < a.length && j < b.length ? pairs[i * b.length + j] : 0;
+    if (weight > 0 && best[i * width + j] === weight + best[(i + 1) * width + j + 1]) {
       if (a[i] !== b[j]) add(i, i + 1, j, j + 1);
+      pair(i, j);
       i += 1;
       j += 1;
     } else if (i < a.length && best[i * width + j] === best[(i + 1) * width + j]) {
@@ -222,19 +228,50 @@ function align(a, b) {
   return out;
 }
 
-/** 行一级的差异。空行到处都是，最短的差异常拿它当对齐的地方，把上一段对到下一段上：只隔着空行的几处改动，按哪行像哪行重新对一遍。 */
-export function lineDiff(a, b) {
-  const hunks = diff(a, b);
+// 只隔着空行的几处改动归成一组：[从第几处, 到第几处)。
+function groups(a, hunks) {
   const out = [];
   for (let k = 0; k < hunks.length;) {
     let end = k + 1;
     while (end < hunks.length && a.slice(hunks[end - 1].ae, hunks[end].as).every((line) => line.trim() === '')) end += 1;
-    const [first, last] = [hunks[k], hunks[end - 1]];
-    if (end - k === 1 || (last.ae - first.as) * (last.be - first.bs) > ALIGN) out.push(...hunks.slice(k, end));
-    else for (const hunk of align(a.slice(first.as, last.ae), b.slice(first.bs, last.be))) out.push({ as: hunk.as + first.as, ae: hunk.ae + first.as, bs: hunk.bs + first.bs, be: hunk.be + first.bs });
+    out.push([k, end]);
     k = end;
   }
   return out;
+}
+
+/** 行一级的差异。空行到处都是，最短的差异常拿它当对齐的地方，把上一段对到下一段上：只隔着空行的几处改动，按哪行像哪行重新对一遍。 */
+export function lineDiff(a, b) {
+  const hunks = diff(a, b);
+  const out = [];
+  for (const [k, end] of groups(a, hunks)) {
+    const [first, last] = [hunks[k], hunks[end - 1]];
+    if (end - k === 1 || (last.ae - first.as) * (last.be - first.bs) > ALIGN) out.push(...hunks.slice(k, end));
+    else for (const hunk of align(a.slice(first.as, last.ae), b.slice(first.bs, last.be))) out.push({ as: hunk.as + first.as, ae: hunk.ae + first.as, bs: hunk.bs + first.bs, be: hunk.be + first.bs });
+  }
+  return out;
+}
+
+/**
+ * 旧的每一项（行、句）成了新的哪一项：回答数组，没有着落的是 -1；先后不变，挪走的不算。`like`：两项有几分像（0–1），不像回答 0。
+ * 改动的一片太大、比不过来时回答 null。
+ */
+export function lineage(a, b, like) {
+  const to = new Array(a.length).fill(-1);
+  const hunks = diff(a, b);
+  let from = [0, 0];
+  const same = (end) => {
+    for (let [i, j] = from; i < end; i += 1, j += 1) to[i] = j;
+  };
+  for (const [k, end] of groups(a, hunks)) {
+    const [first, last] = [hunks[k], hunks[end - 1]];
+    same(first.as);
+    from = [last.ae, last.be];
+    if ((last.ae - first.as) * (last.be - first.bs) > ALIGN) return null;
+    align(a.slice(first.as, last.ae), b.slice(first.bs, last.be), like, (i, j) => (to[first.as + i] = first.bs + j));
+  }
+  same(a.length);
+  return to;
 }
 
 /**
@@ -287,6 +324,9 @@ function trimmed(before, after, { oldStart, oldEnd, newStart, newEnd }) {
   return { oldStart, oldEnd, newStart, newEnd };
 }
 
+/** 一段有一边超过这么多字就不再按词比，只去掉两头相同的：几百万字分一次词要一秒多。文档最多 2 MB，走不到；网页里挪动、删掉整个内嵌的库时才会。 */
+const HUGE = 2 * 1024 * 1024;
+
 /**
  * 两份文字之间改了哪些：[{ oldStart, oldEnd, newStart, newEnd }]（字符串下标，按先后、不重叠）。先按行，改了的行再按词。
  */
@@ -298,6 +338,11 @@ export function textHunks(before, after) {
   const atB = offsets(b);
   const out = [];
   for (const hunk of lineDiff(a, b)) {
+    const all = { oldStart: atA[hunk.as], oldEnd: atA[hunk.ae], newStart: atB[hunk.bs], newEnd: atB[hunk.be] };
+    if (Math.max(all.oldEnd - all.oldStart, all.newEnd - all.newStart) > HUGE) {
+      out.push(trimmed(before, after, all));
+      continue;
+    }
     const oa = tokens(a.slice(hunk.as, hunk.ae).join(''));
     const ob = tokens(b.slice(hunk.bs, hunk.be).join(''));
     const ta = offsets(oa);

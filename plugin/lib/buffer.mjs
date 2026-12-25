@@ -102,7 +102,7 @@ async function readWithKey(path, decode, twice = false) {
     await handle.close();
   }
 }
-const problemOf = (error, fallback) => ({ code: error.code === 'not_found' ? 'missing' : error instanceof BufferError ? error.code : fallback, message: error.message });
+const problemOf = (error, fallback) => ({ code: error.code === 'not_found' ? 'missing' : error instanceof BufferError ? error.code : fallback, message: error.message, ...(error.tooLarge ? { tooLarge: error.tooLarge } : {}) });
 
 function checkWrites(writes, format) {
   if (!Array.isArray(writes)) throw new BufferError('invalid', 'writes 应为数组');
@@ -213,7 +213,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.diskHash = hash; // 上次载入或自己写出的内容哈希
       this.dirty = new Set(); // 内存里改了、还没写回的路径
       this.writing = false; // 一次写回正在进行（待写的路径已挪到它的局部变量，改名成功或放弃前不算保存）
-      this.problem = null; // 文件读不了或写不了时的 { code, message }
+      this.problem = null; // 文件读不了或写不了时的 { code, message, tooLarge? }
       this.epoch = randomBytes(8).toString('hex');
       this.seq = 0;
       this.events = [];
@@ -918,11 +918,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           }
         }
         // 文本格式给了 diffText 的：改之后的大字符串存成和改之前的差异（blobs.mjs）。disk 行接在合并结果上（多半就是同一份）。
+        // 给了 splitText 的：大段内容切成块存，同样的块只有一份。
         let like;
         if (entry.type === DISK) like = { changes: Object.fromEntries(Object.keys(entry.changes).map((path) => [path, this.documents.get(path)])) };
         else if (entry.type === undefined && this.format.isPersisted(entry.path)) like = { after: entry.before };
-        const deltas = this.format.diffText && like ? { like, diff: this.format.diffText } : undefined;
-        lines.push({ ...(await store.encode({ at: new Date().toISOString(), file: this.id, ...entry, ...(note ? { note } : {}) }, deltas)), blobs: 1 });
+        const how = { ...(this.format.diffText && like ? { like, diff: this.format.diffText } : {}), ...(this.format.splitText ? { split: true } : {}) };
+        lines.push({ ...(await store.encode({ at: new Date().toISOString(), file: this.id, ...entry, ...(note ? { note } : {}) }, how)), blobs: 1 });
       }
       // 不止一行的追加每行带上它的编号和行数：只写进了一部分的整次不算（history.mjs）。
       const a = lines.length > 1 ? randomBytes(6).toString('hex') : null;
@@ -1447,7 +1448,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         parsed = this.format.parse(text);
       } catch (error) {
-        return this.setProblem({ code: error.code ?? 'bad_file', message: error.message });
+        return this.setProblem({ code: error.code ?? 'bad_file', message: error.message, ...(error.tooLarge ? { tooLarge: error.tooLarge } : {}) });
       }
       const theirs = parsed.documents;
       const changes = {};
@@ -1597,10 +1598,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       });
     }
 
-    // 事件流不带快照（docs/module-api.md 第 3 节）：先发一个 ping，让第一块很小；(since, epoch) 续得上就补发 since 之后的事件，
+    // 事件流不带快照（docs/module-api.md 第 3 节）：先发一个 ping，让第一块很小，带上现在的位置（at），视图据此分得出哪些是补发的；(since, epoch) 续得上就补发 since 之后的事件，
     // 续不上（没带位置、纪元不同、超出保留的事件）就发一条 reset（不占序号），视图据此经 /snapshot 重取快照、再从那里连。
     connect({ since, epoch }, client) {
-      client.send({ type: 'ping' });
+      client.send({ type: 'ping', at: this.seq });
       const replay = epoch === this.epoch && Number.isInteger(since) && since <= this.seq && since >= (this.events[0]?.seq ?? this.seq + 1) - 1;
       if (replay) for (const event of this.events) event.seq > since && client.send(event);
       else client.send({ type: 'reset', epoch: this.epoch, seq: this.seq });

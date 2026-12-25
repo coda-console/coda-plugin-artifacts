@@ -525,6 +525,20 @@ test('不确定而版本记录整个读不到：不拿采纳后的样子往上�
   assert.deepEqual(await now(), [MINE, 200, 400]);
 });
 
+test('点了采纳马上又拨：控件锁着，写进去的是点的那一档；写完再拨是新的一次', async (t) => {
+  const env = await adoptPage(t, { compute: GAP, elements: BOARD });
+  const view = await env.open();
+  await view.turn(2);
+  const going = view.adopt();
+  view.move({ times: 3 });
+  assert.deepEqual([view.state().busy, view.state().inputs], [true, { times: 2 }]);
+  await going;
+  await view.quiet();
+  assert.equal((await env.docs())['elements/b'].x, 400);
+  view.move({ times: 3 });
+  assert.deepEqual([view.state().inputs, view.state().dirty], [{ times: 3 }, true]);
+});
+
 for (const [commits, x] of [['written', 400], ['never', 200]]) {
   const went = commits === 'written' ? '写成了' : '没写成';
   test(`不确定（其实${went}）的时候接着改、撤销、重做：各步都在原来的位置`, async (t) => {
@@ -565,6 +579,30 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
       assert.deepEqual(await now(), [MINE, 400, 400]);
     }
   });
+
+  if (commits === 'never') {
+    test('不确定（其实没写成）弄清以后，重开面板时版本记录一时读不到：「没写进去」那句还在，读到了也还在，拨一下才收', async (t) => {
+      const { env, view, known } = await unsure(t, commits);
+      view.swap(null);
+      await known();
+      const lost = '刚才那次没写进去，可以再点「采纳」';
+      const release = env.hold(/\/(adoptions|operations\/[^/]+)$/, { before: true });
+      view.swap(false);
+      await waitFor(() => view.state().problem, '等不及了', 8000);
+      assert.match(view.state().problem, /还没读到/);
+      assert.equal(view.state().news, lost);
+      release();
+      await waitFor(() => view.state().problem === null && view.effect(), '读到了、算出来');
+      assert.equal(view.state().news, lost);
+      // 那句先说出来了，之后内容又变、效果重算：还在。
+      view.edit(change('c', { x: 950 }));
+      await view.quiet();
+      await waitFor(() => view.idle() && view.effect(), '照新内容算过');
+      assert.equal(view.state().news, lost);
+      view.move({ times: 3 });
+      assert.equal(view.state().news, null);
+    });
+  }
 
   test(`不确定（其实${went}）的时候又点一次采纳：只成一笔，一步退回`, async (t) => {
     const { view, now, outage, known } = await unsure(t, commits);
