@@ -137,7 +137,7 @@ function checks(SKIN) {
     $('slide').style.transform = 'translateX(200px)';
     for (let i = 0; i < 20; i += 1) { await frames(1); await wait(0); same(`滑着的第 ${i} 帧`); }
     await wait(500); same('滑完了');
-    document.documentElement.style.zoom = 1.2; await wait(300); same('整页放大'); document.documentElement.style.zoom = ''; await wait(300); same('缩回来');
+    document.documentElement.style.zoom = 1.2; await wait(600); same('整页放大'); document.documentElement.style.zoom = ''; await wait(600); same('缩回来'); // WebKit 里滑过去的那个会跟着再滑一次，0.4 秒
     $('fixed').style.bottom = '200px'; await frames(2); same('固定的换了地方');
     document.adoptedStyleSheets = [Object.assign(new CSSStyleSheet(), {})]; document.adoptedStyleSheets[0].replaceSync('#title{margin-top:90px}'); await wait(450); same('没有动静的改动'); document.adoptedStyleSheets = [];
     const [parent, next, el] = [$('lead').parentNode, $('lead').nextSibling, $('lead')];
@@ -287,8 +287,11 @@ function checks(SKIN) {
     heard.length = 0; says.length = 0;
     tell({ kind: 'point', on: true });
     await act({ type: 'pan', x: 700, y: 400, by: 200 });
-    await wait(200);
+    const from = clock();
+    await until(() => scrollY >= 100, 3000);
+    const took = Math.round(clock() - from);
     if (scrollY < 100) fail('指着的时候滑不动', scrollY);
+    for (let last = -1; last !== scrollY; await wait(150)) last = scrollY; // 惯性停下来
     if (heardOf('pointed').length > 0 || heard.length > 0) fail('滑一下不算指中，网页也收不到', says, heard);
     tell({ kind: 'point', on: false });
     for (const [press, want] of [['buytext', 'buy'], ['link', 'link'], ['zoomed', 'zoomed']]) {
@@ -302,7 +305,7 @@ function checks(SKIN) {
     const at2 = box(buy);
     await act({ type: 'click', x: at2.x + 5, y: at2.y + 5 }); await until(() => heard.some(([type]) => type === 'click'));
     if (!heard.some(([type, , id]) => type === 'click' && id === 'buy')) fail('放手以后照常', heard);
-    return '';
+    return `滑动过了 ${took} 毫秒看见`;
   };
 
   all['标记点得到'] = async (fail) => {
