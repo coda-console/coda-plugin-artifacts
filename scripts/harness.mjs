@@ -2866,8 +2866,8 @@ try {
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
   // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
   const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
-  // 这几份用到才载入（面板只拨几个控件时按行、按元素归属），没载入不算缺。
-  const ON_DEMAND = ['proposal/reach', 'text/diff', 'text/origin'].map((name) => `/view/lib/${name}.mjs`);
+  // 这几份用到才载入（面板只拨几个控件时按行、按元素归属；点链接换到一篇文档时的文档那几份），没载入不算缺。
+  const ON_DEMAND = ['proposal/reach', 'proposal/kits/markdown', ...['anchor', 'compare', 'diff', 'fuzzy', 'marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({
