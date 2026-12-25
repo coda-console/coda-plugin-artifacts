@@ -19,7 +19,8 @@
  *
  * 网页的脚本和它在同一个全局里，名字、原型上的东西都能换成自己的。拿到口子，或拿到这里挂的那几个函数，就能冒充人点了链接，所以：
  * - 整段是严格模式：`函数.caller`、`arguments` 和报错的调用栈都够不到这里的函数和 `this`；
- * - 口子上来的话用启动时记下的取值函数读，读出来的去掉原型：网页写的代码不会在口子的事件正响着（`window.event` 就是它）时被叫到；
+ * - 口子上来的话用启动时记下的取值函数读，读出来的去掉原型：缺了哪一样也不会问到网页写在 `Object.prototype` 上的；
+ * - 口子的回调里只回心跳、记进出。会碰到网页的代码、会改页面的都等回调完了再做：`window.event` 在回调里、连同它后面的微任务里都是口子的事件；
  * - 存着监听的 `hung`、`listeners` 只按下标走，不叫数组自带的方法。
  * 换了只会让这里自己看错（按了哪个键、是不是链接）、碰不到口子的，不管：那些事都还要人真的动手，网页本来就能把链接放到人要点的地方。
  */
@@ -69,10 +70,12 @@ export function bootScript({ gift, hand }: BootOptions = {}): string {
   return `(function(){'use strict';
 ${hand ? 'var hear=function(){};' : ''}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
 if(typeof given!=='object'||!given)given={};
-var apply=Reflect.apply,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get,bare=Object.setPrototypeOf,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
+var apply=Reflect.apply,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get,bare=Object.setPrototypeOf,later=setTimeout,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
 function tell(message){try{apply(send,port,[message]);}catch(e){}}
 var keys=given.keys===true,entered=!keys,hold=Event.prototype.preventDefault,halt=Event.prototype.stopImmediatePropagation;
-port.onmessage=function(event){var data=apply(read,event,[]);if(!data)return;bare(data,null);if(typeof data.ping==='number'){if(data.ping>=0||here())tell({kind:'echo',n:data.ping});}else if(keys&&typeof data.enter==='boolean')entered=data.enter;${hand ? "else if('inside' in data)hear(data.inside);" : ''}};
+// 这里头不能叫到网页的代码，也不能改页面：回调一完浏览器先跑微任务，那时 window.event 还是口子的事件。心跳、进出当场办，别的都等出去了再说。
+port.onmessage=function(event){var data=apply(read,event,[]);if(!data)return;bare(data,null);if(data.ping>=0)tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=!keys||data.enter;else later(function(){told(data);},0);};
+function told(data){if(typeof data.ping==='number'){if(here())tell({kind:'echo',n:data.ping});}${hand ? "else if('inside' in data)hear(data.inside);" : ''}}
 parent.postMessage({boardEmbed:'port',n:given.n},'*',[channel.port2]);
 // 挂在页面上的都经 on 记一份：网页载入完又 document.open、document.write 会把它们全清掉，清了就当场挂回来，赶在新写进来的脚本之前。
 var listen=addEventListener,hung=[];function on(type,hear,capture){hung.push([type,hear,capture]);apply(listen,window,[type,hear,capture]);}

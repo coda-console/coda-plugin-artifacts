@@ -138,11 +138,11 @@ async function setup(t, compute = GAP) {
         link.take({ type: 'snapshot', ...snapshot });
       },
       times: () => state().inputs.times,
-      /** 拨到几倍，等算完。 */
-      async turn(times) {
+      /** 拨到几倍，等算完。`patient` 给假：采纳之前的样子读不到就不等了（用例自己扣着不给读）。 */
+      async turn(times, { patient = true } = {}) {
         panel.open.touch(['times']); // 和界面一样：拨到的正是现在停的地方，也算拨过
         panel.open.set({ times });
-        await waitFor(() => !panel.open.running, '算完');
+        await waitFor(() => !panel.open.running && !(patient && panel.open.late), '算完'); // late：还没读到，读到了自己再算
       },
       /** 画着的效果会写的：路径 → 横坐标。 */
       effect: () => Object.fromEntries(Object.entries(panel.open.shown?.changes ?? {}).map(([path, data]) => [path, data?.x])),
@@ -489,7 +489,7 @@ for (const part of ['/history/', '/operations/', '/adoptions']) {
     await view.adopt();
     const recover = net.fail(part);
     view = await open();
-    await view.turn(3);
+    await view.turn(3, { patient: false });
     assert.deepEqual([view.effect(), view.state().ready], [{}, false]);
     assert.match(view.state().problem, /还没读到/);
     recover();

@@ -267,11 +267,15 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
           return same && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
         }, '停下来', 8000);
       },
-      /** 拨到 `times`，等算完。和界面一样先记下拨过它：拨到的正是现在停的地方，也算拨过。 */
-      async turn(times) {
+      /**
+       * 拨到 `times`，等算完。和界面一样先记下拨过它：拨到的正是现在停的地方，也算拨过。
+       * 机器忙时「采纳之前的样子」一时读不到，面板先不画、读到了自己再算（late）：那还不算完，这时点「采纳」没有东西可交。
+       * `patient` 给假：读不到就不等了（网络正扣着，等不来），画没画出来调用的人自己看。
+       */
+      async turn(times, { patient = true } = {}) {
         panel.open.touch(['times']);
         panel.open.set({ times });
-        await waitFor(() => !panel.open.running, '算完');
+        await waitFor(() => !panel.open.running && !(patient && panel.open.late), '算完');
       },
       adopt: () => panel.open.adopt(),
       /** 和界面拨控件一样：记下拨过哪几个，再改取值。 */
