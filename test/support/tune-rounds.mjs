@@ -7,7 +7,7 @@
 import { waitFor } from './mock-coda.mjs';
 import { computeOf, parse, places, tuneModel, write } from './tune-model.mjs';
 import { rng, roundsCli, runRounds } from './rounds.mjs';
-import { tunePage } from './tune-page.mjs';
+import { format, tunePage } from './tune-page.mjs';
 
 /** 跑一轮；回答 { problems, log, tags }。 */
 export async function round(t, seed) {
@@ -38,11 +38,13 @@ export async function round(t, seed) {
     }
     return env.stored();
   };
+  /** 机器忙时「采纳之前的样子」一时读不到，面板先收起效果、读到了自己再算：这不是结果，接着等。 */
+  const retrying = () => page.panel.state().problem === format.words.unread;
   /** 动控件，等这一次算完画出来。`changes`：这一下该有改动，要等到能采纳（只看画过一笔不够，清掉旧效果也算一笔）。 */
   const turn = async (times, changes = false) => {
     const before = page.draws();
     page.panel.set({ times });
-    await waitFor(() => page.draws() > before && (page.panel.state().ready || (!changes && page.effect() === null)), '效果算出来').catch(() => problems.push(`没算出来：${page.panel.state().problem}`));
+    await waitFor(() => page.draws() > before && !retrying() && (page.panel.state().ready || (!changes && page.effect() === null)), '效果算出来').catch(() => problems.push(`没算出来：${page.panel.state().problem}`));
   };
   const adopt = async () => {
     await page.panel.adopt();
@@ -207,7 +209,7 @@ export async function round(t, seed) {
   const want = of(world.start());
   await turn(times);
   const is = () => page.effect() ?? page.value();
-  await waitFor(() => is() === want, '再调').catch(() => {});
+  await waitFor(() => !retrying() && is() === want, '再调').catch(() => {});
   // 说不准的（挪过段落、别人又改过，改的是一模一样的两份之一）：几种结果都算对。
   if (is() !== want && world.right(is(), of)) return { problems, log, tags: tags.add('说不准') };
   if (world.earlier()) return { problems, log, tags: tags.add('站回更早的') };

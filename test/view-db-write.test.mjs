@@ -1194,10 +1194,12 @@ test('两个会话各开一页：各补各的；别页带着的旧底子早就�
   const two = await d.open('s2'); // 载入时看到甲还没交上的那一条
   await recovered(two, 0);
   await one.live.flush(); // 甲的交上了
+  d.net.hold = () => 'lost'; // 乙这一批送不到：机器忙时它会赶在页面没了之前自己交上，就没有要补的了
   two.type('e4', { text: '乙改的' });
   await waitFor(() => d.client.entries().length === 2, '乙存的时候原样带着甲的');
   one.die();
   two.die();
+  d.net.hold = null;
   await d.agent('e3', { text: '助手后来改的' });
   const [first, second] = [await d.open('s1'), await d.open('s2')];
   await recovered(first);
