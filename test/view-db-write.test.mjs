@@ -1,6 +1,8 @@
 // 视图的 db 能力接真实的缓冲层（接法见 support/view-db.mjs）：写入带 ifMatch 和冲突、回执丢了重发同一批（写入编号）；
 // 写入的时限（每次请求、一批的总时限，过了就停手交给编辑器重试）；读快照的时限。
 import assert from 'node:assert/strict';
+import { copyFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
@@ -9,7 +11,7 @@ import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
 import { createLiveStore } from '../vendor/open-artifacts/packages/live-store/src/engine.ts';
 import { slot } from './support/kept.mjs';
-import { readOps, setup, waitFor } from './support/mock-coda.mjs';
+import { readOps, setup, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { start, textOf, within, docOf } from './support/view-db.mjs';
 
@@ -367,12 +369,12 @@ async function desk(t) {
   return {
     net, client, id,
     /** 一页：`session` 的会话。die() 是页面被换掉，之后它什么都做不了。 */
-    async open(session = 's1', { limitMs = 2000, attemptMs = 300, ...timing } = {}) {
+    async open(session = 's1', { limitMs = 2000, attemptMs = 300, id: file = id, ...timing } = {}) {
       const { unsent, told, coda } = client.page();
-      unsent.opened(id, { session, path: 'board.board.json' });
+      unsent.opened(file, session);
       const reported = [];
       starting = true;
-      const db = await connectDb({ id, session, report: (event) => reported.push(event), unsent, attemptMs, limitMs, ...timing }).finally(() => {
+      const db = await connectDb({ id: file, session, report: (event) => reported.push(event), unsent, attemptMs, limitMs, ...timing }).finally(() => {
         starting = false;
       });
       const live = createLiveStore({ transport: db.capability, codec, initial: {} });
@@ -406,8 +408,15 @@ async function desk(t) {
       load();
       await env.buffer.open({ session: 's1', path: 'board.board.json' });
     },
+    /** 会话 s1 换到另一个工作目录，那里有一份内容一样、名字也一样的白板。回答它的文件编号。 */
+    async move() {
+      const there = await tempDir('coda-artifacts-ws-');
+      await copyFile(env.file, join(there, 'board.board.json'));
+      env.mock.threads.s1 = workspaceOf(there);
+      return (await env.buffer.open({ session: 's1', path: 'board.board.json' })).id;
+    },
     ops: () => readOps(env.state, id),
-    now: (name) => docOf(env.buffer, id, `elements/${name}`),
+    now: (name, file = id) => docOf(env.buffer, file, `elements/${name}`),
     version: async () => (await env.buffer.snapshot(id)).version,
     agent: (name, patch) => env.buffer.write(id, [{ op: 'update', path: `elements/${name}`, patch }], { actor: 'agent' }),
     drop: (name) => env.buffer.write(id, [{ op: 'delete', path: `elements/${name}` }], { actor: 'agent' }),
@@ -416,6 +425,19 @@ async function desk(t) {
 /** 等这一页把上次留下的都补交完。 */
 const recovered = (page, count = 1) => waitFor(() => page.told.length >= count, '补交完');
 const NOTE = { type: 'text', x: 0, y: 900, text: '刚写的' };
+
+test('同一个会话换了工作目录：没交上的不补到那边同名的白板里；回到原来那份才补', { timeout: 20_000 }, async (t) => {
+  const d = await leftBehind(t);
+  const there = await d.move();
+  assert.notEqual(there, d.id);
+  const before = await d.now('e3', there);
+  const other = await d.open('s1', { id: there });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual([await d.now('e3', there), other.told, d.client.entries().length], [before, [], 1]);
+  other.die();
+  await recovered(await d.open('s1'));
+  assert.deepEqual([(await d.now('e3')).text, await d.now('e3', there), d.client.kept], ['人改的', before, null]);
+});
 
 test('攒着还没发，页面就没了：下次打开补上，别人看得到；补上后不再留着', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);

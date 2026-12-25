@@ -1280,7 +1280,8 @@ check('recent-late', '名字那一层开着、「最近改过的」的回答这�
 
 check('leave-kept', '选了放弃的改动不会又补回来；换过去第二次打开失败，退回原来的文件，以前没补完的照样补', async () => {
   const name = await open('第一段\n\n第二段\n', { name: 'leave-kept.md' });
-  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.path === ${JSON.stringify(name)})`); // 前面的步骤留下的不算
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.file === '${id}')`); // 前面的步骤留下的不算
   await writeFile(at('leave-other.md'), '另一份\n');
   // 断着网打的字，选放弃：底当场清掉；网好了、再打开，都没有这几个字。
   await caret('第一段');
@@ -1339,7 +1340,8 @@ check('leave-kept', '选了放弃的改动不会又补回来；换过去第二�
 check('leave-recent', '有没存下的字时从「最近改过的」换到另一份：打得开以后写明在存；点「放弃改动，照样换」当场换过去，丢掉的字不补回来', async () => {
   const other = await open('另一份的正文\n', { name: 'leave-recent-other.md', editing: false }); // 打开过才进「最近改过的」
   const name = await open('原来的正文\n', { name: 'leave-recent.md' });
-  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.path === ${JSON.stringify(name)}).length`);
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.file === '${id}').length`);
   const bar = () => ev(`document.getElementById('ca-leave').hidden ? '' : document.querySelector('.ca-leave-text').textContent`);
   await caret('原来的正文');
   hold('/write', { before: true });

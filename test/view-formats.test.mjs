@@ -16,7 +16,7 @@ import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
 import { slot } from './support/kept.mjs';
-import { PLUGIN, setup } from './support/mock-coda.mjs';
+import { PLUGIN, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 test('每份说明都有对应的适配器：名字、扩展名、文字的路径一致，编辑器的入口页在；不认得的没有', async () => {
@@ -75,7 +75,7 @@ async function start(t, { content = DOC, timing = {}, writeDelayMs = 5, client =
     status.take(event);
   };
   const page = client.page();
-  page.unsent.opened(id, { session: 's1', path: 'a.md' });
+  page.unsent.opened(id, 's1');
   const text = connectText({ id, session: 's1', path: TEXT_PATH, report, unsent: page.unsent, timing: { idleMs: 10, maxMs: 50, retryMs: 10, ...timing } });
   const take = (event) => {
     status.take(event);
@@ -379,10 +379,10 @@ test('放弃的期限到了：不再重试', async (t) => {
 });
 
 /** 同一台设备上又载入一页，打开同一份文档：`session` 的会话。回答补交的结果。 */
-async function reopen(env, session = 's1') {
+async function reopen(env, session = 's1', id = env.id) {
   const page = env.client.page();
-  page.unsent.opened(env.id, { session, path: 'a.md' });
-  const text = connectText({ id: env.id, session, path: TEXT_PATH, report: () => {}, unsent: page.unsent });
+  page.unsent.opened(id, session);
+  const text = connectText({ id, session, path: TEXT_PATH, report: () => {}, unsent: page.unsent });
   await new Promise((resolve) => setTimeout(resolve, 100));
   text.close();
   return page.told;
@@ -393,7 +393,7 @@ test('刚打的字在客户端留一份底：一改就存，只有打的字；�
   t.after(() => env.binding.detach()); // 那一页早就没了：停掉它
   env.edit('第一段', '第一段（我）');
   const [entry] = env.client.entries();
-  assert.deepEqual([entry.session, entry.path, entry.steps.map(({ changes }) => changes.map(({ insert }) => insert))], ['s1', 'a.md', [['（我）']]]);
+  assert.deepEqual([entry.session, entry.file, entry.steps.map(({ changes }) => changes.map(({ insert }) => insert))], ['s1', env.id, [['（我）']]]);
   assert.ok(!JSON.stringify(env.client.kept).includes('第二段'), '没改的字不在');
   await env.agent('第二段', '第二段（助手）');
   await env.restart();
@@ -402,6 +402,22 @@ test('刚打的字在客户端留一份底：一改就存，只有打的字；�
   assert.equal(await env.now(), DOC.replace('第二段', '第二段（助手）'));
   assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
   assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）').replace('第二段', '第二段（助手）'));
+  assert.equal(env.client.kept, null);
+});
+
+test('同一个会话换了工作目录：没交上的不补到那边同名的文档里；回到原来那份才补', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 20 } });
+  t.after(() => env.binding.detach()); // 那一页早就没了：停掉它
+  env.edit('第一段', '第一段（我）');
+  const there = await tempDir('coda-artifacts-ws-');
+  await writeFile(join(there, 'a.md'), DOC);
+  env.mock.threads.s1 = workspaceOf(there);
+  const { id } = await env.buffer.open({ session: 's1', path: 'a.md' });
+  assert.notEqual(id, env.id);
+  assert.deepEqual(await reopen(env, 's1', id), []);
+  assert.equal((await env.buffer.snapshot(id)).documents[0].data.text, DOC);
+  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）'));
   assert.equal(env.client.kept, null);
 });
 

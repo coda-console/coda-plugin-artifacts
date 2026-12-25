@@ -155,7 +155,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
         try {
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
-          unsent.opened(meta.id, { session, path: meta.path }); // 上次没交上的改动按会话和路径找
+          unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
           }));
