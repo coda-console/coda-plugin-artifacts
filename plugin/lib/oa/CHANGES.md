@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：网页滚到头了，最底下的几个字也不被留话框盖着
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx` | `reveal` 可以回答滚好没有；多一个可选的 `lift`：滚完再量一次还差多少，卡片变矮了、键盘收了是富余多少。没给 `lift` 的（文档）照旧。 |
+| `html-editor/src/page.ts`、`chrome/point.ts`、`styles.css` | `lift()` 把装网页的那一层整个往上挪，网页自己不知道；`box()` 说它在哪，正在挪的那一会儿照挪完的算。 |
+| `html-editor/src/remarks.ts`、`RemarksView.tsx` | 网页滚到头还被盖着的，差多少挪多少；放下、换了一处、那一处没了、看旧版本、转屏都挪回去。 |
+| `editor-kit/src/frame/inside.ts` | 滚过去以后先报各处现在在哪，再说滚好了。 |
+
 ## 2026-12-26：Mac 上开始用网页就告诉外框，在指的时候左上、右上让开
 
 外框改成整套一起收（见它自己那一节）。网页在框里，往下滚、点进输入框、按 ⌘\ 外框都看不见，由框里的手说、编辑器转告。
