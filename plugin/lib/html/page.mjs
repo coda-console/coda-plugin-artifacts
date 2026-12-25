@@ -34,7 +34,7 @@ function read(text) {
     const tag = at?.startTag ?? at; // 自己就是整个元素的（<br>）没有 startTag
     if (!tag || starts.has(tag.startOffset)) return null;
     const one = {
-      n: 0, tag: node.tagName, start: tag.startOffset, tagEnd: tag.endOffset, end: at.endOffset,
+      n: 0, k: elements.length, tag: node.tagName, start: tag.startOffset, tagEnd: tag.endOffset, end: at.endOffset,
       endTag: at.endTag ? { start: at.endTag.startOffset, end: at.endTag.endOffset } : null,
       parent, attrs: node.attrs.map(({ prefix, name, value }) => [prefix ? `${prefix}:${name}` : name, value]), words: '', hash: '', kids: [],
     };
@@ -81,6 +81,7 @@ function read(text) {
     outer.parts.push(`<${hash}`);
     if (!HIDDEN.has(node.tagName) && outer.words.length < WORDS) outer.words += top.words.slice(0, 4 * WORDS);
   }
+  const tree = [...elements]; // 树上的先后：表格里放不下的标签会被挪到表格外面，和源码的先后不一样
   elements.sort((a, b) => a.start - b.start).forEach((one, n) => { one.n = n; });
   const byHash = new Map();
   const byTag = new Map();
@@ -91,15 +92,24 @@ function read(text) {
     const id = idOf(one);
     if (id) ids.set(id, (ids.get(id) ?? 0) + 1);
   }
+  // 字的开头、结尾各一小截 → 哪些元素：找长得像的不用一个个比。
+  const edges = new Map();
+  for (const one of elements) for (const key of edgesOf(one)) (edges.get(key) ?? edges.set(key, []).get(key)).push(one);
   const rows = [0];
   for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) rows.push(at + 1);
-  return { text, elements, starts, byHash, byTag, ids, rows };
+  return { text, elements, tree, starts, byHash, byTag, ids, edges, rows };
 }
 
+const EDGE = 12;
+/** 一个元素的字的开头、结尾各 12 个（不算空白），带着是哪一头；不到 12 个的没有。 */
+export function edgesOf(one) {
+  const bare = one.words.replace(/\s+/g, '');
+  return bare.length < EDGE ? [] : [`<${bare.slice(0, EDGE)}`, `>${bare.slice(-EDGE)}`];
+}
 export const idOf = (one) => one.attrs.find(([name]) => name === 'id')?.[1] || null;
 
 const kept = new Map(); // 文字 → 解析结果，最近用过的在后面
-/** 这份文字的解析结果：{ text, elements: [{ n, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash }], starts, byHash, byTag, ids }。 */
+/** 这份文字的解析结果：{ text, elements: [{ n, k（在 tree 里的下标）, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash }], tree（同一批元素，按树上的先后）, starts, byHash, byTag, ids, edges }。 */
 export function pageOf(text) {
   const page = kept.get(text) ?? read(text);
   kept.delete(text);

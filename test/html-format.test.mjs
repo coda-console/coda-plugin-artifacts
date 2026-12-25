@@ -8,6 +8,8 @@ import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
 import { anchorAround, anchorOf, findAnchor, followAnchor } from '../plugin/lib/html/anchor.mjs';
 import { headings, pageOf } from '../plugin/lib/html/page.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { applyEdits } from '../plugin/lib/text/edits.mjs';
+import { random } from './support/random.mjs';
 
 const card = (title, body) => `    <article class="card">\n      <h3>${title}</h3>\n      <p>${body}</p>\n      <button class="btn">了解</button>\n    </article>\n`;
 const pageWith = (...cards) => `<!doctype html>\n<html lang="zh">\n<head>\n  <title>定价方案</title>\n  <style>.card { padding: 8px } /* <h1>假的</h1> */</style>\n</head>\n<body>\n  <h1>选一个方案</h1>\n  <div class="cards">\n${cards.join('')}  </div>\n  <a class="cta" href="#buy">立即购买</a>\n  <div id="app"></div>\n  <script>app.innerHTML = '<h2>假的</h2>'; const rows = ['季度报表'];</script>\n</body>\n</html>\n`;
@@ -105,6 +107,59 @@ test('一字不差的几张卡片删掉第一张：知道删的是哪一段，�
   const [first, second] = [1, 2].map((n) => followAnchor(anchorAt(page, '<article', n), page, fewer, spans));
   assert.deepEqual([second.sure, second.element.start], ['exact', fewer.indexOf('<article')]);
   assert.notEqual(first.sure, 'exact');
+});
+
+test('两个格子、两张卡片对调了里面的字：分不清是改了字还是换了位置，不说准', () => {
+  for (const [a, b] of [['12', '34'], ['这一段字够长，全文只有一份。', '另一段字也够长，也只有一份。']]) {
+    const row = (x, y) => `<table><tr><td>${x}</td><td>${y}</td></tr></table>`;
+    const { text, spans } = applyEdits(row(a, b), [{ old: a, new: b }, { old: b, new: a }]);
+    assert.equal(text, row(b, a));
+    for (const times of [1, 2]) assert.notEqual(followAnchor(anchorAt(row(a, b), '<td', times), row(a, b), text, spans).sure, 'exact');
+  }
+  const rows = (x, y) => `<table><tr><td>${x}</td><td>无</td></tr><tr><td>${y}</td><td>无</td></tr></table>`; // 对调的是外面那一行，里面这格的字一样
+  const { text, spans } = applyEdits(rows('甲', '乙'), [{ old: '甲', new: '乙' }, { old: '乙', new: '甲' }]);
+  assert.notEqual(followAnchor(anchorAt(rows('甲', '乙'), '<td', 2), rows('甲', '乙'), text, spans).sure, 'exact');
+});
+
+test('抄一份、再改原来那份：没改的那份和它一字不差，也只说是推的', () => {
+  const copied = pageWith(card('团队版（推荐）', '十个人以内，共用一份账单。'), THREE[1], THREE[2]);
+  const page = pageWith(THREE[1], THREE[2]);
+  for (const tag of ['<article', '<h3', '<p', '<button']) assert.notEqual(findAnchor(copied, anchorAt(page, tag)).sure, 'exact', tag);
+  assert.equal(findAnchor(pageWith(THREE[0], THREE[1], THREE[2]), anchorAt(page, '<article')).sure, 'exact', '新加一张不像的不碍事');
+});
+
+test('applyEdits 回答的 spans：照它把旧文字里那几段换掉，正好是新文字；CRLF、好几条、挨着的都对', () => {
+  const rng = random(7);
+  for (let round = 0; round < 300; round += 1) {
+    const lines = Array.from({ length: 12 }, (_, n) => `<p>第 ${n} 行 ${rng.int(1000)}</p>`);
+    const text = lines.join(round % 2 ? '\r\n' : '\n');
+    const picked = lines.filter(() => rng.next() < 0.4);
+    if (picked.length === 0) continue;
+    const edits = picked.map((old) => ({ old, new: ['', '<b>短</b>', `${old}\n<i>多一行</i>`][rng.int(3)] })).sort(() => rng.next() - 0.5);
+    const done = applyEdits(text, edits);
+    assert.equal(done.ok, true);
+    assert.equal(done.spans.length, edits.length);
+    let [out, at] = ['', 0];
+    for (const span of done.spans) {
+      assert.ok(span.oldStart >= at, '从前到后，不重叠');
+      out += text.slice(at, span.oldStart);
+      assert.equal(out.length, span.newStart);
+      out += done.text.slice(span.newStart, span.newEnd);
+      at = span.oldEnd;
+    }
+    assert.equal(out + text.slice(at), done.text);
+  }
+});
+
+test('表格里插了放不下的标签（解析时挪到表格外面）：里面一样的格子不会数错一个', () => {
+  const page = `<p>前面</p><table><tr>${'<td>一样</td>'.repeat(6)}<td>这一格的字够长，全文独一份</td></tr></table>`;
+  const at = page.indexOf('<td>') + 2 * '<td>一样</td>'.length;
+  const next = `${page.slice(0, at)}<div><b>放不下</b></div>${page.slice(at)}`;
+  for (let times = 1; times <= 6; times += 1) {
+    const found = findAnchor(next, anchorAt(page, '<td', times));
+    const want = pageOf(next).byTag.get('td')[times - 1];
+    assert.ok(found.sure !== 'exact' || found.element === want, `第 ${times} 格`);
+  }
 });
 
 test('改了自己：字、属性、标签都还像的是推的；内容全换掉、整个删掉的是没了，不挂到隔壁', () => {

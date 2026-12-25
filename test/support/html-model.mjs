@@ -113,7 +113,7 @@ export function all(page) {
 
 const FREE = new Set(['body', 'section', 'div', 'article']); // 里面放什么块都行的
 /**
- * 随机改一处。回答 { name, copies: [[原来的记号, 抄出来的记号, 整块抄的那一块的记号]…], parent（改动都在它里面，给只换一段的改法用） }；这次没改成回答 null。
+ * 随机改一处。回答 { name, copies: [[原来的记号, 抄出来的记号, 整块抄的那一块的记号]…], parent（改动都在它里面，给只换一段的改法用）, moved?（对调的两个、或搬走的一个：给分两段换的改法用） }；这次没改成回答 null。
  * `root`：body；只在它里面改。
  */
 export function change(model, name) {
@@ -158,7 +158,7 @@ export function change(model, name) {
     if (write(a).text === write(b).text) return null; // 一字不差的两个对调：文件没变，不是改动
     const [i, j] = [parent.kids.indexOf(a), parent.kids.indexOf(b)];
     [parent.kids[i], parent.kids[j]] = [b, a];
-    return done(parent);
+    return { ...done(parent), moved: [a.mark, b.mark] };
   }
   if (blocks.length === 0) return null;
   if (name === 'move') {
@@ -167,7 +167,7 @@ export function change(model, name) {
     const home = pick(homes.filter((one) => !own.has(one)));
     parent.kids.splice(parent.kids.indexOf(node), 1);
     home.kids.splice(int(spot(home) + 1), 0, node);
-    return done(root);
+    return { ...done(root), moved: [node.mark] };
   }
   if (name === 'wrap') { // 外面包一层，常常和它自己的标签一模一样
     const { node, parent } = pick(blocks);
@@ -223,6 +223,7 @@ export const CHANGES = ['insert', 'delete', 'copy', 'swap', 'move', 'wrap', 'lin
  * 写出来一字不差、谁也分不出的几种情形按同一个道理算：
  * - 外面有一层记号还在、源码一个字没变：里面的都原地没动（把一字不差的几张卡片互相换过位置，文件里看不出来）；
  * - 拆掉一层壳、又原样包回去（或里面包一层一样的、再整个挪走，原处剩个空壳；或里面的东西整个搬进另一个一样的壳）：装着原来那些东西的、一样的壳就是它；
+ * - 它的源码前后两份里都只有一处，而且从文件开头到它为止、或从它到文件末尾一个字没变：就是没动（删了又碰巧写回一样的一块、拆了又包回去）；
  * - 抄了一份、又把原来那份改了或删了：和「原来那份挪过去、原处新写一份」分不出来，抄出来的那份也算对。
  */
 export function judge(before, after, copies) {
@@ -237,9 +238,17 @@ export function judge(before, after, copies) {
   const changed = new Map();
   for (const [one, , block] of copies) if (before.at.has(one) && !intact(one)) (changed.get(block) ?? changed.set(block, []).get(block)).push(before.spans.get(one));
   const solid = [...before.spans].filter(([one]) => intact(one)).sort((a, b) => a[1][0] - b[1][0]);
+  let [head, tail] = [0, 0]; // 两份文字开头、末尾各有多少字一样
+  while (head < before.text.length && before.text[head] === after.text[head]) head += 1;
+  while (tail < before.text.length && before.text[before.text.length - 1 - tail] === after.text[after.text.length - 1 - tail]) tail += 1;
+  const once = (text, piece) => text.indexOf(piece) === text.lastIndexOf(piece);
+  const starts = new Set(after.at.values());
   return (mark) => {
     const span = before.spans.get(mark);
     const places = [];
+    const own = before.text.slice(...span);
+    const still = span[1] < head ? span[0] : span[0] > before.text.length - tail ? span[0] + after.text.length - before.text.length : -1;
+    if (starts.has(still) && once(before.text, own) && once(after.text, own)) places.push(still);
     const outer = solid.find(([one, wide]) => one !== mark && within(span, wide))?.[0]; // 最外面的那一层
     if (outer !== undefined) places.push(orders[1][orders[1].indexOf(after.at.get(outer)) + orders[0].indexOf(span[0]) - orders[0].indexOf(before.at.get(outer))]);
     else if (after.at.has(mark)) places.push(after.at.get(mark));

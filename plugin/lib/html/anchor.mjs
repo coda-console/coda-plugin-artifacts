@@ -3,23 +3,24 @@
 // 存进批注线程的 location：{ text, element }，整个的 JSON 不超过 4096 字（comments.mjs）。
 // - text：现有的文字锚（text/anchor.mjs），指着整个元素的源码，或元素里的一段（这时 element.part 为 true）；
 // - element：{ tag, attrs: [[名, 值]…], words（自己的字）, around: [往上两层的字], n（那时是第几个开始标签）, line,
-//     hash（整个元素的指纹：标签、属性、字、里面的全部，空白折掉）, kin?（外面有和它一样的开始标签时，外面各层的指纹）, id?（全文只有它叫这个 id）,
+//     hash（整个元素的指纹：标签、属性、字、里面的全部，空白折掉）, kin?（外面有和它一样的开始标签、或只装着它的同名的壳时，外面各层的指纹）, id?（全文只有它叫这个 id）,
 //     only?（全文没有第二个一模一样的）, lone?（带属性的开始标签全文只有它这样写）, kids?: [直接装着的头两个、末两个元素的指纹],
-//     frame?: [指纹, 往后数第几个, 那一块的 kin]（自己不够独特时，包着它的、最近的独特的一块）, same?: [一样的有几个, 我是第几个], part?, seen?, sure? }。
+//     near?（别处有几个和 frame 那一块像的、和它自己像的）,
+//     frame?: [指纹, 在树上往后数第几个, 那一块的 kin]（自己不够独特时，包着它的、最近的独特的一块）, same?: [一样的有几个, 我是第几个], part?, seen?, sure? }。
 //   seen：人点的是脚本画出来的东西，元素是它最近的带记号的祖先，seen 是看见的那几个字。sure：记下它的时候就不是准的。
 //
 // 认回来带把握，协议的四档：准的、推的、猜的、没了。「准的」只在有凭据、而且凭据在新的这份里只对得上一处时才说：
 //   1. 知道是哪几处替换（edits 的 spans），开始标签和结束标签都没被动到；
-//   2. 它自己、或包着它的一块原样还在（指纹一样），那一块够独特，前后两份里都只有一处；
+//   2. 它自己、或包着它的一块原样还在（指纹一样），那一块够独特，前后两份里都只有一处，别处也没多出一块像它的；
 //   3. 只有它叫这个 id，字也还像；
-//   4. 它的源码连同前后各 32 个字原样还在，都只有一处；
+//   4. 它的源码连同前后各 32 个字原样还在，都只有一处，别处也没多出一个像它的；
 //   5. 整页只能有一个的（html、head、body）。
 // 只比对两份文字、看开始标签「没被改动段碰到」不算凭据：相同的几张卡片删掉一张，比出来的改动段会滑到隔壁，标签对上的是另一张。
 // 凭据都没有时按样子认（标签、自己的字、属性、往上两层的字），认得出的是推的；一样好的有好几个、或只剩文字锚认得出的是猜的；再不行就是没了。
 import { isAnchor, locate, locateKept, makeAnchor, follow as followText, touches } from '../text/anchor.mjs';
 import { textHunks } from '../text/diff.mjs';
 import { cut } from '../text.mjs';
-import { flat, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
+import { edgesOf, flat, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
 
 /** 把握，从好到差。 */
 export const GRADES = ['exact', 'likely', 'guess', 'gone'];
@@ -34,14 +35,22 @@ const NAMES = ['id', 'class', 'name', 'type', 'href', 'src']; // 记不下全部
 const bareOf = (text) => text.replace(/\s+/g, '');
 const startTag = (one) => `${one.tag}\0${one.attrs.map(([name, value]) => `${name}=${value}`).sort().join('\0')}`;
 /**
- * 外面有和它一样的开始标签时（<div> 里的 <div>），外面一层一层都是什么；没有就是空串。
+ * 外面有和它一样的开始标签（<div> 里的 <div>），或外面有只装着它的同名的壳时，外面一层一层都是什么、是不是只装着它；没有就是空串。
  * 里面多包一层一样的、和外面多包一层一样的，写出来一个字不差，分不清哪层是原来的：这时外面要一层不变，才能说准。
  */
 function kinOf(one) {
   const mine = startTag(one);
-  const outer = [];
-  for (let up = one.parent; up; up = up.parent) outer.push(startTag(up));
-  return outer.includes(mine) ? hashOf(outer.join('\n')) : '';
+  const words = bareOf(one.words);
+  const outer = []; // 每一层：开始标签，和它是不是只装着这一块
+  let alike = false;
+  let alone = true;
+  for (let up = one.parent; up; up = up.parent) {
+    alone &&= up.kids.length === 1 && bareOf(up.words) === words;
+    const tag = startTag(up);
+    if (tag === mine || (alone && up.tag === one.tag)) alike = true;
+    outer.push(alone ? `${tag}\0=` : tag);
+  }
+  return alike ? hashOf(outer.join('\n')) : '';
 }
 /** 往上最近的两层、字和里面一层不一样的（只包了一层壳的跳过）。 */
 function aroundOf(one, size) {
@@ -56,6 +65,25 @@ function aroundOf(one, size) {
 }
 const only = (page, one) => page.byHash.get(one.hash).length === 1;
 const isDistinct = (one) => bareOf(one.words).length >= DISTINCT;
+
+/**
+ * 别处有几个和它像、又不是一模一样的（字的开头或结尾一样，整段也有六成像；或者也直接装着它里面够长的一块；包着它的、它里面的不算）。字太短的看外面最近的、字够长的那一层；没有这样一层就数同名的。
+ * 抄一份、再把原来那份改几个字，和「新写了一份像它的」分不清：这个数比记下时多了，就不能说准。
+ */
+function nearOf(page, one) {
+  let look = one;
+  while (look && !isDistinct(look)) look = look.parent;
+  if (!look) return page.byTag.get(one.tag).length;
+  const found = new Set();
+  const apart = (other) => other.hash !== look.hash && !found.has(other) && !(other.start <= one.start && other.end >= one.end) && !(other.start >= look.start && other.end <= look.end);
+  for (const key of edgesOf(look)) {
+    for (const other of page.edges.get(key)) if (apart(other) && alike(cut(other.words, 80), cut(look.words, 80)) >= 0.6) found.add(other);
+  }
+  for (const kid of look.kids.filter(isDistinct).slice(0, 4)) {
+    for (const { parent } of page.byHash.get(kid.hash)) if (parent && apart(parent)) found.add(parent);
+  }
+  return found.size;
+}
 
 /** 和它一模一样、外面也一样、按记下来的东西分不开的那几个（含自己），按先后。 */
 function twinsOf(page, one) {
@@ -74,6 +102,7 @@ function describe(page, one, extra) {
   const mine = startTag(one);
   const lone = one.attrs.length > 0 && page.byTag.get(one.tag).filter((other) => startTag(other) === mine).length === 1;
   const kin = kinOf(one);
+  const near = [frame ? nearOf(page, frame) : 0, only(page, one) ? nearOf(page, one) : 0];
   const frameKin = frame ? kinOf(frame) : '';
   const order = [...one.attrs].sort((a, b) => (NAMES.indexOf(a[0]) + 1 || 99) - (NAMES.indexOf(b[0]) + 1 || 99));
   for (let size = 80; ; size = Math.floor(size / 2)) {
@@ -84,8 +113,9 @@ function describe(page, one, extra) {
       ...(lone ? { lone: true } : {}),
       ...(one.kids.length > 0 ? { kids: [...new Set([...one.kids.slice(0, 2), ...one.kids.slice(-2)].map((kid) => kid.hash))] } : {}),
       ...(kin ? { kin } : {}),
+      ...(near[0] || near[1] ? { near } : {}),
       ...(id && id.length <= 60 && page.ids.get(id) === 1 ? { id } : {}),
-      ...(frame ? { frame: [frame.hash, one.n - frame.n, frameKin] } : {}),
+      ...(frame ? { frame: [frame.hash, one.k - frame.k, frameKin] } : {}),
       ...(twins.length > 1 ? { same: [twins.length, twins.indexOf(one) + 1] } : {}),
       ...extra,
     };
@@ -173,11 +203,13 @@ function byLooks(page, was) {
 function pinned(page, { text: anchor, element: was }) {
   if (LONE.has(was.tag)) return page.byTag.get(was.tag)?.[0] ?? null;
   const ok = (one, kin) => (one && one.tag === was.tag && (kin === undefined || kinOf(one) === kin) ? one : null);
+  // 多出来一个像它的：可能抄了一份、又改了原来那份，说不准哪个是它。
+  const [nearFrame, nearSelf] = was.near ?? [0, 0];
   if (was.frame) {
     const [hash, offset, kin] = was.frame;
     const found = page.byHash.get(hash);
-    if (found?.length === 1 && isDistinct(found[0]) && kinOf(found[0]) === kin) {
-      const one = ok(page.elements[found[0].n + offset]);
+    if (found?.length === 1 && isDistinct(found[0]) && kinOf(found[0]) === kin && nearOf(page, found[0]) <= nearFrame) {
+      const one = ok(page.tree[found[0].k + offset]);
       if (one?.hash === was.hash) return one;
     }
   }
@@ -190,7 +222,7 @@ function pinned(page, { text: anchor, element: was }) {
     const at = page.text.indexOf(whole);
     if (at >= 0 && page.text.indexOf(whole, at + 1) < 0) {
       const one = ok(page.starts.get(at + anchor.prefix.length), was.kin ?? '');
-      if (one?.hash === was.hash && only(page, one)) return one;
+      if (one?.hash === was.hash && only(page, one) && nearOf(page, one) <= nearSelf) return one;
     }
   }
   return null;
@@ -268,6 +300,7 @@ function kept(before, after, spans, start, end) {
   }
   return start + shift;
 }
+// 回答它在新文字里是哪个；标签动到了、说不清为 null。`torn`：标签没动，它自己或外面哪一层原来的内容却到别处去了。
 function carried(old, now, spans, one) {
   const start = kept(old.text, now.text, spans, one.start, one.tagEnd);
   const next = start === null ? undefined : now.starts.get(start);
@@ -282,9 +315,11 @@ function carried(old, now, spans, one) {
   // 里面多出、少掉一层一样的壳：分不清动的是里面那层还是外面这层。
   const shells = (each) => each.kids.filter((kid) => startTag(kid) === startTag(one)).length;
   if (shells(next) !== shells(one)) return null;
-  // 壳还在，原来那一整块内容却原样出现在了别处（两张卡片、两个格子对调了里面的字）：是改了字还是换了位置，分不清。
-  if (next.hash !== one.hash && (now.byHash.get(one.hash)?.length ?? 0) >= old.byHash.get(one.hash).length) return null;
-  return next;
+  // 壳还在，原来那一整块内容却原样出现在了别处（两个格子、两行、两张卡片对调了里面的字）：是改了字还是换了位置，分不清。它外面的哪一层这样，它也一样说不清。
+  for (let [was, is] = [one, next]; was && is; [was, is] = [was.parent, is.parent]) {
+    if (was.hash !== is.hash && (now.byHash.get(was.hash)?.length ?? 0) >= old.byHash.get(was.hash).length) return { torn: true };
+  }
+  return { next };
 }
 
 /**
@@ -302,10 +337,10 @@ export function followAnchor(location, before, after, spans = null) {
   else fresh.text = anchorOf(before, was.element.n).text;
   const page = pageOf(after);
   const same = spans && carried(pageOf(before), page, spans, was.element);
-  const now = same ? { sure: 'exact', element: same } : findAnchor(after, fresh);
-  const sure = worst(was.sure, now.sure);
+  const now = same?.next ? { sure: 'exact', element: same.next } : findAnchor(after, fresh);
+  const sure = worst(was.sure, now.sure, same?.torn && now.element ? 'likely' : 'exact');
   if (!now.element) return { sure: 'gone', element: null, location, touched: true };
-  let touched = now.element.hash !== was.element.hash || now.sure !== 'exact';
+  let touched = now.element.hash !== was.element.hash || now.sure !== 'exact' || Boolean(same?.torn);
   let place = null;
   if (part && was.part) {
     const hunks = textHunks(before, after);

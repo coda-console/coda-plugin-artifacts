@@ -13,14 +13,23 @@ const styleOf = (rng) => ({ pretty: rng.next() < 0.6, crlf: rng.next() < 0.2, qu
 
 function tally() {
   const [right, wrong] = [1, 2].map(() => ({ exact: 0, likely: 0, guess: 0, gone: 0 }));
+  let both = 0;
   return {
     right, wrong,
+    /**
+     * 有两处都说得通还报准的。本来该降把握，只剩一种降不了：抄了一份、又把原来那份的字整段换掉或删掉了，和「内容没动、旁边新写了一块」
+     * 写出来一个字不差，这时跟着内容没变的那块。这样的极少，超过万分之五就是别的情形漏了。
+     */
+    twofold(found, places) {
+      if (found.sure === 'exact' && new Set(places).size > 1) both += 1;
+    },
+    few: () => assert.ok(both <= 10 + 0.0005 * right.exact, `两处都说得通却报准的有 ${both} 个`),
     add(found, places) {
       const ok = found.element ? places.includes(found.element.start) : places.length === 0;
       (ok ? right : wrong)[found.sure] += 1;
       return ok;
     },
-    line: (name) => `${name}：${['exact', 'likely', 'guess', 'gone'].map((sure, n) => `${['准的', '推的', '猜的', '没了'][n]} ${right[sure] + wrong[sure]}（错 ${wrong[sure]}）`).join('，')}`,
+    line: (name) => `${name}：${['exact', 'likely', 'guess', 'gone'].map((sure, n) => `${['准的', '推的', '猜的', '没了'][n]} ${right[sure] + wrong[sure]}（错 ${wrong[sure]}）`).join('，')}；两处都说得通却报准的 ${both}`,
   };
 }
 
@@ -36,13 +45,13 @@ function* rounds(kind, changesOf, { steps = 1, restyle = true } = {}) {
     for (let step = 0; step < steps; step += 1) {
       const copies = [];
       const did = [];
-      let region = null;
+      let [region, moved] = [null, undefined];
       for (const name of changesOf(rng)) {
         const made = change(model, name);
-        if (made) (did.push(name), copies.push(...made.copies), region = made.parent);
+        if (made) (did.push(name), copies.push(...made.copies), region = made.parent, moved = made.moved);
       }
       const after = write(model.page, restyle && rng.next() < 0.15 ? styleOf(rng) : style);
-      if (after.text !== before.text || steps > 1) story.push({ seed, rng, before, after, copies, did, region });
+      if (after.text !== before.text || steps > 1) story.push({ seed, rng, before, after, copies, did, region, moved });
       before = after;
     }
     if (story.length > 0) yield steps === 1 ? story[0] : story;
@@ -79,12 +88,14 @@ test('只有锚、没有旧文字：随机改 1～3 处，报准的全对', (t) 
       const found = findAnchor(after.text, anchorOf(before.text, indexOf(before, mark)));
       const places = placesOf(mark);
       if (!total.add(found, places) && found.sure === 'exact') assert.fail(explain(round, mark, found, places));
+      total.twofold(found, places);
       if (after.at.has(mark) && before.text.slice(...before.spans.get(mark)) === after.text.slice(...after.spans.get(mark))) {
         still.all += 1;
         if (found.sure === 'exact') still.exact += 1;
       }
     }
   }
+  total.few();
   t.diagnostic(total.line('只凭锚'));
   t.diagnostic(`自己一个字没变的 ${still.all} 个里，报准的 ${(100 * still.exact / still.all).toFixed(1)}%`);
   assert.ok(total.right.exact > 20 * ROUNDS);
@@ -108,6 +119,7 @@ test('跟着版本一版一版走：报准的全对；中间哪一版拿不准�
         const places = placesOf(one.mark);
         const ok = total.add(found, places);
         if (!ok && found.sure === 'exact') assert.fail(explain(round, one.mark, found, places));
+        total.twofold(found, places);
         assert.ok(GRADES.indexOf(found.sure) >= GRADES.indexOf(one.sure), '越认越准了');
         assert.ok(JSON.stringify(found.location).length <= 4096);
         // 认对了的接着跟；跟到的是抄出来的那份，记号就换成它的。
@@ -117,11 +129,37 @@ test('跟着版本一版一版走：报准的全对；中间哪一版拿不准�
       }
     }
   }
+  total.few();
   t.diagnostic(total.line('一版一版跟'));
 });
 
+/** 对调、搬走的分成两段换（助手一次给两条替换就是这样）；写出来对不上（缩进、省掉的结束标签跟着变了）回答 null。 */
+function twoSpans({ before, after, moved, did }) {
+  if (!moved) return null;
+  const places = (view) => moved.map((mark) => view.spans.get(mark)).sort((x, y) => x[0] - y[0]);
+  const [from, to] = [places(before), places(after)];
+  const pairs = did[0] === 'swap' ? from.map((span, n) => [span, to[n]]) : [];
+  if (did[0] === 'move') { // 搬走：一处删掉，一处插进来。两处的位置各按另一边的长短换算
+    const [[out], [into]] = [from, to];
+    const size = into[1] - into[0];
+    if (size !== out[1] - out[0]) return null;
+    const spot = into[0] <= out[0] ? into[0] : into[0] + size;
+    const cut = into[0] <= out[0] ? out[0] + size : out[0];
+    pairs.push([out, [cut, cut]], [[spot, spot], into]);
+  }
+  pairs.sort(([[x]], [[y]]) => x - y);
+  let [text, at] = ['', 0];
+  for (const [[a, b], [c, d]] of pairs) {
+    text += before.text.slice(at, a) + after.text.slice(c, d);
+    at = b;
+  }
+  if (text + before.text.slice(at) !== after.text) return null;
+  return pairs.map(([[a, b], [c, d]]) => ({ oldStart: a, oldEnd: b, newStart: c, newEnd: d }));
+}
+
 test('知道只换了哪一段（助手的局部替换）：报准的全对，两头随便多带少带几个字都一样', (t) => {
   const total = tally();
+  let apart = 0;
   for (const round of rounds(4, (rng) => [rng.pick(CHANGES)], { restyle: false })) {
     const { rng, before, after, copies, region } = round;
     // 换掉的一段：动到的那个元素整个，再从两头随便去掉一些没变的字（助手写的 old 从哪断开都可能）。
@@ -136,17 +174,25 @@ test('知道只换了哪一段（助手的局部替换）：报准的全对，�
     const spans = [{ oldStart: a, oldEnd: b - tail, newStart: c, newEnd: d - tail }];
     assert.equal(before.text.slice(0, a) + after.text.slice(c, d - tail) + before.text.slice(b - tail), after.text);
     const judged = judge(before, after, copies);
-    // 整个在换掉的那段外面的，一个字没动：位置加上前面多出来的字数就是它。
+    // 整个在换掉的那段外面的，一个字没动：位置加上前面多出来的字数就是它。换掉的只在它里面、两个标签都没动到的，也还是它。
     const placesOf = (mark) => {
       const [from, to] = before.spans.get(mark);
-      return to <= a ? [from] : from >= b - tail ? [from + after.text.length - before.text.length] : judged(mark);
+      if (to <= a) return [from];
+      if (from >= b - tail) return [from + after.text.length - before.text.length];
+      const end = `</${/^\w+/.exec(before.text.slice(from + 1))[0]}>`;
+      const inside = before.text.indexOf('>', from) < a && to - end.length >= b - tail && before.text.slice(from, to).endsWith(end);
+      return inside ? [from, ...judged(mark)] : judged(mark);
     };
+    const two = rng.next() < 0.7 ? twoSpans(round) : null;
+    if (two) apart += 1;
     for (const mark of before.at.keys()) {
-      const found = followAnchor(anchorOf(before.text, indexOf(before, mark)), before.text, after.text, spans);
-      const places = placesOf(mark);
-      if (!total.add(found, places) && found.sure === 'exact') assert.fail(`${JSON.stringify(spans)}\n${explain(round, mark, found, places)}`);
+      const found = followAnchor(anchorOf(before.text, indexOf(before, mark)), before.text, after.text, two ?? spans);
+      const places = two ? judged(mark) : placesOf(mark);
+      total.twofold(found, places);
+      if (!total.add(found, places) && found.sure === 'exact') assert.fail(`${JSON.stringify(two ?? spans)}\n${explain(round, mark, found, places)}`);
     }
   }
-  t.diagnostic(total.line('知道换了哪段'));
+  assert.ok(apart > 0.02 * ROUNDS, `分两段换的只有 ${apart} 轮`);
+  t.diagnostic(`${total.line('知道换了哪段')}；分两段换的 ${apart} 轮`);
   assert.ok(total.right.exact > 20 * ROUNDS);
 });
