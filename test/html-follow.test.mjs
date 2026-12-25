@@ -6,6 +6,7 @@ import test from 'node:test';
 import * as main from '../plugin/main.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { anchorOf, findAnchor } from '../plugin/lib/html/anchor.mjs';
+import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { CHANGES, change, judge, modelOf, write } from './support/html-model.mjs';
@@ -85,6 +86,13 @@ test('名字整个换掉、别处一个没动：说「可能是这一处」，�
   assert.deepEqual(await env.points(one), ['guess', '看星星去']);
   await env.outside(pageWith(renamed('看月亮去')));
   assert.deepEqual(await env.points(one), ['guess', '看月亮去'], '猜的接着是猜的');
+});
+
+test('写了一半的那句（锚在编辑器手上）和存下的一样跟：名字整个换掉也说得出可能是哪一处', () => {
+  const [before, after] = [pageWith(CARDS), pageWith(renamed('看星星去'))];
+  const anchor = JSON.stringify(anchorOf(before, pageOf(before).byTag.get('h3')[1].n));
+  const { sure, at } = pageTools.target(after, pageTools.follow(anchor, before, after));
+  assert.deepEqual([sure, at?.n], ['guess', pageOf(after).byTag.get('h3')[1].n]);
 });
 
 test('整张删掉：旧的位置不换，不挂到旁边长得像的上；放回来还是准的', async (t) => {

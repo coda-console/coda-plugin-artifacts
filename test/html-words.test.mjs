@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { labelOf } from '../plugin/lib/html/say.mjs';
-import { plainOf, wordsIn } from '../plugin/lib/html/words.mjs';
+import { fewIn, plainOf, wordsIn } from '../plugin/lib/html/words.mjs';
 import { pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { random } from './support/random.mjs';
 
@@ -44,6 +44,18 @@ test('选中几个字的锚：叫那几个字，不露出标签；那几个字�
   assert.equal(pageTools.same(PAGE, anchor, pageTools.words(PAGE, p, { text: '周日 下午回', before: '', after: '，走 A' })), true);
   assert.equal(pageTools.same(PAGE, anchor, pageTools.words(PAGE, p, { text: '下午', before: '周日', after: '回' })), false);
   assert.equal(pageTools.same(PAGE, anchor, pageTools.anchor(PAGE, p)), false, '整段和里面几个字是两处');
+});
+
+test('几个字的批注说得出描哪几个字；字没了、脚本画出来的、说整段的，只说得出整样', () => {
+  const p = of(PAGE, '<p id');
+  const few = (own, words) => pageTools.target(PAGE, pageTools.words(PAGE, { ...p, ...own }, { text: words, before: '', after: '' })).at.few;
+  assert.deepEqual(few({}, '日 下午回'), [1, '日下午回']);
+  assert.deepEqual(few({}, '回，走 a&b'), [4, '回，走A&B'], '照网页里写的大小写');
+  assert.equal(pageTools.target(PAGE, pageTools.anchor(PAGE, p)).at.few, undefined);
+  const next = PAGE.replace('周日<b>下午</b>回，', '');
+  const gone = pageTools.target(next, pageTools.follow(pageTools.words(PAGE, p, { text: '周日下午回', before: '', after: '，走' }), PAGE, next)).at;
+  assert.deepEqual([gone.n, gone.few], [p.n, undefined]);
+  assert.equal(pageTools.target(PAGE, pageTools.anchor(PAGE, of(PAGE, '<div id', { trail: [['b', 0, 1]] }))).at.few, undefined);
 });
 
 test('两个锚是不是同一处：点在它哪里不管；空处的两点要挨着；整页的、脚本画的各是各的', () => {
@@ -90,6 +102,9 @@ test('随机的网页、随机选一段：找到的正好是写的时候记下�
     const [from, to] = [Math.floor(next() * seen.length), Math.floor(next() * seen.length)].sort((a, b) => a - b);
     const chosen = seen.slice(from, to + 1).map((one, i) => [...one, from + i]).filter(([char]) => /\S/.test(char));
     if (chosen.length === 0) continue;
+    const bareTo = (end) => seen.slice(0, end).map(([char]) => char).join('').replace(/\s/g, '');
+    const page = pageOf(source);
+    assert.deepEqual(fewIn(page, page.elements.find(({ tag }) => tag === 'p'), { start: chosen[0][1], end: chosen.at(-1)[2] }), [bareTo(from).length, bareTo(to + 1).slice(bareTo(from).length)], `种子 ${seed}：${source}`);
     const said = (a, b) => seen.slice(a, b).map(([char]) => char).join('');
     const picked = { text: said(from, to + 1).replace(/\s+/g, ' ').trim(), before: said(0, from).replace(/\s+/g, ' ').slice(-1), after: said(to + 1).replace(/\s+/g, ' ').slice(0, 1) };
     const found = wordsIn(source, { n: 1, tag: 'p' }, picked);

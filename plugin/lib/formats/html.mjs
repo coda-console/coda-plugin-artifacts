@@ -3,7 +3,7 @@
 //
 // 批注的 location：{ text, element, view? }，见 html/anchor.mjs；只有 text 的（选中的地方不在任何元素里）和文档一样，按一段文字算；指着整页、源码里又没有写 <body> 的是 { whole, view? }。
 import { flat, headings, lineOf, pageOf } from '../html/page.mjs';
-import { anchorAround, anchorOf, findAnchor, followAnchor, isElementAnchor, stayed } from '../html/anchor.mjs';
+import { anchorAround, findAnchor, followAnchor, isElementAnchor, keepAnchor } from '../html/anchor.mjs';
 import { heavy } from '../html/folds.mjs';
 import { htmlKit } from '../proposal/kits/html.mjs';
 import { BufferError } from '../errors.mjs';
@@ -109,37 +109,11 @@ export const htmlFormat = Object.freeze({
     const { touched, location: next } = followAnchor(location, textOf(before) ?? '', textOf(after) ?? '');
     return { touched, location: next };
   },
-  /**
-   * 文件变了（助手直接改文件、人在别处改、经工具改都算），存下的锚该换成什么样；不用换回答 null。只靠两份文字认，不知道换了哪几段。
-   * 旧锚自己还认得出同一个的不换：账不用每次都写，改回去时也还是原来的凭据。跟到的最多和原来一样准，猜的记下来还是猜的。
-   */
+  /** 文件变了（助手直接改文件、人在别处改、经工具改都算），存下的锚该换成什么样；不用换回答 null。只靠两份文字认，不知道换了哪几段。 */
   followAnchor(location, changes) {
     const change = changes.find((one) => one.path === TEXT_PATH);
     const [before, after] = [textOf(change?.before), textOf(change?.after)];
-    if (!isElementAnchor(location) || before === null || after === null || before === after) return null;
-    const moved = followAnchor(location, before, after);
-    const again = findAnchor(after, location);
-    const guessed = ({ element, part }) => {
-      const { element: { seen, part: few }, view } = location;
-      const next = anchorOf(after, element.n, { seen, view, sure: 'guess', ...(few && part ? { from: part.start, to: part.end } : {}) });
-      return { ...location, ...next, ...(few && !part ? { text: location.text, element: { ...next.element, part: true } } : {}) };
-    };
-    if (!moved.element) {
-      const near = again.element ? null : stayed(location, before, after);
-      return near && guessed(near);
-    }
-    if (moved.sure === 'guess') return again.element ? null : guessed(moved);
-    if (again.sure === 'exact' && moved.sure !== 'exact') return null; // 又和留话时一字不差了：改回去、放回来的
-    if (again.element === moved.element) {
-      const same = again.part?.start === moved.part?.start && again.part?.end === moved.part?.end;
-      return same && again.sure === moved.sure ? null : moved.location;
-    }
-    if (moved.sure === 'likely') {
-      // 认到的这一个改之前就在，那时它不是指着的那一个：指着的删掉了，不挂到旁边长得像的上。
-      const old = pageOf(before).byHash.get(moved.element.hash);
-      if (old && !old.includes(findAnchor(before, location).element)) return null;
-    }
-    return moved.location;
+    return isElementAnchor(location) && before !== null && after !== null ? keepAnchor(location, before, after) : null;
   },
   /** 助手写成之后，锚着的元素到哪去了（见 formats/index.mjs）。 */
   moveAnchor(location, before, after, spans) {

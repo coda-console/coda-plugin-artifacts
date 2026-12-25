@@ -19,9 +19,9 @@ test('经路由新开、回复都存得下；一字不差的不重复带，变�
   assert.deepEqual(first.look, look(3, '字色 #111。'));
   await post('reply', { thread, text: '再深一点', look: look(4, '字色 #111。') });
   await env.comments.agentReply(env.id, thread, '好了');
-  await post('reply', { thread, text: '悬停也要', look: look(5, '字色 #000。') });
+  const later = (await post('reply', { thread, text: '悬停也要', look: look(5, '字色 #000。') })).messages.at(-1);
   await post('reply', { thread, text: '没带' });
-  const { messages } = await post('edit', { thread, message: first.id, text: '深一点点' });
+  const { messages } = await post('edit', { thread, message: later.id, text: '悬停也深一点' });
   assert.deepEqual(messages.map((one) => one.look?.version), [3, undefined, undefined, 5, undefined]);
   const read = await env.call('thread', { file: env.file.split('/').at(-1), thread });
   assert.deepEqual(read.thread.messages[3].look, look(5, '字色 #000。'));

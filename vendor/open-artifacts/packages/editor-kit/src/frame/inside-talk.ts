@@ -23,6 +23,8 @@ export interface Target {
   spot?: [x: number, y: number];
   /** 指的不是它，是它里面空着的那一点（`spot`）。 */
   empty?: true;
+  /** 说的是它里面的几个字：不算空白的第几个字起、是哪几个字（去掉空白）。描在这几个字上；要先送 `few` 那一段，没送到、找不到了描它整个。 */
+  few?: [at: number, words: string];
 }
 
 export interface Rect {
@@ -150,7 +152,7 @@ export type InsideHears =
   /** 要不要报滚动、报选中的字、报人按了网页一下。 */
   | { kind: 'listen'; scroll: boolean; words: boolean; press?: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
-  | { kind: 'add'; name: 'why'; code: string }
+  | { kind: 'add'; name: 'why' | 'few'; code: string }
   /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
   | { kind: 'why'; id: number; at: Target; props: string[]; raw: [at: RuleAt, long: string, prop: string, value: string][] };
 

@@ -7,6 +7,7 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { stampPage } from '../plugin/lib/html/stamp.mjs';
 import { HAND_SCRIPT, pageKey, wholeKey, withBoot } from '../plugin/lib/oa/board-core.mjs';
+import { FEW_SCRIPT } from '../plugin/lib/oa/page-few.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { request, setup, sleep, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -45,6 +46,7 @@ test('起跑：给出去的是文件里的那一份，加上编号、引导脚�
   const got = await get(`/${answer.path}`);
   assert.deepEqual([got.status, got.head], [200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }]);
   assert.equal(got.text, withBoot(stampPage(text), { hand: HAND_SCRIPT }));
+  assert.ok(Buffer.byteLength(FEW_SCRIPT) <= 4096 && !FEW_SCRIPT.includes('</script'), '用到才送的小段');
   assert.ok(HAND_SCRIPT.length > 10_000 && Buffer.byteLength(HAND_SCRIPT) <= 32 * 1024 && !got.text.includes('html,body{margin:0;padding:0}'), '带着手（每份网页都带，不超过 32 KB），不去边距');
   assert.equal((await buffer.document(file, 'text/body')).text, text);
 });
