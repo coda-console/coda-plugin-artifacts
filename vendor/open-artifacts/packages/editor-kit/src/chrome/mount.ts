@@ -586,10 +586,13 @@ export const mountChrome: MountChrome = (options) => {
   /** `node` 里那一格现在占多宽（长到一半时是一半）。 */
   const grown = (part: Part): number => (touch || pairs[part].grow.hidden ? 0 : pairs[part].grow.getBoundingClientRect().width);
 
-  /** 底边那一条按没长出那一格时的宽居中：长出来只往右伸，原有的按钮不动。 */
+  /** 底边那一条按没长出那一格时的宽居中：长出来只往右伸，原有的按钮不动。右边放不下那一格的就先靠左让出来。 */
   function placeBar(): void {
     if (bar.hidden) return;
-    bar.style.left = `${(root.clientWidth - contentTaken().right - (bar.getBoundingClientRect().width - grown('bar'))) / 2}px`;
+    const room = root.clientWidth - contentTaken().right;
+    const own = bar.getBoundingClientRect().width - grown('bar');
+    const cell = touch || pairs.bar.grow.hidden ? 0 : CELL;
+    bar.style.left = `${Math.max(EDGE, Math.min((room - own) / 2, room - EDGE - own - cell))}px`;
   }
 
   /** 左上给右边让位：名字中间省略，不叠上。两块「收起」那一格的地方先留好，长出来时名字不用再缩。 */

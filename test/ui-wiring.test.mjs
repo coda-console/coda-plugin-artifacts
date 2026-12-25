@@ -594,6 +594,13 @@ test('「收起」那一格长在各自那一块里：右上的在最左、别�
   grow('bar').offsetWidth = 37;
   p.redraw();
   assert.deepEqual([main.style.maxWidth, p.block('cc-bar').style.left], ['550px', '200px']);
+  // 窄到居中时右边放不下那一格：一开始就靠左让出来（800 - 8 - 730 - 37），长出来时不再挪。
+  for (const grown of [0, 37]) {
+    place(p.block('cc-bar'), { offsetWidth: 730 + grown });
+    grow('bar').offsetWidth = grown;
+    p.redraw();
+    assert.equal(p.block('cc-bar').style.left, '25px', `长出 ${grown}`);
+  }
   p.chrome.destroy();
 });
 
