@@ -2,15 +2,19 @@
 // 用一个假格式单测共用的面板（editor-kit/src/proposals.ts）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { onlyReached } from '../plugin/lib/proposal/reach.mjs';
+import { otherValues } from '../plugin/lib/proposal/schema.mjs';
 import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
 
 const { adoptionBook, panelStore, ProposalPanel } = await editorSource()('editor-kit/src/proposals');
 
-const controls = ['gap', 'size', 'mood'].map((id) => ({ id, kind: 'slider', label: id, min: 0, max: 100, value: 1 }));
+const sliders = ['gap', 'size', 'mood'].map((id) => ({ id, kind: 'slider', label: id, min: 0, max: 100, value: 1 }));
 
-function setup({ follow, start } = {}) {
-  let docs = { params: { gap: 10, size: 20 } };
+/** `work(inputs, params)`：算出来的 params；给了它，换取值试算和只留跟着变的就用真的。 */
+function setup({ follow, start, controls = sliders, params = { gap: 10, size: 20 }, work } = {}) {
+  let docs = { params };
   let artifact = { docs, boxes: {} };
   const shown = [];
   const states = new Map();
@@ -27,6 +31,11 @@ function setup({ follow, start } = {}) {
       return { params };
     },
     release() {},
+    ...(work && {
+      others: (_id, control, inputs, rest) => otherValues(proposal, control, inputs, rest),
+      compute: async (_id, inputs, over) => ({ changes: { params: { ...over.docs.params, ...work(inputs) } }, skippedLocked: 0 }),
+      only: onlyReached,
+    }),
   };
   const format = {
     now: () => artifact,
@@ -84,4 +93,52 @@ test('格式一个也不认得、又没带 start：照老样子，不跟', async
   await waitFor(() => page.shown.length > 0, '打开时试过');
   assert.equal(page.inputs().gap, 1);
   assert.equal(page.panel.state.measured, undefined);
+});
+
+test('随机：拨出来的变化一处不丢（几个控件合着管一处也一样），拨过的控件管不着的地方一处不动', async () => {
+  const seen = new Set();
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const { int, pick } = random(seed);
+    const controls = Array.from({ length: 3 + int(3) }, (_, n) => {
+      const values = ['一', '二', '三'].slice(0, 2 + int(2));
+      return { id: `c${n}`, kind: 'choice', label: `c${n}`, value: values[0], options: values.map((value) => ({ value, label: value })) };
+    });
+    const ids = controls.map(({ id }) => id);
+    // 每一处归几个控件管，它们怎么取值就写成哪一种：写法只有两三种，几组取值常常撞成一样的。
+    const places = Array.from({ length: 5 }, (_, n) => {
+      const by = ids.filter(() => int(100) < 40);
+      const forms = new Map();
+      return { name: `p${n}`, by, write: (inputs) => {
+        const at = by.map((id) => inputs[id]).join();
+        if (!forms.has(at)) forms.set(at, `写法${int(3)}`);
+        return forms.get(at);
+      } };
+    });
+    const work = (inputs) => Object.fromEntries(places.map(({ name, write }) => [name, write(inputs)]));
+    const start = Object.fromEntries(controls.map(({ id, options }) => [id, pick(options).value]));
+    // 有的地方人手改过，和控件停着的样子对不上。
+    const now = Object.fromEntries(Object.entries(work(start)).map(([name, value]) => [name, int(100) < 30 ? '手改的' : value]));
+    const page = setup({ controls, start, params: now, work });
+    await waitFor(() => page.panel.state.measured, '停在现在');
+    const moved = ids.slice(1).filter(() => int(100) < 60);
+    const inputs = { ...start };
+    for (const id of moved) {
+      inputs[id] = pick(controls.find((one) => one.id === id).options.filter(({ value }) => value !== start[id])).value;
+      page.move(id, inputs[id]);
+    }
+    await waitFor(() => !page.panel.running, '算完');
+    const got = page.shown.at(-1) ?? now;
+    const [own, still] = [work(inputs), work(start)];
+    for (const { name, by } of places) {
+      const what = `种子 ${seed} ${name}（归 ${by.join('、') || '谁也不管'}；拨了 ${moved.join('、')}）`;
+      if (own[name] !== still[name]) {
+        assert.equal(got[name], own[name], `${what}：拨出来的变化`);
+        if (by.filter((id) => moved.includes(id)).length > 1 && by.every((id) => !moved.includes(id) || work({ ...inputs, [id]: start[id] })[name] === own[name])) seen.add('单放回哪一个都看不出来');
+      } else if (!by.some((id) => moved.includes(id))) {
+        assert.equal(got[name], now[name], `${what}：不归拨过的控件`);
+        if (own[name] !== now[name]) seen.add('没拨过的控件照算会盖掉手改的');
+      } else assert.ok([own[name], now[name]].includes(got[name]), what);
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['单放回哪一个都看不出来', '没拨过的控件照算会盖掉手改的']);
 });

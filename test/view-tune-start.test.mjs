@@ -123,6 +123,112 @@ test('start 报错、超时（函数里、一求值就卡住）：控件照 valu
   }
 });
 
+test('内容刚变、还没来得及重看，人就还原了或回到了正文：没拨过的控件照样停到新内容上', async (t) => {
+  const { open, person } = await setup(t);
+  const page = await open();
+  await waitFor(() => inputs(page).a === 10, '控件照内容');
+  /** 别人改了一行，到了这一页就马上 `act`：重看还等着，没轮到。 */
+  const change = async (name, value, act) => {
+    const next = withLine(page.value(), name, value);
+    await person(next);
+    while (page.value() !== next) await new Promise((resolve) => setImmediate(resolve));
+    act();
+  };
+  page.panel.set({ a: 50 });
+  await shows(page, withLine(withLine(DOC, '甲', 50), '合', '50＋20'), '拨了甲');
+  await change('甲', 77, () => page.panel.reset());
+  assert.deepEqual([page.effect(), inputs(page).a], [null, 10], '还没重看');
+  await waitFor(() => inputs(page).a === 77, '还原后停到新内容上');
+  page.panel.set({ a: 50 });
+  await waitFor(() => page.effect() !== null, '又拨了甲');
+  await change('乙', 88, () => page.panel.dismiss()); // 点一下正文
+  assert.deepEqual([page.effect(), inputs(page).b], [null, 20], '还没重看');
+  await waitFor(() => inputs(page).b === 88, '回到正文后，没拨过的停到新内容上');
+  assert.deepEqual([page.effect(), inputs(page).a], [null, 50], '拨过的留在原处，效果不回来');
+});
+
+/** 换成别的控件和算法：`compute` 是把 `inputs` 变成 { 行名: 写成什么 } 的函数体，内容里各行一样一样地写。 */
+const lined = (body) => `(inputs, artifact) => {
+  const text = artifact.docs['text/body'].text;
+  let next = text;
+  for (const [name, value] of Object.entries((() => { ${body} })())) next = next.replace(new RegExp('^' + name + '：.*$', 'm'), name + '：' + value);
+  return next === text ? [] : [{ op: 'update', path: 'text/body', patch: { text: next } }];
+}`;
+const still = (values) => `() => (${JSON.stringify(values)})`;
+const toggle = (id) => ({ id, kind: 'toggle', label: id, value: false });
+
+test('两个开关管同一处、开哪个都一样：两个都开着，效果还在；关掉一个也还在，都关掉才没有', async (t) => {
+  const { open, onDisk } = await tunePage(t, {
+    content: DOC,
+    compute: lined(`return { 甲: inputs.bold || inputs.loud ? '醒目' : '10', 乙: inputs.other ? '开' : '关' };`),
+    start: still({ bold: false, loud: false, other: false }),
+    anchor: '备注',
+    controls: ['bold', 'loud', 'other'].map(toggle),
+    real: true,
+  });
+  const page = await open();
+  await waitFor(() => page.panel.state().measured, '控件照内容');
+  const wanted = withLine(DOC, '甲', '醒目');
+  page.panel.set({ bold: true });
+  await shows(page, wanted, '开一个');
+  page.panel.set({ loud: true });
+  await shows(page, wanted, '两个都开');
+  page.panel.set({ bold: false });
+  await shows(page, wanted, '关掉一个');
+  page.panel.set({ loud: false });
+  await shows(page, null, '都关掉');
+  page.panel.set({ bold: true, loud: true });
+  await shows(page, wanted, '一起开');
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  await page.panel.adopt();
+  await onDisk(wanted);
+});
+
+test('控件原来停着的那个取值这回算不出来：分不清动了哪些，不画一部分；写出原因、报给模块，换一份内容算得出来就好了', async (t) => {
+  const { env, thread, open, person, onDisk } = await tunePage(t, {
+    content: DOC,
+    // 二和三的乙一样：只拿二比，看不出乙也变了。
+    compute: lined(`if (inputs.look === 'one' && text.includes('原样')) throw new Error('一的样子缺东西'); return { one: { 甲: '一', 乙: '20' }, two: { 甲: '二', 乙: '大' }, three: { 甲: '三', 乙: '大' } }[inputs.look];`),
+    start: still({ look: 'one', other: false }),
+    anchor: '备注',
+    controls: [{ id: 'look', kind: 'choice', label: '样子', value: 'one', options: ['two', 'three', 'one'].map((value) => ({ value, label: value })) }, toggle('other')],
+    real: true,
+  });
+  const page = await open();
+  await waitFor(() => page.panel.state().measured, '控件照内容');
+  page.panel.set({ look: 'three' });
+  await waitFor(() => page.panel.state().problem !== null, '写出原因');
+  assert.match(page.panel.state().problem, /一的样子缺东西/);
+  assert.deepEqual([page.effect(), page.panel.state().ready], [null, false]);
+  await waitFor(async () => /一的样子缺东西/.test((await env.call('thread', { file: 'a.md', thread })).panel.trouble?.message ?? ''), '报给模块');
+  const next = withLine(DOC, '备注', '改过。');
+  await person(next);
+  await onDisk(next);
+  await shows(page, withLine(withLine(next, '甲', '三'), '乙', '大'), '换一份内容');
+  assert.deepEqual([page.panel.state().problem, page.panel.state().ready], [null, true]);
+});
+
+test('没人选的取值算不出来不碍事：不收空字的面板，改了字照常画、照常采纳，不报给模块', async (t) => {
+  const { env, thread, open, onDisk } = await tunePage(t, {
+    content: DOC,
+    compute: lined(`if (inputs.words === '') throw new Error('字不能空'); return { 甲: inputs.words };`),
+    start: still({ words: '10', other: false }),
+    anchor: '备注',
+    controls: [{ id: 'words', kind: 'text', label: '字', maxLength: 20, value: '10' }, toggle('other')],
+    real: true,
+  });
+  const page = await open();
+  await waitFor(() => page.panel.state().measured, '控件照内容');
+  const wanted = withLine(DOC, '甲', '十个');
+  page.panel.set({ words: '十个' });
+  await shows(page, wanted, '照常画');
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  assert.equal(page.panel.state().problem, null);
+  await page.panel.adopt();
+  await onDisk(wanted);
+  assert.equal((await env.call('thread', { file: 'a.md', thread })).panel.trouble ?? null, null);
+});
+
 /** 随机走一遍。回答走到过的几种情形。 */
 async function walk(t, seed, seen) {
   const rand = random(seed);

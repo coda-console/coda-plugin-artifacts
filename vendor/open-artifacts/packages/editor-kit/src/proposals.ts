@@ -670,10 +670,11 @@ export class ProposalPanel<A extends AdoptionOf> {
     void this.compute();
   }
 
-  /** Puts the controls and the artifact back where they were (after an adoption: to what was adopted). */
+  /**
+   * Puts the controls and the artifact back where they were (after an adoption: to what was adopted). A change that is
+   * still to be looked at ({@link changed}) stays due: where the controls rest is asked of the artifact it left.
+   */
   reset(): void {
-    clearTimeout(this.timer);
-    this.timer = undefined;
     this.shown = null;
     this.again = false;
     this.trying = false;
@@ -681,11 +682,12 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.patch({ inputs: restOf(this.proposal, this.state.adopted, this.state.measured), touched: [], dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
   }
 
-  /** The person went back to the document: the effect goes, the controls keep their place until one is moved again. */
+  /**
+   * The person went back to the document: the effect goes, the controls keep their place until one is moved again (those
+   * nobody moved still follow a change that is yet to be looked at).
+   */
   putAside(news: string | null): void {
     if (this.adopting || this.closed || !this.state.dirty || this.state.hidden) return;
-    clearTimeout(this.timer);
-    this.timer = undefined;
     this.shown = null;
     this.again = false;
     this.deps.format.clear();
@@ -826,32 +828,42 @@ export class ProposalPanel<A extends AdoptionOf> {
   }
 
   /**
-   * Of `changes` (over `now`), only what the controls the person moved have a say in: each of them is worked out once
-   * more at another setting, and what comes out the same either way is left as the artifact has it. So a control nobody
-   * moved never takes back what was changed by hand, however roughly it was measured.
+   * Of `changes` (over `now`), only what the controls the person moved have a say in. It is worked out once more with
+   * all of them put back where they rest: what differs is what moving them did. Then with each of them alone at another
+   * setting, for places that come out as they were and are theirs all the same. What is the same every time is left as
+   * the artifact has it. So a control nobody moved never takes back what was changed by hand, however roughly it was
+   * measured.
    */
   private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<ProposalChanges> {
     const { format } = this.deps;
     const { id, controls } = this.proposal;
     const touched = new Set(this.state.touched);
+    const moved = controls.map((control) => control.id).filter((control) => touched.has(control));
     // All of it moved: all of it is theirs.
-    if (controls.every((control) => touched.has(control.id))) return changes;
+    if (moved.length === controls.length) return changes;
     const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
+    const settle = format.settle ? { settle: format.settle } : {};
     const probes: ProposalChanges[] = [];
-    for (const control of touched) {
-      let failed: unknown;
-      let worked = 0;
+    const probe = async (at: ProposalInputs, quiet: boolean): Promise<void> => {
+      const effect = await host.compute(id, at, start.artifact, { ...settle, quiet });
+      probes.push(format.overNow(effect.changes, start, now));
+    };
+    // Two that do the same show nothing one at a time: put back alone, the other one still does it. And without this one
+    // there is no telling what moving them did: better no effect than a part of one.
+    const still = { ...inputs, ...Object.fromEntries(moved.map((control) => [control, rest[control]])) };
+    if (!sameJson(still, inputs)) await probe(still, false);
+    for (const control of moved) {
       for (const value of host.others(id, control, inputs, rest)) {
+        const at = { ...inputs, [control]: value };
+        if (sameJson(at, still)) continue;
         try {
-          const effect = await host.compute(id, { ...inputs, [control]: value }, start.artifact, { ...(format.settle ? { settle: format.settle } : {}), quiet: true });
-          probes.push(format.overNow(effect.changes, start, now));
-          worked += 1;
+          await probe(at, true);
         } catch (error) {
-          failed = error;
+          // Nobody chose this setting, and a panel need not take every one (its furthest, an empty text): it tells nothing.
+          const { code } = (error ?? {}) as { code?: string };
+          if (code === 'superseded' || code === 'closed') throw error;
         }
       }
-      // What it has a say in cannot be told: better no effect than a part of one.
-      if (worked === 0 && failed !== undefined) throw failed;
     }
     const kept = await host.only(now.docs, changes, probes);
     if (!format.settle) return kept;
