@@ -23,7 +23,7 @@ const PAD = {
   compute: `function (inputs, artifact, kit) { return kit.set('.card', 'padding', inputs.pad + 'px'); }`,
 };
 
-test('不确定写进去没有的那一次，后来查清没写进去：别的窗口这时采纳了同一块，也得说一声', { todo: '等修：「还不确定」自己没了，不说刚才那次怎样' }, async (t) => {
+test('不确定写进去没有的那一次，后来查清没写进去：别的窗口这时采纳了同一块，也得说一声', async (t) => {
   const env = await webPage(t, { content: CARD, panels: [PAD] });
   const here = (await env.open({ session: 's1' })).panel();
   const there = (await env.open({ session: 's2', beside: true })).panel();
@@ -47,7 +47,7 @@ test('不确定写进去没有的那一次，后来查清没写进去：别的�
   assert.match(news ?? '（没说话）', /刚才那次没写进去/);
 });
 
-test('点了采纳、画面还没跟上时又拨：写进去的是点的那一档，不然就不写、说一声', { todo: '等修：写进去的是后来拨到的那一档' }, async (t) => {
+test('点了采纳、画面还没跟上时又拨：写进去的是点的那一档，不然就不写、说一声', async (t) => {
   const env = await webPage(t, { content: CARD, panels: [PAD], frame: { patchMs: 1000 } });
   const panel = (await env.open()).panel();
   panel.set('pad', 32);
