@@ -76,7 +76,7 @@ export function steps(h) {
       },
     },
     {
-      id: 'files-escape', title: '看旧版本时按 Esc 回到现在；开着的层、比着的先放，一下一样',
+      id: 'files-escape', title: '看旧版本时按 Esc 回到现在；开着的层、比着的先放，一下一样；点过那一版的网页再按也一样',
       async run() {
         if (IOS) return '手机上没有键盘';
         const { now } = await comparing();
@@ -87,6 +87,17 @@ export function steps(h) {
           await h.key('Escape');
           await until(`剩下 ${left}`, async () => (await at()).join() === left.join());
         }
+        await h.showing(now);
+        // 点过旧的那一版，键盘在网页里：一样管用；网页自己拿 Esc 收东西的那一下归网页。
+        await look();
+        await h.touch('#cta');
+        await until('点过了', async () => (await inside("document.getElementById('cta').textContent")) === '已经报名');
+        await inside("void addEventListener('keydown', (event) => { if (event.key === 'Escape') event.preventDefault(); }, { once: true })");
+        await h.key('Escape');
+        await h.sleep(200);
+        assert.notEqual(await viewing(), null, '网页自己用掉的那一下');
+        await h.key('Escape');
+        await until('在网页里按也回到现在', async () => (await viewing()) === null);
         await h.showing(now);
       },
     },

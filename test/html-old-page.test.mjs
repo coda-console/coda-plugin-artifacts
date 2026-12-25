@@ -258,7 +258,7 @@ test('Esc 一下放一样：层、气泡、点中的、不比了，最后回到�
   assert.deepEqual([w.selection, w.pointing], [null, true]);
   w.says({ kind: 'point-end' });
   assert.deepEqual([w.viewer.store.getState().comparing, w.pointing, w.versions.get().n], [false, false, 1]);
-  assert.equal(w.key(), true);
+  w.says({ kind: 'escape' }); // 键盘在网页里
   await settle();
   assert.deepEqual([w.versions.get().n, w.shown().text], [null, w.texts[1]]);
   assert.equal(w.key(), false);

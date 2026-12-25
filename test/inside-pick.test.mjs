@@ -134,7 +134,7 @@ test('框里说的话：缺了东西、不认得的不收', () => {
   const at = { n: 3, words: '甲', tag: 'p', drawn: true, rect, size: [1, 1], wide: 1200, trail: [['li', 0, 2]], near: [1, '甲 乙'] };
   for (const good of [{ kind: 'ready' }, { kind: 'pointed', at }, { kind: 'where', select: null, places: [{ id: 'a', rect }, { id: 'b', rect: null }] }, { kind: 'patched', id: 1, ok: false },
     { kind: 'scrolled', x: 0, y: 1, maxX: 0, maxY: 9, by: 'person' }, { kind: 'words', at: null, text: '', before: '', after: '' },
-    { kind: 'pointed', at: { ...at, spot: [0.5, 1], empty: true, beside: { tag: 'a', words: '' } } }, { kind: 'ring', at, up: 1, more: true }, { kind: 'ring', at: null, up: 0, more: false }, { kind: 'pressed' },
+    { kind: 'pointed', at: { ...at, spot: [0.5, 1], empty: true, beside: { tag: 'a', words: '' } } }, { kind: 'ring', at, up: 1, more: true }, { kind: 'ring', at: null, up: 0, more: false }, { kind: 'pressed' }, { kind: 'escape' },
     { kind: 'where', select: { ...rect, spot: { x: 1, y: 2, taken: false } }, places: [{ id: 'a', rect: { ...rect, spot: null } }] }]) assert.equal(readInside(good), good);
   for (const bad of [null, 'ready', {}, { kind: 'press' }, { kind: 'pointed', at: { ...at, n: '3' } }, { kind: 'pointed', at: { ...at, trail: [['li']] } }, { kind: 'where', select: null, places: [{ id: 'a' }] },
     { kind: 'scrolled', x: NaN, y: 1, maxX: 0, maxY: 9, by: 'person' }, { kind: 'mark', id: 'a', rect: null },

@@ -276,6 +276,15 @@ function checks(SKIN) {
     if (!window.__root.querySelector('.ring.hover')) fail('按 Escape 不自己停');
     tell({ kind: 'point', on: false });
     if (window.__root.querySelector('.ring.hover') || document.adoptedStyleSheets.length > 0) fail('停了以后还留着东西');
+    // 没在指：网页照常收到，报一声；它自己用掉的不报
+    says.length = 0;
+    const keys = [];
+    const hear = (event) => { keys.push(event.key); if (keys.length === 2) event.preventDefault(); };
+    addEventListener('keydown', hear);
+    await act({ type: 'key', key: 'Escape' }); await until(() => heardOf('escape')[0]);
+    await act({ type: 'key', key: 'Escape' }); await wait(60);
+    removeEventListener('keydown', hear);
+    if (keys.join() !== 'Escape,Escape' || heardOf('escape').length !== 1 || heardOf('point-end').length > 0) fail('没在指时的 Escape', keys, says);
     await wait(50);
     if (document.querySelector('coda-hand')) fail('没有要画的还挂着');
     // 影子树、模板抄出来的

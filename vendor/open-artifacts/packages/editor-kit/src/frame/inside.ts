@@ -915,12 +915,13 @@ export function inside(line: InsideLine): void {
 
   function key(event: Event): void {
     if (!event.isTrusted) return;
-    const { key: name, repeat } = event as KeyboardEvent;
-    if (pointing && name === 'Escape') {
+    const { key: name, repeat, isComposing, keyCode } = event as KeyboardEvent;
+    if (name !== 'Escape') return;
+    if (pointing) {
       hold(event);
       halt(event);
       if (!repeat) line.say({ kind: 'point-end' });
-    }
+    } else if (!repeat && !isComposing && keyCode !== 229) later(() => event.defaultPrevented || line.say({ kind: 'escape' }), 0); // 等网页听完，它自己用掉的不报
   }
 
   /** 这几个一直挂着：网页的监听排在后面。 */

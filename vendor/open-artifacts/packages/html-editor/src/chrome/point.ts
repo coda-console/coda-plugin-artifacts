@@ -74,7 +74,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
     store.subscribe(({ active }, before) => { if (active !== null && active !== before.active && !touchLayout()) grab(); }), // 点的是网页里的标记
     panels.subscribe(draw),
     remarks.spot.subscribe(() => chrome.moved()),
-    page.on('heard', ({ message }) => { if (message.kind === 'point-end') escape(); }),
+    page.on('heard', ({ message }) => { if (message.kind === 'point-end' || message.kind === 'escape') escape(); }),
   ];
   /** 点在网页里，键盘就归了网页，上下键、Esc 到不了这里：收回来。 */
   function grab(): void {

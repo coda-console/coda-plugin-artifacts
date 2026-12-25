@@ -106,6 +106,8 @@ export type InsideSays =
   | { kind: 'ring'; at: Described | null; up: number; more: boolean }
   /** 指的时候按了 Escape；停不停外面定。 */
   | { kind: 'point-end' }
+  /** 用网页的时候（没在指）按了 Escape，网页自己没用掉（`preventDefault`）。 */
+  | { kind: 'escape' }
   /** 用网页的时候（没在指），人按了网页一下。 */
   | { kind: 'pressed' }
   | { kind: 'mark'; id: string; rect: Rect }
@@ -148,6 +150,7 @@ export function readInside(data: unknown): InsideSays | undefined {
     switch (it.kind) {
       case 'ready':
       case 'point-end':
+      case 'escape':
       case 'pressed':
         return true;
       case 'pointed':
