@@ -211,7 +211,12 @@ export function steps(h) {
         await choose('.card h3', 2, WORDS);
         await say('这里写几岁能来');
         const [one] = await saved(1);
-        await look();
+        if (IOS) await look();
+        else { // 在指的时候左上让开了，点不到名字：直接去看
+          await run(`void ${DESK}.old.show(1)`);
+          await until('换成了那一版', async () => (await viewing()) === 1);
+          await h.running();
+        }
         assert.equal(await run(`${DESK}.pointing.get().on`), false);
         assert.deepEqual(await each(review('point')), []);
         // 右上的两颗：先回到现在，再打开。

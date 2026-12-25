@@ -160,7 +160,9 @@ export async function launch({ args = [], scale = null } = {}) {
         frames.push(params.sessionId);
         for (const domain of ['Runtime', 'Log', 'Network']) send(`${domain}.enable`, {}, params.sessionId).catch(() => {});
         if (mobile) send('Emulation.setTouchEmulationEnabled', TOUCH, params.sessionId).catch(() => {});
-        if (guard) {
+        const { type } = params.targetInfo;
+        if (guard && type !== 'iframe') send('Runtime.runIfWaitingForDebugger', {}, params.sessionId).catch(() => {}); // Worker 不会跳走，也不认 Fetch
+        else if (guard) {
           places.set(params.sessionId, { frame: params.targetInfo.targetId });
           send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document' }] }, params.sessionId)
             .then(() => send('Runtime.runIfWaitingForDebugger', {}, params.sessionId)).catch(() => {});

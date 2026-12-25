@@ -9,6 +9,7 @@ const PANEL = {
   start: `function (artifact, kit) { return { round: kit.number('.card', 'border-radius') }; }`,
 };
 const BUTTON = '.ca-chrome .cc-tr [data-id="tune"]';
+const SHUT = '.ca-chrome [data-id="close-block"]';
 
 export function steps(h) {
   const { run, inside, until, DESK } = h;
@@ -78,7 +79,7 @@ export function steps(h) {
     await h.click('.ca-chrome [data-id="panel"]');
     await until('开了一块', panelOpen);
     await until(`开的是「${title}」`, async () => (await h.each('.ca-chrome [data-block="tune"] .cc-tabs [role="tab"][aria-selected="true"]')).join().includes(title));
-    await h.click(BUTTON);
+    await h.click(h.IOS ? BUTTON : SHUT); // Mac 上在指的时候右上让开了
     await until('收起来了', async () => !(await panelOpen()));
   }
   return [
@@ -224,7 +225,7 @@ export function steps(h) {
         await until('滑杆还在', async () => (await h.each('.ca-chrome [data-id="panel"]')).length === 1);
         await h.click('.ca-chrome [data-id="panel"]');
         await until('开了那一块', panelOpen);
-        await h.click(BUTTON);
+        await h.click(h.IOS ? BUTTON : SHUT);
         await until('收起来了', async () => !(await panelOpen()));
         if ((await run(`${DESK}.pointing.get().on`))) await h.click('.ca-chrome [data-id="point"]');
         await run(`${store}.setActive(${store}.threads[0].id)`);
