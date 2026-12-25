@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：打开时指着的元素不在了，照平时打开的样子摆，不把整块缩到看不清。正在看旧版本时先回到现在的。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：打开时指着的元素不在了，照平时打开的样子摆，不把整块缩到看不清。正在看旧版本时先回到现在的。点链接换过来时带的那一处（links 能力的 arrival）也在这里跳过去。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Links that open the board at an element: a page opened at
  * `#element=<id>` shows that element once the board is shown (instead of
@@ -7,6 +7,10 @@
  * changed), goes there as a link on the board does (Back returns).
  *
  * An element that is not on the board says so; a page opened at it shows what a board opens with.
+ *
+ * A link from another file may name a place on this board (the host's
+ * `links.arrival()`, told once): the view goes there once the board is shown,
+ * from wherever it would have opened; a place the board lacks leaves it there.
  */
 
 import { elementAnchorId, type ElementId } from '@openartifactsai/whiteboard-core';
@@ -14,7 +18,9 @@ import type { ChromeCommand } from '@openartifactsai/runtime';
 import { useBoard } from '../state/board.ts';
 import { backToNow } from '../state/looking-back.ts';
 import { announce, notify } from './announce.ts';
+import { LINK_PLACE_MISSING_MESSAGE } from '@openartifactsai/editor-kit';
 import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
+import { maybeSession } from './session.ts';
 import { showOpeningView } from './opening-view.ts';
 import { onShellCommand } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
@@ -37,7 +43,18 @@ export function startElementDeepLinks(): () => void {
   const opened = openedAtElement();
   if (opened !== undefined) pending = { id: opened, first: true };
 
+  let arrival = maybeSession()?.links?.arrival();
+  const arrive = (): void => {
+    if (arrival === undefined || !useBoard.getState().revealed) return;
+    const id = elementAnchorId(`#${arrival}`);
+    arrival = undefined;
+    if (id !== undefined && goToElement(id, { glide: false, back: false })) return;
+    announce(LINK_PLACE_MISSING_MESSAGE);
+    notify(LINK_PLACE_MISSING_MESSAGE);
+  };
+
   const show = (): void => {
+    arrive();
     if (pending === undefined || !useBoard.getState().revealed) return;
     const { id, first } = pending;
     pending = undefined;

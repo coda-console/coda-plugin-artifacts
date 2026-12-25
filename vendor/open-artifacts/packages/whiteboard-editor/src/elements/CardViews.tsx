@@ -14,6 +14,8 @@ import {
   Globe,
   LayoutDashboard,
   LocateFixed,
+  Mail,
+  MessageSquare,
   Palette,
   Pause,
   PenTool,
@@ -53,6 +55,7 @@ import {
   type TableCellPaint,
   type TableElement,
   type TimerElement,
+  otherLink,
 } from '@openartifactsai/whiteboard-core';
 import { TABLE_LINE_COLORS, TABLE_RADIUS, tableHeadColors, tableHeadWeight, tableTintDividers, type TableCellDividers } from '../export/look.ts';
 import { announce } from '../services/announce.ts';
@@ -100,7 +103,9 @@ export const LinkView = memo(function LinkView({ element }: { element: LinkEleme
   const anchored = boardLinkElement(element.href);
   const linked = useShownBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));
   const { title, subtitle, gone } = linkCardFace(element, anchored === undefined || linked === undefined ? EMPTY_BY_ID : new Map([[anchored, linked]]), thisBoardId());
-  const Icon = anchored !== undefined ? LocateFixed : ((element.kind !== undefined ? LINK_ICONS[element.kind] : undefined) ?? AppWindow);
+  const other = otherLink(element.href)?.kind;
+  const plain = other === 'file' ? FileText : other === 'mail' ? Mail : other === 'coda' ? MessageSquare : AppWindow;
+  const Icon = anchored !== undefined ? LocateFixed : ((element.kind !== undefined ? LINK_ICONS[element.kind] : undefined) ?? plain);
   const Go = anchored !== undefined ? ArrowRight : ArrowUpRight;
   const target = boardLinkTarget(element.href);
   const style: ViewStyle = { left: element.x, top: element.y, width: LINK_CARD_SIZE.w, height: LINK_CARD_SIZE.h, ...rotationStyle(element) };

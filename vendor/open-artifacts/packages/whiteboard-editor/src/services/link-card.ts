@@ -18,9 +18,8 @@
  *   window gets focus back.
  */
 
-import { elementAnchor, isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
-import { writeClipboardText } from '@openartifactsai/editor-kit';
-import { toast } from '@openartifactsai/ui';
+import { elementAnchor, elementAnchorId, isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { followHref, linkFolder, LINK_PLACE_MISSING_MESSAGE, writeClipboardText } from '@openartifactsai/editor-kit';
 import { boardLinkElement, boardLinkTarget } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
 import {
@@ -96,21 +95,21 @@ function pointerTaken(): boolean {
 /* Opening                                                                  */
 /* ------------------------------------------------------------------------ */
 
-/** Titles the notice about a link that could not be opened (the document editor says the same). */
-export const LINK_OPEN_FAILED_TITLE = '打不开这个链接';
+/** Hands a link that leaves the board to the host (the web's browser, Coda, another file). */
+function follow(target: string): void {
+  const links = maybeSession()?.links;
+  followHref(target, { links, dir: linkFolder(links), here: goToFragment });
+}
 
 /**
- * Hands a web address to the system's browser through the host. The view's
- * frame opens no window of its own, so without the host nothing happens:
- * say so, as when the host refuses the address.
+ * Goes to the place on this board a link names (`#` onwards): an element (`element=<id>`). Says so when it is gone, or
+ * when the board has no such kind of place. Used for links into this board and for the place the page was opened at.
  */
-function openInBrowser(url: string): void {
-  const failed = (reason: string): void => {
-    toast.add({ title: LINK_OPEN_FAILED_TITLE, description: reason });
-  };
-  const links = maybeSession()?.links;
-  if (!links) return failed('这里打不开网页。');
-  links.open(url).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)));
+export function goToFragment(fragment: string): void {
+  const id = elementAnchorId(`#${fragment}`);
+  if (id !== undefined && goToElement(id)) return;
+  announce(LINK_PLACE_MISSING_MESSAGE);
+  notify(LINK_PLACE_MISSING_MESSAGE);
 }
 
 let pendingOpen: ReturnType<typeof setTimeout> | undefined;
@@ -175,7 +174,7 @@ function followElementLink(id: ElementId): boolean {
 /**
  * Opens a board link, at most once for one click (a ghost click opens
  * nothing more): a link to an element of this board takes the view there,
- * any other opens in the system's browser. `resume` is the text being typed it was
+ * any other goes to the host (`follow`). `resume` is the text being typed it was
  * opened from. Returns `false` for a link the board does not open.
  */
 export function openLink(href: string, resume?: TextEditTarget | null): boolean {
@@ -186,7 +185,7 @@ export function openLink(href: string, resume?: TextEditTarget | null): boolean 
   cancelPendingLinkOpen();
   if (openedJustNow(target)) return true;
   hideLinkCard();
-  openInBrowser(target);
+  follow(target);
   if (resume) resumeTypingOnReturn(resume);
   return true;
 }
