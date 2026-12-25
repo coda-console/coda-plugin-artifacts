@@ -14,10 +14,10 @@
 // - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。
 // - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、thread、inputs）；
 //   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
-// - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。内容没变的批不成版本（行上没有 v），第一行另带
-//   unversioned（那时的版本号）和 wrote（这一批给各文档写的内容的哈希）；它说的内容在那个版本里，下面「不认」的规矩按那个版本号算。
-// - 这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
+// - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
 //   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
+//   内容没变的批不成版本（行上没有 v），第一行另带 unversioned（那时的版本号）和 wrote（这一批给各文档写的内容的哈希）；
+//   它说的内容在那个版本里，「不认」的规矩按那个版本号算。
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
