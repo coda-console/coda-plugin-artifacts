@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { pageOf } from '../plugin/lib/html/page.mjs';
+import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { wholeKey } from '../plugin/lib/oa/page-frame.mjs';
 
 const FRAMES = (kind) => fileURLToPath(new URL(`../.cache/harness-html/${kind}/state/frames.json`, import.meta.url));
@@ -17,11 +19,12 @@ export function steps(h) {
   const beside = () => run("window.__codaArtifacts.chrome && (document.querySelector('.cc-problem')?.textContent ?? null)");
   const enabled = (id) => until(`「${id}」能点`, () => run(`(() => { const node = document.querySelector(${JSON.stringify(review(id))}); return Boolean(node?.getClientRects().length) && !node.disabled; })()`));
 
-  /** 从名字那一层挑一版来看：`back` 是从最新的往回数第几条。 */
-  async function look(back = 1) {
+  const second = () => inside("document.querySelectorAll('.card p')[1].textContent");
+  /** 从名字那一层看最早的那一版。 */
+  async function look() {
     await click('.ca-chrome [data-opens="name"]');
-    await until('版本列出来了', async () => (await each('.ca-chrome .cc-versions [data-id]')).length > back);
-    const id = await run(`document.querySelectorAll('.ca-chrome .cc-versions [data-id]')[${back}].dataset.id`);
+    const rows = await until('版本列出来了', async () => { const all = await each('.ca-chrome .cc-versions [data-id]', '(node) => node.dataset.id'); return all.length > 1 && all; });
+    const id = rows.at(-1);
     await click(`.ca-chrome .cc-versions [data-id="${id}"]`);
     await until('在看那一版', async () => (await viewing()) === Number(id));
     await h.running();
@@ -39,7 +42,7 @@ export function steps(h) {
   /** 看着原来那一版，开着「和现在比」，停在第一处。 */
   async function comparing() {
     const one = await edited();
-    await look(4);
+    await look();
     assert.equal(await inside("document.querySelectorAll('.card p')[1].textContent"), '午餐和一段步道');
     if (!(await run("Boolean(document.querySelector('[data-comparing]'))"))) {
       await enabled('compare');
@@ -54,7 +57,7 @@ export function steps(h) {
       id: 'files-old', title: '看旧版本：那一版真的在跑、点按归它；看现在的回到现在，没写过文件',
       async run() {
         const { name, now } = await edited();
-        const n = await look(4);
+        const n = await look();
         await h.touch('#cta');
         await until('旧的那一版也点得动', async () => (await inside("document.getElementById('cta').textContent")) === '已经报名');
         assert.equal(await inside("document.getElementById('new')"), null, '那时还没有后来加的');
@@ -111,13 +114,17 @@ export function steps(h) {
       id: 'files-raced', title: '恢复这一样的当口那一样被别人改了：不写，说一声；再点一次照新的来',
       async run() {
         const { name, now } = await comparing();
-        const release = h.hold('/write', { before: true });
-        await click(review('restore-part'));
-        await until('写在路上', () => h.net.paths.at(-1)?.endsWith('/write') || h.net.paths.slice(-6).some((path) => path.endsWith('/write')));
         const other = now.replace('午餐、步道和一杯咖啡', '午餐和两段步道');
-        await h.write(name, other);
-        await until('文件变了', () => run(`${DESK}.page.file().text === ${JSON.stringify(other)}`));
-        release();
+        const release = h.hold('/write', { before: true });
+        try {
+          const was = h.net.paths.length;
+          await click(review('restore-part'));
+          await until('写在路上', () => h.net.paths.slice(was).some((path) => path.endsWith('/write')));
+          await h.write(name, other);
+          await until('文件变了', () => run(`${DESK}.page.file().text === ${JSON.stringify(other)}`));
+        } finally {
+          release();
+        }
         await says('这一样刚刚又被改了');
         assert.equal(await h.disk(name), other, '别人刚写的还在');
         await enabled('restore-part');
@@ -139,30 +146,29 @@ export function steps(h) {
       },
     },
     {
-      id: 'files-corners', title: '看着旧版本时：没有「指一处」，指着的先放下；点「调整」「批注」不会把旧版本弄丢，也不写文件',
+      id: 'files-corners', title: '看着旧版本时：正指着的先放下，也没有「指一处」；点「批注」还在那一版',
       async run() {
         const { name, now } = await edited();
         await click(review('point'));
         await until('在指了', () => run(`${DESK}.pointing.get().on`));
-        await look(4);
+        const n = await look();
         assert.equal(await run(`${DESK}.pointing.get().on`), false);
         assert.deepEqual(await each(review('point')), []);
-        for (const id of ['tune', 'comments']) {
-          if ((await each(review(id))).length === 0) continue;
-          await click(review(id));
-          await h.sleep(150);
-          const n = await viewing();
-          assert.equal(await headline(), '周末去露营');
-          assert.equal(n !== null || (await run(`${DESK}.page.old()`)) === null, true, '说的和画面上的是同一份');
-          if (IOS) await h.press(h.width / 2, 120);
-          else await h.key('Escape');
-          await h.sleep(150);
-          if ((await viewing()) === null) await look(4);
+        await click(review('comments'));
+        await h.sleep(300);
+        assert.deepEqual([await viewing(), await second()], [n, '午餐和一段步道']);
+        await click(review('comments'));
+        const tune = (await each(review('tune'))).length > 0;
+        if (tune) {
+          await click(review('tune'));
+          await h.sleep(300);
+          assert.deepEqual([await viewing(), await second()], [n, '午餐和一段步道']);
+          await click(review('tune'));
         }
-        await enabled('leave');
         await click(review('leave'));
         await h.showing(now);
         assert.equal(await h.disk(name), now);
+        return tune ? null : '这一份没有「调整」那一颗，没点它';
       },
     },
     {
@@ -184,6 +190,16 @@ export function steps(h) {
         await click('.hp-notice [data-id="force"]');
         await h.running();
         await until('跑起来就不说了', async () => (await notice()) === null);
+        await h.go('first.html');
+        await until('又划掉了', async () => Object.keys(JSON.parse(await readFile(path, 'utf8')).runs).length === 0, 20_000);
+        const again = JSON.parse(await readFile(path, 'utf8'));
+        await writeFile(path, JSON.stringify({ ...again, stuck: { ...again.stuck, [wholeKey(id, text)]: Date.now() } }));
+        await h.go(name, { wait: false });
+        await until('又先没跑', async () => (await h.state())?.how === 'held');
+        const next = text.replace('上次卡住的', '改过的');
+        await h.write(name, next);
+        await h.showing(next);
+        assert.equal(await notice(), null);
       },
     },
     {
@@ -265,9 +281,23 @@ export function steps(h) {
         await h.running();
         assert.equal(await headline(), '这一份');
         await h.touch('#lost');
-        await until('说打不开', async () => /打不开|没有|找不到/.test(await run('document.body.innerText')));
+        await until('说打不开', async () => (await run('document.body.innerText')).includes('打不开这个链接'));
         assert.equal(await run('window.__codaArtifacts.page.name'), here);
         assert.equal(h.net.opened.length, opened, '没交给系统的浏览器');
+      },
+    },
+    {
+      id: 'files-recent', title: '名字那一层「最近改过的」里有网页，点了换过去',
+      async run() {
+        const there = await h.open(h.samplePage({ title: '改过的一份' }), { name: 'recent-there.html' });
+        await h.agent(there, '营地、晚餐和篝火', '营地和篝火');
+        await h.open();
+        await click('.ca-chrome [data-opens="name"]');
+        await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${there}"]`);
+        await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)}`));
+        await h.running();
+        assert.equal(await headline(), '改过的一份');
+        assert.deepEqual(await each('.ca-chrome [data-action="back"]'), [], '不是点链接来的，没有 ‹');
       },
     },
     {
@@ -275,27 +305,33 @@ export function steps(h) {
       async run() {
         const there = 'hurry-there.html';
         await h.write(there, h.samplePage({ title: '慢的一份' }));
-        const here = await h.open(h.samplePage({ title: '先来的', more: `<p><a id="go" href="${there}">去慢的</a></p>` }), { name: 'hurry-here.html' });
+        const { id: slow } = await h.buffer.open({ session: 'harness-session', path: there });
+        const text = h.samplePage({ title: '先来的', more: `<p><a id="go" href="${there}">去慢的</a></p>` });
+        const here = await h.open(text, { name: 'hurry-here.html' });
         const store = `${DESK}.comments.store.getState()`;
-        const anchor = await run(`(() => { const page = ${DESK}.page; const text = page.file().text; return page.tools.anchor(text, { n: [...text.slice(0, text.indexOf('<h1')).matchAll(/<[a-z][^>]*>/g)].length }); })()`);
+        const anchor = JSON.stringify(anchorOf(text, pageOf(text).elements.find((one) => one.tag === 'h1').n));
         await run(`void ${store}.writeDraft(${JSON.stringify(anchor)}, '写到一半的话')`);
         let release;
+        let held = 0;
         const gate = new Promise((done) => { release = done; });
-        h.net.before = async (path) => { if (path.includes(there)) await gate; return null; };
-        const was = h.embeds.asked.length;
-        await h.touch('#go');
-        await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)} && Boolean(${DESK})`));
-        assert.equal((await h.state()).how, 'starting');
-        assert.deepEqual(await run(`${store}.drafts.map((one) => one.text)`), [], '那句话不跟到 B 上');
-        await click('.ca-chrome [data-action="back"]');
-        await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)} && Boolean(${DESK})`));
-        await h.running();
-        release();
+        h.net.before = async (path) => { if (path.includes(slow)) { held += 1; await gate; } return null; };
+        try {
+          await h.touch('#go');
+          await until('B 的框在路上', async () => held === 1 && (await run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)} && Boolean(${DESK})`)));
+          assert.equal((await h.state()).how, 'starting');
+          assert.deepEqual(await run(`${store}.drafts.map((one) => one.text)`), [], '那句话不跟到 B 上');
+          await click('.ca-chrome [data-action="back"]');
+          await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)} && Boolean(${DESK})`));
+          await h.running();
+        } finally {
+          release();
+        }
         await h.sleep(400);
         assert.equal(await headline(), '先来的');
         assert.equal(await run("document.querySelectorAll('iframe').length"), 1);
         await until('没发出去的话还在', () => run(`${store}.drafts.some((one) => one.text === '写到一半的话')`));
-        return `框一共取过 ${h.embeds.asked.length - was} 次`;
+        await h.go(there); // 起跑到一半走开的，不算卡住
+        assert.equal(await headline(), '慢的一份');
       },
     },
   ];
