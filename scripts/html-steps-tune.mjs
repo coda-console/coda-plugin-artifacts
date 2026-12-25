@@ -110,6 +110,12 @@ export function steps(h) {
         await h.artifact('propose', { file: name, at: '名额二十个', say: '拖一下看看', ...PANEL });
         await until('滑杆出来了', async () => (await h.each('.ca-chrome [data-id="panel"]')).length === 1);
         await h.shot('贴着的条');
+        // 助手改了那几个字：条上那一颗还在、开的还是这一块
+        const next = (await h.disk(name)).replace('名额二十个', '名额三十个');
+        await h.write(name, next);
+        await h.showing(next);
+        await h.sleep(600);
+        await until('滑杆还在', async () => (await h.each('.ca-chrome [data-id="panel"]')).length === 1);
         await h.click('.ca-chrome [data-id="panel"]');
         await until('开了那一块', panelOpen);
         await h.click(BUTTON);
