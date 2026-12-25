@@ -85,6 +85,15 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 
 名字旁那一句（`FileFacts.problem`）分两种：要人办的（没存上、没送到）不跟着滑动藏；`standing: true` 的是一直在的，跟左上一起藏。
 
+## 收起
+
+左上、右上、底边各能收到边上，三种格式一套，编辑器不用做什么。
+
+- 规矩在 `tuck.ts`：哪几块收着；要人办的话（没存上、没送到）把左上叫出来、说完收回去；收着时小条什么颜色、有没有点。画法在 `mount.ts`，位置在 `place.ts`。
+- 收着的那一块不设 `hidden`，只挪出屏幕：`covered` 不变，内容一个像素不动。
+- 收起的钮带 `data-tuck="file|assistant|bar"`，不是开层的，没有 `data-opens`。
+- 记在哪归宿主：`ChromeOptions.tucked`。`get` 要当场答得出，第一帧就照它摆。
+
 ## 让位
 
 内容元素的宽高由外框改，编辑器里的东西跟着它排。订 `chrome.layout`：

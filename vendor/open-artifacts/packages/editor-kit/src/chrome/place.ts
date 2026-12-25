@@ -265,3 +265,18 @@ export function stackedLabels(label: string): string[] {
   const more = two.replace(/年(?=\d{1,2}月)/, '年\n').replace(/，(?=读不出来$)/, '\n');
   return [...new Set([two, more])].filter((one) => one !== label);
 }
+
+/**
+ * 「收起」那颗放哪。`host` 是它管的那一块；`from`、`to` 是这一排上它能占到的左右界（页面边、对面那一块）。
+ * `side`：靠里的那一头在那一块的哪一边。放得下就贴着那一头；放不下，上面两块放到那一块下面，底边那条放到它上面靠右。
+ * `reach`：点按区从它靠里那一头算起要多宽（iPhone 44，Mac 就是它自己）。
+ */
+export function placeHandle(o: { host: Rect; size: Size; side: 'left' | 'right'; from: number; to: number; gap: number; reach: number; away: 'below' | 'above' }): { x: number; y: number; at: 'beside' | 'below' | 'above' } {
+  const { host, size, side, gap } = o;
+  const x = side === 'right' ? host.x + host.w + gap : host.x - gap - size.width;
+  const fits = side === 'right' ? x + Math.max(size.width, o.reach) <= o.to : x + size.width - Math.max(size.width, o.reach) >= o.from;
+  if (fits) return { x, y: host.y + (host.h - size.height) / 2, at: 'beside' };
+  // 挪到那一块外面：上面两块靠着自己那一头对齐，底边的靠右。
+  const edge = o.away === 'below' && side === 'right' ? host.x : host.x + host.w - size.width;
+  return { x: edge, y: o.away === 'below' ? host.y + host.h + gap : host.y - gap - size.height, at: o.away };
+}

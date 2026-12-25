@@ -91,6 +91,39 @@ export const CHROME_CSS = `
 .cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus, .cc-away .cc-notice { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
 
+/* 收起（docs/design.md）：那一块滑到边上，原来那条边上留一小条。只挪画，不让 covered 跟着变。 */
+.ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus { transition: opacity 0.15s, transform 0.16s ease, visibility 0s; }
+.ca-chrome .cc-tucked { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 0.16s, transform 0.16s ease, visibility 0s linear 0.16s; }
+.ca-chrome .cc-tl.cc-tucked { transform: translateX(calc(-100% - 16px)); }
+.ca-chrome .cc-tr.cc-tucked, .ca-chrome .cc-plus.cc-tucked { transform: translateX(calc(100% + 24px)); }
+.ca-chrome .cc-bar.cc-tucked { transform: translate(-50%, calc(100% + 24px)); }
+.ca-chrome .cc-float.cc-handle { justify-content: center; width: 20px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 7px; color: var(--cc-dim); font: inherit; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.12s; -webkit-tap-highlight-color: transparent; }
+.ca-chrome .cc-handle.cc-show, .ca-chrome .cc-handle:focus-visible { opacity: 1; pointer-events: auto; }
+.cc-handle .cc-icon, .cc-strip .cc-icon { width: 14px; height: 14px; }
+.ca-chrome.cc-touch .cc-float.cc-handle { width: 16px; height: 32px; opacity: 0.6; }
+.cc-touch .cc-handle::after { content: ''; position: absolute; top: -6px; bottom: -6px; left: 0; width: 44px; }
+.cc-touch .cc-handle[data-side="left"]::after { left: auto; right: 0; }
+.cc-glyph { display: flex; }
+.cc-strip { position: absolute; display: flex; align-items: center; justify-content: center; width: 16px; height: 28px; padding: 0; margin: 0; border: 0; background: var(--cc-raised); box-shadow: var(--cc-shadow); color: var(--cc-dim); font: inherit; cursor: pointer; pointer-events: auto; transition: opacity 0.15s; -webkit-tap-highlight-color: transparent; }
+.cc-strip::after { content: ''; position: absolute; top: 0; bottom: 0; width: 24px; }
+.cc-strip[data-tuck="file"] { top: calc(8px + env(safe-area-inset-top, 0px)); left: env(safe-area-inset-left, 0px); border-radius: 0 7px 7px 0; }
+.cc-strip[data-tuck="file"]::after { left: 0; }
+.cc-strip[data-tuck="assistant"] { top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(var(--cc-right) + var(--cc-scrollbar, 0px) + env(safe-area-inset-right, 0px)); border-radius: 7px 0 0 7px; }
+.cc-strip[data-tuck="assistant"]::after { right: 0; }
+.cc-strip[data-tuck="bar"] { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(var(--cc-under, 0px) + env(safe-area-inset-bottom, 0px)); width: 44px; height: 16px; border-radius: 7px 7px 0 0; }
+.cc-strip[data-tuck="bar"]::after { top: auto; left: 0; right: 0; width: auto; height: 24px; }
+.cc-touch .cc-strip { width: 20px; height: 44px; }
+.cc-touch .cc-strip::after { width: 44px; }
+.cc-touch .cc-strip[data-tuck="file"], .cc-touch .cc-strip[data-tuck="assistant"] { top: calc(2px + env(safe-area-inset-top, 0px)); }
+.cc-touch .cc-strip[data-tuck="bar"] { left: auto; transform: none; right: calc(var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); width: 20px; height: 44px; border-radius: 7px 0 0 7px; }
+.cc-touch .cc-strip[data-tuck="bar"]::after { top: 0; left: auto; right: 0; width: 44px; height: auto; }
+.cc-strip.cc-accent { color: var(--cc-accent); background: color-mix(in srgb, var(--cc-accent) 18%, var(--cc-raised)); }
+.cc-strip.cc-warn { color: var(--cc-warn); background: color-mix(in srgb, var(--cc-warn) 18%, var(--cc-raised)); }
+.cc-strip:focus-visible, .cc-handle:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+.cc-strip > .cc-dot { position: absolute; top: -2px; left: -3px; }
+.cc-away .cc-handle, .cc-away .cc-strip { opacity: 0 !important; pointer-events: none !important; }
+@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus, .ca-chrome .cc-tucked, .ca-chrome .cc-handle, .ca-chrome .cc-strip { transition: none; } }
+
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* 只是一段字：没有悬停底色和手形；点按落到它下面，两头的箭头往它上面叠的那一截归箭头。 */
 .cc-b.cc-still { cursor: default; pointer-events: none; }
@@ -124,7 +157,8 @@ export const CHROME_CSS = `
 /* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
 .cc-problem:has(> [hidden]) { padding-right: 6px; }
 /* 挤的时候那句话省略，「重试」总在框里。 */
-.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 36px); }
+/* 带「重试」的是要人办的：挤的时候名字先缩，这一句不缩。 */
+.cc-problem:not(:has(> [hidden])) { flex: none; min-width: calc(var(--cc-h) + 36px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }

@@ -2,7 +2,7 @@
 /**
  * 白板挂界面外框的地方。每一路一个文件、只导出一个 `connect…(chrome)`，回答拆掉它的函数；这里各叫一行。
  */
-import { fileFacts, touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import { mayEdit } from './read.ts';
@@ -13,7 +13,7 @@ import { connectVersions } from './versions.ts';
 
 export function mountBoardChrome(content: HTMLElement): () => void {
   const file = fileFacts(mayEdit);
-  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'canvas', file, touch: touchLayout() });
+  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'canvas', file, touch: touchLayout(), tucked: tuckedStore() });
   // 测试台用：往外框里交东西，看层怎么重画。
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome;

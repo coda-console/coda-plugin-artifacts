@@ -37,6 +37,7 @@ import { formatNamed } from './formats/index.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
 import { createPages } from './pages.mjs';
+import { createTucked, DEVICES } from './tucked.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { runtimeFor } from './runtime.mjs';
 import { seenFor } from './seen.mjs';
@@ -244,6 +245,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
   const runtime = runtimeFor(buffer, state);
   const cards = createCards({ state });
   const pages = createPages({ buffer, state, cards });
+  const tucked = createTucked(state);
   return async (request, { signal }) => {
     const url = new URL(request.url);
     const [, files, id, action, ...rest] = url.pathname.split('/');
@@ -251,7 +253,16 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       if (request.method === 'POST' && url.pathname === '/open') {
         // 不给 format 只收白板：白板视图不带它，拿到别的格式的路径照旧被拒绝，不会把一份文字装进画布。
         const body = await readBody(request);
-        return json(await buffer.open({ session: body.session, path: body.path, only: formatNamed(body.format ?? boardFormat.name) }));
+        const format = formatNamed(body.format ?? boardFormat.name);
+        const meta = await buffer.open({ session: body.session, path: body.path, only: format });
+        // 带了 device 的顺便告诉它哪几块收着：编辑器画第一帧就照它摆。读不出当没收着。
+        return json(DEVICES.includes(body.device) ? { ...meta, tucked: await tucked.get(format.name, body.device) } : meta);
+      }
+      if (request.method === 'POST' && url.pathname === '/tucked') {
+        const body = await readBody(request);
+        if (!DEVICES.includes(body.device)) throw new BufferError('invalid', 'device 应为 mac 或 ios');
+        await tucked.set(formatNamed(body.format).name, body.device, body.tucked);
+        return json({});
       }
       if (files === 'cards' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : cards)[id](await readBody(request)));
       if (files === 'cards' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(cards, action, signal);
