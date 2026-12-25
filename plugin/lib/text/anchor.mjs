@@ -221,11 +221,11 @@ function ends(text, anchor) {
   return found.length === 1 ? found[0] : null;
 }
 
-// 引文原样在记的位置上，紧挨着的字和记的前后文一字不差。
-function fits(text, anchor) {
-  const end = anchor.start + (anchor.length ?? anchor.quote.length);
-  return text.startsWith(anchor.quote, anchor.start) && (anchor.tail === undefined || text.slice(end - anchor.tail.length, end) === anchor.tail)
-    && text.slice(0, anchor.start).endsWith(anchor.prefix) && text.startsWith(anchor.suffix, end);
+/** 从 `start`（不给就是记的位置）起正是锚记的那段引文，紧挨着的字和记的前后文也一字不差。 */
+export function fits(text, anchor, start = anchor.start) {
+  const end = start + (anchor.length ?? anchor.quote.length);
+  return text.startsWith(anchor.quote, start) && (anchor.tail === undefined || text.slice(end - anchor.tail.length, end) === anchor.tail)
+    && text.slice(0, start).endsWith(anchor.prefix) && text.startsWith(anchor.suffix, end);
 }
 
 // 认回「改掉了」的那几个字：原样在，而且紧挨着的字和记的前后文一字不差（前后文是空的就得顶着开头、末尾）。
@@ -240,7 +240,7 @@ function back(text, anchor) {
   return found && { start: found.start, end: found.end, how: 'exact' };
 }
 
-// 当初说的原话又回到了原处（改写过，又恢复了那一版）：原话和当初紧挨着的字都一字不差，而且只有这一处，才认。这比现在的引文还准，先看它。
+// 当初说的原话又回到了原处（改写过，又恢复了那一版）：原话和当初紧挨着的字都一字不差，而且只有这一处，才认。
 function returned(text, { said, home, start }) {
   if (!home || said === undefined) return null;
   const spans = allOf(text, said, SPANS, [start]).filter((at) => at >= home.prefix.length && text.startsWith(home.prefix, at - home.prefix.length) && text.startsWith(home.suffix, at + said.length));
@@ -257,14 +257,17 @@ export function locate(text, anchor, hint = null, how = {}) {
 /**
  * 一行一行的文字（文档）用这一份，回答同 locate，另有几处不同，都是怕认到删掉的那一行的隔壁，或者认不回原处：
  * - 建的时候别处就有同样的话、现在少了一处：剩下的还要它自己那一行认得出才认；
- * - 改写过的又恢复成当初说的那句：先认回当初的地方（returned）；
+ * - 现在的引文认不准了、当初说的那句又回到了原处：认回原句（returned）；
  * - 在表格里，那一行已经不叫原来的名字（可能是照着抄出来的另一行，也可能只是改了名）：算凭相近的字猜的（fuzzy）。
  */
 export function locateLine(text, anchor, hint = null) {
   if (!isAnchor(anchor)) return null;
+  const found = named(text, anchor, locate(text, anchor, hint, { lines: true }));
+  const sure = found !== null && found.how !== 'fuzzy';
   const back = returned(text, anchor);
-  if (back) return back;
-  const found = locate(text, anchor, hint, { lines: true });
+  return back && (!sure || (back.start <= found.start && back.end >= found.end)) ? back : found;
+}
+function named(text, anchor, found) {
   if (!found || found.how === 'fuzzy') return found;
   const { row, at } = rowAt(text, found);
   const name = rowName(anchor.prefix.slice(anchor.prefix.lastIndexOf('\n') + 1));

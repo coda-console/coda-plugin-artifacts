@@ -11,7 +11,7 @@
  */
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'said' | 'realign'>;
+export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'said' | 'realign' | 'fits'>;
 
 interface Spot {
   anchor: string;
@@ -96,11 +96,8 @@ export function createTracker(tools: Tools): Tracker {
     const found = tools.locate(text, spot.anchor);
     return found?.sure && text.slice(found.from, found.to) === said ? { from: found.from, to: found.to } : null;
   };
-  /** 按行看像是删了（恢复时一样的两行去掉了一行），可换算到的正是存着的锚认得准的那一处：两边说的是同一处，它就还在。 */
-  const agreed = (spot: Spot, next: TextRange | null, text: string): TextRange | null => {
-    const found = next && tools.locate(text, spot.anchor);
-    return found?.sure && same(found, next!) ? next : null;
-  };
+  /** 按行看像是删了（恢复时一样的两行去掉了一行），可换算到的地方和存着的锚一字不差，两边紧挨着的字也是：正是存的时候的样子，它就还在。 */
+  const agreed = (spot: Spot, next: TextRange | null, text: string): TextRange | null => (next && tools.fits(text, spot.anchor, next.from) ? next : null);
   /** 眼看着删掉的：往后按锚找到的那一处不算它。 */
   const erased = (spot: Spot, text: string): void => {
     const found = tools.locate(text, spot.anchor);
@@ -167,8 +164,10 @@ export function createTracker(tools: Tools): Tracker {
           const traced = back ?? tools.trace(before(), text(), was, hunks, false) ?? agreed(spot, tools.follow(was, hunks), text());
           // 整份重写、恢复时重复的句子可能对错行，再对一下。说不准就先脱开，停下来再按存着的锚找：宁可不指，也不指到另一句一样的话上。
           const at = back ?? (traced && tools.realign(before(), text(), was, traced));
-          // 一字没动、只是换了地方的不用再核对：旧锚的前后文全变了，照它找反而会丢。
-          if (hit && !(at && text().slice(at.from, at.to) === before().slice(was.from, was.to))) spot.doubt = true;
+          // 一字没动、只是换了地方的不用再核对：旧锚的前后文全变了，照它找反而会丢。一样的话不止一句的照旧核对，说不准是哪句就算没了。
+          const words = before().slice(was.from, was.to);
+          const only = text().indexOf(words) === text().lastIndexOf(words);
+          if (hit && !(only && at && text().slice(at.from, at.to) === words)) spot.doubt = true;
           if (traced) spot.range = at;
           else erased(spot, text());
           continue;

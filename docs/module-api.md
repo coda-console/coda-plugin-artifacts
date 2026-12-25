@@ -552,7 +552,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 冲突 `{ id, from, to, mine, theirs, by }`：两份都已经在文字里，挨着放；`by` 是谁的改动撞上的（`agent`、`external` 等）。
 - `resolve(…, 'both')`：两份都留，只收掉标记，文件不动。
 - `settled()` 把没交的马上交，等到模块收下了编辑器里这份，回答 `true`：这之后助手和别的窗口读到的就是它。不等写回磁盘（模块随后自己写）。存不下、文件没了或等过 10 秒回答 `false`；要「先存完再做」的（建批注、恢复旧版本、采纳），这时就不做，告诉人为什么。编辑器卸下后还接着等收尾的那次。`caughtUp()` 当场回答编辑器里是不是已知的最新一版（没有没存的字、没在组字、没有还没换进去的改动），取依据之前问。
-- `tools`：`hunks`（改了哪几处）、`compare`（并成一列，标出改了的词）、`follow`（一段字顺着改动换到哪，只按位置换算）、`trace`（同样的问题，另认清它那一行还在不在：删掉了回答 `null`）、`anchor`、`locate`、`quote`（锚，编辑器手里是一个字符串）。算法在 `lib/text/`。
+- `tools`：`hunks`（改了哪几处）、`compare`（并成一列，标出改了的词）、`follow`（一段字顺着改动换到哪，只按位置换算）、`trace`（同样的问题，另认清它那一行还在不在：删掉了回答 `null`）、`anchor`、`locate`、`fits`（从某处起是不是正是锚记的那段，前后文一字不差）、`quote`（锚，编辑器手里是一个字符串）。算法在 `lib/text/`。
 - 文档的 `comments` 包了一层（`text-comments.mjs`）：线程的 `location.text` 换成 `anchor` 字符串，整份的是空串；`move` 的 `from` 换成 `was`。
 - `links.open(url)`：只收 `http(s)`，经 `window.coda.open` 交给系统的浏览器。
 - `detach()`（换文件、换会话）接过最后那份字，把没交完的交完，最多 45 秒。

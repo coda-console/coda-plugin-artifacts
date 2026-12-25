@@ -1,6 +1,6 @@
 // 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、跟着走、定位。
 // 编辑器的源码在 vendor/，引不到 lib/，从这里交给它。文档经 text-comments.mjs 拿，白板只引这一份（不带文档批注那一层）。
-import { carry, isAnchor, locate, makeAnchor, realign, saidBefore, saying, step, trace } from '../../../lib/text/anchor.mjs';
+import { carry, fits, isAnchor, locate, makeAnchor, realign, saidBefore, saying, step, trace } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 
@@ -53,6 +53,11 @@ export const textTools = Object.freeze({
   step(anchor, before, after) {
     const next = step(read(anchor), before, after);
     return next && JSON.stringify(next);
+  },
+  /** 从 `from` 起正是锚记的那段，两边紧挨着的字也一字不差。 */
+  fits(text, anchor, from) {
+    const value = read(anchor);
+    return value !== null && fits(text, value, from);
   },
   /** 锚记着的原话；太长的只有开头一截。 */
   quote: (anchor) => read(anchor)?.quote ?? '',

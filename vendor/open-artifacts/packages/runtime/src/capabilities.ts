@@ -999,6 +999,8 @@ export interface TextTools {
    * same words stand on several lines: the right place, or `null` when it cannot be told.
    */
   realign(before: string, after: string, was: TextRange, now: TextRange): TextRange | null;
+  /** Whether what starts at `from` is just what the anchor recorded: its words, and what stood on either side of them. */
+  fits(text: string, anchor: string, from: number): boolean;
   /** The words an anchor was made on (a long one: its beginning). */
   quote(anchor: string): string;
 }

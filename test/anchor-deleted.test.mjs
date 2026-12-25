@@ -158,6 +158,10 @@ test('改写过、又删了的：别处有一样的原话也不认过去，哪�
   const row = (name, price) => `| ${name} | 每个月底付一次，逾期另外补收 | ${price} | 按年付款，随时能退，开正式发票，合同自己下载 |\n`;
   const [price, next] = ['每人每月 30 元', '面议'];
   const after = (text, from, to) => follow(from, text, to).anchor;
+  const goesFrom = (from, text, to) => {
+    const at = follow(from, text, to);
+    return at && to.slice(at.start, at.end);
+  };
   // 建的时候就有两行一样的；写下以后、改写以前才抄出来的一行。
   const both = row('团队版', price) + row('企业版', price);
   const first = saying(on(both, price), price);
@@ -180,6 +184,13 @@ test('改写过、又删了的：别处有一样的原话也不认过去，哪�
   const table = `${row('团队版', price)}${row('企业版', '60 元')}`;
   const renamed = table.replace('团队版', '小组版').replace(price, next);
   assert.deepEqual(locate(table, after(table, saying(on(table, price), price), renamed)), { start: table.indexOf(price), end: table.indexOf(price) + price.length, how: 'exact' });
+  // 改写成的那句还好好的，旧的一段又放回到旁边：还指着改写成的，不跳回去。
+  const rewritten = text.replace(quote, '休假走线上申请');
+  const beside = `${text}\n${rewritten}`;
+  assert.equal(locate(beside, now)?.start, beside.indexOf('休假走线上申请'));
+  assert.equal(goesFrom(now, rewritten, beside), '休假走线上申请');
+  // 改短成原句的一截、又恢复：指回整句。
+  assert.equal(goesFrom(after(text, saying(on(text, quote), quote), text.replace(quote, '有人请假')), text.replace(quote, '有人请假'), text), quote);
   // 从前改写过的批注（账上没有当初的前后文）、没记原话的，和以前一样。
   const { home, ...old } = now;
   assert.ok(home);

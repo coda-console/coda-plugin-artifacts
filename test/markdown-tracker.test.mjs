@@ -152,6 +152,15 @@ test('别人删掉那一句，挨着的一句开头是同样的字：不指着�
     assert.deepEqual(one.tracker.settle(one.text), []);
     assert.equal(one.tracker.at('a').from, doc.indexOf('可以发布了'), '恢复后回到原处');
   }
+  // 批注写下以后才添的隔壁那句（账上不知道有两处）、前面一长段没变：一样说没了。
+  const long = '# 发布\n\n先把改动过一遍，再跑一遍检查，确认日志里没有报错，然后告诉值班的同事。';
+  const early = start('可以发布了', `${long}可以发布了。\n`);
+  early.become(`${long}可以发布了。可以发布了吗。\n`, false, [{ oldStart: early.text.length - 1, oldEnd: early.text.length - 1, newStart: early.text.length - 1, newEnd: early.text.length + 6 }]);
+  early.tracker.settle(early.text);
+  early.become(`${long}可以发布了吗。\n`, false);
+  assert.equal(early.says(), null);
+  assert.deepEqual(early.tracker.settle(early.text), []);
+  assert.equal(early.says(), null);
   // 紧挨着引文添字、改字：不是删掉，照旧指着原来那几个字。
   for (const byPerson of [true, false]) {
     const one = start('可以发布了', doc);
