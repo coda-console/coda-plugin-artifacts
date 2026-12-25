@@ -1,11 +1,9 @@
 // kit.rewrite（语气 × 长短）、认「现在是哪一种」、标题序号，和试跑脚本对应的几项检查。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { promisify } from 'node:util';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { markdownKit } from '../plugin/lib/proposal/kits/markdown.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
@@ -14,6 +12,7 @@ import { nodeSpawn } from '../plugin/lib/node-spawn.mjs';
 import { ALL, STYLE, WEEKLY } from './support/markdown-examples.mjs';
 import { GOLDEN, NOTICE, ORIGINAL, PANEL, REWRITTEN } from './support/notice-panel.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
+import { script } from './support/script.mjs';
 
 const PATH = 'text/body';
 const kitOf = (text) => markdownKit({ docs: { [PATH]: { text } } });
@@ -252,10 +251,7 @@ async function tried(proposal, text, ...args) {
   const dir = await tempDir();
   await writeFile(join(dir, 'p.json'), JSON.stringify(proposal));
   await writeFile(join(dir, 'doc.md'), text);
-  return promisify(execFile)(process.execPath, [TRY, join(dir, 'p.json'), join(dir, 'doc.md'), ...args]).then(
-    (out) => ({ code: 0, ...out }),
-    (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
-  );
+  return script(TRY, join(dir, 'p.json'), join(dir, 'doc.md'), ...args);
 }
 
 test('试跑脚本：好面板不冤枉——盲试的两版、语气和长短的例子、三合一那块', async () => {
