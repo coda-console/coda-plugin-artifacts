@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：iPhone 上划了藏、点空处出来，网页里也一样
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 框里的手报手指按下、划过 8px；按了一下多说点到的是空处、分不清，还是别的。滚到哪、最多到哪（`scrolled`）没有人要了，去掉。 |
+| `editor-kit/src/frame/inside-uses.ts`（新增）、`package.json` | 点得动的是哪几样，框里的手和静态样子用同一份；导出 `./frame/uses`。 |
+| `html-editor/src/fingers.ts`、`still-fingers.ts`（新增）、`chrome/mount.ts`、`page.ts` | 把手指的动静换成外框的「划了」「点了空处」；分不清的等一秒。没在跑、画着静态样子的时候自己看手指。Mac 上四角的收起也接上，按网页自己的一份记着。 |
+
 ## 2026-12-25：网页里几个字的批注，描到那几个字
 
 路径相对 `packages/`。
@@ -15,7 +25,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/frame/inside-few.ts`（新增） | 用到才送进框的一段：在那样东西里找到这几个字，一行一个框，跟着折行、滚动、改动走；找不到时描它整个。 |
-| `editor-kit/src/frame/inside-talk.ts`、`inside.ts` | `Target` 加 `few`（第几个字起、哪几个字），`add` 多一种 `few`；量位置时照那一段说的那一块，标记也贴着它。 |
+| `editor-kit/src/frame/inside-talk.ts`、`inside.ts` | `Target` 加 `few`（第几个字起、哪几个字），`add` 多一种 `few`；量位置、滚过去时照那一段说的那一块，标记也贴着它。 |
 | `html-editor/src/skin.ts`、`spot.ts` | `.ring.few` 自己不描边，里面一行一个 `<i>` 描；还选着字的时候照旧跟着它们所在的那一样。 |
 
 ## 2026-12-25：网页上一样东西的样子由谁决定，说一句时带上
@@ -38,7 +48,6 @@
 | 文件 | 改动 |
 | --- | --- |
 | `html-editor/`（新增） | 整页打开一份 `.html` 的界面：网页占满、在客户端的隔离框里跑，外框、批注、版本叠在上面。各路怎么接见它的 `README.md`。 |
-| `html-editor/src/tune.tsx`、`panel.ts` | 网页的「调整」：试着看、采纳、角上的小滑杆、贴着选中那条和批注小卡片打开面板（经 `desk.panels`）；调整停右边要给网页留够 640。 |
 | `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；`PageTools` 有 `words`（选中的几个字）、`same`（两个锚说的是不是同一处）。 |
 | `editor-kit/package.json` | 导出 `./frame/inside`：框里的手说话的形状（`src/frame/inside-talk.ts`，只有类型）。 |
 
@@ -953,6 +962,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `ui/src/toast-fit.ts`、`ui/src/layout.tsx` | 提示条限高要看尺寸变化，改成下一帧才开始看（`watchSizes`）。原来组件库在自己的尺寸回调里量完提示条当场重画，限高的钩子跟着在回调里重跑、开始看新元素，浏览器这一帧派不到，报尺寸观察循环。客户端里视图的来源不透明，这一条只剩「Script error.」，错误收集器滤不掉，诊断里记成「未捕获的错误」。 |
 | `markdown-editor/src/card-height.ts`（新增）、`RemarksView.tsx` | 手机上批注气泡长高时同样会报一次：量到高度的回调里正文马上改让出的地方，层级更浅的正文这一帧派不到。改成下一帧再告诉正文（头一次仍当场告诉）。 |
+| `editor-kit/src/chrome/`（`tuck.ts` 新增；`mount.ts`、`styles.ts`、`place.ts`、`index.ts`、`facts.ts`、`README.md`）、`markdown-editor/src/chrome/mount.ts`、`whiteboard-editor/src/chrome/mount.ts` | 左上、右上、底边各能收到边上，留一条小条点了回来；收着时内容不动、照旧用得上；记在哪由宿主给（`ChromeOptions.tucked`）。「只能看」算一直在的话，跟着收。要人办的话挤在一起时名字先缩。 |
 
 ## 2026-12-25：框和起跑分出不用 React 的一半，整页打开的网页也用
 
@@ -968,3 +978,13 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/frame/start.ts` | 宿主的能力改叫 `frames`（原来叫 `cards`），卡片和整页共用。 |
 | `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。 |
 | `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器加可选的 `useNotes`：卡片头下面各占一行的提示。 |
+
+## 2026-12-25：iPhone 上划了藏、点空处出来
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{swipe,mount,styles,index,examples}.ts`、`README.md` | 三种格式一条规矩：划过 8px 藏，停下来不自己回来，点空处只管出来；正用着工具的那一颗不藏，放下工具、点「完成」、换了文件时一起出来。前面记着的「抬手回来」「往回滚出来」「到顶到底出」「内容变短出来」「点空白切换」都去掉了。`Chrome.motion` 换成 `swiped`、`tapped`、`hold`。左上名字旁没有「返回」时，名字左右留白一样宽。 |
+| `whiteboard-editor/src/services/blank-tap.ts`（新增）、`tools/{select,old-version}.ts`、`chrome/tools.ts` | 画布上点到没有元素的地方时告诉外框。 |
+| `editor-kit/src/chrome/{mount,styles,tuck,place,icons,index}.ts`、`README.md` | 收起只留 Mac：按钮改成长在那一块里面的一格（分隔线加双箭头），收着时边上露 10 宽一截、中间一道短线；原来挪到旁边的那套摆法删掉。iPhone 上没有收起，记着的不读不写。 |

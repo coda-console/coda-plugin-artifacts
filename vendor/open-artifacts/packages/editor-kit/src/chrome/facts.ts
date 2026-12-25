@@ -1,11 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 左上那一块的数据来自宿主的 `file` 能力（{ get, subscribe }）。能力是异步要来的，要到之前是空的（外框不画左上）。 */
-import type { FileFacts, Watched } from './index.ts';
+import type { ChromeOptions, FileFacts, Watched } from './index.ts';
 
 export function fileFacts(mayEdit?: Watched<boolean>): Watched<FileFacts> & { stop(): void } {
   let host: FileFacts = { name: '', path: '', recent: [], open: () => {}, browse: () => {} };
   // 只能看是编辑器知道的事，宿主不知道；写在出事那一句的位置。宿主有话要说时听宿主的。
-  const facts = (): FileFacts => (mayEdit?.get() === false && !host.problem ? { ...host, problem: { text: '只能看' } } : host);
+  const facts = (): FileFacts => (mayEdit?.get() === false && !host.problem ? { ...host, problem: { text: '只能看', standing: true } } : host);
   let value = facts();
   const watchers = new Set<(next: FileFacts) => void>();
   const tell = (): void => {
@@ -44,4 +44,10 @@ export function fileFacts(mayEdit?: Watched<boolean>): Watched<FileFacts> & { st
 export function touchLayout(): boolean {
   const platform = (window as unknown as { coda?: { platform?: string } }).coda?.platform;
   return platform ? platform === 'ios' : window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+
+/** 哪几块收着：宿主存着，打开文件时一起拿到，这里当场读得出。单独打开页面时没有，只记在内存里。 */
+export function tuckedStore(): ChromeOptions['tucked'] {
+  const runtime = (window as unknown as { openartifacts?: { peek?(name: string): unknown } }).openartifacts;
+  return (runtime?.peek?.('tucked') as ChromeOptions['tucked']) ?? undefined;
 }

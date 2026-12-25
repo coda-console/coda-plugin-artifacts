@@ -5,6 +5,7 @@ import { talking } from './html-talking.mjs';
 export function steps(h) {
   const { run, inside, until, click, touch, sleep, DESK, IOS, WEBKIT } = h;
   const { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId } = talking(h);
+  const cardBox = () => h.each('[data-comment-card]', '(n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }').then((all) => all[0] ?? null);
 
   return [
     {
@@ -213,6 +214,30 @@ export function steps(h) {
         await change('松林和还有别的', '松林');
         await until('描整段', async () => { const [got, tall] = [await drawn(), await inside("document.querySelector('header p').getBoundingClientRect().height")]; return got && Math.abs(got.height - tall) < 2; });
         assert.ok(await unsure(), '还是说可能是');
+      },
+    },
+    {
+      id: 'few-far', title: '几个字在一屏多高的一块底下：从全部批注点开，滚到的是那几个字，描着、气泡贴着',
+      async run() {
+        const long = Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 行写点别的`).join('<br>');
+        await h.open(h.samplePage({ more: `<div id="long" style="padding:24px">${long}<br>就是<b>底下</b>这几个字</div><div style="height:700px"></div>` }));
+        const n = Number(await inside("document.getElementById('long').getAttribute('data-coda-n')"));
+        await run(`(async (d) => { const { at } = await d.page.ring({ n: ${n} }, 0); await d.comments.create(d.page.tools.words(${DESK}.page.file().text, at, { text: '底下这几个字', before: '就是', after: '' }), '说清楚点'); })(${DESK})`);
+        await saved(1);
+        await click('.ca-chrome [data-id="comments"]');
+        await click('[data-comment-row]');
+        const where = () => inside("(() => { const range = document.createRange(); const b = document.querySelector('#long b'); range.setStart(b.firstChild, 0); range.setEnd(b.nextSibling, b.nextSibling.length); const { x, y, width, height } = range.getBoundingClientRect(); return { x, y, width, height, tall: innerHeight }; })()");
+        await until('那几个字看得见、描着', async () => {
+          const [got, want, base] = [await run(`${DESK}.page.selected()`), await where(), await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())")];
+          return got && want.y > 0 && want.y + want.height < want.tall && Math.abs(got.y - base.y - want.y) < 2 && Math.abs(got.width - want.width) < 2;
+        });
+        await until('气泡开着', async () => (await card()).length === 1);
+        await until('气泡没盖住那几个字', async () => {
+          const [box, spot] = [await cardBox(), await run(`${DESK}.page.selected()`)];
+          if (spot && (spot.y + spot.height <= box.y + 1 || spot.y >= box.y + box.h - 1)) return true;
+          throw new Error(JSON.stringify([box, spot]));
+        });
+        await h.shot('底下的几个字');
       },
     },
     {

@@ -15,7 +15,7 @@ const GONE = '原来那一处没了';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId, marks, list } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, say, steady, threads, saved, card, notes, pressMark, openId, marks, list } = talking(h);
   const CARDS = [['两天一夜', '营地、晚餐和篝火'], ['只待一天', '午餐和一段步道'], ['带上孩子', '帐篷、手工和星星']];
   /** 光标在留话框的第几个字后面。 */
   const caret = () => run("(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.tagName === 'TEXTAREA' ? at.selectionStart : null; })()");
@@ -64,6 +64,7 @@ export function steps(h) {
         await h.showing(text);
         await until('说没了', async () => (await notes()).join() === GONE);
         assert.equal(await field(), '别删这张');
+        await steady('textarea'); // 那一处没了，框过一会儿才挪到角上
         await click('button', '发给助手');
         const [one] = await saved(1);
         assert.deepEqual([one.text, one.sure], ['别删这张', 'gone']);

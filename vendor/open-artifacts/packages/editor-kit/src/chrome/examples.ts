@@ -83,5 +83,6 @@ export function otherFormats(pointing: boolean): void {
   chrome.bottom(null);
   chrome.assistant({ tune: null, comments: { count: 0 } });
   chrome.side({ width: 280, content: panel });
-  chrome.motion.finger('move', 0, 0); // surface: 'manual' 时框里的网页自己报
+  chrome.motion.swiped(); // surface: 'manual' 时框里的网页自己报：划了、点了空处
+  chrome.motion.tapped();
 }

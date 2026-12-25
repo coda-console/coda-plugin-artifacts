@@ -46,6 +46,7 @@ import {
 import type { Point, Rect } from '../lib/camera.ts';
 import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from '../services/announce.ts';
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
+import { blankTapped } from '../services/blank-tap.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
 import { hintBoxSelect, knowsBoxSelect } from '../services/pan-hint.ts';
@@ -581,6 +582,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
         if (useSelection.getState().ids.length > 0) touchClearedAt = end.event.timeStamp;
         useSelection.getState().clear();
         setGathering(false);
+        blankTapped();
       } else if (isGathering()) {
         togglePicked(expandSelectionToGroups(boardElements(), new Set([pressed.id]), new Set()), selectedIds());
         rememberTap(end, pressed.id);

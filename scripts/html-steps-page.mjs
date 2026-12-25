@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 export function steps(h) {
-  const { run, inside, until, DESK } = h;
+  const { run, inside, until, DESK, IOS } = h;
   return [
     {
       id: 'open', title: '打开一份网页：真的在跑、占满整页，外框挂上，名字是网页的 <title>',
@@ -62,6 +62,158 @@ export function steps(h) {
         await until('说得出要更新', async () => (await h.state())?.how === 'update');
         await until('静态的样子', () => run("[...document.querySelector('.hp-page').querySelectorAll('*')].some((node) => node.shadowRoot?.textContent.includes('周末去露营'))"));
         assert.equal(await run("document.querySelectorAll('iframe').length"), 0);
+        h.net.frames = 'yes';
+        await h.visit('first.html');
+      },
+    },
+    {
+      id: 'tuck', title: 'Mac：左上、右上、底边各能收到边上再回来，网页一动不动；收着的换一份、重新打开还收着；iPhone 没有收起',
+      async run() {
+        const has = (id) => run(`(() => { const node = document.querySelector('.ca-chrome [data-id="${id}"]'); return Boolean(node) && getComputedStyle(node).visibility !== 'hidden'; })()`);
+        const name = await h.open();
+        if (IOS) return void assert.deepEqual([await has('tuck-file'), await has('tuck-assistant'), await has('tuck-bar')], [false, false, false]);
+        const PARTS = [['file', '.cc-tl'], ['assistant', '.cc-tr'], ['bar', '.cc-bar']];
+        const hidden = (selector) => run(`getComputedStyle(document.querySelector('.ca-chrome ${selector}')).visibility === 'hidden'`);
+        const size = async () => JSON.stringify([await inside('[innerWidth, innerHeight, scrollY]'), await run("(({ x, y, width, height }) => [x, y, width, height])(document.querySelector('.hp-page').getBoundingClientRect())")]);
+        const before = await size();
+        for (const [part, selector] of PARTS) {
+          const at = await run(`(() => { const r = document.querySelector('.ca-chrome ${selector}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+          await h.act({ type: 'move', x: at.x - 1, y: at.y });
+          await h.act({ type: 'move', ...at });
+          await until(`${part} 长出收起那一格`, () => run(`document.querySelector('.ca-chrome [data-id="tuck-${part}"]')?.closest('.cc-grow')?.classList.contains('cc-show') === true`));
+          await h.sleep(300); // 长出来有一小段动画
+          await h.click(`.ca-chrome [data-id="tuck-${part}"]`);
+          await until(`${part} 收起了`, async () => (await hidden(selector)) && (await has(`show-${part}`)));
+        }
+        await h.sleep(300);
+        assert.equal(await size(), before, '网页没动');
+        await h.shot('三块都收着');
+        await h.sleep(500); // 记到模块里是发出去就不等的
+        await h.open(h.samplePage({ title: '另一份' }));
+        for (const [part, selector] of PARTS) assert.ok((await hidden(selector)) && (await has(`show-${part}`)), `换了一份，${part} 还收着`);
+        await h.visit(name);
+        for (const [part, selector] of PARTS) assert.ok(await hidden(selector), `重新打开，${part} 还收着`);
+        for (const [part, selector] of PARTS) {
+          await h.click(`.ca-chrome [data-id="show-${part}"]`);
+          await until(`${part} 回来了`, async () => !(await hidden(selector)));
+        }
+        await h.sleep(800);
+      },
+    },
+    {
+      id: 'away', title: 'iPhone：划了四角就藏，停下来不回来；点空处才出来，点按钮、链接不出来；画布上停一秒才出来；在指的时候点按不拿来叫它们',
+      async run() {
+        if (!IOS) return '只有 iPhone 这样';
+        const look = async () => (await run("['.cc-tl', '.cc-tr', '.cc-plus'].map((one) => { const node = document.querySelector('.ca-chrome ' + one); return !node || node.hidden ? null : getComputedStyle(node).opacity; })")).join();
+        const gone = (what) => until(what, async () => (await look()) === '0,0,0', 1500);
+        const back = (what) => until(what, async () => (await look()) === '1,1,1', 1500);
+        const stay = async (what, ms = 1300) => { // 每一刻都还藏着
+          for (const end = Date.now() + ms; Date.now() < end; await h.sleep(60)) assert.equal(await look(), '0,0,0', what);
+        };
+        const swipe = async (by = 160) => h.act({ type: 'pan', x: 200, y: 520, by });
+        // 照网页自己的钟，一会儿没再滚：机器忙时，手抬起来的那一下和后面的滚动会晚到
+        const still = () => inside('new Promise((done) => { let [y, at] = [scrollY, performance.now()]; const look = () => { const now = performance.now(); if (scrollY !== y) [y, at] = [scrollY, now]; if (now - at > 300) done(true); else requestAnimationFrame(look); }; look(); })');
+        const away = async () => {
+          await still(); // 上一下的惯性过去
+          await swipe(60);
+          await gone('划了就藏');
+          await still();
+        };
+        const canvas = '<canvas id="game" width="300" height="200" style="display:block;background:#dde"></canvas><p id="stop">网页自己接管的一块</p><script>document.getElementById("stop").addEventListener("touchend", (event) => event.preventDefault())</script>';
+        const name = await h.open(h.samplePage({ more: canvas }));
+        await back('刚打开都看得见');
+        await swipe();
+        await gone('划了就藏');
+        await stay('停下来不自己回来', 2000);
+        await swipe(-400);
+        await stay('滚回最顶上也不回来', 700);
+        await h.shot('划了藏起来');
+        await still();
+        await h.touch('#join', 0, { fx: 0.8, fy: 0.8 });
+        await back('点空处出来');
+        await h.touch('#join', 0, { fx: 0.8, fy: 0.8 });
+        await h.sleep(300);
+        assert.equal(await look(), '1,1,1', '点空处只管出来，不管藏');
+        await away();
+        await h.touch('header p', 0, { fx: 0.1 });
+        await back('一段字也是空处');
+        for (const [what, selector] of [['按钮', '#cta'], ['链接', '#map']]) {
+          await away();
+          await h.touch(selector);
+          await stay(`点${what}不出来`);
+          await h.touch('#join', 0, { fx: 0.8, fy: 0.8 });
+          await back('再点空处');
+        }
+        for (const [what, selector] of [['画布', '#game'], ['网页拦下来的一块', '#stop']]) {
+          await away();
+          for (let i = 0; i < 5; i += 1) {
+            await h.touch(selector, 0, { fx: 0.2 + i * 0.15 });
+            await stay(`${what}上连着点不闪`, 400);
+          }
+          await back(`${what}上停下来，过一秒出来`);
+        }
+        await away();
+        await h.touch('#game');
+        await h.sleep(500);
+        await swipe(40);
+        await stay('这一秒里又划了，不算');
+        await still();
+        await h.touch('footer', 0, { fx: 0.9 });
+        await back('出来');
+        // 在指：点按归指的那一处；划了照样让开，亮着的那一颗不藏
+        await h.click('[data-id="point"]');
+        await until('在指', () => run(`${DESK}.pointing.get().on`));
+        await swipe(60);
+        await until('左上、右上让开，指一处还在', async () => (await look()) === '0,0,1', 1500);
+        await still();
+        await h.touch('#join', 0, { fx: 0.8, fy: 0.8 });
+        await until('指中了', () => run(`Boolean(${DESK}.pointing.get().picked)`));
+        await h.sleep(1200);
+        assert.equal(await look(), '0,0,1', '在指的时候点空处不出来');
+        await h.click('[data-id="point"]');
+        await back('不指了，一起回来');
+        await away();
+        const short = '<!doctype html><title>短的一页</title><body style="margin:0;height:300px;overflow:hidden">只有几个字</body>';
+        await h.open(short);
+        await back('换了文件都看得见');
+        await swipe();
+        await gone('不能滚的网页，划一下也藏');
+        await h.go(name);
+        await back('换回来');
+      },
+    },
+    {
+      id: 'still-away', title: 'iPhone：老客户端画静态样子的时候，也是划了藏、点空处出来、点链接不出来',
+      async run() {
+        if (!IOS) return '只有 iPhone 这样';
+        const look = async () => run("getComputedStyle(document.querySelector('.ca-chrome .cc-tr')).opacity");
+        await h.open();
+        h.net.frames = 'update';
+        await h.visit('first.html', { wait: false });
+        const still = "[...document.querySelector('.hp-page').querySelectorAll('*')].find((node) => node.shadowRoot?.textContent.includes('周末去露营'))?.shadowRoot";
+        await until('静态的样子', () => run(`Boolean(${still})`));
+        const spot = (selector, fx = 0.5) => run(`(() => { const r = ${still}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width * ${fx}, y: r.y + r.height / 2 }; })()`);
+        const tap = async (...where) => h.act({ type: 'click', ...(await spot(...where)) });
+        const swipe = async () => {
+          await h.act({ type: 'pan', x: 200, y: 520, by: 60 });
+          await until('划了就藏', async () => (await look()) === '0', 1500);
+          await h.sleep(300);
+        };
+        await swipe();
+        await h.sleep(1200);
+        assert.equal(await look(), '0', '停下来不回来');
+        await tap('h1');
+        await until('点空处出来', async () => (await look()) === '1', 1500);
+        await swipe();
+        await tap('#cta');
+        await until('按钮在这里点不动，也是空处', async () => (await look()) === '1', 1500);
+        await run(`void ${still}.querySelector('#map').scrollIntoView({ block: 'center' })`);
+        await swipe();
+        const before = h.net.opened.length;
+        await tap('#map');
+        await until('链接交出去了', () => h.net.opened.length > before);
+        await h.sleep(500);
+        assert.equal(await look(), '0', '点链接不出来');
         h.net.frames = 'yes';
         await h.visit('first.html');
       },
