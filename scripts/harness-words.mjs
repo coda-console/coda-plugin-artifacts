@@ -457,8 +457,15 @@ export async function wordsChecks(h) {
       await until('算作粗指针', () => ev("matchMedia('(pointer: coarse)').matches"), 4000);
     }
     try {
-      await sleep(800); // 卡片从底下升上来、让完位置再量
-      const [link, edit] = [await box('.cds-talk-text a[data-link]'), await box('[data-comment-edit]')];
+      // 卡片从底下升上来、让完位置再量：连着两次量到同一处才算停了。
+      let last = '';
+      const [link, edit] = await until('卡片停稳了', async () => {
+        await sleep(200);
+        const now = [await box('.cds-talk-text a[data-link]'), await box('[data-comment-edit]')];
+        const still = last === JSON.stringify(now);
+        last = JSON.stringify(now);
+        return still && now[0] && now[1] && now;
+      });
       // 点在两块叠着的地方：「编辑」往上借的那一截正压在链接上。
       const [left, right, top, bottom] = [Math.max(link.left, edit.left), Math.min(link.right, edit.right), Math.max(link.top, edit.top), Math.min(link.bottom, edit.bottom)];
       must(right - left >= 2 && bottom - top >= 1, '「编辑」借的地方没伸到链接上，这一步量不到东西', { link, edit });
