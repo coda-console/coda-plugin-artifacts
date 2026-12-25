@@ -14,7 +14,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
-import { startEmbeds } from './harness-embeds.mjs';
+import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { samplePage } from './html-sample.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
@@ -196,7 +196,7 @@ function offline(yes) {
 /* ---- 浏览器 ---- */
 
 const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW], scale: IOS ? 3 : null } }));
+const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, guard: mayGo, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW], scale: IOS ? 3 : null } }));
 const problems = [];
 /** 编辑器手里的那一面（README.md 的 desk），在页里用。 */
 const DESK = 'window.__codaArtifacts.desk';

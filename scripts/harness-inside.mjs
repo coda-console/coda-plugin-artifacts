@@ -1,5 +1,5 @@
 // 框里那只手（vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts）在真的浏览器里跑一遍：指一处、贴着走、不碰网页、当场换、快不快。
-// 用法：node scripts/harness-inside.mjs [--webkit] [--touch] [几步的名字…]。默认 Chrome；--webkit 用系统的 WebKit（现编一个小程序，只在 macOS 上）；--touch 用手指（只有 Chrome）。
+// 用法：node scripts/harness-inside.mjs [--webkit] [--touch] [--insecure] [几步的名字…]。默认 Chrome；--insecure 不是安全上下文，和真客户端一样（只有 Chrome）；--webkit 用系统的 WebKit（现编一个小程序，只在 macOS 上）；--touch 用手指（只有 Chrome）。
 // HAND=<文件> 测那一份打包好的脚本，不给就把源码拼起来测。
 import { createServer } from 'node:http';
 import { chrome, webkit } from './inside-browsers.mjs';
@@ -21,7 +21,8 @@ const server = createServer((request, response) => {
   response.end(pageOf(hand, { hostile: request.url.includes('hostile'), fineOne: request.url.includes('fine'), bare: request.url.includes('half') ? 'half' : request.url.includes('bare') }));
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const url = (name, part) => `http://127.0.0.1:${server.address().port}/${name === '改写了浏览器的方法' ? '?hostile' : FINE.has(name) ? '?fine' : name === '没写body' ? (part === '2' ? '?half' : '?bare') : ''}`;
+const HOST = flags.has('--insecure') ? 'coda-harness.test' : '127.0.0.1';
+const url = (name, part) => `http://${HOST}:${server.address().port}/${name === '改写了浏览器的方法' ? '?hostile' : FINE.has(name) ? '?fine' : name === '没写body' ? (part === '2' ? '?half' : '?bare') : ''}`;
 
 const steps = STEPS.filter((one) => (only.length === 0 || only.includes(one.split(' ')[0])) && one !== (touch ? '' : '手指') && !(touch && MOUSE.has(one)));
 let bad = 0;
@@ -45,7 +46,7 @@ async function run(browser, step) {
   bad += result.bad.length;
   await page.close();
 }
-const browser = await (flags.has('--webkit') ? webkit() : chrome({ touch }));
+const browser = await (flags.has('--webkit') ? webkit() : chrome({ touch, launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`] } }));
 try {
   // Chrome 里几页一起跑；量快慢的最后单独跑。WebKit 只有一个窗口，挨个来。
   const queue = steps.filter((one) => one !== '快不快');

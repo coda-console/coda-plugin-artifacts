@@ -66,6 +66,15 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
     loaded = done
     view.load(URLRequest(url: URL(string: it["url"] as! String)!))
   }
+  /// 客户端给隔离框的规矩（PluginViewEmbeds.way）：框里能滚到 `#…`；换地址只有最外面那一页给它换另一份才行，自己跳走、重来都拦下。
+  /// 隔离框的地址是 /embed/<记号>/<名字>（harness-embeds.mjs），别的框、最外面那一页照常。
+  func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let target = action.targetFrame, !target.isMainFrame, let at = target.request.url, at.path.hasPrefix("/embed/"), let url = action.request.url else { return decisionHandler(.allow) }
+    let bare = { (one: URL) in one.absoluteString.prefix { $0 != "#" } }
+    if url.fragment != nil, bare(url) == bare(at), [.linkActivated, .other].contains(action.navigationType) { return decisionHandler(.allow) }
+    let given = action.sourceFrame.isMainFrame && action.navigationType == .other && url.host == at.host && url.port == at.port && url.path.hasPrefix("/embed/") && url.pathComponents.count == 4
+    decisionHandler(given ? .allow : .cancel)
+  }
   func webView(_: WKWebView, didFinish _: WKNavigation!) {
     let done = loaded
     loaded = nil

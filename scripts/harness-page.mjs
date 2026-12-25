@@ -1,11 +1,13 @@
 // 整页打开一份网页，在真的浏览器里走一遍：起跑 → 指一处 → 标记贴着走 → 试调整当场换 → 采纳 → 助手改结构、整页重来、滚回原处 → 看旧版本 → 回来，
-// 指着的时候整页重来、问大一圈、空处的一点存成锚再指回去，// 另有旁边的文件、存储替身、缺几样、窄屏、停和重来、跳走、没有隔离框的客户端。只有能力和框（page-rig.mjs），没有外壳。
-// 用法：node scripts/harness-page.mjs [--webkit] [--phone]。--webkit 用系统的 WebKit（只在 macOS 上）；--phone 用手机的大小。
+// 指着的时候整页重来、问大一圈、空处的一点存成锚再指回去；另有旁边的文件、存储替身、缺几样、窄屏、停和重来、跳走、没有隔离框的客户端。只有能力和框（page-rig.mjs），没有外壳。
+// 用法：node scripts/harness-page.mjs [--webkit] [--phone] [--insecure]。--webkit 用系统的 WebKit（只在 macOS 上）；--phone 用手机的大小；
+// --insecure 用一个映射到回环的假域名打开，不是安全上下文，和真客户端一样（没有 crypto.randomUUID、crypto.subtle；只有 Chrome 能换域名）。
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chrome, webkit } from './inside-browsers.mjs';
+import { mayGo } from './harness-embeds.mjs';
 import { startPageRig } from './page-rig.mjs';
 
 const flags = new Set(process.argv.slice(2));
@@ -52,8 +54,10 @@ for (const [name, text] of Object.entries({
   await mkdir(join(folder, name, '..'), { recursive: true });
   await writeFile(join(folder, name), text);
 }
-const rig = await startPageRig({ workspace: folder });
-const browser = await (flags.has('--webkit') ? webkit(size) : chrome(size));
+const HOST = flags.has('--insecure') ? 'coda-harness.test' : '127.0.0.1';
+if (flags.has('--insecure') && flags.has('--webkit')) throw new Error('系统的 WebKit 换不了域名，--insecure 只能用 Chrome');
+const rig = await startPageRig({ workspace: folder, host: HOST });
+const browser = await (flags.has('--webkit') ? webkit(size) : chrome({ ...size, guard: mayGo, launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`] } }));
 let page;
 let calls = 0;
 /** 在视图里算一句（可以是异步的）。 */
@@ -285,7 +289,12 @@ try {
     await run("void (document.getElementById('place').style.width = '')");
   });
 
-  await step('停、重来；网页自己跳走就停下来，给静态样子；链接交给外面', async () => {
+  if (flags.has('--insecure')) await step('不是安全上下文', async () => {
+    assert.deepEqual(await run('[isSecureContext, typeof crypto.randomUUID, typeof crypto.subtle]'), [false, 'undefined', 'undefined']);
+    assert.equal(await inside('isSecureContext'), false);
+  });
+
+  await step('停、重来；网页自己跳走被拦在原处，照样在跑；没拦住的停下来，给静态样子；链接交给外面', async () => {
     await run('rig.view.stop()');
     await until('静态样子', () => run("Boolean(!document.querySelector('iframe') && [...document.querySelectorAll('#place *')].some((one) => one.shadowRoot))"));
     assert.deepEqual([(await state()).how, (await state()).reason], ['stopped', 'asked']);
@@ -297,11 +306,19 @@ try {
       await page.act({ type: 'click', ...link });
       return (await run('rig.opened.at(-1) ?? null')) === 'https://example.com/a';
     });
-    await inside("void (location.href = 'about:blank')");
-    await until('停了', async () => (await state()).how === 'stopped');
-    assert.equal((await state()).reason, 'navigated');
-    await run('rig.view.again()');
-    await steady();
+    await inside('void (window.stayed = 1)');
+    for (const code of ["location.href = 'https://example.com/away'", "location.href = 'stay.html'", 'location.reload()']) {
+      await inside(`void (${code})`);
+      await new Promise((next) => setTimeout(next, 300));
+      assert.deepEqual([await inside('window.stayed'), (await state()).how], [1, 'running'], code);
+    }
+    if (!flags.has('--webkit')) { // Chrome 里 about:blank 拦不住，拿它当没拦住的那一种
+      await inside("void (location.href = 'about:blank')");
+      await until('停了', async () => (await state()).how === 'stopped');
+      assert.equal((await state()).reason, 'navigated');
+      await run('rig.view.again()');
+      await steady();
+    }
   });
 
   await step('稳定以后划掉记着的，没有报错', async () => {
