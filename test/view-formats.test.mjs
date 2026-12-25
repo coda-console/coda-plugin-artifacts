@@ -379,11 +379,13 @@ test('放弃的期限到了：不再重试', async (t) => {
 });
 
 /** 同一台设备上又载入一页，打开同一份文档：`session` 的会话。回答补交的结果。 */
-async function reopen(env, session = 's1', id = env.id) {
+/** 新开一页。`expected`：这一页该补交出几份——有该补的就等它说完，没有的只能看一小会儿。 */
+async function reopen(env, session = 's1', id = env.id, expected = 0) {
   const page = env.client.page();
   page.unsent.opened(id, session);
   const text = connectText({ id, session, path: TEXT_PATH, report: () => {}, unsent: page.unsent });
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  if (expected) await until('补交完', () => page.told.length >= expected);
+  else await new Promise((resolve) => setTimeout(resolve, 100));
   text.close();
   return page.told;
 }
@@ -400,7 +402,7 @@ test('刚打的字在客户端留一份底：一改就存，只有打的字；�
   const others = await reopen(env, 's2');
   assert.deepEqual(others, []);
   assert.equal(await env.now(), DOC.replace('第二段', '第二段（助手）'));
-  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.deepEqual(await reopen(env, 's1', env.id, 1), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
   assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）').replace('第二段', '第二段（助手）'));
   assert.equal(env.client.kept, null);
 });
@@ -416,7 +418,7 @@ test('同一个会话换了工作目录：没交上的不补到那边同名的�
   assert.notEqual(id, env.id);
   assert.deepEqual(await reopen(env, 's1', id), []);
   assert.equal((await env.buffer.snapshot(id)).documents[0].data.text, DOC);
-  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.deepEqual(await reopen(env, 's1', env.id, 1), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
   assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）'));
   assert.equal(env.client.kept, null);
 });
