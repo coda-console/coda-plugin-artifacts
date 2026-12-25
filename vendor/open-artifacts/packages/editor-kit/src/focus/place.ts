@@ -12,6 +12,8 @@ export const RING_GAP = 6;
 export const SAY_GAP = 10;
 /** 离露着的那一块的边多远。 */
 const EDGE = 8;
+/** 边上那一条离挡着它的东西多远。 */
+const GAP = 4;
 /** 露出这么多才算看得见。 */
 const SEEN = 8;
 
@@ -92,19 +94,28 @@ export function sayAt(o: { box: Rect; size: Size; clear: Rect; avoid: readonly R
   return { x: clamp(best.place.x, left, right), y: clamp(best.place.y, top, bottom) };
 }
 
-/** 停在 `side` 那一边的那一条：尽量对着 `at`（那一处的中间），被别的占着就沿着边往两头挪，找最近的空处；一处空的都没有就停在对着的地方。 */
+/**
+ * 停在 `side` 那一边的那一条：尽量对着 `at`（那一处的中间），被别的占着就沿着边往两头挪，找最近的空处；
+ * 沿边放不下（窄屏底下正中有一条提示）就往里让过去再找；哪儿都没有空的就停在对着的地方。
+ */
 export function edgeAt(o: { side: Side; size: Size; clear: Rect; at: { x: number; y: number }; avoid: readonly Rect[] }): SayPlace {
   const { side, size, clear, at, avoid } = o;
   const flat = side === 'up' || side === 'down';
-  const [low, high] = flat ? [clear.x + EDGE, clear.x + clear.w - EDGE - size.w] : [clear.y + EDGE, clear.y + clear.h - EDGE - size.h];
-  const fixed = { up: clear.y + EDGE, down: clear.y + clear.h - EDGE - size.h, left: clear.x + EDGE, right: clear.x + clear.w - EDGE - size.w }[side];
+  const [left, right] = [clear.x + EDGE, clear.x + clear.w - EDGE - size.w];
+  const [top, bottom] = [clear.y + EDGE, clear.y + clear.h - EDGE - size.h];
+  const [low, high] = flat ? [left, right] : [top, bottom];
   const want = clamp(flat ? at.x - size.w / 2 : at.y - size.h / 2, low, high);
-  const put = (along: number): SayPlace => (flat ? { x: along, y: fixed } : { x: fixed, y: along });
-  const free = (along: number): boolean => avoid.every((one) => overlap({ ...put(along), ...size }, one) === 0);
-  if (free(want)) return put(want);
+  const put = (along: number, deep: number): SayPlace => (flat ? { x: along, y: deep } : { x: deep, y: along });
+  const free = (place: SayPlace): boolean => avoid.every((one) => overlap({ ...place, ...size }, one) === 0);
   // 空处的边总挨着谁的边：只试这几个位置。
-  const tries = avoid.flatMap((one) => (flat ? [one.x - size.w - 4, one.x + one.w + 4] : [one.y - size.h - 4, one.y + one.h + 4]))
-    .filter((along) => along >= low && along <= high && free(along))
-    .sort((a, b) => Math.abs(a - want) - Math.abs(b - want));
-  return put(tries[0] ?? want);
+  const [first, inner] = flat ? [top, bottom] : [left, right];
+  const edge = side === 'up' || side === 'left' ? first : inner;
+  const past = avoid.map((one) => ({ up: one.y + one.h + GAP, down: one.y - size.h - GAP, left: one.x + one.w + GAP, right: one.x - size.w - GAP })[side])
+    .filter((deep) => deep >= first && deep <= inner)
+    .sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
+  const along = [want, ...avoid.flatMap((one) => (flat ? [one.x - size.w - GAP, one.x + one.w + GAP] : [one.y - size.h - GAP, one.y + one.h + GAP]))
+    .filter((one) => one >= low && one <= high)
+    .sort((a, b) => Math.abs(a - want) - Math.abs(b - want))];
+  for (const deep of [edge, ...past]) for (const one of along) if (free(put(one, deep))) return put(one, deep);
+  return put(want, edge);
 }

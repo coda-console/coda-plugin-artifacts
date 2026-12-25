@@ -8,7 +8,7 @@
 
 import { createPointed, type Pointed } from '@openartifactsai/editor-kit/focus';
 import type { JsonRecord, PointedSpot, Sight } from '@openartifactsai/runtime';
-import { TEXT_PART, cellPart, elementBounds, followViewArea, textParts, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
+import { TEXT_PART, arrowBoundsBox, cellPart, elementBounds, followViewArea, textParts, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { contentBounds, glideToReveal } from '../services/navigation.ts';
@@ -16,7 +16,7 @@ import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { lookingBack, useLookingBack } from '../state/looking-back.ts';
-import { shownMeasures, useMeasures } from '../state/measures.ts';
+import { currentMeasures, shownMeasures, useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { seenBoard, shownVersion, useShownBoard } from '../state/shown-board.ts';
 import { useComments } from './comments.ts';
@@ -77,9 +77,11 @@ export function sightNow(): Sight | null {
 
 const idOf = (spot: PointedSpot): ElementId | undefined => (spot.location['ids'] as ElementId[] | undefined)?.[0];
 
+/** Where an element lies on the board, a section with its title; an arrow by its line, also when it joins two elements. */
 const boundsOf = (id: ElementId | undefined): Box | undefined => {
-  const element = id === undefined ? undefined : useBoard.getState().byId.get(id);
-  return element && contentBounds([element]);
+  const { byId } = useBoard.getState();
+  const element = id === undefined ? undefined : byId.get(id);
+  return element?.type === 'arrow' ? arrowBoundsBox(element, byId, currentMeasures()) : element && contentBounds([element]);
 };
 
 /** Where a board box lies on the page. */

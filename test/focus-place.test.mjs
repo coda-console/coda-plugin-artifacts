@@ -63,15 +63,27 @@ test('随机：那一小句总在露着的一块里；四边原位有一处谁�
 
 test('随机：边上那一条贴着边、离那一处最近；沿边扫得到空处就不压东西', () => {
   let blocked = 0;
+  let inward = 0;
   for (let seed = 1; seed <= 3000; seed += 1) {
     const pick = random(seed);
     const side = ['up', 'down', 'left', 'right'][pick(0, 3)];
-    const avoid = Array.from({ length: pick(0, 5) }, () => ({ x: pick(-20, 780), y: pick(20, 580), w: pick(20, 260), h: pick(20, 200) }));
+    const most = seed % 5 === 0 ? 700 : 260; // 隔几次来几条长的，占满一边
+    const avoid = Array.from({ length: pick(0, 5) }, () => ({ x: pick(-20, 780) - (most > 260 ? 300 : 0), y: pick(20, 580) - (most > 260 ? 200 : 0), w: pick(20, most), h: pick(20, most - 60) }));
     const target = { x: pick(-900, 1700), y: pick(-900, 1700) };
     const place = edgeAt({ side, size: SIZE, clear: CLEAR, avoid, at: target });
     assert.ok(inside(place, SIZE, CLEAR), `种子 ${seed}`);
     const flat = side === 'up' || side === 'down';
-    assert.equal(flat ? place.y : place.x, { up: 52, down: 600 - 8 - SIZE.h, left: 8, right: 800 - 8 - SIZE.w }[side]);
+    const edge = { up: 52, down: 600 - 8 - SIZE.h, left: 8, right: 800 - 8 - SIZE.w }[side];
+    if ((flat ? place.y : place.x) !== edge) { // 往里让了一行：沿边真的没有空处，让开以后也真的没压着
+      inward += 1;
+      const [from, to] = flat ? [8, 800 - 8 - SIZE.w] : [52, 600 - 8 - SIZE.h];
+      for (let along = from; along <= to; along += 1) {
+        const one = flat ? { x: along - 4, y: edge, w: SIZE.w + 8, h: SIZE.h } : { x: edge, y: along - 4, w: SIZE.w, h: SIZE.h + 8 };
+        assert.ok(avoid.some((other) => overlap(one, other) > 0), `种子 ${seed}：沿边还有空处却往里让了`);
+      }
+      assert.ok(avoid.every((other) => overlap(at(place), other) === 0), `种子 ${seed}：让开了还压着`);
+      continue;
+    }
     const [low, high] = flat ? [8, 800 - 8 - SIZE.w] : [52, 600 - 8 - SIZE.h];
     const want = Math.max(low, Math.min(flat ? target.x - SIZE.w / 2 : target.y - SIZE.h / 2, high));
     let best = null;
@@ -89,6 +101,10 @@ test('随机：边上那一条贴着边、离那一处最近；沿边扫得到�
     if (avoid.every((other) => overlap(at(place), other) === 0)) assert.ok(Math.abs(mine - want) <= Math.abs(best - want) + SIZE.w + 8 || !roomy, `种子 ${seed}：停得比最近的空处远`);
   }
   assert.ok(blocked > 300, `被挡过的只有 ${blocked} 次`);
+  assert.ok(inward > 0, '一次都没往里让过');
+  // iPhone 底下正中一条提示，两边都放不下：停在它上面一行。
+  const phone = { side: 'down', size: { w: 109, h: 25 }, clear: { x: 0, y: 40, w: 390, h: 740 }, at: { x: 163, y: 1800 } };
+  assert.deepEqual(edgeAt({ ...phone, avoid: [{ x: 117, y: 752, w: 156, h: 32 }] }), { x: 108.5, y: 723 });
 });
 
 test('边上那一条的话：全在外面时是那句话带箭头，几处写共几处；还有看得见的就只说还有几处', () => {

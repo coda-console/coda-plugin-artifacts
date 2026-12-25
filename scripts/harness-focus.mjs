@@ -168,6 +168,13 @@ export async function focusBoardChecks(h) {
     await around(then, ['far']);
     must(then.say !== null && then.edges.length === 1 && then.edges[0].side === 'left', '带过去以后没说另外两处在左边', then);
     clearOf(then, '带过去以后');
+    // 两头都连着东西的箭头也套得上圈。
+    await put('n1', IOS ? 60 : 180, 160);
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/line', data: { type: 'arrow', from: 'n1', to: 'n2' } }], { actor: 'agent', session: h.SESSION });
+    await until('箭头画出来', () => at('line'));
+    await point(['line'], '这一条呢？');
+    await rings(1);
+    await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/line' }], { actor: 'agent', session: h.SESSION });
     return `${seen.edges[0].text}；${then.edges[0].text}`;
   });
 
