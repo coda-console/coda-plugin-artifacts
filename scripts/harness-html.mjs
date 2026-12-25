@@ -21,7 +21,7 @@ import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { samplePage } from './html-sample.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page', 'point', 'together', 'why'];
+const STEPS = ['page', 'point', 'together', 'why', 'guard'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -97,14 +97,21 @@ const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.
 const streams = new Set();
 let origin;
 const views = new Map(); // 开着的窗口：编号 → { opening 先打开哪一份, kept 视图最后存的那一格, hear }
-/** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句；`rig.sent`：说给框里的话。 */
+/** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句；`rig.sent`：说给框里的话；
+ *  `rig.forge(话)`：冒充框里说一句（网页拿到了口子就能这样）；`rig.first = { kind, say }`：下一次对框里说 `kind` 时抢在它前面答，只抢一次；`rig.dropped`：形状不对、被框外丢掉的话。 */
 const HOSTING = `<script>(() => {
-  const base = ORIGIN, view = VIEW, rig = window.__rig = { errors: [], sent: {} };
+  const base = ORIGIN, view = VIEW, rig = window.__rig = { errors: [], sent: {}, dropped: [], first: null, forge: null };
   // 说给框里的话各记最后一份：画在网页上的东西在封闭的影子里，长什么样只有这里看得到。
   const tell = MessagePort.prototype.postMessage;
-  MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.inside?.kind) rig.sent[message.inside.kind] = message.inside; return tell.call(this, message, ...rest); };
+  MessagePort.prototype.postMessage = function (message, ...rest) { const kind = message?.inside?.kind; if (kind) rig.sent[kind] = message.inside; if (kind && rig.first?.kind === kind) { const { say } = rig.first; rig.first = null; queueMicrotask(() => rig.forge(say)); } return tell.call(this, message, ...rest); };
   const port = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
-  if (LAG) Object.defineProperty(MessagePort.prototype, 'onmessage', { ...port, set(hear) { port.set.call(this, hear && ((event) => (event.data?.inside ? setTimeout(() => hear.call(this, event), LAG) : hear.call(this, event)))); } });
+  Object.defineProperty(MessagePort.prototype, 'onmessage', { ...port, set(hear) { port.set.call(this, hear && ((event) => {
+    if (!event.data?.inside) return hear.call(this, event);
+    rig.forge = (inside) => hear.call(this, { data: { inside } });
+    if (LAG) setTimeout(() => hear.call(this, event), LAG); else hear.call(this, event);
+  })); } });
+  const warn = console.warn;
+  console.warn = (...said) => { if (String(said[0]).startsWith('网页说的一句不合形状')) rig.dropped.push(said.map(String).join(' ')); warn.apply(console, said); };
   window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
   window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.message ?? event.reason)));
   const real = window.fetch.bind(window);
@@ -120,7 +127,7 @@ const HOSTING = `<script>(() => {
   new EventSource(base + '/events?view=' + view).addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
   rig.go = (value) => window.postMessage({ codaView: 'event', name: 'context', value }, '*');
   rig.inside = (code) => new Promise((done, fail) => {
-    const n = ++asked, frame = [...document.querySelectorAll('.hp-page iframe')].find((one) => !one.inert);
+    const n = ++asked, frame = [...document.querySelectorAll('.hp-page iframe')].find((one) => one.style.visibility !== 'hidden'); // 还没换到前面的藏着
     if (!frame) return fail(new Error('没有看得见的框'));
     waiting.set(n, done);
     setTimeout(() => waiting.delete(n) && fail(new Error('网页没答')), 5000);
@@ -207,6 +214,7 @@ function offline(yes) {
 const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW], scale: IOS ? 3 : null } }));
 const problems = [];
+const spilled = []; // 关掉的窗口里丢掉的话
 /** 编辑器手里的那一面（README.md 的 desk），在页里用。 */
 const DESK = 'window.__codaArtifacts.desk';
 let made = 0;
@@ -325,6 +333,7 @@ function screen() {
   /** 整页重新打开，直接打开 `name`。 */
   async function visit(name, { wait = true } = {}) {
     view.opening = { path: name };
+    if (page) spilled.push(...(await dropped().catch(() => [])));
     if (page) problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
     await page?.close();
     page = await browser.open(`${origin}/?view=${id}`);
@@ -336,13 +345,16 @@ function screen() {
     await writeFile(path, await page.shot());
     return path;
   };
+  /** 到现在为止被框外丢掉的话，拿走就清空。没拿走的，那一步算没过：手说的真话要是被当成形状不对丢掉，别处只会看到「没反应」。 */
+  const dropped = () => run('__rig.dropped.splice(0)');
   async function close() {
+    spilled.push(...(await dropped().catch(() => [])));
     problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
     await page.close();
   }
   return {
     front: () => page.front?.(),
-    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, close, act: (what) => page.act(what),
+    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, dropped, close, act: (what) => page.act(what),
     key: (key) => page.act({ type: 'key', key }), type: (text) => page.act({ type: 'text', text }),
   };
 }
@@ -395,18 +407,21 @@ try {
       // 浏览器哪一下没回话就停在那里：说出是哪一步，别让整轮挂着。
       let late;
       const seen = await Promise.race([walk(), new Promise((_, fail) => { late = setTimeout(() => fail(new Error(`${STEP_MS / 1000} 秒还没走完`)), STEP_MS); })]).finally(() => clearTimeout(late));
+      const lost = [...spilled.splice(0), ...(await h.dropped())];
+      if (lost.length > 0) throw new Error(`框里说的话被当成形状不对丢掉了：\n${lost.slice(0, 5).join('\n')}`);
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
     } catch (error) {
       failed += 1;
       console.log(`✗ ${id}  ${title}\n    ${String(error.stack ?? error).split('\n').slice(0, 12).join('\n    ')}`);
       await h.shot(`failed-${id}`).catch(() => {});
+      await h.dropped().catch(() => {});
     }
     net.held?.release?.();
     Object.assign(net, { offline: false, held: null, lose: null, frames: 'yes', before: async () => null });
   }
   await h.close();
-  // 断线、没有回答时浏览器自己会记一条载入失败，不算。
-  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Load failed|allow-same-origin/.test(one));
+  // 断线、没有回答时浏览器自己会记一条载入失败，不算；形状不对丢掉的话每一步自己核对过了。
+  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Blocked autofocusing|Load failed|allow-same-origin|网页说的一句不合形状/.test(one));
   if (real.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);

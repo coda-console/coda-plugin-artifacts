@@ -79,7 +79,7 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     if (!spot() || !near(spot().y, y - 40, 1.1)) fail('里面滚了，点跟着走', spot(), y - 40);
     $('scroller').scrollTop = 0; await wait(80); await frames(2);
     if (spot() !== null) fail('滚出去了看不见', spot());
-    says.length = 0; tell({ kind: 'reveal', at: said, top: 0, bottom: 0 }); await wait(80); await frames(2);
+    says.length = 0; tell({ kind: 'reveal', id: 1, at: said, top: 0, bottom: 0 }); await wait(80); await frames(2);
     if (!says.find((one) => one.kind === 'revealed')?.ok || !spot() || spot().y < 0 || spot().y > innerHeight) fail('滚过去，看得见那一点', says);
     tell({ kind: 'select', at: null });
     return `${cases.length} 处`;
@@ -374,8 +374,8 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     // 不是人滚的：网页自己跳、慢慢滚，外面叫它滚过去
     await fresh(); scrollBy(0, 400); await calm(); if (said() !== '') fail('网页自己跳', said());
     scrollBy({ top: 300, behavior: 'smooth' }); await calm(); if (said() !== '') fail('网页自己慢慢滚', said());
-    scrollTo(0, 2600); await calm(); tell({ kind: 'reveal', at: { n: nOf($('signup')) } }); await until(() => heardOf('revealed')[0]); await calm();
-    tell({ kind: 'reveal', at: { n: nOf($('end')) } }); await calm(); if (said() !== '') fail('外面叫它滚过去', said());
+    scrollTo(0, 2600); await calm(); tell({ kind: 'reveal', id: 1, at: { n: nOf($('signup')) } }); await until(() => heardOf('revealed')[0]); await calm();
+    tell({ kind: 'reveal', id: 1, at: { n: nOf($('end')) } }); await calm(); if (said() !== '') fail('外面叫它滚过去', said());
     await roll(20); if (said() !== '') fail('自己跳过的不算进来', said());
     // 只看主要滚的那一层
     long.innerHTML = '<div id="small" style="height:150px;overflow:auto"><div style="height:2000px"></div></div><div id="big" style="height:560px;overflow:auto"><div style="height:2000px"></div></div>';
@@ -501,7 +501,7 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
       const target = el === far ? { n: nOf(far), few: [count - 6, words(far, count - 6, 5)] } : { n: nOf(inner), few: [count - 5, words(inner, count - 5, 4)] };
       if (el === far) p.remove(); // 编号抄了一份，两个就认不出是哪个
       scrollTo(0, 0); $('scroller').scrollTop = 0; await wait(60);
-      says.length = 0; tell({ kind: 'reveal', at: target, top: 50, bottom: 200 }); await wait(80); await frames(2);
+      says.length = 0; tell({ kind: 'reveal', id: 1, at: target, top: 50, bottom: 200 }); await wait(80); await frames(2);
       const [first] = rows(el, target.few[0], target.few[1].length);
       if (heardOf('revealed')[0]?.ok !== true || !first || first[1] < 50 || first[3] > innerHeight - 200) fail(`滚过去：${el.id || '会滚的一块'}`, says, first, innerHeight);
       if (el === far) { far.remove(); $('wrap').append(p); room.remove(); }

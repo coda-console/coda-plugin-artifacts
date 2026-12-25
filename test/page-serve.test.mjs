@@ -47,7 +47,7 @@ test('起跑：给出去的是文件里的那一份，加上编号、引导脚�
   assert.deepEqual([got.status, got.head], [200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }]);
   assert.equal(got.text, withBoot(stampPage(text), { hand: HAND_SCRIPT }));
   assert.ok(Buffer.byteLength(FEW_SCRIPT) <= 4096 && !FEW_SCRIPT.includes('</script'), '用到才送的小段');
-  assert.ok(HAND_SCRIPT.length > 10_000 && Buffer.byteLength(HAND_SCRIPT) <= 32 * 1024 && !got.text.includes('html,body{margin:0;padding:0}'), '带着手（每份网页都带，不超过 32 KB），不去边距');
+  assert.ok(HAND_SCRIPT.length > 10_000 && Buffer.byteLength(HAND_SCRIPT) <= 34 * 1024 && !got.text.includes('html,body{margin:0;padding:0}'), '带着手（每份网页都带，不超过 34 KB），不去边距'); // 原来 32 KB：带人过去改成自己一层层滚、写着时拦住网页拿键盘，都得在网页的脚本之前就在，送不进用到才给的小段
   assert.equal((await buffer.document(file, 'text/body')).text, text);
 });
 

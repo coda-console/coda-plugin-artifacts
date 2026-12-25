@@ -7,6 +7,8 @@ import { PATCH_MS, WHY_MS, connectPage } from '../plugin/view/host/capabilities/
 import { createAsker } from '../plugin/view/host/capabilities/why.mjs';
 
 const ID = 'file';
+/** 手说的一样东西，形状是全的：不全的框外不收。 */
+const thing = (own) => ({ words: '', tag: 'p', drawn: false, rect: { x: 0, y: 0, width: 1, height: 1 }, size: [1, 1], wide: 700, ...own });
 // 假的一份网页写成「结构/样式」：结构一样就能当场换。
 const patch = (before, after) => (before.split('/')[0] === after.split('/')[0] ? (before === after ? [] : [after]) : null);
 
@@ -45,7 +47,9 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
   };
   const all = []; // 在页面上的框
   const stills = [];
+  const keys = { pressed: 0, closed: false }; // 守键盘的那一块：判断在 frame-writing.test.mjs，这里只看怎么接
   const body = () => ({
+    guard: (on) => Object.assign(keys, on, { guard: { pressed: () => { keys.pressed += 1; }, close: () => { keys.closed = true; } } }).guard,
     frame({ url, spots, on, hand }) {
       const one = { base: url, text: url, seen: false, spots, heard: [], on, scroll: null };
       all.push(one);
@@ -53,7 +57,7 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
       const say = (message) => {
         one.heard.push(message);
         if (message.kind === 'settle') one.base = one.text;
-        if (message.kind === 'ring') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'ring', at: { n: message.at.n }, up: message.up, more: true }), 5);
+        if (message.kind === 'ring') clock.setTimeout(() => all.includes(one) && hand.hear({ kind: 'ring', at: thing({ n: message.at.n }), up: message.up, more: true }), 5);
         if (message.kind === 'add') hand.hear({ kind: 'added', name: message.name, ok: rules.added ?? true });
         if (message.kind !== 'patch') return;
         const next = message.changes[0] ?? one.base;
@@ -91,7 +95,7 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
   const view = page.capability.attach(null, { changed: (state) => states.push(state), shown: (one) => shown.push(one), heard: (message, one) => { heard.push([message.kind, one.text]); if (message.kind === 'ring') rings.push(message); } });
   page.take(event('snapshot', first));
   return {
-    view, page, pass, module, states, shown, heard, rings, all, stills, versions, rules, timers,
+    view, page, pass, keys, module, states, shown, heard, rings, all, stills, versions, rules, timers,
     write(text) { file = text; versions.push(text); page.take(event('change', text)); return versions.length - 1; },
     file: () => file,
     front: () => all.find((one) => one.seen),
@@ -320,9 +324,38 @@ test('和框里的手说话：一直算数的重来以后再说一遍，跟着�
   await w.pass(100);
   assert.deepEqual(w.front().heard, [{ kind: 'listen', words: false }, { kind: 'marks', marks: ['b'] }]);
   assert.throws(() => w.view.hand.say({ kind: 'patch', id: 1, changes: [] }));
-  assert.equal(w.view.hand.say({ kind: 'someday' }), true, '不认得的种类原样转');
-  w.front().says({ kind: 'someday', more: 1 });
-  assert.deepEqual(w.heard.at(-1), ['someday', 'b/1']);
+  assert.equal(w.view.hand.say({ kind: 'someday' }), true, '说给框里的不挑');
+  w.front().says({ kind: 'tuck' });
+  assert.deepEqual(w.heard.at(-1), ['tuck', 'b/1']);
+});
+
+test('框里说来的话形状不对、不认得：当没说，不转给外壳，也不算答过；控制台上记着，不会没完', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const w = world('a/1');
+  await w.pass(100);
+  const heard = w.heard.length;
+  const odd = [null, 'ready', 7, {}, { kind: 'someday' }, { kind: 'where' }, { kind: 'where', select: null, places: [{ id: 5, rect: null }] }, { kind: 'mark', id: 'x' }, { kind: 'pointed', at: { n: 1 } }, { kind: 'added' }, { kind: 'why' }];
+  for (const one of odd) w.front().says(one);
+  assert.deepEqual([w.heard.length, warn.mock.callCount()], [heard, odd.length]);
+  // 抢在手前面答一句缺东西的：那一问还等着真的那句；这时停下，照样补一句没有。
+  w.view.hand.say({ kind: 'ring', at: { n: 3 }, up: 1 });
+  w.front().says({ kind: 'ring', at: { n: 3, tag: 'p' }, up: 1, more: true });
+  assert.deepEqual(w.rings, []);
+  await w.pass(10);
+  assert.deepEqual(w.rings.splice(0), [{ kind: 'ring', at: thing({ n: 3 }), up: 1, more: true }]);
+  w.view.hand.say({ kind: 'ring', at: { n: 3 }, up: 2 });
+  w.front().says({ kind: 'ring', at: { n: 3, tag: 'p' }, up: 2, more: true });
+  // 冒充说「换上了」，编号不是数的不认。
+  w.write('a/2');
+  w.front().says({ kind: 'patched', id: 'x', ok: true });
+  assert.equal(w.view.shown().text, 'a/1');
+  w.view.stop();
+  assert.deepEqual(w.rings, [{ kind: 'ring', at: null, up: 2, more: false }]);
+  w.view.again();
+  await w.pass(100);
+  const before = warn.mock.callCount();
+  for (let i = 0; i < 500; i += 1) w.front().says({ kind: 'someday' });
+  assert.ok(warn.mock.callCount() - before <= 20, '一个框最多记二十句');
 });
 
 test('问大一圈：答了原样转；没答就整页重来、停下的，补一句没有；没有在跑的框问不出去', async () => {
@@ -332,7 +365,7 @@ test('问大一圈：答了原样转；没答就整页重来、停下的，补�
   await w.pass(100);
   assert.equal(ask(1), true);
   await w.pass(10);
-  assert.deepEqual(w.rings.splice(0), [{ kind: 'ring', at: { n: 3 }, up: 1, more: true }]);
+  assert.deepEqual(w.rings.splice(0), [{ kind: 'ring', at: thing({ n: 3 }), up: 1, more: true }]);
   w.write('b/1');
   await w.pass(18); // 新的那个马上就好
   ask(2);
@@ -359,6 +392,37 @@ test('指着、点在哪、是不是空处、画面上是哪一份：整页重�
   assert.deepEqual(w.front().heard, said);
   w.front().says({ kind: 'pressed' });
   assert.deepEqual(w.heard.at(-1), ['pressed', 'b/1']);
+});
+
+test('人在外框里写着：告诉框里的手，整页重来以后再说；人碰网页的几句转给守键盘的；反复抢的停掉，重来一次又跑', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  assert.deepEqual(w.front().heard, [], '没在写时什么也不说');
+  w.keys.tell(true);
+  assert.deepEqual(w.front().heard, [{ kind: 'writing', on: true }]);
+  w.write('b/1');
+  await w.pass(100);
+  assert.deepEqual(w.front().heard, [{ kind: 'writing', on: true }], '新的一个起来就知道');
+  w.keys.tell(true);
+  w.keys.tell(false);
+  assert.deepEqual(w.front().heard.map(({ on }) => on), [true, true, false], '放回去以后要再说一遍，不省');
+  for (const kind of ['down', 'pressed', 'swiped', 'tuck']) w.front().says({ kind });
+  w.front().says({ kind: 'mark', id: 'x' }); // 不合形状
+  assert.equal(w.keys.pressed, 2);
+  w.write('c/1');
+  await w.pass(5); // 新的一个正在起
+  w.keys.stop();
+  await w.pass(5000);
+  assert.deepEqual([w.view.state().how, w.view.state().reason, w.all.length, w.stills], ['stopped', 'keyboard', 0, ['c/1']]);
+  w.view.again();
+  await w.pass(100);
+  assert.equal(w.view.state().how, 'running');
+  w.keys.stop();
+  w.write('c/2');
+  await w.pass(100);
+  assert.equal(w.view.state().how, 'running', '文件变了自己会再跑');
+  w.view.detach();
+  assert.equal(w.keys.closed, true);
 });
 
 test('撤下来：框、计时器、连接都收掉，之后什么也不说', async () => {
@@ -470,7 +534,8 @@ test('说到里面几个字：送描它们的那一段，一个框一回；没�
 
 /** 框里等着答的那几句，和答它的办法：答的是 `now`。 */
 const questions = (one) => one.heard.filter(({ kind }) => kind === 'why');
-const reply = (one, n, now) => one.says({ kind: 'why', id: questions(one)[n].id, found: [{ now }], unread: [] });
+const found = (now) => [{ prop: 'color', now, by: null, up: 0, vars: [], later: [] }];
+const reply = (one, n, now) => one.says({ kind: 'why', id: questions(one)[n].id, found: found(now), unread: [] });
 async function asking(rules) {
   const w = world('a/1', rules, { numbered: true });
   await w.pass(100);
@@ -485,7 +550,7 @@ test('问样子：带上是第几版、照哪一份文字问的；送进框的�
   assert.deepEqual(questions(w.front()).map(({ at, props, raw }) => ({ at, props, raw })), [{ at: { n: 1, text: 'a/1' }, props: ['color'], raw: ['a/1'] }]);
   reply(w.front(), 0, '一');
   await w.asked;
-  assert.deepEqual(w.answer(), { version: 0, facts: [{ now: '一' }], unread: [], words: '一' });
+  assert.deepEqual(w.answer(), { version: 0, facts: found('一'), unread: [], words: '一' });
   const again = w.view.why(() => ({ n: 2 }), ['opacity']);
   await w.pass(0);
   assert.deepEqual(questions(w.front())[1].props, ['opacity']);
@@ -507,7 +572,7 @@ test('问着的时候网页整页重来：旧框的答话不要，在新的一�
   assert.equal(w.answer(), undefined);
   await w.pass(100);
   assert.notEqual(w.front(), old);
-  old.says({ kind: 'why', id: questions(old)[0].id, found: [{ now: '撤下以后又答' }], unread: [] });
+  old.says({ kind: 'why', id: questions(old)[0].id, found: found('撤下以后又答'), unread: [] });
   await w.pass(0);
   assert.equal(w.answer(), undefined);
   assert.deepEqual(questions(w.front()).map(({ at }) => at.text), ['b/1']);

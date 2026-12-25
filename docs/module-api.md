@@ -566,17 +566,18 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `trial(整份文字或 null)` | 试着看看、不试了。采纳写进文件以后不用另说 |
 | `look(版本或 null)` | 看旧版本、回到现在；换过去了回答 `true`，没有那一版抛 `not_found` |
 | `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算（批注用 `targetOf(shown.text, location)`，点在哪、是不是空处、`seen` 那几项都带着，原样交给框）。`null` 是以后不用再说。指着（`point`）也用它说：整页重来以后还在指 |
-| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。都照 `inside-talk.ts` 的形状原样转，这一层不管有哪几种；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
+| `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。框里说来的先照 `inside-talk.ts` 的 `readInside` 核对形状和长短，不对就丢掉（控制台记一句，一个框最多 20 句），对的原样转；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
 | `why(at, props?)` | 一样东西现在的样子由谁决定，见第 10 节「网页的样子由谁决定」 |
 | `detach()` | 撤下来 |
 
 在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走）。
 
-- `how`：`starting` 在起、`running` 在跑、`held` 上次卡住了先没跑、`update` Coda 太旧、`no` 这里跑不了、`offline` 后台没回应（自己会再试）、`unsaved` 和文件里的对不上（自己会再问）、`empty` 没有动静、`stopped` 停了（`reason`：`asked` 外壳叫停的、`navigated` 跳走了、`flooded` 说得太多、`silent` 不回话）。没有在跑的时候画静态样子。
+- `how`：`starting` 在起、`running` 在跑、`held` 上次卡住了先没跑、`update` Coda 太旧、`no` 这里跑不了、`offline` 后台没回应（自己会再试）、`unsaved` 和文件里的对不上（自己会再问）、`empty` 没有动静、`stopped` 停了（`reason`：`asked` 外壳叫停的、`navigated` 跳走了、`flooded` 说得太多、`silent` 不回话、`keyboard` 人在写字时一直抢键盘）。没有在跑的时候画静态样子。
 - `running`：看得见一个在跑的；`behind`：画面还不是该有的那一份；`missing`：几个文件没载入；`trial`：`none`、`on`、`cannot`（这一份试不了）。
 - 该有哪一份：在看的旧版本，没有才是在试的，再没有才是文件现在的。换过去只有一条路：`patchOf` 算得出就当场换，滚动、点过的都在；算不出、网页自己改过那几处、或两秒没答，就在后面起一个新的，好了再换上，滚回原来的几处。新的起不来时旧的留着。
 - 在试的那一份不在文件里，模块不给跑，所以换了结构的试不了：画面还是文件现在的样子，`trial` 是 `cannot`，采纳写进文件以后才看得到。
 - 停了以后文件一变就自己再跑，外壳叫停的除外。
+- 人在外框的输入框里写着时，键盘不给网页的脚本：框里的手让网页叫的 `focus()`、`select()` 不起作用（`{ kind: 'writing', on }`，这一层自己说）；用别的办法拿走的，外面每帧看一眼，放回输入框；十秒里放回过五次还来拿就停掉网页，输入框和里面的字不动。放回以前打的那一两个字还是会落进网页。人自己点网页、按 Tab 过去的不拦；没有输入框在用时一概不管。判断在 `editor-kit/src/frame/writing.ts`。触摸屏上手指在哪外面看不见，网页冒充「人按了我」分不出来。
 - 已知限制：整页重来后网页自己的状态（存储替身里的也算）没有了；滚动按像素还原，上面加减了内容会偏；旁边的文件变了，框不会自己重来；链接到旁边别的网页点了没反应。
 
 ### 格式说明和 text 能力
@@ -838,9 +839,9 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - 一处是 `{ n, tag, gap, from, to }`（字，`<style>` 的内容也算）或 `{ n, tag, name, from, to }`（属性，没有是 `null`）。`n` 是 `before` 的编号，两份结构一样，换过以后编号还对得上。`gap` 是第几段字：按带编号的下一层和注释隔开。
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
-- 只有一个样式块不一样时不解析第二份，拖着调用得起。
+- 只有一个样式块不一样时不解析第二份，拖着调用得起。别的情况编号和树用同一次解析的结果。
 
-**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 32 KB，用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。`listen` 带 `press` 时报人按了网页一下（`pressed`）和手指按下、划过 8px（`down`、`swiped`）；手指的 `pressed` 带 `on`：`empty` 点在空处，`unsure` 分不清（画布上、网页拦下来的），不带的是点在有自己用处的东西上，或惯性没停、按久了、选着字。`swiped` 就是「开始用网页了」：滚轮、键盘往下一共滚过 48px，鼠标点进输入框、能打字的地方，也说这一句；网页自己滚的、外面叫它滚过去的不算。按了 ⌘\ 而网页自己没用掉的说 `tuck`。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
+**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 34 KB（带人过去自己一层层滚、写着字时拦键盘，都得在网页的脚本之前就在，挪不出去），用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。`listen` 带 `press` 时报人按了网页一下（`pressed`）和手指按下、划过 8px（`down`、`swiped`）；手指的 `pressed` 带 `on`：`empty` 点在空处，`unsure` 分不清（画布上、网页拦下来的），不带的是点在有自己用处的东西上，或惯性没停、按久了、选着字。`swiped` 就是「开始用网页了」：滚轮、键盘往下一共滚过 48px，鼠标点进输入框、能打字的地方，也说这一句；网页自己滚的、外面叫它滚过去的不算。按了 ⌘\ 而网页自己没用掉的说 `tuck`。带人过去（`reveal`）只滚人自己也滚得动的几层，外面裁掉、人滚不到的地方答没露出来；问和答带同一个 `id`，对不上的不认。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 
 ### 服务
 

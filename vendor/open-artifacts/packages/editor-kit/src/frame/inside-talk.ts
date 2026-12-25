@@ -141,8 +141,8 @@ export type InsideHears =
   | { kind: 'ring'; at: Target; up: number }
   /** 另外要跟着报位置的几处，整份给。 */
   | { kind: 'follow'; places: { id: string; at: Target }[] }
-  /** 滚到看得见；`top`、`bottom` 是上下被外框盖住多少。 */
-  | { kind: 'reveal'; at: Target; top?: number; bottom?: number }
+  /** 滚到看得见，回一句 `revealed`，编号照抄；`top`、`bottom` 是上下被外框盖住多少。只滚人自己也滚得动的几层。 */
+  | { kind: 'reveal'; id: number; at: Target; top?: number; bottom?: number }
   /** 试着换：整份给，上一次试的先还原；空的就是还原。 */
   | { kind: 'patch'; id: number; changes: Change[] }
   /** 试着换的就算数了，以后的 `patch` 从现在这样算起。 */
@@ -151,6 +151,8 @@ export type InsideHears =
   | { kind: 'skin'; css: string }
   /** 要不要报选中的字、报人按了网页一下、手指按下和划过。 */
   | { kind: 'listen'; words: boolean; press?: boolean }
+  /** 人正在外框的输入框里写：网页这时叫 `focus()`、`select()` 不起作用，不然后面的字会打进网页。写完了说一声 `on: false`（`writing.ts`）。 */
+  | { kind: 'writing'; on: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
   | { kind: 'add'; name: 'why' | 'few'; code: string }
   /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
@@ -186,17 +188,28 @@ export type InsideSays =
   | { kind: 'words'; at: Described | null; text: string; before: string; after: string }
   /** 换上了没有。没换上时网页是没试过的样子，外面整页重来。 */
   | { kind: 'patched'; id: number; ok: boolean }
-  /** 滚过去了没有：现在看不见的（没打开的页签里）滚不过去。 */
-  | { kind: 'revealed'; ok: boolean }
+  /** 滚过去了没有：现在看不见的（没打开的页签里、轮播图没翻到的一张）滚不过去。 */
+  | { kind: 'revealed'; id: number; ok: boolean }
   /** 送进来了没有：网页自带的策略不许跑内联脚本就没有。 */
   | { kind: 'added'; name: string; ok: boolean }
   /** `found` 是 `null`：找不到那样东西。`unread`：读不到的样式表。 */
   | { kind: 'why'; id: number; found: Found[] | null; unread: string[] };
 
+/** 一段字最多多长：网页能照样子编一句，长短由这里管。 */
+const LONG = 4000;
+/** 原样抄来的一整段（整个 `style="…"`、写成 `data:` 的地址）最多多长。 */
+const WHOLE = 2_000_000;
+/** 位置最多报几处：两样东西各要一处，批注再多也到不了。 */
+const PLACES = 5000;
+/** 从带编号的那一层往里最多走几层。 */
+const DEEP = 2000;
+
 type Loose = Record<string, unknown>;
 const about = (data: unknown): Loose => (typeof data === 'object' && data !== null ? (data as Loose) : {});
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-const isText = (value: unknown): value is string => typeof value === 'string';
+const isText = (value: unknown, most = LONG): value is string => typeof value === 'string' && value.length <= most;
+const isWhole = (value: unknown): boolean => isText(value, WHOLE);
+const listOf = (value: unknown, good: (one: unknown) => boolean, most = 200): boolean => Array.isArray(value) && value.length <= most && value.every((one) => good(one));
 const isRect = (data: unknown): data is Rect => ['x', 'y', 'width', 'height'].every((key) => isNumber(about(data)[key]));
 const isSpot = (data: unknown): boolean => isNumber(about(data).x) && isNumber(about(data).y) && typeof about(data).taken === 'boolean';
 const isPlaced = (data: unknown): data is Placed => isRect(data) && (about(data).spot === undefined || about(data).spot === null || isSpot(about(data).spot));
@@ -209,22 +222,19 @@ function isDescribed(data: unknown): data is Described {
   return isNumber(n) && isText(words) && isText(tag) && typeof drawn === 'boolean' && isRect(rect) && isPair(size) && isNumber(wide)
     && (spot === undefined || isPair(spot)) && (empty === undefined || (empty === true && spot !== undefined))
     && (beside === undefined || (isText(about(beside).words) && isText(about(beside).tag)))
-    && (trail === undefined || (Array.isArray(trail) && trail.every(isStep)))
+    && (trail === undefined || listOf(trail, isStep, DEEP))
     && (copy === undefined || isPair(copy))
     && (near === undefined || (Array.isArray(near) && isNumber(near[0]) && isText(near[1])));
 }
 
-/** 里面的字最多多长：网页能照样子编一句，长短由这里管。 */
-const LONG = 4000;
-const isShort = (value: unknown): boolean => isText(value) && value.length <= LONG;
-const listOf = (value: unknown, good: (one: unknown) => boolean, most = 200): boolean => Array.isArray(value) && value.length <= most && value.every(good);
+const isShort = (value: unknown): boolean => isText(value);
 const maybe = (value: unknown, good: (one: unknown) => boolean): boolean => value === undefined || good(value);
 const isRule = (data: unknown): boolean => Array.isArray(data) && data.length === 2 && isNumber(data[0]) && listOf(data[1], isNumber, 50);
 function isSource(data: unknown): boolean {
   const it = about(data);
   const reach = about(it.reach);
   return ['sheet', 'file', 'tag', 'attr', 'script'].includes(it.in as string) && [it.prop, it.value].every(isShort) && Array.isArray(it.long) && it.long.length === 2 && it.long.every(isShort)
-    && maybe(it.n, isNumber) && maybe(it.rule, isRule) && [it.href, it.selector, it.whole].every((one) => maybe(one, isText)) && maybe(it.when, (when) => listOf(when, isShort))
+    && maybe(it.n, isNumber) && maybe(it.rule, isRule) && [it.href, it.selector, it.whole].every((one) => maybe(one, isWhole)) && maybe(it.when, (when) => listOf(when, isShort))
     && maybe(it.reach, () => isNumber(reach.blocks) && isNumber(reach.seen) && listOf(reach.names, isShort, 10));
 }
 const isLater = (data: unknown): boolean => listOf(about(data).when, isShort) && isSource(about(data).by);
@@ -238,7 +248,7 @@ function isFound(data: unknown): boolean {
     && (it.rest === undefined || it.rest === null || isSource(it.rest)) && maybe(it.failed, isSource);
 }
 
-/** 框里说的一句；不认得、缺了东西的是 `undefined`。 */
+/** 框里说的一句；不认得、缺了东西、长得离谱的是 `undefined`。外面收到的每一句都先过这里，后面的就不用再疑心形状。 */
 export function readInside(data: unknown): InsideSays | undefined {
   const it = about(data);
   const good = ((): boolean => {
@@ -258,13 +268,12 @@ export function readInside(data: unknown): InsideSays | undefined {
       case 'mark':
         return isText(it.id) && isRect(it.rect);
       case 'where':
-        return (it.select === null || isPlaced(it.select)) && Array.isArray(it.places) && it.places.every(isPlace);
+        return (it.select === null || isPlaced(it.select)) && listOf(it.places, isPlace, PLACES);
       case 'words':
         return (it.at === null || isDescribed(it.at)) && isText(it.text) && isText(it.before) && isText(it.after);
       case 'patched':
-        return isNumber(it.id) && typeof it.ok === 'boolean';
       case 'revealed':
-        return typeof it.ok === 'boolean';
+        return isNumber(it.id) && typeof it.ok === 'boolean';
       case 'added':
         return isText(it.name) && typeof it.ok === 'boolean';
       case 'why':

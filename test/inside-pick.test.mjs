@@ -141,3 +141,22 @@ test('框里说的话：缺了东西、不认得的不收', () => {
     { kind: 'pointed', at: { ...at, size: [1] } }, { kind: 'pointed', at: { ...at, wide: undefined } }, { kind: 'pointed', at: { ...at, empty: true } }, { kind: 'pointed', at: { ...at, spot: [0.5] } }, { kind: 'pointed', at: { ...at, beside: 'a' } },
     { kind: 'ring', at, up: 1 }, { kind: 'where', select: { ...rect, spot: { x: 1, y: 2 } }, places: [] }]) assert.equal(readInside(bad), undefined);
 });
+
+test('框里说的话：长得离谱、多得离谱的也不收；手说得出来的最长的都收', () => {
+  const rect = { x: 0, y: 0, width: 1, height: 1 };
+  const at = { n: 3, words: '甲', tag: 'p', drawn: true, rect, size: [1, 1], wide: 1200 };
+  const text = (length) => 'x'.repeat(length);
+  const places = (length) => Array.from({ length }, (_, i) => ({ id: `批注\n${i}`, rect }));
+  const steps = (length) => Array.from({ length }, () => ['div', 0, 1]);
+  const by = (more) => ({ in: 'tag', n: 1, prop: 'color', value: 'red', long: ['color', 'red'], ...more });
+  const why = (more) => ({ kind: 'why', id: 1, found: [{ prop: 'color', now: 'red', by: by(more), up: 0, vars: [], later: [] }], unread: [] });
+  for (const good of [
+    { kind: 'words', at, text: text(2000), before: text(40), after: text(40) }, { kind: 'where', select: null, places: places(3000) },
+    { kind: 'pointed', at: { ...at, trail: steps(1500), words: text(120) } }, { kind: 'revealed', id: 7, ok: true }, why({ whole: `background:url(data:image/png;base64,${text(500_000)})` }),
+  ]) assert.equal(readInside(good), good);
+  for (const bad of [
+    { kind: 'words', at, text: text(1e6), before: '', after: '' }, { kind: 'where', select: null, places: places(20_000) }, { kind: 'mark', id: text(1e5), rect },
+    { kind: 'pointed', at: { ...at, trail: steps(50_000) } }, { kind: 'pointed', at: { ...at, tag: text(1e5) } }, { kind: 'pointed', at: { ...at, near: [1, text(1e5)] } },
+    { kind: 'revealed', ok: true }, { kind: 'added', name: text(1e5), ok: true }, why({ whole: text(3e6) }),
+  ]) assert.equal(readInside(bad), undefined, JSON.stringify(bad).slice(0, 80));
+});

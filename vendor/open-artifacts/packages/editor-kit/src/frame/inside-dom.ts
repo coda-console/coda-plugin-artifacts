@@ -43,7 +43,7 @@ export const dropAttr = /*#__PURE__*/ method(Element, 'removeAttribute');
 export const matches = /*#__PURE__*/ method(Element, 'matches');
 export const find = /*#__PURE__*/ method(Element, 'querySelector');
 export const boxOf = /*#__PURE__*/ method(Element, 'getBoundingClientRect');
-export const intoView = /*#__PURE__*/ method(Element, 'scrollIntoView');
+export const scrollBy = /*#__PURE__*/ method(Element, 'scrollBy') as (self: Element, by: ScrollToOptions) => void;
 const all = /*#__PURE__*/ method(Element, 'querySelectorAll');
 const allIn = /*#__PURE__*/ method(DocumentFragment, 'querySelectorAll');
 const atPoint = /*#__PURE__*/ method(Document, 'elementsFromPoint');
@@ -60,6 +60,12 @@ const rangeBox = /*#__PURE__*/ method(Range, 'getBoundingClientRect');
 const make = /*#__PURE__*/ method(Document, 'createElement');
 export const makeText = /*#__PURE__*/ method(Document, 'createTextNode');
 export const root = /*#__PURE__*/ getter(Document, 'documentElement');
+
+/** 把 `owner` 自己的方法 `name` 包一层：`off()` 时叫它什么也不做，别的时候和没包一样（参数、回答、抛什么错、名字、属性都还是原来那个的）。 */
+export function mute(owner: object, name: string, off: () => boolean): void {
+  const its = getOwnPropertyDescriptor(owner, name)!;
+  Object.defineProperty(owner, name, { ...its, value: new Proxy(its.value, { apply: (run, self, args) => (off() ? undefined : apply(run, self, args)) }) });
+}
 
 export const styleOf = window.getComputedStyle.bind(window);
 export const frame = window.requestAnimationFrame.bind(window);

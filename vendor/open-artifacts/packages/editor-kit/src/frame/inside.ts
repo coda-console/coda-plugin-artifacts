@@ -6,7 +6,7 @@
  * - 画的东西全在一个封闭的影子根里，挂点是 `<html>` 的第一个孩子（放在 `<body>` 后面会让 `body:last-child` 不成立），有东西要画才挂。
  *   一层按文档的坐标放，跟着网页一起滚；目标固定在屏幕上时放另一层。都不撑大能滚的范围。
  * - 有目标才量位置：动的时候逐帧，静下来每 {@link REST} 毫秒看一眼（没有事件的动静靠它发现），没有目标全停。
- * - 拦点按的几个监听一开始就挂着，平时直接放行：晚挂就轮不到它先听。`document.open()` 会清掉它们，看见了再挂回来。
+ * - 拦点按的几个监听一开始就挂着，平时直接放行：晚挂就轮不到它先听。`document.open()` 会清掉它们，引导脚本查出来真没了就叫这里挂回来。
  *
  * 样式由外面给，认这几个名字：`.ring`（描的一圈，盒子正好是那样东西，边用 `outline` 画在外面）、`.ring.selected`、`.ring.hover`、
  * `.mark`（点得到的那一块，摆在正中的 `.mark > .dot` 是看得见的标记）；`data-tone` 是外面给的名字。指着空处的：描的是装着那一点的
@@ -19,7 +19,7 @@ import { CONTROL, HANDY, USES } from './inside-uses.ts';
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from './inside-talk.ts';
 import {
   Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, gapAt, halt, hold, insertBefore, isConnected, isElement,
-  isText, later, listen, localName, matches, nextSibling, now, outer, parentNode, root, setAttr, shadowOf, styleOf, textContent, unlisten, visible, within, wordsBox, intoView,
+  isText, later, listen, localName, matches, mute, nextSibling, now, outer, parentNode, root, setAttr, shadowOf, styleOf, textContent, unlisten, visible, within, wordsBox, scrollBy,
 } from './inside-dom.ts';
 import { createFinder, flat, wordsOf } from './inside-find.ts';
 import { createPatcher } from './inside-patch.ts';
@@ -29,6 +29,7 @@ import { beneath, choose, isPiece, rings, type Layer, type Thing } from './insid
 export interface InsideLine {
   say(message: InsideSays): void;
   listen(hear: (message: unknown) => void): void;
+  lost(back: () => void): void;
 }
 
 /** 静下来多久看一眼，毫秒。 */
@@ -129,6 +130,8 @@ const away = (x: number, y: number, box: Rect): number => Math.hypot(Math.max(bo
 
 /** 一种颜色有多实，0 是透明。 */
 const solid = (color: string): number => (color === 'transparent' ? 0 : Number(/(?:\/ |^rgba\(.*, )([\d.]+)\)$/.exec(color)?.[1] ?? 1));
+/** 这样写的，人自己滚不动。 */
+const FIXED = /hidden|clip/;
 /** 实到这个程度，下面的就看不见了。 */
 const DENSE = 0.9;
 
@@ -785,6 +788,7 @@ export function inside(line: InsideLine): void {
     } else {
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== crosshair);
       hover(null);
+      if (!swallow) freed(); // 正按着的，等那一下完
     }
     attend();
     mind();
@@ -829,6 +833,7 @@ export function inside(line: InsideLine): void {
   }
 
   function freed(): void {
+    cancelLater(freeing);
     swallow = false;
     shield.hidden = !(pointing && late);
     if (!following) unhang();
@@ -842,6 +847,7 @@ export function inside(line: InsideLine): void {
     if (down) {
       cancelLater(freeing);
       swallow = pointing;
+      if (!pointing) writing = false; // 人来用网页了，不等外面说
       if (!late) shield.hidden = true;
     }
     if (!pointing && !swallow) {
@@ -870,13 +876,17 @@ export function inside(line: InsideLine): void {
       over = { x: pointer.clientX, y: pointer.clientY };
       if (press?.from && !press.mark && press.id === pointer.pointerId && (press.words || away(press.x, press.y, { ...over, width: 0, height: 0 }) > SLIP)) sweep(over.x, over.y);
     }
-    if (type === 'pointercancel' && press?.id === pointer.pointerId) press = null;
+    const up = type === 'pointerup';
+    if (up || type === 'pointercancel') {
+      cancelLater(freeing);
+      freeing = later(freed, pointer.pointerType === 'touch' ? 600 : 50); // 有的浏览器不再补点击
+      if (!up && press?.id === pointer.pointerId) press = null;
+    }
     if (down) system = false;
-    if (type === 'pointerup' && press?.id === pointer.pointerId) {
+    if (up && press?.id === pointer.pointerId) {
       const { x, y, at, el, mark, words: swept } = press;
       const touch = pointer.pointerType === 'touch';
       press = null;
-      freeing = later(freed, touch ? 600 : 50); // 有的浏览器不再补点击
       system = touch && now() - at > LONG;
       apart(event);
       if (swept && picked()) return sayWords();
@@ -952,17 +962,26 @@ export function inside(line: InsideLine): void {
     if (metaKey && !repeat && name === '\\') later(() => event.defaultPrevented || line.say({ kind: 'tuck' }), 0); // 等网页听完，它自己用掉的不报
   }
 
+  /**
+   * 人在外框的输入框里写着。网页的 `focus()`、`select()` 这时不起作用；没在写时和没包一样。包在最前面：网页自己留一份、再包一层，用的都是它。
+   * 失焦一律不拦：抢在前头的那一下由外面放回，那以后网页再听见失焦、再叫 `focus()` 已经没用了。它一直知道自己没有键盘，写完不用补什么。
+   */
+  let writing = false;
+  for (const { prototype } of [HTMLElement, SVGElement]) mute(prototype, 'focus', () => writing);
+  for (const { prototype } of [HTMLInputElement, HTMLTextAreaElement]) mute(prototype, 'select', () => writing);
+  mute(window, 'focus', () => writing);
+
   /** 这几个一直挂着：网页的监听排在后面。 */
   function guard(): void {
     for (const type of GESTURES) listen(window, type, gesture, { capture: true, passive: type === 'touchstart' || type === 'touchmove' });
     listen(window, 'keydown', key, { capture: true });
   }
   guard();
-  /** `document.open()` 重写过：网页的监听排到了前面，按下去它先听见。指的时候挡板一直支着，至少落不到它的东西上。 */
+  /** `document.open()` 重写过：网页留着原来那个 `open` 的话，监听会排到前面，按下去它先听见。指的时候挡板一直支着，至少落不到它的东西上。 */
   let late = false;
-  new Watcher(() => {
+  line.lost(() => {
     late = true;
-    // 监听全清了；同一个再挂一次不会变成两个。
+    shield.hidden = !pointing;
     guard();
     attend();
     if (following) {
@@ -971,7 +990,7 @@ export function inside(line: InsideLine): void {
       unsettled = true;
       stir();
     }
-  }).observe(document, { childList: true });
+  });
 
   /* ---- 惯性、选中的字：外面要了才听 ---- */
 
@@ -1063,7 +1082,6 @@ export function inside(line: InsideLine): void {
     const space = window.innerHeight - bottom - top;
     const clip = clipOf(el, at.empty);
     const part = fewOf(el, at);
-    const seen = (): Rect | null => sizeOf(el, clip, new Map())?.rect ?? null;
     /** 要看见的：放得下就是整个；放不下、又给了里面一点的，是那一点上下一截；说的是几个字的，是那几个字。 */
     const goal = (): Rect => {
       const words = part?.(EVERY, null);
@@ -1073,18 +1091,33 @@ export function inside(line: InsideLine): void {
       const { x, y } = inAll(all, at.spot);
       return { x, y: y - 40, width: 0, height: 80 };
     };
-    const now = seen();
+    /** 要看见的，现在在画面里露出多高（没被哪一层裁掉的）；一点没露是负的。 */
+    const shows = ({ x, y, width, height }: Rect): number => {
+      const now = sizeOf(el, clip, new Map())?.rect;
+      if (!now || Math.max(now.x, x, 0) > Math.min(now.x + now.width, x + width, window.innerWidth)) return -1;
+      return Math.min(now.y + now.height, y + height, window.innerHeight) - Math.max(now.y, y, 0);
+    };
     const box = goal();
-    if (now && box.y >= top && box.y + box.height <= top + space && box.x >= 0 && box.x < window.innerWidth && Math.min(now.y + now.height, box.y + box.height) - Math.max(now.y, box.y) >= Math.min(box.height, 40) - 1) return true;
-    if (!isPage(el)) intoView(el, { block: 'center', inline: 'nearest', behavior: 'instant' });
-    if (at.spot || part) for (const by of clip.scrolls && !isPage(el) ? [el, ...clip.by] : clip.by) {
-      const [to, its] = [goal(), boxOf(by)];
-      if (to.y < its.top || to.y + to.height > its.bottom) by.scrollBy({ top: to.y + to.height / 2 - (its.top + its.bottom) / 2, behavior: 'instant' });
+    if (box.y >= top && box.y + box.height <= top + space && box.x >= 0 && shows(box) >= Math.min(box.height, 40) - 1) return true;
+    /** 在 `by` 里滚到正中，太高的露出开头，滚到头为止；横着露出来就行。人自己滚不动的（外壳裁掉的、轮播图）不替网页滚。 */
+    const roll = (by: Element, { overflowX, overflowY }: CSSStyleDeclaration, x: number, y: number, wide: number, high: number, scale = 1): void => {
+      const to = goal();
+      const right = to.x - x + Math.min(0, to.width - wide);
+      scrollBy(by, {
+        left: FIXED.test(overflowX) ? 0 : Math.min(to.x - x, Math.max(0, right)) / scale,
+        top: FIXED.test(overflowY) ? 0 : (to.y - y - Math.max(0, (high - to.height) / 2)) / scale,
+        behavior: 'instant',
+      });
+    };
+    for (const by of (at.spot || part) && clip.scrolls && !isPage(el) ? [el, ...clip.by] : clip.by) {
+      const { x, y, width, height } = boxOf(by);
+      roll(by, styles(by), x, y, width, height, width / (by as HTMLElement).offsetWidth || 1);
     }
-    const { y, height } = goal();
-    if (!clip.fixed) window.scrollBy({ top: y - (height < space ? top + (space - height) / 2 : top), left: 0, behavior: 'instant' }); // 太高的露出开头
+    const html = styles(root(document)!);
+    if (!clip.fixed) roll(scrolling(), html.overflowX === 'visible' ? styles(page()) : html, 0, top, window.innerWidth, space); // 没写在 <html> 上的，<body> 的归整个画面
     stir();
-    return seen() !== null;
+    const last = goal();
+    return shows(last) >= Math.min(last.height, 8) - 1;
   }
 
   /* ---- 问到才送进来的 ---- */
@@ -1130,7 +1163,7 @@ export function inside(line: InsideLine): void {
       case 'follow':
         return setFollows(message.places);
       case 'reveal':
-        return line.say({ kind: 'revealed', ok: reveal(message.at, message.top, message.bottom) });
+        return line.say({ kind: 'revealed', id: message.id, ok: reveal(message.at, message.top, message.bottom) });
       case 'patch': {
         if (!following) finder.stale();
         const ok = patcher.apply(message.changes);
@@ -1139,6 +1172,8 @@ export function inside(line: InsideLine): void {
       }
       case 'settle':
         return patcher.settle();
+      case 'writing':
+        return void (writing = message.on === true);
       case 'add':
         return line.say({ kind: 'added', name: message.name, ok: admit(message.name, message.code) });
       case 'why':

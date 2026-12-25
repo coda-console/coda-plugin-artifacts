@@ -5,13 +5,14 @@ import { createServer } from 'node:http';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { pageOf } from './inside-page.mjs';
 import { handScript } from './inside-script.mjs';
+import { readInside } from '../vendor/open-artifacts/packages/editor-kit/src/frame/inside-talk.ts';
 
 const flags = new Set(process.argv.slice(2).filter((one) => one.startsWith('--')));
 const only = process.argv.slice(2).filter((one) => !one.startsWith('--'));
 const touch = flags.has('--touch');
-const STEPS = ['贴着走', '不挂到别的上', '不挂到别的上 2', '不挂到别的上 3', '指一处', '标记点得到', '不碰网页', '选中的字', '滚过去', '当场换', '快不快', '网页整个重写', '改写了浏览器的方法', '手指', '空处', '一圈一圈', '跟着那一点', '跟着那一点 2', '跟着那一点 3', '看穿盖层', '连着指', '几个字', '划和空处', '没写body', '没写body 2', '开始用网页'];
+const STEPS = ['贴着走', '不挂到别的上', '不挂到别的上 2', '不挂到别的上 3', '指一处', '标记点得到', '不碰网页', '选中的字', '滚过去', '带人过去只滚人滚得动的', '外面在写', '当场换', '快不快', '网页整个重写', '改写了浏览器的方法', '手指', '空处', '一圈一圈', '跟着那一点', '跟着那一点 2', '跟着那一点 3', '看穿盖层', '连着指', '几个字', '划和空处', '没写body', '没写body 2', '开始用网页'];
 const FINE = new Set(['空处', '一圈一圈', '跟着那一点', '看穿盖层', '连着指', '几个字', '划和空处', '开始用网页']); // 在另一页上（inside-fine.mjs）
-const MOUSE = new Set(['选中的字', '指一处', '连着指', '开始用网页']); // 有悬停、拖选、焦点的只用鼠标跑
+const MOUSE = new Set(['选中的字', '外面在写', '带人过去只滚人滚得动的', '指一处', '连着指', '开始用网页']); // 有悬停、拖选、焦点的只用鼠标跑
 const FINGER = new Set(['手指', '划和空处']); // 只用手指跑
 
 const hand = await handScript();
@@ -27,6 +28,7 @@ const url = (name, part) => `http://127.0.0.1:${server.address().port}/${name ==
 
 const steps = STEPS.filter((one) => (only.length === 0 || only.includes(one.split(' ')[0])) && (touch || !FINGER.has(one)) && !(touch && MOUSE.has(one)));
 let bad = 0;
+let said = 0;
 const started = Date.now();
 /** 跑一步，跑完就打印。 */
 async function run(browser, step) {
@@ -43,6 +45,11 @@ async function run(browser, step) {
     else await new Promise((next) => setTimeout(next, 5));
   }
   result ??= { bad: ['一分钟没跑完'], note: '' };
+  // 手说的每一句都要过得了框外的那道核对（readInside）：真话被当成不对的丢掉，别处只看得到「没反应」。
+  const every = JSON.parse(await page.evaluate("JSON.stringify(window.__test.every)"));
+  const odd = every.filter((one) => !readInside(one));
+  if (odd.length > 0) result.bad.push(`${odd.length} 句框外会当成不合形状丢掉：${odd.slice(0, 3).map((one) => JSON.stringify(one).slice(0, 300)).join('；')}`);
+  said += every.length;
   console.log([`${result.bad.length === 0 ? '过' : '不过'}  ${step}${result.note ? `：${result.note}` : ''}`, ...result.bad.map((one) => `    ${one}`)].join('\n'));
   bad += result.bad.length;
   await page.close();
@@ -61,5 +68,6 @@ try {
   server.closeAllConnections();
   server.close();
 }
+console.log(`手一共说了 ${said} 句，都拿去核对过形状`);
 console.log(`${bad === 0 ? '全过' : `${bad} 处不对`}，${Math.round((Date.now() - started) / 1000)} 秒`);
 process.exitCode = bad === 0 ? 0 : 1;

@@ -46,6 +46,8 @@ export interface HandLine {
   say(message: unknown): void;
   /** 外面说来的，都交给它；只留最后给的那一个。 */
   listen(hear: (message: unknown) => void): void;
+  /** 网页把自己整个重写了（`document.open`），window 上的监听真的没了：引导脚本挂回自己的以后当场叫它，这时新写进来的脚本还没跑。只留最后给的那一个。 */
+  lost(back: () => void): void;
 }
 
 /** 怎么给：`gift` 是不经 `name` 给的启动时的东西；`hand` 是另带的那一段。 */
@@ -104,7 +106,7 @@ on('DOMContentLoaded',go);on('load',go);(function again(){try{go();}catch(e){sto
 /** 引导脚本。 */
 export function bootScript({ gift, hand }: BootOptions = {}): string {
   return `(function(){
-${hand ? 'var hear=function(){};' : ''}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
+${hand ? 'var hear=function(){},lost=hear;' : ''}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
 if(typeof given!=='object'||!given)given={};
 var apply=Reflect.apply,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
 function tell(message){try{apply(send,port,[message]);}catch(e){}}
@@ -113,7 +115,7 @@ port.onmessage=function(event){var data=event.data;if(!data)return;if(typeof dat
 parent.postMessage({boardEmbed:'port',n:given.n},'*',[channel.port2]);
 // 挂在页面上的都经 on 记一份：网页载入完又 document.open、document.write 会把它们全清掉，清了就当场挂回来，赶在新写进来的脚本之前。
 var listen=addEventListener,hung=[];function on(type,hear,capture){hung.push([type,hear,capture]);apply(listen,window,[type,hear,capture]);}
-function rehang(){if(!here())hung.forEach(function(one){apply(listen,window,one);});}
+function rehang(){if(!here()){hung.forEach(function(one){apply(listen,window,one);});${hand ? 'lost();' : ''}}}
 var HERE='boardembed-here',heard=false;on(HERE,function(){heard=true;});
 function here(){heard=false;apply(fire,window,[new Happening(HERE)]);return heard;}
 // 同一个文件只算一次；只有来源的那一条（有的浏览器这样报）若已经数过它的文件，不另算。
@@ -155,7 +157,7 @@ if(Array.isArray(given.spots))back(given.spots);
 on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state);listeners.slice().forEach(function(fn){try{fn(value);}catch(error){setTimeout(function(){throw error;});}});});
 var written=Document.prototype,reopen=written.open;
 ['open','write','writeln'].forEach(function(name){var own=written[name];written[name]=function(){var mine=this===document;if(mine&&name!=='open'&&document.readyState==='complete'){apply(reopen,document,[]);rehang();}var out=apply(own,this,arguments);if(mine)rehang();return out;};});
-${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;}});` : ''}
+${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;},lost:function(to){lost=to;}});` : ''}
 })();`;
 }
 

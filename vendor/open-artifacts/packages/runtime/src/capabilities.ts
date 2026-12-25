@@ -1030,7 +1030,7 @@ export interface LinksCapability {
 export interface PageState {
   how: 'starting' | 'running' | 'held' | 'update' | 'no' | 'offline' | 'unsaved' | 'empty' | 'stopped';
   /** Why it is `stopped`. */
-  reason?: 'asked' | 'navigated' | 'flooded' | 'silent';
+  reason?: 'asked' | 'navigated' | 'flooded' | 'silent' | 'keyboard';
   /** A running page is in sight. */
   running: boolean;
   /** What is in sight is not what should be yet. */

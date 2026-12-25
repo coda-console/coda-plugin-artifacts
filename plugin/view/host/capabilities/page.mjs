@@ -10,7 +10,7 @@
 // 跑不起来、停掉以后画静态样子（lib/oa/page-still.mjs，用到才载入）。
 import { FEW_SCRIPT } from '../../../lib/oa/page-few.mjs';
 import { patchOf } from '../../../lib/html/patch.mjs';
-import { createStarter, giftFor, newRun, pageClock, runFrame, wholeKey } from '../../../lib/oa/page-frame.mjs';
+import { createStarter, giftFor, guardWriting, newRun, pageClock, readInside, runFrame, wholeKey } from '../../../lib/oa/page-frame.mjs';
 import { fromEvent, fromSnapshot } from '../../../lib/text/sync.mjs';
 import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
@@ -22,8 +22,12 @@ import { createAsker } from './why.mjs';
 export const PATCH_MS = 2000;
 /** 问「样子由谁决定」一共最多等这么久，毫秒：等画面停在一份上、答话、答晚了重问都算。 */
 export const WHY_MS = 10_000;
+/** 这几句是人在碰网页：键盘跟着过去不算抢（还要外面看得见的对得上，见 frame/writing.ts）。 */
+const TOUCHED = new Set(['down', 'pressed', 'pointed', 'mark']);
 /** 新的一个还没到前面时，它说的话先攒着，最多这么多句。 */
 const WAITING = 500;
+/** 一个框里形状不对的话，最多在控制台上记这么多句。 */
+const ODD = 20;
 /** 这几种一来，原来那一个不再留着：留着的话画面是旧的，而新的再等也不会来。 */
 const FINAL = new Set(['held', 'update', 'no']);
 
@@ -85,6 +89,8 @@ export function pageBody(place) {
         },
       };
     },
+    /** 人在外框的输入框里写着时守着键盘（editor-kit/src/frame/writing.ts）。 */
+    guard: (on) => guardWriting(box, on),
     remove: () => box.remove(),
   };
 }
@@ -109,6 +115,7 @@ export function connectPage({
    * - `changed(state)`：现在什么样变了（见 state）；
    * - `shown({ text, version?, trial })`：画面换成了另一份（当场换的、整页重来的都算），编号跟着这一份的文字走；
    * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）。
+   *   形状不对、长得离谱的到不了这里：网页要是拿到了口子，能照样子编一句；
    *   问一句答一句的 `ring`：框撤下、换掉时还没答的，由这里补一句 `at: null`，不会一直等着；
    * - `failed(error)`：链接打不开。
    */
@@ -136,7 +143,7 @@ export function connectPage({
 
     /**
      * how：'starting' 在起；'running' 在跑（在换另一份时也是，看 behind）；'held' 上次卡住了，先没跑；'update' Coda 太旧；'no' 这里跑不了（访客、好友）；'offline' 后台没回应，自己会再试；
-     *   'unsaved' 和文件里的对不上，自己会再问；'empty' 没有动静；'stopped' 停了，`reason` 是 asked（外壳叫停的）、navigated、flooded、silent。
+     *   'unsaved' 和文件里的对不上，自己会再问；'empty' 没有动静；'stopped' 停了，`reason` 是 asked（外壳叫停的）、navigated、flooded、silent、keyboard（人写着字时反复抢键盘）。
      * running：看得见一个在跑的（how 不是 'running' 时，是新的换不上来、留着的那一份）；behind：画面还不是该有的那一份；silent：框不回话；
      * missing：几个文件没载入；trial：'none' 没在试、'on' 在试、'cannot' 这一份试不了。
      */
@@ -179,12 +186,19 @@ export function connectPage({
       }
       one.say?.(message);
     }
-    function take(one, message) {
-      if (message?.kind === 'patched') return answered(one, message);
-      if (message?.kind === 'added' && message.name === 'few') return;
-      if (message?.kind === 'added' || message?.kind === 'why') return one.why?.hear(message);
+    function take(one, said) {
+      const message = readInside(said);
+      if (!message) {
+        one.odd += 1;
+        if (one.odd <= ODD) console.warn('网页说的一句不合形状，没有理它：', typeof said?.kind === 'string' ? said.kind.slice(0, 40) : typeof said); // 测试台靠这一句认出丢掉的话
+        return;
+      }
+      if (message.kind === 'patched') return answered(one, message);
+      if (message.kind === 'added' && message.name === 'few') return;
+      if (message.kind === 'added' || message.kind === 'why') return one.why?.hear(message);
       if (one === front) {
-        if (message?.kind === 'ring') one.rings.shift(); // 框里按问的先后答
+        if (TOUCHED.has(message.kind)) keyboard.pressed();
+        if (message.kind === 'ring') one.rings.shift(); // 框里按问的先后答
         heard(message, about(one));
       }
       else if (one === back && one.waiting.length < WAITING) one.waiting.push(message);
@@ -206,7 +220,7 @@ export function connectPage({
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [], turns: 0, why: null, few: false };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [], turns: 0, why: null, few: false, odd: 0 };
       back = mine;
       if (front) spots = await front.frame.spots();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -489,12 +503,20 @@ export function connectPage({
           one?.why?.close();
         }
         still?.close();
+        keyboard.close();
         starter.end();
         page.remove();
         globalThis.window?.removeEventListener(LEAVING, leave);
         bound = null;
       },
     };
+    const keyboard = page.guard({
+      tell: (on) => mine.hand.set('writing', { kind: 'writing', on }),
+      stop() {
+        off = { reason: 'keyboard', text: file().text };
+        turn();
+      },
+    });
     bound = { turn, detach: mine.detach };
     turn();
     say();

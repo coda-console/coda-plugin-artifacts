@@ -132,3 +132,34 @@ test('文件变了带着上一份；没有在跑的框时选中的位置当场�
   assert.equal(w.listening(), false);
   assert.equal(w.hands.gone, true);
 });
+
+test('滚过去：答话认编号。等不及的那一回晚到的回答，不算给后面那一回；框换了，没答的都算没到', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = world();
+  const seen = [];
+  const go = (n) => {
+    void w.page.reveal({ n }, { top: 60 }).then((ok) => seen.push([n, ok]));
+    return w.said.at(-1);
+  };
+  const first = go(1);
+  assert.deepEqual([first.kind, first.at, first.top], ['reveal', { n: 1 }, 60]);
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.deepEqual(seen.splice(0), [[1, false]], '两秒没答');
+  const [second, third] = [go(2), go(3)];
+  w.says({ kind: 'revealed', id: first.id, ok: true }); // 第一回的，这时才到
+  await tick();
+  assert.deepEqual(seen, [], '不当成第二回的');
+  w.says({ kind: 'revealed', id: third.id, ok: true });
+  w.says({ kind: 'revealed', id: second.id, ok: false });
+  await tick();
+  assert.deepEqual(seen.splice(0), [[3, true], [2, false]]);
+  const last = go(4);
+  w.says({ kind: 'ready' });
+  await tick();
+  assert.deepEqual(seen.splice(0), [[4, false]]);
+  w.says({ kind: 'revealed', id: last.id, ok: true });
+  t.mock.timers.tick(5000);
+  await tick();
+  assert.deepEqual(seen, []);
+});

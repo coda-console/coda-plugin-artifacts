@@ -27,7 +27,7 @@ let asked = 0;
 const waiting = new Map();
 window.addEventListener('message', ({ data }) => { if (data?.probe) rig.probe = data.probe; if (data?.ran) { waiting.get(data.ran)?.(data.value); waiting.delete(data.ran); } });
 rig.inside = (code) => new Promise((done, fail) => {
-  const n = ++asked, frame = [...document.querySelectorAll('iframe')].find((one) => !one.inert);
+  const n = ++asked, frame = [...document.querySelectorAll('iframe')].find((one) => one.style.visibility !== 'hidden');
   if (!frame) return fail(new Error('没有看得见的框'));
   waiting.set(n, done);
   setTimeout(() => waiting.delete(n) && done('没答'), 3000);

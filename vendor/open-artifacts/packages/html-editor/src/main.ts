@@ -37,6 +37,11 @@ function mount(container: HTMLElement, scope: string): () => void {
     const panels = createPanels();
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
     chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, caps, notify, goto: remarks.goto }, { versions, remarks });
+    let why: string | undefined;
+    page.on('state', ({ reason }) => {
+      if (reason === 'keyboard' && why !== reason) notify({ title: '这份网页一直抢键盘，先停下了', description: '正写着的留话还在，照样能写完。重新打开网页会再跑起来。' });
+      why = reason;
+    });
     remarks.start();
     stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, pointing.stop, page.close];
   });

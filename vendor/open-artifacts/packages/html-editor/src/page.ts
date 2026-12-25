@@ -136,9 +136,11 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     const spot = (rect as { spot?: Placed['spot'] }).spot;
     return { ...rect, x: rect.x + box.x, y: rect.y + box.y, ...(spot ? { spot: { ...spot, x: spot.x + box.x, y: spot.y + box.y } } : {}) };
   };
-  /** 两种问话都是框里按先后答。 */
+  /** 走圈的：能力那边保证每一问按先后都有一句答（框撤下了也补）。 */
   const rings: ((answer: { at: Described; up: number; more: boolean; shown: PageShown } | null) => void)[] = [];
-  const reveals: ((ok: boolean) => void)[] = [];
+  /** 等着答的几回滚过去，按编号：等不及的那一回，它的回答晚到了不能算给后面的。 */
+  const reveals = new Map<number, (ok: boolean) => void>();
+  let trips = 0;
   /** 选中的、各路要跟的，现在在哪。 */
   function placed(): void {
     tell('selected', selected && onPage(selected));
@@ -164,8 +166,8 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       return placed();
     }
     if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
-    if (message.kind === 'revealed') return reveals.shift()?.(message.ok);
-    if (message.kind === 'ready') for (const done of reveals.splice(0)) done(false); // 换了一个框，上一个不会再答
+    if (message.kind === 'revealed') return reveals.get(message.id)?.(message.ok);
+    if (message.kind === 'ready') for (const done of [...reveals.values()]) done(false); // 换了一个框，上一个不会再答
     tell('heard', { message, shown });
   }
 
@@ -244,10 +246,15 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       done(null);
     }),
     reveal: (at, covered) => new Promise((done) => {
-      const drop = (): boolean => reveals.includes(done) && reveals.splice(reveals.indexOf(done), 1).length > 0;
-      reveals.push(done);
-      if (!ask({ kind: 'reveal', at, ...covered }) && drop()) return done(false);
-      setTimeout(() => drop() && done(false), REVEAL_MS);
+      const id = ++trips;
+      const end = (ok: boolean): void => {
+        if (!reveals.delete(id)) return;
+        clearTimeout(timer);
+        done(ok);
+      };
+      const timer = setTimeout(() => end(false), REVEAL_MS);
+      reveals.set(id, end);
+      if (!ask({ kind: 'reveal', id, at, ...covered })) end(false);
     }),
     why: (anchor, props) => live.why((text) => {
       const { sure, at } = capability.tools.target(text, anchor);

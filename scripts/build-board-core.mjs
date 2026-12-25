@@ -44,7 +44,7 @@ for (const dir of await readdir(join(work, 'packages'))) {
 const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
 // 送进网页里跑的三段，各打成一段自带全部内容、压缩过的脚本文字，算出来是同名的那个函数：
-// - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 32 KB（test/page-serve.test.mjs 核对）；
+// - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 34 KB（test/page-serve.test.mjs 核对）；
 // - frame/inside-few.ts：描到里面几个字时页面才送进去；
 // - frame/inside-why.ts：问到「样子由谁决定」时页面才送进去，不超过 20 KB（test/html-why.test.mjs 核对）。inside-dom.ts 里它用不着的不带（那里标着 #__PURE__）。
 // 全局的名字压缩时缩不短，用得最多的两个从外层函数传进去，各写成两个字符。

@@ -150,6 +150,26 @@ test('载入完又重写自己：监听当场挂回来，一样不少、不重�
   }
 });
 
+test('重写过才告诉另带的那一段，而且当场就说，赶在新写进来的脚本之前；监听都还在的不说', () => {
+  const hand = "(function(line){line.lost(function(){line.say('没了');});})";
+  const seen = run(bootScript({ hand }), '{"n":1}');
+  const said = () => JSON.parse(JSON.stringify(seen.said.splice(0)));
+  seen.document.write(); // 还在载入
+  seen.document.readyState = 'complete';
+  seen.document.close?.();
+  assert.deepEqual(said(), []);
+  let order;
+  seen.document.write(() => { order = said(); });
+  assert.deepEqual([order, said()], [[{ inside: '没了' }], []], '写之前说过一次，写完不再说');
+  seen.document.readyState = 'complete';
+  seen.document.open();
+  assert.deepEqual(said(), [{ inside: '没了' }]);
+  const plain = run(bootScript(), '{"n":1}');
+  plain.document.readyState = 'complete';
+  plain.document.open(); // 没带的照旧
+  assert.deepEqual(plain.said, []);
+});
+
 test('网页的存储：真的那两个用不了时换成内存里的，用法和浏览器的一样，两个互不相干，各次打开互不相干', () => {
   const { window: { localStorage: box, sessionStorage: other }, Storage } = run(bootScript(), '');
   assert.ok(box instanceof Storage);

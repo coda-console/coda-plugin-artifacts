@@ -11,20 +11,23 @@ const BEFORE = `(() => {
   Element.prototype.attachShadow = function (options) { const root = attach.call(this, options); if (this.localName === 'coda-hand') window.__root = root; return root; };
   const frame = window.requestAnimationFrame, clock = performance.now.bind(performance), costs = [];
   window.requestAnimationFrame = (run) => frame((at) => { const from = clock(); run(at); costs.push(clock() - from); });
-  const says = [], took = [];
+  const says = [], took = [], every = []; // every：从头到尾说过的，一句不清，拿去核对形状
+  const native = Object.fromEntries([[HTMLElement, 'focus'], [SVGElement, 'focus'], [HTMLInputElement, 'select'], [HTMLTextAreaElement, 'select']].map(([of, name]) => [of.name, Object.getOwnPropertyDescriptor(of.prototype, name)]));
+  native.window = Object.getOwnPropertyDescriptor(window, 'focus');
   let up = 0;
   addEventListener('pointerup', () => { up = clock(); }, true);
-  const line = { hear: null, say: (message) => { if (message.kind === 'pointed') took.push(clock() - up); says.push(JSON.parse(JSON.stringify(message))); }, listen: (hear) => { line.hear = hear; } };
-  window.__test = { says, costs, took, line, frame, clock, attach, rect: Element.prototype.getBoundingClientRect, points: Document.prototype.elementFromPoint, listen: EventTarget.prototype.addEventListener, later: window.setTimeout.bind(window) };
+  const line = { hear: null, say: (message) => { if (message.kind === 'pointed') took.push(clock() - up); const said = JSON.parse(JSON.stringify(message)); says.push(said); every.push(said); }, listen: (hear) => { line.hear = hear; }, lost: (back) => { line.back = back; } };
+  window.__test = { says, every, native, costs, took, line, frame, clock, attach, rect: Element.prototype.getBoundingClientRect, points: Document.prototype.elementFromPoint, listen: EventTarget.prototype.addEventListener, later: window.setTimeout.bind(window) };
 })();`;
 const AFTER = `(() => { window.requestAnimationFrame = __test.frame; Element.prototype.attachShadow = __test.attach; })();`;
 
 const SKIN = '.ring{outline:2px solid #2563eb;outline-offset:4px;border-radius:4px}.ring.hover{outline-style:dashed}.dot{width:20px;height:20px;border-radius:10px;background:#2563eb;color:#fff;font:12px/20px sans-serif;text-align:center}';
 
 /** 网页改写浏览器的方法。 */
-const HOSTILE = `for (const [owner, names] of [[Element.prototype, ['getBoundingClientRect', 'getAttribute', 'setAttribute', 'matches', 'querySelector', 'querySelectorAll', 'checkVisibility', 'scrollIntoView', 'remove']], [Node.prototype, ['insertBefore', 'contains', 'appendChild', 'removeChild']],
+const HOSTILE = `for (const [owner, names] of [[Element.prototype, ['getBoundingClientRect', 'getAttribute', 'setAttribute', 'matches', 'querySelector', 'querySelectorAll', 'checkVisibility', 'scrollIntoView', 'scrollBy', 'remove']], [Node.prototype, ['insertBefore', 'contains', 'appendChild', 'removeChild']],
   [Document.prototype, ['elementsFromPoint', 'createElement', 'createRange']], [EventTarget.prototype, ['addEventListener']], [Event.prototype, ['preventDefault', 'stopImmediatePropagation']], [window, ['requestAnimationFrame', 'getComputedStyle', 'setTimeout', 'MutationObserver']], [Reflect, ['apply']]])
-  for (const name of names) owner[name] = function () { throw new Error('网页改过的 ' + name); };`;
+  for (const name of names) owner[name] = function () { throw new Error('网页改过的 ' + name); };
+Object.defineProperty(MessageEvent.prototype, 'data', { configurable: true, get() { throw new Error('网页改过的 data'); } });`;
 
 const BODY = `<header id="stick"><b>粘住的一条</b> <button id="menu">菜单</button></header>
 <main id="main"><h1 id="title">这一页的标题</h1>
@@ -426,12 +429,104 @@ function checks(SKIN) {
     scrollTo(0, 0);
     for (const id of ['last', 'deep', 'title', 'float']) {
       says.length = 0;
-      tell({ kind: 'reveal', at: at($(id)), top: 60, bottom: 80 });
+      tell({ kind: 'reveal', id: 1, at: at($(id)), top: 60, bottom: 80 });
       const { y, height } = box($(id));
       if (!says[0]?.ok || y < 59 || y + height > innerHeight - (id === 'float' ? 0 : 79)) if (!(id === 'title' && scrollY === 0) && !(id === 'last' && scrollY > document.documentElement.scrollHeight - innerHeight - 1)) fail(`滚到 ${id}`, says, y);
     }
-    says.length = 0; tell({ kind: 'reveal', at: at($('two')) });
+    says.length = 0; tell({ kind: 'reveal', id: 1, at: at($('two')) });
     if (says[0]?.ok !== false) fail('没打开的页签里的', says);
+    return '';
+  };
+
+  all['外面在写'] = async (fail) => {
+    const { native } = window.__test;
+    const owners = { HTMLElement: [HTMLElement.prototype, 'focus'], SVGElement: [SVGElement.prototype, 'focus'], HTMLInputElement: [HTMLInputElement.prototype, 'select'], HTMLTextAreaElement: [HTMLTextAreaElement.prototype, 'select'], window: [window, 'focus'] };
+    const one = Object.assign(document.createElement('input'), { value: '一二三' }), two = Object.assign(document.createElement('textarea'), { value: '四五' }), pic = $('pic');
+    pic.setAttribute('tabindex', '0');
+    one.style.cssText = 'position:absolute;top:2600px'; $('main').append(two, one);
+    // 没在写：看得见的样子、回答、抛的错、事件和先后，都和没包一样。
+    for (const [name, [owner, key]] of Object.entries(owners)) {
+      const [now, was] = [Object.getOwnPropertyDescriptor(owner, key), native[name]];
+      const face = ({ value, ...rest }) => JSON.stringify([rest, typeof value, value.name, value.length, Reflect.ownKeys(value).map(String), 'prototype' in value, /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(value))]);
+      if (face(now) !== face(was)) fail(`${name}.${key} 看得出包过`, face(now), face(was));
+      const thrown = (run) => { try { run.call({}); return '没抛'; } catch (error) { return `${error.name}：${error.message}`; } };
+      if (name !== 'window' && thrown(now.value) !== thrown(was.value)) fail(`${name}.${key} 用错对象`, thrown(now.value), thrown(was.value));
+    }
+    const log = [], types = ['focus', 'blur', 'focusin', 'focusout', 'select']; // 滚动看滚到了哪：它的事件浏览器攒着发，来不来、哪一步来没个准
+    const note = (event) => log.push(`${event.type} ${event.target.localName ?? 'document'} ${event.relatedTarget?.localName ?? ''} ${event.isTrusted}`);
+    for (const type of types) document.addEventListener(type, note, true);
+    const walk = async (focus, select) => {
+      for (const el of [one, two]) el.setSelectionRange(0, 0); document.activeElement?.blur(); getSelection().removeAllRanges(); scrollTo(0, 0); await wait(100); log.length = 0;
+      const back = [];
+      for (const go of [() => focus.HTMLElement.call(two), () => focus.HTMLElement.call(one, { preventScroll: true }), () => select.HTMLInputElement.call(one), () => focus.SVGElement.call(pic), () => select.HTMLTextAreaElement.call(two), () => focus.HTMLElement.call(one, { get preventScroll() { log.push('读了选项'); return false; } }), () => focus.HTMLElement.call($('main'))]) {
+        log.push('叫'); back.push(go()); const there = document.activeElement.localName;
+        // 叫的当场来的，先后一个不差；晚一步来的（有的浏览器里的 select）只比来过哪几样。
+        const now = log.length; await wait(80); log.splice(now, Infinity, ...[...new Set(log.slice(now))].sort(), `在 ${there}，滚到 ${Math.round(scrollY / 10)}`);
+      }
+      return JSON.stringify([log, back.map(String), [one.selectionStart, one.selectionEnd, two.selectionStart, two.selectionEnd]]);
+    };
+    const pick = (from) => [Object.fromEntries(['HTMLElement', 'SVGElement'].map((name) => [name, from(name)])), Object.fromEntries(['HTMLInputElement', 'HTMLTextAreaElement'].map((name) => [name, from(name)]))];
+    const plain = pick((name) => native[name].value), ours = pick((name) => owners[name][0][owners[name][1]]);
+    const [was, now] = [await walk(...plain), await walk(...ours)];
+    if (was !== now) { const [a, b] = [JSON.parse(was), JSON.parse(now)], i = a[0].findIndex((one, k) => one !== b[0][k]); fail('没在写时不一样', a[0].slice(Math.max(0, i - 3), i + 3), b[0].slice(Math.max(0, i - 3), i + 3), a.slice(1), b.slice(1)); }
+    if (!was.includes('focusin textarea') || !was.includes('select')) fail('这一段什么也没比到', was);
+    // 在写：叫了也没用，不抛错，网页事先留的一份、绑好的也没用。
+    const kept = one.focus.bind(one);
+    two.focus(); await wait(30); log.length = 0;
+    tell({ kind: 'writing', on: true });
+    if ([one.focus(), kept(), pic.focus(), one.select(), window.focus()].some((said) => said !== undefined) || document.activeElement !== two) fail('在写时还拿得走', document.activeElement.outerHTML);
+    await wait(40); if (log.some((line) => /^(?:focus|blur)/.test(line))) fail('在写时不该有动静', log);
+    two.blur(); await wait(30); if (!log.includes('blur textarea  true')) fail('失焦照样听得见', log);
+    tell({ kind: 'writing', on: 'true' }); one.focus(); if (document.activeElement !== one) fail('只认真假，别的当写完了');
+    one.blur(); tell({ kind: 'writing', on: true }); tell({ kind: 'writing', on: false }); kept();
+    if (document.activeElement !== one) fail('写完了该还给它');
+    // 人自己来点网页：不等外面说就放开。
+    one.blur(); tell({ kind: 'writing', on: true });
+    const { x, y } = box($('title')); await act({ type: 'click', x: x + 5, y: y + 5 }); await wait(30);
+    one.focus(); if (document.activeElement !== one) fail('人点过网页就该放开');
+    for (const type of types) document.removeEventListener(type, note, true);
+    one.remove(); two.remove(); pic.removeAttribute('tabindex');
+    return '';
+  };
+
+  all['带人过去只滚人滚得动的'] = async (fail) => {
+    const shell = document.createElement('div');
+    shell.style.cssText = 'position:fixed;inset:0;overflow:hidden;background:#fff;z-index:9';
+    shell.innerHTML = `<div id="s-top" style="height:50px">顶栏</div><div id="s-list" style="height:300px;overflow:auto;transform:scale(.5);transform-origin:0 0"><div style="position:sticky;top:0;height:60px;background:#eee">钉着</div>${Array.from({ length: 40 }, (_, i) => `<p data-r="${i}" style="height:60px;margin:0">第 ${i} 行</p>`).join('')}</div><div style="height:900px">藏着的</div>
+      <div id="s-show" style="width:200px;height:80px;overflow:hidden;position:absolute;top:360px;left:0"><div style="display:flex;width:400px"><b style="width:200px;flex:none">一</b><b data-r="two" style="width:200px;flex:none">二</b></div></div>`;
+    document.body.append(shell); await wait(50);
+    const list = $('s-list'), rows = (id) => shell.querySelector(`[data-r="${id}"]`);
+    const go = (el) => { tell({ kind: 'point', on: true }); tell({ kind: 'point', on: false }); says.length = 0; tell({ kind: 'reveal', id: 5, at: { n: Number(shell.dataset.n ?? -1), ...where(el) } }); return heardOf('revealed')[0]; };
+    // 脚本画的没有编号：先指一下，照它说的去。
+    const spots = new Map();
+    const where = (el) => spots.get(el);
+    const learn = async (el) => { const { x, y, width, height } = box(el); tell({ kind: 'point', on: true }); says.length = 0; await act({ type: 'click', x: x + Math.min(20, width / 2), y: y + height / 2 }); const got = await until(() => heardOf('pointed')[0]); tell({ kind: 'point', on: false }); await wait(80); if (!got) return fail('没指中'); const { n, words, trail, copy, near } = got.at; spots.set(el, { n, words, ...(trail ? { trail } : {}), ...(copy ? { copy } : {}), ...(near ? { near } : {}) }); };
+    for (const id of [39, 12, 3]) { const el = rows(id); list.scrollTop = el.offsetTop - 120; await wait(60); await learn(el); }
+    $('s-show').scrollLeft = 200; await wait(60); await learn(rows('two')); $('s-show').scrollLeft = 0;
+    for (const id of [39, 12, 3]) for (const from of [0, 9999]) {
+      list.scrollTop = from; shell.scrollTop = 0; await wait(40);
+      const said = go(rows(id)), at = box(rows(id)), edge = box(list);
+      if (said?.id !== 5 || said.ok !== true) fail(`第 ${id} 行，从 ${from}`, said);
+      if (shell.scrollTop !== 0) fail(`外壳被顶歪了 ${shell.scrollTop}`);
+      const middle = at.y + at.height / 2 - edge.y;
+      const end = list.scrollTop === 0 || list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+      if (!end && Math.abs(middle - edge.height / 2) > 2) fail(`第 ${id} 行没到正中`, middle, edge.height / 2);
+      if (document.elementFromPoint(at.x + 10, at.y + at.height / 2) !== rows(id)) fail(`第 ${id} 行被盖着`, at, edge);
+    }
+    if (go(rows('two'))?.ok !== false || $('s-show').scrollLeft !== 0) fail('没翻到的一张', heardOf('revealed'), $('s-show').scrollLeft);
+    shell.remove();
+    // 整页滚不动的（写在 <html> 上、写在 <body> 上），不替它滚；横着够得着就横着滚一点。
+    for (const el of [document.documentElement, document.body]) {
+      scrollTo(0, 0); el.style.overflow = 'hidden'; await wait(30); says.length = 0;
+      tell({ kind: 'reveal', id: 6, at: at($('last')) });
+      if (scrollY !== 0 || heardOf('revealed')[0]?.ok !== false) fail(`${el.localName} 上写了不滚`, scrollY, heardOf('revealed'));
+      el.style.overflow = '';
+    }
+    const far = document.createElement('p'); far.textContent = '远处'; far.setAttribute(STAMP, '9999'); far.style.cssText = 'position:absolute;left:2000px;top:300px;width:100px';
+    $('main').append(far); await wait(150); says.length = 0;
+    tell({ kind: 'reveal', id: 7, at: { n: 9999 } });
+    if (heardOf('revealed')[0]?.ok !== true || box(far).x < 0 || box(far).x + 100 > innerWidth + 1) fail('横着', heardOf('revealed'), box(far));
+    far.remove(); scrollTo(0, 0);
     return '';
   };
 
@@ -495,7 +590,7 @@ function checks(SKIN) {
     if (heardOf('where').at(-1)?.select !== null) fail('清空了还报着');
     document.body.innerHTML = `<h1 ${STAMP}="${heardOf('where').length > 0 ? window.__titleN : 0}">换过的标题</h1>`; await wait(150); await frames(2);
     if (!heardOf('where').at(-1)?.select) fail('重画以后没认回来');
-    document.open(); document.write(`<!doctype html><title>x</title><body><h1 ${STAMP}="${window.__titleN}">又一份</h1><button id="b">按钮</button><script>window.late=[];for(const type of ['pointerdown','mousedown','pointerup','mouseup','click'])addEventListener(type,(event)=>late.push(type+' '+event.target.id),true)<\/script>`); document.close();
+    document.open(); line.back(); document.write(`<!doctype html><title>x</title><body><h1 ${STAMP}="${window.__titleN}">又一份</h1><button id="b">按钮</button><script>window.late=[];for(const type of ['pointerdown','mousedown','pointerup','mouseup','click'])addEventListener(type,(event)=>late.push(type+' '+event.target.id),true)<\/script>`); document.close();
     await wait(300); await frames(2);
     if (!heardOf('where').at(-1)?.select) fail('document.write 以后没认回来');
     const ring = window.__root.querySelector('.ring.selected');
