@@ -234,6 +234,15 @@ test('点一下拿起，再点当前的放下；手指点一下直接放，只�
   assert.deepEqual(press({ tool: 'select' }, true, 'pen'), [false, { do: 'take', pick: { tool: 'pen' } }]);
 });
 
+test('底边亮着的都是正拿着的工具（收着时底下那一条靠它留着）；没拿着的一颗也不亮', () => {
+  const held = (one, touch) => bottomTools(snapshot([], [], { touch, tool: { ink: 'ink', ...one } }), hands()).groups.flat().filter((item) => item.on === true).map((item) => [item.id, item.tool]);
+  for (const [one, id] of [[{ tool: 'note' }, 'note'], [{ tool: 'text' }, 'text'], [{ tool: 'shape', kind: 'cloud' }, 'shape'], [{ tool: 'arrow' }, 'shape'], [{ tool: 'pen' }, 'pen'], [{ tool: 'pen', erasing: true }, 'pen'], [{ tool: 'sticker' }, 'image'], [{ tool: 'table' }, 'table'], [{ tool: 'container' }, 'frame']]) {
+    assert.deepEqual(held(one, false), [[id, true]], one.tool);
+  }
+  for (const touch of [false, true]) assert.deepEqual(held({ tool: 'select' }, touch), []);
+  assert.deepEqual(held({ tool: 'pen' }, true), [['pen', true]]);
+});
+
 test('iPhone 的 ＋ 里每一样都用得了；拿着笔时底下是颜色和撤销，完成就放下', () => {
   const hand = hands();
   const touch = (more) => snapshot([], [], { touch: true, ...more });

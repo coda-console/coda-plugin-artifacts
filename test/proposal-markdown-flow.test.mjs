@@ -8,7 +8,7 @@ import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { markdownFormat, TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { applyWrites, diffWrites } from '../plugin/lib/proposal/apply.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
-import { checkProposal, defaultInputs, LIMITS } from '../plugin/lib/proposal/schema.mjs';
+import { checkProposal, CONTROL_KINDS, defaultInputs, LIMITS } from '../plugin/lib/proposal/schema.mjs';
 import { createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locate } from '../plugin/lib/text/anchor.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
@@ -214,6 +214,7 @@ test('at 指不到时说清是哪一种，什么都不记；面板写错时指�
   await refused({ at: ['附录', '没有这句话呀'] }, 'not_found', /没有这句话呀/);
   await refused({ at: [] }, 'invalid', /^at 应为一个原文片段或 1～50 个片段$/);
   await refused({ at: '附录', controls: [] }, 'invalid', /^controls.*写法见技能 markdown 的 references\/tweak-panel\.md$/);
+  await refused({ at: '附录', controls: [{ id: 'gap', label: '长短', kind: 'range', value: 1 }] }, 'invalid', new RegExp(`${CONTROL_KINDS.join('、')}.*写法见技能 markdown 的 references/tweak-panel\\.md$`));
   assert.deepEqual([(await env.comments.list(id)).threads, (await env.svc('GET', `/files/${id}/proposals`)).body], [[], { rev: 0, proposals: [] }]);
   // 几处：批注锚在第一处，标签写明一共几处。
   await env.call('propose', { file: FILE, at: ['## 风险', '## 附录'], ...ALL });

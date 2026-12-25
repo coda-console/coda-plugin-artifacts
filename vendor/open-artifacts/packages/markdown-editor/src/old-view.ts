@@ -34,6 +34,8 @@ export interface OldView {
   /** 收掉，回到现在的。 */
   hide(): void;
   showing(): boolean;
+  /** 露着的是旧文的第几行到第几行；还没读出来是 `null`。 */
+  lines(): { from: number; to: number } | null;
 }
 
 export interface OldViewOptions {
@@ -280,5 +282,10 @@ export function createOldView({ page, tools, openLink, dir, now, onPick }: OldVi
       onPick(false);
     },
     showing: () => open !== null,
+    lines() {
+      if (!open || open.text === null) return null;
+      const { top, bottom } = sight(open.sheet);
+      return open.sheet.lines(top, bottom);
+    },
   };
 }

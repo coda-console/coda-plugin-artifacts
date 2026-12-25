@@ -3,16 +3,17 @@ import test from 'node:test';
 import manifest from '../plugin/package.json' with { type: 'json' };
 
 // 字节预算由项目检查的 coda plugin check 按真实宿主补全后的定义计算。
-test('三个协议向会话开放的 14 个工具都有中文用法，并说明写入和恢复的并发条件', () => {
+test('三个协议向会话开放的 16 个工具都有中文用法，并说明写入和恢复的并发条件', () => {
   const tools = {};
   const required = {
     board_read: ['file'], board_write: ['file', 'writes'], board_image: ['file', 'id'],
     artifact_threads: ['file'], artifact_thread: ['file', 'thread'], artifact_reply: ['file', 'thread', 'text'], artifact_resolve: ['file', 'thread'],
     artifact_versions: [], artifact_version: ['file', 'version'], artifact_compare: ['file', 'from', 'to'], artifact_restore: ['file', 'version', 'current'],
-    artifact_propose: ['file'],
+    artifact_propose: ['file'], artifact_focus: [], artifact_point: ['file', 'at'],
     text_read: ['file'], text_write: ['file'],
   };
-  const writers = ['board_write', 'artifact_reply', 'artifact_resolve', 'artifact_restore', 'artifact_propose', 'text_write'];
+  // point 改的是人眼前的画面，不是只读；重发还是那几处，标 idempotent。focus 只问。
+  const writers = ['artifact_point', 'board_write', 'artifact_reply', 'artifact_resolve', 'artifact_restore', 'artifact_propose', 'text_write'];
   for (const protocol of manifest.contributes.protocols) {
     const { use } = protocol.permissions;
     const short = protocol.name.slice(protocol.name.indexOf('/') + 1, protocol.name.indexOf('@'));
@@ -25,6 +26,7 @@ test('三个协议向会话开放的 14 个工具都有中文用法，并说明�
         assert.deepEqual(tool.input.required ?? [], required[key], key);
         assert.equal(group === 'streams', key === 'board_image', key);
         if (group === 'operations') assert.equal(!!tool.safe, !writers.includes(key), key);
+        assert.equal(tool.idempotent, key === 'artifact_point' ? true : undefined, key);
         tools[key] = tool;
       }
     }

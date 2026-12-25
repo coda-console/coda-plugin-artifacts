@@ -79,6 +79,7 @@ import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
+import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -134,6 +135,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...FIXES_CHECKS,
   // 对几个字、对一格说一句（harness-words.mjs）
   ...WORDS_CHECKS,
+  // 焦点（harness-focus.mjs）
+  ...FOCUS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -240,6 +243,8 @@ const net = {
   // 采纳（POST …/commit）：commits 按先后记 { body, status, answer }；loseCommit 为真时下一次照常写进去、但不回答（连接断掉）；
   // beforeCommit() 在交给模块之前做一次。troubles 记视图报的「算不出来」。
   commits: [], loseCommit: false, beforeCommit: null, troubles: [],
+  // slowComments 为真时，批注清单（GET /files/<编号>/comments）扣住，等它变回假。
+  slowComments: false,
   // holdQueue 为真时，GET /files/<编号>/queue（「全部发给助手」点击时的预检）扣住，等 releaseQueue 放行。
   holdQueue: false, heldQueue: [],
   releaseQueue() {
@@ -301,7 +306,8 @@ async function serveService(req, res, url) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台拒绝了清除' } }));
   }
   if (id === 'files' && rest.join('/') === 'open' && net.holdOpen) await new Promise((go) => net.held.push(go));
-  if (events && net.blocked) {
+  // 断开时焦点的几条路由也不通：报不上、收不掉（harness-focus.mjs）。
+  if ((events || /^files\/[^/]+\/focus/.test(rest.join('/'))) && net.blocked) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台断开了事件流' } }));
   }
   if (events) {
@@ -316,6 +322,7 @@ async function serveService(req, res, url) {
     return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(net.restoreStub));
   }
   if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/queue$/.test(rest.join('/')) && net.holdQueue) await new Promise((go) => net.heldQueue.push(go));
+  if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/comments$/.test(rest.join('/'))) while (net.slowComments) await sleep(50);
   if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/history\/\d+$/.test(rest.join('/')) && net.versionFail) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台读不了这一版' } }));
   }
@@ -1096,6 +1103,8 @@ try {
       return;
     }
     if (cdp.lost) throw cdp.lost;
+    // iPhone 上划过以后四角停下也不自己回来：每一步从露着开始，上一步划过的不带过来。
+    if (IOS) await evaluate(viewContext, 'window.__codaArtifacts?.chrome?.motion.tapped()').catch(() => {});
     const started = Date.now();
     doing = { id, started };
     const result = await cdp.during(run()).then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
@@ -1172,7 +1181,13 @@ try {
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
-  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
+  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline: (on) => { net.blocked = on; if (on) net.drop(); }, write: (ops) => buffer.write(fileId, ops, { actor: 'agent', session: SESSION }), answered: async () => {
+    const [id] = await shownIds();
+    const { id: thread } = await comments.create(fileId, { anchor: `#wb-${id}`, label: '一张', location: { ids: [id] }, text: '问一句', session: SESSION });
+    const reply = (text) => tool('reply', { file: 'sample.board.json', thread, text });
+    await reply('早就答过了');
+    return { reply: () => reply('又回了一句'), slow: (on) => (net.slowComments = on), undo: () => comments.remove(fileId, thread) };
+  } });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
@@ -2047,6 +2062,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();

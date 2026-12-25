@@ -149,6 +149,17 @@ export function hitPressTarget(context: HitContext, point: Point, pointerType: s
 }
 
 /**
+ * 按中的是分区、人眼里点的却是空白（边框连手指的容差一起算）：底下除了分区没有别的东西，也不在哪个分区的标题上
+ * （标题画在框的上沿外面）。
+ */
+export function onSectionBlank(context: HitContext, hit: BoardElement | undefined, point: Point, pointerType: string): boolean {
+  if (hit?.type !== 'container') return false;
+  const direct = hitElementAt(context, point, pointerType);
+  if (direct !== undefined && direct.type !== 'container') return false;
+  return containerAtPoint(context.elements, point, hitSlop(pointerType, context.zoom), context.measures, context.zoom, true) === undefined;
+}
+
+/**
  * {@link hitPressTarget}, except that a drawing or arrow close to the point
  * (within 2.5× the usual slop) wins over the section around it.
  */

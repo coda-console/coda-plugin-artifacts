@@ -9,6 +9,7 @@
 // 每种格式的编辑器只载入一次，别的格式的一个字节都不取。每次打开调用它的 mount，切换前同步卸载；两种编辑器的样式表都管 html、body，只让正在用的那份生效；
 // 样式表插进来时，只有它的格式正用着才开，换走、退回首页都关掉，迟到的不会盖到别的上面。
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
+import { tuckedStore } from './tucked.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
@@ -107,6 +108,7 @@ watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
 const trail = createTrail();
+const tuckedOf = tuckedStore({ save: (body) => call('files/tucked', body) });
 const nativeBack = window.coda?.platform === 'ios' && typeof window.coda.back === 'function' && typeof window.coda.on === 'function';
 let shown = null; // 现在这一页的外壳
 let declared = '[]';
@@ -221,7 +223,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
         agents: () => comments.agents(),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
-      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }) });
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint) });
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();

@@ -28,8 +28,9 @@ function watched<S>(state: () => S): Watched<S> & { tell(): void } {
 }
 
 const comments = {
-  ...watched(() => current?.remarks() ?? { available: false, open: false, count: 0, hidden: false, marked: false }),
+  ...watched(() => current?.remarks() ?? { available: false, ready: false, open: false, count: 0, replies: 0, hidden: false, marked: false }),
   toggle: (open?: boolean): void => current?.toggleRemarks(open),
+  latest: (): boolean => current?.showLatestReply() ?? false,
   hide: (hidden: boolean): void => current?.hideMarks(hidden),
 };
 
@@ -65,7 +66,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   const versions = createDocVersions();
   // 外框在编辑器之前挂上：它要先听到 Esc。
   const removeChrome = mountDocChrome(container, { comments, versions: versions.viewer, desk });
-  void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals'], null).then(({ caps }) => {
+  void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals', 'focus'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
     current = openDocument(container, { ...caps, text: caps.text }, scope, versions, tell, tellDesk);

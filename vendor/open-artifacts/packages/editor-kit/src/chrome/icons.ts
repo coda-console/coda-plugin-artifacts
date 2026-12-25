@@ -44,6 +44,7 @@ const PATHS = {
   float: '<path d="M9 13H3.5a1 1 0 01-1-1V5a1 1 0 011-1H7"/><rect x="8" y="2.5" width="6" height="5" rx="1"/>',
   dock: '<rect x="2.3" y="3" width="11.4" height="10" rx="1.3"/><path d="M9.7 3v10"/>',
   prev: '<path d="M9.7 4L5.7 8l4 4"/>',
+  // 收起和放出：双箭头指着要去的那条边。
   next: '<path d="M6.3 4l4 4-4 4"/>',
   folder: '<path d="M2 12V4.2A1.2 1.2 0 013.2 3h2.9l1.5 1.7h5.2A1.2 1.2 0 0114 5.9V12a1.2 1.2 0 01-1.2 1.2H3.2A1.2 1.2 0 012 12z"/>',
 };

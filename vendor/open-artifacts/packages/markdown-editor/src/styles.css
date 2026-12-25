@@ -139,6 +139,8 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-over > .md-cards { pointer-events: none; }
 .md-quoted { background: var(--md-quoted); border-radius: 2px; }
 ::highlight(md-quoted) { background-color: var(--md-quoted); }
+.md-pointed { background: var(--md-fresh); border-radius: 2px; box-shadow: 0 2px 0 var(--md-theirs-line); }
+::highlight(md-pointed) { background-color: var(--md-fresh); text-decoration: underline 2px var(--md-theirs-line); }
 .md-found { background: var(--md-found); border-radius: 2px; }
 .md-found-now { background: var(--md-found-now); border-radius: 2px; }
 ::highlight(md-found) { background-color: var(--md-found); }

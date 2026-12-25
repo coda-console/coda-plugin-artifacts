@@ -4,6 +4,7 @@
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：读写 .md（read、write），实现在 text-tools.mjs，这里只接线。
 // - coda-artifacts/artifact@1（批注与版本，coda-artifacts_artifact_*）：批注线程（threads、thread、reply、resolve）和版本（versions、version、compare、restore），
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
+//   focus 问人正看着哪、选着什么，point 在人的画面上指几处（focus.mjs，全在内存，不碰文件）；和格式有关的由适配器的 focusForAgent、anchorFor 给。
 //   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute、start 在模块里只核对、从不执行。
 // - 文件用相对「调用工具的会话」工作目录的路径指定，经 buffer.open 按和 /open 相同的规则核对、登记、载入。
 //   调用的会话取适配层给的 call.session（宿主填的直接调用方，host/interface.mjs 的 host.tools）；没有就拒绝（no_session），不接受参数里自报的会话。
@@ -25,6 +26,7 @@ import { join } from 'node:path';
 import { mergePatch } from './buffer.mjs';
 import { BufferError } from './errors.mjs';
 import { readMeta, registeredFile, workspaceOf } from './files.mjs';
+import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
 import { formatOf } from './formats/index.mjs';
@@ -113,7 +115,7 @@ function threadSummary(thread, format) {
 }
 
 /** 登记操作和记录。回答 disposables。 */
-export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir) }) {
+export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer) }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
     return call.session;
@@ -317,6 +319,54 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       }
       const { item, ...answer } = result;
       return { ...answer, ...(await notices.afterCall(meta.id, { session, item })) };
+    },
+    // 只问：开着的画面各看着哪、选着什么。只答工作目录和调用会话相同的文件，按模块登记时核对过的 checkout 比；画面自报的会话只用来说 here。
+    async focus(input, session) {
+      const { checkout } = await workspaceOf(host, session);
+      const only = input.file === undefined ? null : await recordedFile(input, session).catch((error) => {
+        if (error.code === 'not_found') return { id: null }; // 从没打开过
+        throw error;
+      });
+      const found = [];
+      for (const { id, views } of focus.list()) {
+        if (only && only.id !== id) continue;
+        const meta = await readMeta(state, id).catch(() => null);
+        if (meta?.checkout !== checkout) continue;
+        const format = formatOf(meta.path);
+        const now = await buffer.snapshot(id).catch(() => null); // 文件坏了、不在了：照样答看着哪，只是说不出那里是什么
+        for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
+          // 看着旧版本时，那一版是什么样就按什么样说。
+          const documents = old ? await readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
+          found.push({ at, view: {
+            file: meta.path, version: version ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
+            ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
+            ...format.focusForAgent?.({ seeing, selected }, documents),
+            ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
+          } });
+        }
+      }
+      return { open: found.sort((a, b) => b.at - a.at).map(({ view }) => view) };
+    },
+    // 只指：在开着这份文件的画面上亮出几处。全找得到才亮；一处一个锚，好一处一处地收。
+    async point(input, session) {
+      const asked = [...new Set([input.at].flat())];
+      const say = sayOf(input.say);
+      const meta = await fileOf(input, session);
+      if (asked.length === 0) {
+        const done = focus.unpoint(meta.id, session);
+        return { file: meta.path, cleared: done === 'cleared', ...(done === 'other' ? { message: '现在亮着的是别的会话指的，没动。' } : {}) };
+      }
+      const format = formatOf(meta.path);
+      if (!format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不能指。在回复里用话说清是哪一处`);
+      if (asked.length > MAX_SPOTS || !asked.every((one) => typeof one === 'string' && one !== '')) throw new BufferError('invalid', `at 应为一个${format.labels.at}或最多 ${MAX_SPOTS} 个${format.labels.atMany}；给 [] 是收掉`);
+      const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
+      const docs = new Map(documents.map((doc) => [doc.path, doc.data]));
+      const spots = asked.map((one) => format.anchorFor([one], docs));
+      const missing = spots.flatMap((spot) => spot.missing ?? []);
+      if (missing.length > 0) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(missing.join('、'), 300)}。先读一下现在有哪些，一处都没亮`);
+      const views = focus.point(meta.id, { session, say, spots });
+      if (views.length === 0) return { file: meta.path, shown: false, message: '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。' };
+      return { file: meta.path, shown: true, views: views.map(({ session: from, away, old, trying }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}) })) };
     },
     async versions(input, session) {
       if (input.file !== undefined) {

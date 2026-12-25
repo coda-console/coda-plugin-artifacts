@@ -77,7 +77,11 @@ function fakeChrome() {
   let layout = { covered: { top: 48, right: 0, bottom: 64, left: 0 }, dock: null };
   const chrome = {
     now: { bottom: undefined, phone: undefined, selection: undefined, menu: null }, handed: { bottom: 0, phone: 0, selection: 0 }, hints: [], moves: 0, went: 0, closes: 0, layer: null,
-    state: { get: () => ({ layer: chrome.layer }), subscribe: () => () => {} },
+    // iPhone 上四角藏着没有，和点到空处叫了几回。
+    away: false,
+    tapped: 0,
+    motion: { tapped: () => { chrome.tapped += 1; } },
+    state: { get: () => ({ layer: chrome.layer, away: chrome.away }), subscribe: () => () => {} },
     layout: { get: () => layout, subscribe: (watcher) => (layouts.add(watcher), () => layouts.delete(watcher)) },
     bottom: (value) => { chrome.now.bottom = value; chrome.handed.bottom += 1; },
     phoneMode: (value) => { chrome.now.phone = value; chrome.handed.phone += 1; },

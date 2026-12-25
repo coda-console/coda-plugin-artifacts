@@ -7,7 +7,7 @@
 | `lib/formats/markdown.mjs` | 适配器：整份文字是唯一的真相，一个文档 `text/body`（`{ text }`），逐字节保真 |
 | `lib/text/diff.mjs`、`merge.mjs` | 按行再按词的差异和三方合并 |
 | `lib/text/edits.mjs` | 局部替换、整份重写 |
-| `lib/text/anchor.mjs`、`fuzzy.mjs` | 批注锚：引文、前后文、位置提示；拿不准就脱锚 |
+| `lib/text/anchor.mjs`、`fate.mjs`、`fuzzy.mjs` | 批注锚：引文、前后文、位置提示；拿不准就脱锚；`fate.mjs` 分清改动时那段是改写了还是删了 |
 | `lib/text/sync.mjs` | 视图侧的同步核心：人打字时别人同时改（第 1 节） |
 | `lib/text-tools.mjs`、`skills/markdown/` | 助手的读、写工具和它的技能 |
 | `lib/proposal/kits/markdown.mjs` | 面板的现成算法（第 5 节） |

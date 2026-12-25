@@ -15,9 +15,9 @@ export function whiteboardBottom(tool: string | null, undo: boolean, redo: boole
     phone: 'add',
     groups: [
       [
-        act('note', '便签', { icon: 'note', on: tool === 'note', goto: true }),
+        act('note', '便签', { icon: 'note', on: tool === 'note', tool: true, goto: true }),
         { kind: 'open', id: 'shape', label: '形状', icon: 'shape', unroll: true, rows: () => [[act('rect', '矩形', { icon: 'rect', goto: true })]] },
-        { kind: 'open', id: 'pen', label: '画笔', icon: 'pen', press: () => run('take-pen'), rows: () => [[{ kind: 'choice', id: 'nib', label: '笔', value: 'pen', options: [{ value: 'pen', label: '钢笔' }], pick: run }]] },
+        { kind: 'open', id: 'pen', label: '画笔', icon: 'pen', on: tool === 'pen', tool: true, press: () => run('take-pen'), rows: () => [[{ kind: 'choice', id: 'nib', label: '笔', value: 'pen', options: [{ value: 'pen', label: '钢笔' }], pick: run }]] },
         { kind: 'open', id: 'image', label: '图片', icon: 'image', press: () => run('upload'), fold: { into: 'shape', rank: 1 }, rows: () => [[act('upload', '上传图片', { goto: true })]] },
         { ...act('table', '表格', { icon: 'table', goto: true }), wide: true, fold: { into: 'shape', rank: 0 } },
       ],
@@ -54,7 +54,7 @@ export function documentBottom(editing: boolean): void {
 
 /** 临时的一块：调整（停右、停下、弹小窗由外框定）、全部批注。 */
 export function blocks(current: string): void {
-  chrome.assistant({ tune: { count: 2, fresh: true }, comments: { count: 3 } });
+  chrome.assistant({ tune: { count: 2, fresh: true }, comments: { count: 3, ready: true, replies: 2 } });
   chrome.block('tune', { tabs: [{ id: 'a', label: '卡片间距' }, { id: 'b', label: '便签高矮', done: true }], current, pick: run, content: panel });
   chrome.block('comments', { content: panel });
   chrome.open('tune', current); // 点了角上的滑杆标记
@@ -79,9 +79,12 @@ export function nameLayer(): void {
 
 /** 以后的格式：网页（底边一颗「指一处」，没有选中条）、实时内容（没有底边，右上只有批注）、图片（右边常驻图层）。 */
 export function otherFormats(pointing: boolean): void {
-  chrome.bottom({ phone: act('point', '指一处'), groups: [[act('point', '指一处', { on: pointing })]] });
+  chrome.bottom({ phone: act('point', '指一处', { on: pointing, tool: true }), groups: [[act('point', '指一处', { on: pointing, tool: true })]] });
   chrome.bottom(null);
   chrome.assistant({ tune: null, comments: { count: 0 } });
   chrome.side({ width: 280, content: panel });
-  chrome.motion.finger('move', 0, 0); // surface: 'manual' 时框里的网页自己报
+  chrome.motion.swiped(); // surface: 'manual' 时框里的网页自己报：划了（Mac 上是开始用网页了）、点了空处
+  chrome.motion.tapped();
+  chrome.motion.aside(pointing); // Mac：正在指时左上、右上让开
+  chrome.toggleTucked(); // Mac：框里按了 ⌘\
 }
