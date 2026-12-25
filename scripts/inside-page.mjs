@@ -295,6 +295,45 @@ function checks(SKIN) {
     return `${cases.length} 种，认一次 ${slow.toFixed(2)} 毫秒`;
   };
 
+  all['嵌着的网页'] = async (fail) => {
+    tell({ kind: 'skin', css: SKIN });
+    const frame = Object.assign(document.createElement('iframe'), { id: 'nest', srcdoc: '<body style="margin:0;height:900px;background:#def">里层</body>' });
+    const lid = Object.assign(document.createElement('p'), { id: 'lid', textContent: '压在上面的字' });
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:relative;height:160px';
+    frame.style.cssText = 'display:block;width:300px;height:160px;border:0';
+    lid.style.cssText = 'position:absolute;left:150px;top:20px;width:120px;margin:0;background:#fff';
+    wrap.append(frame, lid);
+    $('main').prepend(wrap);
+    await new Promise((done) => frame.addEventListener('load', done, { once: true }));
+    scrollTo(0, 0); await frames(3);
+    heard.length = 0;
+    const said = await pointAt(frame, 0.2, 0.7);
+    if (said?.tag !== 'iframe') fail('点嵌着的网页', said);
+    const above = await pointAt(lid, 0.2);
+    if (above?.words !== '压在上面的字') fail('压在它上面的，点中的是上面那一样', above);
+    if (heard.length > 0) fail('指的时候网页收不到', heard);
+    const at = box(frame);
+    tell({ kind: 'point', on: true });
+    if (navigator.maxTouchPoints > 0) {
+      await act({ type: 'pan', x: at.x + 60, y: at.y + 150, by: 120 });
+      if (!(await until(() => scrollY >= 60, 3000))) fail('从它上面滑，外面照样滚', scrollY);
+    } else {
+      await act({ type: 'move', x: at.x + 40, y: at.y + 100 }); await act({ type: 'move', x: at.x + 60, y: at.y + 110 });
+      const ring = await until(() => { const one = window.__root.querySelector('.ring.hover'); return one && !one.hidden && one; });
+      if (!ring || off(box(ring), at) > 1) fail('悬停描它的边', ring && box(ring), at);
+    }
+    tell({ kind: 'point', on: false });
+    await wait(650);
+    if (getComputedStyle(frame).pointerEvents !== 'auto' || document.adoptedStyleSheets.length > 0) fail('不指了还留着东西');
+    scrollTo(0, 0); await frames(3);
+    says.length = 0;
+    await act({ type: 'click', x: at.x + 60, y: at.y + 110 }); await wait(80);
+    if (says.length > 0 || heard.length > 0) fail('不指的时候那一下归里层', says, heard);
+    wrap.remove();
+    return '';
+  };
+
   all['手指'] = async (fail) => {
     tell({ kind: 'skin', css: SKIN });
     heard.length = 0; says.length = 0;
