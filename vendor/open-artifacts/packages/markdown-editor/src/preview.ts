@@ -76,6 +76,15 @@ function checkboxes(root: DocumentFragment): void {
 // <base> 在净化用的那份隔离文档里也会生效一下，触发页面策略的违规报告（进不了页面）；先改成不认识的标签，由白名单去掉。代码块里的 < 已经转义，碰不到。
 const BASE = /<base\b/gi;
 
+/** 给人看的网址：编过码的汉字写回原样。 */
+const readable = (url: string): string => {
+  try {
+    return decodeURI(url);
+  } catch {
+    return url;
+  }
+};
+
 /** 点得开的链接记下原文、写上去哪；打不开的（走出工作目录的也算）只留里面的字。没给 `dir` 时只看写法。 */
 function links(root: DocumentFragment, dir: string | undefined): void {
   for (const link of root.querySelectorAll('a')) {
@@ -87,7 +96,7 @@ function links(root: DocumentFragment, dir: string | undefined): void {
     }
     link.setAttribute('data-link', written);
     link.setAttribute('href', target.kind === 'web' ? written : '#');
-    link.setAttribute('title', describeLink(target));
+    link.setAttribute('title', target.kind === 'web' ? readable(describeLink(target)) : describeLink(target));
   }
 }
 

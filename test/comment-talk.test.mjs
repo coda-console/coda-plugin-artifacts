@@ -461,8 +461,8 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   const unsent = unsentThreads(threads, ['1'], () => true);
   const rows = listRows(threads, { unsent, whole: '整份文档', isWhole: (one) => one.anchor === 'whole', note: (one) => (one.id === '1' ? '原文已改动' : null) });
   assert.deepEqual(rows.open.map(({ where, text, unsent: waiting, answered }) => [where, text, waiting, answered]), [['整份文档', '答', false, true], ['「1」 · 原文已改动', '一 句 话', true, false]]);
-  // 带一句话的那一行另起一行写全。
-  assert.deepEqual(rows.open.map((row) => row.wrap ?? false), [false, true]);
+  // 带一句话的那一行另记着这句话，清单把它写全。
+  assert.deepEqual(rows.open.map((row) => row.remark), [undefined, '原文已改动']);
   assert.deepEqual(rows.resolved.map((row) => row.thread.id), ['3']);
   assert.equal(commentCount(threads), 2);
 
