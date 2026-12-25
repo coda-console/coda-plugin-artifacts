@@ -69,17 +69,26 @@ test('同一块板上卡片的批注和字上的批注：一批改动里两样�
   assert.doesNotMatch(where, /本周完成两项」|现在是“/);
 });
 
-test('断网时的原样重发：认出写进去过，字上的批注不往回挪，卡片给的还是最新那一份', async (t) => {
-  const env = await board(t);
-  const words = await aboutWords(env, '下周三');
+test('断网时的原样重发，中间模块停过一回：认出写进去过，字上的批注不往回挪', async (t) => {
+  const { workspace, state, file } = await setup();
+  const lib = await loadLib();
+  const threads = { s1: workspaceOf(workspace) };
+  const first = { ...(await startEnv({ lib, workspace, state, threads })), file };
+  await person(first, [{ op: 'set', path: 'elements/wn', data: NOTE, ifMatch: null }]);
+  const words = await aboutWords(first, '下周三');
   const batch = [update('wn', { text: '我们下周四发版' })];
-  await person(env, batch, { writeId: 'view-a-1' });
-  assert.equal((await points(env, words)).words, '下周四');
-  await person(env, [update('wn', { text: '我们下周五发版' })]);
-  const again = await person(env, batch, { writeId: 'view-a-1' });
-  assert.equal((await documentOf(env, 'elements/wn')).text, '我们下周五发版', '重发不把别人之后的改动盖回去');
-  assert.ok(again.seq >= 0);
-  assert.deepEqual(await points(env, words), { words: '下周五', said: '下周三', lost: false });
+  await person(first, batch, { writeId: 'view-a-1' });
+  assert.equal((await points(first, words)).words, '下周四');
+  await person(first, [update('wn', { text: '我们下周五发版' })]);
+  await first.buffer.flush(first.id);
+  await first.buffer.close();
+
+  const again = await startEnv({ lib, workspace, state, threads });
+  t.after(() => again.buffer.close().catch(() => {}));
+  const receipt = await person(again, batch, { writeId: 'view-a-1' });
+  assert.equal(receipt.recorded, true);
+  assert.equal((await documentOf(again, 'elements/wn')).text, '我们下周五发版', '重发不把别人之后的改动盖回去');
+  assert.deepEqual(await points(again, words), { words: '下周五', said: '下周三', lost: false });
 });
 
 test('批注账读坏了：跟着改动挪时和列出时的报错都不带账里的正文', async (t) => {
