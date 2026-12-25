@@ -19,7 +19,7 @@ import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { samplePage } from './html-sample.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page'];
+const STEPS = ['page', 'tune'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');

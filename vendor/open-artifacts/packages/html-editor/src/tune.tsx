@@ -16,8 +16,7 @@ const KEPT = new Map<string, Map<string, Kept>>();
 const OPENERS = new WeakMap<Desk, (id: string) => void>();
 
 /** 小滑杆标记：白底圆上两道杆。和批注的标记错开一个身位。 */
-const SKIN = `.mark[data-tone="tune"]{margin-left:-28px}
-.mark[data-tone="tune"] .dot{display:block;width:20px;height:20px;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.35);
+const SKIN = `.mark[data-tone="tune"] .dot{display:block;width:20px;height:20px;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.35);
 background:radial-gradient(circle at 8px 7px,#2563eb 2px,transparent 2.5px),radial-gradient(circle at 12px 13px,#2563eb 2px,transparent 2.5px),linear-gradient(#2563eb,#2563eb) 4px 6.5px/12px 1px no-repeat,linear-gradient(#2563eb,#2563eb) 4px 12.5px/12px 1px no-repeat,#fff}`;
 
 /** 归哪一块面板管：锚指着的那样东西有面板就回答怎么打开它（贴着选中的那一条最前面那一颗），没有是 `null`。面板清单变了要重问。 */
