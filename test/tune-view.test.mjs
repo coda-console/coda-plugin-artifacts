@@ -366,7 +366,7 @@ test('弹成浮窗：要用的都带在 args 里，每次一张新票；浮窗�
   const { args, ...target } = asked[0];
   assert.deepEqual(target, { view: 'float', presentation: 'float' });
   assert.ok(Math.abs(Date.now() - args.at) < 5000);
-  assert.deepEqual({ ...args, at: 0, ticket: '' }, { session: 's1', path: 'feel.tune', to: 's1', home: page.live.view, ticket: '', at: 0, proposal: panel.proposal().id, inputs: { gravity: 3000, crisp: 0 } });
+  assert.deepEqual({ ...args, at: 0, ticket: '' }, { session: 's1', path: 'feel.tune', to: 's1', home: page.live.view, ticket: '', at: 0, proposal: panel.proposal().id, inputs: { gravity: 3000 } }, '只带拨过的');
   assert.notEqual(asked[0].args.ticket, asked[1].args.ticket);
   globalThis.coda.open = async () => Promise.reject(new Error('不认得 float'));
   await assert.rejects(page.live.float(page.panels.carry()));

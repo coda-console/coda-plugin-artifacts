@@ -18,7 +18,7 @@ const { tunePanels } = await editor('tune-editor/src/panels');
 
 export const FEEL = { gravity: 1800, jumpSpeed: 620, shake: 2, trail: true, title: '跳一跳' };
 
-/** 技能里的写法：两根滑杆，停在原处什么都不写。 */
+/** 技能里的写法：重力和参数同名，跟着文件里的停；爽快是抽象的，0 是现状。 */
 export const PANEL = {
   title: '手感',
   controls: [
@@ -26,7 +26,7 @@ export const PANEL = {
     { id: 'crisp', kind: 'slider', label: '爽快', min: 0, max: 1, step: 0.01, value: 0 },
   ],
   compute: `(inputs, artifact, kit) => [
-    ...(inputs.gravity === 1800 ? [] : kit.set({ gravity: inputs.gravity })),
+    ...kit.set({ gravity: inputs.gravity }),
     ...kit.toward({ shake: 12 }, inputs.crisp),
   ]`,
 };

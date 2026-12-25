@@ -22,7 +22,7 @@ export type ResolvedLink = LinkTarget;
 export const MAX_LINK_CHARS = 2048;
 
 /** 我们自己打得开的扩展名（和视图的格式说明一致，测试核对）。 */
-export const OPENABLE_EXTENSIONS = ['.board.json', '.md'] as const;
+export const OPENABLE_EXTENSIONS = ['.board.json', '.md', '.tune'] as const;
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 /** 控制字符、看不见的格式字符、换行的分隔符。 */

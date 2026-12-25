@@ -1299,6 +1299,8 @@ export interface ParamsCapability {
   merge(steps: readonly ParamsStep[]): void;
   /** Why the file cannot hold `data` at `path`; `undefined` when it can. */
   fits(path: string, data: unknown): string | undefined;
+  /** Where the controls of a panel named like a parameter stand by `docs`, as near as each can show the value; the others are left out. */
+  stops(proposal: Proposal, docs: ProposalArtifact['docs']): ProposalInputs;
   /** `mine`: this page's person just changed something. `said`: words for the person (a change was refused). */
   onChange(listener: (event: { mine?: boolean; said?: string }) => void): () => void;
   /** What the panel says about a parameter file (the text's {@link TextProposals.words}, where they apply). */

@@ -33,7 +33,6 @@ export function connectTools(chrome: Chrome, { desk }: TuneEditor): () => void {
   const touch = touchLayout();
   /** 上次照着画的现状：没变就不重交。 */
   let [tools, over] = ['', ''];
-  let docked = chrome.layout.get().dock;
   const draw = (): void => {
     const facts = desk.facts();
     const { wide } = chrome.layout.get();
@@ -71,10 +70,6 @@ export function connectTools(chrome: Chrome, { desk }: TuneEditor): () => void {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         desk.settle();
-        // 停在下面的面板收了，清单整张放得下、没得滚了：滚动时藏起来的几处没有别的机会回来。
-        const { dock } = chrome.layout.get();
-        if (touch && dock !== docked && !desk.scrolls()) chrome.motion.scrolled(0, 0);
-        docked = dock;
         draw();
         chrome.moved();
       });

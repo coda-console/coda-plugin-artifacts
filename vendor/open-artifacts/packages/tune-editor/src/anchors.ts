@@ -20,6 +20,15 @@ export function readAnchor(anchor: string): ParamAnchor {
 
 export const keysOf = (anchor: string): readonly string[] => readAnchor(anchor).keys;
 
+/** 链接里 `#` 之后那段指的是哪个参数：就是参数名，编了码的也认。 */
+export function nameOfPlace(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
 /** 指着同样的几个参数：写了一半的话接着写。从哪点过来的不算。 */
 export const sameKeys = (a: string, b: string): boolean => [...keysOf(a)].sort().join('\n') === [...keysOf(b)].sort().join('\n');
 

@@ -35,6 +35,8 @@ export interface TalkHost {
   reveal(name: string): void;
   shelf(): PanelShelf | null;
   openPanel(id: string): void;
+  /** 点了批注里的链接。 */
+  openLink(href: string): void;
   /** 标记、开着的卡片变了。 */
   changed(): void;
 }
@@ -90,6 +92,7 @@ export function createTalk(host: TalkHost): Talk {
     agentWakesIdle: () => layout.getState().agent.wakesIdle,
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
     openPanel: host.openPanel,
+    openLink: host.openLink,
     noun: '参数文件',
     wholeArtifact: () => '',
     same: sameKeys,

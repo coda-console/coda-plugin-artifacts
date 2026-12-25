@@ -33,13 +33,13 @@ const FEEL = { gravity: 1800, jumpSpeed: 620, coyote: 0.1, shake: 2, hitstop: 0.
 const PANEL = {
   title: '跳跃手感',
   controls: [{ id: 'gravity', kind: 'slider', label: '重力', min: 800, max: 3200, step: 50, value: 1800 }, { id: 'crisp', kind: 'slider', label: '爽快', min: 0, max: 1, step: 0.05, value: 0 }],
-  compute: '(inputs, artifact, kit) => [...(inputs.gravity === 1800 ? [] : kit.set({ gravity: inputs.gravity })), ...kit.toward({ shake: 6 }, inputs.crisp)]',
+  compute: '(inputs, artifact, kit) => [...kit.set({ gravity: inputs.gravity }), ...kit.toward({ shake: 6 }, inputs.crisp)]',
 };
 /** 第二块：多一个要打字的控件。 */
 const LANDING = {
   title: '落地',
   controls: [...PANEL.controls, { id: 'music', kind: 'text', label: '曲子', value: '夜里', maxLength: 20 }],
-  compute: PANEL.compute.replace('...kit.toward', "...(inputs.music === '夜里' ? [] : kit.set({ music: inputs.music })), ...kit.toward"),
+  compute: PANEL.compute.replace('...kit.toward', '...kit.set({ music: inputs.music }), ...kit.toward'),
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -159,6 +159,7 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await read(req));
       if (method === 'post') await view?.handlers.message?.(params.message);
       if (method === 'state') kept = params.value;
+      if (method === 'open' && params.url) wentTo.push(params.url);
       if (method === 'open' && params.target?.presentation === 'float') {
         if (floats.refuse) return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(JSON.stringify({ error: '开不了浮窗' }));
         floats.target = params.target;
@@ -206,6 +207,7 @@ let page;
 let frame;
 let screen = null; // 画面那一页
 let gameLink;
+const wentTo = []; // 交给系统浏览器的地址
 let proposal; // 助手交来的那块面板
 let thread; // 它挂着的那条批注
 const ev = (code) => frame.evaluate(code);
@@ -881,6 +883,26 @@ step('右上「批注」、名字那一层：和白板、文档一样', async ()
   return said;
 });
 
+step('批注里的链接：网页交给系统浏览器，「#参数名」选中那一行，没有这个参数就说一句', async () => {
+  await click('[data-key="trail"] .tn-name');
+  await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+  await until('写字的框', async () => (await each('textarea', '(node) => node.getRootNode().activeElement === node')).includes(true));
+  // 后面垫一行字：手机上「编辑」点得到的范围往上借了一截，盖着最后一行，链接在那一行会点不到。
+  await frame.type('照[这篇](https://example.com/a)改[抖动](#shake)，还有[旧的](#gone)。别的先不动，等手感定下来以后再回头看这几处，到时候一起改');
+  await click('[data-cds-part=keep]');
+  await until('三个都点得开', async () => (await each('[data-comment-card] a[data-link]')).length === 3);
+  await click('[data-comment-card] a[data-link]', '这篇');
+  await until('交给系统浏览器', () => wentTo.at(-1) === 'https://example.com/a');
+  await click('[data-comment-card] a[data-link]', '旧的');
+  await until('说没找到', async () => (await each('[data-toast]')).some((one) => one.includes('没找到那一处')));
+  await shot('批注里的链接');
+  await click('[data-comment-card] a[data-link]', '抖动');
+  await until('卡片收了，选中的是抖动', async () => (await cards()).length === 0 && JSON.stringify(await rowsWith('tn-picked')) === '["shake"]');
+  await escape();
+  for (const { id } of (await agent('threads', { file: FILE })).threads) if (id !== thread) await agent('resolve', { file: FILE, thread: id });
+  await until('只剩面板那一颗', () => ev(`document.querySelectorAll('.tn-mark').length === 1`));
+});
+
 step('画面没用到的：名字后面一句小灰字，别的不加；套用时抛错：灯变橙、说「画面没跟上」', async () => {
   await restage({ without: ['offset'] });
   await until('写明了', async () => (await each('.tn-unread')).length === 1);
@@ -1078,15 +1100,20 @@ step('采纳了就地退：「还原」那颗换成「撤销」，数、文件�
   const foot = () => inFloat(() => each('.cds-tune-actions button, .cds-tune-done'));
   const footIs = (...wanted) => until(`脚上是「${wanted.join('」「')}」`, async () => JSON.stringify(await foot()) === JSON.stringify(wanted) || Promise.reject(new Error((await foot()).join())));
   const press = (name) => inFloat(() => click('.cds-tune-actions button', name));
+  /** 名字那一排：采纳过的后面有勾，撤掉了就没有。 */
+  const ticked = (on) => inFloat(() => until(on ? '名字后面有勾' : '勾没了', async () => (await each(`[role="tab"][data-id="${proposal}"]`)).some((one) => one.includes('✓') === on)));
+  await ticked(false);
   await footIs('还原', '采纳');
   await inFloat(() => gravityTo(2400));
   await footIs('还原', '采纳');
   await press('采纳');
   await footIs('撤销', '已采纳');
   await until('写进文件', async () => (await onDisk()).gravity === 2400);
+  await ticked(true);
   await shotFloat('浮窗采纳了');
   await press('撤销');
   await until('文件回来了', async () => (await onDisk()).gravity === 1800);
+  await ticked(false);
   await footIs('还原', '采纳');
   assert.equal(await valueOf('重力'), '1800');
   await seenIs('gravity', 1800);

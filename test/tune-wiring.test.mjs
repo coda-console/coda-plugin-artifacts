@@ -9,6 +9,7 @@ import { slot } from './support/kept.mjs';
 const load = editorSource({ 'ui/src/index': 'export const toast = { add() {} };', 'runtime/src/index': `export * from '${new URL('../vendor/open-artifacts/packages/runtime/src/index.ts', import.meta.url)}'; export const useCapability = async (name) => globalThis.__capabilities?.[name] ?? null;` });
 const { offerPanels, watchDesk } = await load('tune-editor/src/tune');
 const { createTalk } = await load('tune-editor/src/talk');
+const { nameOfPlace } = await load('tune-editor/src/anchors');
 
 const thread = (id, anchor, more = {}) => ({ id, status: 'open', anchor, label: anchor, location: {}, messages: [{ id: `${id}-1`, text: '说一句', author: { kind: 'person' } }], ...more });
 
@@ -41,11 +42,11 @@ function capability(threads = [], world = { to: '甲' }) {
     },
   };
 }
-async function open(t, { scope = '["s","f"]', comments = capability(), shelf = () => ({ panels: [], pending: 0 }), has = () => true } = {}) {
+async function open(t, { scope = '["s","f"]', comments = capability(), shelf = () => ({ panels: [], pending: 0 }), has = () => true, openLink = () => {} } = {}) {
   globalThis.__capabilities = { recipients: comments.recipients };
   const talk = createTalk({
     scope, comments, agent: { status: async () => ({ available: true, busy: false, name: '助手', wakesIdle: false }), onStatus: () => () => {} }, history: null,
-    useHistoryAvailable: () => false, preview() {}, has, reveal() {}, shelf, openPanel() {}, changed() {},
+    useHistoryAvailable: () => false, preview() {}, has, reveal() {}, shelf, openPanel() {}, openLink, changed() {},
   });
   let desk;
   const host = { onChange: () => () => {}, list: () => [], version: () => 1, see() {}, askRedo: async () => true, isEnabled: () => true };
@@ -85,6 +86,14 @@ test('「想怎么调」：按下去以后换了收件人，还是发给原来�
   assert.equal(await sending, true);
   assert.deepEqual(comments.sent, [['甲', 't0']]);
   stop();
+});
+
+test('批注里的链接：点了交给这一页去开', async (t) => {
+  const opened = [];
+  const { talk } = await open(t, { openLink: (href) => opened.push(href) });
+  talk.comments.adapter.openLink('#gravity');
+  assert.deepEqual(opened, ['#gravity']);
+  assert.deepEqual(['gravity', '%E9%87%8D%E5%8A%9B', '100%'].map(nameOfPlace), ['gravity', '重力', '100%'], '编了码的参数名也认，写坏的照原样');
 });
 
 test('写到一半的批注、「想怎么调」都留底：重新载入还在，别的文件看不到', async (t) => {

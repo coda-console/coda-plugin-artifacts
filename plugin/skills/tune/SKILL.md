@@ -68,14 +68,15 @@ window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.query
 
 人说「跳起来发飘」「打击感弱」「想自己调」这类说不准改到多少的话，给面板；要求说得清楚（「重力改成 2000」）直接改文件。
 
-`coda-artifacts_artifact_propose({ file: "feel.tune", at: ["gravity", "jumpSpeed"], say, title, controls, compute })`
+`coda-artifacts_artifact_propose({ file: "feel.tune", at: ["gravity", "jumpSpeed"], say, title, controls, compute, start?, presets? })`
 
 - `at` 是这块面板关系到的参数名（新开一条批注）；回已有批注改用 `thread`。
 - 人能把面板弹成浮在画面上的小窗，手机上就这么边看边调：那里没有键盘，要打字的控件只能看，别靠它。
-- 控件的 `id` 直接用参数名：人在画面里点到一样东西，同名的那几个控件会亮起来。
-- 控件 1 到 3 个为宜，用人的话起名；`value` 是现在的样子。控件写法同别的面板（`slider`、`toggle`、`choice`、`stepper`…）。
+- **控件的 `id` 直接用参数名**：它就停在文件里现在的数上，人改过也跟着走；人在画面里点到一样东西，同名的那几个会亮起来。管的不是那个参数的值（比如倍数），就另起一个编号。
+- 不同名、但从现在的数算得出来的（跳多高），用 `start(artifact, kit)` 回答 `{ 控件编号: 现在该停在哪 }`；抽象的（爽快）不用写，0 就是现状。
+- 控件 1 到 3 个为宜，用人的话起名；`value` 是现在的样子；想推荐别的数，放进 `presets`，别写在 `value` 里。控件写法同别的面板（`slider`、`toggle`、`choice`、`stepper`…）。
 - `compute(inputs, artifact, kit)` 回答改动：`kit.get(名)` 读现在的值，`kit.set({ 名: 值 })` 改，`kit.toward({ 名: 目标 }, t)` 从现在往目标走 t 成（t 为 0 不动）。
-- **控件停在打开时的 `value` 时什么都别写**：人之后改过的数不该被写回旧的。
+- 有一个同名的控件，或带了 `start`，`compute` 就照取值直接写：人没拨过的控件由参数页保证不改任何地方。两样都没有的，停在 `value` 时什么都别写，不然会把人后来改的数写回去。
 
 「重力、跳多高、爽快程度」的例子（参数同上，现在跳高约 107）：
 
@@ -91,13 +92,16 @@ window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.query
 ```
 
 ```js
-(inputs, artifact, kit) => {
-  const gravity = inputs.gravity === 1800 ? kit.get('gravity') : inputs.gravity;
-  // 改重力时保住跳的高度：起跳速度跟着算。两样都没动就不碰它。
-  const moved = gravity !== kit.get('gravity') || inputs.height !== 107;
-  const jump = moved ? { jumpSpeed: Math.round(Math.sqrt(2 * gravity * inputs.height)) } : {};
-  return [...kit.set({ gravity, ...jump }), ...kit.toward({ coyote: 0.14, shake: 6, hitstop: 0.07 }, inputs.crisp)];
-}
+(inputs, artifact, kit) => [
+  // 改重力时保住跳的高度：起跳速度跟着算。
+  ...kit.set({ gravity: inputs.gravity, jumpSpeed: Math.round(Math.sqrt(2 * inputs.gravity * inputs.height)) }),
+  ...kit.toward({ coyote: 0.14, shake: 6, hitstop: 0.07 }, inputs.crisp),
+]
+```
+
+```js
+// start：跳多高不是文件里的参数，从现在的两个数算出来
+(artifact, kit) => ({ height: Math.round(kit.get('jumpSpeed') ** 2 / (2 * kit.get('gravity'))) })
 ```
 
 ## 给画面链接

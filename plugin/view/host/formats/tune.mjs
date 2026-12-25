@@ -38,19 +38,21 @@ export const tune = Object.freeze({
   titleOf: () => undefined,
   conflictNotice: (event) => `文件在别处被改了，${event.id ? `参数 ${event.id} ` : ''}留的是文件里的那份。你写的那份在版本历史里`,
   async connect({ id, path, session, target, comments, write, unsent, reportAs }) {
-    const [{ connectParams }, { connectLive }, { connectProposals }, { paramComments }, { tuneFormat }, { tuneKit }] = await Promise.all([
+    const [{ connectParams }, { connectLive }, { connectProposals }, { paramComments }, { tuneFormat }, { tuneKit }, { readInputs }] = await Promise.all([
       import('../capabilities/params.mjs'), import('../capabilities/live.mjs'), import('../capabilities/proposals.mjs'), import('../capabilities/param-comments.mjs'),
-      import('../../../lib/formats/tune.mjs'), import('../../../lib/proposal/kits/tune.mjs'),
+      import('../../../lib/formats/tune.mjs'), import('../../../lib/proposal/kits/tune.mjs'), import('../../../lib/proposal/schema.mjs'),
     ]);
     const onParams = paramComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const { isPath, validate } = tuneFormat;
     const live = connectLive({ id, floating: { session, path, to: () => target?.() ?? session } });
     const format = { kit: tuneKit, apply: { isPath }, isGone: () => false, words: PANEL_WORDS };
     const params = connectParams({ write, unsent, report: reportAs('params'), isPath, validate });
+    /** 编号和参数同名的控件停在参数现在的值上：超范围的夹进来，对不上类型的不管。 */
+    const stops = (proposal, docs) => readInputs(proposal, Object.fromEntries(proposal.controls.flatMap(({ id: name }) => (Object.hasOwn(docs, `keys/${name}`) ? [[name, docs[`keys/${name}`].value]] : []))));
     const proposals = connectProposals({ id, session, format, comments: onParams, outward: live.outward });
     // 参数在前：改动先进清单，面板才听说有了新的一版。
     return {
-      params: { ...params, capability: { ...params.capability, words: PANEL_WORDS }, recovery: { probe: 'keys/unsent-probe', words: unsaidOf } }, proposals, live,
+      params: { ...params, capability: { ...params.capability, stops, words: PANEL_WORDS }, recovery: { probe: 'keys/unsent-probe', words: unsaidOf } }, proposals, live,
       comments: { ...comments, capability: onParams, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
     };
   },

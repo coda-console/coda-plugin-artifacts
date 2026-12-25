@@ -3,12 +3,13 @@
  * 打开着的一份参数文件：把参数、正试着的效果、画面的状态、批注、在看的旧版本合成清单要画的样子，把清单和外框上点的交给各自的能力。
  * 清单不经 React；批注的卡片和列表是 React 画的（TalkView.tsx），叠在清单上面。
  */
-import { showMarksForComments } from '@openartifactsai/editor-kit';
+import { followHref, LINK_PLACE_MISSING_MESSAGE, showMarksForComments } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import type { AgentCapability, CarriedPanel, CommentsCapability, HistoryCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CarriedPanel, CommentsCapability, HistoryCapability, LinksCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { anchorOf } from './anchors.ts';
+import { anchorOf, nameOfPlace } from './anchors.ts';
 import type { Desk, DeskEvent, Wish } from './chrome/editor.ts';
 import { createList, type Row, type Sheet } from './list.ts';
 import type { OldParams, TuneVersions } from './old-version.ts';
@@ -27,6 +28,7 @@ export interface PageCaps {
   proposals: ProposalsCapability | null;
   comments: CommentsCapability | null;
   agent: AgentCapability | null;
+  links: LinksCapability | null;
 }
 
 export interface OpenPage {
@@ -44,7 +46,7 @@ const NOTHING_MS = 4000;
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function openPage(container: HTMLElement, caps: PageCaps, scope: string, versions: TuneVersions, touch: boolean, tell: (event: DeskEvent) => void, onTalk: () => void): OpenPage {
-  const { params, live, history, proposals } = caps;
+  const { params, live, history, proposals, links } = caps;
   const frame = document.createElement('div');
   frame.className = 'tn-frame';
   const over = document.createElement('div');
@@ -82,6 +84,17 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     from = origin;
     draw();
     tell('facts');
+  };
+  /** 链接指着这份文件里的一个参数（`#参数名`）：选中它、滚到看得见；没有这个参数就说一句。 */
+  const goTo = (place: string): void => {
+    const name = nameOfPlace(place);
+    if (nowOf(name) === undefined) return void toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
+    if (old) versions.viewer.now();
+    unfind();
+    // 去内容上的一处：贴着的卡片让开。
+    talk?.comments.store.getState().setActive(null);
+    select([name]);
+    list.reveal(name);
   };
   /** 点到的不算了；回答原来有没有。 */
   const unfind = (): boolean => {
@@ -248,6 +261,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       reveal: (name) => void list.reveal(name),
       shelf: () => shelf,
       openPanel: (id) => offered?.show(id),
+      openLink: (href) => followHref(href, { links, dir: '', here: goTo, say: (message) => void toast.add(message) }),
       changed() {
         draw();
         tell('facts');
@@ -377,6 +391,9 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   }));
   paint();
   draw();
+  // 点链接换过来、带着位置的：到那个参数，只这一次。等提示层挂上再去：没有那个参数时说得出话。
+  const wanted = links?.arrival();
+  const arriving = wanted === undefined ? 0 : requestAnimationFrame(() => goTo(wanted));
 
   /** 选中的这几个上还没采纳的面板。 */
   const panelHere = (): string | null => {
@@ -429,10 +446,10 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
         const at = list.editing() ?? revealed;
         if (at) list.reveal(at);
       },
-      scrolls: () => page.scrollHeight > page.clientHeight,
     },
     close() {
       cancelAnimationFrame(drawing);
+      cancelAnimationFrame(arriving);
       clearTimeout(forget);
       if (asking()) void live?.unpick().catch(() => {});
       list.destroy();

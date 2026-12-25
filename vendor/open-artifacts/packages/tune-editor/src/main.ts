@@ -29,7 +29,6 @@ const desk: Desk = {
   restore: () => current?.desk.restore(),
   popOut: () => current?.desk.popOut() ?? Promise.resolve(false),
   settle: () => current?.desk.settle(),
-  scrolls: () => current?.desk.scrolls() ?? false,
   subscribe(watcher) {
     watchers.add(watcher);
     return () => watchers.delete(watcher);
@@ -53,7 +52,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   const versions = createTuneVersions();
   // 外框在编辑器之前挂上：它要先听到 Esc。
   const removeChrome = mountTuneChrome(container, { versions: versions.viewer, desk, talk });
-  void connectHost(['params', 'live', 'history', 'proposals', 'comments', 'agent'], null).then(({ caps: { params, ...caps } }) => {
+  void connectHost(['params', 'live', 'history', 'proposals', 'comments', 'agent', 'links'], null).then(({ caps: { params, ...caps } }) => {
     if (!mounted) return;
     if (!params) throw new Error('宿主没有给这份参数文件。');
     current = openPage(container, { ...caps, params }, scope, versions, touchLayout(), tell, tellTalk);

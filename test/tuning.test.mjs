@@ -17,6 +17,7 @@ const blocks = (language) => [...skill.matchAll(new RegExp(`\`\`\`${language}\\n
 // 技能里的例子就是这里走的那一个：参数文件、面板、compute。
 const [PARAMS, PANEL] = blocks('json');
 const COMPUTE = blocks('js').find((one) => one.startsWith('(inputs'));
+const START = blocks('js').find((one) => one.startsWith('// start')).replace(/^.*\n/, '');
 
 /** 起模块、写参数文件、打开它；回答视图和助手这两头能做的事。 */
 async function start(t) {
@@ -64,7 +65,15 @@ async function start(t) {
   return { workspace, state, path, mock, livePort, game, activate, call, service, ok, open, watch, snapshot, file, docsOf, valuesOf };
 }
 
-const propose = (env) => env.call('propose', { file: 'feel.tune', at: ['gravity', 'jumpSpeed'], say: '拖着试试', ...JSON.parse(PANEL), compute: COMPUTE });
+const propose = (env) => env.call('propose', { file: 'feel.tune', at: ['gravity', 'jumpSpeed'], say: '拖着试试', ...JSON.parse(PANEL), compute: COMPUTE, start: START });
+
+/** 照视图的做法问 start 各控件停在哪。 */
+async function measured(t, proposal, docs) {
+  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  t.after(() => runner.close());
+  runner.load({ proposal, artifact: { docs } });
+  return (await runner.measure()).values;
+}
 
 /** 照视图的做法算一组取值的改动。 */
 async function computed(t, proposal, docs, inputs) {
@@ -123,8 +132,11 @@ test('整条：点允许 → 页面拿到值 → 试着调 → 采纳成版本 �
   await waitFor(() => view.live().trying, '状态写明在试');
   assert.equal(await env.file(), `${PARAMS}\n`);
   assert.equal((await env.snapshot(id)).version, before.version);
-  // 面板停在打开时的值什么都不改。
-  assert.equal((await computed(t, panel, env.docsOf(before), { gravity: 1800, height: 107, crisp: 0 })).size, 0);
+  // start 量出来的就是现在的样子；文件里换了数，量的也跟着换。
+  assert.deepEqual(await measured(t, panel, env.docsOf(before)), { height: 107 });
+  assert.deepEqual(await measured(t, panel, { ...env.docsOf(before), 'keys/jumpSpeed': { value: 900 } }), { height: 180 }, '225，夹进范围');
+  // 都停在现在的样子上：起跳只差在取整。没拨过的控件算出来的，视图不写（tune-follow.test.mjs）。
+  assert.deepEqual([...(await computed(t, panel, env.docsOf(before), { gravity: 1800, height: 107, crisp: 0 })).keys()], ['keys/jumpSpeed'], '620 变 621');
 
   // 收起面板：回到文件里的值。
   assert.deepEqual(await env.ok('POST', `/files/${id}/live/release`, { view: 'view-1' }), { released: true });

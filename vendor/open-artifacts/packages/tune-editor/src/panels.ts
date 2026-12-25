@@ -5,11 +5,14 @@
  * - 内容是一个参数一个文档；效果就是「哪几个参数会变成什么」，清单照着写 1800 → 3000，宿主拿去推给运行中的画面。
  * - 采纳是这一页撤销里的一步：提交前占住位置，写成了填上（参数能力的 `place`）。
  *
+ * - 编号和参数同名的控件跟着参数现在的值停（{@link ParamsCapability.stops}）；人没拨过的不会把谁改的数写回去。
+ * - 采纳全撤掉了就当没采纳过：页里的面板、浮窗、名字那一排说的都从这儿来（`watchRevoked`）。
+ *
  * 不碰页面。同时只开一块。
  */
 import type { CarriedPanel, ParamsCapability, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability } from '@openartifactsai/runtime';
 import {
-  adoptedElsewhere, adoptionBook, goneFrom, overtake, panelStore, ProposalPanel, sameJson, writtenOver, type PanelState, type ProposalFormat,
+  adoptedElsewhere, adoptionBook, goesBy, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, writtenOver, type PanelState, type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
 import { adoptionOf, changesBetween, ownChange, stands, startOf, type TuneAdoption } from './changes.ts';
 
@@ -41,7 +44,7 @@ export interface TunePanels {
   onEffect(listener: () => void): () => void;
   /** 收起效果，取值留着；面板照样开着。 */
   dismiss(): void;
-  /** 开着的这一块，连正在试的取值：弹成浮窗、从浮窗回来时带过去。 */
+  /** 开着的这一块，连人拨过、正试着的那几个取值：弹成浮窗、从浮窗回来时带过去。没拨过的那边自己照内容停。 */
   carry(): CarriedPanel;
   /** 别处带来的：正开着就照着摆，没开就下次打开时照着摆。取值是 `null` 就是停回原处。 */
   bring(carried: CarriedPanel): void;
@@ -52,7 +55,35 @@ export interface TunePanels {
 
 class OpenPanel extends ProposalPanel<TuneAdoption> {
   begin(): void {
+    this.sit();
     this.start();
+  }
+
+  /** 同名的控件马上照现在的内容停好。底下也会停，但要等版本记录、`start` 问完，或歇够一会儿：打开时先闪一下写死的数，撤销了滑杆慢半拍。 */
+  sit(): void {
+    const { format } = this.deps;
+    const at = format.now();
+    const here = at ? format.follow!(this.proposal, at) : {};
+    const { adopted, inputs, touched = [], busy } = this.state;
+    if (busy || Object.keys(here).length === 0) return;
+    const measured = { ...this.state.measured, ...here };
+    this.patch({ measured, inputs: { ...restOf(this.proposal, adopted, measured), ...Object.fromEntries(touched.filter((id) => id in inputs).map((id) => [id, inputs[id]])) } });
+  }
+
+  /** 照带来的摆：`moved` 是那边拨过的几个，别的停回原处。 */
+  take(moved: ProposalInputs): void {
+    if (this.state.busy) return;
+    const { adopted, measured } = this.state;
+    const inputs = restOf(this.proposal, adopted, measured);
+    this.patch({ inputs, touched: Object.keys(moved) });
+    this.set({ ...inputs, ...moved });
+  }
+
+  /** 正试着的那几个；一个都没拨过、停着就有改动的面板是空的，停在原处是 `null`。 */
+  get moved(): ProposalInputs | null {
+    const { dirty, hidden, inputs, touched = [] } = this.state;
+    if (!dirty || hidden || (touched.length === 0 && goesBy(this.proposal, this.state))) return null;
+    return Object.fromEntries(touched.filter((id) => id in inputs).map((id) => [id, inputs[id]]));
   }
 }
 
@@ -82,10 +113,8 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
   const brought = new Map<string, ProposalInputs | null>();
   /** 只认这一块有的控件。 */
   const settleIn = (panel: OpenPanel, inputs: ProposalInputs | null): void => {
-    if (inputs) {
-      const mine = Object.fromEntries(panel.proposal.controls.flatMap(({ id }) => (Object.hasOwn(inputs, id) ? [[id, inputs[id]]] : [])));
-      panel.set({ ...panel.state.inputs, ...mine });
-    } else if (panel.state.dirty && !panel.state.busy) panel.reset();
+    if (inputs) panel.take(Object.fromEntries(panel.proposal.controls.flatMap(({ id }) => (Object.hasOwn(inputs, id) ? [[id, inputs[id]]] : []))));
+    else if (panel.state.dirty && !panel.state.busy) panel.reset();
   };
   /** 画着的是哪一块的；关掉的面板晚来的「收起」不碰别的块的。 */
   let shown: { by: string; changes: ProposalChanges } | null = null;
@@ -109,6 +138,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
     adoptionOf,
     standing: (adoptions, docs) => adoptions.findLast((one) => stands(one, docs)),
     startOf,
+    follow: (proposal, { docs }) => params.stops(proposal, docs),
     overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
     settle(_docs, changed) {
       const unreadable = [...changed].flatMap(([path, data]) => {
@@ -132,11 +162,22 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
     },
     words,
   });
-  const book = adoptionBook(formatOf(''), store);
+  const plain = formatOf('');
+  const book = adoptionBook(plain, store);
   let before = host.list();
+  let stopped = false;
+  /** 撤掉了、又重做了：只看参数现在的样子。 */
+  const revoke = (): void => watchRevoked({ format: plain, store, host: () => (stopped ? null : host) }, host.list());
+  let judged: ProposalArtifact['docs'] | null = null;
 
   const stops = [
-    params.onChange(() => open?.changed()),
+    params.onChange(() => {
+      open?.changed();
+      if (params.docs() === judged) return;
+      judged = params.docs();
+      open?.sit();
+      revoke();
+    }),
     host.onChange(() => {
       const proposals = host.list();
       const gone = goneFrom(before, proposals);
@@ -147,9 +188,11 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       });
       before = proposals;
       overtake(book);
+      revoke();
       for (const listener of [...listeners]) listener();
     }),
   ];
+  revoke();
 
   const shut = (): void => {
     const panel = open;
@@ -183,7 +226,10 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
         stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
         restChanges: () => panel.restChanges(),
         unsure: words.unsure,
-        set: (inputs) => panel.set({ ...panel.state.inputs, ...inputs }),
+        set(inputs) {
+          panel.touch(Object.keys(inputs));
+          panel.set({ ...panel.state.inputs, ...inputs });
+        },
         reset() {
           if (!panel.state.busy) panel.reset();
         },
@@ -200,7 +246,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       return () => watchers.delete(listener);
     },
     dismiss: () => open?.putAside(null),
-    carry: () => ({ proposal: open?.proposal.id ?? null, inputs: open?.state.dirty && !open.state.hidden ? open.state.inputs : null }),
+    carry: () => ({ proposal: open?.proposal.id ?? null, inputs: open?.moved ?? null }),
     bring({ proposal, inputs }) {
       if (proposal === null) return;
       if (open?.proposal.id === proposal) settleIn(open, inputs);
@@ -210,6 +256,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       for (const id of ids) states.delete(id);
     },
     close() {
+      stopped = true;
       shut();
       for (const stop of stops) stop();
       watchers.clear();

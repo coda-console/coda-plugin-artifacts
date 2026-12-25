@@ -37,8 +37,6 @@ export interface Desk {
   popOut(): Promise<boolean>;
   /** 让位变了：正在弄的那一行挪进看得见的地方。 */
   settle(): void;
-  /** 清单长得要滚。 */
-  scrolls(): boolean;
   subscribe(watcher: (event: DeskEvent) => void): () => void;
 }
 
