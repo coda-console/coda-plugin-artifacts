@@ -5,7 +5,7 @@
  * 框里的手一种话只收一句、整份给（标记、跟着走的几处、样式），几路却都要往里放东西。所以各路按自己的名字放，这里合成一句；
  * 手说回来的（点了哪个标记、几处现在在哪）按名字分回去。编号跟着文字走，所以放的是「照这一份文字算」的函数，画面换了一份会重算。
  */
-import type { InsideHears, InsideSays, Mark, Placed, Rect, Target } from '@openartifactsai/editor-kit/frame/inside';
+import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from '@openartifactsai/editor-kit/frame/inside';
 import type { PageCapability, PageShown, PageState, PageTools, PageView } from '@openartifactsai/runtime';
 
 export type { Mark, Placed, Rect, Target };
@@ -30,7 +30,7 @@ export interface PageEvents {
   shown: PageShown;
   /** 文件变了。`before` 是上一份。 */
   file: { text: string; before: string };
-  /** 框里的手说的，除了已经分给各路的 `mark`、`where`。 */
+  /** 框里的手说的，除了已经分给各路的 `mark`、`where`，和问了才答的 `ring`、`revealed`。 */
   heard: { message: InsideSays; shown: PageShown };
   /** 选中的那一处挪了，页面坐标。 */
   selected: Placed | null;
@@ -62,14 +62,18 @@ export interface Page {
   selected(): Placed | null;
   /** 点按归我们、还给网页。 */
   point(on: boolean): void;
-  /** 只说一次的：`ring`、`reveal`。没有在跑的框是 `false`。 */
-  say(message: Extract<InsideHears, { kind: 'ring' | 'reveal' }>): boolean;
+  /** 从 `at` 往外第 `up` 圈是什么；`shown` 是照哪一份文字答的。没有在跑的框、认不出、框撤下了是 `null`。 */
+  ring(at: Target, up: number): Promise<{ at: Described; up: number; more: boolean; shown: PageShown } | null>;
+  /** 滚到看得见，`top`、`bottom` 是上下被盖住多少。滚不过去是 `false`。 */
+  reveal(at: Target, covered?: { top?: number; bottom?: number }): Promise<boolean>;
   /** 框里的位置换成页面坐标。 */
   onPage<R extends Rect>(rect: R): R;
   on<K extends keyof PageEvents>(kind: K, listener: (event: PageEvents[K]) => void): () => void;
   close(): void;
 }
 
+/** 滚过去最多等多久，毫秒。 */
+const REVEAL_MS = 2000;
 const SPLIT = '\n'; // 名字和编号之间，两边都不会有
 
 export function openPage(capability: PageCapability, place: HTMLElement, title: string): Page {
@@ -81,7 +85,9 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
   const places = new Map<string, PlacesSource>();
   const skins = new Map<string, string>();
   let selecting: ((shown: PageShown) => Target | null) | null = null;
+  // 框里的坐标：页面坐标要用时再算，框自己会挪（看手机版居中、停右边让位）。
   let selected: Placed | null = null;
+  const found = new Map<string, Map<string, Placed | null>>();
   let closed = false;
   let view: PageView | null = null;
   let text = capability.file()?.text ?? '';
@@ -114,6 +120,14 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     const spot = (rect as { spot?: Placed['spot'] }).spot;
     return { ...rect, x: rect.x + box.x, y: rect.y + box.y, ...(spot ? { spot: { ...spot, x: spot.x + box.x, y: spot.y + box.y } } : {}) };
   };
+  /** 两种问话都是框里按先后答。 */
+  const rings: ((answer: { at: Described; up: number; more: boolean; shown: PageShown } | null) => void)[] = [];
+  const reveals: ((ok: boolean) => void)[] = [];
+  /** 选中的、各路要跟的，现在在哪。 */
+  function placed(): void {
+    tell('selected', selected && onPage(selected));
+    for (const [owner, mine] of found) places.get(owner)?.moved(new Map([...mine].map(([id, rect]) => [id, rect && onPage(rect)])));
+  }
   const split = (id: string): [string, string] => [id.slice(0, id.indexOf(SPLIT)), id.slice(id.indexOf(SPLIT) + 1)];
   function hear(message: InsideSays, shown: PageShown): void {
     if (message.kind === 'mark') {
@@ -123,16 +137,18 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       return;
     }
     if (message.kind === 'where') {
-      const mine = new Map<string, Map<string, Placed | null>>([...places.keys()].map((owner) => [owner, new Map()]));
+      found.clear();
+      for (const owner of places.keys()) found.set(owner, new Map());
       for (const one of message.places) {
         const [owner, id] = split(one.id);
-        mine.get(owner)?.set(id, one.rect && onPage(one.rect));
+        found.get(owner)?.set(id, one.rect);
       }
-      selected = message.select && onPage(message.select);
-      tell('selected', selected);
-      for (const [owner, found] of mine) places.get(owner)?.moved(found);
-      return;
+      selected = message.select;
+      return placed();
     }
+    if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
+    if (message.kind === 'revealed') return reveals.shift()?.(message.ok);
+    if (message.kind === 'ready') for (const done of reveals.splice(0)) done(false); // 换了一个框，上一个不会再答
     tell('heard', { message, shown });
   }
 
@@ -148,6 +164,8 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     failed: (error) => tell('failed', error),
   });
   place.dataset.how = view.state().how;
+  const resized = globalThis.ResizeObserver && new ResizeObserver(placed);
+  resized?.observe(place);
   set('listen', { kind: 'listen', scroll: true, words: false, press: true });
   const unfile = capability.onFile((file) => {
     const before = text;
@@ -168,6 +186,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     };
   };
   const live = view;
+  const ask = (question: Extract<InsideHears, { kind: 'ring' | 'reveal' }>): boolean => live.hand.say(question);
   return {
     place,
     tools: capability.tools,
@@ -188,9 +207,20 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       selecting = at;
       again('select');
     },
-    selected: () => selected,
+    selected: () => selected && onPage(selected),
     point: (on) => set('point', { kind: 'point', on }),
-    say: (message) => live.hand.say(message),
+    ring: (at, up) => new Promise((done) => {
+      rings.push(done);
+      if (ask({ kind: 'ring', at, up })) return;
+      rings.splice(rings.indexOf(done), 1);
+      done(null);
+    }),
+    reveal: (at, covered) => new Promise((done) => {
+      const drop = (): boolean => reveals.includes(done) && reveals.splice(reveals.indexOf(done), 1).length > 0;
+      reveals.push(done);
+      if (!ask({ kind: 'reveal', at, ...covered }) && drop()) return done(false);
+      setTimeout(() => drop() && done(false), REVEAL_MS);
+    }),
     onPage,
     on(kind, listener) {
       const all = listeners.get(kind) ?? new Set();
@@ -200,6 +230,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     },
     close() {
       closed = true;
+      resized?.disconnect();
       unfile();
       listeners.clear();
       live.detach();

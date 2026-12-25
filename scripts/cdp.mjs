@@ -53,9 +53,9 @@ export async function launch({ args = [], scale = null } = {}) {
     socket.send(JSON.stringify({ id: next, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
 
-  /** 开一页。`width`、`height`、`dark`、`mobile` 决定视口和配色。 */
-  async function page({ width = 900, height = 700, dark = false, mobile = false, scale: ratio = scale ? 0 : 1 } = {}) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  /** 开一页。`width`、`height`、`dark`、`mobile` 决定视口和配色；`newWindow`：自己一个窗口，别的页照样在画（同一个窗口里，后面的页签不画）。 */
+  async function page({ width = 900, height = 700, dark = false, mobile = false, newWindow = false, scale: ratio = scale ? 0 : 1 } = {}) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const problems = [];
     const requests = [];

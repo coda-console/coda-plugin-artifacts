@@ -13,6 +13,7 @@ import { mountOver } from './over.tsx';
 import { openPage } from './page.ts';
 import { createPointing } from './pointing.ts';
 import { createRemarks } from './remarks.ts';
+import { createVersions } from './versions.ts';
 import './styles.css';
 
 function mount(container: HTMLElement, scope: string): () => void {
@@ -31,7 +32,8 @@ function mount(container: HTMLElement, scope: string): () => void {
     const page = openPage(caps.page, place, chrome.title());
     const comments = createRemarks({ page, scope, notify });
     void comments.start(caps.comments);
-    chrome.connect({ scope, page, pointing: createPointing({ page }), comments, caps, notify, goto: async () => false });
+    const old = createVersions({ page, notify });
+    chrome.connect({ scope, page, pointing: createPointing({ page }), old, comments, caps, notify, goto: async () => false }, old);
     stops = [mountOver(over), () => comments.stop(), page.close];
   });
   return () => {

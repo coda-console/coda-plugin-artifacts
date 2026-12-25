@@ -10,6 +10,7 @@
 | --- | --- |
 | `page` | 网页那个框，`src/page.ts`。**只有它碰宿主的整页能力**，见下 |
 | `pointing` | `{ on, picked }`：点按归我们还是归网页、选中了哪一处。看旧版本、开着面板不是另一种状态，要停就 `point(false)` |
+| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`。`src/versions.ts` 交的 |
 | `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
 | `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
 | `goto(anchor)` | 带人去某一处，说不出在哪是 `false` |
@@ -20,7 +21,8 @@
 - `file()` 是文件现在的整份文字和版本，`shown()` 是画面上那一份（可能是旧版本、试着的一份、还没换上的）。**编号只对 `shown()` 的文字算数**，锚和编号之间用 `page.tools` 换。
 - `trial(text | null)` 试着看一份；`look(version | null)` 看旧版本；`again()`、`stop()`；`state()` 跑没跑、为什么没跑（各值见 `runtime/src/capabilities.ts` 的 `PageState`）。
 - 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
-- `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。
+- `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。`ring(at, up)`、`reveal(at, { top, bottom })` 问一句答一句。
+- 位置都是页面坐标，那块地方变了大小、挪了，会按新的再告诉一次。
 - `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
 
 ## 测试台的步骤
@@ -33,6 +35,7 @@
 - 等：`running()`、`showing(文字)`、`state()`、`until(说法, 问)`、`sleep`。
 - 看：`run(代码)` 在视图里算，`inside(代码)` 在网页里算，`each(选择器, 函数源码?)` 看得见的每一个（连影子树里的），`shot(名字)`；`DESK` 是页里 `desk` 的写法。
 - 动手：`click(选择器, 文字?)` 点界面，`touch(选择器, 第几个?, { fx, fy }?)` 点网页里的（被外框盖住会报），`spotOf` 只量不点，`press(x, y)`、`key(名字)`、`type(字)`、`act(…)`（按住、拖、滑，见 `scripts/inside-browsers.mjs`；手指的只有 Chrome 有）。
+- 第二个窗口：`second(文件名)` 开着同一份（或另一份），回答的东西和 `h` 一样，看、等、动手的几个都在那一页上；用完 `close()`。同一份刚起跑的五秒里再开，要等模块看它没卡死（最多十秒）。只有 Chrome 有，WebKit 是 `null`。
 - 网：`net`（`frames`、`lose`、`before`…）、`hold(路径里的字)`、`offline(真假)`、`embeds`。
 
 三种跑法都要过：Chrome 的 Mac 和 `--ios`、系统的 WebKit。

@@ -14,7 +14,7 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
   return {
     close: () => browser.close(),
     async open(address) {
-      const page = await browser.page({ width, height, mobile: touch, dark });
+      const page = await browser.page({ width, height, mobile: touch, dark, newWindow: true });
       await page.goto(address);
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
       const act = async ({ type, x, y, key, by, toX, toY, text }) => {

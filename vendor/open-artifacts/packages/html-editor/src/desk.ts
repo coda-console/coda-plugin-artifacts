@@ -24,14 +24,22 @@ export interface Pointing extends Watched<{ on: boolean; picked: Picked | null }
   drop(): void;
 }
 
+/** 看旧版本。看着的时候不能指、不留新话；`n` 是第几版，`null` 是在看现在的。 */
+export interface Old extends Watched<{ n: number | null }> {
+  show(n: number): Promise<void>;
+  /** 回到现在的；本来就在看现在的就什么都不做。 */
+  now(): void;
+}
+
 export interface Desk {
   /** 哪一份文件：记在这台设备上的东西按它分。 */
   scope: string;
   page: Page;
   pointing: Pointing;
+  old: Old;
   comments: CommentsController<string>;
   caps: { comments: CommentsCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; text: TextCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
-  /** 带人去某一处：框里滚过去，亮一下。说不出在哪、滚不过去是 `false`。 */
+  /** 带人去某一处：在看旧版本就先回到现在的，框里滚过去，亮一下。说不出在哪、滚不过去是 `false`。 */
   goto(anchor: string): Promise<boolean>;
   /** 底边一闪的一句。 */
   notify(message: { title: string; description?: string }): void;

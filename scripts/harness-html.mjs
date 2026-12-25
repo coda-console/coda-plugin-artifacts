@@ -92,11 +92,10 @@ const base = WEBKIT ? '127.0.0.1' : HOST;
 const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.replace(/^files\//, '')), before: (path) => net.before(path) });
 const streams = new Set();
 let origin;
-let opening = null;
-let kept = null; // 视图最后存的那一格
+const views = new Map(); // 开着的窗口：编号 → { opening 先打开哪一份, kept 视图最后存的那一格, hear }
 /** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句。 */
 const HOSTING = `<script>(() => {
-  const base = ORIGIN, rig = window.__rig = { errors: [] };
+  const base = ORIGIN, view = VIEW, rig = window.__rig = { errors: [] };
   window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
   window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.message ?? event.reason)));
   const real = window.fetch.bind(window);
@@ -106,10 +105,10 @@ const HOSTING = `<script>(() => {
     if (data?.ran) { waiting.get(data.ran)?.(data.value); waiting.delete(data.ran); return; }
     if (source !== window || data?.codaView !== 'call') return;
     let reply;
-    try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
+    try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ view, method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
     window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
   }, true);
-  new EventSource(base + '/events').addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
+  new EventSource(base + '/events?view=' + view).addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
   rig.go = (value) => window.postMessage({ codaView: 'event', name: 'context', value }, '*');
   rig.inside = (code) => new Promise((done, fail) => {
     const n = ++asked, frame = [...document.querySelectorAll('.hp-page iframe')].find((one) => !one.inert);
@@ -129,17 +128,17 @@ async function serve(req, res) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...open });
     res.write(': open\n\n');
     let closed = () => {};
-    let hear = () => {};
-    providers.get('board').open({ id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, postMessage: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`), onMessage: (fn) => { hear = fn; }, onContext() {}, onClose: (fn) => { closed = fn; } });
-    serve.hear = (message) => hear(message);
+    const view = views.get(url.searchParams.get('view')) ?? {};
+    providers.get('board').open({ id: `harness-view-${url.searchParams.get('view')}`, view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, postMessage: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`), onMessage: (fn) => { view.hear = fn; }, onContext() {}, onClose: (fn) => { closed = fn; } });
     return void req.on('close', () => closed());
   }
   if (url.pathname === '/bridge') {
-    const { method, params } = JSON.parse(body);
+    const { view: which, method, params } = JSON.parse(body);
+    const view = views.get(which) ?? {};
     let value = null;
-    if (method === 'post') await serve.hear?.(params.message);
+    if (method === 'post') await view.hear?.(params.message);
     if (method === 'open') net.opened.push(params.url);
-    if (method === 'state') kept = params.value;
+    if (method === 'state') view.kept = params.value;
     if (method === 'embed') value = embeds.embed(params.url);
     return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value }));
   }
@@ -167,8 +166,10 @@ async function serve(req, res) {
   if (!content) return res.writeHead(404, open).end();
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
   if (file !== ENTRY) return res.end(content);
+  const which = url.searchParams.get('view');
+  const { opening = null, kept = null } = views.get(which) ?? {};
   const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
-  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
   if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
@@ -195,26 +196,11 @@ function offline(yes) {
 /* ---- 浏览器 ---- */
 
 const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, ...DRAW], scale: IOS ? 3 : null } }));
-let page;
+const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, touch: IOS, dark: process.argv.includes('--dark'), launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW], scale: IOS ? 3 : null } }));
 const problems = [];
-let calls = 0;
-/** 在视图里算一句，可以是异步的（WebKit 那边不会等，所以结果放在页里再来取）。 */
-async function run(code) {
-  const n = ++calls;
-  await page.evaluate(`void (async () => { try { window.__r${n} = JSON.stringify({ value: await (async () => (${code}))() }); } catch (error) { window.__r${n} = JSON.stringify({ error: String(error?.stack ?? error) }); } })()`);
-  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(8)) {
-    const said = await page.evaluate(`window.__r${n} ?? ''`);
-    if (!said) continue;
-    await page.evaluate(`void delete window.__r${n}`);
-    const { value, error } = JSON.parse(said);
-    if (error) throw new Error(error);
-    return value;
-  }
-  throw new Error(`十五秒没答：${code}`);
-}
-/** 在看得见的那个网页里算一句（样张里带着听话的那一段）。 */
-const inside = (code) => run(`__rig.inside(${JSON.stringify(code)})`);
+/** 编辑器手里的那一面（README.md 的 desk），在页里用。 */
+const DESK = 'window.__codaArtifacts.desk';
+let made = 0;
 async function until(what, probe, ms = 10_000) {
   let left = ms;
   let last;
@@ -234,97 +220,132 @@ async function until(what, probe, ms = 10_000) {
 }
 // 连影子树里的一起找（批注的卡片、列表画在里面）。
 const ALL = `((selector) => { const out = []; const walk = (root) => { out.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return out; })`;
-/** 每个看得见的 `selector` 用 `look`（函数的源码）看一眼。 */
-const each = (selector, look = '(node) => node.textContent') => run(`${ALL}(${JSON.stringify(selector)}).filter((one) => one.getClientRects().length > 0).map(${look})`);
-/** `look`（页面里的函数，回答位置）连着四帧一样才算停稳。 */
-const settled = (look) => run(`(async () => { const look = ${look}, until = performance.now() + 10_000; for (let last = null, same = 0; ; ) { const now = look(); if (!now) return null; const seen = JSON.stringify(now); same = seen === last ? same + 1 : 0; if (same >= 3) return now; if (performance.now() > until) throw new Error('10 秒还没停稳'); last = seen; await new Promise((done) => requestAnimationFrame(done)); } })()`);
-/** 点一下（iPhone 上是手指）。坐标是页面的，网页里的也这么点。 */
-const press = async (x, y) => {
-  if (!IOS) await page.act({ type: 'move', x, y });
-  await page.act({ type: 'click', x, y });
-};
-/** 真的点一下 `selector`（文字含 `label` 的那个），先确认停稳了、没被盖住。 */
-async function click(selector, label = '') {
-  const spot = await until(`能点「${label || selector}」`, () => settled(`() => {
-    const node = ${ALL}(${JSON.stringify(selector)}).find((one) => (one.textContent.includes(${JSON.stringify(label)}) || one.getAttribute('aria-label')?.includes(${JSON.stringify(label)})) && one.getClientRects().length > 0);
-    if (!node) return null;
-    node.scrollIntoView({ block: 'nearest' });
-    const { x, y, width, height } = node.getBoundingClientRect();
-    const spot = { x: x + width / 2, y: y + height / 2 };
-    let hit = document.elementFromPoint(spot.x, spot.y);
-    while (hit?.shadowRoot?.elementFromPoint(spot.x, spot.y)) { const inner = hit.shadowRoot.elementFromPoint(spot.x, spot.y); if (inner === hit) break; hit = inner; }
-    if (!node.contains(hit)) throw new Error('被盖住了：' + hit?.outerHTML.slice(0, 120));
-    return spot;
-  }`));
-  await press(spot.x, spot.y);
-}
-/** 网页里 `selector` 的第 `n` 个在页面上的哪里：滚到看得见的地方，停稳了再量。`x`、`y` 是中间。 */
-async function spotOf(selector, n = 0) {
-  await inside(`void document.querySelectorAll(${JSON.stringify(selector)})[${n}].scrollIntoView({ block: 'center', behavior: 'instant' })`);
-  return until(`量「${selector}」`, async () => {
-    const look = async () => JSON.stringify(await inside(`(() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${n}].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`));
-    const [one, two] = [await look(), (await sleep(30), await look())];
-    if (one !== two) return null;
-    const [x, y, w, h] = JSON.parse(two);
-    const place = await run("(() => { const r = document.querySelector('.hp-page').getBoundingClientRect(); return { x: r.x, y: r.y }; })()");
-    return { left: place.x + x, top: place.y + y, width: w, height: h, x: place.x + x + w / 2, y: place.y + y + h / 2 };
-  });
-}
-/** 真的点一下网页里的 `selector`：外框的东西压在上面就报出来。`fx`、`fy` 是点在它的几成处。回答点的位置。 */
-async function touch(selector, n = 0, { fx = 0.5, fy = 0.5 } = {}) {
-  const box = await spotOf(selector, n);
-  const [x, y] = [box.left + box.width * fx, box.top + box.height * fy];
-  const over = await run(`(() => { const hit = document.elementFromPoint(${x}, ${y}); return hit?.closest('.hp-page') ? null : hit?.outerHTML.slice(0, 160) ?? '不在画面里'; })()`);
-  if (over) throw new Error(`网页里的「${selector}」点不到，上面是：${over}`);
-  await press(x, y);
-  return { ...box, x, y };
-}
 
-/** 编辑器手里的那一面（README.md 的 desk），在页里用。 */
-const DESK = 'window.__codaArtifacts.desk';
-const state = () => run(`${DESK}?.page.state() ?? null`);
-/** 网页在跑，画面就是该有的那一份，而且已经画出来了：框刚换到前面、浏览器还没画过它时，手指点下去会落空。 */
-async function running() {
-  const now = await until('网页在跑', async () => { const now = await state(); return now?.how === 'running' && !now.behind && now; }, 20_000);
-  const frames = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 30))))';
-  await inside(frames).catch(() => {}); // 有的网页不带听话的那一段
-  await run(frames);
-  return now;
-}
-const showing = (text) => until('画面换成了这一份', () => run(`${DESK}?.page.shown()?.text === ${JSON.stringify(text)}`)).then(running);
+/** 一个窗口，和对它看、等、动手的办法。 */
+function screen() {
+  const id = String(views.size + 1);
+  const view = {};
+  views.set(id, view);
+  let page = null;
+  let calls = 0;
+  /** 在视图里算一句，可以是异步的（WebKit 那边不会等，所以结果放在页里再来取）。 */
+  async function run(code) {
+    const n = ++calls;
+    await page.evaluate(`void (async () => { try { window.__r${n} = JSON.stringify({ value: await (async () => (${code}))() }); } catch (error) { window.__r${n} = JSON.stringify({ error: String(error?.stack ?? error) }); } })()`);
+    for (const end = Date.now() + 15_000; Date.now() < end; await sleep(8)) {
+      const said = await page.evaluate(`window.__r${n} ?? ''`);
+      if (!said) continue;
+      await page.evaluate(`void delete window.__r${n}`);
+      const { value, error } = JSON.parse(said);
+      if (error) throw new Error(error);
+      return value;
+    }
+    throw new Error(`十五秒没答：${code}`);
+  }
+  /** 在看得见的那个网页里算一句（样张里带着听话的那一段）。 */
+  const inside = (code) => run(`__rig.inside(${JSON.stringify(code)})`);
+  /** 每个看得见的 `selector` 用 `look`（函数的源码）看一眼。 */
+  const each = (selector, look = '(node) => node.textContent') => run(`${ALL}(${JSON.stringify(selector)}).filter((one) => one.getClientRects().length > 0).map(${look})`);
+  /** `look`（页面里的函数，回答位置）连着四帧一样才算停稳。 */
+  const settled = (look) => run(`(async () => { const look = ${look}, until = performance.now() + 10_000; for (let last = null, same = 0; ; ) { const now = look(); if (!now) return null; const seen = JSON.stringify(now); same = seen === last ? same + 1 : 0; if (same >= 3) return now; if (performance.now() > until) throw new Error('10 秒还没停稳'); last = seen; await new Promise((done) => requestAnimationFrame(done)); } })()`);
+  /** 点一下（iPhone 上是手指）。坐标是页面的，网页里的也这么点。 */
+  const press = async (x, y) => {
+    if (!IOS) await page.act({ type: 'move', x, y });
+    await page.act({ type: 'click', x, y });
+  };
+  /** 真的点一下 `selector`（文字含 `label` 的那个），先确认停稳了、没被盖住。 */
+  async function click(selector, label = '') {
+    const spot = await until(`能点「${label || selector}」`, () => settled(`() => {
+      const node = ${ALL}(${JSON.stringify(selector)}).find((one) => (one.textContent.includes(${JSON.stringify(label)}) || one.getAttribute('aria-label')?.includes(${JSON.stringify(label)})) && one.getClientRects().length > 0);
+      if (!node) return null;
+      node.scrollIntoView({ block: 'nearest' });
+      const { x, y, width, height } = node.getBoundingClientRect();
+      const spot = { x: x + width / 2, y: y + height / 2 };
+      let hit = document.elementFromPoint(spot.x, spot.y);
+      while (hit?.shadowRoot?.elementFromPoint(spot.x, spot.y)) { const inner = hit.shadowRoot.elementFromPoint(spot.x, spot.y); if (inner === hit) break; hit = inner; }
+      if (!node.contains(hit)) throw new Error('被盖住了：' + hit?.outerHTML.slice(0, 120));
+      return spot;
+    }`));
+    await press(spot.x, spot.y);
+  }
+  /** 网页里 `selector` 的第 `n` 个在页面上的哪里：滚到看得见的地方，停稳了再量。`x`、`y` 是中间。 */
+  async function spotOf(selector, n = 0) {
+    await inside(`void document.querySelectorAll(${JSON.stringify(selector)})[${n}].scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    return until(`量「${selector}」`, async () => {
+      const look = async () => JSON.stringify(await inside(`(() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${n}].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`));
+      const [one, two] = [await look(), (await sleep(30), await look())];
+      if (one !== two) return null;
+      const [x, y, w, h] = JSON.parse(two);
+      const place = await run("(() => { const r = document.querySelector('.hp-page').getBoundingClientRect(); return { x: r.x, y: r.y }; })()");
+      return { left: place.x + x, top: place.y + y, width: w, height: h, x: place.x + x + w / 2, y: place.y + y + h / 2 };
+    });
+  }
+  /** 真的点一下网页里的 `selector`：外框的东西压在上面就报出来。`fx`、`fy` 是点在它的几成处。回答点的位置。 */
+  async function touch(selector, n = 0, { fx = 0.5, fy = 0.5 } = {}) {
+    const box = await spotOf(selector, n);
+    const [x, y] = [box.left + box.width * fx, box.top + box.height * fy];
+    const over = await run(`(() => { const hit = document.elementFromPoint(${x}, ${y}); return hit?.closest('.hp-page') ? null : hit?.outerHTML.slice(0, 160) ?? '不在画面里'; })()`);
+    if (over) throw new Error(`网页里的「${selector}」点不到，上面是：${over}`);
+    await press(x, y);
+    return { ...box, x, y };
+  }
 
-let made = 0;
-/** 写一份网页，换过去，等它跑起来。回答文件名。`wait: false` 不等。 */
-async function open(text = samplePage(), { name = `page-${++made}.html`, wait = true } = {}) {
-  if (text !== null) await write(name, text);
-  await go(name, { wait });
-  return name;
+  const state = () => run(`${DESK}?.page.state() ?? null`);
+  /** 网页在跑，画面就是该有的那一份，而且已经画出来了：框刚换到前面、浏览器还没画过它时，手指点下去会落空。 */
+  async function running() {
+    const now = await until('网页在跑', async () => { const now = await state(); return now?.how === 'running' && !now.behind && now; }, 20_000);
+    const frames = 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 30))))';
+    await inside(frames).catch(() => {}); // 有的网页不带听话的那一段
+    await run(frames);
+    return now;
+  }
+  const showing = (text) => until('画面换成了这一份', () => run(`${DESK}?.page.shown()?.text === ${JSON.stringify(text)}`)).then(running);
+
+  /** 写一份网页，换过去，等它跑起来。回答文件名。`wait: false` 不等。 */
+  async function open(text = samplePage(), { name = `page-${++made}.html`, wait = true } = {}) {
+    if (text !== null) await write(name, text);
+    await go(name, { wait });
+    return name;
+  }
+  /** 换到一份已经在的文件，和 Coda 客户端一样经桥的 context 事件。 */
+  async function go(name, { wait = true } = {}) {
+    await run(`void __rig.go(${JSON.stringify({ session: SESSION, args: { path: name } })})`);
+    await until(`换到 ${name}`, () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(name)} && Boolean(${DESK})`), 20_000);
+    if (wait) await running();
+  }
+  /** 整页重新打开，直接打开 `name`。 */
+  async function visit(name, { wait = true } = {}) {
+    view.opening = { path: name };
+    if (page) problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
+    await page?.close();
+    page = await browser.open(`${origin}/?view=${id}`);
+    await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK})`), 60_000);
+    if (wait) await running();
+  }
+  const shot = async (name) => {
+    const path = join(SHOTS, `${name}.png`);
+    await writeFile(path, await page.shot());
+    return path;
+  };
+  async function close() {
+    problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
+    await page.close();
+  }
+  return {
+    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, close, act: (what) => page.act(what),
+    key: (key) => page.act({ type: 'key', key }), type: (text) => page.act({ type: 'text', text }),
+  };
 }
-/** 换到一份已经在的文件，和 Coda 客户端一样经桥的 context 事件。 */
-async function go(name, { wait = true } = {}) {
-  await run(`void __rig.go(${JSON.stringify({ session: SESSION, args: { path: name } })})`);
-  await until(`换到 ${name}`, () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(name)} && Boolean(${DESK})`), 20_000);
-  if (wait) await running();
-}
-/** 整页重新打开，直接打开 `name`。 */
-async function visit(name, { wait = true } = {}) {
-  opening = { path: name };
-  if (page) problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
-  await page?.close();
-  page = await browser.open(`${origin}/`);
-  await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK})`), 60_000);
-  if (wait) await running();
-}
-const shot = async (name) => {
-  const path = join(SHOTS, `${name}.png`);
-  await writeFile(path, await page.shot());
-  return path;
-};
 
 const h = {
-  IOS, WEBKIT, width, height, DESK, sleep, until, run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, act: (what) => page.act(what),
-  key: (key) => page.act({ type: 'key', key }), type: (text) => page.act({ type: 'text', text }),
+  IOS, WEBKIT, width, height, DESK, sleep, until, ...screen(),
   at, disk, write, agent, tool, artifact, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer,
+  /** 再开一个窗口，打开 `name`。用完 close()。 */
+  second: WEBKIT ? null : async (name) => {
+    const other = screen();
+    await other.visit(name);
+    return { ...h, ...other };
+  },
 };
 
 /* ---- 跑 ---- */
@@ -356,7 +377,7 @@ try {
   const wanted = all.filter(({ id }) => !ONLY || ONLY.some((one) => id.startsWith(one)));
   console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
   await write('first.html', samplePage());
-  await visit('first.html');
+  await h.visit('first.html');
   for (const { id, title, run: walk } of wanted) {
     const began = Date.now();
     try {
@@ -365,12 +386,12 @@ try {
     } catch (error) {
       failed += 1;
       console.log(`✗ ${id}  ${title}\n    ${String(error.stack ?? error).split('\n').slice(0, 12).join('\n    ')}`);
-      await shot(`failed-${id}`).catch(() => {});
+      await h.shot(`failed-${id}`).catch(() => {});
     }
     net.held?.release?.();
     Object.assign(net, { offline: false, held: null, lose: null, frames: 'yes', before: async () => null });
   }
-  problems.push(...page.problems, ...(await run('__rig.errors')));
+  await h.close();
   // 断线、没有回答时浏览器自己会记一条载入失败，不算。
   const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Load failed|allow-same-origin/.test(one));
   if (real.length > 0) {

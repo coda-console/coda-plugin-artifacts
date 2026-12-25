@@ -8,7 +8,7 @@ import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import type { Desk } from '../desk.ts';
 import { connectStatus } from '../status.ts';
 import { connectTune } from '../tune.tsx';
-import { connectVersions } from '../versions.ts';
+import { connectVersions, type Versions } from '../versions.ts';
 import { bottomBar, type LaterChrome } from './bottom.ts';
 import { connectPoint } from './point.ts';
 import { connectTalk } from './talk.tsx';
@@ -16,7 +16,7 @@ import { connectTalk } from './talk.tsx';
 export interface PageChrome {
   /** 文件叫什么，给框当标题。 */
   title(): string;
-  connect(desk: Desk): void;
+  connect(desk: Desk, versions: Versions): void;
   destroy(): void;
 }
 
@@ -28,7 +28,7 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
   let stops: (() => void)[] = [];
   return {
     title: () => file.get().name,
-    connect(desk) {
+    connect(desk, versions) {
       if (trace) trace.desk = desk;
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
@@ -36,7 +36,7 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         connectPoint(bar, desk),
         connectTalk(halves.talk, desk),
         connectTune(halves.tune, desk),
-        connectVersions(chrome, desk),
+        connectVersions(chrome, desk, versions),
         connectStatus(chrome, desk),
         // 网页里按了一下、滑了一段：外框自己看不见，转告它。
         desk.page.on('heard', ({ message }) => {

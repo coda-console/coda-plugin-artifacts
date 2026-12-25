@@ -66,5 +66,41 @@ export function steps(h) {
         await h.visit('first.html');
       },
     },
+    {
+      id: 'second', title: '两个窗口开着同一份：一边改了，两边都跟着变，各点各的',
+      async run() {
+        if (!h.second) return '系统的 WebKit 那个小程序一次只开一页，跳过';
+        const text = h.samplePage();
+        const name = await h.open(text);
+        const other = await h.second(name);
+        try {
+          await other.touch('#cta');
+          await until('那一边点到了', async () => (await other.inside("document.getElementById('cta').textContent")) === '已经报名');
+          assert.equal(await inside("document.getElementById('cta').textContent"), '立即报名');
+          await h.agent(name, '周末去露营', '这个周末去露营');
+          for (const one of [h, other]) {
+            await one.showing(text.replace('周末去露营', '这个周末去露营'));
+            assert.equal(await one.inside("document.querySelector('h1').textContent"), '这个周末去露营');
+          }
+        } finally {
+          await other.close();
+        }
+      },
+    },
+    {
+      id: 'places', title: '那块地方变了大小、挪了：选中的那一处按新的位置再告诉一次',
+      async run() {
+        await h.open();
+        const placeOf = (rect) => run(`(() => { const r = document.querySelector('.hp-page').getBoundingClientRect(); return [r.x, r.y]; })()`).then(([x, y]) => [rect.x - x, rect.y - y].map(Math.round));
+        await run(`void (window.__seen = [], window.__off = ${DESK}.page.on('selected', (rect) => window.__seen.push(rect)), ${DESK}.page.select((shown) => ({ n: [...shown.text.slice(0, shown.text.indexOf('<h1')).matchAll(/<[a-z][^>]*>/g)].length })))`);
+        const first = await until('说了在哪', () => run('window.__seen.at(-1) ?? null'));
+        const [x, y] = await placeOf(first);
+        await run("void (document.querySelector('.hp-page').style.width = '360px')");
+        const next = await until('按新的位置再说', () => run(`(() => { const one = window.__seen.at(-1); return one && Math.abs(one.x - ${first.x}) > 1 ? one : null; })()`));
+        assert.deepEqual(await placeOf(next), [x, y], '在网页里没动');
+        assert.deepEqual(await run(`${DESK}.page.selected()`), next);
+        await run("void (window.__off(), document.querySelector('.hp-page').style.width = '')");
+      },
+    },
   ];
 }
