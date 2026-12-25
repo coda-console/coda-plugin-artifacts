@@ -99,7 +99,7 @@
 **旧单子上划掉的**
 - ~~人整份写回怎么合并~~：写的时候带 `ifMatch`，对不上视图自己三方合并（[plan-markdown.md](plan-markdown.md) 第 1 节）。
 - ~~批注锚怎么跟着改动走~~：按引文和前后文找，拿不准就脱锚（`lib/text/anchor.mjs`）。
-- ~~文件大小上限、非 UTF-8~~：超过 2 MB 或不是 UTF-8 的不打开（`lib/formats/text-file.mjs`，Markdown 和网页共用）。
+- ~~文件大小上限、非 UTF-8~~：Markdown 超过 2 MB、网页超过 8 MB，或不是 UTF-8 的不打开（`lib/formats/text-file.mjs`）。
 
 ## 5. 真机试验：查看器、投递、子框（还没有结果）
 

@@ -16,10 +16,15 @@
 //   链上任何一环不在、读不懂、成了环，或对不上哈希，都按「内容读不了」（bad_file）处理。套差异的做法在这里，不在格式里：
 //   以后格式换了算差异的办法，已经存下的照样读得出来。
 //   隔一段存一份全文：链长超过 MAX_CHAIN，或链上的差异加起来超过了全文的大小，或这一次的差异超过全文的一半，就存全文。
+// - 切块：格式给了 splitText 时，大段内容切成块（pieces.mjs），块和别的 blob 一样按哈希存，同样的块只有一份。
+//   全文存成清单 blobs/<sha256>.parts（{ parts: [<块的 sha256>, …] }）；差异里插进来的一大段，insert 的位置放 { parts: […] }。
+//   清单的名字同样是接起来的全文的哈希。块永远存成整份的文件，不存成差异、不再切：读一份清单只读它写着的那几个文件。
+//   先写块再写清单。没给的格式写出来的和以前一模一样；读的一方三种写法都认，不看格式。
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { fileDir, sha256, writeAtomic } from './files.mjs';
+import { SPLIT_CHARS, pieces } from './pieces.mjs';
 
 /** 存进 blob 的字符串至少多少字节（UTF-8）。 */
 export const BLOB_BYTES = 4096;
@@ -30,9 +35,12 @@ const resolved = new Map(); // sha256 → { content, bytes }（内容按哈希�
 let resolvedBytes = 0;
 /** 一份全文之后最多接多少份差异：读一版最多读这么多个小文件；一个环节坏了最多连累这么多个版本。 */
 export const MAX_CHAIN = 200;
+const FULL = '';
 const DELTA = '.delta';
+const PARTS = '.parts';
+const AT_ONCE = 16; // 同时读、写几块
 const KEEP_LINKS = 4096;
-const links = new Map(); // blob 的路径 → { delta, depth, weight }：本进程写过或核对过的，接着它写差异、再次引用它时不用重读整条链
+const links = new Map(); // blob 的路径 → { kind（FULL、DELTA、PARTS）, depth, weight }：本进程写过或核对过的，接着它写差异、再次引用它时不用重读整条链
 
 function remember(path, link) {
   links.delete(path);
@@ -107,6 +115,13 @@ export function decode(value) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item)]));
 }
 
+// 几件事一起做，同时最多 AT_ONCE 件；结果按原来的先后。
+async function each(list, task) {
+  const out = [];
+  for (let at = 0; at < list.length; at += AT_ONCE) out.push(...await Promise.all(list.slice(at, at + AT_ONCE).map(task)));
+  return out;
+}
+
 // 留下刚解开的 blob；超过条数或总字节上限就从最久没用的开始丢。单个就超过字节上限的不留。
 function keep(hash, content) {
   const bytes = Buffer.byteLength(content);
@@ -144,6 +159,44 @@ export function blobStore(state, id) {
     return delta;
   }
 
+  // 清单写着的几块接起来。块的内容不在这里核对：接成的全文最后总要对它自己的哈希。
+  async function joined(list) {
+    if (!Array.isArray(list) || !list.every((one) => typeof one === 'string' && HASH.test(one))) throw new Error('块的清单写法不对');
+    const read = async (one) => {
+      const content = await readFile(pathOf(one), 'utf8').catch(absent);
+      if (content === null) throw new Error(`它的一块 blobs/${one} 不在了`);
+      return content;
+    };
+    return (await each(list, read)).join('');
+  }
+
+  // 整份存着的内容（一个文件，或一份清单）；都不在回答 null。
+  async function readWhole(hash) {
+    const full = await readFile(pathOf(hash), 'utf8').catch(absent);
+    if (full !== null) return full;
+    const raw = await readFile(pathOf(hash) + PARTS, 'utf8').catch(absent);
+    return raw === null ? null : joined(JSON.parse(raw)?.parts);
+  }
+
+  // 差异里的大段换回原文。
+  const readSplices = (splices) => each(splices, async (one) => (isObject(one?.[2]) ? [one[0], one[1], await joined(one[2].parts)] : one));
+
+  // 切成块存下，回答清单；只有一块的回答 null（不值得切）。
+  async function putPieces(text) {
+    const list = pieces(text);
+    if (list.length < 2) return null;
+    return putAll(list);
+  }
+  async function putAll(list) {
+    const hashes = list.map(sha256);
+    await each([...new Map(hashes.map((hash, k) => [hash, list[k]]))], async ([hash, piece]) => {
+      if (!(await intact(hash, Buffer.byteLength(piece)))) await writeAtomic(pathOf(hash), piece);
+    });
+    return hashes;
+  }
+  // 整份的文件在，长度和哈希都对得上。
+  const intact = async (hash, bytes) => (await sizeOf(pathOf(hash))) === bytes && sha256(await readFile(pathOf(hash))) === hash;
+
   // 从盘上还原出哈希是 `hash` 的全文并核对；`cached` 时链上碰到缓存里有的就从它接着往上套。
   async function materialize(hash, cached) {
     const steps = [];
@@ -159,19 +212,19 @@ export function blobStore(state, id) {
       }
       let delta;
       try {
-        const full = await readFile(pathOf(at), 'utf8').catch(absent);
-        if (full !== null) {
-          content = full;
+        const whole = await readWhole(at);
+        if (whole !== null) {
+          content = whole;
           break;
         }
         delta = await readDelta(at);
+        if (delta) steps.push(await readSplices(delta.splices));
       } catch (error) {
         throw broken(hash, `${through()}读不了：${error.message}`);
       }
       if (delta === null) throw broken(hash, `${through()}不在了`);
       if (seen.has(at)) throw broken(hash, '的差异链成了环');
       seen.add(at);
-      steps.push(delta.splices);
       at = delta.base;
     }
     try {
@@ -183,20 +236,23 @@ export function blobStore(state, id) {
     return content;
   }
 
-  // 盘上现有的 `hash`：能接着它写差异就回答 { delta, depth, weight }（全文是深度 0），不在或坏了回答 null。
+  // 盘上现有的 `hash`：能接着它写差异就回答 { kind, depth, weight }（全文是深度 0），不在或坏了回答 null。
   async function linkOf(hash) {
     const path = pathOf(hash);
     const known = links.get(path);
-    if (known && (await sizeOf(known.delta ? path + DELTA : path)) !== null) return known;
+    if (known && (await sizeOf(path + known.kind)) !== null) return known;
     const full = await readFile(path).catch(absent);
     let link = null;
     if (full !== null) {
-      if (sha256(full) === hash) link = { delta: false, depth: 0, weight: 0 };
+      if (sha256(full) === hash) link = { kind: FULL, depth: 0, weight: 0 };
     } else {
       try {
         await materialize(hash, false);
-        const { depth, weight } = await readDelta(hash);
-        if (Number.isInteger(depth) && Number.isInteger(weight)) link = { delta: true, depth, weight };
+        if ((await sizeOf(path + PARTS)) !== null) link = { kind: PARTS, depth: 0, weight: 0 };
+        else {
+          const { depth, weight } = await readDelta(hash);
+          if (Number.isInteger(depth) && Number.isInteger(weight)) link = { kind: DELTA, depth, weight };
+        }
       } catch {
         // 坏了：当作没有
       }
@@ -206,7 +262,7 @@ export function blobStore(state, id) {
   }
 
   // `content` 存成接在 `base` 后面的差异。不值得、或 base 用不了、或差异套不回原样（diff 算错）回答 false：调用方存全文。
-  async function putDelta(content, hash, bytes, { base, diff }) {
+  async function putDelta(content, hash, bytes, { base, diff }, split) {
     let before;
     let from = base;
     if (typeof base === 'string') {
@@ -233,13 +289,15 @@ export function blobStore(state, id) {
     const patch = Buffer.byteLength(JSON.stringify(splices)) + 128; // 128：文件里除 splices 之外的那些
     const weight = link.weight + patch;
     if (patch > bytes / 2 || weight > bytes) return false;
-    await writeAtomic(pathOf(hash) + DELTA, JSON.stringify({ base: from, depth, weight, splices }));
-    remember(pathOf(hash), { delta: true, depth, weight });
+    // 链长、链上合计照插进来的字数算，不管切没切块：读一版要读的就是这么多。
+    const stored = split ? await each(splices, async ([start, end, insert]) => [start, end, insert.length < SPLIT_CHARS || !insert.isWellFormed() ? insert : { parts: await putAll(pieces(insert)) }]) : splices;
+    await writeAtomic(pathOf(hash) + DELTA, JSON.stringify({ base: from, depth, weight, splices: stored }));
+    remember(pathOf(hash), { kind: DELTA, depth, weight });
     return true;
   }
 
-  // 让盘上有哈希是 `hash` 的内容。`from`：{ base（改之前的那一份）, diff }，给了就试着存差异。
-  async function put(text, hash, from) {
+  // 让盘上有哈希是 `hash` 的内容。`from`：{ base（改之前的那一份）, diff }，给了就试着存差异；`split`：大段切成块存。
+  async function put(text, hash, from, split) {
     const path = pathOf(hash);
     const bytes = Buffer.byteLength(text);
     const size = await sizeOf(path);
@@ -248,18 +306,19 @@ export function blobStore(state, id) {
       if (size === bytes && sha256(await readFile(path)) === hash) return;
       await writeAtomic(path, text);
       keep(hash, text);
-      remember(path, { delta: false, depth: 0, weight: 0 });
+      remember(path, { kind: FULL, depth: 0, weight: 0 });
       return;
     }
     let repair = links.has(path); // 之前有、现在两种写法都没了或坏了：只能补全文（接差异可能接到依赖它自己的链上）
-    if ((await sizeOf(path + DELTA)) !== null) {
+    if ((await sizeOf(path + DELTA)) !== null || (await sizeOf(path + PARTS)) !== null) {
       if (await linkOf(hash)) return;
       repair = true;
     }
     await mkdir(dir, { recursive: true });
-    if (!repair && from && await putDelta(text, hash, bytes, from)) return;
-    await writeAtomic(path, text);
-    remember(path, { delta: false, depth: 0, weight: 0 });
+    if (!repair && from && await putDelta(text, hash, bytes, from, split)) return;
+    const parts = split && text.length >= SPLIT_CHARS ? await putPieces(text) : null;
+    await (parts ? writeAtomic(path + PARTS, JSON.stringify({ parts })) : writeAtomic(path, text));
+    remember(path, { kind: parts ? PARTS : FULL, depth: 0, weight: 0 });
   }
 
   async function text(ref) {
@@ -278,15 +337,15 @@ export function blobStore(state, id) {
   return {
     /**
      * 原样的值或内存里的样子 → 落盘的值；里面要引用的 blob 都写完才回答，写不了就抛出。
-     * `deltas`：{ like, diff }。`like` 和 value 结构对应，同一位置上是改之前的内容；`diff(before, after)` 是格式给的差异（见 applySplices）。
-     * 给了就把改过的大字符串存成差异。
+     * `how`（可选）：`diff(before, after)` 是格式给的差异（见 applySplices），`like` 和 value 结构对应，同一位置上是改之前的内容，
+     * 两样都给就把改过的大字符串存成差异；`split` 为真时大段切成块存。
      */
-    async encode(value, deltas) {
+    async encode(value, { like, diff, split = false } = {}) {
       const pending = [];
       const encoded = transform(value, {
         big: (content, hash, base) => {
-          const usable = deltas && (typeof base === 'string' || base instanceof BlobRef);
-          pending.push([content, hash, usable ? { base, diff: deltas.diff } : undefined]);
+          const usable = diff && (typeof base === 'string' || base instanceof BlobRef);
+          pending.push([content, hash, usable ? { base, diff } : undefined]);
           return { $blob: hash };
         },
         ref: (one) => {
@@ -294,9 +353,9 @@ export function blobStore(state, id) {
           return { $blob: one.hash };
         },
         escape: true,
-      }, deltas?.like);
+      }, like);
       // 按先后：同一个值里改之前的那一份排在改之后的前面（版本记录的行是 before 在前），写差异时它已经在盘上。
-      for (const [content, hash, from] of pending) await put(content, hash, from);
+      for (const [content, hash, from] of pending) await put(content, hash, from, split);
       return encoded;
     },
     /** 内存里的样子 → 原样的值：读 blob、核对哈希；不在或对不上抛 bad_file（写明是哪个 blob）。 */

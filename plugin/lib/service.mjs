@@ -46,9 +46,9 @@ export const json = (value, status = 200) => new Response(JSON.stringify(value),
 
 export function failure(error) {
   if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error) } }, 500);
-  const { code, message, paths, current } = error;
+  const { code, message, paths, current, tooLarge } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
-  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}) } }, ERRORS[code]?.http ?? 500);
+  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}), ...(tooLarge ? { tooLarge } : {}) } }, ERRORS[code]?.http ?? 500);
 }
 
 export async function readBody(request) {

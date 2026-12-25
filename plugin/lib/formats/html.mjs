@@ -4,13 +4,21 @@
 // 批注的 location：{ text, element }，见 html/anchor.mjs；只有 text 的（选中的地方不在任何元素里）和文档一样，按一段文字算。
 import { flat, headings, lineOf, pageOf } from '../html/page.mjs';
 import { anchorAround, findAnchor, followAnchor, isElementAnchor } from '../html/anchor.mjs';
+import { heavy } from '../html/folds.mjs';
+import { BufferError } from '../errors.mjs';
 import { TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor } from '../text/anchor.mjs';
+import { FOLDED, folded, foldsOf } from '../text/folds.mjs';
 import { oneLine } from '../text.mjs';
 import { TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
 
 const FILE = '网页';
-const plain = textMembers({ headings, file: FILE, tooBig: '。只想看它的话，用 Coda 自带的预览' });
+/** 网页常把图片、字体、脚本库整个写在里面，比文档大得多。 */
+export const MAX_PAGE_BYTES = 8 * 1024 * 1024;
+const mb = (bytes) => (Math.ceil((bytes / 1024 ** 2) * 10) / 10).toFixed(1).replace(/\.0$/, '');
+/** 太大没打开：码还是 bad_file（文件读不了），另带 tooLarge：现在多大、最多多大（字节），外壳凭它和「文件坏了」分开。 */
+const tooLarge = (bytes) => new BufferError('bad_file', `这个网页有 ${mb(bytes)} MB，最大 ${mb(MAX_PAGE_BYTES)} MB，没有打开。只想看它的话，用 Coda 自带的预览`, { tooLarge: { bytes, max: MAX_PAGE_BYTES } });
+const plain = textMembers({ headings, file: FILE, maxBytes: MAX_PAGE_BYTES, tooLarge });
 
 const said = (words) => (words ? `「${oneLine(words, 60)}」` : '');
 const tagOf = (text, one) => `\`${oneLine(text.slice(one.start, one.tagEnd), 80)}\``;
@@ -54,6 +62,14 @@ export const htmlFormat = Object.freeze({
   extensions: ['.html', '.htm'],
   labels: { file: FILE, entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...plain,
+  splitText: true,
+  folds: heavy,
+  versionForAgent(documents, how) {
+    const text = body(documents);
+    if (!how.full || text === null) return plain.versionForAgent(documents, how);
+    const folds = foldsOf(text, heavy);
+    return { text: folded(text, folds), ...(folds.length > 0 ? { folded: FOLDED } : {}) };
+  },
   /** 整个文件就是一份网页（pages.mjs）。 */
   page: { path: (card) => (card === undefined ? TEXT_PATH : null), text: textOf },
 

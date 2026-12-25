@@ -6,6 +6,7 @@
 // - 两种写法都是改已有内容：这个会话要把整份读过一遍（分段的接着读到底），并核对整份依据（docs/runtime.md 第 3 节）。读过或写成之后别人改过，
 //   回 stale、不写；没有依据记录（没读到底过，或记录丢了）也回 stale（basis 为 null）、不写。别人没改过就不用再读。
 // - 整份重写另要每一行都看到过（有一行太长读不出来的不算）；不够就不写，说清是哪几行。
+// - 格式说了哪几段折起来的（folds，网页的内嵌图片、脚本库）：读的时候换成占位，算看过；写的时候换回原文，换不回的整批不写（text/folds.mjs）。
 // - 写进缓冲层时总带现在的 hash 作 ifMatch：同一会话同时的另一次调用让内容变了（自己的版本不算别人改过），就照新的内容重来。
 // - 带操作编号重交：回答原来的结果（指纹按入参算，写出的整份每次不同）。
 // - 这批改动碰到别的批注锚着的文字不拒绝，在结果里列出（touchedAnchors）；处理自己这一条批注时，它的锚跟到新文字上。
@@ -20,8 +21,9 @@ import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
 import { follow, isAnchor, locate, realign, touches } from './text/anchor.mjs';
-import { bare, dominantEol, lines } from './text/diff.mjs';
+import { bare, dominantEol, lines, offsets } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
+import { FOLDED, folded, foldsOf, unfold } from './text/folds.mjs';
 import { cut, oneLine } from './text.mjs';
 
 export { TEXT_KIND };
@@ -30,7 +32,7 @@ const READ_LINES = 2000;
 const READ_CHARS = 60_000;
 const MAX_PAGED = 200; // 同时记着几个没读全的分段读
 const ATTEMPTS = 3;
-const LOOK_BACK = 20; // 找以前的换行写法时最多往回看几个版本
+const LOOK_BACK = 20; // 找以前的换行写法、占位的原文时最多往回看几个版本
 const UNREADABLE = { missing: 'not_found', bad_file: 'bad_file', read_failed: 'unavailable', outside_workspace: 'outside_workspace' };
 
 // 入参的长度、条数、行号范围由下面的函数核对，声明里不重复写（工具定义算字节）。
@@ -77,16 +79,26 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 const invalid = (message) => new BufferError('invalid', message);
 
 // 带行号的一段：最多 READ_LINES 行、READ_CHARS 字，给不完时说下一段从哪读。
-function numbered(text, from = 1, to = undefined) {
+// `find`：哪几段折起来。折起来的一段跨了几行，这几行给成一行，行号是头一行的；从它中间的行读起，这一段就不折，给原文。
+function numbered(text, from = 1, to = undefined, find = undefined) {
   if (!Number.isInteger(from) || from < 1 || (to !== undefined && (!Number.isInteger(to) || to < from))) throw invalid('from、to 是行号（从 1 起），to 不小于 from');
-  const all = lines(text).map(bare);
+  const all = lines(text);
   const end = Math.min(to ?? all.length, all.length);
+  const starts = offsets(all);
+  const inside = starts[from - 1] ?? text.length;
+  const folds = foldsOf(text, find);
+  let next = folds.findIndex((one) => one.start >= inside);
+  if (next < 0) next = folds.length;
+  let some = false;
   const out = [];
   const long = []; // 太长、只给了开头的行号
   let chars = 0;
   let last = from - 1;
-  for (let n = from; n <= end && out.length < READ_LINES; n += 1) {
-    let row = all[n - 1];
+  for (let n = from; n <= end && out.length < READ_LINES; n = last + 1) {
+    let stop = n; // 这一行连同折起来的，到第几行为止
+    const first = next;
+    for (; next < folds.length && folds[next].start < starts[stop]; next += 1) while (stop < all.length && starts[stop] <= folds[next].end) stop += 1;
+    let row = bare(folded(text, folds.slice(first, next), starts[n - 1], starts[stop]));
     if (row.length > READ_CHARS) {
       row = `${cut(row, READ_CHARS)}…（这一行太长，截断了）`;
       long.push(n);
@@ -94,9 +106,10 @@ function numbered(text, from = 1, to = undefined) {
     if (out.length > 0 && chars + row.length > READ_CHARS) break;
     chars += row.length;
     out.push(`${n}\t${row}`);
-    last = n;
+    some ||= next > first;
+    last = stop;
   }
-  return { part: { totalLines: all.length, from, to: last, text: out.join('\n'), ...(long.length > 0 || last < end ? { truncated: true, ...(last < end ? { next: last + 1 } : {}) } : {}) }, long };
+  return { part: { totalLines: all.length, from, to: last, text: out.join('\n'), ...(long.length > 0 || last < end ? { truncated: true, ...(last < end ? { next: last + 1 } : {}) } : {}), ...(some ? { folded: FOLDED } : {}) }, long };
 }
 
 // 读过的几段（按起始行排好）之外，1～total 里还有哪些行没读：[[起, 止]…]。
@@ -163,13 +176,17 @@ export function createTextTools({ host, buffer, comments }) {
     return { text: doc?.data.text ?? '', hash: doc?.sha256 ?? null, version, problem };
   };
 
+  // 最近几个版本的文字，从新到旧。
+  async function* earlier({ id, path }) {
+    const history = await readHistory(state, id, formatOf(path));
+    for (const { v } of history.versions.slice(-LOOK_BACK).reverse()) yield (await documentAt(state, id, v, TEXT_PATH, history))?.text ?? '';
+  }
   // 现在的文字里一个换行也没有（删到只剩一行）时，新写的行用这份文件以前的换行写法：往回找最近一个有换行的版本。
-  async function usualEol({ id, path }, text) {
+  async function usualEol(meta, text) {
     if (dominantEol(text) !== null) return undefined;
     try {
-      const history = await readHistory(state, id, formatOf(path));
-      for (const { v } of history.versions.slice(-LOOK_BACK).reverse()) {
-        const eol = dominantEol((await documentAt(state, id, v, TEXT_PATH, history))?.text ?? '');
+      for await (const old of earlier(meta)) {
+        const eol = dominantEol(old);
         if (eol !== null) return eol;
       }
     } catch (error) {
@@ -256,7 +273,7 @@ export function createTextTools({ host, buffer, comments }) {
     async read(input, session) {
       const meta = await open(input, session);
       const { text, hash, version, problem } = await current(meta.id);
-      const { part, long } = numbered(text, input.from, input.to);
+      const { part, long } = numbered(text, input.from, input.to, formatOf(meta.path).folds);
       // 各段读全了就记依据；还要每一行都读得出来，才算看全过（整份重写用）。
       // 读到末尾却有读不出来的行：依据前进到了这一版，以前的「看全过」对它不算数了。两样一笔记下。
       const { all, whole } = readPart(keyOf(meta.id, session), version, part, long);
@@ -341,7 +358,9 @@ export function createTextTools({ host, buffer, comments }) {
         if (unseen) return refuse(hash, notSeen(keyOf(meta.id, session), version, text, since));
         if (content !== undefined && input.hash !== hash) return refuse(hash, '文件和你读到的不一样，整份没写。重新读，在现在的内容上改。');
         const usual = await usualEol(meta, text);
-        const next = content !== undefined ? rewrite(text, content, usual) : applyEdits(text, edits, usual);
+        const { texts, missing } = await unfold(content !== undefined ? [content] : edits.flatMap((one) => [one.old, one.new]), text, formatOf(meta.path).folds, () => earlier(meta));
+        if (missing) return refuse(hash, `整批没写。「${missing}」是读的时候给的占位，换不回原文：照读到的一字不差地带着，或不要带它。`);
+        const next = content !== undefined ? rewrite(text, texts[0], usual) : applyEdits(text, edits.map((one, k) => ({ old: texts[2 * k], new: texts[2 * k + 1] })), usual);
         if (next.failures) return refuse(hash, `整批没写。${next.failures.map(describeFailure).join('；')}。`, { failures: next.failures });
         if (next.text === text) return refuse(hash, '改完和现在一样，没有写。');
         // 批注账读不了时照常写（和白板一样），只是没有锚可处理。

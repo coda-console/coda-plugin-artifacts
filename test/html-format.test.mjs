@@ -54,7 +54,7 @@ test('标题：认 <title> 和 <h1>～<h6>；注释、脚本、样式、模板�
 });
 
 test('读字节：太大的不打开，说清去哪看；BOM、CRLF、没配好的标签写回一字不差；不是 UTF-8 的拒绝', () => {
-  assert.throws(() => htmlFormat.parse('x'.repeat(2 * 1024 * 1024 + 1)), (error) => error.code === 'bad_file' && /超过 2048 KB，没有打开。.*Coda 自带的预览/.test(error.message));
+  assert.throws(() => htmlFormat.parse('x'.repeat(8 * 1024 * 1024 + 1)), (error) => error.code === 'bad_file' && /这个网页有 8.1 MB，最大 8 MB，没有打开。.*Coda 自带的预览/.test(error.message));
   for (const text of ['\uFEFF<p>a\r\n<b>b</p>c</b>\r\n', '', '没有标签', '<div><div>']) {
     const { documents, context } = htmlFormat.parse(text);
     assert.equal(htmlFormat.serialize(documents, context), text);

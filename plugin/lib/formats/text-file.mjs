@@ -15,7 +15,7 @@ import { splices } from '../text/splices.mjs';
 import { cut, oneLine } from '../text.mjs';
 
 export const TEXT_PATH = 'text/body';
-/** 整份文件最多多少字节（UTF-8）。每个版本按内容哈希存一整份，再大就不划算了。 */
+/** 整份文件最多多少字节（UTF-8）。每个版本按内容哈希存一整份，再大就不划算了。格式可以自己另定（maxBytes）。 */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 const NOTE_LINES = 400; // 一个版本的记录里最多记多少行的指纹，超过只记个数
@@ -97,12 +97,15 @@ function where(text, anchor) {
 
 /**
  * 整份文字的格式共用的成员。`headings(text)` → { at: [每一行属于哪个标题，没有为 -1], titles: [{ line, level, text }] }；
- * `file`：这种文件叫什么（labels.file）；`tooBig`：文件太大没打开时，报错后面接的一句（去哪看）。
+ * `file`：这种文件叫什么（labels.file）；`maxBytes`：最多多少字节；`tooLarge(bytes)`：文件太大没打开时抛的错误。
  */
-export const textMembers = ({ headings, file, tooBig = '' }) => ({
+export const textMembers = ({
+  headings, file, maxBytes = MAX_FILE_BYTES,
+  tooLarge = (bytes) => new BufferError('bad_file', `这个文件有 ${Math.ceil(bytes / 1024)} KB，超过 ${maxBytes / 1024} KB，没有打开`),
+}) => ({
   wholeText: true, // 助手用 text@1 读写它（text-tools.mjs）
   // documentBytes 按 { text } 的 JSON 算：控制字符转义后最多长 6 倍。文字本身的上限在 validate、parse 里。
-  limits: { entities: 1, documentBytes: 6 * MAX_FILE_BYTES + 64 },
+  limits: { entities: 1, documentBytes: 6 * maxBytes + 64 },
   isPath: (path) => path === TEXT_PATH,
   isPersisted: (path) => path === TEXT_PATH,
   partialReads: true, // 写到一半的文件也是合法的文字：缓冲层要等它静下来才敢认（buffer.mjs）
@@ -124,7 +127,7 @@ export const textMembers = ({ headings, file, tooBig = '' }) => ({
     const content = text.slice(boms);
     // 和 validate 量同一样东西（不算 BOM）：正好卡在上限的文件，写回之后还要能读回来。
     const bytes = Buffer.byteLength(content);
-    if (bytes > MAX_FILE_BYTES) throw new BufferError('bad_file', `这个文件有 ${Math.ceil(bytes / 1024)} KB，超过 ${MAX_FILE_BYTES / 1024} KB，没有打开${tooBig}`);
+    if (bytes > maxBytes) throw tooLarge(bytes);
     return { documents: new Map([[TEXT_PATH, { text: content }]]), context: { boms } };
   },
   serialize: (documents, context) => BOM.repeat(context?.boms ?? 0) + (body(documents) ?? ''),
@@ -134,7 +137,7 @@ export const textMembers = ({ headings, file, tooBig = '' }) => ({
     if (!data.text.isWellFormed()) return `${path}：文字里有不成对的代理字符，写进文件会变样`;
     // 已经超了的（外部改动合进来超限，写回停着），不变大的改动收下：不然要一次删到上限以内才删得动。
     const bytes = Buffer.byteLength(data.text);
-    if (bytes > MAX_FILE_BYTES && !(typeof before?.text === 'string' && bytes <= Buffer.byteLength(before.text))) return `${file}超过 ${MAX_FILE_BYTES / 1024 ** 2} MB`;
+    if (bytes > maxBytes && !(typeof before?.text === 'string' && bytes <= Buffer.byteLength(before.text))) return `${file}超过 ${maxBytes / 1024 ** 2} MB`;
     return undefined;
   },
   // 写进来的文字开头带 BOM：文件原来的 BOM 已经记在 context 里，这里去掉新带进来的，内存和写出再读回的一致。

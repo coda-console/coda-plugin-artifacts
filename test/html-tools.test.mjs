@@ -72,7 +72,7 @@ test('读、改、报结果、看版本：和文档一样的工具，按路径�
 });
 
 test('一行超过 6 万字的网页：读到末尾后局部替换写得成，整份重写不收', async (t) => {
-  const env = await start(t, `<h1>图</h1>\n<img src="data:image/png;base64,${'A'.repeat(70_000)}">\n<p>说明</p>\n`);
+  const env = await start(t, `<h1>图</h1>\n<img alt="${'长 '.repeat(35_000)}">\n<p>说明</p>\n`);
   assert.equal((await env.read()).next, 2);
   const second = await env.read({ from: 2 });
   assert.deepEqual([second.next, /这一行太长，截断了/.test(second.text)], [3, true]);

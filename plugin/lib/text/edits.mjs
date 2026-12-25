@@ -14,17 +14,21 @@ const normalized = (text) => text.replace(/\r\n/g, '\n');
 
 // 把文字里的 \r\n 当 \n 看：回答看到的样子和「看到的第几个字 → 原文第几个字」。
 function unify(text) {
-  let view = '';
-  const at = [];
-  for (let i = 0; i < text.length; i += 1) {
-    at.push(i);
-    if (text[i] === '\r' && text[i + 1] === '\n') {
-      view += '\n';
-      i += 1;
-    } else view += text[i];
-  }
-  at.push(text.length);
-  return { view, at };
+  const joints = []; // 每个 \r\n 在 view 里的位置
+  for (let i = text.indexOf('\r\n'); i >= 0; i = text.indexOf('\r\n', i + 2)) joints.push(i - joints.length);
+  if (joints.length === 0) return { view: text, at: (position) => position };
+  // 前面有几个 \r\n，就往后挪几个字。
+  const at = (position) => {
+    let low = 0;
+    let high = joints.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (joints[mid] < position) low = mid + 1;
+      else high = mid;
+    }
+    return position + low;
+  };
+  return { view: normalized(text), at };
 }
 
 const eolOf = (line) => (line.endsWith('\r\n') ? '\r\n' : line.endsWith('\n') ? '\n' : null);
@@ -93,7 +97,7 @@ export function findOnce(text, snippet) {
   const { view, at } = unify(text);
   const needle = normalized(snippet);
   const { hit, failure } = seek(view, needle);
-  return failure ?? { start: at[hit], end: at[hit + needle.length] };
+  return failure ?? { start: at(hit), end: at(hit + needle.length) };
 }
 
 /**
@@ -113,7 +117,7 @@ export function applyEdits(text, changes, usual = '\n') {
     if (needle === replacement) return void failures.push({ index, reason: 'same' });
     const { hit, failure } = seek(view, needle);
     if (failure) return void failures.push({ index, ...failure });
-    found.push({ index, start: at[hit], end: at[hit + needle.length], replacement });
+    found.push({ index, start: at(hit), end: at(hit + needle.length), replacement });
   });
   found.sort((a, b) => a.start - b.start);
   for (let i = 1; i < found.length; i += 1) {
