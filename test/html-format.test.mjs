@@ -32,11 +32,11 @@ test('登记：.html、.htm 是网页，不收可调面板、不列在「全部�
   assert.deepEqual([htmlFormat.kit, htmlFormat.home], [undefined, undefined]);
 });
 
-test('元素锚的代码不引 node: 模块，也没有 Buffer：视图里照样能用', async () => {
+test('网页的代码不引 node: 模块，也没有 Buffer：视图里照样能用；只有读旁边文件的 beside.mjs 归模块用', async () => {
   const dirs = ['html', 'parse5', 'text'];
   for (const dir of dirs) {
     const at = new URL(`../plugin/lib/${dir}/`, import.meta.url);
-    for (const name of (await readdir(at)).filter((one) => one.endsWith('.mjs'))) {
+    for (const name of (await readdir(at)).filter((one) => one.endsWith('.mjs') && one !== 'beside.mjs')) {
       const code = await readFile(new URL(name, at), 'utf8');
       assert.doesNotMatch(code, /from '(?:node:|\.\.\/errors)|\bBuffer\.(?:from|byteLength|alloc)|\bprocess\.env/, `${dir}/${name}`);
     }

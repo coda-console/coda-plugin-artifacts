@@ -85,7 +85,7 @@ flowchart TB
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **模块从不执行方案的 `compute`**。模块在宿主的进程里，能碰文件，只核对大小和语法；计算只在视图的一个专用 Worker 里跑（[runtime.md](runtime.md) 第 4.3 节）。
-- **视图和模块共用的纯 JS 不引 `node:`**。打开白板时视图载入错误码表 `plugin/lib/errors.mjs`；可调面板要的 `lib/proposal/`、`merge-patch.mjs`、`text.mjs`，名字的规则 `names.mjs`、`formats/board-names.mjs`，两种格式都载入。白板另有 `formats/board-paths.mjs`（路径和软锁判断）；文档另有 `lib/text/` 里的同步、比较、合并、批注锚、标题和面板用的几份（局部替换 `edits.mjs`、存版本差异的 `splices.mjs` 只有模块用）。网页的 `lib/html/`、`lib/parse5/` 也守这一条，画面做的时候直接引。各自的 `kits/` 只在打开那种格式时载入。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
+- **视图和模块共用的纯 JS 不引 `node:`**。打开白板时视图载入错误码表 `plugin/lib/errors.mjs`；可调面板要的 `lib/proposal/`、`merge-patch.mjs`、`text.mjs`，名字的规则 `names.mjs`、`formats/board-names.mjs`，两种格式都载入。白板另有 `formats/board-paths.mjs`（路径和软锁判断）；文档另有 `lib/text/` 里的同步、比较、合并、批注锚、标题和面板用的几份（局部替换 `edits.mjs`、存版本差异的 `splices.mjs` 只有模块用）。网页的 `lib/html/`、`lib/parse5/` 也守这一条，画面做的时候直接引；只有读旁边文件的 `lib/html/beside.mjs` 例外，它要读盘，归模块用。各自的 `kits/` 只在打开那种格式时载入。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
   - 放在 `lib/`，因为它首先是模块的东西：错误码由模块抛出，服务（`service.mjs` 的 `failure`）按表里的 `http` 定 HTTP 状态。视图能按相对路径读插件目录里的任何文件，所以不用复制一份。
   - 约束：这些文件都不能 import `node:` 模块。视图读 `view/` 以外的哪几个文件，两个测试台各有一份清单，多读了就不过：白板的 `server-requests`、文档的 `isolated`。
   - 错误码转成编辑器的哪个码，由各个能力按自己的用途定（各自的 `CODES`），不在表里。
@@ -131,7 +131,7 @@ flowchart TB
     - 端点不在、或不是盒子的箭头一起删。盒子只认 OA 的 `isBoxElement`。
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **整份文字的格式**（Markdown、网页）共用 `formats/text-file.mjs`：读字节、BOM、2 MB 上限、合并、存差异、按行的附注和比较、锚在一段文字上的批注。`formats/markdown.mjs`、`formats/html.mjs` 各自只写标题怎么认、锚比一段文字更细的部分和说法。
-- **网页适配器** `formats/html.mjs`：批注锚在元素上，认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。没有 `home`、`kit`：画面等客户端的隔离框（[#632](https://github.com/coda-console/coda-plugins/issues/632)）。
+- **网页适配器** `formats/html.mjs`：批注锚在元素上，认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。没有 `home`、`kit`：画面等客户端的隔离框（[#632](https://github.com/coda-console/coda-plugins/issues/632)）。
 - **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
 - **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 

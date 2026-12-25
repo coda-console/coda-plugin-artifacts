@@ -667,6 +667,26 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 画面要用的函数：`pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
 
+### 网页给出去的那一份，和旁边的文件
+
+网页在隔离框里跑时（等客户端的隔离框，#632），框里的内容由模块答。这里是两块现成的函数，还没有路由用它们。
+
+**记号**（`lib/html/stamp.mjs` 的 `stampPage(文字或 pageOf 的结果)`）：每个开始标签的标签名后面多一个 `data-coda-n="<n>"`，`n` 就是 `pageOf(text).elements[n]` 的编号，点到画面上一样东西凭它找回源文字里的哪一处。
+
+- 只在给出去的那一份里，文件一个字不动；除了这个属性，解析出来的树和原来一样。
+- `<template>`、SVG、MathML 里的也有，脚本照模板画出来的东西带着模板的记号。脚本、样式、注释、`<title>`、`<textarea>` 里的字不碰。
+- 网页自己写了同名属性的，我们的在前，算数。没有编号的标签上网页自己写的去不掉，所以凭记号找回来时要核一下标签名对不对得上 `elements[n].tag`。
+- 这几种标签没有记号，点到时按最近的带记号的祖先算。都是加了会改变画面，或解析器不给编号的：
+  - 一模一样的 `<b>`、`<font>` 这类格式标签没好好闭合、同时开着四个以上的：解析器往后补格式时一样的最多留三个，加了号就会多补几层。
+  - `<select>` 里除了选项的标签：解析器照旧标准丢掉它们，新的浏览器会留下。里面的标签配不上时，整页的格式标签都不加；再往后有 SVG、MathML，或里面写着 `<title>`、`<style>` 这类的，从那里往后都不加。
+
+**旁边的文件**（`lib/html/beside.mjs` 的 `readBeside({ file, path, signal })`）：回答 `{ type, size, body }`，`body` 是边读边给的流，要读完、取消，或让 `signal` 停下；不给的一律回答 `null`，不说为什么。`file` 是网页文件的真实路径（`meta.checkout` 接 `meta.path`），`path` 还没解码。
+
+- 给的：网页所在的文件夹和它下层的样式、脚本、图片、字体（`css js mjs svg png apng jpg jpeg gif webp avif bmp ico woff woff2 ttf otf`），单个不超过 32 MB。
+- 不给的：别的类型（别的网页、JSON、文本、音视频）、文件夹、点开头的名字、文件夹以外的，包括解开链接后在外面的。地址只解码一次，带 `..`、反斜杠、空段、编码过的 `/`、盘符的不给。
+- 核过路径再打开时路上不许有链接，中途换掉也读不到外面。
+- 旁边的文件没有版本记录：看网页的旧版本时，它们是现在的样子。
+
 ### 服务
 
 都在 files 服务下，请求和回答都是 JSON。错误的形状和错误码同第 4 节。
