@@ -131,242 +131,82 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
   }
 });
 
-const canvas = (events, from = initialSwipe) => events.reduce((s, e) => swipe('canvas', s, e), from);
-const doc = (events, from = initialSwipe) => events.reduce((s, e) => swipe('scroll', s, e), from);
+const fed = (events, from = initialSwipe) => events.reduce((s, e) => swipe(s, e), from);
+const at = (type, x = 0, y = 0, t = 0, id = '1') => ({ type, id, x, y, t });
 
-test('画布：动了超过 8px 才藏，按着一直藏，抬手 600ms 后回来', () => {
-  const still = canvas([{ type: 'down', id: '1', x: 0, y: 0, t: 0 }, { type: 'move', id: '1', x: 8, y: 0, t: 10 }]);
+test('划了藏：动了超过 8px 才藏，停下来、抬手、过多久都不自己回来', () => {
+  const still = fed([at('down'), at('move', 8)]);
   assert.equal(still.hidden, false);
-  const moved = canvas([{ type: 'move', id: '1', x: 9, y: 0, t: 20 }], still);
+  const moved = fed([at('move', 9)], still);
   assert.equal(moved.hidden, true);
-  assert.equal(canvas([{ type: 'tick', t: 100_000 }], moved).hidden, true);
-  const up = canvas([{ type: 'up', id: '1', t: 1000 }], moved);
-  assert.equal(up.back, 1000 + BACK_MS);
-  assert.equal(canvas([{ type: 'tick', t: 1599 }], up).hidden, true);
-  assert.equal(canvas([{ type: 'tick', t: 1600 }], up).hidden, false);
+  assert.equal(fed([at('up', 9), { type: 'tick', t: 100_000 }], moved).hidden, true);
+  // 甩出去的那一下一次移动都没报过，只有抬手的位置；两指缩放里哪一根动了都算。
+  assert.equal(fed([at('down'), at('up', 0, -9)]).hidden, true);
+  assert.equal(fed([at('down'), at('down', 100, 0, 1, '2'), at('move', 130, 0, 2, '2')]).hidden, true);
+  // 原地点一下不藏。
+  assert.equal(fed([at('down', 5, 5), at('up', 5, 5)]).hidden, false);
 });
 
-test('画布：原地点一下不藏；两指里抬起一根还算按着', () => {
-  const tap = canvas([{ type: 'down', id: '1', x: 5, y: 5, t: 0 }, { type: 'up', id: '1', t: 50 }, { type: 'tap', t: 50 }]);
-  assert.deepEqual([tap.hidden, tap.back], [false, null]);
-  const pinch = canvas([
-    { type: 'down', id: '1', x: 0, y: 0, t: 0 }, { type: 'down', id: '2', x: 100, y: 0, t: 1 }, { type: 'move', id: '2', x: 130, y: 0, t: 2 }, { type: 'up', id: '2', t: 3 },
-  ]);
-  assert.deepEqual([pinch.hidden, pinch.back], [true, null]);
+test('点空处只管出来：藏着的出来，放着的不藏', () => {
+  const tapped = { type: 'tapped', t: 1 };
+  assert.equal(fed([tapped]).hidden, false);
+  assert.equal(fed([tapped, tapped]).hidden, false);
+  const away = fed([{ type: 'swiped', t: 0 }]);
+  assert.equal(away.hidden, true);
+  assert.equal(fed([tapped], away).hidden, false);
+  assert.equal(fed([tapped, tapped], away).hidden, false);
 });
 
-test('滚动：往下 12 藏，往回 24 出，两头出；程序滚的和回弹不算', () => {
-  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
-  const held = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, at(111, 2)]);
-  assert.equal(held.hidden, false);
-  const down = doc([at(112, 3)], held);
-  assert.equal(down.hidden, true);
-  assert.equal(doc([at(89, 4)], down).hidden, true);
-  assert.equal(doc([at(88, 5)], down).hidden, false);
-  assert.equal(doc([at(0, 6)], down).hidden, false);
-  assert.equal(doc([at(1000, 6)], down).hidden, false);
-  // 没人碰：程序滚多远都不动。
-  assert.equal(doc([at(100, 0), at(500, 1000)]).hidden, false);
-  // 到底以后弹回来：超出的那段夹掉了，不算往回。
-  const end = doc([at(990, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, at(1000, 2), at(1060, 3), at(1000, 4)]);
-  assert.equal(end.hidden, false);
+test('拖滑杆：按着就藏，松开 600ms 后回到拖之前的样子', () => {
+  const hold = (held, t) => ({ type: 'hold', held, t });
+  const tick = (t) => ({ type: 'tick', t });
+  const freed = fed([hold(true, 0), hold(false, 100)]);
+  assert.deepEqual([freed.hidden, freed.back], [true, 100 + BACK_MS]);
+  assert.equal(fed([tick(99 + BACK_MS)], freed).hidden, true);
+  assert.equal(fed([tick(100 + BACK_MS)], freed).hidden, false);
+  // 原来就藏着的还是藏着。
+  assert.equal(fed([{ type: 'swiped', t: 0 }, hold(true, 1), hold(false, 100), tick(100 + BACK_MS)]).hidden, true);
+  // 等着的时候划了，留着藏；点了空处，当场出来。
+  assert.equal(fed([{ type: 'swiped', t: 200 }, tick(100 + BACK_MS)], freed).hidden, true);
+  assert.equal(fed([{ type: 'tapped', t: 200 }], freed).hidden, false);
+  // 还按着滑杆时点了空处：松手以后出来。
+  assert.equal(fed([{ type: 'swiped', t: 0 }, hold(true, 1), { type: 'tapped', t: 2 }]).hidden, true);
+  // 同一个状态再报一次不重新计时。
+  assert.equal(fed([hold(false, 400)], freed).back, 100 + BACK_MS);
 });
 
-test('滚动：抬手以后接着滚仍算人滚的，停过了就不算', () => {
-  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
-  const flick = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, at(105, 2), { type: 'up', id: '1', x: 0, y: -40, t: 3 }, at(140, 100), at(200, 200)]);
-  assert.equal(flick.hidden, true);
-  const later = doc([at(100, 0), { type: 'down', id: '1', x: 0, y: 0, t: 1 }, { type: 'up', id: '1', t: 3 }, at(400, 500)]);
-  assert.equal(later.hidden, false);
-});
-
-test('滚动：原地点一下以后程序滚的不算人滚；拖过再抬手、浏览器接管的照算', () => {
-  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
-  const down = (t, id = '1') => ({ type: 'down', id, x: 0, y: 0, t });
-  const up = (t, y = 0, id = '1') => ({ type: 'up', id, x: 0, y, t });
-  // 点一下 100ms 后程序滚 200。
-  assert.equal(doc([at(100, 0), down(1), up(50), at(300, 150)]).hidden, false);
-  // 手指抖了几像素也还是点。
-  assert.equal(doc([at(100, 0), down(1), { type: 'move', id: '1', x: 0, y: 8, t: 2 }, up(50, 8), at(300, 150)]).hidden, false);
-  // 甩出去：中间一次都没报过移动，只有抬手的位置。
-  assert.equal(doc([at(100, 0), down(1), up(50, -9), at(140, 100), at(200, 200)]).hidden, true);
-  // 拖出去又拖回原处：拖过就是拖过。
-  assert.equal(doc([at(100, 0), down(1), { type: 'move', id: '1', x: 0, y: 30, t: 2 }, up(50), at(140, 100)]).hidden, true);
-  // 浏览器接管了滚动：那一刻手指可能只走了几个像素。
-  assert.equal(doc([at(100, 0), down(1), { type: 'up', id: '1', x: 0, y: 3, taken: true, t: 50 }, at(140, 100)]).hidden, true);
-  // 惯性滚着时按一下刹车，再之后程序滚的不算。
-  const coasting = doc([at(100, 0), down(1), up(20, -40), at(105, 60)]);
-  assert.equal(doc([down(80), up(120), at(300, 180)], coasting).hidden, false);
-  // 两根手指：拖的那根先抬、停着的后抬，没有惯性；停着的先抬、拖的后抬，有。
-  assert.equal(doc([at(100, 0), down(1), down(2, '2'), up(20, -40), up(30, 0, '2'), at(300, 100)]).hidden, false);
-  assert.equal(doc([at(100, 0), down(1), down(2, '2'), up(20, 0, '2'), up(30, -40), at(300, 100)]).hidden, true);
-});
-
-test('藏着的时候滚不出来了就自己回来；还能滚的、本来就短又自己点着藏的不动', () => {
-  const room = (max, t = 10) => ({ type: 'room', max, t });
-  const hidden = doc([{ type: 'scroll', top: 100, max: 1000, t: 0 }, { type: 'down', id: '1', x: 0, y: 0, t: 1 }, { type: 'scroll', top: 150, max: 1000, t: 2 }, { type: 'up', id: '1', t: 3 }]);
-  assert.equal(hidden.hidden, true);
-  assert.equal(doc([room(24)], hidden).hidden, true, '还够滚回来');
-  assert.equal(doc([room(23)], hidden).hidden, false);
-  assert.equal(doc([room(0)], hidden).hidden, false);
-  assert.equal(doc([room(500), room(10), room(500)], hidden).hidden, false, '回来以后不再藏');
-  // 浏览器自己把滚动位置夹回来的那一下，说的也是短了。
-  assert.equal(doc([{ type: 'scroll', top: 0, max: 0, t: 1000 }], hidden).hidden, false);
-  const short = doc([room(5), { type: 'tap', t: 20 }]);
-  assert.equal(short.hidden, true);
-  assert.equal(doc([room(5), room(9)], short).hidden, true);
-  assert.equal(canvas([{ type: 'hold', held: true, t: 0 }, room(100), room(0)]).hidden, true, '画布没有滚动');
-});
-
-test('随机滚动：和从头翻一遍经过的笨办法一致；藏着又滚不出来的一次都没有', () => {
+test('随机手指、点按、滑杆：和照着整段经过重算的笨办法一致', () => {
   for (let seed = 1; seed <= 400; seed += 1) {
-    const rnd = random(seed * 7907);
-    let [s, t, max, top] = [initialSwipe, 0, 300, 100];
-    const past = [];
-    const replay = () => {
-      let hidden = false;
-      let tapped = false; // 短文档里自己点着藏的
-      let room = null;
-      const down = new Map(); // 按着的手指：落在哪、拖过没有
-      let hand = -1; // 人的手管到什么时候
-      let last = null;
-      let walk = []; // 这个方向上接连滚的几步
-      for (const e of past) {
-        const was = room;
-        if (e.type === 'room' || e.type === 'scroll') room = e.max;
-        if (hidden && was !== null && room < was && room < 24) [hidden, tapped, walk] = [false, false, []];
-        if (e.type === 'down') down.set(e.id, { x: e.x, y: e.y, dragged: false });
-        if (e.type === 'move' && down.has(e.id)) { const f = down.get(e.id); f.dragged ||= Math.hypot(e.x - f.x, e.y - f.y) > 8; }
-        if (e.type === 'up' && down.has(e.id)) {
-          const f = down.get(e.id);
-          down.delete(e.id);
-          if (e.taken || f.dragged || Math.hypot(e.x - f.x, e.y - f.y) > 8) hand = e.t + 150;
-          else if (down.size === 0) hand = -1;
-        }
-        if (e.type === 'tap') [hidden, tapped, walk] = [!hidden, !hidden, []];
-        if (e.type !== 'scroll') continue;
-        const by = last === null ? 0 : e.top - last;
-        last = e.top;
-        if (down.size === 0 && e.t > hand) { walk = []; continue; }
-        hand = e.t + 150;
-        if (e.top === 0 || e.top === e.max) { [hidden, tapped, walk] = [false, false, []]; continue; }
-        if (by === 0) continue;
-        if (walk.length && Math.sign(walk[0]) !== Math.sign(by)) walk = [];
-        walk.push(by);
-        const far = walk.reduce((a, b) => a + b, 0);
-        if (far >= 12) hidden = true;
-        if (far <= -24) [hidden, tapped] = [false, false];
-      }
-      return { hidden, tapped, room };
-    };
-    for (let i = 0; i < 60; i += 1) {
-      t += rnd(120);
-      const id = String(rnd(2));
-      const kind = rnd(11);
-      const [x, y] = [rnd(13), rnd(13)]; // 落点、抬手处都在 8 这条线两边
-      if (kind === 0) max = rnd(3) === 0 ? rnd(30) : 100 + rnd(400);
-      if (kind > 4) top = Math.max(0, top + rnd(41) - 20);
-      top = Math.min(top, max);
-      const e = kind === 0 ? { type: 'room', max, t } : kind === 1 ? { type: 'down', id, x: 0, y: 0, t } : kind === 2 ? { type: 'up', id, x, y, taken: rnd(5) === 0, t }
-        : kind === 3 ? { type: 'tap', t } : kind === 4 ? { type: 'move', id, x, y, t } : { type: 'scroll', top, max, t };
-      past.push(e);
-      s = swipe('scroll', s, e);
-      const want = replay();
-      assert.equal(s.hidden, want.hidden, `种子 ${seed * 7907} 第 ${i} 步 ${JSON.stringify(e)}`);
-      assert.ok(!s.hidden || want.tapped || want.room === null || want.room >= 12, `种子 ${seed * 7907} 第 ${i} 步：藏着又滚不出来`);
-    }
-  }
-});
-
-test('点空白：文档里切换，画布上不管', () => {
-  assert.equal(doc([{ type: 'tap', t: 0 }]).hidden, true);
-  assert.equal(doc([{ type: 'tap', t: 0 }, { type: 'tap', t: 500 }]).hidden, false);
-  assert.equal(canvas([{ type: 'tap', t: 0 }]).hidden, false);
-});
-
-test('拖滑杆：按着就藏，松开 600ms 后回来', () => {
-  const held = canvas([{ type: 'hold', held: true, t: 0 }]);
-  assert.equal(held.hidden, true);
-  const freed = canvas([{ type: 'hold', held: false, t: 100 }], held);
-  assert.equal(canvas([{ type: 'tick', t: 100 + BACK_MS }], freed).hidden, false);
-});
-
-test('拖完滑杆 600ms 里又碰了一下文档：抬手再等 600ms 照样回来；这一下是在往下滚的照滚的算', () => {
-  const freed = doc([{ type: 'hold', held: true, t: 0 }, { type: 'hold', held: false, t: 100 }]);
-  const touched = doc([{ type: 'down', id: '1', x: 0, y: 0, t: 200 }, { type: 'tick', t: 5000 }], freed);
-  assert.deepEqual([touched.hidden, touched.back], [true, null], '按着的时候不回来，也不留着计时');
-  const up = doc([{ type: 'up', id: '1', t: 5100 }], touched);
-  assert.equal(doc([{ type: 'tick', t: 5099 + BACK_MS }], up).hidden, true);
-  assert.equal(doc([{ type: 'tick', t: 5100 + BACK_MS }], up).hidden, false);
-  // 两根手指：抬起一根还算按着。
-  const two = doc([{ type: 'down', id: '2', x: 0, y: 0, t: 210 }, { type: 'up', id: '1', t: 220 }], touched);
-  assert.equal(two.back, null);
-  assert.equal(doc([{ type: 'up', id: '2', t: 230 }], two).back, 230 + BACK_MS);
-  // 碰的这一下往下滚了：是人滚着藏的，抬手不自己回来。
-  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
-  const read = doc([at(100, 1), { type: 'down', id: '1', x: 0, y: 0, t: 200 }, at(105, 210), at(140, 220), { type: 'up', id: '1', t: 230 }], freed);
-  assert.deepEqual([read.hidden, read.back], [true, null]);
-});
-
-test('随机：文档里没滚、没点，拖完滑杆以后不管怎么碰，全松开 600ms 就回来', () => {
-  for (let seed = 1; seed <= 300; seed += 1) {
-    const rnd = random(seed * 6151);
-    let [s, t, held, loose] = [initialSwipe, 0, false, null];
-    const down = new Set();
-    let hidden = false; // 笨办法：按过滑杆就藏，全松开满 600ms 才回来
-    for (let i = 0; i < 80; i += 1) {
-      t += rnd(300);
-      if (hidden && loose !== null && t >= loose + BACK_MS) hidden = false;
-      const id = String(rnd(3));
-      const e = [{ type: 'down', id, x: 0, y: 0, t }, { type: 'up', id, t }, { type: 'hold', held: rnd(2) === 0, t }][rnd(3)];
-      const busy = held || down.size > 0;
-      s = swipe('scroll', swipe('scroll', s, { type: 'tick', t }), e);
-      if (e.type === 'down') down.add(id);
-      if (e.type === 'up') down.delete(id);
-      if (e.type === 'hold') { held = e.held; hidden ||= held; }
-      const now = held || down.size > 0;
-      loose = now ? null : busy ? t : loose;
-      assert.equal(s.hidden, hidden, `种子 ${seed * 6151} 第 ${i} 步 ${JSON.stringify(e)}`);
-    }
-  }
-});
-
-test('随机手指：和照着整段经过重算的笨办法一致', () => {
-  for (let seed = 1; seed <= 300; seed += 1) {
     const rnd = random(seed * 104729);
     let s = initialSwipe;
     let t = 0;
     const past = [];
-    // 笨办法：把经过整个重放一遍，只记「哪几根按着、藏没藏、几时回来」。
+    // 笨办法：最后一次「划了」在最后一次「点了空处」后面就是藏着；滑杆按着、或松手还不满 600ms 也藏着。
     const replay = () => {
       const down = new Map();
-      let hidden = false;
-      let until = Infinity;
-      let held = false;
-      for (const e of past) {
-        if (hidden && !held && down.size === 0 && e.t >= until && e.type === 'tick') hidden = false;
-        if (e.type === 'down') { down.set(e.id, [e.x, e.y]); until = Infinity; }
-        if (e.type === 'move' && down.has(e.id)) {
-          const [x, y] = down.get(e.id);
-          if ((e.x - x) ** 2 + (e.y - y) ** 2 > 64) hidden = true;
-        }
-        if (e.type === 'up' && down.delete(e.id) && down.size === 0 && !held && hidden) until = e.t + 600;
-        if (e.type === 'hold' && e.held !== held) {
-          held = e.held;
-          if (held) { hidden = true; until = Infinity; } else if (down.size === 0) until = e.t + 600;
-        }
-      }
-      return hidden;
+      let [swipedAt, tappedAt, held, until] = [-1, -1, false, null];
+      past.forEach((e, i) => {
+        const from = down.get(e.id);
+        const far = from !== undefined && e.x !== undefined && (e.x - from[0]) ** 2 + (e.y - from[1]) ** 2 > 64;
+        if (e.type === 'down') down.set(e.id, [e.x, e.y]);
+        if (e.type === 'move' && far) swipedAt = i;
+        if (e.type === 'up') { if (far) swipedAt = i; down.delete(e.id); }
+        if (e.type === 'swiped') swipedAt = i;
+        if (e.type === 'tapped') [tappedAt, until] = [i, null];
+        if (e.type === 'hold' && e.held !== held) [held, until] = [e.held, e.held ? null : e.t + 600];
+        if (e.type === 'tick' && until !== null && e.t >= until) until = null;
+      });
+      return swipedAt > tappedAt || held || until !== null;
     };
     for (let i = 0; i < 80; i += 1) {
       t += rnd(400);
       const id = String(rnd(3));
       const e = [
-        { type: 'down', id, x: rnd(40), y: rnd(40), t }, { type: 'move', id, x: rnd(40), y: rnd(40), t }, { type: 'up', id, t },
-        { type: 'hold', held: rnd(2) === 0, t }, { type: 'tick', t },
-      ][rnd(5)];
+        { type: 'down', id, x: rnd(14), y: rnd(14), t }, { type: 'move', id, x: rnd(14), y: rnd(14), t }, { type: 'up', id, x: rnd(14), y: rnd(14), t },
+        { type: 'swiped', t }, { type: 'tapped', t }, { type: 'tapped', t }, { type: 'hold', held: rnd(2) === 0, t }, { type: 'tick', t }, { type: 'tick', t },
+      ][rnd(9)];
       past.push(e);
-      s = swipe('canvas', s, e);
+      s = swipe(s, e);
       assert.equal(s.hidden, replay(), `种子 ${seed * 104729} 第 ${i} 步 ${JSON.stringify(e)}`);
     }
   }
@@ -514,12 +354,6 @@ test('批注列表画进外框的那一块以后，不再给右边的面板留�
   assert.equal(commentListRoom(1200, true, false), 0);
   setCommentListHosted(false);
   assert.ok(commentListRoom(1200, true, false) > 0);
-});
-
-test('滑动隐藏：自己调 motion 的（跨框的网页）交来的滚动都算人滚的', () => {
-  const at = (top, t) => ({ type: 'scroll', top, max: 1000, t });
-  const s = [at(100, 0), at(200, 5000)].reduce((state, e) => swipe('manual', state, e), initialSwipe);
-  assert.equal(s.hidden, true);
 });
 
 test('看旧版本那一条上的字一级级收短：先去「改的」，再只留时间；「读不出来」一直留着', () => {

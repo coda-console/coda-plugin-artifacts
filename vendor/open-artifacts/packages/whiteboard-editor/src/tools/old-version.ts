@@ -6,6 +6,7 @@
  */
 
 import { expandSelectionToGroups, groupSelectionFor } from '@openartifactsai/whiteboard-core';
+import { blankTapped } from '../services/blank-tap.ts';
 import { pickOld, useLookingBack } from '../state/looking-back.ts';
 import { effectiveTool } from '../state/tool.ts';
 import { pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
@@ -19,6 +20,7 @@ function pickAt({ board, event }: PointerSample): void {
   const more = event.shiftKey || event.metaKey || event.ctrlKey;
   if (!hit) {
     if (!more) pickOld([]);
+    blankTapped();
     return;
   }
   const group = expandSelectionToGroups(context.elements, new Set([hit.id]), picked);

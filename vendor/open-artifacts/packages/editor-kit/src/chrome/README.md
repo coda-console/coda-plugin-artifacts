@@ -32,7 +32,7 @@
 | 面板的数、面板 | 协作层 |
 | 底边的工具、选中条、右键、看法 | 领域层 |
 | 批注标记看得见没有、怎么切（`marks`，右上那颗眼睛） | 领域层（标记画在内容上） |
-| 手指、滚动（`motion`，只在 `surface: 'manual'`） | 领域层 |
+| 划了、点了空处（`motion.swiped`、`tapped`，只在 `surface: 'manual'`；`canvas` 只叫 `tapped`） | 领域层 |
 
 ## 放一颗按钮
 
@@ -115,9 +115,11 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 
 ## 滑动
 
-挂的时候说 `surface`：`canvas` 看内容元素上的手指，`scroll` 看里面最大那个滚动框和点空白，`manual` 自己调 `chrome.motion`。只在 iPhone 生效。
+只在 iPhone 生效，三种格式一条规矩：划过 8px，左上、右上、右下那一颗和底边上方那一句一起淡出，停下来不自己回来；点一下空处一起出来（只管出来，不管藏）。正用着工具时那一颗不藏，放下工具、点了「完成」、换了文件时一起出来。
 
-手机上点一下空白会藏和现来回换。能编辑的字（放光标）、按钮、链接、带 `data-opens`、`data-ca-keep` 的不算；别的点下去自己有用处的东西（勾选框、能点开的图、划了线的批注文字）带上 `data-ca-own`。只认得到元素：用 CSS 高亮画的线拦不住。
+挂的时候说 `surface`。`canvas`（白板）和 `scroll`（文档）的手指由外框自己看；点到的是不是空处，`scroll` 也由外框认，`canvas` 只有编辑器知道，由它叫 `chrome.motion.tapped()`。`manual`（跨框的网页）外框看不到，划了叫 `chrome.motion.swiped()`，点了空处叫 `tapped()`。
+
+文档里能编辑的字（放光标）、按钮、链接、带 `data-opens`、`data-ca-keep` 的不算空处；别的点下去自己有用处的东西（勾选框、能点开的图、划了线的批注文字）带上 `data-ca-own`。只认得到元素：用 CSS 高亮画的线拦不住。
 拖块里的 `input[type=range]`、`[role=slider]` 时外框自己知道；别处的滑杆调 `chrome.motion.hold(true / false)`。
 画在批注层（shadow root）里的滑杆也算别处：事件盾不让触摸传出来，要自己调。
 

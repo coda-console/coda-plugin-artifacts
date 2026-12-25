@@ -88,7 +88,7 @@ export const CHROME_CSS = `
 .cc-touch .cc-chip.cc-notice { bottom: calc(max(68px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); min-height: 32px; }
 .cc-notice > .cc-text { min-width: 0; padding: 4px 6px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; }
 .cc-notice .cc-b { color: var(--cc-accent); }
-.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus, .cc-away .cc-notice { opacity: 0; pointer-events: none; }
+.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus:not(.cc-stay), .cc-away .cc-notice { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
 
 /* 收起（docs/design.md）：那一块滑到边上，原来那条边上留一小条。只挪画，不让 covered 跟着变。 */
@@ -136,7 +136,7 @@ export const CHROME_CSS = `
 .cc-strip:focus-visible, .cc-handle:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
 .cc-strip > .cc-dot { position: absolute; top: -2px; left: -3px; }
 .cc-away .cc-handle, .cc-away .cc-strip { opacity: 0 !important; pointer-events: none !important; }
-@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus, .ca-chrome .cc-tucked, .ca-chrome .cc-handle, .ca-chrome .cc-strip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus, .ca-chrome .cc-tucked, .ca-chrome .cc-handle, .ca-chrome .cc-strip, .ca-chrome .cc-notice { transition: none; } }
 
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* 只是一段字：没有悬停底色和手形；点按落到它下面，两头的箭头往它上面叠的那一截归箭头。 */
@@ -160,7 +160,7 @@ export const CHROME_CSS = `
 .cc-count { font-style: normal; font-variant-numeric: tabular-nums; }
 .cc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc-accent); flex: none; }
 .cc-back .cc-icon { margin: 0 -2px; }
-.cc-back + .cc-name { padding-left: 2px; }
+.cc-back:not([hidden]) + .cc-name { padding-left: 2px; }
 .cc-name { flex: 0 1 auto; min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
 .cc-name .cc-text { display: flex; min-width: 0; }
 /* 先省中间；中间省完了还挤，尾巴也省。 */

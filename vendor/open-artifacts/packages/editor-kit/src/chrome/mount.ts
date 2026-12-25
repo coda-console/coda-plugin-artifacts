@@ -1138,8 +1138,17 @@ export const mountChrome: MountChrome = (options) => {
     node.classList.toggle('cc-more-r', node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
   }
 
+  /** 上次画的时候：打开的是哪个文件、底下有没有正用着的工具。 */
+  let [drawnPath, drawnUsing] = [file.get().path, false];
   function draw(): void {
     layout = { ...layout, wide: isWide(page.clientWidth) };
+    // 换了文件、放下了工具（点了「完成」）：四个角一起回来。
+    const using = phone !== null || busy();
+    const path = file.get().path;
+    if (touch && ((drawnUsing && !using) || path !== drawnPath)) finger = swipe(finger, { type: 'tapped', t: now() });
+    [drawnPath, drawnUsing] = [path, using];
+    // 正用着工具的那一颗是出口，不跟着藏。
+    plus.classList.toggle('cc-stay', busy());
     root.classList.toggle('cc-away', touch && finger.hidden);
     drawTucked();
     drawName();
@@ -1200,20 +1209,19 @@ export const mountChrome: MountChrome = (options) => {
   }
 
   // ---- 手指、滚动 ----
-  function swiped(event: SwipeEvent): void {
+  function feed(event: SwipeEvent): void {
     if (!touch) return;
     const before = finger.hidden;
-    finger = swipe(surface, finger, event);
+    finger = swipe(finger, event);
     win.clearTimeout(timers.swipe);
-    if (finger.back !== null) timers.swipe = win.setTimeout(() => swiped({ type: 'tick', t: now() }), Math.max(0, finger.back - now()) + 1);
+    if (finger.back !== null) timers.swipe = win.setTimeout(() => feed({ type: 'tick', t: now() }), Math.max(0, finger.back - now()) + 1);
     if (before === finger.hidden) return;
     root.classList.toggle('cc-away', finger.hidden);
-    watchRoom();
     chromeState.emit();
   }
 
   function releaseHold(): void {
-    if (finger.held) swiped({ type: 'hold', held: false, t: now() });
+    if (finger.held) feed({ type: 'hold', held: false, t: now() });
   }
 
   const off: (() => void)[] = [];
@@ -1222,74 +1230,45 @@ export const mountChrome: MountChrome = (options) => {
     off.push(() => target.removeEventListener(type, listener as EventListener, opts));
   };
 
-  /** 刚才那一下是用来收层的，不再算点空白。 */
-  let swallow = false;
-  /** 刚才按下时批注气泡开着：这一下只用来收它。按下时就看，抬手时它多半已经收掉了。 */
-  let bubbled = false;
-  // 气泡画在批注层的影子树里：白板是 data-comment(s)-layer，文档是 data-md-cards。
-  const bubbleOpen = (): boolean => Array.from(page.querySelectorAll('[data-comment-layer], [data-comments-layer], [data-md-cards]'))
-    .some((host) => host.shadowRoot?.querySelector('[data-comment-card]'));
   let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
   let scrolledAt = -Infinity;
-  /** 正文那一个滚动框。藏着的时候看着它和它里面的高：变短了、框变高了，滚不出来时四角自己回来（swipe.ts 的 `room`）。 */
-  let scroller: HTMLElement | null = null;
-  const roomLeft = (): void => { if (scroller) swiped({ type: 'room', max: scroller.isConnected && scroller.clientHeight > 0 ? scroller.scrollHeight - scroller.clientHeight : 0, t: now() }); };
-  const roomObserver = new win.ResizeObserver(() => {
-    watchRoom();
-    roomLeft();
-  });
-  const roomWatched = new Set<Element>();
-  /** 看着的换成现在里面的这几样：拿掉的不再看，新来的也看上；没藏着就都不看。 */
-  function watchRoom(): void {
-    const nodes = new Set<Element>(scroller && finger.hidden ? [scroller, ...Array.from(scroller.children)] : []);
-    for (const node of roomWatched) if (!nodes.has(node)) { roomWatched.delete(node); roomObserver.unobserve(node); }
-    for (const node of nodes) if (!roomWatched.has(node)) { roomWatched.add(node); roomObserver.observe(node); }
-  }
-  /** 只看正文那一个，里面横着滚的代码块之类不算。 */
+  /** 正文那一个滚动框，里面横着滚的代码块之类不算。 */
   const mainScroller = (target: EventTarget | null): target is HTMLElement => target instanceof win.HTMLElement && target.clientHeight >= content.clientHeight * 0.6;
   if (touch) {
     const passive = { capture: true, passive: true };
     const each = (event: TouchEvent, fn: (t: Touch) => void): void => { for (const t of Array.from(event.changedTouches)) fn(t); };
     listen(content, 'touchstart', (event: TouchEvent) => {
-      each(event, (t) => swiped({ type: 'down', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
+      each(event, (t) => feed({ type: 'down', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
+      // 画布上点到的是不是空处只有编辑器知道（它叫 `motion.tapped()`）；这里只认滚动的文档。
+      if (surface !== 'scroll') return;
       const t = event.changedTouches[0]!;
       const target = event.composedPath()[0];
-      // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不算点空白。
+      // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不是空处。
       const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
-      // 没滚过就点一下藏起来的，也要知道看着哪个滚动框。
-      if (surface === 'scroll') scroller = event.composedPath().find((node): node is HTMLElement => mainScroller(node) && ['auto', 'scroll'].includes(win.getComputedStyle(node).overflowY)) ?? scroller;
       // 惯性滚着的时候按一下是刹车，不算点。
-      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !swallow && !bubbled && !interactive && now() - scrolledAt > 150 } : null;
+      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
     listen(content, 'touchmove', (event: TouchEvent) => {
       each(event, (t) => {
-        swiped({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
+        feed({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
         if (tap?.id === t.identifier && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > MOVE) tap.ok = false;
       });
     }, passive);
     const lift = (cancelled: boolean) => (event: TouchEvent): void => {
       each(event, (t) => {
-        swiped({ type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, taken: cancelled, t: now() });
-        if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) swiped({ type: 'tap', t: now() });
+        feed({ type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
+        if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) feed({ type: 'tapped', t: now() });
       });
       tap = null;
     };
     listen(content, 'touchend', lift(false), passive);
     listen(content, 'touchcancel', lift(true), passive);
-    if (surface === 'scroll') {
-      listen(content, 'scroll', (event: Event) => {
-        const target = event.target;
-        if (!mainScroller(target)) return;
-        scrolledAt = now();
-        scroller = target;
-        swiped({ type: 'scroll', top: target.scrollTop, max: target.scrollHeight - target.clientHeight, t: now() });
-      }, passive);
-    }
+    if (surface === 'scroll') listen(content, 'scroll', (event: Event) => { if (mainScroller(event.target)) scrolledAt = now(); }, passive);
     // 拖滑杆时左上、右上也让开。
     const slider = (event: Event): boolean => event.composedPath()[0] instanceof win.Element && (event.composedPath()[0] as Element).closest('input[type="range"], [role="slider"]') !== null;
     listen(block, 'touchstart', (event: TouchEvent) => {
       if (!slider(event)) return;
-      swiped({ type: 'hold', held: true, t: now() });
+      feed({ type: 'hold', held: true, t: now() });
       // 按着的控件被换掉以后，松手的事件只发给它自己，不再往上传。
       const on = event.composedPath()[0]!;
       const lifted = (): void => {
@@ -1333,8 +1312,6 @@ export const mountChrome: MountChrome = (options) => {
     pressedOn = path;
     win.clearTimeout(timers.press);
     pressing = path.includes(layer);
-    swallow = false;
-    bubbled = bubbleOpen();
     if (spelled && !path.includes(problemText) && !path.includes(whole)) {
       spelled = false;
       drawName();
@@ -1344,7 +1321,6 @@ export const mountChrome: MountChrome = (options) => {
       || (state.layer === 'name' && path.includes(name)) || (state.layer === 'add' && path.includes(plus))
       || path.some((n) => n instanceof win.Element && n.hasAttribute('data-ca-keep'));
     if (inside) return;
-    swallow = true;
     apply({ type: 'outside' });
   };
   listen(doc, 'pointerdown', (event: PointerEvent) => pressed(event.composedPath()), true);
@@ -1518,12 +1494,9 @@ export const mountChrome: MountChrome = (options) => {
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },
     motion: {
-      finger(phase, x, y) {
-        const t = now();
-        swiped({ type: phase, id: 'manual', x, y, t });
-      },
-      scrolled(top, max) { swiped({ type: 'scroll', top, max, t: now() }); },
-      hold(held) { swiped({ type: 'hold', held, t: now() }); },
+      swiped() { feed({ type: 'swiped', t: now() }); },
+      tapped() { feed({ type: 'tapped', t: now() }); },
+      hold(held) { feed({ type: 'hold', held, t: now() }); },
     },
     state: chromeState,
     layout: layoutState,
@@ -1532,7 +1505,6 @@ export const mountChrome: MountChrome = (options) => {
       destroyed = true;
       for (const undoListen of off) undoListen();
       observer.disconnect();
-      roomObserver.disconnect();
       win.clearTimeout(timers.swipe);
       win.clearTimeout(timers.undo);
       win.clearTimeout(timers.hint);
