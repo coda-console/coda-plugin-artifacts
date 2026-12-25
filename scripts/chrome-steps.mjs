@@ -170,7 +170,7 @@ export function chromeTools(h) {
 /**
  * 收起的几步，两个格式共用。Mac：左上、右上、底边整套一起收成底边正中一条细条；iPhone：右下那一颗后面的「收起」。
  * `h` 另要：hover(x, y) 鼠标挪过去；offline(真假) 让视图连不上模块。`anchor()` 回答内容里一样东西现在在哪；
- * `picture(第几个)` 截一张收着的；`reload()` 重新打开当前文件；`older()` 改一处，好让版本列表里有旧版本；`views` 是要各走一遍的几种场面：[叫什么, 摆好它]。
+ * `picture(第几个)` 截一张收着的；`reload()` 重新打开当前文件；`older()` 改一处，好让版本列表里有旧版本，回一个改回去的；`views` 是要各走一遍的几种场面：[叫什么, 摆好它]。
  * 每步做完放回来：记着的是按格式存的，会带到后面的步骤。
  */
 function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
@@ -302,8 +302,9 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
       await tools.closeAll();
       const press = (selector) => ev(`${node(selector)}.click()`);
       const top = async () => [!(await gone('.cc-tl')), !(await gone('.cc-tr'))].join();
+      let undo;
       try {
-        await older();
+        undo = await older();
         await tuck();
         // 收着时左上点不到：直接派一下点击开名字那一层。
         await press('[data-opens="name"]');
@@ -322,6 +323,8 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
       } finally {
         if (await tools.has('.ca-chrome .cc-bar [data-id="leave"]')) await h.click('.ca-chrome [data-id="leave"]');
         await restore();
+        // 后面的步骤用同一份文件。
+        await undo?.();
       }
       return '进旧版本两角出来、⌘\\ 收放两角、回到现在又收着';
     }],
@@ -645,7 +648,10 @@ export function docChromeChecks(h) {
         await ev(`document.querySelector('.md-preview').scrollTop = ${scroll}`);
         await sleep(300);
       };
-      return tuckChecks(h, tools, { anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`), older: () => agent(name, '第 70 段。', '第 70 段，改过。') });
+      return tuckChecks(h, tools, { anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`), older: async () => {
+        await agent(name, '第 70 段。', '第 70 段，改过。');
+        return () => agent(name, '第 70 段，改过。', '第 70 段。');
+      } });
     })(),
   ];
 }
@@ -978,7 +984,9 @@ export async function boardChromeSteps(harness) {
   const older = async () => {
     const id = (await shownIds())[0];
     const { x } = await moduleDoc(`elements/${id}`);
-    await write([{ op: 'update', path: `elements/${id}`, patch: { x: (x ?? 0) + 1 } }]);
+    const move = (to) => write([{ op: 'update', path: `elements/${id}`, patch: { x: to } }]);
+    await move((x ?? 0) + 1);
+    return () => move(x ?? 0);
   };
   for (const one of tuckChecks(h, tools, { anchor, reload: reloadView, views: [['画布', async () => {}]], picture: (n) => shot(`chrome-tucked-${n}.png`), older })) await step(...one);
 
