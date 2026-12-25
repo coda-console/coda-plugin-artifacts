@@ -81,7 +81,8 @@ const isWords = (one) => typeof one?.key === 'string' && typeof one.text === 'st
 export function createUnsent({ coda = () => globalThis.window?.coda, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (timer) => clearTimeout(timer) }, tick = () => performance.now() } = {}) {
   let others = null; // 载入时看到的（别的会话、别的文件、上一页留下的），还没补交完的
   const words = new Map(); // 没发出去的话：键 → { key, text, at, kept }，kept 是最后存下的那一份 { text, at }
-  const mine = new Map(); // 这一页自己的：编号 → { file（文件编号）, dropped（人说了不要）, entry() }
+  const mine = new Map(); // 这一页自己的：编号 → { id, file（文件编号）, dropped（人说了不要，别再往外交）, stays（底照样留着）, closing（在等交底）, entry() }
+  const waiting = new Set(); // 放弃了、还不知道换没换成的那几份底的编号
   const sessions = new Map(); // 文件编号 → 打开它的会话
   const leaving = new Set();
   const listeners = new Set();
@@ -134,21 +135,24 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     },
     /**
      * 给文件 `id` 的一种写法（kind：'board' 或 'text'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
-     * 回答 { changed(), release(), dropped() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开；
-     * dropped：人选了放弃这些改动（discard），别再往外交。
+     * 回答 { changed(), release(), releaseAfter(done), dropped() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开；
+     * 还有在途的、要等它有结果才能交的调 releaseAfter；dropped：人选了放弃这些改动（discard），别再往外交。
      */
     keep(id, kind, body) {
       load();
       const session = sessions.get(id);
-      if (session === undefined) return { changed() {}, release() {}, dropped: () => false };
+      if (session === undefined) return { changed() {}, release() {}, releaseAfter() {}, dropped: () => false };
       const own = `${clock.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let last = '';
       let at = 0;
       const record = {
+        id: own,
         file: id,
         dropped: false,
+        stays: false,
+        closing: null,
         entry() {
-          const now = record.dropped ? null : body();
+          const now = record.dropped && !record.stays ? null : body();
           if (!now || now.steps.length === 0) return null;
           const key = JSON.stringify(now.steps);
           if (key !== last) {
@@ -165,20 +169,48 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         if (left) others.push(left);
         save();
       };
-      return { changed: touch, release, dropped: () => record.dropped };
+      const releaseAfter = (done) => {
+        record.closing = done.then(release);
+      };
+      return { changed: touch, release, releaseAfter, dropped: () => record.dropped };
     },
     /**
-     * 人在离开检查里选了放弃文件 `id` 没存下的改动：这一页给它留的底马上清掉，之后也不再存。上次留下、还没补完或对不上的不是这次说的，照旧留着。
+     * 人在离开检查里选了放弃文件 `id` 没存下的改动：这一页这几份从此不再往外交。上次留下、还没补完或对不上的不是这次说的，照旧留着。
+     * 不给 `aside`（去首页、换会话、重新打开）：底马上清掉，之后也不再存。
+     * `aside` 为真（换到另一个文件，打不开会退回来）：底先照样存着，换到了哪一份由 arrived() 来定。
      * 回答一个函数：结果没走成（重新打开被挡），改动还在编辑器里，调它就接着留底。
      */
-    discard(id) {
+    discard(id, { aside = false } = {}) {
       const dropped = [...mine.values()].filter((one) => one.file === id && !one.dropped);
-      for (const one of dropped) one.dropped = true;
+      for (const one of dropped) {
+        one.dropped = true;
+        one.stays = aside;
+        if (aside) waiting.add(one.id);
+      }
       if (dropped.length > 0) save();
       return () => {
-        for (const one of dropped) one.dropped = false;
+        for (const one of dropped) {
+          one.dropped = false;
+          waiting.delete(one.id);
+        }
         if (dropped.length > 0) save();
       };
+    },
+    /**
+     * 文件 `id` 真的打开了，快照也取到了（opened() 在取快照之前，之后还可能失败、退回原来的文件）。
+     * 放一边的底：别的文件的这时才清；这个文件的就是没换成，当平常的底留下，照常补交。
+     */
+    arrived(id) {
+      if (waiting.size === 0) return;
+      const gone = (one) => waiting.has(one.id) && one.file !== id;
+      for (const record of mine.values()) if (gone(record)) record.stays = false;
+      others = others.filter((entry) => !gone(entry));
+      waiting.clear();
+      save();
+    },
+    /** 文件 `id` 放一边过、还在等交底的几份都交完了才兑现；没有就当场兑现。补交前等它，不然这一次看不到它们。 */
+    handed(id) {
+      return Promise.all([...mine.values()].filter((one) => one.file === id && one.stays).map((one) => one.closing));
     },
     /** 上次留下、要补交的几条。 */
     leftovers(id, kind) {
