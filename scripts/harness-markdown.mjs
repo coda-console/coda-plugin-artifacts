@@ -295,6 +295,7 @@ const settled = (look) => ev(`(async () => {
   }
 })()`);
 
+
 /** 和 `settled` 一个标准，用在要问页面好几次才量得出来的 `probe` 上：连着四帧一样才算停稳，没有可量的就接着等。 */
 async function rested(probe) {
   let [last, same] = [null, 0];
@@ -3483,6 +3484,59 @@ check('touch-targets', '点的地方够大、字够大：正文旁的标记、�
   }
 });
 
+/**
+ * 块先只有标题，里头晚 300 毫秒才画出来：标题时露着的字被后来的内容盖住，要再带一次，收起还回到打开前。
+ * 不从点按里打开（点按里 React 当场画完），把 React 排活用的那一条消息推迟。
+ */
+async function lateBlock(at, look, lower, quote, closed) {
+  const low = `document.querySelector('${at.scroller}').getBoundingClientRect().bottom`;
+  await lower();
+  await corners();
+  await ev(`document.activeElement?.blur(), window.__codaArtifacts.chrome.open('tune')`);
+  await until('面板画出来了', () => ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`));
+  await rested(tuneBox);
+  await frames(8);
+  // 整块画出来以后正文露到哪。字放在它下面一点：只有标题时露着，画出来以后盖住。
+  const edge = await ev(low);
+  await closed();
+  await lower();
+  await ev(`document.querySelector('${at.scroller}').scrollTop += ${(await quote()).top - edge - 6}`);
+  const before = await rested(quote);
+  await corners();
+  await ev(`(() => {
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (...args) {
+      if (args[0] === null) setTimeout(() => post.apply(this, args), 300);
+      else post.apply(this, args);
+    };
+    window.__late = { bare: 0, low: 0, stop() { MessagePort.prototype.postMessage = post; this.off = true; } };
+    const look = () => {
+      if (window.__late.off) return;
+      const drawn = ${TUNE}?.matches('[data-state="panel"]');
+      const box = document.querySelector('.ca-chrome [data-block="tune"]');
+      if (box?.getClientRects().length && !drawn) window.__late.bare += 1, window.__late.low = ${low};
+      requestAnimationFrame(look);
+    };
+    document.activeElement?.blur();
+    look();
+    window.__codaArtifacts.chrome.open('tune');
+  })()`);
+  let late;
+  let now;
+  try {
+    await until('晚画的内容画出来了', () => ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`));
+    late = await ev('({ bare: window.__late.bare, low: window.__late.low })');
+    assert.ok(late.bare > 4 && before.bottom <= late.low, `${look}：场面没摆出来：只有标题的有 ${late.bare} 帧，那时露到 ${late.low}，字在 ${before.top}～${before.bottom}`);
+    await until('', async () => {
+      now = await quote();
+      return now && now.top >= 0 && now.bottom <= (await ev(low)) && Math.abs(now.top - before.top) > 40;
+    }).catch(async () => { throw new Error(`${look}：块里的内容晚画，那段字被盖住没再带：${before.top} → ${now?.top}，露到 ${await ev(low)}`); });
+  } finally {
+    await ev('window.__late.stop()');
+  }
+  near(before.top, (await closed()).top, `${look}：内容晚画、补带过一回，收起没回到打开前的地方`);
+}
+
 check('panel-return', '「调整」收起时回到打开前的地方：预览里也是；看着效果时人滚过就停在滚到的地方，没滚过照样回去', async () => {
   const many = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 段：按现有办法办理，遇到例外先问前台。`).join('\n\n');
   const DOC = `# 长段\n\n${many(1, 20)}\n\n引子在这里。\n\n${many(30, 30)}\n\n收尾。\n`;
@@ -3557,7 +3611,7 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     };
     const closed = async () => {
       await fold();
-      await ev('new Promise((done) => { let left = 8; const next = () => ((left -= 1) < 0 ? done(true) : requestAnimationFrame(next)); next(); })');
+      await frames(8);
       await sleep(400);
       return rested(quote);
     };
@@ -3565,6 +3619,7 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     let before = await lower();
     await opened();
     near(before.top, (await closed()).top, `${look}：收起后没回到打开前的地方`);
+    await lateBlock(at, look, lower, quote, closed);
     // 动过滚轮（手指），哪怕正文一点没挪：也不回去。
     before = await lower();
     let brought = await opened();

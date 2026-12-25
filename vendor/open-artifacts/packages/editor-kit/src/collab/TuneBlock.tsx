@@ -41,6 +41,8 @@ export interface TuneBlockProps extends TuneBlockActions {
   body: TuneBody;
   /** 色板的值变成 CSS 颜色。 */
   paint?(value: string): string;
+  /** 这块面板的内容挂上页面了（高已经是它的）；拿掉、换成别的时说 `null`。这一层分几拍才挂好，外面看不出是哪一拍。 */
+  onDrawn?(id: string | null): void;
 }
 
 /** 下面还有没露出来的控件。 */
@@ -165,10 +167,17 @@ function Empty({ wish, readOnly, text, failed, onWishText, onWish, onResend, onT
   );
 }
 
-export function TuneBlockContent({ body, paint, ...actions }: TuneBlockProps): ReactNode {
+export function TuneBlockContent({ body, paint, onDrawn, ...actions }: TuneBlockProps): ReactNode {
   const ref = useRef<HTMLElement>(null);
   // 每次画完重看：里头有什么变了。
   useLayoutEffect(() => (ref.current ? watchFit(ref.current) : undefined));
+  // 排法收紧过以后才说。
+  const panel = body.kind === 'panel' ? body.id : null;
+  useLayoutEffect(() => {
+    if (panel === null) return;
+    onDrawn?.(panel);
+    return () => onDrawn?.(null);
+  }, [panel, onDrawn]);
   // 按过的按钮做完就灰掉或换掉：焦点留在这一块上，Esc、撤销键还到得了。
   const stay = <A extends unknown[]>(run: (...args: A) => void) => (...args: A): void => {
     ref.current?.focus({ preventScroll: true });

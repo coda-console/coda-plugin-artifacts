@@ -164,6 +164,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         return from && to ? { x: around.left, y: from.top, w: around.width, h: to.bottom - from.top } : null;
       },
       unsure: host.text.words.unsure,
+      drawn: visit.drawn,
       /** 焦点在面板上时撤销键也退正文的。 */
       onKeyDown(event) {
         if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
@@ -176,7 +177,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     let openPanel: (id: string) => void = () => {};
     /** 面板说的那段字露不出来就滚过去；露着的不动。 */
     const reveal = (id: string): void => {
-      visit.bring(() => {
+      visit.bring(id, () => {
         const panel = proposalOf(id);
         const range = panel && rangeOf(panel.thread);
         if (!range) return;

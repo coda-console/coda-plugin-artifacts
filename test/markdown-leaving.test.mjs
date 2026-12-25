@@ -64,7 +64,7 @@ function world({ at = 400, body = BODY } = {}) {
   /** 「调整」面板把第 `line` 行附近带到眼前。 */
   const panel = (line, wait = true) => {
     visit.show(true);
-    visit.bring(() => void (scroller.scrollTop = line * HIGH));
+    visit.bring('甲', () => void (scroller.scrollTop = line * HIGH));
     if (wait) settle();
   };
   /** 点开一条批注：气泡把它说的那一行带到眼前。 */

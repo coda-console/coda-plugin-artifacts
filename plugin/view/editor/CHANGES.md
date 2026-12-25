@@ -945,3 +945,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/collab/cds/comments.css`（重编 `comments-css.ts`） | 「编辑」为了好点往上借的地方压住了正文最后一行，那里的链接点成了编辑。正文里的链接抬到它上面一层，「编辑」的点按区大小照旧。 |
+
+## 2026-12-26：「调整」那一块里头的内容画得晚，说的那段字也不再被它盖住
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/visit.ts` | 原来等正文的尺寸几帧没变就办，这时块里可能还只有标题：看着露着就不挪，内容画出来盖住了再没人带。现在等画着它的那一下说一声：办早了的，内容画出来再办一回；人这中间动过（滚、打字、换看法、开气泡）、收起了、换了一块都不补。 |
+| `markdown-editor/src/borrow.ts` | 多答一句 `untouched`：从记下那时起人动过没有。补带的那一回不改人停在哪。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`TuneDock.tsx` | 哪块面板的内容挂上页面了，告诉装它的编辑器（`drawn`，不接也行）。批注层分几拍才挂好，由里头自己说。 |
+| `markdown-editor/src/tune.tsx` | 接线。 |

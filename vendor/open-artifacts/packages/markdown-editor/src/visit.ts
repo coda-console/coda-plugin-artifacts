@@ -9,10 +9,13 @@ export interface Visit {
   /** 「调整」开着没有（可以反复说）。 */
   show(open: boolean): void;
   /**
-   * 把面板说的字带到眼前：`scroll` 里挪。
-   * 块里的内容晚一两帧才画出来，停在底下时正文的高跟着变：等正文的尺寸连着几帧没变了再办。
+   * 把面板 `id` 说的字带到眼前：`scroll` 里看，露着的不动，露不全才挪。
+   * 停在底下时块画多高，下一两帧正文就让多少：等正文的尺寸连着几帧没变了再办。
+   * 办的时候块里还没画出来（{@link drawn}），那时看见的露着不作数：画出来以后再办一回，人这中间动过就算了。
    */
-  bring(scroll: () => void): void;
+  bring(id: string, scroll: () => void): void;
+  /** 块里现在画着哪块面板；`null`：没有。 */
+  drawn(id: string | null): void;
   /** 人动过了：打了字、滚了、从面板去了别处。 */
   drop(): void;
 }
@@ -40,6 +43,9 @@ export function createVisit({ borrow, resting, size, looking, later }: VisitHost
   let turn = 0;
   /** 连着叫了几回「带过来」：只办最后一回。 */
   let asked = 0;
+  let painted: string | null = null;
+  /** 最后叫的那一回还没等到画出来的：画出来就照它再办。 */
+  let owed: { id: string; look(): void } | null = null;
   return {
     show(open) {
       if (open) {
@@ -59,24 +65,43 @@ export function createVisit({ borrow, resting, size, looking, later }: VisitHost
         borrow.close('panel');
       });
     },
-    bring(scroll) {
+    bring(id, scroll) {
       const trip = turn;
       const latest = ++asked;
-      const go = (): void => {
-        // 这中间又叫了一回，或者已经收起了：不挪。
-        if (latest !== asked || trip !== turn) return;
-        if (seen) borrow.move('panel', scroll, seen);
-        else scroll();
+      let round = 0;
+      /** 办过一回了：从那时起人动过没有。 */
+      let untouched: (() => boolean) | null = null;
+      const look = (): void => {
+        const mine = ++round;
+        const go = (): void => {
+          // 这中间又叫了一回、内容画出来了从头等，或者已经收起了：不挪。
+          if (mine !== round || latest !== asked || trip !== turn || untouched?.() === false) return;
+          if (seen) borrow.move('panel', scroll, seen);
+          else scroll();
+          if (owed) untouched = borrow.untouched();
+        };
+        const wait = (last: string, same: number, left: number): void =>
+          later(1, () => {
+            const now = size();
+            const run = now === last ? same + 1 : 0;
+            if (run < STEADY && left > 1) wait(now, run, left - 1);
+            else go();
+          });
+        wait(size(), 0, PATIENCE);
       };
-      const wait = (last: string, same: number, left: number): void =>
-        later(1, () => {
-          const now = size();
-          const run = now === last ? same + 1 : 0;
-          if (run < STEADY && left > 1) wait(now, run, left - 1);
-          else go();
-        });
-      wait(size(), 0, PATIENCE);
+      owed = painted === id ? null : { id, look };
+      look();
     },
-    drop: () => borrow.drop(),
+    drawn(id) {
+      painted = id;
+      if (id === null || owed?.id !== id) return;
+      const { look } = owed;
+      owed = null;
+      look();
+    },
+    drop() {
+      owed = null;
+      borrow.drop();
+    },
   };
 }
