@@ -7,7 +7,7 @@ import { encodeCommentAnchor, partText } from '../plugin/lib/oa/board-core.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-edit', 'words-link', 'words-cell', 'words-drag'];
+export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-edit', 'words-edit-link', 'words-link', 'words-cell', 'words-drag'];
 
 const BOARD = 'words.board.json';
 const NOTE = '发版计划\n我们**下周三**发版，清单还差两项\n见 [清单](https://example.com/list)';
@@ -444,6 +444,35 @@ export async function wordsChecks(h) {
     await press('取消');
     await until('发出去的那句没有「编辑」', async () => (await field()) === null && !(await h.deepHas('[data-comment-edit]')));
     return `点按区 ${Math.round(reach.width)}×${Math.round(reach.height)}`;
+  });
+
+  await step('words-edit-link', '批注最后一行开头是链接：点它打开链接，不是下面那颗「编辑」；点「编辑」两个字照旧是编辑', async () => {
+    const id = await note('n1', 'text', '下周三', '先看这个\n[这篇说明](https://example.com/list)');
+    const field = () => ev(`Boolean(${h.DEEP}('[data-cds-part="edit-field"] textarea')[0])`);
+    await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+    await until('气泡里有「编辑」和链接', async () => (await box('[data-comment-edit]')) && box('.cds-talk-text a[data-link]'));
+    const touch = async (enabled) => { for (const target of new Set([h.page, h.viewInput()])) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled, ...(enabled ? { maxTouchPoints: 5 } : {}) }, target); await frames(); };
+    if (IOS) {
+      await touch(true);
+      await until('算作粗指针', () => ev("matchMedia('(pointer: coarse)').matches"), 4000);
+    }
+    try {
+      await sleep(800); // 卡片从底下升上来、让完位置再量
+      const [link, edit] = [await box('.cds-talk-text a[data-link]'), await box('[data-comment-edit]')];
+      // 点在两块叠着的地方：「编辑」往上借的那一截正压在链接上。
+      const [left, right, top, bottom] = [Math.max(link.left, edit.left), Math.min(link.right, edit.right), Math.max(link.top, edit.top), Math.min(link.bottom, edit.bottom)];
+      must(right - left >= 2 && bottom - top >= 1, '「编辑」借的地方没伸到链接上，这一步量不到东西', { link, edit });
+      const before = h.bridgeOpens.length;
+      await h.mouseClick({ x: (left + right) / 2, y: (top + bottom) / 2 });
+      await until('链接交给了宿主', async () => h.bridgeOpens.length > before || (must(!(await field()), '点链接成了编辑'), false), 4000);
+      must(h.bridgeOpens.at(-1) === 'https://example.com/list', '打开的不是这个地址', h.bridgeOpens.slice(before));
+      must(!(await field()), '点链接成了编辑');
+      await h.mouseClick(await h.deepCenter('[data-comment-edit]'));
+      await until('点「编辑」开了改的框', field, 4000);
+      return `叠着 ${Math.round(right - left)}×${Math.round(bottom - top)}，点那里打开链接`;
+    } finally {
+      if (IOS) await touch(false);
+    }
   });
 
   await step('words-link', '引着的字里有链接：照样亮底色，链接照样点得开', async () => {
