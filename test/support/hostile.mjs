@@ -61,6 +61,7 @@ export const SHAPES = {
   'style 属性里成片实体': (n) => `<p style="${fill(n, 'a:&amp;;')}">x</p>`,
   'style 属性里一串注释': (n) => `<p style="--a${fill(n, '/**/')}x">x</p>`,
   '上万层嵌套': after('', '<div>'),
+  '上万层嵌套里头有几个字': (n) => `${fill(n, '<div>')}<p>里头的字</p>`,
   '上万层格式标签': (n) => numbered(n, (i) => `<b a=${i}>`),
   '上万层表格': after('', '<table><tr><td>'),
   '上万层模板里带标题': after('', '<template><h1>x</h1>'),
@@ -82,6 +83,9 @@ export const SHAPES = {
   '样式的值是一长串带引号的字': (n) => `<style>.card{font-family:"${fill(n, 'a')}";padding:1px}</style>`,
   '样式里一长串不带引号的地址': (n) => `<style>.card{background:url(data:x,${fill(n, '\\a')});color:red}</style>`,
   '一长串空白': (n) => `<p>${' '.repeat(n)}x</p>`,
+  '样式的值是一长串没引号的字': (n) => `<style>.card{font-family:${fill(n, 'a')};padding:1px}</style>`,
+  '井号后面一长串': (n) => `<style>.card{color:#${fill(n, 'a')};background:#fff}</style>`,
+  '变量名是一长串转义': (n) => `<style>.card{--${fill(n, '\\a')}:1px;width:var(--x, ${fill(16, '\\a')})}</style>`,
   '成片的 &': after('', '&'),
   '成片认不全的实体': after('', '&a &# &#x '),
   '成片各不相同的实体': (n) => numbered(n, (i) => `&#${19968 + (i % 20000)};`),
@@ -95,7 +99,7 @@ export const SHAPES = {
 /** 这几样按 8 MB（网页的上限）量。 */
 export const BIG = new Set([
   '一行很长的字', '一张很大的内嵌图', '脚本里一长串字母', '一个很长的属性值', '一段很长的注释', '选择器里一长串带引号的字', '选择器里一长串转义', '选择器里一长串单引号转义',
-  '样式的值是一长串带引号的字', '样式里一长串不带引号的地址', '一长串空白',
+  '样式的值是一长串带引号的字', '样式里一长串不带引号的地址', '一长串空白', '样式的值是一长串没引号的字', '井号后面一长串', '变量名是一长串转义',
 ]);
 
 /* ---- 吃网页原文的入口 ---- */
@@ -155,17 +159,19 @@ export const ENTRIES = {
   '指几个字': ({ text, m }) => m.words.wordsIn(text, { n: -1, tag: 'html' }, { text: '购买', before: '立即', after: '' }),
   '念成字': ({ text, m }) => m.words.plainOf(text),
   '立锚': ({ text, m }) => anchored(m, text),
-  '认锚': ({ text, m }) => m.anchor.findAnchor(text, anchored(m, text)),
-  '跟锚': ({ text, worded, m }) => m.anchor.followAnchor(anchored(m, text), text, worded),
-  '存锚': ({ text, worded, m }) => m.anchor.keepAnchor(anchored(m, text), text, worded),
-  '锚叫什么': ({ text, m }) => m.say.labelOf(text, anchored(m, text)),
-  '信里说在哪': ({ text, m }) => m.format.htmlFormat.describeAnchor({ location: anchored(m, text) }, { 'text/body': { text } }),
+  '认锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.findAnchor(worded, mark)),
+  '跟锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.followAnchor(mark, text, worded)),
+  '存锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.keepAnchor(mark, text, worded)),
+  '锚叫什么': ({ text, m }) => anchored(m, text).map((mark) => m.say.labelOf(text, mark)),
+  '信里说在哪': ({ text, m }) => anchored(m, text).map((location) => m.format.htmlFormat.describeAnchor({ location }, { 'text/body': { text } })),
 };
-/** 正中间那个元素上的锚：认锚那几格共用一个，立它花的时间只算在「立锚」里。 */
-let anchor;
+/** 正中间挨着的两个元素上的锚（大小一变，正中间那个可能换了标签）。认锚那几格共用，立它花的时间只算在「立锚」里。 */
+let marks;
 function anchored(m, text) {
-  const { elements } = m.page.pageOf(text);
-  return (anchor ??= m.anchor.anchorOf(text, elements[elements.length >> 1].n));
+  // 文件末尾没闭合的 style、textarea 范围是空的，立不了锚（anchorOf 报「锚的范围不对」），不拿它们下手。
+  const elements = m.page.pageOf(text).elements.filter((element) => element.end > element.start);
+  const middle = elements.length >> 1;
+  return (marks ??= elements.slice(middle, middle + 2).map(({ n }) => m.anchor.anchorOf(text, n)));
 }
 
 /** 装一个开着这份网页的模块，读、写两格共用。 */
@@ -213,7 +219,7 @@ async function run(shape, size, from, skip) {
   const names = { page: 'html/page.mjs', stamp: 'html/stamp.mjs', core: 'oa/board-core.mjs', folds: 'folds.mjs', heavy: 'html/folds.mjs', title: 'html/title.mjs', why: 'html/why.mjs', kit: 'proposal/kits/html.mjs', patch: 'html/patch.mjs', diff: 'text/diff.mjs', format: 'formats/html.mjs', words: 'html/words.mjs', anchor: 'html/anchor.mjs', say: 'html/say.mjs' };
   const m = Object.fromEntries(await Promise.all(Object.entries(names).map(async ([name, path]) => [name, await load(path)])));
   const text = textOf(shape, size);
-  const ctx = { m, text, styled: text.replace('color: red', 'color: blue'), worded: text.replace('立即购买</div>', '马上下单</div>') };
+  const ctx = { m, text, styled: text.replace('color: red', 'color: blue'), worded: text.replace('立即购买</div>', '马上下单</div>').replaceAll('里头的字', '换过的字') };
   const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
   print({ ready: true, unit: unit() });
   for (const [name, work] of Object.entries(ENTRIES).slice(from)) {

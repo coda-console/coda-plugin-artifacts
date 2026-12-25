@@ -564,6 +564,11 @@ for (const [commits, x] of [['written', 400], ['never', 200]]) {
       release();
       await waitFor(() => view.state().problem === null && view.effect(), '读到了、算出来');
       assert.equal(view.state().news, lost);
+      // 那句先说出来了，之后内容又变、效果重算：还在。
+      view.edit(change('c', { x: 950 }));
+      await view.quiet();
+      await waitFor(() => view.idle() && view.effect(), '照新内容算过');
+      assert.equal(view.state().news, lost);
       view.move({ times: 3 });
       assert.equal(view.state().news, null);
     });
