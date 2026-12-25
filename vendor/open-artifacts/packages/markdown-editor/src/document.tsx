@@ -5,10 +5,10 @@
  */
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, keymap } from '@codemirror/view';
-import { showMarksForComments } from '@openartifactsai/editor-kit';
+import { LINK_PLACE_MISSING_MESSAGE, followHref, linkFolder, showMarksForComments } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GUTTER, OLD } from './choices.ts';
 import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
@@ -24,13 +24,16 @@ import { createOldView } from './old-view.ts';
 import type { DocVersions } from './old-version.ts';
 import { putBack, type RestoreChoice } from './paragraphs.ts';
 import { openingMode, rememberMode } from './opening.ts';
-import { createPreview } from './preview.ts';
+import { createPreview, lineOfPlace } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { draftSlot } from './keeper.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
-import { quoted, sourceSheet, steady, type Sheet } from './sheet.ts';
+import { createBorrow } from './borrow.ts';
+import { quoted, sourceSheet, type Sheet } from './sheet.ts';
+import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
+import { arrive, createWhereabouts, depart } from './whereabouts.ts';
 
 export type Mode = 'edit' | 'preview';
 
@@ -50,6 +53,8 @@ export interface OpenDocument {
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
   desk: Omit<Desk, 'subscribe'>;
+  /** 要关了：趁外框还在（它占着顶上的留白）记下读到哪，下次打开停在那里。 */
+  leaving(): void;
   close(): void;
 }
 
@@ -59,6 +64,8 @@ const REDRAW_MS = 150;
 const LEAVE_MS = 800;
 /** 找字那一层有多高，连同上下的空（像素）。 */
 const FIND_ROOM = 56;
+/** 各份文档离开时读到哪。 */
+const whereabouts = createWhereabouts();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 正文边上画着标记没有（正在写的那一条不算）。 */
@@ -78,10 +85,18 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   over.className = 'md-over';
   page.append(source);
   container.append(page);
-  const openLink = (url: string): void => {
-    links?.open(url).catch((error: unknown) => toast.add({ title: '打不开这个链接', description: error instanceof Error ? error.message : String(error) }));
+  const dir = linkFolder(links);
+  /** 滚到 `#…` 指的那一处；正文里没有了说一句。 */
+  const goTo = (place: string, sheet: Pick<Sheet, 'read'>, words: string): void => {
+    const line = lineOfPlace(words, place);
+    if (line === undefined) toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
+    else sheet.read(line);
   };
-  const preview = createPreview(page, text.tools, openLink);
+  const say = (message: { title: string; description?: string }): void => void toast.add(message);
+  /** 点了链接。`shown`：点的那一份不是眼前的正文时（旧版本），它画在哪、写着什么。 */
+  const openLink = (href: string, shown?: { sheet: Pick<Sheet, 'read'>; text: string }): void =>
+    followHref(href, { links, dir, say, here: (place) => goTo(place, shown?.sheet ?? sheets[mode], shown?.text ?? now()) });
+  const preview = createPreview(page, text.tools, openLink, dir);
   page.append(over);
 
   /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
@@ -108,9 +123,17 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   };
   const stepped = stepsWatcher(stepsNow, tellDesk);
   const now = (): string => view.state.doc.toString();
+  /** 程序把正文带到眼前、收起时回去的那笔账：批注气泡和「调整」共用。 */
+  const borrow = createBorrow({
+    sheet: () => sheets[mode],
+    later: function frames(n, run) {
+      requestAnimationFrame(() => (n > 1 ? frames(n - 1, run) : run()));
+    },
+  });
   const draw = (): void => {
     clearTimeout(redraw);
-    preview.draw(now());
+    // 重画换掉了记着的那几块，眼前的字可能跟着挪了：不是人动的。
+    borrow.reflow(() => preview.draw(now()));
     remarks?.measure();
     finder.again();
   };
@@ -174,6 +197,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         stepped();
         if (update.docChanged) {
           if (marked) mark();
+          borrow.map(update.changes);
           // 只是挪撤销历史（退掉几步又原样放回）的那一批，字没变，批注不跟着挪。
           if (remarks && text.tools && !update.state.doc.eq(update.startState.doc)) {
             const mine = update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote));
@@ -199,6 +223,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     ],
   });
   const sheets: Record<Mode, Sheet> = { edit: sourceSheet(view), preview };
+  const rests = { edit: steady(sheets.edit), preview: steady(sheets.preview) };
   for (const sheet of Object.values(sheets)) sheet.scroller.addEventListener('scroll', () => chosen && onDesk('moved'), { passive: true });
 
   /* ---- 找字 ---- */
@@ -285,14 +310,6 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     view.focus();
   };
 
-  let missing = false;
-  binding = text.attach(port, ({ status }) => {
-    missing = status === 'missing';
-    mark();
-    if (status === 'saved') remarks?.saved();
-  });
-  const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
-
   let restoreConfirm: { text: string; current: string } | null = null;
   const cancelRestore = (): boolean => {
     if (!restoreConfirm) return false;
@@ -300,12 +317,26 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     tellDesk();
     return true;
   };
+
+  let missing = false;
+  binding = text.attach(port, ({ status, gone }) => {
+    if (missing !== (gone || status === 'missing')) {
+      missing = !missing;
+      cancelRestore();
+      tellDesk();
+    }
+    mark();
+    if (status === 'saved') remarks?.saved();
+  });
+  const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
+
   const stopRestore = onText(cancelRestore);
 
   const old = createOldView({
     page,
     tools: text.tools,
-    openLink,
+    openLink: (href, sheet, words) => openLink(href, { sheet, text: words }),
+    dir,
     now: () => ({ reading: mode === 'preview', sheet: sheets[mode], text: now() }),
     onPick(moved) {
       if (moved) onDesk('moved');
@@ -319,6 +350,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       page,
       tools: text.tools,
       text: now,
+      slice: (from, to) => view.state.sliceDoc(from, to),
       settled,
       comments,
       agent,
@@ -326,6 +358,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       useHistoryAvailable: () => versions.viewer.store((state) => state.available),
       preview: (n) => versions.viewer.show(n),
       panels: () => panels,
+      borrow,
+      // 批注里的相对路径从工作目录根算起。
+      openLink: (href) => followHref(href, { links, dir: '', say, here: (place) => goTo(place, sheets[mode], now()) }),
     });
   }
   const host = proposals?.text;
@@ -334,9 +369,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     panels = createTunePanels({ ...proposals, text: host }, scope)({
       page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, setAside: remarks.setAside, capability: comments,
       sheet: () => sheets[mode],
+      resting: () => rests[mode].resting(),
+      borrow,
       leaveVersion: () => {
         if (away()) versions.viewer.now();
       },
+      looking: away,
       listed: tellDesk,
     });
   }
@@ -382,6 +420,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       await Promise.race([settled(), sleep(LEAVE_MS)]);
     },
     settle: async () => (await settled()) || missing,
+    missing: () => missing,
     write: (changes) => view.dispatch({ changes: [...changes], annotations: isolateHistory.of('full'), userEvent: 'input.restore' }),
     show: old.show,
     hide() {
@@ -401,6 +440,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     remarks?.show(sheets[mode]);
   };
   showMode();
+  arrive(whereabouts, scope, now(), sheets[mode]);
+  // 点链接换过来、带着位置的：滚到那里（盖过上面记下的那一处），只这一次。没有那一处的话等提示层挂上再说。
+  const wanted = links?.arrival();
+  const found = wanted === undefined ? undefined : lineOfPlace(now(), wanted);
+  if (found !== undefined) sheets[mode].read(found);
+  let missed = wanted !== undefined && found === undefined;
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -413,7 +458,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     // 底边当场跟着换，不等下一帧：手机上换的是整条。
     onDesk('facts');
   }
-  for (const sheet of Object.values(sheets)) stops.push(steady(sheet));
+  stops.push(...Object.values(rests));
 
   // 选字：按着的时候先不露按钮。预览里的选区只能从页面上听。
   const down = (event: PointerEvent): void => {
@@ -462,6 +507,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   function Over(): ReactNode {
     const looking = versions.viewer.store((state) => state.viewing !== null);
+    useEffect(() => {
+      if (missed) toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
+      missed = false;
+    }, []);
     return (
       <TooltipProvider>
         {remarks ? <RemarksView remarks={remarks} away={looking} /> : null}
@@ -502,12 +551,17 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         const { viewing, content } = versions.viewer.store.getState();
         const range = old.picked();
         if (!viewing || content === null || !range) return null;
-        return { same: putBack(content, now(), range).how === 'same', confirm: restoreConfirm?.current };
+        return { same: putBack(content, now(), range).how === 'same', missing, confirm: restoreConfirm?.current };
       },
       restore(choice?: RestoreChoice) {
         const range = old.picked();
         const { content, canRestore } = versions.viewer.store.getState();
         if (!range || content === null || !canRestore) return;
+        if (missing) {
+          cancelRestore();
+          void versions.viewer.restorePart(range);
+          return;
+        }
         const current = now();
         if (choice && restoreConfirm?.text !== current) return;
         const found = putBack(content, current, range, choice);
@@ -521,6 +575,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       },
       find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
       settle: settleCaret,
+    },
+    leaving() {
+      depart(whereabouts, scope, now(), sheets[mode], borrow.home());
     },
     close() {
       stopRestore();

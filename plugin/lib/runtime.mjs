@@ -9,6 +9,7 @@
 // - 操作编号：同一编号、同样的内容回答原来的结果（缓冲层按版本记录认，进程重启后也认得）；同一编号内容不同报 operation_reused。
 // - 查回执：视图的提交从一进来到有了结果都记着（只在内存里），同一编号的先等它们做完再读版本记录。所以「没有」是确定的：到过模块的都算完了，
 //   没有这次提交；请求还在路上的不算。进程重启后没有正在做的，版本记录就是全部。
+import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -137,7 +138,7 @@ export function createRuntime({ state, buffer }) {
   // 盘上记着的：会话 → 记下的字段。没有这个文件、内容坏了、读不出来，都是空的（当没有记录是安全的，见文件头）。
   const read = async (id) => {
     try {
-      const stored = JSON.parse(await readFile(pathOf(id), 'utf8'));
+      const stored = parseJson(await readFile(pathOf(id), 'utf8'));
       if (stored?.v === 1 && isObject(stored.sessions)) return new Map(Object.entries(stored.sessions).filter(([, one]) => isObject(one)));
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn(`${pathOf(id)} 读不了，当没有记录：${error.message}`);

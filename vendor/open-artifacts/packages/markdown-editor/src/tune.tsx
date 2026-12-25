@@ -15,10 +15,11 @@ import { createEffectView } from './effect.ts';
 import { textPanels, type TextPanel } from './panel.ts';
 import { offerDesk } from './tune-desk.ts';
 import type { CreatePanels } from './tuning.ts';
+import { createVisit } from './visit.ts';
 
 
 export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string): CreatePanels {
-  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, leaveVersion, listed }) => {
+  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, resting, borrow, leaveVersion, looking, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
     /** 开着的那一块。 */
@@ -61,6 +62,15 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       const anchor = threads().find((one) => one.id === thread)?.anchor ?? shelf?.panels.find((one) => one.thread === thread)?.anchor;
       return anchor ? (tools?.locate(view.state.doc.toString(), anchor) ?? null) : null;
     };
+
+    const frames = (n: number, run: () => void): void => void requestAnimationFrame(() => (n > 1 ? frames(n - 1, run) : run()));
+    const visit = createVisit({
+      borrow,
+      resting,
+      size: () => `${sheet().scroller.clientWidth}×${sheet().scroller.clientHeight}`,
+      looking,
+      later: frames,
+    });
 
     const open = (id: string): DockPanel | null => {
       // 看着旧版本时效果画不出来：先回到现在。
@@ -141,7 +151,9 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       resend: (thread) => void comments.sendToAgent(thread),
       goThread(id) {
         const thread = threads().find((one) => one.id === id);
-        if (thread) comments.show(thread);
+        if (!thread) return;
+        visit.drop();
+        comments.show(thread);
       },
       avoid(id) {
         const panel = proposalOf(id);
@@ -164,7 +176,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     let openPanel: (id: string) => void = () => {};
     /** 面板说的那段字露不出来就滚过去；露着的不动。 */
     const reveal = (id: string): void => {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
+      visit.bring(() => {
         const panel = proposalOf(id);
         const range = panel && rangeOf(panel.thread);
         if (!range) return;
@@ -172,12 +184,13 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         const [box, around] = [now.box(range), now.scroller.getBoundingClientRect()];
         if (!box || (box.top >= around.top && box.bottom <= around.bottom)) return;
         now.scroller.scrollTop += box.top - around.top - around.height * 0.3;
-      }));
+      });
     };
     const withdraw = offerDesk({
       source,
       cover: (cover) => effect.setCover(cover),
       reveal,
+      visit: visit.show,
       opener: (next) => void (openPanel = next),
     });
 
@@ -187,7 +200,10 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         EditorView.updateListener.of((update) => {
           const changes = update.transactions.filter((tr) => tr.docChanged);
           if (changes.some((tr) => tr.annotation(Remote))) queueMicrotask(() => panels.remote());
-          if (changes.some((tr) => !tr.annotation(Remote) && !tr.annotation(Adopted))) panels.typed();
+          if (changes.some((tr) => !tr.annotation(Remote) && !tr.annotation(Adopted))) {
+            visit.drop();
+            panels.typed();
+          }
           if (update.docChanged || update.selectionSet) queueMicrotask(changed);
         }),
       ),
@@ -202,6 +218,11 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     // 换了编辑、预览：等滚动停到原处了按现在的样子画。
     const modes = new MutationObserver(() => requestAnimationFrame(() => effect.redraw()));
     modes.observe(preview, { attributes: true, attributeFilter: ['hidden'] });
+    // 人在正文上（连同盖着效果的那一层）滚轮、滑手指：之前记的原处作废。批注卡片里头的滚动不算。
+    const flicked = (event: Event): void => {
+      if (!(event.target as Element).closest?.('[data-md-cards]')) visit.drop();
+    };
+    for (const type of ['wheel', 'touchmove'] as const) page.addEventListener(type, flicked, { capture: true, passive: true });
 
     return {
       openPanel: (id) => openPanel(id),
@@ -226,6 +247,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       },
       stop() {
         modes.disconnect();
+        for (const type of ['wheel', 'touchmove'] as const) page.removeEventListener(type, flicked, { capture: true });
         view.contentDOM.removeEventListener('compositionend', composed);
         clearTimeout(composedSoon);
         withdraw();

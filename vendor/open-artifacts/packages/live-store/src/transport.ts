@@ -87,8 +87,18 @@ export interface SyncTransport {
   list(collection: string): Promise<SyncDocument[]>;
   /** {@link list} with the store's order at the read, when it keeps one (preferred over `list`). */
   listing?(collection: string): Promise<SyncListing>;
-  /** Applies a batch in order, all or nothing; resolves with a {@link SyncReceipt} when the store keeps an order. */
-  write(writes: SyncWrite[]): Promise<SyncReceipt | void>;
+  /**
+   * Applies a batch in order, all or nothing; resolves with a {@link SyncReceipt} when the store keeps an order.
+   * `again`: this same array was given before and no answer came, so it may have been applied; a store that can
+   * tell must not apply it twice.
+   * A rejection with `notWritten: true` says the store surely does not have
+   * the batch (no request went out, or it was turned away on the way): it is
+   * not in doubt, goes back to waiting and holds nothing else up (ignored for
+   * one given `again`).
+   * One with `held: true` says the same because an earlier batch did not get
+   * through, and it is retried behind that one.
+   */
+  write(writes: SyncWrite[], again?: boolean): Promise<SyncReceipt | void>;
   /**
    * Told every change not confirmed yet (each document's: the one being
    * written, then the one waiting; oldest edit first) whenever that changes,

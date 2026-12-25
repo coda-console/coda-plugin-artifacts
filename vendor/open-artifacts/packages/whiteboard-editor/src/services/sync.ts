@@ -43,6 +43,7 @@ import {
   parseBoardContent,
   planSectionGrowth,
   sectionStillNeedsGrowth,
+  settleWrite,
   shareUnchangedBoard,
   withoutLaterChanges,
   type Board,
@@ -268,9 +269,9 @@ export function startSync(options: SyncOptions = {}): () => void {
     list: (collection) => db.list(collection),
     listing: async (collection) => (db.listing ? db.listing(collection) : { documents: await db.list(collection) }),
     // Paths come from the board codec, which only writes well-formed document paths.
-    write: (writes) => db.write(writes as Parameters<typeof db.write>[0]),
+    write: (writes, again) => db.write(writes as Parameters<typeof db.write>[0], again),
     // What waits or is being written, for a host that keeps it should the page go away.
-    unsent: (changes) => db.unsent?.(changes as Parameters<NonNullable<typeof db.unsent>>[0]),
+    unsent: (changes) => db.unsent?.(changes as Parameters<NonNullable<typeof db.unsent>>[0], settleWrite as Parameters<NonNullable<typeof db.unsent>>[1]),
     onChange: (listener) =>
       db.onChange((event) => {
         if (event.author === 'agent') noteAgentChange(event);

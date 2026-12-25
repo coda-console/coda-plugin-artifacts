@@ -1,48 +1,30 @@
-// 已修改（Coda Artifacts）：去掉计时器结束时贴纸播放一次动画（sticker party，随白板计时器裁掉）；贴纸的头像名不再查在线成员（多人协作已裁掉）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉计时器结束时贴纸播放一次动画（sticker party，随白板计时器裁掉）；贴纸的头像名不再查在线成员（多人协作已裁掉）。将白板编辑器文案改为中文。没有上传能力放不了视频：存着的视频只画静图、写明放不了，去掉播放的一套。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of media elements: pictures (photos in a taped frame, drawings
- * without one), videos and stickers.
+ * without one), stored videos and stickers.
  *
  * Uploaded files are stored as `/_blob/<id>`, served from the host's root
  * ({@link resolveAssetUrl}); drawings are restyled to the color
  * scheme's pen. A linked picture opens its link from the arrow in its
- * corner, see {@link PassiveLink}. A video plays on
- * a click of its play button, one at a time (`video-playback.ts`).
+ * corner, see {@link PassiveLink}. A video stored in a board shows its
+ * still picture and says it cannot play: nothing here can serve it.
  */
 
-import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
-import { ArrowUpRight, Play } from 'lucide-react';
-import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, stickerLabel, type ColorScheme, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
 import { drawnImagePen, drawnImageSrc } from '../export/drawn-svg.ts';
 import { isRasterLook } from '../lib/drawing-looks.ts';
 import { lookRequestKey, requestDrawingLook, retainDrawingLook, type LookRequest } from '../services/drawing-looks.ts';
-import { announce, notify } from '../services/announce.ts';
 import { maybeSession } from '../services/session.ts';
-import { useCamera } from '../state/camera.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
-import { useSelection } from '../state/selection.ts';
 import { useColorScheme } from '../state/theme.ts';
-import { effectiveTool, useTool } from '../state/tool.ts';
-import { useCoarsePointer } from '../ui/hooks.ts';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
 import { useIsFeatured } from './hooks.ts';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl, resolveAssetUrl } from './links.ts';
 import { PassiveLink } from './PassiveLink.tsx';
 import { rotationStyle, type ViewStyle } from './style.ts';
-import {
-  VIDEO_PLAY_ATTRIBUTE,
-  VIDEO_PLAY_BUTTON_PX,
-  attachVideoClock,
-  runVideoPress,
-  stopVideo,
-  takeToldStop,
-  useVideoPlayback,
-  videoPlayButtonSize,
-  videoPressAction,
-  type VideoPlayMode,
-} from './video-playback.ts';
 
 /** Whether a picture is a drawing (shown without a frame). */
 function isDrawing(src: string): boolean {
@@ -105,6 +87,9 @@ function usePaintedLook(request: LookRequest | undefined, view: RefObject<HTMLDi
 /* Picture and video                                                        */
 /* ------------------------------------------------------------------------ */
 
+/** What a stored video says in place of a play button. */
+export const VIDEO_CANNOT_PLAY = '视频放不了';
+
 /** A picture or video, framed and taped unless it is a drawing; optionally linked. */
 export const ImageView = memo(function ImageView({ element }: { element: ImageElement }) {
   const scheme = useColorScheme();
@@ -116,12 +101,7 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
   const src = painted ?? (plain ? drawnImageSrc(element, drawnImagePen(scheme)) : resolveAssetUrl(element.src));
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element), ...(plain ? {} : { padding: IMAGE_FRAME_PADDING }) };
   const crop = element.crop ? (imageCropCss(element.crop) as ViewStyle) : undefined;
-  const media =
-    element.video !== undefined ? (
-      <BoardVideo id={element.id} src={resolveAssetUrl(element.video)} poster={src} crop={crop} />
-    ) : (
-      <img src={src} alt="" draggable={false} style={crop} {...(painted !== undefined ? { onError: () => dropKept(painted) } : {})} />
-    );
+  const media = <img src={src} alt="" draggable={false} style={crop} {...(painted !== undefined ? { onError: () => dropKept(painted) } : {})} />;
   const target = element.href !== undefined ? boardLinkTarget(element.href) : undefined;
   return (
     <div
@@ -129,9 +109,11 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
       ref={view}
       className={plain ? 'wb-el wb-image wb-image-plain' : 'wb-el wb-image'}
       style={style}
-      {...(element.video !== undefined ? { onPointerDownCapture: (event: ReactPointerEvent<HTMLDivElement>) => watchVideoPress(event, element.id) } : {})}
     >
-      <div className="wb-image-clip">{media}</div>
+      <div className="wb-image-clip">
+        {media}
+        {element.video !== undefined ? <span className="wb-video-none">{VIDEO_CANNOT_PLAY}</span> : null}
+      </div>
       {plain ? null : (
         <>
           <span className="wb-tape wb-tape-l" aria-hidden="true" />
@@ -148,187 +130,6 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
     </div>
   );
 });
-
-/** Props of {@link BoardVideo}. */
-interface BoardVideoProps {
-  id: ElementId;
-  src: string;
-  poster: string;
-  crop: ViewStyle | undefined;
-}
-
-/** How far a press may move and still be a click on a video, px. */
-const VIDEO_CLICK_SLOP = 4;
-
-/**
- * Watches a press on video `id` (in the capture phase, before the press
- * selects it) and, when it is let go in place, plays, pauses or resumes the
- * video as {@link videoPressAction} says. The press still selects and drags
- * the item as usual.
- */
-function watchVideoPress(event: ReactPointerEvent<HTMLElement>, id: ElementId): void {
-  if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
-  const tool = useTool.getState();
-  if (effectiveTool(tool) !== 'select' || tool.commentMode) return;
-  const target = event.target;
-  if (!(target instanceof Element) || target.closest('[data-wb-chrome],[data-no-pan],.wb-image-link') !== null) return;
-  const selected = useSelection.getState().ids;
-  const action = videoPressAction({
-    onPlayButton: target.closest(`[${VIDEO_PLAY_ATTRIBUTE}]`) !== null,
-    viewer: !(maybeSession()?.canEdit ?? false),
-    started: useVideoPlayback.getState().playing === id,
-    alone: selected.length === 1 && selected[0] === id,
-  });
-  if (action === undefined) return;
-  const start = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
-  const end = (): void => {
-    removeEventListener('pointerup', up, true);
-    removeEventListener('pointercancel', cancel, true);
-  };
-  const cancel = (next: PointerEvent): void => {
-    if (next.pointerId === start.pointer) end();
-  };
-  const up = (next: PointerEvent): void => {
-    if (next.pointerId !== start.pointer) return;
-    end();
-    if (Math.hypot(next.clientX - start.x, next.clientY - start.y) > VIDEO_CLICK_SLOP) return;
-    // Synchronously, so the video starts inside the gesture (some browsers only play sound then).
-    flushSync(() => runVideoPress(id, action));
-  };
-  addEventListener('pointerup', up, true);
-  addEventListener('pointercancel', cancel, true);
-}
-
-/**
- * A board video: its first frame (the picture) with a play button. While
- * playing (one video at a time, with sound, looping) the `<video>` covers
- * the picture; stopping removes it, back to the first frame. It stops when
- * it leaves the view, while it is cropped, and when it leaves the board.
- */
-function BoardVideo({ id, src, poster, crop }: BoardVideoProps) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
-  const unmounted = useRef(false);
-  const asked = useVideoPlayback((state) => state.playing === id);
-  const paused = useVideoPlayback((state) => state.playing === id && state.paused);
-  const muted = useVideoPlayback((state) => state.playing === id && state.muted);
-  const off = useSelection((state) => state.cropping === id);
-  const zoom = useCamera((state) => state.camera.zoom);
-  const coarse = useCoarsePointer();
-  const viewer = !(maybeSession()?.canEdit ?? false);
-  const [frame, setFrame] = useState(0);
-
-  // Leaving the board stops it, without a word.
-  useLayoutEffect(() => {
-    unmounted.current = false;
-    return () => {
-      unmounted.current = true;
-      if (useVideoPlayback.getState().playing === id) useVideoPlayback.setState({ playing: null, paused: false, muted: false });
-    };
-  }, [id]);
-
-  // Cropping stops it.
-  useEffect(() => {
-    if (off) stopVideo(id);
-  }, [off, id]);
-
-  // Starting and stopping are announced (unless a stop showed its own notice).
-  useEffect(() => {
-    if (!asked) return undefined;
-    announce('正在播放。');
-    return () => {
-      const told = takeToldStop();
-      if (!told && !unmounted.current) announce('视频已停止。');
-    };
-  }, [asked]);
-  const wasPaused = useRef(paused);
-  useEffect(() => {
-    if (asked && paused !== wasPaused.current) announce(paused ? '视频已暂停。' : '正在播放。');
-    wasPaused.current = paused;
-  }, [asked, paused]);
-
-  // Plays, pauses and resumes; a stop leaves the video at its start and lets go of the file.
-  useLayoutEffect(() => {
-    const video = ref.current;
-    if (!asked || !video) return undefined;
-    return () => {
-      video.pause();
-      video.currentTime = 0;
-      video.removeAttribute('src');
-      video.load();
-    };
-  }, [asked, src]);
-  // The selection bar's controls read and move its clock.
-  useLayoutEffect(() => {
-    const video = ref.current;
-    return asked && video ? attachVideoClock(id, video) : undefined;
-  }, [asked, id, src]);
-  useLayoutEffect(() => {
-    const video = ref.current;
-    if (!asked || !video) return;
-    video.muted = muted;
-    if (paused) video.pause();
-    else if (video.paused) void Promise.resolve(video.play()).catch(() => undefined);
-  }, [asked, paused, muted, src]);
-
-  // Leaving the view stops it.
-  useEffect(() => {
-    const node = asked ? ref.current?.closest('.wb-el') : null;
-    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[entries.length - 1]?.isIntersecting === false) stopVideo(id);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [asked, id]);
-
-  // The play button's size follows the video's size on screen.
-  useLayoutEffect(() => {
-    const node = frameRef.current;
-    if (!node) return undefined;
-    const measure = () => setFrame(Math.min(node.offsetWidth, node.offsetHeight));
-    measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  const failToLoad = () => {
-    stopVideo(id, true);
-    notify('无法加载视频，仅显示静态画面。');
-  };
-  const mode: VideoPlayMode = asked && !paused ? 'playing' : viewer ? 'sign' : 'pressable';
-  const size = videoPlayButtonSize(frame * zoom, coarse && !viewer);
-  const side = size !== undefined ? VIDEO_PLAY_BUTTON_PX[size] / zoom : 0;
-  return (
-    <>
-      <img src={poster} alt="" draggable={false} style={crop} />
-      {asked ? (
-        <video
-          ref={ref}
-          className="wb-video"
-          src={src}
-          loop
-          playsInline
-          preload="auto"
-          disablePictureInPicture
-          disableRemotePlayback
-          aria-label="视频"
-          onError={failToLoad}
-          style={crop}
-        />
-      ) : null}
-      <div ref={frameRef} className="wb-video-overlay">
-        {off || size === undefined ? null : (
-          <span className="wb-video-play" aria-hidden="true" {...{ [VIDEO_PLAY_ATTRIBUTE]: mode }} style={{ width: side, height: side }}>
-            <Play size={side * 0.44} fill="currentColor" strokeWidth={0} />
-          </span>
-        )}
-      </div>
-    </>
-  );
-}
 
 /* ------------------------------------------------------------------------ */
 /* Sticker                                                                  */

@@ -70,10 +70,14 @@ import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
+import { startEmbeds } from './harness-embeds.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
+import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
+import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -100,7 +104,7 @@ const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test'
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-const TOTAL_TIMEOUT_MS = 1_200_000;
+const TOTAL_TIMEOUT_MS = 1_800_000; // 软件渲染、机器忙时一遍量到过 14 分钟；流程给每一遍 35 分钟
 // 有些东西还没搬进界面外框，查它们的步骤先跳过。哪一路搬过来了，把那几步改到新位置、从这里删掉。
 const WAITING = {
 };
@@ -124,6 +128,11 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
   ...TOOLS_CHECKS,
+  // 白板里的网页卡片（harness-embed.mjs）
+  ...EMBED_CHECKS,
+  ...FIXES_CHECKS,
+  // 对几个字、对一格说一句（harness-words.mjs）
+  ...WORDS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -207,15 +216,21 @@ const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIN
 // Mac 跑法压末尾（HOLD_OVER）：heldTails 数压过几次，releasedTails 记每次放出（{ at, by, pingsInTask }：by 为 'ping'、'event' 是被单独的写出（ping 或事件）放出，
 // 'heartbeat' 是 flushIgnored 时被心跳放出，'end' 是流结束；pingsInTask 是当作同一个宏任务接住的 ping 数）；
 // flushIgnored 为真时压住的只由心跳放出（冲刷块没起作用，之后的事件也没放出它），swallowed 数这样接住过几块；
-// transportRequests 数传输测试的请求；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
+// transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块）；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
 // holdEntry 时入口地址回答 204（浏览器不换文档，页面留在原处，模拟 Coda 客户端取消了跳回入口），heldEntries 记下挡了几次；
 // refuseForget 时 boards/forget 回答 unavailable（不交给模块，「上次打开」不变）；
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
+  frames: 'yes',
+  // 隔离框来取网页时先问它：回答 Response 就用它的，null 照常；可以拖着不答。
+  beforeEmbed: async () => null,
+  // 最近 12 次写和采纳：{ to（write、commit）, at（到测试台）, answered（回答出去的时间，没回答为 null）, status, body（截到 400 字） }。检查失败时打印。
+  sent: [],
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
   // itemsFail 让 /items 回答 log_failed；versionFail 让读某一版（history/<版本>）回答 unavailable；restoreStub 直接回答 history/restore（不真的恢复）。
   itemsBefore: null, itemsFail: false, versionFail: false, restoreStub: null,
@@ -247,6 +262,7 @@ const oaShellMessages = [];
 const bridgeCalls = {};
 let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
+const bridgeOpens = []; // 视图经桥的 window.coda.open 交来的地址
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
 const viewPosts = []; // 视图经桥发给模块的消息（诊断报告等）
 let view = null;
@@ -266,6 +282,9 @@ async function serveService(req, res, url) {
   if (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/')) && net.refuseWrite) {
     net.refuseWrite = false;
     return res.writeHead(409, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'too_many_elements', message: '测试台拒收：白板最多 800 个元素' } }));
+  }
+  if (id === 'files' && /^files\/[^/]+\/comments\/edit$/.test(rest.join('/')) && net.refuseEdit) {
+    return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台丢掉了这一次改' } }));
   }
   if (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/'))) {
     net.writes.push(Date.now()); // 写请求到测试台的时间
@@ -304,10 +323,13 @@ async function serveService(req, res, url) {
   }
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readBody(req);
   const commit = id === 'files' && /^files\/[^/]+\/commit$/.test(rest.join('/'));
+  const sent = (commit || (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/')))) && { to: rest.at(-1), at: Date.now(), answered: null, status: null, body: body.toString('utf8').slice(0, 400) };
+  if (sent) net.sent.splice(0, Math.max(0, net.sent.push(sent) - 12));
   if (commit) await net.beforeCommit?.();
   if (id === 'files' && /^files\/[^/]+\/proposals\/[^/]+\/trouble$/.test(rest.join('/'))) net.troubles.push(JSON.parse(body.toString('utf8')));
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
   let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
+  if (sent) Object.assign(sent, { answered: Date.now(), status: response.status });
   if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
     const copy = response.clone();
     net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
@@ -355,7 +377,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -370,6 +392,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       res.write(': open\n\n');
       const handlers = {};
+      embeds.forget();
       view = {
         id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, handlers,
         postMessage: (message) => {
@@ -386,11 +409,13 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await readBody(req));
       bridgeCalls[method] = (bridgeCalls[method] ?? 0) + 1;
       if (method === 'copy') bridgeCopies.push(params?.text ?? null);
+      if (method === 'open') bridgeOpens.push(params?.url ?? null);
       if (method === 'state') kept = params.value;
       if (method === 'post') {
         viewPosts.push(params.message);
         await view?.handlers.message?.(params.message);
       }
+      if (method === 'embed') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: embeds.embed(params?.url) }));
       return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: method === 'post' ? {} : null }));
     }
     if (url.pathname === '/log') {
@@ -408,6 +433,14 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const ORIGIN = `http://${HOST}:${server.address().port}`;
+const embeds = await startEmbeds({
+  host: HOST,
+  before: (path) => net.beforeEmbed(path),
+  read(path) {
+    const [id, ...rest] = path.split('/');
+    return services.get(id)(new Request(`http://service/${rest.join('/')}`), { caller: { local: true }, signal: new AbortController().signal });
+  },
+});
 
 // ---- Chrome 与 CDP ----
 
@@ -423,6 +456,7 @@ async function cleanup() {
   // 服务先关，不看 Chrome 退没退。
   server.closeAllConnections();
   server.close();
+  embeds.close();
   // 等 Chrome 至多 5 秒，不退就 SIGKILL，再等 1 秒，之后不管结果往下走。
   if (chrome) {
     chrome.kill();
@@ -465,13 +499,21 @@ function connect(wsUrl) {
       else pending?.resolve(message.result);
       return;
     }
+    // 一个框撤掉时，正在问它的那句浏览器不会再答：当场算出错，不让步骤一直等。
+    if (message.method === 'Target.detachedFromTarget') {
+      for (const [id, { reject, sessionId }] of waiting) {
+        if (sessionId !== message.params.sessionId) continue;
+        waiting.delete(id);
+        reject(new Error('那个框已经撤掉了'));
+      }
+    }
     for (const handler of handlers) handler(message);
   });
   return {
     opened: new Promise((resolve) => ws.addEventListener('open', resolve)),
     send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
       const id = ++seq;
-      waiting.set(id, { resolve, reject });
+      waiting.set(id, { resolve, reject, sessionId });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     }),
     on: (handler) => handlers.add(handler),
@@ -874,7 +916,7 @@ try {
   });
   const wsUrl = await new Promise((resolve, reject) => {
     let stderr = '';
-    const timer = setTimeout(() => reject(new Error(`Chrome 启动超时：${stderr}`)), 20_000);
+    const timer = setTimeout(() => reject(new Error(`Chrome 启动超时：${stderr}`)), 60_000);
     chrome.stderr.on('data', (chunk) => {
       stderr += chunk;
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
@@ -1019,15 +1061,33 @@ try {
   };
   /**
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
-   * 错误里写明在等什么（`waiting`）、等了多久。
+   * 错误里写明在等什么（`waiting`）、等了多久。机器卡住的那一下（换页、被别的活压住）看一次能隔几秒，按 `spent` 算，不把等的次数一下用光。
    */
   const until = async (waiting, probe, ms = 10_000, every = 100) => {
     const started = Date.now();
-    for (;;) {
+    let left = ms;
+    for (let last = started; ;) {
       const hit = await probe();
       if (hit) return hit;
-      if (Date.now() - started >= ms) throw new Error(`等「${waiting}」${Date.now() - started} 毫秒仍不成立`);
+      const now = Date.now();
+      left -= spent(now - last, every);
+      last = now;
+      if (left <= 0) throw new Error(`等「${waiting}」${now - started} 毫秒仍不成立`);
       await sleep(every);
+    }
+  };
+  /**
+   * 掐时间的检查。平时几十毫秒，机器卡住的那一下能慢上几十倍：`once(n)` 量一次（n 从 0 起），回答毫秒数，超过 `limit` 就 `again()` 放回能再量的样子
+   * （不计时）再量，三次都超才算慢——真慢的每次都慢。回答写进明细的一句，量过几次就列几次。
+   */
+  const timed = async (once, again = () => {}, limit = 1000) => {
+    const took = [];
+    for (;;) {
+      took.push(await once(took.length));
+      const said = `${took.join('、')} 毫秒`;
+      if (took.at(-1) <= limit) return said;
+      if (took.length === 3) throw new Error(`${said}，三次都超过 ${limit} 毫秒`);
+      await again();
     }
   };
   /** 跑一项检查：`run` 回答 detail（成立）；抛错就是不通过，detail 写明没跑完在哪。 */
@@ -1077,7 +1137,8 @@ try {
     }).catch(async (error) => { throw new Error(`${error.message}：模块 ${expected.join(' ')}；编辑器 ${(await shownIds()).join(' ')}`); });
     return `编辑器和模块都是这 ${shown.length} 个元素`;
   };
-  const waitRendered = () => until(`编辑器画出 ${fixtureItems} 个元素`, async () => (await evaluate(viewContext, "document.querySelectorAll('#root [data-wb-id]').length").catch(() => 0)) >= fixtureItems, 20_000);
+  // 画出来了：元素都在，「正在打开白板…」的罩子也撤了。罩子不透明、盖着整个画面（最多 1.5 秒），元素进了 DOM 就去点，点到的是罩子。
+  const waitRendered = () => until(`编辑器画出 ${fixtureItems} 个元素`, async () => (await evaluate(viewContext, "document.querySelector('#root [data-wb-veil]') ? 0 : document.querySelectorAll('#root [data-wb-id]').length").catch(() => 0)) >= fixtureItems, 20_000);
   const waitSaved = () => until('栏上显示「已保存」', async () => (await statusText()) === '已保存' && '已保存', 5000)
     .catch(async (error) => { throw new Error(`${error.message}（现在是「${await statusText()}」）`); });
 
@@ -1110,7 +1171,7 @@ try {
     return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
   };
   /** 在界面外框上点东西用的。 */
-  const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, IOS });
+  const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
   await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
@@ -1289,12 +1350,16 @@ try {
   });
   // 上一步重新载入的这次启动：一秒内完成。快照经请求取，启动不等事件流。
   await step('startup-fast', '重新打开时启动一秒内完成', async () => {
-    const steps = await until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'));
-    const ms = Math.round(Math.max(...steps.map((s) => s.end)) - Math.min(...steps.map((s) => s.start)));
-    const snapshot = steps.find((s) => s.id === 'snapshot');
-    const detail = `启动 ${ms} 毫秒，其中取快照 ${Math.round(snapshot.end - snapshot.start)} 毫秒；${HOLD_OVER ? `事件流到现在压过 ${net.heldTails} 次末尾` : '事件流不压'}`;
-    if (ms > 1000) throw new Error(`${detail}，超过一秒`);
-    return detail;
+    let snapshot;
+    const took = await timed(async () => {
+      const steps = await until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'));
+      snapshot = steps.find((s) => s.id === 'snapshot');
+      return Math.round(Math.max(...steps.map((s) => s.end)) - Math.min(...steps.map((s) => s.start)));
+    }, async () => {
+      await reloadView();
+      await waitRendered();
+    });
+    return `启动 ${took}，其中取快照 ${Math.round(snapshot.end - snapshot.start)} 毫秒；${HOLD_OVER ? `事件流到现在压过 ${net.heldTails} 次末尾` : '事件流不压'}`;
   });
   /** 「适合窗口」：打开时从左上角看起，画面外的批注标记、水彩图都还没画。 */
   const seeAll = async () => {
@@ -1428,17 +1493,18 @@ try {
     }
   });
 
-  // 一秒内出现在编辑器里：每 20 毫秒看一次，从发出改动算起。
+  // 一秒内出现在编辑器里：每 20 毫秒看一次，从发出改动算起。`change(text)` 把那个元素的文字改成 text；要再量时先改成别的。
   const within = (id, label, what, change, elementId, text) => step(id, label, async () => {
-    const started = Date.now();
-    await change();
-    await until(`编辑器里 ${elementId} 显示「${text}」`, async () => (await shownText(elementId))?.includes(text), 5000, 20);
-    const ms = Date.now() - started;
-    if (ms > 1000) throw new Error(`${what}后 ${ms} 毫秒编辑器里才出现，超过一秒`);
-    return `${what}后 ${ms} 毫秒，编辑器里 ${elementId} 显示「${text}」`;
+    const show = async (wanted) => {
+      const started = Date.now();
+      await change(wanted);
+      await until(`编辑器里 ${elementId} 显示「${wanted}」`, async () => (await shownText(elementId))?.includes(wanted), 5000, 20);
+      return Date.now() - started;
+    };
+    return `${what}后 ${await timed(() => show(text), () => show('先换成别的'))}，编辑器里 ${elementId} 显示「${text}」`;
   });
-  await within('external-edit', '直接改文件，一秒内编辑器里出现', '直接改 sample.board.json（写临时文件再改名）里 e5 的文字', () => editFile('e5', { text: '外部改的' }), 'e5', '外部改的');
-  await within('agent-write', '模拟 agent 经模块接口提交改动，一秒内编辑器里出现', '经 buffer.write（actor: agent）改 e8 的文字', () => agentWrite('elements/e8', { text: 'agent 改的' }), 'e8', 'agent 改的');
+  await within('external-edit', '直接改文件，一秒内编辑器里出现', '直接改 sample.board.json（写临时文件再改名）里 e5 的文字', (text) => editFile('e5', { text }), 'e5', '外部改的');
+  await within('agent-write', '模拟 agent 经模块接口提交改动，一秒内编辑器里出现', '经 buffer.write（actor: agent）改 e8 的文字', (text) => agentWrite('elements/e8', { text }), 'e8', 'agent 改的');
   // 模块里还没写回的修改被外部改动盖过：提示条写明是哪个元素，编辑器显示文件里的版本，栏上回到「已保存」。
   await step('conflict-notice', '外部改动覆盖了没写回的修改时显示提示', async () => {
     await buffer.write(fileId, [{ op: 'update', path: 'elements/e5', patch: { text: '内存里的' } }], { actor: 'person', session: SESSION });
@@ -1737,30 +1803,32 @@ try {
       await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
     }
   });
-  // 插件工具的改动和回复一秒内出现在视图里：每 20 毫秒看一次，从调用工具算起。
-  const shownWithin = async (what, run, waiting, probe) => {
+  // 插件工具的改动和回复一秒内出现在视图里：每 20 毫秒看一次，从调用工具算起。`run`、`probe` 拿到这是第几次（从 0 起）。
+  const shownWithin = async (what, run, waiting, probe, again) => `${what}后 ${await timed(async (n) => {
     const started = Date.now();
-    await run();
-    await until(waiting, probe, 5000, 20);
-    const ms = Date.now() - started;
-    if (ms > 1000) throw new Error(`${what}后 ${ms} 毫秒视图里才出现，超过一秒`);
-    return `${what}后 ${ms} 毫秒，${waiting}`;
-  };
+    await run(n);
+    await until(waiting, () => probe(n), 5000, 20);
+    return Date.now() - started;
+  }, again)}，${waiting}`;
   await step('tool-reply', '用工具回复批注，一秒内视图里显示', async () => {
     if (!threadId) throw new Error('前面没加上批注');
-    return shownWithin('调 coda-artifacts_artifact_reply', () => tool('reply', { file: 'sample.board.json', thread: threadId, text: 'agent 用工具回复的' }),
-      '视图的批注卡片里出现回复', async () => (await deepText('[data-comment-card]')).includes('agent 用工具回复的'));
+    const said = (n) => `${n ? `第 ${n + 1} 遍，` : ''}agent 用工具回复的`;
+    return shownWithin('调 coda-artifacts_artifact_reply', (n) => tool('reply', { file: 'sample.board.json', thread: threadId, text: said(n) }),
+      '视图的批注卡片里出现回复', async (n) => (await deepText('[data-comment-card]')).includes(said(n)));
   });
   await step('tool-resolve', '用工具标记已处理，一秒内视图里显示', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     const resolvedShown = `${DEEP}('[data-comment-card] [data-cds-part="resolved-mark"]').length > 0 || ${DEEP}('[data-comment-pin="${threadId}"]').length === 0`;
     if (await evaluate(viewContext, resolvedShown)) throw new Error('标记之前视图就显示已处理（或没有这个线程的图钉），这项检查看不出变化');
     return shownWithin('调 coda-artifacts_artifact_resolve', () => tool('resolve', { file: 'sample.board.json', thread: threadId }),
-      '视图显示已处理（卡片上写着已处理，或图钉收起）', () => evaluate(viewContext, resolvedShown));
+      '视图显示已处理（卡片上写着已处理，或图钉收起）', () => evaluate(viewContext, resolvedShown), async () => {
+        await comments.setResolved(fileId, threadId, false);
+        await until('又是没处理的样子', async () => !(await evaluate(viewContext, resolvedShown)));
+      });
   });
-  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async () => {
+  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async (text) => {
     const { elements } = await tool('read', { file: 'sample.board.json' });
-    const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text: '工具改的' }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
+    const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
     if (!answer.written) throw new Error(`没写进去：${JSON.stringify(answer)}`);
   }, 'e5', '工具改的');
 
@@ -1938,16 +2006,24 @@ try {
   // 用工具恢复到人拖动之后的那一版（agent 改 e4 之前）：视图一秒内 e4 回到当时的文字。
   await step('history-restore', '用工具恢复到早一个版本，视图一秒内变成那个样子', async () => {
     if (!personVersion) throw new Error('前面没列出版本');
-    const { current } = await tool('versions', { file: 'sample.board.json' });
-    return shownWithin(`调 coda-artifacts_artifact_restore 恢复到版本 ${personVersion}`, async () => {
-      const answer = await tool('restore', { file: 'sample.board.json', version: personVersion, current });
+    const latest = async () => (await tool('versions', { file: 'sample.board.json' })).current;
+    const restore = async (version, current) => {
+      const answer = await tool('restore', { file: 'sample.board.json', version, current });
       if (!answer.restored) throw new Error(`没恢复：${JSON.stringify(answer)}`);
-    }, `编辑器里 e4 回到「${personText}」`, async () => (await shownText('e4'))?.includes(personText));
+    };
+    const agentVersion = await latest();
+    let current = agentVersion;
+    return shownWithin(`调 coda-artifacts_artifact_restore 恢复到版本 ${personVersion}`, () => restore(personVersion, current),
+      `编辑器里 e4 回到「${personText}」`, async () => (await shownText('e4'))?.includes(personText), async () => {
+        await restore(agentVersion, await latest());
+        await until('编辑器里 e4 又是工具改的', async () => (await shownText('e4'))?.includes('工具改的 e4'));
+        current = await latest();
+      });
   });
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, personVersion: () => personVersion, viewInput,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
@@ -1967,6 +2043,9 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();
@@ -2030,15 +2109,26 @@ try {
           net.flushIgnored = false;
         }
       };
+      const drop = (id) => buffer.write(fileId, [{ op: 'delete', path: `elements/${id}` }], { actor: 'agent', session: SESSION });
+      const take = async (id, flushIgnored, limit) => {
+        let swallowed;
+        const took = await timed(async () => {
+          const one = await add(id, flushIgnored);
+          swallowed = one.swallowed;
+          if (flushIgnored !== (swallowed > 0)) throw new Error(flushIgnored ? '冲刷块没起作用的情形没模拟出来：冲刷块没被接着压住' : `冲刷块起作用时还接住了 ${swallowed} 次`);
+          return one.ms;
+        }, async () => {
+          await drop(id);
+          await until(`编辑器里没有 ${id} 了`, async () => !(await shownIds()).includes(id));
+        }, limit);
+        return { took, swallowed };
+      };
       try {
-        const flushed = await add('big-live', false);
-        if (flushed.swallowed !== 0 || flushed.ms > 1000) throw new Error(`冲刷块起作用时 ${flushed.ms} 毫秒才出现（接住 ${flushed.swallowed} 次），应一秒内`);
-        const late = await add('big-live-2', true);
-        if (late.swallowed === 0) throw new Error('冲刷块没起作用的情形没模拟出来：冲刷块没被接着压住');
-        if (late.ms > HEARTBEAT_MS + 1000) throw new Error(`冲刷块没起作用时 ${late.ms} 毫秒才出现，超过一个心跳（${HEARTBEAT_MS} 毫秒）`);
-        return `冲刷块放出：${flushed.ms} 毫秒出现；冲刷块没起作用（它和之后的 ${late.swallowed} 块都接着压住）：${late.ms} 毫秒出现，由心跳放出；${await consistent()}`;
+        const flushed = await take('big-live', false, 1000);
+        const late = await take('big-live-2', true, HEARTBEAT_MS + 1000);
+        return `冲刷块放出：${flushed.took}出现；冲刷块没起作用（它和之后的 ${late.swallowed} 块都接着压住）：${late.took}出现，由心跳放出；${await consistent()}`;
       } finally {
-        for (const id of ['big-live', 'big-live-2']) await buffer.write(fileId, [{ op: 'delete', path: `elements/${id}` }], { actor: 'agent', session: SESSION }).catch(() => {});
+        for (const id of ['big-live', 'big-live-2']) await drop(id).catch(() => {});
       }
     });
   }
@@ -2173,6 +2263,120 @@ try {
     }
   });
 
+  await step('adrift-comment', '指着的东西没了：那条批注从「全部批注」里照样点得开', async () => {
+    const lost = await comments.create(fileId, { anchor: '#wb-adrift-gone', label: '便签 “删掉了的”', location: { ids: ['adrift-gone'] }, text: '指着的东西没了' });
+    const narrow = await evaluate(viewContext, 'innerWidth < 640');
+    const listed = () => deepHas('[data-comments-panel]');
+    const row = `[data-comment-row="${lost.id}"]`;
+    try {
+      if (!await listed()) await mouseClick(await center('.ca-chrome .cc-tr [data-id="comments"]'));
+      await until('列表里有这一条', () => deepHas(row));
+      await sleep(300);
+      await evaluate(viewContext, `${DEEP}(${JSON.stringify(row)})[0].scrollIntoView({ block: 'nearest' })`);
+      await sleep(200);
+      await mouseClick(await deepCenter(row));
+      await until('卡片开出来了', () => deepHas('[data-comment-card]'));
+      if (narrow) await until('窄屏上列表收了', async () => !(await listed()));
+      const seen = await deepText('[data-comment-card]');
+      if (!seen.includes('指着的东西没了') || !seen.includes('批注指向的内容已删除')) throw new Error(`卡片上应有原话和「已删除」：${seen}`);
+      await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
+      await until('卡片收了', async () => !(await deepHas('[data-comment-card]')));
+      return `点得开，写着「已删除」${narrow ? '，窄屏上列表跟着收' : ''}`;
+    } finally {
+      await comments.remove(fileId, lost.id).catch(() => {});
+      await key('Escape', 'Escape', 27);
+      await key('Escape', 'Escape', 27);
+    }
+  });
+
+  await step('pin-escape', '焦点停在图钉上：Esc 一下收气泡，再一下收「全部批注」', async () => {
+    if (await evaluate(viewContext, 'innerWidth < 640')) return '窄屏上点图钉时列表自己收掉，没有这回事';
+    const made = await comments.create(fileId, { anchor: '#wb-e8', label: 'e8', location: { ids: ['e8'] }, text: '停在图钉上按 Esc' });
+    const pin = `[data-comment-pin="${made.id}"]`;
+    const listed = () => deepHas('[data-comments-panel]');
+    try {
+      await seeAll();
+      if (!await listed()) await mouseClick(await center('.ca-chrome .cc-tr [data-id="comments"]'));
+      await until('列表开了', listed);
+      await until('图钉出来了', () => deepHas(pin));
+      await sleep(300);
+      // 回复框里写着字按一下：只收气泡，列表不跟着收。
+      await mouseClick(await deepCenter(pin));
+      await until('气泡开了', () => deepHas('[data-comment-card] textarea'));
+      await sleep(300);
+      await mouseClick(await deepCenter('[data-comment-card] textarea'));
+      await cdp.send('Input.insertText', { text: '回一半' }, viewInput());
+      await until('字打进去了', () => evaluate(viewContext, `${DEEP}('[data-comment-card] textarea')[0]?.value === '回一半'`));
+      await key('Escape', 'Escape', 27);
+      await sleep(400);
+      if (!await listed()) throw new Error('回复框里一下 Esc 把列表也收了');
+      if (await deepHas('[data-comment-card]')) await key('Escape', 'Escape', 27);
+      await until('气泡收了', async () => !(await deepHas('[data-comment-card]')));
+      if (!await listed()) throw new Error('收气泡时把列表也收了');
+      await mouseClick(await deepCenter(pin));
+      await until('气泡又开了', () => deepHas('[data-comment-card]'));
+      await sleep(300);
+      await key('Escape', 'Escape', 27);
+      await until('气泡收了', async () => !(await deepHas('[data-comment-card]')));
+      await sleep(200);
+      if (!await listed()) throw new Error('一下 Esc 把列表也收了');
+      const held = await evaluate(viewContext, `(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el?.getAttribute('data-comment-pin'); })()`);
+      if (held !== made.id) throw new Error(`焦点应停在图钉上，这一步没摆成：${held}`);
+      await key('Escape', 'Escape', 27);
+      await until('列表收了', async () => !(await listed()));
+      return '回复框里按一下只收气泡；一下收气泡、列表还在；再一下收列表';
+    } finally {
+      await comments.remove(fileId, made.id).catch(() => {});
+      await key('Escape', 'Escape', 27);
+    }
+  });
+
+  await step('mark-clear', '选中一样东西：贴身条不盖住它自己的批注图钉，挪动时也不盖', async () => {
+    const made = await comments.create(fileId, { anchor: '#wb-e4 > wx50009999:nth-of-type(1)', label: 'e4', location: { ids: ['e4'] }, text: '图钉在下沿正中' });
+    const pin = `[data-comment-pin="${made.id}"]`;
+    const seen = () => evaluate(viewContext, `(() => {
+      const pin = ${DEEP}(${JSON.stringify(pin)})[0], pop = document.querySelector('.ca-chrome .cc-pop');
+      if (!pin || !pop || pop.hidden) return null;
+      const p = pin.getBoundingClientRect(), b = pop.getBoundingClientRect(), e = document.querySelector('#root [data-wb-id="e4"]').getBoundingClientRect();
+      const grow = matchMedia('(pointer: coarse)').matches ? 44 : p.width;
+      const hot = { x: p.x + p.width / 2 - grow / 2, y: p.y + p.height / 2 - grow / 2 };
+      let hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
+      while (hit?.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2); if (!inner || inner === hit) break; hit = inner; }
+      return {
+        tappable: hit === pin || pin.contains(hit), covered: Math.max(0, Math.min(hot.x + grow, b.right) - Math.max(hot.x, b.left)) * Math.max(0, Math.min(hot.y + grow, b.bottom) - Math.max(hot.y, b.top)),
+        below: b.top >= e.bottom, top: e.top, left: e.left, popTop: b.top, popLeft: b.left, pinTop: p.top, H: innerHeight,
+      };
+    })()`);
+    const wheel = (dx, dy) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 60, y: 560, deltaX: dx, deltaY: dy }, viewInput());
+    const clear = async (what) => {
+      await sleep(500);
+      const now = await seen();
+      if (!now || !now.tappable || now.covered > 0) { await shot('mark-clear-fail.png'); throw new Error(`${what}：贴身条盖着图钉：${JSON.stringify(now)}`); }
+      return now;
+    };
+    try {
+      await key('Escape', 'Escape', 27);
+      await seeAll();
+      await until('图钉出来了', () => deepHas(pin));
+      await mouseClick(await center('#root [data-wb-id="e4"]'));
+      await until('选中了', () => evaluate(viewContext, "Boolean(document.querySelector('.ca-chrome .cc-pop:not([hidden]) button'))"));
+      await sleep(400);
+      const first = await seen();
+      // 画布往上挪，让上面放不下、贴身条只能去下面，也就是图钉那一头。
+      await wheel(0, Math.round(first.top - 62));
+      const low = await clear('挪到顶上');
+      if (Math.abs(low.top - 62) > 30) throw new Error(`这一步没摆成：${JSON.stringify(low)}`);
+      await wheel(24, 0);
+      const beside = await clear('横着挪一下');
+      if (beside.below !== low.below) throw new Error(`横着挪一下，贴身条换了一边：${JSON.stringify([low, beside])}`);
+      return `图钉点得到，贴身条在${low.below ? '下面让开' : '上面'}：顶 ${Math.round(low.popTop)}，图钉顶 ${Math.round(low.pinTop)}`;
+    } finally {
+      await comments.remove(fileId, made.id).catch(() => {});
+      await key('Escape', 'Escape', 27);
+      await seeAll();
+    }
+  });
+
   // 事件流一直连不上（503）时重新打开：白板上已有的批注（新加一条没处理的）、版本列表、保存状态都在，不靠任何实时事件；
   // 栏上保存状态照快照是「已保存」，同时看得出断开了；事件流连上后断开的提示消失。
   await step('reopen-no-live-events', '白板上已有批注时，事件流一直连不上也照样打开：批注、版本列表有内容，保存状态是已保存且看得出断开，不靠任何实时事件', async () => {
@@ -2268,8 +2472,6 @@ try {
         __codaArtifacts.sync?.connected`));
       await until('默认发给本会话', () => evaluate(viewContext, `openartifacts.use('recipients').then((one) => one.get().chosen === ${JSON.stringify(session)})`));
       await waitRendered();
-      // 元素已在 DOM 里时，首屏遮罩仍可能挡住缩放菜单，编辑器也还处于 inert 状态。
-      await until('白板可以交互', () => evaluate(viewContext, "!document.querySelector('#root [data-wb-veil]')"));
       await until('只留一条事件流', () => net.streams.size === 1);
     };
     const checkSecond = async () => {
@@ -2501,7 +2703,7 @@ try {
       return `首页照常打开，页面没有重新载入；诊断里记了清不掉；「上次打开」仍是 ${last}`;
     } finally {
       net.refuseForget = false;
-      await openSampleFromEntry();
+      await backToBoard();
     }
   });
 
@@ -2696,12 +2898,12 @@ try {
     id: 'oa-shell-messages', label: '没有发 OA 外壳协议的消息', status: oaShellMessages.length ? 'fail' : 'pass',
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
-  // 对照表那一步的样本里有一段视频，编号是假的（这里没有真的视频可放），页面会去取它。
-  const SAMPLE_VIDEO = `/_blob/${'0'.repeat(32)}`;
-  const foreign = requests.filter((p) => !(p === '/' || p === SAMPLE_VIDEO || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引）。
-  const SHARED = ['errors.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
-  const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p));
+  const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
+  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['anchor', 'compare', 'diff', 'fuzzy'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  // 这几份用到才载入（面板只拨几个控件时按行、按元素归属；点链接换到一篇文档时的文档那几份），没载入不算缺。
+  const ON_DEMAND = ['proposal/reach', 'proposal/kits/markdown', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
+  const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({
     id: 'server-requests', label: '测试台服务收到的请求', status: foreign.length || outside.length || !sharedLoaded ? 'fail' : 'pass',

@@ -1,11 +1,11 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。没有上传能力放不了视频：去掉读视频尺寸、首帧和视频限额的代码。见 vendor/open-artifacts/CHANGES.md。
 /**
- * Browser helpers for pictures and videos people add to the board: telling
- * which files the board takes, shrinking pictures to fit the stored limits,
- * encoding a small inline picture when uploads are unavailable, and reading
- * a video's size and first frame.
+ * Browser helpers for pictures people add to the board: telling which files
+ * the board takes, shrinking pictures to fit the stored limits, and
+ * encoding a small inline picture when uploads are unavailable. Videos are
+ * only told apart, so the board can say it takes none.
  *
- * Everything here needs a DOM (canvas, `createImageBitmap`, `<video>`).
+ * Everything here needs a DOM (canvas, `createImageBitmap`, `<img>`).
  */
 
 import { blobToDataUrl, drawScaled, edgeScale, encodePreferringWebp } from '@openartifactsai/export-kit';
@@ -14,9 +14,6 @@ import { blobToDataUrl, drawScaled, edgeScale, encodePreferringWebp } from '@ope
 export const IMAGE_MIME_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'];
 /** Picture types that are re-encoded before upload (browsers draw them, the board stores a raster). */
 const TRANSCODED_IMAGE_TYPES: readonly string[] = ['image/avif', 'image/bmp', 'image/svg+xml'];
-/** Video types the board plays (QuickTime files are taken when they are really MP4). */
-export const VIDEO_MIME_TYPES: readonly string[] = ['video/mp4', 'video/webm'];
-const QUICKTIME = 'video/quicktime';
 
 /** Largest GIF uploaded as is (2 MB); larger ones keep only a still frame. */
 export const MAX_IMAGE_UPLOAD_BYTES = 2 * 1024 * 1024;
@@ -26,8 +23,6 @@ export const MAX_STORED_IMAGE_BYTES = 1.5 * 1024 * 1024;
 export const MAX_STORED_IMAGE_EDGE = 2560;
 /** Largest inline picture, in bytes, when uploads are unavailable. */
 export const MAX_INLINE_IMAGE_BYTES = 70 * 1024;
-/** Largest video stored as is (20 MB); larger ones are shrunk first where the browser can. */
-export const MAX_VIDEO_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 /** First longest edge tried for an inline picture. */
 const INLINE_START_EDGE = 1280;
@@ -47,7 +42,7 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   svg: 'image/svg+xml',
   mp4: 'video/mp4',
   webm: 'video/webm',
-  mov: QUICKTIME,
+  mov: 'video/quicktime',
 };
 
 /** A file's type, guessed from its name when the browser left it empty. */
@@ -64,37 +59,22 @@ export function isImageFile(file: Pick<File, 'type' | 'name'>): boolean {
   return IMAGE_MIME_TYPES.includes(type) || TRANSCODED_IMAGE_TYPES.includes(type);
 }
 
-/** True for any video file (whether the board can play it is checked on insert). */
+/** True for any video file (the board takes none). */
 export function isVideoFile(file: Pick<File, 'type' | 'name'>): boolean {
   return fileMimeType(file).startsWith('video/');
 }
 
-/** True for a file the board takes as a picture or a video. */
+/** True for a picture or video file: the importer takes it in hand, a video to say it can't be added. */
 export function isBoardMediaFile(file: Pick<File, 'type' | 'name'>): boolean {
   return isImageFile(file) || isVideoFile(file);
 }
 
-/** Why a picture or video was refused, in words people read. */
-export type MediaRefusal = 'unsupported_type' | 'too_large' | 'old_quicktime' | 'unplayable' | 'unavailable' | 'upload_failed' | 'decode_failed';
+/** Why a picture was refused. */
+export type MediaRefusal = 'too_large' | 'decode_failed';
 
 /** The message for a refusal. */
-export function mediaRefusalMessage(reason: MediaRefusal, video: boolean): string {
-  switch (reason) {
-    case 'unsupported_type':
-      return video ? '白板支持播放 MP4 和 WebM 视频。' : '支持 PNG、JPEG、GIF、WebP、SVG、AVIF 和 BMP 图片。';
-    case 'too_large':
-      return video ? `视频超过 ${MAX_VIDEO_UPLOAD_BYTES / 1024 / 1024} MB，请先裁剪或压缩。` : '图片过大。';
-    case 'old_quicktime':
-      return '此 QuickTime 视频的格式较旧。请导出为 MP4 后重试。';
-    case 'unplayable':
-      return '无法在此处播放该视频。';
-    case 'unavailable':
-      return video ? '当前视图不支持上传，无法添加视频。' : '当前视图不支持上传。';
-    case 'decode_failed':
-      return '无法读取图片。';
-    case 'upload_failed':
-      return video ? '视频上传失败，请稍后重试。' : '图片上传失败，请稍后重试。';
-  }
+export function mediaRefusalMessage(reason: MediaRefusal): string {
+  return reason === 'too_large' ? '图片过大。' : '无法读取图片。';
 }
 
 /* -------------------------------------------------------------------------- */
@@ -155,7 +135,7 @@ export async function imagePixelSize(blob: Blob): Promise<PixelSize | undefined>
 }
 
 /** Draws a picture at most `maxEdge` pixels on its longest side. */
-function drawWithin(source: ImageBitmap | HTMLImageElement | HTMLVideoElement, size: PixelSize, maxEdge: number): HTMLCanvasElement {
+function drawWithin(source: ImageBitmap | HTMLImageElement, size: PixelSize, maxEdge: number): HTMLCanvasElement {
   const canvas = drawScaled(source, size.w, size.h, edgeScale(size.w, size.h, maxEdge), { smoothing: 'high' });
   if (!canvas) throw new Error('无法使用二维画布。');
   return canvas;
@@ -216,66 +196,4 @@ export async function prepareImageUpload(file: Blob): Promise<Blob> {
   const size = await imagePixelSize(file);
   if (file.size <= MAX_STORED_IMAGE_BYTES && size !== undefined && Math.max(size.w, size.h) <= MAX_STORED_IMAGE_EDGE) return file;
   return downsampleImage(file, { maxEdge: MAX_STORED_IMAGE_EDGE, maxBytes: MAX_STORED_IMAGE_BYTES });
-}
-
-/* -------------------------------------------------------------------------- */
-/* Videos                                                                     */
-/* -------------------------------------------------------------------------- */
-
-/** How long to wait for a video to load its first frame. */
-const VIDEO_PROBE_MS = 8000;
-
-/** The video type, or a refusal (old QuickTime files are not MP4 inside). */
-async function videoContainerType(file: File): Promise<string | MediaRefusal> {
-  const type = fileMimeType(file);
-  if (type !== QUICKTIME) return VIDEO_MIME_TYPES.includes(type) ? type : 'unsupported_type';
-  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  return bytes.length === 12 && String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp' ? 'video/mp4' : 'old_quicktime';
-}
-
-/** A probed video: its size, its type and its first frame as a picture. */
-export interface VideoProbe {
-  size: PixelSize;
-  type: string;
-  poster: Blob;
-}
-
-/** Loads a video file and grabs its first frame; a refusal when it cannot play here. */
-export async function probeVideo(file: File): Promise<VideoProbe | MediaRefusal> {
-  const type = await videoContainerType(file);
-  if (!type.includes('/')) return type as MediaRefusal;
-  const url = URL.createObjectURL(file);
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'auto';
-  try {
-    const ready = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), VIDEO_PROBE_MS);
-      video.addEventListener('loadeddata', () => {
-        clearTimeout(timer);
-        resolve(true);
-      }, { once: true });
-      video.addEventListener('error', () => {
-        clearTimeout(timer);
-        resolve(false);
-      }, { once: true });
-      video.src = url;
-    });
-    if (!ready || video.videoWidth === 0 || video.videoHeight === 0) return 'unplayable';
-    const size = { w: video.videoWidth, h: video.videoHeight };
-    const poster = await encodeCanvas(drawWithin(video, size, 1280), 0.8);
-    return { size, type, poster };
-  } catch {
-    return 'unplayable';
-  } finally {
-    video.removeAttribute('src');
-    video.load();
-    URL.revokeObjectURL(url);
-  }
-}
-
-/** The file with its type filled in (dropped files sometimes have none). */
-export function withMimeType(file: File, type = fileMimeType(file)): File {
-  return file.type === type ? file : new File([file], file.name, { type });
 }

@@ -3,6 +3,7 @@
 // - 列文件问了 SLOW_MS 还没回答，写明已经等了几秒，给「再试一次」。
 // - 在不在工作目录内、是不是那种文件（解开链接后）由模块的 /open 核对，它的原因照样写出来。open 失败就写在首页上，可以换一个再试。
 // 第一次列出、新建经调用方的 step（startup.mjs）跑：过了上限外壳会提示、留证据，这里照常等。打字时的搜索不算启动的步骤。
+import { said } from './errors.mjs';
 import { filesPage } from './files-page.mjs';
 import { FORMATS, formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
@@ -94,7 +95,7 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
       const run = () => patiently((stop) => ask('files', body, { signal: stop }));
       const answer = await (listed ? run() : step('list', run));
       // 插件刚更新、有活在跑时宿主会晚些才重启：新页面配着旧模块，回答还是旧的样子。
-      if (!body.query && !Array.isArray(answer.groups)) throw new Error('插件刚更新，后台还是旧的一版，等一会儿再试');
+      if (!body.query && !Array.isArray(answer.groups)) throw said('插件刚更新，后台还是旧的一版，等一会儿再试');
       listed = true;
       return answer;
     }
@@ -121,7 +122,7 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
       const slow = setTimeout(() => page?.say(`正在打开 ${path}…`), OPENING_MS);
       try {
         const problem = problemOfPath(path);
-        if (problem) throw new Error(problem);
+        if (problem) throw said(problem);
         const opened = await open(path);
         if (!signal?.aborted) done(opened);
       } catch (failure) {
@@ -209,7 +210,7 @@ export function bindContexts(coda, start) {
       }
     };
     start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, go, generation: mine, signal: controller.signal, current: () => generation === mine,
+      fallback: target?.fallback, via: target?.via, go, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args }) => {

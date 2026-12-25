@@ -69,11 +69,11 @@ class Element extends EventTarget {
   }
   querySelector(query) { return this.querySelectorAll(query)[0] ?? null; }
 }
-globalThis.document = {
+globalThis.document = Object.assign(new EventTarget(), {
   createElement: (tag) => new Element(tag),
   createElementNS: (_, tag) => new Element(tag),
   createTextNode: () => new Element('#text'),
-};
+});
 const observers = new Set();
 globalThis.ResizeObserver = class {
   nodes = new Set();
@@ -211,6 +211,7 @@ function chromePage(touch = false, surface = 'canvas') {
   };
   doc.createElement = make;
   doc.createElementNS = (_, tag) => make(tag);
+  doc.documentElement = make('html');
   const page = make('body'), content = make('article');
   page.append(content);
   const chrome = mountChrome({ page, content, surface, file:{get:()=>({name:'',recent:[]}), subscribe:()=>()=>{}}, touch });
@@ -321,6 +322,14 @@ test('看旧版本收起调节效果，从右上开批注先退出旧版本', ()
   assert.deepEqual(events, ['收调整', '回现在', '开批注']);
   chrome.destroy();
 });
+test('看旧版本那一条中间是一段字，不是按钮；两边的箭头和几颗动作还是按钮', () => {
+  const { chrome, page } = chromePage();
+  chrome.review({ label: '过去', prev: noop, compare: { on: false, toggle: noop }, restore: noop, leave: noop });
+  const item = (id) => page.all.find((e) => e.attributes['data-id'] === id);
+  assert.equal(item('version').tag, 'span');
+  for (const id of ['prev', 'next', 'compare', 'restore', 'leave']) assert.equal(item(id).tag, 'button', id);
+  chrome.destroy();
+});
 test('调整页签更新后，焦点留在同一页签', () => {
   const { chrome, page } = chromePage();
   const content = () => noop;
@@ -384,6 +393,30 @@ test('四角藏着时内容变短、框变高、字被拿掉一截：滚不出�
     }
     assert.equal(chrome.state.get().away, false, how);
     assert.ok([...observers].every((one) => !one.nodes.has(body)), '回来以后不再看着');
+    chrome.destroy();
+  }
+});
+test('点一下以后程序滚不藏四角；拖过再抬手、浏览器取消掉的那一下以后照样藏', () => {
+  for (const [how, lift, y, hides] of [['原地点一下', 'touchend', 5, false], ['拖过再抬手', 'touchend', -60, true], ['浏览器接管', 'touchcancel', 5, true]]) {
+    const { chrome, content, make } = chromePage(true, 'scroll');
+    const [scroller, body] = [make('article'), make('div')];
+    scroller.append(body);
+    content.append(scroller);
+    Object.assign(scroller, { clientHeight: 600, scrollHeight: 2000, scrollTop: 100 });
+    const finger = (kind, clientY) => event(content, kind, { composedPath: () => [body, scroller, content], touches: [1], changedTouches: [{ identifier: 1, clientX: 5, clientY }] });
+    const scroll = (top) => {
+      scroller.scrollTop = top;
+      const moved = new Event('scroll');
+      Object.defineProperty(moved, 'target', { value: scroller });
+      content.dispatchEvent(moved);
+    };
+    // 不让那一下算成「点空白」来回换：按在按钮上。
+    body.closest = () => body;
+    scroll(100);
+    finger('touchstart', 5);
+    finger(lift, y);
+    scroll(300);
+    assert.equal(chrome.state.get().away, hides, how);
     chrome.destroy();
   }
 });

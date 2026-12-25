@@ -31,8 +31,8 @@ async function readBytes(checkout, path, field) {
   }
 }
 
-/** 按路径读出一份还没核对的方案 { title, controls, compute?, presets? }。`checkout` 是会话工作目录的真实路径。 */
-export function readProposal(checkout, { proposalFile, computeFile }) {
-  const paths = { proposal: proposalFile, compute: computeFile };
-  return readProposalFiles(paths, (path, field) => readBytes(checkout, path, field), { proposal: 'proposalFile', compute: 'computeFile' });
+/** 按路径读出一份还没核对的方案 { title, controls, compute?, start?, presets? }。`checkout` 是会话工作目录的真实路径。 */
+export function readProposal(checkout, { proposalFile, computeFile, startFile }) {
+  const paths = { proposal: proposalFile, compute: computeFile, start: startFile };
+  return readProposalFiles(paths, (path, field) => readBytes(checkout, path, field), { proposal: 'proposalFile', compute: 'computeFile', start: 'startFile' });
 }

@@ -5,11 +5,14 @@
  * the words already in hand, writes the comment (and hands it to the agent).
  */
 
+import { flushSync } from 'react-dom';
 import type { Box } from '@openartifactsai/whiteboard-core';
+import { focusComposer } from '@openartifactsai/editor-kit';
 import type { Point } from '../lib/camera.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { isTypingTarget } from '../services/keyboard.ts';
 import { useCamera } from '../state/camera.ts';
+import { partDraft, type PickedWords } from './say-words.ts';
 import { lookingBack } from '../state/looking-back.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
@@ -21,6 +24,8 @@ import { boardComments, toggleCommentList, useComments } from './comments.ts';
 export type SayTarget =
   /** One element or several (ids the board does not have are left out). */
   | { kind: 'elements'; ids: readonly string[] }
+  /** A few words of an element's text or a table cell, or (`words` null) that whole cell. */
+  | { kind: 'part'; id: string; part: string; words: PickedWords | null }
   /** A stretch of the board (board units). */
   | { kind: 'area'; rect: Box }
   /** A spot on it. */
@@ -49,6 +54,8 @@ function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): CommentDraft |
   switch (target.kind) {
     case 'elements':
       return elementsCommentDraft(target.ids, elements, measures, zoom);
+    case 'part':
+      return partDraft(target.id, target.part, target.words);
     case 'area':
       return areaCommentDraft(target.rect, { x: target.rect.x + target.rect.w, y: target.rect.y }, elements, measures, zoom);
     case 'point':
@@ -69,7 +76,14 @@ export async function sayAbout(target: SayTarget, message?: SayMessage): Promise
   if (target.kind === 'board') {
     toggleCommentList(true);
     boardComments.composeWhole();
-  } else useComments.getState().setDraft(anchor);
+  } else {
+    // The box is drawn and takes the focus inside the press that asked for it: an iPhone keeps its keyboard only so.
+    flushSync(() => useComments.getState().setDraft(anchor));
+    focusComposer();
+    // The typing ends once the focus has left it: left open, it would write its old words over any change made
+    // while the comment is written.
+    if (useSelection.getState().editing !== null) useSelection.getState().edit(null);
+  }
   return 'open';
 }
 

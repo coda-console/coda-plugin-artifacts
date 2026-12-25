@@ -5,8 +5,11 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, toStoredElement } from '../oa/board-core.mjs';
-import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds } from './board-elements.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, toStoredElement } from '../oa/board-core.mjs';
+import { locate, saidBefore, step, touches } from '../text/anchor.mjs';
+import { textHunks } from '../text/diff.mjs';
+import { oneLine } from '../text.mjs';
+import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
 import { boardThumb } from './board-thumb.mjs';
@@ -145,6 +148,8 @@ export const boardFormat = Object.freeze({
   isPath,
   /** 进文件的文档（board/meta、elements/<id>）；别的只在内存里。 */
   isPersisted,
+  /** 能放进隔离框跑的网页：网页卡片。去掉边距，和视图画替身时用的同一句。 */
+  page: { path: (card) => `${ELEMENTS}${card}`, text: (document) => (document.type === 'html' && typeof document.html === 'string' ? document.html : null), style: FLUSH_STYLE },
   /** 计入限额的实体（元素）编号；别的路径为 null。 */
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,
@@ -196,8 +201,47 @@ export const boardFormat = Object.freeze({
     return { elements: { count: ids.length, ids }, meta: changes.some(({ path }) => path === META) };
   },
 
-  /** 批注列表里这一条锚着什么：元素编号。 */
-  anchorSummary: (thread) => ({ ids: anchorMembers(thread) ?? (Array.isArray(thread.location?.ids) ? thread.location.ids : []) }),
+  /** 批注列表里这一条锚着什么：元素编号；指着字、指着格子的另有部件地址、那几个字、原话（改过了才有）、是否改掉了。 */
+  anchorSummary(thread) {
+    const ids = anchorMembers(thread) ?? (Array.isArray(thread.location?.ids) ? thread.location.ids : []);
+    const pointed = partOf(thread.location);
+    if (!pointed) return { ids };
+    const { part, anchor } = pointed;
+    if (!anchor) return { ids, part };
+    const said = anchor.tail === undefined ? saidBefore(anchor, anchor.quote) : null;
+    return { ids, part, quote: oneLine(anchor.quote, 80), ...(said === null ? {} : { said: oneLine(said, 80) }), ...(anchor.lost ? { lost: true } : {}) };
+  },
+
+  /** 这一条批注指着的东西会不会挪：指着几个字、一格的才会。 */
+  tracksAnchor: (location) => partOf(location) !== null,
+
+  /**
+   * 这一版改动（`before`、`after` 是那个元素文档改前改后，没有为 null）碰没碰到批注指着的那几个字或那一格，以及跟到这一版之后的位置。
+   * 指着整样元素的回答 undefined：按文档判断。
+   */
+  anchorTouched(location, before, after) {
+    const pointed = partOf(location);
+    if (!pointed) return undefined;
+    const { id, part, anchor } = pointed;
+    const words = (data) => (data ? partText(normalizedElement(id, data), part) : null);
+    const [old, now] = [words(before), words(after)];
+    if (!anchor) return { touched: old !== now, location };
+    const found = old === null ? null : locate(old, anchor);
+    const touched = found ? now === null || touches(textHunks(old, now), found) : now !== null && locate(now, anchor) !== null;
+    const next = step(anchor, old, now);
+    return { touched, location: next ? { ...location, text: next } : location };
+  },
+
+  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after }]）；不用动回答 null。 */
+  followAnchor(location, changes, { own = false } = {}) {
+    const pointed = partOf(location);
+    if (!pointed?.anchor) return null;
+    const change = changes.find((one) => one.path === `${ELEMENTS}${pointed.id}`);
+    if (!change) return null;
+    const words = (data) => (data ? partText(normalizedElement(pointed.id, data), pointed.part) : null);
+    const text = step(pointed.anchor, words(change.before), words(change.after), { own });
+    return text && { ...location, text };
+  },
 
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */
   versionForAgent(documents, { full }) {

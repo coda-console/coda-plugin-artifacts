@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。看旧版本时没有计时器的按钮。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。看旧版本时没有计时器的按钮。有批注、查找命中的字上底色，有批注的格整格铺浅色。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of card-like elements: link cards (to an artifact or a web page),
  * tables and shared countdown timers.
@@ -14,6 +14,8 @@ import {
   Globe,
   LayoutDashboard,
   LocateFixed,
+  Mail,
+  MessageSquare,
   Palette,
   Pause,
   PenTool,
@@ -29,6 +31,7 @@ import {
   TABLE_CELL_PADDING,
   linkCardFace,
   TEXT_PROFILES,
+  cellPart,
   TIMER_HEIGHT,
   TIMER_WIDTH,
   applyTimerAction,
@@ -53,6 +56,7 @@ import {
   type TableCellPaint,
   type TableElement,
   type TimerElement,
+  otherLink,
 } from '@openartifactsai/whiteboard-core';
 import { TABLE_LINE_COLORS, TABLE_RADIUS, tableHeadColors, tableHeadWeight, tableTintDividers, type TableCellDividers } from '../export/look.ts';
 import { announce } from '../services/announce.ts';
@@ -64,6 +68,7 @@ import { useColorScheme } from '../state/theme.ts';
 import { useMeasureNode } from './hooks.ts';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, thisBoardId } from './links.ts';
+import { usePartMarks } from '../collab/said.ts';
 import { RichText } from './markup.tsx';
 import { PassiveLink } from './PassiveLink.tsx';
 import { rotationStyle, type ViewStyle } from './style.ts';
@@ -100,7 +105,9 @@ export const LinkView = memo(function LinkView({ element }: { element: LinkEleme
   const anchored = boardLinkElement(element.href);
   const linked = useShownBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));
   const { title, subtitle, gone } = linkCardFace(element, anchored === undefined || linked === undefined ? EMPTY_BY_ID : new Map([[anchored, linked]]), thisBoardId());
-  const Icon = anchored !== undefined ? LocateFixed : ((element.kind !== undefined ? LINK_ICONS[element.kind] : undefined) ?? AppWindow);
+  const other = otherLink(element.href)?.kind;
+  const plain = other === 'file' ? FileText : other === 'mail' ? Mail : other === 'coda' ? MessageSquare : AppWindow;
+  const Icon = anchored !== undefined ? LocateFixed : ((element.kind !== undefined ? LINK_ICONS[element.kind] : undefined) ?? plain);
   const Go = anchored !== undefined ? ArrowRight : ArrowUpRight;
   const target = boardLinkTarget(element.href);
   const style: ViewStyle = { left: element.x, top: element.y, width: LINK_CARD_SIZE.w, height: LINK_CARD_SIZE.h, ...rotationStyle(element) };
@@ -150,6 +157,7 @@ function tintedCellStyle(paint: TableCellPaint, dividers: TableCellDividers | un
 
 /** A table: a grid of rich-text cells, its first row a header when `head` is set; cells may be tinted by a fill or a heat map. */
 export const TableView = memo(function TableView({ element }: { element: TableElement }) {
+  const marks = usePartMarks(element.id);
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'cell');
@@ -196,11 +204,13 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
                     const Cell = isHead ? 'th' : 'td';
                     const cellEditing = editing !== null && editing.row === row && editing.col === col ? editing : null;
                     const paint = paints[row]?.[col];
+                    const said = marks.get(cellPart(row, col));
                     return (
                       <Cell
                         key={col}
                         data-wb-row={row}
                         data-wb-col={col}
+                        data-wb-said={said?.cell}
                         {...(paint !== undefined ? { 'data-wb-tint': paint.fill, style: tintedCellStyle(paint, dividers[row]?.[col]) } : {})}
                       >
                         {cellEditing ? (
@@ -211,11 +221,12 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
                             onEnd={() => flushTableCell({ id: element.id, row, col })}
                             onPasteText={(pasted) => pasteTableCells(element.id, row, col, pasted)}
                             profile={TEXT_PROFILES.cell}
+                            marks={said?.ranges}
                             label={`编辑单元格，第 ${index + 1} 行，第 ${colIndex + 1} 列`}
                             describedBy={`wb-${element.id}-keys`}
                           />
                         ) : (
-                          <RichText text={text} profile={TEXT_PROFILES.cell} font={font} />
+                          <RichText text={text} profile={TEXT_PROFILES.cell} font={font} marks={said?.ranges} />
                         )}
                       </Cell>
                     );

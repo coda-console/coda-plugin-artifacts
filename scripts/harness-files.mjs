@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { launch } from './cdp.mjs';
-import { TYPES, VIEW_POLICY } from './harness-host.mjs';
+import { TYPES, VIEW_POLICY, spent } from './harness-host.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
@@ -56,11 +56,12 @@ import { filesPage } from './host/files-page.mjs';
 import { FORMATS } from './host/formats/index.mjs';
 import { pathOfInput } from './host/entry.mjs';
 const three = location.hash.includes('three');
-window.did = { opened: [], failed: [], asked: [] };
+window.did = { opened: [], failed: [], asked: [], answered: [] };
 const ask = async (route, body) => {
   did.asked.push([route, body]);
   const response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }) });
   const answer = await response.json();
+  did.answered.push(route);
   if (!response.ok) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
   return answer;
 };
@@ -73,6 +74,18 @@ window.page = filesPage({
   failed: (error, retry) => { did.failed.push(error.message); page.say('列不出文件：' + error.message, { label: '再试一次', run: retry }); },
 });
 await page.refresh();
+window.ready = true;
+</script></body></html>`;
+// 首页原样：视图的 index.html 里那段正文和两张样式表，加上真的 chooseFile（entry.mjs）。
+const HOME = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="POLICY"><title>Coda Artifacts</title><link rel="icon" href="data:,">LINKS<style>html,body{height:100%}</style></head><body>BODY<script type="module">
+import { chooseFile } from './host/entry.mjs';
+import { SERVICE } from './host/service.mjs';
+const real = window.fetch.bind(window);
+window.fetch = (input, init) => real(String(input).replace(SERVICE, '/service/'), init);
+window.did = { opened: [] };
+// 打开一直不回答：首页留在原地，点过的看得出点过。
+chooseFile({ session: location.hash.includes('nosession') ? null : 's', open: (path) => (did.opened.push(path), new Promise(() => {})), diagnose: () => did.opened.push('诊断') });
 window.ready = true;
 </script></body></html>`;
 const server = createServer(async (req, res) => {
@@ -88,28 +101,40 @@ const server = createServer(async (req, res) => {
     const response = await handler(new Request(`http://x${route}`, { method: 'POST', body: Buffer.concat(chunks) }));
     return send(response.status, TYPES['.json'], await response.text());
   }
+  if (pathname === '/view/home.html') {
+    const real = await readFile(join(PLUGIN, 'view/index.html'), 'utf8');
+    const links = real.match(/<link rel="stylesheet"[^>]*>/g).join('').replaceAll('./host/', '../view/host/');
+    const markup = real.slice(real.indexOf('<body>') + 6, real.indexOf('</body>'));
+    return send(200, TYPES['.html'], HOME.replace('POLICY', VIEW_POLICY.replaceAll('coda-view:', origin)).replace('LINKS', () => links).replace('BODY', () => markup));
+  }
   if (pathname === '/view/files.html') return send(200, TYPES['.html'], PAGE.replace('POLICY', VIEW_POLICY.replaceAll('coda-view:', origin)));
   const file = join(PLUGIN, normalize(decodeURIComponent(pathname)));
   const body = file.startsWith(PLUGIN) ? await readFile(file).catch(() => null) : null;
   return body ? send(200, TYPES[extname(file)] ?? 'application/octet-stream', body) : send(404, 'text/plain', '');
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const url = `http://127.0.0.1:${server.address().port}/view/files.html`;
+const origin = `http://127.0.0.1:${server.address().port}`;
+const url = `${origin}/view/files.html`;
 const chrome = await launch({ args: process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], ...(SHOTS && { scale: 2 }) });
 
 async function until(what, probe, ms = 8000) {
-  const end = Date.now() + ms;
-  for (;;) {
+  let left = ms;
+  for (let last = Date.now(); ;) {
     const answer = await probe();
     if (answer) return answer;
-    if (Date.now() > end) throw new Error(`没有等到：${what}`);
+    const now = Date.now();
+    left -= spent(now - last, 25);
+    last = now;
+    if (left <= 0) throw new Error(`没有等到：${what}`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-async function start({ hash = '', ...view }) {
+async function start({ hash = '', at = url, ...view }) {
   const tab = await chrome.page(view);
-  await tab.goto(`${url}#${hash}`);
+  await tab.goto(`${at}#${hash}`);
   await until('画出来', () => tab.evaluate('Boolean(window.ready)'));
+  // 等第一帧画完：宽屏还是窄屏在那一帧里才量出来，之前点，按下和松开之间会重排，落在两样东西上。
+  await tab.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
   const { evaluate } = tab;
   const text = JSON.stringify;
   return Object.assign(tab, {
@@ -287,6 +312,48 @@ async function steps() {
     assert.deepEqual(tab.problems, []);
     await tab.close();
   });
+  await step('按着一行时新的结果才到：一样都不动，开的就是按着的那一个；松手以后换上新的，一直不松手也不会卡住', async () => {
+    await fill({ 'a/README.md': '# 第一篇\n', 'b/README.md': '# 第二篇\n', 'c/README.md': '# 第三篇\n' });
+    for (const view of [{ width: 760, height: 680 }, { width: 390, height: 780, mobile: true, hash: 'phone' }]) {
+      tab = await start(view);
+      const paths = async () => (await tab.evaluate(`[...document.querySelectorAll('.ca-files-body [data-path]')].map((one) => one.dataset.path)`)).join();
+      const finger = (down, { x, y } = {}) => (view.mobile
+        ? tab.call('Input.dispatchTouchEvent', { type: down ? 'touchStart' : 'touchEnd', touchPoints: down ? [{ x, y }] : [] })
+        : tab.call('Input.dispatchMouseEvent', { type: down ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', clickCount: 1 }));
+      /** 按住第一行，这时搜 \`query\` 的回答才到。回答按在哪。 */
+      const pressAcross = async (query) => {
+        let release;
+        net.wait = { route: '/files', until: new Promise((resolve) => { release = resolve; }) };
+        const [asked, answered] = await tab.evaluate('[did.asked.length, did.answered.length]');
+        await tab.fill(FIND, query);
+        await until('问出去了', () => tab.evaluate(`did.asked.length > ${asked}`));
+        const at = await tab.evaluate(`(() => { const box = document.querySelector('.ca-files-body [data-path]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+        await finger(true, at);
+        net.wait = null;
+        release();
+        await until('回答到了', () => tab.evaluate(`did.answered.length > ${answered}`));
+        await tab.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+        return at;
+      };
+      await tab.fill(FIND, 'readme');
+      await until('三篇', async () => (await tab.all('.ca-files-name mark, .ca-files-path mark')).length === 3);
+      const before = await paths();
+      const [first, , last] = before.split(',');
+      const at = await pressAcross(last);
+      await tab.evaluate(`page.say('后台还没回应')`);
+      assert.deepEqual([await paths(), await tab.all('.ca-files-note')], [before, []], '手指还按着，这一页就动了');
+      await finger(false, at);
+      assert.equal(await tab.opened(1), first);
+      await until('松手以后换上新的', async () => (await paths()) === last && (await tab.all('.ca-files-note')).join() === '后台还没回应');
+      const held = await pressAcross('readme');
+      assert.equal(await paths(), last);
+      await until('按着不放也会换上', async () => (await paths()) === before);
+      await finger(false, held);
+      assert.deepEqual(tab.problems, []);
+      await tab.close();
+    }
+    await fill(FILES);
+  });
   await step('手机：点按够大，手指一拖收键盘，不横着超出', async () => {
     tab = await start({ width: 390, height: 780, mobile: true, hash: 'phone' });
     const small = await tab.evaluate(`[...document.querySelectorAll('.ca-files button')].filter((one) => one.getClientRects().length).map((one) => { const after = getComputedStyle(one, '::after'); const more = after.content === 'none' || after.position !== 'absolute' ? 0 : -2 * Math.min(0, parseFloat(after.top) || 0); return [one.innerText, one.getBoundingClientRect().height + more]; }).filter(([, height]) => height < 44)`);
@@ -329,6 +396,57 @@ async function steps() {
     assert.equal(await tab.opened(1), 'game/feel.tune');
     assert.deepEqual(tab.problems, []);
     await tab.close();
+  });
+  await step('首页按 Tab 走一圈：停到的每一颗都看得见、点了有反应', async () => {
+    await fill(FILES);
+    const at = `${origin}/view/home.html`;
+    const WHAT = `((one) => one.getAttribute('aria-label') || one.textContent.trim() || one.tagName + '.' + one.className)`;
+    for (const view of [{ width: 320, height: 680 }, { width: 760, height: 680 }, { width: 390, height: 720, mobile: true }, { width: 390, height: 720, hash: 'nosession' }]) {
+      const open = async () => {
+        const home = await start({ ...view, at });
+        if (!view.hash) {
+          await until('列出来', () => home.evaluate(`Boolean(document.querySelector('#ca-entry [data-path]'))`));
+          await home.pictures();
+        }
+        return home;
+      };
+      const size = `${view.width}${view.mobile ? ' 手机' : ''}${view.hash ? ' 没有会话' : ''}`;
+      const walk = await open();
+      assert.deepEqual(await walk.evaluate(`[...document.querySelectorAll('[hidden]')].filter((one) => getComputedStyle(one).display !== 'none').map(${WHAT})`), [], `${size}：藏着的却画出来了`);
+      const stops = [];
+      for (;;) {
+        await walk.key('Tab');
+        const stop = await walk.evaluate(`(() => {
+          const one = document.activeElement;
+          if (!one || one === document.body || one.dataset.walked) return null;
+          one.dataset.walked = '1';
+          const box = one.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return { nth: [...document.querySelectorAll('*')].indexOf(one), what: ${WHAT}(one), seen: box.width > 0 && box.height > 0 && one.contains(hit) };
+        })()`);
+        if (!stop) break;
+        stops.push(stop);
+        assert.ok(stops.length < 100, `${size}：Tab 走不完一圈`);
+      }
+      await walk.close();
+      assert.ok(stops.length >= (view.hash ? 1 : 5), `${size}：只停到 ${stops.map((one) => one.what)}`);
+      assert.deepEqual(stops.filter((one) => !one.seen).map((one) => one.what), [], `${size}：Tab 停到了看不见的`);
+      for (const { nth, what } of stops) {
+        const home = await open();
+        const spot = await home.evaluate(`(() => {
+          const one = document.querySelectorAll('*')[${nth}];
+          one.scrollIntoView({ block: 'center' });
+          window.changed = 0;
+          new MutationObserver((all) => { window.changed += all.length; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+          const box = one.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        })()`);
+        await home.click(spot.x, spot.y);
+        await until(`${size}：点「${what}」有反应`, () => home.evaluate(`window.changed > 0 || did.opened.length > 0 || document.activeElement.tagName === 'INPUT'`), 2000);
+        assert.deepEqual(home.problems, []);
+        await home.close();
+      }
+    }
   });
   await step('一个文件都没有：两个新建、看一块示例', async () => {
     await fill({});

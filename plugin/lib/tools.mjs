@@ -4,7 +4,7 @@
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：读写 .md（read、write），实现在 text-tools.mjs，这里只接线。
 // - coda-artifacts/artifact@1（批注与版本，coda-artifacts_artifact_*）：批注线程（threads、thread、reply、resolve）和版本（versions、version、compare、restore），
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
-//   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute 在模块里只核对、从不执行。
+//   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute、start 在模块里只核对、从不执行。
 // - 文件用相对「调用工具的会话」工作目录的路径指定，经 buffer.open 按和 /open 相同的规则核对、登记、载入。
 //   调用的会话取适配层给的 call.session（宿主填的直接调用方，host/interface.mjs 的 host.tools）；没有就拒绝（no_session），不接受参数里自报的会话。
 // - 改白板经缓冲层，记为 agent 和它的会话。每条写都带 ifMatch：没给的按 null（必须不存在）。所以改、删已有文档必须带读到的 hash，
@@ -26,11 +26,12 @@ import { mergePatch } from './buffer.mjs';
 import { BufferError } from './errors.mjs';
 import { readMeta, registeredFile, workspaceOf } from './files.mjs';
 import { boardFormat } from './formats/board.mjs';
-import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, orderedIds } from './formats/board-elements.mjs';
+import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
 import { formatOf } from './formats/index.mjs';
 import { checkVersion, groupVersions, readHistory, stateAt, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
+import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
 import { readProposal } from './proposal-files.mjs';
 import { proposalsFor } from './proposals.mjs';
@@ -56,10 +57,13 @@ const MAX_AT = 50;
 const LINK_NOTE = '把 PORT 换成开发服务器的端口，写进给人的回复；页面不在根路径时另加 &to=/路径。人第一次打开要在参数页点「允许」，你不能替人点';
 /** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
 const IMAGE_HINT = '图片的 src 要是图片的 data URL，不能写 read 给的摘要。改位置、大小、裁剪用 update，只给要改的字段，不带 src；换图才在 src 写新图片的 data URL';
+/** 上游上传库的地址（/_blob/…）：这里没有上传库，画出来是裂图。 */
+const UPLOAD_HINT = '这是上传库的地址（/_blob/…），这里没有上传库，画出来是裂图。src 要写内嵌的图片数据：data:image/png;base64,…（也收 JPEG、WebP、SVG）';
 
 /**
  * 写之前拦下把图片摘要当 src 写回的：把这批按顺序套到现在的文档上（set 整个换，update 按 RFC 7396 合并，同缓冲层），
  * 合并后是图片元素的，src 要是 OA 收的图片（isImageSource）。别的类型的元素不查（{"src": null} 清掉多余的 src 照常）。
+ * 上传库地址（isUploadSource）OA 也收，但这里画不出来：这一批新带上、或换成这种地址的拒收；文件里本来就是的，挪动、缩放、原样写回照常。
  */
 function checkImageWrites(writes, documents) {
   const next = new Map();
@@ -69,7 +73,11 @@ function checkImageWrites(writes, documents) {
     next.set(write.path, after);
     // 现在锁着的元素：这里不判，交给缓冲层按软锁报 locked（锁先于内容校验）。
     if (documents.get(write.path)?.locked === true) continue;
-    if (String(write.path).startsWith('elements/') && isObject(after) && after.type === 'image' && !isImageSource(after.src)) {
+    const picture = String(write.path).startsWith('elements/') && isObject(after) && after.type === 'image';
+    if (picture && isUploadSource(after.src) && uploadSource(after.src) !== uploadSource(documents.get(write.path)?.src)) {
+      throw new BufferError('invalid', `${write.path}：${UPLOAD_HINT}`);
+    }
+    if (picture && !isImageSource(after.src)) {
       if (typeof after.src === 'string' && after.src.startsWith('data:image/')) {
         throw new BufferError('invalid', `${write.path}：图片 data URL 无效或过大。请使用 PNG、JPEG、WebP 或 SVG，含 Base64 的单元素 JSON 不得超过 ${boardFormat.limits.documentBytes} 字节`);
       }
@@ -125,6 +133,17 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const versionOf = async (id, version, history) => {
     checkVersion(history, version);
     return stateAt(state, id, version, history);
+  };
+
+  // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，和视图是同一个判断。版本记录不动。
+  const takenBack = async (id, proposalId) => {
+    const made = await runtime.adoptionsOf(id, proposalId);
+    if (made.length === 0) return false;
+    const history = await readHistory(state, id);
+    const spans = [];
+    for (const { version } of made) spans.push({ before: await stateAt(state, id, version - 1, history), after: await stateAt(state, id, version, history) });
+    const now = (await buffer.snapshot(id)).documents;
+    return reverted(spans, new Map(now.map(({ path, data }) => [path, data])));
   };
 
   // 面板是读批注时附带的：方案记录读不了只是这次不带，不让读批注失败。
@@ -237,6 +256,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const found = await comments.thread(meta.id, parseItem(input.thread).thread);
       // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
       const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
+      // 采纳过、后来撤了（或手改回了原样）的另标出来：界面上按没采纳过算。查不出来时不标。
+      if (panel?.adopted && await panelRead(() => takenBack(meta.id, panel.proposal))) panel.undone = true;
       // 这条批注锚着的内容自这一轮交出以来被别人改过：提示（没有就不带这个键）。
       return { file: meta.path, thread: found, ...(panel ? { panel } : {}), ...(await notices.anchorNotice(meta.id, { session, item: input.thread })) };
     },
@@ -256,14 +277,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     // 交出一块面板。先把能查的都查完（二选一、面板写法、格式收不收），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
     // 不核对依据：读到的版本旧了也收，面板打开时按现在的样子算，别人改了什么由附带的告知说。
     async propose(input, session) {
-      const { file, thread, at, say, proposalFile, computeFile, ...direct } = input;
+      const { file, thread, at, say, proposalFile, computeFile, startFile, ...direct } = input;
       if ((thread === undefined) === (at === undefined)) throw new BufferError('invalid', 'thread 和 at 要给一个、也只给一个：回一条批注用 thread，在元素上新开一条用 at');
       // 方案二选一：直接给，或给工作目录里试过的那份文件。读进来之后两条路一样，存的是内容。
       const given = Object.keys(direct).filter((key) => direct[key] !== undefined && direct[key] !== null);
       if (proposalFile !== undefined && given.length > 0) throw new BufferError('invalid', `方案二选一：给了 proposalFile 就不要再给 ${given.join('、')}`);
-      if (proposalFile === undefined && computeFile !== undefined) throw new BufferError('invalid', 'computeFile 要和 proposalFile 一起给（控件写在 proposalFile 里）');
-      if (proposalFile === undefined && given.length === 0) throw new BufferError('invalid', '没给方案：直接给 title、controls（和 compute、presets），或给 proposalFile');
-      const rest = proposalFile === undefined ? direct : await readProposal((await workspaceOf(host, session)).checkout, { proposalFile, computeFile });
+      if (proposalFile === undefined && (computeFile !== undefined || startFile !== undefined)) throw new BufferError('invalid', 'computeFile、startFile 要和 proposalFile 一起给（控件写在 proposalFile 里）');
+      if (proposalFile === undefined && given.length === 0) throw new BufferError('invalid', '没给方案：直接给 title、controls（和 compute、start、presets），或给 proposalFile');
+      const rest = proposalFile === undefined ? direct : await readProposal((await workspaceOf(host, session)).checkout, { proposalFile, computeFile, startFile });
       let panel;
       try {
         panel = checkProposal(rest);

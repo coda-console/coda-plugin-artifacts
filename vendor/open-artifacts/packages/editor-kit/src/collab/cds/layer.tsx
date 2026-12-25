@@ -172,6 +172,8 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
           return;
         }
         if (!event.defaultPrevented && onEscape?.()) event.preventDefault();
+        // Coda Artifacts: nothing in here used it: the chrome's block takes it, which the shield keeps from the page.
+        if (view && !event.nativeEvent.defaultPrevented) view.dispatchEvent(new view.CustomEvent('ca-escape-left', { detail: event.nativeEvent }));
       }}
     >
       <CdsRootContext.Provider value={{ container: portal, dark }}>

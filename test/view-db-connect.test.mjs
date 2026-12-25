@@ -98,7 +98,7 @@ test('后台重取快照不会一直挂着：过了截止就中止请求、报�
   assert.equal(net.snapshotAt.length, 2, '编辑器的读没另发请求');
   assert.equal((await read)?.code, 'unavailable');
   await waitFor(() => reported.at(-1)?.type === 'connection' && reported.at(-1).connected === false, '报断开');
-  assert.match(db.sync.error, /取快照 0.2 秒没有回答/);
+  assert.match(db.sync.error.message, /取快照 0.2 秒没有回答/);
   net.holdSnapshot = false;
   await waitFor(() => db.sync.connected && db.sync.snapshots === 2, '回答了照常接上', 6000);
   assert.ok(db.sync.reconnects >= 1);
@@ -218,7 +218,7 @@ test('重连时模块回答 not_found（文件被删、模块不认这个编号�
   assert.equal(net.eventRequests, requests, '不应再重连');
   const gone = reported.find((event) => event.type === 'gone');
   assert.equal(gone.error.code, 'not_found');
-  assert.match(db.sync.gone, /没有这个文件编号/);
+  assert.match(db.sync.gone.message, /没有这个文件编号/);
   assert.equal(db.sync.connected, false);
   assert.deepEqual(heard, [], '编辑器不应收到任何事件');
   const writes = net.writes.length;

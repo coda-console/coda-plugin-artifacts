@@ -1,11 +1,11 @@
-// 跑助手写的 compute（docs/runtime.md 第 4.3 节）：一个专用的 Worker，只收取值、只交改动。
-// - Worker 一起来就把全局清到只剩 ALLOWED 里这些，之后才编译、求值 compute。白名单以外有删不掉的对象、函数就拒绝运行。
+// 跑助手写的 compute 和 start（docs/runtime.md 第 4.2、4.3 节）：一个专用的 Worker，只收取值、只交改动（compute）和各控件停在哪（start）。
+// - Worker 一起来就把全局清到只剩 ALLOWED 里这些，之后才编译、求值这两段（两段都先编译好，才求值头一段；start 到量起点时才求值）。白名单以外有删不掉的对象、函数就拒绝运行。
 // - compute 用存下的 Function 编译一次：它看不到装入代码里的任何变量。动态 import 是语法，删全局删不到，
 //   从源码上拦（source.mjs，在 Worker 外面这一头查）。
 // - 求值 compute 起，装入代码只用事先存好的引用和运算符，不再调任何全局和原型上的方法；换快照就换一个 Worker。
 // - 只有浏览器里的 Worker 算隔离；Node 里（技能的试跑脚本、测试）只是换个线程跑，不是安全边界。
 // - 模块（宿主进程）不用 createRunner：它从不执行 compute。
-import { LIMITS, checkArranged, checkWrites, coerceInputs } from './schema.mjs';
+import { LIMITS, checkArranged, checkWrites, coerceInputs, readInputs } from './schema.mjs';
 import { sourceProblem } from './source.mjs';
 import { entriesOf } from './values.mjs';
 
@@ -132,10 +132,13 @@ function workerMain(allowed, makeKit) {
   };
 
   let compute = null;
+  let measure = null; // start
+  let makeMeasure = null; // start 编译好的、还没求值的那份
   let artifact;
   let kit;
   let settle; // kit 自带的收尾：compute 交回的改动先过它一遍
   let failure = '还没有装入方案';
+  let measureFailure = '还没有装入方案'; // start 坏了不连累 compute
 
   listen('message', (event) => {
     const message = event.data;
@@ -146,16 +149,36 @@ function workerMain(allowed, makeKit) {
         failure = '一个 Worker 只装一次方案';
         return;
       }
+      let makeCompute = null;
       try {
         if (left.length > 0) throw new Error(`这个环境去不掉 ${left.join('、')}，不运行方案的代码`);
         artifact = freeze(message.artifact);
         kit = makeKit ? freeze(makeKit(artifact)) : undefined;
         settle = kit?.settle;
-        reseed();
-        const evaluate = compile(`return (${message.compute}\n)`);
-        // 下面这一行起跑的是别人写的代码：之后只用闭包里的引用和运算符。
-        compute = evaluate();
-        failure = typeof compute === 'function' ? null : 'compute 不是一个函数';
+        failure = null;
+        measureFailure = null;
+      } catch (error) {
+        failure = describe(error);
+        measureFailure = failure;
+        return;
+      }
+      try {
+        if (message.compute !== undefined) makeCompute = compile(`return (${message.compute}\n)`);
+      } catch (error) {
+        failure = describe(error);
+      }
+      try {
+        if (message.start !== undefined) makeMeasure = compile(`return (${message.start}\n)`);
+      } catch (error) {
+        measureFailure = describe(error);
+      }
+      // 从这里起跑的是别人写的代码：之后只用闭包里的引用和运算符。
+      try {
+        if (failure === null) {
+          reseed();
+          compute = makeCompute === null ? null : makeCompute();
+          if (typeof compute !== 'function') failure = 'compute 不是一个函数';
+        }
       } catch (error) {
         failure = describe(error);
       }
@@ -163,6 +186,25 @@ function workerMain(allowed, makeKit) {
     }
     if (message.type !== 'run') return;
     const { id } = message;
+    if (message.measure) {
+      if (measureFailure !== null) return post({ type: 'result', id, error: measureFailure });
+      try {
+        // start 到量起点时才求值：它一求值就卡住、就出错，也不连累只算 compute 的。
+        if (measure === null) {
+          reseed();
+          measure = makeMeasure === null ? null : makeMeasure();
+          if (typeof measure !== 'function') return post({ type: 'result', id, error: 'start 不是一个函数' });
+        }
+        reseed();
+        const values = measure(artifact, kit);
+        if (inherits(promises, values)) return post({ type: 'result', id, error: 'start 要直接回答取值，不能回答 Promise' });
+        // 交不出去的（带函数之类）在这里抛。
+        post({ type: 'result', id, values });
+      } catch (error) {
+        post({ type: 'result', id, error: describe(error) });
+      }
+      return;
+    }
     if (failure !== null) return post({ type: 'result', id, error: failure });
     try {
       reseed();
@@ -196,6 +238,8 @@ const now = () => performance.now();
  *   artifact 是 { docs, boxes?, arranged? }，docs 路径 → 文档、boxes 元素编号 → { x, y, w, h }，Map 或普通对象都行，没有 compute 的方案可以不给。
  *   arranged 是人在预览里拖过之后看到的样子（checkArranged）：没拖过就不带，compute 拿到的 artifact 里也就没有这个键。
  *   之前没算完的、排着的都回答「被顶掉」。compute 里有不许用的写法时，run 回答 error 和原因（source.mjs）。
+ * measure() → Promise<{ ok: true, values, ms } | { ok: false, reason, message }>：start 照这份快照答各控件停在哪（readInputs 收拢过的，
+ *   只有认下的那几个）。和 compute 同一个 Worker、同样的时限；没有 start 的方案回答空的。和 run 各排各的，互不顶掉。
  * run(inputs) → Promise<{ ok: true, writes, ms } | { ok: false, reason, message }>，reason：
  *   superseded（被顶掉）、timeout、error（代码出错、Worker 起不来）、invalid（交回的东西不对）、closed。
  *   同一时间只算一个，排着的只留最新一个。
@@ -205,9 +249,11 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
   let proposal = null;
   let artifact = { docs: {} };
   let problem = null; // compute 源码不能用的原因
+  let measureProblem = null; // start 的
   let worker = null; // 装着当前方案和快照的 Worker
-  let running = null; // { id, resolve, timer, sentAt }
+  let running = null; // { id, resolve, timer, sentAt, measure }
   let waiting = null; // { inputs, resolve }
+  let measuring = null; // { resolve, measure: true }
   let nextId = 0;
   let closed = false;
   let source = null;
@@ -238,6 +284,19 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
       const message = event.data;
       if (one !== worker || !running || message?.id !== running.id) return;
       const ms = now() - running.sentAt;
+      if (running.measure) {
+        // start 失败过：它留下的东西不带给之后的计算，下次起一个只装 compute 的。
+        const fail = (reason, words) => {
+          drop();
+          finish(failed(reason, words));
+        };
+        if (message.error !== undefined) return fail('error', String(message.error));
+        try {
+          return finish({ ok: true, values: readInputs(proposal, message.values), ms });
+        } catch (error) {
+          return fail('invalid', error.message);
+        }
+      }
       if (message.error !== undefined) return finish(failed('error', String(message.error)));
       let writes;
       try {
@@ -257,23 +316,25 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
   }
 
   function pump() {
-    if (running || !waiting || closed) return;
-    const job = waiting;
-    waiting = null;
+    if (running || closed || (!waiting && !measuring)) return;
+    const job = measuring ?? waiting;
+    if (measuring) measuring = null;
+    else waiting = null;
     const id = (nextId += 1);
     try {
       const fresh = !worker;
       if (fresh) {
         start();
-        worker.postMessage({ type: 'load', compute: proposal.compute, artifact });
+        // 源码不能用的那一段不带过去。
+        worker.postMessage({ type: 'load', ...(problem ? {} : { compute: proposal.compute }), ...(measureProblem ? {} : { start: proposal.start }), artifact });
       }
       const limit = fresh ? firstTimeoutMs : timeoutMs;
-      running = { id, resolve: job.resolve, sentAt: now() };
+      running = { id, resolve: job.resolve, sentAt: now(), measure: job.measure === true };
       running.timer = setTimeout(() => {
         drop();
         finish(failed('timeout', `算了超过 ${limit} 毫秒还没有结果，已经停掉`));
       }, limit);
-      worker.postMessage({ type: 'run', id, inputs: job.inputs });
+      worker.postMessage(job.measure ? { type: 'run', id, measure: true } : { type: 'run', id, inputs: job.inputs });
     } catch (error) {
       if (running) clearTimeout(running.timer);
       running = null;
@@ -289,8 +350,11 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
       const arranged = checkArranged(snapshot?.arranged);
       artifact = { docs: Object.fromEntries(entriesOf(snapshot?.docs)), ...(snapshot?.boxes ? { boxes: Object.fromEntries(entriesOf(snapshot.boxes)) } : {}), ...(arranged ? { arranged } : {}) };
       problem = next.compute ? sourceProblem(next.compute) : null;
+      measureProblem = next.start ? sourceProblem(next.start) : null;
       waiting?.resolve(superseded());
       waiting = null;
+      measuring?.resolve(superseded());
+      measuring = null;
       // 换一个 Worker：装入代码只在别人的代码没跑过时读快照、建 kit，旧代码留下的东西也不带过来。
       if (running) {
         clearTimeout(running.timer);
@@ -298,6 +362,18 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
         running = null;
       }
       drop();
+    },
+
+    measure() {
+      if (closed) return Promise.resolve(failed('closed', '已经关掉了'));
+      if (!proposal) return Promise.resolve(failed('error', '还没有装入方案'));
+      if (!proposal.start) return Promise.resolve({ ok: true, values: {}, ms: 0 });
+      if (measureProblem) return Promise.resolve(failed('error', measureProblem));
+      return new Promise((resolve) => {
+        measuring?.resolve(superseded());
+        measuring = { resolve, measure: true };
+        pump();
+      });
     },
 
     run(inputs) {
@@ -324,6 +400,8 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
       const gone = failed('closed', '已经关掉了');
       waiting?.resolve(gone);
       waiting = null;
+      measuring?.resolve(gone);
+      measuring = null;
       if (running) {
         clearTimeout(running.timer);
         running.resolve(gone);

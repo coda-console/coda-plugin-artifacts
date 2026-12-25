@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { saveDiagnostics } from '../plugin/lib/diagnostics.mjs';
+import { said } from '../plugin/view/host/errors.mjs';
 import { autoEvidence } from '../plugin/view/host/evidence.mjs';
 import { LIMITS_MS, startup } from '../plugin/view/host/startup.mjs';
 
@@ -91,7 +92,7 @@ test('正常启动不存；启动出错时存一份，写明停在哪', async (t
 
   const failing = make();
   failing.boot.step('editor', () => new Promise(() => {}));
-  failing.boot.fail(new Error('编辑器脚本载入失败'));
+  failing.boot.fail(said('编辑器脚本载入失败')); // 和 boot.mjs 一样，是自己的话
   await flush();
   assert.equal(failing.posts.length, 1);
   assert.deepEqual(failing.posts[0].report.meta.auto, { boot: failing.posts[0].boot, reason: 'failed', step: 'editor', label: '编辑器起来', error: '编辑器脚本载入失败' });

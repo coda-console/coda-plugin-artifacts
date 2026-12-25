@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：图钉按压不压字挑摆在点的哪一边。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：图钉按压不压字挑摆在点的哪一边。图钉可以停在元素旁边、和那一行齐。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Pin geometry shared by every editor's comments. Pure.
  *
@@ -45,6 +45,11 @@ export type AnchorState = 'ok' | 'moved' | 'detached' | 'orphaned';
 export interface PinPlace {
   world: Point;
   state: AnchorState;
+  /**
+   * Coda Artifacts: the comment is on a row of a thing, not on a spot: its pin stands `gap` screen px outside the
+   * thing's right edge (`world`), level with the row, or outside the left edge (`other`) where words are in the way.
+   */
+  beside?: { other: Point; gap: number };
 }
 
 /** A world point on screen. */
@@ -87,8 +92,10 @@ export function cardPosition(pin: Point, viewport: { width: number; height: numb
   return { x: right ? pin.x + 18 : Math.max(8, pin.x - 14 - card.w), y: Math.max(8, Math.min(pin.y - 8, viewport.height - card.h)) };
 }
 
-/** Which way a pin lies from the point its corner is on. */
-export type PinSide = 'below' | 'above' | 'below-left' | 'above-left';
+/** Which way a pin lies from the point its corner is on (`right`, `left`: level with it, see {@link PinPlace.beside}). */
+export type PinSide = 'below' | 'above' | 'below-left' | 'above-left' | 'right' | 'left';
+
+export const BESIDE_SIDES: readonly PinSide[] = ['right', 'left'];
 
 /** The sides, in the order they are tried. */
 export const PIN_SIDES: readonly PinSide[] = ['below', 'above', 'below-left', 'above-left'];
@@ -97,7 +104,7 @@ export const PIN_SIDES: readonly PinSide[] = ['below', 'above', 'below-left', 'a
  * The side a pin takes: the one it has while that is still clear, so that it does not jump back and forth as the view
  * moves; else the first clear one. With none clear it stays where it is (`preferred` for a pin not placed yet).
  */
-export function choosePinSide(clear: (side: PinSide) => boolean, had: PinSide | undefined, preferred: PinSide): PinSide {
-  if (had !== undefined && clear(had)) return had;
-  return PIN_SIDES.find(clear) ?? had ?? preferred;
+export function choosePinSide(clear: (side: PinSide) => boolean, had: PinSide | undefined, preferred: PinSide, sides: readonly PinSide[] = PIN_SIDES): PinSide {
+  if (had !== undefined && sides.includes(had) && clear(had)) return had;
+  return sides.find(clear) ?? (had !== undefined && sides.includes(had) ? had : preferred);
 }

@@ -189,6 +189,45 @@ test('开着的那一条再从列表点一次也算点开：气泡开着时藏�
   comments.stop();
 });
 
+test('藏了标记以后，存完、没办成时自己打开的卡片不把标记放出来；发出去那一下才算人要看', async () => {
+  const host = fakeHost();
+  const comments = await page(host, memory());
+  const state = () => comments.store.getState();
+  let hidden = false;
+  const stop = showMarksForComments(comments.store, () => hidden, () => (hidden = false));
+  const a = { place: 'a', turn: 1 };
+  host.held = true;
+  // 发出去还没存完，人点了眼睛：存完时卡片照样打开，标记还藏着。
+  state().setDraft(a);
+  const sending = comments.create(a, '第一句');
+  hidden = true;
+  await host.answer(0, true);
+  await sending;
+  const [thread] = state().threads;
+  assert.deepEqual([state().active, hidden], [thread.id, true]);
+  // 人点开它，标成已处理，还没回来就藏了，又没办成：卡片自己再打开，标记还藏着。
+  comments.show(thread);
+  assert.equal(hidden, false);
+  let refuse;
+  host.capability.setResolved = () => new Promise((_, reject) => { refuse = () => reject(new Error('没办成')); });
+  const closing = comments.resolve(thread.id, true);
+  assert.equal(state().active, null);
+  hidden = true;
+  refuse();
+  await closing;
+  assert.deepEqual([state().active, hidden], [thread.id, true]);
+  // 人从列表点它，或者藏着时发一条：当场就回来，不等存完。
+  comments.show(state().threads[0]);
+  assert.equal(hidden, false);
+  hidden = true;
+  const again = comments.create({ place: 'b', turn: 1 }, '第二句');
+  assert.equal(hidden, false);
+  await host.answer(0, true);
+  await again;
+  stop();
+  comments.stop();
+});
+
 test('发的时候又接着打字：发出去的那句清掉，后打的留着；没发成一个字不少；别处删掉开着的那条说一声', async () => {
   const host = fakeHost();
   const comments = await page(host, memory());
@@ -422,6 +461,8 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   const unsent = unsentThreads(threads, ['1'], () => true);
   const rows = listRows(threads, { unsent, whole: '整份文档', isWhole: (one) => one.anchor === 'whole', note: (one) => (one.id === '1' ? '原文已改动' : null) });
   assert.deepEqual(rows.open.map(({ where, text, unsent: waiting, answered }) => [where, text, waiting, answered]), [['整份文档', '答', false, true], ['「1」 · 原文已改动', '一 句 话', true, false]]);
+  // 带一句话的那一行另记着这句话，清单把它写全。
+  assert.deepEqual(rows.open.map((row) => row.remark), [undefined, '原文已改动']);
   assert.deepEqual(rows.resolved.map((row) => row.thread.id), ['3']);
   assert.equal(commentCount(threads), 2);
 
@@ -567,4 +608,10 @@ test('挪标记没成、重取列表时换了文件：旧文件的列表不放�
   listed.resolve([row('t-A')]);
   await moved;
   assert.deepEqual(one.store.getState().threads.map((thread) => thread.id), ['t-B']);
+});
+
+test('要给位置单占一行的那几条，列表行带 wrap；别的行不带', () => {
+  const thread = (id, part) => ({ id, status: 'open', label: `便签里的「${id}」`, location: part ? { part } : {}, messages: [{ id: 'm', at: '2026-01-01T00:00:00Z', text: '看看', author: ME }] });
+  const rows = listRows([thread('a', 'text'), thread('b')], { unsent: [], whole: '整份', isWhole: () => false, note: () => null, wraps: (one) => Boolean(one.location.part) });
+  assert.deepEqual(Object.fromEntries(rows.open.map((row) => [row.thread.id, row.wrap ?? false])), { a: true, b: false });
 });

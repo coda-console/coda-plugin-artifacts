@@ -3,7 +3,7 @@
  * 正文的两种画法（编辑、预览）各回答同样几件事：一段字画在哪、滚到哪、现在读到哪、选中了哪段。批注和来回切换只认这些，不管底下是什么。
  * 位置都是源码里的下标，屏幕上的都是视口坐标（像素）。
  */
-import { StateEffect, StateField, type Extension } from '@codemirror/state';
+import { StateEffect, StateField, type ChangeDesc, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import type { TextRange } from '@openartifactsai/runtime';
 import { placesOf } from './find.ts';
@@ -44,41 +44,21 @@ export interface Sheet {
    * 正文要换个排法（让出一列）了：记住 `range`（它露着的话，不然最上面那一行）现在在屏幕上多高。
    * 回答一个函数，排完调它，滚到还在那个高度；可以调不止一次。
    */
-  hold(range: TextRange | null): () => void;
-  /** 记下现在读到哪，返回回到那里的函数：按正文里的位置记，折行变了、没画过的行量出了真高度也回得去。 */
-  spot(): () => void;
+  hold(range: TextRange | null): Spot;
 }
 
-/** 滚动停下来这么久，记一次眼前是哪（毫秒）。 */
-const SETTLE_MS = 80;
-/** 正文变宽变窄（旁边停了一块、转了屏）时，眼前头一段留在原来的高度。回答怎么停。 */
-export function steady(sheet: Sheet): () => void {
-  const { scroller } = sheet;
-  let back: (() => void) | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let { clientWidth: width, clientHeight: height } = scroller;
-  const remember = (): void => {
-    back = width > 0 && scroller.scrollTop > 1 ? sheet.hold(null) : null;
-  };
-  const later = (): void => {
-    clearTimeout(timer);
-    timer = setTimeout(remember, SETTLE_MS);
-  };
-  const observer = new ResizeObserver(() => {
-    const was = width;
-    if (scroller.clientWidth === width && scroller.clientHeight === height) return;
-    ({ clientWidth: width, clientHeight: height } = scroller);
-    if (was > 0 && width > 0 && was !== width) back?.();
-    later();
-  });
-  observer.observe(scroller);
-  scroller.addEventListener('scroll', later, { passive: true });
-  return () => {
-    clearTimeout(timer);
-    observer.disconnect();
-    scroller.removeEventListener('scroll', later);
-  };
+/** 记下的一处：调它滚回去；`still` 问眼前是不是还停在那儿；正文改了用 `map` 跟上。 */
+export interface Spot {
+  (): void;
+  still(): boolean;
+  map(changes: ChangeDesc): void;
+  /** 不滚回去，只说那一处在哪；认不出了是 null。 */
+  where(): Where | null;
 }
+/** 记下的时候停在顶上，或者：第 `at` 个字那一行打头，`height` 回答那时别处的字离 scroller 顶多高。 */
+export type Where = 'top' | { at: number; height(at: number): number | undefined };
+/** 差在这几个像素里算没动（行高重新量过会有零头）。 */
+const STILL = 8;
 
 export function railIn(scroller: HTMLElement): HTMLElement {
   const rail = document.createElement('div');
@@ -189,22 +169,27 @@ export function sourceSheet(view: EditorView): Sheet {
         at = view.lineBlockAtHeight(edge() - view.documentTop).from;
         was = heightOf(at);
       }
-      return () => {
+      const go = (): void => {
         // 按位置交给编辑器滚：它量过真实行高才动，改像素会被还没更新的总高卡住。
-        if (was !== undefined) view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: was - top }) });
+        if (was !== undefined) view.dispatch({ effects: EditorView.scrollIntoView(Math.min(at, view.state.doc.length), { y: 'start', yMargin: was - top }) });
         // 只有行内边距变时编辑器不一定自己重量行高。
         view.requestMeasure();
       };
-    },
-    spot() {
-      const { doc } = view.state;
-      const from = scroller.scrollTop;
-      const snapshot = view.scrollSnapshot();
-      return () => {
-        // 正文改过，记下的位置对不上了：按像素回去。
-        if (view.state.doc === doc) view.dispatch({ effects: snapshot });
-        else scroller.scrollTop = from;
-      };
+      return Object.assign(go, {
+        still: () => {
+          const now = heightOf(at);
+          return was !== undefined && now !== undefined && Math.abs(now - was) <= STILL;
+        },
+        // 正好在这一行头上插进几行时，认原来那几个字，不认插进来的。
+        map: (changes: ChangeDesc) => void (at = changes.mapPos(Math.min(at, changes.length), 1)),
+        where: (): Where | null => {
+          if (was === undefined) return null;
+          const from = Math.min(at, view.state.doc.length);
+          // 按行块的顶算相对远近：没画出来的行也问得到。
+          const lineTop = (p: number): number => view.lineBlockAt(Math.min(p, view.state.doc.length)).top;
+          return { at: from, height: (p) => was - top + lineTop(p) - lineTop(from) };
+        },
+      });
     },
     selected() {
       const { from, to } = view.state.selection.main;

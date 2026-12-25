@@ -1,18 +1,13 @@
+// 已修改（Coda Artifacts）：命中不再用 CSS 高亮画，改由适配器拆段上底色。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The DOM half of find in page: walks the text of a subtree as it is drawn
  * (hidden parts skipped, block boundaries ending runs, spaces collapsed by
- * the element's `white-space`), turns matches into ranges, and paints them
- * with the CSS Custom Highlight API (`::highlight(wb-find)` and
- * `::highlight(wb-find-active)` in `find.css`). Where that API is missing,
- * matches still count and reveal; they are just not tinted.
+ * the element's `white-space`) and turns matches into ranges.
+ *
+ * Coda Artifacts: tinting them is the adapter's (spans, see board-find.ts).
  */
 
 import { createFindRunBuilder, matchesInRun, whiteSpaceMode, type FindTextRun } from './find-text.ts';
-
-/** The highlight of every match. */
-export const FIND_HIGHLIGHT = 'wb-find';
-/** The highlight of the current match. */
-export const FIND_ACTIVE_HIGHLIGHT = 'wb-find-active';
 
 /** Elements whose text is never searched. */
 const SKIPPED_TAGS: ReadonlySet<string> = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'TEXTAREA', 'IFRAME']);
@@ -114,30 +109,6 @@ export function rangeRect(range: AbstractRange): DOMRect | null {
   } catch {
     return null;
   }
-}
-
-/** The page's highlight registry, when the browser has one. */
-function highlightRegistry(): { set(name: string, value: unknown): void; delete(name: string): void } | undefined {
-  const css = (globalThis as { CSS?: { highlights?: { set(name: string, value: unknown): void; delete(name: string): void } } }).CSS;
-  const Highlight = (globalThis as { Highlight?: unknown }).Highlight;
-  return css?.highlights !== undefined && typeof Highlight === 'function' ? css.highlights : undefined;
-}
-
-/** Tints every match, the current one brighter. */
-export function paintFindHighlights(ranges: readonly AbstractRange[], current: AbstractRange | null): void {
-  const registry = highlightRegistry();
-  if (!registry) return;
-  const HighlightClass = (globalThis as unknown as { Highlight: new (...ranges: AbstractRange[]) => unknown }).Highlight;
-  registry.set(FIND_HIGHLIGHT, new HighlightClass(...ranges.filter((range) => range !== current)));
-  if (current) registry.set(FIND_ACTIVE_HIGHLIGHT, new HighlightClass(current));
-  else registry.delete(FIND_ACTIVE_HIGHLIGHT);
-}
-
-/** Takes the tints away. */
-export function clearFindHighlights(): void {
-  const registry = highlightRegistry();
-  registry?.delete(FIND_HIGHLIGHT);
-  registry?.delete(FIND_ACTIVE_HIGHLIGHT);
 }
 
 /** One animation frame. */

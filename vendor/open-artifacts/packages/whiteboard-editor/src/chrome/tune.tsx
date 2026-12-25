@@ -64,8 +64,14 @@ function openPanel(id: string): DockPanel | null {
       return standsOn === undefined ? useProposals.getState().version === last.version : standsOn === useBoard.getState().board.content;
     },
     restChanges: async () => mine()?.restChanges() ?? null,
-    set: (control, value) => mine()?.set({ ...panels.panelOf(proposal).inputs, [control]: value }, pauseOf(proposal, control)),
-    preset: (inputs) => mine()?.set({ ...panels.panelOf(proposal).inputs, ...inputs }),
+    set(control, value) {
+      mine()?.touch([control]);
+      mine()?.set({ ...panels.panelOf(proposal).inputs, [control]: value }, pauseOf(proposal, control));
+    },
+    preset(inputs) {
+      mine()?.touch(Object.keys(inputs));
+      mine()?.set({ ...panels.panelOf(proposal).inputs, ...inputs });
+    },
     hold: (on) => mine()?.hold(on),
     adopt: () => void mine()?.adopt(),
     reset: () => mine()?.reset(),
@@ -177,6 +183,7 @@ export function connectTune(chrome: Chrome): () => void {
     dock.open(id);
   };
   panels.setOpener(openAt);
+  panels.setStay(() => chrome.state.get().reviewing);
   // 选中的那样东西归哪块面板管：贴着它的那一条最前面出滑杆。没采纳的排在前面，先认它。
   const unset = setPanels((thing) => {
     const threads = useComments.getState().threads;
@@ -208,5 +215,6 @@ export function connectTune(chrome: Chrome): () => void {
     dock.destroy();
     panels.setOpener(() => {});
     panels.setCover(() => null);
+    panels.setStay(() => false);
   };
 }

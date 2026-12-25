@@ -11,13 +11,17 @@
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
 import { loadEditor as loadPage } from './editor-load.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
+import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
 import { inTurn, pageOrder } from './reload.mjs';
+import { asError } from './report-words.mjs';
 import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { startup } from './startup.mjs';
+import { showStyle } from './stylesheet.mjs';
+import { createTrail } from './trail.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
 
@@ -29,7 +33,8 @@ const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 /** 载入 `own` 这种编辑器（`own.page`：它的入口页，`editor`：格式说明的 editor）。样式表放进 `own.styles`。 */
 async function loadEditor(own, editor) {
   await loadPage(resolve(editor.page), await own.page, (style) => {
-    style.media = mediaOf(own); // 等入口页的时候可能已经换走了
+    showStyle(style, own === using); // 等入口页的时候可能已经换走了
+    style.addEventListener('load', () => showStyle(style, own === using)); // 载入途中换走、换回来的，这时对齐
     own.styles.push(style);
   });
   return window[editor.global];
@@ -49,12 +54,10 @@ function editorOf(format) {
   return own;
 }
 
-const mediaOf = (own) => (own === using ? 'all' : 'not all');
-
 /** 只让 `own` 的样式表生效（null：都关掉），之后才插进来的也照这个。用 media 开关，不重新取。 */
 function useStyles(own) {
   using = own;
-  for (const one of editors.values()) for (const style of one.styles) style.media = mediaOf(one);
+  for (const one of editors.values()) for (const style of one.styles) showStyle(style, one === using);
 }
 
 /** 编辑器挂上了：#root 里有了子元素。 */
@@ -81,7 +84,25 @@ const rememberIntent = (route, body, order = nextOrder()) => {
 };
 watchLeaving(window.coda);
 
-bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, generation, signal, current, setLeave }) => {
+// 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
+const trail = createTrail();
+const nativeBack = window.coda?.platform === 'ios' && typeof window.coda.back === 'function' && typeof window.coda.on === 'function';
+let shown = null; // 现在这一页的外壳
+let declared = '[]';
+/** 告诉客户端上面还有几层（叫什么）。没变不重复说；`again`：客户端要退、这边没得退，再说一遍现在在哪。 */
+function declareBack(again = false) {
+  if (!nativeBack) return;
+  const names = trail.list().map((one) => one.name);
+  const said = JSON.stringify(names);
+  if (!again && said === declared) return;
+  declared = said;
+  window.coda.back(names)?.catch?.(() => {});
+}
+if (nativeBack) window.coda.on('back', (event) => {
+  if (!shown?.back(event?.steps)) declareBack(true);
+});
+
+bindContexts(window.coda, async ({ session, path, home, switched, fallback, via, go, generation, signal, current, setLeave }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -107,13 +128,19 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     });
     if (!current()) return;
     // 换过去会卸掉正在处理这次点按的外框，所以等点按处理完再动。
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id) => unsent.discard(id) }));
+    // 会话换了、回首页、刚打开页面：这一串不作数了。换文件（switched）的要等打开成了才知道。
+    if (!switched) {
+      trail.clear();
+      declareBack();
+    }
+    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
     if (!current()) return;
+    shown = shell;
     setLeave(shell.switchTo);
     const forgetOrder = nextOrder();
     const forget = () => rememberIntent('forget', { session }, forgetOrder);
     // 回首页：清「上次打开」放到后台，清不掉也照样到首页（记进诊断）。
-    if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: error?.message ?? String(error) }));
+    if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: asError(error) }));
     const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let format, own, ready; // 现在打开的（或正在试的）这一种
@@ -135,11 +162,12 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
         try {
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
-          unsent.opened(meta.id, { session, path: meta.path }); // 上次没交上的改动按会话和路径找
+          unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
           }));
           signal.throwIfAborted();
+          unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
         } catch (error) {
           // 退回首页：栏上不留这个文件的叫法。
           if (current()) shell.setFormat(trace.format = null);
@@ -153,6 +181,8 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     if (!current()) return;
     const { db, comments } = parts;
     boot.chosen(); // 首页里还没回答的列出文件等不再等
+    const arrival = trail.arrived(meta.path, via, switched ? path : undefined);
+    declareBack();
     shell.setFile(meta.path, meta.id);
     shell.setSessions(() => call('boards/sessions', { session, id: meta.id }, { signal }));
     trace.sync = db.sync;
@@ -161,7 +191,8 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, 
     if (!current()) return;
     await boot.step('runtime', () => {
       const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
-      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients });
+      const page = { path: meta.path, follow: shell.follow, arrival };
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, page });
       shell.setDeliveries({
         load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
         resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),

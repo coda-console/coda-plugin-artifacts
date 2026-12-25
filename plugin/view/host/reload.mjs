@@ -12,9 +12,12 @@
 // 这次等待就作废、退回确认（不再提供「等」），之后别的改动写成功、把保存状态清干净也不会再自动跳，确认里写明等的时候有改动没存下。
 // 模块已收下、只是没写进文件的改动（held）离开不会丢：确认里单独说明，不叫「放弃」。
 //
-// switcher：点了就有反应。有没保存的改动先存（不用人选，写明在存，可以「留在这里」或「放弃改动，照样换」）；存不下就停在原地说清楚。
-// 换到另一个文件前先让模块打开一次、取一次快照，打不开就留在原来的文件。回首页不问后台，当场换。
+// switcher：点了就有反应。换到另一个文件时先让模块打开一次、取一次快照，打不开就留在原来的文件；回首页、换会话不问。
+// 然后看有没有没保存的改动：有就先存（不用人选，写明在存，可以「留在这里」或「放弃改动，照样换」）；存不下就停在原地说清楚。
+// 先问后存，是因为放弃只管点的那一刻的那些字：问后台要好几秒，编辑器不锁，点完还要等的话，接着写的字会跟着丢。
 // 等了 SLOW_MS 写「后台还没回应，已经等了 N 秒」，给「再试一次」；过了 STUCK_REPORT_MS 或失败了，经 note 存一份诊断，写明停在哪一步。
+
+import { asError } from './report-words.mjs';
 
 /** 跳转发出后等多久，页面还在就算没跳成。 */
 export const STUCK_MS = 2000;
@@ -139,7 +142,7 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
  * 回答 { to, refresh, cancel, busy }。
  */
 export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (path) => path, status = () => '', file = () => '白板', now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let job = null; // { target, since, phase, forced（不再看保存状态）, loses（选了放弃改动）, blocked, checked, noted, controller, timer }
+  let job = null; // { target, since, phase, blocked, checked, noted, controller, timer }
   const stopTick = () => {
     clearTimer(job.timer);
     job.timer = null;
@@ -159,7 +162,13 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
     ask({ text, choices: choices.map((choice) => ({ ...choice, run: () => (job === mine ? choice.run() : undefined) })) });
   };
   const stay = { id: 'stay', label: '留在这里', run: () => clear() };
-  const force = (label, loses = false) => ({ id: 'discard', label, run: () => { job.forced = true; job.loses = loses; job.blocked = false; advance(); } });
+  const leave = (loses) => {
+    const { target } = job;
+    clear();
+    go(target, loses);
+  };
+  // 点了当场换：从点到 go() 之间不能有等待。
+  const force = (label, loses = false) => ({ id: 'discard', label, run: () => leave(loses) });
   // 等着的时候每秒重画一次（保存状态不停在变时计时器照样走）；过了上限记一份诊断。
   const tick = (step, label) => {
     const waiting = now() - job.since;
@@ -203,16 +212,22 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       if (job !== mine || controller.signal.aborted) return;
       enter('failed');
       const reason = error?.message ?? String(error);
-      note({ step: 'switch-open', label: `换文件：打开 ${mine.target.path}`, error: reason });
+      note({ step: 'switch-open', label: `换文件：打开 ${mine.target.path}`, error: asError(error) });
       say(`没能换到 ${nameOf(mine.target.path)}：${reason}。还在原来的文件。`, [
         { id: 'stay', label: '知道了', run: () => clear() },
         { id: 'again', label: '再试一次', run: () => { job.phase = null; advance(); } },
       ]);
     });
   };
-  // 往前走一步：存 → 问打不打得开 → 换。
+  // 往前走一步：问打不打得开 → 存 → 换。
   const advance = () => {
-    const info = job.forced ? null : unsaved();
+    if (!job.target.home && !job.target.context && !job.checked) {
+      if (job.phase === 'opening') return;
+      enter('opening');
+      probe();
+      return;
+    }
+    const info = unsaved();
     if (info) {
       const held = `改动已由插件收下，还没写进${file()}文件`;
       if (!job.blocked && info.settling && !info.lost && !info.held) {
@@ -234,23 +249,15 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       say(`改动都保存好了，可以${verbOf()}。`, [stay, force(verbOf())]);
       return;
     }
-    if (job.target.home || job.target.context || job.checked) {
-      const { target, loses } = job;
-      clear();
-      go(target, loses);
-      return;
-    }
-    if (job.phase === 'opening') return;
-    enter('opening');
-    probe();
+    leave(false);
   };
   return {
     to(target) {
       clear();
-      job = { target, since: now(), phase: null, forced: false, loses: false, blocked: false, checked: false, noted: new Set(), controller: null, timer: null };
+      job = { target, since: now(), phase: null, blocked: false, checked: false, noted: new Set(), controller: null, timer: null };
       advance();
     },
-    /** 保存状态变了。正在问打不打得开的不用管：回来以后会再看一次。 */
+    /** 保存状态变了。正在问打不打得开的不用管：回来以后才看。 */
     refresh() {
       if (job && (job.phase === 'saving' || job.phase === 'blocked')) advance();
     },

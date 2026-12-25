@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：人自己缩放时告诉一声（onUserZoom），底中好说现在多大。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：人自己缩放时告诉一声（onUserZoom），底中好说现在多大。影子树里滚得动的内容，滚轮也归它。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Viewport gestures and camera moves: wheel and trackpad (pan; zoom with
  * ⌘/Ctrl or a pinch, or without a key when "Scroll to zoom" is on), two-finger touch pinch, zoom steps, fitting the board
@@ -111,7 +111,8 @@ export function scrollsNatively(target: EventTarget | null, root: Element): bool
     const scrollsY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight;
     const scrollsX = (style.overflowX === 'auto' || style.overflowX === 'scroll') && node.scrollWidth > node.clientWidth;
     if (scrollsY || scrollsX) return true;
-    node = node.parentElement;
+    const above: Node | null = node.parentElement ?? node.getRootNode();
+    node = above instanceof ShadowRoot ? above.host : above instanceof Element ? above : null;
   }
   return false;
 }
@@ -278,7 +279,7 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
       event.preventDefault();
       return;
     }
-    const decision = wheel.decide(event.timeStamp, event.ctrlKey || event.metaKey, event.deltaX !== 0 || event.deltaY !== 0, () => scrollsNatively(event.target, element), wheelZooms());
+    const decision = wheel.decide(event.timeStamp, event.ctrlKey || event.metaKey, event.deltaX !== 0 || event.deltaY !== 0, () => scrollsNatively(event.composedPath()[0] ?? event.target, element), wheelZooms());
     if (decision === 'native') return;
     event.preventDefault();
     if (decision === 'consume') return;

@@ -44,7 +44,7 @@ export const board = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
   editor: { page: './editor/index.html', workers: './editor/workers.json', global: 'codaBoard' },
-  capabilities: ['db', 'comments', 'history', 'proposals'],
+  capabilities: ['db', 'comments', 'history', 'proposals', 'words'],
   icon: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 15c1.5-6 3.5-6 4-3s2 3.5 3 1 2-3 3-1',
   words: { file: '白板', one: '这块白板' },
   home: { typed: BOARD_TYPED, look: 'cards', create: true, sample: '看一块示例', adopts: ['.json'], thumb: drawBoard },
@@ -57,8 +57,9 @@ export const board = Object.freeze({
   conflictNotice: (event) => `外部改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`,
   proposal,
   async connect({ id, session, comments }) {
-    const [{ connectProposals }, format] = await Promise.all([import('../capabilities/proposals.mjs'), proposal()]);
-    return { proposals: connectProposals({ id, session, format, comments: comments.capability }) };
+    const [{ connectProposals }, { textTools }, format] = await Promise.all([import('../capabilities/proposals.mjs'), import('../capabilities/words.mjs'), proposal()]);
+    // words：指着便签里几个字、表格一格时的那套算法，和文档的批注是同一份。
+    return { proposals: connectProposals({ id, session, format, comments: comments.capability }), words: { capability: textTools } };
   },
   inspect: ({ path, documents }) => ({
     board: { name: path, ids: documents.filter((doc) => doc.path.startsWith('elements/')).map((doc) => doc.path.slice('elements/'.length)) },

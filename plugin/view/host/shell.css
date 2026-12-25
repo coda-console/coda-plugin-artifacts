@@ -60,15 +60,22 @@ html body #root {
   }
 }
 
+/* 写了 `hidden` 就是不显示、Tab 也走不到：下面各处写的 `display` 盖不过它。 */
 #ca-diagnostics[hidden],
+#ca-diagnostics [hidden],
 #ca-notice[hidden],
+#ca-notice [hidden],
 #ca-gone[hidden],
+#ca-gone [hidden],
 #ca-leave[hidden],
+#ca-leave [hidden],
+#ca-unsent[hidden],
+#ca-unsent [hidden],
 #ca-reload[hidden],
 #ca-reload [hidden],
 #ca-entry[hidden],
 #ca-entry [hidden] {
-  display: none;
+  display: none !important;
 }
 
 #ca-diagnostics {
@@ -120,10 +127,6 @@ html body #root {
 
 #ca-diagnostics .ca-transport {
   border-bottom: 1px solid var(--ca-line);
-}
-
-#ca-diagnostics .ca-transport[hidden] {
-  display: none;
 }
 
 #ca-diagnostics .ca-transport-head {
@@ -312,10 +315,6 @@ html[data-ca-restored] .ca-chrome .cc-problem {
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
-}
-
-#ca-unsent [hidden] {
-  display: none;
 }
 
 #ca-entry .ca-entry-diagnose {

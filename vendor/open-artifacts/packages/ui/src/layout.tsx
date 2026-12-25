@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：提示（toast）放到菜单、弹出层之下（z 1100 → 950，仍在对话框之上），不再挡住菜单项；右边停着批注列表时让到它左边（`--toast-side`）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：提示（toast）放到菜单、弹出层之下（z 1100 → 950，仍在对话框之上），不再挡住菜单项；离右边、底边让开多少听界面外框的（`--ca-toast-right`、`--ca-toast-foot`）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Layout pieces: tabs, inspector sections and rows, the toolbar shell,
  * keyboard hints, toasts and a few small helpers.
@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type
 import { cn } from './cn.ts';
 import { scrollStanding } from './focusables.ts';
 import { guardHeldActivation } from './keys.ts';
-import { TOAST_TOP_GAP_PX, toastBodyLimit, type ToastExtent } from './toast-fit.ts';
+import { TOAST_TOP_GAP_PX, toastBodyLimit, watchSizes, type ToastExtent } from './toast-fit.ts';
 import { failureTone, troubleToast, type ToastWords } from './toast-tone.ts';
 
 /* ---------------------------------- Tabs ---------------------------------- */
@@ -246,15 +246,11 @@ function useToastFit(viewport: HTMLElement | null, toasts: readonly unknown[]): 
       if (viewport.style.getPropertyValue('--toast-fit') !== value) viewport.style.setProperty('--toast-fit', value);
     };
     update();
-    const observer = new ResizeObserver(update);
-    for (const card of cards()) {
-      observer.observe(card);
-      const body = card.querySelector('[data-toast-body]');
-      if (body) for (const part of body.children) observer.observe(part);
-    }
+    const parts = cards().flatMap((card) => [card, ...(card.querySelector('[data-toast-body]')?.children ?? [])]);
+    const stop = watchSizes(parts, update, view);
     view.addEventListener('resize', update);
     return () => {
-      observer.disconnect();
+      stop();
       view.removeEventListener('resize', update);
     };
   }, [viewport, toasts]);
@@ -276,7 +272,7 @@ function ToastList({ viewport }: { viewport: HTMLElement | null }) {
       key={item.id}
       toast={item}
       data-toast=""
-      className="pointer-events-auto flex w-80 items-start gap-3 rounded-lg bg-surface p-3 text-fg shadow-popup transition-[opacity,transform] data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
+      className="pointer-events-auto flex w-80 max-w-[calc(100vw_-_2rem_-_var(--ca-toast-right,0px))] items-start gap-3 rounded-lg bg-surface p-3 text-fg shadow-popup transition-[opacity,transform] data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
     >
       <ToastIcon type={item.type} />
       <ToastBody>
@@ -286,7 +282,7 @@ function ToastList({ viewport }: { viewport: HTMLElement | null }) {
           <Toast.Action className="mt-1 self-start rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-hover" />
         ) : null}
       </ToastBody>
-      <Toast.Close aria-label="关闭" onKeyDown={guardToastClose} className="rounded p-0.5 text-fg-muted hover:bg-hover">
+      <Toast.Close aria-label="关闭" onKeyDown={guardToastClose} className="-m-1 grid size-6 shrink-0 place-items-center rounded text-fg-muted hover:bg-hover pointer-coarse:-m-3 pointer-coarse:size-11">
         <X className="size-3.5" />
       </Toast.Close>
     </Toast.Root>
@@ -300,7 +296,7 @@ export function Toaster({ children }: { children?: ReactNode }) {
     <Toast.Provider toastManager={toast} timeout={4000}>
       {children}
       <Toast.Portal>
-        <Toast.Viewport ref={setViewport} aria-label="通知" className="pointer-events-none fixed bottom-[var(--toast-foot,1rem)] right-[calc(1rem_+_var(--toast-side,0px))] z-[950] flex flex-col gap-2">
+        <Toast.Viewport ref={setViewport} aria-label="通知" className="pointer-events-none fixed bottom-[var(--ca-toast-foot,1rem)] right-[calc(1rem_+_var(--ca-toast-right,0px))] z-[950] flex flex-col gap-2">
           <ToastList viewport={viewport} />
         </Toast.Viewport>
       </Toast.Portal>

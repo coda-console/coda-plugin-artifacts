@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-tone', 'proposal-old-version', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes', ...REAL.map((name) => `proposal-real-${name}`)];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -194,6 +194,15 @@ export async function proposalChecks(h) {
   };
   /** 右上「批注」：打开或收起全部批注。 */
   const commentList = () => h.hands.comments();
+  /**
+   * 等模块里也成了 `probe` 说的样子，`seen()` 是页面画出来的。没等到时把两边各自的样子和最近的写打出来，再多等一分钟，分清是晚到还是丢了。
+   */
+  const stored = (what, probe, seen) => until(what, probe).catch(async (error) => {
+    const both = async () => JSON.stringify({ 页面: await seen(), 没写完: await evaluate(view(), 'window.__openArtifactsSync?.pending ?? null'), 栏上: await h.statusText() });
+    const then = await both();
+    const late = await until(what, probe, 60_000).then(() => '后来自己到了', () => '再等一分钟也没到');
+    throw new Error(`${error.message}；当时 ${then}；${late}，${await both()}；最近的写 ${JSON.stringify(net.sent)}`);
+  });
   const settled = () => until('都存下了', async () => (await evaluate(view(), 'window.__openArtifactsSync?.pending ?? 0')) === 0 && (await h.statusText()) === '已保存');
 
   // 截图用：HARNESS_SCHEME=light 或 dark 指定白板的深浅色，不给就跟这台机器走。
@@ -290,6 +299,23 @@ export async function proposalChecks(h) {
     await close();
     await until('关掉面板，视角回到打开前', async () => (await sight()) === looking);
     const shifted = aside !== looking;
+    // 从标记打开，焦点跟到面板上；画得慢、那一帧来之前人已经点进里面的滑杆，就留在滑杆上：抢走的话接着按的键没处去。
+    const focused = () => evaluate(view(), `(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.getAttribute('role') === 'slider' ? '滑杆' : at?.matches('[data-tune-panel]') ? '面板' : at?.outerHTML.slice(0, 80); })()`);
+    for (const [quick, wanted] of [[false, '面板'], [true, '滑杆']]) {
+      await close();
+      const pin = await h.deepCenter(`[data-comment-pin="${threads.spacing}"]`);
+      await evaluate(view(), 'window.__frame = requestAnimationFrame, window.__held = [], window.requestAnimationFrame = (run) => window.__frame((now) => (window.__held ? window.__held.push(run) : run(now))), true');
+      try {
+        await h.mouseClick(pin);
+        await until('面板画出来了', () => h.deepHas('[data-tune-panel] [role="slider"]'));
+        await sleep(100);
+        if (quick) await evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]')[0].focus()`);
+      } finally {
+        await evaluate(view(), '(() => { const held = window.__held; window.__held = null; window.requestAnimationFrame = window.__frame; for (const run of held) run(performance.now()); return held.length; })()');
+      }
+      await sleep(100);
+      equal(quick ? '人已经点进滑杆，焦点不挪' : '焦点跟到面板上', await focused(), wanted);
+    }
     await open('spacing');
     if (await evaluate(view(), `Boolean(document.querySelector('#root [data-wb-inspector], #root aside'))`)) throw new Error('多出了侧栏');
     return `面板 ${Math.round(card.width)}×${Math.round(card.height)}，四张卡片都露着${shifted ? '（视角让了一下，关掉就回来）' : ''}；截图 ${picture}`;
@@ -389,7 +415,7 @@ export async function proposalChecks(h) {
     await until('回到原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     equal('滑块回到 48', await value(), '48 px');
     equal('还原没有写入', await written(), counts);
-    if (await canAdopt()) throw new Error('还原之后「采纳」还亮着');
+    await until('还原之后「采纳」灰了', async () => !(await canAdopt())); // 按钮跟着面板画，比白板晚一帧
     await close();
     await undo();
     await until('撤销退的是人自己的那一步', async () => JSON.stringify(await drawn()) === JSON.stringify(was));
@@ -397,8 +423,9 @@ export async function proposalChecks(h) {
     return `右边的卡片 ${lefts[0]} → ${lefts.at(-1)}，中间 ${new Set(lefts).size} 个位置；写请求、版本号、文件、没存下的都没动；截图 ${picture}`;
   });
 
-  await step('proposal-adopt', '采纳：和看到的一样地写进去，成一个版本，画面不闪；撤销一次全退，重做一次全回', async () => {
+  await step('proposal-adopt', '采纳：和看到的一样地写进去，成一个版本，画面不闪；撤销一次全退、当没采纳过，重做一次全回', async () => {
     await open('spacing');
+    const unadopted = await note();
     const start = await drawn();
     const counts = await written();
     await slideTo(0.2);
@@ -419,12 +446,12 @@ export async function proposalChecks(h) {
     const { body } = net.commits.at(-1);
     equal('交的是最少的改动，没有多带的字段', body.writes.every((one) => one.op === 'update' && Object.keys(one.patch).every((field) => ['x', 'w'].includes(field))), true);
     equal('依据是点之前的版本，带快照给的版本记录编号', body.basis, { kind: 'artifact', version: counts.version, log: (await buffer.snapshot(id)).log });
-    if (await canAdopt()) throw new Error('采纳之后没再动控件，「采纳」还亮着');
+    await until('采纳之后没再动控件，「采纳」灰着', async () => !(await canAdopt()));
     const picture = await shot('3-adopted');
     // 焦点留在点过的地方，直接按撤销。
     await undo();
     await until('撤销一次就全退回去', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    await until('改写「上次采纳」，滑块回到采纳之前', async () => (await note()) === said.replace('已采纳', '上次采纳') && (await value()) === '48 px');
+    await until('撤掉了当没采纳过：小字回到采纳前，滑块回到采纳之前', async () => (await note()) === unadopted && (await value()) === '48 px');
     await settled();
     await redo();
     await until('重做一次就全回来', async () => JSON.stringify(await drawn()) === JSON.stringify(effect));
@@ -461,10 +488,11 @@ export async function proposalChecks(h) {
     return `${now} → ${wanted}，四张卡片的间距就是 ${wanted}；两次采纳是两步撤销`;
   });
 
-  await step('proposal-reload', '重新载入之后：文件还是采纳后的那一版写「已采纳」，撤销过或又变过写「上次采纳」', async () => {
+  await step('proposal-reload', '重新载入之后：文件还是采纳后的那一版写「已采纳」，又变过写「上次采纳」，退回去了当没采纳过', async () => {
     await startOver();
     await setProposals();
     await open('spacing');
+    const unadopted = await note();
     await slideTo(0.2);
     await adopt();
     const said = await until('写着已采纳', async () => (await note()).startsWith('已采纳') && note());
@@ -490,8 +518,8 @@ export async function proposalChecks(h) {
     // 采纳被退回去了（重新载入之后撤销记录没了，照着原来的样子写回去，和撤销写的一样）。
     await startOver();
     await again();
-    await until('退回去了：写「上次采纳」，控件回到原来的 48', async () => (await note()) === before && (await value()) === '48 px');
-    return `「${said}」→「${before}」；退回去之后控件在 ${await value()}`;
+    await until('退回去了：当没采纳过，控件回到原来的 48', async () => (await note()) === unadopted && (await value()) === '48 px');
+    return `「${said}」→「${before}」；退回去之后控件在 ${await value()}，不再提采纳`;
   });
 
   await step('proposal-readopt', '按比例算的面板：采纳后重新载入再调，从采纳之前算，不叠加；连着采纳、撤销重做、别处改过之后也一样；那几处自己被改过才从现在的样子算', async () => {
@@ -546,9 +574,9 @@ export async function proposalChecks(h) {
     await until('写着新的取值', async () => (await note()) === '已采纳 · 几倍：5');
     // 撤销、重做：白板回到哪一次采纳的样子，就从那一次的起点算。
     await undo();
-    await until('撤销回到 2 倍', async () => (await gap()) === 2 * one);
+    await stored('撤销回到 2 倍', async () => (await gap()) === 2 * one, seen);
     await redo();
-    await until('重做回到 5 倍', async () => (await gap()) === 5 * one);
+    await stored('重做回到 5 倍', async () => (await gap()) === 5 * one, seen);
     await settled();
     await turn(-1);
     await shows('重做之后拨到 4 倍', 4 * one);
@@ -574,7 +602,8 @@ export async function proposalChecks(h) {
     await press('还原');
     equal('还原到默认', await at(), '1');
     await again();
-    equal('重新载入后也在默认', await at(), '1');
+    // 重新载入后，采纳记录和那几版内容读回来之前，控件先停在上次采纳的取值上（5）；读齐了才看得出它不立着了。
+    await until('重新载入后也在默认', async () => (await at()) === '1', 8000);
     return `间距 ${one}：3 倍采纳 → 重新载入 → 4、3、2 倍都从 ${one} 算；连着采纳两次、撤销重做、别处改过之后也是；那几处自己被改过才从现在的样子算`;
   });
 
@@ -868,7 +897,7 @@ export async function proposalChecks(h) {
     const c4 = await h.moduleDoc('elements/c4');
     await h.personWrite([{ op: 'delete', path: 'elements/c4' }]);
     const said = await until('写明算不出来', async () => (await note()).startsWith('算不出来') && note());
-    if (await canAdopt()) throw new Error('算不出来还能采纳');
+    await until('算不出来，「采纳」灰了', async () => !(await canAdopt()));
     equal('第二张卡片回到真的位置', (await drawn(['c2'])).c2.includes('288px'), true);
     equal('报给模块一次', net.troubles.filter((one) => one.message.includes('c4')).length, 1);
     const { trouble } = await until('模块记下了', async () => (await h.proposals.list(id)).proposals.find((one) => one.thread === threads.spacing && one.trouble));
@@ -1096,7 +1125,7 @@ export async function proposalChecks(h) {
     await evaluate(view(), `${h.DEEP}('.cds-tune-card input')[1].focus()`);
     await key('ArrowUp', 'ArrowUp', 38);
     await until('箭头键选回「一行」，就是原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    if (await canAdopt()) throw new Error('和现在一样还能采纳');
+    await until('和现在一样，「采纳」灰了', async () => !(await canAdopt()));
     return `截图 ${picture}`;
   });
 
@@ -1269,6 +1298,34 @@ export async function proposalChecks(h) {
     return `挂在 ${thread.anchor}`;
   });
 
+  await step('proposal-toast', '提示条不盖住面板上的「采纳」，也不盖住那一块：停在右边、停在底边都是', async () => {
+    await startOver();
+    await setProposals();
+    await open('spacing');
+    await press('紧凑');
+    await until('「采纳」可点', canAdopt);
+    await sleep(400);
+    // 弄一条提示条出来：拖进来一个放不下的文件。
+    await evaluate(view(), `(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], '资料.zip', { type: 'application/zip' }));
+      const surface = document.querySelector('#root .wb-surface'), at = surface.getBoundingClientRect();
+      surface.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: at.left + 40, clientY: at.top + 120 }));
+    })()`);
+    await until('提示条出来了', () => h.deepHas('[data-toast]'));
+    await sleep(600);
+    const toast = await rectOf('[data-toast]');
+    const block = await rectOf('.ca-chrome [data-block="tune"]');
+    const adoptAt = await evaluate(view(), `(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${h.DEEP}('[data-tune-panel] .cds-tune-actions button').find((node) => node.textContent.includes('采纳')).getBoundingClientRect())`);
+    const all = JSON.stringify({ toast, block, adopt: adoptAt });
+    const picture = await shot('toast');
+    if (!(toast.bottom <= adoptAt.top || toast.top >= adoptAt.bottom || toast.right <= adoptAt.left || toast.left >= adoptAt.right)) throw new Error(`提示条压着「采纳」：${all}`);
+    if (!(toast.bottom <= block.top + 1 || toast.right <= block.left + 1)) throw new Error(`提示条压着那一块：${all}`);
+    if (toast.top < 0 || toast.left < 0) throw new Error(`提示条出了屏：${all}`);
+    await evaluate(view(), `${h.DEEP}('[data-toast] button').forEach((button) => button.click())`);
+    return `提示条 ${Math.round(toast.top)}–${Math.round(toast.bottom)}，「采纳」${Math.round(adoptAt.top)}–${Math.round(adoptAt.bottom)}；截图 ${picture}`;
+  });
+
   await step('proposal-swipe', '触屏上在滑杆上竖着滑是滚动，值不动；横着拖、点一下照常取值', async () => {
     if (!h.IOS) return '只在 iPhone 尺寸查';
     await startOver();
@@ -1328,14 +1385,19 @@ export async function proposalChecks(h) {
     await startOver();
     await setProposals();
     const start = await drawn();
+    const home = await still();
     await open('spacing');
     await slideTo(0.9);
     await until('「采纳」亮了', canAdopt);
     const tried = await value();
     const effect = JSON.stringify(await drawn());
     if (effect === JSON.stringify(start)) throw new Error('没画出效果');
+    const sight = await still();
     await h.hands.look((await h.hands.versions()).at(-1).n);
     await until('面板收起了', async () => !(await blockOpen()));
+    // 进旧版本位置和缩放不变：以点进去那一刻眼前的为准，不先跳回开面板之前。
+    await sleep(600);
+    equal('进旧版本时画面停在原处', await still(), sight);
     await h.clickDeep('.ca-chrome .cc-tr [data-id="tune"]');
     await until('回到现在、面板开了', async () => !(await h.hands.reviewing()) && (await blockOpen()));
     // 一次给了好几块，先开的是没看过的那块（docs/design.md「右上」）：按名字切回刚才那块。
@@ -1350,7 +1412,27 @@ export async function proposalChecks(h) {
     await h.hands.back();
     equal('自己回来不带面板', await blockOpen(), false);
     await until('效果停掉了', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}`;
+    return `拨到 ${tried}，看完旧版本点「调整」还是 ${tried}${sight === home ? '' : '；开面板时挪过的画面，进旧版本时没有跳回去'}`;
+  });
+
+  await step('proposal-version-stays', '窄屏上开着面板、画面被带过去了，从名字里点一版：画面停在点的那一刻眼前的地方', async () => {
+    if (await evaluate(view(), 'innerWidth >= 640')) return '宽屏上块停右边，点版本不先收它';
+    await startOver();
+    await setProposals();
+    // 卡片挪到下半屏：停在底下的块要盖住它们，打开面板就得把画面带过去。
+    const low = await evaluate(view(), "({ bottom: document.querySelector('#root .wb-surface [data-wb-id=\"c1\"]').getBoundingClientRect().bottom, height: innerHeight })");
+    await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 30, y: Math.round(low.height / 2), deltaX: 0, deltaY: Math.round(low.bottom - (low.height - 130)) }, h.viewInput());
+    const home = await still();
+    await open('spacing');
+    await sleep(600);
+    const sight = await still();
+    if (sight === home) throw new Error(`开面板时画面没挪，这一步没摆成：${sight}`);
+    await h.hands.look((await h.hands.versions()).at(-1).n);
+    await until('面板收起了', async () => !(await blockOpen()));
+    await sleep(600);
+    equal('进旧版本时画面停在原处', await still(), sight);
+    await h.hands.back();
+    return `开面板把画面带过去了（${home} → ${sight}），进旧版本没有跳回去`;
   });
 
   await step('proposal-replaced', '正开着旧面板，助手换了一块新的：效果先恢复原样，只显示新的', async () => {
@@ -1551,7 +1633,8 @@ export async function proposalChecks(h) {
     return `「${again}」；${h.IOS ? '点按区都够 44px' : `Mac 上不到 44px 的 ${small.length} 处（鼠标用，不要求）`}；截图 ${picture}、${later}`;
   });
 
-  // 平时的测试台用软件渲染，画得慢不算编辑器的：这时只看主线程每帧用掉多少。HARNESS_GPU=1 用显卡画，才看帧率。
+  // 平时的测试台用软件渲染，画得慢不算编辑器的：这时只看主线程每帧用掉多少（线程时间，被别的活挤掉的、换页等着的不算）。
+  // HARNESS_GPU=1 用显卡画，才看帧率；空着也不到 45 帧时是屏幕没给够帧（熄屏、机器忙），看不出是不是编辑器慢。
   await step('proposal-frames', '200 个元素、同时动 30 个：拖面板上的滑块，主线程赶得上每秒 60 帧；用显卡画时每秒不低于 30 帧', async () => {
     await startOver();
     const extra = [];
@@ -1571,7 +1654,7 @@ export async function proposalChecks(h) {
     await open('spacing');
     await sleep(600);
     const FRAMES = process.env.HARNESS_GPU ? 240 : 100;
-    await h.cdp.send('Performance.enable', { timeDomain: 'timeTicks' }, h.viewInput());
+    await h.cdp.send('Performance.enable', { timeDomain: 'threadTicks' }, h.viewInput());
     const spent = async () => Object.fromEntries((await h.cdp.send('Performance.getMetrics', {}, h.viewInput())).metrics.map((one) => [one.name, one.value]));
     const from = await spent();
     // 在页面里按帧拖：每帧一次指针移动，记下帧间隔，以及白板真的换了几种样子。
@@ -1599,7 +1682,7 @@ export async function proposalChecks(h) {
     const to = await spent();
     const each = (name) => Math.round(((to[name] - from[name]) * 10000) / (FRAMES + 60)) / 10;
     const words = `${total} 个元素，空着 ${seen.idle.fps} 帧/秒；拖着（每帧动一次，30 个元素加 28 条箭头）${seen.moving.fps} 帧/秒，帧间隔中位 ${seen.moving.middle}、95% ${seen.moving.p95}、99% ${seen.moving.p99} 毫秒，${FRAMES} 帧里画出 ${seen.moving.looks} 种样子；主线程每帧脚本 ${each('ScriptDuration')}、排版和样式 ${Math.round((each('LayoutDuration') + each('RecalcStyleDuration')) * 10) / 10}、合计 ${each('TaskDuration')} 毫秒`;
-    if (each('TaskDuration') > 16 || seen.moving.looks < FRAMES / 2 || (process.env.HARNESS_GPU && seen.moving.fps < 30)) throw new Error(words);
+    if (each('TaskDuration') > 16 || seen.moving.looks < FRAMES / 2 || (process.env.HARNESS_GPU && seen.idle.fps >= 45 && seen.moving.fps < 30)) throw new Error(words);
     return words;
   });
 

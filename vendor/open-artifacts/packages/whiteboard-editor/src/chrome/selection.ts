@@ -7,7 +7,7 @@
 import { alignmentUnits, withoutLockedIds } from '@openartifactsai/whiteboard-core';
 import type { Act, BarItem, Groups, Opener, Selection } from '@openartifactsai/editor-kit/chrome';
 import { barLook, whatIs, type Facts, type Hands, type Look } from './facts.ts';
-import { BACKWARD, CELLS, CROP, FORWARD, HIDE, LAYERS, LINE, OPEN, PAUSE, PLAY, SCRUB, UNGROUP } from './icons.ts';
+import { BACKWARD, CELLS, CROP, FORWARD, HIDE, LAYERS, LINE, OPEN, UNGROUP } from './icons.ts';
 import { canTidy, grouping, looseArrows, moreRows } from './menus.ts';
 import { arrowRows, cellRows, colors, edgeRows, keysLabel, listAct, markActs, textAlignChoice, textRows, worded } from './rows.ts';
 
@@ -19,11 +19,10 @@ export function selectionTools(facts: Facts, hands: Hands): Omit<Selection, 'rec
   const { send } = hands;
   const groups = toolsOf(facts, look, hands).filter((group) => group.length > 0);
   if (groups.length === 0) return null;
-  const typing = look.mode === 'typing' || look.mode === 'cell';
   return {
     tools: groups,
     ...(facts.panel && look.mode === 'one' ? { panel: () => send({ do: 'panel' }) } : {}),
-    ...(facts.say && facts.editable && !typing ? { say: () => send({ do: 'say', at: null }) } : {}),
+    ...(facts.say && facts.editable ? { say: () => send({ do: 'say', at: null }) } : {}),
   };
 }
 
@@ -36,8 +35,6 @@ function toolsOf(facts: Facts, look: Look, hands: Hands): Groups {
   const line: Opener | undefined = arrowRows(look, hands).length > 0 ? { kind: 'open', id: 'line', label: '线条', icon: LINE.solid, rows: () => arrowRows(look, hands) } : undefined;
   const remove: Act = { kind: 'act', id: 'delete', label: '删除', icon: 'trash', keys: facts.apple ? '⌫' : 'Delete', run: () => send({ do: 'delete' }) };
   const unlock: Act = { kind: 'act', id: 'lock', label: '解锁', icon: 'unlock', text: true, keys: keysLabel(facts, 'L', { mod: true, shift: true }), run: () => send({ do: 'lock' }) };
-
-  if (look.mode === 'watch') return [videoTools(facts, look, hands)];
 
   if (look.mode === 'typing' || look.mode === 'cell') {
     const link: Opener = { kind: 'open', id: 'link', label: '链接', icon: 'link', on: facts.typed?.link === true, rows: () => [[{ kind: 'custom', id: 'link-box', mount: draw.link('typed') }]] };
@@ -85,12 +82,11 @@ function toolsOf(facts: Facts, look: Look, hands: Hands): Groups {
   const what = whatIs(one);
   const [firstLink] = facts.links;
   const open: Act | undefined = what === 'link' && firstLink !== undefined ? { kind: 'act', id: 'open', label: firstLink.inBoard ? '前往' : '打开', icon: OPEN, text: true, goto: firstLink.inBoard, run: () => send({ do: 'open-link', href: firstLink.href }) } : undefined;
-  if (look.locked) return [list(...(what === 'video' ? videoTools(facts, look, hands) : []), open, unlock)];
+  if (look.locked) return [list(open, unlock)];
 
   const align = worded(look);
   return [
     list(
-      ...(what === 'video' ? videoTools(facts, look, hands) : []),
       open,
       color,
       text,
@@ -111,13 +107,4 @@ function toolsOf(facts: Facts, look: Look, hands: Hands): Groups {
 }
 
 const more = (facts: Facts, look: Look, hands: Hands): Opener => ({ kind: 'open', id: 'more', label: '更多', icon: 'more', rows: () => moreRows(facts, look, hands) });
-
-function videoTools(facts: Facts, look: Look, { send, draw }: Hands): BarItem[] {
-  const { id } = look.one!;
-  const playing = facts.playing === id;
-  return [
-    { kind: 'act', id: 'play', label: playing ? '暂停' : '播放', icon: playing ? PAUSE : PLAY, run: () => send({ do: 'play', id }) },
-    { kind: 'open', id: 'scrub', label: '进度和声音', icon: SCRUB, rows: () => [[{ kind: 'custom', id: 'scrub-box', mount: draw.scrub(id) }]] },
-  ];
-}
 

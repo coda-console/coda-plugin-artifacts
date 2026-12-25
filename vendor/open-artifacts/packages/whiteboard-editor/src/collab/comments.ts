@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。接上指着几个字的底色和「原来说的是」那一行。批注模式点在一格上、图钉拖到一格上是对那一格说；对几个字的批注等模块收下正文再建。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -25,7 +25,7 @@ import type { CommentThread } from '@openartifactsai/runtime';
 import { COMMENT_TEXT_BYTES, createComments, localDrafts, openMessageCount, showMarksForComments } from '@openartifactsai/editor-kit';
 import { boardPointTarget, elementBounds, type Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
-import { screenToBoard, type Point } from '../lib/camera.ts';
+import { boardToScreen, screenToBoard, type Point } from '../lib/camera.ts';
 import { revealBox } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
 import { isPinching, panToPoint } from '../services/viewport.ts';
@@ -36,13 +36,17 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
-import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor } from './comment-places.ts';
+import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor, type CommentDraft } from './comment-places.ts';
+import { cellAtClient, partDraft, postingWords } from './say-words.ts';
+import { cellPart } from '@openartifactsai/whiteboard-core';
 import { currentSight } from './current-view-context.ts';
 import { noteHanded } from '../services/agent.ts';
 import { openPanel, usePinPanel } from './proposal-panel.ts';
+import { startSaid, useBoardSaidNote, useBoardTitles } from './said.ts';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { followFromComment } from '../services/link-card.ts';
 
 export {
   anchorPlace,
@@ -88,8 +92,13 @@ function samePlace(a: BoardAnchor, b: BoardAnchor): boolean {
     const ids = isCommentDraft(anchor) && !('w' in anchor.at && !anchor.location?.['picked']) ? anchor.location?.['ids'] : undefined;
     return Array.isArray(ids) && ids.length > 0 ? [...ids].map(String).sort().join(' ') : null;
   };
+  // Words of a part, or one cell, are their own place.
+  const part = (anchor: BoardAnchor): string => {
+    const { part: path, text } = (anchor.location ?? {}) as { part?: string; text?: { quote?: string } };
+    return path === undefined ? '' : JSON.stringify([path, text?.quote ?? null]);
+  };
   const one = things(a);
-  return one !== null && one === things(b);
+  return one !== null && one === things(b) && part(a) === part(b);
 }
 
 /**
@@ -100,6 +109,7 @@ function samePlace(a: BoardAnchor, b: BoardAnchor): boolean {
  */
 const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
+  openLink: followFromComment,
   parse: (anchor) => ({ anchor }),
   read: threadAnchor,
   serialize: (anchor) => anchor.anchor,
@@ -115,6 +125,10 @@ const createBoardComments = () => createComments<BoardAnchor>({
   useThreadItems: (thread) => useRestoreItems(thread, () => boardComments.store.getState().setActive(null)),
   // A thread with a panel to adopt: its pin opens the panel, and so does the small card in the thread.
   usePinPanel: (threadId) => usePinPanel(threadId),
+  useSaidNote: (thread) => useBoardSaidNote(thread),
+  useTitles: () => useBoardTitles(),
+  // A comment on a part of an element ends its title with what it is about: two lines rather than cut off.
+  wrapsTitle: (thread) => typeof thread.location?.part === 'string',
   openPanel: (id) => openPanel(id),
   noun: 'board',
   maxThreads: MAX_THREADS,
@@ -168,9 +182,23 @@ function elementBoxAt(point: Point): Box | null {
 
 const sameBox = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
 
+/** A new comment at a press: on the table cell there, else on what is at the board point. */
+function draftAt(client: Point, point: Point): CommentDraft {
+  const cell = cellAtClient(client.x, client.y);
+  return (cell && partDraft(cell.id, cellPart(cell.row, cell.column), null))
+    ?? pointCommentDraft(point, seenBoard().elements, shownMeasures(), useCamera.getState().camera.zoom);
+}
+
+/** What a pin dropped at a board point is then on: the table cell there, else what is at the point. */
+export function anchorAtBoard(point: Point): CommentDraft {
+  const bounds = surfaceRef.current?.getBoundingClientRect();
+  const at = boardToScreen(useCamera.getState().camera, point);
+  return draftAt({ x: at.x + (bounds?.left ?? 0), y: at.y + (bounds?.top ?? 0) }, point);
+}
+
 /** Moves a thread's pin to a board point (re-anchoring it to what is there). */
 export function moveThread(id: string, point: Point): Promise<void> {
-  return boardComments.move(id, pointCommentDraft(point, seenBoard().elements, shownMeasures(), useCamera.getState().camera.zoom));
+  return boardComments.move(id, anchorAtBoard(point));
 }
 
 /** The open (unresolved) threads. */
@@ -262,7 +290,7 @@ function watchCommentPresses(): () => void {
     const measures = shownMeasures();
     const zoom = useCamera.getState().camera.zoom;
     const release = boardPointAt(event.clientX, event.clientY, surface);
-    useComments.getState().setDraft(rect && rect.w > 0 && rect.h > 0 ? areaCommentDraft(rect, release, elements, measures, zoom) : pointCommentDraft(start, elements, measures, zoom));
+    useComments.getState().setDraft(rect && rect.w > 0 && rect.h > 0 ? areaCommentDraft(rect, release, elements, measures, zoom) : draftAt({ x: event.clientX, y: event.clientY }, start));
   };
   const onCancel = (event: PointerEvent): void => {
     if (!press || event.pointerId !== press.pointerId) return;
@@ -305,8 +333,10 @@ export function startComments(): () => void {
   const stops: Array<() => void> = [];
   useComments.setState({ on: useTool.getState().commentMode });
   if (comments) {
-    void boardComments.start(comments);
+    void boardComments.start({ ...comments, create: postingWords(comments.create.bind(comments), () => boardComments.store.getState().draft?.location) });
     stops.push(() => boardComments.stop());
+    // The words and cells comments are on are tinted.
+    stops.push(startSaid(boardComments.store));
     // What the person has in sight and picked goes with whatever is handed to the agent, as of that moment.
     const unlook = comments.describeView?.(currentSight);
     if (unlook) stops.push(unlook);

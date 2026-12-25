@@ -335,17 +335,26 @@ async function overwritten(proposal, text, values) {
   const runner = runnerFor(proposal, edited.text);
   const sets = [defaultInputs(proposal), ...proposal.controls.flatMap((control) => values(control).map((value) => alone(proposal, control, value)))];
   const found = new Map();
+  // 带 start 的面板，没拨过的控件由视图保证不写回去（lib/proposal/reach.mjs）；控件全拨过时不过滤，所以写死的照报。
+  const times = new Map();
+  let runs = 0;
   try {
     for (const inputs of new Map(sets.map((one) => [json(one), one])).values()) {
       const tried = await attempt(runner, edited.text, inputs);
       if (tried.errors.length > 0) continue;
+      runs += 1;
       const rows = new Set(tried.text.split(/\r?\n/));
       // 原样的那一行回来了、加的字哪儿都没有了。只是在原句后面接了新话的，记号还在。
-      for (const { row, mark: added } of edited.originals) if (rows.has(row) && !tried.text.includes(added) && !found.has(row)) found.set(row, inputs);
+      for (const { row, mark: added } of edited.originals) {
+        if (!rows.has(row) || tried.text.includes(added)) continue;
+        times.set(row, (times.get(row) ?? 0) + 1);
+        if (!found.has(row)) found.set(row, inputs);
+      }
     }
   } finally {
     runner.close();
   }
+  if (proposal.start) for (const row of [...found.keys()]) if (times.get(row) < runs) found.delete(row);
   const shown = [...found].slice(0, 3).map(([row, inputs]) => `人改过的字会被写回旧的：人在${quote(row)}后面加了几个字，取值 ${json(inputs)} 又写回了原样。别在 compute 里写死整段原文，用 kit 按原文改`);
   return found.size > 3 ? [...shown, `同类的还有 ${found.size - 3} 行`] : shown;
 }
@@ -400,21 +409,27 @@ async function reopened(proposal, text, values) {
     const was = `「${state.control.label}」调成 ${brief(state.value)}`;
     const runner = runnerFor(proposal, state.text);
     try {
-      const rest = await attempt(runner, state.text, defaults);
+      // 带 start 的面板重新打开时控件停在 start 答的地方，没拨过的不会写回旧字：只看算不算得出来。
+      const measured = proposal.start ? await runner.measure() : null;
+      const at = measured?.ok ? { ...defaults, ...measured.values } : defaults;
+      const rest = await attempt(runner, state.text, at);
       if (rest.errors.length > 0) {
-        if (!todo.has(state.control.id)) todo.set(state.control.id, `采纳过${was} 之后重新打开，默认取值就算不出来：${rest.errors.join('；')}。控件停在打开时的值就什么都别写`);
+        if (!todo.has(state.control.id)) todo.set(state.control.id, proposal.start
+          ? `采纳过${was} 之后重新打开，照 start 的取值算不出来：${rest.errors.join('；')}`
+          : `采纳过${was} 之后重新打开，默认取值就算不出来：${rest.errors.join('；')}。控件停在打开时的值就什么都别写`);
         continue;
       }
-      if (rest.text !== state.text) {
+      if (!proposal.start && rest.text !== state.text) {
         if (!todo.has(state.control.id)) todo.set(state.control.id, `人改过的字会被写回旧的：${was} 的样子（人采纳过，或自己改成了这样）下，默认取值又改了回去：${said(hunksOf(state.text, rest.text))}。控件停在打开时的值就什么都别写`);
         continue;
       }
       for (const control of proposal.controls) {
         for (const value of values(control)) {
           if (json(value) === json(defaults[control.id])) continue;
-          const inputs = alone(proposal, control, value);
+          const inputs = proposal.start ? { ...at, ...enable(proposal, control, { ...at, [control.id]: value }), [control.id]: value } : alone(proposal, control, value);
           const tried = await attempt(runner, state.text, inputs);
           if (tried.errors.length === 0) {
+            if (proposal.start) continue;
             // 只动别的控件（它的 when 要先动刚采纳的那个时不算），刚采纳的字不该回去。
             const pair = `${state.control.id}\n${control.id}`;
             if (control.id === state.control.id || undone.has(pair) || json(inputs[state.control.id]) !== json(defaults[state.control.id])) continue;

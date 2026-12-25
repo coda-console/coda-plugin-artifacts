@@ -38,6 +38,8 @@ export interface Act {
   keys?: string;
   /** 只给「去内容上」的（选一个形状去画、跳到分区）。当场生效的（换颜色、撤销）不给，层留着。 */
   goto?: boolean;
+  /** 只是一段字，没事可做（看旧版本那一条中间的时间）：不画成按钮。 */
+  still?: boolean;
   run(): void;
 }
 /** 几个里挑一个：预览｜编辑、字号、三支笔。 */
@@ -94,12 +96,16 @@ export type Groups = BarItem[][];
 export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
 /** 只在 iPhone：正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。 */
 export interface PhoneMode { groups: Groups; done(): void }
-/** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。 */
+/** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
-  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; leave(): void;
+  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
-export interface Selection { rect(): Rect | null; tools: Groups; panel?(): void; say?(): void }
+export interface Selection {
+  rect(): Rect | null; tools: Groups; panel?(): void; say?(): void;
+  /** 选中那样自己的批注标记（页面坐标，看得见的那一块）：贴身条不盖住它们。挪了要叫 `moved()`。 */
+  marks?(): Rect[];
+}
 /**
  * 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。
  * `anchor()` 回答 null（批注脱开了，或说的是整份）：Mac 停在内容右上、右上那块的下面。东西在屏外时，编辑器先带人过去再调。
@@ -119,6 +125,8 @@ export interface Versions { rows: { id: string; time: string; who: string; what?
 /** 宿主给的：文件、有没有出事、最近改过的。`open`、`browse` 由宿主去换文件。 */
 export interface FileFacts {
   name: string; path: string; problem?: { text: string; retry?(): void }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  /** 点链接换过来的：名字前面放 ‹，回到原来那个。由客户端画返回的（iPhone）不给。 */
+  back?: { name: string; go(): void };
 }
 
 // ---- 外框本身 ----

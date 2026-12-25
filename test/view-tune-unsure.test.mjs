@@ -21,8 +21,9 @@ const titled = (text) => text.replace('# 题', '# 题目');
 const setup = (t) => tunePage(t, { content: DOC, compute: COMPUTE, anchor: '第一段。', real: true, controls: [{ id: 'brief', kind: 'slider', label: '详略', min: 0, max: 1, step: 0.1, value: 0 }] });
 
 async function draw(page, brief) {
+  const drawn = page.draws();
   page.panel.set({ brief });
-  await waitFor(() => page.panel.state().ready, '效果画出来');
+  await waitFor(() => page.draws() > drawn && page.panel.state().ready, '效果画出来');
 }
 /** 回答没丢的那一份，前面做的一样。 */
 async function normal(t) {

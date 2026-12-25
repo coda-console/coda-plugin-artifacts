@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：文字里的链接收 coda、mailto 和相对路径。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board's inline Markdown: `***bold italic***`, `**bold**`, `*italic*`,
  * `` `code` `` (any backtick run length, CommonMark-style space trimming)
@@ -7,6 +8,7 @@
  * (React in the editor, plain text on the server) map tokens to output.
  */
 
+import { parseLink } from '@openartifactsai/protocol';
 import { drawArrowsInLines, TEXT_RUN_SEPARATOR } from './text-arrows.ts';
 
 /** Plain or styled text. */
@@ -49,6 +51,17 @@ export const HTTP_LINK_PATTERN = /^https?:\/\/[^\s)[]*$/;
 export const TEXT_LINK_PATTERN =
   /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
 
+/**
+ * Whether `[label](href)` in board text is a link: a web address, an element of this board, an artifact address
+ * ({@link TEXT_LINK_PATTERN}), or one that Coda follows: `coda://`, `mailto:` or a relative file path (`protocol`'s
+ * link-target says which is which).
+ */
+export function isTextLinkTarget(href: string): boolean {
+  if (TEXT_LINK_PATTERN.test(href)) return true;
+  const kind = /[\s)[]/.test(href) ? undefined : parseLink(href)?.kind;
+  return kind === 'coda' || kind === 'mail' || kind === 'file';
+}
+
 /** Emphasis and links (code spans are found separately). */
 export const INLINE_MARKDOWN_PATTERN = /(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(\[([^\][]+)\]\(([^)\s[]+)\))/g;
 
@@ -80,10 +93,10 @@ export function escapeInlineMarkdown(text: string): string {
   return text.replace(/[*`[\]\\]/g, '\\$&');
 }
 
-/** The targets of every Markdown link in a text ({@link TEXT_LINK_PATTERN}). */
+/** The targets of every Markdown link in a text ({@link isTextLinkTarget}). */
 export function markdownLinkUrls(text: string): Set<string> {
   const urls = new Set<string>();
-  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== undefined && TEXT_LINK_PATTERN.test(match[1])) urls.add(match[1]);
+  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== undefined && isTextLinkTarget(match[1])) urls.add(match[1]);
   return urls;
 }
 
@@ -180,7 +193,7 @@ export function tokenizeInlineMarkdown(input: string, options?: InlineMarkdownOp
     else if (found[4] !== undefined) tokens.push({ kind: 'bold', text: found[4] });
     else if (found[6] !== undefined) tokens.push({ kind: 'italic', text: found[6] });
     else if (found[8] !== undefined && found[9] !== undefined)
-      if (TEXT_LINK_PATTERN.test(found[9]) && (options?.linksTo === undefined || options.linksTo.has(text === input ? found[9] : decodeMarkdownEscapes(found[9]))))
+      if (isTextLinkTarget(found[9]) && (options?.linksTo === undefined || options.linksTo.has(text === input ? found[9] : decodeMarkdownEscapes(found[9]))))
         tokens.push({ kind: 'link', text: found[8], href: found[9] });
       else tokens.push({ kind: 'text', text: options?.literalUnsafeLinks === true ? found[0] : found[8] });
     index = found.index + found[0].length;

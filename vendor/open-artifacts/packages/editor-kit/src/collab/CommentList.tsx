@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。外框那一块里最上面的输入框上面留 4px，细线不被标题栏下沿裁掉。见 vendor/open-artifacts/CHANGES.md。
 
 /**
  * "All comments": on top a box that is always there for a word on the whole artifact; one row per thread, newest
@@ -15,13 +15,12 @@ import { createPortal } from 'react-dom';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, cn, Icon, panelClass, panelVars, useCdsRoot } from './cds/cds.tsx';
-import { RIGHT_WIDTH } from '../chrome/place.ts';
 import { CommentsLayer } from './cds/layer.tsx';
 import { NearCard } from './NearCard.tsx';
 import type { CommentsController, Draft } from './comments.ts';
 import { CommentComposer, CommentPopover, GoneCard, ThreadCard, type AgentBadge } from './CommentViews.tsx';
 import { CARD_WIDTH, PANEL_GAP, PANEL_WIDTH, commentListRoom } from './comment-layout.ts';
-import { useDockedBeside, useCommentListHost, useNearChrome } from './list-host.ts';
+import { useCommentListHost, useNearChrome } from './list-host.ts';
 import { listRows, recipientRows, unsentThreads, type ListRow } from './talk.ts';
 
 /** What the panel calls the artifact. */
@@ -65,15 +64,6 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, bottom = `${P
   const hosting = useCommentListHost();
   const chrome = useNearChrome();
   // 整份那条没有图钉：交给外框时它停在右上。
-  const dockedBeside = useDockedBeside(chrome);
-  // 列表停在右边一列时，提示条让到它左边：不然正好盖住列表底下的「全部发给助手」（没送到时提示还叫人再点一次）。
-  const beside = open && dockedBeside && Boolean(hosting.host);
-  useEffect(() => {
-    if (!beside) return;
-    const root = document.documentElement.style;
-    root.setProperty('--toast-side', `${RIGHT_WIDTH}px`);
-    return () => void root.removeProperty('--toast-side');
-  }, [beside]);
   if (!available || (!open && !thread && !gone)) return null;
   const panel = { comments, agent, top, bottom, fill, words, note, lost };
   // 整份那条的卡片没有图钉：停在右上，列表浮在右边时让到它左边。
@@ -131,7 +121,8 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
   // One object for as long as it says the same: the box is not told apart from itself on every draw.
   const whole = useMemo(() => comments.wholeArtifact(), [comments, wholeKey]);
   const unsent = unsentThreads(threads, ready, comments.canSendThread);
-  const rows = listRows(threads, { unsent, whole: words.whole, isWhole: comments.isWhole, note });
+  const title = comments.adapter.useTitles?.();
+  const rows = listRows(threads, { unsent, whole: words.whole, isWhole: comments.isWhole, note, wraps: comments.adapter.wrapsTitle, title });
   const stranded = lost ? drafts.filter((one) => !comments.isWholeAnchor(one.anchor) && lost(one.anchor)) : [];
   const row = (one: ListRow): ReactNode => (
     <Row
@@ -188,7 +179,8 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
         </div>
       )}
       {whole !== null && comments.canComment() ? (
-        <div data-comments-composer="" className="shrink-0" style={{ padding: '0 12px 8px' }}>
+        // Coda Artifacts: hosted in the shell's block the box would sit flush under the title bar, and what it draws outward (hairline, near shadow) would be clipped.
+        <div data-comments-composer="" className="shrink-0" style={{ padding: embedded ? '4px 12px 8px' : '0 12px 8px' }}>
           <CommentComposer
             comments={comments}
             agent={agent}
@@ -228,8 +220,18 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
 
 function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClick(): void }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
-      <span className="cds-talk-row-where">{row.where}</span>
+    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-wrap={row.wrap || undefined} data-remark={row.remark ? '' : undefined} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
+      <span className="cds-talk-row-where">
+        {row.remark ? (
+          // 带一句话的：说的是哪一处长了截掉，这句话留全。
+          <>
+            <span>{row.where.slice(0, -` · ${row.remark}`.length)}</span>
+            <span>{` · ${row.remark}`}</span>
+          </>
+        ) : (
+          row.where
+        )}
+      </span>
       <span className="cds-talk-row-text">{row.text}</span>
       {row.unsent ? <span role="img" aria-label="还没发给助手" className="cds-talk-row-dot" /> : null}
     </button>

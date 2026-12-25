@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；它等着再交时不发新的批，之后的改动排在它后面。传输层说确定没写进去的（notWritten）不算结果不明，照常拆回待发。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -406,6 +406,10 @@ interface Flight {
   writes: SyncWrite[];
   settled: boolean;
   timer: TimerHandle | undefined;
+  /** An earlier send of these writes got no answer (the store may have them), so they are sent again as they are. */
+  again: boolean;
+  /** When to send them again. */
+  notBefore: number;
 }
 
 /**
@@ -523,6 +527,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   let disposed = false;
   let seqCounter = 0;
   let flights = new Set<Flight>();
+  /** Batches no answer came for, waiting to be sent again; their entries stay in flight. */
+  let doubtful: Flight[] = [];
   let syncTimer: TimerHandle | undefined;
   let syncTimerAt = Infinity;
   let urgent = false;
@@ -1167,7 +1173,11 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   function schedule(): void {
     if (disposed) return;
     let soonest = Infinity;
-    if (writing()) for (const entry of entries.values()) if (sendable(entry)) soonest = Math.min(soonest, dueAt(entry));
+    if (writing()) {
+      // (While a batch in doubt waits to be tried again nothing new goes; with no room, the next answer pumps again.)
+      if (doubtful.length === 0) for (const entry of entries.values()) if (sendable(entry)) soonest = Math.min(soonest, dueAt(entry));
+      if (flights.size < MAX_CONCURRENT_LIVE_WRITES) for (const flight of doubtful) soonest = Math.min(soonest, flight.notBefore);
+    }
     for (const entry of entries.values()) {
       const oldest = entry.acked[0];
       if (oldest !== undefined) soonest = Math.min(soonest, oldest.at + ACKNOWLEDGED_WRITE_GRACE_MS);
@@ -1209,7 +1219,10 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     const now = timers.now();
     pruneAcked(now);
     if (writing()) {
-      const ready = [...entries.values()].filter((entry) => sendable(entry) && dueAt(entry) <= now);
+      // Oldest first. New batches only once none waits: behind one being tried they queue in the transport, which
+      // hands them back unsent (`held`) if that one does not get through.
+      while (flights.size < MAX_CONCURRENT_LIVE_WRITES && doubtful[0] !== undefined && doubtful[0].notBefore <= now) dispatch(doubtful.shift()!);
+      const ready = doubtful.length > 0 ? [] : [...entries.values()].filter((entry) => sendable(entry) && dueAt(entry) <= now);
       ready.sort(compareEntries);
       while (ready.length > 0 && flights.size < MAX_CONCURRENT_LIVE_WRITES) {
         const batch: Entry[] = [];
@@ -1278,12 +1291,16 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       sent.push(entry);
     }
     if (writes.length === 0) return;
-    const flight: Flight = { entries: sent, writes, settled: false, timer: undefined };
+    dispatch({ entries: sent, writes, settled: false, timer: undefined, again: false, notBefore: 0 });
+  }
+
+  /** Hands one batch to the transport. */
+  function dispatch(flight: Flight): void {
     flights.add(flight);
     flight.timer = timers.setTimeout(() => settle(flight, { code: 'unavailable', error: new Error('写入超时') }), STUCK_WRITE_TIMEOUT_MS);
     let request: Promise<SyncReceipt | void>;
     try {
-      request = transport.write(writes);
+      request = transport.write(flight.writes, flight.again);
     } catch (error) {
       request = Promise.reject(error);
     }
@@ -1413,19 +1430,43 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       entry.parked = { message: LIVE_MESSAGES.cannotStore(why), refused: false };
       return;
     }
+    // Never sent (an earlier batch did not get through): back to waiting, behind that one.
+    if (!flight.again && (error as { held?: unknown } | null)?.held === true) {
+      for (const entry of flight.entries) {
+        restorePending(entry, now);
+        entry.notBefore = 0;
+      }
+      return;
+    }
     const busy = code === 'resource_exhausted';
     if (busy) backpressureSince ??= now;
+    // The transport says the store does not have this batch (no request went out, or it was turned away on the way):
+    // nothing is in doubt, so it goes back to waiting, where it cancels and merges like any other change and holds
+    // nothing else up. (A batch already in doubt stays so, whatever this attempt did.)
+    const notWritten = !flight.again && (error as { notWritten?: unknown } | null)?.notWritten === true;
+    // `unavailable`: no answer came, so the store may have the batch. Merged back and sent anew it would
+    // write again over what others changed since; the same batch again is one the store can recognize.
+    // Once in doubt, only an answer about the writes themselves ends it (being busy is not one).
+    if ((code === 'unavailable' && !notWritten) || (flight.again && busy)) {
+      let notBefore = now;
+      for (const entry of flight.entries) {
+        entry.failures += 1;
+        notBefore = Math.max(notBefore, now + retryDelay(entry.failures, busy));
+      }
+      doubtful.push({ entries: flight.entries, writes: flight.writes, settled: false, timer: undefined, again: true, notBefore });
+      return;
+    }
     for (const entry of flight.entries) {
       restorePending(entry, now);
       entry.failures += 1;
-      const failures = entry.failures;
-      const delay = busy
-        ? Math.min(BACKPRESSURE_RETRY_MAX_MS, BACKPRESSURE_RETRY_BASE_MS * 2 ** (failures - 1))
-        : failures === 1
-          ? INITIAL_WRITE_RETRY_JITTER_MS[0] + timers.random() * (INITIAL_WRITE_RETRY_JITTER_MS[1] - INITIAL_WRITE_RETRY_JITTER_MS[0])
-          : Math.min(WRITE_RETRY_MAX_MS, WRITE_RETRY_BASE_MS * 2 ** Math.max(0, failures - 2));
-      entry.notBefore = now + delay;
+      entry.notBefore = now + retryDelay(entry.failures, busy);
     }
+  }
+
+  function retryDelay(failures: number, busy: boolean): number {
+    if (busy) return Math.min(BACKPRESSURE_RETRY_MAX_MS, BACKPRESSURE_RETRY_BASE_MS * 2 ** (failures - 1));
+    if (failures === 1) return INITIAL_WRITE_RETRY_JITTER_MS[0] + timers.random() * (INITIAL_WRITE_RETRY_JITTER_MS[1] - INITIAL_WRITE_RETRY_JITTER_MS[0]);
+    return Math.min(WRITE_RETRY_MAX_MS, WRITE_RETRY_BASE_MS * 2 ** Math.max(0, failures - 2));
   }
 
   /* ---------------------------------------------------------- unsent changes */
@@ -1466,6 +1507,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     if (flights.size > 0 || directWrites > 0) return false;
     if (!writing()) return true;
     const now = timers.now();
+    // What is behind a batch in doubt waits with it.
+    if (doubtful.length > 0) return doubtful[0]!.notBefore > now;
     for (const entry of entries.values()) if ((sendable(entry) || ((relistRunning || relistWanted) && heldBack(entry))) && entry.failures === 0 && entry.notBefore <= now) return false;
     return !unmaterialized;
   }
@@ -1480,9 +1523,13 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
 
   function flush(): Promise<void> {
     materialize();
+    // Something new waits behind a batch in doubt (the person is still here, or the page is going; the network may
+    // be back): try that batch now, what waits goes right behind it.
+    if (doubtful.length > 0 && [...entries.values()].some(sendable)) doubtful[0]!.notBefore = 0;
     if (flushIdle()) return Promise.resolve();
     urgent = true;
     for (const entry of entries.values()) if (sendable(entry)) entry.notBefore = 0;
+    for (const flight of doubtful) flight.notBefore = 0;
     const done = new Promise<void>((resolve) => flushWaiters.push(resolve));
     pump();
     resolveFlushWaiters();
@@ -1500,6 +1547,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       if (entry.parked !== undefined && !entry.parked.refused) entry.parked = undefined;
       entry.notBefore = 0;
     }
+    for (const flight of doubtful) flight.notBefore = 0;
     pump();
   }
 
@@ -1553,6 +1601,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       const entry = entries.get(path);
       if (entry !== undefined && sendable(entry)) entry.notBefore = 0;
     }
+    for (const flight of doubtful) if (flight.entries.some((entry) => paths.includes(entry.path))) flight.notBefore = 0;
     urgent = true;
     pump();
     await whenWritten(paths);
@@ -1789,6 +1838,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       for (const handle of [syncTimer, materializeTimer]) if (handle !== undefined) timers.clearTimeout(handle);
       for (const flight of flights) if (flight.timer !== undefined) timers.clearTimeout(flight.timer);
       flights = new Set();
+      doubtful = [];
       listeners.clear();
       const waiters = flushWaiters;
       flushWaiters = [];

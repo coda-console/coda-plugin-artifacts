@@ -22,16 +22,23 @@
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
 //   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
 //   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
+//   POST /cards/start  { file, card, version?, run, key, watching?, force? } → { go, path?, wait?, changed? }：网页卡片要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、cards.mjs）
+//   POST /cards/watch  { run, watching } → {}：这一页还在观察哪几张，空的就是都稳定了、划掉
+//   POST /cards/pulse  { run } → {}：观察期间报一声到
+//   GET  /cards/hold/<run>  一直挂着、什么都不写的流：断开时据最近一次报到，认这一页是好好关掉的还是卡死了
+//   GET  /files/<编号>/cards/<元素>/<指纹或版本>/index.html  那张卡片的网页，给客户端的隔离框取；这个文件夹里别的一律 404（pages.mjs）
 //   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
 //   GET  /files/<编号>/live、POST /files/<编号>/live/<动作>   参数文件（.tune）接运行中的画面，见 docs/module-api.md 第 16 节和 LIVE_ACTIONS；
 //   这种文件的事件流另带 { type: 'live', live: 状态 }（events 的 live 参数：视图自己取的编号）
 import { documentHash } from './buffer.mjs';
+import { createCards } from './cards.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { formatNamed } from './formats/index.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
+import { createPages } from './pages.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { runtimeFor } from './runtime.mjs';
 import { seenFor } from './seen.mjs';
@@ -39,7 +46,8 @@ import { seenFor } from './seen.mjs';
 export const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 
 export function failure(error) {
-  if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error) } }, 500);
+  // unexpected：不是我们拼的句子，页面不把它写进诊断报告（屏幕上照旧显示）。
+  if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error), unexpected: true } }, 500);
   const { code, message, paths, current } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
   return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}) } }, ERRORS[code]?.http ?? 500);
@@ -140,6 +148,26 @@ const LIVE_ACTIONS = {
   home: (tuning, id, body) => tuning.home(id, body),
 };
 
+/** 网页卡片起跑期间挂着的那条连接（cards.mjs）。先写一行，好让回答马上到页面。 */
+function hold(cards, run, signal) {
+  let told = false;
+  const gone = () => {
+    if (told) return;
+    told = true;
+    signal.removeEventListener('abort', gone);
+    cards.gone(run).catch(() => {});
+  };
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('\n'));
+      if (signal.aborted) gone();
+      else signal.addEventListener('abort', gone, { once: true });
+    },
+    cancel: gone,
+  });
+  return new Response(stream, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。
 const COMMENT_ACTIONS = {
   create: (comments, id, body) => comments.create(id, body),
@@ -233,6 +261,8 @@ async function viewSeen(seen, state, id, { session, version }) {
 /** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。`tuning`：参数文件接画面（tuning.mjs），不给就没有那几条路由。 */
 export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), tuning } = {}) {
   const runtime = runtimeFor(buffer, state);
+  const cards = createCards({ state });
+  const pages = createPages({ buffer, state, cards });
   return async (request, { signal }) => {
     const url = new URL(request.url);
     const [, files, id, action, ...rest] = url.pathname.split('/');
@@ -242,8 +272,15 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         const body = await readBody(request);
         return json(await buffer.open({ session: body.session, path: body.path, only: formatNamed(body.format ?? boardFormat.name) }));
       }
+      if (files === 'cards' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : cards)[id](await readBody(request)));
+      if (files === 'cards' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(cards, action, signal);
+      // 这一支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
+      if (files === 'files' && action === 'cards') {
+        if (request.method !== 'GET') throw new BufferError('not_found', '没有这个地址');
+        return await pages.answer(id, rest);
+      }
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
-        return json({ thread: await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request)) });
+        return json({ thread: await comments.forView(id, await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request))) });
       }
       if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
@@ -268,7 +305,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
         }
-        if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
+        if (request.method === 'GET' && action === 'comments') {
+          const { rev, threads } = await comments.list(id);
+          return json({ rev, threads: await Promise.all(threads.map((one) => comments.forView(id, one))) });
+        }
         if (request.method === 'GET' && action === 'proposals') return json(await proposals.list(id));
         if (request.method === 'POST' && action === 'commit') return json(await runtime.commit(id, await readBody(request), { comments, proposals }));
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));

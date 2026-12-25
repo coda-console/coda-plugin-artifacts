@@ -38,5 +38,3 @@
 .cc-touch .wb-tools-button { min-width: 44px; height: 44px; }
 .cc-touch .wb-tools-line { min-height: 44px; }
 .cc-touch .wb-tools-cell { width: 44px; height: 44px; }
-.cc-touch .wb-tools-video button { min-width: 44px; min-height: 44px; }
-.cc-touch .wb-tools-video > span > div, .cc-touch .wb-tools-video > span > div > div { height: 44px; }

@@ -5,7 +5,7 @@
 // 面板上的「传输测试」：点了才载入、跑 transport.mjs（自动诊断不跑），结果列在面板里，同样交给模块存进 diagnostics/（文件名带 -transport）。
 // 保存状态按 db.mjs 交来的事件算（saveState），是一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
-// 换文件、回首页在页内做（reload.mjs 的 switcher）：有没保存的改动先存，存不下在栏下（#ca-leave）说清楚；换之前先让模块打开一次，打不开就留在原处。
+// 换文件、回首页在页内做（reload.mjs 的 switcher）：换到另一个文件先让模块打开一次，打不开就留在原处；有没保存的改动先存，存不下在栏下（#ca-leave）说清楚。
 // 「重新打开」跳回入口地址（reload.mjs 的 reloader），有没保存的改动时先在同一处确认；启动停住时的「重新载入」不问。
 // 最近改过的几个文件问 boards 服务的 /recent：打开文件时、点开名字时、视图重新可见时各问一次。
 // 点过什么记进 trace.actions（诊断报告带上），换文件慢了、失败了也存一份诊断，下次「点了没反应」有据可查。
@@ -16,6 +16,7 @@
 // 由编辑器里的批注界面来画；视图重新可见时重新取一次。没刷新（请求失败、模块回答 listed: false、过了上限）时留着上一次的，提示条写明原因。
 // 送达状态：没送到的在左上名字旁写「没送到 N 条」，能重试；逐条的情况在批注里。
 // 文件不在了（status 的 missing）、或模块不认这个文件了、事件流不再重连（db.mjs 的 gone）：栏下写明原因，给「重新打开」和「换一个文件」。
+import { said } from './errors.mjs';
 import { deliveryRows } from './delivery-state.mjs';
 import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
@@ -57,7 +58,9 @@ function renderChecks(list, checks) {
 }
 
 /**
- * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）。回答：
+ * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）；
+ * `trail`：点链接换过来的那一串（trail.mjs）；`nativeBack`：返回由客户端画。回答：
+ * - follow(path, fragment)、back(steps)：点链接换到另一个文件、退回去（back 没得退回答 false）；
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
  * - setFile(path, id)：打开文件后记下路径和编号，经 file 能力交给外框，顺便问一次最近改过的几个；
  * - setSessions(load)：load() 取 /sessions 的回答 { sessions, listed, reason }，现在取一次，之后视图重新可见时再取；
@@ -70,7 +73,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {} }) {
+export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -138,15 +141,24 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   };
   const open = (path) => switchTo({ path });
   const browse = () => switchTo({ home: true });
+  // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
+  const follow = (path, fragment) => switchTo({ path, via: { kind: 'follow', from: { path: filename, name: format?.nameOf(filename, title) ?? filename }, fragment } });
+  const back = (steps) => {
+    const to = trail?.back(steps);
+    if (to) switchTo(to);
+    return Boolean(to);
+  };
   let facts = { name: '', path: '', recent: [], open, browse };
   let published = '';
   function publish() {
     const problem = problemNow();
     const next = { name: filename ? format?.nameOf(filename, title) ?? filename : '', path: filename };
-    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent]);
+    // 有原生返回的（iPhone）由客户端画，别处在名字前面放 ‹。
+    const from = filename && !nativeBack ? trail?.top() : undefined;
+    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), recent, open, browse };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -219,7 +231,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     // 打得开、读得出才换。
     async check(path, stop) {
       const kind = formatFor(path);
-      if (!kind) throw new Error('这种文件打不开');
+      if (!kind) throw said('这种文件打不开');
       const either = AbortSignal.any([stop, signal]);
       const meta = await call('files/open', { session, path, format: kind.name }, { signal: either });
       await call(`files/files/${meta.id}/snapshot`, undefined, { signal: either });
@@ -229,8 +241,10 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       const order = switchOrder;
       queueMicrotask(() => {
         if (order !== switchOrder || signal.aborted) return;
-        if (loses) discard(fileId); // 真要卸下了才清：预检没过、还留在原来的文件时，底要在
-        go(target.path && filename ? { ...target, fallback: filename } : target);
+        const back = target.path && filename; // 打不开退回现在这个文件
+        // 真要卸下了才放弃：这一下被新的选择取代、还留在原来的文件时，底要在。可能退回来的，底先放一边。
+        if (loses) discard(fileId, { aside: Boolean(back) });
+        go(back ? { ...target, fallback: back } : target);
       });
     },
     note: (what) => note(what),
@@ -441,6 +455,8 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
 
   return {
     switchTo,
+    follow,
+    back,
     showNotice,
     setFormat(next) {
       format = next;

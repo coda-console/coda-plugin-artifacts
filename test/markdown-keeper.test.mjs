@@ -218,3 +218,24 @@ test('别处刚把引文连同旁边的字整段换过，还没停下来核对�
   near.edit(second.from, second.to, '先备好', false);
   assert.equal(tools.quote(near.keeper.anchorOf(its)), '先备好');
 });
+
+test('原话跟着草稿发出去，改了那几个字挪过锚还在，说得出原来说的是什么', async () => {
+  const w = start();
+  const slot = begin(w);
+  const sent = w.keeper.anchorOf(slot);
+  assert.equal(JSON.parse(sent).said, '先备份');
+  w.threads = [thread('t1', sent)];
+  w.keeper.became('t1', sent);
+  w.keeper.hold([]);
+  // 人把那几个字改了一个：停手后换锚。
+  w.edit(second.from + 1, second.to, '快照');
+  await w.settle();
+  const moved = w.moves.at(-1).to;
+  assert.equal(JSON.parse(moved).quote, '先快照');
+  assert.equal(JSON.parse(moved).said, '先备份');
+  assert.equal(tools.said(moved, '先快照'), '先备份');
+  assert.equal(tools.said(moved, '先备份'), null);
+  // 从前的批注没记原话：挪了也不补。
+  const old = JSON.stringify({ ...JSON.parse(sent), said: undefined });
+  assert.equal(JSON.parse(tools.anchor(w.text, second, old)).said, undefined);
+});

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
+import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
 import { draftOf } from './keeper.ts';
 import type { Remarks, RemarksLayout } from './remarks.ts';
@@ -30,6 +31,9 @@ function near(quote: Box, { width, height }: RemarksLayout): NonNullable<Comment
   return { left: left - KIT.beside, top: flip ? top - KIT.over : bottom + KIT.under, flip };
 }
 
+/** 热区比看得见的标记每边多出多少。 */
+const SPARE = (MARK.touch - MARK.size) / 2;
+
 function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number }): ReactNode {
   const { comments } = remarks;
   const thread = comments.store((s) => s.threads.find((one) => one.id === id));
@@ -39,6 +43,7 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
   const agent = remarks.layout((s) => s.agent);
   const panel = comments.adapter.usePinPanel?.(id) ?? null;
   const first = thread?.messages[0];
+  const titles = comments.adapter.useTitles?.();
   const byAgent = first?.author.kind === 'agent';
   const own = !thread;
   const press = (): void => {
@@ -54,14 +59,14 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
       data-mark={begun === null ? id : open ? 'draft' : 'parked'}
       data-ca-keep=""
       data-opens={panel ? 'tune' : undefined}
-      aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
+      aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${titles?.(thread) ?? thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
       aria-expanded={panel ? false : open}
       className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
       style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
       onClick={press}
     >
-      {/* 点得到的范围比看到的大。 */}
-      <span aria-hidden style={{ position: 'absolute', inset: `${(MARK.size - MARK.touch) / 2}px` }} />
+      {/* 点得到的范围比看到的大。标记离页边近（窄屏）时往左挪，不让页边切掉一截。 */}
+      <span aria-hidden style={{ position: 'absolute', top: -SPARE, bottom: -SPARE, right: `calc(-1 * min(${SPARE}px, var(--md-mark-right)))`, left: `calc(min(${SPARE}px, var(--md-mark-right)) - ${2 * SPARE}px)` }} />
       <span className="flex rounded-full bg-surface-1">
         {panel ? <TuneMark fresh={panel.fresh} /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
       </span>
@@ -72,14 +77,7 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
 /** 卡片多高告诉正文（贴底时要让出来）；人在里面打字也说一声。 */
 function Measured({ remarks, children }: { remarks: Remarks; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current!;
-    const tell = (): void => remarks.sized(element.offsetHeight);
-    tell();
-    const observer = new ResizeObserver(tell);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [remarks]);
+  useLayoutEffect(() => followHeight(ref.current!, (height) => remarks.sized(height), window), [remarks]);
   useEffect(() => () => remarks.typing(false), [remarks]);
   const inField = (target: EventTarget): boolean => target instanceof HTMLTextAreaElement;
   return (

@@ -9,11 +9,11 @@ import type { BarItem, Chrome, Groups, Layout, Opener, Rect, Rows, Selection } f
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
-import { useComments } from '../collab/comments.ts';
+import { anchorPlace, boardComments, useComments } from '../collab/comments.ts';
 import { sayAbout } from '../collab/say.ts';
 import { LINK_CHORD_EVENT } from '../elements/rich-dom.ts';
-import { useVideoPlayback } from '../elements/video-playback.ts';
 import { boardToScreen } from '../lib/camera.ts';
+import { FOOT_ROOM } from '../lib/opening.ts';
 import { useInteraction } from '../selection/store.ts';
 import { onContextMenu } from '../services/context-menu.ts';
 import { revealBox } from '../services/navigation.ts';
@@ -84,6 +84,33 @@ const rect = (): Rect | null => {
   return box === undefined ? null : onPage(box);
 };
 
+/** 挂在选中那几样上的批注，画出来的图钉（页面坐标）：贴身条不盖住它们。 */
+function marks(): Rect[] {
+  const chosen = new Set(useSelection.getState().ids);
+  if (chosen.size === 0 || lookingBack()) return [];
+  const { threads, drafts } = boardComments.store.getState();
+  const elements = seenBoard().elements;
+  const measures = shownMeasures();
+  const { zoom } = useCamera.getState().camera;
+  const on = (anchor: string): boolean => {
+    const at = anchorPlace(anchor, elements, measures, zoom);
+    return at !== undefined && (at.ids ?? (at.id === undefined ? [] : [at.id])).some((id) => chosen.has(id));
+  };
+  // 图钉的名字：线程是它自己的编号，没发出去的话是 `kept:` 加第几份。
+  const own = new Set([
+    ...threads.filter((thread) => on(boardComments.anchorOf(thread).anchor)).map((thread) => thread.id),
+    ...drafts.flatMap((draft, n) => (on(draft.anchor.anchor) ? [`kept:${n}`] : [])),
+  ]);
+  if (own.size === 0) return [];
+  return [...document.querySelectorAll('[data-comment-layer]')]
+    .flatMap((host) => [...(host.shadowRoot?.querySelectorAll<HTMLElement>('[data-comment-pin], [data-comment-parked]') ?? [])])
+    .filter((pin) => own.has(pin.dataset['commentPin'] ?? pin.dataset['commentParked'] ?? '') && pin.style.visibility !== 'hidden')
+    .map((pin) => {
+      const box = pin.getBoundingClientRect();
+      return { x: box.left, y: box.top, w: box.width, h: box.height };
+    });
+}
+
 /** 正在弄的那样现在（部分）看得见吗。 */
 function inSight(box: Box): boolean {
   const { camera, width, height, insets } = useCamera.getState();
@@ -118,7 +145,6 @@ function perFrame(run: () => void): { (): void; stop(): void } {
 
 export function connectTools(chrome: Chrome): () => void {
   const touch = touchLayout();
-  const page = document.documentElement;
   const picker = picturePicker(document.body);
   const hands: Hands = { send: createSend(chrome, picker.open), draw: createDraws(chrome, touch) };
   let stopped = false;
@@ -153,7 +179,7 @@ export function connectTools(chrome: Chrome): () => void {
     }
     const now = selectionTools(facts, hands);
     // 选中的换了、链接换了，条上的字可能没变，点了办的事变了。
-    selection(now && { ...now, rect, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
+    selection(now && { ...now, rect, marks, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
   };
   let queued = false;
   const refresh = (): void => {
@@ -169,14 +195,7 @@ export function connectTools(chrome: Chrome): () => void {
   const moved = perFrame(() => chrome.moved());
   const insets = ({ covered }: Layout): void => {
     const { top, right, bottom: under, left } = covered;
-    useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + 24, left: left + 16 });
-    toastFoot();
-  };
-  /** 提示条在底边（iPhone 是 ＋）上面，不压着它。iPhone 上开着批注气泡时照原来的低处，正好在气泡下面，不压着它的按钮。 */
-  const toastFoot = (): void => {
-    const { active, draft } = useComments.getState();
-    if (touch && (active || draft)) page.style.removeProperty('--toast-foot');
-    else page.style.setProperty('--toast-foot', `${chrome.layout.get().covered.bottom + 12}px`);
+    useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + FOOT_ROOM, left: left + 16 });
   };
   let { dock } = chrome.layout.get();
   const yielded = (layout: Layout): void => {
@@ -237,17 +256,16 @@ export function connectTools(chrome: Chrome): () => void {
     onLocalChange(() => {
       if (touch) chrome.changed();
     }),
-    useSelection.subscribe(refresh), useTool.subscribe(refresh), useInteraction.subscribe(refresh), useTheme.subscribe(refresh), usePreferences.subscribe(refresh), useVideoPlayback.subscribe(refresh),
+    useSelection.subscribe(refresh), useTool.subscribe(refresh), useInteraction.subscribe(refresh), useTheme.subscribe(refresh), usePreferences.subscribe(refresh),
     useLookingBack.subscribe(refresh), boardVersions.store.subscribe(refresh), onWheelZoomsChange(refresh), onPanelsChanged(refresh),
     useComments.subscribe((state, before) => {
       if (state.available !== before.available) refresh();
-      if (state.active !== before.active || state.draft !== before.draft) toastFoot();
     }),
     chrome.layout.subscribe(yielded),
     openMenu,
     onAreaFramed((area) => void sayAbout({ kind: 'area', rect: area })),
     listen(LINK_CHORD_EVENT, linkChord), listen('selectionchange', typed), listen('input', typed),
-    moved.stop, picker.destroy, () => page.style.removeProperty('--toast-foot'),
+    moved.stop, picker.destroy,
   ];
   return () => {
     stopped = true;

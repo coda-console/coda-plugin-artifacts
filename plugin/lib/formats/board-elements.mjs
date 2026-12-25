@@ -2,7 +2,8 @@
 // 以及图片摘要（工具不把 data URL 原样交给 agent，换成 { mime, bytes, sha256 }，原图按需经流 image 取）。
 // 白板的格式适配器（board.mjs）和 board@1 的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
-import { commentAnchorMembers, normalizeElement, normalizeImageSource } from '../oa/board-core.mjs';
+import { cellName, commentAnchorMembers, normalizeElement, normalizeImageSource, partCell, partText } from '../oa/board-core.mjs';
+import { isAnchor, locate, saidBefore } from '../text/anchor.mjs';
 import { oneLine } from '../text.mjs';
 
 // ---- 文字 ----
@@ -53,8 +54,38 @@ export const NAMED_ELEMENTS = 10;
 /** 几样一起说的线程锚着哪几样（含已删掉的）；别的线程回答 null。location.ids 和锚点串里各记一份，认法见 commentAnchorMembers。 */
 export const anchorMembers = (thread) => (typeof thread.anchor === 'string' ? commentAnchorMembers(thread.anchor, thread.location) : null);
 
+/**
+ * 指着元素里几个字、表格一格的线程（location.part，只说字时另有 location.text）：回答 { id, part, anchor }；别的线程回答 null。
+ */
+export function partOf(location) {
+  const { part, ids, text } = location ?? {};
+  if (typeof part !== 'string' || !Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string') return null;
+  return { id: ids[0], part, anchor: isAnchor(text) ? text : null };
+}
+
+// 指着字、指着格子的：说哪几个字、哪一格（行列名和读得到的路径），现在是什么；改过、删掉了照实说。回答 null：元素不在了，按元素说。
+function partWhere({ id, part, anchor }, element) {
+  if (!element) return null;
+  const cell = partCell(part);
+  const words = partText(element, part);
+  const said = anchor && oneLine(anchor.said ?? anchor.quote, 60);
+  const thing = `元素 ${describeElement(id, element)}`;
+  if (words === null) return cell ? `${thing}；原来说的那一格（${part}）已经删掉了${said ? `，原来说的是「${said}」` : ''}` : null;
+  const here = cell ? `${thing} 的「${cellName(element, cell.row, cell.column)}」这一格（${part}）` : thing;
+  const now = `${cell ? '这一格' : '它'}现在是“${oneLine(words, 80)}”`;
+  if (!anchor) return cell ? `${here}，${now}` : null;
+  const found = locate(words, anchor);
+  if (!found) return `${here}里原来说的是「${said}」，这几个字已经改掉了，${now}`;
+  const quote = words.slice(found.start, found.end);
+  const before = saidBefore(anchor, quote);
+  return `${here}里的「${oneLine(quote, 60)}」${before === null ? '' : `（原来说的是「${oneLine(before, 60)}」）`}`;
+}
+
 /** 锚点指向哪里：线程指着的元素（location.ids，加简短描述），没有元素时是白板上的位置或整块白板。`elements`：元素 id → 元素。 */
 export function anchorWhere(thread, elements) {
+  const pointed = partOf(thread.location);
+  const words = pointed && partWhere(pointed, elements.get(pointed.id));
+  if (words) return words;
   // 几样一起说：就是这几样，还在的排前面；超过 NAMED_ELEMENTS 的也把编号写全。
   const members = anchorMembers(thread);
   if (members) {
@@ -131,6 +162,13 @@ export function imageDigest(src) {
 
 /** OA 收不收这个值作图片的 src（data URL 或上传的 _blob 路径；摘要、摘要的 JSON 文字、http(s) 地址都不收）。按 OA 的规整判断。 */
 export const isImageSource = (src) => normalizedElement('src', { type: 'image', x: 0, y: 0, src }) !== undefined;
+
+/** 上传库地址规整后的样子（/_blob/<32 位十六进制>，写成 _blob/… 的一样）；别的值是 undefined。 */
+export function uploadSource(src) {
+  const stored = typeof src === 'string' ? normalizeImageSource(src) : undefined;
+  return stored?.startsWith('/_blob/') ? stored : undefined;
+}
+export const isUploadSource = (src) => uploadSource(src) !== undefined;
 
 /** 元素文档交给 agent 的样子：图片元素的 src 是 data URL 的换成摘要，别的字段不动。不是图片元素（别的类型多带的 src 也不动）、不是对象（null、缺省）原样回答。 */
 export function elementForAgent(data) {

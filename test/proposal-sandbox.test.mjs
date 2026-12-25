@@ -65,6 +65,23 @@ test('超时就停掉 Worker、报明原因，下次再起', async (t) => {
   assert.equal(spawned(), 2);
 });
 
+const stuck = (source) => checkProposal({ title: 't', controls: [slider], compute: `function (inputs) { return ${patch('{ x: inputs.n, seen: globalThis.seen ?? 0 }')}; }`, start: source });
+
+test('start 一求值就卡住、就出错：只在量起点时求值，compute 照常算，量失败以后换干净的 Worker', async (t) => {
+  const hangs = '(() => { while (true) {} })()';
+  for (const [source, reason] of [[hangs, 'timeout'], ['(() => { globalThis.seen = 9; throw new Error("一上来就错"); })()', 'error'], ['(() => { globalThis.seen = 9; return 1; })()', 'error']]) {
+    for (const first of ['measure', 'run']) {
+      const { runner, spawned } = start(t, null, { timeoutMs: 1000, firstTimeoutMs: 2000 });
+      runner.load({ proposal: stuck(source), artifact });
+      const where = `${source}，先 ${first}`;
+      if (first === 'run') assert.deepEqual(patchOf(await runner.run({ n: 2 })), { x: 2, seen: 0 }, where);
+      assert.equal((await runner.measure()).reason, reason, where);
+      assert.deepEqual(patchOf(await runner.run({ n: 3 })), { x: 3, seen: 0 }, where);
+      assert.equal(spawned(), 2, where);
+    }
+  }
+});
+
 test('第一次计算用宽一点的时限', async (t) => {
   const { runner } = start(t, 'function () { while (true) {} }', { firstTimeoutMs: 700, timeoutMs: 30 });
   assert.match((await runner.run({})).message, /超过 700 毫秒/);
@@ -628,4 +645,51 @@ test('同一个 Worker 不接第二次装入', async (t) => {
   worker.postMessage(load);
   worker.postMessage({ type: 'run', id: 1, inputs: {} });
   assert.deepEqual(await reply, { type: 'result', id: 1, error: '一个 Worker 只装一次方案' });
+});
+
+const withStart = (compute, start) => checkProposal({ title: 't', controls: [slider, { id: 'on', kind: 'toggle', label: '开' }], compute, start });
+function measured(t, compute, from, options = {}) {
+  const { runner, spawned } = start(t, null, options);
+  runner.load({ proposal: withStart(compute, from), artifact });
+  return { runner, spawned };
+}
+
+test('start 和 compute 同一个 Worker：按快照答各控件停在哪，超范围夹进来，不认识的、类型不对的不要', async (t) => {
+  const { runner, spawned } = measured(t, echo, `function (artifact, kit) { return { n: artifact.docs['elements/a'].w * 2, on: 'yes', junk: 1, moved: kit.moveBy(['a'], 1, 0).length }; }`);
+  const got = await runner.measure();
+  assert.deepEqual([got.ok, got.values], [true, { n: 100 }]);
+  assert.equal(patchOf(await runner.run({ n: 7 })).x, 7);
+  assert.equal(spawned(), 1);
+});
+
+test('start 坏了（抛错、超时、回答的不是对象、用了不许的写法）：报明原因，compute 照常能用', async (t) => {
+  for (const [from, pattern] of [
+    [`function () { throw new Error('量不出来'); }`, /量不出来/],
+    [`function () { return 3; }`, /一个对象/],
+    [`function () { while (true) {} }`, /超过 1000 毫秒/],
+  ]) {
+    const { runner } = measured(t, echo, from, { timeoutMs: 1000, firstTimeoutMs: 1000 });
+    const got = await runner.measure();
+    assert.equal(got.ok, false, from);
+    assert.match(got.message, pattern);
+    assert.equal(patchOf(await runner.run({ n: 2 })).x, 2, from);
+  }
+});
+
+test('没经核对就装进来的 start 里有 import：沙箱自己也不装，compute 照常能用', async (t) => {
+  const { runner } = start(t, null);
+  runner.load({ proposal: { ...withStart(echo, 'function () { return {}; }'), start: "function () { import('x'); return { n: 1 }; }" }, artifact });
+  const got = await runner.measure();
+  assert.equal(got.ok, false);
+  assert.match(got.message, /不能用 import/);
+  assert.equal(patchOf(await runner.run({ n: 2 })).x, 2);
+});
+
+test('量取值和算改动各排各的：谁也不顶掉谁；换快照两个都顶掉', async (t) => {
+  const { runner } = measured(t, echo, `function () { return { n: 3 }; }`);
+  const [first, second, third] = [runner.run({ n: 1 }), runner.measure(), runner.run({ n: 2 })];
+  assert.deepEqual([(await first).writes[0].patch.x, (await second).values, (await third).writes[0].patch.x], [1, { n: 3 }, 2]);
+  const gone = [runner.run({ n: 1 }), runner.measure()];
+  runner.load({ proposal: withStart(echo, `function () { return {}; }`), artifact });
+  assert.deepEqual((await Promise.all(gone)).map((one) => one.reason), ['superseded', 'superseded']);
 });

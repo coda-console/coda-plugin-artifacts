@@ -29,7 +29,7 @@ export const PLANTS = [
     { attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;top:316px;width:100%;height:60px', html: '块', apart: true },
   ] },
   // 白板上有一半划到画面外的标记，也不许红。
-  { rule: '点按太小', as: '（划出画面一半不算）', not: true, about: /出屏/, put: [{ attrs: { 'data-pin': 'off', 'aria-label': '出屏' }, style: 'right:4px;top:300px;width:22px;height:22px', html: '钉<b style="position:absolute;left:-14px;top:-11px;width:44px;height:44px"></b>', apart: true }] },
+  { rule: '点按太小', as: '（划出画面一半不算）', board: true, not: true, about: /出屏/, put: [{ attrs: { 'data-pin': 'off', 'aria-label': '出屏' }, style: 'right:4px;top:300px;width:22px;height:22px', html: '钉<b style="position:absolute;left:-14px;top:-11px;width:44px;height:44px"></b>', apart: true }] },
   // 内容上的标记有一截在左上、右上那种固定块下面，也不许红。
   { rule: '点按太小', as: '（在固定块下面不算）', not: true, about: /块下/, run: (config) => `(() => {
     const at = ${config.root}.querySelector(${JSON.stringify(config.places.help)}).getBoundingClientRect(), page = ${config.root}.getBoundingClientRect();
@@ -56,7 +56,7 @@ export const PLANTS = [
   { rule: '手指按着没藏', as: '（文档）', touch: true, swipe: true, pose: 'long', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:1!important;visibility:visible!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
   { rule: '往回滑了没回来', touch: true, swipe: true, dy: 80, pose: 'middle', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:0!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
   { rule: '抬手没回来', as: '（文档到顶）', touch: true, pose: 'away' },
-  { rule: '抬手没回来', as: '（文档滚到中间不算）', touch: true, not: true, pose: 'middle', run: (config) => `${config.root}.classList.add('away')` },
+  { rule: '抬手没回来', as: '（文档滚到中间不算）', touch: true, not: true, pose: 'middle', run: (config) => config.hide ?? `${config.root}.classList.add('away')` },
   // 浮着的条（贴身条、撤销条那种）：里面的按钮太小、整条压住名字，都要红。
   { rule: '点按太小', as: '（浮着的条里）', about: /浮里/, put: [{ attrs: { 'data-ui': '', 'data-place': 'near' }, style: 'left:40px;top:200px;width:120px;height:60px', html: button('浮里', '', 'width:14px;height:14px;padding:0') }] },
   { rule: '互相压住', as: '（浮着的条压住名字）', about: /float/, put: [{ attrs: { 'data-ui': '', 'data-place': 'undo' }, style: 'left:0;top:0;width:200px;height:60px', html: '撤销条' }] },
@@ -94,6 +94,11 @@ export async function selftest({ open, start, touch }) {
   for (const plant of PLANTS) {
     if (plant.touch && !touch) continue;
     const session = await open();
+    // 这种格式摆不出这个样子；划出画面一半的豁免只给拖得动的白板。
+    if ((plant.pose && !session.poses[plant.pose]) || (plant.board && session.format === 'doc')) {
+      await session.close();
+      continue;
+    }
     const { walker, report } = await start(session);
     const { frame, config } = session;
     if (plant.pose) {

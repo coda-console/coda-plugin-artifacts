@@ -15,7 +15,8 @@ import { TAP, decorate, markField, setMarks } from './effect.ts';
 import { match, piecesAt, type Difference } from './paragraphs.ts';
 import { markDiffering } from './preview-marks.ts';
 import { createPreview, type Preview } from './preview.ts';
-import { quoted, sourceSheet, steady, type Box, type Sheet } from './sheet.ts';
+import { quoted, sourceSheet, type Box, type Sheet } from './sheet.ts';
+import { steady } from './steady.ts';
 
 export interface OldView {
   /** 换成这份字；`null` 是读不出来，正文的位置上写 `note`。 */
@@ -38,7 +39,10 @@ export interface OldView {
 export interface OldViewOptions {
   page: HTMLElement;
   tools: TextTools | null;
-  openLink(url: string): void;
+  /** 人在画着旧版本的预览里点了链接；`sheet`、`text` 是那一份。 */
+  openLink(href: string, sheet: Sheet, text: string): void;
+  /** 文件所在的文件夹。 */
+  dir: string;
   /** 现在用的看法和它画的那一份。 */
   now(): { reading: boolean; sheet: Sheet; text: string };
   /** 选中的变了；`moved`：只是在屏幕上挪了地方。 */
@@ -102,7 +106,7 @@ const titleOf = (text: string): string => {
   return words.length > 24 ? `${words.slice(0, 24).join('')}…` : words.join('');
 };
 
-export function createOldView({ page, tools, openLink, now, onPick }: OldViewOptions): OldView {
+export function createOldView({ page, tools, openLink, dir, now, onPick }: OldViewOptions): OldView {
   /** 正开着的那一份；读不出来的没有 `sheet`。 */
   let open: { layer: HTMLElement; words: HTMLElement; reading: boolean; view: EditorView | null; preview: Preview | null; sheet: Sheet; text: string | null; stop(): void } | null = null;
   let picked: TextRange | null = null;
@@ -179,8 +183,10 @@ export function createOldView({ page, tools, openLink, now, onPick }: OldViewOpt
     page.append(layer);
     let view: EditorView | null = null;
     let preview: Preview | null = null;
-    if (reading) preview = createPreview(layer, tools, openLink);
-    else {
+    if (reading) {
+      const made = createPreview(layer, tools, (href) => openLink(href, made, open?.text ?? ''), dir);
+      preview = made;
+    } else {
       const holder = layer.appendChild(document.createElement('div'));
       holder.className = 'md-source';
       view = new EditorView({

@@ -9,17 +9,42 @@
       window.__codaArtifacts = { errors: [], csp: [], workers: [], shims: [], native: {}, marks: { start: performance.now() } };
       // 每条错误记下发生时启动走到哪一步（startup.mjs 装上 where）和页面时钟：视图的来源不透明，WebKit 常只给「Script error.」，细节被屏蔽，靠这两样对上。
       const when = () => ({ step: __codaArtifacts.where?.() ?? '载入启动脚本', at: Math.round(performance.now()) });
+      // message 进诊断报告，里面不带正文：有错误对象的只写名字、错误码、位置。错误说的那句话常带着正文，只留在页面里（said）。
+      const code = (value) => (typeof value === 'string' && /^[A-Za-z][\w.-]{0,40}$/.test(value) ? value : '');
+      const isError = (value) => /^\[object (Error|DOMException)\]$/.test(Object.prototype.toString.call(value));
+      const kind = (value) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+      // 堆栈里只取位置（Chrome「    at 名 (地址:行:列)」、WebKit「名@地址:行:列」）。那句话有好几行、长得像堆栈时先拿掉。
+      const places = (stack, said) => {
+        const at = said ? stack.indexOf(said) : -1;
+        const rest = at >= 0 && /^(?:[^\n@:]{0,80}: )?$/.test(stack.slice(0, at)) ? stack.slice(at + said.length) : stack;
+        return rest.split('\n').map((line) => /^(?:\s+at (?:[^()]*\()?|[^@]*@)((?:[a-z][a-z0-9+.-]*:)+\/\/[\x21-\x7e]*:\d+:\d+)\)?$/.exec(line)?.[1]).filter(Boolean).slice(0, 5);
+      };
+      const record = (value, source, what) => {
+        if (!isError(value)) return { message: [`${what}的不是错误对象（${kind(value)}）`, source].filter(Boolean).join(' · '), said: String(value) };
+        const stack = typeof value.stack === 'string' ? value.stack : '';
+        const said = typeof value.message === 'string' ? value.message : '';
+        const [first = source, ...more] = places(stack, said);
+        const head = [code(value.name) || 'Error', code(value.code)].filter(Boolean).join(' ');
+        return { message: [[head, first].filter(Boolean).join(' · '), ...more].join('\n'), said: `${said}\n${stack}` };
+      };
+      // 模块写进诊断报告的话也用它（host/report-words.mjs）。
+      __codaArtifacts.brief = (value) => record(value, '', '抛出').message.split('\n')[0];
       addEventListener('error', (event) => {
         // 浏览器在 ResizeObserver 的回调又改了布局时报这一条（没有错误对象，按规范只是下一帧再通知），不是脚本出错；编辑器的批注卡片会触发。
+        // 这一行只在来源不透明之外（测试台的 Chrome）挡得住：客户端里这句话也被抹成「Script error.」，和真出错分不开，只能别让它发生。
         if (!event.error && /^ResizeObserver loop/.test(event.message)) return;
         const target = event.target;
         const resource = target && target !== window && (target.src || target.href);
-        __codaArtifacts.errors.push(resource
-          ? { kind: 'resource', message: `加载失败：${resource}`, ...when() }
-          : { kind: 'error', message: String(event.error?.stack || event.message), source: event.filename ? `${event.filename}:${event.lineno}` : '', ...when() });
+        const source = event.filename ? `${event.filename}:${event.lineno}` : '';
+        // 加载失败的地址可能是文档里带来的（外链图片、内联数据）：插件自己的照写，别的只写是哪一类。
+        const entry = resource
+          ? { kind: 'resource', message: `加载失败：${/^coda-view:/.test(resource) ? resource : `${String(resource).split(':')[0]}:…`}` }
+          // 没有错误对象时是浏览器那句固定的话（Script error. 之类），照写。
+          : { kind: 'error', source, ...(event.error === null || event.error === undefined ? { message: String(event.message) } : record(event.error, source && `${source}:${event.colno ?? 0}`, '抛出')) };
+        __codaArtifacts.errors.push({ ...entry, ...when() });
       }, true);
       addEventListener('unhandledrejection', (event) => {
-        __codaArtifacts.errors.push({ kind: 'rejection', message: String(event.reason?.stack || event.reason), ...when() });
+        __codaArtifacts.errors.push({ kind: 'rejection', ...record(event.reason, '', '拒绝'), ...when() });
       });
       addEventListener('securitypolicyviolation', (event) => {
         __codaArtifacts.csp.push({ directive: event.effectiveDirective, blocked: event.blockedURI });

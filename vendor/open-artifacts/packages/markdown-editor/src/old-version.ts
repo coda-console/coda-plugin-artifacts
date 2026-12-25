@@ -23,6 +23,8 @@ export interface DocVersionsHost {
   leave(): Promise<void> | void;
   /** 没存的都存完；存不完回答 `false`。 */
   settle(): Promise<boolean>;
+  /** 文件不在了：写进正文的字进不了文件。 */
+  missing(): boolean;
   /** 往正文里写一步。 */
   write(changes: readonly { from: number; to: number; insert: string }[]): void;
   /** 正文换成这一版；`null` 是读不出来。 */
@@ -73,12 +75,13 @@ export function createDocVersions(): DocVersions {
     },
     restorePart(range, { content }) {
       if (!host) return null;
+      if (host.missing()) return OLD.missing;
       const found = putBack(content, host.text(), range, range.choice);
       if (found.how !== 'write') return found.how === 'same' ? OLD.same : found.how === 'moved' ? OLD.moved : OLD.unsure;
       host.write(found.changes);
       return OLD.done;
     },
-    // 文件没了的照样恢复：正是要把它找回来。
+    // 文件不在了的照样交给模块：恢复不恢复得了、为什么，由它回答。
     async settle() {
       if (host && !(await host.settle())) throw new Error(WORDS.unrestored);
     },

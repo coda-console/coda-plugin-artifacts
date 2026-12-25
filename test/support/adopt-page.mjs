@@ -54,7 +54,7 @@ const withDocument = (run) => {
 };
 
 /** 一份白板（`elements`：路径 → 文档；不给就用示例）、一块面板（`second`：再来一块，这是它的算法）。回答的 open() 打开一页（再开就是重新载入）。 */
-export async function adoptPage(t, { compute, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }] }) {
+export async function adoptPage(t, { compute, start, second, elements, controls = [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 9, step: 1, value: 1 }], unsent, writing }) {
   const env = await baselineEnv(t);
   const { id } = env;
   const snapshot = () => env.buffer.snapshot(id);
@@ -69,7 +69,9 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     ], { actor: 'person', session: 's2' });
   }
   const at = Object.keys(elements ?? { 'elements/e3': null })[0].slice('elements/'.length);
-  const { proposal, thread } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute });
+  const { proposal, thread } = await env.call('propose', { file: FILE, at, title: '调一调', controls, compute, ...(start ? { start } : {}) });
+  // 带 start 的用例看面板清单（shelf），清单要批注清单：只有放面板的那一条。
+  const comments = start ? { list: async () => [{ id: thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} } : null;
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
   const held = new Map(); // 地址以什么结尾（或者配得上的式子）→ { promise, before }
   const holdOf = (path) => [...held].find(([end]) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)))?.[1];
@@ -103,6 +105,7 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     if (path.endsWith('/commit')) sent += 1;
     if (LOOKUP.test(path)) asked += 1;
     if (lostFor?.test(path)) throw new TypeError('断开');
+    holdOf(path)?.arrived();
     if (holdOf(path)?.before) await holdOf(path).promise;
     if (out && /\/operations\/[^/]+$/.test(path)) {
       if (out.lookups === true) return lose(out);
@@ -129,14 +132,15 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
     globalThis.fetch = realFetch;
   });
 
-  const open = async () => {
+  // `unloaded`：内容还没读进来就开面板（人点得快、网慢），回答的 load() 放它进来。
+  const open = async ({ unloaded = false } = {}) => {
     await close();
     let deaf = false;
     let tell;
     let relist = null;
-    const link = connectProposals({ id, session: 's1', format, spawn: nodeSpawn, limits });
+    const link = connectProposals({ id, session: 's1', format, comments, spawn: nodeSpawn, limits });
     // deaf 是 'stream' 时只有事件流没到，请求（重读、这一页自己的写）照常有回答。
-    const db = await connectDb({ id, session: 's1', report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
+    const db = await connectDb({ id, session: 's1', ...writing, unsent: unsent?.(id), report: (event) => (deaf === 'stream' ? !['read', 'write-start', 'write-end', 'write-failed'].includes(event.type) : deaf) || link.take(event) });
     page.session = {
       canEdit: true,
       viewer: { id: 'v', role: 'editor' },
@@ -147,9 +151,12 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
         onChange: (listener) => ((tell = listener), db.capability.onChange((event) => deaf || listener(event))),
       },
     };
+    const content = Promise.withResolvers();
+    if (unloaded) relist = content.promise;
     const stopSync = withDocument(() => startSync());
     const doc = liveBoard();
-    await waitFor(() => doc.getSnapshot().loadState === 'live', '编辑器载入');
+    const live = () => waitFor(() => doc.getSnapshot().loadState === 'live', '编辑器载入');
+    if (!unloaded) await live();
     await waitFor(() => link.capability.list().length > (second ? 1 : 0), '面板列出来');
     const stop = panel.startProposals();
     const found = (id) => panel.useProposals.getState().proposals.find((one) => one.id === id);
@@ -176,6 +183,11 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       return (step) => (places.delete(fill), step && landed.add(fill), fill(step));
     };
     return {
+      async load() {
+        relist = null;
+        content.resolve();
+        await live();
+      },
       /** 撤销栈里占着、还没有着落的位置有几个。 */
       places: () => places.size,
       /** 最后占的那个位置还空着没有：回答一个问它的函数。 */
@@ -197,6 +209,8 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
       /** 换成开着另一块（`false`：换回来，`null`：都关掉）。 */
       swap: (on = true) => panel.setOpen(on === null ? null : found(on ? other : proposal)),
       state,
+      /** 开着的那一块。 */
+      panel: () => panel.open,
       doc,
       history: () => useHistory.getState(),
       /** 这一页的白板，路径 → 文档。 */
@@ -251,6 +265,16 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
         await waitFor(() => !panel.open.running, '算完');
       },
       adopt: () => panel.open.adopt(),
+      /** 和界面拨控件一样：记下拨过哪几个，再改取值。 */
+      move(inputs) {
+        panel.open.touch(Object.keys(inputs));
+        panel.open.set({ ...state().inputs, ...inputs });
+      },
+      reset: () => panel.open.reset(),
+      /** 清单里这块算不算采纳过（带 start 的才有清单）。 */
+      adopted: () => link.capability.shelf()?.panels.find((one) => one.id === proposal)?.adopted ?? null,
+      /** 这一页的沙盒里还有没有在算的（面板歇着）。 */
+      idle: () => !panel.open.running && !panel.open.timer && !panel.open.measuring,
       /** 自己改一步。 */
       edit: (recipe) => changeElements(recipe, { label: '自己改的' }),
       undo: () => page.keys.undo(),
@@ -259,14 +283,15 @@ export async function adoptPage(t, { compute, second, elements, controls = [{ id
   };
   return {
     env, id, proposal, thread, docs, others, open, sleep,
-    /** 扣住地址以这个结尾（或者配得上这个式子）的请求的回答，回答放行的函数。`before`：扣在到模块之前，放行时才去问。 */
+    /** 扣住地址以这个结尾（或者配得上这个式子）的请求的回答，回答放行的函数。`before`：扣在到模块之前，放行时才去问。放行函数的 `reached` 在头一个被扣的请求发出时兑现。 */
     hold(end, { before = false } = {}) {
-      const gate = { ...Promise.withResolvers(), before };
+      const reached = Promise.withResolvers();
+      const gate = { ...Promise.withResolvers(), before, arrived: reached.resolve };
       held.set(end, gate);
-      return () => {
+      return Object.assign(() => {
         if (held.get(end) === gate) held.delete(end);
         gate.resolve();
-      };
+      }, { reached: reached.promise });
     },
     /** 地址配得上这个式子的请求都连不上（`null`：恢复）。 */
     block: (end) => (lostFor = end),

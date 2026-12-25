@@ -127,6 +127,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号)
+  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, changes: [{ path, before, after }], item })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '缓冲层已关闭');
   // 入口：关闭后直接拒绝，不进登记、载入等任何逻辑。
@@ -335,11 +336,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.adopt(history);
       const pending = changedPaths(base, latest);
       if (exact) {
+        const replayed = [];
         for (const path of pending) {
+          replayed.push({ path, before: this.documents.get(path) ?? null, after: latest.get(path) ?? null });
           if (latest.has(path)) this.documents.set(path, latest.get(path));
           else this.documents.delete(path);
           this.dirty.add(path);
         }
+        this.committed(replayed);
         return this.dirty.size > 0 ? this.writeBack() : this.markIfSynced();
       }
       for (const path of [...this.documents.keys()]) if (this.format.isPersisted(path)) this.documents.delete(path);
@@ -386,12 +390,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     track(history) {
       this.itemLog = itemFacts(history);
       this.operations = new Map(receiptsOf(history).map((record) => [record.operation, record]));
-      this.writeIds = new Map(history.versions.filter((version) => version.writeId !== undefined).slice(-KEEP_WRITE_IDS)
-        .map((version) => [version.writeId, writtenBy(version.v, version.entries)]));
+      // 成版本的和内容没变的按版本号排在一起，只留最近的 KEEP_WRITE_IDS 个。
+      this.writeIds = new Map([
+        ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries)]),
+        ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named }]),
+      ].sort(([, a], [, b]) => a.v - b.v).slice(-KEEP_WRITE_IDS));
     }
 
-    noteWrite(writeId, lines) {
-      this.writeIds.set(writeId, writtenBy(lines[0].v, lines));
+    noteWrite(writeId, lines, v = lines[0].v) {
+      this.writeIds.set(writeId, writtenBy(v, lines));
       if (this.writeIds.size > KEEP_WRITE_IDS) this.writeIds.delete(this.writeIds.keys().next().value);
     }
 
@@ -402,11 +409,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 版本记录里认得的编号（重启过，或回执已经不在内存里）：不再执行，回现在的样子。原来写出的是版本 `v`；
     // 不能回当时的回执：它的纪元已经没有了，用旧内容配现在的序号会盖掉之后别人的改动。回的内容是第几版另说（current，和快照的 version 同一个）。
-    replayWrite({ v, paths }, writes) {
+    replayWrite({ v, paths, named }, writes) {
       const all = [...new Set([...writes.map((write) => write.path), ...paths])];
       const documents = Object.fromEntries(all.map((path) => [path, this.documents.get(path) ?? null]));
       const hashes = Object.fromEntries(all.map((path) => [path, documentHash(documents[path])]));
-      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: v, current: this.version, recorded: true };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes, named, version: v, current: this.version, recorded: true };
     }
 
     // before：归属到这个条目的第一个版本之前的版本（版本号接连编下去，所以是前一号；没有更早的版本为 null）。和 history.mjs 的 itemFacts 同一个值。
@@ -525,6 +532,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         before: recorded.get(path) ?? null, after: current.get(path) ?? null,
       }));
       this.unlogged = [...this.stamp(entries), ...this.unlogged.filter((entry) => entry.type !== undefined)];
+      this.committed(entries.map(({ path, before, after }) => ({ path, before, after })));
     }
 
     // 给一批的行编上版本号和提交边界：v 接在已记上的和排着的之后，b 是这一批的编号，i、n 是行序号和行数。
@@ -863,6 +871,18 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       };
     }
 
+    // 内存里的文档变了：告诉要跟着走的（批注的锚）。在改内存的同一段同步代码里叫，按改动的先后；对方不能让这里等，也不能让这次写入失败。
+    committed(changes, item = null) {
+      if (changes.length === 0) return;
+      for (const listener of commitListeners) {
+        try {
+          listener({ id: this.id, format: this.format, changes, item });
+        } catch (error) {
+          console.warn(`改动之后的处理出错（${this.id}）：${error.stack ?? error.message}`);
+        }
+      }
+    }
+
     emit(event) {
       this.seq += 1;
       const full = { ...event, epoch: this.epoch, seq: this.seq };
@@ -1136,6 +1156,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       let lines = entries;
       let recorded = []; // 这次追加进 ops.jsonl 的行
       let submitted = null; // 带操作编号时记下的回执
+      // 内容没变的批（点名了进文件的文档）编号也要记：不记的话，重启后同一编号再来会重新执行，把别人之后改的盖回去。
+      const idle = writeId !== null && !versioned && entries.some((entry) => this.format.isPersisted(entry.path));
       try {
         await this.ensureHistory();
         lines = versioned ? this.stamp(entries, restoredFrom ? { restoredFrom } : {}) : entries;
@@ -1149,6 +1171,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           submitted = receiptOf(versioned ? lines[0] : note[0], versioned ? lines : [], this.format);
         }
         if (writeId !== null && versioned) lines = [{ ...lines[0], writeId }, ...lines.slice(1)];
+        // 这几行没有 v（不成版本，版本记录读的时候跳过），第一行多带编号、那时的版本号、这一批点名写的路径。
+        else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries).named }, ...lines.slice(1)];
         recorded = [...this.unlogged, ...lines, ...note];
         await this.record(recorded, { advance: false });
         this.unlogged = [];
@@ -1158,13 +1182,16 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.advance(recorded);
       if (submitted) this.operations.set(submitted.operation, submitted);
       if (writeId !== null && versioned) this.noteWrite(writeId, lines);
+      else if (idle) this.noteWrite(writeId, lines, lines[0].unversioned);
       if (this.problem?.code === 'log_failed') this.setProblem(null);
       // 只有真正产生了版本的归属写入才算这个条目的：没有实质改动的写入（原值 update）不产生版本，不算开始处理，也不动它的最后一个版本。
       if (attribution && versioned) this.noteItem(item, lines[0].v, lines[0].at);
       const documents = {};
       const hashes = {};
       const adjusted = {}; // 写的一方不知道的：规整一并改的、这一批没写到的文档
+      const changed = [];
       for (const [path, data] of next) {
+        changed.push({ path, before: this.documents.get(path) ?? null, after: data });
         if (data === null) this.documents.delete(path);
         else this.documents.set(path, data);
         this.dirty.add(path);
@@ -1179,9 +1206,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.emit({ type: 'change', actor, session, origin, changes: own, hashes: Object.fromEntries(Object.keys(own).map((path) => [path, hashes[path]])), version: this.version });
         if (extra) this.emit({ type: 'change', actor, session, origin: null, changes: adjusted, hashes: Object.fromEntries(Object.keys(adjusted).map((path) => [path, hashes[path]])), version: this.version });
         this.scheduleWrite();
+        this.committed(changed, attribution ? item : null);
       }
       if (versioned) await this.checkpointIfDue();
-      const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, version: this.version, ...(submitted ? { record: submitted } : {}) };
+      const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, named: [...intended.keys()], version: this.version, ...(submitted ? { record: submitted } : {}) };
       if (versioned) {
         rebuildable.set(receipt, [...next].filter(([path, data]) => data !== null && this.format.isPersisted(path)
           && entries.some((entry) => entry.path === path && !isDeepStrictEqual(entry.before, entry.after))).map(([path]) => path));
@@ -1482,6 +1510,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 记不下来时快照的版本号还是原来的，拿事件里的号当依据会回 stale。
       const version = this.version === null ? null : entries.reduce((latest, entry) => Math.max(latest, entry.v ?? 0), this.version);
       if (Object.keys(changes).length > 0) this.emit({ type: 'change', actor: 'external', session: null, origin: null, changes, hashes, version });
+      this.committed(entries.map(({ path, before, after }) => ({ path, before, after })));
       for (const conflict of conflicts) this.emit({ type: 'conflict', ...conflict });
       // 已经写进过文件的（确知磁盘是哪一版，标记记没记上都算）照认。
       for (const conflict of conflicts) this.forgetWrites((one) => one.v > (this.synced?.v ?? 0) && one.named.includes(conflict.path));
@@ -1642,6 +1671,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk) await one.settled(() => one.verifyDisk());
       return one.snapshot();
     }),
+    /** 现在的一个文档，没有为 undefined。 */
+    document: live(async (id, path) => (await board(id)).documents.get(path)),
     /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
     write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
     /** 受理过的操作编号记下的回执，没有为 null。排在这个文件已有的改动之后读。读不了版本记录抛 log_failed。 */
@@ -1714,6 +1745,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         one.flushing -= 1;
       }
     }),
+    /** 文档变了时调用 `listener({ id, format, changes, item })`（`item`：归属的条目编号，没有为 null）。回答取消的函数。 */
+    onCommit(listener) {
+      commitListeners.add(listener);
+      return () => commitListeners.delete(listener);
+    },
     /** 文件释放（空闲释放、关闭）时调用 `listener(文件编号)`：别的模块据此丢掉这个文件的缓存。回答取消的函数。 */
     onRelease(listener) {
       releaseListeners.add(listener);

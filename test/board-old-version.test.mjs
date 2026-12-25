@@ -76,6 +76,11 @@ test('只差画出来的大小、贴纸跟着谁：不算不一样', async (t) =
   await w.agent({ op: 'update', id: 'a', patch: { x: 50 } });
   await w.quiet();
   assert.deepEqual(differing(w), ['a changed', 'd changed']);
+  // 过一两秒页面把跟着走的位置写进文件，还是不算。
+  assert.ok(w.storeStickers() > 0);
+  await w.quiet();
+  assert.equal((await w.file()).s.x, 270);
+  assert.deepEqual(differing(w), ['a changed', 'd changed']);
   // 人改了别的，撑高的那一张连带存进了文件：画出来一样，不算。
   w.versions.now();
   w.edit('a', { color: 'green' });
@@ -83,6 +88,49 @@ test('只差画出来的大小、贴纸跟着谁：不算不一样', async (t) =
   assert.ok((await w.file()).c.h > START.c.h);
   await w.versions.show(from);
   assert.equal(differing(w).some((one) => one.startsWith('c')), false);
+});
+
+test('跟着走的贴纸写进了文件也不算，挪几回都一样；贴纸自己挪过的算', async (t) => {
+  const sticker = { type: 'sticker', glyph: '👍', x: 180, y: 100, w: 48, h: 48, on: ['a', 0, 0, 180, 100] };
+  const w = await oldVersionPage(t, { a: START.a, s: sticker });
+  const from = await w.head();
+  // 分两回挪，位置带小数：一回一回跟过去的和，末几位和一步算的对不齐。第二回写进去时正看着旧版本。
+  for (const [x, y] of [[33.3, 33.3], [66.6, 66.6]]) {
+    await w.agent({ op: 'update', id: 'a', patch: { x, y } });
+    await w.quiet();
+    await w.versions.show(from);
+    assert.deepEqual(differing(w), ['a changed']);
+    assert.ok(w.storeStickers() > 0);
+    await w.quiet();
+    assert.notEqual((await w.file()).s.x, sticker.x);
+    assert.deepEqual(differing(w), ['a changed']);
+  }
+  // 人自己拖着卡片走，贴纸跟着：也是跟着走。
+  w.versions.now();
+  w.edit('a', { x: 130.2 });
+  await w.quiet();
+  await w.versions.show(from);
+  assert.deepEqual(differing(w), ['a changed']);
+  // 贴纸在卡片上挪了地方：算。
+  w.versions.now();
+  w.edit('s', { x: (await w.file()).s.x - 10 });
+  await w.quiet();
+  await w.versions.show(from);
+  assert.deepEqual(differing(w), ['a changed', 's changed']);
+});
+
+test('跟着走过的贴纸，贴着的那一张后来没了：停在别处，算', async (t) => {
+  const w = await oldVersionPage(t, { a: START.a, s: { type: 'sticker', glyph: '👍', x: 180, y: 100, w: 48, h: 48, on: ['a', 0, 0, 180, 100] } });
+  const from = await w.head();
+  await w.agent({ op: 'update', id: 'a', patch: { x: 50 } });
+  await w.quiet();
+  assert.ok(w.storeStickers() > 0);
+  await w.quiet();
+  await w.versions.show(from);
+  assert.deepEqual(differing(w), ['a changed']);
+  await w.agent({ op: 'delete', id: 'a' });
+  await w.quiet();
+  assert.deepEqual(differing(w), ['a gone', 's changed']);
 });
 
 test('字体后到：旧版本照新的字体再画一次，还是那一版', async (t) => {

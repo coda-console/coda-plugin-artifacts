@@ -4,7 +4,7 @@
 export const ENTRY = 'view/index.html';
 export const FLOAT_ENTRY = 'view/float.html';
 
-// Coda 客户端的视图策略，原文（PluginViewDocument.policy）。
+// Coda 客户端的视图策略，原文（PluginViewDocument.policy）。有隔离框的客户端 frame-src 是 coda-html:，见 entryHtml。
 export const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' coda-view: blob:; style-src 'unsafe-inline' coda-view:; img-src coda-view: data: blob:; media-src coda-view: data: blob:; font-src coda-view: data:; connect-src coda-view: data: blob:; worker-src coda-view: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 export const TYPES = {
@@ -43,8 +43,8 @@ events.addEventListener('open', () => { if (!frame.getAttribute('src')) frame.sr
 
 // 注入入口 <head> 最前的桥（真实客户端的 PluginViewDocument.runtime 的子集：call、reply、模块消息、window.coda）。
 // `float`：Coda 的浮窗，桥上多几样（place、screens；layout 哪种都有）。`open` 给字符串是地址，给对象是开一个视图，原样交出去。
-// `state`：上一页最后存的那一格（真实客户端留在 App 的内存里，换一页还取得回来）。
-const bridge = ({ origin, session, platform, args, view = 'board', float = false, state }) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state=${JSON.stringify(state ?? undefined)};
+// `state`：上一页最后存的那一格（真实客户端留在 App 的内存里，换一页还取得回来）；`embed`：window.coda.embed 那一项的写法，没有为空。
+const bridge = ({ origin, session, platform, args, view = 'board', float = false, state, embed = '' }) => `(()=>{const host=parent,pending=new Map(),listeners=new Map();let next=0,state=${JSON.stringify(state ?? undefined)};
 const call=(method,params)=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});host.postMessage({codaView:'call',id,method,params:params??null},'*');});
 window.addEventListener('message',event=>{const data=event.data;if(event.source!==host||!data||typeof data.codaView!=='string')return;event.stopImmediatePropagation();
 if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.delete(data.id);'error' in data?p.reject(new Error(data.error)):p.resolve(data.value);return;}
@@ -53,7 +53,7 @@ document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{on
 const realFetch=window.fetch.bind(window),service='coda-view://service/';
 window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
 window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},
-postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),open:target=>call('open',target&&typeof target==='object'?{target}:{url:String(target)}),layout:value=>call('layout',value),place:rect=>call('place',{rect:rect??null}),screens:()=>call('screens'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
+postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),${embed}open:target=>call('open',target&&typeof target==='object'?{target}:{url:String(target)}),back:path=>call('back',{path:path??[]}),layout:value=>call('layout',value),place:rect=>call('place',{rect:rect??null}),screens:()=>call('screens'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
 getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;
 
 // --webkit-limits：在入口 <head> 最前（桥之后、编辑器和宿主代码之前）装上真机的限制。
@@ -66,10 +66,15 @@ Worker.prototype=Native.prototype;window.Worker=Worker;
 const proto=Object.getPrototypeOf(crypto);for(const key of ['randomUUID','subtle'])if(key in crypto)delete proto[key];
 if(window.isSecureContext)Object.defineProperty(window,'isSecureContext',{value:false});})();`;
 
-/** 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制）。`args` 是视图的打开参数（{ path } 等）。 */
-export function entryHtml(html, { origin, session, platform, args = null, limits = false, state = null, view, float }) {
-  const policy = VIEW_POLICY.replaceAll('coda-view:', origin);
-  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args, state, view, float }).replaceAll('</', '<\\/')}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
+/**
+ * 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制）。`args` 是视图的打开参数（{ path } 等）。
+ * `embeds`：隔离框的来源（harness-embeds.mjs），给了就有 window.coda.embed、策略放行它；不给就没有，像 `frames` 说的那样：
+ * 'update' 是老客户端（连名字都没有），'no' 是访客打开的视图、好友分享的界面（名字在，值是 undefined）。
+ */
+export function entryHtml(html, { origin, session, platform, args = null, limits = false, state = null, embeds = null, frames = 'update', view, float }) {
+  const policy = VIEW_POLICY.replace("frame-src 'none'", embeds ? `frame-src ${embeds}` : "frame-src 'none'").replaceAll('coda-view:', origin);
+  const embed = embeds ? "embed:url=>call('embed',{url:String(url??'')})," : frames === 'no' ? 'embed:undefined,' : '';
+  return html.toString('utf8').replace('<head>', () => `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>${bridge({ origin, session, platform, args, state, embed, view, float }).replaceAll('</', '<\\/')}</script>${limits ? `<script>${WEBKIT_LIMITS}</script>` : ''}`);
 }
 
 /**
@@ -135,6 +140,12 @@ export const floatScript = ({ src, follows, inset = { top: 0, bottom: 0 } }) => 
   draw();
   frame.showPopover();
 })()`;
+
+/**
+ * 等一件事时，隔了 `gap` 毫秒才又看一次，算用掉多少：最多算 `every`（本来隔多久看一次）加四分之一秒。机器卡住的那一下（换页、被别的活压住）
+ * 页面和测试台一起停着，看一次能隔几秒，照实算会把等的次数一下用光。
+ */
+export const spent = (gap, every) => Math.min(gap, every + 250);
 
 /**
  * 把模块回答的响应体 `body` 交给页面的响应 `res`。`holdOver`：事件流压末尾的界线（字节），不压为 null；其余是记数和开关。

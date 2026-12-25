@@ -36,7 +36,7 @@
 
 import { create } from 'zustand';
 import type { PanelShelf, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
-import { adoptedElsewhere, adoptionBook, defaultsOf, delay, goneFrom, overtake, panelStore, ProposalPanel, sameJson, type PanelState, type ProposalFormat, type Start, type Step } from '@openartifactsai/editor-kit/proposals';
+import { adoptedElsewhere, adoptionBook, defaultsOf, delay, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, type PanelState, type ProposalFormat, type Start, type Step } from '@openartifactsai/editor-kit/proposals';
 import { canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, threadAnchor } from './comment-places.ts';
@@ -373,7 +373,8 @@ export class OpenPanel extends ProposalPanel<Adoption> {
       for (const inputs of probesOf(this.proposal)) {
         // The person's own moves come first: the sandbox works on one setting at a time.
         if (this.closed || this.running) break;
-        const effect = await capability.compute(id, { ...defaultsOf(this.proposal), ...inputs }, start.artifact, { settle });
+        const { adopted, measured } = this.state;
+        const effect = await capability.compute(id, { ...restOf(this.proposal, adopted, measured), ...inputs }, start.artifact, { settle });
         for (const path of Object.keys(overNow(effect.changes, start, artifact))) this.touched.add(path);
       }
     } catch {
@@ -562,9 +563,17 @@ function pauseView(): void {
   moved.to = useCamera.getState().camera;
 }
 
+/** Whether the view is to stay where it is when a panel closes (an old version is being opened); told by the chrome's side. */
+let stays: () => boolean = () => false;
+export function setStay(next: () => boolean): void {
+  stays = next;
+}
+
 /** The panel closed: the view goes back to where it was, unless the person moved it meanwhile. */
 export function giveRoomBack(): void {
-  const back = viewBefore();
+  // Coda Artifacts: an old version is seen where the person stood when asking for it, not back where the panel found them.
+  if (stays()) pauseView();
+  const back = stays() ? null : viewBefore();
   moved = null;
   if (back) glideCamera(back);
 }
@@ -600,6 +609,7 @@ export function startProposals(): () => void {
   capability = maybeSession()?.proposals ?? null;
   const host = capability;
   if (!host) return () => {};
+  const revoke = (): void => watchRevoked({ format: boardFormat({}), store, host: () => capability }, useProposals.getState().proposals);
   const read = (): void => {
     const { proposals: before, panels: kept } = useProposals.getState();
     const proposals = host.list();
@@ -613,10 +623,16 @@ export function startProposals(): () => void {
     overtake(book);
     // The change of an adoption still unanswered may be on the board by now: an undo is for it.
     syncForProposals()?.recheck();
+    revoke();
   };
   const stop = host.onChange(read);
+  // Undone or redone: told by the board alone.
+  const stopBoard = useBoard.subscribe((state, previous) => {
+    if (state.board.content !== previous.board.content) revoke();
+  });
   read();
   return () => {
+    stopBoard();
     stop();
     setOpen(null);
     capability = null;

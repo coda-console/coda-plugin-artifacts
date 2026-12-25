@@ -118,7 +118,7 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
     const abort = new AbortController();
     const events = [];
     const { unsent, told, coda } = client.page();
-    unsent.opened(id, { session: 's1', path: 'feel.tune' });
+    unsent.opened(id, 's1');
     const parts = await connectFile({ unsent, limits, id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
     const caps = Object.fromEntries(tune.capabilities.map((name) => [name, parts[name].capability]));
     const panels = tunePanels(caps.proposals, caps.params);

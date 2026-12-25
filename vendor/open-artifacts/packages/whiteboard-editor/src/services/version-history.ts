@@ -8,7 +8,7 @@
 import { toast } from '@openartifactsai/ui';
 import type { HistoryCapability } from '@openartifactsai/runtime';
 import { cancelBoardGesture } from '../canvas/surface.ts';
-import { flushEmbedStates } from '../elements/HtmlView.tsx';
+import { flushEmbedStates } from '../elements/embed-state.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';

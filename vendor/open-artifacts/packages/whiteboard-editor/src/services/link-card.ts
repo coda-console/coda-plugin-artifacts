@@ -1,11 +1,11 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board links: opening them and their hover card.
  *
  * - A click on a link (`[data-wb-link]`: a link in text, a link card, a
  *   linked picture's corner) opens it after {@link LINK_OPEN_DELAY_MS}
- *   (a link to an element of this board takes the view there instead of
- *   opening a tab)
+ *   (a link to an element of this board takes the view there; a web link
+ *   opens in the system's browser)
  *   unless a double click follows; Mod-click, a click on an open arrow
  *   (`[data-wb-opens]`) and a viewer's click open at once. A link the
  *   board does not open shows its card instead.
@@ -18,9 +18,10 @@
  *   window gets focus back.
  */
 
-import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
-import { writeClipboardText } from '@openartifactsai/editor-kit';
-import { boardLinkElement, boardLinkTarget, elementPageUrl, openBoardLink } from '../elements/links.ts';
+import { elementAnchor, elementAnchorId, isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { toast } from '@openartifactsai/ui';
+import { followHref, linkFolder, LINK_OPEN_FAILED_TITLE, LINK_PLACE_MISSING_MESSAGE, writeClipboardText } from '@openartifactsai/editor-kit';
+import { boardLinkElement, boardLinkTarget } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
 import {
   LINK_CARD_COOLDOWN_MS,
@@ -95,6 +96,37 @@ function pointerTaken(): boolean {
 /* Opening                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/** Hands a link that leaves the board to the host (the web's browser, Coda, another file). */
+function follow(target: string): void {
+  const links = maybeSession()?.links;
+  followHref(target, { links, dir: linkFolder(links), say, here: goToFragment });
+}
+
+// `toast.add` 不能在载入时取：点的时候再问。
+const say = (message: { title: string; description?: string }): void => void toast.add(message);
+
+/** 网页卡片里点的链接：页面是别人写的，只认网页地址，不让它指到工作目录里的文件或 Coda 里的东西。 */
+export function openInBrowser(url: string): void {
+  if (!/^https?:\/\//i.test(url)) return say({ title: LINK_OPEN_FAILED_TITLE, description: '这里打不开这个地址。' });
+  follow(url);
+}
+
+/** 批注里的链接：相对路径从工作目录根算起。 */
+export function followFromComment(href: string): void {
+  followHref(href, { links: maybeSession()?.links, dir: '', say, here: goToFragment });
+}
+
+/**
+ * Goes to the place on this board a link names (`#` onwards): an element (`element=<id>`). Says so when it is gone, or
+ * when the board has no such kind of place. Used for links into this board and for the place the page was opened at.
+ */
+export function goToFragment(fragment: string): void {
+  const id = elementAnchorId(`#${fragment}`);
+  if (id !== undefined && goToElement(id)) return;
+  announce(LINK_PLACE_MISSING_MESSAGE);
+  notify(LINK_PLACE_MISSING_MESSAGE);
+}
+
 let pendingOpen: ReturnType<typeof setTimeout> | undefined;
 let lastOpen: { url: string; at: number } | null = null;
 let lastOpenedAt: number | null = null;
@@ -157,7 +189,7 @@ function followElementLink(id: ElementId): boolean {
 /**
  * Opens a board link, at most once for one click (a ghost click opens
  * nothing more): a link to an element of this board takes the view there,
- * any other opens in a new tab. `resume` is the text being typed it was
+ * any other goes to the host (`follow`). `resume` is the text being typed it was
  * opened from. Returns `false` for a link the board does not open.
  */
 export function openLink(href: string, resume?: TextEditTarget | null): boolean {
@@ -168,7 +200,7 @@ export function openLink(href: string, resume?: TextEditTarget | null): boolean 
   cancelPendingLinkOpen();
   if (openedJustNow(target)) return true;
   hideLinkCard();
-  openBoardLink(target);
+  follow(target);
   if (resume) resumeTypingOnReturn(resume);
   return true;
 }
@@ -297,18 +329,12 @@ export function tabOutOfLinkCard(from: Element, backwards: boolean): boolean {
   return true;
 }
 
-/** Copies `text` (or, in the Shell, has the Shell copy the link it gives out to element `id`); says so, or that it failed. */
-async function copyLink(text: string, element: ElementId | undefined, toast: boolean): Promise<boolean> {
-  const shell = maybeSession()?.shell;
+/** Copies `text`; says so (with a toast when `toasted`), or that it failed. */
+async function copyLink(text: string, toasted: boolean): Promise<boolean> {
   try {
-    if (element !== undefined && shell?.artifactId) {
-      // The Shell copies the link it gives out for this board (an invite link when it is shared) and says so.
-      shell.copyElementLink(element);
-      return true;
-    }
-    await writeClipboardText(text, shell);
+    await writeClipboardText(text, maybeSession()?.shell);
     announce(LINK_COPIED_MESSAGE);
-    if (toast) notify(LINK_COPIED_MESSAGE);
+    if (toasted) notify(LINK_COPIED_MESSAGE);
     return true;
   } catch {
     announce(LINK_COPY_FAILED_MESSAGE);
@@ -321,12 +347,12 @@ async function copyLink(text: string, element: ElementId | undefined, toast: boo
 export async function copyLinkAddress(): Promise<boolean> {
   const card = useLinkCard.getState().card;
   if (card === null) return false;
-  return copyLink(card.element !== undefined ? elementPageUrl(card.element) : card.href, card.element, false);
+  return copyLink(card.element !== undefined ? elementAnchor(card.element) : card.href, false);
 }
 
-/** Copies a link that opens this board at element `id` (Copy link to item). Resolves to whether it copied. */
+/** Copies a link to element `id` of this board, to paste on the board (Copy link to item). Resolves to whether it copied. */
 export async function copyElementLink(id: ElementId): Promise<boolean> {
-  return copyLink(elementPageUrl(id), id, true);
+  return copyLink(elementAnchor(id), true);
 }
 
 /** Opens the card's link (focus goes back to the text it was typed in, if any). */
