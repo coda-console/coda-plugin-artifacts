@@ -514,12 +514,11 @@ export const mountChrome: MountChrome = (options) => {
 
   // ---- 收起 ----
   const urgent = (): boolean => { const p = file.get().problem; return p !== undefined && !p.standing; };
-  /** 底边里有正用着的工具（拿着笔）：收着时这一条也不走。 */
-  /** 底边里有正用着的工具。iPhone 上单独一颗的只看它自己。 */
+  /** 底边里有正拿着的工具（`tool` 的亮着）：收着时这一条也不走。iPhone 上单独一颗的只看它自己。 */
   const busy = (): boolean => {
     if (!bottom) return false;
-    if (touch && bottom.phone !== 'add') return bottom.phone.on === true;
-    return bottom.groups.flat().some((item) => item.kind !== 'choice' && item.on === true);
+    const items = touch && bottom.phone !== 'add' ? [bottom.phone] : bottom.groups.flat();
+    return items.some((item) => item.kind !== 'choice' && item.tool === true && item.on === true);
   };
   const tuckNow = (): TuckView => tuckView(tucking, { urgent: urgent(), plain: barMode() === 'bar', busy: busy() });
   /** Mac 底边那一条现在让开了：停下面的一块落到最底下。 */
@@ -543,7 +542,7 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
+    if (counts && readyAt === null && blocks.has('comments') && counts.comments.ready !== false) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
       seenCounts = baseline(seenCounts, current, off, readyAt !== null && now() - readyAt >= SETTLE_MS);

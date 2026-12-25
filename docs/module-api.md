@@ -1675,7 +1675,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `typing()` 可选 | 正打字的那一行、那一格，那句话不压它 |
 | `vertical` 可选 | 上下排的内容：看不见的只分上下，那句话先往下贴 |
 
-内容动了、`hidden()` 变了都叫 `moved()`。Esc 由编辑器自己的次序决定，轮到没有别的可退时叫 `dismiss()`，回答收掉了没有。被改到的那一处由模块收，编辑器不判断。
+内容动了、`hidden()` 变了都叫 `moved()`。Esc 由编辑器自己的次序决定，轮到没有别的可退时叫 `dismiss()`，回答收掉了没有（一处都认不出、什么也没画时不收，回答没有）。被改到的那一处由模块收，编辑器不判断。
 
 **三、模块一侧**：格式适配器交 `focusForAgent({ seeing, selected }, documents)`，把上面两样换成助手看得懂的话（白板的元素摘要、文档的行号和标题）；内容一律从模块自己的文档里取，不信页面报来的字。指的那几处用批注、提议已有的 `anchorFor`、`anchorPaths`、`anchorTouched`，不另交。
 

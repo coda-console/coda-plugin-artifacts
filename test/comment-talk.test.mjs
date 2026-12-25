@@ -121,6 +121,35 @@ async function page(host, drafts) {
 }
 const words = (comments) => Object.fromEntries(comments.store.getState().drafts.map((one) => [one.anchor.place, one.text]));
 
+test('清单到手没有另外说：没回来、没取到都不算，之后补来的那一次才算', async () => {
+  const host = fakeHost();
+  host.thread('a/0', AGENT, '早就答过了');
+  const real = host.capability.list;
+  let arrive;
+  host.capability.list = () => new Promise((resolve, reject) => (arrive = { resolve: () => resolve(real()), reject }));
+  const seen = async (finish) => {
+    const comments = createComments({ parse: () => WHOLE, serialize: () => '', label: () => '', canComment: () => true, canSendToAgent: () => false });
+    const states = [];
+    const note = () => {
+      const { available, listed, threads } = comments.store.getState();
+      states.push([available, listed, threads.length].join());
+    };
+    note();
+    comments.store.subscribe(note);
+    const started = comments.start(host.capability);
+    await settled();
+    note();
+    finish();
+    await started;
+    note();
+    host.heard();
+    note();
+    return [...new Set(states)];
+  };
+  assert.deepEqual(await seen(() => arrive.resolve()), ['false,false,0', 'true,false,0', 'true,true,1']);
+  assert.deepEqual(await seen(() => arrive.reject(new Error('没连上'))), ['false,false,0', 'true,false,0', 'true,true,1']);
+});
+
 test('写到一半的话按处记着：收掉、开别的、切批注模式、整份的框、同一处再开、刷新页面都还在', async () => {
   const host = fakeHost();
   const other = host.thread('z/0', AGENT, '看过了');

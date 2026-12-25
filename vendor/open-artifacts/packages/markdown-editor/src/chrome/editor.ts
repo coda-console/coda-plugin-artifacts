@@ -31,7 +31,7 @@ export interface Desk {
 }
 
 export interface DocEditor {
-  comments: Watched<{ available: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean }> & { toggle(open?: boolean): void; latest(): boolean; hide(hidden: boolean): void };
+  comments: Watched<{ available: boolean; ready: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean }> & { toggle(open?: boolean): void; latest(): boolean; hide(hidden: boolean): void };
   versions: DocViewer;
   desk: Desk;
 }

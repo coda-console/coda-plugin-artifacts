@@ -160,6 +160,8 @@ export interface CommentsAdapter<A> {
 /** The comments store. */
 export interface CommentsState<A> {
   available: boolean;
+  /** Coda Artifacts: the stored list has arrived. Until then (also when it could not be read) an empty `threads` says nothing. */
+  listed: boolean;
   threads: CommentThread[];
   /** Comment mode: presses on the surface start threads. */
   on: boolean;
@@ -464,6 +466,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
 
   const store = create<CommentsState<A>>()((set, get) => ({
     available: false,
+    listed: false,
     threads: [],
     on: false,
     listOpen: false,
@@ -642,7 +645,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           }),
         );
       }
-      store.setState({ available: true });
+      store.setState({ available: true, listed: false });
       /** Follows one of the host's other capabilities, when the page has it. */
       const along = <N extends 'proposals' | 'recipients'>(name: N, follow: (other: N extends 'proposals' ? ProposalsCapability : RecipientsCapability) => () => void): void => {
         void useCapability(name).then(
@@ -673,7 +676,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       try {
         const threads = await found.list();
         if (started !== generation) return;
-        keep(threads);
+        keep(threads, { listed: true });
         adapter.heard?.(threads);
       } catch {
         // The list arrives with the first change.
@@ -684,7 +687,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const still = active !== null && threads.some((t) => t.id === active);
         // The open card's thread was deleted somewhere else: say so rather than leave nothing.
         const lost = active !== null && !still && !busy.includes(`delete:${active}`) ? shown.find((t) => t.id === active) : undefined;
-        keep(threads, { active: still ? active : null, ...(lost ? { gone: lost } : {}) });
+        keep(threads, { listed: true, active: still ? active : null, ...(lost ? { gone: lost } : {}) });
         adapter.heard?.(threads);
       });
       const handout = found.handout;

@@ -28,7 +28,7 @@ function watched<S>(state: () => S): Watched<S> & { tell(): void } {
 }
 
 const comments = {
-  ...watched(() => current?.remarks() ?? { available: false, open: false, count: 0, replies: 0, hidden: false, marked: false }),
+  ...watched(() => current?.remarks() ?? { available: false, ready: false, open: false, count: 0, replies: 0, hidden: false, marked: false }),
   toggle: (open?: boolean): void => current?.toggleRemarks(open),
   latest: (): boolean => current?.showLatestReply() ?? false,
   hide: (hidden: boolean): void => current?.hideMarks(hidden),

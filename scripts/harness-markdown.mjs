@@ -4549,6 +4549,8 @@ checks.unshift(...docChromeChecks({
   touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }),
   hover: (x, y) => frame.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
   offline: (on) => { net.offline = on; if (on) for (const stream of net.streams) stream.destroy(); },
+  reply: (file, thread, words) => artifact('reply', { file, thread, text: words }),
+  slowComments: (on) => { if (on) hold('/comments'); else net.held?.release(); },
   shot,
 }).map(([id, title, run]) => ({ id, title, run })));
 

@@ -39,7 +39,7 @@ export interface PointSurface {
 export interface Pointed {
   /** 画面动了（滚、缩放、内容变了、开始打字）。可以每帧调。 */
   moved(): void;
-  /** Esc 轮到它了：收掉，回答有没有。 */
+  /** Esc 轮到它了：收掉，回答有没有。一处都认不出、画面上什么也没有的不收，回答没有。 */
   dismiss(): boolean;
   stop(): void;
 }
@@ -116,7 +116,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   say.className = 'ca-point-say';
   say.setAttribute('role', 'status');
   let point: ReturnType<FocusCapability['point']> = null;
-  let drawn = false; // 现在画着没有
+  let drawn = false; // 该画着没有：一处都认不出时也是真，等位置出来
   let loose = false; // 圈和那句话自己跟着内容滚
   let rings: HTMLElement[] = [];
   let chips = new Map<Side, HTMLButtonElement>();
@@ -130,6 +130,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     if (node.style.transform !== next) node.style.transform = next;
   };
   const boxes = (): (Rect | null)[] => point!.spots.map((spot, n) => surface.box(spot, n));
+  /** 画面上真有它：圈、那句话，或边上那一条。 */
+  const lit = (): boolean => drawn && point !== null && boxes().some((box) => box !== null);
   const follow = (all: readonly (Rect | null)[], origin: Rect): void => {
     rings.forEach((ring, n) => {
       const box = all[n];
@@ -276,8 +278,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   };
 
   const dismiss = (): boolean => {
-    if (!drawn || !point) return false;
-    focus.clear(point.id);
+    if (!lit()) return false;
+    focus.clear(point!.id);
     return true;
   };
 
