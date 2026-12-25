@@ -52,7 +52,8 @@ test('读、改、报结果、看版本：和文档一样的工具，按路径�
   const letter = env.mock.told.at(-1).message ?? JSON.stringify(env.mock.told.at(-1));
   assert.match(letter, /锚点：第 16 行 `<a class=\\?"cta\\?" href=\\?"#buy\\?">`「立即购买」/);
   assert.match(letter, /要改网页：先用 \S*text_read 读/);
-  assert.doesNotMatch(letter, /面板/);
+  // 没说想自己调的批注，只带一句网页能给面板，不催。
+  assert.doesNotMatch(letter, /人想要一块能自己调的面板/);
   const read = await env.read();
   assert.deepEqual([read.totalLines, read.eol, read.text.split('\n')[15]], [16, 'lf', '16\t<a class="cta" href="#buy">立即购买</a>']);
   const done = await env.write({ item: thread.id, edits: [{ old: '立即购买', new: '马上开通' }] });
@@ -135,12 +136,35 @@ test('锚点提示：人改了别处不提，改到这个元素里才提', async
   assert.equal((await env.artifact('thread', { thread: thread.id })).anchorNotice.total, 1);
 });
 
-test('还没有画面：「全部文件」、最近打开的都不列网页，面板不收；白板的工具不收它', async (t) => {
+test('面板：at 是页面里恰好出现一次的一小段原文；对不上、写错的当场退回，什么都不记', async (t) => {
+  const env = await start(t);
+  const panel = { title: '字号', controls: [{ id: 'size', label: '字号', kind: 'slider', min: 12, max: 40, value: 16 }], compute: `function (inputs, artifact, kit) { return []; }` };
+  const nothing = async () => assert.deepEqual((await env.comments.list(env.id)).threads, []);
+  await assert.rejects(env.artifact('propose', { ...panel, at: '没有这几个字' }), { code: 'not_found' });
+  await assert.rejects(env.artifact('propose', { ...panel, at: '了解' }), (error) => /出现/.test(error.message));
+  await assert.rejects(env.artifact('propose', { ...panel, at: '立即购买', compute: 'function (' }), (error) => /compute/.test(error.message) && /技能 html 的 references\/tweak-panel\.md/.test(error.message));
+  await nothing();
+  const made = await env.artifact('propose', { ...panel, at: '立即购买', say: '拖一下看看' });
+  assert.ok(made.proposal && made.thread);
+  const [thread] = (await env.comments.list(env.id)).threads;
+  assert.equal(thread.id, made.thread);
+  assert.equal(await readFile(env.file, 'utf8'), PAGE);
+});
+
+test('人想要面板的批注：来信里带上网页面板怎么给', async (t) => {
+  const env = await start(t);
+  const at = anchorOf(PAGE, pageOf(PAGE).byTag.get('a')[0].n);
+  const thread = await env.comments.create(env.id, { anchor: '', label: 'a', location: at, text: '我想自己调', wants: 'panel', session: 's1' });
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.match(env.mock.told.at(-1).text, /人想要一块能自己调的面板/);
+  assert.match(env.mock.told.at(-1).text, /kit 改样式（写法见技能 html 的 references\/tweak-panel\.md）/);
+});
+
+test('还没有画面：「全部文件」、最近打开的都不列网页；白板的工具不收它', async (t) => {
   const env = await start(t);
   await writeFile(join(env.workspace, 'a.md'), '# 一\n');
   assert.deepEqual((await listFiles(env.workspace)).files.map((one) => one.path), ['a.md', 'board.board.json']);
   assert.deepEqual(await recentFiles(env.state, await realpath(env.workspace)), []);
-  await assert.rejects(env.artifact('propose', { at: '立即购买', title: '字号', inputs: [], compute: '() => ({})' }), (error) => /不支持可调的面板/.test(error.message) || error.code === 'invalid');
   await assert.rejects(env.mock.invoke('coda-artifacts/board@1', 'read', { file: NAME }, 's1'), { code: 'not_board' });
   await assert.rejects(env.mock.invoke(TEXT_KIND, 'read', { file: 'a.txt' }, 's1'), (error) => error.code === 'not_board' && /只能打开 \.md、\.html、\.htm 文件/.test(error.message));
   assert.equal(await readFile(env.file, 'utf8'), PAGE);

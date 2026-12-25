@@ -418,3 +418,26 @@ test('在隔离运行里跑：默认取值零改动，改动过得了核对，�
   const [write] = checkWrites(result.writes);
   assert.ok(write.patch.text.includes('--g:16px') && write.patch.text.includes('margin:8px') && write.patch.text.includes('line-height:2'));
 });
+
+// ---- 量现状 ----
+
+test('value() 和 number()：现在生效的值，var() 解开；认不出的回答 null', () => {
+  const kit = kitOf(style([
+    ':root { --accent: #3b6cf6; --gap: 12px; --loop: var(--loop) }',
+    '.a { padding: var(--gap) 4px; margin: 8px; margin: 16px /* 后写的赢 */; color: var(--missing, red) }',
+    '.b { font: 600 15px/1.4 system-ui; width: 50%; height: 2rem; top: var(--loop); order: 3 }',
+    '@media (max-width: 600px) { .a { padding: 2px } }',
+  ].join('\n')) + '<p style="gap: 7px">');
+  assert.equal(kit.value(':root', '--accent'), '#3b6cf6');
+  assert.equal(kit.value('.a', 'padding'), '12px 4px');
+  assert.equal(kit.number('.a', 'padding'), 12);
+  assert.equal(kit.number('.a', 'margin'), 16);
+  assert.equal(kit.value('.a', 'color'), 'red');
+  assert.equal(kit.number('.a', 'padding', { at: '@media (max-width: 600px)' }), 2);
+  assert.equal(kit.number('.b', 'font-size'), 15);
+  assert.equal(kit.number('.b', 'line-height'), 1.4);
+  assert.equal(kit.number('.b', 'order'), 3);
+  // 不是像素或无单位的数、绕圈的变量、没有这条、没有这条规则。
+  for (const [selector, prop] of [['.b', 'width'], ['.b', 'height'], ['.b', 'top'], ['.b', 'left'], ['.c', 'margin']]) assert.equal(kit.number(selector, prop), null, `${selector} ${prop}`);
+  assert.equal(kit.value('.b', 'top'), null);
+});

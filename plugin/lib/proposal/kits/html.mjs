@@ -1225,6 +1225,61 @@ export function htmlKit(artifact, inherited) {
   /** 现在的全文。 */
   const text = () => now;
 
+  // ---- 量现状（给 start 用）----
+
+  // var() 换成它的定义：不带 @ 的 :root、html 里那一份优先；认不出、绕了圈的回答 null。
+  const unvar = (value, seen = new Set()) => {
+    const tokens = lex(value);
+    let out = '';
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token.type !== 'function' || token.word !== 'var') {
+        out += token.text;
+        continue;
+      }
+      const end = closing(tokens, i);
+      const inside = tokens.slice(i + 1, end);
+      const name = meaningful(inside)[0]?.text;
+      const comma = inside.findIndex((one) => one.char === ',');
+      const found = definitions().get(name) ?? [];
+      const top = winner(found.filter((decl) => decl.rule.attr === null && decl.rule.at.length === 0 && decl.rule.path.length === 1 && list(decl.rule.path[0]).some((one) => one === ':root' || one === 'html'))) ?? winner(found);
+      const next = top ? top.value : comma < 0 ? null : inside.slice(comma + 1).map((one) => one.text).join('').trim();
+      if (next === null || seen.has(name)) return null;
+      const deeper = unvar(next, new Set([...seen, name]));
+      if (deeper === null) return null;
+      out += deeper;
+      i = end;
+    }
+    return out;
+  };
+  /** 现在这条声明的值（var() 换成定义），没有、认不出回答 null。规则和 `set` 认的一样；字号、行距写在 font 简写里的也认。 */
+  const value = (selector, prop, options = {}) => {
+    const unknown = Object.keys(options).filter((key) => key !== 'at');
+    if (unknown.length > 0) throw new Error(`不认识的选项 ${unknown.join('、')}`);
+    const name = String(prop).startsWith('--') ? prop : String(prop).toLowerCase();
+    const path = pathOf(selector);
+    const context = atOf(options.at) ?? [];
+    const all = styleRules().filter((rule) => samePath(rule.path, path) && samePath(rule.at, context)).flatMap((rule) => rule.decls);
+    const best = winner(all.filter((one) => one.name === name || covering(one.name, name)));
+    if (!best) return null;
+    let found = best.value;
+    if (best.name !== name) {
+      if (best.name !== 'font' || (name !== 'font-size' && name !== 'line-height')) return null;
+      const tokens = lex(best.value);
+      const part = fontParts(tokens)[name === 'font-size' ? 'size' : 'leading'];
+      if (!part) return null;
+      found = tokens.slice(part.from, part.to).map((one) => one.text).join('');
+    }
+    const out = unvar(found);
+    return out === null ? null : out.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '').trim() || null;
+  };
+  /** `value` 里的第一个数：只认 px 和不带单位的，别的回答 null（换算不出来，控件别动它）。 */
+  const number = (selector, prop, options) => {
+    const found = value(selector, prop, options);
+    const first = found === null ? undefined : meaningful(lex(found))[0];
+    return first?.type === 'number' && (first.unit === '' || first.unit.toLowerCase() === 'px') ? Number(first.number) : null;
+  };
+
   // ---- set ----
 
   const PROPERTY = /^(?:--[^\s:;{}()"'\\/<>&]+|-?[A-Za-z][\w-]*)$/;
@@ -1413,5 +1468,5 @@ export function htmlKit(artifact, inherited) {
   // 装入那一次时限宽（2 秒），拖动时每次只有 250 毫秒：能先做的在这里做掉。
   if (!inherited) for (const rule of table().rules) for (const decl of rule.decls) decl.colors = colorsIn(decl);
 
-  return { text, vars, rules, set, scale, leading, recolor, contrast, readable, legible, replace, wording, merge, after, ladder, clamp, settle };
+  return { text, vars, rules, value, number, set, scale, leading, recolor, contrast, readable, legible, replace, wording, merge, after, ladder, clamp, settle };
 }

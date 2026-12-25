@@ -1,13 +1,14 @@
 // 网页（.html、.htm）的格式适配器（接口见 formats/index.mjs）。整份文字的那些做法在 text-file.mjs，这里只有网页自己的：标题怎么认、批注怎么锚在元素上。
-// 给了路径才打得开：没有 home（不进「全部文件」）、没有 kit（不收面板）。
+// 给了路径才打得开：没有 home（不进「全部文件」）。可调面板的现成算法是 proposal/kits/html.mjs，页面里（view/host/formats/html.mjs）跑的是同一份。
 //
 // 批注的 location：{ text, element, view? }，见 html/anchor.mjs；只有 text 的（选中的地方不在任何元素里）和文档一样，按一段文字算；指着整页、源码里又没有写 <body> 的是 { whole, view? }。
 import { flat, headings, lineOf, pageOf } from '../html/page.mjs';
 import { anchorAround, findAnchor, followAnchor, isElementAnchor } from '../html/anchor.mjs';
 import { heavy } from '../html/folds.mjs';
+import { htmlKit } from '../proposal/kits/html.mjs';
 import { BufferError } from '../errors.mjs';
 import { isPageTag, kindOf, quoted, sectionOf } from '../html/say.mjs';
-import { TEXT_KIND } from '../protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor } from '../text/anchor.mjs';
 import { FOLDED, folded, foldsOf } from '../folds.mjs';
 import { oneLine } from '../text.mjs';
@@ -87,6 +88,9 @@ export const htmlFormat = Object.freeze({
   extensions: ['.html', '.htm'],
   labels: { file: FILE, entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...plain,
+  kit: htmlKit,
+  panelGuide: '写法见技能 html 的 references/tweak-panel.md',
+  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 改样式（写法见技能 html 的 references/tweak-panel.md）。`,
   splitText: true,
   folds: heavy,
   versionForAgent(documents, how) {

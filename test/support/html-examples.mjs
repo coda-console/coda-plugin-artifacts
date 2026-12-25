@@ -27,38 +27,42 @@ export const LANDING = `<!doctype html>
 
 export const SPACE = {
   title: '页面松紧',
-  controls: [{ id: 'air', kind: 'slider', label: '松紧', ends: ['紧凑', '疏朗'], min: 0.7, max: 1.6, step: 0.05, value: 1 }],
+  controls: [{ id: 'air', kind: 'slider', label: '松紧', ends: ['紧凑', '疏朗'], min: 14, max: 32, step: 1, value: 20 }],
   compute: `function (inputs, artifact, kit) {
+  const now = kit.number('.card', 'padding'); // 刻度是卡片内边距的像素数：全页按它缩放
+  if (now === null) return [];
   return kit.merge(
-    kit.scale(['padding', 'margin', 'gap'], inputs.air),
-    kit.leading(1 + (inputs.air - 1) * 0.6), // 行距跟着动，动得少一点
+    kit.scale(['padding', 'margin', 'gap'], inputs.air / now),
+    kit.leading((inputs.air / now) ** 0.6), // 行距跟着动，动得少一点
   );
 }`,
-  presets: [{ label: '紧凑', inputs: { air: 0.8 } }, { label: '疏朗', inputs: { air: 1.35 } }],
+  start: `function (artifact, kit) { return { air: kit.number('.card', 'padding') }; }`,
+  presets: [{ label: '紧凑', inputs: { air: 16 } }, { label: '疏朗', inputs: { air: 27 } }],
 };
 
 export const LIVELY = {
   title: '活泼一点',
   controls: [
     { id: 'mood', kind: 'slider', label: '活泼', ends: ['现在', '很活泼'], min: 0, max: 1, step: 0.05, value: 0 },
-    { id: 'voice', kind: 'choice', label: '说法', value: 'now', options: [{ value: 'now', label: '现在的' }, { value: 'casual', label: '口语' }, { value: 'playful', label: '俏皮' }] },
+    { id: 'voice', kind: 'choice', label: '说法', value: 'plain', options: [{ value: 'plain', label: '平实' }, { value: 'casual', label: '口语' }, { value: 'playful', label: '俏皮' }] },
     { id: 'pill', kind: 'toggle', label: '胶囊按钮', value: false },
   ],
   compute: `function (inputs, artifact, kit) {
   const m = inputs.mood;
   const look = kit.merge(
-    // 更鲜艳、亮一点，色相不动。m 是 0 时算出来和原来一样，什么都不写。
-    kit.recolor((c) => ({ h: c.h, s: c.s + (1 - c.s) * m, l: c.l + 0.06 * m })),
+    // 更鲜艳，色相和明暗不动。m 是 0 时算出来和原来一样，什么都不写。
+    kit.recolor((c) => ({ h: c.h, s: c.s + (1 - c.s) * m, l: c.l })),
     kit.scale(['border-radius'], 1 + 1.5 * m),
     kit.scale(['font-size'], 1 + 0.2 * m, { in: ['h1', 'h2'] }),
-    inputs.voice === 'now' ? [] : kit.wording([ // 语气算不出来，几档的话预先写好
-      { now: '三分钟装好', casual: '三分钟就能装好', playful: '泡杯茶的工夫就装好啦' },
-      { now: '下载之后按提示操作即可。', casual: '下载完跟着提示点就行。', playful: '下载，然后一路点「好」。' },
-    ], inputs.voice),
+    kit.wording([ // 语气算不出来，几档的话预先写好；被人改过的那句跳过
+      { plain: '三分钟装好', casual: '三分钟就能装好', playful: '泡杯茶的工夫就装好啦' },
+      { plain: '下载之后按提示操作即可。', casual: '下载完跟着提示点就行。', playful: '下载，然后一路点「好」。' },
+    ], inputs.voice, { skip: true }),
   );
   // 胶囊要盖过上面缩出来的圆角：接在改完的样子上设。
-  return inputs.pill ? kit.after(look).set('.btn', 'border-radius', '999px') : look;
+  return kit.after(look).set('.btn', 'border-radius', inputs.pill ? '999px' : 'var(--radius)');
 }`,
+  start: `function (artifact, kit) { const has = (words) => kit.text().includes(words); return { voice: has('泡杯茶') ? 'playful' : has('就能装好') ? 'casual' : 'plain', pill: kit.value('.btn', 'border-radius') === '999px' }; }`,
 };
 
 export const ACCENT = {
@@ -69,14 +73,16 @@ export const ACCENT = {
     { id: 'size', kind: 'slider', label: '卡片字号', min: 13, max: 20, step: 0.5, unit: 'px', value: 15 },
   ],
   compute: `function (inputs, artifact, kit) {
-  const kept = inputs.accent === '#3b6cf6';
+  const now = kit.value(':root', '--accent');
+  const recolored = now !== null && inputs.accent !== now;
   const changes = kit.merge(
     // from 一给，和它同一色系的浅底、阴影跟着换；只想动变量就写 kit.set(':root', '--accent', …)。
-    kept ? [] : kit.recolor(inputs.accent, { from: '#3b6cf6' }),
-    inputs.radius === 8 ? [] : kit.set(':root', '--radius', inputs.radius + 'px'),
-    inputs.size === 15 ? [] : kit.set('.card', 'font-size', inputs.size + 'px'),
+    recolored ? kit.recolor(inputs.accent, { from: now }) : [],
+    kit.set(':root', '--radius', inputs.radius + 'px'), // 和现状一样就什么都不写
+    kit.set('.card', 'font-size', inputs.size + 'px'),
   );
   // 换成浅的主色后，按钮上的白字看不清：压到对比度不低于 4.5。
-  return kept ? changes : kit.after(changes).legible('.btn');
+  return recolored ? kit.after(changes).legible('.btn') : changes;
 }`,
+  start: `function (artifact, kit) { return { accent: kit.value(':root', '--accent'), radius: kit.number(':root', '--radius'), size: kit.number('.card', 'font-size') }; }`,
 };
