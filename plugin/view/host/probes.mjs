@@ -222,7 +222,7 @@ async function indexedDBProbe() {
         indexedDB.deleteDatabase('coda-artifacts-probe');
         resolve('可以');
       };
-      request.onerror = () => resolve(describe(request.error));
+      request.onerror = () => resolve(forReport(request.error));
     });
   } catch (error) {
     return forReport(error);
