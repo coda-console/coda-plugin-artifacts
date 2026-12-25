@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 项目检查（加入挂点 check）：开发流程每一块审查前、PR 评审前对一个提交跑一遍，没通过就让调用它的运行失败。
-     依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、测试台默认跑法、测试台 iPhone 尺寸跑法（--ios）、文档测试台、「全部文件」这一页的测试台。每步各自检出这个提交。
+     依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、测试台默认跑法、测试台 iPhone 尺寸跑法（--ios）、文档测试台、网页测试台、「全部文件」这一页的测试台。每步各自检出这个提交。
      单测每条用例最多三分钟（自己写了时限的照自己的），到了就报出是哪一条；它留着没关的东西会让进程不退，所以跑完就强制退出。
      测试台要本机的 Google Chrome（/Applications 下，或环境变量 CHROME_PATH），所以测试台那几步写 coda:runsOn="darwin"。
      两次测试台共用一个浏览器数据目录（.cache/harness/chrome-profile），所以必须串行，不能并行。
@@ -47,7 +47,13 @@ fi</script>
 node scripts/harness-markdown.mjs
 node scripts/harness-markdown.mjs --ios</script>
     </scriptTask>
-    <sequenceFlow id="to-harness-files" sourceRef="harness-markdown" targetRef="harness-files" />
+    <sequenceFlow id="to-harness-html" sourceRef="harness-markdown" targetRef="harness-html" />
+    <scriptTask id="harness-html" name="网页测试台（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="30">
+      <script>set -e
+node scripts/harness-html.mjs
+node scripts/harness-html.mjs --ios</script>
+    </scriptTask>
+    <sequenceFlow id="to-harness-files" sourceRef="harness-html" targetRef="harness-files" />
     <scriptTask id="harness-files" name="「全部文件」这一页的测试台" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="5">
       <script>node scripts/harness-files.mjs</script>
     </scriptTask>

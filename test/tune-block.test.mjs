@@ -231,7 +231,9 @@ test('停在采纳过、还立着的取值上给「已采纳」；撤销以后�
 });
 
 test('算不出来、不确定写没写进去、锁着的没动：各说各的，先说要紧的', () => {
-  assert.deepEqual(body({ problem: '算太久了', news: 'x' }).note, { text: '算太久了', tone: 'problem' });
+  // 两句都有时都看得见，「刚才那次怎样了」在前。
+  assert.deepEqual(body({ problem: '算太久了', news: '没写进去' }).note, { text: '没写进去；算太久了', tone: 'problem' });
+  assert.deepEqual(body({ problem: '算太久了' }).note, { text: '算太久了', tone: 'problem' });
   assert.deepEqual(body({ unsure: 1, news: 'x' }).note, { text: '还不确定' });
   assert.deepEqual(body({ news: '内容刚变了', skipped: 2 }).note, { text: '内容刚变了；有 2 个锁着的没动' });
   assert.deepEqual(body({ dirty: true, ready: true, vague: true }).note, { text: '有几处说不准该不该跟着变，先没动' });

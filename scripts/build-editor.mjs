@@ -1,7 +1,7 @@
-// 从 vendor/open-artifacts/ 的源码构建两个编辑器：白板（输出替换 plugin/view/editor/）和文档（plugin/view/editor-markdown/）。
-// 用法：node scripts/build-editor.mjs [board|markdown]，不给就都构建（两份互不相干，同时跑）。下面的步骤每个编辑器各走一遍，差别都在 EDITORS 里；
+// 从 vendor/open-artifacts/ 的源码构建三个编辑器：白板（输出替换 plugin/view/editor/）、文档（plugin/view/editor-markdown/）和网页（plugin/view/editor-html/）。
+// 用法：node scripts/build-editor.mjs [board|markdown|html]，不给就都构建（几份互不相干，同时跑）。下面的步骤每个编辑器各走一遍，差别都在 EDITORS 里；
 // 路径以白板为例。
-// 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json（文档的是 build/markdown/，各锁各的）。
+// 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json（文档的是 build/markdown/，网页的是 build/html/，各锁各的）。
 //    vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 vendor/open-artifacts/CHANGES.md），直接构建，不打补丁。
 // 2. 安装构建依赖（npm ci --ignore-scripts，版本见 build/package-lock.json），把 @openartifactsai/* 链接到工作副本的 packages/。
 // 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，附上 OA 的 LICENSE、NOTICE 和改动清单 CHANGES.md，写 SOURCE.md。
@@ -41,6 +41,13 @@ const EDITORS = {
     extras: '第三方代码的许可原文',
     carried: '第三方包的代码，包括 Vite 注入的代码。',
     fixtures: 'test/support/codemirror',
+  },
+  html: {
+    source: 'packages/html-editor', out: 'dist/server/editors/html', cache: 'editor-build-html', build: 'build/html', view: 'editor-html',
+    about: '本目录是网页（.html）编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板、文档编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `CHANGES.md`。',
+    locked: '', like: '', again: ' html',
+    extras: '第三方代码的许可原文',
+    carried: '第三方包的代码，包括 Vite 注入的代码。',
   },
 };
 

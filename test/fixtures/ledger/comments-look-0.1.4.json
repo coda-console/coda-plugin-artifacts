@@ -1,0 +1,116 @@
+{
+  "rev": 8,
+  "threads": [
+    {
+      "id": "t-19a0d2945d14",
+      "anchor": "#wb-e3 > wx50005000:nth-of-type(1)",
+      "label": "Shape \"e3\"",
+      "location": {
+        "x": 1,
+        "y": 2,
+        "ids": [
+          "e3"
+        ]
+      },
+      "status": "open",
+      "messages": [
+        {
+          "id": "m-94d63b5e2653",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "这个按钮再深一点点",
+          "at": "2026-12-25T12:27:02.035Z",
+          "look": {
+            "version": 1,
+            "text": "字色 #ffffff：第 7 行「.btn」的「color: #fff」，改它动 3 处。"
+          },
+          "editedAt": "2026-12-25T12:27:02.138Z"
+        },
+        {
+          "id": "m-ee9c8b08c809",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "悬停时也改",
+          "at": "2026-12-25T12:27:02.036Z",
+          "look": {
+            "version": 4,
+            "text": "字色 #ffffff：第 9 行「.btn」的「color: #fff」，改它动 4 处。"
+          }
+        },
+        {
+          "id": "m-f1ea687917a2",
+          "author": {
+            "kind": "agent",
+            "name": "Agent"
+          },
+          "text": "改好了",
+          "at": "2026-12-25T12:27:02.136Z"
+        },
+        {
+          "id": "m-f2ab397e75b9",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "旧版上又说一句",
+          "at": "2026-12-25T12:27:02.137Z"
+        }
+      ],
+      "agent": {
+        "status": "replied"
+      }
+    },
+    {
+      "id": "t-0e1e90a0033e",
+      "anchor": "#wb-e4 > wx50005000:nth-of-type(1)",
+      "label": "Shape \"e4\"",
+      "location": {
+        "x": 1,
+        "y": 2,
+        "ids": [
+          "e4"
+        ]
+      },
+      "status": "open",
+      "messages": [
+        {
+          "id": "m-89cb553388a6",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "没带样子的一条",
+          "at": "2026-12-25T12:27:02.037Z"
+        }
+      ]
+    },
+    {
+      "id": "t-b0d84b5315e1",
+      "anchor": "#wb-e8 > wx50005000:nth-of-type(1)",
+      "label": "Shape \"e8\"",
+      "location": {
+        "x": 1,
+        "y": 2,
+        "ids": [
+          "e8"
+        ]
+      },
+      "status": "open",
+      "messages": [
+        {
+          "id": "m-690b4c2ef38d",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "旧版上新开一条",
+          "at": "2026-12-25T12:27:02.139Z"
+        }
+      ]
+    }
+  ]
+}

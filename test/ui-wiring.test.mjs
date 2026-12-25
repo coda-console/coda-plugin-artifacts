@@ -665,6 +665,36 @@ test('收着时换到另一份文件：那一份早就答过的不和上一份�
   p.chrome.destroy();
 });
 
+test('收着重开、调整的清单来得比批注慢：早就有的两块不算新事，之后给的才算；换到另一份文件也一样', async () => {
+  const p = tuckPage({ stored: true });
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 1600));
+  const say = (tune, comments = {}) => p.chrome.assistant({ comments: { count: 1, replies: 1, ready: true, ...comments }, tune });
+  const words = () => !p.byId('news').hidden && p.byId('news').all.find((node) => node.className === 'cc-news-text').textContent;
+  p.chrome.block('comments', { content: () => () => {} });
+  say({ count: 0, fresh: false, ready: false });
+  await slow();
+  say({ count: 0, fresh: false, ready: false });
+  say({ count: 2, fresh: true, ready: true });
+  assert.equal(words(), false, '早就有的两块');
+  await slow();
+  say({ count: 2, fresh: true, ready: true });
+  assert.equal(words(), false);
+  say({ count: 3, fresh: true, ready: true });
+  assert.equal(words(), '助手给了一块新的调整');
+  // 换了一份：批注先到，调整后到。
+  say({ count: 0, fresh: false, ready: false }, { count: 0, replies: 0, ready: false });
+  say({ count: 0, fresh: false, ready: false }, { count: 4, replies: 4 });
+  await slow();
+  say({ count: 0, fresh: false, ready: false }, { count: 4, replies: 4 });
+  say({ count: 5, fresh: true, ready: true }, { count: 4, replies: 4 });
+  assert.equal(words(), false, '另一份早就有的');
+  await slow();
+  say({ count: 5, fresh: true, ready: true }, { count: 4, replies: 4 });
+  say({ count: 5, fresh: true, ready: true }, { count: 5, replies: 5 });
+  assert.equal(words(), '助手回了一句');
+  p.chrome.destroy();
+});
+
 test('收着时来了新东西：细条变成一句，点它整套回来；过一会儿缩回细条带个点', async () => {
   const p = tuckPage({ stored: true });
   p.chrome.block('comments', { content: () => () => {} });

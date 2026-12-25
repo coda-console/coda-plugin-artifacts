@@ -39,6 +39,8 @@ export interface PointSurface {
 export interface Pointed {
   /** 画面动了（滚、缩放、内容变了、开始打字）。可以每帧调。 */
   moved(): void;
+  /** 点了一下内容，页面坐标：不在指着的那几样上就收掉。内容在另一个框里、这里听不见的，由编辑器转告；`away`：按下时手机的四角正藏着（`cornersAway`）。 */
+  tap(x: number, y: number, away?: boolean): void;
   /** Esc 轮到它了：收掉，回答有没有。一处都认不出、画面上什么也没有的不收，回答没有。 */
   dismiss(): boolean;
   stop(): void;
@@ -67,7 +69,7 @@ const rectOf = (node: Element): Rect => {
 };
 
 /** 手机上四角正藏着。 */
-const cornersAway = (): boolean => document.querySelector('.ca-chrome.cc-away') !== null;
+export const cornersAway = (): boolean => document.querySelector('.ca-chrome.cc-away') !== null;
 /** 外框的这一样让开了（Mac 整套收着，手机划过以后藏着）：只是淡出，还占着原来的大小，底下已经露出来了。 */
 const isAway = (node: Element): boolean => node.matches('.cc-tucked, .cc-away > *') && getComputedStyle(node).pointerEvents === 'none';
 /** 外框在这一边的几样是不是都让开了。没有摆着的不算让开。 */
@@ -295,9 +297,13 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     press = null;
     if (!from || !drawn || event.pointerId !== from.id || event.type !== 'pointerup' || event.timeStamp - from.at > LONG_MS) return;
     if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP) return;
-    const on = boxes().some((box) => box && event.clientX >= box.x - RING_GAP && event.clientX <= box.x + box.w + RING_GAP && event.clientY >= box.y - RING_GAP && event.clientY <= box.y + box.h + RING_GAP);
+    tap(event.clientX, event.clientY, from.away);
+  };
+  const tap = (x: number, y: number, away = false): void => {
+    if (!drawn) return;
+    const on = boxes().some((box) => box && x >= box.x - RING_GAP && x <= box.x + box.w + RING_GAP && y >= box.y - RING_GAP && y <= box.y + box.h + RING_GAP);
     if (on) return;
-    if (!from.away) return void dismiss();
+    if (!away) return void dismiss();
     // 点到的是不是空处外框要等手指抬起才认得：过一会儿四角还藏着，就是点了别的东西。
     const { id } = point!;
     setTimeout(() => {
@@ -318,6 +324,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
       if (!loose) follow(boxes(), rectOf(near));
       later();
     },
+    tap,
     dismiss,
     stop() {
       off();

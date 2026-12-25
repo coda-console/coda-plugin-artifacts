@@ -18,11 +18,11 @@ async function skillTexts() {
   return Promise.all(contributes.skills.map((dir) => readFile(new URL(`../plugin/${dir}/SKILL.md`, import.meta.url), 'utf8')));
 }
 
-test('SKILL 的元素模板（note、shape、text、arrow、container、table、stroke、sticker、link、timer 各一份）都是 OA 规整后原样不变的写法，写进文件再读回也原样', async () => {
+test('SKILL 的元素模板（note、shape、text、arrow、container、table、stroke、sticker、link、html、timer 各一份）都是 OA 规整后原样不变的写法，写进文件再读回也原样', async () => {
   const text = await readFile(SKILL, 'utf8');
   const section = text.slice(text.indexOf('## 常用元素的模板'), text.indexOf('\n## ', text.indexOf('## 常用元素的模板') + 1));
   const templates = [...section.matchAll(/```json\n([\s\S]*?)\n```/g)].map(([, json]) => JSON.parse(json));
-  assert.deepEqual(templates.map((data) => data.type), ['note', 'shape', 'text', 'arrow', 'container', 'table', 'stroke', 'sticker', 'link', 'timer']);
+  assert.deepEqual(templates.map((data) => data.type), ['note', 'shape', 'text', 'arrow', 'container', 'table', 'stroke', 'sticker', 'link', 'html', 'timer']);
   for (const data of templates) {
     assert.equal('id' in data, false, `${data.type}：data 不带 id`);
     assert.deepEqual(normalizeElement({ ...data, id: 'n1' }), { ...data, id: 'n1' }, `${data.type} 规整后变了`);

@@ -1,10 +1,10 @@
-// 版本列表里文档的一版说成一句话（markdown-editor/src/chrome/describe.ts），拿模块真算出来的摘要核对。
+// 版本列表里文档的一版说成一句话（editor-kit/src/collab/text-version.ts），拿模块真算出来的摘要核对。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { editorSource } from './support/editor.mjs';
 
-const { describeVersion } = await editorSource()('markdown-editor/src/chrome/describe');
+const { describeVersion } = await editorSource()('editor-kit/src/collab/text-version');
 /** 一串正文依次存成几版，合成列表上的一条，再说成一句话。 */
 const said = (...texts) => {
   const notes = texts.slice(1).map((text, n) => markdownFormat.annotate(TEXT_PATH, { text: texts[n] }, { text }));

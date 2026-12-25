@@ -131,6 +131,14 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 { "type": "link", "x": 0, "y": 520, "href": "https://example.com/", "title": "链接标题", "kind": "web" }
 ```
 
+网页卡片（html，在卡片里真的跑起来的一小份网页。`html` 写一整份网页的源码，最多 16,384 个字，多出来的写进去就被截掉；`<title>` 是卡片上沿的名字；`w`、`h` 是网页看到的窗口大小，内容更长时在卡片里滚）：
+
+```json
+{ "type": "html", "x": 0, "y": 640, "w": 480, "h": 320, "html": "<!doctype html><title>计数</title><button>点了 0 次</button><script>let n = 0; document.querySelector('button').onclick = (e) => { n += 1; e.target.textContent = `点了 ${n} 次`; };</script>" }
+```
+
+它跑在隔离的框里：样式、脚本、数据都写在这一份里，图片用 `data:` 地址；工作目录里的文件、白板上别的元素、网上的图片和接口都够不到，网上只有几个常用的库站能用（和技能 [html](../html/SKILL.md) 里列的一样）。表单、cookie 用不了，`localStorage` 关掉就没了；要让拨过的样子留在白板上，用 `boardEmbed.save(值)` 存、`boardEmbed.load()` 取。更大的网页写成 `.html` 文件，板上放一张链接卡指着它。
+
 倒计时（timer，下面是停着、还没开始的 5 分钟，人在白板上点开始。要写成正在走的，`endsAt` 填结束时刻的毫秒时间戳）：
 
 ```json
@@ -212,7 +220,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 拿不准是不是这处、或改了几处要人看，用 `coda-artifacts_artifact_point` 指给人看：`at` 是元素编号（一处一个，最多 10 处），`say` 是一小句，最多 40 字，只当文字显示（不认链接和 Markdown），写长了会被拒绝。
 
-- 回复里照样把话说全：`shown: true` 只表示交给了画面，人可能没看见。`shown: false` 是没有画面开着，用话说，别重试。
+- 回复里照样把话说全：`shown: true` 只表示交给了画面，人可能没看见。`shown: false` 是没亮，`message` 里有原因，用话说，别重试。
 - 先改完、再指：指着的哪一处被改了就自己收掉哪一处。
 - 人已经答了、或这件事过去了，用 `at: []` 收掉。新指的一次顶掉上一次。
 - 要留下来的话写批注，不用指代替。

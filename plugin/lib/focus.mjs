@@ -65,7 +65,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     return files.get(id);
   };
   const connected = (view) => view.streams > 0;
-  const shows = (view) => connected(view) && view.visible && !view.old && !view.trying;
+  const shows = (view) => connected(view) && view.visible && !view.old && !view.trying && !view.blank;
   const tell = (id) => {
     rev += 1;
     buffer.publish(id, { type: 'focus', rev });
@@ -106,7 +106,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
   }
 
   const viewOf = (file, key) => {
-    if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), gone: false, n: -1, session: null, visible: false, old: false, trying: null, version: null, at: null, report: null });
+    if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), gone: false, n: -1, session: null, visible: false, old: false, trying: null, blank: null, version: null, at: null, report: null });
     return file.views.get(key);
   };
   // 人关掉的那个画面：已经不算数了，编号再留一小会儿，好认出晚到的旧的一次。
@@ -160,7 +160,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       };
     },
     /**
-     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }，或 { view, n, gone: true }（人关掉、换文件）。
+     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected? }，或 { view, n, gone: true }（人关掉、换文件）。
      * `n` 是这个画面的第几次报，晚到的旧的一次不算；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
@@ -186,6 +186,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
           view.visible = body.visible === true;
           view.old = body.old === true;
           view.trying = typeof body.trying === 'string' ? body.trying.slice(0, 80) : null;
+          view.blank = typeof body.blank === 'string' && body.blank !== '' ? body.blank.slice(0, 40) : null;
           view.version = Number.isInteger(body.version) ? body.version : null;
           view.report = report;
           view.at = now() - (Number.isFinite(body.idle) && body.idle > 0 ? body.idle : 0);
@@ -209,7 +210,8 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       })).filter(({ views }) => views.length > 0);
     },
     /**
-     * 助手指。`spots`：[{ anchor, label, location }]（适配器的 anchorFor）。回答画面 [{ session, away, old, trying }]；没有画面开着就不记，回答空的。
+     * 助手指。`spots`：[{ anchor, label, location }]（适配器的 anchorFor）。回答画面 [{ session, away, old, trying, blank }]；没有画面开着就不记，回答空的。
+     * 后三样有一样的，这会儿圈不出来（`blank`：为什么，画面自己说的）；还记着，画得出来了就亮。
      * 断开不到 GRACE_MS 的算开着：多半在重连，连上就来取。
      */
     point(id, { session, say, spots }) {
@@ -225,7 +227,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         tell(id);
       }
       settle(id);
-      return open.map((view) => ({ session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying }));
+      return open.map((view) => ({ session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying, blank: view.blank }));
     },
     /** 助手自己收掉：回答 'cleared'，本来就没有回答 'none'，亮着的是别的会话指的不动、回答 'other'。 */
     unpoint(id, session) {

@@ -1,0 +1,168 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 网页的焦点，两半都在这里接：人看着源码的第几行、选着哪一处（助手来问时答），和助手指着的几处描在网页上（那句话、边上的指路、怎么收掉，
+ * 是各编辑器共用的 `@openartifactsai/editor-kit/focus`）。
+ *
+ * 网页在隔离框里，眼前露着什么、选了哪几个字、点在哪，都由框里的手说（inside-talk.ts 的 `seen`、`words`、`pressed`）；圈也画在框里，跟着网页滚。
+ * 没有框在跑的时候说不出看着哪，也指不出来。
+ */
+import { cornersAway, createPointed } from '@openartifactsai/editor-kit/focus';
+import type { FocusCapability, JsonRecord, PageShown, PointedSpot, Sight } from '@openartifactsai/runtime';
+import type { Old, Panels, Pointing } from './desk.ts';
+import { wholeOf, type Page, type Placed, type Target } from './page.ts';
+
+export interface FocusHost {
+  focus: FocusCapability | null;
+  page: Page;
+  pointing: Pick<Pointing, 'get' | 'subscribe'>;
+  old: Pick<Old, 'get' | 'subscribe'>;
+  panels: Pick<Panels, 'get' | 'subscribe'>;
+  /** 盖着网页的一整块，那句话和边上那几条放在里面。 */
+  layer: HTMLElement;
+  covered(): { top: number; bottom: number };
+}
+export interface Focus { dismiss(): boolean; stop(): void }
+
+/** 紫的是助手的：在选中的蓝框外面。几个字的每行各一圈，贴着字。 */
+const SKIN = `
+.ring[data-tone=pointed]{outline:2px solid #9333ea;outline-offset:6px;border-radius:4px;box-shadow:0 0 0 12px rgba(147,51,234,.16)}
+.ring.few[data-tone=pointed]{outline:none;box-shadow:none}
+.ring.few[data-tone=pointed]>i{outline:2px solid #9333ea;outline-offset:2px;border-radius:3px;box-shadow:0 0 0 7px rgba(147,51,234,.16)}`;
+
+export function createFocus({ focus, page, pointing, old, panels, layer, covered }: FocusHost): Focus {
+  if (!focus) return { dismiss: () => false, stop: () => {} };
+  const { tools } = page;
+
+  /* ---- 看着哪、选着什么 ---- */
+
+  /** 眼前露着的几样，和那是照哪一份文字数的。 */
+  let seen: { text: string; at: number[] } | null = null;
+  /** 没在指的时候选着的几个字：锚。 */
+  let words: string | null = null;
+  const watching = focus.watch((): Sight | null => {
+    const { how, running, trial } = page.state();
+    const shown = page.shown();
+    const { n } = old.get();
+    if (how === 'starting' || (running && (!shown || seen?.text !== shown.text))) return null; // 换了一份，还没说过露着什么
+    const title = trial === 'on' ? panels.get().source?.title?.() ?? null : null;
+    const picked = n === null ? pointing.get().picked?.anchor ?? words : null;
+    return {
+      seeing: running && seen ? tools.lines(seen.text, seen.at) : null,
+      selected: picked ? (JSON.parse(picked) as JsonRecord) : null,
+      ...(n === null ? {} : { old: n }),
+      ...(title === null ? {} : { trying: title }),
+      ...(running ? {} : { blank: '网页没在跑' }),
+    };
+  });
+
+  /* ---- 助手指着的 ---- */
+
+  let spots: readonly PointedSpot[] = [];
+  /** 哪几处的锚，和它们跟着文件走到现在的样子。 */
+  let anchors: { key: string; first: string[]; now: string[] } = { key: '', first: [], now: [] };
+  let places: ReadonlyMap<string, Placed | null> = new Map();
+  /** 照这一份文字，第 `n` 处在哪；画面还停在上一份时，照原来的锚认。认不准的不圈。 */
+  const targetOf = ({ text }: { text: string }, n: number): Target | null => {
+    for (const anchor of [anchors.now[n], anchors.first[n]]) {
+      const { sure, at } = anchor === undefined ? { sure: 'gone', at: null } : tools.target(text, anchor);
+      if (at && (sure === 'exact' || sure === 'likely')) return wholeOf(at);
+    }
+    return null;
+  };
+  const targets = (shown: PageShown): { id: string; at: Target }[] => spots.flatMap((_, n) => {
+    const at = targetOf(shown, n);
+    return at ? [{ id: String(n), at }] : [];
+  });
+  const rings = page.marks('pointed', { draw: (shown) => targets(shown).map((one) => ({ ...one, look: 'ring' as const, tone: 'pointed' })) });
+  const placing = page.places('pointed', {
+    places: targets,
+    moved(next) {
+      places = next;
+      pointed.moved();
+    },
+  });
+  page.skin('pointed', SKIN);
+  const pointed = createPointed(focus, {
+    frame: () => page.place,
+    layer: () => ({ near: layer, edge: layer }),
+    box(_spot, n) {
+      const at = places.get(String(n));
+      return at ? { x: at.x, y: at.y, w: at.width, h: at.height } : null;
+    },
+    paint(next) {
+      spots = next ?? [];
+      const key = JSON.stringify(next);
+      if (next && key !== anchors.key) {
+        const first = next.map(({ location }) => JSON.stringify(location));
+        anchors = { key, first, now: first };
+      }
+      if (!next) places = new Map();
+      rings.again();
+      placing.again();
+    },
+    go(_spot, n) {
+      const shown = page.shown();
+      const at = shown && targetOf(shown, n);
+      if (at) void page.reveal(at, covered());
+    },
+    hidden: () => !page.state().running || page.state().trial === 'on' || old.get().n !== null,
+  });
+
+  /* ---- 动静 ---- */
+
+  const both = (): void => {
+    watching.moved();
+    pointed.moved();
+  };
+  let away = false; // 手指按下时四角藏着
+  const stops = [
+    page.on('heard', ({ message, shown }) => {
+      if (/^(?:down|pressed|pointed)$/.test(message.kind)) watching.pressed(); // 按在框里，宿主听不见
+      if (message.kind === 'ready') [seen, words] = [null, null];
+      else if (message.kind === 'seen') seen = { text: shown.text, at: message.at };
+      else if (message.kind === 'words') words = message.at && tools.words(shown.text, message.at, message);
+      else if (message.kind === 'down') away = cornersAway();
+      else if (message.kind === 'pressed') {
+        // 画布上说不准是不是在用的一下，过一秒外框才放四角出来：藏着的时候不算。
+        if (message.at && !(away && message.on === 'unsure')) {
+          const { x, y } = page.onPage({ x: message.at[0], y: message.at[1], width: 0, height: 0 });
+          pointed.tap(x, y, away);
+        }
+        away = false;
+      } else if (message.kind === 'pointed') {
+        const at = tools.anchor(shown.text, message.at);
+        if (at && !anchors.now.some((one) => /^(?:same|inside)$/.test(tools.relation(shown.text, at, one) ?? ''))) pointed.dismiss();
+      } else return;
+      watching.moved();
+    }),
+    page.on('file', ({ text, before }) => {
+      const follow = (one: string): string => tools.follow(one, before, text);
+      anchors = { ...anchors, now: anchors.now.map(follow) };
+      words &&= follow(words);
+      if (words && tools.target(text, words).sure === 'gone') words = null;
+      if (spots.length > 0) {
+        rings.again();
+        placing.again();
+      }
+    }),
+    // 当场换了几处的，框没说新的：编号照旧那份数，照新的这份再问一遍。
+    page.on('shown', () => page.attend()),
+    page.on('state', both),
+    pointing.subscribe(() => watching.moved()),
+    old.subscribe(both),
+    panels.subscribe(both),
+  ];
+  page.attend();
+
+  return {
+    dismiss: pointed.dismiss,
+    stop() {
+      for (const stop of stops) stop();
+      pointed.stop();
+      watching.stop();
+      rings.stop();
+      placing.stop();
+      page.skin('pointed', '');
+    },
+  };
+}

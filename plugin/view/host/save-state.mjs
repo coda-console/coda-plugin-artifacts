@@ -162,7 +162,7 @@ export function saveState() {
     const retrying = (checking && `正在和模块核对：不知道改动送到没有（${promptOf(checking.code, checking.message)}）`)
       || (refused && `还没保存，正在重试：改动没送到模块（${promptOf(refused.code, refused.message)}）`);
     if (problem && UNSAVED.has(problem.code)) {
-      parts.push(promptOf(problem.code, problem.message));
+      parts.push(problem.tooLarge ? `${problem.message}，画面还是原来那份` : promptOf(problem.code, problem.message));
       if (retrying) parts.push(retrying);
     } else if (retrying || !again()) parts.push(retrying || (writing > 0 || unsent || changed > saved ? '保存中' : '已保存'));
     if (problem && !UNSAVED.has(problem.code)) parts.push(promptOf(problem.code, problem.message));

@@ -262,13 +262,13 @@ test('网页卡片起跑：说清是哪个文件，记到了把服务的地址�
   t.after(() => { globalThis.window = before; });
   const asked = [];
   globalThis.window = { coda: { embed: async (address) => (asked.push(address), { url: `框 ${asked.length}` }) } };
-  const { cards } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
-  assert.equal(cards.frames, 'yes');
+  const { frames } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  assert.equal(frames.here, 'yes');
   const run = { card: 'a:1', run: 'pageaaaa', key: pageKey(html), watching: [] };
-  assert.deepEqual(await cards.start(run), { go: true, url: '框 1' });
+  assert.deepEqual(await frames.start(run), { go: true, url: '框 1' });
   assert.deepEqual(asked, [`coda-view://service/files/files/${id}/cards/a%3A1/${pageKey(html)}/index.html`]);
-  assert.deepEqual(await cards.start({ ...run, key: pageKey('别的') }), { go: false, changed: true });
+  assert.deepEqual(await frames.start({ ...run, key: pageKey('别的') }), { go: false, changed: true });
   assert.equal(asked.length, 1);
-  assert.deepEqual(await cards.start(run, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
+  assert.deepEqual(await frames.start(run, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
   assert.equal(asked.length, 1);
 });

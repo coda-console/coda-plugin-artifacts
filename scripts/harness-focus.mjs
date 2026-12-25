@@ -308,7 +308,8 @@ export async function focusBoardChecks(h) {
     await h.mouseClick(await h.deepCenter('.cds-tune-slider-track'));
     await until('套着效果时不画', nothing);
     await until('答着正看哪个面板', async () => (await ask()).trying === '便签宽窄');
-    must((await h.tool('point', { file: BOARD, at: ['n2'], say: '收起再看' })).views[0].trying === '便签宽窄', '指的时候没说正套着效果');
+    const dark = await h.tool('point', { file: BOARD, at: ['n2'], say: '收起再看' });
+    must(dark.shown === false && dark.views[0].trying === '便签宽窄' && dark.message.includes('正套着「便签宽窄」的效果'), '没照实说没亮', dark);
     await sleep(400);
     must(await nothing(), '套着效果时画出来了');
     await ui.escape();
@@ -803,7 +804,8 @@ export function focusTextChecks(t) {
       await until('套着效果', () => ev(`Boolean([...document.querySelectorAll('.md-effect')].find((one) => !one.hidden && one.getClientRects().length))`));
       await until('不画了', async () => { const now = await ev(DRAWN); return !now.say && now.edges.length === 0; });
       await until('答着正看哪个面板', async () => (await ask(name)).trying === '长短');
-      await point(name, [NEAR[1]], '收起再看');
+      const dark = await artifact('point', { file: name, at: [NEAR[1]], say: '收起再看' });
+      must(dark.shown === false && dark.message.includes('正套着「长短」的效果'), '没照实说没亮', dark);
       await sleep(400);
       must((await ev(DRAWN)).say === null, '套着效果时画出来了');
       for (let i = 0; i < 3 && (await ev(DRAWN)).say === null; i += 1) { await frame().key('Escape'); await sleep(300); }
