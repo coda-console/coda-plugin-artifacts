@@ -265,5 +265,24 @@ export function steps(h) {
         await until('知会到了', () => JSON.stringify(h.told.at(-1) ?? '').includes('人想要一块能自己调的面板'));
       },
     },
+    {
+      id: 'tune-wish-once', title: '想怎么调的那句写下了、回答丢了：字还在，再点一次还是那一条，信只有一封',
+      async run() {
+        const name = await h.open();
+        await h.click(BUTTON);
+        await h.click('.cds-tune-wish');
+        await h.type('卡片密一点');
+        const count = async () => (await h.artifact('threads', { file: name })).threads.length;
+        const told = h.told.length;
+        h.net.lose = /\/comments\/create$/;
+        await h.click('.cds-tune-button', '发送');
+        await until('说没发出去', async () => (await h.each('.cds-tune-problem')).includes('没发出去，再试一次'));
+        assert.deepEqual([h.net.lose, h.told.length, await count()], [null, told, 1]);
+        await h.click('.cds-tune-button', '发送');
+        await until('知会到了', () => h.told.length > told);
+        await until('框空了', async () => (await h.each('.cds-tune-wish', '(node) => node.value'))[0] === '');
+        assert.deepEqual([h.told.length, await count()], [told + 1, 1]);
+      },
+    },
   ];
 }

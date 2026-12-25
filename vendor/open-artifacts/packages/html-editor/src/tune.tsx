@@ -95,16 +95,17 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     recipient: () => comments.store.getState().recipients?.chosen,
     forget: panels.forget,
     wishDraft: localDrafts(`tune:${desk.scope}`),
-    async wish(words) {
+    wishNumber: localDrafts(`tune-number:${desk.scope}`),
+    async wish(words, operation) {
       const send = comments.prepareSend();
       let thread: CommentThread;
       try {
-        thread = await desk.caps.comments!.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(WHOLE_ARTIFACT), location: {}, text: words, wants: 'panel' });
+        thread = await desk.caps.comments!.create({ anchor: WHOLE_ARTIFACT, label: comments.labelOf(WHOLE_ARTIFACT), location: {}, text: words, wants: 'panel', operation });
       } catch {
         return false;
       }
       // 没送到的批注上看得出来，那一行给「再发一次」。
-      await send?.(thread.id);
+      await send?.(thread.id, operation);
       return true;
     },
     resend: (thread) => void comments.sendToAgent(thread),

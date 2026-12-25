@@ -710,11 +710,25 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
   | `wants` | 可选，只会是 `panel`（见下） |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
-  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
+  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
+
+### 写一句的编号
+
+写下了、回答在路上丢了，人会再点一次。`create`、`reply` 的请求可以带 `operation`（格式同提交改动的操作编号，不合法报 `invalid`），模块把它和内容的指纹记在那一句自己身上：`messages[].operation = { id, request }`，和这一句同一次写盘。
+
+- **同一个编号、同样的内容再来**：回答那条线程现在的样子。不写盘、不涨 `rev`、不推事件、时间不变；写下以后改过的字、挪过的位置不退回去。查和写在同一个队列任务里，两个请求同时来也只写一次。数量上限不拦它。
+- **同一个编号、内容不同**：`conflict`，什么都不写。内容是：新批注还是回复、回哪条线程、交来时的文字（去掉头尾空白）、`wants`。不算在内容里的：`anchor`、`label`、`detail`、`location`、`look` 是交的那一刻照文件和画面现在的样子算的，重交时文件变过就不同；`to` 按「记下」还是「发给助手」算出来不同。这几样不一样时以头一次写下的为准。
+- **那一句（或整条线程）删掉了**：编号跟着没了，同一个编号再来就是新写一条；回复的线程没了照旧报 `not_found`。人还在按「发」，说它「没了」会丢掉写的字；多一条看得见、删得掉。
+- **不带编号**：照旧，来一次写一条。
+- 编号由页面给，跟着那份草稿：头一次交时定下，和草稿一起存在本机，重新打开还是它；字改了（只差头尾空白不算）是新的一份，换一个；写成了就丢掉。
+- **已知、照这样定的两处**：回答丢了以后又拉大区域批注的框，算新的一份，再交会多一条；同一份草稿在头一次交之前就开在两个页面里，两页各定各的编号，都交就是两条。
+- **写下并交给助手**：写成以后接着 `send`，带同一个 `operation`。账上带着那一句的信送到过、那一轮没被撤回（前一次交成了，或人从别处交过），`send` 不再发信，照常回答。那一轮被撤回了的算没交过：照交一封新的，新开一轮，撤回时放回待交队列的那一项跟着移出。只是放在待交队列里、没交出过的也照交。助手在那一句后面说过话不算交过，它可能是在答上一封。人自己点「发给助手」不带编号，照发。
+- **没有哪条路会自己重发 `send`**，所以撤回过的只有人再点才会重新交出：视图的请求不重试；「全部发给助手」、重试、面板的重做都是人点的；客户端只在签名被拒（401，请求没到模块）时重发。没验过的一处：连接断掉时系统网络层会不会自己补发一次；直接用 Chrome 开的测试台会（POST 也会），那时回答还没到页面，要正好在这一下之间撤回才碰得上。以后要是加自动重试，不能直接重发带编号的 `send`，得先认出撤回。
+- **新旧混用**：旧模块不认识请求里的 `operation`，照旧来一次写一条；读到盘上带 `messages[].operation` 的账不报错，写回时原样留着，它给出的线程上会多这个键。
 
 ### 几样一起说的位置
 
@@ -871,14 +885,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/comments` | — | `{ rev, threads }` |
-| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look? }` | `{ thread }` |
-| `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look? }` | `{ thread }` |
+| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, operation? }`；`operation` 见下「写一句的编号」 | `{ thread }` |
+| `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look?, operation? }`；同上 | `{ thread }` |
 | `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
 | `POST /files/<编号>/comments/remove` | `{ thread, message? }`：不给 `message` 删整个线程 | `{ thread: null }` |
-| `POST /files/<编号>/comments/send` | `{ thread, session, to?, view? }`：发给 `to`（不给就是 `session`）的 agent；`view` 是发的那一刻正看着哪里 | `{ thread }` |
+| `POST /files/<编号>/comments/send` | `{ thread, session, to?, view?, operation? }`：发给 `to`（不给就是 `session`）的 agent；`view` 是发的那一刻正看着哪里；`operation` 见下「写一句的编号」 | `{ thread }` |
 | `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? } }`：白板上的「向助手提问」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found` | `{}` |
 | `GET /files/<编号>/queue` | — | `{ rev, queue, threads }`：待交队列（按顺序）和每个线程在流程的哪一站，见下「待交队列」 |
 | `POST /files/<编号>/queue/add` | `{ session, threads }`（也收单个 `thread`）：放进待交队列 | `{ rev, queue }` |
