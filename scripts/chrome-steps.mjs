@@ -340,7 +340,10 @@ export function docChromeChecks(h) {
       const y = Math.round(height / 2);
       await drag(h, x, y, 0, -200);
       await until('往下滚藏起来了', () => away(h), 3000);
-      await sleep(400);
+      // 手指甩出去的惯性还在滚时：程序滚到顶会算成人滚的（到顶就出来），按一下是刹车不算点。两处都先等正文停稳。
+      const top = () => ev(`document.querySelector('.md-preview').scrollTop`);
+      const still = () => until('正文滚停了', async () => { const was = await top(); await sleep(400); return (await top()) === was; });
+      await still();
       must(await away(h), '停下来又回来了', null);
       const programTop = await ev(`(() => { const view = document.querySelector('.md-preview'); const was = view.scrollTop; view.scrollTop = 0; return was; })()`);
       await sleep(250);
@@ -349,9 +352,7 @@ export function docChromeChecks(h) {
       await sleep(250);
       await drag(h, x, y, 0, 120);
       await until('往上滚回来了', async () => !(await away(h)), 3000);
-      // 手指甩出去的惯性还在滚时，按一下是刹车不算点：等正文停稳了再点。
-      const top = () => ev(`document.querySelector('.md-preview').scrollTop`);
-      await until('正文滚停了', async () => { const was = await top(); await sleep(400); return (await top()) === was; });
+      await still();
       const before = await away(h);
       await fingerTap(h, x, y);
       await until('点一下换了一次', async () => (await away(h)) !== before, 2000);
