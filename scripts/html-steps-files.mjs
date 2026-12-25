@@ -29,7 +29,7 @@ export function steps(h) {
     const rows = await until('版本列出来了', async () => { const all = await each('.ca-chrome .cc-versions [data-id]', '(node) => node.dataset.id'); return all.length > 1 && all; });
     const id = rows.at(-1);
     await click(`.ca-chrome .cc-versions [data-id="${id}"]`);
-    await until('在看那一版', async () => (await viewing()) === Number(id));
+    await until('换成了那一版', async () => (await viewing()) === Number(id) && (await run(`${DESK}.page.shown()?.version`)) === Number(id));
     await h.running();
     return Number(id);
   }
@@ -68,7 +68,7 @@ export function steps(h) {
         await until('旧的那一版也点得动', async () => (await inside("document.getElementById('cta').textContent")) === '已经报名');
         assert.equal(await inside("document.getElementById('new')"), null, '那时还没有后来加的');
         await click(review('next'));
-        await until('下一版', async () => (await viewing()) > n);
+        await until('下一版', async () => { const now = await viewing(); return now > n && (await run(`${DESK}.page.shown()?.version`)) === now; });
         await h.running();
         assert.equal(await inside("document.querySelectorAll('.card p')[1].textContent"), '午餐、步道和一杯咖啡');
         await click(review('leave'));
