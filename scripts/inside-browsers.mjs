@@ -1,5 +1,5 @@
 // 框里那只手的测试台用的两个浏览器：Chrome（cdp.mjs）和系统的 WebKit（inside-webkit.swift，现编现用，只在 macOS 上）。
-// open(url) 回答 { evaluate, act, shot, close }：act 照页里 __want 写的发真的鼠标、手指、键盘（text 是一下放进去的几个字）；shot 回答一张 PNG。Chrome 的另有 problems（没处理的错误）。
+// open(url) 回答 { evaluate, act, shot, close }：act 照页里 __want 写的发真的鼠标、手指、键盘（text 是一下放进去的几个字）；shot 回答一张 PNG。Chrome 的另有 problems（没处理的错误）、frame（页里那个框的调试协议，见 cdp.mjs）。
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -39,7 +39,7 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
           await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1 });
         }
       };
-      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, close: page.close };
+      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, frame: page.frame, close: page.close };
     },
   };
 }

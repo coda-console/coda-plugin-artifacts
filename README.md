@@ -45,6 +45,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - 白板里的网页卡片（`scripts/harness-embed.mjs`，是上一个测试台的一部分，单独跑加 `HARNESS_ONLY=embed`）：跑在 `scripts/harness-embeds.mjs` 照客户端规矩假的隔离框里。查跑起来看到什么、够不到什么、存下的状态、按进去打字、链接、拖动和撤销不重来、改内容和看旧版本换新的；老客户端和访客那里的静态样子；取不到、来得晚、上次卡住、起跑记录坏了时怎么办；加了引导脚本浏览器读出来的还是原来那棵树。真的客户端拦下框自己跳走、换了机器后不认地址，这里没有复刻。
 - `node scripts/harness-page.mjs`：整页打开一份网页，只有能力和框、没有界面（`scripts/page-rig.mjs`，隔离框是假的）。走一遍起跑、指一处、标记跟着走、试调整、采纳、助手改结构、看旧版本、停和重来；`--webkit` 用系统的 WebKit，`--phone` 用手机的大小。
 - `node scripts/harness-html.mjs`：网页界面的测试台，真的模块、真的视图，隔离框是假的。`--ios` 是 iPhone 尺寸，`--webkit` 用系统的 WebKit，`--only=<名字>` 只跑几项；步骤按哪一路分文件，写法见 `vendor/open-artifacts/packages/html-editor/README.md`。
+- `node scripts/harness-why.mjs`：网页上一样东西的样子由哪条样式决定，手写的样张逐条对答案，加几件先后强行摆出来的事；`--webkit` 用系统的 WebKit。`node scripts/why-rulers.mjs <网页>` 拿一份真的网页量准不准（和调试协议比、改掉再看），一份几秒。
 - `node scripts/harness-files.mjs`：「全部文件」这一页单独的测试台（真的模块和页面，自己造的工作目录）；`--shots <目录>` 只截图，`--dir <工作目录>` 指一个现成的目录看，只读。
 - `node scripts/harness-markdown.mjs`：文档界面的测试台，外框和上一个共用（`scripts/harness-host.mjs`）：首页（按种类分段、搜索、新建、从一种格式换到另一种、上次打开）、打字时助手同时改、冲突、组字、断线、模块重启、换文件、预览净化、1 MB 文件的打字延迟。`--ios` 是 iPhone 尺寸，`--only=<名字>` 只跑几项。
 - `coda plugin check plugin` 按真实宿主检查插件和会话工具大小。

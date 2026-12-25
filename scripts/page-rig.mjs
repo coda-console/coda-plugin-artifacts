@@ -33,8 +33,16 @@ rig.inside = (code) => new Promise((done, fail) => {
   setTimeout(() => waiting.delete(n) && done('没答'), 3000);
   frame.contentWindow.postMessage({ run: n, code }, '*');
 });
-const [{ connectDb }, { connectPage }] = await Promise.all([import('/plugin/view/host/capabilities/db.mjs'), import('/plugin/view/host/capabilities/page.mjs')]);
-const page = connectPage({ id, signal: undefined });
+const [{ connectDb }, { connectPage }, { createAsker }] = await Promise.all(['db', 'page', 'why'].map((name) => import('/plugin/view/host/capabilities/' + name + '.mjs')));
+// 问「样子由谁决定」的答话：都记在 rig.answers；rig.hold 是真的时候先扣着，rig.release() 才交上去。
+rig.answers = [];
+const held = [];
+rig.release = () => { rig.hold = false; for (const go of held.splice(0)) go(); };
+const asker = (options) => {
+  const real = createAsker(options);
+  return { ...real, hear(message) { rig.answers.push(message); if (rig.hold && message.kind === 'why') held.push(() => real.hear(message)); else real.hear(message); } };
+};
+const page = connectPage({ id, signal: undefined, asker });
 rig.view = page.capability.attach(document.getElementById('place'), {
   title: '样张',
   changed: (state) => rig.log.push({ state }),

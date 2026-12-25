@@ -1,19 +1,19 @@
 // 已修改（Coda Artifacts）：新增文件。框里那只手用的浏览器方法，网页的脚本跑之前先留一份。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 网页会改写浏览器的方法，表单里的输入框还会顶掉表单自己的属性名（`<input name="parentNode">`）。所以都从原型上取，留一份，
- * 用的时候指明对谁用。这份脚本比网页自己的先跑，取到的是原来的。
+ * 用的时候指明对谁用。这份脚本比网页自己的先跑，取到的是原来的。`#__PURE__`：另送的那一段（inside-why.ts）也引这里，它用不着的打包时去掉。
  */
 const { apply, getOwnPropertyDescriptor } = Reflect;
 const Shadow = ShadowRoot;
 
 type Method = (...args: never[]) => unknown;
 /** 原型上的一个方法，第一个参数是对谁用。 */
-function method<T extends object, K extends keyof T>(owner: { prototype: T }, name: K): T[K] extends Method ? (self: T, ...args: Parameters<T[K]>) => ReturnType<T[K]> : never {
+export function method<T extends object, K extends keyof T>(owner: { prototype: T }, name: K): T[K] extends Method ? (self: T, ...args: Parameters<T[K]>) => ReturnType<T[K]> : never {
   const run = owner.prototype[name] as unknown as (...args: unknown[]) => unknown;
   return ((self: T, ...args: unknown[]) => apply(run, self, args)) as never;
 }
 /** 原型上的一个属性。 */
-function getter<T extends object, K extends keyof T>(owner: { prototype: T }, name: K): (self: T) => T[K] {
+export function getter<T extends object, K extends keyof T>(owner: { prototype: T }, name: K): (self: T) => T[K] {
   const get = getOwnPropertyDescriptor(owner.prototype, name)!.get!;
   return (self) => apply(get, self, []) as T[K];
 }
@@ -22,44 +22,44 @@ function setter<T extends object, K extends keyof T>(owner: { prototype: T }, na
   return (self, value) => void apply(set, self, [value]);
 }
 
-export const parentNode = getter(Node, 'parentNode');
-export const firstChild = getter(Node, 'firstChild');
-export const nextSibling = getter(Node, 'nextSibling');
-export const previousSibling = getter(Node, 'previousSibling');
-export const isConnected = getter(Node, 'isConnected');
-export const nodeType = getter(Node, 'nodeType');
-export const textContent = getter(Node, 'textContent');
-export const insertBefore = method(Node, 'insertBefore');
-export const removeChild = method(Node, 'removeChild');
-export const contains = method(Node, 'contains');
-export const dataOf = getter(CharacterData, 'data');
-export const setData = setter(CharacterData, 'data');
-export const localName = getter(Element, 'localName');
-export const shadowOf = getter(Element, 'shadowRoot');
-export const childCount = getter(Element, 'childElementCount');
-export const attr = method(Element, 'getAttribute');
-export const setAttr = method(Element, 'setAttribute');
-export const dropAttr = method(Element, 'removeAttribute');
-export const matches = method(Element, 'matches');
-export const find = method(Element, 'querySelector');
-export const boxOf = method(Element, 'getBoundingClientRect');
-export const intoView = method(Element, 'scrollIntoView');
-const all = method(Element, 'querySelectorAll');
-const allIn = method(DocumentFragment, 'querySelectorAll');
-const atPoint = method(Document, 'elementsFromPoint');
-const atPointIn = method(ShadowRoot, 'elementsFromPoint');
-const seen = method(Element, 'checkVisibility');
-const hostOf = getter(ShadowRoot, 'host');
-export const listen = method(EventTarget, 'addEventListener');
-export const unlisten = method(EventTarget, 'removeEventListener');
-export const hold = method(Event, 'preventDefault');
-export const halt = method(Event, 'stopImmediatePropagation');
-const makeRange = method(Document, 'createRange');
-const rangeAll = method(Range, 'selectNodeContents');
-const rangeBox = method(Range, 'getBoundingClientRect');
-const make = method(Document, 'createElement');
-export const makeText = method(Document, 'createTextNode');
-export const root = getter(Document, 'documentElement');
+export const parentNode = /*#__PURE__*/ getter(Node, 'parentNode');
+export const firstChild = /*#__PURE__*/ getter(Node, 'firstChild');
+export const nextSibling = /*#__PURE__*/ getter(Node, 'nextSibling');
+export const previousSibling = /*#__PURE__*/ getter(Node, 'previousSibling');
+export const isConnected = /*#__PURE__*/ getter(Node, 'isConnected');
+export const nodeType = /*#__PURE__*/ getter(Node, 'nodeType');
+export const textContent = /*#__PURE__*/ getter(Node, 'textContent');
+export const insertBefore = /*#__PURE__*/ method(Node, 'insertBefore');
+export const removeChild = /*#__PURE__*/ method(Node, 'removeChild');
+export const contains = /*#__PURE__*/ method(Node, 'contains');
+export const dataOf = /*#__PURE__*/ getter(CharacterData, 'data');
+export const setData = /*#__PURE__*/ setter(CharacterData, 'data');
+export const localName = /*#__PURE__*/ getter(Element, 'localName');
+export const shadowOf = /*#__PURE__*/ getter(Element, 'shadowRoot');
+export const childCount = /*#__PURE__*/ getter(Element, 'childElementCount');
+export const attr = /*#__PURE__*/ method(Element, 'getAttribute');
+export const setAttr = /*#__PURE__*/ method(Element, 'setAttribute');
+export const dropAttr = /*#__PURE__*/ method(Element, 'removeAttribute');
+export const matches = /*#__PURE__*/ method(Element, 'matches');
+export const find = /*#__PURE__*/ method(Element, 'querySelector');
+export const boxOf = /*#__PURE__*/ method(Element, 'getBoundingClientRect');
+export const intoView = /*#__PURE__*/ method(Element, 'scrollIntoView');
+const all = /*#__PURE__*/ method(Element, 'querySelectorAll');
+const allIn = /*#__PURE__*/ method(DocumentFragment, 'querySelectorAll');
+const atPoint = /*#__PURE__*/ method(Document, 'elementsFromPoint');
+const atPointIn = /*#__PURE__*/ method(ShadowRoot, 'elementsFromPoint');
+const seen = /*#__PURE__*/ method(Element, 'checkVisibility');
+const hostOf = /*#__PURE__*/ getter(ShadowRoot, 'host');
+export const listen = /*#__PURE__*/ method(EventTarget, 'addEventListener');
+export const unlisten = /*#__PURE__*/ method(EventTarget, 'removeEventListener');
+export const hold = /*#__PURE__*/ method(Event, 'preventDefault');
+export const halt = /*#__PURE__*/ method(Event, 'stopImmediatePropagation');
+const makeRange = /*#__PURE__*/ method(Document, 'createRange');
+const rangeAll = /*#__PURE__*/ method(Range, 'selectNodeContents');
+const rangeBox = /*#__PURE__*/ method(Range, 'getBoundingClientRect');
+const make = /*#__PURE__*/ method(Document, 'createElement');
+export const makeText = /*#__PURE__*/ method(Document, 'createTextNode');
+export const root = /*#__PURE__*/ getter(Document, 'documentElement');
 
 export const styleOf = window.getComputedStyle.bind(window);
 export const frame = window.requestAnimationFrame.bind(window);
@@ -69,7 +69,7 @@ export const now = performance.now.bind(performance);
 export const Watcher = MutationObserver;
 export const Sheet = CSSStyleSheet;
 
-const caretAt = method(Document, 'caretRangeFromPoint');
+const caretAt = /*#__PURE__*/ method(Document, 'caretRangeFromPoint');
 /** 这一点上的字缝；不在字上是 null。 */
 export const gapAt = (x: number, y: number): Range | null => caretAt(document, x, y);
 
