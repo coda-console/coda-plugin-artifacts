@@ -1,5 +1,76 @@
 // 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 d1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954），
 // 之后由 Coda Artifacts 直接修改，改动见同目录的 CHANGES.md。Open Artifacts 以 Apache-2.0 许可发布（Copyright 2026 Jim Liu 宝玉），见同目录的 LICENSE、NOTICE。
+const LONG = 4e3;
+const WHOLE = 2e6;
+const PLACES = 5e3;
+const DEEP = 2e3;
+const about$1 = (data) => typeof data === "object" && data !== null ? data : {};
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+const isText = (value, most = LONG) => typeof value === "string" && value.length <= most;
+const isWhole = (value) => isText(value, WHOLE);
+const listOf = (value, good, most = 200) => Array.isArray(value) && value.length <= most && value.every((one) => good(one));
+const isRect = (data) => ["x", "y", "width", "height"].every((key) => isNumber(about$1(data)[key]));
+const isSpot$1 = (data) => isNumber(about$1(data).x) && isNumber(about$1(data).y) && typeof about$1(data).taken === "boolean";
+const isPlaced = (data) => isRect(data) && (about$1(data).spot === void 0 || about$1(data).spot === null || isSpot$1(about$1(data).spot));
+const isPlace = (data) => isText(about$1(data).id) && (about$1(data).rect === null || isPlaced(about$1(data).rect));
+const isPair = (data) => Array.isArray(data) && data.length === 2 && data.every(isNumber);
+const isStep = (data) => Array.isArray(data) && data.length === 3 && isText(data[0]) && isNumber(data[1]) && isNumber(data[2]);
+function isDescribed(data) {
+  const { n, words, tag, drawn, rect, trail, copy, near, size, wide, spot, empty, beside } = about$1(data);
+  return isNumber(n) && isText(words) && isText(tag) && typeof drawn === "boolean" && isRect(rect) && isPair(size) && isNumber(wide) && (spot === void 0 || isPair(spot)) && (empty === void 0 || empty === true && spot !== void 0) && (beside === void 0 || isText(about$1(beside).words) && isText(about$1(beside).tag)) && (trail === void 0 || listOf(trail, isStep, DEEP)) && (copy === void 0 || isPair(copy)) && (near === void 0 || Array.isArray(near) && isNumber(near[0]) && isText(near[1]));
+}
+const isShort = (value) => isText(value);
+const maybe = (value, good) => value === void 0 || good(value);
+const isRule = (data) => Array.isArray(data) && data.length === 2 && isNumber(data[0]) && listOf(data[1], isNumber, 50);
+function isSource(data) {
+  const it = about$1(data);
+  const reach = about$1(it.reach);
+  return ["sheet", "file", "tag", "attr", "script"].includes(it.in) && [it.prop, it.value].every(isShort) && Array.isArray(it.long) && it.long.length === 2 && it.long.every(isShort) && maybe(it.n, isNumber) && maybe(it.rule, isRule) && [it.href, it.selector, it.whole].every((one) => maybe(one, isWhole)) && maybe(it.when, (when) => listOf(when, isShort)) && maybe(it.reach, () => isNumber(reach.blocks) && isNumber(reach.seen) && listOf(reach.names, isShort, 10));
+}
+const isLater = (data) => listOf(about$1(data).when, isShort) && isSource(about$1(data).by);
+function isVar(data, deep = 0) {
+  const it = about$1(data);
+  return deep < 20 && isShort(it.name) && isShort(it.value) && (it.by === null || isSource(it.by)) && listOf(it.later, isLater) && listOf(it.vars, (one) => isVar(one, deep + 1));
+}
+function isFound(data) {
+  const it = about$1(data);
+  return isShort(it.prop) && isShort(it.now) && isNumber(it.up) && (it.by === null || isSource(it.by)) && listOf(it.vars, (one) => isVar(one)) && listOf(it.later, isLater) && (it.rest === void 0 || it.rest === null || isSource(it.rest)) && maybe(it.failed, isSource);
+}
+function readInside(data) {
+  const it = about$1(data);
+  const good = (() => {
+    switch (it.kind) {
+      case "ready":
+      case "point-end":
+      case "down":
+      case "swiped":
+      case "tuck":
+        return true;
+      case "pressed":
+        return it.on === void 0 || it.on === "empty" || it.on === "unsure";
+      case "pointed":
+        return isDescribed(it.at);
+      case "ring":
+        return (it.at === null || isDescribed(it.at)) && isNumber(it.up) && typeof it.more === "boolean";
+      case "mark":
+        return isText(it.id) && isRect(it.rect);
+      case "where":
+        return (it.select === null || isPlaced(it.select)) && listOf(it.places, isPlace, PLACES);
+      case "words":
+        return (it.at === null || isDescribed(it.at)) && isText(it.text) && isText(it.before) && isText(it.after);
+      case "patched":
+      case "revealed":
+        return isNumber(it.id) && typeof it.ok === "boolean";
+      case "added":
+        return isText(it.name) && typeof it.ok === "boolean";
+      case "why":
+        return isNumber(it.id) && (it.found === null || listOf(it.found, isFound)) && listOf(it.unread, isShort);
+      default:
+        return false;
+    }
+  })();
+  return good ? data : void 0;
+}
 function pageKey(html) {
   const hash = (seed) => {
     let a = 3735928559 ^ seed;
@@ -611,11 +682,100 @@ function runFrame(frame, { n, on, state = () => void 0, keyboard: keys, hand = (
     }
   };
 }
+const SETTLE_MS = 50;
+const FRESH_MS = 500;
+const TAKES = 5;
+const WITHIN_MS = 1e4;
+function createWriting() {
+  let mine = null;
+  let pressedAt = -Infinity;
+  let tabbedAt = -Infinity;
+  let since = null;
+  let backs = [];
+  return {
+    get field() {
+      return mine;
+    },
+    look({ field, taken, over }, now) {
+      if (field !== null) {
+        const began = mine === null;
+        [mine, since] = [field, null];
+        return began ? "begin" : "none";
+      }
+      if (mine === null) return "none";
+      if (!taken || now - tabbedAt < FRESH_MS || over && now - pressedAt < FRESH_MS) {
+        [mine, since] = [null, null];
+        return "end";
+      }
+      since ??= now;
+      if (over && now - since < SETTLE_MS) return "none";
+      since = null;
+      backs = backs.filter((at) => now - at < WITHIN_MS);
+      if (backs.length >= TAKES) {
+        backs = [];
+        return "stop";
+      }
+      backs.push(now);
+      return "back";
+    },
+    pressed(now) {
+      pressedAt = now;
+    },
+    tabbed(now) {
+      tabbedAt = now;
+    }
+  };
+}
+const NOT_TYPED = /^(?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
+function focused() {
+  let at = document.activeElement;
+  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+  return at;
+}
+function guardWriting(place, { tell, stop }) {
+  const writing = createWriting();
+  const coarse = matchMedia("(pointer: coarse)");
+  let frame = 0;
+  const look = () => {
+    frame = 0;
+    const at = focused();
+    const inside = at !== null && place.contains(at);
+    const typed = !inside && (at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement && !NOT_TYPED.test(at.type) || at instanceof HTMLElement && at.isContentEditable);
+    const taken = inside && at instanceof HTMLIFrameElement;
+    const step = writing.look({ field: typed ? at : null, taken, over: taken && (coarse.matches || at.matches(":hover")) }, performance.now());
+    if (step === "begin") tell(true);
+    else if (step === "end") tell(false);
+    else if (step !== "none") {
+      if (step === "stop") stop();
+      writing.field.focus({ preventScroll: true });
+      if (step === "back") tell(true);
+    }
+    if (writing.field !== null) frame = requestAnimationFrame(look);
+  };
+  const onFocus = () => {
+    if (frame === 0) look();
+  };
+  const onKey = ({ key }) => {
+    if (key === "Tab") writing.tabbed(performance.now());
+  };
+  document.addEventListener("focusin", onFocus, true);
+  document.addEventListener("keydown", onKey, true);
+  return {
+    pressed: () => writing.pressed(performance.now()),
+    close() {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("focusin", onFocus, true);
+      document.removeEventListener("keydown", onKey, true);
+    }
+  };
+}
 export {
   createStarter,
   giftFor,
+  guardWriting,
   newRun,
   pageClock,
+  readInside,
   runFrame,
   wholeKey
 };
