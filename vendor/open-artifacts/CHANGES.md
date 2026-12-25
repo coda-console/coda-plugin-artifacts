@@ -798,7 +798,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分（拨过的一起放回原处算一遍，再各换别的取值算几遍，和哪一遍不一样的才留）。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
+| `editor-kit/src/proposals.ts` | 面板可以跟着内容走（方案带 `start`，或格式的 `follow`）：没拨过的控件停在内容现在的地方，逐个记拨过哪几个；效果只留拨过的控件管得着的部分（拨过的一起放回原处算一遍，再各换别的取值算几遍，和哪一遍不一样的才留；后面这几遍有算不出来的、又落下了改动时记 `vague`，`tune/body.ts` 说一句）。`watchRevoked`：采纳改过的地方全回到采纳前的标出来。 |
 | `editor-kit/src/tune/body.ts`、`tune/dock.ts` | 停着的取值跟内容走；撤掉的采纳不写「上次采纳」。「内容变过」在拨过控件以后照样算，按着滑杆时等松手。 |
 | `runtime/src/capabilities.ts` | `Proposal.start`；`ProposalsCapability` 加 `measure`、`others`、`only`、`reverted`，`compute` 多可选的 `quiet`。 |
 | `whiteboard-editor/src/collab/proposal-panel.ts`、`chrome/tune.tsx`、`markdown-editor/src/panel.ts` | 记下人拨的是哪个控件；内容变了看一遍哪些采纳撤掉了。 |

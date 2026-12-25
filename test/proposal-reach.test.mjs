@@ -1,7 +1,7 @@
 // 面板改动里哪些算拨过的控件的、采纳改过的地方回没回去（plugin/lib/proposal/reach.mjs）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
+import { leavesOut, onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
 import { random } from './support/random.mjs';
 
 const clone = structuredClone;
@@ -14,6 +14,15 @@ test('对象按键一层层看：只留跟着换值变的键，别的保持现�
   assert.deepEqual(onlyReached(now, own, [probe]), { a: { x: 2, y: 30, cells: { one: '手改', two: '新' } }, gone: null, made: { n: 1 } });
   assert.deepEqual(onlyReached(now, own, []), {});
   assert.deepEqual(onlyReached(now, own, [own]), {});
+});
+
+test('有没有落下的：看写上以后的样子，不看键的先后、列没列和现在一样的', () => {
+  const now = { a: { x: 1, y: 30 }, gone: { x: 1 } };
+  const own = { a: { y: 16, x: 2 }, gone: null, same: undefined };
+  assert.equal(leavesOut(now, own, { a: { x: 2, y: 16 }, gone: null }), false);
+  assert.equal(leavesOut(now, own, { a: { x: 2, y: 30 }, gone: null }), true, '少改一个字段');
+  assert.equal(leavesOut(now, own, { a: { x: 2, y: 16 } }), true, '该删的没删');
+  assert.equal(leavesOut(now, { a: { x: 1, y: 30 } }, {}), false, '本来就没改');
 });
 
 test('文字按差异分段看：同一份里拨过的控件管的那几处换掉，手改过的别处留着', () => {

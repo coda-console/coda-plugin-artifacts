@@ -45,6 +45,8 @@ export interface PanelState {
   ready: boolean;
   busy: boolean;
   skipped: number;
+  /** Something was left as it is that may be the moved controls' to change: a setting that would tell could not be worked out. */
+  vague: boolean;
   news: string | null;
   problem: string | null;
   /** Adoptions sent of which it is not known yet whether they went in. */
@@ -71,6 +73,9 @@ export interface PanelState {
   revoked?: boolean;
 }
 
+/** No effect is drawn, and there is nothing to say about one. */
+const NO_EFFECT = { ready: false, skipped: 0, vague: false } as const;
+
 export const defaultsOf = (proposal: Proposal): ProposalInputs => Object.fromEntries(proposal.controls.map((control) => [control.id, control.value]));
 /**
  * Where the controls stand when nothing is being tried: where the artifact as it is says (`measured`), else at what was
@@ -95,7 +100,7 @@ export function panelStore(read: (id: string) => PanelState | undefined, write: 
     const known = read(proposal.id);
     if (known) return known;
     const last = proposal.adopted.at(-1) ?? null;
-    return { inputs: restOf(proposal, last?.inputs ?? null), dirty: false, ready: false, busy: false, skipped: 0, news: null, problem: null, unsure: 0, adopted: last?.inputs ?? null, last };
+    return { inputs: restOf(proposal, last?.inputs ?? null), dirty: false, ...NO_EFFECT, busy: false, news: null, problem: null, unsure: 0, adopted: last?.inputs ?? null, last };
   };
   const patch = (proposal: Proposal, change: Partial<PanelState>): void => {
     if (listed(proposal.id)) write(proposal.id, { ...panelOf(proposal), ...change });
@@ -679,7 +684,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.again = false;
     this.trying = false;
     this.deps.format.clear();
-    this.patch({ inputs: restOf(this.proposal, this.state.adopted, this.state.measured), touched: [], dirty: false, hidden: false, ready: false, skipped: 0, news: null, problem: null });
+    this.patch({ inputs: restOf(this.proposal, this.state.adopted, this.state.measured), touched: [], dirty: false, hidden: false, ...NO_EFFECT, news: null, problem: null });
   }
 
   /**
@@ -691,7 +696,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.shown = null;
     this.again = false;
     this.deps.format.clear();
-    this.patch({ hidden: true, ready: false, skipped: 0, news, problem: null });
+    this.patch({ hidden: true, ...NO_EFFECT, news, problem: null });
   }
 
   close(): void {
@@ -763,7 +768,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       // Worked out over what was adopted, the effect would pile up: rather none, until what was before is read.
       this.shown = null;
       format.clear();
-      this.patch({ ready: false, skipped: 0, news: null, problem: format.words.unread });
+      this.patch({ ...NO_EFFECT, news: null, problem: format.words.unread });
       this.late ??= this.learn().then(() => {
         this.late = null;
         if (!this.closed && this.state.dirty) void this.compute();
@@ -785,7 +790,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     if (following && (this.state.touched ?? []).length === 0) {
       this.shown = null;
       format.clear();
-      this.patch({ ready: false, skipped: 0, problem: null });
+      this.patch({ ...NO_EFFECT, problem: null });
       return;
     }
     const trial = !this.state.dirty;
@@ -800,6 +805,7 @@ export class ProposalPanel<A extends AdoptionOf> {
         return;
       }
       let changes = format.overNow(effect.changes, start, now);
+      let vague = false;
       if (following) {
         const reached = await this.reached(host, changes, inputs, start, now);
         if (overtaken()) return;
@@ -807,7 +813,7 @@ export class ProposalPanel<A extends AdoptionOf> {
           this.again = true;
           return;
         }
-        changes = reached;
+        ({ changes, vague } = reached);
       }
       // Tried on opening and nothing would change: as if it had not been.
       if (trial && Object.keys(changes).length === 0) return;
@@ -815,7 +821,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       this.seen(changes);
       this.shown = { changes, inputs, over: now };
       format.show(changes, now);
-      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, problem: null });
+      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, vague, problem: null });
       if (trial) this.putForward();
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
@@ -823,7 +829,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       if (this.closed || !this.state.dirty || code === 'superseded' || code === 'closed') return;
       this.shown = null;
       format.clear();
-      this.patch({ ready: false, skipped: 0, news: null, problem: `算不出来：${error instanceof Error ? error.message : String(error)}` });
+      this.patch({ ...NO_EFFECT, news: null, problem: `算不出来：${error instanceof Error ? error.message : String(error)}` });
     }
   }
 
@@ -832,15 +838,15 @@ export class ProposalPanel<A extends AdoptionOf> {
    * all of them put back where they rest: what differs is what moving them did. Then with each of them alone at another
    * setting, for places that come out as they were and are theirs all the same. What is the same every time is left as
    * the artifact has it. So a control nobody moved never takes back what was changed by hand, however roughly it was
-   * measured.
+   * measured. `vague`: some of what is left may be theirs all the same, there was no telling.
    */
-  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<ProposalChanges> {
+  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<{ changes: ProposalChanges; vague: boolean }> {
     const { format } = this.deps;
     const { id, controls } = this.proposal;
     const touched = new Set(this.state.touched);
     const moved = controls.map((control) => control.id).filter((control) => touched.has(control));
     // All of it moved: all of it is theirs.
-    if (moved.length === controls.length) return changes;
+    if (moved.length === controls.length) return { changes, vague: false };
     const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
     const settle = format.settle ? { settle: format.settle } : {};
     const probes: ProposalChanges[] = [];
@@ -852,6 +858,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     // there is no telling what moving them did: better no effect than a part of one.
     const still = { ...inputs, ...Object.fromEntries(moved.map((control) => [control, rest[control]])) };
     if (!sameJson(still, inputs)) await probe(still, false);
+    let untold = false;
     for (const control of moved) {
       for (const value of host.others(id, control, inputs, rest)) {
         const at = { ...inputs, [control]: value };
@@ -859,16 +866,19 @@ export class ProposalPanel<A extends AdoptionOf> {
         try {
           await probe(at, true);
         } catch (error) {
-          // Nobody chose this setting, and a panel need not take every one (its furthest, an empty text): it tells nothing.
           const { code } = (error ?? {}) as { code?: string };
           if (code === 'superseded' || code === 'closed') throw error;
+          // Nobody chose this setting, and a panel need not take every one (its furthest, an empty text, one switch
+          // without the other): that is no reason to refuse the one chosen. The person hears of what it leaves open.
+          untold = true;
         }
       }
     }
-    const kept = await host.only(now.docs, changes, probes);
-    if (!format.settle) return kept;
+    const { changes: kept, left } = await host.only(now.docs, changes, probes);
+    const vague = untold && left;
+    if (!format.settle) return { changes: kept, vague };
     const { changes: settled } = format.settle(new Map(Object.entries(now.docs)), new Map(Object.entries(kept)));
-    return Object.fromEntries(settled) as ProposalChanges;
+    return { changes: Object.fromEntries(settled) as ProposalChanges, vague };
   }
 
   /**
