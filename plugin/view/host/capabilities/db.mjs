@@ -80,7 +80,7 @@ const collectionOf = (path) => path.slice(0, path.lastIndexOf('/'));
  * `unsent`：留底的那一格（默认这一页的，../unsent.mjs）。
  * `attemptMs`、`limitMs`：写入（补交的问编号、写也是）每次请求的时限、一批的总时限（默认 WRITE_ATTEMPT_MS、WRITE_LIMIT_MS，单元测试用短值）。
  * `recoverRetryMs`：补交没成时隔多久再来，一次一个（默认见 ../unsent.mjs 的 untilAnswered，单元测试用短值）。
- * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可送出一次。`signal` 中止时也一样（启动停下时，startup.mjs）：
+ * close() 停掉事件流、后台重取和对账，不再重连，关闭前排好队的写仍可依次各送出一次，前一批没交到、人选了放弃的就不再送。`signal` 中止时也一样（启动停下时，startup.mjs）：
  * 还没取到快照就以失败结束，迟到的快照和事件都不再交出去；关了之后的写不再发给模块，以 unavailable 失败。
  */
 export async function connectDb({ id, session, report, signal, stallMs = STALL_MS, readMs = READ_MS, attemptMs = WRITE_ATTEMPT_MS, limitMs = WRITE_LIMIT_MS, recoverRetryMs, unsent = pageUnsent }) {
@@ -110,6 +110,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   const unsure = new Map(); // 路径 → 结果不明的几批写了什么：[{ after, marks }]（编辑器会把它们并回攒着的那一处）
   const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: steps.map(({ sent, ...step }) => step) } : null));
   let sending = Promise.resolve(); // 排在最后的一批写
+  let stranded = false; // 关了以后有一批没交到：排在它后面的不再发
   // 对账（见文件头）：doubts 数结果不明的批，checked 是已经对过账的批数；doubted 是这些批写到的路径
   // （不清掉：那批可能晚些才在模块里执行，它的 change 要交给编辑器）。
   let doubts = 0;
@@ -419,6 +420,8 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       if (sync.gone) throw new ServiceError('unavailable', `已停止同步：${sync.gone}`);
       // unmount 的 flush 同步入队，轮到它时可能已经关闭。只送一次，仍用旧文件和旧会话。
       if (closed && failures) throw giveUp();
+      // 排队时人选了放弃的不发；关了以后前一批没交到的，后面的也不发（不然先落了地），留在底子里等下次打开按先后补交。
+      if (draft.dropped() || stranded) throw Object.assign(new ServiceError('unavailable', stranded ? '前一批没交到' : '改动已放弃'), { unknown: unsure });
       const left = deadline - performance.now();
       if (left <= 0) throw giveUp();
       const abort = new AbortController();
@@ -457,6 +460,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       // invalid 的改动编辑器搁置、不再重试：外壳按路径一直提示，直到同一路径写成功。
       // not_found（改的文档已被删了）只有一条写时编辑器丢掉这处改动、不再重试；多条的批它拆开各自重发。
       const unknown = Boolean(error.unknown);
+      if (closed && refusal.code === 'unavailable') stranded = true;
       report({ type: 'write-failed', error, paths: [...seen], parked: refusal.code === 'invalid', dropped: refusal.code === 'not_found' && writes.length === 1, unknown });
       if (unknown) {
         doubts += 1;

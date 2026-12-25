@@ -282,7 +282,7 @@ export async function askLanded(entry, { write, probe }) {
   let tried = 0;
   const receipts = recovered.filter(Boolean);
   if (recovered[0]) {
-    for (tried = 1; tried < 5; tried += 1) {
+    for (tried = 1; ; tried += 1) { // 一直问到没用过的那个：重号的话模块交回旧回执，这次的就当成写进去了
       const more = await ask(recoveryId(entry, tried));
       if (!more) break;
       receipts.push(more);
