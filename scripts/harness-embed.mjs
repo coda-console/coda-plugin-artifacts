@@ -46,7 +46,7 @@ Object.defineProperty(MessageEvent.prototype,'data',{configurable:true,get:funct
 // 内容里没有的那几样，会一路问到 Object.prototype；这时正在响的事件就是口子上的那一个
 ['ping','enter','inside'].forEach(function(name){Object.defineProperty(Object.prototype,name,{configurable:true,get:function(){from('event',window.event);},set:function(value){Object.defineProperty(this,name,{value:value,writable:true,enumerable:true,configurable:true});}});});
 // 引导脚本自查时响的那一下，叫到这里时上面几层都是它的函数
-addEventListener('boardembed-here',function here(){var was=Error.prepareStackTrace;Error.prepareStackTrace=function(e,all){return all;};var all=new Error().stack;Error.prepareStackTrace=was;
+addEventListener('boardembed-here',function here(){Promise.resolve().then(function(){from('micro',window.event);});var was=Error.prepareStackTrace;Error.prepareStackTrace=function(e,all){return all;};var all=new Error().stack;Error.prepareStackTrace=was;
 if(Array.isArray(all))all.forEach(function(one){take('stack',one.getThis());});try{for(var fn=here.caller,n=0;fn&&n<9;fn=fn.caller,n++)from('caller',fn.arguments[0]);}catch(e){}});
 </script>`;
 /** 打开什么都不点，旧的引导脚本下各开一次网址的三张：换掉 data；从 caller 摸到事件；不要口子，换掉 forEach 借走「点了链接」那个函数。 */

@@ -82,10 +82,14 @@ function run(script, name) {
   class Document { readyState = 'loading'; opened = false; open() { if (this.readyState === 'complete') { listeners.length = 0; this.opened = true; this.readyState = 'loading'; } } write(run) { this.open(); run?.(); } writeln(run) { this.write(run); } }
   const document = new Document();
   const listeners = []; // 挂在 window 上的
-  const context = vm.createContext({ window, parent, MessagePort: Port, MessageEvent, MessageChannel: class { port1 = port1; port2 = port2; }, Event: Plain, Document, Element: Plain, EventTarget: Plain, Node, UIEvent: Plain, HTMLFormElement: Plain, performance, document, matchMedia() {}, addEventListener: (...one) => listeners.push(one), setTimeout });
+  const later = [];
+  const context = vm.createContext({ window, parent, MessagePort: Port, MessageEvent, MessageChannel: class { port1 = port1; port2 = port2; }, Event: Plain, Document, Element: Plain, EventTarget: Plain, Node, UIEvent: Plain, HTMLFormElement: Plain, performance, document, matchMedia() {}, addEventListener: (...one) => listeners.push(one), setTimeout: (run, ms) => (ms === 0 ? later.push(run) : setTimeout(run, ms)) });
   vm.runInContext(script, context);
+  /** 口子上来一句；`settle` 做完回调外面的那一步。 */
+  const arrive = (data) => port1.onmessage(new MessageEvent(data));
+  const settle = () => { while (later.length > 0) later.shift()(); };
   // `page`：网页自己的脚本，和引导脚本在同一个全局里。
-  return { window, parent, document, offered, said, listeners, page: (code) => vm.runInContext(code, context), hear: (data) => port1.onmessage(new MessageEvent(data)) };
+  return { window, parent, document, offered, said, listeners, page: (code) => vm.runInContext(code, context), arrive, settle, hear: (data) => { arrive(data); settle(); } };
 }
 
 test('启动时给的东西从 name 上读，读完清掉；没给的、写坏的也起得来', () => {
@@ -164,6 +168,19 @@ for(const name of ['forEach','slice','map','push','splice','indexOf','concat','f
   assert.equal(seen.listeners.length > 3, true, '挂回来了');
   assert.deepEqual([...seen.page('stolen')], []);
   assert.deepEqual(seen.said.map(({ n }) => n), [4]);
+});
+
+test('口子的回调里只回心跳、记进出；会碰到网页代码的都等回调完了再做，先后不乱', () => {
+  const seen = run(bootScript({ hand: 'function(line){window.got=[];line.listen(function(message){window.got.push(message);});}' }), '{"n":1,"keys":true}');
+  let asked = 0;
+  seen.listeners.push(['boardembed-here', () => { asked += 1; }]);
+  seen.arrive({ ping: 7 });
+  assert.deepEqual(seen.said.splice(0).map(({ n }) => n), [7]);
+  for (const data of [{ inside: 1 }, { ping: -3 }, { inside: 2 }]) seen.arrive(data);
+  assert.deepEqual([asked, seen.window.got.length, seen.said.length], [0, 0, 0], '回调里');
+  seen.settle();
+  assert.deepEqual([asked, ...seen.window.got], [1, 1, 2]);
+  assert.deepEqual(seen.said.map(({ kind, n }) => [kind, n]), [['echo', -3]]);
 });
 
 test('onLoad：叫的先后、去掉、叫着的时候加减，和原来一样', () => {
