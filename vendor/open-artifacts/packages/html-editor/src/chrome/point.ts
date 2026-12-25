@@ -4,22 +4,30 @@ import type { Act, Chrome } from '@openartifactsai/editor-kit/chrome';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { Desk } from '../desk.ts';
+import { inView } from '../page.ts';
 import type { Remarks } from '../remarks.ts';
 import type { BottomBar } from './bottom.ts';
 
 /** 在里面打字、拨滑杆：上下键归它们。 */
 const TYPING = 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="menu"], [role="listbox"]';
 
-export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, panels }: Desk, remarks: Remarks): () => void {
+export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels }: Desk, remarks: Remarks): () => void {
   const view = page.place.ownerDocument.defaultView!;
   let shown = '';
+  /** 条上现在是我们放的：看旧版本时那个位置归 `versions.ts`，不去清它的。 */
+  let ours = false;
   function draw(): void {
     const { on, able, picked } = pointing.get();
     page.place.toggleAttribute('data-pointing', on);
     const now = JSON.stringify([on, able]);
     if (now !== shown) bar.point(able ? { on, toggle: () => pointing.point(!pointing.get().on) } : null);
     shown = now;
-    if (!picked) return chrome.selection(null);
+    if (!picked) {
+      if (ours) chrome.selection(null);
+      ours = false;
+      return;
+    }
+    ours = true;
     const step = (id: string, label: string, by: 1 | -1): Act => ({ kind: 'act', id, label, run: () => pointing.step(by) });
     const steps = [...(picked.more ? [step('bigger', '大一圈', 1)] : []), ...(picked.up > 0 ? [step('smaller', '小一圈', -1)] : [])];
     const { source } = panels.get();
@@ -37,17 +45,10 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
     });
   }
   /** 看得见的那一截；全滚出去了、看不见了，条就收着。 */
-  function seen(): { x: number; y: number; w: number; h: number } | null {
-    const { at } = remarks.spot.get();
-    if (!at) return null;
-    const around = page.place.getBoundingClientRect();
-    const [left, top] = [Math.max(at.x, around.left), Math.max(at.y, around.top)];
-    const [right, bottom] = [Math.min(at.x + at.width, around.right), Math.min(at.y + at.height, around.bottom)];
-    return right - left > 0 && bottom - top > 0 ? { x: left, y: top, w: right - left, h: bottom - top } : null;
-  }
+  const seen = () => inView(page.place, remarks.spot.get().at);
 
-  /** Esc 一下放一样：外框开着的层、气泡，选中的，最后才是不指了。三个来处都到这里：网页里按的、外面按的、批注的卡片转告的。 */
-  const escape = (): boolean => (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape());
+  /** Esc 一下放一样：外框开着的层、气泡，选中的，不指了；看着旧版本就接着放它的，最后回到现在。三个来处都到这里：网页里按的、外面按的、批注的卡片转告的。 */
+  const escape = (): boolean => (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape() || old.escape());
   const onEscape = (event: Event): void => {
     if (!event.defaultPrevented && escape()) event.preventDefault();
   };
@@ -86,7 +87,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
     view.removeEventListener('keydown', onKey);
     view.removeEventListener('ca-escape', onEscape);
     for (const stop of stops) stop();
-    chrome.selection(null);
+    if (ours) chrome.selection(null);
     bar.point(null);
   };
 }

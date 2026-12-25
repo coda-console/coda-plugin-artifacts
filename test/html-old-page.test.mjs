@@ -6,10 +6,12 @@ import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { editorSource } from './support/editor.mjs';
 import { random } from './support/random.mjs';
 
-const load = editorSource({ 'editor-kit/src/collab/restore-points': 'export const useRestoreItems = () => [], forgetRestorePoints = () => {};' });
+const load = editorSource({ 'editor-kit/src/collab/restore-points': 'export const useRestoreItems = () => [], forgetRestorePoints = () => {};', 'editor-kit/src/chrome/facts': 'export const touchLayout = () => false;', 'ui/src/index': 'export const isComposingKey = (event) => Boolean(event.isComposing);' });
 const { BACK, connectVersions, createVersions, sayRest } = await load('html-editor/src/versions');
 const { besideName, createNotices } = await load('html-editor/src/notices');
-const { createPointing } = await import('../vendor/open-artifacts/packages/html-editor/src/pointing.ts');
+const { createPointing } = await load('html-editor/src/pointing');
+const { connectPoint } = await load('html-editor/src/chrome/point');
+const { createPanels } = await load('html-editor/src/desk');
 const { notesOf } = await load('html-editor/src/status');
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -35,9 +37,9 @@ function world(...texts) {
     return { again, stop: () => sources.delete(kind) };
   };
   const node = () => ({ hidden: false, textContent: '', className: '', attrs: {}, setAttribute() {}, append() {}, remove() { w.noteGone = true; }, toggleAttribute(name, on) { this.attrs[name] = on; } });
-  const keys = new Set();
+  const keys = new Map([['keydown', new Set()], ['ca-escape', new Set()]]);
   const page = {
-    place: Object.assign(node(), { ownerDocument: { createElement: () => (w.note = node()), defaultView: { addEventListener: (_, hear) => keys.add(hear), removeEventListener: (_, hear) => keys.delete(hear) } }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600 }) }),
+    place: Object.assign(node(), { ownerDocument: { createElement: () => (w.note = node()), defaultView: { addEventListener: (kind, hear) => keys.get(kind).add(hear), removeEventListener: (kind, hear) => keys.get(kind).delete(hear), focus() {}, document: { activeElement: null }, HTMLIFrameElement: class {} } }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600 }) }),
     tools: pageTools, file: () => ({ text: now(), version: w.texts.length }), state: () => ({ how: 'running', running: w.running, missing: 0 }), shown: () => (w.running ? shown : null), again() {},
     trial: (text) => w.hands.push(`trial ${text}`), point: (on) => { w.pointing = on; }, skin() {}, marks: owner('marks'), places: owner('places'),
     old: () => old, onPage: (rect) => rect,
@@ -85,22 +87,35 @@ function world(...texts) {
     for (const listener of heard) listener({ n: null });
   };
   const chrome = {
-    layer: null, state: { get: () => ({ layer: chrome.layer }), subscribe: () => () => {} }, layout: { get: () => ({ covered: { top: 40, bottom: 60 } }) },
+    layer: null, close: () => { chrome.layer = null; return true; }, state: { get: () => ({ layer: chrome.layer }), subscribe: () => () => {} }, layout: { get: () => ({ covered: { top: 40, bottom: 60 } }) },
     review: (bar) => { w.review = bar; }, versions() {}, selection: (bar) => { w.selection = bar; }, moved() {},
   };
   const versions = createVersions({ page, notify: ({ title, description }) => w.said.push([title, description].filter(Boolean).join('：')) });
   const pointing = createPointing({ page, old: versions, notify() {} });
+  const remarks = {
+    open: false, dismiss: () => { const { open } = remarks; remarks.open = false; return open; }, marks: () => false, begin() {},
+    spot: { get: () => ({ at: { x: 0, y: 100, width: 50, height: 20 } }), subscribe: () => () => {} }, comments: { store: { subscribe: () => () => {} } },
+  };
   const notices = createNotices((note) => { w.notes.push(note?.text ?? null); });
-  const stop = connectVersions(chrome, { page, pointing, caps: { history } }, versions, notices);
+  // 先后和 chrome/mount.ts 里的一样。
+  const panels = createPanels();
+  const offs = [connectPoint(chrome, { point() {} }, { page, pointing, old: versions, panels }, remarks), connectVersions(chrome, { page, caps: { history } }, versions, notices)];
+  const stop = () => { for (const off of offs.toReversed()) off(); };
   const n = (id) => pageOf(w.texts[versions.get().n === null ? w.texts.length - 1 : versions.get().n - 1]).elements.find((one) => one.attrs.some(([name, value]) => name === 'id' && value === id)).n;
   return Object.assign(w, {
-    page, versions, viewer: versions.viewer, pointing: null, stop, chrome, n, keys, point: pointing,
-    tap: (which, own = {}) => tell('heard', { message: { kind: 'pointed', at: { n: typeof which === 'string' ? n(which) : which, ...own } }, shown }),
+    page, versions, viewer: versions.viewer, pointing: null, stop, chrome, remarks, panels, n, keys, point: pointing,
+    tap(which, own = {}) {
+      const at = typeof which === 'string' ? n(which) : which;
+      const { tag = 'body', words = '' } = pageOf(shown.text).elements[at] ?? {};
+      tell('heard', { message: { kind: 'pointed', at: { n: at, tag, words, drawn: false, rect: { x: 0, y: 0, width: 300, height: 40 }, size: [300, 40], wide: 700, ...own } }, shown });
+    },
     says: (message) => tell('heard', { message, shown }),
     rings: () => sources.get('marks')?.draw(shown).map(({ at, tone }) => [at.n, tone]) ?? [],
     tool: (id) => w.selection?.tools.flat().find((one) => one.id === id),
     note: w.note, last: () => w.notes.at(-1) ?? null, shown: () => shown,
-    key: () => { const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }; for (const hear of keys) hear(event); return event.defaultPrevented; },
+    key: () => { const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }; for (const hear of keys.get('keydown')) hear(event); return event.defaultPrevented; },
+    /** 一下 Esc 该放的，从最先放的数起。 */
+    held: () => { const { viewing, comparing } = versions.viewer.store.getState(); const { on, picked } = pointing.get(); return [chrome.layer !== null, remarks.open, picked !== null, on, viewing !== null && w.selection !== null, viewing !== null && comparing, viewing !== null]; },
   });
 }
 const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
@@ -229,18 +244,64 @@ test('点下去的当口：那一样被别人改了不写、说一声；改的�
   assert.equal(w.said.at(-1), BACK.changed, '别人正好改回了那时的样子：也没写');
 });
 
-test('Esc 一下放一样：先放下点中的，再不比了；开着层的时候轮不到它；框里按的也一样', async () => {
+test('Esc 一下放一样：层、气泡、点中的、不比了，最后回到现在；框里按的也一样；都放完了就不归我们', async () => {
   const w = await opened(1, FIRST, FIRST.replace('自己带水', '有水'));
-  assert.equal(w.key(), false);
   w.viewer.compare(true);
   await settle();
   w.chrome.layer = 'name';
-  assert.equal(w.key(), false);
-  w.chrome.layer = null;
+  w.remarks.open = true;
+  assert.equal(w.key(), true);
+  assert.deepEqual([w.chrome.layer, w.remarks.open], [null, true]);
+  assert.equal(w.key(), true);
+  assert.deepEqual([w.remarks.open, w.selection === null], [false, false]);
   assert.equal(w.key(), true);
   assert.deepEqual([w.selection, w.pointing], [null, true]);
   w.says({ kind: 'point-end' });
-  assert.deepEqual([w.viewer.store.getState().comparing, w.pointing], [false, false]);
+  assert.deepEqual([w.viewer.store.getState().comparing, w.pointing, w.versions.get().n], [false, false, 1]);
+  assert.equal(w.key(), true);
+  await settle();
+  assert.deepEqual([w.versions.get().n, w.shown().text], [null, w.texts[1]]);
+  assert.equal(w.key(), false);
+});
+
+test('还没读到就按 Esc：回到现在，迟到的那一版不换上来；正走去第一处时按的，不会又选中', async () => {
+  const w = world(FIRST, FIRST.replace('自己带水', '有水').replace('有热水', '没有热水'));
+  await settle();
+  w.slow = 5;
+  void w.versions.show(1);
+  await tick();
+  assert.equal(w.key(), true);
+  await tick(20);
+  await settle();
+  assert.deepEqual([w.versions.get().n, w.shown().text], [null, w.texts[1]]);
+  await w.versions.show(1);
+  await settle();
+  w.viewer.compare(true);
+  w.key();
+  await settle();
+  assert.deepEqual([w.viewer.store.getState().comparing, w.selection, w.versions.get().n], [false, null, 1]);
+  w.viewer.compare(true);
+  await settle();
+  w.tool('next-part').run();
+  w.key();
+  await settle();
+  assert.deepEqual([w.viewer.store.getState().comparing, w.selection], [true, null], '走在半路按的：放下了就不再选中');
+});
+
+test('贴身条只有一个位置：比着的时候「调整」那一路换了一份、指的状态变了，都不清掉「恢复这一样」；回到现在照常给指中的', async () => {
+  const w = await opened(1, FIRST, FIRST.replace('自己带水', '有水'));
+  w.viewer.compare(true);
+  await settle();
+  w.panels.offer({ of: () => null, open() {} });
+  assert.ok(w.tool('restore-part'));
+  w.versions.now();
+  await settle();
+  assert.equal(w.selection, null);
+  w.point.point(true);
+  w.tap('a');
+  assert.ok(w.selection.say);
+  w.point.point(false);
+  assert.equal(w.selection, null);
 });
 
 test('读不出来的那一版盖上一句，不让人以为眼前的就是它；换一版就没了', async () => {
@@ -253,7 +314,7 @@ test('读不出来的那一版盖上一句，不让人以为眼前的就是它�
   assert.equal(w.note.hidden, true);
   w.stop();
   assert.equal(w.noteGone, true);
-  assert.equal(w.keys.size, 0);
+  assert.deepEqual([...w.keys.values()].map((all) => all.size), [0, 0]);
 });
 
 test('一直留着的那一句：只说最要紧的，过去了露出下一句；断线、没存上不在这里说', () => {
@@ -290,7 +351,7 @@ test('随机：看哪一版、比不比、走、点、恢复、文件被改、�
     await settle();
     const did = [];
     for (let k = 0; k < 14; k += 1) {
-      const what = rng.pick(['show', 'show', 'compare', 'compare', 'next', 'tap', 'restore', 'write', 'now', 'older', 'escape']);
+      const what = rng.pick(['show', 'show', 'compare', 'compare', 'next', 'tap', 'tap', 'restore', 'write', 'now', 'older', 'escape', 'escape', 'point', 'bubble', 'layer', 'offer']);
       did.push(what);
       w.slow = rng.int(2);
       if (what === 'show') void w.versions.show(1 + rng.int(w.texts.length));
@@ -301,7 +362,20 @@ test('随机：看哪一版、比不比、走、点、恢复、文件被改、�
       else if (what === 'write') w.write(edit(w.texts.at(-1)));
       else if (what === 'now') w.versions.now();
       else if (what === 'older') void w.viewer.older();
-      else w.key();
+      else if (what === 'point') w.point.point(!w.point.get().on);
+      else if (what === 'bubble') w.remarks.open = true;
+      else if (what === 'layer') w.chrome.layer = 'name';
+      else if (what === 'offer') w.panels.offer({ of: () => null, open() {} });
+      else {
+        const before = w.held();
+        const first = before.indexOf(true);
+        assert.equal(w.key(), first >= 0, `${seed}：${did}`);
+        if (first >= 0) {
+          const after = w.held();
+          // 回到现在时比着的也一起没了；别的一下只少一样。
+          assert.deepEqual(after, first === 6 ? before.map(() => false) : before.map((one, k) => one && k !== first), `${seed}：${did}`);
+        }
+      }
       if (rng.next() < 0.5) await tick();
     }
     await settle();
@@ -309,14 +383,14 @@ test('随机：看哪一版、比不比、走、点、恢复、文件被改、�
     const { viewing, comparing } = w.viewer.store.getState();
     const wanted = w.texts[(viewing?.n ?? w.texts.length) - 1];
     assert.equal(w.shown().text, wanted, about);
-    assert.equal(Boolean(w.pointing), Boolean(viewing && comparing), about);
+    assert.equal(Boolean(w.pointing), Boolean(viewing ? comparing : w.point.get().on), about);
     // 笨办法：三段一段段比。
     const idOf = (text, id) => new RegExp(`<p id="${id}">([^<]*)`).exec(text)[1];
     const differs = viewing && comparing ? ['a', 'b', 'c'].filter((id) => idOf(wanted, id) !== idOf(w.texts.at(-1), id)).map(w.n) : [];
     const drawn = w.rings();
     assert.deepEqual(drawn.filter(([n, tone]) => tone === 'differs' || differs.includes(n)).map(([n]) => n), differs, about);
     assert.ok(drawn.filter(([, tone]) => tone === 'back').length <= 1, about);
-    if (!viewing) assert.equal(w.selection, null, about);
+    if (!viewing) assert.equal(w.selection !== null, w.point.get().picked !== null, about);
     assert.ok(w.said.every((one) => Object.values(BACK).includes(one)), w.said.join());
     w.stop();
   }

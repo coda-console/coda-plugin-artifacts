@@ -4,34 +4,6 @@
  */
 import type { Act, Chrome, Groups } from '@openartifactsai/editor-kit/chrome';
 
-/** 外框正在加的一样：有就用。合进来以后删掉。 */
-export interface LaterChrome extends Chrome {
-  notice?(note: { text: string; act?: Act } | null): void;
-}
-
-/** 一直留着的那一句：外框有 `notice` 就交给它；没有先自己画一条在底边上方，合进来以后这一段删掉。 */
-export function noticeSpot(chrome: LaterChrome, host: HTMLElement): { say(note: { text: string; act?: Act } | null): void; stop(): void } {
-  if (chrome.notice) return { say: (note) => chrome.notice!(note), stop: () => chrome.notice!(null) };
-  const line = host.ownerDocument.createElement('div');
-  line.className = 'hp-notice';
-  line.setAttribute('role', 'status');
-  line.hidden = true;
-  host.append(line);
-  return {
-    say(note) {
-      line.hidden = note === null;
-      line.textContent = note?.text ?? '';
-      if (!note?.act) return;
-      const button = host.ownerDocument.createElement('button');
-      button.textContent = note.act.label;
-      button.dataset.id = note.act.id;
-      button.onclick = note.act.run;
-      line.append(button);
-    },
-    stop: () => line.remove(),
-  };
-}
-
 export interface BottomBar {
   /** `name` 这一路交的，`null` 是没有。 */
   put(name: 'look', groups: Groups | null): void;

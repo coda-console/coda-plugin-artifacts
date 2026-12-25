@@ -13,7 +13,7 @@ import { connectStatus } from '../status.ts';
 import { connectTune } from '../tune.tsx';
 import type { Remarks } from '../remarks.ts';
 import { connectVersions, type Versions } from '../versions.ts';
-import { bottomBar, noticeSpot } from './bottom.ts';
+import { bottomBar } from './bottom.ts';
 import { connectPoint } from './point.ts';
 import { connectTalk } from './talk.tsx';
 
@@ -40,10 +40,8 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
       if (trace) trace.desk = desk;
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
-      const spot = noticeSpot(chrome, content);
-      const notices = createNotices(spot.say);
+      const notices = createNotices((note) => chrome.notice(note));
       stops = [
-        spot.stop,
         connectPoint(chrome, bar, desk, remarks),
         connectTalk(halves.talk, remarks),
         connectTune(halves.tune, desk),

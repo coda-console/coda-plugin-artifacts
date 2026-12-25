@@ -7,15 +7,19 @@
  * 「恢复这一样」是往文件里写一次：点的那一刻才照现在的认，认不准不写；写的当口那一样被别人改了也不写，说一声。
  */
 import { connectVersionViewer, createVersionViewer, describeVersion, type TextSummary, type VersionViewer } from '@openartifactsai/editor-kit';
-import type { Act, BarItem, Chrome, Rect as Box } from '@openartifactsai/editor-kit/chrome';
+import type { Act, BarItem, Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { HistoryVersion, PageDifferences, PageShown } from '@openartifactsai/runtime';
 import { watched, type Desk, type Old } from './desk.ts';
 import type { Notices } from './notices.ts';
-import type { Page, Placed } from './page.ts';
+import { inView, type Page, type Placed } from './page.ts';
 
 /** 和现在不一样的：旧版本里的第几样，或描不出的那些。 */
 export type Difference = { n: number } | { rest: Omit<PageDifferences, 'parts'> };
-export interface Versions extends Old { readonly viewer: VersionViewer<string, Difference, number> }
+export interface Versions extends Old {
+  readonly viewer: VersionViewer<string, Difference, number>;
+  /** 画面那一半接上来：Esc 先问它有没有要放下的，没有才回到现在。回答怎么拆。 */
+  holds(release: () => boolean): () => void;
+}
 
 export const BACK = {
   done: '恢复了这一样',
@@ -39,6 +43,7 @@ export function sayRest(all: readonly Difference[]): string {
 export function createVersions({ page, notify }: { page: Pick<Page, 'look' | 'old' | 'trial' | 'file' | 'tools' | 'on' | 'rewrite'>; notify: Desk['notify'] }): Versions {
   const state = watched<{ n: number | null }>({ n: null });
   let looked = false;
+  let release = (): boolean => false;
   const viewer = createVersionViewer<string, Difference, number>({
     noun: '网页',
     async load(_, n) {
@@ -84,6 +89,15 @@ export function createVersions({ page, notify }: { page: Pick<Page, 'look' | 'ol
     viewer,
     show: viewer.show,
     now: () => state.get().n !== null && viewer.now(),
+    escape() {
+      if (state.get().n === null) return false;
+      if (!release()) viewer.now();
+      return true;
+    },
+    holds(next) {
+      release = next;
+      return () => { release = () => false; };
+    },
   };
 }
 
@@ -95,10 +109,9 @@ const SKIN = `
 const DRAWN = 200;
 const ARROW = { left: { svg: '<path d="m15 6-6 6 6 6"/>' }, right: { svg: '<path d="m9 6 6 6-6 6"/>' } };
 
-export function connectVersions(chrome: Chrome, { page, pointing, caps }: Desk, { viewer }: Versions, notices: Notices): () => void {
+export function connectVersions(chrome: Chrome, { page, caps }: Pick<Desk, 'page' | 'caps'>, { viewer, holds }: Versions, notices: Notices): () => void {
   const { store } = viewer;
   const doc = page.place.ownerDocument;
-  const win = doc.defaultView!;
   const note = doc.createElement('p');
   note.className = 'hp-note';
   note.setAttribute('role', 'status');
@@ -128,15 +141,6 @@ export function connectVersions(chrome: Chrome, { page, pointing, caps }: Desk, 
   });
   page.skin('versions', SKIN);
 
-  /** 看得见的那一截；滚出去了，条就收着。 */
-  function seen(): Box | null {
-    if (!at) return null;
-    const around = page.place.getBoundingClientRect();
-    const [x, y] = [Math.max(at.x, around.left), Math.max(at.y, around.top)];
-    const [w, h] = [Math.min(at.x + at.width, around.right) - x, Math.min(at.y + at.height, around.bottom) - y];
-    return w > 0 && h > 0 ? { x, y, w, h } : null;
-  }
-
   let asked: { key: string; how: string } | null = null;
   /** 点中的现在回不回得去。 */
   function whether(n: number): string {
@@ -162,7 +166,7 @@ export function connectVersions(chrome: Chrome, { page, pointing, caps }: Desk, 
     const key = JSON.stringify([picked, groups]);
     if (key === drawn) return;
     drawn = key;
-    chrome.selection(groups.length > 0 ? { rect: seen, tools: groups } : null);
+    chrome.selection(groups.length > 0 ? { rect: () => inView(page.place, at), tools: groups } : null);
   }
   function pick(n: number | null): void {
     picked = n;
@@ -221,33 +225,23 @@ export function connectVersions(chrome: Chrome, { page, pointing, caps }: Desk, 
     if (parts().length > 0) void step(1);
   }
 
-  /** Esc 一下放一样：先放下点中的，再不比了。 */
-  function escape(): boolean {
-    if (on === null || chrome.state.get().layer !== null) return false;
+  /** 先放下点中的，再不比了。正走着的那一步不再作数。 */
+  function release(): boolean {
+    if (!store.getState().comparing) return false;
+    turn += 1;
     if (picked !== null) pick(null);
     else viewer.compare(false);
     return true;
   }
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && escape()) event.preventDefault();
-  };
-  win.addEventListener('keydown', onKey);
 
-  let was: number | null = null;
   const offs = [
     connectVersionViewer(chrome, viewer),
-    store.subscribe((state) => {
-      const n = state.viewing?.n ?? null;
-      if (n !== null && was === null) pointing.point(false); // 指着的先放下；没发出去的话由留话框留着
-      was = n;
-      follow();
-    }),
+    store.subscribe(follow),
+    holds(release),
     page.on('shown', begin),
     page.on('state', () => say()),
     page.on('heard', ({ message, shown }) => {
-      if (on === null) return;
-      if (message.kind === 'point-end') return void escape();
-      if (message.kind !== 'pointed' || shown.text !== on || message.at.n < 0) return;
+      if (on === null || message.kind !== 'pointed' || shown.text !== on || message.at.n < 0) return;
       turn += 1;
       const n = page.tools.partAt(on, message.at.n, parts());
       pick(page.tools.putBack(on, on, n).how === 'whole' ? null : n);
@@ -257,7 +251,6 @@ export function connectVersions(chrome: Chrome, { page, pointing, caps }: Desk, 
   return () => {
     turn += 1;
     for (const off of offs) off();
-    win.removeEventListener('keydown', onKey);
     viewer.stop();
     if (on !== null) page.point(false);
     notices.put('compare', null);

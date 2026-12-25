@@ -26,16 +26,13 @@ export function createNotices(say: (note: Note | null) => void): Notices {
   };
 }
 
-/** 名字旁的话。`standing`：一直在的，左上收着时不自己弹出来；外框那一路的类型里有了以后去掉这一层。 */
-type Problem = NonNullable<FileFacts['problem']> & { standing?: boolean };
-
 /** 名字旁那个位置：宿主有要人办的（没存上、没送到）先说它的，没有才说我们这一句一直在的。 */
 export function besideName(file: Watched<FileFacts>): { file: Watched<FileFacts>; say(text: string | null): void } {
   let mine: string | null = null;
   let [from, value] = [file.get(), file.get()];
   const facts = (): FileFacts => {
     const host = file.get();
-    const problem: Problem | undefined = host.problem ?? (mine === null ? undefined : { text: mine, standing: true });
+    const problem: FileFacts['problem'] = host.problem ?? (mine === null ? undefined : { text: mine, standing: true });
     if (host !== from || problem?.text !== value.problem?.text) [from, value] = [host, problem === host.problem ? host : { ...host, problem }];
     return value;
   };

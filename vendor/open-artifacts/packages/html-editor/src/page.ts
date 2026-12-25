@@ -85,6 +85,15 @@ export function wholeOf(at: object | null): Target | null {
   return rest.empty && spot ? { ...rest, spot } : rest;
 }
 
+/** 看得见的那一截，页面坐标；全滚出去了是 `null`，贴着它的条就收着。 */
+export function inView(place: HTMLElement, at: Rect | null | undefined): { x: number; y: number; w: number; h: number } | null {
+  if (!at) return null;
+  const around = place.getBoundingClientRect();
+  const [x, y] = [Math.max(at.x, around.left), Math.max(at.y, around.top)];
+  const [w, h] = [Math.min(at.x + at.width, around.right) - x, Math.min(at.y + at.height, around.bottom) - y];
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
+}
+
 /** 滚过去最多等多久，毫秒。 */
 const REVEAL_MS = 2000;
 const SPLIT = '\n'; // 名字和编号之间，两边都不会有

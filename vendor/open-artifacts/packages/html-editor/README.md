@@ -10,7 +10,7 @@
 | --- | --- |
 | `page` | 网页那个框，`src/page.ts`。**只有它碰宿主的整页能力**，见下 |
 | `pointing` | `{ on, able, picked }`：点按归我们还是归网页、现在能不能指（看旧版本、没有框在跑时不能，正指着的自动停）、选中了哪一处。开着面板不是另一种状态，要停就 `point(false)`。`picked` 是 `{ id, anchor, up, more, words?, box? }`：文件变了 `anchor` 会跟着换，还是同一处的 `id` 不变。`step(±1)` 走圈，`drop()` 放下，`escape()` 一下放一样 |
-| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`。`src/versions.ts` 交的。开着「和现在比」时点按、贴着选中的那一条（`chrome.selection`）归它，别的路这时不动这两样 |
+| `old` | 看旧版本：`{ n }` 是第几版，`null` 是现在的；`show(n)`、`now()`，`escape()` 一下放一样，最后回到现在。`src/versions.ts` 交的。开着「和现在比」时点按、贴着选中的那一条（`chrome.selection`）归它，别的路这时不动这两样 |
 | `panels` | 「调整」那一路 `offer({ of(锚), open(编号) })`：哪一处归哪块面板管，贴着选中的条最前面就多一颗滑杆，批注里多一张小卡片；变了换一个对象再交 |
 | `comments` | 批注的控制器（`editor-kit` 的 `CommentsController`），锚是字符串，空串是整页 |
 | `caps` | 宿主别的能力：`comments`、`history`、`proposals`、`text`、`agent`、`links`，没有的是 `null` |
