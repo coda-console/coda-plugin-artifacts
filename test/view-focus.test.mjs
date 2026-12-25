@@ -189,6 +189,95 @@ test('按下时页面有焦点、一转眼就去了聊天框：选区没了不�
   assert.deepEqual((await open(env))[0].selected?.ids, ['e4']);
 });
 
+test('有焦点时点空处取消了选中，没停够 0.3 秒就去了聊天框：是人取消的，助手问到的是没选；接着滚画面也一样，不多发请求', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let selected = null;
+  let x = 0;
+  const sight = one.focus.capability.watch(() => ({ seeing: { ...SEEING, x }, selected }));
+  const picked = async () => (await open(env))[0]?.selected?.ids?.join();
+  const pick = async () => {
+    one.document.focused = true;
+    selected = { ids: ['e4'] };
+    sight.moved();
+    await waitFor(async () => (await picked()) === 'e4');
+    await waitFor(() => one.reports().at(-1).selected);
+  };
+  const clear = (pressing = () => {}) => {
+    one.fire('pointerdown');
+    pressing();
+    one.fire('pointerup');
+    selected = null;
+    sight.moved();
+  };
+  /** 过一会儿焦点去了聊天框；回答过了多久（机器忙时会停住，停够了就等于停手，那一次可以报）。 */
+  const leave = async () => {
+    const from = performance.now();
+    await sleep(100);
+    one.document.focused = false;
+    return performance.now() - from;
+  };
+
+  await pick();
+  let before = one.reports().length;
+  clear();
+  if ((await leave()) < 250) assert.equal(one.reports().length, before, '当场只记下，不发');
+  await sleep(700);
+  assert.equal(await picked(), undefined, '按下、抬起都有焦点');
+  assert.equal(one.reports().length, before + 1);
+
+  // 手机上：按下时页面还没有焦点，抬起时有了，转眼又没了。
+  await pick();
+  one.document.focused = false;
+  clear(() => (one.document.focused = true));
+  await leave();
+  await sleep(700);
+  assert.equal(await picked(), undefined, '按下时没有焦点、抬起时有');
+
+  // 取消以后接着滚：停不下来，要到两秒才报，报的也是没选。
+  await pick();
+  before = one.reports().length;
+  clear();
+  await leave();
+  const began = performance.now();
+  while (performance.now() - began < 2400) {
+    x += 1;
+    sight.moved();
+    await sleep(40);
+  }
+  await waitFor(async () => (await open(env))[0].seeing.x === x);
+  assert.equal(await picked(), undefined, '一直滚着');
+  assert.ok(one.reports().length > before);
+  for (const body of one.reports().slice(before)) assert.equal(body.selected, null);
+});
+
+test('动了当场记下：同一下里叫几次只看一次，那时编辑器答不上来的等停手再看', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let looks = 0;
+  let broken = false;
+  let selected = null;
+  const sight = one.focus.capability.watch(() => {
+    looks += 1;
+    if (broken) throw new RangeError('正文换了，画面还没重画');
+    return { seeing: SEEING, selected };
+  });
+  await waitFor(async () => (await open(env)).length === 1);
+  await sleep(400);
+  looks = 0;
+  for (let i = 0; i < 20; i += 1) sight.moved();
+  assert.equal(looks, 0, '叫的那一刻编辑器可能正改到一半，不在里面看');
+  await null;
+  assert.equal(looks, 1);
+  broken = true;
+  selected = { ids: ['e4'] };
+  sight.moved();
+  await null;
+  broken = false;
+  assert.equal(looks, 2);
+  await waitFor(async () => (await open(env))[0].selected?.ids.join() === 'e4');
+});
+
 test('东西很多时报之前先截短：选中的先保，看得见的后丢，一共几个另外说；换了选中的当场问得到', async (t) => {
   const env = await baselineEnv(t);
   const one = await page(t, env);

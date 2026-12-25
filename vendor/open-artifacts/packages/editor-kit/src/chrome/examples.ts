@@ -54,7 +54,7 @@ export function documentBottom(editing: boolean): void {
 
 /** 临时的一块：调整（停右、停下、弹小窗由外框定）、全部批注。 */
 export function blocks(current: string): void {
-  chrome.assistant({ tune: { count: 2, fresh: true }, comments: { count: 3, ready: true, replies: 2 } });
+  chrome.assistant({ tune: { count: 2, fresh: true, ready: true }, comments: { count: 3, ready: true, replies: 2 } });
   chrome.block('tune', { tabs: [{ id: 'a', label: '卡片间距' }, { id: 'b', label: '便签高矮', done: true }], current, pick: run, content: panel });
   chrome.block('comments', { content: panel });
   chrome.open('tune', current); // 点了角上的滑杆标记

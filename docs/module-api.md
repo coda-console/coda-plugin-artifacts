@@ -1666,7 +1666,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 `seeing`、`selected` 里一串编号叫 `ids`，全给就行：太多时宿主只报前一截，另带 `total` 说一共几个，选中的先保、看得见的先丢；适配器的 `focusForAgent` 按 `total` 说还有几个。
 
-滚、缩放、选中、内容、看法变了都叫 `moved()`，每帧叫也行。选中变了当场叫，别攒着：页面没有焦点时靠它认出是不是人刚点的。看的、选的分开说：只选中没滚，`seeing` 不变。
+滚、缩放、选中、内容、看法变了都叫 `moved()`，每帧叫也行：叫了当场看一次 `look()` 记下（一下里叫几次只看一次），报照上面的节奏，所以 `look()` 要便宜。选中变了当场叫，别攒着：人取消了选中、转头去了聊天框，晚了就和系统清掉的分不出了。看的、选的分开说：只选中没滚，`seeing` 不变。
 
 **二、指着的画在哪**：`createPointed(focus, surface)`（`@openartifactsai/editor-kit/focus`），回答 `{ moved, dismiss, stop }`。圈、那一小句、边上那几条、避开浮着的东西、点别处收掉都在它里面。`surface` 是：
 

@@ -150,7 +150,7 @@ export const mountChrome: MountChrome = (options) => {
   let heard = 0;
   let saying = false;
   let news: News = { replies: 0, tune: 0 };
-  /** 批注那一块第一回交来的时刻：在那之后再过一会儿，数才算到手了。 */
+  /** 批注、调整的清单都到手的时刻：在那之后再过一会儿，数才作准。 */
   let readyAt: number | null = null;
   const blocks = new Map<BlockId, Block>();
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
@@ -542,8 +542,8 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    // 换了文件、清单又没到手：从头等，不拿上一份的数来比。
-    if (counts?.comments.ready === false) readyAt = null;
+    // 两样里有一样没到手（刚打开、换了文件）：从头等，不拿没到手的 0、上一份的数来比。
+    if (counts?.comments.ready === false || counts?.tune?.ready === false) readyAt = null;
     else if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };

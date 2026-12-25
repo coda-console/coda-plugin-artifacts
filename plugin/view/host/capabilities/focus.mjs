@@ -1,6 +1,7 @@
 // focus 能力（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块，助手在画面上指着的几处取来给编辑器画。路由见 docs/module-api.md 第 16 节。
 // 和格式无关，每个编辑器都用这一份；编辑器只交一个「现在看着哪」的函数（watch），动了叫一声，多久报一次、什么算没变都在这里定：
 // - 停手 REST_MS 报；一直在动时最多 LIMIT_MS 一次；和上次报的一样就不报，没有心跳。
+// - 看和报分开：动了当场就看一眼记下（一下里叫几次只看一次），报照上面的节奏。等到要报时才看，人取消了选中、转头去了聊天框，就和系统清掉的分不出了。
 // - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
 //   没有焦点时人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。按的时候有焦点的不算：没了焦点是人刚去了别处。
 // - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
@@ -76,6 +77,21 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     last = next;
     changedAt = performance.now();
   };
+  let glancing = false;
+  /** 当场记下。等手上这一下做完再看：叫 moved() 的那一刻，编辑器可能正改到一半。 */
+  const glance = () => {
+    if (glancing) return;
+    glancing = true;
+    queueMicrotask(() => {
+      glancing = false;
+      if (signal.aborted) return;
+      try {
+        sample();
+      } catch {
+        // 正文换了、画面还没重画，选着的那段一时对不上：报之前还会再看。
+      }
+    });
+  };
   const report = () => {
     const { seeing, selected, old, trying } = last;
     const at = typeof old === 'number' ? old : version;
@@ -108,8 +124,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   const moved = () => {
     if (!look || signal.aborted) return;
     const now = performance.now();
-    // 失焦时刚点过：选区是不是这一下改的，等到停手再看就分不出了，当场记下。
-    if (now - pressed <= PRESS_MS && page?.hasFocus?.() === false) sample();
+    glance();
     since ??= now;
     clearTimeout(timer);
     timer = setTimeout(flush, Math.max(0, Math.min(REST_MS, since + LIMIT_MS - now)));

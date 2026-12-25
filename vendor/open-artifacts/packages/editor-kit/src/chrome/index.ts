@@ -118,11 +118,14 @@ export type BlockId = 'tune' | 'comments';
 export interface Block {
   tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
 }
-/** 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。 */
+/**
+ * 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。
+ * 两样的 `ready`：清单到手没有；`false` 时那一样的数还不是真的，到手那一次交来的也不算收着时新来的，不给就当到手了。
+ */
 export interface Assistant {
-  tune: { count: number; fresh: boolean } | null;
+  tune: { count: number; fresh: boolean; ready?: boolean } | null;
   /**
-   * `count`：开着几条。`ready`：清单到手没有；`false` 时这里的数还不是真的，到手那一次交来的也不算收着时新来的，不给就当到手了。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。
+   * `count`：开着几条。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。
    * `latest`：打开助手最后回的那一条（和点它的标记一样），只回了一句时点「看看」用它。开出来了回 `true`；
    * 整份的批注没有气泡可开、找不到那一条回 `false`。不给或回 `false` 就开全部批注。
    */
