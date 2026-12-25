@@ -1,7 +1,7 @@
 // 网页面板的说明书（skills/html/references/tweak-panel.md）：要短、和另两份共用的控件声明不走样、照抄的写法真的能跑。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -34,7 +34,8 @@ test('说明书里的三个例子和测试用的逐字一致', () => {
   for (const [index, example] of [SPACE, LIVELY, ACCENT].entries()) {
     const shown = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(sections[index])[1]);
     const compute = /```js\n([\s\S]*?)\n```/.exec(sections[index])[1];
-    assert.deepEqual({ ...shown, compute }, example);
+    const start = /^起点：`(.*)`$/m.exec(sections[index])[1];
+    assert.deepEqual({ ...shown, compute, start }, example);
   }
 });
 
@@ -66,8 +67,8 @@ test('三个例子拖到头确实改了说的那些', () => {
     const writes = compute(inputs, {}, htmlKit({ docs: { 'text/body': { text: LANDING } } }));
     return writes.length ? writes[0].patch.text : LANDING;
   };
-  const loose = run(SPACE, { air: 1.5 });
-  for (const part of ['padding: 72px 36px', 'gap: 24px', 'margin: 36px 0 12px', 'line-height: 1.78', 'style="padding: 0 36px"', 'padding: 36px 24px']) assert.ok(loose.includes(part), part);
+  const loose = run(SPACE, { air: 30 }); // 卡片内边距 20 → 30，全页一倍半
+  for (const part of ['padding: 72px 36px', 'gap: 24px', 'margin: 36px 0 12px', 'line-height: 1.765', 'style="padding: 0 36px"', 'padding: 36px 24px']) assert.ok(loose.includes(part), part);
   const lively = run(LIVELY, { mood: 1, voice: 'playful', pill: true });
   for (const part of ['--radius: 20px', 'font-size: 48px', 'border-radius: 999px', '泡杯茶的工夫就装好啦']) assert.ok(lively.includes(part), part);
   assert.ok(!lively.includes('--accent: #3b6cf6'));
@@ -79,12 +80,82 @@ test('三个例子拖到头确实改了说的那些', () => {
   }
 });
 
-test('说明书里列页面内容的那条命令能跑', async () => {
-  const code = /```bash\nnode -e '([^']*)' <本技能目录> 页面\.html\n```/.exec(guide)[1];
+const script = join(SKILL_DIR, 'scripts', 'try-proposal.mjs');
+const run = (...args) => promisify(execFile)(process.execPath, [script, ...args]);
+
+test('说明书里的两条命令都指着试跑脚本；--list 列出页面里能调的东西', async () => {
+  assert.equal([...guide.matchAll(/^node <本技能目录>\/scripts\/try-proposal\.mjs /gm)].length, 2);
   const page = join(await tempDir(), '页面.html');
   await writeFile(page, LANDING);
-  const { stdout } = await promisify(execFile)(process.execPath, ['-e', code, SKILL_DIR, page]);
-  const found = JSON.parse(stdout);
+  const found = JSON.parse((await run('--list', page)).stdout);
   assert.deepEqual(found.vars.map((one) => one.name), ['--accent', '--accent-soft', '--radius', '--ink']);
   assert.ok(found.rules.some((rule) => rule.selector === '.card'));
+  await assert.rejects(run('--list'), /用法/);
+});
+
+/** 把一块方案写成几个文件，交给试跑脚本。 */
+async function files({ compute, start, ...proposal }, page = LANDING) {
+  const dir = await tempDir();
+  const at = (name) => join(dir, name);
+  await writeFile(at('页面.html'), page);
+  await writeFile(at('方案.json'), JSON.stringify(proposal));
+  await writeFile(at('函数.js'), compute);
+  if (start !== undefined) await writeFile(at('起点.js'), start);
+  return [at('方案.json'), at('页面.html'), '--compute', at('函数.js'), ...(start === undefined ? [] : ['--start', at('起点.js')])];
+}
+
+test('三个例子在试跑脚本里没有要改的地方，也没有看不清的字', async () => {
+  for (const example of [SPACE, LIVELY, ACCENT]) {
+    const { stdout } = await run(...(await files(example)));
+    assert.match(stdout, /没发现要改的地方。/, `${example.title}\n${stdout}`);
+    assert.doesNotMatch(stdout, /看不清|重新打开/, `${example.title}\n${stdout}`);
+  }
+});
+
+test('采纳过以后重新打开：带 start 的停在采纳的地方，一处都不再改', async () => {
+  const adopted = async (example, inputs) => {
+    const compute = new Function(`return (${example.compute}\n)`)();
+    const page = compute(inputs, {}, htmlKit({ docs: { 'text/body': { text: LANDING } } }))[0].patch.text;
+    const kit = () => htmlKit({ docs: { 'text/body': { text: page } } });
+    const measured = new Function(`return (${example.start}\n)`)()({}, kit());
+    for (const [id, value] of Object.entries(measured)) assert.equal(value, inputs[id], `${example.title} 的 ${id}`);
+    assert.deepEqual(compute({ ...inputs }, {}, kit()), [], example.title);
+  };
+  await adopted(SPACE, { air: 27 });
+  await adopted(LIVELY, { mood: 0, voice: 'playful', pill: true });
+  await adopted(ACCENT, { accent: '#1f9d6b', radius: 16, size: 17 });
+});
+
+test('试跑脚本报得出来：默认取值就改网页、把人采纳的写回旧的、看不清的字、画面上试不了的', async () => {
+  const controls = [{ id: 'pad', kind: 'slider', label: '留白', min: 8, max: 40, step: 1, value: 20 }];
+  const card = (compute) => ({ title: '留白', controls, compute });
+  const eager = await run(...(await files(card(`function (inputs, artifact, kit) { return kit.set('.card', 'padding', '32px'); }`)))).catch((error) => error);
+  assert.equal(eager.code, 1);
+  assert.match(eager.stdout, /默认取值下就改了网页[\s\S]*padding: 32px/);
+
+  const stuck = await run(...(await files(card(`function (inputs, artifact, kit) { return inputs.pad === 20 && kit.number('.card', 'padding') === 20 ? [] : kit.set('.card', 'padding', inputs.pad + 'px'); }`)))).catch((error) => error);
+  assert.match(stuck.stdout, /人改过的会被写回旧的/);
+
+  // 画布上的样式属性改了，浏览器不会照着重画一遍。
+  const drawn = await run(...(await files({ title: '画布', controls: [{ id: 'wide', kind: 'toggle', label: '放宽', value: false }], compute: `function (inputs, artifact, kit) { return inputs.wide ? kit.scale(['width'], 2) : []; }` }, `${LANDING}<canvas style="width: 100px"></canvas>\n`)));
+  assert.match(drawn.stdout, /有 \d+ 组取值在画面上试不了/);
+  assert.match(drawn.stdout, /没发现要改的地方/);
+
+  const pale = await run(...(await files({ title: '字色', controls: [{ id: 'pale', kind: 'toggle', label: '淡字', value: false }], compute: `function (inputs, artifact, kit) { return inputs.pale ? kit.set('.btn', 'color', '#8fa8ff') : []; }` })));
+  assert.match(pale.stdout, /「\.btn」的字在取值 .*看不清/);
+});
+
+test('经符号链接调用试跑脚本也找得到 lib/：技能目录可能是这么铺的', async () => {
+  const dir = await tempDir();
+  await symlink(SKILL_DIR, join(dir, 'html'));
+  const linked = (...args) => promisify(execFile)(process.execPath, [join(dir, 'html', 'scripts', 'try-proposal.mjs'), ...args]);
+  await writeFile(join(dir, '页面.html'), LANDING);
+  assert.ok(JSON.parse((await linked('--list', join(dir, '页面.html'))).stdout).rules.length > 0);
+  assert.match((await linked(...(await files(SPACE)))).stdout, /没发现要改的地方/);
+});
+
+test('--inputs 只试这一组，列出改了哪几行', async () => {
+  const { stdout } = await run(...(await files(SPACE)), '--inputs', '{"air":27}');
+  assert.match(stdout, /第 10 行：padding: 20px; → padding: 27px;/);
+  assert.match(stdout, /第 19 行：<h2 style="padding: 0 24px"> → <h2 style="padding: 0 32\.4px">/);
 });

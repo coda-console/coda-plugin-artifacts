@@ -59,6 +59,8 @@ export interface Desk {
   old: Old;
   comments: CommentsController<string>;
   panels: Panels;
+  /** 右上眼睛的开关：`hidden` 是人不想看到标记。只读：开关归批注那一路。 */
+  eye: Watched<{ hidden: boolean }>;
   caps: { comments: CommentsCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; text: TextCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
   /** 带人去某一处：在看旧版本就先回到现在的，框里滚过去，亮一下。说不出在哪、滚不过去是 `false`。 */
   goto(anchor: string): Promise<boolean>;

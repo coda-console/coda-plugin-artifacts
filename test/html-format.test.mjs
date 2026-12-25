@@ -5,6 +5,7 @@ import test from 'node:test';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
+import { htmlKit } from '../plugin/lib/proposal/kits/html.mjs';
 import { anchorAround, anchorOf, findAnchor, followAnchor } from '../plugin/lib/html/anchor.mjs';
 import { headings, pageOf } from '../plugin/lib/html/page.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
@@ -28,11 +29,15 @@ const docs = (text) => new Map([[TEXT_PATH, { text }]]);
 const said = (location, text) => htmlFormat.describeAnchor({ location }, docs(text));
 const saidFrom = (found) => [found.sure, found.element && found.element.words];
 
-test('登记：.html、.htm 是网页，不收可调面板，列在「全部文件」里但不能新建', () => {
+test('登记：.html、.htm 是网页，收可调面板，列在「全部文件」里但不能新建', async () => {
   assert.equal(formatOf('a/index.html'), htmlFormat);
   assert.equal(formatOf('b.htm'), htmlFormat);
-  assert.equal(htmlFormat.kit, undefined);
   assert.deepEqual([htmlFormat.home.typed, htmlFormat.home.blank, htmlFormat.home.thumb], [['.html', '.htm'], undefined, undefined]);
+  // 助手交面板时核对的、页面里算效果用的是同一份现成算法。
+  const { html } = await import('../plugin/view/host/formats/html.mjs');
+  assert.equal(htmlFormat.kit, htmlKit);
+  assert.equal((await html.proposal()).kit, htmlKit);
+  assert.ok(html.capabilities.includes('proposals'));
 });
 
 test('网页的代码不引 node: 模块，也没有 Buffer：视图里照样能用；只有读旁边文件的 beside.mjs 归模块用', async () => {

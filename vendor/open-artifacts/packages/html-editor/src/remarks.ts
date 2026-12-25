@@ -10,6 +10,7 @@ import { createComments, createRestorePoints, followHref, localDrafts, watchAgen
 import { watched, type Desk, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
 import { createLooks } from './looks.ts';
 import { wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
+import { pageWide } from './panel.ts';
 import { SKIN } from './skin.ts';
 import { createSpot, type Spot } from './spot.ts';
 import { useWatched } from './watch.ts';
@@ -212,6 +213,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   /* ---- 标记 ---- */
 
+  /** 这一条角上有没有气泡可画：管整个网页的面板那一条没有（`pageWide`）。 */
+  const bubbled = (thread: { id: string; anchor: string }, text: string): boolean => thread.anchor !== '' && !pageWide(store.getState().panels, tools, text, thread);
   const visible = (): boolean => old.get().n === null && (!state.get().hidden || pointing.get().on || store.getState().listOpen);
   function draw({ text }: { text: string }): Mark[] {
     if (!visible()) return [];
@@ -222,7 +225,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       if (at && sure !== 'gone') marks.push({ id, at, look: 'mark', text: words, tone: [...tones, sure !== 'exact' && 'unsure'].filter(Boolean).join(' ') });
     };
     for (const thread of threads) {
-      if (thread.anchor === '' || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active)) continue;
+      if (!bubbled(thread, text) || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active)) continue;
       const agent = thread.messages[0]!.author.kind === 'agent';
       put(thread.id, nowOf(thread.anchor), agent ? '' : '我', [agent ? 'agent' : 'person', thread.id === active && 'open', thread.status !== 'open' && 'resolved']);
     }
@@ -245,7 +248,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     if (raised && !(on && tools.same(page.file().text, nowOf(on), nowOf(raised)))) lower(); // 刚写的那句存下了，还是这一处
     hold();
     const now = store.getState();
-    state.set({ marked: now.threads.some((one) => one.anchor !== '' && one.status === 'open' && one.messages.length > 0) || parked(now).length > 0 });
+    const { text } = page.file();
+    state.set({ marked: now.threads.some((one) => one.status === 'open' && one.messages.length > 0 && bubbled(one, text)) || parked(now).length > 0 });
     marking.again();
   }
   stops.push(store.subscribe((now, before) => {
@@ -257,7 +261,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     }
     // 开了一条、起了笔：手上选中的放下，同时只有一处。
     if ((now.active !== null && now.active !== before.active) || (now.draft && now.draft !== before.draft)) pointing.drop();
-    if (drafts || now.threads !== before.threads || now.active !== before.active || now.listOpen !== before.listOpen || now.showResolved !== before.showResolved) settle();
+    if (drafts || now.threads !== before.threads || now.active !== before.active || now.listOpen !== before.listOpen || now.showResolved !== before.showResolved || now.panels !== before.panels) settle();
   }));
   stops.push(old.subscribe(settle));
   let was = pointing.get();

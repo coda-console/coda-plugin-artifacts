@@ -36,7 +36,7 @@ function mount(container: HTMLElement, scope: string): () => void {
     const pointing = createPointing({ page, old: versions, notify });
     const panels = createPanels();
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
-    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, caps, notify, goto: remarks.goto }, { versions, remarks });
+    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
     remarks.start();
     stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, pointing.stop, page.close];
   });
