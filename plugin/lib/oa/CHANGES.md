@@ -30,6 +30,20 @@
 | `whiteboard-editor/src/elements/embed-state.ts`（新增） | 卡片存下的状态写进白板（从 `HtmlView.tsx` 分出来）。 |
 | `whiteboard-editor/src/services/{old-version,version-history,link-card}.ts`、`state/{shown-board,reset}.ts` | 看旧版本时带着版本号，卡片跑那一版的那一份；`link-card.ts` 导出打开链接的那一步。 |
 
+## 2026-12-25：链接照 Coda 现成的规矩打开
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `protocol/src/link-target.ts`（新）、`protocol/src/index.ts`、`protocol/package.json` | 认链接的一处纯函数：写成什么样、去哪一类（网页、`coda://`、邮箱、本页的一处、工作目录里的文件）、相对路径按哪个文件夹拼、标题和行号怎么找、人手打的字认不认成文件。白板内核、两个编辑器、批注共用。 |
+| `runtime/src/capabilities.ts` | `links` 能力改成收认好的链接：回答要说的一句、本页要滚到的一处；换过来时带的那一处只给一次。 |
+| `editor-kit/src/follow-link.ts`（新）、`index.ts`、`package.json`、`chrome/{index,mount,styles}.ts` | 点了链接以后的几句话一处写；点链接换过来、不用宿主返回的地方，名字前面有一个「回到 X」。 |
+| `whiteboard-core/src/{links,anchors}.ts`、`text/{inline-markdown,links}.ts` | 链接卡、图片链接、文字里的链接收 `coda://`、`mailto:`、相对路径，按写的原样存。 |
+| `whiteboard-editor/src/services/{link-card,actions,clipboard,deep-links}.ts`、`elements/{links.ts,PassiveLink.tsx,CardViews.tsx,describe.ts,rich-text.ts}`、`ui/{LinkCard.tsx,selection-links.ts}`、`collab/comments.ts` | 白板上按类别打开和说明链接；链接框里手打的文件路径不补 `https://`；换过来带着元素时跳到它。 |
+| `markdown-editor/src/{preview,document,old-view}.ts(x)`、`remarks.ts`、`chrome/bar.ts`、`package.json` | 预览和旧版本里的链接照同一套：打不开的只剩字，只有网页地址写进 `href`；`#标题`、`#L12` 滚到那一处。 |
+| `editor-kit/src/collab/cds/{comment-links.ts（新）,markdown.tsx,comments.css,comments-css.ts}`、`collab/{CommentViews.tsx,CommentList.tsx,comments.ts,talk.ts}` | 批注气泡里 `[字](地址)` 和裸的 http、https、coda 地址能点，相对路径从工作目录根算；「编辑」点得到的范围 Mac 24、手机 44；「全部批注」里带一句话的那一行另起一行写全。 |
+
 ## 2026-12-25：白板上几处点了没用的东西
 
 路径相对 `packages/`。

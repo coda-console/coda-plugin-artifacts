@@ -232,8 +232,8 @@ function svgTextToBase64DataUrl(src) {
     return void 0;
   }
   const dataUrl = `data:image/svg+xml;base64,${btoa(binary)}`;
-  const decoded = decodeSvgDataUrl(dataUrl, true);
-  const result = decoded === void 0 || typeof checkSvgSource(decoded) === "string" ? void 0 : dataUrl;
+  const decoded2 = decodeSvgDataUrl(dataUrl, true);
+  const result = decoded2 === void 0 || typeof checkSvgSource(decoded2) === "string" ? void 0 : dataUrl;
   svgTextCache.set(src, result);
   return result;
 }
@@ -344,6 +344,60 @@ const COMMENT_HEADER = "[Artifact comment sent to agent]";
 const REQUEST_HEADER = "[Artifact edit request sent to agent]";
 const TASK_HEADER = "[Artifact task finished]";
 const WAKE_HANDOFF_PREFIX = "[Open Artifacts] ";
+const MAX_LINK_CHARS = 2048;
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const UNSEEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const SPACE$1 = /\s/u;
+const decoded = (text) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return void 0;
+  }
+};
+function webLink(url) {
+  if (SPACE$1.test(url) || !/^https?:\/\/[^/?#]/i.test(url)) return void 0;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname !== "" && parsed.username === "" && parsed.password === "" ? { kind: "web", url } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function mailLink(url) {
+  const address = decoded(url.slice("mailto:".length).split("?")[0]);
+  if (address === void 0 || !/^[^\s@]+@[^\s@]+$/u.test(address) || UNSEEN.test(address)) return void 0;
+  return { kind: "mail", url, address };
+}
+function fileLink(text) {
+  if (text.startsWith("/") || text.includes("\\")) return void 0;
+  const cut = text.search(/[?#]/);
+  const written = cut < 0 ? text : text.slice(0, cut);
+  if (written === "") return void 0;
+  const segments = [];
+  for (const part of written.split("/")) {
+    if (part === "." || part === ".." || part === "") {
+      segments.push(part);
+      continue;
+    }
+    const name = decoded(part);
+    if (name === void 0 || name === "." || name === ".." || /[/\\]/.test(name) || UNSEEN.test(name)) return void 0;
+    segments.push(name);
+  }
+  const hash = text.indexOf("#");
+  const fragment = hash < 0 ? "" : text.slice(hash + 1);
+  return { kind: "file", path: segments.join("/"), ...fragment === "" ? {} : { fragment } };
+}
+function parseLink(href) {
+  if (typeof href !== "string") return void 0;
+  const text = href.trim();
+  if (text === "" || text.length > MAX_LINK_CHARS || UNSEEN.test(text)) return void 0;
+  if (text.startsWith("#")) return text.length > 1 ? { kind: "anchor", fragment: text.slice(1) } : void 0;
+  if (/^https?:/i.test(text)) return webLink(text);
+  if (/^coda:/i.test(text)) return /^coda:\/\/[a-z][a-z0-9-]*\/[^\s]+$/i.test(text) ? { kind: "coda", url: text } : void 0;
+  if (/^mailto:/i.test(text)) return mailLink(text);
+  return SCHEME.test(text) ? void 0 : fileLink(text);
+}
 const ARTIFACT_ACTIONS = ["quickstart", "list", "publish", "read", "open", "call", "adopt", "import", "delete", "share"];
 const DATA_ACTIONS = ["get", "list", "query", "set", "update", "delete", "str_replace", "batch"];
 const COMMENTS_ACTIONS = ["read", "reply", "resolve", "reopen", "wait"];
@@ -696,11 +750,20 @@ function normalizeArtifactAddress(href) {
   const parts = artifactAddressParts(href);
   return parts === void 0 ? void 0 : artifactAddress(parts.artifact, parts.place);
 }
+function otherLink(href) {
+  const target = parseLink(href);
+  return target?.kind === "coda" || target?.kind === "mail" || target?.kind === "file" ? target : void 0;
+}
+function normalizeOtherLink(href, maxChars) {
+  if (typeof href !== "string" || otherLink(href) === void 0) return void 0;
+  const written = href.trim();
+  return written.length <= maxChars ? written : void 0;
+}
 function normalizeLinkHref(href) {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS) ?? normalizeOtherLink(href, MAX_LINK_HREF_CHARS);
 }
 function normalizeImageHref(href) {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS) ?? normalizeOtherLink(href, MAX_IMAGE_HREF_CHARS);
 }
 function isArtifactLink(href) {
   return normalizeArtifactAddress(href) !== void 0;
@@ -722,7 +785,7 @@ function normalizeLinkFields(input) {
   return {
     href,
     ...title !== "" ? { title } : {},
-    ...isLinkKind(kind) ? { kind } : isArtifactLink(href) ? {} : { kind: "web" }
+    ...isLinkKind(kind) ? { kind } : isArtifactLink(href) || otherLink(href) !== void 0 ? {} : { kind: "web" }
   };
 }
 const EMOJI_ROWS = {
@@ -2073,20 +2136,20 @@ function scrubExportLinks(text) {
   return text.replace(/\S+/g, (word) => {
     const clean = withoutShareKeys(word);
     if (!/[%&]/.test(clean)) return clean;
-    let decoded = clean;
+    let decoded2 = clean;
     for (let round2 = 0; round2 < 8; round2++) {
-      const next = decoded.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) => {
+      const next = decoded2.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) => {
         try {
           return decodeURIComponent(bytes);
         } catch {
           return bytes;
         }
       }).replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (_, hex, decimal) => String.fromCodePoint(Math.min(1114111, hex ? parseInt(hex, 16) : Number(decimal)))).replace(/&amp;/gi, "&");
-      if (decoded === next) break;
-      decoded = next;
+      if (decoded2 === next) break;
+      decoded2 = next;
     }
-    const scrubbed = withoutShareKeys(decoded);
-    return scrubbed === decoded ? clean : scrubbed;
+    const scrubbed = withoutShareKeys(decoded2);
+    return scrubbed === decoded2 ? clean : scrubbed;
   });
 }
 function boardFileJsonReplacer(_key, value) {
@@ -4054,6 +4117,11 @@ function arrowGeometry(arrow, board, layoutBox) {
   return decodeGeometry(geom.handle.geometry(record, bends, plan.exits[0], plan.exits[1], plan.stagger), 0);
 }
 const TEXT_LINK_PATTERN = /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
+function isTextLinkTarget(href) {
+  if (TEXT_LINK_PATTERN.test(href)) return true;
+  const kind = /[\s)[]/.test(href) ? void 0 : parseLink(href)?.kind;
+  return kind === "coda" || kind === "mail" || kind === "file";
+}
 const INLINE_MARKDOWN_PATTERN = /(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(\[([^\][]+)\]\(([^)\s[]+)\))/g;
 const MARKDOWN_ESCAPABLE_CHARACTERS = "*`[]\\";
 const MARKDOWN_ESCAPE_SENTINEL_PATTERN = /[\uFDD0-\uFDD4]/g;
@@ -4070,7 +4138,7 @@ function escapeInlineMarkdown(text) {
 }
 function markdownLinkUrls(text) {
   const urls = /* @__PURE__ */ new Set();
-  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== void 0 && TEXT_LINK_PATTERN.test(match[1])) urls.add(match[1]);
+  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== void 0 && isTextLinkTarget(match[1])) urls.add(match[1]);
   return urls;
 }
 function codeSpanText(text, span) {
@@ -4144,7 +4212,7 @@ function tokenizeInlineMarkdown(input, options) {
     else if (found[4] !== void 0) tokens.push({ kind: "bold", text: found[4] });
     else if (found[6] !== void 0) tokens.push({ kind: "italic", text: found[6] });
     else if (found[8] !== void 0 && found[9] !== void 0)
-      if (TEXT_LINK_PATTERN.test(found[9]) && (options?.linksTo === void 0 || options.linksTo.has(text === input ? found[9] : decodeMarkdownEscapes(found[9]))))
+      if (isTextLinkTarget(found[9]) && (options?.linksTo === void 0 || options.linksTo.has(text === input ? found[9] : decodeMarkdownEscapes(found[9]))))
         tokens.push({ kind: "link", text: found[8], href: found[9] });
       else tokens.push({ kind: "text", text: found[0] });
     index = found.index + found[0].length;

@@ -46,6 +46,7 @@ import { startSaid, useBoardSaidNote, useBoardTitles } from './said.ts';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { followFromComment } from '../services/link-card.ts';
 
 export {
   anchorPlace,
@@ -108,6 +109,7 @@ function samePlace(a: BoardAnchor, b: BoardAnchor): boolean {
  */
 const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
+  openLink: followFromComment,
   parse: (anchor) => ({ anchor }),
   read: threadAnchor,
   serialize: (anchor) => anchor.anchor,

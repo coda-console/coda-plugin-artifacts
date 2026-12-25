@@ -14,16 +14,17 @@
 // - assets：本阶段不支持上传，不给（use() 回答 null）。OA 编辑器见到 null 就不显示上传入口，粘贴、拖入的图片直接存进元素。
 // - downloads 不给：编辑器的整板导出只经 OA 外壳发起，已裁掉，编辑器不再要它。
 // - artifact：编辑器不要，不给。
-// - links（OA 契约之外，我们加的）：open(url) 经桥的 window.coda.open 把网页地址交给系统的浏览器。文档的预览用。
+// - links（OA 契约之外，我们加的）：正文、批注里点了不留在本页的链接去哪开（links.mjs）：网页和 coda:// 交给桥，邮箱复制，文件在本页换过去或交给打开方式。
 // - frames（OA 契约之外，我们加的）：网页放进客户端的隔离框里跑（frames.mjs）。白板的网页卡片用它；整页打开的网页另有 page.mjs，底下是同一份。
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
-import { ArtifactError, rewrap } from '../errors.mjs';
+import { rewrap } from '../errors.mjs';
 import { call } from '../service.mjs';
 import { connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
-import { connectFrames, openLink } from './frames.mjs';
+import { connectFrames } from './frames.mjs';
 import { connectHistory } from './history.mjs';
+import { createLinks } from './links.mjs';
 
 const OWNER = Object.freeze({ id: 'owner', name: '我', role: 'owner', kind: 'user' });
 const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手', wakesIdle: false });
@@ -77,8 +78,9 @@ export const resendAsk = ({ id, session, to, delivery, signal }) => call(`files/
 /**
  * `granted`（其余的键）：给编辑器的能力，connectFile 回答的各项的 capability，按能力名放；`id`、`session`：文件编号和这一页的会话；
  * `target()`：发给 agent 时发到的会话。发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
+ * `here`：{ path（开着的文件）, follow(path, fragment), arrival }，给 links.mjs。
  */
-export function createCapabilities({ id, session, signal, target = () => session, ...granted }) {
+export function createCapabilities({ id, session, signal, target = () => session, here = {}, ...granted }) {
   const ask = async (request) => {
     try {
       await call(`files/files/${id}/ask`, { session, to: target(), request: { text: request.text, title: request.title, context: request.context } }, { signal });
@@ -90,10 +92,8 @@ export function createCapabilities({ id, session, signal, target = () => session
   return {
     user: { me: async () => ({ ...OWNER }) },
     ...granted,
-    // 正文里的链接交给系统的浏览器：视图的框自己跳走就回不来了。只收网页地址。
-    links: {
-      open: openLink,
-    },
+    // 视图的框自己跳走就回不来了，链接都经这里开。
+    links: createLinks({ session, signal, ...here }),
     frames: connectFrames({ id, signal }),
     localFiles: {
       async readImage(path) {

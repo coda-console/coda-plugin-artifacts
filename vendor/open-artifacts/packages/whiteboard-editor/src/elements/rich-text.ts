@@ -14,12 +14,14 @@
  * nodes; tests pass small fakes). `rich-dom.ts` holds the DOM side.
  */
 
+import { typedFileLink } from '@openartifactsai/protocol';
 import {
   DEFAULT_TEXT_PROFILE,
   ESCAPED_LIST_MARKER_PATTERN,
   HTTP_LINK_HREF_PATTERN,
   HTTP_LINK_PATTERN,
-  TEXT_LINK_PATTERN,
+  isTextLinkTarget,
+  otherLink,
   normalizeArtifactAddress,
   normalizeElementAnchor,
   breakMarkdownLinkSyntax,
@@ -323,7 +325,7 @@ export function serializeNoteMarkdown(root: RichNode, options?: SerializeOptions
     const text = richTextOf(node).replace(/[\n\u00A0]/g, ' ');
     const href = attributeOf(node, 'data-href') ?? '';
     const atomic: Run | null =
-      tag === 'A' && (HTTP_LINK_HREF_PATTERN.test(href) || TEXT_LINK_PATTERN.test(href)) && text !== ''
+      tag === 'A' && (HTTP_LINK_HREF_PATTERN.test(href) || isTextLinkTarget(href)) && text !== ''
         ? { k: 'link', text, href }
         : tag === 'CODE' && text !== '' && canWrapInlineCode(text)
           ? { k: 'code', text }
@@ -681,6 +683,17 @@ export function visibleLinkHref(href: string): string {
 export const MAX_TEXT_LINK_CHARS = 2048;
 
 /**
+ * What the link field makes of typed text that is not a web address: a `coda://` or `mailto:` address as typed, a file
+ * (`./…`, `docs/plan.md`; `protocol`'s `typedFileLink`) in its stored form. `null` for a `coda:` or `mailto:` address
+ * that does not read as one; `undefined` when the text is none of these (a web address, then).
+ */
+export function typedOtherLink(input: string): string | null | undefined {
+  const typed = input.trim();
+  if (/^(?:coda|mailto):/i.test(typed)) return otherLink(typed) !== undefined ? percentEncodeMarkdownChars(typed) : null;
+  return typedFileLink(typed);
+}
+
+/**
  * The address typed into the link field as text links to it: a link to an
  * element of this board (`#element=<id>`) or to an artifact as it is (a
  * page URL of the Shell becomes one of those); a web address with
@@ -692,6 +705,8 @@ export function normalizeTextLinkUrl(input: string): string | null {
   const stored = storedLinkOf(input.trim());
   const board = normalizeElementAnchor(stored) ?? normalizeArtifactAddress(stored);
   if (board !== undefined) return board;
+  const other = typedOtherLink(input);
+  if (other !== undefined) return other !== null && other.length <= MAX_TEXT_LINK_CHARS && isTextLinkTarget(other) ? other : null;
   if (/^\s*(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i.test(input)) return null;
   const trimmed = input.trim();
   const withScheme = (/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase());

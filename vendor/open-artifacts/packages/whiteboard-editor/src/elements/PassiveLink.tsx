@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：只有网页和本页的地址写进 href。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A link on the board: a link in text, a link card or a linked picture's
  * corner. Pointer clicks never follow the anchor itself; the Select tool
@@ -28,8 +29,10 @@ export function PassiveLink({ href, link, children, onClick, ...rest }: PassiveL
     // A click from the keyboard (Enter) has no pointer press behind it.
     if (followed && event.detail === 0) openLink(link ?? href);
   };
+  // A path or a `coda://` address as a real href would resolve against this view's own page (⌘-click, long press).
+  const real = /^(?:https?:|#)/i.test(href) ? href : '#';
   return (
-    <a {...rest} href={href} data-wb-link={link ?? href} target="_blank" rel="noopener noreferrer" draggable={false} onClick={click}>
+    <a {...rest} href={real} data-wb-link={link ?? href} target="_blank" rel="noopener noreferrer" draggable={false} onClick={click}>
       {children}
     </a>
   );

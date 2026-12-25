@@ -5,10 +5,10 @@
  */
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, keymap } from '@codemirror/view';
-import { showMarksForComments } from '@openartifactsai/editor-kit';
+import { LINK_PLACE_MISSING_MESSAGE, followHref, linkFolder, showMarksForComments } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GUTTER, OLD } from './choices.ts';
 import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
@@ -24,7 +24,7 @@ import { createOldView } from './old-view.ts';
 import type { DocVersions } from './old-version.ts';
 import { putBack, type RestoreChoice } from './paragraphs.ts';
 import { openingMode, rememberMode } from './opening.ts';
-import { createPreview } from './preview.ts';
+import { createPreview, lineOfPlace } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { draftSlot } from './keeper.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
@@ -85,10 +85,18 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   over.className = 'md-over';
   page.append(source);
   container.append(page);
-  const openLink = (url: string): void => {
-    links?.open(url).catch((error: unknown) => toast.add({ title: '打不开这个链接', description: error instanceof Error ? error.message : String(error) }));
+  const dir = linkFolder(links);
+  /** 滚到 `#…` 指的那一处；正文里没有了说一句。 */
+  const goTo = (place: string, sheet: Pick<Sheet, 'read'>, words: string): void => {
+    const line = lineOfPlace(words, place);
+    if (line === undefined) toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
+    else sheet.read(line);
   };
-  const preview = createPreview(page, text.tools, openLink);
+  const say = (message: { title: string; description?: string }): void => void toast.add(message);
+  /** 点了链接。`shown`：点的那一份不是眼前的正文时（旧版本），它画在哪、写着什么。 */
+  const openLink = (href: string, shown?: { sheet: Pick<Sheet, 'read'>; text: string }): void =>
+    followHref(href, { links, dir, say, here: (place) => goTo(place, shown?.sheet ?? sheets[mode], shown?.text ?? now()) });
+  const preview = createPreview(page, text.tools, openLink, dir);
   page.append(over);
 
   /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
@@ -327,7 +335,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const old = createOldView({
     page,
     tools: text.tools,
-    openLink,
+    openLink: (href, sheet, words) => openLink(href, { sheet, text: words }),
+    dir,
     now: () => ({ reading: mode === 'preview', sheet: sheets[mode], text: now() }),
     onPick(moved) {
       if (moved) onDesk('moved');
@@ -349,6 +358,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       preview: (n) => versions.viewer.show(n),
       panels: () => panels,
       borrow,
+      // 批注里的相对路径从工作目录根算起。
+      openLink: (href) => followHref(href, { links, dir: '', say, here: (place) => goTo(place, sheets[mode], now()) }),
     });
   }
   const host = proposals?.text;
@@ -429,6 +440,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   };
   showMode();
   arrive(whereabouts, scope, now(), sheets[mode]);
+  // 点链接换过来、带着位置的：滚到那里（盖过上面记下的那一处），只这一次。没有那一处的话等提示层挂上再说。
+  const wanted = links?.arrival();
+  const found = wanted === undefined ? undefined : lineOfPlace(now(), wanted);
+  if (found !== undefined) sheets[mode].read(found);
+  let missed = wanted !== undefined && found === undefined;
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -490,6 +506,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   function Over(): ReactNode {
     const looking = versions.viewer.store((state) => state.viewing !== null);
+    useEffect(() => {
+      if (missed) toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
+      missed = false;
+    }, []);
     return (
       <TooltipProvider>
         {remarks ? <RemarksView remarks={remarks} away={looking} /> : null}

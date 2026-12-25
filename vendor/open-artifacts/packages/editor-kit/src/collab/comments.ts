@@ -57,6 +57,8 @@ export function commentTextBytes(text: string): number {
 export interface CommentsAdapter<A> {
   /** Shows a short message (a toast); default: nothing. */
   notify?(message: { title: string; description?: string }): void;
+  /** Coda Artifacts: a link in a message was clicked; without this the card shows links as text. */
+  openLink?(href: string): void;
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
   serialize(anchor: A): string;

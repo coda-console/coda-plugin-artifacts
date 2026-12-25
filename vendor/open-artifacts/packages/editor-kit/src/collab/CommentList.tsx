@@ -220,8 +220,19 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
 
 function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClick(): void }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-wrap={row.wrap || undefined} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
-      <span className="cds-talk-row-where">{row.where}</span>
+    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-wrap={row.wrap || undefined} data-remark={row.remark ? '' : undefined} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
+      <span className="cds-talk-row-where">
+        {row.remark ? (
+          // 带一句话的：说的是哪一处长了截掉，这句话留全。
+          <>
+            <span>{row.where.slice(0, -` · ${row.remark}`.length)}</span>
+            <span data-sep="">{' · '}</span>
+            <span>{row.remark}</span>
+          </>
+        ) : (
+          row.where
+        )}
+      </span>
       <span className="cds-talk-row-text">{row.text}</span>
       {row.unsent ? <span role="img" aria-label="还没发给助手" className="cds-talk-row-dot" /> : null}
     </button>
