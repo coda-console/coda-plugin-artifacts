@@ -591,8 +591,12 @@ export const mountChrome: MountChrome = (options) => {
       const handle = pairs[part].handle;
       if (handle.hidden) return null;
       const side = handle.getAttribute('data-side') as 'left' | 'right';
-      const at = placeHandle({ host: laid(host), size: { width: size.width, height: size.height }, side, from, to, gap: size.gap, reach: touch ? HOT : size.width, away: part === 'bar' ? 'above' : 'below' });
+      const box = laid(host);
+      // 手指的热区比这一块高：挪到外面时让开伸出来的那一截，不抢它按钮的点按。
+      const off = touch ? Math.max(size.gap, (HOT - box.h) / 2) : size.gap;
+      const at = placeHandle({ host: box, size: { width: size.width, height: size.height }, side, from, to, gap: size.gap, off, reach: touch ? HOT : size.width, away: part === 'bar' ? 'above' : 'below' });
       move(handle, at.x, at.y);
+      attr(handle, 'data-at', at.at);
       return at;
     };
     const rightBlock = views.assistant.shown ? laid(tr).x - size.gap : end;

@@ -103,6 +103,9 @@ export const CHROME_CSS = `
 .ca-chrome.cc-touch .cc-float.cc-handle { width: 16px; height: 32px; opacity: 0.6; }
 .cc-touch .cc-handle::after { content: ''; position: absolute; top: -6px; bottom: -6px; left: 0; width: 44px; }
 .cc-touch .cc-handle[data-side="left"]::after { left: auto; right: 0; }
+/* 挪到那一块外面的：热区只往离开它的一边长。 */
+.cc-touch .cc-handle[data-at="below"]::after { top: 0; bottom: -12px; }
+.cc-touch .cc-handle[data-at="above"]::after { top: -12px; bottom: 0; }
 .cc-glyph { display: flex; }
 .cc-strip { position: absolute; display: flex; align-items: center; justify-content: center; width: 16px; height: 28px; padding: 0; margin: 0; border: 0; background: var(--cc-raised); box-shadow: var(--cc-shadow); color: var(--cc-dim); font: inherit; cursor: pointer; pointer-events: auto; transition: opacity 0.15s; -webkit-tap-highlight-color: transparent; }
 .cc-strip::after { content: ''; position: absolute; top: 0; bottom: 0; width: 24px; }
