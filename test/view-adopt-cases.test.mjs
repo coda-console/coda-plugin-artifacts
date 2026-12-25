@@ -59,7 +59,7 @@ test('别的窗口采纳后，方案列表和采纳记录都还没读到：先�
   const releases = [env.hold('/proposals'), env.hold('/adoptions')];
   await env.window(2, [patch('b', { x: 400 })]);
   await waitFor(() => view.doc.value().content.elements.find(({ id }) => id === 'b').x === 400, '白板到了');
-  await view.turn(3);
+  await view.turn(3, { patient: false });
   assert.equal(view.effect(), null);
   assert.match(view.state().problem, /还没读到/);
   for (const release of releases) release();
@@ -514,7 +514,7 @@ test('不确定而回执暂时读不到：接着等；白板已经是采纳后�
 test('不确定而版本记录整个读不到：不拿采纳后的样子往上叠，说还没读到；读到了接着算，撤销那一步也在', async (t) => {
   const { view, now, known } = await unsure(t, 'written');
   await waitFor(() => view.doc.value().content.elements.find(({ id }) => id === 'b').x === 400, '白板跟上');
-  await view.turn(3);
+  await view.turn(3, { patient: false });
   assert.equal(view.effect(), null);
   assert.match(view.state().problem, /还没读到/);
   assert.equal(view.places(), 1);
