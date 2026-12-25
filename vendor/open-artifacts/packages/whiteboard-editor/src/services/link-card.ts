@@ -101,6 +101,11 @@ function follow(target: string): void {
   followHref(target, { links, dir: linkFolder(links), here: goToFragment });
 }
 
+/** 批注里的链接：相对路径从工作目录根算起。 */
+export function followFromComment(href: string): void {
+  followHref(href, { links: maybeSession()?.links, dir: '', here: goToFragment });
+}
+
 /**
  * Goes to the place on this board a link names (`#` onwards): an element (`element=<id>`). Says so when it is gone, or
  * when the board has no such kind of place. Used for links into this board and for the place the page was opened at.

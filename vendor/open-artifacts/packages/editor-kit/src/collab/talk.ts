@@ -66,6 +66,8 @@ export interface ListRow {
   unsent: boolean;
   /** The agent said something last. */
   answered: boolean;
+  /** Coda Artifacts: where it is carries a sentence, so it takes its own line and is shown whole. */
+  wrap?: boolean;
 }
 
 export interface ListFacts {
@@ -94,6 +96,7 @@ export function listRows(threads: readonly CommentThread[], { unsent, whole, isW
         text: flat(last.text),
         unsent: waiting.has(thread.id),
         answered: last.author.kind === 'agent',
+        ...(remark ? { wrap: true } : {}),
       };
     });
   return { open: rows.filter((row) => row.thread.status === 'open'), resolved: rows.filter((row) => row.thread.status !== 'open') };

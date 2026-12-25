@@ -357,6 +357,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       preview: (n) => versions.viewer.show(n),
       panels: () => panels,
       borrow,
+      // 批注里的相对路径从工作目录根算起。
+      openLink: (href) => followHref(href, { links, dir: '', here: (place) => goTo(place, sheets[mode], now()) }),
     });
   }
   const host = proposals?.text;

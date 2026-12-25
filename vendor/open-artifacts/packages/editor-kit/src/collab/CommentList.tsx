@@ -219,7 +219,7 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
 
 function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClick(): void }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
+    <button type="button" className="cds-talk-row" data-comment-row={row.thread.id} data-wrap={row.wrap || undefined} data-goto="" data-ca-keep="" aria-current={current || undefined} onClick={onClick}>
       <span className="cds-talk-row-where">{row.where}</span>
       <span className="cds-talk-row-text">{row.text}</span>
       {row.unsent ? <span role="img" aria-label="还没发给助手" className="cds-talk-row-dot" /> : null}
