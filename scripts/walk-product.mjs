@@ -83,7 +83,7 @@ export async function productHost({ browser, format, touch }) {
       floating: '.cc-dock-float',
       host: '.ca-chrome',
       content: '.wb-surface, .md-page',
-      marked: '.ca-chrome .cc-float, .ca-chrome .cc-block, .ca-chrome .cc-side, .ca-chrome .cc-probe, [data-comment-layer], [data-md-cards], [data-md-marks], [data-comment-target], [data-near-spot], [data-toast], [data-base-ui-portal], [data-ui], [data-pin], [data-layer], [data-block], [data-place], .wb-handle, .wb-turn-zone',
+      marked: '.ca-chrome .cc-float, .ca-chrome .cc-strip, .ca-chrome .cc-news, .ca-chrome .cc-block, .ca-chrome .cc-side, .ca-chrome .cc-probe, [data-comment-layer], [data-md-cards], [data-md-marks], [data-comment-target], [data-near-spot], [data-toast], [data-base-ui-portal], [data-ui], [data-pin], [data-layer], [data-block], [data-place], .wb-handle, .wb-turn-zone',
       frame: '.ca-chrome, .wb-root, .md-page, #root',
       item: '[data-wb-id], h1, h2, h3, p, li, td, .cm-line',
       fades: '.cc-tl, .cc-tr, .cc-plus',

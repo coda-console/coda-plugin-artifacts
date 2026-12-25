@@ -920,7 +920,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `ui/src/toast-fit.ts`、`ui/src/layout.tsx` | 提示条限高要看尺寸变化，改成下一帧才开始看（`watchSizes`）。原来组件库在自己的尺寸回调里量完提示条当场重画，限高的钩子跟着在回调里重跑、开始看新元素，浏览器这一帧派不到，报尺寸观察循环。客户端里视图的来源不透明，这一条只剩「Script error.」，错误收集器滤不掉，诊断里记成「未捕获的错误」。 |
 | `markdown-editor/src/card-height.ts`（新增）、`RemarksView.tsx` | 手机上批注气泡长高时同样会报一次：量到高度的回调里正文马上改让出的地方，层级更浅的正文这一帧派不到。改成下一帧再告诉正文（头一次仍当场告诉）。 |
-| `editor-kit/src/chrome/`（`tuck.ts` 新增；`mount.ts`、`styles.ts`、`place.ts`、`index.ts`、`facts.ts`、`README.md`）、`markdown-editor/src/chrome/mount.ts`、`whiteboard-editor/src/chrome/mount.ts` | 左上、右上、底边各能收到边上，留一条小条点了回来；收着时内容不动、照旧用得上；记在哪由宿主给（`ChromeOptions.tucked`）。「只能看」算一直在的话，跟着收。要人办的话挤在一起时名字先缩。 |
 
 ## 2026-12-25：没有返回箭头时，左上名字的左边不再只剩 2px
 
@@ -938,4 +937,13 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/chrome/{swipe,mount,styles,index,examples}.ts`、`README.md` | 三种格式一条规矩：划过 8px 藏，停下来不自己回来，点空处只管出来；正用着工具的那一颗不藏，放下工具、点「完成」、换了文件时一起出来。前面记着的「抬手回来」「往回滚出来」「到顶到底出」「内容变短出来」「点空白切换」都去掉了。`Chrome.motion` 换成 `swiped`、`tapped`、`hold`。左上名字旁没有「返回」时，名字左右留白一样宽。 |
 | `whiteboard-editor/src/services/blank-tap.ts`（新增）、`tools/{select,old-version}.ts`、`chrome/tools.ts` | 画布上点到没有元素的地方时告诉外框。 |
-| `editor-kit/src/chrome/{mount,styles,tuck,place,icons,index}.ts`、`README.md` | 收起只留 Mac：按钮改成长在那一块里面的一格（分隔线加双箭头），收着时边上露 10 宽一截、中间一道短线；原来挪到旁边的那套摆法删掉。iPhone 上没有收起，记着的不读不写。 |
+
+## 2026-12-26：外框能整套收起
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/tuck.ts`（新增） | 收起的规矩：人收的、开始用内容自己让开的、指一处时让开的各算各的；哪几块让开、细条出不出；收着时来了什么新的、那一句怎么说。 |
+| `editor-kit/src/chrome/{mount,styles,index,state,facts,examples}.ts`、`README.md` | Mac：底边末尾一颗「收起」，按了左上、右上、底边一起让开，只留底边正中一条细条，点它或按 ⌘\ 回来；收着时来了新东西，细条变成一句；要人办的话只有那一块出来。iPhone：右下那一颗后面接着「收起」，和划一下是同一个藏着。记在哪由宿主给（`ChromeOptions.tucked`，一个是或否）；`Chrome.motion` 多 `aside`，多 `toggleTucked()`，`ChromeState` 多 `tucked`，`Assistant.comments` 多 `replies`。「只能看」算一直在的话，跟着收；要人办的话挤在一起时名字先缩。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/chrome/{mount.ts,talk.tsx}`、`markdown-editor/src/chrome/{mount.ts,talk.tsx,editor.ts}`、`markdown-editor/src/{document.tsx,main.ts}` | 数出助手回了几句（`agentReplies`）交给外框；两个编辑器把记收没收的那一份接上。 |

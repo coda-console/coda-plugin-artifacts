@@ -863,7 +863,7 @@ check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好
   assert.equal(await note(), held, '顶上那一行没了，原因写在提示条里');
   await ev(`document.querySelector('#ca-notice [data-action="dismiss"]').click()`);
   // 名字旁那句放不下：点它在下面写全。
-  if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.scrolled(0, 100)');
+  await corners();
   assert.equal(await ev(`document.querySelector('.ca-chrome .cc-problem .cc-text').textContent`), held);
   await shot('over-limit');
   await click('.ca-chrome .cc-problem .cc-what');
@@ -2309,7 +2309,7 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
     if (!IOS) await size(320);
     await sleep(300);
     const fit = await ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
-      return { over: bar.scrollWidth - bar.clientWidth, out: [...bar.querySelectorAll('[data-id]')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id) }; })()`);
+      return { over: bar.scrollWidth - bar.clientWidth, out: [...bar.querySelectorAll('[data-id]')].filter((n) => n.getClientRects().length).filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id) }; })()`);
     await shot(`versions-bar-${how === '编辑' ? 'edit' : 'preview'}`);
     assert.ok(fit.over <= 0 && fit.out.length === 0, `旧版本那一条要滑才看得全：${JSON.stringify(fit)}`);
     if (!IOS) await size(DEVICE.width);
@@ -4737,6 +4737,8 @@ try {
       continue;
     }
     const began = Date.now();
+    // 上一步划过的话四角还藏着：每一步从露着开始。
+    await corners().catch(() => {});
     try {
       const seen = await run();
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);

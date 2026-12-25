@@ -1097,6 +1097,8 @@ try {
       results.push({ id, label, ms: 0, status: 'skipped', detail: `等「${SKIPPED.get(id)}」搬过来再改` });
       return;
     }
+    // iPhone 上划过以后四角停下也不自己回来：每一步从露着开始，上一步划过的不带过来。
+    if (IOS) await evaluate(viewContext, 'window.__codaArtifacts?.chrome?.motion.tapped()').catch(() => {});
     const started = Date.now();
     doing = { id, started };
     const result = await run().then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
@@ -1183,7 +1185,7 @@ try {
     const seen = await evaluate(viewContext, `(() => {
       const box = document.querySelector(${JSON.stringify(IOS ? '.ca-chrome [data-layer="add"]' : '.ca-chrome .cc-bar')});
       // 贴纸那一行是自己画的块，本来就横着滑，不算在内。
-      const buttons = [...box.querySelectorAll('button')].filter((node) => node.getClientRects().length && !node.closest('.cc-custom, .cc-grow:not(.cc-show)')).map((node) => {
+      const buttons = [...box.querySelectorAll('button')].filter((node) => node.getClientRects().length && !node.closest('.cc-custom')).map((node) => {
         const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
         node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const at = node.getBoundingClientRect(), hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
