@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
-import { errorsCheck } from '../plugin/view/host/evidence.mjs';
+import { autoEvidence, errorsCheck } from '../plugin/view/host/evidence.mjs';
 
 const script = (await readFile(new URL('../plugin/view/index.html', import.meta.url), 'utf8')).match(/<script>([\s\S]*?)<\/script>/)[1];
 const BODY = '虚构的正文片段：只在测试里';
@@ -85,4 +85,19 @@ test('那句原话留在页面里（测试台、本地排查看），不进报�
   reject(BODY);
   assert.ok(trace.errors.every((one) => one.said.includes(BODY)));
   assert.ok(!errorsCheck(trace).detail.includes(BODY));
+});
+
+test('自动存的那份诊断里也没有那句原话', async () => {
+  // reportMeta 读页面上的几样东西：给个最小的替身。
+  Object.assign(globalThis, { window: { coda: { platform: 'mac' }, isSecureContext: false }, location: { href: 'coda-view://view/view/index.html' }, self: { origin: 'null' } });
+  const { trace, reject } = page();
+  reject(thrown(new TypeError(BODY), WEBKIT));
+  reject(BODY);
+  const posts = [];
+  const post = async (message) => posts.push(message);
+  autoEvidence({ trace: { errors: trace.errors, shims: [], workers: [] }, post, probe: async () => ({ checks: [] }), now: () => 0 })
+    .note({ step: 'switch-open', label: '换文件', error: '文件不存在' });
+  await new Promise(setImmediate);
+  const saved = JSON.stringify(posts);
+  assert.ok(saved.includes('TypeError') && !saved.includes(BODY), saved);
 });
