@@ -294,3 +294,73 @@ test('随机：连着采纳几次、中间手改，全撤掉才算回去了', ()
   }
   assert.ok(tallies.yes > 50 && tallies.no > 50, JSON.stringify(tallies));
 });
+
+test('两次采纳之间人改了别处：撤掉两次仍算撤掉了（文字里别的行、别的元素的先后）', () => {
+  const spans = [
+    { before: body('A=1\nB=1\n备注=早\n'), after: body('A=2\nB=1\n备注=早\n') },
+    { before: body('A=2\nB=1\n备注=晚\n'), after: body('A=2\nB=2\n备注=晚\n') },
+  ];
+  assert.equal(reverted(spans, body('A=1\nB=1\n备注=晚\n')), true);
+  assert.equal(reverted(spans, body('A=2\nB=1\n备注=晚\n')), false);
+  const orders = [
+    { before: board(['a', 'b', 'c', 'd']), after: board(['b', 'a', 'c', 'd']) },
+    { before: board(['b', 'a', 'd', 'c']), after: board(['b', 'd', 'a', 'c']) },
+  ];
+  assert.equal(reverted(orders, board(['a', 'b', 'd', 'c'])), true);
+  assert.equal(reverted(orders, board(['b', 'a', 'd', 'c'])), false);
+});
+
+// 笨办法：采纳只改它管的那些行（一对一对的元素），人只改别的；撤的时候改过的各处按概率放回头一次之前的。
+test('随机：连着采纳几次、中间手改别处，文字和先后都全撤掉才算回去了', () => {
+  const tallies = { yes: 0, no: 0 };
+  for (let seed = 1; seed <= 600; seed += 1) {
+    const rand = random(seed);
+    const eol = rand.pick(['\n', '\r\n']);
+    const end = rand.next() < 0.7 ? eol : '';
+    const count = 2 + rand.int(5);
+    const own = Array.from({ length: count }, () => rand.next() < 0.6); // 哪几行归采纳改，其余归人
+    const value = Array(count).fill(0);
+    const pairs = 1 + rand.int(4);
+    const flippable = Array.from({ length: pairs }, () => rand.next() < 0.6);
+    const turned = Array(pairs).fill(false);
+    const make = () => ({
+      'text/body': { text: value.map((n, i) => `${[...'甲乙丙丁戊己'][i].repeat(3)}：第 ${n} 版 🎈`).join(eol) + end },
+      'board/meta': { order: turned.flatMap((flip, i) => (flip ? [`q${i}`, `p${i}`] : [`p${i}`, `q${i}`])) },
+    });
+    const hand = () => {
+      for (let i = 0; i < count; i += 1) if (!own[i] && rand.next() < 0.5) value[i] += 10;
+      for (let i = 0; i < pairs; i += 1) if (!flippable[i] && rand.next() < 0.5) turned[i] = !turned[i];
+    };
+    const adoptions = [];
+    const first = new Map(); // 「种类 第几个」→ 头一次采纳改它之前的样子
+    const last = new Map();
+    for (let round = 0; round <= rand.int(3); round += 1) {
+      const before = make();
+      for (let i = 0; i < count; i += 1) {
+        if (!own[i] || rand.next() < 0.5) continue;
+        if (!first.has(`line ${i}`)) first.set(`line ${i}`, value[i]);
+        value[i] += 1;
+        last.set(`line ${i}`, value[i]);
+      }
+      for (let i = 0; i < pairs; i += 1) {
+        if (!flippable[i] || rand.next() < 0.5) continue;
+        if (!first.has(`pair ${i}`)) first.set(`pair ${i}`, turned[i]);
+        turned[i] = !turned[i];
+        last.set(`pair ${i}`, turned[i]);
+      }
+      adoptions.push({ before, after: make() });
+      hand();
+    }
+    let all = [...first].some(([spot, was]) => last.get(spot) !== was);
+    for (const [spot, was] of first) {
+      const [kind, i] = spot.split(' ');
+      const list = kind === 'line' ? value : turned;
+      if (rand.next() < 0.85) list[i] = was;
+      else all &&= list[i] === was;
+    }
+    assert.equal(reverted(adoptions, make()), all, `种子 ${seed}：${JSON.stringify({ adoptions, now: make() })}`);
+    tallies[all ? 'yes' : 'no'] += 1;
+  }
+  assert.ok(tallies.yes > 100 && tallies.no > 100, JSON.stringify(tallies));
+});
+

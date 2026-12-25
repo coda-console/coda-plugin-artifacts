@@ -1,7 +1,7 @@
 // 面板的改动里哪些算谁的（docs/runtime.md 第 4.2、4.5 节）。两个纯函数，视图和模块共用，不认识任何一种格式：
 // 文档是路径 → 对象，对象按键一层层看；文字一行一行看；元素先后表两两看；别的值整个看。
 import { alike, bare, diff, dominantEol, lines } from '../text/diff.mjs';
-import { adoptionOf, stands } from '../text/origin.mjs';
+import { stands, takeBack } from '../text/origin.mjs';
 import { entriesOf, equal, isPlainObject } from './values.mjs';
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -301,7 +301,7 @@ export function onlyReached(now, own, probes) {
 /* 采纳改过的地方是不是都回去了                                                 */
 /* -------------------------------------------------------------------------- */
 
-// 一处：{ keys（路径和一层层的键）, before, after }，没有这一项是 undefined；字符串另带 text（连着几次合起来的那份）。
+// 一处：{ keys（路径和一层层的键）, before, after }，没有这一项是 undefined。
 function* changedPlaces(before, after, keys) {
   if (equal(before, after)) return;
   if (isPlainObject(before) && isPlainObject(after)) {
@@ -324,8 +324,12 @@ function put(value, keys, to) {
 }
 
 const textual = (before, after) => typeof before === 'string' && typeof after === 'string';
+const reordered = (before, after) => isOrder(before) && isOrder(after);
 
-/** 几次采纳改到的几处，各记最早那次之前的和最后一次之后的。 */
+/**
+ * 几次采纳改到的几处，各记最早那次之前的和最后一次之后的。文字另带 `text`、先后表另带 `steps`：两次之间别处可能被人改过，
+ * 只合并每次采纳自己从「之前」到「之后」改的那些。
+ */
 function placesOf(adoptions) {
   let places = [];
   for (const { before, after } of adoptions) {
@@ -337,9 +341,12 @@ function placesOf(adoptions) {
         if (outer) {
           // 早先整个新建或换掉的那一处：仍按那一处看，只换成现在的样子。
           const rest = found.keys.slice(outer.keys.length);
-          const next = put(outer.after, rest, found.after);
-          if (textual(outer.after, next)) outer.text = adoptionOf({}, outer.after, next, outer.text);
-          outer.after = next;
+          if (rest.length === 0 && outer.text && textual(found.before, found.after)) {
+            // 这次动手之前的那份里，早先几次改的换回去（还认得出的那些），人在别处改的原样留着。
+            outer.text = { before: takeBack(outer.text, found.before), after: found.after };
+          }
+          if (rest.length === 0 && outer.steps && reordered(found.before, found.after)) outer.steps.push({ before: found.before, after: found.after });
+          outer.after = put(outer.after, rest, found.after);
           continue;
         }
         // 这次换掉了整项、早先只改过它里面几处：那几处的「之前」并进来。
@@ -347,25 +354,46 @@ function placesOf(adoptions) {
         let start = found.before;
         for (const one of inner) start = start === undefined ? start : put(start, one.keys.slice(found.keys.length), one.before);
         places = places.filter((one) => !inner.includes(one));
-        places.push({ keys: found.keys, before: start, after: found.after, ...(textual(found.before, found.after) ? { text: adoptionOf({}, found.before, found.after) } : {}) });
+        places.push({
+          keys: found.keys, before: start, after: found.after,
+          ...(textual(found.before, found.after) ? { text: { before: found.before, after: found.after } } : {}),
+          ...(reordered(found.before, found.after) ? { steps: [{ before: found.before, after: found.after }] } : {}),
+        });
       }
     }
   }
   return places;
 }
 
-// 顺序表：采纳调换过先后的那些两两之间，现在是不是又照原来的先后。别人添、删、挪别的不算。
-function orderBack(before, after, now) {
-  const [was, is, here] = [before, after, now].map((list) => new Map(list.map((id, index) => [id, index])));
-  const common = before.filter((id) => is.has(id) && here.has(id));
-  return common.every((a, i) => common.slice(i + 1).every((b) => is.get(a) < is.get(b) || here.get(a) < here.get(b)));
+// 几次里调换过先后的那些两两：「前 后」→ { a, b, was（头一次调换之前 a 在前没有）, is（最后一次调换之后） }。
+function flips(steps) {
+  const found = new Map();
+  for (const { before, after } of steps) {
+    const is = new Map(after.map((id, index) => [id, index]));
+    const common = before.filter((id) => is.has(id));
+    common.forEach((a, i) => common.slice(i + 1).forEach((b) => {
+      if (is.get(a) < is.get(b)) return;
+      // 这一次之前 a 在 b 前面，之后反过来。
+      const key = a < b ? `${a}\n${b}` : `${b}\n${a}`;
+      const first = a < b;
+      const had = found.get(key);
+      found.set(key, { a: first ? a : b, b: first ? b : a, was: had ? had.was : first, is: !first });
+    }));
+  }
+  return [...found.values()];
 }
 
-function back({ before, after, text }, now) {
+const changed = ({ before, after, steps }) => (steps ? flips(steps).some(({ was, is }) => was !== is) : !equal(before, after));
+
+function back({ before, after, text, steps }, now) {
   if (equal(now, before)) return true;
   // 反过来当一次「采纳」看：从改过的样子换回原来的，那几处是不是还立着（别处另有改动不算）。
   if (text && typeof now === 'string') return text.before !== text.after && stands({ before: text.after, after: text.before }, now);
-  if (isIds(before) && isIds(after) && isIds(now)) return orderBack(before, after, now);
+  // 先后表：调换过的那些两两现在是不是又照原来的先后。别人添、删、挪别的不算。
+  if (steps && isIds(now)) {
+    const here = new Map(now.map((id, index) => [id, index]));
+    return flips(steps).every(({ a, b, was }) => !here.has(a) || !here.has(b) || here.get(a) < here.get(b) === was);
+  }
   return false;
 }
 
@@ -377,7 +405,7 @@ function back({ before, after, text }, now) {
 export function reverted(adoptions, now) {
   const docs = new Map(entriesOf(now));
   const places = placesOf(adoptions);
-  return places.some(({ before, after }) => !equal(before, after)) && places.every((place) => {
+  return places.some(changed) && places.every((place) => {
     const [path, ...keys] = place.keys;
     const doc = docs.get(path);
     return back(place, keys.length === 0 ? doc : valueAt(doc, keys));
