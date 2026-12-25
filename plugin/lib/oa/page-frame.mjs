@@ -103,6 +103,17 @@ function createFloodGuard(limit = FLOOD_LIMIT, windowMs = 1e3) {
     }
   };
 }
+const OPEN_GAP_MS = 1e3;
+function createOpenGate(acted = () => navigator.userActivation?.isActive === true, gap = OPEN_GAP_MS) {
+  let last = -Infinity;
+  return {
+    pass(now = performance.now()) {
+      if (!acted() || now - last < gap) return false;
+      last = now;
+      return true;
+    }
+  };
+}
 const HEARTBEAT_MS = 1e3;
 const MISSES_TO_SILENCE = 5;
 const MISSES_TO_STOP = 60;
@@ -319,6 +330,7 @@ function wireKeyboard(node, host, { enter, stop }) {
 const SPEAK_MS = 1500;
 const WATCH_MS = 5e3;
 const LOAD_MS = 4e3;
+const ASK_MS = 1e4;
 const QUIET_MS = 2e3;
 const PULSE_MS = 700;
 const RETRY_MS = [1e3, 3e3, 1e4, 3e4];
@@ -339,9 +351,19 @@ function createStarter({ host: hostOf, tell, clock, run }) {
   let release = null;
   let ended = false;
   const keys = () => [...new Set([...watching.values()].map(({ key }) => key))];
-  const say = (what) => {
+  const say = (what, lost = () => {
+  }) => {
     const said = last.then(hostOf).then((host) => host ? what(host) : null);
-    last = said.catch(() => {
+    last = new Promise((done) => {
+      const timer = clock.setTimeout(() => {
+        done();
+        lost();
+      }, ASK_MS);
+      const heard = () => {
+        clock.clearTimeout(timer);
+        done();
+      };
+      said.then(heard, heard);
     });
     return said;
   };
@@ -385,6 +407,14 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     if (unsaid) report();
     next();
   };
+  const strike = () => {
+    if (ended) return void say((host) => host.watch({ run, watching: [] })).catch(() => {
+    });
+    unsaid = true;
+    const quiet = quietUntil - clock.now();
+    if (quiet > 0) clock.setTimeout(strike, quiet);
+    else report();
+  };
   const later = (id, want, ms) => void clock.setTimeout(() => {
     if (wants.get(id) !== want || line.includes(id) || starting?.id === id) return;
     line.push(id);
@@ -405,7 +435,24 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     starting = mine;
     const asked = clock.now();
     void beat();
-    say((host) => host.start({ ...want.at(), run, key, watching: keys(), ...want.force ? { force: true } : {} })).then((answer) => {
+    let over = false;
+    const offline = () => {
+      if (starting !== mine) return;
+      starting = null;
+      tell(id, { key, how: "offline" });
+      later(id, want, nth(RETRY_MS, want.tries++));
+      failed();
+    };
+    const ask = async (host) => over ? null : host.start({ ...want.at(), run, key, watching: keys(), ...want.force ? { force: true } : {} }, () => over);
+    say(ask, () => {
+      over = true;
+      if (starting === mine) unsaid = true;
+      offline();
+    }).then((answer) => {
+      if (over) {
+        if (answer?.go) strike();
+        return;
+      }
       if (starting !== mine || answer === null) return;
       if (quietUntil > asked) {
         starting = null;
@@ -428,13 +475,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
         }
         failed();
       }
-    }, () => {
-      if (starting !== mine) return;
-      starting = null;
-      tell(id, { key, how: "offline" });
-      later(id, want, nth(RETRY_MS, want.tries++));
-      failed();
-    });
+    }, offline);
   }
   function waitFor(mine, until) {
     mine.timer = clock.setTimeout(() => {
@@ -553,6 +594,7 @@ function readPortMessage(data) {
 }
 const PORT_MS = 500;
 const SPOTS_MS = 200;
+const opening = createOpenGate();
 const giftFor = ({ n, state, keyboard, spots }) => {
   const gift = { n, state: state?.value ?? null, max: state?.max ?? 0, keys: keyboard === true, ...spots ? { spots } : {} };
   return JSON.stringify(gift);
@@ -597,7 +639,7 @@ function runFrame(frame, { n, on, state = () => void 0, keyboard: keys, hand = (
     if (message === void 0) return;
     if (message.kind === "press") keyboard?.pressed(message.age);
     else if (message.kind === "key") keyboard?.escaped();
-    else if (message.kind === "open") on.open(message.url);
+    else if (message.kind === "open") void (opening.pass() && on.open(message.url));
     else if (message.kind === "missing") on.missing(message.n);
     else if (message.kind === "inside") hand()?.hear(message.message);
     else if (message.kind === "spots") {
@@ -700,6 +742,7 @@ function createWriting() {
       if (field !== null) {
         const began = mine === null;
         [mine, since] = [field, null];
+        if (began) pressedAt = tabbedAt = -Infinity;
         return began ? "begin" : "none";
       }
       if (mine === null) return "none";
@@ -723,6 +766,10 @@ function createWriting() {
     },
     tabbed(now) {
       tabbedAt = now;
+    },
+    gone() {
+      mine = null;
+      backs.pop();
     }
   };
 }
@@ -746,9 +793,13 @@ function guardWriting(place, { tell, stop }) {
     if (step === "begin") tell(true);
     else if (step === "end") tell(false);
     else if (step !== "none") {
-      if (step === "stop") stop();
-      writing.field.focus({ preventScroll: true });
-      if (step === "back") tell(true);
+      const field = writing.field;
+      field.focus({ preventScroll: true });
+      if (focused() !== field) {
+        writing.gone();
+        tell(false);
+      } else if (step === "stop") stop();
+      else tell(true);
     }
     if (writing.field !== null) frame = requestAnimationFrame(look);
   };

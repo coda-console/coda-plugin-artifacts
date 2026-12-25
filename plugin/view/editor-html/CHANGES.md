@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：框里的网页没人点，开不了网址；要地址一直没回音时不卡住后面的
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/boot.ts` | 网页换掉原型上的东西，也拿不到私有口子和引导脚本挂的监听：整段严格模式；口子上来的话用启动时记下的取值函数读，读出来的一层层去掉原型；挂回监听、告诉网页状态时按下标走，不叫数组自带的方法。口子的回调里只回心跳、记进出，会碰到网页代码、会改页面的都等回调完了再做：回调后面的微任务里 `window.event` 还是口子的事件。 |
+| `editor-kit/src/frame/guards.ts`、`run.ts` | 框里说人点了链接，外面自己再核对：浏览器也说人刚动过手，离上一次打开够一秒，才开；整个视图共用一份。 |
+| `editor-kit/src/frame/start.ts` | 对模块说的每句话（问能不能跑的那一句连同向客户端要地址）最多等 10 秒：到时间照「后台没回应」办，后面的接着起跑；晚来的「可以跑」不用，模块记的那一笔划掉。 |
+
 ## 2026-12-26：网页写得特别、或存心捣乱时，手和外框照样好用
 
 末尾多一行注释就让挡板赖着不走；带人过去会把整屏应用的外壳顶歪；形状不对的一句能让走圈一直错位；网页的脚本能在人写留话时把键盘拿走。
@@ -17,7 +27,7 @@
 | `editor-kit/src/frame/boot.ts`、`inside.ts` | 网页是不是把自己整个重写了，由引导脚本查出监听真没了再告诉手（`HandLine.lost`），不再看 `document` 的孩子有没有变；不指了就收挡板，正按着的等那一下完。 |
 | `editor-kit/src/frame/inside.ts`、`inside-dom.ts` | 带人过去不用 `scrollIntoView`，从里往外一层层滚，只滚人自己也滚得动的；最后真在画面里才答到了。 |
 | `editor-kit/src/frame/inside-talk.ts`、`host.ts` | `readInside` 给条数、长短都加上限，导出给宿主页：框里说来的每一句先过它。`reveal`、`revealed` 带编号；加一句 `writing`。 |
-| `editor-kit/src/frame/writing.ts`（新增）、`inside.ts`、`inside-dom.ts`、`host.ts` | 人在外框的输入框里写着时，网页叫 `focus()`、`select()` 不起作用；绕过去的由外面放回，抢个没完的停掉。 |
+| `editor-kit/src/frame/writing.ts`（新增）、`inside.ts`、`inside-dom.ts`、`host.ts` | 人在外框的输入框里写着时，网页叫 `focus()`、`select()` 不起作用；绕过去的由外面放回，抢个没完的停掉；留话框收掉了放不回去的，不算网页抢。 |
 | `html-editor/src/page.ts`、`main.ts`，`runtime/src/capabilities.ts` | 滚过去的答话认编号，晚到的不算给后面那一回；停掉的原因多一个 `keyboard`，停的时候说一句。 |
 | `html-editor/src/pointing.ts` | 走圈有一步出了错，后面的照样走得动。 |
 
@@ -1031,3 +1041,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{swipe,mount,styles,index,examples}.ts`、`README.md` | 三种格式一条规矩：划过 8px 藏，停下来不自己回来，点空处只管出来；正用着工具的那一颗不藏，放下工具、点「完成」、换了文件时一起出来。前面记着的「抬手回来」「往回滚出来」「到顶到底出」「内容变短出来」「点空白切换」都去掉了。`Chrome.motion` 换成 `swiped`、`tapped`、`hold`。左上名字旁没有「返回」时，名字左右留白一样宽。 |
 | `whiteboard-editor/src/services/blank-tap.ts`（新增）、`tools/{select,old-version}.ts`、`chrome/tools.ts` | 画布上点到没有元素的地方时告诉外框。 |
 | `editor-kit/src/chrome/{mount,styles,tuck,place,icons,index}.ts`、`README.md` | 收起只留 Mac：按钮改成长在那一块里面的一格（分隔线加双箭头），收着时边上露 10 宽一截、中间一道短线；原来挪到旁边的那套摆法删掉。iPhone 上没有收起，记着的不读不写。 |
+
+## 2026-12-26：批注正文里的链接不再被下面的「编辑」盖住
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/cds/comments.css`（重编 `comments-css.ts`） | 「编辑」为了好点往上借的地方压住了正文最后一行，那里的链接点成了编辑。正文里的链接抬到它上面一层，「编辑」的点按区大小照旧。 |
