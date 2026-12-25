@@ -15,6 +15,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `whiteboard-editor/src/services/link-card.ts`、`services/session.ts`、`elements/links.ts`、`ui/LinkCard.tsx` | 网页链接经宿主的 `links` 能力交给系统浏览器，打不开时弹「打不开这个链接」和原因；原来走 `window.open`，真客户端里点了没反应。元素的「复制链接」只拷 `#element=<编号>`；原来拷出的是视图的内部地址。 |
+| `ui/src/link-card-view.tsx`、`ui/src/index.ts` | 删掉整份 `link-card-view.tsx`（上游富文本里的链接卡和只读链接卡）和它的再导出：没有地方用它，里面的打开链接还走 `window.open`。 |
 | `whiteboard-editor/src/lib/media.ts`、`services/files.ts`、`chrome/act.ts` | 没有上传能力，选文件框、拖入、粘贴不再收视频，拖、贴进来时说「白板放不了视频」。 |
 | `whiteboard-editor/src/elements/{MediaViews.tsx,elements.css}`、`chrome/{selection,facts,read,tools,blocks,draws,icons}.ts(x)`、`chrome/tools.css`、`services/{keyboard,announce}.ts`、`tools/select.ts`、`state/reset.ts` | 文件里已有的视频元素只画封面和「视频放不了」，元素照旧留着；去掉播放键、进度和声音、按键播放。 |
 | `whiteboard-editor/src/ui/VideoControls.tsx`、`elements/video-playback.ts`（删） | 只服务于视频播放。 |

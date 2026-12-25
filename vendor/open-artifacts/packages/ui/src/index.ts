@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：去掉 link-card-view.tsx 的导出（没有地方用，整份删掉了）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@openartifactsai/ui`: the editors' shared UI kit.
  *
@@ -24,7 +25,6 @@ export * from './scroll.tsx';
 export * from './history.tsx';
 export * from './crash-boundary.tsx';
 export * from './link-card.ts';
-export * from './link-card-view.tsx';
 export * from './color.ts';
 export * from './color-picker.tsx';
 export * from './effects.ts';
