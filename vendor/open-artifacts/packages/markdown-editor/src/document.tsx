@@ -8,7 +8,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { LINK_PLACE_MISSING_MESSAGE, followHref, linkFolder, showMarksForComments } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GUTTER, OLD } from './choices.ts';
 import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
@@ -440,9 +440,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   };
   showMode();
   arrive(whereabouts, scope, now(), sheets[mode]);
-  // 点链接换过来、带着位置的：滚到那里（盖过上面记下的那一处），只这一次。
+  // 点链接换过来、带着位置的：滚到那里（盖过上面记下的那一处），只这一次。没有那一处的话等提示层挂上再说。
   const wanted = links?.arrival();
-  if (wanted !== undefined) goTo(wanted, sheets[mode], now());
+  const found = wanted === undefined ? undefined : lineOfPlace(now(), wanted);
+  if (found !== undefined) sheets[mode].read(found);
+  let missed = wanted !== undefined && found === undefined;
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -504,6 +506,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   function Over(): ReactNode {
     const looking = versions.viewer.store((state) => state.viewing !== null);
+    useEffect(() => {
+      if (missed) toast.add({ title: LINK_PLACE_MISSING_MESSAGE });
+      missed = false;
+    }, []);
     return (
       <TooltipProvider>
         {remarks ? <RemarksView remarks={remarks} away={looking} /> : null}
