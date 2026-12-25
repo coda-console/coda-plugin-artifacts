@@ -66,9 +66,12 @@ export function steps(h) {
   }
   /** 贴身条出来了以后，上面有没有那一颗滑杆。 */
   const slider = async (want, why) => {
-    await until('贴身条出来了', async () => (await h.each('.ca-chrome button', '(node) => node.innerText')).includes('说一句'));
+    const said = async () => (await h.each('.ca-chrome button', '(node) => node.innerText')).includes('说一句');
+    const count = async () => (await h.each('.ca-chrome [data-id="panel"]')).length;
+    await until('贴身条出来了', said);
+    if (want) return until(why, async () => (await count()) === 1);
     await h.sleep(600); // 「没有」要等一等才算数
-    assert.equal((await h.each('.ca-chrome [data-id="panel"]')).length, want ? 1 : 0, why);
+    assert.deepEqual([await said(), await count()], [true, 0], why); // 条还在，只是没有那一颗
   };
   /** 按条上那一颗，看开的是哪一块，再收起来。 */
   async function opens(title) {
