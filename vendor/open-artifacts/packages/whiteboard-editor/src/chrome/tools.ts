@@ -267,7 +267,7 @@ export function connectTools(chrome: Chrome): () => void {
     onAreaFramed((area) => void sayAbout({ kind: 'area', rect: area })),
     listen(LINK_CHORD_EVENT, linkChord), listen('selectionchange', typed), listen('input', typed),
     moved.stop, picker.destroy,
-    onBlankTap(() => chrome.motion.tapped()),
+    onBlankTap(() => chrome.motion.tapped(), () => chrome.state.get().away),
   ];
   return () => {
     stopped = true;

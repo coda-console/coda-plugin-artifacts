@@ -4,12 +4,21 @@
  */
 
 const listeners = new Set<() => void>();
+let away = (): boolean => false;
 
 export function blankTapped(): void {
   for (const listener of listeners) listener();
 }
 
-export function onBlankTap(listener: () => void): () => void {
+/** iPhone 上四角现在是不是藏着。藏着的时候，分区里面的空白也当空处：这一下只叫回四角。 */
+export const cornersAway = (): boolean => away();
+
+export function onBlankTap(listener: () => void, hidden: () => boolean): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  away = hidden;
+  return () => {
+    listeners.delete(listener);
+    // 换文件时新的一页先挂上、旧的后收：只清自己登记的那一个。
+    if (away === hidden) away = () => false;
+  };
 }

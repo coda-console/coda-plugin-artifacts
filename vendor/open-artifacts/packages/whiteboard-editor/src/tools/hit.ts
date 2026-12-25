@@ -148,6 +148,13 @@ export function hitPressTarget(context: HitContext, point: Point, pointerType: s
   return fillsViewport(context, hit) && !onTitle(hit) ? undefined : hit;
 }
 
+/** 按中的是分区、点的却是它里面的空白：不在它的标题上，底下也没有别的东西。 */
+export function onSectionBlank(context: HitContext, hit: BoardElement | undefined, point: Point, pointerType: string): boolean {
+  if (hit?.type !== 'container') return false;
+  if (hitElementAt(context, point, pointerType)) return false;
+  return containerAtPoint([hit], point, hitSlop(pointerType, context.zoom), context.measures, context.zoom, true) === undefined;
+}
+
 /**
  * {@link hitPressTarget}, except that a drawing or arrow close to the point
  * (within 2.5× the usual slop) wins over the section around it.
