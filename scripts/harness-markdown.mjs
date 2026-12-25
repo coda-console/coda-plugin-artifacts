@@ -3485,8 +3485,8 @@ check('touch-targets', '点的地方够大、字够大：正文旁的标记、�
 });
 
 /**
- * 块先只有标题，里头晚 300 毫秒才画出来：标题时露着的字被后来的内容盖住，要再带一次，收起还回到打开前。
- * 不从点按里打开（点按里 React 当场画完），把 React 排活用的那一条消息推迟。
+ * 块先只有标题，里头晚画出来：标题时露着的字被后来的内容盖住，要再带一次，收起还回到打开前。
+ * 不从点按里打开（点按里 React 当场画完），把 React 排活用的那一条消息扣住，数够帧再放行。
  */
 async function lateBlock(at, look, lower, quote, closed) {
   const low = `document.querySelector('${at.scroller}').getBoundingClientRect().bottom`;
@@ -3504,36 +3504,28 @@ async function lateBlock(at, look, lower, quote, closed) {
   const before = await rested(quote);
   await corners();
   await ev(`(() => {
-    const post = MessagePort.prototype.postMessage;
-    MessagePort.prototype.postMessage = function (...args) {
-      if (args[0] === null) setTimeout(() => post.apply(this, args), 300);
-      else post.apply(this, args);
-    };
-    window.__late = { bare: 0, low: 0, stop() { MessagePort.prototype.postMessage = post; this.off = true; } };
-    const look = () => {
-      if (window.__late.off) return;
-      const drawn = ${TUNE}?.matches('[data-state="panel"]');
-      const box = document.querySelector('.ca-chrome [data-block="tune"]');
-      if (box?.getClientRects().length && !drawn) window.__late.bare += 1, window.__late.low = ${low};
-      requestAnimationFrame(look);
-    };
+    const post = MessagePort.prototype.postMessage, held = [];
+    MessagePort.prototype.postMessage = function (...args) { args[0] === null ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+    window.__late = () => { MessagePort.prototype.postMessage = post; for (const run of held.splice(0)) run(); };
     document.activeElement?.blur();
-    look();
     window.__codaArtifacts.chrome.open('tune');
   })()`);
-  let late;
   let now;
   try {
-    await until('晚画的内容画出来了', () => ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`));
-    late = await ev('({ bare: window.__late.bare, low: window.__late.low })');
-    assert.ok(late.bare > 4 && before.bottom <= late.low, `${look}：场面没摆出来：只有标题的有 ${late.bare} 帧，那时露到 ${late.low}，字在 ${before.top}～${before.bottom}`);
-    await until('', async () => {
-      now = await quote();
-      return now && now.top >= 0 && now.bottom <= (await ev(low)) && Math.abs(now.top - before.top) > 40;
-    }).catch(async () => { throw new Error(`${look}：块里的内容晚画，那段字被盖住没再带：${before.top} → ${now?.top}，露到 ${await ev(low)}`); });
+    await until('那一块开了', () => ev(`Boolean(document.querySelector('.ca-chrome [data-block="tune"]')?.getClientRects().length)`));
+    // 够产品等稳了办完头一回：那时说的那段字露着。
+    await frames(40);
+    const bare = { drawn: await ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`), low: await ev(low), top: (await quote()).top };
+    assert.ok(!bare.drawn && before.bottom <= bare.low && before.bottom > edge, `${look}：场面没摆出来：整块画出来露到 ${edge}，字在 ${before.top}～${before.bottom}，${JSON.stringify(bare)}`);
+    near(before.top, bare.top, `${look}：只有标题时那段字露着，却挪了`);
   } finally {
-    await ev('window.__late.stop()');
+    await ev('window.__late()');
   }
+  await until('晚画的内容画出来了', () => ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`));
+  await until('', async () => {
+    now = await quote();
+    return now && now.top >= 0 && now.bottom <= (await ev(low)) && Math.abs(now.top - before.top) > 40;
+  }).catch(async () => { throw new Error(`${look}：块里的内容晚画，那段字被盖住没再带：${before.top} → ${now?.top}，露到 ${await ev(low)}`); });
   near(before.top, (await closed()).top, `${look}：内容晚画、补带过一回，收起没回到打开前的地方`);
 }
 
