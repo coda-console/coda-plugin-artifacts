@@ -8,7 +8,11 @@ export function slot() {
     get kept() { return structuredClone(kept); },
     set kept(value) { kept = structuredClone(value); },
     entries: () => structuredClone(kept?.unsent ?? []),
-    /** 一页新载入的：它的留底，和补交的结果 told。`clock` 给了就用它。 */
+    /**
+     * 一页新载入的：它的留底，和补交的结果 told。`clock` 给了就用它。
+     * 量「存一次花多久」的表（`tick`）不给就当一点没花，不读真时间：机器一忙，存一次超过一毫秒，留底就照长文档的节奏放慢，
+     * 数存了几次的、不给信号就关页的用例会跟着错。要看慢的节奏，自己给 `tick`。
+     */
     page(options = {}) {
       let state = structuredClone(kept);
       const coda = {
@@ -19,7 +23,7 @@ export function slot() {
           kept = structuredClone(value ?? null);
         },
       };
-      const unsent = createUnsent({ coda: () => coda, ...options });
+      const unsent = createUnsent({ coda: () => coda, tick: () => 0, ...options });
       const told = [];
       unsent.listen((result) => told.push(result));
       return { unsent, told, coda };

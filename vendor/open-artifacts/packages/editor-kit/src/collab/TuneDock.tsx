@@ -56,9 +56,12 @@ const FRAMES = 20;
 export function connectTuneDock(chrome: Chrome, source: TuneDockSource): TuneDock {
   let drawn: Element | null = null;
   const focus = (left: number): void => {
-    const panel = drawn?.querySelector('[data-tune-layer]')?.shadowRoot?.querySelector<HTMLElement>('[data-tune-panel]');
-    if (panel) panel.focus({ preventScroll: true });
-    else if (left > 0 && chrome.state.get().block === 'tune') requestAnimationFrame(() => focus(left - 1));
+    const layer = drawn?.querySelector('[data-tune-layer]')?.shadowRoot;
+    const panel = layer?.querySelector<HTMLElement>('[data-tune-panel]');
+    // 画得慢的时候，人可能已经点进里面的滑杆、输入框：那就不抢，不然刚按的键、刚打的字没处去。
+    if (panel) {
+      if (!panel.contains(layer?.activeElement ?? null)) panel.focus({ preventScroll: true });
+    } else if (left > 0 && chrome.state.get().block === 'tune') requestAnimationFrame(() => focus(left - 1));
   };
   const dock: TuneDock = tuneDock(chrome, source, (host) => {
     drawn = host;
