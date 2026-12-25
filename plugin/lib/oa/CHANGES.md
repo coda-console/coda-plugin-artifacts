@@ -26,7 +26,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/frame/inside-pins.ts`（新增）、`inside.ts`、`package.json` | 标记摆在哪的几个数，手和外面用同一份；几个字的另用一组，标记多一个 `few`。导出 `./frame/pins`。 |
-| `html-editor/src/page.ts`、`chrome/point.ts`、`skin.ts`、`remarks.ts` | `page.pins()`：各路画着的标记现在占着哪几块，选中了才量，贴着的条照它让开（`remarks.marks()` 没人用了，去掉）。旧锚认不出时先照 `tools.kept()` 画，模块交来新的就换掉。 |
+| `html-editor/src/pins.ts`（新增）、`page.ts`、`chrome/point.ts`、`skin.ts`、`remarks.ts` | `page.pins()`、`pinRects()`：各路画着的标记现在占着哪几块，选中了才量，贴着的条照它让开（`remarks.marks()` 没人用了，去掉）。旧锚认不出时先照 `tools.kept()` 画，模块交来新的就换掉。 |
 | `runtime/src/capabilities.ts` | `PageTools` 加 `kept`：文字变了以后，模块会把存下的锚换成什么。 |
 
 ## 2026-12-25：iPhone 上划了藏、点空处出来，网页里也一样
