@@ -888,18 +888,21 @@ test('送到时内容已经一样的那一批，回答丢了、模块重启、�
   const page = await d.open('s1', { attemptMs: 100, limitMs: 120 });
   const inner = globalThis.fetch;
   let first = null;
+  let lost = false;
   globalThis.fetch = async (url, init) => {
     const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
     if (first || !body?.origin?.startsWith('view-')) return inner(url, init);
     first = body;
     await d.agent('e3', { text: '两边写成一样' });
     const version = await d.version();
-    assert.equal((await (await inner(url, init)).json()).version, version, '这一批没产生版本');
+    // 不带中止信号：机器慢时走到这里页面已经等过了时限，这一批照样要进模块。
+    assert.equal((await (await inner(url, { ...init, signal: undefined })).json()).version, version, '这一批没产生版本');
+    lost = true;
     throw new TypeError('Failed to fetch'); // 回答丢了
   };
   page.type('e3', { text: '两边写成一样' });
   page.live.flush();
-  await waitFor(() => first !== null, '第一次发出');
+  await waitFor(() => lost, '第一次写完、回答丢了'); // 只等「发出」不够：模块可能先重启、助手先后写，这一批才头一回到
   await d.restart();
   await d.agent('e3', { text: '助手后写' });
   await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '重发得到回答');
