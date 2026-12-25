@@ -3,7 +3,7 @@
 //   前三种都说得出在哪，原样给；只有最后一种是空串。
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
-import { anchorFrom, followAnchor, keepAnchor, relationOf, samePlace, targetOf } from '../../../lib/html/anchor.mjs';
+import { anchorFrom, followAnchor, keepAnchor, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
 import { labelOf } from '../../../lib/html/say.mjs';
 import { wordsIn } from '../../../lib/html/words.mjs';
 import { placedComments } from './text-comments.mjs';
@@ -50,6 +50,11 @@ export const pageTools = Object.freeze({
   relation(text, a, b) {
     const [one, two] = [a, b].map(readPlace);
     return one && two ? relationOf(text, one, two) : null;
+  },
+  /** `anchor` 说的是不是整个网页（anchor.mjs 的 wholePage）；整份的、认不出的锚也是。 */
+  wholePage(text, anchor) {
+    const location = readPlace(anchor);
+    return !location || wholePage(text, location);
   },
   /** 锚 → 画面上的哪一处：{ sure, at }；at 是 null 的说不出来。整份的没有哪一处。 */
   target(text, anchor) {

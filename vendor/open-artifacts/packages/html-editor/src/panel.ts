@@ -343,12 +343,19 @@ export function panelSource(panels: () => readonly ShelfPanel[], tools: Pick<Pag
   };
 }
 
-/** 要画角上小滑杆标记的几处：还没采纳的面板指着的东西，一样东西只画一个（清单里靠前的那块）。 */
-export function tuneMarks(panels: readonly ShelfPanel[], tools: Pick<PageTools, 'target'>, text: string): { id: string; at: { n: number } }[] {
+/**
+ * 这一条批注是不是一块管整个网页的面板的。这样的角上什么都不画（批注气泡、小滑杆都不画，眼睛开不开一样）：
+ * 它的入口是右上的「调整」，网页右上角再画一个正压在我们自己的角上。
+ */
+export const pageWide = (panels: readonly Pick<ShelfPanel, 'thread'>[], tools: Pick<PageTools, 'wholePage'>, text: string, thread: { id: string; anchor: string }): boolean =>
+  panels.some((panel) => panel.thread === thread.id) && tools.wholePage(text, thread.anchor);
+
+/** 要画角上小滑杆标记的几处：还没采纳的面板指着的东西，一样东西只画一个（清单里靠前的那块）；管整个网页的不画。 */
+export function tuneMarks(panels: readonly ShelfPanel[], tools: Pick<PageTools, 'target' | 'wholePage'>, text: string): { id: string; at: { n: number } }[] {
   const out: { id: string; at: { n: number } }[] = [];
   const taken: ReturnType<typeof spotOf>[] = [];
   for (const panel of panels) {
-    if (panel.adopted) continue;
+    if (panel.adopted || tools.wholePage(text, panel.anchor)) continue;
     const spot = spotOf(tools, text, panel.anchor);
     if (!spot || taken.some((one) => sameSpot(one, spot))) continue;
     taken.push(spot);

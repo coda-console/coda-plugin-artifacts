@@ -6,7 +6,7 @@ import { pageOf } from '../plugin/lib/html/page.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { CANNOT, IDLE, panelSource, panelsOn, slidersShown, tuneMarks, webPage } from './support/tune-web.mjs';
+import { CANNOT, IDLE, pageWide, panelSource, panelsOn, slidersShown, tuneMarks, webPage } from './support/tune-web.mjs';
 
 const PAGE = `<!doctype html>\n<meta charset="utf-8">\n<style>\n  :root { --accent: #3b6cf6; }\n  .card { padding: 20px; color: var(--accent); }\n</style>\n<h1>标题</h1>\n<div class="card">内容</div>\n`;
 const SIZE = {
@@ -396,6 +396,21 @@ test('选中归哪块面板管：同一样；没有是套着它的最近一圈�
   assert.equal(panelSource(() => twice, pageTools, () => NESTED, () => {}).of(CARD_A), '新');
   // 一样面板都没有、整页的选中
   assert.deepEqual([on([], P), on(all, '')], [[], []]);
+});
+
+test('管整个网页的面板角上什么都不画：锚在 html、body 上的；脚本在里面画出来的一块不算，普通批注照画', async (t) => {
+  const content = '<!doctype html>\n<html lang="zh">\n<head><style>.card { padding: 20px; }</style></head>\n<body class="page">\n<div class="card">内容</div>\n</body>\n</html>\n';
+  const panels = [['整页', '<body class="page">'], ['根', '<html lang="zh">'], ['卡片', '内容']].map(([title, at]) => ({ ...SIZE, title, at }));
+  const env = await webPage(t, { content, panels });
+  const page = await env.open();
+  const by = Object.fromEntries(page.listed().map((panel) => [panel.title, panel]));
+  assert.deepEqual(tuneMarks(page.listed(), pageTools, content).map((mark) => mark.id), [by['卡片'].id]);
+  const asks = (id, anchor) => pageWide(page.listed(), pageTools, content, { id, anchor });
+  assert.deepEqual([by['整页'], by['根'], by['卡片']].map(({ thread, anchor }) => asks(thread, anchor)), [true, true, false]);
+  assert.equal(asks('没有面板的一条', by['整页'].anchor), false, '整页上的普通批注照画');
+  const { n } = pageOf(content).byTag.get('body')[0];
+  const drawn = pageTools.anchor(content, { n, tag: 'body', wide: 700, size: [100, 20], words: '画出来的', trail: [['div', 1, 2]] });
+  assert.deepEqual([drawn, by['整页'].anchor, ''].map((anchor) => pageTools.wholePage(content, anchor)), [false, true, true]);
 });
 
 test('角上的小滑杆什么时候画：眼睛开着或正在指；看旧版本时不画', () => {

@@ -1115,6 +1115,8 @@ export interface PageTools {
    * nothing; of something a script drew only what it is inside can be told. `null` when it cannot be told.
    */
   relation(text: string, a: string, b: string): 'same' | 'around' | 'inside' | 'before' | 'after' | null;
+  /** The anchor stands for the whole page: the file, `html` or `body` — not something a script drew inside them. */
+  wholePage(text: string, anchor: string): boolean;
   /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
   target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
   /** What it is called, in a few words. */

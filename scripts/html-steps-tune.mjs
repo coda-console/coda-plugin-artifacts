@@ -133,11 +133,12 @@ export function steps(h) {
       },
     },
     {
-      id: 'tune-eye', title: '角上的小滑杆跟着眼睛：睁着看得见、点得开；闭上就没有',
+      id: 'tune-eye', title: '角上的小滑杆跟着眼睛：睁着看得见、点得开；闭上就没有；整页的面板角上什么都不画',
       async run() {
-        await joinPanel();
+        const name = await joinPanel();
         await setEye(true);
         await noMark('眼睛闭着，角上没有滑杆');
+        const drawn = () => run('(__rig.sent.marks?.marks ?? []).map((mark) => mark.look)');
         try {
           await setEye(false);
           await h.sleep(300);
@@ -146,9 +147,26 @@ export function steps(h) {
           await until('点标记开了那一块', panelOpen);
           await h.click(BUTTON);
           await until('收起来了', async () => !(await panelOpen()));
+          // 管整个网页的面板：眼睛开着、正在指，角上的气泡和滑杆都不画；从右上的「调整」进
+          const whole = await h.open();
+          await h.artifact('propose', { file: whole, at: '<body>', ...PANEL });
+          await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+          await h.sleep(600);
+          assert.deepEqual([await eyeShut(), await drawn(), await h.each('.ca-chrome [data-id="marks"]')], [false, [], []], '整页的面板：眼睛开着也什么都不画，眼睛那一颗也不用摆');
+          await h.click('.ca-chrome [data-id="point"]');
+          await until('在指了', () => run(`${DESK}.pointing.get().on`));
+          await h.sleep(600);
+          assert.deepEqual(await drawn(), [], '指的时候也不画');
+          await h.shot('整页的面板不画角标');
+          await h.click('.ca-chrome [data-id="point"]');
+          await openPanel();
+          await h.click(BUTTON);
+          await until('收起来了', async () => !(await panelOpen()));
         } finally {
+          await h.go(name); // 整页那一份没有眼睛可点
           await setEye(true);
         }
+        await inside("void document.getElementById('join').scrollIntoView({ block: 'center', behavior: 'instant' })");
         await noMark('眼睛又闭上，滑杆跟着没了');
       },
     },

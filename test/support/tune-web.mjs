@@ -17,7 +17,7 @@ import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
 import { waitFor } from './mock-coda.mjs';
 
-export const { pagePanels, panelsOn, panelSource, slidersShown, tuneMarks, CANNOT, IDLE, PAGE_WORDS } = await editorSource()('html-editor/src/panel');
+export const { pagePanels, panelsOn, panelSource, pageWide, slidersShown, tuneMarks, CANNOT, IDLE, PAGE_WORDS } = await editorSource()('html-editor/src/panel');
 export const format = await html.proposal();
 export const FILE = 'a.html';
 

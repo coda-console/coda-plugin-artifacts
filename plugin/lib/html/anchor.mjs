@@ -487,6 +487,11 @@ export function samePlace(text, a, b) {
 
 /** 整页的那两样：锚着它们的不算套着别的，不然选什么都套在里面。 */
 const WHOLE_PAGE = new Set(['html', 'body']);
+/** 说的是不是整个网页：锚着整份、`<html>`、`<body>`。脚本在它们里面画出来的不算，那是它自己的一块。 */
+export function wholePage(text, location) {
+  if ((location.element?.seen ?? location.seen)?.trail?.length) return false;
+  return location.whole === true || WHOLE_PAGE.has(findAnchor(text, location).element?.tag);
+}
 const holds = (outer, inner) => {
   for (let up = inner; up; up = up.parent) if (up === outer) return true;
   return false;
