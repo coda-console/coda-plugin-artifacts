@@ -121,8 +121,8 @@ test('接能力的那一处两套都在：网页卡片向服务要地址，读�
   const before = globalThis.window;
   t.after(() => { globalThis.window = before; });
   globalThis.window = { coda: { embed: async (address) => ({ url: address }) } };
-  const { cards, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
-  const answer = await cards.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
+  const { frames, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  const answer = await frames.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
   assert.match(answer.url, /\/cards\/wh\//);
   await assert.rejects(localFiles.readImage('/nowhere.png'), (error) => error instanceof ArtifactError);
 });
