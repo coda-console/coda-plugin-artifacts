@@ -41,7 +41,9 @@ function applied(writes, base = documents) {
   }
   // 加了、删了元素时 board/meta 的顺序由缓冲层补，不算。
   const members = [...changed].some(([path, data]) => data === null || !base.has(path));
-  assert.deepEqual([...boardFormat.normalize(next, [...changed.keys()]).keys()].filter((path) => !(members && path === 'board/meta')), [], '交出的值要是写进文件后的样子');
+  // 改了宿主、算法没管或没管全的贴纸（只改大小不带贴纸）由模块在同一批里补上（vendor 的 sticker-follow.ts），也不算。
+  const followed = (path) => next.get(path)?.type === 'sticker' && changed.has(`elements/${next.get(path).on?.[0]}`);
+  assert.deepEqual([...boardFormat.normalize(next, [...changed.keys()]).keys()].filter((path) => !(members && path === 'board/meta') && !followed(path)), [], '交出的值要是写进文件后的样子');
   return boardKit({ docs: next });
 }
 const at = (k, id) => [k.box(id).x, k.box(id).y];

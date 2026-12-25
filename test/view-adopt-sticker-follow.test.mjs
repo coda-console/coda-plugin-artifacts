@@ -162,3 +162,16 @@ for (const [name, moved] of Object.entries(MOVES)) {
     assert.deepEqual(await place(), [540, 1040, 'q', 500, 1000, 540, 1040]);
   });
 }
+
+test('宿主上的贴纸锁着：采纳挪宿主整批不写，面板不当成采纳过', { timeout: 40_000 }, async (t) => {
+  const { env, view, place } = await scene(t, `(inputs, artifact) => inputs.times === 1 ? [] : [{ op: 'update', path: 'elements/q', patch: { x: 600 } }]`);
+  await env.others({ op: 'update', path: 'elements/s', patch: { locked: true } });
+  await view.quiet();
+  const version = (await env.env.buffer.snapshot(env.id)).version;
+  await view.turn(2);
+  await view.adopt();
+  assert.equal((await env.env.buffer.snapshot(env.id)).version, version);
+  assert.deepEqual([(await env.docs())['elements/q'].x, await place()], [500, [540, 1040, 'q', 500, 1000, 540, 1040]]);
+  assert.match(view.state().problem, /没能采纳.*锁/);
+  assert.equal(view.state().adopted, null);
+});
