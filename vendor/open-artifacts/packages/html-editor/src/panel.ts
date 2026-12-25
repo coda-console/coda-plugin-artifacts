@@ -30,6 +30,8 @@ import type { PageState, PageTools, Proposal, ProposalArtifact, ProposalsCapabil
 const PATH = 'text/body';
 /** 写进去的那一版最多等它到页面上这么久。 */
 const ARRIVAL_MS = 10_000;
+/** 点「采纳」时画面还没跟上拨着的那一档，最多等这么久。 */
+const PAINT_MS = 2000;
 const ARRIVAL_STEP_MS = 30;
 
 export const PAGE_WORDS = Object.freeze({
@@ -244,6 +246,16 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
       const face = faced();
       // 从清单里没了的，停在最后的样子等外框收走。
       let { state } = panel;
+      let painting = false;
+      /** 写进去的要是看得到的那一份：网页没在跑、看着旧版本时不写；画得慢时等画面跟上。 */
+      const adopt = async (): Promise<void> => {
+        const may = (): boolean => open === panel && page.state().running && old.get().n === null;
+        if (painting || !may()) return;
+        painting = true;
+        for (const until = performance.now() + PAINT_MS; page.state().behind && may() && performance.now() < until; ) await delay(ARRIVAL_STEP_MS);
+        painting = false;
+        if (may()) await panel.adopt();
+      };
       const set = (inputs: Record<string, unknown>): void => {
         // 看着旧版本时效果画不出来：先回到现在。
         old.now();
@@ -258,10 +270,7 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
         set: (control, value) => set({ [control]: value }),
         preset: set,
         hold: () => {},
-        adopt() {
-          // 写进去的要是看得到的那一份：网页没在跑、看着旧版本时不写。
-          if (page.state().running && old.get().n === null) void panel.adopt();
-        },
+        adopt: () => void adopt(),
         reset() {
           if (!panel.state.busy) panel.reset();
         },

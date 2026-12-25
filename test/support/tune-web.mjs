@@ -242,5 +242,7 @@ export async function webPage(t, { content, panels, frame = {} }) {
     const answer = await env.mock.invoke(TEXT_KIND, 'write', { file: FILE, edits: [{ old, new: next }] }, 's1');
     assert.equal(answer.written, true, JSON.stringify(answer));
   };
-  return { env, id, made, net, open, stored, onDisk, agent };
+  /** 别人（另一个会话里的人）把整份改成 `text`。 */
+  const person = (text) => env.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text } }], { actor: 'person', session: 's2' });
+  return { env, id, made, net, open, stored, onDisk, agent, person };
 }

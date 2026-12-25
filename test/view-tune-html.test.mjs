@@ -31,6 +31,43 @@ test('拖着看：画面跟着变，文件一个字不动，网页不重来；�
   assert.equal(page.started(), 1);
 });
 
+test('画得慢时点采纳：等画面跟上才写', async (t) => {
+  const env = await webPage(t, { content: PAGE, panels: [SIZE], frame: { patchMs: 200 } });
+  const page = await env.open();
+  const panel = page.panel();
+  panel.set('pad', 32);
+  await ready(panel);
+  assert.equal(page.seen(), PAGE, '还没画上');
+  panel.adopt();
+  await waitFor(async () => (await env.stored()) === padded(32), '写进去');
+  assert.equal(page.seen(), padded(32));
+});
+
+test('不带 start、默认取值就改网页的面板：打开就看到效果，只看不写；内容变过以后不再自己画', async (t) => {
+  const eager = (value) => ({
+    at: '内容',
+    controls: [{ id: 'pad', kind: 'slider', label: '留白', min: 8, max: 48, step: 1, value }],
+    compute: `function (inputs, artifact, kit) { return kit.set('.card', 'padding', inputs.pad + 'px'); }`,
+  });
+  const env = await webPage(t, { content: PAGE, panels: [eager(32), eager(20)] });
+  const page = await env.open();
+  const panel = page.panel();
+  await waitFor(() => page.seen() === padded(32), '打开就画上');
+  await ready(panel);
+  assert.equal(await env.stored(), PAGE);
+  // 默认取值什么都不改的那一块：打开什么都不碰。
+  const quiet = page.panel(1);
+  await waitFor(() => page.seen() === PAGE, '收掉上一块的效果');
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([quiet.state().dirty, quiet.state().ready], [false, false]);
+  // 别人改的（助手自己后来写的不算“内容又变过”）。
+  await env.person(PAGE.replace('标题', '新标题'));
+  const again = await env.open();
+  const late = again.panel();
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual([late.state().ready, again.seen()], [false, PAGE.replace('标题', '新标题')]);
+});
+
 test('算得快、画得慢：只画最新的一档，不一档一档补', async (t) => {
   const env = await webPage(t, { content: PAGE, panels: [SIZE], frame: { patchMs: 120 } });
   const page = await env.open();
@@ -278,76 +315,122 @@ test('选中的东西归哪块面板管、角上的小标记：按是不是同�
   assert.deepEqual(tuneMarks(page.listed(), pageTools, page.file()).map((one) => one.id), order.filter((id) => id === onCard[1] || id === third));
 });
 
-// 笨办法：画面上该是「现在的文件加上拨着的那一档」；看着旧版本就是那一版。事情的先后随机排，每步停稳了对一次。
-for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+// 笨办法：画面上该是「现在的文件加上拨过的那几样」；那一份换不了现成画面就是文件现在的样子；看着旧版本就是那一版。
+// 事情的先后随机排，一串两三件连着发（算到一半文件变了、当场换还没答就整页重来、采纳在路上），串尾停稳了对一次。
+const DRAWN = `${PAGE}<canvas style="width: 100px"></canvas>\n`;
+const BOTH = {
+  at: '内容',
+  controls: [SIZE.controls[0], { id: 'wide', kind: 'toggle', label: '画布放宽', value: false }],
+  compute: `function (inputs, artifact, kit) {
+    const wide = kit.text().includes('width: 200px');
+    return kit.merge(kit.set('.card', 'padding', inputs.pad + 'px'), inputs.wide === wide ? [] : kit.scale(['width'], inputs.wide ? 2 : 0.5));
+  }`,
+  start: `function (artifact, kit) { return { pad: kit.number('.card', 'padding'), wide: kit.text().includes('width: 200px') }; }`,
+};
+for (let seed = 1; seed <= 12; seed += 1) {
   test(`随机先后（种子 ${seed}）：画面总是现在的文件加拨着的那一档`, async (t) => {
     const rng = random(seed);
-    const env = await webPage(t, { content: PAGE, panels: [SIZE] });
+    const frame = { patchMs: 2 };
+    const env = await webPage(t, { content: DRAWN, panels: [BOTH], frame });
     let page = await env.open();
     let panel = page.panel();
     const first = page.version();
-    let file = PAGE;
-    let setting = null; // 拨着的那一档
+    let file = DRAWN;
+    let held = {}; // 拨过、还没采纳的
     let looking = false;
     let edits = 0;
     const done = [];
-    const wanted = () => (looking ? PAGE : setting === null ? file : padded(setting, file));
+    const applied = (held) => {
+      const out = held.pad === undefined ? file : padded(held.pad, file);
+      return held.wide === undefined ? out : out.replace(/width: \d+px/, `width: ${held.wide ? 200 : 100}px`);
+    };
+    const width = (text) => /width: \d+px/.exec(text)[0];
+    // 画布的宽要变时，换不换得成看框里装着的是哪一份底子：换得成就画出来，换不成就停在文件上、标着换不了。
+    const right = () => {
+      const seen = page.seen();
+      if (looking) return seen === DRAWN;
+      return seen === applied(held) || (seen === file && width(applied(held)) !== width(file) && page.view.state().trial === 'cannot');
+    };
+    /** 停稳：连着 150 毫秒都是该有的样子、画面没落后（比当场换和算一次都长）。 */
     const same = async () => {
-      await waitFor(() => page.seen() === wanted() && page.file() === file, `种子 ${seed}：${done.join(' → ')}\n画面：${page.seen()}\n应为：${wanted()}`);
+      let since = null;
+      const settled = () => {
+        if (!right() || page.file() !== file || (!looking && page.view.state().behind)) since = null;
+        else since ??= performance.now();
+        return since !== null && performance.now() - since >= 150;
+      };
+      await waitFor(settled, '停稳').catch(() => assert.fail(`种子 ${seed} 没停到该有的样子：${done.join(' → ')}\n画面：${page.seen()}\n拨过的：${JSON.stringify(held)}\n${JSON.stringify(page.view.state())} ${JSON.stringify(panel.state())}\n文件：${file}`));
+    };
+    const edit = async (old, next) => {
+      await env.agent(old, next);
+      file = file.replace(old, next);
     };
     const steps = {
       async drag() {
         looking = false;
-        // 连着拨几下，只停在最后一下上。
-        for (let i = rng.int(3); i >= 0; i -= 1) {
-          setting = 8 + rng.int(41);
-          panel.set('pad', setting);
-          if (i > 0 && rng.int(2)) await new Promise((next) => setTimeout(next, rng.int(4)));
-        }
+        held = { ...held, pad: 8 + rng.int(41) };
+        panel.set('pad', held.pad);
+      },
+      async widen() {
+        looking = false;
+        held = { ...held, wide: rng.int(2) === 1 };
+        panel.set('wide', held.wide);
       },
       async title() {
         edits += 1;
-        const next = file.replace(/<h1>[^<]*<\/h1>/, `<h1>标题 ${edits}</h1>`);
-        await env.agent(/<h1>[^<]*<\/h1>/.exec(file)[0], `<h1>标题 ${edits}</h1>`);
-        file = next;
+        await edit(/<h1>[^<]*<\/h1>/.exec(file)[0], `<h1>标题 ${edits}</h1>`);
+      },
+      /** 结构变了：网页整页重来。 */
+      async grow() {
+        edits += 1;
+        await edit('</h1>', `</h1>\n<p>第 ${edits} 段</p>`);
       },
       async same() {
         const px = 8 + rng.int(41);
-        if (file === padded(px, file)) return;
-        await env.agent(/padding: \d+px/.exec(file)[0], `padding: ${px}px`);
-        file = padded(px, file);
+        if (file !== padded(px, file)) await edit(/padding: \d+px/.exec(file)[0], `padding: ${px}px`);
       },
       async reload() {
         page.view.again();
       },
       async old() {
         looking = true;
-        await page.old.look(first);
+        void page.old.look(first);
       },
       async back() {
         looking = false;
-        await page.old.look(null);
+        void page.old.look(null);
       },
       async reopen() {
         looking = false;
         page = await env.open({ kept: page.kept });
         panel = page.panel();
       },
+      /** 放在一串的最后：写成了没有看文件。赶上文件刚变，可以不写，但不能写成别的、盖掉别人的。 */
       async adopt() {
-        if (looking || setting === null || file === padded(setting, file)) return;
-        await ready(panel);
+        if (looking) return;
+        for (let i = 0; i < 30 && !panel.state().ready; i += 1) await new Promise((next) => setTimeout(next, 10));
+        if (!panel.state().ready) return;
+        const after = applied(held);
         panel.adopt();
-        file = padded(setting, file);
-        await env.onDisk(file);
-        await waitFor(() => !panel.state().busy, '写完');
-        setting = null;
+        // 画面没跟上时它先等画面，写进去要晚一点；最多看半秒。
+        for (let i = 0; i < 50 && (await env.stored()) === file; i += 1) await new Promise((next) => setTimeout(next, 10));
+        await waitFor(() => !panel.state().busy, `种子 ${seed} 采纳没了结：${done.join(' → ')}`);
+        const stored = await env.stored();
+        assert.ok(stored === file || stored === after, `种子 ${seed} 写成了别的：${done.join(' → ')}\n${stored}`);
+        if (stored !== file) [file, held] = [stored, {}];
       },
     };
-    const names = ['drag', 'drag', 'drag', 'title', 'same', 'reload', 'old', 'back', 'reopen', 'adopt', 'adopt'];
-    for (let i = 0; i < 14; i += 1) {
-      const name = names[rng.int(names.length)];
-      done.push(name);
-      await steps[name]();
+    const names = ['drag', 'drag', 'drag', 'widen', 'title', 'grow', 'same', 'reload', 'old', 'back', 'reopen'];
+    for (let round = 0; round < 9; round += 1) {
+      frame.patchMs = rng.pick([2, 2, 15, 40]);
+      const burst = Array.from({ length: 1 + rng.int(3) }, () => rng.pick(names));
+      if (rng.int(3) === 0) burst.push('adopt');
+      for (const name of burst) {
+        done.push(name);
+        await steps[name]();
+        if (rng.int(2)) await new Promise((next) => setTimeout(next, rng.int(12)));
+      }
+      done.push('｜');
       await same();
     }
   });

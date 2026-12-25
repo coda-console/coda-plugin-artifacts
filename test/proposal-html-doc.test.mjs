@@ -1,7 +1,7 @@
 // 网页面板的说明书（skills/html/references/tweak-panel.md）：要短、和另两份共用的控件声明不走样、照抄的写法真的能跑。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -136,8 +136,22 @@ test('试跑脚本报得出来：默认取值就改网页、把人采纳的写�
   const stuck = await run(...(await files(card(`function (inputs, artifact, kit) { return inputs.pad === 20 && kit.number('.card', 'padding') === 20 ? [] : kit.set('.card', 'padding', inputs.pad + 'px'); }`)))).catch((error) => error);
   assert.match(stuck.stdout, /人改过的会被写回旧的/);
 
+  // 画布上的样式属性改了，浏览器不会照着重画一遍。
+  const drawn = await run(...(await files({ title: '画布', controls: [{ id: 'wide', kind: 'toggle', label: '放宽', value: false }], compute: `function (inputs, artifact, kit) { return inputs.wide ? kit.scale(['width'], 2) : []; }` }, `${LANDING}<canvas style="width: 100px"></canvas>\n`)));
+  assert.match(drawn.stdout, /有 \d+ 组取值在画面上试不了/);
+  assert.match(drawn.stdout, /没发现要改的地方/);
+
   const pale = await run(...(await files({ title: '字色', controls: [{ id: 'pale', kind: 'toggle', label: '淡字', value: false }], compute: `function (inputs, artifact, kit) { return inputs.pale ? kit.set('.btn', 'color', '#8fa8ff') : []; }` })));
   assert.match(pale.stdout, /「\.btn」的字在取值 .*看不清/);
+});
+
+test('经符号链接调用试跑脚本也找得到 lib/：技能目录可能是这么铺的', async () => {
+  const dir = await tempDir();
+  await symlink(SKILL_DIR, join(dir, 'html'));
+  const linked = (...args) => promisify(execFile)(process.execPath, [join(dir, 'html', 'scripts', 'try-proposal.mjs'), ...args]);
+  await writeFile(join(dir, '页面.html'), LANDING);
+  assert.ok(JSON.parse((await linked('--list', join(dir, '页面.html'))).stdout).rules.length > 0);
+  assert.match((await linked(...(await files(SPACE)))).stdout, /没发现要改的地方/);
 });
 
 test('--inputs 只试这一组，列出改了哪几行', async () => {
