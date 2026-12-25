@@ -1,6 +1,7 @@
 // 框里那只手的测试页和页里跑的检查：Chrome（harness-inside.mjs）和系统 WebKit（inside-webkit.swift）跑同一份。
 // 真的鼠标、手指、键盘由外面发：页里把要做的放进 __want，外面做完叫 __did()。
 import { stampPage } from '../plugin/lib/html/stamp.mjs';
+import { FINE_BODY, FINE_STYLE, fine } from './inside-fine.mjs';
 
 /** 手之前跑的：留一份没被网页改过的方法；记下封闭的影子根（只为核对画在哪）和每一帧用了多久。 */
 const BEFORE = `(() => {
@@ -54,12 +55,13 @@ window.items = [1, 2, 3, 4, 5].map((id) => ({ id, name: '事项' + '甲乙丙丁
 window.render = () => { document.getElementById('list').innerHTML = items.map(({ id, name }) => '<li><span class="name">' + name + '</span> <button>删除</button></li>').join(''); [...document.querySelectorAll('#list li')].forEach((li, i) => { li.who = items[i].id; }); };
 if (document.getElementById('list')) render();`;
 
-export const pageOf = (hand, { hostile = false } = {}) => {
-  const text = stampPage(`<!doctype html>\n<html lang="zh"><head><title>测试页</title><style>${STYLE}</style></head><body>${BODY}<script>${OWN}</script></body></html>`);
+/** `fineOne`：测空处、几层、盖层的那一页。 */
+export const pageOf = (hand, { hostile = false, fineOne = false } = {}) => {
+  const text = stampPage(`<!doctype html>\n<html lang="zh"><head><title>测试页</title><style>${fineOne ? FINE_STYLE : STYLE}</style></head><body>${fineOne ? FINE_BODY : BODY}<script>${OWN}</script></body></html>`);
   return text.replace(/<head[^>]*>/, (head) => `${head}${scripts(hand)}${hostile ? `<script>${HOSTILE}</script>` : ''}`);
 };
 /** 放在网页最前面的：手，和页里跑的检查。`nonce` 给不让网页自己的脚本跑的时候用。 */
-export const scripts = (hand, nonce = '') => `<script${nonce && ` nonce="${nonce}"`}>${`${BEFORE}(${hand})(__test.line);${AFTER}(${checks})(${JSON.stringify(SKIN)});`.replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>`;
+export const scripts = (hand, nonce = '') => `<script${nonce && ` nonce="${nonce}"`}>${`${BEFORE}(${hand})(__test.line);${AFTER}(${checks})(${JSON.stringify(SKIN)});(${fine})(window.__kit);`.replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>`;
 
 /* 下面这个函数整个写进网页里跑。 */
 function checks(SKIN) {
@@ -174,7 +176,7 @@ function checks(SKIN) {
       const el = press === '.name' ? $('list').children[mine].firstElementChild : pick()[mine][1];
       $('list').scrollIntoView({ block: 'center' });
       await frames(1);
-      const said = await pointAt(el);
+      const said = await pointAt(el, press === 'li' ? 0.02 : 0.5); // 点在字上：右边空着的不是这一条
       if (!said) { fail(`第 ${round} 轮没指中`); continue; }
       tell({ kind: 'select', at: said });
       for (let step = 0; step < 3; step += 1) {
@@ -208,7 +210,8 @@ function checks(SKIN) {
     tell({ kind: 'point', on: true });
     await act({ type: 'click', x: x + width * dx, y: y + height * dy });
     const got = await until(() => heardOf('pointed')[0], 1000);
-    if (!got) tell({ kind: 'point', on: false });
+    tell({ kind: 'point', on: false });
+    await wait(60); // 这一下的后半截也放完
     return got?.at;
   }
 
@@ -262,6 +265,8 @@ function checks(SKIN) {
     await act({ type: 'key', key: 'Escape' });
     await until(() => heardOf('point-end')[0]);
     if (heardOf('point-end').length !== 1 || heard.length > 0) fail('Escape 停', says, heard);
+    if (!window.__root.querySelector('.ring.hover')) fail('按 Escape 不自己停');
+    tell({ kind: 'point', on: false });
     if (window.__root.querySelector('.ring.hover') || document.adoptedStyleSheets.length > 0) fail('停了以后还留着东西');
     await wait(50);
     if (document.querySelector('coda-hand')) fail('没有要画的还挂着');
@@ -305,7 +310,23 @@ function checks(SKIN) {
     const at2 = box(buy);
     await act({ type: 'click', x: at2.x + 5, y: at2.y + 5 }); await until(() => heard.some(([type]) => type === 'click'));
     if (!heard.some(([type, , id]) => type === 'click' && id === 'buy')) fail('放手以后照常', heard);
-    return `滑动过了 ${took} 毫秒看见`;
+    // 长按选字归系统，不算指中；网页也收不到
+    getSelection().removeAllRanges(); $('last').scrollIntoView({ block: 'center' }); await frames(2);
+    heard.length = 0; says.length = 0; tell({ kind: 'point', on: true });
+    const text = document.createRange(); text.selectNodeContents($('last')); const word = text.getBoundingClientRect();
+    await act({ type: 'hold', x: word.x + 12, y: word.y + word.height / 2 }); await wait(400);
+    if (heardOf('pointed').length > 0 || heard.length > 0) fail('长按', says, heard);
+    const long = getSelection().isCollapsed ? '这里长按不选字' : heardOf('words')[0]?.text ? '长按选的字报了' : (fail('长按选的字没报', says), '');
+    tell({ kind: 'point', on: false }); await wait(650);
+    // 用网页的时候：点一下报，滑一下不报
+    getSelection().removeAllRanges(); await wait(300); says.length = 0;
+    tell({ kind: 'listen', scroll: false, words: false, press: true });
+    await act({ type: 'pan', x: 700, y: 200, by: -100 }); await wait(500);
+    if (heardOf('pressed').length > 0) fail('滑一下不算按');
+    buy.scrollIntoView({ block: 'center' }); await wait(300); says.length = 0; heard.length = 0;
+    const at3 = box(buy); await act({ type: 'click', x: at3.x + 5, y: at3.y + 5 }); await until(() => heardOf('pressed')[0]); await wait(30);
+    if (heardOf('pressed').length !== 1 || !heard.some(([type]) => type === 'click')) fail('点一下要报，网页照常收到', says, heard);
+    return `滑动过了 ${took} 毫秒看见，${long}`;
   };
 
   all['标记点得到'] = async (fail) => {
@@ -479,7 +500,7 @@ function checks(SKIN) {
     if (!ring.isConnected || off(box(ring), wanted(document.querySelector('h1'), { words: true })) > 1) fail('document.write 以后圈不对');
     const said = await pointAt($('b')); await wait(30);
     if (said?.words !== '按钮') fail('document.write 以后指不了', said);
-    if (late.some((one) => / ./.test(one))) fail('document.write 以后按钮收到了', late); // 网页的监听比我们先挂回来，听得见有一下，但落不到它的东西上 // 网页的监听比我们先挂回来，听得见有一下，但点不到按钮上
+    if (late.some((one) => / ./.test(one))) fail('document.write 以后按钮收到了', late); // 网页的监听比我们先挂回来，听得见有一下，但落不到它的东西上
     return '';
   };
 
@@ -497,6 +518,7 @@ function checks(SKIN) {
     return '';
   };
 
+  window.__kit = { all, $, tell, wait, frames, box, act, heardOf, until, at, nOf, says, pointAt, off, drawn, SKIN };
   document.addEventListener('DOMContentLoaded', () => { const title = document.getElementsByTagName('h1')[0]; if (title) window.__titleN = title.attributes[STAMP]?.value; });
   window.__names = Object.keys(all);
   window.__run = async (name, part = 0) => {

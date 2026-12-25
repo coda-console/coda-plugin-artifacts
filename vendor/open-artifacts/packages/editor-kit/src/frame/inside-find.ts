@@ -7,7 +7,7 @@
  * - 别的要字对得上。指的时候就有好几个一样的（每行一个「删除」），还要外面那一行的字对得上。
  * - 字里的数字变了（计数、时间），只在路没变、同一层的个数没变、别处没有像它的时候才认。
  */
-import type { Described, Rect, Step, Target } from './inside-talk.ts';
+import type { Described, Step, Target } from './inside-talk.ts';
 import { attr, childCount, contains, dataOf, find, firstChild, isElement, isText, localName, nextSibling, outer, previousSibling, root, shadowOf, textContent, visible, within } from './inside-dom.ts';
 
 const STAMP = 'data-coda-n';
@@ -18,6 +18,9 @@ const NODES = 3000;
 const SILENT = new Set(['script', 'style', 'template', 'noscript', 'title', 'desc', 'defs', 'textarea', 'select']);
 /** 这几样夹在字中间，前后不隔开。 */
 const PHRASE = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'tspan', 'u', 'var', 'wbr']);
+
+/** 说清楚是哪一样的那几项。 */
+export type Named = Target & Pick<Described, 'words' | 'tag' | 'drawn'>;
 
 export const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
@@ -189,7 +192,7 @@ export function createFinder(onShadow: (shadow: ShadowRoot) => void) {
       index = null;
     },
 
-    describe(el: Element, rect: Rect): Described {
+    describe(el: Element): Named {
       const trail: Step[] = [];
       let base = el;
       while (stampOf(base) < 0) {
@@ -210,7 +213,7 @@ export function createFinder(onShadow: (shadow: ShadowRoot) => void) {
         const others = alike(el, n, drawn).filter((one) => one !== el);
         if (others.length > 0 || words === '') target.near = nearOf(el, others);
       }
-      return { ...target, words, tag: localName(base), drawn, rect };
+      return { ...target, words, tag: localName(base), drawn };
     },
 
     /** 找回来；说不准是 null。 */

@@ -27,6 +27,10 @@ export async function chrome({ width = 800, height = 600, touch = false } = {}) 
           await touch('touchStart', y);
           for (let i = 1; i <= 8; i += 1) await touch('touchMove', y - (by * i) / 8);
           await touch('touchEnd', null);
+        } else if (type === 'hold') { // 手指长按
+          await page.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await new Promise((next) => setTimeout(next, 900));
+          await page.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         } else if (type === 'drag') {
           await mouse('mousePressed', x, y, { button: 'left', clickCount: 1 });
           for (let i = 1; i <= 4; i += 1) await mouse('mouseMoved', x + ((toX - x) * i) / 4, y + ((toY - y) * i) / 4, { button: 'left', buttons: 1 });

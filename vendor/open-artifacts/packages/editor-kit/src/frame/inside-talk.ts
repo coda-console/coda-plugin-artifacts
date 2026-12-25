@@ -19,6 +19,10 @@ export interface Target {
   copy?: [at: number, of: number];
   /** 指的时候还有和它一样的字、一样的标签：往外第几层开始和它们不一样、那一层的字。`[0, '']` 是哪一层都一样。 */
   near?: [up: number, words: string];
+  /** 它里面的一点：从左、从上各几成（0～1，到千分之一），见 {@link Described.size}。 */
+  spot?: [x: number, y: number];
+  /** 指的不是它，是它里面空着的那一点（`spot`）。 */
+  empty?: true;
 }
 
 export interface Rect {
@@ -28,7 +32,13 @@ export interface Rect {
   height: number;
 }
 
-/** 指中的一样东西。 */
+/** 画面上的一处：框，和要的那一点。 */
+export interface Placed extends Rect {
+  /** 给的地方带着 `spot` 时才有；滚到里面看不见的地方、被裁掉了是 `null`。`taken`：那里现在压着别的东西了。 */
+  spot?: { x: number; y: number; taken: boolean } | null;
+}
+
+/** 指中的：一样东西，或空处的一点（`empty`，这时别的几项说的是装着这一点的那一块；`<body>` 就是整页）。 */
 export interface Described extends Target {
   words: string;
   /** 带编号那一层的标签名，拿去和源文字核对。 */
@@ -36,9 +46,15 @@ export interface Described extends Target {
   /** 它自己没有编号：是脚本画的，或是加不了编号的几种标签。 */
   drawn: boolean;
   rect: Rect;
+  /** 它整个多大，`spot` 按这个算：自己会滚的算上滚出去的内容，整页是整份的长短。 */
+  size: [width: number, height: number];
+  /** 这时网页多宽。 */
+  wide: number;
+  /** 空处才有：旁边最近的是谁。 */
+  beside?: { words: string; tag: string };
 }
 
-/** 要画的一处。`mark` 是右上角的标记，`ring` 是描一圈。 */
+/** 要画的一处。`mark` 是标记：`at` 带着 `spot` 就画在那一点上，不带画在右上角。`ring` 是描一圈，指着空处的（`empty`）再画出那一点。 */
 export interface Mark {
   id: string;
   at: Target;
@@ -60,12 +76,14 @@ export type Change =
 
 /** 外面 → 框里。 */
 export type InsideHears =
-  /** 开始、停止指一处。指中一处自己就停。 */
+  /** 开始、停止指一处。指中了、按了 Escape 都不会自己停。 */
   | { kind: 'point'; on: boolean }
   /** 要画的几处，整份给。 */
   | { kind: 'marks'; marks: Mark[] }
   /** 描着边的那一处。 */
   | { kind: 'select'; at: Target | null }
+  /** 从 `at` 往外第 `up` 圈是什么（0 是它自己），回一句 `ring`。`at` 一直给人原来指的那一处，往里走就是把 `up` 减一。 */
+  | { kind: 'ring'; at: Target; up: number }
   /** 另外要跟着报位置的几处，整份给。 */
   | { kind: 'follow'; places: { id: string; at: Target }[] }
   /** 滚到看得见；`top`、`bottom` 是上下被外框盖住多少。 */
@@ -76,22 +94,26 @@ export type InsideHears =
   | { kind: 'settle' }
   /** 描边和标记的样式文字。认的名字见 inside.ts。 */
   | { kind: 'skin'; css: string }
-  /** 要不要报滚动、报选中的字。 */
-  | { kind: 'listen'; scroll: boolean; words: boolean };
+  /** 要不要报滚动、报选中的字、报人按了网页一下。 */
+  | { kind: 'listen'; scroll: boolean; words: boolean; press?: boolean };
 
 /** 框里 → 外面。 */
 export type InsideSays =
   /** 可以说话了（网页自己的脚本还没跑）。 */
   | { kind: 'ready' }
   | { kind: 'pointed'; at: Described }
-  /** 按 Escape 停了。 */
+  /** 往外第 `up` 圈。`up` 是真走到的那一圈，到了整页就不再多；`more` 是外面还有没有。原来那一处找不到了 `at` 是 `null`。 */
+  | { kind: 'ring'; at: Described | null; up: number; more: boolean }
+  /** 指的时候按了 Escape；停不停外面定。 */
   | { kind: 'point-end' }
+  /** 用网页的时候（没在指），人按了网页一下。 */
+  | { kind: 'pressed' }
   | { kind: 'mark'; id: string; rect: Rect }
   /** 选中的、要跟的几处现在的位置，整份说；看不见是 `null`。滚出画面不算看不见，位置在视口外面。 */
-  | { kind: 'where'; select: Rect | null; places: { id: string; rect: Rect | null }[] }
+  | { kind: 'where'; select: Placed | null; places: { id: string; rect: Placed | null }[] }
   /** 主要滚的那一块滚到哪、最多到哪。 */
   | { kind: 'scrolled'; x: number; y: number; maxX: number; maxY: number; by: 'person' | 'page' }
-  /** 人选中了几个字：在哪一样东西里、前后各几十个字；取消了是 `at: null`。 */
+  /** 人选中了几个字（在指的时候不用要也会说）：在哪一样东西里、前后各几十个字；取消了是 `at: null`。 */
   | { kind: 'words'; at: Described | null; text: string; before: string; after: string }
   /** 换上了没有。没换上时网页是没试过的样子，外面整页重来。 */
   | { kind: 'patched'; id: number; ok: boolean }
@@ -103,14 +125,19 @@ const about = (data: unknown): Loose => (typeof data === 'object' && data !== nu
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isRect = (data: unknown): data is Rect => ['x', 'y', 'width', 'height'].every((key) => isNumber(about(data)[key]));
-const isPlace = (data: unknown): data is { id: string; rect: Rect | null } => isText(about(data).id) && (about(data).rect === null || isRect(about(data).rect));
+const isSpot = (data: unknown): boolean => isNumber(about(data).x) && isNumber(about(data).y) && typeof about(data).taken === 'boolean';
+const isPlaced = (data: unknown): data is Placed => isRect(data) && (about(data).spot === undefined || about(data).spot === null || isSpot(about(data).spot));
+const isPlace = (data: unknown): data is { id: string; rect: Placed | null } => isText(about(data).id) && (about(data).rect === null || isPlaced(about(data).rect));
+const isPair = (data: unknown): boolean => Array.isArray(data) && data.length === 2 && data.every(isNumber);
 const isStep = (data: unknown): data is Step => Array.isArray(data) && data.length === 3 && isText(data[0]) && isNumber(data[1]) && isNumber(data[2]);
 
 function isDescribed(data: unknown): data is Described {
-  const { n, words, tag, drawn, rect, trail, copy, near } = about(data);
-  return isNumber(n) && isText(words) && isText(tag) && typeof drawn === 'boolean' && isRect(rect)
+  const { n, words, tag, drawn, rect, trail, copy, near, size, wide, spot, empty, beside } = about(data);
+  return isNumber(n) && isText(words) && isText(tag) && typeof drawn === 'boolean' && isRect(rect) && isPair(size) && isNumber(wide)
+    && (spot === undefined || isPair(spot)) && (empty === undefined || (empty === true && spot !== undefined))
+    && (beside === undefined || (isText(about(beside).words) && isText(about(beside).tag)))
     && (trail === undefined || (Array.isArray(trail) && trail.every(isStep)))
-    && (copy === undefined || (Array.isArray(copy) && copy.length === 2 && copy.every(isNumber)))
+    && (copy === undefined || isPair(copy))
     && (near === undefined || (Array.isArray(near) && isNumber(near[0]) && isText(near[1])));
 }
 
@@ -121,13 +148,16 @@ export function readInside(data: unknown): InsideSays | undefined {
     switch (it.kind) {
       case 'ready':
       case 'point-end':
+      case 'pressed':
         return true;
       case 'pointed':
         return isDescribed(it.at);
+      case 'ring':
+        return (it.at === null || isDescribed(it.at)) && isNumber(it.up) && typeof it.more === 'boolean';
       case 'mark':
         return isText(it.id) && isRect(it.rect);
       case 'where':
-        return (it.select === null || isRect(it.select)) && Array.isArray(it.places) && it.places.every(isPlace);
+        return (it.select === null || isPlaced(it.select)) && Array.isArray(it.places) && it.places.every(isPlace);
       case 'scrolled':
         return ['x', 'y', 'maxX', 'maxY'].every((key) => isNumber(it[key])) && (it.by === 'person' || it.by === 'page');
       case 'words':

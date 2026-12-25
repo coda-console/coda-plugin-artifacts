@@ -9,16 +9,17 @@
  * - 拦点按的几个监听一开始就挂着，平时直接放行：晚挂就轮不到它先听。`document.open()` 会清掉它们，看见了再挂回来。
  *
  * 样式由外面给，认这几个名字：`.ring`（描的一圈，盒子正好是那样东西，边用 `outline` 画在外面）、`.ring.selected`、`.ring.hover`、
- * `.mark`（点得到的那一块，摆在正中的 `.mark > .dot` 是看得见的标记）；`data-tone` 是外面给的名字。
+ * `.mark`（点得到的那一块，摆在正中的 `.mark > .dot` 是看得见的标记）；`data-tone` 是外面给的名字。指着空处的：描的是装着那一点的
+ * 那一块，写 `.ring.empty`，里面的 `.spot` 没有大小，摆在那一点上。那一点现在压着别的东西了，`.mark`、`.ring` 上多一个 `.taken`。
  */
-import type { Described, InsideHears, InsideSays, Mark, Rect, Target } from './inside-talk.ts';
+import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from './inside-talk.ts';
 import {
-  Sheet, Watcher, boxOf, cancelLater, childCount, create, drop, elementsAt, find as findIn, firstChild, frame, halt, hold, insertBefore, isConnected, isElement,
-  later, listen, matches, nextSibling, now, outer, parentNode, root, setAttr, shadowOf, styleOf, unlisten, visible, within, wordsBox, intoView,
+  Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, gapAt, halt, hold, insertBefore, isConnected, isElement,
+  isText, later, listen, localName, matches, nextSibling, now, outer, parentNode, root, setAttr, shadowOf, styleOf, textContent, unlisten, visible, within, wordsBox, intoView,
 } from './inside-dom.ts';
 import { createFinder, flat, wordsOf } from './inside-find.ts';
 import { createPatcher } from './inside-patch.ts';
-import { choose, type Thing } from './inside-pick.ts';
+import { beneath, choose, isPiece, rings, type Layer, type Thing } from './inside-pick.ts';
 
 /** 引导脚本给的口子（`boot.ts` 的 HandLine）。 */
 export interface InsideLine {
@@ -32,10 +33,19 @@ const REST = 200;
 const RESOLVE = 100;
 /** 手指抬起离落点多远以内算点了一下。 */
 const TAP = 10;
+/** 鼠标在字上拖过多远开始选字；按住多久以后抬起不算点了一下。 */
+const SLIP = 4;
+const LONG = 500;
+/** 离字多远以内，点的还是这一段字。 */
+const BESIDE = 16;
+/** 找旁边最近的，最多看这么多个。 */
+const SEEK = 800;
 /** 标记的中心在那样东西右上角外面多少。 */
 const OUT = { x: 17, y: 1 };
 /** 一帧里最多看几个标记有没有被别的盖住。 */
 const COVERS = 8;
+/** 看这几个最多花多久，毫秒：大网页上看一个要零点几毫秒。至少看一个。 */
+const SPARE = 0.5;
 /** 选中的字最多报多长、前后各带多少。 */
 const PICKED = 2000;
 const AROUND = 40;
@@ -43,21 +53,24 @@ const AROUND = 40;
 const CONTROL = 'a[href],button,input,select,textarea,label,summary,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch]';
 const ART = 'svg,img,canvas,video,audio,object,embed,iframe,math';
 const FULL = `${ART},button,input,select,textarea`;
+/** 没有内容、可是有用处的：不当成装饰。 */
+const USED = '[onclick],[tabindex],[role]:not([role=presentation],[role=none])';
+const DIALOG = '[aria-modal=true],[role=dialog],[role=alertdialog],dialog[open]';
 
 const BASE = `:host{all:initial!important;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;display:block!important;z-index:2147483647!important;pointer-events:none!important}
 .page,.screen{position:absolute;top:0;left:0;width:0;height:0}.screen{position:fixed}
 .rule{position:absolute;top:0;left:0;width:10px;height:10px;visibility:hidden}
-.ring,.mark{position:absolute;top:0;left:0;box-sizing:border-box}
+.ring,.mark,.spot{position:absolute;top:0;left:0;box-sizing:border-box}
 .mark{width:24px;height:24px;display:grid;place-items:center;pointer-events:auto;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .shield{position:fixed;inset:0;pointer-events:auto}
 [hidden]{display:none!important}
 @media(pointer:coarse){.mark{width:44px;height:44px}}@media print{:host{display:none!important}}`;
-/** 指的时候：十字光标，手指长按不弹菜单、不选字。 */
-const POINTING = '*{cursor:crosshair!important;-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}';
+/** 指的时候：十字光标；哪里的字都选得了；手指长按链接、图片不弹菜单。 */
+const POINTING = '*{cursor:crosshair!important;-webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:none!important}';
 
 const GESTURES = ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'mousedown', 'mouseup', 'mousemove', 'click', 'auxclick', 'dblclick', 'contextmenu', 'dragstart', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
 /** 有东西要跟的时候，这些事一来就重新量。 */
-const STIRS = ['scroll', 'load', 'toggle', 'transitionrun', 'transitionend', 'animationstart', 'animationend', 'input', 'change', 'pointerup', 'keyup', 'focusin', 'fullscreenchange'];
+const STIRS = ['scroll', 'load', 'toggle', 'transitionrun', 'transitionend', 'animationstart', 'animationend', 'input', 'change', 'pointerup', 'keyup', 'focusin', 'fullscreenchange', 'resize'];
 
 interface Clip {
   /** 会裁掉它的几层。 */
@@ -66,6 +79,14 @@ interface Clip {
   fixed: boolean;
   /** 横着只到字为止（占满一行的标题、段落）。 */
   tight: boolean;
+  /** 自己会滚：里面的一点跟着内容走。 */
+  scrolls: boolean;
+}
+
+/** 量出来的一处：看得见的那一块，和它整个（没裁过，算上滚出去的）。 */
+interface Size {
+  rect: Rect;
+  all: Rect;
 }
 
 /** 要跟的一处。 */
@@ -75,18 +96,34 @@ interface Place {
   clip: Clip | null;
   /** 现在的位置；看不见是 null。 */
   rect: Rect | null;
+  /** 里面那一点现在在哪；没要是 undefined，看不见是 null。 */
+  spot: Rect | null | undefined;
   node: HTMLElement | null;
+  /** 空处的那一点。 */
+  dot: HTMLElement | null;
   mark: boolean;
   covered: boolean;
+  taken: boolean;
   /** 已经写上的样子，没变就不再写。 */
   drawn: string;
   screen: boolean;
   last: { x: number; y: number; scrolled: number } | null;
 }
 
-const place = (at: Target | null, mark = false): Place => ({ at, el: null, clip: null, rect: null, node: null, mark, covered: false, drawn: '', screen: false, last: null });
+const place = (at: Target | null, mark = false): Place => ({ at, el: null, clip: null, rect: null, spot: undefined, node: null, dot: null, mark, covered: false, taken: false, drawn: '', screen: false, last: null });
 const round = (value: number): number => Math.round(value * 100) / 100;
 const plain = ({ x, y, width, height }: Rect): Rect => ({ x: round(x), y: round(y), width: round(width), height: round(height) });
+const placed = ({ rect, spot, taken }: Place): Placed | null => rect && { ...plain(rect), ...(spot === undefined ? {} : { spot: spot && { x: round(spot.x), y: round(spot.y), taken } }) };
+/** 在一段长度里的几成，到千分之一。 */
+const part = (value: number, from: number, size: number): number => (size > 0 ? Math.round(Math.min(1, Math.max(0, (value - from) / size)) * 1000) / 1000 : 0);
+/** 里面的一点在画面上的哪里。 */
+const inAll = (all: Rect, [x, y]: [number, number]): Rect => ({ x: all.x + all.width * x, y: all.y + all.height * y, width: 0, height: 0 });
+const away = (x: number, y: number, box: Rect): number => Math.hypot(Math.max(box.x - x, 0, x - box.x - box.width), Math.max(box.y - y, 0, y - box.y - box.height));
+
+/** 一种颜色有多实，0 是透明。 */
+const solid = (color: string): number => (color === 'transparent' ? 0 : Number(/(?:\/ |^rgba\(.*, )([\d.]+)\)$/.exec(color)?.[1] ?? 1));
+/** 实到这个程度，下面的就看不见了。 */
+const DENSE = 0.9;
 
 export function inside(line: InsideLine): void {
   const watcher = new Watcher(changed);
@@ -98,7 +135,7 @@ export function inside(line: InsideLine): void {
 
   const host = create('coda-hand');
   const shadow = host.attachShadow({ mode: 'closed' });
-  const part = (name: string, inner: HTMLElement | ShadowRoot): HTMLElement => {
+  const add = (name: string, inner: HTMLElement | ShadowRoot): HTMLElement => {
     const el = create('div');
     el.className = name;
     insertBefore(inner, el, null);
@@ -112,9 +149,9 @@ export function inside(line: InsideLine): void {
   };
   style(BASE);
   const skin = style('');
-  const layers = { page: part('page', shadow), screen: part('screen', shadow) };
-  const rules = { page: part('rule', layers.page), screen: part('rule', layers.screen) };
-  const shield = part('shield', shadow);
+  const layers = { page: add('page', shadow), screen: add('screen', shadow) };
+  const rules = { page: add('rule', layers.page), screen: add('rule', layers.screen) };
+  const shield = add('shield', shadow);
   shield.hidden = true;
   let hungAt = -Infinity;
 
@@ -134,37 +171,132 @@ export function inside(line: InsideLine): void {
   /* ---- 选哪一样 ---- */
 
   const styles = (el: Element): CSSStyleDeclaration => styleOf(el);
-  function boxed(css: CSSStyleDeclaration): boolean {
-    if (!/^(?:transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(css.backgroundColor) || css.backgroundImage !== 'none' || css.boxShadow !== 'none') return true;
-    return (['Top', 'Right', 'Bottom', 'Left'] as const).some((side) => css[`border${side}Style`] !== 'none' && parseFloat(css[`border${side}Width`]) > 0);
+  const page = (): Element => document.body ?? root(document)!;
+  const isPage = (el: Element): boolean => el === root(document) || el === document.body;
+  const view = (): Rect => ({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
+  /** 有底色、影子，或至少 `sides` 条边。 */
+  function boxed(css: CSSStyleDeclaration, sides = 1): boolean {
+    if (solid(css.backgroundColor) > 0 || css.backgroundImage !== 'none' || css.boxShadow !== 'none') return true;
+    return (['Top', 'Right', 'Bottom', 'Left'] as const).filter((side) => css[`border${side}Style`] !== 'none' && parseFloat(css[`border${side}Width`]) > 0).length >= sides;
+  }
+  /** 只在下面画一条线的不算一块，四面里有三面才算。 */
+  const framed = (el: Element): boolean => boxed(styles(el), 3);
+  function around(el: Element): Rect {
+    for (let up = outer(el); up && !isPage(up); up = outer(up)) if (framed(up)) return boxOf(up);
+    return view();
   }
 
-  function thingOf(el: Element): Thing {
+  /** 字直接写在它里面。 */
+  function prose(el: Element): boolean {
+    for (let kid = firstChild(shadowOf(el) ?? el); kid; kid = nextSibling(kid)) {
+      if (isText(kid) ? /\S/.test(dataOf(kid)) : isElement(kid) && !matches(kid, CONTROL) && !matches(kid, FULL) && /\S/.test(textContent(kid) ?? '') && styles(kid).display === 'inline') return true;
+    }
+    return false;
+  }
+
+  function thingOf(el: Element, x = 0, y = 0): Thing {
     let css: CSSStyleDeclaration | undefined;
     let words: string | undefined;
     let arts: boolean | undefined;
     let box: DOMRect | undefined;
     const look = (): CSSStyleDeclaration => (css ??= styles(el));
+    const size = (): DOMRect => (box ??= boxOf(el));
     return {
       control: matches(el, CONTROL),
       art: matches(el, ART),
       get inline() { return look().display === 'inline' || look().display === 'contents'; },
       get box() { return boxed(look()); },
+      get framed() { return boxed(look(), 3); },
+      get piece() { return isPiece(size(), around(el), view()); },
+      get prose() { return prose(el); },
+      get bare() { return findIn(el, FULL) === null; },
+      get near() { return matches(el, 'td,th') || away(x, y, wordsBox(el)) <= BESIDE; },
       get arts() { return (arts ??= childCount(el) > 0 && findIn(el, ART) !== null); },
       get words() { return (words ??= wordsOf(el)); },
       get full() { return this.words !== '' || (childCount(el) > 0 && within(el, FULL).some(visible)); },
-      get width() { return (box ??= boxOf(el)).width; },
-      get height() { return (box ??= boxOf(el)).height; },
+      get width() { return size().width; },
+      get height() { return size().height; },
     };
   }
 
-  /** 画面上这一点最里面的那层；自己画的不算。 */
+  /* 盖在上面的一层看不看得穿 */
+
+  /** 有别的东西摆在它前面，或开着弹窗：它多半是垫在后面收点按的。 */
+  function backs(el: Element): boolean {
+    const top = root(document)!;
+    if (within(top, DIALOG).some((one) => visible(one) && !contains(one, el))) return true;
+    const { width, height } = view();
+    return [[0.5, 0.5], [0.5, 0.95], [0.05, 0.5], [0.95, 0.5]].some(([x, y]) => {
+      const stack = elementsAt(width * x!, height * y!).filter((one) => one !== host);
+      const at = stack.indexOf(el);
+      return stack.slice(0, Math.max(0, at)).some((one) => !contains(el, one) && !contains(one, el) && thingOf(one).full);
+    });
+  }
+  /** 盖住的是整个画面，不只是网页里的一块。 */
+  function overall(el: Element, width: number, height: number, position: string): boolean {
+    if (width < window.innerWidth * 0.9 || height < window.innerHeight * 0.9) return false;
+    for (let up: Element | null = el; up && !isPage(up); up = outer(up)) {
+      const its = up === el ? position : styles(up).position;
+      if (its === 'fixed') return true;
+      if (up === el || its === 'static') continue;
+      const box = boxOf(up); // 归它管：它是不是就是整页
+      return box.width >= scrolling().scrollWidth * 0.95 && box.height >= scrolling().scrollHeight * 0.95;
+    }
+    return true;
+  }
+  /**
+   * 这一层看不看得穿。遮没了下面的不穿；说不准画了什么的图（`url()`）也不穿，除非它淡、或是叠色。
+   * 只盖着网页里一块的，别的都穿。盖住整个画面的只有一种穿：画的是半透明的渐变，前面没有别的、也没开着弹窗。
+   * 一片匀的颜色、虚化，是弹窗后面那层底；什么都没画的，留着它只能是为了收点按。
+   */
+  function sheer(el: Element, css: CSSStyleDeclaration, whole: boolean): boolean {
+    const opacity = Number(css.opacity);
+    const flatly = solid(css.backgroundColor) * opacity;
+    const image = css.backgroundImage;
+    if (flatly >= DENSE) return false;
+    if (image !== 'none' && opacity >= DENSE && css.mixBlendMode === 'normal' && (image.includes('url(') || !(image.match(/[a-z]+\([^()]*\)/g) ?? []).some((color) => solid(color) < DENSE))) return false;
+    return !whole || (flatly === 0 && image !== 'none' && /^(?:none|)$/.test(css.backdropFilter ?? '') && !backs(el));
+  }
+  /** 鼠标移上去变成手的是收点按的。我们的十字光标盖着它，看的时候先撤一下；整页要重算样式，一样只看一次。 */
+  const hands = new Map<Element, boolean>();
+  function pressable(el: Element): boolean {
+    let is = hands.get(el);
+    if (is === undefined) {
+      if (crosshair) crosshair.disabled = true;
+      const up = outer(el);
+      hands.set(el, is = styles(el).cursor === 'pointer' && up !== null && styles(up).cursor !== 'pointer');
+      if (crosshair) crosshair.disabled = false;
+    }
+    return is;
+  }
+  function layerOf(el: Element): Layer {
+    return {
+      get veil() {
+        if (isPage(el) || matches(el, CONTROL) || matches(el, ART) || matches(el, USED) || thingOf(el).full) return false;
+        const [css, box] = [styles(el), boxOf(el)];
+        return sheer(el, css, overall(el, box.width, box.height, css.position)) && !pressable(el);
+      },
+      get sheet() {
+        if (matches(el, CONTROL) || matches(el, ART)) return false;
+        const over = ['::before', '::after'].map((name) => styleOf(el, name)).filter((css) => !/^(?:none|normal)$/.test(css.content) && css.pointerEvents !== 'none' && /absolute|fixed/.test(css.position));
+        return over.length > 0 && over.every((css) => sheer(el, css, overall(el, parseFloat(css.width), parseFloat(css.height), css.position)));
+      },
+    };
+  }
+
+  /** 画面上这一点最里面的那层；自己画的不算，没有内容的装饰看穿。 */
   function hit(x: number, y: number): Element | null {
-    let el = elementsAt(x, y).find((one) => one !== host) ?? null;
-    for (let inner = el && shadowOf(el); inner; inner = el && shadowOf(el)) {
-      const next = elementsAt(x, y, inner)[0];
-      if (!next || next === el || next === host) break;
-      el = next;
+    let el: Element | null = null;
+    for (let inner: ShadowRoot | null | undefined; inner !== null; inner = shadowOf(el)) {
+      const stack = elementsAt(x, y, inner).filter((one) => one !== host && (!inner || contains(inner, one)));
+      if (stack.length === 0) break;
+      const layers: Layer[] = [];
+      const box = (i: number): DOMRect => boxOf(stack[i]!);
+      el = stack[beneath(
+        (i) => stack[i] && (layers[i] ??= layerOf(stack[i])),
+        (a, b) => contains(stack[a]!, stack[b]!),
+        (a, b) => box(a).width >= box(b).width * 0.9 && box(a).height >= box(b).height * 0.9,
+      )]!;
     }
     return el;
   }
@@ -178,33 +310,53 @@ export function inside(line: InsideLine): void {
       || (/auto|scroll/.test(css.overflowX) && y >= box.top + el.clientTop + el.clientHeight && y < box.bottom - parseFloat(css.borderBottomWidth));
   }
 
-  const isPage = (el: Element): boolean => el === root(document) || el === document.body;
-
-  function pick(from: Element, x: number, y: number): Element | null {
+  /** 指着的：一样东西，或它里面空着的一点。 */
+  interface Found {
+    el: Element;
+    empty: boolean;
+  }
+  function pick(from: Element, x: number, y: number): Found {
     const chain: Element[] = [];
     for (let el: Element | null = from; el && !isPage(el); el = outer(el)) chain.push(el);
     const things: Thing[] = [];
-    const found = choose((i) => (chain[i] ? (things[i] ??= thingOf(chain[i])) : undefined));
-    return found >= 0 ? chain[found]! : nearest(x, y);
+    const { at, empty } = choose((i) => (chain[i] ? (things[i] ??= thingOf(chain[i], x, y)) : undefined));
+    return { el: chain[at] ?? page(), empty };
   }
 
-  /** 点在网页的空白上：`<body>` 里最近的有内容的一样。 */
-  function nearest(x: number, y: number): Element | null {
-    if (!document.body) return null;
-    let [best, least]: [Element | null, number] = [null, Infinity];
-    for (let kid = firstChild(document.body); kid; kid = nextSibling(kid)) {
-      if (!isElement(kid) || !visible(kid)) continue;
-      const box = boxOf(kid);
-      const far = Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom));
-      if (far >= least || !thingOf(kid).full) continue;
-      [best, least] = [kid, far];
-    }
-    return best;
+  /** 空处旁边最近的一样：先在这一块里找，没有就往外一层。 */
+  function beside(from: Element, x: number, y: number): { words: string; tag: string } | undefined {
+    let left = SEEK;
+    let best: Element | null = null;
+    let least = Infinity;
+    const dig = (inner: Element): void => {
+      const kids: [number, Element][] = [];
+      for (let kid = firstChild(shadowOf(inner) ?? inner); kid && left > 0; kid = nextSibling(kid)) {
+        if (!isElement(kid) || kid === host) continue;
+        left -= 1;
+        const box = boxOf(kid);
+        kids.push([box.width > 0 && box.height > 0 ? away(x, y, box) : 0, kid]);
+      }
+      for (const [far, kid] of kids.sort((a, b) => a[0] - b[0])) {
+        if (far >= least) return;
+        if (!visible(kid)) continue;
+        const own = prose(kid);
+        if (!own && !matches(kid, CONTROL) && !matches(kid, ART) && !(framed(kid) && isPiece(boxOf(kid), around(kid), view()) && thingOf(kid).full)) {
+          dig(kid);
+          continue;
+        }
+        const box = own ? wordsBox(kid) : boxOf(kid);
+        const exact = box.width > 0 ? away(x, y, box) : Infinity;
+        if (exact < least) [best, least] = [kid, exact];
+      }
+    };
+    for (let at: Element | null = from; at && !best && left > 0; at = outer(at)) dig(at);
+    return best ? { words: wordsOf(best), tag: localName(best) } : undefined;
   }
 
   /* ---- 量位置 ---- */
 
-  function clipOf(el: Element): Clip {
+  /** `empty`：要的是它里面空着的那一点，字右边的也算在它里面。 */
+  function clipOf(el: Element, empty = false): Clip {
     const css = styles(el);
     const by: Element[] = [];
     let { position } = css;
@@ -221,18 +373,31 @@ export function inside(line: InsideLine): void {
       ({ position } = its);
       fixed ||= position === 'fixed';
     }
-    let tight = /^(?:block|list-item|flow-root)$/.test(css.display) && !boxed(css) && !shadowOf(el) && !matches(el, FULL);
+    const scrolls = /auto|scroll/.test(css.overflowX + css.overflowY) && (el !== document.body || (top !== null && styles(top).overflowX !== 'visible'));
+    let tight = !empty && /^(?:block|list-item|flow-root)$/.test(css.display) && !boxed(css) && !shadowOf(el) && !matches(el, FULL);
     for (let kid = tight ? firstChild(el) : null; kid && tight; kid = nextSibling(kid)) if (isElement(kid)) tight = !matches(kid, FULL) && styles(kid).display === 'inline';
-    return { by, fixed, tight };
+    return { by, fixed, tight, scrolls };
   }
 
-  function rectOf(el: Element, clip: Clip, boxes: Map<Element, DOMRect>): Rect | null {
+  /** 自己会滚的，算上滚出去的内容。 */
+  function wholeOf(el: Element, box: Rect): Rect {
+    if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return box;
+    const by = box.width / ((el as HTMLElement).offsetWidth || box.width || 1);
+    return { x: box.x + (el.clientLeft - el.scrollLeft) * by, y: box.y + (el.clientTop - el.scrollTop) * by, width: el.scrollWidth * by, height: el.scrollHeight * by };
+  }
+  function sizeOf(el: Element, clip: Clip, boxes: Map<Element, DOMRect>): Size | null {
     const box = boxOf(el);
+    if (isPage(el)) {
+      const { scrollWidth: width, scrollHeight: height } = scrolling();
+      const all = clip.scrolls ? wholeOf(el, box) : { x: -window.scrollX, y: -window.scrollY, width, height };
+      return { rect: all, all };
+    }
     let [left, top, right, bottom] = [box.left, box.top, box.right, box.bottom];
     if (clip.tight && box.width > 0) {
       const words = wordsBox(el);
       if (words.width > 0) [left, right] = [Math.max(left, words.left - 2), Math.min(right, words.right + 2)];
     }
+    const all = clip.scrolls ? wholeOf(el, box) : { x: left, y: top, width: right - left, height: bottom - top };
     for (const by of clip.by) {
       let edge = boxes.get(by);
       if (!edge) boxes.set(by, (edge = boxOf(by)));
@@ -241,7 +406,7 @@ export function inside(line: InsideLine): void {
       right = Math.min(right, edge.right);
       bottom = Math.min(bottom, edge.bottom);
     }
-    return right > left && bottom > top && visible(el) ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+    return right > left && bottom > top && visible(el) ? { rect: { x: left, y: top, width: right - left, height: bottom - top }, all } : null;
   }
 
   /* ---- 跟着走 ---- */
@@ -262,11 +427,14 @@ export function inside(line: InsideLine): void {
 
   const placesNow = (): Place[] => [...[...marks.values()].map((one) => one.place), ...follows.values(), ...(selected ? [selected] : []), ...(hovered ? [hovered] : [])];
 
+  function stirs(on: EventTarget, listening: boolean): void {
+    for (const type of STIRS) (listening ? listen : unlisten)(on, type, stir, { capture: true, passive: true });
+  }
   function watch(node: Node): void {
     if (!following || watched.has(node)) return;
     watched.add(node);
     watcher.observe(node, { subtree: true, childList: true, characterData: true, attributes: true });
-    if (node !== document) for (const type of STIRS) listen(node, type, stir, { capture: true, passive: true });
+    if (node !== document) stirs(node, true);
   }
 
   /** 有没有要跟的变了：有就听着，没有就全停。 */
@@ -276,15 +444,13 @@ export function inside(line: InsideLine): void {
       following = true;
       finder.stale();
       watch(document);
-      for (const type of STIRS) listen(window, type, stir, { capture: true, passive: true });
-      listen(window, 'resize', stir, { passive: true });
+      stirs(window, true);
     } else if (!any && following) {
       following = false;
       watcher.disconnect();
-      for (const node of watched) if (node !== document) for (const type of STIRS) unlisten(node, type, stir, { capture: true });
+      for (const node of watched) if (node !== document) stirs(node, false);
       watched.clear();
-      for (const type of STIRS) unlisten(window, type, stir, { capture: true });
-      unlisten(window, 'resize', stir);
+      stirs(window, false);
       cancelLater(timer);
       unhang();
     }
@@ -319,7 +485,7 @@ export function inside(line: InsideLine): void {
         const el = sure ? one.el : finder.find(one.at);
         if (el !== one.el) [one.el, one.last] = [el, null];
       } else if (one.el && !isConnected(one.el)) one.el = null;
-      one.clip = one.el && clipOf(one.el);
+      one.clip = one.el && clipOf(one.el, one === hovered ? hoverEmpty : one.at?.empty);
     }
   }
 
@@ -327,7 +493,7 @@ export function inside(line: InsideLine): void {
     running = false;
     if (!following) return;
     if (unsettled && now() - resolvedAt >= RESOLVE) resolve();
-    else if (rested) for (const one of placesNow()) one.clip = one.el && clipOf(one.el);
+    else if (rested) for (const one of placesNow()) one.clip = one.el && clipOf(one.el, one === hovered ? hoverEmpty : one.at?.empty);
     rested = false;
     measure();
     if (unsettled || now() < activeUntil) {
@@ -349,9 +515,15 @@ export function inside(line: InsideLine): void {
     const [scrollX, scrollY] = [window.scrollX, window.scrollY];
     let moved = false;
     for (const one of list) {
-      const rect = one.el && one.clip && isConnected(one.el) ? rectOf(one.el, one.clip, boxes) : null;
-      if (rect?.x !== one.rect?.x || rect?.y !== one.rect?.y || rect?.width !== one.rect?.width || rect?.height !== one.rect?.height) moved = true;
+      const size = one.el && one.clip && isConnected(one.el) ? sizeOf(one.el, one.clip, boxes) : null;
+      const rect = size?.rect ?? null;
+      const was = [one.rect, one.spot];
       one.rect = rect;
+      if (one.at?.spot) {
+        const spot = size && inAll(size.all, one.at.spot);
+        one.spot = spot && away(spot.x, spot.y, size.rect) < 1 ? spot : null;
+      }
+      moved ||= [one.rect, one.spot].some((now, i) => (['x', 'y', 'width', 'height'] as const).some((key) => (now as Rect | null)?.[key] !== (was[i] as Rect | null)?.[key]));
       if (!rect) continue;
       // 网页滚了它没动，是粘在屏幕上的；跟着网页动，就还放回文档那一层。
       const scrolled = scrollX + scrollY;
@@ -365,16 +537,38 @@ export function inside(line: InsideLine): void {
     tell();
   }
 
-  /** 角上被别的东西（粘住的导航、盖上来的一层）挡着的标记不画。一帧看几个，轮着来。 */
+  /** 看标记的那一点：给了里面一点的是那一点，没给是右上角。 */
+  const seat = ({ rect, spot }: Place): { x: number; y: number } | null => (spot !== undefined ? spot
+    : rect && { x: Math.min(rect.x + rect.width - Math.min(4, rect.width / 2), window.innerWidth - 1), y: Math.max(0, rect.y + Math.min(4, rect.height / 2)) });
+  const onScreen = (rect: Rect | null): boolean => rect !== null && rect.x + rect.width > 0 && rect.y + rect.height > 0 && rect.x < window.innerWidth && rect.y < window.innerHeight;
+  /**
+   * 被别的东西（粘住的导航、盖上来的一层）挡着的标记不画。指着里面一点的，那里现在压着别的东西（空处来了新的一样；别处的一块挪过来了）
+   * 是 `taken`，照画。一帧看几个，轮着来。
+   */
   function cover(list: Place[]): void {
-    const seen = list.filter((one) => one.mark && one.rect && one.rect.x + one.rect.width > 0 && one.rect.y + one.rect.height > 0 && one.rect.x < window.innerWidth && one.rect.y < window.innerHeight);
-    for (let i = 0; i < Math.min(COVERS, seen.length); i += 1) {
+    const seen = list.filter((one) => (one.mark || one.at?.spot) && onScreen(one.rect));
+    const from = now();
+    for (let i = 0, left = COVERS; i < seen.length && left > 0 && now() - from < SPARE; i += 1) {
       const one = seen[(turn += 1) % seen.length]!;
-      const { x, y, width, height } = one.rect!;
-      const [px, py] = [Math.min(x + width - Math.min(4, width / 2), window.innerWidth - 1), Math.max(0, y + Math.min(4, height / 2))];
-      const over = hit(px, py);
-      one.covered = over !== null && !related(over, one.el!);
+      const at = seat(one);
+      if (!at || !onScreen({ ...at, width: 1, height: 1 })) continue;
+      left -= 1;
+      const over = hit(at.x, at.y);
+      const other = over !== null && !related(over, one.el!);
+      one.covered = other && (one.spot === undefined || floats(over));
+      one.taken = false;
+      if (one.spot === undefined || one.covered || !over) continue;
+      if (other) one.taken = true;
+      else if (one.at!.empty) {
+        const { el, empty } = pick(over, at.x, at.y);
+        one.taken = !empty && el !== one.el && !contains(el, one.el!);
+      }
     }
+  }
+  /** 浮在网页上面、不跟着滚的。 */
+  function floats(el: Element): boolean {
+    for (let up: Element | null = el; up && !isPage(up); up = outer(up)) if (/fixed|sticky/.test(styles(up).position)) return true;
+    return false;
   }
   function related(a: Element, b: Element): boolean {
     for (let el: Element | null = a; el; el = outer(el)) if (el === b) return true;
@@ -392,29 +586,34 @@ export function inside(line: InsideLine): void {
     };
     const from = { page: scale(rules.page), screen: scale(rules.screen) };
     const size = markSize();
-    const taken = new Map<string, number>();
+    const used = new Map<string, number>();
     for (const one of nodes) {
-      const { rect, node } = one;
+      const { rect, node, spot } = one;
       if (!node) continue;
       const layer = one.screen ? 'screen' : 'page';
       const { x, y, by } = from[layer];
-      let next = '';
-      if (rect && !one.mark) next = `translate(${round((rect.x - x) / by)}px,${round((rect.y - y) / by)}px)|${round(rect.width / by)}|${round(rect.height / by)}`;
-      else if (rect && !one.covered) {
-        const corner = `${Math.round(rect.x + rect.width)} ${Math.round(rect.y)}`;
-        const nth = taken.get(corner) ?? 0;
-        taken.set(corner, nth + 1);
-        const right = Math.max(root(document)!.clientWidth, rect.x + rect.width); // 不伸到能滚的范围外面去
-        const left = Math.min(rect.x + rect.width + OUT.x - (size * by) / 2, right - size * by);
-        const top = Math.max(rect.y + OUT.y - (size * by) / 2 + nth * 30, layer === 'page' ? -window.scrollY : 0);
-        const low = Math.max(window.innerHeight, rect.y + rect.height) - size * by;
-        next = `translate(${round((left - x) / by)}px,${round((Math.min(top, low) - y) / by)}px)||`;
+      let [left, top]: [number, number] = rect ? [rect.x, rect.y] : [0, 0];
+      const shown = rect !== null && !(one.mark && (one.covered || spot === null));
+      if (shown && one.mark) {
+        const [wide, half] = [size * by, (size * by) / 2];
+        [left, top] = spot ? [spot.x, spot.y] : [rect.x + rect.width + OUT.x, rect.y + OUT.y];
+        const where = `${Math.round(left)} ${Math.round(top)}`;
+        const nth = used.get(where) ?? 0;
+        used.set(where, nth + 1);
+        // 不伸到能滚的范围外面去
+        left = Math.max(Math.min(left - half, Math.max(root(document)!.clientWidth, rect.x + rect.width) - wide), one.screen ? 0 : -window.scrollX);
+        top = Math.min(Math.max(top - half + nth * 30, one.screen ? 0 : -window.scrollY), Math.max(window.innerHeight, rect.y + rect.height) - wide);
       }
+      const to = (value: number): string => `${round(value / by)}px`;
+      const style = !shown ? '' : `transform:translate(${to(left - x)},${to(top - y)});${one.mark ? '' : `width:${to(rect.width)};height:${to(rect.height)}`}`;
+      const point = one.dot && spot && rect ? `left:${to(spot.x - rect.x)};top:${to(spot.y - rect.y)}` : '';
+      const next = `${style}|${point}|${one.taken}`;
       if (next !== one.drawn) {
         one.drawn = next;
-        const [transform, width, height] = next.split('|');
-        node.hidden = next === '';
-        if (next) node.style.cssText = `transform:${transform};${width ? `width:${width}px;height:${height}px` : ''}`;
+        node.hidden = !shown;
+        node.style.cssText = style;
+        node.classList.toggle('taken', one.taken);
+        if (one.dot) [one.dot.hidden, one.dot.style.cssText] = [!point, point];
       }
       if (parentNode(node) !== layers[layer]) insertBefore(layers[layer], node, null);
     }
@@ -423,8 +622,8 @@ export function inside(line: InsideLine): void {
   const coarse = window.matchMedia('(pointer: coarse)');
 
   function tell(): void {
-    const select = selected?.rect ? plain(selected.rect) : null;
-    const places = [...follows].map(([id, { rect }]) => ({ id, rect: rect && plain(rect) }));
+    const select = selected && placed(selected);
+    const places = [...follows].map(([id, one]) => ({ id, rect: placed(one) }));
     const next = selected || places.length > 0 ? JSON.stringify([select, places]) : '';
     if (next === lastWhere) return;
     lastWhere = next;
@@ -432,10 +631,16 @@ export function inside(line: InsideLine): void {
   }
 
   function node(kind: string, tone?: string): HTMLElement {
-    const el = part(kind, layers.page);
+    const el = add(kind, layers.page);
     el.hidden = true;
     if (tone !== undefined) setAttr(el, 'data-tone', tone);
     return el;
+  }
+
+  /** 一处要画的圈；指着空处的，多一个点。 */
+  function ringed(one: Place, kind: string, tone?: string): void {
+    one.node = node(`ring${kind}${one.at?.empty ? ' empty' : ''}`, tone);
+    if (one.at?.empty) one.dot = add('spot', one.node);
   }
 
   function setMarks(next: Mark[]): void {
@@ -448,13 +653,14 @@ export function inside(line: InsideLine): void {
       drop(old?.place.node);
       const one = place(mark.at, mark.look === 'mark');
       if (old && JSON.stringify(old.mark.at) === JSON.stringify(mark.at)) [one.el, one.clip] = [old.place.el, old.place.clip];
-      one.node = node(mark.look, mark.tone);
-      setAttr(one.node, 'data-id', mark.id);
+      if (one.mark) one.node = node('mark', mark.tone);
+      else ringed(one, '', mark.tone);
+      setAttr(one.node!, 'data-id', mark.id);
       if (one.mark) {
         const dot = create('span');
         dot.className = 'dot';
         dot.textContent = mark.text ?? '';
-        insertBefore(one.node, dot, null);
+        insertBefore(one.node!, dot, null);
       }
       marks.set(mark.id, { place: one, mark, key });
     }
@@ -478,20 +684,52 @@ export function inside(line: InsideLine): void {
   function setSelected(at: Target | null): void {
     drop(selected?.node);
     selected = at && place(at);
-    if (selected) selected.node = node('ring selected');
+    if (selected) ringed(selected, ' selected');
     mind();
   }
 
-  function hover(el: Element | null): void {
-    if ((hovered?.el ?? null) === el) return;
+  function hover(found: Found | null): void {
+    if ((hovered?.el ?? null) === (found?.el ?? null) && hoverEmpty === (found?.empty ?? false)) return;
     drop(hovered?.node);
-    hovered = el && place(null);
-    if (hovered) [hovered.el, hovered.node] = [el, node('ring hover')];
+    hovered = found && place(null);
+    hoverEmpty = found?.empty ?? false;
+    if (hovered) [hovered.el, hovered.node] = [found!.el, node(`ring hover${hoverEmpty ? ' empty' : ''}`)];
     mind();
   }
+  let hoverEmpty = false;
 
-  function describe(el: Element): Described {
-    return finder.describe(el, plain(rectOf(el, clipOf(el), new Map()) ?? boxOf(el)));
+  /** 说清楚一样东西；给了点在哪，就带上在它里面的哪里。 */
+  function describe(el: Element, at?: { x: number; y: number; empty: boolean }): Described {
+    const box = boxOf(el);
+    const { rect, all } = sizeOf(el, clipOf(el, at?.empty), new Map()) ?? { rect: box, all: box };
+    const near = at?.empty ? beside(el, at.x, at.y) : undefined;
+    return {
+      ...finder.describe(el), rect: plain(rect), size: [Math.round(all.width), Math.round(all.height)], wide: window.innerWidth,
+      ...(at ? { spot: [part(at.x, all.x, all.width), part(at.y, all.y, all.height)] } : {}),
+      ...(at?.empty ? { empty: true as const } : {}), ...(near ? { beside: near } : {}),
+    };
+  }
+
+  /** 从 `at` 往外第 `up` 圈。 */
+  function ring(at: Target, up: number): void {
+    if (!following) finder.stale();
+    const from = finder.find(at);
+    if (!from) return line.say({ kind: 'ring', at: null, up: 0, more: false });
+    const chain: Element[] = [];
+    for (let el: Element | null = from; el && !isPage(el); el = outer(el)) chain.push(el);
+    chain.push(page());
+    const edges = new Map<Element, DOMRect>();
+    const sizes = chain.map((el) => sizeOf(el, clipOf(el), edges));
+    const boxes = sizes.map((size) => size?.rect ?? null);
+    const { all } = (at.empty ? sizeOf(from, clipOf(from, true), edges) : sizes[0]) ?? { all: boxOf(from) };
+    const spot = at.spot && { ...inAll(all, at.spot), empty: at.empty === true };
+    if (spot?.empty) { // 空处的一点在最里面，外面一圈就是装着它的那一块
+      boxes.unshift(spot);
+      chain.unshift(from);
+    }
+    const kept = rings(boxes);
+    const now = Math.min(Math.max(0, Math.round(up)), kept.length - 1);
+    line.say({ kind: 'ring', at: describe(chain[kept[now]!]!, now === 0 ? spot : undefined), up: now, more: now < kept.length - 1 });
   }
 
   /* ---- 指一处 ---- */
@@ -500,7 +738,12 @@ export function inside(line: InsideLine): void {
   /** 这一下的后半截（抬起、点击）还要拦。 */
   let swallow = false;
   let freeing = 0;
-  let press: { id: number; x: number; y: number; el: Element } | null = null;
+  /** 按下的这一下。`mark`：按在自己画的标记上。`from`：按在字上的哪个字缝，拖起来就是选字；`words`：已经选着了。 */
+  let press: { id: number; x: number; y: number; at: number; el: Element; mark: Mark | null; from: Range | null; words: boolean } | null = null;
+  /** 没在指的时候，手指按下的地方。 */
+  let tap: { x: number; y: number } | null = null;
+  /** 这一下是手指长按选字：抬起时不拦，归系统。 */
+  let system = false;
   let over: { x: number; y: number } | null = null;
   let crosshair: CSSStyleSheet | null = null;
 
@@ -508,8 +751,9 @@ export function inside(line: InsideLine): void {
     if (pointing === on) return;
     pointing = on;
     press = null;
+    hands.clear();
     if (on) {
-      later(() => finder.copies(0), 0); // 先把编号数好，点下去不用等
+      later(() => describe(page(), { x: 0, y: 0, empty: true }), 0); // 先走一遍，编号也数好了，点下去不用等
       shield.hidden = !late;
       if (late) hang();
       crosshair ??= new Sheet();
@@ -521,6 +765,7 @@ export function inside(line: InsideLine): void {
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== crosshair);
       hover(null);
     }
+    attend();
     mind();
   }
 
@@ -528,9 +773,38 @@ export function inside(line: InsideLine): void {
     if (!over) return;
     const { x, y } = over;
     over = null;
-    if (!pointing) return;
-    const from = hit(x, y);
+    if (!pointing || press?.words) return;
+    const from = markAt(x, y) ? null : hit(x, y);
     hover(from && pick(from, x, y));
+  }
+
+  /** 这一点上的字缝：挡板不算；`near` 是要正好在字上，不是离得最近的字。 */
+  function gap(x: number, y: number, near = false): Range | null {
+    const up = !shield.hidden;
+    shield.hidden = true;
+    const range = gapAt(x, y);
+    shield.hidden = !up;
+    const node = range?.startContainer;
+    if (!range || !node || !isText(node)) return null;
+    if (!near) return range;
+    const about = range.cloneRange();
+    about.setStart(node, Math.max(0, range.startOffset - 1));
+    about.setEnd(node, Math.min(dataOf(node).length, range.startOffset + 1));
+    return [...about.getClientRects()].some((box) => away(x, y, box) <= 2) ? range : null;
+  }
+  /** 自己来选，不靠浏览器：放行按下那一下，网页里正在填的框会失去焦点，链接会被拖起来。 */
+  function sweep(x: number, y: number): void {
+    const to = gap(x, y);
+    if (!to || !press?.from) return;
+    press.words = true;
+    hover(null);
+    document.getSelection()?.setBaseAndExtent(press.from.startContainer, press.from.startOffset, to.startContainer, to.startOffset);
+  }
+  const picked = (): boolean => document.getSelection()?.isCollapsed === false;
+  function unpick(): void {
+    if (words === '' && !picked()) return;
+    document.getSelection()?.removeAllRanges();
+    sayWords();
   }
 
   function freed(): void {
@@ -549,17 +823,19 @@ export function inside(line: InsideLine): void {
       if (!late) shield.hidden = true;
     }
     if (!pointing && !swallow) {
-      if (event.target !== host) return;
+      if (event.target !== host) return hearing.press ? used(event as PointerEvent) : undefined;
       // 点在标记上：网页一点都不知道。
       apart(event);
-      if (type === 'click') marked(event as MouseEvent);
+      if (type === 'click') sayMark(markAt((event as MouseEvent).clientX, (event as MouseEvent).clientY));
       return;
     }
     if (!pointing && /move$/.test(type)) return;
     const pointer = event as PointerEvent;
     const pressed = down && pointer.isPrimary && pointer.button === 0 ? hit(pointer.clientX, pointer.clientY) : null;
     if (pressed && (pointer.pointerType !== 'mouse' || !onBar(pressed, pointer.clientX, pointer.clientY))) {
-      press = { id: pointer.pointerId, x: pointer.clientX, y: pointer.clientY, el: pressed };
+      const [x, y, mouse] = [pointer.clientX, pointer.clientY, pointer.pointerType !== 'touch'];
+      if (mouse) unpick();
+      press = { id: pointer.pointerId, x, y, at: now(), el: pressed, mark: markAt(x, y), from: mouse ? gap(x, y, true) : null, words: false };
       // 后面的点击落在这一层上：引导脚本先听到，看见的是链接就会报给外面。手指的不用，抬起时那一下已经拦了；拦早了手指滚不动。
       if (pointer.pointerType !== 'touch') {
         hungAt = -Infinity;
@@ -570,47 +846,61 @@ export function inside(line: InsideLine): void {
     if (type === 'pointermove' && pointer.pointerType !== 'touch') {
       if (!over) frame(look);
       over = { x: pointer.clientX, y: pointer.clientY };
+      if (press?.from && !press.mark && press.id === pointer.pointerId && (press.words || away(press.x, press.y, { ...over, width: 0, height: 0 }) > SLIP)) sweep(over.x, over.y);
     }
     if (type === 'pointercancel' && press?.id === pointer.pointerId) press = null;
-    apart(event);
+    if (down) system = false;
     if (type === 'pointerup' && press?.id === pointer.pointerId) {
-      const { x, y, el } = press;
+      const { x, y, at, el, mark, words: swept } = press;
+      const touch = pointer.pointerType === 'touch';
       press = null;
-      freeing = later(freed, pointer.pointerType === 'touch' ? 600 : 50); // 有的浏览器不再补点击
-      if (Math.hypot(pointer.clientX - x, pointer.clientY - y) <= TAP) {
-        const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
-        const found = under && pick(under, x, y);
-        if (found) {
-          const at = describe(found);
-          point(false);
-          line.say({ kind: 'pointed', at });
-        }
-      }
+      freeing = later(freed, touch ? 600 : 50); // 有的浏览器不再补点击
+      system = touch && now() - at > LONG;
+      apart(event);
+      if (swept && picked()) return sayWords();
+      if (system || Math.hypot(pointer.clientX - x, pointer.clientY - y) > TAP) return;
+      if (mark) return sayMark(mark);
+      if (touch) unpick();
+      const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
+      if (!under) return;
+      const { el: found, empty } = pick(under, x, y);
+      return line.say({ kind: 'pointed', at: describe(found, { x, y, empty }) });
     }
+    apart(event);
     if (type === 'click') freed();
+  }
+
+  /** 用网页的时候，人按了一下：鼠标按下就算，手指抬起、没滑开才算。 */
+  function used({ type, pointerType, isPrimary, clientX: x, clientY: y }: PointerEvent): void {
+    if (!isPrimary) return;
+    if (type === 'pointerdown') tap = { x, y };
+    if (type === (pointerType === 'touch' ? 'pointerup' : 'pointerdown') && tap && Math.hypot(x - tap.x, y - tap.y) <= TAP) line.say({ kind: 'pressed' });
   }
 
   /** 网页收不到；浏览器自己那一下也不做，只有手指的按下和滑动留着，好滚。 */
   function apart(event: Event): void {
     halt(event);
+    if (/^(?:touchend|contextmenu)$/.test(event.type) && (system || (press && (event as PointerEvent).pointerType === 'touch'))) return;
     if (event.cancelable && !(swallow ? /^(?:touchstart|touchmove|pointer)/ : /^(?:touch|pointer)/).test(event.type)) hold(event); // 手指点标记时抬起那一下要留着，拦了就没有点击
   }
 
-  function marked({ clientX, clientY }: MouseEvent): void {
-    const under = new Set(elementsAt(clientX, clientY, shadow));
-    for (const { place: one, mark } of [...marks.values()].reverse()) {
-      if (one.mark && one.rect && under.has(one.node!)) return line.say({ kind: 'mark', id: mark.id, rect: plain(one.rect) });
-    }
+  function markAt(x: number, y: number): Mark | null {
+    if (marks.size === 0) return null;
+    const under = new Set(elementsAt(x, y, shadow));
+    return [...marks.values()].reverse().find(({ place: one }) => one.mark && one.rect && under.has(one.node!))?.mark ?? null;
+  }
+  function sayMark(mark: Mark | null): void {
+    const rect = mark && marks.get(mark.id)?.place.rect;
+    if (rect) line.say({ kind: 'mark', id: mark.id, rect: plain(rect) });
   }
 
   function key(event: Event): void {
     if (!event.isTrusted) return;
-    const { key: name } = event as KeyboardEvent;
+    const { key: name, repeat } = event as KeyboardEvent;
     if (pointing && name === 'Escape') {
       hold(event);
       halt(event);
-      point(false);
-      line.say({ kind: 'point-end' });
+      if (!repeat) line.say({ kind: 'point-end' });
     }
   }
 
@@ -626,10 +916,9 @@ export function inside(line: InsideLine): void {
     late = true;
     // 监听全清了；同一个再挂一次不会变成两个。
     guard();
-    if (hearing.scroll || hearing.words) attend();
+    attend();
     if (following) {
-      for (const type of STIRS) listen(window, type, stir, { capture: true, passive: true });
-      listen(window, 'resize', stir, { passive: true });
+      stirs(window, true);
       finder.stale();
       unsettled = true;
       stir();
@@ -638,7 +927,7 @@ export function inside(line: InsideLine): void {
 
   /* ---- 滚动、选中的字：外面要了才听 ---- */
 
-  const hearing = { scroll: false, words: false };
+  const hearing = { scroll: false, words: false, press: false };
   let personUntil = -Infinity;
   let bar = false; // 拖着滚动条
   let scroller: Element | null = null;
@@ -695,7 +984,7 @@ export function inside(line: InsideLine): void {
       return;
     }
     const box = range.getBoundingClientRect();
-    const el = isPage(from) ? from : (pick(from, box.x, box.y) ?? from);
+    const el = isPage(from) ? from : pick(from, box.x, box.y).el;
     if (!following) finder.stale();
     const at = { ...describe(el), rect: plain(box) };
     const [before, after] = [side(el, range, true), side(el, range, false)];
@@ -716,10 +1005,11 @@ export function inside(line: InsideLine): void {
 
   const PERSON = ['wheel', 'touchmove', 'touchstart', 'pointerdown', 'pointerup', 'pointercancel', 'keydown'];
   function attend(): void {
-    const any = hearing.scroll || hearing.words;
+    const talk = hearing.words || pointing;
+    const any = hearing.scroll || talk;
     for (const type of PERSON) (any ? listen : unlisten)(window, type, person, { capture: true, passive: true });
     (hearing.scroll ? listen : unlisten)(window, 'scroll', scrolled, { capture: true, passive: true });
-    (hearing.words ? listen : unlisten)(document, 'selectionchange', selecting);
+    (talk ? listen : unlisten)(document, 'selectionchange', selecting);
   }
 
   /* ---- 滚过去 ---- */
@@ -728,17 +1018,26 @@ export function inside(line: InsideLine): void {
     if (!following) finder.stale();
     const el = finder.find(at);
     if (!el || !visible(el)) return false;
-    const room = { top, bottom: window.innerHeight - bottom };
-    const clip = clipOf(el);
-    const seen = (): Rect | null => rectOf(el, clip, new Map());
-    const whole = boxOf(el);
+    const space = window.innerHeight - bottom - top;
+    const clip = clipOf(el, at.empty);
+    const seen = (): Rect | null => sizeOf(el, clip, new Map())?.rect ?? null;
+    /** 要看见的：放得下就是整个；放不下、又给了里面一点的，是那一点上下一截。 */
+    const goal = (): Rect => {
+      const { rect, all } = sizeOf(el, clip, new Map()) ?? { rect: boxOf(el), all: boxOf(el) };
+      if (!at.spot || (all.height <= space && !clip.scrolls)) return isPage(el) ? rect : boxOf(el);
+      const { x, y } = inAll(all, at.spot);
+      return { x, y: y - 40, width: 0, height: 80 };
+    };
     const now = seen();
-    if (now && now.y >= room.top && now.y + now.height <= room.bottom && now.x >= 0 && now.x < window.innerWidth && now.height >= Math.min(whole.height, 40) - 1) return true;
-    intoView(el, { block: 'center', inline: 'nearest', behavior: 'instant' });
-    const box = boxOf(el);
-    const space = room.bottom - room.top;
-    const want = box.height < space ? room.top + (space - box.height) / 2 : room.top; // 太高的露出开头
-    if (!clip.fixed) window.scrollBy({ top: box.top - want, left: 0, behavior: 'instant' });
+    const box = goal();
+    if (now && box.y >= top && box.y + box.height <= top + space && box.x >= 0 && box.x < window.innerWidth && Math.min(now.y + now.height, box.y + box.height) - Math.max(now.y, box.y) >= Math.min(box.height, 40) - 1) return true;
+    if (!isPage(el)) intoView(el, { block: 'center', inline: 'nearest', behavior: 'instant' });
+    if (at.spot) for (const by of clip.scrolls && !isPage(el) ? [el, ...clip.by] : clip.by) {
+      const [to, its] = [goal(), boxOf(by)];
+      if (to.y < its.top || to.y + to.height > its.bottom) by.scrollBy({ top: to.y + to.height / 2 - (its.top + its.bottom) / 2, behavior: 'instant' });
+    }
+    const { y, height } = goal();
+    if (!clip.fixed) window.scrollBy({ top: y - (height < space ? top + (space - height) / 2 : top), left: 0, behavior: 'instant' }); // 太高的露出开头
     stir();
     return seen() !== null;
   }
@@ -753,6 +1052,8 @@ export function inside(line: InsideLine): void {
         return setMarks(message.marks);
       case 'select':
         return setSelected(message.at);
+      case 'ring':
+        return ring(message.at, message.up);
       case 'follow':
         return setFollows(message.places);
       case 'reveal':
@@ -769,7 +1070,7 @@ export function inside(line: InsideLine): void {
         skin.textContent = message.css;
         return stir();
       case 'listen':
-        [hearing.scroll, hearing.words] = [message.scroll, message.words];
+        [hearing.scroll, hearing.words, hearing.press] = [message.scroll, message.words, message.press === true];
         attend();
         if (hearing.scroll) sayScroll();
         return undefined;
