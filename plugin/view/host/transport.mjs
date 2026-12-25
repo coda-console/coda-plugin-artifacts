@@ -4,6 +4,7 @@
 // 没到齐就记「40 秒内没到齐」和停住时的字节数。时间都从这一项发出请求算起（毫秒）。
 // 「到齐」：流是载荷那一行（{"type":"payload"}）整行收到了；一次答完的 JSON 要 2xx、正文读完、长度对得上、解析得出载荷。到齐就断开，不再等。
 // 回答不是 2xx、或 JSON 载荷不完整：照样记下状态码、已收字节和时序，标成失败（failed），不算到齐。
+import { forReport } from './report-words.mjs';
 import { SERVICE } from './service.mjs';
 
 export const LIMIT_MS = 40_000;
@@ -82,7 +83,7 @@ async function runCase(one, { limitMs, now }) {
       }
     }
   } catch (error) {
-    if (!record.failed) record.error = abort.signal.aborted ? `${limitMs / 1000} 秒内没到齐` : String(error?.message ?? error);
+    if (!record.failed) record.error = abort.signal.aborted ? `${limitMs / 1000} 秒内没到齐` : forReport(error);
   } finally {
     clearTimeout(timer);
     abort.abort(); // 到齐了：断开，模块停掉这条流

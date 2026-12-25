@@ -35,6 +35,9 @@ export const STEPS = {
  * 正常打开、关掉再开、连续快速重载都一样。真机上 Coda 后台的事件循环卡过 1～1.5 秒，所以模块请求和取快照留到 10 秒；
  * 编辑器的脚本约 3 MB，iPhone 上解析慢，留到 30 秒。sessions 是外壳取会话列表，probes 是自动存诊断时跑可选探针的时间。
  */
+import { said } from './errors.mjs';
+import { asError } from './report-words.mjs';
+
 export const LIMITS_MS = {
   last: 10_000, list: 10_000, create: 10_000, sample: 10_000, forget: 10_000, open: 10_000, snapshot: 10_000, remember: 10_000,
   workers: 15_000, 'editor-load': 30_000, editor: 30_000, sessions: 10_000, probes: 20_000,
@@ -44,7 +47,6 @@ export const LIMITS_MS = {
 const ENTRY_STEPS = new Set(['list', 'create', 'sample', 'forget']);
 const DROPPED = '已选定文件，不再等';
 
-const describe = (error) => String(error?.message ?? error);
 const never = () => new Promise(() => {});
 
 /** 启动现在在哪：停下的、正在跑的那一步；都没有时在首页等选文件；完成了是「启动完成后」。 */
@@ -67,13 +69,13 @@ export const waiting = (trace) => (trace.steps ?? []).filter((step) => step.slow
 export const slowText = (step, now) => `「${step.label}」已等 ${Math.round((now - step.start) / 1000)} 秒还没回答。`;
 
 /** 外壳上的一句：启动出错停在哪一步。 */
-export const stopText = (stopped) => `启动停在「${stopped.label}」：${stopped.error}`;
+export const stopText = (stopped) => `启动停在「${stopped.label}」：${stopped.error?.message ?? stopped.error}`;
 
 /** `promise` 在 `ms` 内落定就照它，否则以「等了 N 秒没有回答」失败（promise 本身照常跑完，结果没人要）。 */
 export function deadline(promise, ms, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let timer = null;
   const timeout = new Promise((_, reject) => {
-    timer = setTimer(() => reject(new Error(`等了 ${Math.round(ms / 1000)} 秒没有回答`)), ms);
+    timer = setTimer(() => reject(said(`等了 ${Math.round(ms / 1000)} 秒没有回答`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimer(timer));
 }
@@ -124,7 +126,7 @@ export function startup({ trace, onSlow = () => {}, onLate = () => {}, onStop = 
       } catch (error) {
         if (entry.dropped) return never();
         entry.end = now();
-        entry.error = describe(error);
+        entry.error = asError(error);
         if (Object(error) === error) thrownBy.set(error, entry);
         throw error;
       } finally {
@@ -138,7 +140,7 @@ export function startup({ trace, onSlow = () => {}, onLate = () => {}, onStop = 
       let timer = null;
       const settled = Promise.resolve(promise).then(() => { entry.end = now(); }, (error) => {
         entry.end = now();
-        entry.error = describe(error);
+        entry.error = asError(error);
       }).finally(() => clearTimer(timer));
       const timeout = new Promise((resolve) => {
         if (limit) {
@@ -155,7 +157,7 @@ export function startup({ trace, onSlow = () => {}, onLate = () => {}, onStop = 
       const entry = thrownBy.get(Object(error))
         ?? steps.findLast((step) => step.end === null && step.id !== 'remember')
         ?? begin('boot');
-      entry.error ??= describe(error);
+      entry.error ??= asError(error);
       boot.stopped = { id: entry.id, label: entry.label, error: entry.error };
       abort.abort(new Error(stopText(boot.stopped)));
       onStop(boot.stopped);

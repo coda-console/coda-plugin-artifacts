@@ -18,6 +18,7 @@
 //   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
 //   内容没变的批不成版本（行上没有 v），第一行另带 unversioned（那时的版本号）和 named（这一批点名写的路径）；
 //   它说的内容在那个版本里，「不认」的规矩按那个版本号算。
+import { parseJson } from './json.mjs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -219,7 +220,7 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 async function readSnapshot(state, id, v, format) {
   let snapshot;
   try {
-    snapshot = JSON.parse(await readFile(join(snapshotsDir(state, id), `${v}.json`), 'utf8'));
+    snapshot = parseJson(await readFile(join(snapshotsDir(state, id), `${v}.json`), 'utf8'));
   } catch {
     return null;
   }

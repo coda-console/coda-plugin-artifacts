@@ -17,6 +17,8 @@
 // 先问后存，是因为放弃只管点的那一刻的那些字：问后台要好几秒，编辑器不锁，点完还要等的话，接着写的字会跟着丢。
 // 等了 SLOW_MS 写「后台还没回应，已经等了 N 秒」，给「再试一次」；过了 STUCK_REPORT_MS 或失败了，经 note 存一份诊断，写明停在哪一步。
 
+import { asError } from './report-words.mjs';
+
 /** 跳转发出后等多久，页面还在就算没跳成。 */
 export const STUCK_MS = 2000;
 /** 页内换文件：等多久开始写已经等了几秒；等多久存一份诊断。 */
@@ -210,7 +212,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       if (job !== mine || controller.signal.aborted) return;
       enter('failed');
       const reason = error?.message ?? String(error);
-      note({ step: 'switch-open', label: `换文件：打开 ${mine.target.path}`, error: reason });
+      note({ step: 'switch-open', label: `换文件：打开 ${mine.target.path}`, error: asError(error) });
       say(`没能换到 ${nameOf(mine.target.path)}：${reason}。还在原来的文件。`, [
         { id: 'stay', label: '知道了', run: () => clear() },
         { id: 'again', label: '再试一次', run: () => { job.phase = null; advance(); } },

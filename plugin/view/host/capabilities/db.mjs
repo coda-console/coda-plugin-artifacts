@@ -41,7 +41,9 @@
 // - 没交上的改动留一份底（../unsent.mjs）：编辑器每次攒了、发了、有了结果都经 unsent(changes) 说一遍还有哪几处没确认，确认了就清。
 //   连上时把上次留下的补交（unsent-board.mjs），另用一个 origin，事件流照别人的改动交给编辑器；不经保存状态。
 //   补交的请求自己发，不搭编辑器的读和写；每次也有时限（问编号、写 WRITE_ATTEMPT_MS，取快照 READ_MS）：不回答就中止、退避重来，几次不行留到下次打开。
-import { ArtifactError } from '../errors.mjs';
+import { parseJson } from '../../../lib/json.mjs';
+import { ArtifactError, rewrap, said } from '../errors.mjs';
+import { asError } from '../report-words.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
 import { recoverBoard, settled } from './unsent-board.mjs';
@@ -178,7 +180,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   const snapshot = (signal, limit) => request(signal, limit).promise;
   // 这一批一个请求都没发出去（交来过的同一批先前发出过的另算，编辑器自己记得）：不算结果不明。
   const neverSent = (error) => Object.assign(error, { neverSent: true });
-  const artifactError = (error) => new ArtifactError(CODES[error.code] ?? 'unavailable', error.message, error.paths);
+  const artifactError = (error) => rewrap(CODES[error.code] ?? 'unavailable', error);
   // 编辑器的读：共用在途的请求，但自己的时限（readMs）从读开始算起，不管共用的是谁发的请求。
   const read = () => {
     if (closed) return Promise.reject(new ArtifactError('unavailable', '已停止同步：事件流关了'));
@@ -309,7 +311,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         const lines = (rest + decoder.decode(value, { stream: true })).split('\n');
         rest = lines.pop();
         for (const line of lines) {
-          if (line && handle(JSON.parse(line)) === 'reset') {
+          if (line && handle(parseJson(line)) === 'reset') {
             trace.reset = true;
             abort.abort(); // 这条流之后的事件不要了：从重取的快照接着连
             return 'reset';
@@ -317,7 +319,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         }
       }
     } catch (error) {
-      trace.error = error?.message ?? String(error);
+      trace.error = asError(error);
       throw error;
     } finally {
       trace.end = Math.round(performance.now());
@@ -334,7 +336,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   // 模块回答的 not_found（不是没带正文的 404，那种 failureOf 当 unavailable）：文件或编号没了，不再重连。事件流、对账收到都这样收尾。
   const goneWith = (failure) => {
     disconnected();
-    sync.gone = failure.message;
+    sync.gone = failure;
     report({ type: 'gone', error: failure });
   };
 
@@ -350,10 +352,10 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         }
         if (closed) return;
         outcome = await listen();
-        if (outcome === null) sync.error = '事件流结束了';
+        if (outcome === null) sync.error = said('事件流结束了');
       } catch (error) {
         failure = error;
-        sync.error = error?.message ?? String(error);
+        sync.error = asError(error);
       }
       const was = sync.connected;
       sync.connected = false;
@@ -433,7 +435,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
     const unsent = (error) => (unsure ? error : neverSent(error));
     const giveUp = () => unsent(Object.assign(new ServiceError('unavailable', `${limitMs / 1000} 秒内没送到`), { unknown: unsure }));
     for (let failures = 0; ; failures += 1) {
-      if (sync.gone) throw unsent(new ServiceError('unavailable', `已停止同步：${sync.gone}`));
+      if (sync.gone) throw unsent(new ServiceError('unavailable', `已停止同步：${sync.gone.message}`));
       // unmount 的 flush 同步入队，轮到它时可能已经关闭。只送一次，仍用旧文件和旧会话。
       if (closed && failures) throw giveUp();
       // 排队时人选了放弃的不发；关了以后前一批没交到的，后面的也不发（不然先落了地），留在底子里等下次打开按先后补交。

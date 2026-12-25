@@ -83,7 +83,7 @@ test('过了上限只提示：onSlow 一次，这一步照常等；回答到了�
 test('被拒的步骤照常抛出、记下原因，不算停下；过了上限后才被拒也交给 onLate；没有上限的步骤不计时', async (t) => {
   const { trace, calls, boot } = setup(t);
   await assert.rejects(boot.step('open', async () => { throw Object.assign(new Error('文件不存在'), { code: 'not_found' }); }), { code: 'not_found' });
-  assert.equal(trace.steps[0].error, '文件不存在');
+  assert.equal(trace.steps[0].error.message, '文件不存在');
   assert.ok(!boot.signal.aborted);
   assert.equal(whereNow(trace), '首页（等选文件）');
   const answer = pending();
@@ -105,7 +105,7 @@ test('remember 只记录：不挡后面，失败了记下原因；不算正在�
   assert.equal(whereNow(trace), '首页（等选文件）');
   answer.reject(new Error('写不进'));
   await remembered;
-  assert.equal(trace.steps[0].error, '写不进');
+  assert.equal(trace.steps[0].error.message, '写不进');
 
   const hung = boot.track('remember', new Promise(() => {}));
   t.mock.timers.tick(LIMITS_MS.remember - 1);
@@ -121,7 +121,7 @@ test('启动出错：停在抛出它的那一步（不是步骤抛的就是正�
   const { calls, boot } = setup(t);
   boot.step('editor', () => new Promise(() => {}));
   boot.fail(new Error('编辑器脚本载入失败'));
-  assert.deepEqual(calls, [['stop', { id: 'editor', label: '编辑器起来', error: '编辑器脚本载入失败' }]]);
+  assert.deepEqual(calls.map(([kind, stopped]) => [kind, { ...stopped, error: stopped.error.message }]), [['stop', { id: 'editor', label: '编辑器起来', error: '编辑器脚本载入失败' }]]);
   assert.equal(stopText(calls[0][1]), '启动停在「编辑器起来」：编辑器脚本载入失败');
   assert.ok(boot.signal.aborted);
   boot.fail(new Error('又出错'));
@@ -136,7 +136,7 @@ test('启动出错：停在抛出它的那一步（不是步骤抛的就是正�
   const bare = begin();
   await bare.boot.step('open', async () => { throw new Error('文件不存在'); }).catch(() => {});
   bare.boot.fail(new Error('装不上运行时'));
-  assert.deepEqual([bare.calls[0][1].label, bare.calls[0][1].error], ['启动', '装不上运行时']);
+  assert.deepEqual([bare.calls[0][1].label, bare.calls[0][1].error.message], ['启动', '装不上运行时']);
 });
 
 test('完成之后任何步骤都不再触发 onSlow', async (t) => {

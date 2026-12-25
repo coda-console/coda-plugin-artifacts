@@ -5,6 +5,7 @@
 // 改写文字里的分享链接（boardFileJsonReplacer），而这里的文件就是原件，写回不能丢内容。
 // 写出的文本不带 preview，自己排版成「一个元素一行」，改动在 diff 里一目了然。
 // 只有 board/meta 和 elements/* 进文件；board/inks、board/timer、board/claim-* 文件里存不下，只在内存里。
+import { parseJson } from './json.mjs';
 import {
   BOARD_FILE_FORMAT,
   BOARD_FILE_VERSION,
@@ -24,7 +25,7 @@ const badFile = (message) => new BufferError('bad_file', message);
 export function parseBoardText(text) {
   let value;
   try {
-    value = JSON.parse(text);
+    value = parseJson(text);
   } catch (error) {
     throw badFile(`不是合法的 JSON：${error.message}`);
   }

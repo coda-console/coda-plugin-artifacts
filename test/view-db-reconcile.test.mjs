@@ -355,7 +355,7 @@ test('对账时模块回答 not_found：外壳收到 gone（和事件流收到�
   assert.ok(await reached(() => reported.some((event) => event.type === 'gone')), '对账收到 not_found 后没有交 gone');
   const gone = reported.find((event) => event.type === 'gone');
   assert.equal(gone.error.code, 'not_found');
-  assert.match(db.sync.gone, /没有这个文件编号/);
+  assert.match(db.sync.gone.message, /没有这个文件编号/);
   assert.ok(reported.some((event) => event.type === 'connection' && !event.connected), '没有报断开');
   const requests = net.eventRequests;
   await sleep(700); // 只用来确认没有多余的事：比前两档重连退避都长，事件流不再重连
