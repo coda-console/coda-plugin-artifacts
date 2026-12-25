@@ -642,6 +642,59 @@ test('自己新建、没等到回答就又删掉的，页面没了、模块也�
   }
 });
 
+test('标签末尾打了空格、没等到回答就又删掉箭头：写出时去掉了空格，补交照样删；助手改过它的颜色、页面没听说的就不删，说对不上', { timeout: 20_000 }, async (t) => {
+  for (const [restarted, changed] of [[false, false], [true, false], [true, true]]) {
+    const d = await desk(t);
+    const page = await d.open();
+    d.net.mute = new Promise((resolve) => { d.net.unmute = resolve; });
+    if (changed) await d.agent('e6', { color: 'purple' });
+    d.net.deaf = true;
+    page.type('e6', { label: '标签 ' });
+    page.live.flush();
+    await waitFor(async () => (await d.now('e6')).label === '标签', '标签写进去');
+    d.net.down = true;
+    page.remove('e6');
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    page.die();
+    d.net.unmute();
+    Object.assign(d.net, { mute: null, deaf: false, down: false });
+    if (restarted) {
+      await d.restart();
+      await d.agent('e3', { text: '别处' });
+    }
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now('e6'))?.color ?? null, next.told[0].stuck?.stuck.count ?? 0], changed ? ['purple', 1] : [null, 0], `重启过 ${restarted}，助手改过 ${changed}`);
+  }
+});
+
+test('表格原来没涂过色，自己涂的一格没等到回答：旁边那格助手涂了、页面没听说，补交不盖掉它，说对不上', { timeout: 20_000 }, async (t) => {
+  for (const restarted of [false, true]) {
+    const d = await desk(t);
+    await d.agent('e10', { fills: null });
+    const page = await d.open();
+    d.net.mute = new Promise((resolve) => { d.net.unmute = resolve; });
+    await d.agent('e10', { fills: { r2: { c1: 'green' } } });
+    d.net.deaf = true;
+    page.type('e10', { fills: { r2: { c2: 'pink' } } });
+    page.live.flush();
+    await waitFor(async () => (await d.now('e10')).fills.r2.c2 === 'pink', '第一格写进去');
+    d.net.down = true;
+    page.type('e10', { fills: { r2: { c1: 'blue', c2: 'pink' } } });
+    page.leave();
+    await waitFor(() => d.client.entries()[0]?.steps.length === 2, '两步都留下了底');
+    page.die();
+    d.net.unmute();
+    Object.assign(d.net, { mute: null, deaf: false, down: false });
+    if (restarted) await d.restart();
+    await d.agent('e3', { text: '别处' });
+    const next = await d.open();
+    await recovered(next);
+    assert.deepEqual([(await d.now('e10')).fills.r2, next.told[0].stuck?.stuck.count], [{ c1: 'green', c2: 'pink' }, 1], `重启过 ${restarted}`);
+  }
+});
+
 /** 「人一」写进去了、「人二」留着底。模块重启过的，编号要从版本记录里认；没重启的认内存里的回执。 */
 async function halfway(t, { restarted = true } = {}) {
   const d = await desk(t);

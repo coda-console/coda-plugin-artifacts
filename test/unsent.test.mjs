@@ -154,8 +154,8 @@ test('一处改动和现在比：还是改之前的样子才写，已经是改�
 test('自己写进去以后没人再动过，才接着往上写：回执要和快照对得上，内容变了、版本变了都照平常比', () => {
   const key = 'elements/a';
   const write = (text) => ({ op: 'update', path: key, patch: { text } });
-  // 第一笔落了地，第二笔留着底；第二笔记的「改之前」对不上现在的，只有「没人再动过」时才写。
-  const entry = { steps: [{ key, after: 0, write: write('2'), was: marksOf(write('2'), { text: '1' }) }, { key, after: 1, write: write('4'), was: marksOf(write('4'), { text: '别的' }) }] };
+  // 第一笔落了地、写出时去掉了末尾的空格，第二笔留着底；第二笔记的「改之前」是页面上的原话，只有「没人再动过」时才对得上。
+  const entry = { steps: [{ key, after: 0, write: write('2 '), was: marksOf(write('2 '), { text: '1' }) }, { key, after: 1, write: write('4'), was: marksOf(write('4'), { text: '2 ' }) }] };
   const run = (receipt, { version = 8, sha256 = 'two' } = {}) => plan(entry, { version, documents: [{ path: key, sha256, data: { text: '2' } }] }, (step) => (step.after === 0 ? { hashes: { [key]: 'two' }, ...receipt } : null)).writes.length;
   const recorded = { recorded: true, version: 8, current: 8 };
   assert.equal(run(recorded), 1);
@@ -169,25 +169,139 @@ test('自己写进去以后没人再动过，才接着往上写：回执要和�
 test('没人再动过只算自己写的那几处：别的字段、整个换、删除照旧和留底时比；新建、整个换的才算整份', () => {
   const key = 'elements/a';
   const was = { text: '原来的', color: 'red', box: { w: 1, h: 1 } };
-  const now = { text: '助手改的', color: 'yellow', box: { w: 2, h: 9 } };
   const update = (patch) => ({ op: 'update', path: key, patch });
   const set = { op: 'set', path: key, data: { text: '人写的' } };
   const gone = { op: 'delete', path: key };
-  // 头一笔写进去了，之后没人动过；第二笔留着底，记的「改之前」是助手改之前的样子。
-  const run = (first, second) => {
-    const entry = { steps: [{ key, after: 0, write: first, was: marksOf(first, was) }, { key, after: 1, write: second, was: marksOf(second, { ...was, color: '规整前的' }) }] };
+  // 头一笔写进去了，之后没人动过；第二笔留着底。`others`：头一笔落地之前助手改的，页面没听说。
+  const run = (first, second, others = {}) => {
+    const seen = applied(first, was);
+    const now = { ...applied(first, { ...was, ...others }), ...(first.op === 'set' ? { size: '补上的' } : {}) };
+    if (now.color) now.color = now.color.trim();
+    const entry = { steps: [{ key, after: 0, write: first, was: marksOf(first, was) }, { key, after: 1, write: second, was: marksOf(second, seen) }] };
     const result = plan(entry, { version: 8, documents: [{ path: key, sha256: 'now', data: now }] }, (step) => (step.after === 0 ? { version: 8, hashes: { [key]: 'now' } } : null));
     return result.writes.length === 1 ? '写' : result.clashed.length === 1 ? '留' : '没有';
   };
-  const color = update({ color: 'yellow' });
-  assert.equal(run(color, update({ color: 'blue' })), '写', '同一处接着写');
-  assert.equal(run(color, update({ text: '人写的' })), '留');
-  assert.equal(run(color, update({ color: 'blue', text: '人写的' })), '留', '有一处不是自己的就都留着');
-  assert.equal(run(color, set), '留');
-  assert.equal(run(color, gone), '留');
-  assert.equal(run(update({ box: { w: 2 } }), update({ box: { w: 3 } })), '写');
-  assert.equal(run(update({ box: { w: 2 } }), update({ box: { h: 3 } })), '留', '里面一层也分开算');
-  for (const second of [update({ text: '人写的' }), set, gone]) assert.equal(run({ op: 'set', path: key, data: now }, second), '写', '头一笔是整份的');
+  const color = update({ color: 'yellow ' });
+  const theirs = { text: '助手改的' };
+  assert.equal(run(color, update({ color: 'blue' }), theirs), '写', '同一处接着写');
+  assert.equal(run(color, update({ text: '人写的' }), theirs), '留');
+  assert.equal(run(color, update({ color: 'blue', text: '人写的' }), theirs), '留', '有一处不是自己的就都留着');
+  for (const second of [set, gone]) {
+    assert.equal(run(color, second, theirs), '留', `${second.op}：别处被助手改过`);
+    assert.equal(run(color, second), '写', `${second.op}：没人改过，只是写出时规整了`);
+  }
+  assert.equal(run(update({ box: { w: 2 } }), update({ box: { w: 3 } }), { box: { w: 1, h: 9 } }), '写');
+  assert.equal(run(update({ box: { w: 2 } }), update({ box: { h: 3 } }), { box: { w: 1, h: 9 } }), '留', '里面一层也分开算');
+  for (const second of [update({ text: '又写的' }), { ...set, data: { text: '换掉' } }, gone]) assert.equal(run({ op: 'set', path: key, data: { text: '新建的' } }, second), '写', '头一笔是整份的');
+});
+
+test('原来没有的那一层里，自己只写了一格：旁边那格是助手涂的，就不当成自己的', () => {
+  const key = 'elements/t';
+  const paint = (cell, color) => ({ op: 'update', path: key, patch: { fills: { r2: { [cell]: color } } } });
+  const [first, second] = [paint('c1', 'pink'), paint('c2', 'blue')];
+  const table = { type: 'table' };
+  const entry = { steps: [{ key, after: 0, write: first, was: marksOf(first, table) }, { key, after: 1, write: second, was: marksOf(second, applied(first, table)) }] };
+  const run = (fills, receipt) => plan(entry, { version: 9, documents: [{ path: key, sha256: 'now', data: { type: 'table', fills } }] }, (step) => (step.after === 0 ? receipt : null));
+  for (const receipt of [{ version: 8, hashes: { [key]: 'now' } }, { recorded: true, version: 8, current: 9, hashes: { [key]: 'now' }, wrote: { [key]: 'now' } }]) {
+    const theirs = run({ r2: { c1: 'pink', c2: 'green' } }, receipt);
+    assert.deepEqual([theirs.writes, theirs.clashed.length], [[], 1]);
+    assert.equal(run({ r2: { c1: 'pink' } }, receipt).writes.length, 1, '没人涂过的照样补上');
+  }
+});
+
+// 一个会规整的小模块：标签去掉首尾空格，坐标有上限，新建的补一个默认字段。人写、助手写、别处有人写随便排，写的几批依次落地、随时断开。
+test('随机：补交不盖掉页面没听说过的改动；没有这种改动时一处不少地补上，也不误报', () => {
+  const key = 'elements/a';
+  const seen = { clashed: 0, written: 0, apart: 0 };
+  const tidy = (data) => (data === undefined ? undefined : { size: '默认', ...data, ...(data.label === undefined ? {} : { label: data.label.trim() }), ...(data.x === undefined ? {} : { x: Math.min(data.x, 100) }) });
+  const spots = { label: (n) => ({ label: `字${n} ` }), x: (n) => ({ x: n % 3 === 0 ? 900 + n : n }), one: (n) => ({ fills: { r: { a: `色${n}` } } }), two: (n) => ({ fills: { r: { b: `色${n}` } } }), color: (n) => ({ color: `漆${n}` }) };
+  for (let seed = 1; seed <= 6000; seed += 1) {
+    const { int, pick } = random(seed);
+    let n = 0;
+    let [version, module] = [1, tidy({ type: 'arrow', label: '原', ...(int(2) === 0 ? { fills: { r: { a: '底' } } } : {}) })];
+    let heard = module; // 页面听说的最近一份
+    let unheard = false; // 页面最后一次听说之后，助手动过这个元素
+    let deaf = false; // 已经听不到了
+    const steps = [];
+    const receipts = [];
+    const versions = []; // 每一批落地之后模块写出的样子
+    let [settled, gap] = [true, false]; // settled：头一批落地之后助手没再动过它；gap：两批落地之间别处有人写过
+    let elsewhere = false;
+    const local = () => steps.reduce((data, step) => applied(step.write, data), heard);
+    const land = () => {
+      const step = steps[receipts.length];
+      if (!step || (step.write.op === 'update' && module === undefined)) return;
+      if (receipts.length > 0 && elsewhere) gap = true;
+      elsewhere = false;
+      module = tidy(applied(step.write, module));
+      version += 1;
+      versions.push(module);
+      receipts.push(version);
+    };
+    const agent = () => {
+      module = module === undefined ? undefined : int(6) === 0 ? undefined : tidy(applied({ op: 'update', patch: spots[pick(Object.keys(spots))](1000 + (n += 1)) }, module));
+      version += 1;
+      elsewhere = true;
+      if (receipts.length > 0) settled = false;
+      if (!deaf && receipts.length === 0 && int(2) === 0) heard = module; // 有落了地的之后就算断开了：回执没等到，事件也没到
+      else unheard = true;
+    };
+    for (let acts = 3 + int(6); acts > 0; acts -= 1) {
+      const what = int(7);
+      if (what < 3) {
+        const base = local();
+        const write = base === undefined ? { op: 'set', path: key, data: { type: 'arrow', ...spots.label((n += 1)), ...spots.x(n) } }
+          : int(4) === 0 ? { op: 'delete', path: key } : { op: 'update', path: key, patch: spots[pick(Object.keys(spots))]((n += 1)) };
+        steps.push({ key, after: steps.length, write, was: marksOf(write, base) });
+        deaf = true; // 有没确认的写了：之后助手改的都算没听说，免得要模仿引擎怎么叠
+      } else if (what < 5) land();
+      else if (what === 5) agent();
+      else {
+        version += 1;
+        elsewhere = true;
+      }
+    }
+    if (steps.length === receipts.length) continue;
+    const restarted = int(2) === 0;
+    const landed = (step) => {
+      const at = steps.indexOf(step);
+      if (at >= receipts.length) return null;
+      const [now, then] = [digest(module), digest(versions[at])];
+      return restarted ? { recorded: true, version: receipts[at], current: version, hashes: { [key]: now }, wrote: { [key]: then } } : { version: receipts[at], hashes: { [key]: then } };
+    };
+    const documents = module === undefined ? [] : [{ path: key, sha256: digest(module), data: module }];
+    const { writes, clashed } = plan({ steps }, { version, documents }, landed);
+    const after = tidy(writes.reduce((data, write) => applied(write, data), module));
+    const wanted = tidy(local());
+    const which = `种子 ${seed}`;
+    if (!unheard && (!gap || receipts.length < 2)) {
+      assert.deepEqual([clashed.length, after], [0, wanted], which);
+      seen.written += 1;
+    } else if (clashed.length > 0) {
+      assert.deepEqual(after, module, `${which}：说了对不上就一处都不写`);
+      seen.clashed += 1;
+    } else if (settled || unheard) {
+      // 没说对不上：写到的每一处，现在的样子都得是页面看到过的（或本来就和要写的一样）。
+      let page = heard;
+      for (const step of steps) {
+        if (landed(step)) {
+          page = applied(step.write, page);
+          continue;
+        }
+        const whole = step.write.op !== 'update';
+        const spotsOf = whole ? [[]] : marksOf(step.write, page).map(([keys]) => keys);
+        const value = (data, keys) => keys.reduce((one, part) => one?.[part], data);
+        for (const keys of spotsOf) {
+          const now = digest(value(module, keys));
+          const fine = [digest(value(page, keys)), digest(value(tidy(page), keys)), digest(value(tidy(applied(step.write, page)), keys)), digest(value(applied(step.write, page), keys))];
+          if (steps.findIndex((one) => !landed(one)) === steps.indexOf(step)) assert.ok(fine.includes(now), `${which}：盖掉了页面没听说过的 ${keys.join('.') || '整个元素'}`);
+        }
+        page = applied(step.write, page);
+      }
+      seen.apart += 1;
+    }
+  }
+  assert.ok(Object.values(seen).every((count) => count > 100), JSON.stringify(seen));
 });
 
 test('补上了在名字旁说一句、几秒就收；外壳自己有话时让给它；界面没好之前的话留到好了再说', async () => {
