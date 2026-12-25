@@ -40,7 +40,8 @@ export interface SayPlace { x: number; y: number }
 
 /**
  * 那一小句贴着 `box` 摆：先试 `tail`（文档里那一段末尾空着的地方），再依次上、下、右、左（`below`：先下），头一个谁都不压的就是它；
- * 都压着就挑压得最少的。`avoid` 是不许压的（贴身条、卡片、四角、正打字的那一行），`others` 是指着的别的几处，压住它们没那么要紧。
+ * 四边都有东西就往外挪过它，挪得最少的那边；还是都压着就挑压得最少的。`avoid` 是不许压的（贴身条、卡片、四角、正打字的那一行），
+ * `others` 是指着的别的几处，压住它们没那么要紧。
  */
 export function sayAt(o: { box: Rect; size: Size; clear: Rect; avoid: readonly Rect[]; others: readonly Rect[]; tail?: SayPlace | null; below?: boolean }): SayPlace {
   const { box, size, clear, avoid, others, tail, below } = o;
@@ -48,29 +49,47 @@ export function sayAt(o: { box: Rect; size: Size; clear: Rect; avoid: readonly R
   const [top, bottom] = [clear.y + EDGE, clear.y + clear.h - EDGE - size.h];
   const x = clamp(box.x - RING_GAP, left, right);
   const y = clamp(box.y + box.h / 2 - size.h / 2, top, bottom);
-  const [over, under]: SayPlace[] = [{ x, y: box.y - SAY_GAP - size.h }, { x, y: box.y + box.h + SAY_GAP }];
-  const wanted: SayPlace[] = [
-    ...(tail ? [tail] : []),
+  const hits = (place: SayPlace): Rect | undefined => avoid.find((one) => overlap({ ...place, ...size }, one) > 0);
+  /** 往 `side` 那边挪过挡着的。 */
+  const past = (side: Side, from: SayPlace): { place: SayPlace; by: number } => {
+    let place = from;
+    for (let n = 0, hit = hits(place); hit && n < avoid.length; n += 1, hit = hits(place)) {
+      place = {
+        up: { x: place.x, y: hit.y - size.h - 4 },
+        down: { x: place.x, y: hit.y + hit.h + 4 },
+        left: { x: hit.x - size.w - 4, y: place.y },
+        right: { x: hit.x + hit.w + 4, y: place.y },
+      }[side];
+    }
+    return { place, by: Math.abs(place.x - from.x) + Math.abs(place.y - from.y) };
+  };
+  const [over, under]: [Side, SayPlace][] = [['up', { x, y: box.y - SAY_GAP - size.h }], ['down', { x, y: box.y + box.h + SAY_GAP }]];
+  const sides: [Side, SayPlace][] = [
     ...(below ? [under, over] : [over, under]),
-    { x: box.x + box.w + SAY_GAP, y },
-    { x: box.x - SAY_GAP - size.w, y },
-    // 大得四边都在外面：压在它自己露着的那一块的上头。
-    { x, y: clamp(box.y + SAY_GAP, top, bottom) },
+    ['right', { x: box.x + box.w + SAY_GAP, y }],
+    ['left', { x: box.x - SAY_GAP - size.w, y }],
   ];
-  const cost = (place: SayPlace, n: number): number => {
+  const wanted: { place: SayPlace; by: number }[] = [
+    ...(tail ? [{ place: tail, by: 0 }] : []),
+    ...sides.map(([, place]) => ({ place, by: 0 })),
+    // 大得四边都在外面：压在它自己露着的那一块的上头。
+    { place: { x, y: clamp(box.y + SAY_GAP, top, bottom) }, by: 0 },
+    ...sides.map(([side, place]) => past(side, place)).filter(({ by }) => by > 0),
+  ];
+  const cost = ({ place, by }: { place: SayPlace; by: number }, n: number): number => {
     const mine = { ...place, ...size };
     const outside = size.w * size.h - overlap(mine, clear);
     const hit = avoid.reduce((sum, one) => sum + overlap(mine, one), 0);
     const soft = others.reduce((sum, one) => sum + overlap(mine, one), 0);
-    return outside * 4 + hit * 2 + soft + (place === tail ? 0 : overlap(mine, box)) + n / 100;
+    return outside * 4 + hit * 4 + soft + (place === tail ? 0 : overlap(mine, box)) + by + n / 100;
   };
   let best = wanted[0]!;
   let least = Infinity;
-  wanted.forEach((place, n) => {
-    const now = cost(place, n);
-    if (now < least) [best, least] = [place, now];
+  wanted.forEach((one, n) => {
+    const now = cost(one, n);
+    if (now < least) [best, least] = [one, now];
   });
-  return { x: clamp(best.x, left, right), y: clamp(best.y, top, bottom) };
+  return { x: clamp(best.place.x, left, right), y: clamp(best.place.y, top, bottom) };
 }
 
 /** 停在 `side` 那一边的那一条：尽量对着 `at`（那一处的中间），被别的占着就沿着边往两头挪，找最近的空处；一处空的都没有就停在对着的地方。 */

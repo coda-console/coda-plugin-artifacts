@@ -2,6 +2,7 @@
 // 指着的取来和收掉、旧版模块没有这几条路由时照旧能用。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
 import { baselineEnv } from './support/baseline.mjs';
@@ -75,9 +76,9 @@ test('停手才报，一直在动时最多两秒一次，没变不报；多久�
     await sleep(40);
   }
   assert.equal(one.reports().length, 1, '一直在动：两秒那一次');
-  await waitFor(() => one.reports().length === 2);
-  const [{ seeing, selected }] = await open(env);
-  assert.deepEqual([seeing.x, selected.ids], [x, ['e3']]);
+  // 停手那一次：请求发出去了还要等模块收下。
+  await waitFor(async () => (await open(env))[0].seeing.x === x);
+  assert.deepEqual([one.reports().length, (await open(env))[0].selected.ids], [2, ['e3']]);
   for (let i = 0; i < 5; i += 1) sight.moved();
   await sleep(500);
   assert.equal(one.reports().length, 2);
@@ -107,6 +108,24 @@ test('页面没有焦点时的「没选」不算：问到的还是刚才选的�
   one.document.focused = true;
   one.fire('focus');
   await waitFor(async () => (await open(env))[0].selected === undefined);
+});
+
+test('失焦时选中的变少了也不算：选着元素里的几个字，只剩整张时还是那几个字；换成别的照样换', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  const { text } = (await env.buffer.snapshot(env.id)).documents.find((doc) => doc.path === 'elements/e4').data;
+  const words = { ids: ['e4'], part: 'text', text: makeAnchor(text, 0, 2) };
+  let selected = words;
+  const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected }));
+  await waitFor(async () => (await open(env))[0]?.selected?.quote === text.slice(0, 2));
+  one.document.focused = false;
+  selected = { ids: ['e4'] };
+  sight.moved();
+  await sleep(500);
+  assert.equal((await open(env))[0].selected.quote, text.slice(0, 2));
+  selected = { ids: ['e8'] };
+  sight.moved();
+  await waitFor(async () => (await open(env))[0].selected.ids.join() === 'e8');
 });
 
 test('断线再连上：重报一次，不算动过；断着的时候标 away；关掉当场没', async (t) => {

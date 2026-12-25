@@ -76,9 +76,9 @@ function clearOf(frame: HTMLElement): Rect {
 
 /** 批注气泡画在这几层的影子树里。 */
 const CARDS = '[data-comment-layer], [data-comments-layer], [data-md-cards]';
-/** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注气泡。 */
+/** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注的气泡、标记。 */
 const floats = (): Rect[] =>
-  [...document.querySelectorAll('.ca-chrome > :not(style)'), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card]') ?? [])])]
+  [...document.querySelectorAll('.ca-chrome > :not(style)'), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card], [data-comment-pin]') ?? [])])]
     .map(rectOf).filter(({ w, h }) => w > 1 && h > 1);
 
 export function createPointed(focus: FocusCapability, surface: PointSurface): Pointed {

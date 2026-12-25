@@ -1,7 +1,7 @@
 // focus 能力（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块，助手在画面上指着的几处取来给编辑器画。路由见 docs/module-api.md 第 16 节。
 // 和格式无关，每个编辑器都用这一份；编辑器只交一个「现在看着哪」的函数（watch），动了叫一声，多久报一次、什么算没变都在这里定：
 // - 停手 REST_MS 报；一直在动时最多 LIMIT_MS 一次；和上次报的一样就不报，没有心跳。
-// - 页面没有焦点时的「没选」不算：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
+// - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
 // 报的一次只有一个在路上，路上时又变了，等它回来只报最新的。报不上不打扰人，连上时再报。
@@ -42,11 +42,13 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
   const visible = () => shown && page?.visibilityState !== 'hidden';
 
+  /** `now` 说的全在 `was` 里：没有比它多出什么。 */
+  const within = (now, was) => Boolean(was) && Object.entries(now ?? {}).every(([key, value]) => JSON.stringify(value) === JSON.stringify(was[key]));
   const sample = () => {
     const now = look?.() ?? null;
     if (!now) return;
     const { seeing = null, selected = null, old = null, trying = null } = now;
-    const next = { seeing, selected: selected === null && last?.selected && page?.hasFocus?.() === false ? last.selected : selected, old, trying };
+    const next = { seeing, selected: page?.hasFocus?.() === false && within(selected, last?.selected) ? last.selected : selected, old, trying };
     if (JSON.stringify(next) === JSON.stringify(last)) return;
     last = next;
     changedAt = performance.now();
