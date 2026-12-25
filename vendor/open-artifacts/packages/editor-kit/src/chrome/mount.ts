@@ -25,8 +25,6 @@ const TAP_MS = 350;
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
 const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
-/** 底边末尾「收起」那一段多宽：分隔线连两边的空 9，按钮 28。 */
-const END = 37;
 const TUCK_KEYS = '⌘\\';
 /** 点在这些上面不算点空白。 */
 const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]';
@@ -98,8 +96,8 @@ export const mountChrome: MountChrome = (options) => {
   const noticeBox = make('cc-float cc-chip cc-notice');
   const noticeText = el(doc, 'span', 'cc-text');
   noticeBox.append(noticeText);
-  // 收起（只有 Mac）：底边末尾那一颗，收着时底边正中那条细条，和收着时来了新东西说的那一句。都不算一层，不带 data-opens。
-  const tuckButton = button(doc, 'cc-b cc-tuck');
+  // 收起：底边末尾写着字的一颗（iPhone 上接在右下那一颗后面）；Mac 收着时底边正中那条细条，和来了新东西说的那一句。都不算一层，不带 data-opens。
+  const tuckButton = button(doc, 'cc-b cc-t cc-tuck');
   tuckButton.setAttribute('data-id', 'tuck');
   const tuckEnd = el(doc, 'span', 'cc-end');
   tuckEnd.append(el(doc, 'span', 'cc-end-sep'), tuckButton);
@@ -108,13 +106,11 @@ export const mountChrome: MountChrome = (options) => {
   strip.setAttribute('aria-label', '展开');
   const stripDot = el(doc, 'i', 'cc-strip-dot');
   const stripSays = el(doc, 'span', 'cc-strip-pill');
-  const stripIcon = el(doc, 'span', 'cc-strip-icon');
-  face(stripIcon, 'chev-up', null);
   const stripWords = el(doc, 'span');
   stripWords.textContent = '展开';
   const stripKey = el(doc, 'kbd');
   stripKey.textContent = TUCK_KEYS;
-  stripSays.append(stripIcon, stripWords, stripKey);
+  stripSays.append(stripWords, stripKey);
   strip.append(el(doc, 'i', 'cc-strip-line'), stripDot, stripSays);
   const newsButton = button(doc, 'cc-news');
   newsButton.setAttribute('data-id', 'news');
@@ -143,6 +139,9 @@ export const mountChrome: MountChrome = (options) => {
   let notice: { text: string; act?: Act } | null = null;
   // iPhone 上不收起，记着的既不读也不写。
   let tucking = tuckState(!touch && options.tucked?.get() === true);
+  /** iPhone：这回藏着是按了「收起」。网页正在指的看 `state.tucked` 把指放下。 */
+  let pressedAway = false;
+  let toldHow = false;
   /** 鼠标停在外框的东西上：网页这时不自己让开。 */
   let pointerOn = false;
   /** 收起来以后和它比：多出来的才是新的。 */
@@ -172,7 +171,7 @@ export const mountChrome: MountChrome = (options) => {
   const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press' | 'news', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
-    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden, tucked: isTucked(tucking),
+    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden, tucked: touch ? pressedAway && finger.hidden : isTucked(tucking),
   }));
   const layoutState = watched<Layout>(() => layout);
 
@@ -462,7 +461,9 @@ export const mountChrome: MountChrome = (options) => {
         bar.dataset.mode = mode;
       }
       // 末尾「收起」那一段的地方先留好：放不下时多收一样工具。
-      const available = root.clientWidth - contentTaken().right - 16 - 14 - (!touch && mode === 'bar' ? END : 0);
+      const ends = !touch && mode === 'bar';
+      if (ends && !bar.contains(tuckEnd)) bar.append(tuckEnd);
+      const available = root.clientWidth - contentTaken().right - 16 - 14 - (ends ? tuckEnd.offsetWidth : 0);
       if (mode === 'review') drawReview(available);
       else {
         bar.classList.remove('cc-tight');
@@ -473,10 +474,10 @@ export const mountChrome: MountChrome = (options) => {
         if (mode === 'phone') nodes.at(-1)!.classList.add('cc-solid');
       }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
-    // 重画一条会连末尾那一段一起清掉，放回最后；看旧版本那一条没有它。
+    // 重画一条会连末尾那一段一起清掉，放回最后；看旧版本、拿着笔那两条没有它。
     if (!touch && mode === 'bar') {
       if (bar.lastElementChild !== tuckEnd) bar.append(tuckEnd);
-    } else tuckEnd.remove();
+    } else if (mode !== 'plus') tuckEnd.remove();
 
     if (mode === 'plus') {
       const b = bottom!.phone;
@@ -491,6 +492,9 @@ export const mountChrome: MountChrome = (options) => {
         node.setAttribute('data-opens', 'add');
         node.setAttribute('aria-expanded', String(state.layer === 'add'));
       }
+      // ＋ 那一层开着时那颗自己就是收层的叉，不再并排摆一个「收起」。
+      if (state.layer === 'add') tuckEnd.remove();
+      else if (plus.lastElementChild !== tuckEnd) plus.append(tuckEnd);
     } else if (plusDrawn.signature) clear(plus, plusDrawn);
   }
 
@@ -524,17 +528,16 @@ export const mountChrome: MountChrome = (options) => {
     bar.classList.toggle('cc-tucked', view.bar);
   }
 
-  /** 细条、末尾那一颗、收着时那一句。要在几块都画好以后。 */
+  /** 末尾那一颗的字，Mac 的细条和收着时那一句。要在几块都画好以后。 */
   function drawTuck(): void {
+    // 底下那一条收着时还在（拿着笔）：末尾那一颗反过来，给鼠标一条回来的路。
+    const word = !touch && isTucked(tucking) ? '展开' : '收起';
+    if (tuckButton.textContent !== word) tuckButton.textContent = word;
     if (touch) return;
+    tuckButton.setAttribute('title', `${word} ${TUCK_KEYS}`);
     drawTucked();
     const view = tuckNow();
     const off = isTucked(tucking);
-    // 底下那一条还在（拿着笔）时，末尾那一颗反过来，给鼠标一条回来的路。
-    face(tuckButton, off ? 'chev-up' : 'chev-down', null);
-    const word = off ? '展开' : '收起';
-    tuckButton.setAttribute('aria-label', word);
-    tuckButton.setAttribute('title', `${word} ${TUCK_KEYS}`);
     if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
@@ -583,6 +586,16 @@ export const mountChrome: MountChrome = (options) => {
     }
     render();
     if (keys) (strip.hidden ? tuckButton : strip).focus();
+  }
+
+  /** iPhone 按「收起」：和划一下是同一个藏着的状态，点空处一起出来。这台设备头一次按，说一句怎么回来。 */
+  function hide(): void {
+    pressedAway = true;
+    if (state.layer !== null) apply({ type: 'drop-layer' });
+    feed({ type: 'swiped', t: now() });
+    render();
+    if (options.tucked?.hint?.() ?? !toldHow) chrome.hint('点空白处就回来');
+    toldHow = true;
   }
 
   /** 收着时那一句点下去：整套回来，并打开它说的那一块。 */
@@ -1149,6 +1162,7 @@ export const mountChrome: MountChrome = (options) => {
     win.clearTimeout(timers.swipe);
     if (finger.back !== null) timers.swipe = win.setTimeout(() => feed({ type: 'tick', t: now() }), Math.max(0, finger.back - now()) + 1);
     if (before === finger.hidden) return;
+    if (!finger.hidden) pressedAway = false;
     root.classList.toggle('cc-away', finger.hidden);
     chromeState.emit();
   }
@@ -1215,7 +1229,8 @@ export const mountChrome: MountChrome = (options) => {
     }, passive);
   }
 
-  if (!touch) {
+  if (touch) listen(tuckButton, 'click', () => hide());
+  else {
     // 键盘按的没有点击次数。
     listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: isTucked(tucking) ? 'restore' : 'collapse' }, event.detail === 0));
     listen(strip, 'click', (event: MouseEvent) => fold({ type: 'restore' }, event.detail === 0));

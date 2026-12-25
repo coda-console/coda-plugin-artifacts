@@ -14,7 +14,8 @@
       "checkout": "<WORKSPACE>",
       "path": "board.board.json",
       "hash": "f9501815c24fb26fc5095490201f3ad8fe0e9d6d07823e08f3308bb7e600e58b",
-      "tucked": {}
+      "tucked": false,
+      "tuckHint": true
     }
   },
   "open.errors": {

@@ -37,7 +37,7 @@ files/<文件编号>/
   deliveries.jsonl 投递记录，一行一次（第 10 节）
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
-tucked.json        人有没有把外框整套收起 { v: 1, <格式>: true }（只有 Mac 能收）。没有或坏了当没收着
+tucked.json        人有没有把外框整套收起 { v: 1, <格式>: true, hinted? }（只有 Mac 记着；`hinted`：iPhone 上「点空白处就回来」说过了）。没有或坏了当没收着
 cards.json         白板里网页卡片的起跑记录 { v: 1, runs, stuck }（第 9 节「网页卡片起跑」）。没有或坏了都当没有记录，可以删掉
 last/<散列>.json   每个会话上次打开的文件（只记一个，不分格式）{ session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（首页「连接和诊断」手动存的；启动有一步过了上限或出错时自动存的，换文件慢了或失败了也记，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
@@ -83,13 +83,13 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 请求：`{ session, path, format? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径。`format` 是要打开的格式（`board`、`markdown`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
 
-回答：`{ id, project, checkout, path, hash }`，与 `meta.json` 相同；另有 `tucked`：这种格式的外框收着没有（见下面 `POST /tucked`）。
+回答：`{ id, project, checkout, path, hash }`，与 `meta.json` 相同；另有 `tucked`：这种格式的外框收着没有；`tuckHint`：「点空白处就回来」还没说过（见下面 `POST /tucked`）。
 
 这个调用会登记并载入文件。同一份文件再打开，回答同一个编号。文件已经在内存里时，先用 stat 核对一次磁盘（监听的通知万一丢了，这里补上；指纹没变不读文件，变了按外部改动合并并记一个版本）。视图启动是 `/open` 再 `/snapshot`，所以第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）；`/snapshot` 本身每次请求不核对，连事件流时也核对一次（`connect`，合并出的改动作为 `change` 事件补发）。
 
 ### `POST /tucked`
 
-请求：`{ format, tucked }`。记下人有没有把外框（左上、右上、底边整套）收起（只有 Mac 能收），`tucked` 是 `true` 或 `false`。按格式记，换文件、重开、退出 App 再进都照旧。回答 `{}`。`format` 不认得报 `invalid`。记不上视图不提示，这一页里照用。
+请求：`{ format, tucked }`。记下人有没有把外框（左上、右上、底边整套）收起（只有 Mac 能收），`tucked` 是 `true` 或 `false`。按格式记，换文件、重开、退出 App 再进都照旧。`{ format, hinted: true }`：iPhone 上那句说过了，以后不再说（不分格式）。回答 `{}`。`format` 不认得报 `invalid`。记不上视图不提示，这一页里照用。
 
 ### `GET /files/<编号>/snapshot`
 

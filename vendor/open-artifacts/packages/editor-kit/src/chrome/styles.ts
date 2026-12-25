@@ -95,16 +95,18 @@ export const CHROME_CSS = `
 .cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus:not(.cc-stay), .cc-away .cc-notice { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
 
-/* 收起（只有 Mac）：左上、右上淡出往上让，底边那条缩进正中的细条。只挪画，不让 covered 跟着变。 */
-.ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus { transition: opacity 0.18s, transform 0.18s ease, visibility 0s; }
+/* 收起。Mac：左上、右上淡出往上让，底边那条缩进正中的细条，只挪画，不让 covered 跟着变。iPhone 上按了和划了一样藏（.cc-away）。 */
+.ca-chrome:not(.cc-touch) .cc-tl, .ca-chrome:not(.cc-touch) .cc-tr, .ca-chrome:not(.cc-touch) .cc-bar { transition: opacity 0.18s, transform 0.18s ease, visibility 0s; }
 .ca-chrome .cc-tucked { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 0.18s, transform 0.18s ease, visibility 0s linear 0.18s; }
 .ca-chrome .cc-tl.cc-tucked, .ca-chrome .cc-tr.cc-tucked { transform: translateY(-6px); }
 .ca-chrome .cc-bar { transform-origin: 50% 100%; }
 .ca-chrome .cc-bar.cc-tucked { transform: translate(-50%, 9px) scale(0.3, 0.12); }
 .cc-end { display: flex; align-items: center; flex: none; }
 .cc-end-sep { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--cc-line); }
-.cc-b.cc-tuck { color: var(--cc-dim); }
-@media (hover: hover) { .cc-b.cc-tuck:hover { color: var(--cc-fg); } }
+.cc-b.cc-t.cc-tuck { color: var(--cc-dim); }
+.cc-plus .cc-b.cc-t.cc-tuck { padding: 0 12px; }
+.cc-plus .cc-end-sep { height: 20px; margin: 0; }
+@media (hover: hover) { .cc-b.cc-t.cc-tuck:hover { color: var(--cc-fg); } }
 /* 细条：36×4，离最底 5，自己带一圈对比色；点得到 72×24。鼠标移上去、键盘走到，就地变成「展开」那一颗。 */
 .cc-strip, .cc-news { position: absolute; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); margin: 0; border: 0; color: var(--cc-fg); font: inherit; white-space: nowrap; cursor: pointer; pointer-events: auto; }
 .cc-strip { bottom: calc(var(--cc-under, 0px) + env(safe-area-inset-bottom, 0px)); display: flex; align-items: flex-end; justify-content: center; width: 72px; height: 24px; padding: 0 0 5px; background: none; animation: cc-come 0.18s ease-out; }
@@ -112,7 +114,6 @@ export const CHROME_CSS = `
 .cc-strip-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cc-accent); }
 .cc-strip > .cc-strip-dot { position: absolute; left: calc(50% + 24px); bottom: 4px; box-shadow: 0 0 0 1.5px var(--cc-raised); }
 .cc-strip-pill { position: absolute; bottom: 8px; left: 50%; transform: translate(-50%, 4px) scale(0.94); display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; border-radius: 14px; background: var(--cc-raised); box-shadow: var(--cc-shadow); font-size: 12px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 0.16s, transform 0.16s ease; }
-.cc-strip-icon { display: flex; }
 .cc-strip-pill kbd { margin-left: 2px; color: var(--cc-dim); font: inherit; font-size: 11px; }
 .cc-strip:focus-visible { outline: none; }
 .cc-strip:focus-visible > .cc-strip-line { opacity: 0; transform: scaleX(0.7); }

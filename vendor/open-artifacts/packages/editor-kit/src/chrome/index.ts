@@ -155,7 +155,11 @@ export interface ChromeOptions {
    * 人是不是把左上、右上、底边整套收起了（只有 Mac 能收，iPhone 上不读不写），记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），
    * 人收起、展开时叫 `set`；网页自己让开的不叫。不给就只记在内存里。
    */
-  tucked?: { get(): boolean; set(next: boolean): void };
+  tucked?: {
+    get(): boolean; set(next: boolean): void;
+    /** iPhone 第一次按「收起」时问：这台设备还没说过「点空白处就回来」就回答真，并记下说过了。 */
+    hint?(): boolean;
+  };
 }
 
 
