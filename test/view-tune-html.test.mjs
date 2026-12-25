@@ -5,7 +5,7 @@ import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { CANNOT, IDLE, panelsOn, tuneMarks, webPage } from './support/tune-web.mjs';
+import { CANNOT, IDLE, panelSource, panelsOn, tuneMarks, webPage } from './support/tune-web.mjs';
 
 const PAGE = `<!doctype html>\n<meta charset="utf-8">\n<style>\n  :root { --accent: #3b6cf6; }\n  .card { padding: 20px; color: var(--accent); }\n</style>\n<h1>标题</h1>\n<div class="card">内容</div>\n`;
 const SIZE = {
@@ -305,6 +305,11 @@ test('选中的东西归哪块面板管、角上的小标记：按是不是同�
   assert.deepEqual(panelsOn(page.listed(), pageTools, PAGE, anchorOf('h1')).map((one) => one.id), [third]);
   assert.deepEqual(panelsOn(page.listed(), pageTools, PAGE, anchorOf('style')), []);
   assert.deepEqual(panelsOn(page.listed(), pageTools, PAGE, ''), []);
+  const opened = [];
+  const source = panelSource(() => page.listed(), pageTools, () => page.file(), (id) => opened.push(id));
+  assert.deepEqual([source.of(anchorOf('div')), source.of(anchorOf('h1')), source.of(anchorOf('style')), source.of('')], [onCard[0], third, null, null]);
+  source.open(third);
+  assert.deepEqual(opened, [third]);
   assert.deepEqual(tuneMarks(page.listed(), pageTools, PAGE).map((one) => one.id), order.filter((id) => id === onCard[0] || id === third));
   const panel = page.shelf.open(onCard[0]);
   panel.set('pad', 32);
@@ -313,6 +318,8 @@ test('选中的东西归哪块面板管、角上的小标记：按是不是同�
   await env.onDisk(padded(32));
   await waitFor(() => page.listed().find((one) => one.id === onCard[0]).adopted, '记下采纳');
   assert.deepEqual(tuneMarks(page.listed(), pageTools, page.file()).map((one) => one.id), order.filter((id) => id === onCard[1] || id === third));
+  // 同一样上有两块：问归哪块，没采纳的排在采纳过的前面
+  assert.equal(source.of(anchorOf('div')), onCard[1]);
 });
 
 // 笨办法：画面上该是「现在的文件加上拨过的那几样」；那一份换不了现成画面就是文件现在的样子；看着旧版本就是那一版。

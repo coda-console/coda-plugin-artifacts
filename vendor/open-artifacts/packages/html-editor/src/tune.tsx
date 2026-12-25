@@ -8,24 +8,15 @@ import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
-import { PAGE_WORDS, pagePanels, panelsOn, tuneMarks, type Kept } from './panel.ts';
+import { PAGE_WORDS, pagePanels, panelSource, panelsOn, tuneMarks, type Kept } from './panel.ts';
 import type { Placed, Target } from './page.ts';
 
 /** 每份文件记着各块面板停在哪：换了文件再回来接着调。 */
 const KEPT = new Map<string, Map<string, Kept>>();
-const OPENERS = new WeakMap<Desk, (id: string) => void>();
 
-/** 小滑杆标记：白底圆上两道杆。和批注的标记错开一个身位。 */
+/** 小滑杆标记：白底圆上两道杆。同一样还有批注标记的话，框里自己上下叠开。 */
 const SKIN = `.mark[data-tone="tune"] .dot{display:block;width:20px;height:20px;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.35);
 background:radial-gradient(circle at 8px 7px,#2563eb 2px,transparent 2.5px),radial-gradient(circle at 12px 13px,#2563eb 2px,transparent 2.5px),linear-gradient(#2563eb,#2563eb) 4px 6.5px/12px 1px no-repeat,linear-gradient(#2563eb,#2563eb) 4px 12.5px/12px 1px no-repeat,#fff}`;
-
-/** 归哪一块面板管：锚指着的那样东西有面板就回答怎么打开它（贴着选中的那一条最前面那一颗），没有是 `null`。面板清单变了要重问。 */
-export function panelAt(desk: Desk, anchor: string): (() => void) | null {
-  const shelf = desk.caps.proposals?.shelf();
-  if (!shelf) return null;
-  const [found] = panelsOn(shelf.panels, desk.page.tools, desk.page.file().text, anchor);
-  return found ? () => OPENERS.get(desk)?.(found.id) : null;
-}
 
 export function connectTune(chrome: Chrome, desk: Desk): () => void {
   const host = desk.caps.proposals;
@@ -42,7 +33,9 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
       shelf = host.shelf();
       marks.again();
       places.again();
+      offer();
     }),
+    page.on('file', () => offer()),
   ];
 
   /** 指着的时候总看得见。看旧版本时不摆。 */
@@ -50,7 +43,7 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     draw: (shown: PageShown) => (old.get().n === null && pointing.get().on
       ? tuneMarks(listed(), page.tools, shown.text).map(({ id, at }) => ({ id, at, look: 'mark' as const, tone: 'tune' }))
       : []),
-    press: (id: string) => OPENERS.get(desk)?.(id),
+    press: (id: string) => dock.open(id),
   });
   page.skin('tune', SKIN);
   /** 各块指着的东西现在在哪：小窗别盖着它。 */
@@ -128,7 +121,9 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
   };
 
   const dock = connectTuneDock(chrome, source);
-  OPENERS.set(desk, (id) => dock.open(id));
+  /** 贴着选中的那一条问哪一处归哪块面板管；批注里的小卡片也靠它打开。清单或文件变了换一个对象再交，那边照新的画。 */
+  const offer = (): void => desk.panels.offer(panelSource(listed, page.tools, () => page.file().text, (id) => dock.open(id)));
+  offer();
   /** 换到哪一块、摆法变了：它说的那样东西不在眼前就滚过去（露着的框里不动）。 */
   let shown = '';
   const place = (): void => {
@@ -153,6 +148,6 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     marks.stop();
     places.stop();
     page.skin('tune', '');
-    OPENERS.delete(desk);
+    desk.panels.offer(null);
   };
 }

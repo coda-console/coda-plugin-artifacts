@@ -25,7 +25,7 @@ export interface PageChrome {
 
 export function mountPageChrome(content: HTMLElement): PageChrome {
   const file = fileFacts();
-  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout() });
+  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout(), tuneKeeps: 640 });
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown; desk?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome; // 测试台用
   let stops: (() => void)[] = [];

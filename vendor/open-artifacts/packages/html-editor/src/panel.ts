@@ -25,6 +25,7 @@ import {
   type PanelState,
   type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
+import type { PanelSource } from './desk.ts';
 import type { PageState, PageTools, Proposal, ProposalArtifact, ProposalsCapability, ShelfPanel, TextProposals } from '@openartifactsai/runtime';
 
 const PATH = 'text/body';
@@ -311,6 +312,17 @@ const sameSpot = (a: ReturnType<typeof spotOf>, b: ReturnType<typeof spotOf>): b
 export function panelsOn(panels: readonly ShelfPanel[], tools: Pick<PageTools, 'target'>, text: string, anchor: string): ShelfPanel[] {
   const spot = spotOf(tools, text, anchor);
   return spot ? panels.filter((panel) => sameSpot(spotOf(tools, text, panel.anchor), spot)) : [];
+}
+
+/** 交给 `desk.panels` 的那一份：一处归哪块面板管（没采纳的排在前面），和怎么打开。 */
+export function panelSource(panels: () => readonly ShelfPanel[], tools: Pick<PageTools, 'target'>, text: () => string, open: (id: string) => void): PanelSource {
+  return {
+    of(anchor) {
+      const on = panelsOn(panels(), tools, text(), anchor);
+      return (on.find((panel) => !panel.adopted) ?? on[0])?.id ?? null;
+    },
+    open,
+  };
 }
 
 /** 要画角上小滑杆标记的几处：还没采纳的面板指着的东西，一样东西只画一个（清单里靠前的那块）。 */

@@ -1,5 +1,6 @@
 // 网页的「调整」：开面板、拖着看、采纳、角上的小标记。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
+import { talking } from './html-talking.mjs';
 
 const PANEL = {
   title: '卡片样子',
@@ -11,6 +12,10 @@ const BUTTON = '.ca-chrome .cc-tr [data-id="tune"]';
 
 export function steps(h) {
   const { run, inside, until, DESK } = h;
+  const { pointAt, choose, WORDS, pressMark } = talking(h);
+  const dock = () => run('window.__codaArtifacts.chrome.layout.get().dock');
+  /** 贴身条上的几颗，按先后。 */
+  const bar = () => h.each('.ca-chrome [data-id="panel"], .ca-chrome [data-id="say"]', '(node) => node.dataset.id');
   /** 网页里卡片现在的圆角，px。 */
   const round = () => inside("parseFloat(getComputedStyle(document.querySelector('.card')).borderTopLeftRadius)");
   const panelOpen = () => run(`Boolean(document.querySelector('.ca-chrome [data-block="tune"]')?.getClientRects().length)`);
@@ -46,8 +51,10 @@ export function steps(h) {
         const now = await until('卡片变了', async () => { const px = await round(); return px > 30 && px; });
         assert.equal(await inside('window.mine'), 1, '网页重来过');
         assert.equal(await h.disk(name), text);
-        // 窄到放不下时面板停在下面：用 --size=600x760 跑出那一张。
-        await h.shot(h.width < 640 ? '停下面' : '拖着');
+        // 停右边以后网页不到 640 宽就停下面：面板宽 280。
+        const side = h.width - 280 >= 640 ? 'right' : 'bottom';
+        assert.equal(await dock(), side, '面板停的那一边');
+        await h.shot(side === 'right' ? '拖着停右边' : '拖着停下面');
         await slideTo(0.4);
         await until('接着跟着变', async () => (await round()) === 16);
         return `圆角 16 → ${now} → 16`;
@@ -92,6 +99,29 @@ export function steps(h) {
         const below = (await h.each('.ca-chrome [data-id="marks"]')).length ? 30 : 0;
         await h.press(x, y + below);
         await until('点标记开了那一块', panelOpen);
+      },
+    },
+    {
+      id: 'tune-bar', title: '选中归某块面板管的一样，贴身条最前面是一颗滑杆（面板后到也出得来）；批注里的小卡片也开得了',
+      async run() {
+        const name = await h.open();
+        await pointAt();
+        await choose('#join p', 0, WORDS);
+        await until('条出来了', async () => (await bar()).length > 0 || (await h.each('.ca-chrome button', '(node) => node.innerText')).includes('说一句'));
+        assert.equal((await h.each('.ca-chrome [data-id="panel"]')).length, 0, '没有面板的一样没有滑杆');
+        await h.artifact('propose', { file: name, at: '名额二十个', say: '拖一下看看', ...PANEL });
+        await until('滑杆出来了', async () => (await h.each('.ca-chrome [data-id="panel"]')).length === 1);
+        await h.shot('贴着的条');
+        await h.click('.ca-chrome [data-id="panel"]');
+        await until('开了那一块', panelOpen);
+        await h.click(BUTTON);
+        await until('收起来了', async () => !(await panelOpen()));
+        if ((await run(`${DESK}.pointing.get().on`))) await h.click('.ca-chrome [data-id="point"]');
+        await h.click('.ca-chrome [data-id="marks"]');
+        await pressMark('#join p');
+        await until('批注里有小卡片', async () => (await h.each('[data-comment-panel]')).length === 1);
+        await h.click('[data-comment-panel]');
+        await until('点小卡片开了那一块', panelOpen);
       },
     },
     {

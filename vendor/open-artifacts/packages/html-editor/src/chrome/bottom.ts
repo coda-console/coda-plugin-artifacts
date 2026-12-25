@@ -4,11 +4,6 @@
  */
 import type { Act, Chrome, Groups } from '@openartifactsai/editor-kit/chrome';
 
-/** 外框正在加的一样：有就用。合进来以后删掉。 */
-export interface LaterChrome extends Chrome {
-  notice?(note: { text: string; act?: Act } | null): void;
-}
-
 export interface BottomBar {
   /** `name` 这一路交的，`null` 是没有。 */
   put(name: 'look', groups: Groups | null): void;
