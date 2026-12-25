@@ -313,10 +313,10 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
     return env.mock.invoke(TEXT_KIND, 'write', { file: FILE, edits: [{ old, new: next }] }, 's1');
   };
   const person = (next) => env.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: next } }], { actor: 'person', session: 's2' });
-  /** 另一个窗口采纳：按它取的依据直接提交。 */
-  const commit = async (times, text) => {
+  /** 另一个窗口采纳：按它取的依据直接提交。`given`：控件的取值，只给一个数的是叫 times 的那个控件。 */
+  const commit = async (given, text) => {
     const { version } = await env.buffer.snapshot(id);
-    const answer = await env.svc('POST', `/files/${id}/commit`, { session: 's2', basis: { kind: 'artifact', version }, proposal: made.proposal, operation: `w-${version}`, inputs: { times }, writes: [{ op: 'set', path: 'text/body', data: { text } }] });
+    const answer = await env.svc('POST', `/files/${id}/commit`, { session: 's2', basis: { kind: 'artifact', version }, proposal: made.proposal, operation: `w-${version}`, inputs: typeof given === 'number' ? { times: given } : given, writes: [{ op: 'set', path: 'text/body', data: { text } }] });
     if (answer.status !== 200) throw new Error(`别的窗口没采纳成：${JSON.stringify(answer.body)}`);
   };
   const restart = async () => {

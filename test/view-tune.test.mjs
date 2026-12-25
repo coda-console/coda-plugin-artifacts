@@ -22,8 +22,9 @@ const setup = (t, { content = DOC } = {}) => tunePage(t, { content, compute: COM
 
 /** 动控件、等效果画出来。 */
 async function draw(page, brief) {
+  const drawn = page.draws();
   page.panel.set({ brief });
-  await waitFor(() => page.panel.state().ready, '效果画出来');
+  await waitFor(() => page.draws() > drawn && page.panel.state().ready, '效果画出来');
 }
 /** 动控件、等效果画出来、采纳。 */
 async function adopt(page, brief) {
@@ -185,6 +186,24 @@ for (const [what, changed] of [
     await onDisk(short(changed));
   });
 }
+
+test('画着自己的效果时别的窗口采纳了同一块：拨了一下、新的还没画出来就点采纳，一个字不写；画出来的从采纳前算，再点才写', async (t) => {
+  const { open, stored, onDisk, window: elsewhere } = await setup(t);
+  const page = await open();
+  await draw(page, 0.9);
+  await elsewhere({ brief: 0.6 }, short(DOC));
+  await waitFor(() => page.value() === short(DOC), '别的窗口采纳的到了');
+  // 从这里到点采纳都在同一拍里：这一页按新内容重画过没有都一样，画面上还是 0.9 的那一笔。
+  page.panel.set({ brief: 0 });
+  assert.deepEqual([page.panel.state().ready, page.effect()], [true, shortest(DOC)]);
+  await page.panel.adopt();
+  assert.equal(await stored(), short(DOC), '没经人再看一眼就写了');
+  assert.equal(page.steps(), 0);
+  assert.equal(page.panel.state().news, format.words.stale);
+  await waitFor(() => page.panel.state().ready && page.effect() === DOC, '按新取值画出来');
+  await page.panel.adopt();
+  await onDisk(DOC);
+});
 
 test('提交途中人回到正文打字、提交被拒：效果不再盖上去，面板收起并说没写成', async (t) => {
   const { net, open, person } = await setup(t);
