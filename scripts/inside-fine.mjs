@@ -501,8 +501,9 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
       const target = el === far ? { n: nOf(far), few: [count - 6, words(far, count - 6, 5)] } : { n: nOf(inner), few: [count - 5, words(inner, count - 5, 4)] };
       if (el === far) p.remove(); // 编号抄了一份，两个就认不出是哪个
       scrollTo(0, 0); $('scroller').scrollTop = 0; await wait(60);
-      says.length = 0; tell({ kind: 'reveal', at: target, top: 50, bottom: 200 }); await wait(80); await frames(2);
+      tell({ kind: 'select', at: target }); await frames(3); says.length = 0; tell({ kind: 'reveal', at: target, top: 50, bottom: 200 }); await wait(80); await frames(2);
       const [first] = rows(el, target.few[0], target.few[1].length);
+      const order = says.map((one) => one.kind).filter((kind) => /^(?:where|revealed)$/.test(kind)); if (order[0] !== 'where') fail('说滚好了以前，先说现在在哪', order);
       if (heardOf('revealed')[0]?.ok !== true || !first || first[1] < 50 || first[3] > innerHeight - 200) fail(`滚过去：${el.id || '会滚的一块'}`, says, first, innerHeight);
       if (el === far) { far.remove(); $('wrap').append(p); room.remove(); }
     }

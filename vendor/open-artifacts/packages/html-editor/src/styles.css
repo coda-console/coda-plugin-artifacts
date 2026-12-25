@@ -20,7 +20,10 @@ body { overflow: hidden; background: var(--hp-page); -webkit-text-size-adjust: 1
 #root { position: relative; overflow: hidden; }
 
 /* 没写底色的网页当它是白的：浏览器里就是这样，深色界面里也不变。 */
-.hp-page { position: relative; width: 100%; height: 100%; margin: 0 auto; background: #ffffff; color-scheme: light; }
+.hp-page { position: relative; width: 100%; height: 100%; margin: 0 auto; background: #ffffff; color-scheme: light; transition: transform 0.15s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .hp-page { transition: none; }
+}
 /* 正在指：点下去不是在用网页。边画在网页上面，不占地方，也不接点按。 */
 .hp-page[data-pointing]::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--hp-accent); pointer-events: none; }
 .hp-over { position: absolute; inset: 0; pointer-events: none; }

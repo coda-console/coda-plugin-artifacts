@@ -23,6 +23,7 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
         else if (type === 'move') await mouse('mouseMoved', x, y);
         else if (type === 'key') await page.key(key, meta ? { modifiers: 4 } : {});
         else if (type === 'text') await page.insert(text);
+        else if (type === 'size') await page.call('Emulation.setDeviceMetricsOverride', { width: x, height: y, deviceScaleFactor: 0, mobile: touch }); // 转屏
         else if (type === 'wheel') await mouse('mouseWheel', x, y, { deltaX: 0, deltaY: by });
         else if (type === 'touch') await page.call('Input.dispatchTouchEvent', { type: how, touchPoints: points.map(([px, py], id) => ({ x: px, y: py, id })) }); // 一下一下地来，几根手指都行
         else if (type === 'pan') { // 手指按住往上滑

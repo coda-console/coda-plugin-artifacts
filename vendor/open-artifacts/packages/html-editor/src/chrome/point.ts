@@ -51,7 +51,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
   function seen(): { x: number; y: number; w: number; h: number } | null {
     const { at } = remarks.spot.get();
     if (!at) return null;
-    const around = page.place.getBoundingClientRect();
+    const around = page.box();
     const [left, top] = [Math.max(at.x, around.left), Math.max(at.y, around.top)];
     const [right, bottom] = [Math.min(at.x + at.width, around.right), Math.min(at.y + at.height, around.bottom)];
     return right - left > 0 && bottom - top > 0 ? { x: left, y: top, w: right - left, h: bottom - top } : null;

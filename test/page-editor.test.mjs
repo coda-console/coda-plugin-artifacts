@@ -65,9 +65,10 @@ function world() {
     hand: { set: (name, what) => { hands[name] = what; said.push(name); }, say: (message) => { said.push(message); return true; } },
   };
   const capability = { tools: pageTools, file: () => file, onFile: (listener) => { fileHeard = listener; return () => { fileHeard = null; }; }, attach: (place, on) => { bound = on; return view; } };
-  const place = { dataset: {}, getBoundingClientRect: () => ({ x: 10, y: 20 }) };
+  // 挪是渐渐挪到的：`now` 是画面上这一刻挪了多少。
+  const place = { dataset: {}, style: { transform: '' }, now: 0, getBoundingClientRect: () => ({ left: 10, top: 20 - place.now, right: 110, bottom: 220 - place.now }) };
   const page = openPage(capability, place, '题');
-  return { page, said, hands, says: (message) => bound.heard(message, view.shown()), state: (state) => bound.changed(state), write: (text) => { file = { text, version: file.version + 1 }; fileHeard?.(file); }, listening: () => fileHeard !== null };
+  return { page, place, said, hands, says: (message) => bound.heard(message, view.shown()), state: (state) => bound.changed(state), write: (text) => { file = { text, version: file.version + 1 }; fileHeard?.(file); }, listening: () => fileHeard !== null };
 }
 
 test('几路各放各的标记和位置：合成一句说，一轮里只说一次；说回来的只给自己那一路，换成页面坐标', async () => {
@@ -101,6 +102,31 @@ test('几路各放各的标记和位置：合成一句说，一轮里只说一�
   await tick();
   assert.deepEqual(w.hands.follow({ text: '甲' }).places.map(({ at }) => at.n), [1]);
   assert.deepEqual(w.hands.marks({ text: '甲' }).marks.map(({ at }) => at.n), [5]);
+});
+
+test('整块往上挪：位置照挪完的算，正挪着、正往回挪的时候也是；滚过去时盖住多少照挪了以后的说', (t) => {
+  const w = world();
+  const was = [globalThis.DOMMatrixReadOnly, globalThis.getComputedStyle];
+  globalThis.getComputedStyle = (node) => ({ transform: node.now });
+  globalThis.DOMMatrixReadOnly = class { constructor(now) { this.m42 = -now; } };
+  t.after(() => ([globalThis.DOMMatrixReadOnly, globalThis.getComputedStyle] = was));
+  const selected = [];
+  w.page.on('selected', (rect) => selected.push(rect.y));
+  w.says({ kind: 'where', select: { x: 0, y: 5, width: 1, height: 1 }, places: [] });
+  assert.equal(w.page.lift(60.4), 60);
+  assert.equal(w.place.style.transform, 'translateY(-60px)');
+  for (const now of [0, 25, 60]) {
+    w.place.now = now;
+    assert.deepEqual(w.page.box(), { left: 10, top: -40, right: 110, bottom: 160 }, `画面上挪到 ${now}`);
+    assert.equal(w.page.selected().y, -35);
+  }
+  void w.page.reveal({ n: 1 }, { top: 10, bottom: 100 });
+  assert.deepEqual(w.said.at(-1), { kind: 'reveal', at: { n: 1 }, top: 70, bottom: 40 });
+  assert.equal(w.page.lift(-5), 0, '不往下挪');
+  assert.equal(w.place.style.transform, '', '回去了不留着');
+  assert.deepEqual(w.page.box(), { left: 10, top: 20, right: 110, bottom: 220 });
+  assert.deepEqual(selected, [25, -35, 25], '挪一次各路都重新知道在哪');
+  w.says({ kind: 'revealed', ok: true });
 });
 
 test('放第二次换掉第一次的；第一次留下的 again、stop 不再管用', async () => {

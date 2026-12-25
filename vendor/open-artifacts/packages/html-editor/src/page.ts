@@ -38,8 +38,12 @@ export interface PageEvents {
 }
 
 export interface Page {
-  /** 网页占着的那块地方。要改它多宽（看手机版）就改它。 */
+  /** 网页占着的那块地方。要改它多宽（看手机版）就改它；它现在在哪问 {@link Page.box}。 */
   readonly place: HTMLElement;
+  /** 网页在页面上占哪，页面坐标；正在挪的那一会儿照挪完的算。 */
+  box(): { left: number; top: number; right: number; bottom: number };
+  /** 整块往上挪着多少像素；给了数就挪到那么多，网页自己不知道。 */
+  lift(by?: number): number;
   readonly tools: PageTools;
   /** 文件现在的整份文字和第几版。 */
   file(): { text: string; version?: number };
@@ -66,7 +70,7 @@ export interface Page {
   point(on: boolean): void;
   /** 从 `at` 往外第 `up` 圈是什么；`shown` 是照哪一份文字答的。没有在跑的框、认不出、框撤下了是 `null`。 */
   ring(at: Target, up: number): Promise<{ at: Described; up: number; more: boolean; shown: PageShown } | null>;
-  /** 滚到看得见，`top`、`bottom` 是上下被盖住多少。滚不过去是 `false`。 */
+  /** 滚到看得见，`top`、`bottom` 是没挪的时候上下被盖住多少。滚不过去是 `false`；说滚好了的时候，各处的位置已经是新的。 */
   reveal(at: Target, covered?: { top?: number; bottom?: number }): Promise<boolean>;
   /**
    * 这个锚说的那一处，现在的样子由哪条样式决定，和那是文件的第几版。照当时那一份文字答，问着的时候网页换了就重问。
@@ -131,10 +135,18 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
 
   /* ---- 框里说的 ---- */
 
+  let lifted = 0;
+  let moving = false;
+  const box: Page['box'] = () => {
+    const { left, top, right, bottom } = place.getBoundingClientRect();
+    if (!moving) return { left, top, right, bottom };
+    const by = -lifted - new DOMMatrixReadOnly(getComputedStyle(place).transform).m42;
+    return { left, top: top + by, right, bottom: bottom + by };
+  };
   const onPage = <R extends Rect>(rect: R): R => {
-    const box = place.getBoundingClientRect();
+    const { left, top } = box();
     const spot = (rect as { spot?: Placed['spot'] }).spot;
-    return { ...rect, x: rect.x + box.x, y: rect.y + box.y, ...(spot ? { spot: { ...spot, x: spot.x + box.x, y: spot.y + box.y } } : {}) };
+    return { ...rect, x: rect.x + left, y: rect.y + top, ...(spot ? { spot: { ...spot, x: spot.x + left, y: spot.y + top } } : {}) };
   };
   /** 两种问话都是框里按先后答。 */
   const rings: ((answer: { at: Described; up: number; more: boolean; shown: PageShown } | null) => void)[] = [];
@@ -206,6 +218,15 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
   const ask = (question: Extract<InsideHears, { kind: 'ring' | 'reveal' }>): boolean => live.hand.say(question);
   return {
     place,
+    box,
+    lift(by = lifted) {
+      const to = Math.max(0, Math.round(by));
+      if (to === lifted) return lifted;
+      [lifted, moving] = [to, true];
+      place.style.transform = to > 0 ? `translateY(${-to}px)` : '';
+      placed();
+      return lifted;
+    },
     tools: capability.tools,
     file: () => capability.file() ?? { text },
     state: live.state,
@@ -246,7 +267,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     reveal: (at, covered) => new Promise((done) => {
       const drop = (): boolean => reveals.includes(done) && reveals.splice(reveals.indexOf(done), 1).length > 0;
       reveals.push(done);
-      if (!ask({ kind: 'reveal', at, ...covered }) && drop()) return done(false);
+      if (!ask({ kind: 'reveal', at, top: (covered?.top ?? 0) + lifted, bottom: Math.max(0, (covered?.bottom ?? 0) - lifted) }) && drop()) return done(false);
       setTimeout(() => drop() && done(false), REVEAL_MS);
     }),
     why: (anchor, props) => live.why((text) => {

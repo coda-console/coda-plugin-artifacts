@@ -1083,6 +1083,7 @@ export function inside(line: InsideLine): void {
     }
     const { y, height } = goal();
     if (!clip.fixed) window.scrollBy({ top: y - (height < space ? top + (space - height) / 2 : top), left: 0, behavior: 'instant' }); // 太高的露出开头
+    measure(); // 先说现在在哪，再说滚好了
     stir();
     return seen() !== null;
   }

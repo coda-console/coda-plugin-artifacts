@@ -279,6 +279,97 @@ export function steps(h) {
       },
     },
     {
+      id: 'bottom', title: '网页最底下的几个字：滚到头还被从底下升起的留话框盖着，整页往上挪到露出来，关掉一个像素不差地回去；Mac 不挪；挪着的时候点哪里就是哪里',
+      async run() {
+        await h.open(h.samplePage({ more: '<div style="height:900px"></div><div id="pinned" style="position:fixed;right:0;bottom:0;width:60px;height:20px"></div>' }));
+        const n = Number(await inside("document.querySelector('footer').getAttribute('data-coda-n')"));
+        await run(`(async (d) => { const { at } = await d.page.ring({ n: ${n} }, 0); await d.comments.create(d.page.tools.words(d.page.file().text, at, { text: '周末开放', before: '松果营地，', after: '。' }), '写上几月'); })(${DESK})`);
+        const [one] = await saved(1);
+        await run(`void ${store}.setActive(null)`);
+        const place = () => run("(() => { const node = document.querySelector('.hp-page'); const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height, lift: node.style.transform }; })()");
+        /** 网页自己看得见的：滚到哪、一屏多高、固定在底边的在哪、那几个字在哪。 */
+        const own = () => inside("(() => { const range = document.createRange(), text = document.querySelector('footer').firstChild; range.setStart(text, 5); range.setEnd(text, 9); const { x, y, width, height } = range.getBoundingClientRect(); return { scrollY, tall: innerHeight, end: document.scrollingElement.scrollHeight - innerHeight, pinned: document.getElementById('pinned').getBoundingClientRect().y, words: { x, y, width, height } }; })()");
+        await inside('scrollTo(0, 1e6)');
+        await sleep(200);
+        const [flat, before] = [await place(), await own()];
+        assert.ok(Math.abs(before.scrollY - before.end) <= 1 && before.end > 0, `真的滚到头了：${JSON.stringify(before)}`);
+        /** 那几个字露在留话框上面，外面算的位置和框里量的一样。 */
+        const above = (what) => until(what, async () => {
+          const [box, now, mine, said] = [await cardBox(), await place(), await own(), await run(`${DESK}.page.selected()`)];
+          const words = { top: now.y + mine.words.y, bottom: now.y + mine.words.y + mine.words.height };
+          const why = JSON.stringify([box, now, mine, said]);
+          if (!box || !said || words.bottom > box.y + 1 || words.top < 0) throw new Error(why);
+          if (Math.abs(said.y - words.top) > 1.5 || Math.abs(said.x - now.x - mine.words.x) > 1.5) throw new Error(`位置对不上：${why}`);
+          return { box, now, mine, words };
+        }, 4000);
+        const rests = (what) => until(what, async () => { const now = await place(); if (JSON.stringify(now) === JSON.stringify(flat)) return true; throw new Error(JSON.stringify([now, flat])); }, 2000);
+        const same = (now) => assert.deepEqual(now, before, '网页自己什么都没变');
+        const openIt = async () => {
+          await run(`void ${store}.setActive('${one.id}')`);
+          await until('留话框开着', async () => (await card()).length === 1);
+        };
+        await openIt();
+        if (!IOS) {
+          await sleep(500);
+          assert.deepEqual(await place(), flat, 'Mac 上不挪');
+          // 挪了以后点按、位置照样对：这里没有从底下升起的留话框，直接叫它挪。
+          await run(`void ${store}.setActive(null)`);
+          assert.equal(await run(`${DESK}.page.lift(160)`), 160);
+        } else {
+          const { box, now, mine, words } = await above('露在留话框上面');
+          await sleep(250);
+          await h.shot('最底下的几个字');
+          same(mine);
+          assert.ok(now.lift !== '' && now.y < flat.y, '是整页挪的');
+          assert.ok(now.y + now.height >= box.y - 1, '网页的底边没离开留话框');
+          assert.ok(box.y - words.bottom < 40, '只挪够用的');
+          // 卡片长高了再让一点，矮了还回去。
+          await h.each('[data-comment-card]', "(n) => n.style.setProperty('padding-top', '90px')");
+          const more = await until('再让一点', async () => { const next = await above('还露着'); return next.now.y < now.y - 40 && next; });
+          assert.ok(more.box.y < box.y - 40);
+          await h.each('[data-comment-card]', "(n) => n.style.removeProperty('padding-top')");
+          await until('还回去', async () => Math.abs((await place()).y - now.y) < 1.5);
+          await above('照样露着');
+          // 关掉
+          await run(`void ${store}.setActive(null)`);
+          await rests('关掉就回去');
+          same(await own());
+          // 换到上面的一处就回去。
+          await run(`(async (d) => { const { at } = await d.page.ring({ n: ${Number(await inside("document.querySelector('h1').getAttribute('data-coda-n')"))} }, 0); await d.comments.create(d.page.tools.anchor(d.page.file().text, at), '标题短一点'); })(${DESK})`);
+          const other = (await saved(2)).find((it) => it.id !== one.id);
+          await run(`void ${store}.setActive(null)`);
+          await inside('scrollTo(0, 1e6)');
+          await openIt();
+          await above('又露着');
+          await run(`void ${store}.setActive('${other.id}')`);
+          await rests('换到别的批注就回去');
+          await inside('scrollTo(0, 1e6)');
+          await openIt();
+          await above('回来又露着');
+          // 转屏：照新的留话框重新摆，不留着原来那一段。
+          await h.act({ type: 'size', x: h.height, y: h.width });
+          await until('躺下了', () => run(`innerWidth === ${h.height}`));
+          await sleep(400);
+          const lying = await above('躺着也露着');
+          assert.ok(lying.box.y - lying.words.bottom < 40, '躺着也只挪够用的');
+          await h.act({ type: 'size', x: h.width, y: h.height });
+          await until('立起来了', () => run(`innerWidth === ${h.width}`));
+          await sleep(400);
+          await above('立起来还露着');
+        }
+        // 挪着：再滚一下，位置照样对；点哪里就是哪里。
+        await inside('scrollBy(0, -80)');
+        await until('滚了以后位置对得上', async () => {
+          const [now, mine, said] = [await place(), await own(), await run(`${DESK}.page.onPage({ x: 0, y: 0, width: 0, height: 0 })`)];
+          return Math.abs(said.y - now.y) < 1 && Math.abs(mine.scrollY - before.scrollY + 80) <= 1 && now.lift !== '';
+        });
+        await touch('#cta');
+        await until('点中的是那颗按钮', async () => (await inside("document.getElementById('cta').textContent")) === '已经报名');
+        if (!IOS) await run(`${DESK}.page.lift(0)`);
+        await rests('一个像素不差地回去');
+      },
+    },
+    {
       id: 'drawn', title: '脚本画出来的：照样指得中、留得下，气泡里另起一行说助手怎么找',
       async run() {
         await h.open();
