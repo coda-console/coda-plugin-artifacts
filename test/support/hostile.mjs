@@ -23,7 +23,11 @@ const numbered = (n, make) => {
 const after = (open, piece) => (n) => open + fill(n, piece);
 const styled = (piece, open = '', close = '') => (n) => `<style>${open}${fill(n, piece)}${close}</style>`;
 
+/** 对照：一份正常的网页。上面哪一格报了错都算红（参数给错了的入口在坏样子上只是悄悄报错，等于没量）。 */
+const PLAIN = '一份正常的小网页';
+
 export const SHAPES = {
+  [PLAIN]: () => '<h1>标题</h1><p>立即购买，随时能退。</p>',
   '没写完的标签一长串': after('', '<a '),
   '选择框里的和后面的格式标签各不一样': (n) => `<select>${numbered(n / 2, (i) => `<b a=${i}>`)}</select>${fill(n / 2, '<b></b>')}`,
   '很长的外层选择器里套几万条规则': (n) => `<style>${'a'.repeat(n / 2)}{${fill(n / 2, 'b{c:d}')}}</style>`,
@@ -163,7 +167,7 @@ export const ENTRIES = {
   '跟锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.followAnchor(mark, text, worded)),
   '存锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.keepAnchor(mark, text, worded)),
   '锚叫什么': ({ text, m }) => anchored(m, text).map((mark) => m.say.labelOf(text, mark)),
-  '信里说在哪': ({ text, m }) => anchored(m, text).map((location) => m.format.htmlFormat.describeAnchor({ location }, { 'text/body': { text } })),
+  '信里说在哪': ({ text, m }) => anchored(m, text).map((location) => m.format.htmlFormat.describeAnchor({ location }, new Map([['text/body', { text }]]))),
 };
 /** 正中间挨着的两个元素上的锚（大小一变，正中间那个可能换了标签）。认锚那几格共用，立它花的时间只算在「立锚」里。 */
 let marks;
@@ -232,8 +236,8 @@ async function run(shape, size, from, skip) {
     try {
       await work(ctx);
     } catch (error) {
-      // 栈溢出、内存不够是毛病；别的报错（改不了、认不出）是入口自己的回答。工具那两格连报错都不该有。
-      if (error instanceof RangeError || name.startsWith('工具')) broke = `${error.name}: ${error.message.slice(0, 120)}`;
+      // 栈溢出、内存不够、代码自己出错是毛病；别的报错（改不了、认不出）是入口自己的回答。工具那两格和对照那一份连报错都不该有。
+      if ([RangeError, TypeError, ReferenceError].some((kind) => error instanceof kind) || name.startsWith('工具') || shape === PLAIN) broke = `${error.name}: ${error.message.slice(0, 120)}`;
     }
     const used = process.cpuUsage(began);
     print({ name, ms: Math.round((used.user + used.system) / 1000), ...(broke ? { broke } : {}) });
