@@ -515,7 +515,12 @@ export const mountChrome: MountChrome = (options) => {
   // ---- 收起 ----
   const urgent = (): boolean => { const p = file.get().problem; return p !== undefined && !p.standing; };
   /** 底边里有正用着的工具（拿着笔）：收着时这一条也不走。 */
-  const busy = (): boolean => bottom !== null && bottom.groups.flat().some((item) => item.kind !== 'choice' && item.on === true);
+  /** 底边里有正用着的工具。iPhone 上单独一颗的只看它自己。 */
+  const busy = (): boolean => {
+    if (!bottom) return false;
+    if (touch && bottom.phone !== 'add') return bottom.phone.on === true;
+    return bottom.groups.flat().some((item) => item.kind !== 'choice' && item.on === true);
+  };
   const tuckNow = (): TuckView => tuckView(tucking, { urgent: urgent(), plain: barMode() === 'bar', busy: busy() });
   /** Mac 底边那一条现在让开了：停下面的一块落到最底下。 */
   const barGone = (): boolean => !touch && tuckNow().bar;
