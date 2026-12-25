@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
-import type { CommentThread } from '@openartifactsai/runtime';
+import { MAYBE, MAYBE_MARK } from '@openartifactsai/editor-kit';
 import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
 import { draftOf } from './keeper.ts';
@@ -34,7 +34,7 @@ function near(quote: Box, { width, height }: RemarksLayout): NonNullable<Comment
 /** 热区比看得见的标记每边多出多少。 */
 const SPARE = (MARK.touch - MARK.size) / 2;
 
-function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number }): ReactNode {
+function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: number; /** 在哪是猜的。 */ maybe: boolean }): ReactNode {
   const { comments } = remarks;
   const thread = comments.store((s) => s.threads.find((one) => one.id === id));
   /** 是一条没发出去的草稿：它的锚。 */
@@ -57,17 +57,20 @@ function Mark({ remarks, id, top }: { remarks: Remarks; id: string; top: number 
     <button
       type="button"
       data-mark={begun === null ? id : open ? 'draft' : 'parked'}
+      data-maybe={maybe ? '' : undefined}
       data-ca-keep=""
       data-opens={panel ? 'tune' : undefined}
       aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${titles?.(thread) ?? thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
       aria-expanded={panel ? false : open}
-      className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
-      style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
+      className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${maybe ? '' : own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
+      style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1, ...(maybe ? { background: MAYBE_MARK.background } : {}) }}
       onClick={press}
     >
       {/* 点得到的范围比看到的大。标记离页边近（窄屏）时往左挪，不让页边切掉一截。 */}
       <span aria-hidden style={{ position: 'absolute', top: -SPARE, bottom: -SPARE, right: `calc(-1 * min(${SPARE}px, var(--md-mark-right)))`, left: `calc(min(${SPARE}px, var(--md-mark-right)) - ${2 * SPARE}px)` }} />
-      <span className="flex rounded-full bg-surface-1">
+      {/* 圈画在里面一层：按钮自己的阴影留给键盘焦点。 */}
+      {maybe ? <span aria-hidden style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', boxShadow: MAYBE_MARK.boxShadow }} /> : null}
+      <span className="flex rounded-full bg-surface-1" style={maybe ? { visibility: 'hidden' } : undefined}>
         {panel ? <TuneMark fresh={panel.fresh} /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
       </span>
     </button>
@@ -120,7 +123,10 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
       ) : thread ? (
         <ThreadCard comments={comments} agent={layout.agent} thread={thread} state={remarks.detached(thread) ? 'orphaned' : 'ok'} maxHeight={maxHeight} />
       ) : (
-        <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />
+        <>
+          <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />
+          {remarks.maybe(draft!) ? <div className="cds-talk-said" data-comment-note="">{MAYBE}</div> : null}
+        </>
       )}
     </Measured>
   );
@@ -146,15 +152,14 @@ export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看
   const { comments } = remarks;
   const { rail, pins, hidden, aside, agent, top } = remarks.layout();
   const known = comments.store((s) => s.threads);
-  const note = (thread: CommentThread): string | null => (remarks.detached(thread) ? WORDS.detached : null);
   return (
     <>
       {rail && !away
         ? createPortal(
             <CommentsLayer className="md-marks" mark="data-md-marks" onEscape={() => remarks.dismiss()}>
               <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: hidden || aside ? 0 : 1, visibility: hidden || aside ? 'hidden' : 'visible', transition: 'opacity 160ms, visibility 160ms' }}>
-                {pins.map(({ id, top: at }) => (
-                  <Mark key={id} remarks={remarks} id={id} top={at} />
+                {pins.map(({ id, top: at, maybe }) => (
+                  <Mark key={id} remarks={remarks} id={id} top={at} maybe={maybe} />
                 ))}
               </div>
             </CommentsLayer>,
@@ -167,7 +172,7 @@ export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看
         </CommentsLayer>
       )}
       {/* 列表的每一行要看原文还在不在，跟着线程和位置重画。 */}
-      <AllComments key="list" comments={comments} agent={agent} top={top + EDGE} bottom="calc(12px + env(safe-area-inset-bottom, 0px))" words={WORDS} note={known.length > 0 ? note : undefined} lost={remarks.lost} />
+      <AllComments key="list" comments={comments} agent={agent} top={top + EDGE} bottom="calc(12px + env(safe-area-inset-bottom, 0px))" words={WORDS} note={known.length > 0 ? remarks.note : undefined} lost={remarks.lost} />
     </>
   );
 }

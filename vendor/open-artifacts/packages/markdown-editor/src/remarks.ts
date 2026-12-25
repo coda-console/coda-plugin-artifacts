@@ -6,7 +6,7 @@
  * 锚在编辑器里就是宿主给的一个字符串，空串是整份文档；里面有什么只有宿主的算法知道。
  */
 import { toast } from '@openartifactsai/ui';
-import { createComments, createRestorePoints, localDrafts, saidNote, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
@@ -14,7 +14,7 @@ import type { Borrow } from './borrow.ts';
 import type { Box, Sheet } from './sheet.ts';
 import { createKeeper, draftSlot } from './keeper.ts';
 import { post } from './posting.ts';
-import { oneLine, remarkQuoted, remarkTitle } from './titles.ts';
+import { oneLine, remarkNote, remarkQuoted, remarkTitle } from './titles.ts';
 import type { Panels } from './tuning.ts';
 
 /** 窄于它，气泡贴底。 */
@@ -32,7 +32,8 @@ export interface RemarksLayout {
   top: number;
   /** 标记挂在哪一层。 */
   rail: HTMLElement | null;
-  pins: readonly { id: string; top: number }[];
+  /** `maybe`：在哪是猜的，标记画成空心的。 */
+  pins: readonly { id: string; top: number; maybe: boolean }[];
   /** 气泡贴着的那段字；`null`：没有这样一段（整份的、原文没了的）。 */
   quote: Box | null;
   /** 人不想看到标记。 */
@@ -69,6 +70,10 @@ export interface Remarks {
   setAside(on: boolean): void;
   /** 这条批注的原文没了。 */
   detached(thread: CommentThread): boolean;
+  /** 列表里标题后面加的那一句：原文没了，或者在哪是猜的。 */
+  note(thread: CommentThread): string | null;
+  /** 写着的那一处是猜的。 */
+  maybe(anchor: string): boolean;
   /** 写了一半的那处在正文里找不着了（正文上没有它的标记，要从列表里接着写）。 */
   lost(anchor: string): boolean;
   stop(): void;
@@ -138,6 +143,12 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       written((state) => state.n);
       return thread.anchor === '' ? null : saidNote(tools, thread.anchor, wordsNow(thread.id), { title: thread.label, quoted: remarkQuoted });
     },
+    useNotes: (thread) => {
+      written((state) => state.n);
+      return keeper.guessed(thread.id) ? [MAYBE] : [];
+    },
+    // 和网页一样：说了可能是这一处，标题多给一行，看得全现在指着的是哪几个字。
+    wrapsTitle: (thread) => keeper.guessed(thread.id),
     useTitles: () => {
       written((state) => state.n);
       return (thread) => remarkTitle(thread, thread.anchor === '' ? null : wordsNow(thread.id));
@@ -226,7 +237,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       .sort((a, b) => a.top - b.top)
       .map(({ id, top }) => {
         last = Math.max(top, last + gap);
-        return { id, top: last };
+        return { id, top: last, maybe: keeper.guessed(id) };
       });
     const id = openId();
     const before = layout.getState();
@@ -237,7 +248,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       rail: sheet.rail,
       quote: id ? within(boxOf(id)) : null,
     };
-    const samePins = pins.length === before.pins.length && pins.every((pin, n) => pin.id === before.pins[n]!.id && pin.top === before.pins[n]!.top);
+    const samePins = pins.length === before.pins.length && pins.every((pin, n) => pin.id === before.pins[n]!.id && pin.top === before.pins[n]!.top && pin.maybe === before.pins[n]!.maybe);
     if (samePins && next.width === before.width && next.height === before.height && next.top === before.top && next.rail === before.rail && same(next.quote, before.quote)) return;
     layout.setState({ ...next, ...(samePins ? {} : { pins }) });
   };
@@ -422,6 +433,8 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       light();
     },
     detached: (thread) => thread.anchor !== '' && keeper.at(thread.id) === null,
+    note: (thread) => remarkNote(keeper, thread),
+    maybe: (anchor) => keeper.guessed(draftSlot(anchor)),
     lost: (anchor) => anchor !== '' && keeper.at(draftSlot(anchor)) === null,
     stop() {
       stopped = true;

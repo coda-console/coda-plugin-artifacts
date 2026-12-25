@@ -31,6 +31,8 @@ export interface Keeper {
   /** 文件里已经是编辑器里这份。 */
   saved(): void;
   at(id: string): TextRange | null;
+  /** {@link at} 是凭相近的字猜的。 */
+  guessed(id: string): boolean;
   /** 按现在的字给它建锚；没有指着的字、说不准是哪几个字回答 `null`（用原来的锚）。 */
   anchorOf(id: string): string | null;
   /** 照 `anchor` 发出去的那份草稿成了这条线程。 */
@@ -104,6 +106,7 @@ export function createKeeper({ tools, text, threads, move, onSettled, clock = { 
       settle();
     },
     at: (id) => tracker.at(id),
+    guessed: (id) => tracker.guessed(id),
     anchorOf(id) {
       const range = tracker.certain(id, text());
       if (!range) return null;
