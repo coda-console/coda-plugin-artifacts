@@ -469,7 +469,7 @@ check('late-styles', '文档的编辑器还没取回来就换走：迟到的样�
   await writeFile(at('late.md'), SAMPLE);
   await writeFile(at('late.board.json'), await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
   // 每种编辑器的样式表：载入了没有、开着没有。
-  const sheets = (editor) => ev(`[...document.querySelectorAll('link[rel="stylesheet"]')].filter((one) => one.href.includes(${JSON.stringify(`/view/${editor}/`)})).map((one) => [Boolean(one.sheet), matchMedia(one.media || 'all').matches])`);
+  const sheets = (editor) => ev(`[...document.querySelectorAll('link[rel="stylesheet"]')].filter((one) => one.href.includes(${JSON.stringify(`/view/${editor}/`)})).map((one) => [Boolean(one.sheet), matchMedia((one.sheet ? one.sheet.media.mediaText : one.media) || 'all').matches])`);
   const onBoard = () => until('白板画出来', () => ev(`document.querySelector('.ca-path').textContent === 'late.board.json' && Boolean(document.querySelector('[data-element-id], .wb-element, #root canvas, #root svg'))`), 20_000);
   const look = () => ev(`(() => { const [body, root] = [document.body, document.getElementById('root')].map((one) => getComputedStyle(one)); return [body.backgroundColor, body.color, body.fontFamily, body.fontSize, body.overflow, root.overflow, root.position].join(' | '); })()`);
   const PAGE = '/view/editor-markdown/index.html';

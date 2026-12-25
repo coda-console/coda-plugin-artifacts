@@ -19,6 +19,7 @@ import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { startup } from './startup.mjs';
+import { showStyle, styled } from './stylesheet.mjs';
 import { createTrail } from './trail.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
@@ -28,21 +29,23 @@ const platform = window.__codaArtifacts;
 /** 相对 view/ 的路径 → 地址。 */
 const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 
-/** 按编辑器入口（`own.page`：它的 HTML，`editor`：格式说明的 editor）加载样式表和 <script type="module">，等脚本都载入完。样式表放进 `own.styles`。 */
+/** 按编辑器入口（`own.page`：它的 HTML，`editor`：格式说明的 editor）加载样式表和 <script type="module">，等它们都载入完。样式表放进 `own.styles`。 */
 async function loadEditor(own, editor) {
   const entry = resolve(editor.page);
   const html = await own.page;
   const parsed = new DOMParser().parseFromString(html, 'text/html');
+  const loaded = [];
   for (const link of parsed.querySelectorAll('link[rel="stylesheet"][href]')) {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
     style.crossOrigin = '';
     style.href = new URL(link.getAttribute('href'), entry).href;
-    style.media = mediaOf(own); // 等入口页的时候可能已经换走了
+    showStyle(style, own === using); // 等入口页的时候可能已经换走了
+    style.addEventListener('load', () => showStyle(style, own === using)); // 载入途中换走、换回来的，这时对齐
+    loaded.push(styled(style));
     document.head.append(style);
     own.styles.push(style);
   }
-  const loaded = [];
   for (const script of parsed.querySelectorAll('script[type="module"][src]')) {
     const module = document.createElement('script');
     module.type = 'module';
@@ -72,12 +75,10 @@ function editorOf(format) {
   return own;
 }
 
-const mediaOf = (own) => (own === using ? 'all' : 'not all');
-
 /** 只让 `own` 的样式表生效（null：都关掉），之后才插进来的也照这个。用 media 开关，不重新取。 */
 function useStyles(own) {
   using = own;
-  for (const one of editors.values()) for (const style of one.styles) style.media = mediaOf(one);
+  for (const one of editors.values()) for (const style of one.styles) showStyle(style, one === using);
 }
 
 /** 编辑器挂上了：#root 里有了子元素。 */
