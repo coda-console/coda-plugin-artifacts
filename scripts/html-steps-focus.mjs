@@ -35,6 +35,7 @@ export function steps(h) {
         await until('滚过了', async () => (await top()) > 100);
         const later = await until('说新的那一节', async () => { const { seeing } = await ask(name); return seeing?.from > h1 && seeing; });
         assert.notEqual(later.heading, first.seeing.heading);
+        if (!IOS) await h.click('.ca-chrome [data-id="show"]'); // 往下滚，整套让开了
         await pointAt();
         await choose('#join p', 0, WORDS);
         const row = lineOf(text, '名额二十个');
@@ -80,7 +81,7 @@ export function steps(h) {
         await until('带过去了', async () => (await top()) > 100 && (await drawn()).edges[0]?.startsWith('↑'));
         await say('这两处改过');
         await sleep(300);
-        await h.touch('footer', 0, { fx: 0.8 });
+        await h.touch('footer', 0, { fx: 0.3 });
         await until('点别处收掉', none);
         if (IOS) return;
         await point(name, '名额二十个');

@@ -56,7 +56,8 @@ test('指中的一处建成锚，照同一份文字找得回来、跟得上改�
   // 画面上的几样写在哪几行：里面还装着别的，只算开始标签。
   const rows = '<body>\n<div>\n<p>一</p>\n<p>二\n二</p>\n</div>\n<p>三</p>\n</body>';
   const number = (words) => pageOf(rows).elements.find((one) => one.start === rows.indexOf(words)).n;
-  assert.deepEqual(pageTools.lines(rows, [number('<p>二'), number('<div')]), { from: 2, to: 5 });
+  assert.deepEqual(pageTools.lines(rows, [number('<p>二'), number('<div')]), { from: 4, to: 5 }, '装着它的不算');
+  assert.deepEqual(pageTools.lines(rows, [number('<body'), number('<p>三'), number('<p>二')]), { from: 4, to: 7 });
   assert.deepEqual([pageTools.lines(rows, [number('<div')]), pageTools.lines(rows, [99]), pageTools.lines(rows, [])], [{ from: 2, to: 2 }, null, null]);
   assert.equal(pageTools.follow('', PAGE, next), '');
 });
