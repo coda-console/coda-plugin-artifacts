@@ -549,8 +549,12 @@ export interface DbCapability {
   /**
    * Coda Artifacts: told every change not confirmed yet, whenever that changes (oldest edit first; empty: none), so
    * the host keeps them should the page go away. `base`: the document it was made on (`undefined`: none).
+   * `settle` gives a change and its document as the file would hold them: what the host keeps is compared with that later.
    */
-  unsent?(changes: readonly { write: DbWrite; base: Record<string, unknown> | undefined; sent: boolean }[]): void;
+  unsent?(
+    changes: readonly { write: DbWrite; base: Record<string, unknown> | undefined; sent: boolean }[],
+    settle?: (write: DbWrite, base: Record<string, unknown> | undefined) => { write: DbWrite; base: Record<string, unknown> | undefined },
+  ): void;
   /** Subscribes to changes made by anyone else. Returns an unsubscribe function. */
   onChange(listener: (event: DbChangeEvent) => void): () => void;
 }

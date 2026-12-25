@@ -127,8 +127,9 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `live-store/src/engine.ts`、`transport.ts`，`runtime/src/capabilities.ts` | 传输层（`db` 能力）加可选的 `unsent(changes)`：没确认的改动（在途的、攒着没发的，各在哪份文档上改的）变了就说一遍，空的表示都确认了。 |
-| `whiteboard-editor/src/services/sync.ts` | 接上；宿主说页面要走了（window 事件 `openartifacts:leaving`）就马上交攒着的改动。 |
+| `live-store/src/engine.ts`、`transport.ts`，`runtime/src/capabilities.ts` | 传输层（`db` 能力）加可选的 `unsent(changes)`：没确认的改动（在途的、攒着没发的，各在哪份文档上改的）变了就说一遍，空的表示都确认了。`db` 能力的这个再收一个 `settle(write, base)`：把一处改动和它改之前的文档都换成写进文件的样子，宿主留底时照这个记。 |
+| `whiteboard-core/src/settle.ts` | 新增 `settleWrite`，就是上面的 `settle`：标签去掉首尾空格、删掉的行连涂色一起去掉这些，和模块写进去的一样；模块不收的照原样。见仓库的 `test/view-settle.test.mjs`。 |
+| `whiteboard-editor/src/services/sync.ts` | 接上，带上 `settleWrite`；宿主说页面要走了（window 事件 `openartifacts:leaving`）就马上交攒着的改动。 |
 
 ## 2026-12-24：和底边、选中条合到一起以后补的几处
 

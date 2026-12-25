@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。把一批改动规整成会写进文件的样子（看方案的效果之前用），结果和模块写入时的规整一致。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。把改动规整成会写进文件的样子，结果和模块写入时的规整一致：一批的（看方案的效果之前用），一处的（没确认的改动留底用）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * What the board file would hold after some documents are written: the
  * module reads every written element back the way the file does and tidies
@@ -10,9 +10,10 @@
 import { ANCHOR_KIND_LABELS, anchorTitle } from './anchors.ts';
 import { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, buildBoardFile, parseBoardFile } from './board-file.ts';
 import { BOARD_META_PATH, composeBoard, decomposeBoard, elementIdOfPath, elementPath, toStoredElement, type DocumentMap, type DocumentValue } from './codec.ts';
-import { canonicalValuesEqual } from './json.ts';
+import { applyJsonMergePatch, canonicalValuesEqual, createJsonMergePatch } from './json.ts';
 import { normalizeElement, parseBoardContent } from './normalize.ts';
 import { isBoxElement, MAX_SYNC_RECORD_BYTES, type BoardElement } from './schema.ts';
+import type { SyncWrite } from './sync/transport.ts';
 
 /** Changes as they would be stored, and those no board can hold (`what`: the element in words a person knows it by). */
 export interface SettledChanges {
@@ -107,4 +108,31 @@ export function settleDocuments(documents: DocumentMap, changes: ReadonlyMap<str
   }
   for (const [path, data] of result) if (canonicalValuesEqual(data, documents.get(path) ?? null)) result.delete(path);
   return { changes: result, unreadable };
+}
+
+/** Stands in for an arrow's end: all that matters is that it is a box. */
+const SOME_BOX: DocumentValue = { type: 'note', x: 0, y: 0, w: 100, h: 100, text: '' };
+
+/** One document as the file would hold it (the order takes the whole board and stays as it is); as it is when no board can hold it: the module turns it down. */
+function storedAlone(path: string, data: DocumentValue): DocumentValue {
+  if (path === BOARD_META_PATH) return { ...data, title: buildBoardFile({ title: titleOf(data), content: { elements: [] } }).title };
+  const id = elementIdOfPath(path);
+  if (id === undefined || !readable(id, data)) return data;
+  const ends = data.type === 'arrow' ? arrowEnds(data).map((end): [string, DocumentValue] => [elementPath(end), SOME_BOX]) : [];
+  return stored(new Map([...ends, [path, data]]), false).get(path) ?? data;
+}
+
+/**
+ * A change and the document it was made on, both as the file would hold
+ * them: what the module holds before and after it took the change (a label
+ * without its trailing space, no fills of a row that is gone). A change kept
+ * for later is compared with the module's documents, so it is kept this way.
+ */
+export function settleWrite(write: SyncWrite, base: DocumentValue | undefined): { write: SyncWrite; base: DocumentValue | undefined } {
+  const { path } = write;
+  const before = base && storedAlone(path, base);
+  if (write.op === 'delete') return { write, base: before };
+  if (write.op === 'set') return { write: { ...write, data: storedAlone(path, write.data) }, base: before };
+  const after = storedAlone(path, applyJsonMergePatch(base, write.patch));
+  return { write: { ...write, patch: createJsonMergePatch(before, after) ?? {} }, base: before };
 }

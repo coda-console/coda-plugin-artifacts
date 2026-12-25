@@ -43,7 +43,7 @@
 import { ArtifactError } from '../errors.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
-import { marksAfter, marksOf, recoverBoard } from './unsent-board.mjs';
+import { applied, digest, recoverBoard, settled, stepBetween } from './unsent-board.mjs';
 
 // 重连、重发的等待（毫秒），连续失败时逐次加长。
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -106,9 +106,27 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
   let batches = 0; // 这一页交来过的批数，写入编号是 `${origin}-${第几批}`
   // 没确认的改动，留底用（见文件头）：编辑器交来的几处，配上改之前的摘要。sent 是在途的那一批的号，攒着没发的没有。
   let steps = [];
+  const forms = new WeakMap(); // 一处改动 → 照写进文件的样子（unsent-board.mjs 的 settled）：存底时才算，算过的记着
+  const formOf = (step) => {
+    if (!forms.has(step)) forms.set(step, settled(step));
+    return forms.get(step);
+  };
   const sentAs = new Map(); // 路径 → 最近一批写到它的号
-  const unsure = new Map(); // 路径 → 结果不明的几批写了什么：[{ after, marks }]（编辑器会把它们并回攒着的那一处）
-  const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: steps.map(({ sent, ...step }) => step) } : null));
+  // 路径 → 结果不明的几批，写成了的话是什么样：[{ after, data }]。编辑器会把它们并回去、和后面的一起重发；再听说到这个文档的真实内容（对账、改动事件）就清掉。
+  const unsure = new Map();
+  /** 存底的几步。`maybe`：结果不明的哪一批要是写成了，还差哪几处；只有这个文档的头一步要，后面的都接着前一步。 */
+  const kept = () => {
+    const begun = new Set();
+    return steps.flatMap((step) => {
+      const { key, after } = step;
+      const { write, base, was } = formOf(step);
+      const maybe = begun.has(key) ? [] : (unsure.get(key) ?? []).map((one) => ({ after: one.after, ...stepBetween(key, one.data, applied(write, base)) }));
+      if (was.length === 0 && !maybe.some((one) => one.write)) return []; // 规整完什么都没变的不用留
+      begun.add(key);
+      return { key, after, write, was, ...(maybe.length > 0 ? { maybe } : {}) };
+    });
+  };
+  const draft = unsent.keep(id, 'board', () => (steps.length > 0 ? { prefix: `${origin}-`, last: batches, steps: kept() } : null));
   let sending = Promise.resolve(); // 排在最后的一批写
   let stranded = false; // 关了以后有一批没交到：排在它后面的不再发
   // 对账（见文件头）：doubts 数结果不明的批，checked 是已经对过账的批数；doubted 是这些批写到的路径
@@ -214,6 +232,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
           else sync.position = { epoch: value.epoch, seq: value.seq };
         }
         sync.snapshots += 1;
+        if (from === doubts) unsure.clear(); // 编辑器接着就换成这份快照当底稿，那几批的结果已经在里头
         if (initialSnapshot === null) initialSnapshot = event;
         else {
           const changes = Object.fromEntries([...doubted].map((path) => [path, value.documents.find((doc) => doc.path === path)?.data ?? null]));
@@ -222,10 +241,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
         report(event); // 快照比已知的旧时怎么算，由保存状态按序号判断（save-state.mjs）
         if (from > checked) {
           checked = from;
-          if (checked === doubts) {
-            unsure.clear();
-            report({ type: 'checked' });
-          }
+          if (checked === doubts) report({ type: 'checked' });
         }
       } finally {
         if (resyncing === mine) resyncing = null;
@@ -252,6 +268,7 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       const included = covered?.epoch === event.epoch && event.seq <= covered.seq; // 对账的快照已经含了：不再套一遍
       if (!included && (event.origin !== origin || Object.keys(event.changes).some((path) => doubted.has(path)))) {
         const change = { changes: event.changes, epoch: event.epoch, seq: event.seq, ...(event.actor === 'agent' ? { author: 'agent' } : {}), ...(event.version === undefined ? {} : { version: event.version }) };
+        for (const path of Object.keys(event.changes)) unsure.delete(path); // 和对账一样：编辑器的底稿换成了模块现在的
         for (const listener of listeners) listener(change);
       }
     }
@@ -468,7 +485,14 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       if (unknown) {
         doubts += 1;
         for (const path of seen) doubted.add(path);
-        for (const write of writes) unsure.set(write.path, [...(unsure.get(write.path) ?? []), { after: number - 1, marks: marksAfter(write) }]);
+        for (const write of writes) {
+          const step = steps.find((one) => one.sent === number && one.key === write.path);
+          const form = step ? formOf(step) : { write };
+          const data = applied(form.write, form.base);
+          const before = unsure.get(write.path) ?? [];
+          if (before.length > 0 && digest(before.at(-1).data) === digest(data)) continue; // 原样重发的一批：和上一批合成一条
+          unsure.set(write.path, [...before, { after: number - 1, data }]);
+        }
         if (!reconciling) reconcile();
       }
       throw refusal;
@@ -527,12 +551,14 @@ export async function connectDb({ id, session, report, signal, stallMs = STALL_M
       sending = turn.catch(() => {});
       return turn;
     },
-    /** 编辑器每次攒了、发了、有了结果都来说：现在没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新。 */
-    unsent(changes) {
+    /**
+     * 编辑器每次攒了、发了、有了结果都来说：现在没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新。
+     * `settle(write, base)`：编辑器给的，把一处改动和它改之前的文档都换成写进文件的样子。
+     */
+    unsent(changes, settle) {
       steps = changes.map(({ write, base, sent }) => {
         const number = sent ? sentAs.get(write.path) : undefined;
-        const maybe = sent ? undefined : unsure.get(write.path);
-        return { key: write.path, after: number === undefined ? batches : number - 1, write, was: marksOf(write, base), ...(maybe ? { maybe } : {}), ...(number === undefined ? {} : { sent: number }) };
+        return { key: write.path, after: number === undefined ? batches : number - 1, write, base, settle, sent: number };
       });
       draft.changed();
     },
