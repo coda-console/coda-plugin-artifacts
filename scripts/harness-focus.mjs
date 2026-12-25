@@ -421,8 +421,12 @@ export async function focusBoardChecks(h) {
     const still = async (what) => { for (let n = 0; n < 5; n += 1) { await sleep(100); must((await flashed()).boxes.length === 0, `${what}也闪了`); } };
     await calm();
 
-    // 一圈从画出来到拿掉有多久，由页面自己记。
-    await ev(`(() => { const layer = document.querySelector('.wb-flash'); const seen = (window.__flashed = {}); const watch = new MutationObserver(() => { if (layer.children.length > 0) seen.from ??= performance.now(); else if (seen.from) { seen.to ??= performance.now(); watch.disconnect(); } }); watch.observe(layer, { childList: true }); })()`);
+    // 一圈从画出来到拿掉有多久、最淡到多少，由页面自己记：从这里看着它算，机器一忙就少算了。
+    const timing = () => ev(`(() => { const layer = document.querySelector('.wb-flash'); const seen = (window.__flashed = { low: 1 });
+      const watch = new MutationObserver(() => { if (layer.children.length > 0) seen.from ??= performance.now(); else if (seen.from) { seen.to ??= performance.now(); watch.disconnect(); } }); watch.observe(layer, { childList: true });
+      const tick = () => { const svg = layer.firstElementChild; if (svg) seen.low = Math.min(seen.low, Number(getComputedStyle(svg).opacity)); if (!seen.to) requestAnimationFrame(tick); }; tick(); })()`);
+    const timed = () => until('这一圈拿掉了', () => ev('window.__flashed.to ? { low: window.__flashed.low, ms: window.__flashed.to - window.__flashed.from } : null'), 30_000);
+    await timing();
     const [before, picked] = [await camera(), await ui.popIds()];
     await write([say('n1', '缓冲层先合并，再排队写回'), { op: 'update', path: 'elements/b1', patch: { color: 'green' } }, say('far', '远处也改了'), { op: 'set', path: 'elements/new', data: { type: 'note', x: 250, y: 260, w: 120, h: 100, color: 'orange', text: '新加的', tilt: 0 } }]);
     await flashing(['n1', 'b1', 'new']);
@@ -433,8 +437,8 @@ export async function focusBoardChecks(h) {
     await pick('n1');
     await until('闪着的照样点得中', async () => (await ui.popIds()) !== null);
     await calm();
-    const lasted = await ev('window.__flashed.to - window.__flashed.from');
-    must(lasted > 3100 && lasted < 3700, '不是 3.2 秒', lasted);
+    const { ms: lasted } = await timed();
+    must(lasted > 3100, '没闪够 3.2 秒', lasted); // 多久拿掉由单测管（假的钟）：这里机器一忙就拿得晚
 
     // 缩小了线还是一样粗，圈跟着元素。
     await inTime(async (round) => {
@@ -488,10 +492,11 @@ export async function focusBoardChecks(h) {
     const media = (value) => Promise.all([...new Set([h.page, input()])].map((target) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }, { name: 'prefers-color-scheme', value: process.env.HARNESS_SCHEME ?? '' }] }, target)));
     await media('reduce');
     try {
+      await calm();
+      await timing();
       await write([say('n1', '最后一次')]);
-      await flashing(['n1']);
-      const seen = await ev(`new Promise((done) => { const layer = document.querySelector('.wb-flash'); const seen = []; const from = performance.now(); const tick = () => { const svg = layer.firstElementChild; if (!svg) return done({ low: Math.min(...seen), ms: performance.now() - from }); seen.push(Number(getComputedStyle(svg).opacity)); requestAnimationFrame(tick); }; tick(); })`);
-      must(seen.low === 1 && seen.ms > 2000, '减弱动态效果时淡了，或没留够', seen);
+      const seen = await timed();
+      must(seen.low === 1 && seen.ms > 3100, '减弱动态效果时淡了，或没留够', seen);
     } finally {
       await media('');
     }
@@ -1003,7 +1008,7 @@ export function focusTextChecks(t) {
       await change('又正在改的。');
       await until('亮着', async () => (await seen()).includes('又正在改的。'));
       await viewVersion(-1);
-      await until('去看旧版本就灭', () => ev(`document.querySelectorAll('.md-source > .cm-editor .md-fresh').length === 0`), 1000);
+      await until('去看旧版本就灭', () => ev(`document.querySelectorAll('.md-source > .cm-editor .md-fresh').length === 0`), 2500); // 自己淡掉要 3.2 秒
       await ev('window.__fresh.clear()');
       await reviewing('leave');
       await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
